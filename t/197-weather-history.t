@@ -184,6 +184,29 @@ ok(length subs::weather_day_key(1700000000000), 'a timestamp has a day key');
 	is($charlottetown->{'label'}, 'Sample Town Weather', 'a device at a known place uses that place');
 }
 
+# --- a place's readings are the ones tagged with it -------------------------
+{
+	my $now = 1794010000000;
+	my $rows = [
+		{ app => 'weather_station', timestamp => $now - 3600000, measures => Mojo::JSON::encode_json([{ ts => '' . ($now - 3600000), temperature => '10', place => 'loc:demotown', location => 'dev:phone' }]) },
+		{ app => 'weather_station', timestamp => $now - 3600000, measures => Mojo::JSON::encode_json([{ ts => '' . ($now - 3600000), temperature => '20', place => 'loc:democity', location => 'dev:phone' }]) },
+		{ app => 'weather_station', timestamp => $now - 3600000, measures => Mojo::JSON::encode_json([{ ts => '' . ($now - 3600000), temperature => '5' }]) },
+	];
+	no warnings 'redefine';
+	local *subs::rightNow = sub { $now };
+	local *subs::db_query = sub { return bless { rows => $rows }, 'FakeResult' };
+	my $demotown = subs::weather_history_hourly('weather_station', 24, 'loc:demotown');
+	is(scalar @{$demotown}, 1, 'one hour for the place');
+	is($demotown->[0]{'temperature'}, 7.5, 'the place keeps its reading and the place-less house reading');
+	is($demotown->[0]{'readings'}, 2, 'and not another place at the same moment');
+	my $democity = subs::weather_history_hourly('weather_station', 24, 'loc:democity');
+	is($democity->[0]{'temperature'}, 12.5, 'Demo City keeps its own reading and the place-less one');
+	my $agg = subs::weather_history_aggregate($rows, { location => 'loc:democity' });
+	my ($day) = @{ $agg->{'days'} };
+	is($day->{'high'}, 20, 'the daily view reads only the place it was asked for');
+	is($day->{'count'}, 2, 'with the place-less house reading as the second temperature');
+}
+
 # --- wiring ------------------------------------------------------------------
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/JawnOS::Domain::WeatherHistory' for qw\([^)]*weather_history_build/, 'the history module is mapped');
