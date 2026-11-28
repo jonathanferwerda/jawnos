@@ -583,6 +583,20 @@ sub action_11684 {
 	my $signatorial = $c->param('signatorial');
 	my ($db,$database,$sql) = &subs::database_grabber();
 #	&subs::db_delete('remote_machines', { ip => $ip });
+	# A roster row forgotten here has to stay forgotten: the roster is a synced
+	# table, so a peer that still held the row handed it straight back on the
+	# next pull - which is how stale entries kept returning after every delete.
+	# Give each row the house's single-row tombstone before removing it.
+	my $gone = &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes || [];
+	foreach my $rm ( @{$gone} ) {
+		next unless defined $rm->{'uuid'} && length $rm->{'uuid'};
+		&deletion_registration({
+			table => 'remote_machines',
+			uuid => $rm->{'uuid'},
+			scope => 'single',
+			server_time => $rm->{'server_time'} || &subs::rightNow(),
+		});
+	}
 	&subs::db_delete('remote_machines', { signatorial => $signatorial });
 	$c->render('text' => 'ok');
 }
