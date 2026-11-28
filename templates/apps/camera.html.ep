@@ -27,7 +27,7 @@
 	.camera_unclaimed_item { position: relative; width: 104px; border: 1px solid var(--line);
 		border-radius: 8px; overflow: hidden; cursor: var(--jawnos-cursor-pointer, pointer); background: var(--panel); }
 	.camera_unclaimed_item.selected { outline: 3px solid var(--accent, #4a90d9); }
-	.camera_unclaimed_thumb { width: 100%; height: 72px; object-fit: cover; display: block; background: #000; }
+	.camera_unclaimed_thumb { width: 100%; height: 72px; object-fit: cover; display: block; background: var(--panel); }
 	.camera_unclaimed_icon { object-fit: contain; padding: 12px; }
 	.camera_unclaimed_media { position: relative; }
 	.camera_unclaimed_play { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
@@ -42,6 +42,26 @@
 	.camera_unclaimed_result:hover { background: var(--line); }
 	.camera_unclaimed_drop { transition: background .15s; }
 	.camera_unclaimed_drop_hover { background: var(--line); }
+	.camera_unclaimed_view { position: fixed; inset: 0; z-index: 100000; background: rgba(0,0,0,.72);
+	                        display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
+	.camera_unclaimed_view_box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+	                             box-shadow: 0 12px 40px rgba(0,0,0,.5); max-width: 92vw; max-height: 92vh;
+	                             display: flex; flex-direction: column; overflow: hidden; }
+	.camera_unclaimed_view_head { display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+	                              border-bottom: 1px solid var(--line); }
+	.camera_unclaimed_view_title { flex: 1; font-size: 12px; opacity: .8; overflow: hidden;
+	                               text-overflow: ellipsis; white-space: nowrap; }
+	.camera_unclaimed_view_pick { display: flex; align-items: center; gap: 4px; font-size: 12px;
+	                              cursor: var(--jawnos-cursor-pointer, pointer); white-space: nowrap; }
+	.camera_unclaimed_view_close { font-size: 12px; padding: 2px 8px; border: 1px solid var(--line);
+	                               border-radius: 6px; background: var(--panel); color: var(--ink); cursor: var(--jawnos-cursor-pointer, pointer); }
+	.camera_unclaimed_view_img { display: block; max-width: 88vw; max-height: 78vh; object-fit: contain;
+	                             background: var(--panel); }
+	.camera_unclaimed_view_video { display: block; max-width: 88vw; max-height: 78vh; background: #000; }
+	.camera_unclaimed_view_audio { display: block; margin: 24px; min-width: min(420px, 80vw); }
+	.camera_unclaimed_view_none { padding: 24px; color: #8e8e8e; }
+	.camera_unclaimed_view_foot { padding: 6px 10px; font-size: 11px; color: #8e8e8e;
+	                              border-top: 1px solid var(--line); }
 </style>
 
 <div id="camera_app" class="camera_app" style="padding:14px;text-align:center;">

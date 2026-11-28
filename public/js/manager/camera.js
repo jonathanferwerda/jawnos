@@ -380,6 +380,9 @@ $(document).on('click', '.camera_app_video', function () {
 // appointment. Select items (or select all), then either drop them onto the
 // drop zone or type an appointment name and file them.
 var jawnCameraUnclaimed = { items: [], selected: {}, target: null };
+// One nonce per page load: a thumb cached as black by an earlier load is not
+// reused, while this load's renders still share one cached picture.
+var jawnCameraUnclaimedBoot = Date.now();
 
 function jawnCameraAppPool() {
 	if (!$('#camera_app .camera_unclaimed').length) { return; }
@@ -412,21 +415,84 @@ function jawnCameraUnclaimedSrc(item, thumb) {
 	return '/file_open?appt_uuid=' + encodeURIComponent(item.appt_uuid) +
 		'&file_uuid=' + encodeURIComponent(item.file_uuid) +
 		'&app=camera&timestamp=' + encodeURIComponent(item.server_time || '') +
-		(thumb ? '&thumb=ya' : '');
+		(thumb ? '&thumb=ya&v=' + jawnCameraUnclaimedBoot : '');
+}
+
+// A tile's picture: the thumb route first, then (for an image) the full file,
+// then a plain icon, so a thumb that cannot be made never leaves a black box.
+function jawnCameraUnclaimedImage(item, thumb, fullFallback) {
+	var img = $('<img class="camera_unclaimed_thumb" loading="lazy">').attr('src', jawnCameraUnclaimedSrc(item, thumb));
+	img.on('error', function () {
+		if (fullFallback && !img.data('full')) {
+			img.data('full', 1);
+			img.attr('src', jawnCameraUnclaimedSrc(item, false));
+			return;
+		}
+		img.addClass('camera_unclaimed_icon').attr('src', '/images/decipherable/file.png');
+	});
+	return img;
 }
 
 function jawnCameraUnclaimedMedia(item) {
 	if (item.type === 'image') {
-		return $('<img class="camera_unclaimed_thumb" loading="lazy">').attr('src', jawnCameraUnclaimedSrc(item, true));
+		return jawnCameraUnclaimedImage(item, true, true);
 	}
 	if (item.type === 'video') {
-		var img = $('<img class="camera_unclaimed_thumb" loading="lazy">').attr('src', jawnCameraUnclaimedSrc(item, true));
-		return $('<div class="camera_unclaimed_media"></div>').append(img).append('<span class="camera_unclaimed_play">▶</span>');
+		return $('<div class="camera_unclaimed_media"></div>')
+			.append(jawnCameraUnclaimedImage(item, true, false))
+			.append('<span class="camera_unclaimed_play">▶</span>');
 	}
 	if (item.type === 'audio') {
 		return $('<img class="camera_unclaimed_thumb camera_unclaimed_icon">').attr('src', '/images/make believe/music.png');
 	}
 	return $('<img class="camera_unclaimed_thumb camera_unclaimed_icon">').attr('src', '/images/decipherable/file.png');
+}
+
+// Clicking a tile opens the media at full size over the desk. The tile's
+// checkbox (or the Select box in this view) is still how an item is chosen.
+function jawnCameraUnclaimedPreview(item) {
+	jawnCameraUnclaimedPreviewClose();
+	var view = $('<div id="camera_unclaimed_view" class="camera_unclaimed_view"></div>');
+	var box = $('<div class="camera_unclaimed_view_box"></div>');
+	var head = $('<div class="camera_unclaimed_view_head"></div>');
+	head.append($('<span class="camera_unclaimed_view_title"></span>').text(item.name || item.type || 'media'));
+	var pick = $('<label class="camera_unclaimed_view_pick"><input type="checkbox" class="camera_unclaimed_view_check"> Select</label>');
+	var pickBox = pick.find('input').prop('checked', !!jawnCameraUnclaimed.selected[item.file_uuid]);
+	pickBox.on('change', function () { jawnCameraUnclaimedPreviewPick(item, $(this).is(':checked')); });
+	var close = $('<button class="camera_unclaimed_view_close" hint="Hide">Close</button>').on('click', jawnCameraUnclaimedPreviewClose);
+	head.append(pick).append(close);
+	var media;
+	if (item.type === 'image') {
+		media = $('<img class="camera_unclaimed_view_img">').attr('src', jawnCameraUnclaimedSrc(item, false));
+	} else if (item.type === 'video') {
+		media = $('<video class="camera_unclaimed_view_video" controls autoplay playsinline></video>').attr('src', jawnCameraUnclaimedSrc(item, false));
+	} else if (item.type === 'audio') {
+		media = $('<audio class="camera_unclaimed_view_audio" controls autoplay></audio>').attr('src', jawnCameraUnclaimedSrc(item, false));
+	} else {
+		media = $('<div class="camera_unclaimed_view_none">There is no preview for this file.</div>');
+	}
+	var foot = $('<div class="camera_unclaimed_view_foot"></div>').text(jawnCameraUnclaimedRemaining(item.warranty));
+	box.append(head).append(media).append(foot);
+	view.append(box).appendTo('body');
+	view.on('click', function (e) { if (e.target === view[0]) { jawnCameraUnclaimedPreviewClose(); } });
+	$(document).on('keydown.jawnCameraUnclaimedView', function (e) { if (e.key === 'Escape') { jawnCameraUnclaimedPreviewClose(); } });
+}
+
+function jawnCameraUnclaimedPreviewClose() {
+	$(document).off('keydown.jawnCameraUnclaimedView');
+	$('#camera_unclaimed_view').remove();
+}
+
+// The view's Select box and the tile's checkbox are one choice.
+function jawnCameraUnclaimedPreviewPick(item, on) {
+	var c = $('#camera_app .camera_unclaimed_item').filter(function () { return $(this).attr('file_uuid') === item.file_uuid; }).find('.camera_unclaimed_check');
+	if (c.length) {
+		c.prop('checked', on).trigger('change');
+		return;
+	}
+	if (on) { jawnCameraUnclaimed.selected[item.file_uuid] = 1; }
+	else { delete jawnCameraUnclaimed.selected[item.file_uuid]; }
+	jawnCameraUnclaimedClaimState();
 }
 
 function jawnCameraUnclaimedRender() {
@@ -457,7 +523,12 @@ function jawnCameraUnclaimedRender() {
 			'<span class="camera_unclaimed_time">' + jawnCameraUnclaimedRemaining(item.warranty) + '</span>' +
 			'</div>');
 		card.append(check).append(media).append(meta);
-		card.on('click', function () { check.prop('checked', !check.prop('checked')).trigger('change'); });
+		card.on('click', function (e) {
+			if ($(e.target).closest('.camera_unclaimed_check').length) { return; }
+			if (Date.now() - (card.data('dragEnd') || 0) < 300) { return; }
+			jawnCameraUnclaimedPreview(item);
+		});
+		check.on('click', function (e) { e.stopPropagation(); });
 		check.on('change', function () {
 			var on = check.prop('checked');
 			if (on) { jawnCameraUnclaimed.selected[item.file_uuid] = 1; }
@@ -581,7 +652,8 @@ function jawnCameraUnclaimedArmDrag() {
 			revert: 'invalid',
 			zIndex: 999999,
 			cursorAt: { top: 20, left: 20 },
-			cancel: 'input,textarea,button,select,option,video,audio'
+			cancel: 'input,textarea,button,select,option,video,audio',
+			stop: function () { card.data('dragEnd', Date.now()); }
 		});
 	});
 	$('#camera_app .camera_unclaimed_drop').each(function () {

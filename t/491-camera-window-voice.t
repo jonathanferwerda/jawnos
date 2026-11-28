@@ -1,4 +1,4 @@
-# tests-for: perl/gb/03_engines_and_tools.pl lib/JawnOS/Manager/Part28.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Routes/manager_misc6.pm public/js/manager/camera.js public/js/manager/windows/03_stack.js public/js/manager/websocket/00_console_router.js perl/help/topics_features.pl perl/help/topics_web.pl
+# tests-for: perl/gb/03_engines_and_tools.pl lib/JawnOS/Manager/Part28.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Routes/manager_misc6.pm public/js/manager/camera.js templates/apps/camera.html.ep public/js/manager/windows/03_stack.js public/js/manager/websocket/00_console_router.js perl/help/topics_features.pl perl/help/topics_web.pl
 # covers:    The camera and the window are reachable by the same funnel as the rest:
 #           camera photo/video are declared app actions that press the open Camera
 #           window's own buttons, close_app is the twin of open_app and runs the
@@ -137,5 +137,27 @@ like($voice, qr/Jawn Do.{0,400}not trained/s, 'the Voice topic says Jawn Do is n
 unlike($voice, qr/"Jawn Do"\) are the phrases it knows/, 'and does not call it a trained phrase');
 like(read_file('perl/help/topics_web.pl'), qr/take a photo.*close Camera/s,
 	'the Camera topic names the spoken press and close');
+
+# ------------------------------------------------------------ the unclaimed pool
+my $camera_js = read_file('public/js/manager/camera.js');
+like($camera_js, qr/function jawnCameraUnclaimedPreview/,
+	'a tile opens a larger view of the media');
+like($camera_js, qr/card\.on\('click'.*jawnCameraUnclaimedPreview\(item\)/s,
+	'the card click opens that view');
+like($camera_js, qr/check\.on\('click', function \(e\) \{ e\.stopPropagation\(\); \}\)/,
+	'the checkbox click selects without opening the view');
+like($camera_js, qr/img\.on\('error'/,
+	'a tile whose thumb fails falls back rather than staying blank');
+like($camera_js, qr/jawnCameraUnclaimedSrc\(item, false\)/,
+	'the larger view reads the full file');
+like($camera_js, qr/jawnCameraUnclaimedBoot/,
+	'a thumb is fetched fresh on each page load, so a stale black one is not reused');
+my $camera_tmpl = read_file('templates/apps/camera.html.ep');
+like($camera_tmpl, qr/\.camera_unclaimed_view\b/,
+	'the larger view has its own styles');
+unlike($camera_tmpl, qr/\.camera_unclaimed_thumb \{[^}]*background: #000/,
+	'a tile is not painted black while its picture loads');
+like(read_file('perl/help/topics_web.pl'), qr/full size.*Select box/s,
+	'the Camera topic names the larger view and its Select box');
 
 done_testing();
