@@ -821,7 +821,14 @@ function studioSetInsertBypass(ch, name, on, chain) {
 	studioRackRender(ch);
 	studioUpdatePedalLamps();
 	studioSaver();
-	studioListenRearm(ch, chain);
+	// A bypass leaves the chain's shape alone: the engine flips the insert live
+	// and the browser rewires in place. Only an add, remove or reorder changes
+	// what the engine must build, so those keep the re-arm; a stomp must not
+	// stop the monitor or the take.
+	if (chain !== 'out' && typeof studioEngineIsPath === 'function' && studioEngineIsPath()
+		&& typeof studioEngineParamSession === 'function' && studioEngineParamSession() !== '') {
+		studioEngineInsertBypass(ch, name, !!on);
+	}
 	if (chain === 'out' && typeof studioEnginePlanTouched === 'function' && studioEnginePlanTouched()) { studioTakesChanged(); }
 	return true;
 }

@@ -117,8 +117,10 @@ impl ParamName {
         let (prefix, control) = name.split_once('.')?;
         let kind = InsertKind::parse(prefix)?;
         let master = prefix.starts_with("master_");
-        if master && control == "bypass" {
-            return Some(Self::new(true, kind, BYPASS_CONTROL));
+        // Every insert has a footswitch pseudo-control, not only the master
+        // rack: a track strip's bypass is the same live name.
+        if control == "bypass" {
+            return Some(Self::new(master, kind, BYPASS_CONTROL));
         }
         let control = kind.control_index(control)?;
         Some(Self::new(master, kind, control))
@@ -141,7 +143,7 @@ impl ParamName {
             };
         }
         let kind = InsertKind::from_code(kind_code)?;
-        if master && control == usize::from(BYPASS_CONTROL) {
+        if control == usize::from(BYPASS_CONTROL) {
             return Some(Self(bits));
         }
         if control >= kind.controls().len() {
@@ -163,6 +165,11 @@ impl ParamName {
     /// True for the master rack's footswitch pseudo-control.
     pub fn bypass(self) -> bool {
         self.master() && (self.0 & CONTROL_MASK) == u16::from(BYPASS_CONTROL)
+    }
+
+    /// True for any insert's footswitch pseudo-control, track or master.
+    pub fn is_bypass(self) -> bool {
+        (self.0 & CONTROL_MASK) == u16::from(BYPASS_CONTROL)
     }
 
     /// The same address on the other bus.
@@ -197,7 +204,7 @@ impl ParamName {
     /// The control's name as the effect's `set` expects it (`drive`), or
     /// `gain`/`pan` for the strip.
     pub fn control(self) -> &'static str {
-        if self.bypass() {
+        if self.is_bypass() {
             return "bypass";
         }
         match self.insert_kind() {
@@ -240,6 +247,15 @@ impl ParamName {
     pub fn apply_to(self, channel: &mut Channel, value: f32) -> bool {
         if self.master() {
             return false;
+        }
+        // A track insert's footswitch is a live parameter: the insert stays in
+        // the chain and the engine simply stops running it, so the sound changes
+        // at the next block instead of a stop/start re-arm.
+        if self.is_bypass() {
+            return match self.insert_kind() {
+                Some(kind) => channel.bypass(kind.name(), value >= 0.5),
+                None => false,
+            };
         }
         match self.insert_kind() {
             Some(kind) => channel.set_insert(kind.name(), self.control(), self.native_value(value)),
@@ -1101,6 +1117,26 @@ mod tests {
     }
 
     #[test]
+    fn a_track_insert_bypass_is_a_live_parameter() {
+        // A footswitch on a track strip is the same pseudo-control the master
+        // rack has: the insert stays in the chain and is simply not run, so the
+        // page can flip it without re-arming the Listen or the take.
+        let name = ParamName::parse("distortion.bypass").expect("a track bypass");
+        assert!(!name.master());
+        assert!(name.is_bypass());
+        assert_eq!(name.control(), "bypass");
+        assert_eq!(ParamName::from_bits(name.bits()), Some(name));
+
+        let mut channel = Channel::new(1.0, 0.0);
+        channel.push(InsertKind::Distortion.build());
+        assert!(name.apply_to(&mut channel, 1.0));
+        assert!(name.apply_to(&mut channel, 0.0));
+
+        let mut empty = Channel::new(1.0, 0.0);
+        assert!(!name.apply_to(&mut empty, 1.0), "an absent insert is not bypassed");
+    }
+
+    #[test]
     fn process_refuses_an_unknown_track() {
         let mut mixer = Mixer::new(&[0], &["ch1"]);
         mixer.prepare(48_000, 4);
@@ -1177,7 +1213,12 @@ mod tests {
         assert!(bypass.master_capable());
         assert_eq!(bypass.control(), "bypass");
         assert_eq!(bypass.insert(), Some("master_comp"));
-        assert_eq!(ParamName::parse("compressor.bypass"), None);
+        // A track insert has the same footswitch pseudo-control; only the
+        // master rack's name carries the master flag.
+        let track_bypass = ParamName::parse("compressor.bypass").expect("a track bypass");
+        assert!(!track_bypass.master());
+        assert!(track_bypass.is_bypass());
+        assert_eq!(track_bypass.insert(), Some("compressor"));
 
         assert!(!ParamName::Gain.master());
         assert!(!ParamName::Gain.master_capable());

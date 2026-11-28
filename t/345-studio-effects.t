@@ -105,6 +105,10 @@ like($rack, qr/function studioRackReorder\(ch\)/, 'a dragged order is read back'
 like($rack, qr/holder\.sortable\(\{/, 'the rack is a sortable list');
 like($rack, qr/function studioRackMove\(ch, name, delta, chain\)/, 'the Up/Down buttons move an insert');
 like($rack, qr/function studioSetInsertBypass\(ch, name, on, chain\)/, 'the footswitch has its own path');
+like($rack, qr/function studioSetInsertBypass[\s\S]*?studioEngineInsertBypass\(ch, name, !!on\)/,
+	'a stomp posts the engine bypass, not a re-arm');
+unlike($rack, qr/function studioSetInsertBypass[\s\S]{0,1800}?studioListenRearm\(/,
+	'a stomp never stops the monitor to switch a pedal');
 like($rack, qr/if \(ins\.setBypass\) \{ ins\.setBypass\(on\); \}/,
 	'the footswitch bypasses the insert in place');
 like($rack, qr/if \(ins && next\.indexOf\(ins\) === -1\)/,
@@ -434,7 +438,7 @@ like($js, qr/function studioEngineTrackIndex\(ch\)/,
 like($fx, qr/var track = studioEngineTrackIndex\(ch\);/,
 	'a track insert knob addresses the take plan index');
 my $tracked = () = $fx =~ /studioEngineTrackIndex\(ch\)/g;
-is($tracked, 2, 'both the knob and its natural-unit twin use the mapping');
+is($tracked, 3, 'the knob, its natural-unit twin and the bypass use the mapping');
 like($js, qr/studioEngineTakeArmed\.channels/,
 	'the mapping follows the channels the take actually armed');
 like($fx, qr/function studioEngineMasterParam\(insertName, control, value\)/,
@@ -523,14 +527,15 @@ like($rack, qr/else \{ studioRackReorder\(to\); \}/, 'a drop in the same rack re
 like($rack, qr/studioUpdateFxBadges\(\);[\s\S]*?studioSaver\(\);/,
 	'the move repaints the badges and saves the song');
 
-# --- a pedal change on the monitored track re-arms the Listen ---------------
-# The engine keeps the strip it was armed with, so the browser has to re-arm it
-# when the chain changes; a knob turn is a live param and must not.
+# --- a pedal change on the monitored track: a stomp is live, a shape change re-arms
+# The engine keeps the strip it was armed with. A bypass keeps the chain's
+# shape, so it posts a live param; an add, remove or reorder changes the shape
+# and re-arms the Listen. A knob turn is a live param and must not.
 like($js, qr/function studioListenRearm\(ch, chain\)/, 'the Listen re-arm helper exists');
 like($js, qr/studioListenRearm\(ch, out \? 'out' : 'in'\);/,
 	'adding or removing an insert re-arms the Listen');
-like($rack, qr/studioSaver\(\);\s*studioListenRearm\(ch, chain\);\s*if \(chain === 'out'/,
-	'a stomp re-arms it, on the chain the rack showed');
+like($rack, qr/function studioSetInsertBypass[\s\S]*?studioEngineInsertBypass\(ch, name, !!on\)/,
+	'a stomp posts the live engine bypass instead of re-arming');
 like($rack, qr/studioSaver\(\);\s*studioListenRearm\(ch, chain\);\s*if \(out &&/,
 	'and reordering a rack re-arms it');
 like($rack, qr/studioListenRearm\(from, chain\);\s*studioListenRearm\(to, chain\);/,

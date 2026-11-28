@@ -138,6 +138,10 @@ like($fx, qr/^function studioEngineParamAddress\(track, name, value\) \{/m,
 	'one builder writes the address and the debounce key');
 like($fx, qr/\{ action: 'param', target: 'listen', name: name, value: value \}, key: 'listen:' \+ name \}/,
 	'a listen param carries the listen target and no track');
+like($fx, qr/^function studioEngineInsertBypass\(ch, name, on\) \{/m,
+	'a track footswitch is a live engine parameter');
+like($fx, qr/studioEngineParamAddress\(track, kind \+ '\.bypass', on \? 1 : 0\)/,
+	'it posts the insert bypass at the session address');
 like($fx, qr/studioEngineParamAddress\(track, name, studioEffectNatural\(kind, control, value\)\)/,
 	'a mapped insert param goes through the session address');
 like($fx, qr/studioEngineParamAddress\(track, name, value\)/,

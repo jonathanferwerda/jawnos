@@ -444,6 +444,17 @@ function studioEngineInsertParam(ch, insertName, control, value) {
 // that a 0..100 slider cannot express (a four-bar delay is past the knob's
 // 1.5 s). It is the same address as studioEngineInsertParam, without the
 // mapping step.
+// A track or listen footswitch is a live parameter too: the engine keeps the
+// insert in the chain and stops running it at the next block, so a stomp never
+// stops the monitor or the take. The master rack posts its own
+// `master_<name>.bypass`; this is the track/listen spelling.
+function studioEngineInsertBypass(ch, name, on) {
+	var kind = studioEffectKind(name);
+	var track = studioEngineTrackIndex(ch);
+	var address = studioEngineParamAddress(track, kind + '.bypass', on ? 1 : 0);
+	studioEngineParamPost(address.data, address.key);
+}
+
 function studioEngineInsertParamNatural(ch, insertName, control, value) {
 	var track = studioEngineTrackIndex(ch);
 	var kind = studioEffectKind(insertName);
