@@ -1641,6 +1641,7 @@ function studioUsbListenPlan(listen_channel, ch) {
 		strip.inserts.forEach(function (ins) {
 			if (!ins || !ins.name || ins.bypassed) { return; }
 			if (typeof studioEffectBrowserOnly === 'function' ? studioEffectBrowserOnly(ins.name) : studioEffectKind(ins.name) === 'stereowidener') { return; }
+			if (typeof studioEffectKind === 'function' && studioEffectKind(ins.name) === 'loop') { return; }
 			var kind = studioEffectKind(ins.name);
 			var knobs = {};
 			$.each(ins.values || {}, function (control, value) {

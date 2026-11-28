@@ -48,6 +48,7 @@ bypasses it like any pedal, and the song keeps it in the chain.
 | `wah` | LFO-swept resonant bandpass | `rate`, `depth`, `mix` |
 | `chorus` | one modulated short delay | `rate`, `depth`, `mix` |
 | `vibrato` | modulated short delay, no dry path | `rate`, `depth` |
+| `loop` | a performance looper: records the chain's input and repeats it | `bars` (typed), `level` |
 
 The names and controls above are the contract. **What each pedal models** —
 the real circuit, the control mapping and the honest approximation — is in
@@ -66,6 +67,23 @@ pair, and the engine's insert chain is mono, so `InsertKind::parse` answers
 `None` for it; a native take or listen omits the pedal instead of faking a
 mono version (engine/src/effect.rs). The browser builds it with
 `studioEffectStereoWidener`.
+
+`loop` is **native and browser**. The engine builds a `Loop` insert with a
+three-minute mono buffer (`engine/src/effect/looper.rs`); the browser keeps its
+own stereo worklet, because a WebAudio context can keep a stereo buffer. `bars`
+is a page field, not an engine knob: a whole number closes the loop on the bar
+grid at the song's tempo and signature, and blank/`off` records until the
+footswitch is pressed again. The page sends the length in seconds and the delay
+to the next bar line with the socket's `loop` command (`record`, `finish`,
+`stop`, `play`, `dub`, `clear` or `cancel`), and the engine records exactly that
+many frames at its own rate. `level` is the one ordinary knob. A count longer
+than three minutes stops at the buffer's end. The audio is not saved with the
+song: each side keeps its own buffer, an engine take, Listen or seek starts the
+engine's empty, and Clear frees the browser's. An Out-chain loop in engine
+transport playback is the browser's effect: the page drives only a take's or a
+Listen's In chain. The footswitch is the loop's Record/Play/Stop control, not
+the insert bypass; the lamp and the tile menu still bypass the insert, and the
+menu also offers Overdub and Clear.
 
 `stereo_panner` is **native**, and it is not a mono insert on either side. The
 engine builds it as a transparent pass-through that carries an LFO

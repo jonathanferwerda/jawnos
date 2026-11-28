@@ -4,8 +4,9 @@
 #            refuses an unknown name, a bad number and a bad track with a 400
 #            and nothing on the wire, relays status, starting and stopping a
 #            live listen with a validated input, gain and insert chain, and the
-#            one knob addressed to `listen`; the markup, the scripts and the
-#            help topic carry the panel.
+#            one knob addressed to `listen`; the Loop's transport is a `loop`
+#            command with a validated action, length and delay; the markup, the
+#            scripts and the help topic carry the panel.
 
 use strict;
 use warnings;
@@ -163,6 +164,7 @@ sub run_take {
 # --- param relays for every name class ---------------------------------------
 my %reply = (
 	param  => '{"ok":true,"track":0,"name":"gain"}',
+	loop   => '{"ok":true,"target":"take","track":0,"action":"record"}',
 	status => '{"ok":true,"take":1,"state":"recording","path":"/tmp/take.wav","frames":4800,"dropped":7,"gain":1,"pan":0,"inserts":"tone","error":""}',
 	stop   => '{"ok":true,"take":1,"state":"done","frames":48000,"dropped":0,"error":""}',
 );
@@ -215,6 +217,32 @@ my @names = qw(
 	my $new_request = (logged_requests($log))[-1];
 	is($new_request->{'name'}, 'flanger.rate', 'and keeps the engine spelling');
 	is($new_request->{'value'}, 1.4, 'with its natural-unit value');
+
+	# The Loop's transport is one command: the route validates the action and
+	# the two seconds fields, and sends the word plus the track.
+	$before = request_count($log);
+	my $loop = run_take(action => 'loop', command => 'record', track => '0', length => '8', delay => '0.25');
+	is($loop->{'status'}, 200, 'a loop record is accepted');
+	my $loop_request = (logged_requests($log))[-1];
+	is($loop_request->{'cmd'}, 'loop', 'the loop is its own command');
+	is($loop_request->{'action'}, 'record', 'the action word travels');
+	is($loop_request->{'track'}, 0, 'the track travels');
+	is($loop_request->{'length'}, 8, 'the length is seconds');
+	is($loop_request->{'delay'}, 0.25, 'the delay is seconds');
+
+	$before = request_count($log);
+	for my $bad ([command => 'wobble'], [command => 'record', length => 'loud'], [command => 'record', delay => 'soon']) {
+		my %p = @$bad;
+		my $refused = run_take(action => 'loop', track => '0', %p);
+		is($refused->{'status'}, 400, 'a bad loop field is refused');
+	}
+	is(request_count($log), $before, 'a refused loop never reaches the socket');
+
+	my $listen_loop = run_take(action => 'loop', command => 'record', target => 'listen', length => '4', delay => '0');
+	is($listen_loop->{'status'}, 200, 'a listen loop is accepted');
+	my $listen_request = (logged_requests($log))[-1];
+	ok(!exists $listen_request->{'track'}, 'a listen loop has no track');
+	is($listen_request->{'target'}, 'listen', 'and names the listen');
 
 	# The master rack is a separate address: no track, `target: master`.
 	my $master = run_take(action => 'param', target => 'master', name => 'master_comp.thresh', value => '-20');

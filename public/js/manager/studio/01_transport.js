@@ -553,6 +553,7 @@ function studioEngineClipPlan() {
 			strip.outInserts.forEach(function (ins) {
 				if (!ins || ins.bypassed || !ins.name) { return; }
 				if (typeof studioEffectBrowserOnly === 'function' ? studioEffectBrowserOnly(ins.name) : studioEffectKind(ins.name) === 'stereowidener') { return; }
+				if (typeof studioEffectKind === 'function' && studioEffectKind(ins.name) === 'loop') { return; }
 				inserts.push(studioEffectKind(ins.name));
 			});
 		}
@@ -624,6 +625,7 @@ function studioEngineAppRouting(app) {
 			strip.outInserts.forEach(function (ins) {
 				if (!ins || ins.bypassed || !ins.name) { return; }
 				if (typeof studioEffectBrowserOnly === 'function' ? studioEffectBrowserOnly(ins.name) : studioEffectKind(ins.name) === 'stereowidener') { return; }
+				if (typeof studioEffectKind === 'function' && studioEffectKind(ins.name) === 'loop') { return; }
 				inserts.push(studioEffectKind(ins.name));
 			});
 		}
@@ -763,6 +765,7 @@ function studioEngineSynthClipPlan() {
 			strip.outInserts.forEach(function (ins) {
 				if (!ins || ins.bypassed || !ins.name) { return; }
 				if (typeof studioEffectBrowserOnly === 'function' ? studioEffectBrowserOnly(ins.name) : studioEffectKind(ins.name) === 'stereowidener') { return; }
+				if (typeof studioEffectKind === 'function' && studioEffectKind(ins.name) === 'loop') { return; }
 				inserts.push(studioEffectKind(ins.name));
 			});
 		}

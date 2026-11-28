@@ -50,6 +50,7 @@ mod gate;
 mod graphic_eq;
 mod harmonizer;
 mod limiter;
+mod looper;
 mod maximizer;
 mod modulator;
 mod overdrive;
@@ -72,6 +73,7 @@ pub use gate::Gate;
 pub use graphic_eq::GraphicEq;
 pub use harmonizer::Harmonizer;
 pub use limiter::Limiter;
+pub use looper::{Loop, CMD_CANCEL, CMD_CLEAR, CMD_DUB, CMD_FINISH, CMD_PLAY, CMD_RECORD, CMD_STOP};
 pub use maximizer::Maximizer;
 pub use modulator::Modulator;
 pub use overdrive::Overdrive;
@@ -1278,6 +1280,13 @@ impl Effect for Compressor {
 /// pass-through that hands its LFO to the channel's pan stage, which is where
 /// the L/R pair exists ([`StereoPanner`], [`Effect::pan_lfo`]). A true panner
 /// still belongs there rather than inside the mono chain.
+///
+/// `loop` is native as a stateful insert ([`Loop`]): a three-minute mono
+/// buffer. Its Record/Play/Stop are a socket `loop` command rather than a knob,
+/// because a footswitch press is an event, not a level; `length` and `delay`
+/// (seconds) ride with that command and are folded into the buffer's next
+/// recording. A browser and an engine keep separate buffers, so the page still
+/// runs its own looper when this one is playing through a take or Listen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InsertKind {
     Tone,
@@ -1306,6 +1315,7 @@ pub enum InsertKind {
     Wah,
     Chorus,
     Vibrato,
+    Loop,
 }
 
 impl InsertKind {
@@ -1337,6 +1347,7 @@ impl InsertKind {
             "wah" => Some(InsertKind::Wah),
             "chorus" => Some(InsertKind::Chorus),
             "vibrato" => Some(InsertKind::Vibrato),
+            "loop" => Some(InsertKind::Loop),
             _ => None,
         }
     }
@@ -1369,6 +1380,7 @@ impl InsertKind {
             InsertKind::Wah => "wah",
             InsertKind::Chorus => "chorus",
             InsertKind::Vibrato => "vibrato",
+            InsertKind::Loop => "loop",
         }
     }
 
@@ -1410,6 +1422,10 @@ impl InsertKind {
             InsertKind::Wah => &["rate", "depth", "mix"],
             InsertKind::Chorus => &["rate", "depth", "mix"],
             InsertKind::Vibrato => &["rate", "depth"],
+            // `length`, `delay` and `command` are the socket's loop transport,
+            // not knobs: seconds for the first two, a whole action code for the
+            // third. Only `level` is a 0..1 control the page draws.
+            InsertKind::Loop => &["level", "length", "delay", "command"],
         }
     }
 
@@ -1494,6 +1510,7 @@ impl InsertKind {
             InsertKind::Wah => 24,
             InsertKind::Chorus => 25,
             InsertKind::Vibrato => 26,
+            InsertKind::Loop => 27,
         }
     }
 
@@ -1525,6 +1542,7 @@ impl InsertKind {
             24 => InsertKind::Wah,
             25 => InsertKind::Chorus,
             26 => InsertKind::Vibrato,
+            27 => InsertKind::Loop,
             _ => return None,
         })
     }
@@ -1584,6 +1602,9 @@ impl InsertKind {
             InsertKind::Wah => Box::new(Wah::new(2.0, 0.7, 1.0)),
             InsertKind::Chorus => Box::new(Chorus::new(0.8, 0.5, 0.5)),
             InsertKind::Vibrato => Box::new(Vibrato::new(5.0, 0.4)),
+            // A three-minute performance buffer. Its Record/Play/Stop travel as
+            // the socket's `loop` command, not as a control travel.
+            InsertKind::Loop => Box::new(Loop::new(0.8)),
         }
     }
 }

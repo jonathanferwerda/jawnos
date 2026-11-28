@@ -38,6 +38,7 @@
 | `wah` | **Dunlop Cry Baby**-style LFO auto-wah. | `rate`, `depth`, `mix` | `engine/src/effect/wah.rs`: an LFO-swept resonant bandpass (centre ~300..2500 Hz, Q ~4), `depth` as the sweep span and `mix` blending the swept signal with the dry. | A `BiquadFilterNode` bandpass swept by an LFO, mixed with the dry. |
 | `chorus` | **Boss CE-1 / EHX Small Clone**-style chorus. | `rate`, `depth`, `mix` | `engine/src/effect/chorus.rs`: one modulated short delay (5..30 ms), LFO at `rate`, `depth` scaling the swing and `mix` blending with the dry. Mono: one voice. | A `DelayNode` with an LFO on its time, mixed with the dry. |
 | `vibrato` | **Boss VB-2** vibrato. | `rate`, `depth` | `engine/src/effect/vibrato.rs`: a modulated short delay (2..12 ms) with **no dry path**; `depth` scales the delay swing (the pitch vibrato) and `rate` is the LFO. | The same modulated delay with no dry path. |
+| `loop` | Not a circuit: a performance looper in a red case. | `bars`, `level` | `engine/src/effect/looper.rs`: a three-minute mono buffer; the socket's `loop` command drives Record/Play/Stop, and `length`/`delay` (seconds) ride with it. | An inline `AudioWorklet` keeps a three-minute stereo buffer; the footswitch records, plays and stops, `bars` closes the loop on the bar grid, and the tile menu dubs and clears. |
 | `tuner` (Jtune) | Listen-only chromatic tuner. | — | No audio path, no `InsertKind`. | The browser taps its input for the display. |
 
 ## What the audit changes, in one paragraph
@@ -50,6 +51,15 @@ other pedals keep their contract but gain a named circuit: RAT, DM-2, Dyna Comp,
 FMV tone stack, Baxandall, Electric Mistress, Phase 90, 6G15/EMT 140, 1176.
 
 ## The honest approximation
+
+- The **loop is not a circuit** and both sides keep their own buffer. The engine
+  holds three minutes mono at its rate; the browser holds three minutes stereo
+  at the context's rate. A take or a Listen drives the engine's buffer, and the
+  page still runs its own in parallel, so the two can be a few milliseconds
+  apart at the start; the length is exact, so the offset does not grow. The
+  audio lives in each process, not in the saved song, which keeps only `bars`
+  and `level`. An Out-chain loop during engine transport playback is the
+  browser's: the page does not send a transport command to an engine clip.
 
 - The engine's fuzz is **quasi-static**: the coupling and bypass caps are
   filters around a solved DC curve, not extra solved nodes. There is no charge

@@ -1546,7 +1546,42 @@ sub action_44023 {
 		$c->render(json => &JawnOS::Audio::Engine::audio_engine_param($track, $name, $value));
 		return;
 	}
+	if ($action eq 'loop') {
+		my $target = $c->param('target');
+		$target = '' unless defined $target;
+		my $command = $c->param('command');
+		$command = '' unless defined $command;
+		my %actions = map { $_ => 1 } qw(record finish stop play dub clear cancel);
+		if (!length $command || !$actions{$command}) {
+			$c->render(json => { ok => 0, error => 'choose a loop action: record, finish, stop, play, dub, clear or cancel' }, status => 400);
+			return;
+		}
+		my $length = &studio_loop_seconds($c->param('length'), 180);
+		if (!defined $length) {
+			$c->render(json => { ok => 0, error => 'length must be a non-negative number of seconds' }, status => 400);
+			return;
+		}
+		my $delay = &studio_loop_seconds($c->param('delay'), 60);
+		if (!defined $delay) {
+			$c->render(json => { ok => 0, error => 'delay must be a non-negative number of seconds' }, status => 400);
+			return;
+		}
+		my $track;
+		if ($target ne 'listen') {
+			my $raw = $c->param('track');
+			if (!defined $raw || $raw !~ /\A\s*\+?(\d+)\s*\z/ || $1 >= $Manager::studio_take_tracks_max) {
+				$c->render(json => { ok => 0, error => 'loop track must be a whole number inside the take' }, status => 400);
+				return;
+			}
+			$track = $1 + 0;
+		}
+		$c->render(json => &JawnOS::Audio::Engine::audio_engine_loop(
+			$track, $command, $length, $delay, ($target eq 'listen' ? 'listen' : ''),
+		));
+		return;
+	}
 	if ($action eq 'listen_start') {
+
 		my $raw_master = $c->param('master_json');
 		$raw_master = $c->param('master') unless defined $raw_master && length $raw_master;
 		my $raw_values = $c->param('master_values_json');
@@ -2494,7 +2529,7 @@ sub studio_take_path {
 our %studio_take_inserts = map { $_ => 1 } qw(
 	tone distortion delay compressor reverb flanger fuzz amp limiter
 	autotune equalizer maximizer tremolo stereo_panner phaser
-	harmonizer de_esser modulator pitch_shift gate slider overdrive wah chorus vibrato
+	harmonizer de_esser modulator pitch_shift gate slider overdrive wah chorus vibrato loop
 );
 # The five effects the native master rack can build, in the contract's order.
 # A take names the ones it wants; the engine builds them in this order whatever
@@ -2542,6 +2577,19 @@ sub studio_take_param {
 		unless $value == $value && ($value - $value) == 0;
 
 	return (undef, $track, $name, $value);
+}
+
+# A Loop length or delay in seconds. Absent or blank is 0, a finite
+# non-negative decimal is clamped to the caller's bound, and anything else is
+# refused rather than sent to the engine.
+sub studio_loop_seconds {
+	my ($value, $max) = @_;
+	return 0 unless defined $value && length $value;
+	return undef unless $value =~ /\A\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*\z/;
+	$value += 0;
+	return undef unless $value == $value && ($value - $value) == 0;
+	return 0 if $value < 0;
+	return $value > $max ? $max : $value;
 }
 
 # --- live listening ----------------------------------------------------------

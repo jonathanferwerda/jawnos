@@ -536,10 +536,11 @@ function studioRackTile(ch, ins, chain) {
 	tile.find('.knob_control, .studio_pedal_model, .studio_pedal_text').each(function () {
 		var control = $(this).attr('control');
 		var value = (ins.values && ins.values[control] !== undefined) ? ins.values[control] : $(this).val();
-		// A Sync field shows `off` as its placeholder, not as its value: a field
-		// whose value is `off` filters its datalist down to the one matching row.
-		// Left empty, the field shows every division as soon as it is pressed.
-		if (String(control) === 'sync'
+		// A Sync field (and the Loop's Bars field) shows `off` as its placeholder,
+		// not as its value: a field whose value is `off` filters its datalist down to
+		// the one matching row. Left empty, the field shows every choice as soon as
+		// it is pressed.
+		if ((String(control) === 'sync' || String(control) === 'bars')
 			&& (value === undefined || value === null || String(value) === ''
 				|| String(value).toLowerCase() === 'off')) {
 			value = '';
@@ -578,6 +579,9 @@ function studioRackTile(ch, ins, chain) {
 	// drawn, so a restored song and a new insert sound the same before a knob
 	// moves. An Out insert is browser playback only and is not posted.
 	if (typeof studioTempoSyncApply === 'function') { studioTempoSyncApply(ins, ch, chain !== 'out'); }
+	// A loop tile is born with its badge and its transport state, not only after
+	// the first lamp pass.
+	if (studioLoopKind(ins)) { studioLoopPaintTile(tile, ins); }
 	return tile;
 }
 
@@ -699,6 +703,7 @@ function studioRackMoveInsert(from, to, name) {
 	if (out) { dst.outInserts.push(ins); }
 	else { dst.inserts.push(ins); }
 	dstMap[name] = ins;
+	if (ins.loopContext) { ins.loopContext.ch = to; ins.loopContext.chain = chain; }
 	var order = [];
 	$('#studio_pedalboard_rack .studio_rack_tile').each(function () {
 		order.push($(this).attr('insert'));
@@ -850,6 +855,123 @@ function studioPedalLampLabel(on) {
 	return studioLayoutText(on ? 'On for this track' : 'Off for this track');
 }
 
+// ---- the loop pedal --------------------------------------------------------
+// The Loop's footswitch is its transport, not its bypass: record, play and stop
+// the buffer. The lamp still bypasses the insert like every other pedal, and
+// the menu carries the two actions a single foot cannot: Overdub and Clear.
+function studioLoopKind(ins) {
+	return !!(ins && studioEffectKind(ins.name) === 'loop');
+}
+
+function studioLoopFormatTime(seconds) {
+	var whole = Math.floor((Number(seconds) || 0) + 0.0005);
+	if (!(whole > 0)) { return '0:00'; }
+	var minutes = Math.floor(whole / 60);
+	var rest = whole % 60;
+	return minutes + ':' + (rest < 10 ? '0' : '') + rest;
+}
+
+function studioLoopBarLabel(bars) {
+	bars = Math.max(0, Math.round(Number(bars) || 0));
+	if (!bars) { return ''; }
+	return bars + ' ' + studioLayoutText(bars === 1 ? 'bar' : 'bars');
+}
+
+function studioLoopInfo(ins) {
+	return (ins && typeof ins.loopInfo === 'function') ? ins.loopInfo() : null;
+}
+
+// The footswitch on a rack tile. An absent insert is added first, exactly as
+// every other library tile does; a remote board has no local buffer to run, so
+// its foot keeps the ordinary bypass path.
+function studioLoopFootswitch(ch, name, chain) {
+	var ins = studioPedalInsert(ch, name, chain);
+	if (!ins) { studioSetInsert(ch, name, true, chain); return; }
+	if (typeof studioRemoteTarget !== 'undefined' && studioRemoteTarget) { return; }
+	if (studioLoopKind(ins) && typeof ins.loopFoot === 'function') { ins.loopFoot(); }
+	else { studioTogglePedal(ch, name, chain); return; }
+	studioUpdatePedalLamps();
+	studioSaver();
+}
+
+// The recorded length in bars, from the frames the worklet reports and the bar
+// length the loop was recorded against. A free loop still knows its tempo, so
+// the badge can name the bars it happens to fill.
+function studioLoopBadge(info) {
+	var state = (info && info.state) || 'empty';
+	var rate = (info && info.sampleRate) ? info.sampleRate : 48000;
+	var frames = (info && info.frames) || 0;
+	var write = (info && info.write) || 0;
+	var target = (info && info.targetFrames) || 0;
+	var bars = (info && info.bars) || 0;
+	var bar = (info && info.barSeconds) || 0;
+	var recorded = (state === 'recording' ? write : frames) / rate;
+	var targetSeconds = target / rate;
+	if (state === 'recording') {
+		return '\u25cf ' + studioLoopFormatTime(recorded) + (targetSeconds > 0 ? ' / ' + studioLoopFormatTime(targetSeconds) : '');
+	}
+	if (state === 'armed') {
+		return studioLayoutText('Armed') + (bars ? ' \u00b7 ' + studioLoopBarLabel(bars) : '');
+	}
+	if (state === 'playing' || state === 'overdubbing') {
+		var mark = (state === 'overdubbing') ? '\u25c9 ' : '\u25b6 ';
+		var length = bar > 0 ? studioLoopBarLabel(frames / rate / bar) : '';
+		if (!length && bars) { length = studioLoopBarLabel(bars); }
+		return mark + studioLoopFormatTime(recorded) + (length ? ' \u00b7 ' + length : '');
+	}
+	if (state === 'stopped') {
+		return '\u25a0 ' + studioLoopFormatTime(recorded);
+	}
+	if (info && info.failed) { return studioLayoutText('Unavailable'); }
+	return bars ? studioLoopBarLabel(bars) : studioLoopFormatTime(0);
+}
+
+function studioLoopPaintTile(tile, ins) {
+	if (!tile || !tile.length) { return; }
+	var info = studioLoopInfo(ins);
+	var state = (info && info.state) || 'empty';
+	var on = !!(ins && !ins.bypassed);
+	var active = (state === 'recording');
+	var armed = (state === 'armed');
+	var playing = (state === 'playing' || state === 'overdubbing');
+	tile.toggleClass('studio_loop_recording', !!(on && active));
+	tile.toggleClass('studio_loop_armed', !!(on && armed));
+	tile.toggleClass('studio_loop_playing', !!(on && playing));
+	tile.toggleClass('studio_rack_off', !on);
+	var footHint = studioLayoutText('Record, play or stop the loop');
+	if (armed) { footHint = studioLayoutText('Wait for the bar line, or press again to cancel'); }
+	else if (active) { footHint = studioLayoutText('Finish recording and play the loop'); }
+	else if (playing) { footHint = studioLayoutText('Stop the loop'); }
+	else if (state === 'stopped') { footHint = studioLayoutText('Play the loop'); }
+	if (info && info.failed) { footHint = studioLayoutText('This browser cannot record a loop'); }
+	var lamp = studioPedalLampLabel(on);
+	tile.find('.studio_pedal_led').attr({
+		'aria-pressed': on ? 'true' : 'false',
+		title: lamp,
+		hint: lamp
+	});
+	tile.find('.studio_pedal_foot').attr({
+		'aria-pressed': (active || armed || playing) ? 'true' : 'false',
+		title: footHint,
+		hint: footHint
+	});
+	var badge = tile.find('.studio_loop_badge');
+	if (!badge.length) {
+		badge = $('<span class="studio_loop_badge" aria-hidden="true"></span>').appendTo(tile);
+	}
+	badge.text(studioLoopBadge(info));
+}
+
+// The worklet posts a state or progress message a few times a second; repaint
+// only the loop tiles, not the whole board.
+function studioLoopRepaint() {
+	$('#studio_pedalboard_rack .studio_rack_tile').each(function () {
+		var tile = $(this);
+		var ins = studioRackFind(tile.attr('channel') || studioPaletteChannel(), tile.attr('insert'), tile.attr('chain'));
+		if (studioLoopKind(ins)) { studioLoopPaintTile(tile, ins); }
+	});
+}
+
 function studioUpdatePedalLamps() {
 	// every tile on the board, painted from the insert it stands for
 	$('#studio_pedalboard_rack .studio_rack_tile').each(function () {
@@ -857,6 +979,7 @@ function studioUpdatePedalLamps() {
 		// The tile's own channel, so a lamp always reads its insert even if the
 		// selection moved while the board was still on screen.
 		var ins = studioRackFind(tile.attr('channel') || studioPaletteChannel(), tile.attr('insert'), tile.attr('chain'));
+		if (studioLoopKind(ins)) { studioLoopPaintTile(tile, ins); return; }
 		var on = !!(ins && !ins.bypassed);
 		var label = studioPedalLampLabel(on);
 		tile.toggleClass('studio_rack_off', !on);
@@ -901,6 +1024,9 @@ function studioInsertControl(ch, name, control, value, chain) {
 	var ins = studioRackFind(ch, name, chain);
 	if (!ins) { return; }
 	ins.set(control, value);
+	// The Loop's badge names its Bars setting, so a control move repaints the loop
+	// tiles (a Level move is harmless).
+	if (studioLoopKind(ins)) { studioLoopRepaint(); }
 	// A synced time or rate is resolved from the BPM before the engine hears it,
 	// and the sync string itself never travels. A manual move of the same control
 	// goes through the same resolver, which falls back to the knob when sync is
@@ -996,6 +1122,12 @@ $(document).on('click', '.studio_rack_led, #pedalboard .studio_pedal_led, #pedal
 	if (target.closest('.studio_rack_tile').length) {
 		var t = studioTileTarget(target);
 		if (!t || !t.ins) { return; }
+		// The Loop's foot is its transport, not its bypass. A remote board's
+		// adapter has no buffer on this machine, so it keeps the bypass path.
+		if (target.hasClass('studio_pedal_foot') && studioLoopKind(t.ins) && !t.ins.remote) {
+			studioLoopFootswitch(t.ch, t.name, t.chain);
+			return;
+		}
 		studioSetInsertBypass(t.ch, t.name, !t.ins.bypassed, t.chain);
 		return;
 	}
@@ -1036,6 +1168,10 @@ function studioPedalMenu(t, px, py) {
 	studioPedalMenuRow(menu, 'earlier', studioLayoutText('Move left'));
 	studioPedalMenuRow(menu, 'later', studioLayoutText('Move right'));
 	studioPedalMenuRow(menu, 'bypass', studioLayoutText(t.ins.bypassed ? 'Turn on' : 'Turn off'));
+	if (studioLoopKind(t.ins) && !t.ins.remote) {
+		studioPedalMenuRow(menu, 'loop-dub', studioLayoutText('Overdub the loop'));
+		studioPedalMenuRow(menu, 'loop-clear', studioLayoutText('Clear the loop'));
+	}
 	studioPedalMenuRow(menu, 'remove', studioLayoutText('Remove'));
 	$('body').append(menu);
 	var margin = 6;
@@ -1076,6 +1212,16 @@ $(document).on('click', '.studio_pedal_menu .studio_menu_row', function (e) {
 	}
 	else if (command === 'later') {
 		studioRackMove(t.ch, t.name, 1, t.chain);
+	}
+	else if (command === 'loop-dub' && typeof ins.loopDub === 'function') {
+		ins.loopDub();
+		studioUpdatePedalLamps();
+		studioSaver();
+	}
+	else if (command === 'loop-clear' && typeof ins.loopClear === 'function') {
+		ins.loopClear();
+		studioUpdatePedalLamps();
+		studioSaver();
 	}
 });
 

@@ -522,7 +522,10 @@ sub route {
 	# excluded by name rather than added to the plan.
 	my $engine = read_file("$root/engine/src/effect.rs");
 	my ($name_block) = $engine =~ /(pub const fn name\(self\).*?\n\s{4}\})/s;
-	my @engine_names = grep { !/^master_/ }
+	# `Loop` is the Studio socket's command-driven insert. A source board has no
+	# loop transport, so the plan does not offer it there; the Studio take and
+	# Listen paths name it directly through their own allowlist.
+	my @engine_names = grep { !/^master_/ && $_ ne 'loop' }
 		($name_block // '') =~ /InsertKind::\w+ => "([a-z0-9_]+)"/g;
 	is_deeply( \@engine_names, \@JawnOS::Audio::Plan::audio_plan_insert_names,
 		'the plan names every InsertKind the engine builds, in its own order' );
@@ -533,6 +536,7 @@ sub route {
 		while ($controls_block =~ /InsertKind::(\w+) => &\[(.*?)\],/gs) {
 			my ($kind, $list) = ($1, $2);
 			next if $kind eq 'MasterEq'; # the rack's ten bands, not a source insert
+			next if $kind eq 'Loop'; # the command-driven Studio looper, not a source insert
 			my @controls = $list =~ /"([a-z0-9_]+)"/g;
 			# A variant is CamelCase; the contract's control key is snake_case.
 			(my $key = $kind) =~ s/(?<=[a-z0-9])(?=[A-Z])/_/g;

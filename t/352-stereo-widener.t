@@ -44,8 +44,8 @@ my ($palette) = $studio =~ /palette\s*=>\s*\[\s*qw\(([^)]*)\)\s*\]/s;
 my @palette = split ' ', ($palette // '');
 my $contract = [ qw(reverb flanger phaser fuzz amp limiter tremolo stereo_panner autotune equalizer tone distortion delay compressor) ];
 is_deeply(\@palette,
-	[ @$contract, 'stereowidener', qw(harmonizer de_esser modulator pitch_shift gate slider overdrive wah chorus vibrato) ],
-	'the palette keeps every existing effect, appends the widener, then the ten newer pedals');
+	[ @$contract, 'stereowidener', qw(harmonizer de_esser modulator pitch_shift gate slider overdrive wah chorus vibrato loop) ],
+	'the palette keeps every existing effect, appends the widener, the ten newer pedals and the loop');
 unlike($studio, qr/palette_art\s*=>\s*\{[^}]*stereowidener/s,
 	'the widener takes the default drawn body rather than invented artwork');
 
@@ -93,7 +93,7 @@ like($fx, qr/\bstereowidener\s*:\s*'stereowidener'/, 'the palette name resolves 
 like($fx, qr/function studioEngineParamPost\(data, key\) \{(.*?)\n\tif \(!studioEngineIsPath/s,
 	'the engine post is the one gate every knob goes through');
 my ($gate) = $fx =~ /function studioEngineParamPost\(data, key\) \{(.*?)\n\tif \(!studioEngineIsPath/s;
-like($gate // '', qr/stereowidener/, 'the gate refuses the browser-only widener');
+like($gate // '', qr/studioEffectBrowserOnly/, 'the gate asks the browser-only table');
 unlike($gate // '', qr/stereo_panner/, 'the native panner is not gated');
 like($gate // '', qr/return;/, 'and posts nothing for them');
 

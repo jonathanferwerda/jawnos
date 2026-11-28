@@ -446,6 +446,39 @@
 		border-color: #0b4a1a;
 		box-shadow: 0 0 10px #35e05a, 0 0 3px #fff, inset 0 1px 2px #0b4a1a;
 	}
+	/* The Loop's lamp is its transport light, and its badge names the state and
+	   the length above the footswitch. The lamp keeps its bypass meaning; these
+	   states sit on top of it while the buffer is armed, recording or playing. */
+	.studio_loop_armed .studio_pedal_led {
+		background: #f0b429;
+		border-color: #6b4a05;
+		box-shadow: 0 0 8px #f0b429, inset 0 1px 2px #6b4a05;
+	}
+	.studio_loop_recording .studio_pedal_led {
+		background: #ff3b30;
+		border-color: #5a0b0b;
+		box-shadow: 0 0 12px #ff3b30, 0 0 3px #fff, inset 0 1px 2px #5a0b0b;
+	}
+	.studio_loop_badge {
+		position: absolute;
+		left: 8%;
+		right: 8%;
+		bottom: 28%;
+		z-index: 6;
+		text-align: center;
+		font-family: monospace;
+		font-size: 10px;
+		line-height: 12px;
+		color: var(--ink);
+		text-shadow: 0 1px 1px rgba(0, 0, 0, .6);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		pointer-events: none;
+	}
+	.studio_loop_armed .studio_loop_badge { color: #ffd166; }
+	.studio_loop_recording .studio_loop_badge { color: #ff8a80; }
+	.studio_loop_playing .studio_loop_badge { color: #8dffab; }
 	/* Jtune's lamp is not an effect's lamp: it is the tuner's state light - grey
 	   when it is off, amber while it listens, green in tune. */
 	.pedal[data-tuner="yes"] .studio_pedal_led {

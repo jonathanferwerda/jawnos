@@ -521,11 +521,21 @@ our $studio = {
 			{ control => 'rate', label => 'Rate' },
 			{ control => 'depth', label => 'Depth' },
 			{ control => 'sync', label => 'Sync', typed => 1, options => [ @tempo_divisions ], hint => 'A note division, milliseconds, or off' }
+		] },
+		# A performance pedal, not a circuit: the red box records the chain's input
+		# into a three-minute buffer and repeats it under the live signal. The native
+		# insert chain processes fixed blocks and keeps no buffer between them, so
+		# `loop` is browser only (studioEffectBrowserOnly in 08_effects.js). `bars` is
+		# a typed field: a whole number closes the loop on the bar grid; blank or off
+		# records until the footswitch is pressed again.
+		loop => { label => 'Loop', controls => [
+			{ control => 'bars', label => 'Bars', typed => 1, options => [ qw(off 1 2 4 8 16) ], hint => 'Bars before the loop closes, or off to record until you press it again' },
+			{ control => 'level', label => 'Level' }
 		] }
 	},
 	# The order the Add list offers them. The entries are wire names; the Add
 	# list shows each effect's label (autotune appears as JawnPitch).
-	palette => [ qw(reverb flanger phaser fuzz amp limiter tremolo stereo_panner autotune equalizer tone distortion delay compressor stereowidener harmonizer de_esser modulator pitch_shift gate slider overdrive wah chorus vibrato) ],
+	palette => [ qw(reverb flanger phaser fuzz amp limiter tremolo stereo_panner autotune equalizer tone distortion delay compressor stereowidener harmonizer de_esser modulator pitch_shift gate slider overdrive wah chorus vibrato loop) ],
 	# A palette effect with no hand-drawn artwork is drawn from the theme instead:
 	# the template gives it the same body, one knob per slider (the colours below,
 	# in control order) and a dropdown per choice, so its tile matches the artwork
@@ -552,6 +562,7 @@ our $studio = {
 		wah         => [ qw(yellow orange pink) ],
 		chorus      => [ qw(blue cyan pink) ],
 		vibrato     => [ qw(pink blue) ],
+		loop        => [ qw(red) ],
 	},
 	# One body tint per palette effect, so every drawn pedal reads as itself.
 	# The values follow the owner's associations (chorus blue, reverb red,
@@ -565,6 +576,7 @@ our $studio = {
 		distortion    => '#80838a',
 		harmonizer    => '#c67f45',
 		chorus        => '#5079ad',
+		loop          => '#b5342e',
 		flanger       => '#3f928c',
 		phaser        => '#6f72b8',
 		amp           => '#a5825c',

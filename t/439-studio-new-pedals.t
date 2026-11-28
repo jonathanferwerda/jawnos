@@ -93,8 +93,8 @@ like($studio, qr/harmonizer\s*=>\s*\{[\s\S]*?control\s*=>\s*'scale'[^}]*?Pentato
 my ($palette) = $studio =~ /palette\s*=>\s*\[\s*qw\(([^)]*)\)\s*\]/s;
 my @palette = split ' ', ($palette // '');
 my @tail = map { $_->{name} } @pedals;
-is_deeply([ @palette[ -scalar(@tail) .. -1 ] ], \@tail,
-	'the ten pedals close the Add list in the spec order');
+is_deeply([ @palette[ -scalar(@tail) - 1 .. -1 ] ], [ @tail, 'loop' ],
+	'the ten pedals keep the spec order, with the browser Loop after them');
 like($palette // '', qr/\bstereowidener\b[\s\S]*?\bharmonizer\b/, 'they follow the widener');
 for my $p (@pedals) {
 	like($palette // '', qr/(?:^|\s)\Q$p->{name}\E(?:\s|$)/, "the palette offers $p->{name}");

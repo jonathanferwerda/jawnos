@@ -267,6 +267,20 @@ sub audio_engine_param {
 	return audio_engine_command($request);
 }
 
+# One Loop pedal transport action on a take or a Listen strip:
+# `{"cmd":"loop","action":"record","track":0,"length":8.0,"delay":0.0}`.
+# `length` and `delay` are seconds; the engine converts them at its own rate.
+# A `record` carries both; every other action is the command alone.
+sub audio_engine_loop {
+	my ($track, $action, $length, $delay, $target) = @_;
+	my $request = { cmd => 'loop', action => $action };
+	$request->{'track'} = $track if defined $track && length $track;
+	$request->{'length'} = $length if defined $length;
+	$request->{'delay'} = $delay if defined $delay;
+	$request->{'target'} = $target if defined $target && length $target;
+	return audio_engine_command($request);
+}
+
 # Live monitoring on one input: `{"cmd":"listen","channel":1,"gain":0.8,
 # "pan":0,"inserts":["tone"]}`. The channel is an input number the route has
 # already narrowed to 0 (microphone) or 1 (instrument); no device name is

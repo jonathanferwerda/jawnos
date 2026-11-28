@@ -486,6 +486,9 @@ function studioSetInsert(ch, name, on, chain) {
 	list.forEach(function (ins, i) { if (ins.name == name) { at = i; } });
 	if (on && at == -1) {
 		var ins = studioInsert(studioContext(), name);
+		// The insert's own channel and chain, so the Loop can address the engine's
+		// take or Listen strip without reading the board's current selection.
+		ins.loopContext = { ch: ch, chain: out ? 'out' : 'in' };
 		list.push(ins);
 		byName[name] = ins;
 	}
@@ -1505,7 +1508,7 @@ function studioEngineTrackPlan() {
 		if (channel && channel.inserts) {
 			channel.inserts.forEach(function (ins) {
 				if (!ins || ins.bypassed) { return; }
-				// A browser-only insert (Stereo Widener, Stereo Panner) has no native
+				// A browser-only insert (Stereo Widener, Loop) has no native
 				// implementation, so sending its name refuses the whole take.
 				if (typeof studioEffectBrowserOnly === 'function' ? studioEffectBrowserOnly(ins.name) : studioEffectKind(ins.name) === 'stereowidener') { return; }
 				inserts.push(studioEffectKind(ins.name));

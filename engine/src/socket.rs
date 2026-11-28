@@ -1222,6 +1222,55 @@ fn chain_parameter(name: &str, has_insert: impl Fn(&str) -> bool) -> Result<Para
     Ok(parameter)
 }
 
+/// The loop command words, as the effect's `command` codes.
+fn loop_action_code(action: &str) -> Option<f32> {
+    use jawn_audio::effect;
+    Some(match action {
+        "record" => effect::CMD_RECORD,
+        "finish" => effect::CMD_FINISH,
+        "stop" => effect::CMD_STOP,
+        "play" => effect::CMD_PLAY,
+        "dub" => effect::CMD_DUB,
+        "clear" => effect::CMD_CLEAR,
+        "cancel" => effect::CMD_CANCEL,
+        _ => return None,
+    })
+}
+
+/// A non-negative seconds field, bounded so a hostile value cannot ask the
+/// effect to wait or record forever. The effect clamps again.
+fn loop_seconds(object: &Object, key: &str, max: f32) -> Result<f32, String> {
+    match get(object, key) {
+        None | Some(Value::Null) => Ok(0.0),
+        Some(Value::Num(value)) if value.is_finite() && *value >= 0.0 => {
+            Ok((*value as f32).min(max))
+        }
+        _ => Err(format!(
+            "\"{key}\" must be a non-negative finite number of seconds"
+        )),
+    }
+}
+
+/// Queue one loop transport action. A recording carries its length and delay
+/// first, in the same ring as the knobs, so the effect reads the take it was
+/// sent with; every other action is the command alone.
+fn queue_loop(
+    queue: &ParamQueue,
+    track: usize,
+    record: bool,
+    length: f32,
+    delay: f32,
+    command: f32,
+) -> bool {
+    if record {
+        queue.push(track, ParamName::LoopLength, length)
+            && queue.push(track, ParamName::LoopDelay, delay)
+            && queue.push(track, ParamName::LoopCommand, command)
+    } else {
+        queue.push(track, ParamName::LoopCommand, command)
+    }
+}
+
 /// The optional `volume` a bind may carry: the phone channel's gain as a
 /// percentage, which is how `JawnOS::Sco::Mixer::playback_volume` reports it and
 /// how the helper's `pacat --volume` spells it. It is clamped the way the mixer
@@ -1709,6 +1758,7 @@ impl Server {
             "gateway" => Action::Reply(self.gateway_command(&object)),
             "unpatch" => Action::Reply(self.unpatch_line()),
             "param" => Action::Reply(self.param(&object)),
+            "loop" => Action::Reply(self.loop_command(&object)),
             "status" => Action::Reply(self.status_line()),
             "stop" => Action::Reply(self.stop_line()),
             "quit" => Action::Quit("{\"ok\":true}".to_string()),
@@ -2172,6 +2222,105 @@ impl Server {
         format!(
             "{{\"ok\":true,\"target\":\"listen\",\"name\":\"{}\"}}",
             jawn_audio::loopback::json_escape(name)
+        )
+    }
+
+    /// `{"cmd":"loop","action":"record","track":0,"length":8.0,"delay":0.0}`:
+    /// one Loop pedal transport action on a take or a Listen strip. The length
+    /// and delay are seconds; the effect converts them at its own rate. A
+    /// record carries both fields, queued before the command, so the effect
+    /// reads the take it was sent with. A listen has one strip, so
+    /// `"target":"listen"` selects it and `track` is not used.
+    fn loop_command(&mut self, object: &Object) -> String {
+        let action = match get(object, "action") {
+            Some(Value::Str(action)) => action.as_str(),
+            _ => {
+                return error_line(
+                    "loop needs \"action\": record, finish, stop, play, dub, clear or cancel",
+                )
+            }
+        };
+        let command = match loop_action_code(action) {
+            Some(command) => command,
+            None => {
+                return error_line(
+                    "choose a loop action: record, finish, stop, play, dub, clear or cancel",
+                )
+            }
+        };
+        let length = match loop_seconds(object, "length", jawn_audio::effect::Loop::MAX_SECONDS) {
+            Ok(value) => value,
+            Err(error) => return error_line(&error),
+        };
+        let delay = match loop_seconds(
+            object,
+            "delay",
+            jawn_audio::effect::Loop::MAX_DELAY_SECONDS,
+        ) {
+            Ok(value) => value,
+            Err(error) => return error_line(&error),
+        };
+        		let record = action == "record";
+
+        		let target = match get(object, "target") {
+        			None | Some(Value::Null) => "take",
+        			Some(Value::Str(target)) if target == "take" || target == "listen" => target.as_str(),
+        			_ => return error_line("\"target\" must be \"take\" or \"listen\""),
+        		};
+
+        		if target == "listen" {
+            let session = match &self.listen {
+                Some(session) if session.is_listening() => session,
+                _ => return error_line("no listen is running"),
+            };
+            if !session
+                .snapshot()
+                .inserts
+                .split(',')
+                .any(|entry| entry == "loop")
+            {
+                return error_line("no loop insert on the listen strip");
+            }
+            if !queue_loop(&session.params, 0, record, length, delay, command) {
+                return error_line("the parameter queue is full; try again next block");
+            }
+            return format!(
+                "{{\"ok\":true,\"target\":\"listen\",\"action\":\"{}\"}}",
+                jawn_audio::loopback::json_escape(action)
+            );
+        }
+
+        let running = match &self.current {
+            Some(running) if running.is_recording() => running,
+            _ => return error_line("no take is running"),
+        };
+        let track = match get(object, "track") {
+            Some(Value::Num(value))
+                if value.is_finite() && *value >= 0.0 && value.fract() == 0.0 =>
+            {
+                *value as usize
+            }
+            _ => return error_line("loop needs \"track\": a 0-based track number"),
+        };
+        let snapshot = running.snapshot();
+        let count = snapshot.tracks.len();
+        if track >= count {
+            return error_line(&format!("no track {track} (the take has {count})"));
+        }
+        if !snapshot.tracks[track]
+            .inserts
+            .split(',')
+            .any(|entry| entry == "loop")
+        {
+            return error_line("no loop insert on that track");
+        }
+        if !queue_loop(&running.params, track, record, length, delay, command) {
+            return error_line("the parameter queue is full; try again next block");
+        }
+        format!(
+            "{{\"ok\":true,\"target\":\"take\",\"track\":{},\"action\":\"{}\"}}",
+            track,
+            jawn_audio::loopback::json_escape(action)
         )
     }
 
@@ -10046,6 +10195,47 @@ break"}"#).is_err());
             stereo.iter().all(|sample| sample.abs() <= ceiling + 1e-3),
             "the queued ceiling did not reach the limiter"
         );
+    }
+
+    #[test]
+    fn a_socket_loop_command_queues_its_transport() {
+        let mut server = socket_server();
+        let params = Arc::new(ParamQueue::new());
+        server.current = Some(running(take_status("loop"), Arc::clone(&params)));
+
+        // A record carries the length and delay before the command, in the
+        // same ring the knobs use, so the effect reads the take it was sent.
+        let line = reply(server.handle(
+            r#"{"cmd":"loop","action":"record","track":0,"length":8.0,"delay":0.25}"#,
+        ));
+        assert!(line.contains("\"target\":\"take\""), "{line}");
+        assert_eq!(params.pop(), Some((0, ParamName::LoopLength, 8.0)));
+        assert_eq!(params.pop(), Some((0, ParamName::LoopDelay, 0.25)));
+        assert_eq!(params.pop(), Some((0, ParamName::LoopCommand, 1.0)));
+
+        // Every other action is the command alone.
+        let line = reply(server.handle(r#"{"cmd":"loop","action":"play","track":0}"#));
+        assert!(line.contains("\"action\":\"play\""), "{line}");
+        assert_eq!(params.pop(), Some((0, ParamName::LoopCommand, 4.0)));
+
+        // A record without a length is a free take, and still queues all three.
+        let line = reply(server.handle(r#"{"cmd":"loop","action":"record","track":0}"#));
+        assert!(line.contains("\"ok\":true"), "{line}");
+        assert_eq!(params.pop(), Some((0, ParamName::LoopLength, 0.0)));
+        assert_eq!(params.pop(), Some((0, ParamName::LoopDelay, 0.0)));
+        assert_eq!(params.pop(), Some((0, ParamName::LoopCommand, 1.0)));
+
+        for (line, needle) in [
+            (r#"{"cmd":"loop","action":"wobble","track":0}"#, "loop action"),
+            (r#"{"cmd":"loop","action":"record","track":4}"#, "no track 4"),
+            (
+                r#"{"cmd":"loop","action":"play","track":0,"target":"monitor"}"#,
+                "\"ok\":false",
+            ),
+        ] {
+            let answer = reply(server.handle(line));
+            assert!(answer.contains(needle), "{line}: {answer}");
+        }
     }
 
     #[test]

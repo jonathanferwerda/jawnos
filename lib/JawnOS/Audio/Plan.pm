@@ -97,6 +97,9 @@ our $audio_plan_max_player_buffer = 2_000;
 # `stereowidener` is deliberately absent: a mid/side matrix needs an L/R pair the
 # engine's mono insert chain does not hold, so the browser owns it and the
 # engine's `InsertKind::parse` refuses the name (engine/src/effect.rs).
+
+# `loop` is absent too: its Record/Play/Stop is the Studio socket's `loop`
+# command, and a source board has no loop transport to drive.
 # `stereo_panner` is native: its `rate`, `depth` and `shape` configure the
 # channel's pan LFO, so the mono chain stays mono and the pan stage does the
 # panning. `sync` is absent everywhere: a tempo division is a page string

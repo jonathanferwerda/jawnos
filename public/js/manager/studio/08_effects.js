@@ -2,9 +2,10 @@
 // Studio inserts - the browser side of the shared effect contract
 // ===========================================================================
 // docs/studio-effects.md is the contract with the native engine: the same
-// names, the same controls, the same 0..100 sliders. Stereo Widener is the one
-// deliberate exception - it is browser only (see its builder below). This part
-// builds every insert studioInsert() can hand back. Each builder returns
+// names, the same controls, the same 0..100 sliders. Stereo Widener and Loop are
+// the two deliberate exceptions - both are browser only (see their builders
+// below). This part builds every insert studioInsert() can hand back. Each
+// builder returns
 //
 //   { name, input, output, set(control, value), setBypass(on), bypassed }
 //
@@ -154,10 +155,12 @@ function studioEffectNatural(kind, control, value) {
 	}
 }
 
-// The one browser-only insert needs an L/R pair the engine's mono insert chain
-// does not hold. A native take and a native listen omit it rather than
-// refusing the whole chain (engine/src/effect.rs). The stereo panner is native:
-// its insert hands the channel a pan LFO (engine/src/effect/stereo_panner.rs).
+// The one browser-only insert: the Stereo Widener needs an L/R pair the
+// engine's mono insert chain does not hold. A native take and a native listen
+// omit it rather than refusing the whole chain (engine/src/effect.rs). The
+// stereo panner is native: its insert hands the channel a pan LFO
+// (engine/src/effect/stereo_panner.rs). The Loop is native too, as a stateful
+// `Loop` insert; its transport travels as the socket's `loop` command.
 function studioEffectBrowserOnly(name) {
 	var kind = studioEffectKind(name);
 	return kind === 'stereowidener';
@@ -350,10 +353,12 @@ var studioEngineParamErrorShown = false;
 // One POST per knob per 150 ms, like the patchbay faders: a drag is a handful
 // of engine commands, not one per pixel.
 function studioEngineParamPost(data, key) {
-	// The browser-only width insert needs an L/R pair the engine's mono insert
-	// chain does not hold, so a take neither arms nor moves it. The sync string
-	// is the page's too: the engine is sent the resolved time or rate instead.
-	if (data && /^(?:master_)?stereowidener\./.test(String(data.name || ''))) { return; }
+	// The browser-only widener needs an L/R pair the engine's insert chain
+	// does not hold, so a take neither arms nor moves it. The sync string and
+	// the Loop's bar count are the page's too: the loop's length travels as
+	// seconds with its transport command.
+	if (data && /^loop\.bars$/.test(String(data.name || ''))) { return; }
+	if (data && studioEffectBrowserOnly(String(data.name || '').split('.')[0])) { return; }
 	if (data && /\.sync$/.test(String(data.name || ''))) { return; }
 	// A direct-USB or native bridge owns the capture and its own plan; it has no
 	// engine socket to address, so a knob move is not posted into a refusal.
@@ -383,6 +388,45 @@ function studioEngineParamPost(data, key) {
 			}
 		});
 	}, 150);
+}
+
+// One Loop pedal transport action on the engine's own buffer. A take or a
+// Listen carries the loop in its In chain; an Out-chain loop is the browser's
+// playback effect and has no engine transport to drive. The command is one
+// request because the engine queues the length and delay before it.
+var studioLoopEngineErrorShown = false;
+function studioLoopEngineSend(context, command, plan) {
+	if (!context || String(context.chain) !== 'in') { return; }
+	if (typeof studioEngineIsPath !== 'function' || !studioEngineIsPath()) { return; }
+	var session = (typeof studioEngineParamSession === 'function') ? studioEngineParamSession() : '';
+	if (!session) { return; }
+	var data = { action: 'loop', command: command };
+	if (plan) {
+		data.length = isFinite(plan.seconds) ? Math.max(0, Number(plan.seconds)) : 0;
+		data.delay = isFinite(plan.delay) ? Math.max(0, Number(plan.delay)) : 0;
+	}
+	if (session === 'listen') { data.target = 'listen'; }
+	else { data.track = studioEngineTrackIndex(context.ch); }
+	$.ajax({
+		url: '/manager/studio/take',
+		type: 'POST',
+		data: data,
+		dataType: 'json',
+		success: function (answer) {
+			answer = (typeof studioEngineAnswer === 'function') ? studioEngineAnswer(answer) : (answer || {});
+			if (answer.ok === true) { studioLoopEngineErrorShown = false; return; }
+			if (!studioLoopEngineErrorShown && typeof studioEngineShowError === 'function') {
+				studioLoopEngineErrorShown = true;
+				studioEngineShowError(answer.error || studioEffectText('the audio engine did not answer'));
+			}
+		},
+		error: function () {
+			if (!studioLoopEngineErrorShown && typeof studioEngineShowError === 'function') {
+				studioLoopEngineErrorShown = true;
+				studioEngineShowError(studioEffectText('the audio engine did not answer'));
+			}
+		}
+	});
 }
 
 // One knob of a track's insert: the track is the 0-based engine track, the
@@ -516,7 +560,8 @@ function studioEffectShell(ctx, name) {
 	return fx;
 }
 
-// The typed controls the page keeps as text. Only the tempo sync field today.
+// The typed controls the page keeps as text. The tempo sync fields and the
+// Loop's Bars count, which accepts any whole number rather than a closed list.
 var studioEffectTypedControls = {
 	'delay.sync': 1,
 	'flanger.sync': 1,
@@ -527,7 +572,8 @@ var studioEffectTypedControls = {
 	'slider.sync': 1,
 	'wah.sync': 1,
 	'chorus.sync': 1,
-	'vibrato.sync': 1
+	'vibrato.sync': 1,
+	'loop.bars': 1
 };
 
 function studioEffectTyped(kind, control) {
@@ -2732,6 +2778,411 @@ function studioEffectVibrato(ctx, name) {
 	return fx;
 }
 
+// ---- the loop pedal --------------------------------------------------------
+// A performance pedal, not a circuit: it records the insert's input into a
+// three-minute buffer and repeats it under the live signal. The engine's insert
+// chain processes fixed blocks and keeps nothing between them, so the loop is
+// browser only like the Stereo Widener (studioEffectBrowserOnly). The inline
+// AudioWorklet owns both sides of the buffer, so capture and playback share one
+// sample clock; before the module loads, and on an offline render, the builder
+// is a plain pass-through.
+var studioLoopMaxSeconds = 180;
+
+var studioLoopWorkletSource = [
+	"class JawnosLoopProcessor extends AudioWorkletProcessor {",
+	"  constructor() {",
+	"    super();",
+	"    this.maxFrames = Math.floor(180 * sampleRate);",
+	"    this.buf = null;",
+	"    this.frames = 0;",
+	"    this.state = 'empty';",
+	"    this.pos = 0;",
+	"    this.write = 0;",
+	"    this.level = 1;",
+	"    this.armRemaining = 0;",
+	"    this.recordFrames = 0;",
+	"    this.sincePost = 0;",
+	"    this.port.onmessage = (e) => {",
+	"      const d = e.data || {};",
+	"      if (d.cmd === 'record') { this.arm(d); }",
+	"      else if (d.cmd === 'finish') { this.finish(); }",
+	"      else if (d.cmd === 'stop') { this.stop(); }",
+	"      else if (d.cmd === 'play') { this.play(); }",
+	"      else if (d.cmd === 'dub') { this.dub(); }",
+	"      else if (d.cmd === 'cancel') { this.cancel(); }",
+	"      else if (d.cmd === 'clear') { this.clear(); }",
+	"      else if (d.cmd === 'level') { this.setLevel(d.value); }",
+	"    };",
+	"  }",
+	"  setLevel(value) {",
+	"    const n = Number(value);",
+	"    this.level = isFinite(n) ? Math.max(0, Math.min(1.5, n)) : 1;",
+	"  }",
+	"  alloc() {",
+	"    if (!this.buf) { this.buf = [ new Float32Array(this.maxFrames), new Float32Array(this.maxFrames) ]; }",
+	"  }",
+	"  post(progress) {",
+	"    this.port.postMessage({",
+	"      type: progress ? 'progress' : 'state',",
+	"      state: this.state, frames: this.frames, write: this.write,",
+	"      maxFrames: this.maxFrames, recordFrames: this.recordFrames",
+	"    });",
+	"  }",
+	"  arm(d) {",
+	"    this.alloc();",
+	"    this.frames = 0;",
+	"    this.pos = 0;",
+	"    this.write = 0;",
+	"    const want = Math.round(Number(d.frames) || 0);",
+	"    this.recordFrames = want > 0 ? Math.min(this.maxFrames, want) : 0;",
+	"    const at = Number(d.at);",
+	"    const ahead = isFinite(at) ? Math.max(0, Math.round((at - currentTime) * sampleRate)) : 0;",
+	"    if (ahead > 0) {",
+	"      this.armRemaining = ahead;",
+	"      this.state = 'armed';",
+	"      this.post(false);",
+	"    }",
+	"    else {",
+	"      this.armRemaining = 0;",
+	"      this.begin();",
+	"    }",
+	"  }",
+	"  begin() {",
+	"    this.state = 'recording';",
+	"    this.write = 0;",
+	"    this.frames = 0;",
+	"    this.pos = 0;",
+	"    this.post(false);",
+	"  }",
+	"  finish() {",
+	"    this.armRemaining = 0;",
+	"    if (this.state === 'recording' && this.write > 0) {",
+	"      this.frames = this.write;",
+	"      this.pos = 0;",
+	"      this.state = 'playing';",
+	"    }",
+	"    else if (this.state === 'recording') {",
+	"      this.frames = 0;",
+	"      this.state = 'empty';",
+	"    }",
+	"    else if (this.state === 'armed') {",
+	"      this.state = this.frames > 0 ? 'stopped' : 'empty';",
+	"    }",
+	"    else if (this.state === 'overdubbing') {",
+	"      this.state = 'playing';",
+	"    }",
+	"    this.post(false);",
+	"  }",
+	"  stop() {",
+	"    this.armRemaining = 0;",
+	"    if (this.state === 'recording') {",
+	"      this.frames = this.write;",
+	"      this.write = 0;",
+	"      this.pos = 0;",
+	"      this.state = this.frames > 0 ? 'stopped' : 'empty';",
+	"    }",
+	"    else if (this.state === 'playing' || this.state === 'overdubbing' || this.state === 'armed') {",
+	"      this.pos = 0;",
+	"      this.state = this.frames > 0 ? 'stopped' : 'empty';",
+	"    }",
+	"    this.post(false);",
+	"  }",
+	"  play() {",
+	"    if (this.frames > 0) {",
+	"      this.pos = 0;",
+	"      this.state = 'playing';",
+	"      this.post(false);",
+	"    }",
+	"  }",
+	"  dub() {",
+	"    if (this.frames > 0) {",
+	"      if (this.state !== 'playing' && this.state !== 'overdubbing') { this.pos = 0; }",
+	"      this.state = 'overdubbing';",
+	"      this.post(false);",
+	"    }",
+	"  }",
+	"  cancel() {",
+	"    this.armRemaining = 0;",
+	"    this.write = 0;",
+	"    this.pos = 0;",
+	"    this.state = this.frames > 0 ? 'stopped' : 'empty';",
+	"    this.post(false);",
+	"  }",
+	"  clear() {",
+	"    this.buf = null;",
+	"    this.frames = 0;",
+	"    this.write = 0;",
+	"    this.pos = 0;",
+	"    this.armRemaining = 0;",
+	"    this.recordFrames = 0;",
+	"    this.state = 'empty';",
+	"    this.post(false);",
+	"  }",
+	"  process(inputs, outputs) {",
+	"    const input = inputs[0] || [];",
+	"    const output = outputs[0] || [];",
+	"    const frames = (output.length && output[0]) ? output[0].length : 128;",
+	"    const left = input[0];",
+	"    const right = input.length > 1 ? input[1] : input[0];",
+	"    for (let i = 0; i < frames; i++) {",
+	"      const l = left ? left[i] : 0;",
+	"      const r = right ? right[i] : l;",
+	"      let oL = l;",
+	"      let oR = r;",
+	"      if (this.armRemaining > 0) {",
+	"        this.armRemaining--;",
+	"        if (this.armRemaining === 0) { this.begin(); }",
+	"      }",
+	"      if (this.armRemaining === 0) {",
+	"        if (this.state === 'recording' && this.buf) {",
+	"          this.buf[0][this.write] = l;",
+	"          this.buf[1][this.write] = r;",
+	"          this.write++;",
+	"          if (this.recordFrames > 0 && this.write >= this.recordFrames) {",
+	"            this.frames = this.recordFrames;",
+	"            this.write = this.recordFrames;",
+	"            this.pos = 0;",
+	"            this.state = 'playing';",
+	"            this.post(false);",
+	"          }",
+	"          else if (this.recordFrames === 0 && this.write >= this.maxFrames) {",
+	"            this.frames = this.maxFrames;",
+	"            this.write = this.maxFrames;",
+	"            this.pos = 0;",
+	"            this.state = 'playing';",
+	"            this.post(false);",
+	"          }",
+	"        }",
+	"        else if ((this.state === 'playing' || this.state === 'overdubbing') && this.frames > 0) {",
+	"          const p = this.pos;",
+	"          oL = l + this.buf[0][p] * this.level;",
+	"          oR = r + this.buf[1][p] * this.level;",
+	"          if (this.state === 'overdubbing') {",
+	"            const nl = this.buf[0][p] + l * 0.75;",
+	"            const nr = this.buf[1][p] + r * 0.75;",
+	"            this.buf[0][p] = nl > 1 ? 1 : (nl < -1 ? -1 : nl);",
+	"            this.buf[1][p] = nr > 1 ? 1 : (nr < -1 ? -1 : nr);",
+	"          }",
+	"          this.pos = (p + 1) % this.frames;",
+	"        }",
+	"      }",
+	"      if (output[0]) { output[0][i] = oL; }",
+	"      if (output[1]) { output[1][i] = oR; }",
+	"      for (let c = 2; c < output.length; c++) {",
+	"        const more = input[c] || input[0];",
+	"        output[c][i] = more ? more[i] : 0;",
+	"      }",
+	"    }",
+	"    this.sincePost += frames;",
+	"    if (this.sincePost >= sampleRate * 0.1) {",
+	"      this.sincePost = 0;",
+	"      if (this.state !== 'empty' && this.state !== 'stopped') { this.post(true); }",
+	"    }",
+	"    return true;",
+	"  }",
+	"}",
+	"registerProcessor('jawnos-loop', JawnosLoopProcessor);"
+].join('\n');
+
+// A whole bar count from the typed field. Blank, `off`, `free`, `none` and junk
+// all mean "record until the footswitch is pressed again".
+function studioLoopPedalBars(value) {
+	var s = String(value === undefined || value === null ? '' : value).trim().toLowerCase();
+	if (!s || s === 'off' || s === 'free' || s === 'none') { return 0; }
+	if (!/^\d+$/.test(s)) { return 0; }
+	var n = parseInt(s, 10);
+	return n > 0 ? n : 0;
+}
+
+// The next loop's length: whole bars at the song's tempo and signature, capped
+// at the three-minute buffer. Free mode reports no frames and lets the worklet
+// run to the cap.
+function studioLoopRecordPlan(fx, ctx) {
+	var bars = studioLoopPedalBars(fx && fx.values ? fx.values.bars : '');
+	var bar = (typeof studioBarSeconds === 'function') ? studioBarSeconds() : 2;
+	var rate = (ctx && ctx.sampleRate) ? ctx.sampleRate : 48000;
+	var seconds = bars > 0 ? bars * bar : 0;
+	var capped = seconds > studioLoopMaxSeconds;
+	if (capped) { seconds = studioLoopMaxSeconds; }
+	return {
+		bars: bars, barSeconds: bar, capped: capped, seconds: seconds,
+		frames: seconds > 0 ? Math.round(seconds * rate) : 0
+	};
+}
+
+// When a bar count is set and the transport is running, the loop starts on the
+// next bar line. A stopped transport has no bar grid to wait for, so it starts
+// at once; the next process block after the command is the first sample.
+function studioLoopStartTime(ctx) {
+	if (!ctx) { return 0; }
+	var now = ctx.currentTime;
+	if (typeof mixer === 'undefined' || !mixer || !mixer['time']) { return now; }
+	var status = mixer['time']['status'];
+	if (status !== 'play' && status !== 'record') { return now; }
+	var seg = (typeof studioAudio !== 'undefined' && studioAudio) ? studioAudio.playSeg : null;
+	if (!seg || typeof studioBarSeconds !== 'function') { return now; }
+	var pos = seg.pos0 + (now - seg.ctx0);
+	var bar = studioBarSeconds();
+	if (!(bar > 0)) { return now; }
+	var at = Math.ceil(pos / bar - 1e-6) * bar;
+	var delay = at - pos;
+	if (!(delay > 0.005)) { delay = 0; }
+	return now + delay;
+}
+
+// One module per context: two loop pedals share the load, and the promise is
+// cached on the context so the processor name is registered once. An offline
+// render has no user to press the footswitch, so it keeps the pass-through.
+function studioLoopWorkletReady(ctx) {
+	if (!ctx || !ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') { return null; }
+	if (typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext) { return null; }
+	if (ctx.jawnosLoopWorklet) { return ctx.jawnosLoopWorklet; }
+	var url;
+	try {
+		url = URL.createObjectURL(new Blob([studioLoopWorkletSource], { type: 'application/javascript' }));
+	}
+	catch (e) { return null; }
+	ctx.jawnosLoopWorklet = ctx.audioWorklet.addModule(url).then(
+		function () { try { URL.revokeObjectURL(url); } catch (e) {} return true; },
+		function () { return false; }
+	);
+	return ctx.jawnosLoopWorklet;
+}
+
+function studioEffectLoop(ctx, name) {
+	var fx = studioEffectShell(ctx, name || 'loop');
+	var loop = {
+		node: null, ready: false, failed: false, dead: false, wantFoot: false,
+		state: 'empty', frames: 0, write: 0, targetFrames: 0, targetBars: 0,
+		barSeconds: 0, capped: false, level: 1,
+		maxFrames: Math.floor(studioLoopMaxSeconds * ((ctx && ctx.sampleRate) ? ctx.sampleRate : 48000)),
+		pending: []
+	};
+	// The input passes through while the module loads, so adding a loop never
+	// silences the track and an offline export hears the dry signal.
+	try { fx.input.connect(fx.wet); } catch (e) {}
+	var send = function (message) {
+		if (loop.dead) { return; }
+		if (loop.node) { try { loop.node.port.postMessage(message); } catch (e) {} return; }
+		if (!loop.failed) { loop.pending.push(message); }
+	};
+	var paint = function () {
+		if (loop.dead) { return; }
+		if (typeof studioLoopRepaint === 'function') { studioLoopRepaint(); }
+	};
+	var onMessage = function (e) {
+		var d = e.data || {};
+		if (d.type !== 'state' && d.type !== 'progress') { return; }
+		if (typeof d.state === 'string') { loop.state = d.state; }
+		if (typeof d.frames === 'number') { loop.frames = d.frames; }
+		if (typeof d.write === 'number') { loop.write = d.write; }
+		if (typeof d.maxFrames === 'number' && d.maxFrames > 0) { loop.maxFrames = d.maxFrames; }
+		paint();
+	};
+	fx.setters['level'] = function (v) {
+		loop.level = studioEffectNatural('loop', 'level', v);
+		send({ cmd: 'level', value: loop.level });
+	};
+	fx.setters['bars'] = function (v) { loop.targetBars = studioLoopPedalBars(v); };
+	fx.set('bars', 'off');
+	fx.set('level', 80);
+	fx.loopState = function () { return loop.state; };
+	fx.loopInfo = function () {
+		return {
+			state: loop.state, frames: loop.frames, write: loop.write,
+			maxFrames: loop.maxFrames, targetFrames: loop.targetFrames,
+			bars: loop.targetBars, barSeconds: loop.barSeconds, capped: loop.capped,
+			sampleRate: (ctx && ctx.sampleRate) ? ctx.sampleRate : 48000,
+			ready: loop.ready, failed: loop.failed
+		};
+	};
+	fx.loopContext = null;
+	fx.loopEngine = function (command, plan) {
+		// A bypassed insert is not in the engine's armed chain, so there is no
+		// buffer there to drive; the browser's own state still moves.
+		if (fx.bypassed) { return; }
+		if (typeof studioLoopEngineSend === 'function') { studioLoopEngineSend(fx.loopContext, command, plan); }
+	};
+	fx.loopRecord = function () {
+		var plan = studioLoopRecordPlan(fx, ctx);
+		// A bar count locks the start to the next bar line; free mode starts at once.
+		var at = plan.bars > 0 ? studioLoopStartTime(ctx) : ((ctx && ctx.currentTime) || 0);
+		loop.targetFrames = plan.frames;
+		loop.targetBars = plan.bars;
+		loop.barSeconds = plan.barSeconds;
+		loop.capped = plan.capped;
+		loop.frames = 0;
+		loop.write = 0;
+		// Optimistic, so a second press before the worklet's answer cannot start a
+		// second recording; the worklet's state message corrects 'armed'.
+		loop.state = (at > ((ctx && ctx.currentTime) || 0) + 0.05) ? 'armed' : 'recording';
+		send({ cmd: 'record', frames: plan.frames, at: at });
+		var now = (ctx && ctx.currentTime) || 0;
+		fx.loopEngine('record', { seconds: plan.seconds, delay: Math.max(0, at - now) });
+		paint();
+	};
+	fx.loopFoot = function () {
+		if (!loop.ready) { loop.wantFoot = true; return; }
+		if (loop.state === 'empty') { fx.loopRecord(); return; }
+		if (loop.state === 'armed') { loop.state = 'empty'; send({ cmd: 'cancel' }); fx.loopEngine('cancel'); paint(); return; }
+		if (loop.state === 'recording') { loop.state = 'playing'; send({ cmd: 'finish' }); fx.loopEngine('finish'); paint(); return; }
+		if (loop.state === 'playing' || loop.state === 'overdubbing') {
+			loop.state = 'stopped'; send({ cmd: 'stop' }); fx.loopEngine('stop'); paint(); return;
+		}
+		if (loop.state === 'stopped') { loop.state = 'playing'; send({ cmd: 'play' }); fx.loopEngine('play'); paint(); }
+	};
+	fx.loopDub = function () {
+		if (loop.frames > 0) { loop.state = 'overdubbing'; send({ cmd: 'dub' }); fx.loopEngine('dub'); paint(); }
+	};
+	fx.loopClear = function () {
+		loop.state = 'empty';
+		loop.frames = 0;
+		loop.write = 0;
+		loop.targetFrames = 0;
+		send({ cmd: 'clear' });
+		fx.loopEngine('clear');
+		paint();
+	};
+	fx.destroy = function () {
+		loop.dead = true;
+		if (loop.node) {
+			try { loop.node.port.postMessage({ cmd: 'clear' }); } catch (e) {}
+			try { loop.node.disconnect(); } catch (e) {}
+			loop.node = null;
+		}
+		try { fx.input.disconnect(fx.wet); } catch (e) {}
+	};
+	var ready = studioLoopWorkletReady(ctx);
+	if (!ready) {
+		loop.failed = true;
+	}
+	else {
+		ready.then(function (loaded) {
+			if (loop.dead) { return; }
+			if (!loaded) { loop.failed = true; paint(); return; }
+			var node;
+			try {
+				node = new AudioWorkletNode(ctx, 'jawnos-loop', {
+					numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
+					channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers'
+				});
+			}
+			catch (e) { loop.failed = true; paint(); return; }
+			try { fx.input.disconnect(fx.wet); } catch (e) {}
+			fx.input.connect(node);
+			node.connect(fx.wet);
+			loop.node = node;
+			loop.ready = true;
+			node.port.onmessage = onMessage;
+			loop.pending.forEach(function (message) { try { node.port.postMessage(message); } catch (e) {} });
+			loop.pending = [];
+			if (loop.wantFoot) { loop.wantFoot = false; fx.loopFoot(); }
+			paint();
+		});
+	}
+	return fx;
+}
+
 // ---- the synth pedal -------------------------------------------------------
 
 function studioEffectSynth(ctx, name) {
@@ -2857,6 +3308,9 @@ var studioEffectAliases = {
 	wah: 'wah',
 	chorus: 'chorus',
 	vibrato: 'vibrato',
+	// Browser only: a performance buffer the engine's stateless insert chain
+	// cannot hold. The palette name is its own kind.
+	loop: 'loop',
 	JawnSynth: 'synth',
 	master_comp: 'compressor',
 	master_eq: 'equalizer',
@@ -2894,6 +3348,8 @@ var studioEffectBuilders = {
 	wah: studioEffectWah,
 	chorus: studioEffectChorus,
 	vibrato: studioEffectVibrato,
+	// Browser only: the looping performance buffer (studioEffectLoop).
+	loop: studioEffectLoop,
 	synth: studioEffectSynth,
 	// The master rack's ten-band graphic EQ is its own builder, under its exact
 	// wire name; the alias table still maps it to the track equalizer's kind for

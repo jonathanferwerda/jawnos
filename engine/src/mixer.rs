@@ -83,6 +83,16 @@ impl ParamName {
     pub const ReverbMix: Self = Self::from_insert(InsertKind::Reverb, 0);
     #[allow(non_upper_case_globals)]
     pub const ReverbVolume: Self = Self::from_insert(InsertKind::Reverb, 1);
+    /// The Loop's four wire controls: its playback level and the three fields
+    /// of the socket's loop transport (`length`, `delay`, `command`).
+    #[allow(non_upper_case_globals)]
+    pub const LoopLevel: Self = Self::from_insert(InsertKind::Loop, 0);
+    #[allow(non_upper_case_globals)]
+    pub const LoopLength: Self = Self::from_insert(InsertKind::Loop, 1);
+    #[allow(non_upper_case_globals)]
+    pub const LoopDelay: Self = Self::from_insert(InsertKind::Loop, 2);
+    #[allow(non_upper_case_globals)]
+    pub const LoopCommand: Self = Self::from_insert(InsertKind::Loop, 3);
 
     const fn strip(control: u8) -> Self {
         Self(((STRIP_KIND as u16) << KIND_SHIFT) | control as u16)
