@@ -117,5 +117,10 @@ my $gallery = subs::voice_funnel_verbs({ app => 'gallery', id => 'gallery' });
 ok($gallery->{'generate'}, 'a gallery turn is offered generate');
 my $clock = subs::voice_funnel_verbs({ app => 'clock', id => 'clock' });
 ok(!$clock->{'generate'}, 'a clock turn is not offered generate');
+my $assistant = subs::voice_funnel_verbs({ id => 'assistant' });
+ok($assistant->{'generate'},
+	'the Assistant topic is offered generate (where a bare "make an image" routes)');
+my $help = subs::voice_funnel_verbs({ app => 'help', id => 'help_app' });
+ok($help->{'generate'}, 'and so is the Help app');
 
 done_testing();
