@@ -128,4 +128,19 @@ my @client_kind_raw = ($client_kind_src // '') =~ /'([a-z_]+)'/g;
 my @client_kinds = sort @client_kind_raw;
 is_deeply(\@client_kinds, \@server_kinds, 'the browser and the server list the same ailments');
 
+
+# The first slice's limb zones are gone; a saved one must land on a new part,
+# on the way in and on the way out, instead of disappearing.
+my ($alias_src) = $controller =~ /our %health_zone_alias = \((.*?)\);/s;
+my %alias = ($alias_src // '') =~ /(\w+)\s*=>\s*'([a-z_]+)'/g;
+is_deeply(\%alias, {
+	left_arm => 'upper_arm_left', right_arm => 'upper_arm_right',
+	left_leg => 'thigh_left', right_leg => 'thigh_right',
+}, 'legacy limb zones map onto the new parts');
+foreach my $from (sort keys %alias) {
+	ok($zone_has{ $alias{$from} }, "the $from alias lands on a real zone");
+}
+my $alias_uses = () = $controller =~ /\$health_zone_alias\{\$zone\}/g;
+cmp_ok($alias_uses, '>=', 2, 'the alias applies on the way in and on the way out');
+
 done_testing();

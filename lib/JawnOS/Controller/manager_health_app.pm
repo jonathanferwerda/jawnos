@@ -31,6 +31,16 @@ our %health_kind_names = map { $_ => 1 } qw(
 	stiffness fatigue anxiety low_mood joy
 );
 
+# Zones the first slice used before the body was split into parts. An experience
+# saved on one of them lands on the nearest new part instead of being dropped,
+# both when it is written and when the record is read.
+our %health_zone_alias = (
+	left_arm  => 'upper_arm_left',
+	right_arm => 'upper_arm_right',
+	left_leg  => 'thigh_left',
+	right_leg => 'thigh_right',
+);
+
 # GET /manager/wellness
 sub action_92311 {
 	my $c = shift;
@@ -70,6 +80,7 @@ sub action_92315 {
 		next unless ref $e eq 'HASH';
 		my $zone = $e->{'zone'} // '';
 		my $kind = $e->{'kind'} // '';
+		$zone = $health_zone_alias{$zone} if exists $health_zone_alias{$zone};
 		next unless $health_zone_names{$zone} && $health_kind_names{$kind};
 		my $sev = $e->{'severity'};
 		$sev = 0.6 unless (defined $sev && $sev =~ /^[0-9]+(?:\.[0-9]+)?$/);
@@ -107,6 +118,13 @@ sub _health_profile {
 sub _health_experiences {
 	my $list = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'experiences' }) } || [];
 	return [] unless ref $list eq 'ARRAY';
-	my @keep = grep { ref $_ eq 'HASH' && $health_zone_names{ $_->{'zone'} // '' } && $health_kind_names{ $_->{'kind'} // '' } } @{$list};
+	my @keep;
+	foreach my $e ( @{$list} ) {
+		next unless ref $e eq 'HASH';
+		my $zone = $e->{'zone'} // '';
+		$zone = $health_zone_alias{$zone} if exists $health_zone_alias{$zone};
+		next unless $health_zone_names{$zone} && $health_kind_names{ $e->{'kind'} // '' };
+		push @keep, { %{$e}, zone => $zone };
+	}
 	return \@keep;
 }
