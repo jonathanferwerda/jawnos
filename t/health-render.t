@@ -1,0 +1,39 @@
+# tests-for: templates/apps/health.html.ep
+# covers:    The Health page renders. t/297 compiles every template but never
+#            runs one, so the first version called encode_json without importing
+#            it and the route 500ed at render time. Executing the unlocked
+#            branch catches a missing import or a bare variable.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use Mojo::Template;
+use JawnOSTest;
+
+my $root = JawnOSTest::root();
+my $src = read_file("$root/templates/apps/health.html.ep");
+
+# Bare Mojo::Template has no app helpers, so the padlock include is stubbed;
+# the whole template must still compile, and the unlocked branch runs.
+my $html = eval {
+	Mojo::Template->new(vars => 1, auto_escape => 1, prepend => "sub include { return '' }\n")->render($src, {
+		locked => 0,
+		unlock => '',
+		now => 1764000000000,
+		profile => { sex => 'neutral', age => 40, height_cm => 175, weight_kg => 75 },
+		experiences => [ { zone => 'head', kind => 'headache', severity => 0.6, ts => 1764000000000 } ],
+	});
+};
+is($@, '', 'the health template renders without dying') or diag($@);
+like($html // '', qr/id="health"/, 'the app root is drawn');
+like($html // '', qr/data-pill="now"/, 'the Now pill is drawn');
+like($html // '', qr/data-pill="history"/, 'the History pill is drawn');
+like($html // '', qr/data-pill="designate"/, 'the Designate pill is drawn');
+like($html // '', qr/"headache"/, 'the experience record reaches the page');
+
+done_testing();
