@@ -3260,14 +3260,54 @@ impl Server {
         		if monitor_track.is_some() && !monitor_input {
         			return error_line("\"monitor_track\" needs \"monitor_input\": true");
         		}
-        		if let Some(index) = monitor_track {
-        			if index >= plans.len() {
-        				return error_line(&format!(
-        					"monitor_track {index} is outside the take's {} tracks",
-        					plans.len()
-        				));
-        			}
-        		}
+		if let Some(index) = monitor_track {
+			if index >= plans.len() {
+				return error_line(&format!(
+					"monitor_track {index} is outside the take's {} tracks",
+					plans.len()
+				));
+			}
+		}
+		// Several tracks at once: Studio sends `monitor_tracks` when more than
+		// one channel is monitored. Every index must belong to this take, and
+		// the two spellings cannot both appear.
+		let live_monitor_tracks = match get(object, "monitor_tracks") {
+			None | Some(Value::Null) => monitor_track.map(|index| vec![index]),
+			Some(Value::Arr(values)) if !values.is_empty() => {
+				if monitor_track.is_some() {
+					return error_line("give \"monitor_track\" or \"monitor_tracks\", not both");
+				}
+				if !monitor_input {
+					return error_line("\"monitor_tracks\" needs \"monitor_input\": true");
+				}
+				let mut tracks = Vec::with_capacity(values.len());
+				for value in values {
+					match value {
+						Value::Num(value)
+							if value.is_finite() && *value >= 0.0 && value.fract() == 0.0 =>
+						{
+							let index = *value as usize;
+							if index >= plans.len() {
+								return error_line(&format!(
+									"monitor track {index} is outside the take's {} tracks",
+									plans.len()
+								));
+							}
+							tracks.push(index);
+						}
+						_ => {
+							return error_line(
+								"\"monitor_tracks\" must hold whole, non-negative track numbers",
+							)
+						}
+					}
+				}
+				Some(tracks)
+			}
+			Some(_) => {
+				return error_line("\"monitor_tracks\" must name at least one track")
+			}
+		};
         		let tracks = plans.len();
         // A take may carry more tracks than the device has inputs. Every track
         // still has to name a real input below, and several tracks may share
@@ -3644,7 +3684,7 @@ impl Server {
                 						master,
                 						Some(input_producer),
                 						armed,
-                						monitor_track,
+                						live_monitor_tracks,
                 					)
                 				})
         };
@@ -8632,7 +8672,7 @@ fn run_take(
 	master: Vec<InsertKind>,
 	live: Option<Producer>,
 	armed: Arc<AtomicBool>,
-	monitor_track: Option<usize>,
+	monitor_tracks: Option<Vec<usize>>,
 ) {
     // Build the mixer here, on the take's thread, so it is never moved between
     // threads. Its control ring is the one the socket already holds. The
@@ -8673,7 +8713,7 @@ fn run_take(
             				&stop,
             				live.as_ref(),
             				&armed,
-            				monitor_track,
+            				monitor_tracks.clone(),
             			),
             			BackendKind::Alsa | BackendKind::PipeWire | BackendKind::Jack => capture_hardware(
             				&config,
@@ -8684,7 +8724,7 @@ fn run_take(
             				&stop,
             				live.as_ref(),
             				&armed,
-            				monitor_track,
+            				monitor_tracks.clone(),
             			),
             // Oboe is capture-only in this slice, and `--serve` is not wired
             // to it; an honest refusal beats a half-wired backend.
@@ -8881,7 +8921,7 @@ fn capture_null(
 	stop: &AtomicBool,
 	live: Option<&Producer>,
 	armed: &AtomicBool,
-	monitor_track: Option<usize>,
+	monitor_tracks: Option<Vec<usize>>,
 ) -> Result<Captured, String> {
     let track_count = mixer.tracks().len();
     if disks.len() != track_count {
@@ -8954,8 +8994,8 @@ fn capture_null(
         )?;
         		for track in 0..track_count {
         			if live.is_some() {
-        				let heard = match monitor_track {
-        					Some(selected) => selected == track,
+        				let heard = match &monitor_tracks {
+        					Some(selected) => selected.contains(&track),
         					None => !mixer.has_outgoing(track),
         				};
         				if heard {
@@ -9004,9 +9044,9 @@ struct ServeSink<'a> {
     track_inputs: Vec<(usize, usize)>,
 	    live_block: Vec<f32>,
 	    pcm: Vec<i16>,
-	    /// The one track the live monitor carries; `None` is the historical sum
-	    /// of every terminal track.
-	    monitor_track: Option<usize>,
+	    /// The tracks the live monitor carries; `None` is the historical sum of
+	    /// every terminal track.
+	    monitor_tracks: Option<Vec<usize>>,
 	}
 
 #[cfg(feature = "alsa")]
@@ -9087,8 +9127,8 @@ impl jawn_audio::alsa_device::CaptureSink for ServeSink<'_> {
         )?;
 	        for track in 0..track_count {
 	            if self.live.is_some() {
-	                let heard = match self.monitor_track {
-	                    Some(selected) => selected == track,
+	                let heard = match &self.monitor_tracks {
+	                    Some(selected) => selected.contains(&track),
 	                    None => !self.mixer.has_outgoing(track),
 	                };
 	                if heard {
@@ -9129,7 +9169,7 @@ fn capture_hardware(
     stop: &AtomicBool,
     live: Option<&Producer>,
     armed: &AtomicBool,
-    monitor_track: Option<usize>,
+    	monitor_tracks: Option<Vec<usize>>,
 ) -> Result<Captured, String> {
     let sink = ServeSink {
         mixer,
@@ -9145,7 +9185,7 @@ fn capture_hardware(
         track_inputs: Vec::new(),
 	        live_block: Vec::new(),
 	        pcm: Vec::new(),
-	        monitor_track,
+	        monitor_tracks,
 	    };
     let report = jawn_audio::alsa_device::run_capture(
         &config.device,
@@ -9173,9 +9213,9 @@ fn capture_hardware(
 	stop: &AtomicBool,
 	live: Option<&Producer>,
 	armed: &AtomicBool,
-	monitor_track: Option<usize>,
+	monitor_tracks: Option<Vec<usize>>,
 ) -> Result<Captured, String> {
-	let _ = (config, seconds, disks, mixer, status, stop, live, armed, monitor_track);
+	let _ = (config, seconds, disks, mixer, status, stop, live, armed, monitor_tracks);
 	Err("this build has no ALSA/PipeWire backend; rebuild with --features alsa".to_string())
 }
 
@@ -12218,11 +12258,33 @@ break"}"#).is_err());
         ));
         assert!(line.contains(r#"needs \"monitor_input\": true"#), "{line}");
 
-        let line = reply(server.handle(
-            r#"{"cmd":"record","out":"/tmp/x.wav","tracks":[{"input":0}],"monitor_input":true,"monitor_track":1}"#,
-        ));
-        assert!(line.contains("outside the take's 1 tracks"), "{line}");
-    }
+        		let line = reply(server.handle(
+        			r#"{"cmd":"record","out":"/tmp/x.wav","tracks":[{"input":0}],"monitor_input":true,"monitor_track":1}"#,
+        		));
+        		assert!(line.contains("outside the take's 1 tracks"), "{line}");
+        	}
+
+        	#[test]
+        	fn record_monitor_tracks_names_several_tracks() {
+        		// Studio sends `monitor_tracks` when more than one channel is
+        		// monitored. The list needs the live input, every index must be in the
+        		// take, and the one-track spelling cannot be mixed with the list.
+        		let mut server = socket_server();
+        		let line = reply(server.handle(
+        			r#"{"cmd":"record","out":"/tmp/x.wav","tracks":[{"input":0},{"input":0}],"monitor_tracks":[0,1]}"#,
+        		));
+        		assert!(line.contains(r#"needs \"monitor_input\": true"#), "{line}");
+
+        		let line = reply(server.handle(
+        			r#"{"cmd":"record","out":"/tmp/x.wav","tracks":[{"input":0},{"input":0}],"monitor_input":true,"monitor_tracks":[0,2]}"#,
+        		));
+        		assert!(line.contains("outside the take's 2 tracks"), "{line}");
+
+        		let line = reply(server.handle(
+        			r#"{"cmd":"record","out":"/tmp/x.wav","tracks":[{"input":0}],"monitor_input":true,"monitor_track":0,"monitor_tracks":[0]}"#,
+        		));
+        		assert!(line.contains("not both"), "{line}");
+        	}
 
     #[test]
     fn a_transport_starts_beside_a_recording_take_and_keeps_its_output() {

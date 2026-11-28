@@ -1051,19 +1051,29 @@ $(document).on('visibilitychange', function () {
 function studioMonitorOn(ch) {
 	ch = String(ch);
 	if (!mixer || !mixer.monitor) { return false; }
-	if (studioEngineRecording && String(studioMonitoredChannel()) === ch) {
-		return studioEngineMonitorArmed === true && studioEngineMonitorLevel > 0;
-	}
+	// While a take records, the engine's one live input is armed or muted as a
+	// whole; a monitored button shows that arm, not a stale page setting.
+	if (studioEngineRecording && mixer.monitor[ch]
+		&& studioEngineMonitorArmed === false) { return false; }
 	return mixer.monitor[ch] ? true : false;
 }
 
-function studioMonitoredChannel() {
-	if (!mixer || !mixer.monitor) { return null; }
-	var found = null;
+// Every track whose Monitor is on. Several may be on at once: a device input is
+// heard through the engine's one Listen, an app track through its own graph.
+function studioMonitoredChannels() {
+	if (!mixer || !mixer.monitor) { return []; }
+	var found = [];
 	$.each(mixer.monitor, function (ch, on) {
-		if (on && found === null) { found = String(ch); }
+		if (on) { found.push(String(ch)); }
 	});
 	return found;
+}
+
+// The first monitored track, for callers that need one (re-arm, a take's
+// single-track fallback).
+function studioMonitoredChannel() {
+	var all = studioMonitoredChannels();
+	return all.length ? all[0] : null;
 }
 
 function studioSetMonitor(ch, on, from_user) {
@@ -1072,15 +1082,12 @@ function studioSetMonitor(ch, on, from_user) {
 	// browser fallback is only for this attempt, not the rest of the session.
 	studioMonitorEngineFailed = false;
 	if (!mixer.monitor) { mixer.monitor = {}; }
-	if (on) {
-		$.each(mixer.monitor, function (other) { mixer.monitor[other] = 0; });
-		mixer.monitor[ch] = 1;
-	}
-	else { mixer.monitor[ch] = 0; }
+	// Each Monitor is its own switch: pressing one never silences another.
+	mixer.monitor[ch] = on ? 1 : 0;
 	// The app-wide Monitor setting is only the load-time seed. Keep it in step
-	// with the track so a stale "yes" can never arm a recording's live input
-	// after Monitor was turned off.
-	if (mixer['time']) { mixer['time']['monitor'] = (studioMonitoredChannel() !== null) ? 'yes' : 'no'; }
+	// with the tracks so a stale "yes" can never arm a recording's live input
+	// after every Monitor was turned off.
+	if (mixer['time']) { mixer['time']['monitor'] = (studioMonitoredChannels().length) ? 'yes' : 'no'; }
 	// While an engine take records the same control arms the live input from
 	// this moment (1) or silences it (0); the recording so far is unaffected
 	// and the take keeps running either way.
@@ -1919,26 +1926,35 @@ function studioListenInserts(ch) {
 // Configure Listen control leaves both unset and uses its own pickers. `fallback`
 // is Monitor's: when the engine cannot start, the browser capture takes over
 // instead of a silent monitor.
-function studioListenStart(quiet, channel, ch, fallback) {
+function studioListenStart(quiet, channel, ch, fallback, channels) {
 	studioListenShowError('');
 	var backend = studioMonitorBackend();
 	if (backend === 'usb') { studioUsbListenStart(quiet, channel, ch, fallback); return; }
 	if (backend === 'oboe' && studioNativeAudio()) { studioNativeStart(quiet); return; }
 	var listen_channel = (channel === undefined || channel === null)
 		? $('#studio_listen_input').val() : String(channel);
+	var many = Array.isArray(channels) && channels.length > 0;
 	var request = {
 		action: 'listen_start',
-		channel: listen_channel,
 		gain: $('#studio_listen_gain').val(),
 		inserts: studioListenInserts(ch)
 	};
-	// The song's rack after the strip's pan, in the same shape the transport
-	// sends: the engine builds it once and hears each footswitch as a bypass, so
-	// the monitor sounds like the playback.
-	var master = (typeof studioEngineMasterList === 'function') ? studioEngineMasterList() : [];
-	if (master.length) { request.master_json = JSON.stringify(master); }
-	var values = (typeof studioEngineMasterValues === 'function') ? studioEngineMasterValues() : [];
-	if (values.length) { request.master_values_json = JSON.stringify(values); }
+	if (many) {
+		// Several inputs at once: the engine arms one strip per input and
+		// refuses a master rack with more than one, so a multi monitor sends
+		// the channel list and no rack.
+		request.channels = JSON.stringify(channels);
+	}
+	else {
+		request.channel = listen_channel;
+		// The song's rack after the strip's pan, in the same shape the transport
+		// sends: the engine builds it once and hears each footswitch as a bypass,
+		// so the monitor sounds like the playback.
+		var master = (typeof studioEngineMasterList === 'function') ? studioEngineMasterList() : [];
+		if (master.length) { request.master_json = JSON.stringify(master); }
+		var values = (typeof studioEngineMasterValues === 'function') ? studioEngineMasterValues() : [];
+		if (values.length) { request.master_values_json = JSON.stringify(values); }
+	}
 	// Monitor wants its input alone; the standalone Listen keeps the house mix.
 	if (fallback) { request.system = 0; }
 	$.ajax({
@@ -1978,9 +1994,10 @@ function studioListenStart(quiet, channel, ch, fallback) {
 	});
 }
 
-// `next_channel`/`ch` let Monitor move the one Listen to another track's input
-// after the engine has stopped the old one; the Configure control passes none.
-function studioListenStop(next_channel, ch) {
+// `next_channel`/`ch` let Monitor move the Listen to another track's input
+// after the engine has stopped the old one; `next_channels` carries the whole
+// monitored set when several device inputs are heard at once.
+function studioListenStop(next_channel, ch, next_channels) {
 	// The direct-USB take is stopped whenever that is the chosen path, not only
 	// when this page believes it is running: a take that outlived a reload (or a
 	// half-finished re-arm) would otherwise keep the interface and every new
@@ -1995,7 +2012,7 @@ function studioListenStop(next_channel, ch) {
 		studioListenSetActive(false);
 		if (typeof studioInputResumeAfterMonitor === 'function') { studioInputResumeAfterMonitor(); }
 		if (usb) { try { usb.usbTakeStop(); } catch (e) {} }
-		if (next_channel !== undefined) { studioListenStart(false, next_channel, ch, true); }
+		if (next_channel !== undefined) { studioListenStart(false, next_channel, ch, true, next_channels); }
 		return;
 	}
 	if (studioNativeListening) {
@@ -2006,7 +2023,7 @@ function studioListenStop(next_channel, ch) {
 		studioListenSetActive(false);
 		if (typeof studioInputResumeAfterMonitor === 'function') { studioInputResumeAfterMonitor(); }
 		if (bridge) { try { bridge.stop(); } catch (e) {} }
-		if (next_channel !== undefined) { studioListenStart(false, next_channel, ch, true); }
+		if (next_channel !== undefined) { studioListenStart(false, next_channel, ch, true, next_channels); }
 		return;
 	}
 	$.ajax({
@@ -2025,7 +2042,7 @@ function studioListenStop(next_channel, ch) {
 			}
 			studioEngineListening = false;
 			studioListenRender(data);
-			if (next_channel !== undefined) { studioListenStart(false, next_channel, ch, true); }
+			if (next_channel !== undefined) { studioListenStart(false, next_channel, ch, true, next_channels); }
 		},
 		error: studioListenFailed
 	});

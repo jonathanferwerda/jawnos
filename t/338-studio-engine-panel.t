@@ -423,7 +423,7 @@ for my $id (qw(studio_engine_panel studio_engine_start studio_engine_stop
 	like($markup, qr/id="$id"/, "the markup carries #$id");
 }
 like($markup, qr/id="studio_engine_seconds" value="10"/, 'seconds default to ten');
-like($markup, qr/for my \$n \(1 \.\. 8\)/, 'the tracks picker offers one to eight');
+like($markup, qr/for my \$n \(1 \.\. 32\)/, 'the tracks picker offers one to thirty-two');
 like($markup, qr/id="studio_engine_inputs_rows"/, 'the markup carries the per-track picker rows');
 like($markup, qr/<input type="hidden" id="studio_engine_inputs">/, 'the old Inputs id survives as a hidden comma list');
 like($markup, qr/id="studio_engine_monitor"/, 'and the monitor dropped readout');
@@ -517,7 +517,7 @@ like($controls_js, qr/if \(studioEngineRecording\) \{[\s\S]*?studioEngineMonitor
 	'a recording engine take arms or silences the live input from the Monitor button');
 unlike($controls_js, qr/studioEngineRecording && studioEngineMonitorArmed/,
 	'and no guard blocks arming a take that started with Monitor off');
-like($controls_js, qr/studioEngineMonitorArmed === true && studioEngineMonitorLevel > 0/,
+like($controls_js, qr/mixer\.monitor\[ch\]\s*&& studioEngineMonitorArmed === false/,
 	'the button prefers the engine\'s monitor_input while a take records');
 like($studio_js, qr/studioEngineMonitorArmed = \(data\.monitor_input === true\)/,
 	'the status render stores the engine\'s monitor_input');
@@ -552,29 +552,29 @@ unlike($body, qr/A take started with Monitor off armed no live input/,
 
 like($markup, qr/id="studio_monitor_note"/, 'the transport carries a monitor note');
 like($studio_js, qr/function studioApplyMonitor\(from_user, force_tap_device\)/, 'Monitor takes a user flag and the engine-refusal path');
-like($studio_js, qr/studioListenStart\(false, listen_channel, active, true\)/, 'a user Monitor starts the engine Listen with the browser fallback');
+like($studio_js, qr/studioListenStart\(false, listen_channels\[0\], first_device, true, wanted\)/, 'a user Monitor starts the engine Listen with the browser fallback');
 like($studio_js, qr/studioListenStop\(\)/, 'and switching it off stops it');
 like($controls_js, qr/function studioAudioBackend/, 'a native backend is chosen');
 like($controls_js, qr/studioAudioBackendMemo = 'oboe'/, 'Oboe wins');
 like($controls_js, qr/studioEngineInstalled/, 'then the house engine');
 like($controls_js, qr/studioInputReleaseForMonitor/, 'the browser capture is released while a native stream monitors');
-like($controls_js, qr/function studioListenStart\(quiet, channel, ch, fallback\)/, 'Listen can start quietly, name its input and rack, and take the browser fallback flag');
+like($controls_js, qr/function studioListenStart\(quiet, channel, ch, fallback, channels\)/, 'Listen can start quietly, name its input and rack, and take the browser fallback flag');
 like($controls_js, qr/function studioListenNotRunning/, 'and knows the not-running sentence');
-like($studio_js, qr/var engine = !!\(device && listen_channel <= 1\s*&& \(picked_native \|\| \(nativeish && !studioMonitorEngineFailed/,
+like($studio_js, qr/var engine = !!\(first_device !== null\s*&& \(picked_native \|\| \(nativeish && !studioMonitorEngineFailed/,
 	'a real device on a native backend is the engine Listen while its socket is live');
-like($studio_js, qr/var listening = \(engine && \(studioListenActive \|\| from_user\)\)/,
+like($studio_js, qr/var listening = engine_path && \(studioEngineListening \|\| studioListenActive \|\| from_user\)/,
 	'a restored Monitor stays on the tap until the engine Listen runs');
-like($studio_js, qr/engine_path && studioEngineListening/,
+like($studio_js, qr/engine_path && \(studioEngineListening/,
 	'a confirmed engine Listen keeps the browser tap off');
-like($studio_js, qr/var app_monitor = ch_app && on && !!input;/,
+like($studio_js, qr/var app_monitor = ch_app && on && !!ch_input;/,
 	'Monitor on an app swaps it to the In chain');
-like($studio_js, qr/var live = \(!ch_drums && ch_app && !app_monitor\) \|\| \(on && !ch_app && !!input && !listening\);/,
+like($studio_js, qr/var live = \(!ch_drums && ch_app && !app_monitor\) \|\| \(on && !ch_app && !!ch_input && !listening\);/,
 	'an app is live while patched, the kit and a device only while Monitor is on');
 like($studio_js, qr/c\.live\.gain\.value = live \? 1 : 0;/,
 	'the live path is the channel output');
 like($studio_js, qr/c\.monGain\.gain\.value = app_monitor \? 1 : 0;/,
 	'the In tap is only the app Monitor comparison');
-like($studio_js, qr/studioListenStart\(false, listen_channel, active, true\)/,
+like($studio_js, qr/studioListenStart\(false, listen_channels\[0\], first_device, true, wanted\)/,
 	'Monitor names the device input and the monitored track, and asks for the fallback');
 like($studio_js, qr/else if \(studioListenActive\) \{ studioListenStop\(\); \}/,
 	'an app input or no input never starts the engine');
@@ -591,7 +591,7 @@ like($controls_js, qr/\$\('#studio_monitor_note'\)\.text\(text\)/, 'listen error
 like($body, qr/Monitor starts the engine's live Listen/,
 	'help says Monitor starts the engine Listen with no take');
 like($body, qr/Each track's Monitor button/, 'help says Monitor is per track');
-like($body, qr/one track is monitored at a time/, 'and that one input is monitored at a time');
+like($body, qr/several tracks can be monitored at once/, 'and that several tracks are monitored at once');
 like($body, qr/With no input chosen it is silent and opens no microphone/,
 	'help says a track with no input is silent');
 like($body, qr/With Synth, Drums, Music or Marker it plays that app/,

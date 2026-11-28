@@ -529,22 +529,21 @@ function studioListenRearm(ch, chain) {
 	if (typeof studioListenActive === 'undefined' || !studioListenActive) { return; }
 	if (typeof studioMonitoredChannel !== 'function' || typeof studioListenStop !== 'function') { return; }
 	var arming = function () {
-		var now = studioMonitoredChannel();
-		if (now === null || typeof now === 'undefined') {
-			now = (typeof studioListenChannel !== 'undefined') ? studioListenChannel : null;
-		}
-		return now;
+		var all = (typeof studioMonitoredChannels === 'function') ? studioMonitoredChannels() : [];
+		if (all.length) { return all; }
+		var now = (typeof studioListenChannel !== 'undefined') ? studioListenChannel : null;
+		return (now === null || typeof now === 'undefined') ? [] : [String(now)];
 	};
 	var monitored = arming();
-	if (monitored === null || typeof monitored === 'undefined') { return; }
-	if (String(monitored) !== String(ch)) { return; }
+	if (!monitored.length) { return; }
+	if (monitored.indexOf(String(ch)) < 0) { return; }
 	studioListenRearmTimer = setTimeout(function () {
 		studioListenRearmTimer = null;
 		// The person may have stopped Monitor, or moved it, inside the wait.
 		if (typeof studioListenActive === 'undefined' || !studioListenActive) { return; }
 		if (typeof studioMonitoredChannel !== 'function') { return; }
 		var now = arming();
-		if (now === null || typeof now === 'undefined' || String(now) !== String(ch)) { return; }
+		if (now.indexOf(String(ch)) < 0) { return; }
 		studioListenStop(Number(ch), ch);
 	}, 300);
 }
@@ -741,6 +740,7 @@ function studioApplyCapture() {
 // The app channel Monitor attached while its track was unarmed, so turning
 // Monitor off or moving it can detach that graph again.
 var studioMonitorAppChannel = null;
+var studioMonitorAppChannels = {};
 // The device Monitor opened in the browser when the engine was not the monitor.
 var studioMonitorDeviceChannel = null;
 // A device Monitor starts the engine's Listen. If that cannot start (the engine
@@ -756,15 +756,34 @@ function studioMonitorEngineFallback() {
 	studioApplyMonitor(false, true);
 }
 function studioApplyMonitor(from_user, force_tap_device) {
-	var active = (typeof studioMonitoredChannel === 'function') ? studioMonitoredChannel() : null;
+	var actives = (typeof studioMonitoredChannels === 'function') ? studioMonitoredChannels() : [];
+	if (!actives.length && typeof studioMonitoredChannel === 'function') {
+		var one = studioMonitoredChannel();
+		if (one !== null && typeof one !== 'undefined') { actives = [String(one)]; }
+	}
+	actives = actives.map(function (ch) { return String(ch); });
+	// Every monitored channel, split into app tracks (their own graph) and
+	// device inputs (the engine's one Listen). A device past the engine's two
+	// inputs keeps its browser tap, as before.
+	var app_channels = [];
+	var listen_channels = [];
+	var first_device = null;
+	$.each(actives, function (i, ch) {
+		var one_input = (typeof studioChannelInput === 'function') ? studioChannelInput(ch) : null;
+		if (one_input && typeof studioInputIsApp === 'function' && studioInputIsApp(one_input)) {
+			app_channels.push(String(ch));
+			return;
+		}
+		var one_device = !!(one_input && typeof studioInputIsDevice === 'function' && studioInputIsDevice(one_input));
+		var one_listen = (one_device && typeof studioInputListenChannel === 'function')
+			? Number(studioInputListenChannel(one_input)) : 0;
+		if (one_device && one_listen <= 1) {
+			if (first_device === null) { first_device = String(ch); }
+			if (listen_channels.indexOf(one_listen) < 0) { listen_channels.push(one_listen); }
+		}
+	});
 	var backend = (typeof studioAudioBackend === 'function') ? studioAudioBackend() : 'browser';
 	var nativeish = backend !== 'browser';
-	var input = (active !== null && typeof studioChannelInput === 'function')
-		? studioChannelInput(active) : null;
-	var app = !!(input && typeof studioInputIsApp === 'function' && studioInputIsApp(input));
-	var device = !!(input && typeof studioInputIsDevice === 'function' && studioInputIsDevice(input));
-	var listen_channel = (device && typeof studioInputListenChannel === 'function')
-		? studioInputListenChannel(input) : 0;
 	// The engine's Listen names one of its two interface inputs; a device past
 	// them has no Listen, so its browser tap stays the only path. The person's
 	// own choice (Monitor through) outranks the browser's guess: choosing Direct
@@ -774,29 +793,31 @@ function studioApplyMonitor(from_user, force_tap_device) {
 	// decides as it always did.
 	var picked = (typeof studioMonitorBackend === 'function') ? studioMonitorBackend() : 'engine';
 	var picked_native = (picked === 'usb' || picked === 'oboe');
-	var engine = !!(device && listen_channel <= 1
+	var engine = !!(first_device !== null
 		&& (picked_native || (nativeish && !studioMonitorEngineFailed
 			&& (typeof studioEngineAvailable === 'undefined' || studioEngineAvailable !== false))));
 	// An unarmed app track has no graph yet. Monitor builds one for the track it
 	// hears and removes it when it lets go; an armed track's input belongs to
 	// the arm button. Only an app is ever attached here: a device is the engine's
 	// Listen and never opens the browser capture from Monitor.
-	var previous_app = studioMonitorAppChannel;
-	studioMonitorAppChannel = (app && active !== null
-		&& typeof studioMonitorAttachApp === 'function'
-		&& studioMonitorAttachApp(active)) ? String(active) : null;
-	if (previous_app !== null && previous_app !== studioMonitorAppChannel
-		&& typeof studioMonitorDetachApp === 'function') {
-		studioMonitorDetachApp(previous_app);
-	}
+	var previous_apps = studioMonitorAppChannels || {};
+	var next_apps = {};
+	$.each(app_channels, function (i, ch) {
+		if (typeof studioMonitorAttachApp === 'function' && studioMonitorAttachApp(ch)) { next_apps[ch] = true; }
+	});
+	$.each(previous_apps, function (ch) {
+		if (!next_apps[ch] && typeof studioMonitorDetachApp === 'function') { studioMonitorDetachApp(ch); }
+	});
+	studioMonitorAppChannels = next_apps;
+	studioMonitorAppChannel = app_channels.length ? app_channels[0] : null;
 	// A device heard through the browser needs its capture open. Only a person's
 	// press (or the engine's own refusal) opens one; a restored Monitor waits for
 	// a gesture rather than asking for the microphone on page load.
 	if (from_user || force_tap_device) {
 		var previous_device = studioMonitorDeviceChannel;
-		studioMonitorDeviceChannel = (!engine && device && active !== null
+		studioMonitorDeviceChannel = (!engine && first_device !== null
 			&& typeof studioMonitorAttachDevice === 'function'
-			&& studioMonitorAttachDevice(active)) ? String(active) : null;
+			&& studioMonitorAttachDevice(first_device)) ? String(first_device) : null;
 		if (previous_device !== null && previous_device !== studioMonitorDeviceChannel
 			&& typeof studioMonitorDetachDevice === 'function') {
 			studioMonitorDetachDevice(previous_device);
@@ -804,35 +825,43 @@ function studioApplyMonitor(from_user, force_tap_device) {
 	}
 	$.each(studioAudio.channels, function (ch, c) {
 		if (!c.monGain) { return; }
-		var on = active !== null && String(ch) === String(active);
+		var on = actives.indexOf(String(ch)) >= 0;
 		var ch_input = (typeof studioChannelInput === 'function') ? studioChannelInput(ch) : null;
 		var ch_app = !!(ch_input && typeof studioInputIsApp === 'function' && studioInputIsApp(ch_input));
-		var engine_path = !!(device && (picked_native || nativeish) && listen_channel <= 1);
-		var listening = (engine && (studioListenActive || from_user))
-			|| (engine_path && studioEngineListening);
+		// Whether this channel is a device input the engine Listen carries. It is
+		// per channel, so a guitar monitored beside an app track still goes to the
+		// engine rather than doubling on a browser tap.
+		var ch_device = !!(ch_input && typeof studioInputIsDevice === 'function' && studioInputIsDevice(ch_input));
+		var ch_listen = (ch_device && typeof studioInputListenChannel === 'function')
+			? Number(studioInputListenChannel(ch_input)) : 0;
+		var engine_path = !!(ch_device && ch_listen <= 1 && (picked_native || nativeish)
+			&& listen_channels.length > 0);
+		var listening = engine_path && (studioEngineListening || studioListenActive || from_user);
 		// An app is live through the channel output while it is patched; Monitor
 		// swaps it to the In chain, the signal the take records. A device joins
 		// the same output only while Monitor is on and the engine is not listening.
 		var ch_drums = !!(ch_app && ch_input && String(ch_input['app'] || '') === 'drums');
-		var app_monitor = ch_app && on && !!input;
+		var app_monitor = ch_app && on && !!ch_input;
 		// The kit is heard only while its channel is the one being monitored: it
 		// is an instrument rather than a player, so patching it in does not open
 		// a speaker on its own. Every other app stays live while patched.
-		var live = (!ch_drums && ch_app && !app_monitor) || (on && !ch_app && !!input && !listening);
+		var live = (!ch_drums && ch_app && !app_monitor) || (on && !ch_app && !!ch_input && !listening);
 		if (c.live) { c.live.gain.value = live ? 1 : 0; }
 		c.monGain.gain.value = app_monitor ? 1 : 0;
 	});
 	if (from_user && !studioEngineRecording && typeof studioListenStart === 'function') {
-		if (engine) {
+		if (engine && listen_channels.length) {
 			// Stop the browser capture before the engine opens the input, so the
 			// two never overlap even for one buffer.
 			if (typeof studioInputReleaseForMonitor === 'function') { studioInputReleaseForMonitor(); }
-			if (!studioListenActive) { studioListenStart(false, listen_channel, active, true); }
-			else if (typeof studioListenChannel !== 'undefined' && studioListenChannel !== null
-				&& Number(studioListenChannel) !== listen_channel) {
-				// A different track (or a different input) is the monitor now: the
-				// engine allows one Listen, so stop the old input and start the new.
-				studioListenStop(listen_channel, active);
+			var wanted = (listen_channels.length > 1) ? listen_channels : listen_channels[0];
+			if (!studioListenActive) { studioListenStart(false, listen_channels[0], first_device, true, wanted); }
+			else if (listen_channels.length > 1
+				|| (typeof studioListenChannel !== 'undefined' && studioListenChannel !== null
+					&& Number(studioListenChannel) !== listen_channels[0])) {
+				// A different input set is the monitor now: the engine allows one
+				// Listen, so stop the old set and start the new one.
+				studioListenStop(listen_channels[0], first_device, wanted);
 			}
 		}
 		else if (studioListenActive) { studioListenStop(); }
@@ -1618,7 +1647,17 @@ function studioEngineStartNow(punch) {
 	// only truth; an app-wide Monitor setting left at "yes" must not arm the
 	// input on a take whose track is not monitored, or a recording would be
 	// heard dry through the outputs with Monitor off.
-	var monitor = (typeof studioMonitoredChannel === 'function' && studioMonitoredChannel() !== null);
+	var monitored = (typeof studioMonitoredChannels === 'function') ? studioMonitoredChannels() : [];
+	var monitor = monitored.length > 0;
+	// Which of this take's tracks the live monitor carries. One keeps the old
+	// `monitor_track` spelling; several travel as `monitor_tracks`.
+	var monitor_tracks = [];
+	if (monitor) {
+		$.each(monitored, function (i, ch) {
+			var index = parseInt(ch, 10) - 1;
+			if (index >= 0 && index < plan.length) { monitor_tracks.push(index); }
+		});
+	}
 	var request = {
 		action: 'start',
 		seconds: $('#studio_engine_seconds').val(),
@@ -1636,6 +1675,8 @@ function studioEngineStartNow(punch) {
 		monitor_input: monitor ? 'true' : 'false',
 		monitor_gain: '1'
 	};
+	if (monitor_tracks.length === 1) { request.monitor_track = monitor_tracks[0]; }
+	else if (monitor_tracks.length > 1) { request.monitor_tracks = JSON.stringify(monitor_tracks); }
 	// The page's own record offset is the number the browser path already uses;
 	// give the engine the same value as its capture offset so it starts the
 	// monitor (and reports where the take's first sample sits) by that many
@@ -1860,12 +1901,14 @@ function studioEngineTakeBrowserFallback(takes, punch) {
 function studioEngineTakeStart(takes, punch, done) {
 	var built = studioEngineTakePlan(takes);
 	if (!built) { if (done) { done(false); } return false; }
-	var monitored = (typeof studioMonitoredChannel === 'function') ? studioMonitoredChannel() : null;
-	var monitor = false;
-	var monitor_track = null;
-	if (monitored !== null) {
+	var monitored = (typeof studioMonitoredChannels === 'function') ? studioMonitoredChannels()
+		: ((typeof studioMonitoredChannel === 'function' && studioMonitoredChannel() !== null)
+			? [String(studioMonitoredChannel())] : []);
+	var monitor = monitored.length > 0;
+	var monitor_tracks = [];
+	if (monitor) {
 		$.each(built.channels, function (i, ch) {
-			if (String(ch) === String(monitored)) { monitor = true; monitor_track = i; }
+			if (monitored.indexOf(String(ch)) >= 0) { monitor_tracks.push(i); }
 		});
 	}
 	var transportRunning = !!(mixer['time'] && mixer['time']['engine_transport']);
@@ -1885,10 +1928,12 @@ function studioEngineTakeStart(takes, punch, done) {
 		monitor_input: monitor ? 'true' : 'false',
 		monitor_gain: '1'
 	};
-	// The live monitor carries the one channel the person chose, not every
-	// recorded track: on a 2-input interface a four-track take would otherwise
-	// sum the same guitar four times.
-	if (monitor_track !== null) { request.monitor_track = monitor_track; }
+	// The live monitor carries the channels the person chose, not every recorded
+	// track: on a 2-input interface a four-track take would otherwise sum the
+	// same guitar four times. One track keeps the old `monitor_track` spelling;
+	// several travel as `monitor_tracks`.
+	if (monitor_tracks.length === 1) { request.monitor_track = monitor_tracks[0]; }
+	else if (monitor_tracks.length > 1) { request.monitor_tracks = JSON.stringify(monitor_tracks); }
 	// The page's own record offset is the number the browser path already uses;
 	// give the engine the same value as its capture offset so it starts the
 	// monitor (and reports where the take's first sample sits) by that many

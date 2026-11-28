@@ -158,6 +158,17 @@ ok(off.monitor_input === 'false', 'Monitor off sends monitor_input false (got ' 
 var on = requestFor({ 1: 1 });
 ok(on, 'the Monitor-on take made a request');
 ok(on.monitor_input === 'true', 'Monitor on sends monitor_input true (got ' + on.monitor_input + ')');
+ok(on.monitor_track === 0, 'one monitored track names its index (got ' + on.monitor_track + ')');
+
+// Two monitored tracks: both travel as a list, and neither is dropped.
+values['#studio_engine_tracks'] = '2';
+var two = requestFor({ 1: 1, 2: 1 });
+values['#studio_engine_tracks'] = '1';
+ok(two, 'the two-monitor take made a request');
+ok(two.monitor_input === 'true', 'two monitors arm the live input');
+var list = two.monitor_tracks ? JSON.parse(two.monitor_tracks) : null;
+ok(list && list.length === 2 && list[0] === 0 && list[1] === 1,
+	'two monitored tracks travel as a list (got ' + two.monitor_tracks + ')');
 
 // The direct-USB listen's plan: the input channel, the track's pedals with
 // their values, a bypassed pedal, and the song's rack with its footswitches.

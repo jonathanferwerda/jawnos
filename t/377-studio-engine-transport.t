@@ -70,7 +70,7 @@ like(
 );
 like(
 	$studio_js,
-	qr/var monitor = \(typeof studioMonitoredChannel === 'function' && studioMonitoredChannel\(\) !== null\);/,
+	qr/var monitored = \(typeof studioMonitoredChannels === 'function'\) \? studioMonitoredChannels\(\) : \[\];/,
 	'a monitored track alone arms the take while the transport plays'
 );
 unlike(

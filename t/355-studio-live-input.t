@@ -476,25 +476,25 @@ like($studio_js, qr/c\.recSplit\.connect\(c\.recAnalyserR, 1\);/, 'and the right
 like($inputs_js, qr/if \(typeof studioDrawTracks === 'function'\) \{ studioDrawTracks\(\); \}/,
 	'a take handed over after the recorder stops repaints the lane');
 
-like($studio_js, qr/var engine = !!\(device && listen_channel <= 1\s*&& \(picked_native \|\|/,
+like($studio_js, qr/var engine = !!\(first_device !== null\s*&& \(picked_native \|\|/,
 	'a device on a native backend is the engine Listen');
 like($studio_js, qr/&& \(typeof studioEngineAvailable === 'undefined' \|\| studioEngineAvailable !== false\)/,
 	'only while the engine is known to be available');
 like($studio_js, qr/function studioMonitorEngineFallback\(\)/,
 	'and a refused Listen has a browser fallback');
-like($studio_js, qr/var listening = \(engine && \(studioListenActive \|\| from_user\)\)/,
+like($studio_js, qr/var listening = engine_path && \(studioEngineListening \|\| studioListenActive \|\| from_user\)/,
 	'a restored Monitor stays on the tap until the engine Listen runs');
-like($studio_js, qr/engine_path && studioEngineListening/,
+like($studio_js, qr/engine_path && \(studioEngineListening/,
 	'a confirmed engine Listen keeps the browser tap off');
-like($studio_js, qr/var app_monitor = ch_app && on && !!input;/,
+like($studio_js, qr/var app_monitor = ch_app && on && !!ch_input;/,
 	'Monitor on an app swaps it to the In chain');
-like($studio_js, qr/var live = \(!ch_drums && ch_app && !app_monitor\) \|\| \(on && !ch_app && !!input && !listening\);/,
+like($studio_js, qr/var live = \(!ch_drums && ch_app && !app_monitor\) \|\| \(on && !ch_app && !!ch_input && !listening\);/,
 	'an app is live while patched, the kit and a device only while Monitor is on');
 like($studio_js, qr/c\.live\.gain\.value = live \? 1 : 0;/,
 	'the live path is the channel output');
 like($studio_js, qr/c\.monGain\.gain\.value = app_monitor \? 1 : 0;/,
 	'the In tap is only the app Monitor comparison');
-like($studio_js, qr/if \(engine\) \{[\s\S]*?studioListenStart\(false, listen_channel, active, true\)/,
+like($studio_js, qr/if \(engine && listen_channels\.length\) \{[\s\S]*?studioListenStart\(false, listen_channels\[0\], first_device, true, wanted\)/,
 	'a device starts the engine on its own input, asking for the fallback');
 like($studio_js, qr/else if \(studioListenActive\) \{ studioListenStop\(\); \}/,
 	'an app or no input does not start the engine Listen');
@@ -502,16 +502,16 @@ like($studio_js, qr/function studioApplyMonitor\(from_user, force_tap_device\)/,
 	'the browser fallback can open a device capture without a fresh press');
 like($studio_js, qr/studioApplyMonitor\(false, true\)/,
 	'a refused engine Listen re-applies with the browser device');
-like($studio_js, qr/studioMonitorAttachDevice\(active\)/,
+like($studio_js, qr/studioMonitorAttachDevice\(first_device\)/,
 	'a browser-monitored device opens its capture');
 like($inputs_js, qr/function studioMonitorAttachDevice\(ch\)/,
 	'and the device monitor knows when an armed track already owns the capture');
 like($inputs_js, qr/function studioMonitorDetachDevice\(ch\)/,
 	'leaving the monitor closes only the capture it opened');
 
-like($controls_js, qr/function studioListenStart\(quiet, channel, ch, fallback\)/,
+like($controls_js, qr/function studioListenStart\(quiet, channel, ch, fallback, channels\)/,
 	'Listen can name the input and the monitored rack, and take the fallback flag');
-like($controls_js, qr/channel: listen_channel/, 'and sends that input to the engine');
+like($controls_js, qr/request\.channel = listen_channel;/, 'and sends that input to the engine');
 like($controls_js, qr/inserts: studioListenInserts\(ch\)/,
 	'through the monitored track\'s pedals');
 like($controls_js, qr/if \(fallback\) \{ request\.system = 0; \}/,
@@ -530,7 +530,7 @@ like($controls_js, qr/function studioSetMonitor\(ch, on, from_user\) \{[\s\S]{0,
 	'pressing Monitor tries the engine again');
 my $fallback_calls = () = $controls_js =~ /if \(fallback && typeof studioMonitorEngineFallback === 'function'\) \{ studioMonitorEngineFallback\(\); \}/g;
 is($fallback_calls, 5, 'a refused engine Listen, a refused transport and every USB refusal (including a plan that cannot be built) fall back to the browser');
-like($controls_js, qr/if \(next_channel !== undefined\) \{ studioListenStart\(false, next_channel, ch, true\); \}/,
+like($controls_js, qr/if \(next_channel !== undefined\) \{ studioListenStart\(false, next_channel, ch, true, next_channels\); \}/,
 	'moving the one Listen keeps the fallback request');
 
 # An app has no device behind it, so Monitor may build its graph itself on an
@@ -540,8 +540,8 @@ like($inputs_js, qr/function studioMonitorAttachApp\(/, 'Monitor attaches an app
 like($inputs_js, qr/function studioMonitorDetachApp\(/, 'and detaches it when Monitor lets go');
 like($inputs_js, qr/if \(state === 'rec' \|\| state === 'loop'\) \{ return false; \}/,
 	'an armed track keeps its own graph');
-like($studio_js, qr/studioMonitorAttachApp\(active\)/, 'Monitor builds the app graph');
-like($studio_js, qr/studioMonitorDetachApp\(previous_app\)/, 'and detaches the one it built');
+like($studio_js, qr/studioMonitorAttachApp\(ch\)/, 'Monitor builds the app graph');
+like($studio_js, qr/studioMonitorDetachApp\(ch\)/, 'and detaches the one it built');
 like($inputs_js, qr/if \(typeof studioApplyMonitor === 'function'\) \{ studioApplyMonitor\(\); \}/,
 	'the arm button re-applies a monitored app');
 

@@ -61,27 +61,27 @@ like($studio, qr/node\.disconnect\(ctx\.destination\)/, 'the synth direct edge i
 like($studio, qr/node\.connect\(ctx\.destination\)/, 'and restored when no channel carries it');
 
 # --- Monitor: apps swap to In, devices gate the live path -------------------
-like($studio, qr/var app_monitor = ch_app && on && !!input;/, 'Monitor on an app selects the In chain');
+like($studio, qr/var app_monitor = ch_app && on && !!ch_input;/, 'Monitor on an app selects the In chain');
 like($studio, qr/var ch_drums = !!\(ch_app && ch_input && String\(ch_input\['app'\] \|\| ''\) === 'drums'\);/,
 	'the kit is named apart from the other apps');
-like($studio, qr/var live = \(!ch_drums && ch_app && !app_monitor\) \|\| \(on && !ch_app && !!input && !listening\);/,
+like($studio, qr/var live = \(!ch_drums && ch_app && !app_monitor\) \|\| \(on && !ch_app && !!ch_input && !listening\);/,
 	'the kit and devices are live only while monitored; other apps while patched');
 like($studio, qr/c\.live\.gain\.value = live \? 1 : 0;/, 'the live path is the channel output');
 like($studio, qr/c\.monGain\.gain\.value = app_monitor \? 1 : 0;/, 'the In tap is only the app monitor comparison');
 like($studio, qr/if \(from_user && typeof studioEngineClipsChanged === 'function'\) \{ studioEngineClipsChanged\(\); \}/,
 	'a Monitor press re-sends the engine kit routing');
-like($transport, qr/if \(app === 'drums' && \(drums_monitor === null \|\| String\(drums_monitor\) !== String\(ch\)\)\) \{ gain = 0; \}/,
+like($transport, qr/if \(app === 'drums' && drums_monitors\.indexOf\(String\(ch\)\) < 0\) \{ gain = 0; \}/,
 	'the engine kit is routed only through the monitored channel');
 like($transport, qr/if \(!routing\.length\) \{[\s\S]{0,160}steps: \{\}/,
 	'an unpatched kit reaches the engine as a silent chart, never unity');
 
 # --- an engine take never monitors an unmonitored track ---------------------
-like($studio, qr/var monitor = \(typeof studioMonitoredChannel === 'function' && studioMonitoredChannel\(\) !== null\);/,
+like($studio, qr/var monitored = \(typeof studioMonitoredChannels === 'function'\) \? studioMonitoredChannels\(\) : \[\];/,
 	'an engine take monitors only a monitored track');
 unlike($studio, qr/\|\| \(mixer\['time'\] && mixer\['time'\]\['monitor'\] == 'yes'\)/,
 	'a stale app-wide Monitor setting cannot arm the take input');
 like($studio, qr/studioEngineMonitorArmed = !!monitor;/, 'the take reports the state it armed');
-like($controls, qr/mixer\['time'\]\['monitor'\] = \(studioMonitoredChannel\(\) !== null\) \? 'yes' : 'no';/,
+like($controls, qr/mixer\['time'\]\['monitor'\] = \(studioMonitoredChannels\(\)\.length\) \? 'yes' : 'no';/,
 	'the app-wide setting follows the per-track Monitor button');
 
 # --- every app input owns its channel graph, including on reload -----------

@@ -403,6 +403,14 @@ sub run_monitor {
 	return $fake;
 }
 
+sub run_studio_listen {
+	my (%params) = @_;
+	my $fake = FakeStudioTakeController->new({ action => 'listen_start', %params });
+	Manager::action_44023($fake);
+	$fake->{'status'} = 200 unless defined $fake->{'status'};
+	return $fake;
+}
+
 sub run_sound_param {
 	my (%params) = @_;
 	my $fake = FakeStudioTakeController->new({ %params });
@@ -878,6 +886,40 @@ sub run_sound_param {
 
 	my $dance = run_monitor(action => 'dance');
 	is($dance->{'status'}, 400, 'an unknown monitor action is a 400');
+}
+
+# --- the Studio route monitors several inputs -------------------------------
+{
+	my (@calls, @single);
+	local *JawnOS::Audio::Engine::audio_engine_listen_channels = sub {
+		push @calls, [@_];
+		return { ok => 1, state => 'listening', channel => $_[0][0], channels => $_[0] };
+	};
+	local *JawnOS::Audio::Engine::audio_engine_listen = sub {
+		push @single, [@_];
+		return { ok => 1, state => 'listening', channel => $_[0] };
+	};
+
+	my $started = run_studio_listen(channels => '[0,1]', gain => '0.8', system => '0');
+	is($started->{'status'}, 200, 'a Studio multi-input monitor is 200');
+	is_deeply($calls[0][0], [0, 1], 'the JSON array becomes channel numbers');
+	is($calls[0][1], 0.8, 'the gain is a number');
+
+	my $one = run_studio_listen(channel => '1');
+	is($one->{'status'}, 200, 'a single-input Studio monitor still works');
+	is($single[0][0], 1, 'and names its one input');
+
+	my $both = run_studio_listen(channel => '0', channels => '[0,1]');
+	is($both->{'status'}, 400, 'both spellings at once are a 400');
+	like($both->{'json'}{'error'}, qr/not both/, 'and the refusal says so');
+
+	my $plain = run_studio_listen(channels => '0');
+	is($plain->{'status'}, 400, 'a non-array channels value is a 400');
+	like($plain->{'json'}{'error'}, qr/JSON array/, 'and names the array');
+
+	my $outside = run_studio_listen(channels => '[0,2]');
+	is($outside->{'status'}, 400, 'a channel past the interface is a 400');
+	like($outside->{'json'}{'error'}, qr/0 \(microphone\) or 1 \(instrument\)/, 'and names the inputs');
 }
 
 # --- the Sound route addresses a patch source -------------------------------

@@ -606,15 +606,15 @@ function studioEngineAppRouting(app) {
 	// The kit is an instrument that sounds only through the channel being
 	// monitored; routing it at unity without that was the phantom kit the
 	// browser used to play. The synth keeps its live-while-patched rule.
-	var drums_monitor = (app === 'drums' && typeof studioMonitoredChannel === 'function')
-		? studioMonitoredChannel() : null;
+	var drums_monitors = (app === 'drums' && typeof studioMonitoredChannels === 'function')
+		? studioMonitoredChannels() : [];
 	$.each(mixer, function (ch, m) {
 		if (!/^[0-9]+$/.test(ch) || !m.media || !m.media.out) { return; }
 		var plug = studioChannelInput(ch);
 		if (!plug || plug.app !== app) { return; }
 		var silent = m.mute || (anySolo && !m.solo);
 		var gain = studioVolumeFraction($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
-		if (app === 'drums' && (drums_monitor === null || String(drums_monitor) !== String(ch))) { gain = 0; }
+		if (app === 'drums' && drums_monitors.indexOf(String(ch)) < 0) { gain = 0; }
 		var pan = (studioKnobNumber($('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;
 		// Only enabled inserts travel; the Stereo Widener is browser-only, so it
 		// is left out rather than refusing the app's voices.

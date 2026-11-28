@@ -1559,6 +1559,7 @@ sub action_44023 {
 			$c->param('system'),
 			$raw_master,
 			$raw_values,
+			$c->param('channels'),
 		);
 		$c->render(json => $answer, status => $status);
 		return;
@@ -1587,6 +1588,7 @@ sub action_44023 {
 		$c->param('monitor_track'),
 		$c->param('align_samples'),
 		$c->param('calibrate'),
+		$c->param('monitor_tracks'),
 	);
 	$c->render(json => $answer, status => $status);
 	return;
@@ -2575,12 +2577,34 @@ sub studio_listen_clamp {
 # rides the same two fields the transport uses (`master_json` and
 # `master_values_json`), so a monitor hears the song's rack, not only its pedals.
 sub studio_listen_start {
-	my ($channel, $gain, $pan, $inserts, $system, $master_json, $master_values_json) = @_;
+	my ($channel, $gain, $pan, $inserts, $system, $master_json, $master_values_json, $channels) = @_;
 
-	$channel = '' unless defined $channel;
-	return (400, { ok => 0, error => 'channel must be 0 (microphone) or 1 (instrument)' })
-		unless $channel =~ /\A\s*[01]\s*\z/;
-	$channel += 0;
+	# One input is the historical `channel`; several arrive as a JSON array.
+	# The engine arms one strip per input, so Studio can monitor more than one
+	# track at once. The two spellings cannot both appear.
+	my @channel_list;
+	if (defined $channels && !ref $channels && length $channels) {
+		return (400, { ok => 0, error => 'give channel or channels, not both' })
+			if defined $channel && length $channel;
+		my $decoded = eval { decode_json($channels) };
+		return (400, { ok => 0, error => 'channels must be a JSON array of input numbers' })
+			unless ref $decoded eq 'ARRAY';
+		for my $one (@$decoded) {
+			return (400, { ok => 0, error => 'channels must be 0 (microphone) or 1 (instrument)' })
+				unless defined $one && !ref $one && $one =~ /\A\s*[01]\s*\z/;
+			push @channel_list, $one + 0;
+		}
+		return (400, { ok => 0, error => 'channels must name at least one input' })
+			unless @channel_list;
+		$channel = $channel_list[0];
+	}
+	else {
+		$channel = '' unless defined $channel;
+		return (400, { ok => 0, error => 'channel must be 0 (microphone) or 1 (instrument)' })
+			unless $channel =~ /\A\s*[01]\s*\z/;
+		$channel += 0;
+		@channel_list = ($channel);
+	}
 
 	my $gain_value = $studio_listen_gain_default;
 	if (defined $gain && length $gain) {
@@ -2632,9 +2656,19 @@ sub studio_listen_start {
 	}
 
 	require JawnOS::Audio::Engine;
-	my $answer = &JawnOS::Audio::Engine::audio_engine_listen(
-		$channel, $gain_value, $pan_value, \@list, $system_value, $master, $master_values,
-	);
+	my $answer;
+	if (@channel_list > 1) {
+		# The engine's multi-input Listen builds one strip per input and refuses
+		# a master rack with more than one, so a multi monitor carries no rack.
+		$answer = &JawnOS::Audio::Engine::audio_engine_listen_channels(
+			\@channel_list, $gain_value, $pan_value, \@list, $system_value,
+		);
+	}
+	else {
+		$answer = &JawnOS::Audio::Engine::audio_engine_listen(
+			$channel, $gain_value, $pan_value, \@list, $system_value, $master, $master_values,
+		);
+	}
 	$answer = { ok => 0, error => 'the audio engine did not answer' }
 		unless ref $answer eq 'HASH';
 	return (200, $answer);
@@ -3008,7 +3042,7 @@ sub studio_take_bus {
 sub studio_take_start {
 	my ($seconds, $start_at, $tracks, $inputs, $inserts, $tracks_json, $master_json,
 		$monitor_input, $monitor_gain, $click_json, $bus, $monitor_track,
-		$align_samples, $calibrate) = @_;
+		$align_samples, $calibrate, $monitor_tracks) = @_;
 	$seconds  = &studio_take_seconds($seconds);
 	$start_at = &studio_take_start_at($start_at);
 
@@ -3065,6 +3099,27 @@ sub studio_take_start {
 		return (400, { ok => 0, error => "monitor_track $monitor_index is outside the take's " . scalar(@$plan) . ' tracks' })
 			if $plan && $monitor_index >= @$plan;
 	}
+	# Several tracks at once: the page sends a JSON array of take-track
+	# indices when more than one channel is monitored. Every index must belong
+	# to this take, and the one-track spelling cannot be mixed with it.
+	my @monitor_indices;
+	if (defined $monitor_tracks && !ref $monitor_tracks && length $monitor_tracks) {
+		return (400, { ok => 0, error => 'monitor_tracks needs the live input to be on' })
+			unless $monitor_on;
+		return (400, { ok => 0, error => 'give monitor_track or monitor_tracks, not both' })
+			if defined $monitor_index;
+		my $decoded = eval { decode_json($monitor_tracks) };
+		return (400, { ok => 0, error => 'monitor_tracks must be a JSON array of track numbers' })
+			unless ref $decoded eq 'ARRAY' && @$decoded;
+		for my $index (@$decoded) {
+			return (400, { ok => 0, error => 'monitor_tracks must hold whole, non-negative track numbers' })
+				unless defined $index && !ref $index && $index =~ /\A\+?\d+\z/;
+			$index += 0;
+			return (400, { ok => 0, error => "monitor_tracks $index is outside the take's " . scalar(@$plan) . ' tracks' })
+				if $plan && $index >= @$plan;
+			push @monitor_indices, $index;
+		}
+	}
 	my ($click_error, $click) = &studio_click_start($click_json);
 	return (400, { ok => 0, error => $click_error }) if defined $click_error;
 
@@ -3104,6 +3159,7 @@ sub studio_take_start {
 		$extra->{'monitor_input'} = 1;
 		$extra->{'monitor_gain'} = $monitor_level;
 		$extra->{'monitor_track'} = $monitor_index if defined $monitor_index;
+		$extra->{'monitor_tracks'} = \@monitor_indices if @monitor_indices;
 	}
 	$extra->{'click'} = $click if $click;
 	$extra->{'bus'} = $bus_name if defined $bus_name;
