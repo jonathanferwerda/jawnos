@@ -178,6 +178,15 @@ sub rock_and_roll($c) {
 		my $source;
 		if (length $file && !-e $file) {
 			$source = ref $on_demand_entry eq 'HASH' ? $on_demand_entry : &subs::files_cache_source($file);
+			# A row that names a path but no source - a picture taken or generated
+			# on another machine, whose bytes did not travel with the sync - still
+			# has a copy somewhere in the house. Ask the peers for that same path.
+			# Only the media roots are broadcast, so a missing arbitrary path is
+			# not turned into a house-wide search.
+			if (!(ref $source eq 'HASH' && defined $source->{'remote_f'} && length $source->{'remote_f'})
+				&& &subs::media_path_allowed($file)) {
+				$source = { %{ ref $source eq 'HASH' ? $source : {} }, remote_f => $file };
+			}
 		}
 		# Everything below serves the file. It is a closure because a file this
 		# machine does not have is fetched asynchronously, and this route's

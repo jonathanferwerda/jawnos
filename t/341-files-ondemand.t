@@ -2,8 +2,10 @@
 # covers:    files on demand. The merge keeps an appointment's file reference
 #            and not its bytes; the first open fetches the file from the server,
 #            then the machine the row came from, then the other peers, and keeps
-#            it; and the sweep gives that space back once the disk passes the
-#            mark set in Configure -> Misc.
+#            it. A row that names a media path but no source (a picture made on
+#            another machine) is looked for on the peers by that same path, so a
+#            synced row is not a dead link. The sweep gives the space back once
+#            the disk passes the mark set in Configure -> Misc.
 
 use strict;
 use warnings;
@@ -121,6 +123,20 @@ unlike($open, qr/eval \{ &subs::media_fetch_on_demand\(/,
 like($open, qr/&subs::files_cache_source\(\$file\)/,
 	'a request that names only the path reads the source from the cache row');
 like($open, qr/\$on_demand_entry = \$f;/, 'the appointment entry goes with the request');
+# A row synced from another machine may name a file that is there and not here,
+# with no source recorded. The open asks the peers for that same path, but only
+# for a media root.
+{
+	my ($source_block) = $open =~ /(my \$source;.*?my \$serve = sub \{)/s;
+	ok($source_block, 'the open resolves where a missing file may be');
+	like($source_block, qr/!-e \$file/, 'only when the file is not on this machine');
+	like($source_block, qr/remote_f => \$file/,
+		'asking the house for the same path the row names');
+	like($source_block, qr/&subs::media_path_allowed\(\$file\)/,
+		'and only inside the media roots');
+	like($source_block, qr/!\(ref \$source eq 'HASH' && defined \$source->\{'remote_f'\}/,
+		'without overriding a source the row or cache already names');
+}
 
 my $file_pm = read_file("$root/lib/JawnOS/Domain/File.pm");
 my ($fetch) = $file_pm =~ /(sub media_fetch_on_demand_p\b.*?\n\})/s;
