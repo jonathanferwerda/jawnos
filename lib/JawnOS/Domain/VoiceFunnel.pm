@@ -213,7 +213,7 @@ sub voice_funnel_scope_for($id, $opts = {}) {
 	my $t = help::get($id) or return { ok => 0 };
 	my $brief = eval { help::briefing($id) } || '';
 	my $inv = eval { help::inventory($id) } || '';
-	my $verbs = &voice_funnel_verbs($t);
+	my $verbs = &voice_funnel_verbs($t, $id);
 	return {
 		ok => 1,
 		id => $id,
@@ -246,11 +246,13 @@ sub voice_funnel_scope($text) {
 # The verbs a voice turn can actually run. Keep this list honest: a verb named
 # here must have a branch in voice_brain, or the model can pick something that
 # has nowhere to go.
-sub voice_funnel_verbs($t) {
+sub voice_funnel_verbs($t, $id = undef) {
 	# Keep this list honest: a verb named here must have a branch in voice_brain.
 	# The common core is seven; each app family adds only what it can act on.
 	my %v = map { $_ => 1 } qw/say ask done find open_app close_app remote alias unalias/;
-	my $app = lc(($t->{'app'} // '') . ' ' . ($t->{'id'} // ''));
+	# The catalogue's topic hash does not always carry its own id, so the scope
+	# passes it in: without it a topic with no app (the Assistant) reads as empty.
+	my $app = lc(($t->{'app'} // '') . ' ' . ($id // $t->{'id'} // ''));
 	$v{'measure'} = 1 if $app =~ /measure|budget|health|weight/;
 	$v{'where_when'} = 1 if $app =~ /travel|place|weather|navigation/;
 	$v{'create'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;

@@ -20,7 +20,7 @@ require 'JawnOS/Manager/Part29.pm';
 require 'JawnOS/Domain/Ai.pm';
 require 'JawnOS/Domain/VoiceFunnel.pm';
 &subs::preload($_) for qw(voice_brain voice_card_show voice_funnel_enabled
-	voice_funnel_verbs ai_role_models ai_role_thinking_effective
+	voice_funnel_verbs voice_funnel_scope_for ai_role_models ai_role_thinking_effective
 	evaluation_model_call_role guide_resolve_action controller_builder watch_reply
 	setting_grabber rightNow unformat_name format_name settings_grabber
 	generate_ai_media);
@@ -122,5 +122,12 @@ ok($assistant->{'generate'},
 	'the Assistant topic is offered generate (where a bare "make an image" routes)');
 my $help = subs::voice_funnel_verbs({ app => 'help', id => 'help_app' });
 ok($help->{'generate'}, 'and so is the Help app');
+# The real path: the topic hash returned by help::get carries no id, so the
+# scope must pass it in or a bare "make an image" (routed to Assistant) loses
+# the verb.
+my $assistant_scope = subs::voice_funnel_scope_for('assistant');
+ok($assistant_scope->{'ok'}, 'the Assistant scope builds');
+ok($assistant_scope->{'verbs'}{'generate'},
+	'and its real verb map offers generate');
 
 done_testing();
