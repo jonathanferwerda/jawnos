@@ -295,11 +295,10 @@ sub run_command($c) {
 	if (defined $c->{'stdin'}) {
 		open(my $fh, '|-', @{$c->{'argv'}}) or return 0;
 		print {$fh} $c->{'stdin'};
-		close $fh;
-		return 1;
+		return close($fh) ? 1 : 0;
 	}
-	system(@{$c->{'argv'}});
-	return 1;
+	my $rc = system(@{$c->{'argv'}});
+	return $rc == 0 ? 1 : 0;
 }
 
 sub inject($action, @args) {
@@ -310,16 +309,20 @@ sub inject($action, @args) {
 		if ($backend eq 'xdotool') {
 			# xdotool takes one key or button per call; a list is read as more
 			# commands and the second word is rejected.
-			system('xdotool', 'keyup', $_) for qw/Shift_L Control_L Alt_L Super_L/;
-			system('xdotool', 'mouseup', $_) for 1, 2, 3;
-			return 1;
+			my $ok = 1;
+			for my $key (qw/Shift_L Control_L Alt_L Super_L/) {
+				$ok = 0 if system('xdotool', 'keyup', $key) != 0;
+			}
+			for my $button (1, 2, 3) {
+				$ok = 0 if system('xdotool', 'mouseup', $button) != 0;
+			}
+			return $ok;
 		}
 		if ($backend eq 'dotool') {
 			open(my $fh, '|-', 'dotool') or return 0;
 			print {$fh} "keyup shift\nkeyup ctrl\nkeyup alt\nkeyup super\n";
 			print {$fh} "buttonup left\nbuttonup middle\nbuttonup right\n";
-			close $fh;
-			return 1;
+			return close($fh) ? 1 : 0;
 		}
 		for my $button (qw/left middle right/) {
 			&inject('mouseup', $button);

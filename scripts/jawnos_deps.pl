@@ -274,6 +274,11 @@ my @tools = (
 	# not build extracts, so the row does not apply on Termux or Windows.
 	{ cmd => 'osmium',    apt => 'osmium-tool',      aur => 'osmium-tool',       label => 'osmium (OSM basemap)', optional => 1, required_on => sub { $^O ne 'MSWin32' && $platform ne 'termux' } },
 	{ cmd => 'tilemaker', apt => 'tilemaker',        aur => 'tilemaker',         label => 'tilemaker (OSM basemap)', optional => 1, required_on => sub { $^O ne 'MSWin32' && $platform ne 'termux' } },
+	# The remote keyboard/mouse target needs an injector, and the session picks
+	# it: xdotool on X11 with DISPLAY, dotool/ydotool (uinput) on Wayland. A
+	# machine that is only ever the controller needs none, so this is optional.
+	# dotool/ydotool are not in Debian; the report names the runtime's pick below.
+	{ cmd => 'xdotool',   apt => 'xdotool',          pacman => 'xdotool',        label => 'xdotool (X11 input injection)', optional => 1, required_on => sub { $^O eq 'linux' && $platform ne 'termux' } },
 );
 
 # --- required perl modules ---------------------------------------------------
@@ -1699,6 +1704,15 @@ foreach my $m (@modules) {
 	push @missing_modules, $m unless have_module($m);
 }
 my @missing_caps = grep { !$_->{'check'}->() } @capabilities;
+# Which injector the runtime would actually call here. It is the same
+# remote_input::backends() the remote-control panel uses, so the report cannot
+# claim a backend the panel would not pick: xdotool with an X11 display,
+# dotool/ydotool through uinput, or none when this machine cannot be a target.
+my @input_backends = eval {
+	require "$FindBin::Bin/../perl/remote_input.pl";
+	remote_input::backends();
+};
+@input_backends = ('none') unless @input_backends;
 if ($desktop && ($platform eq 'arch' || $platform eq 'debian')) {
 	foreach my $d (@desktop) {
 		push @missing_desktop, $d unless $d->{'check'}->();
@@ -1726,6 +1740,8 @@ if ($json) {
 		missing_desktop => [ map { { label => $_->{'label'}, package => pkg_for($_) } } @missing_desktop ],
 		missing_extras  => [ map { { id => $_->{'id'}, label => $_->{'label'} } } @missing_extras ],
 		capabilities    => { map { $_->{'id'} => ($_->{'check'}->() ? 1 : 0) } @capabilities },
+		input_backend   => $input_backends[0],
+		input_backends  => [ @input_backends ],
 	};
 	print JSON::PP->new->canonical->pretty->encode($data);
 	exit((@missing_tools + @missing_modules == 0) ? 0 : 1);
@@ -1751,17 +1767,26 @@ else {
 # Optional tools are named even when only one is missing: they enable extras
 # (a basemap build, the archive watch), not what running the house needs.
 my @optional_checked = grep { $_->{'optional'} && tool_required($_) } @tools;
-if (@optional_checked) {
-	if (!@missing_optional) {
-		print "optional tools: all present\n";
-	}
-	else {
-		print "optional tools missing (extras only; the house runs without them):\n";
-		foreach my $t (@missing_optional) {
-			printf "  - %-16s (%s)\n", $t->{'label'}, optional_pkg($t);
+	if (@optional_checked) {
+		if (!@missing_optional) {
+			print "optional tools: all present\n";
+		}
+		else {
+			print "optional tools missing (extras only; the house runs without them):\n";
+			foreach my $t (@missing_optional) {
+				printf "  - %-16s (%s)\n", $t->{'label'}, optional_pkg($t);
+			}
 		}
 	}
-}
+	# The injector the remote-control panel would call on this machine. Naming it
+	# here is what catches "xdotool is installed but the Manager has no DISPLAY".
+	print "remote input injector: ";
+	if ($input_backends[0] eq 'none') {
+		print "none (an X11 target needs DISPLAY and xdotool; a Wayland target needs dotool or ydotool)\n";
+	}
+	else {
+		print join(', ', @input_backends), "\n";
+	}
 if (!@missing_modules) {
 	print "perl modules: all present\n";
 }

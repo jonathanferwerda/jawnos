@@ -73,6 +73,9 @@ like($tools, qr/\{ cmd => 'osmium',\s*apt => 'osmium-tool'[^\n]*optional => 1/,
 	'osmium is an optional tool and Debian package osmium-tool');
 like($tools, qr/\{ cmd => 'tilemaker',\s*apt => 'tilemaker'[^\n]*optional => 1/,
 	'tilemaker is the optional tiler');
+like($tools, qr/\{ cmd => 'xdotool',\s*apt => 'xdotool'[^\n]*optional => 1/,
+	'xdotool is the optional X11 injector');
+like($deps, qr/remote input injector:/, 'the report names the injector the panel would pick');
 unlike($tools, qr/cmd => 'pmtiles'/,
 	'the pmtiles CLI is not packaged: osm_basemap.pl fetches it into its cache');
 like($deps, qr/\$t->\{'optional'\}\) \{ push \@missing_optional/,

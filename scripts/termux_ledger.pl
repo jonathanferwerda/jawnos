@@ -107,6 +107,7 @@ my %TOOL_INTENT = (
 	'qrencode'  => 'bundle: the QR share spawns it (M3)',
 	'node'      => 'drop from the runtime: only dev scripts spawn it (M3)',
 	'cpanm'     => 'drop; the runtime ships built modules (M3)',
+	'xdotool'   => 'not on Android: the X11 injector is a desktop target only',
 );
 
 # Modules that need cross-building for Android rather than a .pm tree.
@@ -140,11 +141,11 @@ my %BASELINE = (
 	'exempt' => 0,
 	'logical' => 0,
 	'commands' => 0,
-	'tools' => 20,
+	'tools' => 21,
 	'modules' => 38,
 	'pty' => 7,
 	'command_list' => '',
-	'tool_list' => 'argon2 convert cpanm curl espeak ffmpeg git inotifywait node openssl osmium perl qrencode rsync sox sqlite3 ssh tesseract tilemaker zip',
+	'tool_list' => 'argon2 convert cpanm curl espeak ffmpeg git inotifywait node openssl osmium perl qrencode rsync sox sqlite3 ssh tesseract tilemaker xdotool zip',
 	'module_list' => 'Authen::SASL Crypt::AuthEnc::GCM Crypt::KeyDerivation Crypt::PK::Ed25519 Crypt::PK::X25519 Crypt::PRNG Crypt::Simple CryptX DBD::SQLite Data::UUID Date::Parse Digest::SHA Email::Stuffer Encode File::Slurp File::Type HTML::Strip Hash::Merge LWP::Protocol::https LWP::UserAgent MIME::Parser Math::BigInt Minion Minion::Backend::SQLite Mojo::IOLoop::ReadWriteFork Mojo::SQLite Mojolicious::Lite Mojolicious::Plugin::RenderFile Net::IMAP::Client Net::SSLeay Number::Format SQL::Abstract Sereal::Decoder Sereal::Encoder Time::Duration Time::Piece URI::Encode URI::Escape',
 );
 

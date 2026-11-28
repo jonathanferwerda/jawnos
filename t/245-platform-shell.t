@@ -216,6 +216,13 @@ is(remote_input::clipboard_write('hello'), 1, 'remote_input writes through the s
 is_deeply($last->()->{'argv'}, ['xclip', '-selection', 'clipboard'],
 	'with the seam write argv');
 
+# A command that exits non-zero was previously reported as applied; the panel's
+# applied count (and the capability report) depend on the real status.
+is(remote_input::run_command({ argv => ['/bin/true'] }), 1, 'a command that exits 0 is applied');
+is(remote_input::run_command({ argv => ['/bin/false'] }), 0, 'a command that fails is not');
+is(remote_input::run_command({ argv => ['/bin/cat'], stdin => 'x' }), 1,
+	'a fed command that exits 0 is applied');
+
 # --- the image clipboard ---------------------------------------------------
 %have = (xclip => 1);
 $clear->(); @answers = ("TARGETS\nimage/png\n", 'PNGBYTES');
