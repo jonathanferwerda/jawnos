@@ -500,6 +500,8 @@ like($studio_js, qr/else if \(studioListenActive\) \{ studioListenStop\(\); \}/,
 	'an app or no input does not start the engine Listen');
 like($studio_js, qr/function studioApplyMonitor\(from_user, force_tap_device\)/,
 	'the browser fallback can open a device capture without a fresh press');
+like($studio_js, qr/function studioEngineStartNow\(punch\) \{[\s\S]{0,14000}?studioEngineTakeListenRelease\(function/,
+	'the panel Start take releases a running Listen');
 like($studio_js, qr/studioApplyMonitor\(false, true\)/,
 	'a refused engine Listen re-applies with the browser device');
 like($studio_js, qr/studioMonitorAttachDevice\(first_device\)/,

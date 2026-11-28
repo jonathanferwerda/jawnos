@@ -3150,6 +3150,11 @@ sub studio_take_start {
 	if (!defined $bus_name) {
 		my $suspend = eval { &subs::audio_take_patch_suspend() };
 		$suspended = (ref $suspend eq 'HASH' && $suspend->{'suspended'}) ? 1 : 0;
+		# One capture owner: a running Listen is the monitor, and the take's own
+		# live input replaces it. The transport's Record releases its Listen, but
+		# the panel's Start take (and a stale page flag) never did, so stop it
+		# here rather than refuse the take with "listen is monitoring".
+		eval { &JawnOS::Audio::Engine::audio_engine_listen_stop() };
 	}
 
 	my $extra;

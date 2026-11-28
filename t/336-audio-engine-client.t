@@ -820,6 +820,30 @@ sub run_sound_param {
 	is($stop->{'json'}{'state'}, 'done', 'and relays the final status');
 }
 
+# --- a take releases a running Listen ---------------------------------------
+# A Listen owns the capture, so a take that starts while Monitor is on must
+# stop it first; the panel's Start take never did, and the engine refused.
+{
+	my $rec_dir = tempdir(CLEANUP => 1);
+	&subs::setting_setter({
+		app => 'misc', setting => 'rec_location', value => $rec_dir,
+		device => &subs::device_setter(),
+	});
+	my @order;
+	local *JawnOS::Audio::Engine::audio_engine_available = sub { return 1 };
+	local *JawnOS::Audio::Engine::audio_engine_listen_stop = sub {
+		push @order, 'listen_stop';
+		return { ok => 1, state => 'done' };
+	};
+	local *JawnOS::Audio::Engine::audio_engine_record = sub {
+		push @order, 'record';
+		return { ok => 1, take => 1, state => 'recording' };
+	};
+	my $take = run_take(seconds => '1', tracks_json => encode_json([{ input => 1 }]));
+	is($take->{'status'}, 200, 'a take with a Listen running is accepted');
+	is_deeply(\@order, [ 'listen_stop', 'record' ], 'the Listen is stopped before the take arms');
+}
+
 # --- a malformed action is 400 ---------------------------------------------
 {
 	my $fake = run_take(action => 'dance');

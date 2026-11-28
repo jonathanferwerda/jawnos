@@ -1690,6 +1690,10 @@ function studioEngineStartNow(punch) {
 	if (typeof punch === 'number' && punch > 0) {
 		request.start_at = Math.round(punch * studioEngineDeviceRate);
 	}
+	// A running Listen owns the capture; a take's own live input replaces it.
+	// Release it here (the transport's Record already does) so the panel's Start
+	// take is not refused with "listen is monitoring".
+	studioEngineTakeListenRelease(function () {
 	$.ajax({
 		url: '/manager/studio/take',
 		type: 'POST',
@@ -1730,6 +1734,7 @@ function studioEngineStartNow(punch) {
 			studioEngineStatus();
 		},
 		error: studioEngineFailed
+	});
 	});
 }
 
