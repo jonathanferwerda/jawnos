@@ -76,7 +76,7 @@ sub action_40363 {
 		return $c->rendered(403);
 	}
 	my $mode = $c->param('mode') || 'locker';
-	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|private|go)$/;
+	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|private|health|go)$/;
 	my $target = $c->param('target') || '';
 	$target = '' unless $target =~ /^[A-Za-z0-9]{8,64}$/;
 	my $show = $c->param('show') ? 1 : 0;

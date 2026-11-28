@@ -173,6 +173,7 @@ is(subs::access_app_for_path('/manager/webauthn/register/begin'), 'security', 'a
 is(subs::access_app_for_path('/manager/appointment/writer'), 'records', 'an appointment write is records');
 is(subs::access_app_for_path('/manager/transaction/record'), 'accounting', 'a transaction is accounting');
 is(subs::access_app_for_path('/manager/mail/email/send'), 'mail', 'mail is mail');
+is(subs::access_app_for_path('/manager/wellness'), 'records', 'the Health page is a personal record surface');
 is(subs::access_app_for_path('/manager/sco/arm'), 'reception', 'the phone reception is reception');
 is(subs::access_app_for_path('/manager/setting_setter'), 'core', 'a settings write is a shared rail');
 is(subs::access_app_for_path('/manager/ws'), 'core', 'the websocket is a shared rail');

@@ -523,7 +523,7 @@ function wsOpener(event,app,origin) {
 			&& media_now - window.jawnosMediaServerAt > 20000
 			&& typeof jawnosMediaRefresh === 'function') {
 			var unlocked = [];
-			$.each(['gallery', 'music', 'folders'], function (i, name) {
+			$.each(['gallery', 'music', 'folders', 'health'], function (i, name) {
 				var root = $('#' + name);
 				if (root.length && root.attr('unlock')) { unlocked.push(name); }
 			});

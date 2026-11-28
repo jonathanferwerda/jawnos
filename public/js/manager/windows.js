@@ -586,7 +586,7 @@ function windowMaker(response, fragment) {
 			// A window that is new to this page never inherits a media unlock: the
 			// token belongs to the window that asked for the print. A restored
 			// window (or one opened beside another) draws its locked view.
-			if (app == 'gallery' || app == 'music' || app == 'folders') {
+			if (app == 'gallery' || app == 'music' || app == 'folders' || app == 'health') {
 				var media_root = $('#' + window_id).find('#' + app).first();
 				if (media_root.length && media_root.attr('unlock')) {
 					if (typeof jawnosMediaLockdown === 'function') { jawnosMediaLockdown(app, true); }

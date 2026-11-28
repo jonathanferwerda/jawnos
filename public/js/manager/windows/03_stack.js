@@ -215,7 +215,7 @@ function windowCloseTearDown(timestamp, win, done) {
 		travelMap = null;
 	}
 	// closing the app closes its padlock in this tab as well as on the server
-	if ((app == 'gallery' || app == 'music' || app == 'folders') && typeof jawnosMediaLockdown === 'function') {
+	if ((app == 'gallery' || app == 'music' || app == 'folders' || app == 'health') && typeof jawnosMediaLockdown === 'function') {
 		jawnosMediaLockdown(app, true);
 	}
 	// the tiled windows below close the step this one leaves, the way a phone's

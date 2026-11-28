@@ -702,7 +702,7 @@ sub action_39632 {
 sub action_39640 {
 	my $c = shift;
 	my $mode = $c->param('mode') || 'locker';
-	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|security|private)$/;
+	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|security|private|health)$/;
 	my $target = $c->param('target') || '';
 	$target = '' unless $target =~ /^[A-Za-z0-9]{8,64}$/;
 	my $device_name = '';
@@ -750,7 +750,7 @@ sub action_39683 {
 	my $c = shift;
 	my $device = &media_unlock_device($c);
 	my $app = $c->param('app') || '';
-	$app = '' unless $app =~ /^(?:gallery|music|folders|private)$/;
+	$app = '' unless $app =~ /^(?:gallery|music|folders|private|health)$/;
 	my $tab = $c->param('browser_tab_id') || '';
 	$tab = '' unless $tab =~ /^[A-Za-z0-9_-]{1,64}$/;
 	&media_unlock_clear($device, $app) if length $device;

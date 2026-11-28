@@ -300,7 +300,7 @@ sub security_action_open {
 sub padlock_mark_unlocked {
 	my ($c, $mode, $target, $tab_override) = @_;
 	$mode ||= 'locker';
-	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|security|private)$/;
+	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|security|private|health)$/;
 	my $suds = &subs::suds_grabber() || &subs::session_suds($c) || $gb::suds;
 	return 0 unless $suds;
 	# Opening an app's padlock makes that app one of the lock's contexts. A
@@ -339,7 +339,7 @@ sub padlock_mark_unlocked {
 	}
 	$c->session('pl_time' => $new_timeout);
 	&subs::setting_setter({ app => '__president', setting => 'padlock_pulls', value => &subs::note_encrypter($suds, 0) });
-	if ($mode =~ /^(?:gallery|music|folders|security|private)$/) {
+	if ($mode =~ /^(?:gallery|music|folders|security|private|health)$/) {
 		my $device = $target || &media_unlock_device($c);
 		my $request = &padlock_request_for_target($device);
 		# the request row names the screen that pressed Unlock; the caller's own

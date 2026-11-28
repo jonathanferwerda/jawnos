@@ -311,7 +311,7 @@ function jawnosPrivateRefresh(opened) {
 // Clear the visible state at once and ask the app to draw its locked view when
 // the page is visible; a hidden tab defers the draw until it comes back.
 function jawnosMediaLockdown(app, defer) {
-	var apps = app ? [app] : ['gallery', 'music', 'folders'];
+	var apps = app ? [app] : ['gallery', 'music', 'folders', 'health'];
 	apps.forEach(function (a) {
 		if (a === 'gallery') {
 			if (typeof galleryUnlockRemember === 'function') { galleryUnlockRemember(''); }
@@ -325,6 +325,8 @@ function jawnosMediaLockdown(app, defer) {
 			$('#music').attr('unlock', undefined);
 			$('#music').show();
 			$('#music_padlock').hide();
+		} else if (a === 'health') {
+			$('#health').attr('unlock', '');
 		}
 	});
 	window.jawnosMediaLockPending = apps;
@@ -339,6 +341,7 @@ function jawnosMediaRefresh(apps) {
 	if ($.inArray('gallery', apps) > -1 && typeof galleryFetch === 'function' && $('#gallery').length) { galleryFetch(true); }
 	if ($.inArray('folders', apps) > -1 && typeof foldersOpener === 'function' && $('#folders').length) { foldersOpener(); }
 	if ($.inArray('music', apps) > -1 && typeof searchMusic === 'function' && $('#music').length) { searchMusic(); }
+	if ($.inArray('health', apps) > -1 && typeof healthFetch === 'function' && $('#health').length) { healthFetch(); }
 }
 
 // Put the token an unlock's own reply carried into this window and redraw it.

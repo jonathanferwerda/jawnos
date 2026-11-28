@@ -77,7 +77,7 @@
 			</span>
 			<% my $selected_contexts = $president->{'padlock_contexts'} || []; %>
 			<select id="padlock_contexts" multiple title="General is the whole house; the others are per-app." value="<%= join ',', @{$selected_contexts} %>" style="height:100px;min-width:150px;">
-				<% foreach my $context ( qw/general gallery music folders private/ ) { %>
+				<% foreach my $context ( qw/general gallery music folders health private/ ) { %>
 					<option value="<%= $context %>" <% if (grep { $_ eq $context } @{$selected_contexts}) { %>selected<% } %>><%= &subs::format_name($context) %></option>
 				<% } %>
 			</select>

@@ -382,6 +382,11 @@ function appWindowOpenerNow(i,timestamp,v) {
 		else if (i == 'weather') {
 			if (typeof weatherMaker === 'function') { weatherMaker(timestamp); }
 		}
+		// Health is a shell until its opener asks for the page behind the padlock;
+		// the generic path would fetch /manager/health, the supervisor's probe.
+		else if (i == 'health') {
+			if (typeof healthMaker === 'function') { healthMaker(timestamp); }
+		}
 		// Power is a shell until its opener asks for a reading, like Weather.
 		else if (i == 'power') {
 			if (typeof powerOpener === 'function') { powerOpener(timestamp); }

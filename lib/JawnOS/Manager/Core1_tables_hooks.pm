@@ -19,7 +19,7 @@ use vars qw($database);
 # map is a true value: require accepts it without an added 1; terminator.
 
 # The apps whose own padlock is a media padlock (per screen, per window).
-our @media_unlock_apps = qw/gallery music folders/;
+our @media_unlock_apps = qw/gallery music folders health/;
 
 # The content tables the guide may search by name, beyond the appointments log.
 # Only tables that hold the person's own words: the settings, credentials,
@@ -205,6 +205,7 @@ our @manager_bundle_files = qw(
 	/js/manager/weather_map.js
 	/js/manager/weather_sources.js
 	/js/manager/weather_radar.js
+	/js/manager/health.js
 	/js/manager/clock.js
 	/js/manager/help.js
 	/js/manager/page_agent.js
@@ -259,6 +260,7 @@ our %manager_app_scripts = (
 	store           => [qw(/js/store.js /js/store/cart.js)],
 	email           => [qw(/js/manager/email.js)],
 	packages        => [qw(/js/manager/packages.js)],
+	health          => [qw(/js/manager/health.js)],
 );
 
 # The entry functions core code may call before the app's own script is there
@@ -291,6 +293,7 @@ our %manager_app_entry = (
 	scan            => [qw(scanOpener)],
 	packages        => [qw(packagesOpener)],
 	intelligence    => [qw(intelligenceOpener)],
+	health          => [qw(healthMaker healthFetch)],
 );
 
 # The start-menu icons are drawn by the server, but each app used to register
@@ -316,6 +319,7 @@ our %manager_toggle_apps = (
 	sound_toggle => 'sound',
 	packages_toggle => 'packages',
 	intelligence_toggle => 'intelligence',
+	health_toggle => 'health',
 );
 
 # The canvas layouts' printers. The desk is a wallpaper plus a layer of items,

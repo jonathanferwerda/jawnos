@@ -101,7 +101,7 @@ sub action_39714 {
 	}
 	else {
 		$mode = $c->param('mode') || 'locker';
-		$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|security|private)$/;
+		$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|security|private|health)$/;
 		$device = &media_unlock_device($c) unless length $device;
 		# the reader opens the screen it is attached to: an app padlock names that
 		# screen too, so the unlock never becomes a house-wide one
@@ -202,7 +202,7 @@ sub action_39809 {
 	# the print was accepted: open the screen and padlock it was asked for
 	my $device = $c->session('device_uuid') || $d->{'device'} || '';
 	my $mode = $d->{'mode'} || 'locker';
-	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|security|private)$/;
+	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|security|private|health)$/;
 	my $target = $d->{'target'} || $device;
 	if ($mode ne 'locker' && !length $target) {
 		return $c->render(json => { ok => 0, error => 'no device' });
@@ -487,7 +487,7 @@ sub action_40145 {
 	my $nonce = $c->param('nonce') || '';
 	my $signature = $c->param('signature') || '';
 	my $mode = $c->param('mode') || 'locker';
-	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|security|private)$/;
+	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|security|private|health)$/;
 	# The phone may confirm an unlock for ANOTHER screen (the person presses
 	# Unlock on the laptop, then touches the phone). The target is bound into the
 	# signed message, so a signature made for one screen cannot be replayed for
@@ -575,7 +575,7 @@ sub action_40232 {
 	my $nonce = $c->param('nonce') || '';
 	my $signature = $c->param('signature') || '';
 	my $mode = $c->param('mode') || 'locker';
-	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|private)$/;
+	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|private|health)$/;
 	my $target = $c->param('target') || '';
 	$target = '' unless $target =~ /^[A-Za-z0-9]{8,64}$/;
 	my $house = $c->param('house') ? 1 : 0;
@@ -664,7 +664,7 @@ sub action_40314 {
 	my $target = $c->param('target') || '';
 	$target = '' unless $target =~ /^[A-Za-z0-9]{8,64}$/;
 	my $mode = $c->param('mode') || 'locker';
-	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|security|private)$/;
+	$mode = 'locker' unless $mode =~ /^(?:locker|gallery|music|folders|security|private|health)$/;
 	my $opened = &padlock_mark_unlocked($c, $mode, $target);
 	&padlock_request_clear($target);
 	$log->info('padlock: peer unlock from ' . ($rm->{'hostname'} || $signatorial) . ' mode=' . $mode . ($target ? ' target=' . $target : ' house'));

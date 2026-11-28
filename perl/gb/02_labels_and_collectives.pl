@@ -192,5 +192,6 @@ our $known_appts = {
 	chat => { icon => "/images/make believe/phone_sms.png" },
 	search => { icon => '/images/make believe/search_button.png' },
 	help => { icon => "/images/decipherable/question mark.png" },
-	intelligence => { icon => '/icons/intelligence.svg' }
+	intelligence => { icon => '/icons/intelligence.svg' },
+	health => { icon => '/images/make believe/heart.png' }
 };

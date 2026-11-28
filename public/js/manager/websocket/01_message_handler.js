@@ -161,7 +161,7 @@ function wsMessageDispatch(raw) {
 			var boot = window.jawnosMediaBoot;
 			window.jawnosMediaBoot = data['boot'];
 			if (boot && boot !== data['boot'] && typeof jawnosMediaRefresh === 'function') {
-				jawnosMediaRefresh(['gallery', 'music', 'folders']);
+				jawnosMediaRefresh(['gallery', 'music', 'folders', 'health']);
 			}
 		}
 		// The Terminal toolbar names the machine its shell is running on, and a
