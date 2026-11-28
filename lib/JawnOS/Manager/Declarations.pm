@@ -466,6 +466,7 @@ sub remote_machine_by_words;
 sub remote_command_execute;
 sub remote_command_send;
 sub remote_input_geometry;
+sub remote_input_clamp_delta;
 sub remote_input_coalesce;
 sub remote_input_apply;
 sub remote_input_socket_cooling;

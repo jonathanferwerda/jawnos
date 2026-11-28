@@ -1,4 +1,4 @@
-# tests-for: scripts/jawnos_bluetooth.pl lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm lib/JawnOS/Manager/Part08.pm lib/JawnOS/Manager/Index.pm lib/JawnOS/Manager/Declarations.pm templates/apps/network.html.ep templates/apps/network/controller.html.ep public/js/manager/network.js public/js/manager/network/02_tabs_bluetooth_remote.js public/js/manager/remote_input/01_remote_control_iife.js public/js/manager/taskbar_network.js public/js/manager/taskbar_edit.js public/css/manager.css public/css/keyboard.css perl/help/topics_web.pl
+# tests-for: scripts/jawnos_bluetooth.pl lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm lib/JawnOS/Manager/Part08.pm lib/JawnOS/Manager/Part28.pm lib/JawnOS/Manager/Index.pm lib/JawnOS/Manager/Declarations.pm templates/apps/network.html.ep templates/apps/network/controller.html.ep public/js/manager/network.js public/js/manager/network/02_tabs_bluetooth_remote.js public/js/manager/remote_input/01_remote_control_iife.js public/js/manager/taskbar_network.js public/js/manager/taskbar_edit.js public/css/manager.css public/css/keyboard.css perl/help/topics_web.pl
 # covers:    The Network app's Bluetooth tab and Remote Machines tab, the
 #            Bluetooth helper's fixed command set and parsers behind a fake
 #            bluetoothctl, the scroll limits, and the taskbar's Bluetooth read.
@@ -284,6 +284,17 @@ like($remote_input_js, qr/function modifierKey/, 'a held modifier has a keysym')
 like($remote_input_js, qr/modifierKey\(e\.code\)/, 'and is sent on keydown and keyup');
 like($remote_input_js, qr/R\.hasPointerEvents/, 'a click is not sent twice when Pointer Events exist');
 like($remote_input_js, qr/function armed/, 'the edge is armed only while the accordion is open');
+like($remote_input_js, qr/t: 'move_rel'/, 'the pointer travels as relative steps');
+like($remote_input_js, qr/R\.edgeTimer = setTimeout/, 'a pointer held at the edge takes on a timer');
+like($remote_input_js, qr/R\.reenter/, 'a return must leave the edge before re-entering');
+like($remote_input_js, qr/clipboardImageArrived/, 'an image clipboard arrives');
+like($remote_input_js, qr/kind: 'image'/, 'and an image clipboard is sent');
+like($remote_input_js, qr/MAX_CLIPBOARD_IMAGE/, 'with a size cap');
+my $part28 = source('lib/JawnOS/Manager/Part28.pm');
+like($part28, qr/move_rel[\s\S]{0,400}?remote_input_clamp_delta/,
+	'relative moves are summed on the peer');
+like($part28, qr/Mojo::IOLoop->recurring\(5/, 'the control socket sends a keepalive');
+like($part28, qr/REMOTE_IMAGE_MAX/, 'a clipboard image is bounded');
 like(source('public/js/manager/network/02_tabs_bluetooth_remote.js'), qr/jawnosRemoteInputRelease/,
 	'closing the accordion lets go of the hold');
 like(source('public/js/manager/network/02_tabs_bluetooth_remote.js'), qr/function networkRemoteControlOpen/, 'the accordion moves it under the row');

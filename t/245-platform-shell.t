@@ -15,17 +15,20 @@ use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use File::Slurp qw(read_file);
 use JawnOS::Platform::Shell qw(
-	clipboard_get clipboard_set open_url open_path notify
+	clipboard_get clipboard_set clipboard_image_get clipboard_image_set
+	open_url open_path notify
 	terminal_argv terminals
 );
 
 can_ok('JawnOS::Platform::Shell',
-	qw(clipboard_get clipboard_set open_url open_path notify terminal_argv terminals));
+	qw(clipboard_get clipboard_set clipboard_image_get clipboard_image_set
+	   open_url open_path notify terminal_argv terminals));
 
 # The fixture: which tools this machine "has", and what a run records. Nothing
 # here starts xclip, xdg-open, notify-send or a terminal.
 my %have;
 my @calls;
+my @answers;
 my $answer = '';
 
 local $JawnOS::Platform::Shell::TOOL_LOOKUP = sub {
@@ -35,7 +38,7 @@ local $JawnOS::Platform::Shell::TOOL_LOOKUP = sub {
 local $JawnOS::Platform::Shell::RUN = sub {
 	my ($argv, $stdin) = @_;
 	push @calls, { argv => [@{$argv}], stdin => $stdin };
-	return defined $stdin ? 1 : $answer;
+	return defined $stdin ? 1 : (@answers ? shift @answers : $answer);
 };
 local $JawnOS::Platform::Shell::SPAWN = sub {
 	my ($argv) = @_;
@@ -45,7 +48,7 @@ local $JawnOS::Platform::Shell::SPAWN = sub {
 local $JawnOS::Platform::Shell::OPEN_COMMAND = '/usr/bin/xdg-open';
 
 my $last  = sub { return $calls[-1] };
-my $clear = sub { @calls = (); $answer = '' };
+my $clear = sub { @calls = (); @answers = (); $answer = ''; };
 
 # ------------------------------------------------------------ the terminal list
 my @terminals = terminals();
@@ -213,6 +216,41 @@ is(remote_input::clipboard_write('hello'), 1, 'remote_input writes through the s
 is_deeply($last->()->{'argv'}, ['xclip', '-selection', 'clipboard'],
 	'with the seam write argv');
 
+# --- the image clipboard ---------------------------------------------------
+%have = (xclip => 1);
+$clear->(); @answers = ("TARGETS\nimage/png\n", 'PNGBYTES');
+my $image = clipboard_image_get();
+is($image->{'mime'}, 'image/png', 'the clipboard image is asked for as PNG');
+is($image->{'data'}, 'PNGBYTES', 'and its bytes come back');
+is_deeply($calls[-2]{'argv'},
+	['timeout', '2', 'xclip', '-selection', 'clipboard', '-t', 'TARGETS', '-o'],
+	'the selection types are asked first');
+is_deeply($last->()->{'argv'},
+	['timeout', '3', 'xclip', '-selection', 'clipboard', '-t', 'image/png', '-o'],
+	'through the xclip image argv');
+$clear->(); @answers = ("TARGETS\ntext/plain\n");
+is(clipboard_image_get(), undef, 'a text-only clipboard is not read as an image');
+is(scalar @calls, 1, 'so no image read follows the type list');
+$clear->();
+is(clipboard_image_set('image/png', 'PNGDATA'), 1, 'an image is written to the clipboard');
+is_deeply($last->()->{'argv'},
+	['xclip', '-selection', 'clipboard', '-t', 'image/png', '-i'],
+	'through the xclip image write argv');
+is($last->()->{'stdin'}, 'PNGDATA', 'with the bytes on stdin');
+$clear->();
+is(clipboard_image_set('text/html', 'x'), 0, 'an unknown image type is refused');
+is(scalar @calls, 0, 'and starts nothing');
+%have = ('wl-paste' => 1);
+$clear->(); @answers = ("text/plain\nimage/png\n", 'WAYLANDPNG');
+my $way = clipboard_image_get();
+is($way->{'data'}, 'WAYLANDPNG', 'Wayland reads the image with wl-paste');
+is_deeply($calls[-2]{'argv'},
+	['timeout', '2', 'wl-paste', '--list-types'],
+	'after asking for the offered types');
+is_deeply($last->()->{'argv'},
+	['timeout', '3', 'wl-paste', '--type', 'image/png', '--no-newline'],
+	'through the wl-paste image argv');
+
 # ------------------------------------------------------------ the call sites
 my $remote = read_file("$FindBin::Bin/../perl/remote_input.pl");
 like($remote, qr/JawnOS::Platform::Shell::clipboard_get/,
@@ -262,6 +300,7 @@ is(remote_input::command_for('ydotool', 'wheel', 1, 0)->{'argv'}, undef,
 	local $ENV{JAWNOS_INPUT_BACKEND} = 'wtype';
 	my $caps = remote_input::capabilities();
 	ok(!$caps->{'move'}, 'wtype does not advertise pointer movement');
+	ok(!$caps->{'pointer'}, 'so it has no pointer at all');
 	ok($caps->{'key'}, 'but it can press a key');
 	ok($caps->{'type'}, 'and type text');
 }
@@ -270,6 +309,7 @@ is(remote_input::command_for('ydotool', 'wheel', 1, 0)->{'argv'}, undef,
 	my $caps = remote_input::capabilities();
 	ok($caps->{'move'} && $caps->{'button'} && $caps->{'wheel'} && $caps->{'keydown'},
 		'X11 advertises pointer, buttons, wheel and held keys');
+	ok($caps->{'pointer'}, 'and one pointer answer for the panel');
 }
 
 my $misc8 = read_file("$FindBin::Bin/../lib/JawnOS/Controller/manager_misc8.pm");

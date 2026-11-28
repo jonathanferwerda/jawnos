@@ -13,6 +13,8 @@
 		wantedLock: false,
 		edgeArmed: false,
 		edgeSince: 0,
+		edgeTimer: null,
+		reenter: true,
 		lockRetry: false,
 		lastClient: { x: null, y: null },
 		lastScreen: { x: null, y: null },
@@ -98,7 +100,8 @@
 	function capsWarning() {
 		if (!R.caps) { return; }
 		var missing = [];
-		if (!R.caps.move) { missing.push(jawnosT('pointer movement')); }
+		var pointer = (R.caps.pointer !== undefined) ? R.caps.pointer : (R.caps.move || R.caps.move_rel);
+		if (!pointer) { missing.push(jawnosT('pointer movement')); }
 		if (!R.caps.button) { missing.push(jawnosT('clicks')); }
 		if (!R.caps.wheel) { missing.push(jawnosT('the scroll wheel')); }
 		if (!R.caps.key) { missing.push(jawnosT('keys')); }
@@ -107,6 +110,11 @@
 		if (R.lastError === line) { return; }
 		R.lastError = line;
 		paints();
+	}
+
+	function clampDelta(value) {
+		value = Math.round(value || 0);
+		return value > 2000 ? 2000 : (value < -2000 ? -2000 : value);
 	}
 
 	function clearQueue() {
@@ -122,6 +130,12 @@
 		if (ev.t === 'move' && last && last.t === 'move') {
 			q[q.length - 1] = ev;
 		}
+		else if (ev.t === 'move_rel' && last && last.t === 'move_rel') {
+			// relative steps add; the browser's own coalescing would otherwise
+			// drop motion instead of carrying it to the target
+			last.dx = clampDelta((last.dx || 0) + (ev.dx || 0));
+			last.dy = clampDelta((last.dy || 0) + (ev.dy || 0));
+		}
 		else if (ev.t === 'type' && last && last.t === 'type') {
 			// one string is one type action on the other machine: typing a word
 			// must not become a process per character
@@ -131,7 +145,7 @@
 			q.push(ev);
 			if (q.length > 300) { q.splice(0, q.length - 300); }
 		}
-		scheduleFlush(ev.t === 'move' ? 18 : 6);
+		scheduleFlush((ev.t === 'move' || ev.t === 'move_rel') ? 12 : 6);
 	}
 
 	function scheduleFlush(delay) {
@@ -175,7 +189,7 @@
 		if (!R.uuid) { return; }
 		// A request that never called complete (a dropped link, a paused tab)
 		// must not wedge every batch behind it for the rest of the hold.
-		if (R.inFlight && R.inFlightAt && Date.now() - R.inFlightAt > 15000) { R.inFlight = false; }
+		if (R.inFlight && R.inFlightAt && Date.now() - R.inFlightAt > 5000) { R.inFlight = false; }
 		if (!R.on) {
 			// A release may still be waiting behind a batch that was in flight when
 			// the panel was switched off; it is the one event that must go through.
@@ -194,14 +208,14 @@
 			url: '/manager/remote_input/send',
 			type: 'POST',
 			dataType: 'json',
-			timeout: 12000,
+			timeout: 3000,
 			data: {
 				remote_uuid: R.uuid,
 				events: JSON.stringify(batch),
 				browser_tab_id: sessionStorage.getItem('browser_tab_id') || ''
 			},
 			success: function (r) {
-				if (r && typeof r.clipboard === 'string') { clipboardArrived(r.clipboard); }
+				if (r && r.clipboard !== undefined && r.clipboard !== null) { clipboardArrived(r.clipboard); }
 				if (!r || r.ok === 0 || r.ok === false) {
 					R.lastError = (r && r.error) || jawnosT('That machine refused the input.');
 					paints();
@@ -213,10 +227,6 @@
 				if (R.lastError) { R.lastError = ''; paints(); }
 				if (R.backend === 'none') {
 					R.lastError = jawnosT('That machine has no input backend installed.');
-					paints();
-				}
-				else if (!R.screen) {
-					R.lastError = jawnosT('That machine does not know its screen size.');
 					paints();
 				}
 				else { capsWarning(); }
@@ -250,7 +260,7 @@
 			url: '/manager/remote_input/send',
 			type: 'POST',
 			dataType: 'json',
-			timeout: 8000,
+			timeout: 3000,
 			data: { remote_uuid: R.uuid, events: JSON.stringify([ev]), browser_tab_id: sessionStorage.getItem('browser_tab_id') || '' },
 			complete: function () {
 				R.inFlight = false;
@@ -287,28 +297,23 @@
 		var my = numberOr(e.movementY, numberOr(e.webkitMovementY, 0));
 		if (!R.controlling) {
 			var now = Date.now();
-			var at = !!(armed() && now > R.cooldownUntil && atEdge(e.clientX, e.clientY) && !isControlTarget(e));
-			if (!at) {
+			var onEdge = !!(armed() && R.reenter && atEdge(e.clientX, e.clientY) && !isControlTarget(e));
+			if (!onEdge) {
 				R.edgeSince = 0;
 				if (R.edgeArmed) { R.edgeArmed = false; paints(); }
+				if (R.edgeTimer) { clearTimeout(R.edgeTimer); R.edgeTimer = null; }
+				// A return leaves the pointer on the edge; only leaving it arms the
+				// edge again, so the release does not immediately re-take.
+				if (!atEdge(e.clientX, e.clientY)) { R.reenter = true; }
 			}
 			else {
 				if (!R.edgeSince) { R.edgeSince = now; }
 				if (!R.edgeArmed) { R.edgeArmed = true; paints(); }
-				// A short dwell keeps a scrollbar or a button at the edge from
-				// taking the screen; the outward push is the monitor boundary.
-				if (now - R.edgeSince >= 70) {
-					var outward = true;
-					if (R.edge === 'left') { outward = mx ? mx < 0 : true; }
-					else if (R.edge === 'right') { outward = mx ? mx > 0 : true; }
-					else if (R.edge === 'top') { outward = my ? my < 0 : true; }
-					else { outward = my ? my > 0 : true; }
-					if (outward) {
-						R.lastClient = { x: e.clientX, y: e.clientY };
-						R.lastScreen = { x: e.screenX, y: e.screenY };
-						take();
-						return;
-					}
+				// The dwell is a timer, not a check on the next move: a pointer held
+				// at the screen edge stops producing mousemove events, and waiting
+				// for one is why the way back never reopened.
+				if (!R.edgeTimer) {
+					R.edgeTimer = setTimeout(edgeDwell, 120);
 				}
 			}
 			R.lastClient = { x: e.clientX, y: e.clientY };
@@ -338,7 +343,10 @@
 		R.pos.x = Math.max(0, Math.min(1, R.pos.x + dx / Math.max(1, window.innerWidth)));
 		R.pos.y = Math.max(0, Math.min(1, R.pos.y + dy / Math.max(1, window.innerHeight)));
 		if (!R.returnArmed && awayFromStart()) { R.returnArmed = true; }
-		pushEvent({ t: 'move', x: R.pos.x, y: R.pos.y });
+		// Relative deltas, not an absolute position: the target may be headless
+		// (no display to ask for its screen size), and a relative step still
+		// moves its pointer. It also keeps a 1:1 feel against the trackpad.
+		pushEvent({ t: 'move_rel', dx: clampDelta(dx), dy: clampDelta(dy) });
 		if (R.returnArmed && backToStart()) { release('edge'); }
 	}
 
@@ -348,6 +356,17 @@
 		if (R.edge === 'right') { return x >= window.innerWidth - pad - 1; }
 		if (R.edge === 'top') { return y <= pad; }
 		return y >= window.innerHeight - pad - 1;
+	}
+
+	// The dwell fires without another mousemove. If the return cooldown is
+	// still running it waits rather than dropping the attempt, because the
+	// pointer may never move again now that it is pinned to the edge.
+	function edgeDwell() {
+		R.edgeTimer = null;
+		if (!armed() || R.controlling || !R.reenter) { return; }
+		if (!atEdge(R.lastClient.x, R.lastClient.y)) { return; }
+		if (Date.now() < R.cooldownUntil) { R.edgeTimer = setTimeout(edgeDwell, 120); return; }
+		take();
 	}
 
 	function startPosition(edge) {
@@ -360,10 +379,10 @@
 	// The edge the pointer must come back to: the touching edge of the other
 	// screen, which is the same side of this view that was named.
 	function backToStart() {
-		if (R.edge === 'left') { return R.pos.x >= 0.998; }
-		if (R.edge === 'right') { return R.pos.x <= 0.002; }
-		if (R.edge === 'top') { return R.pos.y >= 0.998; }
-		return R.pos.y <= 0.002;
+		if (R.edge === 'left') { return R.pos.x >= 0.99; }
+		if (R.edge === 'right') { return R.pos.x <= 0.01; }
+		if (R.edge === 'top') { return R.pos.y >= 0.99; }
+		return R.pos.y <= 0.01;
 	}
 
 	function awayFromStart() {
@@ -393,6 +412,7 @@
 		R.lastError = '';
 		R.edgeArmed = false;
 		R.edgeSince = 0;
+		if (R.edgeTimer) { clearTimeout(R.edgeTimer); R.edgeTimer = null; }
 		R.lockRetry = false;
 		R.pos = startPosition(R.edge);
 		R.returnArmed = false;
@@ -408,7 +428,6 @@
 			if (document.activeElement && document.activeElement.blur) { document.activeElement.blur(); }
 		}
 		catch (e) {}
-		pushEvent({ t: 'move', x: R.pos.x, y: R.pos.y });
 		paints();
 	}
 
@@ -417,8 +436,13 @@
 		R.controlling = false;
 		R.returnArmed = false;
 		R.edgeArmed = false;
+		R.edgeSince = 0;
+		if (R.edgeTimer) { clearTimeout(R.edgeTimer); R.edgeTimer = null; }
+		// The pointer is on the edge it just returned through; require it to
+		// leave before the edge can take the screen again.
+		R.reenter = false;
 		R.mods = {};
-		R.cooldownUntil = Date.now() + 400;
+		R.cooldownUntil = Date.now() + 250;
 		sendNow({ t: 'release' });
 		try {
 			if (document.pointerLockElement) { document.exitPointerLock(); }
@@ -558,7 +582,37 @@
 		pushEvent({ t: 'type', s: text });
 	}
 
-	function clipboardArrived(text) {
+	var MAX_CLIPBOARD_IMAGE = 4 * 1024 * 1024;
+
+	function bytesFromBase64(b64) {
+		var bin = atob(b64 || '');
+		var out = new Uint8Array(bin.length);
+		for (var i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
+		return out;
+	}
+
+	function base64FromBytes(bytes) {
+		var text = '';
+		for (var i = 0; i < bytes.length; i += 0x8000) {
+			text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+		}
+		return btoa(text);
+	}
+
+	function clipboardArrived(payload) {
+		if (payload === undefined || payload === null) { return; }
+		// An older peer still answers with the bare text string.
+		if (typeof payload === 'string') { payload = { kind: 'text', text: payload }; }
+		if (payload.kind === 'image' && payload.data) { clipboardImageArrived(payload); return; }
+		if (payload.kind === 'error') {
+			R.lastError = payload.error || jawnosT('That machine could not send its clipboard.');
+			paints();
+			return;
+		}
+		clipboardTextArrived(payload.text === undefined ? '' : payload.text);
+	}
+
+	function clipboardTextArrived(text) {
 		text = (text === undefined || text === null) ? '' : String(text);
 		var box = $('#remote_input_clipboard');
 		if (box.length) { box.hide().val(''); }
@@ -567,6 +621,29 @@
 			return;
 		}
 		clipboardFallback(text);
+	}
+
+	function clipboardImageArrived(payload) {
+		var mime = payload.mime || 'image/png';
+		var box = $('#remote_input_clipboard');
+		if (box.length) { box.hide().val(''); }
+		try {
+			var blob = new Blob([bytesFromBase64(payload.data)], { type: mime });
+			if (navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem === 'function') {
+				var item = {};
+				item[mime] = blob;
+				navigator.clipboard.write([new ClipboardItem(item)]).then(function () {
+					if (R.lastError) { R.lastError = ''; paints(); }
+				}).catch(function () {
+					R.lastError = jawnosT('The image came over, but this browser would not put it on the clipboard.');
+					paints();
+				});
+				return;
+			}
+		}
+		catch (e) {}
+		R.lastError = jawnosT('The image came over, but this browser cannot put images on the clipboard.');
+		paints();
 	}
 
 	function clipboardFallback(text) {
@@ -580,23 +657,60 @@
 		pushEvent({ t: 'clipboard_get' });
 	}
 
-	function clipboardPaste() {
-		if (!R.controlling || !R.uuid) { return; }
+	function pasteEvent(held, text) {
 		// With Ctrl already held on the peer, a bare v is the paste. A ctrl+v combo
 		// would press and release Ctrl again and let go of the held modifier.
-		var held = modHeld('ctrl');
-		function pastePress() { pushEvent({ t: 'key', k: held ? 'v' : 'ctrl+v' }); }
-		function deliver(text) {
-			if (!text) { pastePress(); return; }
-			if (!held) { pushEvent({ t: 'paste', s: text }); return; }
-			pushEvent({ t: 'clipboard_set', s: text });
-			pushEvent({ t: 'key', k: 'v' });
+		if (!text) { pushEvent({ t: 'key', k: held ? 'v' : 'ctrl+v' }); return; }
+		if (!held) { pushEvent({ t: 'paste', s: text }); return; }
+		pushEvent({ t: 'clipboard_set', s: text });
+		pushEvent({ t: 'key', k: 'v' });
+	}
+
+	function firstClipboardImage(items) {
+		for (var i = 0; i < items.length; i++) {
+			var types = items[i].types || [];
+			for (var j = 0; j < types.length; j++) {
+				if (types[j].indexOf('image/') === 0) { return items[i].getType(types[j]); }
+			}
 		}
-		if (navigator.clipboard && navigator.clipboard.readText) {
-			navigator.clipboard.readText().then(deliver).catch(pastePress);
+		return null;
+	}
+
+	function clipboardPaste() {
+		if (!R.controlling || !R.uuid) { return; }
+		var held = modHeld('ctrl');
+		function allText(items) {
+			var reads = [];
+			for (var i = 0; i < items.length; i++) {
+				reads.push(items[i].getType('text/plain').then(function (b) { return b.text(); }).catch(function () { return ''; }));
+			}
+			return Promise.all(reads).then(function (texts) { return texts.join(''); });
+		}
+		if (navigator.clipboard && navigator.clipboard.read) {
+			navigator.clipboard.read().then(function (items) {
+				var image = firstClipboardImage(items);
+				if (image) {
+					return image.then(function (blob) {
+						if (blob.size > MAX_CLIPBOARD_IMAGE) {
+							R.lastError = jawnosT('That image is too large to send.');
+							paints();
+							return;
+						}
+						return blob.arrayBuffer().then(function (buf) {
+							pushEvent({ t: 'clipboard_set', kind: 'image', mime: (blob.type || 'image/png'), data: base64FromBytes(new Uint8Array(buf)) });
+							pushEvent({ t: 'key', k: held ? 'v' : 'ctrl+v' });
+						});
+					});
+				}
+				return allText(items).then(function (text) { pasteEvent(held, text); });
+			}).catch(function () { pasteEvent(held, ''); });
 			return;
 		}
-		pastePress();
+		if (navigator.clipboard && navigator.clipboard.readText) {
+			navigator.clipboard.readText().then(function (text) { pasteEvent(held, text); }).catch(function () { pasteEvent(held, ''); });
+			return;
+		}
+		pasteEvent(held, '');
 	}
 
 	// --------------------------------------------------------------- listeners
@@ -856,7 +970,7 @@
 		if (data.remote_uuid && R.uuid && data.remote_uuid !== R.uuid) { return; }
 		if (data.socket === 1) { R.useSocket = true; }
 		else if (data.socket === 0) { R.useSocket = false; }
-		if (typeof data.clipboard === 'string') { clipboardArrived(data.clipboard); }
+		if (data.clipboard !== undefined && data.clipboard !== null) { clipboardArrived(data.clipboard); }
 		if (data.ok === 0 || data.ok === false) {
 			R.lastError = data.error || jawnosT('That machine refused the input.');
 			paints();
@@ -868,9 +982,6 @@
 		R.lastError = '';
 		if (R.backend === 'none') {
 			R.lastError = jawnosT('That machine has no input backend installed.');
-		}
-		else if (!R.screen) {
-			R.lastError = jawnosT('That machine does not know its screen size.');
 		}
 		else { capsWarning(); }
 		paints();

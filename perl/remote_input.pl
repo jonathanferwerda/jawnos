@@ -45,6 +45,7 @@ use JawnOS::Platform::Shell ();
 
 our $input_warned = 0;
 our $log;
+our $display_checked = 0;
 
 sub set_log {
 	($log) = @_;
@@ -66,7 +67,22 @@ sub wayland_session() {
 	return 0;
 }
 
+# A manager started from a tty service (the usual JawnOS worker) has no DISPLAY.
+# The owner can name one in Configure, or the injection silently fails on X11
+# even though xdotool is installed. Read that once, before the backend list is
+# chosen, rather than on every pointer move.
+sub ensure_display() {
+	return if $display_checked++;
+	return if ($ENV{DISPLAY} || '') ne '' || ($ENV{WAYLAND_DISPLAY} || '') ne '';
+	my $display = eval { &subs::setting_grabber({ app => 'teletype', setting => 'display' }) };
+	return unless defined $display && $display =~ /^:?\d+(?:\.\d+)?$/;
+	$ENV{DISPLAY} = $display =~ /^:/ ? $display : ":$display";
+	my $auth = eval { &subs::setting_grabber({ app => 'teletype', setting => 'xauthority' }) };
+	$ENV{XAUTHORITY} = $auth if defined $auth && length $auth && -r $auth;
+}
+
 sub backends() {
+	ensure_display();
 	my $forced = $ENV{JAWNOS_INPUT_BACKEND}
 		|| eval { &subs::setting_grabber({ app => 'teletype', setting => 'input_backend' }) };
 	if ($forced && $forced ne 'auto') {
@@ -79,7 +95,11 @@ sub backends() {
 		push @backends, grep { which($_) } qw(dotool ydotool wtype);
 	}
 	else {
-		push @backends, grep { which($_) } qw(xdotool dotool ydotool wtype);
+		# An X11 tool needs a display; without one xdotool is installed but every
+		# call fails, which used to read as "this machine can be controlled". The
+		# kernel-level backends below still work in a tty session.
+		push @backends, grep { which($_) } qw(xdotool) if ($ENV{DISPLAY} || '') ne '';
+		push @backends, grep { which($_) } qw(dotool ydotool wtype);
 	}
 	return @backends ? @backends : ('none');
 }
@@ -263,7 +283,11 @@ sub supports($action) {
 }
 
 sub capabilities() {
-	return { map { $_ => &supports($_) } sort keys %probe };
+	my %caps = map { $_ => &supports($_) } sort keys %probe;
+	# The panel needs one answer for "can this pointer move at all": absolute
+	# positioning needs the screen size, relative deltas do not.
+	$caps{'pointer'} = ($caps{'move'} || $caps{'move_rel'}) ? 1 : 0;
+	return \%caps;
 }
 
 sub run_command($c) {
@@ -364,6 +388,14 @@ sub clipboard_read() {
 
 sub clipboard_write($text) {
 	return JawnOS::Platform::Shell::clipboard_set($text);
+}
+
+sub clipboard_image_read() {
+	return JawnOS::Platform::Shell::clipboard_image_get();
+}
+
+sub clipboard_image_write($mime, $bytes) {
+	return JawnOS::Platform::Shell::clipboard_image_set($mime, $bytes);
 }
 
 sub clipboard_paste($text) {

@@ -514,6 +514,7 @@ our %SUB = (
 	'remote_device_connect'                  => 'JawnOS/Manager/Part11.pm',
 	'remote_input_apply'                     => 'JawnOS/Manager/Part28.pm',
 	'remote_input_batch'                     => 'JawnOS/Manager/Part28.pm',
+	'remote_input_clamp_delta'               => 'JawnOS/Manager/Part28.pm',
 	'remote_input_coalesce'                  => 'JawnOS/Manager/Part28.pm',
 	'remote_input_frame'                     => 'JawnOS/Manager/Part28.pm',
 	'remote_input_geometry'                  => 'JawnOS/Manager/Part28.pm',

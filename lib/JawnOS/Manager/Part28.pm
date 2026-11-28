@@ -613,8 +613,15 @@ sub remote_input_geometry {
 
 # Adjacent moves and typed characters are one action each: a fast typist must
 # not become a process per character, and a dragged pointer only needs its last
-# position. Runs on both sides so a batch that crossed a handshake is still one
-# string.
+# position. A relative move keeps every step, summed, because the target has no
+# screen size to hit: that is what lets a headless target move its pointer.
+sub remote_input_clamp_delta($v) {
+	$v = int($v || 0);
+	return 2000 if $v > 2000;
+	return -2000 if $v < -2000;
+	return $v;
+}
+
 sub remote_input_coalesce($events) {
 	my @out;
 	foreach my $e ( @{$events} ) {
@@ -622,6 +629,10 @@ sub remote_input_coalesce($events) {
 		my $last = @out ? $out[-1] : undef;
 		if (($e->{'t'} || '') eq 'move' && $last && ($last->{'t'} || '') eq 'move') {
 			$out[-1] = $e;
+		}
+		elsif (($e->{'t'} || '') eq 'move_rel' && $last && ($last->{'t'} || '') eq 'move_rel') {
+			$last->{'dx'} = &remote_input_clamp_delta(($last->{'dx'} // 0) + ($e->{'dx'} // 0));
+			$last->{'dy'} = &remote_input_clamp_delta(($last->{'dy'} // 0) + ($e->{'dy'} // 0));
 		}
 		elsif (($e->{'t'} || '') eq 'type' && $last && ($last->{'t'} || '') eq 'type') {
 			$last->{'s'} = substr((($last->{'s'} // '') . ($e->{'s'} // '')), -2000);
@@ -632,6 +643,10 @@ sub remote_input_coalesce($events) {
 	}
 	return \@out;
 }
+
+# A clipboard image crosses the mesh inline, so it is bounded: 4 MB of PNG is a
+# full-screen screenshot and stays clear of the websocket frame cap.
+our $REMOTE_IMAGE_MAX = 4 * 1024 * 1024;
 
 sub remote_input_apply($events) {
 	$events = &remote_input_coalesce($events);
@@ -689,15 +704,52 @@ sub remote_input_apply($events) {
 			$applied++ if &remote_input::inject('release');
 		}
 		elsif ($t eq 'clipboard_get') {
-			$remote_input_clipboard = &remote_input::clipboard_read();
+			# An image is tried before text: a browser copy of a picture may also
+			# offer a filename as text, and the picture is what the person pasted.
+			my $image = &remote_input::clipboard_image_read();
+			if ($image && length($image->{'data'} // '')) {
+				if (length($image->{'data'}) <= $REMOTE_IMAGE_MAX) {
+					require MIME::Base64;
+					$remote_input_clipboard = {
+						kind => 'image',
+						mime => ($image->{'mime'} || 'image/png'),
+						data => MIME::Base64::encode_base64($image->{'data'}, ''),
+					};
+				}
+				else {
+					$remote_input_clipboard = { kind => 'error', error => 'that image is too large to bring over' };
+				}
+			}
+			else {
+				$remote_input_clipboard = { kind => 'text', text => &remote_input::clipboard_read() };
+			}
 			$applied++;
 		}
 		elsif ($t eq 'clipboard_set' || $t eq 'paste') {
-			my $text = $e->{'s'} // '';
-			next unless length $text;
-			$applied++ if $t eq 'paste'
-				? &remote_input::clipboard_paste($text)
-				: &remote_input::clipboard_write($text);
+			my $kind = lc($e->{'kind'} // 'text');
+			if ($kind eq 'image') {
+				require MIME::Base64;
+				my $bytes = MIME::Base64::decode_base64($e->{'data'} // '') // '';
+				next unless length $bytes && length $bytes <= $REMOTE_IMAGE_MAX;
+				my $wrote = &remote_input::clipboard_image_write($e->{'mime'} // 'image/png', $bytes);
+				next unless $wrote;
+				# the selection owner needs a moment before the paste key arrives
+				select(undef, undef, undef, $t eq 'paste' ? 0.08 : 0.05);
+				my $ok = 1;
+				$ok = &remote_input::inject('key', 'ctrl+v') if $t eq 'paste';
+				$applied++ if $ok;
+			}
+			else {
+				my $text = $e->{'s'} // '';
+				next unless length $text;
+				if ($t eq 'paste') {
+					$applied++ if &remote_input::clipboard_paste($text);
+				}
+				elsif (&remote_input::clipboard_write($text)) {
+					select(undef, undef, undef, 0.05);
+					$applied++;
+				}
+			}
 		}
 	}
 	return $applied;
@@ -751,7 +803,8 @@ sub remote_input_http($rm, $events) {
 	}
 	return { ok => 0, error => 'that machine is not reachable' } unless $ua;
 	$remote_input_ua{$cache_key} = $ua;
-	$ua->inactivity_timeout(8);
+	$ua->inactivity_timeout(3);
+	$ua->request_timeout(5);
 	my $res = eval {
 		$ua->post($rm->{'manager'} . '/manager/remote_input' => form => {
 			signatorial => &subs::signatorial_designer(),
@@ -821,13 +874,21 @@ sub remote_input_socket_for($rm, $browser_tab_id, $events) {
 		my $socket = ($tx && $tx->is_websocket) ? $tx->res->websocket : undef;
 		unless ($socket) {
 			delete $remote_input_ws{$key};
-			$remote_input_ws_failed{$key} = time + 15;
+			$remote_input_ws_failed{$key} = time + 5;
 			$log->info('remote input socket declined for ' . ($entry->{'uuid'} || '?') . ' code=' . ($tx && $tx->res->code ? $tx->res->code : 'none'));
 			return;
 		}
 		$entry->{'socket'} = $socket;
 		$entry->{'tx'} = $tx;
 		$ua->inactivity_timeout(0);
+		# An idle control socket must survive the peer's own read timeout. A tiny
+		# frame is ignored by the events-only handler but keeps the connection
+		# counted as live, so leaving the pointer still for ten seconds does not
+		# drop the fast path.
+		$entry->{'ping'} = Mojo::IOLoop->recurring(5 => sub {
+			return unless $entry->{'socket'};
+			eval { $entry->{'socket'}->send('{"t":"ping"}') };
+		});
 		my $hello = 0;
 		# The peer answers hello as soon as the upgrade is accepted, but a busy
 		# machine or a cold TLS handshake can take longer than two seconds. A
@@ -837,8 +898,9 @@ sub remote_input_socket_for($rm, $browser_tab_id, $events) {
 			return if $hello;
 			my $sock = delete $entry->{'socket'};
 			eval { $sock->finish } if $sock;
+			Mojo::IOLoop->remove(delete $entry->{'ping'}) if $entry->{'ping'};
 			delete $remote_input_ws{$key};
-			$remote_input_ws_failed{$key} = time + 15;
+			$remote_input_ws_failed{$key} = time + 5;
 			$log->info('remote input socket silent for ' . ($entry->{'uuid'} || '?'));
 		});
 		$socket->on(message => sub($socket, $msg) {
@@ -877,8 +939,9 @@ sub remote_input_socket_for($rm, $browser_tab_id, $events) {
 		});
 		$socket->on(finish => sub {
 			Mojo::IOLoop->remove($timer) if $timer && !$hello;
+			Mojo::IOLoop->remove(delete $entry->{'ping'}) if $entry->{'ping'};
 			delete $remote_input_ws{$key};
-			$remote_input_ws_failed{$key} = time + 15 unless $hello;
+			$remote_input_ws_failed{$key} = time + 5 unless $hello;
 		});
 	});
 	return 0;

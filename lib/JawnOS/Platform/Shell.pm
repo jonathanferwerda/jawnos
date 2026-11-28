@@ -30,7 +30,8 @@ use POSIX ();
 
 use Exporter 'import';
 our @EXPORT_OK = qw(
-	clipboard_get clipboard_set open_url open_path notify
+	clipboard_get clipboard_set clipboard_image_get clipboard_image_set
+	open_url open_path notify
 	terminal_argv terminals
 );
 
@@ -160,6 +161,52 @@ sub clipboard_set {
 	}
 	if (_tool('wl-copy')) {
 		return _feed($bytes, 'wl-copy');
+	}
+	return 0;
+}
+
+# The clipboard's image, as bytes. PNG is the one format a browser can both
+# produce (ClipboardItem) and consume, and xclip/wl-paste can request directly;
+# a selection that holds only some other image type is left to the text path
+# rather than re-encoded here.
+sub clipboard_image_get {
+	my $mime = 'image/png';
+	if (_tool('xclip')) {
+		# Ask what the selection offers first: asking xclip for a PNG when the
+		# clipboard holds text waits for the timeout on some X servers, which
+		# would put seconds between Ctrl+C and the text arriving.
+		my $types = _capture('timeout', '2', 'xclip', '-selection', 'clipboard', '-t', 'TARGETS', '-o');
+		if (defined $types && length $types) {
+			return undef unless $types =~ m{\b$mime\b};
+			my $out = _capture('timeout', '3', 'xclip', '-selection', 'clipboard', '-t', $mime, '-o');
+			return { mime => $mime, data => $out } if defined $out && length $out;
+			return undef;
+		}
+		# no X selection at all (XWayland): fall through to the Wayland owner
+	}
+	if (_tool('wl-paste')) {
+		my $types = _capture('timeout', '2', 'wl-paste', '--list-types');
+		return undef unless defined $types && $types =~ m{\b$mime\b};
+		my $out = _capture('timeout', '3', 'wl-paste', '--type', $mime, '--no-newline');
+		return { mime => $mime, data => $out } if defined $out && length $out;
+		return undef;
+	}
+	return undef;
+}
+
+# Put image bytes on the clipboard. Only PNG and JPEG are accepted: they are
+# what the remote-control picker can send, and refusing the rest keeps a peer
+# from naming an arbitrary format this machine would hand to a viewer.
+sub clipboard_image_set {
+	my ($mime, $bytes) = @_;
+	$mime = 'image/png' if !defined $mime || $mime eq '';
+	return 0 unless $mime =~ m{^image/(?:png|jpeg)$};
+	return 0 unless defined $bytes && length $bytes;
+	if (_tool('xclip')) {
+		return _feed($bytes, 'xclip', '-selection', 'clipboard', '-t', $mime, '-i');
+	}
+	if (_tool('wl-copy')) {
+		return _feed($bytes, 'wl-copy', '--type', $mime);
 	}
 	return 0;
 }

@@ -76,7 +76,10 @@ sub action_35907 {
 		return;
 	}
 	my $raw = $c->param('events') || '[]';
-	my $events = length($raw) <= 65536 ? eval { decode_json $raw } : undef;
+	# A clipboard image is carried inline and is larger than any input batch;
+	# the kind in the payload is the only reason to allow the bigger body.
+	my $limit = ($raw =~ /"kind"\s*:\s*"image"/) ? 6 * 1024 * 1024 : 65536;
+	my $events = length($raw) <= $limit ? eval { decode_json $raw } : undef;
 	unless (ref $events eq 'ARRAY') {
 		$c->render(json => { ok => 0, error => 'no events' });
 		return;
@@ -141,8 +144,10 @@ sub action_36160 {
 	unless ($uuid) { $c->render(json => { ok => 0, error => 'no machine selected' }); return; }
 	my $events = $c->param('events') || '[]';
 	# The browser bounds its own queue; this is the server's backstop against a
-	# caller that ignores the rules.
-	if (length($events) > 65536) { $c->render(json => { ok => 0, error => 'too many events at once' }); return; }
+	# caller that ignores the rules. An image paste is the one event allowed to
+	# be larger than an input batch.
+	my $limit = ($events =~ /"kind"\s*:\s*"image"/) ? 6 * 1024 * 1024 : 65536;
+	if (length($events) > $limit) { $c->render(json => { ok => 0, error => 'too many events at once' }); return; }
 	$c->render(json => remote_input_send({
 		uuid => $uuid, events => $events, browser_tab_id => $c->param('browser_tab_id')
 	}));
