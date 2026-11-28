@@ -150,6 +150,13 @@
 @media (prefers-reduced-motion: reduce) {
 	#health .health_glow, #health .health_scene::before, #health .health_scene::after { animation: none; }
 }
+
+#health .health_hit { pointer-events: all; }
+#health .health_feature { fill: #2a3a33; stroke: none; }
+#health .health_feature_line { fill: none; stroke: #2a3a33; stroke-width: 1.4; opacity: 0.7; }
+#health .health_view_chips { position: absolute; top: 6px; right: 6px; z-index: 3; display: flex; gap: 4px; }
+#health .health_view_chips .health_chip { font-size: 12px; padding: 3px 9px; }
+#health .health_zone_hint { position: absolute; left: 0; right: 0; bottom: 4px; text-align: center; font-size: 12px; color: #1c2b25; pointer-events: none; z-index: 2; opacity: 0.85; }
 </style>
 <% if ($locked) { %>
 	<div id="health_lock">
@@ -163,7 +170,12 @@
 	</div>
 	<div class="health_stage">
 		<div class="health_scene" data-mood="calm"></div>
-		<svg id="health_body" viewBox="0 0 200 420" preserveAspectRatio="xMidYMid meet" aria-label="<%= &subs::ui('Body') %>"></svg>
+		<svg id="health_body" viewBox="0 0 220 460" preserveAspectRatio="xMidYMid meet" aria-label="<%= &subs::ui('Body') %>"></svg>
+		<div class="health_view_chips">
+			<button type="button" class="health_chip health_chip_on" data-view="front"><%= &subs::ui('Front') %></button>
+			<button type="button" class="health_chip" data-view="back"><%= &subs::ui('Back') %></button>
+		</div>
+		<div class="health_zone_hint" id="health_zone_hint"></div>
 	</div>
 	<div id="health_now" class="health_panel">
 		<div class="health_note"><%= &subs::ui('What you are feeling now.') %></div>

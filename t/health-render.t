@@ -36,4 +36,8 @@ like($html // '', qr/data-pill="history"/, 'the History pill is drawn');
 like($html // '', qr/data-pill="designate"/, 'the Designate pill is drawn');
 like($html // '', qr/"headache"/, 'the experience record reaches the page');
 
+like($html // '', qr/data-view="front"/, 'the Front view is offered');
+like($html // '', qr/data-view="back"/, 'the Back view is offered');
+like($html // '', qr/id="health_zone_hint"/, 'the part under the pointer is named');
+
 done_testing();

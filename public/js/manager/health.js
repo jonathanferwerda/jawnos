@@ -3,36 +3,55 @@
 
    The figure is the map, so Now, History and Designate share it exactly: the
    same height/weight/age/sex compute the same anchors, and an experience on a
-   zone lands on the same pixel in every pill. Mood is the scene behind the
-   figure, not a second drawing. */
+   zone lands on the same pixel in every pill. The body is drawn in parts - a
+   head with a face, arms with hands and fingers, legs with feet and toes - so
+   the outline is anatomy, not a stick. A Front/Back switch moves the torso
+   zones between the chest and the back; the head and limbs are shared. Mood is
+   the scene behind the figure, not a second drawing. */
 
 $(document).on('click', '#health_toggle', function() {
 	healthMaker();
 });
 
 var healthExperiences = [];
-var healthDraftKind = 'headache';
+var healthDraftKind = 'pain';
 var healthSpan = 'day';
+var healthView = 'front';
 
-// The clinical set the app starts with. A label goes through jawnosT when it is
-// drawn, so adding a language costs no edit here.
 var healthKind = {
-	headache:    { label: 'Headache',    color: '#e23b3b' },
+	pain:        { label: 'Pain',        color: '#e23b3b' },
+	headache:    { label: 'Headache',    color: '#d7263d' },
 	sore_throat: { label: 'Sore throat', color: '#e08a1e' },
 	cold:        { label: 'Cold',        color: '#3b8fe2' },
 	flu:         { label: 'Flu',         color: '#2f9e8f' },
-	fever:       { label: 'Fever',       color: '#d62828' },
+	fever:       { label: 'Fever',       color: '#c8102e' },
+	swelling:    { label: 'Swelling',    color: '#f4a261' },
+	numbness:    { label: 'Numbness',    color: '#6c7a89' },
+	stiffness:   { label: 'Stiffness',   color: '#8d6e63' },
+	fatigue:     { label: 'Fatigue',     color: '#7e6bb5' },
 	anxiety:     { label: 'Anxiety',     color: '#8a5bd6' },
 	low_mood:    { label: 'Low mood',    color: '#4a5f9e' },
 	joy:         { label: 'Joy',         color: '#e0b81e' }
 };
-var healthKindOrder = [ 'headache', 'sore_throat', 'cold', 'flu', 'fever', 'anxiety', 'low_mood', 'joy' ];
+var healthKindOrder = [
+	'pain', 'headache', 'sore_throat', 'cold', 'flu', 'fever',
+	'swelling', 'numbness', 'stiffness', 'fatigue', 'anxiety', 'low_mood', 'joy'
+];
 
-var healthZoneLabel = {
-	head: 'Head', throat: 'Throat', chest: 'Chest', stomach: 'Stomach', abdomen: 'Abdomen',
-	left_arm: 'Left arm', right_arm: 'Right arm', left_leg: 'Left leg', right_leg: 'Right leg',
-	mind: 'Mind'
-};
+// The zones the body exposes, in the order their hit areas are drawn: the big
+// regions first, the small ones (eyes, fingers, toes) last so they still take
+// the press. The server's %health_zone_names must list exactly these.
+var healthZoneOrder = [
+	'chest', 'upper_back', 'stomach', 'lower_back', 'abdomen', 'buttocks',
+	'thigh_left', 'thigh_right', 'shin_left', 'shin_right',
+	'upper_arm_left', 'upper_arm_right', 'forearm_left', 'forearm_right',
+	'pelvis', 'hip_left', 'hip_right', 'shoulder_left', 'shoulder_right',
+	'head', 'neck', 'knee_left', 'knee_right', 'elbow_left', 'elbow_right',
+	'wrist_left', 'wrist_right', 'ankle_left', 'ankle_right',
+	'hand_left', 'hand_right', 'face', 'jaw', 'throat', 'ear_left', 'ear_right',
+	'foot_left', 'foot_right', 'eye_left', 'eye_right',
+	'finger_left', 'finger_right', 'toe_left', 'toe_right', 'mind'
+];
 
 var healthSpanMs = {
 	day: 24 * 60 * 60 * 1000,
@@ -100,6 +119,7 @@ function healthBind() {
 	var root = $('#health');
 	if (!root.length) { return; }
 	healthLoadExperiences();
+	healthSyncViewChips();
 	healthDrawFigure();
 	healthRenderNow();
 	healthRenderHistory();
@@ -133,72 +153,167 @@ function healthGeom(p) {
 	var sex = p.sex || 'neutral';
 	var bmi = w / Math.pow(h / 100, 2);
 	var build = healthClamp(bmi / 22, 0.8, 1.5);
-	var shoulder = 25 + (build - 1) * 12 + (sex === 'male' ? 4 : 0);
-	var hip = 21 + (build - 1) * 12 + (sex === 'female' ? 4 : 0);
-	var waist = 17 + (build - 1) * 10;
-	var limb = 6.5 + (build - 1) * 4;
-	var headR = 17 + (age > 60 ? 1.5 : 0);
-	var lean = age > 60 ? 2 : 0;
-	var cx = 100 + lean;
-	var headCy = 46;
-	var neckTop = headCy + headR - 2;
-	var shoulderY = neckTop + 18;
+	var cx = 110;
+	var headRy = 22 + (age > 60 ? 1 : 0);
+	var headRx = 17 + (age > 60 ? 1 : 0);
+	var headCy = 44;
+	var chinY = headCy + headRy + 2;
+	var neckTop = chinY - 4;
+	var shoulderY = chinY + 22;
+	var chestY = shoulderY + 42;
+	var waistY = shoulderY + 106;
+	var hipY = shoulderY + 142;
+	var pelvisY = hipY - 8;
+	var shoulderHalf = 27 + (build - 1) * 10 + (sex === 'male' ? 4 : (sex === 'female' ? -2 : 0));
+	var chestHalf = shoulderHalf * 0.9;
+	var waistHalf = 16 + (build - 1) * 8;
+	var hipHalf = 21 + (build - 1) * 10 + (sex === 'female' ? 4 : 0);
+	var upperArmW = 6.5 + (build - 1) * 2.6;
+	var foreArmW = 5 + (build - 1) * 2;
+	var thighW = 9.5 + (build - 1) * 3.4;
+	var shinW = 6.5 + (build - 1) * 2.4;
+	var elbowY = shoulderY + 68;
+	var wristY = elbowY + 66;
+	var handY = wristY + 13;
+	var elbowDx = shoulderHalf + 11;
+	var wristDx = shoulderHalf + 14;
+	var handDx = shoulderHalf + 16;
+	var kneeY = hipY + 108;
+	var ankleY = kneeY + 76;
+	var footY = ankleY + 8;
+	var hipDx = hipHalf * 0.62;
+	var kneeDx = hipDx + 1;
+	var ankleDx = hipDx + 0.5;
 	return {
-		build: build, bmi: bmi, shoulder: shoulder, hip: hip, waist: waist, limb: limb,
-		headR: headR, cx: cx, headCy: headCy, neckTop: neckTop, shoulderY: shoulderY,
-		chestY: 122, waistY: 176, abdomenY: 210, hipY: 236, armY: 176, legY: 322,
-		footY: 398, throatY: neckTop + 8, mindY: headCy - headR - 12
+		cx: cx, headRx: headRx, headRy: headRy, headCy: headCy, chinY: chinY,
+		neckTop: neckTop, shoulderY: shoulderY, chestY: chestY, waistY: waistY,
+		hipY: hipY, pelvisY: pelvisY, shoulderHalf: shoulderHalf, chestHalf: chestHalf,
+		waistHalf: waistHalf, hipHalf: hipHalf, upperArmW: upperArmW, foreArmW: foreArmW,
+		thighW: thighW, shinW: shinW, elbowY: elbowY, wristY: wristY, handY: handY,
+		elbowDx: elbowDx, wristDx: wristDx, handDx: handDx, kneeY: kneeY,
+		ankleY: ankleY, footY: footY, hipDx: hipDx, kneeDx: kneeDx, ankleDx: ankleDx
 	};
 }
 
-function healthZoneAnchors(g) {
-	return {
-		head:      { cx: g.cx, cy: g.headCy, rx: g.headR + 6, ry: g.headR + 8 },
-		throat:    { cx: g.cx, cy: g.throatY, rx: 13, ry: 10 },
-		chest:     { cx: g.cx, cy: g.chestY, rx: g.shoulder * 0.82, ry: 24 },
-		stomach:   { cx: g.cx, cy: g.waistY - 16, rx: g.waist * 0.95, ry: 20 },
-		abdomen:   { cx: g.cx, cy: g.abdomenY, rx: g.hip * 0.9, ry: 22 },
-		left_arm:  { cx: g.cx - g.shoulder - g.limb, cy: g.armY, rx: 14, ry: 48 },
-		right_arm: { cx: g.cx + g.shoulder + g.limb, cy: g.armY, rx: 14, ry: 48 },
-		left_leg:  { cx: g.cx - g.hip * 0.5, cy: g.legY, rx: 16, ry: 54 },
-		right_leg: { cx: g.cx + g.hip * 0.5, cy: g.legY, rx: 16, ry: 54 },
-		mind:      { cx: g.cx, cy: g.mindY, rx: g.headR + 12, ry: 10 }
+function healthZoneAnchors(g, view) {
+	var c = g.cx;
+	var a = {};
+	var pair = function(zone, lx, cy, rx, ry) {
+		a[zone + '_left'] = { cx: lx, cy: cy, rx: rx, ry: ry };
+		a[zone + '_right'] = { cx: 2 * c - lx, cy: cy, rx: rx, ry: ry };
 	};
+	a.head = { cx: c, cy: g.headCy, rx: g.headRx + 7, ry: g.headRy + 6 };
+	a.mind = { cx: c, cy: g.headCy - g.headRy - 12, rx: g.headRx + 13, ry: 9 };
+	pair('ear', c - g.headRx - 1, g.headCy + 3, 7, 8);
+	a.neck = { cx: c, cy: (g.chinY + g.shoulderY) / 2, rx: 9, ry: 11 };
+	if (view === 'back') {
+		a.upper_back = { cx: c, cy: g.chestY, rx: g.chestHalf * 0.9, ry: 24 };
+		a.lower_back = { cx: c, cy: g.waistY - 14, rx: g.waistHalf * 1.05, ry: 20 };
+		a.buttocks = { cx: c, cy: g.hipY - 2, rx: g.hipHalf * 0.85, ry: 16 };
+	} else {
+		a.face = { cx: c, cy: g.headCy + 5, rx: g.headRx - 3, ry: g.headRy - 5 };
+		pair('eye', c - 6, g.headCy - 2, 6, 5);
+		a.jaw = { cx: c, cy: g.chinY - 2, rx: g.headRx - 4, ry: 6 };
+		a.throat = { cx: c, cy: g.chinY + 7, rx: 8, ry: 7 };
+		a.chest = { cx: c, cy: g.chestY, rx: g.chestHalf * 0.86, ry: 24 };
+		a.stomach = { cx: c, cy: g.waistY - 16, rx: g.waistHalf * 1.02, ry: 18 };
+		a.abdomen = { cx: c, cy: g.waistY + 10, rx: g.waistHalf * 1.12, ry: 16 };
+	}
+	pair('shoulder', c - g.shoulderHalf, g.shoulderY + 4, 13, 11);
+	pair('upper_arm', c - (g.shoulderHalf + g.elbowDx) / 2, (g.shoulderY + g.elbowY) / 2, 9, 34);
+	pair('elbow', c - g.elbowDx, g.elbowY, 9, 9);
+	pair('forearm', c - (g.elbowDx + g.wristDx) / 2, (g.elbowY + g.wristY) / 2, 8, 31);
+	pair('wrist', c - g.wristDx, g.wristY, 8, 8);
+	pair('hand', c - g.handDx, g.handY, 9, 11);
+	pair('finger', c - g.handDx, g.handY + 13, 8, 7);
+	a.pelvis = { cx: c, cy: g.pelvisY, rx: g.hipHalf * 0.82, ry: 12 };
+	pair('hip', c - g.hipHalf * 0.7, g.hipY - 2, 11, 11);
+	pair('thigh', c - (g.hipDx + g.kneeDx) / 2, (g.hipY + g.kneeY) / 2, 10, 50);
+	pair('knee', c - g.kneeDx, g.kneeY, 10, 10);
+	pair('shin', c - (g.kneeDx + g.ankleDx) / 2, (g.kneeY + g.ankleY) / 2, 9, 36);
+	pair('ankle', c - g.ankleDx, g.ankleY, 8, 8);
+	pair('foot', c - g.ankleDx, g.footY, 11, 7);
+	pair('toe', c - g.ankleDx, g.footY + 5, 10, 5);
+	return a;
 }
 
-function healthFigure(p) {
+function torsoPath(g) {
+	var c = g.cx, sy = g.shoulderY, wy = g.waistY, hy = g.hipY;
+	return 'M ' + (c - g.shoulderHalf) + ' ' + sy
+		+ ' C ' + (c - g.shoulderHalf - 1) + ' ' + (sy + 34) + ' ' + (c - g.waistHalf - 2) + ' ' + (wy - 30) + ' ' + (c - g.waistHalf) + ' ' + wy
+		+ ' L ' + (c - g.hipHalf) + ' ' + hy
+		+ ' L ' + (c + g.hipHalf) + ' ' + hy
+		+ ' L ' + (c + g.waistHalf) + ' ' + wy
+		+ ' C ' + (c + g.waistHalf + 2) + ' ' + (wy - 30) + ' ' + (c + g.shoulderHalf + 1) + ' ' + (sy + 34) + ' ' + (c + g.shoulderHalf) + ' ' + sy
+		+ ' Z';
+}
+
+function healthLimb(x1, y1, x2, y2, w) {
+	return '<line class="health_figure" x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke-width="' + w + '"></line>';
+}
+
+function healthHand(x, y) {
+	var s = '';
+	s += '<ellipse class="health_figure" data-part="hand" cx="' + x + '" cy="' + y + '" rx="5.5" ry="8"></ellipse>';
+	for (var i = -1; i <= 1; i++) {
+		s += '<line class="health_figure" data-part="finger" x1="' + (x + i * 3) + '" y1="' + (y + 6) + '" x2="' + (x + i * 3.6) + '" y2="' + (y + 15) + '" stroke-width="1.8"></line>';
+	}
+	s += '<line class="health_figure" data-part="thumb" x1="' + (x - 5) + '" y1="' + (y - 2) + '" x2="' + (x - 9) + '" y2="' + (y + 4) + '" stroke-width="2"></line>';
+	return s;
+}
+
+function healthFoot(x, y) {
+	var s = '';
+	s += '<ellipse class="health_figure" data-part="foot" cx="' + x + '" cy="' + y + '" rx="9" ry="5"></ellipse>';
+	for (var i = -1; i <= 1; i++) {
+		s += '<circle class="health_feature" data-part="toe" cx="' + (x + i * 4) + '" cy="' + (y + 4) + '" r="1.3"></circle>';
+	}
+	return s;
+}
+
+function healthFigure(p, view) {
+	view = (view === 'back') ? 'back' : 'front';
 	var g = healthGeom(p);
-	var cx = g.cx, sh = g.shoulder, wa = g.waist, hp = g.hip;
-	var sy = g.shoulderY, wy = g.waistY, hy = g.hipY;
+	var c = g.cx;
 	var s = '';
 	s += '<defs><filter id="health_blur" x="-60%" y="-60%" width="220%" height="220%">'
 		+ '<feGaussianBlur stdDeviation="7"></feGaussianBlur></filter></defs>';
-	// torso
-	s += '<path class="health_figure" data-part="torso" d="'
-		+ 'M ' + (cx - sh) + ' ' + sy
-		+ ' C ' + (cx - sh - 2) + ' ' + (sy + 40) + ' ' + (cx - wa - 2) + ' ' + (wy - 20) + ' ' + (cx - wa) + ' ' + wy
-		+ ' L ' + (cx - hp) + ' ' + hy
-		+ ' L ' + (cx + hp) + ' ' + hy
-		+ ' L ' + (cx + wa) + ' ' + wy
-		+ ' C ' + (cx + wa + 2) + ' ' + (wy - 20) + ' ' + (cx + sh + 2) + ' ' + (sy + 40) + ' ' + (cx + sh) + ' ' + sy
-		+ ' Z"></path>';
-	// neck
-	s += '<rect class="health_figure" data-part="neck" x="' + (cx - 6) + '" y="' + (g.neckTop - 4) + '" width="12" height="18" rx="3"></rect>';
-	// head
-	s += '<ellipse class="health_figure" data-part="head" cx="' + cx + '" cy="' + g.headCy + '" rx="' + g.headR + '" ry="' + (g.headR + 3) + '"></ellipse>';
-	// arms
-	var ax = sh - 4, ahx = sh + g.limb * 1.2;
-	s += '<line class="health_figure" data-part="arm_left" x1="' + (cx - ax) + '" y1="' + (sy + 6) + '" x2="' + (cx - ahx) + '" y2="' + (g.armY + 68) + '" stroke-width="' + (g.limb * 2) + '"></line>';
-	s += '<line class="health_figure" data-part="arm_right" x1="' + (cx + ax) + '" y1="' + (sy + 6) + '" x2="' + (cx + ahx) + '" y2="' + (g.armY + 68) + '" stroke-width="' + (g.limb * 2) + '"></line>';
-	// legs
-	var lx1 = hp - 8, lx2 = hp - 3;
-	s += '<line class="health_figure" data-part="leg_left" x1="' + (cx - lx1) + '" y1="' + (hy + 4) + '" x2="' + (cx - lx2) + '" y2="' + g.footY + '" stroke-width="' + (g.limb * 2.4) + '"></line>';
-	s += '<line class="health_figure" data-part="leg_right" x1="' + (cx + lx1) + '" y1="' + (hy + 4) + '" x2="' + (cx + lx2) + '" y2="' + g.footY + '" stroke-width="' + (g.limb * 2.4) + '"></line>';
-	// hit zones, drawn last so they take the press
-	var zones = healthZoneAnchors(g);
-	$.each(zones, function(z, a) {
+	// limbs first, so the torso covers their roots
+	s += healthLimb(c - g.shoulderHalf, g.shoulderY + 4, c - g.elbowDx, g.elbowY, g.upperArmW * 2);
+	s += healthLimb(c + g.shoulderHalf, g.shoulderY + 4, c + g.elbowDx, g.elbowY, g.upperArmW * 2);
+	s += healthLimb(c - g.elbowDx, g.elbowY, c - g.wristDx, g.wristY, g.foreArmW * 2);
+	s += healthLimb(c + g.elbowDx, g.elbowY, c + g.wristDx, g.wristY, g.foreArmW * 2);
+	s += healthLimb(c - g.hipDx, g.hipY + 2, c - g.kneeDx, g.kneeY, g.thighW * 2);
+	s += healthLimb(c + g.hipDx, g.hipY + 2, c + g.kneeDx, g.kneeY, g.thighW * 2);
+	s += healthLimb(c - g.kneeDx, g.kneeY, c - g.ankleDx, g.ankleY, g.shinW * 2);
+	s += healthLimb(c + g.kneeDx, g.kneeY, c + g.ankleDx, g.ankleY, g.shinW * 2);
+	// torso and neck
+	s += '<path class="health_figure" data-part="torso" d="' + torsoPath(g) + '"></path>';
+	s += '<rect class="health_figure" data-part="neck" x="' + (c - 6) + '" y="' + g.neckTop + '" width="12" height="' + (g.shoulderY - g.neckTop + 4) + '" rx="3"></rect>';
+	// head and ears
+	s += '<ellipse class="health_figure" data-part="head" cx="' + c + '" cy="' + g.headCy + '" rx="' + g.headRx + '" ry="' + g.headRy + '"></ellipse>';
+	s += '<ellipse class="health_figure" data-part="ear_left" cx="' + (c - g.headRx) + '" cy="' + (g.headCy + 4) + '" rx="3" ry="5"></ellipse>';
+	s += '<ellipse class="health_figure" data-part="ear_right" cx="' + (c + g.headRx) + '" cy="' + (g.headCy + 4) + '" rx="3" ry="5"></ellipse>';
+	if (view === 'front') {
+		s += '<circle class="health_feature" cx="' + (c - 6) + '" cy="' + (g.headCy - 2) + '" r="1.7"></circle>';
+		s += '<circle class="health_feature" cx="' + (c + 6) + '" cy="' + (g.headCy - 2) + '" r="1.7"></circle>';
+		s += '<path class="health_feature_line" d="M ' + (c - 4) + ' ' + (g.headCy + 9) + ' Q ' + c + ' ' + (g.headCy + 12) + ' ' + (c + 4) + ' ' + (g.headCy + 9) + '"></path>';
+	} else {
+		s += '<path class="health_feature_line" d="M ' + c + ' ' + (g.shoulderY + 2) + ' L ' + c + ' ' + (g.hipY - 4) + '"></path>';
+	}
+	// hands and feet
+	s += healthHand(c - g.handDx, g.handY);
+	s += healthHand(c + g.handDx, g.handY);
+	s += healthFoot(c - g.ankleDx, g.footY);
+	s += healthFoot(c + g.ankleDx, g.footY);
+	// hit zones, big first and small last
+	var anchors = healthZoneAnchors(g, view);
+	for (var i = 0; i < healthZoneOrder.length; i++) {
+		var z = healthZoneOrder[i];
+		var a = anchors[z];
+		if (!a) { continue; }
 		s += '<ellipse class="health_hit" data-zone="' + z + '" cx="' + a.cx + '" cy="' + a.cy + '" rx="' + a.rx + '" ry="' + a.ry + '"></ellipse>';
-	});
+	}
 	return s;
 }
 
@@ -206,9 +321,10 @@ function healthMood(list) {
 	var has = {};
 	$.each(list, function(i, e) { if (e && e.kind) { has[e.kind] = (has[e.kind] || 0) + 1; } });
 	if (has.joy) { return 'joy'; }
-	if (has.low_mood) { return 'low'; }
+	if (has.low_mood || has.fatigue) { return 'low'; }
 	if (has.anxiety) { return 'anxious'; }
-	if (has.headache || has.sore_throat || has.cold || has.flu || has.fever) { return 'unwell'; }
+	if (has.pain || has.headache || has.sore_throat || has.cold || has.flu || has.fever
+		|| has.swelling || has.numbness || has.stiffness) { return 'unwell'; }
 	return 'calm';
 }
 
@@ -218,13 +334,15 @@ function healthDrawFigure() {
 	if (!root.length || !svg.length) { return; }
 	var profile = healthProfile();
 	var g = healthGeom(profile);
-	var anchors = healthZoneAnchors(g);
-	svg.html(healthFigure(profile));
+	var anchors = healthZoneAnchors(g, healthView);
+	svg.html(healthFigure(profile, healthView));
 	$.each(healthExperiences, function(i, e) {
 		var a = anchors[e.zone];
 		var k = healthKind[e.kind];
 		if (!a || !k) { return; }
-		var r = 10 + (parseFloat(e.severity) || 0.6) * 18;
+		var sev = parseFloat(e.severity) || 0.6;
+		var base = Math.min(a.rx, a.ry);
+		var r = Math.max(7, base * 1.2 + sev * 10);
 		svg.append('<circle class="health_glow" data-kind="' + e.kind + '" data-zone="' + e.zone
 			+ '" cx="' + a.cx + '" cy="' + a.cy + '" r="' + r + '" fill="' + k.color
 			+ '" filter="url(#health_blur)"></circle>');
@@ -232,12 +350,17 @@ function healthDrawFigure() {
 	root.find('.health_scene').attr('data-mood', healthMood(healthExperiences));
 }
 
+function healthZoneLabel(zone) {
+	var words = String(zone || '').replace(/_/g, ' ');
+	words = words.replace(/\b\w/g, function(ch) { return ch.toUpperCase(); });
+	return healthT(words);
+}
+
 function healthRow(e) {
 	var k = healthKind[e.kind] || { label: e.kind, color: '#888' };
-	var zone = healthZoneLabel[e.zone] || e.zone;
 	return '<div class="health_row"><span class="health_dot" style="background-color:' + k.color + '"></span>'
 		+ '<span>' + healthT(k.label) + '</span>'
-		+ '<span class="health_time">' + healthT(zone) + '</span></div>';
+		+ '<span class="health_time">' + healthZoneLabel(e.zone) + '</span></div>';
 }
 
 function healthRenderNow() {
@@ -272,7 +395,7 @@ function healthRenderHistory() {
 		try { when = new Date(parseInt(e.ts, 10)).toLocaleString(); } catch (err) {}
 		html += '<div class="health_row"><span class="health_dot" style="background-color:' + k.color + '"></span>'
 			+ '<span>' + healthT(k.label) + '</span>'
-			+ '<span class="health_time">' + (healthZoneLabel[e.zone] ? healthT(healthZoneLabel[e.zone]) : e.zone) + '</span>'
+			+ '<span class="health_time">' + healthZoneLabel(e.zone) + '</span>'
 			+ '<span class="health_time">' + when + '</span></div>';
 	});
 	list.html(html);
@@ -292,6 +415,11 @@ function healthRenderDesignate() {
 			+ '" data-kind="' + key + '">' + healthT(healthKind[key].label) + '</button>';
 	});
 	box.html(html).data('health_built', 1);
+}
+
+function healthSyncViewChips() {
+	$('#health [data-view]').removeClass('health_chip_on')
+		.filter('[data-view="' + healthView + '"]').addClass('health_chip_on');
 }
 
 function healthShowPill(pill) {
@@ -321,8 +449,8 @@ function healthSave() {
 	}, 'json');
 }
 
-// A pill press, a kind press, a span press and a zone press are all delegated
-// from the document, so a re-render never leaves a stale handler behind.
+// A pill press, a kind press, a span press, a view press and a zone press are
+// all delegated from the document, so a re-render never leaves a stale handler.
 $(document).on('click', '#health .health_pill', function() {
 	healthShowPill($(this).attr('data-pill'));
 });
@@ -334,12 +462,30 @@ $(document).on('click', '#health_history [data-span]', function() {
 	healthRenderHistory();
 });
 
+$(document).on('click', '#health [data-view]', function() {
+	var v = $(this).attr('data-view');
+	healthView = (v === 'back') ? 'back' : 'front';
+	healthSyncViewChips();
+	healthDrawFigure();
+	healthRenderNow();
+});
+
 $(document).on('click', '#health [data-kind]', function() {
 	var kind = $(this).attr('data-kind');
 	if (!healthKind[kind]) { return; }
 	healthDraftKind = kind;
 	$('#health [data-kind]').removeClass('health_chip_on')
 		.filter('[data-kind="' + kind + '"]').addClass('health_chip_on');
+});
+
+$(document).on('mouseover', '#health .health_hit', function() {
+	var hint = $('#health_zone_hint');
+	if (hint.length) { hint.text(healthZoneLabel($(this).attr('data-zone'))); }
+});
+
+$(document).on('mouseout', '#health .health_hit', function() {
+	var hint = $('#health_zone_hint');
+	if (hint.length) { hint.text(''); }
 });
 
 $(document).on('click', '#health .health_hit', function() {

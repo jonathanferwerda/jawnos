@@ -16,10 +16,19 @@ use Mojo::JSON qw(decode_json encode_json);
 
 # The zones the outline exposes, and the ailments that may sit on them.
 our %health_zone_names = map { $_ => 1 } qw(
-	head throat chest stomach abdomen left_arm right_arm left_leg right_leg mind
+	chest upper_back stomach lower_back abdomen buttocks
+	thigh_left thigh_right shin_left shin_right
+	upper_arm_left upper_arm_right forearm_left forearm_right
+	pelvis hip_left hip_right shoulder_left shoulder_right
+	head neck knee_left knee_right elbow_left elbow_right
+	wrist_left wrist_right ankle_left ankle_right
+	hand_left hand_right face jaw throat ear_left ear_right
+	foot_left foot_right eye_left eye_right
+	finger_left finger_right toe_left toe_right mind
 );
 our %health_kind_names = map { $_ => 1 } qw(
-	headache sore_throat cold flu fever anxiety low_mood joy
+	pain headache sore_throat cold flu fever swelling numbness
+	stiffness fatigue anxiety low_mood joy
 );
 
 # GET /manager/wellness

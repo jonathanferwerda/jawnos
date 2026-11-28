@@ -387,14 +387,14 @@ $topic{'weather'} = {
 $topic{'health'} = {
 		title => 'Health', category => 'apps', app => 'health',
 		templates => [ 'templates/apps/health.html.ep', 'public/js/manager/health.js' ],
-		controls => [ 'Now', 'History', 'Designate', 'Day', 'Week', 'Month', 'Year', 'Record', 'Clear' ],
+		controls => [ 'Now', 'History', 'Designate', 'Front', 'Back', 'Day', 'Week', 'Month', 'Year', 'Record', 'Clear' ],
 		verified => '2026-11-28',
 		summary => 'A body map of what you feel: pains glow on a zone, moods colour the scene, and the record is read by day, week, month or year.',
 		body => [
 			'Health opens behind the same fingerprint padlock as Gallery, Music and Folders. A locked window shows only the padlock; unlock it on a paired phone, or with the local reader, and the page draws. The padlock is per screen and per window, the same rule the media apps use.',
-			'The outline is parametric. Your height, body mass, age and sex set the shoulders, waist, hips and limbs, so the figure reads as a build rather than a stock drawing. All three pills draw the same figure, which is what keeps a zone in the same place in Now, History and Designate.',
-			'Now glows each recorded experience on its zone: a headache at the head, a sore throat at the throat, cold, flu and fever on the chest or wherever you placed them. The colour says what it is and the size says how strong it is. Clear removes the current set.',
-			'Designate lists the ailments, then waits for a tap on a body zone. Each tap adds that ailment there, and Record saves the whole list. A faint outline marks the zones while Designate is open, so the tap lands where you mean.',
+			'The outline is parametric. Your height, body mass, age and sex set the shoulders, waist, hips and limbs, so the figure reads as a build rather than a stock drawing. It is drawn in parts - a head with a face, arms with hands and fingers, legs with feet and toes - and every part is its own zone: head and face, eyes, ears, jaw and throat, neck, shoulders, chest, stomach, abdomen, back, hips, thighs, knees, shins, ankles, feet and toes, and every joint between. Front and Back switch moves the torso zones between the chest and the back; the head and limbs are shared. All three pills draw the same figure, which is what keeps a zone in the same place in Now, History and Designate.',
+			'Now glows each recorded experience on its zone: a headache at the head, a sore throat at the throat, a pain, swelling, numbness or stiffness on any part you tap. The colour says what it is and the size says how strong it is. Clear removes the current set.',
+			'Designate lists the ailments - pain, headache, sore throat, cold, flu, fever, swelling, numbness, stiffness, fatigue, anxiety, low mood and joy - then waits for a tap on a body part. A faint outline marks the zones while Designate is open, and the part under the pointer is named at the foot. Each tap adds that ailment there, and Record saves the whole list.',
 			'History lists what the record holds for a Day, Week, Month or Year. It is a list for now; the body animation over a span is the next step, and it reads the same record.',
 			'Mood is the scene behind the figure, not a second body. Joy brightens it, low mood and anxiety darken it, and a physical ailment cools it, so the place you feel something and the weather of the day are one picture.',
 			'Body settings and experiences are kept as JSON in settings under the health app, so Health never writes the appointments log. Private appointments are not folded in yet.',
@@ -402,7 +402,7 @@ $topic{'health'} = {
 		steps => [
 			'Open Health from the start menu and unlock it, as you would Gallery.',
 			'On Now, read the glows for what you are feeling; Clear removes the set.',
-			'On Designate, choose an ailment and tap a zone for each place it sits. Record saves it.',
+			'Use Front or Back at the top of the body, then on Designate choose an ailment and tap a part - a hand, a knee, the throat - for each place it sits. Record saves it.',
 			'On History, choose Day, Week, Month or Year to read the record in that span.',
 		],
 		related => [ 'gallery', 'security' ]

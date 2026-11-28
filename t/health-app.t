@@ -103,4 +103,29 @@ like($topics, qr/\$topic\{'health'\}\s*=/, 'the help topic exists');
 like($topics, qr/category => 'apps', app => 'health'/, 'the topic is filed as the Health app');
 ok(-e "$root/templates/apps/health.html.ep", 'the named template exists');
 
+
+# --- the body map -------------------------------------------------------------
+# The browser draws the zones and the server validates them, so the two lists
+# must be the same set; otherwise a tap records a zone the write route drops.
+my $js_source = slurp('public/js/manager/health.js');
+my ($zone_src) = $controller =~ /our %health_zone_names = map \{ \$_ => 1 \} qw\((.*?)\);/s;
+ok(defined $zone_src, 'the server zone list is readable');
+my @server_zones = sort grep { length } split /\s+/, ($zone_src // '');
+my ($client_zone_src) = $js_source =~ /var healthZoneOrder = \[(.*?)\];/s;
+my @client_raw = ($client_zone_src // '') =~ /'([a-z_]+)'/g;
+my @client_zones = sort @client_raw;
+is_deeply(\@client_zones, \@server_zones, 'the browser and the server list the same body zones');
+
+my %zone_has = map { $_ => 1 } @server_zones;
+foreach my $wanted (qw(hand_left finger_left foot_left toe_left eye_left upper_back)) {
+	ok($zone_has{$wanted}, "$wanted is a zone");
+}
+
+my ($kind_src) = $controller =~ /our %health_kind_names = map \{ \$_ => 1 \} qw\((.*?)\);/s;
+my @server_kinds = sort grep { length } split /\s+/, ($kind_src // '');
+my ($client_kind_src) = $js_source =~ /var healthKindOrder = \[(.*?)\];/s;
+my @client_kind_raw = ($client_kind_src // '') =~ /'([a-z_]+)'/g;
+my @client_kinds = sort @client_kind_raw;
+is_deeply(\@client_kinds, \@server_kinds, 'the browser and the server list the same ailments');
+
 done_testing();
