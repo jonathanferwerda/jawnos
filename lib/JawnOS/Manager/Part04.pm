@@ -184,7 +184,7 @@ sub rock_and_roll($c) {
 			# Only the media roots are broadcast, so a missing arbitrary path is
 			# not turned into a house-wide search.
 			if (!(ref $source eq 'HASH' && defined $source->{'remote_f'} && length $source->{'remote_f'})
-				&& &subs::media_path_allowed($file)) {
+				&& &subs::media_path_allowed($file, 1)) {
 				$source = { %{ ref $source eq 'HASH' ? $source : {} }, remote_f => $file };
 			}
 		}

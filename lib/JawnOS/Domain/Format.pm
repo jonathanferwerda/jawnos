@@ -192,12 +192,15 @@ sub path_is_under {
 # root too: on the machine that holds it, Music, Gallery and video thumbnails
 # live there, so a request naming that path is still the house's own media. The
 # file must exist, and path_is_within resolves symlinks, so a link inside a root
-# cannot point out of it.
+# cannot point out of it. The optional second argument is for a read that must
+# look for a file another machine kept: the path does not exist here yet, so
+# path_is_under (which does not require it) checks the roots instead.
 sub media_path_allowed {
-	my ($path) = @_;
+	my ($path, $allow_missing) = @_;
 	return 0 unless defined $path && length $path;
 	my $archive = &subs::archive_root();
 	my @roots = grep { defined && length } (&subs::home('~'), $archive, $gb::tmp_dir, '/sdcard', '/storage');
+	return &subs::path_is_under($path, @roots) ? 1 : 0 if $allow_missing;
 	foreach my $root ( @roots ) {
 		return 1 if &subs::path_is_within($path, $root);
 	}

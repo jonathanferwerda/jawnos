@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/File.pm lib/JawnOS/Manager/Part17.pm lib/JawnOS/Manager/Part04.pm lib/JawnOS/Domain/Lan.pm templates/configure/misc_setting_list.html.ep perl/help/topics_configure.pl lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/File.pm lib/JawnOS/Domain/Format.pm lib/JawnOS/Manager/Part17.pm lib/JawnOS/Manager/Part04.pm lib/JawnOS/Domain/Lan.pm templates/configure/misc_setting_list.html.ep perl/help/topics_configure.pl lib/JawnOS/Domain/Loader.pm
 # covers:    files on demand. The merge keeps an appointment's file reference
 #            and not its bytes; the first open fetches the file from the server,
 #            then the machine the row came from, then the other peers, and keeps
@@ -95,6 +95,20 @@ my $scratch = tempdir(CLEANUP => 1);
 	is($said->{'skipped'}, 'off', 'nothing is removed when the switch is off');
 }
 
+# --- the root check works for a file that is not here yet ---------------------
+{
+	my $home = subs::home('~');
+	my $missing = $home . '/Pictures/camera/not-here-' . $$ . '.png.enc';
+	ok(!-e $missing, 'the probe path is missing');
+	is(subs::media_path_allowed($missing), 0,
+		'a missing path is not servable as it stands');
+	is(subs::media_path_allowed($missing, 1), 1,
+		'but it is inside a media root for a fetch to look for');
+	is(subs::media_path_allowed('/etc/passwd', 1), 0, 'outside the roots is still refused');
+	is(subs::media_path_allowed($home . '/Pictures/../secret', 1), 0,
+		'a parent hop is refused');
+}
+
 # --- a file with no source is not fetched ------------------------------------
 is(subs::media_fetch_on_demand("$scratch/nowhere.txt", {}), 0,
 	'a file with no remote reference is not fetched');
@@ -132,8 +146,8 @@ like($open, qr/\$on_demand_entry = \$f;/, 'the appointment entry goes with the r
 	like($source_block, qr/!-e \$file/, 'only when the file is not on this machine');
 	like($source_block, qr/remote_f => \$file/,
 		'asking the house for the same path the row names');
-	like($source_block, qr/&subs::media_path_allowed\(\$file\)/,
-		'and only inside the media roots');
+	like($source_block, qr/&subs::media_path_allowed\(\$file, 1\)/,
+		'and only inside the media roots, checked for a path that is not here yet');
 	like($source_block, qr/!\(ref \$source eq 'HASH' && defined \$source->\{'remote_f'\}/,
 		'without overriding a source the row or cache already names');
 }
