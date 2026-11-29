@@ -962,7 +962,11 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 		$log->info('remote input socket answered for ' . ($entry->{'uuid'} || '?') . ' ws=' . ($tx && $tx->is_websocket ? 1 : 0) . ' code=' . ($tx && $tx->res ? ($tx->res->code // 'none') : 'n/a')) if $log;
 		return unless ($entry->{'dial_generation'} || 0) == $generation;
 		Mojo::IOLoop->remove(delete $entry->{'dial_timer'}) if $entry->{'dial_timer'};
-		my $socket = ($tx && $tx->is_websocket) ? $tx->res->websocket : undef;
+		# Mojolicious 9 hands the websocket transaction itself to this callback;
+		# the older shape put it on the handshake response. Ask both, and never
+		# let a missing accessor abort the callback before the handlers attach.
+		my $socket = eval { $tx ? $tx->res->websocket : undef };
+		$socket ||= $tx if $tx && eval { $tx->is_websocket };
 		unless ($socket) {
 			$entry->{'dialing_at'} = 0;
 			$entry->{'ready'} = 0;

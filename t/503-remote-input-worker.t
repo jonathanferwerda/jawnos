@@ -269,6 +269,8 @@ sub read_source {
 	like($part28, qr/sub remote_input_send.*?remote_input_socket_for.*?if \$state == 1.*?remote_input_http\(/s,
 		'remote_input_send dials locally and falls back to the signed route only when the socket is down');
 	like($part28, qr/'remote input socket ready for '/, 'the ready log line is kept for the live check');
+	like($part28, qr/\$socket \|\|= \$tx if \$tx && eval \{ \$tx->is_websocket \}/,
+		'a Mojolicious 9 websocket transaction is adopted directly');
 }
 
 done_testing();
