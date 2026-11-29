@@ -299,9 +299,14 @@ function studioTempoSyncApply(ins, ch, send) {
 	}
 	if (value === null) { return; }
 	ins.setNatural(control, value);
-	if (send !== false && ch !== undefined && !studioEffectBrowserOnly(kind)) {
-		studioEngineInsertParamNatural(ch, ins.name, control, value);
-	}
+	if (ch === undefined || studioEffectBrowserOnly(kind)) { return; }
+	// An In insert is rendered by a take or a listen; an Out insert is rendered
+	// by the transport's clip strips. Post to the session that owns this chain,
+	// so a synced control follows the same address as its knob.
+	var session = (typeof studioEngineParamSession === 'function') ? studioEngineParamSession() : '';
+	var chain = (send === false) ? 'out' : 'in';
+	if (session === 'transport' ? chain !== 'out' : chain !== 'in') { return; }
+	studioEngineInsertParamNatural(ch, ins.name, control, value);
 }
 
 function studioTempoSyncInsert(ins, ch, send) {
@@ -320,22 +325,35 @@ function studioTempoSyncAll() {
 }
 
 // ---- the engine's control path ---------------------------------------------
-// The native engine is the path that is playing only while an engine take is
+// A take's In chain is rendered by the engine only while an engine take is
 // recording or a live listen is running. The browser's graph stays
-// authoritative otherwise, so a knob is never sent twice for one movement.
+// authoritative otherwise, so a knob is never sent twice for one movement. The
+// transport's Out chain is a separate session (below), because it renders the
+// Out inserts folded onto each clip's strip.
 function studioEngineIsPath() {
 	return (typeof studioEngineRecording !== 'undefined' && studioEngineRecording)
 		|| (typeof studioListenActive !== 'undefined' && studioListenActive);
 }
 
-// The engine keeps a take and a listen apart: a take's knob is addressed by its
-// 0-based track, while a listen's strip is `target: "listen"` and carries no
-// track. A knob posted with the take address during a monitor was refused with
-// "no take is running", which is why the monitor only heard a change after a
-// pedal or Monitor re-armed it. Name the session that is actually running.
+// True while the engine owns the transport and renders the takes. The page's
+// flag is the source of truth; the page's own browser scheduler does not run
+// takes then, so a live param is the only way a stomp can be heard mid-song.
+function studioEngineTransportPlaying() {
+	return (typeof mixer !== 'undefined') && !!mixer && !!mixer['time']
+		&& !!mixer['time']['engine_transport'];
+}
+
+// The engine keeps a take, a listen and its transport apart: a take's knob is
+// addressed by its 0-based track, a listen's strip is `target: "listen"`, and a
+// transport's clip strips are `target: "transport"` with the 0-based Studio
+// channel (the same number `studioEngineTrackIndex` falls back to). A knob
+// posted with the wrong address was refused with "no take is running" / "no
+// transport is playing", which is why a pedal only took effect on the next
+// re-arm. Name the session that is actually rendering.
 function studioEngineParamSession() {
 	if (typeof studioEngineRecording !== 'undefined' && studioEngineRecording) { return 'take'; }
 	if (typeof studioListenActive !== 'undefined' && studioListenActive) { return 'listen'; }
+	if (studioEngineTransportPlaying()) { return 'transport'; }
 	return '';
 }
 
@@ -343,6 +361,11 @@ function studioEngineParamAddress(track, name, value) {
 	var session = studioEngineParamSession();
 	if (session === 'listen') {
 		return { data: { action: 'param', target: 'listen', name: name, value: value }, key: 'listen:' + name };
+	}
+	// The transport names the 0-based Studio channel; every clip of that channel
+	// runs the same Out chain, so one address reaches all its strips.
+	if (session === 'transport') {
+		return { data: { action: 'param', target: 'transport', track: track, name: name, value: value }, key: 'transport:' + track + ':' + name };
 	}
 	return { data: { action: 'param', track: track, name: name, value: value }, key: (session || 'take') + ':' + track + ':' + name };
 }
@@ -364,7 +387,7 @@ function studioEngineParamPost(data, key) {
 	// engine socket to address, so a knob move is not posted into a refusal.
 	if (typeof studioUsbListening !== 'undefined' && studioUsbListening) { return; }
 	if (typeof studioNativeListening !== 'undefined' && studioNativeListening) { return; }
-	if (!studioEngineIsPath()) { return; }
+	if (!studioEngineIsPath() && !studioEngineTransportPlaying()) { return; }
 	if (studioEngineParamTimers[key]) { clearTimeout(studioEngineParamTimers[key]); }
 	studioEngineParamTimers[key] = setTimeout(function () {
 		$.ajax({

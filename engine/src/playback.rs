@@ -1783,6 +1783,12 @@ pub struct TransportSource {
     /// a plan that is not ready waits for a later block instead of stalling the
     /// device.
     plan_rx: Option<Receiver<TransportPlan>>,
+    /// Live knob changes addressed to the transport's clip strips. The socket
+    /// pushes here and the render drains at a block edge, so a pedal stomped
+    /// mid-song is heard on the next block without a plan update. A change
+    /// names a 0-based Studio channel and is applied to every clip of it, so a
+    /// bypass flips the whole channel rather than one take.
+    params: Arc<ParamQueue>,
     /// The drum chart this transport plays, if any. It arrives before the device
     /// opens or rides a plan; the render machine is built from it in `prepared`
     /// and at a plan edge that changes the kit.
@@ -1869,6 +1875,7 @@ impl TransportSource {
             live_block: Vec::new(),
             live_rx: None,
             plan_rx: None,
+            params: Arc::new(ParamQueue::new()),
             drums: None,
             drum_render: None,
             drum_block: Vec::new(),
@@ -1942,6 +1949,14 @@ impl TransportSource {
         self
     }
 
+    /// The live knob ring `target:"transport"` writes. The socket keeps the
+    /// matching `Arc`, so a pedal moved beside a playing transport reaches the
+    /// clip strips at the next block edge without a plan or a reopened device.
+    pub fn with_param_queue(mut self, params: Arc<ParamQueue>) -> Self {
+        self.params = params;
+        self
+    }
+
     /// The drum chart to play before the device opens. A chart that arrives
     /// beside a running transport rides a [`TransportPlan`] instead, so the
     /// device is never reopened.
@@ -1990,6 +2005,26 @@ impl TransportSource {
     pub fn with_hit_rx(mut self, hits: Receiver<TransportHit>) -> Self {
         self.hit_rx = Some(hits);
         self
+    }
+
+    /// Apply every queued transport knob at this block edge.
+    ///
+    /// The page's track index is the 0-based Studio channel, and every clip of
+    /// that channel runs the same Out chain, so a bypass (or a fader) is
+    /// applied to all of that channel's strips, not one take. The change rides
+    /// the same [`ParamName::apply_to`] the take and listen strips use, so it
+    /// is live without rebuilding an insert or stopping the song.
+    fn apply_params(&mut self) {
+        while let Some((track, name, value)) = self.params.pop() {
+            let channel = track + 1;
+            for (index, clip) in self.clips.iter().enumerate() {
+                if clip.channel == Some(channel) {
+                    if let Some(strip) = self.mixer.tracks_mut().get_mut(index) {
+                        name.apply_to(&mut strip.channel, value);
+                    }
+                }
+            }
+        }
     }
 
     /// Apply one attach or detach edge. Setup or a block-edge call, never a
@@ -2772,6 +2807,11 @@ impl RenderSource for TransportSource {
         if let Some(plan) = pending {
             self.apply_plan(plan);
         }
+
+        // Live knobs addressed to the transport's clip strips are applied after
+        // a plan, so they land on the strips the plan just built. A queued
+        // value is heard from this block's first frame.
+        self.apply_params();
 
         // Note edges from the page are drained in order and applied before the
         // synth renders this block, so a note-on is heard on the block's first
@@ -4450,6 +4490,48 @@ mod tests {
             assert!(
                 (sample - ceiling).abs() < 1e-5,
                 "frame {frame}: {out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_transport_param_reaches_the_clip_strip_and_a_bypass_flips_it() {
+        // The clip runs through a limiter, which holds a full-scale sample at
+        // its -3 dBFS ceiling. The page addresses a transport knob by the
+        // 0-based Studio channel, so channel 2 is track 1; bypassing the
+        // insert there is heard on the very next block, with no plan update and
+        // no reopened device.
+        use crate::mixer::ParamName;
+
+        let mut take = clip(vec![1.0; 4], 0, 4, true);
+        take.channel = Some(2);
+        take.inserts = vec![InsertKind::Limiter];
+        let control = Arc::new(TransportControl::new(click_spec(120.0, 4, 0.0), 0, 0, 0));
+        let params = Arc::new(ParamQueue::new());
+        let mut source = TransportSource::new(Arc::clone(&control))
+            .with_clips(vec![take])
+            .with_param_queue(Arc::clone(&params));
+        source.prepared(8_000, 4).expect("prepare");
+
+        let ceiling = 10f32.powf(-3.0 / 20.0);
+        let out = block_once(&mut source, 4);
+        for sample in left_channel(&out) {
+            assert!(
+                (sample - ceiling).abs() < 1e-5,
+                "the limiter was not active: {out:?}"
+            );
+        }
+
+        assert!(params.push(
+            1,
+            ParamName::parse("limiter.bypass").expect("a limiter bypass name"),
+            1.0,
+        ));
+        let out = block_once(&mut source, 4);
+        for sample in left_channel(&out) {
+            assert!(
+                (sample - 1.0).abs() < 1e-6,
+                "the bypass did not reach the clip strip: {out:?}"
             );
         }
     }

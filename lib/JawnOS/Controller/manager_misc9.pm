@@ -1465,6 +1465,9 @@ my %studio_latency_backend = map { $_ => 1 } qw(alsa pipewire jack javascript);
 # is running", because either is a usable answer. A `param`'s name must have the
 # contract's shape (`<insert>.<control>`, or `gain`/`pan`); whether that insert
 # is armed and that control exists is the engine's answer, relayed unchanged.
+# A `target` of `listen`, `master`, `input` or `transport` names the strip the
+# change belongs to; a transport address also carries the 0-based Studio
+# channel, so a stomp reaches the clip strips without a plan update.
 sub action_44023 {
 	my $c = shift;
 	require JawnOS::Audio::Engine;
@@ -1533,6 +1536,19 @@ sub action_44023 {
 			}
 			$c->render(json => &JawnOS::Audio::Engine::audio_engine_param(
 				undef, $name, $value, 'input',
+			));
+			return;
+		}
+		if (defined $target && $target eq 'transport') {
+			my ($error, $track, $name, $value) = &studio_take_param(
+				$c->param('track'), $c->param('name'), $c->param('value'),
+			);
+			if (defined $error) {
+				$c->render(json => { ok => 0, error => $error }, status => 400);
+				return;
+			}
+			$c->render(json => &JawnOS::Audio::Engine::audio_engine_param(
+				$track, $name, $value, 'transport',
 			));
 			return;
 		}

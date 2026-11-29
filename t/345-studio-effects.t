@@ -115,6 +115,16 @@ like($rack, qr/if \(ins && next\.indexOf\(ins\) === -1\)/,
 	'a dragged order only keeps inserts the channel still has');
 like($rack, qr/studioSetInsert\(t\.ch, t\.name, false, t\.chain\);/, 'X removes the insert from the tile\'s own chain');
 
+# A stomp during engine transport playback is a live transport param: the plan
+# only carries enabled inserts, so a bypass must not rebuild it (a rebuild stops
+# the strips and gaps the song).
+like($fx, qr/function studioEngineTransportPlaying\(\)/, 'the transport session has its own probe');
+like($fx, qr/target: 'transport'/, 'the transport address carries its target');
+like($rack, qr/if \(session === 'transport'\) \{ studioEngineInsertBypass\(ch, name, !!on\); \}/,
+	'an Out stomp during transport posts the live bypass');
+like($rack, qr/else if \(typeof studioEnginePlanTouched === 'function' && studioEnginePlanTouched\(\)\) \{ studioTakesChanged\(\); \}/,
+	'and only a non-transport stomp falls back to the plan update');
+
 # A brand-new channel has no inserts, and an empty In chain is still a wire,
 # but only when it is connected: Monitor on a patched app hangs off recGain.
 like($js, qr/studioAudio\.channels\[ch\] = c;[\s\S]{0,400}?studioRebuildInserts\(ch\);[\s\S]{0,80}?studioRebuildOutputs\(ch\);/,
@@ -453,7 +463,7 @@ like($fx, qr/function studioEngineIsPath\(\)/,
 	'one function decides whether the engine is the path');
 like($fx, qr/studioEngineRecording[\s\S]*?studioListenActive/,
 	'an engine take or a live listen arms the send');
-like($fx, qr/if \(!studioEngineIsPath\(\)\) \{ return; \}/,
+like($fx, qr/if \(!studioEngineIsPath\(\) && !studioEngineTransportPlaying\(\)\) \{ return; \}/,
 	'the browser graph is not double-sent to');
 like($rack, qr/studioEngineInsertParam\(ch, name, control, value\);/,
 	'a track rack knob posts after it moves');

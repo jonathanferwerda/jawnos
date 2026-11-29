@@ -261,9 +261,9 @@ sub audio_engine_param {
 	if (defined $target && length $target) {
 		$request->{'target'} = $target;
 	}
-	else {
-		$request->{'track'} = $track;
-	}
+	# A transport names both: its target says which bus, and the track is the
+	# 0-based Studio channel. A listen, master or input address carries no track.
+	$request->{'track'} = $track if defined $track && length $track;
 	return audio_engine_command($request);
 }
 

@@ -339,7 +339,7 @@ Rules:
 
 ## The control path
 
-The page moves a knob; the engine hears it. Three addresses, one vocabulary:
+The page moves a knob; the engine hears it. One vocabulary, five addresses:
 
 ```
 POST /manager/studio/take  { action: "param", track: N,
@@ -348,7 +348,15 @@ POST /manager/studio/take  { action: "param", target: "master",
                              name: "master_comp.thresh", value: V }
 POST /manager/studio/take  { action: "param", target: "listen",
                              name: "<insert>.<control>", value: V }
+POST /manager/studio/take  { action: "param", target: "transport", track: C,
+                             name: "<insert>.bypass", value: V }
 ```
+
+A `transport` address names `C`, the 0-based Studio channel, because the
+channel's Out chain is folded onto every clip's strip: one stomp flips all of
+that channel's clips at the next block edge, with no plan update and no gap.
+It is refused while no transport is playing, or when the insert is not in the
+channel chain the transport built.
 
 `V` is in the effect's own units, not the slider's: the dB ranges, the
 millisecond and hertz ranges and the 0..1 mixes above. The browser does the
@@ -401,8 +409,9 @@ monitor: every routed source mixes to the sink, and each source's inserts run
 first.
 
 A change is forwarded only while the engine is the path that is actually
-playing (a take is armed, or live monitoring is on). The browser's own graph
-stays authoritative when it is; a knob is not sent twice for one movement.
+rendering it (a take is armed, live monitoring is on, or the transport is
+playing its clips). The browser's own graph stays authoritative otherwise; a
+knob is not sent twice for one movement.
 
 ## Live input on the monitor bus
 

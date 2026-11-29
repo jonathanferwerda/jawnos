@@ -822,14 +822,17 @@ function studioSetInsertBypass(ch, name, on, chain) {
 	studioUpdatePedalLamps();
 	studioSaver();
 	// A bypass leaves the chain's shape alone: the engine flips the insert live
-	// and the browser rewires in place. Only an add, remove or reorder changes
-	// what the engine must build, so those keep the re-arm; a stomp must not
-	// stop the monitor or the take.
-	if (chain !== 'out' && typeof studioEngineIsPath === 'function' && studioEngineIsPath()
-		&& typeof studioEngineParamSession === 'function' && studioEngineParamSession() !== '') {
+	// and the browser rewires in place. A take or a listen owns its In chain; the
+	// transport's clip strips own the Out chain, so a stomp there is the same
+	// live parameter and must not re-plan the song (which would gap the audio).
+	var session = (typeof studioEngineParamSession === 'function') ? studioEngineParamSession() : '';
+	if (chain !== 'out' && typeof studioEngineIsPath === 'function' && studioEngineIsPath() && session !== '') {
 		studioEngineInsertBypass(ch, name, !!on);
 	}
-	if (chain === 'out' && typeof studioEnginePlanTouched === 'function' && studioEnginePlanTouched()) { studioTakesChanged(); }
+	if (chain === 'out') {
+		if (session === 'transport') { studioEngineInsertBypass(ch, name, !!on); }
+		else if (typeof studioEnginePlanTouched === 'function' && studioEnginePlanTouched()) { studioTakesChanged(); }
+	}
 	return true;
 }
 
@@ -1042,7 +1045,16 @@ function studioInsertControl(ch, name, control, value, chain) {
 	if (control === 'sync' || studioTempoControls[kind] === control) {
 		if (typeof studioTempoSyncApply === 'function') { studioTempoSyncApply(ins, ch, chain !== 'out'); }
 	}
-	else if (chain !== 'out') { studioEngineInsertParam(ch, name, control, value); }
+	else if (chain !== 'out') {
+		// An In insert is a take's or a listen's chain. The transport renders the
+		// Out chain, so an In knob is not addressable while the transport plays.
+		if (typeof studioEngineIsPath === 'function' && studioEngineIsPath()) { studioEngineInsertParam(ch, name, control, value); }
+	}
+	// An Out insert is rendered on the transport's clip strips, so a knob there
+	// moves the live strip while the song plays, with no plan update.
+	else if (typeof studioEngineParamSession === 'function' && studioEngineParamSession() === 'transport') {
+		studioEngineInsertParam(ch, name, control, value);
+	}
 	studioSaver();
 }
 

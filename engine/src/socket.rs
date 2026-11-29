@@ -1836,12 +1836,13 @@ impl Server {
             Some(Value::Str(target)) if target == "monitor" => self.param_monitor(object),
             Some(Value::Str(target)) if target == "input" => self.param_input(object),
             Some(Value::Str(target)) if target == "listen" => self.param_listen(object),
+            Some(Value::Str(target)) if target == "transport" => self.param_transport(object),
             Some(Value::Str(target)) if target == "master" => self.param_master(object),
             Some(Value::Str(target)) if target == "patch" => self.param_patch(object),
             Some(Value::Str(target)) if target == "patch_source" => {
                 self.param_patch_source(object)
             }
-            _ => error_line("\"target\" must be \"take\", \"monitor\", \"input\", \"listen\", \"master\", \"patch\" or \"patch_source\""),
+            _ => error_line("\"target\" must be \"take\", \"monitor\", \"input\", \"listen\", \"transport\", \"master\", \"patch\" or \"patch_source\""),
         }
     }
 
@@ -2221,6 +2222,64 @@ impl Server {
         }
         format!(
             "{{\"ok\":true,\"target\":\"listen\",\"name\":\"{}\"}}",
+            jawn_audio::loopback::json_escape(name)
+        )
+    }
+
+    /// The same knobs, addressed to the running transport: `"target":"transport"`.
+    ///
+    /// The page sends the 0-based Studio channel as `track` (its
+    /// `studioEngineTrackIndex` fallback). Every clip of a channel carries the
+    /// same Out insert chain, so this names a channel rather than one clip and
+    /// the render applies the change to all of that channel's strips at the
+    /// next block. The device stays open: a stomp never re-plans the song.
+    fn param_transport(&mut self, object: &Object) -> String {
+        let track = match get(object, "track") {
+            Some(Value::Num(value))
+                if value.is_finite() && *value >= 0.0 && value.fract() == 0.0 =>
+            {
+                *value as usize
+            }
+            _ => return error_line("param needs \"track\": a 0-based Studio channel"),
+        };
+        let name = match get(object, "name") {
+            Some(Value::Str(name)) => name.as_str(),
+            _ => return error_line("param needs \"name\": a parameter name"),
+        };
+        let value = match get(object, "value") {
+            Some(Value::Num(value)) if value.is_finite() => *value as f32,
+            _ => return error_line("\"value\" must be a finite number"),
+        };
+        let session = match &self.transport {
+            Some(session) if session.is_playing() => session,
+            _ => return error_line("no transport is playing"),
+        };
+        let channel = track + 1;
+        let count = session.strips.len();
+        if !session
+            .strips
+            .iter()
+            .any(|(clip_channel, _)| *clip_channel == Some(channel))
+        {
+            return error_line(&format!(
+                "no track {track} (the transport has {count} strips)"
+            ));
+        }
+        let parameter = match chain_parameter(name, |insert| {
+            session.strips.iter().any(|(clip_channel, inserts)| {
+                *clip_channel == Some(channel)
+                    && inserts.iter().any(|kind| kind.name() == insert)
+            })
+        }) {
+            Ok(parameter) => parameter,
+            Err(error) => return error_line(&error),
+        };
+        if !session.params.push(track, parameter, value) {
+            return error_line("the parameter queue is full; try again next block");
+        }
+        format!(
+            "{{\"ok\":true,\"target\":\"transport\",\"track\":{},\"name\":\"{}\"}}",
+            track,
             jawn_audio::loopback::json_escape(name)
         )
     }
@@ -4373,6 +4432,14 @@ impl Server {
             previous.finish();
         }
         let clip_count = clips.len();
+        // A live knob names the clip's Studio channel, so the session keeps
+        // each strip's channel and Out chain for validation. The insert set is
+        // what the render thread builds, so a bypass is refused before it is
+        // queued rather than silently dropped at a block edge.
+        let strips: Vec<(Option<usize>, Vec<InsertKind>)> = clips
+            .iter()
+            .map(|clip| (clip.channel, clip.inserts.clone()))
+            .collect();
         let master_count = master.len();
         let drum_count = drums.as_ref().map(|chart| chart.length).unwrap_or(0);
         let drum_routes = drums.as_ref().map(|chart| chart.routing.len()).unwrap_or(0);
@@ -4398,9 +4465,14 @@ impl Server {
         // waits behind a plan or a live attach at the block edge.
         let (note_tx, note_rx) = std::sync::mpsc::channel();
         let (hit_tx, hit_rx) = std::sync::mpsc::channel();
+        // The transport's live knob ring: the socket pushes, the render drains
+        // at a block edge. Clips and a plan never share it, so a stomp cannot
+        // wait behind a plan and a plan cannot drop a stomp.
+        let params = Arc::new(ParamQueue::new());
         let spawned = {
             let control = Arc::clone(&control);
             let error = Arc::clone(&error);
+            let params = Arc::clone(&params);
             let config = self.config.clone();
             thread::Builder::new()
                 .name("jawn-audio-transport".to_string())
@@ -4419,6 +4491,7 @@ impl Server {
                         live_rx,
                         note_rx,
                         hit_rx,
+                        params,
                         monitor,
                     )
                 })
@@ -4435,6 +4508,7 @@ impl Server {
             handle: Some(handle),
             error,
             clips: clip_count,
+            strips,
             master: master_count,
             drums: drum_count,
             drum_kit,
@@ -4448,6 +4522,7 @@ impl Server {
             live_tx,
             note_tx,
             hit_tx,
+            params,
             live_owner: None,
             monitor_input: false,
             monitor_gain: None,
@@ -4528,6 +4603,17 @@ impl Server {
         let drum_routes = drums.as_ref().map(|chart| chart.routing.len());
         let drum_kit = drums.as_ref().map(|chart| chart.kit_name().to_string());
         let synth_clip_count = synth_clips.as_ref().map(|clips| clips.len());
+        // A replacement placement replaces the channel/insert map the live
+        // param path validates against, at the same edge the render swaps the
+        // strips.
+        let strips: Option<Vec<(Option<usize>, Vec<InsertKind>)>> = clips
+            .as_ref()
+            .map(|clips| {
+                clips
+                    .iter()
+                    .map(|clip| (clip.channel, clip.inserts.clone()))
+                    .collect()
+            });
         let plan = TransportPlan {
             clips,
             master,
@@ -4550,6 +4636,9 @@ impl Server {
         }
         if let Some(count) = clip_count {
             session.clips = count;
+        }
+        if let Some(strips) = strips {
+            session.strips = strips;
         }
         if let Some(count) = master_count {
             session.master = count;
@@ -7302,6 +7391,11 @@ struct TransportSession {
     /// How many recorded takes this transport renders. Zero is the click-only
     /// clock the page used before its takes moved into the engine.
     clips: usize,
+    /// Each running clip's Studio channel and Out insert chain, in strip order.
+    /// A `param` with `target:"transport"` validates the insert against this;
+    /// the address names the channel, because every clip of a channel carries
+    /// the same Out chain.
+    strips: Vec<(Option<usize>, Vec<InsertKind>)>,
     /// How many mastering inserts are armed on the clip mix. Zero is a dry sum.
     master: usize,
     /// The drum chart's length in sixteenth steps; zero is no chart.
@@ -7328,6 +7422,9 @@ struct TransportSession {
     note_tx: Sender<TransportNote>,
     /// One-shot drum hits for audition, read at a block edge.
     hit_tx: Sender<TransportHit>,
+    /// Live knob changes for the clip strips, drained at a block edge. The
+    /// render thread keeps the matching `Arc`, so a stomp never waits for it.
+    params: Arc<ParamQueue>,
     /// Which role's live input is attached right now. `None` is the state
     /// before any take or listen and again after its stop detaches it.
     live_owner: Option<LiveInputOwner>,
@@ -7527,6 +7624,7 @@ fn run_transport(
     live: std::sync::mpsc::Receiver<TransportLive>,
     notes: std::sync::mpsc::Receiver<TransportNote>,
     hits: std::sync::mpsc::Receiver<TransportHit>,
+    params: Arc<ParamQueue>,
     monitor: MonitorControl,
 ) {
     let mut source = TransportSource::new(Arc::clone(&control))
@@ -7538,7 +7636,8 @@ fn run_transport(
         .with_plan_rx(plans)
         .with_live_rx(live)
         .with_note_rx(notes)
-        .with_hit_rx(hits);
+        .with_hit_rx(hits)
+        .with_param_queue(params);
     if let Some(chart) = drums {
         source = source.with_drums(chart);
     }
@@ -11319,6 +11418,7 @@ break"}"#).is_err());
             handle: None,
             error: Arc::new(Mutex::new(String::new())),
             clips: 0,
+            strips: Vec::new(),
             master: 0,
             drums: 0,
             drum_kit: "off".to_string(),
@@ -11330,6 +11430,7 @@ break"}"#).is_err());
             live_tx,
             note_tx,
             hit_tx,
+            params: Arc::new(ParamQueue::new()),
             live_owner: None,
             monitor_input: false,
             monitor_gain: None,
@@ -12385,6 +12486,36 @@ break"}"#).is_err());
         assert!(removed.contains("\"master\":0"), "{removed}");
 
         let _ = server.handle(r#"{"cmd":"transport","action":"stop"}"#);
+    }
+
+    #[test]
+    fn a_transport_param_names_the_clip_channel() {
+        // The page's transport address is the 0-based Studio channel, and the
+        // session validates the insert against every clip of that channel. A
+        // bypass is queued for the render, never applied on this thread; a
+        // channel no clip names is refused before anything is queued.
+        let mut server = socket_server();
+        let mut session = playing_transport(0);
+        session.strips = vec![(Some(2), vec![InsertKind::Limiter])];
+        let params = Arc::clone(&session.params);
+        server.transport = Some(session);
+
+        let line = reply(server.handle(
+            r#"{"cmd":"param","target":"transport","track":1,"name":"limiter.bypass","value":1}"#,
+        ));
+        assert!(line.contains("\"ok\":true"), "{line}");
+        assert!(line.contains("\"target\":\"transport\""), "{line}");
+        assert!(params.pop().is_some(), "the change was not queued");
+
+        let missing = reply(server.handle(
+            r#"{"cmd":"param","target":"transport","track":9,"name":"limiter.bypass","value":1}"#,
+        ));
+        assert!(missing.contains("\"ok\":false"), "{missing}");
+
+        let unarmed = reply(server.handle(
+            r#"{"cmd":"param","target":"transport","track":1,"name":"reverb.bypass","value":1}"#,
+        ));
+        assert!(unarmed.contains("\"ok\":false"), "{unarmed}");
     }
 
     #[test]

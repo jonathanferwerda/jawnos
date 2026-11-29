@@ -5,7 +5,8 @@
 #            accepts `channels` 1 or 2 and refuses anything else, a stereo pair
 #            claims both device channels so an overlap names the two tracks,
 #            the start route validates and clamps the monitor switch and its
-#            gain, and the fourth `param` target forwards one `gain` knob.
+#            gain, and the fourth `param` target forwards one `gain` knob while
+#            the transport target forwards its bus and 0-based channel.
 #            The input picker opens on the plan's saved node, including a source
 #            that names this machine explicitly.
 
@@ -437,6 +438,20 @@ sub run_take {
 	like($bad_value->{'json'}{'error'}, qr/value must be a finite number/,
 		'and names the number rule');
 	is(request_count($log), $before, 'a refused input knob never reaches the engine');
+
+	# The transport is the fifth target: it names the bus and the 0-based Studio
+	# channel, because a pedal lives on the channel while every clip of it carries
+	# the same Out chain.
+	my $transport = run_take(action => 'param', target => 'transport', track => '1', name => 'limiter.bypass', value => '1');
+	is($transport->{'status'}, 200, 'a transport stomp is 200');
+	my $trequest = (logged_requests($log))[-1];
+	is($trequest->{'target'}, 'transport', 'addressed to the transport');
+	is($trequest->{'track'}, 1, 'with the 0-based Studio channel');
+	is($trequest->{'name'}, 'limiter.bypass', 'and the insert footswitch');
+	my $tbefore = request_count($log);
+	my $bad_transport = run_take(action => 'param', target => 'transport', name => 'limiter.bypass', value => '1');
+	is($bad_transport->{'status'}, 400, 'a transport stomp without a track is a 400');
+	is(request_count($log), $tbefore, 'and never reaches the engine');
 }
 
 # --- the docs pin the same contract -------------------------------------------

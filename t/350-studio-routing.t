@@ -225,8 +225,10 @@ like($rack, qr/studioSetInsert\(ch, name, true, chain\);/, 'the palette’s Add 
 like($rack, qr/studioLayoutText\('Track'\) \+ ' ' \+ ch \+ ' · ' \+ studioLayoutText\(chain === 'out' \? 'Out' : 'In'\)/,
 	'the palette label names the track and the chain');
 like($rack, qr/studioSetInsert\(t\.ch, t\.name, false, t\.chain\);/, 'X removes an insert from the chain its tile shows');
-like($rack, qr/if \(chain !== 'out'\) \{ studioEngineInsertParam\(ch, name, control, value\); \}/,
-	'an output insert’s knob never reaches the native engine');
+like($rack, qr/else if \(chain !== 'out'\) \{[\s\S]{0,220}?if \(typeof studioEngineIsPath === 'function' && studioEngineIsPath\(\)\) \{ studioEngineInsertParam\(ch, name, control, value\); \}/,
+	'an In insert\'s knob reaches a take or a listen');
+like($rack, qr/else if \(typeof studioEngineParamSession === 'function' && studioEngineParamSession\(\) === 'transport'\) \{\s*\n\s*studioEngineInsertParam\(ch, name, control, value\);\s*\n\s*\}/,
+	'an Out insert\'s knob reaches the transport while it plays');
 my $plan = body($js, 'studioEngineTrackPlan');
 like($plan, qr/channel\.inserts\.forEach/, 'the engine take plan reads only the input chain');
 unlike($plan, qr/outInserts/, 'and never the output chain');

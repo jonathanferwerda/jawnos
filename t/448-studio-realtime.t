@@ -121,8 +121,8 @@ like($studio_js, qr/var chosen_name = select\.find\('option:selected'\)\.text\(\
 	'the selected board is remembered by name, not index');
 like($studio_js, qr/if \(\$\(this\)\.text\(\) === chosen_name\) \{ select\.val\(\$\(this\)\.val\(\)\); return false; \}/,
 	'and is restored by name after the merged order changes');
-like($fx, qr/if \(!studioEngineIsPath\(\)\) \{ return; \}/,
-	'the post helper drops everything while the engine is not the path');
+like($fx, qr/if \(!studioEngineIsPath\(\) && !studioEngineTransportPlaying\(\)\) \{ return; \}/,
+	'the post helper drops everything while no engine session is the path');
 
 # --- a Listen and a take are different engine addresses ---------------------
 # The engine answers a take's knob by track and a listen's knob by
@@ -150,6 +150,29 @@ like($fx, qr/typeof studioUsbListening !== 'undefined' && studioUsbListening/,
 	'a direct-USB monitor does not post into the engine socket');
 like($fx, qr/typeof studioNativeListening !== 'undefined' && studioNativeListening/,
 	'and neither does the native bridge');
+
+# --- the transport is a live session too ------------------------------------
+# While the engine plays the takes it renders the channel's Out chain on every
+# clip strip. A stomp there must be a live param addressed to the transport, not
+# a plan update, or the song gaps while the strips are rebuilt.
+like($fx, qr/^function studioEngineTransportPlaying\(\) \{/m,
+	'one helper reads the page\'s engine-transport flag');
+like($fx, qr/mixer\['time'\]\['engine_transport'\]/,
+	'it follows the same flag the transport panel sets');
+like($fx, qr/if \(studioEngineTransportPlaying\(\)\) \{ return 'transport'; \}/,
+	'a playing transport is named as the running session');
+like($fx, qr/target: 'transport', track: track/,
+	'the transport address carries its target and the channel index');
+like($fx, qr/'transport:' \+ track \+ ':' \+ name/,
+	'and its own debounce key');
+like($fx, qr/!studioEngineIsPath\(\) && !studioEngineTransportPlaying\(\)/,
+	'a transport stomp is posted even though no take or listen is armed');
+like($rack, qr/if \(session === 'transport'\) \{ studioEngineInsertBypass\(ch, name, !!on\); \}/,
+	'an Out stomp on a playing transport posts the live bypass');
+like($rack, qr/else if \(typeof studioEngineParamSession === 'function' && studioEngineParamSession\(\) === 'transport'\) \{/,
+	'and an Out knob reaches the transport too');
+like($rack, qr/studioEngineInsertBypass\(ch, name, !!on\); \}\n\t\telse if \(typeof studioEnginePlanTouched/,
+	'a transport stomp skips the plan update that would gap the song');
 
 # --- Distorjawn's old gain knob still drives the native pedal ---------------
 like($fx, qr/'distortion\.gain': 'drive'/,
