@@ -935,8 +935,12 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 		$log->info('remote input socket dial gave up for ' . ($entry->{'uuid'} || '?')) if $log;
 		&remote_input_http_flush($entry, $rm);
 	});
-	$ua->websocket($dial => sub {
+	Mojo::IOLoop->timer(2 => sub {
+		$log->info('remote input dial tick for ' . ($entry->{'uuid'} || '?')) if $log;
+	});
+	my $dial_tx = $ua->websocket($dial => sub {
 		my ($ua, $tx) = @_;
+		$log->info('remote input socket answered for ' . ($entry->{'uuid'} || '?') . ' ws=' . ($tx && $tx->is_websocket ? 1 : 0) . ' code=' . ($tx && $tx->res ? ($tx->res->code // 'none') : 'n/a')) if $log;
 		return unless ($entry->{'dial_generation'} || 0) == $generation;
 		Mojo::IOLoop->remove(delete $entry->{'dial_timer'}) if $entry->{'dial_timer'};
 		my $socket = ($tx && $tx->is_websocket) ? $tx->res->websocket : undef;
@@ -1020,6 +1024,11 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 			&remote_input_http_flush($entry, $rm) if $entry->{'pending'} && @{$entry->{'pending'}};
 		});
 	});
+	if ($dial_tx && $dial_tx->can('on')) {
+		$dial_tx->on(connect => sub {
+			$log->info('remote input socket connected for ' . ($entry->{'uuid'} || '?')) if $log;
+		});
+	}
 	$log->info('remote input socket dial queued for ' . ($entry->{'uuid'} || '?')) if $log;
 	return 1;
 }

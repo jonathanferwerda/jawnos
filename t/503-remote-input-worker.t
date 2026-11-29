@@ -127,9 +127,9 @@ sub read_source {
 		my $connect = $uas[0]->{'callback'};
 		$connect->($uas[0], FakeWSX->new($socket));
 		is(scalar @{$socket->{'frames'}}, 0, 'nothing crosses before the peer says hello');
-		is(scalar @timers, 2, 'a dial watchdog and a hello timeout are armed');
-		is($timers[0], 10, 'the dial itself gives up after ten seconds');
-		is($timers[1], 6, 'and hello must arrive within six');
+		is(scalar @timers, 3, 'a dial watchdog, a dial tick and a hello wait are armed');
+		ok((grep { $_ == 10 } @timers), 'the dial itself gives up after ten seconds');
+		ok((grep { $_ == 6 } @timers), 'and hello must arrive within six');
 
 		$socket->fire('message', '{"t":"hello","backend":"xdotool","screen":[1920,1080],"caps":{"pointer":1}}');
 		is(scalar @{$socket->{'frames'}}, 1, 'hello releases the held batch as one frame');
