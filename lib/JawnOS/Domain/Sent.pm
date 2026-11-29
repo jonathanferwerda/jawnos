@@ -87,7 +87,13 @@ sub sent_mail_filer {
 	}
 	my $jfile = scalar @{$files} > 0 ? encode_json $files : undef;
 	my $stamp = $data->{'timestamp'} || &subs::rightNow();
-	my $writing_ms = &mail_writing_ms($data->{'started'}, $stamp);
+	# the route measured the writing at the press; a caller with only the
+	# first-keystroke stamp (the outbox sweep) is measured against the stamp now
+	my $writing_ms = $data->{'writing_ms'};
+	$writing_ms = &mail_writing_ms($data->{'started'}, $stamp)
+		unless defined $writing_ms && $writing_ms =~ /^\d+$/ && $writing_ms >= 1000;
+	$writing_ms = 2000 if $writing_ms < 1000;
+	$writing_ms = 24 * 60 * 60 * 1000 if $writing_ms > 24 * 60 * 60 * 1000;
 	my $appt = &Manager::appointment_writer($c, {
 		app => $app,
 		type => 'email',
@@ -215,7 +221,8 @@ sub email_send {
 			mail_uuid => $data->{'uuid'},
 			files => \@mail_files,
 			timestamp => &subs::rightNow(),
-			started => $data->{'started'}
+			started => $data->{'started'},
+			writing_ms => $data->{'writing_ms'}
 		});
 	} else {
 		$result = 'fail';

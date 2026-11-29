@@ -155,8 +155,11 @@ sub action_32033 {
 	my $jattachments = $c->param('attachments');
 	my $timestamp = $c->param('timestamp') ? $c->param('timestamp') : &subs::rightNow();
 	# when the first keystroke landed, so the filed email records the time it
-	# actually took to write; a letter sent without one gets a second or two
+	# actually took to write; a letter sent without one gets a second or two.
+	# Measured at the press, not after the SMTP round trip, so the filed row is
+	# the writing time and not the writing plus the send.
 	my $started = $c->param('started');
+	my $writing_ms = &subs::mail_writing_ms($started);
 	my $sender = $c->param('sender') || &subs::device_setter();
 	my $attachments = eval { return decode_json $jattachments } || [];
 	my $magic_vars = $c->param('magic_vars');
@@ -230,7 +233,7 @@ sub action_32033 {
 		message_id => $message_id,
 		in_reply_to => $in_reply_to,
 		references => $references,
-		started => $started
+		writing_ms => $writing_ms
 	});
 	$result = ref $result eq 'HASH' ? $result->{'result'} : $result;
 	if ($result ne 'success') {

@@ -49,14 +49,18 @@ is(subs::mail_writing_ms($now - (25 * 60 * 60 * 1000), $now), 24 * 60 * 60 * 100
 	'an implausibly long stamp is capped at a day, not a draft left for a week');
 
 # --- a sent letter files the measured time, not the app warranty -----------
-like($sent, qr/my \$writing_ms = &mail_writing_ms\(\$data->\{'started'\}, \$stamp\);/,
-	'the sent letter reads the writing time from its own start');
+like($sent, qr/my \$writing_ms = \$data->\{'writing_ms'\};/,
+	'the filed letter takes the writing time the route measured');
+like($sent, qr/\$writing_ms = &mail_writing_ms\(\$data->\{'started'\}, \$stamp\)/,
+	'and measures a caller that only carries the first-keystroke stamp');
 like($sent, qr/duration => \$writing_ms,/, 'the filed row keeps the writing time as its duration');
 like($sent, qr/warranty => \$stamp \+ \$writing_ms,/, 'and its warranty is that short span, not the app default');
-like($sent, qr/started => \$data->\{'started'\}/, 'the send path carries the started stamp to the filer');
+like($sent, qr/writing_ms => \$data->\{'writing_ms'\}/, 'the send path carries the measured span to the filer');
 like($mail2, qr/my \$started = \$c->param\('started'\);/,
 	'the send route reads the first-keystroke stamp');
-like($mail2, qr/started => \$started/, 'and hands it to the sender');
+like($mail2, qr/my \$writing_ms = &subs::mail_writing_ms\(\$started\);/,
+	'and measures at the press, not after the SMTP round trip');
+like($mail2, qr/writing_ms => \$writing_ms/, 'and hands that span to the sender');
 
 # --- a received letter is a short entry too --------------------------------
 like($people, qr/my \$read_ms = 2000;/, 'a received letter is the house second-or-two');
