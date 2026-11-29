@@ -156,7 +156,11 @@ Install it from `qa/README.md`; logs land in `$QA_ROOT/docker/<stamp>/smoke.log`
 
 - **The desktop app, PySide6/Qt WebEngine, WebKitGTK, GStreamer and the VA-API
   drivers** are not in the image. Use the native app on the machine with the
-  display.
+  display. The optional video engine is not staged here either; if
+  `scripts/build_video.pl` is run inside the image, `serve` builds and decodes
+  through the `ffmpeg` already installed, while `gst` is omitted because the
+  GStreamer `*-dev` headers are absent. The default crate build stays
+  dependency-free.
 - **Firmware builds and APK releases** are not in the image (`jp/`, `jt/`,
   `jw/`, `desktop/` and PlatformIO/Gradle are excluded). Stage those on a build
   machine; the app can still serve a `releases/` volume if you fill one.

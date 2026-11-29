@@ -90,6 +90,15 @@ ok($engine_at >= 0, 'the watcher restages a stale audio engine');
 ok($engine_at > $installs_at, 'after the installs, like the other artifacts');
 ok($engine_at < $ask_at, 'and before it asks for the restart');
 
+# The video engine is staged the same way, but only on a machine that already
+# has a binary, so a server never pays for a build it does not use.
+my $video_at = index($git, "build_video.pl', '--if-stale'");
+ok($video_at >= 0, 'the watcher restages a stale video engine');
+ok($video_at > $installs_at, 'after the installs, like the other artifacts');
+ok($video_at < $ask_at, 'and before it asks for the restart');
+like($git, qr/-x '\.\/perl\/video\/jawn-video'.*?build_video\.pl/s,
+	'and only when a video binary is already staged');
+
 unlike($git, qr/, restarting\\n/, 'the move no longer promises a restart it may not ask for');
 
 # --- syntax -----------------------------------------------------------------

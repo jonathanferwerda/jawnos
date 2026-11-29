@@ -33,6 +33,7 @@ use File::Copy qw(copy);
 use File::Find ();
 use File::Path qw(make_path);
 use File::Spec;
+use File::Temp qw(tempfile);
 use FindBin;
 
 my $root     = File::Spec->rel2abs("$FindBin::Bin/..");
@@ -191,6 +192,13 @@ die "the build finished but there is no binary at $built\n" unless -f $built;
 
 my $parent = dirname($out);
 make_path($parent) unless -d $parent;
-copy( $built, $out ) or die "could not copy $built to $out: $!\n";
-chmod 0755, $out;
+# Stage into a temp file in the same directory and rename it over the
+# destination. A running jawn-video keeps its old inode, so this cannot hit
+# ETXTBSY, and a reader never sees a half-written binary (the audio script
+# follows the same rule).
+my ( $tmp_fh, $tmp ) = tempfile( 'jawn-video.XXXXXX', DIR => $parent, UNLINK => 0 );
+if ( !copy( $built, $tmp ) || !chmod( 0755, $tmp ) || !rename( $tmp, $out ) ) {
+	unlink $tmp;
+	die "could not stage $built at $out: $!\n";
+}
 print "staged: $out\n";

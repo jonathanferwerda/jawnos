@@ -159,6 +159,24 @@ sub git_watcher_check {
 			}
 		}
 	}
+	# The video engine is the same kind of build artifact, and optional in the
+	# same way: only a machine that already has a staged binary restages it, so
+	# a server that never runs video pays nothing. `--if-stale` is a no-op when
+	# the crate did not move.
+	if ( -x './perl/video/jawn-video'
+		&& -f './scripts/build_video.pl' && -f './engine/Cargo.toml' ) {
+		my $video_pid = open(my $video_fh, '-|', $^X, './scripts/build_video.pl', '--if-stale');
+		if ($video_pid) {
+			my @video_out = <$video_fh>;
+			close $video_fh;
+			my ($video_line) = reverse grep { /^(?:built|fresh):/ } @video_out;
+			if ($subs::logfile && defined $video_line) {
+				open(my $fh, '>>', $subs::logfile);
+				print $fh &subs::rightNow() . " video engine: $video_line";
+				close $fh;
+			}
+		}
+	}
 	my $after_commit = `git rev-parse --short HEAD 2>/dev/null`;
 	chomp $after_commit;
 	my $from = substr($before, 0, 10);

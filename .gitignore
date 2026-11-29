@@ -88,6 +88,8 @@ perl/sco/sco_helper
 # --- (it needs a Rust toolchain, and the engine is optional), so engine/ is ---
 # --- tracked and the staged binary and Cargo's scratch dir are not. ---
 /perl/audio/
+# --- The video engine: same rule, built per machine by scripts/build_video.pl. ---
+/perl/video/
 /engine/target/
 
 # Agent worktrees: one per task, never tracked (docs/AGENTS-concurrency.md).

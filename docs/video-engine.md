@@ -566,8 +566,8 @@ absent on the house box. The remaining unmeasured items are listed there.
 
 ### Phase 1 — frame graph and effects
 
-**First slice landed in this worktree** (`engine/crates/jawn-video/**`, no new
-dependencies, default build unchanged):
+**First slice landed in this worktree** (`engine/crates/jawn-video/**`; the default
+build still has no dependencies — `gst` and `serve` are opt-in features):
 
 - `src/context.rs` — `FrameContext` (master sample, rate, frame index) plus
   `samples_to_pts_ns` / `pts_ns_to_samples`, exact on the 48 kHz millisecond
@@ -600,16 +600,28 @@ dependencies, default build unchanged):
   chain order are preserved, and a control the table does not name is ignored
   so a newer pedal does not fail an older engine. `pipeline()` and `apply()`
   run the plan through the existing `Pipeline` in chain order.
+- `src/ffmpeg.rs` — `FfmpegSource`: a runtime-optional `Source` over the
+  `ffmpeg` subprocess (raw RGBA), with `probe` via `ffprobe`. It is the
+  always-available decode path and the emergency fallback in §7; ffmpeg's own
+  demuxers mean it handles any container the system ffmpeg does, including
+  `.avi`.
+- `src/gst.rs` — `GstSource`: the Phase 0 backend, `decodebin → videoconvert →
+  appsink`, behind the non-default `gst` feature. The house box has the 1.26.2
+  `*-dev` headers; a machine without them still builds and decodes through
+  ffmpeg.
+- `src/serve.rs` + `src/bin/jawn_video.rs` — the opt-in `serve` feature: the
+  `jawn-video --serve` binary, one JSON object per line, `video
+  plan/start/stop/status` and `param`, a Unix socket in the state directory, and
+  a worker that owns its source, sinks and pipeline. `plan` repairs and clamps;
+  a `param` rebuilds the chain; a new plan rebuilds the sinks.
+  `scripts/build_video.pl` stages `perl/video/jawn-video` with `serve`, adding
+  `gst` when `pkg-config` finds the headers, and the git watcher restages a
+  staged binary after a pull.
 
 **Still to do in Phase 1:**
 
-- The GStreamer file source adapter is `src/gst.rs`, behind the optional,
-  non-default `gst` feature. The development headers are installed on the house
-  box (`gstreamer-1.0`, `gstreamer-video-1.0`, `gstreamer-app-1.0` 1.26.2), so
-  the feature builds; the default build stays dependency-free. The ffmpeg
-  subprocess source remains the runtime fallback (§7).
-- The engine `video` command (plan/start/stop/status and live `param`), and the
-  geometry and timeline stages the catalogue defers.
+- The geometry (`crop`, `scale`, `rotate`) and timeline (`crossfade`, `wipe`,
+  `freeze`) stages the catalogue defers.
 - First consumer: Studio's video preview, then a Music file's preview. A
   browser take may still use `MediaRecorder`; the engine processes the file it
   produced.
@@ -617,6 +629,9 @@ dependencies, default build unchanged):
   timeline rows.
 - Gate: the plan validates and repairs like the audio plan; bypass and `param`
   move a live frame; the preview survives a decoder restart.
+- The worker paces to the plan's fps with a monotonic deadline. That is a local
+  placeholder: the audio engine's `master_sample` becomes the clock in Phase 2
+  (§4.3).
 
 ### Phase 2 — Music playback to the browser
 
