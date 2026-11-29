@@ -1130,6 +1130,7 @@ sub remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation) {
 		delete $entry->{'awaiting_ack'};
 		delete $entry->{'awaiting_since'};
 		delete $entry->{'probe_sent'};
+		delete $entry->{'dial_uas'};
 		# A clean finish is the peer's release: the next batch may dial at
 		# once, so taking control again does not wait out a cooldown.
 		$entry->{'failed_until'} = $was_ready ? 0 : time + 5;
@@ -1189,6 +1190,7 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 		$entry->{'dialing_at'} = 0;
 		$entry->{'failed_until'} = time + 5;
 		$remote_input_ws_failed{$key} = time + 5;
+		delete $entry->{'dial_uas'};
 		$log->info('remote input socket declined for ' . ($entry->{'uuid'} || '?') . ' (every address)') if $log;
 		&remote_input_http_flush($entry, $rm);
 	};
@@ -1201,6 +1203,12 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 		$started++;
 		my $ua = Mojo::UserAgent->new;
 		$ua->insecure(1);
+		# Mojo holds the connection's user agent weakly, so an agent that only
+		# lives in this closure is collected the moment $start returns: the
+		# connection closes before the handshake can answer ("Premature
+		# connection close"). The entry keeps every dialling agent alive until
+		# one answer settles the dial.
+		$entry->{'dial_uas'}->{$host} = $ua;
 		my $url = Mojo::URL->new('wss://' . $host . ':' . $peer_port . '/manager/remote_input/ws');
 		$url->query(signatorial => &subs::signatorial_designer());
 		$log->info('remote input socket dialling for ' . ($entry->{'uuid'} || '?') . ' at ' . $host . ':' . $peer_port) if $log && $entry->{'uuid'};
@@ -1209,7 +1217,11 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 		# address has already started by then.
 		$ua->connect_timeout(6);
 		$ua->inactivity_timeout(20);
-		$ua->on(start => sub { my ($ua, $tx) = @_; eval { &subs::peer_sign_request($tx->req); 1 } });
+		$ua->on(start => sub {
+			my ($ua, $tx) = @_;
+			my $ok = eval { &subs::peer_sign_request($tx->req); 1 };
+			$log->info('remote input socket sign failed for ' . ($entry->{'uuid'} || '?') . ': ' . ($@ || 'no key')) if !$ok && $log;
+		});
 		$ua->websocket($url->to_string => sub {
 			my ($ua, $tx) = @_;
 			return unless ($entry->{'dial_generation'} || 0) == $generation;
@@ -1219,7 +1231,8 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 			$socket ||= $tx if $tx && eval { $tx->is_websocket };
 			unless ($socket) {
 				$answered++;
-				$log->info('remote input socket declined for ' . ($entry->{'uuid'} || '?') . ' at ' . $host . ' code=' . ($tx && $tx->res ? ($tx->res->code // 'none') : 'none') . ($tx && $tx->error ? ' (' . ($tx->error->{'message'} // '') . ')' : '')) if $log;
+				my $snippet = ($tx && $tx->res) ? substr(($tx->res->body // ''), 0, 80) : '';
+				$log->info('remote input socket declined for ' . ($entry->{'uuid'} || '?') . ' at ' . $host . ' code=' . ($tx && $tx->res ? ($tx->res->code // 'none') : 'none') . ($tx && $tx->error ? ' (' . ($tx->error->{'message'} // '') . ')' : '') . ($snippet ne '' ? ' body=' . $snippet : '')) if $log;
 				if (!$won && !$entry->{'socket'}) {
 					if ($index < @hosts) { return &$start() }
 					&$give_up() if $answered >= $started;
@@ -1234,9 +1247,11 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 				&$clear_next();
 				Mojo::IOLoop->remove(delete $entry->{'dial_timer'}) if $entry->{'dial_timer'};
 				&remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation);
+				delete $entry->{'dial_uas'};
 				return;
 			}
 			# The other address answered after this one: let this socket go.
+			delete $entry->{'dial_uas'}->{$host};
 			eval { $socket->finish };
 		});
 		# Open the next address while this one is still in its handshake.
@@ -1259,6 +1274,7 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 		$entry->{'dialing_at'} = 0;
 		$entry->{'failed_until'} = time + 5;
 		$remote_input_ws_failed{$key} = time + 5;
+		delete $entry->{'dial_uas'};
 		$log->info('remote input socket dial gave up for ' . ($entry->{'uuid'} || '?') . ' (no answer)') if $log;
 		&remote_input_http_flush($entry, $rm);
 	});

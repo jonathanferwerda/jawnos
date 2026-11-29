@@ -423,4 +423,28 @@ sub read_source {
 	ok($note->[1]->{'probe'}->{'apply'} >= 0, 'and the target apply duration');
 }
 
+# --- the dial keeps its user agent alive -----------------------------------
+{
+	local %Manager::remote_input_ws = ();
+	local %Manager::remote_input_ws_failed = ();
+	local $Manager::log = bless {}, 'FakeLog';
+	my @uas;
+	my $rm = { uuid => 'peer-ua', manager => 'https://10.0.0.5:45545/manager', ip => '10.0.0.5' };
+	{
+		no warnings 'redefine';
+		local *Mojo::UserAgent::new = sub { my $ua = FakeUA->new; push @uas, $ua; $ua };
+		local *subs::peer_secure_url = sub { return ('https://10.0.0.5:45551/manager', 1) };
+		local *subs::peer_tls_verify = sub { return 1 };
+		local *subs::signatorial_designer = sub { return 'self-sig' };
+		local *subs::peer_port_for = sub { return 45551 };
+		local *Mojo::IOLoop::timer = sub { return 'timer-ua' };
+		local *Mojo::IOLoop::recurring = sub { return 'ping-ua' };
+		local *Mojo::IOLoop::remove = sub { return 1 };
+		my $entry = $Manager::remote_input_ws{'peer-ua'} = { uuid => 'peer-ua', pending => [] };
+		is(Manager::remote_input_socket_dial($rm, 'peer-ua', $entry), 1, 'the dial starts');
+		ok($entry->{'dial_uas'}, 'the dial holds its user agent');
+		is($entry->{'dial_uas'}->{'10.0.0.5'}, $uas[0], 'under the address it is dialling');
+	}
+}
+
 done_testing();
