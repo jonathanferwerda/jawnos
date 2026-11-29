@@ -399,7 +399,9 @@ sub action_41622 {
 	my $server_time = $c->param('server_time') || &subs::rightNow();
 	my $appts = &subs::db_select('appointments', undef, { app => $app })->hashes || [];
 	foreach my $a ( @{$appts} ) {
-		&delete_app($app, $a->{'uuid'}, $a->{'server_time'} || $server_time, 'whole app delete', 1);
+		# whole app: the rows are going with the settings, so skip the budget /
+		# centre-view fork that would otherwise re-seed the app after the delete
+		&delete_app($app, $a->{'uuid'}, $a->{'server_time'} || $server_time, 'whole app delete', 1, 1);
 	}
 	my $tombstoned = 0;
 	foreach my $t ( qw/settings model option option_category subcategory continent cache mailbox tickets websites websockets/ ) {

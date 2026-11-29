@@ -167,7 +167,13 @@ sub lorawan_webhook_text($body) {
 	return $text;
 }
 
-sub delete_app($app,$uuid,$server_time,$reason,$silent = 0) {
+sub delete_app($app,$uuid,$server_time,$reason,$silent = 0,$forget = 0) {
+	# $forget is the whole-app delete: the app and its settings are about to go,
+	# so do not fork budget_runner here. That fork ends in centre_view_grabber ->
+	# window_maker, which re-seeds an app whose uuid is missing - one fork per
+	# deleted record put the app's settings back after the route had removed
+	# them. $silent only suppresses this row's header and window; the budget
+	# runner is the fork that has to be named separately.
 	# The rows are fetched before the websocket send, not after it: send dials the
 	# database, and the kept handle finishes whatever statement was left unfetched
 	# on its way past, so a result read after it comes back empty. Fetched late,
@@ -224,21 +230,23 @@ sub delete_app($app,$uuid,$server_time,$reason,$silent = 0) {
 		foreach my $so ( @{$sources} ) {
 			next if $so_seen{ $so->{'uuid'} }++;
 			&embedded_app_deleter({ appt_uuid => $so->{'uuid'} });
-			&delete_app($so->{'app'},$so->{'uuid'},$so->{'server_time'},'source deletion');
+			&delete_app($so->{'app'},$so->{'uuid'},$so->{'server_time'},'source deletion', $silent,
+				($forget && ($so->{'app'} // '') eq ($app // '')) ? 1 : 0);
 		}
 		# A default model/option chain may still be writing while this delete runs -
 		# it is forked after the press now. Sweep once more for a child that landed
 		# between the first read and here, so it goes with its parent.
 		foreach my $so ( @{ &subs::db_select('appointments', undef, { source_uuid => $uuid })->hashes || [] } ) {
 			next if $so_seen{ $so->{'uuid'} }++;
-			&delete_app($so->{'app'},$so->{'uuid'},$so->{'server_time'},'late source deletion');
+			&delete_app($so->{'app'},$so->{'uuid'},$so->{'server_time'},'late source deletion', $silent,
+				($forget && ($so->{'app'} // '') eq ($app // '')) ? 1 : 0);
 		}
 		&Websocket::send('tab', { console => &Websocket::console_command('removeAppointmentDetail', $app, $uuid)});
 		&deletion_registration({ table => 'appointments', app => $app, uuid => $uuid, scope => 'single', server_time => $server_time });
 		&subs::vacuum($app) unless $silent;
 		&subs::log_writer('deletion ' . $app . ' '  . $reason);
 
-		&budget_runner($app);
+		&budget_runner($app) unless $forget;
 		unless ($silent) {
 			# The header is the fast half and goes out now, so the deleted row leaves
 			# the header at once. The window render is the slow half and is forked so

@@ -161,8 +161,12 @@ like($part05, qr/my \$centre_app = &subs::unformat_name\(\$app->\{'app'\}\);[\s\
 	'appointment_writer forks the window render');
 like($part32, qr/&subs::appt_header_printer\(\{ app => \$app, timestamp => &subs::rightNow\(\) \}\);[\s\S]*?&subs::subprocessor\(sub \{\s*Mojo::IOLoop->reset;\s*&centre_view_grabber\(\{ app => \$app/,
 	'delete_app sends the header at once and forks the window render');
-like($part32, qr/foreach my \$so \( \@\{ &subs::db_select\('appointments', undef, \{ source_uuid => \$uuid \}\)->hashes \|\| \[\] \} \) \{\s*next if \$so_seen\{\s*\$so->\{'uuid'\} \}\+\+;\s*&delete_app\(\$so->\{'app'\},\$so->\{'uuid'\},\$so->\{'server_time'\},'late source deletion'\);/s,
+like($part32, qr/foreach my \$so \( \@\{ &subs::db_select\('appointments', undef, \{ source_uuid => \$uuid \}\)->hashes \|\| \[\] \} \) \{\s*next if \$so_seen\{\s*\$so->\{'uuid'\} \}\+\+;\s*&delete_app\(\$so->\{'app'\},\$so->\{'uuid'\},\$so->\{'server_time'\},'late source deletion', \$silent,/s,
 	'delete_app sweeps for a child that landed during the delete');
+like($part32, qr/&budget_runner\(\$app\) unless \$forget;/,
+	'a whole-app delete skips the per-record budget fork');
+like($delete, qr/'whole app delete', 1, 1\)/,
+	'and the whole-app route asks it to');
 
 # --- the manual delete route no longer renders the window itself ------------
 
