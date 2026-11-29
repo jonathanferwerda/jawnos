@@ -48,11 +48,21 @@ pub struct PlanInsert {
 }
 
 impl PlanInsert {
-    fn new(kind: InsertKind) -> Self {
+    pub fn new(kind: InsertKind) -> Self {
         PlanInsert {
             kind,
             knobs: Vec::new(),
         }
+    }
+
+    /// True when the plan's footswitch leaves this insert in the chain but out
+    /// of the signal path. The wire's `{"name":"reverb","bypass":true}`
+    /// arrives as the `("bypass", 1.0)` knob, so a later `param` can open it
+    /// without rebuilding the plan.
+    pub fn is_bypassed(&self) -> bool {
+        self.knobs
+            .iter()
+            .any(|(knob, value)| knob == "bypass" && *value >= 0.5)
     }
 }
 
@@ -110,6 +120,12 @@ impl ChannelPlan {
         for insert in &self.inserts {
             channel.push(insert.kind.build());
             for (knob, value) in &insert.knobs {
+                // The footswitch is a pseudo-control: the insert stays in the
+                // chain and is simply not run until a later `param` opens it.
+                if knob == "bypass" {
+                    channel.bypass(insert.kind.name(), *value >= 0.5);
+                    continue;
+                }
                 // Every knob was validated against the kind's control list when
                 // the plan was read; a false here would mean the map and the
                 // parser disagree, so it is a programming error, not input.
@@ -271,13 +287,24 @@ fn parse_object(fields: Vec<(String, Json)>) -> Result<ChannelPlan, String> {
             "inserts" => match value {
                 Json::Array(items) => {
                     for item in items {
-                        let word = match item {
-                            Json::Str(word) => word,
-                            _ => return Err("\"inserts\" must hold insert names".to_string()),
+                        let (word, bypass) = match item {
+                            Json::Str(word) => (word, false),
+                            Json::Object(fields) => insert_object(fields)?,
+                            _ => {
+                                return Err(
+                                    "\"inserts\" must hold insert names".to_string()
+                                )
+                            }
                         };
                         let kind = InsertKind::parse(&word)
                             .ok_or_else(|| format!("no such insert: {word}"))?;
                         order.push(kind.name().to_string());
+                        if bypass {
+                            knobs.push((
+                                kind.name().to_string(),
+                                vec![("bypass".to_string(), 1.0)],
+                            ));
+                        }
                     }
                 }
                 _ => return Err("\"inserts\" must be an array of insert names".to_string()),
@@ -330,6 +357,41 @@ fn parse_object(fields: Vec<(String, Json)>) -> Result<ChannelPlan, String> {
         master,
         name,
     })
+}
+
+/// One object in the `inserts` array: `{"name":"reverb","bypass":true}` (or
+/// `"bypass":1`). A string entry is the same insert, enabled.
+fn insert_object(fields: Vec<(String, Json)>) -> Result<(String, bool), String> {
+    let mut name = None;
+    let mut bypass = false;
+    for (key, value) in fields {
+        match key.as_str() {
+            "name" => match value {
+                Json::Str(word) => name = Some(word),
+                _ => return Err("an insert object's \"name\" must be a string".to_string()),
+            },
+            "bypass" => {
+                bypass = match value {
+                    Json::Bool(value) => value,
+                    Json::Num(value) if value == 0.0 => false,
+                    Json::Num(value) if value == 1.0 => true,
+                    _ => {
+                        return Err(
+                            "an insert object's \"bypass\" must be true, false, 1 or 0"
+                                .to_string(),
+                        )
+                    }
+                }
+            }
+            other => {
+                return Err(format!(
+                    "an insert object has no \"{other}\" field (it has name and bypass)"
+                ))
+            }
+        }
+    }
+    let name = name.ok_or_else(|| "an insert object needs \"name\"".to_string())?;
+    Ok((name, bypass))
 }
 
 /// One master insert name, refused when the effect is not one of the rack's
@@ -691,6 +753,23 @@ mod tests {
         assert_eq!(plan.inserts[0].knobs, vec![("time".to_string(), 0.05)]);
         assert_eq!(plan.inserts[1].kind, InsertKind::Tone);
         assert_eq!(plan.inserts[1].knobs, vec![("treble".to_string(), 6.0)]);
+    }
+
+    #[test]
+    fn an_object_in_the_inserts_array_carries_its_bypass() {
+        // The array may name an insert as a string or as the bypass object the
+        // socket's plans accept; the bypassed entry stays in the chain.
+        let plan = parse_plan(Some(
+            r#"{"inserts":["tone",{"name":"reverb","bypass":true},{"name":"delay","bypass":1}]}"#,
+        ))
+        .expect("valid")
+        .expect("not raw");
+        assert_eq!(plan.label(), "tone+reverb+delay");
+        assert_eq!(plan.inserts.len(), 3);
+        assert!(plan.inserts[0].knobs.is_empty());
+        assert!(plan.inserts[1].is_bypassed());
+        assert_eq!(plan.inserts[1].knobs, vec![("bypass".to_string(), 1.0)]);
+        assert!(plan.inserts[2].is_bypassed());
     }
 
     #[test]

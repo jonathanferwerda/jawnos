@@ -26,6 +26,7 @@ my $engine_pm  = read_file("$root/lib/JawnOS/Audio/Engine.pm");
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_misc9.pm");
 my $routes     = read_file("$root/lib/JawnOS/Routes/manager_misc9.pm");
 my $transport  = read_file("$root/public/js/manager/studio/01_transport.js");
+my $studio_js  = read_file("$root/public/js/manager/studio.js");
 my $drums      = read_file("$root/public/js/manager/studio/11_drums.js");
 my $synth      = read_file("$root/public/js/manager/synth/01_engine.js");
 my $mixer      = read_file("$root/engine/src/mixer.rs");
@@ -113,7 +114,8 @@ like( $transport, qr/return \{ kit: studioDrums\.kit, length: 1, loop: 0, steps:
 like( $transport, qr/function studioEngineAppRouting\(app(?:, audition)?\)/, 'one helper reads a channel tap' );
 like( $transport, qr/studioVolumeFraction\(\$\('\.channel_volume/, 'the fader is the cap' );
 like( $transport, qr/anySolo && !m\.solo/, 'solo folds into the gain' );
-like( $transport, qr/studioEffectKind\(ins\.name\) === 'stereowidener'/, 'a browser-only effect stays out' );
+like( $transport, qr/var inserts = studioEngineChainInserts\(strip && strip\.outInserts, true\);/, 'an app takes the shared insert list' );
+like( $studio_js, qr/studioEffectKind\(ins\.name\) === 'stereowidener'/, 'a browser-only effect stays out of that list' );
 like( $transport, qr/routing: studioEngineAppRouting\('drums'\)/, 'the drum chart carries its taps' );
 like( $transport, qr/function studioEngineSynthRoutingPost\(\)/, 'the synth taps are posted on their own' );
 like( $transport, qr#url: '/manager/studio/synth'#, 'through the synth route' );
@@ -163,7 +165,7 @@ like( $inputs_js, qr/studioEnginePlanTouched\(\)/, 'a picked cord reaches the en
 like( $inputs_js, qr/studioEngineClipsChanged\(\)/, 'through the plan update path' );
 
 # --- the guide explains the choice ------------------------------------------
-like( $help, qr/Play the kit on the engine or in the browser/, 'the Studio guide names the drum choice' );
+like( $help, qr/Play the kit on the engine, or in the browser when there is no engine/, 'the Studio guide names the drum choice' );
 like( $help, qr/Choose where the synth plays|Where the notes are made/, 'and the synth choice' );
 
 done_testing();

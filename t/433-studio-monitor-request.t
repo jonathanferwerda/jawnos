@@ -196,8 +196,8 @@ sandbox.mixer = { monitor: { 1: 1 } };
 sandbox.studioEngineRecording = false;
 sandbox.studioEngineMonitorArmed = false;
 sandbox.studioApplyMonitor(false);
-ok(sandbox.studioAudio.channels[1].live.gain.value === 1,
-	'the browser tap is the monitor while no take records');
+ok(sandbox.studioAudio.channels[1].live.gain.value === 0,
+	'the engine owns the device monitor, so the browser tap stays off before a take even starts');
 sandbox.studioEngineRecording = true;
 sandbox.studioEngineMonitorArmed = true;
 sandbox.studioApplyMonitor(false);
@@ -211,8 +211,13 @@ ok(sandbox.studioAudio.channels[1].live.gain.value === 0,
 sandbox.mixer = { monitor: { 1: 1 } };
 sandbox.studioEngineRecording = false;
 sandbox.studioApplyMonitor(false);
+ok(sandbox.studioAudio.channels[1].live.gain.value === 0,
+	'a refused take with the engine still available keeps the browser tap off');
+sandbox.studioEngineAvailable = false;
+sandbox.studioApplyMonitor(false);
 ok(sandbox.studioAudio.channels[1].live.gain.value === 1,
-	'a refused take hands the browser tap back to the recorder');
+	'only a truly absent engine hands the browser tap back to the recorder');
+sandbox.studioEngineAvailable = true;
 // The direct-USB tests below read the picker's saved value.
 values['#studio_monitor_backend'] = 'usb';
 

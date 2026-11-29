@@ -1202,19 +1202,19 @@ async function studioRecord() {
 	// count-in, is what lets both halves land on the same punch-in beat.
 	var engine_takes = [];
 	var browser_takes = [];
-	var engine_ready = (typeof studioAudioBackend === 'function' && studioAudioBackend() === 'engine')
-		&& (typeof studioEngineAvailable === 'undefined' || studioEngineAvailable !== false)
-		&& typeof studioEngineTakeStart === 'function';
+	var engine_truth = (typeof studioAudioBackend === 'function' && studioAudioBackend() === 'engine')
+		&& (typeof studioEngineAvailable === 'undefined' || studioEngineAvailable !== false);
 	var looped = {};
 	$.each(takes, function (n, a) { if (a.loop) { looped[String(a.ch)] = true; } });
 	$.each(takes, function (n, a) {
 		// A channel send is the engine's too when the chain it draws from is
 		// engine-recordable; an app, a screen share and a loop stay in the
-		// browser.
-		if (a.loop || !engine_ready
-			|| (typeof studioEngineTakeCanTake === 'function' ? !studioEngineTakeCanTake(a.ch, null, looped) : !studioEngineTakeChannel(a.ch))) {
-			browser_takes.push(a);
-		}
+		// browser. While the engine is the path a device channel never goes to
+		// the browser recorder: its capture cannot reach the interface input.
+		var can_take = (typeof studioEngineTakeCanTake === 'function')
+			? studioEngineTakeCanTake(a.ch, null, looped)
+			: ((typeof studioEngineTakeChannel === 'function') ? studioEngineTakeChannel(a.ch) : true);
+		if (a.loop || !engine_truth || !can_take) { browser_takes.push(a); }
 		else { engine_takes.push(a); }
 	});
 
@@ -1223,6 +1223,9 @@ async function studioRecord() {
 	mixer['time']['pending_takes'] = null;
 	mixer['time']['engine_pending'] = null;
 	mixer['time']['position'] = punch;
+	// Record is pressed: the engine owes every device channel's monitor now, so
+	// silence its browser tap before the first status poll, not after it.
+	if (typeof studioApplyMonitor === 'function') { studioApplyMonitor(); }
 
 	// A count-in runs the transport up to the punch-in point with clicks; the
 	// takes are held back until it gets there.

@@ -752,6 +752,15 @@ var studioMonitorDeviceChannel = null;
 var studioMonitorEngineFailed = false;
 function studioMonitorEngineFallback() {
 	if (studioMonitorEngineFailed) { return; }
+	// While the engine is the path the browser cannot reach the interface input,
+	// so a tap here would be silent or play another device. Keep the engine's
+	// own monitor and say what it refused rather than swapping paths.
+	if (typeof studioEngineOwnsAudio === 'function' && studioEngineOwnsAudio()) {
+		if (typeof studioListenShowError === 'function' && typeof studioListenText === 'function') {
+			studioListenShowError(studioListenText('the engine refused the monitor'));
+		}
+		return;
+	}
 	studioMonitorEngineFailed = true;
 	if (typeof studioListenShowError === 'function' && typeof studioListenText === 'function') {
 		studioListenShowError(studioListenText('the engine is not running; monitoring through the browser input'));
@@ -787,6 +796,7 @@ function studioApplyMonitor(from_user, force_tap_device) {
 	});
 	var backend = (typeof studioAudioBackend === 'function') ? studioAudioBackend() : 'browser';
 	var nativeish = backend !== 'browser';
+	var engine_truth = (typeof studioEngineOwnsAudio === 'function') ? studioEngineOwnsAudio() : false;
 	// The engine's Listen names one of its two interface inputs; a device past
 	// them has no Listen, so its browser tap stays the only path. The person's
 	// own choice (Monitor through) outranks the browser's guess: choosing Direct
@@ -818,13 +828,20 @@ function studioApplyMonitor(from_user, force_tap_device) {
 	// a gesture rather than asking for the microphone on page load.
 	if (from_user || force_tap_device) {
 		var previous_device = studioMonitorDeviceChannel;
-		studioMonitorDeviceChannel = (!engine && first_device !== null
+		studioMonitorDeviceChannel = (!engine_truth && !engine && first_device !== null
 			&& typeof studioMonitorAttachDevice === 'function'
 			&& studioMonitorAttachDevice(first_device)) ? String(first_device) : null;
 		if (previous_device !== null && previous_device !== studioMonitorDeviceChannel
 			&& typeof studioMonitorDetachDevice === 'function') {
 			studioMonitorDetachDevice(previous_device);
 		}
+	}
+	// The engine owns the monitor, so a browser capture from an earlier press
+	// must close now rather than at the next poll: it could play the same input
+	// a second time while the engine's Listen plays it too.
+	if (engine_truth && studioMonitorDeviceChannel !== null) {
+		if (typeof studioMonitorDetachDevice === 'function') { studioMonitorDetachDevice(studioMonitorDeviceChannel); }
+		studioMonitorDeviceChannel = null;
 	}
 	$.each(studioAudio.channels, function (ch, c) {
 		if (!c.monGain) { return; }
@@ -840,6 +857,10 @@ function studioApplyMonitor(from_user, force_tap_device) {
 		var engine_path = !!(ch_device && ch_listen <= 1 && (picked_native || nativeish)
 			&& listen_channels.length > 0);
 		var listening = engine_path && (studioEngineListening || studioListenActive || from_user);
+		// The engine owes this input's monitor from the moment Record is pressed,
+		// before the first 750 ms poll confirms the take. Keep the browser tap
+		// silent now so the same guitar is never heard twice.
+		if (ch_device && engine_truth) { listening = true; }
 		// While an engine take records with its live input armed, the take's own
 		// monitor is what the device hears. The browser tap must stay off or the
 		// same guitar is heard twice. A refused take leaves studioEngineRecording
@@ -860,6 +881,7 @@ function studioApplyMonitor(from_user, force_tap_device) {
 		// opened by studioDrumsLiveSync below, and its gain is its channel routing.
 		var engine_drums = ch_drums && (typeof studioDrumsLiveWanted === 'function') && studioDrumsLiveWanted();
 		c.monGain.gain.value = (app_monitor && !engine_drums) ? 1 : 0;
+		if (ch_device && engine_truth) { c.monGain.gain.value = 0; }
 	});
 	if (from_user && !studioEngineRecording && typeof studioListenStart === 'function') {
 		if (engine && listen_channels.length) {
@@ -1187,6 +1209,9 @@ var studioEngineMonitorLevel = 1;
 // take when the engine closes it. `imported` makes the status poll and the stop
 // answer share one finish path.
 var studioEngineTakeArmed = null;
+// The engine's last take refusal, so the browser fallback can show the same
+// sentence after the take start has already returned.
+var studioEngineLastError = '';
 
 // What the transport is actually doing: the engine or this browser. The badge
 // beside the controls is the answer for a person, not a diagnostic. It reads
@@ -1234,8 +1259,35 @@ function studioEngineShowError(text) {
 	if (el.length) { el.text(text || ''); }
 }
 
+// The engine serves one control socket at a time: while a take or another poll
+// owns it, a request is refused with this sentence. That is a wait, not a dead
+// engine, so callers retry rather than dropping the audio path to the browser.
+function studioEngineBusy(answer) {
+	return !!(answer && /a client is already connected/i.test(String(answer.error || '')));
+}
+
+// One truth for "the engine is the audio path": the page picked it and its
+// socket has not been reported dead. A transient busy reply never clears it.
+function studioEngineOwnsAudio() {
+	return (typeof studioAudioBackend === 'function' && studioAudioBackend() === 'engine')
+		&& (typeof studioEngineAvailable === 'undefined' || studioEngineAvailable !== false);
+}
+
+// A coalesced retry for a busy status poll, so the 750 ms interval and the
+// 200 ms retry do not multiply into a crowd of requests on the one socket.
+var studioEngineBusyTimer = 0;
+function studioEngineBusyRetry() {
+	if (studioEngineBusyTimer) { return; }
+	studioEngineBusyTimer = setTimeout(function () {
+		studioEngineBusyTimer = 0;
+		studioEngineStatus();
+	}, 200);
+}
+
 function studioEngineFailed(xhr) {
 	var data = xhr && xhr.responseJSON;
+	// A busy socket refused this request; it did not fail. Ask again shortly.
+	if (studioEngineBusy(data)) { studioEngineBusyRetry(); return; }
 	studioEnginePollStop();
 	studioEngineRecording = false;
 	if (mixer['time']) { mixer['time']['engine_take'] = false; }
@@ -1433,6 +1485,9 @@ function studioEngineStatus() {
 		dataType: 'json',
 		success: function (data) {
 			data = studioEngineAnswer(data);
+			// A take or another poll owns the socket: retry without touching the
+			// availability, recording or strip state, and keep polling.
+			if (studioEngineBusy(data)) { studioEngineBusyRetry(); return; }
 			studioEngineInstalled = (data.installed === 1 || data.ok === true);
 			// The socket may be down while the binary is staged; Monitor reads this
 			// to choose the engine's Listen or the browser capture.
@@ -1508,6 +1563,24 @@ function studioEngineSourceList() {
 	return out;
 }
 
+// Every insert the native engine can build, in chain order, whether it is on
+// or bypassed. A bypassed insert still travels, marked `bypass`, so pressing
+// its footswitch is a live parameter instead of a new plan: the chain's shape
+// never changes and the sound never stops. The browser-only Stereo Widener and
+// the Loop's own bar length are the page's, so they stay behind; `skip_loop`
+// keeps an Out chain's existing rule while a take keeps its own insert set.
+function studioEngineChainInserts(list, skip_loop) {
+	var out = [];
+	(list || []).forEach(function (ins) {
+		if (!ins || !ins.name) { return; }
+		if (typeof studioEffectBrowserOnly === 'function' ? studioEffectBrowserOnly(ins.name) : studioEffectKind(ins.name) === 'stereowidener') { return; }
+		if (skip_loop && typeof studioEffectKind === 'function' && studioEffectKind(ins.name) === 'loop') { return; }
+		var kind = studioEffectKind(ins.name);
+		out.push(ins.bypassed ? { name: kind, bypass: true } : kind);
+	});
+	return out;
+}
+
 function studioEngineTrackPlan() {
 	var count = parseInt($('#studio_engine_tracks').val(), 10);
 	if (!(count >= 1)) { count = 1; }
@@ -1517,16 +1590,7 @@ function studioEngineTrackPlan() {
 	var plan = [];
 	for (var index = 0; index < count; index++) {
 		var channel = studioAudio.channels[index + 1];
-		var inserts = [];
-		if (channel && channel.inserts) {
-			channel.inserts.forEach(function (ins) {
-				if (!ins || ins.bypassed) { return; }
-				// A browser-only insert (Stereo Widener, Loop) has no native
-				// implementation, so sending its name refuses the whole take.
-				if (typeof studioEffectBrowserOnly === 'function' ? studioEffectBrowserOnly(ins.name) : studioEffectKind(ins.name) === 'stereowidener') { return; }
-				inserts.push(studioEffectKind(ins.name));
-			});
-		}
+		var inserts = studioEngineChainInserts(channel && channel.inserts);
 		var from = studioEngineTrackSend(index + 1);
 		var entry = { inserts: inserts };
 		if (from !== null) {
@@ -1610,42 +1674,121 @@ function studioEngineStart() {
 	studioEngineStartNow();
 }
 
-// The browser count-in for an engine take. The take and transport are not
-// started yet: the clock runs from the pre-roll to `punch`, a click on every
-// beat regardless of the metronome, and studioEngineCountInDue starts both at
-// the punch-in position. The clip plan is staged during the count-in so the
-// first start does not open a silent gap at the song's beat 1.
+// The raise-to-audible click gain for a count-in, taken from the metronome
+// volume even when the metronome is off, exactly as the browser count-in did.
+function studioEngineCountInGain() {
+	var volume = studioKnobNumber($('.knob_control[channel="metronome"][control="volume"]').val(), 50);
+	if (!isFinite(volume)) { volume = 50; }
+	return Math.max(0, Math.min(1, volume / 100));
+}
+
+// The engine count-in: the transport starts on the device clock at the first
+// beat of the pre-roll, so its own click counts the person in and no browser
+// oscillator is ever heard on the wrong speaker. The clip plan is staged during
+// the count-in so the punch does not open a silent gap at the song's beat 1.
 function studioEngineCountInStart(punch, count_in) {
 	if (!mixer['time']) { return; }
 	var plan = studioEngineClipPlan();
 	var staged = (plan.blocked > 0) ? null : studioEngineClipStageAll(plan);
-	mixer['time']['engine_count_in'] = { punch: punch, staged: staged };
-	// A play status drives the browser clock and the click scheduler without
-	// entering the browser's own recording state (which would keep the engine
-	// transport off).
+	// The engine transport can start at a non-negative position. When the punch
+	// is closer than a full count-in, start at 0 and count the remaining time.
+	var start = Math.max(0, punch - count_in);
+	var due = count_in - (punch - start);
+	var pending = { punch: punch, staged: staged, start: start, due: due, clips: null };
+	if (staged && typeof staged.then === 'function') {
+		staged.then(function (clips) { pending.clips = clips; });
+	}
+	// A play status drives the browser playhead for the UI only; the engine owns
+	// the clock and the click, and studioScheduleClicks adds no browser click.
 	mixer['time']['status'] = 'play';
-	mixer['time']['position'] = punch - count_in;
+	mixer['time']['position'] = start;
 	mixer['time']['punch_in'] = null;
 	mixer['time']['pending_takes'] = null;
 	if (typeof studioFlushClicks === 'function') { studioFlushClicks(); }
+	// Start the transport with its click forced audible before the pending
+	// marker goes up, so its own count-in guard does not swallow this start.
+	// The pre-roll carries no clips: the song joins at the punch from the same
+	// staged files, so the person hears the count-in alone, exactly as the old
+	// browser pre-roll did. (A Promise carrying an empty plan is what the start
+	// path expects; the real clips ride studioEngineCountInPlan at the punch.)
+	if (typeof studioEngineTransportStart === 'function') {
+		var silence = (window.Promise && window.Promise.resolve) ? window.Promise.resolve([]) : staged;
+		studioEngineTransportStart(start, silence, true, null, studioEngineCountInGain());
+	}
+	pending.dueAt = ((window.performance && window.performance.now) ? window.performance.now() : Date.now()) + (due * 1000);
+	mixer['time']['engine_count_in'] = pending;
 	studioTime('start', true);
 }
 
-// Called from the transport tick. At the punch-in beat the browser count-in is
-// over: start the engine transport and the take from the same position, with
-// the take's start_at stamped in the engine's own frames.
+// The plan the count-in hands the running transport at the punch: the same
+// takes, drums, synth clips and master rack a first start carries.
+function studioEngineCountInPlan(pending) {
+	if (!pending) { return null; }
+	var fields = {};
+	var clips = pending.clips || null;
+	if (clips) { fields.clips_json = JSON.stringify(clips); }
+	if (typeof studioEngineSends === 'function') { fields.sends_json = JSON.stringify(studioEngineSends()); }
+	if (typeof studioEngineDrumPlan === 'function') {
+		var drums = studioEngineDrumPlan();
+		if (drums) { fields.drums_json = JSON.stringify(drums); }
+	}
+	if (typeof studioEngineSynthClipPlan === 'function') { fields.synth_clips_json = JSON.stringify(studioEngineSynthClipPlan()); }
+	if (typeof studioEngineMasterList === 'function') {
+		var master = studioEngineMasterList();
+		if (master.length) { fields.master_json = JSON.stringify(master); }
+	}
+	if (typeof studioEngineMasterValues === 'function') {
+		var values = studioEngineMasterValues();
+		if (values.length) { fields.master_values_json = JSON.stringify(values); }
+	}
+	if (!fields.clips_json && !fields.sends_json && !fields.drums_json
+		&& !fields.synth_clips_json && !fields.master_json && !fields.master_values_json) { return null; }
+	return fields;
+}
+
+// Called from the transport tick. At `due` the engine transport has counted the
+// person in: swap in the real plan, move to the punch and restore the true
+// metronome gain on a retune (a start with no clips, so the device never
+// closes), then arm the take at the punch-in frame. The transport stays open,
+// so there is no gap and no second click.
 function studioEngineCountInDue() {
 	var pending = (mixer['time'] && mixer['time']['engine_count_in']) || null;
-	if (!pending || mixer['time']['position'] < pending.punch) { return; }
+	if (!pending) { return; }
+	var now = (window.performance && window.performance.now) ? window.performance.now() : Date.now();
+	if (typeof pending.dueAt === 'number' && now < pending.dueAt) { return; }
 	mixer['time']['engine_count_in'] = null;
-	// The transport owns the output and its click from here, so the browser's
-	// take audio and click stop; the take records without a click of its own.
 	mixer['time']['status'] = 'play';
-	// The take records beside the transport, so the transport start is posted
-	// first; the take follows it or starts on its own if the engine refuses.
-	studioEngineTransportStart(pending.punch, pending.staged, true, function () {
-		studioEngineStartNow(pending.punch);
-	});
+	var start_take = function () {
+		if (typeof studioEngineStartNow === 'function') { studioEngineStartNow(pending.punch); }
+	};
+	var retune = function () {
+		var fields = studioEngineTransportFields(pending.punch);
+		var retry = function (tries) {
+			studioEngineTransportPost('start', fields, function (data) {
+				if (typeof studioEngineBusy === 'function' && studioEngineBusy(data) && tries > 0) {
+					setTimeout(function () { retry(tries - 1); }, 150);
+					return;
+				}
+				start_take();
+			});
+		};
+		retry(2);
+	};
+	var update = studioEngineCountInPlan(pending);
+	if (update && typeof studioEngineTransportPost === 'function') {
+		var retry_update = function (tries) {
+			studioEngineTransportPost('update', update, function (data) {
+				if (typeof studioEngineBusy === 'function' && studioEngineBusy(data) && tries > 0) {
+					setTimeout(function () { retry_update(tries - 1); }, 150);
+					return;
+				}
+				retune();
+			});
+		};
+		retry_update(2);
+	} else {
+		retune();
+	}
 	studioClockStart(pending.punch, true);
 }
 
@@ -1787,19 +1930,13 @@ function studioEngineTakeCanTake(ch, seen, looped) {
 	return studioEngineTakeCanTake(String(from + 1), seen, looped);
 }
 
-// The inserts the take can carry: only the enabled widgets the native engine
-// builds. A browser-only insert stays in the browser rather than refusing the
+// The inserts the take can carry: every widget the native engine builds,
+// bypassed ones included so their footswitch is a live parameter during the
+// take. A browser-only insert stays in the browser rather than refusing the
 // whole channel.
 function studioEngineTakeInserts(ch) {
-	var inserts = [];
 	var strip = studioAudio.channels[ch];
-	if (!strip || !strip.inserts) { return inserts; }
-	strip.inserts.forEach(function (ins) {
-		if (!ins || ins.bypassed || !ins.name) { return; }
-		if (typeof studioEffectBrowserOnly === 'function' ? studioEffectBrowserOnly(ins.name) : studioEffectKind(ins.name) === 'stereowidener') { return; }
-		inserts.push(studioEffectKind(ins.name));
-	});
-	return inserts;
+	return studioEngineChainInserts(strip && strip.inserts);
 }
 
 // Which interface input a channel records. A jack that names an input wins; a
@@ -1903,11 +2040,36 @@ function studioEngineTakeListenRelease(done) {
 	});
 }
 
-// The engine refused the take (a busy device, an input it does not have). Hand
-// the same channels back to the browser recorder so a refusal never costs the
-// performance. The browser captures are reopened before the takes start.
+// The engine refused the take (a busy device, an input it does not have). When
+// the engine is the path there is nothing the browser recorder can do: its
+// capture cannot reach the interface input, so a take there would be silent
+// and on the wrong device. Show the refusal and end Record cleanly instead.
+// Only a machine with no engine falls back to the browser captures.
+function studioEngineRecordStopIfAlone() {
+	var capturing = false;
+	$.each(mixer, function (ch, m) {
+		if (!/^[0-9]+$/.test(ch) || !m || !m.media || !m.media.rec) { return; }
+		$.each(m.media.rec, function (ir) {
+			var take = m.media.rec[ir];
+			if (take && take.status == 'recording') { capturing = true; }
+		});
+	});
+	// A loop or app take on the browser recorder keeps the transport going.
+	if (capturing) { return; }
+	if (mixer['time'] && mixer['time']['status'] == 'record') {
+		if (typeof studioStop === 'function') { studioStop(); }
+		else { mixer['time']['status'] = 'stop'; }
+	}
+}
+
 function studioEngineTakeBrowserFallback(takes, punch) {
 	if (!takes || !takes.length) { return; }
+	if (typeof studioEngineOwnsAudio === 'function' && studioEngineOwnsAudio()) {
+		studioEngineShowError(studioEngineLastError
+			|| studioAudioLabel('the audio engine did not take the recording'));
+		studioEngineRecordStopIfAlone();
+		return;
+	}
 	var wait = [];
 	$.each(takes, function (i, take) {
 		if (!take || typeof studioInputStreamGrabber !== 'function') { return; }
@@ -1928,6 +2090,7 @@ function studioEngineTakeBrowserFallback(takes, punch) {
 function studioEngineTakeStart(takes, punch, done) {
 	var built = studioEngineTakePlan(takes);
 	if (!built) { if (done) { done(false); } return false; }
+	studioEngineLastError = '';
 	var monitored = (typeof studioMonitoredChannels === 'function') ? studioMonitoredChannels()
 		: ((typeof studioMonitoredChannel === 'function' && studioMonitoredChannel() !== null)
 			? [String(studioMonitoredChannel())] : []);
@@ -1970,8 +2133,8 @@ function studioEngineTakeStart(takes, punch, done) {
 		request.align_samples = Math.round(pageOffset * rate);
 	}
 	if (at > 0) { request.start_at = Math.round(at * rate); }
-	var sent = (window.performance && window.performance.now) ? window.performance.now() : Date.now();
-	studioEngineTakeListenRelease(function () {
+	var send = function (retried) {
+		var sent = (window.performance && window.performance.now) ? window.performance.now() : Date.now();
 		$.ajax({
 			url: '/manager/studio/take',
 			type: 'POST',
@@ -1980,10 +2143,18 @@ function studioEngineTakeStart(takes, punch, done) {
 			success: function (data) {
 				data = studioEngineAnswer(data);
 				if (data.ok !== true) {
-					studioEngineShowError(data.error || studioAudioLabel('the audio engine did not answer'));
+					// A busy socket never ran this take: retry the same request once
+					// before treating the engine as unable to take it.
+					if (!retried && studioEngineBusy(data)) {
+						setTimeout(function () { send(true); }, 150);
+						return;
+					}
+					studioEngineLastError = data.error || studioAudioLabel('the audio engine did not answer');
+					studioEngineShowError(studioEngineLastError);
 					if (done) { done(false); }
 					return;
 				}
+				studioEngineLastError = '';
 				var now = (window.performance && window.performance.now) ? window.performance.now() : Date.now();
 				// The engine reports where the take's first stored frame actually
 				// sits: its stamp less the capture offset it applied. When it names
@@ -2021,12 +2192,19 @@ function studioEngineTakeStart(takes, punch, done) {
 				studioAudioPathRender();
 				if (done) { done(true); }
 			},
-			error: function () {
-				studioEngineShowError(studioAudioLabel('the audio engine did not answer'));
+			error: function (xhr) {
+				var answer = xhr && xhr.responseJSON;
+				if (!retried && studioEngineBusy(answer)) {
+					setTimeout(function () { send(true); }, 150);
+					return;
+				}
+				studioEngineLastError = (answer && answer.error) ? answer.error : studioAudioLabel('the audio engine did not answer');
+				studioEngineShowError(studioEngineLastError);
 				if (done) { done(false); }
 			}
 		});
-	});
+	};
+	studioEngineTakeListenRelease(function () { send(false); });
 	return true;
 }
 

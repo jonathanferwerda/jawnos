@@ -230,11 +230,11 @@ like($rack, qr/else if \(chain !== 'out'\) \{[\s\S]{0,220}?if \(typeof studioEng
 like($rack, qr/else if \(typeof studioEngineParamSession === 'function' && studioEngineParamSession\(\) === 'transport'\) \{\s*\n\s*studioEngineInsertParam\(ch, name, control, value\);\s*\n\s*\}/,
 	'an Out insert\'s knob reaches the transport while it plays');
 my $plan = body($js, 'studioEngineTrackPlan');
-like($plan, qr/channel\.inserts\.forEach/, 'the engine take plan reads only the input chain');
+like($plan, qr/studioEngineChainInserts\(channel && channel\.inserts\)/, 'the engine take plan reads only the input chain');
 unlike($plan, qr/outInserts/, 'and never the output chain');
-like($plan, qr/if \(typeof studioEffectBrowserOnly === 'function' \? studioEffectBrowserOnly\(ins\.name\) : studioEffectKind\(ins\.name\) === 'stereowidener'\) \{ return; \}/,
+like($js, qr/if \(typeof studioEffectBrowserOnly === 'function' \? studioEffectBrowserOnly\(ins\.name\) : studioEffectKind\(ins\.name\) === 'stereowidener'\) \{ return; \}/,
 	'an enabled browser-only insert is left out of the engine track plan');
-like($plan, qr/inserts\.push\(studioEffectKind\(ins\.name\)\);/, 'every other insert still reaches the take');
+like($js, qr/out\.push\(ins\.bypassed \? \{ name: kind, bypass: true \} : kind\);/, 'every other insert still reaches the take');
 like($plan, qr/var from = studioEngineTrackSend\(index \+ 1\);/, 'the take plan asks whether the channel has a send');
 like($plan, qr/entry\.from = from;/, 'a send travels as `from` instead of an interface input');
 unlike($plan, qr/outInserts/, 'the Out chain is still browser playback only');

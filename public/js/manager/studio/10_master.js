@@ -169,13 +169,15 @@ function studioMasterToggle(name, on) {
 	if (ins.setBypass) { ins.setBypass(!on); }
 	studioMasterRender();
 	studioSaver();
-	// A mastering insert on or off changes the rack the clip mix runs through.
-	// The engine transport learns it from the replacement plan (which carries
-	// the knob values too); the take's own bypass path is left alone so the two
-	// never race.
-	if (typeof studioEnginePlanTouched === 'function' && studioEnginePlanTouched()) { studioTakesChanged(); return; }
 	// The engine keeps the insert in the rack and flips its bypass between
-	// blocks; an effect that was off when the take began has no slot yet.
+	// blocks: a stomp is a value-only update, never a plan rebuild (which would
+	// stop the strips and gap the song). The transport takes the whole value list
+	// through studioEngineMasterValuesPost; a take or a listen posts the one
+	// master_<name>.bypass live.
+	if (mixer['time'] && mixer['time']['engine_transport']) {
+		studioEngineMasterValuesChanged();
+		return;
+	}
 	studioEngineMasterBypass(name, !on);
 }
 

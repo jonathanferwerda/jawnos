@@ -167,12 +167,12 @@ like($fx, qr/'transport:' \+ track \+ ':' \+ name/,
 	'and its own debounce key');
 like($fx, qr/!studioEngineIsPath\(\) && !studioEngineTransportPlaying\(\)/,
 	'a transport stomp is posted even though no take or listen is armed');
-like($rack, qr/if \(session === 'transport'\) \{ studioEngineInsertBypass\(ch, name, !!on\); \}/,
+like($rack, qr/if \(session !== ''\) \{ studioEngineInsertBypass\(ch, name, !!on\); \}/,
 	'an Out stomp on a playing transport posts the live bypass');
 like($rack, qr/else if \(typeof studioEngineParamSession === 'function' && studioEngineParamSession\(\) === 'transport'\) \{/,
 	'and an Out knob reaches the transport too');
-like($rack, qr/studioEngineInsertBypass\(ch, name, !!on\); \}\n\t\telse if \(typeof studioEnginePlanTouched/,
-	'a transport stomp skips the plan update that would gap the song');
+unlike($rack, qr/function studioSetInsertBypass[\s\S]{0,1200}?studioTakesChanged\(\)/,
+	'a transport stomp never re-plans the song that would gap the audio');
 
 # --- Distorjawn's old gain knob still drives the native pedal ---------------
 like($fx, qr/'distortion\.gain': 'drive'/,

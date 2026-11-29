@@ -274,8 +274,10 @@ function studioDrumsRestore(data) {
 		studioDrums.loop = !(data.loop == 0 || data.loop === false || data.loop === '0');
 		studioDrums.kit = studioDrumsKitName(data.kit);
 		// A song saved before the choice existed has no sound; it opens on the
-		// engine, and so does any value this build does not know.
+		// engine, and so does any value this build does not know. A machine with
+		// an engine never opens the kit on the browser.
 		studioDrums.sound = (data.sound === 'browser') ? 'browser' : 'engine';
+		if (studioDrumsEngineAvailable()) { studioDrums.sound = 'engine'; }
 		// A song saved before players existed carries neither field: it opens on
 		// Machine, playing the chart exactly as written. A named player with no
 		// style opens on that player's own setting.
@@ -296,8 +298,14 @@ function studioDrumsRestore(data) {
 // ---- the panel ------------------------------------------------------------
 
 function studioDrumsRender() {
+	// The engine's own output is the only kit on a machine that has one; the
+	// saved choice cannot move it to the browser.
+	if (studioDrumsEngineAvailable()) { studioDrums.sound = 'engine'; }
 	$('#studio_drums_loop').prop('checked', !!studioDrums.loop);
 	$('#studio_drums_kit').val(studioDrums.kit);
+	// The Browser option stays in the list for a machine with no engine, but it
+	// is unavailable once the engine exists.
+	$('#studio_drums_sound option[value="browser"]').prop('disabled', studioDrumsEngineAvailable());
 	$('#studio_drums_sound').val(studioDrums.sound === 'browser' ? 'browser' : 'engine');
 	studioDrumsRenderPlayer();
 	$('#studio_drums .studio_drums_row').each(function () {
@@ -814,6 +822,9 @@ function studioDrumsRenderVoice(off, kit, name) {
 // ---- playing --------------------------------------------------------------
 
 function studioDrumsPlay(voice, when, velocity) {
+	// With the engine present the kit is never sounded in the browser, so a pad
+	// that reaches here in spite of that stays silent rather than double-playing.
+	if (studioDrumsEngineAvailable()) { return; }
 	var ctx = studioDrums.ctx;
 	var buffer = studioDrums.buffers[voice];
 	if (!ctx || !buffer || !studioDrums.out) { return; }
@@ -876,10 +887,10 @@ function studioDrumsCurrentStep() {
 	return ((step % steps) + steps) % steps;
 }
 
-// The engine is the kit while it owns the transport and the panel chose it: a
-// pad hit is a command, not a local buffer. The engine answers {ok:true} or
-// {ok:false,error}; a refused or unanswered hit falls back to the browser voice
-// for this one hit, so a pad is never silent.
+// The engine is the kit while it owns the transport: a pad hit is a command,
+// not a local buffer. The engine answers {ok:true} or {ok:false,error}; a
+// refusal is surfaced on the panel, and the browser voice stands in only when
+// the machine has no engine at all.
 function studioDrumsEngineHit(voice, percent) {
 	$.ajax({
 		url: '/manager/studio/drums',
@@ -887,10 +898,25 @@ function studioDrumsEngineHit(voice, percent) {
 		data: { action: 'hit', voice: voice, velocity: percent },
 		dataType: 'json',
 		success: function (answer) {
-			if (!answer || answer.ok !== true) { studioDrumsPlay(voice, null, percent / 100); }
+			if (!answer || answer.ok !== true) { studioDrumsEngineRefused(voice, percent, answer && answer.error); }
 		},
-		error: function () { studioDrumsPlay(voice, null, percent / 100); }
+		error: function (xhr) { studioDrumsEngineRefused(voice, percent, xhr && xhr.responseJSON && xhr.responseJSON.error); }
 	});
+}
+
+// A refused engine hit is never re-voiced in the browser while an engine exists:
+// the panel shows what the engine said. Without an engine the browser is free.
+function studioDrumsEngineRefused(voice, percent, message) {
+	if (studioDrumsEngineAvailable()) { studioDrumsLiveError(message); return; }
+	studioDrumsPlay(voice, null, percent / 100);
+}
+
+// The panel's own line for an engine refusal: the player note already speaks
+// for the kit, so the error is written where the person is already looking.
+function studioDrumsLiveError(message) {
+	var note = $('#studio_drums_player_note');
+	if (!note.length) { return; }
+	note.text(message ? String(message) : studioDrumsText('The engine could not sound this pad.'));
 }
 
 // The engine's own output for a kit with no song transport. A pad (or the
@@ -908,7 +934,7 @@ var studioDrumsLiveIdleMs = 15000;
 function studioDrumsLiveWanted() {
 	return !!studioDrums
 		&& studioDrums.loaded
-		&& studioDrums.sound !== 'browser'
+		&& studioDrumsEngineChosen()
 		&& !studioDrumsLive.failed
 		&& typeof studioEngineAvailable !== 'undefined' && !!studioEngineAvailable
 		&& !(typeof studioTearingDown !== 'undefined' && studioTearingDown)
@@ -974,10 +1000,25 @@ function studioDrumsLiveOpen(done) {
 	studioDrumsLive.state = 'opening';
 	studioDrumsLive.callbacks = (typeof done === 'function') ? [done] : [];
 	studioDrumsLiveCancelIdle();
+	// The live kit rides the same rack and output cords the transport uses, so a
+	// stopped-transport pad sounds through the channel strips, the sends and the
+	// master chain exactly as playback would.
+	var fields = { action: 'open', drums_json: JSON.stringify(plan) };
+	if (typeof studioEngineMasterList === 'function') {
+		var master = studioEngineMasterList();
+		if (master.length) { fields.master_json = JSON.stringify(master); }
+	}
+	if (typeof studioEngineMasterValues === 'function') {
+		var values = studioEngineMasterValues();
+		if (values.length) { fields.master_values_json = JSON.stringify(values); }
+	}
+	if (typeof studioEngineSends === 'function') {
+		fields.sends_json = JSON.stringify(studioEngineSends());
+	}
 	$.ajax({
 		url: '/manager/studio/drums',
 		type: 'POST',
-		data: { action: 'open', drums_json: JSON.stringify(plan) },
+		data: fields,
 		dataType: 'json',
 		success: function (answer) {
 			studioDrumsLiveDone(!!answer && answer.ok === true && answer.live === 'open');
@@ -986,8 +1027,10 @@ function studioDrumsLiveOpen(done) {
 	});
 }
 
-// The engine refused the device, or an open never answered: hand the kit back to
-// the browser graph, which Monitor re-attaches on the next apply.
+// The engine refused the device, or an open never answered: the kit has no live
+// session until the sound choice or a Monitor change tries again. With no engine
+// the browser graph stands in; with one, the refusal is surfaced and the kit is
+// never sounded in the browser.
 function studioDrumsLiveFail() {
 	studioDrumsLive.failed = true;
 	studioDrumsLive.state = 'closed';
@@ -1038,21 +1081,30 @@ function studioDrumsLivePost(voice, percent, retried) {
 			if (answer && answer.ok === true) { studioDrumsLiveArmIdle(); return; }
 			if (!retried) { studioDrumsLive.state = 'closed'; studioDrumsLiveHit(voice, percent, true); return; }
 			studioDrumsLiveFail();
-			studioDrumsAuditionFallback(voice, percent);
+			studioDrumsLiveRefused(voice, percent, answer && answer.error);
 		},
-		error: function () {
+		error: function (xhr) {
 			if (!retried) { studioDrumsLive.state = 'closed'; studioDrumsLiveHit(voice, percent, true); return; }
 			studioDrumsLiveFail();
-			studioDrumsAuditionFallback(voice, percent);
+			studioDrumsLiveRefused(voice, percent, xhr && xhr.responseJSON && xhr.responseJSON.error);
 		}
 	});
 }
 
+// A live refusal is surfaced, never re-voiced in the browser while an engine
+// exists. Without an engine the browser voice still stands in for the hit.
+function studioDrumsLiveRefused(voice, percent, message) {
+	if (studioDrumsEngineAvailable()) { studioDrumsLiveError(message); return; }
+	studioDrumsAuditionFallback(voice, percent);
+}
+
 // The sound that has nowhere else to go: the transport if it took the clock
-// while the device was opening, otherwise the browser voice for this one hit.
-function studioDrumsAuditionFallback(voice, percent) {
-	if (studioDrumsEngineChosen() && mixer && mixer['time'] && mixer['time']['engine_transport']) {
-		studioDrumsEngineHit(voice, percent);
+// while the device was opening, an audible error if the engine refused and this
+// machine has one, otherwise the browser voice for this one hit.
+function studioDrumsAuditionFallback(voice, percent, message) {
+	if (studioDrumsEngineAvailable()) {
+		if (mixer && mixer['time'] && mixer['time']['engine_transport']) { studioDrumsEngineHit(voice, percent); }
+		else { studioDrumsLiveError(message); }
 		return;
 	}
 	studioDrumsPlay(voice, null, percent / 100);
@@ -1073,11 +1125,18 @@ function studioDrumsLiveSync(from_user) {
 	if (studioDrumsLive.state === 'open') { studioDrumsLiveArmIdle(); }
 }
 
-// The transport module asks this before it sends the chart: a kit the person
-// chose to hear in the browser must not also be played by the engine. Any value
-// but 'browser' (including an older song's missing one) means the engine.
+// Whether the engine can sound the kit at all: the backend is the engine and
+// its socket answered. A saved choice cannot override this.
+function studioDrumsEngineAvailable() {
+	return (typeof studioAudioBackend === 'function' && studioAudioBackend() === 'engine')
+		&& (typeof studioEngineAvailable === 'undefined' || studioEngineAvailable !== false);
+}
+
+// The transport module asks this before it sends the chart. When the engine
+// exists it always plays the kit; only a machine with no engine leaves the kit
+// to the browser.
 function studioDrumsEngineChosen() {
-	return !!studioDrums && studioDrums.sound !== 'browser';
+	return studioDrumsEngineAvailable();
 }
 
 // A mapped key, a MIDI note, the voice's own name button, a step or the velocity
@@ -1096,6 +1155,10 @@ function studioDrumsTrigger(voice, velocity, record) {
 		studioDrumsEngineHit(voice, percent);
 	} else if (studioDrumsEngineChosen() && studioDrumsLiveWanted()) {
 		studioDrumsLiveHit(voice, percent);
+	} else if (studioDrumsEngineAvailable()) {
+		// The engine exists but the live kit is not open (a refusal or a role
+		// that owns the output): say so rather than sound the pad in the browser.
+		studioDrumsLiveError('');
 	} else {
 		studioDrumsPlay(voice, ctx.currentTime + 0.008, percent / 100);
 	}
@@ -1447,6 +1510,7 @@ $(document).on('change', '#studio_drums_kit', function () {
 // learns at once whether it should sound the kit or leave it to the browser.
 $(document).on('change', '#studio_drums_sound', function () {
 	studioDrums.sound = ($(this).val() === 'browser') ? 'browser' : 'engine';
+	if (studioDrumsEngineAvailable()) { studioDrums.sound = 'engine'; }
 	studioDrumsRender();
 	// A live switch moves the sounding chart. The browser scheduler has been
 	// paused behind the engine's (or never started for this choice), so

@@ -460,7 +460,7 @@ like($help, qr/hold Shift and click for an accent/, 'help explains accents');
 like($help, qr/The chart follows the transport/, 'help explains the transport');
 like($help, qr/Keys only sound while no text field has focus/, 'help explains the focus guard');
 like($help, qr/Connect MIDI/, 'help explains MIDI');
-like($help, qr/The native engine take cannot record them yet/, 'help states the engine limitation');
+like($help, qr/A pad pressed while an engine take records is refused rather than moved to the browser/, 'help states the engine limitation');
 like($help, qr/Beside Sound, Player chooses who plays the chart/, 'help explains the Player list');
 like($help, qr/Machine plays it exactly as written/, 'help names Machine');
 like($help, qr/Tuck, Wren, Odile, Moxie, Bram, Dov, Marla, Ines, Juno, Sable and Nell/,
@@ -468,7 +468,7 @@ like($help, qr/Tuck, Wren, Odile, Moxie, Bram, Dov, Marla, Ines, Juno, Sable and
 like($help, qr/Timid, Soft, Moderate, Cool, Hard or Aggressive/, 'help names the six styles');
 like($help, qr/ghost note or a flam/, 'help says the players add hits of their own');
 like($help, qr/Style sets how that player plays/, 'help explains Style');
-like($help, qr/shape the Engine kit only/, 'help says Browser plays the chart as written');
+like($help, qr/on a machine with no engine the browser plays the chart as written/, 'help says Browser plays the chart as written');
 
 my ($controls) = $help =~ /\$topic\{'studio'\} = \{([\s\S]*?)\n\t\};/;
 ok(defined $controls, 'the studio help topic was found');

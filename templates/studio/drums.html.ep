@@ -22,7 +22,7 @@
 			</select>
 		</label>
 		<label class="studio_drums_sound_label"><%= &subs::ui('Sound') %>
-			<select id="studio_drums_sound" aria-label="<%= &subs::ui('Choose where the drums play') %>" hint="<%= &subs::ui('Play the kit on the engine or in the browser') %>">
+			<select id="studio_drums_sound" aria-label="<%= &subs::ui('Choose where the drums play') %>" hint="<%= &subs::ui('Play the kit on the engine, or in the browser when there is no engine') %>">
 				<option value="engine"><%= &subs::ui('Engine') %></option>
 				<option value="browser"><%= &subs::ui('Browser') %></option>
 			</select>

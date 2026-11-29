@@ -6,7 +6,7 @@
 	<label for="synth_preset">Preset</label>
 	<select id="synth_preset" class="synth_select synth_preset" hint="Choose a preset"></select>
 	<label for="synth_sound">Sound</label>
-	<select id="synth_sound" class="synth_select synth_sound" hint="Where the notes are made: the JawnOS engine while the transport plays, or this browser">
+	<select id="synth_sound" class="synth_select synth_sound" hint="Where the notes are made: the JawnOS engine whenever it runs, or this browser">
 		<option value="engine" selected>Engine</option><option value="browser">Browser</option>
 	</select>
 	<label>MIDI</label>

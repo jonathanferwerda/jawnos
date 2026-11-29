@@ -522,13 +522,13 @@ like($transport_js, qr/function studioEngineTransportStart/, 'the browser can st
 like($transport_js, qr/function studioEngineTransportListenRelease/, 'the page releases a standalone Listen for the transport');
 like(
 	$transport_js,
-	qr/studioEngineTransportListenRelease\(function \(\) \{[\s\S]{0,200}?studioEngineTransportPost\('start'/,
+	qr/studioEngineTransportListenRelease\(function \(\) \{[\s\S]{0,600}?studioEngineTransportPost\('start'/,
 	'and starts only after the release answers'
 );
 like($transport_js, qr/function studioEngineTransportListenRestart/, 'then re-arms the same Listen on the running transport');
 like(
 	$transport_js,
-	qr/function studioEngineTransportAnswer[\s\S]{0,700}?studioEngineTransportListenRestart\(\)/,
+	qr/function studioEngineTransportAnswer[\s\S]{0,1600}?studioEngineTransportListenRestart\(\)/,
 	'a refused or accepted start restores the monitor'
 );
 like(
@@ -556,7 +556,7 @@ like(
 );
 like(
 	$transport_js,
-	qr/function studioEngineTransportAnswer[\s\S]{0,500}?studioEngineTransportDrop\(\)/,
+	qr/function studioEngineTransportAnswer[\s\S]{0,1600}?studioEngineTransportDrop\(\)/,
 	'a refused start/seek falls back to the browser clock'
 );
 like(
@@ -703,17 +703,17 @@ like(
 );
 like(
 	$transport_js,
-	qr/strip\.outInserts\.forEach/,
-	'a clip takes its inserts from the channel Out chain'
+	qr/studioEngineChainInserts\(strip && strip\.outInserts, true\)/,
+	'a clip takes every insert, bypassed ones included, from the Out chain'
 );
 like(
-	$transport_js,
-	qr/if \(!ins \|\| ins\.bypassed \|\| !ins\.name\) \{ return; \}/,
-	'only enabled Out inserts travel'
+	$studio_js,
+	qr/out\.push\(ins\.bypassed \? \{ name: kind, bypass: true \} : kind\)/,
+	'a bypassed insert stays in the plan so its stomp is live'
 );
 like(
-	$transport_js,
-	qr/studioEffectKind\(ins\.name\) === 'stereowidener'/,
+	$studio_js,
+	qr/studioEffectBrowserOnly\(ins\.name\)/,
 	'the browser-only Stereo Widener is left out'
 );
 like(
@@ -776,8 +776,13 @@ like(
 );
 like(
 	$master_js,
-	qr/function studioMasterToggle[\s\S]{0,600}studioEnginePlanTouched\(\)[\s\S]{0,160}studioTakesChanged\(\)/,
-	'a toggle keeps the transport\'s rack set in sync through the plan'
+	qr/function studioMasterToggle[\s\S]{0,600}studioEngineMasterValuesChanged\(\)/,
+	'a toggle stays a live value update, never a plan rebuild'
+);
+unlike(
+	$master_js,
+	qr/function studioMasterToggle[\s\S]{0,800}studioTakesChanged\(\)/,
+	'a master stomp never re-plans the song'
 );
 unlike(
 	$master_js,
@@ -845,12 +850,12 @@ like(
 	qr/monitor_input: monitor \? 'true' : 'false'/,
 	'the take start sends monitor_input for that monitor'
 );
-like($studio_js, qr/function studioEngineCountInStart/, 'the take starts a browser count-in');
+like($studio_js, qr/function studioEngineCountInStart/, 'the take stages its count-in plan');
 like($studio_js, qr/function studioEngineCountInDue/, 'the punch-in starts the take');
 like(
 	$studio_js,
 	qr/studioTime\('start', true\)/,
-	'the count-in runs the browser clock without starting the engine early'
+	'the count-in still paints the browser playhead'
 );
 like(
 	$studio_js,
@@ -859,8 +864,13 @@ like(
 );
 like(
 	$studio_js,
-	qr/studioEngineTransportStart\(pending\.punch, pending\.staged, true, function \(\) \{/,
-	'the transport starts on the same punch-in beat, and the take follows it'
+	qr/studioEngineTransportStart\(start, silence, true, null, studioEngineCountInGain\(\)\)/,
+	'the engine transport itself counts the person in, with its click made audible'
+);
+like(
+	$studio_js,
+	qr/studioEngineTransportPost\('start', fields/,
+	'at the punch the transport retunes to the real metronome gain without restarting'
 );
 
 my $markup = read_file("$root/templates/studio/markup.html.ep");

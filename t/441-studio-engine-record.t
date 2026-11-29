@@ -97,8 +97,18 @@ like($startnow, qr/if \(typeof studioApplyMonitor === 'function'\) \{ studioAppl
 my $due = body($studio, 'studioEngineCountInDue');
 like(
 	$due,
-	qr/studioEngineTransportStart\(pending\.punch, pending\.staged, true, function \(\) \{[\s\S]{0,200}?studioEngineStartNow\(pending\.punch\)/,
-	'a count-in take starts after the transport is posted, so the engine sees the transport first'
+	qr/studioEngineTransportFields\(pending\.punch\)/,
+	'at the punch the transport retunes to the true metronome gain in place'
+);
+like(
+	$due,
+	qr/studioEngineStartNow\(pending\.punch\)/,
+	'the take starts at the punch-in frame while the transport stays open'
+);
+like(
+	$due,
+	qr/studioEngineTransportPost\('update'/,
+	'the real plan rides an update at the punch instead of a second start'
 );
 like($start, qr/tracks_json: JSON\.stringify\(built\.plan\)/, 'the per-track plan rides the take');
 like($start, qr/seconds: 3600/, 'a Record take is not cut off by the ten-second default');

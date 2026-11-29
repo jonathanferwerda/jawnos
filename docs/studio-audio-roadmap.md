@@ -1399,6 +1399,20 @@ insert list changes: a fader or pan move updates the strip in place and ramps ac
 drag no longer resets a reverb tail or steps the level. `t/414` pins the cords, the manager's bounds,
 the ramp and both send points.
 
+**Engine-first monitoring, the live kit on the master, and a stomp that never gaps (2026-11-29, in the
+tree).** When a native engine exists, Studio no longer offers it as one path beside the browser: the
+transport, the metronome, the count-in, a take's monitor, the drums and the synth all use the engine,
+and the browser keeps only the jobs a machine with no engine needs. A count-in now starts the engine
+transport at `max(0, punch - count_in)` with its click forced audible and an empty clip plan; at the
+punch the real plan rides an `update` and the take starts on its frame, so the pre-roll is on the
+device clock and the device never closes. A busy control socket (`a client is already connected`) is
+a wait, not a dead engine: a status or transport poll retries instead of dropping the mix to the
+browser. The live kit also opens through the master rack and the channel output cords (`drums open`
+takes `master`, `master_values` and `sends`). Every engine chain now carries its bypassed inserts as
+`{name, bypass}`, so a footswitch is the live `<insert>.bypass` parameter in both directions and
+never a plan rebuild. `t/504`, `t/505`, `t/506` and `t/377` pin the policy, the count-in, the
+cord/rack fields and the bypassed chain.
+
 **Gate:** the house's sound is routed, saved and restored across a reboot entirely from Sound; other
 streams on `table` (Music, alerts, a call) neither change the UM2's latency nor drop a sample;
 turning `manage` off returns the machine to today's behaviour with nothing stranded.

@@ -822,17 +822,12 @@ function studioSetInsertBypass(ch, name, on, chain) {
 	studioUpdatePedalLamps();
 	studioSaver();
 	// A bypass leaves the chain's shape alone: the engine flips the insert live
-	// and the browser rewires in place. A take or a listen owns its In chain; the
-	// transport's clip strips own the Out chain, so a stomp there is the same
-	// live parameter and must not re-plan the song (which would gap the audio).
+	// and the browser rewires in place. Every rendering session - a take, a
+	// listen, or the transport's clip strips - hears it as a live parameter, so
+	// re-enabling a bypassed insert never re-plans the song (a re-plan stops the
+	// strips and gaps the audio).
 	var session = (typeof studioEngineParamSession === 'function') ? studioEngineParamSession() : '';
-	if (chain !== 'out' && typeof studioEngineIsPath === 'function' && studioEngineIsPath() && session !== '') {
-		studioEngineInsertBypass(ch, name, !!on);
-	}
-	if (chain === 'out') {
-		if (session === 'transport') { studioEngineInsertBypass(ch, name, !!on); }
-		else if (typeof studioEnginePlanTouched === 'function' && studioEnginePlanTouched()) { studioTakesChanged(); }
-	}
+	if (session !== '') { studioEngineInsertBypass(ch, name, !!on); }
 	return true;
 }
 

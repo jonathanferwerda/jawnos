@@ -77,7 +77,9 @@ like($fx, qr/fx\.loopEngine\('dub'\)/, 'the menu sends the engine dub');
 like($main_js, qr/ins\.loopContext = \{ ch: ch, chain: out \? 'out' : 'in' \};/,
 	'an insert knows its channel and chain for the engine');
 my $out_skips = () = $transport_js =~ /studioEffectKind\(ins\.name\) === 'loop'/g;
-is($out_skips, 3, 'the three Out-chain engine plans omit the loop');
+is($out_skips, 0, 'the Out-chain plans share one insert helper');
+my $shared_skips = () = $main_js =~ /skip_loop && typeof studioEffectKind === 'function' && studioEffectKind\(ins\.name\) === 'loop'/g;
+is($shared_skips, 1, 'the shared helper omits the loop for an Out chain');
 my $usb_skips = () = $controls_js =~ /studioEffectKind\(ins\.name\) === 'loop'/g;
 is($usb_skips, 1, 'the direct-USB listen plan omits the loop too');
 like($fx, qr/\bloop\s*:\s*'loop'/, 'the palette name resolves to its own kind');

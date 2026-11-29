@@ -39,8 +39,10 @@ pub struct ListenPlan {
     pub gain: f32,
     /// -1 left ..= 1 right, after the inserts.
     pub pan: f32,
-    /// The insert chain, in the order the caller gave it.
-    pub inserts: Vec<InsertKind>,
+    /// The insert chain, in the order the caller gave it. A bypassed entry is
+    /// still in the chain, with the `("bypass", 1.0)` knob, so a later `param`
+    /// can open it without a rebuild.
+    pub inserts: Vec<PlanInsert>,
     /// The song's master rack after the strip's pan. Empty is no rack; a
     /// multi-input listen refuses one, because the rack belongs after the sum.
     pub master: Vec<PlanInsert>,
@@ -51,7 +53,7 @@ impl ListenPlan {
     pub fn insert_list(&self) -> String {
         self.inserts
             .iter()
-            .map(|kind| kind.name())
+            .map(|insert| insert.kind.name())
             .collect::<Vec<&str>>()
             .join(",")
     }
@@ -92,12 +94,19 @@ impl ListenStrip {
         input: usize,
         gain: f32,
         pan: f32,
-        inserts: &[InsertKind],
+        inserts: &[PlanInsert],
         params: Option<Arc<ParamQueue>>,
     ) -> Self {
         let mut channel = Channel::new(gain, pan);
-        for kind in inserts {
-            channel.push(kind.build());
+        for insert in inserts {
+            channel.push(insert.kind.build());
+            for (knob, value) in &insert.knobs {
+                if knob == "bypass" {
+                    channel.bypass(insert.kind.name(), *value >= 0.5);
+                } else {
+                    channel.set_insert(insert.kind.name(), knob, *value);
+                }
+            }
         }
         ListenStrip {
             channel,
@@ -156,8 +165,11 @@ impl ListenStrip {
         if !self.master_plan.is_empty() {
             // An empty mixer is the house's mastering pass: `run_master` is the
             // one bus shared by a transport, a playback and this listener.
-            let kinds: Vec<InsertKind> =
-                self.master_plan.iter().map(|insert| insert.kind).collect();
+            let kinds: Vec<InsertKind> = self
+                .master_plan
+                .iter()
+                .map(|insert| insert.kind)
+                .collect();
             let mut rack = Mixer::new(&[], &[]);
             rack.set_master_chain(&kinds, rate, period);
             for insert in &self.master_plan {
@@ -311,7 +323,7 @@ impl MultiListenStrip {
         inputs: &[usize],
         gain: f32,
         pan: f32,
-        inserts: &[InsertKind],
+        inserts: &[PlanInsert],
         params: Option<Arc<ParamQueue>>,
     ) -> Self {
         let strips = inputs
@@ -1036,7 +1048,7 @@ mod tests {
     #[test]
     fn a_null_run_renders_exactly_seconds() {
         let stop = AtomicBool::new(false);
-        let mut strip = ListenStrip::new(1, 0.5, 0.0, &[InsertKind::Tone], None);
+        let mut strip = ListenStrip::new(1, 0.5, 0.0, &[PlanInsert::new(InsertKind::Tone)], None);
         let run = run_null(
             &mut strip,
             48_000,
@@ -1177,7 +1189,8 @@ mod tests {
     #[test]
     fn a_null_run_over_several_inputs_renders_its_frames() {
         let stop = AtomicBool::new(false);
-        let mut strip = MultiListenStrip::new(&[0, 1], 0.8, 0.0, &[InsertKind::Tone], None);
+        let mut strip =
+            MultiListenStrip::new(&[0, 1], 0.8, 0.0, &[PlanInsert::new(InsertKind::Tone)], None);
         let run = run_null_sink(
             &mut strip,
             &[0, 1],

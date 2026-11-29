@@ -140,16 +140,22 @@ sub audio_engine_available {
 # are all reported as the same shape so the route has one thing to relay.
 sub audio_engine_command {
 	my ($request, $timeout) = @_;
-	my $reply = _audio_engine_command_once($request, $timeout);
-	return $reply unless ref $reply eq 'HASH'
-		&& !$reply->{ok}
-		&& ($reply->{error} // '') eq 'a client is already connected';
 	# The engine serves one client at a time and refuses a second connection
-	# before it reads the line. The command therefore never ran, so one short
-	# retry is safe and keeps a poller from losing a turn to the previous
-	# client's close.
-	select undef, undef, undef, 0.02;
-	return _audio_engine_command_once($request, $timeout);
+	# before it reads the line. The command therefore never ran, so a short
+	# bounded retry is safe and keeps a poller from losing a turn to the
+	# previous client's close. A take can hold the engine longer than one round
+	# trip, so a status or transport poll waits about 150 ms before it reports
+	# busy; that one refusal is the only answer ever retried.
+	my $reply;
+	for my $attempt (1 .. 6) {
+		$reply = _audio_engine_command_once($request, $timeout);
+		last unless ref $reply eq 'HASH'
+			&& !$reply->{ok}
+			&& ($reply->{error} // '') eq 'a client is already connected';
+		last if $attempt == 6;
+		select undef, undef, undef, 0.025;
+	}
+	return $reply;
 }
 
 sub _audio_engine_command_once {
@@ -461,11 +467,20 @@ sub audio_engine_drum_hit {
 # The live kit: the engine opens its own output for pad auditions while the
 # song transport is stopped, carrying a one-step silent chart with the kit and
 # its channel routing. `close` releases the device; the page also closes it on
-# an idle timer, so a take or the transport can always take the UM2 back.
+# an idle timer, so a take or the transport can always take the UM2 back. The
+# audition runs through the song's own master rack and output cords, so the
+# optional `master`, `master_values` and `sends` travel with the open.
+our @audio_engine_drums_open_fields = qw(drums master master_values sends);
+
 sub audio_engine_drums_open {
 	my ($fields) = @_;
 	my $request = { cmd => 'drums', action => 'open' };
-	$request->{'drums'} = $fields->{'drums'} if ref $fields eq 'HASH' && exists $fields->{'drums'};
+	if (ref $fields eq 'HASH') {
+		for my $key (@audio_engine_drums_open_fields) {
+			next unless exists $fields->{$key};
+			$request->{$key} = $fields->{$key};
+		}
+	}
 	return audio_engine_command($request);
 }
 

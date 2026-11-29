@@ -1947,7 +1947,7 @@ impl Server {
             session.strips[track]
                 .inserts
                 .iter()
-                .any(|kind| kind.name() == insert)
+                .any(|slot| slot.kind.name() == insert)
         }) {
             Ok(parameter) => parameter,
             Err(error) => return error_line(&error),
@@ -2275,7 +2275,7 @@ impl Server {
         let parameter = match chain_parameter(name, |insert| {
             session.strips.iter().any(|(clip_channel, inserts)| {
                 *clip_channel == Some(channel)
-                    && inserts.iter().any(|kind| kind.name() == insert)
+                    && inserts.iter().any(|slot| slot.kind.name() == insert)
             })
         }) {
             Ok(parameter) => parameter,
@@ -2719,13 +2719,12 @@ impl Server {
             Some(Value::Arr(names)) => {
                 let mut inserts = Vec::with_capacity(names.len());
                 for name in names {
-                    let word = match name {
-                        Value::Str(word) => word.as_str(),
+                    match name {
+                        Value::Str(_) | Value::Obj(_) => match plan_insert(name, "") {
+                            Ok(insert) => inserts.push(insert),
+                            Err(error) => return error_line(&error),
+                        },
                         _ => return error_line("\"inserts\" must hold insert names"),
-                    };
-                    match InsertKind::parse(word) {
-                        Some(kind) => inserts.push(kind),
-                        None => return error_line(&format!("no such insert: {word}")),
                     }
                 }
                 inserts
@@ -4460,11 +4459,12 @@ impl Server {
         // each strip's channel and Out chain for validation. The insert set is
         // what the render thread builds, so a bypass is refused before it is
         // queued rather than silently dropped at a block edge.
-        let strips: Vec<(Option<usize>, Vec<InsertKind>)> = clips
+        let strips: Vec<(Option<usize>, Vec<PlanInsert>)> = clips
             .iter()
             .map(|clip| (clip.channel, clip.inserts.clone()))
             .collect();
         let master_count = master.len();
+        let sends_count = sends.len();
         let drum_count = drums.as_ref().map(|chart| chart.length).unwrap_or(0);
         let drum_routes = drums.as_ref().map(|chart| chart.routing.len()).unwrap_or(0);
         let drum_kit = drums
@@ -4537,6 +4537,7 @@ impl Server {
             clips: clip_count,
             strips,
             master: master_count,
+            sends: sends_count,
             drums: drum_count,
             drum_kit,
             // A start carries no synth patch; the page sends one with a
@@ -4626,6 +4627,7 @@ impl Server {
         }
         let clip_count = clips.as_ref().map(|clips| clips.len());
         let master_count = master.as_ref().map(|master| master.len());
+        let sends_count = sends.as_ref().map(|sends| sends.len());
         let drum_count = drums.as_ref().map(|chart| chart.length);
         let drum_routes = drums.as_ref().map(|chart| chart.routing.len());
         let drum_kit = drums.as_ref().map(|chart| chart.kit_name().to_string());
@@ -4633,7 +4635,7 @@ impl Server {
         // A replacement placement replaces the channel/insert map the live
         // param path validates against, at the same edge the render swaps the
         // strips.
-        let strips: Option<Vec<(Option<usize>, Vec<InsertKind>)>> = clips
+        let strips: Option<Vec<(Option<usize>, Vec<PlanInsert>)>> = clips
             .as_ref()
             .map(|clips| {
                 clips
@@ -4669,6 +4671,9 @@ impl Server {
         }
         if let Some(count) = master_count {
             session.master = count;
+        }
+        if let Some(count) = sends_count {
+            session.sends = count;
         }
         if let Some(count) = drum_count {
             session.drums = count;
@@ -4976,6 +4981,23 @@ impl Server {
         chart.steps = vec![[0u8; Voice::COUNT]];
         chart.looped = false;
         chart.performance = None;
+        // The kit is a transport-shaped render, so it carries the same
+        // mastering rack and output cords the song does. Parse them exactly as
+        // `transport start` does, before any device opens.
+        let master = match parse_master(get(object, "master")) {
+            Ok(master) => master,
+            Err(error) => return error_line(&error),
+        };
+        let master_values = match parse_master_values(get(object, "master_values")) {
+            Ok(values) => values.unwrap_or_default(),
+            Err(error) => return error_line(&error),
+        };
+        let sends = match parse_sends(get(object, "sends")) {
+            Ok(sends) => sends.unwrap_or_default(),
+            Err(error) => return error_line(&error),
+        };
+        let master_count = master.len();
+        let sends_count = sends.len();
         if let Err(error) = self.live_output_free() {
             return error_line(&error);
         }
@@ -5032,11 +5054,11 @@ impl Server {
                         control,
                         error,
                         Vec::new(),
-                        Vec::new(),
-                        Vec::new(),
+                        master,
+                        master_values,
                         Some(chart),
                         Vec::new(),
-                        Vec::new(),
+                        sends,
                         plan_rx,
                         live_rx,
                         note_rx,
@@ -5060,7 +5082,8 @@ impl Server {
             error,
             clips: 0,
             strips: Vec::new(),
-            master: 0,
+            master: master_count,
+            sends: sends_count,
             drums: 1,
             drum_kit,
             synth: 0,
@@ -5137,8 +5160,10 @@ impl Server {
     fn live_status(&self) -> String {
         match &self.live_kit {
             Some(session) if session.is_playing() => format!(
-                "{{\"ok\":true,\"live\":\"open\",\"drums\":1,\"drum_kit\":\"{}\"}}",
-                jawn_audio::loopback::json_escape(&session.drum_kit)
+                "{{\"ok\":true,\"live\":\"open\",\"drums\":1,\"drum_kit\":\"{}\",\"master\":{},\"sends\":{}}}",
+                jawn_audio::loopback::json_escape(&session.drum_kit),
+                session.master,
+                session.sends
             ),
             _ => "{\"ok\":true,\"live\":\"closed\"}".to_string(),
         }
@@ -5590,7 +5615,7 @@ struct TrackPlan {
     gain: f32,
     /// -1 left ..= 1 right.
     pan: f32,
-    inserts: Vec<InsertKind>,
+    inserts: Vec<PlanInsert>,
     /// Another track whose post-insert, pre-pan block feeds this track. When
     /// present the track reads no device input: the send replaces its plug, as
     /// a Studio channel send releases the destination's input.
@@ -5615,7 +5640,7 @@ impl TrackPlan {
     fn insert_list(&self) -> String {
         self.inserts
             .iter()
-            .map(|kind| kind.name())
+            .map(|insert| insert.kind.name())
             .collect::<Vec<&str>>()
             .join(",")
     }
@@ -5720,17 +5745,16 @@ fn monitor_spec(value: &Value) -> Result<MonitorSpec, String> {
                 Some(Value::Arr(names)) => {
                     let mut inserts = Vec::with_capacity(names.len());
                     for name in names {
-                        let word = match name {
-                            Value::Str(word) => word.as_str(),
+                        match name {
+                            Value::Str(_) | Value::Obj(_) => {
+                                inserts.push(plan_insert(name, "")?)
+                            }
                             _ => {
                                 return Err(
                                     "a monitor \"inserts\" must hold insert names".to_string()
                                 )
                             }
-                        };
-                        let kind = InsertKind::parse(word)
-                            .ok_or_else(|| format!("no such insert: {word}"))?;
-                        inserts.push(kind);
+                        }
                     }
                     inserts
                 }
@@ -6042,13 +6066,14 @@ fn transport_clip(value: &Value, rate: u32, cache: &mut TakeCache) -> Result<Tra
         Some(Value::Arr(names)) => {
             let mut inserts = Vec::with_capacity(names.len());
             for name in names {
-                let word = match name {
-                    Value::Str(word) => word.as_str(),
-                    _ => return Err("a transport clip \"inserts\" must hold insert names".to_string()),
-                };
-                let kind = InsertKind::parse(word)
-                    .ok_or_else(|| format!("no such insert: {word}"))?;
-                inserts.push(kind);
+                match name {
+                    Value::Str(_) | Value::Obj(_) => inserts.push(plan_insert(name, "")?),
+                    _ => {
+                        return Err(
+                            "a transport clip \"inserts\" must hold insert names".to_string()
+                        )
+                    }
+                }
             }
             inserts
         }
@@ -6230,6 +6255,68 @@ fn master_plan(kinds: &[InsertKind], values: Vec<(String, f32)>) -> Vec<PlanInse
     plan
 }
 
+/// One plan insert entry: a bare name (enabled, exactly as before) or an
+/// object `{"name":"reverb","bypass":true}` (a numeric 1/0 is accepted too).
+///
+/// A bypassed entry still produces a [`PlanInsert`] for that insert, carrying
+/// the `("bypass", 1.0)` knob. The insert therefore stays in the chain and a
+/// later `{"cmd":"param",...,"name":"reverb.bypass","value":0}` opens it
+/// with no plan rebuild and no audible gap. `at` names the entry for a refusal
+/// (`synth routing[0].inserts[2]`); an empty string leaves the message bare.
+fn plan_insert(value: &Value, at: &str) -> Result<PlanInsert, String> {
+    let (word, fields) = match value {
+        Value::Str(word) => (word.as_str(), None),
+        Value::Obj(fields) => {
+            let word = match get(fields, "name") {
+                Some(Value::Str(word)) => word.as_str(),
+                _ => {
+                    return Err(insert_at(
+                        at,
+                        "an insert object needs \"name\": an insert name",
+                    ))
+                }
+            };
+            (word, Some(fields))
+        }
+        _ => {
+            return Err(insert_at(
+                at,
+                "must be an insert name or an object with \"name\"",
+            ))
+        }
+    };
+    let kind = InsertKind::parse(word)
+        .ok_or_else(|| insert_at(at, &format!("no such insert: {word}")))?;
+    let bypassed = match fields.and_then(|fields| get(fields, "bypass")) {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(bypassed)) => *bypassed,
+        Some(Value::Num(value)) if *value == 0.0 => false,
+        Some(Value::Num(value)) if *value == 1.0 => true,
+        Some(_) => {
+            return Err(insert_at(
+                at,
+                &format!("insert \"{word}\" has a \"bypass\" that is not true or false"),
+            ))
+        }
+    };
+    Ok(PlanInsert {
+        kind,
+        knobs: if bypassed {
+            vec![("bypass".to_string(), 1.0)]
+        } else {
+            Vec::new()
+        },
+    })
+}
+
+fn insert_at(at: &str, message: &str) -> String {
+    if at.is_empty() {
+        message.to_string()
+    } else {
+        format!("{at}: {message}")
+    }
+}
+
 /// The largest fan-out an app's routing may carry. Each entry is one Studio
 /// channel strip, and sixteen is far above any real channel count while
 /// keeping the per-block strip list small.
@@ -6298,18 +6385,13 @@ fn parse_app_routing(value: Option<&Value>, prefix: &str) -> Result<Vec<AppRoute
             Some(Value::Arr(names)) => {
                 let mut inserts = Vec::with_capacity(names.len());
                 for (slot, name) in names.iter().enumerate() {
-                    let word = match name {
-                        Value::Str(word) => word.as_str(),
-                        _ => {
-                            return Err(format!(
-                                "{label}.inserts[{slot}] must be an insert name"
-                            ))
+                    let at = format!("{label}.inserts[{slot}]");
+                    match name {
+                        Value::Str(_) | Value::Obj(_) => {
+                            inserts.push(plan_insert(name, &at)?)
                         }
-                    };
-                    let kind = InsertKind::parse(word).ok_or_else(|| {
-                        format!("{label}.inserts[{slot}]: no such insert: {word}")
-                    })?;
-                    inserts.push(kind);
+                        _ => return Err(format!("{at} must be an insert name")),
+                    }
                 }
                 inserts
             }
@@ -6756,18 +6838,13 @@ fn parse_synth_clips(value: Option<&Value>) -> Result<SynthClipsField, String> {
             Some(Value::Arr(names)) => {
                 let mut inserts = Vec::with_capacity(names.len());
                 for (slot, name) in names.iter().enumerate() {
-                    let word = match name {
-                        Value::Str(word) => word.as_str(),
-                        _ => {
-                            return Err(format!(
-                                "{label}.inserts[{slot}] must be an insert name"
-                            ))
+                    let at = format!("{label}.inserts[{slot}]");
+                    match name {
+                        Value::Str(_) | Value::Obj(_) => {
+                            inserts.push(plan_insert(name, &at)?)
                         }
-                    };
-                    let kind = InsertKind::parse(word).ok_or_else(|| {
-                        format!("{label}.inserts[{slot}]: no such insert: {word}")
-                    })?;
-                    inserts.push(kind);
+                        _ => return Err(format!("{at} must be an insert name")),
+                    }
                 }
                 inserts
             }
@@ -7114,18 +7191,15 @@ fn track_plan(index: usize, fields: &Object) -> Result<TrackPlan, String> {
         Some(Value::Arr(names)) => {
             let mut inserts = Vec::with_capacity(names.len());
             for name in names {
-                let word = match name {
-                    Value::Str(word) => word.as_str(),
+                match name {
+                    Value::Str(_) | Value::Obj(_) => inserts.push(plan_insert(name, "")?),
                     _ => {
                         return Err(format!(
                             "track {} \"inserts\" must hold insert names",
                             index + 1
                         ))
                     }
-                };
-                let kind = InsertKind::parse(word)
-                    .ok_or_else(|| format!("no such insert: {word}"))?;
-                inserts.push(kind);
+                }
             }
             inserts
         }
@@ -7627,9 +7701,12 @@ struct TransportSession {
     /// A `param` with `target:"transport"` validates the insert against this;
     /// the address names the channel, because every clip of a channel carries
     /// the same Out chain.
-    strips: Vec<(Option<usize>, Vec<InsertKind>)>,
+    strips: Vec<(Option<usize>, Vec<PlanInsert>)>,
     /// How many mastering inserts are armed on the clip mix. Zero is a dry sum.
     master: usize,
+    /// How many output cords the session follows. Zero is no graph, so every
+    /// source sums straight into the master bus.
+    sends: usize,
     /// The drum chart's length in sixteenth steps; zero is no chart.
     drums: usize,
     /// The kit the drum machine actually loaded, or `"off"` for no chart.
@@ -7802,7 +7879,7 @@ impl TransportSession {
             .map(|gain| f32::from_bits(gain.load(Ordering::Acquire)))
             .unwrap_or(1.0);
         format!(
-            "{{\"state\":\"{}\",\"position\":{:.6},\"bpm\":{},\"beats_per_bar\":{},\"loop_start\":{:.6},\"loop_end\":{:.6},\"clips\":{},\"master\":{},\"drums\":{},\"drum_kit\":\"{}\",\"synth\":{},\"synth_clips\":{},\"apps\":{},\"monitor_input\":{},\"monitor_gain\":{},\"buffer\":{},\"period\":{},\"rate\":{}{}}}",
+            "{{\"state\":\"{}\",\"position\":{:.6},\"bpm\":{},\"beats_per_bar\":{},\"loop_start\":{:.6},\"loop_end\":{:.6},\"clips\":{},\"master\":{},\"sends\":{},\"drums\":{},\"drum_kit\":\"{}\",\"synth\":{},\"synth_clips\":{},\"apps\":{},\"monitor_input\":{},\"monitor_gain\":{},\"buffer\":{},\"period\":{},\"rate\":{}{}}}",
             state,
             control.position() as f64 / rate,
             control.bpm(),
@@ -7811,6 +7888,7 @@ impl TransportSession {
             control.loop_end() as f64 / rate,
             self.clips,
             self.master,
+            self.sends,
             self.drums,
             jawn_audio::loopback::json_escape(&self.drum_kit),
             self.synth,
@@ -9179,8 +9257,15 @@ fn run_take(
     for (index, track) in mixer.tracks_mut().iter_mut().enumerate() {
         let plan = &plans[index];
         let mut channel = Channel::new(plan.gain, plan.pan);
-        for kind in &plan.inserts {
-            channel.push(kind.build());
+        for insert in &plan.inserts {
+            channel.push(insert.kind.build());
+            for (knob, value) in &insert.knobs {
+                if knob == "bypass" {
+                    channel.bypass(insert.kind.name(), *value >= 0.5);
+                } else {
+                    channel.set_insert(insert.kind.name(), knob, *value);
+                }
+            }
         }
         track.channels = plan.channels;
         track.channel = channel;
@@ -10047,6 +10132,11 @@ impl Parser<'_> {
 mod tests {
     use super::*;
 
+    /// The enabled plan entries a bare string insert list parses to.
+    fn planned(kinds: Vec<InsertKind>) -> Vec<PlanInsert> {
+        kinds.into_iter().map(PlanInsert::new).collect()
+    }
+
     fn text<'a>(object: &'a Object, key: &str) -> Option<&'a str> {
         match get(object, key) {
             Some(Value::Str(value)) => Some(value.as_str()),
@@ -10646,9 +10736,9 @@ break"}"#).is_err());
         };
         let plans = track_plans(values).expect("plan");
         assert_eq!(plans[0].input, 0);
-        assert_eq!(plans[0].inserts, vec![InsertKind::Tone, InsertKind::Delay]);
+        assert_eq!(plans[0].inserts, planned(vec![InsertKind::Tone, InsertKind::Delay]));
         assert_eq!(plans[1].input, 1);
-        assert_eq!(plans[1].inserts, vec![InsertKind::Flanger, InsertKind::Amp]);
+        assert_eq!(plans[1].inserts, planned(vec![InsertKind::Flanger, InsertKind::Amp]));
     }
 
     #[test]
@@ -10665,7 +10755,7 @@ break"}"#).is_err());
         assert_eq!(plans[0].from, None);
         assert_eq!(plans[0].input, 0);
         assert_eq!(plans[1].from, Some(0));
-        assert_eq!(plans[1].inserts, vec![InsertKind::Delay]);
+        assert_eq!(plans[1].inserts, planned(vec![InsertKind::Delay]));
 
         for (body, sentence) in [
             (
@@ -11660,6 +11750,7 @@ break"}"#).is_err());
             clips: 0,
             strips: Vec::new(),
             master: 0,
+            sends: 0,
             drums: 0,
             drum_kit: "off".to_string(),
             synth: 0,
@@ -11824,6 +11915,68 @@ break"}"#).is_err());
         let empty = parse_object(r#"{"clips":[]}"#).expect("parse");
         let _ = transport_clips(&empty, 48_000, &mut cache).expect("empty plan");
         assert_eq!(cache.len(), 0, "the emptied plan kept the decoded take");
+
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn a_plan_insert_accepts_a_string_or_a_bypass_object() {
+        // The wire contract is fixed: a bare name is the same enabled insert it
+        // always was, and an object with the same name adds only a footswitch.
+        let out = temp_take("insert-shapes");
+        write_wav(&out, 4_800);
+        let mut cache = TakeCache::default();
+        let mut renders = |inserts: &str| {
+            let request = parse_object(&format!(
+                r#"{{"clips":[{{"file":"{out}","start":0,"inserts":{inserts}}}]}}"#
+            ))
+            .expect("parse");
+            transport_clips(&request, 48_000, &mut cache).expect("plan")
+        };
+
+        let plain = renders(r#"["reverb"]"#);
+        assert_eq!(plain[0].inserts, planned(vec![InsertKind::Reverb]));
+        let named = renders(r#"[{"name":"reverb"}]"#);
+        assert_eq!(plain[0].inserts, named[0].inserts, "an object name was not the string");
+
+        let bypassed = renders(r#"[{"name":"reverb","bypass":true}]"#);
+        assert_eq!(bypassed[0].inserts.len(), 1, "a bypassed insert was dropped");
+        assert_eq!(bypassed[0].inserts[0].kind, InsertKind::Reverb);
+        assert_eq!(
+            bypassed[0].inserts[0].knobs,
+            vec![("bypass".to_string(), 1.0)]
+        );
+        let numeric = renders(r#"[{"name":"reverb","bypass":1}]"#);
+        assert_eq!(numeric[0].inserts, bypassed[0].inserts);
+
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn a_bypassed_insert_object_opens_live_without_a_plan_change() {
+        // The insert is in the clip's chain already, so the page's `value:0`
+        // footswitch is a live parameter: the session validates it and queues
+        // it, and no new plan or reopened device is needed.
+        let out = temp_take("bypass-live");
+        write_wav(&out, 4_800);
+        let request = parse_object(&format!(
+            r#"{{"clips":[{{"file":"{out}","start":0,"channel":2,"inserts":[{{"name":"reverb","bypass":true}}]}}]}}"#
+        ))
+        .expect("parse");
+        let mut cache = TakeCache::default();
+        let clips = transport_clips(&request, 48_000, &mut cache).expect("plan");
+        assert_eq!(clips[0].inserts.len(), 1, "the bypassed insert left the plan");
+
+        let mut server = socket_server();
+        let mut session = playing_transport(0);
+        session.strips = vec![(clips[0].channel, clips[0].inserts.clone())];
+        let params = Arc::clone(&session.params);
+        server.transport = Some(session);
+        let line = reply(server.handle(
+            r#"{"cmd":"param","target":"transport","track":1,"name":"reverb.bypass","value":0}"#,
+        ));
+        assert!(line.contains("\"ok\":true"), "{line}");
+        assert!(params.pop().is_some(), "the re-open was not queued");
 
         let _ = std::fs::remove_file(&out);
     }
@@ -12116,7 +12269,7 @@ break"}"#).is_err());
         assert_eq!(clip.channel, Some(3));
         assert_eq!(clip.gain, 0.5);
         assert_eq!(clip.pan, -0.25);
-        assert_eq!(clip.inserts, vec![InsertKind::Reverb]);
+        assert_eq!(clip.inserts, planned(vec![InsertKind::Reverb]));
 
         // An object with no clips array is a marker, not a replacement.
         let marker = parse_object(r#"{"synth_clips":{}}"#).expect("parse");
@@ -12755,6 +12908,50 @@ break"}"#).is_err());
     }
 
     #[test]
+    fn a_live_kit_carries_the_master_rack_and_output_cords() {
+        // The kit is a transport-shaped render, so the page may arm the same
+        // rack and cords the song uses. They are parsed before the device
+        // opens and their counts ride the live status.
+        let mut server = socket_server();
+        let opened = reply(server.handle(
+            r#"{"cmd":"drums","action":"open","drums":{"length":1,"routing":[{"channel":1,"gain":1.0,"pan":0.0}]},"master":["master_limiter"],"master_values":[{"name":"master_limiter.ceiling","value":-3.0}],"sends":[{"from":1,"to":2}]}"#,
+        ));
+        assert!(opened.contains("\"ok\":true"), "{opened}");
+        assert!(opened.contains("\"live\":\"open\""), "{opened}");
+        assert!(opened.contains("\"master\":1"), "{opened}");
+        assert!(opened.contains("\"sends\":1"), "{opened}");
+        let session = server.live_kit.as_ref().expect("the live kit did not open");
+        assert_eq!(session.master, 1);
+        assert_eq!(session.sends, 1);
+
+        let _ = server.handle(r#"{"cmd":"drums","action":"close"}"#);
+    }
+
+    #[test]
+    fn a_live_kit_refuses_a_malformed_rack_or_cord_by_name() {
+        let mut server = socket_server();
+        for (line, needle) in [
+            (
+                r#"{"cmd":"drums","action":"open","drums":{"length":1},"master":["nope"]}"#,
+                "no such master insert",
+            ),
+            (
+                r#"{"cmd":"drums","action":"open","drums":{"length":1},"master_values":[{"name":"master_comp.thresh","value":"loud"}]}"#,
+                "finite number",
+            ),
+            (
+                r#"{"cmd":"drums","action":"open","drums":{"length":1},"sends":[{"from":1,"to":1}]}"#,
+                "cannot send to itself",
+            ),
+        ] {
+            let answer = reply(server.handle(line));
+            assert!(answer.contains("\"ok\":false"), "{line}: {answer}");
+            assert!(answer.contains(needle), "{line}: {answer}");
+            assert!(server.live_kit.is_none(), "{line} opened the device");
+        }
+    }
+
+    #[test]
     fn the_transport_takes_the_device_back_from_the_live_kit() {
         let mut server = socket_server();
         let opened = reply(server.handle(
@@ -12811,7 +13008,7 @@ break"}"#).is_err());
         // channel no clip names is refused before anything is queued.
         let mut server = socket_server();
         let mut session = playing_transport(0);
-        session.strips = vec![(Some(2), vec![InsertKind::Limiter])];
+        session.strips = vec![(Some(2), planned(vec![InsertKind::Limiter]))];
         let params = Arc::clone(&session.params);
         server.transport = Some(session);
 

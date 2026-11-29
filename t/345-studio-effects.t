@@ -120,10 +120,10 @@ like($rack, qr/studioSetInsert\(t\.ch, t\.name, false, t\.chain\);/, 'X removes 
 # the strips and gaps the song).
 like($fx, qr/function studioEngineTransportPlaying\(\)/, 'the transport session has its own probe');
 like($fx, qr/target: 'transport'/, 'the transport address carries its target');
-like($rack, qr/if \(session === 'transport'\) \{ studioEngineInsertBypass\(ch, name, !!on\); \}/,
-	'an Out stomp during transport posts the live bypass');
-like($rack, qr/else if \(typeof studioEnginePlanTouched === 'function' && studioEnginePlanTouched\(\)\) \{ studioTakesChanged\(\); \}/,
-	'and only a non-transport stomp falls back to the plan update');
+like($rack, qr/if \(session !== ''\) \{ studioEngineInsertBypass\(ch, name, !!on\); \}/,
+	'a stomp in any live session posts the bypass, never a re-plan');
+unlike($rack, qr/function studioSetInsertBypass[\s\S]{0,1800}?studioTakesChanged\(\)/,
+	'a stomp never rebuilds the plan to re-enable a bypassed insert');
 
 # A brand-new channel has no inserts, and an empty In chain is still a wire,
 # but only when it is connected: Monitor on a patched app hangs off recGain.
@@ -479,9 +479,9 @@ like($js, qr/function studioEngineTrackPlan\(\)/,
 	'the take builds its per-track plan from the racks');
 like($js, qr/studioAudio\.channels\[index \+ 1\]/,
 	'channel ch is engine track ch-1');
-like($js, qr/if \(!ins \|\| ins\.bypassed\) \{ return; \}/,
-	'only the enabled inserts are armed');
-like($js, qr/inserts\.push\(studioEffectKind\(ins\.name\)\);/,
+like($js, qr/out\.push\(ins\.bypassed \? \{ name: kind, bypass: true \} : kind\);/,
+	'a bypassed insert keeps its slot, so its stomp is live');
+like($js, qr/var kind = studioEffectKind\(ins\.name\);/,
 	'a rack insert travels under its canonical engine name');
 like($js, qr/function studioEngineMasterList\(\)/,
 	'the take collects the master rack');

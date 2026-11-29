@@ -26,8 +26,8 @@ use jawn_audio::{
     listen::{self, ListenPlan, ListenReport, ListenStrip},
     peer::{self, Clock, ClockEstimator, ClockReport, InstantClock, ProbeSample},
     sender,
-    Codec, Device, DiskWriter, Header, InsertKind, Mixer, MonitorSpec, NullDevice, PlayTrack,
-    Playback, Strip, HEADER_LEN,
+    Codec, Device, DiskWriter, Header, InsertKind, Mixer, MonitorSpec, NullDevice, PlanInsert,
+    PlayTrack, Playback, Strip, HEADER_LEN,
 };
 
 /// Every track's WAV is stereo: the strip's panned output. `--channels` is the
@@ -2321,12 +2321,12 @@ fn monitor_pan_for(options: &Options, file: usize) -> f32 {
         .unwrap_or_else(|| Channel::clamp_pan(options.monitor_pan))
 }
 
-fn monitor_inserts_for(options: &Options, file: usize) -> Vec<InsertKind> {
+fn monitor_inserts_for(options: &Options, file: usize) -> Vec<PlanInsert> {
     options
         .monitor_inserts
         .iter()
         .filter(|spec| spec.track.is_none() || spec.track == Some(file))
-        .map(|spec| spec.kind)
+        .map(|spec| PlanInsert::new(spec.kind))
         .collect()
 }
 
@@ -2527,28 +2527,28 @@ fn validate_play(options: &Options) -> Result<(), String> {
 }
 
 /// The inserts that apply to one 1-based file, in chain order.
-fn inserts_for(options: &Options, file: usize) -> Vec<InsertKind> {
+fn inserts_for(options: &Options, file: usize) -> Vec<PlanInsert> {
     options
         .inserts
         .iter()
         .filter(|spec| spec.track.is_none() || spec.track == Some(file))
-        .map(|spec| spec.kind)
+        .map(|spec| PlanInsert::new(spec.kind))
         .collect()
 }
 
 /// `--listen`'s inserts. One strip, so an `N:` prefix cannot name anything.
-fn listen_inserts(options: &Options) -> Result<Vec<InsertKind>, String> {
+fn listen_inserts(options: &Options) -> Result<Vec<PlanInsert>, String> {
     let mut inserts = Vec::with_capacity(options.inserts.len());
     for spec in &options.inserts {
         if spec.track.is_some() {
             return Err("--listen has one strip; --insert cannot name a track".to_string());
         }
-        inserts.push(spec.kind);
+        inserts.push(PlanInsert::new(spec.kind));
     }
     Ok(inserts)
 }
 
-fn validate_listen(options: &Options) -> Result<Vec<InsertKind>, String> {
+fn validate_listen(options: &Options) -> Result<Vec<PlanInsert>, String> {
     validate_block(options.frames, options.buffer)?;
     if options.rate == 0 {
         return Err("--rate must be at least 1".to_string());

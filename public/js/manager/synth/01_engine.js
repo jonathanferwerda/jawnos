@@ -751,7 +751,16 @@
 	// one synth, not two. The browser is the fallback: any refusal, and any status
 	// that is not 'playing', makes it audible again on the next tick.
 
+	// A native engine, when the page has one, makes the Synth's own output the
+	// only place its notes are made. The Studio globals are absent in a
+	// standalone Synth window, where the browser path stays available.
+	function synthEngineAvailable() {
+		return (typeof studioAudioBackend === 'function' && studioAudioBackend() === 'engine')
+			&& (typeof studioEngineAvailable === 'undefined' || studioEngineAvailable !== false);
+	}
+
 	function synthSoundStored() {
+		if (synthEngineAvailable()) { return 'engine'; }
 		try { return (localStorage.getItem('jawnos_synth_sound') === 'browser') ? 'browser' : 'engine'; } catch (e) { return 'engine'; }
 	}
 
@@ -858,12 +867,22 @@
 
 	function synthSetSound(mode) {
 		var next = (mode === 'browser') ? 'browser' : 'engine';
+		// The engine's own output is the only synth on a machine that has one; the
+		// saved choice cannot move it to the browser.
+		if (synthEngineAvailable()) { next = 'engine'; }
 		if (next === 'browser') { engineAllOff(); }   // do not leave engine voices under the browser
 		S.sound = next;
 		try { localStorage.setItem('jawnos_synth_sound', S.sound); } catch (e) {}
 		if (S.sound !== 'engine') { S.enginePlaying = false; S.enginePatchJson = null; }
 		engineSyncOutput();
 		enginePollEnsure();
+		synthLockSound();
+	}
+
+	// Keep Engine chosen, and leave the Browser option only for a machine with no
+	// engine, so a person cannot move the synth's notes to the browser.
+	function synthLockSound() {
+		$('.synth_sound option[value="browser"]').prop('disabled', synthEngineAvailable());
 		$('.synth_sound').val(S.sound);
 	}
 
@@ -1422,7 +1441,7 @@
 		if (synthPageInited || !$('#synth').length) { return false; }
 		synthPageInited = true;
 		pianoInit();
-		$('.synth_sound').val(S.sound);
+		synthLockSound();
 		if (standaloneSynthHost()) { keyboardOwner = 'standalone'; }
 		setInterval(synthStatusTick, 250);
 		return true;

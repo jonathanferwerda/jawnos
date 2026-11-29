@@ -91,7 +91,8 @@ like( $socket, qr/\.beats must be a finite number of beats greater than zero/,
 	'a clip needs a positive length' );
 like( $socket, qr/\.channel must be a whole number from 1 to 32/,
 	'and a channel in range' );
-like( $socket, qr/\.inserts\[\{slot\}\]: no such insert/, 'and an insert the engine knows' );
+like( $socket, qr/\.inserts\[\{slot\}\]/, 'and an insert the engine knows' );
+like( $socket, qr/no such insert: \{word\}/, 'an unknown insert is refused by name' );
 like( $socket, qr/\\"synth_clips\\":\{\}/, 'status reports the scheduled clip count' );
 like( $socket, qr/\\"synth_clips\\":0/, 'the resting transport reports no clips' );
 like( $socket, qr/Ok\(SynthClipsField::Touch\)/, 'an object with no clips array leaves the plan alone' );

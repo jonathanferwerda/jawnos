@@ -151,14 +151,14 @@ like( $controller, qr/\$action eq 'open'/, 'the route accepts open' );
 like( $controller, qr/\$action eq 'close'/, 'and close' );
 like( $drums, qr/function studioDrumsLiveWanted\(\)/, 'the page picks the engine for an idle kit' );
 like( $drums, qr/function studioDrumsLivePlan\(\)/, 'and builds its silent one-step plan' );
-like( $drums, qr/data: \{ action: 'open', drums_json: JSON\.stringify\(plan\) \}/,
+like( $drums, qr/var fields = \{ action: 'open', drums_json: JSON\.stringify\(plan\) \};/,
 	'the open carries the kit and its routing' );
 like( $drums, qr/function studioDrumsLivePost\(voice, percent, retried\)/, 'a pad is the same hit edge' );
 like( $drums, qr/studioDrumsLiveIdleMs = \d+;/, 'an idle release bounds the device' );
 like( $drums, qr/else if \(studioDrumsEngineChosen\(\) && studioDrumsLiveWanted\(\)\) \{[\s\S]{0,40}studioDrumsLiveHit/,
 	'a pad with no transport goes to the live kit' );
-like( $drums, qr/studioDrumsPlay\(voice, null, percent \/ 100\);\s*\n\s*\}/,
-	'and a refused engine still voices the pad in the browser' );
+like( $drums, qr/if \(studioDrumsEngineAvailable\(\)\) \{ studioDrumsLiveError\(message\); return; \}/,
+	'a refused engine is surfaced, not re-voiced in the browser' );
 like( $transport, qr/function studioEngineAppRouting\(app, audition\)/,
 	'the live route is not gated on the Monitor button' );
 like( $drums, qr/studioDrumsLiveMonitored\(\)/, 'a monitored kit keeps the engine output open' );

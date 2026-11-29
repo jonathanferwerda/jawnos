@@ -49,6 +49,7 @@ use jawn_synth::{Patch, Synth};
 use crate::effect::{Channel, EffectChain, InsertKind};
 use crate::graph::pan_coefficients;
 use crate::mixer::{send_order, Mixer, ParamQueue};
+use crate::plan::PlanInsert;
 use crate::monbus::Consumer;
 use crate::wav_read::{read_wav, WavAudio};
 
@@ -64,8 +65,9 @@ pub struct PlayTrack {
     pub gain: f32,
     /// -1 left ..= 1 right, after the inserts.
     pub pan: f32,
-    /// The insert chain, in the order the caller gave it.
-    pub inserts: Vec<InsertKind>,
+    /// The insert chain, in the order the caller gave it. A bypassed entry is
+    /// still in the chain, with the `("bypass", 1.0)` knob.
+    pub inserts: Vec<PlanInsert>,
 }
 
 impl PlayTrack {
@@ -75,7 +77,7 @@ impl PlayTrack {
         path: impl Into<String>,
         gain: f32,
         pan: f32,
-        inserts: Vec<InsertKind>,
+        inserts: Vec<PlanInsert>,
     ) -> Result<Self, String> {
         let path = path.into();
         let audio = read_wav(&path).map_err(|error| error.to_string())?;
@@ -88,7 +90,7 @@ impl PlayTrack {
         audio: WavAudio,
         gain: f32,
         pan: f32,
-        inserts: Vec<InsertKind>,
+        inserts: Vec<PlanInsert>,
     ) -> Self {
         PlayTrack {
             path: path.into(),
@@ -116,7 +118,7 @@ pub struct MonitorSpec {
     /// -1 left ..= 1 right, after the inserts.
     pub pan: f32,
     /// The insert chain, in the order the caller gave it.
-    pub inserts: Vec<InsertKind>,
+    pub inserts: Vec<PlanInsert>,
 }
 
 impl MonitorSpec {
@@ -135,7 +137,7 @@ impl MonitorSpec {
     pub fn insert_list(&self) -> String {
         self.inserts
             .iter()
-            .map(|kind| kind.name())
+            .map(|insert| insert.kind.name())
             .collect::<Vec<&str>>()
             .join(",")
     }
@@ -156,7 +158,7 @@ pub fn monitor_json(specs: &[MonitorSpec]) -> String {
             let inserts: Vec<String> = spec
                 .inserts
                 .iter()
-                .map(|kind| format!("\"{}\"", kind.name()))
+                .map(|insert| format!("\"{}\"", insert.kind.name()))
                 .collect();
             format!(
                 "{{\"file\":\"{}\",\"gain\":{},\"pan\":{},\"inserts\":[{}]}}",
@@ -533,8 +535,9 @@ pub struct TransportClip {
     /// clip gain ramps. Zero is a hard edge.
     pub fade_in: u64,
     pub fade_out: u64,
-    /// The insert chain, in the order the caller gave it.
-    pub inserts: Vec<InsertKind>,
+    /// The insert chain, in the order the caller gave it. A bypassed insert
+    /// stays here so a live `.bypass` stomp can open it without a plan rebuild.
+    pub inserts: Vec<PlanInsert>,
     /// The Studio channel this take belongs to, 1..=32. Its post-fader,
     /// post-pan block follows that channel's output cord; `None` sums straight
     /// into the master bus, which is how every clip sounded before sends.
@@ -555,7 +558,7 @@ impl TransportClip {
         looped: bool,
         fade_in: u64,
         fade_out: u64,
-        inserts: Vec<InsertKind>,
+        inserts: Vec<PlanInsert>,
     ) -> Result<Self, String> {
         let path = path.into();
         let (rate, samples) = decode_take(&path)?;
@@ -580,7 +583,7 @@ impl TransportClip {
         looped: bool,
         fade_in: u64,
         fade_out: u64,
-        inserts: Vec<InsertKind>,
+        inserts: Vec<PlanInsert>,
     ) -> Result<Self, String> {
         let path = path.into();
         let available = (samples.len() as u64).saturating_sub(offset);
@@ -835,8 +838,9 @@ pub struct AppRoute {
     pub gain: f32,
     /// `-1.0` (hard left) ..= `1.0` (hard right), equal-power.
     pub pan: f32,
-    /// The channel's inserts, in the order the page gave them.
-    pub inserts: Vec<InsertKind>,
+    /// The channel's inserts, in the order the page gave them. A bypassed
+    /// entry stays in the chain with the `("bypass", 1.0)` knob.
+    pub inserts: Vec<PlanInsert>,
     /// The Studio channel this tap belongs to, 1..=32. `None` sums straight
     /// into the app bus with no cord to follow.
     pub channel: Option<usize>,
@@ -976,14 +980,37 @@ fn add_stereo(out: &mut [f32], input: &[f32]) {
 }
 
 /// Build an insert chain and size it. Allocation happens here, at a setup or
-/// plan edge, never in a block.
-fn build_chain(inserts: &[InsertKind], rate: u32, period: usize) -> EffectChain {
+/// plan edge, never in a block. A bypassed plan entry is built into its slot
+/// with the footswitch down, so a later `param` can open it in place.
+fn build_chain(inserts: &[PlanInsert], rate: u32, period: usize) -> EffectChain {
     let mut chain = EffectChain::new();
-    for kind in inserts {
-        chain.push(*kind);
+    for insert in inserts {
+        if insert.is_bypassed() {
+            chain.push_configured(insert.kind, true, &[]);
+        } else {
+            chain.push(insert.kind);
+        }
     }
     chain.prepare(rate, period);
     chain
+}
+
+/// Build one channel strip from a plan's inserts: the same bypass-aware build
+/// [`build_chain`] uses, with the strip's trim and pan around it.
+fn channel_from_plan(gain: f32, pan: f32, inserts: &[PlanInsert]) -> Channel {
+    let mut channel = Channel::new(gain, pan);
+    for insert in inserts {
+        channel.push(insert.kind.build());
+        if insert.is_bypassed() {
+            channel.bypass(insert.kind.name(), true);
+        }
+        for (knob, value) in &insert.knobs {
+            if knob != "bypass" {
+                channel.set_insert(insert.kind.name(), knob, *value);
+            }
+        }
+    }
+    channel
 }
 
 /// One prepared app-bus strip: ramped fader and pan, plus the channel's
@@ -996,7 +1023,7 @@ struct AppStrip {
     pan: Ramp,
     /// The insert list the chain was built from. A change rebuilds the chain
     /// (and therefore its tails); a gain or pan move does not.
-    inserts: Vec<InsertKind>,
+    inserts: Vec<PlanInsert>,
     chain: EffectChain,
     /// The Studio channel this tap follows, if any.
     channel: Option<usize>,
@@ -1070,7 +1097,7 @@ struct SendStrip {
     channel: usize,
     gain: Ramp,
     /// The insert list both chains were built from.
-    inserts: Vec<InsertKind>,
+    inserts: Vec<PlanInsert>,
     /// One chain per side, like the master rack: a stereo send has two images,
     /// and a reverb run left-then-right on one chain would bleed one into the
     /// other and lose the pan image.
@@ -1086,7 +1113,7 @@ struct SendStrip {
 }
 
 impl SendStrip {
-    fn new(channel: usize, gain: f32, inserts: &[InsertKind], rate: u32, period: usize) -> Self {
+    fn new(channel: usize, gain: f32, inserts: &[PlanInsert], rate: u32, period: usize) -> Self {
         SendStrip {
             channel,
             gain: Ramp::new(gain),
@@ -1107,7 +1134,7 @@ impl SendStrip {
         &mut self,
         channel: usize,
         gain: f32,
-        inserts: &[InsertKind],
+        inserts: &[PlanInsert],
         rate: u32,
         period: usize,
     ) {
@@ -1687,7 +1714,7 @@ pub struct SynthClip {
     /// `-1.0` (hard left) ..= `1.0` (hard right), equal-power.
     pub pan: f32,
     /// The channel's insert chain, in the order the page gave it.
-    pub inserts: Vec<InsertKind>,
+    pub inserts: Vec<PlanInsert>,
 }
 
 /// A note edge for the transport's native synth, read at a block edge.
@@ -2599,11 +2626,8 @@ fn build_clip_mixer(
     let label_refs: Vec<&str> = labels.iter().map(|label| label.as_str()).collect();
     let mut mixer = Mixer::new(&inputs, &label_refs);
     for (index, clip) in clips.iter().enumerate() {
-        let mut channel = Channel::new(clip.gain, clip.pan.clamp(-1.0, 1.0));
-        for kind in &clip.inserts {
-            channel.push(kind.build());
-        }
-        mixer.tracks_mut()[index].channel = channel;
+        mixer.tracks_mut()[index].channel =
+            channel_from_plan(clip.gain, clip.pan.clamp(-1.0, 1.0), &clip.inserts);
     }
     for kind in master {
         mixer.push_master(*kind);
@@ -2635,8 +2659,8 @@ fn channel_specs(
     synth_clips: &[SynthClipRender],
     retired: &[SynthClipRender],
     sends: &[(usize, usize)],
-) -> Vec<(usize, f32, Vec<InsertKind>)> {
-    let mut specs: Vec<(usize, f32, Vec<InsertKind>)> = Vec::new();
+) -> Vec<(usize, f32, Vec<PlanInsert>)> {
+    let mut specs: Vec<(usize, f32, Vec<PlanInsert>)> = Vec::new();
     for clip in clips {
         note_channel(&mut specs, clip.channel, clip.gain, &clip.inserts);
     }
@@ -2662,10 +2686,10 @@ fn channel_specs(
 
 /// Add one channel definition if it is in range and not already known.
 fn note_channel(
-    specs: &mut Vec<(usize, f32, Vec<InsertKind>)>,
+    specs: &mut Vec<(usize, f32, Vec<PlanInsert>)>,
     channel: Option<usize>,
     gain: f32,
-    inserts: &[InsertKind],
+    inserts: &[PlanInsert],
 ) {
     let Some(channel) = channel else { return };
     if !(1..=32).contains(&channel) {
@@ -3234,11 +3258,8 @@ impl Playback {
         let label_refs: Vec<&str> = labels.iter().map(|label| label.as_str()).collect();
         let mut mixer = Mixer::with_queue(&inputs, &label_refs, params);
         for (index, track) in tracks.iter().enumerate() {
-            let mut channel = Channel::new(track.gain, track.pan.clamp(-1.0, 1.0));
-            for kind in &track.inserts {
-                channel.push(kind.build());
-            }
-            mixer.tracks_mut()[index].channel = channel;
+            mixer.tracks_mut()[index].channel =
+                channel_from_plan(track.gain, track.pan.clamp(-1.0, 1.0), &track.inserts);
         }
 
         Ok(Playback {
@@ -3558,6 +3579,12 @@ mod tests {
     use super::*;
     use jawn_drums::Player;
 
+    /// The enabled plan entries for a list of insert kinds, the shape a string
+    /// insert on the wire parses to.
+    fn planned(kinds: Vec<InsertKind>) -> Vec<PlanInsert> {
+        kinds.into_iter().map(PlanInsert::new).collect()
+    }
+
     fn track(name: &str, level: f32, gain: f32, pan: f32) -> PlayTrack {
         PlayTrack {
             path: name.to_string(),
@@ -3714,7 +3741,7 @@ mod tests {
             path: "/b.wav".to_string(),
             gain: 0.8,
             pan: -0.2,
-            inserts: vec![InsertKind::Tone, InsertKind::Delay],
+            inserts: planned(vec![InsertKind::Tone, InsertKind::Delay]),
         };
         assert_eq!(spec.insert_list(), "tone,delay");
     }
@@ -4256,7 +4283,7 @@ mod tests {
         channel: usize,
         gain: f32,
         pan: f32,
-        inserts: Vec<InsertKind>,
+        inserts: Vec<PlanInsert>,
     ) -> TransportClip {
         let duration = samples.len() as u64;
         let mut clip = clip(samples, 0, duration, false);
@@ -4270,7 +4297,7 @@ mod tests {
     /// A silent clip on a channel. Its own audio contributes nothing, but the
     /// fader and inserts it carries are the channel's strip, which a send into
     /// that channel runs through.
-    fn silent_clip(channel: usize, gain: f32, inserts: Vec<InsertKind>) -> TransportClip {
+    fn silent_clip(channel: usize, gain: f32, inserts: Vec<PlanInsert>) -> TransportClip {
         routed_clip(vec![0.0; 8], channel, gain, 0.0, inserts)
     }
 
@@ -4513,7 +4540,7 @@ mod tests {
         // its -3 dBFS ceiling, so the smaller peak proves the clip's Out chain
         // was built on the engine strip, not just recorded.
         let mut take = clip(vec![1.0; 4], 0, 4, false);
-        take.inserts = vec![InsertKind::Limiter];
+        take.inserts = planned(vec![InsertKind::Limiter]);
         let (_, mut source) = clip_transport(vec![take], 0, 0, 0, 4);
         let mut out = vec![0.0f32; 8];
         source.block(&mut out).expect("block");
@@ -4537,7 +4564,7 @@ mod tests {
 
         let mut take = clip(vec![1.0; 4], 0, 4, true);
         take.channel = Some(2);
-        take.inserts = vec![InsertKind::Limiter];
+        take.inserts = planned(vec![InsertKind::Limiter]);
         let control = Arc::new(TransportControl::new(click_spec(120.0, 4, 0.0), 0, 0, 0));
         let params = Arc::new(ParamQueue::new());
         let mut source = TransportSource::new(Arc::clone(&control))
@@ -5198,7 +5225,7 @@ mod tests {
             routed_drum_block(vec![AppRoute {
                 gain: 1.0,
                 pan: 0.0,
-                inserts,
+                inserts: planned(inserts),
 
                 channel: None,
             }])
@@ -5241,7 +5268,7 @@ mod tests {
         chart.routing = vec![AppRoute {
             gain: 1.0,
             pan: 0.0,
-            inserts: vec![InsertKind::Reverb],
+            inserts: planned(vec![InsertKind::Reverb]),
 
             channel: None,
         }];
@@ -5325,7 +5352,7 @@ mod tests {
     fn a_send_runs_the_destinations_inserts_deterministically() {
         let render = |inserts: Vec<InsertKind>| {
             let a = routed_clip(vec![0.25; 8], 1, 1.0, -1.0, Vec::new());
-            let b = silent_clip(2, 0.5, inserts);
+            let b = silent_clip(2, 0.5, planned(inserts));
             let mut source = send_transport(vec![a, b], vec![(1, 2)], 8);
             block_once(&mut source, 8)
         };
@@ -5363,7 +5390,7 @@ mod tests {
         // side when the insert runs the two halves. One chain per side keeps
         // the right at exact silence.
         let a = routed_clip(vec![0.025; 8], 1, 1.0, -1.0, Vec::new());
-        let b = silent_clip(2, 1.0, vec![InsertKind::Reverb]);
+        let b = silent_clip(2, 1.0, planned(vec![InsertKind::Reverb]));
         let mut source = send_transport(vec![a, b], vec![(1, 2)], 8);
         let out = block_once(&mut source, 8);
         assert!(peak(&left_channel(&out)) > 1e-6, "the reverb send never sounded");
@@ -5460,7 +5487,7 @@ mod tests {
         AppRoute {
             gain,
             pan,
-            inserts,
+            inserts: planned(inserts),
             channel: None,
         }
     }
@@ -5660,13 +5687,14 @@ mod tests {
         let frames = 64;
         // Two identical destinations ring from the same impulse. Only one
         // moves its fader in the next block, so the other is the control.
-        let mut changed = SendStrip::new(2, 1.0, &[InsertKind::Reverb], 8_000, frames);
-        let mut steady = SendStrip::new(2, 1.0, &[InsertKind::Reverb], 8_000, frames);
+        let reverb = planned(vec![InsertKind::Reverb]);
+        let mut changed = SendStrip::new(2, 1.0, &reverb, 8_000, frames);
+        let mut steady = SendStrip::new(2, 1.0, &reverb, 8_000, frames);
         for strip in [&mut changed, &mut steady] {
             strip.incoming[0] = 1.0;
             strip.shape_incoming(frames).expect("shape the first block");
         }
-        changed.reconcile(2, 0.5, &[InsertKind::Reverb], 8_000, frames);
+        changed.reconcile(2, 0.5, &reverb, 8_000, frames);
         let mut changed_total = vec![0.0f32; frames * 2];
         let mut steady_total = vec![0.0f32; frames * 2];
         for (strip, total) in [

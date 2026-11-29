@@ -1694,11 +1694,35 @@ sub action_44033 {
 	$action = '' unless defined $action;
 
 	if ($action eq 'status') {
-		$c->render(json => &JawnOS::Audio::Engine::audio_engine_transport('status'));
+		my $answer = &JawnOS::Audio::Engine::audio_engine_transport('status');
+		my $playing = (ref $answer eq 'HASH' && ref $answer->{'transport'} eq 'HASH'
+			&& ($answer->{'transport'}{'state'} // '') eq 'playing');
+		# A stopped transport owes the house mixer back, but a take that still
+		# records owns the engine: only an idle engine re-arms the plan. The
+		# engine status is fetched once here and handed to the restore so the
+		# poll never dials the socket twice for the same decision.
+		unless ($playing) {
+			my $engine = eval { &JawnOS::Audio::Engine::audio_engine_status() };
+			if (ref $engine eq 'HASH' && ($engine->{'state'} // '') ne 'recording'
+				&& ($engine->{'state'} // '') ne 'patching') {
+				eval { &subs::audio_take_patch_restore({ only_if_idle => 1, status => $engine }) };
+			}
+		}
+		$c->render(json => $answer);
 		return;
 	}
 	if ($action eq 'stop') {
-		$c->render(json => &JawnOS::Audio::Engine::audio_engine_transport('stop'));
+		my $answer = &JawnOS::Audio::Engine::audio_engine_transport('stop');
+		# Stop is the end of playback whether it was asked for or not, so the
+		# patch the start put down is re-armed here. A take that still records
+		# keeps the plan owed. The transport's own answer is not an engine
+		# status shape (its state sits under `transport`), so unless it carries
+		# a top-level `state` the restore dials the engine itself.
+		my %opts = (only_if_idle => 1);
+		$opts{'status'} = $answer
+			if ref $answer eq 'HASH' && defined $answer->{'state'} && !ref $answer->{'state'};
+		eval { &subs::audio_take_patch_restore(\%opts) };
+		$c->render(json => $answer);
 		return;
 	}
 	unless ($action eq 'start' || $action eq 'seek' || $action eq 'update') {
@@ -1720,6 +1744,21 @@ sub action_44033 {
 		my $playing = (ref $current eq 'HASH' && ref $current->{'transport'} eq 'HASH'
 			&& ($current->{'transport'}{'state'} // '') eq 'playing');
 		eval { &JawnOS::Audio::Engine::audio_engine_listen_stop() } unless $playing;
+		my $suspended = 0;
+		unless ($playing) {
+			# Play needs the engine's one output, so the house mixer goes down.
+			my $put = eval { &subs::audio_take_patch_suspend() };
+			$suspended = (ref $put eq 'HASH' && $put->{'suspended'}) ? 1 : 0;
+		}
+		my $answer = &JawnOS::Audio::Engine::audio_engine_transport($action, $fields);
+		# The start never happened, so nothing is playing and no take owns the
+		# engine: pick the plan up at once. A failure here is still the engine's
+		# answer, never a refusal of its own.
+		if ($suspended && !(ref $answer eq 'HASH' && $answer->{'ok'})) {
+			eval { &subs::audio_take_patch_restore() };
+		}
+		$c->render(json => $answer);
+		return;
 	}
 	$c->render(json => &JawnOS::Audio::Engine::audio_engine_transport($action, $fields));
 	return;
@@ -1879,7 +1918,38 @@ sub action_44036 {
 			$c->render(json => { ok => 0, error => 'the live kit needs "drums": the kit and its routing' }, status => 400);
 			return;
 		}
-		$c->render(json => &JawnOS::Audio::Engine::audio_engine_drums_open({ drums => $drums }));
+		# The audition sits in the song's mix: the same mastering rack and
+		# output cords a transport start carries. They share the take route's
+		# validators, so a malformed rack or cord is this route's 400 before
+		# the engine's device work starts.
+		my $raw_master = $c->param('master_json');
+		$raw_master = $c->param('master') unless defined $raw_master && length $raw_master;
+		my ($master_error, $master) = &studio_master_plan($raw_master);
+		if (defined $master_error) {
+			$c->render(json => { ok => 0, error => $master_error }, status => 400);
+			return;
+		}
+		my $master_values;
+		my $raw_values = $c->param('master_values_json');
+		$raw_values = $c->param('master_values') unless defined $raw_values && length $raw_values;
+		if (defined $raw_values && length $raw_values) {
+			my ($values_error, $values) = &studio_master_values($raw_values);
+			if (defined $values_error) {
+				$c->render(json => { ok => 0, error => $values_error }, status => 400);
+				return;
+			}
+			$master_values = $values;
+		}
+		my ($sends_error, $sends) = &studio_transport_sends($c);
+		if (defined $sends_error) {
+			$c->render(json => { ok => 0, error => $sends_error }, status => 400);
+			return;
+		}
+		my %fields = (drums => $drums);
+		$fields{'master'} = $master if @{$master};
+		$fields{'master_values'} = $master_values if defined $master_values;
+		$fields{'sends'} = $sends if defined $sends;
+		$c->render(json => &JawnOS::Audio::Engine::audio_engine_drums_open(\%fields));
 		return;
 	}
 	if ($action eq 'close') {
@@ -2834,12 +2904,43 @@ sub studio_take_json_plan {
 		return ("$label inserts must be an array", undef)
 			unless ref $inserts eq 'ARRAY';
 		my @chain;
-		for my $name (@$inserts) {
-			return ("$label inserts must hold insert names", undef)
+		for my $insert (@$inserts) {
+			# The page may name an insert plainly, or wrap it in an object so a
+			# bypassed insert keeps its slot in the chain. The string form is
+			# passed through byte for byte; the object form is validated and
+			# rebuilt with the contract's `name` and a 0/1 `bypass`.
+			if (!ref $insert) {
+				return ("$label inserts must hold insert names", undef)
+					unless defined $insert;
+				return ("no such insert: $insert", undef)
+					unless $studio_take_inserts{$insert};
+				push @chain, $insert;
+				next;
+			}
+			return ("$label inserts must hold insert names or insert objects", undef)
+				unless ref $insert eq 'HASH';
+			my $name = $insert->{'name'};
+			return ("$label insert object needs \"name\": the insert's name", undef)
 				unless defined $name && !ref $name;
 			return ("no such insert: $name", undef)
 				unless $studio_take_inserts{$name};
-			push @chain, $name;
+			my %one = (name => $name);
+			if (exists $insert->{'bypass'}) {
+				my $bypass = $insert->{'bypass'};
+				my $on;
+				if (ref $bypass) {
+					# A JSON boolean decodes to a blessed scalar, so truthiness
+					# is the only test that stays right.
+					$on = $bypass ? 1 : 0;
+				}
+				elsif (defined $bypass && $bypass =~ /\A\s*[01]\s*\z/) {
+					$on = int($bypass);
+				}
+				return ("$label insert \"$name\" bypass must be true, false, 0 or 1", undef)
+					unless defined $on;
+				$one{'bypass'} = $on;
+			}
+			push @chain, \%one;
 		}
 
 		# A channel send replaces the track's device input: the source's

@@ -1934,6 +1934,7 @@ function studioListenInserts(ch) {
 // is Monitor's: when the engine cannot start, the browser capture takes over
 // instead of a silent monitor.
 function studioListenStart(quiet, channel, ch, fallback, channels) {
+	var retried = arguments[5];
 	studioListenShowError('');
 	var backend = studioMonitorBackend();
 	if (backend === 'usb') { studioUsbListenStart(quiet, channel, ch, fallback); return; }
@@ -1972,6 +1973,12 @@ function studioListenStart(quiet, channel, ch, fallback, channels) {
 		success: function (data) {
 			data = studioEngineAnswer(data);
 			if (data.ok !== true) {
+				// A busy socket is a wait, not an absent engine: retry the same
+				// Listen once before the browser path is blamed.
+				if (!retried && typeof studioEngineBusy === 'function' && studioEngineBusy(data)) {
+					setTimeout(function () { studioListenStart(quiet, channel, ch, fallback, channels, true); }, 150);
+					return;
+				}
 				studioListenSetActive(false);
 				if (fallback && typeof studioMonitorEngineFallback === 'function') { studioMonitorEngineFallback(); }
 				if (!(quiet && studioListenNotRunning(data.error))) {
@@ -1995,6 +2002,11 @@ function studioListenStart(quiet, channel, ch, fallback, channels) {
 			studioListenPollStart();
 		},
 		error: function (xhr) {
+			var answer = xhr && xhr.responseJSON;
+			if (!retried && typeof studioEngineBusy === 'function' && studioEngineBusy(answer)) {
+				setTimeout(function () { studioListenStart(quiet, channel, ch, fallback, channels, true); }, 150);
+				return;
+			}
 			studioListenFailed(xhr, quiet);
 			if (fallback && typeof studioMonitorEngineFallback === 'function') { studioMonitorEngineFallback(); }
 		}

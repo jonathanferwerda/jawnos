@@ -186,7 +186,7 @@ like($trans, qr/channel: Number\(ch\),/, 'each clip names its channel');
 like($trans, qr/gain: gain,/, 'each clip folds the fader and mute/solo');
 like($trans, qr/pan: pan,/, 'each clip carries the strip pan');
 like($trans, qr/inserts: inserts/, 'each clip carries its enabled Out inserts');
-like($trans, qr/var clip = studioEngineAppRouting\('drums'\)|inserts\.push\(studioEffectKind\(ins\.name\)\);/, 'mirrors the app routing pedals');
+like($trans, qr/var clip = studioEngineAppRouting\('drums'\)|var inserts = studioEngineChainInserts\(strip && strip\.outInserts, true\);/, 'mirrors the app routing pedals');
 like($trans, qr/return \{ clips: clips \};/, 'the plan is the wire shape');
 # a note clip is not an audio file for the engine to stage
 like($trans, qr/if \(take\.note_clip\) \{ return; \}\s*\n\s*if \(take\.encoding && take\.encoding\.indexOf\('video'\) !== -1\)/,
