@@ -901,21 +901,17 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 	my $generation = ++$entry->{'dial_generation'};
 	$log->info('remote input socket dialling for ' . ($entry->{'uuid'} || '?') . ' at ' . $manager) if $log && $entry->{'uuid'};
 	my $ua = Mojo::UserAgent->new;
-	my ($secure_manager, $manager_verified) = &subs::peer_secure_url($rm, $manager);
-	if ($manager_verified && &subs::peer_tls_verify($ua)) { $manager = $secure_manager; }
-	else { $ua->insecure(1); }
+	# The manager port is the address the signed HTTP fallback already reaches,
+	# and the peer signature proves the caller without a session cookie. The
+	# verified listener is a bonus, not a requirement: asking for it costs a
+	# port probe and a cookie jar before every dial, which is time the connect
+	# timer is already running through.
+	$ua->insecure(1);
 	my $url = $manager;
 	$url =~ s{^https://}{wss://}i;
 	$url =~ s{^http://}{ws://}i;
 	$url =~ s{/manager/?$}{}i;
 	$url .= '/manager/remote_input/ws?signatorial=' . uri_encode(&subs::signatorial_designer());
-	# The auth gate needs the stored peer session, not only the signature: a
-	# signed handshake passes the app gate, but a session-less one still gets the
-	# Gate page. Carry the same cookie jar remote_command uses.
-	my $peer = eval { &remote_useragent_maker({ signatorial => $rm->{'signatorial'}, rm => $rm }) };
-	if ($peer && $peer->{'ua'} && $peer->{'ua'}->cookie_jar) {
-		$ua->cookie_jar($peer->{'ua'}->cookie_jar);
-	}
 	$ua->connect_timeout(4);
 	$ua->inactivity_timeout(20);
 	$ua->on(start => sub {

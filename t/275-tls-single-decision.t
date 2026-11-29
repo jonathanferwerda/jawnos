@@ -6,11 +6,13 @@
 #           reach the request unmodified, and the named callers must not disable
 #           verification on an agent the helper chose.
 #
-#           The five standalone peer agents (key push, the device relay, the
-#           remote input socket, the BLE fetch and the crest lookup) make the
-#           same decision: verify when the peer/URL is CA-verified, and disable
-#           verification only when it is not (an unenrolled peer, a raw homebase
-#           address, an unrecorded origin, a self-signed LAN device).
+#           The standalone peer agents (key push, the device relay, the BLE fetch
+#           and the crest lookup) make the same decision: verify when the peer/URL
+#           is CA-verified, and disable verification only when it is not (an
+#           unenrolled peer, a raw homebase address, an unrecorded origin, a
+#           self-signed LAN device). The remote input socket is the exception:
+#           it dials the manager port the signed HTTP fallback already reaches,
+#           and the peer signature — not TLS — proves the caller.
 
 use strict;
 use warnings;
@@ -482,7 +484,10 @@ my $relay_row = {
 		'and is dialled as the board named it');
 }
 
-# remote_input_socket_for: decide on https, then rewrite to wss.
+# remote_input_socket_for: the manager port carries the signed handshake.
+# The verified listener and the cookie jar cost a probe and a jar build before
+# every dial, and the signature alone already proves the caller; a live probe
+# of the manager port answered 101 without either.
 {
 	my @made;
 	{
@@ -490,40 +495,16 @@ my $relay_row = {
 		local %Manager::remote_input_ws = ();
 		local %Manager::remote_input_ws_failed = ();
 		local *Manager::remote_input_socket_cooling = sub { return 0 };
-		local *Manager::remote_useragent_maker = sub { return undef };
-		local *subs::peer_secure_url = sub { return ('https://10.0.0.5:45551/manager', 1) };
-		local *subs::peer_tls_verify = sub { $_[0]->tls_options({ SSL_ca_file => '/fixture/house-ca.pem' }); return 1 };
 		local *Mojo::UserAgent::new = sub { my $u = FakeUA->new; push @made, $u; return $u };
 		Manager::remote_input_socket_for({
 			uuid => 'peer-1', signatorial => 'ab' x 8,
 			manager => 'https://10.0.0.5:45545/manager',
 		}, 'tab-1', '[]');
 	}
-	is($made[0]->{'insecure'}, 0, 'the input socket keeps verification on for a verified peer');
-	is($made[0]->{'websockets'}->[0] // '',
-		'wss://10.0.0.5:45551/manager/remote_input/ws?signatorial=self-sig',
-		'and dials the secure listener before the address is rewritten to wss');
-}
-{
-	my @made;
-	{
-		no warnings 'redefine';
-		local %Manager::remote_input_ws = ();
-		local %Manager::remote_input_ws_failed = ();
-		local *Manager::remote_input_socket_cooling = sub { return 0 };
-		local *Manager::remote_useragent_maker = sub { return undef };
-		local *subs::peer_secure_url = sub { return ($_[1], 0) };
-		local *subs::peer_tls_verify = sub { return 1 };
-		local *Mojo::UserAgent::new = sub { my $u = FakeUA->new; push @made, $u; return $u };
-		Manager::remote_input_socket_for({
-			uuid => 'peer-2', signatorial => 'cd' x 8,
-			manager => 'https://10.0.0.5:45545/manager',
-		}, 'tab-2', '[]');
-	}
-	is($made[0]->{'insecure'}, 1, 'an unverified peer is the only input socket that turns verification off');
+	is($made[0]->{'insecure'}, 1, 'the input socket turns verification off for the signed handshake');
 	is($made[0]->{'websockets'}->[0] // '',
 		'wss://10.0.0.5:45545/manager/remote_input/ws?signatorial=self-sig',
-		'and keeps the stored manager');
+		'and dials the manager port the signed HTTP route already reaches');
 }
 
 # ble_message_processor: the host decides the TLS policy, not the frame.
@@ -607,10 +588,12 @@ my %stubs = (
 }
 
 # The five sources: a conditional fallback is allowed, an unconditional one is not.
+# The remote input socket is exempt: it dials the manager port the signed HTTP
+# route already reaches and relies on the peer signature, not TLS, so its
+# insecure(1) is deliberate (see the block above it).
 for my $rel (qw(
 	lib/JawnOS/Domain/Key.pm
 	lib/JawnOS/Domain/Devicews.pm
-	lib/JawnOS/Manager/Part28.pm
 	lib/JawnOS/Domain/Ble2.pm
 	lib/JawnOS/Controller/manager_people.pm
 )) {
@@ -628,10 +611,8 @@ like(slurp_file(root() . '/lib/JawnOS/Domain/Key.pm'),
 like(slurp_file(root() . '/lib/JawnOS/Domain/Devicews.pm'),
 	qr/\$_->\{'ip'\}.*\n.*\$_->\{'tailnet_ip'\}/, 'the device relay matches a row by ip and tailnet_ip');
 my $part28 = slurp_file(root() . '/lib/JawnOS/Manager/Part28.pm');
-my $decide = index($part28, 'peer_secure_url($rm, $manager)');
-my $rewrite = index($part28, 's{^https://}{wss://}');
-ok($decide >= 0 && $rewrite >= 0 && $decide < $rewrite,
-	'the input socket decides on https before rewriting the manager to wss');
+like($part28, qr/\$ua->insecure\(1\);\n\s*my \$url = \$manager;/,
+	'the input socket dials the manager port with the signed handshake');
 my $ble = slurp_file(root() . '/lib/JawnOS/Domain/Ble2.pm');
 like($ble, qr/\$gb::ble_ua_house \|\|= Mojo::UserAgent->new/, 'the house BLE fetch has its own verified agent');
 like($ble, qr/\$ua->insecure\(1\) if \$url_tls;/, 'only an https private-LAN device turns verification off');

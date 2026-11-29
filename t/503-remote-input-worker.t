@@ -119,8 +119,8 @@ sub read_source {
 		is(Manager::remote_input_socket_for($rm, 'tab-1', encode_json([ { t => 'move_rel', dx => 5, dy => 5 } ])), 0,
 			'the first batch starts the dial instead of using HTTP');
 		is(scalar @uas, 1, 'exactly one dial is started');
-		like($uas[0]->{'websockets'}->[0] // '', qr{^wss://10\.0\.0\.5:45551/manager/remote_input/ws\?signatorial=self-sig$},
-			'the verified peer is dialled on its secure listener');
+		like($uas[0]->{'websockets'}->[0] // '', qr{^wss://10\.0\.0\.5:45545/manager/remote_input/ws\?signatorial=self-sig$},
+			'the manager port the signed route reaches takes the handshake');
 		is(Manager::remote_input_socket_for($rm, 'tab-1', encode_json([ { t => 'move_rel', dx => 5, dy => 5 } ])), 0,
 			'a second batch while dialling is held, not dropped');
 

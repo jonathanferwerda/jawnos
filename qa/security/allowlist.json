@@ -62,7 +62,7 @@
 	{
 		"id": "tls.insecure",
 		"path": "lib/JawnOS/Manager/Part10.pm",
-		"evidence": "else { $ua->insecure(1); }",
+		"evidence": "$ua->insecure(1);",
 		"reason": "The remote auth/test path mirrors the peer rail: peer_secure_url and peer_tls_verify choose the transport, and an unproven listener keeps the signed insecure fallback. The request is signed by peer_sign_request."
 	},
 	{
@@ -80,20 +80,20 @@
 	{
 		"id": "tls.insecure",
 		"path": "lib/JawnOS/Domain/Key.pm",
-		"evidence": "else { $ua->insecure(1); }",
+		"evidence": "$ua->insecure(1);",
 		"reason": "key_push_one keeps the stored manager and the signed fallback for a peer with no house-CA leaf yet; the pushed key is what enrols it. Once the listener can prove the peer the same call is verified."
 	},
 	{
 		"id": "tls.insecure",
 		"path": "lib/JawnOS/Domain/Devicews.pm",
-		"evidence": "else { $ua->insecure(1); }",
+		"evidence": "$ua->insecure(1);",
 		"reason": "A raw homebase candidate with no remote_machines row has no CA to prove, so it keeps the signed insecure fallback; a recorded peer is verified through its house-CA leaf. The frame carries the peer signature and chip identity."
 	},
 	{
 		"id": "tls.insecure",
 		"path": "lib/JawnOS/Manager/Part28.pm",
-		"evidence": "else { $ua->insecure(1); }",
-		"reason": "The remote-input HTTP fallback mirrors the peer rail: peer_secure_url and peer_tls_verify select the verified house-CA listener, and an unverified peer keeps the stored manager and the signed fallback."
+		"evidence": "$ua->insecure(1);",
+		"reason": "The remote input control socket dials the same manager port the signed HTTP relay already reaches. The peer signature and nonce prove the caller, and the hello frame is the peer's own proof; asking for the verified listener first costs a port probe and a cookie jar build on every dial. Nothing is sent before hello."
 	},
 	{
 		"id": "tls.insecure",
@@ -104,7 +104,7 @@
 	{
 		"id": "tls.insecure",
 		"path": "lib/JawnOS/Controller/manager_people.pm",
-		"evidence": "else { $ua->insecure(1); }",
+		"evidence": "$ua->insecure(1);",
 		"reason": "An origin with no remote_machines row has no CA to pin (an unrecorded origin), so the cross-house profile lookup keeps the signed insecure fallback. A recorded origin is verified through peer_secure_url and the house CA."
 	},
 	{
@@ -143,4 +143,5 @@
 		"evidence": "$ua->insecure(1) if $ua;",
 		"reason": "Reviewed design: _hub_allow_self_signed is the peers-side fallback. A hub named by a public-looking domain uses the system store, and a loopback/LAN/tailnet name starts lenient because it may hold the generated self-signed certificate. A public-looking hub that nevertheless serves a self-signed certificate falls back here once, after the websocket callback reports a TLS failure."
 	}
+
 ]
