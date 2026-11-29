@@ -1,10 +1,11 @@
 # Video engine — a native picture path for Studio, Music and the house
 
-> **Status:** groundwork, 2026-11-29. The first layer is in the tree as
-> `engine/crates/jawn-video`: an RGBA frame, an `Effect` trait, a `Pipeline`
-> and three effects, with unit tests. Nothing decodes, encodes, draws to a GPU
-> or reaches the network yet. The browser paths described in §2 remain the only
-> working ones.
+> **Status:** groundwork and Phase 0 measured, 2026-11-29. The first layer is in
+> the tree as `engine/crates/jawn-video`: an RGBA frame, an `Effect` trait, a
+> `Pipeline` and three effects, with unit tests. Nothing decodes, encodes, draws
+> to a GPU or reaches the network yet. The browser paths described in §2 remain
+> the only working ones. Phase 0's numbers and the backend decision are in
+> `docs/video-engine-phase0.md`.
 >
 > **Entry point:** this document is the design and the measurement plan. The
 > audio engine it must follow is `docs/studio-audio-roadmap.md`; the effect
@@ -166,12 +167,15 @@ machine↔machine.
 | **Pure Rust** (`symphonia` for audio, `dav1d`, `rav1e`, `wgpu`, `tiny-skia`) | Small, permissively licensed, no C ABI, easy cross-compile, memory-safe decoders where they exist | No production-grade H.264/HEVC **decoder** in pure Rust; AV1/VP9 coverage is the strong part; file/container edge cases are real work | Strong for the frame graph, effects and AV1/VP9; not enough alone for the MP4/MKV library |
 | **Hybrid** | Rust frame graph and effects; the browser decodes via WebCodecs/MSE or a constrained ffmpeg/GStreamer subprocess decodes | Two clocks and two codec paths to keep honest; process boundary and IPC; browser support varies | The recommended first step: keep the engine's core pure, put codecs behind an optional backend |
 
-**Recommendation:** pure-Rust core now, plus a **codec backend seam** (ffmpeg
-subprocess first, GStreamer or platform decoders second). The crate in this
-change is the core. A codec backend is an adapter that feeds `Frame` and does
-not leak libav/GStreamer types into effects or plans. The audio engine already
-uses this pattern for ASR: the default crate never links the C library
-(`docs/engine-asr.md:20-38`).
+**Recommendation (updated by Phase 0):** pure-Rust core now, plus a **codec
+backend seam** with **GStreamer first** (LGPL libav/vpx), the ffmpeg subprocess
+as the fallback and debugging path, and platform decoders as the per-machine
+acceleration seam. On the house box GStreamer used less CPU and far less RSS
+than the ffmpeg RGBA path and had a 2–4× faster VP9 first frame; the numbers are
+in `docs/video-engine-phase0.md`. The crate in this change is the core. A codec
+backend is an adapter that feeds `Frame` and does not leak libav/GStreamer types
+into effects or plans. The audio engine already uses this pattern for ASR: the
+default crate never links the C library (`docs/engine-asr.md:20-38`).
 
 ### 3.2 Hardware acceleration
 
@@ -533,19 +537,27 @@ answer, not a reason to start something detached
 
 ## 8. Phased plan
 
-### Phase 0 — research, PoC and the measured decision
+### Phase 0 — research, PoC and the measured decision (done, 2026-11-29)
+
+**Result:** `docs/video-engine-phase0.md`. Three 720p effects run in 4.09 ms
+(p95 4.41); the pipeline is flat at 13.3 MB over 54,000 frames. GStreamer is the
+first backend; H.264 is the live codec, VP9 the file codec; hardware decode is
+absent on the house box. The remaining unmeasured items are listed there.
 
 - This crate: `Frame`, `PixelFormat`, `Effect`, `Pipeline`, `Grayscale`,
   `Mirror`, `Brightness`, unit tests. No decoder, no network, no link into
   `jawn-audio`.
-- Measure the current paths before choosing a backend: ffmpeg MJPEG latency and
-  bytes, Qt WebEngine decode/paint, `getUserMedia` video formats, and the
-  browser's own canvas readback on each house machine.
-- Benchmark the three candidate decode paths on one real 720p and one 1080p
-  file: system decoder, ffmpeg subprocess, GStreamer. Record CPU, memory,
-  glass-to-glass latency and license surface.
-- Gate: three effects at 720p in under 8 ms on the house CPU; a 30-minute
-  loop with no unbounded memory; a written codec/license decision.
+- **Done:** measured the current paths before choosing a backend: ffmpeg MJPEG
+  latency and bytes, Qt WebEngine decode/paint, and the browser's own canvas
+  readback on the house box. `getUserMedia` formats still need a camera.
+- **Done:** benchmarked GStreamer and the ffmpeg subprocess on 720p and 1080p
+  H.264/VP9, recording CPU, memory, first-frame time and license surface. The
+  system/hardware decoder was unavailable on the house box (no `/dev/dri`, the
+  GStreamer `va` plugin exposes 0 features). Glass-to-glass latency still needs
+  a camera and the real desktop view.
+- **Gates met:** three effects at 720p in 4.09 ms (target under 8 ms); RSS flat
+  at 13.3 MB over 54,000 frames (30 minutes at 30 fps); the codec/license
+  decision is written in `docs/video-engine-phase0.md`.
 
 ### Phase 1 — frame graph and effects
 
