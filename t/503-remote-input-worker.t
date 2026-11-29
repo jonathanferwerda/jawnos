@@ -76,6 +76,7 @@ require JawnOS::Manager::Part28;
 	package FakeWSX;
 	sub new { my ($class, $socket) = @_; bless { socket => $socket }, $class }
 	sub is_websocket { defined $_[0]->{'socket'} ? 1 : 0 }
+	sub error { $_[0]->{'error'} }
 	sub res { FakeRes->new(websocket => $_[0]->{'socket'}, code => ($_[0]->{'socket'} ? 101 : 403)) }
 
 	package FakeHTTPX;

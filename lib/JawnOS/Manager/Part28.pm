@@ -899,6 +899,7 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 	# A dial that hangs can be replaced by a later one. The old callback must not
 	# adopt the new socket or the new timers when it finally answers.
 	my $generation = ++$entry->{'dial_generation'};
+	$log->info('remote input socket dialling for ' . ($entry->{'uuid'} || '?') . ' at ' . $manager) if $log && $entry->{'uuid'};
 	my $ua = Mojo::UserAgent->new;
 	my ($secure_manager, $manager_verified) = &subs::peer_secure_url($rm, $manager);
 	if ($manager_verified && &subs::peer_tls_verify($ua)) { $manager = $secure_manager; }
@@ -928,7 +929,7 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 			$entry->{'ready'} = 0;
 			$entry->{'failed_until'} = time + 5;
 			$remote_input_ws_failed{$key} = time + 5;
-			$log->info('remote input socket declined for ' . ($entry->{'uuid'} || '?') . ' code=' . ($tx && $tx->res->code ? $tx->res->code : 'none'));
+			$log->info('remote input socket declined for ' . ($entry->{'uuid'} || '?') . ' code=' . ($tx && $tx->res->code ? $tx->res->code : 'none') . ($tx && $tx->error ? ' (' . ($tx->error->{'message'} // '') . ')' : ''));
 			# the queue still has to move while the socket cools off
 			&remote_input_http_flush($entry, $rm);
 			return;
@@ -1093,11 +1094,15 @@ sub remote_input_worker($req) {
 	my $uuid = $req->{'remote_uuid'} || '';
 	return 0 unless length $uuid;
 	my $rm = &remote_input_machine($uuid);
-	return 0 unless $rm && $rm->{'uuid'} && $rm->{'manager'};
+	unless ($rm && $rm->{'uuid'} && $rm->{'manager'}) {
+		$log->info('remote input worker: no machine for ' . $uuid) if $log;
+		return 0;
+	}
 	my $events = $req->{'events'};
 	$events = eval { decode_json $events } unless ref $events eq 'ARRAY';
 	$events = [] unless ref $events eq 'ARRAY';
 	return 0 unless @{$events};
+	$log->info('remote input worker: ' . scalar(@{$events}) . ' event(s) for ' . $uuid) if $log && !$remote_input_ws{&remote_input_socket_key($rm)};
 	return 1 if &remote_input_socket_for($rm, $req->{'browser_tab_id'}, $events);
 	my $entry = $remote_input_ws{&remote_input_socket_key($rm)};
 	&remote_input_http_flush($entry, $rm) if $entry;
@@ -1123,6 +1128,7 @@ sub remote_input_send($data) {
 		});
 	};
 	return { ok => 1, queued => 1, socket => 1 } if $forwarded;
+	$log->info('remote input: no websocket worker; using the signed route for ' . $uuid) if $log;
 	my $result = &remote_input_http($rm, $events);
 	$result->{'socket'} = 0 if ref $result eq 'HASH';
 	return $result;
