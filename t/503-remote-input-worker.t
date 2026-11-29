@@ -196,31 +196,30 @@ sub read_source {
 	}
 }
 
-# --- the batch is forwarded as a control frame, never as a page frame ------
+# --- a young dial holds the batch; a refused peer takes the signed route ---
 {
 	local @Websocket::sent = ();
-	local $Websocket::accepted = 1;
+	my @handed;
 	local *Manager::remote_input_machine = sub { return { uuid => 'peer-3', manager => 'https://10.0.0.7:45545/manager' } };
-	local *Manager::remote_input_http = sub { die 'the forward succeeded; HTTP must not run' };
+	local *Manager::remote_input_socket_for = sub { push @handed, [ @_ ]; return 0 };
+	local *Manager::remote_input_http = sub { die 'a young dial holds the batch; HTTP must not send it twice' };
 	my $result = Manager::remote_input_send({
 		uuid => 'peer-3', browser_tab_id => 'tab-3',
 		events => [ { t => 'move_rel', dx => 1, dy => 2 } ],
 	});
-	is($result->{'queued'}, 1, 'a forwarded batch is queued for the worker');
-	is($result->{'socket'}, 1, 'on the socket path');
-	my ($forward) = @Websocket::sent;
-	is($forward->[0], 'server', 'the worker bus takes it');
-	is($forward->[1]->{'type'}, 'remote_input_exec', 'as a control frame');
-	is($forward->[1]->{'remote_uuid'}, 'peer-3', 'for the selected peer');
-	is($forward->[1]->{'browser_tab_id'}, 'tab-3', 'and names the tab that sent it');
-	is($forward->[1]->{'events'}, encode_json([ { t => 'move_rel', dx => 1, dy => 2 } ]), 'the batch travels as JSON');
+	is($result->{'queued'}, 1, 'a batch held by a young dial is queued');
+	is($result->{'socket'}, 0, 'and reported as not yet on the socket');
+	is($handed[0]->[0]->{'uuid'}, 'peer-3', 'the peer is handed to the local dial');
+	is($handed[0]->[1], 'tab-3', 'with the tab that sent it');
+	is($handed[0]->[2], encode_json([ { t => 'move_rel', dx => 1, dy => 2 } ]), 'and the batch as JSON');
+	is(scalar @Websocket::sent, 0, 'nothing is forwarded to another process');
 }
 
-# --- no worker listening means the signed route, reported as socket 0 ------
+# --- a peer with no socket right now uses the signed route ------------------
 {
 	local @Websocket::sent = ();
-	local $Websocket::accepted = 0;
 	local *Manager::remote_input_machine = sub { return { uuid => 'peer-4', manager => 'https://10.0.0.8:45545/manager' } };
+	local *Manager::remote_input_socket_for = sub { return -1 };
 	local *Manager::remote_input_http = sub { return { ok => 1, applied => 1, backend => 'dotool' } };
 	my $result = Manager::remote_input_send({ uuid => 'peer-4', events => [ { t => 'key', k => 'a' } ] });
 	is($result->{'socket'}, 0, 'the signed route is reported as socket 0');
@@ -266,8 +265,8 @@ sub read_source {
 		'the sender returns a control frame to the websocket worker before any page delivery');
 	like($boot, qr/remote_input_exec.*?Manager::remote_input_worker.*?next;/s,
 		'the websocket worker claims the frame and does not push it to a page');
-	like($part28, qr/sub remote_input_send.*?Websocket::send\('server'.*?remote_input_exec.*?remote_input_http\(/s,
-		'remote_input_send forwards first and falls back to HTTP only after');
+	like($part28, qr/sub remote_input_send.*?remote_input_socket_for.*?if \$state == 1.*?remote_input_http\(/s,
+		'remote_input_send dials locally and falls back to the signed route only when the socket is down');
 	like($part28, qr/'remote input socket ready for '/, 'the ready log line is kept for the live check');
 }
 

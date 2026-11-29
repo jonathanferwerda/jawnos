@@ -296,10 +296,10 @@ like($part28, qr/move_rel[\s\S]{0,400}?remote_input_clamp_delta/,
 	'relative moves are summed on the peer');
 like($part28, qr/Mojo::IOLoop->recurring\(5/, 'the control socket sends a keepalive');
 like($part28, qr/\$now - \$entry->\{'dialing_at'\} > 10/, 'a stale control-socket dial is retried');
-like($part28, qr/Websocket::send\('server'[\s\S]{0,200}?remote_input_exec/,
-	'the batch is handed to the websocket worker that keeps the socket');
+like($part28, qr/sub remote_input_send[\s\S]{0,900}?remote_input_socket_for[\s\S]{0,400}?remote_input_http/,
+	'the batch dials in the worker that serves the page and falls back to the signed route');
 like($part28, qr/sub remote_input_queue[\s\S]{0,400}?480/,
-	'and held in a bounded queue until the peer says hello');
+	'and is held in a bounded queue until the peer says hello');
 like($part28, qr/REMOTE_IMAGE_MAX/, 'a clipboard image is bounded');
 like(source('public/js/manager/network/02_tabs_bluetooth_remote.js'), qr/jawnosRemoteInputRelease/,
 	'closing the accordion lets go of the hold');

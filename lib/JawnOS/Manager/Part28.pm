@@ -1033,8 +1033,8 @@ sub remote_input_socket_for($rm, $browser_tab_id, $events) {
 	my $entry = $remote_input_ws{$key};
 	if ($entry) {
 		$entry->{'browser_tab_id'} = $browser_tab_id if $browser_tab_id;
-		&remote_input_queue($entry, $events);
 		if ($entry->{'ready'} && $entry->{'socket'}) {
+			&remote_input_queue($entry, $events);
 			&remote_input_socket_flush($entry);
 			return 1;
 		}
@@ -1043,11 +1043,17 @@ sub remote_input_socket_for($rm, $browser_tab_id, $events) {
 		# cooldown, and the queue is carried in the meantime.
 		my $now = time;
 		if (!$entry->{'dialing_at'} || $now - $entry->{'dialing_at'} > 10) {
-			&remote_input_socket_dial($rm, $key, $entry) unless ($entry->{'failed_until'} || 0) > $now;
+			# A peer that just refused is not asked again yet: this batch goes
+			# over the signed route and is not also left in the queue.
+			return -1 if ($entry->{'failed_until'} || 0) > $now;
+			&remote_input_queue($entry, $events);
+			&remote_input_socket_dial($rm, $key, $entry);
+			return 0;
 		}
+		&remote_input_queue($entry, $events);
 		return 0;
 	}
-	return 0 if &remote_input_socket_cooling($key);
+	return -1 if &remote_input_socket_cooling($key);
 	$entry = $remote_input_ws{$key} = {
 		uuid => $rm->{'uuid'} || '',
 		browser_tab_id => $browser_tab_id || '',
@@ -1136,19 +1142,16 @@ sub remote_input_send($data) {
 	my $events = $data->{'events'};
 	$events = encode_json($events) if ref $events eq 'ARRAY';
 	$events = '[]' unless defined $events && length $events;
-	# The websocket worker is the process whose loop survives this batch, so it
-	# holds the peer's control socket. Forwarding returns false only when no
-	# worker is listening (between boots); then the signed route carries it.
-	my $forwarded = eval {
-		&Websocket::send('server', {
-			type => 'remote_input_exec',
-			remote_uuid => $uuid,
-			browser_tab_id => $data->{'browser_tab_id'},
-			events => $events,
-		});
-	};
-	return { ok => 1, queued => 1, socket => 1 } if $forwarded;
-	$log->info('remote input: no websocket worker; using the signed route for ' . $uuid) if $log;
+	# The browser's own manager socket is served by one long-lived worker, and
+	# that is the process whose loop keeps this peer's control socket. Dialling
+	# here means the callback belongs to a worker that is still there when the
+	# peer answers (a request worker's dial was gone before its hello).
+	my $state = &remote_input_socket_for($rm, $data->{'browser_tab_id'}, $events);
+	return { ok => 1, queued => 1, socket => 1 } if $state == 1;
+	# A young dial already holds this batch and will flush it on hello (or on
+	# the signed route if the dial gives up), so sending it here too would
+	# apply it twice.
+	return { ok => 1, queued => 1, socket => 0 } if $state == 0;
 	my $result = &remote_input_http($rm, $events);
 	$result->{'socket'} = 0 if ref $result eq 'HASH';
 	return $result;
