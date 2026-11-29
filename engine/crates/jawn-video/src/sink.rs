@@ -1,20 +1,26 @@
 //! Where frames go.
 //!
-//! A [`Sink`] is the back of the frame graph. The first real sink is a PNG file
-//! writer so a plan can be eyeballed without a decoder or a network: it writes
-//! one image per frame into a directory, using only the standard library.
+//! A [`Sink`] is the back of the frame graph. Two sinks live here: a PNG file
+//! writer, so a plan can be eyeballed without a decoder, and a loopback preview
+//! that streams raw RGBA frames to one local client. Both use only the standard
+//! library.
 //!
-//! The encoder is a deliberately small PNG: RGBA8, filter type 0 on every row,
+//! The PNG encoder is deliberately small: RGBA8, filter type 0 on every row,
 //! and a zlib stream made of stored (uncompressed) DEFLATE blocks. That is the
 //! simplest stream a PNG reader accepts, and it keeps this crate dependency-free;
 //! a later sink can add a real encoder behind the same trait.
 //!
-//! A future preview or broadcast sink implements [`Sink`] the same way. The
-//! GStreamer encoder is an adapter, not part of this module.
+//! [`PreviewSink`] is the first loopback shape from `docs/video-engine.md` §4.4:
+//! a fixed 32-byte header and the frame's pixels, raw. A WebSocket adapter and a
+//! compressed broadcast sink implement [`Sink`] the same way; the GStreamer
+//! encoder is an adapter, not part of this module.
 
 use std::fmt;
 use std::fs;
+use std::io::Write;
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::{Frame, PixelFormat, BYTES_PER_PIXEL};
 
@@ -250,6 +256,199 @@ fn adler32(bytes: &[u8]) -> u32 {
     (b << 16) | a
 }
 
+/// The four-byte magic every preview frame starts with.
+pub const PREVIEW_MAGIC: [u8; 4] = *b"JVID";
+
+/// The preview framing version. A reader rejects a version it does not know.
+pub const PREVIEW_VERSION: u16 = 1;
+
+/// Bytes before a preview frame's pixels.
+pub const PREVIEW_HEADER_LEN: usize = 32;
+
+/// The fixed 32-byte header in front of one preview frame.
+///
+/// The layout is big-endian and fixed width: magic, version, flags, width,
+/// height, stride, sequence and the frame's nanosecond `pts`. It is the raw
+/// RGBA loopback shape from `docs/video-engine.md` §4.4 — simple enough for a
+/// browser adapter to read without a container parser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewHeader {
+    /// Visible width in pixels.
+    pub width: u32,
+    /// Visible height in pixels.
+    pub height: u32,
+    /// Bytes per row, matching [`Frame::stride`].
+    pub stride: u32,
+    /// The frame's ordinal on this sink, starting at zero.
+    pub sequence: u32,
+    /// The frame's presentation timestamp in nanoseconds.
+    pub pts: i64,
+}
+
+impl PreviewHeader {
+    /// Encode the header for the wire.
+    pub fn to_bytes(self) -> [u8; PREVIEW_HEADER_LEN] {
+        let mut out = [0u8; PREVIEW_HEADER_LEN];
+        out[0..4].copy_from_slice(&PREVIEW_MAGIC);
+        out[4..6].copy_from_slice(&PREVIEW_VERSION.to_be_bytes());
+        // 6..8 are flags, reserved and zero for now.
+        out[8..12].copy_from_slice(&self.width.to_be_bytes());
+        out[12..16].copy_from_slice(&self.height.to_be_bytes());
+        out[16..20].copy_from_slice(&self.stride.to_be_bytes());
+        out[20..24].copy_from_slice(&self.sequence.to_be_bytes());
+        out[24..32].copy_from_slice(&self.pts.to_be_bytes());
+        out
+    }
+
+    /// Decode a header, rejecting a bad magic or an unknown version.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, SinkError> {
+        if bytes.len() < PREVIEW_HEADER_LEN {
+            return Err(SinkError::InvalidFrame(format!(
+                "preview header needs {PREVIEW_HEADER_LEN} bytes, got {}",
+                bytes.len()
+            )));
+        }
+        if &bytes[0..4] != &PREVIEW_MAGIC {
+            return Err(SinkError::InvalidFrame(
+                "preview header magic is not JVID".to_string(),
+            ));
+        }
+        let version = u16::from_be_bytes([bytes[4], bytes[5]]);
+        if version != PREVIEW_VERSION {
+            return Err(SinkError::InvalidFrame(format!(
+                "preview header version {version} is not {PREVIEW_VERSION}"
+            )));
+        }
+        Ok(Self {
+            width: u32::from_be_bytes(bytes[8..12].try_into().expect("four bytes")),
+            height: u32::from_be_bytes(bytes[12..16].try_into().expect("four bytes")),
+            stride: u32::from_be_bytes(bytes[16..20].try_into().expect("four bytes")),
+            sequence: u32::from_be_bytes(bytes[20..24].try_into().expect("four bytes")),
+            pts: i64::from_be_bytes(bytes[24..32].try_into().expect("eight bytes")),
+        })
+    }
+
+    /// The number of pixel bytes that follow, or `None` on overflow.
+    pub fn frame_len(self) -> Option<usize> {
+        (self.stride as usize).checked_mul(self.height as usize)
+    }
+}
+
+/// A best-effort loopback preview: one client, raw RGBA frames.
+///
+/// The sink binds `127.0.0.1`; a connected client receives a [`PreviewHeader`]
+/// then the frame's `stride * height` bytes. Raw RGBA is the first loopback
+/// shape in the design (§4.4) because loopback has the bandwidth and it needs
+/// no encoder. A slow or dead client never stops the graph: the frame is
+/// dropped, the client is released, and the next client may attach. A
+/// WebSocket adapter can wrap this framing later without changing the graph.
+pub struct PreviewSink {
+    listener: TcpListener,
+    client: Option<TcpStream>,
+    sequence: u32,
+    finished: bool,
+}
+
+impl PreviewSink {
+    /// Bind `127.0.0.1:port`; port `0` asks the OS for a free one.
+    pub fn bind(port: u16) -> Result<Self, SinkError> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| {
+            SinkError::Io(format!("bind preview on 127.0.0.1:{port}: {error}"))
+        })?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|error| SinkError::Io(format!("preview listener: {error}")))?;
+        Ok(Self {
+            listener,
+            client: None,
+            sequence: 0,
+            finished: false,
+        })
+    }
+
+    /// Bind a free loopback port.
+    pub fn bind_loopback() -> Result<Self, SinkError> {
+        Self::bind(0)
+    }
+
+    /// The address a client should connect to.
+    pub fn local_addr(&self) -> Result<SocketAddr, SinkError> {
+        self.listener
+            .local_addr()
+            .map_err(|error| SinkError::Io(format!("preview address: {error}")))
+    }
+
+    /// True while a client is attached.
+    pub fn has_client(&self) -> bool {
+        self.client.is_some()
+    }
+
+    /// The sequence number the next written frame will carry.
+    pub fn sequence(&self) -> u32 {
+        self.sequence
+    }
+
+    /// Accept a pending client, if any. Returns whether one is attached.
+    ///
+    /// The listener is non-blocking, so a caller that wants to wait can poll
+    /// this until it returns `true`. [`Sink::write`] calls it once per frame.
+    pub fn accept_client(&mut self) -> Result<bool, SinkError> {
+        match self.listener.accept() {
+            Ok((stream, _)) => {
+                let _ = stream.set_nodelay(true);
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+                self.client = Some(stream);
+                Ok(true)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                Ok(self.client.is_some())
+            }
+            Err(error) => Err(SinkError::Io(format!("preview accept: {error}"))),
+        }
+    }
+}
+
+impl Sink for PreviewSink {
+    fn name(&self) -> &'static str {
+        "preview"
+    }
+
+    fn write(&mut self, frame: &Frame) -> Result<(), SinkError> {
+        if self.finished {
+            return Err(SinkError::AlreadyFinished);
+        }
+        self.accept_client()?;
+        let stride = u32::try_from(frame.stride())
+            .map_err(|_| SinkError::InvalidFrame("stride exceeds u32".to_string()))?;
+        let Some(client) = self.client.as_mut() else {
+            return Ok(());
+        };
+        let header = PreviewHeader {
+            width: frame.width(),
+            height: frame.height(),
+            stride,
+            sequence: self.sequence,
+            pts: frame.pts(),
+        };
+        let result = client
+            .write_all(&header.to_bytes())
+            .and_then(|_| client.write_all(frame.data()));
+        if result.is_err() {
+            // A preview is best effort: drop the client and keep rendering.
+            self.client = None;
+            return Ok(());
+        }
+        self.sequence = self.sequence.wrapping_add(1);
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), SinkError> {
+        self.finished = true;
+        self.client = None;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,5 +576,69 @@ mod tests {
         let sink = PngFileSink::new("/tmp/jawn-video-paths", "shot");
         assert_eq!(sink.path_for(0), Path::new("/tmp/jawn-video-paths/shot_000000.png"));
         assert_eq!(sink.path_for(41), Path::new("/tmp/jawn-video-paths/shot_000041.png"));
+    }
+
+    #[test]
+    fn a_preview_header_round_trips_and_rejects_a_bad_magic() {
+        let header = PreviewHeader {
+            width: 1280,
+            height: 720,
+            stride: 5120,
+            sequence: 7,
+            pts: 1_000_000,
+        };
+        let bytes = header.to_bytes();
+        assert_eq!(PreviewHeader::from_bytes(&bytes), Ok(header));
+        assert_eq!(header.frame_len(), Some(5120 * 720));
+
+        let mut bad = bytes;
+        bad[0] = b'X';
+        assert!(PreviewHeader::from_bytes(&bad).is_err());
+    }
+
+    #[test]
+    fn the_preview_sink_streams_a_framed_frame_over_loopback() {
+        use std::io::Read;
+        use std::time::Duration;
+
+        let mut sink = PreviewSink::bind_loopback().expect("bind a preview");
+        let addr = sink.local_addr().expect("the bound address");
+        let mut client = TcpStream::connect(addr).expect("connect to the preview");
+        client.set_read_timeout(Some(Duration::from_secs(2))).ok();
+
+        let mut attached = false;
+        for _ in 0..200 {
+            if sink.accept_client().expect("accept the client") {
+                attached = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(attached, "the loopback client attached");
+
+        let frame = sample_frame();
+        sink.write(&frame).expect("write a frame");
+        assert_eq!(sink.sequence(), 1);
+
+        let mut header = [0u8; PREVIEW_HEADER_LEN];
+        client.read_exact(&mut header).expect("read the header");
+        let header = PreviewHeader::from_bytes(&header).expect("parse the header");
+        assert_eq!(header.width, 3);
+        assert_eq!(header.height, 2);
+        assert_eq!(header.stride, 12);
+        assert_eq!(header.sequence, 0);
+        assert_eq!(header.pts, 0);
+
+        let mut data = vec![0u8; header.frame_len().expect("a bounded frame")];
+        client.read_exact(&mut data).expect("read the pixels");
+        assert_eq!(&data, frame.data());
+    }
+
+    #[test]
+    fn a_preview_write_with_no_client_is_a_no_op() {
+        let mut sink = PreviewSink::bind_loopback().expect("bind a preview");
+        sink.write(&sample_frame()).expect("no client is not an error");
+        assert_eq!(sink.sequence(), 0);
+        assert!(!sink.has_client());
     }
 }

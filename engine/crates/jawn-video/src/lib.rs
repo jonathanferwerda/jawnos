@@ -12,8 +12,9 @@
 //!
 //! * Phase 0 — this crate, its tests, and the measurements.
 //! * Phase 1 — first slice in this tree: [`FrameContext`], [`Source`]/[`Sink`],
-//!   [`TestPatternSource`], [`PngFileSink`] and [`VideoPlan`]. Still to come:
-//!   the GStreamer file source, the engine `video` command and the browser
+//!   [`TestPatternSource`], [`PngFileSink`], [`PreviewSink`], the pixel-preserving
+//!   effect catalogue and [`VideoPlan`]. Still to come: the GStreamer file
+//!   source (behind a `gst` feature), the engine `video` command and the browser
 //!   consumer.
 //! * Phase 2 — Music playback to the browser with the audio clock.
 //! * Phase 3 — signed broadcast to `remote_machines`.
@@ -42,7 +43,10 @@ pub use plan::{
     is_known_effect, ControlChange, DroppedEffect, Insert, PlanProblem, PlanRepair, VideoPlan,
     BRIGHTNESS_MAX, BRIGHTNESS_MIN, SUPPORTED_EFFECTS,
 };
-pub use sink::{encode_png, PngFileSink, Sink, SinkError};
+pub use sink::{
+    encode_png, PngFileSink, PreviewHeader, PreviewSink, Sink, SinkError, PREVIEW_HEADER_LEN,
+    PREVIEW_MAGIC, PREVIEW_VERSION,
+};
 pub use source::{FrameRate, Source, SourceError, SourceInfo, TestPattern, TestPatternSource};
 
 /// Bytes in one RGBA8 pixel.
@@ -446,6 +450,545 @@ impl Effect for Brightness {
     }
 }
 
+/// Pivot contrast: stretch each channel away from `pivot` by `amount` percent.
+///
+/// `amount` is clamped to `-100..=100` when built. `0` is the identity, `100`
+/// doubles the distance from the pivot, and `-100` flattens everything to the
+/// pivot. Alpha is preserved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Contrast {
+    amount: i16,
+    pivot: u8,
+}
+
+impl Contrast {
+    /// Build the effect with a percentage amount and a `0..=255` pivot.
+    pub fn new(amount: i16, pivot: u8) -> Self {
+        Self {
+            amount: amount.clamp(-100, 100),
+            pivot,
+        }
+    }
+
+    /// The percentage this effect applies.
+    pub fn amount(&self) -> i16 {
+        self.amount
+    }
+
+    /// The level the contrast pivots around.
+    pub fn pivot(&self) -> u8 {
+        self.pivot
+    }
+}
+
+impl Default for Contrast {
+    fn default() -> Self {
+        Self {
+            amount: 0,
+            pivot: 128,
+        }
+    }
+}
+
+impl Effect for Contrast {
+    fn name(&self) -> &'static str {
+        "contrast"
+    }
+
+    fn apply(&self, frame: &mut Frame) {
+        let factor = 100 + i32::from(self.amount);
+        let pivot = i32::from(self.pivot);
+        for y in 0..frame.height {
+            for pixel in frame.visible_row_mut(y).chunks_exact_mut(BYTES_PER_PIXEL) {
+                for channel in 0..3 {
+                    let value = i32::from(pixel[channel]);
+                    pixel[channel] =
+                        ((value - pivot) * factor / 100 + pivot).clamp(0, 255) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Luma-preserving saturation.
+///
+/// `amount` is clamped to `-100..=100` when built. `-100` leaves only the Rec.
+/// 709 luma, `0` is the identity, and `100` doubles the distance from it.
+/// Alpha is preserved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Saturation {
+    amount: i16,
+}
+
+impl Saturation {
+    /// Build the effect with a percentage amount.
+    pub fn new(amount: i16) -> Self {
+        Self {
+            amount: amount.clamp(-100, 100),
+        }
+    }
+
+    /// The percentage this effect applies.
+    pub fn amount(&self) -> i16 {
+        self.amount
+    }
+}
+
+impl Effect for Saturation {
+    fn name(&self) -> &'static str {
+        "saturation"
+    }
+
+    fn apply(&self, frame: &mut Frame) {
+        let factor = 100 + i32::from(self.amount);
+        for y in 0..frame.height {
+            for pixel in frame.visible_row_mut(y).chunks_exact_mut(BYTES_PER_PIXEL) {
+                let luma = i32::from(rec709_luma(pixel[0], pixel[1], pixel[2]));
+                for channel in 0..3 {
+                    let value = i32::from(pixel[channel]);
+                    pixel[channel] = (luma + (value - luma) * factor / 100).clamp(0, 255) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Rotate hue by `degrees`, keeping the RGB cube's luminance response.
+///
+/// The rotation matrix is the one the SVG `feColorMatrix` hue-rotate defines,
+/// held in Q12 fixed point so the pixel path stays integer. `degrees` is
+/// clamped to `-180..=180` when built. Alpha is preserved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hue {
+    matrix: [[i32; 3]; 3],
+    degrees: i16,
+}
+
+impl Hue {
+    /// Build the effect with a rotation in degrees.
+    pub fn new(degrees: i16) -> Self {
+        let degrees = degrees.clamp(-180, 180);
+        let angle = f64::from(degrees).to_radians();
+        let (sin, cos) = angle.sin_cos();
+        let q = |value: f64| (value * 4096.0).round() as i32;
+        let matrix = [
+            [
+                q(0.213 + cos * 0.787 - sin * 0.213),
+                q(0.715 - cos * 0.715 - sin * 0.715),
+                q(0.072 - cos * 0.072 + sin * 0.928),
+            ],
+            [
+                q(0.213 - cos * 0.213 + sin * 0.143),
+                q(0.715 + cos * 0.285 + sin * 0.140),
+                q(0.072 - cos * 0.072 - sin * 0.283),
+            ],
+            [
+                q(0.213 - cos * 0.213 - sin * 0.787),
+                q(0.715 - cos * 0.715 + sin * 0.715),
+                q(0.072 + cos * 0.928 + sin * 0.072),
+            ],
+        ];
+        Self { matrix, degrees }
+    }
+
+    /// The rotation this effect applies.
+    pub fn degrees(&self) -> i16 {
+        self.degrees
+    }
+}
+
+impl Default for Hue {
+    fn default() -> Self {
+        Self::new(0)
+    }
+}
+
+impl Effect for Hue {
+    fn name(&self) -> &'static str {
+        "hue"
+    }
+
+    fn apply(&self, frame: &mut Frame) {
+        let matrix = &self.matrix;
+        for y in 0..frame.height {
+            for pixel in frame.visible_row_mut(y).chunks_exact_mut(BYTES_PER_PIXEL) {
+                let r = i32::from(pixel[0]);
+                let g = i32::from(pixel[1]);
+                let b = i32::from(pixel[2]);
+                let out_r = (matrix[0][0] * r + matrix[0][1] * g + matrix[0][2] * b + 2048) >> 12;
+                let out_g = (matrix[1][0] * r + matrix[1][1] * g + matrix[1][2] * b + 2048) >> 12;
+                let out_b = (matrix[2][0] * r + matrix[2][1] * g + matrix[2][2] * b + 2048) >> 12;
+                pixel[0] = out_r.clamp(0, 255) as u8;
+                pixel[1] = out_g.clamp(0, 255) as u8;
+                pixel[2] = out_b.clamp(0, 255) as u8;
+            }
+        }
+    }
+}
+
+/// Lift or cut shadows, midtones and highlights independently.
+///
+/// Each control is an additive amount clamped to `-255..=255`. A pixel's luma
+/// picks the three weights, which sum to 128, so the result is a simple
+/// deterministic weighted average and not a gamma curve. Alpha is preserved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ColorBalance {
+    low: i16,
+    mid: i16,
+    high: i16,
+}
+
+impl ColorBalance {
+    /// Build the effect from three additive amounts.
+    pub fn new(low: i16, mid: i16, high: i16) -> Self {
+        Self {
+            low: low.clamp(-255, 255),
+            mid: mid.clamp(-255, 255),
+            high: high.clamp(-255, 255),
+        }
+    }
+
+    /// The shadow amount.
+    pub fn low(&self) -> i16 {
+        self.low
+    }
+
+    /// The midtone amount.
+    pub fn mid(&self) -> i16 {
+        self.mid
+    }
+
+    /// The highlight amount.
+    pub fn high(&self) -> i16 {
+        self.high
+    }
+}
+
+impl Effect for ColorBalance {
+    fn name(&self) -> &'static str {
+        "color_balance"
+    }
+
+    fn apply(&self, frame: &mut Frame) {
+        let low = i32::from(self.low);
+        let mid = i32::from(self.mid);
+        let high = i32::from(self.high);
+        for y in 0..frame.height {
+            for pixel in frame.visible_row_mut(y).chunks_exact_mut(BYTES_PER_PIXEL) {
+                let luma = i32::from(rec709_luma(pixel[0], pixel[1], pixel[2]));
+                let low_w = (128 - luma).clamp(0, 128);
+                let high_w = (luma - 128).clamp(0, 127);
+                let mid_w = 128 - low_w - high_w;
+                let delta = (low_w * low + mid_w * mid + high_w * high) / 128;
+                for channel in 0..3 {
+                    pixel[channel] = (i32::from(pixel[channel]) + delta).clamp(0, 255) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Unsharp mask: add `amount` percent of each pixel's distance from its 3x3
+/// neighbour average. `amount` is clamped to `0..=100`; `0` is the identity.
+///
+/// The effect needs the untouched picture, so it copies the frame once per
+/// call. Alpha is preserved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sharpen {
+    amount: u8,
+}
+
+impl Sharpen {
+    /// Build the effect with a percentage amount.
+    pub fn new(amount: u8) -> Self {
+        Self {
+            amount: amount.min(100),
+        }
+    }
+
+    /// The percentage this effect applies.
+    pub fn amount(&self) -> u8 {
+        self.amount
+    }
+}
+
+impl Effect for Sharpen {
+    fn name(&self) -> &'static str {
+        "sharpen"
+    }
+
+    fn apply(&self, frame: &mut Frame) {
+        if self.amount == 0 {
+            return;
+        }
+        let width = frame.width;
+        let height = frame.height;
+        let stride = frame.stride;
+        if width == 0 || height == 0 {
+            return;
+        }
+        let source = frame.data.clone();
+        let amount = i32::from(self.amount);
+        for y in 0..height {
+            let row = frame.visible_row_mut(y);
+            let y0 = y.saturating_sub(1);
+            let y1 = (y + 1).min(height - 1);
+            for x in 0..width {
+                let x0 = x.saturating_sub(1);
+                let x1 = (x + 1).min(width - 1);
+                for channel in 0..3 {
+                    let mut sum = 0u32;
+                    let mut count = 0u32;
+                    for ny in y0..=y1 {
+                        for nx in x0..=x1 {
+                            sum += u32::from(
+                                source[ny as usize * stride + nx as usize * BYTES_PER_PIXEL + channel],
+                            );
+                            count += 1;
+                        }
+                    }
+                    let blur = (sum / count) as i32;
+                    let original = i32::from(
+                        source[y as usize * stride + x as usize * BYTES_PER_PIXEL + channel],
+                    );
+                    let value = original + (original - blur) * amount / 100;
+                    row[x as usize * BYTES_PER_PIXEL + channel] = value.clamp(0, 255) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// A separable box blur of `radius` pixels. `radius` is clamped to `0..=64`;
+/// `0` is the identity. Edges are clamped, so the picture's size never changes.
+///
+/// The effect needs a scratch buffer for the separable pass, so it allocates
+/// one buffer per call. Alpha is blurred with the colour channels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Blur {
+    radius: u8,
+}
+
+impl Blur {
+    /// Build the effect with a pixel radius.
+    pub fn new(radius: u8) -> Self {
+        Self {
+            radius: radius.min(64),
+        }
+    }
+
+    /// The radius in pixels.
+    pub fn radius(&self) -> u8 {
+        self.radius
+    }
+}
+
+impl Effect for Blur {
+    fn name(&self) -> &'static str {
+        "blur"
+    }
+
+    fn apply(&self, frame: &mut Frame) {
+        if self.radius == 0 {
+            return;
+        }
+        let width = frame.width;
+        let height = frame.height;
+        let stride = frame.stride;
+        if width == 0 || height == 0 {
+            return;
+        }
+        let radius = i32::from(self.radius);
+        let divisor = (2 * radius + 1) as u32;
+        let source = frame.data.clone();
+        let mut horizontal = vec![0u8; stride * height as usize];
+
+        for y in 0..height {
+            let base = y as usize * stride;
+            for x in 0..width {
+                for channel in 0..BYTES_PER_PIXEL {
+                    let mut sum = 0u32;
+                    for dx in -radius..=radius {
+                        let nx = (x as i32 + dx).clamp(0, width as i32 - 1) as usize;
+                        sum += u32::from(source[base + nx * BYTES_PER_PIXEL + channel]);
+                    }
+                    horizontal[base + x as usize * BYTES_PER_PIXEL + channel] =
+                        (sum / divisor) as u8;
+                }
+            }
+        }
+
+        for y in 0..height {
+            let row = frame.visible_row_mut(y);
+            for x in 0..width {
+                for channel in 0..BYTES_PER_PIXEL {
+                    let mut sum = 0u32;
+                    for dy in -radius..=radius {
+                        let ny = (y as i32 + dy).clamp(0, height as i32 - 1) as usize;
+                        sum += u32::from(
+                            horizontal[ny * stride + x as usize * BYTES_PER_PIXEL + channel],
+                        );
+                    }
+                    row[x as usize * BYTES_PER_PIXEL + channel] = (sum / divisor) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Darken the picture toward its corners.
+///
+/// `amount` is the maximum darkening percentage and `radius` is the percentage
+/// of the half-diagonal where darkening begins; both are clamped to `0..=100`.
+/// `amount = 0` is the identity. Alpha is preserved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Vignette {
+    amount: u8,
+    radius: u8,
+}
+
+impl Vignette {
+    /// Build the effect with a darkening amount and a start radius.
+    pub fn new(amount: u8, radius: u8) -> Self {
+        Self {
+            amount: amount.min(100),
+            radius: radius.min(100),
+        }
+    }
+
+    /// The maximum darkening percentage.
+    pub fn amount(&self) -> u8 {
+        self.amount
+    }
+
+    /// Where darkening begins, as a percentage of the half-diagonal.
+    pub fn radius(&self) -> u8 {
+        self.radius
+    }
+}
+
+impl Default for Vignette {
+    fn default() -> Self {
+        Self {
+            amount: 0,
+            radius: 50,
+        }
+    }
+}
+
+impl Effect for Vignette {
+    fn name(&self) -> &'static str {
+        "vignette"
+    }
+
+    fn apply(&self, frame: &mut Frame) {
+        if self.amount == 0 {
+            return;
+        }
+        let width = frame.width as i64;
+        let height = frame.height as i64;
+        if width == 0 || height == 0 {
+            return;
+        }
+        let half_x = width - 1;
+        let half_y = height - 1;
+        let max_d2 = half_x * half_x + half_y * half_y;
+        if max_d2 == 0 {
+            return;
+        }
+        let radius = i64::from(self.radius);
+        let amount = i64::from(self.amount);
+        let span = 100 - radius;
+        let visible_width = frame.width;
+        for y in 0..frame.height {
+            let dy = 2 * i64::from(y) - half_y;
+            let row = frame.visible_row_mut(y);
+            for x in 0..visible_width {
+                let dx = 2 * i64::from(x) - half_x;
+                let t = (dx * dx + dy * dy) * 100 / max_d2;
+                if t <= radius {
+                    continue;
+                }
+                let drop = if span == 0 {
+                    amount
+                } else {
+                    amount * (t - radius) / span
+                };
+                let scale = (100 - drop).clamp(0, 100) as u32;
+                let base = x as usize * BYTES_PER_PIXEL;
+                for channel in 0..3 {
+                    row[base + channel] = (u32::from(row[base + channel]) * scale / 100) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Add deterministic film grain.
+///
+/// `amount` is clamped to `0..=100`; `0` is the identity. The noise is a hash
+/// of the pixel's coordinates and the frame's `pts`, so the same frame always
+/// looks the same and two runs never disagree. Alpha is preserved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Grain {
+    amount: u8,
+}
+
+impl Grain {
+    /// Build the effect with a percentage amount.
+    pub fn new(amount: u8) -> Self {
+        Self {
+            amount: amount.min(100),
+        }
+    }
+
+    /// The grain strength.
+    pub fn amount(&self) -> u8 {
+        self.amount
+    }
+}
+
+impl Effect for Grain {
+    fn name(&self) -> &'static str {
+        "grain"
+    }
+
+    fn apply(&self, frame: &mut Frame) {
+        if self.amount == 0 {
+            return;
+        }
+        let width = frame.width;
+        let height = frame.height;
+        let stride = frame.stride;
+        let pts = frame.pts;
+        let amount = i32::from(self.amount);
+        for y in 0..height {
+            for x in 0..width {
+                let delta = noise_at(x, y, pts) * amount / 32768;
+                if delta == 0 {
+                    continue;
+                }
+                let base = y as usize * stride + x as usize * BYTES_PER_PIXEL;
+                for channel in 0..3 {
+                    let value = i32::from(frame.data[base + channel]) + delta;
+                    frame.data[base + channel] = value.clamp(0, 255) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// A stable signed 16-bit noise value for one pixel of one frame.
+fn noise_at(x: u32, y: u32, pts: i64) -> i32 {
+    let mut hash = u64::from(x).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ u64::from(y).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ (pts as u64).wrapping_mul(0x1656_67B1_9E37_79F9);
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+    hash ^= hash >> 33;
+    ((hash >> 48) & 0xFFFF) as i32 - 32768
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -638,5 +1181,164 @@ mod tests {
         let bytes = std::fs::read(sink.path_for(0)).expect("read the written file");
         assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn contrast_is_the_identity_at_zero_and_stretches_at_one_hundred() {
+        let mut flat = Frame::new(1, 1, 0);
+        flat.set_pixel(0, 0, [100, 100, 100, 200]);
+        Contrast::new(0, 128).apply(&mut flat);
+        assert_eq!(flat.pixel(0, 0), Some([100, 100, 100, 200]));
+
+        let mut frame = Frame::new(1, 1, 0);
+        frame.set_pixel(0, 0, [100, 100, 100, 200]);
+        Contrast::new(100, 128).apply(&mut frame);
+        // (100 - 128) * 2 + 128 = 72
+        assert_eq!(frame.pixel(0, 0), Some([72, 72, 72, 200]));
+    }
+
+    #[test]
+    fn saturation_at_minus_one_hundred_is_the_luma() {
+        let mut frame = Frame::new(1, 1, 0);
+        frame.set_pixel(0, 0, [255, 0, 0, 255]);
+        Saturation::new(-100).apply(&mut frame);
+        assert_eq!(frame.pixel(0, 0), Some([54, 54, 54, 255]));
+    }
+
+    #[test]
+    fn hue_is_the_identity_at_zero_and_turns_red_cyan_at_half_turn() {
+        let mut identity = Frame::new(1, 1, 0);
+        identity.set_pixel(0, 0, [12, 34, 56, 78]);
+        Hue::new(0).apply(&mut identity);
+        assert_eq!(identity.pixel(0, 0), Some([12, 34, 56, 78]));
+
+        let mut half = Frame::new(1, 1, 0);
+        half.set_pixel(0, 0, [255, 0, 0, 255]);
+        Hue::new(180).apply(&mut half);
+        let pixel = half.pixel(0, 0).expect("one pixel");
+        assert_eq!(pixel[0], 0, "red is gone");
+        assert_eq!(pixel[1], pixel[2], "green and blue are symmetric");
+        assert!(pixel[1] > 0, "the picture is not black");
+    }
+
+    #[test]
+    fn color_balance_lifts_black_with_the_shadow_control() {
+        let mut frame = Frame::new(1, 1, 0);
+        frame.set_pixel(0, 0, [0, 0, 0, 255]);
+        ColorBalance::new(255, 0, 0).apply(&mut frame);
+        assert_eq!(frame.pixel(0, 0), Some([255, 255, 255, 255]));
+    }
+
+    #[test]
+    fn sharpen_leaves_a_flat_frame_alone_and_zero_is_the_identity() {
+        let mut frame = Frame::new(3, 3, 0);
+        for y in 0..3 {
+            for x in 0..3 {
+                frame.set_pixel(x, y, [100, 100, 100, 255]);
+            }
+        }
+        let before = frame.clone();
+        Sharpen::new(0).apply(&mut frame);
+        assert_eq!(frame, before);
+        Sharpen::new(100).apply(&mut frame);
+        assert_eq!(frame, before, "a flat picture has nothing to sharpen");
+    }
+
+    #[test]
+    fn a_box_blur_spreads_a_bright_pixel_and_keeps_a_flat_frame() {
+        let mut flat = Frame::new(3, 3, 0);
+        for y in 0..3 {
+            for x in 0..3 {
+                flat.set_pixel(x, y, [10, 20, 30, 255]);
+            }
+        }
+        let before = flat.clone();
+        Blur::new(2).apply(&mut flat);
+        assert_eq!(flat, before, "a flat picture is unchanged by a blur");
+
+        let mut frame = Frame::new(3, 3, 0);
+        for y in 0..3 {
+            for x in 0..3 {
+                frame.set_pixel(x, y, [0, 0, 0, 255]);
+            }
+        }
+        frame.set_pixel(1, 1, [255, 255, 255, 255]);
+        Blur::new(1).apply(&mut frame);
+        // 255 in a 3x3 box is 28 on both passes.
+        assert_eq!(frame.pixel(1, 1), Some([28, 28, 28, 255]));
+    }
+
+    #[test]
+    fn neighborhood_effects_leave_row_padding_alone() {
+        let mut frame =
+            Frame::from_rgba(2, 2, 12, 0, vec![0; 24]).expect("2x2 with four bytes of padding");
+        for y in 0..2 {
+            frame.set_pixel(0, y, [10, 20, 30, 255]);
+            frame.set_pixel(1, y, [40, 50, 60, 255]);
+            for byte in &mut frame.row_mut(y)[8..12] {
+                *byte = 0xAB;
+            }
+        }
+        Blur::new(1).apply(&mut frame);
+        Sharpen::new(50).apply(&mut frame);
+        for y in 0..2 {
+            assert_eq!(&frame.row(y)[8..12], &[0xAB, 0xAB, 0xAB, 0xAB]);
+        }
+    }
+
+    #[test]
+    fn a_vignette_darkens_the_corner_and_keeps_the_center() {
+        let mut frame = Frame::new(3, 3, 0);
+        for y in 0..3 {
+            for x in 0..3 {
+                frame.set_pixel(x, y, [200, 200, 200, 255]);
+            }
+        }
+        Vignette::new(100, 0).apply(&mut frame);
+        assert_eq!(frame.pixel(0, 0), Some([0, 0, 0, 255]), "the corner is black");
+        assert_eq!(frame.pixel(1, 1), Some([200, 200, 200, 255]), "the center is untouched");
+    }
+
+    #[test]
+    fn grain_is_deterministic_and_follows_the_pts() {
+        let build = |pts: i64| {
+            let mut frame = Frame::new(4, 4, pts);
+            for y in 0..4 {
+                for x in 0..4 {
+                    frame.set_pixel(x, y, [100, 100, 100, 255]);
+                }
+            }
+            frame
+        };
+
+        let zero = build(0);
+        let mut untouched = zero.clone();
+        Grain::new(0).apply(&mut untouched);
+        assert_eq!(untouched, zero, "zero amount is the identity");
+
+        let mut first = build(1_000_000);
+        Grain::new(100).apply(&mut first);
+        let mut second = build(1_000_000);
+        Grain::new(100).apply(&mut second);
+        assert_eq!(first, second, "the same pts and pixels give the same grain");
+        assert_ne!(first, zero, "grain changes the picture");
+
+        let mut other = build(2_000_000);
+        Grain::new(100).apply(&mut other);
+        assert_ne!(first, other, "a different pts is a different noise field");
+    }
+
+    #[test]
+    fn the_new_effects_clamp_their_controls_when_built() {
+        assert_eq!(Contrast::new(999, 128).amount(), 100);
+        assert_eq!(Saturation::new(-999).amount(), -100);
+        assert_eq!(Hue::new(999).degrees(), 180);
+        assert_eq!(ColorBalance::new(999, -999, 0).low(), 255);
+        assert_eq!(ColorBalance::new(999, -999, 0).mid(), -255);
+        assert_eq!(Sharpen::new(255).amount(), 100);
+        assert_eq!(Blur::new(255).radius(), 64);
+        assert_eq!(Vignette::new(255, 255).amount(), 100);
+        assert_eq!(Vignette::new(255, 255).radius(), 100);
+        assert_eq!(Grain::new(255).amount(), 100);
     }
 }

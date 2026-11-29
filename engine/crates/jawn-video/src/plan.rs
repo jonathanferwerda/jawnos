@@ -7,10 +7,13 @@
 //! skipped when the [`Pipeline`] is built, so a later `param` can open it
 //! without rebuilding the plan (`docs/video-engine.md` §4.2, §4.5).
 //!
-//! This slice implements the three effects the crate already carries —
-//! `grayscale`, `mirror` and `brightness` — and the repair rules around them.
-//! The rest of the catalogue (§5.2) arrives as effect implementations, not as
-//! a different plan shape.
+//! This slice implements the pixel-preserving part of the catalogue (§5.2):
+//! `grayscale`, `mirror`, `brightness`, `contrast`, `saturation`, `hue`,
+//! `color_balance`, `sharpen`, `blur`, `vignette` and `grain`, plus the repair
+//! rules around them. Effects that change the picture's geometry (`crop`,
+//! `scale`, `rotate`) and the timeline effects (`crossfade`, `wipe`, `freeze`)
+//! need a separate stage, because the [`Effect`] contract forbids changing
+//! dimensions, stride or format.
 //!
 //! No JSON parser is here yet. The engine `video` command will read the wire
 //! form described in the design note and build these structs; the validation
@@ -19,14 +22,59 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::{Brightness, Effect, Frame, Grayscale, Mirror, Pipeline};
+use crate::{
+    Blur, Brightness, ColorBalance, Contrast, Effect, Frame, Grain, Grayscale, Hue, Mirror,
+    Pipeline, Saturation, Sharpen, Vignette,
+};
 
 /// The effect names this slice can build.
-pub const SUPPORTED_EFFECTS: &[&str] = &["grayscale", "mirror", "brightness"];
+pub const SUPPORTED_EFFECTS: &[&str] = &[
+    "grayscale",
+    "mirror",
+    "brightness",
+    "contrast",
+    "saturation",
+    "hue",
+    "color_balance",
+    "sharpen",
+    "blur",
+    "vignette",
+    "grain",
+];
 
 /// True when this slice has an implementation for `name`.
 pub fn is_known_effect(name: &str) -> bool {
     SUPPORTED_EFFECTS.contains(&name)
+}
+
+/// The accepted range of every known control, as natural units.
+///
+/// The UI's `0..=100` mapping happens on the control path; a plan stores the
+/// value the effect reads. An insert may omit a control (the builder's default
+/// applies) and may carry a control this table does not name (it is ignored,
+/// which is how a newer pedal can reach an older engine without failing).
+const CONTROL_RANGES: &[(&str, &str, i64, i64)] = &[
+    ("brightness", "level", BRIGHTNESS_MIN, BRIGHTNESS_MAX),
+    ("contrast", "amount", -100, 100),
+    ("contrast", "pivot", 0, 255),
+    ("saturation", "amount", -100, 100),
+    ("hue", "degrees", -180, 180),
+    ("color_balance", "low", -255, 255),
+    ("color_balance", "mid", -255, 255),
+    ("color_balance", "high", -255, 255),
+    ("sharpen", "amount", 0, 100),
+    ("blur", "radius", 0, 64),
+    ("vignette", "amount", 0, 100),
+    ("vignette", "radius", 0, 100),
+    ("grain", "amount", 0, 100),
+];
+
+/// The accepted range for one control, or `None` when the pair is not known.
+fn control_range(effect: &str, control: &str) -> Option<(i64, i64)> {
+    CONTROL_RANGES
+        .iter()
+        .find(|&&(name, key, _, _)| name == effect && key == control)
+        .map(|&(_, _, min, max)| (min, max))
 }
 
 /// The control range for `brightness.level`.
@@ -145,16 +193,16 @@ impl VideoPlan {
                 });
                 continue;
             }
-            if insert.name == "brightness" {
-                if let Some(&value) = insert.controls.get("level") {
-                    if !(BRIGHTNESS_MIN..=BRIGHTNESS_MAX).contains(&value) {
+            for (control, &value) in &insert.controls {
+                if let Some((min, max)) = control_range(&insert.name, control) {
+                    if !(min..=max).contains(&value) {
                         problems.push(PlanProblem::ControlOutOfRange {
                             index,
                             effect: insert.name.clone(),
-                            control: "level".to_string(),
+                            control: control.clone(),
                             value,
-                            min: BRIGHTNESS_MIN,
-                            max: BRIGHTNESS_MAX,
+                            min,
+                            max,
                         });
                     }
                 }
@@ -184,16 +232,17 @@ impl VideoPlan {
                 });
                 continue;
             }
-            if insert.name == "brightness" {
-                if let Some(level) = insert.controls.get_mut("level") {
-                    let from = *level;
-                    let to = from.clamp(BRIGHTNESS_MIN, BRIGHTNESS_MAX);
+            let effect = insert.name.clone();
+            for (control, value) in insert.controls.iter_mut() {
+                if let Some((min, max)) = control_range(&effect, control) {
+                    let from = *value;
+                    let to = from.clamp(min, max);
                     if to != from {
-                        *level = to;
+                        *value = to;
                         report.clamped.push(ControlChange {
                             index,
-                            effect: insert.name.clone(),
-                            control: "level".to_string(),
+                            effect: effect.clone(),
+                            control: control.clone(),
                             from,
                             to,
                         });
@@ -210,15 +259,43 @@ impl VideoPlan {
 
 /// Build one effect from its insert, or `None` when the name is unknown.
 fn build_effect(insert: &Insert) -> Option<Box<dyn Effect>> {
+    let control = |name: &str, default: i64| {
+        insert.controls.get(name).copied().unwrap_or(default)
+    };
     match insert.name.as_str() {
         "grayscale" => Some(Box::new(Grayscale)),
         "mirror" => Some(Box::new(Mirror)),
-        "brightness" => {
-            let level = insert.controls.get("level").copied().unwrap_or(0);
-            Some(Box::new(Brightness::new(
-                level.clamp(BRIGHTNESS_MIN, BRIGHTNESS_MAX) as i16,
-            )))
-        }
+        "brightness" => Some(Box::new(Brightness::new(
+            control("level", 0).clamp(BRIGHTNESS_MIN, BRIGHTNESS_MAX) as i16,
+        ))),
+        "contrast" => Some(Box::new(Contrast::new(
+            control("amount", 0).clamp(-100, 100) as i16,
+            control("pivot", 128).clamp(0, 255) as u8,
+        ))),
+        "saturation" => Some(Box::new(Saturation::new(
+            control("amount", 0).clamp(-100, 100) as i16,
+        ))),
+        "hue" => Some(Box::new(Hue::new(
+            control("degrees", 0).clamp(-180, 180) as i16,
+        ))),
+        "color_balance" => Some(Box::new(ColorBalance::new(
+            control("low", 0).clamp(-255, 255) as i16,
+            control("mid", 0).clamp(-255, 255) as i16,
+            control("high", 0).clamp(-255, 255) as i16,
+        ))),
+        "sharpen" => Some(Box::new(Sharpen::new(
+            control("amount", 0).clamp(0, 100) as u8,
+        ))),
+        "blur" => Some(Box::new(Blur::new(
+            control("radius", 0).clamp(0, 64) as u8,
+        ))),
+        "vignette" => Some(Box::new(Vignette::new(
+            control("amount", 0).clamp(0, 100) as u8,
+            control("radius", 50).clamp(0, 100) as u8,
+        ))),
+        "grain" => Some(Box::new(Grain::new(
+            control("amount", 0).clamp(0, 100) as u8,
+        ))),
         _ => None,
     }
 }
@@ -365,7 +442,7 @@ mod tests {
     #[test]
     fn validate_reports_unknown_effects_and_out_of_range_controls() {
         let plan = VideoPlan::with_inserts(vec![
-            Insert::new("sharpen"),
+            Insert::new("chroma_key"),
             Insert::new("brightness").with_control("level", 999),
             Insert::new("brightness").with_control("level", -1_000),
         ]);
@@ -375,7 +452,7 @@ mod tests {
             vec![
                 PlanProblem::UnknownEffect {
                     index: 0,
-                    name: "sharpen".to_string()
+                    name: "chroma_key".to_string()
                 },
                 PlanProblem::ControlOutOfRange {
                     index: 1,
@@ -400,7 +477,7 @@ mod tests {
     #[test]
     fn repair_drops_unknown_effects_and_clamps_brightness() {
         let mut plan = VideoPlan::with_inserts(vec![
-            Insert::new("sharpen"),
+            Insert::new("chroma_key"),
             Insert::new("brightness")
                 .with_control("level", 999)
                 .with_bypass(true),
@@ -416,7 +493,7 @@ mod tests {
             report.dropped,
             vec![DroppedEffect {
                 index: 0,
-                name: "sharpen".to_string()
+                name: "chroma_key".to_string()
             }]
         );
         assert_eq!(
@@ -448,7 +525,7 @@ mod tests {
     #[test]
     fn repair_is_idempotent() {
         let mut plan = VideoPlan::with_inserts(vec![
-            Insert::new("sharpen"),
+            Insert::new("chroma_key"),
             Insert::new("brightness").with_control("level", 300),
         ]);
         let first = plan.repair();
@@ -507,7 +584,7 @@ mod tests {
     #[test]
     fn an_unknown_insert_never_reaches_the_pipeline() {
         let plan = VideoPlan::with_inserts(vec![
-            Insert::new("sharpen"),
+            Insert::new("chroma_key"),
             Insert::new("grayscale"),
         ]);
         assert_eq!(plan.pipeline().names(), vec!["grayscale"]);
@@ -534,13 +611,116 @@ mod tests {
     #[test]
     fn a_repair_report_reads_back_to_a_human() {
         let mut plan = VideoPlan::with_inserts(vec![
-            Insert::new("sharpen"),
+            Insert::new("chroma_key"),
             Insert::new("brightness").with_control("level", 999),
         ]);
         let report = plan.repair();
         let text = report.to_string();
-        assert!(text.contains("sharpen"));
+        assert!(text.contains("chroma_key"));
         assert!(text.contains("brightness.level 999 -> 255"));
         assert_eq!(PlanRepair::default().to_string(), "plan needed no repair");
+    }
+
+    #[test]
+    fn validate_accepts_the_full_pixel_catalogue() {
+        let plan = VideoPlan::with_inserts(vec![
+            Insert::new("contrast")
+                .with_control("amount", 40)
+                .with_control("pivot", 128),
+            Insert::new("saturation").with_control("amount", -100),
+            Insert::new("hue").with_control("degrees", -180),
+            Insert::new("color_balance")
+                .with_control("low", -255)
+                .with_control("mid", 0)
+                .with_control("high", 255),
+            Insert::new("sharpen").with_control("amount", 100),
+            Insert::new("blur").with_control("radius", 64),
+            Insert::new("vignette")
+                .with_control("amount", 100)
+                .with_control("radius", 100),
+            Insert::new("grain").with_control("amount", 100),
+        ]);
+        assert_eq!(plan.validate(), Ok(()));
+        assert_eq!(plan.pipeline().names().len(), 8);
+    }
+
+    #[test]
+    fn repair_clamps_a_control_on_any_known_effect() {
+        let mut plan = VideoPlan::with_inserts(vec![
+            Insert::new("blur").with_control("radius", 999),
+            Insert::new("contrast").with_control("pivot", -5),
+            Insert::new("hue").with_control("degrees", 720),
+            Insert::new("saturation").with_control("amount", -1_000),
+        ]);
+
+        let report = plan.repair();
+
+        assert_eq!(report.dropped, Vec::new());
+        assert_eq!(
+            report.clamped,
+            vec![
+                ControlChange {
+                    index: 0,
+                    effect: "blur".to_string(),
+                    control: "radius".to_string(),
+                    from: 999,
+                    to: 64,
+                },
+                ControlChange {
+                    index: 1,
+                    effect: "contrast".to_string(),
+                    control: "pivot".to_string(),
+                    from: -5,
+                    to: 0,
+                },
+                ControlChange {
+                    index: 2,
+                    effect: "hue".to_string(),
+                    control: "degrees".to_string(),
+                    from: 720,
+                    to: 180,
+                },
+                ControlChange {
+                    index: 3,
+                    effect: "saturation".to_string(),
+                    control: "amount".to_string(),
+                    from: -1_000,
+                    to: -100,
+                },
+            ]
+        );
+        assert_eq!(plan.validate(), Ok(()));
+    }
+
+    #[test]
+    fn an_unknown_control_is_ignored_by_validate_and_repair() {
+        let mut plan = VideoPlan::with_inserts(vec![
+            Insert::new("blur")
+                .with_control("radius", 8)
+                .with_control("from_a_newer_pedal", 999),
+        ]);
+        assert_eq!(plan.validate(), Ok(()));
+        assert!(plan.repair().is_clean());
+        assert_eq!(plan.inserts[0].controls["from_a_newer_pedal"], 999);
+    }
+
+    #[test]
+    fn the_new_effects_build_and_run_from_a_plan() {
+        // Saturation at -100 is exactly the grayscale luma, through the plan.
+        let plan = VideoPlan::with_inserts(vec![
+            Insert::new("saturation").with_control("amount", -100),
+        ]);
+        let mut saturated = frame([255, 0, 0, 255]);
+        plan.apply(&mut saturated);
+        assert_eq!(saturated.pixel(0, 0), Some([54, 54, 54, 255]));
+
+        // Contrast at 0 and hue at 0 are the identity.
+        let identity = VideoPlan::with_inserts(vec![
+            Insert::new("contrast").with_control("amount", 0),
+            Insert::new("hue").with_control("degrees", 0),
+        ]);
+        let mut plain = frame([12, 34, 56, 78]);
+        identity.apply(&mut plain);
+        assert_eq!(plain.pixel(0, 0), Some([12, 34, 56, 78]));
     }
 }

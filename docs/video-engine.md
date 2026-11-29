@@ -579,19 +579,39 @@ dependencies, default build unchanged):
   that is **not** in the default build, so this crate still compiles and tests
   on a machine with no GStreamer.
 - `src/sink.rs` — `Sink`, `PngFileSink` and `encode_png`, a dependency-free PNG
-  writer (stored-deflate IDAT with CRC-32 and Adler-32). Verified by writing a
-  frame and reading it back with `magick identify`.
-- `src/plan.rs` — `VideoPlan`/`Insert` with `validate`/`repair`: unknown effect
-  names are dropped, `brightness.level` is clamped to `-255..=255`, bypass is
-  preserved, and `repair` returns what it changed. `pipeline()` and `apply()`
+  writer (stored-deflate IDAT with CRC-32 and Adler-32), verified by writing a
+  frame and reading it back with `magick identify`. The same module now carries
+  `PreviewSink`: a loopback `127.0.0.1` listener that sends one client a fixed
+  32-byte `PreviewHeader` (magic `JVID`, version, width, height, stride,
+  sequence, `pts`) followed by the frame's raw RGBA bytes. A missing, slow or
+  dead client is dropped, never an error; the frame is best effort.
+- `src/lib.rs` — the pixel-preserving effect catalogue: `grayscale`, `mirror`,
+  `brightness`, `contrast`, `saturation`, `hue`, `color_balance`, `sharpen`,
+  `blur`, `vignette` and `grain`. All are deterministic integer paths; `hue`
+  holds the SVG hue-rotate matrix in Q12 fixed point, and `grain` hashes the
+  pixel and the frame `pts` rather than using a random source. Effects that
+  change dimensions (`crop`, `scale`, `rotate`) or need two frames
+  (`crossfade`, `wipe`, `freeze`) are deliberately absent: the `Effect`
+  contract forbids the first group, and the second needs a separate stage.
+- `src/plan.rs` — `VideoPlan`/`Insert` with `validate`/`repair` driven by one
+  `CONTROL_RANGES` table. Unknown effect names are dropped, a known control is
+  clamped to its natural range (for example `blur.radius` `0..=64`,
+  `hue.degrees` `-180..=180`, `saturation.amount` `-100..=100`), bypass and
+  chain order are preserved, and a control the table does not name is ignored
+  so a newer pedal does not fail an older engine. `pipeline()` and `apply()`
   run the plan through the existing `Pipeline` in chain order.
 
 **Still to do in Phase 1:**
 
 - The GStreamer file source adapter in `src/gst.rs` behind the optional,
-  non-default `gst` feature, and a loopback preview sink.
-- The engine `video` command (plan/start/stop/status and live `param`) and the
-  rest of the effect catalogue.
+  non-default `gst` feature. It is blocked on this house box as written:
+  the GStreamer **runtime** is installed (Phase 0 used `gst-launch-1.0`), but
+  the `pkg-config` development files (`gstreamer-1.0.pc`, `gstreamer-video-1.0.pc`)
+  are not, so `gstreamer-rs` cannot build. The documented fallback is the ffmpeg
+  subprocess source: `std::process` only, runtime-optional, and already the
+  emergency/debug path in §7. Choose one before the Studio consumer is wired.
+- The engine `video` command (plan/start/stop/status and live `param`), and the
+  geometry and timeline stages the catalogue defers.
 - First consumer: Studio's video preview, then a Music file's preview. A
   browser take may still use `MediaRecorder`; the engine processes the file it
   produced.
