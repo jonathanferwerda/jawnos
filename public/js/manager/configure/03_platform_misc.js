@@ -1065,7 +1065,6 @@ $(document).on('click', '#system_setting_lister', function() {
 		success: function(response) {
 			c.html(response);
 			utilityDeviceApply();
-			if (typeof jawnosBalanceWindowRestore === 'function') { jawnosBalanceWindowRestore(c[0]); }
 			if (jawnosConfigureShow('system_setting_lister', c)) {
 				b.text(text);
 				b.attr('status', 'active');
@@ -1082,8 +1081,10 @@ $(document).on('click', '#system_setting_lister', function() {
 // bars, the last day in hours, the last week and the last month in days. All of
 // them are drawn from the same background samples, so switching is a show/hide
 // and never another provider read. The choice is kept per browser so reopening
-// Sys returns to the window last used; a window stored by the older three-button
-// chart is mapped onto the one that means the same span.
+// the Cost pill returns to the window last used; a window stored by the older
+// three-button chart is mapped onto the one that means the same span. The chart
+// lives in the Intelligence app now; these handlers stay in the core bundle so
+// its window can use them.
 function jawnosBalanceWindowPick(scope, win) {
 	$(scope).find('.balance_window').removeAttr('status');
 	$(scope).find('.balance_window[window="' + win + '"]').attr('status', 'active');
@@ -1147,7 +1148,7 @@ $(document).on('click', '.balance_period_prev, .balance_period_next', function()
 	offset += button.hasClass('balance_period_next') ? 1 : -1;
 	button.closest('.balance_period_nav').find('button').prop('disabled', true);
 	$.ajax({
-		url: '/manager/configure/balance_period',
+		url: '/manager/intelligence/cost_period',
 		type: 'GET',
 		data: {
 			provider: series.attr('data-provider') || '',

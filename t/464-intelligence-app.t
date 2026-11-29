@@ -1,8 +1,9 @@
-# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep public/js/manager/intelligence.js templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
-# covers:    The Intelligence app: its six domain panels, the role grouping,
+# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep public/js/manager/intelligence.js public/js/manager/configure/03_platform_misc.js templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
+# covers:    The Intelligence app: its seven domain panels, the role grouping,
 #            empty-database tolerance, evaluation scope/cadence and history range
 #            shaping, the editable cadence/days controls, the route and
-#            controller wiring, the pill markup, and the generated icon.
+#            controller wiring, the pill markup, the moved Cost pill, and the
+#            generated icon.
 
 use strict;
 use warnings;
@@ -285,6 +286,11 @@ subs::preload($_) for qw(
 	like($routes, qr/\[\s*92003\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/spread'\s*,\s*'action_92003'\s*\]/,
 		'the spread is 92003 POST /manager/intelligence/spread');
 	like($controller, qr/sub\s+action_92003\b/, 'the controller defines the spread action');
+	like($routes, qr/\[\s*92005\s*,\s*'get'\s*,\s*'\/manager\/intelligence\/cost_period'\s*,\s*'action_92005'\s*\]/,
+		'the Cost chart period is 92005 GET /manager/intelligence/cost_period');
+	like($controller, qr/sub\s+action_92005\b/, 'the controller defines the Cost period action');
+	like($controller, qr/ai_balance\s*=>\s*eval \{ &subs::ai_balance_report\(\) \}/,
+		'the window is given the cached provider balances');
 	like($controller, qr/intelligence_spread\(\)/, 'the spread action calls the domain spread');
 	like($controller, qr/evaluation_cadence_apply\(\$app, \$cadence\)/, 'the cadence action uses the schedule arranger');
 	like($controller, qr/nightly_evaluation_days/, 'the cadence action saves the weekdays');
@@ -304,9 +310,10 @@ subs::preload($_) for qw(
 		'the pill row scrolls sideways and never wraps');
 	like($tpl, qr/border-radius:999px/, 'the pills are rounded');
 	like($tpl, qr/flex:1 1 auto; min-height:0; overflow-y:auto/, 'a panel fills the window and scrolls');
-	for my $section (qw(overview agents evaluations providers rules history)) {
+	for my $section (qw(overview agents evaluations providers cost rules history)) {
 		like($tpl, qr/data-section="$section"/, "the $section panel is present");
 	}
+	like($tpl, qr/include 'apps\/intelligence\/cost'/, 'the Cost pill renders the moved balances');
 	like($tpl, qr/data-eval-filter="active"/, 'the evaluation filter pills are present');
 	like($tpl, qr/data-history-range="7d"/, 'the history range pills are present');
 	like($tpl, qr/class="intelligence_cadence" data-scope=/, 'each evaluation row carries an editable cadence picker');
@@ -334,7 +341,19 @@ subs::preload($_) for qw(
 	like($js, qr/function intelligenceSpreadNoteShow/, 'the spread answer is shown after the refresh');
 	like($js, qr/intelligenceEveryDayLabel/, 'the weekday trigger says Every day');
 	like($js, qr/currency_picker/, 'the Intelligence window converts a picked currency');
+	like($js, qr/jawnosBalanceWindowRestore/, 'the Cost pill restores the chart window it was left on');
 	like($js, qr/settingSetter\(\{ app: '__president', setting: 'guide_rules'/, 'the Rules lists save through the shared setting writer');
+
+	my $cost = read_file("$FindBin::Bin/../templates/apps/intelligence/cost.html.ep");
+	like($cost, qr/intelligence_scroll/, 'the balances table scrolls on a narrow window');
+	like($cost, qr/balance_chart/, 'the chart moved with the table');
+	like($cost, qr/include 'apps\/intelligence\/cost_plot'/, 'each window is drawn from the moved plot partial');
+	like($cost, qr/setting="ai_alert_hour"/, 'the balance alerts moved too');
+	my $costplot = read_file("$FindBin::Bin/../templates/apps/intelligence/cost_plot.html.ep");
+	like($costplot, qr/class="balance_plot" window=/, 'the plot names its window');
+	my $cfgjs = read_file("$FindBin::Bin/../public/js/manager/configure/03_platform_misc.js");
+	like($cfgjs, qr{url: '/manager/intelligence/cost_period'}, 'the period arrows ask the Intelligence route');
+	unlike($cfgjs, qr/jawnosBalanceWindowRestore\(c\[0\]\)/, 'the Sys panel no longer restores a chart it does not draw');
 
 	my $menu = read_file("$FindBin::Bin/../templates/start_menu/start_menu.html.ep");
 	like($menu, qr/id="intelligence_toggle"/, 'the start menu carries the intelligence icon');

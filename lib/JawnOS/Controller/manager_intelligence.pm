@@ -3,15 +3,16 @@ package Manager;
 # GET /manager/intelligence
 #
 # The Intelligence app: the AI token ledger, the daily rollup, the house's daily
-# purse, the cached provider balances, the evaluation schedule, and the Guide's
-# rules and runtime commands. It reads the panels and writes only the evaluation
-# cadence a person changes here; the cadence route is the only POST and it calls
-# the same schedule arranger the app's own controls use, so the setting and the
-# queue cannot drift. The window draws all six pills at once - the browser swaps
-# panels - so one request answers the whole window, and the History ranges are
-# each drawn server-side rather than asked for again per pill. The Rules pill's
-# lists are read here as-is; the browser writes them back through the shared
-# setting setter, so an entry the panel does not understand rides along.
+# purse, the cached provider balances and their drop chart, the evaluation
+# schedule, and the Guide's rules and runtime commands. It reads the panels and
+# writes only the evaluation cadence a person changes here; the cadence route is
+# the only POST and it calls the same schedule arranger the app's own controls
+# use, so the setting and the queue cannot drift. The window draws all seven
+# pills at once - the browser swaps panels - so one request answers the whole
+# window, and the History ranges are each drawn server-side rather than asked
+# for again per pill. The Rules pill's lists are read here as-is; the browser
+# writes them back through the shared setting setter, so an entry the panel does
+# not understand rides along.
 use strict;
 use warnings;
 use utf8;
@@ -37,6 +38,7 @@ sub action_92001 {
 		agents      => $agents,
 		evaluations => $evaluations,
 		providers   => eval { &subs::intelligence_providers() } || { rows => [], total => {}, external => undef },
+		ai_balance  => eval { &subs::ai_balance_report() } || { rows => [] },
 		history     => \%history,
 		recent      => $recent,
 	};
@@ -147,6 +149,49 @@ sub action_92003 {
 		ok      => 'yes',
 		spread  => $n,
 		summary => &subs::ui('Spread') . ' ' . $n . ' ' . &subs::ui('evaluations'),
+	});
+}
+
+# GET /manager/intelligence/cost_period
+#
+# One period of the Cost pill's Balance drop chart, drawn when its arrows step
+# away from now. A past period comes from the stored samples; a future one is
+# projected from the same history's burn rate, so it is a runway rather than a
+# reading. The plot HTML is rendered from the same partial the pill includes, so
+# the arrows change the period without duplicating the chart's markup.
+sub action_92005 {
+	my $c = shift;
+	my $provider = $c->param('provider') // '';
+	my $window = $c->param('window') // '1d';
+	my $offset = $c->param('offset');
+	$offset = 0 unless defined $offset && $offset =~ /^-?\d+$/;
+	$offset = -400 if $offset < -400;
+	$offset = 400 if $offset > 400;
+	$offset += 0;
+	my $chart = &subs::ai_balance_chart(&subs::ai_balance_report(), undef, $offset);
+	my ($series) = grep { ($_->{'provider'} || '') eq $provider } @{ $chart->{'series'} || [] };
+	return $c->render(json => { ok => 0, error => 'provider not charted' }) unless $series;
+	my $wd = $series->{'windows'}->{$window};
+	return $c->render(json => { ok => 0, error => 'window not charted' }) unless $wd;
+	my $html = $c->render_to_string(
+		template => 'apps/intelligence/cost_plot',
+		series => $series,
+		window => $window,
+		wd => $wd,
+		series_currency => ($series->{'currency'} || $chart->{'base'} || ''),
+		window_label => { '1h' => 'configure.last_hour', '1d' => 'configure.last_day', '1w' => 'configure.last_week', '1m' => 'configure.last_month' },
+		hidden => 0,
+	);
+	$c->render(json => {
+		ok => 1,
+		provider => $provider,
+		window => $window,
+		offset => $offset,
+		label => ($wd->{'period_label'} || ''),
+		projected => ($wd->{'projected'} ? 1 : 0),
+		can_prev => ($wd->{'can_prev'} ? 1 : 0),
+		can_next => ($wd->{'can_next'} ? 1 : 0),
+		html => $html,
 	});
 }
 

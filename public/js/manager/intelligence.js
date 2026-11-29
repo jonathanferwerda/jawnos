@@ -1,10 +1,12 @@
 // The Intelligence app: the house's AI token ledger, read-only except for the
-// evaluation cadence and weekdays, as five pills in one window - Overview,
-// Agents, Evaluations, Providers and History. The server draws every panel and
-// every History range in the one request; this script swaps what is shown,
-// filters the evaluation rows, sorts the evaluation table, remembers the pill
-// and range a person left, and sends a frequency or weekday change through the
-// app's one cadence route.
+// evaluation cadence and weekdays, as seven pills in one window - Overview,
+// Agents, Evaluations, Providers, Cost, Rules and History. The server draws
+// every panel and every History range in the one request; this script swaps
+// what is shown, filters the evaluation rows, sorts the evaluation table,
+// remembers the pill and range a person left, and sends a frequency or weekday
+// change through the app's one cadence route. The Cost pill's balance chart is
+// drawn and driven by the shared Configure scripts, so this only restores the
+// window a person left when the window is opened.
 var intelligenceSectionKey = 'intelligence_section';
 var intelligenceSectionDefault = 'overview';
 var intelligenceHistoryKey = 'intelligence_history_range';
@@ -632,6 +634,11 @@ function intelligenceRestore() {
 	intelligenceSortRestore();
 	intelligenceSpreadNoteShow();
 	intelligenceRulesNoteShow();
+	// The Cost pill's balance chart is bound in the core Configure scripts; restore
+	// the window a person last chose once the window's markup is in place.
+	if (typeof jawnosBalanceWindowRestore === 'function') {
+		jawnosBalanceWindowRestore(document.getElementById('intelligence'));
+	}
 }
 
 // --- provider balances in the chosen currency --------------------------------

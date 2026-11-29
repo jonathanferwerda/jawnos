@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Domain/Run.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Crypto.pm lib/JawnOS/Domain/Git.pm lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Domain/Run.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Crypto.pm lib/JawnOS/Domain/Git.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence/cost_plot.html.ep
 # covers:    Window spans, clock-aligned bars, the token ledger's place beside them, and the chart assembly.
 
 use strict;
@@ -17,10 +17,11 @@ use JawnOSTest;
 subs::preload($_) for qw(crypto_rates_read crypto_report_currency exchange_rate);
 subs::preload($_) for qw(ai_spend_since ai_spend_buckets ai_spend_roles ai_spend_minute_ms ai_spend_sessions ai_balance_role_label ai_balance_active_html ai_balance_roles_html);
 
-# The Sys panel's "Balance drop" chart. These tests pin the four windows (Last
-# Hour in two-minute bars, Last Day in hours, Last Week and Last Month in days),
-# the window arithmetic behind them, the spread of a fall across the bars it
-# covers, the token ledger's place beside a bar, and the SVG the template draws.
+# The Intelligence Cost pill's "Balance drop" chart. These tests pin the four
+# windows (Last Hour in two-minute bars, Last Day in hours, Last Week and Last
+# Month in days), the window arithmetic behind them, the spread of a fall across
+# the bars it covers, the token ledger's place beside a bar, and the SVG the
+# template draws.
 
 my $H = 3600 * 1000;
 my $M = 60 * 1000;
@@ -505,7 +506,7 @@ is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y
 # draws its runway and no bars, because there is nothing to press.
 {
 	my $mt = Mojo::Template->new(vars => 1, auto_escape => 1, namespace => 'BalanceRenderTest');
-	my $src = read_file("$FindBin::Bin/../templates/configure/balance_plot.html.ep");
+	my $src = read_file("$FindBin::Bin/../templates/apps/intelligence/cost_plot.html.ep");
 	my $render = sub {
 		my ($wd) = @_;
 		return $mt->render($src, {
