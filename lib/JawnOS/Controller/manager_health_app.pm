@@ -750,7 +750,10 @@ sub _health_shoulder_default {
 sub _health_hip_default {
 	my ($height, $sex) = @_;
 	my $ratio = ($sex eq 'female') ? 0.205 : 0.19;
-	return $height * $ratio;
+	# The field is the tailor's hip measurement (a circumference), while the
+	# outline needs a width: the drawing divides anything over 70 cm by pi. A
+	# default written as a width read as an implausibly small 13 inches.
+	return $height * $ratio * 3.14159265358979;
 }
 
 sub _health_pant_default {

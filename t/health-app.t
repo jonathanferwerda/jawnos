@@ -261,7 +261,7 @@ is($fallback->{'age'}, 40, 'a damaged age falls back to the neutral adult');
 is($fallback->{'height_cm'}, 175, 'a damaged height falls back');
 is($fallback->{'weight_kg'}, 75, 'a damaged weight falls back');
 cmp_ok($fallback->{'shoulders_cm'}, '>', 20, 'the shoulders are derived from the fallback height');
-cmp_ok($fallback->{'hips_cm'}, '>', 20, 'the hips are derived from the fallback height');
+cmp_ok($fallback->{'hips_cm'}, '>', 70, 'the default hips are a circumference, not a 13-inch width');
 cmp_ok($fallback->{'pant_length_cm'}, '>', 40, 'the pant length is derived from the fallback height');
 
 # Written units are read in the unit the person wrote.
