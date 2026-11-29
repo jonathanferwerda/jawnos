@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Controller/manager_help.pm
+# tests-for: lib/JawnOS/Manager/Part29.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Controller/manager_help.pm
 # covers:    The Guide's media make is one path: guide_generate_media normalises the
 #           kind and prompt, sends the mail agent settings to generate_ai_media and
 #           reports where the file landed; a spoken "make an image of ..." runs the
@@ -14,6 +14,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use JawnOSTest;
+use File::Slurp qw(read_file);
 
 require './perl/help.pl';
 require 'JawnOS/Manager/Part29.pm';
@@ -71,6 +72,12 @@ ok(!$r->{'ok'}, 'a missing result is an error');
 like($r->{'error'}, qr/image agent could not make that/, 'and names the agent');
 $media_url = '/media/made.png';
 
+# The seal key is the asking session's, as a Camera capture's is.
+@media = ();
+$r = Manager::guide_generate_media('image', 'a red barn', '', 'house-suds');
+is($media[0]{'suds'}, 'house-suds', 'the helper passes the session suds to generation');
+ok(exists $media[0]{'suds'}, 'the key is handed on even when it is undef');
+
 # ------------------------------------------------------------ the spoken branch
 my @replied;
 my $next_action = '{"action":"generate","kind":"image","prompt":"a red barn at dawn"}';
@@ -111,6 +118,18 @@ like($replied[0] // '', qr/^I could not make the image: the image agent could no
 	'and speaks the reason');
 
 # ------------------------------------------------------------ the offered verbs
+# Static wiring: the route and the wrist both hand the session key through.
+like(read_file('lib/JawnOS/Domain/Generate.pm'),
+	qr/file_encrypter\(\{ app => .*suds => \$data->\{'suds'\}/,
+	'generate_ai_media seals with the suds it was handed');
+like(read_file('lib/JawnOS/Controller/manager_help.pm'), qr/session_suds\(\$c\)/,
+	'the generate route takes the session suds');
+like(read_file('lib/JawnOS/Controller/manager_help.pm'), qr/guide_generate_media\(.*\$suds/s,
+	'and passes it to the helper');
+like(read_file('lib/JawnOS/Domain/Ai.pm'),
+	qr/session_suds\(&subs::controller_builder\(\)\)/,
+	'the spoken generate takes the request session suds too');
+
 my $camera = subs::voice_funnel_verbs({ app => 'camera', id => 'camera' });
 ok($camera->{'generate'}, 'a camera turn is offered generate');
 my $gallery = subs::voice_funnel_verbs({ app => 'gallery', id => 'gallery' });

@@ -319,7 +319,7 @@ sub guide_undo_appointment($c) {
 # agent, filed onto the appointment it names or left in the Camera pool. The
 # Guide's route and a spoken "make an image of ..." both call this, so the two
 # surfaces make the same thing and report it the same way.
-sub guide_generate_media($kind, $prompt, $app) {
+sub guide_generate_media($kind, $prompt, $app, $suds = undef) {
 	$kind = 'image' unless defined $kind && grep { $_ eq $kind } qw/image audio video/;
 	$prompt = defined $prompt ? $prompt : '';
 	$prompt =~ s/^\s+|\s+$//g;
@@ -334,6 +334,7 @@ sub guide_generate_media($kind, $prompt, $app) {
 			conversation => {},
 			mail_contact => $app,
 			unclaimed => ($app ? 0 : 1),
+			suds => $suds,
 		});
 	};
 	my $model = $kind eq 'image' ? $settings->{'text_to_image_assistant'} : $kind eq 'audio' ? $settings->{'text_to_audio_assistant'} : $settings->{'text_to_video_assistant'};

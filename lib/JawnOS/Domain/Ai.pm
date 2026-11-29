@@ -1590,7 +1590,11 @@ sub voice_brain {
 	# and the reply names where the file landed.
 	if ($a eq 'generate') {
 		my $kind = lc($action->{'kind'} // 'image');
-		my $r = eval { &Manager::guide_generate_media($kind, $action->{'prompt'} // '', $action->{'app'} // '') } || {};
+		# The same house key a Camera capture is sealed with, so the wrist's picture
+		# opens on every machine; a caller with no session falls back to the worker's.
+		my $suds;
+		eval { $suds = &subs::session_suds(&subs::controller_builder()) };
+		my $r = eval { &Manager::guide_generate_media($kind, $action->{'prompt'} // '', $action->{'app'} // '', $suds) } || {};
 		if ($r->{'error'}) {
 			my $speech = 'I could not make the ' . $kind . ': ' . $r->{'error'} . '.';
 			$reply->($speech);

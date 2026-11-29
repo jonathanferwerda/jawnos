@@ -151,7 +151,10 @@ sub generate_ai_media {
 	$write->{'source'} = 'unclaimed' if $unclaimed;
 	$write->{'warranty'} = &subs::rightNow() + (7 * 24 * 60 * 60 * 1000) if $unclaimed;
 	&Manager::appointment_writer($c,$write);
-	&subs::file_encrypter({ app => &subs::unformat_name($app) });
+	# Seal with the asking session's key, as a Camera capture does, so every house
+	# machine can open what was made here. The worker's own fallback is for a
+	# caller with no session (a script); it is not the house key on every node.
+	&subs::file_encrypter({ app => &subs::unformat_name($app), suds => $data->{'suds'} });
 	&Manager::centre_view_grabber({ c => $c, app => &subs::unformat_name($app), timestamp => &subs::rightNow(), cached => 'no' });
 
 	return ('/file_open?appt_uuid=' . $appt_uuid . '&file_uuid=' . $file_uuid . '&app=' . $app,$u_data);

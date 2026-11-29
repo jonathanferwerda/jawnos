@@ -246,8 +246,11 @@ call `Manager::guide_generate_media` (`lib/JawnOS/Manager/Part29.pm`), which
 normalises the kind (image, audio, video), trims the prompt, reads the three
 mail agent settings, calls `subs::generate_ai_media` and reports the model.
 A named appointment files the file onto it; no app leaves it in the Camera
-pool. The `/manager/help/generate` route is now a thin wrapper around the same
-helper, so the two surfaces cannot drift. The verb is offered to the camera,
+pool. The file is sealed with the asking session's `suds` - the house key, the
+same one a Camera capture uses - so another house machine can decrypt it; a
+caller with no session falls back to the worker's own key. The
+`/manager/help/generate` route is now a thin wrapper around the same helper, so
+the two surfaces cannot drift. The verb is offered to the camera,
 gallery, media, pen, image, audio and video families.
 
 ### Communications by name

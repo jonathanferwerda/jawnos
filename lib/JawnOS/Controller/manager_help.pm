@@ -650,7 +650,8 @@ sub action_36684 {
 # POST /manager/help/generate
 sub action_36716 {
 	my $c = shift;
-	my $r = &Manager::guide_generate_media($c->param('kind') || 'image', $c->param('prompt') || '', $c->param('app') || '');
+	my $suds = eval { &subs::session_suds($c) };
+	my $r = &Manager::guide_generate_media($c->param('kind') || 'image', $c->param('prompt') || '', $c->param('app') || '', $suds);
 	$c->render(json => $r);
 }
 
