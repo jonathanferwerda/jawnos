@@ -835,8 +835,15 @@ sub remote_input_socket_for($rm, $browser_tab_id, $events) {
 			$entry->{'socket'}->send(&remote_input_frame({ events => &remote_input_batch($events) }));
 			return 1;
 		}
-		# still dialling: this batch goes through HTTP rather than waiting
-		return 0;
+		# A dial whose callback never ran (the request worker that started it is
+		# gone) must not wedge the fast path forever. Retry after ten seconds.
+		if (time - ($entry->{'at'} || 0) > 10) {
+			delete $remote_input_ws{$key};
+		}
+		else {
+			# still dialling: this batch goes through HTTP rather than waiting
+			return 0;
+		}
 	}
 	my $manager = $rm->{'manager'} || '';
 	return 0 unless $manager;
@@ -867,6 +874,7 @@ sub remote_input_socket_for($rm, $browser_tab_id, $events) {
 		ua => $ua,
 		uuid => $rm->{'uuid'} || '',
 		browser_tab_id => $browser_tab_id || '',
+		at => time,
 	};
 	$remote_input_ws{$key} = $entry;
 	$ua->websocket($url => sub {

@@ -295,6 +295,7 @@ my $part28 = source('lib/JawnOS/Manager/Part28.pm');
 like($part28, qr/move_rel[\s\S]{0,400}?remote_input_clamp_delta/,
 	'relative moves are summed on the peer');
 like($part28, qr/Mojo::IOLoop->recurring\(5/, 'the control socket sends a keepalive');
+like($part28, qr/time - \(\$entry->\{'at'\} \|\| 0\) > 10/, 'a stale control-socket dial is retried');
 like($part28, qr/REMOTE_IMAGE_MAX/, 'a clipboard image is bounded');
 like(source('public/js/manager/network/02_tabs_bluetooth_remote.js'), qr/jawnosRemoteInputRelease/,
 	'closing the accordion lets go of the hold');
