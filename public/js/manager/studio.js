@@ -18,6 +18,7 @@
      16_bounce.js  - print a take or a selection through its pedal chain
      17_tools.js   - cursor/select/cut, the cross-lane selection and its actions
      19_notes.js   - the note editor: piano roll, notes in beats, velocity lane
+     20_media.js   - the Media sheet: every take in the song, its track and time
      12_tuner.js  - the chromatic tuner on Jtune: listening, pitch, note, arrows
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */

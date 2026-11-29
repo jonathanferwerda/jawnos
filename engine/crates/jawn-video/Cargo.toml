@@ -1,0 +1,17 @@
+[package]
+name = "jawn-video"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "The JawnOS video frame graph: RGBA frames, effects and a pipeline. Decoding, encoding and GPU are future phases."
+publish = false
+
+[lib]
+name = "jawn_video"
+path = "src/lib.rs"
+
+# Deliberately empty. The frame/effect core is pure Rust so it builds and tests
+# on every machine, including one with no sound card, no camera and no GPU.
+# Codec, container and hardware crates arrive as optional phases
+# (docs/video-engine.md).
+[dependencies]

@@ -1,0 +1,649 @@
+# Video engine — a native picture path for Studio, Music and the house
+
+> **Status:** groundwork, 2026-11-29. The first layer is in the tree as
+> `engine/crates/jawn-video`: an RGBA frame, an `Effect` trait, a `Pipeline`
+> and three effects, with unit tests. Nothing decodes, encodes, draws to a GPU
+> or reaches the network yet. The browser paths described in §2 remain the only
+> working ones.
+>
+> **Entry point:** this document is the design and the measurement plan. The
+> audio engine it must follow is `docs/studio-audio-roadmap.md`; the effect
+> contract it must mirror is `docs/studio-effects.md`; the separate-process
+> precedent is `docs/engine-asr.md`.
+
+The video engine is the picture analogue of `jawn-audio`: one optional native
+process per machine that owns frames, applies an ordered effect chain, and
+carries the result to a screen — this machine's Music window, Studio's monitor,
+or another `remote_machines` row — on the same clock as the sound. It is not a
+second media player. It is the frame graph the browser has been standing in
+for.
+
+---
+
+## 1. Charter
+
+Give JawnOS one native picture path that:
+
+1. **Applies video effects** the way the audio engine applies inserts. One
+   ordered chain, one plan, one live `param` path, one name both the browser
+   and the engine accept.
+2. **Renders for Music** and feeds frames back to the browser, so the player
+   no longer depends on what Qt WebEngine can decode and paint.
+3. **Broadcasts to `remote_machines`** through the existing signed peer rail,
+   instead of the manager spawning one ffmpeg per peer.
+
+Three boundaries keep it honest:
+
+- **The browser remains the fallback.** No Rust engine, no camera, no codec or
+  no working GPU means the current browser path still runs (§2, §8).
+- **The audio engine is unaffected.** `jawn-video` is a separate crate and a
+  future separate binary. It is never linked into `jawn-audio`, so a decoder
+  fault cannot take a take with it.
+- **The manager stays a router.** Perl selects a file, verifies a peer and
+  passes a plan. It does not decode frames (§1 of the audio roadmap already
+  makes the same promise for sound).
+
+---
+
+## 2. What exists today
+
+### 2.1 Studio records video as a browser take
+
+A Studio video take is not an engine take. The browser asks for the input,
+wraps it in `MediaRecorder`, and stores the resulting `Blob` on the take:
+
+| Step | Where |
+| --- | --- |
+| The Music player's `#video` element is captured with `captureStream()` | `public/js/manager/studio/05_inputs.js:626-639` |
+| A camera or screen is opened with `getUserMedia`/`getDisplayMedia`; video is requested only for an `av` or `v` plug | `public/js/manager/studio/05_inputs.js:737-760` |
+| The take is completed by a hidden `<video>` element | `public/js/manager/studio/05_inputs.js:1057-1061` |
+| MIME and bitrate are chosen in the browser (`video/webm;codecs=vp9,opus`) | `public/js/manager/studio/05_inputs.js:1074-1086` |
+| The recorder starts and its blob becomes the take's `src` | `public/js/manager/studio/05_inputs.js:1092-1118` |
+| The engine's clip plan refuses a video take and tells the caller to keep the mix in the browser | `public/js/manager/studio/01_transport.js:565-570` |
+| Video (and undecodable) takes ride a media element, not the audio clock | `public/js/manager/studio/01_transport.js:1663-1669` |
+| The preview mirror uses the same element clock | `public/js/manager/studio/02_canvas.js:87-130` |
+| The Studio page owns the monitor elements | `templates/studio/markup.html.ep:483-487` |
+
+So Studio's *video* is a WebM blob with a browser-owned clock. The audio in it
+can be processed by the browser's WebAudio graph, but the picture never enters
+the Rust engine. This is the gap Phase 1 closes.
+
+### 2.2 Music plays video through the browser's `<video>`
+
+The Music window includes the video app's markup with `id => 'video'`:
+
+- `templates/apps/music/music.html.ep:116-117`
+- `templates/apps/video/markup.html.ep:2` — the one `<video id="…">`
+
+The browser decodes and paints. The app adds enhancement as CSS/canvas state
+(`public/js/music.js:151-161`, `musicVideoEnhanceApply` around
+`public/js/music.js:6974`), a receiver overlay (`public/js/music.js:7211`), and
+a heartbeat that reports position, rate and subtitles. It does **not** produce
+frames for anyone else; it tells the manager where the element is.
+
+The current Music remote path is therefore already a server-side frame pump:
+
+- `perl/Music/03_remote_video.pl:195-278` starts ffmpeg on the file, scales to
+  720 or 1080 height, picks 15/24/30 fps and emits MJPEG on stdout.
+- `music_video_pump_emit` (`perl/Music/03_remote_video.pl:237-248`) prepends a
+  16-byte header (`magic`, `f64` media time, `u32` sequence) to each JPEG.
+- The manager broadcasts that binary frame to each peer's source socket
+  (`perl/Music/04_music_websockets.pl:14-120`).
+- The peer's browser receiver decodes the JPEG and draws it to a canvas
+  (`public/js/music.js:7275-7330`), waiting for the audio receiver's measured
+  delay before showing it.
+
+Two important facts follow. First, the browser cannot be the frame source on
+WebKitGTK: the code says both `drawImage` and `createImageBitmap` yield a blank
+frame, so the manager uses ffmpeg (`perl/Music/03_remote_video.pl:195-201`;
+`public/js/music.js:213-249`). Second, the current link is **one JPEG at a
+time**, not a codec stream. The wire is simple and robust, but it is expensive
+per frame and offers no inter-frame compression, keyframes or backpressure
+beyond dropping writes.
+
+### 2.3 The audio path the video engine must follow
+
+The audio engine is the template for structure, not just tone:
+
+| Piece | Where | What it fixes for video |
+| --- | --- | --- |
+| Binary entry and modes | `engine/src/main.rs:555` | A future `jawn-video` binary takes the same shape: `--serve`, `--file`, `--plan`. |
+| One JSON line per control message | `engine/src/socket.rs:1757-1771` | New `video` command (`start`, `stop`, `status`, `param`) joins `record`, `play`, `patch`, `transport`, `monitor`. |
+| One client at a time, one process-wide take slot | `engine/src/socket.rs:29-36`, `engine/src/control.rs:1-12` | A video process owns its one render/broadcast; no second controller races it. |
+| Datagram header with a master sample position | `engine/src/proto.rs:12-18`, `engine/src/proto.rs:66-96` | Video frames need the same “place by timestamp, not arrival time” rule. |
+| Session election and clock alignment | `engine/src/session.rs:1-120` | Video follows the elected audio master; it does not elect its own. |
+| A plan of ordered inserts | `engine/src/plan.rs:43-115` | `VideoPlan` with `{ name, bypass, controls }` is the direct analogue. |
+| Insert names, controls and builders | `engine/src/effect.rs:97-126`, `engine/src/effect.rs:1291-1360`, `engine/src/effect.rs:1627-1757` | The `Effect`/`Pipeline` contract in `jawn-video` mirrors this. |
+| The house patchbay | `engine/src/patchbay.rs:319-530` | Video sources, buses and sinks become a smaller version of the same graph. |
+| Live monitor over loopback TCP | `engine/src/socket.rs:1776-1815` | The future video preview can reuse the “bind port 0, answer the granted port” shape. |
+| Build and staging are optional | `scripts/build_engine.pl:1-45` | Same rule: a machine with no Rust toolchain keeps the browser path. |
+| Supervisor starts and watches the engine | `perl/Audio.pl:1-40`; `lib/JawnOS/Audio/Engine.pm:1-40` | A video supervisor, if needed, follows this, not a web request spawning a daemon. |
+
+The network side already has a complete vocabulary: the 32-byte `JAWA` header
+(`engine/src/proto.rs:12-18`, `engine/src/proto.rs:82-96`), the signed bearer
+(`engine/src/bearing.rs:322`),
+the take/live senders (`engine/src/sender.rs:385`, `engine/src/sender.rs:508`)
+and the uplink (`engine/src/uplink.rs:747`). Video should not invent a second
+security or session model; it should carry frames on the same session facts.
+
+### 2.4 Remote monitoring and peer routing
+
+`remote_machines` is the target list: `uuid`, `signatorial`, `pubkey`, `fqdn`,
+`ip`, `ws_port`, `device`, `connection`, and the aliases a TV box may be keyed
+by (`database/schema.sql:140`). The table names the machine; the manager decides
+which one may receive a stream.
+
+The two existing models:
+
+- **Studio monitor** — `POST /manager/studio/monitor_stream`
+  (`lib/JawnOS/Controller/manager_misc9.pm:4357`; route
+  `lib/JawnOS/Routes/manager_misc9.pm:62`) asks the target's engine for a
+  loopback PCM tap (`lib/JawnOS/Controller/manager_misc9.pm:4268-4305`) and
+  forwards those blocks to the controller's Music receiver. A physical output
+  uses `remote_device`; the stream uses `output=stream`, and the two are
+  exclusive.
+- **Music remote** — the browser's source websocket
+  (`perl/Music/04_music_websockets.pl:25`) and per-peer source clients
+  (`perl/Music/03_remote_video.pl:91-157`). A peer is opened with
+  `peer=1&signatorial=…`, checked against `remote_machines.pubkey` and
+  `peer_verify` (`perl/Music/04_music_websockets.pl:27-30`), and reached through
+  `subs::peer_secure_url` (`perl/Music/03_remote_video.pl:66-75`).
+
+`lib/JawnOS/Transport.pm:1-30` is the local worker transport: UNIX sockets or
+loopback TCP, a per-boot token, no new public listener. The video engine should
+use that for manager↔engine and reserve the signed peer rail for
+machine↔machine.
+
+---
+
+## 3. Options and tradeoffs
+
+### 3.1 The three shapes
+
+| Shape | What it buys | What it costs | House fit |
+| --- | --- | --- | --- |
+| **GStreamer** (`gstreamer-rs`) | Mature demux/decode/encode, hardware elements (VA-API, VideoToolbox, MediaCodec), a pipeline model close to the frame graph, fast path to files and cameras | Large runtime and plugin surface; GObject/C; plugin availability differs per machine; packaging and license audit; a plugin crash can take the process | Strong for Phase 2/3, weak as a first dependency |
+| **Pure Rust** (`symphonia` for audio, `dav1d`, `rav1e`, `wgpu`, `tiny-skia`) | Small, permissively licensed, no C ABI, easy cross-compile, memory-safe decoders where they exist | No production-grade H.264/HEVC **decoder** in pure Rust; AV1/VP9 coverage is the strong part; file/container edge cases are real work | Strong for the frame graph, effects and AV1/VP9; not enough alone for the MP4/MKV library |
+| **Hybrid** | Rust frame graph and effects; the browser decodes via WebCodecs/MSE or a constrained ffmpeg/GStreamer subprocess decodes | Two clocks and two codec paths to keep honest; process boundary and IPC; browser support varies | The recommended first step: keep the engine's core pure, put codecs behind an optional backend |
+
+**Recommendation:** pure-Rust core now, plus a **codec backend seam** (ffmpeg
+subprocess first, GStreamer or platform decoders second). The crate in this
+change is the core. A codec backend is an adapter that feeds `Frame` and does
+not leak libav/GStreamer types into effects or plans. The audio engine already
+uses this pattern for ASR: the default crate never links the C library
+(`docs/engine-asr.md:20-38`).
+
+### 3.2 Hardware acceleration
+
+| Platform | Decode | Encode | Notes |
+| --- | --- | --- | --- |
+| Linux | VA-API (Intel/AMD), NVDEC, V4L2 stateless on ARM | VA-API, NVENC | DMABUF zero-copy is the win; a CPU copy at 1080p30 costs ~250 MB/s |
+| macOS | VideoToolbox | VideoToolbox | Same platform seam as CoreAudio (`docs/platform-roadmap.md`) |
+| Android | MediaCodec | MediaCodec | The app already ships Oboe for audio; video is the same JNI/async shape |
+| Windows | Media Foundation / D3D11VA | Media Foundation | The house hears sound through the browser on Windows (`scripts/build_engine.pl:40-42`); keep video in the same “browser is the fallback” rule |
+
+Do not require acceleration. A machine with a CPU-only path must render
+720p/24 effects and send a compressed frame; acceleration is a quality and
+headroom improvement, not a gate.
+
+### 3.3 Packaging, size and licensing
+
+- **Keep it optional and staged.** The audio binary is staged under
+  `perl/audio/jawn-audio` (`scripts/build_engine.pl:1-20`); a video binary
+  follows the same rule. A tree with no Rust toolchain, no GPU and no codec
+  builds exactly as it does today.
+- **Prefer permissive decode.** `dav1d` (BSD-2, AV1), `rav1e` (BSD-2, AV1),
+  `symphonia` (MPL-2.0, audio demux/decode), `wgpu` (MIT/Apache-2.0),
+  `tiny-skia` (BSD-3-Clause). Avoid GPL codec plugins in the default build.
+  FFmpeg built without `--enable-gpl` is LGPL-2.1+, but the H.264 encoder story
+  is still the awkward one; do not assume x264 may ship.
+- **H.264/HEVC** are the formats the library actually contains. A decode-only
+  path (system decoder, VA-API, VideoToolbox, MediaCodec, OpenH264 for the
+  baseline) is the realistic first move; an in-tree encoder is not required for
+  playback or JPEG/fMP4 broadcast.
+- **Plugin licensing is a per-machine audit.** A GStreamer “good/bad/ugly”
+  split is not a license answer; record exactly which elements are installed.
+
+### 3.4 CPU, GPU and bandwidth, in numbers
+
+Uncompressed RGBA is the wrong wire and the right internal frame:
+
+| Format | Bytes per frame | At 24 fps | At 30 fps |
+| --- | ---: | ---: | ---: |
+| 1280×720 RGBA | 3.69 MB | 708 Mbit/s | 885 Mbit/s |
+| 1920×1080 RGBA | 8.29 MB | 1.59 Gbit/s | 1.99 Gbit/s |
+| 1280×720 MJPEG, ~100 KB/frame | ~0.1 MB | ~19 Mbit/s | ~24 Mbit/s |
+| 1280×720 VP9/H.264, ~2 Mbit/s | — | ~2 Mbit/s | ~2 Mbit/s |
+
+The current pump is in the MJPEG row, with a quality-dependent size; the
+estimates are a reminder to measure, not a benchmark. Consequences:
+
+- **Inside the engine, RGBA is fine and simple.** A 720p frame is 3.7 MB; a
+  pipeline of three effects touches it in place. Do not copy per effect.
+- **Across the wire, compress.** Raw RGBA is only plausible on loopback and
+  only for a short preview at a low frame rate.
+- **Encode once, fan out many.** The current MJPEG pump already shares one
+  ffmpeg across peers; the engine must do the same, not one encoder per
+  `remote_machines` row.
+- **CPU budget per frame.** At 30 fps the whole budget is 33.3 ms. A useful
+  Phase 1 gate is “three effects at 720p in under 8 ms on the house CPU”,
+  leaving decode, encode and transport their share.
+
+---
+
+## 4. Recommended architecture
+
+### 4.1 Process boundary
+
+```
+             ┌──────────────────────────────┐
+             │ Manager (Perl)               │
+             │  - chooses file / target     │
+             │  - verifies peer + sign      │
+             │  - owns the plan and settings│
+             └──────────────┬───────────────┘
+                            │ JSON line control socket
+                            │ (UNIX / loopback, owner-only)
+             ┌──────────────▼───────────────┐
+             │ jawn-video (Rust, optional)  │
+             │  Source → Pipeline → Sink    │
+             │  clock = audio master_sample │
+             └───────┬───────────────┬──────┘
+                     │               │
+          loopback/browser      signed WSS to
+          preview socket        remote_machines
+                     │               │
+             Music window /      peer browser
+             Studio monitor      canvas / MSE
+```
+
+A separate binary, not a module in `jawn-audio`:
+
+- A decoder fault, a GPU reset or a model/codec swap cannot take the sound
+  card path with it. This is the exact argument for `jawn-asr`
+  (`docs/engine-asr.md:24-38`).
+- The default `jawn-audio` build and its dependency set stay unchanged; the
+  workspace lock gains only the empty crate, and the audio suite does not
+  observe it.
+- The manager can say “no video engine” and keep the browser path, as it
+  already does for audio (`lib/JawnOS/Audio/Engine.pm:15-20`).
+
+The control socket is the existing JSON-line shape
+(`engine/src/socket.rs:1757-1771`), with a sibling path such as
+`$XDG_STATE_HOME/jawnos/video/video.sock` or a `JAWNOS_VIDEO_SOCKET` override.
+The manager connects one client at a time, exactly as `JawnOS::Audio::Engine`
+does (`lib/JawnOS/Audio/Engine.pm:1-36`).
+
+### 4.2 The frame graph
+
+The smallest graph that serves all three jobs:
+
+```rust
+// The crate in this change (engine/crates/jawn-video/src/lib.rs).
+pub enum PixelFormat { Rgba8 }
+pub struct Frame { /* width, height, stride, pts (ns), RGBA data */ }
+pub trait Effect: Send {
+    fn name(&self) -> &'static str;
+    fn apply(&self, frame: &mut Frame);
+}
+pub struct Pipeline { /* ordered effects */ }
+```
+
+Phase 1 adds the nouns around it, without changing `Effect`:
+
+```rust
+pub struct FrameContext {
+    pub master_sample: u64,   // the audio engine's count
+    pub rate: u32,            // 48_000 on the house machines
+    pub frame_index: u64,
+}
+
+pub trait Source {
+    fn next(&mut self, at: &FrameContext) -> Option<Frame>;
+}
+
+pub trait Sink {
+    fn deliver(&mut self, frame: Frame);
+}
+```
+
+A `VideoPlan` mirrors `ChannelPlan` (`engine/src/plan.rs:72-115`):
+
+```json
+{
+  "source": {"kind": "file", "path": "/abs/movie.mp4", "loop": false},
+  "size": {"width": 1280, "height": 720},
+  "fps": 24,
+  "inserts": [
+    {"name": "brightness", "controls": {"level": 58}},
+    {"name": "sharpen", "controls": {"amount": 35}, "bypass": true}
+  ],
+  "sinks": [
+    {"kind": "preview", "port": 0},
+    {"kind": "peer", "target": "livingroom", "fps": 24, "quality": "720p"}
+  ]
+}
+```
+
+The plan is validated and repaired on read (`lib/JawnOS/Audio/Plan.pm:225-260`
+is the audio precedent). An unknown effect is dropped whole, a control outside
+its range is clamped or refused, and a sink this machine cannot bind is
+reported `silent` rather than failing the whole plan (the patchbay's rule,
+`engine/src/patchbay.rs:210-258`).
+
+### 4.3 The clock model
+
+Audio is the master. Video follows.
+
+- The audio engine already carries the master's sample position in every
+  datagram (`engine/src/proto.rs:66-79`) and estimates the offset between a
+  local counter and the master (`engine/src/session.rs:86-123`).
+- A video frame carries `pts` in nanoseconds. Convert to master samples with
+  `pts * 48_000 / 1_000_000_000` (at 48 kHz, 1 ms = 48 samples).
+- A sink presents frame *n* when `master_sample >= frame_pts(n)`. If the
+  current master is later than the frame's end by more than one frame, drop it
+  and advance; if the master is ahead by less than a frame, hold the previous
+  frame. Never sleep for a frame duration without re-reading the master.
+- The browser's current element clock is a **temporary** master for a browser
+  take. In Phase 2 the audio engine's session becomes the master; until then,
+  the engine follows the element's reported time (`state` messages,
+  `public/js/music.js:7155-7170`) and the existing receiver delay
+  (`delay_ms`, `perl/Music/03_remote_video.pl:138-149`).
+- The per-peer lead is not a constant. The source keeps the audio receiver's answer
+  per output (`public/js/music.js:505-512`), and the receiver's own buffer is
+  `perl/Music/01_remote_audio_receiver.pl:264-276`; the picture waits the same
+  amount (`public/js/music.js:7129-7135`). The video engine reads that same
+  number rather than inventing a second lip-sync estimate.
+
+The Music app's current workaround proves the need: on WebKitGTK, capturing the
+main video element makes the picture present about a second behind its clock,
+so it feeds a hidden audio-only element instead (`public/js/music.js:213-249`).
+A native clock plus a video sink removes that whole class of workaround.
+
+### 4.4 Wire choices
+
+| Path | First choice | Why | Keep as fallback |
+| --- | --- | --- | --- |
+| Manager ↔ engine | JSON lines over UNIX socket / loopback TCP + token | Same as audio; owner-only; no public listener (`lib/JawnOS/Transport.pm:1-30`) | CLI flags, as `jawn-audio` already has |
+| Engine → local browser preview | WebSocket binary: raw RGBA at low fps/size first, then fMP4/WebM | Loopback has the bandwidth, and raw frames avoid a codec in Phase 1 | Canvas/`<video>` element path |
+| Engine → Music window | Fragmented MP4 or WebM over the existing WSS | MSE is broadly available in Qt WebEngine (Chromium); one stream, one clock, browser-side decode | WebCodecs for frame-level control where supported; `<video>` file playback otherwise |
+| Engine → remote_machines | Fragmented MP4/WebM over the signed WSS rail | Reuses `remote_machines`, `peer_verify`, `peer_secure_url`, `ws_port`; no new listener; one encode fans out | Current MJPEG frame pump (`perl/Music/03_remote_video.pl:195-278`) |
+| Many peers, sub-200 ms | WebRTC (later) | Congestion control, NACK/PLI, jitter buffer | Not now: WebRTC is not a transport in this tree (`docs/AGENTS-facts.md:27`), and it needs signaling, ICE/TURN and an SFU |
+
+Why **not** raw RGBA beyond loopback: 720p30 is ~885 Mbit/s (§3.4). Why **not**
+MSE as the only answer: it adds 1–3 s of buffer unless the fMP4 is built for low
+latency, and a seek is expensive. Why **not** WebRTC now: the value is real but
+the cost is a second transport and a second security model; the signed WSS rail
+already exists and is measured by the audio path. Revisit only when a measured
+WS latency misses the target.
+
+Why **WebCodecs** is attractive but not the baseline: it gives frame-level
+decode control and avoids MSE's buffer, but support and behavior in Qt
+WebEngine must be measured on the house machines. It is an enhancement, not the
+contract.
+
+### 4.5 The control commands
+
+Keep the existing vocabulary. A future engine answers:
+
+```json
+{"cmd":"video","action":"plan","plan":{...}}
+{"cmd":"video","action":"start"}
+{"cmd":"video","action":"stop"}
+{"cmd":"video","action":"status"}
+{"cmd":"param","target":"video","name":"brightness.level","value":0.58}
+{"cmd":"param","target":"video","name":"sharpen.bypass","value":1}
+```
+
+`param` is the same live path as the audio strip's inserts
+(`engine/src/socket.rs:1830-1850`); bypass is a parameter, not a new plan. A
+video plan that names a sink this machine cannot bind is reported `silent` and
+contributes nothing, never an error for the whole graph.
+
+---
+
+## 5. Effects catalogue
+
+### 5.1 Mapping the audio insert pattern
+
+The audio contract is one list of names and controls, implemented twice
+(`docs/studio-effects.md:1-25`; `engine/src/effect.rs:1291-1360`). Video keeps
+the same shape:
+
+- A wire name (`grayscale`, `brightness`, `mirror`, …).
+- A control list, UI `0..100`, mapped by each side to natural units
+  (`Brightness` maps `level` to `delta` already).
+- A bypass flag carried in the plan, changeable live.
+- A chain order, applied left to right.
+- A browser implementation for the fallback and a native implementation for the
+  engine.
+
+An effect that cannot be mono (a stereo widener, in audio) is browser-only. A
+video effect that needs alpha or a second frame (chroma key, crossfade) is
+native-only until the browser implementation exists; the contract says which
+side owns it rather than faking it.
+
+### 5.2 The catalogue
+
+| Name | Purpose | Controls (UI `0..100`) | First side |
+| --- | --- | --- | --- |
+| `grayscale` | Rec. 709 luma | `mix` | native (in this crate) |
+| `brightness` | additive lift/cut | `level` | native (in this crate) |
+| `mirror` | left/right flip | `axis` | native (in this crate) |
+| `contrast` | pivot contrast | `amount`, `pivot` | native |
+| `saturation` | luma-preserving saturation | `amount` | native |
+| `hue` | hue rotation | `degrees` | native |
+| `color_balance` | shadows/mids/highlights | `low`, `mid`, `high` | native |
+| `sharpen` | unsharp mask | `amount`, `radius` | native |
+| `blur` | separable box/gaussian | `radius` | native |
+| `vignette` | edge darkening | `amount`, `radius` | native |
+| `grain` | film grain | `amount`, `size` | native |
+| `crop` | visible rectangle | `x`, `y`, `width`, `height` | native |
+| `scale` | fit/fill/letterbox | `width`, `height`, `mode` | native |
+| `rotate` | quarter turns | `turns` | native |
+| `chroma_key` | key on a colour | `hue`, `tolerance`, `softness` | native |
+| `luma_key` | key on brightness | `level`, `softness` | native |
+| `overlay` | text or image | `x`, `y`, `opacity` | native |
+| `subtitle` | the Music track's cue | (text, not a knob) | native |
+| `crossfade` | two clips | `duration` | native (timeline stage) |
+| `wipe` | directional transition | `direction`, `feather` | native (timeline stage) |
+| `freeze` | hold a frame | `frames` | native (timeline stage) |
+| `lut` | 3D LUT | `amount` | native |
+
+The first three are implemented in `engine/crates/jawn-video/src/lib.rs`.
+`crossfade`, `wipe` and `freeze` are **timeline** effects: they need two frames
+or the previous one, so Phase 1 gives them a separate stage rather than
+mutable state hidden inside the stateless `Effect` trait. The browser fallback
+can implement the colour and geometry rows with canvas filters or WebGL; the
+timeline rows stay native or are omitted, exactly as the audio side omits a
+native-only insert from the browser.
+
+### 5.3 The API, stated once
+
+- `Frame` owns width, height, stride, `pts` (ns) and RGBA bytes. Padding is
+  part of the invariant and effects preserve it.
+- `Effect::apply(&self, &mut Frame)` is the stateless pixel contract. It must
+  not change dimensions, stride or format.
+- `Pipeline` is the ordered chain; `apply` runs each effect on the previous
+  result. Empty is the identity.
+- A future `Source`/`Sink` pair puts a decoder in front and a preview/broadcast
+  sink behind. A future `FrameContext` carries the master sample, rate and
+  frame index for timeline stages.
+- Codecs, GPU surfaces, YUV formats and network sinks are **not** in this
+  crate. They are adapters around it.
+
+---
+
+## 6. Security, auth and multi-machine routing
+
+Reuse the existing signatorial/remote model; do not invent a second one.
+
+- **Local.** The control socket lives in the user's state directory with owner
+  permissions (`lib/JawnOS/Audio/Engine.pm:38-60` shows the audio convention).
+  A browser preview binds loopback only, and a port of `0` is answered with the
+  granted port, like the audio monitor (`engine/src/socket.rs:1776-1815`).
+- **Browser.** The Music video socket checks
+  `$c->session('authentication') eq 'approved'`
+  (`perl/Music/04_music_websockets.pl:96`); the source role checks the same
+  (`:122`). Keep the session cookie as the browser's proof; no new token in
+  a query string.
+- **Peers.** A peer connection carries `peer=1&signatorial=…`, is matched
+  against `remote_machines.pubkey`, and is verified with `subs::peer_verify`
+  (`perl/Music/04_music_websockets.pl:27-30`). The URL goes through
+  `subs::peer_secure_url`, and the request is signed
+  (`perl/Music/03_remote_video.pl:66-75`; `subs::peer_sign_request`,
+  `lib/JawnOS/Domain/Crypt.pm:465`). A relayed Studio request must also pass
+  `studio_remote_peer_ok` (`lib/JawnOS/Controller/manager_misc9.pm:4373-4377`).
+- **Target selection.** Only an active row, not the server, and not this
+  machine's own stale loopback row, may be a video output
+  (`perl/Music/03_remote_video.pl:20-56`). `mvo` is the per-machine on/off map;
+  a missing entry is **off**, so a refresh cannot switch a peer on.
+- **Consent.** The TV box is an explicit per-machine choice
+  (`templates/apps/music/audio.html.ep:77-107`). Never default a new machine to
+  receiving a picture.
+- **Untrusted frames.** Cap dimensions and allocation before decoding; reject
+  a stride that is too small or unaligned (the `Frame::from_rgba` rules);
+  cap the receiver queue (the browser already does, `public/js/music.js:7291-7296`);
+  never run a decoder in the manager's process. Treat subtitle text as text,
+  not HTML (`public/js/music.js:7168-7185`).
+- **No new public port.** The peer rail is the existing WSS on `ws_port`; the
+  manager relay is in-process (`perl/Music/04_music_websockets.pl:14-22`).
+
+---
+
+## 7. Failure modes and fallbacks
+
+| Failure | What happens | Fallback |
+| --- | --- | --- |
+| No Rust toolchain / no `jawn-video` | The manager does not start a video engine | Browser `<video>`, `MediaRecorder` and the current ffmpeg MJPEG pump (§2) |
+| Engine crashes | The supervisor respawns it; receivers keep the last frame and show “stopped” | Browser path; the existing overlay already says “The picture stopped” (`public/js/music.js:7255-7265`) |
+| Codec unsupported | The engine refuses the file by name, not a crash | Transcode/remux on request, or hand the file back to the browser |
+| No GPU | CPU effects and CPU encode | Lower size/fps; MJPEG |
+| Network loss / backpressure | Drop the oldest frame, keep audio, request a keyframe on recovery | Hold the last frame; do not grow an unbounded queue |
+| Clock lost / seek | Freeze on the last frame, re-anchor on the next known master sample | Browser element clock until the session returns |
+| Peer dies | Existing three-try reconnect (`perl/Music/03_remote_video.pl:78-90`) | Turn the output off after the backoff; do not broadcast into a dead room |
+| Audio engine absent | Video still renders and previews | Mute/video-only; no shared clock promise |
+| Manager restarts | The engine keeps its own state; the next status reports it | The controller reconnects and reads status, as audio does |
+
+The rule is the same as the audio engine's: a missing optional dependency is an
+answer, not a reason to start something detached
+(`lib/JawnOS/Audio/Engine.pm:15-20`).
+
+---
+
+## 8. Phased plan
+
+### Phase 0 — research, PoC and the measured decision
+
+- This crate: `Frame`, `PixelFormat`, `Effect`, `Pipeline`, `Grayscale`,
+  `Mirror`, `Brightness`, unit tests. No decoder, no network, no link into
+  `jawn-audio`.
+- Measure the current paths before choosing a backend: ffmpeg MJPEG latency and
+  bytes, Qt WebEngine decode/paint, `getUserMedia` video formats, and the
+  browser's own canvas readback on each house machine.
+- Benchmark the three candidate decode paths on one real 720p and one 1080p
+  file: system decoder, ffmpeg subprocess, GStreamer. Record CPU, memory,
+  glass-to-glass latency and license surface.
+- Gate: three effects at 720p in under 8 ms on the house CPU; a 30-minute
+  loop with no unbounded memory; a written codec/license decision.
+
+### Phase 1 — frame graph and effects
+
+- Add `Source`/`Sink`, `FrameContext`, `VideoPlan`, the effect catalogue and
+  the `video` control command.
+- First sources: a file (through the chosen decoder) and a solid colour/test
+  pattern. First sinks: a loopback preview and a file/PNG writer.
+- First consumer: Studio's video preview, then a Music file's preview. A
+  browser take may still use `MediaRecorder`; the engine processes the file it
+  produced.
+- Browser fallback: canvas filters for the colour/geometry rows; omit the
+  timeline rows.
+- Gate: the plan validates and repairs like the audio plan; bypass and
+  `param` move a live frame; the preview survives a decoder restart.
+
+### Phase 2 — Music playback to the browser
+
+- The engine decodes the Music file, applies the plan, and sends fMP4/WebM to
+  the Music window over the existing WSS. The window feeds MSE (or WebCodecs
+  where measured safe); the `<video>` element stays the fallback.
+- Audio continues through the audio engine's session; video frames carry the
+  master sample, and the receiver waits the audio receiver's measured lead.
+- Seek, pause, resume and rate are control messages, not process signals.
+- Gate: A/V drift under 40 ms over 30 minutes; seek resumes in under 500 ms;
+  720p30 under 6 Mbit/s; the browser path still works with the engine stopped.
+
+### Phase 3 — remote broadcast to `remote_machines`
+
+- One encode, many signed sinks. The engine reuses `remote_machines`,
+  `peer_verify`, `peer_secure_url`, `ws_port`, and the existing per-peer delay
+  map.
+- The peer receiver is the existing canvas/MSE overlay; it does not need the
+  Music window.
+- Keep the current MJPEG pump as the no-engine fallback and as a debugging
+  path.
+- Consider WebRTC only if Phase 2/3 measurements miss the latency target; if
+  added, it is a third sink, not a replacement for the signed rail.
+- Gate: four peers at 720p30 on the LAN/tailnet, CPU headroom on the sender,
+  no per-peer ffmpeg, and a clean reconnect after a peer reboot.
+
+---
+
+## 9. Open questions and what to measure
+
+### Questions for the main thread
+
+1. **Which decode backend is acceptable?** A system decoder (VA-API,
+   VideoToolbox, MediaCodec), an ffmpeg subprocess built without GPL, or
+   GStreamer. The answer decides packaging, licenses and crash isolation.
+2. **Who owns the clock when Music plays through the engine?** The audio
+   engine's `master_sample` is the intended answer, but the Music window still
+   has an element clock and a hidden lead element. Need a clock API and a
+   migration rule.
+3. **Does the engine take the camera, or keep `getUserMedia`?** A native V4L2
+   path needs the device away from the browser, and the audio host already
+   takes the sound card via WirePlumber. Video devices have no equivalent rule
+   yet.
+4. **Which codecs must ship in the default build?** H.264/HEVC decode is the
+   library reality; AV1/VP9 encode is the permissive path. State the minimum.
+5. **What is the target latency and peer count?** 720p30 to one screen on the
+   LAN is a different design from 1080p to four remote machines.
+6. **Is a separate process mandatory for every codec?** The ASR precedent says
+   yes for a C library; a pure-Rust frame core could stay in-process if the
+   decoder is the only risky part.
+
+### What to measure
+
+| Measurement | Method | Target (first guess) |
+| --- | --- | --- |
+| Glass-to-glass latency | camera/screen timestamp into frame, receiver draw timestamp out | < 150 ms LAN, < 400 ms tailnet |
+| Frame interval p50/p95, drops | sender and receiver counters over 5–30 minutes | p95 < 1.5× frame time; drops < 0.5% |
+| CPU per effect | 720p and 1080p, one effect at a time, wall clock | 3 effects < 8 ms/frame at 720p |
+| CPU decode/encode | same clips, system decoder vs ffmpeg vs GStreamer | leaves headroom on 4 cores |
+| GPU use and copies | VA-API/VideoToolbox counters, DMABUF path | no full-frame CPU copy on the hot path |
+| Wire bytes | MJPEG vs fMP4 VP9/H.264/AV1, 720p/1080p, static and motion | < 6 Mbit/s at 720p30 |
+| A/V sync | audio receiver's measured delay vs frame presentation | absolute offset < 40 ms |
+| Multi-peer | 1/2/4 receivers, one sender | linear network, sub-linear CPU |
+| Recovery | kill decoder, kill engine, unplug network, reboot peer | reconnect < 3 s; last frame held |
+| Browser support | Qt WebEngine: MSE, WebCodecs, `requestVideoFrameCallback`, canvas readback | documented per machine |
+
+---
+
+## 10. Files in this change
+
+- `docs/video-engine.md` — this design.
+- `engine/crates/jawn-video/Cargo.toml` — the optional crate, no dependencies.
+- `engine/crates/jawn-video/src/lib.rs` — `Frame`, `PixelFormat`, `Effect`,
+  `Pipeline`, `Grayscale`, `Mirror`, `Brightness`, and the unit tests.
+- `engine/Cargo.toml` — the crate is a workspace member only; `jawn-audio`
+  does not depend on it.
+- `engine/Cargo.lock` — the generated workspace entry.
+
+Proof:
+
+```sh
+cd engine
+cargo test -p jawn-video
+```
+
+The default `jawn-audio` build is unchanged. The next step is Phase 0's
+measurement, not a decoder dependency.

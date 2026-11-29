@@ -9,8 +9,9 @@ function studioSyncTakes() {
 		var xf = studioCrossfade();
 		var ordered = studioChannelTakes(ch);
 		ordered.forEach(function (take, i) {
-			// audio takes are placed by the scheduler on the audio clock; only
-			// video / undecodable takes ride a media element
+			// audio takes are placed by the scheduler on the audio clock; a video
+			// take is element playback + best-effort decoded waveform + still
+			// thumbnail, so it always rides its media element
 			if (studioTakeUsesBuffer(take)) { return; }
 			var el = take.track;
 			if (!el || !el.src) { return; }
@@ -172,6 +173,111 @@ function studioFinePeaks(take, tw, b0, b1) {
 	return { L: peaksL, R: peaksR };
 }
 
+// ---- video thumbnail --------------------------------------------------------
+
+var STUDIO_VIDEO_THUMB_W = 160;
+var STUDIO_VIDEO_THUMB_H = 90;
+var STUDIO_VIDEO_THUMB_TIMEOUT = 4000;
+
+// A video take paints a still of its first safe frame on the left of its clip.
+// The thumbnail is built once per take and kept on the take: `videoThumb` is the
+// canvas the lane draws, `videoThumbUrl` its PNG for the Media panel. The work is
+// asynchronous and detached from the lane, so a stalled container (or a browser
+// that cannot decode this codec) fails once and is never retried.
+function studioVideoThumb(take, ch) {
+	if (!take) { return null; }
+	if (take.videoThumb) { return take.videoThumb; }
+	if (!take.encoding || String(take.encoding).indexOf('video') === -1) { return null; }
+	if (!take.src || take.videoThumbPending || take.videoThumbFailed) { return null; }
+	if (take.status == 'recording') { return null; }
+	take.videoThumbPending = true;
+
+	var el = document.createElement('video');
+	el.preload = 'metadata';
+	el.muted = true;
+	el.playsInline = true;
+	el.setAttribute('playsinline', '');
+
+	var done = false;
+	var timer = setTimeout(function () { fail(); }, STUDIO_VIDEO_THUMB_TIMEOUT);
+
+	var release = function () {
+		if (timer) { clearTimeout(timer); timer = null; }
+		el.onloadedmetadata = null;
+		el.onloadeddata = null;
+		el.onseeked = null;
+		el.onerror = null;
+		try { el.pause(); } catch (e) {}
+		try { el.removeAttribute('src'); el.load(); } catch (e) {}
+	};
+
+	var fail = function () {
+		if (done) { return; }
+		done = true;
+		release();
+		take.videoThumbFailed = true;
+		delete take.videoThumbPending;
+	};
+
+	// A safe in-point near the take's own offset: never NaN, never before the
+	// file, and a hair off the very end where a seek lands on no frame. An
+	// offset of 0 is nudged off the opening frame, which is often black.
+	var target = function () {
+		var dur = el.duration;
+		var at = Number(take.offset) || 0;
+		if (!isFinite(at) || at < 0) { at = 0; }
+		if (!isFinite(dur) || !(dur > 0)) { return at; }
+		var last = Math.max(0, dur - 0.1);
+		if (at <= 0) { at = Math.min(0.1, last); }
+		if (at > last) { at = last; }
+		return at;
+	};
+
+	var paint = function () {
+		if (done) { return; }
+		var vw = el.videoWidth || 0, vh = el.videoHeight || 0;
+		// metadata can arrive before the first frame is sized; a later
+		// loadeddata/seeked asks again, and the timeout is the real failure
+		if (!(vw > 0 && vh > 0)) { return; }
+		var canvas = document.createElement('canvas');
+		canvas.width = STUDIO_VIDEO_THUMB_W;
+		canvas.height = STUDIO_VIDEO_THUMB_H;
+		var c = canvas.getContext('2d');
+		c.fillStyle = '#000000';
+		c.fillRect(0, 0, canvas.width, canvas.height);
+		// letterbox: keep the frame's own aspect over the black mat
+		var scale = Math.min(canvas.width / vw, canvas.height / vh);
+		var dw = Math.max(1, Math.round(vw * scale));
+		var dh = Math.max(1, Math.round(vh * scale));
+		var dx = Math.round((canvas.width - dw) / 2);
+		var dy = Math.round((canvas.height - dh) / 2);
+		try { c.drawImage(el, dx, dy, dw, dh); } catch (e) { fail(); return; }
+		done = true;
+		release();
+		take.videoThumb = canvas;
+		try { take.videoThumbUrl = canvas.toDataURL('image/png'); } catch (e) { take.videoThumbUrl = null; }
+		delete take.videoThumbPending;
+		studioDrawChannel(ch);
+	};
+
+	var seek = function () {
+		if (done) { return; }
+		var at = target();
+		if (Math.abs((el.currentTime || 0) - at) > 0.01) {
+			try { el.currentTime = at; } catch (e) { fail(); }
+			return;
+		}
+		paint();
+	};
+
+	el.onloadedmetadata = seek;
+	el.onloadeddata = seek;
+	el.onseeked = paint;
+	el.onerror = function () { fail(); };
+	el.src = take.src;
+	return null;
+}
+
 function studioDrawChannel(ch) {
 	var canvas = document.getElementById('track_view_' + ch);
 	if (!canvas) { return; }
@@ -212,6 +318,8 @@ function studioDrawChannel(ch) {
 			var tw = Math.max(2, studioTimelineWidth(canvas, take.duration || 0));
 			var selected = studioSelectedTake && studioSelectedTake.take === take;
 			var isVideo = take.encoding && take.encoding.indexOf('video') !== -1;
+			// A video take's still is built off the lane and repaints it once ready.
+			if (isVideo && take.status != 'recording') { studioVideoThumb(take, ch); }
 			ctx.fillStyle = take.status == 'recording' ? 'rgba(220,0,0,0.55)' : (isVideo ? 'rgba(120,60,190,0.5)' : fill);
 			ctx.fillRect(x, 3, tw, h - 6);
 
@@ -305,6 +413,28 @@ function studioDrawChannel(ch) {
 				ctx.lineTo(x + tw, h / 2);
 				ctx.stroke();
 				ctx.restore();
+			}
+
+			// A video take's still sits on the clip's left edge, over the waveform;
+			// the peaks stay readable across the rest of the take. The clip rect
+			// clips the image, so a narrow clip trims it instead of spilling out.
+			if (take.videoThumb && tw > 6) {
+				var thumbH = Math.max(1, h - 8);
+				var thumbAspect = (take.videoThumb.height > 0) ? (take.videoThumb.width / take.videoThumb.height) : (16 / 9);
+				var thumbW = Math.min(tw - 6, Math.round(thumbH * thumbAspect));
+				if (thumbW > 0) {
+					var thumbX = x + 3;
+					var thumbY = 3 + ((h - 6) - thumbH) / 2;
+					ctx.save();
+					ctx.beginPath();
+					ctx.rect(x, 3, tw, h - 6);
+					ctx.clip();
+					try { ctx.drawImage(take.videoThumb, thumbX, thumbY, thumbW, thumbH); } catch (e) {}
+					ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+					ctx.lineWidth = 1;
+					ctx.strokeRect(thumbX + 0.5, thumbY + 0.5, Math.max(1, thumbW - 1), Math.max(1, thumbH - 1));
+					ctx.restore();
+				}
 			}
 
 			// crossfade shading at the junctions

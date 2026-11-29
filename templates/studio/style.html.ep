@@ -1390,6 +1390,76 @@
 		padding: 10px;
 		opacity: .7;
 	}
+	/* The Media sheet: every take in the song, one row each, so a long song can
+	   be searched and located without hunting the lanes. It rides the lighter
+	   .studio_dialog card rather than taking a seventh panel slot. */
+	.studio_media_dialog {
+		width: min(620px, 92vw);
+		max-height: 72%;
+	}
+	.studio_media_actions {
+		display: flex;
+		gap: 6px;
+	}
+	.studio_media_row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		box-sizing: border-box;
+		text-align: left;
+		padding: 6px 8px;
+		border: 0;
+		border-radius: 6px;
+		background: transparent;
+		color: inherit;
+		font-size: 13px;
+	}
+	.studio_media_row:hover,
+	.studio_media_row:focus-visible {
+		background: var(--accent-soft, var(--panel-2));
+	}
+	.studio_media_thumb {
+		width: 64px;
+		height: 36px;
+		border-radius: 6px;
+		object-fit: cover;
+		background: color-mix(in srgb, var(--ink) 12%, transparent);
+		flex: 0 0 auto;
+	}
+	.studio_media_meta {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		flex: 1 1 auto;
+	}
+	.studio_media_name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.studio_media_track {
+		font-size: 11px;
+		opacity: .75;
+		white-space: nowrap;
+		max-width: 150px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.studio_media_kind {
+		font-size: 11px;
+		padding: 1px 6px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--accent) 22%, transparent);
+		color: var(--ink);
+		white-space: nowrap;
+	}
+	.studio_media_time {
+		font-size: 11px;
+		opacity: .75;
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+	}
 	.studio_panel_bar button {
 		font-size: 12px;
 		line-height: 1;

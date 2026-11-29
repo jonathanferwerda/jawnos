@@ -183,6 +183,9 @@
 		   the timeline under it, and the console at the foot. On a narrow window
 		   every panel stacks instead. %>
 		<button id="studio_arrange" class="hover" hint="<%= &subs::ui('Arrange the panels') %>"><%= &subs::ui('Arrange') %></button>
+		<%# Every take in the song, one searchable list. The sheet is a floating
+		   card rather than a seventh interior window, so it can sit over the desk. %>
+		<button id="studio_media" class="hover" aria-expanded="false" hint="<%= &subs::ui('Show every take in this song') %>"><%= &subs::ui('Media') %></button>
 		<%# Where the sound is actually going: the engine or this browser. It
 		   sits on the layout bar, beside the panel taskbar, so the transport row
 		   keeps its room for the clock and the knobs. %>
@@ -505,6 +508,18 @@
 			<% } else { %>
 				<p class="studio_dialog_empty"><%= &subs::ui('There are no saved studio songs yet.') %></p>
 			<% } %>
+		</div>
+	</div>
+	<div id="studio_media_panel" class="studio_dialog studio_media_dialog" style="display:none;" role="dialog" aria-label="<%= &subs::ui('Media in this song') %>">
+		<div class="studio_dialog_bar">
+			<b><%= &subs::ui('Media in this song') %></b>
+			<span class="studio_media_actions">
+				<button id="studio_media_refresh" class="hover" hint="<%= &subs::ui('Rebuild this list') %>"><%= &subs::ui('Refresh') %></button>
+				<button id="studio_media_close" class="hover" hint="<%= &subs::ui('Close this list') %>"><%= &subs::ui('Close') %></button>
+			</span>
+		</div>
+		<div id="studio_media_list" class="studio_dialog_list">
+			<p class="studio_dialog_empty"><%= &subs::ui('There is no media in this song yet.') %></p>
 		</div>
 	</div>
 <div id="studio_config" style="display:none;">

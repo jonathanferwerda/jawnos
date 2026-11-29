@@ -1489,6 +1489,7 @@ function studioScheduleTakes(p0, p1, ctx0) {
 		var ordered = studioChannelTakes(ch);
 		ordered.forEach(function (take, i) {
 			if (!take || take.status == 'recording') { return; }
+			// A video take's decoded buffer is for the lane only; its element plays.
 			if (take.encoding && take.encoding.indexOf('video') !== -1) { return; }
 			if (!take.buffer) { studioTakeRequestBuffer(take); return; }
 			studioScheduleTake(ch, take, ordered, i, p0, p1, ctx0);
@@ -1634,9 +1635,13 @@ function studioTakeArrayBuffer(take) {
 	return Promise.reject(new Error('no source'));
 }
 
+// A video take takes the same route on purpose: Chromium can often pull the
+// audio track out of a WebM/MP4, and those peaks are what the lane draws. The
+// buffer never schedules a video take (see studioTakeUsesBuffer), and a
+// container that will not decode just marks bufferFailed and keeps whatever
+// peaks the take already has.
 function studioTakeRequestBuffer(take) {
 	if (!take || take.buffer || take.bufferFailed || take.bufferLoading) { return; }
-	if (take.encoding && take.encoding.indexOf('video') !== -1) { return; }
 	if (!take.data && !take.src) { return; }
 	var ctx = studioAudio.ctx || studioContext();
 	if (!ctx) { return; }
@@ -1646,7 +1651,10 @@ function studioTakeRequestBuffer(take) {
 	}).then(function (audio) {
 		take.buffer = audio;
 		delete take.bufferLoading;
-		if (!(take.duration > 0)) { take.duration = audio.duration || 0; }
+		// The element owns a video's length: its audio track can stop before the
+		// last frame, so only an audio take takes the decoded duration.
+		var video = !!(take.encoding && String(take.encoding).indexOf('video') !== -1);
+		if (!(take.duration > 0) && !video) { take.duration = audio.duration || 0; }
 		// if the transport is already past this take for the current pass, re-anchor
 		// so the freshly decoded audio joins now rather than at the next wrap
 		studioTakesChanged();
@@ -1660,13 +1668,16 @@ function studioTakeRequestBuffer(take) {
 	});
 }
 
-// Audio takes ride the audio clock; video (and undecodable) takes keep a media
-// element, whose own pipeline latency cannot be removed.
+// Audio takes ride the audio clock; a video take is always element playback +
+// best-effort decoded waveform + still thumbnail, so it keeps its media element
+// even when the decode succeeded. The video check therefore sits before the
+// buffer check: take.buffer is a drawing aid there, never scheduled audio.
+// Undecodable takes keep their element too.
 function studioTakeUsesBuffer(take) {
 	if (!take) { return false; }
+	if (take.encoding && take.encoding.indexOf('video') !== -1) { return false; }
 	if (take.buffer) { return true; }
 	if (take.bufferFailed) { return false; }
-	if (take.encoding && take.encoding.indexOf('video') !== -1) { return false; }
 	return true;
 }
 

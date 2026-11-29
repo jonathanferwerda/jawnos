@@ -62,4 +62,4 @@ jawn-drums = { path = "crates/jawn-drums" }
 # tree into a Cargo workspace. The app voices are members, so `cargo test
 # --workspace` covers them and the engine binary links them when they are wired.
 [workspace]
-members = ["crates/jawn-synth", "crates/jawn-drums"]
+members = ["crates/jawn-synth", "crates/jawn-drums", "crates/jawn-video"]
