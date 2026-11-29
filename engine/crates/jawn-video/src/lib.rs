@@ -34,11 +34,13 @@
 use std::fmt;
 
 mod context;
+mod ffmpeg;
 mod plan;
 mod sink;
 mod source;
 
 pub use context::{pts_ns_to_samples, samples_to_pts_ns, FrameContext};
+pub use ffmpeg::FfmpegSource;
 pub use plan::{
     is_known_effect, ControlChange, DroppedEffect, Insert, PlanProblem, PlanRepair, VideoPlan,
     BRIGHTNESS_MAX, BRIGHTNESS_MIN, SUPPORTED_EFFECTS,

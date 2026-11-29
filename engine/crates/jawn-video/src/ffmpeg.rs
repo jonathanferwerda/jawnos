@@ -1,0 +1,602 @@
+//! An ffmpeg-subprocess file source.
+//!
+//! Phase 0 chose GStreamer as the first codec backend (`docs/video-engine.md`
+//! §3.1) and kept the ffmpeg subprocess as the fallback and the debugging path
+//! (§3.1, §7). This module is that fallback: it spawns `ffmpeg` with
+//! [`std::process`], asks it for raw RGBA on stdout, and hands the bytes back
+//! one [`Frame`] at a time. It needs ffmpeg only at runtime, so the default
+//! build stays dependency-free and the crate still compiles and tests on a
+//! machine with no ffmpeg.
+//!
+//! It is deliberately not the fast path. A subprocess costs a copy and a pipe
+//! per frame and cannot seek. It exists so a file the GStreamer adapter cannot
+//! open still produces frames for the preview, and so a bug can be narrowed to
+//! "does ffmpeg decode this?" in one step (§7's "codec unsupported" row). The
+//! GStreamer adapter, once it lands behind the optional `gst` feature, is what
+//! a real render should use.
+
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+use crate::source::{FrameRate, Source, SourceError, SourceInfo};
+use crate::{Frame, PixelFormat, BYTES_PER_PIXEL};
+
+/// Keep at most this much stderr text for an error message. A failing ffmpeg
+/// can be chatty; the last few lines are what a person needs to act on.
+const STDERR_TAIL_LIMIT: usize = 4 * 1024;
+
+/// How much stderr to read per call in the drain thread.
+const STDERR_CHUNK: usize = 512;
+
+/// Decodes any container ffmpeg understands into RGBA [`Frame`]s.
+///
+/// The decode shape is fixed at construction: the caller gives the width,
+/// height and frame rate, usually from [`FfmpegSource::probe`], and `ffmpeg` is
+/// asked to emit exactly that many bytes per frame. The source is open-ended in
+/// the [`Source`] sense (`frame_count: None`); the file's own end is what
+/// returns `Ok(None)`. Dropping the source kills the child, so a caller that
+/// stops early never leaks a decoder.
+#[derive(Debug)]
+pub struct FfmpegSource {
+    width: u32,
+    height: u32,
+    fps: FrameRate,
+    frame_bytes: usize,
+    child: Child,
+    stdout: ChildStdout,
+    stderr_reader: Option<JoinHandle<()>>,
+    stderr_tail: Arc<Mutex<String>>,
+    index: u64,
+    finished: bool,
+}
+
+impl FfmpegSource {
+    /// Spawn `ffmpeg` for `path` producing `width * height * 4` RGBA bytes per
+    /// frame.
+    ///
+    /// A zero width or height is [`SourceError::InvalidConfig`]; a missing
+    /// `ffmpeg` is [`SourceError::Io`] naming the command. The child's stderr
+    /// is drained into a small bounded tail, which is folded into the error if
+    /// decoding fails.
+    pub fn new(
+        path: impl Into<PathBuf>,
+        width: u32,
+        height: u32,
+        fps: FrameRate,
+    ) -> Result<Self, SourceError> {
+        if width == 0 || height == 0 {
+            return Err(SourceError::InvalidConfig(
+                "ffmpeg source needs a non-zero width and height".to_string(),
+            ));
+        }
+        let frame_bytes = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(BYTES_PER_PIXEL))
+            .ok_or_else(|| {
+                SourceError::InvalidConfig(
+                    "ffmpeg frame dimensions overflow the address space".to_string(),
+                )
+            })?;
+        let path = path.into();
+
+        let mut child = Command::new("ffmpeg")
+            .arg("-nostdin")
+            .arg("-hide_banner")
+            .arg("-loglevel")
+            .arg("error")
+            .arg("-i")
+            .arg(&path)
+            .arg("-f")
+            .arg("rawvideo")
+            .arg("-pix_fmt")
+            .arg("rgba")
+            .arg("-")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| spawn_error("ffmpeg", error))?;
+
+        let stdout = match child.stdout.take() {
+            Some(stdout) => stdout,
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(SourceError::Io(
+                    "ffmpeg did not expose its stdout".to_string(),
+                ));
+            }
+        };
+        let stderr = match child.stderr.take() {
+            Some(stderr) => stderr,
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(SourceError::Io(
+                    "ffmpeg did not expose its stderr".to_string(),
+                ));
+            }
+        };
+        let (stderr_tail, stderr_reader) = drain_stderr(stderr);
+
+        Ok(Self {
+            width,
+            height,
+            fps,
+            frame_bytes,
+            child,
+            stdout,
+            stderr_reader: Some(stderr_reader),
+            stderr_tail,
+            index: 0,
+            finished: false,
+        })
+    }
+
+    /// Probe the first video stream's width, height and rational frame rate
+    /// with `ffprobe`.
+    ///
+    /// The result is a [`SourceInfo`] with [`PixelFormat::Rgba8`] and
+    /// `frame_count: None`, ready to hand to [`FfmpegSource::new`]. A file with
+    /// no video stream, or one whose `r_frame_rate` is not a ratio, is
+    /// [`SourceError::InvalidConfig`]; a missing `ffprobe` is
+    /// [`SourceError::Io`] naming the command.
+    pub fn probe(path: impl AsRef<Path>) -> Result<SourceInfo, SourceError> {
+        let output = Command::new("ffprobe")
+            .arg("-v")
+            .arg("error")
+            .arg("-select_streams")
+            .arg("v:0")
+            .arg("-show_entries")
+            .arg("stream=width,height,r_frame_rate")
+            .arg("-of")
+            .arg("default=noprint_wrappers=1:nokey=0")
+            .arg(path.as_ref())
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| spawn_error("ffprobe", error))?;
+
+        if !output.status.success() {
+            let tail = String::from_utf8_lossy(&output.stderr);
+            let tail = tail.trim();
+            let detail = if tail.is_empty() {
+                String::new()
+            } else {
+                format!(": {tail}")
+            };
+            return Err(SourceError::Io(format!(
+                "ffprobe could not read the file{detail}"
+            )));
+        }
+
+        let text = String::from_utf8_lossy(&output.stdout);
+        parse_probe_output(&text)
+    }
+
+    /// Fill `buffer` from stdout, treating a short read as EOF rather than an
+    /// error so the caller can tell "ended" from "ended mid-frame".
+    fn read_full(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let mut filled = 0;
+        while filled < buffer.len() {
+            match self.stdout.read(&mut buffer[filled..]) {
+                Ok(0) => break,
+                Ok(read) => filled += read,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(filled)
+    }
+
+    /// Reap the child, join the stderr drain and return the bounded tail.
+    ///
+    /// `kill` is used for a source that is stopping early or after a read
+    /// error; a clean end of stdout lets the child exit on its own.
+    fn finish_child(&mut self, kill: bool) -> (Option<ExitStatus>, String) {
+        if kill {
+            let _ = self.child.kill();
+        }
+        let status = self.child.wait().ok();
+        if let Some(reader) = self.stderr_reader.take() {
+            let _ = reader.join();
+        }
+        let tail = match self.stderr_tail.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
+        (status, tail)
+    }
+}
+
+impl Source for FfmpegSource {
+    fn name(&self) -> &'static str {
+        "ffmpeg"
+    }
+
+    fn next_frame(&mut self) -> Result<Option<Frame>, SourceError> {
+        if self.finished {
+            return Ok(None);
+        }
+
+        let mut data = vec![0u8; self.frame_bytes];
+        let filled = match self.read_full(&mut data) {
+            Ok(filled) => filled,
+            Err(error) => {
+                self.finished = true;
+                let (_, tail) = self.finish_child(true);
+                return Err(io_with_tail(
+                    format!("could not read from ffmpeg: {error}"),
+                    &tail,
+                ));
+            }
+        };
+
+        if filled == 0 {
+            // A clean frame boundary. Reap the child so it does not linger as
+            // a zombie when the caller stops after the last frame.
+            self.finished = true;
+            let (status, tail) = self.finish_child(false);
+            return match status {
+                Some(status) if status.success() => Ok(None),
+                Some(status) => Err(io_with_tail(
+                    format!("ffmpeg exited with {status} while decoding"),
+                    &tail,
+                )),
+                None => Err(io_with_tail(
+                    "could not wait for ffmpeg".to_string(),
+                    &tail,
+                )),
+            };
+        }
+
+        if filled < self.frame_bytes {
+            self.finished = true;
+            let (status, tail) = self.finish_child(true);
+            let status = match status {
+                Some(status) => status.to_string(),
+                None => "unknown status".to_string(),
+            };
+            return Err(io_with_tail(
+                format!(
+                    "ffmpeg ended mid-frame: {filled} of {} bytes ({status})",
+                    self.frame_bytes
+                ),
+                &tail,
+            ));
+        }
+
+        let pts = self.fps.frame_duration_ns(self.index);
+        let stride = self.width as usize * BYTES_PER_PIXEL;
+        let frame = Frame::from_rgba(self.width, self.height, stride, pts, data).map_err(|error| {
+            SourceError::InvalidConfig(format!("ffmpeg produced an unusable frame: {error}"))
+        })?;
+        self.index += 1;
+        Ok(Some(frame))
+    }
+
+    fn describe(&self) -> SourceInfo {
+        SourceInfo {
+            format: PixelFormat::Rgba8,
+            width: self.width,
+            height: self.height,
+            fps: self.fps,
+            frame_count: None,
+        }
+    }
+}
+
+impl Drop for FfmpegSource {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.finished = true;
+            let _ = self.finish_child(true);
+        }
+    }
+}
+
+/// Turn a failed spawn into an error that names the missing program.
+fn spawn_error(command: &str, error: io::Error) -> SourceError {
+    match error.kind() {
+        io::ErrorKind::NotFound => SourceError::Io(format!(
+            "cannot find `{command}` on PATH; install ffmpeg to decode files"
+        )),
+        _ => SourceError::Io(format!("could not start `{command}`: {error}")),
+    }
+}
+
+/// Append a non-empty stderr tail to an error message.
+fn io_with_tail(message: String, tail: &str) -> SourceError {
+    let tail = tail.trim();
+    if tail.is_empty() {
+        SourceError::Io(message)
+    } else {
+        SourceError::Io(format!("{message}: {tail}"))
+    }
+}
+
+/// Read the child's stderr in the background and remember a bounded tail.
+///
+/// A pipe that is never drained can block ffmpeg once its buffer fills, so the
+/// reader runs on its own thread. Only the last [`STDERR_TAIL_LIMIT`] bytes are
+/// kept; the whole log is not needed to tell a person what failed.
+fn drain_stderr(stderr: ChildStderr) -> (Arc<Mutex<String>>, JoinHandle<()>) {
+    let tail = Arc::new(Mutex::new(String::new()));
+    let sink = Arc::clone(&tail);
+    let handle = std::thread::spawn(move || {
+        let mut stderr = stderr;
+        let mut collected: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; STDERR_CHUNK];
+        loop {
+            match stderr.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    collected.extend_from_slice(&chunk[..read]);
+                    if collected.len() > STDERR_TAIL_LIMIT {
+                        let excess = collected.len() - STDERR_TAIL_LIMIT;
+                        collected.drain(..excess);
+                    }
+                }
+            }
+        }
+        let text = String::from_utf8_lossy(&collected).into_owned();
+        match sink.lock() {
+            Ok(mut guard) => *guard = text,
+            Err(poisoned) => *poisoned.into_inner() = text,
+        }
+    });
+    (tail, handle)
+}
+
+/// Parse `ffprobe`'s `key=value` output into a [`SourceInfo`].
+///
+/// Kept pure so the shapes ffprobe emits — and the ways it can be wrong — are
+/// unit-tested without spawning a process.
+fn parse_probe_output(text: &str) -> Result<SourceInfo, SourceError> {
+    let mut width = None;
+    let mut height = None;
+    let mut rate: Option<&str> = None;
+
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "width" => width = value.parse::<u32>().ok(),
+            "height" => height = value.parse::<u32>().ok(),
+            "r_frame_rate" => rate = Some(value),
+            _ => {}
+        }
+    }
+
+    let (Some(width), Some(height)) = (width, height) else {
+        return Err(SourceError::InvalidConfig(
+            "the file has no video stream ffprobe could read".to_string(),
+        ));
+    };
+    if width == 0 || height == 0 {
+        return Err(SourceError::InvalidConfig(format!(
+            "the video stream reports an unusable size {width}x{height}"
+        )));
+    }
+    let Some(rate) = rate else {
+        return Err(SourceError::InvalidConfig(
+            "the video stream has no r_frame_rate".to_string(),
+        ));
+    };
+    let fps = parse_frame_rate(rate).ok_or_else(|| {
+        SourceError::InvalidConfig(format!("unparseable r_frame_rate {rate:?}"))
+    })?;
+
+    Ok(SourceInfo {
+        format: PixelFormat::Rgba8,
+        width,
+        height,
+        fps,
+        frame_count: None,
+    })
+}
+
+/// Parse an `r_frame_rate` such as `30/1` or `30000/1001`.
+///
+/// A zero numerator or denominator has no timeline, so it is rejected rather
+/// than passed to [`FrameRate::new`], which asserts.
+fn parse_frame_rate(value: &str) -> Option<FrameRate> {
+    let (numerator, denominator) = value.trim().split_once('/')?;
+    let numerator = numerator.trim().parse::<u32>().ok()?;
+    let denominator = denominator.trim().parse::<u32>().ok()?;
+    if numerator == 0 || denominator == 0 {
+        return None;
+    }
+    Some(FrameRate::new(numerator, denominator))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> Result<SourceInfo, SourceError> {
+        parse_probe_output(text)
+    }
+
+    #[test]
+    fn a_whole_frame_rate_parses() {
+        let info = parse("width=1920\nheight=1080\nr_frame_rate=30/1\n").expect("video stream");
+        assert_eq!(info.format, PixelFormat::Rgba8);
+        assert_eq!(info.width, 1920);
+        assert_eq!(info.height, 1080);
+        assert_eq!(info.fps, FrameRate::new(30, 1));
+        assert_eq!(info.frame_count, None);
+    }
+
+    #[test]
+    fn a_rational_frame_rate_keeps_its_denominator() {
+        let info = parse("width=4\nheight=4\nr_frame_rate=30000/1001\n").expect("video stream");
+        assert_eq!(info.fps, FrameRate::new(30_000, 1_001));
+        assert!((info.fps.as_f64() - 29.970_029_970_029_97).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_template_with_no_video_stream_is_rejected() {
+        for text in ["", "codec_name=h264\ncodec_type=audio\n"] {
+            let error = parse(text).expect_err("no video stream");
+            assert!(matches!(error, SourceError::InvalidConfig(_)));
+        }
+    }
+
+    #[test]
+    fn a_garbage_rate_is_rejected_with_its_value_named() {
+        let error = parse("width=4\nheight=4\nr_frame_rate=fast/quick\n")
+            .expect_err("an unparseable rate");
+        match error {
+            SourceError::InvalidConfig(message) => {
+                assert!(message.contains("r_frame_rate"), "message was {message:?}");
+            }
+            other => panic!("wrong error: {other:?}"),
+        }
+
+        // A 0/0 rate is what ffprobe prints when it has no timing at all.
+        let error = parse("width=4\nheight=4\nr_frame_rate=0/0\n").expect_err("a zero rate");
+        assert!(matches!(error, SourceError::InvalidConfig(_)));
+    }
+
+    #[test]
+    fn new_rejects_a_zero_dimension_before_spawning() {
+        for (width, height) in [(0, 4), (4, 0), (0, 0)] {
+            let error = FfmpegSource::new("/nonexistent", width, height, FrameRate::hz(2))
+                .expect_err("zero dimension");
+            assert!(matches!(error, SourceError::InvalidConfig(_)));
+        }
+    }
+
+    fn command_available(name: &str) -> bool {
+        Command::new(name)
+            .arg("-version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    /// A temp directory that removes itself even if an assertion panics.
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0);
+            let path = std::env::temp_dir().join(format!(
+                "jawn-video-ffmpeg-{label}-{}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).expect("create temp dir");
+            Self { path }
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    /// Probe and decode a fixture, checking the frame contract on every frame.
+    fn assert_decodes(path: &Path) {
+        let info = FfmpegSource::probe(path).expect("probe the fixture");
+        assert_eq!(info.format, PixelFormat::Rgba8);
+        assert_eq!(info.width, 4);
+        assert_eq!(info.height, 4);
+        assert_eq!(info.frame_count, None);
+        assert!(
+            (info.fps.as_f64() - 2.0).abs() < 1e-6,
+            "unexpected rate {:?}",
+            info.fps
+        );
+
+        let mut source =
+            FfmpegSource::new(path, info.width, info.height, info.fps).expect("spawn ffmpeg");
+        let mut count = 0usize;
+        loop {
+            match source.next_frame().expect("decode a frame") {
+                Some(frame) => {
+                    assert_eq!(frame.width(), 4);
+                    assert_eq!(frame.height(), 4);
+                    assert_eq!(frame.stride(), 16);
+                    assert_eq!(frame.data().len(), 4 * 4 * 4);
+                    count += 1;
+                }
+                None => break,
+            }
+        }
+        assert!(count >= 1, "no frames decoded from {}", path.display());
+    }
+
+    #[test]
+    fn probe_and_decode_a_tiny_mp4_when_ffmpeg_is_installed() {
+        if !command_available("ffmpeg") || !command_available("ffprobe") {
+            eprintln!("skipping: ffmpeg and/or ffprobe is not on PATH");
+            return;
+        }
+        let dir = TempDir::new("mp4");
+        let clip = dir.path.join("clip.mp4");
+        let status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=4x4:rate=2:duration=1",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&clip)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .expect("run ffmpeg to build the mp4 fixture");
+        assert!(status.success(), "ffmpeg could not build the mp4 fixture");
+
+        assert_decodes(&clip);
+    }
+
+    #[test]
+    fn the_same_source_decodes_an_avi_container() {
+        if !command_available("ffmpeg") || !command_available("ffprobe") {
+            eprintln!("skipping: ffmpeg and/or ffprobe is not on PATH");
+            return;
+        }
+        let dir = TempDir::new("avi");
+        let clip = dir.path.join("clip.avi");
+        let status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=4x4:rate=2:duration=1",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:v",
+                "mpeg4",
+            ])
+            .arg(&clip)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .expect("run ffmpeg to build the avi fixture");
+        assert!(status.success(), "ffmpeg could not build the avi fixture");
+
+        assert_decodes(&clip);
+    }
+}
