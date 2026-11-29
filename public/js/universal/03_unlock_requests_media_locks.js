@@ -291,6 +291,7 @@ function jawnosPrivateRefresh(opened) {
 	if (typeof galleryFetch === 'function' && $('#gallery').length) { galleryFetch(true); }
 	if (typeof foldersOpener === 'function' && $('#folders').length) { foldersOpener(); }
 	if (typeof searchMusic === 'function' && $('#music').length) { searchMusic(); }
+	if (typeof healthFetch === 'function' && $('#health').length) { healthFetch(); }
 	// the start menu's markup is cached per tab, so a locked menu would keep
 	// naming a private app until the cache is dropped
 	if (typeof startMenuHtml !== 'undefined') { startMenuHtml = {}; }

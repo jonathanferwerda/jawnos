@@ -25,6 +25,8 @@ my $html = eval {
 		locked => 0,
 		unlock => '',
 		now => 1764000000000,
+		private_open => 0,
+		private_appointments => [],
 		profile => { sex => 'neutral', age => 40, height_cm => 175, weight_kg => 75 },
 		experiences => [ { zone => 'head', kind => 'headache', severity => 0.6, ts => 1764000000000 } ],
 	});
@@ -35,9 +37,26 @@ like($html // '', qr/data-pill="now"/, 'the Now pill is drawn');
 like($html // '', qr/data-pill="history"/, 'the History pill is drawn');
 like($html // '', qr/data-pill="designate"/, 'the Designate pill is drawn');
 like($html // '', qr/"headache"/, 'the experience record reaches the page');
+like($html // '', qr/data-pill="appointments"/, 'the Appointments pill is drawn');
+like($html // '', qr/id="health_appointments"/, 'the Appointments panel is drawn');
+like($html // '', qr/id="health_private_appointments"/, 'the private list reaches the page');
 
 like($html // '', qr/data-view="front"/, 'the Front view is offered');
 like($html // '', qr/data-view="back"/, 'the Back view is offered');
 like($html // '', qr/id="health_zone_hint"/, 'the part under the pointer is named');
+
+# A private note is free text and lands in a <script> tag; a closing tag in it
+# must not break out. The controller escapes '<' before the page sees the JSON.
+my $evil = eval {
+	Mojo::Template->new(vars => 1, auto_escape => 1, prepend => "sub include { return '' }\n")->render($src, {
+		locked => 0, unlock => '', now => 1764000000000,
+		private_open => 1,
+		private_appointments => [ { app => 'private', title => '</script><b>x</b>', timestamp => 1764000000000, notes => '<img>' } ],
+		profile => { sex => 'neutral', age => 40, height_cm => 175, weight_kg => 75 },
+		experiences => [],
+	});
+};
+unlike($evil // '', qr{</script><b>x</b>}, 'a note cannot close the private JSON script tag');
+ok(index($evil // '', '\\u003c') >= 0, 'the angle bracket is escaped instead');
 
 done_testing();

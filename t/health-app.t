@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Routes/manager_health_app.pm lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl templates/start_menu/start_menu.html.ep templates/padlock.html.ep public/js/manager/windows/01_storage.js
+# tests-for: lib/JawnOS/Routes/manager_health_app.pm lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl templates/start_menu/start_menu.html.ep templates/padlock.html.ep public/js/manager/windows/01_storage.js public/js/manager/health_history.js public/js/manager/health_appointments.js
 # covers:    The Health app: its two routes, the padlock it joins, the parametric
 #            body and the three pills, the start-menu icon and the help topic.
 
@@ -42,7 +42,7 @@ like($controller, qr/media_unlock_open\(\$c,\s*'health'\)/,
 my $core = slurp('lib/JawnOS/Manager/Core1_tables_hooks.pm');
 like($core, qr/our \@media_unlock_apps = qw\/[^\/]*\bhealth\b[^\/]*\//,
 	'health is a media-padlock app');
-like($core, qr/\bhealth\s*=>\s*\[qw\(\/js\/manager\/health\.js\)\]/,
+like($core, qr/\bhealth\s*=>\s*\[qw\([^)]*\/js\/manager\/health\.js[^)]*\)\]/,
 	'its script is a lazy app chunk');
 like($core, qr/\bhealth_toggle\s*=>\s*'health'/, 'the start-menu icon loads the chunk');
 
@@ -142,5 +142,34 @@ foreach my $from (sort keys %alias) {
 }
 my $alias_uses = () = $controller =~ /\$health_zone_alias\{\$zone\}/g;
 cmp_ok($alias_uses, '>=', 2, 'the alias applies on the way in and on the way out');
+
+
+# --- history animation and private appointments -------------------------------
+my $history_js = slurp('public/js/manager/health_history.js');
+like($history_js, qr/function healthPillChanged\b/, 'the History pill installs the animation');
+like($history_js, qr/healthGlowProvider\s*=/, 'the animation drives the body through the glow provider');
+like($history_js, qr/healthAnimPlayhead/, 'the playhead is a real position');
+like($js_source, qr/healthGlowProvider/, 'the main script asks the provider for the glow list');
+like($js_source, qr/healthAppointmentsInit/, 'the main script initialises the appointments panel');
+
+my $appointments_js = slurp('public/js/manager/health_appointments.js');
+like($appointments_js, qr/#health_private_appointments/, 'the panel reads the server list');
+like($appointments_js, qr/data-private-open/, 'and repeats the server grant');
+like($appointments_js, qr/Private is locked/, 'a closed grant says so instead of showing rows');
+
+like($template, qr/data-pill="appointments"/, 'the Appointments pill is in the page');
+like($template, qr/id="health_appointments"/, 'the Appointments panel is in the page');
+like($template, qr/id="health_private_appointments"/, 'the private list is embedded for the panel');
+like($template, qr/data-private-open=/, 'the page knows whether the private grant is open');
+
+like($controller, qr/sub _health_private_appointments\b/, 'the private reader is its own sub');
+like($controller, qr/&subs::private_reachable_now\(\)\s*&&\s*&subs::private_revealed\(\)/, 'private rows need a reachable, revealed grant');
+like($controller, qr/next unless &subs::appointment_private_now\(\$row\)/, 'only records the rule marks private are kept');
+like($controller, qr/my \$private_appointments = \$private_open \? _health_private_appointments\(\) : \[\]/, 'a closed grant returns no rows at all');
+
+like($core, qr{/js/manager/health_history\.js}, 'the History animation is in the app chunk');
+like($core, qr{/js/manager/health_appointments\.js}, 'the appointments panel is in the app chunk');
+ok(-e "$root/public/js/manager/health_history.js", 'the History animation file exists');
+ok(-e "$root/public/js/manager/health_appointments.js", 'the appointments file exists');
 
 done_testing();

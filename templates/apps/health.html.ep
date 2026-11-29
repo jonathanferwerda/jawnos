@@ -8,7 +8,8 @@
     proportions are computed from height, weight, age and sex rather than fixed.
     %>
 <% my $profile_json = encode_json($profile); %>
-<div id="health" unlock="<%= $unlock %>" data-profile='<%= $profile_json %>' data-now="<%= $now %>" class="<%= $locked ? 'health_is_locked' : '' %>">
+<% my $private_json = encode_json($private_appointments); $private_json =~ s{<}{\\u003c}g; %>
+<div id="health" unlock="<%= $unlock %>" data-profile='<%= $profile_json %>' data-now="<%= $now %>" data-private-open="<%= $private_open %>" class="<%= $locked ? 'health_is_locked' : '' %>">
 <style>
 /* The window is a column: pills, then the stage, then the tab's panel. The
    stage holds the ambient scene behind the outline so the figure never moves. */
@@ -131,6 +132,7 @@
 #health .health_note { font-size: 13px; opacity: 0.8; margin: 4px 0 6px; }
 #health .health_list { display: flex; flex-direction: column; gap: 3px; }
 #health .health_row { display: flex; gap: 8px; font-size: 14px; align-items: baseline; }
+#health .health_zone_tag { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: rgba(43,102,102,0.16); text-transform: capitalize; }
 #health .health_dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
 #health .health_time { opacity: 0.7; font-size: 12px; }
 #health .health_actions { display: flex; gap: 8px; margin-top: 8px; }
@@ -167,6 +169,7 @@
 		<button type="button" class="health_pill health_pill_on" data-pill="now" role="tab"><%= &subs::ui('Now') %></button>
 		<button type="button" class="health_pill" data-pill="history" role="tab"><%= &subs::ui('History') %></button>
 		<button type="button" class="health_pill" data-pill="designate" role="tab"><%= &subs::ui('Designate') %></button>
+		<button type="button" class="health_pill" data-pill="appointments" role="tab"><%= &subs::ui('Appointments') %></button>
 	</div>
 	<div class="health_stage">
 		<div class="health_scene" data-mood="calm"></div>
@@ -200,6 +203,11 @@
 			<button type="button" class="health_action" id="health_record"><%= &subs::ui('Record') %></button>
 		</div>
 	</div>
+	<div id="health_appointments" class="health_panel" hidden>
+		<div class="health_note"><%= &subs::ui('Private appointments you can see while the fingerprint grant is live.') %></div>
+		<div id="health_appointments_list" class="health_list"></div>
+	</div>
 	<script type="application/json" id="health_experiences"><%== encode_json($experiences) %></script>
+	<script type="application/json" id="health_private_appointments"><%== $private_json %></script>
 <% } %>
 </div>

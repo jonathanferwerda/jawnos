@@ -17,6 +17,10 @@ var healthExperiences = [];
 var healthDraftKind = 'pain';
 var healthSpan = 'day';
 var healthView = 'front';
+var healthPill = 'now';
+// The History animation points this at the experiences up to its playhead; a
+// null provider means the body shows every current experience.
+var healthGlowProvider = null;
 
 var healthKind = {
 	pain:        { label: 'Pain',        color: '#e23b3b' },
@@ -124,6 +128,7 @@ function healthBind() {
 	healthRenderNow();
 	healthRenderHistory();
 	healthRenderDesignate();
+	if (typeof healthAppointmentsInit === 'function') { healthAppointmentsInit(); }
 	var on = $('#health .health_pill_on').attr('data-pill') || 'now';
 	healthShowPill(on);
 }
@@ -336,7 +341,8 @@ function healthDrawFigure() {
 	var g = healthGeom(profile);
 	var anchors = healthZoneAnchors(g, healthView);
 	svg.html(healthFigure(profile, healthView));
-	$.each(healthExperiences, function(i, e) {
+	var glow = (typeof healthGlowProvider === 'function') ? healthGlowProvider() : healthExperiences;
+	$.each(glow, function(i, e) {
 		var a = anchors[e.zone];
 		var k = healthKind[e.kind];
 		if (!a || !k) { return; }
@@ -423,14 +429,17 @@ function healthSyncViewChips() {
 }
 
 function healthShowPill(pill) {
-	if (pill !== 'now' && pill !== 'history' && pill !== 'designate') { pill = 'now'; }
+	var allowed = { now: 1, history: 1, designate: 1, appointments: 1 };
+	if (!allowed[pill]) { pill = 'now'; }
+	healthPill = pill;
 	$('#health .health_pill').removeClass('health_pill_on')
 		.filter('[data-pill="' + pill + '"]').addClass('health_pill_on');
-	$('#health_now, #health_history, #health_designate').attr('hidden', 'hidden');
-	var target = pill === 'history' ? '#health_history' : (pill === 'designate' ? '#health_designate' : '#health_now');
-	$(target).removeAttr('hidden');
+	$('#health_now, #health_history, #health_designate, #health_appointments').attr('hidden', 'hidden');
+	$('#health_' + pill).removeAttr('hidden');
+	if (typeof healthPillChanged === 'function') { healthPillChanged(pill); }
 	if (pill === 'history') { healthRenderHistory(); }
 	if (pill === 'designate') { healthRenderDesignate(); }
+	if (pill === 'appointments' && typeof healthAppointmentsShow === 'function') { healthAppointmentsShow(); }
 }
 
 function healthSave() {

@@ -46,12 +46,19 @@ sub action_92311 {
 	my $c = shift;
 	my $permissive = media_unlock_open($c, 'health') ? 1 : 0;
 	my $unlock = $permissive ? ($c->param('unlock') || '') : '';
+	# Private records need the window's own fingerprint lock AND the separate
+	# private grant: a private place, no lockdown, and a live reveal. The hard
+	# rule is that the list is empty whenever this is false, whatever else is open.
+	my $private_open = ($permissive && &subs::private_reachable_now() && &subs::private_revealed()) ? 1 : 0;
+	my $private_appointments = $private_open ? _health_private_appointments() : [];
 	my $content = $c->render_to_string(
 		template => 'apps/health',
 		locked => ($permissive ? 0 : 1),
 		unlock => $unlock,
 		profile => _health_profile(),
 		experiences => ($permissive ? _health_experiences() : []),
+		private_open => $private_open,
+		private_appointments => $private_appointments,
 		now => &subs::rightNow(),
 	);
 	my $contents = &window_maker({
@@ -127,4 +134,52 @@ sub _health_experiences {
 		push @keep, { %{$e}, zone => $zone };
 	}
 	return \@keep;
+}
+
+# The private appointments a live grant may show. This re-reads the table on
+# every call (no cache) so a grant that just expired cannot serve a stale row,
+# and it repeats the route's gate so the list is empty unless this request may
+# see private records at all. Only the safe display fields leave this sub; the
+# row's encrypted/credential columns are read for the visibility test and
+# dropped. The window is the next 90 days, ascending, capped at 40 rows: enough
+# to read, small enough to encode into the page.
+sub _health_private_appointments {
+	return [] unless &subs::private_reachable_now() && &subs::private_revealed();
+	my $now = int(&subs::rightNow() / 1000) * 1000;
+	my $horizon = $now + 90 * 24 * 60 * 60 * 1000;
+	my $rows = eval {
+		&subs::db_raw(
+			'select * from appointments where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer) asc limit 200',
+			$now, $horizon
+		);
+	} || [];
+	my @safe;
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		next unless &subs::appointment_private_now($row);
+		my $raw_data = $row->{'data'};
+		my $data = (defined $raw_data && length $raw_data) ? eval { decode_json($raw_data) } : {};
+		$data = {} unless ref $data eq 'HASH';
+		my $zone = $data->{'zone'} // '';
+		$zone = '' if ref $zone;
+		$zone = '' unless (defined $zone && $health_zone_names{$zone});
+		my $title = $data->{'title'} // '';
+		$title = '' if ref $title;
+		$title = $row->{'type'} // '' unless (defined $title && length "$title");
+		my $notes = $row->{'start_notes'};
+		$notes = $row->{'notes'} if (!defined $notes || !length "$notes");
+		$notes = '' unless defined $notes;
+		my $ts = $row->{'timestamp'} // '';
+		$ts = 0 unless $ts =~ /^[0-9]+$/;
+		push @safe, {
+			app => $row->{'app'} // '',
+			title => "$title",
+			timestamp => 0 + $ts,
+			duration => $row->{'duration'} // '',
+			notes => "$notes",
+			($zone ? (zone => $zone) : ()),
+		};
+		last if scalar @safe >= 40;
+	}
+	return \@safe;
 }
