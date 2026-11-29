@@ -360,15 +360,7 @@ sub alarm_haircut() {
 	# (NULL), a blank one, or a value that is not a number casts to 0 - it is
 	# unwarranted, not expired, and must not be culled the moment it is written
 	# (the app history reads the same way, see name_change_history).
-	#
-	# An email row is a letter's timeline entry, not a session: its short
-	# warranty says how long the writing (or reading) took, and the mailbox owns
-	# the letter itself, so the haircut leaves the row and its files in place.
-	# The unclaimed pool is the exception - its 30-day warranty is exactly how
-	# an unknown sender's letter and attachments expire.
-	my $warranty_query = &subs::db_query(
-		"select * from appointments where cast(warranty as integer) > 0 and cast(warranty as integer) < cast(? as integer) and not (type = 'email' and (source is null or source != 'unclaimed'))",
-		$timestamp);
+	my $warranty_query = &subs::db_query('select * from appointments where cast(warranty as integer) > 0 and cast(warranty as integer) < cast(? as integer)',$timestamp);
 	my $haircut = $warranty_query->hashes;
 
 	foreach my $h ( @{$haircut} ) {

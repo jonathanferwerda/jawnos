@@ -98,10 +98,9 @@ sub sent_mail_filer {
 		app => $app,
 		type => 'email',
 		timestamp => $stamp,
-		# The letter is a record of a few seconds or the writing it took,
-		# not an appointment that inherits the app's years-long warranty.
+		# The letter records the writing time as its duration; its warranty stays
+		# the app's own, as for any other appointment.
 		duration => $writing_ms,
-		warranty => $stamp + $writing_ms,
 		notes => &subs::note_encrypter(&subs::suds_grabber(), $data->{'body'}),
 		file => $jfile,
 		data => encode_json({ mail_uuid => $data->{'mail_uuid'}, email => $data->{'to'} })

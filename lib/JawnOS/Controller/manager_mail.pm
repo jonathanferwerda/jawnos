@@ -626,7 +626,6 @@ sub action_31664 {
 		type => 'email',
 		timestamp => $now,
 		duration => 2000,
-		warranty => $now + 2000,
 		notes => &subs::note_encrypter(&subs::suds_grabber(), 'Mail from ' . $email),
 	});
 	my $moved = 0;
