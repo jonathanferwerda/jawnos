@@ -110,7 +110,7 @@ like( $transport, qr/return \{ kit: studioDrums\.kit, length: 1, loop: 0, steps:
 	'a silent chart turns the engine kit off' );
 
 # --- an app follows the channel it is patched into --------------------------
-like( $transport, qr/function studioEngineAppRouting\(app\)/, 'one helper reads a channel tap' );
+like( $transport, qr/function studioEngineAppRouting\(app(?:, audition)?\)/, 'one helper reads a channel tap' );
 like( $transport, qr/studioVolumeFraction\(\$\('\.channel_volume/, 'the fader is the cap' );
 like( $transport, qr/anySolo && !m\.solo/, 'solo folds into the gain' );
 like( $transport, qr/studioEffectKind\(ins\.name\) === 'stereowidener'/, 'a browser-only effect stays out' );

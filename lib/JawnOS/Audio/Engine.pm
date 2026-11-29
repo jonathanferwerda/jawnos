@@ -426,8 +426,11 @@ sub audio_engine_transport {
 # The engine's live voices, carried by the running transport: the Synth app
 # hands over its patch once (`patch`), then one key event per note, and the
 # drum panel sends a one-shot `hit` so a pad auditions the kit the transport
-# will play. Only the promised fields are forwarded; the engine refuses every
-# one of them while no transport is playing, because the output is the song's.
+# will play. The drum panel also opens a live kit while no transport plays
+# (see `audio_engine_drums_open`), so a pad on the engine's own output is the
+# same hit edge the song uses. Only the promised fields are forwarded; the
+# engine refuses every one of them when neither a transport nor the live kit
+# owns the output, because the output is never a second one.
 our @audio_engine_synth_fields = qw(patch note velocity on routing);
 our @audio_engine_drum_fields  = qw(voice velocity);
 
@@ -453,6 +456,21 @@ sub audio_engine_drum_hit {
 		}
 	}
 	return audio_engine_command($request);
+}
+
+# The live kit: the engine opens its own output for pad auditions while the
+# song transport is stopped, carrying a one-step silent chart with the kit and
+# its channel routing. `close` releases the device; the page also closes it on
+# an idle timer, so a take or the transport can always take the UM2 back.
+sub audio_engine_drums_open {
+	my ($fields) = @_;
+	my $request = { cmd => 'drums', action => 'open' };
+	$request->{'drums'} = $fields->{'drums'} if ref $fields eq 'HASH' && exists $fields->{'drums'};
+	return audio_engine_command($request);
+}
+
+sub audio_engine_drums_close {
+	return audio_engine_command({ cmd => 'drums', action => 'close' });
 }
 
 sub audio_engine_stop {

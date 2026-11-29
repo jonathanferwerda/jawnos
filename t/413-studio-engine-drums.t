@@ -12,6 +12,12 @@
 #            own scheduler while the engine owns the clock, and falls back to
 #            the browser scheduler when the engine goes away. A retune at the
 #            playhead is not a seek, so a knob turn does not restart the chart.
+#            With the song stopped the page opens a live kit on the engine
+#            (`drums open`, a silent one-step chart) so a pad and the drums
+#            Monitor sound on the UM2, never on the browser's default sink;
+#            `close`, an idle release, or any role that needs the output gives
+#            the device back, and a machine with no engine keeps the browser
+#            graph untouched.
 
 use strict;
 use warnings;
@@ -120,5 +126,41 @@ like( $drums, qr/var engine = studioEngineClockNow\(\);/,
 	'through the projected engine clock when it owns the transport' );
 like( $drums, qr/var pos = studioDrumsSongPosition\(\);/,
 	'and a recorded hit and the highlight use it' );
+
+# --- the live kit: the engine's output with no transport --------------------
+# A pad (and the drums Monitor) with the song stopped opens a transport-shaped
+# render on the engine with a silent one-step chart, so the kit sounds on the
+# UM2 and never on the browser's default sink. A hit is the same edge the song
+# uses. Any role that needs the output takes the device back, and an idle
+# release bounds it so the card is never held open with no sound.
+like( $socket, qr/fn drums_open\(&mut self, object: &Object\) -> String/, 'the socket opens a live kit' );
+like( $socket, qr/fn drums_close\(&mut self\) -> String/, 'and closes it' );
+like( $socket, qr/chart\.steps = vec!\[\[0u8; Voice::COUNT\]\];/,
+	'the live chart is silent, so a stopped page never plays a pattern' );
+like( $socket, qr/chart\.looped = false;/, 'and never repeats' );
+like( $socket, qr/live_kit: Option<TransportSession>/, 'the live kit is its own session, not the song transport' );
+like( $socket, qr/fn live_status\(&self\) -> String/, 'its status says open or closed' );
+like( $socket, qr/self\.close_live_kit\(\);\s*\n\s*\n\s*\/\/ Already ours/,
+	'a transport start takes the device back from the live kit' );
+like( $socket, qr/fn live_output_free\(&self\) -> Result<\(\), String>/, 'the live kit refuses a busy output' );
+like( $socket, qr/const LIVE_KIT_IDLE_SECONDS: u64 = 60;/, 'the engine releases a live kit a vanished page left open' );
+like( $playback, qr/pub fn with_live_idle\(mut self, frames: u64\) -> Self/, 'the render counts its own quiet frames' );
+like( $engine_pm, qr/sub audio_engine_drums_open/, 'the manager forwards an open' );
+like( $engine_pm, qr/sub audio_engine_drums_close/, 'and a close' );
+like( $controller, qr/\$action eq 'open'/, 'the route accepts open' );
+like( $controller, qr/\$action eq 'close'/, 'and close' );
+like( $drums, qr/function studioDrumsLiveWanted\(\)/, 'the page picks the engine for an idle kit' );
+like( $drums, qr/function studioDrumsLivePlan\(\)/, 'and builds its silent one-step plan' );
+like( $drums, qr/data: \{ action: 'open', drums_json: JSON\.stringify\(plan\) \}/,
+	'the open carries the kit and its routing' );
+like( $drums, qr/function studioDrumsLivePost\(voice, percent, retried\)/, 'a pad is the same hit edge' );
+like( $drums, qr/studioDrumsLiveIdleMs = \d+;/, 'an idle release bounds the device' );
+like( $drums, qr/else if \(studioDrumsEngineChosen\(\) && studioDrumsLiveWanted\(\)\) \{[\s\S]{0,40}studioDrumsLiveHit/,
+	'a pad with no transport goes to the live kit' );
+like( $drums, qr/studioDrumsPlay\(voice, null, percent \/ 100\);\s*\n\s*\}/,
+	'and a refused engine still voices the pad in the browser' );
+like( $transport, qr/function studioEngineAppRouting\(app, audition\)/,
+	'the live route is not gated on the Monitor button' );
+like( $drums, qr/studioDrumsLiveMonitored\(\)/, 'a monitored kit keeps the engine output open' );
 
  done_testing();

@@ -600,8 +600,8 @@ like($studio_js, qr/var live = \(!ch_drums && ch_app && !app_monitor\) \|\| \(on
 	'an app is live while patched, the kit and a device only while Monitor is on');
 like($studio_js, qr/c\.live\.gain\.value = live \? 1 : 0;/,
 	'the live path is the channel output');
-like($studio_js, qr/c\.monGain\.gain\.value = app_monitor \? 1 : 0;/,
-	'the In tap is only the app Monitor comparison');
+like($studio_js, qr/c\.monGain\.gain\.value = \(app_monitor && !engine_drums\) \? 1 : 0;/,
+	'the In tap is only the app Monitor comparison, and the engine owns a live kit');
 like($studio_js, qr/studioListenStart\(false, listen_channels\[0\], first_device, true, wanted\)/,
 	'Monitor names the device input and the monitored track, and asks for the fallback');
 like($studio_js, qr/else if \(studioListenActive\) \{ studioListenStop\(\); \}/,

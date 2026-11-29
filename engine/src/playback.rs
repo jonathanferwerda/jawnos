@@ -1847,6 +1847,13 @@ pub struct TransportSource {
     note_rx: Option<Receiver<TransportNote>>,
     /// One-shot drum hits from the control thread, drained at a block edge.
     hit_rx: Option<Receiver<TransportHit>>,
+    /// The live kit's quiet budget in frames: zero for a song transport. The
+    /// render counts frames since the last hit and asks the control to stop
+    /// when the budget runs out, so the device is never left open by a page
+    /// that went away without closing it.
+    live_idle_frames: u64,
+    /// Frames rendered since the last audition hit.
+    live_quiet_frames: u64,
     /// The device rate and prepared period, kept so a plan that changes the
     /// clip count or insert set can rebuild the strips on the render thread.
     rate: u32,
@@ -1896,6 +1903,8 @@ impl TransportSource {
             send_order: Vec::new(),
             note_rx: None,
             hit_rx: None,
+            live_idle_frames: 0,
+            live_quiet_frames: 0,
             rate: 0,
             period: 0,
             clip_position: 0,
@@ -2004,6 +2013,14 @@ impl TransportSource {
     /// because there is no machine to render it.
     pub fn with_hit_rx(mut self, hits: Receiver<TransportHit>) -> Self {
         self.hit_rx = Some(hits);
+        self
+    }
+
+    /// Release the live kit after this many frames with no hit. Zero is the song
+    /// transport, which never closes on quiet; the live kit uses it as a
+    /// backstop so a closed tab cannot leave the UM2 open with no sound.
+    pub fn with_live_idle(mut self, frames: u64) -> Self {
+        self.live_idle_frames = frames;
         self
     }
 
@@ -2826,6 +2843,7 @@ impl RenderSource for TransportSource {
         }
         // One-shot hits land on the loaded machine's first frame. A transport
         // with no chart drops them; it has no kit to render.
+        let mut hit_this_block = false;
         loop {
             let hit = match self.hit_rx.as_ref() {
                 Some(hits) => hits.try_recv().ok(),
@@ -2833,6 +2851,20 @@ impl RenderSource for TransportSource {
             };
             let Some(hit) = hit else { break };
             self.apply_hit(hit);
+            hit_this_block = true;
+        }
+        // A live kit releases its device after a quiet spell. The page closes it
+        // itself; this is the backstop for one that went away, so the UM2 is
+        // never held open with no sound.
+        if self.live_idle_frames > 0 {
+            if hit_this_block {
+                self.live_quiet_frames = 0;
+            } else {
+                self.live_quiet_frames = self.live_quiet_frames.saturating_add(frames as u64);
+            }
+            if self.live_quiet_frames >= self.live_idle_frames {
+                self.control.request_stop();
+            }
         }
 
         // The click's cursor is the transport's absolute song frame at this
@@ -6046,6 +6078,65 @@ mod tests {
         let left = left_channel(&drum_block(&mut source, 1_000));
         let onset = first_audible(&left, 1e-6).expect("the auditioned kick never sounded");
         assert!(onset <= 8, "the hit landed at frame {onset}");
+    }
+
+    #[test]
+    fn a_live_kit_auditions_a_hit_with_no_click_and_no_pattern() {
+        // This is the shape `drums open` builds: a one-step silent chart and a
+        // muted click. Before the hit the block is silence, so a stopped page
+        // cannot leak the metronome; the hit renders on the loaded machine.
+        let chart = DrumChart::new(Kit::Acoustic, 1, false, Vec::new());
+        let (_, _, hits, mut source) = app_transport(Some(chart), Vec::new(), Vec::new(), 1_000);
+        let silent = drum_block(&mut source, 1_000);
+        assert!(
+            peak(&silent) < 1e-9,
+            "the live kit made sound before a hit: {}",
+            peak(&silent)
+        );
+        hits.send(TransportHit {
+            voice: Voice::Kick.index(),
+            velocity: 100,
+        })
+        .expect("send the hit");
+        let out = drum_block(&mut source, 1_000);
+        assert!(
+            peak(&out) > 1e-4,
+            "the auditioned kick never sounded: {}",
+            peak(&out)
+        );
+    }
+
+    #[test]
+    fn a_live_kit_releases_its_device_after_a_quiet_budget() {
+        // The page closes the live kit itself; this counter is the backstop for
+        // one that went away. A hit resets the quiet time, so a played kit never
+        // times out under a burst of pads.
+        let chart = DrumChart::new(Kit::Acoustic, 1, false, Vec::new());
+        let control = Arc::new(TransportControl::new(click_spec(120.0, 4, 0.0), 0, 0, 0));
+        control.set_playing(true);
+        let (hits, hit_rx) = std::sync::mpsc::channel();
+        let mut source = TransportSource::new(Arc::clone(&control))
+            .with_drums(chart)
+            .with_hit_rx(hit_rx)
+            .with_live_idle(512);
+        source.prepared(8_000, 256).expect("prepare");
+
+        let _ = drum_block(&mut source, 256);
+        assert!(!control.is_stopping(), "the first block released the device");
+        hits.send(TransportHit {
+            voice: Voice::Kick.index(),
+            velocity: 100,
+        })
+        .expect("send the hit");
+        let _ = drum_block(&mut source, 256);
+        assert!(!control.is_stopping(), "a hit did not reset the quiet time");
+        let _ = drum_block(&mut source, 256);
+        assert!(!control.is_stopping(), "the quiet budget ran out too early");
+        let _ = drum_block(&mut source, 256);
+        assert!(
+            control.is_stopping(),
+            "the live kit never released its device"
+        );
     }
 
     #[test]

@@ -600,8 +600,11 @@ function studioEngineClipPlan() {
 // take: fader, pan and the enabled Out pedals, with mute and solo gating the
 // gain. A channel with no media or output has no strip to send, and a channel
 // patched to another app is left to that app. An empty list means the app is
-// unpatched, so the engine plays it at unity, centre and dry.
-function studioEngineAppRouting(app) {
+// unpatched, so the engine plays it at unity, centre and dry. `audition` is the
+// live kit's route while no transport plays: a pad the person pressed is heard
+// even when its channel's Monitor is off, because the kit is only sounding a hit
+// and never a pattern in the background.
+function studioEngineAppRouting(app, audition) {
 	var routing = [];
 	var anySolo = studioAnySolo();
 	// The kit is an instrument that sounds only through the channel being
@@ -615,7 +618,7 @@ function studioEngineAppRouting(app) {
 		if (!plug || plug.app !== app) { return; }
 		var silent = m.mute || (anySolo && !m.solo);
 		var gain = studioVolumeFraction($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
-		if (app === 'drums' && drums_monitors.indexOf(String(ch)) < 0) { gain = 0; }
+		if (app === 'drums' && !audition && drums_monitors.indexOf(String(ch)) < 0) { gain = 0; }
 		var pan = (studioKnobNumber($('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;
 		// Only enabled inserts travel; the Stereo Widener is browser-only, so it
 		// is left out rather than refusing the app's voices.
@@ -1129,6 +1132,10 @@ function studioEngineTransportDrop() {
 	studioEngineTransportStarting = false;
 	studioEngineClipsCancel();
 	mixer['time']['engine_transport'] = false;
+	// The transport no longer owns the kit: a monitored drums channel opens the
+	// live kit again, so pads go back to the engine's output rather than the
+	// browser's default sink.
+	if (typeof studioDrumsLiveSync === 'function') { studioDrumsLiveSync(false); }
 	if (typeof studioAudioPathRender === 'function') { studioAudioPathRender(); }
 	studioEngineClock.valid = false;
 	studioEngineTransportPollStop();
@@ -1173,6 +1180,9 @@ function studioEngineTransportStop() {
 	// stop, and must not throw out of the rest of studioInit.
 	var was = !!(mixer['time'] && mixer['time']['engine_transport']);
 	if (mixer['time']) { mixer['time']['engine_transport'] = false; }
+	// The engine's transport is gone, so a monitored kit returns to the live
+	// kit on the engine's own output.
+	if (typeof studioDrumsLiveSync === 'function') { studioDrumsLiveSync(false); }
 	if (typeof studioAudioPathRender === 'function') { studioAudioPathRender(); }
 	if (!was) { return; }
 	studioEngineTransportPost('stop', {}, function () {});

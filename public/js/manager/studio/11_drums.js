@@ -893,6 +893,186 @@ function studioDrumsEngineHit(voice, percent) {
 	});
 }
 
+// The engine's own output for a kit with no song transport. A pad (or the
+// drums Monitor) opens a live session on the engine: the kit renders there, on
+// the UM2, and never on the browser's default sink. The session closes when the
+// panel goes back to the browser, when the transport takes the device, or after
+// a quiet spell, so the card is never held open with no sound.
+var studioDrumsLive = { state: 'closed', callbacks: [], timer: 0, failed: false, closePending: false };
+// How long an unmonitored kit keeps the engine's output after the last hit.
+var studioDrumsLiveIdleMs = 15000;
+
+// Whether the engine, not the browser, should sound the kit while no transport
+// plays: the panel chose Engine, the engine answers its socket, and an earlier
+// live open was not refused (a refusal hands the kit back to the browser).
+function studioDrumsLiveWanted() {
+	return !!studioDrums
+		&& studioDrums.loaded
+		&& studioDrums.sound !== 'browser'
+		&& !studioDrumsLive.failed
+		&& typeof studioEngineAvailable !== 'undefined' && !!studioEngineAvailable
+		&& !(typeof studioTearingDown !== 'undefined' && studioTearingDown)
+		&& !studioDrumsRecording()
+		&& !(mixer && mixer['time'] && mixer['time']['engine_transport']);
+}
+
+// The route whose channel carries the kit. The live chart keeps the kit off
+// every other channel, and off the unpatched unity that made a phantom kit.
+function studioDrumsLivePlan() {
+	var routing = (typeof studioEngineAppRouting === 'function')
+		? studioEngineAppRouting('drums', true) : [];
+	if (!routing.length) { return null; }
+	return { kit: studioDrums.kit, length: 1, loop: 0, steps: {}, routing: routing };
+}
+
+// Monitor is what keeps the engine's output open after a pad: a monitored kit
+// is listened to, an unmonitored one is only being auditioned.
+function studioDrumsLiveMonitored() {
+	if (typeof studioMonitoredChannels !== 'function' || typeof studioChannelInput !== 'function') { return false; }
+	var found = false;
+	studioMonitoredChannels().forEach(function (ch) {
+		var plug = studioChannelInput(ch);
+		if (plug && String(plug['app'] || '') === 'drums') { found = true; }
+	});
+	return found;
+}
+
+function studioDrumsLiveCancelIdle() {
+	if (studioDrumsLive.timer) { clearTimeout(studioDrumsLive.timer); studioDrumsLive.timer = 0; }
+}
+
+// A monitored kit stays open. An unmonitored one keeps the output for the next
+// pad, then releases it after a quiet spell.
+function studioDrumsLiveArmIdle() {
+	studioDrumsLiveCancelIdle();
+	if (studioDrumsLiveMonitored()) { return; }
+	studioDrumsLive.timer = setTimeout(function () {
+		studioDrumsLive.timer = 0;
+		studioDrumsLiveClose();
+	}, studioDrumsLiveIdleMs);
+}
+
+function studioDrumsLiveDone(opened) {
+	var callbacks = studioDrumsLive.callbacks || [];
+	studioDrumsLive.callbacks = [];
+	studioDrumsLive.state = opened ? 'open' : 'closed';
+	if (opened) { studioDrumsLive.failed = false; }
+	callbacks.forEach(function (cb) { if (typeof cb === 'function') { cb(opened); } });
+	if (!opened) { return; }
+	if (studioDrumsLive.closePending) { studioDrumsLive.closePending = false; studioDrumsLiveClose(); }
+	else { studioDrumsLiveArmIdle(); }
+}
+
+function studioDrumsLiveOpen(done) {
+	if (studioDrumsLive.state === 'open') { if (typeof done === 'function') { done(true); } return; }
+	if (studioDrumsLive.state === 'opening') {
+		if (typeof done === 'function') { studioDrumsLive.callbacks.push(done); }
+		return;
+	}
+	var plan = studioDrumsLivePlan();
+	if (!plan) { if (typeof done === 'function') { done(false); } return; }
+	studioDrumsLive.state = 'opening';
+	studioDrumsLive.callbacks = (typeof done === 'function') ? [done] : [];
+	studioDrumsLiveCancelIdle();
+	$.ajax({
+		url: '/manager/studio/drums',
+		type: 'POST',
+		data: { action: 'open', drums_json: JSON.stringify(plan) },
+		dataType: 'json',
+		success: function (answer) {
+			studioDrumsLiveDone(!!answer && answer.ok === true && answer.live === 'open');
+		},
+		error: function () { studioDrumsLiveDone(false); }
+	});
+}
+
+// The engine refused the device, or an open never answered: hand the kit back to
+// the browser graph, which Monitor re-attaches on the next apply.
+function studioDrumsLiveFail() {
+	studioDrumsLive.failed = true;
+	studioDrumsLive.state = 'closed';
+	studioDrumsLive.callbacks = [];
+	studioDrumsLiveCancelIdle();
+	if (typeof studioApplyMonitor === 'function') { studioApplyMonitor(); }
+}
+
+function studioDrumsLiveClose() {
+	studioDrumsLiveCancelIdle();
+	if (studioDrumsLive.state === 'opening') { studioDrumsLive.closePending = true; return; }
+	if (studioDrumsLive.state === 'closed') { return; }
+	studioDrumsLive.state = 'closed';
+	// Fire and forget: close is idempotent, and an answer nobody reads cannot
+	// leave the page waiting on a device that is already being released.
+	$.ajax({ url: '/manager/studio/drums', type: 'POST', data: { action: 'close' }, dataType: 'json' });
+}
+
+// A pad on a stopped transport is the same `hit` edge the song uses. The first
+// one opens the session; a stale session (the engine released it on an idle
+// timer of its own) is reopened once, and only then does the browser stand in.
+function studioDrumsLiveHit(voice, percent, retried) {
+	if (!studioDrumsLiveWanted()) { studioDrumsAuditionFallback(voice, percent); return; }
+	// An unpatched kit has no strip to render on: the browser is silent too, so
+	// there is no session worth opening.
+	if (studioDrumsLive.state !== 'open' && !studioDrumsLivePlan()) {
+		studioDrumsAuditionFallback(voice, percent);
+		return;
+	}
+	if (studioDrumsLive.state !== 'open') {
+		studioDrumsLiveOpen(function (opened) {
+			if (!opened) { studioDrumsLiveFail(); studioDrumsAuditionFallback(voice, percent); return; }
+			if (!studioDrumsLiveWanted()) { studioDrumsAuditionFallback(voice, percent); return; }
+			studioDrumsLivePost(voice, percent, retried);
+		});
+		return;
+	}
+	studioDrumsLivePost(voice, percent, retried);
+}
+
+function studioDrumsLivePost(voice, percent, retried) {
+	$.ajax({
+		url: '/manager/studio/drums',
+		type: 'POST',
+		data: { action: 'hit', voice: voice, velocity: percent },
+		dataType: 'json',
+		success: function (answer) {
+			if (answer && answer.ok === true) { studioDrumsLiveArmIdle(); return; }
+			if (!retried) { studioDrumsLive.state = 'closed'; studioDrumsLiveHit(voice, percent, true); return; }
+			studioDrumsLiveFail();
+			studioDrumsAuditionFallback(voice, percent);
+		},
+		error: function () {
+			if (!retried) { studioDrumsLive.state = 'closed'; studioDrumsLiveHit(voice, percent, true); return; }
+			studioDrumsLiveFail();
+			studioDrumsAuditionFallback(voice, percent);
+		}
+	});
+}
+
+// The sound that has nowhere else to go: the transport if it took the clock
+// while the device was opening, otherwise the browser voice for this one hit.
+function studioDrumsAuditionFallback(voice, percent) {
+	if (studioDrumsEngineChosen() && mixer && mixer['time'] && mixer['time']['engine_transport']) {
+		studioDrumsEngineHit(voice, percent);
+		return;
+	}
+	studioDrumsPlay(voice, null, percent / 100);
+}
+
+// Monitor and the sound choice tell the live kit where the kit is heard. A
+// person's press retries after a failure; a monitor on the drums keeps the
+// engine's output open, and letting go starts the idle release. An audition
+// with no monitor keeps the output for the next pad, then releases it.
+function studioDrumsLiveSync(from_user) {
+	if (from_user) { studioDrumsLive.failed = false; }
+	if (!studioDrumsLiveWanted()) { studioDrumsLive.closePending = false; studioDrumsLiveClose(); return; }
+	if (studioDrumsLiveMonitored()) {
+		studioDrumsLiveCancelIdle();
+		studioDrumsLiveOpen();
+		return;
+	}
+	if (studioDrumsLive.state === 'open') { studioDrumsLiveArmIdle(); }
+}
+
 // The transport module asks this before it sends the chart: a kit the person
 // chose to hear in the browser must not also be played by the engine. Any value
 // but 'browser' (including an older song's missing one) means the engine.
@@ -908,11 +1088,14 @@ function studioDrumsTrigger(voice, velocity, record) {
 	if (!ctx || !studioDrums.steps[voice]) { return; }
 	var percent = Math.max(1, Math.min(100, Math.round(velocity || 0)));
 	var step = studioDrumsCurrentStep();
-	// While the engine plays the transport it also plays the kit; the browser
-	// buffer stands in only when the panel chose the browser or the engine is
-	// stopped, so a pad still sounds while the transport is idle.
+	// While the engine plays the transport it also plays the kit. With the
+	// transport stopped the engine's live kit is the kit's home, so a pad sounds
+	// on the UM2 rather than the browser's default sink; the browser buffer
+	// stands in only when the panel chose it or no engine is available.
 	if (studioDrums.sound === 'engine' && mixer && mixer['time'] && mixer['time']['engine_transport']) {
 		studioDrumsEngineHit(voice, percent);
+	} else if (studioDrumsEngineChosen() && studioDrumsLiveWanted()) {
+		studioDrumsLiveHit(voice, percent);
 	} else {
 		studioDrumsPlay(voice, ctx.currentTime + 0.008, percent / 100);
 	}
@@ -1252,6 +1435,12 @@ $(document).on('change', '#studio_drums_kit', function () {
 	if (studioDrums.ctx) { studioDrumsBuild(studioDrums.ctx); }
 	studioDrumsRender();
 	studioDrumsSaver();
+	// A live kit already open is the old kit; re-open it on the new one so the
+	// next pad is the sound the person just chose.
+	if (studioDrumsLive.state === 'open') {
+		studioDrumsLive.state = 'closed';
+		studioDrumsLiveOpen();
+	}
 });
 
 // The choice is saved and also sent as a plan update, so a running engine
@@ -1267,6 +1456,14 @@ $(document).on('change', '#studio_drums_sound', function () {
 		studioDrumsTransport(false);
 		if (studioDrums.sound === 'browser') { studioDrumsTransport(true); }
 	}
+	// Browser closes the live kit at once; Engine opens it again when a Monitor
+	// is on the drums. Either way the browser graph and the engine never sound
+	// the same kit.
+	if (typeof studioDrumsLiveSync === 'function') { studioDrumsLiveSync(false); }
+	// The Monitor split is what decides whether the browser graph is heard: a
+	// switch to Browser must hand the channel's In tap back, and Engine must
+	// take it away.
+	if (typeof studioApplyMonitor === 'function') { studioApplyMonitor(); }
 	studioDrumsSaver();
 });
 

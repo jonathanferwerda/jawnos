@@ -855,7 +855,11 @@ function studioApplyMonitor(from_user, force_tap_device) {
 		// a speaker on its own. Every other app stays live while patched.
 		var live = (!ch_drums && ch_app && !app_monitor) || (on && !ch_app && !!ch_input && !listening);
 		if (c.live) { c.live.gain.value = live ? 1 : 0; }
-		c.monGain.gain.value = app_monitor ? 1 : 0;
+		// A monitored kit the engine is available for is heard on the engine's own
+		// output, not through the browser's default sink. The engine's live kit is
+		// opened by studioDrumsLiveSync below, and its gain is its channel routing.
+		var engine_drums = ch_drums && (typeof studioDrumsLiveWanted === 'function') && studioDrumsLiveWanted();
+		c.monGain.gain.value = (app_monitor && !engine_drums) ? 1 : 0;
 	});
 	if (from_user && !studioEngineRecording && typeof studioListenStart === 'function') {
 		if (engine && listen_channels.length) {
@@ -875,6 +879,10 @@ function studioApplyMonitor(from_user, force_tap_device) {
 		else if (studioListenActive) { studioListenStop(); }
 	}
 	if (typeof studioMonitorButtonRender === 'function') { studioMonitorButtonRender(); }
+	// The live kit follows Monitor and the sound choice: a monitor on the drums
+	// opens the engine's output, and leaving it releases the UM2 after a quiet
+	// spell (or at once when the panel goes back to the browser).
+	if (typeof studioDrumsLiveSync === 'function') { studioDrumsLiveSync(!!from_user); }
 	// The engine's kit follows the same rule, so a Monitor press re-sends its
 	// channel gains as part of the transport plan.
 	if (from_user && typeof studioEngineClipsChanged === 'function') { studioEngineClipsChanged(); }

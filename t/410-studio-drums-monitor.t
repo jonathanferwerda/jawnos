@@ -67,10 +67,21 @@ like($studio, qr/var ch_drums = !!\(ch_app && ch_input && String\(ch_input\['app
 like($studio, qr/var live = \(!ch_drums && ch_app && !app_monitor\) \|\| \(on && !ch_app && !!ch_input && !listening\);/,
 	'the kit and devices are live only while monitored; other apps while patched');
 like($studio, qr/c\.live\.gain\.value = live \? 1 : 0;/, 'the live path is the channel output');
-like($studio, qr/c\.monGain\.gain\.value = app_monitor \? 1 : 0;/, 'the In tap is only the app monitor comparison');
+like($studio, qr/c\.monGain\.gain\.value = \(app_monitor && !engine_drums\) \? 1 : 0;/, 'the In tap is only the app monitor comparison, and the engine owns a live kit');
+like($studio, qr/var engine_drums = ch_drums && \(typeof studioDrumsLiveWanted === 'function'\) && studioDrumsLiveWanted\(\);/,
+	'a monitored kit on an available engine is not opened through the browser');
+like($studio, qr/if \(typeof studioDrumsLiveSync === 'function'\) \{ studioDrumsLiveSync\(!!from_user\); \}/,
+	'Monitor opens or releases the engine live kit');
+like($drums, qr/function studioDrumsLiveWanted\(\)/, 'the page knows when the engine should sound an idle kit');
+like($drums, qr/studioDrumsLiveHit\(voice, percent\);/, 'an idle pad goes to the engine live kit');
+like($drums, qr/typeof studioTearingDown !== 'undefined' && studioTearingDown/,
+	'a window being torn down never opens the live kit');
+like($controls, qr/studioTearingDown = true;/, 'and its teardown says so before it stops the transport');
+like($transport, qr/if \(app === 'drums' && !audition && drums_monitors\.indexOf\(String\(ch\)\) < 0\) \{ gain = 0; \}/,
+	'the transport kit is routed only through the monitored channel, and a live audition is not gated');
 like($studio, qr/if \(from_user && typeof studioEngineClipsChanged === 'function'\) \{ studioEngineClipsChanged\(\); \}/,
 	'a Monitor press re-sends the engine kit routing');
-like($transport, qr/if \(app === 'drums' && drums_monitors\.indexOf\(String\(ch\)\) < 0\) \{ gain = 0; \}/,
+like($transport, qr/if \(app === 'drums' && !audition && drums_monitors\.indexOf\(String\(ch\)\) < 0\) \{ gain = 0; \}/,
 	'the engine kit is routed only through the monitored channel');
 like($transport, qr/if \(!routing\.length\) \{[\s\S]{0,160}steps: \{\}/,
 	'an unpatched kit reaches the engine as a silent chart, never unity');

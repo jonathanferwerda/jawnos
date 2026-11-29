@@ -248,8 +248,13 @@ function studioReleaseTakes() {
 
 // Closing the Studio (or replacing it with another song) ends its transport and
 // lets go of every take; the shared AudioContext is deliberately left alone.
+// A window being torn down must not open the engine's output on its way out:
+// the live kit would hold the UM2 with no page to close it.
+var studioTearingDown = false;
 function studioTeardown() {
+	studioTearingDown = true;
 	studioReleaseTimers();
+	if (typeof studioDrumsLiveClose === 'function') { studioDrumsLiveClose(); }
 	if (typeof studioEngineTransportStop === 'function') { studioEngineTransportStop(); }
 	if (typeof studioFlushSources === 'function') { studioFlushSources(); }
 	if (mixer && mixer['time']) { mixer['time']['punch_in'] = null; mixer['time']['pending_takes'] = null; mixer['time']['engine_count_in'] = null; mixer['time']['engine_take'] = false; mixer['time']['engine_transport'] = false; }
@@ -263,6 +268,7 @@ function studioTeardown() {
 	// would never be reached again and would only cost memory.
 	studioWaveformCache = {};
 	studioWaveformLoading = {};
+	studioTearingDown = false;
 }
 
 if (window.jawnosAppTeardown) { jawnosAppTeardown['studio'] = studioTeardown; }

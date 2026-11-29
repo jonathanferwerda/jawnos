@@ -1859,17 +1859,35 @@ sub action_44035 {
 
 # POST /manager/studio/drums
 #
-# One hit on the engine's running kit, so a pad auditions the sound the transport
-# will play. The chart itself rides the transport plan; this is only the live
-# hit, and the engine refuses it while no transport plays.
+# The engine's kit while the song is stopped: `open` takes the output for pad
+# auditions (a one-step silent chart with the kit and its channel routing),
+# `hit` sounds one voice on whichever machine owns the output, and `close`
+# releases the device. The chart the transport plays still rides its plan.
 sub action_44036 {
 	my $c = shift;
 	require JawnOS::Audio::Engine;
 
 	my $action = $c->param('action');
 	$action = '' unless defined $action && !ref $action;
+	if ($action eq 'open') {
+		my ($drums_error, $drums) = &studio_transport_drums($c);
+		if (defined $drums_error) {
+			$c->render(json => { ok => 0, error => $drums_error }, status => 400);
+			return;
+		}
+		unless (defined $drums) {
+			$c->render(json => { ok => 0, error => 'the live kit needs "drums": the kit and its routing' }, status => 400);
+			return;
+		}
+		$c->render(json => &JawnOS::Audio::Engine::audio_engine_drums_open({ drums => $drums }));
+		return;
+	}
+	if ($action eq 'close') {
+		$c->render(json => &JawnOS::Audio::Engine::audio_engine_drums_close());
+		return;
+	}
 	unless ($action eq 'hit') {
-		$c->render(json => { ok => 0, error => 'choose a drums action: hit' }, status => 400);
+		$c->render(json => { ok => 0, error => 'choose a drums action: open, close or hit' }, status => 400);
 		return;
 	}
 

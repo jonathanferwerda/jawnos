@@ -1168,6 +1168,12 @@ struct Server {
     /// without a monitor can record beside it, because the two use different
     /// device streams.
     transport: Option<TransportSession>,
+    /// The live kit: a transport-shaped render with no clips, no click and a
+    /// silent one-step chart, opened by `drums open` so a pad sounds on the
+    /// engine's own output while the song transport is stopped. It is not the
+    /// transport: `transport status` never reports it, and any role that needs
+    /// the output takes the device back (see [`Server::close_live_kit`]).
+    live_kit: Option<TransportSession>,
     /// The decoded takes the control thread has already read, so a placement
     /// update reuses megabytes instead of re-decoding them. It lives beside the
     /// transport and is touched only from `transport start`/`update`.
@@ -1304,6 +1310,7 @@ impl Server {
             patch: None,
             bus_take: None,
             transport: None,
+            live_kit: None,
             take_cache: TakeCache::default(),
             stop,
             wake,
@@ -2595,6 +2602,9 @@ impl Server {
         if matches!(get(object, "action"), Some(Value::Str(action)) if action == "stop") {
             return self.listen_stop();
         }
+        // A live kit's output belongs to auditioning; a listen takes the device
+        // back rather than refusing the person's Monitor press.
+        self.close_live_kit();
         // A playing transport owns the output. The listen no longer opens a
         // second one: its worker builds the capture and the strip and hands the
         // finished stereo to the transport's render through the same live slot a
@@ -3005,6 +3015,9 @@ impl Server {
     /// The body of `patch`, so its one caller can record the outcome — the
     /// armed plan or the refusal — on the status line in one place.
     fn apply_patch(&mut self, object: &Object) -> Result<PatchSummary, String> {
+        // The patchbay owns the capture and the outputs; a live kit holding the
+        // output for pad auditions must hand the UM2 back first.
+        self.close_live_kit();
         if let Some(session) = &self.transport {
             if session.is_playing() {
                 return Err(
@@ -3287,6 +3300,9 @@ impl Server {
         if matches!(get(object, "action"), Some(Value::Str(action)) if action == "stop") {
             return self.record_stop();
         }
+        // A take may open the output for its monitor; the live kit's audition
+        // device must be closed before the take asks for it.
+        self.close_live_kit();
         // A `bus` makes this a bus take: it records one bus of the running
         // patch through the patchbay's tap instead of the card's capture. A
         // request without `bus` keeps every refusal and every path below.
@@ -4037,6 +4053,9 @@ impl Server {
     /// `failed` a moment later. The strips are the defaults the wire has no
     /// knobs for yet: unity trim, centre pan, no inserts.
     fn play(&mut self, object: &Object) -> String {
+        // A live kit may be holding the output for pad auditions; a playback
+        // takes it back rather than refusing a role the person asked for.
+        self.close_live_kit();
         // A transport owns the output exactly as a playback does; sharing one
         // device between them is the punch stage, not this one.
         if let Some(session) = &self.transport {
@@ -4317,6 +4336,11 @@ impl Server {
             Err(error) => return error_line(&error),
         };
 
+        // A live kit (drums open) may be holding the output for pad
+        // auditions. The song transport takes the device back at once; its own
+        // render is the kit's home now.
+        self.close_live_kit();
+
         // Already ours: a tempo, loop or position change takes effect at the
         // next block. This is the responsive path the page's knobs use.
         if let Some(session) = self.transport.as_mut() {
@@ -4491,6 +4515,9 @@ impl Server {
                         live_rx,
                         note_rx,
                         hit_rx,
+                        // The song transport never releases its own device on
+                        // quiet; only an explicit stop ends it.
+                        0,
                         params,
                         monitor,
                     )
@@ -4857,22 +4884,22 @@ impl Server {
         self.transport_status()
     }
 
-    /// `{"cmd":"drums","action":"hit","voice":"kick","velocity":70}`: audition
-    /// one drum voice on the running transport's machine.
+    /// The drum commands: `open` and `close` the live kit, and `hit` one voice.
     ///
-    /// The hit uses the chart's loaded kit, so it needs a chart: a transport
-    /// with no chart has no machine and the command is refused by name. The
-    /// velocity is the machine's own whole `1..=100` scale.
+    /// A hit is a one-shot audition on whichever drum machine owns the output:
+    /// the song transport while it plays, or the live kit while no transport
+    /// does. The hit uses the chart's loaded kit, so a machine with no chart
+    /// drops it. The velocity is the machine's own whole `1..=100` scale.
     fn drums_command(&mut self, object: &Object) -> String {
         let action = match get(object, "action") {
             Some(Value::Str(action)) => action.as_str(),
-            _ => return error_line("drums needs \"action\": \"hit\""),
+            _ => return error_line("drums needs \"action\": \"open\", \"close\" or \"hit\""),
         };
-        if action != "hit" {
-            return error_line(&format!("no such drums action: {action}"));
-        }
-        if !self.transport_playing() {
-            return error_line("the transport is not playing; start it before hitting a drum");
+        match action {
+            "open" => return self.drums_open(object),
+            "close" => return self.drums_close(),
+            "hit" => {}
+            other => return error_line(&format!("no such drums action: {other}")),
         }
         let name = match get(object, "voice") {
             Some(Value::Str(name)) => name.as_str(),
@@ -4897,22 +4924,224 @@ impl Server {
                 )
             }
         };
-        let session = match self.transport.as_mut() {
-            Some(session) if session.is_playing() => session,
-            _ => {
-                return error_line(
-                    "the transport is not playing; start it before hitting a drum",
-                )
-            }
-        };
         let hit = TransportHit {
             voice: voice.index(),
             velocity,
         };
-        if session.hit_tx.send(hit).is_err() {
-            return error_line("the transport's render thread is no longer accepting hits");
+        if let Some(session) = self
+            .transport
+            .as_mut()
+            .filter(|session| session.is_playing())
+        {
+            if session.hit_tx.send(hit).is_err() {
+                return error_line("the transport's render thread is no longer accepting hits");
+            }
+            return self.transport_status();
         }
-        self.transport_status()
+        if let Some(session) = self
+            .live_kit
+            .as_mut()
+            .filter(|session| session.is_playing())
+        {
+            if session.hit_tx.send(hit).is_err() {
+                return error_line("the live kit's render thread is no longer accepting hits");
+            }
+            return self.live_status();
+        }
+        error_line("the transport is not playing; open the live kit before hitting a drum")
+    }
+
+    /// `{"cmd":"drums","action":"open","drums":{...}}`: open the engine's
+    /// output for the kit while the song transport is stopped, so a pad sounds
+    /// on the UM2 instead of the browser's default sink.
+    ///
+    /// The chart carries the kit and the channel routing; its steps are
+    /// discarded, because a live kit auditions hits and never plays a pattern.
+    /// It is a transport-shaped render with no clips and a silent click, so the
+    /// device loop, the master rack and the hit edge are the same code the song
+    /// transport uses. Any role that needs the output closes it first.
+    fn drums_open(&mut self, object: &Object) -> String {
+        let mut chart = match parse_drums(get(object, "drums")) {
+            Ok(Some(chart)) => chart,
+            Ok(None) => {
+                return error_line(
+                    "the live kit needs \"drums\": a chart with the kit and its routing",
+                )
+            }
+            Err(error) => return error_line(&error),
+        };
+        // Audition only: one silent step, no repeat, no player. A chart sent
+        // with a pattern cannot make a stopped page play a loop.
+        chart.length = 1;
+        chart.steps = vec![[0u8; Voice::COUNT]];
+        chart.looped = false;
+        chart.performance = None;
+        if let Err(error) = self.live_output_free() {
+            return error_line(&error);
+        }
+        // One live kit at a time: a second open replaces the first, closing its
+        // device before this one probes for the card.
+        self.close_live_kit();
+        if let Err(error) = crate::play_support(self.config.backend) {
+            return error_line(&error);
+        }
+        match crate::probe_playback(
+            self.config.backend,
+            &self.config.device,
+            self.config.rate,
+            self.config.period,
+            self.config.buffer,
+        ) {
+            Ok(granted) if granted != self.config.rate => {
+                return error_line(&format!(
+                    "the device granted {granted} Hz, but the live kit runs at {} Hz",
+                    self.config.rate
+                ))
+            }
+            Ok(_) => {}
+            Err(error) => return error_line(&error),
+        }
+        let drum_kit = chart.kit_name().to_string();
+        let drum_routes = chart.routing.len();
+        let spec = match ClickSpec::new(120.0, 4, 0.0) {
+            Ok(spec) => spec,
+            Err(error) => return error_line(&error),
+        };
+        let control = Arc::new(TransportControl::new(spec, 0, 0, 0));
+        control.set_playing(true);
+        let error = Arc::new(Mutex::new(String::new()));
+        let monitor = self.monitor.control();
+        let (plan_tx, plan_rx) = std::sync::mpsc::channel();
+        let (live_tx, live_rx) = std::sync::mpsc::channel();
+        let (note_tx, note_rx) = std::sync::mpsc::channel();
+        let (hit_tx, hit_rx) = std::sync::mpsc::channel();
+        let params = Arc::new(ParamQueue::new());
+        // A backstop for a page that went away: the device is released after a
+        // quiet minute even if no `close` ever arrives.
+        let live_idle = self.config.rate as u64 * LIVE_KIT_IDLE_SECONDS;
+        let spawned = {
+            let control = Arc::clone(&control);
+            let error = Arc::clone(&error);
+            let params = Arc::clone(&params);
+            let config = self.config.clone();
+            thread::Builder::new()
+                .name("jawn-audio-live-kit".to_string())
+                .spawn(move || {
+                    run_transport(
+                        config,
+                        control,
+                        error,
+                        Vec::new(),
+                        Vec::new(),
+                        Vec::new(),
+                        Some(chart),
+                        Vec::new(),
+                        Vec::new(),
+                        plan_rx,
+                        live_rx,
+                        note_rx,
+                        hit_rx,
+                        live_idle,
+                        params,
+                        monitor,
+                    )
+                })
+        };
+        let handle = match spawned {
+            Ok(handle) => handle,
+            Err(error) => {
+                control.set_playing(false);
+                return error_line(&format!("cannot start the live kit thread: {error}"));
+            }
+        };
+        self.live_kit = Some(TransportSession {
+            control,
+            handle: Some(handle),
+            error,
+            clips: 0,
+            strips: Vec::new(),
+            master: 0,
+            drums: 1,
+            drum_kit,
+            synth: 0,
+            synth_clips: 0,
+            drum_routes,
+            synth_routes: 0,
+            plan_tx,
+            live_tx,
+            note_tx,
+            hit_tx,
+            params,
+            live_owner: None,
+            monitor_input: false,
+            monitor_gain: None,
+            buffer: self.config.buffer,
+            period: self.config.period,
+            rate: self.config.rate,
+        });
+        self.live_status()
+    }
+
+    /// `{"cmd":"drums","action":"close"}`: stop the live kit and close the
+    /// device, handing the UM2 back. Idempotent, so a page's idle close may race
+    /// the engine's own release without turning into an error.
+    fn drums_close(&mut self) -> String {
+        self.close_live_kit();
+        self.live_status()
+    }
+
+    /// Stop the live kit, if one is open, and join its thread. When this returns
+    /// the device is closed.
+    fn close_live_kit(&mut self) {
+        if let Some(mut session) = self.live_kit.take() {
+            session.finish();
+        }
+    }
+
+    /// Whether the live kit may open the output: no other role may own it.
+    fn live_output_free(&self) -> Result<(), String> {
+        if self.transport_playing() {
+            return Err(
+                "the transport is playing; it already owns the output".to_string(),
+            );
+        }
+        if let Some(session) = &self.playback {
+            if session.is_playing() {
+                return Err(
+                    "a playback is using the output; stop it before opening the live kit"
+                        .to_string(),
+                );
+            }
+        }
+        if let Some(session) = &self.listen {
+            if session.is_listening() {
+                return Err(
+                    "listen is using the capture and playback streams; stop it before opening the live kit"
+                        .to_string(),
+                );
+            }
+        }
+        if let Some(session) = &self.patch {
+            if session.is_patching() {
+                return Err(
+                    "the patchbay is using the outputs; stop the patch before opening the live kit"
+                        .to_string(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The live kit's own status. It is not the transport, so `transport status`
+    /// keeps reporting the stopped song.
+    fn live_status(&self) -> String {
+        match &self.live_kit {
+            Some(session) if session.is_playing() => format!(
+                "{{\"ok\":true,\"live\":\"open\",\"drums\":1,\"drum_kit\":\"{}\"}}",
+                jawn_audio::loopback::json_escape(&session.drum_kit)
+            ),
+            _ => "{\"ok\":true,\"live\":\"closed\"}".to_string(),
+        }
     }
 
     /// `{"cmd":"transport","action":"seek","position":12.5}`. A seek is a
@@ -5183,6 +5412,9 @@ impl Server {
             session.detach_live();
             session.finish();
         }
+        // The global stop is every role's stop: the live kit's audition device
+        // goes with the rest.
+        self.close_live_kit();
         if was_bus_take {
             if let Some(session) = &self.bus_take {
                 return session.line();
@@ -7602,6 +7834,11 @@ fn default_transport_line() -> String {
         .to_string()
 }
 
+/// How long a live kit may go without a hit before it releases its device.
+/// The page closes it well before this; the render's own quiet counter is the
+/// backstop for a page that went away, so the UM2 is never left open.
+const LIVE_KIT_IDLE_SECONDS: u64 = 60;
+
 /// The transport's worker. It owns the output for as long as it runs; the
 /// socket never opens a second output for a playback or patch while it does.
 /// A take may still capture beside it, because a take's capture stream and its
@@ -7624,6 +7861,8 @@ fn run_transport(
     live: std::sync::mpsc::Receiver<TransportLive>,
     notes: std::sync::mpsc::Receiver<TransportNote>,
     hits: std::sync::mpsc::Receiver<TransportHit>,
+    // A live kit's quiet budget in frames; zero for the song transport.
+    live_idle: u64,
     params: Arc<ParamQueue>,
     monitor: MonitorControl,
 ) {
@@ -7637,6 +7876,7 @@ fn run_transport(
         .with_live_rx(live)
         .with_note_rx(notes)
         .with_hit_rx(hits)
+        .with_live_idle(live_idle)
         .with_param_queue(params);
     if let Some(chart) = drums {
         source = source.with_drums(chart);
@@ -12462,6 +12702,81 @@ break"}"#).is_err());
             assert!(answer.contains("\"ok\":false"), "{line}: {answer}");
             assert!(answer.contains("not playing"), "{line}: {answer}");
         }
+    }
+
+    #[test]
+    fn a_live_kit_opens_auditions_and_closes_the_device() {
+        let mut server = socket_server();
+        let hit = r#"{"cmd":"drums","action":"hit","voice":"kick","velocity":70}"#;
+
+        // Stopped, with no live kit, a hit names the open it needs.
+        let refused = reply(server.handle(hit));
+        assert!(refused.contains("\"ok\":false"), "{refused}");
+        assert!(refused.contains("open the live kit"), "{refused}");
+
+        let opened = reply(server.handle(
+            r#"{"cmd":"drums","action":"open","drums":{"kit":"acoustic","length":16,"loop":1,"steps":{"kick":[100]},"routing":[{"channel":1,"gain":1.0,"pan":0.0}]}}"#,
+        ));
+        assert!(opened.contains("\"ok\":true"), "{opened}");
+        assert!(opened.contains("\"live\":\"open\""), "{opened}");
+        assert!(opened.contains("\"drum_kit\":\"acoustic\""), "{opened}");
+        assert!(server.live_kit.is_some(), "the live kit did not open");
+
+        // The song transport is untouched: it is stopped and has no chart.
+        let status = reply(server.handle(r#"{"cmd":"transport","action":"status"}"#));
+        assert!(status.contains("\"state\":\"stopped\""), "{status}");
+        assert!(status.contains("\"drums\":0"), "{status}");
+
+        let hit_line = reply(server.handle(hit));
+        assert!(hit_line.contains("\"ok\":true"), "{hit_line}");
+        assert!(hit_line.contains("\"live\":\"open\""), "{hit_line}");
+
+        let closed = reply(server.handle(r#"{"cmd":"drums","action":"close"}"#));
+        assert!(closed.contains("\"live\":\"closed\""), "{closed}");
+        assert!(
+            server.live_kit.is_none(),
+            "the live kit left its device open"
+        );
+
+        // Closed is closed: the next hit names the open it needs, so a page
+        // that missed the release never plays into a dead session.
+        let refused = reply(server.handle(hit));
+        assert!(refused.contains("\"ok\":false"), "{refused}");
+        assert!(refused.contains("open the live kit"), "{refused}");
+    }
+
+    #[test]
+    fn a_live_kit_needs_a_chart() {
+        let mut server = socket_server();
+        let line = reply(server.handle(r#"{"cmd":"drums","action":"open"}"#));
+        assert!(line.contains("\"ok\":false"), "{line}");
+        assert!(line.contains("live kit needs"), "{line}");
+        assert!(server.live_kit.is_none(), "a chartless open made a session");
+    }
+
+    #[test]
+    fn the_transport_takes_the_device_back_from_the_live_kit() {
+        let mut server = socket_server();
+        let opened = reply(server.handle(
+            r#"{"cmd":"drums","action":"open","drums":{"length":1,"routing":[{"channel":1,"gain":1.0,"pan":0.0}]}}"#,
+        ));
+        assert!(opened.contains("\"live\":\"open\""), "{opened}");
+        assert!(server.live_kit.is_some(), "the live kit did not open");
+
+        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        assert!(started.contains("\"state\":\"playing\""), "{started}");
+        assert!(
+            server.live_kit.is_none(),
+            "the transport started beside the live kit's device"
+        );
+
+        // The hit now belongs to the transport.
+        let hit = reply(server.handle(
+            r#"{"cmd":"drums","action":"hit","voice":"kick","velocity":70}"#,
+        ));
+        assert!(hit.contains("\"transport\":{\"state\":\"playing\""), "{hit}");
+
+        let _ = server.handle(r#"{"cmd":"transport","action":"stop"}"#);
     }
 
     #[test]
