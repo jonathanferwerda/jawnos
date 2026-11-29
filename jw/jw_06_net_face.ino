@@ -216,6 +216,7 @@ void wifi_server() {
           break;
         case WL_CONNECT_FAILED:
           // Serial.print("[WiFi] Failed - WiFi not connected! Reason: ");
+          wifi_save_pending = false;
           return;
           break;
         case WL_CONNECTION_LOST:
@@ -253,6 +254,7 @@ void wifi_server() {
       if (numberOfTries <= 0) {
         // the ssid only: this line used to print the password too
         Serial.println("Wifi failed to connect " + ssid);
+        wifi_save_pending = false;
         WiFi.disconnect();
         wifi_enabled = false;
         return;

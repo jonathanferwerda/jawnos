@@ -6,6 +6,9 @@
 #            is copied from the RTC chip before any house connection, so a clock
 #            still in 1970 cannot refuse the 2026 certificate. The WiFi clip POST
 #            records its heap and TLS error and retries a refused connect once.
+#            An HTTP /wifi_update marks its join pending, so the new network is
+#            written once it connects and survives the next boot; a failed join
+#            clears the flag instead of leaving a save owed.
 
 use strict;
 use warnings;
@@ -71,5 +74,18 @@ like($voice, qr/https\.setConnectTimeout\(12000\)/,
 	'the TCP connect deadline is raised too: setTimeout does not cover a busy listener');
 unlike($voice, qr/setBufferSizes/,
 	'no setBufferSizes: the core the watch builds against has no such call');
+
+# --- the HTTP /wifi_update join is saved, not only applied ------------------
+my ($wifi_update) = $http =~ /(server\.on\(\"\/wifi_update\".*?\n  \}\);)/s;
+ok($wifi_update, 'the watch /wifi_update route is still one handler');
+my $save_flag = index($wifi_update, 'wifi_save_pending = true;');
+my $join_call = index($wifi_update, 'wifi_server();');
+ok($save_flag >= 0, 'an HTTP credential update marks the join for saving');
+ok($save_flag >= 0 && $join_call > $save_flag,
+	'and does so before wifi_server() runs; that is what writes config.json');
+my ($wifi_server) = $net =~ /(void wifi_server\(\) \{.*?\n\})/s;
+ok($wifi_server, 'wifi_server is still one function');
+like($wifi_server, qr/wifi_save_pending = false;/,
+	'a failed join clears the pending save');
 
 done_testing();

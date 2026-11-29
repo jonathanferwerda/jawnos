@@ -236,6 +236,12 @@ void jawn_setup() {
     if (ssid != (const char *)info["ssid"] || password != (const char *)info["password"]) {
       ssid = (const char *)info["ssid"];
       password = (const char *)info["password"];
+      // This join must be durable. When no bridge holds the link the panel's
+      // Update WiFi reaches the watch here; only wifi_server() writes the
+      // picture, and it does so only for a pending save. Without this flag the
+      // next boot restored the old network (the watch kept coming back to jawn
+      // after being set to Digby Digs).
+      wifi_save_pending = true;
       WiFi.disconnect();
       delay(400);
       wifi_server();
