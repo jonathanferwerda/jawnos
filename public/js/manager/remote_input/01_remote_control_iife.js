@@ -163,12 +163,12 @@
 		}, delay);
 	}
 
-	// The input socket: send over the already-open manager websocket when it is
-	// there, so a batch costs one frame instead of a request. The manager hands
-	// it to the peer over one persistent control socket (the handshake is the
-	// expensive signed part), and the HTTP route remains the fallback.
+	// The input socket: send over the already-open manager websocket from the
+	// first batch. The manager's websocket worker is the process that keeps the
+	// per-peer control socket alive; a batch posted to the HTTP route starts the
+	// dial in a request worker that is gone before the peer's hello, so the socket
+	// never became ready and every batch paid signed HTTP (the choppy pointer).
 	function socketSend(events) {
-		if (!R.useSocket) { return false; }
 		if (typeof ws === 'undefined' || !ws || !ws['server'] || ws['server'].readyState !== 1) { return false; }
 		try {
 			ws['server'].send(JSON.stringify({

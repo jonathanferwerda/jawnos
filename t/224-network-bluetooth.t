@@ -284,6 +284,7 @@ like($remote_input_js, qr/function modifierKey/, 'a held modifier has a keysym')
 like($remote_input_js, qr/modifierKey\(e\.code\)/, 'and is sent on keydown and keyup');
 like($remote_input_js, qr/R\.hasPointerEvents/, 'a click is not sent twice when Pointer Events exist');
 like($remote_input_js, qr/function armed/, 'the edge is armed only while the accordion is open');
+unlike($remote_input_js, qr/!R\.useSocket/, 'the manager socket is used from the first batch, not after a hello');
 like($remote_input_js, qr/t: 'move_rel'/, 'the pointer travels as relative steps');
 like($remote_input_js, qr/R\.edgeTimer = setTimeout/, 'a pointer held at the edge takes on a timer');
 like($remote_input_js, qr/R\.reenter/, 'a return must leave the edge before re-entering');
