@@ -26,7 +26,9 @@ my $html = eval {
 		unlock => '',
 		now => 1764000000000,
 		private_open => 0,
-		private_appointments => [],
+		appointments => [],
+		appointment_zones => {},
+		clothing => [],
 		profile => { sex => 'neutral', age => 40, height_cm => 175, weight_kg => 75 },
 		experiences => [ { zone => 'head', kind => 'headache', severity => 0.6, ts => 1764000000000 } ],
 	});
@@ -39,7 +41,10 @@ like($html // '', qr/data-pill="designate"/, 'the Designate pill is drawn');
 like($html // '', qr/"headache"/, 'the experience record reaches the page');
 like($html // '', qr/data-pill="appointments"/, 'the Appointments pill is drawn');
 like($html // '', qr/id="health_appointments"/, 'the Appointments panel is drawn');
-like($html // '', qr/id="health_private_appointments"/, 'the private list reaches the page');
+like($html // '', qr/id="health_appointment_zones"/, 'the placement map reaches the page');
+like($html // '', qr/id="health_clothing"/, 'the clothing list reaches the page');
+like($html // '', qr/id="health_clothing_chips"/, 'the Designate panel holds the clothing chips');
+like($html // '', qr/id="health_assign_hint"/, 'the panel says how to place an appointment');
 
 like($html // '', qr/data-view="front"/, 'the Front view is offered');
 like($html // '', qr/data-view="back"/, 'the Back view is offered');
@@ -51,12 +56,14 @@ my $evil = eval {
 	Mojo::Template->new(vars => 1, auto_escape => 1, prepend => "sub include { return '' }\n")->render($src, {
 		locked => 0, unlock => '', now => 1764000000000,
 		private_open => 1,
-		private_appointments => [ { app => 'private', title => '</script><b>x</b>', timestamp => 1764000000000, notes => '<img>' } ],
+		appointments => [ { uuid => 'u1', app => 'private', title => '</script><b>x</b>', timestamp => 1764000000000, notes => '<img>', private => 1 } ],
+		appointment_zones => {},
+		clothing => [],
 		profile => { sex => 'neutral', age => 40, height_cm => 175, weight_kg => 75 },
 		experiences => [],
 	});
 };
-unlike($evil // '', qr{</script><b>x</b>}, 'a note cannot close the private JSON script tag');
+unlike($evil // '', qr{</script><b>x</b>}, 'an appointment note cannot close the JSON script tag');
 ok(index($evil // '', '\\u003c') >= 0, 'the angle bracket is escaped instead');
 
 done_testing();

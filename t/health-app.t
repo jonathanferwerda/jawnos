@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Routes/manager_health_app.pm lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl templates/start_menu/start_menu.html.ep templates/padlock.html.ep public/js/manager/windows/01_storage.js public/js/manager/health_history.js public/js/manager/health_appointments.js
+# tests-for: lib/JawnOS/Routes/manager_health_app.pm lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl templates/start_menu/start_menu.html.ep templates/padlock.html.ep public/js/manager/windows/01_storage.js public/js/manager/health_history.js public/js/manager/health_appointments.js public/js/manager/health_wear.js lib/JawnOS/Routes/manager_health_app.pm
 # covers:    The Health app: its two routes, the padlock it joins, the parametric
 #            body and the three pills, the start-menu icon and the help topic.
 
@@ -144,32 +144,51 @@ my $alias_uses = () = $controller =~ /\$health_zone_alias\{\$zone\}/g;
 cmp_ok($alias_uses, '>=', 2, 'the alias applies on the way in and on the way out');
 
 
-# --- history animation and private appointments -------------------------------
+# --- history animation, appointments and clothing ------------------------------
 my $history_js = slurp('public/js/manager/health_history.js');
 like($history_js, qr/function healthPillChanged\b/, 'the History pill installs the animation');
 like($history_js, qr/healthGlowProvider\s*=/, 'the animation drives the body through the glow provider');
 like($history_js, qr/healthAnimPlayhead/, 'the playhead is a real position');
 like($js_source, qr/healthGlowProvider/, 'the main script asks the provider for the glow list');
-like($js_source, qr/healthAppointmentsInit/, 'the main script initialises the appointments panel');
 
 my $appointments_js = slurp('public/js/manager/health_appointments.js');
-like($appointments_js, qr/#health_private_appointments/, 'the panel reads the server list');
-like($appointments_js, qr/data-private-open/, 'and repeats the server grant');
-like($appointments_js, qr/Private is locked/, 'a closed grant says so instead of showing rows');
+like($appointments_js, qr/#health_appointments/, 'the panel reads the server list');
+like($appointments_js, qr/#health_appointment_zones/, 'and the saved placements');
+like($appointments_js, qr{/manager/wellness/appearance}, 'a placement is written through the app route');
+like($appointments_js, qr/healthAssignUuid/, 'one appointment is armed for the next body tap');
+
+my $wear_js = slurp('public/js/manager/health_wear.js');
+like($wear_js, qr/function healthWearInit\b/, 'the clothing layer loads with the page');
+like($wear_js, qr/data-wear/, 'the garments are selected by chips');
+like($wear_js, qr{/manager/wellness/appearance}, 'clothing is saved through the app route');
+like($js_source, qr/healthWearInit/, 'the main script loads the clothing layer');
+like($js_source, qr/healthAppointmentsInit/, 'the main script initialises the appointments panel');
+like($js_source, qr/healthGarments/, 'the figure draws the garments');
+like($js_source, qr/healthAppointmentMarkers/, 'the figure draws appointment rings');
 
 like($template, qr/data-pill="appointments"/, 'the Appointments pill is in the page');
 like($template, qr/id="health_appointments"/, 'the Appointments panel is in the page');
-like($template, qr/id="health_private_appointments"/, 'the private list is embedded for the panel');
+like($template, qr/id="health_appointment_zones"/, 'the placement map is embedded');
+like($template, qr/id="health_clothing"/, 'the clothing list is embedded');
+like($template, qr/id="health_clothing_chips"/, 'the Designate panel holds the clothing chips');
+like($template, qr/id="health_assign_hint"/, 'the panel says how to place an appointment');
 like($template, qr/data-private-open=/, 'the page knows whether the private grant is open');
 
-like($controller, qr/sub _health_private_appointments\b/, 'the private reader is its own sub');
+like($controller, qr/sub _health_appointments\b/, 'the appointment reader is its own sub');
+like($controller, qr/sub _health_appointment_zones\b/, 'the placement map is read and written in one place');
+like($controller, qr/sub _health_clothing\b/, 'the clothing list is sanitised');
 like($controller, qr/&subs::private_reachable_now\(\)\s*&&\s*&subs::private_revealed\(\)/, 'private rows need a reachable, revealed grant');
-like($controller, qr/next unless &subs::appointment_private_now\(\$row\)/, 'only records the rule marks private are kept');
-like($controller, qr/my \$private_appointments = \$private_open \? _health_private_appointments\(\) : \[\]/, 'a closed grant returns no rows at all');
+like($controller, qr/next if \(\$is_private && !\$private_open\)/, 'a closed grant skips every private row');
+like($controller, qr/coalesce\(type, '\'\) <> 'measure'/, 'the list is the house Up list, not a reading');
+like($controller, qr/sub action_92319\b/, 'the appearance write action exists');
+
+my $health_routes = slurp('lib/JawnOS/Routes/manager_health_app.pm');
+like($health_routes, qr{\[92319,\s*'post',\s*'/manager/wellness/appearance',\s*'action_92319'\]}, 'the appearance route is registered');
+like($health_routes, qr{\[92311,\s*'get',\s*'/manager/wellness',\s*'action_92311'\]}, 'the page route is still there');
 
 like($core, qr{/js/manager/health_history\.js}, 'the History animation is in the app chunk');
 like($core, qr{/js/manager/health_appointments\.js}, 'the appointments panel is in the app chunk');
-ok(-e "$root/public/js/manager/health_history.js", 'the History animation file exists');
-ok(-e "$root/public/js/manager/health_appointments.js", 'the appointments file exists');
+like($core, qr{/js/manager/health_wear\.js}, 'the clothing layer is in the app chunk');
+ok(-e "$root/public/js/manager/health_wear.js", 'the clothing file exists');
 
 done_testing();

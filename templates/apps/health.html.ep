@@ -8,7 +8,9 @@
     proportions are computed from height, weight, age and sex rather than fixed.
     %>
 <% my $profile_json = encode_json($profile); %>
-<% my $private_json = encode_json($private_appointments); $private_json =~ s{<}{\\u003c}g; %>
+<% my $appointments_json = encode_json($appointments); $appointments_json =~ s{<}{\\u003c}g; %>
+<% my $zones_json = encode_json($appointment_zones); %>
+<% my $clothing_json = encode_json($clothing); %>
 <div id="health" unlock="<%= $unlock %>" data-profile='<%= $profile_json %>' data-now="<%= $now %>" data-private-open="<%= $private_open %>" class="<%= $locked ? 'health_is_locked' : '' %>">
 <style>
 /* The window is a column: pills, then the stage, then the tab's panel. The
@@ -133,6 +135,12 @@
 #health .health_list { display: flex; flex-direction: column; gap: 3px; }
 #health .health_row { display: flex; gap: 8px; font-size: 14px; align-items: baseline; }
 #health .health_zone_tag { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: rgba(43,102,102,0.16); text-transform: capitalize; }
+#health .health_wear { fill: rgba(75,107,138,0.30); stroke: #3b556e; stroke-width: 1.6; }
+#health .health_marker { fill: none; stroke: #1f5f8b; stroke-width: 2; stroke-dasharray: 4 3; pointer-events: none; }
+#health .health_marker_count { fill: #1f5f8b; font-size: 9px; font-weight: bold; text-anchor: middle; pointer-events: none; }
+#health .health_row_on { background: rgba(43,102,102,0.14); border-radius: 6px; }
+#health .health_place { font: inherit; font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid rgba(0,0,0,0.3); background: rgba(255,255,255,0.6); color: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
+#health .health_place_on { background: #2b6; color: #08110a; border-color: #1d5c46; }
 #health .health_dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
 #health .health_time { opacity: 0.7; font-size: 12px; }
 #health .health_actions { display: flex; gap: 8px; margin-top: 8px; }
@@ -199,15 +207,20 @@
 	<div id="health_designate" class="health_panel" hidden>
 		<div class="health_note"><%= &subs::ui('Choose what it is, then tap where you feel it.') %></div>
 		<div class="health_chips" id="health_kinds"></div>
+		<div class="health_note"><%= &subs::ui('Wearing') %></div>
+		<div class="health_chips" id="health_clothing_chips"></div>
 		<div class="health_actions">
 			<button type="button" class="health_action" id="health_record"><%= &subs::ui('Record') %></button>
 		</div>
 	</div>
 	<div id="health_appointments" class="health_panel" hidden>
-		<div class="health_note"><%= &subs::ui('Private appointments you can see while the fingerprint grant is live.') %></div>
+		<div class="health_note"><%= &subs::ui('Your appointments for the next ninety days. Private ones appear only while the private grant is live.') %></div>
+		<div class="health_note" id="health_assign_hint"></div>
 		<div id="health_appointments_list" class="health_list"></div>
 	</div>
 	<script type="application/json" id="health_experiences"><%== encode_json($experiences) %></script>
-	<script type="application/json" id="health_private_appointments"><%== $private_json %></script>
+	<script type="application/json" id="health_appointments"><%== $appointments_json %></script>
+	<script type="application/json" id="health_appointment_zones"><%== $zones_json %></script>
+	<script type="application/json" id="health_clothing"><%== $clothing_json %></script>
 <% } %>
 </div>

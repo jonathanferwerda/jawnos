@@ -21,6 +21,8 @@ var healthPill = 'now';
 // The History animation points this at the experiences up to its playhead; a
 // null provider means the body shows every current experience.
 var healthGlowProvider = null;
+var healthClothing = [];
+var healthAppointmentMarkers = [];
 
 var healthKind = {
 	pain:        { label: 'Pain',        color: '#e23b3b' },
@@ -123,12 +125,13 @@ function healthBind() {
 	var root = $('#health');
 	if (!root.length) { return; }
 	healthLoadExperiences();
+	if (typeof healthWearInit === 'function') { healthWearInit(); }
+	if (typeof healthAppointmentsInit === 'function') { healthAppointmentsInit(); }
 	healthSyncViewChips();
 	healthDrawFigure();
 	healthRenderNow();
 	healthRenderHistory();
 	healthRenderDesignate();
-	if (typeof healthAppointmentsInit === 'function') { healthAppointmentsInit(); }
 	var on = $('#health .health_pill_on').attr('data-pill') || 'now';
 	healthShowPill(on);
 }
@@ -276,7 +279,56 @@ function healthFoot(x, y) {
 	return s;
 }
 
-function healthFigure(p, view) {
+function healthWearLine(x1, y1, x2, y2, w) {
+	return '<line class="health_wear" x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke-width="' + w + '"></line>';
+}
+
+function shirtPath(g, inset) {
+	var c = g.cx, sy = g.shoulderY, wy = g.waistY;
+	var sh = Math.max(6, g.shoulderHalf - inset);
+	var wa = Math.max(6, g.waistHalf - inset + 2);
+	return 'M ' + (c - sh) + ' ' + (sy + 4)
+		+ ' C ' + (c - sh - 1) + ' ' + (sy + 40) + ' ' + (c - wa - 2) + ' ' + (wy - 30) + ' ' + (c - wa) + ' ' + wy
+		+ ' L ' + (c + wa) + ' ' + wy
+		+ ' C ' + (c + wa + 2) + ' ' + (wy - 30) + ' ' + (c + sh + 1) + ' ' + (sy + 40) + ' ' + (c + sh) + ' ' + (sy + 4)
+		+ ' Z';
+}
+
+function healthGarments(g, clothing) {
+	if (!clothing || !clothing.length) { return ''; }
+	var c = g.cx;
+	var has = {};
+	$.each(clothing, function(i, id) { if (id) { has[id] = 1; } });
+	var s = '';
+	if (has.trousers) {
+		s += healthWearLine(c - g.hipDx, g.hipY + 2, c - g.kneeDx, g.kneeY, g.thighW * 2 + 3);
+		s += healthWearLine(c + g.hipDx, g.hipY + 2, c + g.kneeDx, g.kneeY, g.thighW * 2 + 3);
+		s += healthWearLine(c - g.kneeDx, g.kneeY, c - g.ankleDx, g.ankleY - 4, g.shinW * 2 + 3);
+		s += healthWearLine(c + g.kneeDx, g.kneeY, c + g.ankleDx, g.ankleY - 4, g.shinW * 2 + 3);
+	}
+	if (has.shoes) {
+		s += '<ellipse class="health_wear" cx="' + (c - g.ankleDx) + '" cy="' + g.footY + '" rx="10" ry="6"></ellipse>';
+		s += '<ellipse class="health_wear" cx="' + (c + g.ankleDx) + '" cy="' + g.footY + '" rx="10" ry="6"></ellipse>';
+	}
+	if (has.shirt) {
+		s += '<path class="health_wear" d="' + shirtPath(g, 4) + '"></path>';
+		s += healthWearLine(c - g.shoulderHalf, g.shoulderY + 6, c - (g.shoulderHalf + g.elbowDx) / 2, (g.shoulderY + g.elbowY) / 2, g.upperArmW * 2 + 1);
+		s += healthWearLine(c + g.shoulderHalf, g.shoulderY + 6, c + (g.shoulderHalf + g.elbowDx) / 2, (g.shoulderY + g.elbowY) / 2, g.upperArmW * 2 + 1);
+	}
+	if (has.jacket) {
+		s += '<path class="health_wear" d="' + shirtPath(g, 2) + '"></path>';
+		s += healthWearLine(c - (g.elbowDx + g.wristDx) / 2, (g.elbowY + g.wristY) / 2, c - g.wristDx, g.wristY, g.foreArmW * 2 + 2);
+		s += healthWearLine(c + (g.elbowDx + g.wristDx) / 2, (g.elbowY + g.wristY) / 2, c + g.wristDx, g.wristY, g.foreArmW * 2 + 2);
+	}
+	if (has.hat) {
+		var top = g.headCy - g.headRy;
+		s += '<path class="health_wear" d="M ' + (c - g.headRx - 4) + ' ' + (top + 3) + ' L ' + (c + g.headRx + 4) + ' ' + (top + 3) + ' L ' + (c + g.headRx + 1) + ' ' + (top + 7) + ' L ' + (c - g.headRx - 1) + ' ' + (top + 7) + ' Z"></path>';
+		s += '<path class="health_wear" d="M ' + (c - g.headRx + 3) + ' ' + (top + 3) + ' L ' + (c - g.headRx + 2) + ' ' + (top - 9) + ' L ' + (c + g.headRx - 2) + ' ' + (top - 9) + ' L ' + (c + g.headRx - 3) + ' ' + (top + 3) + ' Z"></path>';
+	}
+	return s;
+}
+
+function healthFigure(p, view, clothing) {
 	view = (view === 'back') ? 'back' : 'front';
 	var g = healthGeom(p);
 	var c = g.cx;
@@ -311,6 +363,7 @@ function healthFigure(p, view) {
 	s += healthHand(c + g.handDx, g.handY);
 	s += healthFoot(c - g.ankleDx, g.footY);
 	s += healthFoot(c + g.ankleDx, g.footY);
+	s += healthGarments(g, clothing);
 	// hit zones, big first and small last
 	var anchors = healthZoneAnchors(g, view);
 	for (var i = 0; i < healthZoneOrder.length; i++) {
@@ -340,7 +393,7 @@ function healthDrawFigure() {
 	var profile = healthProfile();
 	var g = healthGeom(profile);
 	var anchors = healthZoneAnchors(g, healthView);
-	svg.html(healthFigure(profile, healthView));
+	svg.html(healthFigure(profile, healthView, healthClothing));
 	var glow = (typeof healthGlowProvider === 'function') ? healthGlowProvider() : healthExperiences;
 	$.each(glow, function(i, e) {
 		var a = anchors[e.zone];
@@ -352,6 +405,20 @@ function healthDrawFigure() {
 		svg.append('<circle class="health_glow" data-kind="' + e.kind + '" data-zone="' + e.zone
 			+ '" cx="' + a.cx + '" cy="' + a.cy + '" r="' + r + '" fill="' + k.color
 			+ '" filter="url(#health_blur)"></circle>');
+	});
+	// Appointments sit on the body as a dashed ring; several on one zone show a
+	// count. They are a record, not a current feeling, so they do not animate.
+	var markerZones = {};
+	$.each(healthAppointmentMarkers, function(i, m) {
+		if (!m || !m.zone) { return; }
+		markerZones[m.zone] = (markerZones[m.zone] || 0) + 1;
+	});
+	$.each(markerZones, function(zone, n) {
+		var ma = anchors[zone];
+		if (!ma) { return; }
+		var mr = Math.max(9, Math.min(ma.rx, ma.ry) * 1.25);
+		svg.append('<circle class="health_marker" cx="' + ma.cx + '" cy="' + ma.cy + '" r="' + mr + '"></circle>');
+		if (n > 1) { svg.append('<text class="health_marker_count" x="' + ma.cx + '" y="' + (ma.cy + 3) + '">' + n + '</text>'); }
 	});
 	root.find('.health_scene').attr('data-mood', healthMood(healthExperiences));
 }

@@ -10,6 +10,7 @@ sub routes {
 	return (
 	[92311, 'get', '/manager/wellness', 'action_92311'],
 	[92315, 'post', '/manager/wellness/experiences', 'action_92315'],
+	[92319, 'post', '/manager/wellness/appearance', 'action_92319'],
 	);
 }
 
