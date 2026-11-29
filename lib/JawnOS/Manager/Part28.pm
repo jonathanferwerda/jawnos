@@ -899,8 +899,18 @@ sub remote_input_socket_notify($entry, $result) {
 sub remote_input_hosts($rm) {
 	my $manager = $rm->{'manager'} || '';
 	my $mhost = eval { Mojo::URL->new($manager)->host };
+	# A manager hostname is the tailnet name, so the tailnet literal replaces it
+	# when one is known. The literal the manager names leads because sync itself
+	# reached it; the tailnet follows as the route that survives a network move.
+	my $mname = ($mhost && $mhost !~ /^\d+\.\d+\.\d+\.\d+$/ && $mhost !~ /:/) ? 1 : 0;
+	my @order;
+	push @order, $mhost if $mhost && !$mname;
+	push @order, $rm->{'tailnet_ip'} if $rm->{'tailnet_ip'};
+	push @order, $mhost if $mname && !$rm->{'tailnet_ip'};
+	push @order, $rm->{'ip'};
+	push @order, $rm->{'fqdn'} unless $rm->{'tailnet_ip'};
 	my @hosts;
-	for my $candidate ($rm->{'ip'}, $rm->{'tailnet_ip'}, $mhost, $rm->{'fqdn'}) {
+	for my $candidate (@order) {
 		next unless defined $candidate && length $candidate;
 		$candidate =~ s/^\[|\]$//g;
 		next if $candidate eq '127.0.0.1' || $candidate eq '::1' || $candidate eq 'localhost';
@@ -1018,6 +1028,10 @@ sub remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation) {
 # 101. Serial attempts pay a full connect timeout on the network the machines
 # are not sharing, and that gap is what reads as "it works, then stops": the
 # LAN and the tailnet are different paths, and either may be the live one.
+# Dial the row's routes in turn, the one it reached last first, and keep the
+# first that answers 101. The LAN and the tailnet are different paths and
+# either may be the live one; a dead address costs only its own connect
+# timeout before the next starts, and a fast refusal moves on at once.
 sub remote_input_socket_dial($rm, $key, $entry) {
 	return 0 unless $rm && $entry && !$entry->{'socket'};
 	return 0 unless ($rm->{'manager'} || '');
@@ -1034,7 +1048,7 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 	my $generation = ++$entry->{'dial_generation'};
 	if (my $win = $entry->{'dial_host'}) { @hosts = ($win, grep { $_ ne $win } @hosts) }
 	my $peer_port = &subs::peer_port_for($rm) || 45551;
-	my $outstanding = scalar @hosts;
+	my $index = 0;
 	my $won = 0;
 	my $give_up = sub {
 		return if $won || $entry->{'socket'};
@@ -1045,13 +1059,18 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 		$log->info('remote input socket declined for ' . ($entry->{'uuid'} || '?') . ' (every address)') if $log;
 		&remote_input_http_flush($entry, $rm);
 	};
-	foreach my $host (@hosts) {
+	my $start;
+	$start = sub {
+		return if $won || $entry->{'socket'};
+		return unless ($entry->{'dial_generation'} || 0) == $generation;
+		return &$give_up() if $index >= @hosts;
+		my $host = $hosts[$index++];
 		my $ua = Mojo::UserAgent->new;
 		$ua->insecure(1);
 		my $url = Mojo::URL->new('wss://' . $host . ':' . $peer_port . '/manager/remote_input/ws');
 		$url->query(signatorial => &subs::signatorial_designer());
 		$log->info('remote input socket dialling for ' . ($entry->{'uuid'} || '?') . ' at ' . $host . ':' . $peer_port) if $log && $entry->{'uuid'};
-		$ua->connect_timeout(6);
+		$ua->connect_timeout(2);
 		$ua->inactivity_timeout(20);
 		$ua->on(start => sub { my ($ua, $tx) = @_; eval { &subs::peer_sign_request($tx->req); 1 } });
 		$ua->websocket($url->to_string => sub {
@@ -1062,13 +1081,13 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 			my $socket = eval { $tx ? $tx->res->websocket : undef };
 			$socket ||= $tx if $tx && eval { $tx->is_websocket };
 			unless ($socket) {
-				$outstanding--;
 				$log->info('remote input socket declined for ' . ($entry->{'uuid'} || '?') . ' at ' . $host . ' code=' . ($tx && $tx->res ? ($tx->res->code // 'none') : 'none') . ($tx && $tx->error ? ' (' . ($tx->error->{'message'} // '') . ')' : '')) if $log;
-				&$give_up if !$won && $outstanding <= 0;
+				# The next route is already named; try it now rather than
+				# waiting out the cooldown on this one.
+				return &$start() unless $won || $entry->{'socket'};
 				return;
 			}
 			unless ($won) {
-				# A socket already adopted from another address wins this race.
 				if ($entry->{'socket'}) { eval { $socket->finish }; return }
 				$won = 1;
 				$entry->{'dial_host'} = $host;
@@ -1077,11 +1096,10 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 				&remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation);
 				return;
 			}
-			# The other address answered after this one: let this socket go.
 			eval { $socket->finish };
 		});
-	}
-	# A race whose callbacks never run must not hold the queue for the rest of
+	};
+	# A chain whose callbacks never run must not hold the queue for the rest of
 	# the hold: give up on it and let the signed route carry what is waiting.
 	$entry->{'dial_timer'} = Mojo::IOLoop->timer(10 => sub {
 		return unless ($entry->{'dial_generation'} || 0) == $generation;
@@ -1093,6 +1111,7 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 		$log->info('remote input socket dial gave up for ' . ($entry->{'uuid'} || '?') . ' (no answer)') if $log;
 		&remote_input_http_flush($entry, $rm);
 	});
+	$start->();
 	$log->info('remote input socket dial queued for ' . ($entry->{'uuid'} || '?') . ' at ' . join(', ', @hosts)) if $log;
 	return 1;
 }
