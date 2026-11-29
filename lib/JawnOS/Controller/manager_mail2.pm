@@ -113,8 +113,8 @@ sub action_32024 {
 			uuid => 'invoice-builtin',
 			name => &subs::ui('Invoice (built-in)'),
 			purpose => 'invoice',
-			subject => 'Invoice $self->id; from $self->store_name;',
-			body => '<p>Hello $self->name;,</p><p>Invoice $self->id; is attached: $self->amount;, due $self->due_date;.</p><p>Thank you,<br>$self->store_name;</p>'
+			subject => 'Invoice $self->id;',
+			body => '<p>Hello $self->name;,</p><p>Invoice $self->id; is attached: $self->amount;, due $self->due_date;.</p><p>Thank you.</p>'
 		});
 		return;
 	}

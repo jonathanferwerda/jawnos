@@ -62,11 +62,11 @@ like($mail, qr/purpose => '',\s*compose_title => ''/s,
 
 # --- the built-in invoice template ------------------------------------------
 like($mail2, qr/\$uuid \/\/ ''\) eq 'invoice-builtin'/, 'the template route knows the built-in');
-like($mail2, qr/subject => 'Invoice \$self->id; from \$self->store_name;'/,
-	'its subject names the invoice and the house');
+like($mail2, qr/subject => 'Invoice \$self->id;'/,
+	'its subject names the invoice');
 like($mail2, qr/name => &subs::ui\('Invoice \(built-in\)'\)/,
 	'its name is translated like the option label');
-for my $field (qw/name id amount due_date store_name/) {
+for my $field (qw/name id amount due_date/) {
 	like($mail2, qr/\$self->$field;/, "the built-in body uses \$self->$field;");
 }
 
