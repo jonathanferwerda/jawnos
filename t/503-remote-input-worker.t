@@ -309,6 +309,11 @@ sub read_source {
 	my $websocket = read_source('perl/Websocket.pl');
 	my $boot = read_source('lib/JawnOS/Manager/Core2_worker_boot.pm');
 	my $part28 = read_source('lib/JawnOS/Manager/Part28.pm');
+	my $remote_route = read_source('lib/JawnOS/Controller/manager_misc11.pm');
+	like($remote_route, qr/ack => 1/,
+		'the target advertises an acknowledgement for each batch');
+	like($part28, qr/\$kind eq 'ack'[\s\S]{0,200}?remote_input_socket_flush/,
+		'an ack releases the batch that accumulated while it applied the last one');
 
 	like($websocket, qr/sub send\(\) \{.*?remote_input_exec.*?return &subs::unix_socket_sender.*?database_grabber/s,
 		'the sender returns a control frame to the websocket worker before any page delivery');
@@ -319,6 +324,58 @@ sub read_source {
 	like($part28, qr/'remote input socket ready for '/, 'the ready log line is kept for the live check');
 	like($part28, qr/\$socket \|\|= \$tx if \$tx && eval \{ \$tx->is_websocket \}/,
 		'a Mojolicious 9 websocket transaction is adopted directly');
+}
+
+# --- only one batch is on the wire until the peer acks ---------------------
+{
+	local %Manager::remote_input_ws = ();
+	my $sock = FakeSocket->new;
+	my $entry = $Manager::remote_input_ws{'peer-7'} = {
+		ready => 1, socket => $sock, ack_capable => 1,
+		pending => [ { t => 'move_rel', dx => 1, dy => 0 }, { t => 'move_rel', dx => 2, dy => 0 } ],
+	};
+	is(Manager::remote_input_socket_flush($entry), 1, 'the first batch leaves');
+	is(scalar @{$sock->{'frames'}}, 1, 'as one frame');
+	my $frame = decode_json($sock->{'frames'}->[0]);
+	is(scalar @{$frame->{'events'}}, 1, 'with the pending moves coalesced');
+	is($frame->{'events'}->[0]->{'dx'}, 3, 'and their deltas summed');
+	Manager::remote_input_queue($entry, [ { t => 'move_rel', dx => 4, dy => 0 }, { t => 'key', k => 'a' } ]);
+	is(Manager::remote_input_socket_flush($entry), 0, 'a batch waits while the first is unacked');
+	is(scalar @{$sock->{'frames'}}, 1, 'so nothing else is on the wire');
+	delete $entry->{'awaiting_ack'};
+	is(Manager::remote_input_socket_flush($entry), 1, 'the ack releases what accumulated');
+	is(scalar @{$sock->{'frames'}}, 2, 'as the next frame');
+	my $next = decode_json($sock->{'frames'}->[1]);
+	is(scalar @{$next->{'events'}}, 2, 'with the move and the key');
+	is($next->{'events'}->[0]->{'dx'}, 4, 'the movement that arrived during the first batch');
+	is($next->{'events'}->[1]->{'k'}, 'a', 'and the key kept in order');
+}
+
+# --- the target resolves the input backend once per batch ------------------
+{
+	require "$FindBin::Bin/../perl/remote_input.pl";
+	my @resolved;
+	my @injected;
+	local *Manager::remote_input_geometry = sub { return [ 1920, 1080 ] };
+	local *remote_input::backend = sub { push @resolved, 1; return 'dotool' };
+	local *remote_input::inject_via = sub { push @injected, [ @_ ]; return 1 };
+	my $applied = Manager::remote_input_apply([
+		{ t => 'move_rel', dx => 1, dy => 2 },
+		{ t => 'key', k => 'a' },
+	]);
+	is($applied, 2, 'both events are applied');
+	is(scalar @resolved, 1, 'the backend is resolved once for the batch, not per event');
+	is(scalar @injected, 2, 'and the injection still sees every event');
+	is($injected[0]->[0], 'dotool', 'with the resolved backend named first');
+}
+
+# --- an old peer keeps the fire-and-forget path ----------------------------
+{
+	my $sock = FakeSocket->new;
+	my @events = map { ( { t => 'move_rel', dx => 1, dy => 0 }, { t => 'key', k => 'a' } ) } 1 .. 70;
+	my $entry = { ready => 1, socket => $sock, ack_capable => 0, pending => \@events };
+	is(Manager::remote_input_socket_flush($entry), 1, 'a peer with no ack still gets everything');
+	is(scalar @{$sock->{'frames'}}, 2, 'in frames the peer accepts');
 }
 
 done_testing();

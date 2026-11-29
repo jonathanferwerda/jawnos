@@ -350,6 +350,19 @@ sub inject($action, @args) {
 	return &run_command($c);
 }
 
+# One batch resolves the backend once. backends() stats every installed tool and
+# may read a setting, so asking per event made a fast pointer pay that scan for
+# every move. The first backend usually serves the whole batch; one that cannot
+# perform an action still falls back to the full scan, so a pointer-less backend
+# (wtype) does not hide another that can move the pointer.
+sub inject_via($backend, $action, @args) {
+	return &inject($action, @args) unless defined $backend && length $backend && $backend ne 'none';
+	return &inject($action, @args) if $action eq 'release';
+	my $c = &command_for($backend, $action, @args);
+	return &run_command($c) if $c->{'argv'} && @{$c->{'argv'}};
+	return &inject($action, @args);
+}
+
 # The screen the pointer is measured against. X11 answers xprop; on Wayland the
 # compositor owns the outputs, so try sway's IPC, then Hyprland's, then a
 # `teletype: screen_size` setting ("1920x1080") as the fallback. The union of

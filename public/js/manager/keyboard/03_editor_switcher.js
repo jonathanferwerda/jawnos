@@ -556,7 +556,6 @@ function jawnosVpnChooser(nodes, preferred) {
 	}
 	if (!want && nodes.length) { want = nodes[0].ip; }
 	sel.val(want);
-	$('#remote_control_vpn_row').toggle(nodes.length > 0);
 	return want;
 }
 

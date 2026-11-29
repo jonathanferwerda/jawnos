@@ -52,6 +52,12 @@
 	.network_android_list, .network_bluetooth_list { max-height:240px; overflow-y:auto; }
 	.network_bluetooth_list { gap:6px; }
 	.network_remote_list { max-height:300px; overflow:auto; }
+	/* Remote Machines is the only thing on its tab: let the section and its
+	   table fill the room under the tab row instead of stopping at 300px. */
+	#network_panel_remote { flex:1 1 auto; min-height:0; }
+	#network_panel_remote > .network_section { display:flex; flex-direction:column; flex:1 1 auto; min-height:0; }
+	#network_panel_remote .network_section_body { display:flex; flex-direction:column; flex:1 1 auto; min-height:0; }
+	#network_panel_remote .network_remote_list { flex:1 1 auto; max-height:none; }
 	.network_wifi_row, .network_vpn_card, .network_android_row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .45); padding:7px 9px; background:var(--panel); }
 	.network_wifi_name, .network_vpn_name { font-weight:700; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1 1 120px; }
 	.network_signal { flex:0 0 auto; font-family:var(--mono-font, monospace); letter-spacing:1px; }
@@ -397,7 +403,7 @@
 						<b id="remote_control_name"></b>
 						<button type="button" id="remote_control_vpn" class="network_button" status="off" hint="<%= &subs::ui('Route this device\'s web traffic through this machine when it offers an exit node') %>"><%= &subs::lang('vpn') %></button>
 					</div>
-					<select id="remote_control_vpn_node" class="network_remote_vpn_node" aria-hidden="true" tabindex="-1"></select>
+					<select id="remote_control_vpn_node" class="network_remote_vpn_node" aria-hidden="true" tabindex="-1" hidden></select>
 					<div id="remote_command_box" class="network_remote_control_row">
 						<input type="text" id="remote_command_text" placeholder="<%= &subs::ui('Tell that machine to...') %>" onkeydown="if(event.key==='Enter'){jawnosRemoteCommand();}">
 						<button type="button" id="remote_command_send" class="network_button"><%= &subs::ui('Send') %></button>

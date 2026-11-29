@@ -116,6 +116,9 @@ sub action_35942 {
 	my $geometry = &remote_input_geometry();
 	my $hello = {
 		t => 'hello',
+		# The sender holds a batch until this answer, so the target applies
+		# input at its own pace instead of accumulating a backlog.
+		ack => 1,
 		backend => &remote_input::backend(),
 		screen => ($geometry ? [ $geometry->[0], $geometry->[1] ] : undef),
 		caps => &remote_input::capabilities(),
@@ -136,6 +139,9 @@ sub action_35942 {
 		$#$events = 119 if @{$events} > 120;
 		my $want_clipboard = grep { ref $_ eq 'HASH' && (($_->{'t'} || '') eq 'clipboard_get') } @{$events};
 		&remote_input_apply($events);
+		# The sender holds the next batch until this answer, so a slow target
+		# applies input at its own pace rather than accumulating a backlog.
+		$ws->send(&remote_input_frame({ t => 'ack' }));
 		$ws->send(&remote_input_frame({ t => 'clipboard', text => ($remote_input_clipboard // '') })) if $want_clipboard;
 		# A release ends the session; the target closes the control socket so an
 		# idle authenticated channel does not outlive the hold.

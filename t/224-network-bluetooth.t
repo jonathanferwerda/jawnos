@@ -334,6 +334,10 @@ like($template, qr/\.network_bluetooth_list\s*\{[^}]*max-height[^}]*overflow-y:a
 	'the Bluetooth lists scroll');
 like($template, qr/\.network_remote_list\s*\{[^}]*max-height[^}]*overflow:auto/s,
 	'the Remote Machines table scrolls both ways');
+like($template, qr/#network_panel_remote\s*\{[^}]*flex:1 1 auto/s,
+	'the Remote Machines tab fills the room under the tabs');
+like($template, qr/#network_panel_remote \.network_remote_list\s*\{[^}]*max-height:none/s,
+	'and its table grows instead of stopping at 300px');
 like($template, qr/\.network_table_wrap\s*\{\s*width:100%;\s*overflow-x:auto;/, 
 	'table wrappers keep horizontal scrolling');
 

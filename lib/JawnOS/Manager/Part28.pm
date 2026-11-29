@@ -652,6 +652,10 @@ sub remote_input_apply($events) {
 	$events = &remote_input_coalesce($events);
 	$remote_input_clipboard = undef;
 	my $geometry = &remote_input_geometry();
+	# The backend is chosen once for the batch, not once per event: a fast
+	# pointer used to make this worker stat every tool and read a setting for
+	# every step, which is what let the target fall behind the sender.
+	my $backend = &remote_input::backend();
 	my $applied = 0;
 	foreach my $e ( @{$events} ) {
 		next unless ref $e eq 'HASH';
@@ -665,22 +669,22 @@ sub remote_input_apply($events) {
 			$y = 0 if $y < 0;
 			$x = $w - 1 if $x >= $w;
 			$y = $h - 1 if $y >= $h;
-			$applied++ if &remote_input::inject('move', $x, $y, $w, $h);
+			$applied++ if &remote_input::inject_via($backend, 'move', $x, $y, $w, $h);
 		}
 		elsif ($t eq 'move_rel') {
 			my ($dx, $dy) = (int($e->{'dx'} // 0), int($e->{'dy'} // 0));
 			next unless $dx || $dy;
-			$applied++ if &remote_input::inject('move_rel', $dx, $dy);
+			$applied++ if &remote_input::inject_via($backend, 'move_rel', $dx, $dy);
 		}
 		elsif ($t eq 'button') {
 			my $button = lc($e->{'b'} // 'left');
 			$button = 'left' unless $button =~ /^(?:left|middle|right)$/;
-			$applied++ if &remote_input::inject($e->{'d'} ? 'mousedown' : 'mouseup', $button);
+			$applied++ if &remote_input::inject_via($backend, $e->{'d'} ? 'mousedown' : 'mouseup', $button);
 		}
 		elsif ($t eq 'wheel') {
 			my ($dy, $dx) = (int($e->{'dy'} // 0), int($e->{'dx'} // 0));
 			next unless $dy || $dx;
-			$applied++ if &remote_input::inject('wheel', $dy, $dx);
+			$applied++ if &remote_input::inject_via($backend, 'wheel', $dy, $dx);
 		}
 		elsif ($t eq 'key') {
 			# A key spec is a name, never a sentence: it is written to dotool's
@@ -690,7 +694,7 @@ sub remote_input_apply($events) {
 			# A held modifier (Shift across a click, Ctrl across a drag) arrives
 			# as keydown/keyup; a plain key is still one press and release.
 			my $action = exists $e->{'d'} ? ($e->{'d'} ? 'keydown' : 'keyup') : 'key';
-			$applied++ if &remote_input::inject($action, $spec);
+			$applied++ if &remote_input::inject_via($backend, $action, $spec);
 		}
 		elsif ($t eq 'type') {
 			my $text = $e->{'s'} // '';
@@ -698,10 +702,10 @@ sub remote_input_apply($events) {
 			# xdotool and dotool read bytes; a character string would warn and
 			# could lose an accent.
 			utf8::encode($text) if utf8::is_utf8($text);
-			$applied++ if &remote_input::inject('type', substr($text, 0, 4096));
+			$applied++ if &remote_input::inject_via($backend, 'type', substr($text, 0, 4096));
 		}
 		elsif ($t eq 'release') {
-			$applied++ if &remote_input::inject('release');
+			$applied++ if &remote_input::inject_via($backend, 'release');
 		}
 		elsif ($t eq 'clipboard_get') {
 			# An image is tried before text: a browser copy of a picture may also
@@ -736,7 +740,7 @@ sub remote_input_apply($events) {
 				# the selection owner needs a moment before the paste key arrives
 				select(undef, undef, undef, $t eq 'paste' ? 0.08 : 0.05);
 				my $ok = 1;
-				$ok = &remote_input::inject('key', 'ctrl+v') if $t eq 'paste';
+				$ok = &remote_input::inject_via($backend, 'key', 'ctrl+v') if $t eq 'paste';
 				$applied++ if $ok;
 			}
 			else {
@@ -855,22 +859,37 @@ sub remote_input_queue($entry, $events) {
 	return 1;
 }
 
-# Send what is queued, in order, in batches the peer accepts. A failed send
-# leaves the socket handler to clear it; the queue is drained anyway, so the
-# next dial never carries stale motion.
+# Send what is queued, in order, in batches the peer accepts. A peer that
+# advertises acks gets one batch on the wire at a time: the next frame waits for
+# the answer, and the movement that arrives meanwhile folds into the queue. A
+# target that applies input slower than the browser makes it can no longer
+# accrue a backlog (a fast pointer used to run tens of seconds behind). An old
+# peer keeps the fire-and-forget path, and an ack that never comes releases the
+# gate after two seconds so input cannot wedge.
 sub remote_input_socket_flush($entry) {
 	return 0 unless $entry && $entry->{'ready'} && $entry->{'socket'};
 	my $pending = $entry->{'pending'} || [];
 	return 1 unless @{$pending};
+	if ($entry->{'ack_capable'} && $entry->{'awaiting_ack'}) {
+		return 0 if time - ($entry->{'awaiting_since'} || 0) < 2;
+		delete $entry->{'awaiting_ack'};
+		delete $entry->{'awaiting_since'};
+	}
 	my $batch = &remote_input_coalesce([ @{$pending} ]);
-	$entry->{'pending'} = [];
+	# With acks, only the first part leaves; the rest stays queued for the ack.
+	my $limit = $entry->{'ack_capable'} ? 1 : scalar(@{$batch});
 	my $sent = 0;
-	while (@{$batch}) {
+	while (@{$batch} && $sent < $limit) {
 		my @part = splice(@{$batch}, 0, 120);
 		my $frame = &remote_input_frame({ events => \@part });
 		last unless eval { $entry->{'socket'}->send($frame); 1 };
 		$sent++;
+		if ($entry->{'ack_capable'}) {
+			$entry->{'awaiting_ack'} = 1;
+			$entry->{'awaiting_since'} = time;
+		}
 	}
+	$entry->{'pending'} = $batch;
 	$entry->{'last_send'} = time if $sent;
 	return $sent ? 1 : 0;
 }
@@ -949,6 +968,8 @@ sub remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation) {
 	$entry->{'socket'} = $socket;
 	$entry->{'tx'} = $socket;
 	$entry->{'ua'} = $ua;
+	delete $entry->{'awaiting_ack'};
+	delete $entry->{'awaiting_since'};
 	$ua->inactivity_timeout(0);
 	# An idle control socket must survive the peer's own read timeout. A tiny
 	# frame is ignored by the events-only handler but keeps the connection
@@ -982,6 +1003,9 @@ sub remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation) {
 		if ($kind eq 'hello') {
 			$hello = 1;
 			Mojo::IOLoop->remove(delete $entry->{'hello_timer'}) if $entry->{'hello_timer'};
+			# Only a peer that says it acks gets the one-batch window; an older
+			# peer keeps receiving frames as fast as the browser sends them.
+			$entry->{'ack_capable'} = $m->{'ack'} ? 1 : 0;
 			# The peer sends one on upgrade and answers our request with
 			# another; only the first turns the socket on.
 			return if $entry->{'ready'};
@@ -998,6 +1022,12 @@ sub remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation) {
 			# what was held while dialling goes now, in order
 			&remote_input_socket_flush($entry);
 		}
+		elsif ($kind eq 'ack') {
+			# The peer applied the batch; send what accumulated while it did.
+			delete $entry->{'awaiting_ack'};
+			delete $entry->{'awaiting_since'};
+			&remote_input_socket_flush($entry);
+		}
 		elsif ($kind eq 'clipboard') {
 			&remote_input_socket_notify($entry, { ok => 1, clipboard => $m->{'text'} });
 		}
@@ -1011,6 +1041,8 @@ sub remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation) {
 		delete $entry->{'socket'};
 		$entry->{'ready'} = 0;
 		$entry->{'dialing_at'} = 0;
+		delete $entry->{'awaiting_ack'};
+		delete $entry->{'awaiting_since'};
 		# A clean finish is the peer's release: the next batch may dial at
 		# once, so taking control again does not wait out a cooldown.
 		$entry->{'failed_until'} = $was_ready ? 0 : time + 5;

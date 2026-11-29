@@ -306,6 +306,28 @@ is(remote_input::command_for('dotool', 'wheel', 0, -1)->{'stdin'},
 	"wheel left\n", 'and sideways');
 is(remote_input::command_for('ydotool', 'wheel', 1, 0)->{'argv'}, undef,
 	'ydotool cannot scroll');
+
+# A batch resolves the backend once; the per-event scan is what let a fast
+# pointer fall behind on the target.
+{
+	local $ENV{JAWNOS_INPUT_BACKEND} = 'dotool';
+	my @ran;
+	no warnings 'redefine';
+	local *remote_input::run_command = sub { push @ran, $_[0]; return 1 };
+	is(remote_input::inject_via('dotool', 'move_rel', 4, -2), 1,
+		'a batch backend injects without rescanning for the tool');
+	is($ran[0]->{'stdin'}, "mousemove 4 -2\n", 'with the resolved backend command');
+}
+{
+	local $ENV{JAWNOS_INPUT_BACKEND} = 'xdotool';
+	my @ran;
+	no warnings 'redefine';
+	local *remote_input::run_command = sub { push @ran, $_[0]; return 1 };
+	is(remote_input::inject_via('wtype', 'move_rel', 4, -2), 1,
+		'a backend that cannot move the pointer falls back to one that can');
+	is_deeply($ran[0]->{'argv'}, ['xdotool', 'mousemove_relative', '--', 4, -2],
+		'through the full backend scan');
+}
 {
 	local $ENV{JAWNOS_INPUT_BACKEND} = 'wtype';
 	my $caps = remote_input::capabilities();

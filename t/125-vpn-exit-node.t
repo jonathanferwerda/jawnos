@@ -21,8 +21,9 @@ my $js   = read_file("$root/public/js/manager/keyboard/03_editor_switcher.js");
 # --- the machine's accordion offers the node it will use --------------------
 like($tpl, qr/id="remote_control"/, 'the shared remote control panel is in the Network app');
 like($tpl, qr/id="remote_control_vpn"/, 'the VPN button is in the accordion');
-like($tpl, qr/id="remote_control_vpn_node"/, 'and a hidden node list feeds it');
+like($tpl, qr/id="remote_control_vpn_node"[^>]*hidden/, 'and a hidden node list feeds it');
 unlike($tpl, qr/id="remote_control_vpn_row"/, 'the old Me-view row is gone');
+unlike($js, qr/remote_control_vpn_row/, 'and nothing toggles a row that is not there');
 
 # --- the list comes from the tailnet, not the roster ------------------------
 like($js, qr/function jawnosVpnNodes\(status\)/,
