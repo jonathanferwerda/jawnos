@@ -1,0 +1,175 @@
+// ---- video engine preview ---------------------------------------------------
+// The Studio video engine renders on the server and streams its frames back over
+// /manager/studio/video as binary WebSocket messages. One socket at a time: a
+// sequence number guards against a second socket, a stale one, and a close that
+// arrives after the user has already stopped the preview.
+
+var studioVideoEngineSocket = null;
+var studioVideoEngineSeq = 0;
+var studioVideoEngineRunning = false;
+
+// The first slice renders a deterministic test pattern; a real take file
+// (kind ffmpeg or gst, with a path) is the next step.
+var studioVideoEnginePlan = {
+	source: { kind: 'test', width: 320, height: 240, fps: 15, frames: 300 },
+	inserts: [],
+	sinks: [ { kind: 'preview', port: 0 } ]
+};
+
+function studioVideoEngineT(text) {
+	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
+}
+
+function studioVideoEngineStatus(text) {
+	var note = $('#studio_monitor_note');
+	if (note.length) { note.text(text || ''); }
+}
+
+function studioVideoEngineButton(running) {
+	studioVideoEngineRunning = !!running;
+	var button = $('#studio_video_engine_toggle');
+	if (!button.length) { return; }
+	button.attr('aria-pressed', running ? 'true' : 'false');
+	button.toggleClass('on', !!running);
+}
+
+function studioVideoEngineSend(message) {
+	var socket = studioVideoEngineSocket;
+	if (!socket || socket.readyState !== 1) { return false; }
+	try { socket.send(JSON.stringify(message)); return true; }
+	catch (e) { return false; }
+}
+
+function studioVideoEngineShow(show) {
+	var canvas = $('#studio_video_engine');
+	if (canvas.length) { canvas.css('display', show ? '' : 'none'); }
+}
+
+// Stop without sending anything: the socket is gone or the user asked. The
+// sequence bump makes any callback still in flight see a stale socket and leave.
+function studioVideoEngineTeardown() {
+	studioVideoEngineSocket = null;
+	studioVideoEngineShow(false);
+	studioVideoEngineButton(false);
+}
+
+function studioVideoEngineStart() {
+	if (studioVideoEngineSocket) { return true; }
+	var seq = ++studioVideoEngineSeq;
+	var scheme = (location.protocol === 'https:') ? 'wss://' : 'ws://';
+	var socket;
+	try { socket = new WebSocket(scheme + location.host + '/manager/studio/video'); }
+	catch (e) {
+		studioVideoEngineStatus(studioVideoEngineT('The video engine is not available here'));
+		return false;
+	}
+	studioVideoEngineSocket = socket;
+	socket.binaryType = 'arraybuffer';
+
+	studioVideoEngineShow(true);
+	studioVideoEngineButton(true);
+	studioVideoEngineStatus('');
+	// The engine preview and the camera preview share one place, so the camera
+	// video steps aside while the engine paints the canvas.
+	$('#studio_video_monitor, [id^="studio_video_monitor_"]').css('display', 'none');
+
+	socket.onopen = function () {
+		if (studioVideoEngineSeq !== seq || studioVideoEngineSocket !== socket) { return; }
+		studioVideoEngineSend({ action: 'plan', plan: studioVideoEnginePlan });
+		studioVideoEngineSend({ action: 'start' });
+	};
+
+	socket.onmessage = function (event) {
+		if (studioVideoEngineSeq !== seq || studioVideoEngineSocket !== socket) { return; }
+		var data = event.data;
+		if (typeof data === 'string') {
+			var reply = null;
+			try { reply = JSON.parse(data); } catch (e) { reply = null; }
+			if (!reply || !reply.ok) {
+				studioVideoEngineStatus(studioVideoEngineT('The video engine refused this preview'));
+				if (reply && reply.error) { console.warn('studio video: ' + reply.error); }
+			}
+			return;
+		}
+		if (data instanceof ArrayBuffer) { studioVideoEngineFrame(data); return; }
+		if (typeof Blob !== 'undefined' && data instanceof Blob) {
+			data.arrayBuffer().then(function (buffer) {
+				if (studioVideoEngineSeq !== seq || studioVideoEngineSocket !== socket) { return; }
+				studioVideoEngineFrame(buffer);
+			});
+		}
+	};
+
+	socket.onclose = function () {
+		if (studioVideoEngineSeq !== seq) { return; }
+		studioVideoEngineTeardown();
+	};
+
+	socket.onerror = function () {
+		if (studioVideoEngineSeq !== seq) { return; }
+		studioVideoEngineStatus(studioVideoEngineT('The video engine is not available here'));
+		studioVideoEngineTeardown();
+	};
+
+	return true;
+}
+
+function studioVideoEngineStop() {
+	var socket = studioVideoEngineSocket;
+	studioVideoEngineSeq++;
+	studioVideoEngineSocket = null;
+	if (socket) {
+		if (socket.readyState === 1) {
+			try { socket.send(JSON.stringify({ action: 'stop' })); } catch (e) {}
+		}
+		try { socket.close(); } catch (e) {}
+	}
+	studioVideoEngineShow(false);
+	studioVideoEngineButton(false);
+	studioVideoEngineStatus('');
+	return true;
+}
+
+function studioVideoEngineToggle() {
+	if (studioVideoEngineRunning) { return studioVideoEngineStop(); }
+	return studioVideoEngineStart();
+}
+
+// One binary frame: the 32-byte JVID header, then stride*height RGBA bytes.
+// bytes 0..4 magic, 4..6 version, 6..8 flags, 8..12 width, 12..16 height,
+// 16..20 stride, 20..24 sequence, 24..32 pts; pixels begin at byte 32.
+function studioVideoEngineFrame(buffer) {
+	if (!buffer || !(buffer instanceof ArrayBuffer)) { return; }
+	if (buffer.byteLength < 32) { return; }
+	var view = new DataView(buffer);
+	var magic = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
+	if (magic !== 'JVID') { return; }
+	if (view.getUint16(4) !== 1) { return; }
+	var width = view.getUint32(8);
+	var height = view.getUint32(12);
+	var stride = view.getUint32(16);
+	if (!width || !height || stride < width * 4) { return; }
+	if (buffer.byteLength < 32 + stride * height) { return; }
+
+	var canvas = document.getElementById('studio_video_engine');
+	if (!canvas) { return; }
+	if (canvas.width !== width) { canvas.width = width; }
+	if (canvas.height !== height) { canvas.height = height; }
+	var ctx = canvas.getContext('2d');
+	if (!ctx) { return; }
+
+	var image = ctx.createImageData(width, height);
+	var source = new Uint8Array(buffer);
+	var pixels = image.data;
+	for (var y = 0; y < height; y++) {
+		var from = 32 + y * stride;
+		var to = y * width * 4;
+		pixels.set(source.subarray(from, from + width * 4), to);
+	}
+	ctx.putImageData(image, 0, 0);
+}
+
+$(document).on('click', '#studio_video_engine_toggle', function (e) {
+	e.preventDefault();
+	studioVideoEngineToggle();
+});

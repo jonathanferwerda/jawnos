@@ -1,0 +1,334 @@
+# tests-for: perl/Music/04_music_websockets.pl
+# covers:    The Studio video WebSocket: the JVID frame splitter (whole, several,
+#            partial, bad magic, oversize, stride padding) and the control
+#            dispatch that maps plan/start/stop/status/param to the engine
+#            client and relays its reply. No live engine and no live socket.
+
+use strict;
+use warnings;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use Test::More;
+use Mojo::JSON qw(decode_json);
+
+use JawnOS::Video::Engine ();
+
+my $root = $FindBin::Bin;
+$root =~ s{/t$}{};
+
+# --- load the websocket file without a Mojolicious app -----------------------
+# The file registers its routes at load time. A stub `Manager::app` records the
+# route callbacks so the test can call one directly; nothing else in the file
+# runs until a callback does.
+
+our $APP;
+{
+	package StudioFakeRoutes;
+	sub new { my ($class, $app) = @_; return bless { app => $app }, $class }
+	sub websocket {
+		my ($self, $path, $cb) = @_;
+		$self->{app}{routes}{$path} = $cb;
+		return $self;
+	}
+}
+{
+	package StudioFakeApp;
+	sub new { return bless { routes => {} }, shift }
+	sub routes { return StudioFakeRoutes->new(shift) }
+}
+
+package main;
+
+$APP = StudioFakeApp->new;
+*Manager::app = sub { $APP };
+
+my $source = "$root/perl/Music/04_music_websockets.pl";
+my $loaded = do $source;
+is($@, '', 'the websocket file compiles');
+ok($loaded, 'the websocket file loads');
+is(ref $APP->{routes}{'/manager/studio/video'}, 'CODE',
+	'the studio video websocket is registered');
+
+# --- frame construction ------------------------------------------------------
+
+sub header {
+	my (%p) = @_;
+	my $width  = $p{width};
+	my $height = $p{height};
+	my $stride = defined $p{stride} ? $p{stride} : $width * 4;
+	my $seq    = defined $p{sequence} ? $p{sequence} : 0;
+	my $pts    = defined $p{pts} ? $p{pts} : 0;
+	my $bytes = 'JVID'
+		. pack('n', defined $p{version} ? $p{version} : 1)
+		. pack('n', 0)
+		. pack('N', $width)
+		. pack('N', $height)
+		. pack('N', $stride)
+		. pack('N', $seq)
+		. pack('q>', $pts);
+	return $bytes;
+}
+
+sub frame {
+	my (%p) = @_;
+	my $stride = defined $p{stride} ? $p{stride} : $p{width} * 4;
+	return header(%p) . ($p{data} // ('P' x ($stride * $p{height})));
+}
+
+# --- one frame ---------------------------------------------------------------
+
+my $f = frame(width => 2, height => 2);
+is(length($f), 48, 'a 2x2 frame is 32 header bytes plus 16 pixels');
+{
+	my ($frames, $rest, $err) = Manager::studio_video_frames($f);
+	is(scalar @$frames, 1, 'one complete frame');
+	is($frames->[0], $f, 'the frame is handed back byte for byte');
+	is($rest, '', 'nothing left over');
+	ok(!defined $err, 'no error');
+}
+
+# --- two frames in one read --------------------------------------------------
+
+{
+	my $two = $f . $f;
+	my ($frames, $rest, $err) = Manager::studio_video_frames($two);
+	is(scalar @$frames, 2, 'two frames in one buffer');
+	is($frames->[0] . $frames->[1], $two, 'both frames are exact');
+	is($rest, '', 'nothing left over');
+	ok(!defined $err, 'two frames are not an error');
+}
+
+# --- a partial frame waits in the rest ---------------------------------------
+
+{
+	my $buffer = $f . substr($f, 0, 20);
+	my ($frames, $rest, $err) = Manager::studio_video_frames($buffer);
+	is(scalar @$frames, 1, 'the whole frame is delivered');
+	is($rest, substr($f, 0, 20), 'the partial frame is kept for the next read');
+	ok(!defined $err, 'a partial frame is not an error');
+}
+
+{
+	my ($frames, $rest, $err) = Manager::studio_video_frames(substr($f, 0, 10));
+	is(scalar @$frames, 0, 'a partial header delivers nothing');
+	is($rest, substr($f, 0, 10), 'the partial header waits');
+	ok(!defined $err, 'a partial header is not an error');
+}
+
+# --- bad magic drops the buffer ----------------------------------------------
+
+{
+	my $bad = $f;
+	substr($bad, 0, 1) = 'X';
+	my ($frames, $rest, $err) = Manager::studio_video_frames($bad);
+	is(scalar @$frames, 0, 'a bad magic delivers no frames');
+	is($rest, '', 'a bad magic drops the buffer');
+	like($err, qr/JVID/, 'a bad magic reports the missing magic');
+}
+
+# --- an unsupported version is refused ---------------------------------------
+
+{
+	my $bad = frame(width => 2, height => 2, version => 2);
+	my ($frames, $rest, $err) = Manager::studio_video_frames($bad);
+	is(scalar @$frames, 0, 'an unknown version delivers no frames');
+	is($rest, '', 'an unknown version drops the buffer');
+	like($err, qr/version/, 'an unknown version reports the version');
+}
+
+# --- an oversized header is refused before allocating anything ---------------
+
+{
+	# 10,000,000 rows of 8 bytes is 80 MB of pixels: over the 64 MiB cap. Only
+	# the 32-byte header is present, so nothing large is ever built.
+	my $bad = header(width => 1, height => 10_000_000, stride => 8);
+	my ($frames, $rest, $err) = Manager::studio_video_frames($bad);
+	is(scalar @$frames, 0, 'an oversized frame delivers no frames');
+	is($rest, '', 'an oversized frame drops the buffer');
+	like($err, qr/larger/, 'an oversized frame reports the cap');
+}
+
+{
+	my $bad = header(width => 0, height => 2);
+	my ($frames, $rest, $err) = Manager::studio_video_frames($bad);
+	is(scalar @$frames, 0, 'a zero width delivers no frames');
+	like($err, qr/size/, 'a zero width reports the bad size');
+}
+
+# --- stride padding is preserved ---------------------------------------------
+
+{
+	my $data = join '', map { ("V" x 8) . ("P" x 4) } 1 .. 2;
+	my $padded = frame(width => 2, height => 2, stride => 12, data => $data);
+	is(length($padded), 32 + 24, 'a padded frame is 32 + stride * height bytes');
+	my ($frames, $rest, $err) = Manager::studio_video_frames($padded);
+	is(scalar @$frames, 1, 'a stride wider than width * 4 is accepted');
+	is($frames->[0], $padded, 'the padding is relayed untouched');
+	is(substr($frames->[0], 32 + 8, 4), 'PPPP', 'the row padding survives');
+	is($rest, '', 'nothing left over');
+	ok(!defined $err, 'padding is not an error');
+}
+
+# --- the control dispatch ----------------------------------------------------
+
+{
+	my @calls;
+	local *JawnOS::Video::Engine::video_engine_plan = sub {
+		push @calls, [ 'plan', @_ ]; return { ok => 1, action => 'plan' };
+	};
+	local *JawnOS::Video::Engine::video_engine_start = sub {
+		push @calls, [ 'start' ]; return { ok => 1, action => 'start' };
+	};
+	local *JawnOS::Video::Engine::video_engine_stop = sub {
+		push @calls, [ 'stop' ]; return { ok => 1, action => 'stop' };
+	};
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		push @calls, [ 'status' ]; return { ok => 1, action => 'status' };
+	};
+	local *JawnOS::Video::Engine::video_engine_param = sub {
+		push @calls, [ 'param', @_ ]; return { ok => 1, action => 'param' };
+	};
+
+	is_deeply(Manager::studio_video_command('plan', { plan => { fps => 15 } }),
+		{ ok => 1, action => 'plan' }, 'plan relays the engine reply');
+	is_deeply($calls[-1], [ 'plan', { fps => 15 } ], 'plan passes the plan through');
+	is_deeply(Manager::studio_video_command('start', {}),
+		{ ok => 1, action => 'start' }, 'start relays the engine reply');
+	is_deeply($calls[-1], [ 'start' ], 'start calls video_engine_start');
+	is_deeply(Manager::studio_video_command('stop', {}),
+		{ ok => 1, action => 'stop' }, 'stop relays the engine reply');
+	is_deeply($calls[-1], [ 'stop' ], 'stop calls video_engine_stop');
+	is_deeply(Manager::studio_video_command('status', {}),
+		{ ok => 1, action => 'status' }, 'status relays the engine reply');
+	is_deeply($calls[-1], [ 'status' ], 'status calls video_engine_status');
+	is_deeply(Manager::studio_video_command('param', { name => 'brightness.level', value => 58 }),
+		{ ok => 1, action => 'param' }, 'param relays the engine reply');
+	is_deeply($calls[-1], [ 'param', 'brightness.level', 58 ],
+		'param passes the control name and value');
+
+	my $unknown = Manager::studio_video_command('dance', {});
+	is($unknown->{ok}, 0, 'an unknown action is refused');
+	like($unknown->{error}, qr/does not know/, 'the refusal says what went wrong');
+
+	my $nameless = Manager::studio_video_command('param', { value => 1 });
+	is($nameless->{ok}, 0, 'a param without a name is refused');
+	like($nameless->{error}, qr/name/, 'the refusal asks for a name');
+
+	my $empty = Manager::studio_video_command('', {});
+	is($empty->{ok}, 0, 'a missing action is refused');
+}
+
+# --- the preview port --------------------------------------------------------
+
+is(Manager::studio_video_preview_port({ ok => 1, sinks => [ { name => 'preview', port => 41234 } ] }),
+	41234, 'the preview sink port is found');
+is(Manager::studio_video_preview_port({ ok => 1, sinks => [ { name => 'preview', port => 0 } ] }),
+	0, 'a sink that has not bound yet has no port');
+is(Manager::studio_video_preview_port({ ok => 1, sinks => [ { name => 'peer', port => 41234 } ] }),
+	0, 'only the preview sink counts');
+is(Manager::studio_video_preview_port({ ok => 0, error => 'no engine' }), 0,
+	'a failed status has no port');
+
+# --- the route: auth and the reply path --------------------------------------
+
+{
+	package StudioFakeTx;
+	sub new { return bless { sent => [] }, shift }
+	sub send { my ($self, $msg) = @_; push @{ $self->{sent} }, $msg; return 1 }
+	sub is_websocket { return 1 }
+}
+{
+	package StudioFakeCtl;
+	sub new {
+		my ($class, %opt) = @_;
+		return bless { auth => $opt{auth}, handlers => {}, tx => StudioFakeTx->new }, $class;
+	}
+	sub session { return $_[0]->{auth} }
+	sub on { my ($self, $event, $cb) = @_; $self->{handlers}{$event} = $cb; return $self }
+	sub tx { return $_[0]->{tx} }
+	sub rendered { my ($self, $code) = @_; $self->{rendered} = $code; return $code }
+}
+
+package main;
+
+my $route = $APP->{routes}{'/manager/studio/video'};
+
+{
+	my $c = StudioFakeCtl->new(auth => undef);
+	$route->($c);
+	is($c->{rendered}, 403, 'a socket without a session is refused');
+	is(scalar keys %{ $c->{handlers} }, 0, 'a refused socket installs no handlers');
+}
+
+{
+	my %hit;
+	local *JawnOS::Video::Engine::video_engine_plan = sub {
+		$hit{plan} = [@_]; return { ok => 1, action => 'plan' };
+	};
+	local *JawnOS::Video::Engine::video_engine_start = sub {
+		$hit{start} = 1; return { ok => 0, error => 'no engine' };
+	};
+	local *JawnOS::Video::Engine::video_engine_stop = sub {
+		$hit{stop} = 1; return { ok => 1, action => 'stop' };
+	};
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		$hit{status} = 1; return { ok => 1, running => 1, sinks => [] };
+	};
+	local *JawnOS::Video::Engine::video_engine_param = sub {
+		$hit{param} = [@_]; return { ok => 1, action => 'param' };
+	};
+
+	my $c = StudioFakeCtl->new(auth => 'approved');
+	$route->($c);
+	ok($c->{handlers}{text}, 'an approved socket installs a text handler');
+	ok($c->{handlers}{binary}, 'an approved socket installs a binary handler');
+	ok($c->{handlers}{finish}, 'an approved socket installs a finish handler');
+
+	my $text = $c->{handlers}{text};
+	$text->($c, '{"action":"plan","plan":{"fps":15}}');
+	$text->($c, '{"action":"start"}');
+	$text->($c, '{"action":"stop"}');
+	$text->($c, '{"action":"status"}');
+	$text->($c, '{"action":"param","name":"brightness.level","value":58}');
+
+	is_deeply($hit{plan}, [ { fps => 15 } ], 'the route passes the plan to the engine');
+	ok($hit{start}, 'the route calls start');
+	ok($hit{stop}, 'the route calls stop');
+	ok($hit{status}, 'the route calls status');
+	is_deeply($hit{param}, [ 'brightness.level', 58 ], 'the route passes the parameter');
+
+	my $sent = $c->tx->{sent};
+	is(scalar @$sent, 5, 'each command gets one text reply');
+	is_deeply(decode_json($sent->[0]{text}), { ok => 1, action => 'plan' },
+		'the plan reply is relayed as text');
+	is_deeply(decode_json($sent->[1]{text}), { ok => 0, error => 'no engine' },
+		'a failed start is relayed as text');
+	is_deeply(decode_json($sent->[3]{text}), { ok => 1, running => 1, sinks => [] },
+		'the status reply is relayed unchanged');
+	ok(!exists $sent->[0]{binary}, 'command replies are text frames');
+}
+
+{
+	my $c = StudioFakeCtl->new(auth => 'approved');
+	$route->($c);
+	$c->{handlers}{binary}->($c, "\x00\x01");
+	my $sent = $c->tx->{sent};
+	is(scalar @$sent, 1, 'a binary message gets one text reply');
+	my $reply = decode_json($sent->[0]{text});
+	is($reply->{ok}, 0, 'the binary reply is an error');
+	like($reply->{error}, qr/JSON/, 'the error says the socket takes JSON');
+}
+
+{
+	my $stopped = 0;
+	local *JawnOS::Video::Engine::video_engine_stop = sub { $stopped = 1; return { ok => 1 } };
+	my $c = StudioFakeCtl->new(auth => 'approved');
+	$route->($c);
+	$c->{handlers}{finish}->($c);
+	is($stopped, 0, 'a browser leaving does not stop the engine');
+	is(scalar @{ $c->tx->{sent} }, 0, 'a browser leaving sends nothing');
+}
+
+done_testing();

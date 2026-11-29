@@ -1,0 +1,343 @@
+# tests-for: perl/Video.pl
+# covers:    the video supervisor: --status and --check with no status file, the
+#            lock refusing a second supervisor, a missing binary reported once
+#            while the supervisor waits rather than spinning, a spawned child
+#            reaped on TERM with no detached engine, and a live engine found on
+#            the socket at start adopted instead of started twice.
+
+use strict;
+use warnings;
+
+use FindBin;
+use Cwd qw(abs_path);
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
+use IO::Socket::UNIX;
+use JSON::PP ();
+use POSIX ();
+use Socket qw(SOCK_STREAM);
+use Test::More;
+use Time::HiRes qw(sleep time);
+
+use lib "$FindBin::Bin/lib", "t/lib";
+
+my $root  = abs_path("$FindBin::Bin/..");
+my $video = "$root/perl/Video.pl";
+ok(-f $video, 'perl/Video.pl is in the tree');
+ok(-f "$root/lib/JawnOS/Video/Engine.pm", 'the client module is in the tree');
+
+# Every process this file starts, so a failed assertion cannot leave a
+# supervisor or an engine behind.
+my @children;
+END {
+	local $?;
+	for my $pid (grep { defined && $_ > 0 } @children) {
+		next unless kill(0, $pid);
+		kill 'KILL', $pid;
+		waitpid($pid, 0);
+	}
+}
+
+sub wait_for {
+	my ($cond, $timeout) = @_;
+	my $deadline = time + $timeout;
+	while (1) {
+		my $value = $cond->();
+		return $value if $value;
+		return 0 if time >= $deadline;
+		sleep 0.05;
+	}
+}
+
+sub read_text {
+	my ($path) = @_;
+	return '' unless -s $path;
+	open(my $fh, '<', $path) or return '';
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return $text // '';
+}
+
+sub read_status {
+	my ($path) = @_;
+	my $raw = read_text($path);
+	return undef unless length $raw;
+	my $data = eval { JSON::PP->new->decode($raw) };
+	return ref $data eq 'HASH' ? $data : undef;
+}
+
+sub write_script {
+	my ($path, $body) = @_;
+	open(my $fh, '>', $path) or die "$path: $!";
+	print {$fh} "#!$^X\nuse strict;\nuse warnings;\n$body\n";
+	close $fh;
+	chmod 0755, $path or die "chmod $path: $!";
+	return $path;
+}
+
+sub start_supervisor {
+	my (%opt) = @_;
+	my $pid = fork();
+	die "fork: $!" unless defined $pid;
+	if (!$pid) {
+		open(my $log, '>>', $opt{'log'}) or POSIX::_exit(111);
+		open(STDOUT, '>&', $log) or POSIX::_exit(111);
+		open(STDERR, '>&', $log) or POSIX::_exit(111);
+		exec $^X, $video, @{ $opt{'args'} || [] } or POSIX::_exit(127);
+	}
+	push @children, $pid;
+	return $pid;
+}
+
+sub stop_supervisor {
+	my ($pid) = @_;
+	return undef unless defined $pid && kill(0, $pid);
+	kill 'TERM', $pid;
+	my $raw;
+	my $done = wait_for(sub {
+		my $got = waitpid($pid, POSIX::WNOHANG());
+		return 0 unless $got == $pid;
+		$raw = $?;
+		return 1;
+	}, 10);
+	unless ($done) {
+		kill 'KILL', $pid;
+		waitpid($pid, 0);
+		return undef;
+	}
+	return $raw >> 8;
+}
+
+sub run_cli {
+	my (@args) = @_;
+	require IPC::Open3;
+	require Symbol;
+	my $err = Symbol::gensym();
+	my $pid = IPC::Open3::open3(my $in, my $out, $err, $^X, $video, @args);
+	close $in;
+	local $/;
+	my $stdout = <$out> // '';
+	my $stderr = <$err> // '';
+	close $out;
+	close $err;
+	waitpid($pid, 0);
+	return ($? >> 8, $stdout, $stderr);
+}
+
+# A stand-in for the real engine: it binds the control socket and answers every
+# command with an ok object, so the supervisor's adopt probe sees a live engine.
+# It logs each request so the test can prove the probe ran more than once.
+sub start_fake_engine {
+	my ($path, $ready, $log) = @_;
+	my $pid = fork();
+	die "fork: $!" unless defined $pid;
+	if (!$pid) {
+		my $listener = IO::Socket::UNIX->new(
+			Local  => $path,
+			Type   => SOCK_STREAM,
+			Listen => 5,
+		) or POSIX::_exit(1);
+		open(my $fh, '>', $ready) or POSIX::_exit(1);
+		print {$fh} "$$\n";
+		close $fh;
+		while (my $client = $listener->accept) {
+			$client->autoflush(1);
+			my $line = <$client>;
+			if (defined $line) {
+				open(my $lf, '>>', $log) or POSIX::_exit(1);
+				print {$lf} $line;
+				close $lf;
+			}
+			print {$client} '{"ok":1,"running":false,"frames":0,'
+				. '"source":null,"sinks":[],"inserts":[],"controls":[],"last_error":null}' . "\n";
+			close $client;
+		}
+		close $listener;
+		unlink $path;
+		POSIX::_exit(0);
+	}
+	push @children, $pid;
+	return $pid;
+}
+
+# A fresh home + socket path, so nothing touches the real ~/.president.
+sub sandbox {
+	my $dir  = tempdir(CLEANUP => 1);
+	my $home = "$dir/home";
+	make_path("$home/.president");
+	return ($dir, $home, "$home/.president/video.json");
+}
+
+# --- no status file ----------------------------------------------------------
+{
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}               = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET} = "$dir/video.sock";
+	local $ENV{JAWNOS_VIDEO_BINARY} = "$dir/missing-binary";
+
+	my ($code, $out, $err) = run_cli('--status');
+	is($code, 1, '--status with no status file exits 1');
+	like($err, qr/no status file at \Q$status\E/, 'and says which file it looked for');
+	is($out, '', 'with nothing on stdout');
+
+	($code, $out, $err) = run_cli('--check');
+	is($code, 1, '--check with no status file exits 1');
+}
+
+# --- the lock refuses a second supervisor -----------------------------------
+{
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}                = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET} = "$dir/video.sock";
+	local $ENV{JAWNOS_VIDEO_BINARY} = "$dir/missing-binary";
+	my $log = "$dir/supervisor.log";
+
+	my $sup = start_supervisor(args => [], log => $log, status => $status);
+	ok(wait_for(sub { -e $status }, 10), 'the first supervisor writes its status file');
+
+	my ($code, undef, $err) = run_cli('--status');
+	# --status is not the supervisor: it exits after printing the file.
+	is($code, 0, '--status now reads the first supervisor file');
+
+	my ($second, undef, $second_err) = run_cli();
+	is($second, 1, 'a second supervisor exits 1');
+	like($second_err, qr/another video supervisor already holds/, 'and says the lock is held');
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'the first supervisor stops cleanly on TERM');
+}
+
+# --- a missing binary is one sentence, not a crash loop ---------------------
+{
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}                = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET} = "$dir/video.sock";
+	local $ENV{JAWNOS_VIDEO_BINARY} = "$dir/absent-engine";
+	my $log = "$dir/supervisor.log";
+
+	my $sup = start_supervisor(args => [], log => $log, status => $status);
+	my $data = wait_for(sub {
+		my $got = read_status($status);
+		return 0 unless $got && defined $got->{'last_error'};
+		return $got->{'last_error'} =~ /missing/ ? $got : 0;
+	}, 10);
+	ok($data, 'the supervisor writes a status file with no engine');
+
+	like($data->{'last_error'}, qr/missing or not executable/,
+		'the status file records the missing binary');
+	is($data->{'pid'}, undef, 'with no child pid');
+	is($data->{'restarts'}, 0, 'and no restart counted');
+	ok(!$data->{'adopted'}, 'nothing is adopted');
+
+	my $text = wait_for(sub {
+		my $t = read_text($log);
+		return $t =~ /missing or not executable/ ? $t : 0;
+	}, 5);
+	like($text, qr/the video engine is optional/, 'the log says the engine is optional');
+	my $said = () = $text =~ /missing or not executable/g;
+	is($said, 1, 'the missing binary is reported once, not every retry');
+
+	# Wait past one backoff rung and confirm the supervisor is still waiting
+	# rather than spinning.
+	sleep 1.2;
+	my $after = read_status($status);
+	is($after->{'restarts'}, 0, 'the wait is not counted as a crash');
+
+	my ($code, undef, undef) = run_cli('--check');
+	is($code, 1, '--check is 1 while there is no engine');
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'a TERM stops the waiting supervisor 0');
+	ok(!-e $status, 'and removes the status file');
+}
+
+# --- a spawned child is reaped on TERM ---------------------------------------
+{
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}                = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET} = "$dir/video.sock";
+	my $mark = "$dir/child.pid";
+	local $ENV{JAWNOS_VIDEO_BINARY} = write_script("$dir/sleep-engine", <<'ENGINE');
+open(my $fh, '>', $ENV{'VIDEO_TEST_CHILD'}) or exit 9;
+print {$fh} "$$\n";
+close $fh;
+sleep 600;
+ENGINE
+	local $ENV{VIDEO_TEST_CHILD} = $mark;
+	my $log = "$dir/supervisor.log";
+
+	my $sup  = start_supervisor(args => [], log => $log, status => $status);
+	my $data = wait_for(sub {
+		my $got = read_status($status);
+		return 0 unless $got && $got->{'pid'};
+		return $got;
+	}, 10);
+	ok($data, 'the supervisor spawns the engine and records its pid');
+	my $child = $data->{'pid'};
+	ok(wait_for(sub { -s $mark }, 5), 'the fake engine records its own pid');
+
+	my ($check, undef, undef) = run_cli('--check');
+	is($check, 0, '--check is 0 while the child is alive');
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'SIGTERM exits the supervisor 0');
+	ok(!kill(0, $child), 'and the engine child is stopped and reaped');
+	ok(!-e $status, 'the status file is removed');
+}
+
+# --- a live engine on the socket is adopted, not started twice ---------------
+{
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}                = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET} = "$dir/video.sock";
+	# A missing binary makes a wrong spawn visible: if adoption fails the
+	# supervisor would report the missing file instead of an adopted engine.
+	local $ENV{JAWNOS_VIDEO_BINARY} = "$dir/should-not-run";
+	my $ready = "$dir/engine.ready";
+	my $elog  = "$dir/engine.log";
+
+	my $engine = start_fake_engine("$dir/video.sock", $ready, $elog);
+	ok(wait_for(sub { -s $ready }, 5), 'the fake engine is listening');
+
+	my $log = "$dir/supervisor.log";
+	my $sup = start_supervisor(args => [], log => $log, status => $status);
+
+	my $data = wait_for(sub {
+		my $got = read_status($status);
+		return 0 unless $got && $got->{'adopted'};
+		return $got;
+	}, 10);
+	ok($data, 'the supervisor adopts the engine already on the socket');
+	ok($data->{'adopted'}, 'the status file says adopted');
+	is($data->{'pid'}, undef, 'and names no child of its own');
+	ok($data->{'running'}, 'the engine counts as running');
+
+	my $probes = () = read_text($elog) =~ /"cmd"/g;
+	cmp_ok($probes, '>=', 1, 'the status command was how it was identified');
+
+	my ($check, undef, undef) = run_cli('--check');
+	is($check, 0, '--check is 0 while the adopted engine answers');
+
+	# The adopted engine is polled, not replaced, and starts nothing of its own.
+	sleep 1.5;
+	ok(kill(0, $engine), 'the adopted engine is still alive');
+	my $after = read_status($status);
+	is($after->{'pid'}, undef, 'and no second engine was spawned');
+	cmp_ok(scalar(() = read_text($elog) =~ /"cmd"/g), '>=', 2, 'it is polled after adoption');
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'the supervisor stops cleanly while adopting');
+	# The supervisor's log is block-buffered through the test's pipe, so its
+	# adoption sentence is readable only after the process has exited.
+	like(read_text($log), qr/adopting the engine already serving/,
+		'and the log says it was adopted');
+	ok(!-e $status, 'and removes the status file');
+	ok(kill(0, $engine), 'the adopted engine is left running for the next supervisor');
+
+	kill 'KILL', $engine;
+	waitpid($engine, 0);
+	$children[-1] = undef if @children && $children[-1] == $engine;
+}
+
+done_testing;

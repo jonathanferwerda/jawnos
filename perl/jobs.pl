@@ -627,8 +627,21 @@ sub job_audio_supervisor {
 	require './perl/Audio.pl';
 }
 
+# The video engine's supervisor (perl/Video.pl). The engine is optional too:
+# the supervisor owns its one child, restarts it on a backoff ladder, and a
+# machine with no staged binary waits at its 30s cap rather than spinning. It
+# is a resident loop, so it is started from President as a real child.
+sub job_video_supervisor {
+	$ENV{PURPOSE} = 'video';
+	# Video.pl parses @ARGV at file scope; the master's own arguments belong to
+	# ./jawn, so the supervisor gets none of them and uses its defaults.
+	local @ARGV = ();
+	require './perl/Video.pl';
+}
+
 %JOB = (
 	'audio supervisor' => \&job_audio_supervisor,
+	'video supervisor' => \&job_video_supervisor,
 	'app release sync' => \&job_app_release_sync,
 	'slow loops' => \&job_slow_loops,
 	'utility functions' => \&job_utility_functions,

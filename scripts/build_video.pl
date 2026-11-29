@@ -151,7 +151,20 @@ sub gstreamer_available {
 		'gstreamer-1.0', 'gstreamer-app-1.0', 'gstreamer-video-1.0' );
 	return 0 unless $pid;
 	close $pkg;
-	return $? == 0;
+	return 0 unless $? == 0;
+
+	# The engine links the libraries, so the headers are the build gate. The two
+	# CLI tools are the runtime probe the dependency ledger declares: they are
+	# optional, and a missing one only means ffmpeg is the decoder.
+	my $inspect = `gst-inspect-1.0 --version 2>/dev/null`;
+	my $inspect_ok = ( $? == 0 && $inspect =~ /GStreamer/ ) ? 1 : 0;
+	my $launch = `gst-launch-1.0 --version 2>/dev/null`;
+	my $launch_ok = ( $? == 0 && $launch =~ /GStreamer/ ) ? 1 : 0;
+	print "gst: runtime tools "
+		. ( $inspect_ok && $launch_ok ? "present" : "missing; ffmpeg remains the fallback" )
+		. "\n"
+		unless $inspect_ok && $launch_ok;
+	return 1;
 }
 
 my @features = ('serve');

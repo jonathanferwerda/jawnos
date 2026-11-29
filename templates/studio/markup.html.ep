@@ -493,6 +493,7 @@
 					<span class="studio_transport_beats" id="studio_time_beats">0:0.00</span>
 				</span>
 				<img class="little_thumb hover video_toggle" hint="Camera" id="studio_video_toggle" src="<%= &subs::icon_for('/images/make believe/camera.png') %>">
+				<img id="studio_video_engine_toggle" class="little_thumb hover video_engine_toggle" aria-pressed="false" hint="<%= &subs::ui('Preview the video engine on this channel') %>" src="<%= &subs::icon_for('/images/studio/green screen.png') %>">
 				<img src="<%= &subs::icon_for('/images/studio/repeat.png') %>" hint="Loop" class="little_thumb hover" id="studio_loop">
 			</div>
 			<%# The video previews have no room in a one-row transport; they keep
@@ -503,6 +504,7 @@
 				<% } %>
 				<video id="studio_video_monitor" style="display:none;" muted autoplay class=""></video>
 			</span>
+			<canvas id="studio_video_engine" class="studio_video_engine" aria-label="<%= &subs::ui('Video engine preview') %>" hint="<%= &subs::ui('Preview the video engine on this channel') %>" style="display:none;"></canvas>
 		</span>
 	</div>
 	</div>

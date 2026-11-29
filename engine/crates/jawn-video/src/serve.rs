@@ -13,10 +13,11 @@
 //! control and the worker can rebuild only the pipeline on the next frame; a new
 //! `plan` replaces the inserts and the sink list, so the worker rebuilds both.
 //!
-//! The frame loop paces to the plan's frame rate with a monotonic deadline.
-//! That is a placeholder: the real clock is the audio engine's master sample
-//! (`docs/video-engine.md` §4.3), and it lands with Phase 2. Nothing here reads
-//! the audio engine yet, by design.
+//! The frame loop follows the audio engine's master sample when a `clock`
+//! command supplies one: a frame is presented at its target sample, held while
+//! the master is behind, and dropped when the master has moved past it
+//! (`docs/video-engine.md` §4.3). With no master sample it falls back to a
+//! monotonic deadline at the plan's frame rate.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,9 +30,12 @@ use serde_json::{json, Map, Value};
 use crate::plan::{PlanProblem, PlanRepair};
 use crate::sink::{PngFileSink, PreviewSink, Sink};
 use crate::source::{FrameRate, Source, TestPatternSource};
-use crate::{FfmpegSource, Insert, VideoPlan};
+use crate::{pts_ns_to_samples, FfmpegSource, Frame, Insert, VideoPlan};
 #[cfg(feature = "gst")]
 use crate::GstSource;
+
+/// Samples per second in the master clock when a `clock` command omits `rate`.
+const DEFAULT_MASTER_RATE: u32 = 48_000;
 
 /// A source resolved from the wire form.
 ///
@@ -134,6 +138,10 @@ struct SharedInner {
     source_name: String,
     /// The live sinks and their bound ports.
     sink_status: Vec<SinkStatus>,
+    /// The audio engine's current master sample, or `None` for the wall clock.
+    master_sample: Option<u64>,
+    /// Samples per second in `master_sample`.
+    rate: u32,
 }
 
 /// The shared half of the engine: a mutex and nothing else.
@@ -190,6 +198,8 @@ impl Engine {
                     last_error: None,
                     source_name: String::new(),
                     sink_status: Vec::new(),
+                    master_sample: None,
+                    rate: DEFAULT_MASTER_RATE,
                 }),
             }),
             stop: Arc::new(AtomicBool::new(false)),
@@ -287,15 +297,16 @@ pub fn handle_line(engine: &mut Engine, line: &str) -> String {
 fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
     let action = match object.get("action").and_then(Value::as_str) {
         Some(action) => action,
-        None => return error_line("video needs \"action\": plan, start, stop or status"),
+        None => return error_line("video needs \"action\": plan, start, stop, clock or status"),
     };
     match action {
         "plan" => plan_command(engine, object),
         "start" => start_command(engine),
         "stop" => stop_command(engine),
+        "clock" => clock_command(engine, object),
         "status" => status_command(engine),
         other => error_line(format_args!(
-            "unknown video action {other:?}; expected plan, start, stop or status"
+            "unknown video action {other:?}; expected plan, start, stop, clock or status"
         )),
     }
 }
@@ -428,6 +439,37 @@ fn stop_command(engine: &mut Engine) -> String {
     json!({ "ok": 1, "running": false }).to_string()
 }
 
+/// `{"cmd":"video","action":"clock","master_sample":N,"rate":48000}`:
+/// publish the audio engine's position, or clear it when `master_sample` is
+/// absent or `null`. The worker reads it on its next frame, so this never needs
+/// a restart.
+fn clock_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
+    let master_sample = match optional_u64(object, "master_sample") {
+        Ok(sample) => sample,
+        Err(message) => return error_line(message),
+    };
+    let rate = match optional_u32(object, "rate") {
+        Ok(None) => DEFAULT_MASTER_RATE,
+        Ok(Some(0)) => return error_line("rate must be greater than zero"),
+        Ok(Some(rate)) => rate,
+        Err(message) => return error_line(message),
+    };
+    {
+        let mut inner = lock(&engine.shared);
+        inner.master_sample = master_sample;
+        inner.rate = rate;
+    }
+    json!({
+        "ok": 1,
+        "clock": {
+            "mode": if master_sample.is_some() { "master" } else { "wall" },
+            "master_sample": master_sample,
+            "rate": rate,
+        }
+    })
+    .to_string()
+}
+
 /// `{"cmd":"video","action":"status"}`: report without joining or mutating.
 fn status_command(engine: &Engine) -> String {
     let inner = lock(&engine.shared);
@@ -457,6 +499,11 @@ fn status_command(engine: &Engine) -> String {
             None => json!({ "name": &status.name }),
         })
         .collect();
+    let clock = json!({
+        "mode": if inner.master_sample.is_some() { "master" } else { "wall" },
+        "master_sample": inner.master_sample,
+        "rate": inner.rate,
+    });
     json!({
         "ok": 1,
         "running": running,
@@ -465,6 +512,7 @@ fn status_command(engine: &Engine) -> String {
         "sinks": sinks,
         "inserts": engine.inserts.names(),
         "controls": inserts_json(&engine.inserts),
+        "clock": clock,
         "last_error": &inner.last_error,
     })
     .to_string()
@@ -1000,6 +1048,49 @@ fn frame_duration(fps: &FrameRate) -> Duration {
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
 }
 
+/// Samples in one frame at `rate`, from the source's rational rate.
+///
+/// `rate / fps` where `fps` is `numerator/denominator`, i.e.
+/// `rate * denominator / numerator`; a frame shorter than one sample still
+/// occupies one so the drop window never collapses.
+fn frame_samples(fps: &FrameRate, rate: u32) -> u64 {
+    let numerator = u128::from(fps.numerator).max(1);
+    let denominator = u128::from(fps.denominator);
+    let samples = u128::from(rate) * denominator / numerator;
+    u64::try_from(samples.max(1)).unwrap_or(u64::MAX)
+}
+
+/// What the master clock says to do with one frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClockDecision {
+    /// The master has reached the frame's target: apply and write it.
+    Present,
+    /// The master is still behind: keep the frame and poll again.
+    Hold,
+    /// The master has passed the frame by more than one frame: discard it.
+    Drop,
+}
+
+/// Decide one frame against the audio engine's master sample.
+///
+/// `target` is the frame's `pts` in master samples (a negative preroll clamps
+/// to zero), `master` is the audio engine's current position and `frame_samples`
+/// is the frame's own length. The master may sit anywhere from the target to one
+/// frame past it and the frame is still on time; later than that it is too old
+/// to show. The behind condition uses a zero slack, so any deficit holds and the
+/// poll interval bounds the overshoot.
+fn clock_decision(target: i64, master: u64, frame_samples: u64) -> ClockDecision {
+    let target = target.max(0) as u64;
+    let window_end = target.saturating_add(frame_samples);
+    if master < target {
+        ClockDecision::Hold
+    } else if master > window_end {
+        ClockDecision::Drop
+    } else {
+        ClockDecision::Present
+    }
+}
+
 /// Sleep until `deadline`, in short slices, so `stop` is noticed promptly.
 ///
 /// Returns `false` when `stop` was set before the deadline arrived.
@@ -1069,6 +1160,10 @@ fn run_worker(
     let mut frames: u64 = 0;
     let step = frame_duration(&info.fps);
     let mut deadline = Instant::now();
+    // A frame held back by the master clock waits here across loop iterations,
+    // so a hold re-evaluates the same frame instead of decoding the next one.
+    let mut pending: Option<Frame> = None;
+    let mut master_mode = false;
 
     while !stop.load(Ordering::SeqCst) {
         let (pipeline_generation, sink_generation, new_sinks) = {
@@ -1107,14 +1202,50 @@ fn run_worker(
             }
         }
 
-        let mut frame = match source.next_frame() {
-            Ok(Some(frame)) => frame,
-            Ok(None) => break,
-            Err(error) => {
-                finish_worker(&shared, frames, Some(error.to_string()));
-                return;
-            }
+        let mut frame = match pending.take() {
+            Some(frame) => frame,
+            None => match source.next_frame() {
+                Ok(Some(frame)) => frame,
+                Ok(None) => break,
+                Err(error) => {
+                    finish_worker(&shared, frames, Some(error.to_string()));
+                    return;
+                }
+            },
         };
+
+        // The master clock is read every frame, so a `clock` update takes
+        // effect on the next one without restarting the worker.
+        let (master_sample, rate) = {
+            let inner = lock(&shared);
+            (inner.master_sample, inner.rate)
+        };
+        if let Some(master) = master_sample {
+            master_mode = true;
+            let samples_per_frame = frame_samples(&info.fps, rate);
+            let target = pts_ns_to_samples(frame.pts(), rate);
+            match clock_decision(target, master, samples_per_frame) {
+                ClockDecision::Hold => {
+                    pending = Some(frame);
+                    if !sleep_until(
+                        Instant::now() + Duration::from_millis(2),
+                        &stop,
+                    ) {
+                        break;
+                    }
+                    continue;
+                }
+                // Too old to show: advance without touching the sinks.
+                ClockDecision::Drop => continue,
+                ClockDecision::Present => {}
+            }
+        } else if master_mode {
+            // Back on the wall clock: restart the deadline so the frames held
+            // behind the master do not burst out at once.
+            master_mode = false;
+            deadline = Instant::now();
+        }
+
         pipeline.apply(&mut frame);
 
         let mut failure = None;
@@ -1138,12 +1269,14 @@ fn run_worker(
             inner.frames = frames;
         }
 
-        // A monotonic deadline paces the graph to the plan's rate. It is a
-        // local placeholder: the audio engine's master sample becomes the clock
-        // in Phase 2 (docs/video-engine.md §4.3).
-        deadline += step;
-        if !sleep_until(deadline, &stop) {
-            break;
+        // With no master sample a monotonic deadline paces the graph to the
+        // plan's rate. In master mode the next iteration re-reads the clock and
+        // holds or drops, so a frame duration is never slept blindly.
+        if master_sample.is_none() {
+            deadline += step;
+            if !sleep_until(deadline, &stop) {
+                break;
+            }
         }
     }
 
@@ -1364,5 +1497,75 @@ mod tests {
             .as_str()
             .unwrap_or("")
             .contains("no video plan"));
+    }
+
+    #[test]
+    fn the_master_clock_holds_presents_and_drops() {
+        // A frame that targets sample 1000 and lasts 100 samples.
+        assert_eq!(clock_decision(1000, 999, 100), ClockDecision::Hold);
+        assert_eq!(clock_decision(1000, 1000, 100), ClockDecision::Present);
+        assert_eq!(clock_decision(1000, 1050, 100), ClockDecision::Present);
+        assert_eq!(clock_decision(1000, 1100, 100), ClockDecision::Present);
+        assert_eq!(clock_decision(1000, 1101, 100), ClockDecision::Drop);
+        // A negative preroll clamps its target to zero.
+        assert_eq!(clock_decision(-500, 0, 100), ClockDecision::Present);
+    }
+
+    #[test]
+    fn a_clock_command_sets_and_clears_the_master() {
+        let mut engine = Engine::new();
+        let set = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"clock","master_sample":123456,"rate":48000}"#,
+        ));
+        assert_eq!(set["ok"], 1, "clock reply: {set}");
+        assert_eq!(set["clock"]["mode"], "master");
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["clock"]["mode"], "master");
+        assert_eq!(status["clock"]["master_sample"], 123456);
+        assert_eq!(status["clock"]["rate"], 48000);
+
+        let cleared = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"clock"}"#,
+        ));
+        assert_eq!(cleared["ok"], 1);
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["clock"]["mode"], "wall");
+        assert_eq!(status["clock"]["master_sample"], Value::Null);
+        assert_eq!(status["clock"]["rate"], 48000);
+    }
+
+    #[test]
+    fn a_bad_clock_value_is_refused() {
+        let mut engine = Engine::new();
+        let negative = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"clock","master_sample":-1}"#,
+        ));
+        assert_eq!(negative["ok"], 0, "negative: {negative}");
+        assert!(negative["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("master_sample"));
+
+        let fractional = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"clock","master_sample":1.5}"#,
+        ));
+        assert_eq!(fractional["ok"], 0, "fractional: {fractional}");
+
+        let zero_rate = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"clock","master_sample":0,"rate":0}"#,
+        ));
+        assert_eq!(zero_rate["ok"], 0, "zero rate: {zero_rate}");
     }
 }

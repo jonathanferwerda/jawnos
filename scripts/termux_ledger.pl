@@ -108,6 +108,8 @@ my %TOOL_INTENT = (
 	'node'      => 'drop from the runtime: only dev scripts spawn it (M3)',
 	'cpanm'     => 'drop; the runtime ships built modules (M3)',
 	'xdotool'   => 'not on Android: the X11 injector is a desktop target only',
+	'gst-inspect-1.0' => 'optional: the video engine gst feature probe; ffmpeg is the fallback',
+	'gst-launch-1.0'  => 'optional: the video engine gst feature probe; ffmpeg is the fallback',
 );
 
 # Modules that need cross-building for Android rather than a .pm tree.
@@ -141,11 +143,11 @@ my %BASELINE = (
 	'exempt' => 0,
 	'logical' => 0,
 	'commands' => 0,
-	'tools' => 21,
+	'tools' => 23,
 	'modules' => 38,
 	'pty' => 7,
 	'command_list' => '',
-	'tool_list' => 'argon2 convert cpanm curl espeak ffmpeg git inotifywait node openssl osmium perl qrencode rsync sox sqlite3 ssh tesseract tilemaker xdotool zip',
+	'tool_list' => 'argon2 convert cpanm curl espeak ffmpeg git gst-inspect-1.0 gst-launch-1.0 inotifywait node openssl osmium perl qrencode rsync sox sqlite3 ssh tesseract tilemaker xdotool zip',
 	'module_list' => 'Authen::SASL Crypt::AuthEnc::GCM Crypt::KeyDerivation Crypt::PK::Ed25519 Crypt::PK::X25519 Crypt::PRNG Crypt::Simple CryptX DBD::SQLite Data::UUID Date::Parse Digest::SHA Email::Stuffer Encode File::Slurp File::Type HTML::Strip Hash::Merge LWP::Protocol::https LWP::UserAgent MIME::Parser Math::BigInt Minion Minion::Backend::SQLite Mojo::IOLoop::ReadWriteFork Mojo::SQLite Mojolicious::Lite Mojolicious::Plugin::RenderFile Net::IMAP::Client Net::SSLeay Number::Format SQL::Abstract Sereal::Decoder Sereal::Encoder Time::Duration Time::Piece URI::Encode URI::Escape',
 );
 

@@ -611,27 +611,40 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   ffmpeg.
 - `src/serve.rs` + `src/bin/jawn_video.rs` — the opt-in `serve` feature: the
   `jawn-video --serve` binary, one JSON object per line, `video
-  plan/start/stop/status` and `param`, a Unix socket in the state directory, and
-  a worker that owns its source, sinks and pipeline. `plan` repairs and clamps;
-  a `param` rebuilds the chain; a new plan rebuilds the sinks.
-  `scripts/build_video.pl` stages `perl/video/jawn-video` with `serve`, adding
-  `gst` when `pkg-config` finds the headers, and the git watcher restages a
-  staged binary after a pull.
+  plan/start/stop/status/clock` and `param`, a Unix socket in the state
+  directory, and a worker that owns its source, sinks and pipeline. `plan`
+  repairs and clamps; a `param` rebuilds the chain; a new plan rebuilds the
+  sinks. The `clock` action accepts the audio engine's `master_sample` and
+  `rate`; the worker presents, holds or drops a frame against it and falls back
+  to its wall deadline when the clock is cleared. `scripts/build_video.pl`
+  stages `perl/video/jawn-video` with `serve`, adding `gst` when `pkg-config`
+  finds the headers, and the git watcher restages a staged binary after a pull.
+- `lib/JawnOS/Video/Engine.pm`, `perl/Video.pl`, `perl/President.pl` — the Perl
+  control plane: one JSON command per Unix-socket connection, and a supervisor
+  that adopts, locks, backs off and is started by President when the staged
+  binary is present. A missing binary is the ordinary optional-engine answer.
+- `/manager/studio/video` in `perl/Music/04_music_websockets.pl` — the browser
+  WebSocket: control JSON in, the engine's reply out as text, and each preview
+  frame (the 32-byte `JVID` header plus RGBA) as one binary message. The
+  manager relays the raw loopback preview; it never decodes or re-encodes.
+- `public/js/manager/studio/21_video_engine.js` — the Studio canvas: opens the
+  socket, sends a test-pattern plan and `start`, parses `JVID`, and paints the
+  RGBA rows. The camera preview steps aside while it runs.
 
 **Still to do in Phase 1:**
 
+- The preview's source is a deterministic test pattern in this slice. A real
+  take or Music file (`kind:"ffmpeg"`/`"gst"` with a path) is the next source;
+  the engine already decodes both.
 - The geometry (`crop`, `scale`, `rotate`) and timeline (`crossfade`, `wipe`,
   `freeze`) stages the catalogue defers.
-- First consumer: Studio's video preview, then a Music file's preview. A
-  browser take may still use `MediaRecorder`; the engine processes the file it
-  produced.
 - Browser fallback: canvas filters for the colour/geometry rows; omit the
   timeline rows.
 - Gate: the plan validates and repairs like the audio plan; bypass and `param`
   move a live frame; the preview survives a decoder restart.
-- The worker paces to the plan's fps with a monotonic deadline. That is a local
-  placeholder: the audio engine's `master_sample` becomes the clock in Phase 2
-  (§4.3).
+- The audio engine does not feed the `clock` action yet: the command and the
+  worker's presentation rule exist, but the manager still starts the preview on
+  the wall clock until the audio session publishes its master sample (§4.3).
 
 ### Phase 2 — Music playback to the browser
 

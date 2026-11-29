@@ -1,0 +1,172 @@
+package JawnOS::Video::Engine;
+
+# The Perl side of the video engine's control socket: one JSON object per line,
+# one reply, one client at a time (engine/crates/jawn-video/src/serve.rs). This
+# module connects, speaks that line and hands back the decoded object; it owns
+# no plan, starts no process and reads no setting. The WebSocket agent, the
+# Studio page and the supervisor all share this one client.
+#
+# The engine is started by whoever owns the box's video lifecycle, not here.
+# Spawning it from a web request would leave a detached daemon behind, owned by
+# no worker and killed by no restart; perl/Video.pl is the supervisor that
+# starts, watches and stops it. Until then, a missing engine is an answer, not a
+# reason to run one.
+#
+# Every failure is `{ ok => 0, error => "<one sentence>" }`. A caller never has
+# to test for undef or catch a die: the route can relay whatever it gets.
+
+use strict;
+use warnings;
+
+# Windows has no IO::Socket::UNIX, so it is required only when dialling, the
+# same rule lib/JawnOS/Audio/Engine.pm follows.
+use Socket qw(SOCK_STREAM);
+use Mojo::JSON qw(decode_json encode_json);
+use Cwd ();
+use File::Basename ();
+use File::Spec ();
+
+# Five seconds is long enough for a stop that has to join a writer, short enough
+# that a hung engine does not hold a worker forever.
+our $video_engine_timeout = 5;
+our $video_engine_not_running = 'the video engine is not running on this machine';
+
+# The path order the engine itself uses (jawn_video.rs): an explicit override,
+# then the user's XDG state dir, then HOME, then a cwd-relative fallback. The
+# engine reads the same names, so a test and a supervisor can point both at one
+# temporary path without a second convention.
+sub video_engine_socket {
+	my $override = $ENV{JAWNOS_VIDEO_SOCKET};
+	return $override if defined $override && length $override;
+
+	my $xdg = $ENV{XDG_STATE_HOME};
+	return File::Spec->catfile($xdg, 'jawnos', 'video', 'video.sock')
+		if defined $xdg && length $xdg;
+
+	my $home = $ENV{HOME};
+	return File::Spec->catfile($home, '.local', 'state', 'jawnos', 'video', 'video.sock')
+		if defined $home && length $home;
+
+	return File::Spec->catfile('.president', 'video.sock');
+}
+
+# The staged engine under the tree, resolved from this file rather than from the
+# process's working directory: a worker, a probe and a test all run from
+# different places. The binary is optional; `available` below is about the
+# socket, not this path.
+sub video_engine_binary {
+	my $dir = File::Basename::dirname(__FILE__);
+	my $root = Cwd::abs_path("$dir/../../..");
+	$root = Cwd::abs_path('.') // '.' unless defined $root && length $root;
+	return File::Spec->catfile($root, 'perl', 'video', 'jawn-video');
+}
+
+# A live engine is one whose status command answers ok. A bare connect would
+# prove only that something listens; a stale or wedged socket can pass that.
+sub video_engine_available {
+	my $reply = video_engine_command({ cmd => 'video', action => 'status' });
+	return 0 unless ref $reply eq 'HASH';
+	return $reply->{ok} ? 1 : 0;
+}
+
+# One request, one reply. The reply is whatever the engine wrote as one JSON
+# object; a timeout, a closed connection, an unreadable line and a non-object
+# are all reported as the same shape so the caller has one thing to relay.
+sub video_engine_command {
+	my ($request, $timeout) = @_;
+
+	return { ok => 0, error => 'a command needs one request object' }
+		unless ref $request eq 'HASH';
+
+	$timeout = $video_engine_timeout
+		unless defined $timeout && $timeout =~ /\A\d+\z/ && $timeout > 0;
+
+	return { ok => 0, error => $video_engine_not_running }
+		if $^O eq 'MSWin32';
+
+	my $path = video_engine_socket();
+	return { ok => 0, error => $video_engine_not_running }
+		unless defined $path && length $path && -S $path;
+
+	my $socket = eval {
+		require IO::Socket::UNIX;
+		IO::Socket::UNIX->new(Type => SOCK_STREAM, Peer => $path);
+	};
+	return { ok => 0, error => $video_engine_not_running } unless $socket;
+	$socket->autoflush(1);
+
+	my $line = eval { encode_json($request) };
+	unless (defined $line) {
+		close $socket;
+		return { ok => 0, error => 'the command could not be encoded' };
+	}
+
+	my $sent = eval { $socket->print($line . "\n") };
+	unless ($sent) {
+		close $socket;
+		return { ok => 0, error => 'the video engine closed the connection before the command was sent' };
+	}
+
+	# A blocking read bounded by an alarm: the engine answers in microseconds
+	# when it is healthy, and a worker must not sit on a wedged one. alarm is a
+	# whole number of seconds; five is the default and one is a usable test.
+	my $reply;
+	my $why = '';
+	my $answered = eval {
+		local $SIG{ALRM} = sub { die "timeout\n" };
+		alarm $timeout;
+		local $/ = "\n";
+		$reply = <$socket>;
+		alarm 0;
+		1;
+	};
+	alarm 0;
+	$why = "$@" unless $answered;
+	close $socket;
+
+	return { ok => 0, error => 'the video engine did not answer in time' }
+		if $why =~ /\Atimeout/;
+	return { ok => 0, error => 'the video engine connection failed' }
+		unless $answered;
+	return { ok => 0, error => 'the video engine closed the connection without an answer' }
+		unless defined $reply && length $reply;
+
+	my $decoded = eval { decode_json($reply) };
+	return { ok => 0, error => 'the video engine sent a reply that is not one JSON object' }
+		unless ref $decoded eq 'HASH';
+	return $decoded;
+}
+
+# The commands, in the engine's spelling (docs/video-engine.md §4.5). A plan is
+# passed through untouched: the engine validates and repairs it on read, and
+# this module owns no opinion about its contents.
+sub video_engine_plan {
+	my ($plan) = @_;
+	return video_engine_command({ cmd => 'video', action => 'plan', plan => $plan });
+}
+
+sub video_engine_start {
+	return video_engine_command({ cmd => 'video', action => 'start' });
+}
+
+sub video_engine_stop {
+	return video_engine_command({ cmd => 'video', action => 'stop' });
+}
+
+sub video_engine_status {
+	return video_engine_command({ cmd => 'video', action => 'status' });
+}
+
+# A live control: `name` is `effect.control` (brightness.level), and bypass is a
+# parameter rather than a new plan. The value is the plan's natural unit.
+sub video_engine_param {
+	my ($name, $value) = @_;
+	return video_engine_command({
+		cmd    => 'param',
+		target => 'video',
+		name   => $name,
+		value  => $value,
+	});
+}
+
+1;

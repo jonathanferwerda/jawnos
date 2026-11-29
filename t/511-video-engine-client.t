@@ -1,0 +1,225 @@
+# tests-for: lib/JawnOS/Video/Engine.pm
+# covers:    the video engine's control client: the socket path order (override,
+#            XDG, HOME, cwd fallback), the staged binary under the tree, one
+#            compact JSON line in and one decoded object out, the exact
+#            cmd/action/target fields each wrapper sends, and a missing socket
+#            or a silent engine reported as {ok:0,...} rather than a die.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Cwd qw(abs_path);
+use Test::More;
+use File::Spec ();
+use File::Temp qw(tempdir);
+use IO::Socket::UNIX;
+use Mojo::JSON qw(decode_json encode_json);
+use POSIX qw(_exit);
+use Time::HiRes qw(time);
+
+# FindBin, not RepoSource or Probe: the pre-push guard compiles this file in a
+# scratch directory, so every path here comes from this file or a tempdir.
+my $root = abs_path("$FindBin::Bin/..");
+require JawnOS::Video::Engine;
+
+# --- the socket path order ----------------------------------------------------
+{
+	local $ENV{JAWNOS_VIDEO_SOCKET} = '/tmp/video-test.sock';
+	local $ENV{XDG_STATE_HOME}      = '/tmp/video-state';
+	local $ENV{HOME}                = '/tmp/video-home';
+	is(JawnOS::Video::Engine::video_engine_socket(), '/tmp/video-test.sock',
+		'an explicit socket wins over every other source');
+}
+
+{
+	local $ENV{JAWNOS_VIDEO_SOCKET};
+	delete $ENV{JAWNOS_VIDEO_SOCKET};
+	local $ENV{XDG_STATE_HOME} = '/tmp/video-state';
+	local $ENV{HOME}           = '/tmp/video-home';
+	is(JawnOS::Video::Engine::video_engine_socket(),
+		File::Spec->catfile('/tmp/video-state', 'jawnos', 'video', 'video.sock'),
+		'otherwise XDG_STATE_HOME names the socket');
+}
+
+{
+	local $ENV{JAWNOS_VIDEO_SOCKET};
+	local $ENV{XDG_STATE_HOME};
+	delete $ENV{JAWNOS_VIDEO_SOCKET};
+	delete $ENV{XDG_STATE_HOME};
+	local $ENV{HOME} = '/tmp/video-home';
+	is(JawnOS::Video::Engine::video_engine_socket(),
+		File::Spec->catfile('/tmp/video-home', '.local', 'state', 'jawnos', 'video', 'video.sock'),
+		'otherwise HOME names the socket');
+}
+
+{
+	local $ENV{JAWNOS_VIDEO_SOCKET};
+	local $ENV{XDG_STATE_HOME};
+	local $ENV{HOME};
+	delete $ENV{JAWNOS_VIDEO_SOCKET};
+	delete $ENV{XDG_STATE_HOME};
+	delete $ENV{HOME};
+	is(JawnOS::Video::Engine::video_engine_socket(),
+		File::Spec->catfile('.president', 'video.sock'),
+		'with none set the fallback is the cwd-relative .president path');
+}
+
+is(JawnOS::Video::Engine::video_engine_binary(),
+	File::Spec->catfile($root, 'perl', 'video', 'jawn-video'),
+	'the staged binary is found under the tree, not under the cwd');
+like(JawnOS::Video::Engine::video_engine_binary(), qr{perl[\\/]video[\\/]jawn-video\z},
+	'and it ends in perl/video/jawn-video');
+
+# --- one line in, one line out ------------------------------------------------
+my @server_pids;
+END { kill 'KILL', grep { defined } @server_pids }
+
+sub start_mock {
+	my (%opt) = @_;
+	my $dir  = tempdir(CLEANUP => 1);
+	my $path = "$dir/video.sock";
+	my $log  = "$dir/commands.log";
+	open(my $touch, '>', $log) or die "touch $log: $!";
+	close $touch;
+
+	my $pid = fork();
+	die "fork: $!" unless defined $pid;
+	if ($pid == 0) {
+		my $listener = IO::Socket::UNIX->new(
+			Type   => SOCK_STREAM,
+			Local  => $path,
+			Listen => 5,
+		) or _exit(1);
+
+		while (1) {
+			my $client = $listener->accept or next;
+			my $line   = <$client>;
+			unless (defined $line) { close $client; next }
+			chomp $line;
+			my $request = eval { decode_json($line) } || {};
+
+			open(my $fh, '>>', $log) or _exit(1);
+			print {$fh} encode_json($request), "\n";
+			close $fh;
+
+			# The timeout fixture accepts and then says nothing at all.
+			if ($opt{'silent'}) { sleep 30; _exit(0) }
+
+			print {$client} ($opt{'reply'} // '{"ok":1}'), "\n";
+			close $client;
+		}
+		close $listener;
+		_exit(0);
+	}
+
+	push @server_pids, $pid;
+	my $deadline = time + 3;
+	until (-S $path) {
+		last if time > $deadline;
+		select undef, undef, undef, 0.01;
+	}
+	die "mock engine did not listen on $path\n" unless -S $path;
+	return ($path, $log, $pid);
+}
+
+sub logged_requests {
+	my ($log) = @_;
+	return () unless -s $log;
+	open(my $fh, '<', $log) or return ();
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return map { eval { decode_json($_) } } grep { length } split /\n/, $text // '';
+}
+
+SKIP: {
+	skip 'no UNIX control socket on Windows', 24 if $^O eq 'MSWin32';
+
+	my ($path, $log, $pid) = start_mock(
+		reply => '{"ok":1,"running":false,"frames":12,"source":"test","sinks":[]}');
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+
+	ok(JawnOS::Video::Engine::video_engine_available(),
+		'a listening socket that answers status is an available engine');
+
+	my $plan = {
+		source => { kind => 'test', width => 64, height => 36, fps => 24, frames => 2 },
+		sinks  => [ { kind => 'png', target => '/tmp/video-frames' } ],
+	};
+	my $planned = JawnOS::Video::Engine::video_engine_plan($plan);
+	ok($planned->{'ok'}, 'plan returns the decoded reply');
+
+	my $started = JawnOS::Video::Engine::video_engine_start();
+	ok($started->{'ok'}, 'start returns the decoded reply');
+
+	my $stopped = JawnOS::Video::Engine::video_engine_stop();
+	ok($stopped->{'ok'}, 'stop returns the decoded reply');
+
+	my $status = JawnOS::Video::Engine::video_engine_status();
+	ok($status->{'ok'}, 'status returns the decoded reply');
+	is($status->{'frames'}, 12, 'and every field is relayed');
+
+	my $param = JawnOS::Video::Engine::video_engine_param('brightness.level', 58);
+	ok($param->{'ok'}, 'param returns the decoded reply');
+
+	my @seen = logged_requests($log);
+	is(scalar @seen, 6, 'one request per wrapper call, over separate connections');
+	is_deeply([ map { $_->{'cmd'} } @seen ],
+		[qw(video video video video video param)], 'each wrapper sends its own cmd');
+
+	is($seen[0]{'action'}, 'status', 'available probes with a status command');
+	is($seen[1]{'action'}, 'plan', 'plan sends the plan action');
+	is_deeply($seen[1]{'plan'}, $plan, 'and forwards the plan unchanged');
+	is($seen[2]{'action'}, 'start', 'start sends the start action');
+	is($seen[3]{'action'}, 'stop', 'stop sends the stop action');
+	is($seen[4]{'action'}, 'status', 'status sends the status action');
+
+	is($seen[5]{'cmd'}, 'param', 'param sends the param command');
+	is($seen[5]{'target'}, 'video', 'targeted at video');
+	is($seen[5]{'name'}, 'brightness.level', 'with the control name');
+	is($seen[5]{'value'}, 58, 'and the value');
+
+	kill 'KILL', $pid;
+	waitpid($pid, 0);
+	$server_pids[-1] = undef;
+}
+
+# --- a missing engine is a sentence, not a die -------------------------------
+SKIP: {
+	skip 'no UNIX control socket on Windows', 3 if $^O eq 'MSWin32';
+	my $dir = tempdir(CLEANUP => 1);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = "$dir/not-here.sock";
+
+	ok(!JawnOS::Video::Engine::video_engine_available(), 'no socket means not available');
+	my $answer = eval { JawnOS::Video::Engine::video_engine_status() };
+	is($@, '', 'a missing engine does not die');
+	is($answer->{'error'}, 'the video engine is not running on this machine',
+		'it answers with the not-running sentence')
+		or diag explain $answer;
+}
+
+# --- a timeout is reported, not hung ----------------------------------------
+SKIP: {
+	skip 'no UNIX control socket on Windows', 4 if $^O eq 'MSWin32';
+	my ($path, undef, $pid) = start_mock(silent => 1);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+
+	my $started = time;
+	my $answer  = eval {
+		JawnOS::Video::Engine::video_engine_command({ cmd => 'video', action => 'status' }, 1)
+	};
+	my $elapsed = time - $started;
+
+	is($@, '', 'a silent engine does not die');
+	is($answer->{'ok'}, 0, 'it answers ok false');
+	like($answer->{'error'}, qr/did not answer in time/, 'and names the timeout');
+	cmp_ok($elapsed, '<', 4, 'the read is bounded by the alarm');
+
+	kill 'KILL', $pid;
+	waitpid($pid, 0);
+	$server_pids[-1] = undef;
+}
+
+done_testing;

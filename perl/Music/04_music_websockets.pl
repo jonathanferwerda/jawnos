@@ -346,6 +346,198 @@ Manager::app->routes->websocket('/manager/music/stream' => sub ($c) {
 	$c->on(finish => sub { &music_source_close($st); });
 });
 
+# ---- Studio video: the engine's preview on a websocket ---------------------
+#
+# The Studio page owns the plan and the controls, the engine owns the picture,
+# and this socket is the one wire between them. Text in is a command (plan,
+# start, stop, status, param); the engine's reply goes back unchanged as one
+# text frame. After a successful start the manager reads the engine's loopback
+# preview sink and forwards each frame as one binary message, exact bytes and
+# all: a 32-byte JVID header plus `stride * height` RGBA bytes (sink.rs).
+#
+# The engine is not started from here. perl/Video.pl supervises it; a missing
+# engine is an answer the browser can show, not a reason to spawn one.
+
+our $studio_video_frame_cap  = 64 * 1024 * 1024;
+our $studio_video_poll_tries = 20;
+our $studio_video_poll_delay = 0.1;
+
+# One complete frame at a time out of a byte stream. Returns the frames that are
+# whole, the bytes that belong to the next one, and an error for a header that
+# cannot be trusted (magic, version, dimensions, size). A bad header drops the
+# buffer: raw pixels carry no marker to resynchronise on. A partial header is
+# not an error; it waits for the next read. The size test divides rather than
+# multiplies so a hostile 32-bit product cannot wrap.
+sub studio_video_frames {
+	my ($buffer) = @_;
+	$buffer = '' unless defined $buffer;
+	my @frames;
+	while (length($buffer) >= 32) {
+		return (\@frames, '', 'the video preview frame does not start with JVID')
+			unless substr($buffer, 0, 4) eq 'JVID';
+		my $version = unpack('n', substr($buffer, 4, 2));
+		return (\@frames, '', 'the video preview frame version is not supported')
+			unless $version == 1;
+		my $width  = unpack('N', substr($buffer, 8, 4));
+		my $height = unpack('N', substr($buffer, 12, 4));
+		my $stride = unpack('N', substr($buffer, 16, 4));
+		return (\@frames, '', 'the video preview frame has no size')
+			unless $width && $height;
+		return (\@frames, '', 'the video preview frame is larger than this manager forwards')
+			if $width > int($studio_video_frame_cap / 4)
+			|| $height > $studio_video_frame_cap
+			|| $stride > int($studio_video_frame_cap / $height);
+		return (\@frames, '', 'the video preview frame stride is narrower than its width')
+			unless $stride >= $width * 4;
+		my $len = $stride * $height;
+		last if length($buffer) < 32 + $len;
+		push @frames, substr($buffer, 0, 32 + $len);
+		substr($buffer, 0, 32 + $len) = '';
+	}
+	return (\@frames, $buffer, undef);
+}
+
+# The browser's text is a command, never pixels. The engine's reply is relayed
+# unchanged: it already carries `ok`, and a failure is one sentence the caller
+# can show. Fully qualified calls keep the test free to replace one function.
+sub studio_video_command {
+	my ($action, $d) = @_;
+	$d ||= {};
+	return { ok => 0, error => 'the studio video socket needs an action' }
+		unless defined $action && length $action;
+	return &JawnOS::Video::Engine::video_engine_plan($d->{'plan'})
+		if $action eq 'plan';
+	return &JawnOS::Video::Engine::video_engine_start()
+		if $action eq 'start';
+	return &JawnOS::Video::Engine::video_engine_stop()
+		if $action eq 'stop';
+	return &JawnOS::Video::Engine::video_engine_status()
+		if $action eq 'status';
+	if ($action eq 'param') {
+		my $name = $d->{'name'};
+		return { ok => 0, error => 'a video parameter needs a control name' }
+			unless defined $name && length $name;
+		return &JawnOS::Video::Engine::video_engine_param($name, $d->{'value'});
+	}
+	return { ok => 0, error => 'the studio video socket does not know that action' };
+}
+
+# The port the engine's preview sink was granted. A start can answer before the
+# listener is bound, so the route asks status until this names one.
+sub studio_video_preview_port {
+	my ($status) = @_;
+	return 0 unless ref $status eq 'HASH' && $status->{'ok'};
+	my $sinks = $status->{'sinks'};
+	return 0 unless ref $sinks eq 'ARRAY';
+	for my $sink (@$sinks) {
+		next unless ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'preview';
+		my $port = $sink->{'port'} // 0;
+		return $port if $port =~ /\A\d+\z/ && $port > 0 && $port < 65536;
+	}
+	return 0;
+}
+
+Manager::app->routes->websocket('/manager/studio/video' => sub ($c) {
+	unless ($c->session('authentication') eq 'approved') { $c->rendered(403); return; }
+	require JawnOS::Video::Engine;
+
+	my $st = { preview => undef, buffer => '', port => 0, closed => 0 };
+
+	# The engine's reply, one text frame, unchanged.
+	my $reply = sub {
+		my ($answer) = @_;
+		$answer = { ok => 0, error => 'the video engine did not answer' }
+			unless ref $answer eq 'HASH';
+		eval { $c->tx->send({text => encode_json($answer)}); };
+	};
+
+	# Closing the preview is local: the engine keeps running until the browser
+	# sends stop, or its own supervisor decides otherwise.
+	my $close_preview = sub {
+		$st->{'closed'} = 1;
+		$st->{'buffer'} = '';
+		if (my $stream = $st->{'preview'}) {
+			$st->{'preview'} = undef;
+			eval { $stream->close; };
+		}
+	};
+
+	# One dial, one reader. The worker is single-threaded, so the socket is
+	# event-driven and a frame is handed on as soon as it is complete.
+	my $open_preview = sub {
+		my ($port) = @_;
+		return if $st->{'closed'} || $st->{'preview'} || !$port;
+		$st->{'port'} = $port;
+		Mojo::IOLoop->client({host => '127.0.0.1', port => $port}, sub {
+			my ($loop, $err, $stream) = @_;
+			if ($err || !$stream) {
+				$reply->({ ok => 0, error => 'the video preview could not be opened' });
+				return;
+			}
+			# stop or a reconnect may have won the race before the dial returned
+			if ($st->{'closed'} || $st->{'preview'}) {
+				eval { $stream->close; };
+				return;
+			}
+			$st->{'preview'} = $stream;
+			$st->{'buffer'} = '';
+			$stream->on(read => sub {
+				my ($stream, $bytes) = @_;
+				$st->{'buffer'} .= $bytes;
+				my ($frames, $rest, $error) = studio_video_frames($st->{'buffer'});
+				$st->{'buffer'} = $rest;
+				for my $frame (@$frames) {
+					# a stalled browser must not grow this worker without bound
+					next if length($c->tx->{write} // '') > 8 * 1024 * 1024;
+					eval { $c->tx->send({binary => $frame}); };
+				}
+				if (defined $error) {
+					$reply->({ ok => 0, error => $error });
+					$close_preview->();
+				}
+			});
+			$stream->on(close => sub {
+				$st->{'preview'} = undef if $st->{'preview'} == $stream;
+			});
+		});
+	};
+
+	# A start can return before the preview listener is bound: ask status for a
+	# moment instead of guessing a port or blocking the worker on a sleep.
+	my $poll_preview;
+	$poll_preview = sub {
+		my ($tries) = @_;
+		return if $st->{'closed'} || $st->{'preview'};
+		my $port = studio_video_preview_port(&JawnOS::Video::Engine::video_engine_status());
+		if ($port) { $open_preview->($port); return; }
+		return if $tries >= $studio_video_poll_tries;
+		Mojo::IOLoop->timer($studio_video_poll_delay => sub { $poll_preview->($tries + 1) });
+	};
+
+	$c->on(text => sub {
+		my ($c, $msg) = @_;
+		my $d = eval { decode_json $msg };
+		$d = {} unless ref $d eq 'HASH';
+		my $action = $d->{'action'} || '';
+		# A stop closes the picture first, then lets the engine go; the reverse
+		# order would leave a frame in flight against a socket already gone.
+		$close_preview->() if $action eq 'stop';
+		my $answer = studio_video_command($action, $d);
+		$reply->($answer);
+		if ($action eq 'start' && ref $answer eq 'HASH' && $answer->{'ok'}) {
+			$st->{'closed'} = 0;
+			$poll_preview->(0);
+		}
+	});
+
+	$c->on(binary => sub {
+		$reply->({ ok => 0, error => 'the studio video socket takes JSON commands, not binary frames' });
+	});
+
+	# The browser leaving is not a stop: the engine's own lifecycle owns that.
+	$c->on(finish => sub { $close_preview->(); });
+});
+
 
 
 1;

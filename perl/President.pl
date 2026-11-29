@@ -951,6 +951,15 @@ sub manager_starter() {
 		&subs::subprocessor(\&jobs::job_audio_supervisor,
 			{ name => 'audio supervisor', fork => 1 });
 	}
+	# The house video engine's one supervisor. The binary is staged per machine
+	# by scripts/build_video.pl; a machine without one pays nothing. It needs no
+	# sound card and no other hardware: video is optional in exactly the way
+	# audio is, and the browser path is the fallback. Started here, not from a
+	# web request, so the master owns it and a restart stops it.
+	if (-x './perl/video/jawn-video' && -f './perl/Video.pl') {
+		&subs::subprocessor(\&jobs::job_video_supervisor,
+			{ name => 'video supervisor', fork => 1 });
+	}
 	my $f_status = read_file($status_file);
 	my $socket_watch = &socket_watch($dump_dir . '/memory');
 	if (-e $status_file) {
