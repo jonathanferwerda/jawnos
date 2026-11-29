@@ -1331,3 +1331,120 @@ input.pi.price_edit {
 	.store_floor_body,
 	.store_register_body { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---- the invoice letter ---------------------------------------------------
+   The Store opens the mailbox's compose in its own window drawer. Those rules
+   are scoped to the Email window, so the drawer and the form are given the
+   theme surfaces and the same labelled layout here. Without this the fields sat
+   loose on the drawer's own colour - the colour an app stores for its title bar
+   - which is why a Store window could show a green sheet under a themed desk. */
+.wind[app="store"] .window_drawer { background-color: var(--window, var(--panel)) !important; }
+.wind[app="store"] .window_drawer_contents {
+	min-height: 100%;
+	box-sizing: border-box;
+	padding: 26px 16px 24px !important;
+	background-color: var(--window, var(--panel)) !important;
+}
+.wind[app="store"] .email_compose_form {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	max-width: 780px;
+	margin: 0 auto;
+	box-sizing: border-box;
+	background-color: var(--panel-2);
+	color: var(--ink);
+	border: 1px solid var(--line);
+	border-radius: 12px;
+}
+.wind[app="store"] .email_compose_bar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding: 10px 14px;
+	background-color: var(--panel);
+	border-bottom: 1px solid var(--line);
+	border-radius: 11px 11px 0 0;
+}
+.wind[app="store"] .email_compose_title {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 16px;
+	font-weight: 600;
+	color: var(--ink);
+}
+.wind[app="store"] .email_compose_bar button {
+	flex: 0 0 auto;
+	height: 32px;
+	padding: 0 16px;
+	font-size: 15px;
+	border: 1px solid var(--line);
+	border-radius: 16px;
+	background-color: var(--panel);
+	color: var(--ink);
+	cursor: var(--jawnos-cursor-pointer, pointer);
+}
+.wind[app="store"] .email_compose_bar .email_draft_change { width: 32px; padding: 0; font-size: 16px; }
+.wind[app="store"] .email_compose_bar .email_send {
+	margin-left: auto;
+	height: 34px;
+	padding: 0 22px;
+	font-weight: 600;
+	background-color: var(--accent, var(--ink));
+	color: var(--accent-ink, var(--panel));
+	border: none;
+	border-radius: 17px;
+}
+.wind[app="store"] .email_compose_bar .email_send:hover { filter: brightness(1.12); }
+.wind[app="store"] .email_compose_fields {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 14px 16px 4px;
+}
+.wind[app="store"] .email_compose_row { display: flex; align-items: center; gap: 10px; }
+.wind[app="store"] .email_compose_label {
+	flex: 0 0 76px;
+	text-align: right;
+	color: var(--ink-muted);
+	font-size: 14px;
+}
+.wind[app="store"] .email_compose_row input,
+.wind[app="store"] .email_compose_row select {
+	flex: 1 1 auto;
+	min-width: 0;
+	width: auto;
+	padding: 8px 10px;
+	font-size: 15px;
+	color: var(--ink);
+	background-color: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 8px;
+}
+.wind[app="store"] .email_compose_fields .email_attachments {
+	flex: 1 1 auto;
+	min-width: 0;
+	max-width: 100%;
+	margin: 0;
+	overflow-x: auto;
+}
+.wind[app="store"] .email_compose_body {
+	flex: 1 1 auto;
+	min-height: 280px;
+	width: auto;
+	margin: 8px 16px 16px;
+	padding: 12px;
+	box-sizing: border-box;
+	font-family: inherit;
+	font-size: 16px;
+	line-height: 1.5;
+	color: var(--ink);
+	background-color: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 10px;
+}
+.wind[app="store"] .email_compose_noserver { padding: 20px; color: var(--ink-muted); }

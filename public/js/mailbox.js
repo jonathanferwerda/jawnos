@@ -411,6 +411,9 @@ $(document).on('change', '.email_template_select', function() {
 		data: { uuid: uuid },
 		success: function(response) {
 			$.each(response, function(i,v) {
+				// the template's own identity is not a field on the letter:
+				// uuid, name and purpose only describe the template
+				if (i === 'uuid' || i === 'name' || i === 'purpose') { return; }
 				var input = form.find('.email_compose_' + i );
 				input.val(v).trigger('change');
 				if (input.hasClass('text_editor')) {

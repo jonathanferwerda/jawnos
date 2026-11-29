@@ -720,6 +720,28 @@ sub text_editor_context_value($context, $key) {
 	if ($lookup eq 'id' && defined $data->{'id'}) {
 		return $data->{'id'};
 	}
+	# The money and the dates an invoice letter actually needs. The paper's own
+	# formatter is used, so the words and the attachment print the same figure.
+	if ($lookup eq 'amount' && $numbers && defined $numbers->{'total'}) {
+		return &subs::price_formatter($numbers->{'total'});
+	}
+	if ($lookup eq 'balance_due' && $numbers && defined $numbers->{'balance'}) {
+		return &subs::price_formatter($numbers->{'balance'});
+	}
+	if ($appt && ($lookup eq 'date' || $lookup eq 'due_date')) {
+		my $when = $appt->{'timestamp'} || &subs::rightNow();
+		if ($lookup eq 'due_date') {
+			my $due = &subs::setting_grabber({ app => 'me', setting => 'payment_due_date' });
+			$when = &subs::ago_calc($due, $when);
+		}
+		return localtime($when / 1000)->strftime('%b %d %Y');
+	}
+	if ($lookup eq 'store_name') {
+		my $store = &subs::setting_grabber({ app => 'me', setting => 'store_name' });
+		# An empty house name leaves the words waiting, as any other name with no
+		# answer does, instead of erasing the token.
+		return (defined $store && length $store) ? &subs::format_name($store) : undef;
+	}
 	# a document is about its customer; an appointment is about itself
 	my $about = $named_app || ($appt ? $appt->{'app'} : ($customer ? $customer->{'app'} : undef));
 	$about = $customer->{'app'} if (defined $context->{'document'} && $customer);
@@ -749,14 +771,14 @@ sub text_editor_variables($context) {
 		}
 	}
 	elsif (defined $context->{'document'} || defined $context->{'template'}) {
-		@names = qw/name email phone address id subtotal discount tax aux total balance/;
+		@names = qw/name email phone address id date due_date store_name subtotal discount tax aux total amount balance balance_due/;
 	}
 	elsif ($context->{'customer'}) {
 		@names = qw/name email phone address/;
 		# the numbers of the newest document, when the customer has one
 		my $newest = &text_editor_context_value($context, 'total');
 		$newest = &text_editor_context_value($context, 'id') unless defined $newest;
-		push @names, qw/id subtotal discount tax aux total balance/ if defined $newest;
+		push @names, qw/id date due_date store_name subtotal discount tax aux total amount balance balance_due/ if defined $newest;
 	}
 	else {
 		return [];

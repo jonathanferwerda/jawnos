@@ -6,6 +6,9 @@
 	<% @{$email_servers} = grep { $_->{'active'} eq 'on' } @{$email_servers}; %>
 	<% if (scalar @{$email_servers} > 0) { %>
 		<div class="email_compose_bar">
+			<% if (defined $compose_title && length $compose_title) { %>
+				<span class="email_compose_title"><%= $compose_title %></span>
+			<% } %>
 			<button class="email_discard" hint="Close without sending">Cancel</button>
 			<% if (scalar @{$drafts} > 1) { %>
 				<button class="email_draft_change" direction="prev" hint="Previous draft">&lsaquo;</button>
@@ -40,6 +43,16 @@
 				<%= include 'text_editor_legend', variables => $subject_variables, source_id => '', target => 'email_compose_subject' %>
 			</div>
 			<% my $email_templates = eval { return decode_json $settings->{'email_templates'} } || []; %>
+			<%# A compose opened for a document offers the templates written for that
+			    kind of document, so an invoice does not have to pick past quotes and
+			    letters. An invoice also always has one that needs no setup. %>
+			<% my $compose_purpose = defined $purpose ? $purpose : ''; %>
+			<% if (length $compose_purpose) { %>
+				<% $email_templates = [ grep { ($_->{'purpose'} || '') eq $compose_purpose } @{$email_templates} ]; %>
+			<% } %>
+			<% if ($compose_purpose eq 'invoice') { %>
+				<% unshift @{$email_templates}, { uuid => 'invoice-builtin', name => &subs::ui('Invoice (built-in)') }; %>
+			<% } %>
 			<% if (scalar @{$email_templates} > 0) { %>
 				<div class="email_compose_row">
 					<span class="email_compose_label">Template</span>
@@ -60,8 +73,10 @@
 						<% push @seen, $att->{'uuid'}; %>
 						<%= include 'mail/email_attachment_preparer', att => $att %>
 					<% } %>
-					<button class="email_attachment_toggle" hint="Attach a file">Add</button>
-					<div style="display:none;width:100%;max-width:100%;overflow-x:scroll;" class="email_attachment_dialog"></div>
+					<td class="email_attachment_add_cell" style="width:100%;vertical-align:top;">
+						<button class="email_attachment_toggle" hint="Attach a file">Add</button>
+						<div style="display:none;width:100%;max-width:100%;overflow-x:scroll;" class="email_attachment_dialog"></div>
+					</td>
 				</tr></tbody></table>
 			</div>
 		</div>

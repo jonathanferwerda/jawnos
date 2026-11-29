@@ -105,6 +105,19 @@ sub action_31987 {
 sub action_32024 {
 	my $c = shift;
 	my $uuid = $c->param('uuid');
+	# One template belongs to the code, not to a house setting: the fields it
+	# names are exactly the ones an invoice answers, so the Store's letter can be
+	# filled and sent before anyone has written a template of their own.
+	if (($uuid // '') eq 'invoice-builtin') {
+		$c->render(json => {
+			uuid => 'invoice-builtin',
+			name => &subs::ui('Invoice (built-in)'),
+			purpose => 'invoice',
+			subject => 'Invoice $self->id; from $self->store_name;',
+			body => '<p>Hello $self->name;,</p><p>Invoice $self->id; is attached: $self->amount;, due $self->due_date;.</p><p>Thank you,<br>$self->store_name;</p>'
+		});
+		return;
+	}
 	my $email_templates = eval { return decode_json &subs::setting_grabber({ app => 'mailbox', setting => 'email_templates' }) } || [];
 	@{$email_templates} = grep { $_->{'uuid'} eq $uuid } @{$email_templates};
 	my $template = $email_templates->[0];

@@ -367,7 +367,10 @@ sub action_31344 {
 		drafts => $drafts,
 		attachments => $draft->{'attachments'} || [],
 		timestamp => $draft->{'timestamp'} || &subs::rightNow(),
-		magic_vars => $magic_vars
+		magic_vars => $magic_vars,
+		# a plain letter has no document purpose and no paper to name
+		purpose => '',
+		compose_title => ''
 	);
 	$c->render(json => {
 		email => $email,

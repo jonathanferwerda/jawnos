@@ -657,6 +657,20 @@ sub action_31938 {
 		}
 	];
 
+	# The compose names the paper it carries and the customer it is for, so the
+	# drawer has a heading and a way back, not just a row of fields.
+	my %document_kind = (
+		invoice => 'common.invoice', quote => 'common.quote',
+		sale => 'common.sale', receipt => 'common.receipt'
+	);
+	my $document_id = $printer->{'id'} || '';
+	$document_id =~ s/<br\s*\/?>/, /gi;
+	my $compose_title = '';
+	if (length $document_id && defined $type && length $type) {
+		my $kind = &subs::lang($document_kind{$type} || 'common.email');
+		my $who = &subs::format_name($cx->{'app'} || '');
+		$compose_title = $kind . ' ' . $document_id . (length $who ? ' — ' . $who : '');
+	}
 
 	my $content = $c->render_to_string(
 		template => 'mail/email_compose',
@@ -665,6 +679,9 @@ sub action_31938 {
 		drafts => $drafts,
 		timestamp => $draft->{'timestamp'} || &subs::rightNow(),
 		attachments => $attachments,
+		# A document compose's template list is the one written for its kind.
+		purpose => $type,
+		compose_title => $compose_title,
 		# ${self} in the body answers for this quote/invoice and its customer
 		magic_vars => 'document:' . $uuid . ',customer:' . $cx_uuid
 	);
