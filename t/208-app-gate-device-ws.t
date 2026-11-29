@@ -27,10 +27,13 @@ ok($body, 'Part30 defines app_public_path');
 }
 
 SKIP: {
-	skip 'app_public_path did not compile', 4 unless defined &app_public_path;
+	skip 'app_public_path did not compile', 7 unless defined &app_public_path;
 	ok(app_public_path('/device/ws'), '/device/ws is exempt from the app gate');
 	ok(app_public_path('/watch/alive'), '/watch stays exempt');
 	ok(app_public_path('/teletype/ws'), '/teletype stays exempt');
+	ok(app_public_path('/manager/remote_input'), 'the peer input fallback rides the signed rail');
+	ok(app_public_path('/manager/remote_input/ws'), 'and its signed socket');
+	ok(!app_public_path('/manager/remote_input/send'), 'the browser send route still needs a session');
 	ok(!app_public_path('/manager/configure'), 'a private manager page is not exempt');
 }
 

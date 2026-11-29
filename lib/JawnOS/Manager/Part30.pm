@@ -351,6 +351,13 @@ sub app_public_path {
 	return 1 if $path eq '/manager/address_lookup';
 	return 1 if $path =~ m{^/passkey(?:/|$)};
 	return 1 if $path eq '/manager/ws' || $path eq '/manager/tunnel/ws';
+	# The remote keyboard/mouse rail authenticates each request with the peer's
+	# pinned signature itself (action_35907 and action_35942). Keep the signed
+	# socket here: without it the upgrade was answered with the app-required page
+	# (200) whenever the stored peer cookie did not travel with the handshake, so
+	# every input batch fell back to signed HTTP - the choppy pointer. The
+	# browser's /manager/remote_input/send is a session action and stays gated.
+	return 1 if $path eq '/manager/remote_input' || $path eq '/manager/remote_input/ws';
 	# The tunnel control calls authenticate themselves with the peer's pinned
 	# signature (tunnel_rail_allowed), and the liveness ping does the same. They
 	# are already session-gate exempt in hooks.pl; the tier carve-out has to

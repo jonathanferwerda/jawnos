@@ -75,9 +75,26 @@ sub ensure_display() {
 	return if $display_checked++;
 	return if ($ENV{DISPLAY} || '') ne '' || ($ENV{WAYLAND_DISPLAY} || '') ne '';
 	my $display = eval { &subs::setting_grabber({ app => 'teletype', setting => 'display' }) };
+	if (!defined $display || $display eq '') {
+		# A Manager worker started from a tty service has no session variables even
+		# while the house is running a desktop. Discover the seat before giving up:
+		# a live Wayland socket makes dotool/ydotool the choice, and otherwise the
+		# X0 socket plus the login user's authority lets xdotool inject on X11.
+		my $runtime = '/run/user/' . $<;
+		if (-S "$runtime/wayland-0") {
+			$ENV{XDG_RUNTIME_DIR} = $runtime;
+			$ENV{WAYLAND_DISPLAY} = 'wayland-0';
+			return;
+		}
+		$display = ':0' if -S '/tmp/.X11-unix/X0';
+	}
 	return unless defined $display && $display =~ /^:?\d+(?:\.\d+)?$/;
 	$ENV{DISPLAY} = $display =~ /^:/ ? $display : ":$display";
 	my $auth = eval { &subs::setting_grabber({ app => 'teletype', setting => 'xauthority' }) };
+	if ((!defined $auth || !length $auth || !-r $auth) && ($ENV{HOME} || '') ne '') {
+		my $home_auth = $ENV{HOME} . '/.Xauthority';
+		$auth = $home_auth if -r $home_auth;
+	}
 	$ENV{XAUTHORITY} = $auth if defined $auth && length $auth && -r $auth;
 }
 

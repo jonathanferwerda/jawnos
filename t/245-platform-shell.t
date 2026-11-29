@@ -265,6 +265,9 @@ like($remote, qr/JawnOS::Platform::Shell::clipboard_get/,
 like($remote, qr/JawnOS::Platform::Shell::clipboard_set/,
 	'remote_input writes through the seam');
 unlike($remote, qr/xclip/, 'and no longer spells xclip itself');
+like($remote, qr{/tmp/\.X11-unix/X0}, 'a tty worker discovers the X display');
+like($remote, qr{wayland-0}, 'and a live Wayland socket');
+like($remote, qr{XAUTHORITY}, 'and the login user\'s authority');
 
 # The held-modifier and wheel paths the remote control relies on. A backend
 # that cannot do an action answers empty rather than sending a malformed
