@@ -107,9 +107,9 @@ sub action_92315 {
 }
 
 # POST /manager/wellness/appearance
-# Two small writes behind the same fingerprint: where an appointment sits on the
-# body, and what the outline is wearing. One route keeps the table short; the
-# kind names which map is being replaced.
+# The small writes behind the same fingerprint: the body profile, where an
+# appointment sits on the body, and what the outline is wearing. One route keeps
+# the table short; the kind names which setting is being replaced.
 sub action_92319 {
 	my $c = shift;
 	unless (media_unlock_open($c, 'health')) {
@@ -124,6 +124,17 @@ sub action_92319 {
 		my @clean = grep { defined $_ && $ok{$_} } @{$list};
 		&subs::setting_setter({ app => 'health', setting => 'clothing', value => encode_json(\@clean) });
 		$c->render(json => { ok => 1, clothing => \@clean });
+		return;
+	}
+	if ($kind eq 'profile') {
+		my $clean = _health_clean_profile({
+			sex => $c->param('sex'),
+			age => $c->param('age'),
+			height_cm => $c->param('height_cm'),
+			weight_kg => $c->param('weight_kg'),
+		});
+		&subs::setting_setter({ app => 'health', setting => 'body', value => encode_json($clean) });
+		$c->render(json => { ok => 1, profile => $clean });
 		return;
 	}
 	if ($kind eq 'zone') {
@@ -160,6 +171,13 @@ sub action_92319 {
 # neutral adult so the window still draws; the person can set it later.
 sub _health_profile {
 	my $body = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'body' }) } || {};
+	return _health_clean_profile($body);
+}
+
+# One source of truth for a body. A value that cannot be used falls back to the
+# neutral adult rather than being clamped through to a strange shape.
+sub _health_clean_profile {
+	my ($body) = @_;
 	$body = {} unless ref $body eq 'HASH';
 	my $sex = $body->{'sex'} // 'neutral';
 	$sex = 'neutral' unless $sex =~ /^(?:male|female|neutral)$/;

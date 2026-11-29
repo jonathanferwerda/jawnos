@@ -45,6 +45,10 @@ like($html // '', qr/id="health_appointment_zones"/, 'the placement map reaches 
 like($html // '', qr/id="health_clothing"/, 'the clothing list reaches the page');
 like($html // '', qr/id="health_clothing_chips"/, 'the Designate panel holds the clothing chips');
 like($html // '', qr/id="health_assign_hint"/, 'the panel says how to place an appointment');
+like($html // '', qr/id="health_profile_save"/, 'the body profile form is drawn');
+like($html // '', qr/id="health_profile_age"[^>]*value="40"/, 'age starts at the profile value');
+like($html // '', qr/id="health_profile_height"[^>]*value="175"/, 'height starts at the profile value');
+like($html // '', qr/id="health_profile_weight"[^>]*value="75"/, 'weight starts at the profile value');
 
 like($html // '', qr/data-view="front"/, 'the Front view is offered');
 like($html // '', qr/data-view="back"/, 'the Back view is offered');

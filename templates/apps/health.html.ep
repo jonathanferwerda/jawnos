@@ -167,6 +167,11 @@
 #health .health_view_chips { position: absolute; top: 6px; right: 6px; z-index: 3; display: flex; gap: 4px; }
 #health .health_view_chips .health_chip { font-size: 12px; padding: 3px 9px; }
 #health .health_zone_hint { position: absolute; left: 0; right: 0; bottom: 4px; text-align: center; font-size: 12px; color: #1c2b25; pointer-events: none; z-index: 2; opacity: 0.85; }
+#health .health_profile { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: end; margin: 4px 0 2px 0; }
+#health .health_profile_field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+#health .health_profile_field span { opacity: 0.75; }
+#health .health_profile_field input, #health .health_profile_field select { font: inherit; font-size: 14px; padding: 3px 6px; border-radius: 6px; border: 1px solid rgba(0,0,0,0.3); background: rgba(255,255,255,0.75); color: inherit; }
+#health .health_profile #health_profile_save { grid-column: 1 / -1; justify-self: start; margin-top: 2px; }
 </style>
 <% if ($locked) { %>
 	<div id="health_lock">
@@ -209,6 +214,26 @@
 		<div class="health_chips" id="health_kinds"></div>
 		<div class="health_note"><%= &subs::ui('Wearing') %></div>
 		<div class="health_chips" id="health_clothing_chips"></div>
+		<div class="health_note"><%= &subs::ui('Body') %></div>
+		<div class="health_profile" id="health_profile">
+			<label class="health_profile_field"><span><%= &subs::ui('Sex') %></span>
+				<select id="health_profile_sex">
+					<option value="neutral"<% if ($profile->{sex} eq 'neutral') { %> selected<% } %>><%= &subs::ui('Neutral') %></option>
+					<option value="female"<% if ($profile->{sex} eq 'female') { %> selected<% } %>><%= &subs::ui('Female') %></option>
+					<option value="male"<% if ($profile->{sex} eq 'male') { %> selected<% } %>><%= &subs::ui('Male') %></option>
+				</select>
+			</label>
+			<label class="health_profile_field"><span><%= &subs::ui('Age') %></span>
+				<input type="number" id="health_profile_age" min="1" max="120" value="<%= $profile->{age} %>">
+			</label>
+			<label class="health_profile_field"><span><%= &subs::ui('Height (cm)') %></span>
+				<input type="number" id="health_profile_height" min="60" max="250" value="<%= $profile->{height_cm} %>">
+			</label>
+			<label class="health_profile_field"><span><%= &subs::ui('Weight (kg)') %></span>
+				<input type="number" id="health_profile_weight" min="20" max="400" value="<%= $profile->{weight_kg} %>">
+			</label>
+			<button type="button" class="health_action" id="health_profile_save"><%= &subs::ui('Save body') %></button>
+		</div>
 		<div class="health_actions">
 			<button type="button" class="health_action" id="health_record"><%= &subs::ui('Record') %></button>
 		</div>

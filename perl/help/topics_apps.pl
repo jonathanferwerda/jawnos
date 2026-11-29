@@ -387,8 +387,8 @@ $topic{'weather'} = {
 
 $topic{'health'} = {
 		title => 'Health', category => 'apps', app => 'health',
-		templates => [ 'templates/apps/health.html.ep', 'public/js/manager/health.js', 'public/js/manager/health_history.js', 'public/js/manager/health_appointments.js', 'public/js/manager/health_wear.js' ],
-		controls => [ 'Now', 'History', 'Designate', 'Appointments', 'Wearing', 'Front', 'Back', 'Day', 'Week', 'Month', 'Year', 'Record', 'Clear' ],
+		templates => [ 'templates/apps/health.html.ep', 'public/js/manager/health.js', 'public/js/manager/health_history.js', 'public/js/manager/health_appointments.js', 'public/js/manager/health_wear.js', 'public/js/manager/health_profile.js' ],
+		controls => [ 'Now', 'History', 'Designate', 'Appointments', 'Wearing', 'Front', 'Back', 'Day', 'Week', 'Month', 'Year', 'Record', 'Clear', 'Save body' ],
 		verified => '2026-11-28',
 		summary => 'A body map of what you feel: pains glow on a zone, moods colour the scene, and the record is read by day, week, month or year.',
 		body => [
@@ -401,6 +401,7 @@ $topic{'health'} = {
 			'Body settings and experiences are kept as JSON in settings under the health app, so Health never writes the appointments log.',
 			'Appointments lists the appointments the house holds for the next ninety days - the same Up list the start menu shows, so the readings are left out. Press Place on one, then tap a body part and it is saved there; the body marks it with a dashed ring, and Clear takes it away. Private appointments stay hidden until the private grant is open: open Security and confirm with your fingerprint, and the window redraws.',
 			'Designate also dresses the outline. The Wearing chips put a hat, a shirt, a jacket, trousers and shoes on the body; the choice is kept with the health settings and is drawn in every pill, so the body shows what is worn as well as what is felt.',
+			'The body profile sits in Designate too: sex, age, height and weight. Save body re-sets the outline from those numbers, so the shoulders, waist, hips and limbs change while every zone keeps its meaning.',
 		],
 		steps => [
 			'Open Health from the start menu and unlock it, as you would Gallery.',
@@ -409,6 +410,7 @@ $topic{'health'} = {
 			'On History, choose Day, Week, Month or Year, then Play to run the playhead across the span or drag the slider to a moment; the body lights each experience as it is reached.',
 			'On Appointments, press Place on an appointment and tap a body part; a dashed ring marks it, and Clear removes it. Open the private grant in Security to see private appointments.',
 			'On Designate, use the Wearing chips to put clothes on the outline.',
+			'On Designate, set the body profile and press Save body; the outline redraws from the new numbers.',
 		],
 		related => [ 'gallery', 'security' ]
 	};

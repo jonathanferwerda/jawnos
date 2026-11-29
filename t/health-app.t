@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Routes/manager_health_app.pm lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl templates/start_menu/start_menu.html.ep templates/padlock.html.ep public/js/manager/windows/01_storage.js public/js/manager/health_history.js public/js/manager/health_appointments.js public/js/manager/health_wear.js lib/JawnOS/Routes/manager_health_app.pm
+# tests-for: lib/JawnOS/Routes/manager_health_app.pm lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl templates/start_menu/start_menu.html.ep templates/padlock.html.ep public/js/manager/windows/01_storage.js public/js/manager/health_history.js public/js/manager/health_appointments.js public/js/manager/health_wear.js lib/JawnOS/Routes/manager_health_app.pm public/js/manager/health_profile.js
 # covers:    The Health app: its two routes, the padlock it joins, the parametric
 #            body and the three pills, the start-menu icon and the help topic.
 
@@ -190,5 +190,30 @@ like($core, qr{/js/manager/health_history\.js}, 'the History animation is in the
 like($core, qr{/js/manager/health_appointments\.js}, 'the appointments panel is in the app chunk');
 like($core, qr{/js/manager/health_wear\.js}, 'the clothing layer is in the app chunk');
 ok(-e "$root/public/js/manager/health_wear.js", 'the clothing file exists');
+
+
+# --- the body profile editor ---------------------------------------------------
+my $profile_js = slurp('public/js/manager/health_profile.js');
+like($profile_js, qr/#health_profile_save/, 'the profile form has a save handler');
+like($profile_js, qr{/manager/wellness/appearance}, 'the body is written through the app route');
+like($profile_js, qr/data-profile/, 'the saved body replaces the page profile');
+like($profile_js, qr/healthDrawFigure/, 'and redraws the outline');
+like($controller, qr/if \(\$kind eq 'profile'\)/, 'the appearance route saves a body profile');
+like($controller, qr/sub _health_clean_profile\b/, 'one cleaner validates a body');
+like($template, qr/id="health_profile_save"/, 'the body form is in the page');
+like($template, qr/id="health_profile_age"/, 'age is editable');
+like($template, qr/id="health_profile_height"/, 'height is editable');
+like($template, qr/id="health_profile_weight"/, 'weight is editable');
+like($template, qr/id="health_profile_sex"/, 'sex is editable');
+like($core, qr{/js/manager/health_profile\.js}, 'the editor is in the app chunk');
+ok(-e "$root/public/js/manager/health_profile.js", 'the editor file exists');
+
+ok(eval { require "$root/lib/JawnOS/Controller/manager_health_app.pm"; 1 }, 'the controller loads for the profile test');
+my $fallback = eval { Manager::_health_clean_profile({ sex => 'robot', age => 999, height_cm => 10, weight_kg => 999 }) };
+is_deeply($fallback, { sex => 'neutral', age => 40, height_cm => 175, weight_kg => 75 }, 'a damaged body falls back to a neutral adult');
+my $kept = eval { Manager::_health_clean_profile({ sex => 'female', age => 33, height_cm => 168, weight_kg => 61 }) };
+is_deeply($kept, { sex => 'female', age => 33, height_cm => 168, weight_kg => 61 }, 'a good body is kept');
+my $clamped = eval { Manager::_health_clean_profile({ sex => 'male', age => 121, height_cm => 251, weight_kg => 401 }) };
+is_deeply($clamped, { sex => 'male', age => 40, height_cm => 175, weight_kg => 75 }, 'out-of-range numbers fall back, not through');
 
 done_testing();

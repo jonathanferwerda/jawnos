@@ -209,6 +209,7 @@ our @manager_bundle_files = qw(
 	/js/manager/health_history.js
 	/js/manager/health_appointments.js
 	/js/manager/health_wear.js
+	/js/manager/health_profile.js
 	/js/manager/clock.js
 	/js/manager/help.js
 	/js/manager/page_agent.js
@@ -263,7 +264,7 @@ our %manager_app_scripts = (
 	store           => [qw(/js/store.js /js/store/cart.js)],
 	email           => [qw(/js/manager/email.js)],
 	packages        => [qw(/js/manager/packages.js)],
-	health          => [qw(/js/manager/health.js /js/manager/health_history.js /js/manager/health_appointments.js /js/manager/health_wear.js)],
+	health          => [qw(/js/manager/health.js /js/manager/health_history.js /js/manager/health_appointments.js /js/manager/health_wear.js /js/manager/health_profile.js)],
 );
 
 # The entry functions core code may call before the app's own script is there
