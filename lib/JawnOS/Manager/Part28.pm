@@ -1015,6 +1015,9 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 			if ($kind eq 'hello') {
 				$hello = 1;
 				Mojo::IOLoop->remove(delete $entry->{'hello_timer'}) if $entry->{'hello_timer'};
+				# The peer sends one on upgrade and answers our request with
+				# another; only the first turns the socket on.
+				return if $entry->{'ready'};
 				$entry->{'ready'} = 1;
 				delete $remote_input_ws_failed{$key};
 				$log->info('remote input socket ready for ' . ($entry->{'uuid'} || '?'));
