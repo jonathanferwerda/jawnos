@@ -484,10 +484,10 @@ my $relay_row = {
 		'and is dialled as the board named it');
 }
 
-# remote_input_socket_for: the manager port carries the signed handshake.
-# The verified listener and the cookie jar cost a probe and a jar build before
-# every dial, and the signature alone already proves the caller; a live probe
-# of the manager port answered 101 without either.
+# remote_input_socket_for: the peer listener carries the signed handshake.
+# The manager port was seen to stall after its certificate, and asking for the
+# verified listener through peer_tls_port costs a blocking probe before every
+# dial; peer_port_for names the same listener without touching the network.
 {
 	my @made;
 	{
@@ -503,8 +503,8 @@ my $relay_row = {
 	}
 	is($made[0]->{'insecure'}, 1, 'the input socket turns verification off for the signed handshake');
 	is($made[0]->{'websockets'}->[0] // '',
-		'wss://10.0.0.5:45545/manager/remote_input/ws?signatorial=self-sig',
-		'and dials the manager port the signed HTTP route already reaches');
+		'wss://10.0.0.5:45551/manager/remote_input/ws?signatorial=self-sig',
+		'and dials the peer listener named by the row');
 }
 
 # ble_message_processor: the host decides the TLS policy, not the frame.
@@ -611,8 +611,8 @@ like(slurp_file(root() . '/lib/JawnOS/Domain/Key.pm'),
 like(slurp_file(root() . '/lib/JawnOS/Domain/Devicews.pm'),
 	qr/\$_->\{'ip'\}.*\n.*\$_->\{'tailnet_ip'\}/, 'the device relay matches a row by ip and tailnet_ip');
 my $part28 = slurp_file(root() . '/lib/JawnOS/Manager/Part28.pm');
-like($part28, qr/\$ua->insecure\(1\);\n\s*my \$url = \$manager;/,
-	'the input socket dials the manager port with the signed handshake');
+like($part28, qr/\$ua->insecure\(1\);\n\s*my \$url = Mojo::URL->new\(\$manager\);\n\s*my \$peer_port = &subs::peer_port_for\(\$rm\);/,
+	'the input socket dials the peer listener with the signed handshake');
 my $ble = slurp_file(root() . '/lib/JawnOS/Domain/Ble2.pm');
 like($ble, qr/\$gb::ble_ua_house \|\|= Mojo::UserAgent->new/, 'the house BLE fetch has its own verified agent');
 like($ble, qr/\$ua->insecure\(1\) if \$url_tls;/, 'only an https private-LAN device turns verification off');

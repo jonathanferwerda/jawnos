@@ -93,7 +93,7 @@
 		"id": "tls.insecure",
 		"path": "lib/JawnOS/Manager/Part28.pm",
 		"evidence": "$ua->insecure(1);",
-		"reason": "The remote input control socket dials the same manager port the signed HTTP relay already reaches. The peer signature and nonce prove the caller, and the hello frame is the peer's own proof; asking for the verified listener first costs a port probe and a cookie jar build on every dial. Nothing is sent before hello."
+		"reason": "The remote input control socket dials the peer listener named by the row (peer_port_for), the route built for machine-to-machine input. The peer signature and nonce prove the caller, and the hello frame is the peer's own proof; TLS verification would add nothing the signature does not already prove, and asking for it costs a blocking probe before every dial. Nothing is sent before hello."
 	},
 	{
 		"id": "tls.insecure",

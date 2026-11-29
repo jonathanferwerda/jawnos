@@ -899,19 +899,21 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 	# A dial that hangs can be replaced by a later one. The old callback must not
 	# adopt the new socket or the new timers when it finally answers.
 	my $generation = ++$entry->{'dial_generation'};
-	$log->info('remote input socket dialling for ' . ($entry->{'uuid'} || '?') . ' at ' . $manager) if $log && $entry->{'uuid'};
 	my $ua = Mojo::UserAgent->new;
-	# The manager port is the address the signed HTTP fallback already reaches,
-	# and the peer signature proves the caller without a session cookie. The
-	# verified listener is a bonus, not a requirement: asking for it costs a
-	# port probe and a cookie jar before every dial, which is time the connect
-	# timer is already running through.
+	# The peer listener is the route built for machine-to-machine input: it takes
+	# the signed handshake without a session cookie, and on the manager port the
+	# upgrade was seen to stall after the certificate. Ask for the listener by
+	# the row's own offset (peer_port_for) rather than probing it: a probe costs a
+	# blocking TLS handshake before every dial.
 	$ua->insecure(1);
-	my $url = $manager;
-	$url =~ s{^https://}{wss://}i;
-	$url =~ s{^http://}{ws://}i;
-	$url =~ s{/manager/?$}{}i;
-	$url .= '/manager/remote_input/ws?signatorial=' . uri_encode(&subs::signatorial_designer());
+	my $url = Mojo::URL->new($manager);
+	my $peer_port = &subs::peer_port_for($rm);
+	$url->port($peer_port) if $peer_port;
+	$url->scheme('wss');
+	$url->path('/manager/remote_input/ws');
+	$url->query(signatorial => &subs::signatorial_designer());
+	my $dial = $url->to_string;
+	$log->info('remote input socket dialling for ' . ($entry->{'uuid'} || '?') . ' at ' . ($url->host // '?') . ':' . ($url->port // '?')) if $log && $entry->{'uuid'};
 	$ua->connect_timeout(4);
 	$ua->inactivity_timeout(20);
 	$ua->on(start => sub {
@@ -933,7 +935,7 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 		$log->info('remote input socket dial gave up for ' . ($entry->{'uuid'} || '?')) if $log;
 		&remote_input_http_flush($entry, $rm);
 	});
-	$ua->websocket($url => sub {
+	$ua->websocket($dial => sub {
 		my ($ua, $tx) = @_;
 		return unless ($entry->{'dial_generation'} || 0) == $generation;
 		Mojo::IOLoop->remove(delete $entry->{'dial_timer'}) if $entry->{'dial_timer'};
