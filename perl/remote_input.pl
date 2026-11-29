@@ -363,21 +363,30 @@ sub inject_via($backend, $action, @args) {
 	return &inject($action, @args);
 }
 
+# The X screen the pointer moves in. X11 answers xprop; XWayland still answers
+# it on a Wayland session whose compositor has no output IPC (GNOME, KDE), and
+# that is the same screen an absolute move addresses.
+sub x_screen_geometry() {
+	my $s = `xprop -notype -len 16 -root _NET_DESKTOP_GEOMETRY 2>/dev/null`;
+	chomp $s;
+	return [ $1, $2 ] if $s =~ /=\s*(\d+)\s*,\s*(\d+)/;
+	if (which('xdotool')) {
+		my $g = `xdotool getdisplaygeometry 2>/dev/null`;
+		chomp $g;
+		return [ $1, $2 ] if $g =~ /^\s*(\d+)\s+(\d+)\s*$/;
+	}
+	return undef;
+}
+
 # The screen the pointer is measured against. X11 answers xprop; on Wayland the
-# compositor owns the outputs, so try sway's IPC, then Hyprland's, then a
-# `teletype: screen_size` setting ("1920x1080") as the fallback. The union of
-# every output is used because an absolute injection addresses the whole
-# virtual desktop, not just the first monitor.
+# compositor owns the outputs, so try the XWayland X screen, then sway's IPC,
+# then Hyprland's, then a `teletype: screen_size` setting ("1920x1080"). The
+# union of every output is used because an absolute injection addresses the
+# whole virtual desktop, not just the first monitor.
 sub screen_geometry() {
 	unless (wayland_session()) {
-		my $s = `xprop -notype -len 16 -root _NET_DESKTOP_GEOMETRY 2>/dev/null`;
-		chomp $s;
-		return [ $1, $2 ] if $s =~ /=\s*(\d+)\s*,\s*(\d+)/;
-		if (which('xdotool')) {
-			my $g = `xdotool getdisplaygeometry 2>/dev/null`;
-			chomp $g;
-			return [ $1, $2 ] if $g =~ /^\s*(\d+)\s+(\d+)\s*$/;
-		}
+		my $x = x_screen_geometry();
+		return $x if $x;
 	}
 	if (which('swaymsg')) {
 		my $j = `swaymsg -t get_outputs 2>/dev/null`;
@@ -406,6 +415,11 @@ sub screen_geometry() {
 		}
 		return [ $w, $h ] if $w && $h;
 	}
+	# GNOME and KDE do not expose an output list, but XWayland still has the X
+	# screen the pointer moves in; it is the last live probe before the manual
+	# setting.
+	my $x = x_screen_geometry();
+	return $x if $x;
 	my $set = eval { &subs::setting_grabber({ app => 'teletype', setting => 'screen_size' }) };
 	return [ $1, $2 ] if defined $set && $set =~ /^\s*(\d+)\s*x\s*(\d+)\s*$/;
 	return undef;

@@ -89,15 +89,19 @@ sub action_35907 {
 	$#$events = 119 if @{$events} > 120;
 	my $backend = &remote_input::backend();
 	my $geometry = &remote_input_geometry();
+	my $probe = &remote_input_probe_start($events);
 	my $applied = &remote_input_apply($events);
-	$c->render(json => {
+	my $probe_done = &remote_input_probe_finish($probe);
+	my %answer = (
 		ok => 1,
 		applied => $applied,
 		backend => $backend,
 		screen => ($geometry ? [ $geometry->[0], $geometry->[1] ] : undef),
 		caps => &remote_input::capabilities(),
 		clipboard => $remote_input_clipboard
-	});
+	);
+	$answer{'probe'} = $probe_done if $probe_done;
+	$c->render(json => \%answer);
 }
 
 # The same input over one persistent socket. The HTTP route above signs and
@@ -138,10 +142,13 @@ sub action_35942 {
 		return unless ref $events eq 'ARRAY';
 		$#$events = 119 if @{$events} > 120;
 		my $want_clipboard = grep { ref $_ eq 'HASH' && (($_->{'t'} || '') eq 'clipboard_get') } @{$events};
+		my $probe = &remote_input_probe_start($events);
 		&remote_input_apply($events);
+		my $probe_done = &remote_input_probe_finish($probe);
+		$log->info('remote input probe target ' . encode_json($probe_done)) if $probe_done && $log;
 		# The sender holds the next batch until this answer, so a slow target
 		# applies input at its own pace rather than accumulating a backlog.
-		$ws->send(&remote_input_frame({ t => 'ack' }));
+		$ws->send(&remote_input_frame({ t => 'ack', ($probe_done ? (probe => $probe_done) : ()) }));
 		$ws->send(&remote_input_frame({ t => 'clipboard', text => ($remote_input_clipboard // '') })) if $want_clipboard;
 		# A release ends the session; the target closes the control socket so an
 		# idle authenticated channel does not outlive the hold.

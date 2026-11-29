@@ -276,6 +276,7 @@ like($template, qr/remote_control_machine_select/, 'a hidden machine list feeds 
 like($template, qr/setting_grabber\(\{ app => 'me', setting => 'remote_control_input' \}\)/,
 	'the remote input switch is restored from its setting');
 like($template, qr/Ctrl\+Super\+F11/, 'the panel names the way back');
+like($template, qr/id="remote_input_probe"/, 'a Trace input switch is in the accordion');
 my $remote_input_js = source('public/js/manager/remote_input/01_remote_control_iife.js');
 like($remote_input_js, qr/e\.code === 'F11' && e\.ctrlKey && e\.metaKey/,
 	'Ctrl+Super+F11 is read before every other key guard');
@@ -291,6 +292,9 @@ like($remote_input_js, qr/R\.reenter/, 'a return must leave the edge before re-e
 like($remote_input_js, qr/clipboardImageArrived/, 'an image clipboard arrives');
 like($remote_input_js, qr/kind: 'image'/, 'and an image clipboard is sent');
 like($remote_input_js, qr/MAX_CLIPBOARD_IMAGE/, 'with a size cap');
+like($remote_input_js, qr/function screenScale\(target, source\)/, 'a relative step is scaled to the target screen');
+like($remote_input_js, qr/screenScale\(R\.screen, \{ width: srcW, height: srcH \}\)/, 'by the two screens\' ratio');
+like($remote_input_js, qr/function traceBatch\(batch\)/, 'and a probe can trace a batch');
 my $part28 = source('lib/JawnOS/Manager/Part28.pm');
 like($part28, qr/move_rel[\s\S]{0,400}?remote_input_clamp_delta/,
 	'relative moves are summed on the peer');

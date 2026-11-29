@@ -34,7 +34,13 @@
 		hasPointerEvents: false,
 		inFlightAt: 0,
 		lastError: '',
-		bound: false
+		bound: false,
+		probe: false,
+		probeSeq: 0,
+		probeE2E: [],
+		probeApply: [],
+		probeCount: 0,
+		probeLast: null
 	};
 
 	function panel() { return $('#remote_input_controls'); }
@@ -92,6 +98,8 @@
 		$('#remote_input_return').toggle(R.controlling);
 		$('#remote_input_type_wrap').toggle(R.controlling);
 		$('#remote_input_edge_row').css('opacity', R.on ? 1 : 0.55);
+		var probeState = $('#remote_input_probe_state');
+		if (probeState.length) { probeState.text(R.probe ? probeSummary() : ''); }
 	}
 
 	// A backend that cannot move the pointer, scroll or name a key still answers
@@ -117,6 +125,103 @@
 		return value > 2000 ? 2000 : (value < -2000 ? -2000 : value);
 	}
 
+	// The target screen is not always the size of this one. A relative step is
+	// scaled so a full swipe across this screen crosses the other screen too,
+	// instead of stopping at the size ratio (a 1280 table into a 1920 laptop
+	// used to reach 2/3 of the way). A headless target has no screen to ask for,
+	// and keeps the raw step.
+	function screenScale(target, source) {
+		var sw = Number(source && source.width) || 0;
+		var sh = Number(source && source.height) || 0;
+		var tw = (target && target.length) ? (Number(target[0]) || 0) : 0;
+		var th = (target && target.length) ? (Number(target[1]) || 0) : 0;
+		if (!sw || !sh || !tw || !th) { return { x: 1, y: 1 }; }
+		return { x: tw / sw, y: th / sh };
+	}
+
+	function sourceWidth() {
+		return R.locked
+			? ((window.screen && window.screen.width) || window.innerWidth || 1)
+			: (window.innerWidth || 1);
+	}
+
+	function sourceHeight() {
+		return R.locked
+			? ((window.screen && window.screen.height) || window.innerHeight || 1)
+			: (window.innerHeight || 1);
+	}
+
+	// A trace is a normal event in the batch that no backend injects: it carries
+	// the send stamp and the movement that batch represents, the target stamps
+	// receive and apply, and the ack brings both halves back to this page.
+	function traceBatch(batch) {
+		var sum = { dx: 0, dy: 0, rdx: 0, rdy: 0, keys: 0, types: 0 };
+		for (var i = 0; i < batch.length; i++) {
+			var e = batch[i];
+			if (!e) { continue; }
+			if (e.t === 'key') { sum.keys++; continue; }
+			if (e.t === 'type') { sum.types++; continue; }
+			if (e.t !== 'move_rel') { continue; }
+			sum.dx += e.dx || 0; sum.dy += e.dy || 0;
+			sum.rdx += e.rdx || 0; sum.rdy += e.rdy || 0;
+		}
+		var id = (sessionStorage.getItem('browser_tab_id') || 'tab') + ':' + (++R.probeSeq);
+		batch.unshift({
+			t: 'trace', id: id, t0: Date.now(), n: batch.length,
+			dx: sum.dx, dy: sum.dy, rdx: sum.rdx, rdy: sum.rdy,
+			keys: sum.keys, types: sum.types,
+			sw: sourceWidth(), sh: sourceHeight(),
+			tw: (R.screen && R.screen.length) ? (Number(R.screen[0]) || 0) : 0,
+			th: (R.screen && R.screen.length) ? (Number(R.screen[1]) || 0) : 0
+		});
+		return batch;
+	}
+
+	function probeStats(list) {
+		if (!list.length) { return { p50: 0, p95: 0, max: 0 }; }
+		var sorted = list.slice().sort(function (a, b) { return a - b; });
+		return {
+			p50: sorted[Math.floor((sorted.length - 1) * 0.5)],
+			p95: sorted[Math.floor((sorted.length - 1) * 0.95)],
+			max: sorted[sorted.length - 1]
+		};
+	}
+
+	function probeSummary() {
+		if (!R.probe) { return ''; }
+		if (!R.probeCount) { return jawnosT('Trace on. Move or type to measure.'); }
+		var e = probeStats(R.probeE2E);
+		var a = probeStats(R.probeApply);
+		return jawnosT('Trace {0} · round trip {1}/{2}/{3} ms · other machine {4}/{5}/{6} ms',
+			R.probeCount, e.p50, e.p95, e.max, a.p50, a.p95, a.max);
+	}
+
+	function probeNote(probe) {
+		if (!R.probe || !probe) { return; }
+		var trace = (probe.traces && probe.traces.length) ? probe.traces[probe.traces.length - 1] : probe;
+		var e2e = (typeof probe.e2e === 'number') ? probe.e2e
+			: (trace && trace.t0 ? Date.now() - trace.t0 : null);
+		var apply = (typeof probe.apply === 'number') ? probe.apply
+			: ((typeof probe.recv === 'number' && typeof probe.done === 'number') ? probe.done - probe.recv : null);
+		if (e2e !== null && isFinite(e2e) && e2e >= 0) {
+			R.probeE2E.push(Math.round(e2e));
+			if (R.probeE2E.length > 120) { R.probeE2E.shift(); }
+		}
+		if (apply !== null && isFinite(apply) && apply >= 0) {
+			R.probeApply.push(Math.round(apply));
+			if (R.probeApply.length > 120) { R.probeApply.shift(); }
+		}
+		R.probeCount++;
+		R.probeLast = {
+			dx: trace && trace.dx, dy: trace && trace.dy,
+			rdx: trace && trace.rdx, rdy: trace && trace.rdy,
+			sw: trace && trace.sw, sh: trace && trace.sh,
+			tw: trace && trace.tw, th: trace && trace.th
+		};
+		var state = $('#remote_input_probe_state');
+		if (state.length) { state.text(probeSummary()); }
+	}
+
 	function clearQueue() {
 		R.queue = [];
 		if (R.flushTimer) { clearTimeout(R.flushTimer); R.flushTimer = null; }
@@ -135,6 +240,8 @@
 			// drop motion instead of carrying it to the target
 			last.dx = clampDelta((last.dx || 0) + (ev.dx || 0));
 			last.dy = clampDelta((last.dy || 0) + (ev.dy || 0));
+			if (typeof ev.rdx === 'number') { last.rdx = clampDelta((last.rdx || 0) + ev.rdx); }
+			if (typeof ev.rdy === 'number') { last.rdy = clampDelta((last.rdy || 0) + ev.rdy); }
 		}
 		else if (ev.t === 'type' && last && last.t === 'type') {
 			// one string is one type action on the other machine: typing a word
@@ -201,6 +308,7 @@
 		if (R.inFlight) { scheduleFlush(); return; }
 		var batch = R.queue;
 		R.queue = [];
+		if (R.probe && R.on) { batch = traceBatch(batch); }
 		if (socketSend(batch)) { return; }
 		R.inFlight = true;
 		R.inFlightAt = Date.now();
@@ -216,6 +324,7 @@
 			},
 			success: function (r) {
 				if (r && r.clipboard !== undefined && r.clipboard !== null) { clipboardArrived(r.clipboard); }
+				if (r && r.probe) { probeNote(r.probe); }
 				if (!r || r.ok === 0 || r.ok === false) {
 					R.lastError = (r && r.error) || jawnosT('That machine refused the input.');
 					paints();
@@ -340,13 +449,24 @@
 		R.lastClient = { x: e.clientX, y: e.clientY };
 		R.lastScreen = { x: e.screenX, y: e.screenY };
 		if (!dx && !dy) { return; }
-		R.pos.x = Math.max(0, Math.min(1, R.pos.x + dx / Math.max(1, window.innerWidth)));
-		R.pos.y = Math.max(0, Math.min(1, R.pos.y + dy / Math.max(1, window.innerHeight)));
+		var srcW = sourceWidth();
+		var srcH = sourceHeight();
+		R.pos.x = Math.max(0, Math.min(1, R.pos.x + dx / Math.max(1, srcW)));
+		R.pos.y = Math.max(0, Math.min(1, R.pos.y + dy / Math.max(1, srcH)));
 		if (!R.returnArmed && awayFromStart()) { R.returnArmed = true; }
 		// Relative deltas, not an absolute position: the target may be headless
 		// (no display to ask for its screen size), and a relative step still
-		// moves its pointer. It also keeps a 1:1 feel against the trackpad.
-		pushEvent({ t: 'move_rel', dx: clampDelta(dx), dy: clampDelta(dy) });
+		// moves its pointer. The step is scaled by the two screens' ratio so a
+		// swipe across this screen crosses the other one, not 2/3 of it.
+		var scale = screenScale(R.screen, { width: srcW, height: srcH });
+		var move = { t: 'move_rel', dx: clampDelta(dx * scale.x), dy: clampDelta(dy * scale.y) };
+		if (R.probe) {
+			move.rdx = clampDelta(dx);
+			move.rdy = clampDelta(dy);
+			move.sw = srcW;
+			move.sh = srcH;
+		}
+		pushEvent(move);
 		if (R.returnArmed && backToStart()) { release('edge'); }
 	}
 
@@ -718,6 +838,9 @@
 	function bind() {
 		if (R.bound) { return; }
 		R.bound = true;
+		try {
+			if (localStorage.getItem('remote_input_probe') === 'on') { $('#remote_input_probe').prop('checked', true); }
+		} catch (error) { /* private mode */ }
 
 		document.addEventListener('mousemove', function (e) {
 			R.lastMouseAt = Date.now();
@@ -896,6 +1019,17 @@
 			paints();
 		});
 
+		$(document).on('change', '#remote_input_probe', function () {
+			R.probe = $(this).is(':checked');
+			R.probeSeq = 0;
+			R.probeE2E = [];
+			R.probeApply = [];
+			R.probeCount = 0;
+			R.probeLast = null;
+			try { localStorage.setItem('remote_input_probe', R.probe ? 'on' : 'off'); } catch (error) { /* private mode */ }
+			paints();
+		});
+
 		$(document).on('change', '#remote_input_edge', function () {
 			R.edge = currentEdge();
 			panel().attr('data-edge', R.edge);
@@ -923,6 +1057,7 @@
 			if (R.controlling) { release('machine changed'); }
 			R.useSocket = false;
 			R.caps = null;
+			R.screen = null;
 			R.mods = {};
 			R.uuid = $(this).val() || '';
 			R.lastError = '';
@@ -971,6 +1106,7 @@
 		if (data.socket === 1) { R.useSocket = true; }
 		else if (data.socket === 0) { R.useSocket = false; }
 		if (data.clipboard !== undefined && data.clipboard !== null) { clipboardArrived(data.clipboard); }
+		if (data.probe) { probeNote(data.probe); }
 		if (data.ok === 0 || data.ok === false) {
 			R.lastError = data.error || jawnosT('That machine refused the input.');
 			paints();
@@ -997,6 +1133,7 @@
 		R.uuid = uuid;
 		R.edge = currentEdge();
 		R.on = $('#remote_input_enabled').is(':checked');
+		R.probe = $('#remote_input_probe').is(':checked');
 		R.lastError = '';
 		$('#remote_input_edge').val(R.edge);
 		$('#remote_input_take').prop('disabled', !R.on || !R.uuid);

@@ -268,6 +268,7 @@ unlike($remote, qr/xclip/, 'and no longer spells xclip itself');
 like($remote, qr{/tmp/\.X11-unix/X0}, 'a tty worker discovers the X display');
 like($remote, qr{wayland-0}, 'and a live Wayland socket');
 like($remote, qr{XAUTHORITY}, 'and the login user\'s authority');
+like($remote, qr/sub x_screen_geometry/, 'the X screen size is one probe, reused by X11 and XWayland');
 
 # The held-modifier and wheel paths the remote control relies on. A backend
 # that cannot do an action answers empty rather than sending a malformed

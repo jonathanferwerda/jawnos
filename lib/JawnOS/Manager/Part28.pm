@@ -17,6 +17,7 @@ use Mojo::UserAgent;
 use Time::Local;
 use Time::Piece;
 use Time::Duration;
+use Time::HiRes ();
 use Date::Parse;
 use Clone qw(clone);
 use Mojolicious::Static;
@@ -796,6 +797,72 @@ sub remote_input_frame($object) {
 	return $wire;
 }
 
+# ---- the remote input probe ------------------------------------------------
+# A trace event rides in a batch only while the panel's Trace input box is
+# ticked. It is never injected: the target stamps receive and apply around the
+# batch, the sender stamps send and ack, and both halves meet in one log line so
+# scripts/remote_input_probe.pl can compare the hop with the target's own work.
+
+sub remote_input_probe_start($events) {
+	my @traces;
+	foreach my $e ( ref $events eq 'ARRAY' ? @{$events} : () ) {
+		next unless ref $e eq 'HASH' && (($e->{'t'} || '') eq 'trace') && defined $e->{'id'};
+		push @traces, $e;
+	}
+	return undef unless @traces;
+	# Only the newest probes matter; older ones describe movement that was
+	# already superseded when the batch was folded.
+	splice(@traces, 0, @traces - 8) if @traces > 8;
+	return { recv => Time::HiRes::time() * 1000, traces => \@traces };
+}
+
+sub remote_input_probe_finish($probe) {
+	return undef unless $probe && ref $probe eq 'HASH';
+	$probe->{'done'} = Time::HiRes::time() * 1000;
+	return $probe;
+}
+
+sub remote_input_probe_ack($entry, $probe) {
+	return 0 unless $entry && ref $probe eq 'HASH';
+	my $traces = $probe->{'traces'};
+	return 0 unless ref $traces eq 'ARRAY' && @{$traces};
+	my $ack = Time::HiRes::time() * 1000;
+	my $apply = (defined $probe->{'recv'} && defined $probe->{'done'})
+		? $probe->{'done'} - $probe->{'recv'} : undef;
+	my $last;
+	foreach my $tr (@{$traces}) {
+		next unless ref $tr eq 'HASH' && defined $tr->{'id'};
+		my $sent = $entry->{'probe_sent'}
+			? delete $entry->{'probe_sent'}->{ $tr->{'id'} } : undef;
+		my $e2e = defined $tr->{'t0'} ? $ack - $tr->{'t0'} : undef;
+		my $row = {
+			at => int($ack),
+			uuid => $entry->{'uuid'},
+			id => $tr->{'id'},
+			t0 => $tr->{'t0'},
+			sent => (defined $sent ? int($sent) : undef),
+			ack => int($ack),
+			e2e => (defined $e2e ? int($e2e) : undef),
+			rtt => (defined $sent ? int($ack - $sent) : (defined $e2e ? int($e2e) : undef)),
+			recv => (defined $probe->{'recv'} ? int($probe->{'recv'}) : undef),
+			done => (defined $probe->{'done'} ? int($probe->{'done'}) : undef),
+			apply => (defined $apply ? int($apply) : undef),
+			network => (defined $e2e && defined $apply ? int($e2e - $apply) : undef),
+			n => $tr->{'n'},
+			keys => $tr->{'keys'}, types => $tr->{'types'},
+			dx => $tr->{'dx'}, dy => $tr->{'dy'},
+			rdx => $tr->{'rdx'}, rdy => $tr->{'rdy'},
+			sw => $tr->{'sw'}, sh => $tr->{'sh'},
+			tw => $tr->{'tw'}, th => $tr->{'th'},
+		};
+		$last = $row;
+		$log->info('remote input probe source ' . encode_json($row)) if $log;
+	}
+	$entry->{'probe_sent'} = {} if $entry->{'probe_sent'} && keys(%{$entry->{'probe_sent'}}) > 512;
+	&remote_input_socket_notify($entry, { ok => 1, socket => 1, probe => $last }) if $last;
+	return $last ? 1 : 0;
+}
+
 # The signed HTTP relay, used when a control socket cannot be opened. Every call
 # signs and verifies with openssl, which is exactly why the socket exists.
 sub remote_input_http($rm, $events) {
@@ -881,6 +948,11 @@ sub remote_input_socket_flush($entry) {
 	my $sent = 0;
 	while (@{$batch} && $sent < $limit) {
 		my @part = splice(@{$batch}, 0, 120);
+		my $probe_now = Time::HiRes::time() * 1000;
+		foreach my $trace_event (@part) {
+			next unless ref $trace_event eq 'HASH' && (($trace_event->{'t'} || '') eq 'trace') && defined $trace_event->{'id'};
+			$entry->{'probe_sent'}->{ $trace_event->{'id'} } = $probe_now;
+		}
 		my $frame = &remote_input_frame({ events => \@part });
 		last unless eval { $entry->{'socket'}->send($frame); 1 };
 		$sent++;
@@ -1026,6 +1098,7 @@ sub remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation) {
 			# The peer applied the batch; send what accumulated while it did.
 			delete $entry->{'awaiting_ack'};
 			delete $entry->{'awaiting_since'};
+			&remote_input_probe_ack($entry, $m->{'probe'});
 			&remote_input_socket_flush($entry);
 		}
 		elsif ($kind eq 'clipboard') {
@@ -1043,6 +1116,7 @@ sub remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation) {
 		$entry->{'dialing_at'} = 0;
 		delete $entry->{'awaiting_ack'};
 		delete $entry->{'awaiting_since'};
+		delete $entry->{'probe_sent'};
 		# A clean finish is the peer's release: the next batch may dial at
 		# once, so taking control again does not wait out a cooldown.
 		$entry->{'failed_until'} = $was_ready ? 0 : time + 5;

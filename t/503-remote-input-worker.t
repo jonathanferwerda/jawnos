@@ -16,6 +16,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(encode_json decode_json);
+use Time::HiRes ();
 
 require JawnOS::Manager::Part28;
 
@@ -312,7 +313,7 @@ sub read_source {
 	my $remote_route = read_source('lib/JawnOS/Controller/manager_misc11.pm');
 	like($remote_route, qr/ack => 1/,
 		'the target advertises an acknowledgement for each batch');
-	like($part28, qr/\$kind eq 'ack'[\s\S]{0,200}?remote_input_socket_flush/,
+	like($part28, qr/\$kind eq 'ack'[\s\S]{0,400}?remote_input_socket_flush/,
 		'an ack releases the batch that accumulated while it applied the last one');
 
 	like($websocket, qr/sub send\(\) \{.*?remote_input_exec.*?return &subs::unix_socket_sender.*?database_grabber/s,
@@ -324,6 +325,8 @@ sub read_source {
 	like($part28, qr/'remote input socket ready for '/, 'the ready log line is kept for the live check');
 	like($part28, qr/\$socket \|\|= \$tx if \$tx && eval \{ \$tx->is_websocket \}/,
 		'a Mojolicious 9 websocket transaction is adopted directly');
+	like($part28, qr/sub remote_input_probe_ack/, 'the sender records the probe answer');
+	like($remote_route, qr/remote input probe target /, 'the target logs its own half');
 }
 
 # --- only one batch is on the wire until the peer acks ---------------------
@@ -376,6 +379,30 @@ sub read_source {
 	my $entry = { ready => 1, socket => $sock, ack_capable => 0, pending => \@events };
 	is(Manager::remote_input_socket_flush($entry), 1, 'a peer with no ack still gets everything');
 	is(scalar @{$sock->{'frames'}}, 2, 'in frames the peer accepts');
+}
+
+# --- the probe stamps the target and reports the hop -----------------------
+{
+	local @Websocket::sent = ();
+	local $Manager::log = bless {}, 'FakeLog';
+	my $t0 = Time::HiRes::time() * 1000 - 20;
+	my $entry = {
+		uuid => 'peer-probe', browser_tab_id => 'tab-probe',
+		probe_sent => { 9 => Time::HiRes::time() * 1000 - 10 },
+	};
+	my $probe = Manager::remote_input_probe_start([
+		{ t => 'trace', id => 9, t0 => $t0, n => 1, dx => 30, rdx => 20 },
+		{ t => 'move_rel', dx => 30, dy => 0 },
+	]);
+	ok($probe && $probe->{'recv'}, 'the target stamps the batch before applying');
+	my $done = Manager::remote_input_probe_finish($probe);
+	ok($done && $done->{'done'} >= $done->{'recv'}, 'and after it');
+	ok(Manager::remote_input_probe_ack($entry, $done), 'the sender records the answer');
+	my ($note) = grep { ($_->[1]->{'type'} // '') eq 'remote_input_result' && $_->[1]->{'probe'} } @Websocket::sent;
+	ok($note, 'and hands the sample to the tab');
+	is($note->[1]->{'probe'}->{'id'}, 9, 'with the trace id');
+	ok($note->[1]->{'probe'}->{'e2e'} >= 0, 'and the end-to-end duration');
+	ok($note->[1]->{'probe'}->{'apply'} >= 0, 'and the target apply duration');
 }
 
 done_testing();
