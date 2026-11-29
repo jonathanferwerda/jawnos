@@ -13,9 +13,9 @@
 //! * Phase 0 — this crate, its tests, and the measurements.
 //! * Phase 1 — first slice in this tree: [`FrameContext`], [`Source`]/[`Sink`],
 //!   [`TestPatternSource`], [`PngFileSink`], [`PreviewSink`], the pixel-preserving
-//!   effect catalogue and [`VideoPlan`]. Still to come: the GStreamer file
-//!   source (behind a `gst` feature), the engine `video` command and the browser
-//!   consumer.
+//!   effect catalogue and [`VideoPlan`]. The GStreamer file source sits behind
+//!   an optional, non-default `gst` feature; still to come are the engine `video`
+//!   command and the browser consumer.
 //! * Phase 2 — Music playback to the browser with the audio clock.
 //! * Phase 3 — signed broadcast to `remote_machines`.
 //!
@@ -35,12 +35,16 @@ use std::fmt;
 
 mod context;
 mod ffmpeg;
+#[cfg(feature = "gst")]
+mod gst;
 mod plan;
 mod sink;
 mod source;
 
 pub use context::{pts_ns_to_samples, samples_to_pts_ns, FrameContext};
 pub use ffmpeg::FfmpegSource;
+#[cfg(feature = "gst")]
+pub use gst::GstSource;
 pub use plan::{
     is_known_effect, ControlChange, DroppedEffect, Insert, PlanProblem, PlanRepair, VideoPlan,
     BRIGHTNESS_MAX, BRIGHTNESS_MIN, SUPPORTED_EFFECTS,

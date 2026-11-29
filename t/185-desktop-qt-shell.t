@@ -162,8 +162,10 @@ unlike($install, qr/web[K]it2gtk|gir1[.]2-web[K]it2|gst-inspect|gstreamer1\.0/i,
 	'the installer no longer checks for WebKitGTK or GStreamer packages');
 like($install, qr/requires PySide6 with Qt WebEngine/,
 	'it says the Qt WebEngine view is required');
-unlike($deps, qr/web[K]it2gtk|have_webkit|gst-inspect|gst-plugin-va/,
-	'the dependency checker no longer offers WebKitGTK or GStreamer');
+unlike($deps, qr/web[K]it2gtk|have_webkit|gst-plugin-va/,
+	'the dependency checker no longer offers WebKitGTK or the VA GStreamer plugin');
+like($deps, qr/'gst-inspect-1\.0'[^\n]*optional\s*=>\s*1/,
+	'the video engine GStreamer tools are optional runtime rows, never a desktop requirement');
 like($package, qr/setdefault\("QT_QPA_PLATFORMTHEME", "generic"\)/,
 	'Qt is kept off its GTK platform theme, which would map libgtk-3');
 

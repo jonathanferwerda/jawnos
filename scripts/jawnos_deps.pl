@@ -250,6 +250,12 @@ my @tools = (
 	{ cmd => 'ssh',       apt => 'openssh-client',   pacman => 'openssh',        termux => 'openssh',          label => 'OpenSSH' },
 	{ cmd => 'rsync',     apt => 'rsync',            pacman => 'rsync',          termux => 'rsync',            label => 'rsync' },
 	{ cmd => 'ffmpeg',    apt => 'ffmpeg',           pacman => 'ffmpeg',         termux => 'ffmpeg',           label => 'FFmpeg' },
+	# The video engine's GStreamer seam is optional. These are the runtime tools;
+	# a machine without GStreamer still decodes through the ffmpeg fallback. The
+	# `*-dev` headers are only needed to build the opt-in `gst` Rust feature, not
+	# to run the house, so these are reported but never required.
+	{ cmd => 'gst-launch-1.0', apt => 'gstreamer1.0-tools', pacman => 'gstreamer', termux => 'gstreamer', label => 'GStreamer gst-launch-1.0 (video engine)', optional => 1 },
+	{ cmd => 'gst-inspect-1.0', apt => 'gstreamer1.0-tools', pacman => 'gstreamer', termux => 'gstreamer', label => 'GStreamer gst-inspect-1.0 (video engine)', optional => 1 },
 	{ cmd => 'convert',   apt => 'imagemagick',      pacman => 'imagemagick',    termux => 'imagemagick',      label => 'ImageMagick' },
 	{ cmd => 'tesseract', apt => 'tesseract-ocr',    pacman => 'tesseract',      termux => 'tesseract',        label => 'Tesseract OCR' },
 	{ cmd => 'qrencode',  apt => 'qrencode',         pacman => 'qrencode',       termux => 'libqrencode',      label => 'qrencode' },

@@ -574,10 +574,10 @@ dependencies, default build unchanged):
   boundary.
 - `src/source.rs` — `Source`, `SourceInfo`, `FrameRate`, `TestPatternSource`
   (SMPTE-like bars over a moving grayscale ramp, or a solid colour; finite or
-  open-ended). The GStreamer file source is the next slice: it will live in
-  `src/gst.rs`, implement `Source`, and sit behind an optional `gst` feature
-  that is **not** in the default build, so this crate still compiles and tests
-  on a machine with no GStreamer.
+  open-ended). The GStreamer file source lives in `src/gst.rs`, implements
+  `Source`, and sits behind an optional `gst` feature that is **not** in the
+  default build, so this crate still compiles and tests on a machine with no
+  GStreamer.
 - `src/sink.rs` — `Sink`, `PngFileSink` and `encode_png`, a dependency-free PNG
   writer (stored-deflate IDAT with CRC-32 and Adler-32), verified by writing a
   frame and reading it back with `magick identify`. The same module now carries
@@ -603,13 +603,11 @@ dependencies, default build unchanged):
 
 **Still to do in Phase 1:**
 
-- The GStreamer file source adapter in `src/gst.rs` behind the optional,
-  non-default `gst` feature. It is blocked on this house box as written:
-  the GStreamer **runtime** is installed (Phase 0 used `gst-launch-1.0`), but
-  the `pkg-config` development files (`gstreamer-1.0.pc`, `gstreamer-video-1.0.pc`)
-  are not, so `gstreamer-rs` cannot build. The documented fallback is the ffmpeg
-  subprocess source: `std::process` only, runtime-optional, and already the
-  emergency/debug path in §7. Choose one before the Studio consumer is wired.
+- The GStreamer file source adapter is `src/gst.rs`, behind the optional,
+  non-default `gst` feature. The development headers are installed on the house
+  box (`gstreamer-1.0`, `gstreamer-video-1.0`, `gstreamer-app-1.0` 1.26.2), so
+  the feature builds; the default build stays dependency-free. The ffmpeg
+  subprocess source remains the runtime fallback (§7).
 - The engine `video` command (plan/start/stop/status and live `param`), and the
   geometry and timeline stages the catalogue defers.
 - First consumer: Studio's video preview, then a Music file's preview. A

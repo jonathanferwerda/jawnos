@@ -5,13 +5,12 @@
 //! graph stops it. The trait is deliberately small so the next slice can put a
 //! decoder behind it without changing the plan or the sinks.
 //!
-//! **The GStreamer file source is not here.** The Phase 0 report chose
-//! GStreamer as the first codec seam (`docs/video-engine-phase0.md` §6), but the
-//! seam must build on a machine with no GStreamer. The adapter will live in
-//! `src/gst.rs`, implement [`Source`] over a `decodebin`/`appsink` pipeline, and
-//! be gated by an optional `gst` feature that is **not** in the default build;
-//! `gstreamer-rs` and its system libraries arrive only with that feature. This
-//! module stays dependency-free.
+//! **The GStreamer file source is not in this module.** The Phase 0 report chose
+//! GStreamer as the first codec seam (`docs/video-engine-phase0.md` §6), and the
+//! adapter lives in `src/gst.rs`: it implements [`Source`] over a
+//! `decodebin`/`appsink` pipeline and is gated by the optional `gst` feature that
+//! is **not** in the default build; `gstreamer-rs` and its system libraries
+//! arrive only with that feature. This module stays dependency-free.
 //!
 //! [`TestPatternSource`] is the deterministic source the tests and a first
 //! preview use: SMPTE-like bars over a moving grayscale ramp, or one solid

@@ -10,8 +10,24 @@ publish = false
 name = "jawn_video"
 path = "src/lib.rs"
 
-# Deliberately empty. The frame/effect core is pure Rust so it builds and tests
-# on every machine, including one with no sound card, no camera and no GPU.
-# Codec, container and hardware crates arrive as optional phases
-# (docs/video-engine.md).
+# The core is pure Rust so it builds and tests on every machine, including one
+# with no sound card, no camera and no GPU. Codec, container and hardware crates
+# arrive as optional phases (docs/video-engine.md).
+#
+# `gst` is the opt-in GStreamer decode seam (`src/gst.rs`). It is deliberately
+# not in `default`: it links the system GStreamer libraries and their `*-dev`
+# headers, which the default build must never require.
+[features]
+default = []
+gst = [
+    "dep:gstreamer",
+    "dep:gstreamer-app",
+    "dep:gstreamer-video",
+    "dep:gstreamer-pbutils",
+]
+
 [dependencies]
+gstreamer = { version = "0.25", optional = true }
+gstreamer-app = { version = "0.25", optional = true }
+gstreamer-video = { version = "0.25", optional = true }
+gstreamer-pbutils = { version = "0.25", optional = true }

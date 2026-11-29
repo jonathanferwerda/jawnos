@@ -61,8 +61,8 @@ for my $line (split /\n/, (defined $tools_block ? $tools_block : '')) {
 	my ($command) = $line =~ /cmd\s*=>\s*'([^']+)'/ or next;
 	$optional{$command} = 1 if $line =~ /optional\s*=>\s*1/;
 }
-is_deeply([ sort keys %optional ], [ 'inotifywait', 'osmium', 'tilemaker', 'xdotool' ],
-	'the optional rows are the basemap tools, the archive watch and the X11 injector');
+is_deeply([ sort keys %optional ], [ 'gst-inspect-1.0', 'gst-launch-1.0', 'inotifywait', 'osmium', 'tilemaker', 'xdotool' ],
+	'the optional rows are the basemap tools, the archive watch, the X11 injector and the video engine GStreamer tools');
 for my $command (sort keys %optional) {
 	ok(!$deps->{'tools'}{$command}, "$command is optional, so packaging does not depend on it");
 }
