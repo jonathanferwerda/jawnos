@@ -2,6 +2,10 @@ package remote_input;
 use strict;
 use warnings;
 use feature 'signatures';
+use Mojo::IOLoop ();
+use Time::HiRes ();
+use Errno qw(EAGAIN EWOULDBLOCK);
+use IO::Handle ();
 BEGIN {
 	require File::Basename;
 	require Cwd;
@@ -46,6 +50,11 @@ use JawnOS::Platform::Shell ();
 our $input_warned = 0;
 our $log;
 our $display_checked = 0;
+# The target's own pointer and keyboard are watched while a remote session is
+# open. The timestamp is the last local event, and the monitor is the running
+# set of children that watch the physical X devices.
+our $local_input_at = 0;
+our $local_monitor;
 
 sub set_log {
 	($log) = @_;
@@ -432,6 +441,95 @@ sub inject_batch($backend, $actions) {
 		$applied++ if &inject_via($backend, @{$a});
 	}
 	return $applied;
+}
+
+# The physical pointer and keyboard devices on this X server. The virtual XTEST
+# devices are where xdotool injects, so they are left out: their events are the
+# remote input itself, not the person using this machine. The masters are left
+# out too; the slave devices are the hardware.
+sub local_devices($list = undef) {
+	$list = `xinput list --short 2>/dev/null` unless defined $list;
+	my @ids;
+	for my $line ( split /\n/, ($list // '') ) {
+		next unless $line =~ /\[slave\s+(?:pointer|keyboard)/i;
+		next if $line =~ /XTEST/i;
+		next if $line =~ /Virtual core/i;
+		next unless $line =~ /\bid=(\d+)\b/;
+		push @ids, $1;
+	}
+	return @ids;
+}
+
+sub local_input_active($grace = 0.35) {
+	return 0 unless $local_input_at;
+	return (Time::HiRes::time() - $local_input_at) < $grace ? 1 : 0;
+}
+
+# Watch the physical devices for as long as a remote control socket is open.
+# `xinput test-xi2 <id>` prints one EVENT line per hardware event; the virtual
+# XTEST device that xdotool writes to is not in the list, so an injected move
+# never marks local activity. A Wayland session has no xinput rail and returns
+# no monitor: the caller keeps the remote frames.
+sub local_monitor_start() {
+	if ($local_monitor) {
+		$local_monitor->{'refs'}++;
+		return $local_monitor;
+	}
+	return undef if wayland_session();
+	return undef unless which('xinput');
+	ensure_display();
+	my @ids = local_devices();
+	return undef unless @ids;
+	my $reactor = eval { Mojo::IOLoop->singleton->reactor };
+	return undef unless $reactor;
+	my @handles;
+	for my $id (@ids) {
+		my $pid = open(my $fh, '-|', 'xinput', 'test-xi2', $id) or next;
+		binmode $fh;
+		# Read in non-blocking chunks: xinput writes several lines per hardware
+		# event, and a line-at-a-time reader on a 1000 Hz mouse would spend the
+		# worker's loop on the probe. io() watches both directions; watch() below
+		# narrows it to readable.
+		$fh->blocking(0);
+		$reactor->io($fh => sub {
+			my $read = sysread($fh, my $chunk, 65536);
+			unless (defined $read) {
+				return if $! == EAGAIN || $! == EWOULDBLOCK;
+				eval { $reactor->remove($fh) };
+				eval { close $fh };
+				return;
+			}
+			if ($read == 0) {
+				eval { $reactor->remove($fh) };
+				eval { close $fh };
+				return;
+			}
+			$local_input_at = Time::HiRes::time() if $chunk =~ /(?:^|\n)\s*EVENT\b/;
+		});
+		$reactor->watch($fh, 1, 0);
+		push @handles, { fh => $fh, pid => $pid };
+	}
+	return undef unless @handles;
+	$local_monitor = { handles => \@handles, refs => 1 };
+	return $local_monitor;
+}
+
+sub local_monitor_stop($monitor = undef) {
+	$monitor ||= $local_monitor;
+	return 0 unless $monitor;
+	if (($monitor->{'refs'} || 0) > 1) {
+		$monitor->{'refs'}--;
+		return 1;
+	}
+	my $reactor = eval { Mojo::IOLoop->singleton->reactor };
+	for my $h ( @{ $monitor->{'handles'} || [] } ) {
+		eval { $reactor->remove($h->{'fh'}) } if $reactor;
+		kill 'TERM', $h->{'pid'} if $h->{'pid'} && $h->{'pid'} > 1;
+		eval { close $h->{'fh'} };
+	}
+	$local_monitor = undef if $local_monitor && $local_monitor == $monitor;
+	$local_input_at = 0;
+	return 1;
 }
 
 # The X screen the pointer moves in. X11 answers xprop; XWayland still answers

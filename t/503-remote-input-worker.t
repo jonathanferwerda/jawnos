@@ -390,6 +390,61 @@ sub read_source {
 	is($applied, 2, 'and both are applied');
 }
 
+# --- local input on the target releases only the remote-held state ---------
+{
+	local %Manager::remote_input_held = ( key => { Shift_L => 1 }, button => { left => 1 } );
+	my @batched;
+	local *remote_input::inject_batch = sub { push @batched, [ @_ ]; return 1 };
+	is(Manager::remote_input_release_held(), 1, 'the remote-held keys and buttons are released');
+	is_deeply($batched[0]->[1], [ [ 'keyup', 'Shift_L' ], [ 'mouseup', 'left' ] ],
+		'as key and button releases');
+	is_deeply(\%Manager::remote_input_held, {}, 'and the held set is cleared');
+}
+
+# --- applying a remote hold tracks it for a later local interruption --------
+{
+	local %Manager::remote_input_held = ();
+	local *Manager::remote_input_geometry = sub { return [ 1920, 1080 ] };
+	local *remote_input::backend = sub { return 'dotool' };
+	local *remote_input::inject_batch = sub { return scalar(@{$_[1]}) };
+	Manager::remote_input_apply([
+		{ t => 'key', k => 'Shift_L', d => 1 },
+		{ t => 'button', b => 'left', d => 1 },
+	]);
+	is($Manager::remote_input_held{'key'}->{'Shift_L'}, 1, 'a remote-held key is tracked');
+	is($Manager::remote_input_held{'button'}->{'left'}, 1, 'and a remote-held button');
+	Manager::remote_input_apply([
+		{ t => 'key', k => 'Shift_L', d => 0 },
+		{ t => 'button', b => 'left', d => 0 },
+	]);
+	ok(!$Manager::remote_input_held{'key'}->{'Shift_L'}, 'a keyup clears the key');
+	ok(!$Manager::remote_input_held{'button'}->{'left'}, 'and a mouseup clears the button');
+}
+
+# --- the sender pauses and discards the queue while local input is active ---
+{
+	local %Manager::remote_input_ws = ();
+	local %Manager::remote_input_ws_failed = ();
+	my $sock = FakeSocket->new;
+	my $rm = { uuid => 'peer-local', manager => 'https://10.0.0.5:45545', ip => '10.0.0.5' };
+	my $entry = $Manager::remote_input_ws{'peer-local|https://10.0.0.5:45545'} = {
+		ready => 1, socket => $sock, ack_capable => 1,
+		pending => [ { t => 'move_rel', dx => 9, dy => 9 } ],
+		local_until => Time::HiRes::time() + 10,
+	};
+	is(Manager::remote_input_socket_for($rm, 'tab-local', '[{"t":"move_rel","dx":5,"dy":5}]'), 1,
+		'the batch is accepted while local input is active');
+	is(scalar @{$sock->{'frames'}}, 0, 'but nothing is sent');
+	is(scalar @{$entry->{'pending'}}, 0, 'and the old motion is discarded');
+}
+{
+	my $entry = { pending => [ { t => 'move_rel', dx => 1, dy => 1 } ] };
+	is(Manager::remote_input_socket_local($entry, { local => 1 }), 1, 'a local ack pauses the sender');
+	ok($entry->{'local_until'} > Time::HiRes::time(), 'for a moment');
+	is_deeply($entry->{'pending'}, [], 'and discards the queued motion');
+	is(Manager::remote_input_socket_local($entry, { ack => 1 }), 0, 'an ordinary ack does not pause');
+}
+
 # --- an old peer keeps the fire-and-forget path ----------------------------
 {
 	my $sock = FakeSocket->new;

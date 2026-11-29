@@ -44,6 +44,10 @@ like($route, qr/remote input probe target /, 'the target logs its half');
 like($route, qr/remote_input_probe_start\(\$events\)/, 'the websocket route stamps the batch');
 like($route, qr/probe => \$probe_done/, 'and sends the stamps home');
 like($help, qr/Trace input, beside the sharing controls/, 'the help topic names the switch');
+like($route, qr/local_monitor_start/, 'the target watches local input while the control socket is open');
+like($route, qr/local_input_active/, 'and drops a remote frame while it is active');
+like($part, qr/sub remote_input_release_held/, 'the remote-held keys are let go');
+like($part, qr/sub remote_input_socket_local/, 'the sender pauses when the target says local input won');
 
 # --- the reader -------------------------------------------------------------
 ok(-f $script, 'the probe reader exists');

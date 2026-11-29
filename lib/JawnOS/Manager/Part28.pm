@@ -649,6 +649,10 @@ sub remote_input_coalesce($events) {
 # full-screen screenshot and stays clear of the websocket frame cap.
 our $REMOTE_IMAGE_MAX = 4 * 1024 * 1024;
 
+# The keys and buttons the remote session is holding on this machine. A local
+# interruption releases exactly these, not a key the person here is holding.
+our %remote_input_held;
+
 sub remote_input_apply($events) {
 	$events = &remote_input_coalesce($events);
 	$remote_input_clipboard = undef;
@@ -689,6 +693,8 @@ sub remote_input_apply($events) {
 		elsif ($t eq 'button') {
 			my $button = lc($e->{'b'} // 'left');
 			$button = 'left' unless $button =~ /^(?:left|middle|right)$/;
+			if ($e->{'d'}) { $remote_input_held{'button'}->{$button} = 1; }
+			else { delete $remote_input_held{'button'}->{$button} if $remote_input_held{'button'}; }
 			push @batch, [ $e->{'d'} ? 'mousedown' : 'mouseup', $button ];
 		}
 		elsif ($t eq 'wheel') {
@@ -704,6 +710,8 @@ sub remote_input_apply($events) {
 			# A held modifier (Shift across a click, Ctrl across a drag) arrives
 			# as keydown/keyup; a plain key is still one press and release.
 			my $action = exists $e->{'d'} ? ($e->{'d'} ? 'keydown' : 'keyup') : 'key';
+			if ($action eq 'keydown') { $remote_input_held{'key'}->{$spec} = 1; }
+			elsif ($action eq 'keyup') { delete $remote_input_held{'key'}->{$spec} if $remote_input_held{'key'}; }
 			push @batch, [ $action, $spec ];
 		}
 		elsif ($t eq 'type') {
@@ -716,6 +724,7 @@ sub remote_input_apply($events) {
 		}
 		elsif ($t eq 'release') {
 			$applied += $flush->();
+			%remote_input_held = ();
 			$applied++ if &remote_input::inject_via($backend, 'release');
 		}
 		elsif ($t eq 'clipboard_get') {
@@ -1111,6 +1120,7 @@ sub remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation) {
 			# The peer applied the batch; send what accumulated while it did.
 			delete $entry->{'awaiting_ack'};
 			delete $entry->{'awaiting_since'};
+			&remote_input_socket_local($entry, $m);
 			&remote_input_probe_ack($entry, $m->{'probe'});
 			&remote_input_socket_flush($entry);
 		}
@@ -1131,6 +1141,7 @@ sub remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation) {
 		delete $entry->{'awaiting_since'};
 		delete $entry->{'probe_sent'};
 		delete $entry->{'dial_uas'};
+		delete $entry->{'local_until'};
 		# A clean finish is the peer's release: the next batch may dial at
 		# once, so taking control again does not wait out a cooldown.
 		$entry->{'failed_until'} = $was_ready ? 0 : time + 5;
@@ -1285,11 +1296,42 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 
 # Queue a batch against a peer: send it now if the socket is ready, hold it
 # otherwise. Returns 1 only when the batch left on the socket.
+# Let go of the keys and buttons the remote session was holding. Called when the
+# local pointer or keyboard wins, so a remote Shift or drag cannot stay down.
+sub remote_input_release_held() {
+	my @actions;
+	if ($remote_input_held{'key'}) {
+		push @actions, [ 'keyup', $_ ] for sort keys %{ $remote_input_held{'key'} };
+	}
+	if ($remote_input_held{'button'}) {
+		push @actions, [ 'mouseup', $_ ] for sort keys %{ $remote_input_held{'button'} };
+	}
+	%remote_input_held = ();
+	return 0 unless @actions;
+	my $backend = &remote_input::backend();
+	return &remote_input::inject_batch($backend, \@actions);
+}
+
+# The target says its own pointer or keyboard was used: hold every remote frame
+# for a moment and drop what was already queued, so the local action wins.
+sub remote_input_socket_local($entry, $message) {
+	return 0 unless $entry && ref $message eq 'HASH' && $message->{'local'};
+	$entry->{'local_until'} = Time::HiRes::time() + 0.4;
+	$entry->{'pending'} = [];
+	return 1;
+}
+
 sub remote_input_socket_for($rm, $browser_tab_id, $events) {
 	my $key = &remote_input_socket_key($rm);
 	my $entry = $remote_input_ws{$key};
 	if ($entry) {
 		$entry->{'browser_tab_id'} = $browser_tab_id if $browser_tab_id;
+		# Local input on the target wins: drop the frame and the motion already
+		# queued behind it until the person there stops.
+		if (($entry->{'local_until'} || 0) > Time::HiRes::time()) {
+			$entry->{'pending'} = [];
+			return 1;
+		}
 		if ($entry->{'ready'} && $entry->{'socket'}) {
 			&remote_input_queue($entry, $events);
 			&remote_input_socket_flush($entry);

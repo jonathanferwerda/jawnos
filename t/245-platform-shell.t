@@ -14,6 +14,7 @@ use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 
 use Test::More;
 use File::Slurp qw(read_file);
+use Time::HiRes ();
 use JawnOS::Platform::Shell qw(
 	clipboard_get clipboard_set clipboard_image_get clipboard_image_set
 	open_url open_path notify
@@ -384,6 +385,28 @@ is(remote_input::command_for('ydotool', 'wheel', 1, 0)->{'argv'}, undef,
 	]), 2, 'a backend with no batch shape still applies each action');
 	is(scalar @runs, 2, 'as separate processes');
 }
+
+# --- local input wins -------------------------------------------------------
+# The virtual XTEST device is where xdotool writes; only the physical slaves
+# count as the person using this machine.
+my $xinput_list = <<'DEV';
+⎡ Virtual core pointer                          id=2    [master pointer  (3)]
+⎜   ↳ Virtual core XTEST pointer                id=4    [slave  pointer  (2)]
+⎜   ↳ ELAN0412:00 04F3:3168 Touchpad            id=11   [slave  pointer  (2)]
+⎣ Virtual core keyboard                        id=3    [master keyboard (2)]
+    ↳ Virtual core XTEST keyboard               id=5    [slave  keyboard (3)]
+    ↳ AT Translated Set 2 keyboard              id=10   [slave  keyboard (3)]
+DEV
+is_deeply([ remote_input::local_devices($xinput_list) ], [ 11, 10 ],
+	'the physical slaves are watched, the XTEST devices are not');
+{
+	local $remote_input::local_input_at = Time::HiRes::time();
+	ok(remote_input::local_input_active(0.35), 'a just-seen local event holds remote input');
+	local $remote_input::local_input_at = Time::HiRes::time() - 1;
+	ok(!remote_input::local_input_active(0.35), 'an idle second lets it through');
+}
+like($remote, qr/xinput.*test-xi2/s, 'local input is watched with xinput');
+like($remote, qr/next if \$line =~ \/XTEST\/i/, 'the virtual XTEST device is not local input');
 {
 	local $ENV{JAWNOS_INPUT_BACKEND} = 'wtype';
 	my $caps = remote_input::capabilities();

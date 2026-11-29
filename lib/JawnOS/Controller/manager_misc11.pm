@@ -128,8 +128,12 @@ sub action_35942 {
 		caps => &remote_input::capabilities(),
 	};
 	$c->send(&remote_input_frame($hello));
+	# Watch this machine's own pointer and keyboard for as long as the control
+	# socket is open. A local event makes the remote frames wait.
+	my $local_monitor;
 	$c->on(message => sub($ws, $msg) {
 		my $m = eval { decode_json $msg } || {};
+		$local_monitor ||= &remote_input::local_monitor_start();
 		# A client that attached its message handler after the 101 asks for the
 		# hello again: the first one can share the upgrade's read and be emitted
 		# before anyone is listening.
@@ -141,6 +145,16 @@ sub action_35942 {
 		$events = eval { decode_json $events } unless ref $events eq 'ARRAY';
 		return unless ref $events eq 'ARRAY';
 		$#$events = 119 if @{$events} > 120;
+		my $want_release = grep { ref $_ eq 'HASH' && (($_->{'t'} || '') eq 'release') } @{$events};
+		# The person at this machine wins. Drop the frame and the motion behind it,
+		# and release only the keys or buttons the remote session was holding. A
+		# frame carrying the sender's release always goes through so the hold can
+		# end.
+		if (!$want_release && &remote_input::local_input_active(0.35)) {
+			&remote_input_release_held();
+			$ws->send(&remote_input_frame({ t => 'ack', local => 1 }));
+			return;
+		}
 		my $want_clipboard = grep { ref $_ eq 'HASH' && (($_->{'t'} || '') eq 'clipboard_get') } @{$events};
 		my $probe = &remote_input_probe_start($events);
 		&remote_input_apply($events);
@@ -152,9 +166,12 @@ sub action_35942 {
 		$ws->send(&remote_input_frame({ t => 'clipboard', text => ($remote_input_clipboard // '') })) if $want_clipboard;
 		# A release ends the session; the target closes the control socket so an
 		# idle authenticated channel does not outlive the hold.
-		if (grep { ref $_ eq 'HASH' && (($_->{'t'} || '') eq 'release') } @{$events}) {
+		if ($want_release) {
 			$ws->finish;
 		}
+	});
+	$c->on(finish => sub {
+		&remote_input::local_monitor_stop($local_monitor) if $local_monitor;
 	});
 }
 
