@@ -820,38 +820,86 @@ sub remote_input_http($rm, $events) {
 	return { ok => 0, error => 'that machine did not understand the input' };
 }
 
-# One open control socket per peer. Signing the handshake is the expensive part
-# (openssl on each end), so it is paid once and the frames after it are cheap.
-# Nothing is sent on the socket until the peer's `hello` arrives: until then the
-# signed HTTP route carries the input, so an old peer (or a handshake the gate
-# refused after the upgrade) costs latency but never control.
-sub remote_input_socket_for($rm, $browser_tab_id, $events) {
-	my $key = ($rm->{'uuid'} || $rm->{'signatorial'} || '') . '|' . ($rm->{'manager'} || '');
-	return 0 if &remote_input_socket_cooling($key);
-	my $entry = $remote_input_ws{$key};
-	if ($entry) {
-		$entry->{'browser_tab_id'} = $browser_tab_id if $browser_tab_id;
-		if ($entry->{'ready'} && $entry->{'socket'}) {
-			$entry->{'socket'}->send(&remote_input_frame({ events => &remote_input_batch($events) }));
-			return 1;
-		}
-		# A dial whose callback never ran (the request worker that started it is
-		# gone) must not wedge the fast path forever. Retry after ten seconds.
-		if (time - ($entry->{'at'} || 0) > 10) {
-			delete $remote_input_ws{$key};
-		}
-		else {
-			# still dialling: this batch goes through HTTP rather than waiting
-			return 0;
-		}
+# One control socket per peer, held by the websocket worker: the only process
+# whose event loop outlives a batch. A request worker that started the dial was
+# gone before the peer's hello, so the fast path never became ready and every
+# batch paid the signed HTTP route (the choppy pointer).
+#
+# Signing the handshake is the expensive part (openssl at each end), so it is
+# paid once; frames after it are cheap bytes in order. Nothing is dropped while
+# the dial runs: a batch joins the entry's queue and leaves the moment hello
+# arrives. The queue is bounded and adjacent moves coalesce on the way out, so
+# a slow dial catches up at the pointer's latest position instead of replaying
+# a minute of motion.
+sub remote_input_socket_key($rm) {
+	return ($rm->{'uuid'} || $rm->{'signatorial'} || '') . '|' . ($rm->{'manager'} || '');
+}
+
+# Only the oldest events go when a long dial overflows the queue: a move that
+# has been overtaken is worth less than a fresh key or click.
+sub remote_input_queue($entry, $events) {
+	return 0 unless $entry && ref $entry eq 'HASH';
+	$events = &remote_input_batch($events) unless ref $events eq 'ARRAY';
+	return 0 unless ref $events eq 'ARRAY' && @{$events};
+	my $pending = $entry->{'pending'} ||= [];
+	push @{$pending}, @{$events};
+	my $over = @{$pending} - 480;
+	splice(@{$pending}, 0, $over) if $over > 0;
+	return 1;
+}
+
+# Send what is queued, in order, in batches the peer accepts. A failed send
+# leaves the socket handler to clear it; the queue is drained anyway, so the
+# next dial never carries stale motion.
+sub remote_input_socket_flush($entry) {
+	return 0 unless $entry && $entry->{'ready'} && $entry->{'socket'};
+	my $pending = $entry->{'pending'} || [];
+	return 1 unless @{$pending};
+	my $batch = &remote_input_coalesce([ @{$pending} ]);
+	$entry->{'pending'} = [];
+	my $sent = 0;
+	while (@{$batch}) {
+		my @part = splice(@{$batch}, 0, 120);
+		my $frame = &remote_input_frame({ events => \@part });
+		last unless eval { $entry->{'socket'}->send($frame); 1 };
+		$sent++;
 	}
+	$entry->{'last_send'} = time if $sent;
+	return $sent ? 1 : 0;
+}
+
+# The answer goes to the tab that sent the batch, not to whichever tab owns
+# the socket now, so a reloaded page does not hear another window's result.
+sub remote_input_socket_notify($entry, $result) {
+	return 0 unless $entry && ref $result eq 'HASH';
+	my $dest = $entry->{'browser_tab_id'} || '';
+	return 0 unless $dest;
+	&Websocket::send('server', {
+		%{$result},
+		type => 'remote_input_result',
+		destination => $dest,
+		remote_uuid => $entry->{'uuid'},
+	});
+	return 1;
+}
+
+# Decide on the https manager before it is rewritten to wss: the verified route
+# is the house-CA peer listener, and that is the address the socket must dial.
+# An unverified peer keeps the stored manager and the signed fallback.
+sub remote_input_socket_dial($rm, $key, $entry) {
+	return 0 unless $rm && $entry && !$entry->{'socket'};
 	my $manager = $rm->{'manager'} || '';
 	return 0 unless $manager;
+	my $now = time;
+	return 0 if $entry->{'dialing_at'} && $now - $entry->{'dialing_at'} < 8;
+	return 0 if ($entry->{'failed_until'} || 0) > $now;
+	$entry->{'dialing_at'} = $now;
+	$entry->{'at'} = $now;
+	delete $entry->{'failed_until'};
+	# A dial that hangs can be replaced by a later one. The old callback must not
+	# adopt the new socket or the new timers when it finally answers.
+	my $generation = ++$entry->{'dial_generation'};
 	my $ua = Mojo::UserAgent->new;
-	# Decide on the https manager, before it is rewritten to wss: the verified
-	# route is the house-CA peer listener, and that is the address the socket
-	# must dial. An unverified peer keeps the stored manager and the signed
-	# fallback.
 	my ($secure_manager, $manager_verified) = &subs::peer_secure_url($rm, $manager);
 	if ($manager_verified && &subs::peer_tls_verify($ua)) { $manager = $secure_manager; }
 	else { $ua->insecure(1); }
@@ -870,20 +918,19 @@ sub remote_input_socket_for($rm, $browser_tab_id, $events) {
 	$ua->connect_timeout(4);
 	$ua->inactivity_timeout(20);
 	$ua->on(start => sub { my ($ua, $tx) = @_; &subs::peer_sign_request($tx->req); });
-	$entry = {
-		ua => $ua,
-		uuid => $rm->{'uuid'} || '',
-		browser_tab_id => $browser_tab_id || '',
-		at => time,
-	};
-	$remote_input_ws{$key} = $entry;
+	$entry->{'ua'} = $ua;
 	$ua->websocket($url => sub {
 		my ($ua, $tx) = @_;
+		return unless ($entry->{'dial_generation'} || 0) == $generation;
 		my $socket = ($tx && $tx->is_websocket) ? $tx->res->websocket : undef;
 		unless ($socket) {
-			delete $remote_input_ws{$key};
+			$entry->{'dialing_at'} = 0;
+			$entry->{'ready'} = 0;
+			$entry->{'failed_until'} = time + 5;
 			$remote_input_ws_failed{$key} = time + 5;
 			$log->info('remote input socket declined for ' . ($entry->{'uuid'} || '?') . ' code=' . ($tx && $tx->res->code ? $tx->res->code : 'none'));
+			# the queue still has to move while the socket cools off
+			&remote_input_http_flush($entry, $rm);
 			return;
 		}
 		$entry->{'socket'} = $socket;
@@ -902,56 +949,158 @@ sub remote_input_socket_for($rm, $browser_tab_id, $events) {
 		# machine or a cold TLS handshake can take longer than two seconds. A
 		# timeout here used to leave a trusted peer on the signed HTTP path for a
 		# minute, which reads as "it worked, then stopped".
-		my $timer = Mojo::IOLoop->timer(6 => sub {
+		$entry->{'hello_timer'} = Mojo::IOLoop->timer(6 => sub {
 			return if $hello;
 			my $sock = delete $entry->{'socket'};
 			eval { $sock->finish } if $sock;
-			Mojo::IOLoop->remove(delete $entry->{'ping'}) if $entry->{'ping'};
-			delete $remote_input_ws{$key};
+			Mojo::IOLoop->remove($entry->{'ping'}) if $entry->{'ping'};
+			delete $entry->{'ping'};
+			$entry->{'ready'} = 0;
+			$entry->{'dialing_at'} = 0;
+			$entry->{'failed_until'} = time + 5;
 			$remote_input_ws_failed{$key} = time + 5;
 			$log->info('remote input socket silent for ' . ($entry->{'uuid'} || '?'));
+			&remote_input_http_flush($entry, $rm);
 		});
 		$socket->on(message => sub($socket, $msg) {
 			my $m = eval { decode_json $msg } || {};
 			my $kind = $m->{'t'} || '';
 			if ($kind eq 'hello') {
 				$hello = 1;
-				Mojo::IOLoop->remove($timer) if $timer;
+				Mojo::IOLoop->remove(delete $entry->{'hello_timer'}) if $entry->{'hello_timer'};
 				$entry->{'ready'} = 1;
 				delete $remote_input_ws_failed{$key};
 				$log->info('remote input socket ready for ' . ($entry->{'uuid'} || '?'));
-				my $dest = $entry->{'browser_tab_id'} || '';
-				if ($dest) {
-					&Websocket::send('server', {
-						type => 'remote_input_result',
-						destination => $dest,
-						ok => 1,
-						backend => $m->{'backend'},
-						screen => $m->{'screen'},
-						remote_uuid => $entry->{'uuid'},
-						socket => 1,
-					});
-				}
+				&remote_input_socket_notify($entry, {
+					ok => 1,
+					socket => 1,
+					backend => $m->{'backend'},
+					screen => $m->{'screen'},
+					caps => $m->{'caps'},
+				});
+				# what was held while dialling goes now, in order
+				&remote_input_socket_flush($entry);
 			}
 			elsif ($kind eq 'clipboard') {
-				my $dest = $entry->{'browser_tab_id'} || '';
-				return unless $dest;
-				&Websocket::send('server', {
-					type => 'remote_input_result',
-					destination => $dest,
+				&remote_input_socket_notify($entry, {
 					ok => 1,
 					clipboard => $m->{'text'},
-					remote_uuid => $entry->{'uuid'},
 				});
 			}
 		});
 		$socket->on(finish => sub {
-			Mojo::IOLoop->remove($timer) if $timer && !$hello;
+			Mojo::IOLoop->remove(delete $entry->{'hello_timer'}) if $entry->{'hello_timer'};
 			Mojo::IOLoop->remove(delete $entry->{'ping'}) if $entry->{'ping'};
-			delete $remote_input_ws{$key};
-			$remote_input_ws_failed{$key} = time + 5 unless $hello;
+			my $was_ready = $entry->{'ready'} ? 1 : 0;
+			delete $entry->{'socket'};
+			$entry->{'ready'} = 0;
+			$entry->{'dialing_at'} = 0;
+			# A clean finish is the peer's release: the next batch may dial at
+			# once, so taking control again does not wait out a cooldown.
+			$entry->{'failed_until'} = $was_ready ? 0 : time + 5;
+			$remote_input_ws_failed{$key} = $entry->{'failed_until'} unless $was_ready;
+			&remote_input_http_flush($entry, $rm) if $entry->{'pending'} && @{$entry->{'pending'}};
 		});
 	});
+	return 1;
+}
+
+# Queue a batch against a peer: send it now if the socket is ready, hold it
+# otherwise. Returns 1 only when the batch left on the socket.
+sub remote_input_socket_for($rm, $browser_tab_id, $events) {
+	my $key = &remote_input_socket_key($rm);
+	my $entry = $remote_input_ws{$key};
+	if ($entry) {
+		$entry->{'browser_tab_id'} = $browser_tab_id if $browser_tab_id;
+		&remote_input_queue($entry, $events);
+		if ($entry->{'ready'} && $entry->{'socket'}) {
+			&remote_input_socket_flush($entry);
+			return 1;
+		}
+		# A dial whose callback never ran must not wedge the fast path forever.
+		# After ten seconds the entry is asked to dial again, subject to its own
+		# cooldown, and the queue is carried in the meantime.
+		my $now = time;
+		if (!$entry->{'dialing_at'} || $now - $entry->{'dialing_at'} > 10) {
+			&remote_input_socket_dial($rm, $key, $entry) unless ($entry->{'failed_until'} || 0) > $now;
+		}
+		return 0;
+	}
+	return 0 if &remote_input_socket_cooling($key);
+	$entry = $remote_input_ws{$key} = {
+		uuid => $rm->{'uuid'} || '',
+		browser_tab_id => $browser_tab_id || '',
+		pending => [],
+		at => time,
+	};
+	&remote_input_queue($entry, $events);
+	&remote_input_socket_dial($rm, $key, $entry);
+	return 0;
+}
+
+# While the socket is dialling, or after the peer refused one, the batch still
+# has to move. This runs in the websocket worker, so an async signed request
+# neither blocks its loop nor dies with a request worker. A fresh dial gets a
+# moment first: the socket is the whole point, and the signed route pays an
+# openssl at each end.
+sub remote_input_http_flush($entry, $rm) {
+	return 0 unless $entry && $rm && $rm->{'manager'};
+	return 0 if $entry->{'ready'} && $entry->{'socket'};
+	return 0 if $entry->{'http_busy'};
+	my $pending = $entry->{'pending'} || [];
+	return 0 unless @{$pending};
+	return 0 if $entry->{'dialing_at'} && time - $entry->{'dialing_at'} < 2;
+	my $ua = $entry->{'http_ua'};
+	unless ($ua) {
+		my $peer = eval { &remote_useragent_maker({ signatorial => $rm->{'signatorial'}, rm => $rm }) };
+		$ua = $peer ? $peer->{'ua'} : undef;
+		return 0 unless $ua;
+		$ua->inactivity_timeout(3);
+		$ua->request_timeout(5);
+		$entry->{'http_ua'} = $ua;
+	}
+	my $batch = &remote_input_coalesce([ @{$pending} ]);
+	$entry->{'pending'} = [];
+	splice(@{$batch}, 120) if @{$batch} > 120;
+	my $events = encode_json($batch);
+	$entry->{'http_busy'} = 1;
+	my $started = eval {
+		$ua->post($rm->{'manager'} . '/manager/remote_input' => form => {
+			signatorial => &subs::signatorial_designer(),
+			events => $events,
+		} => sub {
+			my ($ua, $tx) = @_;
+			$entry->{'http_busy'} = 0;
+			my $res = eval { $tx->result };
+			my $parsed = ($res && $res->is_success) ? eval { decode_json $res->body } : undef;
+			unless (ref $parsed eq 'HASH') {
+				my $status = $res ? $res->code : '';
+				$parsed = { ok => 0, error => 'no reply from ' . ($rm->{'hostname'} || $rm->{'fqdn'} || $rm->{'uuid'} || '') . ($status ? " ($status)" : '') };
+			}
+			$parsed->{'socket'} = 0;
+			&remote_input_socket_notify($entry, $parsed);
+			&remote_input_http_flush($entry, $rm) if $entry->{'pending'} && @{$entry->{'pending'}};
+		});
+	};
+	unless ($started) { $entry->{'http_busy'} = 0; }
+	return $started ? 1 : 0;
+}
+
+# The websocket worker's entry point for one forwarded batch. It owns the
+# control socket, so this is the only place a dial can outlive its caller.
+sub remote_input_worker($req) {
+	return 0 unless ref $req eq 'HASH';
+	my $uuid = $req->{'remote_uuid'} || '';
+	return 0 unless length $uuid;
+	my $rm = &remote_input_machine($uuid);
+	return 0 unless $rm && $rm->{'uuid'} && $rm->{'manager'};
+	my $events = $req->{'events'};
+	$events = eval { decode_json $events } unless ref $events eq 'ARRAY';
+	$events = [] unless ref $events eq 'ARRAY';
+	return 0 unless @{$events};
+	return 1 if &remote_input_socket_for($rm, $req->{'browser_tab_id'}, $events);
+	my $entry = $remote_input_ws{&remote_input_socket_key($rm)};
+	&remote_input_http_flush($entry, $rm) if $entry;
 	return 0;
 }
 
@@ -962,9 +1111,18 @@ sub remote_input_send($data) {
 	my $events = $data->{'events'};
 	$events = encode_json($events) if ref $events eq 'ARRAY';
 	$events = '[]' unless defined $events && length $events;
-	if (&remote_input_socket_for($rm, $data->{'browser_tab_id'}, $events)) {
-		return { ok => 1, queued => 1, socket => 1 };
-	}
+	# The websocket worker is the process whose loop survives this batch, so it
+	# holds the peer's control socket. Forwarding returns false only when no
+	# worker is listening (between boots); then the signed route carries it.
+	my $forwarded = eval {
+		&Websocket::send('server', {
+			type => 'remote_input_exec',
+			remote_uuid => $uuid,
+			browser_tab_id => $data->{'browser_tab_id'},
+			events => $events,
+		});
+	};
+	return { ok => 1, queued => 1, socket => 1 } if $forwarded;
 	my $result = &remote_input_http($rm, $events);
 	$result->{'socket'} = 0 if ref $result eq 'HASH';
 	return $result;

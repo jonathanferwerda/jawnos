@@ -1,0 +1,272 @@
+# tests-for: perl/Websocket.pl lib/JawnOS/Manager/Part28.pm lib/JawnOS/Manager/Core2_worker_boot.pm lib/JawnOS/Manager/Index.pm lib/JawnOS/Manager/Declarations.pm
+# covers:    The remote input control socket is held by the websocket worker.
+#            A request worker's dial callback never ran, so the fast path never
+#            became ready and every batch paid the signed HTTP route. A batch is
+#            now forwarded to the worker as a control frame (never to a page),
+#            queued while the dial runs, and flushed in order when hello
+#            arrives. A refused or silent dial sends the queue over the signed
+#            route instead and tells the tab socket => 0.
+
+use strict;
+use warnings;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use Mojo::JSON qw(encode_json decode_json);
+
+require JawnOS::Manager::Part28;
+
+# The worker answers the tab through Websocket::send. Record the frames and let
+# each case decide whether a listener took the forward.
+{
+	package Websocket;
+	our @sent;
+	our $accepted = 1;
+	sub send {
+		my ($app, $msg) = @_;
+		push @sent, [ $app, $msg ];
+		return $accepted;
+	}
+}
+
+{
+	package FakeUA;
+	sub new { bless { insecure => 0, websockets => [], posts => [] }, shift }
+	sub insecure { $_[0]->{'insecure'} = $_[1] if @_ > 1; $_[0] }
+	sub cookie_jar { $_[0]->{'jar'} ||= {} }
+	sub connect_timeout { $_[0] }
+	sub inactivity_timeout { $_[0] }
+	sub request_timeout { $_[0] }
+	sub on { my ($self, $event, $cb) = @_; $self->{'start'} = $cb if $event eq 'start'; $self }
+	sub websocket {
+		my ($self, $url, $cb) = @_;
+		push @{$self->{'websockets'}}, $url;
+		$self->{'callback'} = $cb;
+		return $self;
+	}
+	sub post {
+		my ($self, @args) = @_;
+		push @{$self->{'posts'}}, [ @args ];
+		return 1;
+	}
+
+	package FakeSocket;
+	sub new { bless { frames => [], handlers => {} }, shift }
+	sub on { my ($self, $event, $cb) = @_; $self->{'handlers'}->{$event} = $cb; $self }
+	sub send { push @{$_[0]->{'frames'}}, $_[1]; return 1 }
+	sub finish { $_[0]->{'finished'} = 1 }
+	sub fire {
+		my ($self, $event, @args) = @_;
+		my $cb = $self->{'handlers'}->{$event};
+		$cb->($self, @args) if $cb;
+		return 1;
+	}
+
+	package FakeRes;
+	sub new { my ($class, %args) = @_; bless { %args }, $class }
+	sub is_websocket { $_[0]->{'websocket'} ? 1 : 0 }
+	sub websocket { $_[0]->{'websocket'} }
+	sub code { $_[0]->{'code'} // 101 }
+	sub is_success { $_[0]->{'success'} ? 1 : 0 }
+	sub body { $_[0]->{'body'} // '{}' }
+
+	package FakeWSX;
+	sub new { my ($class, $socket) = @_; bless { socket => $socket }, $class }
+	sub is_websocket { defined $_[0]->{'socket'} ? 1 : 0 }
+	sub res { FakeRes->new(websocket => $_[0]->{'socket'}, code => ($_[0]->{'socket'} ? 101 : 403)) }
+
+	package FakeHTTPX;
+	sub new { my ($class, $body) = @_; bless { body => $body }, $class }
+	sub result { FakeRes->new(success => 1, body => $_[0]->{'body'}, code => 200) }
+
+	package FakeLog;
+	sub info { }
+	sub error { }
+}
+
+sub read_source {
+	my ($path) = @_;
+	return read_file("$FindBin::Bin/../$path");
+}
+
+# --- the queue carries the events until hello ------------------------------
+{
+	local %Manager::remote_input_ws = ();
+	local %Manager::remote_input_ws_failed = ();
+	local @Websocket::sent = ();
+	my @uas;
+	my @pings;
+	my @timers;
+	my @removed;
+	my $rm = { uuid => 'peer-1', signatorial => 'ab' x 8, manager => 'https://10.0.0.5:45545/manager', hostname => 'Peer' };
+	my $socket = FakeSocket->new;
+	{
+		no warnings 'redefine';
+		local *Mojo::UserAgent::new = sub { my $ua = FakeUA->new; push @uas, $ua; $ua };
+		local *Manager::remote_useragent_maker = sub { undef };
+		local $Manager::log = bless {}, 'FakeLog';
+		local *subs::peer_secure_url = sub { return ('https://10.0.0.5:45551/manager', 1) };
+		local *subs::peer_tls_verify = sub { return 1 };
+		local *subs::signatorial_designer = sub { return 'self-sig' };
+		local *Mojo::IOLoop::timer = sub { push @timers, $_[1]; return 'timer-1' };
+		local *Mojo::IOLoop::recurring = sub { push @pings, $_[1]; return 'ping-1' };
+		local *Mojo::IOLoop::remove = sub { push @removed, $_[1]; return 1 };
+
+		is(Manager::remote_input_socket_for($rm, 'tab-1', encode_json([ { t => 'move_rel', dx => 5, dy => 5 } ])), 0,
+			'the first batch starts the dial instead of using HTTP');
+		is(scalar @uas, 1, 'exactly one dial is started');
+		like($uas[0]->{'websockets'}->[0] // '', qr{^wss://10\.0\.0\.5:45551/manager/remote_input/ws\?signatorial=self-sig$},
+			'the verified peer is dialled on its secure listener');
+		is(Manager::remote_input_socket_for($rm, 'tab-1', encode_json([ { t => 'move_rel', dx => 5, dy => 5 } ])), 0,
+			'a second batch while dialling is held, not dropped');
+
+		my $connect = $uas[0]->{'callback'};
+		$connect->($uas[0], FakeWSX->new($socket));
+		is(scalar @{$socket->{'frames'}}, 0, 'nothing crosses before the peer says hello');
+		is(scalar @timers, 1, 'a hello timeout is armed');
+		is($timers[0], 6, 'at six seconds');
+
+		$socket->fire('message', '{"t":"hello","backend":"xdotool","screen":[1920,1080],"caps":{"pointer":1}}');
+		is(scalar @{$socket->{'frames'}}, 1, 'hello releases the held batch as one frame');
+		my $frame = decode_json($socket->{'frames'}->[0]);
+		is(scalar @{$frame->{'events'}}, 1, 'adjacent relative moves coalesce');
+		is($frame->{'events'}->[0]->{'dx'}, 10, 'with their deltas summed');
+		is($frame->{'events'}->[0]->{'dy'}, 10, 'on both axes');
+		is(scalar @pings, 1, 'and the keepalive starts');
+		is($pings[0], 5, 'every five seconds');
+		is($removed[0], 'timer-1', 'the hello timeout is removed');
+
+		my ($hello) = grep { ($_->[1]->{'type'} // '') eq 'remote_input_result' && $_->[1]->{'socket'} == 1 } @Websocket::sent;
+		ok($hello, 'the tab hears that the socket is ready');
+		is($hello->[1]->{'destination'}, 'tab-1', 'addressed to the sending tab');
+		is($hello->[1]->{'backend'}, 'xdotool', 'with the peer backend');
+		is($hello->[1]->{'caps'}->{'pointer'}, 1, 'and its capabilities');
+
+		is(Manager::remote_input_socket_for($rm, 'tab-1', encode_json([ { t => 'type', s => 'hi' } ])), 1,
+			'with the socket ready a batch leaves immediately');
+		is(scalar @{$socket->{'frames'}}, 2, 'as its own frame');
+		is(decode_json($socket->{'frames'}->[1])->{'events'}->[0]->{'s'}, 'hi', 'with the typed text');
+
+		$socket->fire('message', '{"t":"clipboard","text":"hello"}');
+		my ($clip) = reverse grep { $_->[1]->{'clipboard'} } @Websocket::sent;
+		ok($clip, 'a clipboard answer reaches the tab');
+		is($clip->[1]->{'destination'}, 'tab-1', 'through the tab that sent the batch');
+	}
+}
+
+# --- a refused dial falls back to the signed route -------------------------
+{
+	local %Manager::remote_input_ws = ();
+	local %Manager::remote_input_ws_failed = ();
+	local @Websocket::sent = ();
+	my @uas;
+	my $http_ua = FakeUA->new;
+	my $rm = { uuid => 'peer-2', signatorial => 'cd' x 8, manager => 'https://10.0.0.6:45545/manager', hostname => 'Peer2' };
+	{
+		no warnings 'redefine';
+		local *Mojo::UserAgent::new = sub { my $ua = FakeUA->new; push @uas, $ua; $ua };
+		local *Manager::remote_useragent_maker = sub { return { ua => $http_ua } };
+		local $Manager::log = bless {}, 'FakeLog';
+		local *subs::peer_secure_url = sub { return ('https://10.0.0.6:45551/manager', 1) };
+		local *subs::peer_tls_verify = sub { return 1 };
+		local *subs::signatorial_designer = sub { return 'self-sig' };
+		local *Mojo::IOLoop::timer = sub { return 'timer-x' };
+		local *Mojo::IOLoop::recurring = sub { return 'ping-x' };
+		local *Mojo::IOLoop::remove = sub { return 1 };
+
+		is(Manager::remote_input_socket_for($rm, 'tab-2', encode_json([ { t => 'wheel', dy => -1 } ])), 0,
+			'the first batch dials');
+		my $connect = $uas[0]->{'callback'};
+		$connect->($uas[0], FakeWSX->new(undef));
+		is(scalar @{$http_ua->{'posts'}}, 1, 'a refused socket sends the held batch over the signed route');
+		my $form = $http_ua->{'posts'}->[0]->[2];
+		is($form->{'events'}, encode_json([ { t => 'wheel', dy => -1 } ]), 'with the queued events');
+
+		my $answer = $http_ua->{'posts'}->[0]->[3];
+		$answer->($http_ua, FakeHTTPX->new('{"ok":1,"applied":1,"backend":"xdotool"}'));
+		my ($result) = reverse grep { ($_->[1]->{'type'} // '') eq 'remote_input_result' } @Websocket::sent;
+		ok($result, 'the tab hears the fallback result');
+		is($result->[1]->{'socket'}, 0, 'and knows the socket is not carrying input');
+		is($result->[1]->{'applied'}, 1, 'with what the peer applied');
+	}
+}
+
+# --- the batch is forwarded as a control frame, never as a page frame ------
+{
+	local @Websocket::sent = ();
+	local $Websocket::accepted = 1;
+	local *Manager::remote_input_machine = sub { return { uuid => 'peer-3', manager => 'https://10.0.0.7:45545/manager' } };
+	local *Manager::remote_input_http = sub { die 'the forward succeeded; HTTP must not run' };
+	my $result = Manager::remote_input_send({
+		uuid => 'peer-3', browser_tab_id => 'tab-3',
+		events => [ { t => 'move_rel', dx => 1, dy => 2 } ],
+	});
+	is($result->{'queued'}, 1, 'a forwarded batch is queued for the worker');
+	is($result->{'socket'}, 1, 'on the socket path');
+	my ($forward) = @Websocket::sent;
+	is($forward->[0], 'server', 'the worker bus takes it');
+	is($forward->[1]->{'type'}, 'remote_input_exec', 'as a control frame');
+	is($forward->[1]->{'remote_uuid'}, 'peer-3', 'for the selected peer');
+	is($forward->[1]->{'browser_tab_id'}, 'tab-3', 'and names the tab that sent it');
+	is($forward->[1]->{'events'}, encode_json([ { t => 'move_rel', dx => 1, dy => 2 } ]), 'the batch travels as JSON');
+}
+
+# --- no worker listening means the signed route, reported as socket 0 ------
+{
+	local @Websocket::sent = ();
+	local $Websocket::accepted = 0;
+	local *Manager::remote_input_machine = sub { return { uuid => 'peer-4', manager => 'https://10.0.0.8:45545/manager' } };
+	local *Manager::remote_input_http = sub { return { ok => 1, applied => 1, backend => 'dotool' } };
+	my $result = Manager::remote_input_send({ uuid => 'peer-4', events => [ { t => 'key', k => 'a' } ] });
+	is($result->{'socket'}, 0, 'the signed route is reported as socket 0');
+	is($result->{'applied'}, 1, 'and its answer is passed through');
+}
+
+# --- the worker entry point passes the batch to the queue ------------------
+{
+	local %Manager::remote_input_ws = ();
+	local %Manager::remote_input_ws_failed = ();
+	my @got;
+	my @flushed;
+	{
+		no warnings 'redefine';
+		local *Manager::remote_input_machine = sub { return { uuid => 'peer-5', manager => 'https://10.0.0.9:45545/manager' } };
+		local *Manager::remote_input_socket_for = sub { my ($rm, $tab, $events) = @_; push @got, [ $tab, $events ]; return 1 };
+		local *Manager::remote_input_http_flush = sub { push @flushed, $_[0]; return 1 };
+		is(Manager::remote_input_worker({ remote_uuid => 'peer-5', browser_tab_id => 'tab-5', events => '[{"t":"key","k":"b"}]' }), 1,
+			'the worker accepts the forwarded batch');
+		is($got[0]->[0], 'tab-5', 'the tab is carried through');
+		is($got[0]->[1]->[0]->{'k'}, 'b', 'and the decoded events');
+		is(scalar @flushed, 0, 'a ready socket needs no HTTP fallback');
+	}
+}
+
+# --- the queue is bounded, and the newest events survive -------------------
+{
+	local %Manager::remote_input_ws = ();
+	my $entry = $Manager::remote_input_ws{'peer-6'} = { pending => [] };
+	my @events = map { { t => 'move_rel', dx => 1, dy => 0 } } 1 .. 700;
+	Manager::remote_input_queue($entry, \@events);
+	is(scalar @{$entry->{'pending'}}, 480, 'a long dial cannot grow the queue without bound');
+	is($entry->{'pending'}->[-1]->{'dx'}, 1, 'the newest event is kept');
+}
+
+# --- the source wiring ------------------------------------------------------
+{
+	my $websocket = read_source('perl/Websocket.pl');
+	my $boot = read_source('lib/JawnOS/Manager/Core2_worker_boot.pm');
+	my $part28 = read_source('lib/JawnOS/Manager/Part28.pm');
+
+	like($websocket, qr/sub send\(\) \{.*?remote_input_exec.*?return &subs::unix_socket_sender.*?database_grabber/s,
+		'the sender returns a control frame to the websocket worker before any page delivery');
+	like($boot, qr/remote_input_exec.*?Manager::remote_input_worker.*?next;/s,
+		'the websocket worker claims the frame and does not push it to a page');
+	like($part28, qr/sub remote_input_send.*?Websocket::send\('server'.*?remote_input_exec.*?remote_input_http\(/s,
+		'remote_input_send forwards first and falls back to HTTP only after');
+	like($part28, qr/'remote input socket ready for '/, 'the ready log line is kept for the live check');
+}
+
+done_testing();

@@ -61,6 +61,22 @@ sub console_command {
 
 sub send() {
 	my ($app,$msg) = @_;
+	# A remote-input batch is a control-plane frame for the websocket worker,
+	# the only process whose loop outlives the batch and can keep a peer's
+	# control socket open. It must never reach a page as a raw frame; the return
+	# says whether a worker took it, so the caller knows when to fall back to
+	# the signed HTTP route.
+	if (ref $msg eq 'HASH' && ($msg->{'type'} || '') eq 'remote_input_exec') {
+		my $wsm = {
+			app => $app,
+			environment => 'manager',
+			type => 'remote_input_exec',
+			remote_input => $msg,
+			uuid => &subs::random_string_creator(10),
+			server_time => &subs::rightNow(),
+		};
+		return &subs::unix_socket_sender(&subs::ws_socket_path($app), $wsm);
+	}
 	my ($db,$database,$sql) = &subs::database_grabber();
 	my $returner;
 	if ($msg->{'console'}) {

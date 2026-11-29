@@ -236,10 +236,18 @@ if ($ENV{PURPOSE} && $ENV{PURPOSE} eq 'websocket') {
                 warn "Worker $$: Failed to parse Sereal: $@";
                 next;
             }
-            next unless ref $wsm eq 'HASH';
-            next if JawnOS::Transport::tcp()
-                && !JawnOS::Transport::token_ok($wsm->{'token'});
-						# The 'device' group is the embedded output bus, not a
+next unless ref $wsm eq 'HASH';
+			next if JawnOS::Transport::tcp()
+				&& !JawnOS::Transport::token_ok($wsm->{'token'});
+			# A remote-input batch was forwarded here by a request worker so
+			# this one can keep the peer's control socket. Handling it in place
+			# means it never travels on to a page as an unknown frame.
+			if (($wsm->{'type'} || '') eq 'remote_input_exec') {
+				eval { &Manager::remote_input_worker($wsm->{'remote_input'}) };
+				$log->error('remote input worker: ' . $@) if $@;
+				next;
+			}
+            			# The 'device' group is the embedded output bus, not a
 						# browser app: deliver to the socket the websocket worker
 						# holds for that chip. No chip connected means nothing goes
 						# out; the caller already chose its HTTP fallback.
