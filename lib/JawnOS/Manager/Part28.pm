@@ -918,11 +918,29 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 	}
 	$ua->connect_timeout(4);
 	$ua->inactivity_timeout(20);
-	$ua->on(start => sub { my ($ua, $tx) = @_; &subs::peer_sign_request($tx->req); });
+	$ua->on(start => sub {
+		my ($ua, $tx) = @_;
+		$log->info('remote input socket signing for ' . ($entry->{'uuid'} || '?')) if $log;
+		my $signed = eval { &subs::peer_sign_request($tx->req); 1 };
+		$log->info('remote input socket signed for ' . ($entry->{'uuid'} || '?') . ($signed ? '' : ' (' . $@ . ')')) if $log;
+	});
 	$entry->{'ua'} = $ua;
+	# A dial whose callback never runs (a blocked or wedged transaction) must
+	# not hold the queue for the rest of the hold: give up on it and let the
+	# signed route carry what is waiting.
+	$entry->{'dial_timer'} = Mojo::IOLoop->timer(10 => sub {
+		return unless ($entry->{'dial_generation'} || 0) == $generation;
+		return if $entry->{'socket'};
+		delete $entry->{'dial_timer'};
+		$entry->{'dialing_at'} = 0;
+		$entry->{'failed_until'} = time + 5;
+		$log->info('remote input socket dial gave up for ' . ($entry->{'uuid'} || '?')) if $log;
+		&remote_input_http_flush($entry, $rm);
+	});
 	$ua->websocket($url => sub {
 		my ($ua, $tx) = @_;
 		return unless ($entry->{'dial_generation'} || 0) == $generation;
+		Mojo::IOLoop->remove(delete $entry->{'dial_timer'}) if $entry->{'dial_timer'};
 		my $socket = ($tx && $tx->is_websocket) ? $tx->res->websocket : undef;
 		unless ($socket) {
 			$entry->{'dialing_at'} = 0;
@@ -992,6 +1010,7 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 		$socket->on(finish => sub {
 			Mojo::IOLoop->remove(delete $entry->{'hello_timer'}) if $entry->{'hello_timer'};
 			Mojo::IOLoop->remove(delete $entry->{'ping'}) if $entry->{'ping'};
+			Mojo::IOLoop->remove(delete $entry->{'dial_timer'}) if $entry->{'dial_timer'};
 			my $was_ready = $entry->{'ready'} ? 1 : 0;
 			delete $entry->{'socket'};
 			$entry->{'ready'} = 0;
@@ -1003,6 +1022,7 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 			&remote_input_http_flush($entry, $rm) if $entry->{'pending'} && @{$entry->{'pending'}};
 		});
 	});
+	$log->info('remote input socket dial queued for ' . ($entry->{'uuid'} || '?')) if $log;
 	return 1;
 }
 
