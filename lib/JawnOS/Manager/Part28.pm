@@ -935,9 +935,6 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 		$log->info('remote input socket dial gave up for ' . ($entry->{'uuid'} || '?')) if $log;
 		&remote_input_http_flush($entry, $rm);
 	});
-	Mojo::IOLoop->timer(2 => sub {
-		$log->info('remote input dial tick for ' . ($entry->{'uuid'} || '?')) if $log;
-	});
 	my $dial_tx = $ua->websocket($dial => sub {
 		my ($ua, $tx) = @_;
 		$log->info('remote input socket answered for ' . ($entry->{'uuid'} || '?') . ' ws=' . ($tx && $tx->is_websocket ? 1 : 0) . ' code=' . ($tx && $tx->res ? ($tx->res->code // 'none') : 'n/a')) if $log;
@@ -1014,6 +1011,7 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 			Mojo::IOLoop->remove(delete $entry->{'ping'}) if $entry->{'ping'};
 			Mojo::IOLoop->remove(delete $entry->{'dial_timer'}) if $entry->{'dial_timer'};
 			my $was_ready = $entry->{'ready'} ? 1 : 0;
+			$log->info('remote input socket closed for ' . ($entry->{'uuid'} || '?') . ($was_ready ? ' (was ready)' : '')) if $log;
 			delete $entry->{'socket'};
 			$entry->{'ready'} = 0;
 			$entry->{'dialing_at'} = 0;
@@ -1023,6 +1021,10 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 			$remote_input_ws_failed{$key} = $entry->{'failed_until'} unless $was_ready;
 			&remote_input_http_flush($entry, $rm) if $entry->{'pending'} && @{$entry->{'pending'}};
 		});
+		# The peer's hello can be written in the same read as the 101, before
+		# this callback attaches on(message). Ask once now that the listener is
+		# attached, and the peer answers on a later read.
+		eval { $socket->send('{"t":"hello"}') };
 	});
 	if ($dial_tx && $dial_tx->can('on')) {
 		$dial_tx->on(connect => sub {

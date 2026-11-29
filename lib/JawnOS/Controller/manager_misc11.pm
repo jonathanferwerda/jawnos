@@ -114,14 +114,22 @@ sub action_35942 {
 	# grant could inject input after the HTTP route had refused it.
 	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'remote_control')) { $c->rendered(403); return; }
 	my $geometry = &remote_input_geometry();
-	$c->send(&remote_input_frame({
+	my $hello = {
 		t => 'hello',
 		backend => &remote_input::backend(),
 		screen => ($geometry ? [ $geometry->[0], $geometry->[1] ] : undef),
 		caps => &remote_input::capabilities(),
-	}));
+	};
+	$c->send(&remote_input_frame($hello));
 	$c->on(message => sub($ws, $msg) {
 		my $m = eval { decode_json $msg } || {};
+		# A client that attached its message handler after the 101 asks for the
+		# hello again: the first one can share the upgrade's read and be emitted
+		# before anyone is listening.
+		if (($m->{'t'} || '') eq 'hello') {
+			$ws->send(&remote_input_frame($hello));
+			return;
+		}
 		my $events = $m->{'events'};
 		$events = eval { decode_json $events } unless ref $events eq 'ARRAY';
 		return unless ref $events eq 'ARRAY';

@@ -126,14 +126,15 @@ sub read_source {
 
 		my $connect = $uas[0]->{'callback'};
 		$connect->($uas[0], FakeWSX->new($socket));
-		is(scalar @{$socket->{'frames'}}, 0, 'nothing crosses before the peer says hello');
-		is(scalar @timers, 3, 'a dial watchdog, a dial tick and a hello wait are armed');
-		ok((grep { $_ == 10 } @timers), 'the dial itself gives up after ten seconds');
-		ok((grep { $_ == 6 } @timers), 'and hello must arrive within six');
+		is(scalar @{$socket->{'frames'}}, 1, 'the client asks for hello once it is listening');
+		is(decode_json($socket->{'frames'}->[0])->{'t'}, 'hello', 'with the hello request');
+		is(scalar @timers, 2, 'a dial watchdog and a hello wait are armed');
+		is($timers[0], 10, 'the dial itself gives up after ten seconds');
+		is($timers[1], 6, 'and hello must arrive within six');
 
 		$socket->fire('message', '{"t":"hello","backend":"xdotool","screen":[1920,1080],"caps":{"pointer":1}}');
-		is(scalar @{$socket->{'frames'}}, 1, 'hello releases the held batch as one frame');
-		my $frame = decode_json($socket->{'frames'}->[0]);
+		is(scalar @{$socket->{'frames'}}, 2, 'the answer releases the held batch as one more frame');
+		my $frame = decode_json($socket->{'frames'}->[1]);
 		is(scalar @{$frame->{'events'}}, 1, 'adjacent relative moves coalesce');
 		is($frame->{'events'}->[0]->{'dx'}, 10, 'with their deltas summed');
 		is($frame->{'events'}->[0]->{'dy'}, 10, 'on both axes');
@@ -149,8 +150,8 @@ sub read_source {
 
 		is(Manager::remote_input_socket_for($rm, 'tab-1', encode_json([ { t => 'type', s => 'hi' } ])), 1,
 			'with the socket ready a batch leaves immediately');
-		is(scalar @{$socket->{'frames'}}, 2, 'as its own frame');
-		is(decode_json($socket->{'frames'}->[1])->{'events'}->[0]->{'s'}, 'hi', 'with the typed text');
+		is(scalar @{$socket->{'frames'}}, 3, 'as its own frame');
+		is(decode_json($socket->{'frames'}->[2])->{'events'}->[0]->{'s'}, 'hi', 'with the typed text');
 
 		$socket->fire('message', '{"t":"clipboard","text":"hello"}');
 		my ($clip) = reverse grep { $_->[1]->{'clipboard'} } @Websocket::sent;

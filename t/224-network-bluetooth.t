@@ -300,6 +300,9 @@ like($part28, qr/sub remote_input_send[\s\S]{0,900}?remote_input_socket_for[\s\S
 	'the batch dials in the worker that serves the page and falls back to the signed route');
 like($part28, qr/sub remote_input_queue[\s\S]{0,400}?480/,
 	'and is held in a bounded queue until the peer says hello');
+my $remote_route = source('lib/JawnOS/Controller/manager_misc11.pm');
+like($remote_route, qr/\(\$m->\{'t'\} \|\| ''\) eq 'hello'/,
+	'the target answers a hello asked for after the upgrade');
 like($part28, qr/REMOTE_IMAGE_MAX/, 'a clipboard image is bounded');
 like(source('public/js/manager/network/02_tabs_bluetooth_remote.js'), qr/jawnosRemoteInputRelease/,
 	'closing the accordion lets go of the hold');
