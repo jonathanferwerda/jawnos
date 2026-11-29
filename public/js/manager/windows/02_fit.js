@@ -26,7 +26,9 @@ function windowMinimizer(timestamp,app) {
 
 		var tnh = jawnosWindowSizeGet(timestamp, 'h');
 		var tnw = jawnosWindowSizeGet(timestamp, 'w');
-		$('#window_' + timestamp).css({'height': tnh, 'width': tnw });
+		// a phone comes back the glass, not the pixel width it was saved at: that
+		// width is a layout measurement the page zoom would paint past the screen
+		$('#window_' + timestamp).css({'height': tnh, 'width': (windowPhoneChecker() ? '100%' : tnw) });
 		if (typeof jawnosWindowRestoreIn == 'function') { jawnosWindowRestoreIn(win); }
 		if (win.length && typeof windowEventSend == 'function') { windowEventSend('restore', win.attr('app'), win.attr('id')); }
 	}
@@ -539,7 +541,7 @@ function windowDraggable(win) {
 					var tnh = jawnosWindowSizeGet(timestamp, 'h');
 					var tnw = jawnosWindowSizeGet(timestamp, 'w');
 
-					$('#window_' + timestamp).css({'height': tnh, 'width': tnw });
+					$('#window_' + timestamp).css({'height': tnh, 'width': (windowPhoneChecker() ? '100%' : tnw) });
 				}
 				if (typeof markerDragger === 'function') { markerDragger(p.target.id,'stop'); }
 				windowDimensionSetter($('#' + p.target.id));
@@ -776,6 +778,19 @@ function windowViewport() {
 	return { width: Math.round(width), height: Math.round(height) };
 }
 
+// A phone window is the glass, pinned left. Its width is written as a share of
+// the viewport, never a pixel count: the manager page carries its UI zoom on
+// `html` (`zoom: N%`), which scales every pixel length it paints but leaves a
+// percentage measured against the viewport. A width of windowViewport().width
+// px therefore paints at the viewport times the zoom and spills past the right
+// edge - the larger the zoom, the further a window runs off screen. A
+// percentage lands on the glass at every zoom, so every phone fit asks for it.
+function windowPhoneFit(win) {
+	win = (win && win.jquery) ? win : $(win);
+	if (!win.length) { return; }
+	win.css({ 'left': 0, 'width': '100%' });
+}
+
 function windowFit(win) {
 	if (win.length == 0) { return; }
 	// the whole glass already is the viewport, and a clamp here would write a
@@ -785,7 +800,7 @@ function windowFit(win) {
 	var viewW = view.width;
 	var viewH = view.height;
 	if (windowPhoneChecker()) {
-		win.css({ 'left': 0, 'width': viewW });
+		windowPhoneFit(win);
 	}
 	var winLeft = Number(numeral(win.css('left')).format()) || 0;
 	var winTop = Number(numeral(win.css('top')).format()) || 0;
@@ -804,7 +819,7 @@ function windowFit(win) {
 		win.css('top', top_limit + 'px');
 		winTop = top_limit;
 	}
-	if (winLeft + winWidth > viewW) {
+	if (!windowPhoneChecker() && winLeft + winWidth > viewW) {
 		win.width(Math.max(240, viewW - winLeft));
 	}
 	var wanted = parseFloat(win.attr('fit_height')) || 0;

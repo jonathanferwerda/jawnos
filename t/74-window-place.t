@@ -92,6 +92,23 @@ like($fit, qr/var foot = viewH - \(\(typeof windowBottomClearance == 'function'\
 	'but the taskbar strip is a hard edge for every desktop window');
 like($fit, qr/if \(!windowPhoneChecker\(\) && winTop \+ win\.height\(\) > foot\)/,
 	'and a piled window is clamped too, so a saved height cannot run off the bottom');
+
+# --- a phone window is the glass, never a pixel width ------------------------
+# The manager page carries its UI zoom on `html` (`zoom: N%`), which scales
+# every pixel length it paints but leaves a percentage measured against the
+# viewport. A phone fit written as windowViewport().width px therefore paints
+# at the viewport times the zoom and runs off the right edge once the zoom is
+# above 100%.
+like($fit, qr/function windowPhoneFit\(win\) \{[\s\S]{0,200}win\.css\(\{ 'left': 0, 'width': '100%' \}\)/,
+	'a phone window is fitted left with a share of the viewport, not a pixel width');
+like($fit, qr/if \(windowPhoneChecker\(\)\) \{\s*windowPhoneFit\(win\);\s*\}/,
+	'and windowFit uses it');
+like($fit, qr/if \(!windowPhoneChecker\(\) && winLeft \+ winWidth > viewW\)/,
+	'so a phone fit never rewrites a pixel width with the edge clamp');
+like($fit, qr/windowPhoneChecker\(\) \? '100%' : tnw/,
+	'a phone window comes back from a minimize the glass, not its saved pixel width');
+like($storage, qr/if \(s\.w\) \{ w\.css\('width', '100%'\); \}/,
+	'and a delayed phone restore keeps its width a share of the glass');
 like($windows, qr/function windowTiledLeave\(win, float\)/, 'a window can leave the tile');
 like($stack, qr/function windowDeckOf\(win\)/, 'a phone window carries the deck it sits in');
 like($stack, qr/function windowStacker\(app, raise\)[\s\S]{0,1200}windowDeckOf\(el\) === deck/,

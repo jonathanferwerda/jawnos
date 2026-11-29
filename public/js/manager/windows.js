@@ -702,7 +702,9 @@ function windowMaker(response, fragment) {
 				else {
 					win.find('.restore_button').show();
 					win.find('.maximize_button').hide();
-					win.width($(window).width());
+					// a share of the viewport, not its pixel width: the page zoom
+					// scales a pixel width past the screen
+					win.css('width', '100%');
 				}
 			}
 			if (numeral(win.css('left')).value() >= numeral($(window).width() - 40 ).value() ) {

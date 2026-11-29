@@ -211,7 +211,9 @@ function windowRetriever(saved) {
 				if (!w.length) { return; }
 				if (s.z) { w.css('z-index', s.z); }
 				if (s.h) { w.css('height', s.h); }
-				if (s.w) { w.css('width', s.w); }
+				// keep the width a share of the glass: the stored value is a layout
+				// pixel measurement the page zoom would stretch past the screen
+				if (s.w) { w.css('width', '100%'); }
 			});
 			if (typeof windowStacker == 'function') { windowStacker(); }
 		}, 1500);
