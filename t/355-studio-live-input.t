@@ -486,6 +486,8 @@ like($studio_js, qr/var listening = engine_path && \(studioEngineListening \|\| 
 	'a restored Monitor stays on the tap until the engine Listen runs');
 like($studio_js, qr/engine_path && \(studioEngineListening/,
 	'a confirmed engine Listen keeps the browser tap off');
+like($studio_js, qr/if \(ch_device && on && studioEngineRecording && studioEngineMonitorArmed\) \{ listening = true; \}/,
+	'an armed engine take keeps the browser tap off for its monitored input');
 like($studio_js, qr/var app_monitor = ch_app && on && !!ch_input;/,
 	'Monitor on an app swaps it to the In chain');
 like($studio_js, qr/var live = \(!ch_drums && ch_app && !app_monitor\) \|\| \(on && !ch_app && !!ch_input && !listening\);/,

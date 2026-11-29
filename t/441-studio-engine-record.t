@@ -89,6 +89,17 @@ unlike($take_channel, qr/studioInputIsApp\(plug\)\) \{ return true/, 'an app inp
 my $start = body($studio, 'studioEngineTakeStart');
 ok(length $start, 'the engine take start is one function');
 like($start, qr/studioEngineTakeListenRelease/, 'a running Listen is released before the take opens the input');
+like($start, qr/if \(typeof studioApplyMonitor === 'function'\) \{ studioApplyMonitor\(\); \}/,
+	'an armed take drops the browser tap at once');
+my $startnow = body($studio, 'studioEngineStartNow');
+like($startnow, qr/if \(typeof studioApplyMonitor === 'function'\) \{ studioApplyMonitor\(\); \}/,
+	'the panel take drops the browser tap at once');
+my $due = body($studio, 'studioEngineCountInDue');
+like(
+	$due,
+	qr/studioEngineTransportStart\(pending\.punch, pending\.staged, true, function \(\) \{[\s\S]{0,200}?studioEngineStartNow\(pending\.punch\)/,
+	'a count-in take starts after the transport is posted, so the engine sees the transport first'
+);
 like($start, qr/tracks_json: JSON\.stringify\(built\.plan\)/, 'the per-track plan rides the take');
 like($start, qr/seconds: 3600/, 'a Record take is not cut off by the ten-second default');
 like($start, qr/monitor_input: monitor \? 'true' : 'false'/, 'the monitored channel arms the take\'s live input');

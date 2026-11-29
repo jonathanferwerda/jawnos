@@ -170,6 +170,52 @@ var list = two.monitor_tracks ? JSON.parse(two.monitor_tracks) : null;
 ok(list && list.length === 2 && list[0] === 0 && list[1] === 1,
 	'two monitored tracks travel as a list (got ' + two.monitor_tracks + ')');
 
+// --- an engine take owns the monitored input -------------------------------
+// Monitor on a device normally keeps the browser tap off while the engine's
+// Listen is confirmed. A take stops that Listen and arms the live input itself,
+// so the tap must stay off during the take or the same guitar is heard twice.
+// A refused take leaves recording false, so the browser recorder's tap returns.
+values['#studio_monitor_backend'] = 'engine';
+sandbox.studioAudioBackend = function () { return 'engine'; };
+sandbox.studioEngineAvailable = true;
+sandbox.studioEngineListening = false;
+sandbox.studioListenActive = false;
+sandbox.studioChannelInput = function () { return { type: 'usermedia', av: 'a', input: 1 }; };
+sandbox.studioInputIsApp = function () { return false; };
+sandbox.studioInputIsDevice = function () { return true; };
+sandbox.studioInputListenChannel = function () { return 1; };
+sandbox.studioMonitoredChannels = function () {
+	var found = [];
+	if (sandbox.mixer && sandbox.mixer.monitor) {
+		for (var ch in sandbox.mixer.monitor) { if (sandbox.mixer.monitor[ch]) { found.push(String(ch)); } }
+	}
+	return found;
+};
+sandbox.studioAudio.channels = { 1: { live: { gain: { value: 0 } }, monGain: { gain: { value: 0 } } } };
+sandbox.mixer = { monitor: { 1: 1 } };
+sandbox.studioEngineRecording = false;
+sandbox.studioEngineMonitorArmed = false;
+sandbox.studioApplyMonitor(false);
+ok(sandbox.studioAudio.channels[1].live.gain.value === 1,
+	'the browser tap is the monitor while no take records');
+sandbox.studioEngineRecording = true;
+sandbox.studioEngineMonitorArmed = true;
+sandbox.studioApplyMonitor(false);
+ok(sandbox.studioAudio.channels[1].live.gain.value === 0,
+	'the engine take\'s armed live input keeps the browser tap off');
+sandbox.mixer = { monitor: { 1: 0 } };
+sandbox.studioEngineMonitorArmed = false;
+sandbox.studioApplyMonitor(false);
+ok(sandbox.studioAudio.channels[1].live.gain.value === 0,
+	'Monitor off during the take leaves the browser tap off');
+sandbox.mixer = { monitor: { 1: 1 } };
+sandbox.studioEngineRecording = false;
+sandbox.studioApplyMonitor(false);
+ok(sandbox.studioAudio.channels[1].live.gain.value === 1,
+	'a refused take hands the browser tap back to the recorder');
+// The direct-USB tests below read the picker's saved value.
+values['#studio_monitor_backend'] = 'usb';
+
 // The direct-USB listen's plan: the input channel, the track's pedals with
 // their values, a bypassed pedal, and the song's rack with its footswitches.
 sandbox.mixer = { admin: { master: [] } };

@@ -840,6 +840,11 @@ function studioApplyMonitor(from_user, force_tap_device) {
 		var engine_path = !!(ch_device && ch_listen <= 1 && (picked_native || nativeish)
 			&& listen_channels.length > 0);
 		var listening = engine_path && (studioEngineListening || studioListenActive || from_user);
+		// While an engine take records with its live input armed, the take's own
+		// monitor is what the device hears. The browser tap must stay off or the
+		// same guitar is heard twice. A refused take leaves studioEngineRecording
+		// false, so the browser recorder still gets its capture.
+		if (ch_device && on && studioEngineRecording && studioEngineMonitorArmed) { listening = true; }
 		// An app is live through the channel output while it is patched; Monitor
 		// swaps it to the In chain, the signal the take records. A device joins
 		// the same output only while Monitor is on and the engine is not listening.
@@ -1628,8 +1633,11 @@ function studioEngineCountInDue() {
 	// The transport owns the output and its click from here, so the browser's
 	// take audio and click stop; the take records without a click of its own.
 	mixer['time']['status'] = 'play';
-	studioEngineTransportStart(pending.punch, pending.staged, true);
-	studioEngineStartNow(pending.punch);
+	// The take records beside the transport, so the transport start is posted
+	// first; the take follows it or starts on its own if the engine refuses.
+	studioEngineTransportStart(pending.punch, pending.staged, true, function () {
+		studioEngineStartNow(pending.punch);
+	});
 	studioClockStart(pending.punch, true);
 }
 
@@ -1733,6 +1741,9 @@ function studioEngineStartNow(punch) {
 			if (typeof studioFlushClicks === 'function') { studioFlushClicks(); }
 			studioEngineInputRows();
 			studioEngineRender(data);
+			// The take's own monitor owns the input now; drop the browser tap at
+			// once rather than at the next status poll.
+			if (typeof studioApplyMonitor === 'function') { studioApplyMonitor(); }
 			studioEnginePollStart();
 			studioEngineStatus();
 		},
@@ -1996,6 +2007,9 @@ function studioEngineTakeStart(takes, punch, done) {
 				if (typeof studioFlushClicks === 'function') { studioFlushClicks(); }
 				studioEnginePollStart();
 				studioEngineRender(data);
+				// The take's own monitor owns the input now; drop the browser tap at
+				// once rather than at the next status poll.
+				if (typeof studioApplyMonitor === 'function') { studioApplyMonitor(); }
 				studioAudioPathRender();
 				if (done) { done(true); }
 			},

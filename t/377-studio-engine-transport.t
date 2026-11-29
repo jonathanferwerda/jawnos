@@ -496,6 +496,16 @@ like(
 	qr/sub audio_engine_listen_stop[\s\S]{0,220}cmd => 'listen', action => 'stop'/,
 	'the client sends the listen-specific stop'
 );
+like(
+	$controller,
+	qr/\$action eq 'start'[\s\S]{0,700}?audio_engine_listen_stop[\s\S]{0,400}?audio_engine_transport\(\$action, \$fields\)/,
+	'Play stops a standalone Listen before starting the transport'
+);
+like(
+	$controller,
+	qr/\$playing[\s\S]{0,200}?listen_stop\(\) \} unless \$playing/,
+	'and a transport already playing only retunes, leaving a riding Listen alone'
+);
 
 # --- the browser follows the engine clock and never doubles the click --------
 my $transport_js = read_file("$root/public/js/manager/studio/01_transport.js");
@@ -509,6 +519,18 @@ unlike(
 	'an engine take no longer blocks the transport'
 );
 like($transport_js, qr/function studioEngineTransportStart/, 'the browser can start the engine transport');
+like($transport_js, qr/function studioEngineTransportListenRelease/, 'the page releases a standalone Listen for the transport');
+like(
+	$transport_js,
+	qr/studioEngineTransportListenRelease\(function \(\) \{[\s\S]{0,200}?studioEngineTransportPost\('start'/,
+	'and starts only after the release answers'
+);
+like($transport_js, qr/function studioEngineTransportListenRestart/, 'then re-arms the same Listen on the running transport');
+like(
+	$transport_js,
+	qr/function studioEngineTransportAnswer[\s\S]{0,700}?studioEngineTransportListenRestart\(\)/,
+	'a refused or accepted start restores the monitor'
+);
 like(
 	$transport_js,
 	qr/function studioEngineTransportStart[\s\S]{0,700}!studioEngineTransportReady\(\)[\s\S]{0,500}engine_transport'\]\)[\s\S]{0,300}studioEngineTransportStop\(\)/,
@@ -534,7 +556,7 @@ like(
 );
 like(
 	$transport_js,
-	qr/function studioEngineTransportAnswer[\s\S]{0,300}studioEngineTransportDrop\(\)/,
+	qr/function studioEngineTransportAnswer[\s\S]{0,500}?studioEngineTransportDrop\(\)/,
 	'a refused start/seek falls back to the browser clock'
 );
 like(
@@ -837,8 +859,8 @@ like(
 );
 like(
 	$studio_js,
-	qr/studioEngineTransportStart\(pending\.punch, pending\.staged, true\)/,
-	'the transport starts on the same punch-in beat as the take'
+	qr/studioEngineTransportStart\(pending\.punch, pending\.staged, true, function \(\) \{/,
+	'the transport starts on the same punch-in beat, and the take follows it'
 );
 
 my $markup = read_file("$root/templates/studio/markup.html.ep");

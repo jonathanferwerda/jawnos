@@ -1695,6 +1695,16 @@ sub action_44033 {
 		$c->render(json => { ok => 0, error => $error }, status => 400);
 		return;
 	}
+	if ($action eq 'start') {
+		# Play needs the output a standalone Listen owns. A Listen already riding
+		# a playing transport is left alone: that start only retunes it. The page
+		# re-arms its Listen on the running transport; the engine's own answer is
+		# still the one relayed below.
+		my $current = &JawnOS::Audio::Engine::audio_engine_transport('status');
+		my $playing = (ref $current eq 'HASH' && ref $current->{'transport'} eq 'HASH'
+			&& ($current->{'transport'}{'state'} // '') eq 'playing');
+		eval { &JawnOS::Audio::Engine::audio_engine_listen_stop() } unless $playing;
+	}
 	$c->render(json => &JawnOS::Audio::Engine::audio_engine_transport($action, $fields));
 	return;
 }

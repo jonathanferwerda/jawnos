@@ -880,6 +880,79 @@ function studioEngineTransportPost(action, fields, done) {
 	});
 }
 
+// A standalone Listen owns the output the engine transport needs. Starting
+// playback stops it and re-arms it once the transport answers: a Listen may
+// ride a running transport, so the person keeps hearing the monitored input
+// through the interface the song now plays through. The page's Monitor state
+// stays up throughout; only the engine's owner of the output changes. A monitor
+// on another backend (the app's USB path) is not the house engine's, so it is
+// left alone.
+var studioEngineTransportListenOwed = false;
+
+// The device inputs a standalone Listen is carrying, in the shape
+// studioListenStart wants. A Configure Listen with no track Monitor falls back
+// to the input it names.
+function studioEngineTransportListenTarget() {
+	var actives = (typeof studioMonitoredChannels === 'function') ? studioMonitoredChannels() : [];
+	var channels = [];
+	var first_device = null;
+	$.each(actives, function (i, ch) {
+		var one_input = (typeof studioChannelInput === 'function') ? studioChannelInput(ch) : null;
+		var one_device = !!(one_input && typeof studioInputIsDevice === 'function' && studioInputIsDevice(one_input));
+		var one_listen = (one_device && typeof studioInputListenChannel === 'function')
+			? Number(studioInputListenChannel(one_input)) : 0;
+		if (one_device && one_listen <= 1) {
+			if (first_device === null) { first_device = String(ch); }
+			if (channels.indexOf(one_listen) < 0) { channels.push(one_listen); }
+		}
+	});
+	if (channels.length) { return { channels: channels, first_device: first_device, monitor: true }; }
+	if (typeof studioListenChannel !== 'undefined' && studioListenChannel !== null) {
+		return { channels: [Number(studioListenChannel)], first_device: null, monitor: false };
+	}
+	return { channels: [], first_device: null, monitor: false };
+}
+
+// Stop the standalone Listen before the engine opens its output. The flags stay
+// up: the person still has Monitor on, and studioEngineTransportListenRestart
+// brings the same Listen back when the start has answered.
+function studioEngineTransportListenRelease(done) {
+	var backend = (typeof studioMonitorBackend === 'function') ? studioMonitorBackend() : 'engine';
+	if (backend !== 'engine' || typeof studioListenActive === 'undefined' || !studioListenActive) {
+		done();
+		return;
+	}
+	studioEngineTransportListenOwed = true;
+	// The Listen poll would read the engine's idle status during the handover and
+	// clear the Monitor; studioListenStart restarts it with the re-armed Listen.
+	if (typeof studioListenPollStop === 'function') { studioListenPollStop(); }
+	$.ajax({
+		url: '/manager/studio/take',
+		type: 'POST',
+		data: { action: 'listen_stop' },
+		dataType: 'json',
+		// The handover's own answer is the useful one; a failed stop still tries
+		// the transport, and the route stops a stale Listen on its side too.
+		success: function () { done(); },
+		error: function () { done(); }
+	});
+}
+
+// Re-arm the Listen the start took over, now that the transport owns the output
+// (or after a refusal, back on its own output). A Monitor turned off during the
+// handover stays off.
+function studioEngineTransportListenRestart() {
+	if (!studioEngineTransportListenOwed) { return; }
+	studioEngineTransportListenOwed = false;
+	if (typeof studioListenActive === 'undefined' || !studioListenActive
+		|| typeof studioListenStart !== 'function') { return; }
+	var target = studioEngineTransportListenTarget();
+	if (!target.channels.length) { return; }
+	if (typeof studioInputReleaseForMonitor === 'function') { studioInputReleaseForMonitor(); }
+	var wanted = (target.channels.length > 1) ? target.channels : target.channels[0];
+	studioListenStart(false, target.channels[0], target.first_device, target.monitor, wanted);
+}
+
 // Record one engine sample and estimate the clock ratio from the last one. A
 // loop wrap is measured on the loop cycle, so it is never read as a rate jump.
 function studioEngineClockSet(pos, ctxSample, loopStart, loopEnd, latency) {
@@ -925,8 +998,11 @@ function studioEngineClockNow() {
 
 // Start the engine clock at a position, or seek the one already running.
 // Suppressing the browser click starts before the request answers; a refusal
-// clears the flag and re-anchors the browser click immediately.
-function studioEngineTransportStart(pos, ready, exact) {
+// clears the flag and re-anchors the browser click immediately. `follow` runs
+// once the start is on its way: a take that must record beside the transport
+// starts only after it, so the engine sees the transport first.
+function studioEngineTransportStart(pos, ready, exact, follow) {
+	var call_follow = function () { if (typeof follow === 'function') { follow(); } };
 	if (!studioEngineTransportReady()) {
 		// A browser recording takes the clock back. If the engine was already
 		// playing, it must let go: clearing the flag alone would leave it
@@ -934,10 +1010,11 @@ function studioEngineTransportStart(pos, ready, exact) {
 		if (mixer['time']['engine_transport']) { studioEngineTransportStop(); }
 		else { mixer['time']['engine_transport'] = false; }
 		if (typeof studioAudioPathRender === 'function') { studioAudioPathRender(); }
+		call_follow();
 		return;
 	}
-	if (mixer['time'] && mixer['time']['engine_count_in']) { return; }
-	if (studioEngineTransportStarting) { return; }
+	if (mixer['time'] && mixer['time']['engine_count_in']) { call_follow(); return; }
+	if (studioEngineTransportStarting) { call_follow(); return; }
 	var fields = studioEngineTransportFields(pos);
 	// A running engine only needs the new position; tempo and loop ride a
 	// retune `start` from studioEngineTransportSync. A take edit reaches it
@@ -946,6 +1023,7 @@ function studioEngineTransportStart(pos, ready, exact) {
 		// A seek moves the engine's chart with it; the page's highlight reads the
 		// same polled position, so it needs no anchor of its own.
 		studioEngineTransportPost('seek', { position: fields.position }, studioEngineTransportAnswer);
+		call_follow();
 		return;
 	}
 	var plan = ready ? null : studioEngineClipPlan();
@@ -953,6 +1031,7 @@ function studioEngineTransportStart(pos, ready, exact) {
 		// A video take (or one with no length yet) cannot be rendered by the
 		// engine. Keep the whole mix in the browser rather than muting it.
 		mixer['time']['engine_transport'] = false;
+		call_follow();
 		return;
 	}
 	// The engine owns the takes only after every file is staged. The flag goes
@@ -991,17 +1070,36 @@ function studioEngineTransportStart(pos, ready, exact) {
 		if (master.length) { fields.master_json = JSON.stringify(master); }
 		var values = studioEngineMasterValues();
 		if (values.length) { fields.master_values_json = JSON.stringify(values); }
-		studioEngineTransportPost('start', fields, studioEngineTransportAnswer);
+		// A standalone Listen owns the output the transport is about to open.
+		// Hand it over first; the answer re-arms it on the running transport.
+		studioEngineTransportListenRelease(function () {
+			if (!mixer['time']['engine_transport']) {
+				// The Play was cancelled while the Listen was being handed over.
+				studioEngineTransportListenRestart();
+				return;
+			}
+			studioEngineTransportPost('start', fields, studioEngineTransportAnswer);
+			if (typeof follow === 'function') {
+				// The take that follows owns the live input; do not re-arm a Listen
+				// on the transport it is about to record beside.
+				studioEngineTransportListenOwed = false;
+				follow();
+			}
+		});
 	}).catch(function (error) {
 		studioEngineTransportStarting = false;
 		console.log('studio: engine clip staging failed, keeping browser audio', error);
 		studioEngineTransportDrop();
+		call_follow();
 	});
 }
 
 function studioEngineTransportAnswer(data, rttMs) {
 	if (!data || data.ok !== true) {
 		console.log('studio: engine transport refused, using the browser clock', (data && data.error) || '');
+		// The Listen the start took over goes back on its own output; a refused
+		// transport must not leave the monitor silent.
+		studioEngineTransportListenRestart();
 		studioEngineTransportDrop();
 		return;
 	}
@@ -1010,6 +1108,8 @@ function studioEngineTransportAnswer(data, rttMs) {
 	studioFlushSources();
 	studioEngineTransportPollStart();
 	if (data.transport) { studioEngineTransportApply(data.transport, rttMs); }
+	// The transport owns the output now, so the Listen rides it.
+	studioEngineTransportListenRestart();
 	// The Synth app's voices are the engine's own, so hand their channel strip
 	// over once the transport is playing.
 	studioEngineSynthRoutingPost();

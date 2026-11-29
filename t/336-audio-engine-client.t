@@ -411,6 +411,14 @@ sub run_studio_listen {
 	return $fake;
 }
 
+sub run_transport {
+	my (%params) = @_;
+	my $fake = FakeStudioTakeController->new({ %params });
+	Manager::action_44033($fake);
+	$fake->{'status'} = 200 unless defined $fake->{'status'};
+	return $fake;
+}
+
 sub run_sound_param {
 	my (%params) = @_;
 	my $fake = FakeStudioTakeController->new({ %params });
@@ -818,6 +826,38 @@ sub run_sound_param {
 	my $stop = run_take(action => 'stop');
 	is($stop->{'status'}, 200, 'stop is 200');
 	is($stop->{'json'}{'state'}, 'done', 'and relays the final status');
+}
+
+# --- starting playback releases a running Listen ----------------------------
+# A track's Monitor starts the engine Listen, which owns the output; the
+# engine refuses a transport start beside it. Play hands the output over, and a
+# retune of a transport already playing leaves a riding Listen alone.
+{
+	my @order;
+	local *JawnOS::Audio::Engine::audio_engine_transport = sub {
+		my ($action, $fields) = @_;
+		push @order, $action;
+		return { ok => 1, transport => { state => ($action eq 'status' ? 'stopped' : 'playing') } };
+	};
+	local *JawnOS::Audio::Engine::audio_engine_listen_stop = sub {
+		push @order, 'listen_stop';
+		return { ok => 1, state => 'done' };
+	};
+	my $play = run_transport(action => 'start', bpm => '120');
+	is($play->{'status'}, 200, 'a transport start is 200');
+	is_deeply(\@order, [ 'status', 'listen_stop', 'start' ],
+		'a standalone Listen is stopped before the transport starts');
+
+	@order = ();
+	local *JawnOS::Audio::Engine::audio_engine_transport = sub {
+		my ($action, $fields) = @_;
+		push @order, $action;
+		return { ok => 1, transport => { state => 'playing' } };
+	};
+	my $retune = run_transport(action => 'start', bpm => '90');
+	is($retune->{'status'}, 200, 'a retune is 200');
+	is_deeply(\@order, [ 'status', 'start' ],
+		'a retune leaves a riding Listen alone');
 }
 
 # --- a take releases a running Listen ---------------------------------------
