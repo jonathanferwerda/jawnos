@@ -133,9 +133,9 @@ sub read_source {
 		$connect->($uas[1], FakeWSX->new($socket));
 		is(scalar @{$socket->{'frames'}}, 1, 'the client asks for hello once it is listening');
 		is(decode_json($socket->{'frames'}->[0])->{'t'}, 'hello', 'with the hello request');
-		is(scalar @timers, 2, 'a dial watchdog and a hello wait are armed');
-		is($timers[0], 10, 'the dial itself gives up after ten seconds');
-		is($timers[1], 6, 'and hello must arrive within six');
+		ok((grep { $_ == 10 } @timers), 'the dial gives up after ten seconds');
+		ok((grep { $_ == 6 } @timers), 'and hello must arrive within six');
+		ok((grep { $_ == 1.2 } @timers), 'the next address starts while the first is still connecting');
 
 		$socket->fire('message', '{"t":"hello","backend":"xdotool","screen":[1920,1080],"caps":{"pointer":1}}');
 		is(scalar @{$socket->{'frames'}}, 2, 'the answer releases the held batch as one more frame');
