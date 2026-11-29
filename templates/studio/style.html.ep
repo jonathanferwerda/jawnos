@@ -1745,6 +1745,14 @@
 	}
 	.studio_master_rack::before { left: 2px; }
 	.studio_master_rack::after { right: 2px; }
+	/* The chassis head: Master at the left and, once the chain matches a saved
+	   rack, that rack's name at the right. */
+	.studio_master_head {
+		display: flex;
+		align-items: baseline;
+		gap: 6px;
+		flex: 0 0 auto;
+	}
 	.studio_master_title {
 		flex: 0 0 auto;
 		text-align: center;
@@ -1754,6 +1762,18 @@
 		color: var(--rack-ink-dim);
 		text-shadow: 0 1px 0 #000;
 	}
+	.studio_master_rack_name {
+		flex: 1 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		text-align: right;
+		font-size: 9px;
+		color: var(--rack-ink);
+		text-shadow: 0 1px 0 #000;
+	}
+	.studio_master_rack_name:empty { display: none; }
 	/* The rack's output meter: one segment per LED, lit by 10_master.js from the
 	   destination analyser the mixer already feeds. */
 	.studio_master_meter {
@@ -1918,6 +1938,43 @@
 	}
 	.studio_master_graphic.studio_master_on .studio_master_band_db {
 		color: #7fd39b;
+	}
+	/* The saved-rack group at the foot of the chassis: a name, the list, Save and
+	   Delete, narrow enough for the rack. */
+	.studio_master_presets {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 3px;
+		flex: 0 0 auto;
+		padding-top: 5px;
+		border-top: 1px solid #0d0e10;
+	}
+	.studio_master_presets input,
+	.studio_master_presets select {
+		flex: 1 1 100%;
+		min-width: 0;
+		box-sizing: border-box;
+		font-size: 10px;
+		color: var(--rack-ink);
+		background: #26282c;
+		border: 1px solid #101113;
+		border-radius: 3px;
+	}
+	.studio_master_presets button {
+		flex: 1 1 0;
+		min-width: 0;
+		font-size: 10px;
+		padding: 1px 4px;
+		color: var(--rack-ink);
+		background: linear-gradient(180deg, #3b3d43, #26282c);
+		border: 1px solid #101113;
+		border-radius: 3px;
+	}
+	#studio_master_delete.studio_master_delete_armed {
+		background: var(--runway-bad, #b3453f);
+		border-color: var(--runway-bad, #b3453f);
+		color: #fff;
 	}
 	/* Mastering automation: a measurement mic inside the rack, above the units.
 	   The ten columns mirror the graphic EQ's bands; each column shows the

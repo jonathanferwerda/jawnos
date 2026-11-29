@@ -127,4 +127,29 @@ like($master, qr/function studioMasterMeterStep\(now\)/, 'the meter runs on one 
 like($master, qr/studioMasterMeterStart\(\);/,
 	'a render starts the meter and the studio window gets it for free');
 
+# --- the defaults button and the saved-rack library -------------------------
+like($markup, qr/<%=\s*&subs::ui\('Def'\)\s*%>/, 'the defaults button reads Def so the effect name keeps its room');
+unlike($markup, qr/&subs::ui\('Defaults'\)/, 'the long Defaults label is gone');
+like($markup, qr/id="studio_master_presets"/, 'the rack carries a saved-rack list');
+like($markup, qr/id="studio_master_save_name"/, 'a rack can be named');
+like($markup, qr/id="studio_master_save"/, 'a rack can be saved');
+like($markup, qr/id="studio_master_delete"/, 'a saved rack can be deleted');
+like($markup, qr/id="studio_master_rack_name"/, 'the chassis head can show the rack name');
+like($markup, qr/window\.jawnos_studio_master_racks/, 'the page publishes the saved-rack library');
+like($style, qr/\.studio_master_presets \{/, 'the saved-rack row is styled');
+like($style, qr/\.studio_master_rack_name \{/, 'the rack name in the head is styled');
+
+like($master, qr/function studioMasterRackLibrary\(\)/, 'one reader serves every saved-rack call');
+like($master, qr/var library = window\.jawnos_studio_master_racks;/, 'the library is the page-published array');
+like($master, qr/studioSaveSettings\(\[\{ setting: 'master_racks', value: JSON\.stringify\(studioMasterRackLibrary\(\)\) \}\]\);/,
+	'the library is persisted as the master_racks setting');
+like($master, qr/function studioMasterRackPresetsRefresh\(\)/, 'the saved-rack dropdown has its own refresh');
+like($master, qr/function studioMasterRackSignature\(records\)/, 'one signature compares a rack to a saved one');
+like($master, qr/function studioMasterRackSave\(\)/, 'a rack can be saved');
+like($master, qr/function studioMasterRackLoad\(index\)/, 'a saved rack can be loaded');
+like($master, qr/function studioMasterRackDelete\(\)/, 'a saved rack can be deleted');
+like($master, qr/studioMasterRackPresetsMark/, 'an edit clears the saved name when the chain drifts');
+like($master, qr/#studio_master_presets/, 'the module drives the saved-rack list');
+like($master, qr/#studio_master_rack_name/, 'the module paints the rack name in the head');
+
 done_testing();

@@ -306,13 +306,14 @@ sub person_name_rename {
 	return 1;
 }
 
-# The Studio's saved pedalboard library is one library for the house: a board
-# saved on one machine should appear on every machine. `studio` is otherwise a
-# protected, machine-local app, so only this one setting is shared; `pedal_zoom`
-# and every other studio row stay local.
+# The Studio's saved pedalboard and mastering-rack libraries are one library
+# each for the house: a board or rack saved on one machine should appear on
+# every machine. `studio` is otherwise a protected, machine-local app, so only
+# these two settings are shared; `pedal_zoom` and every other studio row stay
+# local.
 sub studio_shared_setting($app, $setting) {
 	return 0 unless defined $app && defined $setting;
-	return ($app eq 'studio' && $setting eq 'pedalboards') ? 1 : 0;
+	return ($app eq 'studio' && ($setting eq 'pedalboards' || $setting eq 'master_racks')) ? 1 : 0;
 }
 
 # An app setting that is one answer for the whole house, stored on the `all`
@@ -332,11 +333,13 @@ sub house_app_setting($setting) {
 	return scalar grep { $_ eq $setting } @{ &house_app_settings() };
 }
 
-# One library from two: a board is its name, and the copy with the later event
+# One library from two: an entry is its name, and the copy with the later event
 # wins - `used` for a save, `deleted` for a tombstone. A delete outlives a stale
-# copy of the same board, so a machine that still holds the old library cannot
+# copy of the same entry, so a machine that still holds the old library cannot
 # put it back; saving the name again after the delete is a newer event and
-# revives it. Boards are newest-first, the order the page draws.
+# revives it. Entries are newest-first, the order the page draws. The same merge
+# serves the saved pedalboards and the saved mastering racks: both are a list of
+# named copies with a `used` stamp and a tombstone.
 sub studio_pedalboards_merge($left, $right) {
 	my @lists = grep { ref $_ eq 'ARRAY' } ($left, $right);
 	return undef unless @lists;
@@ -420,10 +423,10 @@ sub setting_setter {
 	# it arrived with, so an older build's per-device row cannot take the house
 	# value over.
 	$dev = &warranty_device() if !$sync && (($setting // '') eq 'warranty');
-	# The Studio's pedalboard library is one library for the house, so a local
-	# save lands on the house row every machine reads. A peer replay keeps the
-	# device it arrived with, so an older build's per-device row cannot take the
-	# shared library over.
+	# The Studio's pedalboard and mastering-rack libraries are one library each
+	# for the house, so a local save lands on the house row every machine reads.
+	# A peer replay keeps the device it arrived with, so an older build's
+	# per-device row cannot take the shared library over.
 	$dev = &warranty_device() if !$sync && &studio_shared_setting($app, $setting);
 	# The library is a set of boards, not one opaque value. Merge this write into
 	# the house row by board name and its own `used` stamp, so a stale page or an
@@ -773,8 +776,9 @@ sub setting_grabber {
 	# per-device row is only the fallback, so a machine that has not been migrated
 	# still answers with what it used to hold.
 	my $warranty_house = (($settings->{'setting'} // '') eq 'warranty' && !$device_defined);
-	# The Studio's pedalboard library is one library for the house, like a
-	# warranty, so a read with no device of its own asks the house row.
+	# The Studio's pedalboard and mastering-rack libraries are one library each
+	# for the house, like a warranty, so a read with no device of its own asks
+	# the house row.
 	my $studio_house = (&studio_shared_setting($app, $settings->{'setting'}) && !$device_defined);
 	my $machine = (!$device_defined && !$warranty_house && !$studio_house && &setting_app_is_machine($app));
 	$settings->{'device'} = $settings->{'device'} || ($machine ? &setting_machine_device() : &device_setter());
@@ -1049,14 +1053,20 @@ sub settings_grabber {
 		next unless defined $s->{'setting'};
 		$returner->{$s->{'setting'}} = $s->{'value'};
 	}
-	# The Studio's saved pedalboard library is one library for the house, stored
-	# on the house row (device 'all'). However this machine's class row was read
-	# above, the house row wins for this one key, so settings_grabber({app=>
-	# 'studio'}) shows the same boards on every machine.
+	# The Studio's saved pedalboard and mastering-rack libraries are one library
+	# each for the house, stored on the house row (device 'all'). However this
+	# machine's class row was read above, the house row wins for these keys, so
+	# settings_grabber({app=>'studio'}) shows the same boards and racks on every
+	# machine.
 	if (!$device_defined && ($app // '') eq 'studio'
 		&& (!$settings->{'settings'} || grep { $_ eq 'pedalboards' } @{$settings->{'settings'}})) {
 		my $house = eval { &db_raw('select value from settings where app=? and device=? and setting=?', 'studio', &warranty_device(), 'pedalboards') };
 		$returner->{'pedalboards'} = $house->[-1]->{'value'} if $house && scalar @{$house};
+	}
+	if (!$device_defined && ($app // '') eq 'studio'
+		&& (!$settings->{'settings'} || grep { $_ eq 'master_racks' } @{$settings->{'settings'}})) {
+		my $house = eval { &db_raw('select value from settings where app=? and device=? and setting=?', 'studio', &warranty_device(), 'master_racks') };
+		$returner->{'master_racks'} = $house->[-1]->{'value'} if $house && scalar @{$house};
 	}
 	# A warranty is one value for the house (warranty_device): the house row wins
 	# over this device's legacy one, so the Configure panel shows what every

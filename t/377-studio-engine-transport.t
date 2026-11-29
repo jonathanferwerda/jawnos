@@ -771,12 +771,12 @@ like(
 );
 like(
 	$master_js,
-	qr/function studioMasterSet[\s\S]{0,400}engine_transport'\]\) \{[\s\S]{0,160}studioEngineMasterValuesChanged\(\)/,
+	qr/function studioMasterSet[\s\S]{0,520}engine_transport'\]\) \{[\s\S]{0,160}studioEngineMasterValuesChanged\(\)/,
 	'a transport knob uses the value path, not the engine take\'s param path'
 );
 like(
 	$master_js,
-	qr/function studioMasterToggle[\s\S]{0,600}studioEngineMasterValuesChanged\(\)/,
+	qr/function studioMasterToggle[\s\S]{0,720}studioEngineMasterValuesChanged\(\)/,
 	'a toggle stays a live value update, never a plan rebuild'
 );
 unlike(

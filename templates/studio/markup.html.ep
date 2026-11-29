@@ -6,7 +6,8 @@
 	window.jawnos_studio_master = <%== Mojo::JSON::encode_json($gb::studio->{'master'}) %>;
 	window.jawnos_studio_pedal_art = <%== Mojo::JSON::encode_json({ map { $_->{'name'} => &subs::icon_for('/images/studio/' . $_->{'image'} . '.png') } @{$gb::studio->{'pedals'}} }) %>;
 	window.jawnos_studio_palette_colour = <%== Mojo::JSON::encode_json($gb::studio->{'palette_colour'}) %>;
-	window.jawnos_studio_pedalboards = <%== Mojo::JSON::encode_json(eval { Mojo::JSON::decode_json($settings->{'pedalboards'} || '[]') } || []) %>;</script>
+	window.jawnos_studio_pedalboards = <%== Mojo::JSON::encode_json(eval { Mojo::JSON::decode_json($settings->{'pedalboards'} || '[]') } || []) %>;
+	window.jawnos_studio_master_racks = <%== Mojo::JSON::encode_json(eval { Mojo::JSON::decode_json($settings->{'master_racks'} || '[]') } || []) %>;</script>
 	<audio id="metronome" autoplay style="display:none;"></audio>
 	<%# The selector's box (position, stacking, the window cap that lets a long
 	   list scroll) lives in studio/style so channelSelect() can clamp the same
@@ -360,7 +361,10 @@
 			   far right of the strips and scrolls with them instead of covering
 			   them. %>
 			<div id="studio_master_rack" class="studio_master_rack" hint="<%= &subs::ui('Master effects, after every track') %>">
-				<b class="studio_master_title"><%= &subs::ui('Master') %></b>
+				<span class="studio_master_head">
+					<b class="studio_master_title"><%= &subs::ui('Master') %></b>
+					<span id="studio_master_rack_name" class="studio_master_rack_name" aria-live="polite"></span>
+				</span>
 				<span id="studio_master_meter" class="studio_master_meter" aria-hidden="true">
 					<% for my $led (0 .. 11) { %>
 						<span class="studio_master_led <%= $led < 7 ? 'led_green' : ($led < 10 ? 'led_yellow' : 'led_red') %>" data-led="<%= $led %>"></span>
@@ -407,7 +411,7 @@
 						<span class="studio_master_unit_head">
 							<span class="studio_master_unit_no" aria-hidden="true"><%= sprintf('%02d', $unit) %></span>
 							<button class="studio_master_toggle hover" effect="<%= $m->{'name'} %>" aria-pressed="false" hint="<%= &subs::ui('Turn this mastering effect on or off') %>"><%= &subs::ui($m->{'label'}) %></button>
-							<button class="studio_master_defaults hover" effect="<%= $m->{'name'} %>" hint="<%= &subs::ui('Put this mastering effect back to its defaults') %>"><%= &subs::ui('Defaults') %></button>
+							<button class="studio_master_defaults hover" effect="<%= $m->{'name'} %>" hint="<%= &subs::ui('Put this mastering effect back to its defaults') %>"><%= &subs::ui('Def') %></button>
 						</span>
 						<span class="studio_master_controls">
 							<% foreach my $c ( @{$m->{'controls'}} ) { %>
@@ -440,6 +444,16 @@
 						</span>
 					</div>
 				<% } %>
+				<%# A saved rack is this chain by name. The controls sit at the foot of
+				   the chassis so the effects themselves stay at the top. %>
+				<span class="studio_master_presets" role="group" aria-label="<%= &subs::ui('Saved racks') %>">
+					<input id="studio_master_save_name" class="studio_master_save_name" placeholder="<%= &subs::ui('Rack name') %>" hint="<%= &subs::ui('Name this mastering rack') %>">
+					<select id="studio_master_presets" hint="<%= &subs::ui('Load a saved mastering rack, most recently used first') %>">
+						<option value=""><%= &subs::ui('Saved racks') %></option>
+					</select>
+					<button id="studio_master_save" class="hover" hint="<%= &subs::ui('Save this mastering rack under this name') %>"><%= &subs::ui('Save rack') %></button>
+					<button id="studio_master_delete" class="hover" hint="<%= &subs::ui('Delete this saved mastering rack') %>"><%= &subs::ui('Delete rack') %></button>
+				</span>
 			</div>
 		</div>
 	</div>

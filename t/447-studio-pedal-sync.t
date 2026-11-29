@@ -48,9 +48,10 @@ my $studio_action = flat(sub_source($studio_controller, 'action_28412'));
 ok(length $helper, 'Name.pm defines studio_shared_setting');
 like(
 	$helper,
-	qr/\$app eq 'studio' && \$setting eq 'pedalboards'/,
-	'the helper matches exactly studio/pedalboards'
+	qr/\$app eq 'studio' && \(\$setting eq 'pedalboards' \|\| \$setting eq 'master_racks'\)/,
+	'the helper matches studio/pedalboards or studio/master_racks'
 );
+like($helper, qr/\$setting eq 'master_racks'/, 'the saved mastering racks are shared too');
 unlike($helper, qr/pedal_zoom/, 'pedal_zoom is deliberately not shared');
 
 # --- the per-board merge ----------------------------------------------------
@@ -149,12 +150,27 @@ like(
 	qr/\$returner->\{'pedalboards'\} = \$house->\[-1\]->\{'value'\}/,
 	'the house row wins for pedalboards in settings_grabber'
 );
+like(
+	$multi,
+	qr/&db_raw\('select value from settings where app=\? and device=\? and setting=\?', 'studio', &warranty_device\(\), 'master_racks'\)/,
+	'settings_grabber reads the house mastering-rack row'
+);
+like(
+	$multi,
+	qr/\$returner->\{'master_racks'\} = \$house->\[-1\]->\{'value'\}/,
+	'the house row wins for saved racks in settings_grabber'
+);
 
 # --- the digest treats the shared library as a sync trigger -----------------
 like(
 	$durable,
 	qr/or \(app = 'studio' and setting = 'pedalboards'\)/,
 	'durable_settings_where lets the studio library start a sync'
+);
+like(
+	$durable,
+	qr/or \(app = 'studio' and setting = 'master_racks'\)/,
+	'durable_settings_where lets the saved racks start a sync'
 );
 unlike($durable, qr/studio.*pedal_zoom/s, 'the rest of studio stays out of the digest');
 
@@ -166,8 +182,8 @@ like(
 );
 like(
 	$merge,
-	qr/my \$studio_shared = \(\$studio_setting eq 'pedalboards'\) \? 1 : 0/,
-	'Part17 flags only pedalboards as shared'
+	qr/my \$studio_shared = \(\$studio_setting eq 'pedalboards' \|\| \$studio_setting eq 'master_racks'\) \? 1 : 0/,
+	'Part17 flags the pedalboards and saved racks as shared'
 );
 like(
 	$merge,

@@ -919,27 +919,47 @@ function studioSaveSettings(settings) {
 	// Only a library save can change the dropdown's order; a zoom or capture save
 	// must not move the board the person is looking at.
 	var saved_boards = false;
+	var saved_racks = false;
 	$.each(settings || [], function (i, entry) {
 		if (entry && entry.setting === 'pedalboards') { saved_boards = true; }
+		if (entry && entry.setting === 'master_racks') { saved_racks = true; }
 	});
 	$.ajax({
 		url: '/manager/studio',
 		type: 'GET',
 		data: { timestamp: Date.now(), data: JSON.stringify({ settings: settings }) },
 		success: function (reply) {
-			if (!saved_boards || !reply || !reply.settings || reply.settings.pedalboards === undefined) { return; }
-			var library;
-			try { library = JSON.parse(reply.settings.pedalboards); } catch (e) { return; }
-			if (!library || typeof library.length !== 'number') { return; }
-			var select = $('#studio_board_presets');
-			var chosen_name = select.find('option:selected').text();
-			window.jawnos_studio_pedalboards = library;
-			if (typeof studioBoardPresetsRefresh === 'function') { studioBoardPresetsRefresh(); }
-			// The merged order may differ; keep the same board selected by name.
-			if (chosen_name) {
-				select.find('option').each(function () {
-					if ($(this).text() === chosen_name) { select.val($(this).val()); return false; }
-				});
+			if (!reply || !reply.settings) { return; }
+			if (saved_boards && reply.settings.pedalboards !== undefined) {
+				var library;
+				try { library = JSON.parse(reply.settings.pedalboards); } catch (e) { library = null; }
+				if (library && typeof library.length === 'number') {
+					var select = $('#studio_board_presets');
+					var chosen_name = select.find('option:selected').text();
+					window.jawnos_studio_pedalboards = library;
+					if (typeof studioBoardPresetsRefresh === 'function') { studioBoardPresetsRefresh(); }
+					// The merged order may differ; keep the same board selected by name.
+					if (chosen_name) {
+						select.find('option').each(function () {
+							if ($(this).text() === chosen_name) { select.val($(this).val()); return false; }
+						});
+					}
+				}
+			}
+			if (saved_racks && reply.settings.master_racks !== undefined) {
+				var racks;
+				try { racks = JSON.parse(reply.settings.master_racks); } catch (e) { racks = null; }
+				if (!racks || typeof racks.length !== 'number') { return; }
+				var rack_select = $('#studio_master_presets');
+				var rack_name = rack_select.find('option:selected').text();
+				window.jawnos_studio_master_racks = racks;
+				if (typeof studioMasterRackPresetsRefresh === 'function') { studioMasterRackPresetsRefresh(); }
+				// The merged order may differ; keep the same rack selected by name.
+				if (rack_name) {
+					rack_select.find('option').each(function () {
+						if ($(this).text() === rack_name) { rack_select.val($(this).val()); return false; }
+					});
+				}
 			}
 		}
 	});

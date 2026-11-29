@@ -356,12 +356,13 @@ sub merge_table_rows {
 									# protected app (`__president` and `utility_controller` included).
 									my $cards_setting = (($r->{'app'} // '') eq 'cards') ? ($r->{'setting'} // '') : '';
 									my $cards_shared = $cards_setting =~ /^(?:mode|variant|day|week|month|year|free|cycle|spread|all)$/ ? 1 : 0;
-									# The Studio's saved pedalboard library is one library for the house,
-									# like the tarot draw lists. Let only `pedalboards` leave `studio`'s
-									# local protection; the zoom, the selection and every other studio row
-									# stay on this machine.
+									# The Studio's saved pedalboard and mastering-rack libraries are one
+									# library each for the house, like the tarot draw lists. Let only
+									# `pedalboards` and `master_racks` leave `studio`'s local protection;
+									# the zoom, the selection and every other studio row stay on this
+									# machine.
 									my $studio_setting = (($r->{'app'} // '') eq 'studio') ? ($r->{'setting'} // '') : '';
-									my $studio_shared = ($studio_setting eq 'pedalboards') ? 1 : 0;
+									my $studio_shared = ($studio_setting eq 'pedalboards' || $studio_setting eq 'master_racks') ? 1 : 0;
 									# The clothesline is one line for the House. Its rail, head switches
 									# and every app's hang are written on the house row; let those
 									# through even though `__president` is protected, while the rest of

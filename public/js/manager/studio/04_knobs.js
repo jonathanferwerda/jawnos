@@ -821,6 +821,8 @@ function studioRetriever() {
 			return { name: name, on: false };
 		}));
 	}
+	// The saved-rack list names the chain a song opened with when it matches.
+	if (typeof studioMasterRackPresetsRefresh === 'function') { studioMasterRackPresetsRefresh(); }
 
 	// The drum chart, keys, loop, mutes and MIDI input are the song's too; a
 	// cleared chart is valid and restores as silence.

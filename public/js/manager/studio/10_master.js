@@ -153,6 +153,7 @@ function studioMasterSet(name, control, value) {
 	ins.set(control, value);
 	studioMasterRender();
 	studioSaver();
+	if (typeof studioMasterRackPresetsMark === 'function') { setTimeout(studioMasterRackPresetsMark, 0); }
 	// The engine transport owns the clip mix: a knob is a value-only plan
 	// update, never the take's param path. Both paths stay separate.
 	if (mixer['time'] && mixer['time']['engine_transport']) {
@@ -169,6 +170,7 @@ function studioMasterToggle(name, on) {
 	if (ins.setBypass) { ins.setBypass(!on); }
 	studioMasterRender();
 	studioSaver();
+	if (typeof studioMasterRackPresetsMark === 'function') { setTimeout(studioMasterRackPresetsMark, 0); }
 	// The engine keeps the insert in the rack and flips its bypass between
 	// blocks: a stomp is a value-only update, never a plan rebuild (which would
 	// stop the strips and gap the song). The transport takes the whole value list
@@ -340,6 +342,241 @@ $(document).on('dblclick', '.studio_master_control', function (e) {
 	studioMasterSet(name, input.attr('control'), studioMasterDefault(ins, input));
 	studioMasterRender();
 });
+
+// ===========================================================================
+// Saved mastering racks
+// ===========================================================================
+// A saved rack is a named copy of the master chain: every effect's footswitch
+// and every control, in chain order. It is kept in the studio's settings like
+// the pedalboard library, so a rack saved here can be recalled in another song.
+// The list is newest-used first, both when it is read and after every save or
+// load, so the dropdown's indices are stable and its order means what it says.
+
+function studioMasterRackLibrary() {
+	var library = window.jawnos_studio_master_racks;
+	if (!library || typeof library.length !== 'number') {
+		library = [];
+		window.jawnos_studio_master_racks = library;
+	}
+	return library;
+}
+
+function studioMasterRackSort(library) {
+	library.sort(function (a, b) {
+		return (Number(b && b.used) || 0) - (Number(a && a.used) || 0);
+	});
+	return library;
+}
+
+function studioMasterRackPersist() {
+	studioSaveSettings([{ setting: 'master_racks', value: JSON.stringify(studioMasterRackLibrary()) }]);
+}
+
+// The rack the page shows: on a controller that is the peer's records, exactly
+// as a saved board captures the peer's chain rather than this machine's copy.
+function studioMasterRackCapture() {
+	if (typeof studioRemoteTarget !== 'undefined' && studioRemoteTarget) {
+		var state = (typeof studioRemoteLastState !== 'undefined') ? studioRemoteLastState : null;
+		return (state && state.master) ? state.master : [];
+	}
+	return (typeof studioMasterSave === 'function') ? (studioMasterSave() || []) : [];
+}
+
+// A rack compares by name, footswitch and values, whatever order the value keys
+// were written in, so the dropdown can tell that the rack on screen is saved.
+function studioMasterRackSignature(records) {
+	return JSON.stringify((records || []).map(function (item) {
+		var controls = {};
+		var source = (item && item.controls) || {};
+		Object.keys(source).sort().forEach(function (key) { controls[key] = String(source[key]); });
+		return { name: String((item && item.name) || ''), on: (item && item.on) ? 1 : 0, controls: controls };
+	}));
+}
+
+// The chassis head shows the saved rack's name while the chain still matches it.
+function studioMasterRackNamePaint() {
+	var select = $('#studio_master_presets');
+	var label = $('#studio_master_rack_name');
+	if (!select.length || !label.length) { return; }
+	var chosen = String(select.val() || '');
+	label.text(chosen === '' ? '' : String(select.find('option:selected').text() || ''));
+}
+
+function studioMasterRackPresetsRefresh() {
+	var select = $('#studio_master_presets');
+	if (!select.length) { return; }
+	var chosen = select.val();
+	var library = studioMasterRackLibrary();
+	var current = studioMasterRackSignature(studioMasterRackCapture());
+	var match = '';
+	select.empty();
+	select.append($('<option></option>').attr('value', '').text(studioLayoutText('Saved racks')));
+	library.forEach(function (item, index) {
+		if (!item || !item.name || item.deleted) { return; }
+		var value = String(index);
+		select.append($('<option></option>').attr('value', value).text(item.name));
+		if (!match && studioMasterRackSignature(item.rack || []) === current) { match = value; }
+	});
+	var keep = (chosen !== null && chosen !== undefined && select.find('option[value="' + chosen + '"]').length) ? String(chosen) : '';
+	if (keep !== '' && studioMasterRackSignature((library[keep] && library[keep].rack) || []) !== current) { keep = ''; }
+	if (keep === '' && match !== '') { keep = match; }
+	if (keep !== '') { select.val(keep); }
+	studioMasterRackNamePaint();
+}
+
+// A saved rack's name is only true while the chain still matches it. After an
+// edit, drop the selection back to the prompt until it matches again.
+function studioMasterRackPresetsMark() {
+	var select = $('#studio_master_presets');
+	if (!select.length) { return; }
+	var chosen = String(select.val() || '');
+	if (chosen === '') { studioMasterRackNamePaint(); return; }
+	var preset = studioMasterRackLibrary()[chosen];
+	if (!preset || preset.deleted || studioMasterRackSignature(preset.rack || []) !== studioMasterRackSignature(studioMasterRackCapture())) {
+		select.val('');
+	}
+	studioMasterRackNamePaint();
+}
+
+// A loaded rack is the song's rack now: persist the song and move the live
+// engine with it. The transport takes the whole value list; a take or a listen
+// posts each slot the way a single knob or stomp would.
+function studioMasterRackSync() {
+	if (typeof studioSaver === 'function') { studioSaver(); }
+	if (mixer['time'] && mixer['time']['engine_transport']) {
+		if (typeof studioEngineMasterValuesChanged === 'function') { studioEngineMasterValuesChanged(); }
+		return;
+	}
+	var records = studioMasterRackCapture();
+	records.forEach(function (record) {
+		if (!record || !record.name) { return; }
+		if (typeof studioEngineMasterBypass === 'function') { studioEngineMasterBypass(record.name, !record.on); }
+		if (!record.on) { return; }
+		$.each(record.controls || {}, function (control, value) {
+			if (studioEffectNumber(value) === null) { return; }
+			if (typeof studioEngineMasterParam === 'function') { studioEngineMasterParam(record.name, control, value); }
+		});
+	});
+}
+
+// A controller cannot hear its own rack, so a load is sent to the machine it
+// controls as one command per moved slot, exactly as a manual press would be.
+function studioMasterRackSend(records) {
+	if (typeof studioRemoteCommandLater !== 'function') { return; }
+	(records || []).forEach(function (record) {
+		if (!record || !record.name) { return; }
+		studioRemoteCommandLater('master:' + record.name + ':on', 'master', { name: record.name, on: record.on ? 1 : 0 }, 0);
+		if (!record.on) { return; }
+		$.each(record.controls || {}, function (control, value) {
+			studioRemoteCommandLater('master:' + record.name + ':' + control, 'master', { name: record.name, control: control, value: value }, 0);
+		});
+	});
+}
+
+// Save the chain on screen under the typed name. The same name replaces the old
+// rack rather than making a second one, and the save becomes the most recently
+// used entry.
+function studioMasterRackSave() {
+	var name = String($('#studio_master_save_name').val() || '').trim();
+	if (!name) { return false; }
+	var library = studioMasterRackLibrary();
+	var preset = null;
+	library.forEach(function (item) {
+		if (!preset && item && String(item.name) === name) { preset = item; }
+	});
+	if (!preset) {
+		preset = { name: name, rack: [], used: 0 };
+		library.push(preset);
+	}
+	preset.rack = studioMasterRackCapture();
+	preset.used = Date.now();
+	delete preset.deleted;
+	studioMasterRackSort(library);
+	studioMasterRackPersist();
+	studioMasterRackPresetsRefresh();
+	$('#studio_master_presets').val(String(library.indexOf(preset)));
+	$('#studio_master_save_name').val('');
+	studioMasterRackNamePaint();
+	return true;
+}
+
+function studioMasterRackLoad(index) {
+	var library = studioMasterRackLibrary();
+	var preset = library[index];
+	if (!preset || preset.deleted || !preset.rack) { return false; }
+	if (typeof studioRemoteTarget !== 'undefined' && studioRemoteTarget) {
+		studioMasterRackSend(preset.rack);
+	}
+	else {
+		studioMasterRestore(preset.rack);
+		studioMasterRackSync();
+	}
+	preset.used = Date.now();
+	studioMasterRackSort(library);
+	studioMasterRackPersist();
+	studioMasterRackPresetsRefresh();
+	$('#studio_master_presets').val(String(library.indexOf(preset)));
+	studioMasterRackNamePaint();
+	return true;
+}
+
+// ---- deleting a saved rack --------------------------------------------------
+//
+// A delete is a tombstone, not the absence of a row, exactly as a saved board's
+// delete is: the name stays in the house library with its own `deleted` stamp,
+// so a machine still holding the old copy cannot merge it back. Saving the same
+// name again is a newer `used` stamp and revives it. The button asks twice.
+var studioMasterRackDeleteArmed = null;
+
+function studioMasterRackDeleteReset() {
+	if (studioMasterRackDeleteArmed) { clearTimeout(studioMasterRackDeleteArmed); studioMasterRackDeleteArmed = null; }
+	$('#studio_master_delete').removeClass('studio_master_delete_armed').text(studioLayoutText('Delete rack'));
+}
+
+function studioMasterRackDelete() {
+	var select = $('#studio_master_presets');
+	var name = String(select.find('option:selected').text() || '');
+	if (!name || !String(select.val() || '').length) { studioMasterRackDeleteReset(); return false; }
+	var library = studioMasterRackLibrary();
+	var preset = null;
+	library.forEach(function (item) {
+		if (!preset && item && !item.deleted && String(item.name) === name) { preset = item; }
+	});
+	if (!preset) { studioMasterRackDeleteReset(); return false; }
+	if (!studioMasterRackDeleteArmed) {
+		studioMasterRackDeleteArmed = setTimeout(studioMasterRackDeleteReset, 3000);
+		$('#studio_master_delete').addClass('studio_master_delete_armed').text(studioLayoutText('Delete rack?'));
+		return true;
+	}
+	studioMasterRackDeleteReset();
+	preset.deleted = Date.now();
+	preset.used = Math.max(Number(preset.used) || 0, preset.deleted);
+	studioMasterRackSort(library);
+	studioMasterRackPersist();
+	studioMasterRackPresetsRefresh();
+	select.val('');
+	studioMasterRackNamePaint();
+	return true;
+}
+
+$(document).on('click', '#studio_master_save', function (e) {
+	e.preventDefault();
+	studioMasterRackSave();
+});
+
+$(document).on('click', '#studio_master_delete', function (e) {
+	e.preventDefault();
+	studioMasterRackDelete();
+});
+
+$(document).on('change', '#studio_master_presets', function () {
+	var index = parseInt($(this).val(), 10);
+	studioMasterRackDeleteReset();
+	if (!(index >= 0)) { studioMasterRackNamePaint(); return; }
+	studioMasterRackLoad(index);
+});
+
+$(function () { studioMasterRackPresetsRefresh(); });
 
 // ===========================================================================
 // Mastering automation: a measurement mic on the master
