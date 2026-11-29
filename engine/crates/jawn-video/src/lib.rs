@@ -35,6 +35,7 @@ use std::fmt;
 
 mod context;
 mod ffmpeg;
+mod geometry;
 #[cfg(feature = "gst")]
 mod gst;
 mod plan;
@@ -42,9 +43,13 @@ mod plan;
 pub mod serve;
 mod sink;
 mod source;
+mod timeline;
 
 pub use context::{pts_ns_to_samples, samples_to_pts_ns, FrameContext};
 pub use ffmpeg::FfmpegSource;
+pub use geometry::{
+    GeometryError, GeometryOp, GeometryPlan, ScaleMode, MAX_DIMENSION, MAX_OUTPUT_BYTES,
+};
 #[cfg(feature = "gst")]
 pub use gst::GstSource;
 pub use plan::{
@@ -56,6 +61,7 @@ pub use sink::{
     PREVIEW_MAGIC, PREVIEW_VERSION,
 };
 pub use source::{FrameRate, Source, SourceError, SourceInfo, TestPattern, TestPatternSource};
+pub use timeline::{TimelineOp, TimelinePlan, TimelineStage, WipeDirection};
 
 /// Bytes in one RGBA8 pixel.
 pub const BYTES_PER_PIXEL: usize = 4;

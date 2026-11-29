@@ -5,6 +5,7 @@ no warnings 'uninitialized';
 use feature 'signatures';
 
 use Mojo::JSON qw(decode_json encode_json);
+use Cwd ();
 
 # One route, two roles. A browser opens it on this machine (session-cookie
 # authenticated) and sends hello/PCM; the source manager opens it on each
@@ -351,7 +352,10 @@ Manager::app->routes->websocket('/manager/music/stream' => sub ($c) {
 # The Studio page owns the plan and the controls, the engine owns the picture,
 # and this socket is the one wire between them. Text in is a command (plan,
 # start, stop, status, param); the engine's reply goes back unchanged as one
-# text frame. After a successful start the manager reads the engine's loopback
+# text frame. A plan may name its `source` instead of a whole plan: test,
+# path, take or music, resolved here to an absolute server path (see
+# studio_video_source_resolve) so a browser blob never reaches the engine.
+# After a successful start the manager reads the engine's loopback
 # preview sink and forwards each frame as one binary message, exact bytes and
 # all: a 32-byte JVID header plus `stride * height` RGBA bytes (sink.rs).
 #
@@ -397,6 +401,132 @@ sub studio_video_frames {
 	return (\@frames, $buffer, undef);
 }
 
+# ---- Studio video: what the preview shows ----------------------------------
+#
+# A browser cannot hand a blob URL to the engine, so the manager resolves every
+# source to an absolute path on this machine before the plan is forwarded. The
+# media roots are the same ones /file_open and Music use (subs::media_path_allowed);
+# no new root is invented here. A take file is the one exception: it is served by
+# /manager/studio/take_file, whose own helper is the authority on that folder.
+#
+# The extension list mirrors the video half of %Manager::media_type_for_ext. It
+# is the manager's only judgement before the engine probes the stream; a file
+# with a video name that is not really video is still refused by ffprobe.
+our %studio_video_source_ext = map { $_ => 1 } qw(mp4 m4v mkv webm mov wmv avi mpg mpeg);
+
+sub studio_video_source_video_name {
+	my ($path) = @_;
+	return 0 unless defined $path && !ref $path && length $path;
+	my $base = $path;
+	$base =~ s{.*/}{}s;
+	return 0 unless $base =~ /\.([A-Za-z0-9]+)\z/;
+	return $studio_video_source_ext{ lc $1 } ? 1 : 0;
+}
+
+# A path from the browser, resolved and checked. Absolute, no `..` component,
+# an existing readable video file inside a media root. The root check resolves
+# symlinks, so a link inside a root cannot point out of it.
+sub studio_video_source_file {
+	my ($path) = @_;
+	return ('the video source needs an absolute path', undef)
+		unless defined $path && !ref $path && length $path;
+	return ('the video source path must be absolute', undef)
+		unless $path =~ m{\A/};
+	return ('the video source path may not contain ..', undef)
+		if $path =~ m{(?:\A|/)\.\.(?:/|\z)};
+	return ('the video source is not a video file', undef)
+		unless studio_video_source_video_name($path);
+	return ('the video source file does not exist', undef)
+		unless -e $path && -f $path;
+	return ('the video source file cannot be read', undef)
+		unless -r $path;
+	return ('the video source is outside the media folders', undef)
+		unless &subs::media_path_allowed($path);
+	my $abs = Cwd::abs_path($path);
+	return ('the video source could not be resolved', undef)
+		unless defined $abs && length $abs;
+	return (undef, { kind => 'ffmpeg', path => $abs });
+}
+
+# A take's src is only accepted when a server holds the bytes. A blob is the
+# browser's own scratch space: the take must be saved or imported first.
+sub studio_video_source_take {
+	my ($src) = @_;
+	return ('the selected take has no source', undef)
+		unless defined $src && !ref $src && length $src;
+	return ('the take is still a browser blob; save or import it as a server file first', undef)
+		if $src =~ /\Ablob:/i;
+	require Mojo::URL;
+	my $url = eval { Mojo::URL->new($src) };
+	return ('the selected take is not a server file URL', undef) unless $url;
+	my $path = $url->path->to_string // '';
+	if ($path eq '/manager/studio/take_file') {
+		return ('the recorded takes cannot be read on this machine', undef)
+			unless defined &Manager::studio_engine_take_source_path;
+		my $abs = &Manager::studio_engine_take_source_path($src);
+		return ('the selected take is not a recorded take on this machine', undef)
+			unless defined $abs && length $abs;
+		# The take route serves WAV only; the engine needs a video stream.
+		return ('the selected take is audio, not a video file', undef)
+			unless studio_video_source_video_name($abs);
+		return (undef, { kind => 'ffmpeg', path => $abs });
+	}
+	if ($path eq '/file_open') {
+		my $file = $url->query->param('file');
+		return ('the file link has no file name', undef)
+			unless defined $file && !ref $file && length $file;
+		return studio_video_source_file($file);
+	}
+	return ('the selected take must be a recorded file or an imported file; save or import it as a server file first', undef);
+}
+
+# The Music app's player cache is written by the browser that is playing, so it
+# is the only honest answer to "what is Music playing" from another app. When
+# the helper is absent, or the track lives on a peer, this says so instead of
+# guessing at a path.
+sub studio_video_source_music {
+	return ('the current Music track cannot be read on this machine', undef)
+		unless defined &Manager::music_transport_state;
+	my $state = eval { &Manager::music_transport_state() };
+	return ('the current Music track could not be read', undef)
+		unless ref $state eq 'HASH';
+	my $file = $state->{'file'};
+	return ('Music is not playing a track', undef)
+		unless defined $file && !ref $file && length $file;
+	return ('the current Music track is on another machine', undef)
+		if defined $state->{'remote_uuid'} && length $state->{'remote_uuid'};
+	# The cache normally holds a bare path, but a saved take can be a file_open
+	# URL; resolve both through the same checks.
+	if ($file =~ m{\A/file_open\?}) {
+		require Mojo::URL;
+		my $url = eval { Mojo::URL->new($file) };
+		return ('the current Music track link could not be read', undef) unless $url;
+		my $path = $url->path->to_string // '';
+		return ('the current Music track link could not be read', undef)
+			unless $path eq '/file_open';
+		$file = $url->query->param('file');
+		return ('the current Music track link has no file name', undef)
+			unless defined $file && !ref $file && length $file;
+	}
+	return studio_video_source_file($file);
+}
+
+# One source object in, one engine source out, or one sentence that says why
+# not. Returns (error, spec).
+sub studio_video_source_resolve {
+	my ($source) = @_;
+	return ('the studio video source must be one object', undef)
+		unless ref $source eq 'HASH';
+	my $kind = $source->{'kind'};
+	$kind = '' unless defined $kind && !ref $kind;
+	return (undef, { kind => 'test', width => 320, height => 240, fps => 15, frames => 300 })
+		if $kind eq 'test';
+	return studio_video_source_file($source->{'path'}) if $kind eq 'path';
+	return studio_video_source_take($source->{'src'}) if $kind eq 'take';
+	return studio_video_source_music() if $kind eq 'music';
+	return ('the video source must be test, path, take or music', undef);
+}
+
 # The browser's text is a command, never pixels. The engine's reply is relayed
 # unchanged: it already carries `ok`, and a failure is one sentence the caller
 # can show. Fully qualified calls keep the test free to replace one function.
@@ -405,8 +535,22 @@ sub studio_video_command {
 	$d ||= {};
 	return { ok => 0, error => 'the studio video socket needs an action' }
 		unless defined $action && length $action;
-	return &JawnOS::Video::Engine::video_engine_plan($d->{'plan'})
-		if $action eq 'plan';
+	if ($action eq 'plan') {
+		# A source names what to preview and is resolved here; a bare plan stays
+		# a pass-through for the deterministic test source and older clients.
+		if (exists $d->{'source'} && defined $d->{'source'}) {
+			my ($error, $spec) = studio_video_source_resolve($d->{'source'});
+			return { ok => 0, error => $error } if defined $error;
+			return &JawnOS::Video::Engine::video_engine_plan({
+				source => $spec,
+				inserts => [],
+				sinks => [ { kind => 'preview', port => 0 } ],
+			});
+		}
+		return &JawnOS::Video::Engine::video_engine_plan($d->{'plan'})
+			if exists $d->{'plan'};
+		return { ok => 0, error => 'the studio video plan needs a source' };
+	}
 	return &JawnOS::Video::Engine::video_engine_start()
 		if $action eq 'start';
 	return &JawnOS::Video::Engine::video_engine_stop()

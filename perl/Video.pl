@@ -68,6 +68,12 @@ my $ADOPT_POLL     = 1;
 # healthy engine from a wedged one.
 my $PROBE_TIMEOUT  = 1;
 
+# The audio master clock (docs/video-engine.md §4.3). The supervisor poll runs
+# on the same quarter second as the loop, and one second is the client
+# module's smallest bounded read: a slow engine costs a poll, never the loop.
+my $CLOCK_POLL    = 0.2;
+my $CLOCK_TIMEOUT = 1;
+
 my $script     = abs_path(__FILE__) // __FILE__;
 my $script_dir = dirname($script);
 my $root       = dirname($script_dir);
@@ -84,6 +90,35 @@ sub load_engine {
 	require $path;
 	$engine_loaded = 1;
 	return 1;
+}
+
+# The clock helpers are pure and live beside the client. A machine that has the
+# video engine but not this file keeps supervising; it simply has no clock.
+my ($clock_loaded, $clock_tried) = (0, 0);
+sub load_clock {
+	return $clock_loaded if $clock_loaded;
+	return 0 if $clock_tried;
+	$clock_tried = 1;
+	my $path = "$root/lib/JawnOS/Video/Clock.pm";
+	return 0 unless -f $path;
+	unshift @INC, "$root/lib" unless grep { $_ eq "$root/lib" } @INC;
+	$clock_loaded = eval { require $path; 1 } ? 1 : 0;
+	return $clock_loaded;
+}
+
+# The audio client is read-only here: the supervisor never starts, stops or
+# owns the audio engine. A load failure is a machine with no audio clock, not a
+# reason to stop supervising the video engine.
+my ($audio_loaded, $audio_tried) = (0, 0);
+sub load_audio_engine {
+	return $audio_loaded if $audio_loaded;
+	return 0 if $audio_tried;
+	$audio_tried = 1;
+	my $path = "$root/lib/JawnOS/Audio/Engine.pm";
+	return 0 unless -f $path;
+	unshift @INC, "$root/lib" unless grep { $_ eq "$root/lib" } @INC;
+	$audio_loaded = eval { require $path; 1 } ? 1 : 0;
+	return $audio_loaded;
 }
 
 sub home_dir {
@@ -166,6 +201,7 @@ while (@argv) {
 # --socket: both sides read one convention, and a test can point both at one
 # temporary path with JAWNOS_VIDEO_SOCKET.
 load_engine();
+load_clock();
 my $socket = $engine_loaded
 	? JawnOS::Video::Engine::video_engine_socket()
 	: "$state_dir/video.sock";
@@ -265,6 +301,8 @@ my $next_start           = 0;
 my $adopted;
 my $adopted_since;
 my $next_probe           = 0;
+my $next_clock           = 0;
+my $clock_state          = '';
 
 sub write_status {
 	my $running = $adopted
@@ -400,6 +438,53 @@ if (video_answers()) {
 		. " instead of starting a second one\n";
 }
 
+# --- feed the audio master clock ---------------------------------------------
+
+# Audio is the master: the worker presents, holds or drops against the sample
+# we hand it. This reads the audio engine's transport status and forwards its
+# position; it never starts, stops or owns the audio engine. Every command is
+# bounded to one second, and any failure is simply "no clock", so a missing or
+# wedged engine cannot hold or end the adopt/lock/backoff loop.
+sub feed_clock {
+	$next_clock = time + $CLOCK_POLL;
+	return unless $engine_loaded && $clock_loaded;
+
+	# The video engine is not up: there is no worker to tell, and a child we
+	# have not spawned yet starts in wall mode by itself. Wait for one.
+	unless ($adopted || (defined $child_pid && pid_alive($child_pid))) {
+		$clock_state = 'clear';
+		return;
+	}
+
+	my ($sample, $rate);
+	if (load_audio_engine()) {
+		my $reply = JawnOS::Audio::Engine::audio_engine_command(
+			{ cmd => 'transport', action => 'status' }, $CLOCK_TIMEOUT);
+		# A stopped transport reports a resting position too, but it is not
+		# moving: a worker following it would freeze. Only `playing` is a
+		# master clock.
+		if (ref $reply eq 'HASH'
+			&& ref $reply->{'transport'} eq 'HASH'
+			&& ($reply->{'transport'}{'state'} // '') eq 'playing') {
+			($sample, $rate) = JawnOS::Video::Clock::clock_sample($reply);
+		}
+	}
+
+	unless (defined $sample) {
+		# Do not dial an idle worker every poll; one clear after a clock is
+		# enough, and a fresh child starts in wall mode on its own.
+		return if $clock_state eq 'clear';
+		JawnOS::Video::Engine::video_engine_command(
+			JawnOS::Video::Clock::clock_command(), $CLOCK_TIMEOUT);
+		$clock_state = 'clear';
+		return;
+	}
+
+	JawnOS::Video::Engine::video_engine_command(
+		JawnOS::Video::Clock::clock_command($sample, $rate), $CLOCK_TIMEOUT);
+	$clock_state = 'clock';
+}
+
 # --- supervise ----------------------------------------------------------------
 
 $SIG{'TERM'} = sub { $stop = 1 };
@@ -409,6 +494,7 @@ write_status();
 print "video supervisor: supervising $socket (binary $binary)\n";
 
 while (!$stop) {
+	feed_clock() if time >= $next_clock;
 	if ($adopted) {
 		if (time >= $next_probe) {
 			if (video_answers()) {

@@ -30,7 +30,10 @@ use serde_json::{json, Map, Value};
 use crate::plan::{PlanProblem, PlanRepair};
 use crate::sink::{PngFileSink, PreviewSink, Sink};
 use crate::source::{FrameRate, Source, TestPatternSource};
-use crate::{pts_ns_to_samples, FfmpegSource, Frame, Insert, VideoPlan};
+use crate::{
+    pts_ns_to_samples, FfmpegSource, Frame, FrameContext, GeometryOp, GeometryPlan, Insert,
+    ScaleMode, TimelineOp, TimelinePlan, TimelineStage, VideoPlan, WipeDirection,
+};
 #[cfg(feature = "gst")]
 use crate::GstSource;
 
@@ -88,6 +91,16 @@ impl SourceSpec {
             #[cfg(feature = "gst")]
             SourceSpec::Gst { .. } => "gst",
             SourceSpec::Test { .. } => "test-pattern",
+        }
+    }
+
+    /// The frame shape the source will produce.
+    fn dimensions(&self) -> (u32, u32) {
+        match self {
+            SourceSpec::Ffmpeg { width, height, .. } => (*width, *height),
+            #[cfg(feature = "gst")]
+            SourceSpec::Gst { width, height, .. } => (*width, *height),
+            SourceSpec::Test { width, height, .. } => (*width, *height),
         }
     }
 }
@@ -325,6 +338,14 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Ok(inserts) => inserts,
         Err(message) => return error_line(message),
     };
+    inserts.geometry = match parse_geometry(plan) {
+        Ok(geometry) => geometry,
+        Err(message) => return error_line(message),
+    };
+    inserts.timeline = match parse_timeline(plan) {
+        Ok(timeline) => timeline,
+        Err(message) => return error_line(message),
+    };
     let sinks = match parse_sinks(plan) {
         Ok(sinks) => sinks,
         Err(message) => return error_line(message),
@@ -333,6 +354,12 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
     // Repair is the read gate from the design: an unknown effect is dropped and
     // a known control is clamped. What repair could not fix is a real problem.
     let repair = inserts.repair();
+    if let Some(geometry) = &inserts.geometry {
+        let (width, height) = source.dimensions();
+        if let Err(error) = geometry.output_dimensions(width, height) {
+            return error_line(format_args!("geometry is invalid: {error}"));
+        }
+    }
     let problems = match inserts.validate() {
         Ok(()) => Vec::new(),
         Err(problems) => problems,
@@ -344,6 +371,8 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "ok": 1,
         "source": source_name,
         "inserts": engine.inserts.names(),
+        "geometry": engine.inserts.geometry_names(),
+        "timeline": engine.inserts.timeline_names(),
         "sinks": sink_specs_json(&engine.sinks),
         "dropped": dropped_json(&repair),
         "clamped": clamped_json(&repair),
@@ -511,6 +540,8 @@ fn status_command(engine: &Engine) -> String {
         "source": source,
         "sinks": sinks,
         "inserts": engine.inserts.names(),
+        "geometry": engine.inserts.geometry_names(),
+        "timeline": engine.inserts.timeline_names(),
         "controls": inserts_json(&engine.inserts),
         "clock": clock,
         "last_error": &inner.last_error,
@@ -732,6 +763,179 @@ fn parse_inserts(plan: &Map<String, Value>) -> Result<VideoPlan, String> {
     Ok(VideoPlan::with_inserts(inserts))
 }
 
+/// Parse the optional `geometry` object into its ordered ops.
+fn parse_geometry(plan: &Map<String, Value>) -> Result<Option<GeometryPlan>, String> {
+    let Some(value) = plan.get("geometry") else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let object = value
+        .as_object()
+        .ok_or("\"geometry\" must be an object")?;
+    let array = object
+        .get("ops")
+        .and_then(Value::as_array)
+        .ok_or("geometry needs an \"ops\" array")?;
+    if array.is_empty() {
+        return Ok(None);
+    }
+
+    let mut ops = Vec::with_capacity(array.len());
+    for item in array {
+        let object = item.as_object().ok_or("each geometry op must be an object")?;
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("each geometry op needs a \"name\" string")?;
+        let empty = Map::new();
+        let controls = match object.get("controls") {
+            Some(value) => value
+                .as_object()
+                .ok_or("geometry op \"controls\" must be an object")?,
+            None => &empty,
+        };
+        let op = match name {
+            "crop" => {
+                let width = control_i64(controls, "width", 0)?;
+                let height = control_i64(controls, "height", 0)?;
+                if width <= 0 || height <= 0 {
+                    return Err("crop needs a positive \"width\" and \"height\"".to_string());
+                }
+                GeometryOp::Crop {
+                    x: clamp_u32(control_i64(controls, "x", 0)?),
+                    y: clamp_u32(control_i64(controls, "y", 0)?),
+                    width: clamp_u32(width),
+                    height: clamp_u32(height),
+                }
+            }
+            "scale" => {
+                let width = control_i64(controls, "width", 0)?;
+                let height = control_i64(controls, "height", 0)?;
+                if width <= 0 || height <= 0 {
+                    return Err("scale needs a positive \"width\" and \"height\"".to_string());
+                }
+                GeometryOp::Scale {
+                    width: clamp_u32(width),
+                    height: clamp_u32(height),
+                    mode: parse_scale_mode(controls)?,
+                }
+            }
+            "rotate" => GeometryOp::Rotate {
+                turns: control_i64(controls, "turns", 1)?.rem_euclid(4) as u32,
+            },
+            other => {
+                return Err(format!(
+                    "unknown geometry op {other:?}; expected \"crop\", \"scale\" or \"rotate\""
+                ))
+            }
+        };
+        ops.push(op);
+    }
+    Ok(Some(GeometryPlan { ops }))
+}
+
+/// Parse the optional `timeline` object into its ordered ops.
+fn parse_timeline(plan: &Map<String, Value>) -> Result<Option<TimelinePlan>, String> {
+    let Some(value) = plan.get("timeline") else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let object = value
+        .as_object()
+        .ok_or("\"timeline\" must be an object")?;
+    let array = object
+        .get("ops")
+        .and_then(Value::as_array)
+        .ok_or("timeline needs an \"ops\" array")?;
+    if array.is_empty() {
+        return Ok(None);
+    }
+
+    let mut ops = Vec::with_capacity(array.len());
+    for item in array {
+        let object = item.as_object().ok_or("each timeline op must be an object")?;
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("each timeline op needs a \"name\" string")?;
+        let empty = Map::new();
+        let controls = match object.get("controls") {
+            Some(value) => value
+                .as_object()
+                .ok_or("timeline op \"controls\" must be an object")?,
+            None => &empty,
+        };
+        let op = match name {
+            "freeze" => TimelineOp::Freeze {
+                frames: clamp_u32(control_i64(controls, "frames", 1)?),
+            },
+            "crossfade" => TimelineOp::Crossfade {
+                duration: clamp_u32(control_i64(controls, "duration", 1)?),
+            },
+            "wipe" => TimelineOp::Wipe {
+                direction: parse_wipe_direction(controls)?,
+                feather: clamp_u32(control_i64(controls, "feather", 0)?),
+                duration: clamp_u32(control_i64(controls, "duration", 1)?),
+            },
+            other => {
+                return Err(format!(
+                    "unknown timeline op {other:?}; expected \"freeze\", \"crossfade\" or \"wipe\""
+                ))
+            }
+        };
+        ops.push(op);
+    }
+    Ok(Some(TimelinePlan { ops }))
+}
+
+fn control_i64(
+    controls: &Map<String, Value>,
+    key: &str,
+    default: i64,
+) -> Result<i64, String> {
+    match controls.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(value) => value_to_i64(value).map_err(|_| format!("{key} must be a number")),
+    }
+}
+
+fn clamp_u32(value: i64) -> u32 {
+    value.clamp(0, i64::from(u32::MAX)) as u32
+}
+
+fn parse_scale_mode(controls: &Map<String, Value>) -> Result<ScaleMode, String> {
+    match controls.get("mode") {
+        None | Some(Value::Null) => Ok(ScaleMode::Fit),
+        Some(Value::String(name)) => ScaleMode::from_wire(name).ok_or_else(|| {
+            format!("unknown scale mode {name:?}; expected \"fit\", \"fill\" or \"stretch\"")
+        }),
+        Some(value) => {
+            let number = value_to_i64(value)?;
+            ScaleMode::from_control(number)
+                .ok_or_else(|| "scale mode must be 0 (fit), 1 (fill) or 2 (stretch)".to_string())
+        }
+    }
+}
+
+fn parse_wipe_direction(controls: &Map<String, Value>) -> Result<WipeDirection, String> {
+    match controls.get("direction") {
+        None | Some(Value::Null) => Ok(WipeDirection::Left),
+        Some(Value::String(name)) => WipeDirection::from_wire(name).ok_or_else(|| {
+            format!("unknown wipe direction {name:?}; expected \"left\", \"right\", \"up\" or \"down\"")
+        }),
+        Some(value) => {
+            let number = value_to_i64(value)?;
+            WipeDirection::from_control(number).ok_or_else(|| {
+                "wipe direction must be 0 (left), 1 (right), 2 (up) or 3 (down)".to_string()
+            })
+        }
+    }
+}
+
 /// Parse the `sinks` array, defaulting to one loopback preview.
 fn parse_sinks(plan: &Map<String, Value>) -> Result<Vec<SinkSpec>, String> {
     let Some(value) = plan.get("sinks") else {
@@ -942,21 +1146,25 @@ fn dropped_json(repair: &PlanRepair) -> Value {
     Value::Array(entries)
 }
 
-/// The clamped controls, as JSON.
+/// The clamped controls, as JSON, tagged with the stage they came from.
 fn clamped_json(repair: &PlanRepair) -> Value {
-    let entries: Vec<Value> = repair
-        .clamped
-        .iter()
-        .map(|change| {
-            json!({
+    let mut entries = Vec::new();
+    for (stage, changes) in [
+        ("insert", &repair.clamped),
+        ("geometry", &repair.geometry_clamped),
+        ("timeline", &repair.timeline_clamped),
+    ] {
+        for change in changes {
+            entries.push(json!({
+                "stage": stage,
                 "index": change.index,
                 "effect": change.effect,
                 "control": change.control,
                 "from": change.from,
                 "to": change.to,
-            })
-        })
-        .collect();
+            }));
+        }
+    }
     Value::Array(entries)
 }
 
@@ -1156,8 +1364,17 @@ fn run_worker(
         let inner = lock(&shared);
         inner.video_plan.pipeline()
     };
+    let (mut geometry, mut timeline) = {
+        let inner = lock(&shared);
+        (
+            inner.video_plan.geometry.clone(),
+            TimelineStage::new(inner.video_plan.timeline.clone().unwrap_or_default()),
+        )
+    };
 
     let mut frames: u64 = 0;
+    let mut frame_index: u64 = 0;
+    let mut last_output: Option<Frame> = None;
     let step = frame_duration(&info.fps);
     let mut deadline = Instant::now();
     // A frame held back by the master clock waits here across loop iterations,
@@ -1176,10 +1393,15 @@ fn run_worker(
         };
 
         if pipeline_generation != seen_pipeline {
-            pipeline = {
+            let (new_pipeline, new_geometry) = {
                 let inner = lock(&shared);
-                inner.video_plan.pipeline()
+                (
+                    inner.video_plan.pipeline(),
+                    inner.video_plan.geometry.clone(),
+                )
             };
+            pipeline = new_pipeline;
+            geometry = new_geometry;
             seen_pipeline = pipeline_generation;
         }
 
@@ -1193,7 +1415,15 @@ fn run_worker(
                     sinks = new_sinks;
                     let mut inner = lock(&shared);
                     inner.sink_status = new_status;
+                    // A new plan starts a new timeline run.
+                    timeline = TimelineStage::new(
+                        inner.video_plan.timeline.clone().unwrap_or_default(),
+                    );
+                    geometry = inner.video_plan.geometry.clone();
                     seen_sinks = sink_generation;
+                    drop(inner);
+                    last_output = None;
+                    frame_index = 0;
                 }
                 Err(message) => {
                     finish_worker(&shared, frames, Some(message));
@@ -1246,27 +1476,58 @@ fn run_worker(
             deadline = Instant::now();
         }
 
+        if let Some(plan) = &geometry {
+            frame = match plan.apply(frame) {
+                Ok(frame) => frame,
+                Err(error) => {
+                    finish_worker(&shared, frames, Some(format!("geometry: {error}")));
+                    return;
+                }
+            };
+        }
+
         pipeline.apply(&mut frame);
 
-        let mut failure = None;
-        for sink in sinks.iter_mut() {
-            if let Err(error) = sink.write(&frame) {
-                failure = Some(error.to_string());
-                break;
+        // The timeline runs after the effects because it may blend the final
+        // pixels of two frames. `None` means the caller repeats the last frame
+        // it wrote; if there is no such frame yet, this frame is simply paced
+        // without a write.
+        let current_pts = frame.pts();
+        let context = FrameContext::from_pts_ns(current_pts, rate, frame_index);
+        frame_index = frame_index.saturating_add(1);
+        let output = match timeline.apply(frame, &context) {
+            Some(output) => {
+                last_output = Some(output.clone());
+                Some(output)
             }
-        }
-        if let Some(message) = failure {
-            for sink in sinks.iter_mut() {
-                let _ = sink.finish();
-            }
-            finish_worker(&shared, frames, Some(message));
-            return;
-        }
+            None => last_output.as_ref().map(|previous| {
+                let mut held = previous.clone();
+                held.set_pts(current_pts);
+                held
+            }),
+        };
 
-        frames += 1;
-        {
-            let mut inner = lock(&shared);
-            inner.frames = frames;
+        if let Some(frame) = output {
+            let mut failure = None;
+            for sink in sinks.iter_mut() {
+                if let Err(error) = sink.write(&frame) {
+                    failure = Some(error.to_string());
+                    break;
+                }
+            }
+            if let Some(message) = failure {
+                for sink in sinks.iter_mut() {
+                    let _ = sink.finish();
+                }
+                finish_worker(&shared, frames, Some(message));
+                return;
+            }
+
+            frames += 1;
+            {
+                let mut inner = lock(&shared);
+                inner.frames = frames;
+            }
         }
 
         // With no master sample a monotonic deadline paces the graph to the
@@ -1322,6 +1583,8 @@ mod tests {
         assert_eq!(value["running"], false);
         assert_eq!(value["frames"], 0);
         assert_eq!(value["inserts"], json!([]));
+        assert_eq!(value["geometry"], json!([]));
+        assert_eq!(value["timeline"], json!([]));
     }
 
     #[test]
@@ -1462,6 +1725,158 @@ mod tests {
         assert_eq!(value["dropped"][0]["name"], "not_an_effect");
         assert_eq!(value["clamped"][0]["control"], "radius");
         assert_eq!(value["clamped"][0]["to"], 64);
+    }
+
+    #[test]
+    fn a_plan_reports_geometry_and_timeline_names() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 1},
+                "inserts": [{"name": "grayscale"}],
+                "geometry": {"ops": [
+                    {"name": "crop", "controls": {"x": 0, "y": 0, "width": 4, "height": 4}}
+                ]},
+                "timeline": {"ops": [
+                    {"name": "freeze", "controls": {"frames": 3}}
+                ]}
+            }
+        })
+        .to_string();
+        let planned = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(planned["ok"], 1, "plan reply: {planned}");
+        assert_eq!(planned["geometry"], json!(["crop"]));
+        assert_eq!(planned["timeline"], json!(["freeze"]));
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["geometry"], json!(["crop"]));
+        assert_eq!(status["timeline"], json!(["freeze"]));
+    }
+
+    #[test]
+    fn an_unknown_geometry_or_timeline_op_is_refused() {
+        let mut engine = Engine::new();
+        let geometry = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 4, "height": 4, "fps": 30, "frames": 1},
+                "geometry": {"ops": [{"name": "bogus"}]}
+            }
+        })
+        .to_string();
+        let refused = reply(&handle_line(&mut engine, &geometry));
+        assert_eq!(refused["ok"], 0, "geometry reply: {refused}");
+        assert!(refused["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("unknown geometry op"));
+
+        let timeline = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 4, "height": 4, "fps": 30, "frames": 1},
+                "timeline": {"ops": [{"name": "bogus"}]}
+            }
+        })
+        .to_string();
+        let refused = reply(&handle_line(&mut engine, &timeline));
+        assert_eq!(refused["ok"], 0, "timeline reply: {refused}");
+        assert!(refused["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("unknown timeline op"));
+    }
+
+    #[test]
+    fn an_oversized_geometry_is_refused_with_a_sentence() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 320, "height": 240, "fps": 30, "frames": 1},
+                "geometry": {"ops": [
+                    {"name": "scale", "controls": {
+                        "width": 16384, "height": 16384, "mode": "stretch"
+                    }}
+                ]}
+            }
+        })
+        .to_string();
+        let refused = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(refused["ok"], 0, "oversized reply: {refused}");
+        let error = refused["error"].as_str().unwrap_or("");
+        assert!(error.contains("geometry"), "error names the stage: {error}");
+        assert!(
+            error.contains("bytes") || error.contains("large"),
+            "error explains the size: {error}"
+        );
+    }
+
+    #[test]
+    fn the_worker_runs_geometry_then_effects_then_timeline() {
+        let dir = temp_dir("stages");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 8},
+                "geometry": {"ops": [
+                    {"name": "crop", "controls": {"x": 0, "y": 0, "width": 4, "height": 4}},
+                    {"name": "scale", "controls": {"width": 2, "height": 2, "mode": "fit"}}
+                ]},
+                "inserts": [{"name": "brightness", "controls": {"level": 5}}],
+                "timeline": {"ops": [{"name": "freeze", "controls": {"frames": 2}}]},
+                "sinks": [{"kind": "png", "dir": dir.to_string_lossy(), "prefix": "frame"}]
+            }
+        })
+        .to_string();
+        let planned = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(planned["ok"], 1, "plan reply: {planned}");
+        assert_eq!(planned["geometry"], json!(["crop", "scale"]));
+
+        let started = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#));
+        assert_eq!(started["ok"], 1, "start reply: {started}");
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut frames = 0;
+        while Instant::now() < deadline {
+            let status = reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"status"}"#,
+            ));
+            frames = status["frames"].as_u64().unwrap_or(0);
+            if frames >= 3 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(frames >= 3, "the worker wrote {frames} frame(s)");
+        let stopped = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"stop"}"#));
+        assert_eq!(stopped["ok"], 1);
+
+        let mut pngs = 0;
+        for entry in fs::read_dir(&dir).expect("read the temp dir") {
+            let entry = entry.expect("a directory entry");
+            if entry
+                .path()
+                .extension()
+                .map(|extension| extension == "png")
+                .unwrap_or(false)
+            {
+                pngs += 1;
+            }
+        }
+        assert!(pngs >= 3, "expected at least three PNGs, found {pngs}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

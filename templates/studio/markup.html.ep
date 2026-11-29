@@ -494,6 +494,11 @@
 				</span>
 				<img class="little_thumb hover video_toggle" hint="Camera" id="studio_video_toggle" src="<%= &subs::icon_for('/images/make believe/camera.png') %>">
 				<img id="studio_video_engine_toggle" class="little_thumb hover video_engine_toggle" aria-pressed="false" hint="<%= &subs::ui('Preview the video engine on this channel') %>" src="<%= &subs::icon_for('/images/studio/green screen.png') %>">
+				<select id="studio_video_engine_source" class="studio_video_engine_source" hint="<%= &subs::ui('Choose what the video engine previews') %>">
+					<option value="test"><%= &subs::ui('Test pattern') %></option>
+					<option value="take"><%= &subs::ui('Selected video take') %></option>
+					<option value="music"><%= &subs::ui('Music file') %></option>
+				</select>
 				<img src="<%= &subs::icon_for('/images/studio/repeat.png') %>" hint="Loop" class="little_thumb hover" id="studio_loop">
 			</div>
 			<%# The video previews have no room in a one-row transport; they keep

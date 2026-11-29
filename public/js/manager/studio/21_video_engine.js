@@ -7,14 +7,37 @@
 var studioVideoEngineSocket = null;
 var studioVideoEngineSeq = 0;
 var studioVideoEngineRunning = false;
+// A plan is sent first; start follows only after the manager answers ok, so a
+// source it cannot resolve never starts the engine on an older plan.
+var studioVideoEnginePlanPending = false;
 
-// The first slice renders a deterministic test pattern; a real take file
-// (kind ffmpeg or gst, with a path) is the next step.
-var studioVideoEnginePlan = {
-	source: { kind: 'test', width: 320, height: 240, fps: 15, frames: 300 },
-	inserts: [],
-	sinks: [ { kind: 'preview', port: 0 } ]
-};
+// The source the manager resolves before the engine sees it. Test pattern is
+// the default, so the button still works on a page with no media file.
+function studioVideoEngineSource() {
+	var choice = $('#studio_video_engine_source').val() || 'test';
+	if (choice === 'music') { return { kind: 'music' }; }
+	if (choice === 'take') {
+		var take = (typeof studioSelectedTake !== 'undefined' && studioSelectedTake)
+			? studioSelectedTake.take : null;
+		if (!take) {
+			studioVideoEngineStatus(studioVideoEngineT('Select a video take first'));
+			return null;
+		}
+		var src = take.src || '';
+		if (!src) {
+			studioVideoEngineStatus(studioVideoEngineT('The selected take has no file'));
+			return null;
+		}
+		// The manager answers a blob with this sentence; saying it here keeps the
+		// socket closed, so no engine starts on a take the server cannot read.
+		if (/^blob:/i.test(src)) {
+			studioVideoEngineStatus(studioVideoEngineT('The take is still a browser blob; save or import it as a server file first'));
+			return null;
+		}
+		return { kind: 'take', src: src };
+	}
+	return { kind: 'test' };
+}
 
 function studioVideoEngineT(text) {
 	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
@@ -49,12 +72,29 @@ function studioVideoEngineShow(show) {
 // sequence bump makes any callback still in flight see a stale socket and leave.
 function studioVideoEngineTeardown() {
 	studioVideoEngineSocket = null;
+	studioVideoEnginePlanPending = false;
 	studioVideoEngineShow(false);
 	studioVideoEngineButton(false);
 }
 
+// A refusal before the preview starts: close the socket without clearing the
+// sentence the person needs to read.
+function studioVideoEngineFail(message) {
+	var socket = studioVideoEngineSocket;
+	studioVideoEngineSeq++;
+	studioVideoEngineSocket = null;
+	studioVideoEnginePlanPending = false;
+	if (socket) { try { socket.close(); } catch (e) {} }
+	studioVideoEngineShow(false);
+	studioVideoEngineButton(false);
+	studioVideoEngineStatus(message || '');
+	return false;
+}
+
 function studioVideoEngineStart() {
 	if (studioVideoEngineSocket) { return true; }
+	var source = studioVideoEngineSource();
+	if (!source) { return false; }
 	var seq = ++studioVideoEngineSeq;
 	var scheme = (location.protocol === 'https:') ? 'wss://' : 'ws://';
 	var socket;
@@ -75,8 +115,10 @@ function studioVideoEngineStart() {
 
 	socket.onopen = function () {
 		if (studioVideoEngineSeq !== seq || studioVideoEngineSocket !== socket) { return; }
-		studioVideoEngineSend({ action: 'plan', plan: studioVideoEnginePlan });
-		studioVideoEngineSend({ action: 'start' });
+		studioVideoEnginePlanPending = true;
+		if (!studioVideoEngineSend({ action: 'plan', source: source })) {
+			studioVideoEngineFail(studioVideoEngineT('The video engine is not available here'));
+		}
 	};
 
 	socket.onmessage = function (event) {
@@ -86,8 +128,16 @@ function studioVideoEngineStart() {
 			var reply = null;
 			try { reply = JSON.parse(data); } catch (e) { reply = null; }
 			if (!reply || !reply.ok) {
-				studioVideoEngineStatus(studioVideoEngineT('The video engine refused this preview'));
+				var why = (reply && reply.error)
+					? studioVideoEngineT(reply.error)
+					: studioVideoEngineT('The video engine refused this preview');
 				if (reply && reply.error) { console.warn('studio video: ' + reply.error); }
+				studioVideoEngineFail(why);
+				return;
+			}
+			if (studioVideoEnginePlanPending) {
+				studioVideoEnginePlanPending = false;
+				studioVideoEngineSend({ action: 'start' });
 			}
 			return;
 		}
@@ -118,6 +168,7 @@ function studioVideoEngineStop() {
 	var socket = studioVideoEngineSocket;
 	studioVideoEngineSeq++;
 	studioVideoEngineSocket = null;
+	studioVideoEnginePlanPending = false;
 	if (socket) {
 		if (socket.readyState === 1) {
 			try { socket.send(JSON.stringify({ action: 'stop' })); } catch (e) {}

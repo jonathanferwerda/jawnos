@@ -594,6 +594,12 @@
 		font-size: 12px;
 		vertical-align: middle;
 	}
+	.studio_video_engine_source {
+		height: 24px;
+		max-width: 130px;
+		font-size: 12px;
+		vertical-align: middle;
+	}
 	.studio_transport_knob {
 		position: static;
 		width: 24px;

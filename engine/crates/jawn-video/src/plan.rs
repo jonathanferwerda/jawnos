@@ -23,8 +23,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::{
-    Blur, Brightness, ColorBalance, Contrast, Effect, Frame, Grain, Grayscale, Hue, Mirror,
-    Pipeline, Saturation, Sharpen, Vignette,
+    Blur, Brightness, ColorBalance, Contrast, Effect, Frame, GeometryOp, GeometryPlan, Grain,
+    Grayscale, Hue, Mirror, Pipeline, Saturation, Sharpen, TimelineOp, TimelinePlan, Vignette,
 };
 
 /// The effect names this slice can build.
@@ -87,6 +87,16 @@ pub const BRIGHTNESS_MIN: i64 = -255;
 /// See [`BRIGHTNESS_MIN`].
 pub const BRIGHTNESS_MAX: i64 = 255;
 
+/// The largest dimension a geometry control may name. The geometry stage still
+/// enforces its byte cap when the plan runs.
+pub const GEOMETRY_MAX_DIMENSION: i64 = crate::geometry::MAX_DIMENSION as i64;
+
+/// The longest freeze or transition a timeline control may name.
+pub const TIMELINE_MAX_FRAMES: i64 = 100_000;
+
+/// The widest wipe feather, in pixels.
+pub const WIPE_FEATHER_MAX: i64 = 4_096;
+
 /// One insert in the plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Insert {
@@ -126,6 +136,10 @@ impl Insert {
 pub struct VideoPlan {
     /// The inserts in chain order.
     pub inserts: Vec<Insert>,
+    /// Optional shape changes, applied before the inserts.
+    pub geometry: Option<GeometryPlan>,
+    /// Optional temporal effects, applied after the inserts.
+    pub timeline: Option<TimelinePlan>,
 }
 
 impl VideoPlan {
@@ -136,13 +150,63 @@ impl VideoPlan {
 
     /// A plan over an existing insert list.
     pub fn with_inserts(inserts: Vec<Insert>) -> Self {
-        Self { inserts }
+        Self {
+            inserts,
+            geometry: None,
+            timeline: None,
+        }
+    }
+
+    /// Attach a geometry chain, builder style.
+    pub fn with_geometry(mut self, geometry: GeometryPlan) -> Self {
+        self.geometry = Some(geometry);
+        self
+    }
+
+    /// Attach a timeline chain, builder style.
+    pub fn with_timeline(mut self, timeline: TimelinePlan) -> Self {
+        self.timeline = Some(timeline);
+        self
+    }
+
+    /// Append one geometry op, builder style.
+    pub fn push_geometry(&mut self, op: GeometryOp) -> &mut Self {
+        self.geometry
+            .get_or_insert_with(GeometryPlan::new)
+            .ops
+            .push(op);
+        self
+    }
+
+    /// Append one timeline op, builder style.
+    pub fn push_timeline(&mut self, op: TimelineOp) -> &mut Self {
+        self.timeline
+            .get_or_insert_with(TimelinePlan::new)
+            .ops
+            .push(op);
+        self
     }
 
     /// Append one insert, builder style.
     pub fn push(&mut self, insert: Insert) -> &mut Self {
         self.inserts.push(insert);
         self
+    }
+
+    /// The geometry op names in chain order, or an empty list.
+    pub fn geometry_names(&self) -> Vec<&str> {
+        self.geometry
+            .as_ref()
+            .map(GeometryPlan::names)
+            .unwrap_or_default()
+    }
+
+    /// The timeline op names in chain order, or an empty list.
+    pub fn timeline_names(&self) -> Vec<&str> {
+        self.timeline
+            .as_ref()
+            .map(TimelinePlan::names)
+            .unwrap_or_default()
     }
 
     /// The names in chain order, including bypassed inserts.
@@ -208,6 +272,38 @@ impl VideoPlan {
                 }
             }
         }
+        if let Some(geometry) = &self.geometry {
+            for (index, op) in geometry.ops.iter().enumerate() {
+                for (control, value, min, max) in geometry_controls(op) {
+                    if !(min..=max).contains(&value) {
+                        problems.push(PlanProblem::GeometryControlOutOfRange {
+                            index,
+                            op: op.name().to_string(),
+                            control: control.to_string(),
+                            value,
+                            min,
+                            max,
+                        });
+                    }
+                }
+            }
+        }
+        if let Some(timeline) = &self.timeline {
+            for (index, op) in timeline.ops.iter().enumerate() {
+                for (control, value, min, max) in timeline_controls(op) {
+                    if !(min..=max).contains(&value) {
+                        problems.push(PlanProblem::TimelineControlOutOfRange {
+                            index,
+                            op: op.name().to_string(),
+                            control: control.to_string(),
+                            value,
+                            min,
+                            max,
+                        });
+                    }
+                }
+            }
+        }
         if problems.is_empty() {
             Ok(())
         } else {
@@ -253,6 +349,18 @@ impl VideoPlan {
         }
 
         self.inserts = kept;
+
+        if let Some(geometry) = self.geometry.as_mut() {
+            for (index, op) in geometry.ops.iter_mut().enumerate() {
+                repair_geometry_op(index, op, &mut report.geometry_clamped);
+            }
+        }
+        if let Some(timeline) = self.timeline.as_mut() {
+            for (index, op) in timeline.ops.iter_mut().enumerate() {
+                repair_timeline_op(index, op, &mut report.timeline_clamped);
+            }
+        }
+
         report
     }
 }
@@ -300,6 +408,202 @@ fn build_effect(insert: &Insert) -> Option<Box<dyn Effect>> {
     }
 }
 
+/// The numeric controls one geometry op exposes, with their accepted range.
+fn geometry_controls(op: &GeometryOp) -> Vec<(&'static str, i64, i64, i64)> {
+    match op {
+        GeometryOp::Crop {
+            x,
+            y,
+            width,
+            height,
+        } => vec![
+            (
+                "x",
+                i64::from(*x),
+                0,
+                GEOMETRY_MAX_DIMENSION,
+            ),
+            (
+                "y",
+                i64::from(*y),
+                0,
+                GEOMETRY_MAX_DIMENSION,
+            ),
+            (
+                "width",
+                i64::from(*width),
+                1,
+                GEOMETRY_MAX_DIMENSION,
+            ),
+            (
+                "height",
+                i64::from(*height),
+                1,
+                GEOMETRY_MAX_DIMENSION,
+            ),
+        ],
+        GeometryOp::Scale { width, height, .. } => vec![
+            (
+                "width",
+                i64::from(*width),
+                1,
+                GEOMETRY_MAX_DIMENSION,
+            ),
+            (
+                "height",
+                i64::from(*height),
+                1,
+                GEOMETRY_MAX_DIMENSION,
+            ),
+        ],
+        GeometryOp::Rotate { turns } => vec![("turns", i64::from(*turns), 0, 3)],
+    }
+}
+
+/// The numeric controls one timeline op exposes, with their accepted range.
+fn timeline_controls(op: &TimelineOp) -> Vec<(&'static str, i64, i64, i64)> {
+    match op {
+        TimelineOp::Freeze { frames } => vec![(
+            "frames",
+            i64::from(*frames),
+            0,
+            TIMELINE_MAX_FRAMES,
+        )],
+        TimelineOp::Crossfade { duration } => vec![(
+            "duration",
+            i64::from(*duration),
+            0,
+            TIMELINE_MAX_FRAMES,
+        )],
+        TimelineOp::Wipe {
+            feather, duration, ..
+        } => vec![
+            (
+                "feather",
+                i64::from(*feather),
+                0,
+                WIPE_FEATHER_MAX,
+            ),
+            (
+                "duration",
+                i64::from(*duration),
+                0,
+                TIMELINE_MAX_FRAMES,
+            ),
+        ],
+    }
+}
+
+/// Clamp one geometry op in place, recording what moved.
+fn repair_geometry_op(index: usize, op: &mut GeometryOp, report: &mut Vec<ControlChange>) {
+    match op {
+        GeometryOp::Crop {
+            x,
+            y,
+            width,
+            height,
+        } => {
+            clamp_field(index, "crop", "x", x, 0, GEOMETRY_MAX_DIMENSION, report);
+            clamp_field(index, "crop", "y", y, 0, GEOMETRY_MAX_DIMENSION, report);
+            clamp_field(index, "crop", "width", width, 1, GEOMETRY_MAX_DIMENSION, report);
+            clamp_field(
+                index,
+                "crop",
+                "height",
+                height,
+                1,
+                GEOMETRY_MAX_DIMENSION,
+                report,
+            );
+        }
+        GeometryOp::Scale { width, height, .. } => {
+            clamp_field(index, "scale", "width", width, 1, GEOMETRY_MAX_DIMENSION, report);
+            clamp_field(
+                index,
+                "scale",
+                "height",
+                height,
+                1,
+                GEOMETRY_MAX_DIMENSION,
+                report,
+            );
+        }
+        GeometryOp::Rotate { turns } => {
+            // Turns are modulo four by contract, so repair normalises rather
+            // than clamping (five turns is one turn, not three).
+            let from = i64::from(*turns);
+            let to = i64::from(*turns % 4);
+            if to != from {
+                *turns = to as u32;
+                report.push(ControlChange {
+                    index,
+                    effect: "rotate".to_string(),
+                    control: "turns".to_string(),
+                    from,
+                    to,
+                });
+            }
+        }
+    }
+}
+
+/// Clamp one timeline op in place, recording what moved.
+fn repair_timeline_op(index: usize, op: &mut TimelineOp, report: &mut Vec<ControlChange>) {
+    match op {
+        TimelineOp::Freeze { frames } => {
+            clamp_field(index, "freeze", "frames", frames, 0, TIMELINE_MAX_FRAMES, report);
+        }
+        TimelineOp::Crossfade { duration } => {
+            clamp_field(
+                index,
+                "crossfade",
+                "duration",
+                duration,
+                0,
+                TIMELINE_MAX_FRAMES,
+                report,
+            );
+        }
+        TimelineOp::Wipe {
+            feather, duration, ..
+        } => {
+            clamp_field(index, "wipe", "feather", feather, 0, WIPE_FEATHER_MAX, report);
+            clamp_field(
+                index,
+                "wipe",
+                "duration",
+                duration,
+                0,
+                TIMELINE_MAX_FRAMES,
+                report,
+            );
+        }
+    }
+}
+
+fn clamp_field(
+    index: usize,
+    op: &str,
+    control: &str,
+    value: &mut u32,
+    min: i64,
+    max: i64,
+    report: &mut Vec<ControlChange>,
+) {
+    let from = i64::from(*value);
+    let to = from.clamp(min, max);
+    if to != from {
+        *value = to as u32;
+        report.push(ControlChange {
+            index,
+            effect: op.to_string(),
+            control: control.to_string(),
+            from,
+            to,
+        });
+    }
+}
+
 /// One reason [`VideoPlan::validate`] refused a plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlanProblem {
@@ -316,6 +620,36 @@ pub enum PlanProblem {
         index: usize,
         /// The effect's wire name.
         effect: String,
+        /// The control's name.
+        control: String,
+        /// The value as written.
+        value: i64,
+        /// The lowest accepted value.
+        min: i64,
+        /// The highest accepted value.
+        max: i64,
+    },
+    /// A geometry control is outside its meaningful range.
+    GeometryControlOutOfRange {
+        /// The op's position in the geometry chain.
+        index: usize,
+        /// The op's wire name.
+        op: String,
+        /// The control's name.
+        control: String,
+        /// The value as written.
+        value: i64,
+        /// The lowest accepted value.
+        min: i64,
+        /// The highest accepted value.
+        max: i64,
+    },
+    /// A timeline control is outside its meaningful range.
+    TimelineControlOutOfRange {
+        /// The op's position in the timeline chain.
+        index: usize,
+        /// The op's wire name.
+        op: String,
         /// The control's name.
         control: String,
         /// The value as written.
@@ -343,6 +677,28 @@ impl fmt::Display for PlanProblem {
             } => write!(
                 f,
                 "insert {index}: {effect}.{control}={value} is outside {min}..={max}"
+            ),
+            PlanProblem::GeometryControlOutOfRange {
+                index,
+                op,
+                control,
+                value,
+                min,
+                max,
+            } => write!(
+                f,
+                "geometry op {index}: {op}.{control}={value} is outside {min}..={max}"
+            ),
+            PlanProblem::TimelineControlOutOfRange {
+                index,
+                op,
+                control,
+                value,
+                min,
+                max,
+            } => write!(
+                f,
+                "timeline op {index}: {op}.{control}={value} is outside {min}..={max}"
             ),
         }
     }
@@ -379,12 +735,19 @@ pub struct PlanRepair {
     pub dropped: Vec<DroppedEffect>,
     /// Controls clamped to their range.
     pub clamped: Vec<ControlChange>,
+    /// Geometry controls clamped to their range.
+    pub geometry_clamped: Vec<ControlChange>,
+    /// Timeline controls clamped to their range.
+    pub timeline_clamped: Vec<ControlChange>,
 }
 
 impl PlanRepair {
     /// True when the repair removed or changed anything.
     pub fn changed(&self) -> bool {
-        !self.dropped.is_empty() || !self.clamped.is_empty()
+        !self.dropped.is_empty()
+            || !self.clamped.is_empty()
+            || !self.geometry_clamped.is_empty()
+            || !self.timeline_clamped.is_empty()
     }
 
     /// True when the plan was already clean.
@@ -402,12 +765,17 @@ impl fmt::Display for PlanRepair {
             f,
             "repaired plan: dropped {} insert(s), clamped {} control(s)",
             self.dropped.len(),
-            self.clamped.len()
+            self.clamped.len() + self.geometry_clamped.len() + self.timeline_clamped.len()
         )?;
         for drop in &self.dropped {
             write!(f, "; dropped {} at {}", drop.name, drop.index)?;
         }
-        for change in &self.clamped {
+        for change in self
+            .clamped
+            .iter()
+            .chain(self.geometry_clamped.iter())
+            .chain(self.timeline_clamped.iter())
+        {
             write!(
                 f,
                 "; {}.{} {} -> {} at {}",
@@ -421,6 +789,7 @@ impl fmt::Display for PlanRepair {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::WipeDirection;
 
     fn frame(pixel: [u8; 4]) -> Frame {
         let mut frame = Frame::new(1, 1, 0);
@@ -722,5 +1091,99 @@ mod tests {
         let mut plain = frame([12, 34, 56, 78]);
         identity.apply(&mut plain);
         assert_eq!(plain.pixel(0, 0), Some([12, 34, 56, 78]));
+    }
+
+    #[test]
+    fn a_plan_carries_geometry_and_timeline_alongside_its_inserts() {
+        let mut plan = VideoPlan::with_inserts(vec![Insert::new("grayscale")]);
+        plan.push_geometry(GeometryOp::Crop {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 2,
+        });
+        plan.push_timeline(TimelineOp::Freeze { frames: 2 });
+
+        assert_eq!(plan.names(), vec!["grayscale"]);
+        assert_eq!(plan.geometry_names(), vec!["crop"]);
+        assert_eq!(plan.timeline_names(), vec!["freeze"]);
+        assert_eq!(plan.validate(), Ok(()));
+        assert_eq!(
+            plan.geometry
+                .as_ref()
+                .expect("geometry")
+                .output_dimensions(4, 4),
+            Ok((2, 2))
+        );
+
+        let built = VideoPlan::new()
+            .with_geometry(GeometryPlan::new())
+            .with_timeline(TimelinePlan::new());
+        assert_eq!(built.geometry_names(), Vec::<&str>::new());
+        assert_eq!(built.timeline_names(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn validate_and_repair_cover_geometry_and_timeline_controls() {
+        let mut plan = VideoPlan::new()
+            .with_geometry(GeometryPlan {
+                ops: vec![GeometryOp::Crop {
+                    x: 99_999,
+                    y: 0,
+                    width: 0,
+                    height: 4,
+                }],
+            })
+            .with_timeline(TimelinePlan {
+                ops: vec![
+                    TimelineOp::Freeze { frames: 999_999 },
+                    TimelineOp::Wipe {
+                        direction: WipeDirection::Left,
+                        feather: 9_999,
+                        duration: 4,
+                    },
+                ],
+            });
+
+        let problems = plan.validate().expect_err("the plan is invalid");
+        assert_eq!(problems.len(), 4, "problems: {problems:?}");
+
+        let report = plan.repair();
+        assert_eq!(report.dropped, Vec::new());
+        assert_eq!(report.geometry_clamped.len(), 2);
+        assert_eq!(report.timeline_clamped.len(), 2);
+        assert!(report.changed());
+        assert_eq!(plan.validate(), Ok(()));
+
+        let geometry = plan.geometry.as_ref().expect("geometry");
+        assert_eq!(
+            geometry.ops[0],
+            GeometryOp::Crop {
+                x: 16_384,
+                y: 0,
+                width: 1,
+                height: 4,
+            }
+        );
+        let timeline = plan.timeline.as_ref().expect("timeline");
+        assert_eq!(timeline.ops[0], TimelineOp::Freeze { frames: 100_000 });
+        match &timeline.ops[1] {
+            TimelineOp::Wipe { feather, .. } => assert_eq!(*feather, 4_096),
+            other => panic!("expected a wipe, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn repair_normalises_rotate_turns_modulo_four() {
+        let mut plan = VideoPlan::new().with_geometry(GeometryPlan {
+            ops: vec![GeometryOp::Rotate { turns: 5 }],
+        });
+        let report = plan.repair();
+        assert_eq!(report.geometry_clamped.len(), 1);
+        assert_eq!(
+            plan.geometry.as_ref().expect("geometry").ops[0],
+            GeometryOp::Rotate { turns: 1 }
+        );
+        assert_eq!(plan.validate(), Ok(()));
     }
 }

@@ -628,23 +628,39 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   frame (the 32-byte `JVID` header plus RGBA) as one binary message. The
   manager relays the raw loopback preview; it never decodes or re-encodes.
 - `public/js/manager/studio/21_video_engine.js` — the Studio canvas: opens the
-  socket, sends a test-pattern plan and `start`, parses `JVID`, and paints the
+  socket, sends a source selection and `start`, parses `JVID`, and paints the
   RGBA rows. The camera preview steps aside while it runs.
+- The Studio source selector and `studio_video_source_resolve`: `test` is the
+  deterministic pattern; `path` is an absolute, readable video file inside the
+  media roots (symlinks resolved); `take` accepts a server-backed take (a
+  `take_file` is WAV-only, so a recorded audio take is refused; a `blob:` URL
+  means the take must be saved or imported first); `music` reads the player
+  cache and refuses a peer-owned track. A browser blob never reaches the
+  engine.
+- `lib/JawnOS/Video/Clock.pm` and the supervisor's `feed_clock`: while the video
+  engine is up, `perl/Video.pl` polls the audio transport status every 200 ms
+  and forwards its `position` × `rate` as `master_sample`. A stopped or absent
+  audio engine sends the clear form, so the worker falls back to its wall
+  deadline. The audio engine is only read; never started, stopped or owned here.
+- `src/geometry.rs` and `src/timeline.rs`: `crop`, `scale` (fit/fill/stretch)
+  and `rotate` change dimensions in their own stage; `freeze`, `crossfade` and
+  `wipe` blend the previous and current frames. The worker order is
+  source → geometry → inserts → timeline → sinks. Timeline transitions are
+  one-shot per run (a frame-to-frame blend, not a multi-clip timeline).
 
 **Still to do in Phase 1:**
 
-- The preview's source is a deterministic test pattern in this slice. A real
-  take or Music file (`kind:"ffmpeg"`/`"gst"` with a path) is the next source;
-  the engine already decodes both.
-- The geometry (`crop`, `scale`, `rotate`) and timeline (`crossfade`, `wipe`,
-  `freeze`) stages the catalogue defers.
+- A just-recorded Studio video take is a browser `Blob`. It needs a server-side
+  save/import route (or a video take-file endpoint) before the engine can read
+  it; until then the selector offers Test pattern, an imported/server-backed
+  take, or the Music file.
 - Browser fallback: canvas filters for the colour/geometry rows; omit the
   timeline rows.
+- Seek and re-anchor: the clock feed fast-forwards (drops) to a mid-song master,
+  but a backward seek currently holds the last frame rather than re-anchoring
+  the source.
 - Gate: the plan validates and repairs like the audio plan; bypass and `param`
   move a live frame; the preview survives a decoder restart.
-- The audio engine does not feed the `clock` action yet: the command and the
-  worker's presentation rule exist, but the manager still starts the preview on
-  the wall clock until the audio session publishes its master sample (§4.3).
 
 ### Phase 2 — Music playback to the browser
 

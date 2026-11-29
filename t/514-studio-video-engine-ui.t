@@ -47,6 +47,19 @@ like($markup, qr/id="studio_video_engine_toggle"[^\n]*src="[^"]*green screen\.pn
 like($markup, qr/id="studio_video_toggle"[\s\S]*id="studio_video_engine_toggle"/,
 	'the engine toggle sits beside the Camera toggle');
 
+# --- the source selector -----------------------------------------------------
+like($markup, qr/id="studio_video_engine_source"/, 'the markup carries the source selector');
+like($markup, qr/id="studio_video_engine_source"[^\n]*hint="<%= &subs::ui\('Choose what the video engine previews'\) %>"/,
+	'the selector names what it chooses in its hint');
+like($markup, qr/<option value="test">.*Test pattern/,
+	'the selector offers the test pattern');
+like($markup, qr/<option value="take">.*Selected video take/,
+	'the selector offers the selected video take');
+like($markup, qr/<option value="music">.*Music file/,
+	'the selector offers the Music file');
+like($markup, qr/id="studio_video_engine_toggle"[\s\S]*id="studio_video_engine_source"/,
+	'the selector sits beside the engine toggle');
+
 # --- the split manifest ------------------------------------------------------
 like($index, qr/21_video_engine\.js/,
 	'the studio index names the engine part in its manifest');
@@ -58,8 +71,19 @@ like($engine, qr/'wss:\/\/'[\s\S]*'ws:\/\/'|'ws:\/\/'[\s\S]*'wss:\/\/'/,
 like($engine, qr/action:\s*'plan'/, 'the part sends the plan action');
 like($engine, qr/action:\s*'start'/, 'the part sends the start action');
 like($engine, qr/action:\s*'stop'/, 'the part sends the stop action');
-like($engine, qr/kind:\s*'test'[\s\S]*width:\s*320[\s\S]*height:\s*240[\s\S]*fps:\s*15[\s\S]*frames:\s*300/,
-	'the plan builds the deterministic test pattern');
+
+# --- the source object -------------------------------------------------------
+like($engine, qr/studio_video_engine_source/, 'the part reads the source selector');
+like($engine, qr/kind:\s*'test'/, 'the test choice builds a test source');
+like($engine, qr/kind:\s*'take',\s*src:\s*src/, 'the take choice carries the selected take src');
+like($engine, qr/kind:\s*'music'/, 'the music choice builds a music source');
+like($engine, qr/\^blob:/i, 'a blob take is recognised');
+like($engine, qr/browser blob; save or import it as a server file first/,
+	'a blob take shows the manager\'s sentence');
+like($engine, qr/action:\s*'plan',\s*source:\s*source/, 'the plan carries the resolved source');
+like($engine, qr/studioVideoEnginePlanPending/, 'start waits for the plan reply');
+like($engine, qr/if\s*\(studioVideoEnginePlanPending\)\s*\{[\s\S]*?action:\s*'start'/,
+	'start follows a successful plan reply');
 
 # --- the frame parser --------------------------------------------------------
 like($engine, qr/'JVID'/, 'the parser checks the JVID magic');
@@ -92,8 +116,12 @@ ok(ref $topic eq 'HASH', 'the studio help topic exists');
 my $controls = join("\n", @{ $topic->{'controls'} || [] });
 like($controls, qr/Preview the video engine on this channel/,
 	'the help controls name the engine preview hint');
+like($controls, qr/Choose what the video engine previews/,
+	'the help controls name the source selector hint');
 my $body = join("\n", @{ $topic->{'body'} || [] });
 like($body, qr/video engine preview/i, 'the help body explains the engine preview');
 like($body, qr/test pattern/i, 'the help body says it starts with a test pattern');
+like($body, qr/selected video take/i, 'the help body names the selected take choice');
+like($body, qr/music file/i, 'the help body names the Music file choice');
 
 done_testing();
