@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Budget.pm lib/JawnOS/Domain/Notify.pm perl/Alarm.pl templates/configure/app_notification.html.ep templates/apps/notifications.html.ep public/js/manager/notifications.js public/js/manager/notifications_toast.js lib/JawnOS/Controller/manager_misc6.pm
+# tests-for: lib/JawnOS/Domain/Budget.pm lib/JawnOS/Domain/Notify.pm lib/JawnOS/Domain/Name.pm perl/Alarm.pl templates/configure/app_notification.html.ep templates/apps/notifications.html.ep public/js/manager/notifications.js public/js/manager/notifications_toast.js lib/JawnOS/Controller/manager_misc6.pm
 # covers:    A budget notice that only changed its reading rewrites the card it
 #            already has; a new appointment or a new period speaks afresh. The
 #            two per-app pickers say which statuses and which budget types may
@@ -127,6 +127,8 @@ like($js, qr/data-devices/, 'turning one off clears every device that announced 
 like(source('lib/JawnOS/Controller/manager_misc6.pm'),
 	qr/notification_appointments\(\)/, 'the app hands the view the enabled appointments');
 like(source('lib/JawnOS/Controller/manager_configure4.pm'),
-	qr/notification_devices/, 'the chime choice is saved as a house-wide setting');
+	qr/house_app_setting\(\$setting\)/, 'the panel saves every house-wide setting through one list');
+like(source('lib/JawnOS/Domain/Name.pm'),
+	qr/notification_devices/, 'and the chime choice is on that house-wide list');
 
 done_testing();

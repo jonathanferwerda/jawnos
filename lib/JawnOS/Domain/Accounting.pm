@@ -348,6 +348,41 @@ sub guide_message_warranty {
 }
 
 	sub backfills() {
+	# A warranty is one value for the house, not one per device (see
+	# warranty_device). Older builds wrote a row per device and the machines
+	# could disagree - driving held -70d on one and -70M on another. Collapse
+	# each app to the value written most recently onto the house row. The
+	# per-device rows are left in place, because a read that names a device
+	# may still want them; the normal path ignores them once this has run.
+	my $collapse_warranty_house = sub {
+		my $apps = &db_query("select distinct app from settings where setting = 'warranty' and device != ?", &warranty_device())->hashes || [];
+		my $made = 0;
+		foreach my $row ( @{$apps} ) {
+			my $app = defined $row->{'app'} ? $row->{'app'} : '';
+			next unless length $app;
+			my $house = &db_query('select 1 from settings where app = ? and setting = ? and device = ?', $app, 'warranty', &warranty_device())->hashes->[0];
+			next if $house;
+			my $winner = &db_query(
+				'select value from settings where app = ? and setting = ? and device != ? and value is not null and value != ? '
+				. 'order by cast(coalesce(server_time, timestamp, 0) as integer) desc, cast(coalesce(timestamp, 0) as integer) desc limit 1',
+				$app, 'warranty', &warranty_device(), ''
+			)->hashes->[0];
+			next unless $winner && defined $winner->{'value'} && length $winner->{'value'};
+			my $now = &rightNow();
+			&db_insert('settings', {
+				app => $app,
+				setting => 'warranty',
+				value => $winner->{'value'},
+				device => &warranty_device(),
+				timestamp => $now,
+				server_time => $now,
+				uuid => &random_string_creator(20)
+			});
+			$made++;
+		}
+		&say_it('backfill warranty_house_wide: ' . $made . ' app warranty(s) collapsed to the house row');
+		return 1;
+	};
 	return {
 		'accounting_journal_v1' => sub {
 			# The double-entry journal is derived from the money ledger and the
@@ -387,41 +422,13 @@ sub guide_message_warranty {
 			&subs::say_it("backfill evaluation_days_all: set " . ($n || 0) . " evaluation schedule(s) to all days");
 			return 1;
 		},
-		'warranty_house_wide' => sub {
-			# A warranty is one value for the house, not one per device (see
-			# warranty_device). Older builds wrote a row per device and the machines
-			# could disagree - driving held -70d on one and -70M on another. Collapse
-			# each app to the value written most recently onto the house row. The
-			# per-device rows are left in place, because a read that names a device
-			# may still want them; the normal path ignores them once this has run.
-			my $apps = &db_query("select distinct app from settings where setting = 'warranty' and device != ?", &warranty_device())->hashes || [];
-			my $made = 0;
-			foreach my $row ( @{$apps} ) {
-				my $app = defined $row->{'app'} ? $row->{'app'} : '';
-				next unless length $app;
-				my $house = &db_query('select 1 from settings where app = ? and setting = ? and device = ?', $app, 'warranty', &warranty_device())->hashes->[0];
-				next if $house;
-				my $winner = &db_query(
-					'select value from settings where app = ? and setting = ? and device != ? and value is not null and value != ? '
-					. 'order by cast(coalesce(server_time, timestamp, 0) as integer) desc, cast(coalesce(timestamp, 0) as integer) desc limit 1',
-					$app, 'warranty', &warranty_device(), ''
-				)->hashes->[0];
-				next unless $winner && defined $winner->{'value'} && length $winner->{'value'};
-				my $now = &rightNow();
-				&db_insert('settings', {
-					app => $app,
-					setting => 'warranty',
-					value => $winner->{'value'},
-					device => &warranty_device(),
-					timestamp => $now,
-					server_time => $now,
-					uuid => &random_string_creator(20)
-				});
-				$made++;
-			}
-			&say_it('backfill warranty_house_wide: ' . $made . ' app warranty(s) collapsed to the house row');
-			return 1;
-		},
+		'warranty_house_wide' => $collapse_warranty_house,
+		# The first pass recorded itself after it ran, but an app that gained its
+		# first warranty row afterwards (a device born with the `me` default, an
+		# app created since) never got a house row - so a new machine seeded that
+		# device default for an app the house already knew. Run the same collapse
+		# again under a new name to finish the migration.
+		'warranty_house_fill' => $collapse_warranty_house,
 		'weather_rules_home_place' => sub {
 			# The Weather app's automations were house-wide before the tab became
 			# per-location; they are the home's rules. Pin each place-less rule to the

@@ -396,12 +396,19 @@ sub log_reader {
 			}
 		}
 		push @{$settings}, @app_settings;
-		# The sound profile and the old Silence box are one answer for the whole
-		# house, so their rows live on device 'all'. The per-device query above
-		# cannot see them; read them here so the App panel shows the same level on
-		# every machine.
+		# Every setting in house_app_settings() is one answer for the whole house:
+		# the Configure panel writes it on device 'all', so the per-device query
+		# above cannot see the value the person just saved. Read those house rows
+		# last, so they win over a stale per-device row (an older build wrote one
+		# per machine). Without this a warranty saved to the house row came back
+		# from the machine's old row and the panel looked unchanged.
 		if (($data->{'view'} || '') eq 'appointment_display') {
-			my $house = &subs::db_raw('select * from settings where setting in (?, ?) and device = ?', 'silence', 'sound_profile', 'all');
+			my $house_settings = &subs::house_app_settings();
+			my $house = &subs::db_raw(
+				'select * from settings where device = ? and setting in ('
+					. join(',', ('?') x scalar @{$house_settings})
+					. ') and app in (' . join(',', ('?') x scalar @app_names) . ')',
+				'all', @{$house_settings}, @app_names);
 			push @{$settings}, @{$house || []};
 		}
 	}

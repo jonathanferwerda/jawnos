@@ -799,10 +799,10 @@ like(source('lib/JawnOS/Manager/Part05.pm'), qr/silence_appointment_settle/,
 	'the appointment writer settles silence from the row');
 like(source('lib/JawnOS/Manager/Part14.pm'), qr/silence_appointment_settle/,
 	'and the rail press settles it too');
-like(source('lib/JawnOS/Controller/manager_configure4.pm'), qr/\$setting eq 'silence' \|\| \$setting eq 'sound_profile'/,
+like(source('lib/JawnOS/Controller/manager_configure4.pm'), qr/&subs::house_app_setting\(\$setting\)/,
 	'the sound profile and the legacy box are saved house-wide');
-like(source('lib/JawnOS/Domain/Log.pm'), qr/'silence', 'sound_profile', 'all'/,
-	'the App panel reads the house-wide profile rows');
+like(source('lib/JawnOS/Domain/Log.pm'), qr/&subs::house_app_settings\(\)/,
+	'the App panel reads the house-wide rows from the same list');
 like(source('templates/configure/appointment_list.html.ep'), qr/setting="sound_profile"/,
 	'the App panel offers the four-level sound profile');
 like(source('templates/configure/appointment_list.html.ep'), qr/class="configure_silence_level"/,

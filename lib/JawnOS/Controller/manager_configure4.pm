@@ -374,8 +374,9 @@ sub action_19033 {
 	my $setting_data = { app => $app, setting => $setting, value => $value, timestamp => $timestamp, source => 'panel' };
 	# an appointment type's theme and its warranty are properties of the type, not
 	# of the machine that happened to set them, and the Silence box is one answer
-	# for the whole house: keep each on the house-wide row
-	$setting_data->{'device'} = 'all' if $setting eq 'theme' || $setting eq 'warranty' || $setting eq 'relationship' || $setting eq 'silence' || $setting eq 'sound_profile' || $setting eq 'notification_devices';
+	# for the whole house: keep each on the house-wide row. The same list is what
+	# log_reader reads back for the panel, so a save and its reload agree.
+	$setting_data->{'device'} = 'all' if &subs::house_app_setting($setting);
 	$setting_data->{'value'} = &subs::relationship_normalize($setting_data->{'value'}) if $setting eq 'relationship';
 	&subs::setting_setter($setting_data);
 	if (($source || '') eq 'people' || ($source || '') eq 'notifications') {

@@ -22,6 +22,17 @@ use Mojo::SQLite;
 # ---------------------------------------------------------------- pure helpers
 is(&subs::warranty_device(), 'all', 'a warranty lives on the house row');
 
+# The Configure card reads a whole settings hash from log_reader's
+# appointment_display view. A house-wide setting must be in that reader's list,
+# or a save to the `all` row disappears behind the machine's stale row.
+is_deeply(
+	[ sort @{ &subs::house_app_settings() } ],
+	[ sort qw(theme warranty relationship silence sound_profile notification_devices) ],
+	'the panel reads every house-wide app setting');
+ok(&subs::house_app_setting('warranty'), 'a warranty is house-wide');
+ok(!&subs::house_app_setting('duration'), 'a duration stays per device');
+ok(!&subs::house_app_setting(undef), 'a missing setting is not house-wide');
+
 my $anchor   = ts(2026, 1, 1, 12, 0, 0);
 my $warranty = ts(2036, 1, 1, 12, 0, 0);   # ten years ahead of the anchor
 my $offset   = $warranty - $anchor;
@@ -127,5 +138,23 @@ is($n + 0, 1, 'running the backfill again does not make a second house row');
 $backfill->();
 is(&subs::setting_grabber({ app => 'old', setting => 'warranty' }), '-1y',
 	'a later per-device row cannot take over the house value');
+
+# The first migration recorded itself before later apps had a warranty row. A
+# follow-up under a new name finishes the job: an app that has only a
+# per-device row gets a house row, so a new machine adopts the house value
+# instead of seeding the `me` default onto an app the house already knew.
+&subs::db_insert('settings', {
+	app => 'late', setting => 'warranty', value => '-9y', device => 'computer',
+	timestamp => $now + 2000, server_time => $now + 2000, uuid => 'late-computer',
+});
+my $fill = &subs::backfills()->{'warranty_house_fill'};
+ok($fill, 'the follow-up warranty migration is registered');
+$fill->();
+my $late = $db->query("select value from settings where app = 'late' and setting = 'warranty' and device = 'all'")->hashes;
+is(scalar @{$late}, 1, 'an app that had only a device row gets one house row');
+is($late->[0]->{'value'}, '-9y', 'carrying the value the device held');
+$fill->();
+my $late_n = $db->query("select count(*) as n from settings where app = 'late' and setting = 'warranty' and device = 'all'")->hashes->[0]->{'n'};
+is($late_n + 0, 1, 'and a second pass does not duplicate it');
 
 done_testing();

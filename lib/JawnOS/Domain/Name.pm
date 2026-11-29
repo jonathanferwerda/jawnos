@@ -315,6 +315,23 @@ sub studio_shared_setting($app, $setting) {
 	return ($app eq 'studio' && $setting eq 'pedalboards') ? 1 : 0;
 }
 
+# An app setting that is one answer for the whole house, stored on the `all`
+# device row: a local save lands there, so every reader must ask that row rather
+# than the machine's own. The Configure controller writes these with
+# device => 'all', and log_reader's appointment_display view reads them back
+# from here, so a value chosen on one machine is the value every panel shows.
+# A theme and a warranty belong to the appointment type, not the machine; the
+# old Silence box and the sound profile are one house level; relationship and
+# notification_devices are likewise house-wide. Keep this list with the writes.
+sub house_app_settings {
+	return [ qw(theme warranty relationship silence sound_profile notification_devices) ];
+}
+
+sub house_app_setting($setting) {
+	return 0 unless defined $setting && length $setting;
+	return scalar grep { $_ eq $setting } @{ &house_app_settings() };
+}
+
 # One library from two: a board is its name, and the copy with the later event
 # wins - `used` for a save, `deleted` for a tombstone. A delete outlives a stale
 # copy of the same board, so a machine that still holds the old library cannot
