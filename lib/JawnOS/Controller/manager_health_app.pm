@@ -1,15 +1,16 @@
 package Manager;
 
-# manager_health_app: the Health app's routes. The app is filed as `health`
-# everywhere else (the start menu icon, the window, the media padlock), but its
-# page is /manager/wellness because /manager/health is the supervisor's health
-# probe and must keep answering that.
+# manager_health_app: the Self app's routes. The app is filed as `health`
+# everywhere else (the start menu icon, the window, the media padlock), but it is
+# named Self on screen and its page is /manager/wellness because /manager/health
+# is the supervisor's health probe and must keep answering that.
 #
 # The window is fingerprint-locked exactly like Gallery, Music and Folders: the
 # page renders the padlock until media_unlock_open() sees a live grant for this
 # screen. The body profile, the recorded experiences, the appointment-to-zone
-# map and the clothing list are JSON in `settings` under app `health`, so the
-# app never writes the appointments log.
+# map, the wardrobe and the appointment sessions are JSON in `settings` under app
+# `health`, so the app never rewrites the appointments log: it only starts and
+# stops the sessions a designation asks for.
 use strict;
 use warnings;
 use utf8;
@@ -31,8 +32,13 @@ our %health_kind_names = map { $_ => 1 } qw(
 	pain headache sore_throat cold flu fever swelling numbness
 	stiffness fatigue anxiety low_mood joy
 );
-# The garments the outline can wear.
-our @health_clothing_ids = qw(hat shirt jacket trousers shoes);
+# The garments the outline can wear. A wardrobe article names one of these kinds;
+# the body draws one garment for the kind, however many articles share it.
+our @health_clothing_ids = qw(
+	hat glasses scarf shirt sweater jacket gloves
+	trousers jeans shorts socks boots shoes
+);
+our %health_clothing_names = map { $_ => 1 } @health_clothing_ids;
 
 # Zones the first slice used before the body was split into parts. An experience
 # saved on one of them lands on the nearest new part instead of being dropped,
@@ -42,6 +48,18 @@ our %health_zone_alias = (
 	right_arm => 'upper_arm_right',
 	left_leg  => 'thigh_left',
 	right_leg => 'thigh_right',
+);
+
+# What a profile field may be called in the Me app's measurements. The first name
+# that has a value wins. A key ending _cm/_in/_kg/_lb carries its own unit.
+our %health_measure_alias = (
+	sex        => [qw(sex gender)],
+	age        => [qw(age years)],
+	height_cm  => [qw(height height_cm height_in height_ft stature body_height)],
+	weight_kg  => [qw(weight body_weight mass weight_kg weight_lb weight_lbs)],
+	shoulders  => [qw(shoulders shoulder shoulder_width shoulders_cm shoulders_in)],
+	hips       => [qw(hips hip hip_width hips_cm hips_in)],
+	pant_length => [qw(pant_length pants_length inseam leg_length pant_length_cm pant_length_in)],
 );
 
 # GET /manager/wellness
@@ -54,6 +72,7 @@ sub action_92311 {
 	# rule is that a private row is never returned while this is false.
 	my $private_open = ($permissive && &subs::private_reachable_now() && &subs::private_revealed()) ? 1 : 0;
 	my $zones = $permissive ? _health_appointment_zones() : {};
+	my $wardrobe = $permissive ? _health_wardrobe() : { articles => [], worn => [] };
 	my $content = $c->render_to_string(
 		template => 'apps/health',
 		locked => ($permissive ? 0 : 1),
@@ -63,13 +82,14 @@ sub action_92311 {
 		private_open => $private_open,
 		appointments => ($permissive ? _health_appointments($private_open, $zones) : []),
 		appointment_zones => $zones,
-		clothing => ($permissive ? _health_clothing() : []),
+		clothing => ($permissive ? _health_worn_kinds($wardrobe) : []),
+		wardrobe => $wardrobe,
 		now => &subs::rightNow(),
 	);
 	my $contents = &window_maker({
 		user_agent => $c->param('user_agent'),
 		app => 'health',
-		title => &subs::format_name('health'),
+		title => &subs::ui('Self'),
 		contents => $content,
 	}, $c->param('timestamp'));
 	$c->render(text => $contents);
@@ -78,6 +98,9 @@ sub action_92311 {
 # POST /manager/wellness/experiences
 # Replace the whole list. The Designate tab hands back every experience it wants
 # kept, rather than a delta, so a failed render cannot leave a half-saved set.
+# Two things follow the list: an entry whose uuid is `start_uuid` starts a Self
+# session now, and an entry that vanished stops the session it owned. That is
+# what makes a feeling a running part of the day and lets Now remove one.
 sub action_92315 {
 	my $c = shift;
 	unless (media_unlock_open($c, 'health')) {
@@ -87,6 +110,10 @@ sub action_92315 {
 	my $raw = $c->param('experiences') || '[]';
 	my $list = eval { decode_json $raw } || [];
 	$list = [] unless ref $list eq 'ARRAY';
+	my $start_uuid = $c->param('start_uuid') || '';
+	$start_uuid = '' unless $start_uuid =~ /^[A-Za-z0-9_-]{1,80}$/;
+	my $old = _health_experiences();
+	my %old = map { ($_->{'uuid'} || '') => $_ } grep { length($_->{'uuid'} || '') } @{$old};
 	my @clean;
 	foreach my $e ( @{$list} ) {
 		next unless ref $e eq 'HASH';
@@ -100,7 +127,51 @@ sub action_92315 {
 		$sev = 0.1 if $sev < 0.1;
 		my $ts = $e->{'ts'} // &subs::rightNow();
 		$ts = &subs::rightNow() unless (defined $ts && $ts =~ /^[0-9]{10,16}$/);
-		push @clean, { zone => $zone, kind => $kind, severity => 0 + $sev, ts => 0 + $ts };
+		my $uuid = $e->{'uuid'} // '';
+		$uuid = &subs::random_string_creator(18) unless $uuid =~ /^[A-Za-z0-9_-]{1,80}$/;
+		my $appt_uuid = $e->{'appt_uuid'} // '';
+		$appt_uuid = '' unless $appt_uuid =~ /^[A-Za-z0-9_-]{1,90}$/;
+		# The stored entry keeps its session when the client did not echo it.
+		if (!length $appt_uuid && ref $old{$uuid} eq 'HASH') {
+			my $was = $old{$uuid}->{'appt_uuid'} // '';
+			$appt_uuid = $was if $was =~ /^[A-Za-z0-9_-]{1,90}$/;
+		}
+		if (!length $appt_uuid && length $start_uuid && $start_uuid eq $uuid) {
+			my $appt = eval {
+				&appointment_writer($c, {
+					app => 'health',
+					type => 'start',
+					timestamp => &subs::rightNow(),
+					notes => &subs::format_name($kind) . ' - ' . &subs::format_name($zone),
+					data => encode_json({
+						source => 'self_experience',
+						kind => $kind,
+						zone => $zone,
+					}),
+				});
+			};
+			$appt_uuid = $appt->{'uuid'} if ref $appt eq 'HASH' && ($appt->{'uuid'} || '') =~ /^[A-Za-z0-9_-]{1,90}$/;
+		}
+		push @clean, {
+			zone => $zone, kind => $kind, severity => 0 + $sev, ts => 0 + $ts,
+			uuid => $uuid,
+			($appt_uuid ? (appt_uuid => $appt_uuid) : ()),
+		};
+	}
+	# An experience the person took away takes its session with it.
+	my %keep = map { $_->{'uuid'} => 1 } @clean;
+	foreach my $uuid ( keys %old ) {
+		next if $keep{$uuid};
+		my $appt_uuid = $old{$uuid}->{'appt_uuid'} // '';
+		next unless $appt_uuid =~ /^[A-Za-z0-9_-]{1,90}$/;
+		eval {
+			&appointment_writer($c, {
+				app => 'health',
+				type => 'stop',
+				uuid => $appt_uuid,
+				timestamp => &subs::rightNow(),
+			});
+		};
 	}
 	&subs::setting_setter({ app => 'health', setting => 'experiences', value => encode_json(\@clean) });
 	$c->render(json => { ok => 1, experiences => \@clean });
@@ -120,21 +191,33 @@ sub action_92319 {
 	if ($kind eq 'clothing') {
 		my $list = eval { decode_json($c->param('clothing') || '[]') } || [];
 		$list = [] unless ref $list eq 'ARRAY';
-		my %ok = map { $_ => 1 } @health_clothing_ids;
-		my @clean = grep { defined $_ && $ok{$_} } @{$list};
+		my @clean = grep { defined $_ && $health_clothing_names{$_} } @{$list};
 		&subs::setting_setter({ app => 'health', setting => 'clothing', value => encode_json(\@clean) });
 		$c->render(json => { ok => 1, clothing => \@clean });
 		return;
 	}
 	if ($kind eq 'profile') {
-		my $clean = _health_clean_profile({
+		my $saved = _health_parse_profile({
 			sex => $c->param('sex'),
 			age => $c->param('age'),
+			height => $c->param('height'),
+			weight => $c->param('weight'),
+			shoulders => $c->param('shoulders'),
+			hips => $c->param('hips'),
+			pant_length => $c->param('pant_length'),
 			height_cm => $c->param('height_cm'),
 			weight_kg => $c->param('weight_kg'),
+			shoulders_cm => $c->param('shoulders_cm'),
+			hips_cm => $c->param('hips_cm'),
+			pant_length_cm => $c->param('pant_length_cm'),
+			units => {
+				height => $c->param('height_unit'),
+				weight => $c->param('weight_unit'),
+				length => $c->param('length_unit'),
+			},
 		});
-		&subs::setting_setter({ app => 'health', setting => 'body', value => encode_json($clean) });
-		$c->render(json => { ok => 1, profile => $clean });
+		&subs::setting_setter({ app => 'health', setting => 'body', value => encode_json($saved) });
+		$c->render(json => { ok => 1, profile => _health_profile() });
 		return;
 	}
 	if ($kind eq 'zone') {
@@ -144,16 +227,9 @@ sub action_92319 {
 			$c->render(json => { ok => 0, error => 'bad appointment' });
 			return;
 		}
-		# Only an appointment this request may see can be placed, so the route
-		# cannot be used to probe a private record while the private grant is shut.
-		my $row = eval { (&subs::db_raw('select * from appointments where uuid = ? limit 1', $uuid))->[0] };
+		my $row = _health_appointment_row($uuid);
 		unless (ref $row eq 'HASH') {
 			$c->render(json => { ok => 0, error => 'no such appointment' });
-			return;
-		}
-		if (&subs::appointment_private_now($row)
-			&& !(&subs::private_reachable_now() && &subs::private_revealed())) {
-			$c->render(json => { ok => 0, error => 'private' });
 			return;
 		}
 		$zone = '' unless $health_zone_names{$zone};
@@ -167,33 +243,777 @@ sub action_92319 {
 	$c->render(json => { ok => 0, error => 'bad kind' });
 }
 
-# The body the outline is drawn from. A missing or damaged value falls back to a
-# neutral adult so the window still draws; the person can set it later.
-sub _health_profile {
-	my $body = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'body' }) } || {};
-	return _health_clean_profile($body);
+# POST /manager/wellness/wardrobe
+# One garment article at a time. A wear starts a Self session and counts one
+# wear on the article; taking it off stops that session. The count and the first
+# and last dates are the garment's lifespan.
+sub action_92323 {
+	my $c = shift;
+	unless (media_unlock_open($c, 'health')) {
+		$c->render(json => { ok => 0, error => 'locked' });
+		return;
+	}
+	my $op = $c->param('op') || '';
+	my $wardrobe = _health_wardrobe();
+	if ($op eq 'add') {
+		my $name = _health_text($c->param('name'), 80);
+		unless (length $name) {
+			$c->render(json => { ok => 0, error => 'a garment needs a name' });
+			return;
+		}
+		my $kind = $c->param('kind') || 'shirt';
+		$kind = 'shirt' unless $health_clothing_names{$kind};
+		my $article = {
+			id => &subs::random_string_creator(18),
+			name => $name,
+			kind => $kind,
+			acquired => _health_text($c->param('acquired'), 20),
+			cost => _health_cost($c->param('cost')),
+			wears => 0,
+			first => 0,
+			last => 0,
+			active => 0,
+		};
+		push @{$wardrobe->{'articles'}}, $article;
+		$wardrobe = _health_save_wardrobe($wardrobe);
+		$c->render(json => { ok => 1, wardrobe => $wardrobe, article => $article });
+		return;
+	}
+	my $id = $c->param('id') || '';
+	my ($article) = grep { ($_->{'id'} // '') eq $id } @{$wardrobe->{'articles'}};
+	unless (ref $article eq 'HASH') {
+		$c->render(json => { ok => 0, error => 'no such garment' });
+		return;
+	}
+	if ($op eq 'update') {
+		my $name = _health_text($c->param('name'), 80);
+		$article->{'name'} = $name if length $name;
+		my $kind = $c->param('kind') || '';
+		$article->{'kind'} = $kind if $health_clothing_names{$kind};
+		$article->{'acquired'} = _health_text($c->param('acquired'), 20) if defined $c->param('acquired');
+		$article->{'cost'} = _health_cost($c->param('cost')) if defined $c->param('cost');
+	} elsif ($op eq 'remove') {
+		if ($article->{'active'}) { _health_stop_session($c, $article->{'appt_uuid'}, 'health'); }
+		$wardrobe->{'articles'} = [ grep { ($_->{'id'} // '') ne $id } @{$wardrobe->{'articles'}} ];
+	} elsif ($op eq 'wear') {
+		unless ($article->{'active'}) {
+			my $now = &subs::rightNow();
+			$article->{'active'} = 1;
+			$article->{'wears'} = 0 + ($article->{'wears'} || 0) + 1;
+			$article->{'first'} = $now unless $article->{'first'};
+			$article->{'last'} = $now;
+			my $appt = eval {
+				&appointment_writer($c, {
+					app => 'health',
+					type => 'start',
+					timestamp => $now,
+					notes => $article->{'name'},
+					data => encode_json({
+						source => 'self_wardrobe',
+						garment => $article->{'id'},
+						name => $article->{'name'},
+						kind => $article->{'kind'},
+					}),
+				});
+			};
+			$article->{'appt_uuid'} = $appt->{'uuid'} if ref $appt eq 'HASH' && ($appt->{'uuid'} || '') =~ /^[A-Za-z0-9_-]{1,90}$/;
+		}
+	} elsif ($op eq 'unwear') {
+		if ($article->{'active'}) { _health_stop_session($c, $article->{'appt_uuid'}, 'health'); }
+		$article->{'active'} = 0;
+		$article->{'appt_uuid'} = '';
+	} else {
+		$c->render(json => { ok => 0, error => 'bad op' });
+		return;
+	}
+	$wardrobe = _health_save_wardrobe($wardrobe);
+	$c->render(json => { ok => 1, wardrobe => $wardrobe });
 }
 
-# One source of truth for a body. A value that cannot be used falls back to the
-# neutral adult rather than being clamped through to a strange shape.
+# GET /manager/wellness/search?q=...
+# Type-ahead over the house's appointments, in every app. Private rows are only
+# returned while the private grant is open. Nothing here writes.
+sub action_92327 {
+	my $c = shift;
+	unless (media_unlock_open($c, 'health')) {
+		$c->render(json => { ok => 0, error => 'locked' });
+		return;
+	}
+	my $q = _health_text($c->param('q'), 80);
+	my $private_open = (&subs::private_reachable_now() && &subs::private_revealed()) ? 1 : 0;
+	my $zones = _health_appointment_zones();
+	my @out;
+	if (length $q) {
+		my $like = '%' . $q . '%';
+		$like =~ s/([\\%_])/\\$1/g;
+		my $rows = eval {
+			&subs::db_raw(
+				"select * from appointments where coalesce(type, '') <> 'measure' and (coalesce(data, '') like ? escape '\\' or coalesce(notes, '') like ? escape '\\' or coalesce(start_notes, '') like ? escape '\\' or coalesce(type, '') like ? escape '\\' or app like ? escape '\\') order by cast(timestamp as integer) desc limit 160",
+				$like, $like, $like, $like, $like
+			);
+		} || [];
+		my $now = int(&subs::rightNow() / 1000) * 1000;
+		my (@up, @past);
+		foreach my $row ( @{$rows} ) {
+			next unless ref $row eq 'HASH';
+			my $is_private = &subs::appointment_private_now($row) ? 1 : 0;
+			next if ($is_private && !$private_open);
+			my $safe = _health_safe_appointment($row, $zones);
+			next unless $safe;
+			if (($safe->{'timestamp'} || 0) >= $now) { push @up, $safe; }
+			else { push @past, $safe; }
+			last if scalar(@up) + scalar(@past) >= 60;
+		}
+		@up = sort { ($a->{'timestamp'} || 0) <=> ($b->{'timestamp'} || 0) } @up;
+		@past = sort { ($b->{'timestamp'} || 0) <=> ($a->{'timestamp'} || 0) } @past;
+		@out = (@up, @past);
+		splice(@out, 25) if scalar @out > 25;
+	}
+	$c->render(json => { ok => 1, results => \@out, private_open => $private_open });
+}
+
+# POST /manager/wellness/appointments
+# Create one when the search found nothing, place one on a body part (and start
+# the app's session), or take it off again (and stop that session).
+sub action_92331 {
+	my $c = shift;
+	unless (media_unlock_open($c, 'health')) {
+		$c->render(json => { ok => 0, error => 'locked' });
+		return;
+	}
+	my $op = $c->param('op') || '';
+	my $private_open = (&subs::private_reachable_now() && &subs::private_revealed()) ? 1 : 0;
+	my $zones = _health_appointment_zones();
+	my $sessions = _health_appointment_sessions();
+
+	if ($op eq 'create') {
+		my $title = _health_text($c->param('title'), 120);
+		unless (length $title) {
+			$c->render(json => { ok => 0, error => 'an appointment needs a name' });
+			return;
+		}
+		# A new appointment filed under Self keeps the record in the app that
+		# asked for it; an existing app is honoured when it was named.
+		my $app = $c->param('app') || 'health';
+		$app = 'health' unless $app =~ /^[a-z0-9_]{1,60}$/ && $gb::known_appts->{$app};
+		my $ts = $c->param('timestamp') || &subs::rightNow();
+		$ts = &subs::rightNow() unless $ts =~ /^[0-9]{10,16}$/;
+		my $appt = eval {
+			&appointment_writer($c, {
+				app => $app,
+				type => 'note',
+				timestamp => $ts,
+				notes => $title,
+				data => encode_json({ title => $title, source => 'self_designate' }),
+			});
+		};
+		unless (ref $appt eq 'HASH' && ($appt->{'uuid'} || '') =~ /^[A-Za-z0-9_-]{1,90}$/) {
+			$c->render(json => { ok => 0, error => 'the appointment could not be written' });
+			return;
+		}
+		$c->render(json => {
+			ok => 1,
+			appointment => {
+				uuid => $appt->{'uuid'},
+				app => $app,
+				title => $title,
+				timestamp => 0 + $ts,
+				private => 0,
+			},
+		});
+		return;
+	}
+
+	my $uuid = $c->param('uuid') || '';
+	unless ($uuid =~ /^[A-Za-z0-9_-]{1,80}$/) {
+		$c->render(json => { ok => 0, error => 'bad appointment' });
+		return;
+	}
+	my $row = _health_appointment_row($uuid);
+	unless (ref $row eq 'HASH') {
+		$c->render(json => { ok => 0, error => 'no such appointment' });
+		return;
+	}
+	if (&subs::appointment_private_now($row) && !$private_open) {
+		$c->render(json => { ok => 0, error => 'private' });
+		return;
+	}
+
+	if ($op eq 'place') {
+		my $zone = $c->param('zone') || '';
+		$zone = '' unless $health_zone_names{$zone};
+		if (length $zone) { $zones->{$uuid} = $zone; }
+		else { delete $zones->{$uuid}; }
+		&subs::setting_setter({ app => 'health', setting => 'appointment_zones', value => encode_json($zones) });
+		if (length $zone && !($sessions->{$uuid} || '')) {
+			my $safe = _health_safe_appointment($row, $zones);
+			my $app = ($safe->{'app'} || '') =~ /^[a-z0-9_]{1,60}$/ ? $safe->{'app'} : 'health';
+			my $appt = eval {
+				&appointment_writer($c, {
+					app => $app,
+					type => 'start',
+					timestamp => &subs::rightNow(),
+					notes => $safe->{'title'} // '',
+					data => encode_json({
+						source => 'self_designate',
+						appointment => $uuid,
+						title => $safe->{'title'} // '',
+					}),
+				});
+			};
+			if (ref $appt eq 'HASH' && ($appt->{'uuid'} || '') =~ /^[A-Za-z0-9_-]{1,90}$/) {
+				$sessions->{$uuid} = { app => $app, uuid => $appt->{'uuid'}, timestamp => &subs::rightNow() };
+			}
+		}
+		if (!length $zone) {
+			_health_stop_placement($c, $sessions, $uuid);
+		}
+		&subs::setting_setter({ app => 'health', setting => 'appointment_sessions', value => encode_json($sessions) });
+		$c->render(json => { ok => 1, zones => $zones, sessions => $sessions });
+		return;
+	}
+	if ($op eq 'unplace') {
+		_health_stop_placement($c, $sessions, $uuid);
+		delete $zones->{$uuid};
+		&subs::setting_setter({ app => 'health', setting => 'appointment_zones', value => encode_json($zones) });
+		&subs::setting_setter({ app => 'health', setting => 'appointment_sessions', value => encode_json($sessions) });
+		$c->render(json => { ok => 1, zones => $zones, sessions => $sessions });
+		return;
+	}
+	$c->render(json => { ok => 0, error => 'bad op' });
+}
+
+# ---- body profile ----------------------------------------------------------
+
+# The body the outline is drawn from. A field the person set by hand wins; an
+# empty field falls back to the Me app's own measurement; a measurement that is
+# missing too falls back to a neutral adult, so the window always draws.
+sub _health_profile {
+	my $measurements = _health_measurements();
+	my $base = _health_measurement_profile($measurements);
+	my $stored = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'body' }) } || {};
+	my $saved = _health_parse_profile($stored);
+	my %values = map { $_ => $base->{$_} } qw(sex age height_cm weight_kg shoulders_cm hips_cm pant_length_cm);
+	my %sources = %{ $base->{'sources'} || {} };
+	my %units = %{ $base->{'units'} || {} };
+	foreach my $field ( keys %{ $saved->{'values'} || {} } ) {
+		$values{$field} = $saved->{'values'}->{$field};
+		$sources{$field} = 'manual';
+	}
+	foreach my $family ( keys %{ $saved->{'units'} || {} } ) {
+		$units{$family} = $saved->{'units'}->{$family} if length $saved->{'units'}->{$family};
+	}
+	my $profile = _health_finish_profile(\%values, \%units, \%sources);
+	$profile->{'measurement_app'} = $measurements->{'app'} || '';
+	$profile->{'measurement_name'} = $measurements->{'name'} || '';
+	$profile->{'measurement_unit'} = $measurements->{'unit'} || '';
+	return $profile;
+}
+
+# One source of truth for a body. Used by the profile test and by _health_profile.
 sub _health_clean_profile {
 	my ($body) = @_;
+	my $saved = _health_parse_profile($body);
+	my %values = %{ $saved->{'values'} || {} };
+	my $profile = _health_finish_profile(\%values, $saved->{'units'} || {}, { map { $_ => 'manual' } keys %values });
+	return {
+		sex => $profile->{'sex'},
+		age => $profile->{'age'},
+		height_cm => $profile->{'height_cm'},
+		weight_kg => $profile->{'weight_kg'},
+		shoulders_cm => $profile->{'shoulders_cm'},
+		hips_cm => $profile->{'hips_cm'},
+		pant_length_cm => $profile->{'pant_length_cm'},
+	};
+}
+
+# Read one submitted body. Only fields that were actually provided come back, so
+# an empty form field falls through to the measurement instead of overwriting it.
+sub _health_parse_profile {
+	my ($body) = @_;
 	$body = {} unless ref $body eq 'HASH';
-	my $sex = $body->{'sex'} // 'neutral';
+	my %values;
+	my %units;
+	my $given_units = (ref $body->{'units'} eq 'HASH') ? $body->{'units'} : {};
+	my $unit_pref = sub {
+		my $family = shift;
+		my $u = $given_units->{$family} || '';
+		return ($u =~ /^(?:imperial|metric)$/) ? $u : '';
+	};
+
+	if (defined $body->{'sex'} && !ref $body->{'sex'} && length $body->{'sex'}) {
+		my $sex = lc $body->{'sex'};
+		$sex = 'male' if $sex =~ /^(?:m|man|male|boy)$/;
+		$sex = 'female' if $sex =~ /^(?:f|woman|female|girl)$/;
+		$sex = 'neutral' if $sex eq 'nonbinary' || $sex eq 'nb';
+		$values{'sex'} = $sex if $sex =~ /^(?:male|female|neutral)$/;
+	}
+	if (defined $body->{'age'} && !ref $body->{'age'}) {
+		my $age = _health_number($body->{'age'});
+		$values{'age'} = int($age) if defined $age && $age >= 1 && $age <= 120;
+	}
+
+	my %dimension = (
+		height_cm => ['height', 'height'],
+		weight_kg => ['weight', 'weight'],
+		shoulders_cm => ['shoulders', 'length'],
+		hips_cm => ['hips', 'length'],
+		pant_length_cm => ['pant_length', 'length'],
+	);
+	foreach my $field ( keys %dimension ) {
+		my ($param, $kind) = @{ $dimension{$field} };
+		# A canonical value is already in its native unit and is read directly.
+		if (defined $body->{$field} && !ref $body->{$field} && length $body->{$field}) {
+			my $v = _health_number($body->{$field});
+			if (defined $v) {
+				$values{$field} = $v;
+				my $family = $kind eq 'weight' ? 'weight' : ($kind eq 'height' ? 'height' : 'length');
+				$units{$family} = $given_units->{$family} if ($given_units->{$family} || '') =~ /^(?:imperial|metric)$/;
+				next;
+			}
+		}
+		my $text = $body->{$param};
+		next if ref $text || !defined $text || !length $text;
+		my ($value, $family) = _health_dimension($text, $kind, $unit_pref->($kind eq 'weight' ? 'weight' : ($kind eq 'height' ? 'height' : 'length')));
+		next unless defined $value;
+		$values{$field} = $value;
+		$units{$kind eq 'weight' ? 'weight' : ($kind eq 'height' ? 'height' : 'length')} = $family;
+	}
+	return { values => \%values, units => \%units };
+}
+
+# Fill the missing fields with a neutral adult and add the display strings. The
+# ranges are the same ones the outline can draw without turning into a cartoon.
+sub _health_finish_profile {
+	my ($values, $units, $sources) = @_;
+	$values ||= {};
+	$units ||= {};
+	$sources ||= {};
+	my $sex = $values->{'sex'} // 'neutral';
 	$sex = 'neutral' unless $sex =~ /^(?:male|female|neutral)$/;
-	my $age = $body->{'age'} // 40;
-	$age = 40 unless (defined $age && $age =~ /^[0-9]{1,3}$/ && $age <= 120);
-	my $height = $body->{'height_cm'} // 175;
-	$height = 175 unless (defined $height && $height =~ /^[0-9]{2,3}$/ && $height >= 60 && $height <= 250);
-	my $weight = $body->{'weight_kg'} // 75;
-	$weight = 75 unless (defined $weight && $weight =~ /^[0-9]{1,3}$/ && $weight >= 20 && $weight <= 400);
+	my $age = _health_clamp_number($values->{'age'}, 1, 120, 40);
+	my $height = _health_clamp_number($values->{'height_cm'}, 60, 250, 175);
+	my $weight = _health_clamp_number($values->{'weight_kg'}, 20, 400, 75);
+	my $shoulders = _health_clamp_number($values->{'shoulders_cm'}, 20, 90, _health_shoulder_default($height, $sex));
+	my $hips = _health_clamp_number($values->{'hips_cm'}, 40, 200, _health_hip_default($height, $sex));
+	my $pant = _health_clamp_number($values->{'pant_length_cm'}, 40, 140, _health_pant_default($height));
+	my %unit = (
+		height => (($units->{'height'} || '') eq 'metric' ? 'metric' : 'imperial'),
+		weight => (($units->{'weight'} || '') eq 'metric' ? 'metric' : 'imperial'),
+		length => (($units->{'length'} || '') eq 'metric' ? 'metric' : 'imperial'),
+	);
 	return {
 		sex => $sex,
 		age => 0 + $age,
 		height_cm => 0 + $height,
 		weight_kg => 0 + $weight,
+		shoulders_cm => 0 + $shoulders,
+		hips_cm => 0 + $hips,
+		pant_length_cm => 0 + $pant,
+		units => \%unit,
+		display => {
+			height => _health_format_dimension($height, 'height', $unit{'height'}),
+			weight => _health_format_dimension($weight, 'weight', $unit{'weight'}),
+			shoulders => _health_format_dimension($shoulders, 'length', $unit{'length'}),
+			hips => _health_format_dimension($hips, 'length', $unit{'length'}),
+			pant_length => _health_format_dimension($pant, 'length', $unit{'length'}),
+		},
+		sources => $sources,
 	};
 }
+
+# The Me app's measurements, flattened to name => value. The definition is a
+# hash carrying a value and sometimes a unit; an older row may be a bare value.
+sub _health_measurements {
+	my $app = eval { &subs::voice_funnel_self_app() } || '';
+	return { app => '', name => '', unit => '', measures => {} } unless length $app;
+	my $raw = eval { &subs::setting_grabber({ app => $app, setting => 'app_measures' }) } || '';
+	my $decoded = eval { decode_json $raw } || {};
+	$decoded = {} unless ref $decoded eq 'HASH';
+	my %measures;
+	foreach my $key ( keys %{$decoded} ) {
+		my $entry = $decoded->{$key};
+		if (ref $entry eq 'HASH') {
+			$measures{$key} = $entry->{'value'} if defined $entry->{'value'};
+			$measures{$key . '_unit'} = $entry->{'unit'} if defined $entry->{'unit'} && length $entry->{'unit'};
+			$measures{$key . '_type'} = $entry->{'type'} if defined $entry->{'type'};
+		}
+		else {
+			$measures{$key} = $entry;
+		}
+	}
+	my $birthday = '';
+	foreach my $key ( qw(birthday birth_date date_of_birth born) ) {
+		my $v = eval { &subs::setting_grabber({ app => $app, setting => $key }) } || '';
+		if (length $v) { $birthday = $v; last; }
+	}
+	return {
+		app => $app,
+		name => &subs::format_name($app),
+		unit => (eval { &subs::setting_grabber({ app => $app, setting => 'unit' }) } || ''),
+		measures => \%measures,
+		birthday => $birthday,
+	};
+}
+
+# Turn the Me measurements into a complete profile plus where each field came
+# from. The unit the person already uses for weight decides the display family.
+sub _health_measurement_profile {
+	my ($m) = @_;
+	$m ||= {};
+	my $measures = (ref $m->{'measures'} eq 'HASH') ? $m->{'measures'} : {};
+	my %values;
+	my %sources;
+	my $unit_text = lc($m->{'unit'} || '');
+	my $unit_pref = ($unit_text =~ /^(?:lb|lbs|pound|pounds|oz)$/) ? 'imperial' : '';
+	if (!$unit_pref) {
+		my $w = _health_measure_value($measures, @{ $health_measure_alias{'weight_kg'} });
+		$unit_pref = 'imperial' if defined $w && $w > 100;
+	}
+	$unit_pref ||= 'metric';
+	my %units = (height => $unit_pref, weight => $unit_pref, length => $unit_pref);
+
+	my $sex = _health_measure_value($measures, @{ $health_measure_alias{'sex'} });
+	if (defined $sex && !ref $sex && length $sex) {
+		my $s = lc $sex;
+		$s = 'male' if $s =~ /^(?:m|man|male|boy)$/;
+		$s = 'female' if $s =~ /^(?:f|woman|female|girl)$/;
+		$s = 'neutral' if $s eq 'nonbinary' || $s eq 'nb';
+		if ($s =~ /^(?:male|female|neutral)$/) { $values{'sex'} = $s; $sources{'sex'} = 'measurement'; }
+	}
+	my $age = _health_measure_value($measures, @{ $health_measure_alias{'age'} });
+	if (defined $age && !ref $age) {
+		my $n = _health_number($age);
+		if (defined $n && $n >= 1 && $n <= 120) { $values{'age'} = int($n); $sources{'age'} = 'measurement'; }
+	}
+	if (!exists $values{'age'} && length($m->{'birthday'} || '')) {
+		my $years = _health_age_from_birthday($m->{'birthday'});
+		if (defined $years) { $values{'age'} = $years; $sources{'age'} = 'measurement'; }
+	}
+
+	my %dims = (
+		height_cm => ['height', 'height', 'height_cm'],
+		weight_kg => ['weight', 'weight', 'weight_kg'],
+		shoulders_cm => ['shoulders', 'length', 'shoulders'],
+		hips_cm => ['hips', 'length', 'hips'],
+		pant_length_cm => ['pant_length', 'length', 'pant_length'],
+	);
+	foreach my $field ( keys %dims ) {
+		my ($kind, $family, $alias) = @{ $dims{$field} };
+		my $key = '';
+		my $value;
+		foreach my $candidate ( @{ $health_measure_alias{$alias} } ) {
+			next unless defined $measures->{$candidate} && !ref $measures->{$candidate} && length $measures->{$candidate};
+			$key = $candidate;
+			$value = $measures->{$candidate};
+			last;
+		}
+		next unless defined $value;
+		# The key names its unit when the definition did not carry one.
+		my $unit = $measures->{$key . '_unit'} || '';
+		if (!length $unit) {
+			$unit = 'cm' if $key =~ /_cm$/;
+			$unit = 'in' if $key =~ /_in$/;
+			$unit = 'ft' if $key =~ /_ft$/;
+			$unit = 'kg' if $key =~ /_kg$/;
+			$unit = 'lb' if $key =~ /_lb(?:s)?$/;
+		}
+		my ($parsed, $used) = _health_dimension($value . (length($unit) ? ' ' . $unit : ''), $kind, $unit_pref);
+		next unless defined $parsed;
+		$values{$field} = $parsed;
+		$sources{$field} = 'measurement';
+		$units{$family} = $used if defined $used;
+	}
+	my $profile = _health_finish_profile(\%values, \%units, \%sources);
+	foreach my $field ( keys %dims ) {
+		next if $sources{$field};
+		$profile->{'sources'}->{$field} = 'derived';
+	}
+	return $profile;
+}
+
+sub _health_measure_value {
+	my ($measures, @keys) = @_;
+	foreach my $key ( @keys ) {
+		next if $key =~ /_(?:unit|type)$/;
+		return $measures->{$key} if defined $measures->{$key};
+	}
+	return undef;
+}
+
+sub _health_shoulder_default {
+	my ($height, $sex) = @_;
+	my $ratio = ($sex eq 'male') ? 0.245 : ($sex eq 'female' ? 0.225 : 0.235);
+	return $height * $ratio;
+}
+
+sub _health_hip_default {
+	my ($height, $sex) = @_;
+	my $ratio = ($sex eq 'female') ? 0.205 : 0.19;
+	return $height * $ratio;
+}
+
+sub _health_pant_default {
+	my ($height) = @_;
+	return $height * 0.45;
+}
+
+sub _health_age_from_birthday {
+	my ($text) = @_;
+	return undef unless defined $text && length $text;
+	my ($y, $mo, $d);
+	if ($text =~ /^(\d{4})-(\d{1,2})-(\d{1,2})/) { ($y, $mo, $d) = ($1, $2, $3); }
+	elsif ($text =~ /^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})/) { ($mo, $d, $y) = ($1, $2, $3); }
+	elsif ($text =~ /^\d{12,16}$/) {
+		my $ms = $text + 0;
+		$ms *= 1000 if $ms < 1_000_000_000_000;
+		my @t = localtime($ms / 1000);
+		($y, $mo, $d) = ($t[5] + 1900, $t[4] + 1, $t[3]);
+	}
+	return undef unless defined $y && $y > 1900 && $y <= 2200 && $mo >= 1 && $mo <= 12 && $d >= 1 && $d <= 31;
+	my @now = localtime();
+	my $age = $now[5] + 1900 - $y;
+	$age-- if (($now[4] + 1) < $mo || (($now[4] + 1) == $mo && $now[3] < $d));
+	return ($age >= 1 && $age <= 120) ? $age : undef;
+}
+
+# Read a person's measurement in whatever units they wrote it: cm, m, inches,
+# feet and inches, kg, pounds, stone. A bare number follows the person's own
+# unit family, with a height of 4-8 treated as feet and one over 100 as cm.
+sub _health_dimension {
+	my ($text, $kind, $pref) = @_;
+	$kind = 'length' unless $kind =~ /^(?:height|weight|length)$/;
+	$pref = 'metric' unless $pref =~ /^(?:imperial|metric)$/;
+	return (undef, undef) unless defined $text && !ref $text;
+	my $s = lc $text;
+	$s =~ s/\x{2032}/'/g;
+	$s =~ s/\x{2033}/"/g;
+	$s =~ s/,/./g if $kind ne 'height' || $s =~ /^\s*\d+,\d+\s*(?:m|cm)\b/;
+	$s =~ s/^\s+|\s+$//g;
+	return (undef, undef) unless length $s;
+
+	if ($kind eq 'weight') {
+		if ($s =~ /([0-9]+(?:\.[0-9]+)?)\s*(?:kg|kilos?|kilograms?)\b/) {
+			return (_health_round($1, 1), 'metric');
+		}
+		if ($s =~ /([0-9]+(?:\.[0-9]+)?)\s*(?:lbs?|pounds?)\b/) {
+			return (_health_round($1 * 0.45359237, 1), 'imperial');
+		}
+		if ($s =~ /([0-9]+(?:\.[0-9]+)?)\s*(?:st|stone)\b/) {
+			return (_health_round($1 * 6.35029318, 1), 'imperial');
+		}
+		my $n = _health_number($s);
+		return (undef, undef) unless defined $n && $n > 0;
+		my $family = ($pref eq 'imperial' || $n > 100) ? 'imperial' : 'metric';
+		return ($family eq 'imperial' ? _health_round($n * 0.45359237, 1) : _health_round($n, 1), $family);
+	}
+
+	# Height and body lengths share the metric units; only the bare-number
+	# fallback differs.
+	if ($s =~ /([0-9]+(?:\.[0-9]+)?)\s*(?:m|metres?|meters?)\b/) {
+		return (_health_round($1 * 100, ($kind eq 'height' ? 1 : 1)), 'metric');
+	}
+	if ($s =~ /([0-9]+(?:\.[0-9]+)?)\s*(?:cm|centimetres?|centimeters?)\b/) {
+		return (_health_round($1, 1), 'metric');
+	}
+	if ($s =~ /([0-9]+(?:\.[0-9]+)?)\s*(?:ft|feet|foot)\s*(?:([0-9]+(?:\.[0-9]+)?)\s*(?:in|inch|inches)?)?/) {
+		my $inches = $1 * 12 + ($2 || 0);
+		return (_health_round($inches * 2.54, 1), 'imperial');
+	}
+	if ($s =~ /([0-9]+)\s*'\s*([0-9]+(?:\.[0-9]+)?)?\s*"?/) {
+		my $inches = $1 * 12 + ($2 || 0);
+		return (_health_round($inches * 2.54, 1), 'imperial');
+	}
+	if ($s =~ /([0-9]+(?:\.[0-9]+)?)\s*(?:in|inch|inches|")/) {
+		return (_health_round($1 * 2.54, 1), 'imperial');
+	}
+	my $n = _health_number($s);
+	return (undef, undef) unless defined $n && $n > 0;
+	if ($kind eq 'height') {
+		if ($n >= 100) { return (_health_round($n, 1), 'metric'); }
+		if ($pref eq 'imperial') {
+			# 4-8 is a shorthand for feet; anything else is inches.
+			if ($n >= 3 && $n <= 8) { return (_health_round($n * 12 * 2.54, 1), 'imperial'); }
+			return (_health_round($n * 2.54, 1), 'imperial');
+		}
+		return (_health_round($n, 1), 'metric');
+	}
+	if ($pref eq 'imperial' && $n <= 60) { return (_health_round($n * 2.54, 1), 'imperial'); }
+	return (_health_round($n, 1), 'metric');
+}
+
+sub _health_format_dimension {
+	my ($value, $kind, $unit) = @_;
+	return '' unless defined $value;
+	if ($kind eq 'weight') {
+		return ($unit eq 'metric')
+			? sprintf('%.1f kg', $value)
+			: sprintf('%.1f lb', $value / 0.45359237);
+	}
+	if ($kind eq 'height') {
+		if ($unit eq 'metric') { return sprintf('%d cm', int($value + 0.5)); }
+		my $inches = $value / 2.54;
+		my $feet = int($inches / 12);
+		my $rest = int($inches - $feet * 12 + 0.5);
+		if ($rest >= 12) { $feet++; $rest -= 12; }
+		return "$feet ft $rest in";
+	}
+	return ($unit eq 'metric')
+		? sprintf('%.1f cm', $value)
+		: sprintf('%.1f in', $value / 2.54);
+}
+
+sub _health_number {
+	my ($text) = @_;
+	return undef unless defined $text && !ref $text;
+	my $s = "$text";
+	$s =~ s/[^0-9.,\-+]//g;
+	$s =~ s/,/./g;
+	return undef unless $s =~ /^[+\-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+	return 0 + $s;
+}
+
+sub _health_clamp_number {
+	my ($value, $lo, $hi, $fallback) = @_;
+	$value = _health_number($value) if defined $value && !ref $value && $value !~ /^[+\-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+	return $fallback unless defined $value;
+	return $fallback if $value < $lo || $value > $hi;
+	return $value;
+}
+
+sub _health_round {
+	my ($value, $places) = @_;
+	my $f = 10 ** ($places || 0);
+	return int($value * $f + 0.5) / $f;
+}
+
+sub _health_text {
+	my ($value, $max) = @_;
+	return '' if !defined $value || ref $value;
+	my $s = "$value";
+	$s =~ s/^\s+|\s+$//g;
+	$s =~ s/\s+/ /g;
+	$max ||= 80;
+	$s = substr($s, 0, $max) if length $s > $max;
+	return $s;
+}
+
+sub _health_cost {
+	my ($value) = @_;
+	my $n = _health_number($value);
+	return 0 unless defined $n;
+	return 0 if $n < 0;
+	return 1_000_000_000 if $n > 1_000_000_000;
+	return _health_round($n, 2);
+}
+
+# ---- wardrobe --------------------------------------------------------------
+
+sub _health_wardrobe {
+	my $raw = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'wardrobe' }) } || {};
+	$raw = {} unless ref $raw eq 'HASH';
+	my %articles;
+	my @order;
+	foreach my $a ( ref $raw->{'articles'} eq 'ARRAY' ? @{ $raw->{'articles'} } : () ) {
+		next unless ref $a eq 'HASH';
+		my $id = $a->{'id'} // '';
+		next unless $id =~ /^[A-Za-z0-9_-]{1,80}$/;
+		next if $articles{$id};
+		my $kind = $a->{'kind'} // '';
+		$kind = 'shirt' unless $health_clothing_names{$kind};
+		my $name = _health_text($a->{'name'}, 80);
+		$name = &subs::format_name($kind) unless length $name;
+		my $wears = _health_number($a->{'wears'});
+		$wears = 0 unless defined $wears && $wears >= 0;
+		my $first = ($a->{'first'} || '') =~ /^[0-9]{10,16}$/ ? 0 + $a->{'first'} : 0;
+		my $last = ($a->{'last'} || '') =~ /^[0-9]{10,16}$/ ? 0 + $a->{'last'} : 0;
+		$first = $last if !$first && $last;
+		my $active = $a->{'active'} ? 1 : 0;
+		my $appt_uuid = ($a->{'appt_uuid'} || '') =~ /^[A-Za-z0-9_-]{1,90}$/ ? "$a->{'appt_uuid'}" : '';
+		$articles{$id} = {
+			id => $id,
+			name => $name,
+			kind => $kind,
+			acquired => _health_text($a->{'acquired'}, 20),
+			cost => _health_cost($a->{'cost'}),
+			wears => int($wears),
+			first => $first,
+			last => $last,
+			active => $active,
+			($appt_uuid ? (appt_uuid => $appt_uuid) : ()),
+		};
+		push @order, $id;
+	}
+	# The first slice stored a plain list of garment kinds. Show it as articles
+	# with no wear history rather than losing what the outline is wearing.
+	if (!@order) {
+		my @legacy = @{ _health_clothing() };
+		my %seen;
+		foreach my $kind ( @legacy ) {
+			next if $seen{$kind}++;
+			my $id = 'legacy_' . $kind;
+			$articles{$id} = {
+				id => $id, name => &subs::format_name($kind), kind => $kind,
+				acquired => '', cost => 0, wears => 0, first => 0, last => 0,
+				active => 1, legacy => 1,
+			};
+			push @order, $id;
+		}
+	}
+	my @list = map { $articles{$_} } @order;
+	@list = sort { lc($a->{'name'}) cmp lc($b->{'name'}) } @list;
+	my @worn = map { $_->{'id'} } grep { $_->{'active'} } @list;
+	return { articles => \@list, worn => \@worn };
+}
+
+sub _health_save_wardrobe {
+	my ($wardrobe) = @_;
+	my @clean;
+	foreach my $a ( @{ $wardrobe->{'articles'} || [] } ) {
+		next unless ref $a eq 'HASH';
+		my %keep = %{$a};
+		$keep{'appt_uuid'} = '' unless ($keep{'appt_uuid'} || '') =~ /^[A-Za-z0-9_-]{1,90}$/;
+		push @clean, \%keep;
+	}
+	my $w = {
+		articles => \@clean,
+		worn => [ map { $_->{'id'} } grep { $_->{'active'} } @clean ],
+	};
+	&subs::setting_setter({ app => 'health', setting => 'wardrobe', value => encode_json($w) });
+	# The legacy drawing list follows the articles, so both readers agree.
+	&subs::setting_setter({ app => 'health', setting => 'clothing', value => encode_json([ _health_worn_kinds($w) ]) });
+	return { articles => \@clean, worn => [ map { $_->{'id'} } grep { $_->{'active'} } @clean ] };
+}
+
+sub _health_worn_kinds {
+	my ($wardrobe) = @_;
+	$wardrobe ||= _health_wardrobe();
+	my %seen;
+	my @kinds;
+	foreach my $a ( @{ $wardrobe->{'articles'} || [] } ) {
+		next unless ref $a eq 'HASH' && $a->{'active'};
+		next if $seen{ $a->{'kind'} }++;
+		push @kinds, $a->{'kind'};
+	}
+	return \@kinds;
+}
+
+sub _health_stop_session {
+	my ($c, $uuid, $app) = @_;
+	return unless defined $uuid && $uuid =~ /^[A-Za-z0-9_-]{1,90}$/;
+	$app = 'health' unless defined $app && $app =~ /^[a-z0-9_]{1,60}$/;
+	eval {
+		&appointment_writer($c, {
+			app => $app,
+			type => 'stop',
+			uuid => $uuid,
+			timestamp => &subs::rightNow(),
+		});
+	};
+	return;
+}
+
+# ---- the record ------------------------------------------------------------
 
 sub _health_experiences {
 	my $list = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'experiences' }) } || [];
@@ -204,7 +1024,10 @@ sub _health_experiences {
 		my $zone = $e->{'zone'} // '';
 		$zone = $health_zone_alias{$zone} if exists $health_zone_alias{$zone};
 		next unless $health_zone_names{$zone} && $health_kind_names{ $e->{'kind'} // '' };
-		push @keep, { %{$e}, zone => $zone };
+		my %row = ( %{$e}, zone => $zone );
+		$row{'uuid'} = &subs::random_string_creator(18) unless ($row{'uuid'} || '') =~ /^[A-Za-z0-9_-]{1,80}$/;
+		delete $row{'appt_uuid'} unless ($row{'appt_uuid'} || '') =~ /^[A-Za-z0-9_-]{1,90}$/;
+		push @keep, \%row;
 	}
 	return \@keep;
 }
@@ -224,12 +1047,38 @@ sub _health_appointment_zones {
 	return \%clean;
 }
 
+sub _health_appointment_sessions {
+	my $map = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'appointment_sessions' }) } || {};
+	$map = {} unless ref $map eq 'HASH';
+	my %clean;
+	foreach my $uuid ( keys %{$map} ) {
+		next unless (defined $uuid && $uuid =~ /^[A-Za-z0-9_-]{1,80}$/);
+		my $s = $map->{$uuid};
+		next unless ref $s eq 'HASH';
+		my $session = $s->{'uuid'} // '';
+		next unless $session =~ /^[A-Za-z0-9_-]{1,90}$/;
+		my $app = $s->{'app'} // 'health';
+		$app = 'health' unless $app =~ /^[a-z0-9_]{1,60}$/;
+		$clean{$uuid} = { app => $app, uuid => $session, timestamp => 0 + ($s->{'timestamp'} || 0) };
+	}
+	return \%clean;
+}
+
+sub _health_stop_placement {
+	my ($c, $sessions, $uuid) = @_;
+	return unless ref $sessions eq 'HASH' && ($uuid || '') =~ /^[A-Za-z0-9_-]{1,80}$/;
+	my $session = $sessions->{$uuid};
+	return unless ref $session eq 'HASH';
+	_health_stop_session($c, $session->{'uuid'}, $session->{'app'});
+	delete $sessions->{$uuid};
+	return;
+}
+
 # What the outline is wearing, filtered to the garments this version knows.
 sub _health_clothing {
 	my $list = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'clothing' }) } || [];
 	return [] unless ref $list eq 'ARRAY';
-	my %ok = map { $_ => 1 } @health_clothing_ids;
-	return [ grep { defined $_ && $ok{$_} } @{$list} ];
+	return [ grep { defined $_ && $health_clothing_names{$_} } @{$list} ];
 }
 
 # The appointments that may be placed on the body: the house's own "Up" list
@@ -253,34 +1102,55 @@ sub _health_appointments {
 		next unless ref $row eq 'HASH';
 		my $is_private = &subs::appointment_private_now($row) ? 1 : 0;
 		next if ($is_private && !$private_open);
-		my $uuid = $row->{'uuid'} // '';
-		next unless (defined $uuid && $uuid =~ /^[A-Za-z0-9_-]{1,80}$/);
-		my $raw_data = $row->{'data'};
-		my $data = (defined $raw_data && length $raw_data) ? eval { decode_json($raw_data) } : {};
-		$data = {} unless ref $data eq 'HASH';
-		my $title = $data->{'title'} // '';
-		$title = '' if ref $title;
-		$title = $row->{'type'} // '' unless (defined $title && length "$title");
-		$title = &subs::format_name($row->{'app'} // '') unless (defined $title && length "$title");
-		my $notes = $row->{'start_notes'};
-		$notes = $row->{'notes'} if (!defined $notes || !length "$notes");
-		$notes = '' unless defined $notes;
-		my $zone = $zones->{$uuid} // $data->{'zone'} // '';
-		$zone = '' if ref $zone;
-		$zone = '' unless (defined $zone && $health_zone_names{$zone});
-		my $ts = $row->{'timestamp'} // '';
-		$ts = 0 unless $ts =~ /^[0-9]+$/;
-		push @safe, {
-			uuid => "$uuid",
-			app => $row->{'app'} // '',
-			title => "$title",
-			timestamp => 0 + $ts,
-			duration => $row->{'duration'} // '',
-			notes => "$notes",
-			private => $is_private,
-			($zone ? (zone => $zone) : ()),
-		};
+		my $safe = _health_safe_appointment($row, $zones);
+		next unless $safe;
+		push @safe, $safe;
 		last if scalar @safe >= 60;
 	}
 	return \@safe;
 }
+
+# One appointment row, reduced to what this window may display. The title comes
+# from the row's data, then its type, then the app's name, so an older row with
+# no data still reads.
+sub _health_safe_appointment {
+	my ($row, $zones) = @_;
+	return undef unless ref $row eq 'HASH';
+	my $uuid = $row->{'uuid'} // '';
+	return undef unless $uuid =~ /^[A-Za-z0-9_-]{1,80}$/;
+	my $raw_data = $row->{'data'};
+	my $data = (defined $raw_data && length $raw_data) ? eval { decode_json($raw_data) } : {};
+	$data = {} unless ref $data eq 'HASH';
+	my $title = $data->{'title'} // '';
+	$title = '' if ref $title;
+	$title = $row->{'type'} // '' unless (defined $title && length "$title");
+	$title = &subs::format_name($row->{'app'} // '') unless (defined $title && length "$title");
+	my $notes = $row->{'start_notes'};
+	$notes = $row->{'notes'} if (!defined $notes || !length "$notes");
+	$notes = '' unless defined $notes;
+	$notes = '' if ref $notes;
+	my $zone = $zones->{$uuid} // $data->{'zone'} // '';
+	$zone = '' if ref $zone;
+	$zone = '' unless (defined $zone && $health_zone_names{$zone});
+	my $ts = $row->{'timestamp'} // '';
+	$ts = 0 unless $ts =~ /^[0-9]+$/;
+	return {
+		uuid => "$uuid",
+		app => $row->{'app'} // '',
+		title => "$title",
+		timestamp => 0 + $ts,
+		duration => $row->{'duration'} // '',
+		notes => "$notes",
+		private => &subs::appointment_private_now($row) ? 1 : 0,
+		($zone ? (zone => $zone) : ()),
+	};
+}
+
+sub _health_appointment_row {
+	my ($uuid) = @_;
+	return undef unless defined $uuid && $uuid =~ /^[A-Za-z0-9_-]{1,80}$/;
+	my $row = eval { (&subs::db_raw('select * from appointments where uuid = ? limit 1', $uuid))->[0] };
+	return (ref $row eq 'HASH') ? $row : undef;
+}
+
+1;

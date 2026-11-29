@@ -317,8 +317,11 @@ sub inventory_details($c,$settings) {
 						if ($a->{'measures'} && $bmt == 0 ) {
 
 							foreach my $measure ( @{$a->{'measures'}} ) {
+								# A reading that does not carry the chosen measure is skipped;
+								# it must not stop the walk over the rest of the array (a
+								# weight reading behind a steps reading was lost that way).
 								unless ($measure->{$s_display} || $measure->{$s_display} == 0) {
-									last;
+									next;
 								}
 								foreach my $mk ( grep { $_ ne 'uuid' } keys %{$measure} ) {
 
@@ -507,7 +510,7 @@ sub inventory_details($c,$settings) {
 					foreach my $measure ( @{$a->{'measures'}} ) {
 						foreach my $mk ( keys %{$measure} ) {
 							unless ($measure->{$s_display} || $measure->{$s_display} == 0) {
-								last;
+								next;
 							}
 
 							if (!$measure->{'uuid'}) {

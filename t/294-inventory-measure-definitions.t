@@ -1,6 +1,8 @@
 # tests-for: lib/JawnOS/Manager/Part16.pm
 # covers:    An app_measures entry that is a bare reading (the older shape) must
 #            not break /manager/inventory/details; only a definition hash has a unit.
+#            A reading that is not first in an appointment's measures array (a
+#            weight logged after a steps reading) must still be counted.
 
 use strict;
 use warnings;
@@ -68,7 +70,8 @@ package main;
 			{
 				app => 'depressed', type => 'start', timestamp => 1794604400000,
 				duration => 0, stop_timestamp => 1794606200000, total => 0,
-				measures => '', unit => '', quantity => 0, uuid => 'u1',
+				measures => '[{"steps":5},{"weight":"172.2","ts":"1794604500000"}]',
+				unit => '', quantity => 0, uuid => 'u1',
 				server_time => 1794604400000,
 			},
 			{
@@ -109,8 +112,8 @@ my $c = FakeController->new({
 });
 
 my $settings = {
-	app_measures => '{"intensity":"21","polarity":"0","speed":{"type":"number","unit":"km\/h"}}',
-	s_display => 'duration',
+	app_measures => '{"intensity":"21","polarity":"0","weight":{"type":"number","unit":"lb"},"speed":{"type":"number","unit":"km\/h"}}',
+	s_display => 'weight',
 	s_visual => 'historical',
 	s_calc => 'sum',
 	s_lock => 'on',
@@ -132,5 +135,14 @@ is($intensity->{'formatted_name'}, 'intensity', 'a bare reading has no unit to s
 ok($polarity, 'a second bare reading is offered too');
 ok($speed, 'the definition hash is offered as a display option');
 is($speed->{'formatted_name'}, 'speed (km/h)', 'a definition hash keeps its unit');
+
+# The regression: the steps reading comes first, the weight second. The walk used
+# to `last` on the first reading that did not carry the chosen measure, so the
+# weight behind it was never counted.
+my ($weight_bucket) = grep { defined $_ } map {
+	my $row = $returner->{$_};
+	(ref $row eq 'HASH' && ref $row->{'year'} eq 'HASH') ? $row->{'year'}->{'weight'} : undef
+} grep { $_ eq 'this' } keys %{$returner};
+is($weight_bucket, 172.2, 'a weight reading after a steps reading is counted');
 
 done_testing();

@@ -1,26 +1,66 @@
 /* The body profile editor. The form is drawn by the server with the saved body;
-   Save body writes it through the appearance route and redraws the parametric
-   outline from the numbers the server kept, so a clamped value is what the
-   figure and the form both show. */
+   Save body writes it through the appearance route. The measurement fields are
+   free text, so the server parses them into cm/kg and answers canonical numbers
+   plus the display strings the inputs should show. The note says which fields
+   came from a measurement, and the outline is redrawn from the saved body. */
+
+function healthProfileT(text) {
+	return (typeof healthT === 'function') ? healthT(text) : text;
+}
+
+function healthProfileNote(profile) {
+	var sources = profile.sources || {};
+	var fields = [
+		['age', 'Age'], ['height_cm', 'Height'], ['weight_kg', 'Weight'],
+		['sex', 'Sex'], ['shoulders_cm', 'Shoulders'], ['hips_cm', 'Hips'],
+		['pant_length_cm', 'Pant length']
+	];
+	var from = [];
+	for (var i = 0; i < fields.length; i++) {
+		if ((sources[fields[i][0]] || '') === 'measurement') {
+			from.push(healthProfileT(fields[i][1]));
+		}
+	}
+	if (!from.length) {
+		return healthProfileT('Set these by hand, or record them in your own measurements.');
+	}
+	return healthProfileT('From') + ' ' + (profile.measurement_name || healthProfileT('Me'))
+		+ ': ' + from.join(', ');
+}
 
 $(document).on('click', '#health_profile_save', function() {
+	var current = {};
+	try { current = JSON.parse($('#health').attr('data-profile') || '{}') || {}; } catch (e) { current = {}; }
+	var units = current.units || {};
 	var profile = {
 		kind: 'profile',
 		sex: $('#health_profile_sex').val() || 'neutral',
 		age: $('#health_profile_age').val() || '',
-		height_cm: $('#health_profile_height').val() || '',
-		weight_kg: $('#health_profile_weight').val() || '',
+		height: $('#health_profile_height').val() || '',
+		weight: $('#health_profile_weight').val() || '',
+		shoulders: $('#health_profile_shoulders').val() || '',
+		hips: $('#health_profile_hips').val() || '',
+		pant_length: $('#health_profile_pant_length').val() || '',
+		height_unit: units.height || '',
+		weight_unit: units.weight || '',
+		length_unit: units.length || '',
 		unlock: $('#health').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	};
 	$.post('/manager/wellness/appearance', profile, function(r) {
 		if (!r || !r.ok || !r.profile) { return; }
-		$('#health').attr('data-profile', JSON.stringify(r.profile));
-		$('#health_profile_sex').val(r.profile.sex);
-		$('#health_profile_age').val(r.profile.age);
-		$('#health_profile_height').val(r.profile.height_cm);
-		$('#health_profile_weight').val(r.profile.weight_kg);
+		var p = r.profile;
+		var d = p.display || {};
+		$('#health').attr('data-profile', JSON.stringify(p));
+		$('#health_profile_sex').val(p.sex);
+		$('#health_profile_age').val(p.age);
+		$('#health_profile_height').val(d.height || '');
+		$('#health_profile_weight').val(d.weight || '');
+		$('#health_profile_shoulders').val(d.shoulders || '');
+		$('#health_profile_hips').val(d.hips || '');
+		$('#health_profile_pant_length').val(d.pant_length || '');
+		$('#health_profile_source').text(healthProfileNote(p));
 		if (typeof healthDrawFigure === 'function') { healthDrawFigure(); }
 	}, 'json');
 });

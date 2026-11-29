@@ -1,15 +1,27 @@
-/* The clothing layer for Health. The outline can wear a hat, a shirt, a jacket,
-   trousers and shoes; the list is saved in settings under the health app and is
-   drawn on the body in every pill. The chips live in the Designate panel, which
-   is where the body is edited. */
+/* The garment catalogue for Self. The wardrobe keeps articles (a named sweater,
+   a pair of jeans); the body draws one garment per kind, so these ids are the
+   drawing vocabulary. healthWardrobe.js owns the list and the wear counts; this
+   file also keeps the first slice's plain clothing chips working if a saved page
+   still carries them. */
 
-var healthWearIds = [ 'hat', 'shirt', 'jacket', 'trousers', 'shoes' ];
+var healthWearIds = [
+	'hat', 'glasses', 'scarf', 'shirt', 'sweater', 'jacket', 'gloves',
+	'trousers', 'jeans', 'shorts', 'socks', 'boots', 'shoes'
+];
 var healthWearLabels = {
-	hat: 'Hat', shirt: 'Shirt', jacket: 'Jacket', trousers: 'Trousers', shoes: 'Shoes'
+	hat: 'Hat', glasses: 'Glasses', scarf: 'Scarf', shirt: 'Shirt',
+	sweater: 'Sweater', jacket: 'Jacket', gloves: 'Gloves',
+	trousers: 'Trousers', jeans: 'Jeans', shorts: 'Shorts', socks: 'Socks',
+	boots: 'Boots', shoes: 'Shoes'
 };
 
-// Called by healthBind before the first draw. It loads the saved list and builds
-// the chips; it does not draw, so the one draw that follows paints the body once.
+function healthWearLabel(kind) {
+	return healthT(healthWearLabels[kind] || kind || '');
+}
+
+// Called by healthBind before the first draw. A wardrobe page has no legacy chip
+// box; the wardrobe module then owns healthClothing, so this only reads the old
+// list and paints the old chips when they are present.
 function healthWearInit() {
 	var root = $('#health');
 	if (!root.length) { return; }
@@ -27,7 +39,7 @@ function healthWearInit() {
 		for (var i = 0; i < healthWearIds.length; i++) {
 			var id = healthWearIds[i];
 			html += '<button type="button" class="health_chip" data-wear="' + id + '">'
-				+ healthT(healthWearLabels[id]) + '</button>';
+				+ healthWearLabel(id) + '</button>';
 		}
 		box.html(html).data('wear_built', 1);
 	}

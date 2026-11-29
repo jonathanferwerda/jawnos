@@ -1,5 +1,5 @@
 # tests-for: templates/apps/health.html.ep
-# covers:    The Health page renders. t/297 compiles every template but never
+# covers:    The Self page renders. t/297 compiles every template but never
 #            runs one, so the first version called encode_json without importing
 #            it and the route 500ed at render time. Executing the unlocked
 #            branch catches a missing import or a bare variable.
@@ -18,37 +18,58 @@ use JawnOSTest;
 my $root = JawnOSTest::root();
 my $src = read_file("$root/templates/apps/health.html.ep");
 
+my $body = {
+	locked => 0,
+	unlock => '',
+	now => 1764000000000,
+	private_open => 0,
+	appointments => [],
+	appointment_zones => {},
+	clothing => [],
+	wardrobe => { articles => [], worn => [] },
+	profile => {
+		sex => 'neutral', age => 40, height_cm => 175, weight_kg => 75,
+		shoulders_cm => 43, hips_cm => 100, pant_length_cm => 80,
+		display => {
+			height => '5 ft 9 in', weight => '165.3 lb',
+			shoulders => '16.9 in', hips => '39.4 in', pant_length => '31.5 in',
+		},
+		sources => { weight_kg => 'measurement' },
+		measurement_name => 'Jonathan Ferwerda',
+	},
+	experiences => [ { zone => 'head', kind => 'headache', severity => 0.6, ts => 1764000000000 } ],
+};
+
 # Bare Mojo::Template has no app helpers, so the padlock include is stubbed;
 # the whole template must still compile, and the unlocked branch runs.
 my $html = eval {
-	Mojo::Template->new(vars => 1, auto_escape => 1, prepend => "sub include { return '' }\n")->render($src, {
-		locked => 0,
-		unlock => '',
-		now => 1764000000000,
-		private_open => 0,
-		appointments => [],
-		appointment_zones => {},
-		clothing => [],
-		profile => { sex => 'neutral', age => 40, height_cm => 175, weight_kg => 75 },
-		experiences => [ { zone => 'head', kind => 'headache', severity => 0.6, ts => 1764000000000 } ],
-	});
+	Mojo::Template->new(vars => 1, auto_escape => 1, prepend => "sub include { return '' }\n")->render($src, $body);
 };
-is($@, '', 'the health template renders without dying') or diag($@);
+is($@, '', 'the Self template renders without dying') or diag($@);
 like($html // '', qr/id="health"/, 'the app root is drawn');
 like($html // '', qr/data-pill="now"/, 'the Now pill is drawn');
 like($html // '', qr/data-pill="history"/, 'the History pill is drawn');
 like($html // '', qr/data-pill="designate"/, 'the Designate pill is drawn');
+like($html // '', qr/data-pill="wardrobe"/, 'the Wardrobe pill is drawn');
 like($html // '', qr/"headache"/, 'the experience record reaches the page');
 like($html // '', qr/data-pill="appointments"/, 'the Appointments pill is drawn');
 like($html // '', qr/id="health_appointments"/, 'the Appointments panel is drawn');
 like($html // '', qr/id="health_appointment_zones"/, 'the placement map reaches the page');
 like($html // '', qr/id="health_clothing"/, 'the clothing list reaches the page');
-like($html // '', qr/id="health_clothing_chips"/, 'the Designate panel holds the clothing chips');
+like($html // '', qr/id="health_wardrobe"/, 'the wardrobe reaches the page');
+like($html // '', qr/id="health_wardrobe_json"/, 'the wardrobe JSON is embedded');
+like($html // '', qr/id="health_wardrobe_name"/, 'a garment can be named');
+like($html // '', qr/id="health_search"/, 'the appointment search is in the page');
+like($html // '', qr/id="health_now_worn"/, 'Now lists the worn garments');
 like($html // '', qr/id="health_assign_hint"/, 'the panel says how to place an appointment');
 like($html // '', qr/id="health_profile_save"/, 'the body profile form is drawn');
 like($html // '', qr/id="health_profile_age"[^>]*value="40"/, 'age starts at the profile value');
-like($html // '', qr/id="health_profile_height"[^>]*value="175"/, 'height starts at the profile value');
-like($html // '', qr/id="health_profile_weight"[^>]*value="75"/, 'weight starts at the profile value');
+like($html // '', qr/id="health_profile_height"[^>]*value="5 ft 9 in"/, 'height starts in the person\'s unit');
+like($html // '', qr/id="health_profile_weight"[^>]*value="165.3 lb"/, 'weight starts in the person\'s unit');
+like($html // '', qr/id="health_profile_shoulders"/, 'shoulders are editable');
+like($html // '', qr/id="health_profile_hips"/, 'hips are editable');
+like($html // '', qr/id="health_profile_pant_length"/, 'pant length is editable');
+like($html // '', qr/From Jonathan Ferwerda/, 'the page says where a body number came from');
 
 like($html // '', qr/data-view="front"/, 'the Front view is offered');
 like($html // '', qr/data-view="back"/, 'the Back view is offered');
@@ -56,16 +77,14 @@ like($html // '', qr/id="health_zone_hint"/, 'the part under the pointer is name
 
 # A private note is free text and lands in a <script> tag; a closing tag in it
 # must not break out. The controller escapes '<' before the page sees the JSON.
+my $evil_body = {
+	%{$body},
+	private_open => 1,
+	appointments => [ { uuid => 'u1', app => 'private', title => '</script><b>x</b>', timestamp => 1764000000000, notes => '<img>', private => 1 } ],
+	experiences => [],
+};
 my $evil = eval {
-	Mojo::Template->new(vars => 1, auto_escape => 1, prepend => "sub include { return '' }\n")->render($src, {
-		locked => 0, unlock => '', now => 1764000000000,
-		private_open => 1,
-		appointments => [ { uuid => 'u1', app => 'private', title => '</script><b>x</b>', timestamp => 1764000000000, notes => '<img>', private => 1 } ],
-		appointment_zones => {},
-		clothing => [],
-		profile => { sex => 'neutral', age => 40, height_cm => 175, weight_kg => 75 },
-		experiences => [],
-	});
+	Mojo::Template->new(vars => 1, auto_escape => 1, prepend => "sub include { return '' }\n")->render($src, $evil_body);
 };
 unlike($evil // '', qr{</script><b>x</b>}, 'an appointment note cannot close the JSON script tag');
 ok(index($evil // '', '\\u003c') >= 0, 'the angle bracket is escaped instead');

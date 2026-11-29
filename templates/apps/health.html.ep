@@ -1,16 +1,27 @@
 <% use Mojo::JSON qw(encode_json); %>
-<%# The Health app. The outline is the map: the same parametric figure serves
-    Now, History and Designate, so a zone means the same place in all three. A
-    pain is a glow on its zone; a mood is the scene behind the figure. The page
-    is drawn only after the media padlock opens (the route checks the grant and
-    hands `locked` here), so a locked window carries the padlock and nothing
-    else. The figure itself is drawn by health.js from the profile, because the
-    proportions are computed from height, weight, age and sex rather than fixed.
+<%# The Self app. The outline is the map: the same parametric figure serves
+    Now, History, Designate, Wardrobe and Appointments, so a zone means the same
+    place in all of them. A pain is a glow on its zone; a mood is the scene
+    behind the figure. The page is drawn only after the media padlock opens (the
+    route checks the grant and hands `locked` here), so a locked window carries
+    the padlock and nothing else. The figure itself is drawn by health.js from
+    the profile, because the proportions are computed from height, weight, age,
+    sex and the body measurements rather than fixed.
     %>
-<% my $profile_json = encode_json($profile); %>
+<% my $p = $profile || {}; my $d = $p->{display} || {}; my $src = $p->{sources} || {}; my $ward = $wardrobe || { articles => [], worn => [] }; %>
+<% my @health_from;
+   foreach my $health_field (qw(age height_cm weight_kg sex shoulders_cm hips_cm pant_length_cm)) {
+		push @health_from, join(' ', map { ucfirst } split /_/, $health_field =~ s/_cm$//r) if ($src->{$health_field} || '') eq 'measurement';
+   }
+   my $health_note = @health_from
+		? 'From ' . ($p->{measurement_name} || 'Me') . ': ' . join(', ', @health_from)
+		: 'Set these by hand, or record them in your own measurements.';
+%>
+<% my $profile_json = encode_json($p); %>
 <% my $appointments_json = encode_json($appointments); $appointments_json =~ s{<}{\\u003c}g; %>
 <% my $zones_json = encode_json($appointment_zones); %>
 <% my $clothing_json = encode_json($clothing); %>
+<% my $wardrobe_json = encode_json($ward); $wardrobe_json =~ s{<}{\\u003c}g; %>
 <div id="health" unlock="<%= $unlock %>" data-profile='<%= $profile_json %>' data-now="<%= $now %>" data-private-open="<%= $private_open %>" class="<%= $locked ? 'health_is_locked' : '' %>">
 <style>
 /* The window is a column: pills, then the stage, then the tab's panel. The
@@ -149,6 +160,24 @@
 	border: 1px solid #2b6; background: #2b6; color: #08110a; cursor: var(--jawnos-cursor-pointer, pointer);
 }
 #health .health_action.health_clear { background: transparent; color: inherit; border-color: rgba(0,0,0,0.35); }
+#health .health_remove {
+	font: inherit; font-size: 12px; line-height: 1; padding: 3px 7px; border-radius: 999px;
+	border: 1px solid rgba(0,0,0,0.3); background: transparent; color: inherit;
+	cursor: var(--jawnos-cursor-pointer, pointer); margin-left: auto;
+}
+#health .health_remove:hover { background: rgba(0,0,0,0.12); }
+#health .health_search { font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(0,0,0,0.3); background: rgba(255,255,255,0.75); color: inherit; width: 100%; box-sizing: border-box; }
+#health .health_search_results { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+#health .health_search_result { display: flex; gap: 8px; align-items: baseline; font-size: 14px; padding: 3px 6px; border-radius: 6px; cursor: var(--jawnos-cursor-pointer, pointer); text-align: left; border: 0; background: transparent; color: inherit; font-family: inherit; }
+#health .health_search_result:hover, #health .health_search_result.health_search_on { background: rgba(43,102,102,0.16); }
+#health .health_wardrobe_new { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: end; margin: 4px 0 8px 0; }
+#health .health_field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+#health .health_field span { opacity: 0.75; }
+#health .health_field input, #health .health_field select { font: inherit; font-size: 14px; padding: 3px 6px; border-radius: 6px; border: 1px solid rgba(0,0,0,0.3); background: rgba(255,255,255,0.75); color: inherit; box-sizing: border-box; }
+#health .health_wardrobe_row { display: flex; flex-direction: column; gap: 2px; padding: 5px 6px; border-radius: 8px; background: rgba(255,255,255,0.35); }
+#health .health_wardrobe_line { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }
+#health .health_wardrobe_stats { font-size: 12px; opacity: 0.75; }
+#health .health_wardrobe_actions { display: flex; gap: 6px; margin-left: auto; }
 @keyframes healthPulse {
 	0%, 100% { opacity: 0.45; transform: scale(1); transform-origin: center; }
 	50%      { opacity: 0.9;  transform: scale(1.18); transform-origin: center; }
@@ -172,6 +201,7 @@
 #health .health_profile_field span { opacity: 0.75; }
 #health .health_profile_field input, #health .health_profile_field select { font: inherit; font-size: 14px; padding: 3px 6px; border-radius: 6px; border: 1px solid rgba(0,0,0,0.3); background: rgba(255,255,255,0.75); color: inherit; }
 #health .health_profile #health_profile_save { grid-column: 1 / -1; justify-self: start; margin-top: 2px; }
+#health .health_profile_source { grid-column: 1 / -1; font-size: 12px; opacity: 0.7; }
 </style>
 <% if ($locked) { %>
 	<div id="health_lock">
@@ -182,6 +212,7 @@
 		<button type="button" class="health_pill health_pill_on" data-pill="now" role="tab"><%= &subs::ui('Now') %></button>
 		<button type="button" class="health_pill" data-pill="history" role="tab"><%= &subs::ui('History') %></button>
 		<button type="button" class="health_pill" data-pill="designate" role="tab"><%= &subs::ui('Designate') %></button>
+		<button type="button" class="health_pill" data-pill="wardrobe" role="tab"><%= &subs::ui('Wardrobe') %></button>
 		<button type="button" class="health_pill" data-pill="appointments" role="tab"><%= &subs::ui('Appointments') %></button>
 	</div>
 	<div class="health_stage">
@@ -196,6 +227,8 @@
 	<div id="health_now" class="health_panel">
 		<div class="health_note"><%= &subs::ui('What you are feeling now.') %></div>
 		<div id="health_now_list" class="health_list"></div>
+		<div class="health_note"><%= &subs::ui('Wearing now') %></div>
+		<div id="health_now_worn" class="health_list"></div>
 		<div class="health_actions">
 			<button type="button" class="health_action health_clear" id="health_clear"><%= &subs::ui('Clear') %></button>
 		</div>
@@ -212,31 +245,77 @@
 	<div id="health_designate" class="health_panel" hidden>
 		<div class="health_note"><%= &subs::ui('Choose what it is, then tap where you feel it.') %></div>
 		<div class="health_chips" id="health_kinds"></div>
-		<div class="health_note"><%= &subs::ui('Wearing') %></div>
-		<div class="health_chips" id="health_clothing_chips"></div>
+		<div class="health_note"><%= &subs::ui('Appointment') %></div>
+		<input type="search" id="health_search" class="health_search" autocomplete="off"
+			placeholder="<%= &subs::ui('Search appointments, or type a new one and press Enter') %>">
+		<div id="health_search_results" class="health_search_results"></div>
+		<div class="health_note" id="health_search_hint"><%= &subs::ui('Search every app. Press Enter on a miss to create the appointment.') %></div>
 		<div class="health_note"><%= &subs::ui('Body') %></div>
 		<div class="health_profile" id="health_profile">
+			<div class="health_profile_source" id="health_profile_source"><%= $health_note %></div>
 			<label class="health_profile_field"><span><%= &subs::ui('Sex') %></span>
 				<select id="health_profile_sex">
-					<option value="neutral"<% if ($profile->{sex} eq 'neutral') { %> selected<% } %>><%= &subs::ui('Neutral') %></option>
-					<option value="female"<% if ($profile->{sex} eq 'female') { %> selected<% } %>><%= &subs::ui('Female') %></option>
-					<option value="male"<% if ($profile->{sex} eq 'male') { %> selected<% } %>><%= &subs::ui('Male') %></option>
+					<option value="neutral"<% if (($p->{sex} || 'neutral') eq 'neutral') { %> selected<% } %>><%= &subs::ui('Neutral') %></option>
+					<option value="female"<% if (($p->{sex} || '') eq 'female') { %> selected<% } %>><%= &subs::ui('Female') %></option>
+					<option value="male"<% if (($p->{sex} || '') eq 'male') { %> selected<% } %>><%= &subs::ui('Male') %></option>
 				</select>
 			</label>
 			<label class="health_profile_field"><span><%= &subs::ui('Age') %></span>
-				<input type="number" id="health_profile_age" min="1" max="120" value="<%= $profile->{age} %>">
+				<input type="number" id="health_profile_age" min="1" max="120" value="<%= $p->{age} || '' %>">
 			</label>
-			<label class="health_profile_field"><span><%= &subs::ui('Height (cm)') %></span>
-				<input type="number" id="health_profile_height" min="60" max="250" value="<%= $profile->{height_cm} %>">
+			<label class="health_profile_field"><span><%= &subs::ui('Height') %></span>
+				<input type="text" id="health_profile_height" value="<%= $d->{height} || ($p->{height_cm} ? $p->{height_cm} . ' cm' : '') %>" placeholder="<%= &subs::ui('5 ft 11 in or 180 cm') %>">
 			</label>
-			<label class="health_profile_field"><span><%= &subs::ui('Weight (kg)') %></span>
-				<input type="number" id="health_profile_weight" min="20" max="400" value="<%= $profile->{weight_kg} %>">
+			<label class="health_profile_field"><span><%= &subs::ui('Weight') %></span>
+				<input type="text" id="health_profile_weight" value="<%= $d->{weight} || ($p->{weight_kg} ? $p->{weight_kg} . ' kg' : '') %>" placeholder="<%= &subs::ui('172 lb or 78 kg') %>">
+			</label>
+			<label class="health_profile_field"><span><%= &subs::ui('Shoulders') %></span>
+				<input type="text" id="health_profile_shoulders" value="<%= $d->{shoulders} || '' %>" placeholder="<%= &subs::ui('18 in or 46 cm') %>">
+			</label>
+			<label class="health_profile_field"><span><%= &subs::ui('Hips') %></span>
+				<input type="text" id="health_profile_hips" value="<%= $d->{hips} || '' %>" placeholder="<%= &subs::ui('40 in or 102 cm') %>">
+			</label>
+			<label class="health_profile_field"><span><%= &subs::ui('Pant length') %></span>
+				<input type="text" id="health_profile_pant_length" value="<%= $d->{pant_length} || '' %>" placeholder="<%= &subs::ui('32 in or 81 cm') %>">
 			</label>
 			<button type="button" class="health_action" id="health_profile_save"><%= &subs::ui('Save body') %></button>
 		</div>
 		<div class="health_actions">
 			<button type="button" class="health_action" id="health_record"><%= &subs::ui('Record') %></button>
 		</div>
+	</div>
+	<div id="health_wardrobe" class="health_panel" hidden>
+		<div class="health_note"><%= &subs::ui('Each garment keeps how often it is worn and the days it was worn, so its lifespan is a count rather than a guess.') %></div>
+		<div class="health_wardrobe_new">
+			<label class="health_field"><span><%= &subs::ui('Name') %></span>
+				<input type="text" id="health_wardrobe_name" maxlength="80" placeholder="<%= &subs::ui('Grey sweater') %>">
+			</label>
+			<label class="health_field"><span><%= &subs::ui('Kind') %></span>
+				<select id="health_wardrobe_kind">
+					<option value="hat"><%= &subs::ui('Hat') %></option>
+					<option value="glasses"><%= &subs::ui('Glasses') %></option>
+					<option value="scarf"><%= &subs::ui('Scarf') %></option>
+					<option value="shirt"><%= &subs::ui('Shirt') %></option>
+					<option value="sweater"><%= &subs::ui('Sweater') %></option>
+					<option value="jacket"><%= &subs::ui('Jacket') %></option>
+					<option value="gloves"><%= &subs::ui('Gloves') %></option>
+					<option value="trousers"><%= &subs::ui('Trousers') %></option>
+					<option value="jeans"><%= &subs::ui('Jeans') %></option>
+					<option value="shorts"><%= &subs::ui('Shorts') %></option>
+					<option value="socks"><%= &subs::ui('Socks') %></option>
+					<option value="boots"><%= &subs::ui('Boots') %></option>
+					<option value="shoes"><%= &subs::ui('Shoes') %></option>
+				</select>
+			</label>
+			<label class="health_field"><span><%= &subs::ui('Bought') %></span>
+				<input type="date" id="health_wardrobe_acquired">
+			</label>
+			<label class="health_field"><span><%= &subs::ui('Cost') %></span>
+				<input type="number" step="0.01" min="0" id="health_wardrobe_cost" placeholder="0.00">
+			</label>
+			<button type="button" class="health_action" id="health_wardrobe_add"><%= &subs::ui('Add garment') %></button>
+		</div>
+		<div id="health_wardrobe_list" class="health_list"></div>
 	</div>
 	<div id="health_appointments" class="health_panel" hidden>
 		<div class="health_note"><%= &subs::ui('Your appointments for the next ninety days. Private ones appear only while the private grant is live.') %></div>
@@ -247,5 +326,6 @@
 	<script type="application/json" id="health_appointments"><%== $appointments_json %></script>
 	<script type="application/json" id="health_appointment_zones"><%== $zones_json %></script>
 	<script type="application/json" id="health_clothing"><%== $clothing_json %></script>
+	<script type="application/json" id="health_wardrobe_json"><%== $wardrobe_json %></script>
 <% } %>
 </div>
