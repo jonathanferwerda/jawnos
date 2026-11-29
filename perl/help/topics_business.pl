@@ -6,7 +6,7 @@ our %topic;
 
 $topic{'store'} = {
 		title => 'Store', category => 'apps', app => 'store',
-		verified => '2026-11-28',
+		verified => '2026-11-29',
 		templates => [ 'templates/store/store.html.ep', 'templates/store/category.html.ep', 'templates/store/item.html.ep', 'templates/store/item_selection.html.ep', 'templates/store/list.html.ep', 'templates/store/register.html.ep', 'templates/store/floor.html.ep', 'templates/store/journal.html.ep', 'templates/store/correspondence.html.ep', 'templates/store/customer.html.ep', 'templates/ribbons.html.ep', 'templates/store/printer/header.html.ep', 'templates/store/printer/receipt.html.ep', 'public/css/store.css', 'public/js/store.js', 'public/js/store/cart.js', 'public/js/store/floor.js', 'public/js/store/register.js' ],
 		controls => [ 'Crypto payment', 'Name this customer', 'Floor' ],
 		summary => 'Items, models, options, quotes, invoices and a cash register.',
@@ -32,6 +32,7 @@ $topic{'store'} = {
 			'Open Store and add the items you sell, each with its models and options and their prices.',
 			'Use the category rail and the type chips to narrow the shelves; search finds an item by name anywhere in the store.',
 			'Build a quote in the cart from those items and options; add as many lines as the customer needs, each with its own options and quantity, and the totals are worked out as you go.',
+			'The Cart button in the toolbar is a switch: press it again, press Close, or press Escape to put the cart away without emptying it. The lines are kept, so opening the cart brings them back, and a saved quote stays in the customer\'s Quotes list.',
 			'When the quote is accepted, issue an invoice from it. The invoice is a snapshot with its own number; the quote stays editable.',
 			'To change an invoice, edit its quote and issue another. The new invoice gets the next number, and the earlier one stays as the reference, marked superseded.',
 			'Email the invoice to the customer, or print it to the house-styled sheet.',

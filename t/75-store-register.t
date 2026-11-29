@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_store.pm lib/JawnOS/Controller/manager_configure3.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Domain/Format.pm lib/JawnOS/Domain/Store.pm lib/JawnOS/Manager/Part08.pm lib/JawnOS/Manager/Part13.pm lib/JawnOS/Routes/manager_store.pm public/js/manager/manager/10_appointment_edit.js public/js/manager/marker.js public/js/store/register.js public/js/store/floor.js templates/apps/app_file.html.ep templates/configure/store_setting_list.html.ep templates/store/register.html.ep templates/store/floor.html.ep templates/store/store.html.ep public/js/store.js templates/ribbons.html.ep
+# tests-for: lib/JawnOS/Controller/manager_store.pm lib/JawnOS/Controller/manager_configure3.pm lib/JawnOS/Domain/Crest.pm lib/JawnOS/Domain/Format.pm lib/JawnOS/Domain/Store.pm lib/JawnOS/Manager/Part08.pm lib/JawnOS/Manager/Part13.pm lib/JawnOS/Routes/manager_store.pm public/js/manager/manager/10_appointment_edit.js public/js/manager/marker.js public/js/store/register.js public/js/store/floor.js public/js/store/cart.js templates/apps/app_file.html.ep templates/configure/store_setting_list.html.ep templates/store/register.html.ep templates/store/floor.html.ep templates/store/store.html.ep public/js/store.js templates/ribbons.html.ep
 # covers:    The Store's Register is a cash till, not a customer page; an open
 #            order is a row that survives the counter, a name can be put on it,
 #            stale orders are archived, and the floorplan seats orders and takes
@@ -264,6 +264,15 @@ like($store_js, qr/\$\('#store_register_bottom_open'\)\.show\(\)/,
 	'clearing the customer brings the bottom Register back');
 like($js, qr/#store_register_open, #store_register_bottom_open/,
 	'both Register buttons open the same till');
+
+# The cart is a panel, not a page. The toolbar button that opens it also puts it
+# away, and Escape dismisses it, so a finished quote can be closed without
+# emptying the lines that are still needed.
+my $cart_js = js_source('js/store/cart.js');
+like($cart_js, qr/'#store_cart_open'[\s\S]{0,300}?storeCartShow\(\$\('#store_cart_panel'\)\.attr\('data-open'\)/s,
+	'the Cart button closes the cart it opened');
+like($cart_js, qr/(?:Escape|keyCode\s*==\s*27)[\s\S]{0,240}?storeCartShow\(false\)/,
+	'Escape closes the open cart');
 
 # ---------------------------------------------------------------- the floorplan
 # A seating plan is a picture and the seats placed on it; a seat is where an

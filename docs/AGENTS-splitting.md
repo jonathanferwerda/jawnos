@@ -43,7 +43,11 @@ app is opened:
 
 - `%manager_app_scripts` in `lib/JawnOS/Manager/Core1_tables_hooks.pm` names each lazy app's files in
   bundle order (`%manager_app_entry` and `%manager_toggle_apps` are defined beside it). `@manager_core_files` is the full list minus every named entry, so
-  a file you forget to map stays core (costs bytes, never breaks an app).
+  a file you forget to map stays core (costs bytes, never breaks an app). Name an
+  app's **index**, not a file in its parts folder: `js_part_files` already appends
+  that folder in name order, so naming a part again executes the file twice and
+  doubles its top-level handlers (both chunk routes now drop a repeat; `t/63`
+  rejects the overlap).
 - `%manager_app_entry` names the functions core code may call before the chunk
   is there (the Handbook's Today cards, People opening Relational). `lazy.js`
   installs a stub; the real definition replaces it when the chunk loads.

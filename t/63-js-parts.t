@@ -109,6 +109,23 @@ foreach my $app (sort keys %apps) {
 		ok($bundle{$file}, "$app names the bundle entry $file");
 	}
 }
+
+# An app names its index, and js_part_files already brings the parts in that
+# folder. Naming a part again concatenates and executes that file twice, so its
+# top-level $(document).on handlers double and one press fires twice (the store
+# cart saved a quote twice and asked twice before clearing). The chunk route
+# drops a repeat, but a map that overlaps is still the mistake to catch.
+foreach my $app (sort keys %apps) {
+	my (%seen, @dupes);
+	foreach my $entry (@{ $apps{$app} }) {
+		foreach my $file (parts_for("$root/public$entry")) {
+			(my $rel = $file) =~ s{^\Q$root/public/\E}{};
+			push @dupes, $rel if $seen{$rel}++;
+		}
+	}
+	is_deeply(\@dupes, [], "$app expands each of its scripts once")
+		or diag("$app repeats: " . join(', ', @dupes));
+}
 is_deeply([ sort(@core, keys %lazy, keys %layout_files) ], [ sort @bundle_entries ],
 	'every bundle entry is core, an app chunk or the layout chunk');
 

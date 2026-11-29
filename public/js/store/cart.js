@@ -289,8 +289,17 @@ $(document).ready(function() {
 	storeCartRender();
 });
 
-$(document).on('click', '#store_cart_open', function() { storeCartShow(true); });
+$(document).on('click', '#store_cart_open', function() {
+	// The toolbar button is the cart's own switch: once the panel is open, the
+	// same press dismisses it without emptying the cart.
+	storeCartShow($('#store_cart_panel').attr('data-open') !== 'yes');
+});
 $(document).on('click', '#store_cart_close', function() { storeCartShow(false); });
+$(document).on('keydown', function(e) {
+	if ((e.key === 'Escape' || e.keyCode === 27) && $('#store_cart_panel').attr('data-open') === 'yes') {
+		storeCartShow(false);
+	}
+});
 $(document).on('click', '.store_cart_add', function() { storeCartAdd(); });
 $(document).on('click', '#store_cart_save', function() { storeCartSaveQuote(); });
 $(document).on('click', '#store_cart_invoice', function() { storeCartInvoice(); });

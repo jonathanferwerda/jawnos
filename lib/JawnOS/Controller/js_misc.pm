@@ -73,12 +73,15 @@ sub action_7407 {
 	my $dir = 'public';
 	my $sig = '';
 	my @bundle;
+	my %bundled;
 	foreach my $rel (@manager_core_files) {
 		# An app's index file may carry a folder of parts beside it; the
-		# helper returns the index first, then the parts in name order.
-		my @files = &subs::js_part_files($dir . $rel);
-		push @bundle, @files;
-		foreach my $file (@files) {
+		# helper returns the index first, then the parts in name order. A
+		# file reached twice would execute its top-level handlers twice, so
+		# keep the first sighting and drop the repeat.
+		foreach my $file (&subs::js_part_files($dir . $rel)) {
+			next if $bundled{$file}++;
+			push @bundle, $file;
 			my @st = stat($file);
 			$sig .= $file . ':' . ($st[9] // 0) . ':' . ($st[7] // 0) . ';';
 		}
@@ -162,8 +165,16 @@ sub action_7408 {
 		return $c->rendered(400);
 	}
 	my @files;
+	my %filed;
 	foreach my $rel (@entries) {
-		push @files, &subs::js_part_files('public' . $rel);
+		# An entry that is itself a part of another entry's folder (the store
+		# cart lives under public/js/store/, brought in by store.js) must not
+		# be concatenated twice: two copies would bind ``$(document).on``
+		# handlers twice and one click would run it twice.
+		foreach my $file (&subs::js_part_files('public' . $rel)) {
+			next if $filed{$file}++;
+			push @files, $file;
+		}
 	}
 	# plain1: invalidate chunks built by the minifying version of this route
 	my $sig = 'plain1;' . join ';', map {
