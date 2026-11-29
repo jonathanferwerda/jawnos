@@ -511,8 +511,8 @@ like(
 my $transport_js = read_file("$root/public/js/manager/studio/01_transport.js");
 ok(length $transport_js, 'the transport JS is found');
 like($transport_js, qr/function studioEngineTransportReady/, 'the engine path is availability-gated');
-like($transport_js, qr/\['status'\] == 'record'\) \{ return false; \}/,
-	'a browser recording keeps its own clock and count-in click');
+like($transport_js, qr/\['status'\] == 'record'[\s\S]{0,200}?engine_record_count_in'\]\) \{ return false; \}/,
+	'a browser recording keeps its own clock unless an engine count-in owns it');
 unlike(
 	$transport_js,
 	qr/engine_take'\]\) \{ return false; \}/,

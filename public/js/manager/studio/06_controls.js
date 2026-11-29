@@ -126,6 +126,7 @@ async function studioStop() {
 	mixer['time']['pending_takes'] = null;
 	mixer['time']['engine_pending'] = null;
 	mixer['time']['engine_count_in'] = null;
+	mixer['time']['engine_record_count_in'] = null;
 	// The Record button's engine take closes its WAV on this stop; the answer
 	// imports it as a normal take on each channel that armed it.
 	if (typeof studioEngineTakeArmed !== 'undefined' && studioEngineTakeArmed
@@ -257,7 +258,7 @@ function studioTeardown() {
 	if (typeof studioDrumsLiveClose === 'function') { studioDrumsLiveClose(); }
 	if (typeof studioEngineTransportStop === 'function') { studioEngineTransportStop(); }
 	if (typeof studioFlushSources === 'function') { studioFlushSources(); }
-	if (mixer && mixer['time']) { mixer['time']['punch_in'] = null; mixer['time']['pending_takes'] = null; mixer['time']['engine_count_in'] = null; mixer['time']['engine_take'] = false; mixer['time']['engine_transport'] = false; }
+	if (mixer && mixer['time']) { mixer['time']['punch_in'] = null; mixer['time']['pending_takes'] = null; mixer['time']['engine_count_in'] = null; mixer['time']['engine_record_count_in'] = null; mixer['time']['engine_take'] = false; mixer['time']['engine_transport'] = false; }
 	studioAudio.playSeg = null;
 	studioAudio.schedSeg = null;
 	studioAudio.clickSeg = null;

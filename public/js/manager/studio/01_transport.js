@@ -483,12 +483,14 @@ var studioEngineClipsPending = false;
 
 function studioEngineTransportReady() {
 	if (typeof studioEngineAvailable === 'undefined' || !studioEngineAvailable) { return false; }
-	// A browser recording keeps the browser clock and its count-in click: the
-	// engine is not in that capture path, and its transport cannot represent a
-	// negative count-in position. An engine take records only the capture stream,
-	// so the transport may play its existing takes beside it; the take is told
-	// not to bring a click of its own (see studioEngineStartNow).
-	if (mixer['time'] && mixer['time']['status'] == 'record') { return false; }
+	// A browser take records its own capture, so the transport is normally left to
+	// the browser while `status` is record. A Record count-in on the engine is the
+	// exception: `engine_record_count_in` names a pre-roll the engine itself must
+	// click, because the browser can only click on the wrong speaker. The take
+	// still records only the capture stream, and it is told not to bring a click
+	// of its own (see studioEngineStartNow).
+	if (mixer['time'] && mixer['time']['status'] == 'record'
+		&& !mixer['time']['engine_count_in'] && !mixer['time']['engine_record_count_in']) { return false; }
 	return true;
 }
 

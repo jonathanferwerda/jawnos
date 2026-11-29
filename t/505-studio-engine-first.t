@@ -158,6 +158,30 @@ like($due, qr/studioEngineTransportPost\('start', fields/, 'the engine seeks to 
 like($due, qr/studioEngineStartNow\(pending\.punch\)/, 'the take starts at the punch-in frame');
 unlike($due, qr/createOscillator/, 'the punch-in never falls back to a browser click');
 
+# --- the Record button's count-in also runs on the engine ------------------
+my $record = body($inputs, 'studioRecord');
+like(
+	$record,
+	qr/engine_record_count_in.*?studioEngineTransportStart\(at, window\.Promise\.resolve\(\[\]\), true, null/s,
+	'Record\'s count-in starts the engine transport with an empty pre-roll plan'
+);
+my $pending = body($inputs, 'studioStartPendingTakes');
+like(
+	$pending,
+	qr/studioEngineTransportPost\('seek', \{ position: punch \}/,
+	'at the punch the engine seeks instead of closing the device'
+);
+like(
+	$pending,
+	qr/studioEngineTransportFields\(punch\)/,
+	'and restores the true metronome gain'
+);
+like(
+	$pending,
+	qr/studioEngineClipsChanged\(\)/,
+	'and hands the running transport the real plan'
+);
+
 # --- busy take and Listen starts are retried too ---------------------------
 my $take = body($studio, 'studioEngineTakeStart');
 like($take, qr/if \(!retried && studioEngineBusy\(data\)\)/, 'a busy engine take is retried once');

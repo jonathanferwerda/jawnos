@@ -1166,6 +1166,20 @@ function studioStartPendingTakes() {
 			if (!ok) { studioEngineTakeBrowserFallback(engine_pending.takes, punch); }
 		});
 	}
+	// A Record count-in ran on the engine's own song clock from the pre-roll
+	// start. The song joins at the punch: move the running transport there
+	// (a seek, so the device stays open), restore the true metronome gain and
+	// hand it the real plan. The browser clock is only the picture here.
+	if (mixer['time'] && mixer['time']['engine_record_count_in']) {
+		mixer['time']['engine_record_count_in'] = null;
+		if (mixer['time']['engine_transport'] && typeof studioEngineTransportPost === 'function') {
+			studioEngineTransportPost('seek', { position: punch }, function () {});
+			studioEngineTransportPost('start', studioEngineTransportFields(punch), function (data) {
+				if (typeof studioEngineBusy === 'function' && studioEngineBusy(data)) { return; }
+			});
+			if (typeof studioEngineClipsChanged === 'function') { studioEngineClipsChanged(); }
+		}
+	}
 }
 
 // Which armed channels the engine can take. A loop take repeats a region the
@@ -1235,6 +1249,17 @@ async function studioRecord() {
 		mixer['time']['punch_in'] = punch;
 		mixer['time']['pending_takes'] = browser_takes;
 		mixer['time']['engine_pending'] = engine_takes.length ? { takes: engine_takes, punch: punch } : null;
+	}
+	// A count-in clicks on the engine's own device clock, never in the browser:
+	// the transport starts at the pre-roll with an empty plan and its click made
+	// audible. studioStartPendingTakes seeks to the punch and hands the running
+	// transport the real plan when the takes begin, so the device never closes.
+	if (count_in > 0 && engine_truth && typeof studioEngineTransportStart === 'function'
+		&& window.Promise && window.Promise.resolve) {
+		var at = Math.max(0, punch - count_in);
+		mixer['time']['engine_record_count_in'] = { punch: punch, start: at };
+		studioEngineTransportStart(at, window.Promise.resolve([]), true, null,
+			(typeof studioEngineCountInGain === 'function') ? studioEngineCountInGain() : 0.5);
 	}
 	studioTime('start');
 
