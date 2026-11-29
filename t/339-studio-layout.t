@@ -430,6 +430,9 @@ unlike($markup, qr/channel_count\s*\|\|\s*4\b/, 'the markup no longer fixes the 
 like($js, qr/07_layout\.js/, 'the studio index names the layout part');
 like($ctrl, qr/studioSyncTrackList/, 'loading a song restores the tracks it was saved with');
 like($edit, qr/'channel_count', 'value': '1'/, 'New song asks for a single track');
+like($edit, qr/studioSongDiscard\(\)/, 'New song drops the previous song before the window is rebuilt');
+like($knobs, qr/function studioSongDiscard\(\)/, 'the local song cache has one discard path');
+unlike($markup, qr/setting="channel_count"/, 'the configuration no longer offers a Channels setting');
 
 # --- the drum panel is one window, so its grid class is gone ---------------
 like($drumsjs, qr/function studioDrumsGridState\(\)/, 'the drums keep their state hook');

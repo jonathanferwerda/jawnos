@@ -990,6 +990,12 @@ function studioRevealPedal(name) {
 }
 
 $(document).on('click', '#studio_new', function() {
+	// A new song starts from nothing: forget the previous song's local copy
+	// before the window is rebuilt, or studioRetriever() restores its tracks,
+	// master rack, drums and tempo into the blank song.
+	if (typeof studioSongDiscard === 'function') { studioSongDiscard(); }
+	// The song's selection is part of its state too, not the window's.
+	studioSelectedChannel = 1;
 	$('#studio').attr('uuid','').attr('name','');
 	studioInit({ uuid: 'new', settings: [ { 'setting': 'last_song', 'value': 'new' }, { 'setting': 'channel_count', 'value': '1' } ] });
 	$('#studio_song_select').val('none');

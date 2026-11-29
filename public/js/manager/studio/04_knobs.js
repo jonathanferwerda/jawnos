@@ -510,6 +510,16 @@ function studioSongSet(song) {
 	try { localStorage.setItem('studio', JSON.stringify(song)); } catch (e) {}
 }
 
+// New Song is a blank slate, so the previous song's local copy must not be
+// restored by the studioRetriever() that follows the rebuilt window. Drop it
+// and any write still queued for it; the New click has already asked the server
+// for one track.
+function studioSongDiscard() {
+	studioSongCache = null;
+	if (studioSongWrite) { clearTimeout(studioSongWrite); studioSongWrite = 0; }
+	try { localStorage.removeItem('studio'); } catch (e) {}
+}
+
 function studioSaver() {
 	// A controller mirrors another machine. Its own song was snapshotted on entry
 	// and is silenced; writing the mirror's values over it would lose the work
