@@ -1,0 +1,196 @@
+#!/usr/bin/perl
+# Build engine/crates/jawn-video and stage it as perl/video/jawn-video.
+#
+# The video engine is optional, exactly like perl/audio/jawn-audio: a machine
+# with no Rust toolchain simply has no video engine, and every caller falls back
+# to the browser path (docs/video-engine.md). The source is tracked; the staged
+# binary is not.
+#
+#   perl scripts/build_video.pl                   # serve, plus gst when present
+#   perl scripts/build_video.pl --features gst    # ask for extra features
+#   perl scripts/build_video.pl --check           # report whether it is staged
+#   perl scripts/build_video.pl --if-stale        # build only when the crate changed
+#   perl scripts/build_video.pl --debug           # build without --release
+#   perl scripts/build_video.pl --out PATH        # stage somewhere else
+#
+# `serve` is always built: it is the JSON-line control surface the manager
+# speaks (docs/video-engine.md §4.5). `gst` is added when the GStreamer
+# development packages are installed. Without them the engine still decodes
+# through ffmpeg, so their absence is not a failure.
+#
+# --if-stale is what a pull and a supervisor start may call: the staged binary
+# is a build artifact, and a tree that moved must not boot the previous engine.
+# It answers `fresh:` (exit 0) when the binary is at least as new as every file
+# that affects it (the workspace manifest and lock, and crates/jawn-video).
+#
+# $ENV{CARGO} names the toolchain (default `cargo` on PATH), and
+# $ENV{CARGO_TARGET_DIR} is honoured so a test can build into a scratch folder.
+use strict;
+use warnings;
+
+use File::Basename qw(dirname);
+use File::Copy qw(copy);
+use File::Find ();
+use File::Path qw(make_path);
+use File::Spec;
+use FindBin;
+
+my $root     = File::Spec->rel2abs("$FindBin::Bin/..");
+my $manifest = "$root/engine/Cargo.toml";
+my $out      = "$root/perl/video/jawn-video";
+my $check    = grep { $_ eq '--check' } @ARGV;
+my $if_stale = grep { $_ eq '--if-stale' } @ARGV;
+my $debug    = grep { $_ eq '--debug' } @ARGV;
+
+# `--features LIST` asks for extras; `--out PATH` stages elsewhere.
+my ( $features_arg, $out_arg );
+for ( my $i = 0; $i < @ARGV; $i++ ) {
+	if ( $ARGV[$i] eq '--features' ) {
+		die "--features wants a list, e.g. --features gst\n"
+			unless defined $ARGV[ $i + 1 ];
+		$features_arg = $ARGV[ ++$i ];
+	}
+	elsif ( $ARGV[$i] eq '--out' ) {
+		die "--out wants a path, e.g. --out /tmp/jawn-video\n"
+			unless defined $ARGV[ $i + 1 ];
+		$out_arg = $ARGV[ ++$i ];
+	}
+}
+$out = $out_arg if defined $out_arg;
+
+if ($check) {
+	if ( -x $out ) {
+		print "built: $out\n";
+		exit 0;
+	}
+	print "missing: $out\n";
+	exit 1;
+}
+
+# The newest file that can change the staged binary. A missing source tree is 0,
+# which makes --if-stale build (and then fail honestly) rather than call a
+# binary that has no source fresh.
+sub newest_source_mtime {
+	my $newest = 0;
+	my @roots = grep { -e $_ }
+		( "$root/engine/Cargo.toml", "$root/engine/Cargo.lock",
+		  "$root/engine/crates/jawn-video" );
+	foreach my $path (@roots) {
+		if ( -d $path ) {
+			File::Find::find(
+				{
+					no_chdir => 1,
+					wanted   => sub {
+						return unless -f $_;
+						return if $File::Find::name =~ m{/target/};
+						my $mtime = ( stat($_) )[9];
+						$newest = $mtime if defined $mtime && $mtime > $newest;
+					},
+				},
+				$path
+			);
+		}
+		else {
+			my $mtime = ( stat($path) )[9];
+			$newest = $mtime if defined $mtime && $mtime > $newest;
+		}
+	}
+	return $newest;
+}
+
+if ($if_stale) {
+	my $source = newest_source_mtime();
+	if ( -x $out ) {
+		my $staged = ( stat($out) )[9] || 0;
+		if ( !$source || $staged >= $source ) {
+			print "fresh: $out\n";
+			exit 0;
+		}
+	}
+}
+
+die "no $manifest\n" unless -e $manifest;
+
+my $cargo = ( defined $ENV{'CARGO'} && length $ENV{'CARGO'} ) ? $ENV{'CARGO'} : 'cargo';
+
+# A desktop launch never sources a shell, so ~/.cargo/bin is often not on PATH.
+# The same tree that finds the crate should find the toolchain installed for it.
+if ( $cargo eq 'cargo' ) {
+	my $on_path = grep { -x File::Spec->catfile( $_, 'cargo' ) } File::Spec->path;
+	my $local   = ( defined $ENV{'HOME'} && length $ENV{'HOME'} )
+		? "$ENV{'HOME'}/.cargo/bin/cargo" : '';
+	$cargo = $local if !$on_path && length $local && -x $local;
+}
+
+# Probe the toolchain before building. A machine without Rust is the ordinary
+# case, not an error in the house: say so in a sentence rather than letting the
+# shell report a missing command in the middle of a build.
+my $banner = '';
+{
+	my $pid = open( my $probe, '-|', $cargo, '--version' );
+	if ( !$pid ) {
+		print "skip: no Rust toolchain ($cargo); the video engine is optional and the browser path still works\n";
+		exit 0;
+	}
+	$banner = <$probe> // '';
+	close $probe;
+	if ( $? != 0 ) {
+		print "skip: no Rust toolchain ($cargo); the video engine is optional and the browser path still works\n";
+		exit 0;
+	}
+}
+chomp $banner;
+print "$banner\n";
+
+# GStreamer is the first codec seam (docs/video-engine-phase0.md), but it is a
+# convenience: ffmpeg is always compiled, so a machine without the development
+# headers still gets a working engine.
+sub gstreamer_available {
+	my $pid = open( my $pkg, '-|', 'pkg-config', '--exists',
+		'gstreamer-1.0', 'gstreamer-app-1.0', 'gstreamer-video-1.0' );
+	return 0 unless $pid;
+	close $pkg;
+	return $? == 0;
+}
+
+my @features = ('serve');
+if ( gstreamer_available() ) {
+	push @features, 'gst';
+}
+else {
+	print "gst: the GStreamer development packages are missing; the video engine still decodes through ffmpeg\n";
+}
+if ( defined $features_arg ) {
+	push @features, grep { length } split /\s*,\s*/, $features_arg;
+}
+my %seen;
+@features = grep { !$seen{$_}++ } @features;
+my $features = join( ',', @features );
+
+my @cmd = (
+	$cargo, 'build',
+	'--manifest-path', $manifest,
+	'-p', 'jawn-video',
+	'--bin', 'jawn-video',
+	'--features', $features,
+	'-j', '4',
+);
+push @cmd, '--release' unless $debug;
+print "build: @cmd\n";
+
+my $status = system(@cmd);
+die "cargo build failed (exit " . ( $status >> 8 ) . ")\n" if $status != 0;
+
+my $target_dir = ( defined $ENV{'CARGO_TARGET_DIR'} && length $ENV{'CARGO_TARGET_DIR'} )
+	? $ENV{'CARGO_TARGET_DIR'}
+	: File::Spec->catdir( $root, 'engine', 'target' );
+my $profile = $debug ? 'debug' : 'release';
+my $suffix  = ( $^O eq 'MSWin32' ) ? '.exe' : '';
+my $built   = File::Spec->catfile( $target_dir, $profile, "jawn-video$suffix" );
+die "the build finished but there is no binary at $built\n" unless -f $built;
+
+my $parent = dirname($out);
+make_path($parent) unless -d $parent;
+copy( $built, $out ) or die "could not copy $built to $out: $!\n";
+chmod 0755, $out;
+print "staged: $out\n";

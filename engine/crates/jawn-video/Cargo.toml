@@ -25,9 +25,24 @@ gst = [
     "dep:gstreamer-video",
     "dep:gstreamer-pbutils",
 ]
+# The JSON-line control surface (`src/serve.rs` and the `jawn-video` binary).
+# It is opt-in so the default build keeps its zero-dependency promise; the
+# control socket is how the manager drives the engine (docs/video-engine.md
+# §4.1, §4.5).
+serve = ["dep:serde_json"]
+
+# The frame-graph process. `required-features` keeps it invisible to a plain
+# `cargo test` while still building it for anyone who asks for `serve`.
+[[bin]]
+name = "jawn-video"
+path = "src/bin/jawn_video.rs"
+required-features = ["serve"]
 
 [dependencies]
 gstreamer = { version = "0.25", optional = true }
 gstreamer-app = { version = "0.25", optional = true }
 gstreamer-video = { version = "0.25", optional = true }
 gstreamer-pbutils = { version = "0.25", optional = true }
+# One JSON object per line on the control socket. Optional so the default
+# build links nothing.
+serde_json = { version = "1", optional = true }

@@ -1,0 +1,1368 @@
+//! The JSON-line control surface for the video frame graph.
+//!
+//! One request per line, one reply per line, one client at a time
+//! (`docs/video-engine.md` §4.1, §4.5). The socket loop lives in the
+//! `jawn-video` binary; this module holds the part that is worth testing on its
+//! own: [`Engine`] and the pure [`handle_line`] that turns one request into one
+//! reply. Keeping the parser and the worker here means the protocol has unit
+//! tests without a socket, a listener or a background process.
+//!
+//! The engine is deliberately small. A run owns exactly one source (a worker
+//! thread builds it because [`Source`] is not `Send`), one pipeline and a list
+//! of sinks. The plan's inserts live behind a mutex so a live `param` can move a
+//! control and the worker can rebuild only the pipeline on the next frame; a new
+//! `plan` replaces the inserts and the sink list, so the worker rebuilds both.
+//!
+//! The frame loop paces to the plan's frame rate with a monotonic deadline.
+//! That is a placeholder: the real clock is the audio engine's master sample
+//! (`docs/video-engine.md` §4.3), and it lands with Phase 2. Nothing here reads
+//! the audio engine yet, by design.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Map, Value};
+
+use crate::plan::{PlanProblem, PlanRepair};
+use crate::sink::{PngFileSink, PreviewSink, Sink};
+use crate::source::{FrameRate, Source, TestPatternSource};
+use crate::{FfmpegSource, Insert, VideoPlan};
+#[cfg(feature = "gst")]
+use crate::GstSource;
+
+/// A source resolved from the wire form.
+///
+/// Resolution happens when a `plan` arrives: for a file source the missing
+/// width, height and rate are probed once, so the worker never has to guess and
+/// a missing file is refused before a run starts.
+#[derive(Clone, Debug)]
+enum SourceSpec {
+    /// The ffmpeg-subprocess source, always compiled.
+    Ffmpeg {
+        /// The file to decode.
+        path: PathBuf,
+        /// The forced frame width.
+        width: u32,
+        /// The forced frame height.
+        height: u32,
+        /// The forced frame rate.
+        fps: FrameRate,
+    },
+    /// The GStreamer file source, only when the `gst` feature is on.
+    #[cfg(feature = "gst")]
+    Gst {
+        /// The file to decode.
+        path: PathBuf,
+        /// The forced frame width.
+        width: u32,
+        /// The forced frame height.
+        height: u32,
+        /// The forced frame rate.
+        fps: FrameRate,
+    },
+    /// The deterministic synthetic source: no decoder and no file.
+    Test {
+        /// Frame width.
+        width: u32,
+        /// Frame height.
+        height: u32,
+        /// Frame rate.
+        fps: FrameRate,
+        /// How many frames to produce, or `None` for open-ended.
+        frames: Option<u64>,
+    },
+}
+
+impl SourceSpec {
+    /// The name a status line reports before the worker's own source exists.
+    fn display_name(&self) -> &'static str {
+        match self {
+            SourceSpec::Ffmpeg { .. } => "ffmpeg",
+            #[cfg(feature = "gst")]
+            SourceSpec::Gst { .. } => "gst",
+            SourceSpec::Test { .. } => "test-pattern",
+        }
+    }
+}
+
+/// One sink resolved from the wire form.
+#[derive(Clone, Debug)]
+enum SinkSpec {
+    /// A loopback preview; port `0` asks the OS for a free one.
+    Preview {
+        /// The requested port, or `0`.
+        port: u16,
+    },
+    /// A directory of numbered PNGs.
+    Png {
+        /// Where frames are written.
+        dir: PathBuf,
+        /// The filename prefix.
+        prefix: String,
+    },
+}
+
+/// What the worker reports about one live sink.
+#[derive(Clone, Debug)]
+struct SinkStatus {
+    /// The sink's wire name.
+    name: String,
+    /// The bound loopback port, for a preview.
+    port: Option<u16>,
+}
+
+/// The state a running worker publishes to the control thread.
+struct SharedInner {
+    /// The inserts the worker builds its pipeline from.
+    video_plan: VideoPlan,
+    /// The sinks the worker builds, replaced when a new plan arrives.
+    sinks: Vec<SinkSpec>,
+    /// Bumped whenever the inserts change (`plan` or `param`).
+    pipeline_generation: u64,
+    /// Bumped only by `plan`, so a sink is not rebound for a `param`.
+    sink_generation: u64,
+    /// Frames written since the run started.
+    frames: u64,
+    /// True while the worker is alive.
+    running: bool,
+    /// The last source or sink failure, for a status line.
+    last_error: Option<String>,
+    /// The running source's wire name.
+    source_name: String,
+    /// The live sinks and their bound ports.
+    sink_status: Vec<SinkStatus>,
+}
+
+/// The shared half of the engine: a mutex and nothing else.
+struct Shared {
+    /// The published run state.
+    inner: Mutex<SharedInner>,
+}
+
+/// Lock the shared state, recovering from a poisoned mutex rather than
+/// panicking: a worker that failed while holding it should not take the control
+/// loop with it.
+fn lock(shared: &Shared) -> MutexGuard<'_, SharedInner> {
+    match shared.inner.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// The video engine's control surface.
+///
+/// `Engine` owns the current plan and the one worker thread a run may use. It
+/// is meant to live on the socket thread; the worker only ever touches the
+/// [`Shared`] state behind its mutex.
+pub struct Engine {
+    /// The resolved source, or `None` before the first plan.
+    source: Option<SourceSpec>,
+    /// The plan's sinks, used before a worker publishes live ones.
+    sinks: Vec<SinkSpec>,
+    /// The plan's inserts, kept in step with the shared copy.
+    inserts: VideoPlan,
+    /// The state a worker publishes.
+    shared: Arc<Shared>,
+    /// Set to ask the worker to stop at its next check.
+    stop: Arc<AtomicBool>,
+    /// The worker, while one exists.
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Engine {
+    /// A stopped engine with no plan.
+    pub fn new() -> Self {
+        Self {
+            source: None,
+            sinks: Vec::new(),
+            inserts: VideoPlan::new(),
+            shared: Arc::new(Shared {
+                inner: Mutex::new(SharedInner {
+                    video_plan: VideoPlan::new(),
+                    sinks: Vec::new(),
+                    pipeline_generation: 0,
+                    sink_generation: 0,
+                    frames: 0,
+                    running: false,
+                    last_error: None,
+                    source_name: String::new(),
+                    sink_status: Vec::new(),
+                }),
+            }),
+            stop: Arc::new(AtomicBool::new(false)),
+            worker: None,
+        }
+    }
+
+    /// True while a worker is alive and has not reported itself finished.
+    fn is_running(&self) -> bool {
+        let inner = lock(&self.shared);
+        inner.running
+            && self
+                .worker
+                .as_ref()
+                .map(|handle| !handle.is_finished())
+                .unwrap_or(false)
+    }
+
+    /// Join a worker that has already finished, so a later start is clean.
+    ///
+    /// The join is safe to call only when `is_finished()` is true, which makes
+    /// it non-blocking.
+    fn reap_if_finished(&mut self) {
+        let finished = self
+            .worker
+            .as_ref()
+            .map(|handle| handle.is_finished())
+            .unwrap_or(false);
+        if !finished {
+            return;
+        }
+        if let Some(handle) = self.worker.take() {
+            let _ = handle.join();
+        }
+        let mut inner = lock(&self.shared);
+        inner.running = false;
+    }
+
+    /// Replace the stored plan and publish it to a live worker.
+    fn adopt_plan(&mut self, source: SourceSpec, sinks: Vec<SinkSpec>, inserts: VideoPlan) {
+        self.reap_if_finished();
+        {
+            let mut inner = lock(&self.shared);
+            inner.video_plan = inserts.clone();
+            inner.sinks = sinks.clone();
+            inner.pipeline_generation += 1;
+            inner.sink_generation += 1;
+            if !inner.running {
+                inner.source_name = source.display_name().to_string();
+                inner.sink_status = sink_specs_to_status(&sinks);
+                inner.frames = 0;
+                inner.last_error = None;
+            }
+        }
+        self.source = Some(source);
+        self.sinks = sinks;
+        self.inserts = inserts;
+    }
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Handle one request line and return one reply line.
+///
+/// The reply is always a single compact JSON object; a malformed request is
+/// `{"ok":0,"error":"..."}` rather than a panic, so a bad client costs one line
+/// and nothing else.
+pub fn handle_line(engine: &mut Engine, line: &str) -> String {
+    let value: Value = match serde_json::from_str(line) {
+        Ok(value) => value,
+        Err(_) => return error_line("request is not valid JSON"),
+    };
+    let object = match value.as_object() {
+        Some(object) => object,
+        None => return error_line("request must be a JSON object"),
+    };
+    let command = match object.get("cmd").and_then(Value::as_str) {
+        Some(command) => command,
+        None => return error_line("request has no \"cmd\" string"),
+    };
+    match command {
+        "video" => handle_video(engine, object),
+        "param" => handle_param(engine, object),
+        other => error_line(format_args!(
+            "unknown command {other:?}; expected \"video\" or \"param\""
+        )),
+    }
+}
+
+/// Dispatch a `video` request.
+fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
+    let action = match object.get("action").and_then(Value::as_str) {
+        Some(action) => action,
+        None => return error_line("video needs \"action\": plan, start, stop or status"),
+    };
+    match action {
+        "plan" => plan_command(engine, object),
+        "start" => start_command(engine),
+        "stop" => stop_command(engine),
+        "status" => status_command(engine),
+        other => error_line(format_args!(
+            "unknown video action {other:?}; expected plan, start, stop or status"
+        )),
+    }
+}
+
+/// `{"cmd":"video","action":"plan","plan":{...}}`: replace the stored plan.
+fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
+    let plan = match object.get("plan").and_then(Value::as_object) {
+        Some(plan) => plan,
+        None => return error_line("video plan needs a \"plan\" object"),
+    };
+    let source = match parse_source(plan) {
+        Ok(source) => source,
+        Err(message) => return error_line(message),
+    };
+    let mut inserts = match parse_inserts(plan) {
+        Ok(inserts) => inserts,
+        Err(message) => return error_line(message),
+    };
+    let sinks = match parse_sinks(plan) {
+        Ok(sinks) => sinks,
+        Err(message) => return error_line(message),
+    };
+
+    // Repair is the read gate from the design: an unknown effect is dropped and
+    // a known control is clamped. What repair could not fix is a real problem.
+    let repair = inserts.repair();
+    let problems = match inserts.validate() {
+        Ok(()) => Vec::new(),
+        Err(problems) => problems,
+    };
+    let source_name = source.display_name().to_string();
+    engine.adopt_plan(source, sinks, inserts);
+
+    json!({
+        "ok": 1,
+        "source": source_name,
+        "inserts": engine.inserts.names(),
+        "sinks": sink_specs_json(&engine.sinks),
+        "dropped": dropped_json(&repair),
+        "clamped": clamped_json(&repair),
+        "problems": problems_json(&problems),
+        "repair": repair.to_string(),
+        "running": engine.is_running(),
+    })
+    .to_string()
+}
+
+/// `{"cmd":"video","action":"start"}`: validate the plan and spawn one worker.
+fn start_command(engine: &mut Engine) -> String {
+    if engine.is_running() {
+        return error_line("a video run is already active; stop it before starting another");
+    }
+    engine.reap_if_finished();
+    let Some(source) = engine.source.clone() else {
+        return error_line("no video plan is loaded; send a video plan first");
+    };
+    let sinks = engine.sinks.clone();
+    if sinks.is_empty() {
+        return error_line("the plan has no sinks; add a preview or png sink");
+    }
+
+    let mut inserts = engine.inserts.clone();
+    let repair = inserts.repair();
+    if let Err(problems) = inserts.validate() {
+        return json!({
+            "ok": 0,
+            "error": "the plan is still invalid after repair",
+            "problems": problems_json(&problems),
+        })
+        .to_string();
+    }
+
+    {
+        let mut inner = lock(&engine.shared);
+        inner.video_plan = inserts.clone();
+        inner.sinks = sinks.clone();
+        inner.pipeline_generation += 1;
+        inner.sink_generation += 1;
+        inner.frames = 0;
+        inner.last_error = None;
+        inner.running = true;
+        inner.source_name = source.display_name().to_string();
+        inner.sink_status = sink_specs_to_status(&sinks);
+    }
+    engine.inserts = inserts;
+    engine.stop.store(false, Ordering::SeqCst);
+
+    let shared = Arc::clone(&engine.shared);
+    let stop = Arc::clone(&engine.stop);
+    let worker_source = source.clone();
+    let worker_sinks = sinks.clone();
+    let spawned = thread::Builder::new()
+        .name("jawn-video".to_string())
+        .spawn(move || run_worker(worker_source, worker_sinks, shared, stop));
+
+    match spawned {
+        Ok(handle) => {
+            engine.worker = Some(handle);
+            json!({
+                "ok": 1,
+                "running": true,
+                "source": source.display_name(),
+                "sinks": sink_specs_json(&sinks),
+                "repair": repair.to_string(),
+            })
+            .to_string()
+        }
+        Err(error) => {
+            let mut inner = lock(&engine.shared);
+            inner.running = false;
+            inner.last_error = Some(format!("could not spawn the video worker: {error}"));
+            drop(inner);
+            error_line(format_args!("could not spawn the video worker: {error}"))
+        }
+    }
+}
+
+/// `{"cmd":"video","action":"stop"}`: ask the worker to stop and join it.
+///
+/// Idempotent: stopping a stopped engine answers `ok:1` and `running:false`.
+fn stop_command(engine: &mut Engine) -> String {
+    engine.stop.store(true, Ordering::SeqCst);
+    if let Some(handle) = engine.worker.take() {
+        let _ = handle.join();
+    }
+    {
+        let mut inner = lock(&engine.shared);
+        inner.running = false;
+    }
+    json!({ "ok": 1, "running": false }).to_string()
+}
+
+/// `{"cmd":"video","action":"status"}`: report without joining or mutating.
+fn status_command(engine: &Engine) -> String {
+    let inner = lock(&engine.shared);
+    let running = inner.running
+        && engine
+            .worker
+            .as_ref()
+            .map(|handle| !handle.is_finished())
+            .unwrap_or(false);
+    let source = if inner.source_name.is_empty() {
+        engine
+            .source
+            .as_ref()
+            .map(|spec| spec.display_name().to_string())
+    } else {
+        Some(inner.source_name.clone())
+    };
+    let sink_status = if inner.sink_status.is_empty() {
+        sink_specs_to_status(&engine.sinks)
+    } else {
+        inner.sink_status.clone()
+    };
+    let sinks: Vec<Value> = sink_status
+        .iter()
+        .map(|status| match status.port {
+            Some(port) => json!({ "name": &status.name, "port": port }),
+            None => json!({ "name": &status.name }),
+        })
+        .collect();
+    json!({
+        "ok": 1,
+        "running": running,
+        "frames": inner.frames,
+        "source": source,
+        "sinks": sinks,
+        "inserts": engine.inserts.names(),
+        "controls": inserts_json(&engine.inserts),
+        "last_error": &inner.last_error,
+    })
+    .to_string()
+}
+
+/// `{"cmd":"param","target":"video","name":"brightness.level","value":58}`.
+///
+/// The value is the plan's natural unit. A float is rounded to the nearest
+/// integer and `repair()` clamps it, so a UI that sends `0.58` or `580` still
+/// lands on the effect's own range.
+fn handle_param(engine: &mut Engine, object: &Map<String, Value>) -> String {
+    match object.get("target").and_then(Value::as_str) {
+        Some("video") => {}
+        Some(other) => return error_line(format_args!("param target {other:?} is not \"video\"")),
+        None => return error_line("param needs \"target\": \"video\""),
+    }
+    let name = match object.get("name").and_then(Value::as_str) {
+        Some(name) if !name.is_empty() => name,
+        _ => return error_line("param needs a \"name\" like \"brightness.level\""),
+    };
+    let Some((effect, control)) = name.rsplit_once('.') else {
+        return error_line("param name must be \"<effect>.<control>\", for example \"brightness.level\"");
+    };
+    let value = match object.get("value") {
+        Some(value) => value,
+        None => return error_line("param needs a \"value\""),
+    };
+
+    let Some(index) = engine
+        .inserts
+        .inserts
+        .iter()
+        .position(|insert| insert.name == effect)
+    else {
+        return error_line(format_args!("no insert named {effect:?} is in the plan"));
+    };
+
+    let is_bypass = control == "bypass";
+    if is_bypass {
+        let bypass = match value_to_bool(value) {
+            Ok(bypass) => bypass,
+            Err(message) => return error_line(message),
+        };
+        if let Some(insert) = engine.inserts.inserts.get_mut(index) {
+            insert.bypass = bypass;
+        }
+    } else {
+        let number = match value_to_i64(value) {
+            Ok(number) => number,
+            Err(message) => return error_line(format_args!("param value: {message}")),
+        };
+        if let Some(insert) = engine.inserts.inserts.get_mut(index) {
+            insert.controls.insert(control.to_string(), number);
+        }
+    }
+
+    // Repair is what clamps the new value; it never drops a known effect.
+    let repair = engine.inserts.repair();
+    let changed = engine.inserts.inserts.get(index).cloned();
+
+    // A param changes the chain, not the source or the sinks: only the pipeline
+    // generation moves, so the worker rebuilds the chain and keeps its sinks.
+    {
+        let mut inner = lock(&engine.shared);
+        inner.video_plan = engine.inserts.clone();
+        inner.pipeline_generation += 1;
+    }
+
+    match changed {
+        Some(insert) => json!({
+            "ok": 1,
+            "effect": &insert.name,
+            "control": control,
+            "value": insert.controls.get(control).copied(),
+            "bypass": insert.bypass,
+            "repair": repair.to_string(),
+        })
+        .to_string(),
+        None => error_line(format_args!("no insert named {effect:?} is in the plan")),
+    }
+}
+
+// --- parsing the wire form --------------------------------------------------
+
+/// Parse the `source` object, probing a file source for any missing shape.
+fn parse_source(plan: &Map<String, Value>) -> Result<SourceSpec, String> {
+    let source = plan
+        .get("source")
+        .and_then(Value::as_object)
+        .ok_or("plan needs a \"source\" object")?;
+    let kind = source
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("ffmpeg");
+    match kind {
+        "test" => {
+            let width = optional_u32(source, "width")?.unwrap_or(320);
+            let height = optional_u32(source, "height")?.unwrap_or(240);
+            let fps = optional_fps(source)?.unwrap_or(FrameRate::hz(30));
+            // The design's default: a finite pattern is easier to reason about
+            // than an endless one, and a caller can say how many it wants.
+            let frames = optional_u64(source, "frames")?.or(Some(30));
+            validate_dimensions(width, height)?;
+            Ok(SourceSpec::Test {
+                width,
+                height,
+                fps,
+                frames,
+            })
+        }
+        "ffmpeg" => resolve_ffmpeg(source),
+        "gst" => resolve_gst(source),
+        other => Err(format!(
+            "unknown source kind {other:?}; expected \"ffmpeg\", \"gst\" or \"test\""
+        )),
+    }
+}
+
+/// Resolve an ffmpeg source, probing only the fields the caller left out.
+fn resolve_ffmpeg(source: &Map<String, Value>) -> Result<SourceSpec, String> {
+    let path = required_path(source)?;
+    let (width, height, fps) = resolve_shape(
+        optional_u32(source, "width")?,
+        optional_u32(source, "height")?,
+        optional_fps(source)?,
+        || FfmpegSource::probe(&path).map_err(|error| error.to_string()),
+    )?;
+    validate_dimensions(width, height)?;
+    Ok(SourceSpec::Ffmpeg {
+        path,
+        width,
+        height,
+        fps,
+    })
+}
+
+/// Resolve a GStreamer source, or explain the missing feature.
+#[cfg(feature = "gst")]
+fn resolve_gst(source: &Map<String, Value>) -> Result<SourceSpec, String> {
+    let path = required_path(source)?;
+    let (width, height, fps) = resolve_shape(
+        optional_u32(source, "width")?,
+        optional_u32(source, "height")?,
+        optional_fps(source)?,
+        || GstSource::probe(&path).map_err(|error| error.to_string()),
+    )?;
+    validate_dimensions(width, height)?;
+    Ok(SourceSpec::Gst {
+        path,
+        width,
+        height,
+        fps,
+    })
+}
+
+/// Resolve a GStreamer source when the feature is off.
+#[cfg(not(feature = "gst"))]
+fn resolve_gst(_source: &Map<String, Value>) -> Result<SourceSpec, String> {
+    Err("the \"gst\" source needs this engine built with the gst feature; use \"ffmpeg\" instead"
+        .to_string())
+}
+
+/// Fill any missing shape from one probe of the file.
+///
+/// All three present means `new` gets exactly what the caller asked for and no
+/// probe is spent; anything missing costs one probe and is filled from it.
+fn resolve_shape(
+    width: Option<u32>,
+    height: Option<u32>,
+    fps: Option<FrameRate>,
+    probe: impl FnOnce() -> Result<crate::SourceInfo, String>,
+) -> Result<(u32, u32, FrameRate), String> {
+    match (width, height, fps) {
+        (Some(width), Some(height), Some(fps)) => Ok((width, height, fps)),
+        (width, height, fps) => {
+            let info = probe()?;
+            Ok((
+                width.unwrap_or(info.width),
+                height.unwrap_or(info.height),
+                fps.unwrap_or(info.fps),
+            ))
+        }
+    }
+}
+
+/// Parse the `inserts` array into a plan, without repairing it.
+fn parse_inserts(plan: &Map<String, Value>) -> Result<VideoPlan, String> {
+    let Some(value) = plan.get("inserts") else {
+        return Ok(VideoPlan::new());
+    };
+    let array = value
+        .as_array()
+        .ok_or("\"inserts\" must be an array")?;
+    let mut inserts = Vec::with_capacity(array.len());
+    for item in array {
+        let object = item.as_object().ok_or("each insert must be an object")?;
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("each insert needs a \"name\" string")?;
+        let mut insert = Insert::new(name);
+        if let Some(value) = object.get("bypass") {
+            insert.bypass = value_to_bool(value)?;
+        }
+        if let Some(controls) = object.get("controls") {
+            let controls = controls
+                .as_object()
+                .ok_or("insert \"controls\" must be an object")?;
+            for (control, value) in controls {
+                insert
+                    .controls
+                    .insert(control.clone(), value_to_i64(value)?);
+            }
+        }
+        inserts.push(insert);
+    }
+    Ok(VideoPlan::with_inserts(inserts))
+}
+
+/// Parse the `sinks` array, defaulting to one loopback preview.
+fn parse_sinks(plan: &Map<String, Value>) -> Result<Vec<SinkSpec>, String> {
+    let Some(value) = plan.get("sinks") else {
+        return Ok(vec![SinkSpec::Preview { port: 0 }]);
+    };
+    let array = value.as_array().ok_or("\"sinks\" must be an array")?;
+    if array.is_empty() {
+        return Ok(vec![SinkSpec::Preview { port: 0 }]);
+    }
+    let mut sinks = Vec::with_capacity(array.len());
+    for item in array {
+        let object = item.as_object().ok_or("each sink must be an object")?;
+        let kind = object
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("preview");
+        match kind {
+            "preview" => {
+                let port = optional_u32(object, "port")?.unwrap_or(0);
+                let port = u16::try_from(port)
+                    .map_err(|_| "preview port is out of range".to_string())?;
+                sinks.push(SinkSpec::Preview { port });
+            }
+            "png" => {
+                let dir = object
+                    .get("dir")
+                    .and_then(Value::as_str)
+                    .filter(|dir| !dir.is_empty())
+                    .ok_or("the png sink needs a non-empty \"dir\"")?;
+                let prefix = object
+                    .get("prefix")
+                    .and_then(Value::as_str)
+                    .unwrap_or("frame");
+                sinks.push(SinkSpec::Png {
+                    dir: PathBuf::from(dir),
+                    prefix: prefix.to_string(),
+                });
+            }
+            other => {
+                return Err(format!(
+                    "unknown sink kind {other:?}; expected \"preview\" or \"png\""
+                ))
+            }
+        }
+    }
+    Ok(sinks)
+}
+
+/// A required non-empty `path`.
+fn required_path(object: &Map<String, Value>) -> Result<PathBuf, String> {
+    match object.get("path").and_then(Value::as_str) {
+        Some(path) if !path.is_empty() => Ok(PathBuf::from(path)),
+        _ => Err("the source needs a non-empty \"path\"".to_string()),
+    }
+}
+
+/// An optional non-negative integer.
+fn optional_u32(object: &Map<String, Value>, key: &str) -> Result<Option<u32>, String> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .and_then(|number| u32::try_from(number).ok())
+            .map(Some)
+            .ok_or_else(|| format!("{key} must be a non-negative integer")),
+    }
+}
+
+/// An optional non-negative 64-bit integer.
+fn optional_u64(object: &Map<String, Value>, key: &str) -> Result<Option<u64>, String> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| format!("{key} must be a non-negative integer")),
+    }
+}
+
+/// An optional frame rate. A whole number is exact; a decimal keeps three
+/// places (`23.976` becomes `23976/1000`), which is enough for the wire.
+fn optional_fps(object: &Map<String, Value>) -> Result<Option<FrameRate>, String> {
+    let Some(value) = object.get("fps") else {
+        return Ok(None);
+    };
+    if let Some(number) = value.as_u64() {
+        let numerator = u32::try_from(number).map_err(|_| "fps is too large".to_string())?;
+        if numerator == 0 {
+            return Err("fps must be greater than zero".to_string());
+        }
+        return Ok(Some(FrameRate::hz(numerator)));
+    }
+    if let Some(number) = value.as_f64() {
+        if !(number.is_finite() && number > 0.0) {
+            return Err("fps must be greater than zero".to_string());
+        }
+        let scaled = (number * 1000.0).round();
+        if scaled < 1.0 || scaled > f64::from(u32::MAX) {
+            return Err("fps is out of range".to_string());
+        }
+        return Ok(Some(FrameRate::new(scaled as u32, 1000)));
+    }
+    Err("fps must be a number".to_string())
+}
+
+/// Convert a plan or param value to the plan's integer natural unit.
+fn value_to_i64(value: &Value) -> Result<i64, String> {
+    if let Some(number) = value.as_i64() {
+        return Ok(number);
+    }
+    if let Some(number) = value.as_f64() {
+        return Ok(number.round() as i64);
+    }
+    Err("values must be numbers".to_string())
+}
+
+/// Convert a bypass value: a JSON boolean, or `0`/`1`.
+fn value_to_bool(value: &Value) -> Result<bool, String> {
+    if let Some(flag) = value.as_bool() {
+        return Ok(flag);
+    }
+    if let Some(number) = value.as_i64() {
+        return Ok(number != 0);
+    }
+    if let Some(number) = value.as_f64() {
+        return Ok(number != 0.0);
+    }
+    Err("\"bypass\" must be a boolean or 0/1".to_string())
+}
+
+/// Reject a zero dimension before a source is built.
+fn validate_dimensions(width: u32, height: u32) -> Result<(), String> {
+    if width == 0 || height == 0 {
+        Err("the source needs a non-zero width and height".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+// --- reply helpers ----------------------------------------------------------
+
+/// One compact error object.
+fn error_line(message: impl std::fmt::Display) -> String {
+    json!({ "ok": 0, "error": message.to_string() }).to_string()
+}
+
+/// The inserts, with their controls, as a status array.
+fn inserts_json(plan: &VideoPlan) -> Value {
+    let entries: Vec<Value> = plan
+        .inserts
+        .iter()
+        .map(|insert| {
+            let controls: Map<String, Value> = insert
+                .controls
+                .iter()
+                .map(|(name, value)| (name.clone(), json!(*value)))
+                .collect();
+            json!({
+                "name": &insert.name,
+                "bypass": insert.bypass,
+                "controls": controls,
+            })
+        })
+        .collect();
+    Value::Array(entries)
+}
+
+/// The plan's sinks as they were asked for, before a worker binds them.
+fn sink_specs_json(specs: &[SinkSpec]) -> Value {
+    let entries: Vec<Value> = specs
+        .iter()
+        .map(|spec| match spec {
+            SinkSpec::Preview { port } => json!({ "kind": "preview", "port": port }),
+            SinkSpec::Png { dir, prefix } => json!({
+                "kind": "png",
+                "dir": dir.to_string_lossy(),
+                "prefix": prefix,
+            }),
+        })
+        .collect();
+    Value::Array(entries)
+}
+
+/// The status list a stopped engine reports from its plan.
+fn sink_specs_to_status(specs: &[SinkSpec]) -> Vec<SinkStatus> {
+    specs
+        .iter()
+        .map(|spec| match spec {
+            SinkSpec::Preview { port } => SinkStatus {
+                name: "preview".to_string(),
+                port: if *port == 0 { None } else { Some(*port) },
+            },
+            SinkSpec::Png { .. } => SinkStatus {
+                name: "png-file".to_string(),
+                port: None,
+            },
+        })
+        .collect()
+}
+
+/// The dropped inserts, as JSON.
+fn dropped_json(repair: &PlanRepair) -> Value {
+    let entries: Vec<Value> = repair
+        .dropped
+        .iter()
+        .map(|drop| json!({ "index": drop.index, "name": drop.name }))
+        .collect();
+    Value::Array(entries)
+}
+
+/// The clamped controls, as JSON.
+fn clamped_json(repair: &PlanRepair) -> Value {
+    let entries: Vec<Value> = repair
+        .clamped
+        .iter()
+        .map(|change| {
+            json!({
+                "index": change.index,
+                "effect": change.effect,
+                "control": change.control,
+                "from": change.from,
+                "to": change.to,
+            })
+        })
+        .collect();
+    Value::Array(entries)
+}
+
+/// The problems `validate` still reports after repair.
+fn problems_json(problems: &[PlanProblem]) -> Value {
+    let entries: Vec<Value> = problems
+        .iter()
+        .map(|problem| json!({ "problem": problem.to_string() }))
+        .collect();
+    Value::Array(entries)
+}
+
+// --- the worker -------------------------------------------------------------
+
+/// Build the source a worker will pull from.
+fn build_source(spec: &SourceSpec) -> Result<Box<dyn Source>, String> {
+    match spec {
+        SourceSpec::Test {
+            width,
+            height,
+            fps,
+            frames,
+        } => Ok(Box::new(TestPatternSource::bars(
+            *width, *height, *fps, *frames,
+        ))),
+        SourceSpec::Ffmpeg {
+            path,
+            width,
+            height,
+            fps,
+        } => FfmpegSource::new(path, *width, *height, *fps)
+            .map(|source| Box::new(source) as Box<dyn Source>)
+            .map_err(|error| error.to_string()),
+        #[cfg(feature = "gst")]
+        SourceSpec::Gst {
+            path,
+            width,
+            height,
+            fps,
+        } => build_gst_source(path, *width, *height, *fps),
+    }
+}
+
+/// Build a GStreamer source when the feature is on.
+#[cfg(feature = "gst")]
+fn build_gst_source(
+    path: &PathBuf,
+    width: u32,
+    height: u32,
+    fps: FrameRate,
+) -> Result<Box<dyn Source>, String> {
+    GstSource::new(path, width, height, fps)
+        .map(|source| Box::new(source) as Box<dyn Source>)
+        .map_err(|error| error.to_string())
+}
+
+/// Bind every sink, reporting the actual preview port.
+fn build_sinks(specs: &[SinkSpec]) -> Result<(Vec<Box<dyn Sink>>, Vec<SinkStatus>), String> {
+    let mut sinks: Vec<Box<dyn Sink>> = Vec::with_capacity(specs.len());
+    let mut status = Vec::with_capacity(specs.len());
+    for spec in specs {
+        match spec {
+            SinkSpec::Png { dir, prefix } => {
+                sinks.push(Box::new(PngFileSink::new(dir.clone(), prefix.clone())));
+                status.push(SinkStatus {
+                    name: "png-file".to_string(),
+                    port: None,
+                });
+            }
+            SinkSpec::Preview { port } => {
+                let sink = PreviewSink::bind(*port).map_err(|error| error.to_string())?;
+                let bound = sink.local_addr().ok().map(|address| address.port());
+                sinks.push(Box::new(sink));
+                status.push(SinkStatus {
+                    name: "preview".to_string(),
+                    port: bound,
+                });
+            }
+        }
+    }
+    Ok((sinks, status))
+}
+
+/// The wall time one frame occupies at `fps`.
+fn frame_duration(fps: &FrameRate) -> Duration {
+    let numerator = u128::from(fps.numerator).max(1);
+    let denominator = u128::from(fps.denominator);
+    let nanos = 1_000_000_000u128 * denominator / numerator;
+    Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
+}
+
+/// Sleep until `deadline`, in short slices, so `stop` is noticed promptly.
+///
+/// Returns `false` when `stop` was set before the deadline arrived.
+fn sleep_until(deadline: Instant, stop: &AtomicBool) -> bool {
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return false;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return true;
+        }
+        thread::sleep((deadline - now).min(Duration::from_millis(5)));
+    }
+}
+
+/// Publish the end of a run.
+fn finish_worker(shared: &Shared, frames: u64, error: Option<String>) {
+    let mut inner = lock(shared);
+    inner.frames = frames;
+    inner.running = false;
+    if let Some(error) = error {
+        inner.last_error = Some(error);
+    }
+}
+
+/// The frame loop: pull, apply, write every sink, pace, repeat.
+///
+/// The source, the pipeline and the sinks all belong to this thread. A change
+/// from the control thread is picked up between frames: a `param` rebuilds the
+/// pipeline only, while a new `plan` also finishes the old sinks and binds the
+/// new ones (a PNG sink therefore restarts at frame zero — the simple rule the
+/// design asks for).
+fn run_worker(
+    source_spec: SourceSpec,
+    initial_sinks: Vec<SinkSpec>,
+    shared: Arc<Shared>,
+    stop: Arc<AtomicBool>,
+) {
+    let mut source = match build_source(&source_spec) {
+        Ok(source) => source,
+        Err(message) => {
+            finish_worker(&shared, 0, Some(message));
+            return;
+        }
+    };
+    let info = source.describe();
+    let (mut sinks, mut sink_status) = match build_sinks(&initial_sinks) {
+        Ok(built) => built,
+        Err(message) => {
+            finish_worker(&shared, 0, Some(message));
+            return;
+        }
+    };
+
+    let (mut seen_pipeline, mut seen_sinks) = {
+        let mut inner = lock(&shared);
+        inner.source_name = source.name().to_string();
+        inner.sink_status = std::mem::take(&mut sink_status);
+        (inner.pipeline_generation, inner.sink_generation)
+    };
+    let mut pipeline = {
+        let inner = lock(&shared);
+        inner.video_plan.pipeline()
+    };
+
+    let mut frames: u64 = 0;
+    let step = frame_duration(&info.fps);
+    let mut deadline = Instant::now();
+
+    while !stop.load(Ordering::SeqCst) {
+        let (pipeline_generation, sink_generation, new_sinks) = {
+            let inner = lock(&shared);
+            (
+                inner.pipeline_generation,
+                inner.sink_generation,
+                inner.sinks.clone(),
+            )
+        };
+
+        if pipeline_generation != seen_pipeline {
+            pipeline = {
+                let inner = lock(&shared);
+                inner.video_plan.pipeline()
+            };
+            seen_pipeline = pipeline_generation;
+        }
+
+        if sink_generation != seen_sinks {
+            for sink in sinks.iter_mut() {
+                let _ = sink.finish();
+            }
+            drop(sinks);
+            match build_sinks(&new_sinks) {
+                Ok((new_sinks, new_status)) => {
+                    sinks = new_sinks;
+                    let mut inner = lock(&shared);
+                    inner.sink_status = new_status;
+                    seen_sinks = sink_generation;
+                }
+                Err(message) => {
+                    finish_worker(&shared, frames, Some(message));
+                    return;
+                }
+            }
+        }
+
+        let mut frame = match source.next_frame() {
+            Ok(Some(frame)) => frame,
+            Ok(None) => break,
+            Err(error) => {
+                finish_worker(&shared, frames, Some(error.to_string()));
+                return;
+            }
+        };
+        pipeline.apply(&mut frame);
+
+        let mut failure = None;
+        for sink in sinks.iter_mut() {
+            if let Err(error) = sink.write(&frame) {
+                failure = Some(error.to_string());
+                break;
+            }
+        }
+        if let Some(message) = failure {
+            for sink in sinks.iter_mut() {
+                let _ = sink.finish();
+            }
+            finish_worker(&shared, frames, Some(message));
+            return;
+        }
+
+        frames += 1;
+        {
+            let mut inner = lock(&shared);
+            inner.frames = frames;
+        }
+
+        // A monotonic deadline paces the graph to the plan's rate. It is a
+        // local placeholder: the audio engine's master sample becomes the clock
+        // in Phase 2 (docs/video-engine.md §4.3).
+        deadline += step;
+        if !sleep_until(deadline, &stop) {
+            break;
+        }
+    }
+
+    for sink in sinks.iter_mut() {
+        let _ = sink.finish();
+    }
+    finish_worker(&shared, frames, None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// A unique directory under the system temp directory.
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "jawn-video-serve-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&path);
+        path
+    }
+
+    /// Parse a reply line; the unit tests may panic on a malformed reply.
+    fn reply(line: &str) -> Value {
+        serde_json::from_str(line).expect("reply is one JSON object")
+    }
+
+    #[test]
+    fn status_before_start_is_ok_and_not_running() {
+        let mut engine = Engine::new();
+        let value = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(value["ok"], 1);
+        assert_eq!(value["running"], false);
+        assert_eq!(value["frames"], 0);
+        assert_eq!(value["inserts"], json!([]));
+    }
+
+    #[test]
+    fn a_test_source_writes_png_frames_and_stops() {
+        let dir = temp_dir("png");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 30},
+                "inserts": [{"name": "brightness", "controls": {"level": 10}}],
+                "sinks": [{"kind": "png", "dir": dir.to_string_lossy(), "prefix": "frame"}]
+            }
+        })
+        .to_string();
+        let planned = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(planned["ok"], 1, "plan reply: {planned}");
+
+        let started = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#));
+        assert_eq!(started["ok"], 1, "start reply: {started}");
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut frames = 0;
+        while Instant::now() < deadline {
+            let status = reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"status"}"#,
+            ));
+            frames = status["frames"].as_u64().unwrap_or(0);
+            if frames >= 2 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(frames >= 2, "the worker wrote {frames} frame(s)");
+
+        let stopped = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"stop"}"#));
+        assert_eq!(stopped["ok"], 1);
+        assert_eq!(stopped["running"], false);
+
+        let mut pngs = 0;
+        for entry in fs::read_dir(&dir).expect("read the temp dir") {
+            let entry = entry.expect("a directory entry");
+            if entry
+                .path()
+                .extension()
+                .map(|extension| extension == "png")
+                .unwrap_or(false)
+            {
+                pngs += 1;
+            }
+        }
+        assert!(pngs >= 2, "expected at least two PNGs, found {pngs}");
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["running"], false);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_param_clamps_and_bypass_moves() {
+        let dir = temp_dir("param");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 4, "height": 4, "fps": 30, "frames": 1},
+                "inserts": [
+                    {"name": "brightness", "controls": {"level": 50}},
+                    {"name": "sharpen", "controls": {"amount": 10}}
+                ],
+                "sinks": [{"kind": "png", "dir": dir.to_string_lossy(), "prefix": "frame"}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+
+        let changed = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"param","target":"video","name":"brightness.level","value":400}"#,
+        ));
+        assert_eq!(changed["ok"], 1, "param reply: {changed}");
+        assert_eq!(changed["value"], 255, "brightness.level is clamped to 255");
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["controls"][0]["controls"]["level"], 255);
+
+        let bypassed = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"param","target":"video","name":"sharpen.bypass","value":true}"#,
+        ));
+        assert_eq!(bypassed["ok"], 1);
+        assert_eq!(bypassed["bypass"], true);
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["controls"][1]["bypass"], true);
+
+        let missing = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"param","target":"video","name":"nope.level","value":1}"#,
+        ));
+        assert_eq!(missing["ok"], 0);
+        assert!(missing["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("nope"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plan_is_repaired_before_it_is_stored() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 4, "height": 4, "fps": 30, "frames": 1},
+                "inserts": [
+                    {"name": "not_an_effect"},
+                    {"name": "blur", "controls": {"radius": 999}}
+                ]
+            }
+        })
+        .to_string();
+        let value = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(value["ok"], 1);
+        assert_eq!(value["inserts"], json!(["blur"]));
+        assert_eq!(value["dropped"][0]["name"], "not_an_effect");
+        assert_eq!(value["clamped"][0]["control"], "radius");
+        assert_eq!(value["clamped"][0]["to"], 64);
+    }
+
+    #[test]
+    fn an_unknown_command_or_action_is_refused_with_a_sentence() {
+        let mut engine = Engine::new();
+        let command = reply(&handle_line(&mut engine, r#"{"cmd":"bogus"}"#));
+        assert_eq!(command["ok"], 0);
+        assert!(command["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("unknown command"));
+
+        let action = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"bogus"}"#,
+        ));
+        assert_eq!(action["ok"], 0);
+        assert!(action["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("unknown video action"));
+    }
+
+    #[test]
+    fn start_before_a_plan_is_refused() {
+        let mut engine = Engine::new();
+        let value = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"start"}"#,
+        ));
+        assert_eq!(value["ok"], 0);
+        assert!(value["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("no video plan"));
+    }
+}

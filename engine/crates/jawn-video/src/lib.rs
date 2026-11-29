@@ -38,6 +38,8 @@ mod ffmpeg;
 #[cfg(feature = "gst")]
 mod gst;
 mod plan;
+#[cfg(feature = "serve")]
+pub mod serve;
 mod sink;
 mod source;
 
