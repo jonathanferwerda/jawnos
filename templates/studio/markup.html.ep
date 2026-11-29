@@ -197,6 +197,7 @@
 		<div id="studio_panel_taskbar" class="studio_panel_taskbar" role="toolbar" aria-label="<%= &subs::ui('Studio panels') %>">
 			<button class="studio_panel_task hover" data-panel="transport" aria-pressed="true" hint="<%= &subs::ui('Show this panel, or minimize it') %>"><%= &subs::ui('Transport') %></button>
 			<button class="studio_panel_task hover" data-panel="tracks" aria-pressed="true" hint="<%= &subs::ui('Show this panel, or minimize it') %>"><%= &subs::ui('Tracks') %></button>
+			<button class="studio_panel_task hover" data-panel="video" aria-pressed="true" hint="<%= &subs::ui('Show this panel, or minimize it') %>"><%= &subs::ui('Video') %></button>
 			<button class="studio_panel_task hover" data-panel="mixer" aria-pressed="true" hint="<%= &subs::ui('Show this panel, or minimize it') %>"><%= &subs::ui('Channels') %></button>
 			<button class="studio_panel_task hover" data-panel="drums" aria-pressed="true" hint="<%= &subs::ui('Show this panel, or minimize it') %>"><%= &subs::ui('Drums') %></button>
 			<button class="studio_panel_task hover" data-panel="synth" aria-pressed="true" hint="<%= &subs::ui('Show this panel, or minimize it') %>"><%= &subs::ui('Synth') %></button>
@@ -492,25 +493,65 @@
 					<span class="studio_transport_clock"><span id="studio_time_display">0:00.0000</span><span class="studio_transport_sep">/</span><span id="studio_time_duration">0:00.0000</span></span>
 					<span class="studio_transport_beats" id="studio_time_beats">0:0.00</span>
 				</span>
-				<img class="little_thumb hover video_toggle" hint="Camera" id="studio_video_toggle" src="<%= &subs::icon_for('/images/make believe/camera.png') %>">
+			<%# Camera stays on the transport because it arms the recording; the
+			   engine preview and its monitor display live in the Video panel. %>
+			<img class="little_thumb hover video_toggle" hint="Camera" id="studio_video_toggle" src="<%= &subs::icon_for('/images/make believe/camera.png') %>">
+			<img src="<%= &subs::icon_for('/images/studio/repeat.png') %>" hint="Loop" class="little_thumb hover" id="studio_loop">
+			</div>
+		</span>
+	</div>
+	<%# The Video panel: the program picture, the engine preview's source, every
+	   video take in the song, and the Cut/Fade/Wipe switch. The camera previews
+	   stay hidden here, where the monitor code still finds their ids. %>
+	<div id="studio_video_panel" class="studio_panel" data-panel="video">
+		<div class="studio_panel_bar">
+			<span class="studio_drag_handle" data-studio-drag="video" hint="<%= &subs::ui('Drag to move the video panel') %>"><%= &subs::ui('Video') %></span>
+			<span class="studio_panel_buttons">
+				<button class="studio_panel_pin hover" data-panel="video" aria-pressed="false" hint="<%= &subs::ui('Keep this panel above the others') %>">📌</button>
+				<button class="studio_panel_min hover" data-panel="video" hint="<%= &subs::ui('Minimize this panel') %>">–</button>
+				<button class="studio_panel_max hover" data-panel="video" aria-pressed="false" hint="<%= &subs::ui('Maximize or restore this panel') %>">□</button>
+			</span>
+		</div>
+		<span class="studio_resize_handle" data-studio-resize="video" hint="<%= &subs::ui('Drag to resize this panel') %>"></span>
+		<span class="studio_panel_bottom" data-studio-bottom="video" hint="<%= &subs::ui('Drag the bottom edge to resize this panel\'s height') %>"></span>
+		<div class="studio_video_body">
+			<div id="studio_video_program" class="studio_video_program" hint="<%= &subs::ui('The program picture, as the video engine renders it') %>">
+				<canvas id="studio_video_engine" class="studio_video_engine" aria-label="<%= &subs::ui('Video engine preview') %>" hint="<%= &subs::ui('Preview the video engine on this channel') %>" style="display:none;"></canvas>
+				<%# The video previews have no room in a one-row transport; they keep
+				   their elements here, hidden, so the monitor code still finds them. %>
+				<span id="studio_video_monitors" style="display:none;">
+					<% for (my $ch = 1; $ch <= $channel_count; $ch++) { %>
+						<video id="studio_video_monitor_<%= $ch %>" style="display:none;" muted autoplay class=""></video>
+					<% } %>
+					<video id="studio_video_monitor" style="display:none;" muted autoplay class=""></video>
+				</span>
+			</div>
+			<div class="studio_video_preview_controls">
 				<img id="studio_video_engine_toggle" class="little_thumb hover video_engine_toggle" aria-pressed="false" hint="<%= &subs::ui('Preview the video engine on this channel') %>" src="<%= &subs::icon_for('/images/studio/green screen.png') %>">
 				<select id="studio_video_engine_source" class="studio_video_engine_source" hint="<%= &subs::ui('Choose what the video engine previews') %>">
 					<option value="test"><%= &subs::ui('Test pattern') %></option>
 					<option value="take"><%= &subs::ui('Selected video take') %></option>
 					<option value="music"><%= &subs::ui('Music file') %></option>
 				</select>
-				<img src="<%= &subs::icon_for('/images/studio/repeat.png') %>" hint="Loop" class="little_thumb hover" id="studio_loop">
 			</div>
-			<%# The video previews have no room in a one-row transport; they keep
-			   their elements here, hidden, so the monitor code still finds them. %>
-			<span id="studio_video_monitors" style="display:none;">
-				<% for (my $ch = 1; $ch <= $channel_count; $ch++) { %>
-					<video id="studio_video_monitor_<%= $ch %>" style="display:none;" muted autoplay class=""></video>
-				<% } %>
-				<video id="studio_video_monitor" style="display:none;" muted autoplay class=""></video>
-			</span>
-			<canvas id="studio_video_engine" class="studio_video_engine" aria-label="<%= &subs::ui('Video engine preview') %>" hint="<%= &subs::ui('Preview the video engine on this channel') %>" style="display:none;"></canvas>
-		</span>
+			<div id="studio_video_sources" class="studio_video_sources" hint="<%= &subs::ui('Choose the video the program shows') %>">
+				<button type="button" class="studio_video_source hover" data-video-kind="test" data-video-label="<%= &subs::ui('Test pattern') %>" aria-pressed="false"><%= &subs::ui('Test pattern') %></button>
+				<button type="button" class="studio_video_source hover" data-video-kind="music" data-video-label="<%= &subs::ui('Music') %>" aria-pressed="false"><%= &subs::ui('Music') %></button>
+				<div id="studio_video_take_sources" class="studio_video_take_sources"></div>
+			</div>
+			<div id="studio_video_switcher" class="studio_video_switcher" role="group" aria-label="<%= &subs::ui('Video switch') %>">
+				<button type="button" class="studio_video_switch hover" data-video-switch="cut" aria-pressed="true" hint="<%= &subs::ui('Switch to the chosen video with a hard cut') %>"><%= &subs::ui('Cut') %></button>
+				<button type="button" class="studio_video_switch hover" data-video-switch="fade" aria-pressed="false" hint="<%= &subs::ui('Fade from the current picture to the chosen video') %>"><%= &subs::ui('Fade') %></button>
+				<button type="button" class="studio_video_switch hover" data-video-switch="wipe" aria-pressed="false" hint="<%= &subs::ui('Wipe from the current picture to the chosen video') %>"><%= &subs::ui('Wipe') %></button>
+				<label class="studio_video_duration_label"><%= &subs::ui('Duration') %>
+					<input id="studio_video_switch_duration" class="studio_video_switch_duration" type="number" min="0.1" max="5" step="0.1" value="0.5" hint="<%= &subs::ui('How long a fade or wipe takes, in seconds') %>">
+				</label>
+			</div>
+			<%# Reserved for the next round: per-source FX and the text/icon overlay. %>
+			<div id="studio_video_fx" class="studio_video_fx" aria-hidden="true"></div>
+			<div id="studio_video_overlay" class="studio_video_overlay" aria-hidden="true"></div>
+			<div id="studio_video_status" class="studio_video_status" role="status" aria-live="polite"></div>
+		</div>
 	</div>
 	</div>
 	<div id="studio_open_dialog" class="studio_dialog" style="display:none;" role="dialog" aria-modal="true" aria-label="<%= &subs::ui('Open a studio song') %>">

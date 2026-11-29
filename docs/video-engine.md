@@ -647,13 +647,30 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   `wipe` blend the previous and current frames. The worker order is
   source → geometry → inserts → timeline → sinks. Timeline transitions are
   one-shot per run (a frame-to-frame blend, not a multi-clip timeline).
+- The **Video panel** owns the program monitor; the transport keeps only the
+  record-arm. Its switcher lists every video take by track and take, then Test
+  pattern and Music, and Cut/Fade/Wipe switch the program. Fade and Wipe are
+  drawn in the browser over the new frames; the engine's own output is a hard
+  cut until a server-side multi-source mixer exists.
+- A recorded video take is uploaded through
+  `POST /manager/studio/take?action=upload` into the Studio take folder.
+  `take_file` and `studio_engine_take_source_path` now accept
+  `webm`/`mp4`/`mkv`/`mov`, so a fresh recording is server-backed and
+  previewable without saving the song first.
+- The FX rack in `#studio_video_fx` builds the engine `geometry`/`timeline`
+  plan from Crop/Scale/Rotate and Freeze/Crossfade/Wipe; Apply restarts the
+  current source with the new plan. The overlay rack in
+  `#studio_video_overlay` draws text, an icon or a saved Marker drawing over
+  the preview; Marker's saved PNGs are served through `/file_open` by the
+  gallery. Both racks are browser-side.
 
 **Still to do in Phase 1:**
 
-- A just-recorded Studio video take is a browser `Blob`. It needs a server-side
-  save/import route (or a video take-file endpoint) before the engine can read
-  it; until then the selector offers Test pattern, an imported/server-backed
-  take, or the Music file.
+- A server-side **multi-source mixer**: the switcher's fade/wipe is drawn in
+  the browser today, so the engine output, recording and broadcast see a hard
+  cut. A real transition needs two live sources in the engine.
+- A server-side **overlay composite**: text, icons and Marker drawings are
+  preview-only until the engine (or the manager) burns them into the output.
 - Browser fallback: canvas filters for the colour/geometry rows; omit the
   timeline rows.
 - Seek and re-anchor: the clock feed fast-forwards (drops) to a mid-song master,

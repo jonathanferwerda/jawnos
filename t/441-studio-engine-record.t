@@ -56,9 +56,9 @@ like($routes, qr/\[44045, 'get', '\/manager\/studio\/take_file', 'action_44045'\
 my $serve = sub_body($controller, 'action_44045');
 ok(length $serve, 'the route is one action');
 like($serve, qr/studio_take_folder\(\)/, 'the recording folder is the route\'s own boundary');
-like($serve, qr/\\Astudio-take-\\d\+-\\d\+\(\?:-ch\\d\+\)\?\\\.wav\\z/,
-	'only the engine take name is served');
-like($serve, qr/content_type\('audio\/wav'\)/, 'the answer is a WAV');
+like($serve, qr/\\Astudio-take-\\d\+-\\d\+\(\?:-ch\\d\+\)\?\\\.\(\?:wav\|webm\|mp4\|mkv\|mov\)\\z/,
+	'only the take name, with an engine or video extension, is served');
+like($serve, qr/studio_take_content_type/, 'the extension decides the content type');
 like($serve, qr/reply->file\(\$path\)/, 'the route hands the file to the reply');
 unlike($serve, qr/reply->file\(\$asked\)/, 'the request path is never the file handed to the reply');
 

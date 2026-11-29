@@ -29,6 +29,7 @@ $root =~ s{/t$}{};
 my $markup = slurp("$root/templates/studio/markup.html.ep");
 my $index  = slurp("$root/public/js/manager/studio.js");
 my $engine = slurp("$root/public/js/manager/studio/21_video_engine.js");
+my ($video_panel) = $markup =~ /(id="studio_video_panel"[\s\S]*?)(?=id="studio_open_dialog")/;
 
 # --- the markup --------------------------------------------------------------
 like($markup, qr/id="studio_video_engine"/, 'the markup carries the engine canvas');
@@ -44,8 +45,10 @@ like($markup, qr/id="studio_video_engine_toggle"[^\n]*hint="<%= &subs::ui\('Prev
 	'the toggle names the preview in its hint');
 like($markup, qr/id="studio_video_engine_toggle"[^\n]*src="[^"]*green screen\.png/, 
 	'the toggle reuses an existing icon');
-like($markup, qr/id="studio_video_toggle"[\s\S]*id="studio_video_engine_toggle"/,
-	'the engine toggle sits beside the Camera toggle');
+like($video_panel, qr/id="studio_video_engine_toggle"/,
+	'the engine toggle sits in the Video panel');
+like($markup, qr/id="studio_video_toggle"[\s\S]*id="studio_video_panel"/,
+	'the camera toggle stays on the transport, ahead of the Video panel');
 
 # --- the source selector -----------------------------------------------------
 like($markup, qr/id="studio_video_engine_source"/, 'the markup carries the source selector');

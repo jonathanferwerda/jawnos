@@ -205,7 +205,7 @@ unlike($maker, qr/left:' \. \(\$settings->\{'dimensions'\}->\{'left'\}\) \. 'px'
 	'the undefined left is never written as left:px');
 
 # --- one layout engine owns the panel windows -------------------------------
-like($layout, qr/var studioPanelNames = \['transport', 'tracks', 'mixer', 'drums', 'synth', 'notes'\]/,
+like($layout, qr/var studioPanelNames = \['transport', 'tracks', 'video', 'mixer', 'drums', 'synth', 'notes'\]/,
 	'the panels have a fixed taskbar order');
 like($layout, qr/function studioPanelElement\(name\)/, 'one helper finds a panel');
 like($layout, qr/function studioPanelStateFor\(name\)/, 'one helper owns a panel state');

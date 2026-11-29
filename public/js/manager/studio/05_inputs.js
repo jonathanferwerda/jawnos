@@ -1098,6 +1098,7 @@ function studioStartTake(ch, looping, at) {
 		if (take.src) { try { URL.revokeObjectURL(take.src); } catch (e) {} }
 		take.src = URL.createObjectURL(event.data);
 		take.track.src = take.src;
+		studioVideoTakeUpload(take, ch);
 		studioTakeRequestBuffer(take);
 		// The transport may already be stopped when the recorder hands over its
 		// last chunk, so repaint once here: the live peaks are kept until the
@@ -1139,6 +1140,54 @@ function studioStopTake(ch, ir) {
 		studioSynthNoteCaptureStop(ch, take);
 	}
 	if (media.rec) { media.rec[ir] = null; }
+}
+
+// A browser-recorded video take is only previewable by the engine once its
+// container is a server file. Fire the upload after the recorder closes the
+// take and keep the local blob for immediate playback and thumbnail; the
+// returned take_file URL becomes `take.serverSrc`, the field the switcher
+// resolves. A failure is recorded on the take and leaves the blob path exactly
+// as it was. Audio takes go through the engine's own WAV path and are never
+// uploaded here.
+function studioVideoTakeUpload(take, ch) {
+	if (!take || !take.data) { return; }
+	var type = String(take.encoding || (take.data && take.data.type) || '');
+	if (!/^video\//i.test(type)) { return; }
+	var ext = 'webm';
+	if (/mp4/i.test(type)) { ext = 'mp4'; }
+	else if (/matroska/i.test(type)) { ext = 'mkv'; }
+	else if (/quicktime/i.test(type)) { ext = 'mov'; }
+	var channel = (ch === undefined || ch === null) ? 1 : ch;
+	var form = new FormData();
+	form.append('action', 'upload');
+	form.append('channel', String(channel));
+	form.append('video', take.data, 'studio-take-' + Date.now() + '-ch' + channel + '.' + ext);
+	take.serverStatus = 'uploading';
+	$.ajax({
+		url: '/manager/studio/take',
+		type: 'POST',
+		data: form,
+		processData: false,
+		contentType: false,
+		dataType: 'json',
+		success: function (answer) {
+			if (answer && answer.ok === true && answer.src) {
+				take.serverSrc = answer.src;
+				if (answer.path) { take.serverPath = answer.path; }
+				take.serverStatus = 'ready';
+				if (typeof studioTakesChanged === 'function') { studioTakesChanged(); }
+			}
+			else {
+				take.serverStatus = 'failed';
+				take.serverError = (answer && answer.error) || 'the take was not saved';
+			}
+		},
+		error: function (xhr) {
+			var answer = xhr && xhr.responseJSON;
+			take.serverStatus = 'failed';
+			take.serverError = (answer && answer.error) || 'the take could not be uploaded';
+		}
+	});
 }
 
 // Start the takes held back by a count-in, once the transport reaches the

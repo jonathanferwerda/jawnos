@@ -57,7 +57,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - security (topic security): 10 file(s), 48 route(s)
 - sound (topic sound): 10 file(s), 14 route(s)
 - store (topic store): 18 file(s), 52 route(s)
-- studio (topic studio): 31 file(s), 22 route(s)
+- studio (topic studio): 34 file(s), 22 route(s)
 - synth (topic synth): 5 file(s), 2 route(s)
 - tasks (topic tasks): 2 file(s), 3 route(s)
 - terminal (topic terminal): 4 file(s), 3 route(s)

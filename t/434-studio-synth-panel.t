@@ -86,8 +86,8 @@ like($markup, qr/data-panel="drums"[\s\S]*?data-panel="synth"[\s\S]*?data-panel=
 # --- the registry names six panels -------------------------------------------
 like($layout, qr/synth: '#studio_synth',\n\tnotes: '#studio_notes'/,
 	'both new windows are registered selectors');
-like($layout, qr/var studioPanelNames = \['transport', 'tracks', 'mixer', 'drums', 'synth', 'notes'\]/,
-	'the registry order names six panels');
+like($layout, qr/var studioPanelNames = \['transport', 'tracks', 'video', 'mixer', 'drums', 'synth', 'notes'\]/,
+	'the registry order names seven panels');
 like($layout, qr/synth: 'hide_synth',\n\tnotes: 'hide_notes'/,
 	'the legacy Hide setting covers both new panels');
 

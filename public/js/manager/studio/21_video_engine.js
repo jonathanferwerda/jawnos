@@ -10,6 +10,9 @@ var studioVideoEngineRunning = false;
 // A plan is sent first; start follows only after the manager answers ok, so a
 // source it cannot resolve never starts the engine on an older plan.
 var studioVideoEnginePlanPending = false;
+// A caller may want to know that a switch failed (the switcher restores its last
+// good frame); the handlers live for the one preview that installed them.
+var studioVideoEngineHandlers = null;
 
 // The source the manager resolves before the engine sees it. Test pattern is
 // the default, so the button still works on a page with no media file.
@@ -44,6 +47,8 @@ function studioVideoEngineT(text) {
 }
 
 function studioVideoEngineStatus(text) {
+	var status = $('#studio_video_status');
+	if (status.length) { status.text(text || ''); }
 	var note = $('#studio_monitor_note');
 	if (note.length) { note.text(text || ''); }
 }
@@ -73,6 +78,8 @@ function studioVideoEngineShow(show) {
 function studioVideoEngineTeardown() {
 	studioVideoEngineSocket = null;
 	studioVideoEnginePlanPending = false;
+	studioVideoEngineHandlers = null;
+	if (typeof studioVideoEngineTransitionReset === 'function') { studioVideoEngineTransitionReset(); }
 	studioVideoEngineShow(false);
 	studioVideoEngineButton(false);
 }
@@ -81,25 +88,34 @@ function studioVideoEngineTeardown() {
 // sentence the person needs to read.
 function studioVideoEngineFail(message) {
 	var socket = studioVideoEngineSocket;
+	var handlers = studioVideoEngineHandlers;
 	studioVideoEngineSeq++;
 	studioVideoEngineSocket = null;
 	studioVideoEnginePlanPending = false;
+	studioVideoEngineHandlers = null;
 	if (socket) { try { socket.close(); } catch (e) {} }
+	if (typeof studioVideoEngineTransitionReset === 'function') { studioVideoEngineTransitionReset(); }
 	studioVideoEngineShow(false);
 	studioVideoEngineButton(false);
 	studioVideoEngineStatus(message || '');
+	if (handlers && typeof handlers.fail === 'function') {
+		try { handlers.fail(message || ''); } catch (e) {}
+	}
 	return false;
 }
 
-function studioVideoEngineStart() {
+function studioVideoEngineStart(sourceOverride, handlers) {
 	if (studioVideoEngineSocket) { return true; }
-	var source = studioVideoEngineSource();
+	if (typeof studioVideoEngineTransitionReset === 'function') { studioVideoEngineTransitionReset(); }
+	var source = sourceOverride || studioVideoEngineSource();
 	if (!source) { return false; }
+	studioVideoEngineHandlers = handlers || null;
 	var seq = ++studioVideoEngineSeq;
 	var scheme = (location.protocol === 'https:') ? 'wss://' : 'ws://';
 	var socket;
 	try { socket = new WebSocket(scheme + location.host + '/manager/studio/video'); }
 	catch (e) {
+		studioVideoEngineHandlers = null;
 		studioVideoEngineStatus(studioVideoEngineT('The video engine is not available here'));
 		return false;
 	}
@@ -116,7 +132,18 @@ function studioVideoEngineStart() {
 	socket.onopen = function () {
 		if (studioVideoEngineSeq !== seq || studioVideoEngineSocket !== socket) { return; }
 		studioVideoEnginePlanPending = true;
-		if (!studioVideoEngineSend({ action: 'plan', source: source })) {
+		// The plan is the source and the reserved FX controls the next round adds;
+		// an extra never replaces the action or the resolved source.
+		var plan = { action: 'plan', source: source };
+		if (typeof studioVideoEnginePlanExtras === 'function') {
+			var extras = studioVideoEnginePlanExtras(source);
+			if (extras && typeof extras === 'object') {
+				for (var key in extras) {
+					if (Object.prototype.hasOwnProperty.call(extras, key)) { plan[key] = extras[key]; }
+				}
+			}
+		}
+		if (!studioVideoEngineSend(plan)) {
 			studioVideoEngineFail(studioVideoEngineT('The video engine is not available here'));
 		}
 	};
@@ -169,6 +196,8 @@ function studioVideoEngineStop() {
 	studioVideoEngineSeq++;
 	studioVideoEngineSocket = null;
 	studioVideoEnginePlanPending = false;
+	studioVideoEngineHandlers = null;
+	if (typeof studioVideoEngineTransitionReset === 'function') { studioVideoEngineTransitionReset(); }
 	if (socket) {
 		if (socket.readyState === 1) {
 			try { socket.send(JSON.stringify({ action: 'stop' })); } catch (e) {}
@@ -218,6 +247,14 @@ function studioVideoEngineFrame(buffer) {
 		pixels.set(source.subarray(from, from + width * 4), to);
 	}
 	ctx.putImageData(image, 0, 0);
+	// The switcher's client-side fade/wipe paints the outgoing frame over this
+	// one; the overlay (the next round) paints on top of both.
+	if (typeof studioVideoEngineTransitionFrame === 'function') {
+		studioVideoEngineTransitionFrame(ctx, width, height);
+	}
+	if (typeof studioVideoEngineDrawOverlay === 'function') {
+		studioVideoEngineDrawOverlay(ctx, width, height);
+	}
 }
 
 $(document).on('click', '#studio_video_engine_toggle', function (e) {

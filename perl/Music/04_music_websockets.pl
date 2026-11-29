@@ -466,7 +466,8 @@ sub studio_video_source_take {
 		my $abs = &Manager::studio_engine_take_source_path($src);
 		return ('the selected take is not a recorded take on this machine', undef)
 			unless defined $abs && length $abs;
-		# The take route serves WAV only; the engine needs a video stream.
+		# The take route serves the engine's WAV or a browser video take; the
+		# engine needs a video stream, so an audio take is refused here.
 		return ('the selected take is audio, not a video file', undef)
 			unless studio_video_source_video_name($abs);
 		return (undef, { kind => 'ffmpeg', path => $abs });

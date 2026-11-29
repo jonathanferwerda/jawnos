@@ -424,22 +424,79 @@ sub action_44767 {
 }
 
 # GET /manager/marker/gallery
+# Marker's saved drawings are appointments whose file list names the picture;
+# the drawings table this used to read was never written, so the gallery asks
+# the real source. Each image is offered as a /file_open URL: that route owns
+# the private-media rules and the session decryption, so a sealed drawing opens
+# without this action touching (or copying) its bytes.
 sub action_44779 {
 	my $c = shift;
 	my $timestamp = $c->param('timestamp');
-	my $app = $c->param('app');
-	my $drawings;
-	if ($app) {
-		$drawings = &subs::db_select('drawings', undef, { app => $app })->hashes;
+	my $app = &subs::unformat_name($c->param('app') || 'marker');
+	my $q = &subs::db_query('select * from appointments where app = ? and file is not null', $app);
+	my @rows = $q ? @{ $q->hashes || [] } : ();
+	my @drawings;
+	foreach my $row ( @rows ) {
+		my $files = eval { return decode_json $row->{'file'} } || [];
+		# a row written by an older path may hold one entry rather than a list
+		$files = [ $files ] if ref $files eq 'HASH';
+		next unless ref $files eq 'ARRAY';
+		# only a picture entry is a drawing: a video, a note or an entry with no
+		# path contributes nothing to the gallery
+		foreach my $fi ( @{$files} ) {
+			next unless ref $fi eq 'HASH';
+			my $path = $fi->{'f'} // $fi->{'file'};
+			next unless defined $path && length $path;
+			# the file's own extension is its type when the entry does not say;
+			# the extension survives the .enc seal, so no decryption is needed
+			my $name = $path;
+			$name =~ s/\.enc$//i;
+			$name =~ s{.*/}{};
+			my $ext = ($name =~ /\.([^.]+)\z/) ? lc($1) : '';
+			my $is_image = (($fi->{'type'} || '') eq 'image' || $ext =~ /\A(?:jpe?g|png|gif|webp|avif|bmp|tiff?)\z/) ? 1 : 0;
+			next unless $is_image;
+			# the drawing carries its save timestamp in its name (paper_<t>);
+			# a record that attached it keeps its own timestamp, so read the
+			# drawing's from the original name and fall back to the record
+			my $drawing_timestamp = (defined $fi->{'of'} && length $fi->{'of'}) ? $fi->{'of'} : $path;
+			$drawing_timestamp =~ s/\.enc$//i;
+			$drawing_timestamp =~ s{.*/}{};
+			$drawing_timestamp =~ s/\.[^.]*\z//;
+			$drawing_timestamp = $row->{'timestamp'} // '' unless $drawing_timestamp =~ /\A\d{1,16}\z/;
+			$drawing_timestamp = '' unless defined $drawing_timestamp;
+			my $app_uuid = $row->{'uuid'};
+			my $file_uuid = $fi->{'uuid'};
+			my $query = 'file=' . url_escape($path) . '&app=' . url_escape($app) . '&timestamp=' . url_escape($drawing_timestamp);
+			$query .= '&app_uuid=' . url_escape($app_uuid) if defined $app_uuid && length $app_uuid;
+			$query .= '&file_uuid=' . url_escape($file_uuid) if defined $file_uuid && length $file_uuid;
+			push @drawings, {
+				app => $app,
+				paper => 'paper_' . $drawing_timestamp,
+				timestamp => $drawing_timestamp,
+				server_time => (defined $fi->{'server_time'} && length $fi->{'server_time'}) ? $fi->{'server_time'} : $row->{'server_time'},
+				uuid => defined $file_uuid ? $file_uuid : '',
+				type => 'image',
+				app_uuid => $app_uuid,
+				file_uuid => $file_uuid,
+				image => '/file_open?' . $query
+			};
+		}
 	}
-	else {
-		$drawings = &subs::db_select('drawings')->hashes;
+	# Marker's own Gallery button sends the window clock, not a drawing stamp,
+	# so a timestamp that names no saved drawing must not blank the list. When
+	# it does name one, that drawing alone is the answer.
+	if (defined $timestamp && length $timestamp) {
+		my @named = grep { $_->{'timestamp'} eq $timestamp } @drawings;
+		@drawings = @named if @named;
 	}
-	my $returner = { app => $app, timestamp => $timestamp, drawings => $drawings };
-	$returner->{'html'} = '<h2>' . &subs::format_name($app || 'All') . '<div id="marker_exhibition">';
-	foreach my $drawing ( @{$drawings} ) {
-		$returner->{'html'} .= '<img id="' . $drawing->{'paper'} . '" timestamp="' . $drawing->{'timestamp'} . '" class="paper huge_thumb ' . $drawing->{'paper'} . '" src="' . $drawing->{'image'} . '">';
-		$returner->{'html'} .= '<button class="marker_delete ' . $drawing->{'paper'} . '_delete" server_time="' . $drawing->{'server_time'} . '" uuid="' . $drawing->{'uuid'} . '" timestamp="' . $drawing->{'timestamp'} . '" paper="' . $drawing->{'paper'} . '" id="' . $drawing->{'paper'} . '_delete">D</button>';
+	# newest first, like the portfolio rail the drawing was saved from
+	@drawings = sort { ($b->{'timestamp'} || 0) <=> ($a->{'timestamp'} || 0) } @drawings;
+	my $returner = { app => $app, timestamp => $timestamp, drawings => \@drawings };
+	$returner->{'html'} = '<h2>' . &subs::format_name($app) . '<div id="marker_exhibition">';
+	foreach my $drawing ( @drawings ) {
+		my $paper = $drawing->{'paper'};
+		$returner->{'html'} .= '<img id="' . $paper . '" timestamp="' . $drawing->{'timestamp'} . '" class="paper huge_thumb ' . $paper . '" src="' . $drawing->{'image'} . '">';
+		$returner->{'html'} .= '<button class="marker_delete ' . $paper . '_delete" server_time="' . $drawing->{'server_time'} . '" uuid="' . $drawing->{'uuid'} . '" timestamp="' . $drawing->{'timestamp'} . '" paper="' . $paper . '" app="' . $drawing->{'app'} . '" app_uuid="' . ($drawing->{'app_uuid'} // '') . '" file_uuid="' . ($drawing->{'file_uuid'} // '') . '" id="' . $paper . '_delete">D</button>';
 	}
 	$returner->{'html'} .= '</div>';
 	$c->render(json => $returner);

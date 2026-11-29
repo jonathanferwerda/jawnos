@@ -683,6 +683,49 @@ sub action_28458 {
 	$c->render(json => $answer);
 }
 
+# The take-file contract. The engine writes a WAV; a browser video recording is
+# uploaded as one of four containers. Both live as one direct child of the
+# recording folder named `studio-take-<epoch>-<n>[-ch<ch>].<ext>`, and the name
+# alone decides the type the route serves and the engine may read.
+our %studio_take_content_type = (
+	wav  => 'audio/wav',
+	webm => 'video/webm',
+	mp4  => 'video/mp4',
+	mkv  => 'video/x-matroska',
+	mov  => 'video/quicktime',
+);
+
+# A browser video take is uploaded as plain container bytes: the engine reads
+# the file directly, so it is never encrypted. One take is capped at 1 GiB,
+# which holds a long 1080p recording at the page's default bit rate and stays
+# well inside the app's request limit.
+our %studio_video_take_ext = map { $_ => 1 } qw(webm mp4 mkv mov);
+our $studio_video_take_max_bytes = 1024 * 1024 * 1024;
+
+# Map an uploaded take's declared type (codec parameters dropped) or its file
+# name to one of the four video extensions. Undefined means "not a video take".
+sub studio_video_take_extension {
+	my ($type, $name) = @_;
+	my %by_type = (
+		'video/webm'       => 'webm',
+		'video/mp4'        => 'mp4',
+		'video/matroska'   => 'mkv',
+		'video/x-matroska' => 'mkv',
+		'video/quicktime'  => 'mov',
+	);
+	if (defined $type && !ref $type && length $type) {
+		my $base = lc $type;
+		$base =~ s/;.*//s;
+		$base =~ s/\A\s+|\s+\z//g;
+		return $by_type{$base} if $by_type{$base};
+	}
+	if (defined $name && !ref $name && $name =~ /\.([A-Za-z0-9]+)\z/) {
+		my $ext = lc $1;
+		return $ext if $studio_video_take_ext{$ext};
+	}
+	return undef;
+}
+
 # The engine writes a take inside the recording folder. Saving the song adopts
 # that file into the song's own folder, on this server: one copy per distinct
 # source, one uuid shared by every take that indexes the same audio, and the
@@ -692,7 +735,8 @@ sub action_28458 {
 #
 # The path is the take-file URL's own `file` argument, not a request field. The
 # route that serves a take and this adoption therefore agree on exactly one
-# shape: a direct child of the recording folder named `studio-take-*.wav`.
+# shape: a direct child of the recording folder named `studio-take-*.<ext>`,
+# where the extension is the engine's WAV or a browser video container.
 sub studio_engine_take_source_path {
 	my ($src) = @_;
 	return undef unless defined $src && !ref $src && length $src;
@@ -702,7 +746,7 @@ sub studio_engine_take_source_path {
 	return undef unless defined $folder && length $folder;
 	my ($volume, $dir, $base) = File::Spec->splitpath($path);
 	return undef unless defined $dir && length $dir
-		&& $base =~ /\Astudio-take-\d+-\d+(?:-ch\d+)?\.wav\z/;
+		&& $base =~ /\Astudio-take-\d+-\d+(?:-ch\d+)?\.(?:wav|webm|mp4|mkv|mov)\z/;
 	my $parent = Cwd::abs_path($dir);
 	my $root = Cwd::abs_path($folder);
 	return undef unless defined $parent && defined $root && $parent eq $root;
@@ -736,11 +780,15 @@ sub studio_engine_take_adopt {
 			}
 			require File::Path;
 			File::Path::make_path($location) unless -d $location;
+			my $source_ext = 'wav';
+			if ($source =~ /\.([A-Za-z0-9]+)\z/ && $studio_take_content_type{lc $1}) {
+				$source_ext = lc $1;
+			}
 			my $stem = $app_path . '_' . $server_time . '_' . $channel . '_' . $index;
-			my $target = File::Spec->catfile($location, $stem . '.wav');
+			my $target = File::Spec->catfile($location, $stem . '.' . $source_ext);
 			my $n = 1;
 			while (-e $target) {
-				$target = File::Spec->catfile($location, $stem . '-' . $n . '.wav');
+				$target = File::Spec->catfile($location, $stem . '-' . $n . '.' . $source_ext);
 				$n++;
 			}
 			next unless copy($source, $target);
@@ -1458,22 +1506,33 @@ my %studio_latency_backend = map { $_ => 1 } qw(alsa pipewire jack javascript);
 # POST /manager/studio/take
 #
 # Studio's transport for the engine's control socket: start a take, ask how it
-# is going, move one strip knob, or stop it. A take's name is the server's, not
-# the browser's: the request carries a length and a start position only, so no
-# parameter can name a path, reach a shell or reach an argv. `status`, `stop` and
-# `param` relay whatever the engine says, including "not running" and "no take
-# is running", because either is a usable answer. A `param`'s name must have the
-# contract's shape (`<insert>.<control>`, or `gain`/`pan`); whether that insert
-# is armed and that control exists is the engine's answer, relayed unchanged.
-# A `target` of `listen`, `master`, `input` or `transport` names the strip the
-# change belongs to; a transport address also carries the 0-based Studio
-# channel, so a stomp reaches the clip strips without a plan update.
+# is going, move one strip knob, or stop it. `action=upload` is the browser
+# recorder's own path: a video take's container bytes become a plain file in the
+# recording folder the take_file route serves, so the engine can preview it. A
+# take's name is the server's, not the browser's: the request carries a length
+# and a start position only, so no parameter can name a path, reach a shell or
+# reach an argv. `status`, `stop` and `param` relay whatever the engine says,
+# including "not running" and "no take is running", because either is a usable
+# answer. A `param`'s name must have the contract's shape
+# (`<insert>.<control>`, or `gain`/`pan`); whether that insert is armed and that
+# control exists is the engine's answer, relayed unchanged. A `target` of
+# `listen`, `master`, `input` or `transport` names the strip the change belongs
+# to; a transport address also carries the 0-based Studio channel, so a stomp
+# reaches the clip strips without a plan update.
 sub action_44023 {
 	my $c = shift;
 	require JawnOS::Audio::Engine;
 
 	my $action = $c->param('action');
 	$action = '' unless defined $action;
+
+	# A browser-recorded video arrives as its container bytes. The route writes
+	# it as a direct child of the recording folder, plain and unsealed, so the
+	# engine and the take_file route read the same file.
+	if ($action eq 'upload') {
+		&studio_video_take_upload($c);
+		return;
+	}
 
 	if ($action eq 'status') {
 		my $status = &JawnOS::Audio::Engine::audio_engine_status();
@@ -1647,12 +1706,15 @@ sub action_44023 {
 
 # GET /manager/studio/take_file
 #
-# Serve one WAV the engine recorded for this Studio. The engine answers a take
-# with an absolute path, and the browser fetches that path by name, so this
-# route is the authority on what may be read: a direct child of the recording
-# folder whose name is the engine take's own `studio-take-<epoch>-<n>.wav` (or
-# its per-track `-ch<n>` form). Nothing else on disk is reachable here, and the
-# `file` argument cannot name a directory, a prefix or a traversal.
+# Serve one take the engine or the browser recorded for this Studio. The engine
+# answers a take with an absolute path, and the browser fetches that path by
+# name, so this route is the authority on what may be read: a direct child of
+# the recording folder whose name is the take's own
+# `studio-take-<epoch>-<n>.<ext>` (or its per-track `-ch<n>` form), where the
+# extension is the engine's WAV or a browser video container. The extension
+# decides the content type, so a video take previews in the browser the same way
+# the engine reads it. Nothing else on disk is reachable here, and the `file`
+# argument cannot name a directory, a prefix or a traversal.
 sub action_44045 {
 	my $c = shift;
 	my $asked = $c->param('file');
@@ -1663,7 +1725,7 @@ sub action_44045 {
 		my $parent = defined $dir && length $dir ? Cwd::abs_path($dir) : undef;
 		my $root = Cwd::abs_path($folder);
 		if (defined $parent && defined $root && $parent eq $root
-			&& $base =~ /\Astudio-take-\d+-\d+(?:-ch\d+)?\.wav\z/) {
+			&& $base =~ /\Astudio-take-\d+-\d+(?:-ch\d+)?\.(?:wav|webm|mp4|mkv|mov)\z/) {
 			$path = Cwd::abs_path($asked);
 		}
 	}
@@ -1671,7 +1733,8 @@ sub action_44045 {
 		$c->render(json => { ok => 0, error => 'no such recorded take on this machine' }, status => 404);
 		return;
 	}
-	$c->res->headers->content_type('audio/wav');
+	my ($ext) = $path =~ /\.([A-Za-z0-9]+)\z/;
+	$c->res->headers->content_type($studio_take_content_type{lc($ext // '')} || 'audio/wav');
 	# A finished take is written once and read once; never let a browser cache
 	# turn a second fetch of the same name into the previous take's bytes.
 	$c->res->headers->cache_control('private, no-store');
@@ -2633,6 +2696,90 @@ sub studio_take_path {
 		}
 		unlink @reserved;
 		$take++;
+	}
+}
+
+# POST /manager/studio/take with `action=upload`: a browser video recording,
+# sent as its container bytes. Only a whitelisted video type or extension is
+# accepted, the size is bounded, and the folder is the same recording folder the
+# take_file route serves. The file is written plain - the engine reads the bytes
+# directly, exactly as it reads the engine's WAV - and O_EXCL reserves the name,
+# so an upload can never overwrite an earlier take.
+sub studio_video_take_upload {
+	my ($c) = @_;
+	my $upload = $c->req->uploads('video')->[0];
+	unless ($upload) {
+		$c->render(json => { ok => 0, error => 'a video take needs an uploaded file in "video"' }, status => 400);
+		return;
+	}
+	my $ext = &studio_video_take_extension($upload->headers->content_type, $upload->filename);
+	unless (defined $ext) {
+		$c->render(json => { ok => 0, error => 'a video take must be a webm, mp4, mkv or mov file' }, status => 400);
+		return;
+	}
+	my $size = $upload->size;
+	if (!defined $size || $size < 1) {
+		$c->render(json => { ok => 0, error => 'the video take is empty' }, status => 400);
+		return;
+	}
+	if ($size > $studio_video_take_max_bytes) {
+		$c->render(json => {
+			ok => 0,
+			error => 'the video take is larger than the 1 GiB limit',
+		}, status => 413);
+		return;
+	}
+	my $folder = &studio_take_folder();
+	unless (length $folder) {
+		$c->render(json => { ok => 0, error => 'no recording folder is set, so a video take has nowhere to go' }, status => 503);
+		return;
+	}
+	require File::Path;
+	my $ready = eval { File::Path::make_path($folder); 1 };
+	unless ($ready && -d $folder) {
+		$c->render(json => { ok => 0, error => 'the recording folder could not be created' }, status => 503);
+		return;
+	}
+	my $ch = 1;
+	my $asked_ch = $c->param('channel');
+	$ch = $1 if defined $asked_ch && !ref $asked_ch && $asked_ch =~ /\A\s*\+?(\d+)\s*\z/;
+	my ($error, $path) = &studio_video_take_reserve($folder, $ch, $ext);
+	if (defined $error) {
+		$c->render(json => { ok => 0, error => $error }, status => 503);
+		return;
+	}
+	unless ($upload->move_to($path)) {
+		unlink $path;
+		$c->render(json => { ok => 0, error => 'the video take could not be written' }, status => 500);
+		return;
+	}
+	$c->render(json => {
+		ok   => 1,
+		src  => '/manager/studio/take_file?file=' . uri_encode($path),
+		path => $path,
+		type => $studio_take_content_type{$ext},
+	});
+}
+
+# Reserve one direct child of the take folder for a browser video: the epoch and
+# the first free n are chosen here, the name is built here, and O_EXCL creates
+# the file. A second upload in the same second moves to the next n instead of
+# overwriting the first take.
+sub studio_video_take_reserve {
+	my ($folder, $ch, $ext) = @_;
+	$ch = 1 unless defined $ch && !ref $ch && $ch =~ /\A\d+\z/;
+	$ext = 'webm' unless defined $ext && $studio_video_take_ext{$ext};
+	my $epoch = time();
+	my $n = 1;
+	while (1) {
+		my $name = &subs::path_name("studio-take-$epoch-$n-ch$ch.$ext");
+		my $path = File::Spec->catfile($folder, $name);
+		if (sysopen(my $fh, $path, O_WRONLY | O_CREAT | O_EXCL, 0666)) {
+			close $fh;
+			return (undef, $path);
+		}
+		if ($!{EEXIST}) { $n++; next; }
+		return ("the recording folder could not reserve a video take: $!", undef);
 	}
 }
 

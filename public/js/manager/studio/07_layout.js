@@ -23,13 +23,14 @@ function studioLayoutText(text) {
 var studioPanelSelectors = {
 	transport: '#studio_transport_panel',
 	tracks: '#studio_tracks_panel',
+	video: '#studio_video_panel',
 	mixer: '#studio_mixer',
 	drums: '#studio_drums',
 	synth: '#studio_synth',
 	notes: '#studio_notes'
 };
 
-var studioPanelNames = ['transport', 'tracks', 'mixer', 'drums', 'synth', 'notes'];
+var studioPanelNames = ['transport', 'tracks', 'video', 'mixer', 'drums', 'synth', 'notes'];
 var studioPanelState = {};
 var studioPanelZ = 10;
 // Pinning is a stacking choice, not a geometry: pinned panels live in their own
@@ -45,6 +46,7 @@ var studioPanelObservedDesk = null;
 var studioLegacyHidden = {
 	transport: 'hide_transport',
 	tracks: 'hide_tracks',
+	video: 'hide_video',
 	mixer: 'hide_channel_strips',
 	drums: 'hide_drums',
 	synth: 'hide_synth',
@@ -114,11 +116,13 @@ function studioDefaultPanelLayout(size) {
 	var height = size.height;
 	if (width < 720) {
 		var transportH = Math.max(112, Math.min(120, Math.round(height * 0.18)));
+		var videoH = Math.max(110, Math.min(180, Math.round(height * 0.22)));
 		var drumsH = Math.max(110, Math.min(190, Math.round(height * 0.24)));
 		var synthH = Math.max(110, Math.min(190, Math.round(height * 0.22)));
 		var mixerH = Math.max(110, Math.min(170, Math.round(height * 0.24)));
-		var tracksH = Math.max(STUDIO_PANEL_MIN_HEIGHT, height - transportH - drumsH - synthH - mixerH - gap * 4);
-		var drumsTop = transportH + gap + tracksH + gap;
+		var tracksH = Math.max(STUDIO_PANEL_MIN_HEIGHT, height - transportH - videoH - drumsH - synthH - mixerH - gap * 5);
+		var videoTop = transportH + gap + tracksH + gap;
+		var drumsTop = videoTop + videoH + gap;
 		var synthTop = drumsTop + drumsH + gap;
 		var mixerTop = synthTop + synthH + gap;
 		var notesW = Math.round(width * 0.78);
@@ -126,6 +130,7 @@ function studioDefaultPanelLayout(size) {
 		return {
 			transport: { left: 0, top: 0, width: width, height: transportH },
 			tracks: { left: 0, top: transportH + gap, width: width, height: tracksH },
+			video: { left: 0, top: videoTop, width: width, height: videoH },
 			drums: { left: 0, top: drumsTop, width: width, height: drumsH },
 			synth: { left: 0, top: synthTop, width: width, height: synthH },
 			mixer: { left: 0, top: mixerTop, width: width, height: mixerH },
@@ -147,10 +152,15 @@ function studioDefaultPanelLayout(size) {
 	var synthTop = middleTop + middleHeight + gap;
 	var notesWidth = Math.round(width * 0.70);
 	var notesHeight = Math.round(middleHeight * 0.70);
+	// The right column stacks the drums over the Video panel, so the new window
+	// has a place of its own without taking width from the timeline.
+	var drumsHeight = Math.max(STUDIO_PANEL_MIN_HEIGHT, Math.round((middleHeight - gap) / 2));
+	var videoHeight = Math.max(STUDIO_PANEL_MIN_HEIGHT, middleHeight - gap - drumsHeight);
 	return {
 		transport: { left: 0, top: 0, width: width, height: transportHeight },
 		tracks: { left: 0, top: middleTop, width: tracksWidth, height: middleHeight },
-		drums: { left: tracksWidth + gap, top: middleTop, width: drumsWidth, height: middleHeight },
+		video: { left: tracksWidth + gap, top: middleTop + drumsHeight + gap, width: drumsWidth, height: videoHeight },
+		drums: { left: tracksWidth + gap, top: middleTop, width: drumsWidth, height: drumsHeight },
 		synth: { left: 0, top: synthTop, width: width, height: synthHeight },
 		mixer: { left: 0, top: height - mixerHeight, width: width, height: mixerHeight },
 		notes: {
@@ -246,11 +256,13 @@ function studioPersistPanelState(name) {
 function studioLoadPanelStates() {
 	var layout = studioDefaultPanelLayout(studioPanelDeskSize());
 	var any_saved = false;
+	var video_saved = false;
 	$.each(studioPanelNames, function (i, name) {
 		var state = studioPanelStateFor(name);
 		var raw = (mixer && mixer.settings) ? mixer.settings['studio_panel_position_' + name] : undefined;
 		var saved = null;
 		if (raw) { try { saved = JSON.parse(raw); } catch (e) { saved = null; } }
+		if (name === 'video' && saved) { video_saved = true; }
 		var base = layout[name];
 		if (saved && typeof saved.left == 'number' && typeof saved.top == 'number') {
 			any_saved = true;
@@ -287,6 +299,10 @@ function studioLoadPanelStates() {
 		state.width = box.width;
 		state.height = box.height;
 	});
+	// The Video panel arrived after songs already had a saved layout. With no
+	// record of its own, it stays minimized rather than covering the drums; a
+	// fresh song has no saved record at all and gets it in its place.
+	if (!video_saved && any_saved) { studioPanelStateFor('video').minimized = true; }
 	if (!any_saved) {
 		$.each(studioPanelNames, function (i, name) { studioPersistPanelState(name); });
 	}

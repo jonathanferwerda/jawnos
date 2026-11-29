@@ -1213,6 +1213,95 @@
 		/* the title bar stays put; the ruler and timeline scroll below it */
 		overflow: hidden;
 	}
+	/* The Video panel: the program picture, the engine source, every video take
+	   and the Cut/Fade/Wipe switch. The canvas keeps the frame's own pixels and
+	   is fitted to the program box, so a 320x240 test pattern and a full-size
+	   take both read without stretching. */
+	#studio_video_panel {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		min-height: 0;
+		overflow: hidden;
+	}
+	.studio_video_body {
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow: auto;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 4px;
+		box-sizing: border-box;
+	}
+	#studio_video_program {
+		position: relative;
+		flex: 1 1 auto;
+		min-height: 120px;
+		background: #000;
+		border: 1px solid var(--line, #333);
+		border-radius: 4px;
+		overflow: hidden;
+	}
+	#studio_video_engine {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		object-fit: contain;
+		background: #000;
+	}
+	.studio_video_preview_controls {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		flex-wrap: wrap;
+	}
+	.studio_video_preview_controls .little_thumb {
+		width: 24px;
+		height: 24px;
+		flex: 0 0 24px;
+	}
+	#studio_video_sources,
+	.studio_video_take_sources {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.studio_video_source {
+		display: flex;
+		align-items: baseline;
+		gap: 6px;
+		width: 100%;
+		box-sizing: border-box;
+		text-align: left;
+	}
+	.studio_video_source_track { opacity: .75; }
+	.studio_video_source_name { font-weight: bold; }
+	.studio_video_source_off { opacity: .55; }
+	.studio_video_source_selected {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+	#studio_video_switcher {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		flex-wrap: wrap;
+	}
+	.studio_video_switch[aria-pressed="true"] {
+		background: var(--accent-soft, var(--panel-2));
+		border-color: var(--accent);
+	}
+	.studio_video_duration_label {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.studio_video_switch_duration { width: 56px; }
+	.studio_video_status { min-height: 1.2em; opacity: .85; }
+	#studio_video_fx:empty,
+	#studio_video_overlay:empty { display: none; }
 	.studio_panel_bar {
 		display: flex;
 		flex-wrap: wrap;

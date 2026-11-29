@@ -20,6 +20,9 @@
      19_notes.js   - the note editor: piano roll, notes in beats, velocity lane
      20_media.js   - the Media sheet: every take in the song, its track and time
      21_video_engine.js - the engine preview: the plan/start/stop socket and JVID frames
+     22_video_switcher.js - the Video panel: sources and the Cut/Fade/Wipe switch
+     23_video_fx.js - the Video panel's per-source FX controls
+     24_video_overlay.js - the Video panel's text and icon overlay
      12_tuner.js   - the chromatic tuner on Jtune: listening, pitch, note, arrows
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
