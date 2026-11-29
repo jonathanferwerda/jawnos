@@ -45,6 +45,10 @@ like($controller, qr/&remote_relay_request\(\$c, \{ dissemination => 'yes'/,
 	'the read mark is relayed to the other machines');
 like($controller, qr/type => 'notification_seen'/,
 	'and their bells hear the new mark');
+like($controller, qr/body_params->param\(seen => \$seen\)/,
+	'the relayed body carries the resolved mark');
+unlike($controller, qr/body_params->set\(/,
+	'through an accessor Mojo::Parameters actually has');
 
 # --- the app template -------------------------------------------------------
 my $template = source('templates/apps/notifications.html.ep');

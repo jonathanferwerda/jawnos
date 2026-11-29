@@ -620,7 +620,7 @@ sub action_25151 {
 	$seen = &subs::rightNow() unless $seen;
 	&subs::setting_setter({ app => 'notifications', setting => 'seen', device => 'all', value => $seen });
 	if (($stored + 0) < ($seen + 0)) {
-		$c->req->body_params->set(seen => $seen);
+		$c->req->body_params->param(seen => $seen);
 		&subs::subprocessor(sub {
 			Mojo::IOLoop->reset;
 			&remote_relay_request($c, { dissemination => 'yes', server_time => &subs::rightNow() });
