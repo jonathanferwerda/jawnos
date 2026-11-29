@@ -215,6 +215,13 @@ function wsMessageDispatch(raw) {
 			}
 			if (typeof jawnosNotificationsTaskbarLoad === 'function') { jawnosNotificationsTaskbarLoad(); }
 		}
+		else if (data['type'] == 'notification_seen') {
+			// Another machine opened the list: the mark is the House's, so this
+			// bell clears now instead of at the next status poll.
+			if (typeof jawnosNotificationsTaskbarSeenPushed === 'function') {
+				jawnosNotificationsTaskbarSeenPushed(data['seen']);
+			}
+		}
 		else if (data['type'] == 'sound') {
 			// The machine's chime, when it has no local player to fork it to.
 			if (data['sound']) { jawnosSoundPlay(String(data['sound'])); }

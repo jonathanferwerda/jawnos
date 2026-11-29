@@ -41,6 +41,11 @@ like($controller, qr/seen => \$seen \+ 0/, 'and returns it with the notices');
 like(source('lib/JawnOS/Manager/Part17.pm'), qr/notifications_shared.*'notifications'.*'seen'/,
 	'a peer keeps the house read mark on the house row');
 
+like($controller, qr/&remote_relay_request\(\$c, \{ dissemination => 'yes'/,
+	'the read mark is relayed to the other machines');
+like($controller, qr/type => 'notification_seen'/,
+	'and their bells hear the new mark');
+
 # --- the app template -------------------------------------------------------
 my $template = source('templates/apps/notifications.html.ep');
 like($template, qr/id="notifications_app"/, 'the app page names its app');
@@ -169,6 +174,7 @@ TODO: {
 my $ws = source('public/js/manager/websocket/01_message_handler.js');
 like($ws, qr/jawnosNotice\(\{ key: data\['uuid'\], title: data\['title'\]/, 'a live notification becomes a house card, keyed by its event');
 unlike($ws, qr/new Notification\(/, 'and the browser notification is gone');
+like($ws, qr/data\['type'\] == 'notification_seen'/, 'a pushed house mark is applied to the bell');
 
 my $configure = source('public/js/manager/configure.js');
 unlike($configure, qr/Notification\.requestPermission/, 'no browser permission is asked for any more');
@@ -183,6 +189,7 @@ like($widget, qr{/manager/notifications/status}, 'the bell reads the JSON status
 like($widget, qr{/manager/notifications/seen}, 'the mark is stored on the house row');
 unlike($widget, qr/jawnos_notifications_seen|localStorage/, 'not in this browser alone');
 like($widget, qr/function jawnosNotificationsTaskbarSeed/, 'the first machine seeds the house mark');
+like($widget, qr/function jawnosNotificationsTaskbarSeenPushed/, 'a peer\'s read mark clears this bell without another write');
 
 like($widget, qr/function jawnosNotificationsTaskbarUnread/, 'and is the notices newer than the mark');
 like($widget, qr/jawnosTaskbarPanelToggle\('taskbar_notifications_panel'/, 'a press opens its panel');

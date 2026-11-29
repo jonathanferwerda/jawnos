@@ -600,6 +600,13 @@ sub action_25150 {
 # moves backwards, and it always covers the newest notice already on screen, so
 # a browser whose clock trails the machine that announced a notice cannot make
 # it unread again.
+#
+# The mark is one for the House, so a bell opened here must clear on the other
+# machines now rather than at their next settings pull. Relay the resolved
+# moment - never the caller's raw one - so every peer stores the same value;
+# remote_relay_request floods once and relay_id drops the copies that arrive by
+# another route. A relayed request, and this machine, then tell their own open
+# widgets, so the count clears without waiting for the sixty-second poll.
 sub action_25151 {
 	my $c = shift;
 	my $seen = $c->param('seen');
@@ -612,6 +619,14 @@ sub action_25151 {
 	$seen = $newest + 0 if ($newest + 0) > $seen;
 	$seen = &subs::rightNow() unless $seen;
 	&subs::setting_setter({ app => 'notifications', setting => 'seen', device => 'all', value => $seen });
+	if (($stored + 0) < ($seen + 0)) {
+		$c->req->body_params->set(seen => $seen);
+		&subs::subprocessor(sub {
+			Mojo::IOLoop->reset;
+			&remote_relay_request($c, { dissemination => 'yes', server_time => &subs::rightNow() });
+		}, { name => 'notification seen relay' });
+	}
+	&Websocket::send('server', { type => 'notification_seen', seen => $seen + 0 });
 	$c->render(json => { ok => 1, seen => $seen + 0 });
 }
 

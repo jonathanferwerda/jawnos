@@ -38,6 +38,17 @@ function jawnosNotificationsTaskbarMarkSeen(seen) {
 	});
 }
 
+// Another machine opened the list and moved the house mark. Apply it quietly:
+// storing it again would relay a second time, and the server is where the mark
+// already lives.
+function jawnosNotificationsTaskbarSeenPushed(seen) {
+	var at = parseInt(seen, 10) || 0;
+	if (at > (parseInt(jawnosNotificationsTaskbarData.seen, 10) || 0)) {
+		jawnosNotificationsTaskbarData.seen = at;
+		jawnosNotificationsTaskbarPaint();
+	}
+}
+
 // The first machine to open the bell establishes the house mark, so the notices
 // that predate it are history rather than a badge that never clears.
 function jawnosNotificationsTaskbarSeed() {
