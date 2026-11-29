@@ -360,10 +360,14 @@ sub action_43620 {
 		return $c->render(json => { success => 0, result => 'refused: board address is not on the house network' });
 	}
 
-	# The board refuses /update without its own Now Me token, and the manager is
-	# the machine that holds that token in operator_door.
-	my $od = ($edt && $chip_id) ? &subs::setting_grabber({ app => $edt, setting => 'operator_door', device => $device, subsetting => $chip_id }) : '';
-	my $op_d = eval { decode_json $od } || {};
+	# The board refuses /update without its own Now Me token. Read the newest
+	# row for the chip, not this machine's device-class row: a device is often
+	# paired to another machine (the phone), and that row carries the token the
+	# board is actually holding. Reading by class sent an older token from a
+	# non-homebase and the board refused the image.
+	my $op_d = ($edt && $chip_id)
+		? (eval { decode_json(&subs::embedded_operator_door($edt, $chip_id)) } || {})
+		: {};
 	my $auth = $op_d->{'__specs'}->{'authorization'} || '';
 	unless ($auth) {
 		return $c->render(json => { success => 0, result => 'no authorization on record - run Now Me first' });
@@ -380,10 +384,18 @@ sub action_43620 {
 	my $ua = Mojo::UserAgent->new();
 	$ua->inactivity_timeout(180000);
 	# Plain HTTP board WebServer: TLS/HMAC is firmware work (jp/, jt/, jw/).
-	my $res = $ua->post('http://' . $ip . '/update?authorization=' . url_escape($auth) => { 'Content-Type' => "multipart/form-data; boundary=$boundary", authorization => $auth } => $body)->result;
-	my $result = $res->is_success ? $res->body : ($res->error ? $res->error->{message} : 'board said ' . $res->code);
+	# Every board serves on PORT_BOARD (3000 here), not :80; dialling :80 made
+	# the watch OTA fail with "Connection refused" and then a 500 when the UA
+	# returned no response. Catch that and answer with why.
+	my $board_port = $ENV{'PORT_BOARD'} || 3000;
+	my $res = eval {
+		$ua->post('http://' . $ip . ':' . $board_port . '/update?authorization=' . url_escape($auth) => { 'Content-Type' => "multipart/form-data; boundary=$boundary", authorization => $auth } => $body)->result;
+	};
+	my $result = !$res ? 'the board did not answer'
+		: $res->is_success ? $res->body
+		: ($res->error ? $res->error->{message} : 'board said ' . $res->code);
 
-	$c->render(json => { success => $res->is_success ? 1 : 0, code => $res->code, result => $result });
+	$c->render(json => { success => ($res && $res->is_success ? 1 : 0), code => ($res ? $res->code : 0), result => $result });
 }
 
 # GET /manager/embedded/usb_ports

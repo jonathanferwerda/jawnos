@@ -513,7 +513,19 @@ void loop2(void * pvParameters) {
     // asleep: the phone queues nothing for a sleeping peripheral, so the watch
     // asks on its own (from here, so the ui never waits on the radio)
     static bool state_requested = false;
+    static String state_ip = "";
+    // The bridge is the machine the watch talks to, and it is also how the
+    // panel finds the watch: a stale LAN address in a neighbour table sends an
+    // OTA or a room fetch to the wrong host. Report the address the watch has
+    // now, and ask again the moment it changes (a new DHCP lease can land while
+    // the BLE link stays up).
+    String state_ip_now = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : String("0.0.0.0");
     if (!deviceConnected) {
+      state_requested = false;
+      state_ip = "";
+    }
+    else if (state_ip_now != state_ip) {
+      state_ip = state_ip_now;
       state_requested = false;
     }
     else if (!ble_state_off && !state_requested && ble_connected_at != 0 && millis() - ble_connected_at > 3000) {
@@ -522,6 +534,9 @@ void loop2(void * pvParameters) {
       req["type"] = "state_request";
       req["chip_id"] = chip_id_maker();
       req["edt"] = "watch";
+      // the address this watch got, so the homebase can use it without waiting
+      // on its neighbour table; 0.0.0.0 says the WiFi link is down
+      req["ip"] = state_ip;
       // where the watch currently believes jawn is: the bridge that hears this
       // can re-home it to itself when they differ
       req["homebase"] = homebaseIP;

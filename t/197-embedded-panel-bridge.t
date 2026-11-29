@@ -10,7 +10,9 @@
 #            homebase as ip:port in its own settings row; the panel resolves that
 #            to the machine's name so nobody has to remember which address is the
 #            Table. Scan results are drawn as buttons because a datalist does not
-#            open on its own in every engine this desktop runs on.
+#            open on its own in every engine this desktop runs on. device_lister
+#            also prefers the address a device reported over a stale neighbour
+#            row, so a DHCP move reaches the panel at once.
 
 use strict;
 use warnings;
@@ -160,5 +162,13 @@ subs::preload($_) for qw(ensure_self_device machine_hostname network_interface_r
 		is($row->{'chip_ids'}, '[]', 'and its chip_ids list');
 	}
 }
+
+# --- the device's own address reaches the embedded row -------------------
+my ($sighting) = $ble =~ /(sub ble_sighting_ips \{.*?\n\})/s;
+ok($sighting, 'Ble.pm keeps one sighting-address helper');
+like($device, qr/&subs::ble_sighting_ips\(\$devices\)/,
+	'device_lister asks for the reported addresses');
+like($device, qr/\$n->\{'ip'\} = \$ble_ips->\{\$cid\}/,
+	'and overlays one on an embedded row');
 
 done_testing();

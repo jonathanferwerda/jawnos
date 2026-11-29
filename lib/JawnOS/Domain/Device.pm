@@ -567,6 +567,17 @@ sub device_lister {
 		}
 	}
 	my $all_chips = [];
+	# The device's own state_request names the address it has now. A neighbour
+	# table is only a cache of the last time this machine talked to it, so an
+	# embedded row takes the reported address when there is one; a board that
+	# has moved on DHCP is then reachable at once, not after the ARP entry ages.
+	my $ble_ips = &subs::ble_sighting_ips($devices);
+	my $reported_ip = sub {
+		my ($n) = @_;
+		my $cid = $n->{'chip_id'};
+		$n->{'ip'} = $ble_ips->{$cid} if $cid && $ble_ips->{$cid};
+		return $n;
+	};
 	foreach my $d (@{$devices}) {
 		$d->{'address'} = decode_json $d->{'address'} if $d->{'address'} && !ref $d->{'address'};
 		$d->{'formatted_time'} = &subs::formatted_time($d->{'timestamp'});
@@ -578,31 +589,31 @@ sub device_lister {
 				if ($load_type eq 'watch' && $n->{'purpose'} eq 'watch') {
 					if ($chip_id) {
 						if ($chip_id eq 'all') {
-							push @{$all_chips}, $n;
+							push @{$all_chips}, $reported_ip->($n);
 						}
 						elsif ($chip_id eq $n->{'chip_id'}) {
 							$n->{'homebase'} = $d->{'address'}->{$a}->{'ip'};
-							return $n;
+							return $reported_ip->($n);
 						}
 					}
 					else {
 						$n->{'homebase'} = $d->{'address'}->{$a}->{'ip'};
-						return $n;
+						return $reported_ip->($n);
 					}
 				}
 				if ($load_type eq 'microcontroller' && $n->{'purpose'} eq 'microcontroller') {
 					if ($chip_id) {
 						if ($chip_id eq 'all') {
-							push @{$all_chips}, $n;
+							push @{$all_chips}, $reported_ip->($n);
 						}
 						elsif ($chip_id eq $n->{'chip_id'}) {
 							$n->{'homebase'} = $d->{'address'}->{$a}->{'ip'};
-							return $n;
+							return $reported_ip->($n);
 						}
 					}
 					else {
 						$n->{'homebase'} = $d->{'address'}->{$a}->{'ip'};
-						return $n;
+						return $reported_ip->($n);
 					}
 				}
 				if ($load_type eq 'printer' && $n->{'purpose'} eq 'printer') {
@@ -611,16 +622,16 @@ sub device_lister {
 				if ($load_type eq 'teletype' && $n->{'purpose'} eq 'teletype') {
 					if ($chip_id) {
 						if ($chip_id eq 'all') {
-							push @{$all_chips}, $n;
+							push @{$all_chips}, $reported_ip->($n);
 						}
 						elsif ($chip_id eq $n->{'chip_id'}) {
 							$n->{'homebase'} = $d->{'address'}->{$a}->{'ip'};
-							return $n;
+							return $reported_ip->($n);
 						}
 					}
 					else {
 						$n->{'homebase'} = $d->{'address'}->{$a}->{'ip'};
-						return $n;
+						return $reported_ip->($n);
 					}
 				}
 				if ($load_type eq 'computer' && $n->{'purpose'} eq 'computer') {

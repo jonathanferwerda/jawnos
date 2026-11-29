@@ -5,7 +5,9 @@
 #            IETF 192.0.0.0/24 block (a phone's p2p/tun or a VPN sits there).
 #            lan_address_ok is the single gate, house_nodes_list uses it for the
 #            fallback list, and ble_rehome_check no longer falls back to
-#            Tailscale when this machine has no LAN address.
+#            Tailscale when this machine has no LAN address. A device's own
+#            state_request address is also the freshest one: the newest sighting
+#            wins, so the homebase can follow a DHCP move at once.
 
 use strict;
 use warnings;
@@ -14,6 +16,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use Mojo::JSON qw(decode_json encode_json);
 use RepoSource;
 
 my $root = repo_root();
@@ -63,5 +66,27 @@ unlike($ble, qr/\@lan \? \@lan : \@ips/,
 # --- the lazy map names the new domain sub --------------------------------
 like($loader, qr/'JawnOS::Domain::Network' for qw\([^)]*\blan_address_ok\b/,
 	'Loader.pm maps lan_address_ok to Network.pm');
+
+# --- the device's own reported address wins ------------------------------
+my ($sighting) = $ble =~ /(sub ble_sighting_ips \{.*?\n\})/s;
+ok($sighting, 'Ble.pm defines ble_sighting_ips');
+{
+	no warnings 'redefine';
+	eval "package main; $sighting";
+	is($@, '', 'the helper compiles') or diag($@);
+}
+SKIP: {
+	skip 'helper did not compile', 2 unless defined &ble_sighting_ips;
+	my $now = time;
+	my $ips = main::ble_sighting_ips([
+		{ chip_ids => encode_json([ { id => 'w', ip => '192.168.1.6', ble_seen => $now - 10 } ]) },
+		{ chip_ids => encode_json([ { id => 'w', ip => '192.168.1.138', ble_seen => $now } ]) },
+	]);
+	is($ips->{'w'}, '192.168.1.138', 'the newest reported address wins');
+	my $gone = main::ble_sighting_ips([
+		{ chip_ids => encode_json([ { id => 'w', ip => '0.0.0.0', ble_seen => $now } ]) },
+	]);
+	ok(!defined $gone->{'w'}, 'a device that reports no address is not given a stale one');
+}
 
 done_testing();

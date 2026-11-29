@@ -8,7 +8,9 @@
 #            records its heap and TLS error and retries a refused connect once.
 #            An HTTP /wifi_update marks its join pending, so the new network is
 #            written once it connects and survives the next boot; a failed join
-#            clears the flag instead of leaving a save owed.
+#            clears the flag instead of leaving a save owed. The bridge request
+#            carries the address the watch has now and re-arms when it changes,
+#            so a DHCP move reaches the homebase without waiting on ARP.
 
 use strict;
 use warnings;
@@ -87,5 +89,11 @@ my ($wifi_server) = $net =~ /(void wifi_server\(\) \{.*?\n\})/s;
 ok($wifi_server, 'wifi_server is still one function');
 like($wifi_server, qr/wifi_save_pending = false;/,
 	'a failed join clears the pending save');
+
+# --- the watch reports its address to the bridge -------------------------
+like($ble, qr/req\["ip"\] = state_ip;/, 'the state request carries the address the watch has now');
+like($ble, qr/WiFi\.localIP\(\)\.toString\(\)/, 'read from the live station address');
+like($ble, qr/state_ip_now != state_ip/, 'an address change re-arms the state request');
+like($ble, qr/String state_ip = "";/, 'the last reported address is remembered');
 
 done_testing();

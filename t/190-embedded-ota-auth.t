@@ -4,7 +4,10 @@
 #            collects, and the board falls back to the query copy for an older
 #            manager. The uploaded image is padded to a 4 KB page (the OTA shim
 #            programs whole pages) and is left in LittleFS for the shim to read
-#            after the reboot instead of being removed before it.
+#            after the reboot instead of being removed before it. The ESP32
+#            route reads the newest token for the chip (not this machine's
+#            device-class row) and dials the board's own port, so a non-homebase
+#            like the table can update the watch without a stale token or :80.
 
 use strict;
 use warnings;
@@ -77,5 +80,19 @@ my $success = $commit_at >= 0 ? substr($end, $commit_at) : '';
 unlike($success, qr/LittleFS\.remove\(/, 'the successful image survives until the shim reads it');
 like($end, qr/picoOTA\.commit\(\)/, 'the OTA command is still committed');
 like($end, qr/rebooting\s*=\s*1/, 'and the board still reboots');
+
+# --- the ESP32 board route: newest token, board port, no 500 --------------
+my ($wifi_ota) = $controller =~ /(sub action_43620 \{.*?\n\})/s;
+ok($wifi_ota, 'the ESP32 OTA route is still one action');
+like($wifi_ota, qr/&subs::embedded_operator_door\(\$edt, \$chip_id\)/,
+	'it reads the newest token for the chip, not this machine\'s class row');
+unlike($wifi_ota, qr/setting_grabber\([^)]*device\s*=>\s*\$device/s,
+	'no device-class grabber can send a stale token');
+like($wifi_ota, qr/\$ENV\{'PORT_BOARD'\}\s*\|\|\s*3000/,
+	'it dials the board\'s own port (3000), not :80');
+like($wifi_ota, qr/eval \{\s*\$ua->post\(/s,
+	'a refused board is caught instead of a 500');
+like($wifi_ota, qr/the board did not answer/,
+	'and the result names the failure');
 
 done_testing();

@@ -381,6 +381,29 @@ sub ble_battery_poll {
 	}
 }
 
+sub ble_sighting_ips {
+	# The address each embedded device last reported over the bridge. A
+	# device's own state_request is fresher than any machine's neighbour
+	# table, so a homebase can use it the moment the device's DHCP lease moves
+	# (and clear it when the device reports 0.0.0.0). The newest sighting wins:
+	# a synced row from another machine may carry an older address.
+	my ($devices) = @_;
+	my (%ips, %seen);
+	foreach my $d ( ref $devices eq 'ARRAY' ? @{$devices} : () ) {
+		next unless ref $d eq 'HASH' && $d->{'chip_ids'};
+		my $chips = eval { decode_json($d->{'chip_ids'}) } || [];
+		foreach my $c ( @{$chips} ) {
+			next unless ref $c eq 'HASH' && $c->{'id'} && $c->{'ip'};
+			next unless $c->{'ip'} =~ /^\d{1,3}(?:\.\d{1,3}){3}$/ && $c->{'ip'} ne '0.0.0.0';
+			my $at = $c->{'ble_seen'} || 0;
+			next if defined $seen{$c->{'id'}} && $seen{$c->{'id'}} >= $at;
+			$seen{$c->{'id'}} = $at;
+			$ips{$c->{'id'}} = $c->{'ip'};
+		}
+	}
+	return \%ips;
+}
+
 sub ble_device_from_chip {
 	# Build the device row device_lister hands its callers, from a chip the
 	# bridge saw. It carries what the Embedded panel and a Now Me need: the
