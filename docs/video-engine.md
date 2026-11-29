@@ -303,11 +303,15 @@ pub struct FrameContext {
 }
 
 pub trait Source {
-    fn next(&mut self, at: &FrameContext) -> Option<Frame>;
+    fn name(&self) -> &'static str;
+    fn next_frame(&mut self) -> Result<Option<Frame>, SourceError>;
+    fn describe(&self) -> SourceInfo;
 }
 
 pub trait Sink {
-    fn deliver(&mut self, frame: Frame);
+    fn name(&self) -> &'static str;
+    fn write(&mut self, frame: &Frame) -> Result<(), SinkError>;
+    fn finish(&mut self) -> Result<(), SinkError>;
 }
 ```
 
@@ -470,9 +474,10 @@ native-only insert from the browser.
   not change dimensions, stride or format.
 - `Pipeline` is the ordered chain; `apply` runs each effect on the previous
   result. Empty is the identity.
-- A future `Source`/`Sink` pair puts a decoder in front and a preview/broadcast
-  sink behind. A future `FrameContext` carries the master sample, rate and
-  frame index for timeline stages.
+- A `Source`/`Sink` pair puts a decoder in front and a preview/broadcast sink
+  behind; the first test-pattern source and PNG file sink are in this crate.
+  `FrameContext` carries the master sample, rate and frame index for timeline
+  stages.
 - Codecs, GPU surfaces, YUV formats and network sinks are **not** in this
   crate. They are adapters around it.
 
@@ -561,17 +566,39 @@ absent on the house box. The remaining unmeasured items are listed there.
 
 ### Phase 1 — frame graph and effects
 
-- Add `Source`/`Sink`, `FrameContext`, `VideoPlan`, the effect catalogue and
-  the `video` control command.
-- First sources: a file (through the chosen decoder) and a solid colour/test
-  pattern. First sinks: a loopback preview and a file/PNG writer.
+**First slice landed in this worktree** (`engine/crates/jawn-video/**`, no new
+dependencies, default build unchanged):
+
+- `src/context.rs` — `FrameContext` (master sample, rate, frame index) plus
+  `samples_to_pts_ns` / `pts_ns_to_samples`, exact on the 48 kHz millisecond
+  boundary.
+- `src/source.rs` — `Source`, `SourceInfo`, `FrameRate`, `TestPatternSource`
+  (SMPTE-like bars over a moving grayscale ramp, or a solid colour; finite or
+  open-ended). The GStreamer file source is the next slice: it will live in
+  `src/gst.rs`, implement `Source`, and sit behind an optional `gst` feature
+  that is **not** in the default build, so this crate still compiles and tests
+  on a machine with no GStreamer.
+- `src/sink.rs` — `Sink`, `PngFileSink` and `encode_png`, a dependency-free PNG
+  writer (stored-deflate IDAT with CRC-32 and Adler-32). Verified by writing a
+  frame and reading it back with `magick identify`.
+- `src/plan.rs` — `VideoPlan`/`Insert` with `validate`/`repair`: unknown effect
+  names are dropped, `brightness.level` is clamped to `-255..=255`, bypass is
+  preserved, and `repair` returns what it changed. `pipeline()` and `apply()`
+  run the plan through the existing `Pipeline` in chain order.
+
+**Still to do in Phase 1:**
+
+- The GStreamer file source adapter in `src/gst.rs` behind the optional,
+  non-default `gst` feature, and a loopback preview sink.
+- The engine `video` command (plan/start/stop/status and live `param`) and the
+  rest of the effect catalogue.
 - First consumer: Studio's video preview, then a Music file's preview. A
   browser take may still use `MediaRecorder`; the engine processes the file it
   produced.
 - Browser fallback: canvas filters for the colour/geometry rows; omit the
   timeline rows.
-- Gate: the plan validates and repairs like the audio plan; bypass and
-  `param` move a live frame; the preview survives a decoder restart.
+- Gate: the plan validates and repairs like the audio plan; bypass and `param`
+  move a live frame; the preview survives a decoder restart.
 
 ### Phase 2 — Music playback to the browser
 

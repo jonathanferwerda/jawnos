@@ -6,12 +6,15 @@
 //! in place. A [`Pipeline`] is an ordered list of effects, the video analogue
 //! of the audio engine's insert chain (`engine/src/effect.rs`).
 //!
-//! **This is not the engine yet.** There is no decoder, encoder, container,
-//! network sink, GPU surface or camera backend here. Those are later phases
-//! (docs/video-engine.md):
+//! **This is not the whole engine yet.** There is no decoder, encoder,
+//! container, network sink, GPU surface or camera backend here. Those are later
+//! phases (docs/video-engine.md):
 //!
 //! * Phase 0 — this crate, its tests, and the measurements.
-//! * Phase 1 — sources, sinks, a video plan and the effect catalogue.
+//! * Phase 1 — first slice in this tree: [`FrameContext`], [`Source`]/[`Sink`],
+//!   [`TestPatternSource`], [`PngFileSink`] and [`VideoPlan`]. Still to come:
+//!   the GStreamer file source, the engine `video` command and the browser
+//!   consumer.
 //! * Phase 2 — Music playback to the browser with the audio clock.
 //! * Phase 3 — signed broadcast to `remote_machines`.
 //!
@@ -28,6 +31,19 @@
 //! they are not part of this skeleton.
 
 use std::fmt;
+
+mod context;
+mod plan;
+mod sink;
+mod source;
+
+pub use context::{pts_ns_to_samples, samples_to_pts_ns, FrameContext};
+pub use plan::{
+    is_known_effect, ControlChange, DroppedEffect, Insert, PlanProblem, PlanRepair, VideoPlan,
+    BRIGHTNESS_MAX, BRIGHTNESS_MIN, SUPPORTED_EFFECTS,
+};
+pub use sink::{encode_png, PngFileSink, Sink, SinkError};
+pub use source::{FrameRate, Source, SourceError, SourceInfo, TestPattern, TestPatternSource};
 
 /// Bytes in one RGBA8 pixel.
 pub const BYTES_PER_PIXEL: usize = 4;
@@ -602,5 +618,25 @@ mod tests {
         frame.set_pixel(0, 0, [0, 255, 0, 0]);
         pipeline.apply(&mut frame);
         assert_eq!(frame.pixel(0, 0), Some([182, 182, 182, 0]));
+    }
+
+    #[test]
+    fn a_source_can_drive_a_sink_through_the_public_traits() {
+        let dir = std::env::temp_dir().join(format!(
+            "jawn-video-seam-{}",
+            std::process::id()
+        ));
+        let mut source = TestPatternSource::bars(2, 2, FrameRate::hz(30), Some(1));
+        let mut sink = PngFileSink::new(&dir, "seam");
+
+        let frame = source
+            .next_frame()
+            .expect("the test source never errors")
+            .expect("one frame is configured");
+        sink.write(&frame).expect("write the frame as a PNG");
+
+        let bytes = std::fs::read(sink.path_for(0)).expect("read the written file");
+        assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
