@@ -909,6 +909,28 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 	my $url = Mojo::URL->new($manager);
 	my $peer_port = &subs::peer_port_for($rm);
 	$url->port($peer_port) if $peer_port;
+	# The row's manager address flips as sync learns which route answered last,
+	# and the tailnet route was seen to time out while the same row's LAN ip
+	# answered 101 at once. Try the row's own literals in turn, starting with the
+	# last one that worked; the row's ip leads because sync writes what it
+	# reached. A probe would cost a blocking handshake per candidate.
+	my @hosts;
+	for my $candidate ($rm->{'ip'}, $url->host, $rm->{'tailnet_ip'}, $rm->{'fqdn'}) {
+		next unless defined $candidate && length $candidate;
+		$candidate =~ s/^\[|\]$//g;
+		next if $candidate eq '127.0.0.1' || $candidate eq '::1' || $candidate eq 'localhost';
+		next if grep { $_ eq $candidate } @hosts;
+		push @hosts, $candidate;
+	}
+	my $host = $entry->{'dial_host'};
+	unless ($host) {
+		my $try = $entry->{'host_try'} || 0;
+		$try = 0 if $try >= scalar(@hosts);
+		$host = $hosts[$try] if @hosts;
+		$entry->{'host_try'} = $try + 1;
+	}
+	$url->host($host) if $host;
+	$entry->{'dial_trying'} = $host || '';
 	$url->scheme('wss');
 	$url->path('/manager/remote_input/ws');
 	$url->query(signatorial => &subs::signatorial_designer());
@@ -953,6 +975,9 @@ sub remote_input_socket_dial($rm, $key, $entry) {
 		}
 		$entry->{'socket'} = $socket;
 		$entry->{'tx'} = $tx;
+		# Remember the address that answered so the next dial goes straight there.
+		$entry->{'dial_host'} = $entry->{'dial_trying'} if $entry->{'dial_trying'};
+		delete $entry->{'host_try'};
 		$ua->inactivity_timeout(0);
 		# An idle control socket must survive the peer's own read timeout. A tiny
 		# frame is ignored by the events-only handler but keeps the connection
