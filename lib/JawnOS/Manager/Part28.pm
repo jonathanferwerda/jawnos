@@ -658,6 +658,15 @@ sub remote_input_apply($events) {
 	# every step, which is what let the target fall behind the sender.
 	my $backend = &remote_input::backend();
 	my $applied = 0;
+	# The frame is accumulated and handed to one backend process; a release or a
+	# clipboard action flushes it first so the order the person made is kept.
+	my @batch;
+	my $flush = sub {
+		return 0 unless @batch;
+		my @actions = @batch;
+		@batch = ();
+		return &remote_input::inject_batch($backend, \@actions);
+	};
 	foreach my $e ( @{$events} ) {
 		next unless ref $e eq 'HASH';
 		my $t = $e->{'t'} || '';
@@ -670,22 +679,22 @@ sub remote_input_apply($events) {
 			$y = 0 if $y < 0;
 			$x = $w - 1 if $x >= $w;
 			$y = $h - 1 if $y >= $h;
-			$applied++ if &remote_input::inject_via($backend, 'move', $x, $y, $w, $h);
+			push @batch, [ 'move', $x, $y, $w, $h ];
 		}
 		elsif ($t eq 'move_rel') {
 			my ($dx, $dy) = (int($e->{'dx'} // 0), int($e->{'dy'} // 0));
 			next unless $dx || $dy;
-			$applied++ if &remote_input::inject_via($backend, 'move_rel', $dx, $dy);
+			push @batch, [ 'move_rel', $dx, $dy ];
 		}
 		elsif ($t eq 'button') {
 			my $button = lc($e->{'b'} // 'left');
 			$button = 'left' unless $button =~ /^(?:left|middle|right)$/;
-			$applied++ if &remote_input::inject_via($backend, $e->{'d'} ? 'mousedown' : 'mouseup', $button);
+			push @batch, [ $e->{'d'} ? 'mousedown' : 'mouseup', $button ];
 		}
 		elsif ($t eq 'wheel') {
 			my ($dy, $dx) = (int($e->{'dy'} // 0), int($e->{'dx'} // 0));
 			next unless $dy || $dx;
-			$applied++ if &remote_input::inject_via($backend, 'wheel', $dy, $dx);
+			push @batch, [ 'wheel', $dy, $dx ];
 		}
 		elsif ($t eq 'key') {
 			# A key spec is a name, never a sentence: it is written to dotool's
@@ -695,7 +704,7 @@ sub remote_input_apply($events) {
 			# A held modifier (Shift across a click, Ctrl across a drag) arrives
 			# as keydown/keyup; a plain key is still one press and release.
 			my $action = exists $e->{'d'} ? ($e->{'d'} ? 'keydown' : 'keyup') : 'key';
-			$applied++ if &remote_input::inject_via($backend, $action, $spec);
+			push @batch, [ $action, $spec ];
 		}
 		elsif ($t eq 'type') {
 			my $text = $e->{'s'} // '';
@@ -703,12 +712,14 @@ sub remote_input_apply($events) {
 			# xdotool and dotool read bytes; a character string would warn and
 			# could lose an accent.
 			utf8::encode($text) if utf8::is_utf8($text);
-			$applied++ if &remote_input::inject_via($backend, 'type', substr($text, 0, 4096));
+			push @batch, [ 'type', substr($text, 0, 4096) ];
 		}
 		elsif ($t eq 'release') {
+			$applied += $flush->();
 			$applied++ if &remote_input::inject_via($backend, 'release');
 		}
 		elsif ($t eq 'clipboard_get') {
+			$applied += $flush->();
 			# An image is tried before text: a browser copy of a picture may also
 			# offer a filename as text, and the picture is what the person pasted.
 			my $image = &remote_input::clipboard_image_read();
@@ -731,6 +742,7 @@ sub remote_input_apply($events) {
 			$applied++;
 		}
 		elsif ($t eq 'clipboard_set' || $t eq 'paste') {
+			$applied += $flush->();
 			my $kind = lc($e->{'kind'} // 'text');
 			if ($kind eq 'image') {
 				require MIME::Base64;
@@ -757,6 +769,7 @@ sub remote_input_apply($events) {
 			}
 		}
 	}
+	$applied += $flush->();
 	return $applied;
 }
 

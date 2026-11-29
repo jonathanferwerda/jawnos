@@ -329,6 +329,61 @@ is(remote_input::command_for('ydotool', 'wheel', 1, 0)->{'argv'}, undef,
 	is_deeply($ran[0]->{'argv'}, ['xdotool', 'mousemove_relative', '--', 4, -2],
 		'through the full backend scan');
 }
+
+# A frame is one backend process where the backend can take it in one call.
+{
+	my @runs;
+	no warnings 'redefine';
+	local *remote_input::run_command = sub { push @runs, $_[0]; return 1 };
+	is(remote_input::inject_batch('dotool', [
+		[ 'move_rel', 4, -2 ],
+		[ 'key', 'a' ],
+		[ 'mousedown', 'left' ],
+		[ 'mouseup', 'left' ],
+	]), 4, 'a dotool frame is one process');
+	is(scalar @runs, 1, 'one process for the whole frame');
+	is_deeply($runs[0]->{'argv'}, ['dotool'], 'through dotool stdin');
+	is($runs[0]->{'stdin'}, "mousemove 4 -2\nkey a\nbuttondown left\nbuttonup left\n",
+		'with every action in order');
+}
+{
+	my @runs;
+	no warnings 'redefine';
+	local *remote_input::run_command = sub { push @runs, $_[0]; return 1 };
+	is(remote_input::inject_batch('xdotool', [
+		[ 'mousedown', 'left' ],
+		[ 'move_rel', 4, -2 ],
+		[ 'mouseup', 'left' ],
+	]), 3, 'an X11 frame is one chained process');
+	is(scalar @runs, 1, 'one process for the whole frame');
+	is_deeply($runs[0]->{'argv'},
+		['xdotool', 'mousedown', '1', 'mousemove_relative', '--', '4', '-2', 'mouseup', '1'],
+		'with the commands chained in order');
+}
+{
+	my @runs;
+	no warnings 'redefine';
+	local *remote_input::run_command = sub { push @runs, $_[0]; return 1 };
+	is(remote_input::inject_batch('xdotool', [
+		[ 'key', 'a' ],
+		[ 'type', 'hi' ],
+		[ 'key', 'b' ],
+	]), 3, 'a type still applies');
+	is(scalar @runs, 3, 'but a type stands alone between chained runs');
+	is_deeply($runs[0]->{'argv'}, ['xdotool', 'key', 'a'], 'the key before it');
+	is_deeply($runs[1]->{'argv'}, ['xdotool', 'type', '--', 'hi'], 'the type itself');
+	is_deeply($runs[2]->{'argv'}, ['xdotool', 'key', 'b'], 'and the key after it');
+}
+{
+	my @runs;
+	no warnings 'redefine';
+	local *remote_input::run_command = sub { push @runs, $_[0]; return 1 };
+	is(remote_input::inject_batch('wtype', [
+		[ 'key', 'a' ],
+		[ 'type', 'hi' ],
+	]), 2, 'a backend with no batch shape still applies each action');
+	is(scalar @runs, 2, 'as separate processes');
+}
 {
 	local $ENV{JAWNOS_INPUT_BACKEND} = 'wtype';
 	my $caps = remote_input::capabilities();

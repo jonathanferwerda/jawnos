@@ -363,6 +363,77 @@ sub inject_via($backend, $action, @args) {
 	return &inject($action, @args);
 }
 
+# One process for a whole frame. dotool reads every action from one stdin, and
+# xdotool chains commands in one argv (a `type` must stand alone because it takes
+# the rest of its arguments). A backend with neither shape (wtype, ydotool) keeps
+# one process per action. This matters when a frame carries a click and a drag,
+# or several moves a trace event kept apart, not for a single move.
+sub inject_batch($backend, $actions) {
+	return 0 unless defined $backend && length $backend && $backend ne 'none';
+	return 0 unless ref $actions eq 'ARRAY' && @{$actions};
+	if ($backend eq 'dotool') {
+		my $stdin = '';
+		my $count = 0;
+		my $applied = 0;
+		my $send = sub {
+			return 0 unless $count;
+			my $n = $count;
+			my $ok = &run_command({ argv => ['dotool'], stdin => $stdin });
+			$stdin = '';
+			$count = 0;
+			return $ok ? $n : 0;
+		};
+		foreach my $a (@{$actions}) {
+			my $c = &command_for('dotool', @{$a});
+			if ($c->{'stdin'}) {
+				$stdin .= $c->{'stdin'};
+				$count++;
+				next;
+			}
+			$applied += $send->();
+			$applied++ if &inject_via($backend, @{$a});
+		}
+		$applied += $send->();
+		return $applied;
+	}
+	if ($backend eq 'xdotool') {
+		my @argv = ('xdotool');
+		my $count = 0;
+		my $applied = 0;
+		my $send = sub {
+			return 0 unless $count;
+			my $n = $count;
+			my $ok = @argv > 1 ? &run_command({ argv => [@argv] }) : 0;
+			@argv = ('xdotool');
+			$count = 0;
+			return $ok ? $n : 0;
+		};
+		foreach my $a (@{$actions}) {
+			my $action = $a->[0] // '';
+			my $c = &command_for('xdotool', @{$a});
+			if ($c->{'argv'} && @{$c->{'argv'}} && $action ne 'type') {
+				push @argv, @{$c->{'argv'}}[1 .. $#{$c->{'argv'}}];
+				$count++;
+				next;
+			}
+			$applied += $send->();
+			if ($c->{'argv'} && @{$c->{'argv'}}) {
+				$applied++ if &run_command($c);
+			}
+			else {
+				$applied++ if &inject_via($backend, @{$a});
+			}
+		}
+		$applied += $send->();
+		return $applied;
+	}
+	my $applied = 0;
+	foreach my $a (@{$actions}) {
+		$applied++ if &inject_via($backend, @{$a});
+	}
+	return $applied;
+}
+
 # The X screen the pointer moves in. X11 answers xprop; XWayland still answers
 # it on a Wayland session whose compositor has no output IPC (GNOME, KDE), and
 # that is the same screen an absolute move addresses.

@@ -361,15 +361,33 @@ sub read_source {
 	my @injected;
 	local *Manager::remote_input_geometry = sub { return [ 1920, 1080 ] };
 	local *remote_input::backend = sub { push @resolved, 1; return 'dotool' };
-	local *remote_input::inject_via = sub { push @injected, [ @_ ]; return 1 };
+	local *remote_input::inject_batch = sub { push @injected, [ @_ ]; return scalar(@{$_[1]}) };
 	my $applied = Manager::remote_input_apply([
 		{ t => 'move_rel', dx => 1, dy => 2 },
 		{ t => 'key', k => 'a' },
 	]);
 	is($applied, 2, 'both events are applied');
 	is(scalar @resolved, 1, 'the backend is resolved once for the batch, not per event');
-	is(scalar @injected, 2, 'and the injection still sees every event');
+	is(scalar @injected, 1, 'and the frame is one batch call, not one per event');
 	is($injected[0]->[0], 'dotool', 'with the resolved backend named first');
+	is(scalar @{$injected[0]->[1]}, 2, 'carrying both events');
+	is($injected[0]->[1]->[0]->[0], 'move_rel', 'in the order they arrived');
+	is($injected[0]->[1]->[1]->[0], 'key', 'including the key');
+}
+
+# --- a release flushes the frame before it ---------------------------------
+{
+	local *Manager::remote_input_geometry = sub { return [ 1920, 1080 ] };
+	local *remote_input::backend = sub { return 'dotool' };
+	my @order;
+	local *remote_input::inject_batch = sub { push @order, 'batch'; return scalar(@{$_[1]}) };
+	local *remote_input::inject_via = sub { push @order, $_[1]; return 1 };
+	my $applied = Manager::remote_input_apply([
+		{ t => 'move_rel', dx => 1, dy => 0 },
+		{ t => 'release' },
+	]);
+	is_deeply(\@order, [ 'batch', 'release' ], 'the input is flushed before the release');
+	is($applied, 2, 'and both are applied');
 }
 
 # --- an old peer keeps the fire-and-forget path ----------------------------
