@@ -645,6 +645,14 @@ $(document).on('click', '.email_attachment_potential', function() {
 
 });
 
+// the first keystroke starts the clock the filed email records: a letter is a
+// second or the writing it took, not the app's default warranty
+$(document).on('keyup change input', '.email_compose_input', function() {
+	var form = $(this).closest('.email_compose_form');
+	var started = form.find('.email_compose_started');
+	if (started.length && !started.val()) { started.val(String(Date.now())); }
+});
+
 $(document).on('click', '.email_send', function() {
 	var form = $(this).closest('.email_compose_form');
 	var app = $(this).closest('.wind').attr('app');
@@ -663,6 +671,7 @@ $(document).on('click', '.email_send', function() {
 			subject: '',
 			body: '',
 			timestamp: Date.now(),
+			started: '',
 			sender: '',
 			in_reply_to_uuid: ''
 		};

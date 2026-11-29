@@ -83,6 +83,9 @@
 		<input type="hidden" value="<%= $draft->{'uuid'} %>" id="email_compose_uuid" class="email_compose_input email_compose_uuid">
 		<input type="hidden" value="<%= $draft->{'in_reply_to_uuid'} %>" id="email_compose_in_reply_to_uuid" class="email_compose_input email_compose_in_reply_to_uuid">
 		<input type="hidden" timestamp="<%= $timestamp %>" id="email_compose_timestamp" class="email_compose_input email_compose_timestamp time">
+		<%# the client fills this on the first keystroke, so the filed email can
+		    record the writing time rather than the app's default warranty %>
+		<input type="hidden" value="" id="email_compose_started" class="email_compose_input email_compose_started">
 		<textarea id="email_compose_body" class="email_compose_input email_compose_body" placeholder="Write your message" upgradeable="yes" magic_vars="<%= $magic_vars %>"><%= $draft->{'body'} %></textarea>
 		<% foreach my $att ( @{$attachments}, @{$draft->{'attachments'}} ) { %>
 			<% if ($att->{'html'}) { %>

@@ -620,10 +620,13 @@ sub action_31664 {
 		&subs::setting_initializer($app);
 		&subs::setting_setter({ app => $app, setting => 'email', value => $email });
 	}
+	my $now = &subs::rightNow();
 	my $appt = &Manager::appointment_writer($c, {
 		app => $app,
 		type => 'email',
-		timestamp => &subs::rightNow(),
+		timestamp => $now,
+		duration => 2000,
+		warranty => $now + 2000,
 		notes => &subs::note_encrypter(&subs::suds_grabber(), 'Mail from ' . $email),
 	});
 	my $moved = 0;

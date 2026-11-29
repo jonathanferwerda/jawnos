@@ -42,6 +42,21 @@ our $gb;
 our $log;
 our %m;
 
+# How long a letter took to write, from the compose's first keystroke. A
+# missing, malformed or implausible stamp - an old client, a clock that jumped,
+# a tab left open for a day - falls back to the house's second or two, so an
+# email record never inherits the app's years-long default warranty.
+sub mail_writing_ms {
+	my ($started, $now) = @_;
+	$now = &subs::rightNow() unless defined $now;
+	my $default = 2000;
+	return $default unless defined $started && $started =~ /^\s*\d{12,}\s*$/;
+	my $elapsed = $now - ($started + 0);
+	return $default if $elapsed < 1000;
+	return 24 * 60 * 60 * 1000 if $elapsed > 24 * 60 * 60 * 1000;
+	return $elapsed;
+}
+
 # A letter that leaves is filed like one that arrives: an appointment on the
 # app of the address it went to, so that app's details show both sides of the
 # conversation. The attachments are copied into that app's own folders and
@@ -71,10 +86,16 @@ sub sent_mail_filer {
 		};
 	}
 	my $jfile = scalar @{$files} > 0 ? encode_json $files : undef;
+	my $stamp = $data->{'timestamp'} || &subs::rightNow();
+	my $writing_ms = &mail_writing_ms($data->{'started'}, $stamp);
 	my $appt = &Manager::appointment_writer($c, {
 		app => $app,
 		type => 'email',
-		timestamp => $data->{'timestamp'} || &subs::rightNow(),
+		timestamp => $stamp,
+		# The letter is a record of a few seconds or the writing it took,
+		# not an appointment that inherits the app's years-long warranty.
+		duration => $writing_ms,
+		warranty => $stamp + $writing_ms,
 		notes => &subs::note_encrypter(&subs::suds_grabber(), $data->{'body'}),
 		file => $jfile,
 		data => encode_json({ mail_uuid => $data->{'mail_uuid'}, email => $data->{'to'} })
@@ -193,7 +214,8 @@ sub email_send {
 			body => &subs::note_decrypter($suds, $data->{'body'}),
 			mail_uuid => $data->{'uuid'},
 			files => \@mail_files,
-			timestamp => &subs::rightNow()
+			timestamp => &subs::rightNow(),
+			started => $data->{'started'}
 		});
 	} else {
 		$result = 'fail';

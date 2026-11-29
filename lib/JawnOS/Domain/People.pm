@@ -640,6 +640,12 @@ sub email_receiver {
 							file => $jfile,
 							data => encode_json({ mail_uuid => $mailbox_uuid, email => $email })
 						};
+						# A letter from someone the house knows is a short timeline entry: the
+						# reading time is the house's second or two, never the app's years-long
+						# default warranty.
+						my $read_ms = 2000;
+						$appt_data->{'duration'} = $read_ms;
+						$appt_data->{'warranty'} = $timestamp + $read_ms;
 						# an unknown sender's letter lands in the unclaimed pool, which expires
 						# after a month if nobody claims it onto an appointment
 						if ($ca->{'unclaimed'}) {
