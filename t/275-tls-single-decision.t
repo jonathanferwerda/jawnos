@@ -611,8 +611,8 @@ like(slurp_file(root() . '/lib/JawnOS/Domain/Key.pm'),
 like(slurp_file(root() . '/lib/JawnOS/Domain/Devicews.pm'),
 	qr/\$_->\{'ip'\}.*\n.*\$_->\{'tailnet_ip'\}/, 'the device relay matches a row by ip and tailnet_ip');
 my $part28 = slurp_file(root() . '/lib/JawnOS/Manager/Part28.pm');
-like($part28, qr/\$ua->insecure\(1\);\n\s*my \$url = Mojo::URL->new\(\$manager\);\n\s*my \$peer_port = &subs::peer_port_for\(\$rm\);/,
-	'the input socket dials the peer listener with the signed handshake');
+like($part28, qr/sub remote_input_socket_dial.*?peer_port_for\(\$rm\).*?\$ua->insecure\(1\)/s,
+	'the input socket races the row addresses at the peer listener with the signed handshake');
 my $ble = slurp_file(root() . '/lib/JawnOS/Domain/Ble2.pm');
 like($ble, qr/\$gb::ble_ua_house \|\|= Mojo::UserAgent->new/, 'the house BLE fetch has its own verified agent');
 like($ble, qr/\$ua->insecure\(1\) if \$url_tls;/, 'only an https private-LAN device turns verification off');

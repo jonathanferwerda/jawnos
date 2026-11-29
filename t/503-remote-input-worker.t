@@ -118,9 +118,11 @@ sub read_source {
 
 		is(Manager::remote_input_socket_for($rm, 'tab-1', encode_json([ { t => 'move_rel', dx => 5, dy => 5 } ])), 0,
 			'the first batch starts the dial instead of using HTTP');
-		is(scalar @uas, 1, 'exactly one dial is started');
+		is(scalar @uas, 2, 'the row ip and the manager host are dialled together');
 		like($uas[0]->{'websockets'}->[0] // '', qr{^wss://10\.0\.0\.6:45551/manager/remote_input/ws\?signatorial=self-sig$},
-			'the peer listener is dialled at the row ip that sync last reached');
+			'the LAN address is one arm of the race');
+		like($uas[1]->{'websockets'}->[0] // '', qr{^wss://10\.0\.0\.5:45551/manager/remote_input/ws\?signatorial=self-sig$},
+			'and the manager host is the other');
 		is(Manager::remote_input_socket_for($rm, 'tab-1', encode_json([ { t => 'move_rel', dx => 5, dy => 5 } ])), 0,
 			'a second batch while dialling is held, not dropped');
 
@@ -157,6 +159,10 @@ sub read_source {
 		my ($clip) = reverse grep { $_->[1]->{'clipboard'} } @Websocket::sent;
 		ok($clip, 'a clipboard answer reaches the tab');
 		is($clip->[1]->{'destination'}, 'tab-1', 'through the tab that sent the batch');
+
+		my $loser = FakeSocket->new;
+		$uas[1]->{'callback'}->($uas[1], FakeWSX->new($loser));
+		ok($loser->{'finished'}, 'the address that lost the race closes its socket');
 	}
 }
 
@@ -195,6 +201,50 @@ sub read_source {
 		is($result->[1]->{'socket'}, 0, 'and knows the socket is not carrying input');
 		is($result->[1]->{'applied'}, 1, 'with what the peer applied');
 	}
+}
+
+# --- the signed route falls through to the tailnet --------------------------
+{
+	local %Manager::remote_input_ua = ();
+	local %Manager::remote_input_http_best = ();
+	{
+		package FakeHTTPUA;
+		our @posts;
+		sub new { bless {}, shift }
+		sub inactivity_timeout { $_[0] }
+		sub request_timeout { $_[0] }
+		sub post {
+			my ($self, $url) = @_;
+			push @posts, $url;
+			return bless { ok => ($url =~ m{^https://100\.64\.0\.9:45545/} ? 1 : 0) }, 'FakeHTTPRes';
+		}
+		package FakeHTTPRes;
+		sub result { $_[0] }
+		sub is_success { $_[0]->{'ok'} }
+		sub code { $_[0]->{'ok'} ? 200 : 522 }
+		sub body { '{"ok":1,"applied":1}' }
+	}
+	local *Manager::remote_useragent_maker = sub { return { ua => FakeHTTPUA->new } };
+	local *subs::signatorial_designer = sub { return 'self-sig' };
+	my $rm = { uuid => 'peer-9', hostname => 'Peer9', manager => 'https://10.0.0.9:45545', ip => '10.0.0.8', tailnet_ip => '100.64.0.9' };
+	my $r = Manager::remote_input_http($rm, '[]');
+	is($r->{'ok'}, 1, 'the tailnet answers after the LAN routes fail');
+	is_deeply(\@FakeHTTPUA::posts, [
+		'https://10.0.0.9:45545/manager/remote_input',
+		'https://10.0.0.8:45545/manager/remote_input',
+		'https://100.64.0.9:45545/manager/remote_input',
+	], 'the manager route, the row ip and the tailnet are tried in turn');
+	is($Manager::remote_input_http_best{'peer-9|https://10.0.0.9:45545'}, 'https://100.64.0.9:45545',
+		'and the base that answered is remembered for the next batch');
+}
+
+# --- the dial knows every route the row advertises -------------------------
+{
+	is_deeply([ Manager::remote_input_hosts({ ip => '10.0.0.8', tailnet_ip => '100.64.0.9', manager => 'https://10.0.0.9:45545', fqdn => '10.0.0.8' }) ],
+		[ '10.0.0.8', '100.64.0.9', '10.0.0.9' ],
+		'the row ip, tailnet, manager host, deduped');
+	is_deeply([ Manager::remote_input_hosts({ manager => 'https://127.0.0.1:45545', ip => '127.0.0.1' }) ],
+		[], 'a loopback-only row has no dialable host');
 }
 
 # --- a young dial holds the batch; a refused peer takes the signed route ---

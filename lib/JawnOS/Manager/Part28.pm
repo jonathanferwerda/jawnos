@@ -57,7 +57,7 @@ use Sereal::Decoder qw(decode_sereal);
 use Minion;
 use IPC::Open2 qw(open2);
 
-our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
+our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, %remote_input_http_best, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
 
 # the nearest thing we have measured, for naming a fix
 sub help_nearest_place($lat, $lon, $within_km = 0.15) {
@@ -795,29 +795,36 @@ sub remote_input_frame($object) {
 # The signed HTTP relay, used when a control socket cannot be opened. Every call
 # signs and verifies with openssl, which is exactly why the socket exists.
 sub remote_input_http($rm, $events) {
+	my $key = &remote_input_socket_key($rm);
 	my $cache_key = ($rm->{'uuid'} || '') . '|' . ($rm->{'manager'} || '');
 	my $ua = $remote_input_ua{$cache_key};
 	unless ($ua) {
-		my $peer = &remote_useragent_maker({ signatorial => $rm->{'signatorial'}, rm => $rm });
-		$ua = $peer->{'ua'};
+		my $peer = eval { &remote_useragent_maker({ signatorial => $rm->{'signatorial'}, rm => $rm }) };
+		$ua = $peer ? $peer->{'ua'} : undef;
 	}
 	return { ok => 0, error => 'that machine is not reachable' } unless $ua;
 	$remote_input_ua{$cache_key} = $ua;
-	$ua->inactivity_timeout(3);
-	$ua->request_timeout(5);
-	my $res = eval {
-		$ua->post($rm->{'manager'} . '/manager/remote_input' => form => {
-			signatorial => &subs::signatorial_designer(),
-			events => $events,
-		})->result;
-	};
-	unless ($res && $res->is_success) {
-		my $status = $res ? $res->code : '';
-		return { ok => 0, error => 'no reply from ' . ($rm->{'hostname'} || $rm->{'fqdn'} || $rm->{'uuid'} || '') . ($status ? " ($status)" : '') };
+	$ua->inactivity_timeout(2);
+	$ua->request_timeout(4);
+	my @bases = &remote_input_http_bases($rm);
+	return { ok => 0, error => 'that machine is not reachable' } unless @bases;
+	my $status;
+	foreach my $base (@bases) {
+		my $res = eval {
+			$ua->post($base . '/manager/remote_input' => form => {
+				signatorial => &subs::signatorial_designer(),
+				events => $events,
+			})->result;
+		};
+		$status = $res ? $res->code : '';
+		next unless $res && $res->is_success;
+		# The route that answered is the one to try first next time.
+		$remote_input_http_best{$key} = $base;
+		my $parsed = eval { decode_json $res->body };
+		return $parsed if ref $parsed eq 'HASH';
+		return { ok => 0, error => 'that machine did not understand the input' };
 	}
-	my $parsed = eval { decode_json $res->body };
-	return $parsed if ref $parsed eq 'HASH';
-	return { ok => 0, error => 'that machine did not understand the input' };
+	return { ok => 0, error => 'no reply from ' . ($rm->{'hostname'} || $rm->{'fqdn'} || $rm->{'uuid'} || '') . ($status ? " ($status)" : '') };
 }
 
 # One control socket per peer, held by the websocket worker: the only process
@@ -886,184 +893,207 @@ sub remote_input_socket_notify($entry, $result) {
 # Decide on the https manager before it is rewritten to wss: the verified route
 # is the house-CA peer listener, and that is the address the socket must dial.
 # An unverified peer keeps the stored manager and the signed fallback.
-sub remote_input_socket_dial($rm, $key, $entry) {
-	return 0 unless $rm && $entry && !$entry->{'socket'};
+# The hosts a peer can be reached on, deduped and without loopback. The row's
+# ip is what sync last reached, so it leads; the tailnet and the fqdn follow so
+# a machine that roamed to another network still has a route to answer on.
+sub remote_input_hosts($rm) {
 	my $manager = $rm->{'manager'} || '';
-	return 0 unless $manager;
-	my $now = time;
-	return 0 if $entry->{'dialing_at'} && $now - $entry->{'dialing_at'} < 8;
-	return 0 if ($entry->{'failed_until'} || 0) > $now;
-	$entry->{'dialing_at'} = $now;
-	$entry->{'at'} = $now;
-	delete $entry->{'failed_until'};
-	# A dial that hangs can be replaced by a later one. The old callback must not
-	# adopt the new socket or the new timers when it finally answers.
-	my $generation = ++$entry->{'dial_generation'};
-	my $ua = Mojo::UserAgent->new;
-	# The peer listener is the route built for machine-to-machine input: it takes
-	# the signed handshake without a session cookie, and on the manager port the
-	# upgrade was seen to stall after the certificate. Ask for the listener by
-	# the row's own offset (peer_port_for) rather than probing it: a probe costs a
-	# blocking TLS handshake before every dial.
-	$ua->insecure(1);
-	my $url = Mojo::URL->new($manager);
-	my $peer_port = &subs::peer_port_for($rm);
-	$url->port($peer_port) if $peer_port;
-	# The row's manager address flips as sync learns which route answered last,
-	# and the tailnet route was seen to time out while the same row's LAN ip
-	# answered 101 at once. Try the row's own literals in turn, starting with the
-	# last one that worked; the row's ip leads because sync writes what it
-	# reached. A probe would cost a blocking handshake per candidate.
+	my $mhost = eval { Mojo::URL->new($manager)->host };
 	my @hosts;
-	for my $candidate ($rm->{'ip'}, $url->host, $rm->{'tailnet_ip'}, $rm->{'fqdn'}) {
+	for my $candidate ($rm->{'ip'}, $rm->{'tailnet_ip'}, $mhost, $rm->{'fqdn'}) {
 		next unless defined $candidate && length $candidate;
 		$candidate =~ s/^\[|\]$//g;
 		next if $candidate eq '127.0.0.1' || $candidate eq '::1' || $candidate eq 'localhost';
 		next if grep { $_ eq $candidate } @hosts;
 		push @hosts, $candidate;
 	}
-	my $host = $entry->{'dial_host'};
-	unless ($host) {
-		my $try = $entry->{'host_try'} || 0;
-		$try = 0 if $try >= scalar(@hosts);
-		$host = $hosts[$try] if @hosts;
-		$entry->{'host_try'} = $try + 1;
+	return @hosts;
+}
+
+# The manager-port base URLs for the signed HTTP fallback, the route that last
+# answered first. A tailnet base is included so a peer on another network still
+# takes input when the LAN route is not there.
+sub remote_input_http_bases($rm) {
+	my $u = eval { Mojo::URL->new($rm->{'manager'} || '') };
+	return () unless $u && $u->host;
+	my $scheme = $u->scheme || 'https';
+	my $port = $u->port || 45545;
+	my $key = &remote_input_socket_key($rm);
+	my @bases;
+	push @bases, $remote_input_http_best{$key} if $remote_input_http_best{$key};
+	# The manager URL is the route sync itself uses, so it leads unless another
+	# base answered last.
+	my $manager_base = $scheme . '://' . $u->host . ':' . $port;
+	push @bases, $manager_base unless grep { $_ eq $manager_base } @bases;
+	foreach my $host (&remote_input_hosts($rm)) {
+		my $base = $scheme . '://' . $host . ':' . $port;
+		next if grep { $_ eq $base } @bases;
+		push @bases, $base;
 	}
-	$url->host($host) if $host;
-	$entry->{'dial_trying'} = $host || '';
-	$url->scheme('wss');
-	$url->path('/manager/remote_input/ws');
-	$url->query(signatorial => &subs::signatorial_designer());
-	my $dial = $url->to_string;
-	$log->info('remote input socket dialling for ' . ($entry->{'uuid'} || '?') . ' at ' . ($url->host // '?') . ':' . ($url->port // '?')) if $log && $entry->{'uuid'};
-	$ua->connect_timeout(4);
-	$ua->inactivity_timeout(20);
-	$ua->on(start => sub {
-		my ($ua, $tx) = @_;
-		$log->info('remote input socket signing for ' . ($entry->{'uuid'} || '?')) if $log;
-		my $signed = eval { &subs::peer_sign_request($tx->req); 1 };
-		$log->info('remote input socket signed for ' . ($entry->{'uuid'} || '?') . ($signed ? '' : ' (' . $@ . ')')) if $log;
-	});
+	return @bases;
+}
+
+# One socket's handlers, from the 101 on. Kept apart from the dial so the race
+# below can adopt the winner and close the rest without duplicating this.
+sub remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation) {
+	$entry->{'socket'} = $socket;
+	$entry->{'tx'} = $socket;
 	$entry->{'ua'} = $ua;
-	# A dial whose callback never runs (a blocked or wedged transaction) must
-	# not hold the queue for the rest of the hold: give up on it and let the
-	# signed route carry what is waiting.
+	$ua->inactivity_timeout(0);
+	# An idle control socket must survive the peer's own read timeout. A tiny
+	# frame is ignored by the events-only handler but keeps the connection
+	# counted as live, so leaving the pointer still for ten seconds does not
+	# drop the fast path.
+	$entry->{'ping'} = Mojo::IOLoop->recurring(5 => sub {
+		return unless $entry->{'socket'};
+		eval { $entry->{'socket'}->send('{"t":"ping"}') };
+	});
+	my $hello = 0;
+	# The peer answers hello as soon as the upgrade is accepted, but a busy
+	# machine or a cold TLS handshake can take longer than two seconds. A
+	# timeout here used to leave a trusted peer on the signed HTTP path for a
+	# minute, which reads as "it worked, then stopped".
+	$entry->{'hello_timer'} = Mojo::IOLoop->timer(6 => sub {
+		return if $hello;
+		my $sock = delete $entry->{'socket'};
+		eval { $sock->finish } if $sock;
+		Mojo::IOLoop->remove($entry->{'ping'}) if $entry->{'ping'};
+		delete $entry->{'ping'};
+		$entry->{'ready'} = 0;
+		$entry->{'dialing_at'} = 0;
+		$entry->{'failed_until'} = time + 5;
+		$remote_input_ws_failed{$key} = time + 5;
+		$log->info('remote input socket silent for ' . ($entry->{'uuid'} || '?')) if $log;
+		&remote_input_http_flush($entry, $rm);
+	});
+	$socket->on(message => sub($socket, $msg) {
+		my $m = eval { decode_json $msg } || {};
+		my $kind = $m->{'t'} || '';
+		if ($kind eq 'hello') {
+			$hello = 1;
+			Mojo::IOLoop->remove(delete $entry->{'hello_timer'}) if $entry->{'hello_timer'};
+			# The peer sends one on upgrade and answers our request with
+			# another; only the first turns the socket on.
+			return if $entry->{'ready'};
+			$entry->{'ready'} = 1;
+			delete $remote_input_ws_failed{$key};
+			$log->info('remote input socket ready for ' . ($entry->{'uuid'} || '?')) if $log;
+			&remote_input_socket_notify($entry, {
+				ok => 1,
+				socket => 1,
+				backend => $m->{'backend'},
+				screen => $m->{'screen'},
+				caps => $m->{'caps'},
+			});
+			# what was held while dialling goes now, in order
+			&remote_input_socket_flush($entry);
+		}
+		elsif ($kind eq 'clipboard') {
+			&remote_input_socket_notify($entry, { ok => 1, clipboard => $m->{'text'} });
+		}
+	});
+	$socket->on(finish => sub {
+		Mojo::IOLoop->remove(delete $entry->{'hello_timer'}) if $entry->{'hello_timer'};
+		Mojo::IOLoop->remove(delete $entry->{'ping'}) if $entry->{'ping'};
+		Mojo::IOLoop->remove(delete $entry->{'dial_timer'}) if $entry->{'dial_timer'};
+		my $was_ready = $entry->{'ready'} ? 1 : 0;
+		$log->info('remote input socket closed for ' . ($entry->{'uuid'} || '?') . ($was_ready ? ' (was ready)' : '')) if $log;
+		delete $entry->{'socket'};
+		$entry->{'ready'} = 0;
+		$entry->{'dialing_at'} = 0;
+		# A clean finish is the peer's release: the next batch may dial at
+		# once, so taking control again does not wait out a cooldown.
+		$entry->{'failed_until'} = $was_ready ? 0 : time + 5;
+		$remote_input_ws_failed{$key} = $entry->{'failed_until'} unless $was_ready;
+		&remote_input_http_flush($entry, $rm) if $entry->{'pending'} && @{$entry->{'pending'}};
+	});
+	# The peer's hello can be written in the same read as the 101, before this
+	# callback attaches on(message). Ask once now that the listener is attached,
+	# and the peer answers on a later read.
+	eval { $socket->send('{"t":"hello"}') };
+	return 1;
+}
+
+# Dial every address the row advertises at once and keep the first that answers
+# 101. Serial attempts pay a full connect timeout on the network the machines
+# are not sharing, and that gap is what reads as "it works, then stops": the
+# LAN and the tailnet are different paths, and either may be the live one.
+sub remote_input_socket_dial($rm, $key, $entry) {
+	return 0 unless $rm && $entry && !$entry->{'socket'};
+	return 0 unless ($rm->{'manager'} || '');
+	my $now = time;
+	return 0 if $entry->{'dialing_at'} && $now - $entry->{'dialing_at'} < 8;
+	return 0 if ($entry->{'failed_until'} || 0) > $now;
+	my @hosts = &remote_input_hosts($rm);
+	return 0 unless @hosts;
+	$entry->{'dialing_at'} = $now;
+	$entry->{'at'} = $now;
+	delete $entry->{'failed_until'};
+	# A dial that hangs can be replaced by a later one. The old callbacks must
+	# not adopt a new socket or the new timers when they finally answer.
+	my $generation = ++$entry->{'dial_generation'};
+	if (my $win = $entry->{'dial_host'}) { @hosts = ($win, grep { $_ ne $win } @hosts) }
+	my $peer_port = &subs::peer_port_for($rm) || 45551;
+	my $outstanding = scalar @hosts;
+	my $won = 0;
+	my $give_up = sub {
+		return if $won || $entry->{'socket'};
+		return unless ($entry->{'dial_generation'} || 0) == $generation;
+		$entry->{'dialing_at'} = 0;
+		$entry->{'failed_until'} = time + 5;
+		$remote_input_ws_failed{$key} = time + 5;
+		$log->info('remote input socket declined for ' . ($entry->{'uuid'} || '?') . ' (every address)') if $log;
+		&remote_input_http_flush($entry, $rm);
+	};
+	foreach my $host (@hosts) {
+		my $ua = Mojo::UserAgent->new;
+		$ua->insecure(1);
+		my $url = Mojo::URL->new('wss://' . $host . ':' . $peer_port . '/manager/remote_input/ws');
+		$url->query(signatorial => &subs::signatorial_designer());
+		$log->info('remote input socket dialling for ' . ($entry->{'uuid'} || '?') . ' at ' . $host . ':' . $peer_port) if $log && $entry->{'uuid'};
+		$ua->connect_timeout(6);
+		$ua->inactivity_timeout(20);
+		$ua->on(start => sub { my ($ua, $tx) = @_; eval { &subs::peer_sign_request($tx->req); 1 } });
+		$ua->websocket($url->to_string => sub {
+			my ($ua, $tx) = @_;
+			return unless ($entry->{'dial_generation'} || 0) == $generation;
+			# Mojolicious 9 hands the websocket transaction itself to this
+			# callback; the older shape put it on the handshake response.
+			my $socket = eval { $tx ? $tx->res->websocket : undef };
+			$socket ||= $tx if $tx && eval { $tx->is_websocket };
+			unless ($socket) {
+				$outstanding--;
+				$log->info('remote input socket declined for ' . ($entry->{'uuid'} || '?') . ' at ' . $host . ' code=' . ($tx && $tx->res ? ($tx->res->code // 'none') : 'none') . ($tx && $tx->error ? ' (' . ($tx->error->{'message'} // '') . ')' : '')) if $log;
+				&$give_up if !$won && $outstanding <= 0;
+				return;
+			}
+			unless ($won) {
+				# A socket already adopted from another address wins this race.
+				if ($entry->{'socket'}) { eval { $socket->finish }; return }
+				$won = 1;
+				$entry->{'dial_host'} = $host;
+				$log->info('remote input socket answered for ' . ($entry->{'uuid'} || '?') . ' at ' . $host) if $log;
+				Mojo::IOLoop->remove(delete $entry->{'dial_timer'}) if $entry->{'dial_timer'};
+				&remote_input_socket_adopt($entry, $socket, $ua, $key, $rm, $generation);
+				return;
+			}
+			# The other address answered after this one: let this socket go.
+			eval { $socket->finish };
+		});
+	}
+	# A race whose callbacks never run must not hold the queue for the rest of
+	# the hold: give up on it and let the signed route carry what is waiting.
 	$entry->{'dial_timer'} = Mojo::IOLoop->timer(10 => sub {
 		return unless ($entry->{'dial_generation'} || 0) == $generation;
 		return if $entry->{'socket'};
 		delete $entry->{'dial_timer'};
 		$entry->{'dialing_at'} = 0;
 		$entry->{'failed_until'} = time + 5;
-		$log->info('remote input socket dial gave up for ' . ($entry->{'uuid'} || '?')) if $log;
+		$remote_input_ws_failed{$key} = time + 5;
+		$log->info('remote input socket dial gave up for ' . ($entry->{'uuid'} || '?') . ' (no answer)') if $log;
 		&remote_input_http_flush($entry, $rm);
 	});
-	my $dial_tx = $ua->websocket($dial => sub {
-		my ($ua, $tx) = @_;
-		$log->info('remote input socket answered for ' . ($entry->{'uuid'} || '?') . ' ws=' . ($tx && $tx->is_websocket ? 1 : 0) . ' code=' . ($tx && $tx->res ? ($tx->res->code // 'none') : 'n/a')) if $log;
-		return unless ($entry->{'dial_generation'} || 0) == $generation;
-		Mojo::IOLoop->remove(delete $entry->{'dial_timer'}) if $entry->{'dial_timer'};
-		# Mojolicious 9 hands the websocket transaction itself to this callback;
-		# the older shape put it on the handshake response. Ask both, and never
-		# let a missing accessor abort the callback before the handlers attach.
-		my $socket = eval { $tx ? $tx->res->websocket : undef };
-		$socket ||= $tx if $tx && eval { $tx->is_websocket };
-		unless ($socket) {
-			$entry->{'dialing_at'} = 0;
-			$entry->{'ready'} = 0;
-			$entry->{'failed_until'} = time + 5;
-			$remote_input_ws_failed{$key} = time + 5;
-			$log->info('remote input socket declined for ' . ($entry->{'uuid'} || '?') . ' code=' . ($tx && $tx->res->code ? $tx->res->code : 'none') . ($tx && $tx->error ? ' (' . ($tx->error->{'message'} // '') . ')' : ''));
-			# the queue still has to move while the socket cools off
-			&remote_input_http_flush($entry, $rm);
-			return;
-		}
-		$entry->{'socket'} = $socket;
-		$entry->{'tx'} = $tx;
-		# Remember the address that answered so the next dial goes straight there.
-		$entry->{'dial_host'} = $entry->{'dial_trying'} if $entry->{'dial_trying'};
-		delete $entry->{'host_try'};
-		$ua->inactivity_timeout(0);
-		# An idle control socket must survive the peer's own read timeout. A tiny
-		# frame is ignored by the events-only handler but keeps the connection
-		# counted as live, so leaving the pointer still for ten seconds does not
-		# drop the fast path.
-		$entry->{'ping'} = Mojo::IOLoop->recurring(5 => sub {
-			return unless $entry->{'socket'};
-			eval { $entry->{'socket'}->send('{"t":"ping"}') };
-		});
-		my $hello = 0;
-		# The peer answers hello as soon as the upgrade is accepted, but a busy
-		# machine or a cold TLS handshake can take longer than two seconds. A
-		# timeout here used to leave a trusted peer on the signed HTTP path for a
-		# minute, which reads as "it worked, then stopped".
-		$entry->{'hello_timer'} = Mojo::IOLoop->timer(6 => sub {
-			return if $hello;
-			my $sock = delete $entry->{'socket'};
-			eval { $sock->finish } if $sock;
-			Mojo::IOLoop->remove($entry->{'ping'}) if $entry->{'ping'};
-			delete $entry->{'ping'};
-			$entry->{'ready'} = 0;
-			$entry->{'dialing_at'} = 0;
-			$entry->{'failed_until'} = time + 5;
-			$remote_input_ws_failed{$key} = time + 5;
-			$log->info('remote input socket silent for ' . ($entry->{'uuid'} || '?'));
-			&remote_input_http_flush($entry, $rm);
-		});
-		$socket->on(message => sub($socket, $msg) {
-			my $m = eval { decode_json $msg } || {};
-			my $kind = $m->{'t'} || '';
-			if ($kind eq 'hello') {
-				$hello = 1;
-				Mojo::IOLoop->remove(delete $entry->{'hello_timer'}) if $entry->{'hello_timer'};
-				# The peer sends one on upgrade and answers our request with
-				# another; only the first turns the socket on.
-				return if $entry->{'ready'};
-				$entry->{'ready'} = 1;
-				delete $remote_input_ws_failed{$key};
-				$log->info('remote input socket ready for ' . ($entry->{'uuid'} || '?'));
-				&remote_input_socket_notify($entry, {
-					ok => 1,
-					socket => 1,
-					backend => $m->{'backend'},
-					screen => $m->{'screen'},
-					caps => $m->{'caps'},
-				});
-				# what was held while dialling goes now, in order
-				&remote_input_socket_flush($entry);
-			}
-			elsif ($kind eq 'clipboard') {
-				&remote_input_socket_notify($entry, {
-					ok => 1,
-					clipboard => $m->{'text'},
-				});
-			}
-		});
-		$socket->on(finish => sub {
-			Mojo::IOLoop->remove(delete $entry->{'hello_timer'}) if $entry->{'hello_timer'};
-			Mojo::IOLoop->remove(delete $entry->{'ping'}) if $entry->{'ping'};
-			Mojo::IOLoop->remove(delete $entry->{'dial_timer'}) if $entry->{'dial_timer'};
-			my $was_ready = $entry->{'ready'} ? 1 : 0;
-			$log->info('remote input socket closed for ' . ($entry->{'uuid'} || '?') . ($was_ready ? ' (was ready)' : '')) if $log;
-			delete $entry->{'socket'};
-			$entry->{'ready'} = 0;
-			$entry->{'dialing_at'} = 0;
-			# A clean finish is the peer's release: the next batch may dial at
-			# once, so taking control again does not wait out a cooldown.
-			$entry->{'failed_until'} = $was_ready ? 0 : time + 5;
-			$remote_input_ws_failed{$key} = $entry->{'failed_until'} unless $was_ready;
-			&remote_input_http_flush($entry, $rm) if $entry->{'pending'} && @{$entry->{'pending'}};
-		});
-		# The peer's hello can be written in the same read as the 101, before
-		# this callback attaches on(message). Ask once now that the listener is
-		# attached, and the peer answers on a later read.
-		eval { $socket->send('{"t":"hello"}') };
-	});
-	if ($dial_tx && $dial_tx->can('on')) {
-		$dial_tx->on(connect => sub {
-			$log->info('remote input socket connected for ' . ($entry->{'uuid'} || '?')) if $log;
-		});
-	}
-	$log->info('remote input socket dial queued for ' . ($entry->{'uuid'} || '?')) if $log;
+	$log->info('remote input socket dial queued for ' . ($entry->{'uuid'} || '?') . ' at ' . join(', ', @hosts)) if $log;
 	return 1;
 }
 
@@ -1123,35 +1153,56 @@ sub remote_input_http_flush($entry, $rm) {
 		my $peer = eval { &remote_useragent_maker({ signatorial => $rm->{'signatorial'}, rm => $rm }) };
 		$ua = $peer ? $peer->{'ua'} : undef;
 		return 0 unless $ua;
-		$ua->inactivity_timeout(3);
-		$ua->request_timeout(5);
+		$ua->inactivity_timeout(2);
+		$ua->request_timeout(4);
 		$entry->{'http_ua'} = $ua;
 	}
 	my $batch = &remote_input_coalesce([ @{$pending} ]);
 	$entry->{'pending'} = [];
 	splice(@{$batch}, 120) if @{$batch} > 120;
 	my $events = encode_json($batch);
-	$entry->{'http_busy'} = 1;
-	my $started = eval {
-		$ua->post($rm->{'manager'} . '/manager/remote_input' => form => {
-			signatorial => &subs::signatorial_designer(),
-			events => $events,
-		} => sub {
-			my ($ua, $tx) = @_;
+	my $key = &remote_input_socket_key($rm);
+	my @bases = &remote_input_http_bases($rm);
+	return 0 unless @bases;
+	my $attempt = 0;
+	my $send;
+	$send = sub {
+		my $base = $bases[$attempt];
+		$entry->{'http_busy'} = 1;
+		my $started = eval {
+			$ua->post($base . '/manager/remote_input' => form => {
+				signatorial => &subs::signatorial_designer(),
+				events => $events,
+			} => sub {
+				my ($ua, $tx) = @_;
+				my $res = eval { $tx->result };
+				my $parsed = ($res && $res->is_success) ? eval { decode_json $res->body } : undef;
+				# The LAN route can be gone while the tailnet one answers: move
+				# to the next base before reporting failure.
+				if (ref $parsed ne 'HASH' && $attempt + 1 < scalar @bases) {
+					$attempt++;
+					return $send->();
+				}
+				$entry->{'http_busy'} = 0;
+				if (ref $parsed eq 'HASH') {
+					$remote_input_http_best{$key} = $base;
+				}
+				else {
+					my $status = $res ? $res->code : '';
+					$parsed = { ok => 0, error => 'no reply from ' . ($rm->{'hostname'} || $rm->{'fqdn'} || $rm->{'uuid'} || '') . ($status ? " ($status)" : '') };
+				}
+				$parsed->{'socket'} = 0;
+				&remote_input_socket_notify($entry, $parsed);
+				&remote_input_http_flush($entry, $rm) if $entry->{'pending'} && @{$entry->{'pending'}};
+			});
+		};
+		unless ($started) {
+			if ($attempt + 1 < scalar @bases) { $attempt++; return $send->() }
 			$entry->{'http_busy'} = 0;
-			my $res = eval { $tx->result };
-			my $parsed = ($res && $res->is_success) ? eval { decode_json $res->body } : undef;
-			unless (ref $parsed eq 'HASH') {
-				my $status = $res ? $res->code : '';
-				$parsed = { ok => 0, error => 'no reply from ' . ($rm->{'hostname'} || $rm->{'fqdn'} || $rm->{'uuid'} || '') . ($status ? " ($status)" : '') };
-			}
-			$parsed->{'socket'} = 0;
-			&remote_input_socket_notify($entry, $parsed);
-			&remote_input_http_flush($entry, $rm) if $entry->{'pending'} && @{$entry->{'pending'}};
-		});
+		}
+		return $started;
 	};
-	unless ($started) { $entry->{'http_busy'} = 0; }
-	return $started ? 1 : 0;
+	return $send->() ? 1 : 0;
 }
 
 # The websocket worker's entry point for one forwarded batch. It owns the
