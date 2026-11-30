@@ -159,20 +159,22 @@ subtest 'every test is reachable' => sub {
 	is_deeply([sort @names], [sort keys %declared], 'and they are the same set');
 };
 
-subtest 'an unclaimed app file is matched through agent_help' => sub {
-	# The Store app's cart script is claimed by no header; agent_help derives
-	# the app from the tree, so the change runs Store's tests instead of all
-	# of them. The match itself is still tests_for_path's.
+subtest 'a claimed app file is matched directly' => sub {
+	# The Store app's cart script is claimed by t/75 since the cart handlers
+	# landed. The agent_help fallback still exists for a future unclaimed app
+	# file, but this tree has none, so the direct claim is the honest case: the
+	# mapper must not guess and must not run the whole suite.
 	#
 	# The paths are built, not written: a literal in this body would claim them
 	# for this test (that is the mention tier), and the case would vanish.
-	my $gallery = join('/', 'public', 'js', 'store', 'cart' . '.js');
-	my $vendor  = join('/', 'public', 'js', 'jquery-ui' . '.js');
+	my $cart   = join('/', 'public', 'js', 'store', 'cart' . '.js');
+	my $vendor = join('/', 'public', 'js', 'jquery-ui' . '.js');
 
-	my ($out, $rc) = run_tests_for('--files', $gallery, '--json');
-	is($rc, 0, 'the derived tier runs');
-	like($out, qr/"derived":\["\Q$gallery\E"\]/,
-		'the path is reported as derived, not guessed');
+	my ($out, $rc) = run_tests_for('--files', $cart, '--json');
+	is($rc, 0, 'the mapper runs');
+	like($out, qr/"tests":\[[^\]]*"t\/75-store-register\.t"/,
+		'the file runs the test that claims it');
+	like($out, qr/"derived":\[\]/, 'and the app fallback is not needed');
 	unlike($out, qr/"full":1/, 'the whole suite is not selected');
 
 	# A file no app owns still fails safe: the derived tier narrows, never guesses.
