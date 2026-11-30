@@ -30,7 +30,7 @@ use serde_json::{json, Map, Value};
 
 use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
 use crate::plan::{PlanProblem, PlanRepair};
-use crate::sink::{PngFileSink, PreviewSink, RecordSink, Sink};
+use crate::sink::{BroadcastSink, PngFileSink, PreviewSink, RecordSink, Sink};
 use crate::source::{FrameRate, Source, TestPatternSource};
 use crate::{
     pts_ns_to_samples, record_codec_for_path, FfmpegSource, Frame, FrameContext, GeometryOp,
@@ -214,6 +214,11 @@ impl SourceSpec {
 enum SinkSpec {
     /// A loopback preview; port `0` asks the OS for a free one.
     Preview {
+        /// The requested port, or `0`.
+        port: u16,
+    },
+    /// A loopback broadcast to several viewers; port `0` asks for a free one.
+    Broadcast {
         /// The requested port, or `0`.
         port: u16,
     },
@@ -1448,6 +1453,12 @@ fn parse_sinks(plan: &Map<String, Value>) -> Result<Vec<SinkSpec>, String> {
                     .map_err(|_| "preview port is out of range".to_string())?;
                 sinks.push(SinkSpec::Preview { port });
             }
+            "broadcast" => {
+                let port = optional_u32(object, "port")?.unwrap_or(0);
+                let port = u16::try_from(port)
+                    .map_err(|_| "broadcast port is out of range".to_string())?;
+                sinks.push(SinkSpec::Broadcast { port });
+            }
             "png" => {
                 let dir = object
                     .get("dir")
@@ -1465,7 +1476,7 @@ fn parse_sinks(plan: &Map<String, Value>) -> Result<Vec<SinkSpec>, String> {
             }
             other => {
                 return Err(format!(
-                    "unknown sink kind {other:?}; expected \"preview\" or \"png\""
+                    "unknown sink kind {other:?}; expected \"preview\", \"png\" or \"broadcast\""
                 ))
             }
         }
@@ -1637,6 +1648,7 @@ fn sink_specs_json(specs: &[SinkSpec]) -> Value {
         .iter()
         .map(|spec| match spec {
             SinkSpec::Preview { port } => json!({ "kind": "preview", "port": port }),
+            SinkSpec::Broadcast { port } => json!({ "kind": "broadcast", "port": port }),
             SinkSpec::Png { dir, prefix } => json!({
                 "kind": "png",
                 "dir": dir.to_string_lossy(),
@@ -1654,6 +1666,10 @@ fn sink_specs_to_status(specs: &[SinkSpec]) -> Vec<SinkStatus> {
         .map(|spec| match spec {
             SinkSpec::Preview { port } => SinkStatus {
                 name: "preview".to_string(),
+                port: if *port == 0 { None } else { Some(*port) },
+            },
+            SinkSpec::Broadcast { port } => SinkStatus {
+                name: "broadcast".to_string(),
                 port: if *port == 0 { None } else { Some(*port) },
             },
             SinkSpec::Png { .. } => SinkStatus {
@@ -1768,6 +1784,15 @@ fn build_sinks(specs: &[SinkSpec]) -> Result<(Vec<Box<dyn Sink>>, Vec<SinkStatus
                 sinks.push(Box::new(sink));
                 status.push(SinkStatus {
                     name: "preview".to_string(),
+                    port: bound,
+                });
+            }
+            SinkSpec::Broadcast { port } => {
+                let sink = BroadcastSink::bind(*port).map_err(|error| error.to_string())?;
+                let bound = sink.local_addr().ok().map(|address| address.port());
+                sinks.push(Box::new(sink));
+                status.push(SinkStatus {
+                    name: "broadcast".to_string(),
                     port: bound,
                 });
             }
@@ -3172,6 +3197,66 @@ mod tests {
         let stopped = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"stop"}"#));
         assert_eq!(stopped["ok"], 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plan_with_preview_and_broadcast_reports_both() {
+        let plan = json!({
+            "sinks": [
+                {"kind": "preview", "port": 0},
+                {"kind": "broadcast", "port": 0}
+            ]
+        });
+        let specs = parse_sinks(plan.as_object().expect("an object")).expect("parse the sinks");
+        assert_eq!(specs.len(), 2);
+        match &specs[0] {
+            SinkSpec::Preview { port } => assert_eq!(*port, 0),
+            other => panic!("expected a preview, got {other:?}"),
+        }
+        match &specs[1] {
+            SinkSpec::Broadcast { port } => assert_eq!(*port, 0),
+            other => panic!("expected a broadcast, got {other:?}"),
+        }
+
+        let asked = sink_specs_json(&specs);
+        assert_eq!(asked[0]["kind"], "preview");
+        assert_eq!(asked[1]["kind"], "broadcast");
+        assert_eq!(asked[1]["port"], 0);
+
+        let status = sink_specs_to_status(&specs);
+        assert_eq!(status[0].name, "preview");
+        assert_eq!(status[1].name, "broadcast");
+    }
+
+    #[test]
+    fn parse_sinks_accepts_broadcast_and_rejects_an_unknown_kind() {
+        let plan = json!({"sinks": [{"kind": "broadcast", "port": 0}]});
+        let specs = parse_sinks(plan.as_object().expect("an object"))
+            .expect("a broadcast sink is accepted");
+        assert_eq!(specs.len(), 1);
+        match &specs[0] {
+            SinkSpec::Broadcast { port } => assert_eq!(*port, 0),
+            other => panic!("expected a broadcast, got {other:?}"),
+        }
+
+        let unknown = json!({"sinks": [{"kind": "teleport"}]});
+        let error = parse_sinks(unknown.as_object().expect("an object"))
+            .expect_err("an unknown sink kind is refused");
+        assert!(error.contains("preview"), "{error}");
+        assert!(error.contains("png"), "{error}");
+        assert!(error.contains("broadcast"), "{error}");
+    }
+
+    #[test]
+    fn build_sinks_binds_a_broadcast_and_reports_its_port() {
+        let (mut sinks, status) =
+            build_sinks(&[SinkSpec::Broadcast { port: 0 }]).expect("bind the broadcast sink");
+        assert_eq!(sinks.len(), 1);
+        assert_eq!(sinks[0].name(), "broadcast");
+        assert_eq!(status[0].name, "broadcast");
+        let port = status[0].port.expect("the broadcast reports its bound port");
+        assert!(port > 0, "port 0 is answered with a real port");
+        sinks[0].finish().expect("finish");
     }
 
     #[test]

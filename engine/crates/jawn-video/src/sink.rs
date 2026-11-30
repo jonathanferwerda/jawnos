@@ -1,9 +1,10 @@
 //! Where frames go.
 //!
-//! A [`Sink`] is the back of the frame graph. Two sinks live here: a PNG file
-//! writer, so a plan can be eyeballed without a decoder, and a loopback preview
-//! that streams raw RGBA frames to one local client. Both use only the standard
-//! library.
+//! A [`Sink`] is the back of the frame graph. Three sinks live here: a PNG file
+//! writer, so a plan can be eyeballed without a decoder, a loopback preview
+//! that streams raw RGBA frames to one local client, and a loopback broadcast
+//! that fans the same frames out to several local viewers. All use only the
+//! standard library.
 //!
 //! The PNG encoder is deliberately small: RGBA8, filter type 0 on every row,
 //! and a zlib stream made of stored (uncompressed) DEFLATE blocks. That is the
@@ -450,6 +451,144 @@ impl Sink for PreviewSink {
     fn finish(&mut self) -> Result<(), SinkError> {
         self.finished = true;
         self.client = None;
+        Ok(())
+    }
+}
+
+/// The most viewers one [`BroadcastSink`] keeps attached.
+pub const BROADCAST_MAX_CLIENTS: usize = 16;
+
+/// A best-effort loopback broadcast: many clients, raw RGBA frames.
+///
+/// The wire shape is [`PreviewSink`]'s, unchanged: a [`PreviewHeader`] then the
+/// frame's `stride * height` bytes. The sink binds `127.0.0.1`, accepts up to
+/// [`BROADCAST_MAX_CLIENTS`] viewers on a non-blocking listener, and writes the
+/// same frame to every one. A client that fails or stalls is dropped and the
+/// rest keep receiving; no client is never an error. This is the source the
+/// manager's `/manager/studio/video/program` route relays, one loopback
+/// connection per viewer, so every viewer is independent of the preview.
+pub struct BroadcastSink {
+    listener: TcpListener,
+    clients: Vec<TcpStream>,
+    sequence: u32,
+    finished: bool,
+}
+
+impl BroadcastSink {
+    /// Bind `127.0.0.1:port`; port `0` asks the OS for a free one.
+    pub fn bind(port: u16) -> Result<Self, SinkError> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| {
+            SinkError::Io(format!("bind broadcast on 127.0.0.1:{port}: {error}"))
+        })?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|error| SinkError::Io(format!("broadcast listener: {error}")))?;
+        Ok(Self {
+            listener,
+            clients: Vec::new(),
+            sequence: 0,
+            finished: false,
+        })
+    }
+
+    /// Bind a free loopback port.
+    pub fn bind_loopback() -> Result<Self, SinkError> {
+        Self::bind(0)
+    }
+
+    /// The address a viewer should connect to.
+    pub fn local_addr(&self) -> Result<SocketAddr, SinkError> {
+        self.listener
+            .local_addr()
+            .map_err(|error| SinkError::Io(format!("broadcast address: {error}")))
+    }
+
+    /// How many viewers are attached.
+    pub fn client_count(&self) -> usize {
+        self.clients.len()
+    }
+
+    /// True while at least one viewer is attached.
+    pub fn has_clients(&self) -> bool {
+        !self.clients.is_empty()
+    }
+
+    /// The sequence number the next written frame will carry.
+    pub fn sequence(&self) -> u32 {
+        self.sequence
+    }
+
+    /// Accept every waiting viewer, up to [`BROADCAST_MAX_CLIENTS`].
+    ///
+    /// The listener is non-blocking, so a caller that wants to wait can poll
+    /// this until it sees a client. [`Sink::write`] calls it once per frame.
+    pub fn accept_clients(&mut self) -> Result<(), SinkError> {
+        while self.clients.len() < BROADCAST_MAX_CLIENTS {
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = stream.set_nodelay(true);
+                    // A viewer that cannot take the frame now is dropped, not
+                    // allowed to delay the graph or the other viewers. A
+                    // partial write is safe: that viewer is removed below.
+                    let _ = stream.set_nonblocking(true);
+                    self.clients.push(stream);
+                }
+                // A transient accept failure (a peer that vanished before the
+                // handshake finished) is not a reason to stop the program; the
+                // next frame tries again.
+                Err(_) => break,
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Sink for BroadcastSink {
+    fn name(&self) -> &'static str {
+        "broadcast"
+    }
+
+    fn write(&mut self, frame: &Frame) -> Result<(), SinkError> {
+        if self.finished {
+            return Err(SinkError::AlreadyFinished);
+        }
+        self.accept_clients()?;
+        if self.clients.is_empty() {
+            return Ok(());
+        }
+        let stride = u32::try_from(frame.stride())
+            .map_err(|_| SinkError::InvalidFrame("stride exceeds u32".to_string()))?;
+        let header = PreviewHeader {
+            width: frame.width(),
+            height: frame.height(),
+            stride,
+            sequence: self.sequence,
+            pts: frame.pts(),
+        }
+        .to_bytes();
+
+        // Keep the clients that took the frame whole; a write error drops just
+        // that viewer, never the rest and never the graph.
+        let mut delivered = false;
+        self.clients.retain_mut(|client| {
+            let whole = client
+                .write_all(&header)
+                .and_then(|_| client.write_all(frame.data()))
+                .is_ok();
+            if whole {
+                delivered = true;
+            }
+            whole
+        });
+        if delivered {
+            self.sequence = self.sequence.wrapping_add(1);
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), SinkError> {
+        self.finished = true;
+        self.clients.clear();
         Ok(())
     }
 }
@@ -967,6 +1106,116 @@ mod tests {
         sink.write(&sample_frame()).expect("no client is not an error");
         assert_eq!(sink.sequence(), 0);
         assert!(!sink.has_client());
+    }
+
+    #[test]
+    fn the_broadcast_sink_fans_the_same_frame_out_to_two_clients() {
+        use std::io::Read;
+        use std::time::Duration;
+
+        let mut sink = BroadcastSink::bind_loopback().expect("bind a broadcast");
+        let addr = sink.local_addr().expect("the bound address");
+        let mut first = TcpStream::connect(addr).expect("connect the first viewer");
+        let mut second = TcpStream::connect(addr).expect("connect the second viewer");
+        first
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .ok();
+        second
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .ok();
+
+        let mut attached = false;
+        for _ in 0..200 {
+            sink.accept_clients().expect("accept the viewers");
+            if sink.client_count() == 2 {
+                attached = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(attached, "both loopback viewers attached");
+
+        let frame = sample_frame();
+        sink.write(&frame).expect("write a frame");
+        assert_eq!(sink.sequence(), 1);
+
+        for (label, client) in [("first", &mut first), ("second", &mut second)] {
+            let mut header = [0u8; PREVIEW_HEADER_LEN];
+            client
+                .read_exact(&mut header)
+                .unwrap_or_else(|error| panic!("{label} header: {error}"));
+            let header = PreviewHeader::from_bytes(&header).expect("parse the header");
+            assert_eq!(header.width, 3, "{label} width");
+            assert_eq!(header.height, 2, "{label} height");
+            assert_eq!(header.stride, 12, "{label} stride");
+            assert_eq!(header.sequence, 0, "{label} sequence");
+            assert_eq!(header.pts, 0, "{label} pts");
+            let mut data = vec![0u8; header.frame_len().expect("a bounded frame")];
+            client
+                .read_exact(&mut data)
+                .unwrap_or_else(|error| panic!("{label} pixels: {error}"));
+            assert_eq!(&data, frame.data(), "{label} received the same pixels");
+        }
+    }
+
+    #[test]
+    fn a_dropped_broadcast_viewer_does_not_stop_the_other() {
+        use std::io::Read;
+        use std::net::Shutdown;
+        use std::time::Duration;
+
+        let mut sink = BroadcastSink::bind_loopback().expect("bind a broadcast");
+        let addr = sink.local_addr().expect("the bound address");
+        let leaving = TcpStream::connect(addr).expect("connect the viewer that leaves");
+        let mut staying = TcpStream::connect(addr).expect("connect the viewer that stays");
+        staying
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .ok();
+
+        for _ in 0..200 {
+            sink.accept_clients().expect("accept the viewers");
+            if sink.client_count() == 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(sink.client_count(), 2, "both viewers attached");
+
+        let frame = sample_frame();
+        sink.write(&frame).expect("write the first frame");
+        // Shut the leaving viewer before the next frame, so the writer meets the
+        // break instead of a buffered success on a leaked handle.
+        leaving.shutdown(Shutdown::Both).ok();
+        drop(leaving);
+
+        let read_frame = |client: &mut TcpStream| {
+            let mut header = [0u8; PREVIEW_HEADER_LEN];
+            client.read_exact(&mut header).expect("a header");
+            let header = PreviewHeader::from_bytes(&header).expect("parse the header");
+            let mut data = vec![0u8; header.frame_len().expect("a bounded frame")];
+            client.read_exact(&mut data).expect("the pixels");
+            (header, data)
+        };
+
+        // The first write after the shutdown may still fit the socket buffer;
+        // keep writing until the dead viewer is released, reading the live one
+        // every time so it never stalls.
+        let mut frames = 0;
+        for _ in 0..64 {
+            sink.write(&frame).expect("write to the remaining viewer");
+            let (header, data) = read_frame(&mut staying);
+            assert_eq!(&data, frame.data(), "the staying viewer keeps receiving");
+            assert_eq!(header.width, 3);
+            frames += 1;
+            if sink.client_count() == 1 {
+                break;
+            }
+        }
+        assert_eq!(sink.client_count(), 1, "the dropped viewer was released");
+        assert!(frames >= 1, "the other viewer kept receiving");
+
+        sink.finish().expect("finish");
+        assert_eq!(sink.client_count(), 0, "finish closes every viewer");
     }
 
     fn record_config(path: &str) -> RecordConfig {

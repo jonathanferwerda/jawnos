@@ -12,8 +12,8 @@
 //!
 //! * Phase 0 — this crate, its tests, and the measurements.
 //! * Phase 1 — first slice in this tree: [`FrameContext`], [`Source`]/[`Sink`],
-//!   [`TestPatternSource`], [`PngFileSink`], [`PreviewSink`], the pixel-preserving
-//!   effect catalogue and [`VideoPlan`]. The GStreamer file source sits behind
+//!   [`TestPatternSource`], [`PngFileSink`], [`PreviewSink`], [`BroadcastSink`],
+//!   the pixel-preserving effect catalogue and [`VideoPlan`]. The GStreamer file source sits behind
 //!   an optional, non-default `gst` feature; still to come are the engine `video`
 //!   command and the browser consumer.
 //! * Phase 2 — Music playback to the browser with the audio clock.
@@ -63,9 +63,9 @@ pub use plan::{
     BRIGHTNESS_MAX, BRIGHTNESS_MIN, SUPPORTED_EFFECTS,
 };
 pub use sink::{
-    encode_png, record_arguments, record_codec_for_path, PngFileSink, PreviewHeader, PreviewSink,
-    RecordCodec, RecordConfig, RecordSink, Sink, SinkError, DEFAULT_RECORD_CRF, MAX_RECORD_CRF,
-    PREVIEW_HEADER_LEN, PREVIEW_MAGIC, PREVIEW_VERSION,
+    encode_png, record_arguments, record_codec_for_path, BroadcastSink, PngFileSink, PreviewHeader,
+    PreviewSink, RecordCodec, RecordConfig, RecordSink, Sink, SinkError, BROADCAST_MAX_CLIENTS,
+    DEFAULT_RECORD_CRF, MAX_RECORD_CRF, PREVIEW_HEADER_LEN, PREVIEW_MAGIC, PREVIEW_VERSION,
 };
 pub use source::{FrameRate, Source, SourceError, SourceInfo, TestPattern, TestPatternSource};
 pub use timeline::{TimelineOp, TimelinePlan, TimelineStage, WipeDirection};

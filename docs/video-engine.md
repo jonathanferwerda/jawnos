@@ -328,6 +328,7 @@ A `VideoPlan` mirrors `ChannelPlan` (`engine/src/plan.rs:72-115`):
   ],
   "sinks": [
     {"kind": "preview", "port": 0},
+    {"kind": "broadcast", "port": 0},
     {"kind": "peer", "target": "livingroom", "fps": 24, "quality": "720p"}
   ]
 }
@@ -601,6 +602,11 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   32-byte `PreviewHeader` (magic `JVID`, version, width, height, stride,
   sequence, `pts`) followed by the frame's raw RGBA bytes. A missing, slow or
   dead client is dropped, never an error; the frame is best effort.
+  `BroadcastSink` reuses that exact wire shape for many viewers: it binds
+  `127.0.0.1` (port `0` allowed), accepts up to sixteen clients on a
+  non-blocking listener each frame, and writes the same header and pixels to
+  every one. A failed write drops only that viewer, and `finish` closes them
+  all. It is loopback-only and the source for the manager's broadcast route.
 - `src/lib.rs` — the pixel-preserving effect catalogue: `grayscale`, `mirror`,
   `brightness`, `contrast`, `saturation`, `hue`, `color_balance`, `sharpen`,
   `blur`, `vignette` and `grain`. All are deterministic integer paths; `hue`
@@ -643,6 +649,12 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   WebSocket: control JSON in, the engine's reply out as text, and each preview
   frame (the 32-byte `JVID` header plus RGBA) as one binary message. The
   manager relays the raw loopback preview; it never decodes or re-encodes.
+- `/manager/studio/video/program` — the broadcast WebSocket, also authenticated:
+  each viewer opens its own loopback connection to the engine's broadcast sink
+  and the route relays the same `JVID` frames as binary messages. No
+  manager-side fan-out: the engine broadcasts, and every viewer is independent
+  of the Studio preview. The last viewer leaving stops neither the engine nor
+  the preview.
 - `public/js/manager/studio/21_video_engine.js` — the Studio canvas: opens the
   socket, sends a source selection and `start`, parses `JVID`, and paints the
   RGBA rows. The camera preview steps aside while it runs.
@@ -700,9 +712,10 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
 
 **Still to do in Phase 1:**
 
-- A **broadcast** sink is still future: `record` writes the engine program to a
-  file, while the Studio's older browser `MediaRecorder` path remains for a
-  channel input. A signed-WSS live stream is a later phase.
+- The loopback **broadcast** sink and `/manager/studio/video/program` are in
+  place for local multi-viewer program monitoring. A signed-WSS live stream to
+  a remote machine is still a later phase, and the Studio's older browser
+  `MediaRecorder` path remains for a channel input.
 - The overlay has two writers: the interactive browser PNG and the headless
   `spec` raster. The fixed overlay temp names still assume one Studio writer at
   a time.

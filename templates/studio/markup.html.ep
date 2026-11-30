@@ -526,6 +526,13 @@
 					<% } %>
 					<video id="studio_video_monitor" style="display:none;" muted autoplay class=""></video>
 				</span>
+				<%# The broadcast viewer: a second live view of the same program,
+				   over the program box only, opened by the Broadcast toggle. %>
+				<div id="studio_video_broadcast" class="studio_video_broadcast" style="display:none; position:absolute; inset:0; z-index:2; background:#000;">
+					<canvas id="studio_video_broadcast_canvas" class="studio_video_broadcast_canvas" aria-label="<%= &subs::ui('Broadcast view of the program') %>" style="width:100%; height:100%; object-fit:contain; display:block;"></canvas>
+					<div id="studio_video_broadcast_status" class="studio_video_broadcast_status" role="status" aria-live="polite" style="position:absolute; left:6px; bottom:6px; color:#fff; text-shadow:0 1px 2px #000;"></div>
+					<button type="button" id="studio_video_broadcast_close" class="studio_video_broadcast_close hover" aria-label="<%= &subs::ui('Close the broadcast view') %>" hint="<%= &subs::ui('Close the broadcast view') %>" style="position:absolute; top:4px; right:4px;">&times;</button>
+				</div>
 			</div>
 			<div class="studio_video_preview_controls">
 				<img id="studio_video_engine_toggle" class="little_thumb hover video_engine_toggle" aria-pressed="false" hint="<%= &subs::ui('Preview the video engine on this channel') %>" src="<%= &subs::icon_for('/images/studio/green screen.png') %>">
@@ -535,6 +542,7 @@
 					<option value="music"><%= &subs::ui('Music file') %></option>
 				</select>
 				<button type="button" id="studio_video_record" class="studio_video_record hover" aria-pressed="false" hint="<%= &subs::ui('Record the program to a video take') %>"><%= &subs::ui('Record') %></button>
+				<button type="button" id="studio_video_broadcast_toggle" class="studio_video_broadcast_toggle hover" aria-pressed="false" hint="<%= &subs::ui('Watch the program in a broadcast window') %>"><%= &subs::ui('Broadcast') %></button>
 			</div>
 			<div id="studio_video_sources" class="studio_video_sources" hint="<%= &subs::ui('Choose the video the program shows') %>">
 				<button type="button" class="studio_video_source hover" data-video-kind="test" data-video-label="<%= &subs::ui('Test pattern') %>" aria-pressed="false"><%= &subs::ui('Test pattern') %></button>

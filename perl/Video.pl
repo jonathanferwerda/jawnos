@@ -425,6 +425,33 @@ sub stop_supervisor {
 	exit 0;
 }
 
+my $engine_build_at = 0;
+sub ensure_video_fresh {
+	# The staged binary is a build artifact. A pull can change engine/ without
+	# restaging it, so the supervisor asks the one build script whether the
+	# binary is fresh before it spawns one. A hand-run supervisor with a binary
+	# of its own (`--binary` or the environment) never touches the tree's engine.
+	my $script = ( defined $ENV{'JAWNOS_VIDEO_BUILD'} && length $ENV{'JAWNOS_VIDEO_BUILD'} )
+		? $ENV{'JAWNOS_VIDEO_BUILD'} : "$root/scripts/build_video.pl";
+	return unless -f $script;
+	return if defined $given_binary
+		|| ( defined $ENV{'JAWNOS_VIDEO_BINARY'} && length $ENV{'JAWNOS_VIDEO_BINARY'} );
+	# A missing toolchain answers in a sentence; do not run it on every backoff
+	# step. A real engine change is noticed within a minute.
+	return if $engine_build_at && time - $engine_build_at < 60;
+	$engine_build_at = time;
+	my $pid = open(my $fh, '-|', $^X, $script, '--if-stale');
+	return unless $pid;
+	my $summary = '';
+	while (my $line = <$fh>) {
+		$summary = $line if $line =~ /^(?:fresh|built):/;
+	}
+	close $fh;
+	return unless $? == 0 && length $summary;
+	chomp $summary;
+	print "video supervisor: engine $summary\n";
+}
+
 # --- adopt a live engine on start ---------------------------------------------
 
 # Run before the signal handlers are installed: a TERM during this first probe
@@ -525,6 +552,10 @@ while (!$stop) {
 		}
 	}
 	elsif (time >= $next_start) {
+		# A pull can move engine/ while the staged binary stays behind; restage
+		# it before the missing/binary check, because the first run may be the
+		# one that builds the binary at all.
+		ensure_video_fresh();
 		unless (-f $binary && -x $binary) {
 			report_missing();
 			$last_exit  = 'engine missing';

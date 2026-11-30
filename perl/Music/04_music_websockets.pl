@@ -860,11 +860,28 @@ sub studio_video_command {
 		if (exists $d->{'source'} && defined $d->{'source'}) {
 			my ($error, $spec) = studio_video_source_resolve($d->{'source'});
 			return { ok => 0, error => $error } if defined $error;
-			return &JawnOS::Video::Engine::video_engine_plan({
+			my $plan = {
 				source => $spec,
 				inserts => [],
-				sinks => [ { kind => 'preview', port => 0 } ],
-			});
+				# One preview for this Studio window, one broadcast the program
+				# route relays to any other window on this machine. Each viewer
+				# dials the broadcast loopback itself; the manager keeps no
+				# fan-out of its own.
+				sinks => [
+					{ kind => 'preview',   port => 0 },
+					{ kind => 'broadcast', port => 0 },
+				],
+			};
+			my $answer = &JawnOS::Video::Engine::video_engine_plan($plan);
+			# An engine staged before the broadcast sink still gives the
+			# preview: a no-cargo machine that has not rebuilt must not lose
+			# its picture because the manager learned about a new sink.
+			if (ref $answer eq 'HASH' && !$answer->{'ok'}
+				&& (($answer->{'error'} // '') =~ /unknown sink|broadcast/i)) {
+				$plan->{'sinks'} = [ { kind => 'preview', port => 0 } ];
+				$answer = &JawnOS::Video::Engine::video_engine_plan($plan);
+			}
+			return $answer;
 		}
 		return &JawnOS::Video::Engine::video_engine_plan($d->{'plan'})
 			if exists $d->{'plan'};
@@ -911,6 +928,22 @@ sub studio_video_preview_port {
 	return 0 unless ref $sinks eq 'ARRAY';
 	for my $sink (@$sinks) {
 		next unless ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'preview';
+		my $port = $sink->{'port'} // 0;
+		return $port if $port =~ /\A\d+\z/ && $port > 0 && $port < 65536;
+	}
+	return 0;
+}
+
+# The port the engine's broadcast sink was granted. Same shape as the preview
+# port but a separate name: a program viewer dials this one, so any number of
+# windows can watch without touching the Studio preview's single connection.
+sub studio_video_broadcast_port {
+	my ($status) = @_;
+	return 0 unless ref $status eq 'HASH' && $status->{'ok'};
+	my $sinks = $status->{'sinks'};
+	return 0 unless ref $sinks eq 'ARRAY';
+	for my $sink (@$sinks) {
+		next unless ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'broadcast';
 		my $port = $sink->{'port'} // 0;
 		return $port if $port =~ /\A\d+\z/ && $port > 0 && $port < 65536;
 	}
@@ -1016,6 +1049,113 @@ Manager::app->routes->websocket('/manager/studio/video' => sub ($c) {
 
 	# The browser leaving is not a stop: the engine's own lifecycle owns that.
 	$c->on(finish => sub { $close_preview->(); });
+});
+
+# ---- Studio video: the program, relayed to a second window -----------------
+#
+# A true multi-viewer broadcast. The engine's broadcast sink already carries the
+# final program (geometry, effects, timeline and overlay) on loopback, in the
+# same 32-byte JVID framing as the preview. Each viewer dials that sink with its
+# own loopback connection and this route relays it, so the manager keeps no
+# fan-out singleton: the browser's preview and every broadcast window are
+# independent, and the last viewer leaving stops neither the engine nor the
+# preview.
+Manager::app->routes->websocket('/manager/studio/video/program' => sub ($c) {
+	unless ($c->session('authentication') eq 'approved') { $c->rendered(403); return; }
+	require JawnOS::Video::Engine;
+
+	my $st = { broadcast => undef, buffer => '', closed => 0 };
+
+	# A dial or header failure is one text sentence, then the viewer closes.
+	my $reply = sub {
+		my ($answer) = @_;
+		$answer = { ok => 0, error => 'the video broadcast did not answer' }
+			unless ref $answer eq 'HASH';
+		eval { $c->tx->send({text => encode_json($answer)}); };
+	};
+
+	# Closing this viewer is local: the engine keeps rendering for the preview.
+	my $close_broadcast = sub {
+		$st->{'closed'} = 1;
+		$st->{'buffer'} = '';
+		if (my $stream = $st->{'broadcast'}) {
+			$st->{'broadcast'} = undef;
+			eval { $stream->close; };
+		}
+	};
+
+	# One dial, one reader for this window. The manager worker is single
+	# threaded, so the socket is event-driven and a complete frame is sent on
+	# at once.
+	my $open_broadcast = sub {
+		my ($port) = @_;
+		return if $st->{'closed'} || $st->{'broadcast'} || !$port;
+		Mojo::IOLoop->client({host => '127.0.0.1', port => $port}, sub {
+			my ($loop, $err, $stream) = @_;
+			if ($err || !$stream) {
+				$reply->({ ok => 0, error => 'the video broadcast could not be opened' });
+				$close_broadcast->();
+				eval { $c->finish; };
+				return;
+			}
+			# The window or the engine may have gone before the dial returned.
+			if ($st->{'closed'} || $st->{'broadcast'}) {
+				eval { $stream->close; };
+				return;
+			}
+			$st->{'broadcast'} = $stream;
+			$st->{'buffer'} = '';
+			$stream->on(read => sub {
+				my ($stream, $bytes) = @_;
+				$st->{'buffer'} .= $bytes;
+				my ($frames, $rest, $error) = studio_video_frames($st->{'buffer'});
+				$st->{'buffer'} = $rest;
+				for my $frame (@$frames) {
+					# a stalled viewer must not grow this worker without bound
+					next if length($c->tx->{write} // '') > 8 * 1024 * 1024;
+					eval { $c->tx->send({binary => $frame}); };
+				}
+				if (defined $error) {
+					$reply->({ ok => 0, error => $error });
+					$close_broadcast->();
+					eval { $c->finish; };
+				}
+			});
+			$stream->on(close => sub {
+				return unless defined $st->{'broadcast'} && $st->{'broadcast'} == $stream;
+				$st->{'broadcast'} = undef;
+				return if $st->{'closed'};
+				$st->{'closed'} = 1;
+				$st->{'buffer'} = '';
+				$reply->({ ok => 0, error => 'the video broadcast stopped' });
+				eval { $c->finish; };
+			});
+		});
+	};
+
+	# A run that is still starting has not bound the sink yet: ask status for a
+	# moment with the preview's own poll constants instead of guessing a port.
+	my $poll_broadcast;
+	$poll_broadcast = sub {
+		my ($tries) = @_;
+		return if $st->{'closed'} || $st->{'broadcast'};
+		my $port = studio_video_broadcast_port(&JawnOS::Video::Engine::video_engine_status());
+		if ($port) { $open_broadcast->($port); return; }
+		if ($tries >= $studio_video_poll_tries) {
+			$reply->({ ok => 0, error => 'the video broadcast is not running' });
+			$close_broadcast->();
+			eval { $c->finish; };
+			return;
+		}
+		Mojo::IOLoop->timer($studio_video_poll_delay => sub { $poll_broadcast->($tries + 1) });
+	};
+
+	# The viewer only watches: it sends no command, so nothing here can change
+	# the program. Leaving closes this viewer's loopback stream and no more.
+	$c->on(binary => sub { return; });
+	$c->on(finish => sub { $close_broadcast->(); });
+
+	$poll_broadcast->(0);
 });
 
 

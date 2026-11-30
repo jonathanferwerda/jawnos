@@ -26,6 +26,13 @@ var studioVideoEngineRecording = false;
 var studioVideoEngineRecordingPath = '';
 var studioVideoEngineRecordingSrc = '';
 var studioVideoEngineRecordings = [];
+// The broadcast viewer is a second, independent socket: the engine's broadcast
+// sink fans the same program out to every local viewer, while this window's
+// preview keeps its own connection. It never shares the preview's request FIFO.
+var studioVideoBroadcastSocket = null;
+var studioVideoBroadcastSeq = 0;
+var studioVideoBroadcastRunning = false;
+var studioVideoBroadcastFrames = 0;
 
 // The source the manager resolves before the engine sees it. Test pattern is
 // the default, so the button still works on a page with no media file.
@@ -453,6 +460,140 @@ function studioVideoEngineFrame(buffer) {
 		studioVideoEngineDrawOverlay(ctx, width, height);
 	}
 }
+
+// ---- broadcast viewer ------------------------------------------------------
+// A second live view of the same program. The manager relays one loopback
+// broadcast connection per viewer, so this window and any other window on the
+// machine watch independently; closing one does not stop the engine or the
+// preview, and this socket never touches the preview's FIFO.
+function studioVideoBroadcastButton(running) {
+	studioVideoBroadcastRunning = !!running;
+	var button = $('#studio_video_broadcast_toggle');
+	if (!button.length) { return; }
+	button.attr('aria-pressed', running ? 'true' : 'false');
+	button.toggleClass('on', !!running);
+}
+
+function studioVideoBroadcastStatus(text) {
+	var status = $('#studio_video_broadcast_status');
+	if (status.length) { status.text(text || ''); }
+}
+
+function studioVideoBroadcastShow(show) {
+	var viewer = document.getElementById('studio_video_broadcast');
+	if (viewer) { viewer.style.display = show ? '' : 'none'; }
+}
+
+function studioVideoBroadcastStop() {
+	studioVideoBroadcastSeq++;
+	var socket = studioVideoBroadcastSocket;
+	studioVideoBroadcastSocket = null;
+	if (socket) { try { socket.close(); } catch (e) {} }
+	studioVideoBroadcastShow(false);
+	studioVideoBroadcastButton(false);
+	return true;
+}
+
+function studioVideoBroadcastStart() {
+	if (!studioVideoEngineRunning) {
+		studioVideoEngineStatus(studioVideoEngineT('Start the preview before watching the broadcast'));
+		return false;
+	}
+	if (studioVideoBroadcastSocket) { return true; }
+	var scheme = (location.protocol === 'https:') ? 'wss://' : 'ws://';
+	var socket;
+	try { socket = new WebSocket(scheme + location.host + '/manager/studio/video/program'); }
+	catch (e) {
+		studioVideoEngineStatus(studioVideoEngineT('The video broadcast is not available here'));
+		return false;
+	}
+	var seq = ++studioVideoBroadcastSeq;
+	studioVideoBroadcastSocket = socket;
+	studioVideoBroadcastFrames = 0;
+	socket.binaryType = 'arraybuffer';
+	studioVideoBroadcastShow(true);
+	studioVideoBroadcastButton(true);
+	studioVideoBroadcastStatus('');
+
+	socket.onmessage = function (event) {
+		if (studioVideoBroadcastSeq !== seq || studioVideoBroadcastSocket !== socket) { return; }
+		var data = event.data;
+		if (typeof data === 'string') {
+			var reply = null;
+			try { reply = JSON.parse(data); } catch (e) { reply = null; }
+			if (reply && !reply.ok) {
+				studioVideoBroadcastStatus(studioVideoEngineT(reply.error || 'The video broadcast stopped'));
+				studioVideoBroadcastStop();
+			}
+			return;
+		}
+		if (data instanceof ArrayBuffer) { studioVideoBroadcastFrame(data); return; }
+		if (typeof Blob !== 'undefined' && data instanceof Blob) {
+			data.arrayBuffer().then(function (buffer) {
+				if (studioVideoBroadcastSeq !== seq || studioVideoBroadcastSocket !== socket) { return; }
+				studioVideoBroadcastFrame(buffer);
+			});
+		}
+	};
+
+	socket.onclose = function () {
+		if (studioVideoBroadcastSeq !== seq) { return; }
+		studioVideoBroadcastStop();
+	};
+	socket.onerror = function () {
+		if (studioVideoBroadcastSeq !== seq) { return; }
+		studioVideoBroadcastStatus(studioVideoEngineT('The video broadcast is not available here'));
+		studioVideoBroadcastStop();
+	};
+	return true;
+}
+
+function studioVideoBroadcastToggle() {
+	if (studioVideoBroadcastRunning || studioVideoBroadcastSocket) { return studioVideoBroadcastStop(); }
+	return studioVideoBroadcastStart();
+}
+
+// One binary frame from the broadcast, the same JVID header the preview reads:
+// magic, version, width, height, stride, sequence and pts, then the RGBA rows.
+function studioVideoBroadcastFrame(buffer) {
+	if (!buffer || !(buffer instanceof ArrayBuffer)) { return; }
+	if (buffer.byteLength < 32) { return; }
+	var view = new DataView(buffer);
+	var magic = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
+	if (magic !== 'JVID') { return; }
+	if (view.getUint16(4) !== 1) { return; }
+	var width = view.getUint32(8);
+	var height = view.getUint32(12);
+	var stride = view.getUint32(16);
+	if (!width || !height || stride < width * 4) { return; }
+	if (buffer.byteLength < 32 + stride * height) { return; }
+	var canvas = document.getElementById('studio_video_broadcast_canvas');
+	if (!canvas) { return; }
+	if (canvas.width !== width) { canvas.width = width; }
+	if (canvas.height !== height) { canvas.height = height; }
+	var ctx = canvas.getContext('2d');
+	if (!ctx) { return; }
+	var image = ctx.createImageData(width, height);
+	var source = new Uint8Array(buffer);
+	var pixels = image.data;
+	for (var y = 0; y < height; y++) {
+		var from = 32 + y * stride;
+		var to = y * width * 4;
+		pixels.set(source.subarray(from, from + width * 4), to);
+	}
+	ctx.putImageData(image, 0, 0);
+	studioVideoBroadcastFrames++;
+}
+
+$(document).on('click', '#studio_video_broadcast_toggle', function (e) {
+	e.preventDefault();
+	studioVideoBroadcastToggle();
+});
+
+$(document).on('click', '#studio_video_broadcast_close', function (e) {
+	e.preventDefault();
+	studioVideoBroadcastStop();
+});
 
 $(document).on('click', '#studio_video_engine_toggle', function (e) {
 	e.preventDefault();

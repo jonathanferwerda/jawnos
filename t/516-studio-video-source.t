@@ -274,8 +274,10 @@ subs::archive_root();
 	is_deeply($reply->{'plan'}{'source'}, { kind => 'ffmpeg', path => abs_path($video) },
 		'the plan carries the resolved absolute path');
 	is_deeply($reply->{'plan'}{'inserts'}, [], 'the plan starts with no inserts');
-	is_deeply($reply->{'plan'}{'sinks'}, [ { kind => 'preview', port => 0 } ],
-		'the plan asks for one preview sink');
+	is_deeply($reply->{'plan'}{'sinks'}, [
+		{ kind => 'preview',   port => 0 },
+		{ kind => 'broadcast', port => 0 },
+	], 'the plan asks for a preview and a broadcast sink');
 
 	$reply = Manager::studio_video_command('plan', { plan => { fps => 15 } });
 	is_deeply($reply->{'plan'}, { fps => 15 }, 'a bare plan still passes through');

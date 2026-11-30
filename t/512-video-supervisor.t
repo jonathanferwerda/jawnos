@@ -10,6 +10,7 @@ use warnings;
 
 use FindBin;
 use Cwd qw(abs_path);
+use File::Copy qw(copy);
 use File::Path qw(make_path);
 use File::Temp qw(tempdir);
 use IO::Socket::UNIX;
@@ -78,13 +79,14 @@ sub write_script {
 
 sub start_supervisor {
 	my (%opt) = @_;
+	my $script = $opt{'script'} || $video;
 	my $pid = fork();
 	die "fork: $!" unless defined $pid;
 	if (!$pid) {
 		open(my $log, '>>', $opt{'log'}) or POSIX::_exit(111);
 		open(STDOUT, '>&', $log) or POSIX::_exit(111);
 		open(STDERR, '>&', $log) or POSIX::_exit(111);
-		exec $^X, $video, @{ $opt{'args'} || [] } or POSIX::_exit(127);
+		exec $^X, $script, @{ $opt{'args'} || [] } or POSIX::_exit(127);
 	}
 	push @children, $pid;
 	return $pid;
@@ -338,6 +340,125 @@ ENGINE
 	kill 'KILL', $engine;
 	waitpid($engine, 0);
 	$children[-1] = undef if @children && $children[-1] == $engine;
+}
+
+# --- a fresh machine builds the engine before the first spawn ----------------
+{
+	my ($dir, $home, $status) = sandbox();
+	# Run the supervisor from a copied tree with no staged binary, so its
+	# default binary path is one this test creates and cleans up. The copy has
+	# no lib/ beside it, so the state-dir socket and the tree-relative binary
+	# are the ones it uses.
+	my $tree = "$dir/tree";
+	make_path("$tree/perl");
+	copy($video, "$tree/perl/Video.pl") or die "copy $video: $!";
+	my $tree_video = "$tree/perl/Video.pl";
+	my $built_bin  = "$tree/perl/video/jawn-video";
+	my $build_log  = "$dir/build.log";
+
+	# A stand-in for scripts/build_video.pl: it records the call, stages the
+	# binary the supervisor named, and answers with a `built:` line.
+	my $build = write_script("$dir/build_video.pl", <<'BUILD');
+use File::Basename qw(dirname);
+use File::Path qw(make_path);
+my $bin = $ENV{'VIDEO_TEST_BIN'} or exit 8;
+open(my $lf, '>', $ENV{'VIDEO_TEST_BUILD_LOG'}) or exit 9;
+print {$lf} join(' ', @ARGV), "\n";
+close $lf;
+make_path(dirname($bin));
+open(my $out, '>', $bin) or exit 9;
+print {$out} "#!/bin/sh\nsleep 600\n";
+close $out;
+chmod 0755, $bin or exit 9;
+print "built: $bin\n";
+BUILD
+
+	local $ENV{HOME}                 = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET}  = "$home/.president/video.sock";
+	local $ENV{JAWNOS_VIDEO_BUILD}   = $build;
+	local $ENV{VIDEO_TEST_BIN}       = $built_bin;
+	local $ENV{VIDEO_TEST_BUILD_LOG} = $build_log;
+	delete local $ENV{JAWNOS_VIDEO_BINARY};
+	delete local $ENV{VIDEO_TEST_CHILD};
+	my $log = "$dir/supervisor.log";
+
+	my $sup = start_supervisor(
+		args   => [],
+		log    => $log,
+		status => $status,
+		script => $tree_video,
+	);
+
+	my $called = wait_for(sub {
+		my $t = read_text($build_log);
+		return $t =~ /--if-stale/ ? $t : 0;
+	}, 10);
+	ok($called, 'the supervisor runs the build script when no binary is staged');
+	is($called, "--if-stale\n", 'and asks it for --if-stale');
+
+	my $data = wait_for(sub {
+		my $got = read_status($status);
+		return 0 unless $got && $got->{'pid'};
+		return $got;
+	}, 10);
+	ok($data, 'then starts the binary the build script staged');
+	ok(-x $built_bin, 'the staged binary is executable');
+	ok($data->{'pid'} && kill(0, $data->{'pid'}), 'and the engine child is alive');
+	is($data->{'last_error'}, undef, 'with no error recorded');
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'a TERM stops the supervisor 0');
+	ok(!kill(0, $data->{'pid'}), 'and the built engine child is reaped');
+	ok(!-e $status, 'the status file is removed');
+}
+
+# --- an explicit binary never runs the tree's build script -------------------
+{
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}                = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET} = "$dir/video.sock";
+	delete local $ENV{JAWNOS_VIDEO_BINARY};
+	my $mark = "$dir/child.pid";
+	my $engine = write_script("$dir/sleep-engine", <<'ENGINE');
+open(my $fh, '>', $ENV{'VIDEO_TEST_CHILD'}) or exit 9;
+print {$fh} "$$\n";
+close $fh;
+sleep 600;
+ENGINE
+	local $ENV{VIDEO_TEST_CHILD} = $mark;
+	my $build_log = "$dir/build.log";
+	my $build = write_script("$dir/build_video.pl", <<'BUILD');
+open(my $lf, '>', $ENV{'VIDEO_TEST_BUILD_LOG'}) or exit 9;
+print {$lf} "called\n";
+close $lf;
+print "fresh: $ENV{'VIDEO_TEST_BIN'}\n";
+BUILD
+	local $ENV{JAWNOS_VIDEO_BUILD}   = $build;
+	local $ENV{VIDEO_TEST_BUILD_LOG} = $build_log;
+	local $ENV{VIDEO_TEST_BIN}       = "$dir/should-not-build";
+	my $log = "$dir/supervisor.log";
+
+	my $sup = start_supervisor(
+		args   => [ '--binary', $engine ],
+		log    => $log,
+		status => $status,
+	);
+	my $data = wait_for(sub {
+		my $got = read_status($status);
+		return 0 unless $got && $got->{'pid'};
+		return $got;
+	}, 10);
+	ok($data, 'a supervisor with --binary starts its own engine');
+	ok(wait_for(sub { -s $mark }, 5), 'the given binary ran');
+
+	# Give the build path its chance; the flag must suppress it entirely.
+	sleep 0.5;
+	ok(!-e $build_log, '--binary never invokes the build script');
+	ok(!-e $ENV{'VIDEO_TEST_BIN'}, 'and nothing was staged');
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'the supervisor stops cleanly');
+	ok(!kill(0, $data->{'pid'}), 'with its child reaped');
 }
 
 done_testing;

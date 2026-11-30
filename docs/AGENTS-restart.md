@@ -59,3 +59,21 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   `perl scripts/run_tests.pl`: it boots `subroutines.pl` once and forks one child per test, which is
   faster than prove; `-v t/foo.t` shows one file's TAP and `--prove` is the old path. Never run bare
   `prove -l t` — it is serial and several times slower.
+
+## What a pull restages
+
+The two engines are build artifacts, staged per machine and tracked only as output: a pull that
+changes `engine/` must rebuild `perl/audio/jawn-audio` and `perl/video/jawn-video`, or the restart
+boots the previous binary.
+
+- **The git watcher** runs `scripts/build_engine.pl --if-stale` and `scripts/build_video.pl
+  --if-stale` after a pull, before its restart. `--if-stale` is a no-op when the crate did not move,
+  so a machine that never runs an engine pays nothing.
+- **Before the supervisor spawns,** `perl/Audio.pl` and `perl/Video.pl` run the same build script
+  (`ensure_engine_fresh` / `ensure_video_fresh`), so the first run is the one that builds a missing
+  binary.
+- **A fresh machine with cargo and the source but no staged binary** builds on first boot rather than
+  waiting for a person: President starts the audio supervisor when a sound card, the source and a
+  Rust toolchain are present, and the video supervisor when the source and a Rust toolchain are
+  present. **Video needs no sound card.** A machine with no cargo, or no source, keeps the previous
+  binary and the browser picture path; both engines stay optional.

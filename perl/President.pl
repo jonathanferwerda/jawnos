@@ -956,7 +956,15 @@ sub manager_starter() {
 	# sound card and no other hardware: video is optional in exactly the way
 	# audio is, and the browser path is the fallback. Started here, not from a
 	# web request, so the master owns it and a restart stops it.
-	if (-x './perl/video/jawn-video' && -f './perl/Video.pl') {
+	#
+	# Like audio, a machine with the engine source and a Rust toolchain starts
+	# the supervisor even before the first build: `perl/Video.pl` runs
+	# `scripts/build_video.pl --if-stale` before it spawns, so a fresh machine
+	# stages the engine on its first boot. No sound card is required.
+	my $video_staged = -x './perl/video/jawn-video';
+	my $video_source = -f './engine/Cargo.toml' && -f './scripts/build_video.pl';
+	if (video_supervisor_ready($video_staged, $video_source, $cargo_path)
+		&& -f './perl/Video.pl') {
 		&subs::subprocessor(\&jobs::job_video_supervisor,
 			{ name => 'video supervisor', fork => 1 });
 	}
@@ -1040,6 +1048,17 @@ our $current_db_path;
 require './perl/President/get_internal_db.pl';
 
 
+
+# Whether the video supervisor has a reason to run: a staged binary, or the
+# source and a Rust toolchain to build one. No sound card is required, unlike
+# audio. Pure so the "buildable on a fresh machine" rule can be tested without
+# booting the master.
+sub video_supervisor_ready {
+	my ($staged, $source, $cargo) = @_;
+	return 1 if $staged;
+	return 1 if $source && $cargo;
+	return 0;
+}
 
 sub socket_watch() {
 	my ($watch_file) = @_;
