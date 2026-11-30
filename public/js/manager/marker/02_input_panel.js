@@ -421,15 +421,14 @@ function markerInfoGrabber() {
 	return info;
 }
 
-$(document).on('click', '.save_marker', function() {
+// Save the drawing into the portfolio under `app`. The Save button and Ctrl+S
+// both come through here.
+function markerPortfolioSave(app) {
 	var timestamp = Date.now();
-	var canvas = document.getElementById('whiteboard');
 	// save the document, at document resolution - not the zoomed in view
 	var img = markerFlatten().toDataURL('image/png');
 	var paper = 'paper_' + timestamp;
-	var p = $('#' + paper);
 	var marker = markerInfoGrabber();
-	app = topWindow('marker');
 	$.ajax({
 		url: '/manager/marker/save',
 		type: 'POST',
@@ -447,7 +446,22 @@ $(document).on('click', '.save_marker', function() {
 	});
 
 	say_it('saved!');
+}
+
+$(document).on('click', '.save_marker', function() {
+	markerPortfolioSave(topWindow('marker'));
 });
+
+// Ctrl+S files the drawing the way Save does. A Marker opened over no app has
+// nothing to file under, so ask for the app's name first.
+function markerSaveShortcut() {
+	var app = topWindow('marker');
+	if (app) { markerPortfolioSave(app); return; }
+	jawnosPrompt(jawnosT('App name'), '', function (name) {
+		if (!name) { return; }
+		markerPortfolioSave(name);
+	});
+}
 
 $(document).on('click', '.paper', function() {
 	var canvas = document.getElementById("whiteboard");

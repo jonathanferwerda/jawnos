@@ -405,28 +405,47 @@ $(document).on('click', '#ide_new_file_create', function() {
 	});
 });
 
-$(document).on('click', '#ide_save', function() {
-	var save = $(this);
-	var c = $('#ide_content');
-	var f = c.attr('file');
-	var t = c.val();
-	var timestamp = Date.now();
+function ideSaveFlash(button) {
+	if (!button || !button.length) { return; }
+	var cbg = button.css('background-color');
+	button.css({ 'background-color': 'green' });
+	setTimeout(function() {
+		button.css({ 'background-color': cbg });
+	}, 500);
+}
 
+function ideSaveFile(file, content, done) {
 	$.ajax({
 		url: '/manager/ide/save',
 		type: 'POST',
-		data: { timestamp, timestamp, file: f, content: t },
+		data: { timestamp: Date.now(), file: file, content: content },
 		success: function(response) {
-			var cbg = save.css('background-color');
-			if (response.status == 'success') {
-				save.css({ 'background-color': 'green' });
-			}
-			setTimeout(function() {
-				save.css({ 'background-color': cbg });
-			},500);
+			if (response.status == 'success' && typeof done === 'function') { done(); }
 		}
 	});
+}
 
+// Save the open file. With no file open there is nothing to write to, so ask
+// for a name and put the editor's words there in the folder on screen.
+function ideSave(button) {
+	var content = $('#ide_content').val();
+	var file = $('#ide_content').attr('file');
+	if (!file) {
+		jawnosPrompt(jawnosT('File name'), '', function (name) {
+			if (!name) { return; }
+			var path = idecwd + '/' + name;
+			ideSaveFile(path, content, function() {
+				ideSaveFlash(button);
+				ideFileOpen({ file: path, location: idecwd });
+			});
+		});
+		return;
+	}
+	ideSaveFile(file, content, function() { ideSaveFlash(button); });
+}
+
+$(document).on('click', '#ide_save', function() {
+	ideSave($(this));
 });
 
 $(document).on('click', '.ide_tab', function(e) {

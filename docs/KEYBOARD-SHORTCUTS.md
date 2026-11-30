@@ -53,6 +53,7 @@ Windows move with **Super** - the Windows key on a PC, Command on a Mac. An app'
 
 | Keys | Action |
 | --- | --- |
+| `Ctrl+S` | Save the drawing into the portfolio, asking for the app name when none is attached |
 | `Ctrl+Z` | Undo the last stroke |
 | `Ctrl+Shift+Z` | Redo |
 | `Ctrl+Y` | Redo |
@@ -84,6 +85,7 @@ Windows move with **Super** - the Windows key on a PC, Command on a Mac. An app'
 
 | Keys | Action |
 | --- | --- |
+| `Ctrl+S` | Save the song, asking for its name first when it has none |
 | `Delete / Backspace` | Remove the selected take |
 | `S` | Split the selected take at the playhead |
 
@@ -104,6 +106,7 @@ Windows move with **Super** - the Windows key on a PC, Command on a Mac. An app'
 
 | Keys | Action |
 | --- | --- |
+| `Ctrl+S` | Save the open file, asking for a name when no file is open |
 | `Tab` | Insert two spaces in the code editor |
 
 ## Notes

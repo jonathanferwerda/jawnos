@@ -226,6 +226,33 @@ function markerShortcut(e) {
 	return false;
 }
 
+// Ctrl+S saves the front app's work. Studio, Marker and the IDE each own a
+// save; one whose work has no name yet asks for it first, so the shortcut
+// never writes a record under no app. A dialog already on screen keeps the
+// press, so answering a name question cannot open a second one.
+function workspaceSaveShortcut(e) {
+	if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) { return false; }
+	if ((e.key || '').toLowerCase() != 's') { return false; }
+	if ($('.dialog_box:visible').length) { return false; }
+	var app = topWindow();
+	if (app == 'studio' && typeof studioSave == 'function') {
+		e.preventDefault();
+		studioSave();
+		return true;
+	}
+	if (app == 'marker' && typeof markerSaveShortcut == 'function') {
+		e.preventDefault();
+		markerSaveShortcut();
+		return true;
+	}
+	if (app == 'ide' && typeof ideSave == 'function') {
+		e.preventDefault();
+		ideSave($('#ide_save'));
+		return true;
+	}
+	return false;
+}
+
 $(document).on('keydown', function(e) {
 	var timestamp = Date.now();
 	keysPressed[jawnosKeyCode(e)] = { key: e.key, timestamp: timestamp };
@@ -234,6 +261,7 @@ $(document).on('keydown', function(e) {
 	var win = $('.wind[app="' + app + '"]');
 
 	var movInc = 5;
+	if (workspaceSaveShortcut(e)) { return; }
 	if (markerShortcut(e)) { return; }
 	// Ctrl+Super+K opens the on-screen keyboard; Ctrl+Super+C the calculator.
 	if (e.ctrlKey && jawnosSuperKey(e) && !e.altKey && typeof softKbDockOpen == 'function') {

@@ -931,6 +931,8 @@ $(document).on('keydown', function (e) {
 	if (!studioSelectedTake) { return; }
 	var tag = (e.target.tagName || '').toLowerCase();
 	if (tag == 'input' || tag == 'textarea') { return; }
+	// Ctrl+S is Save; only the bare key splits the selected take.
+	if (e.ctrlKey || e.metaKey) { return; }
 	if (e.key == 'Delete' || e.key == 'Backspace') {
 		studioRemoveTake(studioSelectedTake.ch, studioSelectedTake.take);
 		e.preventDefault();

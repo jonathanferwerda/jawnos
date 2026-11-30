@@ -692,8 +692,15 @@ async function studioSave() {
 	var now = Date.now();
 	var name = $('#studio').attr('name');
 	var uuid = $('#studio').attr('uuid');
+	// A new song is not filed under any app until it is named. Ask here, the
+	// same way the Save button and Ctrl+S both reach this save, instead of
+	// leaving the shortcut with nothing to write.
 	if (!name) {
-		$('#studio_name').attr('type','text').focus();
+		jawnosPrompt(jawnosT('Song name'), '', function (typed) {
+			if (!typed) { return; }
+			$('#studio').attr('name', typed);
+			studioSave();
+		});
 		return;
 	}
 
