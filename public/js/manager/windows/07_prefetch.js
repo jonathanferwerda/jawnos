@@ -1,0 +1,163 @@
+// A prediction is only as good as the window it copies. Until now the desk kept
+// a picture only of an app it had already opened, so an appointment that was on
+// the clothesline or in the view but had never been opened fell back to the drawn
+// skeleton. Under the Misc "Indexed Windows" setting Everything, the desk asks
+// the house for each such appointment's own centre view once, at idle, and keeps
+// exactly the picture a press would have captured. Off and On open never ask.
+//
+// The list is the frontend's own: the garments on the rail (wardrobe) and the
+// appointment rows the view was drawn from (appts). A press from the canvas
+// asks for the same centre view, so every one of them is a candidate; only a
+// denial, a window already standing and a picture already held are left out.
+var JAWNOS_WINDOWS_PREFETCH_WAIT = 350;
+// A failed or refused app is not asked again for this long; the view poll keeps
+// calling in, so a new appointment is still reached.
+var JAWNOS_WINDOWS_PREFETCH_RETRY = 600000;
+var jawnosWindowsPrefetchTimer = null;
+var jawnosWindowsPrefetchBusy = false;
+var jawnosWindowsPrefetchTried = {};
+
+function jawnosWindowsPrefetchCandidates() {
+	var names = [];
+	var seen = {};
+	var add = function (app) {
+		app = String(app || '');
+		if (!app || seen[app]) { return; }
+		seen[app] = 1;
+		names.push(app);
+	};
+	try {
+		if (typeof appts != 'undefined' && appts) {
+			for (var app in appts) {
+				if (!appts.hasOwnProperty(app) || app.indexOf('__') === 0) { continue; }
+				add(app);
+			}
+		}
+	}
+	catch (e) {}
+	try {
+		if (typeof wardrobe != 'undefined' && wardrobe && wardrobe.length) {
+			for (var w = 0; w < wardrobe.length; w++) {
+				if (wardrobe[w]) { add(wardrobe[w]['app']); }
+			}
+		}
+	}
+	catch (e) {}
+	return names;
+}
+
+function jawnosWindowsPrefetchEligible(app) {
+	if (!app || app == 'Denied') { return false; }
+	if (typeof jawnosEmergePreviews != 'undefined' && jawnosEmergePreviews && jawnosEmergePreviews[app]) { return false; }
+	if (typeof jawnosWindowsHasWindow == 'function' && jawnosWindowsHasWindow(jawnosWindowsIdentity(app, {}))) { return false; }
+	var tried = jawnosWindowsPrefetchTried[app] || 0;
+	if (tried && Date.now() - tried < JAWNOS_WINDOWS_PREFETCH_RETRY) { return false; }
+	return true;
+}
+
+function jawnosWindowsPrefetchStart() {
+	if (typeof jawnosWindowsIndexAll != 'function' || !jawnosWindowsIndexAll()) { return false; }
+	// the disk rule is the store's own: an open grant asks the house for nothing
+	if (typeof jawnosWindowsPublicNow == 'function' && !jawnosWindowsPublicNow(null, { allow_private_place: true })) { return false; }
+	if (jawnosWindowsPrefetchBusy || jawnosWindowsPrefetchTimer) { return false; }
+	if (typeof jawnosEmergePreviews == 'undefined') { return false; }
+	var names = jawnosWindowsPrefetchCandidates();
+	var next = null;
+	for (var i = 0; i < names.length; i++) {
+		if (jawnosWindowsPrefetchEligible(names[i])) { next = names[i]; break; }
+	}
+	if (!next) { return false; }
+	jawnosWindowsPrefetchBusy = true;
+	jawnosWindowsPrefetchTried[next] = Date.now();
+	jawnosWindowsPrefetchCheck(next);
+	return true;
+}
+
+function jawnosWindowsPrefetchCheck(app) {
+	// a preview this browser already holds is not asked for again
+	jawnosWindowsGet(jawnosWindowsIdentity(app, {})).then(function (row) {
+		var theme = (typeof jawnosEmergeThemeNow == 'function') ? jawnosEmergeThemeNow() : '';
+		if (row && row.preview && String(row.theme || '') === String(theme)) { jawnosWindowsPrefetchNext(); return; }
+		jawnosWindowsPrefetchFetch(app);
+	}).then(null, function () {
+		jawnosWindowsPrefetchFetch(app);
+	});
+}
+
+function jawnosWindowsPrefetchFetch(app) {
+	if (typeof jawnosWindowsIndexAll != 'function' || !jawnosWindowsIndexAll()) { jawnosWindowsPrefetchNext(); return; }
+	if (typeof jawnosWindowsPublicNow == 'function' && !jawnosWindowsPublicNow(null, { allow_private_place: true })) { jawnosWindowsPrefetchNext(); return; }
+	var stamp = (typeof jawnosWindowTimestamp == 'function') ? jawnosWindowTimestamp() : Date.now();
+	var appt = { app: app, name: app, source: 'prefetch', jpReport: [] };
+	try { if (typeof jpReport == 'function') { appt.jpReport = jpReport(app); } } catch (e) {}
+	$.ajax({
+		url: '/manager/centre_view',
+		type: 'GET',
+		data: { app: JSON.stringify(appt), timestamp: stamp, source: 'prefetch' },
+		success: function (response) {
+			jawnosWindowsPrefetchTake(app, response);
+			jawnosWindowsPrefetchNext();
+		},
+		error: function () { jawnosWindowsPrefetchNext(); }
+	});
+}
+
+// The answer is the app's real window markup. It is cleaned exactly as a capture
+// would be - no scripts, no handlers, no photographs - and only a public app's
+// own window is kept.
+function jawnosWindowsPrefetchTake(app, response) {
+	if (typeof jawnosWindowsIndexAll != 'function' || !jawnosWindowsIndexAll()) { return false; }
+	if (typeof response != 'string' || !response) { return false; }
+	if (typeof jawnosEmergePreviewSanitize != 'function') { return false; }
+	var node = null;
+	try {
+		var box = document.createElement('div');
+		box.innerHTML = response;
+		node = box.firstElementChild;
+	}
+	catch (e) { return false; }
+	if (!node || node.nodeType !== 1 || !node.getAttribute) { return false; }
+	var real_app = node.getAttribute('app') || '';
+	if (!real_app || real_app == 'Denied') { return false; }
+	if (typeof jawnosWindowsPublicNow == 'function' && !jawnosWindowsPublicNow(node, { allow_private_place: true })) { return false; }
+	jawnosEmergePreviewSanitize(node);
+	var html = '';
+	try { html = node.outerHTML || ''; } catch (e) { return false; }
+	if (!html || html.length > JAWNOS_EMERGE_PREVIEW_BYTES) { return false; }
+	var at = Date.now();
+	var theme = (typeof jawnosEmergeThemeNow == 'function') ? jawnosEmergeThemeNow() : '';
+	jawnosEmergePreviewKeep(real_app, node, html, theme, at);
+	if (typeof jawnosEmergePreviewSave == 'function') {
+		jawnosEmergePreviewSave({ app: real_app, html: html, at: at, theme: theme }, node).then(function () {
+			if (typeof jawnosEmergePreviewPrune == 'function') { jawnosEmergePreviewPrune(); }
+		}, function () {});
+	}
+	return true;
+}
+
+function jawnosWindowsPrefetchNext() {
+	jawnosWindowsPrefetchBusy = false;
+	if (jawnosWindowsPrefetchTimer) { clearTimeout(jawnosWindowsPrefetchTimer); }
+	if (typeof jawnosWindowsIndexAll != 'function' || !jawnosWindowsIndexAll()) { jawnosWindowsPrefetchTimer = null; return; }
+	jawnosWindowsPrefetchTimer = setTimeout(function () {
+		jawnosWindowsPrefetchTimer = null;
+		jawnosWindowsPrefetchStart();
+	}, JAWNOS_WINDOWS_PREFETCH_WAIT);
+}
+
+// The Misc switch lands here through 00_store.js. Off drops the parsed pictures
+// and stops the queue; On open keeps what is already kept and stops the queue;
+// Everything puts what the store still holds back in memory and starts asking
+// for the rest.
+function jawnosWindowsIndexChanged() {
+	var mode = (typeof jawnosWindowsIndexMode == 'function') ? jawnosWindowsIndexMode() : 'open';
+	if (jawnosWindowsPrefetchTimer) { clearTimeout(jawnosWindowsPrefetchTimer); jawnosWindowsPrefetchTimer = null; }
+	jawnosWindowsPrefetchBusy = false;
+	if (mode == 'off') {
+		if (typeof jawnosEmergePreviews != 'undefined') { jawnosEmergePreviews = {}; }
+		if (typeof jawnosWindowEmergeGhostCancel == 'function') { jawnosWindowEmergeGhostCancel(); }
+		return;
+	}
+	if (typeof jawnosEmergePreviewLoad == 'function') { jawnosEmergePreviewLoad(); }
+	if (mode == 'all') { jawnosWindowsPrefetchStart(); }
+}

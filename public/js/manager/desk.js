@@ -30,6 +30,10 @@ function deskShow() {
 	// the wallpaper is repainted whole on a resize, which takes the rail with it;
 	// hang the clothes we already have before waiting on the next minute's read
 	if (typeof clotheslineHanger == 'function') { clotheslineHanger(typeof wardrobe == 'undefined' ? [] : wardrobe); }
+	// A reload used to hang no clothes until the rail route answered. The last
+	// garments that were on the rail are kept in the sealed windows store, so
+	// they go up at once; the route's own reply replaces them.
+	if (typeof jawnosClotheslineCachePaint == 'function') { jawnosClotheslineCachePaint(); }
 	deskPosition();
 	if (!desk_visible) {
 		desk_visible = true;
@@ -70,12 +74,21 @@ function deskRailRefresh() {
 		type: 'GET',
 		data: { background_images: localStorage.getItem('background_images') || '' },
 		success: function (response) {
-			if (!response || typeof response != 'object') { return; }
+			if (!response || typeof response !== 'object') { return; }
+			// the server has spoken for the rail: a cached paint arriving now
+			// would be older than it
+			jawnosClotheslineCacheLive = 1;
 			// the same reply carries the day's window flow as numbers; hand it to
 			// the rail's painted band so this once-a-minute poll keeps the band
 			// current too, not only a clothesline action does
 			if (typeof clotheslineFlowSet == 'function') { clotheslineFlowSet(response['flow_spans'], response['flow_day']); }
 			if (typeof clotheslineHanger == 'function') { clotheslineHanger(response['clothesline'] || []); }
+			// keep the rail for the next load; the timer makes a burst of replies
+			// one write
+			if (typeof jawnosClotheslineCacheRemember == 'function') { jawnosClotheslineCacheRemember(response); }
+			// Indexed Windows on Everything also reaches the appointments that
+			// only the desk's rail carries
+			if (typeof jawnosWindowsPrefetchStart == 'function') { jawnosWindowsPrefetchStart(); }
 			// a picture background lives on #background, under the desk canvas
 			if (localStorage.getItem('background_images') == 'on' && typeof response['backgrounds'] != 'undefined'
 				&& typeof backgroundPrinter == 'function') {
@@ -97,6 +110,77 @@ function deskRailStart() {
 		if (!desk_visible) { return; }
 		deskRailRefresh();
 	}, 60000);
+}
+
+// ---- the rail, kept for the next load --------------------------------------
+//
+// The main view keeps its whole payload in the sealed windows store (the
+// timeline cache, manager/07_timeshift.js), and a reload hangs that rail before
+// the first poll. The desk draws no timeline, so its rail comes from
+// /manager/clothesline_rail instead and had nothing kept: a reload showed no
+// clothes until that route answered. The garments are the appointments the rail
+// holds, so they ride the same store, sealed and scope-bound, and are painted at
+// once; the fresh reply replaces them on the same tick it would have painted.
+var JAWNOS_CLOTHESLINE_CACHE_IDENTITY = 'clothesline_rail';
+// The poll answers once a minute; the rail only has to be on disk for the next
+// reload, so a burst of replies writes the last one after it settles.
+var JAWNOS_CLOTHESLINE_CACHE_SAVE_WAIT = 2000;
+var jawnosClotheslineCachePainted = 0;
+var jawnosClotheslineCacheLive = 0;
+var jawnosClotheslineCacheSaveTimer;
+
+function jawnosClotheslineCachePaint() {
+	if (jawnosClotheslineCachePainted || jawnosClotheslineCacheLive) { return false; }
+	if (typeof jawnosWindowsGet !== 'function' || typeof jawnosWindowsPublicNow !== 'function') { return false; }
+	// The disk rule is the store's own: an open grant reads and writes nothing.
+	// A private place is the safest place and keeps its rail.
+	if (!jawnosWindowsPublicNow(null, { allow_private_place: true })) { return false; }
+	// a rail that is switched off has nothing to hang
+	if (typeof clotheslineEnabled != 'undefined' && !clotheslineEnabled) { return false; }
+	if (typeof clotheslineHanger !== 'function') { return false; }
+	// a layout switch already hung this session's rail; the store is only for a
+	// fresh page, which has no garment yet
+	if (typeof wardrobe != 'undefined' && wardrobe && wardrobe.length) { return false; }
+	jawnosClotheslineCachePainted = 1;
+	jawnosWindowsGet(JAWNOS_CLOTHESLINE_CACHE_IDENTITY).then(function (record) {
+		// the route may have answered while the store was opening; its reply wins
+		if (jawnosClotheslineCacheLive) { return; }
+		if (!record || !(record['clothesline'] instanceof Array)) { return; }
+		// The day's flow belongs to the day it was read on: paint it only while
+		// that day still brackets now, or the rail would wear yesterday's band.
+		var flow_day = record['flow_day'];
+		var now = Date.now();
+		if (flow_day instanceof Array && Number(flow_day[0]) <= now && now <= Number(flow_day[1])
+			&& typeof clotheslineFlowSet === 'function') {
+			clotheslineFlowSet(record['flow_spans'], flow_day);
+		}
+		clotheslineHanger(record['clothesline']);
+	}).then(null, function () {});
+	return true;
+}
+
+function jawnosClotheslineCacheRemember(response) {
+	if (!response || !(response['clothesline'] instanceof Array)) { return; }
+	clearTimeout(jawnosClotheslineCacheSaveTimer);
+	jawnosClotheslineCacheSaveTimer = setTimeout(function () {
+		jawnosClotheslineCacheSaveTimer = undefined;
+		jawnosClotheslineCacheWrite(response);
+	}, JAWNOS_CLOTHESLINE_CACHE_SAVE_WAIT);
+}
+
+function jawnosClotheslineCacheWrite(response) {
+	if (typeof jawnosWindowsSave !== 'function' || typeof jawnosWindowsPublicNow !== 'function') { return; }
+	if (!jawnosWindowsPublicNow(null, { allow_private_place: true })) { return; }
+	jawnosWindowsSave(JAWNOS_CLOTHESLINE_CACHE_IDENTITY, {
+		clothesline: response['clothesline'] || [],
+		flow_spans: response['flow_spans'] || [],
+		flow_day: response['flow_day'] || [],
+		fetched_at: Date.now()
+	}).then(function () {
+		// one rail, but the store's own budget still decides when a desk's night
+		// of shells has to give way
+		if (typeof jawnosWindowsPrune === 'function') { jawnosWindowsPrune(); }
+	});
 }
 
 // The icons start under whatever the desk reserves above them: a top taskbar,

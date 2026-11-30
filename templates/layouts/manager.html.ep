@@ -94,6 +94,8 @@
 			<% my $window_effects_level = &subs::misc_setting('window_effects') || ''; %>
 			<% $window_effects_level = 'medium' if $window_effects_level eq '' || $window_effects_level eq 'on'; %>
 			<% $window_effects_level = 'medium' unless grep { $_ eq $window_effects_level } qw(off light medium maximum); %>
+			<% my $indexed_windows = &subs::misc_setting('indexed_windows') || ''; %>
+			<% $indexed_windows = 'open' unless grep { $_ eq $indexed_windows } qw(off open all); %>
 			// where the dock and the taskbar live, which of the two the search rides
 			// in, which end of the bar the start button takes, and the clock's own
 			// face: the misc settings, seeded here so the bars are laid out right
@@ -110,6 +112,8 @@
 				navbar_height: '<%= &subs::misc_setting('navbar_height') || 36 %>',
 				// the window motions: off, light, medium (the default) or maximum
 				window_effects: '<%= $window_effects_level %>',
+				// what the browser keeps of a window: off, open (the default) or all
+				indexed_windows: '<%= $indexed_windows %>',
 				// a border width whose 0 is meaningful: seed it empty when unset so the
 				// script's own default (3) applies, rather than turning 0 into 3
 				window_border: '<%= &subs::misc_setting('window_border') // '' %>',

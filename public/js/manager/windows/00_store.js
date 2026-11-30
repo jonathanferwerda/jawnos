@@ -57,6 +57,43 @@ function jawnosWindowsSupported() {
 	return !!(window.indexedDB && window.crypto && window.crypto.subtle && jawnosWindowsEncoder && jawnosWindowsDecoder);
 }
 
+// What the desk keeps of a window. The Misc "Indexed Windows" setting is one
+// of off (no window is kept or read), open (a window is kept once it has been
+// opened) or all (an appointment on the clothesline or in the view is kept as
+// soon as the view draws it, so its first press already has a picture). The
+// setting is seeded into jawnos_bar_settings by the manager layout; open is the
+// behaviour every desk had before the choice existed. The view and rail caches
+// are appointments, not windows, so they are not governed by this.
+var JAWNOS_WINDOWS_INDEX_DEFAULT = 'open';
+function jawnosWindowsIndexMode() {
+	var raw = '';
+	try {
+		if (typeof jawnos_bar_settings != 'undefined' && jawnos_bar_settings) { raw = String(jawnos_bar_settings['indexed_windows'] || ''); }
+		else if (typeof window != 'undefined' && window.jawnos_bar_settings) { raw = String(window.jawnos_bar_settings['indexed_windows'] || ''); }
+	}
+	catch (e) { raw = ''; }
+	raw = raw.toLowerCase();
+	if (raw == 'off') { return 'off'; }
+	if (raw == 'all' || raw == 'everything') { return 'all'; }
+	return JAWNOS_WINDOWS_INDEX_DEFAULT;
+}
+function jawnosWindowsIndexOn() { return jawnosWindowsIndexMode() != 'off'; }
+function jawnosWindowsIndexAll() { return jawnosWindowsIndexMode() == 'all'; }
+// The Misc select writes through /manager/configure/misc_setting and the answer
+// lands here, so a switch takes effect without a reload.
+function jawnosWindowsIndexModeApply(value) {
+	var mode = String(value || '').toLowerCase();
+	if (mode != 'off' && mode != 'all' && mode != 'everything') { mode = JAWNOS_WINDOWS_INDEX_DEFAULT; }
+	if (mode == 'everything') { mode = 'all'; }
+	try {
+		if (typeof jawnos_bar_settings == 'undefined' || !jawnos_bar_settings) { window.jawnos_bar_settings = jawnos_bar_settings = {}; }
+		jawnos_bar_settings['indexed_windows'] = mode;
+	}
+	catch (e) {}
+	if (typeof jawnosWindowsIndexChanged == 'function') { jawnosWindowsIndexChanged(); }
+	return mode;
+}
+
 // The machine's own identity and the person signed in when the page was
 // rendered. A cache from another house or another session can never be read
 // back: a scope change wipes the store and mints a new key. The build is not
@@ -319,8 +356,9 @@ function jawnosWindowsSave(identity, patch) {
 					value.identity = identity;
 					return jawnosWindowsSeal(key, value).then(function (sealed) {
 						// A window shell and preview are markup; the timeline's view
-						// (07_timeshift.js) is one JSON object of its own, so it is counted
-						// by that. A shell-only patch pays nothing for the branch.
+						// (07_timeshift.js) and the desk's rail (desk.js) are JSON objects
+						// of their own, so they are counted by that. A shell-only patch pays
+						// nothing for the branch.
 						var row = {
 							k: k,
 							iv: sealed.iv,
@@ -328,11 +366,13 @@ function jawnosWindowsSave(identity, patch) {
 							at: value.at,
 							bytes: (String(value.shell || '')).length + (String(value.preview || '')).length
 								+ (value.view ? JSON.stringify(value.view).length : 0)
+								+ (value.clothesline ? JSON.stringify(value.clothesline).length : 0)
 						};
 						// kept in the clear so a theme change can reap without opening
-						// every row; the timeline view has no theme of its own and is named
+						// every row; the timeline view and the desk's rail have no theme of
+						// their own and are named
 						if (typeof value.theme == 'string') { row.theme = value.theme; }
-						if (value.view && typeof value.app != 'string') { row.kind = 'view'; }
+						if ((value.view || value.clothesline) && typeof value.app != 'string') { row.kind = 'view'; }
 						return jawnosWindowsRowPut(row);
 					});
 				});
@@ -528,6 +568,7 @@ function jawnosWindowsHasWindow(identity) {
 
 // One window as it was last seen: its markup, and the stamp those ids wear.
 function jawnosWindowsShellCapture(win) {
+	if (!jawnosWindowsIndexOn()) { return false; }
 	if (typeof $ != 'function') { return false; }
 	var el = $(win)[0];
 	if (!el || el.nodeType !== 1 || !el.parentNode) { return false; }
@@ -567,6 +608,7 @@ function jawnosWindowsShellCapture(win) {
 // moment later, so a press's burst of frames costs one capture and a reload
 // still shows what the person was last looking at.
 function jawnosWindowsShellCaptureSoon(win, delay) {
+	if (!jawnosWindowsIndexOn()) { return false; }
 	if (typeof $ != 'function') { return false; }
 	var el = $(win)[0];
 	if (!el) { return false; }
@@ -585,6 +627,7 @@ function jawnosWindowsShellCaptureSoon(win, delay) {
 // everything else. The opener's timestamp is written into the copy so the fresh
 // render patches this same window when it lands.
 function jawnosWindowsShellRestore(app, timestamp, v) {
+	if (!jawnosWindowsIndexOn()) { return false; }
 	if (!app || !v || v.type != 'window') { return false; }
 	if (typeof windowMaker != 'function') { return false; }
 	if ($('#start_menu').hasClass('lockdown')) { return false; }

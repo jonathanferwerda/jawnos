@@ -515,11 +515,12 @@ sub action_25928 {
 	if ($app->{'name'}) {
 		&padlock_time_extender($c);
 		my $window = &centre_view_grabber({ c => $c, app => $app->{'name'}, timestamp => $timestamp, jp_report => $jp_report, source => $c->param('source') });
-		if ($c->param('source') ne 'ws') {
+		if ($c->param('source') ne 'ws' && $c->param('source') ne 'prefetch') {
 			# A hidden tab has nobody looking at it; mirroring into it was a
 			# 40-49 KB fetch and render that stole the main thread from the tab
 			# the person is actually using. Visible windows (including a second
-			# monitor) still mirror.
+			# monitor) still mirror. A prefetch is the browser's own idle warm of
+			# a window it has not opened, so it has no tab to mirror into.
 			&Websocket::send('tab', { browser_tab_id => $c->param('browser_tab_id'), not_me => 1, console => &Websocket::console_command('appointmentGrabberIfVisible', $app->{'name'}, $timestamp)});
 		}
 	#	&Websocket::send('tab', { browser_tab_id => $c->stash('browser_tab_id'), app => $app, window => $window, timestamp => $timestamp, not_me => 1 });

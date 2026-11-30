@@ -7,6 +7,7 @@
      04_act.js  - appActSync, the act panel open/close message the beat no longer carries
      05_effects.js - wobble, stretch and bounce, on the Misc Window Effects switch
      06_emerge.js  - a new window pouring out of the control that opened it
+     07_prefetch.js - an idle scan that keeps a picture of an appointment never opened
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 

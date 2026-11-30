@@ -269,6 +269,11 @@ $(document).on('change','.misc_setting', function() {
 						clotheslineHanger(wardrobe);
 					}
 				}
+				if (v.setting == 'indexed_windows' && dev == v.device) {
+					// what the browser keeps of a window: a switch must take effect
+					// now, not on the next reload
+					if (typeof jawnosWindowsIndexModeApply == 'function') { jawnosWindowsIndexModeApply(v.value); }
+				}
 				if ($('#' + object)) {
 					$('#' + object).css({'background-color': value});
 				}

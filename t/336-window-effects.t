@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows/05_effects.js public/js/manager/windows/02_fit.js public/js/manager/windows/03_stack.js public/js/manager/windows.js public/js/manager/taskbar_edit.js public/css/manager.css templates/configure/misc_setting_list.html.ep templates/layouts/manager.html.ep public/js/manager/taskbar/01_inputs.js perl/help/topics_configure.pl
+# tests-for: public/js/manager/windows/05_effects.js public/js/manager/windows/02_fit.js public/js/manager/windows/03_stack.js public/js/manager/windows.js public/js/manager/taskbar_edit.js public/css/manager.css templates/configure/misc_setting_list.html.ep templates/layouts/manager.html.ep public/js/manager/taskbar/01_inputs.js public/js/manager/configure/03_platform_misc.js perl/help/topics_configure.pl
 # covers:    the desk's window effects - a soft-sheet lean while dragging, a
 #            stretch into the half or the whole screen, a bounce out and back
 #            (into the window's own tile when it has one), a settle from the
@@ -27,6 +27,7 @@ my $css      = read_file("$root/public/css/manager.css");
 my $misc     = read_file("$root/templates/configure/misc_setting_list.html.ep");
 my $layout   = read_file("$root/templates/layouts/manager.html.ep");
 my $inputs   = read_file("$root/public/js/manager/taskbar/01_inputs.js");
+my $misc_js  = read_file("$root/public/js/manager/configure/03_platform_misc.js");
 my $help     = read_file("$root/perl/help/topics_configure.pl");
 
 # --- one level, visible in Misc ---------------------------------------------
@@ -533,5 +534,23 @@ like($stack, qr/if \(jawnosAppTeardown\[app\]\) \{ jawnosAppTeardown\[app\]\(\);
 	'and only when the app registered a hook');
 like($stack, qr/app == 'twirl'/, 'the legacy branches are still there');
 like($stack, qr/app == 'travel'/, 'including Travel, which predates the registry');
+
+# --- Indexed Windows, beside Window Effects ----------------------------------
+like($misc, qr/setting="indexed_windows" device="/,
+	'the Misc panel carries an Indexed Windows selector');
+like($misc, qr/<option value="off"/, 'with Off');
+like($misc, qr/<option value="open"/, 'On open');
+like($misc, qr/<option value="all"/, 'and Everything');
+like($misc, qr/What the browser keeps of a window/, 'and a note saying what each keeps');
+like($layout, qr/\$indexed_windows = 'open' unless grep \{ \$_ eq \$indexed_windows \} qw\(off open all\);/,
+	'the layout falls back to On open for a missing or unknown value');
+like($layout, qr/indexed_windows: '<%= \$indexed_windows %>'/,
+	'and seeds the mode into jawnos_bar_settings');
+like($misc_js, qr/if \(v\.setting == 'indexed_windows' && dev == v\.device\)/,
+	'a change to the selector is noticed at once');
+like($misc_js, qr/jawnosWindowsIndexModeApply\(v\.value\)/,
+	'through the mode setter');
+like($help, qr/Indexed Windows, beside it, chooses what the browser keeps/,
+	'the help topic explains the new choice');
 
 done_testing();

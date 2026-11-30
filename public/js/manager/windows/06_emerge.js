@@ -1415,6 +1415,7 @@ function jawnosEmergePreviewPrune() {
 }
 
 function jawnosEmergePreviewSave(record, el) {
+	if (typeof jawnosWindowsIndexOn == 'function' && !jawnosWindowsIndexOn()) { return Promise.resolve(); }
 	if (!record || !record.app || record.app == 'Denied' || typeof jawnosWindowsSave != 'function') { return Promise.resolve(); }
 	// A private place itself is kept; a live private grant, a private app, or a
 	// media app showing a fingerprint-unlocked private album is refused. The
@@ -1451,9 +1452,12 @@ function jawnosEmergePreviewParse(html) {
 // was away left another dressing's records behind, so they are reaped before
 // the load; the memory map holds the newest desk of apps, within its own budget.
 function jawnosEmergePreviewLoad() {
+	if (typeof jawnosWindowsIndexOn == 'function' && !jawnosWindowsIndexOn()) { return; }
 	var theme = jawnosEmergeThemeNow();
 	var load = function () {
 		jawnosEmergePreviewAll().then(function (rows) {
+			// the switch may have gone off while the store was opening
+			if (typeof jawnosWindowsIndexOn == 'function' && !jawnosWindowsIndexOn()) { return; }
 			rows.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
 			var held = 0;
 			var loaded = 0;
@@ -1520,7 +1524,28 @@ function jawnosEmergePreviewSanitize(node) {
 // Keep the app's settled window as the next press's picture. The clone is taken
 // after the open's motion is over, so the copy never competes with the frame it
 // is made from.
+// The memory map keeps the most recently used, like the store does: by count,
+// and by the markup it is holding, so a handful of big windows cannot crowd out
+// the rest of the desk. A prefetched window (07_prefetch.js) is kept the same
+// way, so the prediction and the press agree on one budget.
+function jawnosEmergePreviewKeep(app, node, html, theme, at) {
+	jawnosEmergePreviews[app] = { node: node, html: html, at: at, theme: theme };
+	var apps = [];
+	for (var key in jawnosEmergePreviews) {
+		if (jawnosEmergePreviews.hasOwnProperty(key)) { apps.push(key); }
+	}
+	apps.sort(function (a, b) { return (jawnosEmergePreviews[a].at || 0) - (jawnosEmergePreviews[b].at || 0); });
+	var held = 0;
+	for (var s = 0; s < apps.length; s++) { held += (jawnosEmergePreviews[apps[s]].html || '').length; }
+	for (var cut = 0; cut < apps.length; cut++) {
+		var over_count = (apps.length - cut) > JAWNOS_EMERGE_PREVIEW_APPS;
+		if (!over_count && held <= JAWNOS_EMERGE_PREVIEW_MEMORY) { break; }
+		held -= (jawnosEmergePreviews[apps[cut]].html || '').length;
+		delete jawnosEmergePreviews[apps[cut]];
+	}
+}
 function jawnosEmergePreviewCapture(win) {
+	if (typeof jawnosWindowsIndexOn == 'function' && !jawnosWindowsIndexOn()) { return false; }
 	if (typeof document == 'undefined' || !document.body) { return false; }
 	// The window itself is kept for the next reload whether or not a picture is
 	// drawn: a desk with the motions off still wants its windows back at once.
@@ -1547,23 +1572,7 @@ function jawnosEmergePreviewCapture(win) {
 	try { html = node.outerHTML || ''; } catch (e) { html = ''; }
 	var at = Date.now();
 	var theme = jawnosEmergeThemeNow();
-	jawnosEmergePreviews[app] = { node: node, html: html, at: at, theme: theme };
-	// memory keeps the most recently used, like the store does: by count, and by
-	// the markup it is holding, so a handful of big windows cannot crowd out the
-	// rest of the desk
-	var apps = [];
-	for (var key in jawnosEmergePreviews) {
-		if (jawnosEmergePreviews.hasOwnProperty(key)) { apps.push(key); }
-	}
-	apps.sort(function (a, b) { return (jawnosEmergePreviews[a].at || 0) - (jawnosEmergePreviews[b].at || 0); });
-	var held = 0;
-	for (var s = 0; s < apps.length; s++) { held += (jawnosEmergePreviews[apps[s]].html || '').length; }
-	for (var cut = 0; cut < apps.length; cut++) {
-		var over_count = (apps.length - cut) > JAWNOS_EMERGE_PREVIEW_APPS;
-		if (!over_count && held <= JAWNOS_EMERGE_PREVIEW_MEMORY) { break; }
-		held -= (jawnosEmergePreviews[apps[cut]].html || '').length;
-		delete jawnosEmergePreviews[apps[cut]];
-	}
+	jawnosEmergePreviewKeep(app, node, html, theme, at);
 	if (html && html.length <= JAWNOS_EMERGE_PREVIEW_BYTES) {
 		jawnosEmergePreviewSave({ app: app, html: html, at: at, theme: theme }, win).then(jawnosEmergePreviewPrune, function () {});
 	}
@@ -1737,6 +1746,7 @@ function jawnosEmergePreviewThemeReset() {
 // is created after the shadow is attached: a failure there would leave the host
 // with an empty shadow, and the fallback would be light DOM it hides.
 function jawnosEmergePreviewBuild(origin, host) {
+	if (typeof jawnosWindowsIndexOn == 'function' && !jawnosWindowsIndexOn()) { return false; }
 	origin = origin || {};
 	if (!host || !host.attachShadow || !origin.app) { return false; }
 	var snapshot = jawnosEmergePreviews[origin.app];
@@ -1816,6 +1826,7 @@ function jawnosEmergePreviewBuild(origin, host) {
 var JAWNOS_EMERGE_PREVIEW_SWEEP = 20000;
 
 function jawnosEmergePreviewSweep() {
+	if (typeof jawnosWindowsIndexOn == 'function' && !jawnosWindowsIndexOn()) { return false; }
 	if (typeof document == 'undefined' || !document.querySelectorAll) { return false; }
 	if (typeof jawnosWindowEffectsOn == 'function' && !jawnosWindowEffectsOn()) { return false; }
 	var winds = document.querySelectorAll('.wind');
@@ -1975,6 +1986,12 @@ function jawnosWindowEmergeGhostStart(origin) {
 	var ghost = { el: el, chrome: chrome, app: origin.app || '', origin: origin, to: to, timer: null, openAnim: null, chromeAnim: null, win: null, waited: 0, at: Date.now(), poured: !el.animate, armed: false, armTimer: null, pourTimer: null, scope: el.jawnosEmergeScope || null, pressables: el.jawnosEmergePressables || [] };
 	document.body.appendChild(el);
 	jawnosWindowEmergeGhost = ghost;
+
+	// The picture is the app's own last window, and its clocks were right when it
+	// was taken. Run the appointment chron as the animation takes the screen, so
+	// a relative time in it ("in 3m", "2h ago") reads this second; the chron's
+	// walk reaches the preview's closed shadow through the scope kept on the host.
+	if (typeof appointment_chron == 'function') { appointment_chron(); }
 
 	// The waiting preview takes the pointer so a press on it can be one of two
 	// things: a dismissal, or a press meant for the window's own controls.

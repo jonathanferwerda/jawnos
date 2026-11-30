@@ -166,6 +166,9 @@ function graphicalize(respons) {
 	// the rail's band is only known once it has hung, so the desk's icons take
 	// their place under it after it does
 	if (layout == 'desk' && typeof deskPosition == 'function') { deskPosition(); }
+	// With Indexed Windows on Everything, an appointment on the rail or in this
+	// view that has never been opened can still have its prediction ready.
+	if (typeof jawnosWindowsPrefetchStart == 'function') { jawnosWindowsPrefetchStart(); }
 }
 
 var page_number = 0;

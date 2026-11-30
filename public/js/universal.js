@@ -127,13 +127,31 @@ function jawnos_tick_register(name, fn) {
 // that actually moved.
 var jawnosChronNodes = null;
 function jawnosChronDirty() { jawnosChronNodes = null; }
+// The roots the clock paints. A predicted window is a closed shadow tree, so a
+// document lookup cannot see its clock; the press preview keeps the scope it
+// built on the host, and walking that scope as well is what lets the picture
+// read its relative times on this second instead of the second it was taken.
+function jawnosChronRoots() {
+	var roots = [];
+	if (typeof document == 'undefined') { return roots; }
+	roots.push(document);
+	if (!document.querySelectorAll) { return roots; }
+	var ghosts = document.querySelectorAll('.jawnos_emerge_ghost');
+	for (var g = 0; g < ghosts.length; g++) {
+		if (ghosts[g] && ghosts[g].jawnosEmergeScope) { roots.push(ghosts[g].jawnosEmergeScope); }
+	}
+	return roots;
+}
 function jawnosChronNodeList() {
 	if (jawnosChronNodes) { return jawnosChronNodes; }
 	var nodes = [];
-	$('.since, .time').each(function(i, el) {
-		var j = $(el);
-		nodes.push({ j: j, app: j.closest('.wind').attr('app') || '' });
-	});
+	var roots = jawnosChronRoots();
+	for (var r = 0; r < roots.length; r++) {
+		$(roots[r]).find('.since, .time').each(function(i, el) {
+			var j = $(el);
+			nodes.push({ j: j, app: j.closest('.wind').attr('app') || '' });
+		});
+	}
 	jawnosChronNodes = nodes;
 	return nodes;
 }

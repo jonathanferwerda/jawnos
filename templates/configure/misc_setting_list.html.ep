@@ -199,6 +199,19 @@
 		</select>
 	</div>
 	<p class="cfg-note"><%= &subs::ui('How strongly windows move: the lean while a window is dragged, the stretch into a half or the whole screen, the bounce as it leaves or returns, and the kick when it is pinned. Off is a still desk; Maximum is the full jiggle.') %></p>
+	<%# Indexed Windows: what the browser keeps of a window, so a reload paints it
+	    before the server answers and a press has a prediction to grow from. %>
+	<% my $index_stored = &subs::setting_grabber({ app => 'misc', setting => 'indexed_windows', device => $dev }) || ''; %>
+	<% my $index_mode = ($index_stored eq 'off' || $index_stored eq 'all') ? $index_stored : 'open'; %>
+	<div class="cfg-row">
+		<label><b><%= &subs::ui('Indexed Windows') %></b></label>
+		<select class="misc_setting" setting="indexed_windows" device="<%= $dev %>">
+			<option value="off" <% if ($index_mode eq 'off') { %>selected="selected"<% } %>><%= &subs::ui('Off') %></option>
+			<option value="open" <% if ($index_mode eq 'open') { %>selected="selected"<% } %>><%= &subs::ui('On open') %></option>
+			<option value="all" <% if ($index_mode eq 'all') { %>selected="selected"<% } %>><%= &subs::ui('Everything') %></option>
+		</select>
+	</div>
+	<p class="cfg-note"><%= &subs::ui('What the browser keeps of a window: Off keeps and reads none, On open keeps each window once it has been opened, and Everything also keeps one for each appointment on the clothesline or in the view, so a window that has never been opened still has a prediction ready.') %></p>
 	<div class="cfg-row">
 		<label><b>Texture</b></label>
 		<% my $current_texture = $active_theme
