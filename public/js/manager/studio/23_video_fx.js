@@ -16,6 +16,7 @@ var STUDIO_VIDEO_FX_MAX_COUNT = 3600;
 var STUDIO_VIDEO_FX_MAX_FEATHER = 1024;
 var STUDIO_VIDEO_FX_MODES = ['fit', 'fill', 'stretch'];
 var STUDIO_VIDEO_FX_DIRECTIONS = ['left', 'right', 'up', 'down'];
+var STUDIO_VIDEO_FX_BROWSER_STATUS = 'The browser is showing the colour and geometry approximation; timeline effects need the video engine';
 
 var studioVideoFxBuilt = false;
 var studioVideoFxLastStatus = '';
@@ -176,6 +177,175 @@ function studioVideoFxBuildPlan(state) {
 // accepted for that call shape, but the FX are per preview, not per source.
 function studioVideoEnginePlanExtras(source) {
 	return studioVideoFxBuildPlan(studioVideoFxReadState());
+}
+
+// --- the browser fallback ----------------------------------------------------
+// When the engine is unavailable the browser approximates the colour and
+// geometry rows with CSS. The timeline rows (freeze, crossfade and wipe) need
+// two frames or the previous one, so they are omitted and left to the engine.
+//
+// The helper is pure: it accepts a rack state ({ values, enabled }) or a plan
+// ({ geometry, inserts, timeline }) and returns a map of CSS properties. A
+// synthetic plan is how a colour insert reaches it, because the rack still has
+// no colour controls of its own.
+//
+// The controls are the engine's natural units (engine/crates/jawn-video/src/
+// plan.rs): grayscale mix 0..100, brightness level -255..255, contrast and
+// saturation amount -100..100, hue degrees -180..180, blur radius 0..64.
+// sharpen, vignette, grain and color_balance have no faithful CSS equivalent,
+// so they are omitted rather than replaced by a filter that looks different.
+function studioVideoFxBrowserRounded(value) {
+	var fixed = value.toFixed(3);
+	if (fixed.indexOf('.') >= 0) {
+		fixed = fixed.replace(/0+$/, '').replace(/\.$/, '');
+	}
+	return fixed;
+}
+
+// Crop is a rectangle in the source's pixels; clip-path wants percentages of
+// the element. The frame is the video's intrinsic size when it is known; with
+// no frame the crop is measured against its own far edge, so an origin-anchored
+// crop clips nothing and no frame size is guessed.
+function studioVideoFxBrowserCrop(controls, frame) {
+	var max = STUDIO_VIDEO_FX_MAX_DIMENSION;
+	var x = studioVideoFxNumber(controls.x, 0, 0, max);
+	var y = studioVideoFxNumber(controls.y, 0, 0, max);
+	var width = studioVideoFxNumber(controls.width, 640, 1, max);
+	var height = studioVideoFxNumber(controls.height, 360, 1, max);
+	var frameWidth = (frame && parseInt(frame.width, 10) > 0) ? parseInt(frame.width, 10) : (x + width);
+	var frameHeight = (frame && parseInt(frame.height, 10) > 0) ? parseInt(frame.height, 10) : (y + height);
+	if (frameWidth > max) { frameWidth = max; }
+	if (frameHeight > max) { frameHeight = max; }
+	if (x > frameWidth) { x = frameWidth; }
+	if (y > frameHeight) { y = frameHeight; }
+	if (width > frameWidth - x) { width = frameWidth - x; }
+	if (height > frameHeight - y) { height = frameHeight - y; }
+	var top = (y / frameHeight) * 100;
+	var right = ((frameWidth - x - width) / frameWidth) * 100;
+	var bottom = ((frameHeight - y - height) / frameHeight) * 100;
+	var left = (x / frameWidth) * 100;
+	if (top < 0) { top = 0; }
+	if (right < 0) { right = 0; }
+	if (bottom < 0) { bottom = 0; }
+	if (left < 0) { left = 0; }
+	return 'inset(' + studioVideoFxBrowserRounded(top) + '% '
+		+ studioVideoFxBrowserRounded(right) + '% '
+		+ studioVideoFxBrowserRounded(bottom) + '% '
+		+ studioVideoFxBrowserRounded(left) + '%)';
+}
+
+function studioVideoFxBrowserStyle(stateOrPlan, frame) {
+	var plan = (stateOrPlan && (stateOrPlan.values || stateOrPlan.enabled))
+		? studioVideoFxBuildPlan(stateOrPlan)
+		: (stateOrPlan || {});
+	var style = { filter: '', clipPath: '', objectFit: '', transform: '' };
+	var filters = [];
+	var geometryTransforms = [];
+	var colourTransforms = [];
+
+	var geometry = (plan.geometry && plan.geometry.ops) || [];
+	for (var i = 0; i < geometry.length; i++) {
+		var op = geometry[i] || {};
+		var controls = op.controls || {};
+		if (op.name === 'crop') {
+			style.clipPath = studioVideoFxBrowserCrop(controls, frame);
+		}
+		else if (op.name === 'scale') {
+			var mode = studioVideoFxChoice(controls.mode, STUDIO_VIDEO_FX_MODES, 'fit');
+			style.objectFit = (mode === 'fit') ? 'contain' : ((mode === 'fill') ? 'cover' : 'fill');
+		}
+		else if (op.name === 'rotate') {
+			var turns = studioVideoFxTurns(controls.turns, 0);
+			if (turns) { geometryTransforms.push('rotate(' + (turns * 90) + 'deg)'); }
+		}
+	}
+
+	var inserts = plan.inserts || [];
+	for (var j = 0; j < inserts.length; j++) {
+		var insert = inserts[j] || {};
+		if (insert.bypass) { continue; }
+		var knobs = insert.controls || {};
+		if (insert.name === 'grayscale') {
+			filters.push('grayscale(' + studioVideoFxNumber(knobs.mix, 100, 0, 100) + '%)');
+		}
+		else if (insert.name === 'brightness') {
+			var factor = 1 + (studioVideoFxNumber(knobs.level, 0, -255, 255) / 255);
+			if (factor < 0) { factor = 0; }
+			filters.push('brightness(' + studioVideoFxBrowserRounded(factor * 100) + '%)');
+		}
+		else if (insert.name === 'contrast') {
+			filters.push('contrast(' + (100 + studioVideoFxNumber(knobs.amount, 0, -100, 100)) + '%)');
+		}
+		else if (insert.name === 'saturation') {
+			filters.push('saturate(' + (100 + studioVideoFxNumber(knobs.amount, 0, -100, 100)) + '%)');
+		}
+		else if (insert.name === 'hue') {
+			filters.push('hue-rotate(' + studioVideoFxNumber(knobs.degrees, 0, -180, 180) + 'deg)');
+		}
+		else if (insert.name === 'blur') {
+			filters.push('blur(' + studioVideoFxNumber(knobs.radius, 0, 0, 64) + 'px)');
+		}
+		else if (insert.name === 'mirror') {
+			colourTransforms.push('scaleX(-1)');
+		}
+		// sharpen, vignette, grain and color_balance: omitted, never faked.
+	}
+
+	style.filter = filters.join(' ');
+	// The engine applies geometry before its inserts, so the mirror (an insert)
+	// is the leftmost CSS function and the rotate runs first.
+	style.transform = colourTransforms.concat(geometryTransforms).join(' ');
+	return style;
+}
+
+// The monitor videos are the camera and take previews; the engine hides them
+// while its canvas paints. Applying the style to all of them means a camera
+// that appears later already carries the approximation.
+function studioVideoFxBrowserMonitors() {
+	var monitors = [];
+	if (typeof document === 'undefined') { return monitors; }
+	if (document.querySelectorAll) {
+		var list = document.querySelectorAll('#studio_video_monitor, [id^="studio_video_monitor_"]');
+		for (var i = 0; i < list.length; i++) { monitors.push(list[i]); }
+		return monitors;
+	}
+	if (!document.getElementById) { return monitors; }
+	var plain = document.getElementById('studio_video_monitor');
+	if (plain) { monitors.push(plain); }
+	for (var ch = 1; ch <= 32; ch++) {
+		var node = document.getElementById('studio_video_monitor_' + ch);
+		if (node) { monitors.push(node); }
+	}
+	return monitors;
+}
+
+function studioVideoFxBrowserApply(state) {
+	var monitors = studioVideoFxBrowserMonitors();
+	for (var i = 0; i < monitors.length; i++) {
+		var node = monitors[i];
+		if (!node || !node.style) { continue; }
+		var style = studioVideoFxBrowserStyle(state, {
+			width: node.videoWidth, height: node.videoHeight
+		});
+		node.style.filter = style.filter;
+		node.style.clipPath = style.clipPath;
+		node.style.objectFit = style.objectFit;
+		node.style.transform = style.transform;
+	}
+}
+
+// The engine paints the program itself, so a preview that starts must not keep
+// the browser's approximation underneath it.
+function studioVideoFxBrowserClear() {
+	var monitors = studioVideoFxBrowserMonitors();
+	for (var i = 0; i < monitors.length; i++) {
+		var node = monitors[i];
+		if (!node || !node.style) { continue; }
+		node.style.filter = '';
+		node.style.clipPath = '';
+		node.style.objectFit = '';
+		node.style.transform = '';
+	}
 }
 
 // --- the controls ------------------------------------------------------------
@@ -405,7 +575,10 @@ function studioVideoFxApply(source) {
 	var running = (typeof studioVideoEngineRunning !== 'undefined') && studioVideoEngineRunning;
 	var current = source || studioVideoFxCurrentSource();
 	if (!running || !current || typeof studioVideoEngineStart !== 'function') {
-		studioVideoFxStatus(studioVideoFxText('FX saved for the next preview'));
+		// No engine applies the plan, so the camera preview shows the colour and
+		// geometry approximation and the values still wait for the next start.
+		studioVideoFxBrowserApply(state);
+		studioVideoFxStatus(studioVideoFxText(STUDIO_VIDEO_FX_BROWSER_STATUS));
 		return false;
 	}
 	// The restart rebuilds the engine's broadcast sink, and the stop hook below
@@ -416,9 +589,12 @@ function studioVideoFxApply(source) {
 	if (typeof studioVideoEngineStop === 'function') { studioVideoEngineStop(); }
 	var started = studioVideoEngineStart(current, null);
 	if (!started) {
-		studioVideoFxStatus(studioVideoFxText('The video engine refused this preview'));
+		studioVideoFxBrowserApply(state);
+		studioVideoFxStatus(studioVideoFxText(STUDIO_VIDEO_FX_BROWSER_STATUS));
 		return false;
 	}
+	// The engine is painting now; drop the fallback so it cannot show through.
+	studioVideoFxBrowserClear();
 	// Give the engine a moment to bind its new broadcast sink, then reopen only
 	// a viewer the person already had. A plain preview stop never reaches here,
 	// and a preview already stopped again leaves the viewer closed.

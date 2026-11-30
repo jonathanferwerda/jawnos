@@ -1,9 +1,10 @@
-# tests-for: public/js/manager/studio/23_video_fx.js
+# tests-for: public/js/manager/studio/23_video_fx.js public/js/manager/studio/21_video_engine.js
 # covers:    The Video panel's geometry/timeline FX rack: the controls built into
 #            the empty #studio_video_fx container, the enable toggles, the exact
 #            engine wire names and controls, stage omission, the Apply restart of
-#            the current source and its broadcast viewer reopen, and clamping of
-#            invalid control values.
+#            the current source and its broadcast viewer reopen, clamping of
+#            invalid control values, and the browser fallback that maps colour
+#            and geometry to CSS while omitting the timeline.
 
 use strict;
 use warnings;
@@ -55,7 +56,11 @@ like($fx, qr/function studioVideoFxTurns\(/, 'quarter turns wrap modulo four');
 like($fx, qr/function studioVideoFxChoice\(/, 'mode and direction are restricted to accepted values');
 like($fx, qr/studioVideoEngineStop\(\)/, 'Apply stops the current preview');
 like($fx, qr/studioVideoEngineStart\(current, null\)/, 'Apply restarts the current source');
-like($fx, qr/FX saved for the next preview/, 'Apply waits for the next start when no preview runs');
+like($fx, qr/function studioVideoFxBrowserStyle\(/, 'a pure helper maps a plan to browser CSS');
+like($fx, qr/function studioVideoFxBrowserApply\(/, 'the fallback paints the camera preview');
+like($fx, qr/function studioVideoFxBrowserClear\(/, 'a started engine clears the fallback');
+like($fx, qr/The browser is showing the colour and geometry approximation[\s\S]*?timeline effects need the video engine/,
+	'Apply says the browser is approximating and the timeline needs the engine');
 
 # --- Apply reopens the broadcast viewer it had -------------------------------
 like($fx, qr/var watching = [\s\S]*?studioVideoBroadcastRunning[\s\S]*?studioVideoBroadcastSocket/,
@@ -117,6 +122,14 @@ Object.defineProperty(El.prototype, 'id', {
 
 var host = new El('div');
 host.id = 'studio_video_fx';
+
+// A camera preview the fallback paints. A real monitor carries its intrinsic
+// size; this stands in for a 640x360 camera so crop percentages are exact.
+var monitor = new El('video');
+monitor.id = 'studio_video_monitor';
+monitor.videoWidth = 640;
+monitor.videoHeight = 360;
+host.appendChild(monitor);
 
 function findById(node, id) {
   if (!node) { return null; }
@@ -281,6 +294,92 @@ check('quarter turns wrap like the engine', function () {
   return plan().geometry.ops[2].controls.turns === 3;
 });
 
+// --- the pure browser-style helper -------------------------------------------
+check('an empty plan is the identity style', function () {
+  return eq(sandbox.studioVideoFxBrowserStyle({}),
+    { filter: '', clipPath: '', objectFit: '', transform: '' });
+});
+check('colour inserts map to CSS filters', function () {
+  var style = sandbox.studioVideoFxBrowserStyle({ inserts: [
+    { name: 'grayscale', controls: { mix: 50 } },
+    { name: 'brightness', controls: { level: -255 } },
+    { name: 'contrast', controls: { amount: 50 } },
+    { name: 'saturation', controls: { amount: -100 } },
+    { name: 'hue', controls: { degrees: 90 } },
+    { name: 'blur', controls: { radius: 4 } },
+    { name: 'mirror', controls: {} }
+  ] });
+  return style.filter === 'grayscale(50%) brightness(0%) contrast(150%) saturate(0%) hue-rotate(90deg) blur(4px)'
+    && style.transform === 'scaleX(-1)';
+});
+check('a bypassed insert is skipped', function () {
+  var style = sandbox.studioVideoFxBrowserStyle({ inserts: [
+    { name: 'grayscale', controls: { mix: 100 }, bypass: true },
+    { name: 'mirror', controls: {}, bypass: true },
+    { name: 'brightness', controls: { level: 0 } }
+  ] });
+  return style.filter === 'brightness(100%)' && style.transform === '';
+});
+check('effects without a faithful CSS equivalent are omitted', function () {
+  var style = sandbox.studioVideoFxBrowserStyle({ inserts: [
+    { name: 'sharpen', controls: { amount: 100, radius: 2 } },
+    { name: 'vignette', controls: { amount: 100, radius: 50 } },
+    { name: 'grain', controls: { amount: 100, size: 2 } },
+    { name: 'color_balance', controls: { low: 10, mid: 20, high: 30 } }
+  ] });
+  return style.filter === '' && style.transform === '';
+});
+check('geometry maps to clip-path, object-fit and rotate', function () {
+  var style = sandbox.studioVideoFxBrowserStyle({ geometry: { ops: [
+    { name: 'crop', controls: { x: 100, y: 50, width: 200, height: 100 } },
+    { name: 'scale', controls: { width: 1280, height: 720, mode: 'fill' } },
+    { name: 'rotate', controls: { turns: 1 } }
+  ] } }, { width: 400, height: 200 });
+  return style.clipPath === 'inset(25% 25% 25% 25%)'
+    && style.objectFit === 'cover'
+    && style.transform === 'rotate(90deg)'
+    && style.filter === '';
+});
+check('an enabled rack state maps through the same helper', function () {
+  var style = sandbox.studioVideoFxBrowserStyle({
+    enabled: { crop: true, scale: true, rotate: true },
+    values: {
+      crop: { x: 0, y: 0, width: 320, height: 180 },
+      scale: { width: 1280, height: 720, mode: 'stretch' },
+      rotate: { turns: 3 }
+    }
+  }, { width: 640, height: 360 });
+  return style.clipPath === 'inset(0% 50% 50% 0%)'
+    && style.objectFit === 'fill'
+    && style.transform === 'rotate(270deg)';
+});
+check('timeline ops are omitted from the browser style', function () {
+  var style = sandbox.studioVideoFxBrowserStyle({ timeline: { ops: [
+    { name: 'freeze', controls: { frames: 3 } },
+    { name: 'crossfade', controls: { duration: 12 } },
+    { name: 'wipe', controls: { direction: 'left', feather: 4, duration: 12 } }
+  ] } });
+  return style.filter === '' && style.clipPath === ''
+    && style.objectFit === '' && style.transform === '';
+});
+check('mirror and rotate compose with the mirror outermost', function () {
+  var style = sandbox.studioVideoFxBrowserStyle({
+    geometry: { ops: [{ name: 'rotate', controls: { turns: 3 } }] },
+    inserts: [{ name: 'mirror', controls: {} }]
+  });
+  return style.transform === 'scaleX(-1) rotate(270deg)';
+});
+
+// --- Apply's engine and fallback paths ---------------------------------------
+setValue('crop', 'x', 0);
+setValue('crop', 'y', 0);
+setValue('crop', 'width', 320);
+setValue('crop', 'height', 180);
+setValue('scale', 'width', 1280);
+setValue('scale', 'height', 720);
+setValue('scale', 'mode', 'fit');
+setValue('rotate', 'turns', 1);
+
 var stopCalls = 0, startCalls = 0, startSource = null, startPlan = null;
 sandbox.studioVideoEngineStop = function () { stopCalls++; };
 sandbox.studioVideoEngineStart = function (source) {
@@ -290,13 +389,17 @@ sandbox.studioVideoEngineStart = function (source) {
   return true;
 };
 sandbox.studioVideoEngineRunning = false;
-check('Apply with no preview stores the values for the next start', function () {
+check('Apply without an engine paints the browser approximation', function () {
   var applied = sandbox.studioVideoFxApply({ kind: 'test' });
   return applied === false && stopCalls === 0 && startCalls === 0
-    && /next preview/i.test(sandbox.studioVideoFxLastStatus);
+    && /browser/i.test(sandbox.studioVideoFxLastStatus)
+    && /timeline/i.test(sandbox.studioVideoFxLastStatus)
+    && monitor.style.clipPath === 'inset(0% 50% 50% 0%)'
+    && monitor.style.objectFit === 'contain'
+    && monitor.style.transform === 'rotate(90deg)'
+    && monitor.style.filter === '';
 });
 
-setValue('crop', 'width', 320);
 sandbox.studioVideoEngineRunning = true;
 check('Apply restarts the current source with the new plan', function () {
   var applied = sandbox.studioVideoFxApply({ kind: 'take', src: '/manager/studio/take_file?id=1' });
@@ -304,6 +407,10 @@ check('Apply restarts the current source with the new plan', function () {
     && eq(startSource, { kind: 'take', src: '/manager/studio/take_file?id=1' })
     && startPlan.geometry.ops[0].controls.width === 320
     && startPlan.timeline.ops.length === 3;
+});
+check('a started engine clears the browser approximation', function () {
+  return monitor.style.clipPath === '' && monitor.style.objectFit === ''
+    && monitor.style.transform === '' && monitor.style.filter === '';
 });
 
 var failed = 0;

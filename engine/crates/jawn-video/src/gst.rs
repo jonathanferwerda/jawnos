@@ -42,8 +42,10 @@ const PIPELINE: &str = "filesrc name=src ! decodebin ! videoconvert \
 /// The decode shape is fixed at construction: the caller gives the width,
 /// height and frame rate, usually from [`GstSource::probe`]. The source is
 /// open-ended in the [`Source`] sense (`frame_count: None`); the file's end
-/// returns `Ok(None)`. Dropping the source sets the pipeline to `NULL`, which
-/// stops every element and its threads.
+/// returns `Ok(None)`. A seek is a flushing `KEY_UNIT` seek on the pipeline, so
+/// the next sample comes from the keyframe at or before the target. Dropping
+/// the source sets the pipeline to `NULL`, which stops every element and its
+/// threads.
 pub struct GstSource {
     pipeline: gst::Pipeline,
     appsink: AppSink,
@@ -283,6 +285,27 @@ impl Source for GstSource {
             frame_count: None,
         }
     }
+
+    /// Flush and seek the pipeline to `pts_ns`.
+    ///
+    /// `FLUSH` discards the queued samples from the old position and
+    /// `KEY_UNIT` lands on the nearest decodable keyframe, so the next pull
+    /// returns a frame at or shortly after the target. The frame index is
+    /// restored to the target so the derived `pts` follows the seek; a target
+    /// at or before zero restarts from the beginning.
+    fn seek_to(&mut self, pts_ns: i64) -> Result<(), SourceError> {
+        let target = pts_ns.max(0);
+        let position = gst::ClockTime::from_nseconds(target as u64);
+        self.pipeline
+            .seek_simple(
+                gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
+                position,
+            )
+            .map_err(|error| SourceError::Io(format!("GStreamer could not seek: {error}")))?;
+        self.index = self.fps.index_at_pts_ns(target);
+        self.finished = false;
+        Ok(())
+    }
 }
 
 impl Drop for GstSource {
@@ -357,5 +380,14 @@ mod tests {
             let error = fraction_to_rate(numerator, denominator).expect_err("no usable rate");
             assert!(matches!(error, SourceError::InvalidConfig(_)));
         }
+    }
+
+    #[test]
+    fn the_source_trait_exposes_a_seek_the_worker_can_use() {
+        // Compile-only: building a real pipeline needs a file and the
+        // GStreamer plugins, so this pins the trait signature the worker calls
+        // during a backward re-anchor or a decoder restart.
+        let _seek: fn(&mut GstSource, i64) -> Result<(), SourceError> =
+            <GstSource as Source>::seek_to;
     }
 }

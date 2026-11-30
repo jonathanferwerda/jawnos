@@ -1,10 +1,13 @@
 # Video engine — a native picture path for Studio, Music and the house
 
-> **Status:** groundwork and Phase 0 measured, 2026-11-29. The first layer is in
-> the tree as `engine/crates/jawn-video`: an RGBA frame, an `Effect` trait, a
-> `Pipeline` and three effects, with unit tests. Nothing decodes, encodes, draws
-> to a GPU or reaches the network yet. The browser paths described in §2 remain
-> the only working ones. Phase 0's numbers and the backend decision are in
+> **Status:** Phase 0 measured and Phase 1 implemented, 2026-11-30. The engine
+> (`engine/crates/jawn-video`) now decodes through ffmpeg or optional GStreamer,
+> applies one ordered effect, geometry and timeline chain, composites an overlay,
+> records the program to a file, and streams a preview and program over loopback
+> and the signed peer rail. The browser remains the fallback: it still owns the
+> camera/screen take and now approximates the colour and geometry rows with CSS
+> when the engine is unavailable. Phase 2 (Music playback over MSE/fMP4) is next
+> and not started. Phase 0's numbers and backend decision are in
 > `docs/video-engine-phase0.md`.
 >
 > **Entry point:** this document is the design and the measurement plan. The
@@ -67,7 +70,8 @@ wraps it in `MediaRecorder`, and stores the resulting `Blob` on the take:
 
 So Studio's *video* is a WebM blob with a browser-owned clock. The audio in it
 can be processed by the browser's WebAudio graph, but the picture never enters
-the Rust engine. This is the gap Phase 1 closes.
+the Rust engine. This is the gap Phase 1 closed for the engine preview; the
+browser take remains the fallback.
 
 ### 2.2 Music plays video through the browser's `<video>`
 
@@ -353,6 +357,11 @@ Audio is the master. Video follows.
   current master is later than the frame's end by more than one frame, drop it
   and advance; if the master is ahead by less than a frame, hold the previous
   frame. Never sleep for a frame duration without re-reading the master.
+- A **backward jump** in the master is a seek. When the new sample is behind the
+  previous one by more than `max(2 frames, 250 ms)`, the engine seeks the
+  program source to the new `pts` and maps its `pts` straight through again, so
+  the next frame is the one due at that position. A smaller backward step is
+  measurement jitter and holds as above. Forward jumps keep the drop rule.
 - The browser's current element clock is a **temporary** master for a browser
   take. In Phase 2 the audio engine's session becomes the master; until then,
   the engine follows the element's reported time (`state` messages,
@@ -546,7 +555,9 @@ Reuse the existing signatorial/remote model; do not invent a second one.
 | Codec unsupported | The engine refuses the file by name, not a crash | Transcode/remux on request, or hand the file back to the browser |
 | No GPU | CPU effects and CPU encode | Lower size/fps; MJPEG |
 | Network loss / backpressure | Drop the oldest frame, keep audio, request a keyframe on recovery | Hold the last frame; do not grow an unbounded queue |
-| Clock lost / seek | Freeze on the last frame, re-anchor on the next known master sample | Browser element clock until the session returns |
+| Clock lost | Freeze on the last frame; the clock clear falls back to the wall deadline | Browser element clock until the session returns |
+| Seek backward | Seek the program source to the new master sample and re-anchor its `pts`; a switch in flight is dropped | Hold the last frame if the source cannot seek |
+| Decoder process dies | Rebuild the source up to three times, seeked to the last program `pts`; sinks and a running recording stay alive | End the preview with the error after the budget |
 | Peer dies | Existing three-try reconnect (`perl/Music/03_remote_video.pl:78-90`) | Turn the output off after the backoff; do not broadcast into a dead room |
 | Audio engine absent | Video still renders and previews | Mute/video-only; no shared clock promise |
 | Manager restarts | The engine keeps its own state; the next status reports it | The controller reconnects and reads status, as audio does |
@@ -583,8 +594,7 @@ absent on the house box. The remaining unmeasured items are listed there.
 
 ### Phase 1 — frame graph and effects
 
-**First slice landed in this worktree** (`engine/crates/jawn-video/**`; the default
-build still has no dependencies — `gst` and `serve` are opt-in features):
+**Implemented in the tree** (`engine/crates/jawn-video/**`; the default build still has no dependencies — `gst` and `serve` are opt-in features):
 
 - `src/context.rs` — `FrameContext` (master sample, rate, frame index) plus
   `samples_to_pts_ns` / `pts_ns_to_samples`, exact on the 48 kHz millisecond
@@ -724,7 +734,7 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   geometry/inserts/timeline and before the sinks. The overlay is in the engine
   output, not just the preview.
 
-**Still to do in Phase 1:**
+**Phase 1 is complete (2026-11-30):**
 
 - The loopback **broadcast** sink and `/manager/studio/video/program` are in
   place for local multi-viewer program monitoring. The same program also
@@ -738,16 +748,23 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   between them, defaulting to Motion JPEG for remote screens and offering raw
   JVID for a sharper local picture; the choice is made when the preview starts.
   The Studio's older browser `MediaRecorder` path remains for a channel input.
-- The overlay has two writers: the interactive browser PNG and the headless
-  `spec` raster. The fixed overlay temp names still assume one Studio writer at
-  a time.
-- Browser fallback: canvas filters for the colour/geometry rows; omit the
-  timeline rows.
-- Seek and re-anchor: the clock feed fast-forwards (drops) to a mid-song master,
-  but a backward seek currently holds the last frame rather than re-anchoring
-  the source.
-- Gate: the plan validates and repairs like the audio plan; bypass and `param`
-  move a live frame; the preview survives a decoder restart.
+- The overlay's two writers use a per-call temporary directory
+  (`File::Temp::tempdir`, `lib/JawnOS/Video/Overlay.pm`), so they no longer
+  assume one Studio writer at a time.
+- **Browser fallback:** the colour and geometry rows become CSS filters,
+  `clip-path`, `object-fit` and transforms on the camera/take previews; the
+  timeline rows are omitted because they need two frames. The mapping lives in
+  `public/js/manager/studio/23_video_fx.js` and is exercised by `t/520`.
+- **Seek and re-anchor:** a backward master jump greater than
+  `max(2 frames, 250 ms)` seeks the program source (`Source::seek_to`; ffmpeg
+  input seek, GStreamer `FLUSH | KEY_UNIT`, test-pattern index) and clears the
+  queued switch or transition. Forward jumps keep dropping frames.
+- **Decoder restart:** a source failure rebuilds it up to three times, seeked to
+  the last program `pts`; the sinks and a running recording stay alive. Budget
+  exhaustion uses the ordinary error path.
+- **Gate:** the plan validates and repairs like the audio plan; bypass and
+  `param` move a live frame; the preview survives a decoder restart. The engine
+  tests pin these; `t/517` pins the supervisor clock feed.
 
 ### Phase 2 — Music playback to the browser
 
@@ -757,6 +774,10 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
 - Audio continues through the audio engine's session; video frames carry the
   master sample, and the receiver waits the audio receiver's measured lead.
 - Seek, pause, resume and rate are control messages, not process signals.
+- A **screen source** joins the same frame graph, not a second engine: the
+  desktop portal/PipeWire or X11 capture on Linux, and the Windows Graphics
+  Capture spike in `remote/spike/` on Windows. The capture produces frames; the
+  plan, clock and sinks above carry them.
 - Gate: A/V drift under 40 ms over 30 minutes; seek resumes in under 500 ms;
   720p30 under 6 Mbit/s; the browser path still works with the engine stopped.
 

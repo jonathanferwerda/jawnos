@@ -245,6 +245,9 @@ function studioVideoEngineStart(sourceOverride, handlers) {
 	studioVideoEngineShow(true);
 	studioVideoEngineButton(true);
 	studioVideoEngineStatus('');
+	// The engine paints the program itself, so any browser FX approximation on
+	// the camera preview it replaces must not linger underneath it.
+	if (typeof studioVideoFxBrowserClear === 'function') { studioVideoFxBrowserClear(); }
 	// The engine preview and the camera preview share one place, so the camera
 	// video steps aside while the engine paints the canvas.
 	$('#studio_video_monitor, [id^="studio_video_monitor_"]').css('display', 'none');

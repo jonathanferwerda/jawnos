@@ -62,6 +62,21 @@ impl FrameRate {
             / u128::from(self.numerator);
         i64::try_from(ns).unwrap_or(i64::MAX)
     }
+
+    /// The frame index at or before `pts_ns`.
+    ///
+    /// This is [`frame_duration_ns`](Self::frame_duration_ns) inverted, rounding
+    /// down so a seek lands on the frame already due at that time. A `pts` at or
+    /// before zero clamps to index zero; the result saturates at [`u64::MAX`].
+    pub fn index_at_pts_ns(self, pts_ns: i64) -> u64 {
+        if pts_ns <= 0 {
+            return 0;
+        }
+        let ns = pts_ns as u128;
+        let index = ns * u128::from(self.numerator)
+            / (1_000_000_000u128 * u128::from(self.denominator));
+        u64::try_from(index).unwrap_or(u64::MAX)
+    }
 }
 
 /// What a source will produce, available before the first frame.
@@ -115,6 +130,19 @@ pub trait Source {
 
     /// The source's shape, without consuming a frame.
     fn describe(&self) -> SourceInfo;
+
+    /// Position the source at `pts_ns` so the next frame is the one due there.
+    ///
+    /// The trait's default refuses the request: a source that cannot seek (a
+    /// live input, a one-shot pipe) keeps its own position. A source that can
+    /// seek resets whatever counter it derives its `pts` from, so the frame it
+    /// produces next sits at or after the target. A target at or before zero
+    /// means the beginning.
+    fn seek_to(&mut self, _pts_ns: i64) -> Result<(), SourceError> {
+        Err(SourceError::InvalidConfig(
+            "this source cannot seek".to_string(),
+        ))
+    }
 }
 
 /// The pattern [`TestPatternSource`] draws.
@@ -276,6 +304,13 @@ impl Source for TestPatternSource {
             frame_count: self.frame_count,
         }
     }
+
+    /// Seek by frame index: the pattern is a pure function of its index, so
+    /// there is no decoder to flush.
+    fn seek_to(&mut self, pts_ns: i64) -> Result<(), SourceError> {
+        self.next_index = self.fps.index_at_pts_ns(pts_ns);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -396,6 +431,33 @@ mod tests {
         );
         // The bottom row is the moving ramp, so two frames differ there.
         assert_ne!(frame0.row(3), frame1.row(3));
+    }
+
+    #[test]
+    fn a_seek_lands_on_the_frame_due_at_the_target() {
+        let mut source = TestPatternSource::bars(2, 2, FrameRate::hz(30), None);
+        source.seek_to(1_000_000_000).expect("the pattern can seek");
+        assert_eq!(source.next_index(), 30);
+        let frame = source.next_frame().expect("no error").expect("a frame");
+        assert_eq!(frame.pts(), 1_000_000_000);
+    }
+
+    #[test]
+    fn a_seek_before_zero_clamps_to_the_first_frame() {
+        let mut source = TestPatternSource::bars(2, 2, FrameRate::hz(30), None);
+        source.seek_to(500_000_000).expect("seek forward");
+        source.seek_to(-1_000_000_000).expect("seek before zero");
+        assert_eq!(source.next_index(), 0);
+        let frame = source.next_frame().expect("no error").expect("a frame");
+        assert_eq!(frame.pts(), 0);
+    }
+
+    #[test]
+    fn index_at_pts_ns_inverts_the_frame_time() {
+        let rate = FrameRate::new(30_000, 1_001);
+        assert_eq!(rate.index_at_pts_ns(0), 0);
+        assert_eq!(rate.index_at_pts_ns(-1), 0);
+        assert_eq!(rate.index_at_pts_ns(1_001_000_001), 30);
     }
 
     #[test]

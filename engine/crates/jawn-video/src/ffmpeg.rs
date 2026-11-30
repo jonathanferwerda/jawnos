@@ -9,11 +9,11 @@
 //! machine with no ffmpeg.
 //!
 //! It is deliberately not the fast path. A subprocess costs a copy and a pipe
-//! per frame and cannot seek. It exists so a file the GStreamer adapter cannot
-//! open still produces frames for the preview, and so a bug can be narrowed to
-//! "does ffmpeg decode this?" in one step (§7's "codec unsupported" row). The
-//! GStreamer adapter, once it lands behind the optional `gst` feature, is what
-//! a real render should use.
+//! per frame, and a seek respawns it, but it exists so a file the GStreamer
+//! adapter cannot open still produces frames for the preview, and so a bug can
+//! be narrowed to "does ffmpeg decode this?" in one step (§7's "codec
+//! unsupported" row). The GStreamer adapter, once it lands behind the optional
+//! `gst` feature, is what a real render should use.
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -38,13 +38,16 @@ const STDERR_CHUNK: usize = 512;
 /// asked to emit exactly that many bytes per frame. The source is open-ended in
 /// the [`Source`] sense (`frame_count: None`); the file's own end is what
 /// returns `Ok(None)`. Dropping the source kills the child, so a caller that
-/// stops early never leaks a decoder.
+/// stops early never leaks a decoder. A seek stops the child and starts a new
+/// one at the target time; `-ss` before `-i` is an input seek, so the new
+/// process does not decode the frames it skipped.
 #[derive(Debug)]
 pub struct FfmpegSource {
     width: u32,
     height: u32,
     fps: FrameRate,
     frame_bytes: usize,
+    path: PathBuf,
     child: Child,
     stdout: ChildStdout,
     stderr_reader: Option<JoinHandle<()>>,
@@ -82,55 +85,18 @@ impl FfmpegSource {
             })?;
         let path = path.into();
 
-        let mut child = Command::new("ffmpeg")
-            .arg("-nostdin")
-            .arg("-hide_banner")
-            .arg("-loglevel")
-            .arg("error")
-            .arg("-i")
-            .arg(&path)
-            .arg("-f")
-            .arg("rawvideo")
-            .arg("-pix_fmt")
-            .arg("rgba")
-            .arg("-")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| spawn_error("ffmpeg", error))?;
-
-        let stdout = match child.stdout.take() {
-            Some(stdout) => stdout,
-            None => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(SourceError::Io(
-                    "ffmpeg did not expose its stdout".to_string(),
-                ));
-            }
-        };
-        let stderr = match child.stderr.take() {
-            Some(stderr) => stderr,
-            None => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(SourceError::Io(
-                    "ffmpeg did not expose its stderr".to_string(),
-                ));
-            }
-        };
-        let (stderr_tail, stderr_reader) = drain_stderr(stderr);
+        let spawned = spawn_ffmpeg(&path, 0.0)?;
 
         Ok(Self {
             width,
             height,
             fps,
             frame_bytes,
-            child,
-            stdout,
-            stderr_reader: Some(stderr_reader),
-            stderr_tail,
+            path,
+            child: spawned.child,
+            stdout: spawned.stdout,
+            stderr_reader: Some(spawned.stderr_reader),
+            stderr_tail: spawned.stderr_tail,
             index: 0,
             finished: false,
         })
@@ -286,6 +252,31 @@ impl Source for FfmpegSource {
             frame_count: None,
         }
     }
+
+    /// Restart ffmpeg at `pts_ns` with an input seek.
+    ///
+    /// The old child is stopped and reaped first, so only one decoder is ever
+    /// alive. The frame index is restored to the target so the hand-derived
+    /// `pts` of the first new frame matches the seek position. A target at or
+    /// before zero starts from the beginning.
+    fn seek_to(&mut self, pts_ns: i64) -> Result<(), SourceError> {
+        let target = pts_ns.max(0);
+        // Stop and reap a live decoder exactly once; a finished one was already
+        // reaped by `next_frame`.
+        if !self.finished {
+            let _ = self.finish_child(true);
+        }
+        self.finished = true;
+        let seconds = target as f64 / 1_000_000_000.0;
+        let spawned = spawn_ffmpeg(&self.path, seconds)?;
+        self.child = spawned.child;
+        self.stdout = spawned.stdout;
+        self.stderr_reader = Some(spawned.stderr_reader);
+        self.stderr_tail = spawned.stderr_tail;
+        self.index = self.fps.index_at_pts_ns(target);
+        self.finished = false;
+        Ok(())
+    }
 }
 
 impl Drop for FfmpegSource {
@@ -305,6 +296,76 @@ fn spawn_error(command: &str, error: io::Error) -> SourceError {
         )),
         _ => SourceError::Io(format!("could not start `{command}`: {error}")),
     }
+}
+
+/// A freshly spawned ffmpeg and its pipes.
+struct Spawned {
+    child: Child,
+    stdout: ChildStdout,
+    stderr_reader: JoinHandle<()>,
+    stderr_tail: Arc<Mutex<String>>,
+}
+
+/// Spawn `ffmpeg` for `path`, optionally seeking to `start_seconds` before it
+/// opens the input.
+///
+/// One helper serves [`FfmpegSource::new`] and [`FfmpegSource::seek_to`], so the
+/// argument list and the pipe setup cannot drift between them. A zero start
+/// leaves `-ss` off entirely, keeping the first-spawn command unchanged.
+fn spawn_ffmpeg(path: &Path, start_seconds: f64) -> Result<Spawned, SourceError> {
+    let mut command = Command::new("ffmpeg");
+    command
+        .arg("-nostdin")
+        .arg("-hide_banner")
+        .arg("-loglevel")
+        .arg("error");
+    if start_seconds > 0.0 {
+        command.arg("-ss").arg(format!("{start_seconds}"));
+    }
+    command
+        .arg("-i")
+        .arg(path)
+        .arg("-f")
+        .arg("rawvideo")
+        .arg("-pix_fmt")
+        .arg("rgba")
+        .arg("-")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = command
+        .spawn()
+        .map_err(|error| spawn_error("ffmpeg", error))?;
+
+    let stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(SourceError::Io(
+                "ffmpeg did not expose its stdout".to_string(),
+            ));
+        }
+    };
+    let stderr = match child.stderr.take() {
+        Some(stderr) => stderr,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(SourceError::Io(
+                "ffmpeg did not expose its stderr".to_string(),
+            ));
+        }
+    };
+    let (stderr_tail, stderr_reader) = drain_stderr(stderr);
+
+    Ok(Spawned {
+        child,
+        stdout,
+        stderr_reader,
+        stderr_tail,
+    })
 }
 
 /// Append a non-empty stderr tail to an error message.
@@ -598,5 +659,48 @@ mod tests {
         assert!(status.success(), "ffmpeg could not build the avi fixture");
 
         assert_decodes(&clip);
+    }
+
+    #[test]
+    fn a_seek_restarts_the_decoder_near_the_target() {
+        if !command_available("ffmpeg") {
+            eprintln!("skipping: ffmpeg is not on PATH");
+            return;
+        }
+        let dir = TempDir::new("seek");
+        let clip = dir.path.join("clip.mp4");
+        let status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=4x4:rate=30:duration=2",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&clip)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .expect("run ffmpeg to build the seek fixture");
+        assert!(status.success(), "ffmpeg could not build the seek fixture");
+
+        let mut source = FfmpegSource::new(&clip, 4, 4, FrameRate::hz(30)).expect("spawn ffmpeg");
+        // One frame first, so the seek replaces a decoder that has started.
+        source.next_frame().expect("decode a frame").expect("a frame");
+        source
+            .seek_to(1_000_000_000)
+            .expect("the ffmpeg source can seek");
+        let frame = source
+            .next_frame()
+            .expect("decode after the seek")
+            .expect("a frame after the seek");
+        assert!(
+            (frame.pts() - 1_000_000_000).abs() <= 100_000_000,
+            "pts {} is not near 1 s",
+            frame.pts()
+        );
     }
 }

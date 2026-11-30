@@ -31,11 +31,11 @@ use serde_json::{json, Map, Value};
 use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
 use crate::plan::{PlanProblem, PlanRepair};
 use crate::sink::{BroadcastFormat, BroadcastSink, PngFileSink, PreviewSink, RecordSink, Sink};
-use crate::source::{FrameRate, Source, TestPatternSource};
+use crate::source::{FrameRate, Source, SourceError, TestPatternSource};
 use crate::{
-    pts_ns_to_samples, record_codec_for_path, FfmpegSource, Frame, FrameContext, GeometryOp,
-    GeometryPlan, Insert, Overlay, RecordConfig, ScaleMode, TimelineOp, TimelinePlan,
-    TimelineStage, VideoPlan, WipeDirection, DEFAULT_RECORD_CRF, MAX_RECORD_CRF,
+    pts_ns_to_samples, record_codec_for_path, samples_to_pts_ns, FfmpegSource, Frame,
+    FrameContext, GeometryOp, GeometryPlan, Insert, Overlay, RecordConfig, ScaleMode, TimelineOp,
+    TimelinePlan, TimelineStage, VideoPlan, WipeDirection, DEFAULT_RECORD_CRF, MAX_RECORD_CRF,
 };
 #[cfg(feature = "gst")]
 use crate::GstSource;
@@ -48,6 +48,16 @@ const DEFAULT_SWITCH_MS: u32 = 500;
 
 /// Cap a transition so a typo cannot keep the program blending for days.
 const MAX_SWITCH_FRAMES: u64 = 1_000_000;
+
+/// How many times a failing decoder is rebuilt before the worker gives up.
+///
+/// A source error stops the worker only after these attempts: the preview, the
+/// sinks and a running recording survive a recoverable restart.
+const MAX_DECODER_RESTARTS: u32 = 3;
+
+/// How long to pause between decoder rebuilds, so a file that fails instantly
+/// cannot spin the loop.
+const DECODER_RESTART_PAUSE_MS: u64 = 50;
 
 /// A switch request the control thread hands to the worker.
 #[derive(Clone, Debug)]
@@ -1894,6 +1904,29 @@ fn clock_decision(target: i64, master: u64, frame_samples: u64) -> ClockDecision
     }
 }
 
+/// Detect a backward jump in the master clock and return the program `pts` to
+/// re-anchor at, or `None` for normal forward motion and small jitter.
+///
+/// A master sample behind the previous one by more than
+/// `max(2 * frame_samples, rate / 4)` is a seek, not measurement noise: at
+/// 48 kHz that floor is 250 ms. A smaller step backward holds as before. The
+/// returned value is the new master position in nanoseconds, which is where the
+/// source is moved so its own `pts` maps directly again.
+fn backward_seek(prev: u64, master: u64, rate: u32, frame_samples: u64) -> Option<i64> {
+    if master >= prev {
+        return None;
+    }
+    let behind = prev - master;
+    let threshold = frame_samples
+        .saturating_mul(2)
+        .max(u64::from(rate) / 4);
+    if behind > threshold {
+        Some(samples_to_pts_ns(master, rate))
+    } else {
+        None
+    }
+}
+
 /// Sleep until `deadline`, in short slices, so `stop` is noticed promptly.
 ///
 /// Returns `false` when `stop` was set before the deadline arrived.
@@ -1908,6 +1941,82 @@ fn sleep_until(deadline: Instant, stop: &AtomicBool) -> bool {
         }
         thread::sleep((deadline - now).min(Duration::from_millis(5)));
     }
+}
+
+/// How a bounded decoder restart ended.
+enum RestartResult {
+    /// A fresh mixer, already seeked to the last program position.
+    Ready(ProgramMixer),
+    /// The stop flag was set while waiting to retry.
+    Stopped,
+    /// The restart budget is spent; the text is the last failure.
+    Failed(String),
+}
+
+/// Rebuild the program source after a decoder failure, up to
+/// [`MAX_DECODER_RESTARTS`] times.
+///
+/// The rebuilt source is seeked to the last program position (`last_output`, or
+/// the mixer's cursor before the first output frame), so the picture resumes
+/// where it was rather than at the file's start. The sinks and the recorder are
+/// untouched: a recoverable fault must not stop the preview. A build that keeps
+/// failing spends the budget, and the last failure is returned to the caller's
+/// existing error path.
+fn restart_source(
+    spec: &Option<SourceSpec>,
+    mixer: &ProgramMixer,
+    last_output: &Option<Frame>,
+    attempts: &mut u32,
+    shared: &Shared,
+    stop: &AtomicBool,
+    error: &SourceError,
+) -> RestartResult {
+    let resume_pts = last_output
+        .as_ref()
+        .map(Frame::pts)
+        .or_else(|| mixer.last_program_pts())
+        .unwrap_or(0)
+        .max(0);
+    let Some(spec) = spec else {
+        return RestartResult::Failed(error.to_string());
+    };
+    let mut last_failure = error.to_string();
+    while *attempts < MAX_DECODER_RESTARTS {
+        *attempts += 1;
+        match build_source(spec) {
+            Ok(source) => {
+                let mut fresh = ProgramMixer::new(source);
+                let seek_error = fresh.seek_to(resume_pts).err();
+                let mut inner = lock(shared);
+                inner.last_error = Some(match seek_error {
+                    None => format!(
+                        "source error: {error}; restarted the decoder at {} ms",
+                        resume_pts / 1_000_000
+                    ),
+                    Some(seek_error) => format!(
+                        "source error: {error}; restarted the decoder but could not seek: {seek_error}"
+                    ),
+                });
+                return RestartResult::Ready(fresh);
+            }
+            Err(build_error) => {
+                last_failure = format!(
+                    "source error: {error}; rebuilding the decoder failed: {build_error}"
+                );
+                let mut inner = lock(shared);
+                inner.last_error = Some(last_failure.clone());
+                drop(inner);
+                // Do not spin on a decoder that fails instantly.
+                if !sleep_until(
+                    Instant::now() + Duration::from_millis(DECODER_RESTART_PAUSE_MS),
+                    stop,
+                ) {
+                    return RestartResult::Stopped;
+                }
+            }
+        }
+    }
+    RestartResult::Failed(last_failure)
 }
 
 /// Publish the end of a run.
@@ -2068,6 +2177,13 @@ fn run_worker(
     let mut master_mode = false;
     let mut published_name = mixer.program_name().to_string();
     let mut published_transition: Option<(TransitionKind, u64)> = None;
+    // The source the program is meant to show: the initial plan's source, then
+    // the last switch target that built. A decoder failure rebuilds this one.
+    let mut current_spec = Some(source_spec);
+    // Consecutive decoder failures; any frame that decodes resets it.
+    let mut decoder_attempts: u32 = 0;
+    // The previous master sample, so a backward seek can be told from jitter.
+    let mut last_master: Option<u64> = None;
 
     while !stop.load(Ordering::SeqCst) {
         let (pipeline_generation, sink_generation, overlay_generation, new_sinks) = {
@@ -2165,6 +2281,9 @@ fn run_worker(
                     let transition = request
                         .transition
                         .resolve(&mixer.program_info().fps);
+                    // This is now the program the worker should keep alive if
+                    // its decoder fails, whether the change is a cut or a blend.
+                    current_spec = Some(request.source.clone());
                     if transition.kind == TransitionKind::Cut {
                         mixer.queue_cut(target, name);
                     } else {
@@ -2186,13 +2305,39 @@ fn run_worker(
         let tick = match pending.take() {
             Some(tick) => tick,
             None => match mixer.next_frame() {
-                Ok(Some(tick)) => tick,
-                Ok(None) => break,
-                Err(error) => {
-                    finalize_recording(&shared, &mut recorder, &mut pending_record);
-                    finish_worker(&shared, frames, Some(error.to_string()));
-                    return;
+                Ok(Some(tick)) => {
+                    // A decoded frame proves the source is healthy again.
+                    decoder_attempts = 0;
+                    tick
                 }
+                Ok(None) => break,
+                Err(error) => match restart_source(
+                    &current_spec,
+                    &mixer,
+                    &last_output,
+                    &mut decoder_attempts,
+                    &shared,
+                    &stop,
+                    &error,
+                ) {
+                    RestartResult::Ready(fresh) => {
+                        mixer = fresh;
+                        pending = None;
+                        frame_index = 0;
+                        let plan_timeline = {
+                            let inner = lock(&shared);
+                            inner.video_plan.timeline.clone().unwrap_or_default()
+                        };
+                        timeline = TimelineStage::new(plan_timeline);
+                        continue;
+                    }
+                    RestartResult::Stopped => break,
+                    RestartResult::Failed(message) => {
+                        finalize_recording(&shared, &mut recorder, &mut pending_record);
+                        finish_worker(&shared, frames, Some(message));
+                        return;
+                    }
+                },
             },
         };
         let program_info = mixer.program_info();
@@ -2214,7 +2359,9 @@ fn run_worker(
         let mut frame = tick.frame;
 
         // The master clock is read every frame, so a `clock` update takes
-        // effect on the next one without restarting the worker.
+        // effect on the next one without restarting the worker. A backward jump
+        // (a seek in the audio) re-anchors the source instead of letting its
+        // `pts` stay ahead of the master and hold the last frame forever.
         let (master_sample, rate) = {
             let inner = lock(&shared);
             (inner.master_sample, inner.rate)
@@ -2222,6 +2369,40 @@ fn run_worker(
         if let Some(master) = master_sample {
             master_mode = true;
             let samples_per_frame = frame_samples(&program_info.fps, rate);
+            if let Some(seek_pts) = last_master
+                .and_then(|previous| backward_seek(previous, master, rate, samples_per_frame))
+            {
+                match mixer.seek_to(seek_pts) {
+                    Ok(()) => {
+                        // The frame just decoded belongs to the old position.
+                        pending = None;
+                        last_output = None;
+                        frame_index = 0;
+                        let plan_timeline = {
+                            let inner = lock(&shared);
+                            inner.video_plan.timeline.clone().unwrap_or_default()
+                        };
+                        timeline = TimelineStage::new(plan_timeline);
+                        {
+                            let mut inner = lock(&shared);
+                            inner.last_error = None;
+                        }
+                        last_master = Some(master);
+                        continue;
+                    }
+                    Err(error) => {
+                        // The source cannot follow the clock backward. Record it
+                        // once and let the existing hold keep the last frame; the
+                        // updated `last_master` stops a retry every iteration.
+                        let mut inner = lock(&shared);
+                        inner.last_error = Some(format!(
+                            "backward seek to {} ms failed: {error}",
+                            seek_pts / 1_000_000
+                        ));
+                    }
+                }
+            }
+            last_master = Some(master);
             let target = pts_ns_to_samples(frame.pts(), rate);
             match clock_decision(target, master, samples_per_frame) {
                 ClockDecision::Hold => {
@@ -2241,11 +2422,16 @@ fn run_worker(
                 ClockDecision::Drop => continue,
                 ClockDecision::Present => {}
             }
-        } else if master_mode {
-            // Back on the wall clock: restart the deadline so the frames held
-            // behind the master do not burst out at once.
-            master_mode = false;
-            deadline = Instant::now();
+        } else {
+            // With no master there is no position to compare against, so the
+            // next master sample must not be read as a jump from a stale one.
+            last_master = None;
+            if master_mode {
+                // Back on the wall clock: restart the deadline so the frames held
+                // behind the master do not burst out at once.
+                master_mode = false;
+                deadline = Instant::now();
+            }
         }
 
         if let Some(plan) = &geometry {
@@ -2772,6 +2958,30 @@ mod tests {
         assert_eq!(clock_decision(1000, 1101, 100), ClockDecision::Drop);
         // A negative preroll clamps its target to zero.
         assert_eq!(clock_decision(-500, 0, 100), ClockDecision::Present);
+    }
+
+    #[test]
+    fn a_backward_master_jump_re_anchors_but_jitter_does_not() {
+        let rate = 48_000;
+        // 30 fps at 48 kHz.
+        let frame = 1_600;
+
+        // Forward movement is never a backward seek.
+        assert_eq!(backward_seek(10_000, 12_000, rate, frame), None);
+        // A few frames behind is jitter, not a seek.
+        assert_eq!(backward_seek(10_000, 9_900, rate, frame), None);
+        // The threshold is max(2 frames, rate / 4) = 12,000 samples (250 ms).
+        // Exactly the threshold still holds; one sample more is a jump.
+        assert_eq!(backward_seek(13_000, 1_000, rate, frame), None);
+        assert_eq!(
+            backward_seek(13_001, 1_000, rate, frame),
+            Some(samples_to_pts_ns(1_000, rate))
+        );
+        // A song-length jump re-anchors at the new master position.
+        assert_eq!(
+            backward_seek(1_000_000, 1_000, rate, frame),
+            Some(samples_to_pts_ns(1_000, rate))
+        );
     }
 
     #[test]

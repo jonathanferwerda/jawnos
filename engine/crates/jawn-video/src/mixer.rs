@@ -196,6 +196,14 @@ impl ProgramMixer {
         self.program.info
     }
 
+    /// The last program `pts` produced, or `None` before the first frame.
+    ///
+    /// The worker uses it to resume a rebuilt decoder at the position the
+    /// program had reached.
+    pub(crate) fn last_program_pts(&self) -> Option<i64> {
+        self.cursor
+    }
+
     /// The running transition and how many frames it has left, if any.
     pub(crate) fn transition_status(&self) -> Option<(TransitionKind, u64)> {
         self.transition
@@ -243,6 +251,26 @@ impl ProgramMixer {
             passed: 0,
         });
     }
+
+    /// Re-anchor the program at `pts_ns`, dropping any queued cut or running
+    /// transition.
+    ///
+    /// A backward seek in the master clock lands here: the source is moved to
+    /// the new position and the program `pts` maps straight through again
+    /// (`offset = 0`, `reanchor = false`), so the next frame carries the
+    /// source's own `pts` rather than continuing from the old cursor. The
+    /// switch in flight belongs to the old position, so it is discarded.
+    	pub(crate) fn seek_to(&mut self, pts_ns: i64) -> Result<(), crate::SourceError> {
+    		// Move the program first: a source that cannot seek leaves the queued
+    		// switch and the running transition exactly as they were.
+    		self.program.source.seek_to(pts_ns)?;
+    		self.pending_cut = None;
+    		self.transition = None;
+    		self.program.offset = 0;
+    		self.program.reanchor = false;
+    		self.cursor = None;
+    		Ok(())
+    	}
 
     /// Pull the next program frame, applying a queued cut or running a
     /// transition. `Ok(None)` means the program ended.
@@ -549,5 +577,46 @@ mod tests {
         assert!(frame.program_changed);
         assert_eq!(frame.frame.pixel(0, 0), Some(BLUE));
         assert_eq!(mixer.program_name(), "blue");
+    }
+
+    #[test]
+    fn a_seek_moves_the_program_to_the_target_pts_and_drops_a_pending_cut() {
+        let mut mixer = red_mixer();
+        mixer.next_frame().expect("no error").expect("a frame");
+        mixer.queue_cut(solid(BLUE), "blue".to_string());
+
+        mixer
+            .seek_to(1_000_000_000)
+            .expect("the pattern source can seek");
+
+        let frame = mixer.next_frame().expect("no error").expect("a frame");
+        // The queued cut never fired: the program is still red, and the next
+        // frame carries the seek target as its pts.
+        assert_eq!(mixer.program_name(), "red");
+        assert!(!frame.program_changed);
+        assert_eq!(frame.frame.pixel(0, 0), Some(RED));
+        assert_eq!(frame.frame.pts(), 1_000_000_000);
+        assert_eq!(mixer.last_program_pts(), Some(1_000_000_000));
+    }
+
+    #[test]
+    fn a_seek_drops_a_running_transition() {
+        let mut mixer = red_mixer();
+        mixer.next_frame().expect("no error").expect("a frame");
+        mixer.begin_transition(
+            solid(BLUE),
+            "blue".to_string(),
+            Transition::new(TransitionKind::Fade, 4, WipeDirection::Left, 0),
+        );
+        assert!(mixer.transition_status().is_some());
+
+        mixer
+            .seek_to(2_000_000_000)
+            .expect("the pattern source can seek");
+
+        assert_eq!(mixer.transition_status(), None);
+        let frame = mixer.next_frame().expect("no error").expect("a frame");
+        assert_eq!(frame.frame.pts(), 2_000_000_000);
+        assert_eq!(frame.frame.pixel(0, 0), Some(RED));
     }
 }
