@@ -187,14 +187,18 @@ for my $key (qw(start_menu.upcoming start_menu.expiring start_menu.all start_men
 }
 
 # --- what the panel does ----------------------------------------------------
-# startMenuView() sorts the catalogue and keeps the All chip's catalogue: the
-# view lifts up to five recent apps into the Recent group and sorts the rest into
-# All apps; a shelf narrows the same rows and drops both group labels. The header
-# search is the house search on every page, so it no longer narrows the catalogue.
+# startMenuView() sorts the catalogue alphabetically and keeps every app in All:
+# the view copies up to five recent apps into the Recent group and leaves the
+# originals in the catalogue, so All lists them too; a shelf narrows the same
+# rows and drops both group labels. The header search is the house search on
+# every page, so it no longer narrows the catalogue.
 like($menu_js, qr/function startMenuView\(\)/, 'startMenuView draws the catalogue');
 like($menu_js, qr/category === 'all'/, "startMenuView treats the All chip as the whole catalogue");
-like($menu_js, qr/\.start_menu_recent_group/, 'the view moves recent apps into the Recent group');
-like($menu_js, qr/\.start_menu_all_group/, 'and the rest into All apps');
+like($menu_js, qr/\.start_menu_recent_group/, 'the view copies recent apps into the Recent group');
+like($menu_js, qr/\.start_menu_all_group/, 'while All apps keeps every app');
+like($menu_js, qr/row\.clone\(\)/, 'the Recent group holds copies, not the catalogue rows');
+unlike($menu_js, qr/row\.appendTo\(recent_group\)/, 'no row leaves the catalogue for Recent');
+like($menu_js, qr/data-start-menu-target/, 'a copy presses the catalogue row by its id');
 like($menu_js, qr/\$\('#start_menu_filter'\)/, 'a fresh body resets the search field');
 like($menu_js, qr/on\('input', '#start_menu_filter'/,
 	'the header search answers as the person types');
@@ -245,7 +249,7 @@ like($taskbar_js, qr/'height': '',/,
 # and that Help lives in the Apps list rather than at the foot.
 my ($start_menu_help) = $help_features =~ /\$topic\{'start_menu'\} = \{(.*?)\n\t\};/s;
 ok(defined $start_menu_help, 'the start_menu help topic is readable');
-like($start_menu_help, qr/2026-11-26/, 'the topic was verified against this rebuild');
+like($start_menu_help, qr/2026-11-30/, 'the topic was verified against this rebuild');
 like($start_menu_help, qr/Apps, Running, Upcoming, Expiring and System/,
 	'the guide names the labelled pages');
 like($start_menu_help, qr/search bar in the header/, 'the guide describes the app search');
@@ -253,7 +257,7 @@ like($start_menu_help, qr/searches the house/, 'and says it searches the house')
 like($start_menu_help, qr/on every page/, 'on every page');
 like($start_menu_help, qr/Configure, the wrench, holds the header/, 'and that Configure holds the right edge');
 like($start_menu_help, qr/Recent group/, 'the guide describes the Recent group');
-like($start_menu_help, qr/All apps/, 'and the All apps list');
+like($start_menu_help, qr/All apps lists every app alphabetically/, 'and the All apps list keeps every app');
 like($start_menu_help, qr/Leave, Site type and More/, 'the guide names the footer');
 like($start_menu_help, qr/Help is one of the apps in the Apps list/,
 	'and says Help is in the Apps list');

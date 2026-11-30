@@ -386,7 +386,11 @@ function startMenuListify() {
 		clear.attr('aria-label', (forget_label + (label ? ' ' + label : '')).trim());
 		clear.text('✕');
 		item.append(clear);
-		// the rows are parked in the All apps group; the view moves the recents out
+		// the catalogue row's key survives a copy: the Recent group finds this
+		// row by it, so an icon with no id of its own can still be pressed there
+		var key = startMenuRowKey(item);
+		if (key) { item.attr('data-start-menu-key', key); }
+		// the rows are parked in the All apps group; the view copies the recents up
 		var group = main.find('.start_menu_all_group');
 		if (group.length) { group.append(item); } else { main.append(item); }
 	});
@@ -423,6 +427,18 @@ $(document).on('click', '.start_menu_item_text', function () {
 	$(this).siblings('img').trigger('click');
 });
 
+// A copy in the Recent group carries the catalogue row's key instead of its
+// id, so the id stays unique in the page; a press on the copy presses the
+// catalogue row's own icon, and every handler the app hangs off it runs.
+$(document).on('click', '.start_menu_item img[data-start-menu-target]', function () {
+	var key = $(this).attr('data-start-menu-target');
+	if (!key) { return; }
+	var row = $('.start_menu_main_display .start_menu_item').filter(function () {
+		return $(this).attr('data-start-menu-key') === key;
+	}).first();
+	if (row.length) { row.find('img').first().trigger('click'); }
+});
+
 // and so is the padding around them: a tap anywhere on the row opens the app,
 // rather than landing on the gap and only closing the menu
 $(document).on('click', '.start_menu_item', function (e) {
@@ -437,13 +453,15 @@ $(document).on('click', '.start_menu_item', function (e) {
 
 // What the app menu remembers: the apps opened from it, freshest first, kept
 // in the president's cache and riding on the list as its recent attribute -
-// startMenuView() lifts those into the Recent group. A press writes the app
+// startMenuView() copies those into the Recent group. A press writes the app
 // back, through the server and into the attribute so the view agrees without
 // waiting. The shelf showing lives on the chip itself, and a fresh menu starts
 // on All.
 function startMenuRowKey(item) {
+	var key = item.attr('data-start-menu-key');
+	if (key) { return key; }
 	var img = item.find('img').first();
-	return img.attr('id') || img.attr('hint') || ($.trim(item.text()) || '');
+	return img.attr('data-start-menu-target') || img.attr('id') || img.attr('hint') || ($.trim(item.text()) || '');
 }
 
 function startMenuRowCategory(item) {
@@ -482,10 +500,10 @@ function startMenuForget(key) {
 	startMenuView();
 }
 
-// The app page opens on the whole catalogue: the recent apps first, freshest
-// first, then everything else alphabetically. A shelf narrows the catalogue to
-// its own and drops both group labels and the recent X. The open page is the
-// choice, so All is the default.
+// The app page opens on the whole catalogue: a copy of the recent apps first,
+// freshest first, then every app alphabetically, the recent ones among them.
+// A shelf narrows the catalogue to its own and drops both group labels and the
+// recent X. The open page is the choice, so All is the default.
 
 // What the view means by visible: the rows it hides itself carry display:none,
 // and that is what decides both the empty note and the keyboard's walk.
@@ -499,14 +517,17 @@ function startMenuView() {
 	var recent_group = main.find('.start_menu_recent_group');
 	var all_group = main.find('.start_menu_all_group');
 	if (!all_group.length) { all_group = main; }
+	// the Recent group holds copies; a redraw takes them away first so they
+	// never count as catalogue rows
+	recent_group.find('.start_menu_item').remove();
 	var rows = main.find('.start_menu_item');
 	if (rows.length == 0) {
 		main.find('.start_menu_group_label').hide();
 		main.find('.start_menu_empty').toggle(true);
 		return;
 	}
-	// every row is parked and sorted in the catalogue; the recents are lifted
-	// out of it below
+	// every row stays parked in the catalogue, sorted alphabetically; the
+	// Recent group gets a copy of the first few, so All keeps listing them all
 	rows.appendTo(all_group);
 	startMenuSort(main);
 	var category = $('.start_menu_category.selected').attr('category') || 'all';
@@ -514,16 +535,23 @@ function startMenuView() {
 	var show_recent = (category === 'all');
 	if (show_recent && recent_group.length) {
 		var seen = {};
-		var moved = 0;
+		var copied = 0;
 		$.each(startMenuRecent(), function (i, key) {
-			if (moved >= 5 || seen[key]) { return; }
+			if (copied >= 5 || seen[key]) { return; }
 			var row = all_group.find('.start_menu_item').filter(function () {
 				return startMenuRowKey($(this)) === key;
 			}).first();
 			if (!row.length) { return; }
 			seen[key] = true;
-			row.appendTo(recent_group);
-			moved++;
+			// the copy has no id of its own: it carries the catalogue row's key
+			// and, on a press, presses that row's icon (the app's handlers hang
+			// off that id, and it must stay unique in the page)
+			var copy = row.clone();
+			copy.removeAttr('data-start-menu-key');
+			copy.find('[id]').removeAttr('id');
+			copy.find('img').first().attr('data-start-menu-target', key);
+			copy.appendTo(recent_group);
+			copied++;
 		});
 	}
 	// a row stays when it is in the chosen shelf
