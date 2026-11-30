@@ -248,13 +248,19 @@ unchanged; this section is how §2–§6 travel in production.
 
 | step | kind | body |
 | --- | --- | --- |
-| viewer offers | `offer` | `{"type":"offer","to":"<agent jti>","sdp":"<SDP>"}` |
+| viewer offers | `offer` | `{"type":"offer","sdp":"<SDP>"}`, `to` optional |
 | agent answers | `answer` | `{"type":"answer","to":"<viewer jti>","sdp":"<SDP>"}` |
 | either sends ICE | `ice` | `{"type":"ice","to":"<peer jti>","candidate":{…}}` |
 | viewer ends | `bye` | `{"type":"bye","to":"<agent jti>"}` |
 
-- The agent learns the viewer's jti from the offer's `from_jti`; the viewer
-  learns the agent's from the switch's `join`, or from an answer's `from_jti`.
+- A newcomer is told no other peer's jti until that peer speaks, and `join` is
+  broadcast only for a peer that arrives later. So the viewer broadcasts its
+  offer (`to` omitted, so every other socket in the room receives it) and need
+  not know the agent's jti first. The agent learns the viewer's jti from the
+  offer's `from_jti` and addresses its answer and ICE with `to`. A viewer that
+  already knows the agent's jti MAY address the offer instead.
+- ICE candidates MAY be broadcast or addressed. A receiver ignores an
+  envelope from a jti it is not in session with.
 - **The viewer is always the offerer and creates the data channel.** The agent
   never offers. It answers the first offer it receives and ignores another while
   a session is live.
