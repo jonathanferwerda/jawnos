@@ -77,6 +77,24 @@ const OFFER_TIMEOUT: Duration = Duration::from_secs(15);
 /// The switch itself drops an idle socket at 120 s (`ws_idle_timeout`), so the
 /// agent does not need a shorter one.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Once the data channel opens the room socket carries no JSON (signaling is
+/// done), yet the switch still drops it after 120 s idle (`router.ex:618`, cited
+/// in `TRANSPORT.md`). The agent therefore pings well inside that window; the
+/// switch's `Pong` is ordinary traffic and refreshes `last_ws` without changing
+/// the 120 s `IDLE_TIMEOUT` rule.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
+
+/// How long the select loop may wait before the next room ping. A deadline
+/// already in the past yields zero, so the loop sends one ping and reschedules
+/// rather than spinning.
+fn keepalive_wait(deadline: Instant, now: Instant) -> Duration {
+    deadline.saturating_duration_since(now)
+}
+
+/// The deadline for the ping after the one sent at `now`.
+fn keepalive_deadline(now: Instant) -> Instant {
+    now + KEEPALIVE_INTERVAL
+}
 
 struct RoomHello {
     jti: String,
@@ -108,6 +126,7 @@ enum Incoming {
     Session(Option<WebRtcEvent>),
     Frame(Option<CapturedFrame>),
     Stats,
+    Keepalive,
 }
 
 /// Join one switch room and run the contract over its data path.
@@ -153,6 +172,7 @@ pub async fn run(
     let mut streaming: Option<LiveCapture> = None;
     let mut next_stats = Instant::now() + STATS_INTERVAL;
     let mut last_ws = Instant::now();
+    let mut next_keepalive = keepalive_deadline(Instant::now());
     let mut offer_deadline = (!hello.data).then(|| Instant::now() + OFFER_TIMEOUT);
 
     if hello.data {
@@ -215,6 +235,7 @@ pub async fn run(
                         }
                         event = live.events.recv() => Incoming::Session(event),
                         frame = capture::newest_frame(stream.capture.frames()) => Incoming::Frame(frame),
+                        _ = tokio::time::sleep(keepalive_wait(next_keepalive, Instant::now())) => Incoming::Keepalive,
                         _ = tokio::time::sleep(stats_wait) => Incoming::Stats,
                     }
                 }
@@ -226,12 +247,28 @@ pub async fn run(
                         Incoming::Ws(ws)
                     }
                     event = live.events.recv() => Incoming::Session(event),
+                    _ = tokio::time::sleep(keepalive_wait(next_keepalive, Instant::now())) => Incoming::Keepalive,
                 },
             },
-            None => Incoming::Ws(tokio::time::timeout(wait, socket.next()).await),
+            None => tokio::select! {
+                ws = tokio::time::timeout(wait, socket.next()) => Incoming::Ws(ws),
+                _ = tokio::time::sleep(keepalive_wait(next_keepalive, Instant::now())) => Incoming::Keepalive,
+            },
         };
 
         match incoming {
+            Incoming::Keepalive => {
+                // A WebSocket Ping is a protocol control frame, not one of the
+                // six relayed kinds, so the switch's socket layer (not its
+                // signaling relay) answers it with a Pong. Browsers cannot send
+                // a protocol Ping; the viewer's half is a relayed `video` no-op
+                // (`public/js/manager/remote/02_webrtc.js`).
+                if let Err(error) = socket.send(Message::Ping(Vec::new().into())).await {
+                    eprintln!("remote-agent: keepalive ping failed: {error}");
+                    break "keepalive ping failed";
+                }
+                next_keepalive = keepalive_deadline(Instant::now());
+            }
             Incoming::Ws(Err(_)) => {
                 if live.is_some() {
                     break "no traffic for 120 s";
@@ -899,6 +936,27 @@ mod tests {
             decode_hex(envelope["payload"].as_str().unwrap()).unwrap(),
             [0, 255]
         );
+    }
+
+    #[test]
+    fn a_keepalive_is_scheduled_inside_the_switch_idle_timeout() {
+        let now = Instant::now();
+        let deadline = keepalive_deadline(now);
+        assert_eq!(deadline.duration_since(now), KEEPALIVE_INTERVAL);
+        assert!(KEEPALIVE_INTERVAL < IDLE_TIMEOUT);
+    }
+
+    #[test]
+    fn a_past_keepalive_deadline_waits_zero_instead_of_spinning() {
+        let now = Instant::now();
+        // A deadline equal to or before `now` yields a zero wait, so the loop
+        // pings once and reschedules on a fresh interval.
+        assert_eq!(
+            keepalive_wait(now, now + Duration::from_secs(1)),
+            Duration::ZERO
+        );
+        let future = now + Duration::from_secs(7);
+        assert_eq!(keepalive_wait(future, now), Duration::from_secs(7));
     }
 
     #[test]

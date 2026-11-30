@@ -275,6 +275,14 @@ unchanged; this section is how §2–§6 travel in production.
   default. A TURN server is required when either side is behind a symmetric
   NAT; without one the channel does not connect and the viewer says so. v1 has
   no relay fallback.
+- The room socket is signaling only: once the data channel opens neither side
+  sends relayed JSON. The switch closes an idle socket after 120 s
+  (`remote/agent/TRANSPORT.md` §2), so both sides keep it alive. The agent sends
+  a WebSocket `Ping` every 30 s; the switch's `Pong` is ordinary traffic and
+  does not change the 120 s idle rule. A browser cannot send a protocol `Ping`,
+  so the viewer sends `{"type":"video","want":false}` every 30 s instead —
+  `video` is a relayed kind, `want` names no media action, and the agent ignores
+  it. `to` names the agent's jti when known, so the no-op reaches only it.
 
 ### 10.2 The channel
 

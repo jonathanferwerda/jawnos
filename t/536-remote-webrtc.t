@@ -44,6 +44,27 @@ like($js, qr/type: 'bye'/, 'Stop says bye to the agent jti');
 like($js, qr/candidate\.toJSON\(\)/, 'ICE candidates travel as toJSON objects');
 like($js, qr/sdpMid === undefined \|\| candidate\.sdpMid === null/, 'a missing sdpMid defaults to "0"');
 like($js, qr/OPEN_TIMEOUT = 15000/, 'an unopened channel is abandoned after 15 s');
+
+# --------------------------------------------------------------- keepalive
+# The room socket is signaling only once the data channel opens, and the switch
+# drops it after 120 s idle. The agent pings the protocol layer; the viewer,
+# which cannot, sends an accepted relayed no-op instead.
+my ($keepalive_ms) = $js =~ /KEEPALIVE_MS\s*=\s*(\d+)/;
+ok(defined $keepalive_ms, 'the viewer names a keepalive interval');
+is($keepalive_ms, 30000, 'the keepalive interval is 30 s');
+ok(defined $keepalive_ms && $keepalive_ms > 0 && $keepalive_ms < 120000,
+	'the keepalive stays under the 120 s switch idle timeout');
+like($js, qr/type: 'video', want: false/, 'the keepalive is a valid relayed `video` no-op');
+unlike($js, qr/roomKeepalive[\s\S]{0,200}type: '(?:offer|answer|ice|bye)'/,
+	'the keepalive never renegotiates or tears down');
+like($js, qr/W\.keepalive = setInterval\(roomKeepalive, KEEPALIVE_MS\)/,
+	'the keepalive starts on the room socket and keeps its handle');
+like($js, qr/clearInterval\(W\.keepalive\)/, 'the keepalive interval is cleared');
+like($js, qr/function clearKeepalive\(\) \{[^}]*clearInterval\(W\.keepalive\)/,
+	'a separate clear lets the keepalive outlive the channel opening');
+unlike($js, qr/function clearTimers\(\) \{[^}]*clearInterval/,
+	'clearing the open timeout does not stop the keepalive');
+like($js, qr/window\.jawnosRemoteWebrtc = \{[\s\S]*?KEEPALIVE_MS/, 'the interval is exposed for this test');
 like($js, qr/switch's room hello, not the agent's protocol hello/, 'the switch hello and the agent hello stay separate');
 
 # --------------------------------------------------------- the codec under node

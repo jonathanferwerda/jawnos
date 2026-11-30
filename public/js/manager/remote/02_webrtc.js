@@ -27,6 +27,11 @@
 	var DEFAULT_ICE = [{ urls: 'stun:stun.l.google.com:19302' }];
 	var CHANNEL_LABEL = 'jawnos-remote';
 	var OPEN_TIMEOUT = 15000;
+	// The switch drops an idle room socket after 120 s and, once the data
+	// channel is open, nothing else crosses it. Browsers cannot send a
+	// WebSocket protocol Ping, so the viewer's half is a relayed no-op the
+	// switch accepts and the agent ignores; well inside the 120 s window.
+	var KEEPALIVE_MS = 30000;
 
 	function utf8Encode(text) {
 		if (typeof TextEncoder !== 'undefined') { return new TextEncoder().encode(text); }
@@ -192,7 +197,8 @@
 		answered: false,
 		welcomed: false,
 		pendingIce: [],
-		openTimer: null
+		openTimer: null,
+		keepalive: null
 	};
 
 	function T(text) { return (typeof jawnosT === 'function') ? jawnosT(text) : text; }
@@ -209,6 +215,23 @@
 
 	function clearTimers() {
 		if (W.openTimer) { clearTimeout(W.openTimer); W.openTimer = null; }
+	}
+
+	// The room keepalive outlives the data channel's open (the channel is why
+	// the socket goes quiet), so it is cleared only when the room or session ends.
+	function clearKeepalive() {
+		if (W.keepalive) { clearInterval(W.keepalive); W.keepalive = null; }
+	}
+
+	// The room socket carries signaling only, so once the data channel is live
+	// neither side speaks on it and the switch would close it after two idle
+	// minutes. `video` with `want:false` is one of the six relayed kinds, names
+	// no media action, and the agent ignores it; `to` the agent when its jti is
+	// known so the frame reaches (and refreshes) that one socket.
+	function roomKeepalive() {
+		var envelope = { type: 'video', want: false };
+		if (W.agentJti) { envelope.to = W.agentJti; }
+		roomSend(envelope);
 	}
 
 	function roomSend(envelope) {
@@ -252,6 +275,7 @@
 		W.active = false;
 		if (W.api && W.api.state) { W.api.state.webrtc = null; }
 		clearTimers();
+		clearKeepalive();
 		closePeer();
 		if (W.roomWs) {
 			try { W.roomWs.close(1000, 'close'); } catch (e) {}
@@ -269,6 +293,7 @@
 		W.active = false;
 		W.closing = true;
 		clearTimers();
+		clearKeepalive();
 		if (!silent && W.agentJti) { roomSend({ type: 'bye', to: W.agentJti }); }
 		closePeer();
 		if (W.roomWs) {
@@ -578,6 +603,8 @@
 		ws.onopen = function () {
 			status(T('Room socket open. Waiting for the room hello.'));
 			note(T('Room socket open.'));
+			clearKeepalive();
+			W.keepalive = setInterval(roomKeepalive, KEEPALIVE_MS);
 		};
 		ws.onmessage = function (event) {
 			if (typeof event.data !== 'string') { return; }
@@ -587,6 +614,7 @@
 		ws.onclose = function () {
 			if (W.roomWs !== ws) { return; }
 			W.roomWs = null;
+			clearKeepalive();
 			if (!W.closing && W.active) {
 				status(T('The switch room closed.'));
 				shutdown();
@@ -597,6 +625,6 @@
 
 	if (typeof window !== 'undefined') {
 		window.jawnosRemoteChunk = codec;
-		window.jawnosRemoteWebrtc = { start: start, stop: function () { stop(); } };
+		window.jawnosRemoteWebrtc = { start: start, stop: function () { stop(); }, KEEPALIVE_MS: KEEPALIVE_MS };
 	}
 })();
