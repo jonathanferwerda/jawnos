@@ -375,17 +375,38 @@ our $studio_video_poll_delay = 0.1;
 
 # One complete frame at a time out of a byte stream. Returns the frames that are
 # whole, the bytes that belong to the next one, and an error for a header that
-# cannot be trusted (magic, version, dimensions, size). A bad header drops the
-# buffer: raw pixels carry no marker to resynchronise on. A partial header is
-# not an error; it waits for the next read. The size test divides rather than
-# multiplies so a hostile 32-bit product cannot wrap.
+# cannot be trusted (magic, version, dimensions, size). Two wire shapes share
+# the stream: raw JVID is self-describing (width, height, stride), while MVID is
+# a fixed 16-byte Motion-JPEG header followed by one image, so its end is the
+# JPEG's EOI. A partial header or image is not an error; it waits for the next
+# read. An unknown magic or a bad JPEG start drops the buffer, because neither
+# shape carries a marker to resynchronise on. The JVID size test divides rather
+# than multiplies so a hostile 32-bit product cannot wrap.
 sub studio_video_frames {
 	my ($buffer) = @_;
 	$buffer = '' unless defined $buffer;
 	my @frames;
-	while (length($buffer) >= 32) {
-		return (\@frames, '', 'the video preview frame does not start with JVID')
-			unless substr($buffer, 0, 4) eq 'JVID';
+	while (length($buffer) >= 4) {
+		my $magic = substr($buffer, 0, 4);
+		if ($magic eq 'DIVM') {
+			last if length($buffer) < 16;
+			if (length($buffer) >= 18 && substr($buffer, 16, 2) ne "\xFF\xD8") {
+				return (\@frames, '', 'the video program frame is not a JPEG');
+			}
+			last if length($buffer) < 18;
+			my $end = index($buffer, "\xFF\xD9", 18);
+			if ($end < 0) {
+				return (\@frames, '', 'the video program frame is larger than this manager forwards')
+					if length($buffer) > $studio_video_frame_cap;
+				last;
+			}
+			push @frames, substr($buffer, 0, $end + 2);
+			substr($buffer, 0, $end + 2) = '';
+			next;
+		}
+		last if length($buffer) < 32;
+		return (\@frames, '', 'the video preview frame does not start with JVID or DIVM')
+			unless $magic eq 'JVID';
 		my $version = unpack('n', substr($buffer, 4, 2));
 		return (\@frames, '', 'the video preview frame version is not supported')
 			unless $version == 1;

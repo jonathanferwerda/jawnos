@@ -399,10 +399,10 @@ like($body, qr/they show the engine program/, 'and that they show the engine pro
 
 my $docs = slurp("$root/docs/video-engine.md");
 like($docs, qr/signed `remote_machines` rail/, 'the docs name the signed rail');
-like($docs, qr/raw `JVID` frames/, 'and the raw JVID frames');
+like($docs, qr/either\s+`JVID` or `MVID`/, 'and both program framings');
 like($docs, qr/no manager\s+decode or re-encode/, 'and that the manager does not decode');
 like($docs, qr/no new public port/, 'with no new public port');
-like($docs, qr/raw\s+RGBA is larger than the MJPEG frames/, 'and names the bandwidth tradeoff');
+like($docs, qr/Raw RGBA is larger\s+than Motion JPEG/, 'and names the bandwidth tradeoff');
 unlike($docs, qr/signed-WSS live stream to\s+a remote machine is still a later phase/,
 	'the old still-future note is gone');
 

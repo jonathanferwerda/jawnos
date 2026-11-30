@@ -1,6 +1,7 @@
 # tests-for: perl/Music/04_music_websockets.pl
-# covers:    The Studio video WebSocket: the JVID frame splitter (whole, several,
-#            partial, bad magic, oversize, stride padding) and the control
+# covers:    The Studio video WebSocket: the JVID/MVID frame splitter (whole,
+#            several, partial, bad magic, oversize, stride padding, Motion JPEG)
+#            and the control
 #            dispatch that maps plan/start/stop/status/param/record to the engine
 #            client and relays its reply, including the take file it reserves and
 #            removes when the engine refuses. No live engine and no live socket.
@@ -103,6 +104,56 @@ is(length($f), 48, 'a 2x2 frame is 32 header bytes plus 16 pixels');
 	is($frames->[0] . $frames->[1], $two, 'both frames are exact');
 	is($rest, '', 'nothing left over');
 	ok(!defined $err, 'two frames are not an error');
+}
+
+# --- Motion JPEG frames split on the image end -------------------------------
+sub mjpeg_frame {
+	my (%p) = @_;
+	my $jpeg = defined $p{'jpeg'} ? $p{'jpeg'} : ("\xFF\xD8" . ('J' x 10) . "\xFF\xD9");
+	return pack('V d< V', 0x4D564944, $p{'media'} // 0, $p{'seq'} // 0) . $jpeg;
+}
+
+{
+	my $m = mjpeg_frame();
+	my ($frames, $rest, $err) = Manager::studio_video_frames($m);
+	is(scalar @$frames, 1, 'one MVID frame');
+	is($frames->[0], $m, 'the MVID frame is handed back byte for byte');
+	is($rest, '', 'nothing left over');
+	ok(!defined $err, 'an MVID frame is not an error');
+}
+
+{
+	my $m = mjpeg_frame();
+	my ($frames, $rest, $err) = Manager::studio_video_frames($m . $m);
+	is(scalar @$frames, 2, 'two MVID frames in one buffer');
+	is($frames->[0] . $frames->[1], $m . $m, 'both MVID frames are exact');
+	is($rest, '', 'nothing left over');
+	ok(!defined $err, 'two MVID frames are not an error');
+}
+
+{
+	my $m = mjpeg_frame();
+	my ($frames, $rest, $err) = Manager::studio_video_frames($m . substr($m, 0, 12));
+	is(scalar @$frames, 1, 'a whole MVID frame is delivered before a partial header');
+	is($rest, substr($m, 0, 12), 'the partial MVID header waits');
+	ok(!defined $err, 'a partial MVID header is not an error');
+}
+
+{
+	my $m = mjpeg_frame();
+	my ($frames, $rest, $err) = Manager::studio_video_frames(substr($m, 0, 20));
+	is(scalar @$frames, 0, 'a partial MVID image delivers nothing');
+	is($rest, substr($m, 0, 20), 'and waits for the rest');
+	ok(!defined $err, 'a partial MVID image is not an error');
+}
+
+{
+	my $m = mjpeg_frame();
+	substr($m, 16, 2) = 'XX';
+	my ($frames, $rest, $err) = Manager::studio_video_frames($m);
+	is(scalar @$frames, 0, 'a bad MVID start delivers nothing');
+	is($rest, '', 'a bad MVID start drops the buffer');
+	like($err, qr/JPEG/, 'and reports the bad image start');
 }
 
 # --- a partial frame waits in the rest ---------------------------------------

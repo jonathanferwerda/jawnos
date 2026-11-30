@@ -664,9 +664,11 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   and the route relays the sink's frames (raw `JVID`, or `MVID` Motion JPEG when
   the plan asked for it) as binary messages. The frame's wire format is the
   engine's, not the viewer's, so the manager passes the status sink's `format`
-  into the remote source hello rather than assuming JVID. No manager-side
-  fan-out: the engine broadcasts, and every viewer is independent of the Studio
-  preview. The last viewer leaving stops neither the engine nor the preview.
+  into the remote source hello rather than assuming JVID. The splitter accepts
+  both shapes: a `JVID` frame ends at its 32-byte header's `stride * height`,
+  while an `MVID` frame ends at its JPEG's EOI. No manager-side fan-out: the
+  engine broadcasts, and every viewer is independent of the Studio preview.
+  The last viewer leaving stops neither the engine nor the preview.
 - `public/js/manager/studio/21_video_engine.js` — the Studio canvas: opens the
   socket, sends a source selection and `start`, parses `JVID`, and paints the
   RGBA rows. The camera preview steps aside while it runs.
@@ -729,13 +731,12 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   reaches every remote machine enabled in Music's `mvo` remote video target
   map, over the existing signed `remote_machines` rail: the program route
   opens each enabled peer as a source on `/manager/music/video?peer=1`, and the
-  peer's browser receiver draws the engine's raw `JVID` frames as they arrive.
-  The manager forwards the engine's bytes unchanged, so there is no manager
-  decode or re-encode and no new public port. The tradeoff is bandwidth: raw
-  RGBA is larger than the MJPEG frames the Music player's own video path sends.
-  The broadcast format list in the Video panel chooses between them, defaulting
-  to Motion JPEG for remote screens and offering raw JVID for a sharper local
-  picture; the choice is made when the preview starts.
+  peer's browser receiver draws the program's frames as they arrive, in either
+  `JVID` or `MVID`. The manager forwards the engine's bytes unchanged, so there
+  is no manager decode or re-encode and no new public port. Raw RGBA is larger
+  than Motion JPEG, so the broadcast format list in the Video panel chooses
+  between them, defaulting to Motion JPEG for remote screens and offering raw
+  JVID for a sharper local picture; the choice is made when the preview starts.
   The Studio's older browser `MediaRecorder` path remains for a channel input.
 - The overlay has two writers: the interactive browser PNG and the headless
   `spec` raster. The fixed overlay temp names still assume one Studio writer at
