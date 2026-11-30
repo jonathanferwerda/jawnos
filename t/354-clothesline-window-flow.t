@@ -58,7 +58,9 @@ my $now = &subs::rightNow();
 my $restore_zone = &subs::clock_zone_adopt(&subs::clock_zone_house()) || sub { };
 my @house_now = localtime(int($now / 1000));
 my $day_from = Time::Local::timelocal(0, 0, 0, $house_now[3], $house_now[4], $house_now[5]) * 1000;
-my $day_to = Time::Local::timelocal(0, 0, 0, $house_now[3] + 1, $house_now[4], $house_now[5]) * 1000 - 1;
+# The next local midnight: timelocal(day + 1) rejects a month's last day.
+my @next_noon = localtime(int($day_from / 1000) + 36 * 3600);
+my $day_to = Time::Local::timelocal(0, 0, 0, $next_noon[3], $next_noon[4], $next_noon[5]) * 1000 - 1;
 $restore_zone->();
 
 my $hour = 3600 * 1000;

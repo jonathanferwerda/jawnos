@@ -839,7 +839,12 @@ sub action_25345 {
 		eval {
 			my @house_now = localtime(int($now_ms / 1000));
 			$flow_day_from = Time::Local::timelocal(0, 0, 0, $house_now[3], $house_now[4], $house_now[5]) * 1000;
-			$flow_day_to = Time::Local::timelocal(0, 0, 0, $house_now[3] + 1, $house_now[4], $house_now[5]) * 1000 - 1;
+			# The next local midnight, not timelocal(day + 1): that rejects the
+			# 31st of a 30-day month and the 32nd of any month, which left the
+			# rail with no day bounds on the last day. Noon 36 hours on lands on
+			# the next calendar day even across a daylight-saving change.
+			my @flow_next_noon = localtime(int($flow_day_from / 1000) + 36 * 3600);
+			$flow_day_to = Time::Local::timelocal(0, 0, 0, $flow_next_noon[3], $flow_next_noon[4], $flow_next_noon[5]) * 1000 - 1;
 		};
 		# put the worker's own zone back even when the bounds above throw
 		$restore_zone->() if $restore_zone;
