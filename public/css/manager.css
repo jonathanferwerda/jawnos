@@ -1007,6 +1007,8 @@ body.dark_theme #taskbar { background-image: linear-gradient(rgba(255,255,255,.0
 }
 .taskbar_context_app:hover { background-color: rgba(0, 0, 0, 0.1); }
 .taskbar_context_app img { width: 26px; height: 26px; max-width: 26px; object-fit: contain; }
+/* a title-bar menu row carries the control's own glyph beside its name */
+.taskbar_context .window_menu_icon { width: 20px; height: 20px; max-width: 20px; object-fit: contain; flex: 0 0 auto; }
 /* the dock's own add rows share the add list's look but not its taskbar press */
 .dock_context_app img { width: 26px; height: 26px; max-width: 26px; object-fit: contain; }
 #timeline { z-index: 2; position:absolute; right: 0px; top: 0px; width: 100%; }
@@ -1534,23 +1536,18 @@ body.dark_theme .top_navbar .name_text { color: var(--ink) !important; }
    which left the title squeezed to a sliver and an empty band beside it. */
 .top_navbar .navbar_buttons { display: flex; align-items: center; flex: 0 0 auto; height: 100%; }
 .top_navbar .navbar_buttons .window_action { flex: 0 0 auto; width: calc(var(--navbar_h, 36px) - 6px); height: calc(var(--navbar_h, 36px) - 6px); min-width: calc(var(--navbar_h, 36px) - 6px); }
-/* Help and the pin sit behind the app icon: hidden until the icon is pressed,
-   then they take their width from the name (which ellipsizes), never overlapping
-   it. */
-.top_navbar .navbar_reveal { display: none; align-items: center; flex: 0 0 auto; height: 100%; gap: 1px; }
-.top_navbar[revealed="yes"] .navbar_reveal { display: flex; }
-.top_navbar .navbar_reveal .window_action { flex: 0 0 auto; width: calc(var(--navbar_h, 36px) - 6px); height: calc(var(--navbar_h, 36px) - 6px); min-width: calc(var(--navbar_h, 36px) - 6px); }
-/* the pin: a window that keeps its place reads as pressed in, so the state is
+/* Help (or the page agent), the pin, full screen and always on top are the
+   bar's quiet controls. They stay in the markup as the title-bar menu's own
+   triggers, so the menu presses the same buttons and reads the same state, but
+   the bar shows only the icon, the name and the four window controls. */
+.top_navbar .navbar_quiet { display: none; }
+/* The pin: a window that keeps its place reads as pressed in, so the state is
    visible without reading the hint. Unpinned, it looks like the other controls
    and the window has no place of its own. */
-.top_navbar .navbar_buttons .place_button,
-.top_navbar .navbar_reveal .place_button { border-radius: 5px; }
-.top_navbar .navbar_buttons .place_button[status="on"],
-.top_navbar .navbar_reveal .place_button[status="on"] { background-color: var(--appt-dark-ink, #222); box-shadow: inset 0 0 0 2px var(--appt-dark, #fff), 0 0 0 1px rgba(0,0,0,.35); }
-.top_navbar .navbar_buttons .place_button[status="on"] .window_control_icon,
-.top_navbar .navbar_reveal .place_button[status="on"] .window_control_icon { filter: invert(1) drop-shadow(0 0 1px #000); }
-.top_navbar .navbar_buttons .place_button[status="on"]:hover,
-.top_navbar .navbar_reveal .place_button[status="on"]:hover { filter: brightness(1.08); }
+.top_navbar .navbar_buttons .place_button { border-radius: 5px; }
+.top_navbar .navbar_buttons .place_button[status="on"] { background-color: var(--appt-dark-ink, #222); box-shadow: inset 0 0 0 2px var(--appt-dark, #fff), 0 0 0 1px rgba(0,0,0,.35); }
+.top_navbar .navbar_buttons .place_button[status="on"] .window_control_icon { filter: invert(1) drop-shadow(0 0 1px #000); }
+.top_navbar .navbar_buttons .place_button[status="on"]:hover { filter: brightness(1.08); }
 /* The whole glass. A window given the full screen stands over the taskbar and
    dock (39997/39998) and puts its own title bar away, so the button that gives
    it back cannot live in that bar: it waits in the very top right corner and

@@ -83,6 +83,9 @@ function windowSaver(skip_act) {
 			// it in; the switcher reads both back when the desk returns
 			workspace: (typeof jawnosWorkspaceActiveId == 'function') ? ($(v).attr('workspace') || jawnosWorkspaceActiveId()) : ($(v).attr('workspace') || ''),
 			ws_visible: $(v).hasClass('jawnos_ws_away') ? ($(v).attr('ws_visible') || 'no') : ($(v).is(':visible') ? 'yes' : 'no'),
+			// always-on-top is a window's own state, not a place: a reload brings it
+			// back above the ordinary windows instead of letting the saved z decide
+			ontop: $(v).attr('always_on_top') == 'yes' ? 1 : 0,
 			data: data,
 		};
 		// NOTE: this used to serialise the whole #browser to HTML (and re-parse it)
@@ -482,11 +485,12 @@ function appWindowOpenerNow(i,timestamp,v) {
 						else {
 							window.css({ 'height': v.height, 'width': v.width, 'z-index': v.zindex });
 						}
-						if (numeral(v.zindex).value() > top_level_now) {
+						if (!v.ontop && numeral(v.zindex).value() > top_level_now) {
 							top_level_now = numeral(v.zindex).value();
 						}
 					}
 					windowFit(window);
+					if (v.ontop && typeof jawnosWindowAlwaysOnTopSet == 'function') { jawnosWindowAlwaysOnTopSet(window, true); }
 					delete windowTiledRestore[i];
 
 				},
@@ -524,6 +528,7 @@ function appWindowOpenerNow(i,timestamp,v) {
 					}
 				}
 				windowFit(window);
+				if (v.ontop && typeof jawnosWindowAlwaysOnTopSet == 'function') { jawnosWindowAlwaysOnTopSet(window, true); }
 				delete windowTiledRestore[i];
 
 				if (refresh_jopen) {

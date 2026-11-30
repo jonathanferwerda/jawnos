@@ -64,15 +64,23 @@ function windowStacker(app, raise) {
 	});
 	var changed = false;
 	$(stacked).each(function (i) {
+		if ($(this).attr('always_on_top') == 'yes') { return; }
 		if ((parseInt($(this).css('z-index'), 10) || 0) !== (top_level_now + i + 1)) { changed = true; }
 	});
 	// a re-cascade that changes no order must not touch z (or the frame ring and
-	// the taskbar pins churn on every restore timer)
+	// the taskbar pins churn on every restore timer). An on-top window keeps its
+	// own band, so it is left out of the count and the assignment.
 	if (changed) {
-		$(stacked).each(function (slot) { $(this).css({ 'z-index': top_level_now + slot + 1 }); });
+		$(stacked).each(function (slot) {
+			if ($(this).attr('always_on_top') == 'yes') { return; }
+			$(this).css({ 'z-index': top_level_now + slot + 1 });
+		});
 		top_level_now = top_level_now + stacked.length;
 	}
 	order = stacked;
+
+	// always-on-top windows keep their own band above the pile
+	jawnosWindowAlwaysOnTopApply();
 
 	// re-cascade each deck from the desk's top: a closed window leaves no gap,
 	// and a fresh deck starts over the first one. Step each window down by the
@@ -359,11 +367,72 @@ function windowIsFront(win) {
 	return front;
 }
 
+// ---------------------------------------------------------------- always on top
+//
+// A window can be told to stay above every ordinary one. Its state is the
+// window_always_on_top class and the always_on_top attribute, and its z lives
+// in a band above top_level_now. The band is a plain number kept well clear of
+// the ordinary raise counter; a very long session that ever reaches it steps the
+// band up again. Within the band the window raised last (last_top) is in front,
+// so pressing an on-top window still brings it over the other on-top windows.
+var jawnos_always_on_top_base = 200000;
+function jawnosWindowAlwaysOnTopApply() {
+	var list = [];
+	$('.wind').each(function(i, el) {
+		if ($(el).attr('always_on_top') == 'yes') { list.push(el); }
+	});
+	if (!list.length) { return; }
+	var floor = Number(top_level_now) || 100;
+	if (floor + 100 >= jawnos_always_on_top_base) { jawnos_always_on_top_base = floor + 1000; }
+	list.sort(function(a, b) {
+		var ta = Number($(a).attr('last_top')) || 0;
+		var tb = Number($(b).attr('last_top')) || 0;
+		if (ta !== tb) { return ta - tb; }
+		var za = parseInt($(a).css('z-index'), 10) || 0;
+		var zb = parseInt($(b).css('z-index'), 10) || 0;
+		if (za !== zb) { return za - zb; }
+		return $(a).index() - $(b).index();
+	});
+	var z = jawnos_always_on_top_base;
+	$.each(list, function(i, el) {
+		z++;
+		$(el).css({ 'z-index': z, '--frame_z': Math.max(2147483000, z + 3) });
+		$(el).find('.window_contents').css({ 'z-index': z });
+		$(el).find('.top_navbar').css({ 'z-index': z + 1 });
+	});
+}
+
+function jawnosWindowAlwaysOnTopSet(win, on) {
+	win = $(win).first();
+	if (!win.length) { return; }
+	win.attr('always_on_top', on ? 'yes' : 'no');
+	win.toggleClass('window_always_on_top', !!on);
+	win.find('.ontop_button').attr('status', on ? 'on' : 'off');
+	if (on) {
+		win.attr('last_top', Date.now());
+		jawnosWindowAlwaysOnTopApply();
+	}
+}
+
+function jawnosWindowAlwaysOnTopToggle(win) {
+	win = $(win).first();
+	if (!win.length) { return; }
+	var on = win.attr('always_on_top') == 'yes';
+	jawnosWindowAlwaysOnTopSet(win, !on);
+	if (on) {
+		// down from the band: an ordinary raise finds its place in the pile again
+		topLevelNow(win);
+	}
+	if (typeof jawnosWindowFocusApply == 'function') { jawnosWindowFocusApply(); }
+	if (typeof jawnosTaskbarPinsRefresh == 'function') { jawnosTaskbarPinsRefresh(); }
+}
+
 function topLevelNow(win) {
 
 	if (win.length > 0) {
 		if (win.find('.window_contents')) {
 			$('.wind').each(function(i,v) {
+				if ($(v).attr('always_on_top') == 'yes') { return; }
 				var z = numeral($(v).css('z-index')).value();
 				if (z > top_level_now) {
 					top_level_now = z;
@@ -393,6 +462,8 @@ function topLevelNow(win) {
 			}
 		});
 	}
+	// the on-top band is re-laid over the window just raised
+	jawnosWindowAlwaysOnTopApply();
 	// the taskbar's window tiles wear the state: the raised one sinks
 	if (typeof jawnosTaskbarPinsRefresh == 'function') { jawnosTaskbarPinsRefresh(); }
 	return top_level_now;

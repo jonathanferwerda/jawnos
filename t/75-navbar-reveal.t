@@ -1,5 +1,8 @@
-# tests-for: lib/JawnOS/Domain/Say.pm lib/JawnOS/Manager/Part22.pm perl/help.pl perl/help/ public/css/manager.css public/js/manager/manager/09_app_back.js public/js/manager/windows/02_fit.js
-# covers:    Six buttons and a title in one bar left the title a sliver.
+# tests-for: lib/JawnOS/Manager/Part22.pm public/css/manager.css public/js/manager/windows/01_storage.js public/js/manager/windows/02_fit.js public/js/manager/windows/03_stack.js public/js/manager/windows.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/manager/09_app_back.js public/icons/sets/build.js perl/help/topics_features.pl perl/help/topics_apps.pl
+# covers:    The title-bar icon opens the window menu (Help, pin, full screen,
+#            always on top and the window controls), always on top keeps a window
+#            in a z band above the rest, and a phone's tap on the icon is not
+#            lost to the title-bar drag.
 
 use strict;
 use warnings;
@@ -10,58 +13,108 @@ use Test::More;
 use File::Slurp qw(read_file);
 use RepoSource;
 
-# Six buttons and a title left the title a sliver. Help, the pin and full
-# screen now live behind the app icon: the bar shows the name and the four
-# window controls, and the three quiet controls are revealed on a press of the
-# icon. The name is what pushes them to the right edge, so a title is clipped
-# rather than overlapped.
-#
-# The first cut of this shipped the comment that described it *inside the Perl
-# string*, which became a text node in the flex row - an anonymous item 460px
-# wide that squeezed the title to 22px. The bar's children are checked for that
-# here so a comment can never be pasted into the markup again.
-
 my $root = repo_root();
-my $maker = read_file("$root/lib/JawnOS/Manager/Part22.pm");
-my $icons = read_file("$root/lib/JawnOS/Domain/Say.pm");
-my $fit = read_file("$root/public/js/manager/windows/02_fit.js");
-my $back = read_file("$root/public/js/manager/manager/09_app_back.js");
-my $css = read_file("$root/public/css/manager.css");
+my $maker  = read_file("$root/lib/JawnOS/Manager/Part22.pm");
+my $fit    = read_file("$root/public/js/manager/windows/02_fit.js");
+my $stack  = read_file("$root/public/js/manager/windows/03_stack.js");
+my $storage = read_file("$root/public/js/manager/windows/01_storage.js");
+my $windows = read_file("$root/public/js/manager/windows.js");
+my $events = read_file("$root/public/js/manager/taskbar_edit/01_window_events.js");
+my $back   = read_file("$root/public/js/manager/manager/09_app_back.js");
+my $css    = read_file("$root/public/css/manager.css");
+my $build  = read_file("$root/public/icons/sets/build.js");
+my $help_features = read_file("$root/perl/help/topics_features.pl");
+my $help_apps = read_file("$root/perl/help/topics_apps.pl");
 my $help = help_source();
 
-# --- the three quiet controls live behind the icon -------------------------
-like($maker, qr/class="navbar_reveal">' \. \$navbar_agent_control \. \$navbar_place_control \. \$navbar_fullview_control/, 
-	'Help, the pin and full screen are in the revealed group');
-like($maker, qr/_fullview_button window_action fullview_button/, 'full screen is a window control beside the pin');
-like($maker, qr/revealed="no"/, 'a bar starts with the group put away');
-like($maker, qr/onclick="navbarReveal\(this\)"/, 'the app icon reveals it');
-like($fit, qr/function navbarReveal\(el\)/, 'there is one toggle for it');
-like($maker, qr/class => 'hover'/, 'the title-bar icon is a control, so it shows the pointer');
-like($icons, qr/my \$extra_class = \(defined \$data->\{'class'\}/, 'the icon maker can take a class of its own');
-like($fit, qr/\.top_navbar\[revealed="yes"\]'\)\.attr\('revealed', 'no'\)/, 'only one bar is open at a time');
-like($fit, qr/if \(e\.key != 'Escape'\) \{ return; \}/, 'Escape puts it away');
-like($css, qr/\.top_navbar\[revealed="yes"\] \.navbar_reveal \{ display: flex; \}/,
-	'the group is hidden until the bar says otherwise');
+# --- the icon opens the window menu ---------------------------------------
+like($maker, qr/onclick="return jawnosWindowMenuOpen\(this, event\)"/,
+	'the app icon opens the window menu');
+unlike($maker, qr/navbarReveal/,
+	'the old inline reveal is gone');
+like($fit, qr/function jawnosWindowMenuOpen\(el, ev\)/,
+	'one entry point opens the menu');
+like($fit, qr/ev\.stopPropagation\(\)/,
+	'the press does not also reach the bar or the outside-click close');
+like($fit, qr/jawnosWindowMenuAt\(win, rect\.left, rect\.bottom \+ 2\)/,
+	'the menu lands under the icon');
 
-# --- the markup carries no comment and no duplicate control ---------------
-unlike($maker, qr/<%# The bar keeps its room/, 'no template comment is pasted into the bar markup');
-unlike($maker, qr/class="navbar_buttons">\s*'\s*\.\s*\$navbar_agent_control/,
-	'the help button is not also in the right-hand group');
-my $help_ids = () = $maker =~ /_help_button window_action help_button/g;
-is($help_ids, 1, 'the help button is built once');
+# --- the quiet controls are the buttons the menu presses ------------------
+like($maker, qr/class="navbar_quiet">' \. \$navbar_agent_control \. \$navbar_place_control \. \$navbar_fullview_control \. \$navbar_ontop_control/,
+	'Help, the pin, full screen and always on top are the menu controls');
+like($maker, qr/_fullview_button window_action fullview_button/,
+	'full screen is still a control of its own');
+like($maker, qr/_ontop_button window_action ontop_button/,
+	'every window wears an always-on-top control');
+like($maker, qr/\$window_control->\('ontop',/,
+	'the control wears the set\'s always-on-top icon');
+like($css, qr/\.top_navbar \.navbar_quiet \{ display: none; \}/,
+	'the controls stay out of the bar');
+like($events, qr/function jawnosWindowMenuBuild\(win\)/,
+	'the menu is built from the exact window');
+like($events, qr/win_help.*win_place.*win_fullview.*win_ontop/s,
+	'and carries all four quiet rows');
+like($events, qr/act == 'win_help' \|\| act == 'win_place' \|\| act == 'win_fullview' \|\| act == 'win_ontop'/,
+	'each row presses its own control');
+like($events, qr/ctx_win\.find\('\.page_agent_button, \.help_button'\)/,
+	'Help presses the page agent or the help button');
+like($events, qr/ctx_win\.find\('\.ontop_button'\)/, 'always on top presses its control');
+like($fit, qr/jawnosWindowAlwaysOnTopToggle\(\$\(this\)\.closest\('\.wind'\)\)/, 'which toggles the window');
+like($events, qr/\.on\('contextmenu', '\.top_navbar'/,
+	'a right-click on the title bar opens the same menu');
+like($events, qr/jawnosContextMenuOn\('\.top_navbar'\)/,
+	'and a long press on a phone does too');
 
-# --- the name is what pushes the controls right ---------------------------
-unlike($css, qr/\.top_navbar \.navbar_buttons \{[^}]*margin-left: auto/,
-	'the buttons do not take the free space the name needs');
-like($css, qr/\.top_navbar \.appointment_name \{ flex: 1 1 auto; min-width: 0/, 'the name keeps the room');
-like($css, qr/\.top_navbar \.navbar_reveal \.window_action \{/, 'a revealed control is the same size as the others');
-
-# --- a press inside the group is not a window press -----------------------
-like($back, qr/closest\('\.navbar_buttons, \.navbar_reveal, \.window_icon_holder'\)/,
+# --- a tap on the icon is not a drag --------------------------------------
+like($fit, qr/cancel: 'input,textarea,button,select,option,\.window_icon_holder,\.window_icon,/,
+	'the icon is outside the drag handle');
+like($back, qr/closest\('\.navbar_buttons, \.navbar_quiet, \.window_icon_holder'\)/,
 	'a phone tap on the icon does not also walk the pile');
 
+# --- always on top is a z band above the ordinary raise counter -----------
+like($stack, qr/function jawnosWindowAlwaysOnTopApply\(\)/,
+	'there is one function for the band');
+like($stack, qr/var jawnos_always_on_top_base = 200000;/,
+	'the band starts above the ordinary z counter');
+like($stack, qr/if \(\$\(v\)\.attr\('always_on_top'\) == 'yes'\) \{ return; \}/,
+	'ordinary raises do not count the on-top band');
+like($windows, qr/if \(\$\(this\)\.attr\('always_on_top'\) == 'yes'\) \{ return; \}/,
+	'and a pile relayout does not either');
+like($stack, qr/function jawnosWindowAlwaysOnTopSet\(win, on\)/,
+	'there is one way to set the state');
+like($stack, qr/function jawnosWindowAlwaysOnTopToggle\(win\)/,
+	'the control toggles the window');
+like($stack, qr/win\.toggleClass\('window_always_on_top', !!on\)/,
+	'the class is the state');
+like($stack, qr/win\.attr\('always_on_top', on \? 'yes' : 'no'\)/,
+	'and the attribute is kept for a re-render');
+like($stack, qr/if \(ta !== tb\) \{ return ta - tb; \}/,
+	'the last raised on-top window is in front of the others');
+like($stack, qr/jawnosWindowAlwaysOnTopApply\(\);\n\t\/\/ the taskbar's window tiles/,
+	'every ordinary raise re-lays the band');
+like($storage, qr/ontop: \$\(v\)\.attr\('always_on_top'\) == 'yes' \? 1 : 0/,
+	'the on-top state is saved with the window');
+like($storage, qr/jawnosWindowAlwaysOnTopSet\(window, true\)/,
+	'and a restore puts the window back in the band');
+like($fit, qr/\$\(document\)\.on\('click', '\.ontop_button'/,
+	'the hidden control answers a press');
+like($css, qr/\.taskbar_context \.window_menu_icon/,
+	'a menu row shows the control\'s glyph');
+
+# --- the icon is in every set ---------------------------------------------
+like($build, qr/window_always_on_top: /, 'the generator knows the glyph');
+like($build, qr/'ontop': 'window_always_on_top'/, 'and names it for the button');
+opendir(my $sets_dh, "$root/public/icons/sets") or die "cannot read the icon sets: $!";
+my @sets = sort grep { $_ ne '.' && $_ ne '..' && -d "$root/public/icons/sets/$_" } readdir($sets_dh);
+closedir $sets_dh;
+is(scalar(@sets), 32, 'the generator ships sixteen styles in a light and a dark cut');
+for my $set (@sets) {
+	ok(-s "$root/public/icons/sets/$set/ontop.svg", "$set has the always-on-top icon");
+}
+
 # --- and the help says so -------------------------------------------------
-like($help, qr/The pin is the map-pin button in the title bar/, 'the Windows topic describes the pin');
-like($help, qr/Full screen is the two diagonal arrows/, 'the Windows topic describes full screen');
+like($help_features, qr/icon for the window menu/, 'the Windows topic names the icon\'s menu');
+like($help_features, qr/Always on top/, 'and names always on top');
+like($help_apps, qr/full-screen button - behind the app icon/, 'Studio still points at the shared control');
 
 done_testing();

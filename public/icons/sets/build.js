@@ -220,6 +220,9 @@ const GLYPHS = {
 	// of arrows pointing at each other comes back from the top right corner
 	window_full_viewport: '<path d="M6.5 17.5 17.5 6.5" fill="none" stroke="{G}" stroke-width="2.2" stroke-linecap="round"/><path d="M12.4 5.4h6.2v6.2" fill="none" stroke="{G}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M11.6 18.6H5.4v-6.2" fill="none" stroke="{G}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
 	window_full_viewport_exit: '<path d="M19.5 4.5 14 10" fill="none" stroke="{G}" stroke-width="2.2" stroke-linecap="round"/><path d="M14 5.6V10h4.4" fill="none" stroke="{G}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 19.5 10 14" fill="none" stroke="{G}" stroke-width="2.2" stroke-linecap="round"/><path d="M10 18.4V14H5.6" fill="none" stroke="{G}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+	// always on top: a window lifted above the others, with the arrow that says
+	// it stays there
+	window_always_on_top: '<rect x="5" y="10.5" width="14" height="9.5" rx="1.8" fill="{G}"/><path d="M7.5 13.4h9" fill="none" stroke="{D}" stroke-width="1.4" stroke-linecap="round"/><path d="M12 2.6v5.2M12 2.6 9.5 5.1M12 2.6l2.5 2.5" fill="none" stroke="{G}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
 	// --- the paperwork family: the store's documents are asked for by their
 	// own names, and a bill, a discount and a return each want a shape of
 	// their own rather than borrowing one ---
@@ -500,6 +503,7 @@ const ICONS = {
 	'close': 'window_close',
 	'fullview': 'window_full_viewport',
 	'fullview_exit': 'window_full_viewport_exit',
+	'ontop': 'window_always_on_top',
 	// the appointment row's three group buttons
 	'extra': 'extra',
 	'connect': 'connect',
@@ -1489,6 +1493,7 @@ const HUE_OVERRIDES = {
 	restore: 216,
 	maximize: 216,
 	close: 0,
+	ontop: 216,
 	// The studio's knobs keep the colour their name promises, so the channel
 	// strip still reads gain-cyan, treble-yellow, mid-green, bass-red, pan-blue
 	// in every set; the sets dress them in their own shapes and light.

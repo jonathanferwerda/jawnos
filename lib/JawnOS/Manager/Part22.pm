@@ -607,7 +607,7 @@ sub window_maker($type,$timestamp) {
 		$settings->{'navigation'} = &subs::time_abbrev_translator($settings->{'navigation'});
 	}
 
-	my $main_image = &subs::main_icon_maker({ app => $unformatted_name, timestamp => $timestamp, settings => $settings, size => 'tiny', hint => $type->{'window_name'}, onclick => 'onclick="navbarReveal(this)"', class => 'hover' });
+	my $main_image = &subs::main_icon_maker({ app => $unformatted_name, timestamp => $timestamp, settings => $settings, size => 'tiny', hint => $type->{'window_name'}, onclick => 'onclick="return jawnosWindowMenuOpen(this, event)"', class => 'hover' });
 	# the window controls wear the icon set when it offers them, and the old text
 	# glyphs when it does not (the hand-drawn set, or no set at all)
 	my $window_control = sub {
@@ -651,14 +651,19 @@ sub window_maker($type,$timestamp) {
 		$ph = ($ph =~ /^\d+$/) ? $ph : '';
 		$place_screen = ' place_vw="' . $pv . '" place_vh="' . $ph . '"' if length $pv && length $ph;
 	}
-	# The pin and the window's own Help are the bar's quiet controls: they live
-	# behind the app icon (see .navbar_reveal) so a narrow window keeps its room
-	# for the name instead of a row of six buttons.
+	# The pin, the window's own Help, full screen and always-on-top are the bar's
+	# quiet controls: the app icon opens them as a menu, so a narrow window keeps
+	# its room for the name instead of a row of seven buttons. The controls stay
+	# in the markup as the menu's own triggers (see .navbar_quiet).
 	my $navbar_place_control = '<button id="window_' . $timestamp . '_place" class="' . $html_name . '_place_button window_action place_button" status="' . ($place_locked ? 'on' : 'off') . '" timestamp="' . $timestamp . '" app="' . $app_attr . '" hint="' . xml_escape(&subs::ui(q{Keep this window here (press again to let it tile like any other)})) . '">' . $window_control->('place', '&#128204;') . '</button>';
 	# The whole-glass control sits beside the pin: it fills the screen over the
 	# taskbar and dock and puts the title bar away, so the way back cannot live
 	# in the bar. The corner button below takes over while it is on.
 	my $navbar_fullview_control = '<button id="window_' . $timestamp . '_fullview" class="' . $html_name . '_fullview_button window_action fullview_button" timestamp="' . $timestamp . '" app="' . $app_attr . '" hint="' . xml_escape(&subs::ui(q{Full screen - fill the whole screen over the taskbar and dock})) . '">' . $window_control->('fullview', '&#10530;') . '</button>';
+	# Always on top lifts this window into a layer above every ordinary window:
+	# focus can move but the window stays in front until the control is pressed
+	# again. The client keeps the state on the window and in its z band.
+	my $navbar_ontop_control = '<button id="window_' . $timestamp . '_ontop" class="' . $html_name . '_ontop_button window_action ontop_button" status="off" timestamp="' . $timestamp . '" app="' . $app_attr . '" hint="' . xml_escape(&subs::ui(q{Always on top - keep this window above the others})) . '">' . $window_control->('ontop', '&#8679;') . '</button>';
 	my $window_fullview_exit = '<button id="window_' . $timestamp . '_fullview_exit" class="' . $html_name . '_fullview_exit_button window_fullview_exit fullview_exit_button" timestamp="' . $timestamp . '" app="' . $app_attr . '" hint="' . xml_escape(&subs::ui(q{Leave full screen})) . '">' . $window_control->('fullview_exit', '&#10529;') . '</button>';
 	if (!$settings->{'colour'} || $settings->{'colour'} !~ /^#/) {
 		$settings->{'colour'} = '#' . &subs::random_colour_grabber();
@@ -690,10 +695,10 @@ sub window_maker($type,$timestamp) {
 		'<div class="wind" id="window_' . $timestamp . '" pre_dimensioned="' . $pre_dimensioned . '"' . $terminal_attr . $window_instance_attr . $private_attr . $private_mode_attr . $place_screen . ' default_width="' . $default_width . '" default_height="' . $default_height . '"  style="background-color:var(--window, var(--panel));
 			position:fixed;left:' . (defined $settings->{'dimensions'}->{'left'} ? $settings->{'dimensions'}->{'left'} : 0) . 'px;top:' . ($settings->{'dimensions'}->{'top'} || 100) . 'px;width:' . ($settings->{'dimensions'}->{'width'} || $default_width) . 'px;height:' . ($settings->{'dimensions'}->{'height'} || $default_height) . 'px" app="'. $app_attr .'" visible="yes" timestamp="' . $timestamp . '" navigation="' . ($settings->{'navigation'} || 'once') . '"
 			locked="yes" current_information="' . $settings->{'ci'} . '" scrollTop="' . $settings->{'scrollTop'} . '">
-			<div id="top_navbar_' . $timestamp . '" class="top_navbar" app="' . $app_attr . '" revealed="no" background_colour="' . $window_colour . '" data-appt-tint="yes" style="--appt-dark:' . $window_dark . ';--appt-dark-ink:' . $window_dark_ink . ';height:var(--navbar_h, 36px);max-height:var(--navbar_h, 36px);position:absolute;width:100%;border:var(--window_border, 3px) solid var(--window_border_colour, var(--line));background-color:'.$window_colour .
+			<div id="top_navbar_' . $timestamp . '" class="top_navbar" app="' . $app_attr . '" background_colour="' . $window_colour . '" data-appt-tint="yes" style="--appt-dark:' . $window_dark . ';--appt-dark-ink:' . $window_dark_ink . ';height:var(--navbar_h, 36px);max-height:var(--navbar_h, 36px);position:absolute;width:100%;border:var(--window_border, 3px) solid var(--window_border_colour, var(--line));background-color:'.$window_colour .
 				';" app="' . $app_attr .'">
 					<span class="window_icon_holder">' . $main_image . '</span>
-					<span class="navbar_reveal">' . $navbar_agent_control . $navbar_place_control . $navbar_fullview_control . '</span>
+					<span class="navbar_quiet">' . $navbar_agent_control . $navbar_place_control . $navbar_fullview_control . $navbar_ontop_control . '</span>
 				<span class="appointment_name">
 					<span class="appointment_name_marks">
 						<img class="medium_thumb unlock droppable" app="' . $app_attr . '" style="display:none;" src="/images/make believe/lock.png">

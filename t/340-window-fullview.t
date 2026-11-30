@@ -106,7 +106,7 @@ for my $set (@sets) {
 }
 
 # --- and the help says so ---------------------------------------------------
-like($help_features, qr/Full screen is the two diagonal arrows/, 'Windows names the full-screen control');
+like($help_features, qr/Full screen in the window menu - the two diagonal arrows/, 'Windows names the full-screen control');
 like($help_features, qr/top right corner of the screen/, 'Windows names the corner button');
 like($help_apps, qr/full-screen button - behind the app icon/, 'Studio points at the shared control');
 

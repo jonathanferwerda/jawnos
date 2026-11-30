@@ -428,7 +428,9 @@ function windowDraggable(win) {
 		var dragGroup = [];
 
 		win.draggable({
-			cancel: 'input,textarea,button,select,option,.save_appointment,.app_act,.edit_app,.delete_app,.delete_location,.minimize_button,.restore_button,.maximize_button,.close_button',
+			// the app icon opens the window menu: a press on it must not start the
+			// title-bar drag, or a phone's tap never reaches the click
+			cancel: 'input,textarea,button,select,option,.window_icon_holder,.window_icon,.save_appointment,.app_act,.edit_app,.delete_app,.delete_location,.minimize_button,.restore_button,.maximize_button,.close_button',
 			handle: '.top_navbar',
 			start: function(p,ui) {
 				dragFrom = { x: p.pageX, y: p.pageY };
@@ -685,33 +687,46 @@ $(document).on('click', '.place_button', function(e) {
 
 // ---------------------------------------------------------------- the bar's quiet controls
 //
-// The app icon in the title bar opens the two controls a window does not need
-// in front of it all the time: Help (or the page agent, on Internet) and the
-// pin. Six buttons crowded a narrow window and left the name a sliver; with
-// them behind the icon the bar shows the name and the four window controls, and
-// the name is pushed right only while the two are out.
-function navbarReveal(el) {
-	var bar = $(el).closest('.top_navbar');
-	if (!bar.length) { return false; }
-	var open = bar.attr('revealed') == 'yes';
-	$('.top_navbar[revealed="yes"]').attr('revealed', 'no');
-	bar.attr('revealed', open ? 'no' : 'yes');
-	// false keeps the press from reaching the document handler below, which is
-	// what closes a revealed bar when the person clicks anywhere else
+// The app icon in the title bar opens the window's own menu: Help (or the page
+// agent, on Internet), the place pin, full screen and always-on-top, followed
+// by the window controls and the desktops a window can move to. Seven buttons
+// crowded a narrow window and left the name a sliver; with them in a menu the
+// bar shows the name and the four window controls.
+//
+// The icon's own press opens it - the inline handler passes the event - so a
+// phone's tap is not swallowed by the title-bar drag. A right-click or long
+// press on the bar opens the same menu (see taskbar_edit/01_window_events.js).
+function jawnosWindowMenuOpen(el, ev) {
+	var win = $(el).closest('.wind');
+	// a clone in the app switcher has no window behind it: let its own press run
+	if (!win.length) { return true; }
+	if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+	// a second press on the icon puts the menu away, the way a menu toggles
+	var open = $('.taskbar_context.window_menu').filter(function () {
+		return $(this).attr('window_id') == win.attr('id');
+	});
+	if (open.length) {
+		if (typeof jawnosTaskbarContextClose == 'function') { jawnosTaskbarContextClose(); }
+		return false;
+	}
+	var anchor = $(el).closest('.window_icon_holder');
+	if (!anchor.length) { anchor = $(el); }
+	var rect = anchor[0].getBoundingClientRect();
+	if (typeof topLevelNow == 'function') { topLevelNow(win); }
+	if (typeof jawnosWindowMenuAt == 'function') {
+		jawnosWindowMenuAt(win, rect.left, rect.bottom + 2);
+	}
 	return false;
 }
 
-// A press anywhere outside the revealed pair (or the icon that opened it) puts
-// them away again, the way a menu closes.
-$(document).on('click touchend', function(e) {
-	if ($('.top_navbar[revealed="yes"]').length == 0) { return; }
-	if ($(e.target).closest('.window_icon_holder, .navbar_reveal').length) { return; }
-	$('.top_navbar[revealed="yes"]').attr('revealed', 'no');
-});
-
-$(document).on('keydown', function(e) {
-	if (e.key != 'Escape') { return; }
-	$('.top_navbar[revealed="yes"]').attr('revealed', 'no');
+// The hidden trigger the menu presses. Keeping the control as a button means
+// the menu never has to keep a second copy of the toggle's state or its glue.
+$(document).on('click', '.ontop_button', function(e) {
+	e.preventDefault();
+	e.stopPropagation();
+	if (typeof jawnosWindowAlwaysOnTopToggle == 'function') {
+		jawnosWindowAlwaysOnTopToggle($(this).closest('.wind'));
+	}
 });
 
 $(document).on('click touchend', '.close_button', function(e) {

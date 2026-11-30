@@ -1,19 +1,30 @@
-function jawnosWindowMaximized(app) {
-	var wind = $('.wind[app="' + app + '"]');
+function jawnosWindowMaximized(app, timestamp) {
+	var wind = timestamp ? $('#window_' + timestamp) : $('.wind[app="' + app + '"]').first();
+	if (!wind.length) { wind = $('.wind[app="' + app + '"]').first(); }
 	return wind.find('.restore_button').is(':visible') || wind.attr('view') == 'max';
 }
 
 // A window's own menu: the things a window manager offers, plus the pin the bar
 // already had. Right-clicking (or holding) a window button raises this instead
-// of the bar's menu.
-function jawnosWindowContextBuild(app, timestamp) {
+// of the bar's menu. `win` names the exact window when the caller has it - a
+// Terminal or Folders window shares its app with its siblings, so every row
+// carries the window's own stamp.
+function jawnosWindowContextBuild(app, timestamp, win) {
 	var selected = function (on) { return on ? '✓' : ''; };
+	var stamp = timestamp || '';
+	win = (win && $(win).length) ? $(win).first() : (stamp ? $('#window_' + stamp) : $('.wind[app="' + app + '"]').first());
+	if (!win.length) { win = $('.wind[app="' + app + '"]').first(); }
 	var context = $('<div class="taskbar_context"></div>');
-	context.append('<div class="taskbar_context_selection" act="win_close" app="' + app + '">Close</div>');
-	context.append('<div class="taskbar_context_selection" act="win_max" app="' + app + '">' + (jawnosWindowMaximized(app) ? 'Restore' : 'Maximize') + '</div>');
-	context.append('<div class="taskbar_context_selection" act="win_min" app="' + app + '">Minimize</div>');
+	var row = function (act, label) {
+		var el = $('<div class="taskbar_context_selection"></div>').attr('act', act).attr('app', app);
+		if (stamp) { el.attr('timestamp', stamp); }
+		return el.append($('<span></span>').text(label));
+	};
+	context.append(row('win_close', 'Close'));
+	context.append(row('win_max', (win.find('.restore_button').is(':visible') || win.attr('view') == 'max') ? 'Restore' : 'Maximize'));
+	context.append(row('win_min', 'Minimize'));
 	var moving = (typeof jawnos_move_app != 'undefined' && jawnos_move_app == app);
-	context.append('<div class="taskbar_context_selection" act="win_move" app="' + app + '">Move<span class="taskbar_context_check">' + selected(moving) + '</span></div>');
+	context.append(row('win_move', 'Move').append('<span class="taskbar_context_check">' + selected(moving) + '</span>'));
 	// A local window may move to another desk; a peer desk holds no local window,
 	// and a dialog is not a window of any one desk.
 	if (app != 'dialog' && typeof jawnosShellLayout == 'function') {
@@ -40,16 +51,59 @@ function jawnosWindowContextBuild(app, timestamp) {
 				var name = ws.name || jawnosT('Workspace');
 				if (ws.kind == 'room') { name += ' — ' + jawnosT('Saved'); }
 				context.append($('<div class="taskbar_context_selection" act="win_ws"></div>')
-					.attr('app', app).attr('ws', ws.id).attr('timestamp', timestamp || '')
+					.attr('app', app).attr('ws', ws.id).attr('timestamp', stamp)
 					.append($('<span></span>').text(name)));
 			});
 		}
 	}
 	context.append('<div class="taskbar_context_label">Taskbar</div>');
 	var pinned = jawnosTaskbarAppPinned(app);
-	context.append('<div class="taskbar_context_selection" act="pin_app" app="' + app + '">' + (pinned ? 'Unpin from taskbar' : 'Pin to taskbar') + '</div>');
+	context.append(row('pin_app', pinned ? 'Unpin from taskbar' : 'Pin to taskbar'));
 	// The row acts on the bar's own pin list; the dock keeps a separate one.
 	return context;
+}
+
+// The title bar's app icon opens this: the quiet controls that used to live
+// behind the icon, then the window's ordinary menu underneath. The quiet rows
+// press the buttons the bar still carries (hidden), so the menu and the bar
+// cannot disagree about the pin or full-screen state. The toolbar is a menu
+// rather than a row because seven buttons left a narrow window's title a
+// sliver, and a phone's tap on the icon never survived the title-bar drag.
+function jawnosWindowMenuBuild(win) {
+	win = $(win).first();
+	var app = win.attr('app') || '';
+	var timestamp = win.attr('timestamp') || '';
+	var selected = function (on) { return on ? '✓' : ''; };
+	var context = $('<div class="taskbar_context window_menu"></div>')
+		.attr('window_id', win.attr('id') || '').attr('app', app);
+	var title = $.trim(win.find('.name_text').first().text()) || app;
+	context.append($('<div class="taskbar_context_label window_menu_title"></div>').text(title));
+	var icon_of = function (sel) {
+		return win.find(sel).first().find('img').attr('src') || '';
+	};
+	var quiet = function (act, label, sel, on) {
+		var el = $('<div class="taskbar_context_selection window_menu_row"></div>').attr('act', act);
+		var src = icon_of(sel);
+		if (src) { el.append($('<img class="window_menu_icon">').attr('src', src)); }
+		el.append($('<span></span>').text(label));
+		if (on !== undefined) { el.append('<span class="taskbar_context_check">' + selected(on) + '</span>'); }
+		return el;
+	};
+	context.append(quiet('win_help', win.find('.page_agent_button').length ? jawnosT('Page agent') : jawnosT('Help'), '.page_agent_button, .help_button'));
+	var placed = win.find('.place_button').first().attr('status') == 'on';
+	context.append(quiet('win_place', placed ? jawnosT('Let this window tile again') : jawnosT('Keep this window here'), '.place_button', placed));
+	context.append(quiet('win_fullview', jawnosT('Full screen'), '.fullview_button'));
+	var on_top = win.attr('always_on_top') == 'yes';
+	context.append(quiet('win_ontop', jawnosT('Always on top'), '.ontop_button', on_top));
+	context.append('<div class="taskbar_context_label">' + jawnosT('Window') + '</div>');
+	context.append(jawnosWindowContextBuild(app, timestamp, win).children());
+	return context;
+}
+
+function jawnosWindowMenuAt(win, x, y) {
+	if (typeof jawnosTaskbarContextClose !== 'function' || typeof jawnosTaskbarContextPlace !== 'function') { return; }
+	jawnosTaskbarContextClose();
+	jawnosTaskbarContextPlace(jawnosWindowMenuBuild(win), x, y);
 }
 
 function jawnosTaskbarContextOpen(x, y, app, widget, bar, timestamp) {
@@ -118,6 +172,16 @@ $(document).on('contextmenu', '.jawnos_taskbar', function (e) {
 // contextmenu at the finger, which the handler above catches
 if (typeof jawnosContextMenuOn == 'function') { jawnosContextMenuOn('.jawnos_taskbar'); }
 
+// The title bar answers a right-click (or a hold) with the window's own menu,
+// the same one its app icon opens. The icon's own press arrives through the
+// inline jawnosWindowMenuOpen so a phone's tap is not lost to the drag.
+$(document).on('contextmenu', '.top_navbar', function (e) {
+	e.preventDefault();
+	var win = $(this).closest('.wind');
+	if (win.length) { jawnosWindowMenuAt(win, e.clientX, e.clientY); }
+});
+if (typeof jawnosContextMenuOn == 'function') { jawnosContextMenuOn('.top_navbar'); }
+
 // any press elsewhere, or Escape, puts it away
 $(document).on('click', function (e) {
 	if ($(e.target).closest('.taskbar_context, .jawnos_taskbar').length == 0) { jawnosTaskbarContextClose(); }
@@ -128,7 +192,12 @@ $(document).on('keyup', function (e) {
 
 $(document).on('click', '.taskbar_context_selection', function () {
 	var act = $(this).attr('act');
-	var bar_id = $(this).closest('.taskbar_context').attr('bar_id') || '';
+	var ctx = $(this).closest('.taskbar_context');
+	var bar_id = ctx.attr('bar_id') || '';
+	// A title-bar menu names the exact window; a taskbar menu may only know the
+	// app. The window id wins where both exist.
+	var ctx_id = ctx.attr('window_id') || '';
+	var ctx_win = ctx_id ? $('#' + ctx_id) : $();
 	if (act == 'edit') {
 		jawnosTaskbarEdit(!jawnosTaskbarEditing());
 		jawnosTaskbarContextClose();
@@ -195,18 +264,36 @@ $(document).on('click', '.taskbar_context_selection', function () {
 		}
 		jawnosTaskbarContextClose();
 	}
+	else if (act == 'win_help' || act == 'win_place' || act == 'win_fullview' || act == 'win_ontop') {
+		// the quiet controls are real buttons in the bar, hidden behind the
+		// menu, so pressing a row presses the control and keeps one copy of
+		// the state and the glue
+		if (ctx_win.length) {
+			if (act == 'win_help') { ctx_win.find('.page_agent_button, .help_button').first().trigger('click'); }
+			else if (act == 'win_place') { ctx_win.find('.place_button').first().trigger('click'); }
+			else if (act == 'win_fullview') { ctx_win.find('.fullview_button').first().trigger('click'); }
+			else { ctx_win.find('.ontop_button').first().trigger('click'); }
+		}
+		jawnosTaskbarContextClose();
+	}
 	else if (act == 'win_close' || act == 'win_max' || act == 'win_min') {
 		// press the window's own button, so its handler does the work
 		var wapp = $(this).attr('app');
-		var wind = $('.wind[app="' + wapp + '"]');
+		var wts = $(this).attr('timestamp') || '';
+		var wind = ctx_win.length ? ctx_win : (wts ? $('#window_' + wts) : $('.wind[app="' + wapp + '"]').first());
 		if (act == 'win_close') { wind.find('.close_button').trigger('click'); }
 		else if (act == 'win_max') {
 			// press whichever control the window is showing: a maximized one
 			// restores, an ordinary one maximizes
-			if (jawnosWindowMaximized(wapp)) { wind.find('.restore_button').trigger('click'); }
+			if (jawnosWindowMaximized(wapp, wts)) { wind.find('.restore_button').trigger('click'); }
 			else { wind.find('.maximize_button').trigger('click'); }
 		}
-		else { windowMinimizer(Date.now(), wapp); }
+		else {
+			// a title-bar menu names one window; the timestamp keeps a second
+			// Terminal or Folders window out of it
+			if (ctx_win.length) { windowMinimizer(ctx_win.attr('timestamp')); }
+			else { windowMinimizer(Date.now(), wapp); }
+		}
 		jawnosTaskbarContextClose();
 	}
 	else if (act == 'win_move') {
@@ -220,7 +307,7 @@ $(document).on('click', '.taskbar_context_selection', function () {
 		// Folders window moves instead of the first one of its app.
 		var wts = $(this).attr('timestamp') || '';
 		var wapp = $(this).attr('app') || '';
-		var wind = wts ? $('#window_' + wts) : $('.wind[app="' + wapp + '"]').first();
+		var wind = ctx_win.length ? ctx_win : (wts ? $('#window_' + wts) : $('.wind[app="' + wapp + '"]').first());
 		if (wind.length && typeof jawnosWorkspaceWindowMove == 'function') {
 			jawnosWorkspaceWindowMove(wind, $(this).attr('ws'));
 		}

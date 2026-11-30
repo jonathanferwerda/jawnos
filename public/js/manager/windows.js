@@ -1260,6 +1260,7 @@ function windowTiledFront() {
 	});
 	var base = Number(top_level_now) || 100;
 	$('.wind').each(function() {
+		if ($(this).attr('always_on_top') == 'yes') { return; }
 		var z = parseInt($(this).css('z-index'), 10);
 		if (!isNaN(z) && z > base) { base = z; }
 	});
@@ -1276,6 +1277,7 @@ function windowTiledFront() {
 		});
 	});
 	top_level_now = z;
+	if (typeof jawnosWindowAlwaysOnTopApply === 'function') { jawnosWindowAlwaysOnTopApply(); }
 	if (typeof jawnosTaskbarPinsRefresh === 'function') { jawnosTaskbarPinsRefresh(); }
 	// the front window wears the full-strength title bar, so that cue has to
 	// follow the pile as well as the taskbar
