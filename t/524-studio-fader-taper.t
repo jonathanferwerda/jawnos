@@ -124,17 +124,17 @@ like($layout, qr/var strip = strips \? strips\.querySelector\('\.channel_' \+ ch
 	'the track colour reaches the mixer strip');
 like($layout, qr/strip\.style\.setProperty\('--studio-track-colour', hex\)/,
 	'as the custom property the fader cap reads');
-like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*width:\s*36px/s,
+like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*width:\s*24px/s,
 	'the cap box spans the long axis');
-like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*height:\s*24px/s,
-	'so a vertical range renders a tall 24x36 cap');
+like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*height:\s*48px/s,
+	'so a vertical range renders a tall 24x48 cap');
 like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*repeating-linear-gradient/s,
 	'with horizontal ridges cut into it');
 like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*linear-gradient/s,
 	'with a dark groove drawn through its middle');
 like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*var\(--studio-track-colour, var\(--accent\)\)/s,
 	'filled in the track colour, accent when none is set');
-like($style, qr/\.channel_fader \.channel_volume::-moz-range-thumb\s*\{[^}]*width:\s*36px/s,
+like($style, qr/\.channel_fader \.channel_volume::-moz-range-thumb\s*\{[^}]*width:\s*24px/s,
 	'Firefox gets the same fader cap');
 like($style, qr/\.studio_track_panel \.channel_volume::-webkit-slider-thumb\s*\{[^}]*var\(--studio-track-colour/s,
 	'the track-row slider wears the same cap');

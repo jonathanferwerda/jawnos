@@ -170,23 +170,27 @@ like($style, qr/\.studio_strip_led\.led_yellow\.lit\s*\{[^}]*background:/s,
 	'the yellow LEDs have their own lit colour');
 like($style, qr/\.studio_strip_scale\s*\{[^}]*position:\s*absolute/s,
 	'the dB scale is drawn inside the fader');
+like($style, qr/\.studio_strip_scale\s*\{[^}]*z-index:\s*1;/s,
+	'the dB scale sits behind the fader');
+like($style, qr/\.channel_fader \.channel_volume\s*\{[^}]*z-index:\s*2;/s,
+	'and the fader cap paints above the scale');
 
 # --- the strip fader paints a bare track, not a fixed handle ---------------
 like($style, qr/\.channel_fader \.channel_volume\s*\{[^}]*background-image:\s*none/s,
 	'the strip fader draws no fixed slider2 handle artwork');
 unlike($style, qr/\.channel_fader \.channel_volume\s*\{[^}]*slider2/s,
 	'the strip fader never references the slider2 capsule');
-like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*width:\s*36px/s,
+like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*width:\s*24px/s,
 	'the cap box spans the long axis');
-like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*height:\s*24px/s,
-	'so a vertical range renders a tall 24x36 cap');
+like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*height:\s*48px/s,
+	'so a vertical range renders a tall 24x48 cap');
 like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*repeating-linear-gradient/s,
 	'its ridges are drawn with a repeating gradient');
 like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*linear-gradient/s,
 	'its dark centre groove is drawn with a gradient');
 like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*var\(--studio-track-colour/s,
 	'the cap is filled in the track colour');
-like($style, qr/\.channel_fader \.channel_volume::-moz-range-thumb\s*\{[^}]*width:\s*36px/s,
+like($style, qr/\.channel_fader \.channel_volume::-moz-range-thumb\s*\{[^}]*width:\s*24px/s,
 	'the Firefox fader cap is the same');
 like($studio, qr/meterAnalyser:\s*ctx\.createAnalyser\(\)/, 'each channel owns a level analyser');
 like($canvas, qr/studio_strip_led[\s\S]{0,220}toggleClass\('lit'/,
