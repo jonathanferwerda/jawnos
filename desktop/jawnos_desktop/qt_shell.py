@@ -1360,8 +1360,10 @@ def main(argv=None):
 
     # Before QApplication: Qt WebEngine reads the VA-API driver and the Chromium
     # flags when it initialises. The GPU flags go first so the Wayland ozone hint
-    # is appended to the same string.
-    gpu.prepare_env()
+    # is appended to the same string. remote_ice turns off Chromium's mDNS hiding
+    # of host ICE candidates: the remote screen's agent rejects a `.local`
+    # candidate, so the viewer could not connect from this view without it.
+    gpu.prepare_env(remote_ice=True)
     prepare_wayland_env()
 
     try:

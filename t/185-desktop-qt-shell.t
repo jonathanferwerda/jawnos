@@ -281,8 +281,16 @@ like($gpu, qr/startswith\("WEBKIT_"\)/,
 	'webkit.env\'s WebKit-only switches are not copied into Chromium');
 like($gpu, qr/qt\.env/, 'qt.env is the Qt escape hatch');
 like($gpu, qr/--disable-gpu/, 'and JAWNOS_GPU=0 can ask for software rendering');
-like($qt, qr/gpu\.prepare_env\(\)/, 'the shell applies it');
-my $gpu_at = index($qt, 'gpu.prepare_env()');
+like($gpu, qr/WebRtcHideLocalIpsWithMdns/,
+	'the remote screen turns off mDNS hiding of host ICE candidates');
+like($gpu, qr/def without_mdns_hiding/,
+	'and merges it into --disable-features instead of a second switch');
+like($qt, qr/gpu\.prepare_env\(remote_ice=True\)/,
+	'the manager view asks for the ICE flag');
+unlike($browse, qr/remote_ice=True/,
+	'Browse does not, so a web page still cannot read this machine\'s LAN addresses');
+like($qt, qr/gpu\.prepare_env\(remote_ice=True\)/, 'the shell applies it');
+my $gpu_at = index($qt, 'gpu.prepare_env(remote_ice=True)');
 my $app_at = index($qt, 'app = QApplication');
 ok($gpu_at >= 0 && $app_at > $gpu_at,
 	'before QApplication, because Qt WebEngine reads it at init');
@@ -767,6 +775,42 @@ SKIP: {
 		'webkit.env\'s non-WebKit keys still reach Chromium');
 	unlike($out, qr/WEBKIT_DMABUF_RENDERER_FORCE_SHM|--from-qt-env/,
 		'but WebKit-only switches and a shadowed qt.env value do not');
+}
+
+# The WebRTC flag is opt-in and preserves every flag the environment already
+# held: a second --disable-features= would make Chromium drop the first one.
+{
+	my $out = `cd "$root" && PYTHONPATH=desktop python3 -c '
+import json
+from jawnos_desktop import gpu
+
+def run(env, remote_ice=False):
+    gpu.prepare_env(env, config_dir="/nonexistent", cards=[("0x8086", "0x1912")], render_nodes=["/dev/dri/renderD128"], drivers={"iHD"}, remote_ice=remote_ice)
+    return env.get("QTWEBENGINE_CHROMIUM_FLAGS")
+
+default = run({})
+merged = run({"QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu --disable-features=Foo,Bar"}, remote_ice=True)
+plain = run({}, remote_ice=True)
+first = gpu.without_mdns_hiding("--disable-features=Foo")
+again = gpu.without_mdns_hiding(first)
+print(json.dumps({
+    "default": default,
+    "merged": merged,
+    "plain": plain,
+    "again": again,
+    "idempotent": first == again,
+    "one_switch": merged.count("--disable-features=") == 1,
+}))
+' 2>&1`;
+	like($out, qr/"default": "--ignore-gpu-blocklist --enable-gpu-rasterization"/,
+		'without remote_ice the Chromium flags are unchanged');
+	like($out, qr/"merged": "--disable-gpu --disable-features=Foo,Bar,WebRtcHideLocalIpsWithMdns"/,
+		'an existing feature list keeps every name and gains the mDNS one');
+	like($out, qr/"one_switch": true/, 'and there is only one --disable-features switch');
+	like($out, qr/"plain": "--ignore-gpu-blocklist --enable-gpu-rasterization --disable-features=WebRtcHideLocalIpsWithMdns"/,
+		'otherwise the feature gets its own switch after the GPU flags');
+	like($out, qr/"again": "--disable-features=Foo,WebRtcHideLocalIpsWithMdns"/, 'the merge keeps the first name');
+	like($out, qr/"idempotent": true/, 'and a second call changes nothing');
 }
 
 # The vendor matrix, without the hardware: cards, render nodes and installed

@@ -48,6 +48,29 @@ surface is the WebView2 window `webview\JawnOSShell.exe` (built from
 `JawnOSShell.cs` by `prepare-webview.ps1`) with the same tray as Linux; a
 machine without the Evergreen WebView2 runtime falls back to the browser.
 
+## Remote screen agent
+
+`remote-agent.exe` (built from `remote/agent`) is optional and is not staged in
+the bundle yet. It dials out, but the viewer reaches its WebRTC ICE socket, so
+Windows must allow inbound traffic for the program; without a rule the packets
+are dropped and the viewer never connects. The agent runs unprivileged and
+cannot add the rule itself.
+
+`firewall.ps1` owns the rule, and so does the uninstall. When the agent is
+available, put it at `runtime\tools\remote-agent.exe` (or the install root) or
+pass `-AgentExe <path>` to `firewall.ps1`; the elevated step then adds:
+
+```powershell
+netsh advfirewall firewall add rule name="JawnOS Remote Agent" dir=in `
+    action=allow program="<path>\remote-agent.exe" enable=yes profile=any protocol=udp
+```
+
+UDP only: the agent's ICE candidates are UDP. Every profile, because a laptop
+may be on a public network when the House connects. To add it by hand on a
+machine whose agent was copied in, run the same command once from an elevated
+prompt; the agent prints it at startup when the rule is missing. Uninstall
+removes it by name whether or not the executable is still present.
+
 ## Build
 
 From the repo root, with a prepared Strawberry Perl tree (the one you ran
@@ -180,8 +203,9 @@ staged in the payload, and none is a dependency of the bundle.
   `README.txt`; zip them.
 - `install.ps1` - first-run seed, launch files, launch and readiness probe;
   creates the shortcuts and the rule when run on its own.
-- `firewall.ps1` - the single program-scoped rule; adds, removes, and elevates
-  itself with `-Elevate`.
+- `firewall.ps1` - the shared rule script; adds and removes the perl rule and
+  the optional remote-agent rule, and elevates itself once for both with
+  `-Elevate`.
 - `uninstall.ps1` - stop the master, remove the rule and shortcuts, delete the
   folder (`-PurgeData` for `%USERPROFILE%\.president`).
 - `Install.bat` - the double-click entry point for the script bundle.

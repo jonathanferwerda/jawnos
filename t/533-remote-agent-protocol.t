@@ -86,4 +86,14 @@ SKIP: {
 	like( $serve_output, qr/live screen capture needs a Windows host/, q{and says why} );
 }
 
+# The Windows endpoint cannot add its own inbound rule from an unprivileged
+# session, so it must at least name the rule and the command when it is missing.
+my $agent_main = do {
+	open my $fh, '<', "$root/remote/agent/src/main.rs" or die "read agent main: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_main, qr/JawnOS Remote Agent/, 'the agent names the firewall rule it needs' );
+like( $agent_main, qr/protocol=udp/, 'and prints the inbound UDP rule' );
+
 done_testing();

@@ -26,6 +26,16 @@ Two knobs are set here, both before Qt WebEngine initialises:
     not added: it is the flag most likely to flicker on an older Intel X11
     compositor, and it is one line in ``qt.env`` for anyone who wants it.
 
+The remote screen's WebRTC data channel needs one more flag. Chromium hides a
+host ICE candidate's LAN address behind an mDNS name (`<uuid>.local`) unless
+``WebRtcHideLocalIpsWithMdns`` is disabled. The Rust agent's str0m ICE rejects
+that name as an invalid IP address, so the viewer's offer never connects.
+:func:`without_mdns_hiding` adds the feature to ``--disable-features``, merging
+into a switch the user already set rather than adding a second one (Chromium
+keeps only the last). The Qt shell asks for it with ``remote_ice=True``; the
+Browse window does not, so a general web page still cannot read this machine's
+LAN addresses.
+
 Escape hatches, in this order (the real environment always wins):
 
 * ``~/.config/jawnos/webkit.env`` -- kept from the old GTK shell. Only its
@@ -76,6 +86,36 @@ _VA_DRIVER_SUFFIX = "_drv_video.so"
 # about -- using the card at all, and keeping raster work off the CPU under load.
 _GPU_FLAGS = ("--ignore-gpu-blocklist", "--enable-gpu-rasterization")
 _SOFTWARE_FLAGS = ("--disable-gpu", "--disable-gpu-compositing")
+
+# Chromium's mDNS ice-candidate hider. The remote screen's agent cannot parse a
+# `.local` candidate, so the desktop viewer turns this one feature off.
+_WEBRTC_MDNS_FEATURE = "WebRtcHideLocalIpsWithMdns"
+
+
+def without_mdns_hiding(flags):
+    """``flags`` with Chromium's mDNS host-address hider turned off.
+
+    ``WebRtcHideLocalIpsWithMdns`` is merged into an existing
+    ``--disable-features=`` switch instead of appended as a second switch:
+    Chromium keeps only the last occurrence, so a second one would silently
+    drop every feature the user had already disabled. Every other flag is left
+    where it is, and a value that already names the feature is unchanged.
+    """
+    tokens = flags.split()
+    target = None
+    for index, token in enumerate(tokens):
+        if not token.startswith("--disable-features="):
+            continue
+        # Chromium reads the last switch, so merge into that one; an earlier
+        # value is already ignored by Chromium itself.
+        target = index
+        if _WEBRTC_MDNS_FEATURE in token.split("=", 1)[1].split(","):
+            return flags
+    if target is None:
+        tokens.append("--disable-features=" + _WEBRTC_MDNS_FEATURE)
+    else:
+        tokens[target] = tokens[target] + "," + _WEBRTC_MDNS_FEATURE
+    return " ".join(tokens)
 
 
 def _truthy(value):
@@ -219,7 +259,7 @@ def choose_vaapi_driver(cards=None, render_nodes=None, drivers=None):
 
 
 def prepare_env(environ=None, config_dir=None, cards=None,
-                render_nodes=None, drivers=None):
+                render_nodes=None, drivers=None, remote_ice=False):
     """Apply the graphics environment; return the keys this call set.
 
     ``environ`` defaults to ``os.environ``. The shell calls this before
@@ -229,6 +269,10 @@ def prepare_env(environ=None, config_dir=None, cards=None,
     ``cards``, ``render_nodes`` and ``drivers`` are test seams: they replace
     the sysfs, ``/dev/dri`` and driver-directory lookups so the decisions can
     be exercised without the hardware.
+
+    ``remote_ice`` adds the remote screen's ``--disable-features`` entry (see
+    :func:`without_mdns_hiding`). It is off by default: only the manager's Qt
+    view needs the host addresses, so Browse keeps Chromium's mDNS hiding.
     """
     environ = os.environ if environ is None else environ
     config_dir = config_dir or core.config_dir()
@@ -251,6 +295,11 @@ def prepare_env(environ=None, config_dir=None, cards=None,
         # Windows picks D3D/ANGLE itself; treating the absent render node as a
         # reason to add --disable-gpu would turn the GPU off on every Windows
         # box. A qt.env value above still wins.
+        if remote_ice:
+            flags = without_mdns_hiding(
+                environ.get("QTWEBENGINE_CHROMIUM_FLAGS", ""))
+            environ["QTWEBENGINE_CHROMIUM_FLAGS"] = flags
+            applied["QTWEBENGINE_CHROMIUM_FLAGS"] = flags
         return applied
 
     if "LIBVA_DRIVER_NAME" not in environ:
@@ -262,13 +311,22 @@ def prepare_env(environ=None, config_dir=None, cards=None,
 
     flags = environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
     if "--disable-gpu" in flags:
-        # An explicit choice, from the environment or qt.env: leave it alone.
+        # An explicit choice, from the environment or qt.env: leave the GPU
+        # flags alone. The remote screen's ICE feature is not a rendering
+        # choice, so it is still added when asked for.
+        if remote_ice:
+            flags = without_mdns_hiding(flags)
+            environ["QTWEBENGINE_CHROMIUM_FLAGS"] = flags
+            applied["QTWEBENGINE_CHROMIUM_FLAGS"] = flags
         return applied
     if "JAWNOS_GPU" in environ:
         software = not _truthy(environ.get("JAWNOS_GPU"))
     else:
         software = not _render_nodes(render_nodes) or _only_virtual(cards)
     additions = _SOFTWARE_FLAGS if software else _GPU_FLAGS
-    environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + " " + " ".join(additions)).strip()
-    applied["QTWEBENGINE_CHROMIUM_FLAGS"] = environ["QTWEBENGINE_CHROMIUM_FLAGS"]
+    flags = (flags + " " + " ".join(additions)).strip()
+    if remote_ice:
+        flags = without_mdns_hiding(flags)
+    environ["QTWEBENGINE_CHROMIUM_FLAGS"] = flags
+    applied["QTWEBENGINE_CHROMIUM_FLAGS"] = flags
     return applied

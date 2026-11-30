@@ -216,14 +216,24 @@ like($build, qr/Join-Path \$TreeDir 'server\\fullchain\.pem'/,
 # and the Setup.exe. A port rule or a second name would drift between them.
 
 like($firewall, qr/\$ruleName\s*=\s*'JawnOS'/, 'firewall.ps1 names the JawnOS rule');
-like($firewall, qr/name=\$ruleName/, 'both netsh calls use the one rule name');
+like($firewall, qr/name=\$ruleName/, 'both perl netsh calls use the one rule name');
 like($firewall, qr/program=/, 'the rule is program-scoped, not port-scoped');
 like($firewall, qr/perl\.exe/, 'the rule names the bundled perl.exe');
 like($firewall, qr/advfirewall/, 'firewall.ps1 talks to the firewall');
 like($firewall, qr/\bdelete\b/, 'a reinstall replaces the rule instead of adding a second');
-like($firewall, qr/profile=private/, 'the rule is private-profile only');
+like($firewall, qr/profile=private/, 'the perl rule is private-profile only');
 like($firewall, qr/\bRunAs\b/, 'firewall.ps1 can elevate itself for a per-user install');
 unlike($firewall, qr/C:\\Strawberry/i, 'firewall.ps1 does not hardcode C:\Strawberry');
+
+# The remote agent's ICE socket receives the viewer's packets, so the agent
+# needs an inbound rule that its unprivileged session cannot add itself.
+like($firewall, qr/\$agentRuleName\s*=\s*'JawnOS Remote Agent'/,
+	'firewall.ps1 names the remote-agent rule');
+like($firewall, qr/name=\$agentRuleName/, 'the agent netsh calls use that name');
+like($firewall, qr/remote-agent\.exe/, 'the agent rule names remote-agent.exe');
+like($firewall, qr/protocol=udp/, 'the agent rule is the narrow UDP rule');
+like($firewall, qr/profile=any/, 'the agent rule follows the laptop onto public networks');
+like($firewall, qr/agentDeleteCode/, 'uninstall removes the agent rule too');
 
 # --- uninstall.ps1 ----------------------------------------------------------
 

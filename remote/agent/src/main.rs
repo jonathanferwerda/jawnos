@@ -103,6 +103,7 @@ fn run() -> Result<(), String> {
     // and a real welcome fails at `capture::start` with the same explanation.
     live_capture_gate(args.serve, args.jpeg.is_some())?;
     if room_mode {
+        warn_if_agent_rule_missing();
         let base = args
             .room
             .or(args.url)
@@ -133,6 +134,42 @@ fn run() -> Result<(), String> {
         .map_err(|error| format!("tokio runtime: {error}"))?;
     runtime.block_on(serve(url, grant, args.jpeg))
 }
+
+/// The agent dials out, but its ICE socket receives the viewer's packets, so a
+/// Windows host needs an inbound allowance for this program. The rule is an
+/// administrator step; the agent runs unprivileged and cannot add it, and the
+/// blocked packets fail silently. Say so once when it is missing instead of
+/// leaving the person with a viewer that never connects.
+#[cfg(windows)]
+fn warn_if_agent_rule_missing() {
+    let present = std::process::Command::new("netsh")
+        .args([
+            "advfirewall",
+            "firewall",
+            "show",
+            "rule",
+            "name=JawnOS Remote Agent",
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+    if present {
+        return;
+    }
+    let exe = std::env::current_exe()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|_| "remote-agent.exe".to_string());
+    eprintln!(
+        "remote-agent: no inbound 'JawnOS Remote Agent' firewall rule. If the viewer cannot connect, \
+         add it once from an elevated prompt:\n  netsh advfirewall firewall add rule name=\"JawnOS Remote Agent\" \
+         dir=in action=allow program=\"{exe}\" enable=yes profile=any protocol=udp"
+    );
+}
+
+#[cfg(not(windows))]
+fn warn_if_agent_rule_missing() {}
 
 /// Live capture is Windows-only; a non-Windows `--serve` without a static
 /// picture says so before dialing.
