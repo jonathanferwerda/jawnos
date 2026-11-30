@@ -367,5 +367,15 @@
 		/* the picture owns a finger's sideways and downward travel: the scrub and
 		   volume gestures above, not the page's own panning */
 		#<%= $id %>, #<%= $miss %>_visual_media { touch-action: none; background-color: #000; }
+		/* The engine's own program over MSE: a muted copy of the picture laid on
+		   the same rectangle as #video. music.js copies the original's class and
+		   inline style so the corner, theatre and fullscreen all follow; only the
+		   facts that never change live here. */
+		#music_video_mse {
+			position: absolute;
+			object-fit: contain;
+			background: #000;
+			pointer-events: none;
+		}
 	</style>
 

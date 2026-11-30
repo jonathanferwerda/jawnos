@@ -342,6 +342,10 @@ Manager::app->hook(before_dispatch => sub {
 		# session, so the gate must step aside for the route's peer_verify - the
 		# same reason the audio path above is exempt.
 		$path eq '/manager/music/video' ||
+		# the MSE stream is opened by this machine's browser, and the route
+		# checks its approved session itself. A websocket upgrade cannot carry
+		# the gate's session, so the gate must step aside for that check.
+		$path eq '/manager/music/video/mse' ||
 		# the Studio remote rail: a controller reads the target's state and device
 		# list, moves its monitor or starts a stream for the controller. A peer
 		# has no session on the target, so the login gate must step aside for the

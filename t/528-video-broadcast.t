@@ -252,8 +252,8 @@ my $serve_rs = slurp("$root/engine/crates/jawn-video/src/serve.rs");
 like($serve_rs, qr/Broadcast \{\s*\n\s*\/\/\/ The requested port/,
 	'SinkSpec carries a Broadcast variant');
 like($serve_rs, qr/"broadcast" => \{/, 'parse_sinks accepts the broadcast kind');
-like($serve_rs, qr/expected \\"preview\\", \\"png\\" or \\"broadcast\\"/,
-	'the unknown-sink error names all three kinds');
+like($serve_rs, qr/expected \\"preview\\", \\"png\\", \\"broadcast\\" or \\"stream\\"/,
+	'the unknown-sink error names every kind');
 like($serve_rs, qr/BroadcastSink::bind/, 'build_sinks binds the broadcast sink');
 like($serve_rs, qr/"kind": "broadcast",\s*\n\s*"port": port,/,
 	'sink_specs_json includes the broadcast port');

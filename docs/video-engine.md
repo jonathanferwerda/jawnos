@@ -6,8 +6,9 @@
 > records the program to a file, and streams a preview and program over loopback
 > and the signed peer rail. The browser remains the fallback: it still owns the
 > camera/screen take and now approximates the colour and geometry rows with CSS
-> when the engine is unavailable. Phase 2 (Music playback over MSE/fMP4) is next
-> and not started. Phase 0's numbers and backend decision are in
+> when the engine is unavailable. Phase 2 has started: the Music MSE path is
+> implemented (engine fMP4 sink, manager relay, browser overlay) but its gate is
+> not yet measured. Phase 0's numbers and backend decision are in
 > `docs/video-engine-phase0.md`.
 >
 > **Entry point:** this document is the design and the measurement plan. The
@@ -778,6 +779,28 @@ absent on the house box. The remaining unmeasured items are listed there.
   desktop portal/PipeWire or X11 capture on Linux, and the Windows Graphics
   Capture spike in `remote/spike/` on Windows. The capture produces frames; the
   plan, clock and sinks above carry them.
+
+**First slice landed 2026-11-30.** The engine has a loopback `stream` sink
+(`{"kind":"stream","port":0,"format":"fmp4"}`) that encodes the program as
+H.264 baseline at a 720p cap with `-tune zerolatency` into fragmented MP4, and
+reports `{"name":"stream","port":…,"format":"fmp4"}` in `status.sinks`. A new
+`seek` action sets the program position before `start`, so the first frame is the
+Music player's playhead. `/manager/music/video/mse` validates the Music file
+through `studio_video_source_file`, refuses a Studio run (the engine is a
+singleton), replaces a stale Music stream, plans/seek/start, polls the sink port,
+and relays the loopback bytes unchanged. In the Music window a muted
+`<video id="music_video_mse">` overlays `#video`, feeds a `MediaSource` with
+`SourceBuffer.timestampOffset` set to the route's `start`, and follows the
+original's clock (0.25 s drift correction). `#video` keeps the audio and stays
+the fallback; a refused or closed stream removes the overlay without a dialog.
+
+H.264 baseline fMP4 and VP9/WebM both play in the house's Qt WebEngine 6.8 MSE
+(`MediaSource.isTypeSupported` true; a chunked baseline fMP4 reached
+`readyState=4`), so H.264 remains the live codec per Phase 0. This slice caps
+the stream at 720p, runs one Music stream at a time, and leaves pause/resume
+browser-local and rate/enhancement mapping for the next slice. Its gate (A/V
+drift, seek latency, bitrate) is measurable now but not yet measured.
+
 - Gate: A/V drift under 40 ms over 30 minutes; seek resumes in under 500 ms;
   720p30 under 6 Mbit/s; the browser path still works with the engine stopped.
 

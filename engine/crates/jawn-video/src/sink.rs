@@ -546,6 +546,18 @@ impl BroadcastClient {
         self.pending.len().saturating_sub(self.offset)
     }
 
+    /// Reclaim the bytes this client has already acknowledged by writing them.
+    /// A long stream would otherwise keep every byte it ever sent in memory.
+    fn compact(&mut self) {
+        if self.offset == self.pending.len() {
+            self.pending.clear();
+            self.offset = 0;
+        } else if self.offset >= 1 << 20 {
+            self.pending.drain(..self.offset);
+            self.offset = 0;
+        }
+    }
+
     /// Push the pending bytes as far as the socket takes them.
     fn write_pending(&mut self) -> Result<(), std::io::Error> {
         while self.offset < self.pending.len() {
@@ -950,6 +962,457 @@ impl Sink for BroadcastSink {
         self.clients.clear();
         // Dropping the encoder kills and reaps ffmpeg.
         self.encoder = None;
+        Ok(())
+    }
+}
+
+/// The container a [`StreamSink`] publishes.
+///
+/// Fragmented MP4 is the default and the tested path from `docs/video-engine.md`
+/// §4.4: one H.264 stream a Qt WebEngine page can hand to MSE. WebM is accepted
+/// for a browser that prefers it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StreamFormat {
+    /// Fragmented MP4 with H.264.
+    #[default]
+    Fmp4,
+    /// WebM with VP9.
+    Webm,
+}
+
+impl StreamFormat {
+    /// The wire name, for a saved plan and a status line.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StreamFormat::Fmp4 => "fmp4",
+            StreamFormat::Webm => "webm",
+        }
+    }
+
+    /// Parse the wire name. Only `"fmp4"` and `"webm"` are accepted.
+    pub fn from_wire(name: &str) -> Option<Self> {
+        match name {
+            "fmp4" => Some(StreamFormat::Fmp4),
+            "webm" => Some(StreamFormat::Webm),
+            _ => None,
+        }
+    }
+}
+
+/// The height this slice caps the stream encoder at.
+const STREAM_MAX_HEIGHT: u32 = 720;
+
+/// Bytes a slow browser may fall behind before the sink disconnects it.
+const STREAM_MAX_PENDING_BYTES: usize = 8 << 20;
+
+/// One chunk between ffmpeg's stdout and the sink.
+const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+
+/// The whole-number frame rate used by `-r` and `-g`, rounded to at least one.
+fn stream_rate(fps: FrameRate) -> (String, u32) {
+    let rate = format!("{}/{}", fps.numerator, fps.denominator);
+    let numerator = u128::from(fps.numerator) + u128::from(fps.denominator) / 2;
+    let gop = (numerator / u128::from(fps.denominator)).max(1);
+    (rate, u32::try_from(gop).unwrap_or(u32::MAX))
+}
+
+/// The ffmpeg argument list for one live stream, without the program name.
+///
+/// Pure so a test can pin the contract without spawning a process: raw RGBA on
+/// stdin, a 720p cap on the output, H.264 in fragmented MP4 by default or VP9
+/// in WebM. The container's media timeline starts at zero; the browser shifts
+/// it to the song position with its `SourceBuffer.timestampOffset`.
+pub fn stream_arguments(
+    format: StreamFormat,
+    width: u32,
+    height: u32,
+    fps: FrameRate,
+) -> Result<Vec<String>, SinkError> {
+    if width == 0 || height == 0 {
+        return Err(SinkError::InvalidFrame(
+            "the stream sink needs a non-zero width and height".to_string(),
+        ));
+    }
+    let size = format!("{width}x{height}");
+    let (rate, gop) = stream_rate(fps);
+    let gop = gop.to_string();
+    let scale = format!("scale=-2:{STREAM_MAX_HEIGHT}");
+
+    let strings = |parts: &[&str]| -> Vec<String> { parts.iter().map(|part| part.to_string()).collect() };
+    let mut args = strings(&[
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgba",
+        "-s",
+        size.as_str(),
+        "-r",
+        rate.as_str(),
+        "-i",
+        "pipe:0",
+        "-an",
+        "-vf",
+        scale.as_str(),
+    ]);
+
+    match format {
+        StreamFormat::Fmp4 => {
+            args.extend(strings(&[
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-tune",
+                "zerolatency",
+                "-profile:v",
+                "baseline",
+                "-level",
+                "3.1",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                gop.as_str(),
+                "-keyint_min",
+                gop.as_str(),
+                "-sc_threshold",
+                "0",
+                "-crf",
+                "23",
+                "-maxrate",
+                "5M",
+                "-bufsize",
+                "10M",
+                "-movflags",
+                "frag_keyframe+empty_moov+default_base_moof",
+                "-f",
+                "mp4",
+                "pipe:1",
+            ]));
+        }
+        StreamFormat::Webm => {
+            args.extend(strings(&[
+                "-c:v",
+                "libvpx-vp9",
+                "-deadline",
+                "realtime",
+                "-cpu-used",
+                "5",
+                "-b:v",
+                "0",
+                "-crf",
+                "32",
+                "-g",
+                gop.as_str(),
+                "-f",
+                "webm",
+                "pipe:1",
+            ]));
+        }
+    }
+    Ok(args)
+}
+
+/// One ffmpeg process turning raw RGBA into a live fMP4 or WebM stream.
+///
+/// The reader thread forwards stdout in bounded chunks; the sink drains them on
+/// each frame and writes to the browser's socket. A full channel backpressures
+/// ffmpeg, so memory stays bounded without dropping encoded bytes.
+struct StreamEncoder {
+    child: Child,
+    stdin: Option<BufWriter<std::process::ChildStdin>>,
+    chunks: Option<Receiver<Vec<u8>>>,
+    reader: Option<JoinHandle<()>>,
+    width: u32,
+    height: u32,
+}
+
+impl StreamEncoder {
+    fn spawn(
+        format: StreamFormat,
+        width: u32,
+        height: u32,
+        fps: FrameRate,
+    ) -> Result<Self, SinkError> {
+        let arguments = stream_arguments(format, width, height, fps)?;
+        let mut child = Command::new("ffmpeg")
+            .args(&arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| {
+                SinkError::Record(format!("could not start ffmpeg for the stream: {error}"))
+            })?;
+        let Some(stdin) = child.stdin.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(SinkError::Record(
+                "ffmpeg did not provide a stdin pipe for the stream".to_string(),
+            ));
+        };
+        let Some(stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(SinkError::Record(
+                "ffmpeg did not provide a stdout pipe for the stream".to_string(),
+            ));
+        };
+        let (sender, chunks) = sync_channel(16);
+        let reader = std::thread::spawn(move || read_stream_chunks(stdout, sender));
+        Ok(Self {
+            child,
+            stdin: Some(BufWriter::with_capacity(RECORD_BUFFER_BYTES, stdin)),
+            chunks: Some(chunks),
+            reader: Some(reader),
+            width,
+            height,
+        })
+    }
+
+    /// Pack only the visible row bytes and hand ffmpeg one whole frame.
+    fn write(&mut self, frame: &Frame) -> Result<(), SinkError> {
+        let row_bytes = self.width as usize * BYTES_PER_PIXEL;
+        let stdin = self.stdin.as_mut().ok_or(SinkError::AlreadyFinished)?;
+        for y in 0..self.height {
+            stdin.write_all(&frame.row(y)[..row_bytes]).map_err(|error| {
+                SinkError::Record(format!("could not write frame to the stream encoder: {error}"))
+            })?;
+        }
+        stdin.flush().map_err(|error| {
+            SinkError::Record(format!("could not flush frame to the stream encoder: {error}"))
+        })
+    }
+
+    /// Every encoded chunk ready since the last drain.
+    fn drain(&self) -> Vec<Vec<u8>> {
+        match self.chunks.as_ref() {
+            Some(chunks) => chunks.try_iter().collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Close stdin, kill and reap ffmpeg, and wait for the reader.
+    fn finish(&mut self) {
+        self.stdin = None;
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        // Dropping the receiver unblocks a reader waiting to send.
+        self.chunks = None;
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+    }
+}
+
+impl Drop for StreamEncoder {
+    fn drop(&mut self) {
+        // A dropped sink must never leave ffmpeg behind.
+        self.finish();
+    }
+}
+
+/// Read ffmpeg's stdout in chunks and hand each to the sink over a bounded
+/// channel. A closed receiver ends the thread.
+fn read_stream_chunks(mut stdout: impl Read, sender: SyncSender<Vec<u8>>) {
+    let mut buffer = [0u8; STREAM_CHUNK_BYTES];
+    loop {
+        match stdout.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                if sender.send(buffer[..read].to_vec()).is_err() {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+}
+
+/// A live H.264 fMP4 (or VP9 WebM) stream to one browser over loopback.
+///
+/// The sink binds `127.0.0.1`, reports its port before any encoder exists, and
+/// accepts one client at a time. The manager connects to the port and relays
+/// the bytes; ffmpeg is spawned lazily on the first frame written *after* a
+/// client attaches, so an idle sink costs no process. A client that disconnects
+/// or falls too far behind is dropped (with its encoder) and the next frame may
+/// accept a fresh one; a stream fault never stops the frame graph.
+pub struct StreamSink {
+    listener: TcpListener,
+    client: Option<BroadcastClient>,
+    format: StreamFormat,
+    width: u32,
+    height: u32,
+    fps: FrameRate,
+    encoder: Option<StreamEncoder>,
+    finished: bool,
+}
+
+impl StreamSink {
+    /// Bind `127.0.0.1:port` for a program of the given shape; port `0` asks
+    /// the OS for a free one.
+    pub fn bind(
+        port: u16,
+        format: StreamFormat,
+        width: u32,
+        height: u32,
+        fps: FrameRate,
+    ) -> Result<Self, SinkError> {
+        if width == 0 || height == 0 {
+            return Err(SinkError::InvalidFrame(
+                "the stream sink needs a non-zero width and height".to_string(),
+            ));
+        }
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| {
+            SinkError::Io(format!("bind stream on 127.0.0.1:{port}: {error}"))
+        })?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|error| SinkError::Io(format!("stream listener: {error}")))?;
+        Ok(Self {
+            listener,
+            client: None,
+            format,
+            width,
+            height,
+            fps,
+            encoder: None,
+            finished: false,
+        })
+    }
+
+    /// The address a browser or the manager should connect to.
+    pub fn local_addr(&self) -> Result<SocketAddr, SinkError> {
+        self.listener
+            .local_addr()
+            .map_err(|error| SinkError::Io(format!("stream address: {error}")))
+    }
+
+    /// The bound loopback port, available before the encoder exists.
+    pub fn port(&self) -> Result<u16, SinkError> {
+        self.local_addr().map(|address| address.port())
+    }
+
+    /// The container this sink publishes.
+    pub fn format(&self) -> StreamFormat {
+        self.format
+    }
+
+    /// True while a client is attached.
+    pub fn has_client(&self) -> bool {
+        self.client.is_some()
+    }
+
+    /// Accept one waiting client, if any. Returns whether one is attached.
+    ///
+    /// The listener is non-blocking, so a caller may poll this. [`Sink::write`]
+    /// calls it once per frame. At most one client is attached at a time.
+    pub fn accept_client(&mut self) -> bool {
+        if self.client.is_some() {
+            return true;
+        }
+        match self.listener.accept() {
+            Ok((stream, _)) => {
+                let _ = stream.set_nodelay(true);
+                let _ = stream.set_nonblocking(true);
+                self.client = Some(BroadcastClient::new(stream));
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Drop the viewer and its encoder together: bytes mid-container are useless
+    /// to a new client, so a reconnect starts a fresh stream.
+    fn drop_client(&mut self) {
+        self.client = None;
+        self.encoder = None;
+    }
+
+    /// Move whatever ffmpeg has produced to the client's socket.
+    fn drain_to_client(&mut self) {
+        let chunks = match self.encoder.as_ref() {
+            Some(encoder) => encoder.drain(),
+            None => return,
+        };
+        if chunks.is_empty() {
+            return;
+        }
+        let (failed, behind) = match self.client.as_mut() {
+            Some(client) => {
+                for chunk in &chunks {
+                    client.pending.extend_from_slice(chunk);
+                }
+                let failed = client.write_pending().is_err();
+                // A live stream may run for a whole film; do not retain the
+                // bytes already handed to the socket.
+                client.compact();
+                (failed, client.queued() > STREAM_MAX_PENDING_BYTES)
+            }
+            None => return,
+        };
+        if failed || behind {
+            self.drop_client();
+        }
+    }
+}
+
+impl Sink for StreamSink {
+    fn name(&self) -> &'static str {
+        "stream"
+    }
+
+    fn write(&mut self, frame: &Frame) -> Result<(), SinkError> {
+        if self.finished {
+            return Err(SinkError::AlreadyFinished);
+        }
+        self.accept_client();
+        if self.client.is_none() {
+            // No browser yet: ffmpeg is neither spawned nor fed.
+            return Ok(());
+        }
+        if frame.width() != self.width || frame.height() != self.height {
+            // A switched program changed shape; a mid-stream format change is
+            // not readable, so a reconnect starts a clean stream.
+            self.drop_client();
+            self.width = frame.width();
+            self.height = frame.height();
+            return Ok(());
+        }
+        if self.width == 0 || self.height == 0 {
+            self.drop_client();
+            return Ok(());
+        }
+        if self.encoder.is_none() {
+            match StreamEncoder::spawn(self.format, self.width, self.height, self.fps) {
+                Ok(encoder) => self.encoder = Some(encoder),
+                // A missing or broken ffmpeg is a stream fault, not a graph fault.
+                Err(_) => {
+                    self.drop_client();
+                    return Ok(());
+                }
+            }
+        }
+        let write_failed = self
+            .encoder
+            .as_mut()
+            .map(|encoder| encoder.write(frame).is_err())
+            .unwrap_or(false);
+        if write_failed {
+            self.drop_client();
+            return Ok(());
+        }
+        self.drain_to_client();
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), SinkError> {
+        self.finished = true;
+        self.drop_client();
         Ok(())
     }
 }
@@ -1860,5 +2323,154 @@ mod tests {
         let metadata = fs::metadata(&path).expect("the encoded file exists");
         assert!(metadata.len() > 0, "the webm is not empty");
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_stream_format_round_trips_and_defaults_to_fmp4() {
+        assert_eq!(StreamFormat::default(), StreamFormat::Fmp4);
+        assert_eq!(StreamFormat::from_wire("fmp4"), Some(StreamFormat::Fmp4));
+        assert_eq!(StreamFormat::from_wire("webm"), Some(StreamFormat::Webm));
+        assert_eq!(StreamFormat::from_wire("mkv"), None);
+        assert_eq!(StreamFormat::from_wire("FMP4"), None);
+        assert_eq!(StreamFormat::Fmp4.as_str(), "fmp4");
+        assert_eq!(StreamFormat::Webm.as_str(), "webm");
+    }
+
+    #[test]
+    fn stream_arguments_select_h264_fmp4_and_vp9_webm() {
+        let fmp4 = stream_arguments(
+            StreamFormat::Fmp4,
+            1280,
+            720,
+            FrameRate::hz(30),
+        )
+        .expect("fmp4 arguments");
+        let codec = fmp4
+            .iter()
+            .position(|argument| argument == "-c:v")
+            .expect("a codec flag");
+        assert_eq!(fmp4[codec + 1], "libx264");
+        assert!(fmp4.contains(&"-tune".to_string()));
+        assert!(fmp4.contains(&"zerolatency".to_string()));
+        assert!(fmp4.contains(&"frag_keyframe+empty_moov+default_base_moof".to_string()));
+        assert_eq!(
+            fmp4[fmp4.len() - 3..].to_vec(),
+            vec!["-f", "mp4", "pipe:1"]
+        );
+        let gop = fmp4
+            .iter()
+            .position(|argument| argument == "-g")
+            .expect("a GOP flag");
+        assert_eq!(fmp4[gop + 1], "30");
+        assert_eq!(fmp4[fmp4.len() - 1], "pipe:1");
+
+        let webm = stream_arguments(
+            StreamFormat::Webm,
+            320,
+            240,
+            FrameRate::new(30_000, 1001),
+        )
+        .expect("webm arguments");
+        let codec = webm
+            .iter()
+            .position(|argument| argument == "-c:v")
+            .expect("a codec flag");
+        assert_eq!(webm[codec + 1], "libvpx-vp9");
+        assert_eq!(
+            webm[webm.len() - 3..].to_vec(),
+            vec!["-f", "webm", "pipe:1"]
+        );
+        let gop = webm
+            .iter()
+            .position(|argument| argument == "-g")
+            .expect("a GOP flag");
+        assert_eq!(webm[gop + 1], "30", "29.97 rounds to 30");
+    }
+
+    #[test]
+    fn the_stream_sink_reports_its_port_before_a_client() {
+        let sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+            .expect("bind the stream sink");
+        assert_eq!(sink.format(), StreamFormat::Fmp4);
+        assert!(!sink.has_client());
+        assert!(sink.port().expect("the bound port") > 0);
+        assert!(StreamSink::bind(0, StreamFormat::Fmp4, 0, 48, FrameRate::hz(30)).is_err());
+    }
+
+    #[test]
+    fn the_stream_sink_sends_a_fragmented_mp4() {
+        use std::io::Read;
+        use std::time::Instant;
+
+        let available = Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !available {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+
+        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+            .expect("bind the stream sink");
+        let addr = sink.local_addr().expect("the bound address");
+        let mut client = TcpStream::connect(addr).expect("connect the browser");
+        client
+            .set_read_timeout(Some(Duration::from_millis(250)))
+            .ok();
+
+        let mut attached = false;
+        for _ in 0..200 {
+            if sink.accept_client() {
+                attached = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(attached, "the loopback client attached");
+
+        // Build one frame once; ffmpeg takes its rate from the arguments, not
+        // each frame's pts.
+        let mut frame = Frame::new(64, 48, 0);
+        for y in 0..48u32 {
+            for x in 0..64u32 {
+                frame.set_pixel(x, y, [(x * 4) as u8, (y * 5) as u8, 128, 255]);
+            }
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut received: Vec<u8> = Vec::new();
+        let has_box = |bytes: &[u8], name: &[u8; 4]| bytes.windows(4).any(|kind| kind == name);
+        while Instant::now() < deadline && !(has_box(&received, b"ftyp") && has_box(&received, b"moof")) {
+            match sink.write(&frame) {
+                Ok(()) => {}
+                Err(error) => panic!("write a stream frame: {error}"),
+            }
+            let mut chunk = [0u8; 64 * 1024];
+            match client.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => received.extend_from_slice(&chunk[..read]),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        || error.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(error) => panic!("read the stream: {error}"),
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert!(
+            received.windows(4).any(|box_type| box_type == b"ftyp"),
+            "expected an ftyp box, got {} byte(s)",
+            received.len()
+        );
+        assert!(
+            received.windows(4).any(|box_type| box_type == b"moof"),
+            "expected a moof fragment, got {} byte(s)",
+            received.len()
+        );
+        sink.finish().expect("finish");
     }
 }

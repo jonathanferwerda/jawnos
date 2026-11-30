@@ -30,8 +30,11 @@ use serde_json::{json, Map, Value};
 
 use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
 use crate::plan::{PlanProblem, PlanRepair};
-use crate::sink::{BroadcastFormat, BroadcastSink, PngFileSink, PreviewSink, RecordSink, Sink};
-use crate::source::{FrameRate, Source, SourceError, TestPatternSource};
+use crate::sink::{
+    BroadcastFormat, BroadcastSink, PngFileSink, PreviewSink, RecordSink, Sink, StreamFormat,
+    StreamSink,
+};
+use crate::source::{FrameRate, Source, SourceError, SourceInfo, TestPatternSource};
 use crate::{
     pts_ns_to_samples, record_codec_for_path, samples_to_pts_ns, FfmpegSource, Frame,
     FrameContext, GeometryOp, GeometryPlan, Insert, Overlay, RecordConfig, ScaleMode, TimelineOp,
@@ -117,6 +120,18 @@ struct RecordRequest {
     path: PathBuf,
     /// Constant-rate factor, 0..=51.
     crf: u8,
+}
+
+/// A seek the control thread hands to the worker.
+///
+/// The manager may send it before `start`, so the worker applies it before its
+/// first frame and the stream's media timeline begins at the song position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SeekRequest {
+    /// The audio engine's target sample.
+    master_sample: u64,
+    /// Samples per second in `master_sample`.
+    rate: u32,
 }
 
 /// A record command the control thread hands to the worker.
@@ -234,6 +249,14 @@ enum SinkSpec {
         /// The wire format the viewers receive.
         format: BroadcastFormat,
     },
+    /// A live H.264 fMP4 (or WebM) stream to one browser; port `0` asks for a
+    /// free one.
+    Stream {
+        /// The requested port, or `0`.
+        port: u16,
+        /// The container the browser receives.
+        format: StreamFormat,
+    },
     /// A directory of numbered PNGs.
     Png {
         /// Where frames are written.
@@ -280,6 +303,8 @@ struct SharedInner {
     rate: u32,
     /// A switch the control thread queued for the worker.
     switch_request: Option<SwitchRequest>,
+    /// A seek queued for the worker, possibly before the first frame.
+    seek_request: Option<SeekRequest>,
     /// The transition in flight, for a status line.
     transition: Option<TransitionStatus>,
     /// The overlay composited onto every output frame.
@@ -355,6 +380,7 @@ impl Engine {
                     master_sample: None,
                     rate: DEFAULT_MASTER_RATE,
                     switch_request: None,
+                    seek_request: None,
                     transition: None,
                     overlay: None,
                     overlay_generation: 0,
@@ -463,7 +489,7 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(action) => action,
         None => {
             return error_line(
-                "video needs \"action\": plan, start, stop, switch, clock, overlay, record or status",
+                "video needs \"action\": plan, start, stop, switch, seek, clock, overlay, record or status",
             )
         }
     };
@@ -472,12 +498,13 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "start" => start_command(engine),
         "stop" => stop_command(engine),
         "switch" => switch_command(engine, object),
+        "seek" => seek_command(engine, object),
         "clock" => clock_command(engine, object),
         "overlay" => overlay_command(engine, object),
         "record" => record_command(engine, object),
         "status" => status_command(engine),
         other => error_line(format_args!(
-            "unknown video action {other:?}; expected plan, start, stop, switch, clock, overlay, record or status"
+            "unknown video action {other:?}; expected plan, start, stop, switch, seek, clock, overlay, record or status"
         )),
     }
 }
@@ -733,6 +760,46 @@ fn clock_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "ok": 1,
         "clock": {
             "mode": if master_sample.is_some() { "master" } else { "wall" },
+            "master_sample": master_sample,
+            "rate": rate,
+        }
+    })
+    .to_string()
+}
+
+/// `{"cmd":"video","action":"seek","master_sample":N,"rate":48000}`:
+/// move the program to the audio engine's position.
+///
+/// The request is stored, not applied here: the worker takes it at the top of
+/// its loop, before the next `next_frame`, so a seek sent before `start` still
+/// lands before the first frame. `master_sample`/`rate` are also published so a
+/// status line and the worker's clock agree with the target immediately.
+fn seek_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
+    let master_sample = match optional_u64(object, "master_sample") {
+        Ok(Some(sample)) => sample,
+        Ok(None) => {
+            return error_line("seek needs a non-negative integer \"master_sample\"")
+        }
+        Err(message) => return error_line(message),
+    };
+    let rate = match optional_u32(object, "rate") {
+        Ok(None) => DEFAULT_MASTER_RATE,
+        Ok(Some(0)) => return error_line("rate must be greater than zero"),
+        Ok(Some(rate)) => rate,
+        Err(message) => return error_line(message),
+    };
+    {
+        let mut inner = lock(&engine.shared);
+        inner.seek_request = Some(SeekRequest {
+            master_sample,
+            rate,
+        });
+        inner.master_sample = Some(master_sample);
+        inner.rate = rate;
+    }
+    json!({
+        "ok": 1,
+        "seek": {
             "master_sample": master_sample,
             "rate": rate,
         }
@@ -1492,6 +1559,25 @@ fn parse_sinks(plan: &Map<String, Value>) -> Result<Vec<SinkSpec>, String> {
                 };
                 sinks.push(SinkSpec::Broadcast { port, format });
             }
+            "stream" => {
+                let port = optional_u32(object, "port")?.unwrap_or(0);
+                let port = u16::try_from(port)
+                    .map_err(|_| "stream port is out of range".to_string())?;
+                let format = match object.get("format") {
+                    None => StreamFormat::Fmp4,
+                    Some(Value::String(name)) => StreamFormat::from_wire(name).ok_or_else(|| {
+                        format!(
+                            "unknown stream format \"{name}\"; expected \"fmp4\" or \"webm\""
+                        )
+                    })?,
+                    Some(other) => {
+                        return Err(format!(
+                            "unknown stream format \"{other}\"; expected \"fmp4\" or \"webm\""
+                        ))
+                    }
+                };
+                sinks.push(SinkSpec::Stream { port, format });
+            }
             "png" => {
                 let dir = object
                     .get("dir")
@@ -1509,7 +1595,7 @@ fn parse_sinks(plan: &Map<String, Value>) -> Result<Vec<SinkSpec>, String> {
             }
             other => {
                 return Err(format!(
-                    "unknown sink kind {other:?}; expected \"preview\", \"png\" or \"broadcast\""
+                    "unknown sink kind {other:?}; expected \"preview\", \"png\", \"broadcast\" or \"stream\""
                 ))
             }
         }
@@ -1686,6 +1772,11 @@ fn sink_specs_json(specs: &[SinkSpec]) -> Value {
                 "port": port,
                 "format": format.as_str(),
             }),
+            SinkSpec::Stream { port, format } => json!({
+                "kind": "stream",
+                "port": port,
+                "format": format.as_str(),
+            }),
             SinkSpec::Png { dir, prefix } => json!({
                 "kind": "png",
                 "dir": dir.to_string_lossy(),
@@ -1708,6 +1799,11 @@ fn sink_specs_to_status(specs: &[SinkSpec]) -> Vec<SinkStatus> {
             },
             SinkSpec::Broadcast { port, format } => SinkStatus {
                 name: "broadcast".to_string(),
+                port: if *port == 0 { None } else { Some(*port) },
+                format: Some(format.as_str().to_string()),
+            },
+            SinkSpec::Stream { port, format } => SinkStatus {
+                name: "stream".to_string(),
                 port: if *port == 0 { None } else { Some(*port) },
                 format: Some(format.as_str().to_string()),
             },
@@ -1806,7 +1902,10 @@ fn build_gst_source(
 }
 
 /// Bind every sink, reporting the actual preview port.
-fn build_sinks(specs: &[SinkSpec]) -> Result<(Vec<Box<dyn Sink>>, Vec<SinkStatus>), String> {
+fn build_sinks(
+    specs: &[SinkSpec],
+    info: &SourceInfo,
+) -> Result<(Vec<Box<dyn Sink>>, Vec<SinkStatus>), String> {
     let mut sinks: Vec<Box<dyn Sink>> = Vec::with_capacity(specs.len());
     let mut status = Vec::with_capacity(specs.len());
     for spec in specs {
@@ -1836,6 +1935,23 @@ fn build_sinks(specs: &[SinkSpec]) -> Result<(Vec<Box<dyn Sink>>, Vec<SinkStatus
                 sinks.push(Box::new(sink));
                 status.push(SinkStatus {
                     name: "broadcast".to_string(),
+                    port: bound,
+                    format: Some(format.as_str().to_string()),
+                });
+            }
+            SinkSpec::Stream { port, format } => {
+                if info.width == 0 || info.height == 0 {
+                    return Err(
+                        "the stream sink needs a program with a non-zero width and height"
+                            .to_string(),
+                    );
+                }
+                let sink = StreamSink::bind(*port, *format, info.width, info.height, info.fps)
+                    .map_err(|error| error.to_string())?;
+                let bound = sink.port().ok();
+                sinks.push(Box::new(sink));
+                status.push(SinkStatus {
+                    name: "stream".to_string(),
                     port: bound,
                     format: Some(format.as_str().to_string()),
                 });
@@ -1925,6 +2041,28 @@ fn backward_seek(prev: u64, master: u64, rate: u32, frame_samples: u64) -> Optio
     } else {
         None
     }
+}
+
+/// Discard the per-run state that belongs to the old position after a seek.
+///
+/// The frame already decoded (or held) is from before the jump, so it is
+/// dropped; the next `next_frame` produces the one due at the new position. The
+/// timeline restarts from the plan, exactly as a new program does.
+fn reset_after_seek(
+    shared: &Shared,
+    timeline: &mut TimelineStage,
+    pending: &mut Option<MixerFrame>,
+    last_output: &mut Option<Frame>,
+    frame_index: &mut u64,
+) {
+    *pending = None;
+    *last_output = None;
+    *frame_index = 0;
+    let plan_timeline = {
+        let inner = lock(shared);
+        inner.video_plan.timeline.clone().unwrap_or_default()
+    };
+    *timeline = TimelineStage::new(plan_timeline);
 }
 
 /// Sleep until `deadline`, in short slices, so `stop` is noticed promptly.
@@ -2132,7 +2270,7 @@ fn run_worker(
         }
     };
     let mut mixer = ProgramMixer::new(source);
-    let (mut sinks, mut sink_status) = match build_sinks(&initial_sinks) {
+    let (mut sinks, mut sink_status) = match build_sinks(&initial_sinks, &mixer.program_info()) {
         Ok(built) => built,
         Err(message) => {
             finalize_recording(&shared, &mut recorder, &mut pending_record);
@@ -2186,6 +2324,45 @@ fn run_worker(
     let mut last_master: Option<u64> = None;
 
     while !stop.load(Ordering::SeqCst) {
+        // A seek is applied before anything else in the loop, including before
+        // the first `next_frame`, so a request sent before `start` lands before
+        // the first frame. On success the old pending frame is discarded; on
+        // failure the request is still cleared so the loop cannot spin on it.
+        let seek = {
+            let mut inner = lock(&shared);
+            inner.seek_request.take()
+        };
+        if let Some(request) = seek {
+            let target_pts = samples_to_pts_ns(request.master_sample, request.rate);
+            match mixer.seek_to(target_pts) {
+                Ok(()) => {
+                    reset_after_seek(
+                        &shared,
+                        &mut timeline,
+                        &mut pending,
+                        &mut last_output,
+                        &mut frame_index,
+                    );
+                    {
+                        let mut inner = lock(&shared);
+                        inner.last_error = None;
+                        inner.master_sample = Some(request.master_sample);
+                        inner.rate = request.rate;
+                    }
+                    last_master = Some(request.master_sample);
+                    master_mode = true;
+                    continue;
+                }
+                Err(error) => {
+                    let mut inner = lock(&shared);
+                    inner.last_error = Some(format!(
+                        "seek to {} ms failed: {error}",
+                        target_pts / 1_000_000
+                    ));
+                }
+            }
+        }
+
         let (pipeline_generation, sink_generation, overlay_generation, new_sinks) = {
             let inner = lock(&shared);
             (
@@ -2244,7 +2421,7 @@ fn run_worker(
                 let _ = sink.finish();
             }
             drop(sinks);
-            match build_sinks(&new_sinks) {
+            match build_sinks(&new_sinks, &mixer.program_info()) {
                 Ok((new_sinks, new_status)) => {
                     sinks = new_sinks;
                     let mut inner = lock(&shared);
@@ -2375,14 +2552,13 @@ fn run_worker(
                 match mixer.seek_to(seek_pts) {
                     Ok(()) => {
                         // The frame just decoded belongs to the old position.
-                        pending = None;
-                        last_output = None;
-                        frame_index = 0;
-                        let plan_timeline = {
-                            let inner = lock(&shared);
-                            inner.video_plan.timeline.clone().unwrap_or_default()
-                        };
-                        timeline = TimelineStage::new(plan_timeline);
+                        reset_after_seek(
+                            &shared,
+                            &mut timeline,
+                            &mut pending,
+                            &mut last_output,
+                            &mut frame_index,
+                        );
                         {
                             let mut inner = lock(&shared);
                             inner.last_error = None;
@@ -2581,7 +2757,7 @@ fn run_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{PreviewHeader, PREVIEW_HEADER_LEN};
+    use crate::{PixelFormat, PreviewHeader, PREVIEW_HEADER_LEN};
     use std::fs;
     use std::io::Read;
     use std::net::{Ipv4Addr, TcpStream};
@@ -3528,12 +3704,181 @@ mod tests {
         );
     }
 
+    /// A program shape for the sinks that need one.
+    fn test_info(width: u32, height: u32) -> SourceInfo {
+        SourceInfo {
+            format: PixelFormat::Rgba8,
+            width,
+            height,
+            fps: FrameRate::hz(30),
+            frame_count: None,
+        }
+    }
+
+    #[test]
+    fn parse_sinks_accepts_stream_and_rejects_an_unknown_format() {
+        let plan = json!({"sinks": [{"kind": "stream", "port": 0, "format": "fmp4"}]});
+        let specs = parse_sinks(plan.as_object().expect("an object")).expect("a stream sink");
+        match &specs[0] {
+            SinkSpec::Stream { port, format } => {
+                assert_eq!(*port, 0);
+                assert_eq!(*format, StreamFormat::Fmp4);
+            }
+            other => panic!("expected a stream, got {other:?}"),
+        }
+        assert_eq!(sink_specs_json(&specs)[0]["kind"], "stream");
+        assert_eq!(sink_specs_json(&specs)[0]["format"], "fmp4");
+        let status = sink_specs_to_status(&specs);
+        assert_eq!(status[0].name, "stream");
+        assert_eq!(status[0].format.as_deref(), Some("fmp4"));
+
+        // The format may be omitted and defaults to fmp4.
+        let defaulted = json!({"sinks": [{"kind": "stream"}]});
+        let specs = parse_sinks(defaulted.as_object().expect("an object"))
+            .expect("a stream sink without a format");
+        match &specs[0] {
+            SinkSpec::Stream { format, .. } => assert_eq!(*format, StreamFormat::Fmp4),
+            other => panic!("expected a stream, got {other:?}"),
+        }
+
+        let webm = json!({"sinks": [{"kind": "stream", "format": "webm"}]});
+        let specs = parse_sinks(webm.as_object().expect("an object")).expect("webm is accepted");
+        assert_eq!(sink_specs_json(&specs)[0]["format"], "webm");
+
+        let unknown = json!({"sinks": [{"kind": "stream", "format": "mkv"}]});
+        let error = parse_sinks(unknown.as_object().expect("an object"))
+            .expect_err("an unknown stream format is refused");
+        assert_eq!(
+            error,
+            "unknown stream format \"mkv\"; expected \"fmp4\" or \"webm\""
+        );
+    }
+
+    #[test]
+    fn build_sinks_binds_a_stream_and_reports_its_port() {
+        let (mut sinks, status) = build_sinks(
+            &[SinkSpec::Stream {
+                port: 0,
+                format: StreamFormat::Fmp4,
+            }],
+            &test_info(64, 48),
+        )
+        .expect("bind the stream sink");
+        assert_eq!(sinks.len(), 1);
+        assert_eq!(sinks[0].name(), "stream");
+        assert_eq!(status[0].name, "stream");
+        assert_eq!(status[0].format.as_deref(), Some("fmp4"));
+        let port = status[0].port.expect("the stream reports its bound port");
+        assert!(port > 0, "port 0 is answered with a real port");
+        sinks[0].finish().expect("finish");
+    }
+
+    #[test]
+    fn a_seek_before_start_is_stored_and_publishes_the_clock() {
+        let mut engine = Engine::new();
+        let seek = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"seek","master_sample":96000,"rate":48000}"#,
+        ));
+        assert_eq!(seek["ok"], 1, "seek reply: {seek}");
+        assert_eq!(seek["seek"]["master_sample"], 96000);
+        assert_eq!(seek["seek"]["rate"], 48000);
+        {
+            let inner = lock(&engine.shared);
+            assert_eq!(inner.master_sample, Some(96000));
+            assert_eq!(inner.rate, 48000);
+            let request = inner.seek_request.expect("the seek is queued for the worker");
+            assert_eq!(request.master_sample, 96000);
+            assert_eq!(request.rate, 48000);
+        }
+
+        // The rate defaults to 48 kHz.
+        let defaulted = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"seek","master_sample":0}"#,
+        ));
+        assert_eq!(defaulted["ok"], 1, "defaulted reply: {defaulted}");
+        assert_eq!(defaulted["seek"]["rate"], 48000);
+
+        // Missing, negative and zero-rate values are refused.
+        for bad in [
+            r#"{"cmd":"video","action":"seek"}"#,
+            r#"{"cmd":"video","action":"seek","master_sample":-1}"#,
+            r#"{"cmd":"video","action":"seek","master_sample":1,"rate":0}"#,
+        ] {
+            let refused = reply(&handle_line(&mut engine, bad));
+            assert_eq!(refused["ok"], 0, "{bad}: {refused}");
+        }
+    }
+
+    #[test]
+    fn a_seek_before_start_is_applied_before_the_first_frame() {
+        let dir = temp_dir("seek-worker");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 300},
+                "sinks": [{"kind": "png", "dir": dir.to_string_lossy(), "prefix": "frame"}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+
+        let seek = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"seek","master_sample":96000,"rate":48000}"#,
+        ));
+        assert_eq!(seek["ok"], 1);
+        let started = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#));
+        assert_eq!(started["ok"], 1, "start reply: {started}");
+
+        // The worker takes the request at the top of its first loop, before it
+        // asks the source for a frame, so it is gone by the time frames arrive.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut applied = false;
+        while Instant::now() < deadline {
+            {
+                let inner = lock(&engine.shared);
+                if inner.seek_request.is_none() && inner.frames >= 1 {
+                    applied = true;
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(applied, "the worker applied the queued seek before a frame");
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["clock"]["mode"], "master");
+        assert_eq!(status["clock"]["master_sample"], 96000);
+
+        let stopped = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"stop"}"#));
+        assert_eq!(stopped["ok"], 1);
+
+        // A seek sent while stopped is stored for the next start too.
+        let again = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"seek","master_sample":48000}"#,
+        ));
+        assert_eq!(again["ok"], 1);
+        assert!(lock(&engine.shared).seek_request.is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn build_sinks_binds_a_broadcast_and_reports_its_port() {
-        let (mut sinks, status) = build_sinks(&[SinkSpec::Broadcast {
-            port: 0,
-            format: BroadcastFormat::Jvid,
-        }])
+        let (mut sinks, status) = build_sinks(
+            &[SinkSpec::Broadcast {
+                port: 0,
+                format: BroadcastFormat::Jvid,
+            }],
+            &test_info(64, 48),
+        )
         .expect("bind the broadcast sink");
         assert_eq!(sinks.len(), 1);
         assert_eq!(sinks[0].name(), "broadcast");

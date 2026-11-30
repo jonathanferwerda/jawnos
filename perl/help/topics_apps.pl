@@ -249,7 +249,7 @@ $topic{'music'} = {
 		'title' => 'Music', category => 'apps', app => 'music',
 		templates => [ 'templates/apps/music/music.html.ep', 'templates/apps/music/configuration.html.ep', 'templates/apps/music/audio.html.ep', 'templates/apps/music/files.html.ep', 'templates/apps/music/track_rows.html.ep', 'templates/apps/music/remote.html.ep', 'templates/apps/video.html.ep', 'templates/apps/video/markup.html.ep', 'templates/keyboard_music.html.ep', 'public/js/music.js', 'public/js/manager/keyboard.js' ],
 		controls => [ 'Theatre mode', 'Fullscreen', 'Visualization', 'Volume normalization', 'Remote audio format', 'Sync offset', 'Me audio delay', 'Remote delay', 'Left speaker', 'Stereo', 'Right speaker', 'Video enhancement', 'Sharpness', 'Quality', 'Frame rate', 'Video status', 'Control another machine', 'Full screen on the controlled machine', 'The stream output the music plays through', 'The speaker, headphones or Bluetooth device the chosen output plays through' ],
-		verified => '2026-11-26',
+		verified => '2026-11-30',
 		summary => 'A player, a library, and the place music is organised.',
 		body => [
 			'Music is the player and library: artists, albums and folders, with a mute, a lock and a configuration drawer.',
@@ -273,7 +273,8 @@ $topic{'music'} = {
 			'The layout, the search word, the shuffle and repeat switches, the archive switch and the lit folder buttons are remembered on this machine. A laptop and the table are both computers, but each keeps its own view of the same library: changing the shuffle on one leaves the other as it was.',
 			'On a phone the window draws itself differently: the artists and albums become one line of pills each, scrolling sideways, and the tracks below them are cards — the picture, the title (up to two lines), the artist and album, and the time — with the list running right down to the player, so the time is always in reach.',
 			'Every row keeps its details out of the way: the picture, the artist, the album, the track name and the time, with an i button on the right. Press the i (Details) to open that track\'s picture, tags and chapters under the row, and press it again to close them; nothing is fetched until you press it. Hovering a video\'s picture plays a short clip from it in place, and a chapter\'s picture plays that chapter\'s own slice. A long library is drawn a screenful at a time and the next rows load as you scroll, but the player still holds the whole list in order, so Next, Previous, Shuffle and Repeat reach every track.',
-			'In Theatre mode or fullscreen, a video that has chapters shows them as a row of picture cards just above the player bar, each the size of the seek preview: the chapter\'s title and start time sit on the card, hovering it plays that chapter\'s slice in place, and pressing it moves the picture to that chapter. When the More tools panel is open the row sits above it, and when there are more chapters than the window can show the row scrolls sideways.'
+			'In Theatre mode or fullscreen, a video that has chapters shows them as a row of picture cards just above the player bar, each the size of the seek preview: the chapter\'s title and start time sit on the card, hovering it plays that chapter\'s slice in place, and pressing it moves the picture to that chapter. When the More tools panel is open the row sits above it, and when there are more chapters than the window can show the row scrolls sideways.',
+			'When the video engine is available, Music draws the picture through the engine\'s live picture stream, and the ordinary player remains the fallback.'
 		],
 		steps => [
 			'Open Music; the library lists artists and albums from your media folders.',

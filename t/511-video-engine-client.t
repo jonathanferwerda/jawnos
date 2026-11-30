@@ -152,6 +152,9 @@ SKIP: {
 	my $planned = JawnOS::Video::Engine::video_engine_plan($plan);
 	ok($planned->{'ok'}, 'plan returns the decoded reply');
 
+	my $sought = JawnOS::Video::Engine::video_engine_seek(96000, 48000);
+	ok($sought->{'ok'}, 'seek returns the decoded reply');
+
 	my $started = JawnOS::Video::Engine::video_engine_start();
 	ok($started->{'ok'}, 'start returns the decoded reply');
 
@@ -171,30 +174,33 @@ SKIP: {
 	ok($record_stopped->{'ok'}, 'record off returns the decoded reply');
 
 	my @seen = logged_requests($log);
-	is(scalar @seen, 8, 'one request per wrapper call, over separate connections');
+	is(scalar @seen, 9, 'one request per wrapper call, over separate connections');
 	is_deeply([ map { $_->{'cmd'} } @seen ],
-		[qw(video video video video video param video video)], 'each wrapper sends its own cmd');
+		[qw(video video video video video video param video video)], 'each wrapper sends its own cmd');
 
 	is($seen[0]{'action'}, 'status', 'available probes with a status command');
 	is($seen[1]{'action'}, 'plan', 'plan sends the plan action');
 	is_deeply($seen[1]{'plan'}, $plan, 'and forwards the plan unchanged');
-	is($seen[2]{'action'}, 'start', 'start sends the start action');
-	is($seen[3]{'action'}, 'stop', 'stop sends the stop action');
-	is($seen[4]{'action'}, 'status', 'status sends the status action');
+	is($seen[2]{'action'}, 'seek', 'seek sends the seek action');
+	is($seen[2]{'master_sample'}, 96000, 'with the sample the playhead names');
+	is($seen[2]{'rate'}, 48000, 'at the house clock rate');
+	is($seen[3]{'action'}, 'start', 'start sends the start action');
+	is($seen[4]{'action'}, 'stop', 'stop sends the stop action');
+	is($seen[5]{'action'}, 'status', 'status sends the status action');
 
-	is($seen[5]{'cmd'}, 'param', 'param sends the param command');
-	is($seen[5]{'target'}, 'video', 'targeted at video');
-	is($seen[5]{'name'}, 'brightness.level', 'with the control name');
-	is($seen[5]{'value'}, 58, 'and the value');
+	is($seen[6]{'cmd'}, 'param', 'param sends the param command');
+	is($seen[6]{'target'}, 'video', 'targeted at video');
+	is($seen[6]{'name'}, 'brightness.level', 'with the control name');
+	is($seen[6]{'value'}, 58, 'and the value');
 
-	is($seen[6]{'action'}, 'record', 'record on sends the record action');
-	ok($seen[6]{'on'}, 'record on carries on true');
-	is($seen[6]{'path'}, '/tmp/video-take.webm', 'record on names the reserved file');
-	is($seen[6]{'crf'}, 30, 'record on carries the quality');
-	is($seen[7]{'action'}, 'record', 'record off sends the record action');
-	ok(!$seen[7]{'on'}, 'record off carries on false');
-	ok(!exists $seen[7]{'path'}, 'record off sends no path');
-	ok(!exists $seen[7]{'crf'}, 'record off sends no quality');
+	is($seen[7]{'action'}, 'record', 'record on sends the record action');
+	ok($seen[7]{'on'}, 'record on carries on true');
+	is($seen[7]{'path'}, '/tmp/video-take.webm', 'record on names the reserved file');
+	is($seen[7]{'crf'}, 30, 'record on carries the quality');
+	is($seen[8]{'action'}, 'record', 'record off sends the record action');
+	ok(!$seen[8]{'on'}, 'record off carries on false');
+	ok(!exists $seen[8]{'path'}, 'record off sends no path');
+	ok(!exists $seen[8]{'crf'}, 'record off sends no quality');
 
 	kill 'KILL', $pid;
 	waitpid($pid, 0);

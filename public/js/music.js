@@ -5111,6 +5111,7 @@ function musicPicturePlace() {
 		// the dress replaces the whole style attribute, which is also where the
 		// enhancement keeps its CSS variables; put them back after the move
 		musicVideoEnhanceApply();
+		musicVideoMseLayout();
 	}
 }
 
@@ -5339,6 +5340,7 @@ function theatreModeOn() {
 	// variables live there too, so re-apply them or the saved preset shows on
 	// the next Audio drawer open instead of here
 	musicVideoEnhanceApply();
+	musicVideoMseLayout();
 	$('#music').css({'background-color':'black'});
 	$('#video').attr('theatre_mode', 'on');
 	if ($('#video').attr('type') == 'audio') {
@@ -5384,6 +5386,7 @@ function theatreModeOff() {
 		// leaving the theatre rewrites the style too; keep the enhancement's
 		// variables on the new dress
 		musicVideoEnhanceApply();
+		musicVideoMseLayout();
 	}
 	else {
 		$('#video').hide();
@@ -6886,7 +6889,7 @@ function musicVideoOutputsSave() {
 function musicVideoOutputsUpdate() {
 	if (!music_video_stream.active) { return; }
 	var keys = musicVideoEnabledKeys();
-	if (!keys.length) { musicVideoStop(); return; }
+	if (!keys.length) { musicVideoRemoteStop(); return; }
 	musicVideoSendRaw({ type: 'outputs', outputs: keys });
 }
 
@@ -7021,6 +7024,358 @@ function musicVideoMachinesLoad(cb) {
 	});
 }
 
+// ---- the Music picture over MSE (Phase 2) ---------------------------------
+// The engine decodes the film and sends fragmented MP4 over its own socket; a
+// muted <video> laid exactly over the playing element shows that program while
+// the original element keeps the sound and the clock. When anything here is not
+// supported - an audio song, no MediaSource, no engine - nothing is drawn and
+// the original plays as it always has. A server error or a closed socket takes
+// the overlay away for the same fallback.
+var MUSIC_MSE_CODEC = 'avc1.42C01F';
+var music_video_mse = {
+	ws: null, ms: null, sb: null, url: '', overlay: null, original: null,
+	active: false, stream: '', codec: MUSIC_MSE_CODEC, queue: [], handlers: null,
+	start: 0, file: ''
+};
+
+function musicVideoMseSupported() {
+	try {
+		return !!(window.MediaSource && window.MediaSource.isTypeSupported
+			&& window.MediaSource.isTypeSupported('video/mp4; codecs="' + MUSIC_MSE_CODEC + '"'));
+	} catch (e) { return false; }
+}
+
+function musicVideoMseOriginal() {
+	var v = (tree && tree.sound) ? tree.sound : null;
+	if (v && v.tagName && v.tagName.toLowerCase() == 'video') { return v; }
+	return document.getElementById('video');
+}
+
+function musicVideoMseUrl() {
+	var scheme = (location.protocol == 'https:') ? 'wss://' : 'ws://';
+	return scheme + location.host + '/manager/music/video/mse';
+}
+
+// The overlay wears the original's class and inline style so it lands on the
+// same rectangle in the corner, the theatre and a fullscreen. The enhancement
+// classes are stripped on purpose: the engine's own picture is not re-filtered.
+function musicVideoMseClass(v) {
+	var out = [];
+	var parts = String((v && v.className) || '').split(/\s+/);
+	for (var i = 0; i < parts.length; i++) {
+		var c = parts[i];
+		if (!c || c == 'music_video_enhanced' || c == 'music_video_sharp') { continue; }
+		out.push(c);
+	}
+	return out.join(' ');
+}
+
+function musicVideoMseLayout() {
+	var m = music_video_mse;
+	var v = m.original;
+	if (!m.overlay || !v) { return; }
+	m.overlay.setAttribute('class', musicVideoMseClass(v));
+	var style = v.getAttribute ? (v.getAttribute('style') || '') : (v.style ? v.style.cssText : '');
+	if (style && style.charAt(style.length - 1) != ';') { style += ';'; }
+	m.overlay.setAttribute('style', style + 'pointer-events:none;background:#000;');
+}
+
+function musicVideoMseEnsureOverlay(v) {
+	var m = music_video_mse;
+	m.original = v;
+	if (!m.overlay) {
+		var o = document.getElementById('music_video_mse');
+		if (!o) {
+			o = document.createElement('video');
+			o.id = 'music_video_mse';
+		}
+		o.muted = true;
+		o.defaultMuted = true;
+		o.setAttribute('muted', '');
+		o.setAttribute('playsinline', '');
+		o.setAttribute('webkit-playsinline', '');
+		o.setAttribute('autoplay', '');
+		if (!o._music_mse_meta) {
+			o._music_mse_meta = 1;
+			o.addEventListener('loadedmetadata', function() { musicVideoMseSync(true); });
+		}
+		if (v.parentNode && o.previousSibling !== v) { v.parentNode.insertBefore(o, v.nextSibling); }
+		m.overlay = o;
+	}
+	musicVideoMseLayout();
+	return m.overlay;
+}
+
+function musicVideoMseListen() {
+	var m = music_video_mse;
+	var v = m.original;
+	if (!v || m.handlers) { return; }
+	var h = {};
+	h.seeked = function() { musicVideoMseSeek(); };
+	h.loadedmetadata = function() { musicVideoMseSync(true); };
+	h.play = function() { musicVideoMseSync(true); };
+	h.playing = function() { musicVideoMseSync(true); };
+	h.pause = function() { musicVideoMsePause(); };
+	h.ratechange = function() { musicVideoMseRate(); };
+	h.timeupdate = function() { musicVideoMseSync(false); };
+	h.ended = function() { musicVideoMseEndStream(); musicVideoMseStop(); };
+	for (var k in h) { v.addEventListener(k, h[k]); }
+	m.handlers = h;
+	try { window.addEventListener('resize', musicVideoMseLayout); } catch (e) {}
+	try { document.addEventListener('fullscreenchange', musicVideoMseLayout); } catch (e) {}
+	try { document.addEventListener('webkitfullscreenchange', musicVideoMseLayout); } catch (e) {}
+}
+
+function musicVideoMseUnlisten() {
+	var m = music_video_mse;
+	var v = m.original;
+	if (v && m.handlers) {
+		for (var k in m.handlers) {
+			try { v.removeEventListener(k, m.handlers[k]); } catch (e) {}
+		}
+	}
+	m.handlers = null;
+	try { window.removeEventListener('resize', musicVideoMseLayout); } catch (e) {}
+	try { document.removeEventListener('fullscreenchange', musicVideoMseLayout); } catch (e) {}
+	try { document.removeEventListener('webkitfullscreenchange', musicVideoMseLayout); } catch (e) {}
+}
+
+// The engine's timestamps are offset to the song time, so the overlay follows
+// the original element's clock directly. `force` is for a known reset (a new
+// stream, a seek, a play); the periodic drift correction is the 0.25 s check.
+function musicVideoMseSync(force) {
+	var m = music_video_mse;
+	var v = m.original;
+	if (!m.active || !m.overlay || !v) { return; }
+	var t = v.currentTime;
+	if (isFinite(t)) {
+		var cur = 0;
+		try { cur = m.overlay.currentTime || 0; } catch (e) {}
+		if (force || Math.abs(cur - t) > 0.25) {
+			try { m.overlay.currentTime = t; } catch (e) {}
+		}
+	}
+	try { m.overlay.playbackRate = v.playbackRate || 1; } catch (e) {}
+	if (!v.paused && !v.ended) { try { m.overlay.play(); } catch (e) {} }
+}
+
+function musicVideoMsePause() {
+	var m = music_video_mse;
+	if (!m.active || !m.overlay) { return; }
+	try { m.overlay.pause(); } catch (e) {}
+}
+
+function musicVideoMseRate() {
+	var m = music_video_mse;
+	var v = m.original;
+	if (!m.active || !m.overlay || !v) { return; }
+	try { m.overlay.playbackRate = v.playbackRate || 1; } catch (e) {}
+}
+
+function musicVideoMseCloseSocket(sendStop) {
+	var m = music_video_mse;
+	var ws = m.ws;
+	if (!ws) { return; }
+	if (sendStop && ws.readyState == 1) { musicVideoMseControl('stop'); }
+	m.ws = null;
+	try { ws.close(); } catch (e) {}
+}
+
+function musicVideoMseControl(action, extra) {
+	var m = music_video_mse;
+	var ws = m.ws;
+	if (!ws || ws.readyState != 1) { return; }
+	var d = { type: 'control', action: action };
+	if (extra) { for (var k in extra) { d[k] = extra[k]; } }
+	try { ws.send(JSON.stringify(d)); } catch (e) {}
+}
+
+function musicVideoMseResetSource() {
+	var m = music_video_mse;
+	m.queue = [];
+	m.stream = '';
+	if (m.sb) {
+		try { m.sb.removeEventListener('updateend', musicVideoMseAppended); } catch (e) {}
+		m.sb = null;
+	}
+	m.ms = null;
+	if (m.overlay) {
+		try { m.overlay.removeAttribute('src'); } catch (e) {}
+		try { m.overlay.load(); } catch (e) {}
+	}
+	if (m.url) { try { URL.revokeObjectURL(m.url); } catch (e) {} m.url = ''; }
+}
+
+function musicVideoMseEndStream() {
+	var m = music_video_mse;
+	if (m.ms && m.ms.readyState == 'open') { try { m.ms.endOfStream(); } catch (e) {} }
+}
+
+function musicVideoMseOpenSource(codec) {
+	var m = music_video_mse;
+	if (!m.overlay || m.ms) { return; }
+	m.codec = codec || MUSIC_MSE_CODEC;
+	if (!(window.MediaSource && window.MediaSource.isTypeSupported
+		&& window.MediaSource.isTypeSupported('video/mp4; codecs="' + m.codec + '"'))) {
+		m.codec = MUSIC_MSE_CODEC;
+	}
+	try { m.ms = new window.MediaSource(); } catch (e) { musicVideoMseStop(); return; }
+	try {
+		m.url = URL.createObjectURL(m.ms);
+		m.overlay.src = m.url;
+	} catch (e) { musicVideoMseStop(); return; }
+	var ms = m.ms;
+	ms.addEventListener('sourceopen', function() {
+		if (m.ms !== ms) { return; }
+		try {
+			m.sb = ms.addSourceBuffer(m.codec);
+			m.sb.mode = 'segments';
+			// The engine's fMP4 timeline starts at zero; the route's `start` is
+			// the song position, so shift the appended data onto that clock.
+			m.sb.timestampOffset = m.start || 0;
+			m.sb.addEventListener('updateend', musicVideoMseAppended);
+		} catch (e) { musicVideoMseStop(); return; }
+		musicVideoMseFlush();
+	});
+}
+
+function musicVideoMseFlush() {
+	var m = music_video_mse;
+	if (!m.active || !m.sb || m.sb.updating || !m.queue.length) { return; }
+	var chunk = m.queue.shift();
+	try {
+		m.sb.appendBuffer(chunk);
+	} catch (e) {
+		if (e && (e.name == 'QuotaExceededError' || e.code == 22)) {
+			// drop what has already played, then try this chunk once more
+			try {
+				var t = (m.overlay && m.overlay.currentTime) || 0;
+				m.sb.remove(Math.max(0, t - 30), Math.max(1, t - 1));
+				m.queue.unshift(chunk);
+			} catch (e2) { musicVideoMseStop(); }
+			return;
+		}
+		musicVideoMseStop();
+	}
+}
+
+function musicVideoMseAppended() {
+	musicVideoMseFlush();
+	musicVideoMseSync(false);
+}
+
+function musicVideoMseBinary(data) {
+	var m = music_video_mse;
+	if (!m.active || !data) { return; }
+	m.queue.push(data);
+	musicVideoMseFlush();
+}
+
+function musicVideoMseMessage(raw) {
+	var m = music_video_mse;
+	var d = null;
+	try { d = JSON.parse(raw); } catch (e) { return; }
+	if (!d) { return; }
+	if (d.type == 'stream') {
+		m.stream = d.stream || '';
+		m.start = d.start || 0;
+		musicVideoMseOpenSource(d.codec || MUSIC_MSE_CODEC);
+		musicVideoMseSync(true);
+		return;
+	}
+	if (d.type == 'error') { musicVideoMseStop(); }
+}
+
+function musicVideoMseConnect() {
+	var m = music_video_mse;
+	var v = m.original;
+	if (!m.active || !v) { return; }
+	var ws;
+	try { ws = new WebSocket(musicVideoMseUrl()); }
+	catch (e) { musicVideoMseStop(); return; }
+	ws.binaryType = 'arraybuffer';
+	m.ws = ws;
+	ws.onopen = function() {
+		if (m.ws !== ws) { return; }
+		var song = (tree && tree.songs && tree.songs[0]) ? tree.songs[0] : {};
+		try {
+			ws.send(JSON.stringify({
+				type: 'hello',
+				file: String(song.file || ''),
+				time: (v.currentTime || 0),
+				playing: (v.paused || v.ended) ? 0 : 1,
+				rate: (v.playbackRate || 1),
+				width: v.videoWidth || 0,
+				height: v.videoHeight || 0,
+				fps: music_video.fps,
+				quality: music_video.quality,
+				enhance: musicVideoEnhanceValues()
+			}));
+		} catch (e) {}
+	};
+	ws.onmessage = function(e) {
+		if (m.ws !== ws) { return; }
+		if (typeof e.data === 'string') { musicVideoMseMessage(e.data); }
+		else { musicVideoMseBinary(e.data); }
+	};
+	ws.onerror = function() { if (m.ws === ws) { musicVideoMseStop(); } };
+	ws.onclose = function() { if (m.ws === ws) { m.ws = null; musicVideoMseStop(); } };
+}
+
+// A seek rebuilds the program on the engine side. The socket is closed and
+// reopened at the new position; waiting for the old socket's close means the
+// route's finish handler has stopped its engine run before the new hello
+// starts one.
+function musicVideoMseSeek() {
+	var m = music_video_mse;
+	if (!m.active) { return; }
+	musicVideoMseSync(true);
+	musicVideoMseResetSource();
+	var ws = m.ws;
+	if (!ws || ws.readyState != 1) {
+		m.ws = null;
+		if (ws) { try { ws.close(); } catch (e) {} }
+		musicVideoMseConnect();
+		return;
+	}
+	m.ws = null;
+	ws.onclose = function() { if (m.active && !m.ws) { musicVideoMseConnect(); } };
+	try { ws.close(); }
+	catch (e) { if (m.active && !m.ws) { musicVideoMseConnect(); } }
+}
+
+function musicVideoMseStart() {
+	var m = music_video_mse;
+	if (!tree || !tree.songs || !tree.songs[0] || tree.songs[0].type != 'video') { return; }
+	if (!musicVideoMseSupported()) { return; }
+	var v = musicVideoMseOriginal();
+	if (!v || !v.tagName || v.tagName.toLowerCase() != 'video') { return; }
+	var file = String(tree.songs[0].file || '');
+	if (m.active && m.original === v && m.file === file) { musicVideoMseLayout(); return; }
+	musicVideoMseStop();
+	m.active = true;
+	m.file = file;
+	m.original = v;
+	musicVideoMseEnsureOverlay(v);
+	musicVideoMseListen();
+	musicVideoMseConnect();
+}
+
+function musicVideoMseStop() {
+	var m = music_video_mse;
+	if (!m) { return; }
+	m.active = false;
+	musicVideoMseCloseSocket(true);
+	musicVideoMseUnlisten();
+	musicVideoMseResetSource();
+	if (m.overlay && m.overlay.parentNode) { m.overlay.parentNode.removeChild(m.overlay); }
+	m.overlay = null;
+	m.original = null;
+	m.file = '';
+	m.codec = MUSIC_MSE_CODEC;
+	m.start = 0;
+}
+
 function musicVideoStart() {
 	musicVideoStop();
 	if (!tree || !tree.songs || !tree.songs[0] || tree.songs[0].type != 'video') { return; }
@@ -7036,10 +7391,13 @@ function musicVideoStart() {
 		}
 		return;
 	}
+	musicVideoMseStart();
 	musicVideoMachinesLoad(function() {
 		if (!tree || tree.sound !== v || !tree.songs || !tree.songs[0] || tree.songs[0].type != 'video') { return; }
 		var enabled = musicVideoEnabledMachines();
-		if (!enabled.length) { musicVideoStop(); musicVideoStatusPaint(); return; }
+		// the MSE overlay runs without a remote output; only the remote program
+		// is torn down here
+		if (!enabled.length) { musicVideoRemoteStop(); musicVideoStatusPaint(); return; }
 		musicVideoOpen(v, enabled);
 	});
 }
@@ -7115,6 +7473,13 @@ function musicVideoOpen(v, machines) {
 }
 
 function musicVideoStop() {
+	musicVideoRemoteStop();
+	musicVideoMseStop();
+}
+
+// The remote signed-WSS program only. The MSE overlay is independent, so a
+// start with no enabled outputs tears this down and leaves the picture alone.
+function musicVideoRemoteStop() {
 	var s = music_video_stream;
 	var was = s.active;
 	if (s.timer) { clearInterval(s.timer); s.timer = 0; }
@@ -7154,7 +7519,12 @@ function musicVideoPause() {
 }
 
 function musicVideoResume() {
-	if (!music_video_stream.active) { musicVideoStart(); return; }
+	if (!music_video_stream.active) {
+		// MSE keeps the picture on its own clock; only reopen the whole program
+		// when a remote output is waiting for it
+		if (musicVideoEnabledMachines().length) { musicVideoStart(); }
+		return;
+	}
 	music_video_stream.paused = false;
 	musicVideoControl('resume', { time: (tree && tree.sound) ? tree.sound.currentTime : 0 });
 }

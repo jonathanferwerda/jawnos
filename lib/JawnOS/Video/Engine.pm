@@ -149,6 +149,23 @@ sub video_engine_start {
 	return video_engine_command({ cmd => 'video', action => 'start' });
 }
 
+# The playhead a worker should begin from, in the audio master clock's samples.
+# A route sends seek before start so the first frame is the one the person
+# asked for; the default rate is the house's 48 kHz clock.
+sub video_engine_seek {
+	my ($master_sample, $rate) = @_;
+	$master_sample = 0
+		unless defined $master_sample && !ref $master_sample && $master_sample =~ /\A\d+\z/;
+	$rate = 48000
+		unless defined $rate && !ref $rate && $rate =~ /\A\d+\z/ && $rate > 0;
+	return video_engine_command({
+		cmd           => 'video',
+		action        => 'seek',
+		master_sample => 0 + $master_sample,
+		rate          => 0 + $rate,
+	});
+}
+
 sub video_engine_stop {
 	return video_engine_command({ cmd => 'video', action => 'stop' });
 }

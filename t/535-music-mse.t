@@ -1,0 +1,463 @@
+# tests-for: public/js/music.js templates/apps/video/style.html.ep
+# covers:    The Phase 2 Music MSE overlay: the /manager/music/video/mse
+#            socket, the hello/seek/stop wire shapes, the muted overlay copied
+#            from #video's class and inline style (without the enhancement
+#            filters), the 0.25 s drift sync, the seek reconnect, the fallback
+#            teardown, and the untouched remote
+#            /manager/music/video?browser=1 path. The browser half runs in node
+#            when node is present; the static checks always run.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
+use RepoSource;
+
+my $root = repo_root();
+my $js = read_file("$root/public/js/music.js");
+my $style = read_file("$root/templates/apps/video/style.html.ep");
+
+# The implementation is one marked region so the node harness can run exactly
+# it; it is still one script in the browser, in music.js's own scope.
+my ($mse) = $js =~ m!(// ---- the Music picture over MSE.*?)(?=function musicVideoStart\()!s;
+ok(defined $mse && length $mse, 'the Music MSE block is present and marked');
+$mse = '' unless defined $mse;
+
+# --- the wire contract ------------------------------------------------------
+like($mse, qr{'/manager/music/video/mse'}, 'the route is /manager/music/video/mse');
+like($mse, qr/MUSIC_MSE_CODEC\s*=\s*'avc1\.42C01F'/, 'the default codec is the engine\'s avc1.42C01F');
+like($mse, qr/window\.MediaSource\s*&&\s*window\.MediaSource\.isTypeSupported/,
+	'the browser is asked whether it can decode the codec');
+like($mse, qr{MediaSource\.isTypeSupported\('video/mp4; codecs="' \+ MUSIC_MSE_CODEC \+ '"'\)},
+	'the support probe uses the fMP4 MIME and the codec');
+like($mse, qr/type: 'hello'/, 'the client sends a hello');
+for my $key (qw(file time playing rate width height fps quality enhance)) {
+	like($mse, qr/\b\Q$key\E:/, "the hello carries $key");
+}
+like($mse, qr/musicVideoMseControl\('stop'\)/, 'stop is a control message');
+like($mse, qr/var d = \{ type: 'control', action: action \};/, 'controls use the documented type/action shape');
+
+# --- the overlay ------------------------------------------------------------
+like($mse, qr/o\.id = 'music_video_mse'/, 'the overlay has the music_video_mse id');
+like($mse, qr/o = document\.createElement\('video'\)/, 'the overlay is a video element');
+like($mse, qr/v\.parentNode\.insertBefore\(o, v\.nextSibling\)/,
+	'it is inserted immediately after the original #video');
+like($mse, qr/setAttribute\('muted'/, 'it is muted');
+like($mse, qr/setAttribute\('playsinline'/, 'it plays inline');
+like($mse, qr/setAttribute\('webkit-playsinline'/, 'including the WebKit spelling');
+like($mse, qr/c == 'music_video_enhanced' \|\| c == 'music_video_sharp'/,
+	'the enhancement classes are stripped from the copy');
+like($mse, qr/m\.overlay\.setAttribute\('class', musicVideoMseClass\(v\)\)/,
+	'it copies the original class without the enhancement filters');
+like($mse, qr/m\.overlay\.setAttribute\('style', style \+ 'pointer-events:none;background:#000;'\)/,
+	'it copies the original inline geometry and passes pointers through');
+
+# --- MediaSource and the append --------------------------------------------
+like($mse, qr/new window\.MediaSource\(\)/, 'a MediaSource is created');
+like($mse, qr/addEventListener\('sourceopen'/, 'the source buffer waits for sourceopen');
+like($mse, qr/ms\.addSourceBuffer\(m\.codec\)/, 'the SourceBuffer uses the engine codec');
+like($mse, qr/sb\.mode = 'segments'/, 'the SourceBuffer appends segments');
+like($mse, qr/sb\.timestampOffset = m\.start \|\| 0/, 'the SourceBuffer is shifted onto the song clock');
+like($mse, qr/m\.sb\.appendBuffer\(chunk\)/, 'binary chunks are appended');
+like($mse, qr/typeof e\.data === 'string'/, 'text frames are JSON and binary frames are media');
+like($mse, qr/function musicVideoMseEndStream/, 'the stream has its own end');
+like($mse, qr/m\.ms\.endOfStream\(\)/, 'endOfStream is called only on a real end');
+
+# --- the clock --------------------------------------------------------------
+like($mse, qr/Math\.abs\(cur - t\) > 0\.25/, 'drift beyond 0.25 s is corrected');
+like($mse, qr/m\.overlay\.currentTime = t/, 'the overlay follows #video.currentTime');
+like($mse, qr/m\.overlay\.playbackRate = v\.playbackRate/, 'the rate is mirrored');
+like($mse, qr/try \{ m\.overlay\.pause\(\); \}/, 'pause is mirrored');
+like($mse, qr/musicVideoMseSync\(true\)/, 'a reset syncs directly');
+
+# --- seek and fallback ------------------------------------------------------
+like($mse, qr/musicVideoMseResetSource\(\);\s*var ws = m\.ws;/, 'a seek resets the MediaSource first');
+like($mse, qr/m\.ws = null;\s*ws\.onclose = function\(\) \{ if \(m\.active && !m\.ws\) \{ musicVideoMseConnect\(\); \} \};/,
+	'the socket reopens only after the old one closes');
+like($mse, qr/musicVideoMseConnect\(\)/, 'a missing socket is reopened');
+like($mse, qr/if \(d\.type == 'error'\) \{ musicVideoMseStop\(\); \}/, 'a server error falls back');
+like($mse, qr/ws\.onerror = function\(\) \{ if \(m\.ws === ws\) \{ musicVideoMseStop\(\); \}/,
+	'a socket error falls back');
+like($mse, qr/ws\.onclose = function\(\) \{ if \(m\.ws === ws\) \{ m\.ws = null; musicVideoMseStop\(\); \}/,
+	'a socket close falls back');
+like($mse, qr/m\.overlay\.parentNode\.removeChild\(m\.overlay\)/, 'the overlay is removed on fallback/stop');
+
+# --- start only when it makes sense ----------------------------------------
+like($mse, qr/tree\.songs\[0\]\.type != 'video'/, 'only a video song starts the overlay');
+like($mse, qr/if \(!musicVideoMseSupported\(\)\) \{ return; \}/,
+	'no MediaSource or codec means no overlay');
+
+# --- the existing paths -----------------------------------------------------
+like($js, qr/musicVideoMseStart\(\);\s*musicVideoMachinesLoad/s,
+	'MSE starts before the remote-machine early return');
+like($js, qr/if \(!enabled\.length\) \{ musicVideoRemoteStop\(\)/,
+	'a start with no remote output tears down only the remote program');
+like($js, qr/function musicVideoStop\(\) \{\s*musicVideoRemoteStop\(\);\s*musicVideoMseStop\(\);\s*\}/s,
+	'the full stop ends both programs');
+like($js, qr{/manager/music/video\?browser=1}, 'the remote program route is unchanged');
+like($js, qr/function musicVideoOpen\(v, machines\)/, 'the remote open is unchanged');
+like($js, qr/function musicVideoMachinesLoad\(cb\)/, 'the remote machine load is unchanged');
+
+# --- the stylesheet ---------------------------------------------------------
+like($style, qr/#music_video_mse \{[^}]*position:\s*absolute[^}]*object-fit:\s*contain[^}]*background:\s*#000[^}]*pointer-events:\s*none/s,
+	'the stylesheet gives the overlay the picture geometry');
+
+# --- the browser half in node ----------------------------------------------
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+if (!$node || !-x $node) {
+	SKIP: { skip 'node is not available to exercise the MSE overlay', 1; }
+}
+elsif (!$mse) {
+	fail('the MSE block can be extracted for the node harness');
+}
+else {
+	my ($fh, $file) = tempfile(SUFFIX => '.js', UNLINK => 1);
+
+	print $fh <<'JS';
+// --- a tiny DOM, MediaSource and WebSocket --------------------------------
+function FakeEl(tag) {
+	this.tagName = String(tag || 'div').toUpperCase();
+	this.id = '';
+	this.className = '';
+	this.children = [];
+	this.parentNode = null;
+	this.previousSibling = null;
+	this.nextSibling = null;
+	this.attrs = {};
+	this.style = { cssText: '' };
+	this.listeners = {};
+	this.currentTime = 0;
+	this.paused = true;
+	this.ended = false;
+	this.playbackRate = 1;
+	this.videoWidth = 0;
+	this.videoHeight = 0;
+	this.muted = false;
+	this.defaultMuted = false;
+	this.src = '';
+	this._inDoc = true;
+}
+FakeEl.prototype.setAttribute = function(k, v) {
+	this.attrs[k] = String(v);
+	if (k === 'class') { this.className = String(v); }
+	if (k === 'style') { this.style.cssText = String(v); }
+};
+FakeEl.prototype.getAttribute = function(k) {
+	if (k === 'style') { return this.style.cssText || null; }
+	return (this.attrs[k] != null) ? this.attrs[k] : null;
+};
+FakeEl.prototype.removeAttribute = function(k) {
+	delete this.attrs[k];
+	if (k === 'class') { this.className = ''; }
+	if (k === 'style') { this.style.cssText = ''; }
+	if (k === 'src') { this.src = ''; }
+};
+FakeEl.prototype.addEventListener = function(ev, fn) {
+	(this.listeners[ev] = this.listeners[ev] || []).push(fn);
+};
+FakeEl.prototype.removeEventListener = function(ev, fn) {
+	this.listeners[ev] = (this.listeners[ev] || []).filter(function(f) { return f !== fn; });
+};
+FakeEl.prototype.dispatch = function(ev) {
+	var list = (this.listeners[ev] || []).slice();
+	for (var i = 0; i < list.length; i++) { list[i].call(this, { type: ev, target: this }); }
+};
+FakeEl.prototype._relink = function() {
+	for (var i = 0; i < this.children.length; i++) {
+		this.children[i].previousSibling = i ? this.children[i - 1] : null;
+		this.children[i].nextSibling = (i + 1 < this.children.length) ? this.children[i + 1] : null;
+	}
+};
+FakeEl.prototype.insertBefore = function(node, ref) {
+	if (node.parentNode) { node.parentNode.removeChild(node); }
+	var idx = (ref == null) ? this.children.length : this.children.indexOf(ref);
+	if (idx < 0) { idx = this.children.length; }
+	this.children.splice(idx, 0, node);
+	node.parentNode = this;
+	node._inDoc = true;
+	this._relink();
+	return node;
+};
+FakeEl.prototype.removeChild = function(node) {
+	var idx = this.children.indexOf(node);
+	if (idx < 0) { return node; }
+	this.children.splice(idx, 1);
+	node.parentNode = null;
+	node.previousSibling = null;
+	node.nextSibling = null;
+	node._inDoc = false;
+	this._relink();
+	return node;
+};
+FakeEl.prototype.play = function() { this.paused = false; return Promise.resolve(); };
+FakeEl.prototype.pause = function() { this.paused = true; };
+FakeEl.prototype.load = function() {};
+
+function FakeDocument() { this.all = []; this.listeners = {}; }
+FakeDocument.prototype.createElement = function(tag) {
+	var el = new FakeEl(tag);
+	this.all.push(el);
+	return el;
+};
+FakeDocument.prototype.getElementById = function(id) {
+	for (var i = 0; i < this.all.length; i++) {
+		if (this.all[i].id === id && this.all[i]._inDoc) { return this.all[i]; }
+	}
+	return null;
+};
+FakeDocument.prototype.addEventListener = function(ev, fn) {
+	(this.listeners[ev] = this.listeners[ev] || []).push(fn);
+};
+FakeDocument.prototype.removeEventListener = function(ev, fn) {
+	this.listeners[ev] = (this.listeners[ev] || []).filter(function(f) { return f !== fn; });
+};
+
+function FakeSourceBuffer(codec) {
+	this.codec = codec;
+	this.mode = '';
+	this.updating = false;
+	this.appended = [];
+	this.removed = [];
+	this.listeners = {};
+}
+FakeSourceBuffer.prototype.addEventListener = FakeEl.prototype.addEventListener;
+FakeSourceBuffer.prototype.removeEventListener = FakeEl.prototype.removeEventListener;
+FakeSourceBuffer.prototype.dispatch = FakeEl.prototype.dispatch;
+FakeSourceBuffer.prototype.appendBuffer = function(chunk) {
+	this.appended.push(chunk);
+	this.updating = true;
+};
+FakeSourceBuffer.prototype.remove = function(a, b) { this.removed.push([a, b]); };
+
+function FakeMediaSource() {
+	this.readyState = 'closed';
+	this.listeners = {};
+	this.sb = null;
+	this.ended = false;
+}
+FakeMediaSource.isTypeSupported = function(type) {
+	return /avc1\.42C01F/.test(String(type));
+};
+FakeMediaSource.prototype.addEventListener = FakeEl.prototype.addEventListener;
+FakeMediaSource.prototype.removeEventListener = FakeEl.prototype.removeEventListener;
+FakeMediaSource.prototype.dispatch = FakeEl.prototype.dispatch;
+FakeMediaSource.prototype.addSourceBuffer = function(codec) {
+	if (this.readyState !== 'open') { throw new Error('source is not open'); }
+	this.sb = new FakeSourceBuffer(codec);
+	return this.sb;
+};
+FakeMediaSource.prototype.endOfStream = function() {
+	this.ended = true;
+	this.readyState = 'ended';
+};
+
+var sockets = [];
+function FakeWebSocket(url) {
+	this.url = url;
+	this.readyState = 0;
+	this.binaryType = 'blob';
+	this.sent = [];
+	this.onopen = null;
+	this.onmessage = null;
+	this.onerror = null;
+	this.onclose = null;
+	sockets.push(this);
+}
+FakeWebSocket.prototype.send = function(msg) { this.sent.push(msg); return true; };
+FakeWebSocket.prototype.close = function() { this.readyState = 3; };
+FakeWebSocket.prototype.open = function() { this.readyState = 1; if (this.onopen) { this.onopen(); } };
+FakeWebSocket.prototype.message = function(data) { if (this.onmessage) { this.onmessage({ data: data }); } };
+
+var document = new FakeDocument();
+var window = {
+	MediaSource: FakeMediaSource,
+	addEventListener: function() {},
+	removeEventListener: function() {}
+};
+var location = { protocol: 'https:', host: 'jawn.test:3000' };
+var urlSeq = 0;
+var revoked = [];
+var URL = {
+	createObjectURL: function(ms) { return 'blob:test-' + (++urlSeq); },
+	revokeObjectURL: function(u) { revoked.push(u); }
+};
+var WebSocket = FakeWebSocket;
+var music_video = { fps: 30, quality: '1080p' };
+function musicVideoEnhanceValues() {
+	return { contrast: 1.1, saturate: 1.2, brightness: 1, k: 0.1 };
+}
+
+var tree = { songs: [{ type: 'video', file: '/films/clip.mp4' }], sound: null };
+var container = document.createElement('div');
+var v = document.createElement('video');
+v.id = 'video';
+v.className = 'media_out video music_video_enhanced music_video_sharp';
+v.setAttribute('style', 'max-height:100%;width:100%;top:103px;position:absolute;');
+v.videoWidth = 1920;
+v.videoHeight = 1080;
+v.currentTime = 42;
+v.paused = false;
+v.ended = false;
+v.playbackRate = 1;
+var controls = document.createElement('div');
+container.insertBefore(v, null);
+container.insertBefore(controls, null);
+tree.sound = v;
+
+var fails = 0;
+function ok(cond, name) {
+	console.log((cond ? 'ok' : 'not ok') + ' - ' + name);
+	if (!cond) { fails++; }
+}
+function is(a, b, name) {
+	ok(a === b, name + (a === b ? '' : ' (got ' + a + ', want ' + b + ')'));
+}
+JS
+
+	print $fh $mse, "\n";
+
+	print $fh <<'JS';
+// --- start ----------------------------------------------------------------
+musicVideoMseStart();
+is(sockets.length, 1, 'start opens one socket');
+is(sockets[0].url, 'wss://jawn.test:3000/manager/music/video/mse', 'the MSE route is used');
+is(sockets[0].binaryType, 'arraybuffer', 'binary frames arrive as ArrayBuffer');
+
+var overlay = document.getElementById('music_video_mse');
+ok(!!overlay, 'a music_video_mse overlay is created');
+is(overlay && overlay.parentNode, container, 'the overlay lives in the picture container');
+is(v.nextSibling, overlay, 'immediately after the original #video');
+ok(overlay && overlay.muted === true, 'the overlay is muted');
+ok(overlay && overlay.getAttribute('playsinline') !== null, 'the overlay plays inline');
+ok(overlay && overlay.className.indexOf('music_video_enhanced') < 0, 'it does not wear the enhancement filter');
+ok(overlay && overlay.className.indexOf('media_out') >= 0, 'it copies the original geometry class');
+var overlayStyle = overlay ? overlay.getAttribute('style') : '';
+ok(/pointer-events\s*:\s*none/.test(overlayStyle), 'pointer events pass through to the controls');
+ok(/background\s*:\s*#000/.test(overlayStyle), 'it has a black background');
+ok(/top:103px/.test(overlayStyle), 'it copies the original inline geometry');
+
+// --- hello ----------------------------------------------------------------
+sockets[0].open();
+var hello = JSON.parse(sockets[0].sent[0]);
+is(hello.type, 'hello', 'the hello is typed');
+is(hello.file, '/films/clip.mp4', 'the hello names the song file');
+is(hello.time, 42, 'the hello carries the song time');
+is(hello.playing, 1, 'the hello carries the play state');
+is(hello.rate, 1, 'the hello carries the rate');
+is(hello.width, 1920, 'the hello carries the picture width');
+is(hello.height, 1080, 'the hello carries the picture height');
+is(hello.fps, 30, 'the hello carries the fps setting');
+is(hello.quality, '1080p', 'the hello carries the quality setting');
+ok(hello.enhance && hello.enhance.contrast === 1.1, 'the hello carries the enhancement values');
+
+// --- stream, source buffer, binary append ---------------------------------
+sockets[0].message(JSON.stringify({
+	type: 'stream', stream: 's1', start: 42, format: 'fmp4', codec: 'avc1.42C01F'
+}));
+var ms = music_video_mse.ms;
+ok(!!ms, 'a MediaSource is created on stream');
+is(overlay.src, 'blob:test-1', 'the overlay is bound to the MediaSource');
+ms.readyState = 'open';
+ms.dispatch('sourceopen');
+is(ms.sb && ms.sb.codec, 'avc1.42C01F', 'the reply codec is used');
+is(ms.sb && ms.sb.mode, 'segments', 'the SourceBuffer appends segments');
+is(ms.sb && ms.sb.timestampOffset, 42, 'the SourceBuffer is shifted to the stream start');
+var chunk = new ArrayBuffer(4);
+sockets[0].message(chunk);
+is(ms.sb.appended.length, 1, 'a binary chunk is appended');
+ok(ms.sb.appended[0] === chunk, 'the same ArrayBuffer is handed to the SourceBuffer');
+ms.sb.updating = false;
+ms.sb.dispatch('updateend');
+is(overlay.currentTime, 42, 'the first append lands the overlay on the song clock');
+
+// --- drift, pause, play, rate ---------------------------------------------
+v.currentTime = 50;
+overlay.currentTime = 49.9;
+v.dispatch('timeupdate');
+is(overlay.currentTime, 49.9, 'drift inside 0.25 s is left alone');
+v.currentTime = 60;
+v.dispatch('timeupdate');
+is(overlay.currentTime, 60, 'drift beyond 0.25 s is corrected');
+v.paused = true;
+v.dispatch('pause');
+ok(overlay.paused, 'pause is mirrored');
+v.paused = false;
+v.currentTime = 61;
+v.dispatch('play');
+ok(!overlay.paused, 'play is mirrored');
+is(overlay.currentTime, 61, 'play re-syncs the picture');
+v.playbackRate = 1.5;
+v.dispatch('ratechange');
+is(overlay.playbackRate, 1.5, 'rate is mirrored');
+
+// --- seek: reset, close, then reopen after the old socket closes ----------
+var first = sockets[0];
+v.currentTime = 120;
+v.dispatch('seeked');
+is(sockets.length, 1, 'a seek closes the old socket before opening a new one');
+is(first.readyState, 3, 'the old socket is closed');
+ok(music_video_mse.ms === null, 'the MediaSource is reset for the new run');
+is(overlay.src, '', 'the overlay source is detached');
+first.onclose();
+is(sockets.length, 2, 'the new socket opens when the old one reports closed');
+sockets[1].open();
+var hello2 = JSON.parse(sockets[1].sent[0]);
+is(hello2.type, 'hello', 'the reopened socket sends a hello');
+is(hello2.time, 120, 'the new hello carries the seek time');
+sockets[1].message(JSON.stringify({
+	type: 'stream', stream: 's2', start: 120, format: 'fmp4', codec: 'avc1.42C01F'
+}));
+var ms2 = music_video_mse.ms;
+ok(!!ms2 && ms2 !== ms, 'the seek reply opens a fresh MediaSource');
+ms2.readyState = 'open';
+ms2.dispatch('sourceopen');
+is(ms2.sb && ms2.sb.codec, 'avc1.42C01F', 'the fresh SourceBuffer uses the codec');
+is(ms2.sb && ms2.sb.timestampOffset, 120, 'the fresh SourceBuffer uses the seek start');
+var chunk2 = new ArrayBuffer(4);
+sockets[1].message(chunk2);
+is(ms2.sb.appended.length, 1, 'the new run appends after the seek');
+
+// --- a server error falls back to the original ----------------------------
+sockets[1].message(JSON.stringify({ type: 'error', error: 'engine unavailable' }));
+is(document.getElementById('music_video_mse'), null, 'a server error removes the overlay');
+is(document.getElementById('video'), v, 'the original #video is left as the fallback');
+ok(!music_video_mse.active, 'the overlay state is cleared');
+is(sockets[1].readyState, 3, 'the socket is closed');
+
+// --- unsupported and audio songs start nothing ----------------------------
+var before = sockets.length;
+tree.songs[0].type = 'audio';
+musicVideoMseStart();
+is(sockets.length, before, 'an audio song opens no MSE socket');
+is(document.getElementById('music_video_mse'), null, 'and creates no overlay');
+tree.songs[0].type = 'video';
+var realMS = window.MediaSource;
+window.MediaSource = null;
+musicVideoMseStart();
+is(sockets.length, before, 'without MediaSource nothing starts');
+window.MediaSource = realMS;
+
+musicVideoMseStop();
+musicVideoMseStop();
+ok(true, 'stop is idempotent');
+
+process.exit(fails ? 1 : 0);
+JS
+
+	close $fh;
+	my $out = `$node $file 2>&1`;
+	my $status = $?;
+	unlink $file;
+	is($status, 0, 'the MSE overlay harness passes in node')
+		or diag($out);
+	my $passed = () = $out =~ /^ok - /mg;
+	cmp_ok($passed, '>=', 30, 'the node harness exercised start, stream, append, sync, seek and fallback');
+}
+
+done_testing();

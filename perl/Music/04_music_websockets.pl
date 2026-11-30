@@ -198,6 +198,238 @@ Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 	$c->on(finish => sub { &music_video_source_close($st); });
 });
 
+# ---- Music video: the engine's fMP4 stream to the browser's MSE player ------
+#
+# The ordinary <video> element remains the audio and the fallback. When the
+# browser can decode H.264 through MSE, it opens this socket instead of drawing
+# the picture from the remote rail: the manager plans one `stream` sink on the
+# current Music file, seeks before start, and relays the engine's loopback fMP4
+# bytes unchanged. The engine is a singleton, so a Studio preview or broadcast
+# is refused rather than killed; a stream sink left by a previous Music window
+# is stale and is replaced. This route owns the engine it starts, so a viewer
+# leaving never leaves a detached run behind.
+Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
+	unless ($c->session('authentication') eq 'approved') { $c->rendered(403); return; }
+	require JawnOS::Video::Engine;
+
+	my $st = {
+		stream  => undef,
+		id      => '',
+		spec    => undef,
+		time    => 0,
+		started => 0,
+		closed  => 0,
+		gen     => 0,
+	};
+
+	# One text frame out. Nothing is sent after a close, so a late timer or a
+	# loopback read cannot land on a socket the browser has left.
+	my $reply = sub {
+		my ($message) = @_;
+		return if $st->{'closed'};
+		eval { $c->tx->send({text => encode_json($message)}); };
+	};
+
+	my $error = sub {
+		my ($sentence) = @_;
+		$sentence = 'the video stream could not be started'
+			unless defined $sentence && !ref $sentence && length $sentence;
+		$reply->({ type => 'error', error => $sentence });
+	};
+
+	# Refusing closes the browser's socket with one sentence, and nothing else.
+	my $refuse = sub {
+		my ($sentence) = @_;
+		$error->($sentence);
+		$st->{'closed'} = 1;
+		eval { $c->finish; };
+	};
+
+	my $close_stream = sub {
+		if (my $stream = $st->{'stream'}) {
+			$st->{'stream'} = undef;
+			eval { $stream->close; };
+		}
+	};
+
+	# Only the engine this route started is its to stop. A Studio run stopped
+	# by the busy check was already stopped before this flag was set.
+	my $stop_engine = sub {
+		return unless $st->{'started'};
+		$st->{'started'} = 0;
+		eval { &JawnOS::Video::Engine::video_engine_stop(); };
+	};
+
+	my $fail = sub {
+		my ($sentence) = @_;
+		$st->{'gen'}++;
+		$close_stream->();
+		$stop_engine->();
+		$refuse->($sentence);
+	};
+
+	my ($open_stream, $poll_stream, $begin);
+
+	# One dial, one raw relay. The worker is single-threaded, so the loopback is
+	# event-driven and each read is handed on as it arrives, exact bytes and
+	# all. A stalled browser loses bytes rather than growing this worker.
+	$open_stream = sub {
+		my ($gen, $port) = @_;
+		return if $st->{'closed'} || $gen != $st->{'gen'} || $st->{'stream'} || !$port;
+		Mojo::IOLoop->client({host => '127.0.0.1', port => $port}, sub {
+			my ($loop, $err, $stream) = @_;
+			if ($err || !$stream) {
+				$fail->('the video stream could not be opened');
+				return;
+			}
+			# A seek or a close may have won the race before the dial returned.
+			if ($st->{'closed'} || $gen != $st->{'gen'} || $st->{'stream'}) {
+				eval { $stream->close; };
+				return;
+			}
+			$st->{'stream'} = $stream;
+			$stream->on(read => sub {
+				my ($stream, $bytes) = @_;
+				return unless $st->{'stream'} && $st->{'stream'} == $stream;
+				return if $st->{'closed'};
+				# A viewer that cannot keep up must not buffer the whole stream.
+				return if length($c->tx->{write} // '') > 8 * 1024 * 1024;
+				eval { $c->tx->send({binary => $bytes}); };
+			});
+			$stream->on(close => sub {
+				return unless $st->{'stream'} && $st->{'stream'} == $stream;
+				$st->{'stream'} = undef;
+				return if $st->{'closed'};
+				$error->('the video stream stopped');
+				$st->{'closed'} = 1;
+				$stop_engine->();
+				eval { $c->finish; };
+			});
+			$st->{'id'} = &subs::random_string_creator(20);
+			$reply->({
+				type   => 'stream',
+				stream => $st->{'id'},
+				start  => 0 + $st->{'time'},
+				format => 'fmp4',
+				codec  => 'avc1.42C01F',
+			});
+		});
+	};
+
+	# A start can answer before the stream listener is bound: ask status for a
+	# moment with the Studio preview's own poll constants.
+	$poll_stream = sub {
+		my ($gen, $tries) = @_;
+		return if $st->{'closed'} || $gen != $st->{'gen'} || $st->{'stream'};
+		my $port = studio_video_stream_port(&JawnOS::Video::Engine::video_engine_status());
+		if ($port) { $open_stream->($gen, $port); return; }
+		if ($tries >= $Manager::studio_video_poll_tries) {
+			$fail->('the video stream is not running');
+			return;
+		}
+		Mojo::IOLoop->timer($Manager::studio_video_poll_delay => sub { $poll_stream->($gen, $tries + 1) });
+	};
+
+	# Plan, seek, start, in the engine's order. A seek is sent before start so
+	# the first frame is the one the browser asked for. A seek after playback
+	# already began stops this route's run first; the engine is a singleton.
+	$begin = sub {
+		my ($time) = @_;
+		return if $st->{'closed'} || !$st->{'spec'};
+		my $gen = ++$st->{'gen'};
+		$close_stream->();
+		$stop_engine->();
+		$st->{'time'} = $time;
+		my $plan = {
+			source  => $st->{'spec'},
+			sinks   => [ { kind => 'stream', port => 0, format => 'fmp4' } ],
+			inserts => [],
+		};
+		my $planned = &JawnOS::Video::Engine::video_engine_plan($plan);
+		$fail->($planned->{'error'})
+			unless ref $planned eq 'HASH' && $planned->{'ok'};
+		return if $st->{'closed'} || $gen != $st->{'gen'};
+		my $seek = &JawnOS::Video::Engine::video_engine_seek(int($time * 48000), 48000);
+		$fail->($seek->{'error'})
+			unless ref $seek eq 'HASH' && $seek->{'ok'};
+		return if $st->{'closed'} || $gen != $st->{'gen'};
+		my $started = &JawnOS::Video::Engine::video_engine_start();
+		$fail->($started->{'error'})
+			unless ref $started eq 'HASH' && $started->{'ok'};
+		return if $st->{'closed'} || $gen != $st->{'gen'};
+		$st->{'started'} = 1;
+		$poll_stream->($gen, 0);
+	};
+
+	# A hello carries the Music player's file and playhead. The file is resolved
+	# through the same media-root check every Studio source uses; no root is
+	# invented here. The engine's own status decides whether it is free.
+	my $hello = sub {
+		my ($d) = @_;
+		$st->{'closed'} = 0;
+		my ($why, $spec) = studio_video_source_file($d->{'file'});
+		if (defined $why) { $refuse->($why); return; }
+		$st->{'spec'} = $spec;
+		my $time = $d->{'time'};
+		$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
+		$st->{'time'} = 0 + $time;
+
+		my $status = &JawnOS::Video::Engine::video_engine_status();
+		if (ref $status eq 'HASH' && $status->{'ok'} && $status->{'running'}) {
+			if (studio_video_has_stream_sink($status)) {
+				# A stale Music MSE run: this route replaces it with its own.
+				$close_stream->();
+				my $stopped = &JawnOS::Video::Engine::video_engine_stop();
+				unless (ref $stopped eq 'HASH' && $stopped->{'ok'}) {
+					$refuse->('the previous video stream could not be stopped');
+					return;
+				}
+				$st->{'started'} = 0;
+			} else {
+				# A Studio preview or broadcast: never kill another program.
+				$refuse->('the video engine is busy with another program');
+				return;
+			}
+		}
+		$begin->($st->{'time'});
+	};
+
+	$c->on(text => sub {
+		my ($c, $msg) = @_;
+		my $d = eval { decode_json $msg };
+		$d = {} unless ref $d eq 'HASH';
+		my $type = $d->{'type'} || '';
+		if ($type eq 'hello') { $hello->($d); return; }
+		return unless $type eq 'control';
+		my $action = $d->{'action'} || '';
+		if ($action eq 'seek') {
+			return unless $st->{'spec'} && !$st->{'closed'};
+			my $time = $d->{'time'};
+			$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
+			$begin->(0 + $time);
+			return;
+		}
+		if ($action eq 'stop') {
+			$st->{'gen'}++;
+			$st->{'closed'} = 1;
+			$close_stream->();
+			$stop_engine->();
+			eval { $c->finish; };
+		}
+	});
+
+	# The browser draws the picture itself; the only bytes on this wire are the
+	# engine's, manager to browser. Nothing comes back as a binary frame.
+	$c->on(binary => sub { return; });
+
+	$c->on(finish => sub {
+		$st->{'gen'}++;
+		$st->{'closed'} = 1;
+		$close_stream->();
+		$stop_engine->();
+	});
+});
+
 Manager::app->routes->websocket('/manager/music/stream' => sub ($c) {
 	if ($c->param('peer')) {
 		my $signatorial = $c->param('signatorial');
@@ -977,6 +1209,38 @@ sub studio_video_broadcast_port {
 		next unless ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'broadcast';
 		my $port = $sink->{'port'} // 0;
 		return $port if $port =~ /\A\d+\z/ && $port > 0 && $port < 65536;
+	}
+	return 0;
+}
+
+# The port the engine's fMP4 stream sink was granted, by its `stream` name.
+# The Music MSE route polls status until it appears, because a start can answer
+# before the listener is bound, and treats an absent one as another program's
+# run rather than a stream to take over.
+sub studio_video_stream_port {
+	my ($status) = @_;
+	return 0 unless ref $status eq 'HASH' && $status->{'ok'};
+	my $sinks = $status->{'sinks'};
+	return 0 unless ref $sinks eq 'ARRAY';
+	for my $sink (@$sinks) {
+		next unless ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'stream';
+		my $port = $sink->{'port'} // 0;
+		return $port if $port =~ /\A\d+\z/ && $port > 0 && $port < 65536;
+	}
+	return 0;
+}
+
+# Whether a running status carries a stream sink at all. The port may still be
+# zero while a start binds the listener, so the stale-run check is by name, not
+# by port: a stream sink left by an earlier Music window is replaced, while any
+# other sink (a Studio preview or broadcast) is another program's run.
+sub studio_video_has_stream_sink {
+	my ($status) = @_;
+	return 0 unless ref $status eq 'HASH' && $status->{'ok'};
+	my $sinks = $status->{'sinks'};
+	return 0 unless ref $sinks eq 'ARRAY';
+	for my $sink (@$sinks) {
+		return 1 if ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'stream';
 	}
 	return 0;
 }
