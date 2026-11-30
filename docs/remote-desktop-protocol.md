@@ -8,8 +8,9 @@ not fork.
 
 **Non-goals for v1:** audio, file transfer, remote shell, unattended access,
 multi-monitor, and H.264. They are named so an implementation does not invent
-them. The checkpoint carries Motion JPEG over a WebSocket; production may carry
-the same messages over the switch's room transport, or a WebRTC data channel.
+them. The checkpoint carries Motion JPEG over a WebSocket; production carries
+the same messages over a WebRTC data channel, bound by section 10, with the
+switch as the rendezvous only.
 
 ## 1. Roles and transport
 
@@ -18,8 +19,9 @@ the same messages over the switch's room transport, or a WebRTC data channel.
 - **Viewer** (the house) is the server in the checkpoint, or the switch relays
   in production.
 - The channel is reliable and ordered. **Text frames are JSON; binary frames
-  are a picture.** A WebSocket satisfies this; a reliable, ordered WebRTC data
-  channel may carry the same bytes.
+  are a picture.** A WebSocket satisfies this directly.
+  The WebRTC data channel carries the same logical messages in the chunk
+  envelope of §10.
 - Input MUST be reliable and ordered. A picture MAY be unreliable/unordered:
   every frame is independent and carries a sequence number, so the viewer
   decodes each one and drops stale or missing frames rather than waiting.
@@ -232,3 +234,106 @@ One input batch:
 - The `--selftest` mode of the agent (a later slice) is the executable half of
   this section: capture N frames, print per-frame timing, and apply a scripted
   batch without a network peer.
+
+## 10. Transport binding: WebRTC data channel (v1 production)
+
+The switch is the rendezvous, never a viewer (`remote/agent/TRANSPORT.md`): its
+room socket relays only `offer`, `answer`, `ice`, `bye`, `video` and `broadcast`,
+each at most 32 768 bytes, and refuses every other type and all binary. So the
+desktop itself rides a WebRTC data channel that the switch helps two peers
+establish. The checkpoint transports (`--serve`, the House-local relay) are
+unchanged; this section is how §2–§6 travel in production.
+
+### 10.1 Signaling over the room socket
+
+| step | kind | body |
+| --- | --- | --- |
+| viewer offers | `offer` | `{"type":"offer","to":"<agent jti>","sdp":"<SDP>"}` |
+| agent answers | `answer` | `{"type":"answer","to":"<viewer jti>","sdp":"<SDP>"}` |
+| either sends ICE | `ice` | `{"type":"ice","to":"<peer jti>","candidate":{…}}` |
+| viewer ends | `bye` | `{"type":"bye","to":"<agent jti>"}` |
+
+- The agent learns the viewer's jti from the offer's `from_jti`; the viewer
+  learns the agent's from the switch's `join`, or from an answer's `from_jti`.
+- **The viewer is always the offerer and creates the data channel.** The agent
+  never offers. It answers the first offer it receives and ignores another while
+  a session is live.
+- `candidate` is the browser's `RTCIceCandidate.toJSON()` object, for example
+  `{"candidate":"candidate:…","sdpMid":"0","sdpMLineIndex":0}`. An empty
+  `candidate.candidate` means end-of-candidates. A sender without an `sdpMid`
+  sends `null`; a receiver treats a missing or null `sdpMid` as `"0"`.
+- The SDP MUST describe one `application` m-line that supports
+  `webrtc-datachannel`. No audio or video m-line is offered in v1.
+- ICE servers come from the room `hello`'s `ice_servers` when it is not empty;
+  otherwise from the viewer's configured list. A public STUN server is the
+  default. A TURN server is required when either side is behind a symmetric
+  NAT; without one the channel does not connect and the viewer says so. v1 has
+  no relay fallback.
+
+### 10.2 The channel
+
+- Label `jawnos-remote`. The viewer creates it with `ordered: true` and neither
+  `maxRetransmits` nor `maxPacketLifeTime`: reliable and ordered. The agent
+  accepts the first channel with that label and closes any other.
+- One channel carries both JSON and pictures in v1. The picture `seq` (§3) still
+  lets the viewer drop stale frames. A separate unordered picture channel is a
+  later optimisation and MUST NOT be assumed.
+- When the channel opens the agent sends `hello` (§2) as its first logical
+  message; the viewer answers `welcome`. Nothing else is accepted before
+  `welcome`.
+- A peer connection that has not opened its channel within 15 s is reported in
+  the viewer's status line and abandoned. The viewer re-offers only on an
+  explicit Start.
+
+### 10.3 Chunk envelope
+
+An SCTP message size is implementation-defined, and browsers cap it far below
+the 8 MiB picture cap, so every logical message — JSON or picture — is sent as
+one or more binary chunks carrying at most 16 384 bytes of payload.
+
+| offset | size | type | field |
+| --- | --- | --- | --- |
+| 0 | 4 | bytes | magic ASCII `JRC1` (`4A 52 43 31`) |
+| 4 | 1 | u8 | `kind`: `0` JSON text, `1` picture frame |
+| 5 | 4 | u32 LE | `msg`: per sender, strictly increasing, wraps at 2^32 |
+| 9 | 2 | u16 LE | `part`: 0-based index |
+| 11 | 2 | u16 LE | `parts`: total, `1..1024` |
+| 13 | n | bytes | payload, `1..16384` |
+
+- `msg` numbers logical messages per sender across both kinds, so two messages
+  in flight never share an id. It need not start at 1.
+- A sender does not interleave two logical messages of the same `kind`: it
+  finishes `msg` n before starting n + 1. It MAY interleave a picture with a
+  JSON message, so the viewer keeps drawing while a large paste is in flight.
+- A receiver reassembles by (`kind`, `msg`) and delivers a logical message only
+  when every part in `[0, parts)` has arrived. It drops the whole message on a
+  `parts` that disagrees with the first chunk, a `part >= parts`, a payload over
+  16 384 bytes, or a gap at the end. A newer `msg` of the same kind abandons an
+  incomplete older one.
+- A completed `kind 1` message is exactly one §3 frame (its 16-byte header and
+  the JPEG), possibly split across chunks. A completed `kind 0` message is UTF-8
+  JSON, one §2–§6 message, at most 6 MiB (the image-paste batch).
+- v1 sends no bare text data-channel messages: a chunked JSON message is the
+  only form. The `--serve` WebSocket transport keeps its plain text and binary
+  frames.
+
+### 10.4 Conformance vectors
+
+A single-chunk JSON message (`msg` 7) whose payload starts `{"type":"welcome"`:
+
+```
+4A 52 43 31 00 07 00 00 00 00 00 01 00 7B 22 74 79 70 65 22 3A 22 77 65 6C …
+magic       kind msg      part  parts  payload
+```
+
+A picture frame split in two (`msg` 8, `part` 0), whose payload starts with the
+§3 frame:
+
+```
+4A 52 43 31 01 08 00 00 00 00 00 02 00 44 49 56 4D …
+magic       kind msg      part  parts  §3 frame bytes
+```
+
+The two headers are 13 bytes. The vector is order-checked the same way as §9:
+a decoder that reassembles the first into `{"type":"welcome",…}` and the second
+into a frame with the `DIVM` magic passes.
