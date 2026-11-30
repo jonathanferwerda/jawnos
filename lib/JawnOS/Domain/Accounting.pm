@@ -461,6 +461,110 @@ sub guide_message_warranty {
 			&say_it('backfill misc_folders_local: ' . $changed . ' foreign folder path(s) reset to the local default') if $changed;
 			return 1;
 		},
+		'crest_rows_all' => sub {
+			# A settings snapshot restored from another machine can carry the house
+			# crest on a named device row while every reader (crest_record_read,
+			# crest_key_read, crest_image_sync_read) only looks at 'all'. After such a
+			# restore the laptop can show no crest at all even though the record, its
+			# sealed key and the 512px image are in the table. Copy the same verified
+			# record, re-seal its key under the current suds, and copy the image payload
+			# - all onto 'all'. Never overwrite an 'all' row, never mint a key, and
+			# leave the source rows in place as the backup. A key that will not open
+			# is reported and skipped, not guessed at.
+			my $src = &db_query(
+				"select value, device from settings where app = ? and setting = ? and device != ? "
+				. "and value is not null and value != '' "
+				. "order by cast(coalesce(server_time, timestamp, 0) as integer) desc, cast(coalesce(timestamp, 0) as integer) desc limit 1",
+				'__president', 'crest', 'all'
+			)->hashes->[0];
+			return 1 unless $src && defined $src->{'value'} && length $src->{'value'};
+			my $src_device = defined $src->{'device'} ? $src->{'device'} : '';
+			my $source = eval { decode_json($src->{'value'}) };
+			return 1 unless ref $source eq 'HASH';
+
+			my $all = &crest_record_read();
+			my $target = (ref $all eq 'HASH' && %$all) ? $all : undef;
+			my $changed = 0;
+			my $retry = 0;
+			my @notes;
+
+			# The record is signed: only one that verifies moves to 'all'.
+			if (!$target) {
+				if (&crest_verify_record($source)) {
+					&crest_record_write($source);
+					$target = $source;
+					$changed++;
+				}
+				else {
+					push @notes, 'the record on ' . ($src_device || 'a device') . ' does not verify';
+				}
+			}
+
+			# The key is sealed with the suds. Unseal it, prove it names the
+			# record's public key, then seal it again for 'all'. Without a verified
+			# record there is nothing to back, so the key stays put.
+			my $all_key = &setting_grabber({ app => '__president', setting => 'crest_key', device => 'all' });
+			if ($target && !(defined $all_key && length $all_key)) {
+				my $keyrow = &db_query(
+					"select value from settings where app = ? and setting = ? and device = ? "
+					. "and value is not null and value != '' "
+					. "order by cast(coalesce(server_time, timestamp, 0) as integer) desc, cast(coalesce(timestamp, 0) as integer) desc limit 1",
+					'__president', 'crest_key', $src_device
+				)->hashes->[0];
+				if (!$keyrow || !defined $keyrow->{'value'} || !length $keyrow->{'value'}) {
+					push @notes, 'no sealed key on ' . ($src_device || 'a device') . ' to move';
+				}
+				else {
+					my ($suds) = &vault_read();
+					if (!defined $suds || !length $suds) {
+						# The vault is not open yet: keep the record/image copy and
+						# retry the key on the next pass instead of recording a miss.
+						$retry = 1;
+					}
+					else {
+						my $plain = &note_decrypter($suds, $keyrow->{'value'});
+						my $priv = (defined $plain && length $plain) ? eval { decode_base64($plain) } : undef;
+						if (!defined $priv || length($priv) != 32) {
+							push @notes, 'the key on ' . ($src_device || 'a device') . ' cannot be unsealed with the current suds';
+						}
+						else {
+							my $pub = &crest_public_from_private($priv);
+							my $want = $target->{'pubkey'} || '';
+							if (length $want && defined $pub && encode_base64($pub, '') ne $want) {
+								push @notes, 'the key on ' . ($src_device || 'a device') . ' does not match the record';
+							}
+							else {
+								&crest_key_write($suds, $priv);
+								$changed++;
+							}
+						}
+					}
+				}
+			}
+
+			# The 512px image rides the settings sync as a public data URI; copy the
+			# payload that names this same crest.
+			my $all_image = &setting_grabber({ app => '__president', setting => 'crest_image', device => 'all' });
+			if ($target && !(defined $all_image && length $all_image)) {
+				my $imgrow = &db_query(
+					"select value from settings where app = ? and setting = ? and device = ? "
+					. "and value is not null and value != '' "
+					. "order by cast(coalesce(server_time, timestamp, 0) as integer) desc, cast(coalesce(timestamp, 0) as integer) desc limit 1",
+					'__president', 'crest_image', $src_device
+				)->hashes->[0];
+				if ($imgrow && defined $imgrow->{'value'} && length $imgrow->{'value'}) {
+					my $payload = eval { decode_json($imgrow->{'value'}) };
+					if (ref $payload eq 'HASH' && defined $payload->{'uuid'} && ($payload->{'uuid'} // '') eq ($target->{'uuid'} || '')) {
+						&setting_setter({ app => '__president', setting => 'crest_image', device => 'all', value => $imgrow->{'value'} });
+						$changed++;
+					}
+				}
+			}
+
+			&say_it('backfill crest_rows_all: ' . $changed . ' crest row(s) moved to all'
+				. (@notes ? '; ' . join('; ', @notes) : '')) if $changed || @notes;
+			return $retry ? 0 : 1;
+		},
 		'weather_rules_home_place' => sub {
 			# The Weather app's automations were house-wide before the tab became
 			# per-location; they are the home's rules. Pin each place-less rule to the
