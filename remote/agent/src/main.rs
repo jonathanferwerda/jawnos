@@ -2,8 +2,9 @@
 //!
 //! `--check` is the offline half: it prints the hello, the picture header and a
 //! validated input batch without opening a socket or injecting anything.
-//! `--serve` dials the viewer, sends hello, waits for welcome, sends one framed
-//! JPEG if asked, then applies input batches until stop.
+//! `--serve` dials the viewer, sends hello, waits for welcome, then streams
+//! live pictures from Windows Graphics Capture (or one framed JPEG with
+//! `--jpeg`), applying input batches until stop.
 //! `--room` joins a switch room with a bearer pass instead; see `TRANSPORT.md`
 //! for what the switch relay carries and what it cannot.
 
@@ -14,16 +15,18 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
-use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
-use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
+use remote_agent::capture::{self, CaptureConfig, CapturedFrame};
 use remote_agent::protocol::{
-    build_frame, frame_header_hex, looks_like_jpeg, parse_batch, AgentInfo, BatchError, Hello,
-    InputEvent, Screen, Welcome, FRAME_MAGIC, MAX_PICTURE_BYTES,
+    AgentInfo, BatchError, FRAME_MAGIC, Hello, InputEvent, MAX_PICTURE_BYTES, Screen, Welcome,
+    build_frame, frame_header_hex, looks_like_jpeg, parse_batch,
 };
 use remote_agent::room;
+use remote_agent::stream::{Decision, Pacer, STATS_INTERVAL};
 use remote_agent::transport::{require_tls_for_remote, room_ws_url, with_grant};
 
 #[cfg(windows)]
@@ -47,6 +50,20 @@ impl Injector {
 
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+type WsNext = Result<
+    Option<Result<Message, tokio_tungstenite::tungstenite::Error>>,
+    tokio::time::error::Elapsed,
+>;
+
+/// One ready event in the `--serve` loop.
+enum ServeInput {
+    Ws(WsNext),
+    Frame(Option<CapturedFrame>),
+    Stats,
+}
+
+const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 const CHECK_BATCH: &str = r#"{"type":"input","events":[
   {"t":"move","x":0.5,"y":0.25},
@@ -80,6 +97,11 @@ fn run() -> Result<(), String> {
     if room_mode && args.serve {
         return Err("choose --serve or a room, not both".to_string());
     }
+    // A live `--serve` picture is Windows-only. Refuse before dialing so a
+    // Linux run is deterministic; `--jpeg` still gives the static fallback.
+    // A room is left to connect: its signaling-only test never starts capture,
+    // and a real welcome fails at `capture::start` with the same explanation.
+    live_capture_gate(args.serve, args.jpeg.is_some())?;
     if room_mode {
         let base = args
             .room
@@ -110,6 +132,17 @@ fn run() -> Result<(), String> {
         .build()
         .map_err(|error| format!("tokio runtime: {error}"))?;
     runtime.block_on(serve(url, grant, args.jpeg))
+}
+
+/// Live capture is Windows-only; a non-Windows `--serve` without a static
+/// picture says so before dialing.
+fn live_capture_gate(serve: bool, have_jpeg: bool) -> Result<(), String> {
+    if serve && !cfg!(windows) && !have_jpeg {
+        return Err("live screen capture needs a Windows host; \
+                    pass --jpeg <path> for a static picture"
+            .to_string());
+    }
+    Ok(())
 }
 
 fn usage() -> &'static str {
@@ -205,6 +238,7 @@ async fn serve(url: String, grant: String, jpeg: Option<PathBuf>) -> Result<(), 
 
     let mut injector = Injector::new();
     let seq = 1u32;
+    let has_jpeg = jpeg.is_some();
 
     if let Some(path) = jpeg {
         let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -229,51 +263,146 @@ async fn serve(url: String, grant: String, jpeg: Option<PathBuf>) -> Result<(), 
         );
     }
 
+    // A live session: start capture once the viewer's welcome names the rate
+    // and quality. `--jpeg` keeps its one-shot behaviour and starts nothing.
+    let mut capture = if has_jpeg {
+        None
+    } else {
+        let config = CaptureConfig::new(welcome.fps, welcome.quality);
+        let handle =
+            capture::start(config).map_err(|error| format!("live capture unavailable: {error}"))?;
+        eprintln!(
+            "remote-agent: live capture on the primary monitor at up to {} fps, JPEG quality {}",
+            config.fps, config.quality
+        );
+        Some(handle)
+    };
+    let mut pacer = capture
+        .as_ref()
+        .map(|_| Pacer::new(welcome.fps, welcome.quality, Instant::now()));
+    let mut last_viewer = Instant::now();
+    let mut next_stats = Instant::now() + STATS_INTERVAL;
+
     let stop_reason = loop {
-        let next = tokio::time::timeout(Duration::from_secs(30), socket.next()).await;
-        let message = match next {
-            Err(_) => break "no traffic for 30 s",
-            Ok(None) => break "connection closed",
-            Ok(Some(Err(error))) => return Err(format!("read: {error}")),
-            Ok(Some(Ok(message))) => message,
+        let now = Instant::now();
+        let idle_remaining =
+            IDLE_TIMEOUT.saturating_sub(now.saturating_duration_since(last_viewer));
+        if idle_remaining.is_zero() {
+            break "no traffic for 30 s";
+        }
+        let stats_wait = next_stats.saturating_duration_since(now);
+        let incoming = match capture.as_mut() {
+            Some(handle) => tokio::select! {
+                ws = tokio::time::timeout(idle_remaining, socket.next()) => ServeInput::Ws(ws),
+                frame = remote_agent::capture::newest_frame(handle.frames()) => ServeInput::Frame(frame),
+                _ = tokio::time::sleep(stats_wait) => ServeInput::Stats,
+            },
+            None => ServeInput::Ws(tokio::time::timeout(idle_remaining, socket.next()).await),
         };
 
-        match message {
-            Message::Text(text) => {
-                let value: Value = match serde_json::from_str(&text) {
-                    Ok(value) => value,
-                    Err(_) => continue,
-                };
-                match value["type"].as_str().unwrap_or("") {
-                    "input" => handle_input(&text, &mut socket, &mut injector).await?,
-                    "ping" => {
-                        let at = value.get("at").cloned().unwrap_or(Value::Null);
-                        send_json(&mut socket, json!({"type": "pong", "at": at})).await?;
+        match incoming {
+            ServeInput::Ws(Err(_)) => break "no traffic for 30 s",
+            ServeInput::Ws(Ok(None)) => break "connection closed",
+            ServeInput::Ws(Ok(Some(Err(error)))) => return Err(format!("read: {error}")),
+            ServeInput::Ws(Ok(Some(Ok(message)))) => {
+                last_viewer = Instant::now();
+                match message {
+                    Message::Text(text) => {
+                        let value: Value = match serde_json::from_str(&text) {
+                            Ok(value) => value,
+                            Err(_) => continue,
+                        };
+                        match value["type"].as_str().unwrap_or("") {
+                            "input" => handle_input(&text, &mut socket, &mut injector).await?,
+                            "ping" => {
+                                let at = value.get("at").cloned().unwrap_or(Value::Null);
+                                send_json(&mut socket, json!({"type": "pong", "at": at})).await?;
+                            }
+                            "ack" => {
+                                if let (Some(pacer), Some(seq)) =
+                                    (pacer.as_mut(), value["seq"].as_u64())
+                                {
+                                    pacer.ack(seq as u32, Instant::now());
+                                }
+                            }
+                            "pause" => {
+                                if let Some(handle) = capture.as_ref() {
+                                    handle.set_paused(true);
+                                }
+                                if let Some(pacer) = pacer.as_mut() {
+                                    pacer.pause();
+                                }
+                            }
+                            "resume" => {
+                                if let Some(handle) = capture.as_mut() {
+                                    handle.set_paused(false);
+                                    // Frames captured before the resume are stale.
+                                    handle.drain();
+                                }
+                                if let Some(pacer) = pacer.as_mut() {
+                                    pacer.resume(Instant::now());
+                                }
+                            }
+                            "stop" => {
+                                let _ = send_json(&mut socket, json!({"type": "stop"})).await;
+                                break "stop from viewer";
+                            }
+                            "error" => {
+                                let message = value
+                                    .get("message")
+                                    .and_then(|message| message.as_str())
+                                    .unwrap_or("viewer error");
+                                return Err(format!("viewer: {message}"));
+                            }
+                            _ => {}
+                        }
                     }
-                    "stop" => {
-                        let _ = send_json(&mut socket, json!({"type": "stop"})).await;
-                        break "stop from viewer";
+                    Message::Ping(payload) => {
+                        socket
+                            .send(Message::Pong(payload))
+                            .await
+                            .map_err(|error| format!("pong: {error}"))?;
                     }
-                    "error" => {
-                        let message = value
-                            .get("message")
-                            .and_then(|message| message.as_str())
-                            .unwrap_or("viewer error");
-                        return Err(format!("viewer: {message}"));
-                    }
-                    // ack, pause, resume and duplicate welcomes do not change
-                    // anything in this slice; the picture is one shot.
+                    Message::Close(_) => break "viewer closed",
                     _ => {}
                 }
             }
-            Message::Ping(payload) => {
-                socket
-                    .send(Message::Pong(payload))
-                    .await
-                    .map_err(|error| format!("pong: {error}"))?;
+            ServeInput::Frame(frame) => {
+                let Some(frame) = frame else {
+                    eprintln!("remote-agent: capture stopped; the session keeps applying input");
+                    capture = None;
+                    pacer = None;
+                    continue;
+                };
+                let Some(pacer) = pacer.as_mut() else {
+                    continue;
+                };
+                let now = Instant::now();
+                match pacer.next_frame(&frame, now) {
+                    Decision::Skip(_) => {}
+                    Decision::Send { seq, geometry } => {
+                        if let Some(geometry) = geometry {
+                            let screen = Screen::new(geometry.width, geometry.height);
+                            send_json(&mut socket, json!({"type": "geometry", "screen": screen}))
+                                .await?;
+                        }
+                        let media = started.elapsed().as_secs_f64();
+                        socket
+                            .send(Message::binary(build_frame(media, seq, &frame.jpeg)))
+                            .await
+                            .map_err(|error| format!("send picture: {error}"))?;
+                    }
+                }
             }
-            Message::Close(_) => break "viewer closed",
-            _ => {}
+            ServeInput::Stats => {
+                let Some(pacer) = pacer.as_mut() else {
+                    continue;
+                };
+                let queue = capture.as_ref().map_or(0, |handle| handle.queue_len());
+                let stats = pacer.take_stats(Instant::now(), queue);
+                send_json(&mut socket, stats.to_json()).await?;
+                next_stats = Instant::now() + STATS_INTERVAL;
+            }
         }
     };
 
@@ -430,9 +559,7 @@ impl Args {
                     args.grant = Some(argv.next().ok_or("--grant needs a value")?);
                 }
                 "--jpeg" => {
-                    args.jpeg = Some(PathBuf::from(
-                        argv.next().ok_or("--jpeg needs a value")?,
-                    ));
+                    args.jpeg = Some(PathBuf::from(argv.next().ok_or("--jpeg needs a value")?));
                 }
                 "--room" => {
                     args.room = Some(argv.next().ok_or("--room needs a value")?);
@@ -511,5 +638,13 @@ mod tests {
         assert_eq!(agent_id("Dorinda-PC"), agent_id("Dorinda-PC"));
         assert_ne!(agent_id("Dorinda-PC"), agent_id("other"));
         assert_eq!(agent_id("Dorinda-PC").len(), 16);
+    }
+
+    #[test]
+    fn serve_without_a_jpeg_is_refused_off_windows() {
+        // `--jpeg` is the static fallback on every host; live capture is not.
+        assert_eq!(live_capture_gate(true, false).is_err(), !cfg!(windows));
+        assert!(live_capture_gate(true, true).is_ok());
+        assert!(live_capture_gate(false, false).is_ok());
     }
 }

@@ -79,4 +79,11 @@ like(
 like( $check_output, qr/^hello \{"type":"hello"/m, '--check prints the hello' );
 like( $check_output, qr/^input 5 events ok /m, '--check parses and validates the sample batch' );
 
+SKIP: {
+	skip q{the non-Windows refusal does not apply on Windows}, 1 if $^O eq q{MSWin32};
+	my ( $serve_status, $serve_output ) = capture( q{cargo}, q{run}, q{--quiet}, q{--manifest-path}, $manifest, q{--}, q{--serve} );
+	isnt( $serve_status, 0, q{--serve without --jpeg exits non-zero off Windows} );
+	like( $serve_output, qr/live screen capture needs a Windows host/, q{and says why} );
+}
+
 done_testing();

@@ -33,10 +33,12 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
+use crate::capture::{self, CaptureConfig, CapturedFrame};
 use crate::protocol::{
     AgentInfo, BatchError, Hello, InputEvent, MAX_PICTURE_BYTES, Screen, build_frame,
     looks_like_jpeg, parse_batch,
 };
+use crate::stream::{Decision, Pacer, STATS_INTERVAL};
 use crate::transport::{encode_hex, require_tls_for_remote, with_grant};
 use crate::webrtc::{self, Command as WebRtcCommand, SessionEvent as WebRtcEvent};
 
@@ -95,9 +97,17 @@ struct Live {
     viewer: String,
 }
 
+/// Live capture on the production path: the WGC thread plus its pacer.
+struct LiveCapture {
+    capture: capture::CaptureHandle,
+    pacer: Pacer,
+}
+
 enum Incoming {
     Ws(WsNext),
     Session(Option<WebRtcEvent>),
+    Frame(Option<CapturedFrame>),
+    Stats,
 }
 
 /// Join one switch room and run the contract over its data path.
@@ -140,6 +150,9 @@ pub async fn run(
     let mut live: Option<Live> = None;
     let mut channel_hello_sent = false;
     let mut welcomed = false;
+    let mut streaming: Option<LiveCapture> = None;
+    let mut next_stats = Instant::now() + STATS_INTERVAL;
+    let mut last_ws = Instant::now();
     let mut offer_deadline = (!hello.data).then(|| Instant::now() + OFFER_TIMEOUT);
 
     if hello.data {
@@ -149,6 +162,12 @@ pub async fn run(
             serde_json::to_string(&contract).map_err(|error| format!("hello JSON: {error}"))?;
         send_data_text(&mut socket, None, &text).await?;
         eprintln!("remote-agent: contract hello sent over the room's data relay");
+        if jpeg.is_none() {
+            eprintln!(
+                "remote-agent: the room's data relay caps a frame at 32 KiB and hex doubles it, \
+                 so live pictures cannot ride it; pass --jpeg for a static picture"
+            );
+        }
     } else {
         eprintln!(
             "remote-agent: the room relays signaling only; waiting up to {} s for a WebRTC \
@@ -160,7 +179,12 @@ pub async fn run(
 
     let stop_reason = loop {
         let wait = if live.is_some() {
-            IDLE_TIMEOUT
+            let remaining =
+                IDLE_TIMEOUT.saturating_sub(Instant::now().saturating_duration_since(last_ws));
+            if remaining.is_zero() {
+                break "no traffic for 120 s";
+            }
+            remaining
         } else if let Some(deadline) = offer_deadline {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -179,12 +203,31 @@ pub async fn run(
         };
 
         let incoming = match live.as_mut() {
-            Some(live) => {
-                tokio::select! {
-                    ws = tokio::time::timeout(wait, socket.next()) => Incoming::Ws(ws),
-                    event = live.events.recv() => Incoming::Session(event),
+            Some(live) => match streaming.as_mut() {
+                Some(stream) => {
+                    let stats_wait = next_stats.saturating_duration_since(Instant::now());
+                    tokio::select! {
+                        ws = tokio::time::timeout(wait, socket.next()) => {
+                            if matches!(&ws, Ok(Some(Ok(_)))) {
+                                last_ws = Instant::now();
+                            }
+                            Incoming::Ws(ws)
+                        }
+                        event = live.events.recv() => Incoming::Session(event),
+                        frame = capture::newest_frame(stream.capture.frames()) => Incoming::Frame(frame),
+                        _ = tokio::time::sleep(stats_wait) => Incoming::Stats,
+                    }
                 }
-            }
+                None => tokio::select! {
+                    ws = tokio::time::timeout(wait, socket.next()) => {
+                        if matches!(&ws, Ok(Some(Ok(_)))) {
+                            last_ws = Instant::now();
+                        }
+                        Incoming::Ws(ws)
+                    }
+                    event = live.events.recv() => Incoming::Session(event),
+                },
+            },
             None => Incoming::Ws(tokio::time::timeout(wait, socket.next()).await),
         };
 
@@ -347,6 +390,11 @@ pub async fn run(
                 break "WebRTC session ended";
             }
             Incoming::Session(Some(event)) => {
+                // The data channel is the session once signaling is done. A
+                // viewer ping or an input batch there is activity; without this
+                // the room-socket deadline below would end a live session after
+                // two minutes even though the channel is healthy.
+                last_ws = Instant::now();
                 let Some(session) = live.as_mut() else {
                     continue;
                 };
@@ -402,6 +450,28 @@ pub async fn run(
                                             .send(WebRtcCommand::SendPicture(frame))
                                             .await
                                             .map_err(|_| "the WebRTC task stopped".to_string())?;
+                                    } else {
+                                        let config = CaptureConfig::new(
+                                            contract["fps"].as_u64().unwrap_or(0) as u32,
+                                            contract["quality"].as_u64().unwrap_or(0) as u32,
+                                        );
+                                        let handle = capture::start(config).map_err(|error| {
+                                            format!("live capture unavailable: {error}")
+                                        })?;
+                                        eprintln!(
+                                            "remote-agent: live capture on the primary monitor at \
+                                             up to {} fps, JPEG quality {}",
+                                            config.fps, config.quality
+                                        );
+                                        streaming = Some(LiveCapture {
+                                            capture: handle,
+                                            pacer: Pacer::new(
+                                                contract["fps"].as_u64().unwrap_or(0) as u32,
+                                                contract["quality"].as_u64().unwrap_or(0) as u32,
+                                                Instant::now(),
+                                            ),
+                                        });
+                                        next_stats = Instant::now() + STATS_INTERVAL;
                                     }
                                 }
                             }
@@ -432,13 +502,35 @@ pub async fn run(
                                     .send(WebRtcCommand::SendJson(pong.into_bytes()))
                                     .await;
                             }
+                            "ack" => {
+                                if let (Some(stream), Some(seq)) =
+                                    (streaming.as_mut(), contract["seq"].as_u64())
+                                {
+                                    stream.pacer.ack(seq as u32, Instant::now());
+                                }
+                            }
+                            "pause" => {
+                                if let Some(stream) = streaming.as_mut() {
+                                    stream.capture.set_paused(true);
+                                    stream.pacer.pause();
+                                }
+                            }
+                            "resume" => {
+                                if let Some(stream) = streaming.as_mut() {
+                                    stream.capture.set_paused(false);
+                                    stream.capture.drain();
+                                    stream.pacer.resume(Instant::now());
+                                }
+                                next_stats = Instant::now() + STATS_INTERVAL;
+                            }
                             "error" => {
                                 return Err(format!(
                                     "viewer: {}",
                                     contract["message"].as_str().unwrap_or("viewer error")
                                 ));
                             }
-                            // ack, geometry, stats and clipboard do not change this slice.
+                            // geometry and stats travel agent -> viewer; clipboard
+                            // is not in this build.
                             _ => {}
                         }
                     }
@@ -455,6 +547,56 @@ pub async fn run(
                         break "WebRTC session closed";
                     }
                 }
+            }
+            Incoming::Frame(frame) => {
+                let Some(frame) = frame else {
+                    eprintln!("remote-agent: capture stopped; the session keeps applying input");
+                    streaming = None;
+                    continue;
+                };
+                let (Some(stream), Some(session)) = (streaming.as_mut(), live.as_mut()) else {
+                    continue;
+                };
+                let now = Instant::now();
+                match stream.pacer.next_frame(&frame, now) {
+                    Decision::Skip(_) => {}
+                    Decision::Send { seq, geometry } => {
+                        if let Some(geometry) = geometry {
+                            let screen = Screen::new(geometry.width, geometry.height);
+                            let bytes =
+                                serde_json::to_vec(&json!({"type": "geometry", "screen": screen}))
+                                    .map_err(|error| format!("geometry JSON: {error}"))?;
+                            session
+                                .commands
+                                .send(WebRtcCommand::SendJson(bytes))
+                                .await
+                                .map_err(|_| "the WebRTC task stopped".to_string())?;
+                        }
+                        let media = started.elapsed().as_secs_f64();
+                        let framed = build_frame(media, seq, &frame.jpeg);
+                        session
+                            .commands
+                            .send(WebRtcCommand::SendPicture(framed))
+                            .await
+                            .map_err(|_| "the WebRTC task stopped".to_string())?;
+                    }
+                }
+            }
+            Incoming::Stats => {
+                let (Some(stream), Some(session)) = (streaming.as_mut(), live.as_mut()) else {
+                    continue;
+                };
+                let stats = stream
+                    .pacer
+                    .take_stats(Instant::now(), stream.capture.queue_len());
+                let bytes = serde_json::to_vec(&stats.to_json())
+                    .map_err(|error| format!("stats JSON: {error}"))?;
+                session
+                    .commands
+                    .send(WebRtcCommand::SendJson(bytes))
+                    .await
+                    .map_err(|_| "the WebRTC task stopped".to_string())?;
+                next_stats = Instant::now() + STATS_INTERVAL;
             }
         }
     };

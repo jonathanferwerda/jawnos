@@ -208,11 +208,28 @@ a WebRTC dependency.
 - ICE servers are the room `hello`'s `ice_servers` when non-empty plus each
   repeatable `--stun <host:port>` (`stun:stun.l.google.com:19302` by default).
   TURN allocation is not implemented, so `turn:` URLs are skipped.
+- After `welcome`, the agent starts live capture when `--jpeg` was not given:
+  Windows Graphics Capture on the primary monitor, raw BGRA handed to a
+  dedicated encoder thread (JPEG at the viewer's quality), paced to its `fps`.
+  A one-shot GDI `BitBlt` is queued before WGC so an idle desktop still gets a
+  first picture (GDI omits the cursor; WGC frames include it). Frames ride
+  whichever transport delivered the `welcome`: §3 binary frames on `--serve`,
+  `JRC1` kind 1 on the data channel. `geometry` precedes a changed size,
+  `stats` follows every 5 s, `ack` bounds two frames in flight, and
+  `pause`/`resume` stop and restart pictures. The frame queue is two deep and
+  waits for the newest frame, so an ack never releases a stale backlog. Live
+  capture needs an interactive desktop session; session 0 cannot use WGC, and
+  the start error says so.
+- `--jpeg <path>` is still the static fallback: one framed picture, then input;
+  no capture thread starts. On a non-Windows host `--serve` without `--jpeg`
+  exits non-zero with that explanation.
 - A room that advertises the proposed `data` relay still gets the contract
-  `hello`, one framed picture, `input`, and `stop` over that relay.
+  `hello`, one framed picture (`--jpeg`), `input`, and `stop` over that relay.
+  That relay caps a frame at 32 KiB and hex doubles it, so live frames do not
+  ride it; the agent says so when no `--jpeg` was given.
 - If neither an offer nor a `data` path arrives within 15 s, the endpoint says
   why on stderr and exits non-zero.
-- `--serve` (the loopback/checkpoint viewer) is unchanged.
+- `--serve` with `--jpeg` keeps its one-shot checkpoint behaviour.
 
 Verification: `cargo test -j 4` runs the unit tests and the live tests
 (`tests/serve_loop.rs`, `tests/room_loop.rs`, `tests/room_offer.rs`,
