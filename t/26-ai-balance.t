@@ -16,6 +16,7 @@ use JawnOSTest;
 # stubs below, or a later module load would replace them.
 subs::preload($_) for qw(crypto_rates_read crypto_report_currency exchange_rate);
 subs::preload($_) for qw(ai_spend_since ai_spend_buckets ai_spend_roles ai_spend_minute_ms ai_spend_sessions ai_balance_role_label ai_balance_active_html ai_balance_roles_html);
+subs::preload($_) for qw(ai_ollama_balance_row ai_ollama_balance_source);
 
 # The Intelligence Cost pill's "Balance drop" chart. These tests pin the four
 # windows (Last Hour in two-minute bars, Last Day in hours, Last Week and Last
@@ -169,6 +170,59 @@ is &subs::ai_balance_span_label(168), '7 d', 'a week reads in days';
 
 is &subs::currency_money(12.345), '12.35', 'normal money keeps two decimals';
 is &subs::currency_money(0.0042), '0.0042', 'a slow spend keeps four';
+
+# ---- the Ollama cloud balance ------------------------------------------------
+# ollama.com's GET /api/balance answers with the remaining included credits for
+# the plan's period, that period's allowance, and any separate purchased credits.
+# The row a person sees is the two it can still spend, in USD.
+my $ollama_new = &subs::ai_ollama_balance_row({
+	included  => { balance_usd => 72.5, allowance_usd => 100, period => { from => '2026-11-15T00:00:00Z', until => '2026-12-15T00:00:00Z' } },
+	purchased => { balance_usd => 25 },
+});
+is $ollama_new->{'available'}, 97.5, 'included and purchased credits are the available balance';
+is $ollama_new->{'currency'}, 'USD', 'the cloud balance is in dollars';
+is $ollama_new->{'note'}, undef, 'a readable balance needs no note';
+
+my $ollama_included_only = &subs::ai_ollama_balance_row({
+	included => { balance_usd => 40, allowance_usd => 100 },
+});
+is $ollama_included_only->{'available'}, 40, 'a plan with no purchased credits reads the included credits';
+
+my $ollama_purchased_only = &subs::ai_ollama_balance_row({
+	included => {}, purchased => { balance_usd => 5.25 },
+});
+is $ollama_purchased_only->{'available'}, 5.25, 'purchased credits count without an included figure';
+
+my $ollama_legacy = &subs::ai_ollama_balance_row({
+	included => { session => { remaining_percent => 75, resets_at => '2026-12-01T07:00:00Z' }, weekly => { remaining_percent => 40, resets_at => '2026-12-05T00:00:00Z' } },
+	purchased => { balance_usd => 0 },
+});
+ok !defined $ollama_legacy->{'available'}, 'a percentage-only plan reports no money balance';
+like $ollama_legacy->{'note'}, qr/percent/i, 'and says why rather than inventing a number';
+
+my $ollama_refused = &subs::ai_ollama_balance_row(undef, 401);
+ok !defined $ollama_refused->{'available'}, 'a refused key reads no balance';
+like $ollama_refused->{'note'}, qr/key/i, 'and names the key';
+my $ollama_unreachable = &subs::ai_ollama_balance_row(undef);
+like $ollama_unreachable->{'note'}, qr/could not read/i, 'a missing answer says it could not read';
+
+# The source is one house setting; a select stores its value JSON-quoted.
+{
+	local *subs::setting_grabber = sub { return '"cloud"' };
+	is &subs::ai_ollama_balance_source(), 'cloud', 'a quoted select value reads as the cloud source';
+}
+{
+	local *subs::setting_grabber = sub { return 'ollama.com' };
+	is &subs::ai_ollama_balance_source(), 'cloud', 'the old spelling is still the cloud source';
+}
+{
+	local *subs::setting_grabber = sub { return undef };
+	is &subs::ai_ollama_balance_source(), 'local', 'an unset choice stays local';
+}
+{
+	local *subs::setting_grabber = sub { return 'nonsense' };
+	is &subs::ai_ollama_balance_source(), 'local', 'an unknown choice falls back to local';
+}
 
 # ---- the bars' clock --------------------------------------------------------
 my $hour_edges = &subs::ai_balance_edges('1h', $aligned);

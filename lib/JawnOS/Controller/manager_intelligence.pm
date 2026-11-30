@@ -246,4 +246,30 @@ sub action_92005 {
 	});
 }
 
+# POST /manager/intelligence/balance_source
+#
+# Where the Cost pill reads the Ollama balance: its local daemon (which keeps no
+# balance) or the ollama.com account. The choice is one house setting, so the
+# laptop, phone and tablet open the same view. The background balance loop owns
+# the providers and this never waits on one at page load, but a person who just
+# changed the answer has asked for it, so the loop is run once here to fill the
+# row now instead of at the next tick.
+sub action_92007 {
+	my $c = shift;
+	my $source = $c->param('source') // '';
+	$source = ($source eq 'cloud') ? 'cloud' : 'local';
+	my $saved = eval {
+		&subs::setting_setter({ app => '__president', setting => 'ai_ollama_source', device => 'all', value => $source });
+		&subs::setting_grabber({ app => '__president', setting => 'ai_ollama_source', device => 'all' });
+	};
+	$saved =~ s/^\s*"(.*)"\s*$/$1/s if defined $saved;
+	if ($@ || !defined $saved || $saved ne $source) {
+		$c->render(json => { ok => 0, error => &subs::ui('Could not save the Ollama balance source.') });
+		return;
+	}
+	eval { &subs::ai_balance_refresh() };
+	my $report = &subs::ai_balance_report();
+	$c->render(json => { ok => 1, source => $source, at => $report->{'at'} });
+}
+
 1;

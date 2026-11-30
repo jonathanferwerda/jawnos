@@ -293,6 +293,11 @@ subs::preload($_) for qw(
 	like($routes, qr/\[\s*92006\s*,\s*'get'\s*,\s*'\/manager\/intelligence\/section'\s*,\s*'action_92006'\s*\]/,
 		'one pill is fetched by 92006 GET /manager/intelligence/section');
 	like($controller, qr/sub\s+action_92006\b/, 'the controller defines the section action');
+	like($routes, qr/\[\s*92007\s*,\s*'post'\s*,\s*'\/manager\/intelligence\/balance_source'\s*,\s*'action_92007'\s*\]/,
+		'Ollama\'s balance source is 92007 POST /manager/intelligence/balance_source');
+	like($controller, qr/sub\s+action_92007\b/, 'the controller defines the balance source action');
+	like($controller, qr/ai_ollama_source/, 'the balance source is the shared house setting');
+	like($controller, qr/ai_balance_refresh/, 'choosing the source reads the balance once');
 	like($controller, qr/ai_balance\s*=>\s*eval \{ &subs::ai_balance_report\(\) \}/,
 		'the window is given the cached provider balances');
 	like($controller, qr/intelligence_spread\(\)/, 'the spread action calls the domain spread');
@@ -363,6 +368,9 @@ subs::preload($_) for qw(
 	like($cost, qr/balance_chart/, 'the chart moved with the table');
 	like($cost, qr/include 'apps\/intelligence\/cost_plot'/, 'each window is drawn from the moved plot partial');
 	like($cost, qr/setting="ai_alert_hour"/, 'the balance alerts moved too');
+	like($cost, qr/intelligence_ollama_source/, 'the Ollama row carries the local or cloud source picker');
+	like($cost, qr/option value="cloud"/, 'the picker offers the ollama.com balance');
+	like($js, qr{url: '/manager/intelligence/balance_source'}, 'the source picker posts to the balance source route');
 	my $costplot = read_file("$FindBin::Bin/../templates/apps/intelligence/cost_plot.html.ep");
 	like($costplot, qr/class="balance_plot" window=/, 'the plot names its window');
 	my $cfgjs = read_file("$FindBin::Bin/../public/js/manager/configure/03_platform_misc.js");

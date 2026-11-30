@@ -717,6 +717,29 @@ $(document).on('change', '#intelligence .currency_picker', function() {
 	amount.find('.currency_value').text(intelligenceCurrencyValue(base * rate));
 });
 
+// The Cost table's Ollama row chooses where its balance is read: the local
+// daemon (which keeps no balance) or the ollama.com account. The server saves
+// the house setting and runs the balance loop once, so the row fills now
+// instead of at its next ten-minute tick. The pill is redrawn when it answers.
+$(document).on('change', '#intelligence .intelligence_ollama_source', function() {
+	var select = $(this);
+	var source = select.val() === 'cloud' ? 'cloud' : 'local';
+	select.prop('disabled', true);
+	$.ajax({
+		url: '/manager/intelligence/balance_source',
+		type: 'POST',
+		data: { source: source },
+		dataType: 'json',
+		success: function() {
+			select.prop('disabled', false);
+			intelligenceSectionLoad('cost');
+		},
+		error: function() {
+			select.prop('disabled', false);
+		}
+	});
+});
+
 $(document).on('click', '#intelligence .intelligence_section_pill', function() {
 	var name = $(this).attr('data-section');
 	if (!name) { return; }

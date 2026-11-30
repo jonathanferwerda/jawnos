@@ -146,14 +146,70 @@ sub ai_house_report {
 # no common balance API: OpenRouter publishes its credits and DeepSeek its account
 # balance; OpenCode has no key-readable money balance, but it does publish its Go
 # allowance windows (five-hour, weekly, monthly), so its row reads how much of
-# each is left and when it resets - the time available. The rest (OpenAI,
-# Anthropic, Google, xAI, Mistral, Cloudflare) have none, so they read "—". Only
-# providers with an account on file are listed at all. The read itself is done off the page
+# each is left and when it resets - the time available. Ollama is local by
+# default and keeps no balance there; its cloud plan does publish one, and the
+# row's own picker chooses which is meant. The rest (OpenAI, Anthropic, Google,
+# xAI, Mistral, Cloudflare) have none, so they read "—". Only providers with an
+# account on file are listed at all. The read itself is done off the page
 # by President.pl's ai balance loop; this only ever reads the cached result, so a
 # page load never waits on a provider.
 sub ai_balance_report {
 	my $cache = &subs::cache_get({ app => '__president', context => 'ai_balance' });
 	return (ref $cache eq 'HASH' && $cache->{'rows'}) ? $cache : { at => 0, rows => [] };
+}
+
+# Where the Cost pill reads Ollama: its local daemon (which keeps no balance) or
+# the ollama.com account. It is one choice for the house, stored on the shared
+# row so a laptop, phone or tablet opens the same view. A select writes its value
+# JSON-quoted, so those quotes are stripped here rather than at every reader.
+sub ai_ollama_balance_source {
+	my $raw = &subs::setting_grabber({ app => '__president', setting => 'ai_ollama_source', device => 'all' });
+	return 'local' unless defined $raw && length $raw;
+	$raw =~ s/^\s*"(.*)"\s*$/$1/s;
+	$raw = lc $raw;
+	return 'cloud' if $raw eq 'cloud' || $raw eq 'ollama.com' || $raw eq 'remote';
+	return 'local';
+}
+
+# The balance document from ollama.com's GET /api/balance, as a Cost row. A
+# current plan reports the remaining included credits for the period, that
+# period's allowance, and any separate purchased credits; the row's available
+# figure is the two a person can still spend. A legacy plan reports only
+# session and weekly percentages, which is not a money balance, so the row says
+# so rather than inventing a number. Pure, so a test pins the shapes.
+sub ai_ollama_balance_row {
+	my ($doc, $code) = @_;
+	my $money = sub {
+		my ($v) = @_;
+		return (defined $v && $v =~ /^-?\d+(?:\.\d+)?$/) ? $v + 0 : undef;
+	};
+	if (ref $doc eq 'HASH') {
+		my $included = (ref $doc->{'included'} eq 'HASH') ? $doc->{'included'} : {};
+		my $purchased = (ref $doc->{'purchased'} eq 'HASH') ? $doc->{'purchased'} : {};
+		my $inc = $money->($included->{'balance_usd'});
+		my $pur = $money->($purchased->{'balance_usd'});
+		if (defined $inc) {
+			return { available => $inc + ($pur // 0), currency => 'USD' };
+		}
+		# A legacy plan's included quota is a percentage, not money, so the only
+		# spendable figure is a real purchased balance. With none, say what the plan
+		# reports rather than showing a scary zero beside a healthy quota.
+		my $legacy = (ref $included->{'session'} eq 'HASH' || ref $included->{'weekly'} eq 'HASH');
+		if (defined $pur && $pur > 0) {
+			return { available => $pur, currency => 'USD' };
+		}
+		if ($legacy) {
+			return { available => undef, currency => 'USD', note => 'legacy plan reports percentages, not a money balance' };
+		}
+		if (defined $pur) {
+			return { available => $pur, currency => 'USD' };
+		}
+		return { available => undef, currency => 'USD', note => 'no balance reported' };
+	}
+	my $note = (defined $code && ($code == 401 || $code == 403))
+		? 'the API key was refused'
+		: 'could not read balance';
+	return { available => undef, currency => 'USD', note => $note };
 }
 
 sub ai_balance_refresh {
@@ -170,6 +226,20 @@ sub ai_balance_refresh {
 	# convenience on a settings page
 	my $ua = Mojo::UserAgent->new(connect_timeout => 4, inactivity_timeout => 8, request_timeout => 12);
 	my %money;
+	# Ollama: its local daemon keeps no balance, but the cloud plan publishes one.
+	# The Cost pill's Ollama picker decides which is meant; local stays the
+	# default so no key leaves the house unless a person asks for the cloud read.
+	my $ollama_source = &ai_ollama_balance_source();
+	if ($ollama_source eq 'cloud') {
+		my $key = $secret->($settings->{'ollama_key'});
+		my $row = { available => undef, currency => 'USD', note => 'no key' };
+		if (length $key) {
+			my $tx = eval { $ua->get('https://ollama.com/api/balance' => { 'Authorization' => "Bearer $key" }) };
+			my $d = ($tx && !$tx->error && $tx->res->is_success) ? eval { decode_json($tx->res->body) } : undef;
+			$row = &ai_ollama_balance_row($d, ($tx && $tx->res) ? $tx->res->code : undef);
+		}
+		$money{'ollama'} = $row;
+	}
 	# OpenRouter: granted credits less what has been used
 	{
 		my $key = $secret->($settings->{'openrouter_key'});
@@ -235,9 +305,14 @@ sub ai_balance_refresh {
 	foreach my $p ( @{ &subs::ai_providers() } ) {
 		next unless &subs::ai_provider_registered($p, $settings);
 		my $m = $money{ $p->{'id'} };
+		# The row's name says where the balance was read, so the chart's provider
+		# picker is never labelled "local" while showing an ollama.com figure.
+		my $label = ($p->{'id'} eq 'ollama' && $ollama_source eq 'cloud')
+			? 'Ollama (ollama.com)'
+			: $p->{'label'};
 		push @rows, {
 			provider  => $p->{'id'},
-			label     => $p->{'label'},
+			label     => $label,
 			available => $m ? $m->{'available'} : undef,
 			currency  => $m ? $m->{'currency'} : undef,
 			note      => $m ? $m->{'note'} : 'no balance API',
