@@ -203,8 +203,15 @@ sub git_watcher_check {
 	# minutes of ImageMagick. JAWNOS_WEBP_REFRESH=1 opts a pull into refreshing
 	# only the images whose sidecar is missing or older; a pull that touched no
 	# art costs one stat per image, not an encode.
-	if ( ($ENV{'JAWNOS_WEBP_REFRESH'} // '') =~ /^(?:1|yes|true)$/i
-		&& -f './scripts/optimize_images.pl' ) {
+	# The systemd unit sets JAWNOS_WEBP_REFRESH=1; a host without systemd (a
+	# Termux tablet) carries webp_cache_refresh in config.json instead.
+	my $webp_refresh = ($ENV{'JAWNOS_WEBP_REFRESH'} // '') =~ /^(?:1|yes|true)$/i;
+	unless ($webp_refresh) {
+		my $cfg = eval { &config_reader() } || {};
+		$webp_refresh = 1
+			if ref $cfg eq 'HASH' && ($cfg->{'webp_cache_refresh'} // '') =~ /^(?:1|yes|true)$/i;
+	}
+	if ($webp_refresh && -f './scripts/optimize_images.pl') {
 		my $webp_dir = &subs::home('~/.president/asset_webp');
 		my $webp_pid = open(my $webp_fh, '-|', $^X, './scripts/optimize_images.pl',
 			'--webp-cache', $webp_dir, '--webp-cache-only');

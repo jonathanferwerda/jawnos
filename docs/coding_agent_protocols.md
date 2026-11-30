@@ -109,6 +109,10 @@ The Zed panel keeps every byte it is shown; zram + earlyoom only slow the crash.
 - **The learned day can be read.** `perl scripts/clothesline_audit.pl --days 7` prints each learned day's
   rest, close, waves and profile, then the head and the selected profile — read-only, and the same model the
   rail runs. Reach for it when the anticipatory line looks wrong, before changing the model.
+- **Changing the icon set refreshes its WebP mirror.** `public/icons/sets/build.js` (and any
+  `icon_set` change) rewrites PNGs under `public/icons`; in the same change run
+  `perl scripts/optimize_images.pl --paths public/icons public/images --webp-cache ~/.president/asset_webp --webp-cache-only`.
+  Until it runs `lib/JawnOS.pm` serves the PNG fallback: correct, just larger.
 - **Appointments that do not match what the person remembers** (still open from hours ago, far longer
   than usual, or cut short) are checked before anything is edited: `perl scripts/records_audit.pl`
   (dry run; `--all` for full history). Repair rules and `records_recover.pl`: `docs/AGENTS-records.md`.
