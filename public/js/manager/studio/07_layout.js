@@ -637,6 +637,22 @@ function studioPanelEffectAim(panel, control) {
 	return true;
 }
 
+// The desk clips its windows to its own box, and the taskbar sits just above
+// that box. A panel flying into or out of the entry crosses the edge, so the
+// desk lets go of its clip for the length of the motion. #studio still clips at
+// the window border, so nothing escapes the app.
+function studioPanelEffectUnclip() {
+	var desk = studioPanelDesk();
+	if (!desk.length) { return; }
+	var el = desk[0];
+	if (el.studioUnclipTimer) { clearTimeout(el.studioUnclipTimer); }
+	desk.addClass('studio_grid_effect');
+	el.studioUnclipTimer = setTimeout(function () {
+		el.studioUnclipTimer = null;
+		desk.removeClass('studio_grid_effect');
+	}, 900);
+}
+
 function studioPanelEffect(name, effect, aimed) {
 	if (!studioPanelEffectsOn() || typeof jawnosWindowEffect != 'function') { return false; }
 	var panel = studioPanelElement(name);
@@ -648,6 +664,9 @@ function studioPanelEffect(name, effect, aimed) {
 			aimed_ok = studioPanelEffectAim(panel, control[0]);
 		}
 	}
+	// open the desk clip before the class goes on, so the first frame of the
+	// motion already has the room to reach the taskbar
+	if (aimed_ok) { studioPanelEffectUnclip(); }
 	jawnosWindowEffect(panel, effect);
 	if (aimed_ok) { panel.addClass('jawnos_effect_control'); }
 	return true;
@@ -734,9 +753,11 @@ function studioCapturePanelCssBox(name) {
 	if (isFinite(height) && height > 0) { state.height = Math.round(height); }
 }
 
-// A taskbar entry answers for its panel the way the desk's taskbar answers for
-// a window: a minimized panel comes back, the front panel steps down, and any
-// other panel rises. The Synth is the exception, handled below.
+// A taskbar entry is a visibility switch, exactly as its hint says: a hidden
+// panel comes back raised, an open one minimizes, and the front panel is not
+// special. The old "front minimizes, any other raises" rule let two panels
+// take turns raising each other, so neither could ever be hidden from here.
+// A title bar still brings a panel forward without hiding it.
 $(document).on('click', '.studio_panel_task', function () {
 	var name = $(this).attr('data-panel');
 	var state = studioPanelStateFor(name);
@@ -745,15 +766,7 @@ $(document).on('click', '.studio_panel_task', function () {
 		studioPanelRaise(name);
 		return;
 	}
-	// The Synth entry is a visibility toggle, not a raise: a press hides the
-	// synth even while it is behind another window, so the entry always answers
-	// "show or hide the synth". Ctrl+Alt+5 still only shows it.
-	if (name === 'synth') {
-		studioPanelSetMinimized(name, true, true);
-		return;
-	}
-	if (studioPanelFront() === name) { studioPanelSetMinimized(name, true, true); }
-	else { studioPanelRaise(name); studioPanelEffect(name, 'jiggle'); }
+	studioPanelSetMinimized(name, true, true);
 });
 
 $(document).on('click', '.studio_panel_min', function (e) {

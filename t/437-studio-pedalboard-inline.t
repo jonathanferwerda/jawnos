@@ -105,18 +105,18 @@ like($style,
 like($style, qr/#pedalboard\s*\{[^}]*position:\s*absolute/s,
 	'the bottom-sheet rule stays for the moment before the reparent');
 
-# --- the Synth taskbar entry hides as well as shows -------------------------
+# --- every taskbar entry is a visibility switch -----------------------------
+my ($task_click) = $layout =~ /(\$\(document\)\.on\('click', '\.studio_panel_task'.*?\n\}\))/s;
+ok($task_click, 'the taskbar click handler is found');
+like($task_click,
+	qr/if\s*\(state\.minimized\)\s*\{\s*studioPanelSetMinimized\(\s*name,\s*false,\s*true\s*\);\s*studioPanelRaise\(\s*name\s*\);/,
+	'a minimized panel comes back and is raised');
+like($task_click, qr/studioPanelSetMinimized\(name, true, true\)/,
+	'an open panel minimizes, Synth included');
+unlike($task_click, qr/name\s*===\s*'synth'/, 'the Synth is no longer a special case');
+unlike($task_click, qr/studioPanelFront\(\)/, 'a panel hides whatever window is in front');
 like($layout,
-	qr/click',\s*'\.studio_panel_task'[\s\S]*?name\s*===\s*'synth'[\s\S]*?studioPanelSetMinimized\(\s*name,\s*true,\s*true\s*\)[\s\S]*?return;/,
-	'the Synth entry minimizes the panel even when it is not in front');
-like($layout,
-	qr/click',\s*'\.studio_panel_task'[\s\S]*?if\s*\(state\.minimized\)\s*\{\s*studioPanelSetMinimized\(\s*name,\s*false,\s*true\s*\);\s*studioPanelRaise\(\s*name\s*\);/,
-	'a minimized panel, Synth included, still comes back and is raised');
-like($layout,
-	qr/'\.studio_panel_task'[\s\S]*?studioPanelFront\(\)\s*===\s*name[\s\S]*?studioPanelRaise\(\s*name\s*\)/,
-	'the other five entries keep the front-panel/raise rule');
-like($layout,
-	qr/panel_keys[\s\S]*?'5':\s*'synth'[\s\S]*?studioPanelSetMinimized\(\s*panel_keys\[key\],\s*false,\s*true\s*\);[\s\S]*?studioPanelRaise\(\s*panel_keys\[key\]\s*\)/,
+	qr/panel_keys[\s\S]*?'5':\s*'synth'[\s\S]*?studioPanelSetMinimized\(\s*panel_keys\[key\],\s*false,\s*true\s*\);\s*studioPanelRaise\(\s*panel_keys\[key\]\s*\)/,
 	'Ctrl+Alt+5 still shows the synth');
 
 done_testing;

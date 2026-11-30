@@ -969,6 +969,10 @@
 		overflow: hidden;
 		background-color: var(--panel-2);
 	}
+	/* A panel on its way into or out of the taskbar crosses the desk's edge, so
+	   the desk lets go of its clip while the aimed motion plays. #studio still
+	   clips at the window border, so no panel escapes the app. */
+	.studio_grid.studio_grid_effect { overflow: visible; }
 	/* An interior panel window: a title bar, its content and a corner grip. The
 	   title bar stays put; each panel's own content is the scroll box. */
 	.studio_panel {

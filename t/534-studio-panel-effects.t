@@ -73,8 +73,14 @@ my ($maximize) = $layout =~ /(function studioPanelToggleMaximized\(name, persist
 ok($maximize, 'the maximize/restore helper is found');
 like($maximize, qr/studioPanelEffect\(name, 'stretch'\)/, 'maximize and restore stretch');
 
-like($layout, qr/else \{ studioPanelRaise\(name\); studioPanelEffect\(name, 'jiggle'\); \}/,
-	'a taskbar raise gives the jiggle');
+# --- the aimed motion crosses the desk edge without being cut off ----------
+like($layout, qr/function studioPanelEffectUnclip\(\)/,
+	'the desk lets go of its clip for the aimed motion');
+like($layout, qr/studio_grid_effect/, 'the unclip is a desk class');
+like($layout, qr/if \(aimed_ok\) \{[\s\S]{0,160}?studioPanelEffectUnclip\(\);/,
+	'only an aimed motion opens the clip');
+like($style, qr/\.studio_grid\.studio_grid_effect\s*\{[^}]*overflow:\s*visible/s,
+	'the class opens the desk clip so a panel can reach the taskbar');
 like($layout, qr/studioPanelSetPinned\(name, !state\.pinned, true\);[\s\S]{0,200}?studioPanelEffect\(name, 'lock'\)/,
 	'the pin gives the lock kick');
 like($layout, qr/if \(!was_minimized\) \{ studioPanelEffect\(panel_keys\[key\], 'jiggle'\); \}/,

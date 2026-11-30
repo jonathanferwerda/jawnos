@@ -231,7 +231,13 @@ like($layout, qr/function studioPanelToggleMaximized\(name, persist\)/,
 like($layout, qr/click', '\.studio_panel_min'/, 'the Minimize button is wired');
 like($layout, qr/click', '\.studio_panel_max'/, 'the Maximize button is wired');
 like($layout, qr/click', '\.studio_panel_task'/, 'the taskbar is wired');
-like($layout, qr/studioPanelFront\(\) === name/, 'the front panel minimizes from the taskbar');
+my ($task_click) = $layout =~ /(\$\(document\)\.on\('click', '\.studio_panel_task'.*?\n\}\))/s;
+ok($task_click, 'the taskbar click handler is found');
+like($task_click, qr/state\.minimized/, 'the entry checks whether its panel is hidden');
+like($task_click, qr/studioPanelSetMinimized\(name, false, true\)/, 'a hidden panel comes back');
+like($task_click, qr/studioPanelRaise\(name\)/, 'a restored panel comes forward');
+like($task_click, qr/studioPanelSetMinimized\(name, true, true\)/, 'an open panel minimizes');
+unlike($task_click, qr/studioPanelFront\(\)/, 'hiding no longer depends on which panel is in front');
 like($layout, qr/studioPanelSetMinimized\(name, false, true\);[\s\S]*?studioPanelRaise\(name\);/,
 	'a minimized panel comes back raised');
 like($layout, qr/'pointerdown', '\.studio_drag_handle'/, 'dragging starts on pointerdown');
@@ -387,7 +393,7 @@ like($help, qr/full-screen button - behind the app icon/, 'the help names the sh
 like($help, qr/an interior window of the Studio desk/, 'help calls each panel an interior window');
 like($help, qr/Minimize and Maximize buttons/, 'help names the title-bar buttons');
 like($help, qr/its taskbar entry brings it back/, 'help explains the taskbar restore');
-like($help, qr/The taskbar entry for the panel at the front minimizes it/,
+like($help, qr/A taskbar entry is a visibility switch/,
 	'help explains the taskbar toggle');
 like($help, qr/Every panel is an interior window of its own/, 'help explains moving and resizing');
 like($help, qr/Maximize fills the desk with that window/, 'help explains maximizing');
