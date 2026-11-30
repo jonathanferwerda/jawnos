@@ -176,17 +176,17 @@ like($style, qr/\.channel_fader \.channel_volume\s*\{[^}]*background-image:\s*no
 	'the strip fader draws no fixed slider2 handle artwork');
 unlike($style, qr/\.channel_fader \.channel_volume\s*\{[^}]*slider2/s,
 	'the strip fader never references the slider2 capsule');
-like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*width:\s*32px/s,
+like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*width:\s*36px/s,
 	'the cap box spans the long axis');
 like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*height:\s*24px/s,
-	'so a vertical range renders a tall 24x32 cap');
+	'so a vertical range renders a tall 24x36 cap');
 like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*repeating-linear-gradient/s,
 	'its ridges are drawn with a repeating gradient');
 like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*linear-gradient/s,
 	'its dark centre groove is drawn with a gradient');
 like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*var\(--studio-track-colour/s,
 	'the cap is filled in the track colour');
-like($style, qr/\.channel_fader \.channel_volume::-moz-range-thumb\s*\{[^}]*width:\s*32px/s,
+like($style, qr/\.channel_fader \.channel_volume::-moz-range-thumb\s*\{[^}]*width:\s*36px/s,
 	'the Firefox fader cap is the same');
 like($studio, qr/meterAnalyser:\s*ctx\.createAnalyser\(\)/, 'each channel owns a level analyser');
 like($canvas, qr/studio_strip_led[\s\S]{0,220}toggleClass\('lit'/,

@@ -2902,9 +2902,9 @@
 	.channel_fader .channel_volume::-webkit-slider-thumb {
 		-webkit-appearance: none;
 		appearance: none;
-		/* A vertical range transposes the thumb box in Chromium: 32x24 here
-		   renders as a 24-wide, 32-tall cap. */
-		width: 32px;
+		/* A vertical range transposes the thumb box in Chromium: 36x24 here
+		   renders as a 24-wide, 36-tall cap. */
+		width: 36px;
 		height: 24px;
 		border-radius: 4px;
 		border: 1px solid rgba(0, 0, 0, .7);
@@ -2927,9 +2927,9 @@
 			0 2px 5px rgba(0, 0, 0, .55);
 	}
 	.channel_fader .channel_volume::-moz-range-thumb {
-		/* A vertical range transposes the thumb box in Chromium: 32x24 here
-		   renders as a 24-wide, 32-tall cap. */
-		width: 32px;
+		/* A vertical range transposes the thumb box in Chromium: 36x24 here
+		   renders as a 24-wide, 36-tall cap. */
+		width: 36px;
 		height: 24px;
 		border-radius: 4px;
 		border: 1px solid rgba(0, 0, 0, .7);
