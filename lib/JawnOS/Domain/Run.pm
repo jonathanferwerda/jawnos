@@ -1644,14 +1644,85 @@ sub ai_spend_sessions {
 	return { providers => \%out, all => $span->(\%all_minutes) };
 }
 
-# The ledger grows one row per call, so it needs a prune. Legacy rows from the
-# hourly ledger have no minute (only the old hour), and an hour key sorts by its
-# date first, so they are aged out on the day bound; without this they would
-# never be pruned. A failure is reported as 0, not as a quiet success.
+# The long-lived day rollup read the way the chart reads the per-call ledger: the
+# same provider -> bucket -> { tokens, calls, models } shape, grouped by the day
+# or the calendar month. The rollup has no money and no minute, so a window that
+# uses it shows tokens and calls but not the time in use; it is what keeps a
+# year-long window off the per-call table. An absent table (pre-migration) reads
+# as no tokens rather than taking the panel down.
+sub ai_spend_daily_buckets {
+	my ($granularity, $since_day, $until_day) = @_;
+	$granularity = 'day' unless defined $granularity && $granularity =~ /^(?:day|month)$/;
+	$since_day = '' unless defined $since_day;
+	my $key_sql = $granularity eq 'month' ? 'substr(day, 1, 7) as k' : 'day as k';
+	my $where = 'day >= ?';
+	my @bind = ($since_day);
+	if (defined $until_day && length $until_day) { $where .= ' and day <= ?'; push @bind, $until_day; }
+	my $rows = eval {
+		&subs::db_query(
+			'select provider, model, ' . $key_sql
+			. ', sum(coalesce(tokens_in, 0) + coalesce(tokens_out, 0)) as tokens'
+			. ', sum(coalesce(calls, 0)) as calls'
+			. ' from ai_spend_daily where ' . $where
+			. ' group by provider, model, k', @bind)->hashes;
+	} || [];
+	my %map;
+	foreach my $r ( @{$rows} ) {
+		my $key = $r->{'k'} // '';
+		next unless length $key;
+		my $provider = $r->{'provider'} // '';
+		my $tokens = $r->{'tokens'} || 0;
+		my $bucket = $map{$provider}->{$key} ||= { tokens => 0, calls => 0, models => {} };
+		$bucket->{'tokens'} += $tokens;
+		$bucket->{'calls'} += ($r->{'calls'} || 0);
+		my $model = $r->{'model'} // '';
+		$bucket->{'models'}->{$model} = ($bucket->{'models'}->{$model} || 0) + $tokens if length $model;
+	}
+	return \%map;
+}
+
+# The rollup's tokens split by provider and role for a window, in the same shape
+# ai_spend_roles answers. Used by the year-long window, whose calls are too many
+# to group from the per-call table.
+sub ai_spend_daily_roles {
+	my ($since_day, $until_day) = @_;
+	$since_day = '' unless defined $since_day;
+	my $where = 'day >= ?';
+	my @bind = ($since_day);
+	if (defined $until_day && length $until_day) { $where .= ' and day <= ?'; push @bind, $until_day; }
+	my $rows = eval {
+		&subs::db_query(
+			'select provider, role, sum(coalesce(tokens_in, 0) + coalesce(tokens_out, 0)) as tokens'
+			. ' from ai_spend_daily where ' . $where . ' group by provider, role', @bind)->hashes;
+	} || [];
+	my %map;
+	foreach my $r ( @{$rows} ) {
+		$map{ $r->{'provider'} // '' }->{ $r->{'role'} // '' } = $r->{'tokens'} || 0;
+	}
+	return \%map;
+}
+
+# The rollup's earliest day as epoch ms, so a year-long window can tell a month
+# read before the rollup began apart from a month that spent nothing. Undefined
+# when the rollup is empty.
+sub ai_spend_daily_since {
+	my $row = eval { &subs::db_query("select min(day) as d from ai_spend_daily where day is not null and day != ''")->hashes->[0] } || {};
+	my $day = $row->{'d'} // '';
+	return &ai_spend_minute_ms($day . ' 00:00');
+}
+
+# The ledger grows one row per call, so it needs a prune. It keeps a year, so
+# the Cost chart's month window can step back through the year with its tokens;
+# the year overview itself reads the long-lived day rollup, never this table.
+# Legacy rows from the hourly ledger have no minute (only the old hour), and an
+# hour key sorts by its date first, so they are aged out on the day bound;
+# without this they would never be pruned. A failure is reported as 0, not as a
+# quiet success.
 sub ai_spend_prune {
 	my ($days) = @_;
-	$days = 40 unless defined $days && $days =~ /^\d+$/ && $days > 0;
-	my $before = &ai_spend_minute_key(&subs::rightNow() - $days * 86400000);
+	$days = 365 unless defined $days && $days =~ /^\d+$/ && $days > 0;
+	my $now = &subs::rightNow();
+	my $before = &ai_spend_minute_key($now - $days * 86400000);
 	my $before_day = substr($before, 0, 10);
 	my $res = eval {
 		&subs::db_query(
@@ -1659,13 +1730,15 @@ sub ai_spend_prune {
 			$before, $before_day
 		);
 	};
-	# The locator's rows share the same window: the panel only reads today, so an
-	# older row is dead weight that would otherwise sync forever. Its own failure
-	# is not the AI ledger's failure.
+	# The locator's rows keep their own shorter window: its panel only reads today,
+	# so an older row is dead weight that would otherwise sync forever. The AI
+	# ledger's longer year does not lengthen it, and its own failure is not the AI
+	# ledger's failure.
+	my $where_before = &ai_spend_minute_key($now - 40 * 86400000);
 	eval {
 		&subs::db_query(
 			"delete from where_calls where minute is not null and minute != '' and minute < ?",
-			$before
+			$where_before
 		);
 	};
 	return 0 unless $res;

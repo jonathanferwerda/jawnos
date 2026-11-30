@@ -783,6 +783,43 @@ sub ai_balance_external {
 	return { external => $external, intervals => \@intervals, tokens => $tokens_total };
 }
 
+# The same inference at day resolution, for a year-long window served by the day
+# rollup: the rollup keeps no minute, so an interval's tokens are the whole days
+# it touches. A day with no tokens beside a fall is external, and any token
+# still credits the whole interval to JawnOS - the same conservative rule the
+# minute version uses. `$tokens_by_day` is a hash from 'YYYY-MM-DD' to tokens.
+# Pure, so a test can pin it without a provider call or a database.
+sub ai_balance_external_daily {
+	my ($points, $tokens_by_day) = @_;
+	my @p = sort { $a->{'t'} <=> $b->{'t'} }
+		grep { ref $_ eq 'HASH' && defined $_->{'t'} && defined $_->{'v'} }
+		@{ ref $points eq 'ARRAY' ? $points : [] };
+	my $rows = ref $tokens_by_day eq 'HASH' ? $tokens_by_day : {};
+	my ($external, $tokens_total) = (0, 0);
+	my @intervals;
+	for my $i ( 1 .. $#p ) {
+		my ($t0, $v0) = ($p[ $i - 1 ]{'t'}, $p[ $i - 1 ]{'v'});
+		my ($t1, $v1) = ($p[$i]{'t'}, $p[$i]{'v'});
+		my $fall = $v0 - $v1;
+		$fall = 0 if $fall < 0;
+		my $d0 = substr(&subs::ai_spend_minute_key($t0), 0, 10);
+		my $d1 = substr(&subs::ai_spend_minute_key($t1), 0, 10);
+		my $tokens = 0;
+		foreach my $day ( keys %{$rows} ) {
+			next unless defined $day && length $day;
+			my $inside = ($d0 eq $d1) ? ($day eq $d0) : ($day ge $d0 && $day le $d1);
+			$tokens += $rows->{$day} || 0 if $inside;
+		}
+		$tokens_total += $tokens;
+		my $out = $tokens > 0 ? 0 : $fall;
+		$external += $out;
+		push @intervals, {
+			from => $t0, to => $t1, fall => $fall, tokens => $tokens, external => $out,
+		};
+	}
+	return { external => $external, intervals => \@intervals, tokens => $tokens_total };
+}
+
 # The line under the pace that says how long the agents were actually in use,
 # and what an hour of that cost. The time is a duration and never changes with
 # the currency; the money carries its own base figure so the picker converts it
@@ -1072,18 +1109,32 @@ sub ai_balance_chart {
 	# are the same local clock units the bars use, and the earliest row is what
 	# tells a bar before the ledger began apart from a bar that spent nothing. A
 	# provider nobody has called yet is simply absent. A future period has no
-	# ledger rows to ask for.
+	# ledger rows to ask for. The year reads the long-lived day rollup instead of
+	# a year of per-call rows, which is far too many to group on every chart.
 	my $ledger_since = &ai_spend_since();
-	my (%spend_by_window, %roles_by_window, %sessions_by_window);
+	my $daily_since = &ai_spend_daily_since();
+	my (%spend_by_window, %roles_by_window, %sessions_by_window, %days_by_window);
 	foreach my $window ( @BALANCE_WINDOWS ) {
 		if ($offset > 0) {
 			$spend_by_window{$window} = {};
 			$roles_by_window{$window} = {};
 			$sessions_by_window{$window} = {};
+			$days_by_window{$window} = {};
 			next;
 		}
 		my $end = &ai_balance_period_end($window, $offset, $now);
 		my $edges = &ai_balance_edges($window, $end);
+		if ($window eq '1y') {
+			my $since_day = @{$edges} ? substr(&ai_minute_key($edges->[0]{'start'}), 0, 10) : '';
+			my $until_day = substr(&ai_minute_key($end), 0, 10);
+			$spend_by_window{$window} = &ai_spend_daily_buckets('month', $since_day, $until_day);
+			$days_by_window{$window} = &ai_spend_daily_buckets('day', $since_day, $until_day);
+			$roles_by_window{$window} = &ai_spend_daily_roles($since_day, $until_day);
+			# The rollup has no minute, so it cannot say how long the agents were
+			# in use; that line is left out of the year rather than guessed.
+			$sessions_by_window{$window} = {};
+			next;
+		}
 		my $since_key = @{$edges} ? $edges->[0]->{'key'} : '';
 		my $until_key = @{$edges} ? &ai_minute_key($edges->[-1]->{'end'}) : '';
 		$spend_by_window{$window} = &ai_spend_buckets($BALANCE_GRANULARITY{$window}, $since_key, $until_key);
@@ -1150,6 +1201,8 @@ sub ai_balance_chart {
 		foreach my $window ( @BALANCE_WINDOWS ) {
 			my $end = &ai_balance_period_end($window, $offset, $now);
 			my $projected = ($offset > 0) ? 1 : 0;
+			# The year is covered by the day rollup, the rest by the per-call ledger.
+			my $window_since = ($window eq '1y' && defined $daily_since) ? $daily_since : $ledger_since;
 			my ($line, $bars);
 			if ($projected) {
 				my $rate = &ai_balance_projection_rate(\%hist_lines, $window);
@@ -1158,11 +1211,11 @@ sub ai_balance_chart {
 				# would read as a reading of something that has not happened.
 				$bars = { window => $window, granularity => $BALANCE_GRANULARITY{$window},
 					count => 0, start => $end, end => $end, now => $end, buckets => [],
-					samples => 0, total => 0, max => 0, peak => undef, tokens => 0, ledger_since => $ledger_since };
+					samples => 0, total => 0, max => 0, peak => undef, tokens => 0, ledger_since => $window_since };
 			}
 			else {
 				$line = &ai_balance_window(\@scaled, $window, $end);
-				$bars = &ai_balance_buckets(\@scaled, $window, $end, $spend_by_window{$window}->{$provider} || {}, $ledger_since);
+				$bars = &ai_balance_buckets(\@scaled, $window, $end, $spend_by_window{$window}->{$provider} || {}, $window_since);
 			}
 			my $role_tokens = $roles_by_window{$window}->{$provider} || {};
 			my $role_total = 0;
@@ -1183,33 +1236,42 @@ sub ai_balance_chart {
 			# covers the whole window: a fall it did not see divided by the tokens
 			# it did would read as an inflated price.
 			my $tracked = (@{ $bars->{'buckets'} } && $bars->{'buckets'}->[0]{'tracked'}) ? 1 : 0;
-			# How much of the fall the ledger cannot account for. The ledger is
-			# read by minute for this provider and window, once, and the pure
-			# inference walks it beside the balance points. Only a window whose
-			# ledger is complete can tell an external fall from one the ledger
+			# How much of the fall the ledger cannot account for. The per-call
+			# ledger is read by minute for this provider and window, once, and the
+			# pure inference walks it beside the balance points; the year reads the
+			# day rollup instead, so it never scans a year of calls. Only a window
+			# whose ledger is complete can tell an external fall from one the ledger
 			# simply had not started recording yet, so an untracked window says
 			# nothing rather than accusing the person's other tools.
 			my $external = 0;
 			if (!$projected && $tracked) {
-				my $since_key = &subs::ai_spend_minute_key($line->{'start'});
-				my $until_key = &subs::ai_spend_minute_key($line->{'now'});
-				my $minute_rows = eval {
-					&subs::db_query(
-						'select minute, sum(coalesce(tokens_in, 0) + coalesce(tokens_out, 0)) as tokens'
-						. ' from ai_spend where provider = ? and minute >= ? and minute <= ? group by minute',
-						$provider, $since_key, $until_key)->hashes;
-				};
-				# A read that failed is not an empty ledger: leave the external
-				# figure unknown rather than blame the whole fall on other tools.
-				if (ref $minute_rows eq 'ARRAY') {
-					my %tokens_by_minute;
-					foreach my $r ( @{$minute_rows} ) {
-						my $k = $r->{'minute'};
-						next unless defined $k && length $k;
-						$tokens_by_minute{$k} = ($tokens_by_minute{$k} || 0) + ($r->{'tokens'} || 0);
-					}
-					my $split = &ai_balance_external($line->{'points'}, \%tokens_by_minute);
+				if ($window eq '1y') {
+					my $daily_days = $days_by_window{$window}->{$provider} || {};
+					my %tokens_by_day = map { $_ => ($daily_days->{$_}{'tokens'} || 0) } keys %{$daily_days};
+					my $split = &ai_balance_external_daily($line->{'points'}, \%tokens_by_day);
 					$external = $split->{'external'} || 0;
+				}
+				else {
+					my $since_key = &subs::ai_spend_minute_key($line->{'start'});
+					my $until_key = &subs::ai_spend_minute_key($line->{'now'});
+					my $minute_rows = eval {
+						&subs::db_query(
+							'select minute, sum(coalesce(tokens_in, 0) + coalesce(tokens_out, 0)) as tokens'
+							. ' from ai_spend where provider = ? and minute >= ? and minute <= ? group by minute',
+							$provider, $since_key, $until_key)->hashes;
+					};
+					# A read that failed is not an empty ledger: leave the external
+					# figure unknown rather than blame the whole fall on other tools.
+					if (ref $minute_rows eq 'ARRAY') {
+						my %tokens_by_minute;
+						foreach my $r ( @{$minute_rows} ) {
+							my $k = $r->{'minute'};
+							next unless defined $k && length $k;
+							$tokens_by_minute{$k} = ($tokens_by_minute{$k} || 0) + ($r->{'tokens'} || 0);
+						}
+						my $split = &ai_balance_external($line->{'points'}, \%tokens_by_minute);
+						$external = $split->{'external'} || 0;
+					}
 				}
 			}
 			# The money the house can claim is the fall minus what the ledger did
@@ -1649,7 +1711,10 @@ sub ai_alert_tick {
 		push @written, $key;
 	}
 	&subs::cache_set({ app => '__president', context => 'ai_alert', subcontext => 'state', warranty => '-2d' }, { keys => [ sort keys %current ] });
-	eval { &subs::ai_spend_prune(40) };
+	# Keep a year of per-call rows, so the month window can step back through the
+	# year with its tokens; the year overview reads the day rollup instead. The
+	# locator inside the prune keeps its own shorter window.
+	eval { &subs::ai_spend_prune(365) };
 	return { fired => scalar @{ $check->{'fired'} }, written => \@written };
 }
 

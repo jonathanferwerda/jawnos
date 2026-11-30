@@ -14,7 +14,7 @@ use JSON::PP ();
 
 # The domain layer is lazy: load the real definitions before the local *subs::
 # stubs below, or a later module load would replace them.
-subs::preload($_) for qw(ai_spend_minute_key ai_spend_note where_lookup_stats where_audit_uuid where_audit_bank where_audit_enabled where_audit_cadence where_audit_interval where_audit_report where_audit_next where_audit_due where_audit_run where_audit_tick ai_spend_buckets ai_spend_roles ai_spend_sessions ai_spend_prune);
+subs::preload($_) for qw(ai_spend_minute_key ai_spend_note where_lookup_stats where_audit_uuid where_audit_bank where_audit_enabled where_audit_cadence where_audit_interval where_audit_report where_audit_next where_audit_due where_audit_run where_audit_tick ai_spend_buckets ai_spend_roles ai_spend_sessions ai_spend_daily_buckets ai_spend_daily_roles ai_spend_daily_since ai_spend_prune);
 
 my $root = "$FindBin::Bin/..";
 
@@ -195,6 +195,59 @@ package main;
 	is $roles->{'openrouter'}->{'help_assistant'}, 5, 'and providers stay apart';
 }
 
+# ---- the day rollup read ----------------------------------------------------
+# The rollup is the long-lived source for a year-long window: one row per day,
+# provider, model, role and app. These two reads answer in the same shape the
+# per-call ledger does, and the start tells the chart when the rollup began.
+{
+	no warnings 'redefine';
+	my @seen;
+	local *subs::db_query = sub {
+		my ($sql, @params) = @_;
+		push @seen, [ $sql, @params ];
+		return FakeRowSet->new([
+			{ provider => 'deepseek', role => 'help_assistant', tokens => 700 },
+			{ provider => 'deepseek', role => 'eval_assistant', tokens => 300 },
+		]) if $sql =~ /group by provider, role/;
+		return FakeRowSet->new([
+			{ provider => 'deepseek',   model => 'm1', k => '2026-11', tokens => 150, calls => 4 },
+			{ provider => 'deepseek',   model => 'm2', k => '2026-11', tokens => 35,  calls => 1 },
+			{ provider => 'openrouter', model => 'm9', k => '2026-10', tokens => 10,  calls => 1 },
+		]);
+	};
+	my $months = &subs::ai_spend_daily_buckets('month', '2025-11-01', '2026-11-02');
+	my ($sql, @params) = @{ $seen[0] };
+	like $sql, qr/substr\(day, 1, 7\) as k/, 'the month read groups by the year and month of the day';
+	like $sql, qr/day >= \? and day <= \?/, 'bounded by the day range';
+	is_deeply \@params, [ '2025-11-01', '2026-11-02' ], 'from the days it was given';
+	is $months->{'deepseek'}->{'2026-11'}->{'tokens'}, 185, 'a month adds its models in';
+	is $months->{'deepseek'}->{'2026-11'}->{'calls'}, 5, 'with its calls';
+	is $months->{'deepseek'}->{'2026-11'}->{'models'}->{'m1'}, 150, 'and keeps each model';
+	is $months->{'deepseek'}->{'2026-11'}->{'models'}->{'m2'}, 35, 'for every model in the month';
+	is $months->{'openrouter'}->{'2026-10'}->{'tokens'}, 10, 'and providers stay apart';
+
+	my $roles = &subs::ai_spend_daily_roles('2025-11-01', '2026-11-02');
+	($sql, @params) = @{ $seen[1] };
+	like $sql, qr/from ai_spend_daily/, 'the role read comes from the rollup';
+	like $sql, qr/group by provider, role/, 'grouped by the app that asked';
+	is_deeply \@params, [ '2025-11-01', '2026-11-02' ], 'over the same days';
+	is $roles->{'deepseek'}->{'help_assistant'}, 700, 'tokens are reported per role';
+	is $roles->{'deepseek'}->{'eval_assistant'}, 300, 'and every role is kept';
+
+	&subs::ai_spend_daily_buckets('day', '2026-11-01', '2026-11-02');
+	like $seen[-1][0], qr/day as k/, 'the day read keeps the day itself as the key';
+	&subs::ai_spend_daily_buckets('week', '');
+	like $seen[-1][0], qr/day as k/, 'an unknown granularity falls back to the day';
+}
+{
+	no warnings 'redefine';
+	local *subs::db_query = sub { return FakeRowSet->new([ { d => '2026-01-01' } ]) };
+	is &subs::ai_spend_daily_since(), ts(2026, 1, 1, 0),
+		'the rollup start is read back as its midnight';
+	local *subs::db_query = sub { return FakeRowSet->new([ { d => undef } ]) };
+	ok !defined &subs::ai_spend_daily_since(), 'an empty rollup has no start';
+}
+
 # ---- the prune --------------------------------------------------------------
 {
 	no warnings 'redefine';
@@ -205,17 +258,18 @@ package main;
 		push @seen, [ $sql, @params ];
 		return FakeRowSet->new(undef, 7);
 	};
-	is &subs::ai_spend_prune(40), 7, 'the prune reports the rows it deleted';
+	is &subs::ai_spend_prune(), 7, 'the prune reports the rows it deleted';
 	my ($seen_sql, @seen_params) = @{ $seen[0] };
 	like $seen_sql, qr/minute < \?/, 'it bounds the per-call rows by minute';
 	like $seen_sql, qr/hour < \?/, 'and the legacy hourly rows by their day';
-	is $seen_params[0], '2026-09-23 17:43', 'forty days before now, in local minutes';
-	is $seen_params[1], '2026-09-23', 'with the day bound for the old hour column';
-	ok scalar(grep { $_->[0] =~ /from where_calls/ } @seen),
-		'and the locator ledger is pruned on the same window';
+	is $seen_params[0], '2025-11-02 17:43', 'a year before now, in local minutes';
+	is $seen_params[1], '2025-11-02', 'with the day bound for the old hour column';
+	my ($where_sql, $where_param) = @{ $seen[1] || [] };
+	like $where_sql, qr/from where_calls/, 'and the locator ledger is pruned beside it';
+	is $where_param, '2026-09-23 17:43', 'but the locator keeps its own forty-day window';
 
 	local *subs::db_query = sub { return undef };
-	is &subs::ai_spend_prune(40), 0, 'a failed delete is reported as zero, not a quiet success';
+	is &subs::ai_spend_prune(), 0, 'a failed delete is reported as zero, not a quiet success';
 }
 
 # ---- the migration ----------------------------------------------------------
@@ -226,6 +280,7 @@ like $migrations, qr/alter table ai_spend add column role/, 'and the role column
 like $migrations, qr/idx_ai_spend_minute/, 'and an index on the minute';
 like $migrations, qr/idx_ai_spend_provider/, 'and one on provider and minute';
 like $migrations, qr/drop index if exists idx_ai_spend\b/, 'and drops the old unique hourly index';
+like $migrations, qr/idx_ai_spend_daily_day/, 'and indexes the rollup by day for the year read';
 unlike $migrations, qr/create unique index if not exists idx_ai_spend\b/,
 	'no unique index is created on a per-call table';
 

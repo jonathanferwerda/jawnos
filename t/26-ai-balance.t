@@ -15,7 +15,7 @@ use JawnOSTest;
 # The domain layer is lazy: load the real definitions before the local *subs::
 # stubs below, or a later module load would replace them.
 subs::preload($_) for qw(crypto_rates_read crypto_report_currency exchange_rate);
-subs::preload($_) for qw(ai_spend_since ai_spend_buckets ai_spend_roles ai_spend_minute_ms ai_spend_sessions ai_balance_role_label ai_balance_active_html ai_balance_roles_html);
+subs::preload($_) for qw(ai_spend_since ai_spend_buckets ai_spend_roles ai_spend_minute_ms ai_spend_minute_key ai_spend_sessions ai_spend_daily_buckets ai_spend_daily_roles ai_spend_daily_since ai_balance_external_daily ai_balance_role_label ai_balance_active_html ai_balance_roles_html);
 subs::preload($_) for qw(ai_ollama_balance_row ai_ollama_balance_source);
 
 # The Intelligence Cost pill's "Balance drop" chart. These tests pin the five
@@ -548,10 +548,13 @@ is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y
 {
 	local *subs::crypto_report_currency = sub { 'USD' };
 	local *subs::ai_spend_since = sub { undef };
-	my @ledger;
+	local *subs::ai_spend_daily_since = sub { undef };
+	my (@ledger, @daily);
 	local *subs::ai_spend_buckets = sub { push @ledger, [@_]; {} };
 	local *subs::ai_spend_roles = sub { {} };
 	local *subs::ai_spend_sessions = sub { {} };
+	local *subs::ai_spend_daily_buckets = sub { push @daily, [@_]; {} };
+	local *subs::ai_spend_daily_roles = sub { {} };
 	my $past = &subs::ai_balance_chart($report, $now, -1);
 	my $past_day = $past->{'series'}->[0]->{'windows'}->{'1d'};
 	is $past->{'offset'}, -1, 'the chart records the period it drew';
@@ -559,7 +562,8 @@ is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y
 	is $past_day->{'line'}->{'now'}, $now - 24 * $H, 'the past day ends a day ago';
 	ok $past_day->{'can_next'}, 'it can step forward toward now';
 	ok !$past_day->{'can_prev'}, 'but not further back than the oldest sample';
-	is scalar @ledger, 5, 'the ledger is read once for each of the five windows';
+	is scalar @ledger, 4, 'the per-call ledger is read once for each fine window';
+	is scalar @daily, 2, 'and the year reads the day rollup for its months and days';
 	ok defined $ledger[0]->[2], 'bounded at the period\'s own end';
 	like $ledger[0]->[2], qr/^\d{4}-\d\d-\d\d \d\d:\d\d$/, 'with a minute key';
 
@@ -812,6 +816,51 @@ is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y
 	is scalar @{ $all_wd->{'compare'} }, 2, 'the total still compares both accounts';
 }
 
+# ---- the year reads the day rollup ------------------------------------------
+# A year of per-call rows is too many to group for a chart, so the year window
+# reads the long-lived day rollup: the same tokens and calls, no time in use.
+{
+	no warnings 'redefine';
+	local *subs::crypto_report_currency = sub { 'USD' };
+	local *subs::exchange_rate = sub { 1 };
+	local *subs::ai_spend_since = sub { $now - 60 * 24 * $H };
+	local *subs::ai_spend_buckets = sub { {} };
+	local *subs::ai_spend_roles = sub { {} };
+	local *subs::ai_spend_sessions = sub { {} };
+	local *subs::ai_spend_daily_since = sub { $now - 400 * 24 * $H };
+	local *subs::ai_spend_daily_buckets = sub {
+		my ($granularity) = @_;
+		return $granularity eq 'month'
+			? { deepseek => { '2023-11' => { tokens => 900, calls => 3, models => { 'gpt-4o' => 900 } } } }
+			: { deepseek => { '2023-11-14' => { tokens => 900 } } };
+	};
+	local *subs::ai_spend_daily_roles = sub { return { deepseek => { help_assistant => 700, eval_assistant => 200 } } };
+	my $chart = &subs::ai_balance_chart($report, $now);
+	my $year = $chart->{'series'}->[0]->{'windows'}->{'1y'};
+	is $year->{'bars'}->{'tokens'}, 900, 'the year bars take their tokens from the day rollup';
+	is $year->{'bars'}->{'granularity'}, 'month', 'still drawn as calendar months';
+	my @named = grep { ($_->{'role'} || '') ne '__external' } @{ $year->{'roles'} };
+	is scalar @named, 2, 'and the rollup names the roles';
+	is $year->{'active_ms'}, 0, 'the rollup has no minute, so no time in use is claimed';
+	ok !defined $year->{'tokens_per_hour'}, 'and no tokens-per-hour rate is invented';
+	is $year->{'house_tokens'}, 900, 'the house total is the rollup total';
+}
+
+# The day-resolution inference: any token beside a fall credits the whole
+# interval, and an interval with none is external.
+{
+	my $ext_points = [
+		{ t => ts(2026, 3, 1, 0), v => 100 },
+		{ t => ts(2026, 3, 3, 0), v => 90 },
+		{ t => ts(2026, 3, 5, 0), v => 80 },
+	];
+	my $with = &subs::ai_balance_external_daily($ext_points, { '2026-03-02' => 50 });
+	cmp_ok abs($with->{'external'} - 10), '<', 0.001, 'a fall with tokens on a touched day is not external';
+	cmp_ok abs($with->{'tokens'} - 50), '<', 0.001, 'and the day tokens are counted once';
+	my $without = &subs::ai_balance_external_daily($ext_points, {});
+	cmp_ok abs($without->{'external'} - 20), '<', 0.001, 'with no tokens every fall is external';
+}
+
 my $no_rows = &subs::ai_balance_chart({ at => $now, rows => [], history => { deepseek => \@points } }, $now);
 is scalar @{ $no_rows->{'series'} }, 0, 'history without a registered row draws nothing';
 
@@ -858,7 +907,8 @@ is &subs::ai_balance_role_label(''), 'Other', 'a call that did not say who asked
 	local *subs::ai_spend_sessions = sub { {} };
 	local *subs::ui = sub { return $_[0] };
 	local *subs::random_string_creator = sub { 'alertuuid' };
-	local *subs::ai_spend_prune = sub { return 1 };
+	my $prune_days;
+	local *subs::ai_spend_prune = sub { $prune_days = $_[0]; return 1 };
 	my $alert_report = {
 		at => $now,
 		rows => [ { provider => 'deepseek', label => 'DeepSeek', available => 90, currency => 'USD' } ],
@@ -891,6 +941,7 @@ is &subs::ai_balance_role_label(''), 'Other', 'a call that did not say who asked
 	local *subs::db_insert = sub { push @inserted, $_[1]; return 1 };
 	my $tick = &subs::ai_alert_tick($alert_report, $now);
 	is scalar @{ $tick->{'written'} }, 2, 'both crossings write a note';
+	is $prune_days, 365, 'the alert turn keeps a year of ledger rows';
 	is $inserted[0]->{'app'}, 'handbook', 'into the Handbook';
 	like $inserted[0]->{'text'}, qr/DeepSeek/, 'naming the account';
 	my $again = &subs::ai_alert_tick($alert_report, $now);

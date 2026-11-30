@@ -547,6 +547,10 @@ sub update_database($data) {
 			server_time VARCHAR(255)
 		)',
 		'create unique index if not exists idx_ai_spend_daily on ai_spend_daily (machine, day, provider, model, role, app)',
+		# A chart reads the rollup by day range, and the unique key starts with the
+		# machine, so it cannot serve that read. The day index is what keeps a
+		# year-long window off a table scan.
+		'create index if not exists idx_ai_spend_daily_day on ai_spend_daily (day)',
 		# The locator's own ledger: one row per name where.pl was asked about. A miss
 		# is the row that matters - it is the lookup that sends an agent back to
 		# grep - so Configure -> System can show the rate rather than guess it.
