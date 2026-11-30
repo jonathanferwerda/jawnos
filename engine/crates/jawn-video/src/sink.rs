@@ -463,15 +463,62 @@ pub const BROADCAST_MAX_CLIENTS: usize = 16;
 /// The wire shape is [`PreviewSink`]'s, unchanged: a [`PreviewHeader`] then the
 /// frame's `stride * height` bytes. The sink binds `127.0.0.1`, accepts up to
 /// [`BROADCAST_MAX_CLIENTS`] viewers on a non-blocking listener, and writes the
-/// same frame to every one. A client that fails or stalls is dropped and the
-/// rest keep receiving; no client is never an error. This is the source the
-/// manager's `/manager/studio/video/program` route relays, one loopback
-/// connection per viewer, so every viewer is independent of the preview.
+/// same frame to every one. A viewer that is more than a frame behind keeps its
+/// connection and skips frames until it catches up; a viewer whose socket fails
+/// is dropped. No client is never an error. This is the source the manager's
+/// `/manager/studio/video/program` route relays, one loopback connection per
+/// viewer, so every viewer is independent of the preview.
 pub struct BroadcastSink {
     listener: TcpListener,
-    clients: Vec<TcpStream>,
+    clients: Vec<BroadcastClient>,
     sequence: u32,
     finished: bool,
+}
+
+/// One viewer and at most one frame waiting for its socket.
+///
+/// A local viewer can be briefly busy (the manager opening a remote peer, for
+/// one). Instead of blocking the graph or dropping the connection on the first
+/// `WouldBlock`, the frame waits here; a viewer that is still behind when the
+/// next frame arrives simply skips that next frame. Memory is bounded to one
+/// frame per viewer.
+struct BroadcastClient {
+    stream: TcpStream,
+    pending: Vec<u8>,
+    offset: usize,
+}
+
+impl BroadcastClient {
+    fn new(stream: TcpStream) -> Self {
+        Self {
+            stream,
+            pending: Vec::new(),
+            offset: 0,
+        }
+    }
+
+    fn queued(&self) -> usize {
+        self.pending.len().saturating_sub(self.offset)
+    }
+
+    /// Push the pending bytes as far as the socket takes them.
+    fn write_pending(&mut self) -> Result<(), std::io::Error> {
+        while self.offset < self.pending.len() {
+            match self.stream.write(&self.pending[self.offset..]) {
+                Ok(0) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::WriteZero,
+                        "broadcast client closed",
+                    ))
+                }
+                Ok(written) => self.offset += written,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
 }
 
 impl BroadcastSink {
@@ -527,13 +574,8 @@ impl BroadcastSink {
             match self.listener.accept() {
                 Ok((stream, _)) => {
                     let _ = stream.set_nodelay(true);
-                    // A local viewer can be briefly busy (the manager opening a
-                    // remote peer, for one), so give the socket a bounded time
-                    // to take the frame instead of dropping it on the first
-                    // WouldBlock. A genuinely stalled viewer still times out
-                    // and is removed below.
-                    let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
-                    self.clients.push(stream);
+                    let _ = stream.set_nonblocking(true);
+                    self.clients.push(BroadcastClient::new(stream));
                 }
                 // A transient accept failure (a peer that vanished before the
                 // handshake finished) is not a reason to stop the program; the
@@ -569,18 +611,32 @@ impl Sink for BroadcastSink {
         }
         .to_bytes();
 
-        // Keep the clients that took the frame whole; a write error drops just
-        // that viewer, never the rest and never the graph.
+        let mut bytes = Vec::with_capacity(PREVIEW_HEADER_LEN + frame.data().len());
+        bytes.extend_from_slice(&header);
+        bytes.extend_from_slice(frame.data());
+
+        // A viewer with a frame still in flight skips this one rather than
+        // growing a queue; a viewer that cannot write at all is dropped.
         let mut delivered = false;
         self.clients.retain_mut(|client| {
-            let whole = client
-                .write_all(&header)
-                .and_then(|_| client.write_all(frame.data()))
-                .is_ok();
-            if whole {
+            if client.queued() > 0 {
+                if client.write_pending().is_err() {
+                    return false;
+                }
+                if client.queued() > 0 {
+                    return true;
+                }
+            }
+            client.pending.clear();
+            client.offset = 0;
+            client.pending.extend_from_slice(&bytes);
+            if client.write_pending().is_err() {
+                return false;
+            }
+            if client.queued() == 0 {
                 delivered = true;
             }
-            whole
+            true
         });
         if delivered {
             self.sequence = self.sequence.wrapping_add(1);
@@ -594,7 +650,6 @@ impl Sink for BroadcastSink {
         Ok(())
     }
 }
-
 
 /// The default quality for a recording; ffmpeg's CRF scale is 0 (lossless
 /// enough to be huge) to 51 (small and rough).

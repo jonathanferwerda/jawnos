@@ -135,7 +135,10 @@ sub music_video_source_client_open($c, $st, $key) {
 			# that long in the receiver, so the lips and the words agree
 			delay_ms => (($delays && $delays->{$key}) || 100)
 		};
-		eval { $tx->send({text => encode_json($hello)}); };
+		# Install the handlers before the hello. A peer that already has a
+		# receiver can answer `receiver ready` as soon as it sees the hello; a
+		# handler installed afterwards would miss that answer and the source
+		# would never send a frame.
 		$tx->on(text => sub {
 			my ($tx, $msg) = @_;
 			my $d = eval { decode_json $msg } || {};
@@ -153,6 +156,7 @@ sub music_video_source_client_open($c, $st, $key) {
 			# still wanted; three tries is enough to ride out a reboot
 			&music_video_source_retry($st, $key);
 		});
+		eval { $tx->send({text => encode_json($hello)}); };
 	});
 }
 

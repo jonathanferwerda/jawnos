@@ -306,6 +306,10 @@ like($video_src, qr/sub music_video_program_forward\(\$st, \$frame\)/,
 	'the program forward helper exists');
 like($video_src, qr/next unless \$cl->\{'up'\} && \$cl->\{'tx'\} && \$cl->\{'ready'\};/,
 	'it sends only to a ready peer');
+my $handler_at = index($video_src, '$tx->on(text => sub');
+my $hello_at = index($video_src, 'eval { $tx->send({text => encode_json($hello)}); }');
+ok($handler_at >= 0 && $hello_at > $handler_at,
+	'the peer text handler is installed before the hello');
 
 my $ws_src = slurp("$root/perl/Music/04_music_websockets.pl");
 like($ws_src, qr/format => \(\$d->\{'format'\} \|\| ''\)/,
