@@ -58,6 +58,27 @@ sub gzip_accepted {
 	return defined $wildcard && $wildcard > 0 ? 1 : 0;
 }
 
+# Accept is a q-value list too: `image/webp;q=0` is a refusal. An explicit
+# image/webp wins over the image/* wildcard, the same rule gzip_accepted uses.
+sub webp_accepted {
+	my ($header) = @_;
+	return 0 unless defined $header && length $header;
+	my $wildcard;
+	for my $entry (split /,/, $header) {
+		$entry =~ s/^\s+//;
+		$entry =~ s/\s+$//;
+		next unless length $entry;
+		my ($token) = split /;/, $entry, 2;
+		$token = lc $token;
+		$token =~ s/\s+$//;
+		my $q = 1;
+		$q = $1 + 0 if $entry =~ /(?:^|;)\s*q\s*=\s*([0-9.]+)/i;
+		return $q > 0 ? 1 : 0 if $token eq 'image/webp';
+		$wildcard = $q if $token eq 'image/*';
+	}
+	return defined $wildcard && $wildcard > 0 ? 1 : 0;
+}
+
 # Pure: decide and compress from the five response facts (plus the request
 # method, which HEAD needs) so the rule is testable without booting the app.
 # Returns the gzip bytes, or undef to leave the response untouched.
@@ -224,6 +245,24 @@ sub static_sidecar_path {
 	return "$base/$rel.gz";
 }
 
+# The content-negotiation sidecar follows the same public-relative mirror as the
+# gzip cache, with `.webp` appended: public/images/logo.png becomes
+# <home>/.president/asset_webp/public/images/logo.png.webp.
+sub static_webp_sidecar_path {
+	my ($path, $base) = @_;
+	return undef unless defined $path && length $path;
+	(my $rel = $path) =~ s{\\}{/}g;
+	$rel = $1 if $rel =~ m{(?:^|/)public/(.+)$}s;
+	$rel =~ s{^/+}{};
+	return undef unless length $rel;
+	unless (defined $base) {
+		$base = eval { subs::home('~/.president/asset_webp') };
+		return undef unless defined $base && length $base;
+	}
+	$base =~ s{/+$}{};
+	return "$base/public/$rel.webp";
+}
+
 sub _slurp_raw {
 	my ($path) = @_;
 	open my $fh, '<:raw', $path or return undef;
@@ -306,6 +345,60 @@ sub compress_public_asset {
 	$headers->remove('Content-Length');
 	$res->body($bytes);
 	return 1;
+}
+
+# Serve a lossless WebP sidecar for a public PNG when the browser accepts it.
+# The URL and the .png reference do not change, so this is invisible to the
+# page; a missing or stale sidecar leaves the PNG alone. Unlike the gzip hook
+# this never encodes at request time: an ImageMagick process per image is far
+# too expensive, so scripts/optimize_images.pl --webp-cache is the only writer.
+sub negotiate_public_webp {
+	my ($c, $res, $asset) = @_;
+	my $path = $asset->path;
+	return 0 unless defined $path && length $path;
+	my $home = eval { $c->app->home };
+	return 0 unless $home && $home->can('rel_file');
+	require File::Spec;
+	my $public = File::Spec->canonpath(File::Spec->rel2abs($home->rel_file('public')->to_string));
+	my $source = File::Spec->canonpath(File::Spec->rel2abs($path));
+	return 0 unless $source eq $public || index($source, "$public/") == 0;
+	my $req = $c->req;
+	return 0 unless uc($req->method // '') eq 'GET';
+	return 0 unless ($res->code // 0) == 200;
+	return 0 if defined $req->headers->range && length $req->headers->range;
+	return 0 unless webp_accepted($req->headers->accept);
+	my $sidecar = static_webp_sidecar_path($source);
+	return 0 unless defined $sidecar && -f $sidecar;
+	my ($side_size, $side_mtime) = (stat $sidecar)[7, 9];
+	my ($mtime) = (stat $source)[9];
+	return 0 unless defined $side_size && $side_size > 0;
+	return 0 unless defined $side_mtime && defined $mtime && $side_mtime >= $mtime;
+	my $bytes = _slurp_raw($sidecar);
+	return 0 unless defined $bytes && length $bytes;
+	my $headers = $res->headers;
+	$headers->content_type('image/webp');
+	$headers->vary('Accept');
+	$headers->remove('Content-Length');
+	$headers->cache_control('private, max-age=300, must-revalidate');
+	$res->body($bytes);
+	return 1;
+}
+
+# A second after_dispatch hook, after compression: the gzip hook ignores
+# image/png, so this one sees the untouched PNG asset and may swap its WebP
+# representation. The gzip hook must run first; it leaves a PNG alone.
+sub install_webp_negotiation {
+	my ($app) = @_;
+	$app->hook(after_dispatch => sub {
+		my $c = shift;
+		my $res = $c->res;
+		my $type = $res->headers->content_type;
+		return unless defined $type && lc($type) =~ m{^image/png\b};
+		my $content = $res->content;
+		my $asset = $content->isa('Mojo::Content::Single') ? $content->asset : undef;
+		return unless $asset && $asset->isa('Mojo::Asset::File');
+		negotiate_public_webp($c, $res, $asset);
+	});
 }
 
 # One after_dispatch hook compresses the finished response: rendered HTML and
@@ -480,6 +573,10 @@ sub startup {
 	# written, which is the only place every route's HTML, JSON, CSS and static
 	# file meets.
 	install_response_compression($self);
+
+	# The image representation is chosen after gzip; the gzip hook ignores a PNG,
+	# so this one sees the untouched file and serves a WebP sidecar when offered.
+	install_webp_negotiation($self);
 
 	# around_dispatch is the only place with both ends of a request, so the
 	# slow-request line is timed here rather than in each route.

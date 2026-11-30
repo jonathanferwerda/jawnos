@@ -9,6 +9,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use File::Temp qw(tempdir);
 use File::Slurp qw(read_file write_file);
+use File::Path qw(make_path);
 use IPC::Open3 qw(open3);
 use Symbol qw(gensym);
 use Test::More;
@@ -87,6 +88,47 @@ my $before_size = length $before;
 	is(read_file($txt), $text, 'the non-PNG is still untouched');
 	is_deeply([leftovers()], [], 'and no temp file is left behind');
 	is((stat($png))[2] & 07777, 0640, 'the original file mode is preserved');
+}
+
+# --- the content-negotiation cache -------------------------------------------
+# A separate project root keeps the cache fixture off the tracked inventory.
+# The sidecar is lossless: the app serves it to a browser that accepts WebP,
+# and the PNG reference never changes.
+{
+	my $proj = tempdir(CLEANUP => 1);
+	make_path("$proj/public/images");
+	my $src = "$proj/public/images/tile.png";
+	my $made = system(
+		$generator, '-size', '64x64', 'gradient:',
+		'-define', 'png:compression-level=0', $src,
+	);
+	is($made, 0, 'the cache fixture PNG is generated');
+	my $png_before = read_file($src, binmode => ':raw');
+
+	my $cache = "$proj/webp-cache";
+	my ($rc, $out, $err) = run_script(
+		'--root', $proj, '--paths', 'public/images', '--min-bytes', '1',
+		'--webp-cache', $cache,
+	);
+	is($rc, 0, 'the WebP cache run exits 0') or diag($err);
+	is(read_file($src, binmode => ':raw'), $png_before,
+		'the cache run does not rewrite the PNG');
+
+	my $sidecar = "$cache/public/images/tile.png.webp";
+	ok(-s $sidecar, 'a lossless WebP sidecar is written');
+	my $bytes = read_file($sidecar, binmode => ':raw');
+	is(substr($bytes, 0, 4), 'RIFF', 'the sidecar is a RIFF file');
+	is(substr($bytes, 8, 4), 'WEBP', 'and names WebP');
+	like($out, qr/^webp cache: 1\b/m, 'the summary counts the cache file');
+
+	my $mtime = (stat $sidecar)[9];
+	($rc, $out, $err) = run_script(
+		'--root', $proj, '--paths', 'public/images', '--min-bytes', '1',
+		'--webp-cache', $cache,
+	);
+	is($rc, 0, 'the second cache run exits 0');
+	is((stat $sidecar)[9], $mtime, 'a fresh sidecar is kept without --force');
+	like($out, qr/1 kept/, 'and the summary says so');
 }
 
 done_testing();

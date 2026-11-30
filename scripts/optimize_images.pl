@@ -28,6 +28,11 @@
 #       write a .webp beside each PNG (quality 82). The PNG is kept. Templates
 #       and JS still reference the PNG, so nothing breaks, but nothing reads the
 #       .webp until a caller is changed to prefer it.
+#   perl scripts/optimize_images.pl --webp-cache ~/.president/asset_webp
+#       write a lossless .webp into a cache directory, mirroring public/... .
+#       The app serves it to a browser that accepts image/webp, so the reference
+#       (the PNG) never changes and a lossless encode cannot move a pixel. A
+#       fresh sidecar is skipped unless --force; --report shows the per-file win.
 #
 # Paths default to public/images public/icons public/radar. --paths may be
 # repeated, or followed by several directories or PNG files. Only .png files
@@ -44,18 +49,21 @@ use warnings;
 use FindBin;
 use File::Find qw(find);
 use File::Temp qw(tempfile);
+use File::Path qw(make_path);
+use File::Basename qw(dirname);
+use File::Spec;
+use Cwd qw(getcwd);
 use Getopt::Long qw(GetOptions);
 use POSIX qw(WNOHANG);
 use Time::HiRes qw(sleep time);
 
-# Default paths are repository-relative, so run where the other scripts run.
-chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!\n";
-
-my (@paths, $min_bytes, $timeout, $report, $quiet, $write, $lossy, $webp, $strip_all);
+my (@paths, $min_bytes, $timeout, $report, $quiet, $write, $lossy, $webp, $strip_all, $webp_cache, $force, $root);
 $min_bytes = 1024;
 $timeout    = 60;
+$root       = "$FindBin::Bin/..";
 my $usage = "usage: perl scripts/optimize_images.pl [--paths DIR...] [--min-bytes N]\n"
-	. "       [--report] [--quiet] [--write] [--lossy] [--webp] [--strip-all] [--timeout N]\n";
+	. "       [--report] [--quiet] [--write] [--lossy] [--webp] [--strip-all]\n"
+	. "       [--webp-cache DIR] [--force] [--root DIR] [--timeout N]\n";
 my $ok = GetOptions(
 	'paths=s@'   => \@paths,
 	'min-bytes=i' => \$min_bytes,
@@ -65,10 +73,19 @@ my $ok = GetOptions(
 	'lossy'      => \$lossy,
 	'webp'       => \$webp,
 	'strip-all'  => \$strip_all,
+	'webp-cache=s' => \$webp_cache,
+	'force'      => \$force,
+	'root=s'     => \$root,
 	'timeout=i'  => \$timeout,
 	'help|h'     => sub { print $usage; exit 0 },
 );
 die $usage unless $ok;
+
+# Default paths are repository-relative, so run where the other scripts run.
+$root = File::Spec->rel2abs($root);
+chdir $root or die "cannot find the jawnos root ($root): $!\n";
+$root = getcwd();
+$webp_cache = File::Spec->rel2abs($webp_cache) if defined $webp_cache && length $webp_cache;
 
 # `--paths a b` leaves b in @ARGV after Getopt::Long has taken a; a repeated
 # --paths arrives in @paths. Accept both spellings, then fall back to defaults.
@@ -129,6 +146,7 @@ print STDERR "optimize_images: no .png files under @paths\n" unless @files || $q
 my ($considered, $improved, $failed) = (0, 0, 0);
 my ($raw_bytes, $new_bytes) = (0, 0);
 my ($webp_made, $webp_bytes) = (0, 0);
+my ($webp_cache_made, $webp_cache_bytes, $webp_cache_kept) = (0, 0, 0);
 
 # The encoded-side flags are fixed here so every file gets the identical recipe.
 # ICC is preserved unless --strip-all was asked for; the rest of the metadata is
@@ -138,12 +156,12 @@ my @png_flags = (@meta_flags, '-define', 'png:compression-level=9');
 push @png_flags, ('-colors', '256') if $lossy;
 
 for my $file (@files) {
-	my $size = -s $file;
+	my ($size, $mtime) = (stat $file)[7, 9];
 	next unless defined $size && $size >= $min_bytes;
 	$considered++;
 	$raw_bytes += $size;
 
-	my $candidate = encode($file, '.png', @png_flags);
+	my $candidate = encode($file, '.png', undef, @png_flags);
 	if ($candidate->{'error'}) {
 		warn "skip $file: $candidate->{'error'}\n";
 		$failed++;
@@ -191,7 +209,7 @@ for my $file (@files) {
 	# from the (possibly just rewritten) PNG means the report shows what the
 	# .webp would add on top of the lossless pass.
 	if ($webp) {
-		my $w = encode($file, '.webp', @meta_flags, '-quality', '82');
+		my $w = encode($file, '.webp', undef, @meta_flags, '-quality', '82');
 		if ($w->{'error'}) {
 			warn "webp skip $file: $w->{'error'}\n";
 		} elsif (!webp_magic($w->{'path'})) {
@@ -218,6 +236,45 @@ for my $file (@files) {
 			}
 		}
 	}
+
+	# The content-negotiation cache: a lossless WebP the app serves when a
+	# browser sends Accept: image/webp. The reference (the .png) never changes
+	# and a lossless encode cannot move a pixel; a candidate that would grow is
+	# dropped. This is a cache, not an inventory edit, so naming --webp-cache
+	# writes it; --write still governs the PNG replacement above.
+	if (defined $webp_cache && length $webp_cache) {
+		my $rel = File::Spec->abs2rel(File::Spec->rel2abs($file), $root);
+		my $target = "$webp_cache/$rel.webp";
+		my ($target_mtime) = (-f $target) ? (stat $target)[9] : ();
+		if (!$force && defined $target_mtime && defined $mtime && $target_mtime >= $mtime) {
+			$webp_cache_kept++;
+		}
+		else {
+			my $temp_dir = dirname($target);
+			make_path(dirname($target));
+			my $w = encode($file, '.webp', $temp_dir, '-define', 'webp:lossless=true');
+			if ($w->{'error'}) {
+				warn "webp-cache skip $file: $w->{'error'}\n";
+			}
+			elsif (!webp_magic($w->{'path'})) {
+				warn "webp-cache skip $file: encoder produced no WebP\n";
+				unlink $w->{'path'};
+			}
+			elsif ($w->{'size'} >= $size) {
+				unlink $w->{'path'};
+				$webp_cache_kept++;
+			}
+			else {
+				my $wsize = $w->{'size'};
+				if (install($w->{'path'}, $target, $file)) {
+					$webp_cache_made++;
+					$webp_cache_bytes += $wsize;
+				}
+				printf "webp-cache %s\t%d -> %d\n", $target, $size, $wsize
+					if $report && !$quiet;
+			}
+		}
+	}
 }
 
 unless ($quiet) {
@@ -231,6 +288,11 @@ unless ($quiet) {
 	if ($webp) {
 		printf "webp files: %d%s, %d bytes\n", $webp_made, $write ? '' : ' (would be)', $webp_bytes;
 	}
+	if (defined $webp_cache && length $webp_cache) {
+		printf "webp cache: %d, %d bytes", $webp_cache_made, $webp_cache_bytes;
+		printf ", %d kept", $webp_cache_kept if $webp_cache_kept;
+		print "\n";
+	}
 	printf "failed: %d\n", $failed if $failed;
 	if (!$write) { print "report only; pass --write to replace the files\n" }
 	elsif ($lossy) { print "lossy pass complete; the affected pixels were quantised to 256 colours\n" }
@@ -241,9 +303,10 @@ unless ($quiet) {
 # one filesystem and is atomic. The temp is removed on every path, including a
 # warning; UNLINK covers an abnormal exit while it still exists.
 sub encode {
-	my ($file, $suffix, @flags) = @_;
+	my ($file, $suffix, $temp_dir, @flags) = @_;
 	my ($dir) = $file =~ m{^(.*)/[^/]+$};
 	$dir = '.' unless defined $dir && length $dir;
+	$dir = $temp_dir if defined $temp_dir && length $temp_dir;
 	my ($fh, $tmp) = eval {
 		tempfile('.optimize-images-XXXXXX', DIR => $dir, SUFFIX => $suffix, UNLINK => 1);
 	};
