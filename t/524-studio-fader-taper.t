@@ -32,6 +32,7 @@ my $layout     = slurp("$root/public/js/manager/studio/07_layout.js");
 my $markup     = slurp("$root/templates/studio/markup.html.ep");
 my $style      = slurp("$root/templates/studio/style.html.ep");
 my $controller = slurp("$root/lib/JawnOS/Controller/manager_misc9.pm");
+my $help       = slurp("$root/perl/help/topics_apps.pl");
 my $socket     = slurp("$root/engine/src/socket.rs");
 my $playback   = slurp("$root/engine/src/playback.rs");
 
@@ -123,18 +124,22 @@ like($layout, qr/var strip = strips \? strips\.querySelector\('\.channel_' \+ ch
 	'the track colour reaches the mixer strip');
 like($layout, qr/strip\.style\.setProperty\('--studio-track-colour', hex\)/,
 	'as the custom property the fader cap reads');
-like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*width:\s*24px/s,
-	'the fader cap is about 24px wide');
-like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*height:\s*12px/s,
-	'and 12px high');
+like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*width:\s*32px/s,
+	'the cap box spans the long axis');
+like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*height:\s*24px/s,
+	'so a vertical range renders a tall 24x32 cap');
+like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*repeating-linear-gradient/s,
+	'with horizontal ridges cut into it');
 like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*linear-gradient/s,
 	'with a dark groove drawn through its middle');
 like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*var\(--studio-track-colour, var\(--accent\)\)/s,
 	'filled in the track colour, accent when none is set');
-like($style, qr/\.channel_fader \.channel_volume::-moz-range-thumb\s*\{[^}]*width:\s*24px/s,
+like($style, qr/\.channel_fader \.channel_volume::-moz-range-thumb\s*\{[^}]*width:\s*32px/s,
 	'Firefox gets the same fader cap');
 like($style, qr/\.studio_track_panel \.channel_volume::-webkit-slider-thumb\s*\{[^}]*var\(--studio-track-colour/s,
 	'the track-row slider wears the same cap');
+like($help, qr/Its ridged cap is painted in the track/,
+	'the help describes the ridged cap');
 like($style, qr/\.studio_strip_fader_group\s*\{[^}]*height:\s*calc\(100% - 24px\)/s,
 	'the fader gives up a little height above mute and solo');
 like($style, qr/\.studio_strip_fader_group\s*\{[^}]*flex:\s*0 0 auto;[^}]*margin-top:\s*auto;/s,
