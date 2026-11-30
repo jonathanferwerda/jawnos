@@ -45,7 +45,8 @@
 	<% my $balance_chart = &subs::ai_balance_chart($balance_report); %>
 	<% my @balance_series = @{ $balance_chart->{'series'} }; %>
 	<% my @balance_windows = @{ $balance_chart->{'windows'} }; %>
-	<% my %window_label = ('1h' => 'configure.last_hour', '1d' => 'configure.last_day', '1w' => 'configure.last_week', '1m' => 'configure.last_month'); %>
+	<% my %pill_label = ('1h' => 'configure.window_hour', '1d' => 'configure.window_day', '1w' => 'configure.window_week', '1m' => 'configure.window_month', '1y' => 'configure.window_year'); %>
+	<% my %window_label = ('1h' => 'configure.last_hour', '1d' => 'configure.last_day', '1w' => 'configure.last_week', '1m' => 'configure.last_month', '1y' => 'configure.last_year'); %>
 	<div class="balance_chart">
 		<div class="balance_chart_head">
 			<span class="balance_title">
@@ -61,7 +62,7 @@
 			</span>
 			<span class="balance_windows">
 				<% foreach my $window ( @balance_windows ) { %>
-					<button type="button" class="balance_window" window="<%= $window %>"<% if ($window eq '1d') { %> status="active"<% } %>><%= &subs::lang($window_label{$window} || 'configure.last_day') %></button>
+					<button type="button" class="balance_window" window="<%= $window %>"<% if ($window eq '1d') { %> status="active"<% } %>><%= &subs::lang($pill_label{$window} || 'configure.window_day') %></button>
 				<% } %>
 			</span>
 		</div>

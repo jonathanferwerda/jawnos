@@ -792,7 +792,7 @@ sub cache_set {
 	# delete-then-insert left a window in which the value did not exist at all,
 	# so a restart (or a refused insert on a busy database) between the two
 	# statements lost the whole cached value - including the balance chart's
-	# rolling month, which lives in one row. An update is one atomic statement:
+	# rolling year, which lives in one row. An update is one atomic statement:
 	# a crash leaves either the old value or the new one, never neither.
 	my $found = eval { &subs::db_select_simple('cache', ['uuid'], $key) };
 	# If the row cannot even be read, leave whatever is stored alone rather than

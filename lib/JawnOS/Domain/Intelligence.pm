@@ -583,6 +583,8 @@ sub intelligence_providers {
 		my $currency = '';
 		foreach my $series ( @{ $chart->{'series'} } ) {
 			next unless ref $series eq 'HASH';
+			# The total already repeats every account's inferred spend.
+			next if ($series->{'provider'} || '') eq '__all';
 			$currency = $series->{'currency'} if !length $currency && length($series->{'currency'} // '');
 			my $windows = (ref $series->{'windows'} eq 'HASH') ? $series->{'windows'} : {};
 			foreach my $window ( keys %{$windows} ) {

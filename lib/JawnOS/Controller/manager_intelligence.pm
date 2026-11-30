@@ -230,7 +230,7 @@ sub action_92005 {
 		window => $window,
 		wd => $wd,
 		series_currency => ($series->{'currency'} || $chart->{'base'} || ''),
-		window_label => { '1h' => 'configure.last_hour', '1d' => 'configure.last_day', '1w' => 'configure.last_week', '1m' => 'configure.last_month' },
+		window_label => { '1h' => 'configure.last_hour', '1d' => 'configure.last_day', '1w' => 'configure.last_week', '1m' => 'configure.last_month', '1y' => 'configure.last_year' },
 		hidden => 0,
 	);
 	$c->render(json => {

@@ -114,6 +114,10 @@ package main;
 	my $daily = &subs::ai_spend_buckets('day', '2026-11-01 00:00');
 	like $seen_sql, qr/substr\(minute, 1, 10\) as k/, 'the day read groups by the date prefix';
 
+	my $monthly = &subs::ai_spend_buckets('month', '2026-11-01 00:00');
+	like $seen_sql, qr/substr\(minute, 1, 7\) as k/, 'the month read groups by the year and month prefix';
+	is $seen_since, '2026-11-01 00:00', 'from the month key it was given';
+
 	&subs::ai_spend_buckets('week', '');
 	like $seen_sql, qr/substr\(minute, 1, 13\) as k/, 'an unknown granularity falls back to hour';
 }
@@ -152,6 +156,23 @@ package main;
 	is $hourly->{'deepseek'}->{'2026-11-02 10'}->{'calls'}, 3, 'with its calls';
 	is $hourly->{'deepseek'}->{'2026-11-02 10'}->{'models'}->{'m1'}, 70, 'and keeps each model';
 	is $hourly->{'deepseek'}->{'2026-11-02 11'}->{'tokens'}, 10, 'a second hour is its own bucket';
+}
+
+# The month grouping itself, with the key SQLite would return.
+{
+	no warnings 'redefine';
+	local *subs::db_query = sub {
+		return FakeRowSet->new([
+			{ provider => 'deepseek', model => 'm1', k => '2026-11', tokens => 150, calls => 4 },
+			{ provider => 'deepseek', model => 'm2', k => '2026-11', tokens => 35,  calls => 1 },
+			{ provider => 'deepseek', model => 'm1', k => '2026-10', tokens => 10,  calls => 1 },
+		]);
+	};
+	my $monthly = &subs::ai_spend_buckets('month', '');
+	is $monthly->{'deepseek'}->{'2026-11'}->{'tokens'}, 185, 'a month adds its models in';
+	is $monthly->{'deepseek'}->{'2026-11'}->{'calls'}, 5, 'with its calls';
+	is $monthly->{'deepseek'}->{'2026-11'}->{'models'}->{'m1'}, 150, 'and keeps each model';
+	is $monthly->{'deepseek'}->{'2026-10'}->{'tokens'}, 10, 'a second month is its own bucket';
 }
 
 # ---- the read: roles --------------------------------------------------------

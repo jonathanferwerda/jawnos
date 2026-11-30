@@ -1480,18 +1480,19 @@ sub where_audit_run {
 }
 
 # The ledger summed per provider in the granularity the caller asks for: '2m'
-# (an even-minute bucket, folded here), 'hour' or 'day' (a prefix of the minute
-# key, grouped by SQLite). `$since_key` is the earliest minute key to count and
-# `$until_key`, when given, the first minute key to leave out, so a past period
-# stops where it ends instead of running on into the present. The shape is
-# provider -> bucket -> { tokens, calls, models -> { model -> tokens } }. An
-# absent table (a database that has not migrated yet) reads as no tokens rather
-# than taking the panel down.
+# (an even-minute bucket, folded here), 'hour', 'day' or 'month' (a prefix of
+# the minute key, grouped by SQLite). `$since_key` is the earliest minute key to
+# count and `$until_key`, when given, the first minute key to leave out, so a
+# past period stops where it ends instead of running on into the present. The
+# shape is provider -> bucket -> { tokens, calls, models -> { model -> tokens } }.
+# An absent table (a database that has not migrated yet) reads as no tokens
+# rather than taking the panel down.
 sub ai_spend_buckets {
 	my ($granularity, $since_key, $until_key) = @_;
-	$granularity = 'hour' unless defined $granularity && $granularity =~ /^(?:2m|hour|day)$/;
+	$granularity = 'hour' unless defined $granularity && $granularity =~ /^(?:2m|hour|day|month)$/;
 	$since_key = '' unless defined $since_key;
 	my $key_sql = $granularity eq '2m' ? 'minute as k'
+		: $granularity eq 'month' ? 'substr(minute, 1, 7) as k'
 		: $granularity eq 'day' ? 'substr(minute, 1, 10) as k'
 		: 'substr(minute, 1, 13) as k';
 	my $where = 'minute >= ?';

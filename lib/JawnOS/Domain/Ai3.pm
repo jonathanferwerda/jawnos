@@ -40,9 +40,10 @@ our $database;
 # The line windows the balance chart offers, the span each covers, the size of
 # one bar and the ledger granularity that fills it. One table, read by the
 # chart, the template and the picker, so a window cannot be offered without an
-# arithmetic that knows what it means. The month is not a fixed span: it is as
-# long as the month the reading is in (see ai_window_span_ms).
-our @BALANCE_WINDOWS = qw(1h 1d 1w 1m);
+# arithmetic that knows what it means. The month and the year are not fixed
+# spans: the month is as long as the month the reading is in, and the year as
+# long as its own calendar year (see ai_window_span_ms).
+our @BALANCE_WINDOWS = qw(1h 1d 1w 1m 1y);
 our %BALANCE_WINDOW_MS = (
 	'1h' => 60 * 60 * 1000,
 	'1d' => 24 * 60 * 60 * 1000,
@@ -53,9 +54,10 @@ our %BALANCE_BUCKET_MS = (
 	'1d' => 60 * 60 * 1000,
 	'1w' => 24 * 60 * 60 * 1000,
 	'1m' => 24 * 60 * 60 * 1000,
+	'1y' => 30 * 24 * 60 * 60 * 1000,
 );
-our %BALANCE_BUCKET_COUNT = ( '1h' => 30, '1d' => 24, '1w' => 7 );
-our %BALANCE_GRANULARITY = ( '1h' => '2m', '1d' => 'hour', '1w' => 'day', '1m' => 'day' );
+our %BALANCE_BUCKET_COUNT = ( '1h' => 30, '1d' => 24, '1w' => 7, '1y' => 12 );
+our %BALANCE_GRANULARITY = ( '1h' => '2m', '1d' => 'hour', '1w' => 'day', '1m' => 'day', '1y' => 'month' );
 # The role names the AI settings use, and the name the panel shows for each.
 # They are app names (Guide, Coding), not ordinary words, so they are not
 # translated; an unfamiliar role is tidied up instead of invented.
@@ -318,20 +320,21 @@ sub ai_balance_refresh {
 			note      => $m ? $m->{'note'} : 'no balance API',
 		};
 	}
-	# Keep a rolling month of what each account held, thinned as it ages: every
-	# ten-minute reading for the last day (that is the Last Hour and Last Day
-	# bars' money), one per hour out to the week, and one per three hours out to
-	# the month. A month at full resolution would be ten thousand points per
-	# provider in one cache row; this is about six hundred. A failed read is
-	# skipped rather than recorded as zero, and a provider that leaves the
+	# Keep a rolling year of what each account held, thinned as it ages: every
+	# ten-minute reading for the last day (that is the Hour and Day bars' money),
+	# one per hour out to the week, one per three hours out to the month, and one
+	# per day out to the year. A year at full resolution would be fifty thousand
+	# points per provider in one cache row; this is about eight hundred. A failed
+	# read is skipped rather than recorded as zero, and a provider that leaves the
 	# settings loses its line. The warranty outlives the window so the hair
-	# cutter does not take the row (and the month) out from under it.
+	# cutter does not take the row (and the year) out from under it.
 	my $now = &subs::rightNow();
 	my $previous = &subs::cache_get({ app => '__president', context => 'ai_balance' });
 	my $history = (ref $previous eq 'HASH' && ref $previous->{'history'} eq 'HASH') ? $previous->{'history'} : {};
-	my $floor = $now - 35 * 24 * 60 * 60 * 1000;
+	my $floor = $now - 400 * 24 * 60 * 60 * 1000;
 	my $day_ago = $now - 24 * 60 * 60 * 1000;
 	my $week_ago = $now - 7 * 24 * 60 * 60 * 1000;
+	my $month_ago = $now - 35 * 24 * 60 * 60 * 1000;
 	my %listed = map { ($_->{'provider'} || '') => 1 } @rows;
 	foreach my $provider ( keys %{$history} ) {
 		delete $history->{$provider} unless $listed{$provider};
@@ -340,12 +343,14 @@ sub ai_balance_refresh {
 		my $series = $history->{ $row->{'provider'} };
 		$series = $history->{ $row->{'provider'} } = [] unless ref $series eq 'ARRAY';
 		@{$series} = grep { ref $_ eq 'HASH' && defined $_->{'t'} && ($_->{'t'} || 0) >= $floor } @{$series};
-		# thin the older points to one an hour, then one per three hours
+		# thin the older points to one an hour, then one per three hours, then daily
 		my (%slot, @kept);
 		foreach my $point ( sort { $a->{'t'} <=> $b->{'t'} } @{$series} ) {
 			my $t = $point->{'t'} || 0;
 			if ($t >= $day_ago) { push @kept, $point; next; }
-			my $key = ($t >= $week_ago) ? 'h' . int($t / 3600000) : 't' . int($t / 10800000);
+			my $key = ($t >= $week_ago) ? 'h' . int($t / 3600000)
+				: ($t >= $month_ago) ? 't' . int($t / 10800000)
+				: 'd' . int($t / 86400000);
 			next if $slot{$key}++;
 			push @kept, $point;
 		}
@@ -363,7 +368,7 @@ sub ai_balance_refresh {
 		}
 	}
 	my $report = { at => $now, rows => \@rows, history => $history };
-	&subs::cache_set({ app => '__president', context => 'ai_balance', warranty => '-40d' }, $report);
+	&subs::cache_set({ app => '__president', context => 'ai_balance', warranty => '-400d' }, $report);
 	return $report;
 }
 
@@ -438,15 +443,20 @@ sub ai_balance_opencode_note {
 # 24h line starts where the window does instead of at its first sample.
 # `change` is positive when the balance fell; `per_day` is the pace in money.
 # How far back a window reaches. A calendar month is as many days as the month
-# the reading falls in (November has thirty, December thirty-one), which is what
-# the panel's Last Month button promises.
+# the reading falls in (November has thirty, December thirty-one), and a year is
+# as long as its own calendar year, which is what the panel's Month and Year
+# buttons promise.
 sub ai_window_span_ms {
 	my ($window, $now) = @_;
 	$window = '1d' unless defined $window && $BALANCE_BUCKET_MS{$window};
 	return $BALANCE_WINDOW_MS{$window} if $BALANCE_WINDOW_MS{$window};
 	$now = &subs::rightNow() unless defined $now;
 	my $t = localtime(int($now / 1000));
-	return 30 * 24 * 60 * 60 * 1000 unless ref $t;
+	return ($window eq '1y' ? 365 : 30) * 24 * 60 * 60 * 1000 unless ref $t;
+	if ($window eq '1y') {
+		my $days = &is_leap_year($t->year) ? 366 : 365;
+		return $days * 24 * 60 * 60 * 1000;
+	}
 	my $days = &days_in_month($t->year, $t->mon);
 	$days = 30 unless $days >= 28 && $days <= 31;
 	return $days * 24 * 60 * 60 * 1000;
@@ -557,10 +567,11 @@ sub ai_local_midnight_ms {
 }
 
 # Where each bar of a window starts and ends, in this machine's own clock. A
-# bar is one whole unit of the clock - two minutes, an hour, a day - so its
-# label reads on the clock and the ledger's minute keys line up with it. Days
-# are taken from local midnights rather than by subtracting 86 400 000ms, so a
-# clock change cannot slide them by an hour.
+# bar is one whole unit of the clock - two minutes, an hour, a day, a month - so
+# its label reads on the clock and the ledger's minute keys line up with it.
+# Days are taken from local midnights, and months from the first of each month,
+# rather than by subtracting fixed spans, so a clock change or a short month
+# cannot slide a bar by an hour or a day.
 sub ai_balance_edges {
 	my ($window, $now) = @_;
 	$window = '1d' unless defined $window && $BALANCE_BUCKET_MS{$window};
@@ -586,6 +597,28 @@ sub ai_balance_edges {
 			my $lt = localtime($starts[$i] / 1000);
 			my $key = $lt->strftime('%Y-%m-%d');
 			push @edges, { start => $starts[$i], end => $starts[ $i + 1 ], key => $key, label => $key };
+		}
+		return \@edges;
+	}
+	if ($granularity eq 'month') {
+		# Walk the calendar back one month at a time; mktime normalises an
+		# out-of-range month, so each bar begins at a local midnight on the
+		# first of a month and ends where the next one begins.
+		my @starts;
+		for my $i ( 0 .. $count - 1 ) {
+			my $epoch = POSIX::mktime(0, 0, 0, 1, ($t->mon - 1) - ($count - 1 - $i), $t->year - 1900);
+			push @starts, (defined $epoch && $epoch >= 0) ? $epoch * 1000 : &ai_local_midnight_ms($now);
+		}
+		my $next = POSIX::mktime(0, 0, 0, 1, $t->mon, $t->year - 1900);
+		push @starts, (defined $next && $next >= 0) ? $next * 1000 : &ai_local_midnight_ms($starts[-1] + 32 * 86400000);
+		for my $i ( 0 .. $count - 1 ) {
+			my $lt = localtime($starts[$i] / 1000);
+			push @edges, {
+				start => $starts[$i],
+				end   => $starts[ $i + 1 ],
+				key   => $lt->strftime('%Y-%m'),
+				label => $lt->strftime('%b %Y'),
+			};
 		}
 		return \@edges;
 	}
@@ -935,7 +968,7 @@ sub ai_balance_period_end {
 sub ai_balance_projection_rate {
 	my ($lines, $window) = @_;
 	my @order = ($window);
-	push @order, grep { $_ ne $window } qw(1d 1w 1m 1h);
+	push @order, grep { $_ ne $window } qw(1d 1w 1m 1y 1h);
 	foreach my $w ( @order ) {
 		next unless ref $lines->{$w} eq 'HASH';
 		my $rate = $lines->{$w}->{'per_hour'};
@@ -1000,7 +1033,8 @@ sub ai_balance_period_label {
 	$offset = 0 unless defined $offset && $offset =~ /^-?\d+$/;
 	$offset += 0;
 	return &subs::ui('Now') if $offset == 0;
-	my $format = ($window eq '1w' || $window eq '1m') ? '%b %d' : '%b %d %H:%M';
+	my $format = ($window eq '1y') ? '%b %Y'
+		: (($window eq '1w' || $window eq '1m') ? '%b %d' : '%b %d %H:%M');
 	my $t0 = localtime(int(($start || 0) / 1000));
 	my $t1 = localtime(int(($end || 0) / 1000));
 	my $text = (ref $t0 ? $t0->strftime($format) : '') . ' – ' . (ref $t1 ? $t1->strftime($format) : '');
@@ -1072,7 +1106,7 @@ sub ai_balance_chart {
 	}
 	my $zone = localtime();
 	my $tz = ref $zone ? $zone->strftime('%Z') : '';
-	my (@series, @unconverted);
+	my (@series, @unconverted, @all_inputs);
 	my (%seen_unconverted, $converted_any);
 	foreach my $row ( @{ $report->{'rows'} || [] } ) {
 		my $provider = $row->{'provider'} || '';
@@ -1096,6 +1130,9 @@ sub ai_balance_chart {
 		}
 		my @valid = sort { $a->{'t'} <=> $b->{'t'} }
 			grep { ref $_ eq 'HASH' && defined $_->{'t'} && defined $_->{'v'} } @scaled;
+		# Only a balance already expressed in the house currency can join the
+		# house total; a balance with no rate keeps its own line and is left out.
+		push @all_inputs, \@valid if $from eq $base || $converted;
 		my $earliest = @valid ? $valid[0]{'t'} : undef;
 		my $balance_now;
 		for ( my $i = $#valid; $i >= 0; $i-- ) {
@@ -1275,11 +1312,218 @@ sub ai_balance_chart {
 			windows         => \%windows,
 		};
 	}
+	# The house total: every account whose balance is already in the house
+	# currency, carried forward to a shared clock and summed, so "All providers"
+	# charts what the accounts together spend. The bars add each account's own
+	# window, and the roles add its tokens and time, so the total is the sum of
+	# the parts rather than a second reading of the ledger. A balance with no
+	# exchange rate keeps its own line and is left out of the total.
+	if ($base ne '' && @all_inputs) {
+		my @included = grep { ref $_ eq 'HASH' && ($_->{'currency'} // '') eq $base } @series;
+		if (@included) {
+			# Carry each account's last reading forward to every instant any of
+			# them was read, then add them: a step function per account, summed.
+			my @lists = map { [ grep { ref $_ eq 'HASH' && defined $_->{'t'} && defined $_->{'v'} } @{ $_ } ] } @all_inputs;
+			my %seen_t;
+			foreach my $list (@lists) { $seen_t{ $_->{'t'} } = 1 for @{$list}; }
+			my @times = sort { $a <=> $b } keys %seen_t;
+			my (@all_points, @idx);
+			@idx = (0) x scalar(@lists);
+			foreach my $t (@times) {
+				my ($sum, $have) = (0, 0);
+				for my $i ( 0 .. $#lists ) {
+					my $list = $lists[$i];
+					while ($idx[$i] < @{$list} && $list->[ $idx[$i] ]->{'t'} <= $t) { $idx[$i]++; }
+					next unless $idx[$i] > 0;
+					$sum += $list->[ $idx[$i] - 1 ]->{'v'};
+					$have = 1;
+				}
+				push @all_points, { t => $t, v => $sum, c => $base } if $have;
+			}
+			if (@all_points) {
+				my $earliest_all = $all_points[0]{'t'};
+				my $balance_now_all;
+				for ( my $i = $#all_points; $i >= 0; $i-- ) {
+					next unless $all_points[$i]{'t'} <= $now;
+					$balance_now_all = $all_points[$i]{'v'};
+					last;
+				}
+				my %hist_all;
+				if ($offset > 0) {
+					foreach my $w ( @BALANCE_WINDOWS ) { $hist_all{$w} = &ai_balance_window(\@all_points, $w, $now); }
+				}
+				my %windows_all;
+				foreach my $window ( @BALANCE_WINDOWS ) {
+					my $end = &ai_balance_period_end($window, $offset, $now);
+					my $projected = ($offset > 0) ? 1 : 0;
+					my $line;
+					if ($projected) {
+						my $rate = &ai_balance_projection_rate(\%hist_all, $window);
+						$line = &ai_balance_projection(\@all_points, $window, $end - &ai_window_span_ms($window, $now), $end, $rate, $now);
+					}
+					else {
+						$line = &ai_balance_window(\@all_points, $window, $end);
+					}
+					my $bars = { window => $window, granularity => $BALANCE_GRANULARITY{$window},
+						count => 0, start => $end, end => $end, now => $end, buckets => [],
+						samples => 0, total => 0, max => 0, peak => undef, tokens => 0, ledger_since => $ledger_since };
+					if (!$projected) {
+						my (@buckets, $samples);
+						foreach my $s (@included) {
+							my $src = $s->{'windows'}->{$window}->{'bars'} || {};
+							next unless ref $src eq 'HASH' && ref $src->{'buckets'} eq 'ARRAY' && @{ $src->{'buckets'} };
+							$samples += $src->{'samples'} || 0;
+							for my $i ( 0 .. $#{ $src->{'buckets'} } ) {
+								my $b = $src->{'buckets'}->[$i];
+								my $d = $buckets[$i] ||= {
+									start => $b->{'start'}, end => $b->{'end'}, key => $b->{'key'}, label => $b->{'label'},
+									spend => 0, tokens => 0, calls => 0, models => {}, share => 0,
+									tracked => $b->{'tracked'}, top_model => '', models_text => '',
+								};
+								$d->{'spend'}  += $b->{'spend'}  || 0;
+								$d->{'tokens'} += $b->{'tokens'} || 0;
+								$d->{'calls'}  += $b->{'calls'}  || 0;
+								foreach my $model ( keys %{ $b->{'models'} || {} } ) {
+									$d->{'models'}->{$model} = ($d->{'models'}->{$model} || 0) + $b->{'models'}->{$model};
+								}
+							}
+						}
+						my ($total_all, $max_all, $peak_all, $tokens_all) = (0, 0, undef, 0);
+						foreach my $d ( @buckets ) {
+							my @names = sort { $d->{'models'}->{$b} <=> $d->{'models'}->{$a} } grep { length $_ } keys %{ $d->{'models'} };
+							$d->{'top_model'} = @names ? $names[0] : '';
+							$d->{'models_text'} = (@names > 1)
+								? join(' · ', map { $_ . ' ' . $d->{'models'}->{$_} } @names[ 0 .. ($#names > 2 ? 2 : $#names) ])
+								: '';
+							$total_all += $d->{'spend'};
+							$tokens_all += $d->{'tokens'};
+							if ($d->{'spend'} > $max_all) { $max_all = $d->{'spend'}; $peak_all = $d; }
+						}
+						foreach my $d ( @buckets ) {
+							$d->{'share'} = $total_all > 0 ? ($d->{'spend'} / $total_all) * 100 : 0;
+						}
+						$bars = {
+							window => $window, bucket_ms => $BALANCE_BUCKET_MS{$window},
+							granularity => $BALANCE_GRANULARITY{$window},
+							count => scalar @buckets, start => (@buckets ? $buckets[0]{'start'} : $end),
+							end => (@buckets ? $buckets[-1]{'end'} : $end), now => $end,
+							buckets => \@buckets, samples => $samples,
+							total => $total_all, max => $max_all, peak => $peak_all,
+							tokens => $tokens_all, ledger_since => $ledger_since,
+						};
+					}
+					my $external = 0;
+					foreach my $s (@included) { $external += $s->{'windows'}->{$window}->{'external'} || 0; }
+					my (%role_tokens, %role_active);
+					foreach my $s (@included) {
+						my $rt = $roles_by_window{$window}->{ $s->{'provider'} } || {};
+						$role_tokens{$_} += $rt->{$_} for keys %{$rt};
+						my $ra = $sessions_by_window{$window}->{'providers'}->{ $s->{'provider'} }->{'roles'} || {};
+						foreach my $role ( keys %{$ra} ) {
+							$role_active{$role}->{'active_ms'} += $ra->{$role}->{'active_ms'} || 0;
+							$role_active{$role}->{'sessions'}  += $ra->{$role}->{'sessions'} || 0;
+						}
+					}
+					my $tracked = (@{ $bars->{'buckets'} } && $bars->{'buckets'}->[0]{'tracked'}) ? 1 : 0;
+					my $jawnos_total = $bars->{'total'} - $external;
+					$jawnos_total = 0 if $jawnos_total < 0;
+					my $per_k = ($bars->{'tokens'} > 0 && $tracked)
+						? ($jawnos_total / $bars->{'tokens'}) * 1000 : undef;
+					my $role_total = 0;
+					$role_total += $_ for values %role_tokens;
+					my @roles;
+					if ($role_total > 0) {
+						foreach my $role ( sort { $role_tokens{$b} <=> $role_tokens{$a} } keys %role_tokens ) {
+							my $r = {
+								role => $role, label => &ai_balance_role_label($role),
+								tokens => $role_tokens{$role}, share => ($role_tokens{$role} / $role_total) * 100,
+							};
+							my $rs = $role_active{$role} || {};
+							$r->{'active_ms'} = $rs->{'active_ms'} || 0;
+							$r->{'sessions'} = $rs->{'sessions'} || 0;
+							if (defined $per_k) {
+								$r->{'cost'} = $per_k * ($r->{'tokens'} || 0) / 1000;
+								$r->{'per_active_hour'} = ($r->{'cost'} > 0 && $r->{'active_ms'} > 0)
+									? $r->{'cost'} / ($r->{'active_ms'} / 3600000) : undef;
+							}
+							push @roles, $r;
+						}
+					}
+					if ($external > 0.000001) {
+						push @roles, {
+							role => '__external', label => &subs::ui('Outside JawnOS (inferred)'),
+							tokens => 0, cost => $external,
+							share => ($bars->{'total'} > 0 ? ($external / $bars->{'total'}) * 100 : 0),
+							active_ms => 0, sessions => 0,
+						};
+					}
+					if (defined $per_k && $bars->{'total'} > 0) {
+						foreach my $role ( @roles ) {
+							next unless defined $role->{'cost'};
+							$role->{'share'} = ($role->{'cost'} / $bars->{'total'}) * 100;
+						}
+					}
+					my $active = $sessions_by_window{$window}->{'all'} || {};
+					my $active_ms = $active->{'active_ms'} || 0;
+					my $active_hours = $active_ms / 3600000;
+					$windows_all{$window} = {
+						line => $line, bars => $bars, roles => \@roles, per_k => $per_k,
+						external => $external, jawnos_total => $jawnos_total,
+						house_tokens => $house_tokens{$window},
+						active_ms => $active_ms, sessions => ($active->{'sessions'} || 0),
+						per_active_hour => ($tracked && $bars->{'total'} > 0 && $active_hours > 0)
+							? $bars->{'total'} / $active_hours : undef,
+						tokens_per_hour => ($tracked && $bars->{'tokens'} > 0 && $active_hours > 0)
+							? $bars->{'tokens'} / $active_hours : undef,
+						house_active_ms => ($sessions_by_window{$window}->{'all'}->{'active_ms'} || 0),
+						projected => $projected,
+					};
+				}
+				my %rate_all;
+				if ($offset > 0) { %rate_all = %hist_all; }
+				else { foreach my $w ( @BALANCE_WINDOWS ) { $rate_all{$w} = $windows_all{$w}{'line'}; } }
+				foreach my $window ( @BALANCE_WINDOWS ) {
+					my $wd = $windows_all{$window};
+					my $span = &ai_window_span_ms($window, $now);
+					my $span_h = $span / 3600000;
+					my $rate = &ai_balance_projection_rate(\%rate_all, $window);
+					my $max_future = (defined $rate && $rate > 0 && defined $balance_now_all && $balance_now_all > 0)
+						? int(($balance_now_all / $rate) / $span_h + 0.999999) : 0;
+					$wd->{'projection_rate'} = $rate;
+					$wd->{'offset'} = $offset;
+					$wd->{'can_prev'} = (defined $earliest_all && $earliest_all < $now + ($offset - 1) * $span) ? 1 : 0;
+					$wd->{'can_next'} = ($offset < 0) ? 1
+						: ($offset == 0 ? (($max_future >= 1) ? 1 : 0) : (($offset < $max_future) ? 1 : 0));
+					$wd->{'period_label'} = &ai_balance_period_label($window, $offset, $wd->{'line'}{'start'}, $wd->{'line'}{'now'});
+				}
+				my ($all_available, $all_has);
+				foreach my $s (@included) {
+					next unless defined $s->{'available'};
+					$all_available += $s->{'available'};
+					$all_has = 1;
+				}
+				push @series, {
+					provider => '__all',
+					label => &subs::ui('All providers'),
+					currency => $base,
+					source_currency => $base,
+					source_available => ($all_has ? $all_available : undef),
+					converted => 0,
+					rate => undef,
+					available => ($all_has ? $all_available : undef),
+					windows => \%windows_all,
+					all => 1,
+				};
+			}
+		}
+	}
 	# Each window's provider comparison: the pace of every account, so one glance
 	# compares them without laying two different balances on one axis.
 	foreach my $window ( @BALANCE_WINDOWS ) {
 		my @compare;
 		foreach my $series ( @series ) {
+			# The total is not an account to compare against itself.
+			next if ($series->{'provider'} || '') eq '__all';
 			push @compare, {
 				provider => $series->{'provider'},
 				label    => $series->{'label'},
@@ -1330,7 +1574,7 @@ sub ai_alert_settings {
 }
 
 # What the thresholds would fire on right now, in the chart's own currency. The
-# hour is the last complete clock hour of the Last Day window - the bar in
+# hour is the last complete clock hour of the Day window - the bar in
 # progress is not judged, since a partial hour can only under-report - and the
 # runway is that same window's projection.
 sub ai_alert_check {
@@ -1343,6 +1587,8 @@ sub ai_alert_check {
 		unless defined $settings->{'hour'} || defined $settings->{'runway'};
 	my $chart = &ai_balance_chart($report, $now);
 	foreach my $series ( @{ $chart->{'series'} } ) {
+		# The total repeats every account's fall; an alert is per account.
+		next if ($series->{'provider'} || '') eq '__all';
 		my $day = $series->{'windows'}->{'1d'} || {};
 		my $buckets = (ref $day->{'bars'} eq 'HASH' && ref $day->{'bars'}->{'buckets'} eq 'ARRAY') ? $day->{'bars'}->{'buckets'} : [];
 		my $complete = @{$buckets} >= 2 ? $buckets->[-2] : undef;

@@ -18,10 +18,10 @@ subs::preload($_) for qw(crypto_rates_read crypto_report_currency exchange_rate)
 subs::preload($_) for qw(ai_spend_since ai_spend_buckets ai_spend_roles ai_spend_minute_ms ai_spend_sessions ai_balance_role_label ai_balance_active_html ai_balance_roles_html);
 subs::preload($_) for qw(ai_ollama_balance_row ai_ollama_balance_source);
 
-# The Intelligence Cost pill's "Balance drop" chart. These tests pin the four
-# windows (Last Hour in two-minute bars, Last Day in hours, Last Week and Last
-# Month in days), the window arithmetic behind them, the spread of a fall across
-# the bars it covers, the token ledger's place beside a bar, and the SVG the
+# The Intelligence Cost pill's "Balance drop" chart. These tests pin the five
+# windows (Hour in two-minute bars, Day in hours, Week and Month in days, Year in
+# months), the window arithmetic behind them, the spread of a fall across the
+# bars it covers, the token ledger's place beside a bar, and the SVG the
 # template draws.
 
 my $H = 3600 * 1000;
@@ -45,6 +45,8 @@ is &subs::ai_window_span_ms('1d'), 24 * $H, 'the day window spans twenty-four ho
 is &subs::ai_window_span_ms('1w'), 7 * 24 * $H, 'the week window spans seven days';
 is &subs::ai_window_span_ms('1m', $now), 30 * 24 * $H,
 	'the month window is as long as November';
+is &subs::ai_window_span_ms('1y', $now), 365 * 24 * $H, 'the year window is as long as 2023';
+is &subs::ai_window_span_ms('1y', ts(2028, 6, 1, 9)), 366 * 24 * $H, 'and a leap year gains its day';
 is &subs::ai_window_span_ms('nonsense', $now), 24 * $H, 'an unknown window is the day';
 is &subs::ai_window_bucket_count('1h'), 30, 'the hour draws thirty two-minute bars';
 is &subs::ai_window_bucket_count('1d'), 24, 'the day draws twenty-four hourly bars';
@@ -52,6 +54,7 @@ is &subs::ai_window_bucket_count('1w'), 7, 'the week draws seven daily bars';
 is &subs::ai_window_bucket_count('1m', $now), 30, 'and the month one per day of November';
 is &subs::ai_window_bucket_count('1m', ts(2026, 12, 3, 9)), 31, 'December has thirty-one';
 is &subs::ai_window_bucket_count('1m', ts(2028, 2, 3, 9)), 29, 'a leap February has twenty-nine';
+is &subs::ai_window_bucket_count('1y'), 12, 'the year draws one bar per month';
 
 my $day = &subs::ai_balance_window(\@aligned_points, '1d', $aligned);
 is scalar @{ $day->{'points'} }, 3,
@@ -255,6 +258,17 @@ my $month_edges = &subs::ai_balance_edges('1m', $now);
 is scalar @{$month_edges}, 30, 'the month window has a bar per day of November';
 is $month_edges->[-1]{'key'}, '2023-11-14', 'ending today';
 
+my $year_edges = &subs::ai_balance_edges('1y', $now);
+is scalar @{$year_edges}, 12, 'the year window has twelve monthly bars';
+like $year_edges->[0]{'key'}, qr/^\d{4}-12$/, 'beginning in December a year back';
+is $year_edges->[-1]{'key'}, '2023-11', 'and ending this month';
+is $year_edges->[-1]{'start'}, &subs::ai_local_midnight_ms(ts(2023, 11, 1, 0)),
+	'on the first of the month';
+is $year_edges->[0]{'label'}, 'Dec 2022', 'labelled with the month and year';
+my $year_gaps = 0;
+for my $i ( 1 .. $#$year_edges ) { $year_gaps++ if $year_edges->[$i]{'start'} != $year_edges->[$i - 1]{'end'}; }
+is $year_gaps, 0, 'the months stay contiguous';
+
 my $fall_back;
 my $spring;
 
@@ -395,6 +409,17 @@ my $edge_sum = 0;
 $edge_sum += $_->{'spend'} for @{ $edge->{'buckets'} };
 cmp_ok abs($edge_sum - $edge->{'total'}), '<', 0.001, 'and the bars still add up';
 
+# The year draws calendar months, and a fall inside one lands in that month.
+my $year_bars = &subs::ai_balance_buckets([
+	{ t => ts(2023, 10, 1, 0), v => 100 },
+	{ t => ts(2023, 11, 1, 0), v => 90 },
+], '1y', ts(2023, 11, 14, 12), {});
+is $year_bars->{'granularity'}, 'month', 'the year bars are calendar months';
+is scalar @{ $year_bars->{'buckets'} }, 12, 'twelve of them';
+is $year_bars->{'buckets'}->[-2]->{'key'}, '2023-10', 'October is the bar before this one';
+cmp_ok abs($year_bars->{'buckets'}->[-2]->{'spend'} - 10), '<', 0.001,
+	'a fall inside October lands in it';
+
 # A flat balance is empty, not a busy bar.
 my $flat = &subs::ai_balance_buckets([
 	{ t => $aligned - 2 * $H, v => 5 },
@@ -512,6 +537,9 @@ like &subs::ai_balance_period_label('1d', -1, $now - 2 * 24 * $H, $now - 24 * $H
 	'a past period names the span it drew';
 like &subs::ai_balance_period_label('1d', 1, $now, $now + 24 * $H), qr/^Projected/,
 	'a future period says it is projected';
+my $year_label = &subs::ai_balance_period_label('1y', -1, ts(2022, 11, 1, 0), ts(2023, 11, 1, 0));
+like $year_label, qr/Nov 2022/, 'a past year names its first year';
+like $year_label, qr/Nov 2023/, 'and the year it ends in';
 is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y-%m-%d %H:%M'),
 	'a minute key is the local clock reading';
 
@@ -531,7 +559,7 @@ is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y
 	is $past_day->{'line'}->{'now'}, $now - 24 * $H, 'the past day ends a day ago';
 	ok $past_day->{'can_next'}, 'it can step forward toward now';
 	ok !$past_day->{'can_prev'}, 'but not further back than the oldest sample';
-	is scalar @ledger, 4, 'the ledger is read once for each of the four windows';
+	is scalar @ledger, 5, 'the ledger is read once for each of the five windows';
 	ok defined $ledger[0]->[2], 'bounded at the period\'s own end';
 	like $ledger[0]->[2], qr/^\d{4}-\d\d-\d\d \d\d:\d\d$/, 'with a minute key';
 
@@ -587,6 +615,23 @@ is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y
 	like $now_html, qr/class="balance_spark"/, 'the line is drawn';
 	like $now_html, qr/class="balance_hours"/, 'with the bars beneath it';
 
+	my $year_html = $mt->render($src, {
+		series => { provider => 'deepseek', currency => 'USD' },
+		window => '1y',
+		wd => {
+			line => &subs::ai_balance_window(\@points, '1y', $now),
+			bars => &subs::ai_balance_buckets(\@points, '1y', $now, {}),
+			roles => [], per_k => undef, house_tokens => 0,
+			offset => 0, period_label => 'Now', can_prev => 0, can_next => 0, projected => 0,
+		},
+		series_currency => 'USD',
+		window_label => { '1y' => 'configure.last_year' },
+		hidden => 0,
+	});
+	is $@, '', 'the year period renders';
+	like $year_html, qr/window="1y"/, 'the year plot names its window';
+	like $year_html, qr/Last Year/, 'and its bars heading reads Last Year';
+
 	my $fwd_html = $render->({
 		line => &subs::ai_balance_projection(\@points, '1d', $now, $now + 24 * $H, 1, $now),
 		bars => { buckets => [], count => 0, samples => 0, total => 0 },
@@ -629,7 +674,7 @@ is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y
 		};
 	};
 	my $chart = &subs::ai_balance_chart($report, $now);
-	is scalar @{ $chart->{'series'} }, 1, 'only the registered provider is charted';
+	is scalar @{ $chart->{'series'} }, 2, 'the registered provider and the house total are charted';
 	is $chart->{'series'}->[0]->{'provider'}, 'deepseek', 'with its own name';
 	is $chart->{'base'}, 'CAD', 'the chart names the house currency';
 	is $chart->{'series'}->[0]->{'currency'}, 'CAD', 'and the balance is shown in it';
@@ -639,7 +684,7 @@ is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y
 	is_deeply $chart->{'unconverted'}, [], 'and nothing was left behind';
 	cmp_ok abs($chart->{'series'}->[0]->{'available'} - 105), '<', 0.001,
 		'70 USD at 1.5 is 105 CAD';
-	is_deeply $chart->{'windows'}, [ '1h', '1d', '1w', '1m' ], 'the chart offers the four windows';
+	is_deeply $chart->{'windows'}, [ '1h', '1d', '1w', '1m', '1y' ], 'the chart offers the five windows';
 	my $one_day = $chart->{'series'}->[0]->{'windows'}->{'1d'};
 	ok $one_day->{'line'}, 'each window carries its line';
 	ok $one_day->{'bars'}, 'and its bars';
@@ -666,6 +711,16 @@ is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y
 	ok !defined $one_day->{'per_k'}, 'the cost per thousand tokens needs both sides measured';
 	my $week_window = $chart->{'series'}->[0]->{'windows'}->{'1w'};
 	is scalar @{ $week_window->{'compare'} || [] }, 1, 'a single account has nothing to compare';
+	my $year_window = $chart->{'series'}->[0]->{'windows'}->{'1y'};
+	is $year_window->{'line'}->{'window'}, '1y', 'the year window names itself';
+	is $year_window->{'bars'}->{'count'}, 12, 'and draws twelve monthly bars';
+	is $year_window->{'bars'}->{'granularity'}, 'month', 'grouped by the calendar month';
+	my $all_series = $chart->{'series'}->[1];
+	is $all_series->{'provider'}, '__all', 'the total is charted after the accounts';
+	is $all_series->{'label'}, 'All providers', 'under its own name';
+	cmp_ok abs($all_series->{'available'} - 105), '<', 0.001, 'the total is the converted balance';
+	cmp_ok abs($all_series->{'windows'}->{'1d'}->{'bars'}->{'total'} - $one_day->{'bars'}->{'total'}), '<', 0.001,
+		'a single account makes the total its own spend';
 }
 {
 	local *subs::crypto_report_currency = sub { 'CAD' };
@@ -675,6 +730,7 @@ is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y
 	local *subs::ai_spend_roles = sub { {} };
 	local *subs::ai_spend_sessions = sub { {} };
 	my $chart = &subs::ai_balance_chart($report, $now);
+	is scalar @{ $chart->{'series'} }, 1, 'an account with no exchange rate keeps the total away';
 	is $chart->{'series'}->[0]->{'currency'}, 'USD', 'no rate keeps the provider currency';
 	ok !$chart->{'converted'}, 'and does not claim a conversion';
 	is_deeply $chart->{'unconverted'}, ['USD'], 'the missing rate is named';
@@ -724,7 +780,7 @@ is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y
 		history => { deepseek => \@points, openrouter => \@points },
 	};
 	my $chart = &subs::ai_balance_chart($two, $now);
-	is scalar @{ $chart->{'series'} }, 2, 'both accounts are charted';
+	is scalar @{ $chart->{'series'} }, 3, 'both accounts and the house total are charted';
 	my $wd = $chart->{'series'}->[0]->{'windows'}->{'1w'};
 	ok defined $wd->{'per_k'}, 'the week has a price per thousand tokens';
 	cmp_ok abs($wd->{'per_k'} - (30 / 1000 * 1000)), '<', 0.001,
@@ -744,6 +800,16 @@ is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y
 	is scalar @{ $wd->{'compare'} }, 2, 'and both accounts are compared';
 	is $wd->{'compare'}->[0]->{'label'}, 'DeepSeek', 'by name';
 	ok length $chart->{'tz'}, 'and the chart names the clock it times its bars by';
+	my $all_series = $chart->{'series'}->[2];
+	is $all_series->{'provider'}, '__all', 'the house total is charted after the accounts';
+	cmp_ok abs($all_series->{'available'} - 160), '<', 0.001, 'its balance adds both accounts';
+	my $all_wd = $all_series->{'windows'}->{'1w'};
+	cmp_ok abs($all_wd->{'bars'}->{'total'} - 2 * $wd->{'bars'}->{'total'}), '<', 0.001,
+		'its bars spend what both accounts spent';
+	is $all_wd->{'bars'}->{'tokens'}, 1500, 'and count both ledgers';
+	cmp_ok abs($all_wd->{'per_k'} - 40), '<', 0.001,
+		'the total price per thousand is total money over total tokens';
+	is scalar @{ $all_wd->{'compare'} }, 2, 'the total still compares both accounts';
 }
 
 my $no_rows = &subs::ai_balance_chart({ at => $now, rows => [], history => { deepseek => \@points } }, $now);
