@@ -111,11 +111,16 @@ sub jg_call {
 	}
 
 	my $ua = &jg_ua();
-	my $tx = ($method eq 'GET')
-		? $ua->get($base . $path => \%headers)
-		: $ua->request($method => $base . $path => \%headers => ($body // ''));
+	# Mojo::UserAgent->request is not in every Mojolicious the house ships (the
+	# Debian package has build_tx/start only), and this switch client is its only
+	# caller. Build the transaction explicitly so an old install and a new one
+	# behave the same.
+	my $tx = $ua->start($ua->build_tx($method => $base . $path, \%headers, ($body // '')));
 
 	my $res = $tx->res;
+	# A connection that never completed carries no response: the switch did not
+	# answer, which is an error for the caller, not a crash here.
+	return { error => 'the switch did not answer', http => 0 } unless $res;
 	my $decoded = eval { decode_json($res->body) } || {};
 	$decoded->{'http'} = $res->code;
 	if ($res->code >= 400 && !$decoded->{'error'}) {
