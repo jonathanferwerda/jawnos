@@ -14,6 +14,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use Mojo::JSON qw(decode_json encode_json);
+use Socket qw(AF_UNIX SOCK_STREAM SOL_SOCKET SO_SNDBUF);
 
 use JawnOS::Video::Engine ();
 
@@ -88,8 +89,22 @@ our $APP;
 }
 {
 	package VideoRemoteSinkTx;
-	sub new { my ($class, %args) = @_; return bless { sent => [], write => ($args{'write'} // '') }, $class }
+	sub new {
+		my ($class, %args) = @_;
+		return bless { sent => [], write => ($args{'write'} // ''), handlers => {}, connection => $args{'connection'} }, $class;
+	}
 	sub send { my ($self, $msg) = @_; push @{ $self->{'sent'} }, $msg; return 1 }
+	sub on { my ($self, $ev, $cb) = @_; $self->{'handlers'}->{$ev} = $cb; return $self }
+	sub connection { return $_[0]->{'connection'} }
+}
+{
+	package VideoRemoteFakePeerStream;
+	sub handle { return $_[0]->{'handle'} }
+}
+{
+	package VideoRemoteFakeLoop;
+	sub new { my ($class, $handle) = @_; return bless { handle => $handle }, $class }
+	sub stream { my ($self, $id) = @_; return bless { handle => $self->{'handle'} }, 'VideoRemoteFakePeerStream' }
 }
 {
 	package VideoRemoteFakeStream;
@@ -332,6 +347,115 @@ ok($loaded_ws, 'the websocket file loads');
 	is(scalar(@{ $blocked->{'sent'} }), 0, 'a peer with a megabyte queued is skipped');
 }
 
+# --- backpressure: one newest frame per peer, not a drop every 33 ms ---------
+# The engine produced 30 fps, yet a busy peer's socket collected whole frames
+# until the old 1 MB guard dropped them; the peer saw a few fps. The table
+# drives the shared helper with a fake tx whose {write} length is settable, so
+# a merely busy socket (1 KB queued, far below that old guard) still counts.
+{
+	my @cases = (
+		{
+			name => 'idle peer sends at once and clears the slot',
+			frames => ['A'], sent => ['A'], pending => undef,
+		},
+		{
+			name => 'busy peer keeps only the newest frame',
+			queued => 1000, frames => ['A', 'B'], sent => [], pending => 'B',
+		},
+		{
+			name => 'busy then idle sends the newest, never the old',
+			queued => 1000, frames => ['A'],
+			then => ['', ['B']], sent => ['B'], pending => undef,
+		},
+		{
+			name => 'not ready keeps no slot', ready => 0,
+			queued => 1000, frames => ['A'], sent => [], pending => undef,
+		},
+		{
+			name => 'down keeps no slot', up => 0,
+			queued => 1000, frames => ['A'], sent => [], pending => undef,
+		},
+	);
+
+	foreach my $case (@cases) {
+		my $tx = VideoRemoteSinkTx->new(write => ('x' x ($case->{'queued'} // 0)));
+		my $cl = {
+			up => ($case->{'up'} // 1), ready => ($case->{'ready'} // 1), tx => $tx,
+		};
+		Manager::music_video_peer_frame($cl, $_) for @{ $case->{'frames'} };
+		if ($case->{'then'}) {
+			my ($write, $more) = @{ $case->{'then'} };
+			$tx->{'write'} = $write;
+			Manager::music_video_peer_frame($cl, $_) for @{ $more };
+		}
+		is_deeply([ map { $_->{'binary'} } @{ $tx->{'sent'} } ], $case->{'sent'},
+			$case->{'name'} . ' - sent');
+		is($cl->{'pending'}, $case->{'pending'}, $case->{'name'} . ' - pending slot');
+	}
+
+	# The tx drain event flushes the one held frame once frames stop.
+	my $tx = VideoRemoteSinkTx->new(write => 'x' x 1000);
+	my $cl = { up => 1, ready => 1, tx => $tx };
+	Manager::music_video_peer_frame($cl, 'A');
+	is($cl->{'pending'}, 'A', 'a busy peer holds exactly one frame');
+	ok($tx->{'handlers'}->{'drain'}, 'and watches the tx drain');
+	$tx->{'write'} = '';
+	$tx->{'handlers'}->{'drain'}->($tx);
+	is_deeply([ map { $_->{'binary'} } @{ $tx->{'sent'} } ], ['A'],
+		'the drain sends the held frame without another frame');
+	is($cl->{'pending'}, undef, 'and clears the slot');
+
+	# One busy peer must not stop an idle one: the loop is per client.
+	my $busy = VideoRemoteSinkTx->new(write => 'x' x 1000);
+	my $idle = VideoRemoteSinkTx->new;
+	my $st = { clients => {
+		busy => { up => 1, ready => 1, tx => $busy },
+		idle => { up => 1, ready => 1, tx => $idle },
+	} };
+	Manager::music_video_program_forward($st, 'F');
+	is_deeply([ map { $_->{'binary'} } @{ $idle->{'sent'} } ], ['F'], 'the idle peer still sends');
+	is(scalar @{ $busy->{'sent'} }, 0, 'the busy peer sends nothing yet');
+	is($st->{'clients'}->{'busy'}->{'pending'}, 'F', 'the busy peer keeps the newest frame');
+
+	# Regression proof: the old drop-newest guard skipped only above 1 MB, so a
+	# merely busy socket still got every frame and kept no slot. The cases above
+	# expect the opposite, so they fail against that guard.
+	my $legacy = VideoRemoteSinkTx->new(write => 'x' x 1000);
+	my $legacy_st = { clients => { k => { up => 1, ready => 1, tx => $legacy } } };
+	foreach my $key (keys %{ $legacy_st->{'clients'} }) {
+		my $l = $legacy_st->{'clients'}->{$key};
+		next unless $l->{'up'} && $l->{'tx'} && $l->{'ready'};
+		next if length($l->{'tx'}->{write} // '') > 1_000_000;
+		$l->{'tx'}->send({ binary => 'A' });
+	}
+	is(scalar @{ $legacy->{'sent'} }, 1, 'the old guard sent on a 1 KB-queued socket');
+	ok(!exists $legacy_st->{'clients'}->{'k'}->{'pending'},
+		'and kept no slot - so the table catches the old behaviour');
+}
+
+# --- the peer socket's kernel send buffer is capped at open ------------------
+# A bounded SO_SNDBUF is ~2-3 frames at this bitrate, so latency cannot hide in
+# the kernel queue below the app's one-frame slot. The helper is driven with a
+# real socketpair; the call site and the constant are pinned in the source.
+{
+	my ($a, $b);
+	ok(socketpair($a, $b, AF_UNIX, SOCK_STREAM, 0), 'a socketpair stands in for the peer socket');
+	my $loop = VideoRemoteFakeLoop->new($a);
+	my $tx = VideoRemoteSinkTx->new(connection => 'conn-1');
+	ok(Manager::music_video_peer_cap_send_buffer($loop, $tx, 32 * 1024),
+		'the helper sets SO_SNDBUF');
+	my $raw = getsockopt($a, SOL_SOCKET, SO_SNDBUF);
+	my $got = defined $raw ? unpack('i', $raw) : -1;
+	ok($got > 0 && $got <= 2 * 32 * 1024, "the send buffer is bounded (asked 32 KB, got $got)");
+	close $a;
+	close $b;
+	my $src = slurp("$root/perl/Music/03_remote_video.pl");
+	like($src, qr/our \$music_video_peer_sndbuf = 128 \* 1024;/,
+		'the production cap is ~128 KB (~2-3 frames)');
+	like($src, qr/&music_video_peer_cap_send_buffer\(\$ua->ioloop, \$tx\) if \$ua->can\('ioloop'\);/,
+		'and it is applied when the peer client socket opens');
+}
+
 # --- the source carries the format and the remote relay ---------------------
 my $video_src = slurp("$root/perl/Music/03_remote_video.pl");
 like($video_src, qr/format => \(\$st->\{'hello'\}->\{'format'\} \|\| ''\)/,
@@ -340,8 +464,10 @@ like($video_src, qr/ws_port => \(\$rm->\{'ws_port'\} \|\| \$st->\{'hello'\}->\{'
 	'the source hello carries the peer ws worker port');
 like($video_src, qr/sub music_video_program_forward\(\$st, \$frame\)/,
 	'the program forward helper exists');
-like($video_src, qr/next unless \$cl->\{'up'\} && \$cl->\{'tx'\} && \$cl->\{'ready'\};/,
-	'it sends only to a ready peer');
+like($video_src, qr/&music_video_peer_frame\(\$st->\{'clients'\}->\{\$key\}, \$frame\);\s*\n\s*\}\s*\n\}/,
+	'it sends each peer through the one-slot helper');
+like($video_src, qr/unless \(\$cl->\{'up'\} && \$cl->\{'ready'\}\) \{/,
+	'the helper sends only to an up, ready peer');
 my $handler_at = index($video_src, '$tx->on(text => sub');
 my $hello_at = index($video_src, 'eval { $tx->send({text => encode_json($hello)}); }');
 ok($handler_at >= 0 && $hello_at > $handler_at,

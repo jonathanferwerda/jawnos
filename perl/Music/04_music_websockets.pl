@@ -330,10 +330,7 @@ Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 	$c->on(binary => sub {
 		my ($c, $msg) = @_;
 		foreach my $key (keys %{$st->{'clients'}}) {
-			my $cl = $st->{'clients'}->{$key};
-			next unless $cl->{'up'} && $cl->{'tx'} && $cl->{'ready'};
-			next if length($cl->{'tx'}->{write} // '') > 1_000_000;
-			eval { $cl->{'tx'}->send({binary => $msg}); };
+			&music_video_peer_frame($st->{'clients'}->{$key}, $msg);
 		}
 	});
 	$c->on(finish => sub { &music_video_source_close($st); });

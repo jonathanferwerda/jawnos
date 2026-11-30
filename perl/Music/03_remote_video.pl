@@ -7,6 +7,7 @@ use feature 'signatures';
 use Mojo::JSON qw(decode_json encode_json);
 use File::Slurp;
 use URI::Encode qw(uri_encode);
+use Socket ();
 use JawnOS::Platform::Audio ();
 
 our ($music_device, $music_config);
@@ -133,6 +134,7 @@ sub music_video_source_client_open($c, $st, $key) {
 			return;
 		}
 		$cl->{'tx'} = $tx;
+		&music_video_peer_cap_send_buffer($ua->ioloop, $tx) if $ua->can('ioloop');
 		$cl->{'up'} = 1;
 		delete $st->{'retries'}->{$key};
 		$c->tx->send({text => encode_json({ type => 'peer', key => $key, state => 'open' })}) if $c->tx->is_websocket;
@@ -208,17 +210,77 @@ sub music_video_source_forward($st, $data) {
 	}
 }
 
+# ---- broadcast backpressure -------------------------------------------------
+#
+# A picture relay has one useful latency: the newest frame. A peer whose socket
+# is still writing must not make us queue frame after frame behind it, and it
+# must not lose the picture until its buffer empties either. Keep exactly one
+# newest frame in `pending`; the next frame call (or the tx's own drain event,
+# once {write} is empty) sends it and clears the slot. One busy peer costs one
+# frame of latency and never delays the others, because the loop is per client.
+sub music_video_peer_frame($cl, $frame) {
+	return unless $cl && $cl->{'tx'};
+	unless ($cl->{'up'} && $cl->{'ready'}) {
+		delete $cl->{'pending'};
+		return;
+	}
+	my $tx = $cl->{'tx'};
+	if (length($tx->{write} // '')) {
+		$cl->{'pending'} = $frame;   # newest wins; never more than one
+		&music_video_peer_watch_drain($cl);
+		return;
+	}
+	delete $cl->{'pending'};
+	eval { $tx->send({binary => $frame}); };
+}
+
+# The tx emits `drain` once Mojo has handed its buffered bytes to the socket, so
+# the newest frame is not stranded when frames stop (a pause, a seek, a lost
+# encoder). Register the handler once per client.
+sub music_video_peer_watch_drain($cl) {
+	return if $cl->{'drain_watched'};
+	my $tx = $cl->{'tx'} or return;
+	return unless $tx->can('on');
+	$cl->{'drain_watched'} = 1;
+	eval { $tx->on(drain => sub { &music_video_peer_flush($cl) }); };
+}
+
+sub music_video_peer_flush($cl) {
+	return unless $cl && $cl->{'tx'};
+	unless ($cl->{'up'} && $cl->{'ready'}) {
+		delete $cl->{'pending'};
+		return;
+	}
+	return unless defined(my $frame = $cl->{'pending'});
+	return if length($cl->{'tx'}->{write} // '');
+	delete $cl->{'pending'};
+	eval { $cl->{'tx'}->send({binary => $frame}); };
+}
+
+# The kernel send buffer is the queue {write} drains into; left at its default it
+# can hide seconds of latency below the app's one-frame slot. At ~18 Mbit/s a
+# 720p30 MJPEG frame is ~75 KB, so ask for ~128 KB (~2-3 frames; Linux doubles
+# the request and clamps it to net.core.wmem_max). Never zero - a zero ask would
+# make every socket write immediate rather than bounded.
+our $music_video_peer_sndbuf = 128 * 1024;
+
+sub music_video_peer_cap_send_buffer($loop, $tx, $cap) {
+	return unless $loop && $tx;
+	my $id = eval { $tx->connection };
+	return unless defined $id && length $id;
+	my $handle = eval { $loop->stream($id)->handle };
+	return unless $handle;
+	$cap = $music_video_peer_sndbuf unless defined $cap;
+	return eval { setsockopt($handle, Socket::SOL_SOCKET(), Socket::SO_SNDBUF(), $cap) ? 1 : 0 };
+}
+
 # The Studio program's broadcast relay. The engine already hands us its raw
 # JVID frames, so they go out unchanged to every remote receiver whose browser
 # has said it is ready; a frame that arrives before a peer's receiver is ready
-# is simply not sent. The same write guard as the MJPEG pump keeps a stalled
-# peer from growing this worker without bound.
+# is simply not sent, and a busy peer keeps only the newest frame (above).
 sub music_video_program_forward($st, $frame) {
 	foreach my $key (keys %{$st->{'clients'}}) {
-		my $cl = $st->{'clients'}->{$key};
-		next unless $cl->{'up'} && $cl->{'tx'} && $cl->{'ready'};
-		next if length($cl->{'tx'}->{write} // '') > 1_000_000;
-		eval { $cl->{'tx'}->send({binary => $frame}); };
+		&music_video_peer_frame($st->{'clients'}->{$key}, $frame);
 	}
 }
 
@@ -293,10 +355,7 @@ sub music_video_pump_emit($st, $jpeg) {
 		+ ((&subs::rightNow() - ($st->{'pump_started_at'} || &subs::rightNow())) / 1000) * $rate;
 	my $frame = pack('V d< V', 0x4D564944, $media, $seq) . $jpeg;
 	foreach my $key (keys %{$st->{'clients'}}) {
-		my $cl = $st->{'clients'}->{$key};
-		next unless $cl->{'up'} && $cl->{'tx'} && $cl->{'ready'};
-		next if length($cl->{'tx'}->{write} // '') > 1_000_000;
-		eval { $cl->{'tx'}->send({binary => $frame}); };
+		&music_video_peer_frame($st->{'clients'}->{$key}, $frame);
 	}
 }
 
