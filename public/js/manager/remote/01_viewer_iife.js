@@ -10,6 +10,7 @@
 
 	var R = {
 		ws: null,
+		webrtc: null,
 		mode: '',
 		on: false,
 		live: false,
@@ -106,6 +107,11 @@
 	}
 
 	function sendJSON(msg) {
+		// A production session rides the WebRTC data channel; a loopback test
+		// still writes plain frames to its relay socket.
+		if (R.webrtc) {
+			try { return R.webrtc.send(msg); } catch (e) { return false; }
+		}
 		if (!R.ws || R.ws.readyState !== 1) { return false; }
 		var direct = { input: 1, welcome: 1, ack: 1, stop: 1, ping: 1, pong: 1, clipboard: 1, error: 1 };
 		if (R.agentJti && direct[msg.type] && msg.to === undefined) { msg.to = R.agentJti; }
@@ -131,6 +137,12 @@
 		if (R.flushTimer) { clearTimeout(R.flushTimer); R.flushTimer = null; }
 		R.flushDelay = null;
 		R.mods = {};
+		if (R.webrtc) {
+			// The release and stop above already went through the data channel;
+			// now end the peer connection and say bye on the room socket.
+			try { R.webrtc.close(); } catch (e) {}
+			R.webrtc = null;
+		}
 		if (R.ws) {
 			try { R.ws.close(1000, 'stop'); } catch (e) {}
 			R.ws = null;
@@ -149,7 +161,7 @@
 	function startTimers() {
 		stopTimers();
 		R.pingTimer = setInterval(function () {
-			if (!R.ws) { return; }
+			if (!R.ws && !R.webrtc) { return; }
 			sendJSON({ type: 'ping', at: Date.now() });
 			if (R.rxAt && Date.now() - R.rxAt > 30000) {
 				setStatus(T('The agent stopped answering.'));
@@ -229,6 +241,7 @@
 			sendJSON({ type: 'error', code: 'version', message: 'this viewer speaks version 1' });
 			note(T('The agent speaks a different protocol version.'));
 			try { if (R.ws) { R.ws.close(1008, 'version'); } } catch (e) {}
+			if (R.webrtc) { try { R.webrtc.close(); } catch (e) {} R.webrtc = null; }
 			return;
 		}
 		R.agent = hello.agent || {};
@@ -533,6 +546,7 @@
 	}
 
 	function start(mode) {
+		tearDown(false);
 		setStatus(mode === 'switch' ? T('Minting a switch room…') : T('Opening a local test relay…'));
 		$.post('/manager/remote/start', { mode: mode }).done(function (r) {
 			if (!r || (r.error && !r.agent_ws)) {
@@ -546,11 +560,19 @@
 			}
 			if (r.mode === 'local') {
 				note(T('Local relay is a test path; both sockets must reach the same House worker. Give the agent this pass as its grant.'));
+				connect(r.viewer_ws, r.mode);
+				return;
+			}
+			// Production: the switch only rendezvous'; the desktop rides a WebRTC
+			// data channel that this viewer offers (02_webrtc.js).
+			if (window.jawnosRemoteWebrtc && window.jawnosRemoteWebrtc.start) {
+				note(T('The switch is the rendezvous; the desktop rides a WebRTC data channel.'));
+				R.webrtc = window.jawnosRemoteWebrtc.start(r, viewerApi);
 			}
 			else {
-				note(T('The deployed switch relays signaling only, not the desktop wire. Use the local test relay for a working picture and input.'));
+				note(T('The WebRTC transport is not loaded; this room is signaling only.'));
+				connect(r.viewer_ws, r.mode);
 			}
-			connect(r.viewer_ws, r.mode);
 		}).fail(function () {
 			setStatus(T('The House did not answer.'));
 		});
@@ -641,6 +663,30 @@
 		});
 		window.addEventListener('beforeunload', function () { tearDown(true); });
 	}
+
+	// A transport closes on its own (ICE failure, bye, the 15 s limit). Clean
+	// the local view without sending anything back down a dead channel.
+	function transportClosed() {
+		R.on = false;
+		R.live = false;
+		stopTimers();
+		clipboardReady(false);
+		editableInput(byId('remote_stop'), false);
+	}
+
+	// The seam the WebRTC part (02_webrtc.js) uses: the viewer keeps its own
+	// onMessage/drawFrame and exposes them, rather than the transport re-parsing
+	// the contract. state is shared so signaling can name the room and agent.
+	var viewerApi = {
+		deliver: function (text) { onMessage(text); },
+		drawFrame: function (buf) { drawFrame(buf); },
+		state: R,
+		status: setStatus,
+		note: note,
+		T: T,
+		closed: transportClosed
+	};
+	if (typeof window !== 'undefined') { window.jawnosRemoteViewer = viewerApi; }
 
 	$(function () {
 		bind();

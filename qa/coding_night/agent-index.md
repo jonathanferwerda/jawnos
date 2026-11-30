@@ -52,7 +52,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - power (topic power): 5 file(s), 11 route(s)
 - process_monitor (topic process_monitor): 2 file(s), 2 route(s)
 - relational (topic relational): 2 file(s), 9 route(s)
-- remote (topic remote): 3 file(s), 4 route(s)
+- remote (topic remote): 4 file(s), 4 route(s)
 - scan (topic scan): 2 file(s), 19 route(s)
 - search (topic search): 2 file(s), 17 route(s)
 - security (topic security): 10 file(s), 48 route(s)

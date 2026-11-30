@@ -76,8 +76,13 @@ like($template, qr/subs::ui\(/, 'the template text goes through the translation 
 my $js = js_source('public/js/manager/remote.js');
 my $part = "$root/public/js/manager/remote/01_viewer_iife.js";
 ok(-f $part, 'the viewer script has its IIFE part');
+my $webrtc = "$root/public/js/manager/remote/02_webrtc.js";
+ok(-f $webrtc, 'the viewer has a WebRTC transport part');
 like(read_file("$root/public/js/manager/remote.js"), qr/\[\[js-split\]\]/, 'the index carries a split manifest');
 like(read_file("$root/public/js/manager/remote.js"), qr/01_viewer_iife\.js/, 'the manifest names the part');
+like(read_file("$root/public/js/manager/remote.js"), qr/02_webrtc\.js/, 'the manifest names the WebRTC part');
+like($js, qr/jawnosRemoteWebrtc/, 'the viewer calls the WebRTC transport seam');
+like($js, qr/jawnos-remote/, 'the WebRTC channel is labelled jawnos-remote');
 
 like($js, qr/FRAME_MAGIC = 0x4D564944/, 'the decoder names the DIVM little-endian magic');
 like($js, qr/getUint32\(0, true\)/, 'the magic is read at offset 0, little-endian');
@@ -111,12 +116,14 @@ like($js, qr/t: 'release'/, 'release is sent before the session ends');
 my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;
 SKIP: {
-	skip 'node is not installed', 3 unless $node && -x $node;
+	skip 'node is not installed', 4 unless $node && -x $node;
 	my $part_rc = system($node, '--check', $part);
 	is($part_rc, 0, 'the viewer IIFE parses');
+	my $webrtc_rc = system($node, '--check', $webrtc);
+	is($webrtc_rc, 0, 'the WebRTC part parses');
 	my $index_rc = system($node, '--check', "$root/public/js/manager/remote.js");
 	is($index_rc, 0, 'the viewer index parses');
-	my $concat = read_file("$root/public/js/manager/remote.js") . "\n" . read_file($part);
+	my $concat = read_file("$root/public/js/manager/remote.js") . "\n" . read_file($part) . "\n" . read_file($webrtc);
 	my ($fh, $tmp) = tempfile(SUFFIX => '.js', UNLINK => 1);
 	print $fh $concat;
 	close $fh;
