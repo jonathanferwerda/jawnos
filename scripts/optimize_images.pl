@@ -33,6 +33,9 @@
 #       The app serves it to a browser that accepts image/webp, so the reference
 #       (the PNG) never changes and a lossless encode cannot move a pixel. A
 #       fresh sidecar is skipped unless --force; --report shows the per-file win.
+#   perl scripts/optimize_images.pl --webp-cache DIR --webp-cache-only
+#       refresh only the mirror: no PNG is decoded or rewritten, so a pull hook
+#       pays a stat per image instead of an ImageMagick run.
 #
 # Paths default to public/images public/icons public/radar. --paths may be
 # repeated, or followed by several directories or PNG files. Only .png files
@@ -52,18 +55,20 @@ use File::Temp qw(tempfile);
 use File::Path qw(make_path);
 use File::Basename qw(dirname);
 use File::Spec;
+use File::Slurp qw(read_file write_file);
+use Digest::MD5 qw(md5_hex);
 use Cwd qw(getcwd);
 use Getopt::Long qw(GetOptions);
 use POSIX qw(WNOHANG);
 use Time::HiRes qw(sleep time);
 
-my (@paths, $min_bytes, $timeout, $report, $quiet, $write, $lossy, $webp, $strip_all, $webp_cache, $force, $root);
+my (@paths, $min_bytes, $timeout, $report, $quiet, $write, $lossy, $webp, $strip_all, $webp_cache, $webp_cache_only, $force, $root);
 $min_bytes = 1024;
 $timeout    = 60;
 $root       = "$FindBin::Bin/..";
 my $usage = "usage: perl scripts/optimize_images.pl [--paths DIR...] [--min-bytes N]\n"
 	. "       [--report] [--quiet] [--write] [--lossy] [--webp] [--strip-all]\n"
-	. "       [--webp-cache DIR] [--force] [--root DIR] [--timeout N]\n";
+	. "       [--webp-cache DIR] [--webp-cache-only] [--force] [--root DIR] [--timeout N]\n";
 my $ok = GetOptions(
 	'paths=s@'   => \@paths,
 	'min-bytes=i' => \$min_bytes,
@@ -74,12 +79,15 @@ my $ok = GetOptions(
 	'webp'       => \$webp,
 	'strip-all'  => \$strip_all,
 	'webp-cache=s' => \$webp_cache,
+	'webp-cache-only' => \$webp_cache_only,
 	'force'      => \$force,
 	'root=s'     => \$root,
 	'timeout=i'  => \$timeout,
 	'help|h'     => sub { print $usage; exit 0 },
 );
 die $usage unless $ok;
+die "--webp-cache-only needs --webp-cache DIR\n"
+	if $webp_cache_only && !(defined $webp_cache && length $webp_cache);
 
 # Default paths are repository-relative, so run where the other scripts run.
 $root = File::Spec->rel2abs($root);
@@ -158,50 +166,55 @@ push @png_flags, ('-colors', '256') if $lossy;
 for my $file (@files) {
 	my ($size, $mtime) = (stat $file)[7, 9];
 	next unless defined $size && $size >= $min_bytes;
-	$considered++;
-	$raw_bytes += $size;
 
-	my $candidate = encode($file, '.png', undef, @png_flags);
-	if ($candidate->{'error'}) {
-		warn "skip $file: $candidate->{'error'}\n";
-		$failed++;
-		$new_bytes += $size;
-		next;
-	}
-	my $candidate_size = $candidate->{'size'};
-	my $valid = png_magic($candidate->{'path'});
-	my $better = $valid && $candidate_size < $size;
+	# --webp-cache-only refreshes the mirror and skips the PNG pass entirely:
+	# a pull hook must not decode 4,000 images to learn that none moved.
+	if (!$webp_cache_only) {
+		$considered++;
+		$raw_bytes += $size;
 
-	if ($better) {
-		if ($write) {
-			if (install($candidate->{'path'}, $file, $file)) {
+		my $candidate = encode($file, '.png', undef, @png_flags);
+		if ($candidate->{'error'}) {
+			warn "skip $file: $candidate->{'error'}\n";
+			$failed++;
+			$new_bytes += $size;
+			next;
+		}
+		my $candidate_size = $candidate->{'size'};
+		my $valid = png_magic($candidate->{'path'});
+		my $better = $valid && $candidate_size < $size;
+
+		if ($better) {
+			if ($write) {
+				if (install($candidate->{'path'}, $file, $file)) {
+					$improved++;
+					$new_bytes += $candidate_size;
+				} else {
+					$failed++;
+					$new_bytes += $size;
+				}
+			} else {
 				$improved++;
 				$new_bytes += $candidate_size;
-			} else {
-				$failed++;
-				$new_bytes += $size;
+				unlink $candidate->{'path'};
 			}
 		} else {
-			$improved++;
-			$new_bytes += $candidate_size;
+			$new_bytes += $size;
 			unlink $candidate->{'path'};
+			unless ($valid) {
+				warn "skip $file: candidate is not a PNG\n";
+				$failed++;
+			}
 		}
-	} else {
-		$new_bytes += $size;
-		unlink $candidate->{'path'};
-		unless ($valid) {
-			warn "skip $file: candidate is not a PNG\n";
-			$failed++;
-		}
-	}
 
-	if ($report && !$quiet) {
-		if ($better) {
-			printf "%s\t%d -> %d\t%d saved\t%.1f%%\n",
-				$file, $size, $candidate_size, $size - $candidate_size,
-				$size ? 100 * ($size - $candidate_size) / $size : 0;
-		} elsif ($valid) {
-			printf "%s\t%d\tunchanged\n", $file, $size;
+		if ($report && !$quiet) {
+			if ($better) {
+				printf "%s\t%d -> %d\t%d saved\t%.1f%%\n",
+					$file, $size, $candidate_size, $size - $candidate_size,
+					$size ? 100 * ($size - $candidate_size) / $size : 0;
+			} elsif ($valid) {
+				printf "%s\t%d\tunchanged\n", $file, $size;
+			}
 		}
 	}
 
@@ -245,8 +258,22 @@ for my $file (@files) {
 	if (defined $webp_cache && length $webp_cache) {
 		my $rel = File::Spec->abs2rel(File::Spec->rel2abs($file), $root);
 		my $target = "$webp_cache/$rel.webp";
-		my ($target_mtime) = (-f $target) ? (stat $target)[9] : ();
-		if (!$force && defined $target_mtime && defined $mtime && $target_mtime >= $mtime) {
+		my $sig = "$target.sig";
+		# A checkout moves mtimes but not bytes. The fingerprint is the source's
+		# content, so a pull that touched no art keeps every sidecar; on a keep
+		# the sidecar's clock is moved with the source, because the runtime's
+		# only guard is an mtime comparison.
+		my ($current_mtime) = (stat $file)[9];
+		$mtime = $current_mtime if defined $current_mtime;
+		my $fingerprint = source_fingerprint($file);
+		my $stored = -s $sig ? (eval { read_file($sig) } // '') : '';
+		$stored =~ s/\s+\z// if defined $stored;
+		my ($target_size, $target_mtime) = (-f $target) ? (stat $target)[7, 9] : ();
+		if (!$force && $target_size && length $fingerprint
+			&& defined $stored && $stored eq $fingerprint) {
+			if (defined $mtime && (!defined $target_mtime || $target_mtime < $mtime)) {
+				utime($mtime, $mtime, $target);
+			}
 			$webp_cache_kept++;
 		}
 		else {
@@ -262,11 +289,16 @@ for my $file (@files) {
 			}
 			elsif ($w->{'size'} >= $size) {
 				unlink $w->{'path'};
+				# The candidate would grow, and any old sidecar is for older bytes:
+				# drop both so the runtime falls back to the PNG.
+				unlink $target;
+				unlink $sig;
 				$webp_cache_kept++;
 			}
 			else {
 				my $wsize = $w->{'size'};
 				if (install($w->{'path'}, $target, $file)) {
+					eval { write_file($sig, $fingerprint . "\n") };
 					$webp_cache_made++;
 					$webp_cache_bytes += $wsize;
 				}
@@ -278,15 +310,17 @@ for my $file (@files) {
 }
 
 unless ($quiet) {
-	my $saved = $raw_bytes - $new_bytes;
-	printf "files considered: %d\n", $considered;
-	printf "files improved: %d%s\n", $improved, $write ? '' : ' (would be)';
-	printf "raw bytes: %d\n", $raw_bytes;
-	printf "new bytes: %d\n", $new_bytes;
-	printf "bytes saved: %d\n", $saved;
-	printf "percent: %.2f%%\n", $raw_bytes ? 100 * $saved / $raw_bytes : 0;
-	if ($webp) {
-		printf "webp files: %d%s, %d bytes\n", $webp_made, $write ? '' : ' (would be)', $webp_bytes;
+	if (!$webp_cache_only) {
+		my $saved = $raw_bytes - $new_bytes;
+		printf "files considered: %d\n", $considered;
+		printf "files improved: %d%s\n", $improved, $write ? '' : ' (would be)';
+		printf "raw bytes: %d\n", $raw_bytes;
+		printf "new bytes: %d\n", $new_bytes;
+		printf "bytes saved: %d\n", $saved;
+		printf "percent: %.2f%%\n", $raw_bytes ? 100 * $saved / $raw_bytes : 0;
+		if ($webp) {
+			printf "webp files: %d%s, %d bytes\n", $webp_made, $write ? '' : ' (would be)', $webp_bytes;
+		}
 	}
 	if (defined $webp_cache && length $webp_cache) {
 		printf "webp cache: %d, %d bytes", $webp_cache_made, $webp_cache_bytes;
@@ -294,9 +328,11 @@ unless ($quiet) {
 		print "\n";
 	}
 	printf "failed: %d\n", $failed if $failed;
-	if (!$write) { print "report only; pass --write to replace the files\n" }
-	elsif ($lossy) { print "lossy pass complete; the affected pixels were quantised to 256 colours\n" }
-	elsif ($webp) { print "the PNGs are still what the templates reference; the .webp files are unused for now\n" }
+	if (!$webp_cache_only) {
+		if (!$write) { print "report only; pass --write to replace the files\n" }
+		elsif ($lossy) { print "lossy pass complete; the affected pixels were quantised to 256 colours\n" }
+		elsif ($webp) { print "the PNGs are still what the templates reference; the .webp files are unused for now\n" }
+	}
 }
 
 # Encode IN to a temp file in IN's own directory, so the install rename stays on
@@ -394,6 +430,19 @@ sub webp_magic {
 	return defined $got && $got == 12
 		&& substr($buf, 0, 4) eq 'RIFF'
 		&& substr($buf, 8, 4) eq 'WEBP' ? 1 : 0;
+}
+
+# The cache's freshness key. A checkout rewrites mtimes, so an mtime compare
+# re-encodes art whose bytes did not move; a content digest is a read, not an
+# ImageMagick run. An unreadable source returns '' and forces a re-encode.
+sub source_fingerprint {
+	my ($path) = @_;
+	open(my $fh, '<:raw', $path) or return '';
+	local $/;
+	my $bytes = <$fh>;
+	close $fh;
+	return '' unless defined $bytes;
+	return length($bytes) . ':' . md5_hex($bytes);
 }
 
 # Move the candidate into place, keeping the mode of the file it replaces (for

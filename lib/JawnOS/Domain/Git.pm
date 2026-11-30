@@ -198,6 +198,29 @@ sub git_watcher_check {
 			close $fh;
 		}
 	}
+	# The image representation cache is optional: it is a per-machine mirror
+	# under ~/.president/asset_webp, and the first sweep over the inventory is
+	# minutes of ImageMagick. JAWNOS_WEBP_REFRESH=1 opts a pull into refreshing
+	# only the images whose sidecar is missing or older; a pull that touched no
+	# art costs one stat per image, not an encode.
+	if ( ($ENV{'JAWNOS_WEBP_REFRESH'} // '') =~ /^(?:1|yes|true)$/i
+		&& -f './scripts/optimize_images.pl' ) {
+		my $webp_dir = &subs::home('~/.president/asset_webp');
+		my $webp_pid = open(my $webp_fh, '-|', $^X, './scripts/optimize_images.pl',
+			'--webp-cache', $webp_dir, '--webp-cache-only');
+		if ($webp_pid) {
+			my @webp_out = <$webp_fh>;
+			close $webp_fh;
+			my ($webp_line) = reverse grep { /\S/ } @webp_out;
+			if ($subs::logfile && defined $webp_line) {
+				chomp $webp_line;
+				$webp_line =~ s/^webp cache:\s*//;
+				open(my $fh, '>>', $subs::logfile);
+				print $fh &subs::rightNow() . " webp cache: $webp_line\n";
+				close $fh;
+			}
+		}
+	}
 	my $after_commit = `git rev-parse --short HEAD 2>/dev/null`;
 	chomp $after_commit;
 	my $from = substr($before, 0, 10);

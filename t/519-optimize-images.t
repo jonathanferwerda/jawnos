@@ -129,6 +129,54 @@ my $before_size = length $before;
 	is($rc, 0, 'the second cache run exits 0');
 	is((stat $sidecar)[9], $mtime, 'a fresh sidecar is kept without --force');
 	like($out, qr/1 kept/, 'and the summary says so');
+
+	# A checkout moves the source's mtime without changing its bytes. The
+	# content fingerprint keeps the sidecar and moves its clock with the source,
+	# so the runtime's mtime guard keeps serving it instead of the PNG.
+	my $checkout = (stat $src)[9] + 100;
+	utime($checkout, $checkout, $src);
+	my $sidecar_before = read_file($sidecar, binmode => ':raw');
+	($rc, $out, $err) = run_script(
+		'--root', $proj, '--paths', 'public/images', '--min-bytes', '1',
+		'--webp-cache', $cache, '--webp-cache-only',
+	);
+	is($rc, 0, 'the mtime-only run exits 0');
+	like($out, qr/1 kept/, 'the content fingerprint keeps the sidecar');
+	is(read_file($sidecar, binmode => ':raw'), $sidecar_before,
+		'and its bytes are not re-encoded');
+	cmp_ok((stat $sidecar)[9], '>=', (stat $src)[9],
+		'and its clock moved with the source');
+
+	# A changed image is re-encoded.
+	my $changed = system(
+		$generator, '-size', '32x32', 'gradient:red-blue',
+		'-define', 'png:compression-level=0', $src,
+	);
+	is($changed, 0, 'the changed fixture PNG is generated');
+	($rc, $out, $err) = run_script(
+		'--root', $proj, '--paths', 'public/images', '--min-bytes', '1',
+		'--webp-cache', $cache, '--webp-cache-only',
+	);
+	is($rc, 0, 'the changed-image run exits 0');
+	like($out, qr/^webp cache: 1\b/m, 'the changed image is re-encoded');
+	unlike($out, qr/1 kept/, 'and the old sidecar is not kept');
+	isnt(read_file($sidecar, binmode => ':raw'), $sidecar_before,
+		'the sidecar bytes changed');
+
+	# --webp-cache-only is the pull-hook path: refresh the mirror, skip the PNG
+	# decode pass entirely (a stat per image, not an ImageMagick run).
+	unlink $sidecar;
+	my $png_only_before = read_file($src, binmode => ':raw');
+	($rc, $out, $err) = run_script(
+		'--root', $proj, '--paths', 'public/images', '--min-bytes', '1',
+		'--webp-cache', $cache, '--webp-cache-only',
+	);
+	is($rc, 0, 'the cache-only run exits 0') or diag($err);
+	ok(-s $sidecar, 'cache-only writes a missing sidecar');
+	is(read_file($src, binmode => ':raw'), $png_only_before,
+		'cache-only never touches the PNG');
+	like($out, qr/^webp cache: 1\b/m, 'the cache summary is printed');
+	unlike($out, qr/^files considered:/m, 'the PNG pass is skipped');
 }
 
 done_testing();
