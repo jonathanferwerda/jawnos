@@ -527,10 +527,12 @@ impl BroadcastSink {
             match self.listener.accept() {
                 Ok((stream, _)) => {
                     let _ = stream.set_nodelay(true);
-                    // A viewer that cannot take the frame now is dropped, not
-                    // allowed to delay the graph or the other viewers. A
-                    // partial write is safe: that viewer is removed below.
-                    let _ = stream.set_nonblocking(true);
+                    // A local viewer can be briefly busy (the manager opening a
+                    // remote peer, for one), so give the socket a bounded time
+                    // to take the frame instead of dropping it on the first
+                    // WouldBlock. A genuinely stalled viewer still times out
+                    // and is removed below.
+                    let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
                     self.clients.push(stream);
                 }
                 // A transient accept failure (a peer that vanished before the
