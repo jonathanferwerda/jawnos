@@ -54,7 +54,7 @@ ok(defined $keepalive_ms, 'the viewer names a keepalive interval');
 is($keepalive_ms, 30000, 'the keepalive interval is 30 s');
 ok(defined $keepalive_ms && $keepalive_ms > 0 && $keepalive_ms < 120000,
 	'the keepalive stays under the 120 s switch idle timeout');
-like($js, qr/type: 'video', want: false/, 'the keepalive is a valid relayed `video` no-op');
+like($js, qr/type: 'video', want: 'off'/, 'the keepalive is a valid relayed `video` no-op');
 unlike($js, qr/roomKeepalive[\s\S]{0,200}type: '(?:offer|answer|ice|bye)'/,
 	'the keepalive never renegotiates or tears down');
 like($js, qr/W\.keepalive = setInterval\(roomKeepalive, KEEPALIVE_MS\)/,

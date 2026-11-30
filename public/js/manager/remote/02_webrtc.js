@@ -225,11 +225,11 @@
 
 	// The room socket carries signaling only, so once the data channel is live
 	// neither side speaks on it and the switch would close it after two idle
-	// minutes. `video` with `want:false` is one of the six relayed kinds, names
-	// no media action, and the agent ignores it; `to` the agent when its jti is
-	// known so the frame reaches (and refreshes) that one socket.
+	// minutes. `video` with `want:'off'` is one of the six relayed kinds, names
+	// no media action, and the switch accepts `on`/`off`; `to` the agent when its
+	// jti is known so the frame reaches (and refreshes) that one socket.
 	function roomKeepalive() {
-		var envelope = { type: 'video', want: false };
+		var envelope = { type: 'video', want: 'off' };
 		if (W.agentJti) { envelope.to = W.agentJti; }
 		roomSend(envelope);
 	}

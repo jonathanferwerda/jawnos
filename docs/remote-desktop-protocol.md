@@ -280,8 +280,8 @@ unchanged; this section is how §2–§6 travel in production.
   (`remote/agent/TRANSPORT.md` §2), so both sides keep it alive. The agent sends
   a WebSocket `Ping` every 30 s; the switch's `Pong` is ordinary traffic and
   does not change the 120 s idle rule. A browser cannot send a protocol `Ping`,
-  so the viewer sends `{"type":"video","want":false}` every 30 s instead —
-  `video` is a relayed kind, `want` names no media action, and the agent ignores
+  so the viewer sends `{"type":"video","want":"off"}` every 30 s instead —
+  `video` is a relayed kind, `want` names no media action, the switch accepts on/off, and the agent ignores
   it. `to` names the agent's jti when known, so the no-op reaches only it.
 
 ### 10.2 The channel
