@@ -703,7 +703,9 @@ sub _candidate_viable {
 	# lists is not called, however recently the role named it.
 	if ($provider eq 'ollama_remote') {
 		my ($device, $bare) = $model =~ /^\@([^\/]+)\/(.+)$/;
-		my $advert = $device ? $ctx->{'adverts'}->{$device} : undef;
+		# A device may be named with any casing (the picker uses the remote_machines
+		# hostname as stored), so fall back to its lowercase form.
+		my $advert = $device ? ($ctx->{'adverts'}->{$device} || $ctx->{'adverts'}->{ lc $device }) : undef;
 		return (0, $device . ' has not advertised') unless $advert;
 		return (0, $device . ' does not list ' . $bare)
 			unless _lists_model($advert->{'abilities'}, $bare);
@@ -763,6 +765,25 @@ sub _choice_context {
 	my %adverts;
 	foreach my $advert ( @{ advert_list() } ) {
 		$adverts{ $advert->{'signatorial'} } = $advert;
+		# The advert carries the peer's own uname too, so @<uname>/... reaches it.
+		my $host = $advert->{'abilities'}->{'hostname'};
+		next unless defined $host && length $host;
+		$adverts{$host} = $advert unless exists $adverts{$host};
+		$adverts{ lc $host } = $advert unless exists $adverts{ lc $host };
+	}
+	# The picker names a peer by remote_machines.hostname (or name), while the
+	# advert is keyed by signatorial. Read the rows once and index each advert
+	# under the names the picker stores, so a chosen @<host>/<model> is a pin.
+	my $rows = eval { &subs::db_select('remote_machines')->hashes } || [];
+	foreach my $rm ( @{$rows} ) {
+		my $sig = $rm->{'signatorial'} || '';
+		my $advert = $sig ? $adverts{$sig} : undef;
+		next unless $advert;
+		foreach my $key ( $rm->{'hostname'}, $rm->{'name'} ) {
+			next unless defined $key && length $key;
+			$adverts{$key} = $advert unless exists $adverts{$key};
+			$adverts{ lc $key } = $advert unless exists $adverts{ lc $key };
+		}
 	}
 	my %keys;
 	my @names = eval { &subs::ai_key_settings() };
