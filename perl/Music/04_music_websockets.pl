@@ -370,6 +370,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		id      => '',
 		spec    => undef,
 		time    => 0,
+		port    => 0,
 		started => 0,
 		closed  => 0,
 		gen     => 0,
@@ -405,6 +406,20 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		}
 	};
 
+	# One `stream` frame names the current run and its song start. The browser
+	# resets its MediaSource on it, so an in-place seek sends it before the new
+	# bytes are dialled rather than after the relay is up.
+	my $announce_stream = sub {
+		$st->{'id'} = &subs::random_string_creator(20);
+		$reply->({
+			type   => 'stream',
+			stream => $st->{'id'},
+			start  => 0 + $st->{'time'},
+			format => 'fmp4',
+			codec  => 'avc1.42C01F',
+		});
+	};
+
 	# Only the engine this route started is its to stop. A Studio run stopped
 	# by the busy check was already stopped before this flag was set.
 	my $stop_engine = sub {
@@ -427,8 +442,11 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# event-driven and each read is handed on as it arrives, exact bytes and
 	# all. A stalled browser loses bytes rather than growing this worker.
 	$open_stream = sub {
-		my ($gen, $port) = @_;
+		my ($gen, $port, $announce) = @_;
 		return if $st->{'closed'} || $gen != $st->{'gen'} || $st->{'stream'} || !$port;
+		# The sink keeps its listener bound across a client drop, so the port is
+		# remembered and an in-place seek can re-dial it without a status poll.
+		$st->{'port'} = $port;
 		Mojo::IOLoop->client({host => '127.0.0.1', port => $port}, sub {
 			my ($loop, $err, $stream) = @_;
 			if ($err || !$stream) {
@@ -458,14 +476,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				$stop_engine->();
 				eval { $c->finish; };
 			});
-			$st->{'id'} = &subs::random_string_creator(20);
-			$reply->({
-				type   => 'stream',
-				stream => $st->{'id'},
-				start  => 0 + $st->{'time'},
-				format => 'fmp4',
-				codec  => 'avc1.42C01F',
-			});
+			$announce_stream->() if $announce;
 		});
 	};
 
@@ -475,7 +486,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		my ($gen, $tries) = @_;
 		return if $st->{'closed'} || $gen != $st->{'gen'} || $st->{'stream'};
 		my $port = studio_video_stream_port(&JawnOS::Video::Engine::video_engine_status());
-		if ($port) { $open_stream->($gen, $port); return; }
+		if ($port) { $open_stream->($gen, $port, 1); return; }
 		if ($tries >= $Manager::studio_video_poll_tries) {
 			$fail->('the video stream is not running');
 			return;
@@ -484,24 +495,22 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	};
 
 	# A running Music run seeks in place: the engine stores the request and its
-	# worker applies it before the next frame, so the decoder and encoder stay
-	# up. Only this route's loopback is dropped and re-dialed, which makes the
-	# sink start a fresh fragment at the new position; the reply carries the new
-	# `start` so the browser rebases a new source buffer on it. Returns false
-	# when the engine is not a running Music stream, leaving the caller to take
-	# the full plan/seek/start rebuild.
+	# worker applies it before the next frame, so the decoder keeps running. The
+	# sink's listener stays bound across the client drop, so the remembered port
+	# is re-dialled at once - no status poll - and the `stream` reply goes out
+	# before the new bytes so the browser can reset its source first. Returns
+	# false when this route did not start the run or never learned its port,
+	# leaving the caller to take the full plan/seek/start rebuild.
 	my $seek_in_place = sub {
 		my ($time) = @_;
-		return 0 unless $st->{'started'} && !$st->{'closed'};
-		my $status = &JawnOS::Video::Engine::video_engine_status();
-		return 0 unless ref $status eq 'HASH' && $status->{'ok'} && $status->{'running'};
-		return 0 unless studio_video_has_stream_sink($status);
+		return 0 unless $st->{'started'} && !$st->{'closed'} && $st->{'port'};
+		my $seek = &JawnOS::Video::Engine::video_engine_seek(int($time * 48000), 48000);
+		return 0 unless ref $seek eq 'HASH' && $seek->{'ok'};
 		my $gen = ++$st->{'gen'};
 		$close_stream->();
 		$st->{'time'} = $time;
-		my $seek = &JawnOS::Video::Engine::video_engine_seek(int($time * 48000), 48000);
-		return 0 unless ref $seek eq 'HASH' && $seek->{'ok'};
-		$poll_stream->($gen, 0);
+		$announce_stream->();
+		$open_stream->($gen, $st->{'port'}, 0);
 		return 1;
 	};
 

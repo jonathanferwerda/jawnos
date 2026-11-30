@@ -406,9 +406,9 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		is($now[-1]{'start'}, 30, 'with the new playhead');
 
 		my @actions = engine_actions($log);
-		is_deeply([ @actions[5 .. 7] ],
-			[qw(status seek status)],
-			'a seek seeks the running worker in place and polls the same sink, with no stop or replan');
+		is_deeply([ @actions[5 .. 5] ],
+			[qw(seek)],
+			'a seek seeks the running worker in place, with no status poll, stop or replan');
 		my @seeks = grep { ($_->{'action'} // '') eq 'seek' } engine_requests($log);
 		is($seeks[-1]{'master_sample'}, 1440000, 'the in-place seek goes to int(30 * 48000)');
 

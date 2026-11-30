@@ -80,8 +80,17 @@ like($mse, qr/function musicVideoMseAnchor\(\)/, 'there is a stream-start anchor
 like($mse, qr/m\.resume = !!\(v && !v\.paused && !v\.ended\)/, 'the anchor remembers whether the sound was playing');
 like($mse, qr/v\.currentTime = t/, 'the anchor places the sound at the stream start');
 like($mse, qr/m\.overlay\.currentTime = t/, 'and the picture on the same start');
-like($mse, qr/if \(m\.anchoring && Math\.abs\(\(v\.currentTime \|\| 0\) - \(m\.start \|\| 0\)\) < 0\.05\)/,
+like($mse, qr/if \(m\.anchoring && Math\.abs\(\(v\.currentTime \|\| 0\) - \(m\.anchor_time \|\| 0\)\) < 0\.05\)/,
 	'the anchor\'s own seek is not mistaken for a person\'s seek');
+like($mse, qr/m\.anchor_time = t;/, 'the anchor records the frame time it used');
+like($mse, qr/function musicVideoMseStartTime\(\)/, 'a helper finds the buffered start');
+like($mse, qr/if \(b && b\.length > 0\) \{ return b\.start\(0\); \}/,
+	'it reads the first buffered range, not the requested start');
+like($mse, qr/function musicVideoMseSeekToBuffered\(\)/, 'a helper parks the picture on the data');
+like($mse, qr/m\.overlay\.currentTime = at;/, 'the picture is moved onto the buffered start');
+like($mse, qr/function musicVideoMseAnchorIfReady\(\)/, 'the anchor runs only when a frame is ready');
+like($mse, qr/try \{ m\.overlay\.currentTime = m\.start \|\| 0; \} catch \(e\) \{\}/,
+	'the fresh source parks at the stream start at sourceopen');
 like($mse, qr/Math\.abs\(diff\) > 0\.04/, 'jitter beyond 40 ms is corrected');
 like($mse, qr/m\.overlay\.playbackRate = base \* \(diff < 0 \? 1\.05 : 0\.95\)/,
 	'the jitter correction nudges the muted picture, never the sound');
@@ -154,7 +163,8 @@ function FakeEl(tag) {
 	this.attrs = {};
 	this.style = { cssText: '' };
 	this.listeners = {};
-	this.currentTime = 0;
+	this._currentTime = 0;
+	this.bufferedRanges = [];
 	this.paused = true;
 	this.ended = false;
 	this.readyState = 0;
@@ -163,9 +173,43 @@ function FakeEl(tag) {
 	this.videoHeight = 0;
 	this.muted = false;
 	this.defaultMuted = false;
-	this.src = '';
+	this._src = '';
 	this._inDoc = true;
 }
+// currentTime and buffered are the truth; readyState is derived from whether
+// currentTime sits inside an appended range, the way a browser derives it.
+// Nothing in the harness may assign readyState by hand.
+Object.defineProperty(FakeEl.prototype, 'currentTime', {
+	get: function() { return this._currentTime || 0; },
+	set: function(value) { this._currentTime = Number(value) || 0; this._refreshReady(); }
+});
+Object.defineProperty(FakeEl.prototype, 'buffered', {
+	get: function() {
+		var ranges = this.bufferedRanges;
+		return {
+			length: ranges.length,
+			start: function(i) { return ranges[i][0]; },
+			end: function(i) { return ranges[i][1]; }
+		};
+	}
+});
+Object.defineProperty(FakeEl.prototype, 'src', {
+	get: function() { return this._src; },
+	set: function(value) {
+		this._src = String(value || '');
+		var ms = urlToMs[this._src];
+		if (ms) { ms._element = this; }
+	}
+});
+FakeEl.prototype._refreshReady = function() {
+	var ranges = this.bufferedRanges || [];
+	if (!ranges.length) { this.readyState = 0; return; }
+	var t = this._currentTime || 0;
+	for (var i = 0; i < ranges.length; i++) {
+		if (t >= ranges[i][0] && t < ranges[i][1]) { this.readyState = 4; return; }
+	}
+	this.readyState = 1;
+};
 FakeEl.prototype.setAttribute = function(k, v) {
 	this.attrs[k] = String(v);
 	if (k === 'class') { this.className = String(v); }
@@ -220,7 +264,11 @@ FakeEl.prototype.removeChild = function(node) {
 };
 FakeEl.prototype.play = function() { this.paused = false; return Promise.resolve(); };
 FakeEl.prototype.pause = function() { this.paused = true; };
-FakeEl.prototype.load = function() {};
+FakeEl.prototype.load = function() {
+	this._currentTime = 0;
+	this.bufferedRanges = [];
+	this.readyState = 0;
+};
 
 function FakeDocument() { this.all = []; this.listeners = {}; }
 FakeDocument.prototype.createElement = function(tag) {
@@ -245,9 +293,12 @@ function FakeSourceBuffer(codec) {
 	this.codec = codec;
 	this.mode = '';
 	this.updating = false;
+	this.timestampOffset = 0;
 	this.appended = [];
 	this.removed = [];
 	this.listeners = {};
+	this._ranges = [];
+	this._element = null;
 }
 FakeSourceBuffer.prototype.addEventListener = FakeEl.prototype.addEventListener;
 FakeSourceBuffer.prototype.removeEventListener = FakeEl.prototype.removeEventListener;
@@ -255,6 +306,17 @@ FakeSourceBuffer.prototype.dispatch = FakeEl.prototype.dispatch;
 FakeSourceBuffer.prototype.appendBuffer = function(chunk) {
 	this.appended.push(chunk);
 	this.updating = true;
+	// One appended fragment extends the buffered range, shifted by the
+	// SourceBuffer's timestampOffset, so the element's readyState follows.
+	var start = this.timestampOffset || 0;
+	var end = start + 0.25;
+	var last = this._ranges[this._ranges.length - 1];
+	if (last && start <= last[1] + 0.001) { last[1] = Math.max(last[1], end); }
+	else { this._ranges.push([start, end]); }
+	if (this._element) {
+		this._element.bufferedRanges = this._ranges;
+		this._element._refreshReady();
+	}
 };
 FakeSourceBuffer.prototype.remove = function(a, b) { this.removed.push([a, b]); };
 
@@ -263,6 +325,7 @@ function FakeMediaSource() {
 	this.listeners = {};
 	this.sb = null;
 	this.ended = false;
+	this._element = null;
 }
 FakeMediaSource.isTypeSupported = function(type) {
 	return /avc1\.42C01F/.test(String(type));
@@ -273,6 +336,7 @@ FakeMediaSource.prototype.dispatch = FakeEl.prototype.dispatch;
 FakeMediaSource.prototype.addSourceBuffer = function(codec) {
 	if (this.readyState !== 'open') { throw new Error('source is not open'); }
 	this.sb = new FakeSourceBuffer(codec);
+	this.sb._element = this._element;
 	return this.sb;
 };
 FakeMediaSource.prototype.endOfStream = function() {
@@ -305,10 +369,11 @@ var window = {
 };
 var location = { protocol: 'https:', host: 'jawn.test:3000' };
 var urlSeq = 0;
+var urlToMs = {};
 var revoked = [];
 var URL = {
-	createObjectURL: function(ms) { return 'blob:test-' + (++urlSeq); },
-	revokeObjectURL: function(u) { revoked.push(u); }
+	createObjectURL: function(ms) { var u = 'blob:test-' + (++urlSeq); urlToMs[u] = ms; return u; },
+	revokeObjectURL: function(u) { revoked.push(u); delete urlToMs[u]; }
 };
 var WebSocket = FakeWebSocket;
 var music_video = { fps: 30, quality: '1080p' };
@@ -346,6 +411,30 @@ JS
 	print $fh $mse, "\n";
 
 	print $fh <<'JS';
+// --- helpers: drive one MSE start, then one append -------------------------
+function mseStartAt(startAt) {
+	musicVideoMseStop();
+	tree.songs[0].type = 'video';
+	v.currentTime = startAt;
+	v.paused = false;
+	v.ended = false;
+	musicVideoMseStart();
+	var sock = sockets[sockets.length - 1];
+	sock.open();
+	sock.message(JSON.stringify({
+		type: 'stream', stream: 's' + startAt, start: startAt, format: 'fmp4', codec: 'avc1.42C01F'
+	}));
+	var ms = music_video_mse.ms;
+	ms.readyState = 'open';
+	ms.dispatch('sourceopen');
+	return { sock: sock, ms: ms };
+}
+function mseAppend(run) {
+	run.sock.message(new ArrayBuffer(4));
+	run.ms.sb.updating = false;
+	run.ms.sb.dispatch('updateend');
+}
+
 // --- start ----------------------------------------------------------------
 musicVideoMseStart();
 is(sockets.length, 1, 'start opens one socket');
@@ -398,7 +487,6 @@ sockets[0].message(chunk);
 is(ms.sb.appended.length, 1, 'a binary chunk is appended');
 ok(ms.sb.appended[0] === chunk, 'the same ArrayBuffer is handed to the SourceBuffer');
 ok(!music_video_mse.anchored, 'nothing is released before data is decoded');
-overlay.readyState = 4;
 ms.sb.updating = false;
 ms.sb.dispatch('updateend');
 ok(music_video_mse.anchored, 'the first decoded fragment anchors the pair');
@@ -434,44 +522,66 @@ v.dispatch('ratechange');
 is(overlay.playbackRate, 1.5, 'rate is mirrored');
 v.playbackRate = 1;
 
-// --- seek: in place, the socket and its reply rebase the source -----------
-var first = sockets[0];
-var sentBefore = first.sent.length;
-v.currentTime = 120;
-v.dispatch('seeked');
-is(sockets.length, 1, 'a seek keeps the live socket');
-is(first.readyState, 1, 'the socket stays open');
-ok(music_video_mse.ms === null, 'the MediaSource is reset for the new start');
-is(overlay.src, '', 'the overlay source is detached');
-var control = JSON.parse(first.sent[sentBefore]);
-is(control.type, 'control', 'the seek is a control message');
-is(control.action, 'seek', 'the action is seek');
-is(control.time, 120, 'the seek carries the song time');
-first.message(JSON.stringify({
-	type: 'stream', stream: 's2', start: 120, format: 'fmp4', codec: 'avc1.42C01F'
-}));
-var ms2 = music_video_mse.ms;
-ok(!!ms2 && ms2 !== ms, 'the seek reply opens a fresh MediaSource on the same socket');
-ok(v.paused, 'the sound is held again until the new fragment decodes');
-ms2.readyState = 'open';
-ms2.dispatch('sourceopen');
-is(ms2.sb && ms2.sb.codec, 'video/mp4; codecs="avc1.42C01F"',
-	'the fresh SourceBuffer uses the full MIME');
-is(ms2.sb && ms2.sb.timestampOffset, 120, 'the fresh SourceBuffer uses the seek start');
-var chunk2 = new ArrayBuffer(4);
-first.message(chunk2);
-is(ms2.sb.appended.length, 1, 'the new run appends after the seek');
-overlay.readyState = 4;
-ms2.sb.updating = false;
-ms2.sb.dispatch('updateend');
-is(overlay.currentTime, 120, 'the pair is re-anchored at the seek start');
+// --- table: the anchor must run at every nonzero start --------------------
+var startCases = [0, 42, 20, 3600];
+for (var si = 0; si < startCases.length; si++) {
+	var startAt = startCases[si];
+	var run = mseStartAt(startAt);
+	var ov = document.getElementById('music_video_mse');
+	var startTag = 'start=' + startAt;
+	is(music_video_mse.anchored, false, startTag + ': held before the first fragment');
+	ok(ov.readyState < 2, startTag + ': no decoded frame before the fragment');
+	mseAppend(run);
+	is(music_video_mse.anchored, true, startTag + ': anchored after the first fragment');
+	is(ov.currentTime, startAt, startTag + ': the picture sits on the start');
+	is(v.currentTime, startAt, startTag + ': the sound sits on the same start');
+	ok(!ov.paused && !v.paused, startTag + ': both play after the anchor');
+}
+
+// --- table: an in-place seek must rebase the pair at the new start --------
+var seekCases = [30, 120, 3600];
+for (var qi = 0; qi < seekCases.length; qi++) {
+	var target = seekCases[qi];
+	var sock = music_video_mse.ws;
+	var ov2 = document.getElementById('music_video_mse');
+	var seekTag = 'seek=' + target;
+	var sockCount = sockets.length;
+	var sentBefore = sock.sent.length;
+	v.currentTime = target;
+	v.dispatch('seeked');
+	is(sockets.length, sockCount, seekTag + ': the live socket is kept');
+	is(sock.readyState, 1, seekTag + ': the socket stays open');
+	ok(music_video_mse.ms === null, seekTag + ': the source is reset');
+	is(ov2.src, '', seekTag + ': the overlay source is detached');
+	is(music_video_mse.anchored, false, seekTag + ': held while the new source builds');
+	var control = JSON.parse(sock.sent[sentBefore]);
+	is(control.type, 'control', seekTag + ': the seek is a control message');
+	is(control.action, 'seek', seekTag + ': the action is seek');
+	is(control.time, target, seekTag + ': it carries the target');
+	sock.message(JSON.stringify({
+		type: 'stream', stream: 'q' + target, start: target, format: 'fmp4', codec: 'avc1.42C01F'
+	}));
+	var ms2 = music_video_mse.ms;
+	ok(!!ms2, seekTag + ': a fresh MediaSource is opened');
+	ok(v.paused, seekTag + ': the sound is held again');
+	ms2.readyState = 'open';
+	ms2.dispatch('sourceopen');
+	is(ms2.sb && ms2.sb.timestampOffset, target, seekTag + ': the fresh SourceBuffer uses the seek start');
+	ok(ov2.readyState < 2, seekTag + ': no decoded frame before the new fragment');
+	mseAppend({ sock: sock, ms: ms2 });
+	is(music_video_mse.anchored, true, seekTag + ': re-anchored after the new fragment');
+	is(ov2.currentTime, target, seekTag + ': the picture sits on the new start');
+	is(v.currentTime, target, seekTag + ': the sound sits on the new start');
+	ok(!ov2.paused && !v.paused, seekTag + ': both play after the rebase');
+}
 
 // --- a server error falls back to the original ----------------------------
-first.message(JSON.stringify({ type: 'error', error: 'engine unavailable' }));
+var live = music_video_mse.ws;
+live.message(JSON.stringify({ type: 'error', error: 'engine unavailable' }));
 is(document.getElementById('music_video_mse'), null, 'a server error removes the overlay');
 is(document.getElementById('video'), v, 'the original #video is left as the fallback');
 ok(!music_video_mse.active, 'the overlay state is cleared');
-is(first.readyState, 3, 'the socket is closed');
+is(live.readyState, 3, 'the socket is closed');
 
 // --- unsupported and audio songs start nothing ----------------------------
 var before = sockets.length;

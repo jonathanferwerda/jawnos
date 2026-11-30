@@ -873,6 +873,34 @@ clock jitter corrected at 4 Hz; if the run still shows a steady offset, the two
 elements do not share a clock owner and the honest next step is a single-element
 or WebCodecs path, not a tighter correction.
 
+**Phase 2 live verification of v0.1.4156 (2026-11-30).** The live run found a
+regression and a remaining miss in the first landed slice, both corrected here.
+
+- *The anchor never ran at a nonzero start.* The overlay was only anchored from
+  `updateend` when `overlay.readyState >= 2`, but with `timestampOffset = start`
+  media time 0 has no data, so the overlay sat at `currentTime = 0`,
+  `readyState = 1`, and the picture froze at every mid-song start and every seek.
+  Only `start = 0` worked. The browser now parks the overlay on the first
+  buffered range (`musicVideoMseStartTime` / `musicVideoMseSeekToBuffered`) at
+  `sourceopen` and again on `updateend`, then anchors when a frame is decodable.
+  The node harness now derives `readyState` from a real buffered range instead of
+  setting it by hand, and carries a start-case table (`0`, `42`, `20`, `3600`);
+  it failed on the pre-fix code for every nonzero start and passes now.
+- *Seek measured 894 ms to the first new fragment,* 1177 ms to first playable and
+  ~1.39 s click-to-playable (gate: under 500 ms). The route had polled engine
+  status after the seek and only then re-dialled. It now remembers the bound
+  stream port when the relay first opens, announces the new `stream`/`start`
+  immediately (so the browser resets MSE while the engine works), and re-dials
+  that exact port with no status poll; it still never stops, replans or re-probes
+  the run. The remaining floor is the engine's own seek (`287 ms`, measured) plus
+  the sink dropping the old client and spawning a fresh ffmpeg: the encoder's
+  spawn-to-first-fragment is ~170-200 ms warm (350 ms cold) measured standalone
+  on this box. That puts the unavoidable floor near 450-550 ms, so the poll is
+  removed but the 500 ms gate may still be open. The live route must be
+  re-measured after this change; the measurement is the same harness, timing the
+  control send to the first appended fragment and to first playable, plus the
+  30-minute drift comparison.
+
 ### Phase 3 — remote broadcast to `remote_machines`
 
 - One encode, many signed sinks. The engine reuses `remote_machines`,

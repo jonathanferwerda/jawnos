@@ -157,20 +157,24 @@ $in_place = '' unless defined $in_place;
 my @seek_contract = (
 	[ 'a seek tries the in-place path before the rebuild',
 		qr/\$seek_in_place->\(\$t\) or \$begin->\(\$t\);/, $ws ],
-	[ 'in-place needs a run this route started',
-		qr/\$st->\{'started'\} && !\$st->\{'closed'\}/, $in_place ],
-	[ 'in-place needs a running engine',
-		qr/\$status->\{'running'\}/, $in_place ],
-	[ 'in-place needs the Music stream sink',
-		qr/studio_video_has_stream_sink\(\$status\)/, $in_place ],
+	[ 'in-place needs a run this route started and a remembered port',
+		qr/\$st->\{'started'\} && !\$st->\{'closed'\} && \$st->\{'port'\}/, $in_place ],
 	[ 'in-place drops only the loopback',
 		qr/\$close_stream->\(\);/, $in_place ],
 	[ 'in-place records the new start for the reply',
 		qr/\$st->\{'time'\} = \$time;/, $in_place ],
 	[ 'in-place seeks the running worker',
 		qr/video_engine_seek\(int\(\$time \* 48000\), 48000\)/, $in_place ],
-	[ 'in-place re-dials the loopback',
-		qr/\$poll_stream->\(\$gen, 0\);/, $in_place ],
+	[ 'in-place announces the new start before dialling',
+		qr/\$announce_stream->\(\);/, $in_place ],
+	[ 'in-place re-dials the remembered port with no announcement',
+		qr/\$open_stream->\(\$gen, \$st->\{'port'\}, 0\)/, $in_place ],
+	[ 'the relay remembers the bound port',
+		qr/\$st->\{'port'\} = \$port;/, $ws ],
+	[ 'the relay announces only when asked',
+		qr/\$announce_stream->\(\) if \$announce;/, $ws ],
+	[ 'the announce frame carries the new start',
+		qr/my \$announce_stream = sub \{.*?start  => 0 \+ \$st->\{'time'\},/s, $ws ],
 );
 
 for my $case (@seek_contract) {
@@ -178,6 +182,7 @@ for my $case (@seek_contract) {
 	like($text, $pattern, $name);
 }
 
+unlike($in_place, qr/video_engine_status/, 'in-place does not poll status');
 unlike($in_place, qr/video_engine_stop/, 'in-place never stops the engine');
 unlike($in_place, qr/video_engine_plan/, 'in-place never replans the program');
 unlike($in_place, qr/video_engine_start/, 'in-place never restarts the worker');

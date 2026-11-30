@@ -7052,7 +7052,8 @@ var music_video_mse = {
 	// Anchoring state: the picture and the sound are held at `start` until the
 	// first fragment is decoded, then released together. `awaiting` drops the
 	// previous run's bytes while a seek rebuilds the source.
-	anchored: false, awaiting: true, resume: false, held: false, anchoring: false
+	anchored: false, awaiting: true, resume: false, held: false, anchoring: false,
+	anchor_time: 0
 };
 
 function musicVideoMseSupported() {
@@ -7115,6 +7116,11 @@ function musicVideoMseEnsureOverlay(v) {
 		if (!o._music_mse_meta) {
 			o._music_mse_meta = 1;
 			o.addEventListener('loadedmetadata', function() { musicVideoMseSync(true); });
+			// Setting currentTime onto the buffered range is what makes a source
+			// with a non-zero timestampOffset produce a frame; re-check readiness
+			// when the element reports decoded data.
+			o.addEventListener('loadeddata', function() { musicVideoMseAnchorIfReady(); });
+			o.addEventListener('canplay', function() { musicVideoMseAnchorIfReady(); });
 		}
 		if (v.parentNode && o.previousSibling !== v) { v.parentNode.insertBefore(o, v.nextSibling); }
 		m.overlay = o;
@@ -7131,7 +7137,7 @@ function musicVideoMseListen() {
 	h.seeked = function() {
 		// The anchor moves the sound back to the engine's start on purpose;
 		// that is not a person's seek, so it must not ask for another one.
-		if (m.anchoring && Math.abs((v.currentTime || 0) - (m.start || 0)) < 0.05) {
+		if (m.anchoring && Math.abs((v.currentTime || 0) - (m.anchor_time || 0)) < 0.05) {
 			m.anchoring = false;
 			return;
 		}
@@ -7199,6 +7205,41 @@ function musicVideoMseSync(force) {
 	if (!v.paused && !v.ended) { try { m.overlay.play(); } catch (e) {} }
 }
 
+// The song time of the picture's first decoded frame. The engine's timeline is
+// shifted onto the song clock by `timestampOffset`, so the first buffered range
+// begins at (or a few milliseconds after) the requested start; anchoring to the
+// buffer's own start keeps the sound and the picture on the same frame even when
+// the engine's first frame lands slightly after the request.
+function musicVideoMseStartTime() {
+	var m = music_video_mse;
+	try {
+		var b = m.overlay && m.overlay.buffered;
+		if (b && b.length > 0) { return b.start(0); }
+	} catch (e) {}
+	return m.start || 0;
+}
+
+// Park the overlay on the first decoded frame. A fresh SourceBuffer has its
+// timestampOffset at the song start, so media time zero has no data and the
+// element would sit at readyState 1 forever; this moves currentTime onto the
+// buffered range so the decoder produces a frame.
+function musicVideoMseSeekToBuffered() {
+	var m = music_video_mse;
+	if (!m.overlay) { return; }
+	var at = musicVideoMseStartTime();
+	try {
+		if (Math.abs((m.overlay.currentTime || 0) - at) > 0.001) { m.overlay.currentTime = at; }
+	} catch (e) {}
+}
+
+// Release the pair only once the picture has a decodable frame at the start.
+function musicVideoMseAnchorIfReady() {
+	var m = music_video_mse;
+	if (!m.active || !m.overlay || m.anchored) { return; }
+	musicVideoMseSeekToBuffered();
+	if (m.overlay.readyState >= 2) { musicVideoMseAnchor(); }
+}
+
 // Release the held sound and the decoded picture together at the stream start.
 // This runs once per stream, after the first fragment has decoded; the engine
 // owns the clock at that instant, so the constant encoder/fragment lead is
@@ -7209,7 +7250,8 @@ function musicVideoMseAnchor() {
 	if (!m.active || !m.overlay || !v || m.anchored) { return; }
 	m.anchored = true;
 	m.held = false;
-	var t = m.start || 0;
+	var t = musicVideoMseStartTime();
+	m.anchor_time = t;
 	var before = v.currentTime;
 	m.anchoring = true;
 	try { v.currentTime = t; } catch (e) {}
@@ -7297,6 +7339,10 @@ function musicVideoMseOpenSource(codec) {
 			// The engine's fMP4 timeline starts at zero; the route's `start` is
 			// the song position, so shift the appended data onto that clock.
 			m.sb.timestampOffset = m.start || 0;
+			// A fresh buffer's media time starts at zero, but the picture's data
+			// begins at the song start; park the element there so the first
+			// fragment decodes instead of leaving currentTime at 0.
+			try { m.overlay.currentTime = m.start || 0; } catch (e) {}
 			m.sb.addEventListener('updateend', musicVideoMseAppended);
 		} catch (e) { musicVideoMseStop(); return; }
 		musicVideoMseFlush();
@@ -7326,7 +7372,7 @@ function musicVideoMseFlush() {
 function musicVideoMseAppended() {
 	musicVideoMseFlush();
 	var m = music_video_mse;
-	if (!m.anchored && m.overlay && m.overlay.readyState >= 2) { musicVideoMseAnchor(); }
+	if (!m.anchored) { musicVideoMseAnchorIfReady(); }
 	musicVideoMseSync(false);
 }
 
@@ -7453,6 +7499,7 @@ function musicVideoMseStop() {
 	m.awaiting = true;
 	m.resume = false;
 	m.anchoring = false;
+	m.anchor_time = 0;
 	musicVideoMseCloseSocket(true);
 	musicVideoMseUnlisten();
 	musicVideoMseResetSource();
