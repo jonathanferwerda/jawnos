@@ -302,6 +302,8 @@ ok($loaded_ws, 'the websocket file loads');
 my $video_src = slurp("$root/perl/Music/03_remote_video.pl");
 like($video_src, qr/format => \(\$st->\{'hello'\}->\{'format'\} \|\| ''\)/,
 	'the source hello takes the format from the state');
+like($video_src, qr/ws_port => \(\$rm->\{'ws_port'\} \|\| \$st->\{'hello'\}->\{'ws_port'\} \|\| ''\)/,
+	'the source hello carries the peer ws worker port');
 like($video_src, qr/sub music_video_program_forward\(\$st, \$frame\)/,
 	'the program forward helper exists');
 like($video_src, qr/next unless \$cl->\{'up'\} && \$cl->\{'tx'\} && \$cl->\{'ready'\};/,
@@ -314,6 +316,8 @@ ok($handler_at >= 0 && $hello_at > $handler_at,
 my $ws_src = slurp("$root/perl/Music/04_music_websockets.pl");
 like($ws_src, qr/format => \(\$d->\{'format'\} \|\| ''\)/,
 	'the peer open info carries the format');
+like($ws_src, qr/ws_port => \(\$d->\{'ws_port'\} \|\| ''\)/,
+	'and the peer ws worker port');
 like($ws_src, qr/\$remote = \{\s*\n\s*stream => &subs::random_string_creator\(20\),/,
 	'the program route builds a remote source state');
 like($ws_src, qr/format => 'jvid'/, 'the remote hello asks for JVID');

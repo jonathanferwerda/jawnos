@@ -51,6 +51,7 @@ Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 					height => ($d->{'height'} || 0),
 					fps => ($d->{'fps'} || 24),
 					format => ($d->{'format'} || ''),
+					ws_port => ($d->{'ws_port'} || ''),
 					enhance => ($d->{'enhance'} || {}),
 					delay_ms => ($d->{'delay_ms'} || 100)
 				};

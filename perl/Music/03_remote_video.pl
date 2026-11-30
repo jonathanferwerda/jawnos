@@ -139,6 +139,10 @@ sub music_video_source_client_open($c, $st, $key) {
 			height => ($st->{'hello'}->{'height'} || 0),
 			fps => ($st->{'hello'}->{'fps'} || 24),
 			format => ($st->{'hello'}->{'format'} || ''),
+			# The source knows this peer's advertised ws worker port from its
+			# remote_machines row; the receiver must use that same worker, not
+			# the local config's legacy default.
+			ws_port => ($rm->{'ws_port'} || $st->{'hello'}->{'ws_port'} || ''),
 			enhance => ($st->{'hello'}->{'enhance'} || {}),
 			# the audio path has already measured this peer; the picture waits
 			# that long in the receiver, so the lips and the words agree
@@ -367,7 +371,7 @@ sub music_video_receiver_command($id, $info, $open) {
 	# relay stays in-process. The browser cannot read config.json, so name the
 	# port here.
 	if ($open && ref $info eq 'HASH') {
-		my $ws_port = &music_video_config()->{'ws_port'};
+		my $ws_port = $info->{'ws_port'} || &music_video_config()->{'ws_port'};
 		$info = { %$info, ws_port => $ws_port } if $ws_port;
 	}
 	my $cmd = $open
