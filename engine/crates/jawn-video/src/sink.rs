@@ -1008,11 +1008,21 @@ const STREAM_MAX_PENDING_BYTES: usize = 8 << 20;
 /// One chunk between ffmpeg's stdout and the sink.
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
-/// The whole-number frame rate used by `-r` and `-g`, rounded to at least one.
+/// The GOP the live stream aims for. `frag_keyframe` emits a fragment only at a
+/// keyframe, and a Music MSE client can buffer no picture past the last one, so
+/// a whole-second GOP pins the overlay a fragment behind the sound. A quarter
+/// second keeps the fragment cadence shorter than the browser's tolerable jitter
+/// while `-maxrate` still bounds the extra keyframes.
+const STREAM_GOP_MILLIS: u128 = 250;
+
+/// The whole-number frame rate used by `-r`, and the GOP used by `-g` and
+/// `-keyint_min`: the frame count nearest `STREAM_GOP_MILLIS`, at least one.
 fn stream_rate(fps: FrameRate) -> (String, u32) {
     let rate = format!("{}/{}", fps.numerator, fps.denominator);
-    let numerator = u128::from(fps.numerator) + u128::from(fps.denominator) / 2;
-    let gop = (numerator / u128::from(fps.denominator)).max(1);
+    let numerator = u128::from(fps.numerator) * STREAM_GOP_MILLIS;
+    let denominator = u128::from(fps.denominator) * 1000;
+    let rounded = (numerator + denominator / 2) / denominator;
+    let gop = rounded.max(1);
     (rate, u32::try_from(gop).unwrap_or(u32::MAX))
 }
 
@@ -2361,7 +2371,7 @@ mod tests {
             .iter()
             .position(|argument| argument == "-g")
             .expect("a GOP flag");
-        assert_eq!(fmp4[gop + 1], "30");
+        assert_eq!(fmp4[gop + 1], "8", "a quarter second at 30 fps");
         assert_eq!(fmp4[fmp4.len() - 1], "pipe:1");
 
         let webm = stream_arguments(
@@ -2384,7 +2394,37 @@ mod tests {
             .iter()
             .position(|argument| argument == "-g")
             .expect("a GOP flag");
-        assert_eq!(webm[gop + 1], "30", "29.97 rounds to 30");
+        assert_eq!(webm[gop + 1], "7", "a quarter second at 29.97 fps");
+    }
+
+    #[test]
+    fn stream_arguments_cap_the_gop_near_a_quarter_second() {
+        // The fragment cadence is the encoder's only contribution to the
+        // Music MSE overlay's latency, so it is pinned per frame rate. The
+        // bitrate cap stays in force: the extra keyframes may not lift the
+        // stream past the 6 Mbit/s gate.
+        let cases = [
+            (FrameRate::hz(1), "1"),
+            (FrameRate::hz(24), "6"),
+            (FrameRate::hz(25), "6"),
+            (FrameRate::hz(30), "8"),
+            (FrameRate::new(30_000, 1001), "7"),
+            (FrameRate::hz(60), "15"),
+        ];
+        for (fps, want) in cases {
+            let args = stream_arguments(StreamFormat::Fmp4, 640, 360, fps).expect("fmp4 arguments");
+            let gop = args.iter().position(|a| a == "-g").expect("a -g flag");
+            assert_eq!(args[gop + 1], want, "-g for {fps:?}");
+            let min = args
+                .iter()
+                .position(|a| a == "-keyint_min")
+                .expect("a -keyint_min flag");
+            assert_eq!(args[min + 1], want, "-keyint_min for {fps:?}");
+            assert!(args.contains(&"-maxrate".to_string()), "the cap survives");
+            assert!(args.contains(&"5M".to_string()), "the cap is 5 Mbit/s");
+            assert!(args.contains(&"-sc_threshold".to_string()));
+            assert!(args.contains(&"0".to_string()));
+        }
     }
 
     #[test]

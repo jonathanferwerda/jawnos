@@ -146,6 +146,43 @@ for my $case (@route_contract) {
 	like($ws, $pattern, $name);
 }
 
+# --- table: the in-place seek -----------------------------------------------
+# A seek on a running Music run must not stop and rebuild the engine. The
+# helper seeks the worker in place, drops and re-dials only this route's
+# loopback, and reports the new start; the full rebuild stays the fallback.
+my ($in_place) = $ws =~ /my \$seek_in_place = sub \{(.*?)\n\t\};/s;
+ok(defined $in_place, 'the route has an in-place seek helper');
+$in_place = '' unless defined $in_place;
+
+my @seek_contract = (
+	[ 'a seek tries the in-place path before the rebuild',
+		qr/\$seek_in_place->\(\$t\) or \$begin->\(\$t\);/, $ws ],
+	[ 'in-place needs a run this route started',
+		qr/\$st->\{'started'\} && !\$st->\{'closed'\}/, $in_place ],
+	[ 'in-place needs a running engine',
+		qr/\$status->\{'running'\}/, $in_place ],
+	[ 'in-place needs the Music stream sink',
+		qr/studio_video_has_stream_sink\(\$status\)/, $in_place ],
+	[ 'in-place drops only the loopback',
+		qr/\$close_stream->\(\);/, $in_place ],
+	[ 'in-place records the new start for the reply',
+		qr/\$st->\{'time'\} = \$time;/, $in_place ],
+	[ 'in-place seeks the running worker',
+		qr/video_engine_seek\(int\(\$time \* 48000\), 48000\)/, $in_place ],
+	[ 'in-place re-dials the loopback',
+		qr/\$poll_stream->\(\$gen, 0\);/, $in_place ],
+);
+
+for my $case (@seek_contract) {
+	my ($name, $pattern, $text) = @$case;
+	like($text, $pattern, $name);
+}
+
+unlike($in_place, qr/video_engine_stop/, 'in-place never stops the engine');
+unlike($in_place, qr/video_engine_plan/, 'in-place never replans the program');
+unlike($in_place, qr/video_engine_start/, 'in-place never restarts the worker');
+like($ws, qr/\$stop_engine->\(\);/, 'the full rebuild path still stops the engine');
+
 like($remote, qr/sub music_video_engine_relay_stop.*?\$st->\{'engine_gen'\}/s,
 	'the relay stop helper moves the generation so a late dial cannot reopen it');
 like($remote, qr/sub music_video_source_close.*?music_video_engine_relay_stop\(\$st\);/s,

@@ -2,10 +2,12 @@
 # covers:    The Phase 2 Music MSE overlay: the /manager/music/video/mse
 #            socket, the hello/seek/stop wire shapes, the muted overlay copied
 #            from #video's class and inline style (without the enhancement
-#            filters), the 0.25 s drift sync, the seek reconnect, the fallback
-#            teardown, and the untouched remote
-#            /manager/music/video?browser=1 path. The browser half runs in node
-#            when node is present; the static checks always run.
+#            filters), the stream-start anchor that releases the sound and the
+#            picture together, the 40 ms jitter correction on the muted
+#            picture, the in-place seek control, the fallback teardown, and the
+#            untouched remote /manager/music/video?browser=1 path. The browser
+#            half runs in node when node is present; the static checks always
+#            run.
 
 use strict;
 use warnings;
@@ -72,18 +74,34 @@ like($mse, qr/typeof e\.data === 'string'/, 'text frames are JSON and binary fra
 like($mse, qr/function musicVideoMseEndStream/, 'the stream has its own end');
 like($mse, qr/m\.ms\.endOfStream\(\)/, 'endOfStream is called only on a real end');
 
-# --- the clock --------------------------------------------------------------
-like($mse, qr/Math\.abs\(cur - t\) > 0\.25/, 'drift beyond 0.25 s is corrected');
-like($mse, qr/m\.overlay\.currentTime = t/, 'the overlay follows #video.currentTime');
-like($mse, qr/m\.overlay\.playbackRate = v\.playbackRate/, 'the rate is mirrored');
+# --- the clock and the stream-start anchor ---------------------------------
+like($mse, qr/!m\.anchored/, 'the picture is held until the stream is anchored');
+like($mse, qr/function musicVideoMseAnchor\(\)/, 'there is a stream-start anchor');
+like($mse, qr/m\.resume = !!\(v && !v\.paused && !v\.ended\)/, 'the anchor remembers whether the sound was playing');
+like($mse, qr/v\.currentTime = t/, 'the anchor places the sound at the stream start');
+like($mse, qr/m\.overlay\.currentTime = t/, 'and the picture on the same start');
+like($mse, qr/if \(m\.anchoring && Math\.abs\(\(v\.currentTime \|\| 0\) - \(m\.start \|\| 0\)\) < 0\.05\)/,
+	'the anchor\'s own seek is not mistaken for a person\'s seek');
+like($mse, qr/Math\.abs\(diff\) > 0\.04/, 'jitter beyond 40 ms is corrected');
+like($mse, qr/m\.overlay\.playbackRate = base \* \(diff < 0 \? 1\.05 : 0\.95\)/,
+	'the jitter correction nudges the muted picture, never the sound');
+like($mse, qr/Math\.abs\(diff\) > 0\.5/, 'a real desync is rebased, not nudged');
+like($mse, qr/m\.overlay\.playbackRate = base/, 'the rate is mirrored');
 like($mse, qr/try \{ m\.overlay\.pause\(\); \}/, 'pause is mirrored');
+like($mse, qr/try \{ v\.play\(\); \}/, 'the held sound is released with the picture');
 like($mse, qr/musicVideoMseSync\(true\)/, 'a reset syncs directly');
 
 # --- seek and fallback ------------------------------------------------------
-like($mse, qr/musicVideoMseResetSource\(\);\s*var ws = m\.ws;/, 'a seek resets the MediaSource first');
-like($mse, qr/m\.ws = null;\s*ws\.onclose = function\(\) \{ if \(m\.active && !m\.ws\) \{ musicVideoMseConnect\(\); \} \};/,
-	'the socket reopens only after the old one closes');
-like($mse, qr/musicVideoMseConnect\(\)/, 'a missing socket is reopened');
+like($mse, qr/musicVideoMseControl\('seek', \{ time: \(v && v\.currentTime\) \|\| 0 \}\)/,
+	'a seek is an in-place control message, not a reconnect');
+like($mse, qr/if \(ws && ws\.readyState == 1\) \{/, 'the live socket is kept for the seek');
+like($mse, qr/m\.awaiting = true;/, 'the replaced run\'s bytes are dropped while awaiting');
+like($mse, qr/if \(!m\.active \|\| !data \|\| m\.awaiting\) \{ return; \}/,
+	'stale bytes are never appended to the fresh source');
+like($mse, qr/musicVideoMseResetSource\(\)/, 'the source buffer is rebuilt on the new start');
+like($mse, qr/if \(ws\) \{ try \{ ws\.close\(\); \} catch \(e\) \{\} \}/,
+	'a missing socket still takes the full reconnect');
+like($mse, qr/musicVideoMseConnect\(\)/, 'the fallback reconnects');
 like($mse, qr/if \(d\.type == 'error'\) \{ musicVideoMseStop\(\); \}/, 'a server error falls back');
 like($mse, qr/ws\.onerror = function\(\) \{ if \(m\.ws === ws\) \{ musicVideoMseStop\(\); \}/,
 	'a socket error falls back');
@@ -139,6 +157,7 @@ function FakeEl(tag) {
 	this.currentTime = 0;
 	this.paused = true;
 	this.ended = false;
+	this.readyState = 0;
 	this.playbackRate = 1;
 	this.videoWidth = 0;
 	this.videoHeight = 0;
@@ -367,6 +386,7 @@ sockets[0].message(JSON.stringify({
 var ms = music_video_mse.ms;
 ok(!!ms, 'a MediaSource is created on stream');
 is(overlay.src, 'blob:test-1', 'the overlay is bound to the MediaSource');
+ok(v.paused, 'the sound is held while the first fragment decodes');
 ms.readyState = 'open';
 ms.dispatch('sourceopen');
 is(ms.sb && ms.sb.codec, 'video/mp4; codecs="avc1.42C01F"',
@@ -377,18 +397,30 @@ var chunk = new ArrayBuffer(4);
 sockets[0].message(chunk);
 is(ms.sb.appended.length, 1, 'a binary chunk is appended');
 ok(ms.sb.appended[0] === chunk, 'the same ArrayBuffer is handed to the SourceBuffer');
+ok(!music_video_mse.anchored, 'nothing is released before data is decoded');
+overlay.readyState = 4;
 ms.sb.updating = false;
 ms.sb.dispatch('updateend');
-is(overlay.currentTime, 42, 'the first append lands the overlay on the song clock');
+ok(music_video_mse.anchored, 'the first decoded fragment anchors the pair');
+is(overlay.currentTime, 42, 'the picture is placed on the stream start');
+is(v.currentTime, 42, 'the sound is placed on the same start');
+ok(!v.paused && !overlay.paused, 'both start together from the stream start');
 
-// --- drift, pause, play, rate ---------------------------------------------
+// --- stale bytes, jitter, pause, play, rate --------------------------------
+music_video_mse.awaiting = true;
+var stale = new ArrayBuffer(4);
+sockets[0].message(stale);
+is(ms.sb.appended.length, 1, 'bytes while awaiting the new start are dropped');
+music_video_mse.awaiting = false;
 v.currentTime = 50;
 overlay.currentTime = 49.9;
 v.dispatch('timeupdate');
-is(overlay.currentTime, 49.9, 'drift inside 0.25 s is left alone');
+is(overlay.currentTime, 49.9, 'jitter is not fixed by seeking');
+ok(overlay.playbackRate > 1, 'the picture is nudged toward the sound instead');
+overlay.playbackRate = 1;
 v.currentTime = 60;
 v.dispatch('timeupdate');
-is(overlay.currentTime, 60, 'drift beyond 0.25 s is corrected');
+is(overlay.currentTime, 60, 'a real desync is rebased');
 v.paused = true;
 v.dispatch('pause');
 ok(overlay.paused, 'pause is mirrored');
@@ -400,41 +432,46 @@ is(overlay.currentTime, 61, 'play re-syncs the picture');
 v.playbackRate = 1.5;
 v.dispatch('ratechange');
 is(overlay.playbackRate, 1.5, 'rate is mirrored');
+v.playbackRate = 1;
 
-// --- seek: reset, close, then reopen after the old socket closes ----------
+// --- seek: in place, the socket and its reply rebase the source -----------
 var first = sockets[0];
+var sentBefore = first.sent.length;
 v.currentTime = 120;
 v.dispatch('seeked');
-is(sockets.length, 1, 'a seek closes the old socket before opening a new one');
-is(first.readyState, 3, 'the old socket is closed');
-ok(music_video_mse.ms === null, 'the MediaSource is reset for the new run');
+is(sockets.length, 1, 'a seek keeps the live socket');
+is(first.readyState, 1, 'the socket stays open');
+ok(music_video_mse.ms === null, 'the MediaSource is reset for the new start');
 is(overlay.src, '', 'the overlay source is detached');
-first.onclose();
-is(sockets.length, 2, 'the new socket opens when the old one reports closed');
-sockets[1].open();
-var hello2 = JSON.parse(sockets[1].sent[0]);
-is(hello2.type, 'hello', 'the reopened socket sends a hello');
-is(hello2.time, 120, 'the new hello carries the seek time');
-sockets[1].message(JSON.stringify({
+var control = JSON.parse(first.sent[sentBefore]);
+is(control.type, 'control', 'the seek is a control message');
+is(control.action, 'seek', 'the action is seek');
+is(control.time, 120, 'the seek carries the song time');
+first.message(JSON.stringify({
 	type: 'stream', stream: 's2', start: 120, format: 'fmp4', codec: 'avc1.42C01F'
 }));
 var ms2 = music_video_mse.ms;
-ok(!!ms2 && ms2 !== ms, 'the seek reply opens a fresh MediaSource');
+ok(!!ms2 && ms2 !== ms, 'the seek reply opens a fresh MediaSource on the same socket');
+ok(v.paused, 'the sound is held again until the new fragment decodes');
 ms2.readyState = 'open';
 ms2.dispatch('sourceopen');
 is(ms2.sb && ms2.sb.codec, 'video/mp4; codecs="avc1.42C01F"',
 	'the fresh SourceBuffer uses the full MIME');
 is(ms2.sb && ms2.sb.timestampOffset, 120, 'the fresh SourceBuffer uses the seek start');
 var chunk2 = new ArrayBuffer(4);
-sockets[1].message(chunk2);
+first.message(chunk2);
 is(ms2.sb.appended.length, 1, 'the new run appends after the seek');
+overlay.readyState = 4;
+ms2.sb.updating = false;
+ms2.sb.dispatch('updateend');
+is(overlay.currentTime, 120, 'the pair is re-anchored at the seek start');
 
 // --- a server error falls back to the original ----------------------------
-sockets[1].message(JSON.stringify({ type: 'error', error: 'engine unavailable' }));
+first.message(JSON.stringify({ type: 'error', error: 'engine unavailable' }));
 is(document.getElementById('music_video_mse'), null, 'a server error removes the overlay');
 is(document.getElementById('video'), v, 'the original #video is left as the fallback');
 ok(!music_video_mse.active, 'the overlay state is cleared');
-is(sockets[1].readyState, 3, 'the socket is closed');
+is(first.readyState, 3, 'the socket is closed');
 
 // --- unsupported and audio songs start nothing ----------------------------
 var before = sockets.length;

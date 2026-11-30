@@ -833,6 +833,46 @@ correction cannot close; the gate is not met. The run also found that
 and the overlay never opened; that is fixed here and pinned by t/535.
 Multi-peer and 30-minute runs remain unmeasured.
 
+**Phase 2 drift and seek fix (2026-11-30, unmeasured live).** The three measured
+misses above are addressed at their cause, not by loosening a threshold. Live
+A/V drift and seek latency are **not** re-measured here: the engine on the house
+box belongs to a separate measurement, so the numbers below are construction and
+cadence, not a gate verdict.
+
+- *Fragment cadence.* A 1.0 s GOP meant `frag_keyframe` could only ever hand the
+  browser a fragment once a second. `stream_rate` now targets a 250 ms GOP
+  (`STREAM_GOP_MILLIS`), i.e. `-g`/`-keyint_min` = the nearest whole frame
+  count; the bitrate cap (`-maxrate 5M -bufsize 10M`) is unchanged. Measured
+  standalone (no engine): a 4 s 720p30 `testsrc2` encode with the sink's own
+  argument list emitted keyframes on frames 9, 17, 25, ... - one every 8 frames,
+  0.267 s - counted with `ffprobe -select_streams v -show_entries frame=key_frame`.
+  The unit test pins the per-rate GOP table.
+- *Anchor.* The overlay no longer chases the moving audio clock. When the route
+  replies `stream`, the browser pauses `#video`, decodes the first fragment, and
+  releases the sound and the picture together at the route's `start`
+  (`musicVideoMseAnchor`). The engine owns the clock at that instant, so the
+  constant encoder/fragment lead is removed by construction. The 4 Hz correction
+  is now jitter only: inside the 40 ms gate it does nothing; up to 0.5 s it
+  nudges the muted overlay's rate by 5% (no audio rate change, no pitch shift);
+  only a known reset or a > 0.5 s desync rebases. The anchor's own seek of
+  `#video` is guarded so it cannot ask for another engine seek.
+- *Seek.* A `seek` control no longer stops the engine. When the run is up, the
+  route stores `video_engine_seek` in place (the worker applies it before the
+  next frame), drops and re-dials only this route's loopback, and replies with a
+  fresh `stream`/`start`; the browser rebases a new source buffer on it. The
+  decoder and the sink stay up. The full `stop`/plan/seek/start rebuild remains
+  the fallback when the engine is not running or has no `stream` sink.
+
+  The same measurement that produced the misses should run afterwards:
+  "Reload `/manager/music/video/mse` on the house Qt WebEngine, compare
+  `#music_video_mse.currentTime` to `#video.currentTime` over 30 minutes, and
+time `musicVideoMseSeek()` from the control send to the first appended
+  fragment." The gate stays open until that run reports. The 40 ms target is
+plausible with the constant lead removed and the residual being two-element
+clock jitter corrected at 4 Hz; if the run still shows a steady offset, the two
+elements do not share a clock owner and the honest next step is a single-element
+or WebCodecs path, not a tighter correction.
+
 ### Phase 3 — remote broadcast to `remote_machines`
 
 - One encode, many signed sinks. The engine reuses `remote_machines`,

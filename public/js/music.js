@@ -7048,7 +7048,11 @@ function musicVideoMseMime(codec) {
 var music_video_mse = {
 	ws: null, ms: null, sb: null, url: '', overlay: null, original: null,
 	active: false, stream: '', codec: MUSIC_MSE_CODEC, queue: [], handlers: null,
-	start: 0, file: ''
+	start: 0, file: '',
+	// Anchoring state: the picture and the sound are held at `start` until the
+	// first fragment is decoded, then released together. `awaiting` drops the
+	// previous run's bytes while a seek rebuilds the source.
+	anchored: false, awaiting: true, resume: false, held: false, anchoring: false
 };
 
 function musicVideoMseSupported() {
@@ -7124,7 +7128,16 @@ function musicVideoMseListen() {
 	var v = m.original;
 	if (!v || m.handlers) { return; }
 	var h = {};
-	h.seeked = function() { musicVideoMseSeek(); };
+	h.seeked = function() {
+		// The anchor moves the sound back to the engine's start on purpose;
+		// that is not a person's seek, so it must not ask for another one.
+		if (m.anchoring && Math.abs((v.currentTime || 0) - (m.start || 0)) < 0.05) {
+			m.anchoring = false;
+			return;
+		}
+		m.anchoring = false;
+		musicVideoMseSeek();
+	};
 	h.loadedmetadata = function() { musicVideoMseSync(true); };
 	h.play = function() { musicVideoMseSync(true); };
 	h.playing = function() { musicVideoMseSync(true); };
@@ -7153,23 +7166,61 @@ function musicVideoMseUnlisten() {
 	try { document.removeEventListener('webkitfullscreenchange', musicVideoMseLayout); } catch (e) {}
 }
 
-// The engine's timestamps are offset to the song time, so the overlay follows
-// the original element's clock directly. `force` is for a known reset (a new
-// stream, a seek, a play); the periodic drift correction is the 0.25 s check.
+// The engine's timestamps are offset to the song time, so once the picture is
+// anchored the two elements share a clock. `force` is a known reset (play, a
+// new stream); otherwise the periodic 4 Hz correction only closes jitter. It
+// adjusts the muted overlay's rate - never the audio's - so the picture catches
+// up without a pitch shift or a jump, and it never has to close a constant lead
+// because the stream start already removed that.
 function musicVideoMseSync(force) {
 	var m = music_video_mse;
 	var v = m.original;
-	if (!m.active || !m.overlay || !v) { return; }
+	if (!m.active || !m.overlay || !v || !m.anchored) { return; }
+	var base = v.playbackRate || 1;
 	var t = v.currentTime;
 	if (isFinite(t)) {
 		var cur = 0;
 		try { cur = m.overlay.currentTime || 0; } catch (e) {}
-		if (force || Math.abs(cur - t) > 0.25) {
+		var diff = cur - t;
+		if (force || Math.abs(diff) > 0.5) {
+			// A known reset, or a real desync rather than jitter, is rebased
+			// directly; the overlay's bytes are already there to seek into.
 			try { m.overlay.currentTime = t; } catch (e) {}
+			try { m.overlay.playbackRate = base; } catch (e) {}
+		} else if (Math.abs(diff) > 0.04) {
+			// Jitter inside the gate: nudge the picture 5% toward the sound.
+			try { m.overlay.playbackRate = base * (diff < 0 ? 1.05 : 0.95); } catch (e) {}
+		} else {
+			try { m.overlay.playbackRate = base; } catch (e) {}
 		}
+	} else {
+		try { m.overlay.playbackRate = base; } catch (e) {}
 	}
-	try { m.overlay.playbackRate = v.playbackRate || 1; } catch (e) {}
 	if (!v.paused && !v.ended) { try { m.overlay.play(); } catch (e) {} }
+}
+
+// Release the held sound and the decoded picture together at the stream start.
+// This runs once per stream, after the first fragment has decoded; the engine
+// owns the clock at that instant, so the constant encoder/fragment lead is
+// removed instead of being chased by the periodic correction.
+function musicVideoMseAnchor() {
+	var m = music_video_mse;
+	var v = m.original;
+	if (!m.active || !m.overlay || !v || m.anchored) { return; }
+	m.anchored = true;
+	m.held = false;
+	var t = m.start || 0;
+	var before = v.currentTime;
+	m.anchoring = true;
+	try { v.currentTime = t; } catch (e) {}
+	// Setting the same value fires no seeked, so do not leave the guard set.
+	if (Math.abs((before || 0) - t) < 0.001) { m.anchoring = false; }
+	try { m.overlay.currentTime = t; } catch (e) {}
+	try { m.overlay.playbackRate = v.playbackRate || 1; } catch (e) {}
+	if (m.resume) {
+		try { m.overlay.play(); } catch (e) {}
+		try { v.play(); } catch (e) {}
+	}
 }
 
 function musicVideoMsePause() {
@@ -7274,12 +7325,16 @@ function musicVideoMseFlush() {
 
 function musicVideoMseAppended() {
 	musicVideoMseFlush();
+	var m = music_video_mse;
+	if (!m.anchored && m.overlay && m.overlay.readyState >= 2) { musicVideoMseAnchor(); }
 	musicVideoMseSync(false);
 }
 
 function musicVideoMseBinary(data) {
 	var m = music_video_mse;
-	if (!m.active || !data) { return; }
+	// Bytes from the run a seek just replaced cannot be appended to the fresh
+	// source buffer, so they are dropped until the new `stream` reply arrives.
+	if (!m.active || !data || m.awaiting) { return; }
 	m.queue.push(data);
 	musicVideoMseFlush();
 }
@@ -7292,8 +7347,15 @@ function musicVideoMseMessage(raw) {
 	if (d.type == 'stream') {
 		m.stream = d.stream || '';
 		m.start = d.start || 0;
+		m.awaiting = false;
+		m.anchored = false;
+		var v = m.original;
+		// Hold the sound where the engine's picture begins. `musicVideoMseAnchor`
+		// releases both together once the first fragment has decoded.
+		m.resume = !!(v && !v.paused && !v.ended);
+		m.held = m.resume;
+		if (v) { try { v.pause(); } catch (e) {} }
 		musicVideoMseOpenSource(d.codec || MUSIC_MSE_CODEC);
-		musicVideoMseSync(true);
 		return;
 	}
 	if (d.type == 'error') { musicVideoMseStop(); }
@@ -7308,6 +7370,8 @@ function musicVideoMseConnect() {
 	catch (e) { musicVideoMseStop(); return; }
 	ws.binaryType = 'arraybuffer';
 	m.ws = ws;
+	// Nothing from before the first `stream` reply belongs in the source buffer.
+	m.awaiting = true;
 	ws.onopen = function() {
 		if (m.ws !== ws) { return; }
 		var song = (tree && tree.songs && tree.songs[0]) ? tree.songs[0] : {};
@@ -7335,26 +7399,28 @@ function musicVideoMseConnect() {
 	ws.onclose = function() { if (m.ws === ws) { m.ws = null; musicVideoMseStop(); } };
 }
 
-// A seek rebuilds the program on the engine side. The socket is closed and
-// reopened at the new position; waiting for the old socket's close means the
-// route's finish handler has stopped its engine run before the new hello
-// starts one.
+// A seek asks the route to reseek the running engine in place: the socket, the
+// decoder and the encoder stay up, the route re-dials only the loopback and
+// answers with a fresh `stream`/`start`, and the browser rebases a new source
+// buffer on that start. A missing socket still takes the full reconnect path.
 function musicVideoMseSeek() {
 	var m = music_video_mse;
 	if (!m.active) { return; }
-	musicVideoMseSync(true);
-	musicVideoMseResetSource();
+	var v = m.original;
+	m.anchored = false;
+	m.resume = !!(v && !v.paused && !v.ended);
 	var ws = m.ws;
-	if (!ws || ws.readyState != 1) {
-		m.ws = null;
-		if (ws) { try { ws.close(); } catch (e) {} }
-		musicVideoMseConnect();
+	if (ws && ws.readyState == 1) {
+		m.awaiting = true;
+		musicVideoMseResetSource();
+		musicVideoMseControl('seek', { time: (v && v.currentTime) || 0 });
 		return;
 	}
+	m.awaiting = true;
+	musicVideoMseResetSource();
 	m.ws = null;
-	ws.onclose = function() { if (m.active && !m.ws) { musicVideoMseConnect(); } };
-	try { ws.close(); }
-	catch (e) { if (m.active && !m.ws) { musicVideoMseConnect(); } }
+	if (ws) { try { ws.close(); } catch (e) {} }
+	musicVideoMseConnect();
 }
 
 function musicVideoMseStart() {
@@ -7378,6 +7444,15 @@ function musicVideoMseStop() {
 	var m = music_video_mse;
 	if (!m) { return; }
 	m.active = false;
+	// A stream that failed while the sound was held must not leave it paused.
+	if (m.held && m.original && m.original.paused) {
+		try { m.original.play(); } catch (e) {}
+	}
+	m.held = false;
+	m.anchored = false;
+	m.awaiting = true;
+	m.resume = false;
+	m.anchoring = false;
 	musicVideoMseCloseSocket(true);
 	musicVideoMseUnlisten();
 	musicVideoMseResetSource();

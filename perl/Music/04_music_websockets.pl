@@ -483,6 +483,28 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		Mojo::IOLoop->timer($Manager::studio_video_poll_delay => sub { $poll_stream->($gen, $tries + 1) });
 	};
 
+	# A running Music run seeks in place: the engine stores the request and its
+	# worker applies it before the next frame, so the decoder and encoder stay
+	# up. Only this route's loopback is dropped and re-dialed, which makes the
+	# sink start a fresh fragment at the new position; the reply carries the new
+	# `start` so the browser rebases a new source buffer on it. Returns false
+	# when the engine is not a running Music stream, leaving the caller to take
+	# the full plan/seek/start rebuild.
+	my $seek_in_place = sub {
+		my ($time) = @_;
+		return 0 unless $st->{'started'} && !$st->{'closed'};
+		my $status = &JawnOS::Video::Engine::video_engine_status();
+		return 0 unless ref $status eq 'HASH' && $status->{'ok'} && $status->{'running'};
+		return 0 unless studio_video_has_stream_sink($status);
+		my $gen = ++$st->{'gen'};
+		$close_stream->();
+		$st->{'time'} = $time;
+		my $seek = &JawnOS::Video::Engine::video_engine_seek(int($time * 48000), 48000);
+		return 0 unless ref $seek eq 'HASH' && $seek->{'ok'};
+		$poll_stream->($gen, 0);
+		return 1;
+	};
+
 	# Plan, seek, start, in the engine's order. A seek is sent before start so
 	# the first frame is the one the browser asked for. A seek after playback
 	# already began stops this route's run first; the engine is a singleton.
@@ -559,7 +581,9 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			return unless $st->{'spec'} && !$st->{'closed'};
 			my $time = $d->{'time'};
 			$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
-			$begin->(0 + $time);
+			my $t = 0 + $time;
+			# In place while the Music run is up; otherwise rebuild it.
+			$seek_in_place->($t) or $begin->($t);
 			return;
 		}
 		if ($action eq 'stop') {

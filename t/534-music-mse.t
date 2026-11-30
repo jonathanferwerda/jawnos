@@ -3,7 +3,8 @@
 #            non-media file is refused with the source helper's sentence, the
 #            engine is checked for a stale stream or a busy program, the plan /
 #            seek / start order and the stream-sink status poll, the stream reply
-#            and the raw binary relay, a seek restart, a close that stops the
+#            and the raw binary relay, an in-place seek that keeps the run and
+#            re-dials only the loopback, a close that stops the
 #            engine, a busy engine that is left alone, a stale stream run that is
 #            replaced, and a missing engine that answers with a sentence. The
 #            engine is a fake Unix socket and the sink is a fake TCP listener;
@@ -405,11 +406,11 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		is($now[-1]{'start'}, 30, 'with the new playhead');
 
 		my @actions = engine_actions($log);
-		is_deeply([ @actions[5 .. 9] ],
-			[qw(stop plan seek start status)],
-			'a seek stops the run before planning, seeking and starting again');
+		is_deeply([ @actions[5 .. 7] ],
+			[qw(status seek status)],
+			'a seek seeks the running worker in place and polls the same sink, with no stop or replan');
 		my @seeks = grep { ($_->{'action'} // '') eq 'seek' } engine_requests($log);
-		is($seeks[-1]{'master_sample'}, 1440000, 'the restart seeks to int(30 * 48000)');
+		is($seeks[-1]{'master_sample'}, 1440000, 'the in-place seek goes to int(30 * 48000)');
 
 		my $conn2 = accept_stream($listener);
 		if ($conn2) {
