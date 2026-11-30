@@ -59,6 +59,9 @@ like($engine, qr/return studioVideoBroadcastStart\(\);/,
 	'the toggle still starts with no options');
 like($engine, qr/if \(studioVideoBroadcastSocket\) \{ return true; \}/,
 	'a retry never opens a second socket');
+my ($start_head) = $engine =~ /(function studioVideoBroadcastStart\(options\)[\s\S]*?if \(!reconnect\) \{)/;
+like($start_head || '', qr/studioVideoBroadcastMjpegSeq = -1;/,
+	'every new viewer socket resets the MJPEG sequence, so a re-planned sink starting at zero is not dropped');
 
 # --- only an explicit ok:0 is the relay's error ------------------------------
 like($engine, qr/if \(reply && reply\.ok === 0\) \{/,

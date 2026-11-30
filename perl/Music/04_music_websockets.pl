@@ -860,6 +860,14 @@ sub studio_video_command {
 		# A source names what to preview and is resolved here; a bare plan stays
 		# a pass-through for the deterministic test source and older clients.
 		if (exists $d->{'source'} && defined $d->{'source'}) {
+			# Absent is the old API and means raw JVID; the UI sends its own
+			# choice. Only the two formats the engine can bind are accepted.
+			my $format = $d->{'broadcast_format'};
+			$format = 'jvid' unless defined $format;
+			unless (!ref $format && ($format eq 'jvid' || $format eq 'mjpeg')) {
+				my $shown = ref $format ? '' : $format;
+				return { ok => 0, error => 'unknown broadcast format "' . $shown . '"; expected "jvid" or "mjpeg"' };
+			}
 			my ($error, $spec) = studio_video_source_resolve($d->{'source'});
 			return { ok => 0, error => $error } if defined $error;
 			my $plan = {
@@ -871,7 +879,7 @@ sub studio_video_command {
 				# fan-out of its own.
 				sinks => [
 					{ kind => 'preview',   port => 0 },
-					{ kind => 'broadcast', port => 0 },
+					{ kind => 'broadcast', port => 0, format => $format },
 				],
 			};
 			my $answer = &JawnOS::Video::Engine::video_engine_plan($plan);
@@ -950,6 +958,25 @@ sub studio_video_broadcast_port {
 		return $port if $port =~ /\A\d+\z/ && $port > 0 && $port < 65536;
 	}
 	return 0;
+}
+
+# The wire format the engine's broadcast sink was asked to send. An engine
+# staged before the format field always sends raw JVID, so a missing field (or
+# an unknown one) is JVID; the manager trusts what the sink reports.
+sub studio_video_broadcast_format {
+	my ($status) = @_;
+	return 'jvid' unless ref $status eq 'HASH' && $status->{'ok'};
+	my $sinks = $status->{'sinks'};
+	return 'jvid' unless ref $sinks eq 'ARRAY';
+	for my $sink (@$sinks) {
+		next unless ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'broadcast';
+		my $port = $sink->{'port'} // 0;
+		next unless $port =~ /\A\d+\z/ && $port > 0 && $port < 65536;
+		my $format = $sink->{'format'};
+		return 'mjpeg' if defined $format && !ref $format && $format eq 'mjpeg';
+		return 'jvid';
+	}
+	return 'jvid';
 }
 
 Manager::app->routes->websocket('/manager/studio/video' => sub ($c) {
@@ -1056,12 +1083,12 @@ Manager::app->routes->websocket('/manager/studio/video' => sub ($c) {
 # ---- Studio video: the program, relayed to a second window -----------------
 #
 # A true multi-viewer broadcast. The engine's broadcast sink already carries the
-# final program (geometry, effects, timeline and overlay) on loopback, in the
-# same 32-byte JVID framing as the preview. Each viewer dials that sink with its
-# own loopback connection and this route relays it, so the manager keeps no
-# fan-out singleton: the browser's preview and every broadcast window are
-# independent, and the last viewer leaving stops neither the engine nor the
-# preview.
+# final program (geometry, effects, timeline and overlay) on loopback, in either
+# the preview's 32-byte JVID framing (raw RGBA) or the MVID framing (16-byte
+# header and one JPEG). Each viewer dials that sink with its own loopback
+# connection and this route relays it, so the manager keeps no fan-out
+# singleton: the browser's preview and every broadcast window are independent,
+# and the last viewer leaving stops neither the engine nor the preview.
 Manager::app->routes->websocket('/manager/studio/video/program' => sub ($c) {
 	unless ($c->session('authentication') eq 'approved') { $c->rendered(403); return; }
 	require JawnOS::Video::Engine;
@@ -1098,7 +1125,9 @@ Manager::app->routes->websocket('/manager/studio/video/program' => sub ($c) {
 	# threaded, so the socket is event-driven and a complete frame is sent on
 	# at once.
 	my $open_broadcast = sub {
-		my ($port) = @_;
+		my ($port, $format) = @_;
+		$format = 'jvid'
+			unless defined $format && !ref $format && ($format eq 'jvid' || $format eq 'mjpeg');
 		return if $st->{'closed'} || $st->{'broadcast'} || !$port;
 		# The same program also reaches the machines Music's TV boxes enable,
 		# over the existing signed peer rail. A null context swallows the
@@ -1109,7 +1138,9 @@ Manager::app->routes->websocket('/manager/studio/video/program' => sub ($c) {
 				stream => &subs::random_string_creator(20),
 				clients => {},
 				want => {},
-				hello => { title => 'Studio program', width => 0, height => 0, fps => 15, format => 'jvid', delay_ms => 0 }
+				# The engine's actual wire format is authoritative, not a
+				# viewer-supplied one: the peers must decode what the sink sends.
+				hello => { title => 'Studio program', width => 0, height => 0, fps => 15, format => $format, delay_ms => 0 }
 			};
 			$remote->{'browser'} = $null_ctx;
 			foreach my $row ( @{ &music_video_machines() || [] } ) {
@@ -1170,8 +1201,9 @@ Manager::app->routes->websocket('/manager/studio/video/program' => sub ($c) {
 	$poll_broadcast = sub {
 		my ($tries) = @_;
 		return if $st->{'closed'} || $st->{'broadcast'};
-		my $port = studio_video_broadcast_port(&JawnOS::Video::Engine::video_engine_status());
-		if ($port) { $open_broadcast->($port); return; }
+		my $status = &JawnOS::Video::Engine::video_engine_status();
+		my $port = studio_video_broadcast_port($status);
+		if ($port) { $open_broadcast->($port, studio_video_broadcast_format($status)); return; }
 		if ($tries >= $studio_video_poll_tries) {
 			$reply->({ ok => 0, error => 'the video broadcast is not running' });
 			$close_broadcast->();

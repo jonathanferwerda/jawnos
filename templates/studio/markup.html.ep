@@ -542,6 +542,10 @@
 					<option value="music"><%= &subs::ui('Music file') %></option>
 				</select>
 				<button type="button" id="studio_video_record" class="studio_video_record hover" aria-pressed="false" hint="<%= &subs::ui('Record the program to a video take') %>"><%= &subs::ui('Record') %></button>
+				<select id="studio_video_broadcast_format" class="studio_video_broadcast_format" hint="<%= &subs::ui('Choose how the broadcast picture is sent') %>">
+					<option value="mjpeg" selected><%= &subs::ui('Motion JPEG') %></option>
+					<option value="jvid"><%= &subs::ui('Raw picture (JVID)') %></option>
+				</select>
 				<button type="button" id="studio_video_broadcast_toggle" class="studio_video_broadcast_toggle hover" aria-pressed="false" hint="<%= &subs::ui('Watch the program in a broadcast window') %>"><%= &subs::ui('Broadcast') %></button>
 			</div>
 			<div id="studio_video_sources" class="studio_video_sources" hint="<%= &subs::ui('Choose the video the program shows') %>">

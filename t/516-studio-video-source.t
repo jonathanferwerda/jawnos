@@ -276,8 +276,21 @@ subs::archive_root();
 	is_deeply($reply->{'plan'}{'inserts'}, [], 'the plan starts with no inserts');
 	is_deeply($reply->{'plan'}{'sinks'}, [
 		{ kind => 'preview',   port => 0 },
-		{ kind => 'broadcast', port => 0 },
-	], 'the plan asks for a preview and a broadcast sink');
+		{ kind => 'broadcast', port => 0, format => 'jvid' },
+	], 'the plan asks for a preview and a broadcast sink, raw JVID by default');
+
+	$reply = Manager::studio_video_command('plan',
+		{ source => { kind => 'path', path => $video }, broadcast_format => 'mjpeg' });
+	is_deeply($reply->{'plan'}{'sinks'}, [
+		{ kind => 'preview',   port => 0 },
+		{ kind => 'broadcast', port => 0, format => 'mjpeg' },
+	], 'a chosen Motion JPEG format reaches the broadcast sink');
+
+	$reply = Manager::studio_video_command('plan',
+		{ source => { kind => 'path', path => $video }, broadcast_format => 'mpeg' });
+	is($reply->{'ok'}, 0, 'an unknown broadcast format is refused');
+	is($reply->{'error'}, 'unknown broadcast format "mpeg"; expected "jvid" or "mjpeg"',
+		'with one sentence naming both formats');
 
 	$reply = Manager::studio_video_command('plan', { plan => { fps => 15 } });
 	is_deeply($reply->{'plan'}, { fps => 15 }, 'a bare plan still passes through');

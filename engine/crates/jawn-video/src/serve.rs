@@ -30,7 +30,7 @@ use serde_json::{json, Map, Value};
 
 use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
 use crate::plan::{PlanProblem, PlanRepair};
-use crate::sink::{BroadcastSink, PngFileSink, PreviewSink, RecordSink, Sink};
+use crate::sink::{BroadcastFormat, BroadcastSink, PngFileSink, PreviewSink, RecordSink, Sink};
 use crate::source::{FrameRate, Source, TestPatternSource};
 use crate::{
     pts_ns_to_samples, record_codec_for_path, FfmpegSource, Frame, FrameContext, GeometryOp,
@@ -221,6 +221,8 @@ enum SinkSpec {
     Broadcast {
         /// The requested port, or `0`.
         port: u16,
+        /// The wire format the viewers receive.
+        format: BroadcastFormat,
     },
     /// A directory of numbered PNGs.
     Png {
@@ -238,6 +240,8 @@ struct SinkStatus {
     name: String,
     /// The bound loopback port, for a preview.
     port: Option<u16>,
+    /// The broadcast wire format, for a broadcast.
+    format: Option<String>,
 }
 
 /// The state a running worker publishes to the control thread.
@@ -750,9 +754,15 @@ fn status_command(engine: &Engine) -> String {
     };
     let sinks: Vec<Value> = sink_status
         .iter()
-        .map(|status| match status.port {
-            Some(port) => json!({ "name": &status.name, "port": port }),
-            None => json!({ "name": &status.name }),
+        .map(|status| {
+            let mut entry = json!({ "name": &status.name });
+            if let Some(port) = status.port {
+                entry["port"] = json!(port);
+            }
+            if let Some(format) = &status.format {
+                entry["format"] = json!(format);
+            }
+            entry
         })
         .collect();
     let clock = json!({
@@ -1457,7 +1467,20 @@ fn parse_sinks(plan: &Map<String, Value>) -> Result<Vec<SinkSpec>, String> {
                 let port = optional_u32(object, "port")?.unwrap_or(0);
                 let port = u16::try_from(port)
                     .map_err(|_| "broadcast port is out of range".to_string())?;
-                sinks.push(SinkSpec::Broadcast { port });
+                let format = match object.get("format") {
+                    None => BroadcastFormat::Jvid,
+                    Some(Value::String(name)) => BroadcastFormat::from_wire(name).ok_or_else(|| {
+                        format!(
+                            "unknown broadcast format \"{name}\"; expected \"jvid\" or \"mjpeg\""
+                        )
+                    })?,
+                    Some(other) => {
+                        return Err(format!(
+                            "unknown broadcast format \"{other}\"; expected \"jvid\" or \"mjpeg\""
+                        ))
+                    }
+                };
+                sinks.push(SinkSpec::Broadcast { port, format });
             }
             "png" => {
                 let dir = object
@@ -1648,7 +1671,11 @@ fn sink_specs_json(specs: &[SinkSpec]) -> Value {
         .iter()
         .map(|spec| match spec {
             SinkSpec::Preview { port } => json!({ "kind": "preview", "port": port }),
-            SinkSpec::Broadcast { port } => json!({ "kind": "broadcast", "port": port }),
+            SinkSpec::Broadcast { port, format } => json!({
+                "kind": "broadcast",
+                "port": port,
+                "format": format.as_str(),
+            }),
             SinkSpec::Png { dir, prefix } => json!({
                 "kind": "png",
                 "dir": dir.to_string_lossy(),
@@ -1667,14 +1694,17 @@ fn sink_specs_to_status(specs: &[SinkSpec]) -> Vec<SinkStatus> {
             SinkSpec::Preview { port } => SinkStatus {
                 name: "preview".to_string(),
                 port: if *port == 0 { None } else { Some(*port) },
+                format: None,
             },
-            SinkSpec::Broadcast { port } => SinkStatus {
+            SinkSpec::Broadcast { port, format } => SinkStatus {
                 name: "broadcast".to_string(),
                 port: if *port == 0 { None } else { Some(*port) },
+                format: Some(format.as_str().to_string()),
             },
             SinkSpec::Png { .. } => SinkStatus {
                 name: "png-file".to_string(),
                 port: None,
+                format: None,
             },
         })
         .collect()
@@ -1776,6 +1806,7 @@ fn build_sinks(specs: &[SinkSpec]) -> Result<(Vec<Box<dyn Sink>>, Vec<SinkStatus
                 status.push(SinkStatus {
                     name: "png-file".to_string(),
                     port: None,
+                    format: None,
                 });
             }
             SinkSpec::Preview { port } => {
@@ -1785,15 +1816,18 @@ fn build_sinks(specs: &[SinkSpec]) -> Result<(Vec<Box<dyn Sink>>, Vec<SinkStatus
                 status.push(SinkStatus {
                     name: "preview".to_string(),
                     port: bound,
+                    format: None,
                 });
             }
-            SinkSpec::Broadcast { port } => {
-                let sink = BroadcastSink::bind(*port).map_err(|error| error.to_string())?;
+            SinkSpec::Broadcast { port, format } => {
+                let sink = BroadcastSink::bind_with_format(*port, *format)
+                    .map_err(|error| error.to_string())?;
                 let bound = sink.local_addr().ok().map(|address| address.port());
                 sinks.push(Box::new(sink));
                 status.push(SinkStatus {
                     name: "broadcast".to_string(),
                     port: bound,
+                    format: Some(format.as_str().to_string()),
                 });
             }
         }
@@ -3214,7 +3248,10 @@ mod tests {
             other => panic!("expected a preview, got {other:?}"),
         }
         match &specs[1] {
-            SinkSpec::Broadcast { port } => assert_eq!(*port, 0),
+            SinkSpec::Broadcast { port, format } => {
+                assert_eq!(*port, 0);
+                assert_eq!(*format, BroadcastFormat::Jvid);
+            }
             other => panic!("expected a broadcast, got {other:?}"),
         }
 
@@ -3222,10 +3259,13 @@ mod tests {
         assert_eq!(asked[0]["kind"], "preview");
         assert_eq!(asked[1]["kind"], "broadcast");
         assert_eq!(asked[1]["port"], 0);
+        assert_eq!(asked[1]["format"], "jvid");
 
         let status = sink_specs_to_status(&specs);
         assert_eq!(status[0].name, "preview");
+        assert_eq!(status[0].format, None);
         assert_eq!(status[1].name, "broadcast");
+        assert_eq!(status[1].format.as_deref(), Some("jvid"));
     }
 
     #[test]
@@ -3235,10 +3275,12 @@ mod tests {
             .expect("a broadcast sink is accepted");
         assert_eq!(specs.len(), 1);
         match &specs[0] {
-            SinkSpec::Broadcast { port } => assert_eq!(*port, 0),
+            SinkSpec::Broadcast { port, format } => {
+                assert_eq!(*port, 0);
+                assert_eq!(*format, BroadcastFormat::Jvid);
+            }
             other => panic!("expected a broadcast, got {other:?}"),
         }
-
         let unknown = json!({"sinks": [{"kind": "teleport"}]});
         let error = parse_sinks(unknown.as_object().expect("an object"))
             .expect_err("an unknown sink kind is refused");
@@ -3248,12 +3290,45 @@ mod tests {
     }
 
     #[test]
+    fn parse_sinks_accepts_mjpeg_and_rejects_an_unknown_broadcast_format() {
+        let plan = json!({"sinks": [{"kind": "broadcast", "port": 0, "format": "mjpeg"}]});
+        let specs = parse_sinks(plan.as_object().expect("an object"))
+            .expect("an mjpeg broadcast is accepted");
+        match &specs[0] {
+            SinkSpec::Broadcast { port, format } => {
+                assert_eq!(*port, 0);
+                assert_eq!(*format, BroadcastFormat::Mjpeg);
+            }
+            other => panic!("expected a broadcast, got {other:?}"),
+        }
+        assert_eq!(sink_specs_json(&specs)[0]["format"], "mjpeg");
+
+        let status = sink_specs_to_status(&specs);
+        assert_eq!(status[0].format.as_deref(), Some("mjpeg"));
+
+        let preview = sink_specs_to_status(&[SinkSpec::Preview { port: 0 }]);
+        assert_eq!(preview[0].format, None, "a preview has no wire format");
+
+        let unknown = json!({"sinks": [{"kind": "broadcast", "port": 0, "format": "mpeg"}]});
+        let error = parse_sinks(unknown.as_object().expect("an object"))
+            .expect_err("an unknown format is refused");
+        assert_eq!(
+            error,
+            "unknown broadcast format \"mpeg\"; expected \"jvid\" or \"mjpeg\""
+        );
+    }
+
+    #[test]
     fn build_sinks_binds_a_broadcast_and_reports_its_port() {
-        let (mut sinks, status) =
-            build_sinks(&[SinkSpec::Broadcast { port: 0 }]).expect("bind the broadcast sink");
+        let (mut sinks, status) = build_sinks(&[SinkSpec::Broadcast {
+            port: 0,
+            format: BroadcastFormat::Jvid,
+        }])
+        .expect("bind the broadcast sink");
         assert_eq!(sinks.len(), 1);
         assert_eq!(sinks[0].name(), "broadcast");
         assert_eq!(status[0].name, "broadcast");
+        assert_eq!(status[0].format.as_deref(), Some("jvid"));
         let port = status[0].port.expect("the broadcast reports its bound port");
         assert!(port > 0, "port 0 is answered with a real port");
         sinks[0].finish().expect("finish");

@@ -279,6 +279,40 @@ ok($loaded_ws, 'the websocket file loads');
 	is($closed[0], $remote, 'and closes the same remote state');
 }
 
+# --- the route passes the engine's chosen format into the remote hello -------
+{
+	my @opened;
+	my $stream = VideoRemoteFakeStream->new;
+
+	no warnings 'redefine';
+	local *Mojo::IOLoop::client = sub {
+		my ($class, $args, $cb) = @_;
+		$cb->(undef, undef, $stream);
+		return;
+	};
+	local *Mojo::IOLoop::timer = sub { return };
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, sinks => [ { name => 'broadcast', port => 2468, format => 'mjpeg' } ] };
+	};
+	local *subs::random_string_creator = sub { return 'remote-stream' };
+	local *Manager::music_video_machines = sub {
+		return [ { key => 'peer.on', enabled => 1 } ];
+	};
+	local *Manager::music_video_source_client_open = sub {
+		my ($ctx, $st, $key) = @_;
+		push @opened, { ctx => $ctx, st => $st, key => $key };
+	};
+	local *Manager::music_video_source_close = sub { return };
+	local *Manager::music_video_program_forward = sub { return };
+
+	my $c = VideoRemoteFakeController->new(auth => 'approved');
+	$APP->{'routes'}->{'/manager/studio/video/program'}->($c);
+
+	is(scalar(@opened), 1, 'one enabled peer is opened');
+	is($opened[0]->{'st'}->{'hello'}->{'format'}, 'mjpeg',
+		'the remote hello carries the engine\'s chosen format, not a viewer guess');
+}
+
 # --- only a ready peer with room gets a program frame -----------------------
 {
 	my $ready = VideoRemoteSinkTx->new;
@@ -320,7 +354,7 @@ like($ws_src, qr/ws_port => \(\$d->\{'ws_port'\} \|\| ''\)/,
 	'and the peer ws worker port');
 like($ws_src, qr/\$remote = \{\s*\n\s*stream => &subs::random_string_creator\(20\),/,
 	'the program route builds a remote source state');
-like($ws_src, qr/format => 'jvid'/, 'the remote hello asks for JVID');
+like($ws_src, qr/format => \$format/, 'the remote hello takes the engine\'s broadcast format');
 like($ws_src, qr/&music_video_source_client_open\(\$null_ctx, \$remote, \$row->\{'key'\}\);/,
 	'and opens each enabled peer with the null context');
 like($ws_src, qr/&music_video_program_forward\(\$remote, \$frame\) if \$remote;/,

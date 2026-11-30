@@ -63,9 +63,10 @@ pub use plan::{
     BRIGHTNESS_MAX, BRIGHTNESS_MIN, SUPPORTED_EFFECTS,
 };
 pub use sink::{
-    encode_png, record_arguments, record_codec_for_path, BroadcastSink, PngFileSink, PreviewHeader,
-    PreviewSink, RecordCodec, RecordConfig, RecordSink, Sink, SinkError, BROADCAST_MAX_CLIENTS,
-    DEFAULT_RECORD_CRF, MAX_RECORD_CRF, PREVIEW_HEADER_LEN, PREVIEW_MAGIC, PREVIEW_VERSION,
+    encode_png, record_arguments, record_codec_for_path, BroadcastFormat, BroadcastSink, PngFileSink,
+    PreviewHeader, PreviewSink, RecordCodec, RecordConfig, RecordSink, Sink, SinkError,
+    BROADCAST_MAX_CLIENTS, DEFAULT_RECORD_CRF, MAX_RECORD_CRF, PREVIEW_HEADER_LEN, PREVIEW_MAGIC,
+    PREVIEW_VERSION,
 };
 pub use source::{FrameRate, Source, SourceError, SourceInfo, TestPattern, TestPatternSource};
 pub use timeline::{TimelineOp, TimelinePlan, TimelineStage, WipeDirection};

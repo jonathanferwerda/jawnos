@@ -18,10 +18,12 @@
 
 use std::fmt;
 use std::fs;
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::source::FrameRate;
@@ -455,13 +457,53 @@ impl Sink for PreviewSink {
     }
 }
 
+/// The wire format a [`BroadcastSink`] publishes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BroadcastFormat {
+    /// Raw RGBA behind a [`PreviewHeader`] (the original shape).
+    Jvid,
+    /// Motion-JPEG: each complete JPEG behind a 16-byte MVID header.
+    Mjpeg,
+}
+
+impl BroadcastFormat {
+    /// The wire name, for a saved plan and a status line.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BroadcastFormat::Jvid => "jvid",
+            BroadcastFormat::Mjpeg => "mjpeg",
+        }
+    }
+
+    /// Parse the wire name. Only `"jvid"` and `"mjpeg"` are accepted.
+    pub fn from_wire(name: &str) -> Option<Self> {
+        match name {
+            "jvid" => Some(BroadcastFormat::Jvid),
+            "mjpeg" => Some(BroadcastFormat::Mjpeg),
+            _ => None,
+        }
+    }
+}
+
+/// The MVID magic, little-endian on the wire (`b"DIVM"`).
+const MJPEG_MAGIC: u32 = 0x4D56_4944;
+
+/// The MVID header: magic, media seconds as f64, sequence as u32.
+const MJPEG_HEADER_LEN: usize = 16;
+
+/// A JPEG with no EOI by this size is treated as a desynchronized stream.
+const MJPEG_MAX_JPEG_BYTES: usize = 32 * 1024 * 1024;
+
 /// The most viewers one [`BroadcastSink`] keeps attached.
 pub const BROADCAST_MAX_CLIENTS: usize = 16;
 
-/// A best-effort loopback broadcast: many clients, raw RGBA frames.
+/// A best-effort loopback broadcast: many clients, raw RGBA or MJPEG frames.
 ///
-/// The wire shape is [`PreviewSink`]'s, unchanged: a [`PreviewHeader`] then the
-/// frame's `stride * height` bytes. The sink binds `127.0.0.1`, accepts up to
+/// With [`BroadcastFormat::Jvid`] the wire shape is [`PreviewSink`]'s, unchanged:
+/// a [`PreviewHeader`] then the frame's `stride * height` bytes. With
+/// [`BroadcastFormat::Mjpeg`] each frame is encoded by ffmpeg and sent as a
+/// 16-byte MVID header then one complete JPEG, the shape the Music receiver
+/// already decodes. The sink binds `127.0.0.1`, accepts up to
 /// [`BROADCAST_MAX_CLIENTS`] viewers on a non-blocking listener, and writes the
 /// same frame to every one. A viewer that is more than a frame behind keeps its
 /// connection and skips frames until it catches up; a viewer whose socket fails
@@ -473,6 +515,9 @@ pub struct BroadcastSink {
     clients: Vec<BroadcastClient>,
     sequence: u32,
     finished: bool,
+    format: BroadcastFormat,
+    /// The MJPEG encoder, spawned lazily once a viewer wants a frame.
+    encoder: Option<MjpegEncoder>,
 }
 
 /// One viewer and at most one frame waiting for its socket.
@@ -521,9 +566,180 @@ impl BroadcastClient {
     }
 }
 
+/// One ffmpeg process turning raw RGBA into a stream of complete JPEGs.
+///
+/// The reader thread splits ffmpeg's stdout on JPEG SOI/EOI pairs and hands
+/// each complete image to the sink over a two-slot channel. A full channel
+/// drops the image instead of blocking ffmpeg or the frame graph; the sink
+/// picks up whatever is ready when it next writes.
+struct MjpegEncoder {
+    child: Child,
+    stdin: Option<BufWriter<std::process::ChildStdin>>,
+    jpegs: Receiver<Vec<u8>>,
+    reader: Option<JoinHandle<()>>,
+    width: u32,
+    height: u32,
+}
+
+impl MjpegEncoder {
+    fn spawn(width: u32, height: u32) -> Result<Self, SinkError> {
+        let size = format!("{width}x{height}");
+        let mut child = Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "-s",
+                &size,
+                "-r",
+                "25",
+                "-i",
+                "pipe:0",
+                "-an",
+                "-vf",
+                "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v",
+                "mjpeg",
+                "-q:v",
+                "5",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| {
+                SinkError::Record(format!(
+                    "could not start ffmpeg for the MJPEG broadcast: {error}"
+                ))
+            })?;
+        let Some(stdin) = child.stdin.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(SinkError::Record(
+                "ffmpeg did not provide a stdin pipe for the MJPEG broadcast".to_string(),
+            ));
+        };
+        let Some(stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(SinkError::Record(
+                "ffmpeg did not provide a stdout pipe for the MJPEG broadcast".to_string(),
+            ));
+        };
+        let (sender, jpegs) = sync_channel(2);
+        let reader = std::thread::spawn(move || read_mjpeg_stream(stdout, sender));
+        Ok(Self {
+            child,
+            stdin: Some(BufWriter::with_capacity(RECORD_BUFFER_BYTES, stdin)),
+            jpegs,
+            reader: Some(reader),
+            width,
+            height,
+        })
+    }
+
+    /// Pack only the visible row bytes and hand ffmpeg one whole frame.
+    fn write(&mut self, frame: &Frame) -> Result<(), SinkError> {
+        let row_bytes = self.width as usize * BYTES_PER_PIXEL;
+        let stdin = self.stdin.as_mut().ok_or(SinkError::AlreadyFinished)?;
+        for y in 0..self.height {
+            stdin.write_all(&frame.row(y)[..row_bytes]).map_err(|error| {
+                SinkError::Record(format!("could not write frame to the MJPEG encoder: {error}"))
+            })?;
+        }
+        stdin.flush().map_err(|error| {
+            SinkError::Record(format!("could not flush frame to the MJPEG encoder: {error}"))
+        })
+    }
+
+    /// Every complete JPEG encoded since the last drain.
+    fn drain(&self) -> Vec<Vec<u8>> {
+        self.jpegs.try_iter().collect()
+    }
+
+    /// Close stdin, kill and reap ffmpeg, and wait for the reader.
+    fn finish(&mut self) {
+        self.stdin = None;
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+    }
+}
+
+impl Drop for MjpegEncoder {
+    fn drop(&mut self) {
+        // A dropped sink must never leave ffmpeg behind.
+        self.finish();
+    }
+}
+
+/// Split an ffmpeg image2pipe stream into complete JPEGs.
+///
+/// The reader never blocks on the sink: a full channel drops one image, which
+/// the next write simply misses. FF D9 cannot occur inside entropy-coded data
+/// (it is byte-stuffed or a restart marker), so the first pair after SOI is the
+/// image's end.
+fn read_mjpeg_stream(mut stdout: impl Read, sender: SyncSender<Vec<u8>>) {
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        match stdout.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+        loop {
+            let Some(start) = find_jpeg_marker(&buffer, 0, 0xD8) else {
+                // Keep a trailing FF: it may be the first half of the next SOI.
+                let keep = buffer.last().map_or(0, |byte| usize::from(*byte == 0xFF));
+                buffer.drain(..buffer.len() - keep);
+                break;
+            };
+            if start > 0 {
+                buffer.drain(..start);
+            }
+            let Some(end) = find_jpeg_marker(&buffer, 2, 0xD9) else {
+                if buffer.len() > MJPEG_MAX_JPEG_BYTES {
+                    buffer.clear();
+                }
+                break;
+            };
+            let jpeg: Vec<u8> = buffer[..end + 2].to_vec();
+            buffer.drain(..end + 2);
+            // The sink is behind if the channel is full; drop this image.
+            let _ = sender.try_send(jpeg);
+        }
+    }
+}
+
+/// The first `FF <marker>` at or after `from`.
+fn find_jpeg_marker(bytes: &[u8], from: usize, marker: u8) -> Option<usize> {
+    if bytes.len() < 2 || from > bytes.len() - 2 {
+        return None;
+    }
+    (from..=bytes.len() - 2).find(|&index| bytes[index] == 0xFF && bytes[index + 1] == marker)
+}
+
 impl BroadcastSink {
-    /// Bind `127.0.0.1:port`; port `0` asks the OS for a free one.
+    /// Bind `127.0.0.1:port` with the default raw JVID wire format.
     pub fn bind(port: u16) -> Result<Self, SinkError> {
+        Self::bind_with_format(port, BroadcastFormat::Jvid)
+    }
+
+    /// Bind `127.0.0.1:port` with the chosen wire format; port `0` asks the
+    /// OS for a free one.
+    pub fn bind_with_format(port: u16, format: BroadcastFormat) -> Result<Self, SinkError> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| {
             SinkError::Io(format!("bind broadcast on 127.0.0.1:{port}: {error}"))
         })?;
@@ -535,12 +751,24 @@ impl BroadcastSink {
             clients: Vec::new(),
             sequence: 0,
             finished: false,
+            format,
+            encoder: None,
         })
     }
 
-    /// Bind a free loopback port.
+    /// Bind a free loopback port with the default raw JVID wire format.
     pub fn bind_loopback() -> Result<Self, SinkError> {
         Self::bind(0)
+    }
+
+    /// Bind a free loopback port with the chosen wire format.
+    pub fn bind_loopback_with_format(format: BroadcastFormat) -> Result<Self, SinkError> {
+        Self::bind_with_format(0, format)
+    }
+
+    /// The wire format this sink publishes.
+    pub fn format(&self) -> BroadcastFormat {
+        self.format
     }
 
     /// The address a viewer should connect to.
@@ -585,21 +813,9 @@ impl BroadcastSink {
         }
         Ok(())
     }
-}
 
-impl Sink for BroadcastSink {
-    fn name(&self) -> &'static str {
-        "broadcast"
-    }
-
-    fn write(&mut self, frame: &Frame) -> Result<(), SinkError> {
-        if self.finished {
-            return Err(SinkError::AlreadyFinished);
-        }
-        self.accept_clients()?;
-        if self.clients.is_empty() {
-            return Ok(());
-        }
+    /// The original wire shape: a [`PreviewHeader`] then raw RGBA.
+    fn write_jvid(&mut self, frame: &Frame) -> Result<(), SinkError> {
         let stride = u32::try_from(frame.stride())
             .map_err(|_| SinkError::InvalidFrame("stride exceeds u32".to_string()))?;
         let header = PreviewHeader {
@@ -644,9 +860,96 @@ impl Sink for BroadcastSink {
         Ok(())
     }
 
+    /// Feed the frame to ffmpeg and relay every JPEG it has finished as an MVID
+    /// frame. The encoder is spawned lazily on the first frame a viewer asks
+    /// for, and again if the frame dimensions change.
+    fn write_mjpeg(&mut self, frame: &Frame) -> Result<(), SinkError> {
+        match frame.format() {
+            PixelFormat::Rgba8 => {}
+        }
+        let respawn = match self.encoder.as_ref() {
+            Some(encoder) => encoder.width != frame.width() || encoder.height != frame.height(),
+            None => true,
+        };
+        if respawn {
+            // Taking the old encoder drops it, which kills and reaps ffmpeg.
+            self.encoder = None;
+            self.encoder = Some(MjpegEncoder::spawn(frame.width(), frame.height())?);
+        }
+
+        let write_result = self
+            .encoder
+            .as_mut()
+            .expect("an encoder was just spawned")
+            .write(frame);
+        if let Err(error) = write_result {
+            // The encoder is unusable; the next frame starts a fresh one.
+            self.encoder = None;
+            return Err(error);
+        }
+
+        let jpegs = self
+            .encoder
+            .as_ref()
+            .map(MjpegEncoder::drain)
+            .unwrap_or_default();
+        let media = frame.pts() as f64 / 1e9;
+        for jpeg in jpegs {
+            let mut bytes = Vec::with_capacity(MJPEG_HEADER_LEN + jpeg.len());
+            bytes.extend_from_slice(&MJPEG_MAGIC.to_le_bytes());
+            bytes.extend_from_slice(&media.to_le_bytes());
+            bytes.extend_from_slice(&self.sequence.to_le_bytes());
+            bytes.extend_from_slice(&jpeg);
+
+            self.clients.retain_mut(|client| {
+                if client.queued() > 0 {
+                    if client.write_pending().is_err() {
+                        return false;
+                    }
+                    if client.queued() > 0 {
+                        return true;
+                    }
+                }
+                client.pending.clear();
+                client.offset = 0;
+                client.pending.extend_from_slice(&bytes);
+                if client.write_pending().is_err() {
+                    return false;
+                }
+                true
+            });
+            self.sequence = self.sequence.wrapping_add(1);
+        }
+        Ok(())
+    }
+}
+
+impl Sink for BroadcastSink {
+    fn name(&self) -> &'static str {
+        "broadcast"
+    }
+
+    fn write(&mut self, frame: &Frame) -> Result<(), SinkError> {
+        if self.finished {
+            return Err(SinkError::AlreadyFinished);
+        }
+        self.accept_clients()?;
+        if self.clients.is_empty() {
+            // No viewer means nothing to encode: ffmpeg is neither spawned nor
+            // fed while the broadcast is idle.
+            return Ok(());
+        }
+        match self.format {
+            BroadcastFormat::Jvid => self.write_jvid(frame),
+            BroadcastFormat::Mjpeg => self.write_mjpeg(frame),
+        }
+    }
+
     fn finish(&mut self) -> Result<(), SinkError> {
         self.finished = true;
         self.clients.clear();
+        // Dropping the encoder kills and reaps ffmpeg.
+        self.encoder = None;
         Ok(())
     }
 }
@@ -1273,6 +1576,109 @@ mod tests {
 
         sink.finish().expect("finish");
         assert_eq!(sink.client_count(), 0, "finish closes every viewer");
+    }
+
+    #[test]
+    fn a_broadcast_format_round_trips_through_its_wire_name() {
+        assert_eq!(BroadcastFormat::from_wire("jvid"), Some(BroadcastFormat::Jvid));
+        assert_eq!(BroadcastFormat::from_wire("mjpeg"), Some(BroadcastFormat::Mjpeg));
+        assert_eq!(BroadcastFormat::from_wire("mpeg"), None);
+        assert_eq!(BroadcastFormat::from_wire("JVID"), None);
+        assert_eq!(BroadcastFormat::Jvid.as_str(), "jvid");
+        assert_eq!(BroadcastFormat::Mjpeg.as_str(), "mjpeg");
+    }
+
+    /// A 16x16 frame with a little structure, big enough to survive the MJPEG
+    /// scaler (3x2, the sample frame, is too small).
+    fn mjpeg_sample_frame(pts: i64) -> Frame {
+        let mut frame = Frame::new(16, 16, pts);
+        for y in 0..16 {
+            for x in 0..16 {
+                frame.set_pixel(x, y, [(x * 16) as u8, (y * 16) as u8, 128, 255]);
+            }
+        }
+        frame
+    }
+
+    /// The index of the first FF D9 at or after the MVID header.
+    fn first_eoi(bytes: &[u8]) -> Option<usize> {
+        bytes
+            .windows(2)
+            .enumerate()
+            .skip(MJPEG_HEADER_LEN)
+            .find(|(_, pair)| pair == &[0xFF, 0xD9])
+            .map(|(index, _)| index)
+    }
+
+    #[test]
+    fn the_mjpeg_broadcast_sink_sends_divm_framed_jpegs() {
+        use std::io::Read;
+        use std::time::{Duration, Instant};
+
+        let mut sink = BroadcastSink::bind_loopback_with_format(BroadcastFormat::Mjpeg)
+            .expect("bind an MJPEG broadcast");
+        assert_eq!(sink.format(), BroadcastFormat::Mjpeg);
+        let addr = sink.local_addr().expect("the bound address");
+        let mut client = TcpStream::connect(addr).expect("connect the viewer");
+        client
+            .set_read_timeout(Some(Duration::from_millis(250)))
+            .ok();
+
+        let mut attached = false;
+        for _ in 0..200 {
+            sink.accept_clients().expect("accept the viewer");
+            if sink.client_count() == 1 {
+                attached = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(attached, "the loopback viewer attached");
+
+        // ffmpeg encodes asynchronously, so feed a frame and poll for its JPEG.
+        // One write can hand ffmpeg the pixels before it has produced the image;
+        // the next write drains the channel.
+        let frame = mjpeg_sample_frame(500_000_000);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut received: Vec<u8> = Vec::new();
+        while Instant::now() < deadline && first_eoi(&received).is_none() {
+            match sink.write(&frame) {
+                Ok(()) => {}
+                Err(SinkError::Record(message)) => {
+                    eprintln!("skipping the MJPEG broadcast test: {message}");
+                    return;
+                }
+                Err(error) => panic!("write an MJPEG frame: {error}"),
+            }
+            let mut chunk = [0u8; 64 * 1024];
+            match client.read(&mut chunk) {
+                Ok(0) => panic!("the viewer socket closed"),
+                Ok(read) => received.extend_from_slice(&chunk[..read]),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        || error.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(error) => panic!("read an MJPEG frame: {error}"),
+            }
+        }
+
+        let end = first_eoi(&received).expect("a complete JPEG within five seconds");
+        assert!(received.len() >= MJPEG_HEADER_LEN + 2, "a whole MVID frame");
+        assert_eq!(&received[0..4], b"DIVM");
+        assert_eq!(
+            u32::from_le_bytes(received[0..4].try_into().unwrap()),
+            0x4D56_4944
+        );
+        let media = f64::from_le_bytes(received[4..12].try_into().unwrap());
+        assert!(media.is_finite() && media >= 0.0, "media time {media}");
+        assert_eq!(
+            u32::from_le_bytes(received[12..16].try_into().unwrap()),
+            0,
+            "the first MVID frame carries sequence 0"
+        );
+        assert_eq!(&received[16..18], &[0xFF, 0xD8], "the payload is a JPEG SOI");
+        assert_eq!(&received[end..end + 2], &[0xFF, 0xD9], "the JPEG ends at EOI");
+
+        sink.finish().expect("finish");
     }
 
     fn record_config(path: &str) -> RecordConfig {

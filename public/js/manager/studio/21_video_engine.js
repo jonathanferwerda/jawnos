@@ -40,6 +40,10 @@ var studioVideoBroadcastUserStopped = false;
 // A plan rebind that leaves the preview up moves the engine's sink, so the
 // viewer re-dials the program route and the manager re-polls the new port.
 var studioVideoBroadcastRetryDelays = [300, 600, 1200, 2400, 4000];
+// The last MVID sequence this viewer decoded. The engine numbers its Motion
+// JPEG frames, so an older frame (a racing decode) is dropped rather than
+// painted over a newer one. Raw JVID has no such reordering guard.
+var studioVideoBroadcastMjpegSeq = -1;
 
 // The source the manager resolves before the engine sees it. Test pattern is
 // the default, so the button still works on a page with no media file.
@@ -250,7 +254,7 @@ function studioVideoEngineStart(sourceOverride, handlers) {
 		studioVideoEnginePlanPending = true;
 		// The plan is the source and the reserved FX controls the next round adds;
 		// an extra never replaces the action or the resolved source.
-		var plan = { action: 'plan', source: source };
+		var plan = { action: 'plan', source: source, broadcast_format: studioVideoBroadcastFormat() };
 		if (typeof studioVideoEnginePlanExtras === 'function') {
 			var extras = studioVideoEnginePlanExtras(source);
 			if (extras && typeof extras === 'object') {
@@ -477,6 +481,16 @@ function studioVideoEngineFrame(buffer) {
 // broadcast connection per viewer, so this window and any other window on the
 // machine watch independently; closing one does not stop the engine or the
 // preview, and this socket never touches the preview's FIFO.
+
+// The transport the broadcast sink is asked to send. Two formats are on offer:
+// JVID is the raw RGBA frame, sharper and cheaper on this machine's own
+// loopback; Motion JPEG (MVID) is the proven path to remote screens, far
+// smaller over the signed peer rail. The select defaults to Motion JPEG because
+// remote viewers are the common case, and a missing select keeps that default.
+function studioVideoBroadcastFormat() {
+	var select = document.getElementById('studio_video_broadcast_format');
+	return (select && select.value === 'jvid') ? 'jvid' : 'mjpeg';
+}
 function studioVideoBroadcastButton(running) {
 	studioVideoBroadcastRunning = !!running;
 	var button = $('#studio_video_broadcast_toggle');
@@ -499,6 +513,7 @@ function studioVideoBroadcastStop() {
 	studioVideoBroadcastUserStopped = true;
 	studioVideoBroadcastAttempts = 0;
 	studioVideoBroadcastRetryClear();
+	studioVideoBroadcastMjpegSeq = -1;
 	studioVideoBroadcastSeq++;
 	var socket = studioVideoBroadcastSocket;
 	studioVideoBroadcastSocket = null;
@@ -566,6 +581,10 @@ function studioVideoBroadcastStart(options) {
 		return false;
 	}
 	if (studioVideoBroadcastSocket) { return true; }
+	// Every new socket reads the sequence from its own first frame. A re-plan
+	// moves the engine's sink and it starts again at zero, so a reconnect must
+	// not keep the old number and drop the new stream.
+	studioVideoBroadcastMjpegSeq = -1;
 	if (!reconnect) {
 		// A fresh user start clears the last stop and its backoff; a reconnect
 		// keeps them so it is not mistaken for a new start.
@@ -628,14 +647,19 @@ function studioVideoBroadcastToggle() {
 	return studioVideoBroadcastStart();
 }
 
-// One binary frame from the broadcast, the same JVID header the preview reads:
-// magic, version, width, height, stride, sequence and pts, then the RGBA rows.
+// One binary frame from the broadcast. Two wire formats are possible, chosen
+// when the preview starts: raw JVID (magic, version, width, height, stride,
+// then the RGBA rows, as the preview reads it) or Motion JPEG, the proven path
+// for remote screens, which reuses the Music player's MVID framing.
 function studioVideoBroadcastFrame(buffer) {
 	if (!buffer || !(buffer instanceof ArrayBuffer)) { return; }
-	if (buffer.byteLength < 32) { return; }
+	if (buffer.byteLength < 4) { return; }
 	var view = new DataView(buffer);
 	var magic = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
+	// LE 0x4D564944 spells DIVM in byte order.
+	if (magic === 'DIVM') { studioVideoBroadcastMjpegFrame(buffer, view); return; }
 	if (magic !== 'JVID') { return; }
+	if (buffer.byteLength < 32) { return; }
 	if (view.getUint16(4) !== 1) { return; }
 	var width = view.getUint32(8);
 	var height = view.getUint32(12);
@@ -663,6 +687,52 @@ function studioVideoBroadcastFrame(buffer) {
 	studioVideoBroadcastAttempts = 0;
 	studioVideoBroadcastRetryClear();
 	studioVideoBroadcastStatus('');
+}
+
+// A Motion JPEG frame: a 16-byte little-endian MVID header (magic, f64 media
+// seconds, u32 sequence) then one JPEG at byte 16. The image is decoded off the
+// socket and painted only if this viewer is still the live one, so a slow
+// decode can never paint over a reconnect.
+function studioVideoBroadcastMjpegFrame(buffer, view) {
+	if (buffer.byteLength < 17) { return; }
+	view.getFloat64(4, true);
+	var seq = view.getUint32(12, true);
+	if (seq <= studioVideoBroadcastMjpegSeq) { return; }
+	studioVideoBroadcastMjpegSeq = seq;
+	var canvas = document.getElementById('studio_video_broadcast_canvas');
+	if (!canvas) { return; }
+	var token = studioVideoBroadcastSeq;
+	var blob = new Blob([new Uint8Array(buffer, 16)], { type: 'image/jpeg' });
+	var painted = function (source, width, height) {
+		if (studioVideoBroadcastSeq !== token || !studioVideoBroadcastRunning) {
+			if (typeof source.close === 'function') { try { source.close(); } catch (e) {} }
+			return;
+		}
+		if (canvas.width !== width) { canvas.width = width; }
+		if (canvas.height !== height) { canvas.height = height; }
+		var ctx = canvas.getContext('2d');
+		if (!ctx) { return; }
+		ctx.drawImage(source, 0, 0);
+		if (typeof source.close === 'function') { try { source.close(); } catch (e) {} }
+		studioVideoBroadcastFrames++;
+		studioVideoBroadcastAttempts = 0;
+		studioVideoBroadcastRetryClear();
+		studioVideoBroadcastStatus('');
+	};
+	if (typeof createImageBitmap === 'function') {
+		createImageBitmap(blob).then(function (bitmap) {
+			painted(bitmap, bitmap.width, bitmap.height);
+		}).catch(function () {});
+		return;
+	}
+	var url = URL.createObjectURL(blob);
+	var image = new Image();
+	image.onload = function () {
+		painted(image, image.naturalWidth, image.naturalHeight);
+		URL.revokeObjectURL(url);
+	};
+	image.onerror = function () { URL.revokeObjectURL(url); };
+	image.src = url;
 }
 
 $(document).on('click', '#studio_video_broadcast_toggle', function (e) {

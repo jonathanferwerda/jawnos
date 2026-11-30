@@ -607,6 +607,16 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   non-blocking listener each frame, and writes the same header and pixels to
   every one. A failed write drops only that viewer, and `finish` closes them
   all. It is loopback-only and the source for the manager's broadcast route.
+  The sink can also send Motion JPEG instead of raw RGBA: the plan's broadcast
+  sink takes `{"kind": "broadcast", "port": 0, "format": "mjpeg"}`, while
+  `{"kind": "broadcast", "port": 0}` (or `"format": "jvid"`) means raw JVID.
+  The status sink reports the chosen `format` beside its `port`, so the manager
+  knows what to expect without guessing. MJPEG frames reuse the Music player's
+  `MVID` framing: a 16-byte header (little-endian magic `0x4D564944`, a
+  little-endian `f64` media time, a little-endian `u32` sequence) then one JPEG.
+  Raw `JVID` is sharper and cheaper on the same-machine loopback; Motion JPEG is
+  the compatible default for remote screens, because `public/js/music.js`
+  already decodes it and its frames are far smaller over the peer rail.
 - `src/lib.rs` — the pixel-preserving effect catalogue: `grayscale`, `mirror`,
   `brightness`, `contrast`, `saturation`, `hue`, `color_balance`, `sharpen`,
   `blur`, `vignette` and `grain`. All are deterministic integer paths; `hue`
@@ -651,10 +661,12 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   manager relays the raw loopback preview; it never decodes or re-encodes.
 - `/manager/studio/video/program` — the broadcast WebSocket, also authenticated:
   each viewer opens its own loopback connection to the engine's broadcast sink
-  and the route relays the same `JVID` frames as binary messages. No
-  manager-side fan-out: the engine broadcasts, and every viewer is independent
-  of the Studio preview. The last viewer leaving stops neither the engine nor
-  the preview.
+  and the route relays the sink's frames (raw `JVID`, or `MVID` Motion JPEG when
+  the plan asked for it) as binary messages. The frame's wire format is the
+  engine's, not the viewer's, so the manager passes the status sink's `format`
+  into the remote source hello rather than assuming JVID. No manager-side
+  fan-out: the engine broadcasts, and every viewer is independent of the Studio
+  preview. The last viewer leaving stops neither the engine nor the preview.
 - `public/js/manager/studio/21_video_engine.js` — the Studio canvas: opens the
   socket, sends a source selection and `start`, parses `JVID`, and paints the
   RGBA rows. The camera preview steps aside while it runs.
@@ -721,6 +733,9 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   The manager forwards the engine's bytes unchanged, so there is no manager
   decode or re-encode and no new public port. The tradeoff is bandwidth: raw
   RGBA is larger than the MJPEG frames the Music player's own video path sends.
+  The broadcast format list in the Video panel chooses between them, defaulting
+  to Motion JPEG for remote screens and offering raw JVID for a sharper local
+  picture; the choice is made when the preview starts.
   The Studio's older browser `MediaRecorder` path remains for a channel input.
 - The overlay has two writers: the interactive browser PNG and the headless
   `spec` raster. The fixed overlay temp names still assume one Studio writer at

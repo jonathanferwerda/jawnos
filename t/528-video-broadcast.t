@@ -70,8 +70,8 @@ ok($loaded, 'the websocket file loads');
 	is($answer->{ok}, 1, 'a resolved plan is relayed');
 	is_deeply($plans[0]{'sinks'}, [
 		{ kind => 'preview',   port => 0 },
-		{ kind => 'broadcast', port => 0 },
-	], 'a resolved plan asks for a preview and a broadcast');
+		{ kind => 'broadcast', port => 0, format => 'jvid' },
+	], 'a resolved plan asks for a preview and a broadcast, raw JVID by default');
 }
 
 # --- a bare plan from an older client stays a pass-through -------------------
@@ -145,6 +145,35 @@ ok($loaded, 'the websocket file loads');
 		ok    => 1,
 		sinks => [ { name => 'broadcast', port => 70000 } ],
 	}), 0, 'an out-of-range broadcast port is refused');
+}
+
+# --- the broadcast format helper -------------------------------------------
+{
+	is(Manager::studio_video_broadcast_format({
+		ok    => 1,
+		sinks => [
+			{ name => 'preview',   port => 1111, format => 'jvid' },
+			{ name => 'broadcast', port => 2222, format => 'mjpeg' },
+		],
+	}), 'mjpeg', 'the broadcast format is read by name');
+
+	is(Manager::studio_video_broadcast_format({
+		ok    => 1,
+		sinks => [ { name => 'broadcast', port => 2222 } ],
+	}), 'jvid', 'an engine without a format field is raw JVID');
+
+	is(Manager::studio_video_broadcast_format({
+		ok    => 1,
+		sinks => [ { name => 'broadcast', port => 2222, format => 'mpeg' } ],
+	}), 'jvid', 'an unknown format falls back to JVID');
+
+	is(Manager::studio_video_broadcast_format({ ok => 0, error => 'no engine' }), 'jvid',
+		'a stopped engine is raw JVID');
+	is(Manager::studio_video_broadcast_format(undef), 'jvid', 'no status is raw JVID');
+	is(Manager::studio_video_broadcast_format({
+		ok    => 1,
+		sinks => [ { name => 'broadcast', port => 70000, format => 'mjpeg' } ],
+	}), 'jvid', 'an invalid broadcast port is raw JVID');
 }
 
 # --- the route and its auth gate --------------------------------------------
@@ -226,7 +255,7 @@ like($serve_rs, qr/"broadcast" => \{/, 'parse_sinks accepts the broadcast kind')
 like($serve_rs, qr/expected \\"preview\\", \\"png\\" or \\"broadcast\\"/,
 	'the unknown-sink error names all three kinds');
 like($serve_rs, qr/BroadcastSink::bind/, 'build_sinks binds the broadcast sink');
-like($serve_rs, qr/"kind": "broadcast", "port": port/,
+like($serve_rs, qr/"kind": "broadcast",\s*\n\s*"port": port,/,
 	'sink_specs_json includes the broadcast port');
 like($serve_rs, qr/name: "broadcast"\.to_string\(\)/,
 	'sink_specs_to_status reports the broadcast name');
@@ -234,6 +263,15 @@ like($serve_rs, qr/fn a_plan_with_preview_and_broadcast_reports_both/,
 	'a Rust test reports both sinks from one plan');
 like($serve_rs, qr/fn parse_sinks_accepts_broadcast_and_rejects_an_unknown_kind/,
 	'and parse_sinks accepts broadcast, refuses an unknown kind');
+like($serve_rs, qr/BroadcastFormat/, 'serve.rs uses the BroadcastFormat type');
+like($serve_rs, qr/BroadcastSink::bind_with_format/, 'and binds the broadcast sink with the chosen format');
+like($serve_rs, qr/"format"/, 'the broadcast status carries a format field');
+
+like($sink_rs, qr/pub enum BroadcastFormat/, 'sink.rs names the BroadcastFormat type');
+like($sink_rs, qr/pub fn bind_with_format\(port: u16, format: BroadcastFormat\)/,
+	'and binds with a chosen format');
+like($sink_rs, qr/pub fn format\(&self\) -> BroadcastFormat/,
+	'and reports the format it publishes');
 
 my $lib_rs = slurp("$root/engine/crates/jawn-video/src/lib.rs");
 like($lib_rs, qr/BroadcastSink,/, 'lib.rs re-exports BroadcastSink');
@@ -242,6 +280,9 @@ my $docs = slurp("$root/docs/video-engine.md");
 like($docs, qr/\{"kind": "broadcast", "port": 0\}/, 'the docs list the broadcast sink');
 like($docs, qr/BroadcastSink/, 'the docs explain the broadcast sink');
 like($docs, qr{/manager/studio/video/program}, 'the docs name the program route');
+like($docs, qr/"format": "mjpeg"/, 'the docs show the Motion JPEG broadcast plan');
+like($docs, qr/MVID/, 'and name the MVID framing');
+like($docs, qr/16-byte header/, 'with its 16-byte header');
 
 # --- the markup -------------------------------------------------------------
 my $markup = slurp("$root/templates/studio/markup.html.ep");
@@ -252,6 +293,15 @@ like($markup, qr/id="studio_video_broadcast_toggle"[^\n]*aria-pressed="false"/,
 	'starting unpressed');
 like($markup, qr/id="studio_video_broadcast_toggle"[^\n]*Watch the program in a broadcast window/,
 	'and a translatable hint');
+like($markup, qr/id="studio_video_broadcast_format"/, 'the broadcast format select is in the panel');
+like($markup, qr/id="studio_video_broadcast_format"[^\n]*hint="[^"]*Choose how the broadcast picture is sent/,
+	'with a translatable hint');
+like($markup, qr/id="studio_video_broadcast_format"[\s\S]*?<option value="mjpeg" selected>/,
+	'Motion JPEG is selected by default');
+like($markup, qr/id="studio_video_broadcast_format"[\s\S]*?<option value="jvid">/,
+	'and raw JVID is offered');
+like($markup, qr/id="studio_video_broadcast_format"[\s\S]*id="studio_video_broadcast_toggle"/,
+	'the format select sits beside the Broadcast toggle');
 like($markup, qr/class="studio_video_preview_controls"[\s\S]*id="studio_video_broadcast_toggle"[\s\S]*?<\/div>/,
 	'the toggle sits with the preview controls');
 like($markup, qr/id="studio_video_broadcast"[^>]*style="display:none;/,
@@ -268,9 +318,17 @@ like($engine, qr/var studioVideoBroadcastFrames = 0/, 'the frame counter exists'
 like($engine, qr/function studioVideoBroadcastStart\(options\)/, 'start is a function');
 like($engine, qr/function studioVideoBroadcastStop\(\)/, 'stop is a function');
 like($engine, qr/function studioVideoBroadcastFrame\(buffer\)/, 'the frame painter is a function');
+like($engine, qr/function studioVideoBroadcastFormat\(\)/, 'the format reader is a function');
+like($engine, qr/broadcast_format: studioVideoBroadcastFormat\(\)/,
+	'the plan merges the chosen broadcast format');
 like($engine, qr{/manager/studio/video/program}, 'the viewer opens the program route');
 like($engine, qr/socket\.binaryType = 'arraybuffer'/, 'frames arrive as array buffers');
 like($engine, qr/magic !== 'JVID'/, 'the viewer parses the JVID magic');
+like($engine, qr/magic === 'DIVM'/, 'and the Motion JPEG MVID magic');
+like($engine, qr/0x4D564944/, 'naming the little-endian MVID magic');
+like($engine, qr/view\.getUint32\(12, true\)/, 'and reading the MVID sequence little-endian');
+like($engine, qr/createImageBitmap\(blob\)/, 'Motion JPEG is decoded with createImageBitmap');
+like($engine, qr/type: 'image\/jpeg'/, 'from an image/jpeg blob');
 like($engine, qr/view\.getUint32\(8\)/, 'and the width at byte 8');
 like($engine, qr/view\.getUint32\(16\)/, 'and the stride at byte 16');
 like($engine, qr/studioVideoBroadcastFrames\+\+/, 'a painted frame increments the counter');
