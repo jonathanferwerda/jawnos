@@ -7229,6 +7229,7 @@ function musicVideoReceiverOpen(stream, info) {
 	var r = music_video_receiver;
 	r.stream = stream || '';
 	r.delay = Math.max(0, Math.min(1500, parseFloat(info.delay_ms) || 100));
+	r.format = String(info.format || 'mjpeg');
 	r.lastSeq = -1;
 	r.queue = [];
 	var wrap = document.createElement('div');
@@ -7287,8 +7288,34 @@ function musicVideoReceiverWait(text) {
 }
 
 function musicVideoReceiverFrame(buf) {
-	if (!buf || buf.byteLength < 17) { return; }
+	if (!buf || buf.byteLength < 4) { return; }
 	var r = music_video_receiver;
+	var magic = new Uint8Array(buf, 0, 4);
+	if (magic[0] === 0x4A && magic[1] === 0x56 && magic[2] === 0x49 && magic[3] === 0x44) {
+		// JVID: the engine's live program, a 32-byte big-endian header then
+		// tightly strided RGBA. It is drawn as it arrives and never enters the
+		// lip-sync queue, which belongs to the Music player's picture.
+		if (buf.byteLength < 32 || !r.ctx) { return; }
+		var jv = new DataView(buf);
+		if (jv.getUint16(4, false) != 1) { return; }
+		var w = jv.getUint32(8, false);
+		var h = jv.getUint32(12, false);
+		var stride = jv.getUint32(16, false);
+		if (!w || !h || stride < w * 4) { return; }
+		if (buf.byteLength < 32 + stride * h) { return; }
+		var pixels = new Uint8Array(buf, 32);
+		if (r.canvas.width != w || r.canvas.height != h) { r.canvas.width = w; r.canvas.height = h; }
+		var image;
+		try { image = r.ctx.createImageData(w, h); } catch (e) { return; }
+		for (var y = 0; y < h; y++) {
+			var row = y * stride;
+			image.data.set(pixels.subarray(row, row + w * 4), y * w * 4);
+		}
+		try { r.ctx.putImageData(image, 0, 0); } catch (e) { return; }
+		musicVideoReceiverWait('');
+		return;
+	}
+	if (buf.byteLength < 17) { return; }
 	var dv = new DataView(buf);
 	if (dv.getUint32(0, true) != 0x4D564944) { return; }
 	var seq = dv.getUint32(12, true);

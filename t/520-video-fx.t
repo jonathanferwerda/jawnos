@@ -2,7 +2,8 @@
 # covers:    The Video panel's geometry/timeline FX rack: the controls built into
 #            the empty #studio_video_fx container, the enable toggles, the exact
 #            engine wire names and controls, stage omission, the Apply restart of
-#            the current source, and clamping of invalid control values.
+#            the current source and its broadcast viewer reopen, and clamping of
+#            invalid control values.
 
 use strict;
 use warnings;
@@ -55,6 +56,23 @@ like($fx, qr/function studioVideoFxChoice\(/, 'mode and direction are restricted
 like($fx, qr/studioVideoEngineStop\(\)/, 'Apply stops the current preview');
 like($fx, qr/studioVideoEngineStart\(current, null\)/, 'Apply restarts the current source');
 like($fx, qr/FX saved for the next preview/, 'Apply waits for the next start when no preview runs');
+
+# --- Apply reopens the broadcast viewer it had -------------------------------
+like($fx, qr/var watching = [\s\S]*?studioVideoBroadcastRunning[\s\S]*?studioVideoBroadcastSocket/,
+	'Apply captures the broadcast viewer before stopping the preview');
+like($fx, qr/if \(watching && typeof studioVideoBroadcastStart === 'function'\)/,
+	'and reopens only a viewer the person already had');
+like($fx, qr/setTimeout\(function \(\) \{[\s\S]*?studioVideoBroadcastStart\(\);[\s\S]*?\}, 250\);/,
+	'the reopen waits for the new broadcast sink');
+like($fx, qr/if \(typeof studioVideoEngineRunning === 'undefined' \|\| !studioVideoEngineRunning\) \{ return; \}/,
+	'and a preview stopped again leaves the viewer closed');
+like($fx, qr/var broadcastSeq = [^\n]*studioVideoBroadcastSeq/,
+	'Apply captures the viewer sequence after the restart');
+like($fx, qr/studioVideoBroadcastSeq !== broadcastSeq\) \{ return; \}/,
+	'a Close during the wait suppresses the reopen');
+my $engine_source = read_file("$root/public/js/manager/studio/21_video_engine.js");
+like($engine_source, qr/function studioVideoEngineStop\(\) \{[\s\S]*?typeof studioVideoBroadcastStop === 'function'[\s\S]*?studioVideoBroadcastStop\(\);/,
+	'a normal preview stop still closes the viewer');
 
 # --- exercise the built controls under node ----------------------------------
 my $node = `command -v node 2>/dev/null`;

@@ -265,7 +265,7 @@ like($markup, qr/id="studio_video_program"[\s\S]*id="studio_video_broadcast"[\s\
 # --- the broadcast viewer script -------------------------------------------
 my $engine = slurp("$root/public/js/manager/studio/21_video_engine.js");
 like($engine, qr/var studioVideoBroadcastFrames = 0/, 'the frame counter exists');
-like($engine, qr/function studioVideoBroadcastStart\(\)/, 'start is a function');
+like($engine, qr/function studioVideoBroadcastStart\(options\)/, 'start is a function');
 like($engine, qr/function studioVideoBroadcastStop\(\)/, 'stop is a function');
 like($engine, qr/function studioVideoBroadcastFrame\(buffer\)/, 'the frame painter is a function');
 like($engine, qr{/manager/studio/video/program}, 'the viewer opens the program route');

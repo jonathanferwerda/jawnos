@@ -1,0 +1,367 @@
+# tests-for: perl/Music/03_remote_video.pl perl/Music/04_music_websockets.pl public/js/music.js perl/help/topics_apps.pl docs/video-engine.md
+# covers:    The remote signed-WSS program broadcast: the source hello's format,
+#            the peer source open_info's format, the Studio program route
+#            opening only enabled mvo peers with a null context, the JVID
+#            forward and close, the receiver's JVID branch, the help sentence
+#            and the docs note.
+
+use strict;
+use warnings;
+use utf8;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use Mojo::JSON qw(decode_json encode_json);
+
+use JawnOS::Video::Engine ();
+
+my $root = $FindBin::Bin;
+$root =~ s{/t$}{};
+
+sub slurp {
+	my ($path) = @_;
+	open my $fh, '<', $path or die "cannot read $path: $!";
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return $text;
+}
+
+# --- load the two websocket files without a Mojolicious app ------------------
+our $APP;
+{
+	package VideoRemoteFakeRoutes;
+	sub new { my ($class, $app) = @_; return bless { app => $app }, $class }
+	sub _store {
+		my ($self, $path, $cb) = @_;
+		$self->{'app'}->{'routes'}->{$path} = $cb;
+		return $self;
+	}
+	sub websocket { return $_[0]->_store($_[1], $_[2]) }
+	sub get { return $_[0]->_store($_[1], $_[2]) }
+	sub post { return $_[0]->_store($_[1], $_[2]) }
+}
+{
+	package VideoRemoteFakeApp;
+	sub new { return bless { routes => {} }, shift }
+	sub routes { return VideoRemoteFakeRoutes->new(shift) }
+}
+
+# --- small fakes for the peer source, the controller and the null context ----
+{
+	package VideoRemoteFakeTx;
+	sub new { return bless { sent => [], handlers => {}, write => '' }, shift }
+	sub is_websocket { return 1 }
+	sub send { my ($self, $msg) = @_; push @{ $self->{'sent'} }, $msg; return 1 }
+	sub on { my ($self, $ev, $cb) = @_; $self->{'handlers'}->{$ev} = $cb; return $self }
+	sub finish { return 1 }
+}
+{
+	package VideoRemoteFakeCtx;
+	sub new { my ($class, %args) = @_; return bless { tx => ($args{'tx'} || VideoRemoteFakeTx->new) }, $class }
+	sub tx { return $_[0]->{'tx'} }
+}
+{
+	package VideoRemoteFakeUA;
+	sub new {
+		my ($class, %args) = @_;
+		return bless { tx => ($args{'tx'} || VideoRemoteFakeTx->new), url => '' }, $class;
+	}
+	sub connect_timeout { return $_[0] }
+	sub request_timeout { return $_[0] }
+	sub inactivity_timeout { return $_[0] }
+	sub insecure { return $_[0] }
+	sub on { return $_[0] }
+	sub websocket {
+		my ($self, $url, $cb) = @_;
+		$self->{'url'} = $url;
+		$cb->($self, $self->{'tx'});
+		return $self->{'tx'};
+	}
+}
+{
+	package VideoRemoteDbResult;
+	sub new { my ($class, @rows) = @_; return bless { rows => \@rows }, $class }
+	sub hashes { return $_[0]->{'rows'} }
+}
+{
+	package VideoRemoteSinkTx;
+	sub new { my ($class, %args) = @_; return bless { sent => [], write => ($args{'write'} // '') }, $class }
+	sub send { my ($self, $msg) = @_; push @{ $self->{'sent'} }, $msg; return 1 }
+}
+{
+	package VideoRemoteFakeStream;
+	sub new { return bless { handlers => {}, closed => 0 }, shift }
+	sub on { my ($self, $ev, $cb) = @_; $self->{'handlers'}->{$ev} = $cb; return $self }
+	sub close { $_[0]->{'closed'} = 1; return 1 }
+}
+{
+	package VideoRemoteFakeController;
+	sub new {
+		my ($class, %args) = @_;
+		return bless {
+			auth     => $args{'auth'},
+			params   => $args{'params'} || {},
+			rendered => 0,
+			handlers => {},
+			finished => 0,
+			tx       => ($args{'tx'} || VideoRemoteFakeTx->new),
+		}, $class;
+	}
+	sub session { return $_[0]->{'auth'} }
+	sub param { my ($self, $name) = @_; return $self->{'params'}->{$name} }
+	sub rendered { my ($self, $code) = @_; $self->{'rendered'} = $code; return $self }
+	sub on { my ($self, $ev, $cb) = @_; $self->{'handlers'}->{$ev} = $cb; return $self }
+	sub tx { return $_[0]->{'tx'} }
+	sub finish { $_[0]->{'finished'} = 1; return $_[0] }
+}
+
+package main;
+
+$APP = VideoRemoteFakeApp->new;
+*Manager::app = sub { $APP };
+
+my $loaded_video = do "$root/perl/Music/03_remote_video.pl";
+is($@, '', 'the remote video file compiles');
+ok($loaded_video, 'the remote video file loads');
+
+my $loaded_ws = do "$root/perl/Music/04_music_websockets.pl";
+is($@, '', 'the websocket file compiles');
+ok($loaded_ws, 'the websocket file loads');
+
+# --- the source hello tells the receiver it is sending JVID ------------------
+{
+	my @uas;
+	no warnings 'redefine';
+	local *Mojo::UserAgent::new = sub {
+		my $ua = VideoRemoteFakeUA->new;
+		push @uas, $ua;
+		return $ua;
+	};
+	local *Manager::music_source_row = sub {
+		return { uuid => 'uuid-peer', device => 'computer', ip => '10.0.0.9', fqdn => 'peer.test' };
+	};
+	local *Manager::music_video_source_uri = sub {
+		return ('wss://peer.test/manager/music/video', 0);
+	};
+	local *subs::signatorial_designer = sub { return 'source-sign' };
+
+	my $ctx = VideoRemoteFakeCtx->new;
+	my $st = {
+		stream  => 'program-stream',
+		clients => {},
+		want    => { 'peer.test' => 1 },
+		hello   => { title => 'Studio program', width => 0, height => 0, fps => 15, format => 'jvid', delay_ms => 0 },
+	};
+	Manager::music_video_source_client_open($ctx, $st, 'peer.test');
+
+	my $hello;
+	for my $msg (@{ $uas[0]->{'tx'}->{'sent'} }) {
+		next unless ref $msg eq 'HASH' && ($msg->{'text'} // '');
+		my $d = eval { decode_json($msg->{'text'}) };
+		$hello = $d if $d && ($d->{'type'} // '') eq 'hello';
+	}
+	ok($hello, 'the peer receives a hello');
+	is($hello->{'format'}, 'jvid', 'the hello carries the state format');
+	is($hello->{'stream'}, 'program-stream', 'with the program stream id');
+	ok($st->{'clients'}->{'peer.test'}, 'the client is tracked');
+	is($st->{'clients'}->{'peer.test'}->{'ready'}, 0, 'and starts not ready');
+}
+
+# --- the peer source branch carries format into the receiver's open info ----
+{
+	my @commands;
+	no warnings 'redefine';
+	local *subs::db_select = sub { return VideoRemoteDbResult->new({ pubkey => 'pk', uuid => 'uuid-peer' }) };
+	local *subs::peer_verify = sub { return 1 };
+	local *subs::random_string_creator = sub { return 'generated' };
+	local *Mojo::IOLoop::timer = sub { return };
+	local *Manager::music_video_receiver_command = sub {
+		my ($id, $info, $open) = @_;
+		push @commands, { id => $id, info => $info, open => $open };
+	};
+
+	my $c = VideoRemoteFakeController->new(
+		auth   => 'approved',
+		params => { peer => 1, signatorial => 'peer-sign', stream => 'peerstream' },
+	);
+	$APP->{'routes'}->{'/manager/music/video'}->($c);
+	$c->{'handlers'}->{'text'}->($c, encode_json({
+		type => 'hello', format => 'jvid', title => 'Program', width => 0, height => 0, fps => 15,
+	}));
+	is(scalar(@commands), 1, 'the hello opens the receiver once');
+	is($commands[0]->{'open'}, 1, 'as an open command');
+	is($commands[0]->{'info'}->{'format'}, 'jvid', 'the open info carries the format');
+}
+
+# --- the Studio program route fans JVID out to enabled mvo peers -------------
+{
+	my @dialled;
+	my @opened;
+	my @forwarded;
+	my @closed;
+	my $stream = VideoRemoteFakeStream->new;
+
+	no warnings 'redefine';
+	local *Mojo::IOLoop::client = sub {
+		my ($class, $args, $cb) = @_;
+		push @dialled, $args;
+		$cb->(undef, undef, $stream);
+		return;
+	};
+	local *Mojo::IOLoop::timer = sub { return };
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, sinks => [ { name => 'broadcast', port => 2468 } ] };
+	};
+	local *subs::random_string_creator = sub { return 'remote-stream' };
+	local *Manager::music_video_machines = sub {
+		return [
+			{ key => 'peer.on', enabled => 1 },
+			{ key => 'peer.off', enabled => 0 },
+			{ key => 'peer.also', enabled => 1 },
+		];
+	};
+	local *Manager::music_video_source_client_open = sub {
+		my ($ctx, $st, $key) = @_;
+		push @opened, { ctx => $ctx, st => $st, key => $key };
+	};
+	local *Manager::music_video_source_close = sub {
+		my ($st) = @_;
+		push @closed, $st;
+	};
+	local *Manager::music_video_program_forward = sub {
+		my ($st, $frame) = @_;
+		push @forwarded, { st => $st, frame => $frame };
+	};
+
+	my $c = VideoRemoteFakeController->new(auth => 'approved');
+	$APP->{'routes'}->{'/manager/studio/video/program'}->($c);
+
+	is(scalar(@dialled), 1, 'the viewer dials the broadcast sink once');
+	is($dialled[0]->{'port'}, 2468, 'to the broadcast port');
+	is(scalar(@opened), 2, 'only the two enabled peers are opened');
+	my %keys = map { $_->{'key'} => 1 } @opened;
+	ok($keys{'peer.on'} && $keys{'peer.also'}, 'both enabled keys are opened');
+	ok(!$keys{'peer.off'}, 'the disabled peer is not opened');
+	isa_ok($opened[0]->{'ctx'}, 'Manager::VideoNullCtx');
+
+	my $null_tx = $opened[0]->{'ctx'}->tx;
+	ok($null_tx->is_websocket, 'the null tx answers is_websocket');
+	ok($null_tx->send({ text => 'discarded' }), 'and its send discards');
+
+	my $remote = $opened[0]->{'st'};
+	is($remote->{'hello'}->{'format'}, 'jvid', 'the remote source asks for JVID');
+	is($remote->{'hello'}->{'fps'}, 15, 'at fifteen frames a second');
+	is($remote->{'stream'}, 'remote-stream', 'on a generated stream id');
+	ok($opened[0]->{'st'} == $opened[1]->{'st'}, 'both peers share one remote state');
+	is($remote->{'browser'}, $opened[0]->{'ctx'}, 'the retry path gets the null context too');
+	is_deeply([ sort keys %{ $remote->{'want'} } ], [ 'peer.also', 'peer.on' ], 'only enabled peers are wanted');
+
+	my $frame = 'JVID'
+		. pack('n', 1) . pack('n', 0)
+		. pack('N', 2) . pack('N', 2) . pack('N', 8)
+		. pack('N', 0) . pack('N', 0) . pack('N', 0)
+		. ("\x01\x02\x03\x04\x05\x06\x07\x08" x 2);
+	is(length($frame), 48, 'the test frame is a 32-byte header plus stride times height');
+	$stream->{'handlers'}->{'read'}->($stream, $frame);
+
+	is(scalar(@forwarded), 1, 'the program frame is forwarded to the peers');
+	is($forwarded[0]->{'st'}, $remote, 'against this viewer\'s remote state');
+	is($forwarded[0]->{'frame'}, $frame, 'as the engine\'s own bytes');
+
+	my $binary = grep { ref $_ eq 'HASH' && defined $_->{'binary'} } @{ $c->tx->{'sent'} };
+	is($binary, 1, 'the same frame still reaches the local Studio viewer');
+
+	$c->{'handlers'}->{'finish'}->($c);
+	is(scalar(@closed), 1, 'leaving the viewer closes its remote peers');
+	is($closed[0], $remote, 'and closes the same remote state');
+}
+
+# --- only a ready peer with room gets a program frame -----------------------
+{
+	my $ready = VideoRemoteSinkTx->new;
+	my $waiting = VideoRemoteSinkTx->new;
+	my $down = VideoRemoteSinkTx->new;
+	my $blocked = VideoRemoteSinkTx->new(write => 'x' x 1_000_001);
+	my $st = { clients => {
+		ready   => { up => 1, ready => 1, tx => $ready },
+		waiting => { up => 1, ready => 0, tx => $waiting },
+		down    => { up => 0, ready => 1, tx => $down },
+		blocked => { up => 1, ready => 1, tx => $blocked },
+	} };
+	Manager::music_video_program_forward($st, 'PROGRAM');
+	is_deeply($ready->{'sent'}, [ { binary => 'PROGRAM' } ], 'a ready peer gets the binary frame');
+	is(scalar(@{ $waiting->{'sent'} }), 0, 'a peer whose receiver is not ready is skipped');
+	is(scalar(@{ $down->{'sent'} }), 0, 'a down peer is skipped');
+	is(scalar(@{ $blocked->{'sent'} }), 0, 'a peer with a megabyte queued is skipped');
+}
+
+# --- the source carries the format and the remote relay ---------------------
+my $video_src = slurp("$root/perl/Music/03_remote_video.pl");
+like($video_src, qr/format => \(\$st->\{'hello'\}->\{'format'\} \|\| ''\)/,
+	'the source hello takes the format from the state');
+like($video_src, qr/sub music_video_program_forward\(\$st, \$frame\)/,
+	'the program forward helper exists');
+like($video_src, qr/next unless \$cl->\{'up'\} && \$cl->\{'tx'\} && \$cl->\{'ready'\};/,
+	'it sends only to a ready peer');
+
+my $ws_src = slurp("$root/perl/Music/04_music_websockets.pl");
+like($ws_src, qr/format => \(\$d->\{'format'\} \|\| ''\)/,
+	'the peer open info carries the format');
+like($ws_src, qr/\$remote = \{\s*\n\s*stream => &subs::random_string_creator\(20\),/,
+	'the program route builds a remote source state');
+like($ws_src, qr/format => 'jvid'/, 'the remote hello asks for JVID');
+like($ws_src, qr/&music_video_source_client_open\(\$null_ctx, \$remote, \$row->\{'key'\}\);/,
+	'and opens each enabled peer with the null context');
+like($ws_src, qr/&music_video_program_forward\(\$remote, \$frame\) if \$remote;/,
+	'the read loop forwards the engine frame after the local viewer');
+like($ws_src, qr/&music_video_source_close\(\$remote\);/,
+	'and the viewer close closes the remote peers');
+like($ws_src, qr/package Manager::VideoNullCtx;/,
+	'the null context is defined locally');
+
+# --- the receiver draws JVID as it arrives ----------------------------------
+my $js = slurp("$root/public/js/music.js");
+like($js, qr/r\.format = String\(info\.format \|\| 'mjpeg'\);/,
+	'the receiver remembers the stream format');
+like($js, qr/magic\[0\] === 0x4A && magic\[1\] === 0x56 && magic\[2\] === 0x49 && magic\[3\] === 0x44/,
+	'the frame reader branches on the JVID magic');
+like($js, qr/jv\.getUint16\(4, false\)/, 'it reads the version big-endian');
+like($js, qr/jv\.getUint32\(8, false\)/, 'the width big-endian');
+like($js, qr/jv\.getUint32\(12, false\)/, 'the height big-endian');
+like($js, qr/jv\.getUint32\(16, false\)/, 'the stride big-endian');
+like($js, qr/stride < w \* 4/, 'it refuses a stride narrower than the width');
+like($js, qr/buf\.byteLength < 32 \+ stride \* h/, 'and a short frame');
+like($js, qr/putImageData\(image, 0, 0\)/, 'it paints the frame directly');
+like($js, qr/0x4D564944/, 'the MVID path is unchanged');
+
+my ($frame_fn) = $js =~ /(function musicVideoReceiverFrame\(buf\) \{.*?\n\})/s;
+ok(defined $frame_fn, 'the frame reader is one function');
+my ($jvid_branch) = $frame_fn =~ /(if \(magic\[0\].*?\n\t\})/s;
+ok(defined $jvid_branch, 'the JVID branch is present');
+unlike($jvid_branch, qr/r\.queue\.push/,
+	'JVID frames are not put into the lip-sync queue');
+like($jvid_branch, qr/musicVideoReceiverWait\(''\)/, 'and the wait label is cleared');
+like($frame_fn, qr/r\.queue\.push\(item\)/, 'the MVID path still queues for drawing');
+
+# --- the help topic and the docs -------------------------------------------
+require "$root/perl/help.pl";
+my $topic = $help::topic{'studio'};
+ok(ref $topic eq 'HASH', 'the studio help topic exists');
+my $body = join("\n", @{ $topic->{'body'} || [] });
+like($body, qr/Broadcast also reaches the machines enabled in Music's remote video targets/,
+	'the help says Broadcast reaches the enabled remote video targets');
+like($body, qr/they show the engine program/, 'and that they show the engine program');
+
+my $docs = slurp("$root/docs/video-engine.md");
+like($docs, qr/signed `remote_machines` rail/, 'the docs name the signed rail');
+like($docs, qr/raw `JVID` frames/, 'and the raw JVID frames');
+like($docs, qr/no manager\s+decode or re-encode/, 'and that the manager does not decode');
+like($docs, qr/no new public port/, 'with no new public port');
+like($docs, qr/raw\s+RGBA is larger than the MJPEG frames/, 'and names the bandwidth tradeoff');
+unlike($docs, qr/signed-WSS live stream to\s+a remote machine is still a later phase/,
+	'the old still-future note is gone');
+
+done_testing();

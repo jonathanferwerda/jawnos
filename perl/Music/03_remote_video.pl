@@ -129,6 +129,7 @@ sub music_video_source_client_open($c, $st, $key) {
 			width => ($st->{'hello'}->{'width'} || 0),
 			height => ($st->{'hello'}->{'height'} || 0),
 			fps => ($st->{'hello'}->{'fps'} || 24),
+			format => ($st->{'hello'}->{'format'} || ''),
 			enhance => ($st->{'hello'}->{'enhance'} || {}),
 			# the audio path has already measured this peer; the picture waits
 			# that long in the receiver, so the lips and the words agree
@@ -179,6 +180,20 @@ sub music_video_source_forward($st, $data) {
 		my $cl = $st->{'clients'}->{$key};
 		next unless $cl->{'up'} && $cl->{'tx'};
 		eval { $cl->{'tx'}->send({text => $json}); };
+	}
+}
+
+# The Studio program's broadcast relay. The engine already hands us its raw
+# JVID frames, so they go out unchanged to every remote receiver whose browser
+# has said it is ready; a frame that arrives before a peer's receiver is ready
+# is simply not sent. The same write guard as the MJPEG pump keeps a stalled
+# peer from growing this worker without bound.
+sub music_video_program_forward($st, $frame) {
+	foreach my $key (keys %{$st->{'clients'}}) {
+		my $cl = $st->{'clients'}->{$key};
+		next unless $cl->{'up'} && $cl->{'tx'} && $cl->{'ready'};
+		next if length($cl->{'tx'}->{write} // '') > 1_000_000;
+		eval { $cl->{'tx'}->send({binary => $frame}); };
 	}
 }
 

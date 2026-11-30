@@ -713,9 +713,15 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
 **Still to do in Phase 1:**
 
 - The loopback **broadcast** sink and `/manager/studio/video/program` are in
-  place for local multi-viewer program monitoring. A signed-WSS live stream to
-  a remote machine is still a later phase, and the Studio's older browser
-  `MediaRecorder` path remains for a channel input.
+  place for local multi-viewer program monitoring. The same program also
+  reaches every remote machine enabled in Music's `mvo` remote video target
+  map, over the existing signed `remote_machines` rail: the program route
+  opens each enabled peer as a source on `/manager/music/video?peer=1`, and the
+  peer's browser receiver draws the engine's raw `JVID` frames as they arrive.
+  The manager forwards the engine's bytes unchanged, so there is no manager
+  decode or re-encode and no new public port. The tradeoff is bandwidth: raw
+  RGBA is larger than the MJPEG frames the Music player's own video path sends.
+  The Studio's older browser `MediaRecorder` path remains for a channel input.
 - The overlay has two writers: the interactive browser PNG and the headless
   `spec` raster. The fixed overlay temp names still assume one Studio writer at
   a time.

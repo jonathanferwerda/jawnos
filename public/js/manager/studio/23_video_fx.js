@@ -408,11 +408,29 @@ function studioVideoFxApply(source) {
 		studioVideoFxStatus(studioVideoFxText('FX saved for the next preview'));
 		return false;
 	}
+	// The restart rebuilds the engine's broadcast sink, and the stop hook below
+	// closes the viewer. Remember whether this window was watching so Apply can
+	// reopen the same viewer once the new plan is on air.
+	var watching = ((typeof studioVideoBroadcastRunning !== 'undefined') && studioVideoBroadcastRunning)
+		|| ((typeof studioVideoBroadcastSocket !== 'undefined') && !!studioVideoBroadcastSocket);
 	if (typeof studioVideoEngineStop === 'function') { studioVideoEngineStop(); }
 	var started = studioVideoEngineStart(current, null);
 	if (!started) {
 		studioVideoFxStatus(studioVideoFxText('The video engine refused this preview'));
 		return false;
+	}
+	// Give the engine a moment to bind its new broadcast sink, then reopen only
+	// a viewer the person already had. A plain preview stop never reaches here,
+	// and a preview already stopped again leaves the viewer closed.
+	var broadcastSeq = (typeof studioVideoBroadcastSeq !== 'undefined') ? studioVideoBroadcastSeq : 0;
+	if (watching && typeof studioVideoBroadcastStart === 'function') {
+		setTimeout(function () {
+			if (typeof studioVideoEngineRunning === 'undefined' || !studioVideoEngineRunning) { return; }
+			// A Close or Stop in the wait bumps the sequence; the person changed
+			// their mind, so leave the viewer closed.
+			if (typeof studioVideoBroadcastSeq !== 'undefined' && studioVideoBroadcastSeq !== broadcastSeq) { return; }
+			studioVideoBroadcastStart();
+		}, 250);
 	}
 	studioVideoFxStatus(studioVideoFxText('FX applied'));
 	return true;

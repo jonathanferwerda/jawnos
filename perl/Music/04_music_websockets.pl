@@ -50,6 +50,7 @@ Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 					width => ($d->{'width'} || 0),
 					height => ($d->{'height'} || 0),
 					fps => ($d->{'fps'} || 24),
+					format => ($d->{'format'} || ''),
 					enhance => ($d->{'enhance'} || {}),
 					delay_ms => ($d->{'delay_ms'} || 100)
 				};
@@ -1065,6 +1066,10 @@ Manager::app->routes->websocket('/manager/studio/video/program' => sub ($c) {
 	require JawnOS::Video::Engine;
 
 	my $st = { broadcast => undef, buffer => '', closed => 0 };
+	# The remote program's source state, built once the broadcast port is
+	# known. It is per viewer: leaving this viewer closes its own peers and
+	# nothing else.
+	my $remote;
 
 	# A dial or header failure is one text sentence, then the viewer closes.
 	my $reply = sub {
@@ -1082,6 +1087,10 @@ Manager::app->routes->websocket('/manager/studio/video/program' => sub ($c) {
 			$st->{'broadcast'} = undef;
 			eval { $stream->close; };
 		}
+		if ($remote) {
+			&music_video_source_close($remote);
+			undef $remote;
+		}
 	};
 
 	# One dial, one reader for this window. The manager worker is single
@@ -1090,6 +1099,24 @@ Manager::app->routes->websocket('/manager/studio/video/program' => sub ($c) {
 	my $open_broadcast = sub {
 		my ($port) = @_;
 		return if $st->{'closed'} || $st->{'broadcast'} || !$port;
+		# The same program also reaches the machines Music's TV boxes enable,
+		# over the existing signed peer rail. A null context swallows the
+		# peer's open/error text so it never lands on the Studio viewer.
+		if (!$remote && defined &music_video_machines) {
+			my $null_ctx = Manager::VideoNullCtx->new();
+			$remote = {
+				stream => &subs::random_string_creator(20),
+				clients => {},
+				want => {},
+				hello => { title => 'Studio program', width => 0, height => 0, fps => 15, format => 'jvid', delay_ms => 0 }
+			};
+			$remote->{'browser'} = $null_ctx;
+			foreach my $row ( @{ &music_video_machines() || [] } ) {
+				next unless $row->{'enabled'};
+				$remote->{'want'}->{$row->{'key'}} = 1;
+				&music_video_source_client_open($null_ctx, $remote, $row->{'key'});
+			}
+		}
 		Mojo::IOLoop->client({host => '127.0.0.1', port => $port}, sub {
 			my ($loop, $err, $stream) = @_;
 			if ($err || !$stream) {
@@ -1111,6 +1138,9 @@ Manager::app->routes->websocket('/manager/studio/video/program' => sub ($c) {
 				my ($frames, $rest, $error) = studio_video_frames($st->{'buffer'});
 				$st->{'buffer'} = $rest;
 				for my $frame (@$frames) {
+					# The remote peers have their own backpressure, so a slow
+					# local viewer must not delay the program they receive.
+					&music_video_program_forward($remote, $frame) if $remote;
 					# a stalled viewer must not grow this worker without bound
 					next if length($c->tx->{write} // '') > 8 * 1024 * 1024;
 					eval { $c->tx->send({binary => $frame}); };
@@ -1158,6 +1188,18 @@ Manager::app->routes->websocket('/manager/studio/video/program' => sub ($c) {
 	$poll_broadcast->(0);
 });
 
+# A context the remote program opens peers with. It answers only what the
+# source helpers ask of the browser - a websocket tx that discards - so a
+# peer's open/error text never reaches the Studio viewer's broadcast socket.
+package Manager::VideoNullCtx;
+sub new { return bless {}, shift }
+sub tx { return Manager::VideoNullTx->new }
 
+package Manager::VideoNullTx;
+sub new { return bless {}, shift }
+sub is_websocket { return 1 }
+sub send { return 1 }
+
+package Manager;
 
 1;

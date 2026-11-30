@@ -33,6 +33,13 @@ var studioVideoBroadcastSocket = null;
 var studioVideoBroadcastSeq = 0;
 var studioVideoBroadcastRunning = false;
 var studioVideoBroadcastFrames = 0;
+var studioVideoBroadcastAttempts = 0;
+var studioVideoBroadcastRetryTimer = null;
+var studioVideoBroadcastUserStopped = false;
+// Bounded backoff for a broadcast that closes while the preview still runs.
+// A plan rebind that leaves the preview up moves the engine's sink, so the
+// viewer re-dials the program route and the manager re-polls the new port.
+var studioVideoBroadcastRetryDelays = [300, 600, 1200, 2400, 4000];
 
 // The source the manager resolves before the engine sees it. Test pattern is
 // the default, so the button still works on a page with no media file.
@@ -182,6 +189,8 @@ function studioVideoEngineTeardown() {
 	studioVideoEnginePlanPending = false;
 	studioVideoEngineRequests = [];
 	studioVideoEngineHandlers = null;
+	// The preview is gone, so the viewer must not keep retrying.
+	if (typeof studioVideoBroadcastStop === 'function') { studioVideoBroadcastStop(); }
 	if (typeof studioVideoEngineOverlayReset === 'function') { studioVideoEngineOverlayReset(); }
 	if (typeof studioVideoEngineTransitionReset === 'function') { studioVideoEngineTransitionReset(); }
 	studioVideoEngineShow(false);
@@ -385,6 +394,8 @@ function studioVideoEngineStop() {
 	studioVideoEnginePlanPending = false;
 	studioVideoEngineRequests = [];
 	studioVideoEngineHandlers = null;
+	// A stopped preview must not leave a viewer retrying a sink that is gone.
+	if (typeof studioVideoBroadcastStop === 'function') { studioVideoBroadcastStop(); }
 	if (typeof studioVideoEngineTransitionReset === 'function') { studioVideoEngineTransitionReset(); }
 	if (socket) {
 		if (socket.readyState === 1) {
@@ -485,6 +496,9 @@ function studioVideoBroadcastShow(show) {
 }
 
 function studioVideoBroadcastStop() {
+	studioVideoBroadcastUserStopped = true;
+	studioVideoBroadcastAttempts = 0;
+	studioVideoBroadcastRetryClear();
 	studioVideoBroadcastSeq++;
 	var socket = studioVideoBroadcastSocket;
 	studioVideoBroadcastSocket = null;
@@ -494,26 +508,86 @@ function studioVideoBroadcastStop() {
 	return true;
 }
 
-function studioVideoBroadcastStart() {
+// The backoff for attempt 0, 1, …; an exhausted list returns 0 so the caller
+// stops instead of scheduling another socket.
+function studioVideoBroadcastRetryDelay(attempt) {
+	var delays = studioVideoBroadcastRetryDelays;
+	if (attempt < 0) { attempt = 0; }
+	if (attempt >= delays.length) { return 0; }
+	return delays[attempt];
+}
+
+function studioVideoBroadcastRetryClear() {
+	if (studioVideoBroadcastRetryTimer) {
+		clearTimeout(studioVideoBroadcastRetryTimer);
+		studioVideoBroadcastRetryTimer = null;
+	}
+}
+
+// A closed or refused socket while the preview still runs: keep the viewer
+// open, say so, and re-dial the program route after the next delay. The manager
+// re-polls the engine's sink on every connection, so a new port needs no extra
+// state here. A user stop or a stopped preview ends the loop.
+function studioVideoBroadcastRetry(lastError) {
+	if (studioVideoBroadcastUserStopped || !studioVideoEngineRunning) {
+		studioVideoBroadcastStop();
+		return false;
+	}
+	var delay = studioVideoBroadcastRetryDelay(studioVideoBroadcastAttempts);
+	if (!delay) {
+		studioVideoBroadcastStatus(studioVideoEngineT(lastError || 'The video broadcast stopped'));
+		studioVideoBroadcastStop();
+		return false;
+	}
+	studioVideoBroadcastAttempts++;
+	studioVideoBroadcastStatus(studioVideoEngineT('Reconnecting the video broadcast…'));
+	studioVideoBroadcastRetryTimer = setTimeout(function () {
+		studioVideoBroadcastRetryTimer = null;
+		studioVideoBroadcastStart({ reconnect: true });
+	}, delay);
+	return true;
+}
+
+// Drop this attempt's socket before scheduling the next one, so the retry never
+// finds a stale socket and refuses to open a second.
+function studioVideoBroadcastDrop(lastError) {
+	var socket = studioVideoBroadcastSocket;
+	studioVideoBroadcastSeq++;
+	studioVideoBroadcastSocket = null;
+	if (socket) { try { socket.close(); } catch (e) {} }
+	return studioVideoBroadcastRetry(lastError);
+}
+
+function studioVideoBroadcastStart(options) {
+	var reconnect = !!(options && options.reconnect);
 	if (!studioVideoEngineRunning) {
-		studioVideoEngineStatus(studioVideoEngineT('Start the preview before watching the broadcast'));
+		if (reconnect) { studioVideoBroadcastStop(); }
+		else { studioVideoEngineStatus(studioVideoEngineT('Start the preview before watching the broadcast')); }
 		return false;
 	}
 	if (studioVideoBroadcastSocket) { return true; }
+	if (!reconnect) {
+		// A fresh user start clears the last stop and its backoff; a reconnect
+		// keeps them so it is not mistaken for a new start.
+		studioVideoBroadcastUserStopped = false;
+		studioVideoBroadcastAttempts = 0;
+		studioVideoBroadcastRetryClear();
+	}
 	var scheme = (location.protocol === 'https:') ? 'wss://' : 'ws://';
 	var socket;
 	try { socket = new WebSocket(scheme + location.host + '/manager/studio/video/program'); }
 	catch (e) {
+		if (reconnect) { return studioVideoBroadcastRetry('The video broadcast is not available here'); }
 		studioVideoEngineStatus(studioVideoEngineT('The video broadcast is not available here'));
 		return false;
 	}
 	var seq = ++studioVideoBroadcastSeq;
 	studioVideoBroadcastSocket = socket;
-	studioVideoBroadcastFrames = 0;
+	if (!reconnect) { studioVideoBroadcastFrames = 0; }
 	socket.binaryType = 'arraybuffer';
 	studioVideoBroadcastShow(true);
 	studioVideoBroadcastButton(true);
-	studioVideoBroadcastStatus('');
+	if (!reconnect) { studioVideoBroadcastStatus(''); }
 
 	socket.onmessage = function (event) {
 		if (studioVideoBroadcastSeq !== seq || studioVideoBroadcastSocket !== socket) { return; }
@@ -521,9 +595,11 @@ function studioVideoBroadcastStart() {
 		if (typeof data === 'string') {
 			var reply = null;
 			try { reply = JSON.parse(data); } catch (e) { reply = null; }
-			if (reply && !reply.ok) {
-				studioVideoBroadcastStatus(studioVideoEngineT(reply.error || 'The video broadcast stopped'));
-				studioVideoBroadcastStop();
+			// Only an explicit ok:0 is the relay saying the program stopped. Other
+			// text frames (a peer state from the remote bridge) are not ours, so they
+			// are ignored instead of closing the viewer.
+			if (reply && reply.ok === 0) {
+				studioVideoBroadcastDrop(reply.error || 'The video broadcast stopped');
 			}
 			return;
 		}
@@ -537,13 +613,12 @@ function studioVideoBroadcastStart() {
 	};
 
 	socket.onclose = function () {
-		if (studioVideoBroadcastSeq !== seq) { return; }
-		studioVideoBroadcastStop();
+		if (studioVideoBroadcastSeq !== seq || studioVideoBroadcastSocket !== socket) { return; }
+		studioVideoBroadcastDrop('The video broadcast stopped');
 	};
 	socket.onerror = function () {
-		if (studioVideoBroadcastSeq !== seq) { return; }
-		studioVideoBroadcastStatus(studioVideoEngineT('The video broadcast is not available here'));
-		studioVideoBroadcastStop();
+		if (studioVideoBroadcastSeq !== seq || studioVideoBroadcastSocket !== socket) { return; }
+		studioVideoBroadcastDrop('The video broadcast is not available here');
 	};
 	return true;
 }
@@ -583,6 +658,11 @@ function studioVideoBroadcastFrame(buffer) {
 	}
 	ctx.putImageData(image, 0, 0);
 	studioVideoBroadcastFrames++;
+	// A painted frame means the socket is live again: forget the backoff and
+	// clear the reconnect sentence.
+	studioVideoBroadcastAttempts = 0;
+	studioVideoBroadcastRetryClear();
+	studioVideoBroadcastStatus('');
 }
 
 $(document).on('click', '#studio_video_broadcast_toggle', function (e) {
