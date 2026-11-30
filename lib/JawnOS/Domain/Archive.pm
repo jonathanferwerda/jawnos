@@ -1695,7 +1695,7 @@ sub archive_file_lookup {
 		($location, $base) = &archive_location_for($data->{'path'}, $settings);
 	}
 	elsif (!defined $base) {
-		my $b = $settings->{$location . '_location'};
+		my $b = &subs::folder_location($location . '_location', $settings->{$location . '_location'});
 		$b = &home($b) if (defined $b && length $b);
 		$b =~ s{/+$}{} if defined $b;
 		$base = $b;
@@ -1836,7 +1836,7 @@ sub archive_image_lookup {
 	my $data = shift;
 	my $misc = $data->{'misc_settings'} || &subs::misc_setting_list();
 	my $device = &subs::device_setter();
-	my $here = $misc->{$device}->{'photo_location'};
+	my $here = &subs::folder_location('photo_location', $misc->{$device}->{'photo_location'});
 	return {} unless $here;
 	my $base = &home($here);
 	$base =~ s{/+$}{};

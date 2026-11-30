@@ -311,7 +311,12 @@ sub misc_setting_list {
             my $res = $settings->{$dt}->{$s};
 
             if ($dt eq $signatorial && !$res) {
-                $settings->{$dt}->{$s} = $settings->{$device}->{$s};
+                # A folder is local. Never adopt a class value this machine
+                # cannot use (an Android /sdcard path on a laptop); use the
+                # conventional folder instead.
+                $settings->{$dt}->{$s} = &subs::folder_location_setting($s)
+                    ? &subs::folder_location($s, $settings->{$device}->{$s})
+                    : $settings->{$device}->{$s};
             }
         }
     }

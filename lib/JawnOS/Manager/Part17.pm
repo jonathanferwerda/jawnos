@@ -302,6 +302,13 @@ sub merge_table_rows {
 									# Window/tab state is the machine's own view, not a setting: a
 									# peer's snapshot must never open or move a window here.
 									if (($r->{'setting'} || '') =~ /^(?:open_tabs|scrollTop|jopen|dimensions)$/) { next; }
+									# A folder location names a place on ONE machine. Even if the
+									# protection list stops naming `misc`, a peer's row must never
+									# replace this machine's folder - the phones and laptops do not
+									# share a filesystem, and a tablet's /sdcard path has no meaning
+									# here. Local-only, never merged. The reader falls back to the
+									# conventional folder if the value it holds is unusable.
+									if (($r->{'app'} // '') eq 'misc' && &subs::folder_location_setting($r->{'setting'} // '')) { next; }
 									# The utility controller keeps every machine's jobs in one blob keyed
 									# by that machine's signatorial. The generic whole-row replace below
 									# would let whichever peer synced last win outright, wiping the other

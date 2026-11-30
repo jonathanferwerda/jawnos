@@ -832,6 +832,14 @@ sub setting_grabber {
 			$returner = $rows->[-1]->{'value'} if scalar @{$rows};
 		}
 	}
+	# A folder setting is this machine's own. A snapshot restored from a machine
+	# that is not like this one can carry a path this platform cannot use - an
+	# Android /sdcard path on a laptop - so hand the caller the conventional local
+	# folder instead of a path that would fail on every capture. A path this
+	# machine can use is returned untouched.
+	if (($app // '') eq 'misc' && &subs::folder_location_setting($settings->{'setting'} // '')) {
+		$returner = &subs::folder_location($settings->{'setting'}, $returner);
+	}
 	if (defined $settings->{'setting'} && $settings->{'setting'} eq 'colour' && !$settings->{'benign'}) {
 		# Only fill in a colour that was never set. Re-picking one that is already
 		# there is what repainted every appointment whenever the theme changed;
@@ -935,11 +943,17 @@ sub misc_machine_setting {
 	return undef unless defined $setting && length $setting;
 	my $class = &device_setter();
 	my $machine = &signatorial_designer();
+	my $value;
 	if (defined $machine && length $machine && $machine ne $class) {
-		my $value = &setting_grabber({ app => 'misc', setting => $setting, device => $machine });
-		return $value if defined $value && length $value;
+		$value = &setting_grabber({ app => 'misc', setting => $setting, device => $machine });
 	}
-	return &setting_grabber({ app => 'misc', setting => $setting, device => $class });
+	$value = &setting_grabber({ app => 'misc', setting => $setting, device => $class })
+		unless defined $value && length $value;
+	# This machine's own folder, or the local default when the value it found is
+	# an Android path on a desktop or a folder whose parent cannot be made. The
+	# class row is shared with machines that are not alike, so an unsuitable
+	# inherited path is never adopted.
+	return &subs::folder_location($setting, $value);
 }
 
 # The desk's material as the layout and universal.css name it. 'plain' was the

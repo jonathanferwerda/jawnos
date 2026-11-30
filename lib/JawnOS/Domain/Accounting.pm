@@ -429,6 +429,38 @@ sub guide_message_warranty {
 		# device default for an app the house already knew. Run the same collapse
 		# again under a new name to finish the migration.
 		'warranty_house_fill' => $collapse_warranty_house,
+		'misc_folders_local' => sub {
+			# A desktop that was restored from (or synced a snapshot of) a phone
+			# could inherit its /sdcard photo folder and then fail every capture.
+			# Rewrite only a clearly foreign Android path on a host that is not
+			# Android; an unmounted drive is left alone, because the reader falls
+			# back while it is away and the person's configured path must survive.
+			return 1 if &subs::folder_host_is_android();
+			my $device = &subs::device_setter();
+			my $signatorial = &subs::signatorial_designer();
+			my %seen;
+			my @keys = grep { defined $_ && length $_ && !$seen{$_}++ } ($device, $signatorial);
+			my $changed = 0;
+			foreach my $type ( &subs::location_types() ) {
+				my $setting = $type . '_location';
+				my $default = &subs::folder_location_default($setting);
+				next unless defined $default && length $default;
+				foreach my $key ( @keys ) {
+					my $rows = &subs::db_select('settings', ['value'], {
+						app => 'misc', setting => $setting, device => $key })->hashes || [];
+					my @foreign = grep {
+						defined $_->{'value'} && length $_->{'value'}
+							&& &subs::folder_location_foreign($_->{'value'})
+					} @{$rows};
+					next unless scalar @foreign;
+					&subs::setting_setter({ app => 'misc', setting => $setting, value => $default,
+						device => $key, sync => 1, server_time => &rightNow() });
+					$changed++;
+				}
+			}
+			&say_it('backfill misc_folders_local: ' . $changed . ' foreign folder path(s) reset to the local default') if $changed;
+			return 1;
+		},
 		'weather_rules_home_place' => sub {
 			# The Weather app's automations were house-wide before the tab became
 			# per-location; they are the home's rules. Pin each place-less rule to the

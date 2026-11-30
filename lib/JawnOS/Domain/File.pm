@@ -1078,23 +1078,23 @@ sub file_device_renamer {
 		$misc_settings = &subs::misc_setting_list() unless $misc_settings;
 		my $location;
 		if ($assetual =~ /\.mp3$|\.m4a$|\.flac$|\.aiff$|\.aif$|\.weba$|\.wav$|\.ogg$|\.oga$|\.opus$/i) {
-			$location = $misc_settings->{$device}->{'music_location'};
+			$location = &subs::folder_location('music_location', $misc_settings->{$device}->{'music_location'});
 			$type = 'audio';
 		}
 		elsif ($assetual =~ /\.jpe?g$|\.xcf$|\.png$|\.webp$|\.heic$|\.heif$|\.bmp$|\.tiff?$|\.gif$/i) {
-			$location = $misc_settings->{$device}->{'photo_location'};
+			$location = &subs::folder_location('photo_location', $misc_settings->{$device}->{'photo_location'});
 			$type = 'image';
 		}
 		elsif ($assetual =~ /\.mov$|\.avi$|\.webm$|\.mp4$|\.mkv$|\.m4v$/i) {
-			$location = $misc_settings->{$device}->{'video_location'};
+			$location = &subs::folder_location('video_location', $misc_settings->{$device}->{'video_location'});
 			$type = 'video';
 		}
 		elsif ($assetual =~ /\.pdf$/i) {
-			$location = $misc_settings->{$device}->{'document_location'};
+			$location = &subs::folder_location('document_location', $misc_settings->{$device}->{'document_location'});
 			$type = 'document';
 		}
 		else {
-			$location = $misc_settings->{$device}->{'download_location'};
+			$location = &subs::folder_location('download_location', $misc_settings->{$device}->{'download_location'});
 			$type = 'software';
 		}
 		$destination = &subs::home($location . '/' . $app_path . '/') if defined $location && length $location;
@@ -1412,6 +1412,120 @@ sub vacuum {
 # under the archive root.
 sub location_types {
 	return qw/music download photo document video scan rec/;
+}
+
+# A folder setting names a place on ONE machine, so a reader may not use a path
+# this platform cannot have. The class row is shared by machines that are not
+# alike - a laptop and an Android tablet are both 'computer' - and a snapshot
+# restored onto a desktop used to carry the tablet's /sdcard path, which then
+# became "where photo saves here" and every capture failed. These helpers answer
+# the question once: is this value a folder this machine can actually use, and
+# if not, which conventional folder should the caller fall back to. A valid
+# configured folder is returned untouched, so today's behaviour is kept.
+our %folder_location_defaults = (
+	photo    => '~/Pictures',
+	video    => '~/Videos',
+	rec      => '~/Recordings',
+	music    => '~/Music',
+	document => '~/Documents',
+	scan     => '~/Documents',
+	download => '~/Downloads',
+);
+our $folder_host_android;
+
+# The location type a folder setting names ('photo_location' -> 'photo'), or ''
+# when the setting is not one of the folder settings.
+sub folder_location_setting {
+	my ($setting) = @_;
+	return '' unless defined $setting && length $setting;
+	return $1 if $setting =~ /^(photo|video|rec|music|document|scan|download)_location$/;
+	return '';
+}
+
+# The conventional folder a location falls back to when the configured one is
+# not usable on this machine. Undef for a setting that names no folder.
+sub folder_location_default {
+	my ($setting) = @_;
+	my $type = &folder_location_setting($setting);
+	return undef unless length $type;
+	return $folder_location_defaults{$type};
+}
+
+# An Android shared-store path. It means something on a phone or tablet and
+# nothing on a desktop, so a desktop refuses it; the phone itself accepts it.
+sub folder_location_foreign {
+	my ($value) = @_;
+	return 0 unless defined $value && length $value;
+	return $value =~ m{^/(?:sdcard|storage/emulated|storage/self|mnt/sdcard|mnt/media_rw)(?:/|$)} ? 1 : 0;
+}
+
+# Whether this host is Android. The device class is not enough: a phone may be
+# configured as 'computer', so ask the runtime itself, once per worker.
+sub folder_host_is_android {
+	return $folder_host_android if defined $folder_host_android;
+	if ((-e '/system/bin/init') || $ENV{'ANDROID_ROOT'} || $ENV{'TERMUX_VERSION'}) {
+		return $folder_host_android = 1;
+	}
+	my $uname = `uname -a 2>/dev/null`;
+	$folder_host_android = (defined $uname && $uname =~ /Android/i) ? 1 : 0;
+	return $folder_host_android;
+}
+
+# A folder is creatable when it already is a directory, or when the nearest
+# existing ancestor is a writable directory - the parent can then be made. A
+# path whose ancestor is a file, or an unwritable root, is not a folder this
+# machine can write a capture into. Nothing is created here: a read may not
+# leave a directory behind, and an unmounted drive is left to the reader's
+# fallback rather than being mistaken for a local folder.
+sub folder_location_creatable {
+	my ($value) = @_;
+	return 0 unless defined $value && length $value;
+	my $probe = &subs::home($value);
+	$probe =~ s{/+$}{};
+	return 1 if $probe eq '' || $probe eq '.';
+	my $guard = 0;
+	while ($guard++ < 64) {
+		return (-d $probe) ? 1 : 0 if -e $probe;
+		my $parent = $probe;
+		if ($parent =~ m{^(.*)/[^/]*$}s) {
+			$parent = $1;
+			$parent = '/' if $parent eq '' && $probe =~ m{^/};
+		}
+		else {
+			$parent = '.';
+		}
+		if (-e $parent) {
+			return (-d $parent && -w $parent) ? 1 : 0;
+		}
+		return 0 if $parent eq $probe;
+		$probe = $parent;
+	}
+	return 0;
+}
+
+# Whether a folder setting's configured value is usable on this machine. An
+# Android path on a desktop and a folder whose parent cannot be made are both
+# unusable; a real configured folder (a mounted drive, a read-only archive) is
+# kept exactly as it was.
+sub folder_location_usable {
+	my ($setting, $value) = @_;
+	return 0 unless defined $value && length $value;
+	# An Android shared-store path is right on a phone or tablet and wrong on a
+	# desktop. Trust the platform, not a writability probe: the shared store can
+	# be permission-gated in ways a desktop test would misread.
+	return &folder_host_is_android() ? 1 : 0 if &folder_location_foreign($value);
+	return &folder_location_creatable($value) ? 1 : 0;
+}
+
+# The folder a reader should use: the configured value when this machine can use
+# it, otherwise the conventional local folder. A blank value stays blank, so a
+# caller that names its own fallback keeps doing so.
+sub folder_location {
+	my ($setting, $value) = @_;
+	return $value unless defined $value && length $value;
+	return $value unless length &folder_location_setting($setting);
+	return $value if &folder_location_usable($setting, $value);
+	return &folder_location_default($setting);
 }
 
 sub archive_folder_name {

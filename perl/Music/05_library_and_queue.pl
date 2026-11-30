@@ -50,6 +50,9 @@ sub music_location_roots($misc_settings, $folders = undef) {
 			}
 		}
 		next unless defined $root && length $root && lc($root) ne 'null';
+		# A folder from another machine's row is not this machine's: an Android
+		# /sdcard path on a laptop would make the walk find nothing.
+		$root = &subs::folder_location($location . '_location', $root);
 		my $path = &subs::home($root);
 		$path =~ s{/+$}{};
 		$roots{$location} = $path if length $path;
