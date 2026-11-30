@@ -7038,6 +7038,12 @@ function musicVideoMachinesLoad(cb) {
 // the overlay away for the same fallback.
 var MUSIC_MSE_CODEC = 'avc1.42C01F';
 
+// A person's seek starts at `seeking`, so the engine is asked then and its
+// round trip runs under the original element's own seek. `seeked` only
+// confirms. Any target inside this window (a confirmation, a Qt-delivered
+// duplicate, or the anchor's own park) is not a new engine seek.
+var MUSIC_MSE_SEEK_EPSILON = 0.1;
+
 // addSourceBuffer wants a full MIME type, not the bare codec the route names.
 // A bare avc1.42C01F is refused as unsupported even though the MIME probe says
 // the browser can decode it.
@@ -7053,7 +7059,10 @@ var music_video_mse = {
 	// first fragment is decoded, then released together. `awaiting` drops the
 	// previous run's bytes while a seek rebuilds the source.
 	anchored: false, awaiting: true, resume: false, held: false, anchoring: false,
-	anchor_time: 0
+	// `seek_target` is the time of the seek the engine is working on (or the
+	// time the picture is anchored at); a repeat inside MUSIC_MSE_SEEK_EPSILON
+	// is the same seek, never a second one.
+	anchor_time: 0, seek_target: null
 };
 
 function musicVideoMseSupported() {
@@ -7134,10 +7143,22 @@ function musicVideoMseListen() {
 	var v = m.original;
 	if (!v || m.handlers) { return; }
 	var h = {};
+	// The user's seek begins at `seeking`; ask the engine now so its ~300 ms
+	// round trip overlaps the original element's own seek. The anchor parks the
+	// sound at the engine's start on purpose, so its own seeking is not a seek.
+	h.seeking = function() {
+		if (m.anchoring && Math.abs((v.currentTime || 0) - (m.anchor_time || 0)) <= MUSIC_MSE_SEEK_EPSILON) {
+			m.anchoring = false;
+			return;
+		}
+		m.anchoring = false;
+		musicVideoMseSeek();
+	};
+	// `seeked` is a confirmation of the seek already sent at `seeking`. It still
+	// asks when it arrives alone (a dropped `seeking`): the target dedup in
+	// musicVideoMseSeek keeps one engine seek per person's seek either way.
 	h.seeked = function() {
-		// The anchor moves the sound back to the engine's start on purpose;
-		// that is not a person's seek, so it must not ask for another one.
-		if (m.anchoring && Math.abs((v.currentTime || 0) - (m.anchor_time || 0)) < 0.05) {
+		if (m.anchoring && Math.abs((v.currentTime || 0) - (m.anchor_time || 0)) <= MUSIC_MSE_SEEK_EPSILON) {
 			m.anchoring = false;
 			return;
 		}
@@ -7252,6 +7273,9 @@ function musicVideoMseAnchor() {
 	m.held = false;
 	var t = musicVideoMseStartTime();
 	m.anchor_time = t;
+	// The engine's run now sits at the buffered start; a delayed `seeked` from
+	// the person's seek arrives at this time and must not trigger another one.
+	m.seek_target = t;
 	var before = v.currentTime;
 	m.anchoring = true;
 	try { v.currentTime = t; } catch (e) {}
@@ -7393,6 +7417,9 @@ function musicVideoMseMessage(raw) {
 	if (d.type == 'stream') {
 		m.stream = d.stream || '';
 		m.start = d.start || 0;
+		// The first run has no person's seek behind it; seed the target so the
+		// anchor's own park cannot be mistaken for one.
+		if (m.seek_target === null) { m.seek_target = m.start; }
 		m.awaiting = false;
 		m.anchored = false;
 		var v = m.original;
@@ -7455,13 +7482,21 @@ function musicVideoMseSeek() {
 	var m = music_video_mse;
 	if (!m.active) { return; }
 	var v = m.original;
+	var target = (v && v.currentTime) || 0;
+	// One engine seek per person's seek: the `seeked` that confirms the
+	// `seeking` already sent, a Qt-delivered repeat, and the anchor's own park
+	// all name a target inside this window and are ignored.
+	if (m.seek_target !== null && Math.abs(target - m.seek_target) <= MUSIC_MSE_SEEK_EPSILON) {
+		return;
+	}
+	m.seek_target = target;
 	m.anchored = false;
 	m.resume = !!(v && !v.paused && !v.ended);
 	var ws = m.ws;
 	if (ws && ws.readyState == 1) {
 		m.awaiting = true;
 		musicVideoMseResetSource();
-		musicVideoMseControl('seek', { time: (v && v.currentTime) || 0 });
+		musicVideoMseControl('seek', { time: target });
 		return;
 	}
 	m.awaiting = true;
@@ -7502,6 +7537,7 @@ function musicVideoMseStop() {
 	m.resume = false;
 	m.anchoring = false;
 	m.anchor_time = 0;
+	m.seek_target = null;
 	musicVideoMseCloseSocket(true);
 	musicVideoMseUnlisten();
 	musicVideoMseResetSource();

@@ -1370,19 +1370,33 @@ impl StreamSink {
         self.encoder = None;
     }
 
-    /// Keep the viewer and the bound listener, drop only the encoder.
+    /// Keep the viewer and the bound listener, replace only the encoder.
     ///
     /// An in-place seek restarts the media timeline at zero. The old encoder
     /// died with its container and its bytes belong to the previous timeline,
     /// so they are discarded rather than written ahead of the new `ftyp`: both
     /// the encoder's undrained chunks and any bytes still queued for the
-    /// socket. The next [`Sink::write`] spawns a fresh ffmpeg on the same
-    /// connection.
+    /// socket. The replacement encoder is spawned here, eagerly, so ffmpeg's
+    /// startup runs while the engine is still decoding to the seek target
+    /// instead of after the first post-seek frame. It stays idle until that
+    /// frame arrives, and is owned by this sink: it is killed by the next
+    /// discontinuity, by `drop_client`, or by `finish`, so a spawn that never
+    /// sees a frame dies with the client rather than leaking.
     fn keep_client_drop_encoder(&mut self) {
         self.encoder = None;
         if let Some(client) = self.client.as_mut() {
             client.pending.clear();
             client.offset = 0;
+        }
+        // A broken ffmpeg is a stream fault, not a graph fault: leave the
+        // encoder absent and let the next write retry (and drop the client if
+        // it still fails), exactly as the lazy path did.
+        if self.width != 0 && self.height != 0 {
+            if let Ok(encoder) =
+                StreamEncoder::spawn(self.format, self.width, self.height, self.fps)
+            {
+                self.encoder = Some(encoder);
+            }
         }
     }
 
@@ -2690,11 +2704,15 @@ mod tests {
         });
         assert!(sink.encoder.is_some(), "the first stream spawned ffmpeg");
 
-        // A seek: keep the viewer and the bound listener, drop only the
-        // encoder so the next frame starts a new container here.
+        // A seek: keep the viewer and the bound listener, replace the encoder
+        // at once so ffmpeg's startup overlaps the engine's decode to the
+        // target. The next frame goes into the already-spawned encoder.
         sink.discontinuity();
         assert!(sink.has_client(), "a discontinuity keeps the client");
-        assert!(sink.encoder.is_none(), "a discontinuity drops the encoder");
+        assert!(
+            sink.encoder.is_some(),
+            "a discontinuity spawns the replacement encoder before the next frame"
+        );
         assert!(
             sink.client.as_ref().expect("the client").pending.is_empty(),
             "bytes from the old timeline are discarded"
@@ -2710,6 +2728,51 @@ mod tests {
         });
         assert!(sink.has_client(), "the restarted stream reuses the client");
         assert!(sink.encoder.is_some(), "the restarted stream spawned ffmpeg");
+        assert_eq!(
+            tfdt_base_decode_time(&restarted),
+            Some(0),
+            "the restarted fragment begins at PTS 0"
+        );
+        sink.finish().expect("finish");
+    }
+
+    #[test]
+    fn a_discontinuity_spawns_the_encoder_before_the_first_post_seek_frame() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+            .expect("bind the stream sink");
+        let mut client = attach_stream_client(&mut sink);
+        let frame = stream_test_frame(64, 48, 128);
+
+        let mut received = Vec::new();
+        drive_until(&mut sink, &mut client, &frame, &mut received, |bytes| {
+            has_box(bytes, b"ftyp") && has_box(bytes, b"moof")
+        });
+        assert!(sink.encoder.is_some(), "the first stream spawned ffmpeg");
+
+        // The seek respawns the encoder eagerly, so the first frame after it is
+        // written into an encoder that is already warm; ffmpeg's ~177 ms
+        // startup runs under the engine's decode to the target.
+        sink.discontinuity();
+        assert!(sink.has_client(), "a discontinuity keeps the client");
+        assert!(
+            sink.encoder.is_some(),
+            "a discontinuity spawns the encoder before the first post-seek frame"
+        );
+
+        // The already-spawned encoder produces a fresh container at PTS 0 with
+        // no second spawn on the first frame.
+        let mut stale = Vec::new();
+        read_available(&mut client, &mut stale);
+        let mut restarted = Vec::new();
+        drive_until(&mut sink, &mut client, &frame, &mut restarted, |bytes| {
+            has_box(bytes, b"ftyp") && has_box(bytes, b"moov") && has_box(bytes, b"moof")
+        });
+        assert!(sink.has_client(), "the restarted stream reuses the client");
+        assert!(sink.encoder.is_some(), "the first post-seek frame used the eager encoder");
         assert_eq!(
             tfdt_base_decode_time(&restarted),
             Some(0),

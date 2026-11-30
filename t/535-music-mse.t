@@ -80,7 +80,7 @@ like($mse, qr/function musicVideoMseAnchor\(\)/, 'there is a stream-start anchor
 like($mse, qr/m\.resume = !!\(v && !v\.paused && !v\.ended\)/, 'the anchor remembers whether the sound was playing');
 like($mse, qr/v\.currentTime = t/, 'the anchor places the sound at the stream start');
 like($mse, qr/m\.overlay\.currentTime = t/, 'and the picture on the same start');
-like($mse, qr/if \(m\.anchoring && Math\.abs\(\(v\.currentTime \|\| 0\) - \(m\.anchor_time \|\| 0\)\) < 0\.05\)/,
+like($mse, qr/if \(m\.anchoring && Math\.abs\(\(v\.currentTime \|\| 0\) - \(m\.anchor_time \|\| 0\)\) <= MUSIC_MSE_SEEK_EPSILON\)/,
 	'the anchor\'s own seek is not mistaken for a person\'s seek');
 like($mse, qr/m\.anchor_time = t;/, 'the anchor records the frame time it used');
 like($mse, qr/function musicVideoMseStartTime\(\)/, 'a helper finds the buffered start');
@@ -101,8 +101,18 @@ like($mse, qr/try \{ v\.play\(\); \}/, 'the held sound is released with the pict
 like($mse, qr/musicVideoMseSync\(true\)/, 'a reset syncs directly');
 
 # --- seek and fallback ------------------------------------------------------
-like($mse, qr/musicVideoMseControl\('seek', \{ time: \(v && v\.currentTime\) \|\| 0 \}\)/,
+like($mse, qr/function musicVideoMseSeek\(\)/, 'the seek has one entry point');
+like($mse, qr/h\.seeking = function\(\) \{/,
+	'a person\'s seek fires on `seeking`, before the element\'s own seek finishes');
+like($mse, qr/h\.seeked = function\(\) \{/, '`seeked` is a confirmation, not the only trigger');
+like($mse, qr/MUSIC_MSE_SEEK_EPSILON\s*=\s*0\.1/, 'a small seek epsilon is defined');
+like($mse, qr/m\.seek_target !== null && Math\.abs\(target - m\.seek_target\) <= MUSIC_MSE_SEEK_EPSILON/,
+	'a repeated target within the epsilon is not a second engine seek');
+like($mse, qr/m\.seek_target = target;/, 'the engine seek records its target');
+like($mse, qr/m\.seek_target = t;/, 'the anchor records the target it parked on');
+like($mse, qr/musicVideoMseControl\('seek', \{ time: target \}\)/,
 	'a seek is an in-place control message, not a reconnect');
+like($mse, qr/var target = \(v && v\.currentTime\) \|\| 0;/, 'it carries the element\'s current time');
 like($mse, qr/if \(ws && ws\.readyState == 1\) \{/, 'the live socket is kept for the seek');
 like($mse, qr/m\.awaiting = true;/, 'the replaced run\'s bytes are dropped while awaiting');
 like($mse, qr/if \(!m\.active \|\| !data \|\| m\.awaiting\) \{ return; \}/,
@@ -538,7 +548,18 @@ for (var si = 0; si < startCases.length; si++) {
 	ok(!ov.paused && !v.paused, startTag + ': both play after the anchor');
 }
 
-// --- table: an in-place seek must rebase the pair at the new start --------
+// --- helpers: count the engine seeks on a socket --------------------------
+function seekTimes(sock) {
+	var out = [];
+	for (var i = 0; i < sock.sent.length; i++) {
+		var d = null;
+		try { d = JSON.parse(sock.sent[i]); } catch (e) { continue; }
+		if (d && d.type === 'control' && d.action === 'seek') { out.push(d.time); }
+	}
+	return out;
+}
+
+// --- table: an in-place seek fires at `seeking`, confirms at `seeked` ------
 var seekCases = [30, 120, 3600];
 for (var qi = 0; qi < seekCases.length; qi++) {
 	var target = seekCases[qi];
@@ -548,7 +569,10 @@ for (var qi = 0; qi < seekCases.length; qi++) {
 	var sockCount = sockets.length;
 	var sentBefore = sock.sent.length;
 	v.currentTime = target;
-	v.dispatch('seeked');
+	// The person's seek starts here; the engine is asked before the element's
+	// own `seeked` arrives, so the two round trips overlap.
+	v.dispatch('seeking');
+	is(sock.sent.length - sentBefore, 1, seekTag + ': seeking sends exactly one engine seek');
 	is(sockets.length, sockCount, seekTag + ': the live socket is kept');
 	is(sock.readyState, 1, seekTag + ': the socket stays open');
 	ok(music_video_mse.ms === null, seekTag + ': the source is reset');
@@ -558,6 +582,9 @@ for (var qi = 0; qi < seekCases.length; qi++) {
 	is(control.type, 'control', seekTag + ': the seek is a control message');
 	is(control.action, 'seek', seekTag + ': the action is seek');
 	is(control.time, target, seekTag + ': it carries the target');
+	// The confirmation of that same seek is not a second engine seek.
+	v.dispatch('seeked');
+	is(sock.sent.length - sentBefore, 1, seekTag + ': the seeked confirmation sends no second seek');
 	// Bytes from the replaced run that arrive before the new init segment must
 	// never reach the fresh source buffer.
 	var staleAfterSeek = new ArrayBuffer(4);
@@ -578,12 +605,64 @@ for (var qi = 0; qi < seekCases.length; qi++) {
 	// must park on the buffered start, not the requested one.
 	var bufferedStart = target + 0.1;
 	ms2.sb.timestampOffset = bufferedStart;
+	var beforeAnchor = seekTimes(sock).length;
 	mseAppend({ sock: sock, ms: ms2 });
 	is(music_video_mse.anchored, true, seekTag + ': re-anchored after the new fragment');
 	is(ov2.currentTime, bufferedStart, seekTag + ': the picture parks on the buffered start');
 	is(v.currentTime, bufferedStart, seekTag + ': the sound parks on the same start');
 	ok(!ov2.paused && !v.paused, seekTag + ': both play after the rebase');
+	// The anchor's own park emits seeking/seeked at the buffered start; neither
+	// is a person's seek, so the engine seek count does not move.
+	v.dispatch('seeking');
+	v.dispatch('seeked');
+	is(seekTimes(sock).length, beforeAnchor, seekTag + ': the anchor\'s own park re-seeks nothing');
 }
+
+// --- table: one engine seek per person's seek -----------------------------
+// Each row starts a fresh anchored run at 10 s, then drives a seek and a
+// confirmation. `observed` is Qt's delayed `seeked`, seen once on 30 -> 30.05:
+// the anchor had parked the sound at the buffered start and the late event
+// looked like a fresh seek to the old guard.
+var dedupCases = [
+	{ tag: 'seeking/seeked pair',            seek: 30,  confirm: 30,    want: 1 },
+	{ tag: 'Qt delayed seeked 30 -> 30.05',  seek: 30,  confirm: 30.05, want: 1 },
+	{ tag: 'confirmation at buffered start', seek: 120, confirm: 120.1, want: 1 },
+	{ tag: 'a real new target still seeks',  seek: 30,  confirm: 45,    want: 2 }
+];
+for (var di = 0; di < dedupCases.length; di++) {
+	var row = dedupCases[di];
+	var run = mseStartAt(10);
+	mseAppend(run);
+	var base = seekTimes(run.sock).length;
+	v.currentTime = row.seek;
+	v.dispatch('seeking');
+	v.currentTime = row.confirm;
+	v.dispatch('seeked');
+	is(seekTimes(run.sock).length - base, row.want,
+		row.tag + ': ' + row.want + ' engine seek(s) for one person\'s seek');
+	// A deduped confirmation leaves the seek at the first target; a genuinely
+	// new target replaces it.
+	is(seekTimes(run.sock)[seekTimes(run.sock).length - 1], row.want === 1 ? row.seek : row.confirm,
+		row.tag + ': the engine keeps the expected target');
+}
+
+// --- table: two rapid seeks coalesce to the last target -------------------
+// The route and engine keep a single `seek_request` slot, so only the last
+// target survives; the client must not add a third seek for the confirmation.
+var rapid = mseStartAt(10);
+mseAppend(rapid);
+var rapidBase = seekTimes(rapid.sock).length;
+v.currentTime = 30;
+v.dispatch('seeking');
+v.currentTime = 60;
+v.dispatch('seeking');
+var rapidSeeks = seekTimes(rapid.sock).slice(rapidBase);
+is(rapidSeeks.length, 2, 'two rapid seeks each fire once, in order');
+is(rapidSeeks[rapidSeeks.length - 1], 60, 'the last target is the one that wins');
+is(rapidSeeks[0], 30, 'the first target is never re-sent');
+v.currentTime = 60;
+v.dispatch('seeked');
+is(seekTimes(rapid.sock).length - rapidBase, 2, 'the delayed confirmation adds no third seek');
 
 // --- a server error falls back to the original ----------------------------
 var live = music_video_mse.ws;
