@@ -7,56 +7,88 @@ package Manager;
 # schedule, and the Guide's rules and runtime commands. It reads the panels and
 # writes only the evaluation cadence a person changes here; the cadence route is
 # the only POST and it calls the same schedule arranger the app's own controls
-# use, so the setting and the queue cannot drift. The window draws all seven
-# pills at once - the browser swaps panels - so one request answers the whole
-# window, and the History ranges are each drawn server-side rather than asked
-# for again per pill. The Rules pill's lists are read here as-is; the browser
-# writes them back through the shared setting setter, so an entry the panel does
-# not understand rides along.
+# use, so the setting and the queue cannot drift. The window draws only the pill
+# a person has open - the section is remembered in the browser and named in the
+# request - and every other pill is fetched by /manager/intelligence/section when
+# it is pressed, so opening the window never reads the whole ledger. The Rules
+# pill's lists are read here as-is; the browser writes them back through the
+# shared setting setter, so an entry the panel does not understand rides along.
 use strict;
 use warnings;
 use utf8;
 use Mojo::JSON qw(decode_json);
 
-sub action_92001 {
-	my $c = shift;
+my %INTELLIGENCE_SECTION = map { $_ => 1 } qw(overview agents evaluations providers cost rules history);
+
+# One pill's own data. The window and the section route both come through here,
+# so an open pill and a reloaded pill are drawn from the same reads rather than
+# from two drifting copies. Overview is the only one that needs the whole-house
+# summary, and that summary needs the same short agent, evaluation and
+# recent-call lists its cards show.
+sub _intelligence_section_data {
+	my ($section) = @_;
+	$section = 'overview' unless defined $section && $INTELLIGENCE_SECTION{$section};
+
+	if ($section eq 'overview') {
+		my $agents      = eval { &subs::intelligence_agents() } || [];
+		my $evaluations = eval { &subs::intelligence_evaluations() } || [];
+		my $recent      = eval { &subs::intelligence_recent(25) } || [];
+		return {
+			summary => eval { &subs::intelligence_summary($agents, $evaluations, $recent) } || {},
+			recent  => $recent,
+		};
+	}
+
+	if ($section eq 'agents') {
+		return { agents => eval { &subs::intelligence_agents() } || [] };
+	}
+
+	if ($section eq 'evaluations') {
+		return { evaluations => eval { &subs::intelligence_evaluations() } || [] };
+	}
+
+	if ($section eq 'providers') {
+		return { providers => eval { &subs::intelligence_providers() } || { rows => [], total => {}, external => undef } };
+	}
+
+	if ($section eq 'cost') {
+		return { ai_balance => eval { &subs::ai_balance_report() } || { rows => [] } };
+	}
+
+	if ($section eq 'rules') {
+		# The Guide's two editable lists are house settings. They are read raw so
+		# the Rules pill can draw every entry as a readable row; the array is passed
+		# through as-is, because an entry the panel does not understand must survive
+		# an edit or a delete somewhere else.
+		my $rules_raw = eval { &subs::setting_grabber({ app => '__president', setting => 'guide_rules', device => 'all' }) } || '';
+		my $rules = eval { decode_json($rules_raw) } || [];
+		$rules = [] unless ref $rules eq 'ARRAY';
+		my $verbs_raw = eval { &subs::setting_grabber({ app => '__president', setting => 'guide_verbs', device => 'all' }) } || '';
+		my $verbs = eval { decode_json($verbs_raw) } || [];
+		$verbs = [] unless ref $verbs eq 'ARRAY';
+		return { rules => $rules, verbs => $verbs };
+	}
 
 	my %history;
 	foreach my $range (qw(24h 7d 30d 90d 1y all)) {
 		$history{$range} = eval { &subs::intelligence_history($range) }
 			|| { range => $range, days => [], totals => { tokens => 0, calls => 0 } };
 	}
+	return { history => \%history };
+}
 
-	# Read the panels once. The Overview's short agent/evaluation/recent lists
-	# are cut from the same reads the dedicated pills use, so one window does
-	# not ask the ledger and Minion twice.
-	my $agents      = eval { &subs::intelligence_agents() } || [];
-	my $evaluations = eval { &subs::intelligence_evaluations() } || [];
-	my $recent      = eval { &subs::intelligence_recent(25) } || [];
-	my $data = {
-		summary     => eval { &subs::intelligence_summary($agents, $evaluations, $recent) } || {},
-		agents      => $agents,
-		evaluations => $evaluations,
-		providers   => eval { &subs::intelligence_providers() } || { rows => [], total => {}, external => undef },
-		ai_balance  => eval { &subs::ai_balance_report() } || { rows => [] },
-		history     => \%history,
-		recent      => $recent,
-	};
+sub action_92001 {
+	my $c = shift;
+	my $section = $c->param('section') // '';
+	$section = 'overview' unless $INTELLIGENCE_SECTION{$section};
+	my $data = _intelligence_section_data($section);
 
-	# The Guide's two editable lists are house settings. They are read raw so
-	# the Rules pill can draw every entry as a readable row; the array is passed
-	# through as-is, because an entry the panel does not understand must survive
-	# an edit or a delete somewhere else.
-	my $rules_raw = eval { &subs::setting_grabber({ app => '__president', setting => 'guide_rules', device => 'all' }) } || '';
-	my $rules = eval { decode_json($rules_raw) } || [];
-	$rules = [] unless ref $rules eq 'ARRAY';
-	my $verbs_raw = eval { &subs::setting_grabber({ app => '__president', setting => 'guide_verbs', device => 'all' }) } || '';
-	my $verbs = eval { decode_json($verbs_raw) } || [];
-	$verbs = [] unless ref $verbs eq 'ARRAY';
-	$data->{'rules'} = $rules;
-	$data->{'verbs'} = $verbs;
-
-	my $content = $c->render_to_string(template => 'apps/intelligence', intel => $data);
+	my $content = $c->render_to_string(
+		template => 'apps/intelligence',
+		intel => $data,
+		active_section => $section,
+		only_section => '',
+	);
 	my $contents = &window_maker({
 		user_agent => $c->param('user_agent'),
 		app => 'intelligence',
@@ -64,6 +96,25 @@ sub action_92001 {
 		contents => $content,
 	}, $c->param('timestamp'));
 	$c->render(json => { window => $contents });
+}
+
+# GET /manager/intelligence/section
+#
+# One pill, drawn on demand when its tab is pressed. The window only carries the
+# pill that was open, so pressing another pill (or the one already open) asks
+# here for that pill alone. The answer is the pill's own HTML, not a window, and
+# the browser swaps it into the section it already has.
+sub action_92006 {
+	my $c = shift;
+	my $section = $c->param('section') // '';
+	return $c->render(text => '', status => 400) unless $INTELLIGENCE_SECTION{$section};
+	my $data = _intelligence_section_data($section);
+	$c->render(text => $c->render_to_string(
+		template => 'apps/intelligence',
+		intel => $data,
+		only_section => $section,
+		active_section => $section,
+	));
 }
 
 # POST /manager/intelligence/cadence

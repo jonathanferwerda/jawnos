@@ -1,0 +1,92 @@
+		<% my $d = (ref $intel eq 'HASH') ? $intel : {}; %>
+		<% my $summary = (ref $d->{'summary'} eq 'HASH') ? $d->{'summary'} : {}; %>
+		<div class="intelligence_grid">
+			<div class="intelligence_card">
+				<h4><%= &subs::ui('Tokens today') %></h4>
+				<div class="intelligence_value"><%= $num->($summary->{'today'} ? $summary->{'today'}->{'tokens'} : 0) %></div>
+				<div class="intelligence_sub"><%= $num->($summary->{'today'} ? $summary->{'today'}->{'calls'} : 0) %> <%= &subs::ui('calls') %></div>
+			</div>
+			<div class="intelligence_card">
+				<h4><%= &subs::ui('Tokens, 7 days') %></h4>
+				<div class="intelligence_value"><%= $num->($summary->{'week'} ? $summary->{'week'}->{'tokens'} : 0) %></div>
+				<div class="intelligence_sub"><%= $num->($summary->{'week'} ? $summary->{'week'}->{'calls'} : 0) %> <%= &subs::ui('calls') %></div>
+			</div>
+			<div class="intelligence_card">
+				<h4><%= &subs::ui('Tokens, 30 days') %></h4>
+				<div class="intelligence_value"><%= $num->($summary->{'month'} ? $summary->{'month'}->{'tokens'} : 0) %></div>
+				<div class="intelligence_sub"><%= $num->($summary->{'month'} ? $summary->{'month'}->{'calls'} : 0) %> <%= &subs::ui('calls') %></div>
+			</div>
+			<div class="intelligence_card">
+				<h4><%= &subs::ui('House daily budget') %></h4>
+				<% my $budget = (ref $summary->{'budget'} eq 'HASH') ? $summary->{'budget'} : {}; %>
+				<div class="intelligence_value"><%= $num->($budget->{'spent'}) %></div>
+				<div class="intelligence_sub"><%= &subs::ui('of') %> <%= $num->($budget->{'cap'}) %> (<%= $pct->($budget->{'percent'}) %>%)</div>
+				<div class="intelligence_bar"><span style="width:<%= $pct->($budget->{'percent'}) %>%"></span></div>
+			</div>
+		</div>
+
+		<div class="intelligence_columns">
+			<div class="intelligence_card">
+				<h4><%= &subs::ui('Provider split, 30 days') %></h4>
+				<% my $providers = (ref $summary->{'providers'} eq 'ARRAY') ? $summary->{'providers'} : []; %>
+				<% if (@{$providers}) { %>
+					<ul class="intelligence_list">
+					<% foreach my $p ( @{$providers} ) { %>
+						<li><span class="intelligence_name"><%= $p->{'label'} || $p->{'provider'} || &subs::ui('Unknown') %></span><span><%= $num->($p->{'tokens'}) %></span></li>
+					<% } %>
+					</ul>
+				<% } else { %>
+					<p class="intelligence_empty"><%= &subs::ui('No calls recorded in this window.') %></p>
+				<% } %>
+			</div>
+			<div class="intelligence_card">
+				<h4><%= &subs::ui('Top agents') %></h4>
+				<% my $top_agents = (ref $summary->{'top_agents'} eq 'ARRAY') ? $summary->{'top_agents'} : []; %>
+				<% if (@{$top_agents}) { %>
+					<ul class="intelligence_list">
+					<% foreach my $a ( @{$top_agents} ) { %>
+						<li><span class="intelligence_name"><%= $a->{'name'} %></span><span><%= $num->($a->{'tokens'}) %></span></li>
+					<% } %>
+					</ul>
+				<% } else { %>
+					<p class="intelligence_empty"><%= &subs::ui('No agent has spent tokens in this window.') %></p>
+				<% } %>
+			</div>
+			<div class="intelligence_card">
+				<h4><%= &subs::ui('Top evaluations') %></h4>
+				<% my $top_evals = (ref $summary->{'top_evaluations'} eq 'ARRAY') ? $summary->{'top_evaluations'} : []; %>
+				<% if (@{$top_evals}) { %>
+					<ul class="intelligence_list">
+					<% foreach my $e ( @{$top_evals} ) { %>
+						<li><span class="intelligence_name"><%= $scope_label->($e->{'scope'}) %></span><span><%= $num->($e->{'tokens'}) %></span></li>
+					<% } %>
+					</ul>
+				<% } else { %>
+					<p class="intelligence_empty"><%= &subs::ui('No evaluation has spent tokens in this window.') %></p>
+				<% } %>
+			</div>
+		</div>
+
+		<div class="intelligence_card intelligence_scroll">
+			<h4><%= &subs::ui('Recent calls') %></h4>
+			<% my $recent = (ref $summary->{'recent'} eq 'ARRAY' && @{ $summary->{'recent'} }) ? $summary->{'recent'} : ((ref $d->{'recent'} eq 'ARRAY') ? $d->{'recent'} : []); %>
+			<% if (@{$recent}) { %>
+				<table>
+					<thead><tr><th><%= &subs::ui('When') %></th><th><%= &subs::ui('Provider') %></th><th><%= &subs::ui('Model') %></th><th><%= &subs::ui('Role') %></th><th><%= &subs::ui('In') %></th><th><%= &subs::ui('Out') %></th></tr></thead>
+					<tbody>
+					<% foreach my $r ( @{$recent} ) { %>
+						<tr>
+							<td><%= $r->{'minute'} %></td>
+							<td><%= $r->{'provider_label'} || $r->{'provider'} %></td>
+							<td><%= $r->{'model'} %></td>
+							<td><%= $r->{'role_label'} || $r->{'role'} %></td>
+							<td class="intelligence_num"><%= $num->($r->{'tokens_in'}) %></td>
+							<td class="intelligence_num"><%= $num->($r->{'tokens_out'}) %></td>
+						</tr>
+					<% } %>
+					</tbody>
+				</table>
+			<% } else { %>
+				<p class="intelligence_empty"><%= &subs::ui('No calls recorded yet.') %></p>
+			<% } %>
+		</div>

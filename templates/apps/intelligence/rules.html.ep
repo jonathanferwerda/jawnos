@@ -1,0 +1,111 @@
+	<% use Mojo::JSON qw(encode_json); %>
+	<% my $d = (ref $intel eq 'HASH') ? $intel : {}; %>
+		<div class="intelligence_note" id="intelligence_rules_note" aria-live="polite"></div>
+		<div class="intelligence_card">
+			<h4><%= &subs::ui('Guide rules') %></h4>
+			<p class="intelligence_sub"><%= &subs::ui('Behaviour the Guide follows. Each rule names the words that call it up; only the rules whose words match the question are given to the model, so a long list costs nothing when nothing matches. The list is a house setting, so every machine follows it.') %></p>
+			<form id="intelligence_rule_form" class="intelligence_rule_form" autocomplete="off">
+				<div class="intelligence_form_row">
+					<label class="intelligence_field intelligence_field_wide"><span><%= &subs::ui('Trigger words') %></span>
+						<input type="text" id="intelligence_rule_match" placeholder="<%= &subs::ui('coordinates, latitude') %>"></label>
+					<label class="intelligence_field intelligence_field_wide"><span><%= &subs::ui('Rule') %></span>
+						<input type="text" id="intelligence_rule_text" placeholder="<%= &subs::ui('Present coordinates with three decimal places.') %>"></label>
+				</div>
+				<div class="intelligence_form_row">
+					<label class="intelligence_field"><span><%= &subs::ui('App (optional)') %></span>
+						<input type="text" id="intelligence_rule_app"></label>
+					<label class="intelligence_field"><span><%= &subs::ui('When (optional)') %></span>
+						<input type="text" id="intelligence_rule_when"></label>
+					<div class="intelligence_form_actions">
+						<button type="submit" id="intelligence_rule_save" data-add-label="<%= &subs::ui('Add rule') %>"><%= &subs::ui('Add rule') %></button>
+						<button type="button" id="intelligence_rule_cancel" hidden><%= &subs::ui('Cancel') %></button>
+					</div>
+				</div>
+				<input type="hidden" id="intelligence_rule_index" value="">
+			</form>
+			<% my $rules = (ref $d->{'rules'} eq 'ARRAY') ? $d->{'rules'} : []; %>
+			<ul class="intelligence_rule_list">
+			<% if (!@{$rules}) { %>
+				<li class="intelligence_empty"><%= &subs::ui('No rules yet. Add one above.') %></li>
+			<% } %>
+			<% foreach my $i ( 0 .. $#{$rules} ) { my $r = $rules->[$i]; my $is_hash = (ref $r eq 'HASH') ? 1 : 0; my @match = ($is_hash && ref $r->{'match'} eq 'ARRAY') ? @{ $r->{'match'} } : (($is_hash && defined $r->{'match'} && !ref $r->{'match'}) ? ($r->{'match'}) : ()); my $rule_text = ($is_hash && defined $r->{'rule'} && !ref $r->{'rule'}) ? "$r->{'rule'}" : ''; my $app = ($is_hash && defined $r->{'app'} && !ref $r->{'app'}) ? "$r->{'app'}" : ''; my $when = ($is_hash && defined $r->{'when'} && !ref $r->{'when'}) ? "$r->{'when'}" : ''; %>
+				<li class="intelligence_rule_entry" data-kind="rule" data-index="<%= $i %>" data-entry="<%= encode_json($r) %>">
+					<div class="intelligence_entry_head">
+						<div class="intelligence_chips">
+						<% if (@match) { %>
+							<% foreach my $w ( @match ) { %><span class="intelligence_chip"><%= $w %></span><% } %>
+						<% } else { %>
+							<span class="intelligence_chip intelligence_chip_raw"><%= &subs::ui('unrecognised') %></span>
+						<% } %>
+						</div>
+						<div class="intelligence_entry_actions">
+							<% if ($is_hash) { %><button type="button" class="intelligence_edit" data-kind="rule" data-index="<%= $i %>"><%= &subs::ui('Edit') %></button><% } %>
+							<button type="button" class="intelligence_delete" data-kind="rule" data-index="<%= $i %>"><%= &subs::ui('Delete') %></button>
+						</div>
+					</div>
+					<% if (length $rule_text) { %>
+						<div class="intelligence_rule_text"><%= $rule_text %></div>
+					<% } else { %>
+						<div class="intelligence_rule_text intelligence_entry_raw"><%= ref $r ? encode_json($r) : (defined $r ? $r : '') %></div>
+					<% } %>
+					<% if (length $app || length $when) { %>
+						<div class="intelligence_sub">
+						<% if (length $app) { %><%= &subs::ui('App') %>: <%= $app %><% } %>
+						<% if (length $app && length $when) { %> · <% } %>
+						<% if (length $when) { %><%= &subs::ui('When') %>: <%= $when %><% } %>
+						</div>
+					<% } %>
+				</li>
+			<% } %>
+			</ul>
+		</div>
+
+		<div class="intelligence_card">
+			<h4><%= &subs::ui('Guide commands') %></h4>
+			<p class="intelligence_sub"><%= &subs::ui('Runtime verbs the Guide can run. Each names a primitive and the parameters to run it with; the primitives are say, open_app, set_setting, run_command, toggle, stage, find and play_music, and a parameter may contain {name} to take one of the model\'s arguments. The list is a house setting, so every machine learns the verb.') %></p>
+			<form id="intelligence_command_form" class="intelligence_command_form" autocomplete="off">
+				<div class="intelligence_form_row">
+					<label class="intelligence_field"><span><%= &subs::ui('Name') %></span>
+						<input type="text" id="intelligence_command_name" placeholder="weather_say"></label>
+					<label class="intelligence_field intelligence_field_wide"><span><%= &subs::ui('Description') %></span>
+						<input type="text" id="intelligence_command_desc"></label>
+				</div>
+				<div class="intelligence_form_row">
+					<label class="intelligence_field"><span><%= &subs::ui('Primitive') %></span>
+						<select id="intelligence_command_primitive">
+							<% foreach my $p (qw(say open_app set_setting run_command toggle stage find play_music)) { %><option value="<%= $p %>"><%= $p %></option><% } %>
+						</select></label>
+					<label class="intelligence_field intelligence_field_wide"><span><%= &subs::ui('Parameters (JSON)') %></span>
+						<textarea id="intelligence_command_params" rows="2" spellcheck="false" placeholder='{"text":"{name} says hello"}'></textarea></label>
+					<div class="intelligence_form_actions">
+						<button type="submit" id="intelligence_command_save" data-add-label="<%= &subs::ui('Add command') %>"><%= &subs::ui('Add command') %></button>
+						<button type="button" id="intelligence_command_cancel" hidden><%= &subs::ui('Cancel') %></button>
+					</div>
+				</div>
+				<input type="hidden" id="intelligence_command_index" value="">
+			</form>
+			<% my $verbs = (ref $d->{'verbs'} eq 'ARRAY') ? $d->{'verbs'} : []; %>
+			<ul class="intelligence_command_list">
+			<% if (!@{$verbs}) { %>
+				<li class="intelligence_empty"><%= &subs::ui('No commands yet. Add one above.') %></li>
+			<% } %>
+			<% foreach my $i ( 0 .. $#{$verbs} ) { my $v = $verbs->[$i]; my $is_hash = (ref $v eq 'HASH') ? 1 : 0; my $prim = $is_hash ? $v->{'primitive'} : undef; my $prim_name = ''; my $params = {}; if (ref $prim eq 'HASH') { $prim_name = (defined $prim->{'name'} && !ref $prim->{'name'}) ? "$prim->{'name'}" : ''; $params = (ref $prim->{'params'} eq 'HASH') ? $prim->{'params'} : {}; } elsif ($is_hash && defined $prim && !ref $prim) { $prim_name = "$prim"; $params = (ref $v->{'params'} eq 'HASH') ? $v->{'params'} : {}; } my $args = ($is_hash && ref $v->{'args'} eq 'HASH') ? $v->{'args'} : {}; my $name = ($is_hash && defined $v->{'name'} && !ref $v->{'name'}) ? "$v->{'name'}" : ''; my $desc = ($is_hash && defined $v->{'desc'} && !ref $v->{'desc'}) ? "$v->{'desc'}" : ''; my $ps = $params_summary->($params); my $as = $params_summary->($args); %>
+				<li class="intelligence_command_entry" data-kind="command" data-index="<%= $i %>" data-entry="<%= encode_json($v) %>">
+					<div class="intelligence_entry_head">
+						<div class="intelligence_command_title">
+							<b class="intelligence_command_name"><%= length $name ? $name : &subs::ui('unrecognised') %></b>
+							<% if (length $prim_name) { %><span class="intelligence_chip"><%= $prim_name %></span><% } %>
+						</div>
+						<div class="intelligence_entry_actions">
+							<% if ($is_hash) { %><button type="button" class="intelligence_edit" data-kind="command" data-index="<%= $i %>"><%= &subs::ui('Edit') %></button><% } %>
+							<button type="button" class="intelligence_delete" data-kind="command" data-index="<%= $i %>"><%= &subs::ui('Delete') %></button>
+						</div>
+					</div>
+					<% if (length $desc) { %><div class="intelligence_sub"><%= $desc %></div><% } %>
+					<% if (length $ps) { %><div class="intelligence_sub"><%= &subs::ui('Parameters') %>: <code><%= $ps %></code></div><% } %>
+					<% if (length $as) { %><div class="intelligence_sub"><%= &subs::ui('Arguments') %>: <code><%= $as %></code></div><% } %>
+					<% if (!$is_hash) { %><div class="intelligence_entry_raw"><%= ref $v ? encode_json($v) : (defined $v ? $v : '') %></div><% } %>
+				</li>
+			<% } %>
+			</ul>
+		</div>

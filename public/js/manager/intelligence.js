@@ -1,12 +1,14 @@
 // The Intelligence app: the house's AI token ledger, read-only except for the
 // evaluation cadence and weekdays, as seven pills in one window - Overview,
-// Agents, Evaluations, Providers, Cost, Rules and History. The server draws
-// every panel and every History range in the one request; this script swaps
-// what is shown, filters the evaluation rows, sorts the evaluation table,
-// remembers the pill and range a person left, and sends a frequency or weekday
-// change through the app's one cadence route. The Cost pill's balance chart is
-// drawn and driven by the shared Configure scripts, so this only restores the
-// window a person left when the window is opened.
+// Agents, Evaluations, Providers, Cost, Rules and History. The window carries
+// only the pill a person has open; pressing a pill fetches that pill's own HTML
+// from the section route, so a closed pill is loaded and an open one is
+// reloaded, without reading the other six. This script swaps what is shown,
+// filters the evaluation rows, sorts the evaluation table, remembers the pill
+// and range a person left, and sends a frequency or weekday change through the
+// app's one cadence route. The Cost pill's balance chart is drawn and driven by
+// the shared Configure scripts, so this only restores the window a person left
+// when the Cost pill is opened.
 var intelligenceSectionKey = 'intelligence_section';
 var intelligenceSectionDefault = 'overview';
 var intelligenceHistoryKey = 'intelligence_history_range';
@@ -18,10 +20,12 @@ $(document).on('click', '#intelligence_toggle, .intelligence_toggle', function()
 
 function intelligenceOpener(timestamp) {
 	if (!timestamp) { timestamp = Date.now(); }
+	var section = '';
+	try { section = localStorage.getItem(intelligenceSectionKey) || ''; } catch (e) { section = ''; }
 	$.ajax({
 		url: '/manager/intelligence',
 		type: 'GET',
-		data: { timestamp: timestamp, user_agent: navigator.userAgent },
+		data: { timestamp: timestamp, user_agent: navigator.userAgent, section: section },
 		success: function(response) {
 			if (!response) { return; }
 			windowMaker(response.window || response);
@@ -64,6 +68,64 @@ function intelligenceSectionRestore() {
 	var name = '';
 	try { name = localStorage.getItem(intelligenceSectionKey) || ''; } catch (e) { name = ''; }
 	intelligenceSectionShow(name, false);
+}
+
+function intelligenceSectionActive() {
+	var name = $('#intelligence .intelligence_section_pill.is-active').attr('data-section');
+	return name || intelligenceSectionDefault;
+}
+
+// A pill's own HTML, fetched when the pill is pressed. A pill that is already
+// open is fetched again, so pressing it reloads the contents; a pill that is
+// closed is loaded for the first time. Only the pressed pill is asked for.
+function intelligenceSectionLoad(name, done) {
+	var holder = $('#intelligence .intelligence_section').filter(function() {
+		return $(this).attr('data-section') === name;
+	}).first();
+	if (!holder.length) { if (done) { done(); } return; }
+	if (holder.attr('loading') === 'yes') { return; }
+	// The weekday menu is fixed-positioned outside the section, so a redraw of
+	// the table would leave it pointing at a row that no longer exists.
+	intelligenceDaysClose();
+	holder.attr('loading', 'yes');
+	$.ajax({
+		url: '/manager/intelligence/section',
+		type: 'GET',
+		cache: false,
+		data: { section: name },
+		success: function(response) {
+			holder.removeAttr('loading').attr('loaded', 'yes').html(response || '');
+			intelligenceSectionReady(name);
+			if (done) { done(); }
+		},
+		error: function() {
+			holder.removeAttr('loading');
+			if (done) { done(); }
+		}
+	});
+}
+
+// The parts of a freshly inserted pill that are kept in this browser, not in
+// its markup: the History range, the evaluation sort and filter, the weekday
+// labels and the Cost chart's window. Each is a no-op on the other pills.
+function intelligenceSectionReady(name) {
+	if (!name) { return; }
+	intelligenceDayLabelsLoad();
+	if (name === 'evaluations') {
+		intelligenceEvalFilter('all');
+		intelligenceSortRestore();
+	}
+	else if (name === 'history') {
+		intelligenceHistoryRestore();
+	}
+	else if (name === 'rules') {
+		intelligenceRulesNoteShow();
+	}
+	else if (name === 'cost') {
+		if (typeof jawnosBalanceWindowRestore === 'function') {
+			jawnosBalanceWindowRestore(document.getElementById('intelligence'));
+		}
+	}
 }
 
 // --- the History ranges ------------------------------------------------------
@@ -627,18 +689,11 @@ $(document).on('click', '#intelligence .intelligence_delete[data-kind="command"]
 
 function intelligenceRestore() {
 	intelligenceSectionRestore();
-	intelligenceHistoryRestore();
-	intelligenceEvalFilter('all');
-	intelligenceDayLabelsLoad();
 	intelligenceDaysClose();
-	intelligenceSortRestore();
 	intelligenceSpreadNoteShow();
-	intelligenceRulesNoteShow();
-	// The Cost pill's balance chart is bound in the core Configure scripts; restore
-	// the window a person last chose once the window's markup is in place.
-	if (typeof jawnosBalanceWindowRestore === 'function') {
-		jawnosBalanceWindowRestore(document.getElementById('intelligence'));
-	}
+	// The window carries the pill a person left open; only that pill needs its
+	// browser-side state put back until another pill is pressed.
+	intelligenceSectionReady(intelligenceSectionActive());
 }
 
 // --- provider balances in the chosen currency --------------------------------
@@ -663,7 +718,12 @@ $(document).on('change', '#intelligence .currency_picker', function() {
 });
 
 $(document).on('click', '#intelligence .intelligence_section_pill', function() {
-	intelligenceSectionShow($(this).attr('data-section'), true);
+	var name = $(this).attr('data-section');
+	if (!name) { return; }
+	// The pill comes to the front at once; its own request then fills or
+	// refreshes that one section, never the other six.
+	intelligenceSectionShow(name, true);
+	intelligenceSectionLoad(name);
 });
 
 $(document).on('click', '#intelligence .intelligence_filter_pill[data-history-range]', function() {

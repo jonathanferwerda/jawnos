@@ -1,4 +1,4 @@
-# tests-for: perl/help.pl lib/JawnOS/Domain/Guide.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Controller/manager_intelligence.pm templates/apps/intelligence.html.ep public/js/manager/intelligence.js templates/configure/plat_setting_list.html.ep public/js/manager/configure/01_update_controls.js
+# tests-for: perl/help.pl lib/JawnOS/Domain/Guide.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Controller/manager_intelligence.pm templates/apps/intelligence.html.ep templates/apps/intelligence/rules.html.ep public/js/manager/intelligence.js templates/configure/plat_setting_list.html.ep public/js/manager/configure/01_update_controls.js
 # covers:    the Guide's own behavioural rules: a keyword-scoped, capped prompt
 #           block, remember_rule/forget_rule against the shared setting, and the
 #           Intelligence -> Rules editor that renders, adds, edits and deletes
@@ -143,8 +143,9 @@ my $stored;
 	unlike($cjs, qr/guide_rules_save|guide_verbs_save/, 'no dead Plat save wiring is left');
 
 	my $tpl = do { local (@ARGV, $/) = ("$root/templates/apps/intelligence.html.ep"); <> };
+	$tpl .= do { local (@ARGV, $/) = ("$root/templates/apps/intelligence/rules.html.ep"); <> };
 	like($tpl, qr/data-section="rules"/, 'the Rules pill exists');
-	like($tpl, qr/id="intelligence_section_rules"/, 'the Rules panel exists');
+	like($tpl, qr/id="intelligence_section_<%=\s*\$s\s*%>"/, 'the shell builds the Rules panel from its pill');
 	like($tpl, qr/class="intelligence_rule_list"/, 'the rules render as a list, not JSON');
 	like($tpl, qr/class="intelligence_command_list"/, 'the commands render as a list, not JSON');
 	like($tpl, qr/id="intelligence_rule_form"/, 'the add-rule form exists');
@@ -187,12 +188,10 @@ like($ctl, qr/setting\s*=>\s*'guide_rules'/, 'the controller reads the guide_rul
 		no strict 'refs';
 		*{"${ns}::include"} = sub { return ''; };
 	}
-	my $src = do { local (@ARGV, $/) = ("$root/templates/apps/intelligence.html.ep"); <> };
+	my $src = do { local (@ARGV, $/) = ("$root/templates/apps/intelligence/rules.html.ep"); <> };
 	my $html = eval {
 		$mt->render($src, {
 			intel => {
-				summary => {}, agents => [], evaluations => [], recent => [],
-				providers => {}, history => {},
 				rules => [
 					{ match => [ 'coordinates', 'latitude' ], rule => 'ROUNDED-COORDS rule', app => 'travel', when => 'always' },
 				],
@@ -200,10 +199,15 @@ like($ctl, qr/setting\s*=>\s*'guide_rules'/, 'the controller reads the guide_rul
 					{ name => 'weather_say', desc => 'Say the weather', primitive => 'say', params => { text => 'hello' }, args => { text => 'the words' } },
 				],
 			},
+			params_summary => sub {
+				my ($h) = @_;
+				return '' unless ref $h eq 'HASH';
+				return join(', ', map { $_ . '=' . $h->{$_} } sort keys %{$h});
+			},
 		});
 	};
-	is($@, '', 'the Intelligence template renders with the Rules lists');
-	like($html, qr/intelligence_section_rules/, 'the Rules panel renders');
+	is($@, '', 'the Rules pill renders with its lists');
+	like($html, qr/intelligence_rule_list/, 'the Rules panel renders');
 	like($html, qr/intelligence_rule_entry/, 'a rule renders as its own row');
 	like($html, qr/intelligence_chip[^>]*>coordinates/, 'the trigger words render as chips');
 	like($html, qr/ROUNDED-COORDS rule/, 'the rule sentence is readable');

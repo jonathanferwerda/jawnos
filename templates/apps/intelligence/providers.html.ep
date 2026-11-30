@@ -1,0 +1,59 @@
+		<% my $d = (ref $intel eq 'HASH') ? $intel : {}; %>
+		<% my $provider_data = (ref $d->{'providers'} eq 'HASH') ? $d->{'providers'} : {}; %>
+		<% my $provider_rows = (ref $provider_data->{'rows'} eq 'ARRAY') ? $provider_data->{'rows'} : []; %>
+		<div class="intelligence_scroll">
+			<table>
+				<thead><tr>
+					<th><%= &subs::ui('Provider') %></th>
+					<th><%= &subs::ui('Tokens in') %></th>
+					<th><%= &subs::ui('Tokens out') %></th>
+					<th><%= &subs::ui('Tokens') %></th>
+					<th><%= &subs::ui('Calls') %></th>
+					<th><%= &subs::ui('Share') %></th>
+					<th><%= &subs::ui('Models') %></th>
+					<th><%= &subs::ui('Balance left') %></th>
+				</tr></thead>
+				<tbody>
+				<% foreach my $row ( @{$provider_rows} ) { %>
+					<tr<% if ($row->{'all'}) { %> class="intelligence_all_providers"<% } %>>
+						<td><%= $row->{'all'} ? &subs::ui('All providers') : $row->{'label'} %></td>
+						<td class="intelligence_num"><%= $num->($row->{'tokens_in'}) %></td>
+						<td class="intelligence_num"><%= $num->($row->{'tokens_out'}) %></td>
+						<td class="intelligence_num"><%= $num->($row->{'tokens'}) %></td>
+						<td class="intelligence_num"><%= $num->($row->{'calls'}) %></td>
+						<td class="intelligence_num"><%= $pct->($row->{'share'}) %>%</td>
+						<td><%= join(', ', @{ $row->{'models'} || [] }) %></td>
+						<td>
+							<% my $bal = (ref $row->{'balance'} eq 'HASH') ? $row->{'balance'} : {}; %>
+							<% if (defined $bal->{'available'} && $bal->{'available'} =~ /^-?\d+(?:\.\d+)?$/) { %>
+								<%= include 'configure/currency_amount', amount => $bal->{'available'}, from => $bal->{'currency'} %>
+							<% } elsif (length($bal->{'note'} // '')) { %>
+								<%= $bal->{'note'} %>
+							<% } else { %>
+								—
+							<% } %>
+						</td>
+					</tr>
+				<% } %>
+				</tbody>
+			</table>
+		</div>
+		<% my $external = (ref $provider_data->{'external'} eq 'HASH') ? $provider_data->{'external'} : undef; %>
+		<% if ($external) { %>
+			<div class="intelligence_external">
+				<strong><%= &subs::ui('Outside JawnOS (inferred)') %></strong>
+				<div class="intelligence_sub">
+					<% if (defined $external->{'consumption'} && $external->{'consumption'} =~ /^-?\d+(?:\.\d+)?$/) { %>
+						<%= $money->($external->{'consumption'}, $external->{'currency'}) %> <%= &subs::ui('in the last day') %>
+					<% } %>
+					<% if (defined $external->{'per_day'} && $external->{'per_day'} =~ /^-?\d+(?:\.\d+)?$/) { %>
+						· <%= $money->($external->{'per_day'}, $external->{'currency'}) %> <%= &subs::ui('per day') %>
+					<% } %>
+					<% if (defined $external->{'tokens'} && $external->{'tokens'}) { %>
+						· <%= $num->($external->{'tokens'}) %> <%= &subs::ui('tokens recorded') %>
+					<% } %>
+				</div>
+			</div>
+		<% } else { %>
+			<p class="intelligence_empty"><%= &subs::ui('No inferred outside spend is on the balance chart.') %></p>
+		<% } %>

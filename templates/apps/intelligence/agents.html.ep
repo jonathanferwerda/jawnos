@@ -1,0 +1,26 @@
+	<% my $d = (ref $intel eq 'HASH') ? $intel : {}; %>
+		<p class="intelligence_sub"><%= &subs::ui('These are the token counts JawnOS recorded. Spend on the same provider account from another tool - an editor, a script, a second machine - has no JawnOS token row; it appears under Providers as Outside JawnOS (inferred).') %></p>
+		<div class="intelligence_agent_grid">
+		<% my $agents = (ref $d->{'agents'} eq 'ARRAY') ? $d->{'agents'} : []; %>
+		<% foreach my $g ( @{$agents} ) { %>
+			<div class="intelligence_card">
+				<h4><%= $g->{'name'} %></h4>
+				<div class="intelligence_metric_row">
+					<div class="intelligence_metric"><b><%= $num->($g->{'tokens_in'}) %></b><span><%= &subs::ui('tokens in') %></span></div>
+					<div class="intelligence_metric"><b><%= $num->($g->{'tokens_out'}) %></b><span><%= &subs::ui('tokens out') %></span></div>
+					<div class="intelligence_metric"><b><%= $num->($g->{'calls'}) %></b><span><%= &subs::ui('calls') %></span></div>
+					<div class="intelligence_metric"><b><%= $num->($g->{'sessions'}) %></b><span><%= &subs::ui('sessions') %></span></div>
+					<div class="intelligence_metric"><b><%= $num->($g->{'active_minutes'}) %></b><span><%= &subs::ui('active minutes') %></span></div>
+				</div>
+				<div class="intelligence_sub"><%= &subs::ui('Last used') %>: <%= length($g->{'last_used'} // '') ? $g->{'last_used'} : '—' %></div>
+				<% my @provs = sort { ($g->{'providers'}->{$b} || 0) <=> ($g->{'providers'}->{$a} || 0) } grep { length } keys %{ $g->{'providers'} || {} }; %>
+				<% if (@provs) { %>
+					<ul class="intelligence_list">
+					<% foreach my $p ( @provs ) { %>
+						<li><span class="intelligence_name"><%= $g->{'provider_labels'}->{$p} || (length($p) ? $p : &subs::ui('Unknown')) %></span><span><%= $num->($g->{'providers'}->{$p}) %></span></li>
+					<% } %>
+					</ul>
+				<% } %>
+			</div>
+		<% } %>
+		</div>

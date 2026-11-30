@@ -1,0 +1,43 @@
+	<% my $d = (ref $intel eq 'HASH') ? $intel : {}; %>
+		<div class="intelligence_history_ranges" role="tablist" aria-label="<%= &subs::ui('History range') %>">
+			<button type="button" class="intelligence_filter_pill" data-history-range="24h">24h</button>
+			<button type="button" class="intelligence_filter_pill is-active" data-history-range="7d">7d</button>
+			<button type="button" class="intelligence_filter_pill" data-history-range="30d">30d</button>
+			<button type="button" class="intelligence_filter_pill" data-history-range="90d">90d</button>
+			<button type="button" class="intelligence_filter_pill" data-history-range="1y">1y</button>
+			<button type="button" class="intelligence_filter_pill" data-history-range="all"><%= &subs::ui('All') %></button>
+		</div>
+		<% my $history = (ref $d->{'history'} eq 'HASH') ? $d->{'history'} : {}; %>
+		<% foreach my $range (qw(24h 7d 30d 90d 1y all)) { %>
+			<% my $panel = (ref $history->{$range} eq 'HASH') ? $history->{$range} : {}; %>
+			<% my $rows = (ref $panel->{'days'} eq 'ARRAY') ? $panel->{'days'} : []; %>
+			<% my $totals = (ref $panel->{'totals'} eq 'HASH') ? $panel->{'totals'} : {}; %>
+			<div class="intelligence_history_panel<% if ($range eq '7d') { %> is-active<% } %>" data-history-range-panel="<%= $range %>">
+				<div class="intelligence_scroll">
+					<table>
+						<thead><tr>
+							<th><%= &subs::ui('Day') %></th>
+							<th><%= &subs::ui('Tokens') %></th>
+							<th><%= &subs::ui('Calls') %></th>
+							<th><%= &subs::ui('Top agent') %></th>
+							<th><%= &subs::ui('Top provider') %></th>
+						</tr></thead>
+						<tbody>
+						<% foreach my $row ( @{$rows} ) { %>
+							<tr>
+								<td><%= $row->{'day'} %></td>
+								<td class="intelligence_num"><%= $num->($row->{'tokens'}) %></td>
+								<td class="intelligence_num"><%= $num->($row->{'calls'}) %></td>
+								<td><%= length($row->{'top_agent'} // '') ? $row->{'top_agent'} : '—' %></td>
+								<td><%= length($row->{'top_provider'} // '') ? $row->{'top_provider'} : '—' %></td>
+							</tr>
+						<% } %>
+						<% if (!@{$rows}) { %>
+							<tr><td colspan="5"><%= &subs::ui('No days recorded in this range.') %></td></tr>
+						<% } %>
+						</tbody>
+					</table>
+				</div>
+				<p class="intelligence_sub"><%= &subs::ui('Total') %>: <%= $num->($totals->{'tokens'}) %> <%= &subs::ui('tokens') %> · <%= $num->($totals->{'calls'}) %> <%= &subs::ui('calls') %></p>
+			</div>
+		<% } %>

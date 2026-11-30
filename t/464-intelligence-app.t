@@ -1,5 +1,5 @@
-# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep public/js/manager/intelligence.js public/js/manager/configure/03_platform_misc.js templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
-# covers:    The Intelligence app: its seven domain panels, the role grouping,
+# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/configure/03_platform_misc.js templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
+# covers:    The Intelligence app (lazy pills): its seven domain panels, the role grouping,
 #            empty-database tolerance, evaluation scope/cadence and history range
 #            shaping, the editable cadence/days controls, the route and
 #            controller wiring, the pill markup, the moved Cost pill, and the
@@ -15,6 +15,7 @@ use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(encode_json);
 use Mojo::Collection;
+use Mojo::Template;
 use Time::Piece;
 use JawnOSTest;
 use RepoSource;
@@ -289,6 +290,9 @@ subs::preload($_) for qw(
 	like($routes, qr/\[\s*92005\s*,\s*'get'\s*,\s*'\/manager\/intelligence\/cost_period'\s*,\s*'action_92005'\s*\]/,
 		'the Cost chart period is 92005 GET /manager/intelligence/cost_period');
 	like($controller, qr/sub\s+action_92005\b/, 'the controller defines the Cost period action');
+	like($routes, qr/\[\s*92006\s*,\s*'get'\s*,\s*'\/manager\/intelligence\/section'\s*,\s*'action_92006'\s*\]/,
+		'one pill is fetched by 92006 GET /manager/intelligence/section');
+	like($controller, qr/sub\s+action_92006\b/, 'the controller defines the section action');
 	like($controller, qr/ai_balance\s*=>\s*eval \{ &subs::ai_balance_report\(\) \}/,
 		'the window is given the cached provider balances');
 	like($controller, qr/intelligence_spread\(\)/, 'the spread action calls the domain spread');
@@ -305,6 +309,11 @@ subs::preload($_) for qw(
 	like($domain, qr/setting like 'evaluation%'/, 'the scope list includes every app with an evaluation setting');
 
 	my $tpl = read_file("$FindBin::Bin/../templates/apps/intelligence.html.ep");
+	my $shell = $tpl;
+	$tpl .= read_file("$FindBin::Bin/../templates/apps/intelligence/$_.html.ep")
+		for qw(overview agents evaluations providers rules history);
+	like($shell, qr/\$only_section/, 'the window can draw one pill alone for the section route');
+	like($shell, qr/foreach my \$s \(\@sections\)/, 'the window draws a shell for every pill and fills only the open one');
 	like($tpl, qr/ref \$intel eq 'HASH'/, 'the template reads the intel stash');
 	like($tpl, qr/display:flex; flex-wrap:nowrap; overflow-x:auto; overflow-y:hidden; white-space:nowrap/,
 		'the pill row scrolls sideways and never wraps');
@@ -313,7 +322,7 @@ subs::preload($_) for qw(
 	for my $section (qw(overview agents evaluations providers cost rules history)) {
 		like($tpl, qr/data-section="$section"/, "the $section panel is present");
 	}
-	like($tpl, qr/include 'apps\/intelligence\/cost'/, 'the Cost pill renders the moved balances');
+	like($tpl, qr/include\('apps\/intelligence\/cost'/, 'the Cost pill renders the moved balances');
 	like($tpl, qr/data-eval-filter="active"/, 'the evaluation filter pills are present');
 	like($tpl, qr/data-history-range="7d"/, 'the history range pills are present');
 	like($tpl, qr/class="intelligence_cadence" data-scope=/, 'each evaluation row carries an editable cadence picker');
@@ -343,6 +352,11 @@ subs::preload($_) for qw(
 	like($js, qr/currency_picker/, 'the Intelligence window converts a picked currency');
 	like($js, qr/jawnosBalanceWindowRestore/, 'the Cost pill restores the chart window it was left on');
 	like($js, qr/settingSetter\(\{ app: '__president', setting: 'guide_rules'/, 'the Rules lists save through the shared setting writer');
+	like($js, qr/url:\s*'\/manager\/intelligence\/section'/, 'a pressed pill fetches only its own section');
+	like($js, qr/function intelligenceSectionLoad/, 'a pill is loaded from the section route');
+	like($js, qr/cache:\s*false/, 'a reload is not answered from the browser cache');
+	like($js, qr/section: section/, 'the opener names the pill a person left open');
+	like($js, qr/intelligenceSectionLoad\(name\)/, 'pressing the pill already open reloads it');
 
 	my $cost = read_file("$FindBin::Bin/../templates/apps/intelligence/cost.html.ep");
 	like($cost, qr/intelligence_scroll/, 'the balances table scrolls on a narrow window');
@@ -373,6 +387,38 @@ subs::preload($_) for qw(
 	is(scalar(@sets), 32, 'sixteen styles in a light and a dark cut');
 	my @missing = grep { !-s "$FindBin::Bin/../public/icons/sets/$_/intelligence.svg" } @sets;
 	is_deeply(\@missing, [], 'every icon set draws intelligence');
+}
+
+# ------------------------------------------------------- the pills are lazy
+# Opening the window draws only the pill a person left open, and pressing a pill
+# asks the server for that pill alone. A stub include records what the template
+# would have rendered, so this holds without a live controller.
+{
+	my $mt = Mojo::Template->new(vars => 1, auto_escape => 1);
+	my $ns = $mt->namespace;
+	my @included;
+	no warnings 'redefine';
+	no strict 'refs';
+	local *subs::ui = sub { my ($t) = @_; return defined $t ? $t : ''; };
+	local *subs::format_name = sub { my ($n) = @_; return defined $n ? $n : ''; };
+	local *subs::lang = sub { my ($k) = @_; return defined $k ? $k : ''; };
+	local *{"${ns}::include"} = sub { my ($name) = @_; push @included, $name; return "[$name]"; };
+	my $src = read_file("$FindBin::Bin/../templates/apps/intelligence.html.ep");
+
+	my $only = eval { $mt->render($src, { intel => {}, only_section => 'agents', active_section => '' }) };
+	is($@, '', 'the section route renders one pill');
+	like($only, qr/\[apps\/intelligence\/agents\]/, 'and draws the pill that was asked for');
+	unlike($only, qr/\[apps\/intelligence\/overview\]/, 'without drawing another pill');
+	unlike($only, qr/<div id="intelligence"/, 'and without the window chrome');
+	is(scalar @included, 1, 'one partial is asked for');
+	@included = ();
+
+	my $full = eval { $mt->render($src, { intel => {}, active_section => 'rules', only_section => '' }) };
+	is($@, '', 'the full window renders');
+	like($full, qr/<div id="intelligence"/, 'the full window carries its chrome');
+	like($full, qr/\[apps\/intelligence\/rules\]/, 'the open pill is drawn');
+	unlike($full, qr/\[apps\/intelligence\/overview\]/, 'a closed pill is not drawn');
+	is(scalar @included, 1, 'opening the window asks for one partial only');
 }
 
 done_testing();

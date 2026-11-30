@@ -1,0 +1,59 @@
+	<% my $d = (ref $intel eq 'HASH') ? $intel : {}; %>
+		<div class="intelligence_filter_pills" role="group" aria-label="<%= &subs::ui('Evaluation filter') %>">
+			<button type="button" class="intelligence_filter_pill is-active" data-eval-filter="all"><%= &subs::ui('All') %></button>
+			<button type="button" class="intelligence_filter_pill" data-eval-filter="active"><%= $state_label->{'active'} %></button>
+			<button type="button" class="intelligence_filter_pill" data-eval-filter="scheduled"><%= $state_label->{'scheduled'} %></button>
+			<button type="button" class="intelligence_filter_pill" data-eval-filter="on_demand"><%= $state_label->{'on_demand'} %></button>
+			<button type="button" class="intelligence_filter_pill" data-eval-filter="idle"><%= $state_label->{'idle'} %></button>
+			<button type="button" class="intelligence_spread_button" hint="<%= &subs::ui('Give every timed evaluation its own day and time, heaviest first') %>"><%= &subs::ui('Spread') %></button>
+		</div>
+		<div class="intelligence_note" aria-live="polite"></div>
+		<div class="intelligence_scroll">
+			<table>
+				<thead><tr>
+					<th class="intelligence_sort" data-sort-key="scope" data-sort-type="text" role="button" tabindex="0"><%= &subs::ui('Scope') %></th>
+					<th class="intelligence_sort" data-sort-key="cadence" data-sort-type="text" role="button" tabindex="0"><%= &subs::ui('Cadence') %></th>
+					<th class="intelligence_sort" data-sort-key="days" data-sort-type="text" role="button" tabindex="0"><%= &subs::ui('Days') %></th>
+					<th class="intelligence_sort" data-sort-key="next" data-sort-type="num" role="button" tabindex="0"><%= &subs::ui('Next run') %></th>
+					<th class="intelligence_sort" data-sort-key="last" data-sort-type="num" role="button" tabindex="0"><%= &subs::ui('Last run') %></th>
+					<th class="intelligence_sort" data-sort-key="tokens7" data-sort-type="num" role="button" tabindex="0"><%= &subs::ui('Tokens 7d') %></th>
+					<th class="intelligence_sort" data-sort-key="tokens30" data-sort-type="num" role="button" tabindex="0"><%= &subs::ui('Tokens 30d') %></th>
+					<th class="intelligence_sort" data-sort-key="lasttokens" data-sort-type="num" role="button" tabindex="0"><%= &subs::ui('Last run tokens') %></th>
+					<th class="intelligence_sort" data-sort-key="avg" data-sort-type="num" role="button" tabindex="0"><%= &subs::ui('Average per run') %></th>
+				</tr></thead>
+				<tbody>
+				<% my $evaluations = (ref $d->{'evaluations'} eq 'ARRAY') ? $d->{'evaluations'} : []; %>
+				<% foreach my $row ( @{$evaluations} ) { %>
+					<% my $last = (ref $row->{'last_run'} eq 'HASH') ? $row->{'last_run'} : {}; %>
+					<tr data-eval-state="<%= $row->{'state'} %>">
+						<td data-sort="<%= lc($row->{'scope'} eq '__president' ? &subs::ui('Whole house') : &subs::format_name($row->{'scope'})) %>"><%= $scope_label->($row->{'scope'}) %></td>
+						<td data-sort="<%= lc($row->{'cadence'} eq 'each_run' ? &subs::ui('Each run') : ($cadence_label->{$row->{'cadence'}} || $row->{'cadence'})) %>">
+							<select class="intelligence_cadence" data-scope="<%= $row->{'scope'} %>" hint="<%= &subs::ui('How often this evaluation runs on its own') %>">
+								<% foreach my $c ( qw/off hourly daily weekly monthly yearly each_run/ ) { %>
+									<option value="<%= $c %>" <% if ($row->{'cadence'} eq $c) { %>selected<% } %>><%= $c eq 'each_run' ? &subs::ui('Each run') : ($cadence_label->{$c} || $c) %></option>
+								<% } %>
+							</select>
+						</td>
+						<% my $days_on = ($row->{'cadence'} eq 'daily' || $row->{'cadence'} eq 'weekly'); %>
+						<% my @shown_days = @{ $row->{'days'} || [] }; %>
+						<% my $days_text = (scalar(@shown_days) == 7) ? &subs::ui('Every day') : (@shown_days ? join(', ', map { substr(&subs::ui($day_names->[$_]), 0, 3) } grep { defined $day_names->[$_] } @shown_days) : '—'); %>
+						<td class="intelligence_days_cell" data-scope="<%= $row->{'scope'} %>" hint="<%= &subs::ui('The weekdays a daily or weekly evaluation runs on; none stops the scheduled runs') %>" data-sort="<%= $days_on ? lc($days_text) : '—' %>">
+							<button type="button" class="intelligence_days_button" data-scope="<%= $row->{'scope'} %>" data-days="<%= join(',', @shown_days) %>" aria-haspopup="true" aria-expanded="false" hint="<%= &subs::ui('The weekdays a daily or weekly evaluation runs on; none stops the scheduled runs') %>"<% if (!$days_on) { %> disabled hidden<% } %>><%= $days_text %></button>
+							<span class="intelligence_days_none"<% if ($days_on) { %> hidden<% } %>>—</span>
+						</td>
+						<td data-sort="<%= defined $row->{'next_run'} ? $row->{'next_run'} : 9999999999999 %>"><span class="intelligence_next_run" data-scope="<%= $row->{'scope'} %>"><%= length($row->{'next_run_text'} // '') ? $row->{'next_run_text'} : '—' %></span></td>
+						<td data-sort="<%= defined $last->{'at'} ? $last->{'at'} : 0 %>">
+							<%= length($last->{'outcome'} // '') ? $last->{'outcome'} : '—' %>
+							<% if (length($last->{'machine'} // '')) { %> · <%= $last->{'machine'} %><% } %>
+							<% if (length($last->{'model'} // '')) { %> · <%= $last->{'model'} %><% } %>
+							<% if (length($last->{'at_text'} // '')) { %> · <%= $last->{'at_text'} %><% } %>
+						</td>
+						<td class="intelligence_num" data-sort="<%= $row->{'tokens_7d'} || 0 %>"><%= $num->($row->{'tokens_7d'}) %></td>
+						<td class="intelligence_num" data-sort="<%= $row->{'tokens_30d'} || 0 %>"><%= $num->($row->{'tokens_30d'}) %></td>
+						<td class="intelligence_num" data-sort="<%= $row->{'last_run_tokens'} || 0 %>"><%= $num->($row->{'last_run_tokens'}) %></td>
+						<td class="intelligence_num" data-sort="<%= $row->{'avg_per_run'} || 0 %>"><%= $num->($row->{'avg_per_run'}) %></td>
+					</tr>
+				<% } %>
+				</tbody>
+			</table>
+		</div>
