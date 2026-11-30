@@ -36,7 +36,11 @@ function studioSyncTakes() {
 			var winStart = start - fIn;
 			var winEnd = looping ? Infinity : end + fOut;
 			var routed = !!studioTakeNode(ch, take);
-			if (!routed) { el.volume = studioVolumeFraction($('.channel_volume[channel="' + ch + '"]').val()); }
+			if (!routed) {
+				// A media element's volume cannot exceed 1, so the browser path caps
+				// the fader's boost; routed WebAudio and the engine carry it.
+				el.volume = Math.max(0, Math.min(1, studioFaderGain($('.channel_volume[channel="' + ch + '"]').val())));
+			}
 
 			studioSetTakeLoop(el, looping ? offset : 0, looping ? offset + dur : 0);
 

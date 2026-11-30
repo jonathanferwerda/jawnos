@@ -282,7 +282,7 @@ like($mute, qr/studioApplyPlaybackMix\(\);/, 'and the mix is applied at once');
 
 my $mix = body($transport, 'studioApplyPlaybackMix');
 like($mix, qr/var silent = m\.mute \|\| \(anySolo && !m\.solo\);/, 'the fader gain carries the mute/solo factor');
-like($mix, qr/studioVolumeFraction\([\s\S]*?\) \* \(silent \? 0 : 1\);/,
+like($mix, qr/studioFaderGain\([\s\S]*?\) \* \(silent \? 0 : 1\);/,
 	'so the bus gain is the fader times the mute factor');
 unlike($mute, qr/monGain/, 'mute and solo never touch the monitor tap');
 unlike($mute, qr/recGain/, 'nor the recorded input');

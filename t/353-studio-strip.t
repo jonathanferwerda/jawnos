@@ -159,8 +159,9 @@ like($markup, qr/data-led="<%=\s*\$led\s*%>"/, 'each LED carries its index');
 like($markup, qr/for my \$led \(0 \.\. 9\)/, 'the meter renders ten LEDs');
 like($markup, qr/\$led < 5 \? 'led_green' : \(\$led < 8 \? 'led_yellow' : 'led_red'\)/,
 	'five green, three yellow and two red LEDs');
-like($markup, qr/class="studio_strip_scale"[\s\S]*?0\.0[\s\S]*?-6[\s\S]*?-12[\s\S]*?-24[\s\S]*?infin/,
-	'the fader carries a dB scale with 0.0 at the top');
+like($markup, qr/class="studio_strip_scale"[\s\S]*?\+6[\s\S]*?0\.0[\s\S]*?-6[\s\S]*?-12[\s\S]*?-24[\s\S]*?infin/,
+	'the fader carries a dB scale with +6 at the top and 0.0 below it');
+like($markup, qr/style="top:12\.5%">0\.0/, '0 dB sits at the unity position');
 like($markup, qr/class="studio_strip_control"[\s\S]*?studio_strip_meter[\s\S]*?<\/span>\s*<\/span>\s*<\/span>\s*<span class="studio_strip_mute_solo">/,
 	'mute and solo sit under the whole strip, not inside the fader column');
 like($style, qr/\.studio_strip_control\s*\{[^}]*flex:\s*0 0 42px/s,
@@ -175,10 +176,16 @@ like($style, qr/\.channel_fader \.channel_volume\s*\{[^}]*background-image:\s*no
 	'the strip fader draws no fixed slider2 handle artwork');
 unlike($style, qr/\.channel_fader \.channel_volume\s*\{[^}]*slider2/s,
 	'the strip fader never references the slider2 capsule');
-like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*border-radius:\s*50%/s,
-	'the moving accent thumb is still the handle');
-like($style, qr/\.channel_fader \.channel_volume::-moz-range-thumb\s*\{[^}]*border-radius:\s*50%/s,
-	'the Firefox thumb still moves the fader');
+like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*width:\s*24px/s,
+	'the moving thumb is a wide fader cap');
+like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*height:\s*12px/s,
+	'and short, like a real fader');
+like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*linear-gradient/s,
+	'its dark centre groove is drawn with a gradient');
+like($style, qr/\.channel_fader \.channel_volume::-webkit-slider-thumb\s*\{[^}]*var\(--studio-track-colour/s,
+	'the cap is filled in the track colour');
+like($style, qr/\.channel_fader \.channel_volume::-moz-range-thumb\s*\{[^}]*width:\s*24px/s,
+	'the Firefox fader cap is the same');
 like($studio, qr/meterAnalyser:\s*ctx\.createAnalyser\(\)/, 'each channel owns a level analyser');
 like($canvas, qr/studio_strip_led[\s\S]{0,220}toggleClass\('lit'/,
 	'each transport repaint lights the LED ladder');

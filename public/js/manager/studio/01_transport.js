@@ -552,7 +552,7 @@ function studioEngineClipPlan() {
 		if (!armed) { return; }
 		var ordered = studioChannelTakes(ch);
 		var silent = m.mute || (anySolo && !m.solo);
-		var gain = studioVolumeFraction($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
+		var gain = studioFaderGain($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
 		var pan = (studioKnobNumber($('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;
 		// Takes play through the channel's Out chain, so the engine arms the
 		// pedals the browser would hear on playback. Every insert travels with
@@ -620,7 +620,7 @@ function studioEngineAppRouting(app, audition) {
 		var plug = studioChannelInput(ch);
 		if (!plug || plug.app !== app) { return; }
 		var silent = m.mute || (anySolo && !m.solo);
-		var gain = studioVolumeFraction($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
+		var gain = studioFaderGain($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
 		if (app === 'drums' && !audition && drums_monitors.indexOf(String(ch)) < 0) { gain = 0; }
 		var pan = (studioKnobNumber($('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;
 		// Every insert travels with its state; the Stereo Widener and the Loop
@@ -754,7 +754,7 @@ function studioEngineSynthClipPlan() {
 		var armed = m.armed && (m.armed.state == 'rec' || m.armed.state == 'play' || m.armed.state == 'loop');
 		if (!armed) { return; }
 		var silent = m.mute || (anySolo && !m.solo);
-		var gain = studioVolumeFraction($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
+		var gain = studioFaderGain($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
 		var pan = (studioKnobNumber($('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;
 		// Every insert travels with its state; the Stereo Widener and the Loop
 		// are browser-only, so they are left out rather than refusing the note
@@ -1442,7 +1442,7 @@ function studioApplyPlaybackMix() {
 		if (!c) { return; }
 		var m = mixer[ch] || {};
 		var silent = m.mute || (anySolo && !m.solo);
-		c.playBus.gain.value = studioVolumeFraction($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
+		c.playBus.gain.value = studioFaderGain($('.channel_volume[channel="' + ch + '"]').val()) * (silent ? 0 : 1);
 		// a printed take rides its own bus at the same level, mute and solo included
 		studioChannelFader(ch, c.playBus.gain.value);
 		c.playPan.pan.value = (studioKnobNumber($('.knob_control[channel="' + ch + '"][control="pan"]').val(), 50) - 50) / 50;

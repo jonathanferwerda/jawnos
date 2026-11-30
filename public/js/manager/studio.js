@@ -118,13 +118,51 @@ function studioKnobNumber(value, fallback) {
 	return (n === null || n === undefined || isNaN(n)) ? fallback : n;
 }
 
-// The channel fader is nominally 0..100, but the template ships value="1", so
-// treat values at or below 1 as an already-normalised fraction.
-function studioVolumeFraction(value) {
-	var v = studioKnobNumber(value, 1);
-	if (v > 1) { v = v / 100; }
-	return Math.max(0, Math.min(1, v));
+// The channel fader is a real mixer fader: the slider's value is a POSITION
+// 0..100, and the gain it selects follows a fader law rather than a straight
+// line. 87.5 is unity; below it a power curve puts -6 dB at three quarters and
+// -24 dB a little under halfway; the last eighth is the boost, reaching +6 dB
+// at the top. A saved song still stores the gain itself (gain * 100).
+// fader taper
+function studioFaderUnityPosition() { return 87.5; }
+
+var studioFaderK = Math.log(0.5) / Math.log(0.75 / 0.875);
+
+function studioFaderGain(position) {
+	var p = Number(position);
+	if (!isFinite(p)) { p = studioFaderUnityPosition(); }
+	p = Math.max(0, Math.min(100, p));
+	var x = p / 100;
+	if (x <= 0) { return 0; }
+	if (x <= 0.875) { return Math.pow(x / 0.875, studioFaderK); }
+	return Math.pow(10, ((x - 0.875) / 0.125) * 6 / 20);
 }
+
+// The inverse. New songs store gain * 100 and carry the `mixer2` marker, so a
+// stored 1 is 0.01; an older song stored the gain itself, where 1 was unity and
+// anything above 1 was a percentage. `hundredths` says the value is the newer
+// gain * 100 form.
+function studioFaderPosition(gain, hundredths) {
+	var g = Number(gain);
+	if (!isFinite(g)) { g = 1; }
+	if (hundredths) {
+		g = g / 100;
+	}
+	else if (g === 1) {
+		// an old song's default/unity
+		g = 1;
+	}
+	else if (g > 1) {
+		g = g / 100;
+	}
+	// 0 <= g < 1 is the old song's gain itself
+	if (g < 0) { g = 0; }
+	var p = (g <= 1)
+		? studioFaderUnityPosition() * Math.pow(g, 1 / studioFaderK)
+		: studioFaderUnityPosition() + 12.5 * (20 / 6) * Math.log10(g);
+	return Math.max(0, Math.min(100, p));
+}
+// end fader taper
 
 // Capture/encode preferences (video size, bit rates, sample rate, channels)
 // live in the app settings rather than the song, so they apply to whatever is
@@ -304,11 +342,11 @@ function studioChannelEngine(ch) {
 
 // The channel fader drives both take buses, so an unprinted take (through the
 // Out chain) and a printed one (straight to the pan) stay at the same level,
-// mute and solo included. `value` is a fader position (0..100) or a fraction.
-function studioChannelFader(ch, value) {
+// mute and solo included. `gain` is an actual linear gain, not a position.
+function studioChannelFader(ch, gain) {
 	var c = studioAudio.channels[ch];
 	if (!c) { return; }
-	var gain = studioVolumeFraction(value);
+	gain = Math.max(0, Math.min(4, studioKnobNumber(gain, 1)));
 	[c.playBus, c.printBus].forEach(function (bus) {
 		if (bus && bus.gain) { bus.gain.value = gain; }
 	});

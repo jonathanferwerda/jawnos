@@ -844,6 +844,12 @@ sub action_28480 {
 	my $adopted = length $take_location
 		? &studio_engine_take_adopt($data, $take_location, $app, $server_time, \@files)
 		: { adopted => 0, remove => [] };
+	# An import lives in the recording folder already; Save adopts it into the
+	# song's file list (and seals it) exactly like a recorded take. A malformed
+	# entry, a path outside the recording folder, or a uuid the song already
+	# names is dropped rather than trusted.
+	my $imports = eval { decode_json($c->param('imports_json') // '') };
+	$imports = [] unless ref $imports eq 'ARRAY';
 	my $jfile = encode_json \@files;
 
 	$jdata = encode_json $data;
@@ -867,10 +873,13 @@ sub action_28480 {
 		my $song_saved = &subs::db_select('appointments', undef, { uuid => $uuid, app => $app })->hashes->[0];
 		my $old_files = eval { return decode_json $song_saved->{'file'} } || [];
 		push @files, @{$old_files};
+		&studio_media_import_collect($imports, $take_location, &studio_take_folder(), \@files);
 	 	$write->{'file'} = encode_json \@files;
 		&subs::db_update('appointments', $write, { uuid => $uuid, app => $app });
 	}
 	else {
+		&studio_media_import_collect($imports, $take_location, &studio_take_folder(), \@files);
+		$write->{'file'} = encode_json \@files;
 		&appointment_writer($c,$write);
 	}
 
@@ -1741,6 +1750,196 @@ sub action_44045 {
 	$c->reply->file($path);
 }
 
+# POST /manager/studio/import
+#
+# Bring a file an appointment already holds, or a path Folders shows, into the
+# song as a take without making the source a channel input. The bytes are
+# copied into the recording folder's `studio` drawer under a server-chosen
+# name, so Save can seal the copy like any recording while the original is left
+# untouched. Only audio and video are taken: a picture or a document is refused
+# here rather than becoming a take the transport cannot play. A Folders path
+# must be an existing regular file under the house roots, and a `.enc` source
+# is decrypted to a scratch copy for the duration of the copy.
+sub action_44046 {
+	my $c = shift;
+	require File::Path;
+
+	my $file_uuid = $c->param('file_uuid');
+	my $path = $c->param('path');
+	$file_uuid = '' unless defined $file_uuid && !ref $file_uuid;
+	$path = '' unless defined $path && !ref $path;
+	$file_uuid =~ s/\A\s+|\s+\z//g;
+	$path =~ s/\A\s+|\s+\z//g;
+
+	if (!length $file_uuid && !length $path) {
+		$c->render(json => { ok => 0, error => 'name an appointment file or a folder path to import' }, status => 400);
+		return;
+	}
+
+	my ($source, $name, $duration, $entry);
+	# An appointment file is resolved by its uuid, never by a path the request
+	# names: the row is the authority on where its bytes live.
+	if (length $file_uuid) {
+		my ($f) = &attachment_resolve({ uuid => $file_uuid });
+		if (defined $f && length $f && -f $f) {
+			$source = $f;
+			my $row = &subs::db_query('select * from appointments where file like ? limit 1', '%' . $file_uuid . '%')->hashes->[0];
+			if ($row) {
+				my $files = eval { return decode_json $row->{'file'} } || [];
+				$files = [ $files ] if eval { $files->{'f'} };
+				($entry) = grep { ($_->{'uuid'} || '') eq $file_uuid } @{$files};
+			}
+			if ($entry && ref $entry eq 'HASH') {
+				$name = $entry->{'of'} || $entry->{'name'} || '';
+				my $info = ref $entry->{'info'} eq 'HASH' ? $entry->{'info'} : {};
+				$duration = $info->{'duration'};
+				$duration = $entry->{'duration'}
+					if (!defined $duration || !length $duration) && defined $entry->{'duration'};
+			}
+			$duration = 0 unless defined $duration && $duration =~ /\A\d+(?:\.\d+)?\z/;
+		}
+	}
+	# A Folders row names its file directly, and so does a Music row: neither has
+	# a uuid the appointment filing knows. The path is the house's own media or it
+	# is refused.
+	if (!defined $source && length $path) {
+		my $abs = File::Spec->file_name_is_absolute($path) ? Cwd::abs_path($path) : undef;
+		unless (defined $abs && -f $abs && -r $abs
+			&& &subs::path_is_under($abs, &subs::home('~'), '/sdcard', '/storage')) {
+			$c->render(json => { ok => 0, error => 'that file is not a readable file in this house' }, status => 404);
+			return;
+		}
+		$source = $abs;
+	}
+
+	unless (defined $source && length $source && -f $source && -r $source) {
+		$c->render(json => { ok => 0, error => 'that file is not on this machine' }, status => 404);
+		return;
+	}
+
+	$name = '' unless defined $name;
+	if (!length $name) {
+		(my $base = $source) =~ s{.*[\\/]}{};
+		$base =~ s/\.enc\z//i;
+		$name = $base;
+	}
+	# The extension is read from the original name first: an encrypted file is
+	# `<random>.<ext>.enc`, so the path's own tail is not the name it arrived
+	# under.
+	my ($ext) = $name =~ /\.([A-Za-z0-9]+)\z/;
+	if (!defined $ext) {
+		(my $stripped = $source) =~ s/\.enc\z//i;
+		($ext) = $stripped =~ /\.([A-Za-z0-9]+)\z/;
+	}
+	$ext = lc($ext // '');
+	my $mime = ($ext && $media_type_for_ext{$ext}) ? $media_type_for_ext{$ext} : '';
+	unless ($mime =~ m{\A(?:audio|video)/}) {
+		$c->render(json => { ok => 0, error => 'only an audio or video file can be imported' }, status => 400);
+		return;
+	}
+	my $kind = $mime =~ m{\Avideo/} ? 'video' : 'audio';
+
+	# A sealed source is decrypted to the house's scratch drawer for the copy,
+	# then removed: the original stays where the appointment keeps it.
+	my ($temp, $sealed);
+	if ($source =~ /\.enc\z/i) {
+		$sealed = $source;
+		my $plain = &attachment_plain_path({ f => $source, name => $name });
+		unless (defined $plain && length $plain && -f $plain && -r $plain) {
+			$c->render(json => { ok => 0, error => 'that sealed file could not be read' }, status => 400);
+			return;
+		}
+		$temp = $plain;
+		$source = $plain;
+	}
+
+	my $folder = &studio_take_folder();
+	unless (length $folder) {
+		$c->render(json => { ok => 0, error => 'no recording folder is set, so an import has nowhere to go' }, status => 503);
+		return;
+	}
+	my $drawer = File::Spec->catdir($folder, 'studio');
+	my $ready = eval { File::Path::make_path($drawer); 1 };
+	unless ($ready && -d $drawer) {
+		$c->render(json => { ok => 0, error => 'the recording folder could not be created' }, status => 503);
+		return;
+	}
+
+	my ($copy_error, $target) = &studio_media_import_copy($source, $drawer, $ext);
+	if (defined $temp && defined $sealed && $temp ne $sealed && -f $temp) {
+		unlink $temp;
+	}
+	if (defined $copy_error) {
+		$c->render(json => { ok => 0, error => $copy_error }, status => 500);
+		return;
+	}
+
+	my $uuid = &subs::random_string_creator(17);
+	$c->render(json => {
+		ok       => 1,
+		uuid     => $uuid,
+		f        => $target,
+		src      => '/file_open?file=' . uri_encode($target),
+		name     => $name,
+		type     => $kind,
+		encoding => $mime,
+		duration => $duration || 0,
+	});
+}
+
+# Reserve and write one imported file inside the recording folder's studio
+# drawer. The epoch and the first free n are chosen here and O_EXCL creates the
+# name, so two imports in the same second cannot overwrite one another.
+sub studio_media_import_copy {
+	my ($source, $folder, $ext) = @_;
+	$ext = 'bin' unless defined $ext && $ext =~ /\A[A-Za-z0-9]+\z/;
+	my $epoch = time();
+	my $n = 1;
+	while (1) {
+		my $path = File::Spec->catfile($folder, &subs::path_name("studio-import-$epoch-$n.$ext"));
+		if (sysopen(my $fh, $path, O_WRONLY | O_CREAT | O_EXCL, 0666)) {
+			close $fh;
+			unless (copy($source, $path)) {
+				my $why = $!;
+				unlink $path;
+				return ("the imported file could not be copied: $why", undef);
+			}
+			return (undef, $path);
+		}
+		if ($!{EEXIST}) { $n++; next; }
+		return ("the recording folder could not reserve the import: $!", undef);
+	}
+}
+
+# Append the saved song's imported takes to its file list. An entry must name a
+# uuid-shaped id and an absolute file that resolves inside the recording
+# folder, and a uuid the list does not already hold. The check is the guard
+# that keeps a hand-edited Save from making the house seal an arbitrary file.
+sub studio_media_import_collect {
+	my ($imports, $take_location, $import_folder, $files) = @_;
+	return unless ref $imports eq 'ARRAY' && ref $files eq 'ARRAY';
+	my @roots = grep { defined $_ && length $_ } (
+		(defined $take_location && length $take_location) ? Cwd::abs_path($take_location) : undef,
+		(defined $import_folder && length $import_folder)
+			? Cwd::abs_path(File::Spec->catdir($import_folder, 'studio')) : undef,
+	);
+	return unless @roots;
+	my %have = map { ($_->{'uuid'} || '') => 1 } @{$files};
+	foreach my $entry ( @{$imports} ) {
+		next unless ref $entry eq 'HASH';
+		my $uuid = $entry->{'uuid'};
+		next unless defined $uuid && !ref $uuid && $uuid =~ /\A[A-Za-z0-9]{17}\z/;
+		next if $have{$uuid};
+		my $f = $entry->{'f'};
+		next unless defined $f && !ref $f && length $f && File::Spec->file_name_is_absolute($f);
+		my $abs = Cwd::abs_path($f);
+		next unless defined $abs && -f $abs && -r $abs;
+		next unless grep { &subs::path_is_under($abs, $_) } @roots;
+		push @{$files}, { f => $abs, uuid => $uuid, type => 'recording' };
+		$have{$uuid} = 1;
+	}
+}
+
 # POST /manager/studio/transport
 #
 # The engine's transport, which owns the browser transport's clock and
@@ -2187,8 +2386,8 @@ sub studio_app_routing_data {
 		}
 		if (defined $entry->{'gain'}) {
 			my $value = &studio_transport_decimal($entry->{'gain'});
-			return ("$label\[$i\] gain must be a number from 0 to 1", undef)
-				unless defined $value && $value >= 0 && $value <= 1;
+			return ("$label\[$i\] gain must be a number from 0 to 2", undef)
+				unless defined $value && $value >= 0 && $value <= 2;
 			$out{'gain'} = $value;
 		}
 		if (defined $entry->{'pan'}) {
@@ -2399,8 +2598,8 @@ sub studio_transport_synth_clips {
 
 			if (defined $clip->{'gain'}) {
 				my $gain = &studio_transport_decimal($clip->{'gain'});
-				return ("$label gain must be a number from 0 to 1", undef)
-					unless defined $gain && $gain >= 0 && $gain <= 1;
+				return ("$label gain must be a number from 0 to 2", undef)
+					unless defined $gain && $gain >= 0 && $gain <= 2;
 				$one{'gain'} = $gain;
 			}
 

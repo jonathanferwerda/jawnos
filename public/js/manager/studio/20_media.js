@@ -200,10 +200,214 @@ function studioMediaShow() {
 function studioMediaHide() {
 	var panel = $('#studio_media_panel');
 	if (!panel.length || !panel.is(':visible')) { return; }
+	studioMediaPickDisarm();
+	studioMediaPickStatus('');
 	studioMediaThumbClear();
 	panel.hide();
 	$('#studio_media').attr('aria-expanded', 'false');
 }
+
+// --- importing media from another window -----------------------------------
+// The Media sheet can take an audio or video file that already lives in a
+// Music row, an appointment's details or Folders. Import arms the sheet, and
+// the next such file clicked anywhere on the desk is copied into the selected
+// track; the source itself never becomes a channel input.
+
+var studioMediaPick = { armed: false, channel: 1 };
+
+function studioMediaPickStatus(text, kind) {
+	var line = $('#studio_media_pick_status');
+	if (!line.length) { return; }
+	if (!text) { line.text('').hide().removeAttr('data-kind'); return; }
+	line.text(studioMediaText(text)).attr('data-kind', kind || '').show();
+}
+
+function studioMediaPickArm() {
+	var panel = $('#studio_media_panel');
+	if (!panel.length) { return; }
+	studioMediaPick.armed = true;
+	studioMediaPick.channel = 1;
+	if (typeof studioSelectedChannel !== 'undefined' && /^[0-9]+$/.test(String(studioSelectedChannel))) {
+		studioMediaPick.channel = Number(studioSelectedChannel) || 1;
+	}
+	$('#studio_media_import').attr('aria-pressed', 'true');
+	panel.addClass('studio_media_picking');
+	$('body').addClass('studio_media_picking');
+	studioMediaPickStatus('Click an audio or video file to import it into Studio', 'pick');
+	studioMediaShow();
+}
+
+function studioMediaPickDisarm() {
+	if (!studioMediaPick.armed) { return; }
+	studioMediaPick.armed = false;
+	$('#studio_media_import').attr('aria-pressed', 'false');
+	$('#studio_media_panel').removeClass('studio_media_picking');
+	$('body').removeClass('studio_media_picking');
+}
+
+function studioMediaPickExt(path) {
+	var name = String(path || '').split(/[?#]/)[0].replace(/\.enc$/i, '');
+	var match = /\.([A-Za-z0-9]+)$/.exec(name);
+	return match ? match[1].toLowerCase() : '';
+}
+
+function studioMediaPickType(type, path) {
+	var said = String(type || '').toLowerCase();
+	if (said === 'audio' || said === 'video') { return said; }
+	var ext = studioMediaPickExt(path);
+	if (/^(mp3|m4a|aac|wav|flac|oga|ogg|opus)$/.test(ext)) { return 'audio'; }
+	if (/^(mp4|m4v|mkv|webm|mov|wmv|avi|mpg|mpeg)$/.test(ext)) { return 'video'; }
+	return '';
+}
+
+function studioMediaPickBasename(path) {
+	return String(path || '').replace(/[?#].*$/, '').replace(/^.*[\\/]/, '');
+}
+
+// The nearest of the three cards that can carry media, read in the words it
+// already publishes: a Folders row names its path, a Music row its file and
+// hidden .file, and an appointment's details card its file, app and uuids.
+function studioMediaPickSource(target) {
+	var node = $(target).closest('.folders_file, .track_item, .file_information');
+	if (!node.length) { return null; }
+	if (node.hasClass('folders_file')) {
+		var folderPath = node.attr('path') || '';
+		return {
+			path: folderPath,
+			name: node.attr('data-name') || studioMediaPickBasename(folderPath),
+			type: studioMediaPickType(node.attr('type'), folderPath)
+		};
+	}
+	if (node.hasClass('track_item')) {
+		var hidden = node.find('.file').first();
+		var trackFile = node.attr('file') || (hidden.length ? $.trim(hidden.text()) : '');
+		var trackUuid = node.attr('file_uuid') || (hidden.length ? hidden.attr('file_uuid') : '');
+		var trackType = hidden.length ? hidden.attr('type') : '';
+		var trackName = hidden.length ? $.trim(hidden.text()) : '';
+		if (!trackName) { trackName = $.trim(node.find('.full_title').first().text()); }
+		if (!trackName) { trackName = studioMediaPickBasename(trackFile); }
+		return {
+			file_uuid: trackUuid,
+			path: trackFile,
+			app: hidden.length ? hidden.attr('app') : '',
+			app_uuid: hidden.length ? hidden.attr('app_uuid') : '',
+			name: trackName,
+			type: studioMediaPickType(trackType, trackFile)
+		};
+	}
+	var filePath = node.attr('file') || '';
+	return {
+		file_uuid: node.attr('file_uuid') || '',
+		app: node.attr('app') || '',
+		app_uuid: node.attr('app_uuid') || '',
+		name: studioMediaPickBasename(filePath),
+		type: studioMediaPickType('', filePath)
+	};
+}
+
+// Add an imported file as a take on `ch`. The server has already copied it
+// into the recording folder; the take carries `import` until the next Save
+// records its file, and then a portable /file_open URL replaces it.
+function studioMediaAddTake(res, ch) {
+	if (!res || !res.uuid) { return null; }
+	ch = Number(ch) || 1;
+	if (!mixer[ch]) { mixer[ch] = {}; }
+	if (!mixer[ch].media) { mixer[ch].media = {}; }
+	if (!mixer[ch].media.out) { mixer[ch].media.out = []; }
+	var ir = mixer[ch].media.out.length;
+	var id = 'studio_channel_' + ch + '_' + ir;
+	$('#' + id).remove();
+	var el = document.createElement('video');
+	el.id = id;
+	el.className = 'studio_video';
+	el.style.display = 'none';
+	el.preload = 'auto';
+	if (res.src) { el.src = res.src; }
+	$('#studio_track_container').append(el);
+	var take = {
+		uuid: res.uuid,
+		startTime: (mixer['time'] && mixer['time'].position) || 0,
+		offset: 0,
+		duration: Number(res.duration) || 0,
+		status: 'stop',
+		track: el,
+		encoding: res.encoding,
+		name: res.name,
+		import: { f: res.f, type: res.type }
+	};
+	el.addEventListener('loadedmetadata', function() {
+		take.duration = el.duration || 0;
+		if (mixer['time']) {
+			mixer['time'].duration = Math.max(mixer['time'].duration || 0, take.startTime + take.duration);
+		}
+		if (typeof studioDrawTracks === 'function') { studioDrawTracks(); }
+		studioMediaRows();
+	});
+	mixer[ch].media.out[ir] = take;
+	if (typeof studioTakeRequestBuffer === 'function') { studioTakeRequestBuffer(take); }
+	if (typeof studioDrawTracks === 'function') { studioDrawTracks(); }
+	if (typeof studioTakesChanged === 'function') { studioTakesChanged(); }
+	studioMediaRows();
+	return take;
+}
+
+function studioMediaPickImport(source) {
+	var payload = {};
+	if (source.file_uuid) { payload.file_uuid = source.file_uuid; }
+	if (source.path) { payload.path = source.path; }
+	if (source.app) { payload.app = source.app; }
+	if (source.app_uuid) { payload.app_uuid = source.app_uuid; }
+	studioMediaPickStatus('Importing ' + (source.name || 'the file') + '\u2026', 'pick');
+	$.ajax({
+		url: '/manager/studio/import',
+		type: 'POST',
+		data: payload,
+		dataType: 'json',
+		success: function(response) {
+			if (!response || !response.ok || !response.uuid) {
+				studioMediaPickStatus((response && response.error) || 'That file could not be imported', 'error');
+				studioMediaPickDisarm();
+				return;
+			}
+			var ch = studioMediaPick.channel || 1;
+			var take = studioMediaAddTake(response, ch);
+			if (typeof studioSelectedChannel !== 'undefined') { studioSelectedChannel = ch; }
+			if (typeof studioSelectedTake !== 'undefined' && take) { studioSelectedTake = { ch: ch, take: take }; }
+			studioMediaRows();
+			studioMediaPickStatus('Imported ' + (response.name || 'the file') + ' into Track ' + ch, 'ok');
+			// A pick is one file: the Imported line stays, but the armed outline and
+			// button release so the next click on Music, an appointment or Folders
+			// is their own again. Import re-arms, and Escape still cancels first.
+			studioMediaPickDisarm();
+		},
+		error: function(xhr) {
+			var message = 'That file could not be imported';
+			var body = null;
+			try { body = JSON.parse(xhr.responseText); } catch (e) { body = null; }
+			if (body && body.error) { message = body.error; }
+			studioMediaPickStatus(message, 'error');
+			studioMediaPickDisarm();
+		}
+	});
+}
+
+// Capture phase, so the source's own click never arrives: a Music row does not
+// start playing, a Folders row does not select, and an appointment card does
+// not open. A click inside the sheet (Import, Refresh, Close, a take row) is
+// left alone.
+document.addEventListener('click', function(e) {
+	if (!studioMediaPick.armed) { return; }
+	var target = e.target;
+	if (!target || !target.closest) { return; }
+	if (target.closest('#studio_media_panel')) { return; }
+	var source = studioMediaPickSource(target);
+	if (!source) { return; }
+	if (source.type !== 'audio' && source.type !== 'video') { return; }
+	e.preventDefault();
+	e.stopPropagation();
+	if (e.stopImmediatePropagation) { e.stopImmediatePropagation(); }
+	studioMediaPickImport(source);
+}, true);
 
 $(document).on('click', '#studio_media', function(e) {
 	e.preventDefault();
@@ -221,13 +425,32 @@ $(document).on('click', '#studio_media_refresh', function() {
 	studioMediaRows();
 });
 
+$(document).on('click', '#studio_media_import', function(e) {
+	e.preventDefault();
+	if (studioMediaPick.armed) {
+		studioMediaPickDisarm();
+		studioMediaPickStatus('');
+	}
+	else { studioMediaPickArm(); }
+});
+
 $(document).on('keydown', function(e) {
-	if (e.key == 'Escape' || e.keyCode == 27) { studioMediaHide(); }
+	if (e.key == 'Escape' || e.keyCode == 27) {
+		if (studioMediaPick.armed) {
+			studioMediaPickDisarm();
+			studioMediaPickStatus('');
+			return;
+		}
+		studioMediaHide();
+	}
 });
 
 // A press anywhere but the sheet itself (or the Media button that opened it)
-// dismisses it; pointerdown fires before the row's own click can arrive.
+// dismisses it; pointerdown fires before the row's own click can arrive. An
+// armed import keeps the sheet open, because the very next press is the file
+// being chosen.
 $(document).on('pointerdown', function(e) {
+	if (studioMediaPick.armed) { return; }
 	var panel = $('#studio_media_panel');
 	if (!panel.length || !panel.is(':visible')) { return; }
 	if ($(e.target).closest('#studio_media_panel, #studio_media').length) { return; }

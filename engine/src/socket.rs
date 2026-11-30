@@ -6366,10 +6366,12 @@ fn parse_app_routing(value: Option<&Value>, prefix: &str) -> Result<Vec<AppRoute
         };
         let gain = match get(fields, "gain") {
             None | Some(Value::Null) => 1.0,
-            Some(Value::Num(value)) if value.is_finite() && *value >= 0.0 && *value <= 1.0 => {
+            Some(Value::Num(value))
+                if value.is_finite() && *value >= 0.0 && *value <= Channel::MAX_GAIN as f64 =>
+            {
                 *value as f32
             }
-            _ => return Err(format!("{label}.gain must be a number from 0 to 1")),
+            _ => return Err(format!("{label}.gain must be a number from 0 to 4")),
         };
         let pan = match get(fields, "pan") {
             None | Some(Value::Null) => 0.0,
@@ -6821,10 +6823,12 @@ fn parse_synth_clips(value: Option<&Value>) -> Result<SynthClipsField, String> {
         };
         let gain = match get(fields, "gain") {
             None | Some(Value::Null) => 1.0,
-            Some(Value::Num(value)) if value.is_finite() && *value >= 0.0 && *value <= 1.0 => {
+            Some(Value::Num(value))
+                if value.is_finite() && *value >= 0.0 && *value <= Channel::MAX_GAIN as f64 =>
+            {
                 *value as f32
             }
-            _ => return Err(format!("{label}.gain must be a number from 0 to 1")),
+            _ => return Err(format!("{label}.gain must be a number from 0 to 4")),
         };
         let pan = match get(fields, "pan") {
             None | Some(Value::Null) => 0.0,
@@ -12338,7 +12342,7 @@ break"}"#).is_err());
                 "synth_clips.clips[0].channel",
             ),
             (
-                r#"{"cmd":"transport","action":"start","synth_clips":{"clips":[{"patch":{},"notes":[],"start":0,"beats":4,"gain":2}]}}"#,
+                r#"{"cmd":"transport","action":"start","synth_clips":{"clips":[{"patch":{},"notes":[],"start":0,"beats":4,"gain":5}]}}"#,
                 "synth_clips.clips[0].gain",
             ),
             (
@@ -12467,7 +12471,7 @@ break"}"#).is_err());
 
         // A chart update replaces the routing list, so the count follows it.
         let line = reply(server.handle(
-            r#"{"cmd":"transport","action":"update","drums":{"length":4,"routing":[{"gain":1},{"gain":0.5,"pan":1,"inserts":["reverb","compressor"]}]}}"#,
+            r#"{"cmd":"transport","action":"update","drums":{"length":4,"routing":[{"gain":2},{"gain":0.5,"pan":1,"inserts":["reverb","compressor"]}]}}"#,
         ));
         assert!(line.contains("\"ok\":true"), "{line}");
         assert!(line.contains("\"apps\":2"), "{line}");
@@ -12532,7 +12536,7 @@ break"}"#).is_err());
                 "synth routing[0] must be an object",
             ),
             (
-                r#"{"cmd":"synth","action":"routing","routing":[{"gain":1.5}]}"#.to_string(),
+                r#"{"cmd":"synth","action":"routing","routing":[{"gain":5}]}"#.to_string(),
                 "synth routing[0].gain",
             ),
             (
@@ -12568,7 +12572,7 @@ break"}"#).is_err());
                 "synth routing[0].inserts",
             ),
             (
-                r#"{"cmd":"transport","action":"update","drums":{"length":4,"routing":[{"gain":1},{"gain":2}]}}"#.to_string(),
+                r#"{"cmd":"transport","action":"update","drums":{"length":4,"routing":[{"gain":1},{"gain":5}]}}"#.to_string(),
                 "drums.routing[1].gain",
             ),
             (

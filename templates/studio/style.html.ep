@@ -1496,6 +1496,26 @@
 		display: flex;
 		gap: 6px;
 	}
+	/* Armed import: the sheet wears a ring and the Import button reads pressed,
+	   so the person can see that the next audio or video they click becomes a
+	   take. Escape cancels without closing the sheet. */
+	#studio_media_panel.studio_media_picking {
+		outline: 2px solid var(--accent, #4a90d9);
+		outline-offset: 2px;
+	}
+	#studio_media_import[aria-pressed="true"] {
+		background: var(--accent, #4a90d9);
+		color: #fff;
+	}
+	.studio_media_pick_status {
+		padding: 6px 10px;
+		font-size: 12px;
+		border-bottom: 1px solid color-mix(in srgb, var(--ink) 15%, transparent);
+		background: var(--accent-soft, var(--panel-2));
+	}
+	.studio_media_pick_status[data-kind="error"] {
+		color: #c0392b;
+	}
 	.studio_media_row {
 		display: flex;
 		align-items: center;
@@ -1744,6 +1764,38 @@
 		background-image: none;
 		border-radius: 9px;
 		flex: 1 1 auto !important;
+	}
+	/* The track-row slider wears the same fader cap as the strip, turned on its
+	   side: the track's colour either side of a dark centre groove. */
+	.studio_track_panel .channel_volume::-webkit-slider-thumb {
+		-webkit-appearance: none;
+		appearance: none;
+		width: 12px;
+		height: 20px;
+		border-radius: 3px;
+		border: 1px solid rgba(0, 0, 0, .55);
+		background: linear-gradient(90deg,
+			var(--studio-track-colour, var(--accent)) 0%,
+			var(--studio-track-colour, var(--accent)) 34%,
+			rgba(0, 0, 0, .72) 34%,
+			rgba(0, 0, 0, .72) 66%,
+			var(--studio-track-colour, var(--accent)) 66%,
+			var(--studio-track-colour, var(--accent)) 100%);
+		box-shadow: 0 1px 3px rgba(0, 0, 0, .45);
+	}
+	.studio_track_panel .channel_volume::-moz-range-thumb {
+		width: 12px;
+		height: 20px;
+		border-radius: 3px;
+		border: 1px solid rgba(0, 0, 0, .55);
+		background: linear-gradient(90deg,
+			var(--studio-track-colour, var(--accent)) 0%,
+			var(--studio-track-colour, var(--accent)) 34%,
+			rgba(0, 0, 0, .72) 34%,
+			rgba(0, 0, 0, .72) 66%,
+			var(--studio-track-colour, var(--accent)) 66%,
+			var(--studio-track-colour, var(--accent)) 100%);
+		box-shadow: 0 1px 3px rgba(0, 0, 0, .45);
 	}
 	.studio_monitor_note {
 		font-size: 11px;
@@ -2806,10 +2858,11 @@
 		align-items: stretch;
 		gap: 3px;
 		/* the mute/solo row now lives under the whole strip, so the fader group
-		   takes the rest of the control column instead of leaving 20% empty */
-		height: 100%;
+		   gives up a little height and sits with its foot just above M/S */
+		height: calc(100% - 24px);
 		min-height: 90px;
-		flex: 1 1 auto;
+		flex: 0 0 auto;
+		margin-top: auto;
 		width: 100%;
 	}
 	.channel_fader {
@@ -2835,19 +2888,34 @@
 	.channel_fader .channel_volume::-webkit-slider-thumb {
 		-webkit-appearance: none;
 		appearance: none;
-		width: 14px;
-		height: 14px;
-		border-radius: 50%;
-		background: var(--accent);
-		border: 1px solid var(--accent-line, var(--accent));
-		box-shadow: 0 1px 3px rgba(0, 0, 0, .4);
+		width: 24px;
+		height: 12px;
+		border-radius: 3px;
+		border: 1px solid rgba(0, 0, 0, .55);
+		/* A fader cap, not a knob: the track's colour above and below a dark
+		   groove running through its middle. */
+		background: linear-gradient(180deg,
+			var(--studio-track-colour, var(--accent)) 0%,
+			var(--studio-track-colour, var(--accent)) 34%,
+			rgba(0, 0, 0, .72) 34%,
+			rgba(0, 0, 0, .72) 66%,
+			var(--studio-track-colour, var(--accent)) 66%,
+			var(--studio-track-colour, var(--accent)) 100%);
+		box-shadow: 0 1px 3px rgba(0, 0, 0, .45);
 	}
 	.channel_fader .channel_volume::-moz-range-thumb {
-		width: 14px;
-		height: 14px;
-		border-radius: 50%;
-		background: var(--accent);
-		border: 1px solid var(--accent-line, var(--accent));
+		width: 24px;
+		height: 12px;
+		border-radius: 3px;
+		border: 1px solid rgba(0, 0, 0, .55);
+		background: linear-gradient(180deg,
+			var(--studio-track-colour, var(--accent)) 0%,
+			var(--studio-track-colour, var(--accent)) 34%,
+			rgba(0, 0, 0, .72) 34%,
+			rgba(0, 0, 0, .72) 66%,
+			var(--studio-track-colour, var(--accent)) 66%,
+			var(--studio-track-colour, var(--accent)) 100%);
+		box-shadow: 0 1px 3px rgba(0, 0, 0, .45);
 	}
 	.studio_strip_scale {
 		position: absolute;

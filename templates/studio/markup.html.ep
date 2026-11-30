@@ -266,7 +266,7 @@
 						<input type="color" class="studio_track_colour hover" channel="<%= $ch %>" control="colour" value="#3b7ddd" aria-label="<%= &subs::ui('Choose this track\'s colour') %>" hint="<%= &subs::ui('Choose this track\'s colour') %>">
 						</div>
 						<div class="studio_track_line studio_track_volume_line">
-							<input type="range" min="0" max="100" value="1" channel="<%= $ch %>" control="volume" class="channel_volume studio_track_volume" hint="<%= &subs::ui('Mix this track against the others') %>">
+							<input type="range" min="0" max="100" step="0.1" value="87.5" channel="<%= $ch %>" control="volume" class="channel_volume studio_track_volume" hint="<%= &subs::ui('Mix this track against the others') %>">
 						</div>
 						<div class="studio_track_line studio_track_actions">
 							<button class="studio_track_fx hover" channel="<%= $ch %>" hint="<%= &subs::ui('Open the pedalboard for this track') %>"><%= &subs::ui('FX') %></button>
@@ -333,13 +333,14 @@
 						<span class="studio_strip_fader_group">
 							<span class="channel_fader">
 								<span class="studio_strip_scale" aria-hidden="true">
-									<span style="top:2%">0.0</span>
-									<span style="top:50%">-6</span>
-									<span style="top:75%">-12</span>
-									<span style="top:94%">-24</span>
+									<span style="top:0%">+6</span>
+									<span style="top:12.5%">0.0</span>
+									<span style="top:25%">-6</span>
+									<span style="top:35.6%">-12</span>
+									<span style="top:52.5%">-24</span>
 									<span class="studio_strip_scale_last" style="top:100%">&minus;&infin;</span>
 								</span>
-								<input type="range" min="0" max="100" value="1" channel="<%= $ch %>" control="volume" class="channel_volume studio_strip_volume" hint="<%= &subs::ui('Mix this track against the others') %>">
+								<input type="range" min="0" max="100" step="0.1" value="87.5" channel="<%= $ch %>" control="volume" class="channel_volume studio_strip_volume" hint="<%= &subs::ui('Mix this track against the others') %>">
 							</span>
 							<span class="studio_strip_meter" channel="<%= $ch %>" aria-hidden="true">
 								<% for my $led (0 .. 9) { %>
@@ -576,10 +577,12 @@
 		<div class="studio_dialog_bar">
 			<b><%= &subs::ui('Media in this song') %></b>
 			<span class="studio_media_actions">
+				<button id="studio_media_import" class="hover" aria-pressed="false" hint="<%= &subs::ui('Pick an audio or video file from another window') %>"><%= &subs::ui('Import media') %></button>
 				<button id="studio_media_refresh" class="hover" hint="<%= &subs::ui('Rebuild this list') %>"><%= &subs::ui('Refresh') %></button>
 				<button id="studio_media_close" class="hover" hint="<%= &subs::ui('Close this list') %>"><%= &subs::ui('Close') %></button>
 			</span>
 		</div>
+		<div id="studio_media_pick_status" class="studio_media_pick_status" role="status" aria-live="polite" style="display:none;"></div>
 		<div id="studio_media_list" class="studio_dialog_list">
 			<p class="studio_dialog_empty"><%= &subs::ui('There is no media in this song yet.') %></p>
 		</div>

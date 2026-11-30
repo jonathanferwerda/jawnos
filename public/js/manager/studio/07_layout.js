@@ -1004,6 +1004,13 @@ function studioApplyTrackColour(ch, colour) {
 		$(row).attr('data-colour', hex);
 		if (row.style) { row.style.setProperty('--studio-track-colour', hex); }
 	}
+	// The strip's fader cap takes the same colour as the row and its clips.
+	var strips = document.getElementById('studio_mixer_strips');
+	var strip = strips ? strips.querySelector('.channel_' + ch) : null;
+	if (strip) {
+		$(strip).attr('data-colour', hex);
+		if (strip.style) { strip.style.setProperty('--studio-track-colour', hex); }
+	}
 	if (typeof studioDrawChannel === 'function') { studioDrawChannel(ch); }
 }
 
@@ -1045,7 +1052,7 @@ function studioRewireChannel(node, from, to) {
 
 function studioResetChannelMarkup(node, ch) {
 	node.find('.armed').attr('state', 'off').text('O');
-	node.find('.channel_volume').val(1);
+	node.find('.channel_volume').val(typeof studioFaderUnityPosition === 'function' ? studioFaderUnityPosition() : 87.5);
 	node.find('.channel_fx').empty();
 	node.find('.studio_channel_information').text('');
 	node.find('.knob_control').val(50);
@@ -2044,7 +2051,10 @@ function studioRemoteStateBuild() {
 			name: String($('.studio_track_name[channel="' + ch + '"]').val() || ('Track ' + ch)),
 			armed: String($('.armed[channel="' + ch + '"]').attr('state') || 'off'),
 			selected: (selected === String(ch)) ? 1 : 0,
-			gain: studioKnobNumber($('.channel_volume[channel="' + ch + '"]').first().val(), 1),
+			// The remote contract carries the fader POSITION (0..100, unity at
+			// 87.5), the same number the slider holds, so a controller's thumb and
+			// the target's fader agree. Audio is derived from it on the target.
+			gain: studioKnobNumber($('.channel_volume[channel="' + ch + '"]').first().val(), studioFaderUnityPosition()),
 			pan: studioKnobNumber($('.knob_control[channel="' + ch + '"][control="pan"]').first().val(), 50),
 			mute: (mixer[ch] && mixer[ch].mute) ? 1 : 0,
 			solo: (mixer[ch] && mixer[ch].solo) ? 1 : 0,
@@ -2392,7 +2402,9 @@ function studioRemoteRender(state) {
 		$('.armed[channel="' + ch + '"]').attr('state', armed).text(arm_text);
 		if (!mixer[ch]) { mixer[ch] = {}; }
 		mixer[ch].armed = { state: armed, text: arm_text };
-		$('.channel_volume[channel="' + ch + '"]').val(studioKnobNumber(track.gain, 1));
+		// `track.gain` is a fader position, not a linear gain: paint the slider
+		// with it directly so the mirror's thumb sits where the peer's does.
+		$('.channel_volume[channel="' + ch + '"]').val(studioKnobNumber(track.gain, studioFaderUnityPosition()));
 		var pan_el = $('.knob_control[channel="' + ch + '"][control="pan"]');
 		pan_el.val(studioKnobNumber(track.pan, 50));
 		if (typeof studioKnobPaint === 'function') { pan_el.each(function () { studioKnobPaint($(this)); }); }
@@ -2544,7 +2556,7 @@ function studioRemoteInterceptChange(event) {
 	if (volume.length) {
 		stop();
 		var vch = studioRemoteWhole(volume.attr('channel'));
-		if (vch) { studioRemoteCommandLater('gain:' + vch, 'mixer', { track: vch, control: 'gain', value: studioKnobNumber(volume.val(), 1) }, 80); }
+		if (vch) { studioRemoteCommandLater('gain:' + vch, 'mixer', { track: vch, control: 'gain', value: studioKnobNumber(volume.val(), studioFaderUnityPosition()) }, 80); }
 		return;
 	}
 	var knob = el.closest('.knob_control');

@@ -197,8 +197,8 @@ function studioExportOffline(entries, includeMaster) {
 		var chain = studioExportInsertChain(off, entry.c);
 
 		var volume = off.createGain();
-		volume.gain.value = (typeof studioVolumeFraction === 'function')
-			? studioVolumeFraction($('.channel_volume[channel="' + entry.channel + '"]').val())
+		volume.gain.value = (typeof studioFaderGain === 'function')
+			? studioFaderGain($('.channel_volume[channel="' + entry.channel + '"]').val())
 			: 1;
 		var panValue = (studioExportNumber($('.knob_control[channel="' + entry.channel + '"][control="pan"]').val(), 50) - 50) / 50;
 		var pan = off.createStereoPanner ? off.createStereoPanner() : null;

@@ -363,8 +363,9 @@ like($markup, qr/class="studio_strip_body"[\s\S]*class="studio_strip_knobs"/,
 like($markup, qr/control="volume"[\s\S]{0,400}?class="channel_volume studio_strip_volume"/,
 	'the strip fader is the same volume control as the track slider');
 like($style, qr/\.studio_strip_body\s*\{[^}]*flex-direction:\s*row/s, 'the fader sits beside the knobs');
-like($style, qr/\.studio_strip_fader_group\s*\{[^}]*height:\s*100%/s, 'the volume group takes the whole control column');
-like($style, qr/\.studio_strip_fader_group\s*\{[^}]*flex:\s*1 1 auto/s, 'and grows into the room the mute/solo row leaves');
+	like($style, qr/\.studio_strip_fader_group\s*\{[^}]*height:\s*calc\(100% - 24px\)/s, 'the volume group gives up a little height');
+	like($style, qr/\.studio_strip_fader_group\s*\{[^}]*flex:\s*0 0 auto/s, 'and no longer stretches to fill the column');
+	like($style, qr/\.studio_strip_fader_group\s*\{[^}]*margin-top:\s*auto/s, 'sitting at the foot just above mute and solo');
 like($knobs, qr/function studioChannelVolumeSet\(ch, value\)/, 'one setter owns the track volume');
 like($style, qr/#studio_mixer\s*\{[^}]*overflow:\s*hidden/s, 'the console contains its own content');
 like($markup, qr/id="studio_mixer_strips"[\s\S]*id="studio_master_rack"[\s\S]*id="studio_transport_panel"/,

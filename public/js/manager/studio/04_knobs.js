@@ -323,6 +323,7 @@ function studioWheelHandler(event) {
 
 	var vol = target.closest('.channel_volume');
 	if (vol) {
+		// The slider is a position, so a wheel notch is a position step.
 		studioChannelVolumeSet($(vol).attr('channel'), numeral($(vol).val()).value() + (studioWheelDelta(event) / 30));
 		event.preventDefault();
 		return;
@@ -426,10 +427,12 @@ $(document).on('click', '.button_control', function(e) {
 // they can never disagree.
 function studioChannelVolumeSet(ch, value) {
 	if (!ch) { return; }
-	value = Math.max(0, Math.min(100, studioKnobNumber(value, 1)));
+	// The slider holds a fader position 0..100; the audio path takes the gain
+	// that position selects.
+	value = Math.max(0, Math.min(100, studioKnobNumber(value, studioFaderUnityPosition())));
 	$('.channel_volume[channel="' + ch + '"]').val(value);
 	var c = studioAudio.channels[ch];
-	if (c && (c.playBus || c.printBus)) { try { studioChannelFader(ch, value); } catch (e) {} }
+	if (c && (c.playBus || c.printBus)) { try { studioChannelFader(ch, studioFaderGain(value)); } catch (e) {} }
 	// the fader is one factor of the mix, not the whole of it: a muted or
 	// solo-silenced channel stays silent while its fader moves
 	studioApplyPlaybackMix();
@@ -542,6 +545,11 @@ function studioSaver() {
 		var value = $(v).val();
 		if (control == 'pan') {
 			value = (value - 0) / (100 - 0) * ( 1 - -1) + -1;
+		}
+		// The fader's slider is a position; the song keeps the gain it selects
+		// (unity is 100, -6 dB is 50) so an old song still loads and sounds alike.
+		if (control == 'volume') {
+			value = studioFaderGain(value) * 100;
 		}
 		if (song[channel] == undefined) { song[channel] = {}; }
 		if (!song[channel]['plugs']) { song[channel]['plugs'] = { input: {}, output: {} }; }
@@ -664,6 +672,9 @@ function studioSaver() {
 	song['admin'] = { time: mixer['time'], name: name, uuid: uuid, loop: sl, video_toggle: video_toggle,
 		metronome: mixer['time']['metronome'], bpm: mixer['time']['bpm'], sig: mixer['time']['sig'],
 		tracks: tracks, master: studioMasterSave(), drums: studioDrumsSave(),
+		// The fader's stored-value form. `mixer2` says `volume` is gain * 100 even
+		// when that is exactly 1; a song without it is read the old way.
+		fader_curve: 'mixer2',
 		settings: { channel_count: String(tracks.length || 1) } };
 	studioSongStore(song);
 	return song;
@@ -671,6 +682,9 @@ function studioSaver() {
 
 function studioRetriever() {
 	var song = studioSongCache || JSON.parse(localStorage.getItem('studio') || '{}');
+	// A song saved by this fader format stores `volume` as gain * 100 and says so;
+	// an older song stored the gain itself and is read the legacy way.
+	var fader_curve = (song['admin'] && song['admin']['fader_curve']) || '';
 	var rack_restore = [];
 	// A saved song may carry more tracks than the window currently shows, but a
 	// new song (no uuid) must not inherit the previous song's rows from the cache.
@@ -751,6 +765,9 @@ function studioRetriever() {
 				return;
 			}
 			if (n == 'pan') { w = (w - -1) / (1 - -1) * (100 - 0) + 0; }
+			if (n == 'volume') {
+				w = (fader_curve === 'mixer2') ? studioFaderPosition(w, true) : studioFaderPosition(w);
+			}
 			$('[channel="' + i + '"][control="' + n + '"]').val(w);
 		});
 

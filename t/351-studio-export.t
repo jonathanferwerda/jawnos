@@ -337,10 +337,15 @@ function studioBufferToWav(buffer) {
 	return { wav: true, type: 'audio/wav' };
 }
 
-function studioVolumeFraction(value) {
-	const n = parseFloat(value);
-	if (isNaN(n)) { return 1; }
-	return Math.max(0, Math.min(1, n > 1 ? n / 100 : n));
+function studioFaderUnityPosition() { return 87.5; }
+var studioFaderK = Math.log(0.5) / Math.log(0.75 / 0.875);
+function studioFaderGain(position) {
+	const n = parseFloat(position);
+	const p = isNaN(n) ? 87.5 : Math.max(0, Math.min(100, n));
+	const x = p / 100;
+	if (x <= 0) { return 0; }
+	if (x <= 0.875) { return Math.pow(x / 0.875, studioFaderK); }
+	return Math.pow(10, ((x - 0.875) / 0.125) * 6 / 20);
 }
 
 function studioKnobNumber(value, fallback) {
@@ -388,7 +393,7 @@ const sandbox = {
 	studioMasterChain: studioMasterChain,
 	studioMasterSave: studioMasterSave,
 	studioBufferToWav: studioBufferToWav,
-	studioVolumeFraction: studioVolumeFraction,
+	studioFaderGain: studioFaderGain,
 	studioKnobNumber: studioKnobNumber,
 	'$': $
 };
@@ -433,8 +438,8 @@ function scenarioOne() {
 	ui['#studio_export_state'] = '';
 	ui['.studio_track_name[channel="1"]'] = 'Bass';
 	ui['.studio_track_name[channel="2"]'] = 'Drums';
-	ui['.channel_volume[channel="1"]'] = '50';
-	ui['.channel_volume[channel="2"]'] = '100';
+	ui['.channel_volume[channel="1"]'] = '75';
+	ui['.channel_volume[channel="2"]'] = '87.5';
 	ui['.knob_control[channel="1"][control="pan"]'] = '50';
 	ui['.knob_control[channel="2"][control="pan"]'] = '100';
 	reset();
@@ -494,8 +499,8 @@ function scenarioTwo() {
 	check(calls.contexts[0].gains.length === 4,
 		'a track without outInserts still gets its pass-through input and fader');
 
-	check(calls.contexts[0].gains[1].gain.value === 0.5, 'the channel fader is applied as a fraction');
-	check(calls.contexts[0].gains[3].gain.value === 1, 'the second channel keeps its own fader');
+	check(Math.abs(calls.contexts[0].gains[1].gain.value - 0.5) < 1e-9, 'the channel fader taper puts -6 dB at three quarters');
+	check(Math.abs(calls.contexts[0].gains[3].gain.value - 1) < 1e-9, 'the second channel keeps unity at 87.5');
 	check(calls.contexts[0].panners[0].pan.value === 0, 'pan 50 is centre');
 	check(calls.contexts[0].panners[1].pan.value === 1, 'pan 100 is hard right');
 	check(connections.filter(function (c) { return c.to.kind === 'destination'; }).length === 2,

@@ -691,7 +691,13 @@ sub run_sound_param {
 	is(scalar @calls, $before_align, 'and nothing is sent to the engine');
 
 	my $controller = read_file("$root/lib/JawnOS/Controller/manager_misc9.pm");
-	unlike($controller, qr/param\(\s*['"]path['"]\s*\)/, 'the controller never reads a path parameter');
+	# The engine take route names no path: the recording folder and the take's
+	# own name settle it. The studio import route added later does read a
+	# Folders path on purpose, so this guard reads the take action alone.
+	my ($take_action) = $controller =~ /(sub action_44023 \{[\s\S]*?\n\})/;
+	ok(defined $take_action, 'the engine take action was found');
+	unlike($take_action // '', qr/param\(\s*['"]path['"]\s*\)/,
+		'the engine take route never reads a path parameter');
 }
 
 # --- a bus take records a running patch's bus -------------------------------

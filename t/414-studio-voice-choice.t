@@ -112,7 +112,7 @@ like( $transport, qr/return \{ kit: studioDrums\.kit, length: 1, loop: 0, steps:
 
 # --- an app follows the channel it is patched into --------------------------
 like( $transport, qr/function studioEngineAppRouting\(app(?:, audition)?\)/, 'one helper reads a channel tap' );
-like( $transport, qr/studioVolumeFraction\(\$\('\.channel_volume/, 'the fader is the cap' );
+like( $transport, qr/studioFaderGain\(\$\('\.channel_volume/, 'the fader is the cap' );
 like( $transport, qr/anySolo && !m\.solo/, 'solo folds into the gain' );
 like( $transport, qr/var inserts = studioEngineChainInserts\(strip && strip\.outInserts, true\);/, 'an app takes the shared insert list' );
 like( $studio_js, qr/studioEffectKind\(ins\.name\) === 'stereowidener'/, 'a browser-only effect stays out of that list' );
@@ -131,7 +131,7 @@ like( $socket, qr/fn parse_app_routing/, 'the socket parses taps' );
 like( $socket, qr/fn synth_routing/, 'the synth routing action exists' );
 like( $socket, qr/\\"apps\\":/, 'status counts the app strips' );
 like( $controller, qr/sub studio_app_routing_data/, 'the manager validates the tap shape' );
-like( $controller, qr/gain must be a number from 0 to 1/, 'a gain is bounded' );
+like( $controller, qr/gain must be a number from 0 to 2/, 'a gain is bounded' );
 like( $controller, qr/pan must be a number from -1 to 1/, 'a pan is bounded' );
 like( $controller, qr/\$action eq 'routing'/, 'the synth route accepts routing' );
 like( $engine_pm, qr/\@audio_engine_synth_fields = qw\([^)]*\brouting\b/s, 'and forwards it' );

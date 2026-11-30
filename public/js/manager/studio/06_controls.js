@@ -741,6 +741,21 @@ async function studioSave() {
 	});
 	console.log('studio: saving ' + uploads + ' take(s)');
 
+	// Imported files already live in the recording folder. The server adopts
+	// each one into the song's file list (and seals it) from this list, so a
+	// re-render of the same take does not upload its bytes through the browser.
+	var imports = [];
+	$.each(mixer, function(i, v) {
+		if (!/^[0-9]+$/.test(i) || !v.media || !v.media.out) { return; }
+		$.each(v.media.out, function(ir, take) {
+			if (!take || !take.import || !take.import.f || !take.uuid) { return; }
+			var kind = take.import.type;
+			if (!kind) { kind = (String(take.encoding || '').toLowerCase().indexOf('video') !== -1) ? 'video' : 'audio'; }
+			imports.push({ uuid: take.uuid, f: take.import.f, type: kind });
+		});
+	});
+	if (imports.length) { formData.append('imports_json', JSON.stringify(imports)); }
+
 	formData.append('studio', JSON.stringify(song));
 	$.ajax({
 		url: '/manager/studio/save',
@@ -764,6 +779,22 @@ async function studioSave() {
 							if (mixer[i].media.out[ir].track) { mixer[i].media.out[ir].track.src = take.src; }
 						}
 					}
+				});
+			});
+			// An imported take now has a row in the song's file list. Point it at
+			// the appointment pair, which survives encryption and can be fetched
+			// on demand from a peer, and clear the import so a re-save leaves the
+			// file where it is.
+			$.each(mixer, function(i, v) {
+				if (!/^[0-9]+$/.test(i) || !v.media || !v.media.out) { return; }
+				$.each(v.media.out, function(ir, take) {
+					if (!take || !take.import || !take.uuid) { return; }
+					var url = '/file_open?appt_uuid=' + encodeURIComponent(response.uuid)
+						+ '&file_uuid=' + encodeURIComponent(take.uuid)
+						+ '&app=' + encodeURIComponent(response.app);
+					take.src = url;
+					if (take.track) { take.track.src = url; }
+					take.import = null;
 				});
 			});
 			studioSongSet(response.studio);

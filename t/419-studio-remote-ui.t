@@ -77,8 +77,8 @@ like($layout, qr/tracks = state\.tracks \|\| \[\]/, 'the track list is read from
 like($layout, qr/studioEnsureTracks\(highest\)/, 'the mirror builds rows for a larger peer song');
 like($layout, qr/mixer\[ch\]\.armed = \{ state: armed, text: arm_text \}/,
 	'each track arm state is painted');
-like($layout, qr/\.channel_volume\[channel="' \+ ch \+ '"\]'\)\.val\(studioKnobNumber\(track\.gain, 1\)\)/,
-	'each fader is painted');
+like($layout, qr/\.channel_volume\[channel="' \+ ch \+ '"\]'\)\.val\(studioKnobNumber\(track\.gain, studioFaderUnityPosition\(\)\)\)/,
+	'each fader is painted from the peer\'s fader position');
 like($layout, qr/pan_el\.val\(studioKnobNumber\(track\.pan, 50\)\)/, 'each pan is painted');
 like($layout, qr/mixer\[ch\]\.mute = studioRemoteTruthy\(track\.mute\)/,
 	'each mute is painted');

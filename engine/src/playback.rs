@@ -834,7 +834,8 @@ impl TransportControl {
 /// (as carried by those taps) shape whatever a send hands it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppRoute {
-    /// Fader gain, `0..=1` (the socket refuses anything outside that range).
+    /// Fader gain, `0..=Channel::MAX_GAIN` (the socket refuses anything outside
+    /// that range).
     pub gain: f32,
     /// `-1.0` (hard left) ..= `1.0` (hard right), equal-power.
     pub pan: f32,
@@ -1034,7 +1035,7 @@ struct AppStrip {
 impl AppStrip {
     fn new(route: &AppRoute, rate: u32, period: usize) -> Self {
         AppStrip {
-            gain: Ramp::new(route.gain.clamp(0.0, 1.0)),
+            gain: Ramp::new(route.gain.clamp(0.0, Channel::MAX_GAIN)),
             pan: Ramp::new(route.pan.clamp(-1.0, 1.0)),
             inserts: route.inserts.clone(),
             chain: build_chain(&route.inserts, rate, period),
@@ -1047,7 +1048,7 @@ impl AppStrip {
     /// gain or pan move writes a ramp target, so a running reverb keeps its
     /// tail across a fader drag.
     fn reconcile(&mut self, route: &AppRoute, rate: u32, period: usize) {
-        self.gain.set_target(route.gain.clamp(0.0, 1.0));
+        self.gain.set_target(route.gain.clamp(0.0, Channel::MAX_GAIN));
         self.pan.set_target(route.pan.clamp(-1.0, 1.0));
         self.channel = route.channel;
         if self.inserts != route.inserts {
@@ -1394,7 +1395,7 @@ impl SynthClipRender {
         let mut synth = Synth::new(clip.patch, rate as f32);
         synth.prepare(period);
         let route = AppRoute {
-            gain: clip.gain.clamp(0.0, 1.0),
+            gain: clip.gain.clamp(0.0, Channel::MAX_GAIN),
             pan: clip.pan.clamp(-1.0, 1.0),
             inserts: clip.inserts.clone(),
             channel: clip.channel,
@@ -1709,7 +1710,7 @@ pub struct SynthClip {
     /// The Studio channel this clip follows, 1..=32, or `None` for the
     /// pre-master bus.
     pub channel: Option<usize>,
-    /// Fader gain, `0..=1`.
+    /// Fader gain, `0..=Channel::MAX_GAIN`.
     pub gain: f32,
     /// `-1.0` (hard left) ..= `1.0` (hard right), equal-power.
     pub pan: f32,

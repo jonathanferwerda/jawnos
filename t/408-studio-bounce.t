@@ -118,16 +118,16 @@ like($transport, qr/var bus = \(take\.printed && c\.printBus\) \? c\.printBus : 
 like($transport, qr/inserts: take\.printed \? \[\] : inserts/,
 	'the engine clip plan leaves a printed take dry');
 
-like($studio, qr/function studioChannelFader\(ch, value\)/, 'one helper moves the fader');
-my ($fader) = $studio =~ /function studioChannelFader\(ch, value\) \{(.*?)\n\}/s;
+like($studio, qr/function studioChannelFader\(ch, gain\)/, 'one helper moves the fader');
+my ($fader) = $studio =~ /function studioChannelFader\(ch, gain\) \{(.*?)\n\}/s;
 ok(defined $fader, 'the fader helper is found');
 $fader = '' unless defined $fader;
 like($fader, qr/\[c\.playBus, c\.printBus\]\.forEach/, 'both take buses move together');
 like($transport, qr/studioChannelFader\(ch, c\.playBus\.gain\.value\)/,
 	'the playback mix mirrors the fader onto the print bus');
-like($transport, qr/c\.playBus\.gain\.value = studioVolumeFraction\([\s\S]*?\) \* \(silent \? 0 : 1\);/,
+like($transport, qr/c\.playBus\.gain\.value = studioFaderGain\([\s\S]*?\) \* \(silent \? 0 : 1\);/,
 	'the play bus still carries the mute and solo factor');
-like($knobs, qr/studioChannelFader\(ch, value\)/, 'the volume setter writes both buses');
+like($knobs, qr/studioChannelFader\(ch, studioFaderGain\(value\)\)/, 'the volume setter writes both buses');
 
 # --- bouncing a selection ---------------------------------------------------
 like($bounce, qr/async function studioBounceSelection\(start, end, channels\)/,
