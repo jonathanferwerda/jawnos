@@ -277,3 +277,14 @@ our %time_machine_guide_cache;
 # $ENV{PURPOSE} worker blocks still run when this file loads.
 require 'JawnOS/Manager/Core1_tables_hooks.pm';
 require 'JawnOS/Manager/Core2_worker_boot.pm';
+
+# The `?string=` token on asset URLs. scripts/compress_assets.pl writes the
+# content digest of the stylesheets and scripts after a pull, so an update that
+# changes no asset keeps the browser's copy instead of downloading it again. A
+# tree with no manifest (a hand checkout, a fresh machine) falls back to the
+# version, which is still correct, only coarser. The static response hook sends
+# no-cache either way, so a stale token can never pin old bytes.
+our $asset_version = JawnOS::asset_version_token(
+	&subs::home('~/.president/asset_version'),
+	&subs::jawn_version(),
+);

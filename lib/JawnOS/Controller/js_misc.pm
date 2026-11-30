@@ -70,75 +70,23 @@ our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal
 # GET /js/manager/bundle.js
 sub action_7407 {
 	my $c = shift;
-	my $dir = 'public';
-	my $sig = '';
-	my @bundle;
-	my %bundled;
-	foreach my $rel (@manager_core_files) {
-		# An app's index file may carry a folder of parts beside it; the
-		# helper returns the index first, then the parts in name order. A
-		# file reached twice would execute its top-level handlers twice, so
-		# keep the first sighting and drop the repeat.
-		foreach my $file (&subs::js_part_files($dir . $rel)) {
-			next if $bundled{$file}++;
-			push @bundle, $file;
-			my @st = stat($file);
-			$sig .= $file . ':' . ($st[9] // 0) . ':' . ($st[7] // 0) . ';';
+	# An app's index file may carry a folder of parts beside it; the helper
+	# returns the index first, then the parts in name order. A file reached
+	# twice would execute its top-level handlers twice, so the signature walk
+	# keeps the first sighting and drops the repeat.
+	my ($sig, $files) = manager_bundle_signature();
+	my ($path, $sigpath) = manager_bundle_paths();
+	my ($code, $entry) = manager_asset_serve($c, {
+		sig   => $sig,
+		paths => [$path, $sigpath],
+		memo  => $manager_bundle_cache,
+		build => sub {
+			my ($body, $built_sig, $hash) = manager_bundle_prepare({ sig => $sig, files => $files });
+			return ($body, $hash);
 		}
-	}
-	my $gzip = (($c->req->headers->accept_encoding // '') =~ /\bgzip\b/) ? 1 : 0;
-	my $etag = '"' . &subs::md5_sum($sig . ($gzip ? ':gzip' : '')) . '"';
-	$c->res->headers->etag($etag);
-	$c->res->headers->cache_control('no-cache, max-age=0, must-revalidate');
-	$c->res->headers->content_type('application/javascript');
-	$c->res->headers->vary('Accept-Encoding');
-	if (($c->req->headers->if_none_match // '') =~ /\Q$etag\E/) {
-		$c->res->headers->content_encoding('gzip') if $gzip;
-		$c->res->code(304);
-		$c->res->body('');
-		return $c->rendered(304);
-	}
-	unless ($manager_bundle_cache && $manager_bundle_cache->[0] eq $sig) {
-		my ($path, $sigpath) = manager_bundle_paths();
-		my $stored = '';
-		if (-s $path && -s $sigpath) {
-			my $stamp = eval { read_file($sigpath) } // '';
-			$stamp =~ s/\s+\z//;
-			$stored = eval { read_file($path) } // '' if $stamp eq $sig;
-		}
-		if (length $stored) {
-			$manager_bundle_cache = [$sig, $stored];
-		}
-		else {
-			my $raw = '';
-			foreach my $file (@bundle) {
-				my $src = eval { read_file($file) } // '';
-				(my $label = $file) =~ s{^public}{};
-				$raw .= "\n;/* $label */\n" . $src . "\n;\n";
-			}
-			my $built = js_minify($raw);
-			# Payload first, signature last, so a reader that matches the signature
-			# is guaranteed the matching payload. A lost race just rebuilds.
-			eval {
-				my $tmp = "$path.$$" . '.tmp';
-				write_file($tmp, $built);
-				rename($tmp, $path) or die "rename $tmp: $!";
-				write_file($sigpath, $sig . "\n");
-			};
-			$manager_bundle_cache = [$sig, $built];
-		}
-	}
-	my $body = $manager_bundle_cache->[1];
-	if ($gzip) {
-		my $cached = $manager_gzip_cache{$sig};
-		$cached = $manager_gzip_cache{$sig} = js_gzip_body($body) unless defined $cached;
-		if (length $cached) {
-			$c->res->headers->content_encoding('gzip');
-			$body = $cached;
-		}
-	}
-	$c->res->body($body);
-	return $c->rendered(200);
+	});
+	$manager_bundle_cache = $entry;
+	return $c->rendered($code);
 }
 
 # The app chunks. `files` is a comma-separated list of bundle entries; the route
@@ -181,58 +129,23 @@ sub action_7408 {
 		my @st = stat($_);
 		$_ . ':' . ($st[9] // 0) . ':' . ($st[7] // 0);
 	} @files;
-	my $gzip = (($c->req->headers->accept_encoding // '') =~ /\bgzip\b/) ? 1 : 0;
-	my $etag = '"' . &subs::md5_sum($sig . ($gzip ? ':gzip' : '')) . '"';
-	$c->res->headers->etag($etag);
-	$c->res->headers->cache_control('no-cache, max-age=0, must-revalidate');
-	$c->res->headers->content_type('application/javascript');
-	$c->res->headers->vary('Accept-Encoding');
-	if (($c->req->headers->if_none_match // '') =~ /\Q$etag\E/) {
-		$c->res->headers->content_encoding('gzip') if $gzip;
-		$c->res->code(304);
-		$c->res->body('');
-		return $c->rendered(304);
-	}
-	my $body = $manager_chunk_cache{$sig};
-	unless (defined $body) {
-		my $key = &subs::md5_sum($sig);
-		my ($path, $sigpath) = manager_chunk_paths($key);
-		my $stored = '';
-		if (-s $path && -s $sigpath) {
-			my $stamp = eval { read_file($sigpath) } // '';
-			$stamp =~ s/\s+\z//;
-			$stored = eval { read_file($path) } // '' if $stamp eq $sig;
-		}
-		if (length $stored) {
-			$body = $stored;
-		}
-		else {
+	my ($path, $sigpath) = manager_chunk_paths(md5_sum($sig));
+	my ($code, $entry) = manager_asset_serve($c, {
+		sig   => $sig,
+		paths => [$path, $sigpath],
+		memo  => $manager_chunk_cache{$sig},
+		build => sub {
 			my $raw = '';
 			foreach my $file (@files) {
 				my $src = eval { read_file($file) } // '';
 				(my $label = $file) =~ s{^public}{};
 				$raw .= "\n;/* $label */\n" . $src . "\n;\n";
 			}
-			$body = $raw;
-			eval {
-				my $tmp = "$path.$$" . '.tmp';
-				write_file($tmp, $body);
-				rename($tmp, $path) or die "rename $tmp: $!";
-				write_file($sigpath, $sig . "\n");
-			};
+			return $raw;
 		}
-		$manager_chunk_cache{$sig} = $body;
-	}
-	if ($gzip) {
-		my $cached = $manager_gzip_cache{$sig};
-		$cached = $manager_gzip_cache{$sig} = js_gzip_body($body) unless defined $cached;
-		if (length $cached) {
-			$c->res->headers->content_encoding('gzip');
-			$body = $cached;
-		}
-	}
-	$c->res->body($body);
-	return $c->rendered(200);
+	});
+	$manager_chunk_cache{$sig} = $entry;
+	return $c->rendered($code);
 }
 
 # The canvas layouts' printers. The desk draws none of them, so they are not in
@@ -254,58 +167,24 @@ sub action_7409 {
 			$sig .= $file . ':' . ($st[9] // 0) . ':' . ($st[7] // 0) . ';';
 		}
 	}
-	my $gzip = (($c->req->headers->accept_encoding // '') =~ /\bgzip\b/) ? 1 : 0;
-	my $etag = '"' . &subs::md5_sum($sig . ($gzip ? ':gzip' : '')) . '"';
-	$c->res->headers->etag($etag);
-	$c->res->headers->cache_control('no-cache, max-age=0, must-revalidate');
-	$c->res->headers->content_type('application/javascript');
-	$c->res->headers->vary('Accept-Encoding');
-	if (($c->req->headers->if_none_match // '') =~ /\Q$etag\E/) {
-		$c->res->headers->content_encoding('gzip') if $gzip;
-		$c->res->code(304);
-		$c->res->body('');
-		return $c->rendered(304);
-	}
-	my $body = $manager_chunk_cache{$sig};
-	unless (defined $body) {
-		my $key = &subs::md5_sum($sig);
-		my ($path, $sigpath) = manager_chunk_paths('layout_' . $key);
-		my $stored = '';
-		if (-s $path && -s $sigpath) {
-			my $stamp = eval { read_file($sigpath) } // '';
-			$stamp =~ s/\s+\z//;
-			$stored = eval { read_file($path) } // '' if $stamp eq $sig;
-		}
-		if (length $stored) {
-			$body = $stored;
-		}
-		else {
+	my ($path, $sigpath) = manager_chunk_paths('layout_' . md5_sum($sig));
+	my ($code, $entry) = manager_asset_serve($c, {
+		sig   => $sig,
+		paths => [$path, $sigpath],
+		memo  => $manager_chunk_cache{$sig},
+		build => sub {
 			my $raw = '';
 			foreach my $file (@files) {
 				my $src = eval { read_file($file) } // '';
 				(my $label = $file) =~ s{^public}{};
 				$raw .= "\n;/* $label */\n" . $src . "\n;\n";
 			}
-			$body = js_minify($raw);
-			eval {
-				my $tmp = "$path.$$" . '.tmp';
-				write_file($tmp, $body);
-				rename($tmp, $path) or die "rename $tmp: $!";
-				write_file($sigpath, $sig . "\n");
-			};
+			my $body = js_minify($raw);
+			return $body;
 		}
-		$manager_chunk_cache{$sig} = $body;
-	}
-	if ($gzip) {
-		my $cached = $manager_gzip_cache{$sig};
-		$cached = $manager_gzip_cache{$sig} = js_gzip_body($body) unless defined $cached;
-		if (length $cached) {
-			$c->res->headers->content_encoding('gzip');
-			$body = $cached;
-		}
-	}
-	$c->res->body($body);
-	return $c->rendered(200);
+	});
+	$manager_chunk_cache{$sig} = $entry;
+	return $c->rendered($code);
 }
 
 1;

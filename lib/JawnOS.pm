@@ -7,6 +7,8 @@ package JawnOS;
 
 use Mojo::Base 'Mojolicious';
 
+use Time::HiRes ();
+
 # Response compression. A rendered app window is ~42 KB of HTML and gzips to
 # ~10 KB; before this only the JS bundle compressed, so every dynamic text
 # response is squeezed here instead of in each route.
@@ -14,6 +16,17 @@ my %GZIP_TYPE = map { $_ => 1 } qw(
 	text/html text/plain text/css text/javascript
 	application/javascript application/json image/svg+xml
 );
+
+# Static files that may be compressed from a sidecar or in process. This is
+# narrower than %GZIP_TYPE on purpose: images, audio, video, fonts and large
+# media must never be slurped for this.
+my %STATIC_GZIP_TYPE = map { $_ => 1 } qw(
+	text/css text/javascript application/javascript image/svg+xml
+);
+
+# In-process gzip memo, keyed by "path:mtime:size". A changed file gets a new
+# key, so a stale entry is never served.
+my %STATIC_GZIP_CACHE;
 
 sub gzip_type_ok {
 	my ($type) = @_;
@@ -68,6 +81,29 @@ sub gzip_body_for {
 	};
 	return undef unless $ok && length $out;
 	return $out;
+}
+
+# The `?string=` token a layout appends to an asset URL. scripts/compress_assets.pl
+# writes a content digest of the stylesheets and scripts after a pull, so an
+# update that changes no asset keeps the browser's copy at the same URL instead
+# of re-downloading it. A tree with no manifest (a hand checkout, a fresh
+# machine) falls back to the version, which is correct, only coarser. Pure, so
+# the fallback and the shape check are testable without a tree.
+sub asset_version_token {
+	my ($path, $fallback) = @_;
+	$fallback = '' unless defined $fallback;
+	my $token = '';
+	if (defined $path && length $path && -s $path) {
+		my $text = '';
+		eval {
+			open(my $fh, '<', $path) or die "$path: $!";
+			local $/;
+			$text = <$fh>;
+			close $fh;
+		};
+		$token = lc $1 if defined $text && $text =~ /^\s*([0-9A-Fa-f]{16,64})\s*$/;
+	}
+	return length $token ? $token : $fallback;
 }
 
 # One Content-Security-Policy for the app's own HTML pages, installed by an
@@ -160,6 +196,226 @@ sub apply_hsts {
 	return 1;
 }
 
+sub static_gzip_type {
+	my ($type) = @_;
+	return 0 unless defined $type && length $type;
+	$type = lc $type;
+	$type =~ s/;.*//s;
+	$type =~ s/\s+//g;
+	return $STATIC_GZIP_TYPE{$type} ? 1 : 0;
+}
+
+# The sidecar contract shared with the staging script: everything after
+# `public/` mirrors under ~/.president/asset_gz with `.gz` appended, so
+# public/css/manager.css is <home>/.president/asset_gz/css/manager.css.gz.
+# The app never writes one; a missing sidecar just means compress here.
+sub static_sidecar_path {
+	my ($path, $base) = @_;
+	return undef unless defined $path && length $path;
+	(my $rel = $path) =~ s{\\}{/}g;
+	$rel = $1 if $rel =~ m{(?:^|/)public/(.+)$}s;
+	$rel =~ s{^/+}{};
+	return undef unless length $rel;
+	unless (defined $base) {
+		$base = eval { subs::home('~/.president/asset_gz') };
+		return undef unless defined $base && length $base;
+	}
+	$base =~ s{/+$}{};
+	return "$base/$rel.gz";
+}
+
+sub _slurp_raw {
+	my ($path) = @_;
+	open my $fh, '<:raw', $path or return undef;
+	local $/;
+	my $bytes = <$fh>;
+	close $fh;
+	return $bytes;
+}
+
+sub _gzip_bytes {
+	my ($bytes) = @_;
+	return undef unless defined $bytes;
+	my $out = '';
+	my $ok = eval {
+		require IO::Compress::Gzip;
+		IO::Compress::Gzip::gzip(\$bytes => \$out);
+	};
+	return undef unless $ok && length $out;
+	return $out;
+}
+
+# Compress a static css/js/svg from public, or serve its sidecar. Returns 1
+# when the response was gzipped. Cache-Control is set for every such file
+# response, compressed or not: asset URLs will carry a content token, so
+# revalidation must stay guaranteed and a stale sidecar can never pin old
+# bytes.
+sub compress_public_asset {
+	my ($c, $res, $asset, $type) = @_;
+	return 0 unless static_gzip_type($type);
+	my $path = $asset->path;
+	return 0 unless defined $path && length $path;
+	my $home = eval { $c->app->home };
+	return 0 unless $home && $home->can('rel_file');
+
+	require File::Spec;
+	my $public = File::Spec->canonpath(File::Spec->rel2abs($home->rel_file('public')->to_string));
+	my $source = File::Spec->canonpath(File::Spec->rel2abs($path));
+	return 0 unless $source eq $public || index($source, "$public/") == 0;
+
+	my $headers = $res->headers;
+	$headers->cache_control('no-cache, must-revalidate');
+
+	my $req = $c->req;
+	return 0 unless uc($req->method // '') eq 'GET';
+	return 0 unless ($res->code // 0) == 200;
+	return 0 if defined $req->headers->range && length $req->headers->range;
+	return 0 if defined $headers->content_encoding && length $headers->content_encoding;
+	return 0 unless gzip_accepted($req->headers->accept_encoding);
+
+	my ($size, $mtime) = (stat $source)[7,9];
+	return 0 unless defined $size;
+
+	my $bytes;
+	my $sidecar = static_sidecar_path($source);
+	if (defined $sidecar && -f $sidecar) {
+		my ($side_size, $side_mtime) = (stat $sidecar)[7,9];
+		if (defined $side_size && $side_size > 0
+			&& defined $side_mtime && defined $mtime && $side_mtime >= $mtime) {
+			$bytes = _slurp_raw($sidecar);
+		}
+	}
+	unless (defined $bytes && length $bytes) {
+		my $key = "$source:$mtime:$size";
+		$bytes = $STATIC_GZIP_CACHE{$key};
+		unless (defined $bytes && length $bytes) {
+			my $raw = _slurp_raw($source);
+			return 0 unless defined $raw;
+			$bytes = _gzip_bytes($raw);
+			return 0 unless defined $bytes && length $bytes;
+			# A long-lived worker outlives many asset builds; the memo is a cache,
+			# so dropping it is always safe and keeps memory bounded.
+			%STATIC_GZIP_CACHE = () if keys(%STATIC_GZIP_CACHE) > 512;
+			$STATIC_GZIP_CACHE{$key} = $bytes;
+		}
+	}
+	return 0 unless defined $bytes && length $bytes;
+
+	$headers->content_encoding('gzip');
+	$headers->vary('Accept-Encoding');
+	$headers->remove('Content-Length');
+	$res->body($bytes);
+	return 1;
+}
+
+# One after_dispatch hook compresses the finished response: rendered HTML and
+# JSON come from a Mojo::Asset::Memory, static css/js/svg from a
+# Mojo::Asset::File. A second hook would make the order matter.
+sub install_response_compression {
+	my ($app) = @_;
+	$app->hook(after_dispatch => sub {
+		my $c = shift;
+		my $res = $c->res;
+		my $headers = $res->headers;
+		my $type = $headers->content_type;
+		return unless gzip_type_ok($type);
+		# $res->body would slurp a file asset; static media stays as it is.
+		my $content = $res->content;
+		my $asset = $content->isa('Mojo::Content::Single') ? $content->asset : undef;
+		return unless $asset;
+		if ($asset->isa('Mojo::Asset::Memory')) {
+			my $gzipped = gzip_body_for(
+				$c->req->headers->accept_encoding,
+				$res->code, $type, $headers->content_encoding,
+				$asset->slurp, $c->req->method,
+			);
+			return unless defined $gzipped;
+			$headers->content_encoding('gzip');
+			$headers->vary('Accept-Encoding');
+			$headers->remove('Content-Length');
+			$res->body($gzipped);
+			return;
+		}
+		if ($asset->isa('Mojo::Asset::File')) {
+			compress_public_asset($c, $res, $asset, $type);
+			return;
+		}
+		return;
+	});
+}
+
+# Slow-request threshold in milliseconds, read per request so a running worker
+# follows an edited environment without a restart. Unset/empty => 250; `0`
+# logs every request; a negative value disables the hook.
+sub slow_request_threshold_ms {
+	my ($value) = @_;
+	$value = $ENV{'JAWNOS_SLOW_REQUEST_MS'} unless defined $value;
+	return 250 unless defined $value && length $value;
+	return 250 unless $value =~ /\A-?[0-9]+\z/;
+	return $value + 0;
+}
+
+# One line, path only: the query string can hold a ticket token, and headers,
+# cookies or parameters never belong in a log.
+sub slow_request_line {
+	my ($ms, $method, $path, $status) = @_;
+	my $rounded = int(($ms // 0) + 0.5);
+	$rounded = 0 if $rounded < 0;
+	$method = '-' unless defined $method && length $method;
+	$path = '/' unless defined $path && length $path;
+	$status = 0 unless defined $status;
+	return "slow request ms=$rounded method=$method path=$path status=$status";
+}
+
+sub slow_request_logger {
+	my ($c) = @_;
+	no warnings 'once';	# $Manager::log is declared in Manager.pm
+	my $log = $Manager::log;
+	return $log if ref $log && $log->can('warn');
+	my $app = eval { $c->app };
+	return $app->log if $app && $app->can('log');
+	return undef;
+}
+
+sub _is_websocket_request {
+	my ($c) = @_;
+	my $tx = eval { $c->tx };
+	return 1 if $tx && $tx->can('is_websocket') && $tx->is_websocket;
+	my $req = eval { $c->req };
+	return 1 if $req && $req->can('is_websocket') && $req->is_websocket;
+	return 0;
+}
+
+# Time dispatch and log the ones over the threshold. The response is untouched
+# and an exception is rethrown after it has been timed.
+sub install_slow_request_hook {
+	my ($app) = @_;
+	$app->hook(around_dispatch => sub {
+		my ($next, $c) = @_;
+		my $dispatch = $next || sub { $c->app->dispatch($c) };
+		# A WebSocket's dispatch returns when the handshake opens; timing it
+		# would measure the socket's lifetime, not the request.
+		return $dispatch->() if _is_websocket_request($c);
+		my $threshold = slow_request_threshold_ms();
+		return $dispatch->() if $threshold < 0;
+
+		my $start = Time::HiRes::time();
+		my $ok = eval { $dispatch->(); 1 };
+		my $error = $@;
+		my $ms = (Time::HiRes::time() - $start) * 1000;
+		if ($ms >= $threshold) {
+			my $req = $c->req;
+			my $path = eval { $req->url->path->to_string };
+			$path = '/' unless defined $path && length $path;
+			my $status = $c->res ? $c->res->code : undef;
+			my $log = slow_request_logger($c);
+			$log->warn(slow_request_line($ms, $req->method, $path, $status)) if $log;
+		}
+		die $error unless $ok;
+		return;
+	});
+}
+
 sub startup {
 	my $self = shift;
 
@@ -210,31 +466,24 @@ sub startup {
 	$self->hook(before_dispatch => sub {
 		$SIG{TTIN} = 'IGNORE';
 		$SIG{TTOU} = 'IGNORE';
+		my $c = shift;
+		# What every layout appends to an asset URL. A stash key is what makes
+		# the content token available to the template; the bundle itself stays
+		# tokenless and revalidates on its content ETag.
+		{
+			no warnings 'once';
+			$c->stash(asset_version => $Manager::asset_version // $Manager::random_caching_string // '');
+		}
 	});
 
 	# after_dispatch sees the finished response exactly once, just before it is
-	# written, which is the only place every route's HTML, JSON and CSS meets.
-	$self->hook(after_dispatch => sub {
-		my $c = shift;
-		my $res = $c->res;
-		my $headers = $res->headers;
-		my $type = $headers->content_type;
-		return unless gzip_type_ok($type);
-		# $res->body would slurp a file asset; static media stays as it is.
-		my $content = $res->content;
-		my $asset = $content->isa('Mojo::Content::Single') ? $content->asset : undef;
-		return unless $asset && $asset->isa('Mojo::Asset::Memory');
-		my $gzipped = gzip_body_for(
-			$c->req->headers->accept_encoding,
-			$res->code, $type, $headers->content_encoding,
-			$asset->slurp, $c->req->method,
-		);
-		return unless defined $gzipped;
-		$headers->content_encoding('gzip');
-		$headers->vary('Accept-Encoding');
-		$headers->remove('Content-Length');
-		$res->body($gzipped);
-	});
+	# written, which is the only place every route's HTML, JSON, CSS and static
+	# file meets.
+	install_response_compression($self);
+
+	# around_dispatch is the only place with both ends of a request, so the
+	# slow-request line is timed here rather than in each route.
+	install_slow_request_hook($self);
 
 	return $self;
 }

@@ -177,6 +177,27 @@ sub git_watcher_check {
 			}
 		}
 	}
+	# The first page load after a pull used to pay for three things a browser does
+	# not need to wait on: the stylesheet/script gzip sidecars, the `?string=`
+	# content token (so an update that changes no asset keeps the browser's copy),
+	# and the minified core bundle. Do them here, before the restart below, so the
+	# first request meets a warm tree. Best effort: a tree without the scripts
+	# keeps the app's own on-demand gzip and build, and a failure is logged rather
+	# than allowed to stop the pull.
+	foreach my $asset_script ( './scripts/compress_assets.pl', './scripts/prebuild_bundle.pl' ) {
+		next unless -f $asset_script;
+		my $asset_pid = open(my $asset_fh, '-|', $^X, $asset_script, '--if-stale');
+		next unless $asset_pid;
+		my @asset_out = <$asset_fh>;
+		close $asset_fh;
+		my ($asset_line) = reverse grep { /\S/ } @asset_out;
+		if ($subs::logfile && defined $asset_line) {
+			chomp $asset_line;
+			open(my $fh, '>>', $subs::logfile);
+			print $fh &subs::rightNow() . " assets: $asset_line\n";
+			close $fh;
+		}
+	}
 	my $after_commit = `git rev-parse --short HEAD 2>/dev/null`;
 	chomp $after_commit;
 	my $from = substr($before, 0, 10);

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/js_misc.pm lib/JawnOS/Controller/manager_misc7.pm lib/JawnOS/Domain/Calendar.pm lib/JawnOS/Manager/Part21.pm public/js/manager/websocket/00_console_router.js
+# tests-for: lib/JawnOS/Controller/js_misc.pm lib/JawnOS/Controller/manager_misc7.pm lib/JawnOS/Domain/Calendar.pm lib/JawnOS/Manager/Part08.pm lib/JawnOS/Manager/Part21.pm public/js/manager/websocket/00_console_router.js
 # covers:    source=ws is the headless/automation read.
 
 use strict;
@@ -43,6 +43,8 @@ unlike($app_action // '', qr/js_minify\(/, 'a lazy app chunk is not minified on 
 my ($layout_action) = $js_misc =~ /sub action_7409 \{(.*?)\n\}/s;
 ok(defined $layout_action, 'the layout chunk action is found');
 like($layout_action // '', qr/\$body = js_minify\(\$raw\);/, 'the layout chunk is minified');
-like($js_misc, qr/content_encoding\('gzip'\)/, 'chunks still gzip on the wire');
+like($js_misc, qr/manager_asset_serve\(/, 'chunks go through the shared cache/gzip helper');
+like(read_file("$root/lib/JawnOS/Manager/Part08.pm"), qr/content_encoding\('gzip'\)/,
+	'and that helper still gzips on the wire');
 
 done_testing();

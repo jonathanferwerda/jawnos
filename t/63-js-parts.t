@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/js_misc.pm lib/JawnOS/Domain/Format.pm lib/JawnOS/Manager.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes/js_misc.pm public/js/manager/ public/js/universal.js templates/
+# tests-for: lib/JawnOS/Controller/js_misc.pm lib/JawnOS/Domain/Format.pm lib/JawnOS/Manager.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Manager/Part08.pm lib/JawnOS/Routes/js_misc.pm public/js/manager/ public/js/universal.js templates/
 # covers:    A big browser script keeps its old path as an index (its first part) and puts the rest in a folder of the same...
 
 use strict;
@@ -329,7 +329,7 @@ like($lazy, qr/trigger\('click'\)/, 'the click is replayed after the chunk');
 like($lazy, qr/appWindowOpener\(app, Date\.now\(\)/, 'a re-rendered menu falls back to the opener');
 like($lazy, qr/window\[name\] = stub/, 'entry functions get a loading stub');
 like($lazy, qr/function jawnosLoadLayout\(/, 'the loader defines the layout chunk too');
-like($lazy, qr{/js/manager/layout\.js\?string=}, 'the layout chunk asks its own route');
+like($lazy, qr{script\.src = '/js/manager/layout\.js';}, 'the layout chunk asks its own route, tokenless for the content ETag');
 like($lazy, qr/layout != 'desk'/, 'the desk asks for no layout chunk');
 like($lazy, qr/window\.calculator = wrapper/, 'the first calculator draw waits for the chunk');
 
@@ -339,7 +339,9 @@ like($js_misc, qr/sub action_7408/, 'the chunk action exists');
 like($js_misc, qr/sub action_7409/, 'the layout chunk action exists');
 like($js_misc, qr/\@manager_layout_files/, 'the layout chunk is built from the printer list');
 like($js_misc, qr/js_minify\(\$raw\)/, 'the layout chunk is minified');
-like($js_misc, qr/content_encoding\('gzip'\)/, 'the bundle is gzipped when asked');
+like($js_misc, qr/manager_asset_serve\(/, 'the bundle goes through the shared cache/gzip helper');
+like(read_file("$root/lib/JawnOS/Manager/Part08.pm"), qr/content_encoding\('gzip'\)/,
+	'and that helper gzips when asked');
 my $routes = read_file("$root/lib/JawnOS/Routes/js_misc.pm");
 like($routes, qr{'/js/manager/app\.js'.*action_7408}s, 'the chunk route is registered');
 like($routes, qr{'/js/manager/layout\.js'.*action_7409}s, 'the layout chunk route is registered');

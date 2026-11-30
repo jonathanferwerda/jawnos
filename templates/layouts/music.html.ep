@@ -8,18 +8,18 @@
 		<script src="/js/jquery.js"></script>
 		<%# universal.js is an index plus public/js/universal/ parts; expand both %>
 		<% for my $script (&subs::js_script_urls('public/js/universal.js')) { %>
-			<script src="<%= $script %>?string=<%= $string %>"></script>
+			<script src="<%= $script %>?string=<%= $c->stash('asset_version') || $string %>"></script>
 		<% } %>
 		<script src="/js/jquery-ui.js"></script>
 		<script src="/js/numeral.min.js"></script>
 		<% if ($window_maker ne 'yes') { %>
-			<script src="/js/manager.js?string=<%= $string %>"></script>
+			<script src="/js/manager.js?string=<%= $c->stash('asset_version') || $string %>"></script>
 			<%# the shared control/panel rules: without universal.css this standalone
 			    page left every input and select on the browser's white face while
 			    the theme ink was light %>
-			<link rel="stylesheet" href="/css/universal.css?string=<%= $string %>" />
-			<link rel="stylesheet" href="/css/manager.css?string=<%= $string %>" />
-			<link rel="stylesheet" href="/css/music.css?string=<%= $string %>" />
+			<link rel="stylesheet" href="/css/universal.css?string=<%= $c->stash('asset_version') || $string %>" />
+			<link rel="stylesheet" href="/css/manager.css?string=<%= $c->stash('asset_version') || $string %>" />
+			<link rel="stylesheet" href="/css/music.css?string=<%= $c->stash('asset_version') || $string %>" />
 
 		<% } %>
 			

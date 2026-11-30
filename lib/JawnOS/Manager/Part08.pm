@@ -60,7 +60,7 @@ use Minion;
 use IPC::Open2 qw(open2);
 use IO::Compress::Gzip qw(gzip $GzipError);
 
-our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, @manager_core_files, %manager_app_scripts, %manager_app_entry, %manager_toggle_apps, $manager_bundle_cache, %manager_chunk_cache, %manager_gzip_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
+our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, @manager_core_files, %manager_app_scripts, %manager_app_entry, %manager_toggle_apps, $manager_bundle_cache, %manager_chunk_cache, %manager_gzip_cache, $js_minifier, $js_minifier_warned, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
 
 sub store_printer($data) {
 	my $type = $data->{'type'};
@@ -283,7 +283,8 @@ sub editor_maker($c) {
 # disk (keyed by the source signature) means terser runs once per code change for
 # the whole machine, and every other worker just reads the file.
 sub manager_bundle_paths {
-	my $dir = &subs::home('~/.president');
+	my ($dir) = @_;
+	$dir = &subs::home('~/.president') unless defined $dir && length $dir;
 	unless (-d $dir) {
 		eval { require File::Path; File::Path::make_path($dir); };
 	}
@@ -295,14 +296,226 @@ sub manager_bundle_paths {
 # and memoised the same way; the key is the digest of the file list so two apps
 # that share the synth do not fight over one cache file.
 sub manager_chunk_paths {
-	my ($key) = @_;
+	my ($key, $dir) = @_;
 	$key =~ s/[^A-Za-z0-9_.-]+/_/g;
-	my $dir = &subs::home('~/.president');
+	$dir = &subs::home('~/.president') unless defined $dir && length $dir;
 	unless (-d $dir) {
 		eval { require File::Path; File::Path::make_path($dir); };
 	}
 	$dir = '/tmp' unless -d $dir;
 	return ($dir . '/manager_app_' . $key . '.js', $dir . '/manager_app_' . $key . '.sig');
+}
+
+# --- the bundle/chunk cache on disk -----------------------------------------
+# The signature file has two lines: the source stat signature (path:mtime:size)
+# and the md5 of the built body. The first line says "these sources produced the
+# payload"; the second gives the payload's identity, so the ETag can survive a
+# checkout that only moves mtimes. An older one-line sig is read as before and
+# rewritten with its hash the next time the payload is loaded.
+sub manager_sig_read {
+	my ($sigpath) = @_;
+	return ('', '') unless defined $sigpath && -s $sigpath;
+	my $text = eval { read_file($sigpath) } // '';
+	return ('', '') unless length $text;
+	$text =~ s/\s+\z//;
+	my ($sig, $hash) = split /\n/, $text, 2;
+	return (defined $sig ? $sig : '', defined $hash ? $hash : '');
+}
+
+sub manager_sig_write {
+	my ($sigpath, $sig, $hash) = @_;
+	eval {
+		my $tmp = $sigpath . '.' . $$ . '.tmp';
+		write_file($tmp, $sig . "\n" . $hash . "\n");
+		rename($tmp, $sigpath) or die "rename $tmp: $!";
+	};
+	return $hash;
+}
+
+# The gzip body is worth keeping across workers too: re-gzipping a cold bundle
+# costs about a second, and every recycled worker paid it again. The sidecar is
+# only trusted when its own tiny sig file names the current stat signature.
+sub manager_gzip_sidecar_read {
+	my ($path, $sig) = @_;
+	my $gzpath = $path . '.gz';
+	my $gzsig  = $gzpath . '.sig';
+	return undef unless -s $gzpath && -s $gzsig;
+	my ($stored) = manager_sig_read($gzsig);
+	return undef unless $stored eq $sig;
+	return eval { read_file($gzpath) };
+}
+
+sub manager_gzip_sidecar_write {
+	my ($path, $sig, $gz) = @_;
+	return unless defined $gz && length $gz;
+	my $gzpath = $path . '.gz';
+	my $gzsig  = $gzpath . '.sig';
+	eval {
+		my $tmp = $gzpath . '.' . $$ . '.tmp';
+		write_file($tmp, $gz);
+		rename($tmp, $gzpath) or die "rename $tmp: $!";
+		my $sigtmp = $gzsig . '.' . $$ . '.tmp';
+		write_file($sigtmp, $sig . "\n");
+		rename($sigtmp, $gzsig) or die "rename $sigtmp: $!";
+	};
+	return;
+}
+
+sub manager_asset_etag {
+	my ($hash, $gzip) = @_;
+	return '"' . md5_sum(($hash // '') . ($gzip ? ':gzip' : '')) . '"';
+}
+
+# Write the payload, then its signature, then the gzip sidecar. Payload first
+# means a reader that matches the signature is guaranteed the matching bytes; a
+# lost race just rebuilds.
+sub manager_asset_write {
+	my ($path, $sigpath, $sig, $body) = @_;
+	my $hash = md5_sum($body);
+	eval {
+		my $tmp = $path . '.' . $$ . '.tmp';
+		write_file($tmp, $body);
+		rename($tmp, $path) or die "rename $tmp: $!";
+		manager_sig_write($sigpath, $sig, $hash);
+	};
+	my $gz = js_gzip_body($body);
+	manager_gzip_sidecar_write($path, $sig, $gz) if length $gz;
+	return $hash;
+}
+
+sub manager_asset_headers {
+	my ($c, $etag) = @_;
+	$c->res->headers->etag($etag);
+	$c->res->headers->cache_control('no-cache, max-age=0, must-revalidate');
+	$c->res->headers->content_type('application/javascript');
+	$c->res->headers->vary('Accept-Encoding');
+	return;
+}
+
+# Serve one built JavaScript asset: the per-process memo, then the disk cache,
+# then the builder. The content hash in the sig file is the validator, so a
+# matching If-None-Match is answered from two small files without reading the
+# payload. `memo` is the entry this process holds for the same signature.
+sub manager_asset_serve {
+	my ($c, $opt) = @_;
+	my $sig = $opt->{'sig'};
+	my ($path, $sigpath) = @{ $opt->{'paths'} };
+	my $build = $opt->{'build'};
+	my $memo = $opt->{'memo'};
+	$memo = undef unless $memo && ref($memo) eq 'HASH' && ($memo->{'sig'} // '') eq $sig;
+
+	my $gzip = (($c->req->headers->accept_encoding // '') =~ /\bgzip\b/) ? 1 : 0;
+	my ($stored_sig, $stored_hash) = manager_sig_read($sigpath);
+
+	my $body = $memo ? $memo->{'body'} : undef;
+	my $hash = $memo ? $memo->{'hash'} : undef;
+	$hash = $stored_hash if !defined $hash && $stored_sig eq $sig && length $stored_hash;
+	$hash = md5_sum($body) if !defined $hash && defined $body;
+
+	my ($etag, $checked);
+	$checked = 0;
+	if (defined $hash && length $hash) {
+		$etag = manager_asset_etag($hash, $gzip);
+		manager_asset_headers($c, $etag);
+		$checked = 1;
+		if (($c->req->headers->if_none_match // '') =~ /\Q$etag\E/) {
+			$c->res->headers->content_encoding('gzip') if $gzip;
+			$c->res->code(304);
+			$c->res->body('');
+			return (304, $memo || { sig => $sig, hash => $hash });
+		}
+	}
+
+	my $plain;
+	if (defined $body) {
+		$plain = $body;
+	}
+	else {
+		$plain = eval { read_file($path) } if $stored_sig eq $sig;
+		if (!defined $plain || !length $plain) {
+			my ($built, $built_hash) = $build->();
+			$plain = $built;
+			$built_hash = manager_asset_write($path, $sigpath, $sig, $plain)
+				unless defined $built_hash;
+			$hash = $built_hash;
+			$checked = 0;
+		}
+		elsif (!defined $hash || !length $hash) {
+			# One-line sig from before the content hash existed: the payload is
+			# still valid, so record its hash (once) instead of rebuilding.
+			$hash = md5_sum($plain);
+			manager_sig_write($sigpath, $sig, $hash);
+			$checked = 0;
+		}
+	}
+
+	unless ($checked) {
+		$etag = manager_asset_etag($hash, $gzip);
+		manager_asset_headers($c, $etag);
+		if (($c->req->headers->if_none_match // '') =~ /\Q$etag\E/) {
+			$c->res->headers->content_encoding('gzip') if $gzip;
+			$c->res->code(304);
+			$c->res->body('');
+			return (304, { sig => $sig, body => $plain, hash => $hash });
+		}
+	}
+
+	my $gz = $memo ? $memo->{'gz'} : undef;
+	if ($gzip) {
+		$gz = manager_gzip_sidecar_read($path, $sig) unless defined $gz && length $gz;
+		if (!defined $gz || !length $gz) {
+			$gz = js_gzip_body($plain);
+			manager_gzip_sidecar_write($path, $sig, $gz) if length $gz;
+		}
+	}
+
+	my $send = ($gzip && defined $gz && length $gz) ? $gz : $plain;
+	$c->res->headers->content_encoding('gzip') if $gzip && defined $gz && length $gz;
+	$c->res->body($send);
+	return (200, { sig => $sig, body => $plain, hash => $hash, gz => $gz });
+}
+
+# Build the core bundle from @manager_core_files (same list and order as the
+# route) and persist the payload, its two-line signature and the gzip sidecar.
+# The route and scripts/prebuild_bundle.pl both call this, so a pull builds the
+# bundle once instead of on the first request that lands on a cold worker.
+sub manager_bundle_signature {
+	my $dir = 'public';
+	my $sig = '';
+	my @bundle;
+	my %bundled;
+	foreach my $rel (@manager_core_files) {
+		foreach my $file (&subs::js_part_files($dir . $rel)) {
+			next if $bundled{$file}++;
+			push @bundle, $file;
+			my @st = stat($file);
+			$sig .= $file . ':' . ($st[9] // 0) . ':' . ($st[7] // 0) . ';';
+		}
+	}
+	return ($sig, \@bundle);
+}
+
+sub manager_bundle_prepare {
+	my ($opt) = @_;
+	$opt ||= {};
+	my ($sig, $files);
+	if (defined $opt->{'sig'} && defined $opt->{'files'}) {
+		$sig   = $opt->{'sig'};
+		$files = $opt->{'files'};
+	}
+	else {
+		($sig, $files) = manager_bundle_signature();
+	}
+	my ($path, $sigpath) = manager_bundle_paths($opt->{'cache_dir'});
+	my $raw = '';
+	foreach my $file (@$files) {
+		my $src = eval { read_file($file) } // '';
+		(my $label = $file) =~ s{^public}{};
+		$raw .= "\n;/* $label */\n" . $src . "\n;\n";
+	}
+	my $built = js_minify($raw);
+	my $hash = manager_asset_write($path, $sigpath, $sig, $built);
+	return ($built, $sig, $hash);
 }
 
 # The browser asks for gzip on every request. The bundle is ~1.5 MB of JS before
@@ -335,6 +548,11 @@ sub js_minifier_command {
 			$c = $found;
 		}
 		return $js_minifier = $c if `$c --version 2>/dev/null` =~ /terser/i;
+	}
+	unless ($js_minifier_warned) {
+		$js_minifier_warned = 1;
+		$log->warn('no JS minifier found; serving the unminified bundle (set JAWN_JS_MINIFIER or install terser)')
+			if $log;
 	}
 	return $js_minifier = '';
 }

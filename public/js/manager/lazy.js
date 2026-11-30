@@ -71,7 +71,9 @@ function jawnosLoadPump() {
 	jawnos_load_busy = true;
 	var key = need.join(',');
 	var script = document.createElement('script');
-	script.src = '/js/manager/app.js?files=' + encodeURIComponent(key) + '&string=' + encodeURIComponent(window.jawnos_version || '');
+	// No version token: the chunk route's ETag is a content hash, so an
+	// unchanged chunk revalidates to a 304 and a changed one downloads.
+	script.src = '/js/manager/app.js?files=' + encodeURIComponent(key);
 	script.async = true;
 	script.onload = function () {
 		for (var i = 0; i < need.length; i++) { jawnos_loaded_scripts[need[i]] = 1; }
@@ -125,7 +127,7 @@ function jawnosLoadLayout(callback) {
 	if (jawnos_layout_busy) { return; }
 	jawnos_layout_busy = true;
 	var script = document.createElement('script');
-	script.src = '/js/manager/layout.js?string=' + encodeURIComponent(window.jawnos_version || '');
+	script.src = '/js/manager/layout.js';
 	script.async = true;
 	script.onload = function () {
 		jawnos_layout_loaded = true;
