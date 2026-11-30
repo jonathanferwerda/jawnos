@@ -260,17 +260,17 @@ impl ProgramMixer {
     /// (`offset = 0`, `reanchor = false`), so the next frame carries the
     /// source's own `pts` rather than continuing from the old cursor. The
     /// switch in flight belongs to the old position, so it is discarded.
-    	pub(crate) fn seek_to(&mut self, pts_ns: i64) -> Result<(), crate::SourceError> {
-    		// Move the program first: a source that cannot seek leaves the queued
-    		// switch and the running transition exactly as they were.
-    		self.program.source.seek_to(pts_ns)?;
-    		self.pending_cut = None;
-    		self.transition = None;
-    		self.program.offset = 0;
-    		self.program.reanchor = false;
-    		self.cursor = None;
-    		Ok(())
-    	}
+    pub(crate) fn seek_to(&mut self, pts_ns: i64) -> Result<(), crate::SourceError> {
+        // Move the program first: a source that cannot seek leaves the queued
+        // switch and the running transition exactly as they were.
+        self.program.source.seek_to(pts_ns)?;
+        self.pending_cut = None;
+        self.transition = None;
+        self.program.offset = 0;
+        self.program.reanchor = false;
+        self.cursor = None;
+        Ok(())
+    }
 
     /// Pull the next program frame, applying a queued cut or running a
     /// transition. `Ok(None)` means the program ended.
