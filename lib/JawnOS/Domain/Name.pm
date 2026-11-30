@@ -836,8 +836,12 @@ sub setting_grabber {
 	# that is not like this one can carry a path this platform cannot use - an
 	# Android /sdcard path on a laptop - so hand the caller the conventional local
 	# folder instead of a path that would fail on every capture. A path this
-	# machine can use is returned untouched.
-	if (($app // '') eq 'misc' && &subs::folder_location_setting($settings->{'setting'} // '')) {
+	# machine can use is returned untouched. Match the name here rather than
+	# calling the File helper: setting_grabber is used while tests hold local
+	# cache mocks, and loading the File domain on every misc setting would
+	# redefine those globs after the mock. The helper keeps the same list.
+	if (($app // '') eq 'misc'
+		&& ($settings->{'setting'} // '') =~ /^(?:photo|video|rec|music|document|scan|download)_location$/) {
 		$returner = &subs::folder_location($settings->{'setting'}, $returner);
 	}
 	if (defined $settings->{'setting'} && $settings->{'setting'} eq 'colour' && !$settings->{'benign'}) {
