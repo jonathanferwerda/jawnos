@@ -656,6 +656,16 @@ sub ai_trial_exhausted {
 	return $body =~ /AllocationQuota\.FreeTierOnly/i ? 1 : 0;
 }
 
+# The context window a model is given. A local model keeps the modest default:
+# a 1M window would exhaust the machine's memory. A cloud model runs on Ollama's
+# hardware and advertises a 1M window, so a long agent turn is not cut to 32K.
+# A cloud id is ":cloud" or a dated snapshot such as ":1017-cloud".
+sub ai_ollama_num_ctx {
+	my ($model) = @_;
+	return 1000000 if defined $model && $model =~ /:[\w.-]*cloud\b/i;
+	return 32768;
+}
+
 sub ai_chat_raw {
 	my ($model, $messages, $thinking, $role, $opt) = @_;
 	my @key_settings = &subs::ai_key_settings();
@@ -699,7 +709,7 @@ sub ai_chat_raw {
 		my $level = &ai_thinking_level($thinking);
 		my $nproc = 4;
 		if (open(my $fh, "-|", "nproc")) { $nproc = <$fh>; chomp($nproc); close($fh); }
-		my $rp = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0, options => { num_thread => $nproc - 2, num_ctx => 32768 } };
+		my $rp = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0, options => { num_thread => $nproc - 2, num_ctx => &ai_ollama_num_ctx($real) } };
 		$rp->{'think'} = ($level eq 'max' ? 'high' : $level) if length $level && &ai_model_thinks($real);
 		my $rres = eval { $pua->inactivity_timeout(600)->post($p->{'manager'} . '/manager/ollama_chat?signatorial=' . $me => json => $rp)->result };
 		return (undef, 'could not reach ' . $device . ': ' . ($@ || 'no answer')) unless $rres && $rres->is_success;
@@ -742,7 +752,7 @@ sub ai_chat_raw {
 		$headers = { 'Authorization' => 'Bearer ' . $secret->($settings->{'ollama_key'}), 'Content-Type' => 'application/json' };
 		my $nproc = 4;
 		if (open(my $fh, "-|", "nproc")) { $nproc = <$fh>; chomp($nproc); close($fh); }
-		$payload = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0, options => { num_thread => $nproc - 2, num_ctx => 32768 } };
+		$payload = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0, options => { num_thread => $nproc - 2, num_ctx => &ai_ollama_num_ctx($real) } };
 	}
 	else {
 		# the OpenAI-compatible crowd: openai, xai, mistral, groq, openrouter, deepseek, opencode, alibaba
