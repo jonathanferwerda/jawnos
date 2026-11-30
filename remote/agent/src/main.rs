@@ -1,0 +1,494 @@
+//! `remote-agent` — the JawnOS remote desktop endpoint (v1, Windows first).
+//!
+//! `--check` is the offline half: it prints the hello, the picture header and a
+//! validated input batch without opening a socket or injecting anything.
+//! `--serve` dials the viewer, sends hello, waits for welcome, sends one framed
+//! JPEG if asked, then applies input batches until stop.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::Message;
+
+use remote_agent::protocol::{
+    build_frame, frame_header_hex, looks_like_jpeg, parse_batch, AgentInfo, BatchError, Hello,
+    InputEvent, Screen, Welcome, FRAME_MAGIC, MAX_PICTURE_BYTES,
+};
+
+#[cfg(windows)]
+use remote_agent::windows::Injector;
+
+/// A build for a non-Windows host still checks and still speaks the wire; it
+/// simply cannot put a key down. The endpoint itself is a Windows binary.
+#[cfg(not(windows))]
+struct Injector;
+
+#[cfg(not(windows))]
+impl Injector {
+    fn new() -> Self {
+        Self
+    }
+
+    fn apply(&mut self, _event: &InputEvent) {}
+
+    fn release(&mut self) {}
+}
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+const CHECK_BATCH: &str = r#"{"type":"input","events":[
+  {"t":"move","x":0.5,"y":0.25},
+  {"t":"button","b":"left","d":1},
+  {"t":"button","b":"left","d":0},
+  {"t":"type","s":"hello"},
+  {"t":"key","k":"ctrl+v"}
+]}"#;
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("remote-agent: {message}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
+    let args = Args::parse(std::env::args().skip(1))?;
+    if args.help {
+        print!("{}", usage());
+        return Ok(());
+    }
+    if args.check {
+        return run_check();
+    }
+    if !args.serve {
+        print!("{}", usage());
+        return Err("no mode given: use --check or --serve".to_string());
+    }
+
+    let url = args.url.ok_or("--serve needs --url <ws-url>")?;
+    let grant = args.grant.ok_or("--serve needs --grant <token>")?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("tokio runtime: {error}"))?;
+    runtime.block_on(serve(url, grant, args.jpeg))
+}
+
+fn usage() -> &'static str {
+    "usage:\n\
+     \x20 remote-agent --check\n\
+     \x20 remote-agent --serve --url <wss://…> --grant <token> [--jpeg <path>]\n"
+}
+
+// ------------------------------------------------------------------- --check
+
+fn run_check() -> Result<(), String> {
+    let hello = hello_for("check-agent", 1920, 1080);
+    let hello_json =
+        serde_json::to_string(&hello).map_err(|error| format!("hello JSON: {error}"))?;
+    println!("hello {hello_json}");
+    println!("header {}", frame_header_hex(12.5, 2));
+
+    let events = parse_batch(CHECK_BATCH).map_err(|error| format!("sample batch: {error}"))?;
+    let normalized =
+        serde_json::to_string(&events).map_err(|error| format!("batch JSON: {error}"))?;
+    println!("input {} events ok {normalized}", events.len());
+    Ok(())
+}
+
+fn hello_for(name: &str, w: u32, h: u32) -> Hello {
+    Hello::new(
+        AgentInfo {
+            id: agent_id(name),
+            name: name.to_string(),
+            os: "windows".to_string(),
+            arch: std::env::consts::ARCH.to_string(),
+        },
+        Screen::new(w, h),
+        15,
+    )
+}
+
+/// A stable-looking agent id without storing state: the same machine name maps
+/// to the same id. The viewer treats it as opaque; it is not a secret.
+fn agent_id(seed: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    seed.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn machine_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "jawnos-agent".to_string())
+}
+
+#[cfg(windows)]
+fn screen_size() -> (u32, u32) {
+    remote_agent::windows::screen_size()
+}
+
+#[cfg(not(windows))]
+fn screen_size() -> (u32, u32) {
+    (1920, 1080)
+}
+
+// ------------------------------------------------------------------- --serve
+
+async fn serve(url: String, grant: String, jpeg: Option<PathBuf>) -> Result<(), String> {
+    #[cfg(windows)]
+    remote_agent::windows::make_dpi_aware();
+    require_tls_for_remote(&url)?;
+    let target = with_grant(&url, &grant);
+
+    let name = machine_name();
+    let (width, height) = screen_size();
+    let hello = hello_for(&name, width, height);
+    let hello_json =
+        serde_json::to_string(&hello).map_err(|error| format!("hello JSON: {error}"))?;
+
+    let started = Instant::now();
+    let (mut socket, _response) = tokio_tungstenite::connect_async(target.as_str())
+        .await
+        .map_err(|error| format!("connect {url}: {error}"))?;
+
+    socket
+        .send(Message::Text(hello_json.into()))
+        .await
+        .map_err(|error| format!("send hello: {error}"))?;
+
+    let welcome = wait_welcome(&mut socket).await?;
+    eprintln!(
+        "remote-agent: session {} — {}x{}, hello fps {}, viewer quality {}",
+        welcome.session, width, height, hello.fps, welcome.quality
+    );
+
+    let mut injector = Injector::new();
+    let seq = 1u32;
+
+    if let Some(path) = jpeg {
+        let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        if bytes.len() > MAX_PICTURE_BYTES {
+            return Err(format!(
+                "{} is {} bytes; the picture cap is {MAX_PICTURE_BYTES}",
+                path.display(),
+                bytes.len()
+            ));
+        }
+        if !looks_like_jpeg(&bytes) {
+            return Err(format!("{} does not start with FF D8 FF", path.display()));
+        }
+        let media = started.elapsed().as_secs_f64();
+        socket
+            .send(Message::binary(build_frame(media, seq, &bytes)))
+            .await
+            .map_err(|error| format!("send picture: {error}"))?;
+        eprintln!(
+            "remote-agent: picture seq={seq} media={media:.3}s {} bytes (magic {FRAME_MAGIC:#010x})",
+            bytes.len()
+        );
+    }
+
+    let stop_reason = loop {
+        let next = tokio::time::timeout(Duration::from_secs(30), socket.next()).await;
+        let message = match next {
+            Err(_) => break "no traffic for 30 s",
+            Ok(None) => break "connection closed",
+            Ok(Some(Err(error))) => return Err(format!("read: {error}")),
+            Ok(Some(Ok(message))) => message,
+        };
+
+        match message {
+            Message::Text(text) => {
+                let value: Value = match serde_json::from_str(&text) {
+                    Ok(value) => value,
+                    Err(_) => continue,
+                };
+                match value["type"].as_str().unwrap_or("") {
+                    "input" => handle_input(&text, &mut socket, &mut injector).await?,
+                    "ping" => {
+                        let at = value.get("at").cloned().unwrap_or(Value::Null);
+                        send_json(&mut socket, json!({"type": "pong", "at": at})).await?;
+                    }
+                    "stop" => {
+                        let _ = send_json(&mut socket, json!({"type": "stop"})).await;
+                        break "stop from viewer";
+                    }
+                    "error" => {
+                        let message = value
+                            .get("message")
+                            .and_then(|message| message.as_str())
+                            .unwrap_or("viewer error");
+                        return Err(format!("viewer: {message}"));
+                    }
+                    // ack, pause, resume and duplicate welcomes do not change
+                    // anything in this slice; the picture is one shot.
+                    _ => {}
+                }
+            }
+            Message::Ping(payload) => {
+                socket
+                    .send(Message::Pong(payload))
+                    .await
+                    .map_err(|error| format!("pong: {error}"))?;
+            }
+            Message::Close(_) => break "viewer closed",
+            _ => {}
+        }
+    };
+
+    injector.release();
+    eprintln!("remote-agent: {stop_reason}");
+    let _ = socket
+        .send(Message::Close(Some(CloseFrame {
+            code: CloseCode::Normal,
+            reason: "stop".into(),
+        })))
+        .await;
+    Ok(())
+}
+
+async fn wait_welcome(socket: &mut Socket) -> Result<Welcome, String> {
+    let welcome = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    let value: Value = serde_json::from_str(&text)
+                        .map_err(|error| format!("handshake JSON: {error}"))?;
+                    match value["type"].as_str().unwrap_or("") {
+                        "welcome" => {
+                            return serde_json::from_value::<Welcome>(value)
+                                .map_err(|error| format!("welcome: {error}"));
+                        }
+                        "error" => {
+                            return Err(format!("viewer refused the session: {text}"));
+                        }
+                        _ => continue,
+                    }
+                }
+                Some(Ok(Message::Ping(payload))) => {
+                    socket
+                        .send(Message::Pong(payload))
+                        .await
+                        .map_err(|error| format!("pong: {error}"))?;
+                }
+                Some(Ok(Message::Close(_))) => {
+                    return Err("viewer closed before welcome".to_string());
+                }
+                Some(Ok(_)) => continue,
+                Some(Err(error)) => return Err(format!("handshake read: {error}")),
+                None => return Err("connection closed before welcome".to_string()),
+            }
+        }
+    })
+    .await
+    .map_err(|_| "no welcome within 10 s".to_string())??;
+    Ok(welcome)
+}
+
+async fn handle_input(
+    text: &str,
+    socket: &mut Socket,
+    injector: &mut Injector,
+) -> Result<(), String> {
+    match parse_batch(text) {
+        Ok(events) => {
+            for event in &events {
+                match event {
+                    InputEvent::ClipboardGet => {
+                        send_json(
+                            socket,
+                            json!({
+                                "type": "clipboard",
+                                "kind": "error",
+                                "error": "clipboard is not available in this build",
+                            }),
+                        )
+                        .await?;
+                    }
+                    InputEvent::ClipboardSet { .. } | InputEvent::Paste { .. } => {
+                        send_json(
+                            socket,
+                            json!({
+                                "type": "error",
+                                "code": "unsupported",
+                                "message": "clipboard is not available in this build",
+                            }),
+                        )
+                        .await?;
+                    }
+                    _ => injector.apply(event),
+                }
+            }
+        }
+        Err(BatchError::TooLarge) | Err(BatchError::TooManyEvents) => {
+            send_json(
+                socket,
+                json!({
+                    "type": "error",
+                    "code": "too_large",
+                    "message": "input batch rejected",
+                }),
+            )
+            .await?;
+        }
+        Err(BatchError::Malformed) => {
+            send_json(
+                socket,
+                json!({
+                    "type": "error",
+                    "code": "internal",
+                    "message": "malformed input batch",
+                }),
+            )
+            .await?;
+        }
+        Err(BatchError::NotInput) => {}
+    }
+    Ok(())
+}
+
+async fn send_json(socket: &mut Socket, value: Value) -> Result<(), String> {
+    socket
+        .send(Message::Text(value.to_string().into()))
+        .await
+        .map_err(|error| format!("send: {error}"))
+}
+
+/// Anything beyond loopback is TLS-only per the contract. Catching a plaintext
+/// `ws://` remote here names the mistake instead of letting a grant cross the
+/// wire in the clear.
+fn require_tls_for_remote(url: &str) -> Result<(), String> {
+    if let Some(rest) = url.strip_prefix("ws://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let host = if let Some(rest) = authority.strip_prefix('[') {
+            rest.split(']').next().unwrap_or("")
+        } else {
+            authority
+                .rsplit_once(':')
+                .map(|(host, _)| host)
+                .unwrap_or(authority)
+        };
+        if !matches!(host, "127.0.0.1" | "localhost" | "::1") {
+            return Err("wss:// is required beyond loopback".to_string());
+        }
+        return Ok(());
+    }
+    if !url.starts_with("wss://") {
+        return Err("url must start with ws:// or wss://".to_string());
+    }
+    Ok(())
+}
+
+fn with_grant(url: &str, grant: &str) -> String {
+    let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separator}grant={}", percent_encode(grant))
+}
+
+fn percent_encode(value: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => {
+                let _ = write!(out, "%{byte:02X}");
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------- args
+
+#[derive(Default)]
+struct Args {
+    check: bool,
+    serve: bool,
+    help: bool,
+    url: Option<String>,
+    grant: Option<String>,
+    jpeg: Option<PathBuf>,
+}
+
+impl Args {
+    fn parse(mut argv: impl Iterator<Item = String>) -> Result<Self, String> {
+        let mut args = Self::default();
+        while let Some(arg) = argv.next() {
+            match arg.as_str() {
+                "--check" => args.check = true,
+                "--serve" => args.serve = true,
+                "-h" | "--help" => args.help = true,
+                "--url" => {
+                    args.url = Some(argv.next().ok_or("--url needs a value")?);
+                }
+                "--grant" => {
+                    args.grant = Some(argv.next().ok_or("--grant needs a value")?);
+                }
+                "--jpeg" => {
+                    args.jpeg = Some(PathBuf::from(
+                        argv.next().ok_or("--jpeg needs a value")?,
+                    ));
+                }
+                other if other.starts_with("--url=") => {
+                    args.url = Some(other["--url=".len()..].to_string());
+                }
+                other if other.starts_with("--grant=") => {
+                    args.grant = Some(other["--grant=".len()..].to_string());
+                }
+                other if other.starts_with("--jpeg=") => {
+                    args.jpeg = Some(PathBuf::from(&other["--jpeg=".len()..]));
+                }
+                other => return Err(format!("unknown argument {other}")),
+            }
+        }
+        Ok(args)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grant_is_appended_and_encoded() {
+        assert_eq!(
+            with_grant("wss://house/agent", "a b&c"),
+            "wss://house/agent?grant=a%20b%26c"
+        );
+        assert_eq!(
+            with_grant("wss://house/agent?x=1", "abc"),
+            "wss://house/agent?x=1&grant=abc"
+        );
+    }
+
+    #[test]
+    fn plaintext_is_loopback_only() {
+        assert!(require_tls_for_remote("ws://127.0.0.1:3000/agent").is_ok());
+        assert!(require_tls_for_remote("ws://localhost:3000/agent").is_ok());
+        assert!(require_tls_for_remote("ws://[::1]:3000/agent").is_ok());
+        assert!(require_tls_for_remote("ws://house.example/agent").is_err());
+        assert!(require_tls_for_remote("wss://house.example/agent").is_ok());
+        assert!(require_tls_for_remote("https://house.example/agent").is_err());
+    }
+
+    #[test]
+    fn agent_id_is_stable_and_opaque() {
+        assert_eq!(agent_id("Dorinda-PC"), agent_id("Dorinda-PC"));
+        assert_ne!(agent_id("Dorinda-PC"), agent_id("other"));
+        assert_eq!(agent_id("Dorinda-PC").len(), 16);
+    }
+}

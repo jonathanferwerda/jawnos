@@ -1,0 +1,82 @@
+# tests-for: remote/agent/
+# covers:    docs/remote-desktop-protocol.md — the agent's pure half (hello/welcome,
+#            the 16-byte Motion JPEG header, clamps, key specs and the injection plan)
+#            must pass on the build host, and --check must print the conformance vector.
+
+use strict;
+use warnings;
+
+use FindBin;
+use IO::Select;
+use IPC::Open3 qw(open3);
+use Symbol qw(gensym);
+use Test::More;
+
+my $root     = "$FindBin::Bin/..";
+my $manifest = "$root/remote/agent/Cargo.toml";
+
+sub cargo_available {
+	my $pid = open( my $fh, '-|', 'cargo', '--version' );
+	return 0 unless $pid;
+	<$fh>;
+	close $fh;
+	return $? == 0 ? 1 : 0;
+}
+
+# Drain both pipes together: cargo puts progress on stderr and test output on
+# stdout, and a chatty child must not fill one while the other is read.
+sub capture {
+	my @cmd = @_;
+	my $err = gensym;
+	my $pid = open3( my $in, my $out, $err, @cmd );
+	close $in;
+	my $select = IO::Select->new( $out, $err );
+	my ( $stdout, $stderr ) = ( '', '' );
+	while ( $select->count ) {
+		my @ready = $select->can_read(300);
+		last unless @ready;
+		for my $handle (@ready) {
+			my $read = sysread( $handle, my $chunk, 65536 );
+			if ( !defined $read || $read == 0 ) { $select->remove($handle); next }
+			if ( fileno($handle) == fileno($out) ) { $stdout .= $chunk }
+			else { $stderr .= $chunk }
+		}
+	}
+	close $out;
+	close $err;
+	waitpid( $pid, 0 );
+	return ( $? >> 8, $stdout . $stderr );
+}
+
+sub tail_of {
+	my ($text) = @_;
+	my @lines = split /\n/, $text;
+	my @tail = @lines > 40 ? @lines[ -40 .. -1 ] : @lines;
+	return join "\n", @tail;
+}
+
+plan skip_all => 'cargo is not installed' unless cargo_available();
+
+my ( $status, $output ) =
+	capture( 'cargo', 'test', '-j', '4', '--manifest-path', $manifest );
+if ( $status != 0 ) {
+	diag( tail_of($output) );
+}
+is( $status, 0, 'cargo test passes for remote/agent' );
+like( $output, qr/^test result: ok/m, 'and every unit test reports ok' );
+
+my ( $check_status, $check_output ) =
+	capture( 'cargo', 'run', '--quiet', '--manifest-path', $manifest, '--', '--check' );
+if ( $check_status != 0 ) {
+	diag( tail_of($check_output) );
+}
+is( $check_status, 0, '--check runs without a network or a Windows host' );
+like(
+	$check_output,
+	qr/^header 44 49 56 4D 00 00 00 00 00 00 29 40 02 00 00 00$/m,
+	'--check prints the contract frame vector for media 12.5 and seq 2'
+);
+like( $check_output, qr/^hello \{"type":"hello"/m, '--check prints the hello' );
+like( $check_output, qr/^input 5 events ok /m, '--check parses and validates the sample batch' );
+
+done_testing();

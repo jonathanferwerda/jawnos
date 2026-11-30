@@ -1,0 +1,33 @@
+[package]
+name = "remote-spike"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+jpeg-encoder = "0.7.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+str0m = { version = "0.26.0", optional = true }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "native-tls"] }
+
+# Windows-only: absent from a Linux host build, so `cargo check`/`cargo test`
+# compile the argument handling without a Windows SDK. `windows-capture` is
+# optional so `--no-default-features` still gives the pure size probe.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-capture = { version = "2.0.1", optional = true }
+
+[features]
+# On by default so `--selftest` works in a plain Windows build; disable it to
+# measure the endpoint without the capture pipeline.
+default = ["windows-capture"]
+windows-capture = ["dep:windows-capture"]
+str0m = ["dep:str0m"]
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+opt-level = "s"
