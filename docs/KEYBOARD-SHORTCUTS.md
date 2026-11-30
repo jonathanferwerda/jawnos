@@ -109,11 +109,24 @@ Windows move with **Super** - the Windows key on a PC, Command on a Mac. An app'
 | `Ctrl+S` | Save the open file, asking for a name when no file is open |
 | `Tab` | Insert two spaces in the code editor |
 
+## Editor
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl+S` | Save the article |
+
 ## Notes
 
 | Keys | Action |
 | --- | --- |
+| `Ctrl+S` | Save the note being written, or the one open in its own editor |
 | `Enter` | Save the note on a desk; Shift+Enter makes a new line (on a phone Enter makes the new line) |
+
+## Phone
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl+S` | Save the IVR flows, or the ringtone when its pane is open |
 
 ## Chat
 

@@ -253,8 +253,15 @@ our %shortcuts = (
 		[ 'Ctrl+S', 'Save the open file, asking for a name when no file is open' ],
 		[ 'Tab', 'Insert two spaces in the code editor' ]
 	],
+	'editor' => [
+		[ 'Ctrl+S', 'Save the article' ]
+	],
 	'notes' => [
+		[ 'Ctrl+S', 'Save the note being written, or the one open in its own editor' ],
 		[ 'Enter', 'Save the note on a desk; Shift+Enter makes a new line (on a phone Enter makes the new line)' ]
+	],
+	'phone' => [
+		[ 'Ctrl+S', 'Save the IVR flows, or the ringtone when its pane is open' ]
 	],
 	'chat' => [
 		[ 'Enter', 'Send the message in the composer' ]
@@ -277,7 +284,7 @@ our %shortcuts = (
 # order, so adding a new app cannot silently drop it from the sheet.
 our @shortcut_order = qw(
 	keyboard_shortcuts folders gallery marker music synth studio terminal ide
-	notes chat market help_app search
+	editor notes phone chat market help_app search
 );
 
 # Resolve a loose topic name to a canonical key. Case is folded and spaces or

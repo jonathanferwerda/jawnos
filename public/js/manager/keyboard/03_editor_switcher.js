@@ -226,10 +226,11 @@ function markerShortcut(e) {
 	return false;
 }
 
-// Ctrl+S saves the front app's work. Studio, Marker and the IDE each own a
-// save; one whose work has no name yet asks for it first, so the shortcut
-// never writes a record under no app. A dialog already on screen keeps the
-// press, so answering a name question cannot open a second one.
+// Ctrl+S saves the front app's work. Studio, Marker, the IDE, the magazine
+// Editor, Notes and Phone each own a save; one whose work has no name yet asks
+// for it first, so the shortcut never writes a record under no app. A dialog
+// already on screen keeps the press, so answering a name question cannot open
+// a second one.
 function workspaceSaveShortcut(e) {
 	if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) { return false; }
 	if ((e.key || '').toLowerCase() != 's') { return false; }
@@ -248,6 +249,21 @@ function workspaceSaveShortcut(e) {
 	if (app == 'ide' && typeof ideSave == 'function') {
 		e.preventDefault();
 		ideSave($('#ide_save'));
+		return true;
+	}
+	if (app == 'editor' && typeof editorSaveShortcut == 'function') {
+		e.preventDefault();
+		editorSaveShortcut();
+		return true;
+	}
+	if (app == 'notes' && typeof notesSaveShortcut == 'function') {
+		e.preventDefault();
+		notesSaveShortcut();
+		return true;
+	}
+	if (app == 'phone' && typeof phoneSaveShortcut == 'function') {
+		e.preventDefault();
+		phoneSaveShortcut();
 		return true;
 	}
 	return false;

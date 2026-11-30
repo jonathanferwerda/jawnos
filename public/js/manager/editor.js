@@ -24,6 +24,12 @@ function editorT(key, fallback) {
 	return (typeof jawnosT === 'function') ? jawnosT(key) : fallback;
 }
 
+// Ctrl+S takes the same path as the Save button: the article is written and the
+// list kept in step.
+function editorSaveShortcut() {
+	$('#editor_save').trigger('click');
+}
+
 function editorMaker(source) {
 	var url = '/manager/editor';
 	// a fresh profile has no scope yet; the route defaults it too, but send a

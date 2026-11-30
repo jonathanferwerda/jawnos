@@ -105,6 +105,16 @@ $(document).on('click', '#notes_save', function() {
 	noteSave();
 });
 
+// Ctrl+S saves whichever note is being worked on: the edit sheet's own Save
+// while it is open, the composer's otherwise - the same two buttons by hand.
+function notesSaveShortcut() {
+	if (typeof notesEditUuid !== 'undefined' && notesEditUuid) {
+		$('#notes_edit_save').trigger('click');
+		return;
+	}
+	$('#notes_save').trigger('click');
+}
+
 function noteSave() {
 	var input = $('#notes_input');
 	var text = input.val();

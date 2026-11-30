@@ -340,6 +340,15 @@ function jawnPhoneGatewayDuplicates() {
 	});
 }
 
+// Ctrl+S saves the pane that has a Save: the IVR flows while they are on
+// screen, or the ringtone when that pane is the one open.
+function phoneSaveShortcut() {
+	var ivr = $('#phone_app #phone_ivr_save');
+	if (ivr.length && ivr.is(':visible')) { ivr.trigger('click'); return; }
+	var ringtone = $('#phone_app #phone_ringtone_save');
+	if (ringtone.length && ringtone.is(':visible')) { ringtone.trigger('click'); }
+}
+
 // The IVR pane's save: the settings are the phone's own setting rows, and the
 // machine is the remote_machines signatorial (or IP) the gateway runs on. The
 // named flows ride in one JSON string; the older top-level prompt fields follow
