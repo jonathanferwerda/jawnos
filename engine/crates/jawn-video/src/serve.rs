@@ -2343,6 +2343,12 @@ fn run_worker(
                         &mut last_output,
                         &mut frame_index,
                     );
+                    // The program timeline restarts at zero. A streaming sink
+                    // keeps its client and drops only its encoder, so the next
+                    // fragment is encoded afresh on the same connection.
+                    for sink in sinks.iter_mut() {
+                        sink.discontinuity();
+                    }
                     {
                         let mut inner = lock(&shared);
                         inner.last_error = None;

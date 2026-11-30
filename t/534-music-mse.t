@@ -4,7 +4,7 @@
 #            engine is checked for a stale stream or a busy program, the plan /
 #            seek / start order and the stream-sink status poll, the stream reply
 #            and the raw binary relay, an in-place seek that keeps the run and
-#            re-dials only the loopback, a close that stops the
+#            the relay (no re-dial), a close that stops the
 #            engine, a busy engine that is left alone, a stale stream run that is
 #            replaced, and a missing engine that answers with a sentence. The
 #            engine is a fake Unix socket and the sink is a fake TCP listener;
@@ -392,7 +392,7 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		is($binaries[0]{'binary'}, 'fmp4-chunk-one', 'exact engine bytes, unreformatted');
 	}
 
-	# --- a seek restarts the run and sends a new stream reply ---------------
+	# --- a seek keeps the run and the relay, and sends a new stream reply ---
 	{
 		my $before = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
 		$c->{'handlers'}{'text'}->($c, encode_json({
@@ -412,14 +412,16 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		my @seeks = grep { ($_->{'action'} // '') eq 'seek' } engine_requests($log);
 		is($seeks[-1]{'master_sample'}, 1440000, 'the in-place seek goes to int(30 * 48000)');
 
-		my $conn2 = accept_stream($listener);
-		if ($conn2) {
-			binmode $conn2;
-			$conn2->autoflush(1);
-			print {$conn2} "fmp4-chunk-two";
-			ok(pump_until(sub { scalar(sent_binaries($c)) >= 2 }), 'the new stream relays too');
+		# The engine keeps the loopback client across the seek, so the route
+		# keeps its relay: no new connection is dialled, and the same socket
+		# carries the new fragment.
+		my $select = IO::Select->new($listener);
+		is(scalar(@{[ $select->can_read(0.2) ]}), 0, 'the live relay is kept, not re-dialled');
+		if ($conn) {
+			print {$conn} "fmp4-chunk-two";
+			ok(pump_until(sub { scalar(sent_binaries($c)) >= 2 }), 'the same connection relays the new stream');
 			my @binaries = sent_binaries($c);
-			is($binaries[1]{'binary'}, 'fmp4-chunk-two', 'the new connection carries the new bytes');
+			is($binaries[1]{'binary'}, 'fmp4-chunk-two', 'the same connection carries the new bytes');
 		}
 	}
 

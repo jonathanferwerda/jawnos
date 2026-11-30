@@ -901,6 +901,48 @@ regression and a remaining miss in the first landed slice, both corrected here.
   control send to the first appended fragment and to first playable, plus the
   30-minute drift comparison.
 
+**In-place seek: keep the relay, respawn only the encoder (2026-11-30, unmeasured live).**
+The v0.1.4157 live run met the drift gate (p50 26 ms, p95 36 ms, max 39 ms, 100%
+within ±40 ms over 5 minutes) and the bitrate gate (5.02 Mbit/s), and fixed the
+mid-song start, but the seek still missed: 798-1001 ms from the control send to
+the first new fragment and 883-1157 ms click-to-playable (gate: under 500),
+against a 2-7 ms route reply, a 287 ms engine seek alone, and a standalone ffmpeg
+spawn-to-first-`moof` of 170-200 ms warm. The cause was structural:
+`StreamSink::drop_client` dropped the encoder together with the loopback client,
+so the seek's relay close made the next frame spawn a fresh ffmpeg and then wait
+for the keyframe cadence.
+
+- *Engine.* `Sink` gains a default no-op `discontinuity`; `StreamSink`
+implements it as "keep the client and the bound listener, drop only the
+encoder". Bytes queued from the old timeline are discarded, and the next `write`
+spawns a fresh ffmpeg whose `ftyp`+`moov` starts a new media timeline at PTS 0
+on the same loopback connection. The worker calls it when its `seek_request`
+applies. A shape change, a slow client and an encoder fault still take
+`drop_client` (client and encoder together); the MJPEG broadcast and a recording
+keep the default no-op, because their frames do not share a container timeline.
+- *Route.* An in-place seek keeps this route's relay: it sends the new
+`stream`/`start` text frame first, then calls `video_engine_seek`, so the
+browser has already reset its MSE when the new init segment arrives. An absent
+relay still re-dials the remembered port, and a run this route did not start
+still takes the full stop/plan/seek/start rebuild.
+- *Browser.* Unchanged from v0.1.4157: the seek resets the source buffer, drops
+bytes while `awaiting`, and the reply parks the pair on `buffered.start(0)`
+before re-anchoring.
+- *First fragment.* `frag_keyframe` alone waits for the next keyframe, a whole
+250 ms GOP. `-frag_duration 150000` bounds a fragment to 150 ms without
+weakening the keyframe cadence. Measured standalone on this box, spawn to the
+first `moof` at 720p30: 275 ms (GOP alone), 209 ms (200 ms bound), 177 ms
+(150 ms bound); the capped bitrate was unchanged at 5.75-5.76 Mbit/s (gate:
+under 6).
+- *Tests.* The Rust sink tests are a state table (`a_discontinuity_keeps_…`,
+`a_shape_change_…`, `a_slow_stream_client_…`, `an_encoder_fault_…`,
+`a_discontinuity_leaves_an_mjpeg_broadcast_untouched`); t/535 keeps the same
+socket and re-anchors on the buffered start at each seek target; t/537 pins the
+route's announce-before-seek and the absent-relay fallback. Live re-measurement
+is still owed: the parts above imply roughly 287 ms engine seek + 177 ms first
+fragment ≈ 465 ms before IPC and relay, so the 500 ms gate is plausible but not
+proven here.
+
 ### Phase 3 — remote broadcast to `remote_machines`
 
 - One encode, many signed sinks. The engine reuses `remote_machines`,

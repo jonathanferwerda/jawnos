@@ -66,6 +66,14 @@ pub trait Sink {
     /// Write or publish one frame. The sink may borrow it for the call only.
     fn write(&mut self, frame: &Frame) -> Result<(), SinkError>;
 
+    /// A discontinuity in the program timeline, such as an in-place seek.
+    ///
+    /// The next frame written restarts the media timeline at zero. A sink
+    /// that keys its state to one continuous timeline may discard that state
+    /// here; the default keeps everything, which is right for independent
+    /// frames (PNG, MJPEG) and for a recording whose file spans the jump.
+    fn discontinuity(&mut self) {}
+
     /// Flush and release the sink. Calling it twice is allowed.
     fn finish(&mut self) -> Result<(), SinkError>;
 }
@@ -1015,6 +1023,17 @@ const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 /// while `-maxrate` still bounds the extra keyframes.
 const STREAM_GOP_MILLIS: u128 = 250;
 
+/// The longest a fragment may wait for the next keyframe, in milliseconds.
+///
+/// `frag_keyframe` alone emits a fragment only at a keyframe, so a player that
+/// joins just after one waits a whole `STREAM_GOP_MILLIS` for its first
+/// fragment. `-frag_duration` bounds that wait without touching the 250 ms
+/// keyframe cadence: measured standalone at 720p30 the first `moof` arrives
+/// 275 ms after spawn at the GOP alone, 209 ms with 200 ms and 177 ms with
+/// 150 ms, while the capped bitrate stays 5.76 Mbit/s. The shorter bound is
+/// therefore pinned; it only adds fragment headers to the same keyframes.
+const STREAM_FRAGMENT_MILLIS: u128 = 150;
+
 /// The whole-number frame rate used by `-r`, and the GOP used by `-g` and
 /// `-keyint_min`: the frame count nearest `STREAM_GOP_MILLIS`, at least one.
 fn stream_rate(fps: FrameRate) -> (String, u32) {
@@ -1046,6 +1065,7 @@ pub fn stream_arguments(
     let size = format!("{width}x{height}");
     let (rate, gop) = stream_rate(fps);
     let gop = gop.to_string();
+    let fragment = (STREAM_FRAGMENT_MILLIS * 1000).to_string();
     let scale = format!("scale=-2:{STREAM_MAX_HEIGHT}");
 
     let strings = |parts: &[&str]| -> Vec<String> { parts.iter().map(|part| part.to_string()).collect() };
@@ -1096,6 +1116,8 @@ pub fn stream_arguments(
                 "5M",
                 "-bufsize",
                 "10M",
+                "-frag_duration",
+                fragment.as_str(),
                 "-movflags",
                 "frag_keyframe+empty_moov+default_base_moof",
                 "-f",
@@ -1251,6 +1273,11 @@ fn read_stream_chunks(mut stdout: impl Read, sender: SyncSender<Vec<u8>>) {
 /// client attaches, so an idle sink costs no process. A client that disconnects
 /// or falls too far behind is dropped (with its encoder) and the next frame may
 /// accept a fresh one; a stream fault never stops the frame graph.
+///
+/// An in-place seek is not a disconnect: [`Sink::discontinuity`] keeps the
+/// client and the bound listener and drops only the encoder, so the next frame
+/// spawns a fresh ffmpeg whose `ftyp`+`moov` starts a new timeline at PTS 0 on
+/// the same loopback connection.
 pub struct StreamSink {
     listener: TcpListener,
     client: Option<BroadcastClient>,
@@ -1343,6 +1370,22 @@ impl StreamSink {
         self.encoder = None;
     }
 
+    /// Keep the viewer and the bound listener, drop only the encoder.
+    ///
+    /// An in-place seek restarts the media timeline at zero. The old encoder
+    /// died with its container and its bytes belong to the previous timeline,
+    /// so they are discarded rather than written ahead of the new `ftyp`: both
+    /// the encoder's undrained chunks and any bytes still queued for the
+    /// socket. The next [`Sink::write`] spawns a fresh ffmpeg on the same
+    /// connection.
+    fn keep_client_drop_encoder(&mut self) {
+        self.encoder = None;
+        if let Some(client) = self.client.as_mut() {
+            client.pending.clear();
+            client.offset = 0;
+        }
+    }
+
     /// Move whatever ffmpeg has produced to the client's socket.
     fn drain_to_client(&mut self) {
         let chunks = match self.encoder.as_ref() {
@@ -1418,6 +1461,14 @@ impl Sink for StreamSink {
         }
         self.drain_to_client();
         Ok(())
+    }
+
+    fn discontinuity(&mut self) {
+        // A seek moves the program in place; the browser resets its MSE and
+        // the fresh fragment arrives on the same loopback socket.
+        if self.client.is_some() {
+            self.keep_client_drop_encoder();
+        }
     }
 
     fn finish(&mut self) -> Result<(), SinkError> {
@@ -1751,7 +1802,7 @@ impl Drop for RecordSink {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
     fn temp_dir(tag: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -2372,6 +2423,14 @@ mod tests {
             .position(|argument| argument == "-g")
             .expect("a GOP flag");
         assert_eq!(fmp4[gop + 1], "8", "a quarter second at 30 fps");
+        let fragment = fmp4
+            .iter()
+            .position(|argument| argument == "-frag_duration")
+            .expect("a fragment duration flag");
+        assert_eq!(
+            fmp4[fragment + 1], "150000",
+            "the first fragment waits at most 150 ms (microseconds)"
+        );
         assert_eq!(fmp4[fmp4.len() - 1], "pipe:1");
 
         let webm = stream_arguments(
@@ -2395,6 +2454,10 @@ mod tests {
             .position(|argument| argument == "-g")
             .expect("a GOP flag");
         assert_eq!(webm[gop + 1], "7", "a quarter second at 29.97 fps");
+        assert!(
+            !webm.contains(&"-frag_duration".to_string()),
+            "the WebM muxer has no fragment-duration flag"
+        );
     }
 
     #[test]
@@ -2511,6 +2574,267 @@ mod tests {
             "expected a moof fragment, got {} byte(s)",
             received.len()
         );
+        sink.finish().expect("finish");
+    }
+
+    // ---- the stream sink's discontinuity state machine ---------------------
+
+    fn ffmpeg_available() -> bool {
+        Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    fn stream_test_frame(width: u32, height: u32, tint: u8) -> Frame {
+        let mut frame = Frame::new(width, height, 0);
+        for y in 0..height {
+            for x in 0..width {
+                frame.set_pixel(x, y, [(x * 3) as u8, (y * 5) as u8, tint, 255]);
+            }
+        }
+        frame
+    }
+
+    /// Attach one loopback client, polling the non-blocking listener.
+    fn attach_stream_client(sink: &mut StreamSink) -> TcpStream {
+        let addr = sink.local_addr().expect("the bound address");
+        let client = TcpStream::connect(addr).expect("connect the browser");
+        client
+            .set_read_timeout(Some(Duration::from_millis(250)))
+            .ok();
+        for _ in 0..200 {
+            if sink.accept_client() {
+                return client;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the loopback client attached");
+    }
+
+    /// Drain whatever the non-blocking socket has, up to the read timeout.
+    fn read_available(client: &mut TcpStream, into: &mut Vec<u8>) {
+        use std::io::Read;
+        let mut chunk = [0u8; 64 * 1024];
+        loop {
+            match client.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => into.extend_from_slice(&chunk[..read]),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        || error.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    break
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    /// Write frames and drain the socket until `ready` accepts the bytes.
+    fn drive_until(
+        sink: &mut StreamSink,
+        client: &mut TcpStream,
+        frame: &Frame,
+        into: &mut Vec<u8>,
+        ready: impl Fn(&[u8]) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            sink.write(frame).expect("write a stream frame");
+            read_available(client, into);
+            if ready(into) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the stream did not reach the expected state");
+    }
+
+    fn has_box(bytes: &[u8], name: &[u8; 4]) -> bool {
+        bytes.windows(4).any(|kind| kind == name)
+    }
+
+    /// The `tfdt` base media decode time, in the media timescale, of the first
+    /// track fragment. A freshly spawned ffmpeg starts at zero.
+    fn tfdt_base_decode_time(bytes: &[u8]) -> Option<u64> {
+        let at = bytes.windows(4).position(|kind| kind == b"tfdt")? + 4;
+        let version = *bytes.get(at)?;
+        let start = at + 4; // version and flags
+        if version == 1 {
+            let raw: [u8; 8] = bytes.get(start..start + 8)?.try_into().ok()?;
+            Some(u64::from_be_bytes(raw))
+        } else {
+            let raw: [u8; 4] = bytes.get(start..start + 4)?.try_into().ok()?;
+            Some(u64::from(u32::from_be_bytes(raw)))
+        }
+    }
+
+    #[test]
+    fn a_discontinuity_keeps_the_stream_client_and_restarts_at_zero() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+            .expect("bind the stream sink");
+        let mut client = attach_stream_client(&mut sink);
+        let frame = stream_test_frame(64, 48, 128);
+
+        let mut received = Vec::new();
+        drive_until(&mut sink, &mut client, &frame, &mut received, |bytes| {
+            has_box(bytes, b"ftyp") && has_box(bytes, b"moof")
+        });
+        assert!(sink.encoder.is_some(), "the first stream spawned ffmpeg");
+
+        // A seek: keep the viewer and the bound listener, drop only the
+        // encoder so the next frame starts a new container here.
+        sink.discontinuity();
+        assert!(sink.has_client(), "a discontinuity keeps the client");
+        assert!(sink.encoder.is_none(), "a discontinuity drops the encoder");
+        assert!(
+            sink.client.as_ref().expect("the client").pending.is_empty(),
+            "bytes from the old timeline are discarded"
+        );
+
+        // Discard anything the old encoder left in the socket, then read the
+        // restarted stream on the same connection.
+        let mut stale = Vec::new();
+        read_available(&mut client, &mut stale);
+        let mut restarted = Vec::new();
+        drive_until(&mut sink, &mut client, &frame, &mut restarted, |bytes| {
+            has_box(bytes, b"ftyp") && has_box(bytes, b"moov") && has_box(bytes, b"moof")
+        });
+        assert!(sink.has_client(), "the restarted stream reuses the client");
+        assert!(sink.encoder.is_some(), "the restarted stream spawned ffmpeg");
+        assert_eq!(
+            tfdt_base_decode_time(&restarted),
+            Some(0),
+            "the restarted fragment begins at PTS 0"
+        );
+        sink.finish().expect("finish");
+    }
+
+    #[test]
+    fn a_shape_change_drops_the_stream_client_and_encoder() {
+        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+            .expect("bind the stream sink");
+        let _client = attach_stream_client(&mut sink);
+        assert!(sink.has_client());
+
+        // A switched program changed shape; a mid-stream change is not
+        // readable, so the viewer and any encoder are dropped.
+        let other = Frame::new(32, 24, 0);
+        sink.write(&other).expect("write the new shape");
+        assert!(!sink.has_client(), "a shape change drops the client");
+        assert!(sink.encoder.is_none(), "a shape change drops the encoder");
+        assert_eq!((sink.width, sink.height), (32, 24));
+    }
+
+    #[test]
+    fn a_slow_stream_client_drops_the_client_and_encoder() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+            .expect("bind the stream sink");
+        let _client = attach_stream_client(&mut sink);
+        let frame = stream_test_frame(64, 48, 64);
+        for _ in 0..200 {
+            sink.write(&frame).expect("write a stream frame");
+            if sink.encoder.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(sink.encoder.is_some(), "the stream spawned ffmpeg");
+
+        // The viewer is not reading: queue it past the cap so the next drain
+        // disowns it.
+        {
+            let client = sink.client.as_mut().expect("the client");
+            client.pending = vec![0u8; STREAM_MAX_PENDING_BYTES + 1];
+            client.offset = 0;
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && sink.has_client() {
+            sink.write(&frame).expect("write a stream frame");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!sink.has_client(), "a slow client is dropped");
+        assert!(sink.encoder.is_none(), "a slow client's encoder is dropped");
+    }
+
+    #[test]
+    fn an_encoder_fault_drops_the_stream_client_and_encoder() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+            .expect("bind the stream sink");
+        let _client = attach_stream_client(&mut sink);
+        let frame = stream_test_frame(64, 48, 32);
+        for _ in 0..200 {
+            sink.write(&frame).expect("write a stream frame");
+            if sink.encoder.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(sink.encoder.is_some(), "the stream spawned ffmpeg");
+
+        // A dead encoder (its stdin gone, as after a broken pipe) is a stream
+        // fault: the viewer goes with it and the graph keeps running.
+        sink.encoder.as_mut().expect("the encoder").stdin = None;
+        sink.write(&frame).expect("a stream fault is not a graph error");
+        assert!(!sink.has_client(), "an encoder fault drops the client");
+        assert!(sink.encoder.is_none(), "an encoder fault drops the encoder");
+    }
+
+    #[test]
+    fn a_discontinuity_leaves_an_mjpeg_broadcast_untouched() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let mut sink = BroadcastSink::bind_loopback_with_format(BroadcastFormat::Mjpeg)
+            .expect("bind an MJPEG broadcast");
+        let addr = sink.local_addr().expect("the bound address");
+        let _client = TcpStream::connect(addr).expect("connect the viewer");
+        for _ in 0..200 {
+            sink.accept_clients().expect("accept the viewer");
+            if sink.has_clients() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(sink.has_clients(), "the viewer attached");
+
+        // MJPEG frames are independent, so a discontinuity changes nothing:
+        // the viewer and the encoder both stay.
+        let frame = mjpeg_sample_frame(0);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && sink.encoder.is_none() {
+            match sink.write(&frame) {
+                Ok(()) => {}
+                Err(SinkError::Record(message)) => {
+                    eprintln!("skipping the MJPEG broadcast test: {message}");
+                    return;
+                }
+                Err(error) => panic!("write an MJPEG frame: {error}"),
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(sink.encoder.is_some(), "the MJPEG encoder is up");
+        let viewers = sink.client_count();
+        sink.discontinuity();
+        assert_eq!(sink.client_count(), viewers, "viewers are kept");
+        assert!(sink.encoder.is_some(), "the MJPEG encoder is kept");
         sink.finish().expect("finish");
     }
 }

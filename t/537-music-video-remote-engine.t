@@ -148,8 +148,10 @@ for my $case (@route_contract) {
 
 # --- table: the in-place seek -----------------------------------------------
 # A seek on a running Music run must not stop and rebuild the engine. The
-# helper seeks the worker in place, drops and re-dials only this route's
-# loopback, and reports the new start; the full rebuild stays the fallback.
+# helper seeks the worker in place and keeps this route's relay (the sink keeps
+# its loopback client and drops only its encoder); it announces the new start
+# before the seek so the browser resets MSE first. Only an absent relay re-dials
+# the remembered port, and the full rebuild stays the last fallback.
 my ($in_place) = $ws =~ /my \$seek_in_place = sub \{(.*?)\n\t\};/s;
 ok(defined $in_place, 'the route has an in-place seek helper');
 $in_place = '' unless defined $in_place;
@@ -159,16 +161,16 @@ my @seek_contract = (
 		qr/\$seek_in_place->\(\$t\) or \$begin->\(\$t\);/, $ws ],
 	[ 'in-place needs a run this route started and a remembered port',
 		qr/\$st->\{'started'\} && !\$st->\{'closed'\} && \$st->\{'port'\}/, $in_place ],
-	[ 'in-place drops only the loopback',
-		qr/\$close_stream->\(\);/, $in_place ],
+	[ 'in-place keeps the live relay, not just the loopback',
+		qr/my \$kept = \$st->\{'stream'\} \? 1 : 0;/, $in_place ],
 	[ 'in-place records the new start for the reply',
 		qr/\$st->\{'time'\} = \$time;/, $in_place ],
+	[ 'in-place announces the new start before seeking',
+		qr/\$announce_stream->\(\) if \$kept;.*?video_engine_seek/s, $in_place ],
 	[ 'in-place seeks the running worker',
 		qr/video_engine_seek\(int\(\$time \* 48000\), 48000\)/, $in_place ],
-	[ 'in-place announces the new start before dialling',
-		qr/\$announce_stream->\(\);/, $in_place ],
-	[ 'in-place re-dials the remembered port with no announcement',
-		qr/\$open_stream->\(\$gen, \$st->\{'port'\}, 0\)/, $in_place ],
+	[ 'in-place re-dials only when the relay is absent',
+		qr/\$open_stream->\(\$gen, \$st->\{'port'\}, 1\) unless \$kept;/, $in_place ],
 	[ 'the relay remembers the bound port',
 		qr/\$st->\{'port'\} = \$port;/, $ws ],
 	[ 'the relay announces only when asked',
@@ -182,6 +184,7 @@ for my $case (@seek_contract) {
 	like($text, $pattern, $name);
 }
 
+unlike($in_place, qr/\$close_stream->\(\);/, 'in-place does not close the relay');
 unlike($in_place, qr/video_engine_status/, 'in-place does not poll status');
 unlike($in_place, qr/video_engine_stop/, 'in-place never stops the engine');
 unlike($in_place, qr/video_engine_plan/, 'in-place never replans the program');

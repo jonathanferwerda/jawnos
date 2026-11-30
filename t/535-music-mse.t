@@ -558,9 +558,15 @@ for (var qi = 0; qi < seekCases.length; qi++) {
 	is(control.type, 'control', seekTag + ': the seek is a control message');
 	is(control.action, 'seek', seekTag + ': the action is seek');
 	is(control.time, target, seekTag + ': it carries the target');
+	// Bytes from the replaced run that arrive before the new init segment must
+	// never reach the fresh source buffer.
+	var staleAfterSeek = new ArrayBuffer(4);
+	sock.message(staleAfterSeek);
+	is(music_video_mse.queue.length, 0, seekTag + ': bytes before the new init are dropped');
 	sock.message(JSON.stringify({
 		type: 'stream', stream: 'q' + target, start: target, format: 'fmp4', codec: 'avc1.42C01F'
 	}));
+	is(music_video_mse.stream, 'q' + target, seekTag + ': the reply names the new run');
 	var ms2 = music_video_mse.ms;
 	ok(!!ms2, seekTag + ': a fresh MediaSource is opened');
 	ok(v.paused, seekTag + ': the sound is held again');
@@ -568,10 +574,14 @@ for (var qi = 0; qi < seekCases.length; qi++) {
 	ms2.dispatch('sourceopen');
 	is(ms2.sb && ms2.sb.timestampOffset, target, seekTag + ': the fresh SourceBuffer uses the seek start');
 	ok(ov2.readyState < 2, seekTag + ': no decoded frame before the new fragment');
+	// The engine's first frame can land a little after the request; the pair
+	// must park on the buffered start, not the requested one.
+	var bufferedStart = target + 0.1;
+	ms2.sb.timestampOffset = bufferedStart;
 	mseAppend({ sock: sock, ms: ms2 });
 	is(music_video_mse.anchored, true, seekTag + ': re-anchored after the new fragment');
-	is(ov2.currentTime, target, seekTag + ': the picture sits on the new start');
-	is(v.currentTime, target, seekTag + ': the sound sits on the new start');
+	is(ov2.currentTime, bufferedStart, seekTag + ': the picture parks on the buffered start');
+	is(v.currentTime, bufferedStart, seekTag + ': the sound parks on the same start');
 	ok(!ov2.paused && !v.paused, seekTag + ': both play after the rebase');
 }
 

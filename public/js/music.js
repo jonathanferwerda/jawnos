@@ -7446,9 +7446,11 @@ function musicVideoMseConnect() {
 }
 
 // A seek asks the route to reseek the running engine in place: the socket, the
-// decoder and the encoder stay up, the route re-dials only the loopback and
-// answers with a fresh `stream`/`start`, and the browser rebases a new source
-// buffer on that start. A missing socket still takes the full reconnect path.
+// decoder and the encoder path stay up. The engine drops only its encoder and
+// keeps the relay's loopback client, so the route sends a fresh `stream`/`start`
+// on the same socket and the browser rebases a new source buffer on that start.
+// Bytes from the replaced run are dropped while `awaiting`. A missing socket
+// still takes the full reconnect path.
 function musicVideoMseSeek() {
 	var m = music_video_mse;
 	if (!m.active) { return; }
