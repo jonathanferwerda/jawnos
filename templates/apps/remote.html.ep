@@ -1,4 +1,3 @@
-<% my $ui = sub { &subs::ui($_[0]) }; %>
 <style>
 	.remote_viewer_app { display:flex; flex-direction:column; gap:10px; width:100%; height:100%; min-width:0; padding:10px 12px 18px; box-sizing:border-box; overflow-y:auto; color:var(--ink); }
 	.remote_viewer_bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
@@ -26,51 +25,51 @@
 </style>
 <div id="remote_viewer_app" class="remote_viewer_app">
 	<div class="remote_viewer_bar">
-		<div class="remote_viewer_title"><%= $ui->('Remote screen') %></div>
-		<button type="button" id="remote_start_switch" class="remote_viewer_button" hint="<%= $ui->('Mint a switch room and a one-use pass, then join as this House') %>"><%= $ui->('Start on the switch') %></button>
-		<button type="button" id="remote_start_local" class="remote_viewer_button" hint="<%= $ui->('Open a House-local relay for a loopback test') %>"><%= $ui->('Start a local test relay') %></button>
-		<button type="button" id="remote_stop" class="remote_viewer_button" disabled hint="<%= $ui->('End the session') %>"><%= $ui->('Stop') %></button>
+		<div class="remote_viewer_title"><%= &subs::ui('Remote screen') %></div>
+		<button type="button" id="remote_start_switch" class="remote_viewer_button" hint="<%= &subs::ui('Mint a switch room and a one-use pass, then join as this House') %>"><%= &subs::ui('Start on the switch') %></button>
+		<button type="button" id="remote_start_local" class="remote_viewer_button" hint="<%= &subs::ui('Open a House-local relay for a loopback test') %>"><%= &subs::ui('Start a local test relay') %></button>
+		<button type="button" id="remote_stop" class="remote_viewer_button" disabled hint="<%= &subs::ui('End the session') %>"><%= &subs::ui('Stop') %></button>
 	</div>
 	<div id="remote_status" class="remote_viewer_status" role="status" aria-live="polite"></div>
 
 	<div class="remote_viewer_field">
-		<span><%= $ui->('Address') %></span>
+		<span><%= &subs::ui('Address') %></span>
 		<input type="text" id="remote_ws_url" placeholder="ws://127.0.0.1:…" autocomplete="off" autocapitalize="off" spellcheck="false">
-		<span><%= $ui->('Grant') %></span>
-		<input type="text" id="remote_grant" placeholder="<%= $ui->('optional') %>" autocomplete="off" autocapitalize="off" spellcheck="false">
-		<button type="button" id="remote_connect" class="remote_viewer_button" hint="<%= $ui->('Connect this viewer to a WebSocket address and grant') %>"><%= $ui->('Connect') %></button>
+		<span><%= &subs::ui('Grant') %></span>
+		<input type="text" id="remote_grant" placeholder="<%= &subs::ui('optional') %>" autocomplete="off" autocapitalize="off" spellcheck="false">
+		<button type="button" id="remote_connect" class="remote_viewer_button" hint="<%= &subs::ui('Connect this viewer to a WebSocket address and grant') %>"><%= &subs::ui('Connect') %></button>
 	</div>
 
 	<div id="remote_pass_box" class="remote_viewer_box" hidden>
-		<div class="remote_viewer_label"><%= $ui->('Give the agent this address') %></div>
+		<div class="remote_viewer_label"><%= &subs::ui('Give the agent this address') %></div>
 		<div class="remote_viewer_field">
 			<input type="text" id="remote_agent_ws" readonly spellcheck="false">
-			<button type="button" id="remote_copy_agent" class="remote_viewer_button"><%= $ui->('Copy address') %></button>
+			<button type="button" id="remote_copy_agent" class="remote_viewer_button"><%= &subs::ui('Copy address') %></button>
 		</div>
-		<div class="remote_viewer_label"><%= $ui->('One-use pass') %></div>
+		<div class="remote_viewer_label"><%= &subs::ui('One-use pass') %></div>
 		<div class="remote_viewer_field">
 			<input type="text" id="remote_pass" readonly spellcheck="false">
-			<button type="button" id="remote_copy_pass" class="remote_viewer_button"><%= $ui->('Copy pass') %></button>
+			<button type="button" id="remote_copy_pass" class="remote_viewer_button"><%= &subs::ui('Copy pass') %></button>
 		</div>
 	</div>
 
 	<div class="remote_viewer_stage">
-		<canvas id="remote_canvas" class="remote_viewer_canvas" width="960" height="540" tabindex="0" aria-label="<%= $ui->('The other machine\'s screen') %>"></canvas>
+		<canvas id="remote_canvas" class="remote_viewer_canvas" width="960" height="540" tabindex="0" aria-label="<%= &subs::ui('The other machine\'s screen') %>"></canvas>
 		<div id="remote_placeholder" class="remote_viewer_placeholder">
-			<strong><%= $ui->('No picture yet') %></strong>
-			<span><%= $ui->('Start a session, then click the picture before typing. Keys and the pointer go to that machine.') %></span>
+			<strong><%= &subs::ui('No picture yet') %></strong>
+			<span><%= &subs::ui('Start a session, then click the picture before typing. Keys and the pointer go to that machine.') %></span>
 		</div>
 	</div>
 	<div id="remote_meta" class="remote_viewer_meta"></div>
 
 	<div class="remote_viewer_clip">
-		<button type="button" id="remote_clip_get" class="remote_viewer_button" disabled hint="<%= $ui->('Ask the agent for its clipboard') %>"><%= $ui->('Get clipboard') %></button>
-		<button type="button" id="remote_clip_set" class="remote_viewer_button" disabled hint="<%= $ui->('Put this device\'s clipboard on the agent') %>"><%= $ui->('Send clipboard') %></button>
-		<button type="button" id="remote_clip_paste" class="remote_viewer_button" disabled hint="<%= $ui->('Put this device\'s clipboard on the agent and paste it there') %>"><%= $ui->('Paste') %></button>
-		<textarea id="remote_clipboard" readonly placeholder="<%= $ui->('Clipboard from that machine') %>" spellcheck="false"></textarea>
+		<button type="button" id="remote_clip_get" class="remote_viewer_button" disabled hint="<%= &subs::ui('Ask the agent for its clipboard') %>"><%= &subs::ui('Get clipboard') %></button>
+		<button type="button" id="remote_clip_set" class="remote_viewer_button" disabled hint="<%= &subs::ui('Put this device\'s clipboard on the agent') %>"><%= &subs::ui('Send clipboard') %></button>
+		<button type="button" id="remote_clip_paste" class="remote_viewer_button" disabled hint="<%= &subs::ui('Put this device\'s clipboard on the agent and paste it there') %>"><%= &subs::ui('Paste') %></button>
+		<textarea id="remote_clipboard" readonly placeholder="<%= &subs::ui('Clipboard from that machine') %>" spellcheck="false"></textarea>
 	</div>
 
-	<div class="remote_viewer_note"><%= $ui->('The switch is only the rendezvous: the room, its pass and the house grant bring this view and the agent together. The deployed switch relays signaling only, not this protocol\'s JSON or picture frames. A local test relay is the loopback-only way to prove the viewer now; its two sockets run on the plain WebSocket listener\'s one worker.') %></div>
+	<div class="remote_viewer_note"><%= &subs::ui('The switch is only the rendezvous: the room, its pass and the house grant bring this view and the agent together. The deployed switch relays signaling only, not this protocol\'s JSON or picture frames. A local test relay is the loopback-only way to prove the viewer now; its two sockets run on the plain WebSocket listener\'s one worker.') %></div>
 	<div id="remote_log" class="remote_viewer_log"></div>
 </div>
 <% for my $script ( &subs::js_script_urls('public/js/manager/remote.js') ) { %>
