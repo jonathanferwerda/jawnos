@@ -476,7 +476,7 @@ sub rock_and_roll($c) {
 										write_file($filename, $full_data) if defined $full_data && length $full_data;
 									}
 
-									if ($file_data->{'type'} eq 'video' || grep { $_ eq $ext } qw/mp4 webm mpg mpeg mov mkv avi/ ) {
+									if ($file_data->{'type'} eq 'video' || grep { $_ eq $ext } qw/mp4 m4v webm mpg mpeg mov mkv avi ts m2ts 3gp 3g2 ogv flv wmv/ ) {
 										my $seek = defined $hover_position ? sprintf('%.3f', $hover_position) : &subs::thumbnail_seek_position($c->param('duration'));
 										my $command2 = 'ffmpeg -nostdin -ss ' . &subs::shell_quote($seek) . ' -f ' . &subs::shell_quote($ext) . ' -i ' . &subs::shell_quote($filename) . ' -vframes 1 -c:v png -f image2pipe - | magick - -resize ' . &subs::shell_quote($thumbnail_size) . ' - ';
 										$file_data->{'type'} = 'video';
@@ -559,6 +559,14 @@ sub rock_and_roll($c) {
 							$c->res->headers->accept_ranges('bytes');
 							&file_response_headers($c, $file, $wants_thumb ? 'private, max-age=3600' : 'private, no-cache');
 							my %media_args = &media_render_args($file, $fd);
+							# A generated thumbnail is not always the container's format:
+							# the phone's bridge answers a PNG while the source is a JPEG.
+							# A body drawn under the source's type can decode as a fragment,
+							# so name the bytes the thumbnail really is.
+							if ($wants_thumb && defined $data && length $data) {
+								my $thumb_type = &subs::plaintext_verdict(substr($data, 0, 65536));
+								$media_args{'content_type'} = $thumb_type if defined $thumb_type && $thumb_type =~ m{^image/};
+							}
 							if (defined $opened->{'total'} && defined $opened->{'start'}) {
 								# The slice is already decrypted. Drop the request's Range so the
 								# render helper does not slice it a second time, and send 206.

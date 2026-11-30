@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Say.pm lib/JawnOS/Domain/Notify.pm lib/JawnOS/Manager/Part21.pm lib/JawnOS/Controller/apps_misc.pm templates/apps/gallery_home.html.ep
+# tests-for: lib/JawnOS/Domain/Say.pm lib/JawnOS/Domain/Notify.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part21.pm lib/JawnOS/Manager/Part23.pm lib/JawnOS/Controller/apps_misc.pm lib/JawnOS/Controller/manager_folders.pm templates/apps/gallery_home.html.ep templates/store/store.html.ep templates/store/category.html.ep templates/store/item.html.ep
 # covers:    An appointment's main_image is drawable on every device: a path this
 #            machine can open is used as it stands, a path another machine wrote is
 #            mapped through this device's photo folder, and a snapshot's data URI is
@@ -139,10 +139,40 @@ unlike( $stub_icon, qr{stub\.jpg}, 'and never points at the stub' );
 my $stub_gear = subs::main_icon_source({ app => 'zz_no_such_custom_app', settings => { main_image => $stub } });
 like( $stub_gear, qr/gear/, 'a stub on a custom app falls through to the gear' );
 
+# --- a video cover is a picture's poster frame ------------------------------
+# A person may set a video as an app's main image. An icon or a cover cannot
+# draw the video itself, but /file_open?thumb=ya draws its poster frame, so the
+# cover resolver accepts a video where the image-only one refuses it.
+my $cover_video = "$photos/programming/clip.mp4";
+write_file($cover_video, "\x00\x00\x00\x18ftypmp42" . ('x' x 64));
+is( subs::main_image_src($cover_video, 'programming', 1, 1), '',
+	'an image-only resolver refuses a video for an icon');
+like( subs::main_image_src($cover_video, 'programming', 1, 1, 1), qr{clip\.mp4},
+	'a cover resolver names the video');
+like( subs::main_image_src($cover_video, 'programming', 1, 1, 1), qr{&thumb=ya\z},
+	'and asks /file_open for its poster frame');
+like( subs::main_icon_source({ app => 'programming', settings => { main_image => $cover_video } }), qr{clip\.mp4},
+	'an app whose cover is a video wears its poster as the icon');
+
 # --- the other surfaces follow the same rule --------------------------------
+
 my $root = root();
 like( read_file("$root/templates/apps/gallery_home.html.ep"), qr/main_image_src/,
-	'the gallery cover uses the shared resolver' );
+	'the gallery cover uses the shared resolver');
+like( read_file("$root/templates/store/store.html.ep"), qr/main_image_src/,
+	'the store category thumb uses the shared resolver');
+like( read_file("$root/templates/store/category.html.ep"), qr/main_image_src/,
+	'a store item thumb uses the shared resolver');
+like( read_file("$root/templates/store/item.html.ep"), qr/main_image_src/,
+	'the store item picture uses the shared resolver');
+like( read_file("$root/templates/store/item.html.ep"), qr/main_image_src\([^\n]*?, 0, 1, 1\)/,
+	'and the item cover accepts a video');
+like( read_file("$root/lib/JawnOS/Manager/Part23.pm"), qr/main_icon_source/,
+	'Folders pins wear the same app picture');
+like( read_file("$root/lib/JawnOS/Controller/manager_folders.pm"), qr/main_icon_source/,
+	'and so do the desk tiles Folders answers');
+unlike( read_file("$root/templates/store/item.html.ep"), qr{\Q/file_open?file=\E<%= \$item->{'settings'}->{'main_image'} %>},
+	'and no longer hands the raw row to /file_open');
 like( read_file("$root/lib/JawnOS/Manager/Part21.pm"), qr/main_image_src/,
 	'the app search icon uses the shared resolver' );
 like( read_file("$root/lib/JawnOS/Controller/apps_misc.pm"), qr/data:image/,

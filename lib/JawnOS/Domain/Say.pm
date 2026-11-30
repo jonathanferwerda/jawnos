@@ -1128,7 +1128,18 @@ sub watch_reply_stream {
 # names itself the way Note reads it back ("Salted__", an 8-byte salt, then the
 # ciphertext); an open file must answer with an image magic.
 sub main_image_real_file {
-	my $file = shift;
+	return &_main_image_real_type($_[0], qr{\Aimage/});
+}
+
+# The same test for a cover: an image OR a video. A video's poster frame is a
+# legitimate app picture and /file_open?thumb=ya draws it, so an icon or a Store
+# cover may name a video. A sealed container is trusted the same way.
+sub main_image_real_media {
+	return &_main_image_real_type($_[0], qr{\A(?:image|video)/});
+}
+
+sub _main_image_real_type {
+	my ($file, $wanted) = @_;
 	return 0 unless defined $file && length $file && -f $file;
 	my $size = -s $file || 0;
 	open my $fh, '<', $file or return 0;
@@ -1138,7 +1149,7 @@ sub main_image_real_file {
 	close $fh;
 	return (substr($head, 0, 8) eq 'Salted__' && $size > 16) ? 1 : 0 if $file =~ /\.enc\z/i;
 	my $type = &subs::plaintext_verdict($head);
-	return (defined $type && $type =~ m{\Aimage/}) ? 1 : 0;
+	return (defined $type && $type =~ $wanted) ? 1 : 0;
 }
 
 # The picture an app's `main_image` setting names, as an <img> can draw it. The
@@ -1148,7 +1159,7 @@ sub main_image_real_file {
 # the gallery maps a row another machine wrote. A snapshot main image is a data
 # URI that carries its own bytes. Returns '' when nothing here can be shown.
 sub main_image_src {
-	my ($value, $app, $thumb, $require_real) = @_;
+	my ($value, $app, $thumb, $require_real, $allow_media) = @_;
 	return '' unless defined $value && length $value;
 	return $value if $value =~ /\Adata:image\//i;
 	my $file = -e $value ? $value : '';
@@ -1158,7 +1169,7 @@ sub main_image_src {
 		$file = $local if length $local && -e $local;
 	}
 	return '' unless length $file;
-	return '' if $require_real && !&main_image_real_file($file);
+	return '' if $require_real && !($allow_media ? &main_image_real_media($file) : &main_image_real_file($file));
 	my $src = '/file_open?file=' . &subs::url_escape_utf8($file)
 		. ((defined $app && length $app) ? '&app=' . &subs::url_escape_utf8($app) : '');
 	# An icon is drawn at a few dozen pixels: the cached thumbnail is the right
@@ -1251,7 +1262,7 @@ sub main_icon_source {
 	my $settings = $data->{'settings'};
 	$settings = &subs::settings_grabber({ app => $unformatted_name }) unless $settings;
 	if ($settings->{'main_image'}) {
-		my $src = &subs::main_image_src($settings->{'main_image'}, $unformatted_name, 1, 1);
+		my $src = &subs::main_image_src($settings->{'main_image'}, $unformatted_name, 1, 1, 1);
 		return $src if length $src;
 	}
 	# the Internet app's picture lives under the web button's name

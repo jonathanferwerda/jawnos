@@ -159,7 +159,8 @@ sub action_29220 {
 		{
 			app => $_,
 			name => &subs::format_name($_),
-			icon => &subs::icon_for($gb::known_appts->{$_}->{'icon'})
+			# a pinned app wears the person's own main image, as the start menu does
+			icon => &subs::main_icon_source({ app => $_ })
 		}
 	} &folders_desk_pinned();
 	my $trash = &folders_trash_files_dir();

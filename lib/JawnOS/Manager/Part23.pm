@@ -425,7 +425,9 @@ sub folders_pinable_apps {
 		{
 			app => $_,
 			name => &subs::format_name($_),
-			icon => &subs::icon_for($gb::known_appts->{$_}->{'icon'})
+			# the same picture the start menu and taskbar wear: the person's own
+			# main image first, and a video cover's poster frame, else the set icon
+			icon => &subs::main_icon_source({ app => $_ })
 		}
 	} grep { !$folders_desk_not_app{$_} } sort { lc($a) cmp lc($b) } keys %{$gb::known_appts} ];
 }

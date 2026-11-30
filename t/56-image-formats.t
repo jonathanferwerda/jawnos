@@ -32,6 +32,7 @@ my $manager = manager_source();
 my $file_pm = read_file("$root/lib/JawnOS/Domain/File.pm");
 my $warehouse = read_file("$root/lib/JawnOS/Domain/Warehouse.pm");
 my $part13 = read_file("$root/lib/JawnOS/Manager/Part13.pm");
+my $part04 = read_file("$root/lib/JawnOS/Manager/Part04.pm");
 my $upload = read_file("$root/lib/JawnOS/Controller/manager_misc5.pm");
 my $app_file = read_file("$root/templates/apps/app_file.html.ep");
 
@@ -227,5 +228,14 @@ my $measured = { f => $guard_file, manifest => [] };
 subs::media_entry_measure($measured, $guard_file, 'seal', 'f');
 is( $measured->{'size'}, 408, 'the entry records the stored size' );
 is( $measured->{'manifest'}[0]{'action'}, 'seal', 'and the event that set it' );
+
+
+# A generated thumbnail's bytes may not match the source's container: the
+# phone's bridge answers a PNG for a JPEG, and a body drawn under the source's
+# type can decode as a fragment. The response names the bytes it really sends.
+like($part04, qr/my \$thumb_type = &subs::plaintext_verdict\(substr\(\$data, 0, 65536\)\);/,
+	'a generated thumbnail names its own content type');
+like($part04, qr/\$media_args\{'content_type'\} = \$thumb_type/,
+	'so a PNG thumb is not served as the JPEG source type');
 
 done_testing();

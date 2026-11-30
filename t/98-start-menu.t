@@ -230,6 +230,14 @@ like($taskbar_js, qr/sheet\['top'\] = Math\.round\(t\.bottom \+ sheet_gap\)/,
 	'a top-bar sheet starts just below the button');
 like($taskbar_js, qr/sheet\['bottom'\] = Math\.round\(h - t\.top \+ sheet_gap\)/,
 	'a bottom-bar sheet ends just above it');
+# One height on every page: a Running list with only a couple of sessions used
+# to shrink the whole sheet, so the phone sheet is given a fixed height.
+like($taskbar_js, qr/var sheet_height = \(typeof sheet_limit === 'number'\) \? \(sheet_limit \+ 'px'\) : sheet_limit;/,
+	'the placer turns the limit into one fixed height');
+like($taskbar_js, qr/'height':\s*sheet_height/,
+	'and writes that height on the phone sheet');
+like($taskbar_js, qr/'height': '',/,
+	'and the desktop panel gives the sheet height back');
 
 # --- the guide's start-menu topic -------------------------------------------
 # Tier-1 help is hand-written and has to keep up with the panel: the guide names
@@ -318,6 +326,10 @@ like($css, qr/\@media \(max-width: 620px\)\s*\{\s*#start_menu\s*\{/,
 	'and the stylesheet draws the same sheet at the 620px breakpoint');
 like($css, qr/\@media \(max-height: 520px\)\s*\{\s*#start_menu\s*\{/,
 	'and a short landscape screen gets the full-height sheet too');
+# A fixed height, not auto: the sheet must not shrink its page row when the
+# running list is short.
+like($css, qr/#start_menu\.start_menu_sheet\s*\{[^}]*\n\s*height:\s*min\(78vh, calc\(100vh/s,
+	'a phone sheet has one fixed height, not auto');
 like($css, qr/#start_menu \.start_menu_body\s*\{[^}]*overflow:\s*hidden/,
 	'the body gives and clips');
 like($css, qr/#start_menu \.start_menu_main_display\s*\{[^}]*overflow-y:\s*auto/,

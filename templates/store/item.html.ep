@@ -14,6 +14,13 @@
 		$display_tax += ($_->{'amount'} || 0) for @{ &subs::tax_line_snapshot($item->{'price'} || 0, $tax_entries, 0) };
 		$display_total = ($item->{'price'} || 0) + $display_tax;
 	}
+	# The shared resolver: a local path, another machine's path mapped onto this
+	# one, or a snapshot's data URI. The Store used the raw row, so a picture
+	# written on the phone was blank on the laptop.
+	my $main_src = &subs::main_image_src($item->{'settings'}->{'main_image'}, $item->{'app'}, 0, 1, 1);
+	# A cover may be a video: the item shows the player for it, and the poster
+	# frame elsewhere. The extension is the cheap test; .enc hides the real one.
+	my $main_is_video = (($item->{'settings'}->{'main_image'} || '') =~ /\.(?:mp4|m4v|mov|webm|mkv|avi|mpg|mpeg|3gp)(?:\.enc)?\z/i);
 %>
 
 <div class="item" id="item" item="<%= $item->{'app'} %>" price="<%= $item->{'price'} %>" quote_id="<%= $item->{'quote'}->{'id'} %>" quote_uuid="<%= $item->{'quote'}->{'uuid'} || 'new' %>"
@@ -41,8 +48,8 @@
 	</div>
 
 	<div class="item_media">
-		<img id="store_main_image" class="store_main_image"<% if (!$item->{'settings'}->{'main_image'} || ! -e $item->{'settings'}->{'main_image'}) { %> style="display:none;"<% } %> src="/file_open?file=<%= $item->{'settings'}->{'main_image'} %>" alt="">
-		<video id="store_main_video" autoplay controls class="store_main_video" style="display:none;" src="/file_open?file=<%= $item->{'settings'}->{'main_image'} %>"></video>
+		<img id="store_main_image" class="store_main_image"<% if (!length $main_src || $main_is_video) { %> style="display:none;"<% } %> src="<%= $main_is_video ? '' : $main_src %>" alt="">
+		<video id="store_main_video" autoplay loop muted playsinline controls class="store_main_video"<% if (!$main_is_video) { %> style="display:none;"<% } %> src="<%= $main_is_video ? $main_src : '' %>"></video>
 		<% if (scalar @{$item->{'files'}} > 0) { %>
 			<div class="item_thumbs">
 				<% foreach my $file ( @{$item->{'files'}} ) { %>

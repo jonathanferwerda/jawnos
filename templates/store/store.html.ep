@@ -84,8 +84,11 @@
 							$cat_colour = $cat_colour =~ /^#?[0-9a-fA-F]{6}$/ ? ($cat_colour =~ /^#/ ? $cat_colour : '#' . $cat_colour) : '';
 						%>
 						<button type="button" class="store_category hover" status="closed" category="<%= $p->{'app'} %>" role="listitem"<% if ($cat_colour) { %> style="--cat-colour:<%= $cat_colour %>;"<% } %>>
-							<% if ($p->{'settings'}->{'main_image'} && -e $p->{'settings'}->{'main_image'}) { %>
-								<img class="store_category_thumb" src="/file_open?file=<%= $p->{'settings'}->{'main_image'} %>" alt="">
+							<%# the shared resolver: a local path, another machine's path mapped
+							    onto this one, or a snapshot's data URI %>
+							<% my $cat_src = &subs::main_image_src($p->{'settings'}->{'main_image'}, $p->{'app'}, 1, 1, 1); %>
+							<% if (length $cat_src) { %>
+								<img class="store_category_thumb" src="<%= $cat_src %>" alt="">
 							<% } else { %>
 								<span class="store_category_dot"></span>
 							<% } %>

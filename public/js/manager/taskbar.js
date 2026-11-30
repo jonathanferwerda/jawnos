@@ -659,13 +659,18 @@ function jawnosStartMenuPlace() {
 		var sheet_gap = 8;
 		var sheet_room = Math.max(160, below ? (h - t.bottom - sheet_gap - 8) : (t.top - sheet_gap - 8));
 		var sheet_limit = short ? sheet_room : 'min(78vh, ' + sheet_room + 'px)';
+		// The sheet keeps one height whatever the page holds: a short Running list
+		// must not shrink the menu. sheet_limit is a number px on a short screen,
+		// a CSS length on a portrait one.
+		var sheet_height = (typeof sheet_limit === 'number') ? (sheet_limit + 'px') : sheet_limit;
 		menu.addClass('start_menu_sheet').toggleClass('start_menu_sheet_top', below);
 		var sheet = {
 			'left': '8px',
 			'right': '8px',
 			'width': 'auto',
 			'max-width': 'none',
-			'max-height': sheet_limit
+			'height': sheet_height,
+			'max-height': sheet_height
 		};
 		if (below) {
 			sheet['top'] = Math.round(t.bottom + sheet_gap) + 'px';
@@ -688,6 +693,9 @@ function jawnosStartMenuPlace() {
 	var place = {
 		'left': Math.round(left) + 'px',
 		'right': 'auto',
+		// a sheet's fixed height is inline; the desktop panel takes its own
+		// clamp height back when a resize leaves the phone breakpoint
+		'height': '',
 		'max-height': Math.max(160, room) + 'px'
 	};
 	if (below) {
