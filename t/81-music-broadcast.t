@@ -59,7 +59,9 @@ like($js, qr/if \(m\.uuid\) \{ mvo\[m\.uuid\] = state; \}/,
 	'the stable uuid is written beside the stream key');
 like($music_routes, qr/me => &music_video_local_enabled\(\), mvo => &music_video_settings\(\)/,
 	'the live outputs route carries the map the save must merge');
-like($video_routes, qr/ws_port => \$music_config->\{'ws_port'\}/,
+like($video_routes, qr/sub music_video_config/,
+	'the module can read the config when Music.pl did not set it');
+like($video_routes, qr/ws_port => \$ws_port/,
 	'the receiver command names the ws worker port');
 like($js, qr/var port = parseInt\(info\.ws_port, 10\);/,
 	'the receiver reads the ws worker port from the open command');

@@ -63,6 +63,15 @@ sub music_video_local_enabled {
 	return (defined $mvo->{'me'} && $mvo->{'me'} eq 'off') ? 0 : 1;
 }
 
+# The manager's config, including ws_port. Music.pl sets $music_config in the
+# manager process; a ws worker or a focused test may not have loaded it, so
+# read the same config file rather than guess the receiver's own port.
+sub music_video_config {
+	return $music_config if ref $music_config eq 'HASH';
+	my $config = eval { &subs::config_reader() };
+	return ref $config eq 'HASH' ? $config : {};
+}
+
 sub music_video_source_uri($rm) {
 	my $host = $rm->{'ip'};
 	if (!$host) {
@@ -70,7 +79,7 @@ sub music_video_source_uri($rm) {
 		$host = $url ? $url->host : '';
 	}
 	return unless $host;
-	my $port = $rm->{'ws_port'} || $music_config->{'ws_port'} || '';
+	my $port = $rm->{'ws_port'} || &music_video_config()->{'ws_port'} || '';
 	my $uri = 'wss://' . $host . ($port ? ':' . $port : '') . '/manager/music/video';
 	return &subs::peer_secure_url($rm, $uri);
 }
@@ -357,8 +366,9 @@ sub music_video_receiver_command($id, $info, $open) {
 	# push socket: the peer source that feeds it is on that same worker, so the
 	# relay stays in-process. The browser cannot read config.json, so name the
 	# port here.
-	if ($open && ref $info eq 'HASH' && $music_config && $music_config->{'ws_port'}) {
-		$info = { %$info, ws_port => $music_config->{'ws_port'} };
+	if ($open && ref $info eq 'HASH') {
+		my $ws_port = &music_video_config()->{'ws_port'};
+		$info = { %$info, ws_port => $ws_port } if $ws_port;
 	}
 	my $cmd = $open
 		? &Websocket::console_command('musicVideoReceiverOpen', $id, $info)
