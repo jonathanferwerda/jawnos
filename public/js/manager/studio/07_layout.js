@@ -176,6 +176,9 @@ function studioApplyPanelGeometry(name) {
 	var panel = studioPanelElement(name);
 	if (!panel.length) { return; }
 	var state = studioPanelStateFor(name);
+	// A geometry apply wins over a minimise still flying out: a restore or a
+	// desk resize must not be undone by the motion that was already leaving.
+	studioPanelEffectsCancelHide(name);
 	panel.toggleClass('studio_panel_minimized', !!state.minimized);
 	panel.toggleClass('studio_panel_maximized', !!state.maximized);
 	panel.attr('data-studio-name', name);
@@ -436,8 +439,12 @@ $(document).on('keydown', function (e) {
 	var key = String(e.key || '').toLowerCase();
 	var panel_keys = { '1': 'transport', '2': 'tracks', '3': 'mixer', '4': 'drums', '5': 'synth', '6': 'notes' };
 	if (panel_keys[key]) {
+		var was_minimized = !!studioPanelStateFor(panel_keys[key]).minimized;
 		studioPanelSetMinimized(panel_keys[key], false, true);
 		studioPanelRaise(panel_keys[key]);
+		// a restored panel already answers with its 'in' motion; only a panel
+		// that was already up gives the raise jiggle
+		if (!was_minimized) { studioPanelEffect(panel_keys[key], 'jiggle'); }
 		e.preventDefault();
 		return;
 	}
@@ -534,9 +541,29 @@ function studioPanelSetMinimized(name, minimized, persist) {
 	var panel = studioPanelElement(name);
 	if (!panel.length) { return; }
 	var state = studioPanelStateFor(name);
-	state.minimized = !!minimized;
-	panel.toggleClass('studio_panel_minimized', state.minimized);
-	if (!state.minimized) { studioPanelContentRelayout(name); }
+	minimized = !!minimized;
+	// A restore that lands mid-minimise calls the panel back, so the pending
+	// hide lets go before anything else happens.
+	studioPanelEffectsCancelHide(name);
+	if (minimized) {
+		var was_visible = !state.minimized;
+		state.minimized = true;
+		// The effect owns the hide while it plays, so the panel stays laid out
+		// for the aim and the out motion; the class lands at animationend.
+		if (was_visible && studioPanelMinimizeOut(name)) {
+			if (persist !== false) { studioPersistPanelState(name); }
+			studioPanelTaskbarRefresh();
+			return;
+		}
+		panel.addClass('studio_panel_minimized');
+	}
+	else {
+		var was_minimized = !!state.minimized;
+		state.minimized = false;
+		panel.removeClass('studio_panel_minimized');
+		studioPanelContentRelayout(name);
+		if (was_minimized) { studioPanelRestoreIn(name); }
+	}
 	if (persist !== false) { studioPersistPanelState(name); }
 	studioPanelTaskbarRefresh();
 }
@@ -550,7 +577,161 @@ function studioPanelToggleMaximized(name, persist) {
 	state.maximized = !state.maximized;
 	studioApplyPanelGeometry(name);
 	studioPanelRaise(name);
+	// The same stretch a desk window gives a maximize or a restore: the box
+	// has already changed, so the animation only adds the settle.
+	studioPanelEffect(name, 'stretch');
 	if (persist !== false) { studioPersistPanelState(name); }
+}
+
+// ---- window effects --------------------------------------------------------
+// A panel is a window on the Studio desk, so it wears the desk's window effects:
+// the same one-shot classes, keyframes and Window Effects level as a desk
+// window (manager.css and windows/05_effects.js). Only the selector differs -
+// .studio_panel instead of .wind - and the control a panel travels into is its
+// own taskbar entry rather than a desk window's tile.
+
+function studioPanelEffectsOn() {
+	return typeof jawnosWindowEffectsOn == 'function' && jawnosWindowEffectsOn();
+}
+
+function studioPanelEffectControl(name) {
+	return $('.studio_panel_task[data-panel="' + name + '"]').first();
+}
+
+// An entry scrolled out of the taskbar keeps a rect, but the person cannot see
+// the panel fly into it, so such a panel keeps the plain centre bounce.
+function studioPanelEffectControlShown(node) {
+	if (!node || !node.getBoundingClientRect) { return false; }
+	var rect = node.getBoundingClientRect();
+	if (!rect || !rect.width || !rect.height) { return false; }
+	var vw = (window.visualViewport && window.visualViewport.width) || window.innerWidth || 0;
+	var vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 0;
+	var cx = rect.left + rect.width / 2;
+	var cy = rect.top + rect.height / 2;
+	return !(vw && vh && (cx < 0 || cy < 0 || cx > vw || cy > vh));
+}
+
+// The same measurement windows/05_effects.js writes for a desk window: the
+// control's offset and size become the keyframes' travel and scale. The desk's
+// display zoom is taken out because the properties land in layout pixels.
+function studioPanelEffectAim(panel, control) {
+	var el = panel[0];
+	if (!el || !control || !el.getBoundingClientRect || !el.style || !el.style.setProperty) { return false; }
+	var rect = el.getBoundingClientRect();
+	var cr = control.getBoundingClientRect();
+	if (!rect || !rect.width || !rect.height || !cr || !cr.width || !cr.height) { return false; }
+	var zoom = (el.offsetWidth && rect.width) ? rect.width / el.offsetWidth : 1;
+	if (!isFinite(zoom) || zoom <= 0) { zoom = 1; }
+	var ox = ((cr.left + cr.width / 2) - (rect.left + rect.width / 2)) / zoom;
+	var oy = ((cr.top + cr.height / 2) - (rect.top + rect.height / 2)) / zoom;
+	var sx = Math.max(0.02, Math.min(1, cr.width / rect.width));
+	var sy = Math.max(0.02, Math.min(1, cr.height / rect.height));
+	// the 'in' motion hangs from the title bar, so its foot-scale already lifts
+	// the middle: the offset that lands the scaled panel on the entry is shorter
+	var iy = (cr.top + cr.height / 2 - rect.top) / zoom - (rect.height / zoom) / 2 * sy;
+	el.style.setProperty('--je-out-x', ox.toFixed(1) + 'px');
+	el.style.setProperty('--je-out-y', oy.toFixed(1) + 'px');
+	el.style.setProperty('--je-in-y', iy.toFixed(1) + 'px');
+	el.style.setProperty('--je-out-sx', sx.toFixed(4));
+	el.style.setProperty('--je-out-sy', sy.toFixed(4));
+	return true;
+}
+
+function studioPanelEffect(name, effect, aimed) {
+	if (!studioPanelEffectsOn() || typeof jawnosWindowEffect != 'function') { return false; }
+	var panel = studioPanelElement(name);
+	if (!panel.length) { return false; }
+	var aimed_ok = false;
+	if (aimed) {
+		var control = studioPanelEffectControl(name);
+		if (control.length && studioPanelEffectControlShown(control[0])) {
+			aimed_ok = studioPanelEffectAim(panel, control[0]);
+		}
+	}
+	jawnosWindowEffect(panel, effect);
+	if (aimed_ok) { panel.addClass('jawnos_effect_control'); }
+	return true;
+}
+
+// Hiding a panel takes two steps when the effect is on: the 'out' motion
+// shrinks and fades it toward its taskbar entry, and the hide waits for the
+// animation to end. The token lets a restore land mid-flight and cancel the
+// hide instead of letting the panel vanish after it has been called back.
+function studioPanelEffectsCancelHide(name) {
+	var el = studioPanelElement(name)[0];
+	if (!el) { return; }
+	el.studioHideToken = null;
+	if (el.studioHideTimer) {
+		clearTimeout(el.studioHideTimer);
+		el.studioHideTimer = null;
+	}
+	if (el.studioHideEnd) {
+		el.removeEventListener('animationend', el.studioHideEnd);
+		el.studioHideEnd = null;
+	}
+}
+
+function studioPanelMinimizeOut(name) {
+	if (!studioPanelEffectsOn() || typeof jawnosWindowEffect != 'function') { return false; }
+	var panel = studioPanelElement(name);
+	if (!panel.length || !panel.is(':visible')) { return false; }
+	var el = panel[0];
+	if (!studioPanelEffect(name, 'out', true)) { return false; }
+	var token = {};
+	el.studioHideToken = token;
+	var finish = function (ev) {
+		// a child's own animation bubbles; only the panel's out motion ends it
+		if (ev && ev.target !== el) { return; }
+		if (el.studioHideToken !== token) { return; }
+		studioPanelEffectsCancelHide(name);
+		panel.addClass('studio_panel_minimized');
+	};
+	el.studioHideEnd = finish;
+	el.addEventListener('animationend', finish);
+	// the effect class owns its own ceiling; this one only matters when the
+	// animation never starts, so it is longer than any motion
+	el.studioHideTimer = setTimeout(finish, 500);
+	return true;
+}
+
+function studioPanelRestoreIn(name) {
+	studioPanelEffect(name, 'in', true);
+}
+
+// The soft-sheet drag. The desk's physics writes an inline transform while the
+// title bar is held; the layout still moves the panel by left/top, so the two
+// never fight. The helpers no-op when the effect level is off or motion is
+// reduced, exactly as they do on a desk window.
+function studioPanelWobbleStart(name) {
+	var panel = studioPanelElement(name);
+	if (panel.length && typeof jawnosWindowWobbleStart == 'function') { jawnosWindowWobbleStart(panel); }
+}
+
+function studioPanelWobbleMove(name, x, y) {
+	var panel = studioPanelElement(name);
+	if (panel.length && typeof jawnosWindowWobbleMove == 'function') { jawnosWindowWobbleMove(panel, x, y); }
+}
+
+function studioPanelWobbleStop(name) {
+	var panel = studioPanelElement(name);
+	if (panel.length && typeof jawnosWindowWobbleStop == 'function') { jawnosWindowWobbleStop(panel); }
+}
+
+// The wobble leaves an inline transform on the panel for a few frames after the
+// release, and a transformed rect is not the box to save. A dragged panel's box
+// is read from its own CSS placement instead of getBoundingClientRect.
+function studioCapturePanelCssBox(name) {
+	var panel = studioPanelElement(name);
+	if (!panel.length) { return; }
+	var state = studioPanelStateFor(name);
+	var left = parseFloat(panel.css('left'));
+	var top = parseFloat(panel.css('top'));
+	var width = parseFloat(panel.css('width'));
+	var height = parseFloat(panel.css('height'));
+	if (isFinite(left)) { state.left = Math.round(left); }
+	if (isFinite(top)) { state.top = Math.round(top); }
+	if (isFinite(width) && width > 0) { state.width = Math.round(width); }
+	if (isFinite(height) && height > 0) { state.height = Math.round(height); }
 }
 
 // A taskbar entry answers for its panel the way the desk's taskbar answers for
@@ -572,7 +753,7 @@ $(document).on('click', '.studio_panel_task', function () {
 		return;
 	}
 	if (studioPanelFront() === name) { studioPanelSetMinimized(name, true, true); }
-	else { studioPanelRaise(name); }
+	else { studioPanelRaise(name); studioPanelEffect(name, 'jiggle'); }
 });
 
 $(document).on('click', '.studio_panel_min', function (e) {
@@ -594,6 +775,8 @@ $(document).on('click', '.studio_panel_pin', function (e) {
 	if (!name) { return; }
 	var state = studioPanelStateFor(name);
 	studioPanelSetPinned(name, !state.pinned, true);
+	// a pinned desk window gives a small kick; the panel gives the same one
+	studioPanelEffect(name, 'lock');
 });
 
 // Any press inside a panel window brings it forward, the same way a press on a
@@ -650,6 +833,7 @@ $(document).on('pointerdown', '.studio_drag_handle', function (e) {
 	};
 	panel.addClass('studio_panel_dragging');
 	studioPanelRaise(name);
+	studioPanelWobbleStart(name);
 	try { this.setPointerCapture(e.originalEvent.pointerId); } catch (err) {}
 	e.preventDefault();
 });
@@ -734,6 +918,7 @@ $(document).on('pointermove', function (e) {
 	var top = original.clientY - deskRect.top - studioPanelDrag.dy;
 	var box = studioPanelBox(left, top, state.width, state.height);
 	studioPanelDrag.panel.css({ left: box.left + 'px', top: box.top + 'px' });
+	studioPanelWobbleMove(studioPanelDrag.name, original.clientX, original.clientY);
 	e.preventDefault();
 });
 
@@ -752,9 +937,12 @@ $(document).on('pointerup pointercancel', function () {
 	var drag = studioPanelDrag;
 	studioPanelDrag = null;
 	drag.panel.removeClass('studio_panel_dragging');
+	studioPanelWobbleStop(drag.name);
 	var dragState = studioPanelStateFor(drag.name);
 	dragState.maximized = false;
-	studioCapturePanelBox(drag.name);
+	// the wobble's inline transform is still settling, so read the box from
+	// the panel's own CSS placement rather than its transformed rect
+	studioCapturePanelCssBox(drag.name);
 	studioPersistPanelState(drag.name);
 });
 
