@@ -19,6 +19,7 @@
 //! (`docs/video-engine.md` §4.3). With no master sample it falls back to a
 //! monotonic deadline at the plan's frame rate.
 
+use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -29,11 +30,12 @@ use serde_json::{json, Map, Value};
 
 use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
 use crate::plan::{PlanProblem, PlanRepair};
-use crate::sink::{PngFileSink, PreviewSink, Sink};
+use crate::sink::{PngFileSink, PreviewSink, RecordSink, Sink};
 use crate::source::{FrameRate, Source, TestPatternSource};
 use crate::{
-    pts_ns_to_samples, FfmpegSource, Frame, FrameContext, GeometryOp, GeometryPlan, Insert, Overlay,
-    ScaleMode, TimelineOp, TimelinePlan, TimelineStage, VideoPlan, WipeDirection,
+    pts_ns_to_samples, record_codec_for_path, FfmpegSource, Frame, FrameContext, GeometryOp,
+    GeometryPlan, Insert, Overlay, RecordConfig, ScaleMode, TimelineOp, TimelinePlan,
+    TimelineStage, VideoPlan, WipeDirection, DEFAULT_RECORD_CRF, MAX_RECORD_CRF,
 };
 #[cfg(feature = "gst")]
 use crate::GstSource;
@@ -96,6 +98,41 @@ impl SwitchTransition {
         .clamp(1, MAX_SWITCH_FRAMES);
         Transition::new(self.kind, frames, self.direction, self.feather)
     }
+}
+
+/// A recording request parsed from the wire, before a frame gives it a shape.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecordRequest {
+    /// The absolute file to write.
+    path: PathBuf,
+    /// Constant-rate factor, 0..=51.
+    crf: u8,
+}
+
+/// A record command the control thread hands to the worker.
+#[derive(Clone, Debug)]
+enum RecordCommand {
+    /// Start when the next output frame gives the encoder a shape.
+    Start(RecordRequest),
+    /// Finalize the live recording, if any.
+    Stop,
+}
+
+/// The live or most recent recording, for a status line.
+#[derive(Clone, Debug, Default)]
+struct RecordStatus {
+    /// True while a recording is live or waiting for its first frame.
+    on: bool,
+    /// The file, kept after a stop so the caller can see what was written.
+    path: Option<PathBuf>,
+    /// Frames accepted by the encoder.
+    frames: u64,
+    /// Encoded width, or zero before the first frame.
+    width: u32,
+    /// Encoded height, or zero before the first frame.
+    height: u32,
+    /// The last encoder failure, if any.
+    error: Option<String>,
 }
 
 /// The transition the status line reports while one runs.
@@ -234,6 +271,10 @@ struct SharedInner {
     overlay: Option<Arc<Overlay>>,
     /// Bumped whenever the overlay is set or cleared.
     overlay_generation: u64,
+    /// A record command waiting for the worker to take it.
+    record_command: Option<RecordCommand>,
+    /// The live or most recent recording.
+    record: RecordStatus,
 }
 
 /// The shared half of the engine: a mutex and nothing else.
@@ -270,6 +311,8 @@ pub struct Engine {
     stop: Arc<AtomicBool>,
     /// The worker, while one exists.
     worker: Option<JoinHandle<()>>,
+    /// A recording armed for the next start while no worker runs.
+    armed_record: Option<RecordRequest>,
 }
 
 impl Engine {
@@ -296,10 +339,13 @@ impl Engine {
                     transition: None,
                     overlay: None,
                     overlay_generation: 0,
+                    record_command: None,
+                    record: RecordStatus::default(),
                 }),
             }),
             stop: Arc::new(AtomicBool::new(false)),
             worker: None,
+            armed_record: None,
         }
     }
 
@@ -398,7 +444,7 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(action) => action,
         None => {
             return error_line(
-                "video needs \"action\": plan, start, stop, switch, clock, overlay or status",
+                "video needs \"action\": plan, start, stop, switch, clock, overlay, record or status",
             )
         }
     };
@@ -409,9 +455,10 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "switch" => switch_command(engine, object),
         "clock" => clock_command(engine, object),
         "overlay" => overlay_command(engine, object),
+        "record" => record_command(engine, object),
         "status" => status_command(engine),
         other => error_line(format_args!(
-            "unknown video action {other:?}; expected plan, start, stop, switch, clock, overlay or status"
+            "unknown video action {other:?}; expected plan, start, stop, switch, clock, overlay, record or status"
         )),
     }
 }
@@ -550,6 +597,7 @@ fn start_command(engine: &mut Engine) -> String {
         return error_line("the plan has no sinks; add a preview or png sink");
     }
 
+    let armed_record = engine.armed_record.take();
     let mut inserts = engine.inserts.clone();
     let repair = inserts.repair();
     if let Err(problems) = inserts.validate() {
@@ -574,6 +622,15 @@ fn start_command(engine: &mut Engine) -> String {
         inner.transition = None;
         inner.source_name = source.display_name().to_string();
         inner.sink_status = sink_specs_to_status(&sinks);
+        inner.record_command = None;
+        inner.record = match &armed_record {
+            Some(request) => RecordStatus {
+                on: true,
+                path: Some(request.path.clone()),
+                ..RecordStatus::default()
+            },
+            None => RecordStatus::default(),
+        };
     }
     engine.inserts = inserts;
     engine.stop.store(false, Ordering::SeqCst);
@@ -582,9 +639,10 @@ fn start_command(engine: &mut Engine) -> String {
     let stop = Arc::clone(&engine.stop);
     let worker_source = source.clone();
     let worker_sinks = sinks.clone();
+    let worker_record = armed_record.clone();
     let spawned = thread::Builder::new()
         .name("jawn-video".to_string())
-        .spawn(move || run_worker(worker_source, worker_sinks, shared, stop));
+        .spawn(move || run_worker(worker_source, worker_sinks, shared, stop, worker_record));
 
     match spawned {
         Ok(handle) => {
@@ -601,8 +659,10 @@ fn start_command(engine: &mut Engine) -> String {
         Err(error) => {
             let mut inner = lock(&engine.shared);
             inner.running = false;
+            inner.record.on = false;
             inner.last_error = Some(format!("could not spawn the video worker: {error}"));
             drop(inner);
+            engine.armed_record = armed_record;
             error_line(format_args!("could not spawn the video worker: {error}"))
         }
     }
@@ -613,15 +673,19 @@ fn start_command(engine: &mut Engine) -> String {
 /// Idempotent: stopping a stopped engine answers `ok:1` and `running:false`.
 fn stop_command(engine: &mut Engine) -> String {
     engine.stop.store(true, Ordering::SeqCst);
+    engine.armed_record = None;
     if let Some(handle) = engine.worker.take() {
         let _ = handle.join();
     }
     {
         let mut inner = lock(&engine.shared);
         inner.running = false;
-        // Drop a switch the stopped worker never took.
+        // Drop a switch or record the stopped worker never took. The worker
+        // finalizes a live recording before it returns, so the file is closed.
         inner.switch_request = None;
         inner.transition = None;
+        inner.record_command = None;
+        inner.record.on = false;
     }
     json!({ "ok": 1, "running": false }).to_string()
 }
@@ -704,6 +768,8 @@ fn status_command(engine: &Engine) -> String {
             "opacity": overlay.opacity(),
         })
     });
+    let armed = engine.armed_record.is_some() && !running;
+    let recording = record_status_json(&inner.record, armed);
     json!({
         "ok": 1,
         "running": running,
@@ -718,6 +784,7 @@ fn status_command(engine: &Engine) -> String {
         "controls": inserts_json(&engine.inserts),
         "clock": clock,
         "overlay": overlay,
+        "recording": recording,
         "last_error": &inner.last_error,
     })
     .to_string()
@@ -795,6 +862,180 @@ fn overlay_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         inner.overlay_generation += 1;
     }
     response.to_string()
+}
+
+/// `{"cmd":"video","action":"record","on":true,"path":"...","crf":30}` or
+/// `{"cmd":"video","action":"record","on":false}`: start or finish writing the
+/// final program frames to a file.
+///
+/// With no worker the request is armed and the reply says `armed:true`; the
+/// next `start` hands it to the worker. With a worker it is queued and the
+/// reply says `queued:true`; the encoder starts on the next output frame,
+/// whose size and the program's rate it needs. A stop is queued too and this
+/// call waits, bounded, for the worker to close ffmpeg's stdin and reap it, so
+/// a following `stop` or a file read sees the finalized container.
+///
+/// Recording is best effort: a spawn or encode failure is published in
+/// `status.recording.error` and never stops the preview.
+fn record_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
+    let on = match object.get("on") {
+        Some(Value::Bool(on)) => *on,
+        Some(_) => return error_line("record \"on\" must be a boolean"),
+        None => return error_line("record needs \"on\": true or false"),
+    };
+
+    if on {
+        let request = match parse_record_request(object) {
+            Ok(request) => request,
+            Err(message) => return error_line(message),
+        };
+        if !engine.is_running() {
+            engine.reap_if_finished();
+            engine.armed_record = Some(request.clone());
+            {
+                let mut inner = lock(&engine.shared);
+                inner.record = RecordStatus {
+                    on: false,
+                    path: Some(request.path.clone()),
+                    ..RecordStatus::default()
+                };
+                inner.record_command = None;
+            }
+            return json!({
+                "ok": 1,
+                "armed": true,
+                "queued": false,
+                "path": request.path.to_string_lossy(),
+                "crf": request.crf,
+            })
+            .to_string();
+        }
+
+        {
+            let mut inner = lock(&engine.shared);
+            inner.record_command = Some(RecordCommand::Start(request.clone()));
+        }
+        return json!({
+            "ok": 1,
+            "armed": false,
+            "queued": true,
+            "path": request.path.to_string_lossy(),
+            "crf": request.crf,
+        })
+        .to_string();
+    }
+
+    engine.armed_record = None;
+    if !engine.is_running() {
+        let mut inner = lock(&engine.shared);
+        inner.record.on = false;
+        inner.record_command = None;
+        return json!({
+            "ok": 1,
+            "recording": record_status_json(&inner.record, false),
+        })
+        .to_string();
+    }
+
+    {
+        let mut inner = lock(&engine.shared);
+        inner.record_command = Some(RecordCommand::Stop);
+    }
+    wait_for_record_stop(engine);
+    let inner = lock(&engine.shared);
+    json!({
+        "ok": 1,
+        "recording": record_status_json(&inner.record, false),
+    })
+    .to_string()
+}
+
+/// Validate a `record on:true` request.
+///
+/// The manager reserves the name with `O_EXCL`, so an existing zero-byte file
+/// is ours to fill; anything with bytes in it belongs to someone else and is
+/// refused. The extension selects the encoder, and a relative path is refused
+/// because the manager and the engine would resolve it differently.
+fn parse_record_request(object: &Map<String, Value>) -> Result<RecordRequest, String> {
+    let path = match object.get("path").and_then(Value::as_str) {
+        Some(path) if !path.is_empty() => PathBuf::from(path),
+        Some(_) => return Err("record \"path\" must not be empty".to_string()),
+        None => {
+            return Err(
+                "record needs an absolute \"path\" ending .webm, .mp4 or .mov".to_string(),
+            )
+        }
+    };
+    record_codec_for_path(&path).map_err(|error| error.to_string())?;
+
+    match fs::metadata(&path) {
+        Ok(metadata) if metadata.len() > 0 => {
+            return Err(format!(
+                "record path {} already exists and is not empty",
+                path.display()
+            ))
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!("record path {}: {error}", path.display()));
+        }
+    }
+
+    let crf = match optional_u32(object, "crf")? {
+        None => DEFAULT_RECORD_CRF,
+        Some(crf) if crf <= u32::from(MAX_RECORD_CRF) => crf as u8,
+        Some(_) => {
+            return Err(format!(
+                "record crf must be between 0 and {MAX_RECORD_CRF}"
+            ))
+        }
+    };
+    Ok(RecordRequest { path, crf })
+}
+
+/// The `recording` object a status reply carries.
+fn record_status_json(record: &RecordStatus, armed: bool) -> Value {
+    let path = match &record.path {
+        Some(path) => Value::String(path.to_string_lossy().into_owned()),
+        None => Value::Null,
+    };
+    json!({
+        "on": record.on,
+        "armed": armed,
+        "path": path,
+        "frames": record.frames,
+        "width": record.width,
+        "height": record.height,
+        "error": record.error,
+    })
+}
+
+/// Wait, bounded, for the worker to take a queued stop and finalize the file.
+///
+/// The worker takes the command between frames and then closes stdin and waits
+/// for ffmpeg, so this normally returns in a frame or two. A dead worker or a
+/// stalled encoder must not hang the control socket, hence the deadline.
+fn wait_for_record_stop(engine: &Engine) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        {
+            let inner = lock(&engine.shared);
+            let worker_alive = inner.running
+                && engine
+                    .worker
+                    .as_ref()
+                    .map(|handle| !handle.is_finished())
+                    .unwrap_or(false);
+            if !worker_alive || (inner.record_command.is_none() && !inner.record.on) {
+                return;
+            }
+        }
+        if Instant::now() >= deadline {
+            return;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
 }
 
 /// `{"cmd":"param","target":"video","name":"brightness.level","value":58}`.
@@ -1642,6 +1883,48 @@ fn publish_program(
     });
 }
 
+/// Close and reap a live recording, publishing its last known numbers.
+///
+/// Called on an explicit stop, the end of the stream, a worker error and a new
+/// record request. It never fails the caller: ffmpeg's verdict lands in
+/// `status.recording.error`, because a recording fault must not stop the
+/// preview.
+fn finalize_recording(
+    shared: &Shared,
+    recorder: &mut Option<RecordSink>,
+    pending: &mut Option<RecordRequest>,
+) -> Option<String> {
+    *pending = None;
+    let Some(mut sink) = recorder.take() else {
+        let mut inner = lock(shared);
+        inner.record.on = false;
+        return None;
+    };
+    let path = sink.path().to_path_buf();
+    let frames = sink.frames();
+    let width = sink.width();
+    let height = sink.height();
+    let error = sink.finish().err().map(|failure| failure.to_string());
+    let mut inner = lock(shared);
+    inner.record.on = false;
+    inner.record.path = Some(path);
+    inner.record.frames = frames;
+    inner.record.width = width;
+    inner.record.height = height;
+    inner.record.error = error.clone();
+    error
+}
+
+/// Publish a recording that is waiting for its first frame.
+fn publish_record_request(shared: &Shared, request: &RecordRequest) {
+    let mut inner = lock(shared);
+    inner.record = RecordStatus {
+        on: true,
+        path: Some(request.path.clone()),
+        ..RecordStatus::default()
+    };
+}
+
 /// The frame loop: pull, apply, write every sink, pace, repeat.
 ///
 /// The source, the pipeline and the sinks all belong to this thread. A change
@@ -1667,10 +1950,15 @@ fn run_worker(
     initial_sinks: Vec<SinkSpec>,
     shared: Arc<Shared>,
     stop: Arc<AtomicBool>,
+    initial_record: Option<RecordRequest>,
 ) {
+    let mut recorder: Option<RecordSink> = None;
+    let mut pending_record = initial_record;
+
     let source = match build_source(&source_spec) {
         Ok(source) => source,
         Err(message) => {
+            finalize_recording(&shared, &mut recorder, &mut pending_record);
             finish_worker(&shared, 0, Some(message));
             return;
         }
@@ -1679,6 +1967,7 @@ fn run_worker(
     let (mut sinks, mut sink_status) = match build_sinks(&initial_sinks) {
         Ok(built) => built,
         Err(message) => {
+            finalize_recording(&shared, &mut recorder, &mut pending_record);
             finish_worker(&shared, 0, Some(message));
             return;
         }
@@ -1706,6 +1995,9 @@ fn run_worker(
         let inner = lock(&shared);
         (inner.overlay_generation, inner.overlay.clone())
     };
+    if let Some(request) = &pending_record {
+        publish_record_request(&shared, request);
+    }
 
     let mut frames: u64 = 0;
     let mut frame_index: u64 = 0;
@@ -1728,6 +2020,25 @@ fn run_worker(
                 inner.sinks.clone(),
             )
         };
+
+        // A record request applies before the next frame: a start waits for
+        // that frame's shape, a stop closes the file before anything else is
+        // written to it.
+        let record_command = {
+            let mut inner = lock(&shared);
+            inner.record_command.take()
+        };
+        match record_command {
+            Some(RecordCommand::Start(request)) => {
+                finalize_recording(&shared, &mut recorder, &mut pending_record);
+                publish_record_request(&shared, &request);
+                pending_record = Some(request);
+            }
+            Some(RecordCommand::Stop) => {
+                finalize_recording(&shared, &mut recorder, &mut pending_record);
+            }
+            None => {}
+        }
 
         if pipeline_generation != seen_pipeline {
             let (new_pipeline, new_geometry) = {
@@ -1774,6 +2085,7 @@ fn run_worker(
                     frame_index = 0;
                 }
                 Err(message) => {
+                    finalize_recording(&shared, &mut recorder, &mut pending_record);
                     finish_worker(&shared, frames, Some(message));
                     return;
                 }
@@ -1818,6 +2130,7 @@ fn run_worker(
                 Ok(Some(tick)) => tick,
                 Ok(None) => break,
                 Err(error) => {
+                    finalize_recording(&shared, &mut recorder, &mut pending_record);
                     finish_worker(&shared, frames, Some(error.to_string()));
                     return;
                 }
@@ -1880,6 +2193,7 @@ fn run_worker(
             frame = match plan.apply(frame) {
                 Ok(frame) => frame,
                 Err(error) => {
+                    finalize_recording(&shared, &mut recorder, &mut pending_record);
                     finish_worker(&shared, frames, Some(format!("geometry: {error}")));
                     return;
                 }
@@ -1914,6 +2228,42 @@ fn run_worker(
             if let Some(overlay) = overlay.as_deref() {
                 overlay.apply(&mut frame);
             }
+
+            // A recording starts lazily: this is the frame the sinks are
+            // about to see, so its size is the output size and the program's
+            // rate is known. A failure stays in the recording status and the
+            // preview keeps running.
+            if recorder.is_none() {
+                if let Some(request) = pending_record.take() {
+                    let config = RecordConfig {
+                        path: request.path,
+                        crf: request.crf,
+                        width: frame.width(),
+                        height: frame.height(),
+                        fps: program_info.fps,
+                    };
+                    match RecordSink::spawn(&config) {
+                        Ok(active) => {
+                            {
+                                let mut inner = lock(&shared);
+                                inner.record.on = true;
+                                inner.record.path = Some(active.path().to_path_buf());
+                                inner.record.frames = 0;
+                                inner.record.width = active.width();
+                                inner.record.height = active.height();
+                                inner.record.error = None;
+                            }
+                            recorder = Some(active);
+                        }
+                        Err(error) => {
+                            let mut inner = lock(&shared);
+                            inner.record.on = false;
+                            inner.record.error = Some(error.to_string());
+                        }
+                    }
+                }
+            }
+
             let mut failure = None;
             for sink in sinks.iter_mut() {
                 if let Err(error) = sink.write(&frame) {
@@ -1925,14 +2275,43 @@ fn run_worker(
                 for sink in sinks.iter_mut() {
                     let _ = sink.finish();
                 }
+                finalize_recording(&shared, &mut recorder, &mut pending_record);
                 finish_worker(&shared, frames, Some(message));
                 return;
+            }
+
+            // The recorder sees the same final frame as the sinks, after the
+            // overlay. A write failure closes the file and is reported; the
+            // preview is untouched.
+            let record_failure = match recorder.as_mut() {
+                Some(active) => active.write(&frame).err(),
+                None => None,
+            };
+            if let Some(error) = record_failure {
+                let message = error.to_string();
+                if let Some(mut failed) = recorder.take() {
+                    let path = failed.path().to_path_buf();
+                    let written = failed.frames();
+                    let width = failed.width();
+                    let height = failed.height();
+                    let _ = failed.finish();
+                    let mut inner = lock(&shared);
+                    inner.record.on = false;
+                    inner.record.path = Some(path);
+                    inner.record.frames = written;
+                    inner.record.width = width;
+                    inner.record.height = height;
+                    inner.record.error = Some(message);
+                }
             }
 
             frames += 1;
             {
                 let mut inner = lock(&shared);
                 inner.frames = frames;
+                if let Some(active) = recorder.as_ref() {
+                    inner.record.frames = active.frames();
+                }
             }
         }
 
@@ -1950,6 +2329,7 @@ fn run_worker(
     for sink in sinks.iter_mut() {
         let _ = sink.finish();
     }
+    finalize_recording(&shared, &mut recorder, &mut pending_record);
     finish_worker(&shared, frames, None);
 }
 
@@ -2818,5 +3198,273 @@ mod tests {
             r#"{"cmd":"video","action":"clock","master_sample":0,"rate":0}"#,
         ));
         assert_eq!(zero_rate["ok"], 0, "zero rate: {zero_rate}");
+    }
+
+    fn ffmpeg_available() -> bool {
+        std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn a_record_request_is_armed_until_a_start_and_cleared_by_stop() {
+        let dir = temp_dir("record-arm");
+        let path = dir.join("armed.webm");
+        let mut engine = Engine::new();
+        let armed = reply(&handle_line(
+            &mut engine,
+            &json!({
+                "cmd": "video",
+                "action": "record",
+                "on": true,
+                "path": path.to_string_lossy(),
+                "crf": 28,
+            })
+            .to_string(),
+        ));
+        assert_eq!(armed["ok"], 1, "arm reply: {armed}");
+        assert_eq!(armed["armed"], true);
+        assert_eq!(armed["queued"], false);
+        assert_eq!(armed["crf"], 28);
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["recording"]["armed"], true);
+        assert_eq!(status["recording"]["on"], false);
+        assert_eq!(
+            status["recording"]["path"].as_str(),
+            Some(path.to_string_lossy().as_ref())
+        );
+
+        let off = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"record","on":false}"#,
+        ));
+        assert_eq!(off["ok"], 1, "off reply: {off}");
+        assert_eq!(off["recording"]["armed"], false);
+        assert_eq!(off["recording"]["on"], false);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_record_request_refuses_a_bad_path_or_crf_and_allows_an_empty_file() {
+        let dir = temp_dir("record-parse");
+        let mut engine = Engine::new();
+
+        let relative = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"record","on":true,"path":"out.webm"}"#,
+        ));
+        assert_eq!(relative["ok"], 0, "relative: {relative}");
+
+        let unsupported = reply(&handle_line(
+            &mut engine,
+            &json!({
+                "cmd": "video",
+                "action": "record",
+                "on": true,
+                "path": dir.join("out.mkv").to_string_lossy(),
+            })
+            .to_string(),
+        ));
+        assert_eq!(unsupported["ok"], 0, "extension: {unsupported}");
+        assert!(unsupported["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("extension"));
+
+        let used = dir.join("used.webm");
+        fs::write(&used, b"not ours").expect("write the used file");
+        let refused = reply(&handle_line(
+            &mut engine,
+            &json!({
+                "cmd": "video",
+                "action": "record",
+                "on": true,
+                "path": used.to_string_lossy(),
+            })
+            .to_string(),
+        ));
+        assert_eq!(refused["ok"], 0, "used file: {refused}");
+        assert!(refused["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("not empty"));
+
+        let bad_crf = reply(&handle_line(
+            &mut engine,
+            &json!({
+                "cmd": "video",
+                "action": "record",
+                "on": true,
+                "path": dir.join("crf.webm").to_string_lossy(),
+                "crf": 52,
+            })
+            .to_string(),
+        ));
+        assert_eq!(bad_crf["ok"], 0, "crf: {bad_crf}");
+
+        // The manager reserves the name with O_EXCL, so a zero-byte file is
+        // ours to fill.
+        let reserved = dir.join("reserved.webm");
+        fs::write(&reserved, b"").expect("reserve the name");
+        let allowed = reply(&handle_line(
+            &mut engine,
+            &json!({
+                "cmd": "video",
+                "action": "record",
+                "on": true,
+                "path": reserved.to_string_lossy(),
+            })
+            .to_string(),
+        ));
+        assert_eq!(allowed["ok"], 1, "empty file: {allowed}");
+        assert_eq!(allowed["armed"], true);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_armed_recording_starts_with_the_run_and_writes_a_file() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let dir = temp_dir("record-armed-run");
+        let path = dir.join("armed-run.webm");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 32, "height": 24, "fps": 30, "frames": 600},
+                "sinks": [{"kind": "preview", "port": 0}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        let armed = reply(&handle_line(
+            &mut engine,
+            &json!({
+                "cmd": "video",
+                "action": "record",
+                "on": true,
+                "path": path.to_string_lossy(),
+            })
+            .to_string(),
+        ));
+        assert_eq!(armed["armed"], true, "arm reply: {armed}");
+
+        assert_eq!(
+            reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#))["ok"],
+            1
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut recorded = 0;
+        while Instant::now() < deadline {
+            let status = reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"status"}"#,
+            ));
+            if status["recording"]["on"] == true {
+                recorded = status["recording"]["frames"].as_u64().unwrap_or(0);
+                if recorded >= 2 {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(recorded >= 2, "the recorder wrote {recorded} frame(s)");
+
+        assert_eq!(
+            reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"stop"}"#))["ok"],
+            1
+        );
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["recording"]["on"], false);
+        assert!(status["recording"]["error"].is_null());
+        let metadata = fs::metadata(&path).expect("the recording exists");
+        assert!(metadata.len() > 0, "the recording is not empty");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_live_record_command_starts_and_finalizes_a_webm() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let dir = temp_dir("record-live");
+        let path = dir.join("live.webm");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 32, "height": 24, "fps": 30, "frames": 600},
+                "sinks": [{"kind": "preview", "port": 0}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        assert_eq!(
+            reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#))["ok"],
+            1
+        );
+
+        let queued = reply(&handle_line(
+            &mut engine,
+            &json!({
+                "cmd": "video",
+                "action": "record",
+                "on": true,
+                "path": path.to_string_lossy(),
+                "crf": 34,
+            })
+            .to_string(),
+        ));
+        assert_eq!(queued["ok"], 1, "record reply: {queued}");
+        assert_eq!(queued["queued"], true);
+        assert_eq!(queued["armed"], false);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut recorded = 0;
+        while Instant::now() < deadline {
+            let status = reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"status"}"#,
+            ));
+            recorded = status["recording"]["frames"].as_u64().unwrap_or(0);
+            if recorded >= 2 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(recorded >= 2, "the recorder wrote {recorded} frame(s)");
+
+        let off = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"record","on":false}"#,
+        ));
+        assert_eq!(off["ok"], 1, "off reply: {off}");
+        assert_eq!(off["recording"]["on"], false);
+        assert!(off["recording"]["frames"].as_u64().unwrap_or(0) >= 2);
+        assert!(off["recording"]["error"].is_null());
+
+        assert_eq!(
+            reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"stop"}"#))["ok"],
+            1
+        );
+        let metadata = fs::metadata(&path).expect("the recording exists");
+        assert!(metadata.len() > 0, "the recording is not empty");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -5,8 +5,11 @@ no warnings 'uninitialized';
 use feature 'signatures';
 
 use Mojo::JSON qw(decode_json encode_json);
+use URI::Encode qw(uri_encode);
 use Cwd ();
 use File::Path ();
+use File::Spec ();
+use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
 use MIME::Base64 ();
 
 # One route, two roles. A browser opens it on this machine (session-cookie
@@ -630,13 +633,46 @@ sub studio_video_overlay_dimensions {
 	return unpack('NN', substr($bytes, 16, 8));
 }
 
+# A rendered overlay is raw RGBA the renderer owns; the engine takes the file's
+# path, so the manager hands it over and removes it once the engine has the
+# pixels in memory. The PNG data URL below stays the first path, so an existing
+# browser is unchanged; a headless spec is only rendered when no png was sent.
+sub studio_video_overlay_render {
+	my ($d) = @_;
+	my $loaded = eval { require JawnOS::Video::Overlay; 1 };
+	return { ok => 0, error => 'the studio overlay renderer is not available on this machine' }
+		unless $loaded;
+	my @rendered = eval { JawnOS::Video::Overlay::render($d->{'spec'}) };
+	my ($error, $rgba_path, $width, $height) = @rendered;
+	return { ok => 0, error => $error }
+		if defined $error;
+	return { ok => 0, error => 'the studio overlay could not be rendered' }
+		unless @rendered && defined $rgba_path && length $rgba_path
+		&& defined $width && $width && defined $height && $height;
+	my $answer = &JawnOS::Video::Engine::video_engine_command({
+		cmd     => 'video',
+		action  => 'overlay',
+		path    => $rgba_path,
+		width   => $width,
+		height  => $height,
+		x       => 0,
+		y       => 0,
+		opacity => 100,
+	});
+	eval { JawnOS::Video::Overlay::cleanup($rgba_path) };
+	return $answer;
+}
+
 # No png clears the engine's overlay. A png is the only input accepted, and it
 # must be a PNG data URL whose decoded bytes are within the cap and whose side
 # is within the engine's 8192 limit. The browser's x/y/opacity are copied with
-# the engine's own defaults and bounds.
+# the engine's own defaults and bounds. A spec instead of a png is rendered here.
 sub studio_video_overlay_command {
 	my ($d) = @_;
 	$d = {} unless ref $d eq 'HASH';
+	if (!(exists $d->{'png'} && defined $d->{'png'}) && ref $d->{'spec'} eq 'HASH') {
+		return studio_video_overlay_render($d);
+	}
 	return &JawnOS::Video::Engine::video_engine_command({
 		cmd    => 'video',
 		action => 'overlay',
@@ -721,6 +757,95 @@ sub studio_video_overlay_command {
 	return $answer;
 }
 
+# ---- Studio video: the engine's own take ------------------------------------
+#
+# Unlike the browser recorder, this take is written by the engine after its
+# overlay stage, so effects, switches and the overlay are in the file. The
+# manager owns the name: it resolves the recording folder and reserves an empty
+# .webm there, and the engine overwrites that reservation. A refused start
+# removes the empty file, so a failed record never leaves a phantom take.
+# Arming does not need a running engine; the engine's answer is the verdict.
+our $studio_video_record_crf = 30;
+
+# The browser sends a JSON boolean; a form or an older client may send 1/0 or
+# true/false. Anything else is not an answer, rather than a guess.
+sub studio_video_record_on {
+	my ($on) = @_;
+	return undef unless defined $on;
+	if (ref $on) {
+		# Mojo::JSON hands back JSON::PP::Boolean here, or its own _Bool on an
+		# older stack; any other object is not an answer.
+		return undef
+			unless eval { $on->isa('JSON::PP::Boolean') || $on->isa('Mojo::JSON::_Bool') };
+		return $on ? 1 : 0;
+	}
+	(my $word = lc "$on") =~ s/\A\s+|\s+\z//g;
+	return 1 if $word eq 'true' || $word eq 'on' || $word eq 'yes' || $word eq '1';
+	return 0 if $word eq 'false' || $word eq 'off' || $word eq 'no' || $word eq '0';
+	return undef;
+}
+
+# The helper the upload route uses names the file. When it is not loaded (a
+# focused test, or a worker that never loaded that route) the same shape is
+# reserved here, O_EXCL, so a concurrent record cannot take the name.
+sub studio_video_record_reserve {
+	my ($folder) = @_;
+	if (defined &Manager::studio_video_take_reserve) {
+		return &Manager::studio_video_take_reserve($folder, 1, 'webm');
+	}
+	my $epoch = time();
+	my $n = 1;
+	while (1) {
+		my $name = &subs::path_name("studio-take-$epoch-$n.webm");
+		my $path = File::Spec->catfile($folder, $name);
+		if (sysopen(my $fh, $path, O_WRONLY | O_CREAT | O_EXCL, 0666)) {
+			close $fh;
+			return (undef, $path);
+		}
+		if ($!{EEXIST}) { $n++; next; }
+		return ("the recording folder could not reserve a video take: $!", undef);
+	}
+}
+
+sub studio_video_record_command {
+	my ($d) = @_;
+	$d = {} unless ref $d eq 'HASH';
+	my $on = studio_video_record_on($d->{'on'});
+	return { ok => 0, error => 'recording needs on set to true or false' }
+		unless defined $on;
+
+	return &JawnOS::Video::Engine::video_engine_record(0)
+		unless $on;
+
+	my $folder = eval { &Manager::studio_take_folder() };
+	$folder = '' unless defined $folder && !ref $folder;
+	return { ok => 0, error => 'no recording folder is set, so a video take has nowhere to go' }
+		unless length $folder;
+	unless (-d $folder) {
+		eval { File::Path::make_path($folder); };
+	}
+	return { ok => 0, error => 'the recording folder cannot be written' }
+		unless -d $folder && -w $folder;
+
+	my ($error, $path) = studio_video_record_reserve($folder);
+	return { ok => 0, error => $error } if defined $error;
+
+	my $crf = $d->{'crf'};
+	$crf = $studio_video_record_crf
+		unless defined $crf && !ref $crf && $crf =~ /\A\d+\z/;
+	my $answer = &JawnOS::Video::Engine::video_engine_record(1, $path, $crf);
+	$answer = { ok => 0, error => 'the video engine did not answer' }
+		unless ref $answer eq 'HASH';
+	unless ($answer->{'ok'}) {
+		unlink $path if -e $path;
+		return $answer;
+	}
+	$answer->{'armed'} = 1 if $answer->{'armed'};
+	$answer->{'path'} = $path;
+	$answer->{'src'} = '/manager/studio/take_file?file=' . uri_encode($path);
+	return $answer;
+}
+
 # The browser's text is a command, never pixels. The engine's reply is relayed
 # unchanged: it already carries `ok`, and a failure is one sentence the caller
 # can show. Fully qualified calls keep the test free to replace one function.
@@ -762,6 +887,8 @@ sub studio_video_command {
 		if $action eq 'start';
 	return studio_video_overlay_command($d)
 		if $action eq 'overlay';
+	return studio_video_record_command($d)
+		if $action eq 'record';
 	return &JawnOS::Video::Engine::video_engine_stop()
 		if $action eq 'stop';
 	return &JawnOS::Video::Engine::video_engine_status()

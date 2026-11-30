@@ -17,11 +17,13 @@
 
 use std::fmt;
 use std::fs;
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use crate::source::FrameRate;
 use crate::{Frame, PixelFormat, BYTES_PER_PIXEL};
 
 /// The eight-byte PNG signature.
@@ -36,6 +38,8 @@ pub enum SinkError {
     InvalidFrame(String),
     /// `write` was called after `finish`.
     AlreadyFinished,
+    /// The recording could not be started, written or finalized.
+    Record(String),
 }
 
 impl fmt::Display for SinkError {
@@ -44,6 +48,7 @@ impl fmt::Display for SinkError {
             SinkError::Io(message) => write!(f, "sink I/O failed: {message}"),
             SinkError::InvalidFrame(message) => write!(f, "sink rejected the frame: {message}"),
             SinkError::AlreadyFinished => write!(f, "sink is already finished"),
+            SinkError::Record(message) => write!(f, "recording failed: {message}"),
         }
     }
 }
@@ -449,6 +454,328 @@ impl Sink for PreviewSink {
     }
 }
 
+
+/// The default quality for a recording; ffmpeg's CRF scale is 0 (lossless
+/// enough to be huge) to 51 (small and rough).
+pub const DEFAULT_RECORD_CRF: u8 = 30;
+
+/// The highest CRF the encoders accept.
+pub const MAX_RECORD_CRF: u8 = 51;
+
+/// Bytes buffered between a frame and ffmpeg's stdin.
+const RECORD_BUFFER_BYTES: usize = 1 << 20;
+
+/// Which encoder a recording path selects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordCodec {
+    /// WebM with `libvpx-vp9`, for `.webm`.
+    Vp9,
+    /// MP4 or MOV with `libx264`, for `.mp4` and `.mov`.
+    H264,
+}
+
+/// The encoder a path names, or why the path cannot be recorded.
+///
+/// A recording is only ever written to an absolute path with a known
+/// container, so the manager and the engine agree on the file the manager
+/// reserved before the first frame.
+pub fn record_codec_for_path(path: &Path) -> Result<RecordCodec, SinkError> {
+    if !path.is_absolute() {
+        return Err(SinkError::Record(format!(
+            "path {} must be absolute",
+            path.display()
+        )));
+    }
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("webm") => Ok(RecordCodec::Vp9),
+        Some("mp4") | Some("mov") => Ok(RecordCodec::H264),
+        Some(other) => Err(SinkError::Record(format!(
+            "path {} has extension {other:?}; use .webm, .mp4 or .mov",
+            path.display()
+        ))),
+        None => Err(SinkError::Record(format!(
+            "path {} needs a .webm, .mp4 or .mov extension",
+            path.display()
+        ))),
+    }
+}
+
+/// Everything the encoder needs that a [`Frame`] does not carry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordConfig {
+    /// The absolute output path, already reserved by the manager.
+    pub path: PathBuf,
+    /// Constant-rate factor, 0..=[`MAX_RECORD_CRF`].
+    pub crf: u8,
+    /// Output width in pixels.
+    pub width: u32,
+    /// Output height in pixels.
+    pub height: u32,
+    /// The rate the raw frames arrive at.
+    pub fps: FrameRate,
+}
+
+/// The ffmpeg argument list for one recording, without the program name.
+///
+/// This is pure so a test can pin the contract without spawning a process:
+/// raw RGBA on stdin, the rows already tightly packed, a scale step that
+/// rounds an odd output down to an even one (yuv420p requires it), then the
+/// encoder selected by the path's extension.
+pub fn record_arguments(config: &RecordConfig) -> Result<Vec<String>, SinkError> {
+    let codec = record_codec_for_path(&config.path)?;
+    if config.crf > MAX_RECORD_CRF {
+        return Err(SinkError::Record(format!(
+            "crf {} is above the maximum {MAX_RECORD_CRF}",
+            config.crf
+        )));
+    }
+    if config.width == 0 || config.height == 0 {
+        return Err(SinkError::Record(
+            "a recording needs a non-zero width and height".to_string(),
+        ));
+    }
+
+    let size = format!("{}x{}", config.width, config.height);
+    let rate = format!(
+        "{}/{}",
+        config.fps.numerator, config.fps.denominator
+    );
+    let crf = config.crf.to_string();
+    let path = config.path.to_string_lossy().into_owned();
+
+    let mut args: Vec<String> = [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "rawvideo",
+        "-pixel_format",
+        "rgba",
+        "-video_size",
+        &size,
+        "-framerate",
+        &rate,
+        "-i",
+        "-",
+        "-an",
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+    ]
+    .iter()
+    .map(|argument| argument.to_string())
+    .collect();
+
+    match codec {
+        RecordCodec::Vp9 => {
+            args.extend(
+                [
+                    "-c:v",
+                    "libvpx-vp9",
+                    "-crf",
+                    &crf,
+                    "-b:v",
+                    "0",
+                    "-deadline",
+                    "realtime",
+                    "-cpu-used",
+                    "8",
+                    "-pix_fmt",
+                    "yuv420p",
+                    &path,
+                ]
+                .iter()
+                .map(|argument| argument.to_string()),
+            );
+        }
+        RecordCodec::H264 => {
+            args.extend(
+                [
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    &crf,
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-movflags",
+                    "+faststart",
+                    &path,
+                ]
+                .iter()
+                .map(|argument| argument.to_string()),
+            );
+        }
+    }
+    Ok(args)
+}
+
+/// A recording of the final program frames, written by a child ffmpeg.
+///
+/// The sink owns ffmpeg's stdin and writes only the visible bytes of each row:
+/// raw RGB(A) has no stride padding, so a frame with padded rows is packed on
+/// the way out. [`finish`](RecordSink::finish) closes stdin and waits for the
+/// encoder; a nonzero exit is reported as an error, and a second call is a
+/// no-op that repeats the stored verdict.
+pub struct RecordSink {
+    child: Child,
+    stdin: Option<BufWriter<std::process::ChildStdin>>,
+    path: PathBuf,
+    width: u32,
+    height: u32,
+    frames: u64,
+    finished: bool,
+    exit_error: Option<String>,
+}
+
+impl RecordSink {
+    /// Spawn ffmpeg and keep its stdin. The output path is created by ffmpeg.
+    pub fn spawn(config: &RecordConfig) -> Result<Self, SinkError> {
+        let arguments = record_arguments(config)?;
+        let mut child = Command::new("ffmpeg")
+            .args(&arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            // A pipe here would fill and block the encoder if nobody read it.
+            // The exit status is the failure the status line reports.
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| {
+                SinkError::Record(format!(
+                    "could not start ffmpeg for {}: {error}",
+                    config.path.display()
+                ))
+            })?;
+        let Some(stdin) = child.stdin.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(SinkError::Record(
+                "ffmpeg did not provide a stdin pipe".to_string(),
+            ));
+        };
+        Ok(Self {
+            child,
+            stdin: Some(BufWriter::with_capacity(RECORD_BUFFER_BYTES, stdin)),
+            path: config.path.clone(),
+            width: config.width,
+            height: config.height,
+            frames: 0,
+            finished: false,
+            exit_error: None,
+        })
+    }
+
+    /// The file being written.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Frames accepted by ffmpeg so far.
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    /// The recorded width.
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// The recorded height.
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+}
+
+impl Sink for RecordSink {
+    fn name(&self) -> &'static str {
+        "record"
+    }
+
+    fn write(&mut self, frame: &Frame) -> Result<(), SinkError> {
+        if self.finished {
+            return Err(SinkError::AlreadyFinished);
+        }
+        if frame.width() != self.width || frame.height() != self.height {
+            return Err(SinkError::Record(format!(
+                "frame is {}x{}, recording expects {}x{}",
+                frame.width(),
+                frame.height(),
+                self.width,
+                self.height
+            )));
+        }
+        match frame.format() {
+            PixelFormat::Rgba8 => {}
+        }
+
+        let row_bytes = self.width as usize * BYTES_PER_PIXEL;
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or(SinkError::AlreadyFinished)?;
+        for y in 0..self.height {
+            // `row` includes any stride padding; ffmpeg gets only the pixels.
+            stdin.write_all(&frame.row(y)[..row_bytes]).map_err(|error| {
+                SinkError::Record(format!(
+                    "could not write frame to ffmpeg for {}: {error}",
+                    self.path.display()
+                ))
+            })?;
+        }
+        stdin.flush().map_err(|error| {
+            SinkError::Record(format!(
+                "could not flush frame to ffmpeg for {}: {error}",
+                self.path.display()
+            ))
+        })?;
+        self.frames += 1;
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), SinkError> {
+        if self.finished {
+            return match &self.exit_error {
+                Some(message) => Err(SinkError::Record(message.clone())),
+                None => Ok(()),
+            };
+        }
+        self.finished = true;
+        // Closing stdin is what tells ffmpeg the stream ended.
+        self.stdin = None;
+        match self.child.wait() {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => {
+                let message = format!(
+                    "ffmpeg exited with {status} writing {}",
+                    self.path.display()
+                );
+                self.exit_error = Some(message.clone());
+                Err(SinkError::Record(message))
+            }
+            Err(error) => {
+                let message = format!(
+                    "could not wait for ffmpeg writing {}: {error}",
+                    self.path.display()
+                );
+                self.exit_error = Some(message.clone());
+                Err(SinkError::Record(message))
+            }
+        }
+    }
+}
+
+impl Drop for RecordSink {
+    fn drop(&mut self) {
+        // A recorder dropped on an error path must not leave ffmpeg behind.
+        let _ = self.finish();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -640,5 +967,186 @@ mod tests {
         sink.write(&sample_frame()).expect("no client is not an error");
         assert_eq!(sink.sequence(), 0);
         assert!(!sink.has_client());
+    }
+
+    fn record_config(path: &str) -> RecordConfig {
+        RecordConfig {
+            path: PathBuf::from(path),
+            crf: DEFAULT_RECORD_CRF,
+            width: 64,
+            height: 48,
+            fps: FrameRate::hz(30),
+        }
+    }
+
+    #[test]
+    fn a_webm_recording_uses_libvpx_vp9() {
+        let arguments = record_arguments(&record_config("/tmp/out.webm")).expect("arguments");
+        assert_eq!(
+            arguments,
+            vec![
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "rawvideo",
+                "-pixel_format",
+                "rgba",
+                "-video_size",
+                "64x48",
+                "-framerate",
+                "30/1",
+                "-i",
+                "-",
+                "-an",
+                "-vf",
+                "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v",
+                "libvpx-vp9",
+                "-crf",
+                "30",
+                "-b:v",
+                "0",
+                "-deadline",
+                "realtime",
+                "-cpu-used",
+                "8",
+                "-pix_fmt",
+                "yuv420p",
+                "/tmp/out.webm",
+            ]
+        );
+    }
+
+    #[test]
+    fn mp4_and_mov_recordings_use_libx264() {
+        for path in ["/tmp/out.mp4", "/tmp/out.mov"] {
+            let mut config = record_config(path);
+            config.crf = 24;
+            let arguments = record_arguments(&config).expect("arguments");
+            let codec = arguments
+                .iter()
+                .position(|argument| argument == "-c:v")
+                .expect("a codec flag");
+            assert_eq!(arguments[codec + 1], "libx264");
+            assert!(arguments.contains(&"-preset".to_string()));
+            assert!(arguments.contains(&"veryfast".to_string()));
+            assert!(arguments.contains(&"-movflags".to_string()));
+            assert!(arguments.contains(&"+faststart".to_string()));
+            assert_eq!(arguments.last().map(String::as_str), Some(path));
+            let crf = arguments
+                .iter()
+                .position(|argument| argument == "-crf")
+                .expect("a crf flag");
+            assert_eq!(arguments[crf + 1], "24");
+        }
+    }
+
+    #[test]
+    fn a_recording_path_neglects_a_bad_extension_or_relative_form() {
+        assert_eq!(
+            record_codec_for_path(Path::new("/tmp/out.webm")),
+            Ok(RecordCodec::Vp9)
+        );
+        assert_eq!(
+            record_codec_for_path(Path::new("/tmp/out.MP4")),
+            Ok(RecordCodec::H264)
+        );
+        assert!(record_codec_for_path(Path::new("out.webm")).is_err());
+        assert!(record_codec_for_path(Path::new("/tmp/out.mkv")).is_err());
+        assert!(record_codec_for_path(Path::new("/tmp/out")).is_err());
+    }
+
+    #[test]
+    fn a_recording_rejects_an_out_of_range_crf_and_zero_dimensions() {
+        let mut config = record_config("/tmp/out.webm");
+        config.crf = MAX_RECORD_CRF + 1;
+        assert!(record_arguments(&config).is_err());
+
+        let mut config = record_config("/tmp/out.webm");
+        config.width = 0;
+        assert!(record_arguments(&config).is_err());
+    }
+
+    #[test]
+    fn a_recording_packs_padded_rows_and_finishes_once() {
+        // A 3-pixel wide frame with a stride of 16 bytes: four bytes of
+        // padding per row must not reach ffmpeg.
+        let dir = temp_dir("record-pack");
+        let path = dir.join("packed.webm");
+        let config = RecordConfig {
+            path: path.clone(),
+            crf: DEFAULT_RECORD_CRF,
+            width: 3,
+            height: 2,
+            fps: FrameRate::hz(30),
+        };
+        let mut data = vec![0u8; 16 * 2];
+        for y in 0..2 {
+            for x in 0..3 {
+                let start = y * 16 + x * BYTES_PER_PIXEL;
+                data[start..start + BYTES_PER_PIXEL]
+                    .copy_from_slice(&[x as u8 * 40, y as u8 * 60, 90, 255]);
+            }
+        }
+        let padded = Frame::from_rgba(3, 2, 16, 0, data).expect("a padded frame");
+        assert_eq!(padded.stride(), 16);
+
+        let mut sink = RecordSink::spawn(&config).expect("spawn ffmpeg");
+        assert_eq!(sink.name(), "record");
+        assert_eq!(sink.path(), path.as_path());
+        assert_eq!(sink.frames(), 0);
+        sink.write(&padded).expect("write one frame");
+        assert_eq!(sink.frames(), 1);
+        sink.finish().expect("finish");
+        assert_eq!(sink.write(&padded), Err(SinkError::AlreadyFinished));
+        assert_eq!(sink.finish(), Ok(()), "finish is idempotent");
+        let metadata = fs::metadata(&path).expect("the encoded file exists");
+        assert!(metadata.len() > 0, "ffmpeg wrote bytes");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_real_webm_encodes_and_is_not_empty() {
+        let available = Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !available {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+
+        let dir = temp_dir("record-encode");
+        let path = dir.join("two-frames.webm");
+        let config = RecordConfig {
+            path: path.clone(),
+            crf: DEFAULT_RECORD_CRF,
+            width: 64,
+            height: 48,
+            fps: FrameRate::hz(30),
+        };
+        let mut sink = RecordSink::spawn(&config).expect("spawn ffmpeg");
+        for frame_index in 0..2u8 {
+            let mut frame = Frame::new(64, 48, 0);
+            for y in 0..48 {
+                for x in 0..64 {
+                    frame.set_pixel(
+                        x,
+                        y,
+                        [frame_index * 100, x as u8, y as u8, 255],
+                    );
+                }
+            }
+            sink.write(&frame).expect("write a frame");
+        }
+        sink.finish().expect("ffmpeg encodes two frames");
+        let metadata = fs::metadata(&path).expect("the encoded file exists");
+        assert!(metadata.len() > 0, "the webm is not empty");
+        fs::remove_dir_all(&dir).ok();
     }
 }

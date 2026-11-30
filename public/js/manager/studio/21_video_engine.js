@@ -19,6 +19,13 @@ var studioVideoEngineRequests = [];
 // A caller may want to know that a switch failed (the switcher restores its last
 // good frame); the handlers live for the one preview that installed them.
 var studioVideoEngineHandlers = null;
+// A record take is written by the engine itself, after its overlay stage. The
+// manager reserves the file and answers with its path and the take URL; the
+// preview owns the state until it stops, then the take joins the source list.
+var studioVideoEngineRecording = false;
+var studioVideoEngineRecordingPath = '';
+var studioVideoEngineRecordingSrc = '';
+var studioVideoEngineRecordings = [];
 
 // The source the manager resolves before the engine sees it. Test pattern is
 // the default, so the button still works on a page with no media file.
@@ -109,6 +116,52 @@ function studioVideoEngineOverlay(png, handlers) {
 	return true;
 }
 
+function studioVideoEngineRecordButton(recording) {
+	studioVideoEngineRecording = !!recording;
+	var button = $('#studio_video_record');
+	if (!button.length) { return; }
+	button.attr('aria-pressed', recording ? 'true' : 'false');
+	button.toggleClass('on', !!recording);
+}
+
+// A take the engine writes itself, so effects, switches and the overlay are in
+// the file. Its reply is paired in the same FIFO as a switch; a start also sets
+// the path and take URL the manager reserved.
+function studioVideoEngineRecord(on, handlers) {
+	if (studioVideoEnginePlanPending) { return false; }
+	var socket = studioVideoEngineSocket;
+	if (!socket || socket.readyState !== 1) { return false; }
+	if (!studioVideoEngineSend({ action: 'record', on: !!on })) { return false; }
+	studioVideoEngineRequests.push({ kind: 'record', on: !!on, handlers: handlers || {} });
+	return true;
+}
+
+// A stopped preview keeps the file the engine wrote: it is renamed into the
+// source list as a saved take, once, so the person can switch to it later.
+function studioVideoEngineRecordingSaved() {
+	if (!studioVideoEngineRecording) { return; }
+	var path = studioVideoEngineRecordingPath;
+	var src = studioVideoEngineRecordingSrc;
+	studioVideoEngineRecordButton(false);
+	studioVideoEngineRecordingPath = '';
+	studioVideoEngineRecordingSrc = '';
+	if (!path || !src) { return; }
+	var i;
+	for (i = 0; i < studioVideoEngineRecordings.length; i++) {
+		if (studioVideoEngineRecordings[i].path === path) { return; }
+	}
+	studioVideoEngineRecordings.push({
+		kind: 'take',
+		track: 'Recording',
+		name: path.replace(/^.*\//, ''),
+		src: src,
+		serverSrc: src,
+		path: path,
+		status: 'saved'
+	});
+	if (typeof studioVideoSwitcherRender === 'function') { studioVideoSwitcherRender(); }
+}
+
 function studioVideoEngineShow(show) {
 	var canvas = $('#studio_video_engine');
 	if (canvas.length) { canvas.css('display', show ? '' : 'none'); }
@@ -117,6 +170,7 @@ function studioVideoEngineShow(show) {
 // Stop without sending anything: the socket is gone or the user asked. The
 // sequence bump makes any callback still in flight see a stale socket and leave.
 function studioVideoEngineTeardown() {
+	studioVideoEngineRecordingSaved();
 	studioVideoEngineSocket = null;
 	studioVideoEnginePlanPending = false;
 	studioVideoEngineRequests = [];
@@ -130,6 +184,7 @@ function studioVideoEngineTeardown() {
 // A refusal before the preview starts: close the socket without clearing the
 // sentence the person needs to read.
 function studioVideoEngineFail(message) {
+	studioVideoEngineRecordingSaved();
 	var socket = studioVideoEngineSocket;
 	var handlers = studioVideoEngineHandlers;
 	studioVideoEngineSeq++;
@@ -222,6 +277,35 @@ function studioVideoEngineStart(sourceOverride, handlers) {
 					}
 					return;
 				}
+				if (pendingRequest.kind === 'record') {
+					if (reply && reply.ok) {
+						if (pendingRequest.on) {
+							studioVideoEngineRecordButton(true);
+							studioVideoEngineRecordingPath = reply.path || '';
+							studioVideoEngineRecordingSrc = reply.src || '';
+							studioVideoEngineStatus(studioVideoEngineT('Recording the program to a video take'));
+						}
+						else {
+							studioVideoEngineRecordingSaved();
+							studioVideoEngineStatus(studioVideoEngineT('Recording stopped; the take is in the recording folder'));
+						}
+						if (typeof pendingHandlers.ok === 'function') {
+							try { pendingHandlers.ok(reply); } catch (e) {}
+						}
+					}
+					else {
+						if (pendingRequest.on) { studioVideoEngineRecordButton(false); }
+						if (reply && reply.error) { console.warn('studio video: ' + reply.error); }
+						var recordWhy = (reply && reply.error)
+							? studioVideoEngineT(reply.error)
+							: studioVideoEngineT('The video engine refused to record');
+						studioVideoEngineStatus(recordWhy);
+						if (typeof pendingHandlers.fail === 'function') {
+							try { pendingHandlers.fail(recordWhy); } catch (e) {}
+						}
+					}
+					return;
+				}
 				if (reply && reply.ok) {
 					if (typeof pendingHandlers.ok === 'function') {
 						try { pendingHandlers.ok(reply); } catch (e) {}
@@ -277,6 +361,15 @@ function studioVideoEngineStart(sourceOverride, handlers) {
 
 function studioVideoEngineStop() {
 	var socket = studioVideoEngineSocket;
+	// A recording take stops before the preview, while the program is still
+	// running, so the engine's writer closes its file cleanly. The file is kept
+	// as a saved take either way.
+	if (studioVideoEngineRecording) {
+		if (socket && socket.readyState === 1) {
+			try { socket.send(JSON.stringify({ action: 'record', on: false })); } catch (e) {}
+		}
+		studioVideoEngineRecordingSaved();
+	}
 	// A server overlay outlives a stop, so clear it while the socket is still
 	// open; the reset then drops the client flag for the next preview.
 	if (typeof studioVideoEngineOverlayStop === 'function') { studioVideoEngineOverlayStop(); }
@@ -301,6 +394,22 @@ function studioVideoEngineStop() {
 function studioVideoEngineToggle() {
 	if (studioVideoEngineRunning) { return studioVideoEngineStop(); }
 	return studioVideoEngineStart();
+}
+
+function studioVideoEngineRecordToggle() {
+	if (!studioVideoEngineRunning) {
+		studioVideoEngineStatus(studioVideoEngineT('Start the preview before recording'));
+		return false;
+	}
+	var on = !studioVideoEngineRecording;
+	if (!studioVideoEngineRecord(on, {})) {
+		studioVideoEngineStatus(studioVideoEngineT('The video engine is not ready to record'));
+		return false;
+	}
+	studioVideoEngineStatus(studioVideoEngineT(on
+		? 'Arming the video take'
+		: 'Stopping the video take'));
+	return true;
 }
 
 // One binary frame: the 32-byte JVID header, then stride*height RGBA bytes.
@@ -348,4 +457,9 @@ function studioVideoEngineFrame(buffer) {
 $(document).on('click', '#studio_video_engine_toggle', function (e) {
 	e.preventDefault();
 	studioVideoEngineToggle();
+});
+
+$(document).on('click', '#studio_video_record', function (e) {
+	e.preventDefault();
+	studioVideoEngineRecordToggle();
 });

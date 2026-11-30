@@ -399,9 +399,25 @@ Keep the existing vocabulary. A future engine answers:
 {"cmd":"video","action":"start"}
 {"cmd":"video","action":"stop"}
 {"cmd":"video","action":"status"}
+{"cmd":"video","action":"record","on":true,"path":"/absolute/out.webm","crf":30}
+{"cmd":"video","action":"record","on":false}
 {"cmd":"param","target":"video","name":"brightness.level","value":0.58}
 {"cmd":"param","target":"video","name":"sharpen.bypass","value":1}
 ```
+
+`record` writes the final program frame — after geometry, the timeline and the
+overlay — from the same `Frame` the sinks receive, as raw RGBA8 with the row
+padding packed out. `path` must be absolute and end `.webm` (libvpx-vp9) or
+`.mp4`/`.mov` (libx264); a zero-byte existing file is allowed because the
+manager reserves the name, anything larger is refused, and `crf` is optional
+(`0..51`, default `30`). With no run the request is armed for the next `start`
+(`armed:true`); while running it is queued (`queued:true`) and the encoder
+starts on the first output frame, taking its size from that frame and its rate
+from the program. `on:false` closes stdin, waits for ffmpeg and clears the
+recording; `stop` finalizes a live one before joining the worker. A spawn or
+encode failure lands in `status.recording.error` and never stops the preview.
+`status` carries `recording: {on, armed, path, frames, width, height, error}`;
+`path` stays visible after a stop so the caller can find the file.
 
 `param` is the same live path as the audio strip's inserts
 (`engine/src/socket.rs:1830-1850`); bypass is a parameter, not a new plan. A
@@ -657,15 +673,20 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   `POST /manager/studio/take?action=upload` into the Studio take folder.
   `take_file` and `studio_engine_take_source_path` now accept
   `webm`/`mp4`/`mkv`/`mov`, so a fresh recording is server-backed and
-  previewable without saving the song first.
+  previewable without saving the song first. The engine's own `record` action
+  writes the final program (after geometry, effects, timeline and overlay) to a
+  reserved `studio-take-*.webm` in the same folder, so a take recorded from the
+  Video panel is a server file from its first frame.
 - The FX rack in `#studio_video_fx` builds the engine `geometry`/`timeline`
   plan from Crop/Scale/Rotate and Freeze/Crossfade/Wipe; Apply restarts the
   current source with the new plan. The overlay rack in
   `#studio_video_overlay` draws text, an icon or a saved Marker drawing; the
   manager converts that full-frame PNG to raw RGBA and the engine composites
-  it, so the engine output carries it. Marker's saved PNGs are served through
-  `/file_open` by the gallery. The browser keeps a local overlay only when the
-  engine is unavailable.
+  it, so the engine output carries it. A `spec` (text, icon, Marker and their
+  positions) is rasterized by `lib/JawnOS/Video/Overlay.pm` instead, so an
+  overlay can be set without the Studio page and a recording made headlessly.
+  Marker's saved PNGs are served through `/file_open` by the gallery. The
+  browser keeps a local overlay only when the engine is unavailable.
 - `src/mixer.rs` and the `switch` action: the program holds one live source and
   one queued switch. A cut re-anchors the target at the next program pts; a
   fade/wipe blends the two over `duration_ms`. The program pts stays monotonic
@@ -679,12 +700,12 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
 
 **Still to do in Phase 1:**
 
-- A server-side **recording/broadcast sink**: the mixer and the overlay are in
-  the engine output, but the Studio's video take recording is still the browser
-  `MediaRecorder`; a sink that encodes the engine output is Phase 2/3.
-- Overlay rasterization is browser-side (text/icons/Marker); a headless or
-  manager-side renderer is future. The fixed overlay temp names assume one
-  Studio writer at a time.
+- A **broadcast** sink is still future: `record` writes the engine program to a
+  file, while the Studio's older browser `MediaRecorder` path remains for a
+  channel input. A signed-WSS live stream is a later phase.
+- The overlay has two writers: the interactive browser PNG and the headless
+  `spec` raster. The fixed overlay temp names still assume one Studio writer at
+  a time.
 - Browser fallback: canvas filters for the colour/geometry rows; omit the
   timeline rows.
 - Seek and re-anchor: the clock feed fast-forwards (drops) to a mid-song master,

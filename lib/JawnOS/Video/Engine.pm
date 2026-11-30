@@ -21,7 +21,7 @@ use warnings;
 # Windows has no IO::Socket::UNIX, so it is required only when dialling, the
 # same rule lib/JawnOS/Audio/Engine.pm follows.
 use Socket qw(SOCK_STREAM);
-use Mojo::JSON qw(decode_json encode_json);
+use Mojo::JSON qw(decode_json encode_json true false);
 use Cwd ();
 use File::Basename ();
 use File::Spec ();
@@ -155,6 +155,26 @@ sub video_engine_stop {
 
 sub video_engine_status {
 	return video_engine_command({ cmd => 'video', action => 'status' });
+}
+
+# The engine's own program writer. `on` is the only field a stop sends; a start
+# also names the file the manager reserved and the quality to write at. The
+# manager reserves an empty file first, so the engine overwriting it is the
+# expected start, not a collision.
+sub video_engine_record {
+	my ($on, $path, $crf) = @_;
+	my $request = {
+		cmd    => 'video',
+		action => 'record',
+		on     => $on ? true : false,
+	};
+	if ($on) {
+		$request->{'path'} = $path
+			if defined $path && !ref $path && length $path;
+		$request->{'crf'} = 0 + $crf
+			if defined $crf && !ref $crf && $crf =~ /\A\d+\z/;
+	}
+	return video_engine_command($request);
 }
 
 # A live control: `name` is `effect.control` (brightness.level), and bypass is a

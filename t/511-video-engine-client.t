@@ -2,7 +2,8 @@
 # covers:    the video engine's control client: the socket path order (override,
 #            XDG, HOME, cwd fallback), the staged binary under the tree, one
 #            compact JSON line in and one decoded object out, the exact
-#            cmd/action/target fields each wrapper sends, and a missing socket
+#            cmd/action/target fields each wrapper sends, the record take's
+#            on/path/crf shape (and a stop without them), and a missing socket
 #            or a silent engine reported as {ok:0,...} rather than a die.
 
 use strict;
@@ -164,10 +165,15 @@ SKIP: {
 	my $param = JawnOS::Video::Engine::video_engine_param('brightness.level', 58);
 	ok($param->{'ok'}, 'param returns the decoded reply');
 
+	my $recording = JawnOS::Video::Engine::video_engine_record(1, '/tmp/video-take.webm', 30);
+	ok($recording->{'ok'}, 'record on returns the decoded reply');
+	my $record_stopped = JawnOS::Video::Engine::video_engine_record(0);
+	ok($record_stopped->{'ok'}, 'record off returns the decoded reply');
+
 	my @seen = logged_requests($log);
-	is(scalar @seen, 6, 'one request per wrapper call, over separate connections');
+	is(scalar @seen, 8, 'one request per wrapper call, over separate connections');
 	is_deeply([ map { $_->{'cmd'} } @seen ],
-		[qw(video video video video video param)], 'each wrapper sends its own cmd');
+		[qw(video video video video video param video video)], 'each wrapper sends its own cmd');
 
 	is($seen[0]{'action'}, 'status', 'available probes with a status command');
 	is($seen[1]{'action'}, 'plan', 'plan sends the plan action');
@@ -180,6 +186,15 @@ SKIP: {
 	is($seen[5]{'target'}, 'video', 'targeted at video');
 	is($seen[5]{'name'}, 'brightness.level', 'with the control name');
 	is($seen[5]{'value'}, 58, 'and the value');
+
+	is($seen[6]{'action'}, 'record', 'record on sends the record action');
+	ok($seen[6]{'on'}, 'record on carries on true');
+	is($seen[6]{'path'}, '/tmp/video-take.webm', 'record on names the reserved file');
+	is($seen[6]{'crf'}, 30, 'record on carries the quality');
+	is($seen[7]{'action'}, 'record', 'record off sends the record action');
+	ok(!$seen[7]{'on'}, 'record off carries on false');
+	ok(!exists $seen[7]{'path'}, 'record off sends no path');
+	ok(!exists $seen[7]{'crf'}, 'record off sends no quality');
 
 	kill 'KILL', $pid;
 	waitpid($pid, 0);

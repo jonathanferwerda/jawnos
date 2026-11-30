@@ -81,6 +81,25 @@ function studioVideoSwitcherVideoTakes() {
 		});
 	});
 	rows.sort(function (a, b) { return (a.ch - b.ch) || (a.index - b.index); });
+	// A take the engine recorded during a preview is not in the song yet, but it
+	// is a server file the engine can play now, so it joins the list last as a
+	// Recording row. One still being written is not a source.
+	if (typeof studioVideoEngineRecordings !== 'undefined' && studioVideoEngineRecordings) {
+		$.each(studioVideoEngineRecordings, function (_, recording) {
+			if (!recording) { return; }
+			if (String(recording.status || '') === 'recording') { return; }
+			var recordingSrc = studioVideoSwitcherServerSrc(recording);
+			if (!recordingSrc) { return; }
+			rows.push({
+				ch: 0,
+				index: 0,
+				take: recording,
+				track: 'Recording',
+				name: String(recording.name || 'Video take'),
+				src: recordingSrc
+			});
+		});
+	}
 	return rows;
 }
 

@@ -534,6 +534,7 @@
 					<option value="take"><%= &subs::ui('Selected video take') %></option>
 					<option value="music"><%= &subs::ui('Music file') %></option>
 				</select>
+				<button type="button" id="studio_video_record" class="studio_video_record hover" aria-pressed="false" hint="<%= &subs::ui('Record the program to a video take') %>"><%= &subs::ui('Record') %></button>
 			</div>
 			<div id="studio_video_sources" class="studio_video_sources" hint="<%= &subs::ui('Choose the video the program shows') %>">
 				<button type="button" class="studio_video_source hover" data-video-kind="test" data-video-label="<%= &subs::ui('Test pattern') %>" aria-pressed="false"><%= &subs::ui('Test pattern') %></button>

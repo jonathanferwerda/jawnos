@@ -1,9 +1,10 @@
 # tests-for: templates/studio/markup.html.ep public/js/manager/studio/22_video_switcher.js public/js/manager/studio/21_video_engine.js perl/help/topics_apps.pl
 # covers:    The Video panel: its taskbar entry and stable ids, the program canvas
 #            and hidden monitor videos moved out of the transport, the source list
-#            (every video take, Test pattern and Music), the Cut/Fade/Wipe switch,
-#            the engine hooks the FX/overlay parts will fill, and the help topic.
-#            Structure only; pixels and a live engine are not asserted.
+#            (every video take, Test pattern, Music and the engine's own Record
+#            takes), the Cut/Fade/Wipe switch, the engine hooks the FX/overlay
+#            parts fill, and the help topic. Structure only; pixels and a live
+#            engine are not asserted.
 
 use strict;
 use warnings;
@@ -100,6 +101,11 @@ like($switcher, qr/studioVideoSwitcherBlobText/, 'the sentence is available to t
 like($switcher, qr/kind: 'test'/, 'Test pattern builds a test source');
 like($switcher, qr/kind: 'music'/, 'Music builds a music source');
 like($switcher, qr/kind: 'take', src: src/, 'a video take builds a take source');
+like($switcher, qr/studioVideoEngineRecordings/,
+	'the takes the engine recorded join the source list');
+like($switcher, qr/track: 'Recording'/, 'an engine recording is labelled Recording');
+like($switcher, qr/=== 'recording'\) \{ return; \}/,
+	'a take still being written is not a source');
 like($switcher, qr/studioVideoEngineSwitch/, 'a running switch asks the engine to switch in place');
 like($switcher, qr/studioVideoEngineStop/, 'a fallback switch stops the current preview first');
 like($switcher, qr/studioVideoEngineStart\(source/, 'a fallback switch starts the chosen source');

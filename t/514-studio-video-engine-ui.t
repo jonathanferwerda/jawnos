@@ -1,8 +1,9 @@
 # tests-for: templates/studio/markup.html.ep public/js/manager/studio/21_video_engine.js perl/help/topics_apps.pl
 # covers:    The Studio video engine preview: its hidden canvas, the green screen
-#            toggle beside Camera, the WebSocket to /manager/studio/video that
-#            sends plan/start/stop and paints JVID RGBA frames, and the help topic
-#            that names the button. Structure only; pixels are not asserted.
+#            toggle beside Camera, the Record button and its engine commands, the
+#            WebSocket to /manager/studio/video that sends plan/start/stop/record
+#            and paints JVID RGBA frames, and the help topic that names both
+#            buttons. Structure only; pixels are not asserted.
 
 use strict;
 use warnings;
@@ -49,6 +50,15 @@ like($video_panel, qr/id="studio_video_engine_toggle"/,
 	'the engine toggle sits in the Video panel');
 like($markup, qr/id="studio_video_toggle"[\s\S]*id="studio_video_panel"/,
 	'the camera toggle stays on the transport, ahead of the Video panel');
+
+like($markup, qr/id="studio_video_record"/, 'the markup carries the record button');
+like($markup, qr/id="studio_video_record"[^\n]*class="studio_video_record hover"/,
+	'the record button carries its class');
+like($markup, qr/id="studio_video_record"[^\n]*aria-pressed="false"/,
+	'the record button starts unpressed');
+like($markup, qr/id="studio_video_record"[^\n]*Record the program to a video take/,
+	'the record button names the take in its hint');
+like($video_panel, qr/id="studio_video_record"/, 'the record button sits in the Video panel');
 
 # --- the source selector -----------------------------------------------------
 like($markup, qr/id="studio_video_engine_source"/, 'the markup carries the source selector');
@@ -112,6 +122,15 @@ like($engine, qr/typeof data === 'string'|typeof data == 'string'/,
 like($engine, qr/\$\(document\)\.on\('click', '#studio_video_engine_toggle'/, 
 	'the toggle click is wired');
 
+like($engine, qr/function studioVideoEngineRecord\(/, 'record is a function');
+like($engine, qr/studioVideoEngineRecordings = \[\]/,
+	'the saved takes have a list of their own');
+like($engine, qr/action: 'record', on: !!on/, 'record sends on as a boolean');
+like($engine, qr/pendingRequest\.kind === 'record'/, 'the record reply has its own branch');
+like($engine, qr/studioVideoEngineRecordingSaved/, 'a stopped preview keeps its take');
+like($engine, qr/\$\(document\)\.on\('click', '#studio_video_record'/,
+	'the record click is wired');
+
 # --- the help topic ----------------------------------------------------------
 require "$root/perl/help.pl";
 my $topic = $help::topic{'studio'};
@@ -126,5 +145,9 @@ like($body, qr/video engine preview/i, 'the help body explains the engine previe
 like($body, qr/test pattern/i, 'the help body says it starts with a test pattern');
 like($body, qr/selected video take/i, 'the help body names the selected take choice');
 like($body, qr/music file/i, 'the help body names the Music file choice');
+like($controls, qr/Record the program to a video take/,
+	'the help controls name the record hint');
+like($body, qr/Record writes the engine's program/,
+	'the help body explains what Record writes');
 
 done_testing();

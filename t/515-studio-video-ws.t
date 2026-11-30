@@ -1,8 +1,9 @@
 # tests-for: perl/Music/04_music_websockets.pl
 # covers:    The Studio video WebSocket: the JVID frame splitter (whole, several,
 #            partial, bad magic, oversize, stride padding) and the control
-#            dispatch that maps plan/start/stop/status/param to the engine
-#            client and relays its reply. No live engine and no live socket.
+#            dispatch that maps plan/start/stop/status/param/record to the engine
+#            client and relays its reply, including the take file it reserves and
+#            removes when the engine refuses. No live engine and no live socket.
 
 use strict;
 use warnings;
@@ -12,6 +13,10 @@ use FindBin;
 use lib "$FindBin::Bin/../lib";
 use Test::More;
 use Mojo::JSON qw(decode_json);
+use File::Spec ();
+use File::Temp qw(tempdir);
+use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
+use URI::Encode qw(uri_encode);
 
 use JawnOS::Video::Engine ();
 
@@ -218,6 +223,56 @@ is(length($f), 48, 'a 2x2 frame is 32 header bytes plus 16 pixels');
 
 	my $empty = Manager::studio_video_command('', {});
 	is($empty->{ok}, 0, 'a missing action is refused');
+}
+
+# --- the record take ---------------------------------------------------------
+
+{
+	my @record_calls;
+	my $folder = tempdir(CLEANUP => 1);
+	my $made = 0;
+	my $reply = { ok => 1, armed => 1 };
+
+	local *Manager::studio_take_folder = sub { return $folder };
+	local *Manager::studio_video_take_reserve = sub {
+		my ($dir, $ch, $ext) = @_;
+		$made++;
+		my $path = File::Spec->catfile($dir, "studio-take-1-$made-ch$ch.$ext");
+		sysopen(my $fh, $path, O_WRONLY | O_CREAT | O_EXCL, 0666)
+			or return ("the test could not reserve a take: $!", undef);
+		close $fh;
+		return (undef, $path);
+	};
+	local *JawnOS::Video::Engine::video_engine_record = sub {
+		push @record_calls, [@_];
+		return $reply;
+	};
+
+	my $started = Manager::studio_video_command('record', { on => 1 });
+	my $reserved = File::Spec->catfile($folder, 'studio-take-1-1-ch1.webm');
+	is($started->{ok}, 1, 'record on relays an ok reply');
+	is_deeply($record_calls[-1], [ 1, $reserved, 30 ],
+		'record on names the reserved file and the default quality');
+	is($started->{path}, $reserved, 'the reply carries the reserved path');
+	is($started->{src}, '/manager/studio/take_file?file=' . uri_encode($reserved),
+		'and the take file URL');
+	is($started->{armed}, 1, 'an armed reply is reported as armed');
+
+	$reply = { ok => 1 };
+	my $stopped = Manager::studio_video_command('record', { on => 0 });
+	is_deeply($record_calls[-1], [0], 'record off calls the helper with no path');
+	ok(!exists $stopped->{path}, 'a stop reply is not given a new take path');
+
+	my $missing = Manager::studio_video_command('record', {});
+	is($missing->{ok}, 0, 'record without on is refused');
+	like($missing->{error}, qr/true or false/, 'the refusal asks for true or false');
+
+	$reply = { ok => 0, error => 'the video engine is not running on this machine' };
+	my $refused = Manager::studio_video_command('record', { on => 1 });
+	my $refused_path = File::Spec->catfile($folder, 'studio-take-1-2-ch1.webm');
+	is($refused->{error}, 'the video engine is not running on this machine',
+		'a refused record relays the engine sentence');
+	ok(!-e $refused_path, 'a refused record removes the empty reservation');
 }
 
 # --- the preview port --------------------------------------------------------
