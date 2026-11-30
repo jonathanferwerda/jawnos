@@ -804,6 +804,22 @@ drift, seek latency, bitrate) is measurable now but not yet measured.
 - Gate: A/V drift under 40 ms over 30 minutes; seek resumes in under 500 ms;
   720p30 under 6 Mbit/s; the browser path still works with the engine stopped.
 
+**Remote picture choice (2026-11-30).** Music's Audio drawer now has a Remote
+picture selector, stored as `remote_engine` in the `music` `video` setting.
+Compatible picture (the default) is the existing MJPEG pump. Engine picture
+adds a `{kind: "broadcast", format: "mjpeg"}` sink to the Music MSE run beside
+the local `stream` sink; the source socket dials that loopback broadcast port
+instead of starting the pump and relays the same MVID frames to every enabled
+`mvo` peer. One engine encode therefore serves all peers, and the peer receiver
+is unchanged. The pump remains the fallback: if the engine is not running, or
+its broadcast sink does not bind within the MSE route's poll window, the source
+starts the pump exactly as before. Pause holds the last frame and a seek
+discards and re-dials the new broadcast sink before falling back. Playback
+speed is not carried on the engine path, because the engine owns its frame
+clock. Engine picture needs the local MSE run to start the engine, so a browser
+without MSE stays on Compatible picture. The choice is read when the source
+socket connects, so changing it restarts the Music video.
+
 ### Phase 3 — remote broadcast to `remote_machines`
 
 - One encode, many signed sinks. The engine reuses `remote_machines`,

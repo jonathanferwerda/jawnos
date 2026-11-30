@@ -1,0 +1,182 @@
+# tests-for: perl/Music/03_remote_video.pl perl/Music/04_music_websockets.pl
+#            templates/apps/music/audio.html.ep templates/apps/music/music.html.ep
+#            public/js/music.js perl/help/topics_apps.pl
+# covers:    the Music Video section's Remote picture choice: `remote_engine`
+#            in the music `video` setting, the helper that reads it, the engine
+#            plan's sinks (stream only by default, stream plus the MJPEG
+#            broadcast sink when the engine is chosen), and the source route's
+#            engine relay with the pump as its fallback. The Perl half loads the
+#            real files with a stubbed setting and a fake route table; the
+#            template and JavaScript half is pinned by its on-screen contract.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Cwd qw(abs_path);
+use Test::More;
+use File::Slurp qw(read_file);
+use Mojo::JSON qw(decode_json);
+
+my $root = abs_path("$FindBin::Bin/..");
+
+# --- the setting the two files read -----------------------------------------
+# `music_video_engine_remote` asks subs::setting_grabber for the Music `video`
+# setting; the table below sets the JSON it returns.
+package subs;
+our $video_json;
+sub setting_grabber { return $video_json }
+sub random_string_creator { return 'remote-engine-test' }
+sub media_path_allowed { return 1 }
+sub rightNow { return int(time * 1000) }
+
+package main;
+
+# --- load the real source files ---------------------------------------------
+# Both files register routes, so the fake route table exists before either one
+# is compiled.
+{
+	package RemoteEngineFakeRoutes;
+	sub new { my ($class, $app) = @_; return bless { app => $app }, $class }
+	sub websocket {
+		my ($self, $path, $cb) = @_;
+		$self->{app}{routes}{$path} = $cb;
+		return $self;
+	}
+	sub get  { my $self = shift; return $self->websocket(@_) }
+	sub post { my $self = shift; return $self->websocket(@_) }
+}
+{
+	package RemoteEngineFakeApp;
+	sub new { return bless { routes => {} }, shift }
+	sub routes { return RemoteEngineFakeRoutes->new(shift) }
+}
+
+my $app = RemoteEngineFakeApp->new;
+*Manager::app = sub { $app };
+
+my $loaded_remote = do "$root/perl/Music/03_remote_video.pl";
+is($@, '', 'the remote-video file compiles');
+ok($loaded_remote, 'the remote-video file loads');
+
+my $loaded_ws = do "$root/perl/Music/04_music_websockets.pl";
+is($@, '', 'the music websocket file compiles');
+ok($loaded_ws, 'the music websocket file loads');
+ok($app->{'routes'}{'/manager/music/video'}, 'the Music video source route is registered');
+
+# --- table: what the setting means ------------------------------------------
+my @setting_cases = (
+	[ 'no setting at all',              undef,                       0 ],
+	[ 'an empty object',                '{}',                        0 ],
+	[ 'remote_engine 0',                '{"remote_engine":0}',       0 ],
+	[ 'remote_engine false',            '{"remote_engine":false}',   0 ],
+	[ 'remote_engine 1',                '{"remote_engine":1}',       1 ],
+	[ 'remote_engine true',             '{"remote_engine":true}',    1 ],
+	[ 'remote_engine "on"',             '{"remote_engine":"on"}',    1 ],
+	[ 'other video settings only',      '{"quality":"1080p"}',       0 ],
+	[ 'malformed JSON',                 '{not json',                 0 ],
+	[ 'a JSON array',                   '[]',                        0 ],
+	[ 'JSON null',                      'null',                      0 ],
+);
+
+for my $case (@setting_cases) {
+	my ($name, $json, $want) = @$case;
+	$subs::video_json = $json;
+	is(Manager::music_video_engine_remote(), $want, "setting: $name");
+}
+
+# --- table: the engine plan's sinks -----------------------------------------
+# The default plan is the stream sink the Music MSE route has always planned.
+# Choosing the engine adds the MJPEG broadcast sink the peer receiver reads; it
+# must never replace the local stream.
+my @plan_cases = (
+	[ 'default plan',  '{}',                   [qw(stream)],            'pump' ],
+	[ 'engine plan',   '{"remote_engine":1}', [qw(stream broadcast)],  'engine' ],
+);
+
+for my $case (@plan_cases) {
+	my ($name, $json, $want_kinds, $choice) = @$case;
+	$subs::video_json = $json;
+	my $sinks = Manager::music_video_plan_sinks();
+	is(ref $sinks, 'ARRAY', "$name: the plan is a sink list");
+	is_deeply([ map { $_->{'kind'} } @$sinks ], $want_kinds, "$name: the sink kinds");
+	my ($stream) = grep { $_->{'kind'} eq 'stream' } @$sinks;
+	is($stream->{'format'}, 'fmp4', "$name: the local stream is fMP4");
+	is($stream->{'port'}, 0, "$name: the local stream asks for a port");
+	if ($choice eq 'engine') {
+		my ($broadcast) = grep { $_->{'kind'} eq 'broadcast' } @$sinks;
+		is($broadcast->{'format'}, 'mjpeg', "$name: the peer sink is MJPEG");
+		is($broadcast->{'port'}, 0, "$name: the peer sink asks for a port");
+	}
+}
+
+# --- table: the source route's producer contract ----------------------------
+# These are the decisions the route makes for a playing video: read the choice
+# once, prefer the engine's broadcast sink, dial only a Music run, forward the
+# frames the receiver already understands, stop the pump before the relay
+# sends, and fall back to the pump when the engine is absent.
+my $ws = read_file("$root/perl/Music/04_music_websockets.pl");
+my $remote = read_file("$root/perl/Music/03_remote_video.pl");
+
+my @route_contract = (
+	[ 'the source reads the choice once, at connect',
+		qr/my \$engine_wanted = \(defined &music_video_engine_remote && &music_video_engine_remote\(\)\) \? 1 : 0;/ ],
+	[ 'the hello takes the engine branch before the pump',
+		qr/if \(\$engine_wanted\) \{\s*my \$time = \$d->\{'time'\};.*?\$relay_ensure->\(\);\s*\}\s*else \{ &music_video_pump_sync/s ],
+	[ 'the relay polls the engine broadcast port',
+		qr/studio_video_broadcast_port\(\$status\)/ ],
+	[ 'the relay only takes a Music run, not a Studio broadcast',
+		qr/studio_video_has_stream_sink\(\$status\)/ ],
+	[ 'the relay forwards the frames the peer receiver draws',
+		qr/music_video_program_forward\(\$st, \$frame\)/ ],
+	[ 'the pump stops when the engine relay opens',
+		qr/\$st->\{'engine_relay'\} = \$stream;.*?music_video_pump_stop\(\$st\);/s ],
+	[ 'the fallback is the existing pump',
+		qr/\$relay_fallback = sub \{.*?music_video_pump_sync\(/s ],
+	[ 'a pause stops forwarding without stopping the engine',
+		qr/\$st->\{'engine_paused'\}/ ],
+	[ 'a closed relay asks for the new sink before the pump',
+		qr/\$stream->on\(close => sub \{.*?music_video_engine_relay_stop\(\$st\);.*?\$relay_ensure->\(\);/s ],
+);
+
+for my $case (@route_contract) {
+	my ($name, $pattern) = @$case;
+	like($ws, $pattern, $name);
+}
+
+like($remote, qr/sub music_video_engine_relay_stop.*?\$st->\{'engine_gen'\}/s,
+	'the relay stop helper moves the generation so a late dial cannot reopen it');
+like($remote, qr/sub music_video_source_close.*?music_video_engine_relay_stop\(\$st\);/s,
+	'the source close stops the engine relay beside the pump');
+
+# --- table: the on-screen contract ------------------------------------------
+my $audio = read_file("$root/templates/apps/music/audio.html.ep");
+my $music = read_file("$root/templates/apps/music/music.html.ep");
+my $js = read_file("$root/public/js/music.js");
+my $help = read_file("$root/perl/help/topics_apps.pl");
+
+my @ui_contract = (
+	[ $audio, qr/id="music_video_remote_engine"/,                  'the drawer has the Remote picture select' ],
+	[ $audio, qr/value="pump".*?Compatible picture/s,               'pump is the compatible choice' ],
+	[ $audio, qr/value="engine".*?Engine picture/s,                 'engine is the engine choice' ],
+	[ $music, qr/remote_engine="<%= \$video->\{'remote_engine'\} \? 1 : 0 %>"/, 'the Music page carries the saved choice' ],
+	[ $js,    qr/remote_engine: 0/,                                 'the player state defaults to the pump' ],
+	[ $js,    qr/v\.remote_engine/,                                 'the setting is read back' ],
+	[ $js,    qr/remote_engine: music_video\.remote_engine \? 1 : 0/, 'the choice is saved as 1 or 0' ],
+	[ $js,    qr/\$\('#music_video_remote_engine'\)\.val/,          'the control is painted from the state' ],
+	[ $js,    qr/on\('change', '#music_video_remote_engine'/,       'a change restarts the remote producer' ],
+	[ $help,  qr/Remote picture choice/,                            'the help topic names the choice' ],
+);
+
+for my $case (@ui_contract) {
+	my ($text, $pattern, $name) = @$case;
+	like($text, $pattern, $name);
+}
+
+# The t/11 auditor checks that every listed control still exists on screen, so
+# the new one belongs in the Music topic's inventory.
+like($help, qr/'Remote picture'/, 'the Music help inventory lists the new control');
+
+done_testing();

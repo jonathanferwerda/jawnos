@@ -129,6 +129,117 @@ Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 
 	unless ($c->session('authentication') eq 'approved') { $c->rendered(403); return; }
 	my $st = { role => 'source', clients => {}, stream => &subs::random_string_creator(20), hello => {} };
+
+	# The engine's broadcast sink is an alternative to the pump, chosen by the
+	# `video` setting. The MSE route starts the run and plans that sink; this
+	# socket dials its loopback port and relays the same frames the pump would
+	# have rendered. The pump stays the fallback, and the two never run together.
+	my $engine_wanted = (defined &music_video_engine_remote && &music_video_engine_remote()) ? 1 : 0;
+	my ($relay_poll, $relay_open, $relay_fallback, $relay_ensure, $relay_restart);
+
+	$relay_fallback = sub {
+		my ($gen) = @_;
+		return unless $engine_wanted;
+		return unless $gen == ($st->{'engine_gen'} || 0);
+		return unless $st->{'want'} && keys %{ $st->{'want'} };
+		return unless $st->{'browser'} && $st->{'browser'}->tx->is_websocket;
+		&music_video_pump_sync($st, $st->{'reported_time'} || 0, ($st->{'playing_hint'} ? 1 : 0));
+	};
+
+	$relay_open = sub {
+		my ($gen, $port) = @_;
+		return if $st->{'engine_relay'} || !$port;
+		return unless $gen == ($st->{'engine_gen'} || 0);
+		Mojo::IOLoop->client({host => '127.0.0.1', port => $port}, sub {
+			my ($loop, $err, $stream) = @_;
+			if ($err || !$stream) {
+				$relay_fallback->($gen);
+				return;
+			}
+			# A seek or a close may have won the race before the dial returned.
+			if ($gen != ($st->{'engine_gen'} || 0) || $st->{'engine_relay'}) {
+				eval { $stream->close; };
+				return;
+			}
+			$st->{'engine_relay'} = $stream;
+			$st->{'engine_buffer'} = '';
+			# Two producers would double every frame: the dial is the picture now.
+			&music_video_pump_stop($st);
+			$stream->on(read => sub {
+				my ($stream, $bytes) = @_;
+				return unless $st->{'engine_relay'} && $st->{'engine_relay'} == $stream;
+				$st->{'engine_buffer'} .= $bytes;
+				my ($frames, $rest, $error) = studio_video_frames($st->{'engine_buffer'});
+				$st->{'engine_buffer'} = $rest;
+				# Paused keeps the last frame on the peers' screens. The stream is
+				# still framed so a resume cannot land mid-frame, but no frame is
+				# forwarded until it resumes.
+				unless ($st->{'engine_paused'}) {
+					for my $frame (@$frames) { &music_video_program_forward($st, $frame); }
+				}
+				if (defined $error) {
+					# A seek restarts the engine, so an error is often a run in
+					# flight, not a lost picture: ask for the new sink first.
+					&music_video_engine_relay_stop($st);
+					$relay_ensure->();
+				}
+			});
+			$stream->on(close => sub {
+				return unless $st->{'engine_relay'} && $st->{'engine_relay'} == $stream;
+				$st->{'engine_relay'} = undef;
+				delete $st->{'engine_buffer'};
+				# The engine may be rebinding after a seek. Re-poll, and let the
+				# poll's own window decide whether the pump is the fallback.
+				&music_video_engine_relay_stop($st);
+				$relay_ensure->();
+			});
+		});
+	};
+
+	$relay_poll = sub {
+		my ($gen, $tries) = @_;
+		unless ($gen == ($st->{'engine_gen'} || 0)) { delete $st->{'engine_polling'}; return; }
+		unless ($st->{'want'} && keys %{ $st->{'want'} }) { delete $st->{'engine_polling'}; return; }
+		unless ($st->{'browser'} && $st->{'browser'}->tx->is_websocket) { delete $st->{'engine_polling'}; return; }
+		if ($st->{'engine_relay'}) { delete $st->{'engine_polling'}; return; }
+		eval { require JawnOS::Video::Engine; };
+		my $status = eval { &JawnOS::Video::Engine::video_engine_status() };
+		my $port = &studio_video_broadcast_port($status);
+		# Only a Music run's sink is ours: a Studio broadcast has no stream
+		# sink, and its picture must never reach the Music peers.
+		$port = 0 unless $port && &studio_video_has_stream_sink($status);
+		if ($port) { delete $st->{'engine_polling'}; $relay_open->($gen, $port); return; }
+		if ($tries >= $Manager::studio_video_poll_tries) {
+			# No broadcast appeared in the window the MSE route allows: the pump
+			# takes the peers, exactly as it did before the setting existed.
+			delete $st->{'engine_polling'};
+			$relay_fallback->($gen);
+			return;
+		}
+		Mojo::IOLoop->timer($Manager::studio_video_poll_delay => sub { $relay_poll->($gen, $tries + 1) });
+	};
+
+	$relay_ensure = sub {
+		return unless $engine_wanted;
+		return if $st->{'engine_relay'} || $st->{'engine_polling'} || $st->{'pump_pid'};
+		return unless $st->{'want'} && keys %{ $st->{'want'} };
+		$st->{'engine_polling'} = 1;
+		$relay_poll->(($st->{'engine_gen'} || 0), 0);
+	};
+
+	$relay_restart = sub {
+		&music_video_engine_relay_stop($st);
+		# A paused seek stays paused, as the pump's seek does.
+		$st->{'engine_paused'} = 1 unless $st->{'playing_hint'};
+		if ($st->{'pump_pid'}) {
+			# The fallback is this mode's producer; move it to the new time.
+			&music_video_pump_start($st, $st->{'reported_time'} || 0);
+			&music_video_pump_pause($st) unless $st->{'playing_hint'};
+			return;
+		}
+		$relay_ensure->();
+	};
+
 	$c->on(text => sub {
 		my ($c, $msg) = @_;
 		my $d = eval { decode_json $msg } || {};
@@ -142,12 +253,19 @@ Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 			$st->{'playing_hint'} = ($d->{'playing'} // 1) ? 1 : 0;
 			&music_video_source_sync_outputs($c, $st, $d->{'outputs'} || []);
 			eval { $c->tx->send({text => encode_json({ type => 'stream', stream => $st->{'stream' } })}); };
-			&music_video_pump_sync($st, $d->{'time'}, (($d->{'playing'} // 1) ? 1 : 0));
+			if ($engine_wanted) {
+				my $time = $d->{'time'};
+				$time = 0 unless defined $time && $time =~ /^\d+(?:\.\d+)?$/;
+				$st->{'reported_time'} = $time;
+				$relay_ensure->();
+			}
+			else { &music_video_pump_sync($st, $d->{'time'}, (($d->{'playing'} // 1) ? 1 : 0)); }
 		}
 		elsif ($type eq 'outputs') {
 			&music_video_source_sync_outputs($c, $st, $d->{'outputs'} || []);
 			my $n = scalar keys %{ $st->{'want'} || {} };
-			if (!$n) { &music_video_pump_stop($st); }
+			if (!$n) { &music_video_pump_stop($st); &music_video_engine_relay_stop($st); }
+			elsif ($engine_wanted) { $relay_ensure->(); }
 			elsif ($st->{'file'} && !$st->{'pump_pid'}) { &music_video_pump_sync($st, $st->{'reported_time'} || 0, 1); }
 		}
 		elsif ($type eq 'control') {
@@ -166,20 +284,43 @@ Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 				my $rate_changed = (($st->{'rate'} || 1) != $rate);
 				$st->{'rate'} = $rate;
 				$st->{'playing_hint'} = $d->{'playing'} ? 1 : 0;
+				if ($engine_wanted) {
+					# The engine owns the frame rate now; only the pause state and
+					# the fallback pump are ours to move.
+					if ($st->{'playing_hint'}) {
+						delete $st->{'engine_paused'};
+						if ($st->{'pump_pid'}) { &music_video_pump_sync($st, $d->{'time'}, 1); }
+						else { $relay_ensure->(); }
+					}
+					else { $st->{'engine_paused'} = 1; &music_video_pump_pause($st); }
+					return;
+				}
 				if ($rate_changed) { &music_video_pump_start($st, $d->{'time'} || 0); }
 				else { &music_video_pump_sync($st, $d->{'time'}, ($d->{'playing'} ? 1 : 0)); }
 				return;
 			}
 			if ($action eq 'seek') {
 				$st->{'reported_time'} = $d->{'time'} || 0;
-				&music_video_pump_start($st, $st->{'reported_time'});
-				&music_video_pump_pause($st) unless $st->{'playing_hint'};
+				if ($engine_wanted) { $relay_restart->(); }
+				else {
+					&music_video_pump_start($st, $st->{'reported_time'});
+					&music_video_pump_pause($st) unless $st->{'playing_hint'};
+				}
 			}
-			elsif ($action eq 'pause') { $st->{'playing_hint'} = 0; &music_video_pump_pause($st); }
+			elsif ($action eq 'pause') {
+				$st->{'playing_hint'} = 0;
+				$st->{'engine_paused'} = 1 if $engine_wanted;
+				&music_video_pump_pause($st);
+			}
 			elsif ($action eq 'resume') {
 				$st->{'playing_hint'} = 1;
 				$st->{'reported_time'} = $d->{'time'} || 0;
-				if ($st->{'pump_pid'}) { &music_video_pump_resume($st); }
+				if ($engine_wanted) {
+					delete $st->{'engine_paused'};
+					&music_video_pump_resume($st);
+					$relay_ensure->();
+				}
+				elsif ($st->{'pump_pid'}) { &music_video_pump_resume($st); }
 				else { &music_video_pump_start($st, $st->{'reported_time'}); }
 			}
 			&music_video_source_forward($st, $d);
@@ -197,6 +338,18 @@ Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 	});
 	$c->on(finish => sub { &music_video_source_close($st); });
 });
+
+# The sinks one Music engine run plans. The stream sink is the local MSE
+# picture; the broadcast sink is added only when the Video section's producer
+# choice asks for the engine, and it speaks MJPEG because that is the shape
+# the remote receiver already draws. With the setting off this is the plan it
+# has always been.
+sub music_video_plan_sinks {
+	my @sinks = ( { kind => 'stream', port => 0, format => 'fmp4' } );
+	push @sinks, { kind => 'broadcast', port => 0, format => 'mjpeg' }
+		if (defined &music_video_engine_remote && &music_video_engine_remote());
+	return \@sinks;
+}
 
 # ---- Music video: the engine's fMP4 stream to the browser's MSE player ------
 #
@@ -342,7 +495,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$st->{'time'} = $time;
 		my $plan = {
 			source  => $st->{'spec'},
-			sinks   => [ { kind => 'stream', port => 0, format => 'fmp4' } ],
+			sinks   => &music_video_plan_sinks(),
 			inserts => [],
 		};
 		my $planned = &JawnOS::Video::Engine::video_engine_plan($plan);

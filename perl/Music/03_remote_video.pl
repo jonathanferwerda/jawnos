@@ -58,6 +58,14 @@ sub music_video_settings {
 	return eval { decode_json(&subs::setting_grabber({ app => 'music', setting => 'mvo' }) // '') } || {};
 }
 
+# The `video` setting's producer choice. Absent, unreadable or zero is the
+# existing pump, so a bad setting cannot move the picture; only a literal 1
+# asks for the engine's broadcast sink, with the pump as fallback.
+sub music_video_engine_remote {
+	my $video = eval { decode_json(&subs::setting_grabber({ app => 'music', setting => 'video' }) // '') };
+	return (ref $video eq 'HASH' && $video->{'remote_engine'} ? 1 : 0);
+}
+
 sub music_video_local_enabled {
 	my $mvo = &music_video_settings();
 	return (defined $mvo->{'me'} && $mvo->{'me'} eq 'off') ? 0 : 1;
@@ -217,11 +225,23 @@ sub music_video_program_forward($st, $frame) {
 sub music_video_source_close($st) {
 	delete $st->{'want'};
 	&music_video_pump_stop($st);
+	&music_video_engine_relay_stop($st);
 	foreach my $key (keys %{$st->{'clients'}}) {
 		my $cl = delete $st->{'clients'}->{$key};
 		next unless $cl->{'tx'};
 		eval { $cl->{'tx'}->send({text => encode_json({ type => 'control', action => 'stop' })}); $cl->{'tx'}->finish; };
 	}
+}
+
+# The engine relay is a loopback dial owned by this source. Closing it moves
+# the generation with it, so a poll or a dial still in flight cannot reopen it.
+sub music_video_engine_relay_stop($st) {
+	$st->{'engine_gen'} = ($st->{'engine_gen'} || 0) + 1;
+	delete $st->{'engine_polling'};
+	delete $st->{'engine_paused'};
+	delete $st->{'engine_buffer'};
+	my $stream = delete $st->{'engine_relay'};
+	eval { $stream->close; } if $stream;
 }
 
 # ---- the frame pump ---------------------------------------------------------

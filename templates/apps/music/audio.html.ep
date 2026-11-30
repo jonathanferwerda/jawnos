@@ -178,6 +178,13 @@
 			</select>
 		</div>
 	</div>
+	<div class="music_cfg_field music_cfg_field_wide">
+		<label class="music_cfg_label" for="music_video_remote_engine" hint="<%= &subs::ui('Which picture this machine sends to remote screens') %>" title="<%= &subs::ui('Compatible picture is the existing picture pump and works on every machine; Engine picture sends the program the video engine renders, including its enhancement, and falls back to the compatible picture when the engine is not running') %>"><%= &subs::ui('Remote picture') %></label>
+		<select id="music_video_remote_engine" hint="<%= &subs::ui('Which picture this machine sends to remote screens') %>">
+			<option value="pump" <%= $video->{'remote_engine'} ? '' : 'selected' %>><%= &subs::ui('Compatible picture (MJPEG)') %></option>
+			<option value="engine" <%= $video->{'remote_engine'} ? 'selected' : '' %>><%= &subs::ui('Engine picture') %></option>
+		</select>
+	</div>
 </div>
 <div class="music_cfg_section">
 	<h4 class="music_cfg_heading"><%= &subs::lang('music.equalizer') %></h4>

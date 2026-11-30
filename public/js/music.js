@@ -148,7 +148,7 @@ var musicVideoStats = { waits: 0, stalled_ms: 0, black_runs: 0, black_ms: 0, bla
 // The Audio drawer's Video section. Each active peer has a TV box, and Me has
 // one too; the audio stream follows the picture to the same machines while a
 // video plays. One setting, like the equalizer.
-var music_video = { preset: 'off', sharpen: 0, quality: '720p', fps: 24, me: 1, mvo: {} };
+var music_video = { preset: 'off', sharpen: 0, quality: '720p', fps: 24, remote_engine: 0, me: 1, mvo: {} };
 var music_video_machines = [];
 var music_video_peers = {};
 var music_video_save_timer = 0;
@@ -6809,6 +6809,8 @@ function musicVideoSet(v) {
 	if (v.me !== undefined) { music_video.me = (v.me === 0 || v.me === 'off' || v.me === false) ? 0 : 1; }
 	var f = parseInt(v.fps, 10);
 	music_video.fps = (f == 15 || f == 24 || f == 30) ? f : 24;
+	var re = v.remote_engine;
+	music_video.remote_engine = (re === 1 || re === '1' || re === 'on' || re === true) ? 1 : 0;
 }
 
 function musicVideoLoad() {
@@ -6819,6 +6821,7 @@ function musicVideoLoad() {
 		sharpen: el.getAttribute('sharpen'),
 		quality: el.getAttribute('quality'),
 		fps: el.getAttribute('fps'),
+		remote_engine: el.getAttribute('remote_engine'),
 		me: el.getAttribute('me')
 	});
 	musicVideoPaint();
@@ -6833,6 +6836,7 @@ function musicVideoPaint() {
 	$('#music_video_sharpen_value').text(Math.round(music_video.sharpen) + '%');
 	$('#music_video_quality').val(music_video.quality);
 	$('#music_video_fps').val(String(music_video.fps));
+	$('#music_video_remote_engine').val(music_video.remote_engine ? 'engine' : 'pump');
 	// the TV boxes: Me's own screen and every peer's
 	$('#music_audio_output .music_output_box').each(function() {
 		var key = $(this).attr('value');
@@ -6921,7 +6925,8 @@ function musicVideoSave() {
 				preset: music_video.preset,
 				sharpen: music_video.sharpen,
 				quality: music_video.quality,
-				fps: music_video.fps
+				fps: music_video.fps,
+				remote_engine: music_video.remote_engine ? 1 : 0
 			})
 		});
 	}, 250);
@@ -7836,6 +7841,12 @@ $(document).on('change', '#music_video_quality, #music_video_fps', function() {
 	music_video.quality = $('#music_video_quality').val() == '1080p' ? '1080p' : '720p';
 	var f = parseInt($('#music_video_fps').val(), 10);
 	music_video.fps = (f == 15 || f == 24 || f == 30) ? f : 24;
+	musicVideoSave();
+	if (tree && tree.sound && tree.sound.state == 1) { musicVideoStart(); }
+});
+
+$(document).on('change', '#music_video_remote_engine', function() {
+	music_video.remote_engine = ($(this).val() == 'engine') ? 1 : 0;
 	musicVideoSave();
 	if (tree && tree.sound && tree.sound.state == 1) { musicVideoStart(); }
 });
