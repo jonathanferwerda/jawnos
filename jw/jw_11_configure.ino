@@ -73,46 +73,51 @@ static void wigi_button(lv_event_t *e) {
   homebasePing();
 }
 static void notification_button(lv_event_t *e) {
-  int notification_count = notifications.length();
-  if (notification_count > 0) {
-    if (notification_viewing == 1) {
-      if (notification_view >= notification_count - 1) {
-        notification_view = 0;
-      }
-      else {
-        notification_view++;
-      }
-    }
+  if (notify_memory_count == 0) {
+    // nothing has fired yet: say so, instead of a press that does nothing at all
+    notification_view = 0;
     notification_viewing = 1;
-    clock_writer();
   }
-  
-
+  else if (notification_viewing == 1) {
+    // each press walks older: newest -> oldest -> newest
+    if (notification_view >= notify_memory_count - 1) {
+      notification_view = 0;
+    }
+    else {
+      notification_view++;
+    }
+  }
+  else {
+    notification_view = 0;
+    notification_viewing = 1;
+  }
+  clock_writer();
 }
 
 void notification_review() {
-  int notification_count = notifications.length();
-  if (notification_count > 0 && notification_viewing == 1) {
-    JSONVar notification = notifications[notification_view];
-    if (!notification_lines[0]) {
-      notification_lines[0] = face_label_maker(20, 24, &lv_font_montserrat_20, lv_color_hex(0xFFFFFF));
-      notification_lines[1] = face_label_maker(20, 60, &lv_font_montserrat_16, lv_color_hex(0xFFFFFF));
-      notification_lines[2] = face_label_maker(20, 90, &lv_font_montserrat_16, lv_color_hex(0xFFFFFF));
-      notification_lines[3] = face_label_maker(20, 112, &lv_font_montserrat_16, lv_color_hex(0xFFFFFF));
-    }
-    String noti = "Notification " + String((notification_view + 1)) + "/" + String(notification_count);
-    lv_label_set_text(notification_lines[0], noti.c_str());
-    lv_obj_set_style_text_color(notification_lines[0],
-      lv_color_make((uint8_t)notification["rgb"][0], (uint8_t)notification["rgb"][1], (uint8_t)notification["rgb"][2]), LV_PART_MAIN);
-
-    String f_time = notification["formatted_time"];
-    lv_label_set_text(notification_lines[1], f_time.c_str());
-
-    String n_title = notification["title"];
-    lv_label_set_text(notification_lines[2], n_title.c_str());
-    String n = notification["notification"];
-    lv_label_set_text(notification_lines[3], n.c_str());
+  NotifyMemory *m = notification_memory_get(notification_view);
+  if (!notification_lines[0]) {
+    // width is set so a long app sentence ends in dots above the control row
+    // (y=136) instead of wrapping down over it
+    notification_lines[0] = face_label_maker(20, 24, &lv_font_montserrat_20, lv_color_hex(0xFFFFFF), 200);
+    notification_lines[1] = face_label_maker(20, 58, &lv_font_montserrat_16, lv_color_hex(0xFFFFFF), 200);
+    notification_lines[2] = face_label_maker(20, 84, &lv_font_montserrat_16, lv_color_hex(0xFFFFFF), 200);
+    notification_lines[3] = face_label_maker(20, 108, &lv_font_montserrat_16, lv_color_hex(0xFFFFFF), 200);
   }
+  if (!m) {
+    lv_label_set_text(notification_lines[0], "No notifications");
+    lv_obj_set_style_text_color(notification_lines[0], lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+    lv_label_set_text(notification_lines[1], "");
+    lv_label_set_text(notification_lines[2], "");
+    lv_label_set_text(notification_lines[3], "");
+    return;
+  }
+  String noti = "Notification " + String((notification_view + 1)) + "/" + String(notify_memory_count);
+  lv_label_set_text(notification_lines[0], noti.c_str());
+  lv_obj_set_style_text_color(notification_lines[0], lv_color_hex(m->colour), LV_PART_MAIN);
+  lv_label_set_text(notification_lines[1], m->when);
+  lv_label_set_text(notification_lines[2], m->title);
+  lv_label_set_text(notification_lines[3], m->text);
 }
 
 static void touch_button3(lv_event_t *e) {
@@ -529,7 +534,7 @@ static void doze_until_crown(uint32_t until_ms = 0, bool recheck_usb = false) {
       break;
     }
     sportsIrq = false;      // movement must not light the screen back up either
-    if (jw_room == "message") {
+    if (jw_room == "message" || (jw_room == "watch" && notification_viewing == 1)) {
       if (buttonMillis != 0  && millis() - buttonMillis > DEFAULT_SCREEN_TIMEOUT && count > 58) {
         lowPowerEnergyHandler();
         count = 0;

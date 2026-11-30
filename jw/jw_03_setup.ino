@@ -224,7 +224,10 @@ void jawn_setup() {
 
   });
   server.on("/notification", []() {
-    notification_display(server.arg("title"), server.arg("notification"));;
+    JSONVar note;
+    note["title"] = server.arg("title");
+    note["notification"] = server.arg("notification");
+    notification_display(note);
     server.send(200, "text/plain", "this works as well");
   });
   server.on("/wifi_update", []() {

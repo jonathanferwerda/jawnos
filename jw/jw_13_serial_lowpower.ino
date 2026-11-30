@@ -386,6 +386,9 @@ void lowPowerEnergyHandler()
 {
   Serial.println("Enter light sleep mode!");
  
+  // the panel is going dark; a wake should start from the plain clock, while the
+  // review ring below keeps the notification for the Not button
+  notification_viewing = 0;
   buttonMillis = 0;
   brightnessLevel = watch.getBrightness();
   tilt_log_marker("sleep br", brightnessLevel);
@@ -696,11 +699,19 @@ void lowPowerEnergyHandler()
       Serial.println("[tilt] wrist raise: screen up");
       tilt_wake_short = true;
     } else if (wakeup_reason == ESP_SLEEP_WAKEUP_TIMER) {
-      next_notification = 0;
       crumb("ls notify");
       Serial.println("Wakeup was caused by the timer!");
-      notification_display(notifications[0]["title"], notifications[0]["notification"]);
-      notifications[0] = undefined;
+      // the timer was armed for next_notification_index, not for slot 0
+      int idx = next_notification_index;
+      if (idx < 0 || idx >= notifications.length()) {
+        idx = 0;
+      }
+      next_notification = 0;
+      if (notifications.length() > 0) {
+        notification_display(notifications[idx]);
+        notifications[idx] = undefined;
+      }
+      next_notification_index = -1;
     } else if (wakeup_reason == ESP_SLEEP_WAKEUP_EXT0 || wakeup_reason == ESP_SLEEP_WAKEUP_EXT1) {
         Serial.println("Wakeup was caused by an external GPIO button!");
     } else {

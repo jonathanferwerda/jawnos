@@ -550,9 +550,25 @@ lv_obj_t * recbtn1;
 lv_obj_t *playbtn1;
 lv_obj_t * combtn;
 
+// The last few notifications that actually fired, newest first via
+// notification_memory_get(). The pending `notifications` array is the house's
+// schedule; a fired entry is nulled, so a review needs its own ring or the Not
+// button would always find an emptied list.
+#define NOTIFY_HISTORY_MAX 6
+struct NotifyMemory {
+  char title[40];
+  char text[96];
+  char when[32];
+  uint32_t colour;
+};
+NotifyMemory notify_memory[NOTIFY_HISTORY_MAX];
+int notify_memory_count = 0;   // filled slots, capped at NOTIFY_HISTORY_MAX
+int notify_memory_head = 0;    // slot the next fired notification goes into
+
 int notification_view = 0;
 int notification_viewing = 0;
 long next_notification = 0;
+int next_notification_index = -1;   // the `notifications` slot that armed the timer
 long notMillis;
 
 TaskHandle_t Core0TaskHandle;

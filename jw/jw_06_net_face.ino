@@ -38,13 +38,17 @@ void awake_notifications() {
   if (millis() - notMillis > 1000) {
     notMillis = millis();
     long ts = timestamp_maker();
-    if (notifications.length() > 0) {
-      if (ts > next_notification && next_notification != 0) {
-        notification_display(notifications[0]["title"], notifications[0]["notification"]);
-        notifications[0] = undefined;
-        next_notification = 0;
-        notifications_processor();
-      }
+    // next_notification_index is the slot notifications_processor() armed. Firing
+    // slot 0 every time left every notification after the first reading a slot
+    // that had already been nulled, so only the first one ever showed words.
+    int idx = next_notification_index;
+    if (next_notification != 0 && ts > next_notification
+        && idx >= 0 && idx < notifications.length()) {
+      notification_display(notifications[idx]);
+      notifications[idx] = undefined;
+      next_notification = 0;
+      next_notification_index = -1;
+      notifications_processor();
     }
   }
 }
@@ -339,6 +343,10 @@ void notifications_processor() {
   String check = "no";
   long timestamp = timestamp_maker();
   wakeup_time = 0;
+  // arm from scratch: an all-past list used to leave the old deadline (and the
+  // slot it pointed at) behind
+  next_notification = 0;
+  next_notification_index = -1;
   int length = notifications.length();
   if (length > 0) {
     for (int i = 0; i < length; i++) {
@@ -351,6 +359,7 @@ void notifications_processor() {
           Serial.println("checking");
           wakeup_time = (double)notifications[i]["next_time"];
           next_notification = ts;
+          next_notification_index = i;
         }
       }
       else {
@@ -360,35 +369,56 @@ void notifications_processor() {
   }
 }
 
-void notification_display(String title, String notification) {
-  if (title) {
-    // the console is the only record of a wake that happened with the screen
-    // off (and the cable cannot be attached through a light sleep), so name the
-    // notification it fired for
-    Serial.printf("[notify] %s: %s\n", title.c_str(), notification.c_str());
-    jw_room = "message";
-
-    static const char *btns[] = {""};
-
-    int t_length = title.length() + 1;
-    int n_length = notification.length() + 1;
-    char t[t_length];
-    char n[n_length];
-
-    title.toCharArray(t, t_length);
-    notification.toCharArray(n, n_length);
-
-    lv_obj_t * mb = lv_msgbox_create(lv_scr_act());
-    lv_msgbox_add_title(mb, t);
-    lv_msgbox_add_text(mb, n);
-
-
-    //  lv_obj_center(mb);
-    lv_obj_set_y(mb, 35);
-
-    lv_task_handler();
-    wakeup();
+// Copy one fired notification into the small review ring. The newest is at
+// notify_memory_head - 1, which notification_memory_get(0) returns.
+static void notification_remember(String title, String text, String when, uint32_t colour) {
+  NotifyMemory &m = notify_memory[notify_memory_head];
+  snprintf(m.title, sizeof(m.title), "%s", title.c_str());
+  snprintf(m.text, sizeof(m.text), "%s", text.c_str());
+  snprintf(m.when, sizeof(m.when), "%s", when.c_str());
+  m.colour = colour;
+  notify_memory_head = (notify_memory_head + 1) % NOTIFY_HISTORY_MAX;
+  if (notify_memory_count < NOTIFY_HISTORY_MAX) {
+    notify_memory_count++;
   }
+}
+
+// `i` is a review index: 0 is the newest notification, 1 the one before it.
+static NotifyMemory *notification_memory_get(int i) {
+  if (i < 0 || i >= notify_memory_count) {
+    return nullptr;
+  }
+  int slot = (notify_memory_head - 1 - i + 2 * NOTIFY_HISTORY_MAX) % NOTIFY_HISTORY_MAX;
+  return &notify_memory[slot];
+}
+
+void notification_display(JSONVar n) {
+  String title = n["title"];
+  if (title.length() == 0) {
+    return;
+  }
+  String text = n["notification"];
+  String when = n["formatted_time"];
+  uint32_t colour = 0xFFFFFF;
+  JSONVar rgb = n["rgb"];
+  if (rgb.length() >= 3) {
+    colour = ((uint32_t)(uint8_t)rgb[0] << 16)
+           | ((uint32_t)(uint8_t)rgb[1] << 8)
+           |  (uint32_t)(uint8_t)rgb[2];
+  }
+  // the console is the only record of a wake that happened with the screen off
+  // (and the cable cannot be attached through a light sleep), so name the
+  // notification it fired for
+  Serial.printf("[notify] %s: %s\n", title.c_str(), text.c_str());
+  notification_remember(title, text, when, colour);
+  // Show it in the clock room's review lines, not a modal message box: the box
+  // was wider than the 240 px panel, sat over the bottom row, had no close, and
+  // outlived the screen it covered. The review leaves every button reachable and
+  // a tap on the face dismisses it (notification_dismiss).
+  notification_view = 0;
+  notification_viewing = 1;
+  clock_writer();
+  wakeup();
 }
 
 void wakeup() {
@@ -449,6 +479,16 @@ static void face_forget()
   }
 }
 
+// A tap anywhere the buttons do not cover dismisses the notification review.
+// Events do not bubble, so a press on Clk/Rom/Set/Net or the control row keeps
+// its own click and this only fires on the open face.
+static void notification_dismiss(lv_event_t *e) {
+  if (notification_viewing == 1 && jw_room == "watch") {
+    notification_viewing = 0;
+    clock_writer();
+  }
+}
+
 void watch_face_maker()
 {
   if (face_time) {
@@ -459,6 +499,14 @@ void watch_face_maker()
   if (!gesture_registered) {
     gesture_registered = true;
     lv_obj_add_event_cb(lv_scr_act(), screen_gesture, LV_EVENT_GESTURE, NULL);
+  }
+  // ... and the same once for the notification review's tap-to-dismiss. The
+  // screen is not clickable by default, so give it that flag first.
+  static bool dismiss_registered = false;
+  if (!dismiss_registered) {
+    dismiss_registered = true;
+    lv_obj_add_flag(lv_scr_act(), LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(lv_scr_act(), notification_dismiss, LV_EVENT_CLICKED, NULL);
   }
   // the panel only scrolls up and down, sideways nothing is allowed to stick out
   lv_obj_set_scroll_dir(lv_scr_act(), LV_DIR_VER);
