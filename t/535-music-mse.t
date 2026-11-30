@@ -33,8 +33,11 @@ like($mse, qr{'/manager/music/video/mse'}, 'the route is /manager/music/video/ms
 like($mse, qr/MUSIC_MSE_CODEC\s*=\s*'avc1\.42C01F'/, 'the default codec is the engine\'s avc1.42C01F');
 like($mse, qr/window\.MediaSource\s*&&\s*window\.MediaSource\.isTypeSupported/,
 	'the browser is asked whether it can decode the codec');
-like($mse, qr{MediaSource\.isTypeSupported\('video/mp4; codecs="' \+ MUSIC_MSE_CODEC \+ '"'\)},
-	'the support probe uses the fMP4 MIME and the codec');
+like($mse, qr{MediaSource\.isTypeSupported\(musicVideoMseMime\(\)\)},
+	'the support probe uses the fMP4 MIME');
+like($mse, qr{function musicVideoMseMime\(codec\)}, 'the MIME helper is defined');
+like($mse, qr{'video/mp4; codecs="' \+ \(codec \|\| MUSIC_MSE_CODEC\) \+ '"'},
+	'the MIME helper builds the full type addSourceBuffer needs');
 like($mse, qr/type: 'hello'/, 'the client sends a hello');
 for my $key (qw(file time playing rate width height fps quality enhance)) {
 	like($mse, qr/\b\Q$key\E:/, "the hello carries $key");
@@ -60,7 +63,8 @@ like($mse, qr/m\.overlay\.setAttribute\('style', style \+ 'pointer-events:none;b
 # --- MediaSource and the append --------------------------------------------
 like($mse, qr/new window\.MediaSource\(\)/, 'a MediaSource is created');
 like($mse, qr/addEventListener\('sourceopen'/, 'the source buffer waits for sourceopen');
-like($mse, qr/ms\.addSourceBuffer\(m\.codec\)/, 'the SourceBuffer uses the engine codec');
+like($mse, qr/ms\.addSourceBuffer\(musicVideoMseMime\(m\.codec\)\)/,
+	'the SourceBuffer uses the full fMP4 MIME, not the bare codec');
 like($mse, qr/sb\.mode = 'segments'/, 'the SourceBuffer appends segments');
 like($mse, qr/sb\.timestampOffset = m\.start \|\| 0/, 'the SourceBuffer is shifted onto the song clock');
 like($mse, qr/m\.sb\.appendBuffer\(chunk\)/, 'binary chunks are appended');
@@ -365,7 +369,8 @@ ok(!!ms, 'a MediaSource is created on stream');
 is(overlay.src, 'blob:test-1', 'the overlay is bound to the MediaSource');
 ms.readyState = 'open';
 ms.dispatch('sourceopen');
-is(ms.sb && ms.sb.codec, 'avc1.42C01F', 'the reply codec is used');
+is(ms.sb && ms.sb.codec, 'video/mp4; codecs="avc1.42C01F"',
+	'the reply codec is used in the MIME that addSourceBuffer needs');
 is(ms.sb && ms.sb.mode, 'segments', 'the SourceBuffer appends segments');
 is(ms.sb && ms.sb.timestampOffset, 42, 'the SourceBuffer is shifted to the stream start');
 var chunk = new ArrayBuffer(4);
@@ -417,7 +422,8 @@ var ms2 = music_video_mse.ms;
 ok(!!ms2 && ms2 !== ms, 'the seek reply opens a fresh MediaSource');
 ms2.readyState = 'open';
 ms2.dispatch('sourceopen');
-is(ms2.sb && ms2.sb.codec, 'avc1.42C01F', 'the fresh SourceBuffer uses the codec');
+is(ms2.sb && ms2.sb.codec, 'video/mp4; codecs="avc1.42C01F"',
+	'the fresh SourceBuffer uses the full MIME');
 is(ms2.sb && ms2.sb.timestampOffset, 120, 'the fresh SourceBuffer uses the seek start');
 var chunk2 = new ArrayBuffer(4);
 sockets[1].message(chunk2);

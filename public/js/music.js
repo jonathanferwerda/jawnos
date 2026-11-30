@@ -7037,6 +7037,14 @@ function musicVideoMachinesLoad(cb) {
 // the original plays as it always has. A server error or a closed socket takes
 // the overlay away for the same fallback.
 var MUSIC_MSE_CODEC = 'avc1.42C01F';
+
+// addSourceBuffer wants a full MIME type, not the bare codec the route names.
+// A bare avc1.42C01F is refused as unsupported even though the MIME probe says
+// the browser can decode it.
+function musicVideoMseMime(codec) {
+	return 'video/mp4; codecs="' + (codec || MUSIC_MSE_CODEC) + '"';
+}
+
 var music_video_mse = {
 	ws: null, ms: null, sb: null, url: '', overlay: null, original: null,
 	active: false, stream: '', codec: MUSIC_MSE_CODEC, queue: [], handlers: null,
@@ -7046,7 +7054,7 @@ var music_video_mse = {
 function musicVideoMseSupported() {
 	try {
 		return !!(window.MediaSource && window.MediaSource.isTypeSupported
-			&& window.MediaSource.isTypeSupported('video/mp4; codecs="' + MUSIC_MSE_CODEC + '"'));
+			&& window.MediaSource.isTypeSupported(musicVideoMseMime()));
 	} catch (e) { return false; }
 }
 
@@ -7221,7 +7229,7 @@ function musicVideoMseOpenSource(codec) {
 	if (!m.overlay || m.ms) { return; }
 	m.codec = codec || MUSIC_MSE_CODEC;
 	if (!(window.MediaSource && window.MediaSource.isTypeSupported
-		&& window.MediaSource.isTypeSupported('video/mp4; codecs="' + m.codec + '"'))) {
+		&& window.MediaSource.isTypeSupported(musicVideoMseMime(m.codec)))) {
 		m.codec = MUSIC_MSE_CODEC;
 	}
 	try { m.ms = new window.MediaSource(); } catch (e) { musicVideoMseStop(); return; }
@@ -7233,7 +7241,7 @@ function musicVideoMseOpenSource(codec) {
 	ms.addEventListener('sourceopen', function() {
 		if (m.ms !== ms) { return; }
 		try {
-			m.sb = ms.addSourceBuffer(m.codec);
+			m.sb = ms.addSourceBuffer(musicVideoMseMime(m.codec));
 			m.sb.mode = 'segments';
 			// The engine's fMP4 timeline starts at zero; the route's `start` is
 			// the song position, so shift the appended data onto that clock.

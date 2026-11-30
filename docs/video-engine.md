@@ -820,6 +820,19 @@ clock. Engine picture needs the local MSE run to start the engine, so a browser
 without MSE stays on Compatible picture. The choice is read when the source
 socket connects, so changing it restarts the Music video.
 
+**Phase 2 gate measured (2026-11-30, partial).** On the house box, Qt WebEngine
+6.8.2 with a 1280x720 H.264/AAC source and the engine on the wall clock, a
+controlled page applying the same 0.25 s follow as `music.js` measured the
+fMP4 stream at 4.96 Mbit/s over 10 s (gate: under 6), the engine seeking to a
+new frame in 287 ms, the route plus browser restart resuming in 553-603 ms
+(gate: under 500), and the overlay running 0.9-1.3 s behind the audio element
+(gate: 40 ms). The drift is the MSE buffer and encoder lead, which the 0.25 s
+correction cannot close; the gate is not met. The run also found that
+`addSourceBuffer` was given the bare `avc1.42C01F` instead of the full
+`video/mp4; codecs="..."` MIME, so the real Qt engine refused the source buffer
+and the overlay never opened; that is fixed here and pinned by t/535.
+Multi-peer and 30-minute runs remain unmeasured.
+
 ### Phase 3 — remote broadcast to `remote_machines`
 
 - One encode, many signed sinks. The engine reuses `remote_machines`,
