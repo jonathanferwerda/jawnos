@@ -198,15 +198,25 @@ a WebRTC dependency.
   `--pass`); `--handle`/`--room-name` when `--room` is only an origin
   (`src/transport.rs`, `room_ws_url`; `src/main.rs`, `run`).
 - Connects to `…/v1/rooms/<h>/<r>/ws?grant=<pass>`, prints the room `hello`,
-  follows `join`/`leave`, observes `offer`/`answer`/`ice`, and leaves with `bye`
-  (`src/room.rs`).
-- If the room advertises `data`, sends the contract `hello`, answers one
-  `welcome` with one framed picture, applies `input`, answers `stop`, then
-  leaves. Otherwise it says on stderr that the room is signaling-only and why.
+  follows `join`/`leave`, and leaves with `bye` (`src/room.rs`).
+- Answers a viewer `offer` with `str0m` (`src/webrtc.rs`), sends the `answer`
+  and trickles ICE on the room, and accepts the reliable, ordered
+  `jawnos-remote` data channel. `hello` is its first logical message; `input`,
+  `ack`, `ping`/`pong`, `stop`, `geometry` and `stats` run over the channel.
+  JSON rides kind 0 and pictures kind 1 in the `JRC1` envelope (`src/chunk.rs`).
+  The agent never offers and ignores a second offer while a session is live.
+- ICE servers are the room `hello`'s `ice_servers` when non-empty plus each
+  repeatable `--stun <host:port>` (`stun:stun.l.google.com:19302` by default).
+  TURN allocation is not implemented, so `turn:` URLs are skipped.
+- A room that advertises the proposed `data` relay still gets the contract
+  `hello`, one framed picture, `input`, and `stop` over that relay.
+- If neither an offer nor a `data` path arrives within 15 s, the endpoint says
+  why on stderr and exits non-zero.
 - `--serve` (the loopback/checkpoint viewer) is unchanged.
 
-Verification: `cargo test -j 4` runs the unit tests and both live tests
-(`tests/serve_loop.rs`, `tests/room_loop.rs`).
+Verification: `cargo test -j 4` runs the unit tests and the live tests
+(`tests/serve_loop.rs`, `tests/room_loop.rs`, `tests/room_offer.rs`,
+`tests/webrtc_loop.rs`).
 
 ---
 

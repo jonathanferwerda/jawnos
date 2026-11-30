@@ -95,7 +95,7 @@ fn run() -> Result<(), String> {
             .enable_all()
             .build()
             .map_err(|error| format!("tokio runtime: {error}"))?;
-        return runtime.block_on(room::run(url, grant, args.jpeg));
+        return runtime.block_on(room::run(url, grant, args.jpeg, &args.stun));
     }
 
     if !args.serve {
@@ -117,7 +117,7 @@ fn usage() -> &'static str {
      \x20 remote-agent --check\n\
      \x20 remote-agent --serve --url <wss://…> --grant <token> [--jpeg <path>]\n\
      \x20 remote-agent --room <wss://…|…/v1/rooms/<h>/<r>/ws> --pass <ticket>\n\
-     \x20   [--handle <h> --room-name <r>] [--jpeg <path>]\n"
+     \x20   [--handle <h> --room-name <r>] [--jpeg <path>] [--stun <host:port>]...\n"
 }
 
 // ------------------------------------------------------------------- --check
@@ -411,6 +411,8 @@ struct Args {
     pass: Option<String>,
     handle: Option<String>,
     room_name: Option<String>,
+    /// Repeatable `--stun <host:port>` for the WebRTC ICE gatherer.
+    stun: Vec<String>,
 }
 
 impl Args {
@@ -444,6 +446,9 @@ impl Args {
                 "--room-name" => {
                     args.room_name = Some(argv.next().ok_or("--room-name needs a value")?);
                 }
+                "--stun" => {
+                    args.stun.push(argv.next().ok_or("--stun needs a value")?);
+                }
                 other if other.starts_with("--url=") => {
                     args.url = Some(other["--url=".len()..].to_string());
                 }
@@ -464,6 +469,9 @@ impl Args {
                 }
                 other if other.starts_with("--handle=") => {
                     args.handle = Some(other["--handle=".len()..].to_string());
+                }
+                other if other.starts_with("--stun=") => {
+                    args.stun.push(other["--stun=".len()..].to_string());
                 }
                 other => return Err(format!("unknown argument {other}")),
             }

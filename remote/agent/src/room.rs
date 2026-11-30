@@ -8,14 +8,12 @@
 //! `lib/junderground/signaling/socket.ex:42-113`). It therefore cannot carry the
 //! desktop contract's `hello`/`input` JSON or its Motion JPEG binary frames.
 //!
-//! What this module does today is what the switch actually carries: it joins
-//! the room with the bearer pass, prints the room `hello`, follows `join`/
-//! `leave`, and leaves with `bye`. When a switch advertises a data path
-//! (`hello.data == true`, or `"data"` in `hello.caps`) — the proposed minimal
-//! extension in `TRANSPORT.md` — it runs the contract over that relay. The
-//! deployed switch does not advertise it, so against production this is a
-//! correct signaling participant and nothing more. That limitation is reported
-//! on stderr, not hidden.
+//! The production path is §10: the viewer broadcasts an `offer`, the agent
+//! answers it with `str0m` (`crate::webrtc`), and the contract then rides the
+//! peer-to-peer data channel. The agent never offers and ignores a second offer
+//! while a session is live. If a room advertises the proposed `data` relay
+//! (`TRANSPORT.md`), the older relay path still runs unchanged; a room with
+//! neither is reported on stderr and the endpoint exits non-zero.
 //!
 //! Token and presence are deliberately not attempted. Both are house-signed
 //! (`Junderground.Auth.verify/2`), and this endpoint has no house key; the
@@ -25,20 +23,22 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
-use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
-use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use crate::protocol::{
-    build_frame, looks_like_jpeg, parse_batch, AgentInfo, BatchError, Hello, InputEvent, Screen,
-    MAX_PICTURE_BYTES,
+    AgentInfo, BatchError, Hello, InputEvent, MAX_PICTURE_BYTES, Screen, build_frame,
+    looks_like_jpeg, parse_batch,
 };
 use crate::transport::{encode_hex, require_tls_for_remote, with_grant};
+use crate::webrtc::{self, Command as WebRtcCommand, SessionEvent as WebRtcEvent};
 
 #[cfg(windows)]
 use crate::windows::Injector;
@@ -62,8 +62,16 @@ impl Injector {
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
+type WsNext = Result<
+    Option<Result<Message, tokio_tungstenite::tungstenite::Error>>,
+    tokio::time::error::Elapsed,
+>;
+
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const WELCOME_TIMEOUT: Duration = Duration::from_secs(10);
+/// A viewer must offer within this window when the room advertises no data
+/// relay (§10.2 has the same 15 s for the channel itself).
+const OFFER_TIMEOUT: Duration = Duration::from_secs(15);
 /// The switch itself drops an idle socket at 120 s (`ws_idle_timeout`), so the
 /// agent does not need a shorter one.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -76,10 +84,29 @@ struct RoomHello {
     peers: u64,
     media: Option<String>,
     data: bool,
+    ice_servers: Vec<Value>,
 }
 
-/// Join one switch room and run the contract if the room advertises a data path.
-pub async fn run(url: String, grant: String, jpeg: Option<PathBuf>) -> Result<(), String> {
+/// One live WebRTC session, and the channels that drive it.
+struct Live {
+    commands: mpsc::Sender<WebRtcCommand>,
+    events: mpsc::Receiver<WebRtcEvent>,
+    task: tokio::task::JoinHandle<Result<(), String>>,
+    viewer: String,
+}
+
+enum Incoming {
+    Ws(WsNext),
+    Session(Option<WebRtcEvent>),
+}
+
+/// Join one switch room and run the contract over its data path.
+pub async fn run(
+    url: String,
+    grant: String,
+    jpeg: Option<PathBuf>,
+    stun: &[String],
+) -> Result<(), String> {
     #[cfg(windows)]
     crate::windows::make_dpi_aware();
     require_tls_for_remote(&url)?;
@@ -106,9 +133,14 @@ pub async fn run(url: String, grant: String, jpeg: Option<PathBuf>) -> Result<()
         hello.data
     );
 
+    let ice_servers = webrtc::ice_servers(&hello.ice_servers, stun);
     let mut injector = Injector::new();
     let mut viewer: Option<String> = None;
     let mut contract_started = false;
+    let mut live: Option<Live> = None;
+    let mut channel_hello_sent = false;
+    let mut welcomed = false;
+    let mut offer_deadline = (!hello.data).then(|| Instant::now() + OFFER_TIMEOUT);
 
     if hello.data {
         let (width, height) = screen_size();
@@ -119,97 +151,244 @@ pub async fn run(url: String, grant: String, jpeg: Option<PathBuf>) -> Result<()
         eprintln!("remote-agent: contract hello sent over the room's data relay");
     } else {
         eprintln!(
-            "remote-agent: the switch room relays signaling only (offer/answer/ice/bye/video/\
-             broadcast, text, <= 32 KiB); no data path is advertised, so the desktop contract \
-             cannot run over this room. See TRANSPORT.md."
+            "remote-agent: the room relays signaling only; waiting up to {} s for a WebRTC \
+             offer on `{}` (see TRANSPORT.md)",
+            OFFER_TIMEOUT.as_secs(),
+            webrtc::CHANNEL_LABEL
         );
     }
 
-    // A data room must hear the contract welcome quickly; an idle signaling
-    // room uses the switch's own 120 s idle timeout.
-    let mut wait = if hello.data {
-        WELCOME_TIMEOUT
-    } else {
-        IDLE_TIMEOUT
-    };
-
     let stop_reason = loop {
-        let next = tokio::time::timeout(wait, socket.next()).await;
-        let message = match next {
-            Err(_) if wait == WELCOME_TIMEOUT => break "no contract welcome within 10 s",
-            Err(_) => break "no traffic for 120 s",
-            Ok(None) => break "connection closed",
-            Ok(Some(Err(error))) => return Err(format!("read: {error}")),
-            Ok(Some(Ok(message))) => message,
+        let wait = if live.is_some() {
+            IDLE_TIMEOUT
+        } else if let Some(deadline) = offer_deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                eprintln!(
+                    "remote-agent: no WebRTC offer within {} s, so the room carries no data \
+                     channel for the desktop contract; exiting",
+                    OFFER_TIMEOUT.as_secs()
+                );
+                return Err("the room did not carry a WebRTC data channel".to_string());
+            }
+            remaining
+        } else if hello.data && !contract_started {
+            WELCOME_TIMEOUT
+        } else {
+            IDLE_TIMEOUT
         };
 
-        match message {
-            Message::Text(text) => {
-                let value: Value = match serde_json::from_str(&text) {
-                    Ok(value) => value,
-                    Err(_) => continue,
-                };
-                match value["type"].as_str().unwrap_or("") {
-                    "hello" => {}
-                    "join" => {
-                        if let Some(jti) = value["from_jti"].as_str() {
-                            eprintln!(
-                                "remote-agent: peer joined {} ({jti})",
-                                value["subject"].as_str().unwrap_or("?")
-                            );
-                        }
-                    }
-                    "leave" => {
-                        if let Some(jti) = value["from_jti"].as_str() {
-                            if viewer.as_deref() == Some(jti) {
-                                viewer = None;
+        let incoming = match live.as_mut() {
+            Some(live) => {
+                tokio::select! {
+                    ws = tokio::time::timeout(wait, socket.next()) => Incoming::Ws(ws),
+                    event = live.events.recv() => Incoming::Session(event),
+                }
+            }
+            None => Incoming::Ws(tokio::time::timeout(wait, socket.next()).await),
+        };
+
+        match incoming {
+            Incoming::Ws(Err(_)) => {
+                if live.is_some() {
+                    break "no traffic for 120 s";
+                }
+                if offer_deadline.is_some() {
+                    eprintln!(
+                        "remote-agent: no WebRTC offer within {} s, so the room carries no data \
+                         channel for the desktop contract; exiting",
+                        OFFER_TIMEOUT.as_secs()
+                    );
+                    return Err("the room did not carry a WebRTC data channel".to_string());
+                }
+                if hello.data && !contract_started {
+                    break "no contract welcome within 10 s";
+                }
+                break "no traffic for 120 s";
+            }
+            Incoming::Ws(Ok(None)) => break "connection closed",
+            Incoming::Ws(Ok(Some(Err(error)))) => return Err(format!("read: {error}")),
+            Incoming::Ws(Ok(Some(Ok(message)))) => match message {
+                Message::Text(text) => {
+                    let value: Value = match serde_json::from_str(&text) {
+                        Ok(value) => value,
+                        Err(_) => continue,
+                    };
+                    match value["type"].as_str().unwrap_or("") {
+                        "hello" => {}
+                        "join" => {
+                            if let Some(jti) = value["from_jti"].as_str() {
+                                eprintln!(
+                                    "remote-agent: peer joined {} ({jti})",
+                                    value["subject"].as_str().unwrap_or("?")
+                                );
                             }
+                        }
+                        "leave" => {
+                            if let Some(jti) = value["from_jti"].as_str() {
+                                if viewer.as_deref() == Some(jti) {
+                                    viewer = None;
+                                }
+                                eprintln!(
+                                    "remote-agent: peer left {} ({jti})",
+                                    value["subject"].as_str().unwrap_or("?")
+                                );
+                            }
+                        }
+                        "offer" => {
+                            if live.is_some() {
+                                eprintln!(
+                                    "remote-agent: ignoring a second offer while a session is live"
+                                );
+                            } else {
+                                handle_offer(
+                                    &value,
+                                    &ice_servers,
+                                    &mut socket,
+                                    &mut live,
+                                    &mut offer_deadline,
+                                )
+                                .await?;
+                            }
+                        }
+                        "answer" => {
+                            eprintln!("remote-agent: ignoring an answer; the agent never offers")
+                        }
+                        "ice" => {
+                            if let Some(live) = live.as_mut() {
+                                let candidate = value["candidate"].clone();
+                                let _ = live
+                                    .commands
+                                    .send(WebRtcCommand::RemoteCandidate(candidate))
+                                    .await;
+                            }
+                        }
+                        "bye" => break "switch relayed bye",
+                        "error" => {
                             eprintln!(
-                                "remote-agent: peer left {} ({jti})",
-                                value["subject"].as_str().unwrap_or("?")
+                                "remote-agent: switch: {}",
+                                value["error"].as_str().unwrap_or("error")
+                            );
+                        }
+                        "data" => {
+                            let from = value["from_jti"]
+                                .as_str()
+                                .or_else(|| value["from"].as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let encoding = value["encoding"].as_str().unwrap_or("text");
+                            let payload = value["payload"].as_str().unwrap_or("");
+                            if encoding != "text" {
+                                continue;
+                            }
+                            let Some(contract) = parse_object(payload) else {
+                                continue;
+                            };
+                            match contract["type"].as_str().unwrap_or("") {
+                                "welcome" => {
+                                    if from.is_empty() {
+                                        continue;
+                                    }
+                                    viewer = Some(from.clone());
+                                    if !contract_started {
+                                        contract_started = true;
+                                        eprintln!(
+                                            "remote-agent: session {} — viewer quality {}, fps {}",
+                                            contract["session"].as_str().unwrap_or("?"),
+                                            contract["quality"].as_u64().unwrap_or(0),
+                                            contract["fps"].as_u64().unwrap_or(0)
+                                        );
+                                        if let Some(path) = jpeg.as_deref() {
+                                            send_picture(&mut socket, path, &from, started).await?;
+                                        }
+                                    }
+                                }
+                                "input" => {
+                                    handle_input(payload, &mut socket, &mut injector, &from)
+                                        .await?;
+                                }
+                                "stop" => {
+                                    let _ = send_data_text(
+                                        &mut socket,
+                                        Some(&from),
+                                        r#"{"type":"stop"}"#,
+                                    )
+                                    .await;
+                                    break "stop from viewer";
+                                }
+                                "ping" => {
+                                    let at = contract.get("at").cloned().unwrap_or(Value::Null);
+                                    let pong = json!({"type": "pong", "at": at}).to_string();
+                                    let _ = send_data_text(&mut socket, Some(&from), &pong).await;
+                                }
+                                "error" => {
+                                    return Err(format!(
+                                        "viewer: {}",
+                                        contract["message"].as_str().unwrap_or("viewer error")
+                                    ));
+                                }
+                                _ => {}
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Message::Ping(payload) => {
+                    socket
+                        .send(Message::Pong(payload))
+                        .await
+                        .map_err(|error| format!("pong: {error}"))?;
+                }
+                Message::Close(_) => break "switch closed",
+                _ => {}
+            },
+            Incoming::Session(None) => {
+                eprintln!("remote-agent: WebRTC session ended");
+                break "WebRTC session ended";
+            }
+            Incoming::Session(Some(event)) => {
+                let Some(session) = live.as_mut() else {
+                    continue;
+                };
+                match event {
+                    WebRtcEvent::ChannelOpen => {
+                        if !channel_hello_sent {
+                            channel_hello_sent = true;
+                            let (width, height) = screen_size();
+                            let contract = contract_hello(&machine_name(), width, height);
+                            let bytes = serde_json::to_vec(&contract)
+                                .map_err(|error| format!("hello JSON: {error}"))?;
+                            session
+                                .commands
+                                .send(WebRtcCommand::SendJson(bytes))
+                                .await
+                                .map_err(|_| "the WebRTC task stopped".to_string())?;
+                            eprintln!(
+                                "remote-agent: `{}` open; contract hello sent over the data channel",
+                                webrtc::CHANNEL_LABEL
                             );
                         }
                     }
-                    // The relay's signaling vocabulary. This build has no
-                    // WebRTC peer, so it observes but cannot answer; a real
-                    // data channel is the House-side path in TRANSPORT.md.
-                    "offer" | "answer" | "ice" => {
-                        eprintln!(
-                            "remote-agent: signaling {} from {} (no WebRTC peer in this build)",
-                            value["type"].as_str().unwrap_or("?"),
-                            value["from_jti"].as_str().unwrap_or("?")
-                        );
-                    }
-                    "bye" => break "switch relayed bye",
-                    "error" => {
-                        eprintln!(
-                            "remote-agent: switch: {}",
-                            value["error"].as_str().unwrap_or("error")
-                        );
-                    }
-                    "data" => {
-                        let from = value["from_jti"]
-                            .as_str()
-                            .or_else(|| value["from"].as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        let encoding = value["encoding"].as_str().unwrap_or("text");
-                        let payload = value["payload"].as_str().unwrap_or("");
-                        if encoding != "text" {
-                            continue;
-                        }
-                        let Some(contract) = parse_object(payload) else {
+                    WebRtcEvent::Json(payload) => {
+                        let text = match std::str::from_utf8(&payload) {
+                            Ok(text) => text,
+                            Err(_) => {
+                                eprintln!("remote-agent: data-channel JSON is not UTF-8");
+                                continue;
+                            }
+                        };
+                        let Some(contract) = parse_object(text) else {
                             continue;
                         };
-                        match contract["type"].as_str().unwrap_or("") {
+                        let kind = contract["type"].as_str().unwrap_or("");
+                        if !welcomed && kind != "welcome" && kind != "error" {
+                            // §10.2: nothing but `welcome` (or `error`) before it.
+                            continue;
+                        }
+                        match kind {
                             "welcome" => {
-                                if from.is_empty() {
-                                    continue;
-                                }
-                                viewer = Some(from.clone());
-                                if !contract_started {
-                                    contract_started = true;
-                                    wait = IDLE_TIMEOUT;
+                                if !welcomed {
+                                    welcomed = true;
                                     eprintln!(
                                         "remote-agent: session {} — viewer quality {}, fps {}",
                                         contract["session"].as_str().unwrap_or("?"),
@@ -217,22 +396,41 @@ pub async fn run(url: String, grant: String, jpeg: Option<PathBuf>) -> Result<()
                                         contract["fps"].as_u64().unwrap_or(0)
                                     );
                                     if let Some(path) = jpeg.as_deref() {
-                                        send_picture(&mut socket, path, &from, started).await?;
+                                        let frame = read_picture(path, started, 1, "data channel")?;
+                                        session
+                                            .commands
+                                            .send(WebRtcCommand::SendPicture(frame))
+                                            .await
+                                            .map_err(|_| "the WebRTC task stopped".to_string())?;
                                     }
                                 }
                             }
                             "input" => {
-                                handle_input(payload, &mut socket, &mut injector, &from).await?;
+                                if !welcomed {
+                                    continue;
+                                }
+                                for response in input_responses(text, &mut injector) {
+                                    session
+                                        .commands
+                                        .send(WebRtcCommand::SendJson(response.into_bytes()))
+                                        .await
+                                        .map_err(|_| "the WebRTC task stopped".to_string())?;
+                                }
                             }
                             "stop" => {
-                                let _ = send_data_text(&mut socket, Some(&from), r#"{"type":"stop"}"#)
+                                let _ = session
+                                    .commands
+                                    .send(WebRtcCommand::SendJson(br#"{"type":"stop"}"#.to_vec()))
                                     .await;
                                 break "stop from viewer";
                             }
                             "ping" => {
                                 let at = contract.get("at").cloned().unwrap_or(Value::Null);
                                 let pong = json!({"type": "pong", "at": at}).to_string();
-                                let _ = send_data_text(&mut socket, Some(&from), &pong).await;
+                                let _ = session
+                                    .commands
+                                    .send(WebRtcCommand::SendJson(pong.into_bytes()))
+                                    .await;
                             }
                             "error" => {
                                 return Err(format!(
@@ -240,24 +438,33 @@ pub async fn run(url: String, grant: String, jpeg: Option<PathBuf>) -> Result<()
                                     contract["message"].as_str().unwrap_or("viewer error")
                                 ));
                             }
+                            // ack, geometry, stats and clipboard do not change this slice.
                             _ => {}
                         }
                     }
-                    _ => {}
+                    WebRtcEvent::Candidate(candidate) => {
+                        let envelope =
+                            json!({"type": "ice", "to": session.viewer, "candidate": candidate});
+                        socket
+                            .send(Message::Text(envelope.to_string().into()))
+                            .await
+                            .map_err(|error| format!("send ice: {error}"))?;
+                    }
+                    WebRtcEvent::Closed(reason) => {
+                        eprintln!("remote-agent: {reason}");
+                        break "WebRTC session closed";
+                    }
                 }
             }
-            Message::Ping(payload) => {
-                socket
-                    .send(Message::Pong(payload))
-                    .await
-                    .map_err(|error| format!("pong: {error}"))?;
-            }
-            Message::Close(_) => break "switch closed",
-            _ => {}
         }
     };
 
     injector.release();
+    if let Some(mut session) = live.take() {
+        let _ = session.commands.send(WebRtcCommand::Close).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), &mut session.task).await;
+        session.task.abort();
+    }
     // `bye` is one of the six kinds the switch relays; it tells the room the
     // socket is going away before the close frame.
     let _ = socket
@@ -270,6 +477,46 @@ pub async fn run(url: String, grant: String, jpeg: Option<PathBuf>) -> Result<()
             reason: "stop".into(),
         })))
         .await;
+    Ok(())
+}
+
+/// Answer one viewer `offer` and start its WebRTC task.
+async fn handle_offer(
+    value: &Value,
+    ice_servers: &[webrtc::IceServer],
+    socket: &mut Socket,
+    live: &mut Option<Live>,
+    offer_deadline: &mut Option<Instant>,
+) -> Result<(), String> {
+    let from = value["from_jti"].as_str().unwrap_or("");
+    let sdp = value["sdp"].as_str().unwrap_or("");
+    if from.is_empty() || sdp.is_empty() {
+        eprintln!("remote-agent: offer without from_jti/sdp ignored");
+        return Ok(());
+    }
+
+    match webrtc::answer(sdp, ice_servers, None).await {
+        Ok((session, answer_sdp)) => {
+            let answer = json!({"type": "answer", "to": from, "sdp": answer_sdp});
+            socket
+                .send(Message::Text(answer.to_string().into()))
+                .await
+                .map_err(|error| format!("send answer: {error}"))?;
+
+            let (commands, commands_rx) = mpsc::channel(64);
+            let (events, events_rx) = mpsc::channel(64);
+            let task = tokio::spawn(session.run(commands_rx, events));
+            *live = Some(Live {
+                commands,
+                events: events_rx,
+                task,
+                viewer: from.to_string(),
+            });
+            *offer_deadline = None;
+            eprintln!("remote-agent: answered WebRTC offer from {from}");
+        }
+        Err(error) => eprintln!("remote-agent: could not answer the offer: {error}"),
+    }
     Ok(())
 }
 
@@ -287,9 +534,7 @@ async fn wait_room_hello(socket: &mut Socket) -> Result<RoomHello, String> {
                             let data = value["data"].as_bool().unwrap_or(false)
                                 || value["caps"]
                                     .as_array()
-                                    .map(|caps| {
-                                        caps.iter().any(|cap| cap.as_str() == Some("data"))
-                                    })
+                                    .map(|caps| caps.iter().any(|cap| cap.as_str() == Some("data")))
                                     .unwrap_or(false);
                             return Ok(RoomHello {
                                 jti: value["jti"].as_str().unwrap_or("").to_string(),
@@ -299,6 +544,10 @@ async fn wait_room_hello(socket: &mut Socket) -> Result<RoomHello, String> {
                                 peers: value["peers"].as_u64().unwrap_or(0),
                                 media: value["media"]["mode"].as_str().map(str::to_string),
                                 data,
+                                ice_servers: value["ice_servers"]
+                                    .as_array()
+                                    .cloned()
+                                    .unwrap_or_default(),
                             });
                         }
                         "error" => {
@@ -354,6 +603,31 @@ async fn send_picture(
     to: &str,
     started: Instant,
 ) -> Result<(), String> {
+    let frame = read_picture(path, started, 1, "data relay")?;
+    let envelope = json!({
+        "type": "data",
+        "to": to,
+        "encoding": "hex",
+        "payload": encode_hex(&frame),
+    });
+    socket
+        .send(Message::Text(envelope.to_string().into()))
+        .await
+        .map_err(|error| format!("send picture: {error}"))?;
+    eprintln!(
+        "remote-agent: picture seq=1 {} bytes over the data relay",
+        frame.len() - 16
+    );
+    Ok(())
+}
+
+/// Read and validate the `--jpeg` and wrap it in the §3 frame header.
+fn read_picture(
+    path: &Path,
+    started: Instant,
+    seq: u32,
+    transport: &str,
+) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     if bytes.len() > MAX_PICTURE_BYTES {
         return Err(format!(
@@ -366,22 +640,11 @@ async fn send_picture(
         return Err(format!("{} does not start with FF D8 FF", path.display()));
     }
     let media = started.elapsed().as_secs_f64();
-    let frame = build_frame(media, 1, &bytes);
-    let envelope = json!({
-        "type": "data",
-        "to": to,
-        "encoding": "hex",
-        "payload": encode_hex(&frame),
-    });
-    socket
-        .send(Message::Text(envelope.to_string().into()))
-        .await
-        .map_err(|error| format!("send picture: {error}"))?;
     eprintln!(
-        "remote-agent: picture seq=1 media={media:.3}s {} bytes over the data relay",
+        "remote-agent: picture seq={seq} media={media:.3}s {} bytes over the {transport}",
         bytes.len()
     );
-    Ok(())
+    Ok(build_frame(media, seq, &bytes))
 }
 
 async fn handle_input(
@@ -390,49 +653,50 @@ async fn handle_input(
     injector: &mut Injector,
     to: &str,
 ) -> Result<(), String> {
+    for response in input_responses(text, injector) {
+        send_data_text(socket, Some(to), &response).await?;
+    }
+    Ok(())
+}
+
+/// Apply one input batch and return the error frames it needs (if any).
+fn input_responses(text: &str, injector: &mut Injector) -> Vec<String> {
+    let mut responses = Vec::new();
     match parse_batch(text) {
         Ok(events) => {
             for event in &events {
                 match event {
                     InputEvent::ClipboardGet => {
-                        send_data_text(
-                            socket,
-                            Some(to),
-                            r#"{"type":"clipboard","kind":"error","error":"clipboard is not available in this build"}"#,
-                        )
-                        .await?;
+                        responses.push(
+                            r#"{"type":"clipboard","kind":"error","error":"clipboard is not available in this build"}"#
+                                .to_string(),
+                        );
                     }
                     InputEvent::ClipboardSet { .. } | InputEvent::Paste { .. } => {
-                        send_data_text(
-                            socket,
-                            Some(to),
-                            r#"{"type":"error","code":"unsupported","message":"clipboard is not available in this build"}"#,
-                        )
-                        .await?;
+                        responses.push(
+                            r#"{"type":"error","code":"unsupported","message":"clipboard is not available in this build"}"#
+                                .to_string(),
+                        );
                     }
                     _ => injector.apply(event),
                 }
             }
         }
         Err(BatchError::TooLarge) | Err(BatchError::TooManyEvents) => {
-            send_data_text(
-                socket,
-                Some(to),
-                r#"{"type":"error","code":"too_large","message":"input batch rejected"}"#,
-            )
-            .await?;
+            responses.push(
+                r#"{"type":"error","code":"too_large","message":"input batch rejected"}"#
+                    .to_string(),
+            );
         }
         Err(BatchError::Malformed) => {
-            send_data_text(
-                socket,
-                Some(to),
-                r#"{"type":"error","code":"internal","message":"malformed input batch"}"#,
-            )
-            .await?;
+            responses.push(
+                r#"{"type":"error","code":"internal","message":"malformed input batch"}"#
+                    .to_string(),
+            );
         }
         Err(BatchError::NotInput) => {}
     }
-    Ok(())
+    responses
 }
 
 fn parse_object(text: &str) -> Option<Value> {
@@ -489,7 +753,10 @@ mod tests {
             "payload": "00FF",
         });
         assert_eq!(envelope["type"], "data");
-        assert_eq!(decode_hex(envelope["payload"].as_str().unwrap()).unwrap(), [0, 255]);
+        assert_eq!(
+            decode_hex(envelope["payload"].as_str().unwrap()).unwrap(),
+            [0, 255]
+        );
     }
 
     #[test]
