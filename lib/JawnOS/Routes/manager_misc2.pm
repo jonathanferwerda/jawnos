@@ -51,6 +51,9 @@ sub routes {
 	[9711, 'get', '/manager/rsync_pack', 'action_9711'],
 	[9720, 'post', '/manager/rsync_unpack', 'action_9720'],
 	[9743, 'get', '/manager/backup_serve', 'action_9743'],
+	[9301, 'get', '/manager/remote', 'action_9301'],
+	[9302, 'post', '/manager/remote/start', 'action_9302'],
+	[9303, 'websocket', '/manager/remote/ws', 'action_9303'],
 	);
 }
 

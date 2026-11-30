@@ -4,6 +4,8 @@
 //! validated input batch without opening a socket or injecting anything.
 //! `--serve` dials the viewer, sends hello, waits for welcome, sends one framed
 //! JPEG if asked, then applies input batches until stop.
+//! `--room` joins a switch room with a bearer pass instead; see `TRANSPORT.md`
+//! for what the switch relay carries and what it cannot.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -21,6 +23,8 @@ use remote_agent::protocol::{
     build_frame, frame_header_hex, looks_like_jpeg, parse_batch, AgentInfo, BatchError, Hello,
     InputEvent, Screen, Welcome, FRAME_MAGIC, MAX_PICTURE_BYTES,
 };
+use remote_agent::room;
+use remote_agent::transport::{require_tls_for_remote, room_ws_url, with_grant};
 
 #[cfg(windows)]
 use remote_agent::windows::Injector;
@@ -71,9 +75,32 @@ fn run() -> Result<(), String> {
     if args.check {
         return run_check();
     }
+
+    let room_mode = args.room.is_some() || args.pass.is_some();
+    if room_mode && args.serve {
+        return Err("choose --serve or a room, not both".to_string());
+    }
+    if room_mode {
+        let base = args
+            .room
+            .or(args.url)
+            .ok_or("a room session needs --room <wss-url> or --url <wss-url>")?;
+        let grant = args
+            .pass
+            .or(args.grant)
+            .ok_or("a room session needs --pass <ticket>")?;
+        let url = room_ws_url(&base, args.handle.as_deref(), args.room_name.as_deref())?;
+        require_tls_for_remote(&url)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| format!("tokio runtime: {error}"))?;
+        return runtime.block_on(room::run(url, grant, args.jpeg));
+    }
+
     if !args.serve {
         print!("{}", usage());
-        return Err("no mode given: use --check or --serve".to_string());
+        return Err("no mode given: use --check, --serve or --room".to_string());
     }
 
     let url = args.url.ok_or("--serve needs --url <ws-url>")?;
@@ -88,7 +115,9 @@ fn run() -> Result<(), String> {
 fn usage() -> &'static str {
     "usage:\n\
      \x20 remote-agent --check\n\
-     \x20 remote-agent --serve --url <wss://…> --grant <token> [--jpeg <path>]\n"
+     \x20 remote-agent --serve --url <wss://…> --grant <token> [--jpeg <path>]\n\
+     \x20 remote-agent --room <wss://…|…/v1/rooms/<h>/<r>/ws> --pass <ticket>\n\
+     \x20   [--handle <h> --room-name <r>] [--jpeg <path>]\n"
 }
 
 // ------------------------------------------------------------------- --check
@@ -366,52 +395,6 @@ async fn send_json(socket: &mut Socket, value: Value) -> Result<(), String> {
         .map_err(|error| format!("send: {error}"))
 }
 
-/// Anything beyond loopback is TLS-only per the contract. Catching a plaintext
-/// `ws://` remote here names the mistake instead of letting a grant cross the
-/// wire in the clear.
-fn require_tls_for_remote(url: &str) -> Result<(), String> {
-    if let Some(rest) = url.strip_prefix("ws://") {
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        let host = if let Some(rest) = authority.strip_prefix('[') {
-            rest.split(']').next().unwrap_or("")
-        } else {
-            authority
-                .rsplit_once(':')
-                .map(|(host, _)| host)
-                .unwrap_or(authority)
-        };
-        if !matches!(host, "127.0.0.1" | "localhost" | "::1") {
-            return Err("wss:// is required beyond loopback".to_string());
-        }
-        return Ok(());
-    }
-    if !url.starts_with("wss://") {
-        return Err("url must start with ws:// or wss://".to_string());
-    }
-    Ok(())
-}
-
-fn with_grant(url: &str, grant: &str) -> String {
-    let separator = if url.contains('?') { '&' } else { '?' };
-    format!("{url}{separator}grant={}", percent_encode(grant))
-}
-
-fn percent_encode(value: &str) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                out.push(byte as char);
-            }
-            _ => {
-                let _ = write!(out, "%{byte:02X}");
-            }
-        }
-    }
-    out
-}
-
 // ---------------------------------------------------------------------- args
 
 #[derive(Default)]
@@ -422,6 +405,12 @@ struct Args {
     url: Option<String>,
     grant: Option<String>,
     jpeg: Option<PathBuf>,
+    /// A switch room: an origin plus --handle/--room-name, or a complete
+    /// `/v1/rooms/<h>/<r>/ws` URL. `--pass` is the bearer room pass.
+    room: Option<String>,
+    pass: Option<String>,
+    handle: Option<String>,
+    room_name: Option<String>,
 }
 
 impl Args {
@@ -443,6 +432,18 @@ impl Args {
                         argv.next().ok_or("--jpeg needs a value")?,
                     ));
                 }
+                "--room" => {
+                    args.room = Some(argv.next().ok_or("--room needs a value")?);
+                }
+                "--pass" => {
+                    args.pass = Some(argv.next().ok_or("--pass needs a value")?);
+                }
+                "--handle" => {
+                    args.handle = Some(argv.next().ok_or("--handle needs a value")?);
+                }
+                "--room-name" => {
+                    args.room_name = Some(argv.next().ok_or("--room-name needs a value")?);
+                }
                 other if other.starts_with("--url=") => {
                     args.url = Some(other["--url=".len()..].to_string());
                 }
@@ -451,6 +452,18 @@ impl Args {
                 }
                 other if other.starts_with("--jpeg=") => {
                     args.jpeg = Some(PathBuf::from(&other["--jpeg=".len()..]));
+                }
+                other if other.starts_with("--room-name=") => {
+                    args.room_name = Some(other["--room-name=".len()..].to_string());
+                }
+                other if other.starts_with("--room=") => {
+                    args.room = Some(other["--room=".len()..].to_string());
+                }
+                other if other.starts_with("--pass=") => {
+                    args.pass = Some(other["--pass=".len()..].to_string());
+                }
+                other if other.starts_with("--handle=") => {
+                    args.handle = Some(other["--handle=".len()..].to_string());
                 }
                 other => return Err(format!("unknown argument {other}")),
             }

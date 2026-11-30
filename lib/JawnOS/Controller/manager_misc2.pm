@@ -1119,5 +1119,163 @@ sub action_9002 {
 	$c->render(json => { saved => $saved ? 1 : 0 });
 }
 
+our %remote_relay;
+
+# GET /manager/remote
+# The House half of the remote desktop: a citizen mints a switch room and a
+# one-use pass for the agent, joins that room as this House, and watches the
+# endpoint's DIVM Motion JPEG frames here. The switch is only the rendezvous;
+# no viewer and no picture ever live on it. The page also takes a plain ws://
+# address for a loopback test, which is how the viewer is proved without one.
+sub action_9301 {
+	my $c = shift;
+	# Citizen-only. The route sits under /manager, which the gate already calls
+	# resident; this is the second lock, the same shape the settings desk uses.
+	unless (($c->session('authentication') || '') eq 'approved'
+		&& ($c->session('privilege') || '') eq 'citizen') {
+		return $c->render(template => 'guest_layouts/denial', layout => undef,
+			message => '... access denied.', status => 403);
+	}
+	my $content = $c->render_to_string(template => 'apps/remote');
+	my $contents = &window_maker({
+		user_agent => $c->param('user_agent'),
+		app => 'remote',
+		title => &subs::ui('Remote screen'),
+		contents => $content,
+	}, $c->param('timestamp'));
+	$c->render(text => $contents);
+}
+
+# POST /manager/remote/start
+# Two ways to get a transport. `switch` is the real one: register a fresh room,
+# mint a one-use pass for the agent, then join the room with this House's own
+# grant. `local` mints a session token for the House-local relay below, a
+# deliberate test path that needs no switch at all.
+sub action_9302 {
+	my $c = shift;
+	unless (($c->session('authentication') || '') eq 'approved'
+		&& ($c->session('privilege') || '') eq 'citizen') {
+		return $c->render(json => { ok => 0, error => 'denied' });
+	}
+	my $mode = $c->param('mode') || 'switch';
+	$mode = 'switch' unless $mode =~ /^(?:switch|local)$/;
+	my $until = time + 7200;
+
+	if ($mode eq 'local') {
+		my $session = &subs::random_string_creator(24);
+		my $base = $c->req->url->base->to_string;
+		$base =~ s{/+\z}{};
+		# Both sockets have to land on one listener to meet in this worker's
+		# memory. The plain loopback listener is the one the agent may dial
+		# without a trusted certificate; without it the page's own origin is the
+		# best a test can do.
+		my $plain = $ENV{'PORT_WS_PLAIN'} || '';
+		my $ws = $plain ? "ws://127.0.0.1:$plain" : do { my $b = $base; $b =~ s{^http}{ws}; $b };
+		$ws =~ s{/+\z}{};
+		# One token on both URLs. The viewer is on an https page, so a Secure
+		# session cookie is not sent to a plain ws:// loopback listener; the
+		# token is the local test's credential instead. The plain websocket
+		# listener runs one worker, so the two sockets meet in its memory.
+		my $tail = '/manager/remote/ws?session=' . $session . '&grant=' . $session;
+		return $c->render(json => {
+			ok => 1,
+			mode => 'local',
+			session => $session,
+			viewer_ws => "$ws$tail&role=viewer",
+			agent_ws => "$ws$tail&role=agent",
+			expires => $until,
+			test => 1,
+		});
+	}
+
+	my $crest = &subs::crest_record_read();
+	my $handle = &jg_handle($crest);
+	return $c->render(json => { ok => 0, error => 'this house has no switch identity yet' }) unless length $handle;
+	my $room = &jg_room_slug('remote-' . substr(&subs::random_string_creator(12), 0, 12) . '-' . time);
+	my $made = &jg_room_register($c, $handle, $room,
+		name => 'Remote screen', policy => 'invite', max => 2, expires => $until);
+	return $c->render(json => { ok => 0, error => ($made->{'error'} || 'the switch did not register the room') })
+		if $made->{'error'};
+	my $pass = &jg_room_pass($c, $handle, $room,
+		uses => 1, expires => $until, meta => { purpose => 'remote-desktop' });
+	return $c->render(json => { ok => 0, error => ($pass->{'error'} || 'the switch did not mint a pass') })
+		if $pass->{'error'};
+	my $pass_token = $pass->{'ticket'} || $pass->{'pass'} || $pass->{'grant'} || '';
+	return $c->render(json => { ok => 0, error => 'the switch returned an empty pass' })
+		unless length $pass_token;
+
+	# The House participant spends its own grant, not the agent's one-use pass.
+	my $joined = &jg_join($c, $handle, $room, '');
+	my $grant = $joined->{'grant'} || '';
+	my $switch = &jg_url();
+	my $ws = $switch;
+	$ws =~ s{^http}{ws};
+	$ws =~ s{/+\z}{};
+	my $room_path = '/v1/rooms/' . $handle . '/' . $room . '/ws';
+	$c->render(json => {
+		ok => (length($grant) ? 1 : 0),
+		mode => 'switch',
+		switch => $switch,
+		handle => $handle,
+		room => $room,
+		pass => $pass_token,
+		expires => $until,
+		viewer_ws => (length($grant) ? "$ws$room_path?grant=" . url_escape($grant) : ''),
+		agent_ws => "$ws$room_path?grant=" . url_escape($pass_token),
+		grant => $grant,
+		jti => $joined->{'jti'} || '',
+		error => (length($grant) ? undef : ($joined->{'error'} || 'the house could not join its own room')),
+	});
+}
+
+# WEBSOCKET /manager/remote/ws
+# TEST PATH ONLY - not the production transport. A two-socket relay for a
+# loopback agent and the viewer page: the session token in the URL names the
+# pair, and a text or binary frame is copied to the other socket. It stores
+# nothing and has no room rules; use the switch room for a real session. The
+# pair must reach the same worker, which is why this is loopback-only.
+sub action_9303 {
+	# TEST PATH ONLY: a loopback two-socket relay, never the production transport.
+	my $c = shift;
+	my $ip = $c->tx->remote_address || '';
+	unless ($ip eq '127.0.0.1' || $ip eq '::1' || $ip eq '::ffff:127.0.0.1') {
+		$c->rendered(403);
+		return;
+	}
+	my $session = $c->param('session') || '';
+	my $role = $c->param('role') || '';
+	unless ($session =~ /^[A-Za-z0-9]{8,64}$/ && ($role eq 'viewer' || $role eq 'agent')) {
+		$c->rendered(400);
+		return;
+	}
+	# The token is the local test's credential for both roles. It was minted by
+	# the citizen-only start route and is loopback-only; neither side needs a
+	# cookie, which a Secure session cookie would not carry to a plain ws://
+	# listener. The agent appends its own --grant, so any grant in the list may
+	# be the one that matches.
+	my @grants = $c->every_param('grant');
+	unless (grep { defined $_ && $_ eq $session } @grants) { $c->rendered(403); return; }
+	my $tx = $c->tx;
+	my $entry = $remote_relay{$session} ||= {};
+	my $other = $role eq 'viewer' ? 'agent' : 'viewer';
+	$entry->{$role} = $tx;
+	$c->on(text => sub {
+		my ($self, $text) = @_;
+		my $peer = $entry->{$other};
+		return unless $peer;
+		eval { $peer->send({text => $text}); 1 };
+	});
+	$c->on(binary => sub {
+		my ($self, $bytes) = @_;
+		my $peer = $entry->{$other};
+		return unless $peer;
+		eval { $peer->send({binary => $bytes}); 1 };
+	});
+	$c->on(finish => sub {
+		delete $entry->{$role} if $entry->{$role} && $entry->{$role} == $tx;
+		delete $remote_relay{$session} unless %{$entry};
+	});
+}
+
 
 1;

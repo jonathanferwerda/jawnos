@@ -1,0 +1,78 @@
+<% my $ui = sub { &subs::ui($_[0]) }; %>
+<style>
+	.remote_viewer_app { display:flex; flex-direction:column; gap:10px; width:100%; height:100%; min-width:0; padding:10px 12px 18px; box-sizing:border-box; overflow-y:auto; color:var(--ink); }
+	.remote_viewer_bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+	.remote_viewer_title { font-size:18px; font-weight:700; margin-right:auto; }
+	.remote_viewer_button { font:inherit; font-size:12px; padding:5px 11px; cursor:var(--jawnos-cursor-pointer, pointer); color:inherit; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .4); background:var(--panel); }
+	.remote_viewer_button:hover { background:var(--line); }
+	.remote_viewer_button[disabled] { opacity:.45; cursor:var(--jawnos-cursor-default, default); }
+	.remote_viewer_status { font-size:12px; opacity:.8; min-height:1.2em; }
+	.remote_viewer_field { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:12px; }
+	.remote_viewer_field input { font:inherit; font-size:12px; flex:1 1 260px; min-width:0; padding:4px 7px; color:inherit; border:1px solid var(--line); border-radius:6px; background:var(--panel); }
+	.remote_viewer_field input[readonly] { opacity:.85; }
+	.remote_viewer_box { border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .55); background:var(--panel); padding:8px 10px; display:flex; flex-direction:column; gap:7px; }
+	.remote_viewer_box[hidden] { display:none !important; }
+	.remote_viewer_label { font-size:11px; opacity:.7; text-transform:uppercase; letter-spacing:.04em; }
+	.remote_viewer_stage { position:relative; display:flex; justify-content:center; align-items:center; min-height:220px; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .55); background:#111; overflow:hidden; }
+	.remote_viewer_canvas { display:block; max-width:100%; max-height:70vh; width:auto; height:auto; outline:none; background:#000; touch-action:none; }
+	.remote_viewer_canvas:focus { box-shadow:0 0 0 2px var(--accent, #6a8); }
+	.remote_viewer_placeholder { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; text-align:center; padding:20px; color:#ddd; font-size:13px; pointer-events:none; }
+	.remote_viewer_placeholder[hidden] { display:none !important; }
+	.remote_viewer_meta { display:flex; gap:12px; flex-wrap:wrap; font-size:11px; opacity:.75; font-family:var(--mono-font, monospace); }
+	.remote_viewer_clip { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+	.remote_viewer_clip textarea { font:inherit; font-size:12px; flex:1 1 100%; min-height:54px; padding:5px 7px; color:inherit; border:1px solid var(--line); border-radius:6px; background:var(--panel); resize:vertical; }
+	.remote_viewer_note { font-size:11px; opacity:.7; line-height:1.45; }
+	.remote_viewer_log { font-family:var(--mono-font, monospace); font-size:11px; opacity:.7; white-space:pre-wrap; max-height:90px; overflow-y:auto; }
+</style>
+<div id="remote_viewer_app" class="remote_viewer_app">
+	<div class="remote_viewer_bar">
+		<div class="remote_viewer_title"><%= $ui->('Remote screen') %></div>
+		<button type="button" id="remote_start_switch" class="remote_viewer_button" hint="<%= $ui->('Mint a switch room and a one-use pass, then join as this House') %>"><%= $ui->('Start on the switch') %></button>
+		<button type="button" id="remote_start_local" class="remote_viewer_button" hint="<%= $ui->('Open a House-local relay for a loopback test') %>"><%= $ui->('Start a local test relay') %></button>
+		<button type="button" id="remote_stop" class="remote_viewer_button" disabled hint="<%= $ui->('End the session') %>"><%= $ui->('Stop') %></button>
+	</div>
+	<div id="remote_status" class="remote_viewer_status" role="status" aria-live="polite"></div>
+
+	<div class="remote_viewer_field">
+		<span><%= $ui->('Address') %></span>
+		<input type="text" id="remote_ws_url" placeholder="ws://127.0.0.1:…" autocomplete="off" autocapitalize="off" spellcheck="false">
+		<span><%= $ui->('Grant') %></span>
+		<input type="text" id="remote_grant" placeholder="<%= $ui->('optional') %>" autocomplete="off" autocapitalize="off" spellcheck="false">
+		<button type="button" id="remote_connect" class="remote_viewer_button" hint="<%= $ui->('Connect this viewer to a WebSocket address and grant') %>"><%= $ui->('Connect') %></button>
+	</div>
+
+	<div id="remote_pass_box" class="remote_viewer_box" hidden>
+		<div class="remote_viewer_label"><%= $ui->('Give the agent this address') %></div>
+		<div class="remote_viewer_field">
+			<input type="text" id="remote_agent_ws" readonly spellcheck="false">
+			<button type="button" id="remote_copy_agent" class="remote_viewer_button"><%= $ui->('Copy address') %></button>
+		</div>
+		<div class="remote_viewer_label"><%= $ui->('One-use pass') %></div>
+		<div class="remote_viewer_field">
+			<input type="text" id="remote_pass" readonly spellcheck="false">
+			<button type="button" id="remote_copy_pass" class="remote_viewer_button"><%= $ui->('Copy pass') %></button>
+		</div>
+	</div>
+
+	<div class="remote_viewer_stage">
+		<canvas id="remote_canvas" class="remote_viewer_canvas" width="960" height="540" tabindex="0" aria-label="<%= $ui->('The other machine\'s screen') %>"></canvas>
+		<div id="remote_placeholder" class="remote_viewer_placeholder">
+			<strong><%= $ui->('No picture yet') %></strong>
+			<span><%= $ui->('Start a session, then click the picture before typing. Keys and the pointer go to that machine.') %></span>
+		</div>
+	</div>
+	<div id="remote_meta" class="remote_viewer_meta"></div>
+
+	<div class="remote_viewer_clip">
+		<button type="button" id="remote_clip_get" class="remote_viewer_button" disabled hint="<%= $ui->('Ask the agent for its clipboard') %>"><%= $ui->('Get clipboard') %></button>
+		<button type="button" id="remote_clip_set" class="remote_viewer_button" disabled hint="<%= $ui->('Put this device\'s clipboard on the agent') %>"><%= $ui->('Send clipboard') %></button>
+		<button type="button" id="remote_clip_paste" class="remote_viewer_button" disabled hint="<%= $ui->('Put this device\'s clipboard on the agent and paste it there') %>"><%= $ui->('Paste') %></button>
+		<textarea id="remote_clipboard" readonly placeholder="<%= $ui->('Clipboard from that machine') %>" spellcheck="false"></textarea>
+	</div>
+
+	<div class="remote_viewer_note"><%= $ui->('The switch is only the rendezvous: the room, its pass and the house grant bring this view and the agent together. The deployed switch relays signaling only, not this protocol\'s JSON or picture frames. A local test relay is the loopback-only way to prove the viewer now; its two sockets run on the plain WebSocket listener\'s one worker.') %></div>
+	<div id="remote_log" class="remote_viewer_log"></div>
+</div>
+<% for my $script ( &subs::js_script_urls('public/js/manager/remote.js') ) { %>
+<script src="<%= $script %>"></script>
+<% } %>

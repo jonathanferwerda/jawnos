@@ -1,0 +1,154 @@
+# tests-for: lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm templates/apps/remote.html.ep public/js/manager/remote.js public/js/manager/remote/ perl/help/topics_web.pl
+# covers:    The House remote-desktop viewer: its routes, citizen lock, switch
+#            room/pass start, the loopback relay, the DIVM frame decode and the
+#            canonical input batch, plus its help topic.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "$FindBin::Bin/../qa/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
+use RepoSource qw(repo_root js_source template_source help_source);
+use Probe;
+
+my $root = repo_root();
+
+# ------------------------------------------------------------------- routes
+my $routes = Probe::routes($root);
+my %at = map { lc($_->{'method'}) . ' ' . $_->{'path'} => $_ } @$routes;
+
+ok(exists $at{'get /manager/remote'}, 'the viewer page has a route');
+is($at{'get /manager/remote'}{'action'}, 'action_9301', 'the page route reaches its action');
+ok(exists $at{'post /manager/remote/start'}, 'the start route exists');
+is($at{'post /manager/remote/start'}{'action'}, 'action_9302', 'the start route reaches its action');
+ok(exists $at{'websocket /manager/remote/ws'}, 'the loopback relay is a websocket route');
+is($at{'websocket /manager/remote/ws'}{'action'}, 'action_9303', 'the relay route reaches its action');
+
+# --------------------------------------------------------------- controller
+my $controller = read_file("$root/lib/JawnOS/Controller/manager_misc2.pm");
+
+sub action_body {
+	my ($src, $name) = @_;
+	my ($body) = $src =~ /(sub \Q$name\E\b.*?)(?=\nsub [A-Za-z_]\w*\b|\z)/s;
+	return $body || '';
+}
+
+my $page = action_body($controller, 'action_9301');
+my $start = action_body($controller, 'action_9302');
+my $relay = action_body($controller, 'action_9303');
+
+like($page, qr/template => 'apps\/remote'/, 'the page renders the viewer template');
+like($page, qr/window_maker/, 'the page is a manager window');
+like($page, qr/session\('privilege'\) .* eq 'citizen'|privilege.*?eq 'citizen'/s, 'the page is citizen-only');
+like($page, qr/guest_layouts\/denial/, 'a lower tier gets the denial page');
+
+like($start, qr/jg_room_register/, 'Start registers a switch room');
+like($start, qr/jg_room_pass/, 'Start mints the one-use pass');
+like($start, qr/jg_join/, 'Start joins the room as this House');
+like($start, qr/agent_ws/, 'Start returns the address the agent dials');
+like($start, qr/viewer_ws/, 'Start returns the address the viewer dials');
+like($start, qr/PORT_WS_PLAIN/, 'the local path prefers the plain loopback listener');
+like($start, qr/mode eq 'local'/, 'the test relay has its own start mode');
+
+like($relay, qr/TEST PATH ONLY/, 'the relay names itself a test path');
+like($relay, qr/remote_relay/, 'the relay pairs sockets by session');
+like($relay, qr/\$c->on\(text/, 'the relay forwards text frames');
+like($relay, qr/\$c->on\(binary/, 'the relay forwards binary frames');
+like($relay, qr/remote_address/, 'the relay is loopback-only');
+like($relay, qr/every_param\('grant'\)/, 'the relay accepts the local test token on both sockets');
+
+# ----------------------------------------------------------------- template
+my $template_file = "$root/templates/apps/remote.html.ep";
+ok(-f $template_file, 'the viewer template exists');
+my $template = template_source('apps/remote');
+like($template, qr/id="remote_canvas"/, 'the template carries the picture canvas');
+like($template, qr/js_script_urls\('public\/js\/manager\/remote\.js'\)/, 'the template loads the viewer script and its parts');
+like($template, qr/id="remote_start_switch"/, 'the switch Start button is present');
+like($template, qr/id="remote_start_local"/, 'the local relay button is present');
+like($template, qr/id="remote_stop"/, 'the Stop button is present');
+like($template, qr/subs::ui\(/, 'the template text goes through the translation helper');
+
+# --------------------------------------------------------------------- script
+my $js = js_source('public/js/manager/remote.js');
+my $part = "$root/public/js/manager/remote/01_viewer_iife.js";
+ok(-f $part, 'the viewer script has its IIFE part');
+like(read_file("$root/public/js/manager/remote.js"), qr/\[\[js-split\]\]/, 'the index carries a split manifest');
+like(read_file("$root/public/js/manager/remote.js"), qr/01_viewer_iife\.js/, 'the manifest names the part');
+
+like($js, qr/FRAME_MAGIC = 0x4D564944/, 'the decoder names the DIVM little-endian magic');
+like($js, qr/getUint32\(0, true\)/, 'the magic is read at offset 0, little-endian');
+like($js, qr/getFloat64\(4, true\)/, 'media time is an LE f64 at offset 4');
+like($js, qr/getUint32\(12, true\)/, 'seq is an LE u32 at offset 12');
+like($js, qr/seq <= R\.lastSeq/, 'a stale frame is dropped');
+like($js, qr/new Uint8Array\(buf, 16\)/, 'the JPEG starts after the 16-byte header');
+like($js, qr/0xFF.*0xD8.*0xFF/s, 'the JPEG signature is checked');
+
+like($js, qr/case 'hello'/, 'the viewer handles hello');
+like($js, qr/type: 'welcome'/, 'the viewer answers welcome');
+like($js, qr/case 'ping'/, 'the viewer handles ping');
+like($js, qr/type: 'pong'/, 'the viewer answers pong');
+like($js, qr/case 'stop'/, 'the viewer handles stop');
+like($js, qr/type: 'ack'/, 'the viewer acknowledges frames');
+like($js, qr/clipboard_get/, 'the viewer can ask for the clipboard');
+like($js, qr/clipboard_set/, 'the viewer can set the clipboard');
+like($js, qr/clipboardText\('paste'/, 'the viewer can paste');
+
+like($js, qr/KEY_NAMES/, 'the canonical key-name table is present');
+like($js, qr/MODIFIER_KEYS/, 'the canonical modifier table is present');
+like($js, qr/Control_L/, 'a canonical modifier name is sent');
+like($js, qr/KP_Enter/, 'a canonical keypad name is sent');
+like($js, qr/type: 'input', events: batch/, 'input leaves as {type:"input",events:[...]}');
+like($js, qr/msg\.to = R\.agentJti/, 'a batch is addressed to the agent jti');
+like($js, qr/t: 'move', x:/, 'pointer moves are normalized fractions');
+like($js, qr/t: 'wheel', dy:/, 'the wheel is sent');
+like($js, qr/t: 'release'/, 'release is sent before the session ends');
+
+# syntax, when node is available
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+SKIP: {
+	skip 'node is not installed', 3 unless $node && -x $node;
+	my $part_rc = system($node, '--check', $part);
+	is($part_rc, 0, 'the viewer IIFE parses');
+	my $index_rc = system($node, '--check', "$root/public/js/manager/remote.js");
+	is($index_rc, 0, 'the viewer index parses');
+	my $concat = read_file("$root/public/js/manager/remote.js") . "\n" . read_file($part);
+	my ($fh, $tmp) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $fh $concat;
+	close $fh;
+	my $all_rc = system($node, '--check', $tmp);
+	is($all_rc, 0, 'the index and part parse as one script');
+}
+
+# ------------------------------------------------------- protocol conformance
+# The contract's own header vector: media 12.5, seq 2, before the JPEG.
+my @bytes = map { hex } split / /, '44 49 56 4D 00 00 00 00 00 00 29 40 02 00 00 00';
+my $magic = unpack('V', pack('C4', @bytes[0 .. 3]));
+my $seq = unpack('V', pack('C4', @bytes[12 .. 15]));
+is($magic, 0x4D564944, 'the conformance vector carries the DIVM magic');
+is($seq, 2, 'the conformance vector carries seq 2');
+like($js, qr/getUint32\(0, true\) !== FRAME_MAGIC/, 'the decoder rejects a frame whose magic does not match');
+
+# --------------------------------------------------------------------- help
+require "$root/perl/help.pl";
+my $topic = $help::topic{'remote'};
+ok(ref $topic eq 'HASH', 'the help registry has the remote topic');
+is($topic->{'app'} // '', 'remote', 'the topic names the app page it explains');
+is($topic->{'category'} // '', 'apps', 'the topic is an app topic');
+ok(length($topic->{'summary'} // ''), 'the topic has a summary');
+is(ref $topic->{'body'}, 'ARRAY', 'the topic has a body');
+is(ref $topic->{'steps'}, 'ARRAY', 'the topic has steps');
+ok($help::topic{'network'}, 'the related Network topic exists');
+my $resolved = help::get('remote');
+is(ref $resolved, 'HASH', 'the topic resolves through help::get');
+is($resolved->{'title'}, 'Remote screen', 'the resolved title is the app name');
+for my $file (@{ $topic->{'templates'} || [] }) {
+	ok(-e "$root/$file", "the topic names the existing file $file");
+}
+like(help_source(), qr/\$topic\{'remote'\}/, 'the topic lives in a help part');
+
+done_testing();

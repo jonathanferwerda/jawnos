@@ -190,4 +190,33 @@ $topic{'phone'} = {
 		],
 		related => [ 'mailbox', 'box_office' ]
 	};
+
+$topic{'remote'} = {
+		title => 'Remote screen', category => 'apps', app => 'remote',
+		templates => [ 'templates/apps/remote.html.ep', 'public/js/manager/remote.js', 'public/js/manager/remote/01_viewer_iife.js' ],
+		controls => [ 'Start on the switch', 'Start a local test relay', 'Connect', 'Stop', 'Get clipboard', 'Send clipboard', 'Paste', 'Copy address', 'Copy pass' ],
+		verified => '2026-11-29',
+		summary => 'Watch and control another machine through a switch room, or through a House-local relay while testing.',
+		body => [
+			'Remote screen is the House half of the remote desktop. The other machine runs the agent, and this page is the viewer: it draws the agent\'s screen and sends this machine\'s pointer, keys and wheel to it. The switch only introduces the two: the room, the one-use pass and the House grant are the rendezvous, and no screen, input or pass is stored on the switch. The deployed switch carries only its six signaling kinds - offer, answer, ice, bye, video and broadcast - so it cannot carry this page\'s hello, welcome, input, acknowledgement or picture frames today; the Start on the switch card is the rendezvous, and the local test relay is the working picture path until the switch carries data.',
+			'Start on the switch registers a fresh room and mints a one-use pass, then joins that room as this House. The card under the buttons gives the address the agent should dial and the pass it should spend; Copy address and Copy pass put either on this clipboard. Give both to the person or machine running the agent. The pass is short-lived and expires with the room, and a new Start issues a new room and a new pass.',
+			'The agent sends hello, this page answers welcome, and then each binary frame is one complete JPEG drawn to the picture. A frame whose sequence number is not newer than the last one drawn is ignored, so a missing picture costs nothing and a stale one never replaces a fresh one. The line under the picture names the agent, the sequence number, the media time and the picture size. The viewer acknowledges frames about once a second.',
+			'Click the picture before typing: the keys go to that machine while the picture has focus. The pointer moves are fractions of that screen, so a scaled picture still lands in the right place. Buttons, the wheel, Shift, Control, Alt and Super are sent with the house\'s canonical names, and a printable character is sent as text so the other machine\'s layout supplies the accent. Escape on this page is an ordinary key to that machine, not a local way out; Stop is the way out. A lost focus releases every key and button this session holds.',
+			'Get clipboard, Send clipboard and Paste work only when the agent\'s hello lists the clipboard capability. The agent in this slice does not, so the buttons stay off and the page says so rather than sending an event the agent would refuse. Remote screen never syncs clipboards by itself: each of those three is one explicit press.',
+			'Stop sends release and stop, closes the connection, and leaves the agent to end its own session. A stop from the agent\'s side ends this page the same way.',
+			'A local test relay is the way to prove the viewer without the switch. It returns a temporary address and a pass; start the agent against that address on this machine with that pass as its grant and the relay carries the same wire. It runs on the plain WebSocket listener, which has one worker, so both sockets meet. It is loopback-only, it stores nothing, and both sockets must reach the same House worker, so the switch room is the real path. The Address and Grant fields at the top also take a plain ws:// address directly, which is how a custom test server and grant can be tried without the House.'
+		],
+		steps => [
+			'Open Remote screen from its URL, or later from the start menu.',
+			'Press Start on the switch; the House registers a room, mints a one-use pass and joins as the House participant.',
+			'Copy the agent address and the pass from the card and give them to the agent.',
+			'Wait for the agent\'s hello: the status line turns Live and the first picture appears.',
+			'Click the picture, then use the pointer, wheel and keyboard; they travel to that machine.',
+			'Press Get clipboard, Send clipboard or Paste only when the agent offers the clipboard capability.',
+			'Press Stop to release every held key and button, send stop and close the session.',
+			'To test without the switch, press Start a local test relay, point the agent at the address it returns, and use the pass it shows as the agent\'s grant.'
+		],
+		related => [ 'network' ]
+	};
+
 1;
