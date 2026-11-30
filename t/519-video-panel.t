@@ -100,10 +100,11 @@ like($switcher, qr/studioVideoSwitcherBlobText/, 'the sentence is available to t
 like($switcher, qr/kind: 'test'/, 'Test pattern builds a test source');
 like($switcher, qr/kind: 'music'/, 'Music builds a music source');
 like($switcher, qr/kind: 'take', src: src/, 'a video take builds a take source');
-like($switcher, qr/studioVideoEngineStop/, 'a switch stops the current preview first');
-like($switcher, qr/studioVideoEngineStart\(source/, 'a switch starts the chosen source');
-like($switcher, qr/fail: function \(\) \{ studioVideoSwitcherRestore\(hold\)/, 
-	'a failed switch restores the last good frame');
+like($switcher, qr/studioVideoEngineSwitch/, 'a running switch asks the engine to switch in place');
+like($switcher, qr/studioVideoEngineStop/, 'a fallback switch stops the current preview first');
+like($switcher, qr/studioVideoEngineStart\(source/, 'a fallback switch starts the chosen source');
+like($switcher, qr/fail: function \(\) \{ studioVideoSwitcherRestore\(hold\)/,
+	'a failed fallback switch restores the last good frame');
 like($switcher, qr/studioVideoEngineTransitionFrame/, 'the switcher draws its own transition');
 like($switcher, qr/globalAlpha = 1 - progress/, 'Fade mixes the old frame out over the duration');
 like($switcher, qr/ctx\.clip\(\)/, 'Wipe reveals the new frame through a moving clip');
@@ -152,7 +153,9 @@ like($controls, qr/How long a fade or wipe takes, in seconds/, 'the help names D
 my $body = join("\n", @{ $topic->{'body'} || [] });
 like($body, qr/The Video panel holds that preview/, 'the help body explains the Video panel');
 like($body, qr/Fade and Wipe keep the last frame/, 'the help body explains the client-side transition');
-like($body, qr/there is no server-side multi-source mixer yet/,
-	'the help body says the engine output is still a hard cut');
+like($body, qr/The engine performs the switch/,
+	'the help body explains the engine-side switch');
+like($body, qr/browser draws a transition only as a fallback/,
+	'and the browser transition is the fallback');
 
 done_testing();

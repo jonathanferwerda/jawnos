@@ -6,6 +6,8 @@ use feature 'signatures';
 
 use Mojo::JSON qw(decode_json encode_json);
 use Cwd ();
+use File::Path ();
+use MIME::Base64 ();
 
 # One route, two roles. A browser opens it on this machine (session-cookie
 # authenticated) and sends hello/PCM; the source manager opens it on each
@@ -351,7 +353,7 @@ Manager::app->routes->websocket('/manager/music/stream' => sub ($c) {
 #
 # The Studio page owns the plan and the controls, the engine owns the picture,
 # and this socket is the one wire between them. Text in is a command (plan,
-# start, stop, status, param); the engine's reply goes back unchanged as one
+# start, stop, switch, status, param); the engine's reply goes back unchanged as one
 # text frame. A plan may name its `source` instead of a whole plan: test,
 # path, take or music, resolved here to an absolute server path (see
 # studio_video_source_resolve) so a browser blob never reaches the engine.
@@ -528,6 +530,197 @@ sub studio_video_source_resolve {
 	return ('the video source must be test, path, take or music', undef);
 }
 
+# Defaults and caps for a switch's transition. A field the browser sends as
+# something other than its wire type falls back to the default rather than
+# refusing a source the manager already resolved; an unknown field is dropped.
+our $studio_video_switch_default_ms   = 500;
+our $studio_video_switch_max_ms       = 10_000;
+our $studio_video_switch_max_feather  = 1024;
+
+# One transition in, one engine transition out. The browser sends what the
+# Cut/Fade/Wipe and Duration controls hold; this narrows it to the mixer's
+# wire (kind, duration_ms, and for a wipe its edge direction and softness).
+sub studio_video_switch_transition {
+	my ($raw) = @_;
+	$raw = {} unless ref $raw eq 'HASH';
+	my $kind = $raw->{'kind'};
+	$kind = 'cut'
+		unless defined $kind && !ref $kind && $kind =~ /\A(?:cut|fade|wipe)\z/;
+	my $duration = $raw->{'duration_ms'};
+	$duration = $studio_video_switch_default_ms
+		unless defined $duration && !ref $duration && $duration =~ /\A[0-9]+\z/;
+	$duration = 0 + $duration;
+	$duration = 1 if $duration < 1;
+	$duration = $studio_video_switch_max_ms if $duration > $studio_video_switch_max_ms;
+	my %transition = (kind => $kind, duration_ms => $duration);
+	if ($kind eq 'wipe') {
+		my $direction = $raw->{'direction'};
+		$direction = 'left'
+			unless defined $direction && !ref $direction
+			&& $direction =~ /\A(?:left|right|up|down)\z/;
+		my $feather = $raw->{'feather'};
+		$feather = 0
+			unless defined $feather && !ref $feather && $feather =~ /\A[0-9]+\z/;
+		$feather = 0 + $feather;
+		$feather = $studio_video_switch_max_feather
+			if $feather > $studio_video_switch_max_feather;
+		$transition{'direction'} = $direction;
+		$transition{'feather'} = $feather;
+	}
+	return \%transition;
+}
+
+# ---- Studio video: the engine's overlay stage ------------------------------
+#
+# The engine composites one tightly packed RGBA8 image over the program. A
+# browser cannot hand it a filesystem path, so it sends a PNG data URL and the
+# manager owns the two files in between: a fixed PNG and the raw RGBA
+# ImageMagick writes beside it, both under ~/.president. A fixed name is what
+# keeps a request from leaking a file; each request overwrites the last one, and
+# both are removed once the engine has the pixels in memory.
+our $studio_video_overlay_max_bytes     = 8 * 1024 * 1024;
+our $studio_video_overlay_max_dimension = 8192;
+our $studio_video_overlay_max_rgba      = 64 * 1024 * 1024;
+
+sub studio_video_overlay_paths {
+	my $dir = &subs::home('~/.president');
+	$dir = '' unless defined $dir;
+	$dir =~ s{/+\z}{};
+	return ($dir . '/video-overlay.png', $dir . '/video-overlay.rgba', $dir);
+}
+
+# A tool on PATH, the same order the box already uses for ImageMagick (7's
+# `magick`, then the traditional `convert`). A miss is not an error here; the
+# caller answers ok:0 and the browser keeps its client-side overlay.
+sub studio_video_overlay_tool {
+	my ($name) = @_;
+	my $path = $ENV{'PATH'} // '';
+	for my $dir (split /:/, $path) {
+		next unless length $dir;
+		my $candidate = "$dir/$name";
+		return $candidate if -f $candidate && -x $candidate;
+	}
+	return undef;
+}
+
+# PNG in, raw RGBA out at exactly width*height*4 bytes. `magick` first, then
+# `convert`; a nonzero exit or a missing/short file is a refusal, never a
+# half-written overlay.
+sub studio_video_overlay_convert {
+	my ($png, $rgba) = @_;
+	unlink $rgba if -e $rgba;
+	for my $name (qw(magick convert)) {
+		my $tool = studio_video_overlay_tool($name);
+		next unless defined $tool;
+		my $status = system($tool, $png, '-depth', '8', "RGBA:$rgba");
+		return 1 if $status == 0 && -f $rgba && -s $rgba;
+		unlink $rgba if -e $rgba;
+	}
+	return 0;
+}
+
+# The IHDR width and height. The signature and chunk name are checked here so
+# a base64 blob that is not really a PNG never reaches ImageMagick.
+sub studio_video_overlay_dimensions {
+	my ($bytes) = @_;
+	return (0, 0)
+		unless defined $bytes && length($bytes) >= 24
+		&& substr($bytes, 0, 8) eq "\x89PNG\r\n\x1a\n"
+		&& substr($bytes, 12, 4) eq 'IHDR';
+	return unpack('NN', substr($bytes, 16, 8));
+}
+
+# No png clears the engine's overlay. A png is the only input accepted, and it
+# must be a PNG data URL whose decoded bytes are within the cap and whose side
+# is within the engine's 8192 limit. The browser's x/y/opacity are copied with
+# the engine's own defaults and bounds.
+sub studio_video_overlay_command {
+	my ($d) = @_;
+	$d = {} unless ref $d eq 'HASH';
+	return &JawnOS::Video::Engine::video_engine_command({
+		cmd    => 'video',
+		action => 'overlay',
+	}) unless exists $d->{'png'} && defined $d->{'png'};
+
+	my $png = $d->{'png'};
+	return { ok => 0, error => 'the overlay image must be a PNG data URL' }
+		unless !ref $png && $png =~ /\Adata:image\/png;base64,([A-Za-z0-9+\/]+={0,2})\z/;
+	my $encoded = $1;
+
+	# The cap is applied to the encoded text before decoding, so a hostile data
+	# URL is refused without allocating its decoded size.
+	my $max_encoded = int($studio_video_overlay_max_bytes * 4 / 3) + 4;
+	return { ok => 0, error => 'the overlay image is too large' }
+		if length($encoded) > $max_encoded;
+
+	my $bytes = MIME::Base64::decode_base64($encoded);
+	return { ok => 0, error => 'the overlay image is too large' }
+		if !defined $bytes || length($bytes) > $studio_video_overlay_max_bytes;
+	my ($width, $height) = studio_video_overlay_dimensions($bytes);
+	return { ok => 0, error => 'the overlay image is not a PNG' }
+		unless $width && $height;
+	return { ok => 0, error => "the overlay image is larger than $studio_video_overlay_max_dimension pixels on a side" }
+		if $width > $studio_video_overlay_max_dimension
+		|| $height > $studio_video_overlay_max_dimension;
+	return { ok => 0, error => 'the overlay image is larger than the engine accepts' }
+		if $width * $height * 4 > $studio_video_overlay_max_rgba;
+
+	my $x = (defined $d->{'x'} && !ref $d->{'x'} && $d->{'x'} =~ /\A-?[0-9]+\z/)
+		? 0 + $d->{'x'} : 0;
+	$x = -1_000_000 if $x < -1_000_000;
+	$x = 1_000_000 if $x > 1_000_000;
+	my $y = (defined $d->{'y'} && !ref $d->{'y'} && $d->{'y'} =~ /\A-?[0-9]+\z/)
+		? 0 + $d->{'y'} : 0;
+	$y = -1_000_000 if $y < -1_000_000;
+	$y = 1_000_000 if $y > 1_000_000;
+	my $opacity = (defined $d->{'opacity'} && !ref $d->{'opacity'} && $d->{'opacity'} =~ /\A[0-9]+\z/)
+		? 0 + $d->{'opacity'} : 100;
+	$opacity = 100 if $opacity > 100;
+
+	my ($png_path, $rgba_path, $dir) = studio_video_overlay_paths();
+	return { ok => 0, error => 'the overlay image has no temporary folder' }
+		unless length $dir && length $png_path && length $rgba_path;
+	unless (-d $dir) {
+		eval { File::Path::make_path($dir); };
+	}
+	return { ok => 0, error => 'the overlay image could not be stored' }
+		unless -d $dir && -w $dir;
+
+	my $fh;
+	my $stored = open($fh, '>:raw', $png_path) && (print {$fh} $bytes) && close($fh);
+	return { ok => 0, error => 'the overlay image could not be stored' }
+		unless $stored;
+
+	my $converted = studio_video_overlay_convert($png_path, $rgba_path);
+	unlink $png_path if -e $png_path;
+	unless ($converted) {
+		unlink $rgba_path if -e $rgba_path;
+		return { ok => 0, error => 'the overlay image could not be converted to RGBA (ImageMagick is required)' };
+	}
+
+	# A converter that ignored the declared size would hand the engine a file it
+	# refuses anyway; refusing here keeps a bad file off the engine's path.
+	my $expected = $width * $height * 4;
+	my $actual = -s $rgba_path;
+	unless (defined $actual && $actual == $expected) {
+		unlink $rgba_path if -e $rgba_path;
+		return { ok => 0, error => 'the overlay image did not convert to the expected size' };
+	}
+
+	my $answer = &JawnOS::Video::Engine::video_engine_command({
+		cmd     => 'video',
+		action  => 'overlay',
+		path    => $rgba_path,
+		width   => $width,
+		height  => $height,
+		x       => $x,
+		y       => $y,
+		opacity => $opacity,
+	});
+	unlink $rgba_path if -e $rgba_path;
+	return $answer;
+}
+
 # The browser's text is a command, never pixels. The engine's reply is relayed
 # unchanged: it already carries `ok`, and a failure is one sentence the caller
 # can show. Fully qualified calls keep the test free to replace one function.
@@ -552,8 +745,23 @@ sub studio_video_command {
 			if exists $d->{'plan'};
 		return { ok => 0, error => 'the studio video plan needs a source' };
 	}
+	if ($action eq 'switch') {
+		# A switch changes only the program's source: the engine keeps the plan's
+		# effects, geometry and timeline, and a running worker applies the change
+		# on its next frame. The source is resolved exactly as a plan resolves it.
+		my ($error, $spec) = studio_video_source_resolve($d->{'source'});
+		return { ok => 0, error => $error } if defined $error;
+		return &JawnOS::Video::Engine::video_engine_command({
+			cmd        => 'video',
+			action     => 'switch',
+			source     => $spec,
+			transition => studio_video_switch_transition($d->{'transition'}),
+		});
+	}
 	return &JawnOS::Video::Engine::video_engine_start()
 		if $action eq 'start';
+	return studio_video_overlay_command($d)
+		if $action eq 'overlay';
 	return &JawnOS::Video::Engine::video_engine_stop()
 		if $action eq 'stop';
 	return &JawnOS::Video::Engine::video_engine_status()

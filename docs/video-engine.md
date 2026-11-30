@@ -649,9 +649,10 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
   one-shot per run (a frame-to-frame blend, not a multi-clip timeline).
 - The **Video panel** owns the program monitor; the transport keeps only the
   record-arm. Its switcher lists every video take by track and take, then Test
-  pattern and Music, and Cut/Fade/Wipe switch the program. Fade and Wipe are
-  drawn in the browser over the new frames; the engine's own output is a hard
-  cut until a server-side multi-source mixer exists.
+  pattern and Music, and Cut/Fade/Wipe switch the program. The engine's
+  `switch` action performs the transition on two live sources, so the program
+  and any engine sink see the cut/fade/wipe; the browser draws a transition
+  only as a fallback when the engine is unavailable.
 - A recorded video take is uploaded through
   `POST /manager/studio/take?action=upload` into the Studio take folder.
   `take_file` and `studio_engine_take_source_path` now accept
@@ -660,17 +661,30 @@ build still has no dependencies — `gst` and `serve` are opt-in features):
 - The FX rack in `#studio_video_fx` builds the engine `geometry`/`timeline`
   plan from Crop/Scale/Rotate and Freeze/Crossfade/Wipe; Apply restarts the
   current source with the new plan. The overlay rack in
-  `#studio_video_overlay` draws text, an icon or a saved Marker drawing over
-  the preview; Marker's saved PNGs are served through `/file_open` by the
-  gallery. Both racks are browser-side.
+  `#studio_video_overlay` draws text, an icon or a saved Marker drawing; the
+  manager converts that full-frame PNG to raw RGBA and the engine composites
+  it, so the engine output carries it. Marker's saved PNGs are served through
+  `/file_open` by the gallery. The browser keeps a local overlay only when the
+  engine is unavailable.
+- `src/mixer.rs` and the `switch` action: the program holds one live source and
+  one queued switch. A cut re-anchors the target at the next program pts; a
+  fade/wipe blends the two over `duration_ms`. The program pts stays monotonic
+  across a switch, so the clock rule does not jump. A failed target build keeps
+  the current program and lands in `last_error`.
+- `src/overlay.rs` and the `overlay` action: the manager rasterizes the
+  browser's text/icon/Marker canvas to a PNG, converts it to tightly packed
+  RGBA8, and sends the path/dimensions; the engine composites it after
+  geometry/inserts/timeline and before the sinks. The overlay is in the engine
+  output, not just the preview.
 
 **Still to do in Phase 1:**
 
-- A server-side **multi-source mixer**: the switcher's fade/wipe is drawn in
-  the browser today, so the engine output, recording and broadcast see a hard
-  cut. A real transition needs two live sources in the engine.
-- A server-side **overlay composite**: text, icons and Marker drawings are
-  preview-only until the engine (or the manager) burns them into the output.
+- A server-side **recording/broadcast sink**: the mixer and the overlay are in
+  the engine output, but the Studio's video take recording is still the browser
+  `MediaRecorder`; a sink that encodes the engine output is Phase 2/3.
+- Overlay rasterization is browser-side (text/icons/Marker); a headless or
+  manager-side renderer is future. The fixed overlay temp names assume one
+  Studio writer at a time.
 - Browser fallback: canvas filters for the colour/geometry rows; omit the
   timeline rows.
 - Seek and re-anchor: the clock feed fast-forwards (drops) to a mid-song master,

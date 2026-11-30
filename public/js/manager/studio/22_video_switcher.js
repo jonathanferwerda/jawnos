@@ -3,10 +3,11 @@
 // every video take in the song, then Test pattern and Music, and takes the
 // chosen source to the program.
 //
-// Cut stops the current preview and starts the new source. Fade and Wipe keep
-// the last frame over the new one for the Duration. That transition is drawn
-// only here, in this window: the engine's own sink output is still a hard cut,
-// because there is no server-side multi-source mixer yet.
+// While a preview runs, choosing a source asks the engine to switch in place:
+// the socket, the canvas and the plan's effects stay put, and Cut/Fade/Wipe run
+// in the engine's mixer. When the engine cannot take the switch (or is not
+// running), the older path stops the preview, plans the source and starts
+// again, drawing the fade or wipe here over the new frame.
 
 var studioVideoSwitchMode = 'cut';
 var studioVideoTransition = null;
@@ -144,11 +145,39 @@ function studioVideoSwitcherDuration() {
 	return Math.max(0.1, Math.min(5, value));
 }
 
-function studioVideoSwitcherSwitch(source, label) {
-	if (typeof studioVideoEngineStart !== 'function') { return false; }
-	var mode = studioVideoSwitchMode;
+// The wipe's edge comes from the switcher's own controls when the panel offers
+// them, and from the FX rack's wipe controls the FX part already builds
+// otherwise. A page with neither still gets the engine's own defaults.
+function studioVideoSwitcherWipe(kind, fallback) {
+	var own = $('#studio_video_switch_' + kind).val();
+	if (own !== undefined && own !== null && String(own).length) { return String(own); }
+	var fx = $('#studio_video_fx_wipe_' + kind).val();
+	if (fx !== undefined && fx !== null && String(fx).length) { return String(fx); }
+	return fallback;
+}
+
+// The transition the engine should run, built from the Cut/Fade/Wipe and
+// Duration controls. The engine keeps the plan's effects and timeline across
+// it, so only the program source changes.
+function studioVideoSwitcherTransition() {
+	var mode = (studioVideoSwitchMode === 'fade' || studioVideoSwitchMode === 'wipe')
+		? studioVideoSwitchMode : 'cut';
 	var duration = studioVideoSwitcherDuration();
-	var hold = studioVideoSwitcherCapture();
+	var transition = {
+		kind: mode,
+		duration_ms: Math.round(duration * 1000)
+	};
+	if (mode === 'wipe') {
+		transition.direction = studioVideoSwitcherWipe('direction', 'left');
+		transition.feather = parseInt(studioVideoSwitcherWipe('feather', '0'), 10) || 0;
+	}
+	return transition;
+}
+
+// The older path: drop the preview, plan the chosen source, start it, and draw
+// the transition here in this window. Used for a first start and whenever the
+// engine cannot take a switch.
+function studioVideoSwitcherFallback(source, transition, hold, label) {
 	// The old preview goes first, so the engine never holds two sockets.
 	if (typeof studioVideoEngineStop === 'function') { studioVideoEngineStop(); }
 	var started = studioVideoEngineStart(source, {
@@ -159,17 +188,41 @@ function studioVideoSwitcherSwitch(source, label) {
 		return false;
 	}
 	// A fade or wipe with no previous frame is just a cut.
+	var mode = transition && transition.kind;
 	if ((mode === 'fade' || mode === 'wipe') && hold) {
 		studioVideoTransition = {
 			mode: mode,
 			old: hold,
-			duration: duration,
+			duration: studioVideoSwitcherDuration(),
 			start: studioVideoSwitcherNow()
 		};
 	}
 	else { studioVideoTransition = null; }
 	studioVideoSwitcherStatus(label || '');
 	return true;
+}
+
+function studioVideoSwitcherSwitch(source, label) {
+	if (typeof studioVideoEngineStart !== 'function') { return false; }
+	var transition = studioVideoSwitcherTransition();
+	var hold = studioVideoSwitcherCapture();
+	// A running preview takes the new source through the engine's mixer: the
+	// socket, canvas and plan FX stay put, and the transition runs on the
+	// server. A refused switch (or no engine) hands the work to the fallback.
+	if (typeof studioVideoEngineRunning !== 'undefined' && studioVideoEngineRunning
+		&& typeof studioVideoEngineSwitch === 'function') {
+		var queued = studioVideoEngineSwitch(source, transition, {
+			ok: function () {
+				studioVideoTransition = null;
+				studioVideoSwitcherStatus(label || '');
+			},
+			fail: function () {
+				studioVideoSwitcherFallback(source, transition, hold, label);
+			}
+		});
+		if (queued) { return true; }
+	}
+	return studioVideoSwitcherFallback(source, transition, hold, label);
 }
 
 function studioVideoSwitcherChoose(button) {

@@ -38,6 +38,9 @@ mod ffmpeg;
 mod geometry;
 #[cfg(feature = "gst")]
 mod gst;
+#[cfg(feature = "serve")]
+mod mixer;
+mod overlay;
 mod plan;
 #[cfg(feature = "serve")]
 pub mod serve;
@@ -52,6 +55,9 @@ pub use geometry::{
 };
 #[cfg(feature = "gst")]
 pub use gst::GstSource;
+pub use overlay::{
+    Overlay, OverlayError, OverlayImage, MAX_OVERLAY_BYTES, MAX_OVERLAY_DIMENSION,
+};
 pub use plan::{
     is_known_effect, ControlChange, DroppedEffect, Insert, PlanProblem, PlanRepair, VideoPlan,
     BRIGHTNESS_MAX, BRIGHTNESS_MIN, SUPPORTED_EFFECTS,

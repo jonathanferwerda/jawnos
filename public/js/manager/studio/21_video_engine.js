@@ -10,6 +10,12 @@ var studioVideoEngineRunning = false;
 // A plan is sent first; start follows only after the manager answers ok, so a
 // source it cannot resolve never starts the engine on an older plan.
 var studioVideoEnginePlanPending = false;
+// A switch and an overlay each wait for one reply on the same socket, in send
+// order. Unlike a failed start, a refused switch or overlay leaves the running
+// program on air, so its handler is told instead of the preview being torn
+// down. The engine answers one command at a time, so a FIFO pairs every reply
+// with the request that asked for it.
+var studioVideoEngineRequests = [];
 // A caller may want to know that a switch failed (the switcher restores its last
 // good frame); the handlers live for the one preview that installed them.
 var studioVideoEngineHandlers = null;
@@ -68,6 +74,41 @@ function studioVideoEngineSend(message) {
 	catch (e) { return false; }
 }
 
+function studioVideoEngineRequestPending(kind) {
+	for (var i = 0; i < studioVideoEngineRequests.length; i++) {
+		if (studioVideoEngineRequests[i].kind === kind) { return true; }
+	}
+	return false;
+}
+
+// Ask the running program to change source through the engine's own mixer. The
+// reply arrives on this same socket as text; the handlers hear it and the
+// preview keeps running either way. Returns false when there is no open socket
+// (or a plan is still pending), so the switcher can fall back to stop/plan/start.
+function studioVideoEngineSwitch(source, transition, handlers) {
+	if (studioVideoEnginePlanPending || studioVideoEngineRequestPending('switch')) { return false; }
+	var socket = studioVideoEngineSocket;
+	if (!socket || socket.readyState !== 1) { return false; }
+	var message = { action: 'switch', source: source };
+	if (transition) { message.transition = transition; }
+	if (!studioVideoEngineSend(message)) { return false; }
+	studioVideoEngineRequests.push({ kind: 'switch', handlers: handlers || {} });
+	return true;
+}
+
+// The overlay is a full-frame PNG the manager converts to RGBA and hands to the
+// engine; an empty png clears it. It rides this same socket, and its reply is
+// queued beside the switch replies so a refusal never looks like a failed start.
+function studioVideoEngineOverlay(png, handlers) {
+	if (studioVideoEnginePlanPending) { return false; }
+	var socket = studioVideoEngineSocket;
+	if (!socket || socket.readyState !== 1) { return false; }
+	var message = png ? { action: 'overlay', png: png } : { action: 'overlay' };
+	if (!studioVideoEngineSend(message)) { return false; }
+	studioVideoEngineRequests.push({ kind: 'overlay', handlers: handlers || {} });
+	return true;
+}
+
 function studioVideoEngineShow(show) {
 	var canvas = $('#studio_video_engine');
 	if (canvas.length) { canvas.css('display', show ? '' : 'none'); }
@@ -78,7 +119,9 @@ function studioVideoEngineShow(show) {
 function studioVideoEngineTeardown() {
 	studioVideoEngineSocket = null;
 	studioVideoEnginePlanPending = false;
+	studioVideoEngineRequests = [];
 	studioVideoEngineHandlers = null;
+	if (typeof studioVideoEngineOverlayReset === 'function') { studioVideoEngineOverlayReset(); }
 	if (typeof studioVideoEngineTransitionReset === 'function') { studioVideoEngineTransitionReset(); }
 	studioVideoEngineShow(false);
 	studioVideoEngineButton(false);
@@ -92,7 +135,9 @@ function studioVideoEngineFail(message) {
 	studioVideoEngineSeq++;
 	studioVideoEngineSocket = null;
 	studioVideoEnginePlanPending = false;
+	studioVideoEngineRequests = [];
 	studioVideoEngineHandlers = null;
+	if (typeof studioVideoEngineOverlayReset === 'function') { studioVideoEngineOverlayReset(); }
 	if (socket) { try { socket.close(); } catch (e) {} }
 	if (typeof studioVideoEngineTransitionReset === 'function') { studioVideoEngineTransitionReset(); }
 	studioVideoEngineShow(false);
@@ -154,6 +199,45 @@ function studioVideoEngineStart(sourceOverride, handlers) {
 		if (typeof data === 'string') {
 			var reply = null;
 			try { reply = JSON.parse(data); } catch (e) { reply = null; }
+			// A switch or overlay reply answers the request just sent: ok leaves the
+			// program running, a refusal leaves the old picture on air and hands the
+			// caller its fallback. Neither tears down the preview.
+			if (studioVideoEngineRequests.length) {
+				var pendingRequest = studioVideoEngineRequests.shift();
+				var pendingHandlers = pendingRequest.handlers || {};
+				if (pendingRequest.kind === 'overlay') {
+					if (reply && reply.ok) {
+						if (typeof pendingHandlers.ok === 'function') {
+							try { pendingHandlers.ok(reply); } catch (e) {}
+						}
+					}
+					else {
+						if (reply && reply.error) { console.warn('studio video: ' + reply.error); }
+						var overlayWhy = (reply && reply.error)
+							? studioVideoEngineT(reply.error)
+							: studioVideoEngineT('The video engine refused this overlay');
+						if (typeof pendingHandlers.fail === 'function') {
+							try { pendingHandlers.fail(overlayWhy); } catch (e) {}
+						}
+					}
+					return;
+				}
+				if (reply && reply.ok) {
+					if (typeof pendingHandlers.ok === 'function') {
+						try { pendingHandlers.ok(reply); } catch (e) {}
+					}
+				}
+				else {
+					var switchWhy = (reply && reply.error)
+						? studioVideoEngineT(reply.error)
+						: studioVideoEngineT('The video engine refused this switch');
+					if (reply && reply.error) { console.warn('studio video: ' + reply.error); }
+					if (typeof pendingHandlers.fail === 'function') {
+						try { pendingHandlers.fail(switchWhy); } catch (e) {}
+					}
+				}
+				return;
+			}
 			if (!reply || !reply.ok) {
 				var why = (reply && reply.error)
 					? studioVideoEngineT(reply.error)
@@ -193,9 +277,13 @@ function studioVideoEngineStart(sourceOverride, handlers) {
 
 function studioVideoEngineStop() {
 	var socket = studioVideoEngineSocket;
+	// A server overlay outlives a stop, so clear it while the socket is still
+	// open; the reset then drops the client flag for the next preview.
+	if (typeof studioVideoEngineOverlayStop === 'function') { studioVideoEngineOverlayStop(); }
 	studioVideoEngineSeq++;
 	studioVideoEngineSocket = null;
 	studioVideoEnginePlanPending = false;
+	studioVideoEngineRequests = [];
 	studioVideoEngineHandlers = null;
 	if (typeof studioVideoEngineTransitionReset === 'function') { studioVideoEngineTransitionReset(); }
 	if (socket) {

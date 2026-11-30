@@ -2,13 +2,16 @@
 // The Video panel's text, icon and Marker overlay. The controls are built here
 // into the empty #studio_video_overlay container, so the markup stays empty.
 //
-// The overlay is client-side: it paints on the engine preview canvas only, so
-// the person sees it while directing. The engine's own sink output (recording
-// and broadcast) has no overlay yet; a server-side composite is a follow-up.
+// The overlay is client-side until the engine accepts it as a full-frame PNG:
+// while directing, it paints on the engine preview canvas; once the manager has
+// converted the PNG and the engine's server-side composite has it, the preview
+// stops painting it here so the picture is not doubled. With no engine, or when
+// the engine refuses the image, the client-side drawing is the fallback.
 //
 // 21_video_engine.js calls studioVideoEngineDrawOverlay(ctx, width, height)
 // after putImageData on every frame, so this part reads the controls on every
-// call: an edit appears on the next frame.
+// call: an edit appears on the next frame and is rasterised for the server on a
+// short debounce.
 
 var studioVideoOverlayIconChoices = [
 	{ path: '/images/make believe/camera.png', label: 'Camera' },
@@ -32,6 +35,16 @@ var studioVideoOverlayFonts = [
 var studioVideoOverlayIconCache = {};
 var studioVideoOverlayMarkerImage = null;
 var studioVideoOverlayMarkerSource = '';
+
+// The server-side copy of the overlay. `ServerActive` says the engine has
+// accepted the last PNG and the preview must not draw it again. The width and
+// height are the full-frame raster size, and the signature stops a debounce
+// from sending an unchanged picture. All of it lives for one preview.
+var studioVideoOverlayServerActive = false;
+var studioVideoOverlayWidth = 0;
+var studioVideoOverlayHeight = 0;
+var studioVideoOverlaySentSignature = '';
+var studioVideoOverlaySendTimer = null;
 
 function studioVideoOverlayT(text) {
 	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
@@ -126,7 +139,7 @@ function studioVideoOverlayIcon(path) {
 		try {
 			var image = new Image();
 			entry.image = image;
-			image.onload = function () { entry.ready = true; };
+			image.onload = function () { entry.ready = true; studioVideoOverlaySchedule(); };
 			image.onerror = function () { entry.ready = false; };
 			image.src = path;
 		}
@@ -136,9 +149,12 @@ function studioVideoOverlayIcon(path) {
 	return entry.ready ? entry.image : null;
 }
 
-function studioVideoEngineDrawOverlay(ctx, width, height) {
+// The overlay picture itself: text, icon and Marker at their controls. Both the
+// preview canvas and the offscreen full-frame raster call this, so the server
+// sees exactly what the person sees.
+function studioVideoOverlayPaint(ctx, width, height, values) {
 	if (!ctx || !(width > 0) || !(height > 0)) { return; }
-	var values = studioVideoOverlayValues();
+	values = values || studioVideoOverlayValues();
 	ctx.save();
 	try {
 		if (values.text && String(values.text).trim()) {
@@ -184,6 +200,132 @@ function studioVideoEngineDrawOverlay(ctx, width, height) {
 	finally { ctx.restore(); }
 }
 
+function studioVideoOverlayContent(values) {
+	values = values || studioVideoOverlayValues();
+	if (values.text && String(values.text).trim()) { return true; }
+	if (values.icon) { return true; }
+	return studioVideoOverlayDrawable(studioVideoOverlayMarkerImage);
+}
+
+// Everything that changes the picture, so a debounce can skip an unchanged one.
+function studioVideoOverlaySignature(width, height, values) {
+	if (!studioVideoOverlayContent(values)) { return 'clear|' + width + '|' + height; }
+	var icon = values.icon ? studioVideoOverlayIcon(values.icon) : null;
+	var parts = [
+		width, height,
+		values.text, values.textSize, values.textColour, values.textFont,
+		values.textX, values.textY, values.textOpacity,
+		values.icon, values.iconSize, values.iconX, values.iconY, values.iconOpacity,
+		values.markerX, values.markerY, values.markerSize, values.markerOpacity,
+		studioVideoOverlayMarkerSource,
+		studioVideoOverlayDrawable(studioVideoOverlayMarkerImage) ? '1' : '0',
+		icon ? '1' : '0'
+	];
+	return (typeof JSON !== 'undefined' && JSON.stringify) ? JSON.stringify(parts) : parts.join('|');
+}
+
+function studioVideoOverlayCanSend() {
+	return typeof studioVideoEngineOverlay === 'function'
+		&& typeof studioVideoEngineRunning !== 'undefined'
+		&& studioVideoEngineRunning;
+}
+
+// A transparent full-frame PNG the size of the last video frame. The engine
+// composites it at 0,0, so this raster is the final picture's overlay layer.
+function studioVideoOverlayRasterize(width, height, values) {
+	if (typeof document === 'undefined' || !document || !document.createElement) { return ''; }
+	var canvas = null;
+	try { canvas = document.createElement('canvas'); } catch (e) { canvas = null; }
+	if (!canvas || !canvas.getContext || typeof canvas.toDataURL !== 'function') { return ''; }
+	canvas.width = Math.max(1, Math.round(width));
+	canvas.height = Math.max(1, Math.round(height));
+	var ctx = canvas.getContext('2d');
+	if (!ctx) { return ''; }
+	try { if (ctx.clearRect) { ctx.clearRect(0, 0, canvas.width, canvas.height); } } catch (e) {}
+	studioVideoOverlayPaint(ctx, canvas.width, canvas.height, values);
+	try { return canvas.toDataURL('image/png') || ''; } catch (e) { return ''; }
+}
+
+// Send the current picture to the engine. An empty overlay is the bare clear.
+// The reply handlers set the flag that decides who draws; a refused or absent
+// engine leaves the client-side drawing in charge.
+function studioVideoOverlaySend() {
+	if (!studioVideoOverlayCanSend()) { return false; }
+	var width = studioVideoOverlayWidth;
+	var height = studioVideoOverlayHeight;
+	if (!(width > 0) || !(height > 0)) { return false; }
+	var values = studioVideoOverlayValues();
+	var signature = studioVideoOverlaySignature(width, height, values);
+	if (signature === studioVideoOverlaySentSignature) { return false; }
+	if (!studioVideoOverlayContent(values)) {
+		if (!studioVideoEngineOverlay('', {
+			ok: function () { studioVideoOverlayServerActive = false; },
+			fail: function () { studioVideoOverlayServerActive = false; }
+		})) { return false; }
+		studioVideoOverlaySentSignature = signature;
+		return true;
+	}
+	var png = studioVideoOverlayRasterize(width, height, values);
+	if (!png) { return false; }
+	if (!studioVideoEngineOverlay(png, {
+		ok: function () { studioVideoOverlayServerActive = true; },
+		fail: function () { studioVideoOverlayServerActive = false; }
+	})) { return false; }
+	studioVideoOverlaySentSignature = signature;
+	return true;
+}
+
+function studioVideoOverlaySchedule() {
+	if (!studioVideoOverlayCanSend() || typeof setTimeout !== 'function') { return false; }
+	if (studioVideoOverlaySendTimer) {
+		try { clearTimeout(studioVideoOverlaySendTimer); } catch (e) {}
+	}
+	studioVideoOverlaySendTimer = setTimeout(function () {
+		studioVideoOverlaySendTimer = null;
+		studioVideoOverlaySend();
+	}, 150);
+	return true;
+}
+
+// A new frame size is a new raster; a first frame after a restart must resend
+// even when the controls have not moved.
+function studioVideoOverlayNoteFrame(width, height) {
+	if (!(width > 0) || !(height > 0)) { return; }
+	if (width === studioVideoOverlayWidth && height === studioVideoOverlayHeight) { return; }
+	studioVideoOverlayWidth = width;
+	studioVideoOverlayHeight = height;
+	studioVideoOverlaySchedule();
+}
+
+// The engine hook: record the frame size, then either leave the server's
+// composite alone or paint the overlay client-side.
+function studioVideoEngineDrawOverlay(ctx, width, height) {
+	if (!ctx || !(width > 0) || !(height > 0)) { return; }
+	studioVideoOverlayNoteFrame(width, height);
+	if (studioVideoOverlayServerActive) { return; }
+	studioVideoOverlayPaint(ctx, width, height, studioVideoOverlayValues());
+}
+
+// Stop/teardown hooks from 21_video_engine.js. Stop clears while the socket is
+// still open; reset only forgets the preview's state.
+function studioVideoEngineOverlayReset() {
+	if (studioVideoOverlaySendTimer && typeof clearTimeout === 'function') {
+		try { clearTimeout(studioVideoOverlaySendTimer); } catch (e) {}
+	}
+	studioVideoOverlaySendTimer = null;
+	studioVideoOverlayServerActive = false;
+	studioVideoOverlayWidth = 0;
+	studioVideoOverlayHeight = 0;
+	studioVideoOverlaySentSignature = '';
+}
+
+function studioVideoEngineOverlayStop() {
+	if (studioVideoOverlayServerActive && typeof studioVideoEngineSend === 'function') {
+		try { studioVideoEngineSend({ action: 'overlay' }); } catch (e) {}
+	}
+	studioVideoEngineOverlayReset();
+}
+
 // A gallery drawing is usable only when its value can be fetched by a browser:
 // a PNG/data URL, an http(s) URL, or a root-relative URL that is not a bare
 // filesystem path (a saved file such as /home/... is not served by the house).
@@ -225,6 +367,7 @@ function studioVideoOverlayMarkerLoad(src) {
 	src = String(src || '').trim();
 	studioVideoOverlayMarkerSource = src;
 	studioVideoOverlayMarkerImage = null;
+	studioVideoOverlaySchedule();
 	if (!src) {
 		studioVideoOverlayMarkerStatus(studioVideoOverlayT('No Marker drawing is chosen.'));
 		return false;
@@ -239,6 +382,7 @@ function studioVideoOverlayMarkerLoad(src) {
 			if (studioVideoOverlayMarkerSource !== src) { return; }
 			studioVideoOverlayMarkerImage = image;
 			studioVideoOverlayMarkerStatus(studioVideoOverlayT('Marker drawing loaded.'));
+			studioVideoOverlaySchedule();
 		};
 		image.onerror = function () {
 			if (studioVideoOverlayMarkerSource !== src) { return; }
@@ -432,6 +576,10 @@ function studioVideoOverlayBuild() {
 		e.preventDefault();
 		studioVideoOverlayGalleryLoad();
 	});
+	// Any control change is a new picture for the engine; the debounce inside
+	// studioVideoOverlaySchedule keeps a dragged slider from flooding the socket.
+	rack.on('change', function () { studioVideoOverlaySchedule(); });
+	rack.on('input', function () { studioVideoOverlaySchedule(); });
 
 	studioVideoOverlayGalleryLoad();
 }

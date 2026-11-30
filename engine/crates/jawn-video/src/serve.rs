@@ -27,11 +27,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
+use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
 use crate::plan::{PlanProblem, PlanRepair};
 use crate::sink::{PngFileSink, PreviewSink, Sink};
 use crate::source::{FrameRate, Source, TestPatternSource};
 use crate::{
-    pts_ns_to_samples, FfmpegSource, Frame, FrameContext, GeometryOp, GeometryPlan, Insert,
+    pts_ns_to_samples, FfmpegSource, Frame, FrameContext, GeometryOp, GeometryPlan, Insert, Overlay,
     ScaleMode, TimelineOp, TimelinePlan, TimelineStage, VideoPlan, WipeDirection,
 };
 #[cfg(feature = "gst")]
@@ -39,6 +40,72 @@ use crate::GstSource;
 
 /// Samples per second in the master clock when a `clock` command omits `rate`.
 const DEFAULT_MASTER_RATE: u32 = 48_000;
+
+/// A `switch` with a fade or wipe but no duration is half a second.
+const DEFAULT_SWITCH_MS: u32 = 500;
+
+/// Cap a transition so a typo cannot keep the program blending for days.
+const MAX_SWITCH_FRAMES: u64 = 1_000_000;
+
+/// A switch request the control thread hands to the worker.
+#[derive(Clone, Debug)]
+struct SwitchRequest {
+    /// The source to build in the worker thread.
+    source: SourceSpec,
+    /// How to reach it.
+    transition: SwitchTransition,
+}
+
+/// A parsed `transition` object, before the program's frame rate is known.
+#[derive(Clone, Debug)]
+struct SwitchTransition {
+    /// Cut, fade or wipe.
+    kind: TransitionKind,
+    /// Preferred length in milliseconds.
+    duration_ms: Option<u32>,
+    /// Alternative length in output frames.
+    duration_frames: Option<u32>,
+    /// Wipe edge direction.
+    direction: WipeDirection,
+    /// Wipe edge softness in pixels.
+    feather: u32,
+}
+
+impl SwitchTransition {
+    /// The immediate transition.
+    fn cut() -> Self {
+        Self {
+            kind: TransitionKind::Cut,
+            duration_ms: None,
+            duration_frames: None,
+            direction: WipeDirection::Left,
+            feather: 0,
+        }
+    }
+
+    /// Resolve the duration against the current program's frame rate.
+    fn resolve(&self, fps: &FrameRate) -> Transition {
+        if self.kind == TransitionKind::Cut {
+            return Transition::cut();
+        }
+        let frames = match (self.duration_ms, self.duration_frames) {
+            (Some(ms), _) => frames_from_ms(ms, fps),
+            (None, Some(frames)) => u64::from(frames),
+            (None, None) => frames_from_ms(DEFAULT_SWITCH_MS, fps),
+        }
+        .clamp(1, MAX_SWITCH_FRAMES);
+        Transition::new(self.kind, frames, self.direction, self.feather)
+    }
+}
+
+/// The transition the status line reports while one runs.
+#[derive(Clone, Debug)]
+struct TransitionStatus {
+    /// The wire name: `fade` or `wipe`.
+    kind: String,
+    /// Blended frames still to produce.
+    remaining: u64,
+}
 
 /// A source resolved from the wire form.
 ///
@@ -155,6 +222,18 @@ struct SharedInner {
     master_sample: Option<u64>,
     /// Samples per second in `master_sample`.
     rate: u32,
+    /// A switch the control thread queued for the worker.
+    switch_request: Option<SwitchRequest>,
+    /// The transition in flight, for a status line.
+    transition: Option<TransitionStatus>,
+    /// The overlay composited onto every output frame.
+    ///
+    /// It lives on the shared state, not on [`Engine`], so a `stop`, a `start`
+    /// or a new `plan` keeps it; only an `overlay` command with no path clears
+    /// it. A worker re-reads it when `overlay_generation` moves.
+    overlay: Option<Arc<Overlay>>,
+    /// Bumped whenever the overlay is set or cleared.
+    overlay_generation: u64,
 }
 
 /// The shared half of the engine: a mutex and nothing else.
@@ -213,6 +292,10 @@ impl Engine {
                     sink_status: Vec::new(),
                     master_sample: None,
                     rate: DEFAULT_MASTER_RATE,
+                    switch_request: None,
+                    transition: None,
+                    overlay: None,
+                    overlay_generation: 0,
                 }),
             }),
             stop: Arc::new(AtomicBool::new(false)),
@@ -260,6 +343,9 @@ impl Engine {
             inner.sinks = sinks.clone();
             inner.pipeline_generation += 1;
             inner.sink_generation += 1;
+            // A new plan replaces the program intent, so a switch queued for
+            // the old one must not fire against it.
+            inner.switch_request = None;
             if !inner.running {
                 inner.source_name = source.display_name().to_string();
                 inner.sink_status = sink_specs_to_status(&sinks);
@@ -310,16 +396,22 @@ pub fn handle_line(engine: &mut Engine, line: &str) -> String {
 fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
     let action = match object.get("action").and_then(Value::as_str) {
         Some(action) => action,
-        None => return error_line("video needs \"action\": plan, start, stop, clock or status"),
+        None => {
+            return error_line(
+                "video needs \"action\": plan, start, stop, switch, clock, overlay or status",
+            )
+        }
     };
     match action {
         "plan" => plan_command(engine, object),
         "start" => start_command(engine),
         "stop" => stop_command(engine),
+        "switch" => switch_command(engine, object),
         "clock" => clock_command(engine, object),
+        "overlay" => overlay_command(engine, object),
         "status" => status_command(engine),
         other => error_line(format_args!(
-            "unknown video action {other:?}; expected plan, start, stop, clock or status"
+            "unknown video action {other:?}; expected plan, start, stop, switch, clock, overlay or status"
         )),
     }
 }
@@ -383,6 +475,67 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
     .to_string()
 }
 
+/// `{"cmd":"video","action":"switch","source":{...},"transition":{...}}`:
+/// change the program source, now or at the next start.
+///
+/// A switch is the only command that touches the *source* of a live run. The
+/// worker builds the target itself ([`Source`] is not `Send`), so the reply only
+/// promises that the request is queued; a target that fails to build leaves the
+/// current program on air and records `last_error`.
+fn switch_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
+    if engine.source.is_none() {
+        return error_line("load a plan first; there is no program to switch from");
+    }
+    match object.get("source") {
+        Some(source) if !source.is_null() => {}
+        _ => return error_line("switch needs a \"source\" object naming what to show next"),
+    }
+    let source = match parse_source(object) {
+        Ok(source) => source,
+        Err(message) => return error_line(message),
+    };
+    let transition = match parse_transition(object) {
+        Ok(transition) => transition,
+        Err(message) => return error_line(message),
+    };
+    let source_name = source.display_name().to_string();
+
+    if !engine.is_running() {
+        engine.reap_if_finished();
+        engine.source = Some(source);
+        {
+            let mut inner = lock(&engine.shared);
+            if !inner.running {
+                inner.source_name = source_name.clone();
+                inner.transition = None;
+                inner.last_error = None;
+            }
+        }
+        return json!({ "ok": 1, "queued": false, "source": source_name }).to_string();
+    }
+
+    {
+        let mut inner = lock(&engine.shared);
+        inner.switch_request = Some(SwitchRequest {
+            source,
+            transition: transition.clone(),
+        });
+    }
+    json!({
+        "ok": 1,
+        "queued": true,
+        "source": source_name,
+        "transition": {
+            "kind": transition.kind.as_str(),
+            "duration_ms": transition.duration_ms,
+            "duration": transition.duration_frames,
+            "direction": transition.direction.as_str(),
+            "feather": transition.feather,
+        },
+    })
+    .to_string()
+}
+
 /// `{"cmd":"video","action":"start"}`: validate the plan and spawn one worker.
 fn start_command(engine: &mut Engine) -> String {
     if engine.is_running() {
@@ -417,6 +570,8 @@ fn start_command(engine: &mut Engine) -> String {
         inner.frames = 0;
         inner.last_error = None;
         inner.running = true;
+        inner.switch_request = None;
+        inner.transition = None;
         inner.source_name = source.display_name().to_string();
         inner.sink_status = sink_specs_to_status(&sinks);
     }
@@ -464,6 +619,9 @@ fn stop_command(engine: &mut Engine) -> String {
     {
         let mut inner = lock(&engine.shared);
         inner.running = false;
+        // Drop a switch the stopped worker never took.
+        inner.switch_request = None;
+        inner.transition = None;
     }
     json!({ "ok": 1, "running": false }).to_string()
 }
@@ -533,20 +691,110 @@ fn status_command(engine: &Engine) -> String {
         "master_sample": inner.master_sample,
         "rate": inner.rate,
     });
+    let program = source.clone();
+    let transition = inner.transition.as_ref().map(|status| {
+        json!({ "kind": &status.kind, "remaining": status.remaining })
+    });
+    let overlay = inner.overlay.as_ref().map(|overlay| {
+        json!({
+            "width": overlay.width(),
+            "height": overlay.height(),
+            "x": overlay.x(),
+            "y": overlay.y(),
+            "opacity": overlay.opacity(),
+        })
+    });
     json!({
         "ok": 1,
         "running": running,
         "frames": inner.frames,
         "source": source,
+        "program": program,
+        "transition": transition,
         "sinks": sinks,
         "inserts": engine.inserts.names(),
         "geometry": engine.inserts.geometry_names(),
         "timeline": engine.inserts.timeline_names(),
         "controls": inserts_json(&engine.inserts),
         "clock": clock,
+        "overlay": overlay,
         "last_error": &inner.last_error,
     })
     .to_string()
+}
+
+/// `{"cmd":"video","action":"overlay","path":"...","width":W,"height":H,"x":0,"y":0,"opacity":100}`:
+/// load an overlay image, or clear it when `path` is absent or `null`.
+///
+/// The file is tightly packed RGBA8: exactly `width * height * 4` bytes. It is
+/// read once, here on the control thread, and validated before anything is
+/// published; a bad path, a wrong length or an oversized image leaves the
+/// overlay already in place untouched. The worker picks up the new image on its
+/// next frame without restarting. The overlay survives `stop`, `start` and a
+/// new `plan`; only this command with no `path` clears it.
+fn overlay_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
+    let path = match object.get("path") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(path)) if !path.is_empty() => Some(PathBuf::from(path)),
+        Some(Value::String(_)) => return error_line("overlay \"path\" must not be empty"),
+        Some(_) => return error_line("overlay \"path\" must be a string"),
+    };
+
+    let Some(path) = path else {
+        {
+            let mut inner = lock(&engine.shared);
+            inner.overlay = None;
+            inner.overlay_generation += 1;
+        }
+        return json!({ "ok": 1, "overlay": Value::Null, "running": engine.is_running() })
+            .to_string();
+    };
+
+    let width = match optional_u32(object, "width") {
+        Ok(Some(0)) | Ok(None) => return error_line("overlay needs a non-zero \"width\""),
+        Ok(Some(width)) => width,
+        Err(message) => return error_line(message),
+    };
+    let height = match optional_u32(object, "height") {
+        Ok(Some(0)) | Ok(None) => return error_line("overlay needs a non-zero \"height\""),
+        Ok(Some(height)) => height,
+        Err(message) => return error_line(message),
+    };
+    let x = match optional_i32(object, "x") {
+        Ok(x) => x,
+        Err(message) => return error_line(message),
+    };
+    let y = match optional_i32(object, "y") {
+        Ok(y) => y,
+        Err(message) => return error_line(message),
+    };
+    let opacity = match optional_u32(object, "opacity") {
+        Ok(None) => 100,
+        Ok(Some(opacity)) => opacity.min(100),
+        Err(message) => return error_line(message),
+    };
+
+    let overlay = match Overlay::load(&path, width, height, x, y, opacity as u8) {
+        Ok(overlay) => overlay,
+        Err(error) => return error_line(format_args!("overlay: {error}")),
+    };
+    let response = json!({
+        "ok": 1,
+        "overlay": {
+            "width": overlay.width(),
+            "height": overlay.height(),
+            "x": overlay.x(),
+            "y": overlay.y(),
+            "opacity": overlay.opacity(),
+        },
+        "running": engine.is_running(),
+    });
+    {
+        let mut inner = lock(&engine.shared);
+        inner.overlay = Some(Arc::new(overlay));
+        inner.overlay_generation += 1;
+    }
+    response.to_string()
 }
 
 /// `{"cmd":"param","target":"video","name":"brightness.level","value":58}`.
@@ -984,6 +1232,34 @@ fn parse_sinks(plan: &Map<String, Value>) -> Result<Vec<SinkSpec>, String> {
     Ok(sinks)
 }
 
+/// Parse the optional `transition` object; absent or `kind:"cut"` is a cut.
+fn parse_transition(object: &Map<String, Value>) -> Result<SwitchTransition, String> {
+    let Some(value) = object.get("transition") else {
+        return Ok(SwitchTransition::cut());
+    };
+    if value.is_null() {
+        return Ok(SwitchTransition::cut());
+    }
+    let transition = value
+        .as_object()
+        .ok_or("\"transition\" must be an object")?;
+    let kind = match transition.get("kind").and_then(Value::as_str) {
+        None => TransitionKind::Cut,
+        Some(name) => TransitionKind::from_wire(name).ok_or_else(|| {
+            format!(
+                "unknown transition kind {name:?}; expected \"cut\", \"fade\" or \"wipe\""
+            )
+        })?,
+    };
+    Ok(SwitchTransition {
+        kind,
+        duration_ms: optional_u32(transition, "duration_ms")?,
+        duration_frames: optional_u32(transition, "duration")?,
+        direction: parse_wipe_direction(transition)?,
+        feather: optional_u32(transition, "feather")?.unwrap_or(0),
+    })
+}
+
 /// A required non-empty `path`.
 fn required_path(object: &Map<String, Value>) -> Result<PathBuf, String> {
     match object.get("path").and_then(Value::as_str) {
@@ -1001,6 +1277,17 @@ fn optional_u32(object: &Map<String, Value>, key: &str) -> Result<Option<u32>, S
             .and_then(|number| u32::try_from(number).ok())
             .map(Some)
             .ok_or_else(|| format!("{key} must be a non-negative integer")),
+    }
+}
+
+/// An optional signed 32-bit integer, defaulting to zero.
+fn optional_i32(object: &Map<String, Value>, key: &str) -> Result<i32, String> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(0),
+        Some(value) => {
+            let number = value_to_i64(value)?;
+            i32::try_from(number).map_err(|_| format!("{key} is out of range"))
+        }
     }
 }
 
@@ -1256,6 +1543,14 @@ fn frame_duration(fps: &FrameRate) -> Duration {
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
 }
 
+/// Round a millisecond duration to output frames at `fps`.
+fn frames_from_ms(ms: u32, fps: &FrameRate) -> u64 {
+    let numerator = u128::from(ms) * u128::from(fps.numerator);
+    let denominator = 1000u128 * u128::from(fps.denominator);
+    let frames = (numerator + denominator / 2) / denominator;
+    u64::try_from(frames).unwrap_or(u64::MAX)
+}
+
 /// Samples in one frame at `rate`, from the source's rational rate.
 ///
 /// `rate / fps` where `fps` is `numerator/denominator`, i.e.
@@ -1325,6 +1620,28 @@ fn finish_worker(shared: &Shared, frames: u64, error: Option<String>) {
     }
 }
 
+/// Publish the program name and running transition when they change.
+fn publish_program(
+    shared: &Shared,
+    mixer: &ProgramMixer,
+    published_name: &mut String,
+    published_transition: &mut Option<(TransitionKind, u64)>,
+) {
+    let name = mixer.program_name().to_string();
+    let status = mixer.transition_status();
+    if name == *published_name && status == *published_transition {
+        return;
+    }
+    *published_name = name.clone();
+    *published_transition = status;
+    let mut inner = lock(shared);
+    inner.source_name = name;
+    inner.transition = status.map(|(kind, remaining)| TransitionStatus {
+        kind: kind.as_str().to_string(),
+        remaining,
+    });
+}
+
 /// The frame loop: pull, apply, write every sink, pace, repeat.
 ///
 /// The source, the pipeline and the sinks all belong to this thread. A change
@@ -1332,20 +1649,33 @@ fn finish_worker(shared: &Shared, frames: u64, error: Option<String>) {
 /// pipeline only, while a new `plan` also finishes the old sinks and binds the
 /// new ones (a PNG sink therefore restarts at frame zero — the simple rule the
 /// design asks for).
+///
+/// A `switch` is picked up the same way. The worker builds the target source
+/// here (a [`Source`] is not `Send`), so a failed build only records
+/// `last_error`; the current program keeps running. A cut swaps the program at
+/// the next frame; a fade or wipe blends two frames per iteration and makes the
+/// target the program when the duration is spent. Either way the output `pts`
+/// continues the program timeline, and the one-shot timeline stage is rebuilt
+/// for the new program.
+///
+/// An overlay is the final stage: after geometry, the effects and the timeline
+/// and before the sinks, so every sink (and any future recorder or broadcast)
+/// carries it. A new `overlay` command swaps the image; a stop or start does
+/// not clear it.
 fn run_worker(
     source_spec: SourceSpec,
     initial_sinks: Vec<SinkSpec>,
     shared: Arc<Shared>,
     stop: Arc<AtomicBool>,
 ) {
-    let mut source = match build_source(&source_spec) {
+    let source = match build_source(&source_spec) {
         Ok(source) => source,
         Err(message) => {
             finish_worker(&shared, 0, Some(message));
             return;
         }
     };
-    let info = source.describe();
+    let mut mixer = ProgramMixer::new(source);
     let (mut sinks, mut sink_status) = match build_sinks(&initial_sinks) {
         Ok(built) => built,
         Err(message) => {
@@ -1356,7 +1686,8 @@ fn run_worker(
 
     let (mut seen_pipeline, mut seen_sinks) = {
         let mut inner = lock(&shared);
-        inner.source_name = source.name().to_string();
+        inner.source_name = mixer.program_name().to_string();
+        inner.transition = None;
         inner.sink_status = std::mem::take(&mut sink_status);
         (inner.pipeline_generation, inner.sink_generation)
     };
@@ -1371,23 +1702,29 @@ fn run_worker(
             TimelineStage::new(inner.video_plan.timeline.clone().unwrap_or_default()),
         )
     };
+    let (mut seen_overlay, mut overlay) = {
+        let inner = lock(&shared);
+        (inner.overlay_generation, inner.overlay.clone())
+    };
 
     let mut frames: u64 = 0;
     let mut frame_index: u64 = 0;
     let mut last_output: Option<Frame> = None;
-    let step = frame_duration(&info.fps);
     let mut deadline = Instant::now();
     // A frame held back by the master clock waits here across loop iterations,
     // so a hold re-evaluates the same frame instead of decoding the next one.
-    let mut pending: Option<Frame> = None;
+    let mut pending: Option<MixerFrame> = None;
     let mut master_mode = false;
+    let mut published_name = mixer.program_name().to_string();
+    let mut published_transition: Option<(TransitionKind, u64)> = None;
 
     while !stop.load(Ordering::SeqCst) {
-        let (pipeline_generation, sink_generation, new_sinks) = {
+        let (pipeline_generation, sink_generation, overlay_generation, new_sinks) = {
             let inner = lock(&shared);
             (
                 inner.pipeline_generation,
                 inner.sink_generation,
+                inner.overlay_generation,
                 inner.sinks.clone(),
             )
         };
@@ -1403,6 +1740,17 @@ fn run_worker(
             pipeline = new_pipeline;
             geometry = new_geometry;
             seen_pipeline = pipeline_generation;
+        }
+
+        // The overlay is a cheap `Arc` clone; it is re-read only when the
+        // `overlay` command moved the generation, never per frame.
+        if overlay_generation != seen_overlay {
+            let new_overlay = {
+                let inner = lock(&shared);
+                inner.overlay.clone()
+            };
+            overlay = new_overlay;
+            seen_overlay = overlay_generation;
         }
 
         if sink_generation != seen_sinks {
@@ -1432,10 +1780,42 @@ fn run_worker(
             }
         }
 
-        let mut frame = match pending.take() {
-            Some(frame) => frame,
-            None => match source.next_frame() {
-                Ok(Some(frame)) => frame,
+        // A queued switch is the only source change a live run accepts. The
+        // target is built on this thread, so a failure is a recorded error, not
+        // the end of the program.
+        let switch = {
+            let mut inner = lock(&shared);
+            inner.switch_request.take()
+        };
+        if let Some(request) = switch {
+            match build_source(&request.source) {
+                Ok(target) => {
+                    let name = request.source.display_name().to_string();
+                    let transition = request
+                        .transition
+                        .resolve(&mixer.program_info().fps);
+                    if transition.kind == TransitionKind::Cut {
+                        mixer.queue_cut(target, name);
+                    } else {
+                        mixer.begin_transition(target, name, transition);
+                    }
+                    let mut inner = lock(&shared);
+                    inner.last_error = None;
+                }
+                Err(message) => {
+                    let mut inner = lock(&shared);
+                    inner.last_error = Some(format!(
+                        "switching to {} failed: {message}",
+                        request.source.display_name()
+                    ));
+                }
+            }
+        }
+
+        let tick = match pending.take() {
+            Some(tick) => tick,
+            None => match mixer.next_frame() {
+                Ok(Some(tick)) => tick,
                 Ok(None) => break,
                 Err(error) => {
                     finish_worker(&shared, frames, Some(error.to_string()));
@@ -1443,6 +1823,23 @@ fn run_worker(
                 }
             },
         };
+        let program_info = mixer.program_info();
+        if tick.program_changed {
+            // The one-shot timeline belongs to one program; a new program
+            // starts its own freeze/crossfade/wipe run.
+            let plan_timeline = {
+                let inner = lock(&shared);
+                inner.video_plan.timeline.clone().unwrap_or_default()
+            };
+            timeline = TimelineStage::new(plan_timeline);
+        }
+        publish_program(
+            &shared,
+            &mixer,
+            &mut published_name,
+            &mut published_transition,
+        );
+        let mut frame = tick.frame;
 
         // The master clock is read every frame, so a `clock` update takes
         // effect on the next one without restarting the worker.
@@ -1452,11 +1849,14 @@ fn run_worker(
         };
         if let Some(master) = master_sample {
             master_mode = true;
-            let samples_per_frame = frame_samples(&info.fps, rate);
+            let samples_per_frame = frame_samples(&program_info.fps, rate);
             let target = pts_ns_to_samples(frame.pts(), rate);
             match clock_decision(target, master, samples_per_frame) {
                 ClockDecision::Hold => {
-                    pending = Some(frame);
+                    pending = Some(MixerFrame {
+                        frame,
+                        program_changed: false,
+                    });
                     if !sleep_until(
                         Instant::now() + Duration::from_millis(2),
                         &stop,
@@ -1507,7 +1907,13 @@ fn run_worker(
             }),
         };
 
-        if let Some(frame) = output {
+        if let Some(mut frame) = output {
+            // The overlay is the last stage: it lands on the frame every sink
+            // writes, including a frame the timeline held from an earlier
+            // iteration.
+            if let Some(overlay) = overlay.as_deref() {
+                overlay.apply(&mut frame);
+            }
             let mut failure = None;
             for sink in sinks.iter_mut() {
                 if let Err(error) = sink.write(&frame) {
@@ -1534,7 +1940,7 @@ fn run_worker(
         // plan's rate. In master mode the next iteration re-reads the clock and
         // holds or drops, so a frame duration is never slept blindly.
         if master_sample.is_none() {
-            deadline += step;
+            deadline += frame_duration(&program_info.fps);
             if !sleep_until(deadline, &stop) {
                 break;
             }
@@ -1550,7 +1956,10 @@ fn run_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{PreviewHeader, PREVIEW_HEADER_LEN};
     use std::fs;
+    use std::io::Read;
+    use std::net::{Ipv4Addr, TcpStream};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     /// A unique directory under the system temp directory.
@@ -1956,6 +2365,433 @@ mod tests {
         assert_eq!(status["clock"]["mode"], "wall");
         assert_eq!(status["clock"]["master_sample"], Value::Null);
         assert_eq!(status["clock"]["rate"], 48000);
+    }
+
+    #[test]
+    fn a_switch_without_a_plan_is_refused() {
+        let mut engine = Engine::new();
+        let value = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"switch","source":{"kind":"test"}}"#,
+        ));
+        assert_eq!(value["ok"], 0);
+        assert!(value["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("plan first"));
+    }
+
+    #[test]
+    fn a_switch_without_a_source_is_refused() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {"source": {"kind": "test", "width": 4, "height": 4, "frames": 1}}
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        let value = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"switch"}"#,
+        ));
+        assert_eq!(value["ok"], 0);
+        assert!(value["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("source"));
+    }
+
+    #[test]
+    fn a_switch_while_stopped_replaces_the_plan_source() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {"source": {"kind": "test", "width": 4, "height": 4, "frames": 1}}
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+
+        let switch = json!({
+            "cmd": "video",
+            "action": "switch",
+            "source": {"kind": "test", "width": 9, "height": 7, "fps": 10, "frames": 3}
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &switch));
+        assert_eq!(replied["ok"], 1, "switch reply: {replied}");
+        assert_eq!(replied["queued"], false, "nothing is running to queue for");
+
+        match engine.source.as_ref() {
+            Some(SourceSpec::Test {
+                width,
+                height,
+                frames,
+                ..
+            }) => {
+                assert_eq!(*width, 9);
+                assert_eq!(*height, 7);
+                assert_eq!(*frames, Some(3));
+            }
+            other => panic!("the plan source was not replaced: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_failed_switch_build_keeps_the_program_running() {
+        let dir = temp_dir("switchfail");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 60, "frames": 600},
+                "sinks": [{"kind": "png", "dir": dir.to_string_lossy(), "prefix": "frame"}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        assert_eq!(
+            reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#))["ok"],
+            1
+        );
+
+        let mut before = 0;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            let status = reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"status"}"#,
+            ));
+            before = status["frames"].as_u64().unwrap_or(0);
+            if before >= 1 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(before >= 1, "the worker wrote {before} frame(s)");
+
+        // Dimensions no frame can hold fail in `FfmpegSource::new` before it
+        // spawns, so the failure is deterministic and needs no ffmpeg.
+        let switch = json!({
+            "cmd": "video",
+            "action": "switch",
+            "source": {
+                "kind": "ffmpeg",
+                "path": "/nonexistent/switch.mp4",
+                "width": 4_294_967_295u32,
+                "height": 4_294_967_295u32,
+                "fps": 30
+            },
+            "transition": {"kind": "cut"}
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &switch));
+        assert_eq!(replied["ok"], 1, "switch reply: {replied}");
+        assert_eq!(replied["queued"], true);
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut saw_error = false;
+        let mut after = before;
+        while Instant::now() < deadline {
+            let status = reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"status"}"#,
+            ));
+            let error = status["last_error"].as_str().unwrap_or("");
+            if error.contains("switching") {
+                saw_error = true;
+            }
+            after = status["frames"].as_u64().unwrap_or(0);
+            if saw_error && after > before {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(saw_error, "the failed build was recorded in last_error");
+        assert!(after > before, "the program kept writing frames");
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["running"], true, "the failed switch did not stop the run");
+
+        let stopped = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"stop"}"#,
+        ));
+        assert_eq!(stopped["ok"], 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_switch_reports_the_transition_in_status() {
+        let dir = temp_dir("switchstatus");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 100_000},
+                "sinks": [{"kind": "png", "dir": dir.to_string_lossy(), "prefix": "frame"}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        assert_eq!(
+            reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#))["ok"],
+            1
+        );
+
+        let switch = json!({
+            "cmd": "video",
+            "action": "switch",
+            "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 100_000},
+            "transition": {"kind": "fade", "duration": 100_000}
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &switch));
+        assert_eq!(replied["ok"], 1, "switch reply: {replied}");
+        assert_eq!(replied["queued"], true);
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut kind = None;
+        while Instant::now() < deadline {
+            let status = reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"status"}"#,
+            ));
+            if let Some(transition) = status["transition"].as_object() {
+                kind = transition
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                if kind.is_some() {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(kind.as_deref(), Some("fade"), "status names the transition");
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["running"], true);
+        assert!(status["program"].is_string(), "status names the program");
+
+        let stopped = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"stop"}"#,
+        ));
+        assert_eq!(stopped["ok"], 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_overlay_command_sets_reports_and_clears_it() {
+        let dir = temp_dir("overlaycmd");
+        let path = dir.join("overlay.rgba");
+        fs::write(&path, vec![255u8; 2 * 2 * 4]).expect("write the overlay");
+        let mut engine = Engine::new();
+
+        let set = json!({
+            "cmd": "video",
+            "action": "overlay",
+            "path": path.to_string_lossy(),
+            "width": 2,
+            "height": 2,
+            "x": 5,
+            "y": -3,
+            "opacity": 50,
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &set));
+        assert_eq!(replied["ok"], 1, "overlay reply: {replied}");
+        assert_eq!(replied["overlay"]["width"], 2);
+        assert_eq!(replied["overlay"]["height"], 2);
+        assert_eq!(replied["overlay"]["x"], 5);
+        assert_eq!(replied["overlay"]["y"], -3);
+        assert_eq!(replied["overlay"]["opacity"], 50);
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["overlay"]["width"], 2);
+        assert_eq!(status["overlay"]["opacity"], 50);
+        // The existing fields are still there.
+        assert_eq!(status["ok"], 1);
+        assert!(status.get("program").is_some());
+        assert!(status.get("transition").is_some());
+
+        let cleared = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"overlay"}"#,
+        ));
+        assert_eq!(cleared["ok"], 1, "clear reply: {cleared}");
+        assert_eq!(cleared["overlay"], Value::Null);
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["overlay"], Value::Null);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bad_overlay_leaves_the_previous_one_intact() {
+        let dir = temp_dir("overlaybad");
+        let good = dir.join("good.rgba");
+        fs::write(&good, vec![255u8; 2 * 2 * 4]).expect("write the good overlay");
+        let short = dir.join("short.rgba");
+        fs::write(&short, vec![0u8; 4]).expect("write the short overlay");
+        let huge = dir.join("huge.rgba");
+        let file = fs::File::create(&huge).expect("create the sparse overlay");
+        file.set_len(crate::MAX_OVERLAY_BYTES + 1)
+            .expect("size the sparse overlay");
+        drop(file);
+
+        let mut engine = Engine::new();
+        let set = json!({
+            "cmd": "video",
+            "action": "overlay",
+            "path": good.to_string_lossy(),
+            "width": 2,
+            "height": 2,
+            "opacity": 80,
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &set))["ok"], 1);
+
+        for (label, command) in [
+            (
+                "wrong length",
+                json!({"cmd":"video","action":"overlay","path": short.to_string_lossy(),"width":2,"height":2}),
+            ),
+            (
+                "zero width",
+                json!({"cmd":"video","action":"overlay","path": good.to_string_lossy(),"width":0,"height":2}),
+            ),
+            (
+                "side too large",
+                json!({"cmd":"video","action":"overlay","path": good.to_string_lossy(),"width":8193,"height":1}),
+            ),
+            (
+                "file too large",
+                json!({"cmd":"video","action":"overlay","path": huge.to_string_lossy(),"width":4096,"height":4096}),
+            ),
+        ] {
+            let replied = reply(&handle_line(&mut engine, &command.to_string()));
+            assert_eq!(replied["ok"], 0, "{label}: {replied}");
+            assert!(
+                replied["error"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("overlay"),
+                "{label} names the stage: {replied}"
+            );
+            let status = reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"status"}"#,
+            ));
+            assert_eq!(status["overlay"]["width"], 2, "{label} kept the overlay");
+            assert_eq!(status["overlay"]["height"], 2, "{label} kept the overlay");
+            assert_eq!(status["overlay"]["opacity"], 80, "{label} kept the overlay");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_worker_composites_the_overlay_on_the_timeline_output() {
+        let dir = temp_dir("overlayworker");
+        let path = dir.join("overlay.rgba");
+        // One opaque red pixel placed at (1, 1).
+        fs::write(&path, [255u8, 0, 0, 255]).expect("write the overlay");
+
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 4, "height": 4, "fps": 30, "frames": 10000},
+                "inserts": [{"name": "brightness", "controls": {"level": -255}}],
+                "timeline": {"ops": [{"name": "freeze", "controls": {"frames": 2}}]},
+                "sinks": [{"kind": "preview"}]
+            }
+        })
+        .to_string();
+        let planned = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(planned["ok"], 1, "plan reply: {planned}");
+
+        let set = json!({
+            "cmd": "video",
+            "action": "overlay",
+            "path": path.to_string_lossy(),
+            "width": 1,
+            "height": 1,
+            "x": 1,
+            "y": 1,
+            "opacity": 100,
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &set))["ok"], 1);
+        let started = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#));
+        assert_eq!(started["ok"], 1, "start reply: {started}");
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut port = None;
+        while Instant::now() < deadline {
+            let status = reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"status"}"#,
+            ));
+            port = status["sinks"][0]["port"].as_u64().map(|port| port as u16);
+            if port.is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let port = port.expect("the preview sink published its port");
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .expect("connect to the preview sink");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("set a read timeout");
+
+        let mut saw_composite = false;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            let mut header = [0u8; PREVIEW_HEADER_LEN];
+            if stream.read_exact(&mut header).is_err() {
+                break;
+            }
+            let header = PreviewHeader::from_bytes(&header).expect("a preview header");
+            let Some(len) = header.frame_len() else {
+                break;
+            };
+            let mut data = vec![0u8; len];
+            if stream.read_exact(&mut data).is_err() {
+                break;
+            }
+            let stride = header.stride as usize;
+            let at = |x: usize, y: usize| y * stride + x * 4;
+            if data[at(1, 1)..at(1, 1) + 4] == [255, 0, 0, 255] {
+                // The overlay is on top of a frame the timeline produced; a
+                // pixel outside it still carries the (brightness-blackened)
+                // source colour.
+                assert_eq!(data[at(0, 0)..at(0, 0) + 4], [0, 0, 0, 255]);
+                saw_composite = true;
+                break;
+            }
+        }
+        assert!(saw_composite, "no preview frame carried the overlay");
+
+        let stopped = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"stop"}"#));
+        assert_eq!(stopped["ok"], 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

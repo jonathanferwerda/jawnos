@@ -291,7 +291,7 @@ fn transition<'a>(
 }
 
 /// Blend `current` over `anchor`; weight 0 is the anchor, 255 the current frame.
-fn blend_frames(anchor: &Frame, current: &Frame, weight: u8) -> Frame {
+pub(crate) fn blend_frames(anchor: &Frame, current: &Frame, weight: u8) -> Frame {
     let mut output = anchor.clone();
     output.set_pts(current.pts());
     for y in 0..current.height() {
@@ -319,7 +319,7 @@ fn blend_pixel(from: [u8; 4], to: [u8; 4], weight: u8) -> [u8; 4] {
 }
 
 /// Reveal `current` across a moving edge over `anchor`.
-fn wipe_frames(
+pub(crate) fn wipe_frames(
     anchor: &Frame,
     current: &Frame,
     direction: WipeDirection,
