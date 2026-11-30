@@ -353,6 +353,13 @@ sub music_video_pump_sync($st, $time, $playing) {
 # always-open `server` channel rather than `music`, so a machine that is not
 # showing the Music window still opens its screen.
 sub music_video_receiver_command($id, $info, $open) {
+	# The receiver's own socket lives on the ws worker's port, not the browser
+	# push socket: the peer source that feeds it is on that same worker, so the
+	# relay stays in-process. The browser cannot read config.json, so name the
+	# port here.
+	if ($open && ref $info eq 'HASH' && $music_config && $music_config->{'ws_port'}) {
+		$info = { %$info, ws_port => $music_config->{'ws_port'} };
+	}
 	my $cmd = $open
 		? &Websocket::console_command('musicVideoReceiverOpen', $id, $info)
 		: &Websocket::console_command('musicVideoReceiverClose', $id);

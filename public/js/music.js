@@ -7209,7 +7209,17 @@ function musicVideoSubtitles(v) {
 // the manager pushes musicVideoReceiverOpen() on the always-open server channel,
 // and the overlay connects its own socket to this machine's single ws worker.
 
-function musicVideoReceiverUrl(stream) {
+function musicVideoReceiverUrl(stream, info) {
+	info = info || {};
+	// The peer source and this receiver must share one ws worker so the relay
+	// stays in-process. ws_url names the browser's push socket, which is a
+	// different worker; the manager names the receiver's own ws_port in the
+	// open command instead.
+	var port = parseInt(info.ws_port, 10);
+	if (isFinite(port) && port > 0 && port < 65536) {
+		var scheme = (location.protocol === 'https:') ? 'wss://' : 'ws://';
+		return scheme + location.hostname + ':' + port + '/manager/music/video?local=1&stream=' + encodeURIComponent(stream);
+	}
 	var base = (typeof ws_url != 'undefined' && ws_url) ? ws_url : ('wss://' + location.host + '/manager/ws');
 	try {
 		var u = new URL(base, location.href);
@@ -7250,7 +7260,7 @@ function musicVideoReceiverOpen(stream, info) {
 	musicVideoEnhanceApplyValues(canvas, info.enhance || {});
 	wrap.querySelector('.music_video_receiver_close').addEventListener('click', function() { musicVideoReceiverClose(); });
 	var ws;
-	try { ws = new WebSocket(musicVideoReceiverUrl(r.stream)); }
+	try { ws = new WebSocket(musicVideoReceiverUrl(r.stream, info)); }
 	catch (e) { return; }
 	ws.binaryType = 'arraybuffer';
 	r.ws = ws;

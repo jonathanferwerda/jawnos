@@ -59,6 +59,12 @@ like($js, qr/if \(m\.uuid\) \{ mvo\[m\.uuid\] = state; \}/,
 	'the stable uuid is written beside the stream key');
 like($music_routes, qr/me => &music_video_local_enabled\(\), mvo => &music_video_settings\(\)/,
 	'the live outputs route carries the map the save must merge');
+like($video_routes, qr/ws_port => \$music_config->\{'ws_port'\}/,
+	'the receiver command names the ws worker port');
+like($js, qr/var port = parseInt\(info\.ws_port, 10\);/,
+	'the receiver reads the ws worker port from the open command');
+like($js, qr/musicVideoReceiverUrl\(r\.stream, info\)/,
+	'and builds the receiver URL with it');
 
 # --- the decision is a pure function a test can pin -------------------------
 my ($cfg) = $js =~ /(var musicOutputOff = \{[^\n]*\};)/;
