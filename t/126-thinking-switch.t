@@ -349,4 +349,17 @@ my @calls;
 	is( $message, 'the transcription model answered 401: unauthorized', 'and its reason is carried back' );
 }
 
+# The reasoning family is read from the model id, so a house that runs the same
+# model from Ollama as from DeepSeek's own platform gets the Thinking row either
+# way. The bare v4.1 (no -flash) is a different, non-reasoning id and stays off.
+is( subs::ai_model_thinks('deepseek-v4.1-flash:cloud'), 1, 'Ollama v4.1-flash is a reasoning model' );
+is( subs::ai_model_thinks('deepseek-v4.1-flash:1017-cloud'), 1, 'and so is its :1017-cloud tag' );
+is( subs::ai_model_thinks('@Table/deepseek-v4.1-flash:cloud'), 1, 'the peer form matches too' );
+is( subs::ai_model_thinks('opencode:deepseek-v4.1-flash'), 1, 'and the provider-prefixed form' );
+is( subs::ai_model_thinks('deepseek-v4.1'), 0, 'bare deepseek-v4.1 is not the flash family' );
+is( subs::ai_model_thinks('gemma4:cloud'), 0, 'a non-reasoning model stays off' );
+is( subs::ai_model_thinks('llama-3.3'), 0, 'llama is not a reasoning family' );
+is( subs::ai_model_thinks('deepseek-flash'), 1, 'the platform id still matches' );
+is( subs::ai_model_thinks('deepseek-v4-pro'), 1, 'the pro id still matches' );
+
 done_testing();

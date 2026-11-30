@@ -21,7 +21,7 @@
 		[ 'transcription_teletype', 'Transcription · T-Deck clips',       'audio' ],
 		[ 'transcription_ivr',      'Transcription · screened calls',     'audio' ],
 	);
-	my $role_settings = &subs::settings_grabber({ app => 'mail', settings => [ map { $_->[0] } @roles ] });
+	my $role_settings = &subs::settings_grabber({ app => 'mail', settings => [ map { ($_->[0], $_->[0] . '_fallback') } @roles ] });
 	my $catalogue = &subs::ai_model_catalogue();
 	# A model's price, in the words that matter here: a new-user free trial is
 	# neither the free-forever ids nor an ordinary paid model, and a person

@@ -95,6 +95,9 @@ my $plat = read_file(repo_root() . '/templates/configure/plat_setting_list.html.
 like($plat, qr/data-qualify="1"/, 'a language role carries the qualify flag');
 like($plat, qr/ai_qualify_badge/, 'and shows the score beside the model');
 like($plat, qr/Run the intelligence test on this model/, 'the Test hint says what it does');
+# The fallback selects render "— none —" when their value is not read, so the
+# grabber must ask for each role's _fallback name as well as the role itself.
+like($plat, qr/settings_grabber\(\{[^\n]*map \{[^\n]*_fallback[^\n]*\@roles/, 'the panel reads each role\'s _fallback setting too');
 
 my $js = read_file(repo_root() . '/public/js/manager/configure/03_platform_misc.js');
 like($js, qr/function aiQualify/, 'the panel runs the test');
