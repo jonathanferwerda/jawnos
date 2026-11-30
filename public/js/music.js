@@ -2901,13 +2901,21 @@ function musicRemoteProgressPaint() {
 	if (now < 0) { now = 0; }
 	state.display = now;
 	var bar = $('#video_position');
-	if (bar.length && duration > 0) {
+	var node = bar[0];
+	// A hand on the seek bar owns the thumb: a drag in progress, and a focused
+	// slider being driven by the keyboard, must not be pulled back to the peer's
+	// old position by the poll. The clock may still follow the keyboard.
+	var scrubbing = !!(node && node.jawnosScrubbing);
+	var busy = scrubbing || (node && node === document.activeElement);
+	if (bar.length && duration > 0 && !busy) {
 		bar.val(Math.max(0, Math.min(100, now / duration * 100)));
 	}
 	var clock = function(v) { return (typeof numeral === 'function') ? numeral(v).format('00:00:00') : ''; };
-	$('#elapsed_progress').text(clock(now));
-	$('#total_progress').text(clock(duration));
-	$('#video_time_display').text(clock(now));
+	if (!scrubbing) {
+		$('#elapsed_progress').text(clock(now));
+		$('#total_progress').text(clock(duration));
+		$('#video_time_display').text(clock(now));
+	}
 	musicRemoteWatchPaint();
 }
 // A seek in the peer's window moves its thumb now; the host's own save answers
@@ -4786,7 +4794,13 @@ function mediaMaker(data) {
 						$('#progress_bar').attr('value', cursor);
 						$('#cursor').text(cursor);
 						$('#total_progress').text(numeral(tree.sound.duration).format('00:00:00'));
-						$('#elapsed_progress').text(numeral(tree.sound.currentTime).format('00:00:00'));
+						// A drag owns the readout: the seek handler paints the position the
+						// thumb is on, and the element's currentTime is still the old one
+						// until the release commits.
+						var seek_node = document.getElementById('video_position');
+						if (!(seek_node && seek_node.jawnosScrubbing)) {
+							$('#elapsed_progress').text(numeral(tree.sound.currentTime).format('00:00:00'));
+						}
 						playerCacheSaver();
 
 					}, 1000);

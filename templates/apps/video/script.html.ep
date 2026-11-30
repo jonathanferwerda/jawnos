@@ -130,8 +130,19 @@
 						// leave the bar to musicRemoteApplyState
 					}
 					else {
-					$('#' + bar_miss + '_position').val(v.duration ? v.currentTime / v.duration * 100 : 0);
-					$('#<%= $id %>_time_display').text(numeral(v.currentTime).format('00:00:00'));
+					// A hand on the bar owns the thumb. While a drag is in progress the
+					// element's currentTime is still the pre-drag position, so writing
+					// it every tick pulled the thumb back between pointer moves; the
+					// seek handler commits on release instead. A focused slider is
+					// being driven by the keyboard, so the tick leaves its value alone
+					// too, while the clock keeps running.
+					var bar_node = document.getElementById(bar_miss + '_position');
+					var bar_scrubbing = bar_node && bar_node.jawnosScrubbing;
+					var bar_focused = bar_node && bar_node === document.activeElement;
+					if (!bar_scrubbing) {
+						if (!bar_focused) { $('#' + bar_miss + '_position').val(v.duration ? v.currentTime / v.duration * 100 : 0); }
+						$('#<%= $id %>_time_display').text(numeral(v.currentTime).format('00:00:00'));
+					}
 					<% if ($source eq 'music') { %>
 					// the title is placed and wrapped by its own css now; sizing it here
 					// every tick made it either dwarf the toolbar or duck under the
@@ -660,33 +671,87 @@
 				}
 			});
 
-			vidOn('change mousedown mouseup touchmove click', '#<%= $miss %>_position', function(e) {
+			// One seek gesture. A press marks the bar as scrubbing so the tick leaves
+			// the thumb alone; the release - or the change that follows it - commits
+			// once, so a drag no longer snaps back to the element's old position
+			// between pointer moves. A focused bar driven by the keyboard commits on
+			// input/change and keeps the tick off its value too.
+			function <%= $miss %>SeekClock(el) {
+				var percent = parseFloat($(el).val());
+				if (!isFinite(percent)) { return; }
+				var remote = (typeof musicRemoteTarget === 'function' && musicRemoteTarget());
+				var duration = 0;
+				if (remote) {
+					duration = (typeof music_remote_state === 'object' && parseFloat(music_remote_state.duration)) || 0;
+				}
+				else {
+					var s = document.getElementById('<%= $id %>');
+					if (s && isFinite(s.duration)) { duration = s.duration; }
+				}
+				if (!duration) { return; }
+				var text = (typeof numeral === 'function') ? numeral(duration * percent / 100).format('00:00:00') : '';
+				$('#<%= $id %>_time_display').text(text);
+				$('#elapsed_progress').text(text);
+			}
+			function <%= $miss %>SeekCommit(el) {
+				var percent = parseFloat($(el).val());
+				if (!isFinite(percent)) { return; }
+				// A pointer's release and the change that trails it are one gesture.
+				// Commit the same position only once within the same press.
+				var now = Date.now();
+				if (el.jawnosSeekAt && now - el.jawnosSeekAt < 500 && parseFloat(el.jawnosSeekVal) === percent) { return; }
+				el.jawnosSeekAt = now;
+				el.jawnosSeekVal = percent;
 				// A Music window controlling another machine moves that machine's
 				// player, not this hidden element. The percentage is the only
 				// position both players agree on before the remote duration lands.
 				if (typeof musicRemoteTarget === 'function' && musicRemoteTarget()) {
-					var percent = parseFloat($(this).val());
-					if (isFinite(percent)) {
-						$.ajax({
-							url: '/music/transport',
-							type: 'POST',
-							dataType: 'json',
-							data: { target: musicRemoteTarget(), action: 'seek_percent', percent: percent }
-						});
-						// the thumb and the clock move with the press, not on the next poll
-						if (typeof musicRemoteSeekPercent === 'function') { musicRemoteSeekPercent(percent); }
-					}
+					$.ajax({
+						url: '/music/transport',
+						type: 'POST',
+						dataType: 'json',
+						data: { target: musicRemoteTarget(), action: 'seek_percent', percent: percent }
+					});
+					// the thumb and the clock move with the press, not on the next poll
+					if (typeof musicRemoteSeekPercent === 'function') { musicRemoteSeekPercent(percent); }
 					return;
 				}
-				var movable = 1;
-				if (e.type == 'mousemove' && e.buttons == 0) {
-					movable = 0;
+				var v = document.getElementById('<%= $id %>');
+				if (v && isFinite(v.duration) && v.duration) {
+					v.currentTime = (v.duration * (percent / 100));
 				}
-				if (movable == 1) {
-					var val = $(this).val();
-					var v = document.getElementById('<%= $id %>');
-					v.currentTime = (v.duration * (val / 100));
-				}
+			}
+			function <%= $miss %>SeekRelease(el) {
+				var wasScrubbing = !!el.jawnosScrubbing;
+				el.jawnosScrubbing = false;
+				el.jawnosSeekAt = 0;
+				// A pointer press focuses a range input. Leave it only for that
+				// gesture, so the tick can follow the element again; a keyboard
+				// focus is kept, and the tick protects its value.
+				if (document.activeElement === el) { try { el.blur(); } catch (err) {} }
+				if (!wasScrubbing) { return; }
+				<%= $miss %>SeekCommit(el);
+			}
+			var <%= $miss %>SeekPointer = ('onpointerdown' in window);
+			var <%= $miss %>SeekDown = <%= $miss %>SeekPointer ? 'pointerdown' : 'mousedown touchstart';
+			var <%= $miss %>SeekUp = <%= $miss %>SeekPointer ? 'pointerup pointercancel' : 'mouseup touchend touchcancel';
+			vidOn(<%= $miss %>SeekDown, '#<%= $miss %>_position', function(e) {
+				this.jawnosScrubbing = true;
+				this.jawnosSeekAt = 0;
+				// the readout follows the finger while the thumb moves
+				<%= $miss %>SeekClock(this);
+			});
+			vidOn('input', '#<%= $miss %>_position', function(e) {
+				<%= $miss %>SeekClock(this);
+				// keyboard: no press began a scrub, so each step is its own commit
+				if (!this.jawnosScrubbing) { <%= $miss %>SeekCommit(this); }
+			});
+			vidOn(<%= $miss %>SeekUp, '#<%= $miss %>_position', function(e) {
+				<%= $miss %>SeekRelease(this);
+			});
+			vidOn('change', '#<%= $miss %>_position', function(e) {
+				if (this.jawnosScrubbing) { <%= $miss %>SeekRelease(this); return; }
+				<%= $miss %>SeekCommit(this);
 			});
 			<% if ($source eq 'music') { %>
 			// A seek preview from the video itself: a second, hidden element takes the
