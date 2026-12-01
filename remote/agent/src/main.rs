@@ -115,7 +115,31 @@ fn run() -> Result<(), String> {
     }
     consent::consent_supported(consent_mode, cfg!(windows))?;
 
-    let room_mode = args.room.is_some() || args.pass.is_some();
+    // A session token is the customer's zero-argument path: the page saved the
+    // agent as JawnOS-Remote-Agent-<token>.exe, and first run asks the switch
+    // for the room and pass behind that token. An explicit --room/--pass wins.
+    let mut session_room = None;
+    let mut session_pass = None;
+    if !args.serve && args.room.is_none() && args.pass.is_none() {
+        let token = args
+            .session
+            .clone()
+            .or_else(remote_agent::session::token_from_exe);
+        if let Some(token) = token {
+            let switch = args
+                .switch
+                .clone()
+                .unwrap_or_else(|| "https://thejunderground.com".to_string());
+            let url = remote_agent::session::session_url(&switch, &token)?;
+            let found = remote_agent::session::fetch_session(&url, args.session_insecure, 30)?;
+            let full = room_ws_url(&switch, Some(&found.handle), Some(&found.room))?;
+            eprintln!("remote-agent: session {} -> {}", found.handle, full);
+            session_room = Some(full);
+            session_pass = Some(found.pass);
+        }
+    }
+
+    let room_mode = args.room.is_some() || args.pass.is_some() || session_room.is_some();
     if room_mode && args.serve {
         return Err("choose --serve or a room, not both".to_string());
     }
@@ -129,10 +153,12 @@ fn run() -> Result<(), String> {
         let base = args
             .room
             .or(args.url)
+            .or(session_room)
             .ok_or("a room session needs --room <wss-url> or --url <wss-url>")?;
         let grant = args
             .pass
             .or(args.grant)
+            .or(session_pass)
             .ok_or("a room session needs --pass <ticket>")?;
         let url = room_ws_url(&base, args.handle.as_deref(), args.room_name.as_deref())?;
         require_tls_for_remote(&url)?;
@@ -221,6 +247,8 @@ fn usage() -> &'static str {
      \x20 remote-agent --room <wss://…|…/v1/rooms/<h>/<r>/ws> --pass <ticket>\n\
      \x20   [--handle <h> --room-name <r>] [--jpeg <path>] [--stun <host:port>]...\n\
      \x20   [--turn-insecure] [--consent prompt|none]\n\
+     \x20 remote-agent --session <token> [--switch <https://…>] [--session-insecure]\n\
+     \x20   (or run JawnOS-Remote-Agent-<token>.exe; the token comes from the filename)\n\
      consent: prompt (default on Windows) asks the local person before joining;\n\
      \x20        none is headless for tests and automation.\n"
 }
@@ -622,6 +650,13 @@ struct Args {
     pass: Option<String>,
     handle: Option<String>,
     room_name: Option<String>,
+    /// A switch session token, or the token in the exe's own filename, that
+    /// names a room and one-use pass the switch holds for a spent code.
+    session: Option<String>,
+    /// The switch origin for a session fetch (`https://thejunderground.com`).
+    switch: Option<String>,
+    /// Accept the switch's certificate without checking it (tests only).
+    session_insecure: bool,
     /// `prompt` (the Windows default) asks before joining; `none` is headless.
     consent: Option<String>,
     /// Repeatable `--stun <host:port>` for the WebRTC ICE gatherer.
@@ -660,6 +695,13 @@ impl Args {
                 "--room-name" => {
                     args.room_name = Some(argv.next().ok_or("--room-name needs a value")?);
                 }
+                "--session" => {
+                    args.session = Some(argv.next().ok_or("--session needs a value")?);
+                }
+                "--switch" => {
+                    args.switch = Some(argv.next().ok_or("--switch needs a value")?);
+                }
+                "--session-insecure" => args.session_insecure = true,
                 "--consent" => {
                     args.consent = Some(argv.next().ok_or("--consent needs a value")?);
                 }
@@ -679,6 +721,12 @@ impl Args {
                 }
                 other if other.starts_with("--room-name=") => {
                     args.room_name = Some(other["--room-name=".len()..].to_string());
+                }
+                other if other.starts_with("--session=") => {
+                    args.session = Some(other["--session=".len()..].to_string());
+                }
+                other if other.starts_with("--switch=") => {
+                    args.switch = Some(other["--switch=".len()..].to_string());
                 }
                 other if other.starts_with("--consent=") => {
                     args.consent = Some(other["--consent=".len()..].to_string());
