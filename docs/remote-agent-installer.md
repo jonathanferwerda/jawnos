@@ -1,0 +1,167 @@
+# Inviting a customer to the remote screen
+
+A customer who has **no JawnOS of their own** can still share their screen with
+an operator's House for one session. They run only the standalone agent
+(`remote-agent`); they never install JawnOS. This page is the operator-side and
+customer-side runbook: how the invite works, what the launcher does, and how the
+agent-only installer is built and signed.
+
+The transport itself (the switch room, the WebRTC data channel, the DIVM frame)
+is described in `docs/remote-desktop-protocol.md` and `remote/agent/TRANSPORT.md`.
+This page is only the front door.
+
+## The short story
+
+1. The operator opens **Remote screen** and presses **Start on the switch**.
+   The House mints a switch room and a one-use pass, joins as the House
+   participant, and also mints a **short invite code** (eight letters and
+   digits) shown at the top of the card.
+2. The operator gives the customer two things: the **House address** and the
+   **invite code**. **Copy code** puts the code on the clipboard and **Read
+   aloud** spells it out a character at a time for a phone call.
+3. The customer opens **JawnOS Remote Agent** from the Start menu, types the
+   House address and the code, and approves the agent's own consent window. The
+   launcher fetches the room and pass from the House and starts the agent.
+4. The invite code is spent the moment it is redeemed; the room and pass live
+   for two hours (the pass is one-use at the switch). A new **Start** issues a
+   new room, pass and code.
+
+## The invite route (`GET /invite/<code>`)
+
+`lib/JawnOS/Controller/manager_misc2.pm`
+
+- `action_9305` is the public route. It is the **only** new public surface; every
+  other remote route stays behind the human Gate.
+- It is exempted from the app gate (`lib/JawnOS/Manager/Part30.pm`,
+  `app_public_path`) and the login gate (`perl/hooks.pl`), the same way the box
+  office and the passkey doors are, because the customer has no session. The
+  code is the whole credential, and the route checks it itself.
+- `remote_invite_create` (called from `action_9302` after the House joins) mints
+  an eight-character code from `[A-Z0-9]` with `subs::random_string_creator`
+  (a CSPRNG), and stores **only** the room, the switch origin, the one-use pass,
+  the handle and the expiry in the `cache` table (`context = 'remote_invite'`).
+- `remote_invite_redeem` (called from `action_9305`):
+  - rejects a malformed code before it touches the database or the rate budget;
+  - rate-limits per caller address (30 tries per ten minutes, `remote_invite_hit`
+    rows that expire with the window);
+  - **one use**: it deletes the row and acts on the affected-row count, so two
+    racing fetches cannot both redeem the same code;
+  - enforces the expiry (the pass's own two-hour life);
+  - writes a secret-free audit line (`remote invite: redeemed <code> room=… from
+    <addr>`) through `subs::log_writer` — **the pass is never logged**;
+  - returns the room, the granted socket URL and the pass **once**.
+
+The reply is small JSON:
+
+```json
+{ "ok": 1, "room": "wss://switch/v1/rooms/<house>/<room>/ws",
+  "agent_ws": "wss://switch/…/ws?grant=<pass>", "pass": "<pass>",
+  "handle": "<house>", "switch": "https://switch", "expires": 1234567890 }
+```
+
+`{ "ok": 0, "error": "…" }` with a 4xx status means the code is expired, used, or
+rate-limited; the launcher shows that message.
+
+> The redemption is a `GET` that consumes the code. Do not hand the `/invite/<url>`
+> to a browser that prefetches links; give the customer the **code** and let the
+> launcher fetch it. The viewer shows the code, not a live link, for this reason.
+
+## The launcher (`remote/launcher`)
+
+A small Rust crate, built with the same `cargo` path as the agent.
+
+- `src/lib.rs` is the pure half and is unit-tested on any host (`cargo test`):
+  code normalising and validation, HTTPS URL building (a plain `http://` is
+  upgraded to `https://` except for a loopback House, matching the agent's
+  `require_tls_for_remote` rule), invite-JSON parsing, and the exact
+  `remote-agent --room … --pass …` command line.
+- `src/http.rs` is a minimal blocking HTTPS `GET` over `native-tls` (schannel on
+  Windows), with a pure, unit-tested response parser (content-length, chunked
+  and close-delimited bodies).
+- `src/main.rs` prompts for the House address and code if they are not passed,
+  fetches the invite, validates it, and starts `remote-agent`. `--dry-run` fetches
+  and validates without starting the agent; `--insecure` accepts a self-signed
+  House certificate for a trial (never the default). Diagnostics go to stderr and
+  never carry the pass or the granted URL; a used/expired code gets a clear
+  "ask the operator for a new one".
+
+Build (Windows x64):
+
+```powershell
+cd remote\launcher
+cargo build --release            # jawnos-remote-launcher.exe
+```
+
+## The installer (`installer/remote/agent.iss`)
+
+An Inno Setup 6 script that installs **only** the agent and its launcher — never
+the JawnOS tree. It:
+
+- installs `remote-agent.exe` and `jawnos-remote-launcher.exe` under
+  `{autopf}\JawnOS Remote Agent` (per-machine, so the firewall rule and tree are
+  consistent for every user);
+- adds the **`JawnOS Remote Agent`** inbound UDP allow rule (`netsh advfirewall`,
+  all profiles) for the agent's ICE socket;
+- adds a Start-menu shortcut to the launcher (no desktop icon, no autostart — the
+  agent runs only for a session the customer starts);
+- on uninstall, **removes the rule and the files**.
+
+Build and sign:
+
+```powershell
+# 1. build the agent for Windows (in remote\agent)
+cargo build --release --target x86_64-pc-windows-msvc
+# 2. build + stage + compile the installer (launcher is built by the script)
+powershell -ExecutionPolicy Bypass -File installer\remote\build.ps1 `
+    -AgentExe remote\agent\target\x86_64-pc-windows-msvc\release\remote-agent.exe `
+    -Sign -CertThumbprint '<thumbprint of CN=JawnOS Test Signing>'
+```
+
+`build.ps1` stages the two executables and a short `README.txt`, then runs
+`iscc` with `/DAgentPayloadDir` and, when `-Sign` is given, `/DUseSign` and a
+`SignTool` command (`signtool sign /fd sha256 /tr <timestamp> /td sha256 …`).
+
+## Signing
+
+### The test certificate (now)
+
+The build signs with the **JawnOS Test Signing** certificate (SHA-256,
+timestamped by DigiCert). `build.ps1` takes it by `-CertThumbprint` (a
+certificate already in the machine or user `My` store, with its private key) or
+by `-PfxPath`/`-PfxPassword`. This proves the signing and timestamping path. It
+proves nothing about who built the file: Windows still reports an **untrusted
+publisher**, because the chain ends at a certificate nobody trusts, and
+SmartScreen warns. That warning is expected and is not a sign of a bad download;
+the release note says so and points at the SHA-256.
+
+### The user's CA step (real trust)
+
+To remove the warning, sign the **same built bytes** with a certificate a
+customer's machine trusts:
+
+- a CA-issued **OV** or **EV** code-signing certificate (EV usually earns
+  SmartScreen reputation at once; OV builds it up), or
+- **Azure Trusted Signing**, or **SignPath Foundation** (free for public
+  OSI-licensed projects; JawnOS is BSD-2-Clause).
+
+Once the certificate is in the store, the **only** change is the thumbprint:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File installer\remote\build.ps1 `
+    -AgentExe <prebuilt agent> -Sign -CertThumbprint '<CA cert thumbprint>'
+```
+
+Nothing in the `.iss` changes: the `SignTool=jawnos` line and `/DUseSign` are
+certificate-agnostic, and the certificate never appears in a committed file.
+Always **sign, then hash, then publish** — a re-sign changes the bytes and
+invalidates any published SHA-256.
+
+## What still needs the operator
+
+- **A certificate the customer's machine trusts.** Until then the launcher's
+  HTTPS fetch to the House only succeeds against a House certificate the
+  customer trusts (a real CA on the House, or the house CA installed on the
+  customer's machine). `--insecure` is a trial-only escape hatch.
+- **The House reachable over HTTPS** at the address the customer types. The
+  House's `crest_origin`/domain must present a certificate the customer trusts;
+  the invite path itself is public, but the transport is TLS.

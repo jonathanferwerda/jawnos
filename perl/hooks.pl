@@ -207,6 +207,8 @@ Manager::app->hook(before_dispatch => sub {
 			# box office: the link itself is the credential, and it is spent once
 			$path ne '/passkey' &&
 			$path !~ m{^/passkey/} &&
+			# the customer's invite is redeemed with no session on any worker
+			$path !~ m{^/invite(?:/|$)} &&
 			$path !~ m{^/manager/webauthn/login/}) {
 		$c->stash('no' => 1);
 	}
@@ -318,6 +320,10 @@ Manager::app->hook(before_dispatch => sub {
 		# has no session, so the route identifies its caller itself (see Manager.pl)
 		$path eq '/embedded/teletype/backup' ||
 		$path =~ '^/box_office' ||
+		# the customer's standalone agent has no session and no JawnOS: the launcher
+		# redeems a short one-time invite code for the switch room and pass. The code
+		# is the credential, so the login gate steps aside for the route's own check.
+		$path =~ m{^/invite(?:/|$)} ||
 		$path eq '/denial' ||
 		$path eq '/js/jquery.ui.touch-punch.min.js' ||
 		$path eq '/play' || $path eq '/file_open' ||

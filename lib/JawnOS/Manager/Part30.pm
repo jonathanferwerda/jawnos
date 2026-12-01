@@ -330,6 +330,11 @@ sub app_public_path {
 	return 1 if $path =~ m{^/pay(?:/|$)};
 	return 1 if $path eq '/sesh_check' || $path eq '/gate';
 	return 1 if $path eq '/manager/health';
+	# The customer's standalone agent has no JawnOS and no session: the launcher
+	# redeems a short one-time invite code here for the switch room and pass. The
+	# code is the whole credential, so the gate steps aside for the route to check
+	# it. Same reasoning as the box office and the passkey doors above.
+	return 1 if $path =~ m{^/invite(?:/|$)};
 	# A machine being introduced has no app key and no pinned peer key yet; the
 	# route records only a ten-minute pending request (or a forwarded one), and
 	# nothing is granted until a citizen accepts the code on this house.

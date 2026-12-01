@@ -535,14 +535,37 @@
 	function showPass(r) {
 		var box = byId('remote_pass_box');
 		if (!box) { return; }
-		if (!r || (!r.agent_ws && !r.pass && !r.session)) { box.hidden = true; return; }
+		if (!r || (!r.agent_ws && !r.pass && !r.session && !r.invite_code)) { box.hidden = true; return; }
 		byId('remote_agent_ws').value = r.agent_ws || '';
 		byId('remote_pass').value = r.pass || r.session || '';
+		var invite = byId('remote_invite_code');
+		if (invite) { invite.value = r.invite_code || ''; }
 		box.hidden = false;
 		var url = byId('remote_ws_url');
 		var grant = byId('remote_grant');
 		if (url && r.viewer_ws) { url.value = r.viewer_ws; }
 		if (grant) { grant.value = r.grant || r.session || ''; }
+	}
+
+	// Read the invite code out loud one character at a time, so it can be given
+	// over a phone without the customer mistaking B for 8 or O for 0. Speech is
+	// best-effort: a browser without it simply says so.
+	function speakInvite() {
+		var el = byId('remote_invite_code');
+		var code = el ? (el.value || '').replace(/\s+/g, '') : '';
+		if (!code) { note(T('There is no invite code to read yet.')); return; }
+		if (typeof window.speechSynthesis === 'undefined' || typeof window.SpeechSynthesisUtterance === 'undefined') {
+			note(T('This browser cannot read text aloud.'));
+			return;
+		}
+		var spelled = code.split('').join(', ');
+		try {
+			window.speechSynthesis.cancel();
+			window.speechSynthesis.speak(new window.SpeechSynthesisUtterance(spelled));
+			setStatus(T('Reading the invite code aloud.'));
+		} catch (e) {
+			note(T('This browser cannot read text aloud.'));
+		}
 	}
 
 	function start(mode) {
@@ -617,6 +640,10 @@
 		});
 		byId('remote_copy_agent').addEventListener('click', function () { copyField('remote_agent_ws'); });
 		byId('remote_copy_pass').addEventListener('click', function () { copyField('remote_pass'); });
+		var copyInvite = byId('remote_copy_invite');
+		if (copyInvite) { copyInvite.addEventListener('click', function () { copyField('remote_invite_code'); }); }
+		var speakInviteBtn = byId('remote_speak_invite');
+		if (speakInviteBtn) { speakInviteBtn.addEventListener('click', speakInvite); }
 
 		byId('remote_clip_get').addEventListener('click', function () {
 			if (!hasCap('clipboard')) { note(T('This agent does not offer the clipboard.')); return; }

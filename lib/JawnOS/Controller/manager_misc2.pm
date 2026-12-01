@@ -1212,6 +1212,19 @@ sub action_9302 {
 	$ws =~ s{^http}{ws};
 	$ws =~ s{/+\z}{};
 	my $room_path = '/v1/rooms/' . $handle . '/' . $room . '/ws';
+	# A short, read-aloud code the customer types into the launcher, which fetches
+	# it back from the public /invite/<code> route. It is only useful once the House
+	# has joined (a room with no House participant has nothing to show), so it is
+	# minted beside the pass and never carries the pass in the viewer's own URL.
+	my $invite = length($grant)
+		? &remote_invite_create($c, {
+			handle => $handle,
+			room => $room,
+			pass => $pass_token,
+			switch => $switch,
+			expires => $until,
+		})
+		: {};
 	$c->render(json => {
 		ok => (length($grant) ? 1 : 0),
 		mode => 'switch',
@@ -1224,6 +1237,8 @@ sub action_9302 {
 		agent_ws => "$ws$room_path?grant=" . url_escape($pass_token),
 		grant => $grant,
 		jti => $joined->{'jti'} || '',
+		invite_code => ($invite->{'code'} || ''),
+		invite_url => ($invite->{'url'} || ''),
 		error => (length($grant) ? undef : ($joined->{'error'} || 'the house could not join its own room')),
 	});
 }
@@ -1275,6 +1290,136 @@ sub action_9303 {
 		delete $entry->{$role} if $entry->{$role} && $entry->{$role} == $tx;
 		delete $remote_relay{$session} unless %{$entry};
 	});
+}
+
+# ------------------------------------------------------------------ invites
+# The customer's machine has no JawnOS and no session: it runs the standalone
+# agent, which needs only a switch room and a one-use pass. Reading them out of
+# the viewer means typing a long wss:// URL and a pass token by hand. Instead
+# the operator's Start mints a short code, and the customer types that code into
+# the launcher, which fetches the room and pass back from this public route.
+#
+# The code is high-entropy (eight characters from 36) and short-lived, and it is
+# good exactly once: redemption deletes the row, so a second fetch (or a browser
+# prefetch that got there first) finds nothing. Only the code, the room and the
+# pass it names are stored - never the viewer's grant, never the customer's IP
+# in a form that outlives the rate-limit window. The pass is handed back once and
+# is never written to the log.
+sub remote_invite_create {
+	my ($c, $info) = @_;
+	my $now = &subs::rightNow();
+	my $code = &subs::random_string_creator(8, 'A-Z0-9');
+	# Prune anything older than the pass's own two-hour life so the cache does not
+	# grow with dead codes. The expires guard at redemption is the real limit.
+	&subs::db_query('delete from cache where context = ? and server_time < ?',
+		'remote_invite', $now - (2 * 3600 * 1000));
+	my $data = {
+		room => $info->{'room'} || '',
+		handle => $info->{'handle'} || '',
+		pass => $info->{'pass'} || '',
+		switch => $info->{'switch'} || '',
+		expires => $info->{'expires'} || (time + 7200),
+		issued => int($now / 1000),
+	};
+	my $stored = &subs::db_insert('cache', {
+		uuid => &subs::random_string_creator(18),
+		context => 'remote_invite',
+		subcontext => $code,
+		app => '__president',
+		data => encode_json($data),
+		server_time => $now,
+		timestamp => $now,
+	});
+	# A code the cache did not keep is worse than no code: the viewer would show
+	# digits that redeem to nothing. Hand back an empty invite instead.
+	return {} unless $stored;
+	my $base = $c->req->url->base->to_string;
+	$base =~ s{/+\z}{};
+	return { code => $code, url => "$base/invite/$code" };
+}
+
+sub remote_invite_redeem {
+	my ($c, $raw_code) = @_;
+	my $now_ms = &subs::rightNow();
+	my $now = time;
+	my $code = uc($raw_code // '');
+	$code =~ s/\s+//g;
+	# A code is eight upper-case letters and digits. Anything else is a typo, not
+	# a lookup: refuse it before it touches the database or the rate budget.
+	return { status => 400, json => { ok => 0, error => 'that is not an invite code' } }
+		unless $code =~ /\A[A-Z0-9]{8}\z/;
+	my $caller = $c->tx->remote_address // '';
+	# Rate limit per caller so a bot cannot walk the 36^8 space from one address.
+	# Thirty tries in ten minutes is far more than a person reading a code needs.
+	my $recent = &subs::db_query(
+		'select count(*) as c from cache where context = ? and subcontext = ? and server_time > ?',
+		'remote_invite_hit', $caller, $now_ms - 600_000
+	)->hashes->[0];
+	if ($recent && ($recent->{'c'} || 0) >= 30) {
+		&subs::log_writer('remote invite: rate limit from ' . $caller);
+		return { status => 429, json => { ok => 0, error => 'too many tries; wait and ask for a new code' } };
+	}
+	&subs::db_query('delete from cache where context = ? and server_time < ?',
+		'remote_invite_hit', $now_ms - 600_000);
+	&subs::db_insert('cache', {
+		uuid => &subs::random_string_creator(18),
+		context => 'remote_invite_hit',
+		subcontext => $caller,
+		app => '__president',
+		server_time => $now_ms,
+		timestamp => $now_ms,
+	});
+	my $row = &subs::db_select('cache', undef,
+		{ context => 'remote_invite', subcontext => $code })->hashes->[0];
+	return { status => 404, json => { ok => 0, error => 'this code has expired or was already used' } }
+		unless $row;
+	my $data = eval { decode_json $row->{'data'} } || {};
+	unless (($data->{'room'} || '') ne '' && ($data->{'pass'} || '') ne '') {
+		&subs::db_delete('cache', { uuid => $row->{'uuid'} });
+		return { status => 404, json => { ok => 0, error => 'this code has expired or was already used' } };
+	}
+	if (($data->{'expires'} || 0) && $now > $data->{'expires'}) {
+		&subs::db_delete('cache', { uuid => $row->{'uuid'} });
+		return { status => 404, json => { ok => 0, error => 'this code has expired or was already used' } };
+	}
+	# One use: delete first and act on the row count, so two racing fetches cannot
+	# both redeem the same code. The loser sees a used code, not a second session.
+	my $del = &subs::db_delete('cache', { uuid => $row->{'uuid'} });
+	unless ($del && $del->rows) {
+		return { status => 404, json => { ok => 0, error => 'this code has expired or was already used' } };
+	}
+	# The audit line names the code and the room, never the pass. The customer's
+	# address is the only other fact recorded, and the rate-limit rows expire.
+	&subs::log_writer('remote invite: redeemed ' . $code . ' room=' . ($data->{'room'} || '')
+		. ' from ' . ($caller ne '' ? $caller : '?'));
+	my $ws = $data->{'switch'} || '';
+	$ws =~ s{^http}{ws};
+	$ws =~ s{/+\z}{};
+	my $ws_room = $data->{'handle'} ne ''
+		? "$ws/v1/rooms/$data->{'handle'}/$data->{'room'}/ws"
+		: '';
+	return { status => 200, json => {
+		ok => 1,
+		room => $ws_room,
+		agent_ws => ($ws_room ne '' ? "$ws_room?grant=" . url_escape($data->{'pass'}) : ''),
+		pass => $data->{'pass'},
+		handle => $data->{'handle'},
+		switch => $data->{'switch'},
+		expires => $data->{'expires'},
+	} };
+}
+
+# GET /invite/:code
+# Public but code-gated. The customer has no session, so this route answers a
+# one-time code with the switch room and pass the agent needs, then forgets it.
+# It is exempt from the app and login gates in app_public_path and hooks.pl; the
+# code itself is the only credential and it is spent here.
+sub action_9305 {
+	my $c = shift;
+	my $code = $c->param('code') // $c->stash('code') // '';
+	my $r = &remote_invite_redeem($c, $code);
+	$c->res->code($r->{'status'} || 200);
+	$c->render(json => $r->{'json'});
 }
 
 
