@@ -179,17 +179,24 @@
 			function <%= $miss %>ChromeIdle() {
 				if ($('#<%= $id %>').attr('theatre_mode') == 'on' || document.fullscreenElement || $('#<%= $id %>').closest('.music_fullscreen').length || '<%= $id %>' != 'video') {
 					var mouse = mouse_position();
-					// The pointer has not moved since the last beat: a bar under a
-					// resting pointer is still chrome, and a person watching across
-					// the room should not have to move the mouse to clear it. A real
-					// move re-arms this timer through the handler below.
+					// The pointer has not moved since the last beat. Only the picture
+					// clears the chrome when the pointer rests: a pointer over the
+					// player bar, the interface or the tools panel is a person aiming
+					// at a control, and the bars must not slide away under the cursor
+					// (see the branches below). A real move re-arms this timer through
+					// the handler below, so a room watching moves the pointer away.
 					var idle = (mouse.lastX == mouse.x && mouse.lastY == mouse.y);
 					var el = document.elementsFromPoint(mouse.x,mouse.y);	
 					var seen = 0;
 					$('#<%= $id %>, #<%= $miss %>_container').css({'cursor': 'none'});
 					$.each(el, function(i,v) {
-						if (<% if ($id eq 'video') { %> $(v).attr('id') == 'interface' || <% } %> $(v).attr('id') == '<%= $miss %>_controls' || $(v).attr('id') == '<%= $miss %>_tools_panel') {
-							if (!idle) { seen = 1; }
+						if (<% if ($id eq 'video') { %> $(v).attr('id') == 'interface' || <% } %> $(v).attr('id') == '<%= $miss %>_controls' || $(v).attr('id') == '<%= $miss %>_tools_panel' || $(v).attr('id') == '<%= $miss %>_chapters') {
+							// the chrome itself: the interface, the player bar, the tools panel
+							// and the chapter strip. The last two float above the bar's own box,
+							// so they are matched by their own id - the bar is not in the hit
+							// chain over them. Keep the chrome while any of them is hovered,
+							// resting or not, or it slid away from the cursor.
+							seen = 1;
 						}
 						else if ($(v).attr('id') == '<%= $id %>' && seen == 0) {
 							if (idle &&  $(v).attr('id') != '<%= $miss %>_controls') {
