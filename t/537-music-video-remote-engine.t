@@ -27,10 +27,16 @@ my $root = abs_path("$FindBin::Bin/..");
 # setting; the table below sets the JSON it returns.
 package subs;
 our $video_json;
+our $live_manager;
 sub setting_grabber { return $video_json }
 sub random_string_creator { return 'remote-engine-test' }
 sub media_path_allowed { return 1 }
 sub rightNow { return int(time * 1000) }
+sub peer_live_manager { return $live_manager }
+sub peer_secure_url {
+	my ($rm, $url) = @_;
+	return ($url, 0);
+}
 
 package main;
 
@@ -86,6 +92,34 @@ for my $case (@setting_cases) {
 	$subs::video_json = $json;
 	is(Manager::music_video_engine_remote(), $want, "setting: $name");
 }
+
+# --- table: the source URI dials the stable route ---------------------------
+# `ip` is one last-confirmed address and can be observed flipping between a
+# peer's LAN and tailnet. The source must dial the route peer_live_manager
+# chooses (the stored manager/name), not the raw ip; the regression row is the
+# first one, where the old code dialled the flapping tailnet literal.
+$Manager::music_config = { ws_port => 45546 };
+my @uri_cases = (
+	[ 'a flapping ip still dials the manager host',
+		{ ip => '100.64.0.1', manager => 'https://192.168.1.147:45545', fqdn => 'table.example', ws_port => 45546 },
+		'https://192.168.1.147:45545',
+		'wss://192.168.1.147:45546/manager/music/video' ],
+	[ 'the manager name is used when it is the live route',
+		{ ip => '192.168.1.147', manager => 'https://table.example:45545', fqdn => 'table.example', ws_port => 45546 },
+		'https://table.example:45545',
+		'wss://table.example:45546/manager/music/video' ],
+	[ 'a row with no manager falls back to its ip',
+		{ ip => '10.0.0.9', ws_port => 45546 },
+		'',
+		'wss://10.0.0.9:45546/manager/music/video' ],
+);
+for my $case (@uri_cases) {
+	my ($name, $row, $live, $want) = @$case;
+	$subs::live_manager = $live;
+	my ($uri) = Manager::music_video_source_uri($row);
+	is($uri, $want, "uri: $name");
+}
+$subs::live_manager = '';
 
 # --- table: the engine plan's sinks -----------------------------------------
 # The default plan is the stream sink the Music MSE route has always planned.

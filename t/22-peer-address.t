@@ -379,6 +379,7 @@ subs::preload(qw(signature_verify signatorial_designer lan_presence_reply lan_pr
 		local *subs::signatorial_designer = sub { return q{this-machine-sig} };
 		local *subs::lan_presence_reply = sub { return };
 		local *subs::lan_presence_wake = sub { return };
+		local *subs::peer_address_answers = sub { return 0 };
 		local *Websocket::send = sub { return };
 		subs::lan_presence_accept($msg, $peer_ip);
 	}
@@ -394,6 +395,8 @@ subs::preload(qw(signature_verify signatorial_designer lan_presence_reply lan_pr
 	my $map = eval { decode_json($row->{'network'} // '') } || {};
 	is($map->{'lan'}->{'ip'}, $peer_ip,
 		'the accepted beacon still stores the peer LAN map');
+	is($row->{'ip'}, '192.168.1.99',
+		'an observation on another address does not rewrite the stable ip');
 }
 
 # The same trap sat in the device refresh: the address JSON swallowed

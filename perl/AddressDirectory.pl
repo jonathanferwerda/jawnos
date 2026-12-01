@@ -478,11 +478,21 @@ sub apply {
 			$update{'network'} = encode_json($merged) if %{$merged};
 		}
 
-		foreach my $field (qw(ip port ws_port manager fqdn hostname version device)) {
+		foreach my $field (qw(port ws_port manager fqdn hostname version device)) {
 			my $value = $record->{$field};
 			next unless defined $value && length $value;
 			next if (($row->{$field} // '') eq $value);
 			$update{$field} = $value;
+		}
+		# `ip` is the one stable, last-confirmed address, not whichever address
+		# this record happened to observe. A record can only fill an empty row;
+		# an existing address moves through peer_stable_ip's hysteresis (the
+		# beacon/report rails), never through a directory sync.
+		my $observed_ip = $record->{'ip'};
+		if (defined $observed_ip && length $observed_ip) {
+			my $stable = &subs::peer_stable_ip($row, { seen => $observed_ip, probe => sub { 1 } });
+			$update{'ip'} = $stable->{'ip'}
+				if $stable->{'changed'} && $stable->{'ip'} ne ($row->{'ip'} // '');
 		}
 
 		my $stamp = ($at > $row_at) ? $at : $row_at;
@@ -782,7 +792,11 @@ sub _network_from_notice {
 	$chosen = $peer_ip if !$chosen && $direct && $peer_ip =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
 
 	my $chosen_port = $port || 45545;
-	if (defined $chosen && length $chosen) {
+	# A tailnet or cable address is a separate fact: the nics loop above already
+	# stored it under its own interface. Only a house LAN address adds the
+	# synthetic `lan` entry the rest of the app reads.
+	my $chosen_is_lan = (defined $chosen && _is_lan($chosen) && $chosen !~ /^192\.168\.7\./) ? 1 : 0;
+	if ($chosen_is_lan) {
 		$network{'lan'} = {
 			%{ (ref $network{'lan'} eq 'HASH') ? $network{'lan'} : {} },
 			nic       => 'lan',
@@ -812,14 +826,21 @@ sub _network_from_report {
 	}
 
 	if (length $ip) {
-		$network->{'lan'} = {
-			%{ (ref $network->{'lan'} eq 'HASH') ? $network->{'lan'} : {} },
-			nic       => 'lan',
-			ip        => $ip,
-			port      => $port,
-			manager   => 'https://' . $ip . ':' . $port,
-			timestamp => $now,
-		};
+		# Keep the tailnet and a USB cable out of the `lan` fact; a name is not
+		# an address and gets no synthetic entry at all.
+		my $key = '';
+		if (_is_tailnet($ip)) { $key = 'tailscale0'; }
+		elsif (_is_lan($ip)) { $key = ($ip =~ /^192\.168\.7\./) ? 'usb' : 'lan'; }
+		if (length $key) {
+			$network->{$key} = {
+				%{ (ref $network->{$key} eq 'HASH') ? $network->{$key} : {} },
+				nic       => $key,
+				ip        => $ip,
+				port      => $port,
+				manager   => 'https://' . $ip . ':' . $port,
+				timestamp => $now,
+			};
+		}
 	}
 
 	my $ws_port = $body->{'ws_port'} || $row->{'ws_port'};
@@ -898,7 +919,13 @@ sub route_report {
 		connection  => 'active',
 		status      => 'connected',
 	);
-	$update{'ip'} = $ip if defined $ip && length $ip;
+	# The transport this report arrived on is an observation, not the peer's
+	# address. Move `ip` only through the stable policy: the stored address must
+	# fail several probes before a candidate replaces it.
+	my $stable = &subs::peer_stable_ip($subject_row, { seen => $ip, probe => \&subs::peer_address_answers });
+	my $stable_ip = length $stable->{'ip'} ? $stable->{'ip'} : ($subject_row->{'ip'} // '');
+	$update{'ip'} = $stable_ip
+		if $stable->{'changed'} && length $stable_ip && $stable_ip ne ($subject_row->{'ip'} // '');
 	$update{'port'} = $port if defined $port && length $port;
 	$update{'ws_port'} = $ws_port if defined $ws_port && length $ws_port;
 	$update{'hostname'} = $source->{'hostname'} if defined $source->{'hostname'} && length $source->{'hostname'};
@@ -915,16 +942,18 @@ sub route_report {
 	# The same caution applies to a peer's domain or tunnel manager: only a raw
 	# ip-literal manager is rewritten, because a name follows the machine and a
 	# hub tunnel belongs to the hub (this is lan_presence_accept's rule too).
-	if (defined $ip && length $ip && defined $port && length $port) {
+	# A rewrite follows a real move of the stable address, not an observation.
+	if (defined $stable_ip && length $stable_ip && defined $port && length $port) {
 		my $existing = $subject_row->{'manager'} // '';
 		my ($host) = $existing =~ m{^https?://([^/:]+)};
 		my $host_is_ip = (defined $host && $host =~ /^\d{1,3}(?:\.\d{1,3}){3}$/);
 		if (!length $existing) {
-			$update{'manager'} = 'https://' . $ip . ':' . $port;
+			$update{'manager'} = 'https://' . $stable_ip . ':' . $port;
 		}
-		elsif (($subject_row->{'device'} // '') ne 'server'
+		elsif ($stable->{'changed'}
+			&& ($subject_row->{'device'} // '') ne 'server'
 			&& $host_is_ip && $host !~ /^127\./) {
-			$update{'manager'} = 'https://' . $ip . ':' . $port;
+			$update{'manager'} = 'https://' . $stable_ip . ':' . $port;
 		}
 	}
 

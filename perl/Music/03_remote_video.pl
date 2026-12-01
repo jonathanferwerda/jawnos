@@ -82,11 +82,19 @@ sub music_video_config {
 }
 
 sub music_video_source_uri($rm) {
-	my $host = $rm->{'ip'};
+	# Dial the stable route, not raw `ip`: a peer heard on its LAN and its
+	# tailnet must not move the picture between them every cycle. The stored
+	# ip is already the last-confirmed address; peer_live_manager resolves the
+	# one route the rest of the app uses (and falls back to the ip only when no
+	# manager/name is better).
+	my $host = '';
+	my $manager = eval { &subs::peer_live_manager($rm) } || '';
+	($host) = $manager =~ m{^https?://([^/:]+)} if length $manager;
 	if (!$host) {
 		my $url = eval { Mojo::URL->new($rm->{'manager'}) };
 		$host = $url ? $url->host : '';
 	}
+	$host ||= $rm->{'ip'};
 	return unless $host;
 	my $port = $rm->{'ws_port'} || &music_video_config()->{'ws_port'} || '';
 	my $uri = 'wss://' . $host . ($port ? ':' . $port : '') . '/manager/music/video';

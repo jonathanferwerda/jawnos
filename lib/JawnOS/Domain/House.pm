@@ -1092,6 +1092,165 @@ sub peer_manager_remember {
 	return 1;
 }
 
+# ---- one stable address per peer -------------------------------------------
+#
+# A peer is often reachable on more than one interface (its LAN, its tailnet,
+# a name), and a beacon or report arrives from whichever one this cycle used.
+# That observation is not a reason to move `ip`: a notice over the tailnet says
+# the peer is on the tailnet, not that the LAN address the row already holds is
+# dead. The stored address moves only after it has failed `failures` consecutive
+# probes, spaced by `window` seconds, and a candidate answers. One differing
+# observation is never a move.
+#
+# The counts live in the machine-local cache, so every worker shares them. A
+# caller with no probe to offer (an incoming row sync can only observe) leaves
+# the default probe in place: it assumes the stored address is alive, which
+# makes `ip` immutable there on purpose.
+#
+# `$opts`: seen (the observed address), now (clock override for tests), probe
+# (sub { my ($host) = @_; 1 if the peer answered }), failures (default 3),
+# window (default 20 seconds), state (a test's own hashref).
+sub peer_stable_ip {
+	my ($rm, $opts) = @_;
+	$opts ||= {};
+	$rm ||= {};
+	my $sig = $rm->{'signatorial'} || '';
+	my $current = $rm->{'ip'} || '';
+	my $seen = defined $opts->{'seen'} ? $opts->{'seen'} : '';
+	my $now = (defined $opts->{'now'} && $opts->{'now'} =~ /^[0-9]+$/) ? $opts->{'now'} + 0 : time();
+	my $needed = (defined $opts->{'failures'} && $opts->{'failures'} =~ /^[0-9]+$/ && $opts->{'failures'} > 0) ? $opts->{'failures'} + 0 : 3;
+	my $window = (defined $opts->{'window'} && $opts->{'window'} =~ /^[0-9]+$/) ? $opts->{'window'} + 0 : 20;
+	my $probe = $opts->{'probe'} || sub { 1 };
+	my $state = &peer_stable_state_get($sig, $opts);
+
+	# A row with no address yet takes the peer's own first observation; there
+	# is nothing stable to protect. A cable or loopback is never that address.
+	if (!length $current) {
+		my $first = (&peer_stable_candidates($rm, $seen))[0] || '';
+		&peer_stable_state_set($sig, { ip => $first, count => 0, at => $now }, $opts) if length $first;
+		return { ip => $first, changed => ($first ne '') ? 1 : 0 };
+	}
+	my $gadget = &peer_stable_gadget($current) ? 1 : 0;
+	# The peer was just heard at the stored address: that is a successful probe,
+	# so it clears any count. A gadget address proves nothing (it is a cable).
+	if (length $seen && $seen eq $current && !$gadget) {
+		&peer_stable_state_set($sig, { ip => $current, count => 0, at => $now }, $opts);
+		return { ip => $current, changed => 0 };
+	}
+	# One probe per window: a burst of observations is not three failures.
+	my $same = (($state->{'ip'} // '') eq $current) ? 1 : 0;
+	return { ip => $current, changed => 0 }
+		if ($same && ($state->{'at'} || 0) && $now - $state->{'at'} < $window);
+	my $count = $same ? ($state->{'count'} || 0) : 0;
+	# The stored address still answers: the differing observation is another
+	# door, not a move.
+	if (!$gadget && $probe->($current)) {
+		&peer_stable_state_set($sig, { ip => $current, count => 0, at => $now }, $opts);
+		return { ip => $current, changed => 0 };
+	}
+	$count++;
+	if ($count < $needed) {
+		&peer_stable_state_set($sig, { ip => $current, count => $count, at => $now }, $opts);
+		return { ip => $current, changed => 0 };
+	}
+	# The stored address has now failed enough probes. Rewrite to the first
+	# candidate that answers, exactly once.
+	foreach my $pick ( &peer_stable_candidates($rm, $seen) ) {
+		next if $pick eq $current;
+		next unless $probe->($pick);
+		&peer_stable_state_set($sig, { ip => $pick, count => 0, at => $now }, $opts);
+		return { ip => $pick, changed => 1 };
+	}
+	&peer_stable_state_set($sig, { ip => $current, count => $count, at => $now }, $opts);
+	return { ip => $current, changed => 0 };
+}
+
+# The addresses a stable ip may move to, in order: the observation that just
+# arrived, the tailnet the row remembered, its name, the address its live
+# manager names, then every literal it advertises. A cable (192.168.7/24) and a
+# loopback are routes, not the peer's house address, so they are never here.
+sub peer_stable_candidates {
+	my ($rm, $seen) = @_;
+	$rm ||= {};
+	my (@out, %have);
+	my $add = sub {
+		my ($host) = @_;
+		return unless defined $host && length $host;
+		$host =~ s/^\s+|\s+$//g;
+		return if $host =~ /^(?:0\.0\.0\.0|255\.255\.255\.255)$/;
+		return if &peer_host_is_loopback($host);
+		return if &peer_stable_gadget($host);
+		return if $have{$host}++;
+		push @out, $host;
+	};
+	&$add($seen);
+	&$add($rm->{'tailnet_ip'});
+	&$add($rm->{'fqdn'});
+	my $manager = eval { &peer_live_manager($rm) } || '';
+	my ($mhost) = $manager =~ m{^https?://([^/:]+)};
+	&$add($mhost) if defined $mhost && length $mhost;
+	foreach my $host ( &peer_resolve_addresses($rm) ) { &$add($host); }
+	return @out;
+}
+
+# The USB gadget (192.168.7.0/24) is a cable route to one host, not the peer's
+# address on the house. The tailnet is the stable route when the row stored it.
+sub peer_stable_gadget {
+	my ($host) = @_;
+	return (defined $host && $host =~ /^192\.168\.7\.\d{1,3}$/) ? 1 : 0;
+}
+
+sub peer_stable_state_get {
+	my ($sig, $opts) = @_;
+	return $opts->{'state'} if ref $opts->{'state'} eq 'HASH';
+	return {} unless defined $sig && length $sig;
+	my $state = eval { &cache_get({ app => 'House', context => 'peer_ip_stable', subcontext => $sig }) };
+	return ref $state eq 'HASH' ? $state : {};
+}
+
+sub peer_stable_state_set {
+	my ($sig, $state, $opts) = @_;
+	if (ref $opts->{'state'} eq 'HASH') {
+		%{ $opts->{'state'} } = %{ $state };
+		return 1;
+	}
+	return 0 unless defined $sig && length $sig;
+	return eval { &cache_set({ app => 'House', context => 'peer_ip_stable', subcontext => $sig, warranty => '-10m' }, $state) } ? 1 : 0;
+}
+
+# Ask the peer itself whether $host answers. One short GET and no ping: a peer
+# may drop echo while its manager answers. The claim is the peer's own
+# signatorial, which the presence route echoes.
+sub peer_address_answers {
+	my ($rm, $host) = @_;
+	return 0 unless defined $host && length $host;
+	my $sig = $rm->{'signatorial'} || '';
+	return 0 unless length $sig;
+	my $port = $rm->{'port'};
+	$port = 45545 unless defined $port && $port =~ /^[0-9]+$/;
+	my $row = { signatorial => $sig, ip => $host, port => $port + 0, tunnel => 'no' };
+	$row->{'fqdn'} = $host unless &peer_host_is_literal($host);
+	my $fetch = sub {
+		my ($c) = @_;
+		require Mojo::UserAgent;
+		my $ua = Mojo::UserAgent->new;
+		$ua->connect_timeout(2)->inactivity_timeout(2)->request_timeout(3)->insecure(1);
+		my $tx = eval { $ua->get($c->{'url'} => { user_agent => $sig }) };
+		return '' unless $tx && !$tx->error && $tx->res->is_success;
+		return $tx->res->body || '';
+	};
+	my $probe = eval {
+		&peer_presence_probe($row, {
+			ip => $host,
+			port => $port + 0,
+			signatorial => $sig,
+			fetch => $fetch,
+			no_ping => 1,
+		});
+	};
+	return (ref $probe eq 'HASH' && $probe->{'ok'}) ? 1 : 0;
+}
+
 # ---- LAN presence: a peer on whatever network we have just joined ----------
 # Every House machine broadcasts a small signed UDP datagram on its LANs. mDNS
 # is the other advertisement, and the embedded devices use it, but Termux has no
@@ -1220,19 +1379,29 @@ sub lan_presence_accept {
 		next unless $ip && $ip eq $peer_ip;
 		$mac = $m if $m;
 	}
-	my $old_lan = $net->{'lan'} || {};
+	# The address this beacon arrived on is an observation, not a move. The
+	# stable ip only changes after the stored one has failed enough probes; a
+	# tailnet beacon never replaces a live LAN address (or the reverse).
+	my $stable = &peer_stable_ip($rm, { seen => $peer_ip, probe => \&peer_address_answers });
+	my $stable_ip = length $stable->{'ip'} ? $stable->{'ip'} : ($rm->{'ip'} // '');
+	# Store the entry under the NIC it describes, so a tailnet notice does not
+	# overwrite the LAN fact (and the USB cable is not the house address).
+	my $net_key = 'lan';
+	$net_key = 'tailscale0' if &peer_address_rank($peer_ip) == 1;
+	$net_key = 'usb' if &peer_stable_gadget($peer_ip);
+	my $old_lan = $net->{$net_key} || {};
 	my $changed = 0;
 	$changed = 1 if (($old_lan->{'ip'} // '') ne $peer_ip);
 	$changed = 1 if (($old_lan->{'port'} // '') ne $port);
 	$changed = 1 if (($old_lan->{'mac'} // '') ne $mac);
-	$changed = 1 if (($rm->{'ip'} // '') ne $peer_ip);
+	$changed = 1 if $stable->{'changed'};
 	$changed = 1 if (($rm->{'connection'} // '') ne 'active');
 	$changed = 1 if (($rm->{'status'} // '') ne 'connected');
 	my $version = $msg->{'version'} // '';
 	$changed = 1 if ($version && ($rm->{'version'} // '') ne $version);
-	$net->{'lan'} = {
+	$net->{$net_key} = {
 		%{$old_lan},
-		nic       => 'lan',
+		nic       => $net_key,
 		ip        => $peer_ip,
 		port      => $port,
 		manager   => 'https://' . $peer_ip . ':' . $port,
@@ -1242,49 +1411,48 @@ sub lan_presence_accept {
 		version   => ($msg->{'version'} // ''),
 		timestamp => $now,
 	};
-	# The row shows the LAN address while the peer is here; peer_lan_address and
+	# The row shows the stable address; peer_lan_address and
 	# remote_machine_tunnel_processor still hold the fqdn/tunnel for when it
-	# leaves, and remote_machine_online tries that fqdn when the LAN address has
-	# gone quiet.
+	# leaves, and remote_machine_online tries that fqdn when LAN has gone quiet.
 	my $buttons = $rm->{'buttons'} // '';
 	my $old_ip = $rm->{'ip'} // '';
-	$buttons =~ s/\bip="\Q$old_ip\E"/ip="$peer_ip"/g if $old_ip && $old_ip ne $peer_ip;
+	$buttons =~ s/\bip="\Q$old_ip\E"/ip="$stable_ip"/g if $old_ip && $old_ip ne $stable_ip;
 	# The Dev panel's version beside the peer comes from this stored button block;
 	# refresh it whenever the beacon reports a different build.
 	if ($version) {
 		$buttons =~ s/(class="neighbour_version"[^>]*>)v[^<]*(<\/span>)/$1v$version$2/;
 	}
 	my $update = {
-		ip          => $peer_ip,
 		network     => encode_json($net),
 		server_time => $now,
 		status      => 'connected',
 		connection  => 'active',
 	};
+	$update->{'ip'} = $stable_ip if $stable->{'changed'} && length $stable_ip;
 	$update->{'version'} = $version if $version;
 	$update->{'buttons'} = $buttons if $buttons ne ($rm->{'buttons'} // '');
 	# A peer that advertises a bare address - Termux has no hostname to give -
 	# has to keep that address current. After DHCP moved it, the stored manager
 	# still pointed at the old subnet, so every pull and health call timed out
-	# while its beacons (which carry the new source address) kept arriving. A
-	# name is left alone because DNS follows the machine, and a tunnel manager
-	# belongs to the hub; only an ip-literal manager is rewritten here.
+	# while its beacons kept arriving. Only a real move of the stable address
+	# rewrites it: an observation on another interface does not.
 	my ($row_host) = (($rm->{'manager'} || '') =~ m{^https?://([^/:]+)});
-	if (($rm->{'tunnel'} // '') ne 'yes'
+	if ($stable->{'changed'}
+		&& ($rm->{'tunnel'} // '') ne 'yes'
 		&& defined $row_host && $row_host =~ /^\d{1,3}(?:\.\d{1,3}){3}$/
 		&& $row_host !~ /^127\./
 		&& $port =~ /^\d+$/) {
 		my $scheme = (($rm->{'manager'} || '') =~ m{^http:}) ? 'http' : 'https';
-		# Prefer the name the peer advertises when it resolves to the address
-		# this beacon came from. A name follows the machine when it moves; an
-		# ip is only true on the network it was learned on.
-		my $host = $peer_ip;
+		# Prefer the name the peer advertises when it resolves to the stable
+		# address. A name follows the machine when it moves; an ip is only true
+		# on the network it was learned on.
+		my $host = $stable_ip;
 		my $fqdn = $rm->{'fqdn'} || '';
-		if ($fqdn ne '') {
+		if ($fqdn ne '' && &peer_host_is_literal($stable_ip)) {
 			require Socket;
 			my $packed = gethostbyname($fqdn);
 			my $resolved = $packed ? Socket::inet_ntoa($packed) : '';
-			$host = $fqdn if $resolved eq $peer_ip;
+			$host = $fqdn if $resolved eq $stable_ip;
 		}
 		my $wanted = $scheme . '://' . $host . ':' . $port;
 		if ($wanted ne ($rm->{'manager'} || '')) {
