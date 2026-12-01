@@ -26,8 +26,8 @@
 					<% foreach my $b ( @balance_rows ) { %>
 						<tr>
 							<td><% if (($b->{'provider'} || '') eq 'ollama') { %><select class="intelligence_ollama_source" app="__president" setting="ai_ollama_source" aria-label="<%= &subs::ui('Where the Ollama balance is read') %>" hint="<%= &subs::ui('Where the Ollama balance is read') %>"><option value="local"<%= $ollama_source eq 'local' ? ' selected' : '' %>>Ollama (local)</option><option value="cloud"<%= $ollama_source eq 'cloud' ? ' selected' : '' %>>Ollama (ollama.com)</option></select><% } else { %><%= $b->{'label'} %><% } %></td>
-							<td><% if (defined $b->{'available'}) { %><%= include 'configure/currency_amount', amount => $b->{'available'}, from => ($b->{'currency'} || 'USD') %><% } else { %><%= $b->{'note'} || '—' %><% } %></td>
-							<td><% if ($balance_report->{'at'}) { %><span class="time" timestamp="<%= $balance_report->{'at'} %>"></span><% } else { %>—<% } %></td>
+							<td><% if (defined $b->{'available'}) { %><%= include 'configure/currency_amount', amount => $b->{'available'}, from => ($b->{'currency'} || 'USD') %><% if ($b->{'stale'}) { %><span class="intelligence_sub balance_last_known"<% if (length($b->{'note'} // '')) { %> hint="<%= $b->{'note'} %>"<% } %>><%= &subs::ui('last known') %><% if ($b->{'known_at'}) { %> · <span class="time" timestamp="<%= $b->{'known_at'} %>"></span><% } %></span><% } %><% } else { %><%= $b->{'note'} || '—' %><% } %></td>
+							<td><% my $read_at = ($b->{'stale'} && $b->{'known_at'}) ? $b->{'known_at'} : $balance_report->{'at'}; %><% if ($read_at) { %><span class="time" timestamp="<%= $read_at %>"></span><% } else { %>—<% } %></td>
 						</tr>
 					<% } %>
 				<% } else { %>

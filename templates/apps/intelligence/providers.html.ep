@@ -27,6 +27,7 @@
 							<% my $bal = (ref $row->{'balance'} eq 'HASH') ? $row->{'balance'} : {}; %>
 							<% if (defined $bal->{'available'} && $bal->{'available'} =~ /^-?\d+(?:\.\d+)?$/) { %>
 								<%= include 'configure/currency_amount', amount => $bal->{'available'}, from => $bal->{'currency'} %>
+								<% if ($bal->{'stale'}) { %><span class="intelligence_sub balance_last_known"<% if (length($bal->{'note'} // '')) { %> hint="<%= $bal->{'note'} %>"<% } %>><%= &subs::ui('last known') %><% if ($bal->{'known_at'}) { %> · <span class="time" timestamp="<%= $bal->{'known_at'} %>"></span><% } %></span><% } %>
 							<% } elsif (length($bal->{'note'} // '')) { %>
 								<%= $bal->{'note'} %>
 							<% } else { %>

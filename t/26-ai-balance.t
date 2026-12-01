@@ -1089,6 +1089,45 @@ is &subs::ai_balance_role_label(''), 'Other', 'a call that did not say who asked
 	is_deeply &subs::ai_balance_rows_merge(undef, []), [], 'no rows on either side is an empty list';
 }
 
+# A provider whose balance could not be read this time keeps the last figure it
+# did report, marked stale, rather than being blanked to "no balance API". A
+# provider that has never reported a balance has no point to fall back to, and a
+# fresh reading is left alone. The carried-forward figure is a display value, so
+# the merge must not record it as a new sample at this instant.
+{
+	no warnings 'redefine';
+	local *subs::cache_get = sub { undef };
+	my $history = {
+		ollama => [ { t => $now - 60_000, v => 12.5, c => 'USD' }, { t => $now - 30_000, v => 12.4, c => 'USD' } ],
+		groq   => [],
+	};
+	my $rows = [
+		{ provider => 'ollama',   label => 'Ollama (local)', available => undef, currency => undef, note => 'no balance API' },
+		{ provider => 'groq',     label => 'Groq',           available => undef, currency => undef, note => 'no balance API' },
+		{ provider => 'deepseek', label => 'DeepSeek',       available => 3.5,   currency => 'USD' },
+	];
+	my $filled = &subs::ai_balance_fill_last_known($rows, $history);
+	is $filled->[0]->{'available'}, 12.4, 'a failed read keeps the last known balance';
+	is $filled->[0]->{'currency'}, 'USD', 'with the currency it was read in';
+	ok $filled->[0]->{'stale'}, 'and is marked stale';
+	is $filled->[0]->{'known_at'}, $now - 30_000, 'carrying the time it was read';
+	is $filled->[0]->{'note'}, 'no balance API', 'while keeping the reason it could not be read';
+	ok !defined $filled->[1]->{'available'}, 'a provider that never reported a balance keeps no figure';
+	ok !$filled->[1]->{'stale'}, 'and is not marked stale';
+	is $filled->[2]->{'available'}, 3.5, 'a fresh reading is left untouched';
+	ok !$filled->[2]->{'stale'}, 'and is not marked stale';
+	is_deeply &subs::ai_balance_fill_last_known([], undef), [], 'no history leaves the rows alone';
+}
+{
+	no warnings 'redefine';
+	local *subs::cache_get = sub { undef };
+	my $cur = { history => { ollama => [ { t => $now - 600_000, v => 12.4, c => 'USD' } ] } };
+	my $rows = [ { provider => 'ollama', label => 'Ollama (local)', available => 12.4, currency => 'USD', stale => 1, known_at => $now - 600_000 } ];
+	my $h = &subs::ai_balance_merge($cur, $rows, $now);
+	is scalar @{ $h->{'ollama'} }, 1, 'a carried-forward figure draws no new sample';
+	is $h->{'ollama'}->[-1]->{'t'}, $now - 600_000, 'leaving the last real reading where it was';
+}
+
 # The refresh elects one reader. A peer elected means this machine does no read;
 # this machine elected means it captures, but not more than every four minutes.
 {

@@ -297,6 +297,9 @@ sub ai_balance_merge {
 		}
 		@{$series} = @kept;
 		next unless defined $row->{'available'} && $row->{'available'} =~ /^-?\d+(?:\.\d+)?$/;
+		# A row carrying a carried-forward "last known" figure is a display value,
+		# not a reading taken now, so it must not draw a point at this instant.
+		next if $row->{'stale'};
 		my $last = $series->[-1];
 		if ($last && $now - ($last->{'t'} || 0) < 300000) {
 			# a manual or second read inside the job's own interval replaces the
@@ -339,6 +342,36 @@ sub ai_balance_rows_merge {
 		push @ordered, $combined{$id};
 	}
 	return \@ordered;
+}
+
+# When a provider's balance could not be read this time - the API was
+# unreachable, the key was refused, the account reported no figure, or its
+# reader is switched off - keep the balance we last did read instead of falling
+# back to "no balance API" and blanking a figure a person relies on. The last
+# point in the provider's history is exactly that reading, so the row takes its
+# value and time and gains `stale`, which the page reads to say the figure is the
+# last known one rather than a fresh reading. A provider that has never reported
+# a balance has no point to fall back to, so it keeps its note. Pure, so a test
+# pins the shapes.
+sub ai_balance_fill_last_known {
+	my ($rows, $history) = @_;
+	$rows = [] unless ref $rows eq 'ARRAY';
+	return $rows unless ref $history eq 'HASH';
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		next if defined $row->{'available'};
+		my $series = $history->{ $row->{'provider'} // '' };
+		next unless ref $series eq 'ARRAY' && @{$series};
+		my $last = $series->[-1];
+		next unless ref $last eq 'HASH' && defined $last->{'v'};
+		$row->{'available'} = $last->{'v'};
+		$row->{'currency'} = $last->{'c'}
+			if (!defined $row->{'currency'} || !length $row->{'currency'})
+			&& defined $last->{'c'} && length $last->{'c'};
+		$row->{'stale'} = 1;
+		$row->{'known_at'} = $last->{'t'} if defined $last->{'t'};
+	}
+	return $rows;
 }
 
 # Read every registered provider once and record the reading in the one synced
@@ -459,6 +492,11 @@ sub ai_balance_capture {
 	# none on a manual read), then fold the fresh ones into the history.
 	my $rows = &ai_balance_rows_merge((ref $cur eq 'HASH' ? $cur->{'rows'} : undef), \@rows);
 	my $history = &ai_balance_merge($cur, $rows, $now);
+	# A provider whose balance could not be read this time keeps the last one we
+	# did read, marked stale, so the panel shows a figure rather than "no balance
+	# API". Done after the merge so the stale figure is never recorded as a new
+	# sample at this instant.
+	&ai_balance_fill_last_known($rows, $history);
 	my $report = { at => $now, rows => $rows, history => $history };
 	# Update the one row in place and insert only when there is none, like
 	# cache_set: an update is one atomic statement, so a crash leaves either the
