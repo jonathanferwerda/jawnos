@@ -1238,6 +1238,10 @@ function ollamaCloudRow(name, caps, size, on) {
 		.attr('data-on', on ? 0 : 1)
 		.text(on ? jawnosT('Remove') : jawnosT('Add'));
 	row.append(btn);
+	row.append($('<button type="button" class="button ollama_cloud_install"></button>')
+		.attr('data-model', name)
+		.attr('hint', jawnosT('Install this cloud model on every machine that has Ollama'))
+		.text(jawnosT('Install')));
 	return row;
 }
 
@@ -1265,6 +1269,22 @@ function ollamaCloudRender(r) {
 	});
 	$('#ollama_cloud_installed_n').text(installed.length + ' ' + jawnosT(installed.length === 1 ? 'model' : 'models'));
 	$('#ollama_cloud_ready_note').text(r.ready ? '' : jawnosT('Enter the API key above to use these models.'));
+	var note = $('#ollama_cloud_install_note');
+	if (r.install) {
+		var results = r.install.results || [];
+		if (!results.length) {
+			note.text(jawnosT('No machine here advertises Ollama.'));
+		}
+		else {
+			note.text(jawnosT('Installed on ') + results.map(function(x) {
+				var who = x.hostname || x.signatorial || '';
+				return x.ok ? who : (who + ': ' + (x.error || jawnosT('failed')));
+			}).join(', '));
+		}
+	}
+	else {
+		note.text('');
+	}
 	ollamaCloudFilter();
 }
 
@@ -1292,6 +1312,23 @@ $(document).on('click', '.ollama_cloud_toggle', function() {
 		error: function() {
 			btn.prop('disabled', false);
 			$('#ollama_cloud_ready_note').text(jawnosT('Could not save the choice.'));
+		}
+	});
+});
+$(document).on('click', '.ollama_cloud_install', function() {
+	var btn = $(this);
+	var model = btn.attr('data-model');
+	btn.prop('disabled', true).text(jawnosT('Installing…'));
+	$('#ollama_cloud_install_note').text(jawnosT('Installing on every machine that has Ollama…'));
+	$.ajax({
+		url: '/manager/configure/ollama_cloud',
+		type: 'POST',
+		dataType: 'json',
+		data: { model: model, install: 1, on: 1, timestamp: Date.now() },
+		success: function(r) { ollamaCloudRender(r || {}); },
+		error: function() {
+			btn.prop('disabled', false).text(jawnosT('Install'));
+			$('#ollama_cloud_install_note').text(jawnosT('Could not reach the manager.'));
 		}
 	});
 });

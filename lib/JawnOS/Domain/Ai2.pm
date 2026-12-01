@@ -259,6 +259,19 @@ sub ai_ollama_cloud_names {
 	return \@out;
 }
 
+# The local daemon's name for a catalogue model. Direct names are the upstream
+# ids (gemma4:31b); the app, CLI and local API use the model's cloud form, which
+# keeps the tag and adds -cloud, or adds :cloud to an untagged name. Idempotent,
+# so a name already in cloud form is returned unchanged.
+sub ai_ollama_cloud_alias {
+	my ($name) = @_;
+	return '' unless defined $name && !ref $name
+		&& $name =~ /^[A-Za-z0-9][A-Za-z0-9._:+\/-]{0,119}$/;
+	return $name if $name =~ /:[\w.-]*cloud\b/i;
+	return $1 . ':' . $2 . '-cloud' if $name =~ /^(.+):([^:]+)$/;
+	return $name . ':cloud';
+}
+
 # One list for the whole house, on the `all` settings row: a model enabled on
 # the laptop is enabled on every device, exactly like the key it calls with.
 sub ai_ollama_cloud_models {

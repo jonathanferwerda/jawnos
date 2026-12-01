@@ -473,6 +473,7 @@
 					</span>
 				</div>
 				<div id="ollama_cloud_available" style="max-height:220px;overflow:auto;margin:0 0 8px;"></div>
+				<div id="ollama_cloud_install_note" class="cfg-note" style="margin:0 0 8px;"></div>
 				<div class="cfg-row">
 					<label><%= &subs::ui('Installed for the house') %></label>
 					<span id="ollama_cloud_installed_n" class="cfg-note" style="margin:0;"></span>

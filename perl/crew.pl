@@ -94,6 +94,17 @@ our %KINDS = (
 		needs   => ['whisper'],
 		cost    => 'heavy',
 	},
+	# A cloud model's local alias, pulled on every machine that advertises
+	# Ollama. The manifest is tiny because the inference is in Ollama's cloud,
+	# but this is the only kind that may run `ollama pull`, so a caller cannot
+	# name a shell command.
+	'ollama.pull' => {
+		handler => \&_job_ollama_pull,
+		timeout => 600,
+		needs   => ['ollama'],
+		cost    => 'light',
+		cache   => 0,
+	},
 	# A machine with piper renders a spoken reply for one that has none (the
 	# watch's phone homebase is the app runtime: no glibc piper, no python).
 	# 8 kHz mono PCM comes back, the rate every reply path already uses.
@@ -168,6 +179,10 @@ sub can {
 		next unless defined $need && length $need;
 		if ($need =~ /^ollama:(.+)$/) {
 			return 0 unless _lists_model($abilities, $1);
+		}
+		elsif ($need eq 'ollama') {
+			# the daemon itself, not one model: the install fan-out's target
+			return 0 unless $abilities->{'ollama'};
 		}
 		else {
 			return 0 unless $abilities->{'tools'} && $abilities->{'tools'}->{$need};
@@ -614,6 +629,82 @@ sub dispatch {
 	return $body;
 }
 
+# Place a job on every machine that can run it, once each: the fan-out the
+# Ollama cloud install needs. Unlike place(), this is not a choice of one
+# machine - each able machine is a target, and one failure never stops the
+# others. The answer carries one row per machine, local first.
+sub dispatch_each {
+	my ($kind, $payload, %opt) = @_;
+	my $spec = job_kind($kind);
+	return { ok => 0, error => 'unknown job kind' } unless $spec;
+	$payload = {} unless ref $payload eq 'HASH';
+	my $me = &subs::signatorial_designer();
+	my @results;
+
+	my $local = abilities();
+	if (can($kind, $local)) {
+		my $job_id = new_job_id($kind);
+		my $outcome = job_run($kind, $payload,
+			timeout => $spec->{'timeout'},
+			job_id  => $job_id,
+			origin  => $me,
+		);
+		job_store($job_id, $outcome) if $outcome->{'ok'} && job_caches($kind);
+		push @results, {
+			signatorial => $me,
+			hostname    => ($local->{'hostname'} || $me),
+			local       => 1,
+			ok          => ($outcome->{'ok'} ? 1 : 0),
+			($outcome->{'ok'}
+				? (result => $outcome->{'result'})
+				: (error  => $outcome->{'error'})),
+		};
+	}
+
+	my $rows = &subs::db_select('remote_machines')->hashes || [];
+	my %row = map { ($_->{'signatorial'} || '') => $_ } @{$rows};
+	foreach my $advert ( @{ advert_list() } ) {
+		my $sig = $advert->{'signatorial'};
+		next unless $sig && $sig ne $me;
+		next unless can($kind, $advert->{'abilities'});
+		my $host = $advert->{'abilities'}->{'hostname'} || $sig;
+		my $rm = $row{$sig};
+		unless ($rm) {
+			push @results, { signatorial => $sig, hostname => $host, local => 0, ok => 0, error => 'no connection to ' . $host };
+			next;
+		}
+		my ($ua, $p) = &subs::peer_useragent($rm);
+		unless ($ua) {
+			push @results, { signatorial => $sig, hostname => $host, local => 0, ok => 0, error => 'could not reach ' . $host };
+			next;
+		}
+		my $job_id = new_job_id($kind);
+		my $timeout = $spec->{'timeout'} || 60;
+		my $res = eval {
+			$ua->inactivity_timeout($timeout + 30)->post(
+				$p->{'manager'} . '/manager/crew/job?signatorial=' . $me => json => {
+					kind     => $kind,
+					job_id   => $job_id,
+					payload  => $payload,
+					origin   => $me,
+					deadline => time + $timeout + 30,
+				}
+			)->result;
+		};
+		my $body = ($res && $res->is_success) ? eval { decode_json $res->body } : undef;
+		if (ref $body eq 'HASH' && $body->{'ok'}) {
+			push @results, { signatorial => $sig, hostname => $host, local => 0, ok => 1, result => $body->{'result'} };
+		}
+		else {
+			push @results, { signatorial => $sig, hostname => $host, local => 0, ok => 0,
+				error => (ref $body eq 'HASH' && defined $body->{'error'})
+					? $body->{'error'}
+					: ($@ || ($res ? 'HTTP ' . $res->code : 'no answer')) };
+		}
+	}
+	return { ok => 1, results => \@results };
+}
+
 # ---------------------------------------------------------------------------
 # The Evaluate AI's placement. A model is viable only if this house can really
 # reach it, not merely because a setting names it.
@@ -1037,10 +1128,12 @@ sub _run_capped {
 		}
 	}
 	kill 'KILL', $pid if $timed_out;
-	waitpid($pid, 0);
+	my $wait = waitpid($pid, 0);
+	my $status = $?;
 	close $out if $out;
 	close $err if $err;
-	return join '', map { $buffer{$_} } sort { $a <=> $b } keys %buffer;
+	my $output = join '', map { $buffer{$_} } sort { $a <=> $b } keys %buffer;
+	return wantarray ? ($output, $status) : $output;
 }
 
 # ---------------------------------------------------------------------------
@@ -1524,6 +1617,26 @@ sub _job_derp_public {
 		}
 	}
 	return $answer;
+}
+
+# Pull a model's local alias into this machine's Ollama. The model name is an
+# argv, never a shell string; the job's alarm and the inner cap both bound a
+# hung daemon.
+sub _job_ollama_pull {
+	my ($payload) = @_;
+	my $model = (ref $payload eq 'HASH') ? ($payload->{'model'} // '') : '';
+	return { ok => 0, error => 'no model was named' }
+		unless $model =~ /^[A-Za-z0-9][A-Za-z0-9._:+\/-]{0,119}$/;
+	my $bin = _ollama_binary();
+	return { ok => 0, error => 'Ollama is not installed on this machine' }
+		unless length $bin;
+	my ($out, $status) = _run_capped(540, $bin, 'pull', $model);
+	$out = '' unless defined $out;
+	my $tail = length $out > 400 ? substr($out, -400) : $out;
+	$tail =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'ollama pull failed: ' . ($tail || 'no output') }
+		if $status;
+	return { ok => 1, model => $model, detail => $tail };
 }
 
 sub _log {

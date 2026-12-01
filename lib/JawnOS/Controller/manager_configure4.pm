@@ -855,13 +855,36 @@ sub action_19440 {
 			return $c->render(status => 400, json => { ok => 0, error => 'not a model name' });
 		}
 		my @list = @{ &subs::ai_ollama_cloud_models() };
-		if ($c->param('on')) {
+		if ($c->param('on') || $c->param('install')) {
 			push @list, $model unless grep { $_ eq $model } @list;
 		}
 		else {
 			@list = grep { $_ ne $model } @list;
 		}
 		&subs::ai_ollama_cloud_set(\@list);
+	}
+	if (length $model && $c->param('install')) {
+		my $alias = &subs::ai_ollama_cloud_alias($model);
+		unless (length $alias) {
+			return $c->render(status => 400, json => { ok => 0, error => 'not a model name' });
+		}
+		# A pull waits on a daemon or a peer, so the answer comes from a child and
+		# the request worker stays free. The alias is the local daemon's name, not
+		# the direct catalogue id.
+		&subs::render_in_subprocess($c, sub {
+			return &crew::dispatch_each('ollama.pull', { model => $alias });
+		}, sub {
+			my ($c, $result) = @_;
+			$result ||= { ok => 0, error => 'the install did not finish' };
+			$c->render(json => {
+				ok        => ($result->{'ok'} ? 1 : 0),
+				install   => $result,
+				ready     => (&subs::ai_provider_ready('ollama_cloud') ? 1 : 0),
+				installed => &subs::ai_ollama_cloud_models(),
+				available => &subs::ai_ollama_cloud_catalogue(),
+			});
+		});
+		return;
 	}
 	my $installed = &subs::ai_ollama_cloud_models();
 	my $available = &subs::ai_ollama_cloud_catalogue({ refresh => ($c->param('refresh') ? 1 : 0) });
