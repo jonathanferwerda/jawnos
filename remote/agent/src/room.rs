@@ -137,6 +137,7 @@ pub async fn run(
     grant: String,
     jpeg: Option<PathBuf>,
     stun: &[String],
+    turn_options: &webrtc::TurnOptions,
 ) -> Result<(), String> {
     #[cfg(windows)]
     crate::windows::make_dpi_aware();
@@ -329,6 +330,7 @@ pub async fn run(
                                     &mut socket,
                                     &mut live,
                                     &mut offer_deadline,
+                                    turn_options,
                                 )
                                 .await?;
                             }
@@ -668,6 +670,7 @@ async fn handle_offer(
     socket: &mut Socket,
     live: &mut Option<Live>,
     offer_deadline: &mut Option<Instant>,
+    turn_options: &webrtc::TurnOptions,
 ) -> Result<(), String> {
     let from = value["from_jti"].as_str().unwrap_or("");
     let sdp = value["sdp"].as_str().unwrap_or("");
@@ -676,7 +679,7 @@ async fn handle_offer(
         return Ok(());
     }
 
-    match webrtc::answer(sdp, ice_servers, None).await {
+    match webrtc::answer(sdp, ice_servers, None, turn_options).await {
         Ok((session, answer_sdp)) => {
             let answer = json!({"type": "answer", "to": from, "sdp": answer_sdp});
             socket

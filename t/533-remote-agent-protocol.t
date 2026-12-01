@@ -110,15 +110,25 @@ like( $agent_webrtc, qr/no TURN relay allocated/,
 	'an unallocated relay URL is still named instead of failing silently' );
 like( $agent_webrtc, qr/fn turn_urls/, 'the TURN URLs are collected, not dropped silently' );
 like( $agent_webrtc, qr/fn is_turn_url/, 'a turn:/turns: URL is recognised' );
+like( $agent_webrtc, qr/fn find_turn_configs/,
+	'the agent tries every relay transport, UDP then TCP then TLS' );
 
 # The TURN client itself: one relay allocation and the long-term-credential
-# handshake, without a credential ever reaching a log line.
+# handshake, without a credential ever reaching a log line. The relay can ride
+# UDP, TCP or TLS to the server; the relay to peers stays UDP.
 my $agent_turn = do {
 	open my $fh, '<', "$root/remote/agent/src/turn.rs" or die "read agent turn: $!\n";
 	local $/;
 	<$fh>;
 };
 like( $agent_turn, qr/REQUESTED_TRANSPORT/, 'the client asks for a UDP relay' );
+like( $agent_turn, qr/enum TurnTransport/, 'UDP, TCP and TLS are distinct client-server transports' );
+like( $agent_turn, qr/TurnUrl::parse|fn parse/, 'turn:/turns: and ?transport= are parsed' );
+like( $agent_turn, qr/fn frame_length/,
+	'a stream frame is delimited by the STUN/ChannelData length' );
+like( $agent_turn, qr/fn tls_connector/, 'turns: verifies the server certificate by default' );
+like( $agent_turn, qr/danger_accept_invalid_certs/,
+	'and an explicit insecure switch is the only way around it' );
 like( $agent_turn, qr/fn long_term_key/, 'long-term credentials are keyed, not replayed' );
 like( $agent_turn, qr/METHOD_CHANNEL_BIND/, 'channels are bound for peer traffic' );
 unlike( $agent_turn, qr/eprintln!.*credential/, 'a credential is never logged' );

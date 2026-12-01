@@ -151,10 +151,11 @@ fn is_turn_url(url: &str) -> bool {
 
 /// The distinct TURN URLs in `servers`, in order.
 ///
-/// [`answer`] allocates the first usable `turn:` (UDP) URL through [`crate::turn`].
-/// These URLs are still named when an allocation was not possible: an operator
-/// can then tell a direct-path failure from a room that offered only a relay.
-/// URLs are logged, never the credentials beside them.
+/// [`answer`] allocates the first usable relay URL (UDP preferred, then TCP,
+/// then TLS) through [`crate::turn`]. These URLs are still named when an
+/// allocation was not possible: an operator can then tell a direct-path failure
+/// from a room that offered only a relay. URLs are logged, never the credentials
+/// beside them.
 pub fn turn_urls(servers: &[IceServer]) -> Vec<String> {
     let mut urls: Vec<String> = Vec::new();
     for server in servers {
@@ -167,11 +168,24 @@ pub fn turn_urls(servers: &[IceServer]) -> Vec<String> {
     urls
 }
 
+/// Trust settings for a `turns:` (TLS) relay.
+///
+/// `insecure` skips certificate and hostname verification — a lab switch only;
+/// production relies on the platform trust store. `roots` adds PEM anchors,
+/// e.g. a private CA, on top of that store.
+#[derive(Debug, Clone, Default)]
+pub struct TurnOptions {
+    pub insecure: bool,
+    pub roots: Vec<Vec<u8>>,
+}
+
 /// Answer a viewer offer and return the session plus its SDP answer.
 ///
-/// When the room offers a `turn:` URL with credentials, a relay candidate is
+/// When the room offers a relay URL with credentials, a relay candidate is
 /// allocated first and included in the answer; otherwise the session uses the
-/// host candidate plus STUN-discovered server-reflexive candidates.
+/// host candidate plus STUN-discovered server-reflexive candidates. TURN URLs
+/// are tried UDP first, then TCP, then TLS, and a failed allocation falls
+/// through to the next transport.
 ///
 /// `bind` exists for tests; production discovers the local interface address
 /// from the first reachable STUN/TURN server and falls back to loopback.
@@ -179,6 +193,7 @@ pub async fn answer(
     offer_sdp: &str,
     servers: &[IceServer],
     bind: Option<SocketAddr>,
+    turn_options: &TurnOptions,
 ) -> Result<(Session, String), String> {
     let offer =
         SdpOffer::from_sdp_string(offer_sdp).map_err(|error| format!("offer SDP: {error}"))?;
@@ -201,9 +216,10 @@ pub async fn answer(
 
     // A relay candidate needs the TURN allocation before `accept_offer` so it
     // appears in the SDP answer. Failure is not fatal: host/STUN still works.
+    let configs = find_turn_configs(servers, turn_options).await;
     let mut turn = None;
     let mut relay_addr = None;
-    if let Some(config) = find_turn_config(servers).await {
+    for config in configs {
         // Match the TURN server's address family; the host socket may differ.
         let turn_bind = if config.server.is_ipv4() == local.is_ipv4() {
             SocketAddr::new(local.ip(), 0)
@@ -213,21 +229,27 @@ pub async fn answer(
             SocketAddr::from(([0u16; 8], 0))
         };
         match TurnClient::allocate(&config, turn_bind).await {
-            Ok(client) => match Candidate::relayed(client.relay_addr(), client.local_addr(), "udp")
-            {
-                Ok(relay_candidate) => {
-                    rtc.add_local_candidate(relay_candidate);
-                    relay_addr = Some(client.relay_addr());
-                    turn = Some(client);
-                    eprintln!("remote-agent: TURN relay available");
+            Ok(client) => {
+                match Candidate::relayed(client.relay_addr(), client.local_addr(), "udp") {
+                    Ok(relay_candidate) => {
+                        rtc.add_local_candidate(relay_candidate);
+                        relay_addr = Some(client.relay_addr());
+                        eprintln!(
+                            "remote-agent: TURN relay available over {}",
+                            config.transport
+                        );
+                        turn = Some(client);
+                    }
+                    Err(error) => {
+                        eprintln!("remote-agent: TURN relay candidate rejected: {error}")
+                    }
                 }
-                Err(error) => {
-                    eprintln!("remote-agent: TURN relay candidate rejected: {error}")
-                }
-            },
+                break;
+            }
             Err(error) => eprintln!(
-                "remote-agent: TURN allocation failed ({error}); \
-                 using host/STUN candidates only"
+                "remote-agent: TURN allocation over {} failed ({error}); \
+                 trying the next relay",
+                config.transport
             ),
         }
     }
@@ -323,11 +345,11 @@ impl Session {
             }
 
             let wait = deadline.saturating_duration_since(Instant::now());
-            let outcome = match self.turn.as_ref() {
+            let outcome = match self.turn.as_mut() {
                 Some(turn) => tokio::select! {
                     command = commands.recv() => Outcome::Command(command),
                     packet = self.socket.recv_from(&mut buf) => Outcome::Packet(packet),
-                    packet = turn.socket().recv_from(&mut turn_buf) => Outcome::Turn(packet),
+                    received = turn.recv_message(&mut turn_buf) => Outcome::Turn(received),
                     _ = tokio::time::sleep(wait) => Outcome::Timeout,
                 },
                 None => tokio::select! {
@@ -359,8 +381,8 @@ impl Session {
                 Outcome::Packet(Err(error)) => {
                     return Err(format!("UDP receive: {error}"));
                 }
-                Outcome::Turn(Ok((len, _source))) => {
-                    self.handle_turn_datagram(&turn_buf[..len]).await?;
+                Outcome::Turn(Ok(())) => {
+                    self.handle_turn_datagram(&turn_buf).await?;
                     deadline = self.drain(events).await?;
                 }
                 Outcome::Turn(Err(error)) => {
@@ -475,7 +497,7 @@ impl Session {
                 Output::Timeout(deadline) => return Ok(deadline),
                 Output::Transmit(transmit) => {
                     if self.relay_addr == Some(transmit.source) {
-                        let Some(turn) = self.turn.as_ref() else {
+                        let Some(turn) = self.turn.as_mut() else {
                             continue;
                         };
                         turn.relay(transmit.destination, &transmit.contents)
@@ -681,7 +703,7 @@ impl Session {
 enum Outcome {
     Command(Option<Command>),
     Packet(std::io::Result<(usize, SocketAddr)>),
-    Turn(std::io::Result<(usize, SocketAddr)>),
+    Turn(Result<(), crate::turn::TurnError>),
     Timeout,
 }
 
@@ -702,19 +724,12 @@ async fn stun_addr(url: &str) -> Option<SocketAddr> {
     addresses.find(SocketAddr::is_ipv4)
 }
 
-/// Resolve a `turn:` URL usable over plain UDP. `turns:` (TLS) and
-/// `?transport=tcp` are not implemented and return `None`.
-async fn turn_server_addr(url: &str) -> Option<SocketAddr> {
-    let rest = url.strip_prefix("turn:")?;
-    let (authority, query) = rest.split_once('?').unwrap_or((rest, ""));
-    if query
-        .split('&')
-        .any(|part| part.eq_ignore_ascii_case("transport=tcp"))
-    {
-        return None;
-    }
-    let (host, port) = split_host_port(authority).unwrap_or((authority, 3478));
-    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port)).await.ok()?.collect();
+/// Resolve one parsed TURN URL, preferring IPv4.
+async fn resolve_turn(url: &turn::TurnUrl) -> Option<SocketAddr> {
+    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((url.host.as_str(), url.port))
+        .await
+        .ok()?
+        .collect();
     addresses
         .iter()
         .copied()
@@ -722,8 +737,10 @@ async fn turn_server_addr(url: &str) -> Option<SocketAddr> {
         .or_else(|| addresses.first().copied())
 }
 
-/// The first `turn:` UDP server that comes with long-term credentials.
-async fn find_turn_config(servers: &[IceServer]) -> Option<turn::TurnConfig> {
+/// Every usable TURN relay that comes with long-term credentials, in preference
+/// order: UDP, then TCP, then TLS, and the room's order within a rank.
+async fn find_turn_configs(servers: &[IceServer], options: &TurnOptions) -> Vec<turn::TurnConfig> {
+    let mut found: Vec<(u8, turn::TurnConfig)> = Vec::new();
     for server in servers {
         let (Some(username), Some(credential)) =
             (server.username.as_deref(), server.credential.as_deref())
@@ -731,16 +748,34 @@ async fn find_turn_config(servers: &[IceServer]) -> Option<turn::TurnConfig> {
             continue;
         };
         for url in &server.urls {
-            if let Some(address) = turn_server_addr(url).await {
-                return Some(turn::TurnConfig {
+            let Some(parsed) = turn::TurnUrl::parse(url) else {
+                continue;
+            };
+            let Some(address) = resolve_turn(&parsed).await else {
+                continue;
+            };
+            if found
+                .iter()
+                .any(|(_, config)| config.server == address && config.transport == parsed.transport)
+            {
+                continue;
+            }
+            found.push((
+                parsed.transport.rank(),
+                turn::TurnConfig {
                     server: address,
                     username: username.to_string(),
                     credential: credential.to_string(),
-                });
-            }
+                    transport: parsed.transport,
+                    server_name: Some(parsed.host.clone()),
+                    insecure: options.insecure,
+                    tls_roots: options.roots.clone(),
+                },
+            ));
         }
     }
-    None
+    found.sort_by_key(|(rank, _)| *rank);
+    found.into_iter().map(|(_, config)| config).collect()
 }
 
 fn split_host_port(value: &str) -> Option<(&str, u16)> {
@@ -757,8 +792,8 @@ fn split_host_port(value: &str) -> Option<(&str, u16)> {
 async fn choose_bind_addr(servers: &[IceServer]) -> SocketAddr {
     for server in servers {
         for url in &server.urls {
-            let remote = if is_turn_url(url) {
-                turn_server_addr(url).await
+            let remote = if let Some(parsed) = turn::TurnUrl::parse(url) {
+                resolve_turn(&parsed).await
             } else {
                 stun_addr(url).await
             };
@@ -841,17 +876,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_udp_turn_url_with_credentials_is_selected() {
-        // TLS and TCP transports are not implemented.
+    async fn turn_relays_are_selected_udp_then_tcp_then_tls() {
+        // The room lists TLS and TCP first; UDP is still preferred, then TCP,
+        // then TLS.
         let servers = vec![IceServer {
             urls: vec![
                 "turns:127.0.0.1:5349".to_string(),
                 "turn:127.0.0.1:3478?transport=tcp".to_string(),
+                "turn:127.0.0.1:3478?transport=udp".to_string(),
             ],
             username: Some("user".to_string()),
             credential: Some("secret".to_string()),
         }];
-        assert!(find_turn_config(&servers).await.is_none());
+        let configs = find_turn_configs(&servers, &TurnOptions::default()).await;
+        let transports: Vec<turn::TurnTransport> =
+            configs.iter().map(|config| config.transport).collect();
+        assert_eq!(
+            transports,
+            vec![
+                turn::TurnTransport::Udp,
+                turn::TurnTransport::Tcp,
+                turn::TurnTransport::Tls,
+            ]
+        );
+        assert_eq!(configs[2].server_name.as_deref(), Some("127.0.0.1"));
 
         // A relay URL without credentials is not usable.
         let servers = vec![IceServer {
@@ -859,19 +907,28 @@ mod tests {
             username: None,
             credential: None,
         }];
-        assert!(find_turn_config(&servers).await.is_none());
+        assert!(
+            find_turn_configs(&servers, &TurnOptions::default())
+                .await
+                .is_empty()
+        );
 
-        // The UDP relay in an entry that also carries STUN is selected.
+        // An entry that also carries STUN still yields its TURN URL once.
         let servers = vec![IceServer {
             urls: vec![
                 "stun:127.0.0.1:3478".to_string(),
+                "turn:127.0.0.1:3478?transport=udp".to_string(),
                 "turn:127.0.0.1:3478?transport=udp".to_string(),
             ],
             username: Some("user".to_string()),
             credential: Some("secret".to_string()),
         }];
-        let config = find_turn_config(&servers).await.expect("turn config");
-        assert_eq!(config.server, "127.0.0.1:3478".parse().expect("address"));
+        let configs = find_turn_configs(&servers, &TurnOptions::default()).await;
+        assert_eq!(configs.len(), 1);
+        assert_eq!(
+            configs[0].server,
+            "127.0.0.1:3478".parse().expect("address")
+        );
     }
 
     #[tokio::test]
@@ -890,6 +947,7 @@ mod tests {
             &offer_sdp,
             &[],
             Some("127.0.0.1:0".parse().expect("address")),
+            &TurnOptions::default(),
         )
         .await
         .expect("answer");

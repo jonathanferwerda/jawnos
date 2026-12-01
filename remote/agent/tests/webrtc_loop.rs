@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 
 use remote_agent::chunk::{Kind, MAX_CHUNK_PAYLOAD, Reassembler};
 use remote_agent::protocol::{FRAME_MAGIC, build_frame};
-use remote_agent::webrtc::{self, CHANNEL_LABEL, Command, SessionEvent};
+use remote_agent::webrtc::{self, CHANNEL_LABEL, Command, SessionEvent, TurnOptions};
 
 const JSON_MESSAGE: &[u8] = br#"{"type":"hello","version":1}"#;
 
@@ -36,6 +36,7 @@ async fn chunked_json_and_picture_cross_the_data_channel() {
         &offer.to_sdp_string(),
         &[],
         Some("127.0.0.1:0".parse().expect("agent address")),
+        &TurnOptions::default(),
     )
     .await
     .expect("answer");

@@ -11,8 +11,13 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha1 = "0.11.0"
 str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "process", "sync"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "process", "sync", "io-util"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "native-tls"] }
+# TURN over TLS (`turns:`) uses the same TLS stack as the room socket: the
+# platform store on Windows (schannel), OpenSSL elsewhere. UDP and TCP need only
+# `tokio::net`.
+native-tls = "0.2.18"
+tokio-native-tls = "0.3.1"
 
 # The endpoint is Windows-first, but the protocol and the injection plan are
 # plain Rust so the host can test them. Only SendInput is behind the target
@@ -29,6 +34,11 @@ windows = { version = "0.62.2", features = [
 # Target-gated so a Linux host builds and tests the pure half without them.
 windows-capture = "2.0.1"
 jpeg-encoder = "0.7.1"
+
+[dev-dependencies]
+# A throwaway CA and leaf for the TLS TURN integration test. `rcgen` is
+# already in the graph through str0m's DTLS dependency.
+rcgen = "0.14"
 
 [profile.release]
 strip = true

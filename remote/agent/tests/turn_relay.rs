@@ -22,7 +22,7 @@ use remote_agent::turn::{
     CLASS_INDICATION, CLASS_REQUEST, CLASS_SUCCESS, METHOD_ALLOCATE, METHOD_CHANNEL_BIND,
     METHOD_CREATE_PERMISSION, METHOD_DATA, METHOD_REFRESH, METHOD_SEND, Message,
 };
-use remote_agent::webrtc::{self, CHANNEL_LABEL, IceServer};
+use remote_agent::webrtc::{self, CHANNEL_LABEL, IceServer, TurnOptions};
 
 const USERNAME: &str = "jawnos-test";
 const REALM: &str = "jawnos.test";
@@ -213,11 +213,7 @@ fn error_code(code: u16) -> Vec<u8> {
 async fn allocate_permissions_channels_and_relayed_datagrams() {
     let (server_addr, relay_addr, mock) = mock_turn().await;
 
-    let config = turn::TurnConfig {
-        server: server_addr,
-        username: USERNAME.to_string(),
-        credential: PASSWORD.to_string(),
-    };
+    let config = turn::TurnConfig::new(server_addr, USERNAME, PASSWORD);
     let mut client = turn::TurnClient::allocate(&config, "127.0.0.1:0".parse().expect("bind"))
         .await
         .expect("allocate");
@@ -235,13 +231,12 @@ async fn allocate_permissions_channels_and_relayed_datagrams() {
     peer.send_to(b"incoming", relay_addr)
         .await
         .expect("peer send");
-    let (length, _) = timeout(Duration::from_secs(2), client.socket().recv_from(&mut buf))
+    let mut frame = Vec::new();
+    timeout(Duration::from_secs(2), client.recv_message(&mut frame))
         .await
         .expect("client receive")
         .expect("client receive");
-    let (from, payload) = client
-        .parse_incoming(&buf[..length])
-        .expect("peer datagram");
+    let (from, payload) = client.parse_incoming(&frame).expect("peer datagram");
     assert_eq!(from, peer_addr);
     assert_eq!(payload, b"incoming");
 
@@ -260,12 +255,8 @@ async fn allocate_permissions_channels_and_relayed_datagrams() {
 #[tokio::test]
 async fn a_send_indication_is_relayed_before_a_channel_exists() {
     let (server_addr, relay_addr, mock) = mock_turn().await;
-    let config = turn::TurnConfig {
-        server: server_addr,
-        username: USERNAME.to_string(),
-        credential: PASSWORD.to_string(),
-    };
-    let client = turn::TurnClient::allocate(&config, "127.0.0.1:0".parse().expect("bind"))
+    let config = turn::TurnConfig::new(server_addr, USERNAME, PASSWORD);
+    let mut client = turn::TurnClient::allocate(&config, "127.0.0.1:0".parse().expect("bind"))
         .await
         .expect("allocate");
 
@@ -308,6 +299,7 @@ async fn the_answer_advertises_the_relayed_candidate() {
         &offer.to_sdp_string(),
         &servers,
         Some("127.0.0.1:0".parse().expect("agent bind")),
+        &TurnOptions::default(),
     )
     .await
     .expect("answer");

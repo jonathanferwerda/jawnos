@@ -207,15 +207,21 @@ a WebRTC dependency.
   The agent never offers and ignores a second offer while a session is live.
 - ICE servers are the room `hello`'s `ice_servers` when non-empty plus each
   repeatable `--stun <host:port>` (`stun:stun.l.google.com:19302` by default).
-  When the hello carries a `turn:` URL with long-term credentials the agent
-  allocates a UDP relay itself (`src/turn.rs`) and adds the `typ relay`
-  candidate to str0m, so a symmetric NAT on this side has a fallback: str0m's
-  transmits for the relayed candidate are wrapped as ChannelData/Send
-  indications and peer traffic is unwrapped back into `handle_receive`. Only
-  plain `turn:` over UDP is attempted (`turns:` TLS and `?transport=tcp` are
-  not implemented); allocation failure falls back to host/STUN and names the
-  skipped URL once on stderr. Allocation, permissions and channels are
-  refreshed on a timer; live coturn validation is still pending.
+  When the hello carries a relay URL with long-term credentials the agent
+  allocates a relay itself (`src/turn.rs`) and adds the `typ relay` candidate to
+  str0m, so a symmetric NAT on this side has a fallback: str0m's transmits for
+  the relayed candidate are wrapped as ChannelData/Send indications and peer
+  traffic is unwrapped back into `handle_receive`. The client-server path follows
+  the URL — plain `turn:` over UDP, `turn:…?transport=tcp` over TCP, `turns:`
+  over TLS (port 5349) — while the relay to peers stays UDP
+  (`REQUESTED-TRANSPORT` 17). Stream frames use the STUN header length and the
+  explicit ChannelData length plus padding (RFC 8656 §3.1, §12.5). URLs are
+  tried UDP, then TCP, then TLS, and a failed allocation falls through; the last
+  failure leaves host/STUN and names the skipped URLs once on stderr. `turns:`
+  verifies the certificate and hostname against the platform store;
+  `--turn-insecure` disables that for a lab switch. Allocation, permissions and
+  channels are refreshed on a timer. Cert pinning and live coturn validation are
+  still pending.
 - After `welcome`, the agent starts live capture when `--jpeg` was not given:
   Windows Graphics Capture on the primary monitor, raw BGRA handed to a
   dedicated encoder thread (JPEG at the viewer's quality), paced to its `fps`.

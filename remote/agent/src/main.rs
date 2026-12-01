@@ -118,7 +118,16 @@ fn run() -> Result<(), String> {
             .enable_all()
             .build()
             .map_err(|error| format!("tokio runtime: {error}"))?;
-        return runtime.block_on(room::run(url, grant, args.jpeg, &args.stun));
+        return runtime.block_on(room::run(
+            url,
+            grant,
+            args.jpeg,
+            &args.stun,
+            &remote_agent::webrtc::TurnOptions {
+                insecure: args.turn_insecure,
+                roots: Vec::new(),
+            },
+        ));
     }
 
     if !args.serve {
@@ -187,7 +196,8 @@ fn usage() -> &'static str {
      \x20 remote-agent --check\n\
      \x20 remote-agent --serve --url <wss://…> --grant <token> [--jpeg <path>]\n\
      \x20 remote-agent --room <wss://…|…/v1/rooms/<h>/<r>/ws> --pass <ticket>\n\
-     \x20   [--handle <h> --room-name <r>] [--jpeg <path>] [--stun <host:port>]...\n"
+     \x20   [--handle <h> --room-name <r>] [--jpeg <path>] [--stun <host:port>]...\n\
+     \x20   [--turn-insecure]\n"
 }
 
 // ------------------------------------------------------------------- --check
@@ -579,6 +589,9 @@ struct Args {
     room_name: Option<String>,
     /// Repeatable `--stun <host:port>` for the WebRTC ICE gatherer.
     stun: Vec<String>,
+    /// Accept any TURN TLS certificate. A lab switch with a self-signed cert
+    /// needs it; a public CA does not.
+    turn_insecure: bool,
 }
 
 impl Args {
@@ -613,6 +626,7 @@ impl Args {
                 "--stun" => {
                     args.stun.push(argv.next().ok_or("--stun needs a value")?);
                 }
+                "--turn-insecure" => args.turn_insecure = true,
                 other if other.starts_with("--url=") => {
                     args.url = Some(other["--url=".len()..].to_string());
                 }

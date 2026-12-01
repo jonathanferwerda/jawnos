@@ -272,7 +272,7 @@ unchanged; this section is how §2–§6 travel in production.
   `webrtc-datachannel`. No audio or video m-line is offered in v1.
 - ICE servers come from the room `hello`'s `ice_servers` when it is not empty;
   otherwise from the viewer's configured list. A public STUN server is the
-  default. When the hello supplies a `turn:` URL with a username and credential,
+  default. When the hello supplies a relay URL with a username and credential,
   the agent allocates a relay of its own (`remote/agent/src/turn.rs`): Allocate
   with `REQUESTED-TRANSPORT` UDP, the 401 realm/nonce challenge, MESSAGE-INTEGRITY
   (HMAC-SHA1 over the long-term key), then CreatePermission, ChannelBind,
@@ -283,11 +283,23 @@ unchanged; this section is how §2–§6 travel in production.
   host and STUN paths are unchanged and a TURN failure is not fatal: the agent
   falls back to them and names the skipped relay URL once on stderr. Credentials,
   the realm, the nonce and the derived key are never logged.
-- What remains for the relay: only plain `turn:` over UDP is attempted (the first
-  such URL with credentials); `turns:` (TLS) and `?transport=tcp` are not
-  implemented. The allocation, permissions and channels are refreshed on a
-  timer, but live validation against the switch's coturn and a symmetric-NAT
-  agent is still pending.
+- **The relay client-server path follows the URL.** Plain `turn:` is UDP, or TCP
+  with `?transport=tcp`; `turns:` is TLS over TCP (port 5349 by default). The
+  relay to peers is UDP in every case: `REQUESTED-TRANSPORT` stays 17, so the
+  advertised `typ relay` candidate is unchanged. Over a stream, STUN messages
+  are framed by their header length and ChannelData by its explicit length plus
+  4-byte padding (RFC 8656 §3.1, §12.5). Every relay URL with credentials is
+  tried in preference order — UDP, then TCP, then TLS — and a failed allocation
+  falls through to the next, then to host/STUN.
+- TLS verifies the server certificate and hostname against the platform trust
+  store (schannel on Windows, OpenSSL elsewhere); `--turn-insecure` skips both
+  for a lab switch and is never needed for a public CA. A private CA can be
+  supplied as an extra PEM anchor in code (`TurnOptions::roots`), but there is no
+  CLI flag for it yet.
+- What remains for the relay: TLS certificate pinning (today only the platform
+  chain and the optional extra anchor), and live validation of `?transport=tcp`
+  and `turns:` against the switch's coturn and a symmetric-NAT agent. The
+  allocation, permissions and channels are refreshed on a timer.
 - The room socket is signaling only: once the data channel opens neither side
   sends relayed JSON. The switch closes an idle socket after 120 s
   (`remote/agent/TRANSPORT.md` §2), so both sides keep it alive. The agent sends

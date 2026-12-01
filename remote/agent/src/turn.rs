@@ -8,8 +8,12 @@
 //! The public surface is deliberately a codec plus one blocking-on-the-socket
 //! client: [`allocate`] performs the long-term-credential handshake, [`TurnClient`]
 //! creates permissions and channels, wraps outgoing datagrams, and unwraps
-//! incoming ones. It is UDP only; `turns:` (TLS) and `?transport=tcp` are not
-//! implemented.
+//! incoming ones. The client-server transport follows the URL: plain `turn:` is
+//! UDP or, with `?transport=tcp`, TCP; `turns:` is TLS over TCP. The relay still
+//! speaks UDP to peers in every case (REQUESTED-TRANSPORT stays 17); only the
+//! path to the TURN server changes. Over a stream, STUN messages are framed by
+//! their header length and ChannelData by its explicit length (RFC 8656 §3.1,
+//! §12.5).
 //!
 //! Credentials, the realm, the nonce and the derived key are never logged and
 //! never appear in an error message.
@@ -21,11 +25,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha1::{Digest, Sha1};
-use tokio::net::UdpSocket;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::{TcpStream, UdpSocket};
 
 /// The STUN magic cookie every TURN message carries.
 pub const MAGIC_COOKIE: u32 = 0x2112_A442;
-/// UDP, the only transport this client requests.
+/// The relay's peer-facing transport. The client-server path may be UDP, TCP or
+/// TLS; the allocation itself is always a UDP relay (RFC 8656 §7.1).
 const REQUESTED_TRANSPORT_UDP: u8 = 17;
 /// How long one request waits for its response before it is retransmitted once.
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -61,12 +67,160 @@ pub const ATTR_NONCE: u16 = 0x0015;
 pub const ATTR_XOR_RELAYED_ADDRESS: u16 = 0x0016;
 pub const ATTR_REQUESTED_TRANSPORT: u16 = 0x0019;
 
+/// How the client reaches the TURN server. The relay to peers is UDP in each
+/// case; this is only the client-server path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnTransport {
+    Udp,
+    Tcp,
+    /// TLS over TCP (`turns:`).
+    Tls,
+}
+
+impl TurnTransport {
+    /// Preference order: a plain UDP relay is cheapest and already validated,
+    /// TCP is the next fallback, TLS the last (handshake cost, trust setup).
+    pub fn rank(self) -> u8 {
+        match self {
+            TurnTransport::Udp => 0,
+            TurnTransport::Tcp => 1,
+            TurnTransport::Tls => 2,
+        }
+    }
+}
+
+impl fmt::Display for TurnTransport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            TurnTransport::Udp => "udp",
+            TurnTransport::Tcp => "tcp",
+            TurnTransport::Tls => "tls",
+        })
+    }
+}
+
+/// A parsed `turn:`/`turns:` URL. The host is kept for TLS SNI and certificate
+/// verification, which need the name rather than the resolved address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnUrl {
+    pub transport: TurnTransport,
+    pub host: String,
+    pub port: u16,
+}
+
+impl TurnUrl {
+    /// Parse `turn:tcp`, `turn:udp`, `turns:` and their default ports. `None`
+    /// means the URL is not a usable TURN URL (a `stun:`/`host` URL, an
+    /// unsupported transport, or a missing host).
+    pub fn parse(url: &str) -> Option<TurnUrl> {
+        let (tls, rest) = if let Some(rest) = url.strip_prefix("turns:") {
+            (true, rest)
+        } else if let Some(rest) = url.strip_prefix("turn:") {
+            (false, rest)
+        } else {
+            return None;
+        };
+        let rest = rest.trim_start_matches("//");
+        let (authority, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let (host, port) = split_authority(authority);
+        if host.is_empty() {
+            return None;
+        }
+
+        // The scheme picks the default; `?transport=` may only select a
+        // transport the scheme allows. `turns:` is TLS over TCP by definition
+        // (DTLS is out of scope), so `transport=udp` is not usable.
+        let mut transport = if tls {
+            TurnTransport::Tls
+        } else {
+            TurnTransport::Udp
+        };
+        for part in query.split('&').filter(|part| !part.is_empty()) {
+            let (key, value) = part.split_once('=').unwrap_or((part, ""));
+            if !key.eq_ignore_ascii_case("transport") {
+                continue;
+            }
+            let value = value.trim().to_ascii_lowercase();
+            transport = match (tls, value.as_str()) {
+                (true, "tcp") => TurnTransport::Tls,
+                (false, "udp") => TurnTransport::Udp,
+                (false, "tcp") => TurnTransport::Tcp,
+                _ => return None,
+            };
+        }
+
+        let port = port.unwrap_or(if tls { 5349 } else { 3478 });
+        Some(TurnUrl {
+            transport,
+            host,
+            port,
+        })
+    }
+}
+
+/// Split a URL authority into host and optional port, with IPv6 literals in
+/// brackets. An unbracketed value with several colons is taken as a bare IPv6
+/// address with no port.
+fn split_authority(value: &str) -> (String, Option<u16>) {
+    if let Some(rest) = value.strip_prefix('[') {
+        if let Some((host, tail)) = rest.split_once(']') {
+            let port = tail.strip_prefix(':').and_then(|port| port.parse().ok());
+            return (host.to_string(), port);
+        }
+        return (value.trim_matches(['[', ']']).to_string(), None);
+    }
+    if value.matches(':').count() > 1 {
+        return (value.to_string(), None);
+    }
+    match value.rsplit_once(':') {
+        Some((host, port)) => match port.parse() {
+            Ok(port) => (host.to_string(), Some(port)),
+            Err(_) => (value.to_string(), None),
+        },
+        None => (value.to_string(), None),
+    }
+}
+
 /// One TURN server plus the long-term credentials the room handed out.
 #[derive(Clone)]
 pub struct TurnConfig {
     pub server: SocketAddr,
     pub username: String,
     pub credential: String,
+    /// Client-server transport, from the URL.
+    pub transport: TurnTransport,
+    /// TLS name to verify (SNI): the URL host. Falls back to the server IP.
+    pub server_name: Option<String>,
+    /// Accept any certificate. Test/dev only; off by default.
+    pub insecure: bool,
+    /// Extra PEM trust anchors, e.g. a private switch CA. Empty uses the
+    /// platform store.
+    pub tls_roots: Vec<Vec<u8>>,
+}
+
+impl TurnConfig {
+    /// A plain UDP config for `server`.
+    pub fn new(
+        server: SocketAddr,
+        username: impl Into<String>,
+        credential: impl Into<String>,
+    ) -> Self {
+        TurnConfig {
+            server,
+            username: username.into(),
+            credential: credential.into(),
+            transport: TurnTransport::Udp,
+            server_name: None,
+            insecure: false,
+            tls_roots: Vec::new(),
+        }
+    }
+
+    fn tls_name(&self) -> String {
+        self.server_name
+            .clone()
+            .unwrap_or_else(|| self.server.ip().to_string())
+    }
 }
 
 impl fmt::Debug for TurnConfig {
@@ -74,6 +228,7 @@ impl fmt::Debug for TurnConfig {
         // Never print the credentials.
         f.debug_struct("TurnConfig")
             .field("server", &self.server)
+            .field("transport", &self.transport)
             .finish_non_exhaustive()
     }
 }
@@ -392,6 +547,26 @@ pub fn decode_channel_data(bytes: &[u8]) -> Option<(u16, &[u8])> {
     Some((channel, &bytes[4..4 + length]))
 }
 
+/// The length of one frame on a TURN stream (TCP or TLS), given at least its
+/// first four bytes. A STUN message is `20 + header length`; ChannelData over a
+/// stream always carries its length and is padded to a multiple of four
+/// (RFC 8656 §12.5). The two are told apart by the first two bits: a STUN
+/// message type begins `00`, a channel number begins `01`.
+pub fn frame_length(head: &[u8]) -> Option<usize> {
+    if head.len() < 4 {
+        return None;
+    }
+    let first = u16::from_be_bytes([head[0], head[1]]);
+    let length = u16::from_be_bytes([head[2], head[3]]) as usize;
+    if (0x4000..=0x7FFF).contains(&first) {
+        Some(4 + ((length + 3) & !3))
+    } else if first & 0xC000 == 0 {
+        Some(20 + length)
+    } else {
+        None
+    }
+}
+
 static TRANSACTION_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 fn new_transaction() -> [u8; 12] {
@@ -416,10 +591,155 @@ fn splitmix64(mut value: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// A readable and writable TURN connection: a plain TCP socket or a TLS stream.
+/// Both are used one operation at a time, so no split is needed.
+trait ByteStream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> ByteStream for T {}
+
+/// A stream connection and the bytes of a frame not yet consumed. Partial
+/// frames survive an interrupted read, so a cancelled `recv_message` (the run
+/// loop selects on it) loses nothing.
+struct StreamConnection {
+    stream: Box<dyn ByteStream>,
+    pending: Vec<u8>,
+}
+
+impl StreamConnection {
+    fn new<S>(stream: S) -> Self
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        StreamConnection {
+            stream: Box::new(stream),
+            pending: Vec::new(),
+        }
+    }
+
+    /// Read one complete frame into `out`.
+    async fn next_frame(&mut self, out: &mut Vec<u8>) -> Result<(), TurnError> {
+        let mut chunk = [0u8; 4096];
+        loop {
+            if self.pending.len() >= 4 {
+                let length = frame_length(&self.pending)
+                    .ok_or_else(|| TurnError::Protocol("not a STUN or ChannelData frame".into()))?;
+                if self.pending.len() >= length {
+                    out.clear();
+                    out.extend_from_slice(&self.pending[..length]);
+                    self.pending.drain(..length);
+                    return Ok(());
+                }
+            }
+            let read = self
+                .stream
+                .read(&mut chunk)
+                .await
+                .map_err(|error| TurnError::Io(format!("receive from the relay: {error}")))?;
+            if read == 0 {
+                return Err(TurnError::Io("the relay closed the connection".into()));
+            }
+            self.pending.extend_from_slice(&chunk[..read]);
+            // A frame can be at most 20 + 65535 or 4 + 65535 padded bytes; a
+            // longer buffer means the peer is not speaking TURN.
+            if self.pending.len() > 70_000 {
+                return Err(TurnError::Protocol("stream frame too large".into()));
+            }
+        }
+    }
+
+    async fn write_frame(&mut self, frame: &[u8]) -> Result<(), TurnError> {
+        self.stream
+            .write_all(frame)
+            .await
+            .map_err(|error| TurnError::Io(format!("send to the relay: {error}")))?;
+        self.stream
+            .flush()
+            .await
+            .map_err(|error| TurnError::Io(format!("flush to the relay: {error}")))
+    }
+}
+
+/// The client-server transport: a datagram socket, or one framed stream.
+enum Connection {
+    Udp(UdpSocket),
+    Stream(StreamConnection),
+}
+
+impl Connection {
+    fn is_stream(&self) -> bool {
+        matches!(self, Connection::Stream(_))
+    }
+}
+
+/// Open the client-server connection for `config`.
+async fn establish(
+    config: &TurnConfig,
+    bind: SocketAddr,
+) -> Result<(Connection, SocketAddr), TurnError> {
+    match config.transport {
+        TurnTransport::Udp => {
+            let socket = UdpSocket::bind(bind)
+                .await
+                .map_err(|error| TurnError::Io(format!("bind {bind}: {error}")))?;
+            let local = socket
+                .local_addr()
+                .map_err(|error| TurnError::Io(format!("local address: {error}")))?;
+            Ok((Connection::Udp(socket), local))
+        }
+        TurnTransport::Tcp | TurnTransport::Tls => {
+            let tcp = TcpStream::connect(config.server).await.map_err(|error| {
+                TurnError::Io(format!(
+                    "connect {} over {}: {error}",
+                    config.server, config.transport
+                ))
+            })?;
+            // TURN control exchanges are request/response; do not let Nagle
+            // delay a small allocation or bind.
+            let _ = tcp.set_nodelay(true);
+            let local = tcp
+                .local_addr()
+                .map_err(|error| TurnError::Io(format!("local address: {error}")))?;
+            if config.transport == TurnTransport::Tls {
+                let connector = tls_connector(config)?;
+                let stream = connector
+                    .connect(&config.tls_name(), tcp)
+                    .await
+                    .map_err(|error| {
+                        // The native TLS error names the certificate problem, never
+                        // the TURN credential.
+                        TurnError::Io(format!("TLS handshake with {}: {error}", config.server))
+                    })?;
+                Ok((Connection::Stream(StreamConnection::new(stream)), local))
+            } else {
+                Ok((Connection::Stream(StreamConnection::new(tcp)), local))
+            }
+        }
+    }
+}
+
+/// Build the TLS connector: the platform roots (and any configured PEM
+/// anchors), with hostname and chain verification unless `insecure` is set.
+fn tls_connector(config: &TurnConfig) -> Result<tokio_native_tls::TlsConnector, TurnError> {
+    let mut builder = native_tls::TlsConnector::builder();
+    if config.insecure {
+        builder.danger_accept_invalid_certs(true);
+        builder.danger_accept_invalid_hostnames(true);
+    }
+    for pem in &config.tls_roots {
+        let certificate = native_tls::Certificate::from_pem(pem)
+            .map_err(|error| TurnError::Protocol(format!("TURN TLS trust anchor: {error}")))?;
+        builder.add_root_certificate(certificate);
+    }
+    builder
+        .build()
+        .map(tokio_native_tls::TlsConnector::from)
+        .map_err(|error| TurnError::Protocol(format!("TURN TLS setup: {error}")))
+}
+
 /// An allocated TURN relay and its client state.
 pub struct TurnClient {
-    socket: UdpSocket,
+    connection: Connection,
     server: SocketAddr,
+    transport: TurnTransport,
     username: String,
     credential: String,
     realm: String,
@@ -436,17 +756,15 @@ pub struct TurnClient {
 }
 
 impl TurnClient {
-    /// Allocate a relay at `config.server`, binding the client socket to `bind`.
+    /// Allocate a relay at `config.server`, binding the client socket to `bind`
+    /// for UDP. A TCP/TLS connection chooses its own local endpoint, so `bind`
+    /// is ignored there.
     pub async fn allocate(config: &TurnConfig, bind: SocketAddr) -> Result<TurnClient, TurnError> {
-        let socket = UdpSocket::bind(bind)
-            .await
-            .map_err(|error| TurnError::Io(format!("bind {bind}: {error}")))?;
-        let local = socket
-            .local_addr()
-            .map_err(|error| TurnError::Io(format!("local address: {error}")))?;
+        let (connection, local) = establish(config, bind).await?;
         let mut client = TurnClient {
-            socket,
+            connection,
             server: config.server,
+            transport: config.transport,
             username: config.username.clone(),
             credential: config.credential.clone(),
             realm: String::new(),
@@ -515,9 +833,9 @@ impl TurnClient {
         self.relay_addr
     }
 
-    /// The socket that carries the TURN control and relay traffic.
-    pub fn socket(&self) -> &UdpSocket {
-        &self.socket
+    /// The client-server transport this allocation uses.
+    pub fn transport(&self) -> TurnTransport {
+        self.transport
     }
 
     /// Install a permission and bind a channel for `peer`, once.
@@ -555,7 +873,7 @@ impl TurnClient {
 
     /// Wrap `payload` for `peer`: ChannelData when a channel is bound, otherwise
     /// a Send indication (which still needs a permission, created above).
-    pub async fn relay(&self, peer: SocketAddr, payload: &[u8]) -> Result<(), TurnError> {
+    pub async fn relay(&mut self, peer: SocketAddr, payload: &[u8]) -> Result<(), TurnError> {
         let datagram = match self.peer_channels.get(&peer).copied() {
             Some(channel) => encode_channel_data(channel, payload),
             None => {
@@ -576,11 +894,38 @@ impl TurnClient {
                 .encode(None)
             }
         };
-        self.socket
-            .send_to(&datagram, self.server)
-            .await
-            .map_err(|error| TurnError::Io(format!("send to the relay: {error}")))?;
-        Ok(())
+        self.send_message(&datagram).await
+    }
+
+    /// Wait for one message from the TURN server: a whole datagram over UDP, or
+    /// one complete STUN/ChannelData frame over TCP or TLS. The bytes are written
+    /// into `out` so the caller can reuse its buffer across run-loop turns.
+    pub async fn recv_message(&mut self, out: &mut Vec<u8>) -> Result<(), TurnError> {
+        match &mut self.connection {
+            Connection::Udp(socket) => {
+                if out.len() < 2048 {
+                    out.resize(2048, 0);
+                }
+                let (length, _) = socket
+                    .recv_from(out.as_mut_slice())
+                    .await
+                    .map_err(|error| TurnError::Io(format!("receive from the relay: {error}")))?;
+                out.truncate(length);
+                Ok(())
+            }
+            Connection::Stream(stream) => stream.next_frame(out).await,
+        }
+    }
+
+    async fn send_message(&mut self, datagram: &[u8]) -> Result<(), TurnError> {
+        match &mut self.connection {
+            Connection::Udp(socket) => socket
+                .send_to(datagram, self.server)
+                .await
+                .map(|_| ())
+                .map_err(|error| TurnError::Io(format!("send to the relay: {error}"))),
+            Connection::Stream(stream) => stream.write_frame(datagram).await,
+        }
     }
 
     /// Unwrap a datagram from the TURN server when it carries peer traffic.
@@ -759,11 +1104,11 @@ impl TurnClient {
             attrs,
         }
         .encode(key);
-        for _ in 0..2 {
-            self.socket
-                .send_to(&datagram, self.server)
-                .await
-                .map_err(|error| TurnError::Io(format!("send to the relay: {error}")))?;
+        // UDP may lose a request; a stream already retransmits at TCP/TLS, so
+        // resending there would only duplicate the transaction.
+        let attempts = if self.connection.is_stream() { 1 } else { 2 };
+        for _ in 0..attempts {
+            self.send_message(&datagram).await?;
             if let Some(response) = self.await_response(&transaction, timeout).await? {
                 if let Some(nonce) = response.attr_str(ATTR_NONCE) {
                     self.nonce = nonce;
@@ -780,29 +1125,28 @@ impl TurnClient {
         timeout: Duration,
     ) -> Result<Option<Message>, TurnError> {
         let deadline = Instant::now() + timeout;
-        let mut buffer = vec![0u8; 2048];
+        let mut buffer = Vec::with_capacity(2048);
         loop {
             let now = Instant::now();
             if now >= deadline {
                 return Ok(None);
             }
             let wait = deadline - now;
-            match tokio::time::timeout(wait, self.socket.recv_from(&mut buffer)).await {
+            match tokio::time::timeout(wait, self.recv_message(&mut buffer)).await {
                 Err(_) => return Ok(None),
-                Ok(Err(error)) => {
-                    return Err(TurnError::Io(format!("receive from the relay: {error}")));
-                }
-                Ok(Ok((length, _source))) => {
-                    let datagram = &buffer[..length];
-                    if let Ok(message) = Message::parse(datagram) {
+                Ok(Err(error)) => return Err(error),
+                Ok(Ok(())) => {
+                    if let Ok(message) = Message::parse(&buffer) {
                         if message.transaction == *transaction
                             && (message.class == CLASS_SUCCESS || message.class == CLASS_ERROR)
                         {
                             return Ok(Some(message));
                         }
                     }
+                    // Peer traffic that arrived during the exchange is replayed
+                    // into str0m by the caller's `take_pending`.
                     if self.pending.len() < MAX_PENDING {
-                        self.pending.push(datagram.to_vec());
+                        self.pending.push(buffer.clone());
                     }
                 }
             }
@@ -1025,8 +1369,100 @@ mod tests {
 
     #[test]
     fn requested_transport_is_udp() {
+        // The relay to peers stays UDP even when the client-server path is TCP
+        // or TLS.
         let attrs = build_attrs(vec![requested_transport()], &[0u8; 12]);
         assert_eq!(attrs, vec![(ATTR_REQUESTED_TRANSPORT, vec![17, 0, 0, 0])]);
+    }
+
+    #[test]
+    fn turn_urls_select_the_client_server_transport() {
+        let udp = TurnUrl::parse("turn:relay.example:3478").expect("udp");
+        assert_eq!(udp.transport, TurnTransport::Udp);
+        assert_eq!(udp.host, "relay.example");
+        assert_eq!(udp.port, 3478);
+
+        assert_eq!(
+            TurnUrl::parse("turn:relay.example?transport=tcp")
+                .expect("tcp")
+                .transport,
+            TurnTransport::Tcp
+        );
+        assert_eq!(
+            TurnUrl::parse("turn:relay.example:3478?transport=udp")
+                .expect("udp")
+                .transport,
+            TurnTransport::Udp
+        );
+
+        let tls = TurnUrl::parse("turns:relay.example").expect("tls");
+        assert_eq!(tls.transport, TurnTransport::Tls);
+        assert_eq!(tls.port, 5349);
+        assert_eq!(
+            TurnUrl::parse("turns:relay.example:5349?transport=tcp")
+                .expect("tls tcp")
+                .transport,
+            TurnTransport::Tls
+        );
+
+        // A bracketed IPv6 literal keeps its host and may omit the port.
+        let v6 = TurnUrl::parse("turn:[2001:db8::1]:3479").expect("ipv6");
+        assert_eq!(v6.host, "2001:db8::1");
+        assert_eq!(v6.port, 3479);
+        assert_eq!(
+            TurnUrl::parse("turn:[2001:db8::1]")
+                .expect("ipv6 default")
+                .port,
+            3478
+        );
+
+        // Not TURN, an unsupported transport, or DTLS (`turns:` + udp).
+        assert!(TurnUrl::parse("stun:relay.example:3478").is_none());
+        assert!(TurnUrl::parse("turn:relay.example?transport=tls").is_none());
+        assert!(TurnUrl::parse("turns:relay.example?transport=udp").is_none());
+        assert!(TurnUrl::parse("turn:").is_none());
+        assert!(TurnUrl::parse("turn:?transport=tcp").is_none());
+    }
+
+    #[test]
+    fn stream_frames_are_length_prefixed() {
+        // A STUN message is framed by its header length.
+        let request = Message {
+            method: METHOD_ALLOCATE,
+            class: CLASS_REQUEST,
+            transaction: [0u8; 12],
+            attrs: vec![(ATTR_USERNAME, b"user".to_vec())],
+        }
+        .encode(None);
+        assert_eq!(request.len(), 28);
+        assert_eq!(frame_length(&request[..4]), Some(28));
+        assert_eq!(frame_length(&request), Some(28));
+
+        // ChannelData over a stream carries its length and is padded to four.
+        let channel = encode_channel_data(0x4001, b"hello");
+        assert_eq!(channel.len(), 12);
+        assert_eq!(frame_length(&channel[..4]), Some(12));
+        let channel = encode_channel_data(0x4001, b"four");
+        assert_eq!(channel.len(), 8);
+        assert_eq!(frame_length(&channel[..4]), Some(8));
+
+        assert_eq!(frame_length(&[0x00, 0x03]), None);
+        assert_eq!(frame_length(&[0xc0, 0x00, 0, 0]), None);
+    }
+
+    #[test]
+    fn config_debug_hides_credentials() {
+        let mut config = TurnConfig::new(
+            "192.0.2.1:3478".parse().expect("address"),
+            "a-user",
+            "a-secret",
+        );
+        config.transport = TurnTransport::Tls;
+        let text = format!("{config:?}");
+        assert!(text.contains("192.0.2.1:3478"));
+        assert!(text.contains("Tls"), "{text}");
+        assert!(!text.contains("a-user"), "{text}");
+        assert!(!text.contains("a-secret"), "{text}");
     }
 
     #[test]
