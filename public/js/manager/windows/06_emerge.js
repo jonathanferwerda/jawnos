@@ -1945,14 +1945,26 @@ function jawnosEmergePreviewSweepStart() {
 }
 
 // Warm the two things a press must not pay for: the scoped stylesheet and the
-// snapshots kept from the last run. Both are idle work - the sheet is serialised
-// once and the stored windows are parsed once.
+// snapshots kept from the last run. The sheet is serialised once and the sweep
+// starts at idle, but the stored pictures are read as soon as this part is
+// parsed: a version bump reloads the page, and a press in the first seconds must
+// not find the map empty and fall back to the skeleton.
 (function () {
-	if (typeof document == 'undefined' || !document.addEventListener) { return; }
+	if (typeof document == 'undefined') { return; }
+	var started = false;
+	var load = function () {
+		if (started) { return; }
+		started = true;
+		try { jawnosEmergePreviewLoad(); } catch (e) {}
+	};
+	// the body carries the theme signature the store is scoped by; it exists by
+	// the time this part is parsed, but a future move to the head waits for it
+	if (document.body) { load(); }
+	if (!document.addEventListener) { return; }
 	document.addEventListener('DOMContentLoaded', function () {
+		load();
 		var warm = function () {
 			try { jawnosEmergePreviewSheet(); } catch (e) {}
-			try { jawnosEmergePreviewLoad(); } catch (e) {}
 			try { jawnosEmergePreviewSweepStart(); } catch (e) {}
 		};
 		if (typeof requestIdleCallback == 'function') { requestIdleCallback(function () { warm(); }, { timeout: 4000 }); }
