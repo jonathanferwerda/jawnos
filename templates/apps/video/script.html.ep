@@ -188,7 +188,6 @@
 					var idle = (mouse.lastX == mouse.x && mouse.lastY == mouse.y);
 					var el = document.elementsFromPoint(mouse.x,mouse.y);	
 					var seen = 0;
-					$('#<%= $id %>, #<%= $miss %>_container').css({'cursor': 'none'});
 					$.each(el, function(i,v) {
 						if (<% if ($id eq 'video') { %> $(v).attr('id') == 'interface' || <% } %> $(v).attr('id') == '<%= $miss %>_controls' || $(v).attr('id') == '<%= $miss %>_tools_panel' || $(v).attr('id') == '<%= $miss %>_chapters') {
 							// the chrome itself: the interface, the player bar, the tools panel
@@ -201,13 +200,16 @@
 						else if ($(v).attr('id') == '<%= $id %>' && seen == 0) {
 							if (idle &&  $(v).attr('id') != '<%= $miss %>_controls') {
 								seen = 0;
-								$('#<%= $id %>, #<%= $miss %>_container').css({'cursor': 'none'});
 							}
 							else {
 								seen = 1;
 							}
 						}
 					});
+					// The pointer is a tool only while the chrome is on screen: over the
+					// chrome it stays, and it leaves with the bars. The interface is only
+					// ever given the default pointer (it hides with the bars), so it can
+					// never keep a stale "none" to hide the cursor when it comes back.
 					if (seen == 0) {
 						<% if ($source eq 'music') { %>
 							musicChromeHide($('#<%= $miss %>_controls'));
@@ -218,7 +220,12 @@
 								$('#interface').fadeOut('slow'); 
 							<% } %>
 						<% } %>
+						$('#<%= $id %>, #<%= $miss %>_container').css({'cursor': 'none'});
 						clearInterval(<%= $miss %>Tools['toolbarTimeout']);
+					}
+					else {
+						$('#<%= $id %>, #<%= $miss %>_container<% if ($source eq 'music') { %>, #interface<% } %>')
+							.css({'cursor': 'var(--jawnos-cursor-default, auto)'});
 					}
 				}
 				else {
