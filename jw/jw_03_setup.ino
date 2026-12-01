@@ -2,6 +2,22 @@
 // The embedded panel posts a compiled .bin here over the LAN and the board reboots
 // into it. The board has to have this in it once (flashed over USB); after that the
 // panel can replace the firmware whenever there is a new build.
+//
+// The WebServer reads an upload one byte at a time and gives up after its 5 s
+// client timeout. With the default modem sleep the radio stops draining the
+// socket long enough to trip that timeout, so an image larger than the socket
+// buffer could never be OTA'd. Quiet the sleep for the transfer only and put the
+// mode the watch had back afterwards: it runs on a battery.
+static wifi_ps_type_t ota_saved_ps = WIFI_PS_MIN_MODEM;
+static bool ota_ps_quiet = false;
+
+static void ota_sleep_restore() {
+  if (ota_ps_quiet) {
+    ota_ps_quiet = false;
+    WiFi.setSleep(ota_saved_ps);
+  }
+}
+
 void ota_upload() {
   HTTPUpload &upload = server.upload();
   if (upload.status == UPLOAD_FILE_START) {
@@ -13,6 +29,9 @@ void ota_upload() {
       return;
     }
     Serial.println("ota: " + upload.filename);
+    ota_saved_ps = WiFi.getSleep();
+    ota_ps_quiet = true;
+    WiFi.setSleep(WIFI_PS_NONE);
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
       Update.printError(Serial);
     }
@@ -29,6 +48,10 @@ void ota_upload() {
     else {
       Update.printError(Serial);
     }
+    ota_sleep_restore();
+  }
+  else if (upload.status == UPLOAD_FILE_ABORTED) {
+    ota_sleep_restore();
   }
 }
 
