@@ -166,6 +166,32 @@ my $roster = [
 		'a named machine is placed even when its row lost the key');
 }
 
+# db_select hands its readers the Mojo collection the query result makes, not a
+# bare arrayref: ref() names the class, so the roster read must place a machine
+# through the shape the live results produce, not only the shape a mock made.
+{
+	require Mojo::Collection;
+	no warnings 'redefine';
+	local *subs::db_select = sub {
+		my ($table, $fields, $where) = @_;
+		return FakeQuery->new(Mojo::Collection->new) unless $table eq 'remote_machines';
+		my @rows = @{$roster};
+		if ($where && defined $where->{'signatorial'}) {
+			@rows = grep { ($_->{'signatorial'} || '') eq $where->{'signatorial'} } @rows;
+		}
+		return FakeQuery->new(scalar Mojo::Collection->new(@rows));
+	};
+	ok(Manager::dingaling_known_machine($bare, '100.64.0.1'),
+		'the collection a live db_select returns still places a row by tailnet address');
+	ok(Manager::dingaling_known_machine($bare, '192.168.1.147'),
+		'...by LAN address too');
+	ok(!Manager::dingaling_known_machine($bare, '203.0.113.9'),
+		'and the live shape still refuses an address no row knows');
+	my $peer_session_live = FakeController->new(session => { peer => '1', peer_signatorial => 'table-sig' });
+	ok(Manager::dingaling_known_machine($peer_session_live, '127.0.0.1'),
+		'...and a peer session still resolves its row');
+}
+
 # The gate has to answer with the proof, not only with the cookie, and place a
 # roster machine when the proof is missing.
 my $source = do {

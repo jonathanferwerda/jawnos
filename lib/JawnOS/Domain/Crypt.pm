@@ -666,7 +666,10 @@ sub peer_machine_for_address {
 	my $want = $norm->($address);
 	return undef unless length $want;
 	my $rows = eval { &db_select('remote_machines')->hashes } || [];
-	return undef unless ref $rows eq 'ARRAY';
+	# db_select's ->hashes is a Mojo collection, not a bare arrayref: ref() names
+	# the class, so ref-eq-ARRAY here made the by-address placement dead. The
+	# reftype check peer_roster_row_in uses accepts either shape.
+	return undef unless ref($rows) && reftype($rows) eq 'ARRAY';
 	# The hub's mirror copies are candidates in their own right, and they also
 	# carry the key a direct row can lose.
 	my (@candidates, %mirror_key);
