@@ -158,6 +158,25 @@
 						    ticket thread when one is open in their name, else their phone %>
 						<img app="<%= $a %>" uuid="<%= $ticket_uuid_by_name{lc($a)} || '' %>" phone="<%= $appts->{$a}->{'setting'}->{'phone'} || '' %>" class="little_thumb app_act chat_launcher" src="<%= &subs::icon_path('phone_sms', '/images/make believe/phone_sms.png') %>" hint="Chat">
 					<% } %>
+					<span class="remote_access_control" app="<%= $a %>">
+						<button type="button" class="remote_access_launcher" app="<%= $a %>" hint="<%= &subs::ui('Remote access') %>"><%= &subs::ui('Remote access') %></button>
+						<div class="remote_access_panel" app="<%= $a %>" hidden>
+							<div class="remote_access_row">
+								<button type="button" class="remote_access_generate" app="<%= $a %>" hint="<%= &subs::ui('Generate code') %>"><%= &subs::ui('Generate code') %></button>
+							</div>
+							<div class="remote_access_row">
+								<input type="text" class="remote_access_code" app="<%= $a %>" readonly spellcheck="false" autocapitalize="characters" aria-label="<%= &subs::ui('Remote access code') %>">
+								<button type="button" class="remote_access_copy" app="<%= $a %>" hint="<%= &subs::ui('Copy code') %>"><%= &subs::ui('Copy') %></button>
+								<button type="button" class="remote_access_speak" app="<%= $a %>" hint="<%= &subs::ui('Read aloud') %>"><%= &subs::ui('Read aloud') %></button>
+							</div>
+							<div class="remote_access_note"><%= &subs::ui('Nothing is shared until you confirm.') %></div>
+							<div class="remote_access_waiting">
+								<div class="remote_access_waiting_label"><%= &subs::ui('Waiting') %></div>
+								<div class="remote_access_list" app="<%= $a %>"></div>
+								<div class="remote_access_status" app="<%= $a %>" role="status" aria-live="polite"></div>
+							</div>
+						</div>
+					</span>
 				</div>
 			<% } %>
 			<div class="main_inputs_row" app="<%= $a %>">

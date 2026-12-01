@@ -385,6 +385,26 @@ html, body {
 /* the tools on a stored appointment row: inline buttons that wrap on a phone
    instead of the invalid table cells they used to be */
 .appointment_detail_button { display: inline-block; vertical-align: middle; }
+/* the appointment Connect group's Remote access panel: an eight-character code
+   with Copy and Read aloud, and the waiting sessions with Confirm. Nothing is
+   shared until Confirm. */
+.remote_access_control { display: inline-block; vertical-align: middle; }
+.remote_access_launcher { font: inherit; font-size: 12px; padding: 4px 9px; cursor: var(--jawnos-cursor-pointer, pointer); color: inherit; border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .4); background: var(--panel); }
+.remote_access_launcher:hover { background: var(--line); }
+.remote_access_panel { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .55); background: var(--panel); }
+.remote_access_panel[hidden] { display: none !important; }
+.remote_access_row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.remote_access_panel button { font: inherit; font-size: 12px; padding: 4px 9px; cursor: var(--jawnos-cursor-pointer, pointer); color: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.remote_access_panel button:hover { background: var(--line); }
+.remote_access_panel button[disabled] { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
+.remote_access_code { flex: 1 1 140px; min-width: 0; font-family: var(--mono-font, monospace); font-size: 16px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; text-align: center; padding: 4px 7px; color: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.remote_access_note { font-size: 11px; opacity: .7; line-height: 1.4; }
+.remote_access_waiting_label { font-size: 11px; opacity: .7; text-transform: uppercase; letter-spacing: .04em; }
+.remote_access_list { display: flex; flex-direction: column; gap: 4px; }
+.remote_access_item { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.remote_access_item_label { font-size: 12px; overflow-wrap: anywhere; }
+.remote_access_empty { font-size: 11px; opacity: .6; }
+.remote_access_status { font-size: 11px; opacity: .75; min-height: 1.2em; }
 #appointment_wrapper { bottom: 0px; position: fixed; overflow:scroll; width: 100%; right: 0px;} 
 .appointment_name { background-color: var(--panel);font-size: 20px; text-align: center; top:0px; border-width: 1px; border: solid; border-color: var(--line); border-radius: var(--jawnos-corner, 10px);}
 .appointment_header { vertical-align:top; text-align: left; float: left; }

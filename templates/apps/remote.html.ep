@@ -25,7 +25,7 @@
 	.remote_viewer_note { font-size:11px; opacity:.7; line-height:1.45; }
 	.remote_viewer_log { font-family:var(--mono-font, monospace); font-size:11px; opacity:.7; white-space:pre-wrap; max-height:90px; overflow-y:auto; }
 </style>
-<div id="remote_viewer_app" class="remote_viewer_app">
+<div id="remote_viewer_app" class="remote_viewer_app" data-remote-ws="<%= $remote_ws || '' %>" data-remote-grant="<%= $remote_grant || '' %>" data-remote-revoke="<%= $remote_revoke_id || '' %>">
 	<div class="remote_viewer_bar">
 		<div class="remote_viewer_title"><%= &subs::ui('Remote screen') %></div>
 		<div class="remote_viewer_field">
@@ -45,9 +45,9 @@
 
 	<div class="remote_viewer_field">
 		<span><%= &subs::ui('Address') %></span>
-		<input type="text" id="remote_ws_url" placeholder="ws://127.0.0.1:…" autocomplete="off" autocapitalize="off" spellcheck="false">
+		<input type="text" id="remote_ws_url" placeholder="ws://127.0.0.1:…" autocomplete="off" autocapitalize="off" spellcheck="false" value="<%= $remote_ws || '' %>">
 		<span><%= &subs::ui('Grant') %></span>
-		<input type="text" id="remote_grant" placeholder="<%= &subs::ui('optional') %>" autocomplete="off" autocapitalize="off" spellcheck="false">
+		<input type="text" id="remote_grant" placeholder="<%= &subs::ui('optional') %>" autocomplete="off" autocapitalize="off" spellcheck="false" value="<%= $remote_grant || '' %>">
 		<button type="button" id="remote_connect" class="remote_viewer_button" hint="<%= &subs::ui('Connect this viewer to a WebSocket address and grant') %>"><%= &subs::ui('Connect') %></button>
 	</div>
 

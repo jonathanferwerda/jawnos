@@ -12,6 +12,7 @@
      10_appointment_edit.js       - the appointment edit form and details/measures grabbers
      11_lock_session.js          - lock session, leave, the remote manager windows and the cache
      12_cards.js                 - the Cards app: deck chooser, solitaire, mahjong, tarot picker
+     13_remote_access.js         - the appointment Connect group's Remote access code, waiting list and Confirm
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 var nfc = {

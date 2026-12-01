@@ -630,6 +630,26 @@
 		});
 	}
 
+	// The page opened by a confirmed Remote access carries its room socket, grant
+	// and revoke id as data attributes. Connect without asking the operator to
+	// press anything: the Confirm they already pressed is the consent. A page
+	// without them is the ordinary viewer and stays idle.
+	function startFromPage() {
+		var app = byId('remote_viewer_app');
+		if (!app) { return; }
+		var ws = app.getAttribute('data-remote-ws') || '';
+		if (!ws) { return; }
+		var grant = app.getAttribute('data-remote-grant') || '';
+		R.revokeId = app.getAttribute('data-remote-revoke') || '';
+		if (window.jawnosRemoteWebrtc && window.jawnosRemoteWebrtc.start) {
+			note(T('The switch is the rendezvous; the desktop rides a WebRTC data channel.'));
+			R.webrtc = window.jawnosRemoteWebrtc.start({ viewer_ws: ws, grant: grant, jti: '' }, viewerApi);
+		}
+		else {
+			connect(ws + (grant && ws.indexOf('grant=') === -1 ? (ws.indexOf('?') === -1 ? '?' : '&') + 'grant=' + encodeURIComponent(grant) : ''), 'switch');
+		}
+	}
+
 	function copyField(id) {
 		var el = byId(id);
 		if (!el) { return; }
@@ -752,5 +772,6 @@
 	$(function () {
 		bind();
 		setStatus(T('Not connected. Start a session, or connect to a local test address.'));
+		startFromPage();
 	});
 })();

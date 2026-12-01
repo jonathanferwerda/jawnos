@@ -54,6 +54,12 @@ sub routes {
 	[9301, 'get', '/manager/remote', 'action_9301'],
 	[9302, 'post', '/manager/remote/start', 'action_9302'],
 	[9306, 'post', '/manager/remote/revoke', 'action_9306'],
+	# Remote access from an appointment: mint an 8-character code the customer
+	# types at the customer site, list the waiting sessions, and confirm one so
+	# the House joins the room and the screen appears.
+	[9307, 'post', '/manager/remote_access/generate', 'action_9307'],
+	[9308, 'get', '/manager/remote_access/pending', 'action_9308'],
+	[9309, 'post', '/manager/remote_access/confirm', 'action_9309'],
 	[9303, 'websocket', '/manager/remote/ws', 'action_9303'],
 	# The public, code-gated invite the customer's launcher redeems for a switch
 	# room and one-use pass. It sits outside /manager because the customer has no
