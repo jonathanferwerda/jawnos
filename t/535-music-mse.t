@@ -1113,6 +1113,19 @@ if (msSeek) {
 is(msSeek && msSeek.sb && msSeek.sb.timestampOffset, 30,
 	'primary seek: the fresh SourceBuffer is shifted to the target');
 is(primaryOverlay.currentTime, 30, 'primary seek: the picture parks at the target, not 0');
+// The parked #video has no source, so its paused state cannot release the
+// overlay; the play intent set at load/play must. An appended fragment anchors
+// the primary picture and the intent starts it.
+music_video_want_play = 1;
+engineAvi.message(new ArrayBuffer(4));
+if (msSeek && msSeek.sb) {
+	msSeek.sb.updating = false;
+	msSeek.sb.dispatch('updateend');
+}
+flushRAF();
+ok(music_video_mse.anchored, 'primary anchor: the first fragment anchors the picture');
+ok(primaryOverlay.paused === false, 'primary anchor: the play intent starts the overlay');
+music_video_want_play = 0;
 music_video.local_engine = 'compat';
 
 // Probe before metadata: the start waits, then fires once when the sound reports

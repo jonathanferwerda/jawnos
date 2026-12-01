@@ -87,6 +87,24 @@ like($js, qr/if \(browser_av\) \{ m\.primary = false; musicVideoMseRequestStart\
 like($js, qr/if \(full_play \|\| browser_av\) \{ m\.primary = false; musicVideoMseRequestStart\(\); return; \}/,
 	'Engine keeps the browser sound where it can play the file');
 
+# --- the engine-only primary load (no source on the parked element) --------
+ok(index($js, 'var engine_primary_load = !!(') >= 0,
+	'mediaMaker computes the engine-primary load');
+ok(index($js, '&& musicEngineOnlyFile(file)') >= 0,
+	'from an engine-only file');
+ok(index($js, "tree.sound.removeAttribute('src')") >= 0,
+	'the parked #video source is cleared instead of loading the AVI/MPG');
+ok(index($js, 'if (music_video_mse && music_video_mse.active && music_video_mse.primary) { return; }') >= 0,
+	'the parked element onerror does not tear down the primary overlay');
+ok(index($js, "if (tree.sound.src == '' && !engine_primary)") >= 0,
+	'a blank source in primary does not reload the track');
+ok(index($js, 'if (m.primary && music_video_want_play) {') >= 0,
+	'the primary anchor starts from the play intent');
+ok(index($js, "var blank = !!(v && v.getAttribute && !v.getAttribute('src')") >= 0,
+	'the hello knows a blank parked element');
+ok(index($js, 'tree.sound.start_at) || 0') >= 0,
+	'and sends the requested start when the element is blank');
+
 # --- the transport ----------------------------------------------------------
 like($js, qr/var el = \(typeof musicVideoClockEl == 'function'\) \? \(musicVideoClockEl\(\) \|\| tree\.sound\) : tree\.sound;/,
 	'play drives the clock element');
@@ -96,8 +114,9 @@ like($js, qr/musicVideoClockEl\(\) \|\| \(tree && tree\.sound\).*?el\.duration/s
 	'the wheel seek uses the clock element');
 like($js, qr/var clock = musicVideoClockEl\(\) \|\| tree\.sound;.*?clock\.currentTime/s,
 	'the time display reads the clock element');
-like($js, qr/var reconnect_at = \(m\.seek_target != null\) \? m\.seek_target : \(clock\.currentTime \|\| 0\);.*?time: reconnect_at/s,
+ok(index($js, 'var reconnect_at = (m.seek_target != null)') >= 0,
 	'the reconnect hello carries the recorded seek target, fixing the 2B audio-start limit');
+ok(index($js, 'time: reconnect_at') >= 0, 'the hello sends that start');
 like($js, qr/var v = musicVideoClockEl\(\) \|\| m\.original;/, 'the engine seek reads the clock element');
 like($js, qr/var clock = m\.primary \? m\.overlay : m\.original;/, 'the anchor places the media element');
 

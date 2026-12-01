@@ -4599,7 +4599,20 @@ function mediaMaker(data) {
 					url += '&remote_uuid=' + playing_row.remote_uuid;
 				}
 
-				tree.sound.src = url
+				// An engine-only container (AVI/MPG) in Compatibility or Engine has
+				// the engine overlay as its media. #video must not try to open the
+				// file: its load error fired onerror, which tore the overlay down.
+				// A blank element still answers canPlayType for the probe.
+				var engine_primary_load = !!(playing_row && playing_row.type == 'video'
+					&& musicEngineOnlyFile(file)
+					&& (music_video.local_engine || 'compat') != 'browser');
+				if (engine_primary_load) {
+					try { tree.sound.removeAttribute('src'); } catch (e) {}
+					try { tree.sound.load(); } catch (e) {}
+				}
+				else {
+					tree.sound.src = url
+				}
 				musicVideoStop();
 				if (method != 'benign') { musicBaselineReset(); musicBaselineStart(); }
 				// The previous film's track still holds its cues and its showing mode,
@@ -4875,6 +4888,9 @@ function mediaMaker(data) {
 
 				};
 				tree.sound.onerror = function() {
+					// The engine-primary parked element is not the media; its error must
+					// not stop the overlay that is playing picture and sound.
+					if (music_video_mse && music_video_mse.active && music_video_mse.primary) { return; }
 					musicKeepalive(false);
 					musicVideoStop();
 					musicStreamStop();
@@ -5520,7 +5536,12 @@ $(document).on('click', '.music_file_fetch_home', function () {
 
 function musicPlayToggleLocal() {
 	if (!tree || !tree.sound) { return; }
-	if (tree.sound.src == '') {
+	// In the engine-primary path #video is parked with no source on purpose; an
+	// empty src is not a reason to reload the track into it.
+	var engine_primary = !!(tree.songs && tree.songs[0] && tree.songs[0].type == 'video'
+		&& musicEngineOnlyFile(tree.songs[0].file)
+		&& (music_video.local_engine || 'compat') != 'browser');
+	if (tree.sound.src == '' && !engine_primary) {
 		if (tree.songs && tree.songs[0]) { mediaMaker({ file: tree.songs[0].file }); }
 		return;
 	}
@@ -7664,6 +7685,12 @@ function musicVideoMseAnchor() {
 		try { m.overlay.play(); } catch (e) {}
 		if (!m.primary) { try { m.original.play(); } catch (e) {} }
 	}
+	// Primary: the parked #video has no source, so its paused state says nothing.
+	// The person's play intent releases the overlay; a paused restore leaves it
+	// paused.
+	if (m.primary && music_video_want_play) {
+		try { m.overlay.play(); } catch (e) {}
+	}
 }
 
 function musicVideoMsePause() {
@@ -7980,13 +8007,22 @@ function musicVideoMseConnect() {
 		// target is the true start; the route's begin() seeks the engine there
 		// and the sink restarts its audio at the same second (2B's discontinuity).
 		var clock = musicVideoClockEl() || v;
-		var reconnect_at = (m.seek_target != null) ? m.seek_target : (clock.currentTime || 0);
+		// A blank parked #video has no currentTime to read; the requested start
+		// rides tree.sound.start_at set when the row was opened. Only an
+		// engine-only primary load clears the source, so a normal video keeps
+		// its own clock.
+		var blank = !!(v && v.getAttribute && !v.getAttribute('src')
+			&& (typeof musicEngineOnlyFile == 'function' ? musicEngineOnlyFile(song.file) : false)
+			&& (music_video.local_engine || 'compat') != 'browser');
+		var reconnect_at = (m.seek_target != null)
+			? m.seek_target
+			: (blank ? ((tree && tree.sound && tree.sound.start_at) || 0) : (clock.currentTime || 0));
 		try {
 			ws.send(JSON.stringify({
 				type: 'hello',
 				file: String(song.file || ''),
 				time: reconnect_at,
-				playing: (clock.paused || clock.ended) ? 0 : 1,
+				playing: blank ? (music_video_want_play ? 1 : 0) : ((clock.paused || clock.ended) ? 0 : 1),
 				rate: (clock.playbackRate || 1),
 				width: v.videoWidth || 0,
 				height: v.videoHeight || 0,
