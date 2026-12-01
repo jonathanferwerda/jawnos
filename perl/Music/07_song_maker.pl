@@ -48,8 +48,16 @@ sub music_song_key($f) {
 # from the top (the second row) instead of the track after the one it was
 # playing. The machine is part of the identity so two peers holding the same
 # path are still two tracks.
+# The path is a character string: the walk decodes UTF-8 names (process_file)
+# and a JSON param arrives decoded. Digest::SHA hashes bytes, and handing it a
+# string with a code point above 255 croaks "Wide character in subroutine
+# entry" - which is how a single non-ASCII track name (a curly apostrophe was
+# enough) turned every whole-library render into a 500. Encode to UTF-8 first:
+# it is a no-op on a byte string, so an already-encoded path keeps its hash.
 sub music_track_uuid($remote_uuid, $path) {
-	return substr(sha256_hex(join "\x1f", ($remote_uuid // ''), ($path // '')), 0, 21);
+	my $identity = join "\x1f", ($remote_uuid // ''), ($path // '');
+	utf8::encode($identity);
+	return substr(sha256_hex($identity), 0, 21);
 }
 
 # The picture a card and the theatre draw, as a URL the client can put in src.
