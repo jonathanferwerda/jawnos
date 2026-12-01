@@ -544,6 +544,8 @@
 		if (!r || (!r.agent_ws && !r.pass && !r.session && !r.invite_code)) { box.hidden = true; return; }
 		byId('remote_agent_ws').value = r.agent_ws || '';
 		byId('remote_pass').value = r.pass || r.session || '';
+		var house = byId('remote_house_address');
+		if (house) { house.value = r.house_address || ''; }
 		var invite = byId('remote_invite_code');
 		if (invite) { invite.value = r.invite_code || ''; }
 		R.revokeId = r.revoke_id || '';
@@ -666,6 +668,8 @@
 			connect(url, 'direct');
 		});
 		byId('remote_copy_agent').addEventListener('click', function () { copyField('remote_agent_ws'); });
+		var copyHouse = byId('remote_copy_house');
+		if (copyHouse) { copyHouse.addEventListener('click', function () { copyField('remote_house_address'); }); }
 		byId('remote_copy_pass').addEventListener('click', function () { copyField('remote_pass'); });
 		var copyInvite = byId('remote_copy_invite');
 		if (copyInvite) { copyInvite.addEventListener('click', function () { copyField('remote_invite_code'); }); }
