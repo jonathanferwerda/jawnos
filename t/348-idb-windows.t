@@ -105,6 +105,11 @@ like($store, qr/strip\.css\('min-height', '40px'\)/,
 	'a restored shell keeps the strip reserved inline');
 like($store, qr/restored_walkman\.before\(restored_blank\)/,
 	'and a shell with no strip gets a blank one before the transport row');
+like($store, qr/function jawnosWindowsScopeCompatible\(old_scope, new_scope\)/,
+	'an empty person label is the same machine, not another session');
+like($store, qr/jawnosWindowsScopeCompatible\(meta\.scope, scope\)/,
+	'and the ready check uses it instead of wiping');
+like($store, qr/restamp=/, 'a compatible label is re-stamped to the current one');
 like($store, qr/function jawnosWindowsDiag\(msg\)/,
 	'the store reports a scope change to the browser error list');
 like($store, qr/jawnosWindowsDiag\('wipe scope=' \+ scope/,
@@ -251,6 +256,11 @@ sandbox.signatorial = 'machine';
 sandbox.jawnos_session_scope = 'person';
 sandbox.jawnos_version = '0.1.9999';
 check('the scope is the machine and the person', scope() === 'machine|person');
+check('an empty person label is the same machine', ctx.jawnosWindowsScopeCompatible('machine|', 'machine|desktop') === true);
+check('and the reverse', ctx.jawnosWindowsScopeCompatible('machine|desktop', 'machine|') === true);
+check('two different people are still refused', ctx.jawnosWindowsScopeCompatible('machine|alice', 'machine|bob') === false);
+check('a different machine is still refused', ctx.jawnosWindowsScopeCompatible('a|', 'b|') === false);
+check('the same label is a match', ctx.jawnosWindowsScopeCompatible('machine|desktop', 'machine|desktop') === true);
 check('the build is not in the scope', scope().indexOf('0.1.9999') < 0);
 
 process.exit(failures ? 1 : 0);
