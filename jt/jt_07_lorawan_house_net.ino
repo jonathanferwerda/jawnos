@@ -1,5 +1,62 @@
 // ---- LoRaWAN ---------------------------------------------------------------
 
+// The last uplink's verdict, for lorawanStatusJson: "ok", "no_ack" (a
+// confirmed frame went out but no downlink acknowledged it) or "too_long" (the
+// message did not fit one frame). Kept beside lorawan_last_error so the panel
+// can show what actually happened instead of a bare success.
+String lorawan_last_result = "ok";
+
+// RadioLib has no NO_ACK code; this local sentinel says "sent, not acknowledged"
+// and stays negative so a caller testing `state < 0` still sees a non-success.
+#define LORAWAN_ERR_NO_ACK (-1200)
+
+#define LORAWAN_SESSION_PATH "/jawn/lorawan.session"
+#define LORAWAN_NONCES_PATH  "/jawn/lorawan.nonces"
+
+// Session persistence so a warm boot resumes its frame counters instead of
+// spending the duty-cycle window on another OTAA join. Every FFat operation is
+// guarded: a missing, short or corrupt file simply falls back to a fresh join.
+static bool lorawanReadBuffer(const char *path, uint8_t *buf, size_t want) {
+  if (buf == nullptr || want == 0 || !FFat.exists(path)) { return false; }
+  File f = FFat.open(path, "r");
+  if (!f) { return false; }
+  bool ok = ((size_t)f.size() == want);
+  if (ok) { ok = (f.read(buf, want) == want); }
+  f.close();
+  return ok;
+}
+
+static void lorawanWriteBuffer(const char *path, const uint8_t *buf, size_t len) {
+  if (buf == nullptr || len == 0) { return; }
+  if (!FFat.exists("/jawn")) { createDir(FFat, "/jawn"); }
+  File f = FFat.open(path, "w");
+  if (!f) { return; }
+  f.write(buf, len);
+  f.close();
+}
+
+static void lorawanLoadSession() {
+  if (lorawanNode == nullptr) { return; }
+  // The session lives beside the rest of the deck's state; make sure the folder
+  // exists so a later save does not depend on config having created it.
+  if (!FFat.exists("/jawn")) { createDir(FFat, "/jawn"); }
+  uint8_t session[RADIOLIB_LORAWAN_SESSION_BUF_SIZE];
+  uint8_t nonces[RADIOLIB_LORAWAN_NONCES_BUF_SIZE];
+  // The buffers are independent: a corrupt session must not discard good nonces.
+  if (lorawanReadBuffer(LORAWAN_SESSION_PATH, session, sizeof(session))) {
+    lorawanNode->setBufferSession(session);
+  }
+  if (lorawanReadBuffer(LORAWAN_NONCES_PATH, nonces, sizeof(nonces))) {
+    lorawanNode->setBufferNonces(nonces);
+  }
+}
+
+static void lorawanSaveSession() {
+  if (lorawanNode == nullptr) { return; }
+  lorawanWriteBuffer(LORAWAN_SESSION_PATH, lorawanNode->getBufferSession(), RADIOLIB_LORAWAN_SESSION_BUF_SIZE);
+  lorawanWriteBuffer(LORAWAN_NONCES_PATH, lorawanNode->getBufferNonces(), RADIOLIB_LORAWAN_NONCES_BUF_SIZE);
+}
+
 String lorawanCleanHex(String value) {
   String out = "";
   for (size_t i = 0; i < value.length(); i++) {
@@ -50,6 +107,7 @@ const LoRaWANBand_t* lorawanBandFor(const String& band) {
 
 void lorawanBegin() {
   lorawan_last_error = "";
+  lorawan_last_result = "ok";
   if (!lorawan_enabled) { return; }
   if (!hasRadio) { lorawan_last_error = "no radio"; return; }
   String join = lorawanCleanHex(lorawan_join_eui);
@@ -77,8 +135,14 @@ void lorawanBegin() {
     lorawanNode = nullptr;
     return;
   }
+  // Restore a saved session before activation: a warm boot keeps its frame
+  // counters and skips the OTAA join, which itself spends the duty window.
+  lorawanLoadSession();
   lorawanNode->setDutyCycle(true);
   lorawanNode->setADR(true);
+  // CSMA (TR013) listens before an uplink on the shared 433 MHz band so two
+  // house nodes do not talk over each other. Args: enabled, hops, backoff.
+  lorawanNode->setCSMA(true, 4, 2);
   deckLog("[lorawan] ready band=%s sub=%u", lorawan_band.c_str(), (unsigned)lorawan_subband);
 }
 
@@ -92,7 +156,9 @@ int16_t lorawanJoin() {
   int16_t state = lorawanNode->activateOTAA();
   if (state == RADIOLIB_ERR_NONE || state == RADIOLIB_LORAWAN_SESSION_RESTORED) {
     lorawan_last_error = "";
-    deckLog("[lorawan] joined");
+    // Persist the freshly minted (or restored) session for the next boot.
+    lorawanSaveSession();
+    deckLog("[lorawan] joined%s", state == RADIOLIB_LORAWAN_SESSION_RESTORED ? " (restored)" : "");
     return RADIOLIB_ERR_NONE;
   }
   lorawan_last_error = "join failed " + String(state);
@@ -102,38 +168,58 @@ int16_t lorawanJoin() {
 
 int16_t lorawanSend(const String& text, bool confirmed) {
   int16_t state = lorawanJoin();
-  if (state != RADIOLIB_ERR_NONE) { return state; }
-  if (lorawanNode == nullptr) { return RADIOLIB_ERR_NETWORK_NOT_JOINED; }
+  if (state != RADIOLIB_ERR_NONE) { lorawan_last_result = "error"; return state; }
+  if (lorawanNode == nullptr) { lorawan_last_result = "error"; return RADIOLIB_ERR_NETWORK_NOT_JOINED; }
   uint8_t maxLen = lorawanNode->getMaxPayloadLen();
-  if (maxLen < 8) { maxLen = 8; }
   int total = (int)text.length();
-  int offset = 0;
-  while (offset < total) {
-    int cut = offset + (int)maxLen;
-    if (cut > total) { cut = total; }
-    // do not split a UTF-8 character across two uplinks
-    while (cut > offset && cut < total && (((uint8_t)text[cut]) & 0xC0) == 0x80) { cut--; }
-    if (cut <= offset) { cut = offset + (int)maxLen; if (cut > total) { cut = total; } }
-    String chunk = text.substring(offset, cut);
-    String down = "";
-    LoRaWANEvent_t eventDown;
-    state = lorawanNode->sendReceive(chunk, lorawan_fport ? lorawan_fport : 1, down, confirmed, NULL, &eventDown);
-    if (state < RADIOLIB_ERR_NONE) {
-      lorawan_last_error = "send failed " + String(state);
-      deckLog("[lorawan] %s", lorawan_last_error.c_str());
-      return state;
-    }
-    if (state > 0 && down.length()) {
-      lorawan_last_rssi = eventDown.power;
-      if (authorization != "") {
-        String request = "https://" + homebaseIP + "/watch/chat_received?message=" + urlEncode(down)
-                         + "&username=" + urlEncode(computer_name)
-                         + "&transport=lorawan&contact=lora";
-        https_request(request);
-      }
-    }
-    offset = cut;
+  // One message is one uplink. With the duty cycle on, a second back-to-back
+  // chunk cannot go out (RADIOLIB_ERR_UPLINK_UNAVAILABLE), so a message over the
+  // frame limit is refused whole rather than cut, which also keeps UTF-8 intact.
+  if (total > (int)maxLen) {
+    lorawan_last_result = "too_long";
+    lorawan_last_error = "message too long: " + String(total) + " > " + String(maxLen);
+    deckLog("[lorawan] %s", lorawan_last_error.c_str());
+    #ifdef RADIOLIB_ERR_PACKET_TOO_LONG
+    return RADIOLIB_ERR_PACKET_TOO_LONG;
+    #else
+    return RADIOLIB_ERR_UNKNOWN;
+    #endif
   }
+  String down = "";
+  LoRaWANEvent_t eventDown;
+  int16_t rx = lorawanNode->sendReceive(text, lorawan_fport ? lorawan_fport : 1, down, confirmed, NULL, &eventDown);
+  if (rx < RADIOLIB_ERR_NONE) {
+    lorawan_last_result = "error";
+    lorawan_last_error = "send failed " + String(rx);
+    deckLog("[lorawan] %s", lorawan_last_error.c_str());
+    return rx;
+  }
+  // The frame counter advanced even if no ACK came back, so persist now.
+  lorawanSaveSession();
+  if (rx > 0 && down.length()) {
+    lorawan_last_rssi = eventDown.power;
+    if (authorization != "") {
+      String request = "https://" + homebaseIP + "/watch/chat_received?message=" + urlEncode(down)
+                       + "&username=" + urlEncode(computer_name)
+                       + "&transport=lorawan&contact=lora";
+      https_request(request);
+    }
+  }
+  // rx is the receive window the node opened (0 = no downlink arrived). An
+  // unconfirmed frame needs none; a confirmed frame with no ACK was sent, not
+  // delivered. One frame per call: a retry would spend more airtime and can hit
+  // the duty-cycle limit.
+  if (confirmed && rx <= 0) {
+    lorawan_last_result = "no_ack";
+    lorawan_last_error = "no ACK";
+    deckLog("[lorawan] confirmed frame sent, no ACK");
+    #ifdef RADIOLIB_ERR_NO_ACK
+    return RADIOLIB_ERR_NO_ACK;
+    #else
+    return LORAWAN_ERR_NO_ACK;
+    #endif
+  }
+  lorawan_last_result = "ok";
   lorawan_last_error = "";
   return RADIOLIB_ERR_NONE;
 }
@@ -148,6 +234,7 @@ String lorawanStatusJson() {
   st["has_key"] = lorawan_app_key.length() ? "yes" : "no";
   st["joined"] = (lorawanNode != nullptr && lorawanNode->isActivated()) ? "yes" : "no";
   st["error"] = lorawan_last_error;
+  st["last_result"] = lorawan_last_result;
   st["rssi"] = lorawan_last_rssi;
   st["max_payload"] = 0;
   if (lorawanNode != nullptr && lorawanNode->isActivated()) {

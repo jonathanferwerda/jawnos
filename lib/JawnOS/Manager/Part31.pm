@@ -837,7 +837,16 @@ sub lorawan_public_settings($c) {
 	my $s = &lorawan_settings();
 	my $webhook = '';
 	if ($c) {
-		$webhook = eval { $c->url_for('/watch/lorawan')->query(token => $s->{'webhook_token'})->to_abs->to_string } || '';
+		# A network server (TTN, ChirpStack, Helium) posts this URL from outside
+		# the house, so it must be the public base -- not the panel's own loopback
+		# address. pay_public_base is the house's existing helper for a webhook a
+		# third party must reach: a configured base_url, then the machine's public
+		# name, then the request host on the public port. The panel's own absolute
+		# URL named its working host (e.g. 127.0.0.1:3001), which no server can hit.
+		my $base = eval { &subs::pay_public_base($c) } || '';
+		if ( length $base ) {
+			$webhook = eval { Mojo::URL->new($base . '/watch/lorawan')->query(token => $s->{'webhook_token'})->to_string } || '';
+		}
 	}
 	return {
 		enabled => $s->{'enabled'},
