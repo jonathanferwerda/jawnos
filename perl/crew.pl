@@ -89,6 +89,19 @@ our %KINDS = (
 		needs   => [],
 		cost    => 'heavy',
 	},
+	# One house-wide read of the provider balances, by the one machine the
+	# Crew elects (see elect()). Gated on a provider key, because a machine
+	# with none cannot ask any provider what it owes. The result is the whole
+	# house's reading, so it is never cached per caller.
+	'ai.balance' => {
+		handler => \&_job_ai_balance_read,
+		# several providers are read in sequence, each with its own short
+		# request timeout, so the alarm must outlast all of them
+		timeout => 120,
+		needs   => ['ai_keys'],
+		cost    => 'light',
+		cache   => 0,
+	},
 	'whisper.transcribe' => {
 		handler => \&_job_whisper_transcribe,
 		timeout => 600,
@@ -195,6 +208,10 @@ sub can {
 			# the daemon itself, not one model: the install fan-out's target
 			return 0 unless $abilities->{'ollama'};
 		}
+		elsif ($need eq 'ai_keys') {
+			# holds at least one provider key, so it can read a balance
+			return 0 unless $abilities->{'ai_keys'};
+		}
 		else {
 			return 0 unless $abilities->{'tools'} && $abilities->{'tools'}->{$need};
 		}
@@ -277,6 +294,25 @@ sub _compute_abilities {
 	# power_supply sysfs to apps, so a phone simply says nothing here.
 	$abilities{'on_ac'} = $on_ac if defined $on_ac;
 	$abilities{'battery_percent'} = $battery_percent if defined $battery_percent;
+
+	# Whether this machine holds a provider key at all. Only the boolean is
+	# advertised: the key values never leave this process. Read in an eval so
+	# a machine with no settings store still advertises a clean zero.
+	my $has_ai_keys = 0;
+	eval {
+		my @names = &subs::ai_key_settings();
+		if (@names) {
+			my $values = &subs::settings_grabber({ app => 'mail', settings => [ @names ] }) || {};
+			if (ref $values eq 'HASH') {
+				foreach my $key ( @names ) {
+					my $v = $values->{$key};
+					if (defined $v && length $v) { $has_ai_keys = 1; last; }
+				}
+			}
+		}
+		1;
+	};
+	$abilities{'ai_keys'} = $has_ai_keys ? 1 : 0;
 
 	# The reception gateway's own facts. `able` is the pre-filter the Phone pane
 	# and the app read; the live socket/plan state is a hint, because a
@@ -579,6 +615,61 @@ sub place {
 		};
 	}
 	return { ok => 0, error => 'no machine here can run ' . $kind };
+}
+
+# A device type's rank for elect(): a wired house box is the steadiest reader,
+# then a laptop, then a tablet, then a phone; an unknown type ranks last.
+sub _device_rank {
+	my ($type) = @_;
+	$type = '' unless defined $type;
+	return 0 if $type eq 'server';
+	return 1 if $type eq 'computer';
+	return 2 if $type eq 'tablet';
+	return 3 if $type eq 'mobile';
+	return 4;
+}
+
+# Elect ONE machine to do this kind, house-wide. Unlike place(), every able
+# machine sees the same live candidates and the same total order, so they all
+# name the same reader without a vote. A peer whose advert is older than
+# live_ms is treated as gone even though the global advert TTL is longer: the
+# reader's liveness is what the caller cares about, so it passes a tighter
+# live_ms (8 * 60 * 1000) than $ADVERT_TTL (15 min). Returns the winner's
+# signatorial, or undef when no machine is able.
+sub elect {
+	my ($kind, %opt) = @_;
+	return undef unless job_kind($kind);
+	my $live_ms = $opt{'live_ms'} || $ADVERT_TTL;
+
+	my @candidates;
+	my $local = abilities();
+	if (can($kind, $local)) {
+		my $sig = $local->{'signatorial'} || eval { &subs::signatorial_designer() } || '';
+		push @candidates, { signatorial => $sig, abilities => $local } if length $sig;
+	}
+
+	my $now = &subs::rightNow();
+	foreach my $advert ( @{ advert_list() } ) {
+		my $abilities = $advert->{'abilities'};
+		next unless $abilities && ref $abilities eq 'HASH';
+		next unless can($kind, $abilities);
+		# A peer with no read_at has no known age; treat it as gone, never as
+		# the reader. The 15-minute advert TTL is the floor here, not the rule.
+		my $read_at = $advert->{'read_at'} || 0;
+		next unless $read_at && $now - $read_at <= $live_ms;
+		my $sig = $advert->{'signatorial'} || $abilities->{'signatorial'} || '';
+		next unless length $sig;
+		push @candidates, { signatorial => $sig, abilities => $abilities };
+	}
+
+	return undef unless @candidates;
+	my @ranked = sort {
+		_device_rank($a->{'abilities'}->{'device_type'}) <=> _device_rank($b->{'abilities'}->{'device_type'})
+			|| ($a->{'abilities'}->{'on_ac'} ? 0 : 1) <=> ($b->{'abilities'}->{'on_ac'} ? 0 : 1)
+			|| ($a->{'abilities'}->{'load1'} // 0) <=> ($b->{'abilities'}->{'load1'} // 0)
+			|| $a->{'signatorial'} cmp $b->{'signatorial'}
+	} @candidates;
+	return $ranked[0]->{'signatorial'};
 }
 
 # Place a job and carry it out: locally when this machine is the choice, over
@@ -1737,6 +1828,12 @@ sub _log {
 # ---------------------------------------------------------------------------
 # Seed handlers.
 # ---------------------------------------------------------------------------
+
+sub _job_ai_balance_read {
+	my $reading = &subs::ai_balance_capture();
+	die "ai.balance produced no reading\n" unless $reading && ref $reading eq 'HASH';
+	return $reading;
+}
 
 sub _job_ai_evaluate {
 	no warnings 'once';   # the one read of the AI wire's last-model record

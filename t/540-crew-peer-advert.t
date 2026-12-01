@@ -108,4 +108,85 @@ like($why, qr/Nowhere has not advertised/, 'and says it has not advertised');
 ok(!$viable, 'a model the peer does not list is not viable');
 like($why, qr/Table does not list gemma4:cloud/, 'and says which model is missing');
 
+# --- ai.balance: the one house-wide balance read, elected by the Crew -------
+my $bal = crew::job_kind('ai.balance');
+ok($bal, 'the Crew registry knows ai.balance');
+ok((grep { $_ eq 'ai_keys' } @{ $bal->{'needs'} || [] }),
+	'and gates it on a machine that holds a provider key');
+is($bal->{'timeout'}, 120, 'the provider reads run in sequence, so the job allows for them');
+ok(!crew::job_caches('ai.balance'), 'the house-wide reading is not kept in the job cache');
+
+ok(crew::can('ai.balance', { ai_keys => 1, load1 => 0, cores => 2, tools => {} }),
+	'a machine with a provider key can read balances');
+ok(!crew::can('ai.balance', { ai_keys => 0, load1 => 0, cores => 2, tools => {} }),
+	'a machine with no provider key cannot');
+
+# The handler hands back exactly the capture's hashref.
+{
+	no warnings 'redefine';
+	local *subs::ai_balance_capture = sub { return { at => 1, read => 0 } };
+	is_deeply(crew::_job_ai_balance_read(), { at => 1, read => 0 },
+		'the balance job returns the capture hashref');
+}
+{
+	no warnings 'redefine';
+	local *subs::ai_balance_capture = sub { return undef };
+	my $ok = eval { crew::_job_ai_balance_read(); 1 };
+	ok(!$ok, 'a capture that returns nothing fails the job');
+	like($@, qr/ai\.balance produced no reading/, 'and says why');
+}
+
+# elect() names one reader every machine agrees on. Pin the clock so read_at
+# ages are deterministic, and build adverts with the given device and liveness.
+my $NOW = 1_700_000_000_000;
+sub _adv {
+	my ($sig, $type, $ai_keys, $read_at) = @_;
+	return {
+		signatorial => $sig,
+		abilities   => {
+			signatorial => $sig, device_type => $type, ai_keys => $ai_keys,
+			on_ac => 1, load1 => 0, cores => 4,
+		},
+		read_at => $read_at,
+	};
+}
+{
+	no warnings 'redefine';
+	local *subs::rightNow = sub { return $NOW };
+	local *crew::abilities = sub { return { signatorial => 'SELF', device_type => 'mobile', ai_keys => 1, on_ac => 1, load1 => 0, cores => 4 } };
+	local *crew::advert_list = sub { return [
+		_adv('COMP', 'computer', 1, $NOW - 60_000),
+		_adv('SRV',  'server',   1, $NOW - 60_000),
+	] };
+	is(crew::elect('ai.balance', live_ms => 8 * 60 * 1000), 'SRV',
+		'a server outranks a computer as the reader');
+}
+{
+	no warnings 'redefine';
+	local *subs::rightNow = sub { return $NOW };
+	local *crew::abilities = sub { return { signatorial => 'SELF', device_type => 'computer', ai_keys => 1, on_ac => 1, load1 => 0, cores => 4 } };
+	local *crew::advert_list = sub { return [
+		_adv('STALE', 'server', 1, $NOW - 9 * 60 * 1000),
+	] };
+	is(crew::elect('ai.balance', live_ms => 8 * 60 * 1000), 'SELF',
+		'a peer staler than live_ms is dropped, leaving the live self');
+}
+{
+	no warnings 'redefine';
+	local *subs::rightNow = sub { return $NOW };
+	local *crew::abilities = sub { return { signatorial => 'SELF', device_type => 'computer', ai_keys => 1, on_ac => 1, load1 => 0, cores => 4 } };
+	local *crew::advert_list = sub { return [] };
+	is(crew::elect('ai.balance', live_ms => 8 * 60 * 1000), 'SELF',
+		'the machine elects itself when it is the only able one');
+}
+{
+	no warnings 'redefine';
+	local *subs::rightNow = sub { return $NOW };
+	local *crew::abilities = sub { return { signatorial => 'SELF', device_type => 'computer', ai_keys => 0, on_ac => 1, load1 => 0, cores => 4 } };
+	local *crew::advert_list = sub { return [] };
+	is(crew::elect('ai.balance', live_ms => 8 * 60 * 1000), undef,
+		'and elects nobody when no machine is able');
+}
+is(crew::elect('no_such_kind'), undef, 'an unknown kind elects nobody');
+
 done_testing();

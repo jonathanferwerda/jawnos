@@ -551,6 +551,18 @@ sub update_database($data) {
 		# machine, so it cannot serve that read. The day index is what keeps a
 		# year-long window off a table scan.
 		'create index if not exists idx_ai_spend_daily_day on ai_spend_daily (day)',
+		# The balance chart's one row. Unlike the old machine-local `cache` entry
+		# (which gb's forbidden list keeps off the sync), this is a synced table: an
+		# elected Crew reader writes it and every machine reads the same reading, so
+		# a phone that slept through the laptop's sample still opens the same year.
+		# The uuid is a fixed string - one row for the house.
+		'create table if not exists ai_balance_reading (
+			uuid VARCHAR(255),
+			data LONGTEXT,
+			timestamp VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(255)
+		)',
 		# The locator's own ledger: one row per name where.pl was asked about. A miss
 		# is the row that matters - it is the lookup that sends an agent back to
 		# grep - so Configure -> System can show the rate rather than guess it.

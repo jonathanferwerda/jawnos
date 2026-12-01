@@ -577,3 +577,15 @@ CREATE TABLE IF NOT EXISTS store_floorplan (
 	server_time VARCHAR(255),
 	ost VARCHAR(25)
 );
+-- The balance chart's one row, synced between the machines of the house. An
+-- elected Crew reader (ai_balance_capture) writes it and every machine reads
+-- the same `{ at, rows, history }` JSON, so a phone that slept through the
+-- laptop's sample still opens the same year. `uuid` is a fixed string - one row
+-- for the house - and `server_time` lets it ride the ordinary peer sync.
+CREATE TABLE IF NOT EXISTS ai_balance_reading (
+	uuid VARCHAR(255),
+	data LONGTEXT,
+	timestamp VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(255)
+);
