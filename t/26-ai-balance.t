@@ -218,9 +218,12 @@ like $ollama_refused->{'note'}, qr/key/i, 'and names the key';
 my $ollama_unreachable = &subs::ai_ollama_balance_row(undef);
 like $ollama_unreachable->{'note'}, qr/could not read/i, 'a missing answer says it could not read';
 
-# The source is one house setting; a select stores its value JSON-quoted.
+# The source is one house setting; a select stores its value JSON-quoted. When a
+# machine has no row of its own, the choice it follows rides on the shared reading
+# (which syncs quickly), and an explicit row always wins over it.
 {
 	local *subs::setting_grabber = sub { return '"cloud"' };
+	local *subs::ai_balance_report = sub { return { ollama_source => 'local' } };
 	is &subs::ai_ollama_balance_source(), 'cloud', 'a quoted select value reads as the cloud source';
 }
 {
@@ -229,11 +232,54 @@ like $ollama_unreachable->{'note'}, qr/could not read/i, 'a missing answer says 
 }
 {
 	local *subs::setting_grabber = sub { return undef };
-	is &subs::ai_ollama_balance_source(), 'local', 'an unset choice stays local';
+	local *subs::ai_balance_report = sub { return {} };
+	is &subs::ai_ollama_balance_source(), 'local', 'an unset choice with nothing on the reading stays local';
 }
 {
 	local *subs::setting_grabber = sub { return 'nonsense' };
 	is &subs::ai_ollama_balance_source(), 'local', 'an unknown choice falls back to local';
+}
+# A machine that never touched the dropdown follows the source recorded on the
+# shared reading, so the elected reader reads the source a person chose elsewhere
+# even when the settings table has not caught up.
+{
+	local *subs::setting_grabber = sub { return undef };
+	local *subs::ai_balance_report = sub { return { at => 1, rows => [], history => {}, ollama_source => 'cloud' } };
+	is &subs::ai_ollama_balance_source(), 'cloud', 'no local row follows cloud from the shared reading';
+	is &subs::ai_ollama_balance_source({ ollama_source => 'cloud' }), 'cloud', 'and a passed report is read without another lookup';
+}
+{
+	local *subs::setting_grabber = sub { return 'local' };
+	local *subs::ai_balance_report = sub { return { ollama_source => 'cloud' } };
+	is &subs::ai_ollama_balance_source(), 'local', 'an explicit local row wins over the reading';
+}
+
+# A machine with an explicit choice writes it onto the shared reading; one with
+# none writes nothing. The update names only that key and only when it differs.
+{
+	my (@got_sql, @got_params);
+	local *subs::setting_grabber = sub { return 'cloud' };
+	local *subs::rightNow = sub { return 1796000000000 };
+	local *subs::db_query = sub { my $sql = shift; push @got_sql, $sql; @got_params = @_; return 1 };
+	my $wrote = &subs::ai_balance_source_publish();
+	ok $wrote, 'an explicit choice is published to the reading';
+	like $got_sql[0], qr/json_set\(data, '\$\.ollama_source', \?\)/, 'the update sets only the ollama_source key';
+	like $got_sql[0], qr/json_valid\(data\)/, 'and leaves a row whose data is not JSON alone';
+	is $got_params[0], 'cloud', 'with the chosen source';
+}
+{
+	my $called = 0;
+	local *subs::setting_grabber = sub { return undef };
+	local *subs::db_query = sub { $called++; return 1 };
+	ok !&subs::ai_balance_source_publish(), 'a machine with no choice publishes nothing';
+	is $called, 0, 'and runs no update';
+}
+# The report keeps the source stamped on it, so a sync carries the choice.
+{
+	local *subs::db_select_simple = sub { FakeSince->new([ { data => '{"at":1,"rows":[],"history":{},"ollama_source":"cloud"}' } ]) };
+	local *subs::cache_get = sub { undef };
+	my $r = &subs::ai_balance_report();
+	is $r->{'ollama_source'}, 'cloud', 'the report keeps the source stamped on the reading';
 }
 
 # ---- the bars' clock --------------------------------------------------------

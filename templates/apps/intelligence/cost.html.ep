@@ -4,7 +4,7 @@
    ledger; the chart's period route draws each stepped period from the same
    partial. %>
 <% my $balance_report = (ref $ai_balance eq 'HASH') ? $ai_balance : {}; %>
-<% my $ollama_source = &subs::ai_ollama_balance_source(); %>
+<% my $ollama_source = &subs::ai_ollama_balance_source($balance_report); %>
 <div class="intelligence_card">
 	<h4><%= &subs::lang('configure.api_balances') %></h4>
 	<p class="intelligence_sub">
