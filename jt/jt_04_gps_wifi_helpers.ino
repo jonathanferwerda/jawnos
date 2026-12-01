@@ -431,7 +431,17 @@ void wifi_server() {
 
   if (wifi_enabled == true) {
 
-    if (WiFi.status() != WL_CONNECTED) {
+    // A cold deck has no WiFi mode set, and a push can name a different network
+    // while the old link is still up; either way begin() on its own never joins.
+    // Set the mode (AP+STA when the soft AP is up) and drop the old link first.
+    bool rejoin = (WiFi.status() != WL_CONNECTED) || (WiFi.SSID() != ssid);
+    if (rejoin) {
+      WiFi.mode(wifi_ap_enabled ? WIFI_AP_STA : WIFI_STA);
+      if (WiFi.status() == WL_CONNECTED) {
+        // begin() ignores a new SSID while the station is associated
+        WiFi.disconnect();
+        delay(200);
+      }
       WiFi.begin(ssid, password);
     }
 
@@ -444,6 +454,7 @@ void wifi_server() {
           break;
         case WL_CONNECT_FAILED:
           // Serial.print("[WiFi] Failed - WiFi not connected! Reason: ");
+          wifi_save_pending = false;
           return;
           break;
         case WL_CONNECTION_LOST:
@@ -463,6 +474,13 @@ void wifi_server() {
           webserver_enabled = true;
           wifi_enabled = true;
           jawnos_mdns_start();
+          // The join that a BLE push or /wifi_update asked for is only worth
+          // keeping once it works. This runs on the UI core, where configSave's
+          // flash write is allowed; the BLE callback that set the flag is not.
+          if (wifi_save_pending) {
+            wifi_save_pending = false;
+            configSave();
+          }
           return;
           break;
         default:
@@ -473,6 +491,7 @@ void wifi_server() {
       delay(tryDelay);
       if (numberOfTries <= 0) {
         // Serial.print("Wifi failed to connect");
+        wifi_save_pending = false;
         WiFi.disconnect();
         // wifi_enabled = false;
         return;

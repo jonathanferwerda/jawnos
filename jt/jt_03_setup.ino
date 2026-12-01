@@ -264,6 +264,10 @@ void jawn_setup() {
     if (ssid != (const char *)info["ssid"] || password != (const char *)info["password"]) {
       ssid = (const char *)info["ssid"];
       password = (const char *)info["password"];
+      // This join must be durable. wifi_server() writes the picture only for a
+      // pending save, and without the flag the next boot restored the old
+      // network (the watch kept coming back to its previous SSID).
+      wifi_save_pending = true;
       WiFi.disconnect();
       delay(400);
       wifi_server();
@@ -553,7 +557,17 @@ void jawn_setup() {
     authorization = server.arg("authorization");
     long timestamp = server.arg("timestamp").toInt();
     offset = server.arg("offset").toInt();
-    rtc.setTime(timestamp + offset);
+    // Time only moves forward, exactly as the watch's now_me guard does: a
+    // retried or queued push must not walk the deck's clock minutes back. A
+    // clock still at 1970 accepts anything (first contact).
+    long clock_now = rtc.getLocalEpoch();
+    if (clock_now < 1700000000L || timestamp + offset + 60 >= clock_now) {
+      rtc.setTime(timestamp + offset);
+    }
+    else {
+      Serial.printf("[rtc] stale now_me time ignored (%ld s behind)\n",
+                    (long)(clock_now - (timestamp + offset)));
+    }
     homebase = server.arg("ip");
     Serial.println("Homebase: " + homebase);
     Serial.println("homebase ip:" + homebaseIP);
@@ -657,6 +671,9 @@ void jawn_setup() {
   // defaults the missing pieces and always draws a usable screen
   configRestore();
   deckLog("[deck] config restore done");
+  // With Diag on, record this boot before anything else runs: the reset reason
+  // and the sleep phase belong to a reset that happened with no console.
+  diagRecordBoot();
   // The station join is started by configRestore() without waiting for it;
   // loop() brings the server and mDNS up when association completes. Nothing
   // here should hold the room off the screen for a network round trip.

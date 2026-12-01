@@ -23,6 +23,17 @@ static void configSaveButton(lv_event_t *e) {
   configSave();
 }
 
+// Set -> System -> Diag: arm or disarm the persistent boot record. The colour
+// says which; the choice is saved with the rest of the picture.
+static void diag_toggle(lv_event_t *e) {
+  lv_obj_t *diag_button = lv_event_get_target_obj(e);
+  diagMode = !diagMode;
+  lv_obj_set_style_bg_color(diag_button,
+                            lv_color_hex(diagMode ? 0x5afcdd : 0xb0b0b0), LV_PART_MAIN);
+  configSave();
+  deckLog("[diag] mode %s", diagMode ? "on" : "off");
+}
+
 static void configRestoreButton(lv_event_t *e) {
   configRestore();
   setting_room();

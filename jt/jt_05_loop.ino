@@ -180,7 +180,17 @@ void jawn_loop() {
           offset = params["offset"];
           rtc.offset = offset;
           long timestamp = params["timestamp"];
-          rtc.setTime(timestamp + offset);
+          // Time only moves forward, exactly as the watch's now_me guard does: a
+          // retried or queued push must not walk the deck's clock minutes back.
+          // A clock still at 1970 (cold boot) accepts anything.
+          long clock_now = (long)rtc.getLocalEpoch();
+          if (clock_now < 1700000000L || timestamp + offset + 60 >= clock_now) {
+            rtc.setTime(timestamp + offset);
+          }
+          else {
+            deckLog("[rtc] stale now_me time ignored (%ld s behind)",
+                    (long)(clock_now - (timestamp + offset)));
+          }
           room_count = params["room_count"] || room_count;
           room_max = params["room_max"] || room_max;
           if (params.hasOwnProperty("voice_trigger")) {
@@ -367,13 +377,17 @@ void jawn_loop() {
           // never joined a network cannot fetch them). Store them and let loop()
           // join; wifi_server() blocks, and this dispatch is the main loop.
           JSONVar w = btMsg["data"];
-          if (w.hasOwnProperty("ssid")) { ssid = (const char *)w["ssid"]; }
+          String pushed_ssid = ssid;
+          if (w.hasOwnProperty("ssid")) { ssid = (const char *)w["ssid"]; pushed_ssid = ssid; }
           if (w.hasOwnProperty("password")) { password = (const char *)w["password"]; }
           if (w.hasOwnProperty("ap_ssid")) { ap_ssid = (const char *)w["ap_ssid"]; }
           if (w.hasOwnProperty("ap_password")) { ap_password = (const char *)w["ap_password"]; }
           wifi_enabled = true;
           wifi_join_requested = true;
-          deckLog("[bt] wifi credentials received");
+          // This callback must not touch flash; wifi_server() saves once the
+          // join it triggers reaches WL_CONNECTED, so the next boot keeps it.
+          wifi_save_pending = true;
+          deckLog("[bt] wifi push for %s", pushed_ssid.c_str());
         }
       }
     }
@@ -455,7 +469,16 @@ void jawn_loop() {
   // the bridge just came up: ask for anything that changed while it was down,
   // and hand over the taps that queued in the meantime
   static bool state_requested = false;
+  static String state_ip = "";
+  String state_ip_now = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : String("0.0.0.0");
   if (!deviceConnected) {
+    state_requested = false;
+    state_ip = "";
+  }
+  else if (state_ip_now != state_ip) {
+    // The address moved (DHCP) or the link came up/down: the homebase may still
+    // be holding the old one, so send again with the address we have now.
+    state_ip = state_ip_now;
     state_requested = false;
   }
   else if (!state_requested && ble_connected_at != 0 && millis() - ble_connected_at > 3000) {
@@ -465,6 +488,7 @@ void jawn_loop() {
     req["chip_id"] = chip_id_maker();
     req["edt"] = "teletype";
     req["version"] = JAWN_FW_VERSION;
+    req["ip"] = state_ip;          // 0.0.0.0 means the WiFi link is down
     ble_send(req);
     deckLog("[bt] state requested");
   }
@@ -782,6 +806,25 @@ void jawn_loop() {
                 voice_floor = fl.length() ? fl : "auto";
                 Serial.printf("JAWNFLOOR %s (room %u -> %u)\n", voice_floor.c_str(),
                               (unsigned)voice_ambient_rms, (unsigned)voice_end_floor());
+            }
+            else if (hostLine.startsWith("JAWNDIAG")) {
+                // "JAWNDIAG on|off|clear|dump": a boot that crashed in an
+                // unplugged light sleep has no console, so the record is kept on
+                // FFat and read back here.
+                String arg = hostLine.substring(8);
+                arg.trim();
+                if (arg == "on" || arg == "off") {
+                    diagMode = (arg == "on");
+                    configSave();
+                    Serial.printf("JAWNDIAG %s\n", diagMode ? "on" : "off");
+                }
+                else if (arg == "clear") {
+                    deleteFile(FFat, DIAG_PATH);
+                    Serial.println("JAWNDIAG cleared");
+                }
+                else {
+                    diagDump();
+                }
             }
             hostLine = "";
         }

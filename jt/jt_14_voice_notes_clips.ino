@@ -385,30 +385,54 @@ static bool deck_voice_post_clip(const String &path, long ts, const char *mode) 
   }
   File f = store->open(path.c_str(), FILE_READ);
   if (!f) { return false; }
+  // The body's size and the mode are the whole request; the URL carries the
+  // authorization token, so it is never printed.
+  deckLog("[voice] post host=%s local=%s heap free=%u max=%u",
+          homebaseIP.c_str(), WiFi.localIP().toString().c_str(),
+          (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   WiFiClientSecure client;
   client.setCACert(HOUSE_CA_PEM);
-  HTTPClient https;
-  // Short enough that an unreachable homebase costs a moment, not the reply
-  // window: the clip is compressed and the link is local, so this is ample.
-  https.setTimeout(4000);
   String url = "https://" + homebaseIP + "/watch/voice?edt=teletype"
     + "&chip_id=" + chip_id_maker()
     + "&authorization=" + urlEncode(authorization)
     + "&voice=" + String(mode)
     + "&timestamp=" + String(ts);
   bool ok = false;
-  if (https.begin(client, url)) {
-    https.addHeader("Content-Type", "application/octet-stream");
-    int code = https.sendRequest("POST", &f, (size_t)f.size());
-    f.close();
-    deckLog("[voice] WiFi POST %d", code);
-    ok = (code > 0 && code < 400);
-    https.end();
+  // The house listener can take ~5 s to accept while it is rendering a room,
+  // and the connect deadline (5 s by default) -- not the read timeout -- is
+  // what a clip hits, so both get a longer bound.
+  for (int attempt = 1; attempt <= 2 && !ok; attempt++) {
+    if (attempt > 1) {
+      // A refused connect is often the radio still settling after the capture:
+      // one short retry, after rewinding the body, turns that into WiFi.
+      delay(300);
+      f.seek(0);
+    }
+    HTTPClient https;
+    https.setTimeout(12000);
+    https.setConnectTimeout(12000);
+    if (https.begin(client, url)) {
+      https.addHeader("Content-Type", "application/octet-stream");
+      int code = https.sendRequest("POST", &f, (size_t)f.size());
+      deckLog("[voice] WiFi POST %d (attempt %d)", code, attempt);
+      if (code < 0) {
+        char err[96] = {0};
+        client.lastError(err, sizeof(err));
+        deckLog("[voice] WiFi POST tls=%s sys=%ld", err, (long)time(NULL));
+      }
+      // Only 2xx means the house took the body: a 3xx/4xx is a failure like
+      // any other and the caller falls back to BLE. A 4xx still proves the
+      // homebase is reachable, so it is not retried (the body may be consumed).
+      ok = (code >= 200 && code < 300);
+      https.end();
+      if (code >= 0) { break; }
+    }
+    else {
+      deckLog("%s", "[voice] WiFi begin failed");
+      break;
+    }
   }
-  else {
-    f.close();
-    deckLog("%s", "[voice] WiFi begin failed; BLE now");
-  }
+  f.close();
   homebase_down_until = ok ? 0 : millis() + 20000;
   return ok;
 }

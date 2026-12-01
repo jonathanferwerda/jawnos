@@ -24,6 +24,9 @@ void configSave() {
   else {
     conf["lightsleep"] = "off";
   }
+  // the diagnostic toggle rides with the rest of the picture, so the next boot
+  // knows whether to record its reason to /diag.txt
+  conf["diag"] = diagMode ? "on" : "off";
   if (loraChatBroadcaster == true) {
     conf["loraChatBroadcaster"] = "on";
   }
@@ -176,6 +179,7 @@ void configDefaults() {
   wifi_enabled = false;
   bt_enabled = true;      // the preference: the radio is wanted
   lightSleep = false;
+  diagMode = false;
 	  loraChatBroadcaster = false;
 	  loraChatReceiver = false;
 	  lorawan_enabled = false;
@@ -335,6 +339,13 @@ void configRestore() {
     else {
       lightSleep = false;
     }
+    String dg = (const char *)conf["diag"];
+    if (dg == "on") {
+      diagMode = true;
+    }
+    else {
+      diagMode = false;
+    }
     wifi_start_async();
     String lcb = (const char *)conf["loraChatBroadcaster"];
     if (lcb == "on") {
@@ -480,6 +491,82 @@ void appendFile(fs::FS &fs, const char * path, const char * message) {
   }
 
   file.close();
+}
+
+// phase ids from jt_12 (the sleep path's last breadcrumb)
+static const char *diag_phase_name(uint32_t p) {
+  switch (p) {
+    case DIAG_PHASE_TEARDOWN: return "teardown";
+    case DIAG_PHASE_NAP_LOOP: return "nap-loop";
+    case DIAG_PHASE_SLEEP:    return "sleep";
+    case DIAG_PHASE_WOKE:     return "woke";
+    case DIAG_PHASE_REFUSED:  return "refused";
+    case DIAG_PHASE_EXIT:     return "exit";
+    default:                  return "boot";
+  }
+}
+
+// A light-sleep crash reboots with no host on the USB, so the boot banner and
+// the panic dump go nowhere. Record them to FFat instead: the reason this boot
+// happened, the sleep/wake cause, and the last breadcrumb the nap left in
+// RTC_NOINIT (with its free heap). The Set room's Diag toggle decides whether a
+// boot writes one.
+static void diagRecordBoot() {
+  if (!diagMode) {
+    return;
+  }
+  String when = rtc.getTime("%Y-%m-%d %H:%M:%S");
+  const char *phase = "boot";
+  uint32_t naps = 0;
+  if (diag_magic == DIAG_MAGIC) {
+    phase = diag_phase_name(diag_phase);
+    naps = diag_naps;
+  }
+  char line[160];
+  snprintf(line, sizeof(line),
+           "[diag] %s reason=%d wake=%d phase=%s nap=%u free=%u\n",
+           when.c_str(), (int)esp_reset_reason(),
+           (int)esp_sleep_get_wakeup_cause(), phase, (unsigned)naps,
+           (unsigned)ESP.getFreeHeap());
+  // a short history, not an unbounded log: start over once it fills
+  File f = FFat.open(DIAG_PATH, FILE_APPEND);
+  if (!f) {
+    return;
+  }
+  if (f.size() > DIAG_MAX_BYTES) {
+    f.close();
+    deleteFile(FFat, DIAG_PATH);
+    f = FFat.open(DIAG_PATH, FILE_APPEND);
+    if (!f) {
+      return;
+    }
+  }
+  f.print(line);
+  f.close();
+  Serial.print(line);
+}
+
+// The `diag` console command: dump what the boots recorded. Printed in chunks:
+// one huge Serial.print has wedged the USB console before.
+static void diagDump() {
+  File f = FFat.open(DIAG_PATH, "r");
+  if (!f) {
+    Serial.println("[diag] none");
+    return;
+  }
+  Serial.printf("[diag] %u bytes\n", (unsigned)f.size());
+  char buf[256];
+  while (f.available()) {
+    int k = f.read((uint8_t *)buf, sizeof(buf) - 1);
+    if (k <= 0) {
+      break;
+    }
+    buf[k] = '\0';
+    Serial.print(buf);
+    delay(2);
+  }
+  Serial.println("[diag] end");
+  f.close();
 }
 
 void createDir(fs::FS &fs, const char * path){

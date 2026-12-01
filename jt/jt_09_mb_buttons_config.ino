@@ -534,14 +534,18 @@ void setting_room() {
       break;
     default:
       // power, the config file, and clearing the typewriter. Two columns over
-      // two short rows, then Delete full width, all above the Rom/Clk/Set/Net
+      // two short rows, then Delete beside Diag, all above the Rom/Clk/Set/Net
       // row that button_writer() draws along the bottom of every room (y=200).
       configure_button("Sleep", lightSleep_toggle, 10, 46, 145, 42,
                        lv_color_hex(lightSleep ? 0x5afcdd : 0xb0b0b0));
       configure_button("Save", configSaveButton, 165, 46, 145, 42, lv_color_hex(0x61b3ff));
       configure_button("Restore", configRestoreButton, 10, 92, 145, 42, lv_color_hex(0xffca38));
       configure_button("Clear Text", clear_typewriter, 165, 92, 145, 42, lv_color_hex(0xd63a9b));
-      configure_button("Delete", configDeleteButton, 10, 138, 300, 42, lv_color_hex(0xde2716));
+      // Delete is half width now: Diag beside it persists why each boot
+      // happened, which an unplugged light sleep can only show on the next boot.
+      configure_button("Delete", configDeleteButton, 10, 138, 145, 42, lv_color_hex(0xde2716));
+      configure_button("Diag", diag_toggle, 165, 138, 145, 42,
+                       lv_color_hex(diagMode ? 0x5afcdd : 0xb0b0b0));
       break;
   }
   lv_task_handler();

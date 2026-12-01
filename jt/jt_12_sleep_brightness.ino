@@ -20,6 +20,29 @@ static const uint8_t deck_sleep_wake_pins[] = {
 // entry: a line the board leaves low would bounce the nap straight back up.
 static const uint8_t deck_sleep_irq_pins[] = {BOARD_TOUCH_INT, BOARD_KEYBOARD_INT};
 
+// The last step the sleep path reached, kept across a reset: an unplugged light
+// sleep can die with no console, so the next boot's diag record (jt_13) names
+// where this one stopped. RTC_NOINIT survives a reset; the magic says the value
+// is ours and not power-on garbage. The nap count rides along so a watchdog
+// reset names how many naps it survived.
+#define DIAG_MAGIC 0x64696167UL        // "diag"
+static RTC_NOINIT_ATTR uint32_t diag_magic;
+static RTC_NOINIT_ATTR uint32_t diag_phase;
+static RTC_NOINIT_ATTR uint32_t diag_naps;
+
+// phase ids, mapped to words in diagRecordBoot() (jt_13)
+#define DIAG_PHASE_TEARDOWN 1   // radios about to come down
+#define DIAG_PHASE_NAP_LOOP 2   // entering the wake-polled nap
+#define DIAG_PHASE_SLEEP    3   // about to call esp_light_sleep_start()
+#define DIAG_PHASE_WOKE     4   // the nap returned with a cause
+#define DIAG_PHASE_REFUSED  5   // the nap returned with no cause
+#define DIAG_PHASE_EXIT     6   // radios back, leaving the sleep path
+
+static void diag_phase_set(uint32_t p) {
+  diag_magic = DIAG_MAGIC;
+  diag_phase = p;
+}
+
 static void deck_sleep_arm_wake() {
   for (uint8_t i = 0; i < sizeof(deck_sleep_wake_pins); ++i) {
     gpio_wakeup_enable((gpio_num_t)deck_sleep_wake_pins[i], GPIO_INTR_LOW_LEVEL);
@@ -99,6 +122,8 @@ static void deck_low_power_sleep() {
     }
   }
 
+  diag_naps = 0;
+  diag_phase_set(DIAG_PHASE_TEARDOWN);
   if (deep) {
     // A listener owns the microphone DMA; stop it before the channel goes down
     // (loop() re-arms it after the wake when the Voice setting is still on).
@@ -150,12 +175,17 @@ static void deck_low_power_sleep() {
   if (deep) { deck_sleep_arm_wake(); }
 
   uint8_t no_nap = 0;
+  diag_phase_set(DIAG_PHASE_NAP_LOOP);
   while (!deck_sleep_input_seen(pin_state)) {
     if (deep) {
       esp_sleep_enable_timer_wakeup((uint64_t)DECK_SLEEP_POLL_MS * 1000ULL);
       uint32_t nap_start = millis();
+      diag_naps++;
+      diag_phase_set(DIAG_PHASE_SLEEP);
       esp_light_sleep_start();
       esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+      diag_phase_set(cause == ESP_SLEEP_WAKEUP_UNDEFINED ? DIAG_PHASE_REFUSED
+                                                         : DIAG_PHASE_WOKE);
       uint32_t slept = millis() - nap_start;
       // A refused nap returns at once with no cause (an attached USB serial
       // does this). After a few, poll at 80 MHz instead of spinning here.
@@ -213,6 +243,7 @@ static void deck_low_power_sleep() {
   }
   // tft.begin() in loop()'s wake branch resets the panel: repaint the room
   lv_obj_invalidate(lv_scr_act());
+  diag_phase_set(DIAG_PHASE_EXIT);
   deckLog("%s", "[sleep] awake");
 }
 

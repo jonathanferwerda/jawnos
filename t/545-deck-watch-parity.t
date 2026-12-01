@@ -1,0 +1,126 @@
+# tests-for: jt/jt_01_globals_ble_house.ino jt/jt_03_setup.ino jt/jt_04_gps_wifi_helpers.ino jt/jt_05_loop.ino jt/jt_07_lorawan_house_net.ino jt/jt_09_mb_buttons_config.ino jt/jt_10_remote_auth.ino jt/jt_12_sleep_brightness.ino jt/jt_13_config_files.ino jt/jt_14_voice_notes_clips.ino
+# covers:    The deck catches up with the watch on four points. A now_me that
+#            arrives late cannot walk the deck's clock back, on either the BLE
+#            or the HTTP path. A pushed network joins from cold (mode set, old
+#            link dropped), is saved once it connects, and re-arms the bridge's
+#            state_request with the address the deck has now. The voice POST
+#            gets a connect deadline, 2xx-only success, host/heap/TLS
+#            diagnostics, and one retry on a refused connect. A Diag toggle
+#            persists why each boot happened, with a breadcrumb from the sleep
+#            path, to /diag.txt. The deck's clock is NOT re-synced: ESP32Time's
+#            setTime already calls settimeofday, and the stored value is local
+#            wall time, so subtracting the offset would shift it.
+
+use strict;
+use warnings;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use RepoSource;
+
+my $root = repo_root();
+my $jt_globals = read_file("$root/jt/jt_01_globals_ble_house.ino");
+my $jt_setup   = read_file("$root/jt/jt_03_setup.ino");
+my $jt_gps     = read_file("$root/jt/jt_04_gps_wifi_helpers.ino");
+my $jt_loop    = read_file("$root/jt/jt_05_loop.ino");
+my $jt_house   = read_file("$root/jt/jt_07_lorawan_house_net.ino");
+my $jt_conf_ui = read_file("$root/jt/jt_09_mb_buttons_config.ino");
+my $jt_auth    = read_file("$root/jt/jt_10_remote_auth.ino");
+my $jt_sleep   = read_file("$root/jt/jt_12_sleep_brightness.ino");
+my $jt_config  = read_file("$root/jt/jt_13_config_files.ino");
+my $jt_voice   = read_file("$root/jt/jt_14_voice_notes_clips.ino");
+
+# --- 1. now_me may not walk the clock back (BLE and HTTP) --------------------
+for my $pair (
+	['jt_03 (HTTP)', $jt_setup],
+	['jt_05 (BLE)',  $jt_loop],
+) {
+	my ($where, $src) = @$pair;
+	like($src, qr/long clock_now = (?:\(long\))?rtc\.getLocalEpoch\(\);/,
+		"$where reads the current clock before applying now_me");
+	like($src, qr/timestamp \+ offset \+ 60 >= clock_now/,
+		"$where applies only a time less than a minute behind");
+	like($src, qr/if \(clock_now < 1700000000L \|\| timestamp \+ offset \+ 60 >= clock_now\) \{\s*\n\s*rtc\.setTime\(timestamp \+ offset\);/,
+		"$where still accepts the first contact on a 1970 clock");
+}
+
+# --- 2. a pushed network joins from cold, switches, and persists -------------
+like($jt_gps, qr/bool rejoin = \(WiFi\.status\(\) != WL_CONNECTED\) \|\| \(WiFi\.SSID\(\) != ssid\);/,
+	'wifi_server rejoins when the link is down or the ssid differs');
+like($jt_gps, qr/WiFi\.mode\(wifi_ap_enabled \? WIFI_AP_STA : WIFI_STA\);/,
+	'wifi_server sets the mode before begin(), so a cold join is not status 254');
+ok(index($jt_gps, 'WiFi.mode(wifi_ap_enabled ? WIFI_AP_STA : WIFI_STA);') <
+   index($jt_gps, 'WiFi.begin(ssid, password);'),
+	'the mode is set before begin()');
+like($jt_gps, qr/if \(wifi_save_pending\) \{\s*\n\s*wifi_save_pending = false;\s*\n\s*configSave\(\);/,
+	'a join the bridge asked for is saved once it connects');
+my $clears = () = $jt_gps =~ /wifi_save_pending = false;/g;
+cmp_ok($clears, '>=', 3, 'the pending save is also cleared on each failure and after saving');
+
+like($jt_globals, qr/static volatile bool wifi_save_pending = false;/,
+	'the pending-save flag lives in the globals');
+like($jt_setup, qr/wifi_save_pending = true;\s*\n\s*WiFi\.disconnect\(\);/,
+	'an HTTP /wifi_update marks its join pending before dropping the old link');
+like($jt_loop, qr/wifi_save_pending = true;/, 'a BLE wifi push marks its join pending');
+like($jt_loop, qr/wifi push for %s/, 'and names only the pushed ssid');
+unlike($jt_loop, qr/deckLog\([^;]*password[^;]*\);/,
+	'no deckLog call carries the password');
+
+# --- 3. state_request carries the address and re-arms on a change ------------
+like($jt_loop, qr/String state_ip_now = \(WiFi\.status\(\) == WL_CONNECTED\) \? WiFi\.localIP\(\)\.toString\(\) : String\("0\.0\.0\.0"\);/,
+	'the request computes the current address');
+like($jt_loop, qr/state_ip_now != state_ip/, 'a changed address re-arms the request');
+like($jt_loop, qr/req\["ip"\] = state_ip;/, 'the request hands the address to the bridge');
+
+# --- 4. the voice POST is bounded, honest, and diagnosable ------------------
+like($jt_voice, qr/https\.setTimeout\(12000\);/, 'the clip POST gets a longer read deadline');
+like($jt_voice, qr/https\.setConnectTimeout\(12000\);/,
+	'and a connect deadline separate from the read');
+like($jt_voice, qr/ok = \(code >= 200 && code < 300\);/, 'only a 2xx counts as a shipped clip');
+unlike($jt_voice, qr/code > 0 && code < 400/, 'a 3xx/4xx is no longer success');
+like($jt_voice, qr/host=%s local=%s heap free=%u max=%u/,
+	'the log names the host, the deck address and the heap');
+like($jt_voice, qr/client\.lastError\(/, 'a refused TLS connect reports its error');
+like($jt_voice, qr/f\.seek\(0\);/, 'a retry rewinds the clip before resending');
+
+# The deck's ESP32Time::setTime() already calls settimeofday(); copying the RTC
+# with the UTC expression (getLocalEpoch - offset) would move the stored local
+# wall time by the DST offset. Pin the removal.
+unlike($jt_house, qr/clock_sync_system|settimeofday/,
+	'the deck does not re-sync a clock that ESP32Time already sets');
+
+# --- 5. the Diag probe ------------------------------------------------------
+like($jt_globals, qr/static bool diagMode = false;/s, 'Diagnostic mode has a global');
+like($jt_globals, qr/#define DIAG_PATH "\/diag\.txt"/, 'the record has a fixed path');
+like($jt_globals, qr/#define DIAG_MAX_BYTES 6000/, 'and a size cap');
+like($jt_config, qr/conf\["diag"\] = diagMode \? "on" : "off";/,
+	'configSave writes the Diag choice');
+like($jt_config, qr/String dg = \(const char \*\)conf\["diag"\];/, 'configRestore reads it');
+like($jt_config, qr/diagMode = false;/, 'the defaults clear it');
+
+like($jt_config, qr/static void diagRecordBoot\(\)/, 'the boot record is defined');
+like($jt_config, qr/static void diagDump\(\)/, 'and its dump helper');
+like($jt_config, qr/esp_reset_reason\(\)/, 'the record names the reset reason');
+like($jt_config, qr/esp_sleep_get_wakeup_cause\(\)/, 'and the sleep/wake cause');
+like($jt_config, qr/if \(f\.size\(\) > DIAG_MAX_BYTES\)/, 'the record is capped');
+
+my $restore_at = index($jt_setup, 'configRestore();');
+my $record_at  = index($jt_setup, 'diagRecordBoot();');
+ok($restore_at >= 0 && $record_at > $restore_at,
+	'setup records the boot after configRestore, so the toggle is known');
+
+like($jt_sleep, qr/RTC_NOINIT_ATTR uint32_t diag_phase;/, 'the sleep path keeps a breadcrumb');
+like($jt_sleep, qr/diag_phase_set\(DIAG_PHASE_SLEEP\);/, 'it marks the sleep entry');
+ok(index($jt_sleep, 'diag_phase_set(DIAG_PHASE_SLEEP);') <
+   index($jt_sleep, 'esp_light_sleep_start();'),
+	'before calling esp_light_sleep_start()');
+like($jt_sleep, qr/DIAG_PHASE_WOKE/, 'and marks the wake');
+
+like($jt_conf_ui, qr/configure_button\("Diag", diag_toggle,/, 'the Set room has a Diag button');
+like($jt_auth, qr/static void diag_toggle\(lv_event_t \*e\)/, 'the toggle flips and saves the mode');
+like($jt_loop, qr/hostLine\.startsWith\("JAWNDIAG"\)/, 'and the console can drive it');
+
+done_testing();

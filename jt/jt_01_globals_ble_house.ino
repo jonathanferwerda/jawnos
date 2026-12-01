@@ -43,6 +43,11 @@ static void serialSlotSet(String args);
 static bool audio_uplink_start(void);
 static void audio_uplink_finish(void);
 static void audio_uplink_push(const int16_t *samples, size_t count);
+// Diagnostic mode (Set -> System -> Diag): persist why each boot happened so a
+// crash that ran with no USB host is readable on the next boot.
+static void diag_toggle(lv_event_t *e);
+static void diagRecordBoot();
+static void diagDump();
 
 // the raw radio settings and GPS settings (jt_02/jt_04) are applied from the
 // Now Me handlers in jt_03/jt_05 and from the loop
@@ -73,6 +78,15 @@ static bool wifi_enabled = false;
 // set by the {type:'wifi'} BLE message: the panel hands a device that has never
 // joined a network its credentials, and loop() joins (wifi_server blocks)
 static volatile bool wifi_join_requested = false;
+// Set with that push (or an HTTP /wifi_update): the join it triggers is saved
+// once wifi_server() reaches WL_CONNECTED. The BLE callback must not touch
+// flash; the UI core, where wifi_server() runs, may.
+static volatile bool wifi_save_pending = false;
+// Diagnostic mode: a crash in an unplugged light sleep has no console, so the
+// boot record is written to FFat instead. The Set room's Diag toggle drives it.
+static bool diagMode = false;
+#define DIAG_PATH "/diag.txt"
+#define DIAG_MAX_BYTES 6000
 // set by the /now_me web route: applying Now Me fetches over HTTPS and drives
 // LVGL, which must not run inside the web handler (it nests the TLS client in the
 // HTTP server's stack and reboots the deck). loop() does the work instead.

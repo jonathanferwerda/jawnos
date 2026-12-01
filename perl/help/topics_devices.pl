@@ -31,7 +31,8 @@ $topic{'tdeck'} = {
 		body => [
 			'The T-Deck is the handheld: a keyboard, a touch screen and GPS in a device small enough to carry. It acts as a handheld terminal — a "teletype" — for the machine it is talking to, and it can report where it is.',
 			'It can also listen for a voice command: its Voice setting on the Embedded row - Voice: Off, Voice: Any speech (VAD), or Voice: Hey Jawn - starts a clip when it hears speech and sends it to JawnOS to transcribe. See Voice and wake words.',
-			'Its Set room is grouped into Screen, Radio and System tabs. Screen carries brightness, volume and the typewriter font, Radio carries the LoRa broadcast and receive toggles and the AP and WiFi credential sends, and System carries Sleep, Save, Restore, Clear Text and Delete.',
+			'Its Set room is grouped into Screen, Radio and System tabs. Screen carries brightness, volume and the typewriter font, Radio carries the LoRa broadcast and receive toggles and the AP and WiFi credential sends, and System carries Sleep, Save, Restore, Clear Text, Delete and Diag.',
+			'Diag is the boot record. When it is lit, the deck appends why each boot happened - the reset reason, the sleep or wake cause and the last step its sleep path reached - to its internal storage, so a crash that ran with the cable out can be read back after the next start. Read it over the USB console with JAWNDIAG dump, or turn it off there with JAWNDIAG off.',
 			'An explicit Now Me or BT Now Me also hands the deck this machine\'s Wi-Fi, and repairs a homebase named by an older machine name.',
 			'Its radio is 2.4 GHz only; a 5 GHz network is refused.',
 			'Its T-Deck row in the Embedded panel also carries its radio and GPS settings. Use the GPS turns the receiver on or off, Constellation chooses GPS + GLONASS (the default), GPS + GLONASS + BeiDou, GPS + BeiDou, GPS only, GLONASS only or BeiDou only, and Update rate sets 1, 2 or 5 Hz. Beside them sit the LoRa mesh controls: Frequency (MHz) (433.0 by default), Spreading factor (SF7 to SF12, SF9 by default), Bandwidth (125, 250 or 500 kHz, 125 by default) and Transmit power (dBm) (0 to 22, 22 by default). They are saved on the row and pushed to the deck with Now Me, which keeps them in its config.json. The Radio tab also shows the configured frequency, spreading factor, bandwidth and transmit power, and the RSSI and SNR of the last packet it heard.',
@@ -42,7 +43,7 @@ $topic{'tdeck'} = {
 			'Recordings, voice clips and the generated chimes are written to the SD card when one is mounted; without a card they fall back to the deck\'s internal storage. Config stays on internal storage either way.',
 			'Its room buttons behave like the watch\'s: a running toggle wears a yellow ring rather than a yellow fill, and a command reports its outcome on the button - green for two seconds when every machine took an every-machine command, red when one missed it or a command naming a machine could not be handed over.',
 		],
-		verified => '2026-11-23',
+		verified => '2026-12-01',
 		related => [ 'watch', 'pico', 'ble_bridge', 'voice' ]
 	};
 $topic{'pico'} = {
