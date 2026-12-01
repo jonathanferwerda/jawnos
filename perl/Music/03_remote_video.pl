@@ -339,7 +339,12 @@ sub music_video_source_client_open($c, $st, $key) {
 			# remote_machines row; the receiver must use that same worker, not
 			# the local config's legacy default.
 			ws_port => ($rm->{'ws_port'} || $st->{'hello'}->{'ws_port'} || ''),
-			enhance => ($st->{'hello'}->{'enhance'} || {}),
+			# When the engine draws the program it bakes the colour enhancement
+			# into the frames (the plan's inserts), so the receiver must not
+			# re-apply it; the compatible pump's frames are raw and still need
+			# the receiver's filter. `engine` tells the receiver which it is.
+			engine => (&music_video_engine_remote() ? 1 : 0),
+			enhance => (&music_video_engine_remote() ? {} : ($st->{'hello'}->{'enhance'} || {})),
 			# the audio path has already measured this peer; the picture waits
 			# that long in the receiver, so the lips and the words agree
 			delay_ms => (($delays && $delays->{$key}) || 100)

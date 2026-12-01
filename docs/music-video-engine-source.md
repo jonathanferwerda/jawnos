@@ -408,4 +408,14 @@ audio PTS and seek. This slice proves AVI/MKV/MPG with sound, overlay-primary an
 - **The Studio video pedalboard applies to Music.** The `video` setting's `fx` rack (crop/scale/rotate and
   freeze/crossfade/wipe) is sent as `geometry`/`timeline` on the MSE hello and start; the route stores the shapes
   and merges them into the plan, and the engine validates them. A rack change and Apply re-plans this machine's
-  picture; a remote program keeps its own plan.
+  picture.
+- **The picture click and the enhancement reach the engine.** A tap on the picture toggles the overlay through the
+  play button's path (`musicPlayToggleLocal`), not the parked `#video`. The enhancement presets and Sharpness are
+  turned into colour inserts (sharpen→`amount ≈ 450·k`, contrast/saturation→percent amounts, brightness→additive
+  level) and ride the same plan, so the engine draws them; a preset or Sharpness change re-plans the picture. The
+  pedalboard now sits in the Video section beside the enhancement it belongs to.
+- **Remote engine screens get it too.** The broadcast sink shares the MSE plan, so the engine renders the inserts,
+  geometry and timeline into the frames it relays. The peer is told `engine` and the receiver skips its own CSS
+  filter for those frames, so the enhancement is applied once, by the engine. The compatible pump still carries
+  the raw frames and its receiver still filters them; the only gap is the pump fallback when `remote_engine` is on
+  but the engine is not running, where that fallback's frames go unfiltered on the peer.

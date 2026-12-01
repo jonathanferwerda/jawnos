@@ -192,7 +192,7 @@ var music_video_stream = {
 };
 var music_video_receiver = {
 	stream: '', ws: null, canvas: null, ctx: null, queue: [], timer: 0,
-	lastSeq: -1, delay: 100
+	lastSeq: -1, delay: 100, engine: 0
 };
 
 function musicStreamSupported() {
@@ -6969,6 +6969,24 @@ function musicVideoFxPlan() {
 	var fx = music_video.fx || musicVideoFxClamp({});
 	var v = fx.values || {};
 	var e = fx.enabled || {};
+	// The colour enhancement (presets + Sharpness) is the same picture treatment
+	// the browser gets as CSS; for the engine it is sent as colour inserts, in
+	// the CSS order (unsharp, contrast, saturation, brightness). The engine reads
+	// the natural units: contrast/saturation are percent amounts, sharpen is a
+	// percent unsharp, brightness is an additive level. Values are whole numbers
+	// and are clamped by the engine's repair gate.
+	var inserts = [];
+	var enh = (typeof musicVideoEnhanceValues == 'function') ? musicVideoEnhanceValues() : null;
+	if (enh) {
+		var sharp_amount = Math.round(Math.max(0, Math.min(1, (enh.k || 0) * 450)));
+		var contrast_amount = Math.round(((enh.contrast || 1) - 1) * 100);
+		var saturation_amount = Math.round(((enh.saturate || 1) - 1) * 100);
+		var brightness_level = Math.round(((enh.brightness || 1) - 1) * 128);
+		if (sharp_amount) { inserts.push({ name: 'sharpen', bypass: 0, controls: { amount: sharp_amount } }); }
+		if (contrast_amount) { inserts.push({ name: 'contrast', bypass: 0, controls: { amount: contrast_amount } }); }
+		if (saturation_amount) { inserts.push({ name: 'saturation', bypass: 0, controls: { amount: saturation_amount } }); }
+		if (brightness_level) { inserts.push({ name: 'brightness', bypass: 0, controls: { level: brightness_level } }); }
+	}
 	var geometry = [];
 	if (e.crop) { geometry.push({ name: 'crop', controls: { x: v.crop.x, y: v.crop.y, width: v.crop.width || 1, height: v.crop.height || 1 } }); }
 	if (e.scale) { geometry.push({ name: 'scale', controls: { width: v.scale.width || 1, height: v.scale.height || 1, mode: v.scale.mode } }); }
@@ -6978,6 +6996,7 @@ function musicVideoFxPlan() {
 	if (e.crossfade) { timeline.push({ name: 'crossfade', controls: { duration: v.crossfade.duration } }); }
 	if (e.wipe) { timeline.push({ name: 'wipe', controls: { direction: v.wipe.direction, feather: v.wipe.feather, duration: v.wipe.duration } }); }
 	var plan = {};
+	if (inserts.length) { plan.inserts = inserts; }
 	if (geometry.length) { plan.geometry = { ops: geometry }; }
 	if (timeline.length) { plan.timeline = { ops: timeline }; }
 	return plan;
@@ -7017,12 +7036,11 @@ function musicVideoFxPaint() {
 	}
 }
 
-// Apply the rack: save it, then re-plan the running engine. The picture returns
-// to the same second (start_at), and the fresh socket's hello carries the new
-// extras. Only this machine's picture restarts; a remote program is unchanged.
-function musicVideoFxApply() {
-	musicVideoFxRead();
-	musicVideoSave();
+// Restart the engine picture so a fresh plan carries the change. The picture
+// returns to the same second (start_at) and the fresh socket's hello carries
+// the new extras (inserts/geometry/timeline). Only this machine's picture
+// restarts; a remote program is unchanged. Nothing happens on the browser path.
+function musicVideoEngineReplan() {
 	if (typeof music_video_mse != 'undefined' && music_video_mse.active
 		&& tree && tree.songs && tree.songs[0] && tree.songs[0].type == 'video') {
 		var at = 0;
@@ -7031,6 +7049,13 @@ function musicVideoFxApply() {
 		musicVideoMseStop();
 		musicVideoMseStart();
 	}
+}
+
+// Apply the rack: save it, then re-plan the running engine.
+function musicVideoFxApply() {
+	musicVideoFxRead();
+	musicVideoSave();
+	musicVideoEngineReplan();
 }
 
 // The containers the browser cannot demux at all: AVI, MPEG, MPEG-TS, FLV, ASF/
@@ -8623,7 +8648,11 @@ function musicVideoReceiverOpen(stream, info) {
 	var canvas = wrap.querySelector('canvas');
 	r.canvas = canvas;
 	r.ctx = canvas.getContext('2d');
-	musicVideoEnhanceApplyValues(canvas, info.enhance || {});
+	// The engine program bakes the colour enhancement into its frames; the
+	// compatible pump's frames are raw and are filtered here. `engine` says
+	// which, so the enhanced engine frames are not filtered a second time.
+	r.engine = info.engine ? 1 : 0;
+	if (!r.engine) { musicVideoEnhanceApplyValues(canvas, info.enhance || {}); }
 	wrap.querySelector('.music_video_receiver_close').addEventListener('click', function() { musicVideoReceiverClose(); });
 	var ws;
 	try { ws = new WebSocket(musicVideoReceiverUrl(r.stream, info)); }
@@ -8637,7 +8666,7 @@ function musicVideoReceiverOpen(stream, info) {
 			if (d && d.action == 'subtitle') { musicVideoReceiverSubs(d.text || ''); }
 			if (d && (d.action == 'seek' || d.action == 'resume')) { music_video_receiver.queue = []; }
 			if (d && d.action == 'delay') { music_video_receiver.delay = Math.max(0, Math.min(1500, parseFloat(d.ms) || 0)); }
-			if (d && d.action == 'enhance' && d.enhance) { musicVideoEnhanceApplyValues(r.canvas, d.enhance); }
+			if (d && d.action == 'enhance' && d.enhance && !r.engine) { musicVideoEnhanceApplyValues(r.canvas, d.enhance); }
 			if (d && d.action == 'stop') { musicVideoReceiverClose(); }
 			return;
 		}
@@ -8770,6 +8799,9 @@ $(document).on('click', '#music_video_presets .music_video_preset', function(e) 
 	musicVideoPaint();
 	musicVideoEnhanceApply();
 	musicVideoSave();
+	// The engine bakes the enhancement into its plan, so a preset change re-plans
+	// the picture; the browser path is already re-dressed by CSS above.
+	musicVideoEngineReplan();
 });
 
 $(document).on('input', '#music_video_sharpen', function() {
@@ -8779,9 +8811,11 @@ $(document).on('input', '#music_video_sharpen', function() {
 	music_video.preset = 'custom';
 	$('#music_video_presets .music_video_preset').attr('state', 'off');
 	$('#music_video_sharpen_value').text(Math.round(music_video.sharpen) + '%');
+	// the CSS re-dress is live; the engine re-plans once the slider settles
 	musicVideoEnhanceApply();
 	musicVideoSave();
 });
+$(document).on('change', '#music_video_sharpen', function() { musicVideoEngineReplan(); });
 
 // The picture on this machine is a screen of its own. With it off the video is
 // hidden and the player falls back to the way it shows a music file, while the
