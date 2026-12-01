@@ -52,17 +52,23 @@
 	</div>
 
 	<div id="remote_pass_box" class="remote_viewer_box" hidden>
+		<div class="remote_viewer_label"><%= &subs::ui('Give the customer this address') %></div>
+		<div class="remote_viewer_field">
+			<input type="text" id="remote_house_address" readonly spellcheck="false" autocomplete="off" placeholder="https://house.example.com">
+			<button type="button" id="remote_copy_house" class="remote_viewer_button" hint="<%= &subs::ui('Copy the House address for the customer launcher') %>"><%= &subs::ui('Copy address') %></button>
+		</div>
 		<div class="remote_viewer_label"><%= &subs::ui('Give the customer this invite code') %></div>
 		<div class="remote_viewer_field">
 			<input type="text" id="remote_invite_code" class="remote_viewer_invite" readonly spellcheck="false" autocapitalize="characters" aria-label="<%= &subs::ui('Invite code') %>">
 			<button type="button" id="remote_copy_invite" class="remote_viewer_button" hint="<%= &subs::ui('Copy the short code for the customer') %>"><%= &subs::ui('Copy code') %></button>
 			<button type="button" id="remote_speak_invite" class="remote_viewer_button" hint="<%= &subs::ui('Read the code aloud, a character at a time') %>"><%= &subs::ui('Read aloud') %></button>
 		</div>
-		<div class="remote_viewer_note"><%= &subs::ui('The customer runs the JawnOS Remote Agent, types this code, and approves the agent\'s own consent window. The code works once and expires when the pass does.') %></div>
+		<div class="remote_viewer_note"><%= &subs::ui('The customer runs the JawnOS Remote Agent, types this address and this code, and approves the agent\'s own consent window. The code works once and expires when the pass does.') %></div>
+		<div class="remote_viewer_note"><%= &subs::ui('For a machine that runs the agent directly, without the launcher:') %></div>
 		<div class="remote_viewer_label"><%= &subs::ui('Give the agent this address') %></div>
 		<div class="remote_viewer_field">
 			<input type="text" id="remote_agent_ws" readonly spellcheck="false">
-			<button type="button" id="remote_copy_agent" class="remote_viewer_button"><%= &subs::ui('Copy address') %></button>
+			<button type="button" id="remote_copy_agent" class="remote_viewer_button"><%= &subs::ui('Copy agent address') %></button>
 		</div>
 		<div class="remote_viewer_label"><%= &subs::ui('One-use pass') %></div>
 		<div class="remote_viewer_field">

@@ -149,6 +149,22 @@ like($js, qr/invite_code\]?\s*=\s*r\.invite_code|r\.invite_code/, 'showPass take
 like($js, qr/copyField\('remote_invite_code'\)/, 'the Copy code button copies the code');
 like($js, qr/speechSynthesis/, 'speaking is best-effort through the browser');
 
+# The launcher asks for two things - the House address and the code - and never
+# for the switch room URL or the pass. The card must therefore name the address
+# the customer types, and it must be one the customer can reach: the House's
+# crest origin, not the loopback address the desktop shell opens the page at.
+like($whole, qr/sub remote_house_origin/, 'the House derives the customer address in one place');
+like($whole, qr/&subs::crest_origin\(\)/, 'the customer address prefers the crest origin');
+like($start, qr/my \$house_origin = &remote_house_origin\(\$c\)/, 'Start asks for the House address');
+like($start, qr/house_address => \$house_origin/, 'Start returns the address to the viewer');
+like($start, qr/origin => \$house_origin/, 'Start hands the same origin to the invite');
+like($create, qr/\$info->\{'origin'\}/, 'the invite URL uses that origin, not the request base');
+like($template, qr/id="remote_house_address"/, 'the card shows the address to give the customer');
+like($template, qr/id="remote_copy_house"/, 'the address has a Copy address button');
+like($template, qr/subs::ui\('Give the customer this address'\)/, 'the address label is translatable');
+like($js, qr/r\.house_address/, 'the viewer takes the address from the start reply');
+like($js, qr/copyField\('remote_house_address'\)/, 'the Copy address button copies the address');
+
 # the viewer script still parses, when node is available
 my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;

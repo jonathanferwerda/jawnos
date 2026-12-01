@@ -1270,6 +1270,12 @@ sub action_9302 {
 	# it back from the public /invite/<code> route. It is only useful once the House
 	# has joined (a room with no House participant has nothing to show), so it is
 	# minted beside the pass and never carries the pass in the viewer's own URL.
+	#
+	# The address the customer types into the launcher. The page itself is often
+	# opened at a loopback address by the desktop shell, which no customer can
+	# reach, so the crest origin (the configured domain, else this machine's LAN
+	# address on the working port) is what the card names and the invite URL uses.
+	my $house_origin = &remote_house_origin($c);
 	my $invite = length($grant)
 		? &remote_invite_create($c, {
 			handle => $handle,
@@ -1277,6 +1283,7 @@ sub action_9302 {
 			pass => $pass_token,
 			switch => $switch,
 			expires => $pass_until,
+			origin => $house_origin,
 		})
 		: {};
 	$c->render(json => {
@@ -1294,6 +1301,7 @@ sub action_9302 {
 		revoke_id => $revoke_id,
 		invite_code => ($invite->{'code'} || ''),
 		invite_url => ($invite->{'url'} || ''),
+		house_address => $house_origin,
 		error => (length($grant) ? undef : ($joined->{'error'} || 'the house could not join its own room')),
 	});
 }
@@ -1375,12 +1383,28 @@ sub action_9303 {
 	});
 }
 
+# The address a customer types into the launcher: this House's public origin.
+# A request that arrived over loopback (the desktop shell opens the page at
+# 127.0.0.1) names an address no customer can call, so the crest origin wins:
+# the configured domain, else the machine's LAN address on the working port.
+# The request base is only a trial fallback when the House has neither.
+sub remote_house_origin {
+	my ($c) = @_;
+	my $origin = eval { &subs::crest_origin() } || '';
+	if (!length $origin && $c) {
+		$origin = eval { $c->req->url->base->to_string } || '';
+	}
+	$origin =~ s{/+\z}{};
+	return $origin;
+}
+
 # ------------------------------------------------------------------ invites
 # The customer's machine has no JawnOS and no session: it runs the standalone
 # agent, which needs only a switch room and a one-use pass. Reading them out of
 # the viewer means typing a long wss:// URL and a pass token by hand. Instead
-# the operator's Start mints a short code, and the customer types that code into
-# the launcher, which fetches the room and pass back from this public route.
+# the operator's Start mints a short code, and the customer types that code,
+# with the House address the card names, into the launcher, which fetches the
+# room and pass back from this public route.
 #
 # The code is high-entropy (eight characters from 36) and short-lived, and it is
 # good exactly once: redemption deletes the row, so a second fetch (or a browser
@@ -1417,9 +1441,10 @@ sub remote_invite_create {
 	# A code the cache did not keep is worse than no code: the viewer would show
 	# digits that redeem to nothing. Hand back an empty invite instead.
 	return {} unless $stored;
-	my $base = $c->req->url->base->to_string;
+	my $base = $info->{'origin'} || '';
 	$base =~ s{/+\z}{};
-	return { code => $code, url => "$base/invite/$code" };
+	$base = &remote_house_origin($c) unless length $base;
+	return { code => $code, url => (length($base) ? "$base/invite/$code" : "/invite/$code") };
 }
 
 sub remote_invite_redeem {
