@@ -1142,8 +1142,12 @@ sub peer_stable_ip {
 		my $same = (($state->{'ip'} // '') eq $current) ? 1 : 0;
 		return { ip => $current, changed => 0 }
 			if ($same && ($state->{'at'} || 0) && $now - $state->{'at'} < $window);
-		foreach my $pick ( &peer_stable_candidates($rm, $seen) ) {
-			next unless $probe->($pick);
+		my @dbg_cand = &peer_stable_candidates($rm, $seen);
+		warn "IPDBG sig=$sig current=$current seen=$seen cand=" . join(',', @dbg_cand) . "\n";
+		foreach my $pick ( @dbg_cand ) {
+			my $dbg_ok = $probe->($pick);
+			warn "IPDBG sig=$sig probe $pick => $dbg_ok\n";
+			next unless $dbg_ok;
 			&peer_stable_state_set($sig, { ip => $pick, count => 0, at => $now }, $opts);
 			return { ip => $pick, changed => 1 };
 		}
