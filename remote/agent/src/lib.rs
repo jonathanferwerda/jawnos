@@ -15,6 +15,7 @@ pub mod protocol;
 pub mod room;
 pub mod stream;
 pub mod transport;
+pub mod turn;
 pub mod webrtc;
 
 #[cfg(windows)]

@@ -272,13 +272,22 @@ unchanged; this section is how §2–§6 travel in production.
   `webrtc-datachannel`. No audio or video m-line is offered in v1.
 - ICE servers come from the room `hello`'s `ice_servers` when it is not empty;
   otherwise from the viewer's configured list. A public STUN server is the
-  default. A viewer may use the room's TURN server; the agent cannot. Its
-  str0m 0.26 is sans-I/O and performs no TURN allocation (`Turn` is
-  unsupported in its feature table), so it gathers host and STUN candidates
-  only and names the skipped `turn:`/`turns:` URLs once on stderr. A symmetric
-  NAT on the agent's side therefore has no relay fallback in v1: the channel
-  does not connect and the viewer says so. v1 has no relay fallback on either
-  side.
+  default. When the hello supplies a `turn:` URL with a username and credential,
+  the agent allocates a relay of its own (`remote/agent/src/turn.rs`): Allocate
+  with `REQUESTED-TRANSPORT` UDP, the 401 realm/nonce challenge, MESSAGE-INTEGRITY
+  (HMAC-SHA1 over the long-term key), then CreatePermission, ChannelBind,
+  Refresh, and Send/Data/ChannelData framing. The resulting `typ relay`
+  candidate is added to str0m and advertised in the SDP answer; str0m's
+  transmits for that candidate are wrapped for the TURN server and peer traffic
+  is unwrapped back into its receive path with the relay as the destination. The
+  host and STUN paths are unchanged and a TURN failure is not fatal: the agent
+  falls back to them and names the skipped relay URL once on stderr. Credentials,
+  the realm, the nonce and the derived key are never logged.
+- What remains for the relay: only plain `turn:` over UDP is attempted (the first
+  such URL with credentials); `turns:` (TLS) and `?transport=tcp` are not
+  implemented. The allocation, permissions and channels are refreshed on a
+  timer, but live validation against the switch's coturn and a symmetric-NAT
+  agent is still pending.
 - The room socket is signaling only: once the data channel opens neither side
   sends relayed JSON. The switch closes an idle socket after 120 s
   (`remote/agent/TRANSPORT.md` §2), so both sides keep it alive. The agent sends

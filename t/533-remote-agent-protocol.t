@@ -96,17 +96,31 @@ my $agent_main = do {
 like( $agent_main, qr/JawnOS Remote Agent/, 'the agent names the firewall rule it needs' );
 like( $agent_main, qr/protocol=udp/, 'and prints the inbound UDP rule' );
 
-# str0m 0.26 is sans-I/O and does no TURN allocation (`Turn` is unsupported in
-# its feature table), so the agent must not pretend to relay: it skips the
-# room's TURN URLs, names them, and keeps gathering host and STUN candidates.
+# str0m 0.26 is sans-I/O and does no TURN allocation, so the agent runs its own
+# client (`src/turn.rs`): it allocates the room's `turn:` relay, adds a relayed
+# candidate, and still names a URL it could not allocate.
 my $agent_webrtc = do {
 	open my $fh, '<', "$root/remote/agent/src/webrtc.rs" or die "read agent webrtc: $!\n";
 	local $/;
 	<$fh>;
 };
-like( $agent_webrtc, qr/TURN is unavailable with str0m 0\.26/,
-	'the diagnostic names the relay gap instead of failing silently' );
-like( $agent_webrtc, qr/fn turn_urls/, 'the skipped TURN URLs are collected, not dropped silently' );
+like( $agent_webrtc, qr/Candidate::relayed/,
+	'the agent adds a relayed candidate to str0m' );
+like( $agent_webrtc, qr/no TURN relay allocated/,
+	'an unallocated relay URL is still named instead of failing silently' );
+like( $agent_webrtc, qr/fn turn_urls/, 'the TURN URLs are collected, not dropped silently' );
 like( $agent_webrtc, qr/fn is_turn_url/, 'a turn:/turns: URL is recognised' );
+
+# The TURN client itself: one relay allocation and the long-term-credential
+# handshake, without a credential ever reaching a log line.
+my $agent_turn = do {
+	open my $fh, '<', "$root/remote/agent/src/turn.rs" or die "read agent turn: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_turn, qr/REQUESTED_TRANSPORT/, 'the client asks for a UDP relay' );
+like( $agent_turn, qr/fn long_term_key/, 'long-term credentials are keyed, not replayed' );
+like( $agent_turn, qr/METHOD_CHANNEL_BIND/, 'channels are bound for peer traffic' );
+unlike( $agent_turn, qr/eprintln!.*credential/, 'a credential is never logged' );
 
 done_testing();

@@ -982,6 +982,7 @@ dependencies = [
  "jpeg-encoder",
  "serde",
  "serde_json",
+ "sha1",
  "str0m",
  "tokio",
  "tokio-tungstenite",

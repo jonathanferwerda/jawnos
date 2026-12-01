@@ -207,10 +207,15 @@ a WebRTC dependency.
   The agent never offers and ignores a second offer while a session is live.
 - ICE servers are the room `hello`'s `ice_servers` when non-empty plus each
   repeatable `--stun <host:port>` (`stun:stun.l.google.com:19302` by default).
-  str0m 0.26 performs no TURN allocation (`Turn` is unsupported in its feature
-  table), so `turn:`/`turns:` URLs cannot become relay candidates: they are
-  skipped and named once on stderr. A symmetric NAT on this side has no relay
-  fallback in v1.
+  When the hello carries a `turn:` URL with long-term credentials the agent
+  allocates a UDP relay itself (`src/turn.rs`) and adds the `typ relay`
+  candidate to str0m, so a symmetric NAT on this side has a fallback: str0m's
+  transmits for the relayed candidate are wrapped as ChannelData/Send
+  indications and peer traffic is unwrapped back into `handle_receive`. Only
+  plain `turn:` over UDP is attempted (`turns:` TLS and `?transport=tcp` are
+  not implemented); allocation failure falls back to host/STUN and names the
+  skipped URL once on stderr. Allocation, permissions and channels are
+  refreshed on a timer; live coturn validation is still pending.
 - After `welcome`, the agent starts live capture when `--jpeg` was not given:
   Windows Graphics Capture on the primary monitor, raw BGRA handed to a
   dedicated encoder thread (JPEG at the viewer's quality), paced to its `fps`.
