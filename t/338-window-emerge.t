@@ -1404,15 +1404,15 @@ like($store, qr/function jawnosWindowsThemeNow\(\)/,
 	'the current theme is read from the page signature');
 like($store, qr/theme: jawnosWindowsThemeNow\(\)/,
 	'a stored shell is stamped with the theme it was captured in');
-like($store, qr/if \(String\(row\.theme \|\| ''\) !== String\(jawnosWindowsThemeNow\(\)\)\) \{ return; \}/,
-	'and a shell from another theme is not restored');
+like($store, qr/if \(jawnosWindowsThemeBase\(row\.theme\) !== jawnosWindowsThemeNow\(\)\) \{ return; \}/,
+	'and a shell from another dressing is not restored (the room alone is not one)');
 like($emerge, qr/function jawnosEmergeThemeNow\(\)/, 'the preview has one theme reader');
 like($emerge, qr/theme: \(record\.theme !== undefined\) \? record\.theme : jawnosEmergeThemeNow\(\)/,
 	'a stored picture is stamped with its theme');
-like($emerge, qr/if \(String\(row\.theme \|\| ''\) !== String\(theme\)\) \{ continue; \}/,
-	'a reload keeps only pictures from the current theme');
-like($emerge, qr/if \(String\(snapshot\.theme \|\| ''\) !== String\(jawnosEmergeThemeNow\(\)\)\) \{ return false; \}/,
-	'and a picture from another theme is refused, falling back to the skeleton');
+like($emerge, qr/if \(String\(jawnosEmergeThemeBase\(row\.theme\)\) !== String\(theme\)\) \{ continue; \}/,
+	'a reload keeps only pictures from the current dressing');
+like($emerge, qr/if \(String\(jawnosEmergeThemeBase\(snapshot\.theme\)\) !== String\(jawnosEmergeThemeNow\(\)\)\) \{ return false; \}/,
+	'and a picture from another dressing is refused, falling back to the skeleton');
 like($emerge, qr/jawnosEmergePreviewSheetCache\.theme === theme/,
 	'the scoped stylesheet is cached per theme');
 like($emerge, qr/function jawnosEmergePreviewThemeReset\(\)/, 'a live change drops the kept pictures');

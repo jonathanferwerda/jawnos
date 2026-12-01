@@ -171,6 +171,12 @@ like($prefetch, qr/delete jawnosWindowsPrefetchStale\[real_app\];/,
 	'the fresh answer clears the mark');
 like($emerge, qr/delete jawnosWindowsPrefetchStale\[app\];/,
 	'and a live capture clears it too');
+like($emerge, qr/function jawnosEmergePreviewThemeReset\(\) \{\s*var theme = jawnosEmergeThemeNow\(\);/,
+	'the theme reset reads the stable base first');
+like($emerge, qr/if \(held && !stale\) \{ return; \}/,
+	'and keeps the pictures when only the room moved');
+like($emerge, qr/jawnosEmergeThemeBase\(jawnosEmergePreviews\[app\]\.theme\)/,
+	'comparing each held picture through the base projection');
 like($prefetch, qr/if \(mode == 'off'\) \{[\s\S]{0,220}jawnosEmergePreviews = \{\};/,
 	'off drops the parsed pictures');
 like($prefetch, qr/if \(mode == 'all'\) \{ jawnosWindowsPrefetchStart\(\); \}/,

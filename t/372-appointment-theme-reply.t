@@ -43,6 +43,7 @@ my (@sent, @native, $payload);
 	local *subs::misc_setting = sub { '' };
 	local *subs::corner_radius = sub { 10 };
 	local *subs::theme_signature = sub { 'SIGNATURE' };
+	local *subs::theme_base_signature = sub { 'BASE-SIGNATURE' };
 	local *subs::native_theme_record = sub { push @native, $_[0] };
 	local *Websocket::console_command = sub {
 		my ($cmd, @args) = @_;
@@ -64,6 +65,7 @@ is($payload->{'font'}, 'Inter, system-ui, sans-serif', 'and the face');
 is($payload->{'corner'}, '10px', 'and the corner');
 is($payload->{'accent'}, '#3ee37c', 'and the accent');
 is($payload->{'signature'}, 'SIGNATURE', 'the signature still lets a duplicate push be a no-op');
+is($payload->{'base_signature'}, 'BASE-SIGNATURE', 'and the stable base travels beside it');
 
 # --- the websocket push and the native record are unchanged -----------------
 
@@ -90,6 +92,25 @@ like($part14, qr/\$returner->\{'theme'\} = \$theme if \$theme;/,
 	'and puts it in the reply');
 
 # --- the press applies it in place -----------------------------------------
+
+# --- the base is the dressing, not the room --------------------------------
+
+{
+	local *subs::theme_signature = sub { '#101812|cartoon_dark|contrast|32|classic|Courier New, monospace|0px|#3ee37c' };
+	my $base_green = &subs::theme_base_signature();
+	local *subs::theme_signature = sub { '#17110a|cartoon_dark|contrast|32|classic|Courier New, monospace|0px|#ffb000' };
+	my $base_amber = &subs::theme_base_signature();
+	is($base_green, $base_amber,
+		'a running appointment moving the paint and accent keeps the same base');
+	is($base_green, 'base|dark|cartoon_dark|contrast|32|classic|Courier New, monospace|0px',
+		'the base keeps the face, glyphs, pointer, material, face and corner');
+	local *subs::theme_signature = sub { '#ffffff|cartoon_dark|contrast|32|classic|Courier New, monospace|0px|#ffb000' };
+	isnt(&subs::theme_base_signature(), $base_green,
+		'a light face is a different dressing');
+	local *subs::theme_signature = sub { '#17110a|handdrawn|contrast|32|classic|Courier New, monospace|0px|#ffb000' };
+	isnt(&subs::theme_base_signature(), $base_amber,
+		'and so is a different icon set');
+}
 
 my $js = read_file("$root/public/js/manager/manager/09_app_back.js");
 

@@ -428,7 +428,12 @@ function jawnosThemeBundleApply(bundle, appt) {
 	if (typeof bundle.cursor_css === 'string') { jawnosCursorCssApply(bundle.cursor_css); }
 	if (typeof jawnosReloadIcons === 'function') { setTimeout(jawnosReloadIcons, 60); }
 	if (sig) { document.body.setAttribute('data-theme-sig', sig); }
-	// the kept prediction pictures wear the old dressing now
+	// The stable part of the dressing: the room (background/accent) can move
+	// with a running appointment without invalidating a kept window or picture.
+	if ('base_signature' in bundle && bundle.base_signature) {
+		document.body.setAttribute('data-theme-base-sig', '' + bundle.base_signature);
+	}
+	// the kept prediction pictures wear the old dressing now (only if the base moved)
 	jawnosThemeEmergeReset();
 }
 $(function () { jawnosApplyInk('', true); jawnosCursorInlineGuard(); });

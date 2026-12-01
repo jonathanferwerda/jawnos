@@ -1391,13 +1391,22 @@ var jawnosEmergePreviews = {};
 var jawnosEmergePreviewSheetCache = null;
 var JAWNOS_EMERGE_PREVIEW_SCOPE = 'jawnos_emerge_scope';
 
-// The theme the desk is wearing now. Both the kept pictures and the copied
-// stylesheet belong to one dressing; a picture from another is refused rather
-// than painted, so a prediction never shows last theme's buttons and icons.
+// The stable part of the theme the desk is wearing now. Both the kept pictures
+// and the copied stylesheet belong to one dressing; a picture from another is
+// refused rather than painted, so a prediction never shows last theme's buttons
+// and icons. The room (background/accent) is not that dressing: a running
+// appointment changes it all day, so the base signature is what is compared.
 function jawnosEmergeThemeNow() {
 	if (typeof jawnosWindowsThemeNow == 'function') { return jawnosWindowsThemeNow(); }
 	if (typeof document == 'undefined' || !document.body || !document.body.getAttribute) { return ''; }
-	return document.body.getAttribute('data-theme-sig') || '';
+	var sig = document.body.getAttribute('data-theme-base-sig') || document.body.getAttribute('data-theme-sig') || '';
+	return jawnosEmergeThemeBase(sig);
+}
+// The projection lives in 00_store.js, which this file's part may be loaded
+// without (a page from before the split, or the emerge-only harness). Fall back
+// to the signature as it stands so an absent helper cannot take the press down.
+function jawnosEmergeThemeBase(theme) {
+	return (typeof jawnosWindowsThemeBase == 'function') ? jawnosWindowsThemeBase(theme) : String(theme || '');
 }
 
 function jawnosEmergePreviewAll() {
@@ -1515,9 +1524,10 @@ function jawnosEmergePreviewLoad() {
 			for (var i = 0; i < rows.length; i++) {
 				var row = rows[i];
 				if (!row || !row.app || !row.preview || jawnosEmergePreviews[row.app]) { continue; }
-				// a record from another theme is not the picture the desk is about to
-				// wear; the reap above should have removed it, but a race is left unread
-				if (String(row.theme || '') !== String(theme)) { continue; }
+				// a record from another dressing is not the picture the desk is about
+				// to wear; the reap above should have removed it, but a race is left
+				// unread. The room (background/accent) is projected away first.
+				if (String(jawnosEmergeThemeBase(row.theme)) !== String(theme)) { continue; }
 				if (loaded >= JAWNOS_EMERGE_PREVIEW_APPS) { break; }
 				var html = String(row.preview || '');
 				if (held + html.length > JAWNOS_EMERGE_PREVIEW_MEMORY) { continue; }
@@ -1528,7 +1538,7 @@ function jawnosEmergePreviewLoad() {
 					// header at all is left unknown so the timer asks once and settles it
 					var known = (row.header !== undefined && row.header !== null);
 					var header = known ? String(row.header) : jawnosEmergePreviewHeaderHtml(node);
-					var picture = { node: node, html: row.preview, at: row.at || 0, theme: String(row.theme || '') };
+					var picture = { node: node, html: row.preview, at: row.at || 0, theme: String(jawnosEmergeThemeBase(row.theme)) };
 					if (known || header) { picture.header = header; }
 					jawnosEmergePreviews[row.app] = picture;
 					held += html.length;
@@ -1796,8 +1806,18 @@ function jawnosEmergePreviewSheet() {
 // picture of the old dressing. Drop both, and let the load reap the store's
 // records from the other theme before it reads the current ones; a press then
 // draws the current-theme skeleton until a window is captured under the new
-// theme.
+// theme. A push that only moves the room - a running appointment's background
+// and accent - leaves the base unchanged, so the pictures stay.
 function jawnosEmergePreviewThemeReset() {
+	var theme = jawnosEmergeThemeNow();
+	var held = 0;
+	var stale = false;
+	for (var app in jawnosEmergePreviews) {
+		if (!jawnosEmergePreviews.hasOwnProperty(app)) { continue; }
+		held++;
+		if (String(jawnosEmergeThemeBase(jawnosEmergePreviews[app].theme)) !== String(theme)) { stale = true; break; }
+	}
+	if (held && !stale) { return; }
 	jawnosEmergePreviews = {};
 	jawnosEmergePreviewSheetCache = null;
 	if (typeof jawnosWindowEmergeGhostCancel == 'function') { jawnosWindowEmergeGhostCancel(jawnosWindowEmergeGhost); }
@@ -1817,8 +1837,9 @@ function jawnosEmergePreviewBuild(origin, host) {
 	// The captured inline styles, the baked icon paths and the copied stylesheet
 	// are one theme's picture. A snapshot from another dressing cannot be
 	// honestly re-themed, so it is refused and the caller draws the current-theme
-	// skeleton instead of showing last theme's buttons.
-	if (String(snapshot.theme || '') !== String(jawnosEmergeThemeNow())) { return false; }
+	// skeleton instead of showing last theme's buttons. Only the base is
+	// compared: the room is not a reason to throw a prediction away.
+	if (String(jawnosEmergeThemeBase(snapshot.theme)) !== String(jawnosEmergeThemeNow())) { return false; }
 	// using it is using the app: the copy the store and the memory map drop first
 	// is the one the desk has not looked at in the longest time
 	snapshot.at = Date.now();

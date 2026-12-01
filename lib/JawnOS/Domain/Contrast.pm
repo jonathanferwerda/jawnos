@@ -655,6 +655,7 @@ sub appointment_theme_push {
 	my $corner = $bundle->{'slug'} ? &corner_radius() . 'px' : '';
 	my $accent = $bundle->{'accent'} || '';
 	my $signature = &theme_signature();
+	my $base_signature = &theme_base_signature($signature);
 	my %send = (
 		background => $bg,
 		appointment => $appointment ? 1 : 0,
@@ -667,6 +668,7 @@ sub appointment_theme_push {
 		corner => $corner,
 		accent => $accent,
 		signature => $signature,
+		base_signature => $base_signature,
 	);
 	# The launcher and the lock screen are native: they hold no manager session
 	# and cannot be sent a console line, so the same paint is written where they
@@ -724,6 +726,27 @@ sub theme_signature {
 	my $corner = $bundle->{'slug'} ? &corner_radius() . 'px' : '';
 	my $accent = $bundle->{'accent'} || '';
 	return join '|', map { defined $_ ? $_ : '' } ( $bg, &icon_set(), &cursor_set(), &cursor_size(), &texture_name(), $font, $corner, $accent );
+}
+
+# The part of the dressing a kept window actually depends on: its light/dark
+# face, glyphs, pointer, material, face and corner. The exact background and
+# accent are the room the desk is in - a running appointment changes them all
+# day - so they must not reap the windows and pictures the desk already holds.
+# This is the full signature with the paint replaced by its face, so a stored
+# full signature projects to the same string and an old picture survives the
+# appointment that was running when it was taken.
+sub theme_base_signature {
+	my ($sig) = @_;
+	$sig = &theme_signature() unless defined $sig && length $sig;
+	return $sig if $sig =~ m{^base\|};
+	my @part = split /\|/, $sig, -1;
+	return $sig unless scalar @part >= 8;
+	my $face = 'light';
+	if ($part[0] =~ /^\#?([0-9a-fA-F]{6})$/) {
+		my ($r, $g, $b) = map { hex } ($1 =~ /(..)(..)(..)/);
+		$face = ((0.2126 * $r + 0.7152 * $g + 0.0722 * $b) / 255) < 0.5 ? 'dark' : 'light';
+	}
+	return join '|', ( 'base', $face, @part[1 .. 6] );
 }
 
 # The colours the current theme is built from: the distinct *_background_colour

@@ -117,9 +117,37 @@ function jawnosWindowsScope() {
 // body and a live bundle push updates. A shell or a picture captured under
 // another signature is never painted as the current one - a prediction must
 // not show the previous theme's buttons and icons.
+// The part of a theme a kept window actually depends on: the light/dark face,
+// the glyphs, the pointer, the material, the face and the corner. The exact
+// background and accent are the room the desk is in - a running appointment
+// changes them all day - so they never reap a shell or a picture. A full
+// signature (the old shape) projects onto the same string as the server's
+// base signature, so an old picture survives the appointment it was taken on.
+function jawnosWindowsThemeBase(theme) {
+	var sig = String(theme || '');
+	if (sig.indexOf('base|') === 0) { return sig; }
+	var part = sig.split('|');
+	if (part.length < 8) { return sig; }
+	var face = 'light';
+	var bg = String(part[0] || '');
+	if (bg.charAt(0) === '#') { bg = bg.slice(1); }
+	if (/^[0-9a-fA-F]{6}$/.test(bg)) {
+		var r = parseInt(bg.slice(0, 2), 16);
+		var g = parseInt(bg.slice(2, 4), 16);
+		var b = parseInt(bg.slice(4, 6), 16);
+		face = ((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255) < 0.5 ? 'dark' : 'light';
+	}
+	return ['base', face, part[1], part[2], part[3], part[4], part[5], part[6]].join('|');
+}
+
+// What the desk's kept windows wear: the stable part of the theme, never the
+// running appointment's paint. The layout seeds data-theme-base-sig; a page
+// from before that seed projects the live signature instead.
 function jawnosWindowsThemeNow() {
 	if (typeof document == 'undefined' || !document.body || !document.body.getAttribute) { return ''; }
-	return document.body.getAttribute('data-theme-sig') || '';
+	var base = document.body.getAttribute('data-theme-base-sig') || '';
+	if (base) { return jawnosWindowsThemeBase(base); }
+	return jawnosWindowsThemeBase(document.body.getAttribute('data-theme-sig') || '');
 }
 
 function jawnosWindowsPublicNow(el, opts) {
@@ -459,7 +487,7 @@ function jawnosWindowsPrune() {
 // theme is reaped rather than merely refused. The timeline view has no theme of
 // its own and is left alone.
 function jawnosWindowsReapTheme(theme) {
-	var wanted = String(theme || '');
+	var wanted = jawnosWindowsThemeBase(theme);
 	var run = function () {
 		return jawnosWindowsReady().then(function (key) {
 			return jawnosWindowsIdb().then(function (db) {
@@ -472,12 +500,12 @@ function jawnosWindowsReapTheme(theme) {
 				return Promise.all(rows.map(function (row) {
 					if (row.kind === 'view') { return null; }
 					if (typeof row.theme == 'string') {
-						return (String(row.theme) === wanted) ? null : row.k;
+						return (jawnosWindowsThemeBase(row.theme) === wanted) ? null : row.k;
 					}
 					// a row written before the theme was put in the clear: open it
 					// once to see whether it is a themed window record
 					return jawnosWindowsUnseal(key, row).then(function (value) {
-						if (value && typeof value.theme == 'string' && String(value.theme) !== wanted) { return row.k; }
+						if (value && typeof value.theme == 'string' && jawnosWindowsThemeBase(value.theme) !== wanted) { return row.k; }
 						return null;
 					});
 				})).then(function (keys) {
@@ -645,8 +673,9 @@ function jawnosWindowsShellRestore(app, timestamp, v) {
 		if (!row || !row.shell || !row.ts) { return; }
 		// A shell from another dressing would paint last theme's chrome until the
 		// server's render replaced it; the current-theme render is the honest
-		// fallback instead.
-		if (String(row.theme || '') !== String(jawnosWindowsThemeNow())) { return; }
+		// fallback instead. The room (background/accent) is not a dressing change:
+		// a running appointment moves it all day, so only the base is compared.
+		if (jawnosWindowsThemeBase(row.theme) !== jawnosWindowsThemeNow()) { return; }
 		// the server may have answered while the store was being read
 		if (jawnosWindowsHasWindow(identity)) { return; }
 		if ($('#start_menu').hasClass('lockdown')) { return; }

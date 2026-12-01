@@ -101,6 +101,14 @@ like($emerge, qr/function jawnosEmergePreviewHeaderApply\(node, header_html\)/,
 	'and a prediction can take the kept strip when its own picture has none');
 like($store, qr/\+ \(String\(value\.header \|\| ''\)\)\.length/,
 	'that strip counts against the store byte budget');
+like($store, qr/function jawnosWindowsThemeBase\(theme\)/,
+	'a stored theme projects onto the stable base');
+like($store, qr/data-theme-base-sig/,
+	'and the shell reads the base the layout seeds');
+like($store, qr/jawnosWindowsThemeBase\(row\.theme\) === wanted/,
+	'the reap compares bases, so a running appointment does not delete the store');
+like($layout, qr/data-theme-base-sig="<%= &subs::theme_base_signature\(\$theme_sig\) %>"/,
+	'the page carries the stable base beside the live signature');
 like($emerge, qr/row\.preview/, 'the reload reads the preview from the shared record');
 unlike($emerge, qr/indexedDB\.open\(|jawn_emerge/, 'the old plaintext preview store is gone');
 like($store, qr/deleteDatabase\('jawn_emerge'\)/, 'the old plaintext store is removed once');
@@ -214,6 +222,15 @@ check('a window marked private mode refuses', pub(el({ app: 'configure', 'data-p
 check('an unlocked gallery refuses', pub(el({ app: 'gallery' }, [el({ unlock: 'token' })]) , allow) === false);
 check('a locked gallery is kept', pub(el({ app: 'gallery' }, [el({ unlock: '' })]), allow) === true);
 check('an unlocked media root refuses in any app', pub(el({ app: 'configure' }, [el({ unlock: 'token' })]), allow) === false);
+
+// A running appointment moves the room; the base still names the dressing.
+const base_green = ctx.jawnosWindowsThemeBase('#101812|cartoon_dark|contrast|32|classic|Courier New, monospace|0px|#3ee37c');
+const base_amber = ctx.jawnosWindowsThemeBase('#17110a|cartoon_dark|contrast|32|classic|Courier New, monospace|0px|#ffb000');
+check('a paint and accent change projects to the same base', base_green === base_amber);
+check('the base keeps face, glyphs, pointer, material, face and corner', base_green === 'base|dark|cartoon_dark|contrast|32|classic|Courier New, monospace|0px');
+check('a light face is a different base', ctx.jawnosWindowsThemeBase('#ffffff|cartoon_dark|contrast|32|classic|Courier New, monospace|0px|#ffb000') !== base_green);
+check('a different icon set is a different base', ctx.jawnosWindowsThemeBase('#17110a|handdrawn|contrast|32|classic|Courier New, monospace|0px|#ffb000') !== base_amber);
+check('a base signature is already its own projection', ctx.jawnosWindowsThemeBase(base_green) === base_green);
 
 // The build left the scope so an update keeps the predictions.
 sandbox.signatorial = 'machine';

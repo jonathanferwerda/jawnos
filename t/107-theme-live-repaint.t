@@ -60,6 +60,8 @@ like($js, qr/if\s*\(\s*sig\s*&&\s*sig\s*===\s*current\s*\)\s*\{\s*return;\s*\}/,
 	'an unchanged signature is a no-op before any repaint');
 like($js, qr/document\.body\.setAttribute\(\s*['"]data-theme-sig['"]\s*,\s*sig\s*\)/,
 	'a landed bundle records its signature');
+like($js, qr/document\.body\.setAttribute\(\s*['"]data-theme-base-sig['"]\s*,\s*''\s*\+\s*bundle\.base_signature\)/,
+	'and the stable base, so a running appointment does not reap the predictions');
 
 # --- the bundle still drives the live paint and the chrome refresh ----------
 
