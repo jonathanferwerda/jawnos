@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows/06_emerge.js public/js/manager/windows/00_store.js public/js/manager/windows/02_fit.js public/js/manager/windows.js public/js/manager/leaderboardprinter.js public/js/manager/printer_common.js public/js/manager/lazy.js public/js/manager/manager/09_app_back.js public/js/universal/05_theme_ink_icon_swap.js public/css/manager.css public/css/universal.css templates/layouts/manager.html.ep lib/JawnOS/Domain/Contrast.pm lib/JawnOS/Domain/Loader.pm
+# tests-for: public/js/manager/windows/06_emerge.js public/js/manager/windows/00_store.js public/js/manager/windows/02_fit.js public/js/manager/windows.js public/js/manager/leaderboardprinter.js public/js/manager/printer_common.js public/js/manager/lazy.js public/js/manager/manager/09_app_back.js public/js/universal/05_theme_ink_icon_swap.js public/css/manager.css public/css/universal.css templates/layouts/manager.html.ep templates/apps/appointment_header.html.ep lib/JawnOS/Domain/Contrast.pm lib/JawnOS/Domain/Loader.pm
 # covers:    a new window pours out of the control that opened it - the press
 #            records a viewport rectangle and richer app metadata, pointerdown
 #            draws the chrome preview at once, windowMaker hands the real
@@ -33,6 +33,7 @@ my $lazy   = read_file("$root/public/js/manager/lazy.js");
 my $css    = read_file("$root/public/css/manager.css");
 my $universal = read_file("$root/public/css/universal.css");
 my $layout = read_file("$root/templates/layouts/manager.html.ep");
+my $header_tpl = read_file("$root/templates/apps/appointment_header.html.ep");
 my $contrast = read_file("$root/lib/JawnOS/Domain/Contrast.pm");
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 
@@ -1404,6 +1405,18 @@ like($emerge, qr/if \(document\.body\) \{ load\(\); \}/,
 	'without waiting for an idle callback a version-bump reload would outlast');
 like($emerge, qr/document\.addEventListener\('DOMContentLoaded', function \(\) \{\s*load\(\),?/s,
 	'and the DOM-ready path only starts it if the body was not there yet');
+
+# --- the header strip reserves its own space --------------------------------
+like($header_tpl, qr/class="appointment_header_background".*?style="min-height:40px;"/,
+	'the real window and every capture reserve the strip inline');
+like($emerge, qr/if \(header\) \{ try \{ header\.style\.minHeight = '40px'; \} catch \(e\) \{\} \}/,
+	'and a ghost clone keeps that reservation even with a stale scoped sheet');
+like($emerge, qr/blank\.style\.minHeight = '40px';/,
+	'a blank strip is reserved inline too');
+like($emerge, qr/var incoming_anchor = appointment\.querySelector\('\.walkman_controls'\)/,
+	'a restored strip lands between the name and the transport row');
+like($emerge, qr/var blank_anchor = appointment\.querySelector\('\.walkman_controls'\)/,
+	'and a blank strip does too');
 
 # --- a prediction never wears the previous theme ------------------------------
 like($store, qr/function jawnosWindowsThemeNow\(\)/,

@@ -101,6 +101,20 @@ like($emerge, qr/function jawnosEmergePreviewHeaderApply\(node, header_html\)/,
 	'and a prediction can take the kept strip when its own picture has none');
 like($store, qr/\+ \(String\(value\.header \|\| ''\)\)\.length/,
 	'that strip counts against the store byte budget');
+like($store, qr/strip\.css\('min-height', '40px'\)/,
+	'a restored shell keeps the strip reserved inline');
+like($store, qr/restored_walkman\.before\(restored_blank\)/,
+	'and a shell with no strip gets a blank one before the transport row');
+like($store, qr/function jawnosWindowsDiag\(msg\)/,
+	'the store reports a scope change to the browser error list');
+like($store, qr/jawnosWindowsDiag\('wipe scope=' \+ scope/,
+	'a wipe names the scope it kept and the one it wants');
+like($store, qr/jawnosWindowsDiag\('reap wanted=' \+ wanted/,
+	'and a reap names the wanted base and the dropped count');
+like($emerge, qr/jawnosWindowsDiag\('preview-load rows=' \+ rows\.length/,
+	'the load reports the rows it found');
+like($emerge, qr/jawnosWindowsDiag\('reset base=' \+ theme/,
+	'and a theme push reports what it kept');
 like($store, qr/function jawnosWindowsThemeBase\(theme\)/,
 	'a stored theme projects onto the stable base');
 like($store, qr/data-theme-base-sig/,

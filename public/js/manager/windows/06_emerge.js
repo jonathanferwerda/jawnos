@@ -1446,6 +1446,10 @@ function jawnosEmergePreviewHeaderApply(node, header_html) {
 	try { appointment = node.querySelector('.appointment'); } catch (e) { return node; }
 	if (!appointment) { return node; }
 	var header = jawnosEmergePreviewHeader(appointment);
+	// the reservation is inline as well as in the sheet: a scoped stylesheet from
+	// before the rule (or one built while the CSS was still arriving) must not
+	// let the transport row jump when the header has no row to draw
+	if (header) { try { header.style.minHeight = '40px'; } catch (e) {} }
 	var has_row = false;
 	if (header) {
 		// the template always draws the empty span that holds the budget lights, so
@@ -1459,8 +1463,15 @@ function jawnosEmergePreviewHeaderApply(node, header_html) {
 			box.innerHTML = header_html;
 			var incoming = box.firstElementChild;
 			if (incoming) {
+				try { incoming.style.minHeight = '40px'; } catch (e) {}
 				if (header && header.parentNode) { header.parentNode.replaceChild(incoming, header); }
-				else { appointment.insertBefore(incoming, appointment.firstChild); }
+				else {
+					// the strip belongs between the name and the transport row, not
+					// above the name the person reads
+					var incoming_anchor = appointment.querySelector('.walkman_controls') || appointment.querySelector('.budget_current_information');
+					if (incoming_anchor) { appointment.insertBefore(incoming, incoming_anchor); }
+					else { appointment.insertBefore(incoming, appointment.firstChild); }
+				}
 				header = incoming;
 			}
 		}
@@ -1468,7 +1479,10 @@ function jawnosEmergePreviewHeaderApply(node, header_html) {
 	if (!jawnosEmergePreviewHeader(appointment) && typeof document != 'undefined' && document.createElement) {
 		var blank = document.createElement('div');
 		blank.className = 'appointment_header_background';
-		appointment.insertBefore(blank, appointment.firstChild);
+		blank.style.minHeight = '40px';
+		var blank_anchor = appointment.querySelector('.walkman_controls') || appointment.querySelector('.budget_current_information');
+		if (blank_anchor) { appointment.insertBefore(blank, blank_anchor); }
+		else { appointment.insertBefore(blank, appointment.firstChild); }
 	}
 	return node;
 }
@@ -1507,10 +1521,10 @@ function jawnosEmergePreviewParse(html) {
 	catch (e) { return null; }
 }
 
-// A reload should not start the previews over. Read once, at idle, and keep the
-// parsed node so a press never pays for a parse. A theme change while the page
-// was away left another dressing's records behind, so they are reaped before
-// the load; the memory map holds the newest desk of apps, within its own budget.
+// A reload should not start the previews over. Read at parse time (the caller
+// starts it there) and keep the parsed node so a press never pays for a parse.
+// A theme change while the page was away left another dressing's records behind,
+// so they are reaped before the load; the map holds the newest desk of apps.
 function jawnosEmergePreviewLoad() {
 	if (typeof jawnosWindowsIndexOn == 'function' && !jawnosWindowsIndexOn()) { return; }
 	var theme = jawnosEmergeThemeNow();
@@ -1519,6 +1533,7 @@ function jawnosEmergePreviewLoad() {
 			// the switch may have gone off while the store was opening
 			if (typeof jawnosWindowsIndexOn == 'function' && !jawnosWindowsIndexOn()) { return; }
 			rows.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+			if (typeof jawnosWindowsDiag == 'function') { jawnosWindowsDiag('preview-load rows=' + rows.length + ' base=' + theme); }
 			var held = 0;
 			var loaded = 0;
 			for (var i = 0; i < rows.length; i++) {
@@ -1545,6 +1560,7 @@ function jawnosEmergePreviewLoad() {
 					loaded++;
 				}
 			}
+			if (typeof jawnosWindowsDiag == 'function') { jawnosWindowsDiag('preview-map loaded=' + loaded + ' base=' + theme); }
 		}).then(null, function () {});
 	};
 	if (typeof jawnosWindowsReapTheme == 'function') { jawnosWindowsReapTheme(theme).then(load, load); }
@@ -1817,6 +1833,7 @@ function jawnosEmergePreviewThemeReset() {
 		held++;
 		if (String(jawnosEmergeThemeBase(jawnosEmergePreviews[app].theme)) !== String(theme)) { stale = true; break; }
 	}
+	if (typeof jawnosWindowsDiag == 'function') { jawnosWindowsDiag('reset base=' + theme + ' held=' + held + ' stale=' + stale); }
 	if (held && !stale) { return; }
 	jawnosEmergePreviews = {};
 	jawnosEmergePreviewSheetCache = null;
