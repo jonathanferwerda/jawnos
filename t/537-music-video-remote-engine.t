@@ -28,6 +28,7 @@ my $root = abs_path("$FindBin::Bin/..");
 package subs;
 our $video_json;
 our $live_manager;
+our $secure_port;
 sub setting_grabber { return $video_json }
 sub random_string_creator { return 'remote-engine-test' }
 sub media_path_allowed { return 1 }
@@ -35,7 +36,12 @@ sub rightNow { return int(time * 1000) }
 sub peer_live_manager { return $live_manager }
 sub peer_secure_url {
 	my ($rm, $url) = @_;
-	return ($url, 0);
+	return ($url, 0, undef) unless defined $secure_port && length $secure_port;
+	# Model the resolver: it answers with the listener port it proved, which is
+	# not the row's ws_port. A dialling caller must use this URL.
+	my $secure = $url;
+	$secure =~ s{^(wss?://[^/:]+)(?::\d+)?}{$1 . ':' . $secure_port}e;
+	return ($secure, 1, $secure_port);
 }
 
 package main;
@@ -112,14 +118,21 @@ my @uri_cases = (
 		{ ip => '10.0.0.9', ws_port => 45546 },
 		'',
 		'wss://10.0.0.9:45546/manager/music/video' ],
+	[ 'the resolver port wins over a stale ws_port',
+		{ ip => '100.64.0.1', manager => 'https://100.64.0.1:45545', fqdn => 'table.example', ws_port => 45546, connection => 'active' },
+		'https://100.64.0.1:45545',
+		'wss://100.64.0.1:45551/manager/music/video',
+		45551 ],
 );
 for my $case (@uri_cases) {
-	my ($name, $row, $live, $want) = @$case;
+	my ($name, $row, $live, $want, $resolver_port) = @$case;
 	$subs::live_manager = $live;
+	$subs::secure_port = $resolver_port;
 	my ($uri) = Manager::music_video_source_uri($row);
 	is($uri, $want, "uri: $name");
 }
 $subs::live_manager = '';
+$subs::secure_port = undef;
 
 # --- table: the engine plan's sinks -----------------------------------------
 # The default plan is the stream sink the Music MSE route has always planned.

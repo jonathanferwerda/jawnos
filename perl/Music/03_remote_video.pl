@@ -98,6 +98,10 @@ sub music_video_source_uri($rm) {
 	return unless $host;
 	my $port = $rm->{'ws_port'} || &music_video_config()->{'ws_port'} || '';
 	my $uri = 'wss://' . $host . ($port ? ':' . $port : '') . '/manager/music/video';
+	# peer_secure_url answers with the listener port it proved. That port, not
+	# the row's ws_port, is the one to dial: the ws_port can outlive the worker
+	# that bound it, while the listener is where the peer answers now. A 0 means
+	# nothing was proven and the caller must not connect.
 	return &subs::peer_secure_url($rm, $uri);
 }
 
@@ -122,8 +126,19 @@ sub music_video_source_client_open($c, $st, $key) {
 		return;
 	}
 	return if (($rm->{'device'} || '') eq 'server');
-	my ($url, $source_verified) = &music_video_source_uri($rm);
-	return unless $url;
+	my ($url, $source_verified, $listener) = &music_video_source_uri($rm);
+	# Never fail silently. No route at all, or a listener that answered nothing,
+	# used to fall through this `return` while the output stayed enabled, so the
+	# live source showed the stream and then no peer event for minutes and the
+	# next diagnosis needed `ss` (v0.1.4179). Name the reason on the socket and
+	# try again after the short negative window.
+	if (!defined $url || (defined $listener && !$listener)) {
+		my $why = defined $url ? 'no listener' : 'no address';
+		$c->tx->send({text => encode_json({ type => 'error', key => $key, error => $why })}) if $c->tx->is_websocket;
+		$c->tx->send({text => encode_json({ type => 'peer', key => $key, state => 'error', error => $why })}) if $c->tx->is_websocket;
+		&music_video_source_retry($st, $key);
+		return;
+	}
 	my $ua = Mojo::UserAgent->new()->connect_timeout(5)->request_timeout(0)->inactivity_timeout(0);
 	if ($source_verified) { &subs::peer_tls_verify($ua) } else { $ua->insecure(1) }
 	$ua->on(start => sub { my ($ua, $tx) = @_; &subs::peer_sign_request($tx->req); });

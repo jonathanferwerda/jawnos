@@ -540,6 +540,17 @@ sub peer_tls_port {
 # peer unreachable because the certificate lags an address change.
 my %peer_listener_probe;
 
+# A proven listener stays proven for five minutes. A failed TCP probe is true
+# only for the instant it ran: a peer that was asleep, rebooting, or briefly off
+# the tailnet answers a moment later, and the old flat 300-second cache made the
+# live video source skip a peer that had just come back and say nothing at all
+# (live, v0.1.4179). A negative is retried after a few seconds; a caller that is
+# dialling now passes `fresh` to bypass its own negative at once.
+sub peer_listener_probe_ttl {
+	my ($ok) = @_;
+	return $ok ? 300 : 5;
+}
+
 sub peer_listener_port {
 	my ($rm, $opts) = @_;
 	$opts ||= {};
@@ -549,7 +560,12 @@ sub peer_listener_port {
 	my $key = 'tcp:' . $host . ':' . $ports[0];
 	my $now = time;
 	if (my $cached = $peer_listener_probe{$key}) {
-		return $cached->[1] if $now - $cached->[0] < 300;
+		my $ttl = &peer_listener_probe_ttl($cached->[1]);
+		# A proven port is reused for its window. A negative is reused only for
+		# its short window, and never when the caller asked for a fresh look: the
+		# row is still active and this attempt is the one that must dial.
+		return $cached->[1]
+			if $now - $cached->[0] < $ttl && ($cached->[1] || !$opts->{'fresh'});
 	}
 	require IO::Socket::INET;
 	my $verified = 0;
@@ -584,11 +600,17 @@ sub peer_data_hydrate {
 
 sub peer_secure_url {
 	my ($rm, $url) = @_;
-	return ($url, 0) unless ref $rm eq 'HASH' && defined $url && length $url;
+	# Returns ($url, $verified, $listener). `$listener` is the peer listener port
+	# actually proven (TLS or plain TCP), 0 when every probe was answered by
+	# nothing, and undef when no listener decision was made at all (a tunnel
+	# loopback, a URL that is not the row's address). A caller that dials must
+	# take the port from here - it can differ from a stale row `ws_port` - and
+	# must not dial when the value is 0.
+	return ($url, 0, undef) unless ref $rm eq 'HASH' && defined $url && length $url;
 	my ($scheme, $host);
 	if ($url =~ m{^(https?)://(\[[^\]]+\]|[^/:]+)}) { ($scheme, $host) = ($1, $2) }
 	elsif ($url =~ m{^(wss?)://(\[[^\]]+\]|[^/:]+)}) { ($scheme, $host) = ($1, $2) }
-	return ($url, 0) unless defined $host;
+	return ($url, 0, undef) unless defined $host;
 	# A tunnel row is a loopback route and is left exactly as it is. The flag can
 	# outlive the tunnel, though: the hub's rows for the machines that used to dial
 	# out to it kept tunnel 'yes' after peer_live_manager moved them to the tailnet,
@@ -596,7 +618,7 @@ sub peer_secure_url {
 	# leaf proves it - so every login to that peer was refused, which is the
 	# session every relay needs. Only a loopback route belongs to the tunnel; any
 	# other address is verified like any peer's.
-	return ($url, 0) if ($rm->{'tunnel'} || '') eq 'yes' && &subs::peer_host_is_loopback($host);
+	return ($url, 0, undef) if ($rm->{'tunnel'} || '') eq 'yes' && &subs::peer_host_is_loopback($host);
 	# A row is the peer, not one address. The stored ip is only where it was
 	# last reached, the fqdn can be loopback (a hand-entered row), and
 	# peer_live_manager resolves a dead name or a departed LAN literal to the
@@ -621,7 +643,7 @@ sub peer_secure_url {
 	}
 	my $host_key = lc $host;
 	$host_key =~ s/^\[|\]$//g;
-	return ($url, 0) unless $known{$host_key};
+	return ($url, 0, undef) unless $known{$host_key};
 	# The listener is the route worth trying: the manager port is often bound to
 	# loopback and published by the tunnel, while the peer listener answers on
 	# the machine's own addresses. A leaf that proves this address lets the
@@ -641,8 +663,9 @@ sub peer_secure_url {
 			if ($port) { $verified_port = $port; $verified_key = $candidate; last; }
 		}
 	}
-	my $peer = $verified_port || &peer_listener_port($rm, { host => $host });
-	return ($url, 0) unless $peer;
+	my $fresh = (($rm->{'connection'} || '') eq 'active') ? 1 : 0;
+	my $peer = $verified_port || &peer_listener_port($rm, { host => $host, fresh => $fresh });
+	return ($url, 0, 0) unless $peer;
 	my $base = ($scheme eq 'http' || $scheme eq 'https') ? 'https' : 'wss';
 	my $secure = $url;
 	if ($verified_port && $verified_key ne $host_key) {
@@ -651,7 +674,7 @@ sub peer_secure_url {
 	else {
 		$secure =~ s{^(?:https?|wss?)://(\[[^\]]+\]|[^/:]+)(?::\d+)?}{$base . '://' . $1 . ':' . $peer}e;
 	}
-	return ($secure, $verified_port ? 1 : 0);
+	return ($secure, $verified_port ? 1 : 0, $peer);
 }
 
 # The routes one peer may be reached on for a manual relay: the manager the

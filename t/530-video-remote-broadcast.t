@@ -185,6 +185,40 @@ ok($loaded_ws, 'the websocket file loads');
 	is($st->{'clients'}->{'peer.test'}->{'ready'}, 0, 'and starts not ready');
 }
 
+# --- a peer the resolver cannot prove reports the reason, never silence ------
+# The live source sent the stream reply and then no `peer` event at all for
+# minutes, because the file returned before it dialled and before any send
+# (v0.1.4179). A missing route or a listener that answered nothing must name the
+# reason on the source socket.
+{
+	no warnings 'redefine';
+	local *subs::signatorial_designer = sub { return 'source-sign' };
+	local *Mojo::IOLoop::timer = sub { return };
+	local *Manager::music_source_row = sub {
+		return { uuid => 'uuid-peer', device => 'computer', ip => '100.64.0.1', fqdn => 'peer.test', connection => 'active' };
+	};
+	my @cases = (
+		[ 'a listener that answered nothing', sub { return ('wss://peer.test/manager/music/video', 0, 0) }, 'no listener' ],
+		[ 'no address at all',                sub { return () },                                          'no address' ],
+	);
+	for my $case (@cases) {
+		my ($name, $uri, $want) = @$case;
+		local *Manager::music_video_source_uri = $uri;
+		my $ctx = VideoRemoteFakeCtx->new;
+		my $st = { stream => 's', clients => {}, want => { 'peer.test' => 1 }, hello => {} };
+		Manager::music_video_source_client_open($ctx, $st, 'peer.test');
+		my @decoded = map { eval { decode_json($_->{'text'}) } || {} }
+			grep { ref $_ eq 'HASH' && defined $_->{'text'} } @{ $ctx->tx->{'sent'} };
+		my ($peer) = grep { ($_->{'type'} // '') eq 'peer' } @decoded;
+		ok($peer, "$name: a peer event is sent");
+		is($peer ? $peer->{'state'} : undef, 'error', "$name: it is an error state");
+		is($peer ? $peer->{'error'} : undef, $want, "$name: carrying the short reason");
+		my ($err) = grep { ($_->{'type'} // '') eq 'error' } @decoded;
+		is($err ? $err->{'error'} : undef, $want, "$name: the existing error shape carries the same reason");
+		ok(!$st->{'clients'}->{'peer.test'}, "$name: no dead client is tracked");
+	}
+}
+
 # --- the peer source branch carries format into the receiver's open info ----
 {
 	my @commands;

@@ -506,6 +506,74 @@ SKIP: {
 	}
 }
 
+# The listener-port probe used to cache a *negative* for the full five minutes.
+# A peer that woke or came back on the tailnet inside that window was skipped,
+# and the live video source then fell through its open without a peer event at
+# all (v0.1.4179). A proven port may stay cached; a failed one is retried after a
+# few seconds, and an active row is re-probed at once when it is dialled.
+is(subs::peer_listener_probe_ttl(45551), 300, 'a proven listener port is cached for five minutes');
+is(subs::peer_listener_probe_ttl(0), 5, 'a failed listener probe is retried after a few seconds');
+
+SKIP: {
+	skip 'IO::Socket::INET is not installed', 8 unless eval { require IO::Socket::INET; 1 };
+
+	# 1) A negative probe, then the peer answers: the second attempt inside the
+	#    old 300-second window must dial. This is the regression row.
+	my $host = '10.77.0.21';
+	my $calls = 0;
+	{
+		no warnings qw(redefine once);
+		local *IO::Socket::INET::new = sub {
+			my ($class, %arg) = @_;
+			$calls++;
+			return undef if $calls == 1;
+			open(my $fh, '<', '/dev/null') or return undef;
+			return bless $fh, 'IO::Socket::INET';
+		};
+		local *subs::peer_tls_port = sub { return 0 };
+		my $rm = { ip => $host, connection => 'active', tunnel => 'no' };
+		my (undef, $v1, $l1) = subs::peer_secure_url($rm, "https://$host:45545/manager");
+		is($l1, 0, 'a probe that answers nothing reports no listener');
+		my ($url2, $v2, $l2) = subs::peer_secure_url($rm, "https://$host:45545/manager");
+		is($l2, 45551, 'the active row is re-probed and the peer that answered is dialled now');
+		like($url2, qr{^https://\Q$host\E:45551/manager$},
+			'on the resolver port, inside the old five-minute window');
+	}
+
+	# 2) A proven port is cached: two frames cost one probe, not one each.
+	$host = '10.77.0.22';
+	my $probes = 0;
+	{
+		no warnings qw(redefine once);
+		local *IO::Socket::INET::new = sub {
+			$probes++;
+			open(my $fh, '<', '/dev/null') or return undef;
+			return bless $fh, 'IO::Socket::INET';
+		};
+		my $rm = { ip => $host, connection => 'active', tunnel => 'no' };
+		is(subs::peer_listener_port($rm, { host => $host }), 45551, 'the first probe finds the listener');
+		is(subs::peer_listener_port($rm, { host => $host }), 45551, 'the cached answer is reused');
+		is($probes, 1, 'a proven listener costs one probe, not one per frame');
+	}
+
+	# 3) The third value tells a dialling caller which case it is: undef when no
+	#    listener decision was made (a tunnel loopback), 0 when a known host's
+	#    probes answered nothing. The video source errors only on 0.
+	{
+		no warnings qw(redefine once);
+		my (undef, undef, $tunnel) = subs::peer_secure_url(
+			{ ip => '127.0.0.1', port => 45545, tunnel => 'yes' },
+			'https://127.0.0.1:45545/manager');
+		ok(!defined $tunnel, 'a tunnel loopback makes no listener decision');
+		local *subs::peer_tls_port = sub { return 0 };
+		local *subs::peer_listener_port = sub { return 0 };
+		my (undef, undef, $none) = subs::peer_secure_url(
+			{ ip => '10.77.0.23', connection => 'active', tunnel => 'no' },
+			'https://10.77.0.23:45545/manager');
+		is($none, 0, 'a known host that answers nothing reports 0, not undef');
+	}
+}
+
 # The controller advertises the USB gadget (192.168.7.2) in its network map.
 # It is a cable route to one host, not the peer's house address: a row that
 # stored it must resolve to the tailnet, and the LAN matcher must not treat it
