@@ -236,6 +236,18 @@ function jawnosWindowsMetaPut(db, meta) {
 	});
 }
 
+// A small diagnostic channel the manager already reads: the browser's own
+// failure list (terminal/errors). A reload that wipes or reaps the store leaves
+// a line there, so the reason is answerable without a debugger on the device.
+function jawnosWindowsDiag(msg) {
+	try {
+		if (typeof errorInfo != 'undefined' && errorInfo && errorInfo.push) {
+			errorInfo.push({ code: 'windows-store', msg: String(msg).slice(0, 3800) });
+		}
+	}
+	catch (e) {}
+}
+
 function jawnosWindowsWipe(db) {
 	jawnosWindowsKeyCache = null;
 	return new Promise(function (res) {
@@ -269,10 +281,12 @@ function jawnosWindowsReady() {
 				var scope = jawnosWindowsScope();
 				if (key && meta && meta.scope === scope && meta.v === JAWNOS_WINDOWS_VERSION) {
 					jawnosWindowsKeyCache = key;
+					jawnosWindowsDiag('ready scope=' + scope + ' key=yes');
 					return key;
 				}
 				// no key, or one for another machine or person: the old ciphertext
 				// can never be opened again, so it goes rather than lingering
+				jawnosWindowsDiag('wipe scope=' + scope + ' old=' + ((meta && meta.scope) || '') + ' old_v=' + ((meta && meta.v) || '') + ' had_key=' + (key ? 'yes' : 'no'));
 				return jawnosWindowsWipe(db).then(function () {
 					return jawnosWindowsMetaPut(db, { scope: scope, v: JAWNOS_WINDOWS_VERSION });
 				}).then(function () {
@@ -474,6 +488,7 @@ function jawnosWindowsPrune() {
 				if (held <= JAWNOS_WINDOWS_MAX_BYTES) { continue; }
 				drop.push(rows[i].k);
 			}
+			if (drop.length) { jawnosWindowsDiag('reap wanted=' + wanted + ' dropped=' + drop.length); }
 			return Promise.all(drop.map(function (k) { return jawnosWindowsRowDelete(k); }));
 		}).then(function () { return true; })
 		  .then(null, function () { return false; });
@@ -680,6 +695,21 @@ function jawnosWindowsShellRestore(app, timestamp, v) {
 		if (jawnosWindowsHasWindow(identity)) { return; }
 		if ($('#start_menu').hasClass('lockdown')) { return; }
 		windowMaker(jawnosWindowsRestamp(row.shell, row.ts, timestamp));
+		// The last run's shell is painted before the server answers. An older
+		// shell may have no strip, or an empty one: reserve it inline so the
+		// transport row does not jump while the render is on its way.
+		var restored = $('#window_' + timestamp);
+		var restored_appointment = restored.find('.appointment').first();
+		if (restored_appointment.length) {
+			var restored_strip = restored_appointment.find('.appointment_header_background').first();
+			if (restored_strip.length) { restored_strip.css('min-height', '40px'); }
+			else {
+				var restored_blank = $('<div class="appointment_header_background" style="min-height:40px;"></div>');
+				var restored_walkman = restored_appointment.find('.walkman_controls').first();
+				if (restored_walkman.length) { restored_walkman.before(restored_blank); }
+				else { restored_appointment.append(restored_blank); }
+			}
+		}
 		// a window that was minimised when it was put away must not flash open
 		// for the render's round trip
 		if (v.visible !== undefined && v.visible != 'yes') { $('#window_' + timestamp).hide(); }
