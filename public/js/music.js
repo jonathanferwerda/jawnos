@@ -7203,6 +7203,8 @@ function musicVideoMseGeometry(style) {
 		+ 'left:' + (vr.left - pr.left - (parent.clientLeft || 0)) + 'px;'
 		+ 'top:' + (vr.top - pr.top - (parent.clientTop || 0)) + 'px;'
 		+ 'width:' + vr.width + 'px;height:' + vr.height + 'px;'
+		// the measured box includes the copied border, so the width must too
+		+ 'box-sizing:border-box;'
 		+ 'max-width:none;max-height:none;right:auto;bottom:auto;margin:0;';
 	if (typeof window.getComputedStyle == 'function') {
 		var cs = null;
@@ -7249,7 +7251,13 @@ function musicVideoMseReveal() {
 	raf(function() {
 		m.reveal_requested = false;
 		if (!m.active || !m.overlay || m.revealed) { return; }
-		if (m.overlay.readyState < 2) { return; }
+		if (m.overlay.readyState < 2) {
+			// The anchor's own park can drop readyState while that seek decodes,
+			// so a one-shot frame would be lost and the overlay would stay hidden
+			// for the whole run. Try the next frame instead.
+			musicVideoMseReveal();
+			return;
+		}
 		m.revealed = true;
 		musicVideoMseLayout();
 	});
