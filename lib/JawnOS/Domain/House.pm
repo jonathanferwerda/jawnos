@@ -1102,6 +1102,11 @@ sub peer_manager_remember {
 # probes, spaced by `window` seconds, and a candidate answers. One differing
 # observation is never a move.
 #
+# `ip` is an address column, so a candidate must be a literal. The fqdn is a
+# resolver candidate for dialling (peer_live_manager / peer_resolve_addresses),
+# never a value stored in `ip`; a row that already holds a name is corrected to
+# the first literal that answers.
+#
 # The counts live in the machine-local cache, so every worker shares them. A
 # caller with no probe to offer (an incoming row sync can only observe) leaves
 # the default probe in place: it assumes the stored address is alive, which
@@ -1123,12 +1128,27 @@ sub peer_stable_ip {
 	my $probe = $opts->{'probe'} || sub { 1 };
 	my $state = &peer_stable_state_get($sig, $opts);
 
-	# A row with no address yet takes the peer's own first observation; there
-	# is nothing stable to protect. A cable or loopback is never that address.
+	# A row with no address yet takes the peer's first literal observation;
+	# there is nothing stable to protect. A cable or loopback is never that
+	# address, and a name is not an address for this column.
 	if (!length $current) {
 		my $first = (&peer_stable_candidates($rm, $seen))[0] || '';
 		&peer_stable_state_set($sig, { ip => $first, count => 0, at => $now }, $opts) if length $first;
 		return { ip => $first, changed => ($first ne '') ? 1 : 0 };
+	}
+	# A name in `ip` is already wrong: the column is an address. Replace it with
+	# the first literal that answers, but never move it to another name.
+	if (!&peer_host_is_literal($current)) {
+		my $same = (($state->{'ip'} // '') eq $current) ? 1 : 0;
+		return { ip => $current, changed => 0 }
+			if ($same && ($state->{'at'} || 0) && $now - $state->{'at'} < $window);
+		foreach my $pick ( &peer_stable_candidates($rm, $seen) ) {
+			next unless $probe->($pick);
+			&peer_stable_state_set($sig, { ip => $pick, count => 0, at => $now }, $opts);
+			return { ip => $pick, changed => 1 };
+		}
+		&peer_stable_state_set($sig, { ip => $current, count => 0, at => $now }, $opts);
+		return { ip => $current, changed => 0 };
 	}
 	my $gadget = &peer_stable_gadget($current) ? 1 : 0;
 	# The peer was just heard at the stored address: that is a successful probe,
@@ -1154,7 +1174,8 @@ sub peer_stable_ip {
 		return { ip => $current, changed => 0 };
 	}
 	# The stored address has now failed enough probes. Rewrite to the first
-	# candidate that answers, exactly once.
+	# literal candidate that answers, exactly once. If only a name answers,
+	# `ip` keeps the last literal rather than becoming a name.
 	foreach my $pick ( &peer_stable_candidates($rm, $seen) ) {
 		next if $pick eq $current;
 		next unless $probe->($pick);
@@ -1165,10 +1186,11 @@ sub peer_stable_ip {
 	return { ip => $current, changed => 0 };
 }
 
-# The addresses a stable ip may move to, in order: the observation that just
-# arrived, the tailnet the row remembered, its name, the address its live
-# manager names, then every literal it advertises. A cable (192.168.7/24) and a
-# loopback are routes, not the peer's house address, so they are never here.
+# The literal addresses a stable ip may move to, in order: the observation that
+# just arrived, the tailnet the row remembered, the address its live manager
+# names, then every literal it advertises. A cable (192.168.7/24), a loopback
+# and every name are routes for dialling, not values for `ip`; peer_live_manager
+# / peer_resolve_addresses resolve a name when a dialer needs one.
 sub peer_stable_candidates {
 	my ($rm, $seen) = @_;
 	$rm ||= {};
@@ -1177,6 +1199,7 @@ sub peer_stable_candidates {
 		my ($host) = @_;
 		return unless defined $host && length $host;
 		$host =~ s/^\s+|\s+$//g;
+		return unless &peer_host_is_literal($host);
 		return if $host =~ /^(?:0\.0\.0\.0|255\.255\.255\.255)$/;
 		return if &peer_host_is_loopback($host);
 		return if &peer_stable_gadget($host);
@@ -1185,7 +1208,6 @@ sub peer_stable_candidates {
 	};
 	&$add($seen);
 	&$add($rm->{'tailnet_ip'});
-	&$add($rm->{'fqdn'});
 	my $manager = eval { &peer_live_manager($rm) } || '';
 	my ($mhost) = $manager =~ m{^https?://([^/:]+)};
 	&$add($mhost) if defined $mhost && length $mhost;

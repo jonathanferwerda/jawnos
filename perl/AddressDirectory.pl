@@ -486,13 +486,13 @@ sub apply {
 		}
 		# `ip` is the one stable, last-confirmed address, not whichever address
 		# this record happened to observe. A record can only fill an empty row;
-		# an existing address moves through peer_stable_ip's hysteresis (the
-		# beacon/report rails), never through a directory sync.
-		my $observed_ip = $record->{'ip'};
-		if (defined $observed_ip && length $observed_ip) {
-			my $stable = &subs::peer_stable_ip($row, { seen => $observed_ip, probe => sub { 1 } });
+		# an existing address moves through peer_stable_ip's hysteresis on the
+		# beacon/report rails, never through a directory sync. A name is only a
+		# resolver candidate, so a record cannot put one in `ip` either.
+		if (!length($row->{'ip'} // '') && defined $record->{'ip'} && length $record->{'ip'}) {
+			my $stable = &subs::peer_stable_ip($row, { seen => $record->{'ip'}, probe => sub { 1 } });
 			$update{'ip'} = $stable->{'ip'}
-				if $stable->{'changed'} && $stable->{'ip'} ne ($row->{'ip'} // '');
+				if $stable->{'changed'} && length $stable->{'ip'};
 		}
 
 		my $stamp = ($at > $row_at) ? $at : $row_at;

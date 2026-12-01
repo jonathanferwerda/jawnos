@@ -91,6 +91,38 @@ my @hysteresis = (
 		[],
 		$lan,
 	],
+	[
+		'an fqdn observation never changes a literal ip',
+		$base,
+		[ 'table.example' ],
+		sub { return 1 },
+		[],
+		$lan,
+	],
+	[
+		'a dead LAN with only the fqdn answering keeps the literal',
+		{ %{$base}, tailnet_ip => '', network => '' },
+		[ 'table.example', 'table.example', 'table.example' ],
+		sub { return $_[0] eq 'table.example' ? 1 : 0 },
+		[],
+		$lan,
+	],
+	[
+		'a dead LAN and a live tailnet move ip to the tailnet literal',
+		$base,
+		[ 'table.example', 'table.example', 'table.example' ],
+		sub { return $_[0] eq $tailnet ? 1 : 0 },
+		[2],
+		$tailnet,
+	],
+	[
+		'a name already in ip is replaced by an answering literal',
+		{ %{$base}, ip => 'table.example' },
+		[ 'table.example' ],
+		sub { return $_[0] eq $tailnet ? 1 : 0 },
+		[0],
+		$tailnet,
+	],
 );
 
 for my $case (@hysteresis) {
@@ -99,6 +131,7 @@ for my $case (@hysteresis) {
 	my @changed = grep { $out->[$_]->{'changed'} } 0 .. $#$out;
 	is_deeply(\@changed, $want_changed, "$name: rewrite count/indexes");
 	is($out->[-1]->{'ip'}, $want_ip, "$name: final ip");
+	ok(subs::peer_host_is_literal($out->[-1]->{'ip'}), "$name: ip is a literal");
 	if ($name =~ /alternating/) {
 		# The regression itself: the old "last observation wins" behaviour would
 		# have moved the row to the tailnet on the second observation.
