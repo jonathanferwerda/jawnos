@@ -1,3 +1,24 @@
+// A raw mesh message carries an id from the sender. Every receiver used to file
+// the same over-the-air chat, so a message heard twice (or echoed by another
+// deck) landed twice. Remember the last few ids: an id already seen is dropped.
+static String lora_seen_ids[8];
+static uint8_t lora_seen_head = 0;
+
+static bool loraSeen(const String& id) {
+  if (id.length() == 0) { return false; }
+  for (uint8_t i = 0; i < 8; i++) {
+    if (lora_seen_ids[i] == id) { return true; }
+  }
+  return false;
+}
+
+static void loraRemember(const String& id) {
+  // The ring is small and only bounds the window of duplicate chatter; an id
+  // that falls out is simply filed again rather than lost.
+  lora_seen_ids[lora_seen_head] = id;
+  lora_seen_head = (uint8_t)((lora_seen_head + 1) % 8);
+}
+
 void readRadio() {
   // A bare `operationDone` is also fired by the CAD a transmit starts with, so
   // the flag alone does not mean a packet arrived: loraTxPending tells the two
@@ -35,14 +56,28 @@ void readRadio() {
     if (chat_check != "") {
       String username = js["u"];
       String message = js["m"];
+      String id = (const char *)js["i"];
       long timestamp = rightNow();
-      chat_text_writer(username, message, timestamp);
+      if (id.length() && loraSeen(id)) {
+        // A duplicate of a message already filed here; the receiver was re-armed
+        // above, so there is nothing left to do.
+        deckLog("[lora] duplicate %s; not filing again", id.c_str());
+      }
+      else {
+        if (id.length()) { loraRemember(id); }
+        chat_text_writer(username, message, timestamp);
 
-      Serial.println(str);
-      if (authorization != "") {
-        String request = "https://" + homebaseIP + "/watch/chat_received?message=" + urlEncode(message) + "&username=" + urlEncode(username);
-        String jawnnformation = https_request(request);
-        Serial.println(jawnnformation);
+        Serial.println(str);
+        if (authorization != "") {
+          String request = "https://" + homebaseIP + "/watch/chat_received?message=" + urlEncode(message) + "&username=" + urlEncode(username);
+          // The id makes the house's row idempotent, and contact/transport put a
+          // raw-mesh message on the LoRa thread instead of the computer thread.
+          if (id.length()) {
+            request += "&uuid=" + urlEncode(id) + "&contact=lora&transport=mesh";
+          }
+          String jawnnformation = https_request(request);
+          Serial.println(jawnnformation);
+        }
       }
     }
     else if (ssid_check != "") {
@@ -491,6 +526,10 @@ static void registerKeyboard() {
   buttonMillis = millis();
 }
 
+// Counts the chats this deck has sent so a receiver's dedupe key is unique from
+// boot to boot (the chip id alone repeats after a restart).
+static uint32_t lora_msg_counter = 0;
+
 void loraChatBroadcast(String computer_name, String body, long timestamp) {
   // The old test here was `if (loraBroadcastToggle)`, which is the *event
   // callback* sitting next to this function, so it was always true; the flag the
@@ -499,6 +538,10 @@ void loraChatBroadcast(String computer_name, String body, long timestamp) {
     JSONVar msg;
     msg["u"] = computer_name;
     msg["m"] = body;
+    // id: chip id + a per-boot counter, so every receiver can drop a duplicate.
+    // t: the sender's clock, kept with the body for the same reason.
+    msg["i"] = String(chip_id_maker()) + "-" + String(++lora_msg_counter);
+    msg["t"] = timestamp;
 
     String returns = JSON.stringify(msg);
     Serial.println(returns);

@@ -28,6 +28,7 @@ use Mojo::Parameters;
 use Mojo::DOM;
 use Mojo::URL;
 use Mojo::JSON qw(decode_json encode_json);
+use Digest::SHA qw(sha256_hex);
 use URI::Encode qw(uri_encode uri_decode);
 use List::Util qw(shuffle);
 use Data::Dumper;
@@ -88,7 +89,27 @@ sub action_41105 {
 	elsif ( $body->{'dev_id'} ) { $from = $body->{'dev_id'}; }
 	elsif ( $body->{'device'} && !ref $body->{'device'} ) { $from = $body->{'device'}; }
 	$from = 'LoRa' if ref $from;
-	my $uuid = &subs::random_string_creator(25);
+	# A network can deliver the same uplink more than once (a retry, or two
+	# gateways). If the body names the uplink, hash that id instead of minting a
+	# fresh uuid so the repeat finds the row already filed and is skipped.
+	my $dedupe_id = $body->{'deduplication_id'}
+		// $body->{'uuid'}
+		// $body->{'id'};
+	if ( !defined $dedupe_id && ref $body->{'uplink_message'} eq 'HASH' ) {
+		$dedupe_id = $body->{'uplink_message'}->{'deduplication_id'};
+	}
+	if ( !defined $dedupe_id ) {
+		$dedupe_id = $c->param('deduplication_id') // $c->param('uuid') // $c->param('id');
+	}
+	my $uuid;
+	if ( defined $dedupe_id && !ref $dedupe_id && length $dedupe_id ) {
+		$uuid = substr(sha256_hex($dedupe_id), 0, 25);
+		my $dupe = &subs::db_query('select uuid from mailbox where uuid = ?', $uuid)->hashes->[0];
+		return $c->render(json => { ok => 1, uuid => $uuid }) if $dupe;
+	}
+	else {
+		$uuid = &subs::random_string_creator(25);
+	}
 	my $row = {
 		uuid => $uuid,
 		timestamp => &subs::rightNow(),

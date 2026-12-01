@@ -16,18 +16,18 @@ void chat_grabber(String s, String uuid) {
 
 void loraChatBroadcast(String computer_name, String body, long timestamp) {
   if (loraChatBroadcaster) {
-    
     JSONVar msg;
     msg["u"] = computer_name;
     msg["m"] = body;
-    
+    // A mesh id lets a second hop recognise the copy it already filed, and the
+    // sender's clock rides along so the receiver can say when it was written.
+    msg["i"] = chip_id_maker() + "-" + String(++lora_msg_counter);
+    msg["t"] = timestamp;
     String returns = JSON.stringify(msg);
     Serial.println(returns);
-    radio.startTransmit(returns);
-    Serial.println("transmitted");
-    // back to listening only when receive is on (transmit leaves standby)
-    radio_follow_receive(true);
-    Serial.println("back to listening");
+    // loraSend() arms the asynchronous transmit; loraService() finishes it and
+    // re-arms receive, so this must not touch the radio state itself.
+    loraSend(returns);
   }
 }
 
@@ -407,6 +407,10 @@ void jawn_loop() {
       Serial.println("[voice] local clip deleted (transcribed)");
     }
   }
+  // Service the radio every pass, before the receive gate: a transmit that is
+  // in flight has to be finished even when Receive is off, or its DIO1 is never
+  // handled and the radio stays in TX.
+  loraService();
   if (loraChatReceiver) {
     readRadio();
   }

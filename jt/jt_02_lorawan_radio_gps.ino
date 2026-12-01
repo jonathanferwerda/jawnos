@@ -409,6 +409,12 @@ static void loraApply() {
 // is already in the air. Only one payload is held; each try is bounded.
 static void loraQueuePayload(const String& payload) {
   if (!hasRadio || lorawan_enabled || payload.length() == 0) { return; }
+  // RadioLib's packet is 255 bytes; the JSON id/timestamp ride inside it, so a
+  // body over 240 bytes cannot go out whole. Drop it rather than truncate.
+  if (payload.length() > 240) {
+    deckLog("[lora] payload %u bytes exceeds the 240-byte limit; dropped", (unsigned)payload.length());
+    return;
+  }
   int16_t cad = radio.scanChannel();
   // scanChannel() is blocking and its CAD_DONE also fires DIO1, so the flag it
   // leaves behind is not a received packet.

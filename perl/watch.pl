@@ -12,6 +12,7 @@ use Time::Local;
 use Data::Dumper;
 use URI::Encode qw(uri_encode uri_decode);
 use Mojo::Util qw(secure_compare);
+use Digest::SHA qw(sha256_hex);
 use Time::Local;
 use Time::Piece;
 plugin 'RenderFile';
@@ -628,10 +629,20 @@ any '/watch/chat_received' => sub ($c) {
 	my $transport = $c->param('transport') // '';
 	if (my $watch_settings = &embeddedAuthorizer($c)) {
 		my ($db,$database,$sql) = &subs::database_grabber();
+		# A raw-mesh message now carries its sender's id. Hashing it gives every
+		# receiver the same mailbox uuid, so the second copy of the same
+		# over-the-air packet is quietly dropped instead of filed twice. A post
+		# with no id keeps the old random uuid and is never treated as a dupe.
+		my $id = $c->param('uuid');
+		my $muuid = length($id) ? substr(sha256_hex($id), 0, 25) : &subs::random_string_creator(25);
+		my $dupe = &subs::db_query('select uuid from mailbox where uuid = ?', $muuid)->hashes->[0];
+		if ($dupe) {
+			$log->debug("chat_received: duplicate $muuid ignored");
+			return $c->render(json => { returner => $username . ": " . $message });
+		}
 		my $ticket = &subs::db_query('select uuid from tickets where name = ?', $contact);
 		my $contact_uuid = $ticket->hashes->[0]->{'uuid'};
-		my $muuid = &subs::random_string_creator(25);
-		my $lo_radio = ($transport eq 'lorawan' || ($contact // '') eq 'lora') ? 1 : 0;
+		my $lo_radio = ($transport eq 'lorawan' || $transport eq 'mesh' || ($contact // '') eq 'lora') ? 1 : 0;
 		my $mailbox_row = {
 			uuid => $muuid,
 			timestamp => &subs::rightNow(),

@@ -136,10 +136,14 @@ like( $jw_doze, qr/radio_follow_receive\(\);\s*\n\}/,
 	'the Receive toggle applies it at once' );
 like( $jw_config, qr/radio_follow_receive\(\);\s*\n\}/,
 	'and so does a Restore, which overlays the saved preference' );
-like( $jw_doze, qr/radio\.startTransmit\(public_announcement\);\s*radio_follow_receive\(true\);/,
-	'a transmit re-arms the listen state it left' );
-like( $jw_loop, qr/radio\.startTransmit\(returns\);\s*Serial\.println\("transmitted"\);\s*\/\/ back to listening only when receive is on \(transmit leaves standby\)\s*radio_follow_receive\(true\);/,
-	'and so does a chat broadcast' );
+like( $jw_doze, qr/loraSend\(public_announcement\);/,
+	'a credential send goes through the asynchronous sender' );
+like( $jw_loop, qr/msg\["i"\] = .*lora_msg_counter[\s\S]{0,300}?loraSend\(returns\);/,
+	'a chat broadcast stamps an id and uses the asynchronous sender' );
+like( $jw_net, qr/if \(operationDone && loraTxPending\) \{[\s\S]{0,200}?radio\.finishTransmit\(\);/,
+	'a transmit finishes on its DIO1 instead of being aborted by a receive' );
+like( $jw_net, qr/millis\(\) - loraTxAt > 5000[\s\S]{0,120}?radio\.finishTransmit\(\);/,
+	'and a transmit that never finishes times out' );
 
 # --- the saved picture says "off" --------------------------------------------
 unlike( $jw_save, qr/lightSleep == false;/,

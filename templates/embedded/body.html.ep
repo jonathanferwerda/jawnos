@@ -97,11 +97,9 @@
 				<% my $audio_replies = $operator_door->{'__specs'}->{'audio_replies'} || 'on'; %>
 				<button class="hover audio_replies_toggle" setting="audio_replies" chip_id="<%= $chip_id %>" edt="<%= $edt %>" status="<%= $audio_replies %>">Audio replies: <%= ($audio_replies eq 'on') ? 'On' : 'Off' %></button>
 				<% if ($edt eq 'teletype') { %>
-					<%# GPS and LoRa mesh choices are the deck's own hardware settings. Now Me
-					    carries them as raw tokens; the deck applies them locally. The radio's
-					    band is set in hardware, so the note warns that a frequency outside
-					    this board's band is stored but will not be heard. Every control asks
-					    for a fresh Now Me on change, like the voice mode above. %>
+					<%# The GPS choices are the deck's own. Now Me carries them as raw
+					    tokens; the deck applies them locally. Every control asks for a
+					    fresh Now Me on change, like the voice mode above. %>
 					<div class="teletype_hardware_section">
 						<b><%= &subs::ui('GPS') %></b><br>
 						<label><input type="checkbox" class="embedded_setting" setting="gps_enabled" push="now_me" chip_id="<%= $chip_id %>" edt="<%= $edt %>" <% unless (($operator_door->{'__specs'}->{'gps_enabled'} // 'on') eq 'off') { %>checked<% } %>> <%= &subs::ui('Use the GPS') %></label><br>
@@ -128,6 +126,14 @@
 							<% } %>
 						</select>
 					</div>
+				<% } %>
+				<% if ($edt eq 'teletype' || $edt eq 'watch') { %>
+					<%# The LoRa mesh choices are shared with the watch, which uses the same
+					    433 MHz band. Now Me carries them as raw tokens; the device applies
+					    them locally. The radio's band is set in hardware, so the note warns
+					    that a frequency outside this board's band is stored but will not be
+					    heard. Every control asks for a fresh Now Me on change, like the
+					    voice mode above. %>
 					<div class="teletype_hardware_section">
 						<b><%= &subs::ui('LoRa mesh') %></b><br>
 						<label><%= &subs::ui('Frequency (MHz)') %></label>

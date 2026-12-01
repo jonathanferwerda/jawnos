@@ -404,6 +404,42 @@ void setting_room();
 String chat_room;
 bool loraChatBroadcaster = false;
 bool loraChatReceiver = false;
+
+// ---- raw point-to-point LoRa ------------------------------------------------
+// The SX1262 settings arrive from Now Me and live in config.json, so a watch
+// comes back on the channel it was tuned to. `hasRadio` is false once a begin()
+// fails: every radio path checks it instead of parking in a while(true) that
+// froze the watch with nothing on the console.
+float   lora_frequency = 433.0;
+uint8_t lora_spreading_factor = 9;
+float   lora_bandwidth = 125.0;
+int8_t  lora_tx_power = 22;
+float   lora_last_rssi = 0;
+float   lora_last_snr = 0;
+bool    lora_has_signal = false;
+static bool     hasRadio = true;
+static bool     loraBegun = false;      // false until a begin() succeeds
+static bool     loraTxPending = false;
+static uint32_t loraTxAt = 0;
+static bool     loraApplyRequested = false;
+// Every broadcast carries an id so a copy that reaches the watch twice (two
+// hops, a relay echo) is filed once; the ring only holds the recent ids.
+static uint32_t lora_msg_counter = 0;
+static String   lora_seen_ids[8];
+static uint8_t  lora_seen_head = 0;
+// The Radio tab's status line. The pointer is nulled wherever the screen is
+// wiped: a label pointer left behind after lv_obj_clean() is a use-after-free.
+static bool loraSignalDirty = false;
+lv_obj_t *lora_signal_label = nullptr;
+
+// Forward declarations, so every part sees the one radio helper set.
+static void loraApply();
+static bool loraSend(const String &payload);
+static void loraService();
+static void loraSignalWriter();
+static bool loraSeen(const String &id);
+static void loraRemember(const String &id);
+
 bool stepCounter = true;
 uint32_t steps;
 uint32_t stepSampleMillis = 0;

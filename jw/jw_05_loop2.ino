@@ -305,6 +305,25 @@ void loop2(void * pvParameters) {
                 const char *cn = (const char *)params["computer_name"];
                 if (cn && cn[0]) { computer_name = cn; }
               }
+              // The raw LoRa channel pushed with the rest of the picture. An
+              // absent or unusable value keeps what configRestore() loaded, so a
+              // partial push never resets the radio.
+              if (params.hasOwnProperty("lora_frequency")) {
+                float f = String((const char *)params["lora_frequency"]).toFloat();
+                if (f >= 150.0 && f <= 960.0) { lora_frequency = f; loraApplyRequested = true; }
+              }
+              if (params.hasOwnProperty("lora_spreading_factor")) {
+                int sf = String((const char *)params["lora_spreading_factor"]).toInt();
+                if (sf >= 7 && sf <= 12) { lora_spreading_factor = (uint8_t)sf; loraApplyRequested = true; }
+              }
+              if (params.hasOwnProperty("lora_bandwidth")) {
+                float bw = String((const char *)params["lora_bandwidth"]).toFloat();
+                if (bw == 125.0 || bw == 250.0 || bw == 500.0) { lora_bandwidth = bw; loraApplyRequested = true; }
+              }
+              if (params.hasOwnProperty("lora_tx_power")) {
+                int p = String((const char *)params["lora_tx_power"]).toInt();
+                if (p >= 0 && p <= 22) { lora_tx_power = (int8_t)p; loraApplyRequested = true; }
+              }
               if (DEFAULT_SCREEN_TIMEOUT < 30000) {
                 DEFAULT_SCREEN_TIMEOUT = 30000;
               }

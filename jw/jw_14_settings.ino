@@ -304,6 +304,12 @@ void configSave() {
   else {
     conf["loraChatReceiver"] = "off";
   }
+  // The raw LoRa channel the panel tuned. Written as strings like the rest of
+  // the picture, so configRestore() parses them one way on every board.
+  conf["lora_frequency"] = String(lora_frequency, 3);
+  conf["lora_spreading_factor"] = String((unsigned)lora_spreading_factor);
+  conf["lora_bandwidth"] = String(lora_bandwidth, 1);
+  conf["lora_tx_power"] = String((int)lora_tx_power);
   if (buttoned_before == true) {
     conf["buttoned_before"] = "on";
   }
@@ -433,6 +439,11 @@ void configDefaults() {
   bt_enabled = true;
   loraChatBroadcaster = false;
   loraChatReceiver = false;
+  // the channel a never-configured watch comes up on
+  lora_frequency = 433.0;
+  lora_spreading_factor = 9;
+  lora_bandwidth = 125.0;
+  lora_tx_power = 22;
   lightSleep = false;
   diagMode = false;
   stepCounter = true;

@@ -64,6 +64,12 @@ void awake_notifications() {
 static void radio_follow_receive(bool force) {
   static bool armed = false;
   static bool known = false;
+  // Nothing to arm before the modem is up, and startReceive() must never run
+  // while a transmit is in flight: RadioLib's startTransmit() is asynchronous,
+  // so the receive command would abort the frame already going out.
+  if (!hasRadio || !loraBegun || loraTxPending) {
+    return;
+  }
   if (!force && known && armed == loraChatReceiver) {
     return;
   }
@@ -79,80 +85,242 @@ static void radio_follow_receive(bool force) {
   }
 }
 
-void readRadio() {
-  if (operationDone) {
-    operationDone = false;
-    String str;      
-    int state = radio.readData(str);
-    if (state == RADIOLIB_ERR_NONE) {
-      // packet was successfully received
-      // Serial.println(F("[SX1262] Received packet!"));
-      
-      // print data of the packet
-      // Serial.print(F("[SX1262] Data:\t\t"));
-      // Serial.println(str);
-      
-      // print RSSI (Received Signal Strength Indicator)
-      // Serial.print(F("[SX1262] RSSI:\t\t"));
-      // Serial.print(radio.getRSSI());
-      // Serial.println(F(" dBm"));
-      
-      // print SNR (Signal-to-Noise Ratio)
-      // Serial.print(F("[SX1262] SNR:\t\t"));
-      // Serial.print(radio.getSNR());
-      // Serial.println(F(" dB"));
-      radio.startReceive();
+// The Radio tab's status line, rebuilt from the live globals so it says what the
+// modem is on. A null label means the tab is not on screen, so the write is a
+// no-op rather than a write to a freed object.
+static void loraSignalWriter() {
+  loraSignalDirty = false;
+  if (!lora_signal_label) {
+    return;
+  }
+  char buf[72];
+  if (!hasRadio) {
+    snprintf(buf, sizeof(buf), "LoRa: radio not detected");
+  }
+  else if (!lora_has_signal) {
+    snprintf(buf, sizeof(buf), "%.1f SF%u | no packet yet",
+             lora_frequency, (unsigned)lora_spreading_factor);
+  }
+  else {
+    snprintf(buf, sizeof(buf), "%.1f SF%u | RX %.0f dBm SNR %.1f",
+             lora_frequency, (unsigned)lora_spreading_factor,
+             lora_last_rssi, lora_last_snr);
+  }
+  lv_label_set_text(lora_signal_label, buf);
+}
 
-      JSONVar js = JSON.parse(str);
-      String string = JSON.stringify(js);
-      Serial.println(str);
-      String ssid_check = (const char *)js["ap_ssid"];
-      String msg_check = (const char *)js["msg"];
-      String chat_check = (const char *)js["m"];
-      if (chat_check != "") {
-        String username = js["u"];
-        String message = js["m"];
-        Serial.println(str);
-        if (authorization != "") {
-          String request = "https://" + homebaseIP + "/watch/chat_received?message=" + urlEncode(message) + "&username=" + urlEncode(username);
-          Serial.println(request);
-          String information = https_request(request);
-          Serial.println(information);
-        }
-      }
-      else if (ssid_check != "") {
-        Serial.println("Got an ssid " + ssid_check);
-        ssid = (const char *)js["ap_ssid"];
-        password = (const char *)js["ap_password"];
-      
-        webserver_enabled = true;
-        wifi_server();        
-        delay(1000);
-        // Serial.print("Transmitting...");
-  
-        JSONVar returner;
-        returner["time"] = timestamp_maker();
-        String returns = JSON.stringify(returner);
-     //   radio.startTransmit(returns);
-     //   Serial.println(returns);
-     //   delay(1000);
-      }
-      else if (msg_check != "") {
-        buttonMillis = millis();
-        lastMillis = millis();
-        pmuIrq = true;
-        String app = (const char *)js["app"];
-        
-        Serial.println("Got a message: " + msg_check);
-        JSONVar result = JSON.parse(https_request(
-          "https://" + homebaseIP +
-          "/watch/telephone_msg?timestamp=" + timestamp_maker() +
-          "&msg=" + msg_check + "&app=" + app
-        ));
-        String rs = JSON.stringify(result);
-        Serial.println(rs);
-      }
+// Bring the modem up for the configured raw settings. Output power and current
+// limit belong after begin(): SX1262::begin() calls setCurrentLimit(60) and
+// setOutputPower(cfg.power) itself, so a limit applied before begin is gone by
+// the time it returns - which is why 22 dBm never reached the antenna.
+static void loraApply() {
+  loraApplyRequested = false;
+  loraTxPending = false;
+  operationDone = false;
+  lora_has_signal = false;
+  loraSignalDirty = true;
+  int state = radio.begin(lora_frequency, lora_bandwidth, lora_spreading_factor, 7,
+                          RADIOLIB_SX126X_SYNC_WORD_PRIVATE, lora_tx_power, 8, 1.6, false);
+  if (state != RADIOLIB_ERR_NONE) {
+    hasRadio = false;
+    loraBegun = false;
+    Serial.printf("[lora] init failed (%d) at %.3f MHz\n", state, lora_frequency);
+    return;
+  }
+  radio.setOutputPower(lora_tx_power);                              // begin() reset it
+  radio.setCurrentLimit(lora_tx_power >= 20 ? 140.0 : 80.0);
+  radio.setDio1Action(setFlag);
+  hasRadio = true;
+  loraBegun = true;
+  // Arm the receive side only after the modem is configured; the listen state
+  // follows the saved Receive toggle.
+  if (loraChatReceiver) {
+    radio.startReceive();
+  }
+  else {
+    radio.sleep();
+  }
+  Serial.printf("[lora] up: %.3f MHz SF%u BW%.1f %d dBm\n", lora_frequency,
+                (unsigned)lora_spreading_factor, lora_bandwidth, (int)lora_tx_power);
+}
+
+// One raw transmit. startTransmit() is asynchronous: the frame is done when
+// DIO1 fires and loraService() calls finishTransmit(), so this only arms it and
+// returns. A second send while one is in flight is refused, and the payload is
+// bounded to what the SX1262 holds in one frame.
+static bool loraSend(const String &payload) {
+  if (!hasRadio || !loraBegun || payload.length() == 0 || payload.length() > 240) {
+    Serial.printf("[lora] send refused (%u bytes, radio %d)\n",
+                  (unsigned)payload.length(), (int)(hasRadio && loraBegun));
+    return false;
+  }
+  if (loraTxPending) {
+    Serial.println("[lora] send refused: a transmit is already in flight");
+    return false;
+  }
+  loraTxPending = true;
+  loraTxAt = millis();
+  operationDone = false;
+  // A send can be asked for while Receive is off (the radio is parked in sleep),
+  // so bring it to standby first: SET_TX must not be issued from a sleeping chip.
+  radio.standby();
+  // RadioLib's startTransmit takes a non-const reference
+  String out = payload;
+  int st = radio.startTransmit(out);
+  if (st != RADIOLIB_ERR_NONE) {
+    loraTxPending = false;
+    Serial.printf("[lora] transmit start failed (%d)\n", st);
+    radio_follow_receive(true);
+    return false;
+  }
+  Serial.printf("[lora] queued %u bytes\n", (unsigned)payload.length());
+  return true;
+}
+
+// A packet id already in the ring is a duplicate that must not file twice.
+static bool loraSeen(const String &id) {
+  for (uint8_t i = 0; i < 8; i++) {
+    if (lora_seen_ids[i] == id) {
+      return true;
     }
+  }
+  return false;
+}
+
+static void loraRemember(const String &id) {
+  lora_seen_ids[lora_seen_head] = id;
+  lora_seen_head = (lora_seen_head + 1) % 8;
+}
+
+// The loop's half of the radio. A transmit finishes when its DIO1 arrives; a
+// DIO1 that never comes must not leave the radio in TX for ever, so a pending
+// transmit times out and the radio goes back to listening. The status line is
+// refreshed here because it depends on values the receive path updates.
+static void loraService() {
+  if (loraApplyRequested) {
+    loraApply();
+  }
+  if (!hasRadio || !loraBegun) {
+    if (loraSignalDirty) {
+      loraSignalWriter();
+    }
+    return;
+  }
+  if (operationDone && loraTxPending) {
+    // The DIO1 was this transmit finishing, not a packet arriving.
+    loraTxPending = false;
+    operationDone = false;
+    radio.finishTransmit();
+    radio_follow_receive(true);
+    Serial.println("[lora] transmit done");
+    return;
+  }
+  if (loraTxPending && millis() - loraTxAt > 5000) {
+    loraTxPending = false;
+    radio.finishTransmit();
+    radio_follow_receive(true);
+    Serial.println("[lora] transmit timeout; back to listening");
+  }
+  if (loraSignalDirty) {
+    loraSignalWriter();
+  }
+}
+
+void readRadio() {
+  if (!hasRadio || !operationDone) {
+    return;
+  }
+  // A transmit's DIO1 looks exactly like a received packet's; loraService()
+  // finishes a pending transmit, so readRadio only ever files a receive.
+  if (loraTxPending) {
+    return;
+  }
+  operationDone = false;
+  String str;
+  int state = radio.readData(str);
+  if (state != RADIOLIB_ERR_NONE) {
+    // A spurious DIO1 (or a CRC-dropped frame) still has to put the radio back
+    // into receive, or the next packet is missed.
+    Serial.printf("[lora] readData failed (%d); re-arming receive\n", state);
+    radio.startReceive();
+    return;
+  }
+  // Read the figures before the radio is put back into receive: they describe
+  // the packet that just arrived, not whatever the next one will be.
+  lora_last_rssi = radio.getRSSI();
+  lora_last_snr = radio.getSNR();
+  lora_has_signal = true;
+  loraSignalDirty = true;
+  Serial.printf("[lora] rx %u bytes rssi %.1f dBm snr %.1f dB\n",
+                (unsigned)str.length(), lora_last_rssi, lora_last_snr);
+  radio.startReceive();
+
+  JSONVar js = JSON.parse(str);
+  String string = JSON.stringify(js);
+  Serial.println(str);
+  String id = (const char *)js["i"];
+  String ssid_check = (const char *)js["ap_ssid"];
+  String msg_check = (const char *)js["msg"];
+  String chat_check = (const char *)js["m"];
+  // A packet carrying an id this watch already fielded is a second hop; the
+  // receive was already re-armed, so it is simply dropped. A packet with no id
+  // is an older sender and still files.
+  if (id.length() && loraSeen(id)) {
+    Serial.println("[lora] duplicate packet ignored");
+    return;
+  }
+  if (id.length()) {
+    loraRemember(id);
+  }
+  if (chat_check != "") {
+    String username = js["u"];
+    String message = js["m"];
+    long timestamp = (long)js["t"];
+    Serial.printf("[lora] chat id=%s t=%ld\n", id.c_str(), timestamp);
+    Serial.println(str);
+    if (authorization != "") {
+      String request = "https://" + homebaseIP + "/watch/chat_received?message=" + urlEncode(message) + "&username=" + urlEncode(username);
+      // A mesh copy names its id and transport so the house can tell a relayed
+      // chat from a direct one, and a second hop is still filed once.
+      if (id.length()) {
+        request += "&uuid=" + urlEncode(id) + "&contact=lora&transport=mesh";
+      }
+      Serial.println(request);
+      String information = https_request(request);
+      Serial.println(information);
+    }
+  }
+  else if (ssid_check != "") {
+    Serial.println("Got an ssid " + ssid_check);
+    ssid = (const char *)js["ap_ssid"];
+    password = (const char *)js["ap_password"];
+
+    webserver_enabled = true;
+    wifi_server();
+    delay(1000);
+    // Serial.print("Transmitting...");
+
+    JSONVar returner;
+    returner["time"] = timestamp_maker();
+    String returns = JSON.stringify(returner);
+ //   radio.startTransmit(returns);
+ //   Serial.println(returns);
+ //   delay(1000);
+  }
+  else if (msg_check != "") {
+    buttonMillis = millis();
+    lastMillis = millis();
+    pmuIrq = true;
+    String app = (const char *)js["app"];
+
+    Serial.println("Got a message: " + msg_check);
+    JSONVar result = JSON.parse(https_request(
+      "https://" + homebaseIP +
+      "/watch/telephone_msg?timestamp=" + timestamp_maker() +
+      "&msg=" + msg_check + "&app=" + app
+    ));
+    String rs = JSON.stringify(result);
+    Serial.println(rs);
   }
 }
 // What this device is, advertised over mDNS so the Dev panel names it the moment
@@ -543,6 +711,8 @@ void display_exit( void ) {
   lv_obj_clean ( lv_scr_act() ); // Clean objects from current screen.
   lv_obj_invalidate( lv_scr_act() ); // Invalidate objects for redraw.
   face_forget();
+  lora_signal_label = nullptr;  // the Radio tab's label died with lv_obj_clean
+  loraSignalDirty = true;       // a rebuilt tab repaints from the live state
   wigi_count_label = nullptr;   // the Wigi button died with lv_obj_clean
   wigi_btn = nullptr;           // and so did the button itself
   wigi_shown = -1;              // a rebuilt button starts from its own label

@@ -210,6 +210,14 @@ void setting_room() {
                        lv_color_hex(loraChatReceiver ? 0x53ff24 : 0xb0b0b0));
       configure_button("AP Send", ap_lora_send, 10, 110, 105, 56, lv_color_hex(0xdafc5d));
       configure_button("WiFi Send", wifi_lora_send, 125, 110, 105, 56, lv_color_hex(0xdafc5d));
+      // The channel in use and the last packet's signal: a "why no chat" report
+      // is read from here, between the buttons and the bottom row at y=190. The
+      // pointer is forgotten by display_exit() when the screen is wiped.
+      lora_signal_label = lv_label_create(lv_scr_act());
+      lv_obj_set_style_text_color(lora_signal_label, lv_color_make(255, 255, 255), LV_PART_MAIN);
+      lv_obj_set_pos(lora_signal_label, 10, 172);
+      loraSignalDirty = true;
+      loraSignalWriter();
       break;
     default:
       // power, voice, and the config file. Two columns over three short rows so
@@ -336,8 +344,10 @@ static void ap_lora_send(lv_event_t *e) {
   pa["ap_ssid"] = ap_ssid;
   pa["ap_password"] = ap_password;
   String public_announcement = JSON.stringify(pa);
-  radio.startTransmit(public_announcement);
-  radio_follow_receive(true);   // transmit leaves the radio in standby
+  // loraSend() arms the asynchronous transmit; loraService() finishes it and
+  // re-arms receive. The old code called startReceive() at once, which aborted
+  // the frame before it was in the air.
+  loraSend(public_announcement);
   //Serial.print(public_announcement);
 }
 
@@ -348,8 +358,8 @@ static void wifi_lora_send(lv_event_t *e) {
   pa["ap_ssid"] = ssid;
   pa["ap_password"] = password;
   String public_announcement = JSON.stringify(pa);
-  radio.startTransmit(public_announcement);
-  radio_follow_receive(true);   // transmit leaves the radio in standby
+  // same path as the AP send: loraService() owns the finish and the re-arm
+  loraSend(public_announcement);
   //Serial.print(public_announcement);
 }
 

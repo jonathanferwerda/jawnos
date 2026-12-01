@@ -146,32 +146,9 @@ void jawn_setup() {
     Serial.printf("Free space: %10u\n", FFat.freeBytes());    
   }
 
-  // Serial.print(F("[SX1262] Initializing ... "));
-  // set output power to 10 dBm (accepted range is -17 - 22 dBm)
-  if (radio.setOutputPower(22) == RADIOLIB_ERR_INVALID_OUTPUT_POWER) {
-      // Serial.println(F("Selected output power is invalid for this module!"));
-      while (true);
-  }
-  // set over current protection limit to 80 mA (accepted range is 45 - 240 mA)
-  // NOTE: set value to 0 to disable overcurrent protection
-  if (radio.setCurrentLimit(80) == RADIOLIB_ERR_INVALID_CURRENT_LIMIT) {
-      // Serial.println(F("Selected current limit is invalid for this module!"));
-      while (true);
-  }    
-  int state = radio.begin(433);
-  if (state == RADIOLIB_ERR_NONE) {
-    // Serial.println(F("success!"));
-    radio.setDio1Action(setFlag);
-
-    radio.startReceive();
-  } else {
-    // Serial.print(F("failed, code "));
-    // Serial.println(state);
-    while (true);
-  }
-
-  
-
+  // The SX1262 is brought up later, once configRestore() has loaded the channel
+  // and power the panel picked (loraApply() below). A begin() here would only be
+  // reset by that one, and a failed begin no longer freezes the watch.
 
   beginLvglHelper(instance);
   lv_obj_set_style_bg_color(lv_scr_act(), lv_color_hex(0x000000), LV_PART_MAIN);
@@ -297,16 +274,17 @@ void jawn_setup() {
   server.on("/send_telephone", []() {
     Serial.println("send telephone");
     String temp_authorization = server.arg("authorization");
-    Serial.println(temp_authorization);
+    // the pairing token is never printed: it belongs in the request only
       Serial.println("in the temp auth");
       JSONVar m;
       m["msg"] = server.arg("msg");
       m["app"] = server.arg("app");
       String jsm = JSON.stringify(m);
       Serial.println("Sending msg: " + jsm);
-      radio.startTransmit(jsm);
-      delay(1000);
-      radio_follow_receive(true);   // transmit leaves the radio in standby
+      // loraSend() is asynchronous; loraService() in jawn_loop() finishes the
+      // transmit when DIO1 fires and re-arms receive, so this route must not
+      // block or touch the radio state itself.
+      loraSend(jsm);
       server.send(200, "text/plain", "transmission sent");
       buttonMillis = millis();
       lastMillis = millis();
@@ -345,6 +323,15 @@ void jawn_setup() {
     g["battery"] = bp;
     g["battery_mv"] = (int)(watch.getBattVoltage() * 1000);
     g["battery_status"] = watch.isCharging() ? (bp >= 100 ? "full" : "charging") : "discharging";
+    // The radio and receiver settings, so the panel can show what the watch is
+    // actually doing (a stale config.json is visible here, not just in the UI).
+    g["has_radio"] = hasRadio ? "on" : "off";
+    g["lora_frequency"] = lora_frequency;
+    g["lora_spreading_factor"] = lora_spreading_factor;
+    g["lora_bandwidth"] = lora_bandwidth;
+    g["lora_tx_power"] = lora_tx_power;
+    g["lora_last_rssi"] = lora_last_rssi;
+    g["lora_last_snr"] = lora_last_snr;
     JSONVar fileList = JSON.parse("[]");
     listJsonDir(FFat,"/", fileList);
     g["files"] = fileList;
@@ -494,13 +481,42 @@ void jawn_setup() {
     { String vt = server.arg("voice_trigger"); if (vt.length()) { voice_trigger = vt; voice_trigger_apply(); } }
     { String vf = server.arg("voice_floor"); if (vf.length()) { voice_floor = vf; } }
     { String cn = server.arg("computer_name"); if (cn.length()) { computer_name = cn; } }
+    // The raw LoRa channel: absent params leave the current value, and a value
+    // the modem cannot use is ignored, so a partial push never resets the radio.
+    {
+      String lf = server.arg("lora_frequency");
+      if (lf.length()) {
+        float f = lf.toFloat();
+        if (f >= 150.0 && f <= 960.0) { lora_frequency = f; loraApplyRequested = true; }
+      }
+    }
+    {
+      String sf = server.arg("lora_spreading_factor");
+      if (sf.length()) {
+        int v = sf.toInt();
+        if (v >= 7 && v <= 12) { lora_spreading_factor = (uint8_t)v; loraApplyRequested = true; }
+      }
+    }
+    {
+      String bw = server.arg("lora_bandwidth");
+      if (bw.length()) {
+        float v = bw.toFloat();
+        if (v == 125.0 || v == 250.0 || v == 500.0) { lora_bandwidth = v; loraApplyRequested = true; }
+      }
+    }
+    {
+      String tp = server.arg("lora_tx_power");
+      if (tp.length()) {
+        int v = tp.toInt();
+        if (v >= 0 && v <= 22) { lora_tx_power = (int8_t)v; loraApplyRequested = true; }
+      }
+    }
 
     pmuIrq = true;
     buttoned_before = false;
     // Serial.println("now me in room " + room);
     b1_toggle, b2_toggle, b3_toggle, b4_toggle, b5_toggle, b6_toggle = 0;
-     Serial.println(authorization);
-    //call_the_president();
+     //call_the_president();
     remote_room();
     buttonMillis = millis();
     lastMillis = millis();
@@ -523,12 +539,14 @@ void jawn_setup() {
     configRestoreBackup();
     configRestore();
   }
+  // bring the modem up on the channel configRestore() just loaded: loraApply()
+  // owns begin(), power and current limit (begin() resets the last two)
+  loraApply();
+  // follow the saved Receive setting
+  radio_follow_receive();
   // With Diag on, record this boot before anything else runs: the reason and
   // the last breadcrumb belong to the reset that happened with no console.
   diagRecordBoot();
-  // the radio came up in continuous receive before the saved setting was known;
-  // park it if LoRa receive is off, which is the default
-  radio_follow_receive();
   // what the hardware clock holds at boot: the watch face reads it directly,
   // so a wrong morning clock shows up here before anything else can fix it
   {

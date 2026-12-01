@@ -114,6 +114,29 @@ void configRestore() {
     else {
       loraChatReceiver = false;
     }
+    // The raw LoRa channel saved beside the toggles. configSave() writes these
+    // as strings; a field that is absent or unusable leaves the default that
+    // configDefaults() just installed.
+    {
+      String lfq = (const char *)conf["lora_frequency"];
+      float f = lfq.length() ? lfq.toFloat() : 433.0;
+      if (f >= 150.0 && f <= 960.0) { lora_frequency = f; }
+    }
+    {
+      String lsf = (const char *)conf["lora_spreading_factor"];
+      int v = lsf.length() ? lsf.toInt() : 9;
+      if (v >= 7 && v <= 12) { lora_spreading_factor = (uint8_t)v; }
+    }
+    {
+      String lbw = (const char *)conf["lora_bandwidth"];
+      float v = lbw.length() ? lbw.toFloat() : 125.0;
+      if (v == 125.0 || v == 250.0 || v == 500.0) { lora_bandwidth = v; }
+    }
+    {
+      String ltp = (const char *)conf["lora_tx_power"];
+      int v = ltp.length() ? ltp.toInt() : 22;
+      if (v >= 0 && v <= 22) { lora_tx_power = (int8_t)v; }
+    }
     String ls = (const char *)conf["lightsleep"];
     if (ls == "on") {
       lightSleep = true;
@@ -211,7 +234,10 @@ void configRestore() {
     net_room();
   }
   // the file also carries the LoRa receive preference, so a Restore changes the
-  // radio's listen state as well as the toggles it paints
+  // radio's listen state as well as the toggles it paints. A restore also means
+  // the modem has to come up on the channel just loaded: loraService() applies
+  // this request on the next pass (setup() applies one directly too).
+  loraApplyRequested = true;
   radio_follow_receive();
 }
 
