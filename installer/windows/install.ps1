@@ -229,7 +229,7 @@ if ($sourceFull -ne $InstallDir) {
     if (Test-Path -LiteralPath (Join-Path $SourceDir 'webview')) {
         Invoke-Robocopy (Join-Path $SourceDir 'webview') (Join-Path $InstallDir 'webview')
     }
-    foreach ($name in @('install.ps1', 'Install.bat', 'uninstall.ps1', 'README.txt', 'jawnos.ico')) {
+    foreach ($name in @('install.ps1', 'Install.bat', 'uninstall.ps1', 'firewall.ps1', 'README.txt', 'jawnos.ico')) {
         $from = Join-Path $SourceDir $name
         if (Test-Path -LiteralPath $from) {
             Copy-Item -LiteralPath $from -Destination $InstallDir -Force

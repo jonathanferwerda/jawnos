@@ -89,6 +89,11 @@ like($install, qr/elseif\s*\(Test-Path -LiteralPath \$codePath\)/,
 like($install, qr/SkipShortcuts/, 'install.ps1 can leave the shortcuts to the Setup.exe');
 like($install, qr/SkipFirewall/, 'install.ps1 can leave the firewall rule to the Setup.exe');
 like($install, qr/firewall\.ps1/, 'install.ps1 delegates the rule to firewall.ps1');
+# The rule is removed by the copy in the install folder (uninstall.ps1 runs
+# firewall.ps1 from there), so an upgrade that leaves the old script behind
+# keeps a stale rule name: the copy list has to carry it.
+like($install, qr/@\([^)]*'firewall\.ps1'[^)]*\)/s,
+	'install.ps1 copies firewall.ps1 into the install folder for the uninstall');
 
 # The Setup.exe asks for the house settings and hands them over in a small
 # key=value file; a silent install keeps the seed's own defaults.
