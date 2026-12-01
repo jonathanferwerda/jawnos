@@ -1153,6 +1153,17 @@ sub action_9301 {
 		remote_pass_ttls => \@REMOTE_PASS_TTL_CHOICES,
 		remote_pass_ttl => $REMOTE_PASS_TTL,
 	);
+	# A confirm (action_9309) opens this page pre-joined: carry the viewer socket,
+	# the House grant and the one-use revoke id from the query string so the page
+	# connects itself instead of asking the operator to paste a long URL. A value
+	# that is not a websocket address is dropped rather than shown as real.
+	my $remote_ws = $c->param('ws') || '';
+	$remote_ws = '' unless $remote_ws =~ /\Awss?:\/\//i;
+	$c->stash(
+		remote_ws => $remote_ws,
+		remote_grant => ($c->param('grant') || ''),
+		remote_revoke_id => ($c->param('revoke_id') || ''),
+	);
 	my $content = $c->render_to_string(template => 'apps/remote');
 	my $contents = &window_maker({
 		user_agent => $c->param('user_agent'),
@@ -1331,6 +1342,257 @@ sub action_9306 {
 	return $c->render(json => {
 		ok => ($revoked->{'error'} ? 0 : 1),
 		error => $revoked->{'error'},
+	});
+}
+
+# POST /manager/remote_access/generate
+# Remote access is the customer's half of a switch room: the House mints the
+# room and a one-use pass, registers a short code with the switch, and keeps
+# only where that code belongs. The customer types the code at
+# thejunderground.com and the downloaded agent spends it there; the pass never
+# reaches this House's cache. Nothing is shared until the operator confirms the
+# waiting session (action_9309).
+sub action_9307 {
+	my $c = shift;
+	unless (($c->session('authentication') || '') eq 'approved'
+		&& ($c->session('privilege') || '') eq 'citizen') {
+		return $c->render(json => { ok => 0, error => 'denied' });
+	}
+	# The switch returns its errors as an object; flatten it for the page.
+	my $switch_error = sub {
+		my ($res, $fallback) = @_;
+		my $err = $res->{'error'};
+		$err = $err->{'code'} if ref $err eq 'HASH';
+		return (defined $err && length $err) ? $err : $fallback;
+	};
+	my $app = $c->param('app') || '';
+	my $label = $c->param('label') || '';
+	$label = 'Remote screen' unless length $label;
+	my $pass_ttl = $c->param('pass_ttl');
+	$pass_ttl = $REMOTE_PASS_TTL
+		unless defined $pass_ttl && $pass_ttl =~ /^\d+$/ && $REMOTE_PASS_TTL_OK{$pass_ttl + 0};
+	my $until = time + 7200;
+	my $pass_until = time + $pass_ttl;
+
+	my $crest = &subs::crest_record_read();
+	my $handle = &jg_handle($crest);
+	return $c->render(json => { ok => 0, error => 'this house has no switch identity yet' })
+		unless length $handle;
+
+	my $room = &jg_room_slug('remote-' . substr(&subs::random_string_creator(12), 0, 12) . '-' . time);
+	my $made = &jg_room_register($c, $handle, $room,
+		name => 'Remote screen', policy => 'invite', max => 2, expires => $until);
+	return $c->render(json => { ok => 0, error => $switch_error->($made, 'the switch did not register the room') })
+		if $made->{'error'};
+	my $pass = &jg_room_pass($c, $handle, $room,
+		uses => 1, expires => $pass_until, meta => { purpose => 'remote-access' });
+	return $c->render(json => { ok => 0, error => $switch_error->($pass, 'the switch did not mint a pass') })
+		if $pass->{'error'};
+	my $pass_token = $pass->{'ticket'} || $pass->{'pass'} || $pass->{'grant'} || '';
+	return $c->render(json => { ok => 0, error => 'the switch returned an empty pass' })
+		unless length $pass_token;
+	my $pass_jti = $pass->{'jti'} || '';
+
+	# Eight characters from 36: high entropy and short-lived, spent at the switch.
+	my $code = &subs::random_string_creator(8, 'A-Z0-9');
+
+	my $registered = &jg_remote_register($c,
+		handle => $handle,
+		code => $code,
+		room => $room,
+		pass => $pass_token,
+		expires => $pass_until,
+		label => $label,
+	);
+	return $c->render(json => { ok => 0, error => $switch_error->($registered, 'the switch did not register the code') })
+		if $registered->{'error'};
+
+	# Mirror action_9302: keep the switch pass jti behind a random id the viewer
+	# spends once, so the pass stops working when the agent's hello arrives. The
+	# remote_revoke row is what action_9306 spends; the same id is also kept in
+	# the remote_access row so Confirm can hand it to the viewer without a lookup.
+	my $now_ms = &subs::rightNow();
+	my $revoke_id = '';
+	if (length $pass_jti) {
+		&subs::db_query('delete from cache where context = ? and server_time < ?',
+			'remote_revoke', $now_ms - ($REMOTE_PASS_TTL_MAX * 1000));
+		$revoke_id = &subs::random_string_creator(24);
+		my $kept = &subs::db_insert('cache', {
+			uuid => &subs::random_string_creator(18),
+			context => 'remote_revoke',
+			subcontext => $revoke_id,
+			app => '__president',
+			data => encode_json({
+				handle => $handle,
+				room => $room,
+				jti => $pass_jti,
+				expires => $pass_until,
+			}),
+			server_time => $now_ms,
+			timestamp => $now_ms,
+		});
+		$revoke_id = '' unless $kept;
+	}
+
+	# Where the code belongs, for the Waiting list. The pass is deliberately absent;
+	# the revoke id is kept so Confirm can hand it to the viewer.
+	&subs::db_query('delete from cache where context = ? and server_time < ?',
+		'remote_access', $now_ms - ($REMOTE_PASS_TTL_MAX * 1000));
+	my $stored = &subs::db_insert('cache', {
+		uuid => &subs::random_string_creator(18),
+		context => 'remote_access',
+		subcontext => $code,
+		app => '__president',
+		data => encode_json({
+			app => $app,
+			label => $label,
+			room => $room,
+			expires => $pass_until,
+			revoke_id => $revoke_id,
+		}),
+		server_time => $now_ms,
+		timestamp => $now_ms,
+	});
+	return $c->render(json => { ok => 0, error => 'the code could not be stored' })
+		unless $stored;
+
+	return $c->render(json => {
+		ok => 1,
+		code => $code,
+		# The customer site is fixed; this House only names it, never the switch URL.
+		url => 'https://thejunderground.com',
+		expires => $pass_until,
+		revoke_id => $revoke_id,
+		app => $app,
+	});
+}
+
+# GET /manager/remote_access/pending
+# The Waiting list: the House's own codes, joined by code to what the switch
+# says is waiting. A switch that cannot answer falls back to the local rows so a
+# minted code is never hidden. The pass is never selected or returned.
+sub action_9308 {
+	my $c = shift;
+	unless (($c->session('authentication') || '') eq 'approved'
+		&& ($c->session('privilege') || '') eq 'citizen') {
+		return $c->render(json => { ok => 0, error => 'denied' });
+	}
+	my $now = time;
+	my $now_ms = &subs::rightNow();
+	&subs::db_query('delete from cache where context = ? and server_time < ?',
+		'remote_access', $now_ms - ($REMOTE_PASS_TTL_MAX * 1000));
+
+	my %local;
+	my $rows = &subs::db_select('cache', undef, { context => 'remote_access' })->hashes;
+	foreach my $row (@{ $rows || [] }) {
+		my $data = eval { decode_json($row->{'data'} || '') } || {};
+		next if ($data->{'expires'} || 0) && $now > $data->{'expires'};
+		my $code = $row->{'subcontext'} || '';
+		next unless length $code;
+		$local{$code} = {
+			code => $code,
+			room => $data->{'room'} || '',
+			label => $data->{'label'} || '',
+			app => $data->{'app'} || '',
+			expires => $data->{'expires'} || 0,
+			at => int(($row->{'server_time'} || 0) / 1000),
+		};
+	}
+
+	my $switch = &jg_remote_pending($c);
+	my %by_code;
+	if (ref $switch eq 'HASH' && !$switch->{'error'}) {
+		foreach my $req (@{ $switch->{'requests'} || [] }) {
+			my $code = $req->{'code'} || '';
+			next unless length $code && $local{$code};
+			$by_code{$code} = {
+				%{ $local{$code} },
+				room => ($req->{'room'} || $local{$code}{'room'}),
+				label => ($req->{'label'} || $local{$code}{'label'}),
+				redeemed => ($req->{'redeemed'} ? 1 : 0),
+				expires => ($req->{'expires'} || $local{$code}{'expires'} || 0),
+			};
+		}
+	}
+	else {
+		%by_code = map { $_ => { %{ $local{$_} }, redeemed => 0 } } keys %local;
+	}
+
+	my @requests = map { $by_code{$_} }
+		sort { ($by_code{$a}{'at'} || 0) <=> ($by_code{$b}{'at'} || 0) } keys %by_code;
+	return $c->render(json => { ok => 1, requests => \@requests });
+}
+
+# POST /manager/remote_access/confirm
+# The operator accepted the waiting session: the House joins the room the agent
+# already sits in (that is what puts the picture on screen), the local row is
+# marked, and the switch is told so it can let the House in. The reply is the
+# same shape Start returns, so the existing viewer consumes it unchanged.
+sub action_9309 {
+	my $c = shift;
+	unless (($c->session('authentication') || '') eq 'approved'
+		&& ($c->session('privilege') || '') eq 'citizen') {
+		return $c->render(json => { ok => 0, error => 'denied' });
+	}
+	my $code = uc($c->param('code') || '');
+	$code =~ s/\s+//g;
+	return $c->render(json => { ok => 0, error => 'that is not a code' })
+		unless $code =~ /\A[A-Z0-9]{8}\z/;
+	my $row = &subs::db_select('cache', undef,
+		{ context => 'remote_access', subcontext => $code })->hashes->[0];
+	return $c->render(json => { ok => 0, error => 'this code has expired or was already used' })
+		unless $row;
+	my $data = eval { decode_json($row->{'data'} || '') } || {};
+	my $room = $data->{'room'} || '';
+	my $app = $data->{'app'} || '';
+	return $c->render(json => { ok => 0, error => 'this code names no room' })
+		unless length $room;
+
+	my $crest = &subs::crest_record_read();
+	my $handle = &jg_handle($crest);
+	return $c->render(json => { ok => 0, error => 'this house has no switch identity yet' })
+		unless length $handle;
+
+	# Join the room as this House. The agent is already there; the viewer's grant
+	# is what completes the pair.
+	my $joined = &jg_join($c, $handle, $room, '');
+	my $grant = $joined->{'grant'} || '';
+	return $c->render(json => { ok => 0, error => ($joined->{'error'} || 'the house could not join the room') })
+		unless length $grant;
+
+	# Mark the row confirmed; it stays until its own expiry for the Waiting list.
+	$data->{'confirmed'} = time;
+	&subs::db_update('cache',
+		{ data => encode_json($data), server_time => ($row->{'server_time'} || &subs::rightNow()) },
+		{ uuid => $row->{'uuid'} });
+
+	# Tell the switch the operator accepted this request.
+	my $confirmed = &jg_remote_confirm($c, $code);
+	my $switch_error = $confirmed->{'error'};
+	$switch_error = $switch_error->{'code'} if ref $switch_error eq 'HASH';
+
+	# The revoke id the viewer spends when the agent's hello arrives; it was kept
+	# in this row at generate, so no scan of remote_revoke rows is needed.
+	my $revoke_id = $data->{'revoke_id'} || '';
+
+	my $switch = &jg_url();
+	my $ws = $switch;
+	$ws =~ s{^http}{ws};
+	$ws =~ s{/+\z}{};
+	my $room_path = '/v1/rooms/' . $handle . '/' . $room . '/ws';
+	return $c->render(json => {
+		ok => 1,
+		app => $app,
+		handle => $handle,
+		room => $room,
+		switch => $switch,
+		viewer_ws => "$ws$room_path?grant=" . url_escape($grant),
+		grant => $grant,
+		jti => $joined->{'jti'} || '',
+		revoke_id => $revoke_id,
+		expires => ($data->{'expires'} || 0),
+		switch_confirmed => ($switch_error ? 0 : 1),
+		switch_error => $switch_error,
 	});
 }
 

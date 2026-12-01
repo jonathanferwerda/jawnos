@@ -377,6 +377,48 @@ sub jg_leave {
 		$jg_json->encode({ presence_id => $presence_id // '' }), 1);
 }
 
+# --------------------------------------------------------------- remote access
+# A Remote access code is the customer's half of a room this House already
+# minted: the customer types it at thejunderground.com, receives a one-time
+# download, and the downloaded agent redeems it at the switch. The code, the
+# room and the one-use pass are registered here; the pass travels once, to the
+# switch, and is never written to a log or a token file. Every call is
+# house-signed like the other room writes.
+sub jg_remote_register {
+	my ($c, %info) = @_;
+	my $h = &jg_slug($info{'handle'} // &jg_handle());
+	return { error => 'no house' } unless length $h;
+	my $code = $info{'code'} // '';
+	return { error => 'no code' } unless $code =~ /\A[A-Z0-9]{8}\z/;
+	my $body = {
+		code => $code,
+		room => $info{'room'} // '',
+		pass => $info{'pass'} // '',
+		expires => int($info{'expires'} || 0),
+		label => $info{'label'} // '',
+	};
+	return &jg_call($c, 'POST', "/v1/houses/$h/remote/codes", $jg_json->encode($body), 1);
+}
+
+# The codes waiting at the switch, as the agent's redemption leaves them. A
+# signed read with an empty body: the switch answers the House, never a token.
+sub jg_remote_pending {
+	my ($c) = @_;
+	my $h = &jg_slug(&jg_handle());
+	return { error => 'no house' } unless length $h;
+	return &jg_call($c, 'GET', "/v1/houses/$h/remote/requests", '', 1);
+}
+
+# Tell the switch the operator accepted a waiting session, so the House may
+# join the room. Empty body; the code names the request.
+sub jg_remote_confirm {
+	my ($c, $code) = @_;
+	my $h = &jg_slug(&jg_handle());
+	return { error => 'no house' } unless length $h;
+	return { error => 'no code' } unless defined $code && $code =~ /\A[A-Z0-9]{8}\z/;
+	return &jg_call($c, 'POST', "/v1/houses/$h/remote/requests/$code/confirm", '', 1);
+}
+
 sub jg_people_key {
 	my ($value) = @_;
 	$value = lc($value // '');
