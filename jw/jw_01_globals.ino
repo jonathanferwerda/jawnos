@@ -422,6 +422,12 @@ static bool     loraBegun = false;      // false until a begin() succeeds
 static bool     loraTxPending = false;
 static uint32_t loraTxAt = 0;
 static bool     loraApplyRequested = false;
+// Listen-before-talk holds one payload while the channel is busy (see
+// loraQueuePayload): a jittered retry, dropped after a few tries. One slot, so a
+// second send while a retry waits is refused rather than queued behind it.
+static String   loraPendingPayload = "";
+static uint32_t loraPendingAt = 0;
+static uint8_t  loraPendingTries = 0;
 // Every broadcast carries an id so a copy that reaches the watch twice (two
 // hops, a relay echo) is filed once; the ring only holds the recent ids.
 static uint32_t lora_msg_counter = 0;
@@ -434,6 +440,7 @@ lv_obj_t *lora_signal_label = nullptr;
 
 // Forward declarations, so every part sees the one radio helper set.
 static void loraApply();
+static bool loraQueuePayload(const String &payload);
 static bool loraSend(const String &payload);
 static void loraService();
 static void loraSignalWriter();
