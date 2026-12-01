@@ -804,6 +804,15 @@ drift, seek latency, bitrate) is measurable now but not yet measured.
 - Gate: A/V drift under 40 ms over 30 minutes; seek resumes in under 500 ms;
   720p30 under 6 Mbit/s; the browser path still works with the engine stopped.
 
+**Engine-only local source (slice 1).** The Music local MSE overlay now runs only for a file whose picture the
+browser cannot decode but whose container and audio it can. The server probes the file and the window asks
+`MediaSource.isTypeSupported(video_mime)` and `canPlayType`; a browser-decodable file (`video_ok`) stays on `#video`
+with its picture and its sound, and only `!video_ok && container_ok && audio_ok` starts the engine for a muted
+picture while `#video` keeps the sound. Measured: an HEVC MP4 decodes audio-only in Qt WebEngine (`readyState 4`,
+`videoWidth 0`, AAC audio, no error), so the engine draws it. AVI, general MKV and MPG wait for the engine audio
+path (slice 2). The gate, the exact H.264 profile/level capability check, and the measurements are in
+`docs/music-video-engine-source.md`.
+
 **Remote picture choice (2026-11-30).** Music's Audio drawer now has a Remote
 picture selector, stored as `remote_engine` in the `music` `video` setting.
 Compatible picture (the default) is the existing MJPEG pump. Engine picture

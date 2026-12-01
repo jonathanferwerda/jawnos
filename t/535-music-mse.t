@@ -151,8 +151,26 @@ like($mse, qr/if \(!musicVideoMseSupported\(\)\) \{ return; \}/,
 	'no MediaSource or codec means no overlay');
 
 # --- the existing paths -----------------------------------------------------
-like($js, qr/musicVideoMseStart\(\);\s*musicVideoMachinesLoad/s,
-	'MSE starts before the remote-machine early return');
+like($js, qr/musicVideoMseStart\(\);.*?musicVideoMseMaybeStart\(\);.*?if \(!v\.videoWidth \|\| !v\.videoHeight\)/s,
+	'MSE starts before the dimensions early return, so the probe can decide');
+like($js, qr/if \(!v\.videoWidth \|\| !v\.videoHeight\) \{.*?musicVideoMachinesLoad\(/s,
+	'the remote program stays behind the known-dimensions check');
+like($js, qr/musicVideoMseStartRun\(\)/, 'a helper sends the one start control');
+like($mse, qr/if \(d\.type == 'probe'\)/, 'the client handles the capability probe');
+like($mse, qr/if \(!d\.video_codec\) \{ musicVideoMseStop\(\); return; \}/,
+	'an audio-only probe stops the overlay');
+like($mse, qr/window\.MediaSource\.isTypeSupported\(d\.video_mime\)/,
+	'the probe asks whether the browser decodes the video');
+like($mse, qr/v\.canPlayType\(d\.container_mime\) !== ''/,
+	'the probe asks whether the browser plays the container');
+like($mse, qr/v\.canPlayType\(d\.audio_mime\) !== ''/,
+	'the probe asks whether the browser plays the audio');
+like($mse, qr/MUSIC_MSE_START_LIMIT_MS = 5000/, 'a deferred start gives up after 5 s');
+like($mse, qr/function musicVideoMseRequestStart\(\)/, 'the probe defers its start pending metadata');
+like($mse, qr/function musicVideoMseMaybeStart\(\)/, 'a helper starts only once the original has metadata');
+like($mse, qr/v\.readyState \|\| 0\) >= 1 \|\| \(isFinite\(v\.duration\)/,
+	'readiness is a nonzero readyState or a real duration');
+like($js, qr/musicVideoMseMaybeStart\(\);/, 'a metadata re-entry releases a pending start');
 like($js, qr/if \(!enabled\.length\) \{ musicVideoRemoteStop\(\)/,
 	'a start with no remote output tears down only the remote program');
 like($js, qr/function musicVideoStop\(\) \{\s*musicVideoRemoteStop\(\);\s*musicVideoMseStop\(\);\s*\}/s,
@@ -195,6 +213,7 @@ function FakeEl(tag) {
 	this.paused = true;
 	this.ended = false;
 	this.readyState = 0;
+	this.duration = NaN;
 	this.playbackRate = 1;
 	this.videoWidth = 0;
 	this.videoHeight = 0;
@@ -204,6 +223,8 @@ function FakeEl(tag) {
 	this._inDoc = true;
 	this._rect = null;
 	this._observers = [];
+	// Substrings the element reports as playable; an empty list refuses all.
+	this.playableTypes = [];
 }
 // currentTime and buffered are the truth; readyState is derived from whether
 // currentTime sits inside an appended range, the way a browser derives it.
@@ -267,6 +288,13 @@ FakeEl.prototype._notify = function(attr) {
 	}
 };
 FakeEl.prototype.getBoundingClientRect = function() { return this._rect; };
+FakeEl.prototype.canPlayType = function(type) {
+	var t = String(type || '');
+	for (var i = 0; i < this.playableTypes.length; i++) {
+		if (t.indexOf(this.playableTypes[i]) >= 0) { return 'probably'; }
+	}
+	return '';
+};
 FakeEl.prototype.addEventListener = function(ev, fn) {
 	(this.listeners[ev] = this.listeners[ev] || []).push(fn);
 };
@@ -829,6 +857,164 @@ ok(watched && watched.active === false, 'and disconnects it');
 is(document.getElementById('music_video_mse'), null, 'and removes the overlay');
 musicVideoMseStop();
 ok(true, 'stop is idempotent');
+
+// --- the capability probe decides the run --------------------------------
+// The server probes the file and sends one `probe` frame; the browser answers
+// with exactly one `start` once #video has metadata, and stops when it can draw
+// neither. isTypeSupported knows only H.264 here; canPlayType follows the
+// element's playableTypes list.
+function probeOpen(probe, ready) {
+	musicVideoMseStop();
+	tree.songs[0].type = 'video';
+	tree.songs[0].file = '/films/probe.mkv';
+	v.videoWidth = 0;
+	v.videoHeight = 0;
+	musicVideoMseStart();
+	var sock = sockets[sockets.length - 1];
+	sock.open();
+	if (ready) { v.readyState = 4; v.duration = probe.duration || 0; }
+	else { v.readyState = 0; v.duration = NaN; }
+	sock.message(JSON.stringify(probe));
+	return sock;
+}
+function startCount(sock) {
+	var n = 0;
+	for (var i = 0; i < sock.sent.length; i++) {
+		var d = null;
+		try { d = JSON.parse(sock.sent[i]); } catch (e) { continue; }
+		if (d && d.type === 'control' && d.action === 'start') { n++; }
+	}
+	return n;
+}
+
+// HEVC MP4: the browser demuxes the container and plays the AAC, but reports no
+// videoWidth. With metadata present (readyState 4) the engine starts at once and
+// draws the muted overlay while #video keeps the sound.
+var hevcProbe = {
+	type: 'probe', file: '/films/probe.mp4', container: 'mp4', format: 'mp4',
+	video_codec: 'hevc', audio_codec: 'aac', width: 0, height: 0, fps: 30, duration: 120,
+	container_mime: 'video/mp4', video_mime: 'video/mp4; codecs="hvc1.1.6.L93.B0"',
+	audio_mime: 'audio/mp4; codecs="mp4a.40.2"'
+};
+v.playableTypes = ['video/mp4', 'audio/mp4'];
+var hevcSock = probeOpen(hevcProbe, true);
+is(startCount(hevcSock), 1, 'HEVC probe: the browser keeps the audio, one start is sent');
+ok(music_video_mse.active, 'HEVC probe: the engine picture run stays active');
+hevcSock.message(JSON.stringify(hevcProbe));
+is(startCount(hevcSock), 1, 'a repeated probe sends no second start');
+
+// A full reconnect (a seek with no live socket) sends a fresh hello and gets a
+// fresh probe, so the started guard must clear for the new probe's start.
+hevcSock.readyState = 3;
+music_video_mse.ws = null;
+v.currentTime = 100;
+musicVideoMseSeek();
+var reSock = sockets[sockets.length - 1];
+ok(reSock !== hevcSock, 'a missing-socket seek opens a fresh socket');
+ok(!music_video_mse.started, 'the reconnect clears the started guard');
+reSock.open();
+v.readyState = 4;
+reSock.message(JSON.stringify(hevcProbe));
+is(startCount(reSock), 1, 'the fresh probe sends its own start');
+
+// AVI: the container is not playable, so there is no sound behind the engine's
+// picture. Start nothing; slice 2 will carry the audio.
+v.playableTypes = ['audio/mpeg'];
+var aviSock = probeOpen({
+	type: 'probe', file: '/films/probe.avi', container: 'avi', format: 'avi',
+	video_codec: 'mpeg4', audio_codec: 'mp3', width: 640, height: 480, fps: 25, duration: 90,
+	container_mime: 'video/x-msvideo', video_mime: 'video/x-msvideo; codecs="mp4v"',
+	audio_mime: 'audio/mpeg'
+}, true);
+is(startCount(aviSock), 0, 'AVI probe: an unplayable container sends no start');
+ok(!music_video_mse.active, 'AVI probe: the overlay stops');
+is(document.getElementById('music_video_mse'), null, 'AVI probe: the overlay is removed');
+
+// MKV: the browser cannot demux the container at all, so slice 2 owns it.
+v.playableTypes = ['video/mp4', 'audio/mp4'];
+var mkvSock = probeOpen({
+	type: 'probe', file: '/films/probe.mkv', container: 'matroska', format: 'matroska',
+	video_codec: 'hevc', audio_codec: 'aac', width: 1280, height: 720, fps: 30, duration: 80,
+	container_mime: 'video/x-matroska', video_mime: 'video/mp4; codecs="hvc1.1.6.L93.B0"',
+	audio_mime: 'audio/mp4; codecs="mp4a.40.2"'
+}, true);
+is(startCount(mkvSock), 0, 'MKV probe: an unplayable container sends no start');
+ok(!music_video_mse.active, 'MKV probe: the overlay stops');
+is(document.getElementById('music_video_mse'), null, 'MKV probe: the overlay is removed');
+
+// Audio-only: #video already plays it, so there is nothing for the overlay.
+v.playableTypes = [];
+var audioSock = probeOpen({
+	type: 'probe', file: '/films/probe.m4a', container: 'mp4', format: 'mp4',
+	video_codec: '', audio_codec: 'aac', width: 0, height: 0, fps: 0, duration: 200,
+	container_mime: 'audio/mp4', video_mime: '', audio_mime: 'audio/mp4'
+}, true);
+is(startCount(audioSock), 0, 'audio-only probe: no start is sent');
+ok(!music_video_mse.active, 'audio-only probe: the overlay stops');
+
+// H.264 baseline/High 8-bit: the browser decodes it, so the overlay stops and
+// #video keeps both picture and sound. The engine is only for browser-rejected
+// files, so a decodable video never starts it.
+v.playableTypes = ['video/mp4', 'audio/mp4'];
+var h264Sock = probeOpen({
+	type: 'probe', file: '/films/probe.mp4', container: 'mp4', format: 'mp4',
+	video_codec: 'h264', audio_codec: 'aac', width: 1280, height: 720, fps: 30, duration: 60,
+	container_mime: 'video/mp4', video_mime: 'video/mp4; codecs="avc1.42C01F"',
+	audio_mime: 'audio/mp4; codecs="mp4a.40.2"'
+}, true);
+is(startCount(h264Sock), 0, 'H.264 baseline: the browser decodes it, no engine start');
+ok(!music_video_mse.active, 'H.264 baseline: the overlay stops');
+is(document.getElementById('music_video_mse'), null, 'H.264 baseline: the overlay is removed');
+
+// High 10 H.264: the browser refuses the profile (isTypeSupported false) but
+// demuxes the container and plays the audio, so the engine draws the picture and
+// #video keeps the sound. With metadata present it starts exactly once.
+v.playableTypes = ['video/mp4', 'audio/mp4'];
+var high10Sock = probeOpen({
+	type: 'probe', file: '/films/probe.mp4', container: 'mp4', format: 'mp4',
+	video_codec: 'h264', audio_codec: 'aac', width: 1920, height: 1080, fps: 30, duration: 75,
+	container_mime: 'video/mp4', video_mime: 'video/mp4; codecs="avc1.6E0028"',
+	audio_mime: 'audio/mp4; codecs="mp4a.40.2"'
+}, true);
+is(startCount(high10Sock), 1, 'High 10 probe the browser refuses: exactly one start');
+ok(music_video_mse.active, 'High 10 probe: the engine draws the picture');
+
+// Probe before metadata: the start waits, then fires once when the sound reports
+// metadata. musicVideoStart's loadedmetadata re-entry calls musicVideoMseMaybeStart
+// (pinned by the static check above), so call it here as that re-entry would.
+v.playableTypes = ['video/mp4', 'audio/mp4'];
+var earlySock = probeOpen(hevcProbe, false);
+is(startCount(earlySock), 0, 'probe before metadata: no start yet');
+ok(music_video_mse.start_pending, 'probe before metadata: the start is pending');
+ok(music_video_mse.start_timer != null, 'probe before metadata: a give-up timer is armed');
+v.readyState = 4;
+v.duration = 120;
+musicVideoMseMaybeStart();
+is(startCount(earlySock), 1, 'metadata readiness releases exactly one start');
+musicVideoMseMaybeStart();
+is(startCount(earlySock), 1, 'a second metadata re-entry sends no second start');
+
+// Metadata timeout: a probe whose file never reports metadata gives up and
+// leaves the browser path; fake timers fire the give-up deterministically.
+var fakeTimers = [];
+var realSetTimeout2 = setTimeout;
+var realClearTimeout2 = clearTimeout;
+setTimeout = function(fn, ms) { fakeTimers.push({ fn: fn, ms: ms, cancelled: false }); return fakeTimers.length - 1; };
+clearTimeout = function(id) { if (id != null && fakeTimers[id]) { fakeTimers[id].cancelled = true; } };
+v.playableTypes = ['video/mp4', 'audio/mp4'];
+var lateSock = probeOpen(hevcProbe, false);
+ok(music_video_mse.start_pending, 'metadata timeout: the start is pending first');
+is(startCount(lateSock), 0, 'metadata timeout: no start before the timeout');
+var giveUpId = music_video_mse.start_timer;
+ok(giveUpId != null && fakeTimers[giveUpId] && fakeTimers[giveUpId].ms === MUSIC_MSE_START_LIMIT_MS,
+	'metadata timeout: the give-up timer waits the start limit');
+fakeTimers[giveUpId].fn();
+ok(!music_video_mse.active, 'metadata timeout: the overlay gives up');
+ok(!music_video_mse.start_pending, 'metadata timeout: the pending start is cleared');
+is(document.getElementById('music_video_mse'), null, 'metadata timeout: the overlay is removed');
+is(startCount(lateSock), 0, 'metadata timeout: the engine was never started');
+setTimeout = realSetTimeout2;
+clearTimeout = realClearTimeout2;
 
 process.exit(fails ? 1 : 0);
 JS

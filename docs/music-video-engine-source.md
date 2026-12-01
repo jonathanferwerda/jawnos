@@ -69,11 +69,39 @@ progressive HEVC MP4 (audio plays, black video, or the file is refused whole) is
 
 ## 3. Feeding `#video`
 
-**3a. Engine video, browser audio (codec-unsupported, container-supported).** Closest to today. `#video` keeps
-`/play` and its audio; the engine stream stays video-only (`-an`, `sink.rs:1193`); the muted overlay stays muted and
-followed. Nothing about the audio path changes; the gate simply admits a file the browser cannot fully decode and
-lets the engine supply the picture. The row is unproven and must be measured per Qt WebEngine version before its
-suffix is listed (§6).
+**3a. Engine video, browser audio (codec-unsupported, container-supported).** The final gate has three outcomes,
+in this order (`public/js/music.js:7691-7713`):
+
+- **`video_ok`** — `MediaSource.isTypeSupported` accepts the exact `video_mime` — the browser draws the picture and
+  plays the sound; the engine does not run and no overlay is inserted. This is the common case and the fallback.
+- **`!video_ok && container_ok && audio_ok`** — the browser can demux the container and play its audio but not the
+  video — a muted engine overlay draws the picture while `#video` keeps the sound. The engine start is deferred
+  until `#video` has metadata (`readyState>=1` or `duration>0`) with a 5 s give-up (`musicVideoMseMaybeStart`,
+  `:7566-7582`).
+- **audio-only, AVI, general MKV, MPG, or no container/audio support** — no engine; the browser path remains.
+  AVI/MKV/MPG are hidden from the library until slice 2 (§6).
+
+The overlay therefore applies only to engine-only files: `video_ok` never starts the engine.
+
+**The exact H.264 string decides `video_ok` — a capability answer, not a policy.** The probe builds the H.264
+codec from the stream's `profile_idc` and `level_idc` — Baseline `42`/`42E0`, Main `4D`, High `64`, High 10 `6E`,
+High 4:2:2 `7A`, High 4:4:4 `F4`, level as `level_idc` hex — not a fixed `avc1.42E01E` (`_music_video_probe_facts`,
+`perl/Music/04_music_websockets.pl:1061-1121`), and the gate asks `MediaSource.isTypeSupported` with exactly that
+string. The answer is per build: on the laptop, QtWebEngine 6.11.2 (Chromium 153) returns `'probably'` for
+`video/mp4; codecs="avc1.6E0028"` (High 10) with `isTypeSupported` true, and the High 10 MP4 decodes fully
+(`readyState 4`, `videoWidth 640x360`, `duration 1.5`, `error null`, `currentTime 1.5`, `videoDecodedBytes 310541`);
+High 8-bit (`avc1.640028`) also decodes. So the browser path takes High 10 on this laptop. A build whose
+`isTypeSupported` returns false for the profile falls to the engine overlay instead. Decode *throughput* at 1080p
+High 10 was not measured — codec support is, performance is not.
+
+**Measured, case (b).** PySide6 6.11.2's QtWebEngine (Chromium 140) under Xvfb on vivotop, and Chromium 153
+headless, play an HEVC MP4 (`hvc1` and `hev1`) to `readyState 4` with `videoWidth 0x0`, `duration 1.5`, `error
+null`, `currentTime 1.5`, `webkitAudioDecodedByteCount 18430`, `webkitVideoDecodedByteCount 0` — demux and AAC
+audio, no picture — while an H.264 640x360 control decodes video bytes and an AAC-only `.m4a` plays. `canPlayType`
+is `''` for `hvc1`/`hev1` (MSE false for both) but `'probably'` (MSE true) for `video/mp4; codecs="mp4a.40.2"` and
+`avc1.42C01F,mp4a.40.2`; the engine's ffmpeg decodes HEVC (`-map 0:v -f null -` rc=0). Slice 1's video-only engine
+source is viable for HEVC, and slice 2 is not required for it, so the engine overlay now applies only to
+engine-only files.
 
 **3b. Engine video and audio (container-unsupported).** For AVI, general MKV and MPG there is no browser audio to
 keep, so the engine stream must carry the sound. Two ways:
@@ -166,26 +194,26 @@ relay reads the new fragment (`:457-481`, `:566-575`, stop at `:514-515`); the l
 
 ## 6. Library gating
 
-A file listed but unplayable is worse than one not listed. Today `%playable_suffix` (`perl/Music.pl:60`) lists `mp3
-m4a wav flac mp4 mkv mov webm weba wmv`, and `playable_name` checks the last three or four characters (L63-68).
-`avi`, `mpg`, `mpeg` and `m4v` are absent, so those files never reach the library. `%media_type_for_ext` already
-knows their MIME types (`lib/JawnOS/Manager/Core1_tables_hooks.pm:48-59`); the gap is the playable list and the
-typing.
+A file listed but unplayable is worse than one not listed. `%playable_suffix` (`perl/Music.pl:63`) now lists `mp3
+m4a wav flac mp4 m4v mov webm weba wmv` — `m4v` added and `mkv` removed (a general Matroska file is engine-only
+until slice 2; the comment at `perl/Music.pl:62` says so) — and `playable_name` checks the last three or four
+characters (L68-69). `avi`, `mpg` and `mpeg` stay out: they open `#video`, which cannot demux them, so a listed file
+would fail silently with no sound. `%media_type_for_ext` already knows their MIME types
+(`lib/JawnOS/Manager/Core1_tables_hooks.pm:48-59`).
 
 The rule is per machine:
 
-- `m4v` is MP4/H.264 the browser decodes, so it can be listed wherever the browser path works; it is not
+- `m4v` is MP4/H.264 the browser decodes, so it is listed wherever the browser path works; it is not
   engine-dependent.
-- `avi`, `mpg`, `mpeg` are engine-only. Add them to `%playable_suffix` **only when this machine can serve the engine
-  path**: `jawn-video` is available (`docs/video-engine.md:245-286`), `ffmpeg`/`ffprobe` are on `PATH`, and the
-  browser supports MSE (`musicVideoMseSupported`, `public/js/music.js:7127-7132`). Otherwise keep them out, because
-  a listed AVI opens `#video`, fails silently, and leaves the person with no sound.
-- `mkv` is already listed but is the same trap: a general Matroska file the browser cannot open fails today. Gate it
-  like the new suffixes.
+- `avi`, `mpg`, `mpeg` are engine-only. List them only when this machine can serve the engine path — `jawn-video`
+  available (`docs/video-engine.md:245-286`), `ffmpeg`/`ffprobe` on `PATH`, and MSE (`musicVideoMseSupported`,
+  `public/js/music.js:7127-7132`) — and even then only after slice 2, since they need the engine to carry their
+  audio.
+- `mkv` stays hidden until slice 2, for the same reason it was removed (`perl/Music.pl:63`): the browser cannot
+  demux a general Matroska file, so the browser path cannot serve it.
 
-Two typing defects feed this gate and belong with it (§8): `music_row_new` types every non-`{mp3,m4a,wav,flac}`
-file as video, so an audio-only `.webm`, `.ogg` or `.opus` takes the theatre path; and
-`studio_video_source_video_name` refuses `.enc` sealed video (§4).
+Sealed video is refused by `studio_video_source_file` (§4), and an audio-only `.webm`/`.ogg`/`.opus` is typed by
+probe, not by extension (§8).
 
 ---
 
@@ -193,21 +221,35 @@ file as video, so an audio-only `.webm`, `.ogg` or `.opus` takes the theatre pat
 
 Three slices, each shippable alone, each gated before the next.
 
-**Slice 1 — capability probe and video-only engine source.** Add the server `ffprobe` container/codec/audio check
-and the browser `isTypeSupported`/`canPlayType` check, and let the gate choose browser or engine. Ship the codec
-case first: HEVC/x265 in a demuxable container, with `#video` keeping the audio and the muted overlay carrying the
-picture (§3a). Add `m4v`. Gate before listing anything engine-only: `#video` still produces sound for an HEVC MP4
-on the house Qt WebEngine, and the overlay stays inside the drift gate. If the browser refuses the HEVC file whole,
-the file waits for slice 2.
+**Slice 1 — capability probe and video-only engine source (implemented, measured).** The server side is
+`music_video_probe` (`perl/Music/04_music_websockets.pl:1003`): one bounded `ffprobe -show_streams -show_format`
+(alarm 5 s, `:1019-1057`), memoised by path/size/mtime, returning `container_mime`/`video_mime`/`audio_mime` from
+an extension-first container map (`:1130-1154`: `.webm`→`video/webm`, `.mkv`→`video/x-matroska`, `.mp4/.m4v/.mov`
+→`video/mp4`, `.avi`→`video/x-msvideo`, `.mpg/.mpeg`→`video/mpeg`) and the exact codec strings (`:1077-1093`),
+including H.264 from `profile_idc`/`level_idc` (§3a). The MSE hello replies `{type:'probe',…}` and starts nothing
+(`:623-639`); a control `start` runs the engine status check and plan/seek/start (`:650-673`). The client gate
+(`public/js/music.js:7691-7713`) takes the browser path with no overlay when `video_ok` (`isTypeSupported(video_mime)`);
+starts the muted overlay when `!video_ok && container_ok && audio_ok`, deferring until `#video` has metadata with a
+5 s give-up (`musicVideoMseMaybeStart`, `:7566-7582`, `MUSIC_MSE_START_LIMIT_MS=5000` at `:7113`); and runs no
+engine for audio-only, AVI/MKV/MPG, or no support. `musicVideoStart` opens the MSE socket before the `videoWidth`
+gate (`:7871-7887`); remote picture stays behind it. Measured on the HEVC MP4 above (§3a): viable.
 
 **Slice 2 — the engine carries picture and sound.** Mux AAC/Opus into the same fMP4/WebM (or decode in the audio
 engine and share the clock) so AVI, general MKV and MPG play with sound. The overlay becomes the primary element
 here (§3c): transport, clock and seek bar read it, `#video` is parked. Gate the four numbers below inside one muxed
 stream, where the two-element drift should be near zero.
 
-**Slice 3 — sealed `.enc`.** Fix the name check, add the loopback plaintext endpoint with `Range`, and let the
-engine read it (§4). Gate: a sealed CTR MP4 seeks within the gate; a sealed CBC file seeks by restart and is honest
-about it.
+The Music Audio drawer also gains a **Local Video Engine** selector, stored as `local_engine` in the `music`
+`video` setting: **Browser** never starts the engine (the browser `<video>` keeps picture and sound),
+**Compatibility** is the default and the slice 1 gate (the engine only when the browser cannot decode the picture
+but can demux the container and play its audio), and **Engine** always routes the picture through the engine (with
+this slice's audio, the sound too). The choice is read when a video starts, so changing it restarts the picture like
+Remote picture does; the new core label and its option labels go into all sixteen languages and the help topic in
+the same change.
+
+**Slice 3 — sealed `.enc`.** The name check is fixed (§8); add the loopback plaintext endpoint with `Range` and let
+the engine read it (§4). Gate: a sealed CTR MP4 seeks within the gate; a sealed CBC file seeks by restart and is
+honest about it.
 
 **The gates** (`docs/video-engine.md:804-805`): first frame under 500 ms; seek resumes under 500 ms; A/V drift under
 40 ms; under 6 Mbit/s at 720p30; the browser path still works with the engine stopped (the route refuses cleanly and
@@ -219,48 +261,54 @@ not as "the same overlay with audio added".
 
 ---
 
-## 8. Blockers found in this review
+## 8. Status of the blockers
 
 Fixed in this change:
 
-1. **`.enc` name check.** `studio_video_source_video_name` (`perl/Music/04_music_websockets.pl:932-939`) now strips
-   one trailing `.enc` before the extension test, so `x.webm.enc` is named as `x.webm`. The engine still cannot
-   read sealed bytes, so `studio_video_source_file` refuses a sealed path with a precise sentence (`:961-962`,
-   "the video is sealed; the engine cannot read it yet") instead of "not a video file".
+1. **Slice 1 capability probe and three-way gate.** `music_video_probe`
+   (`perl/Music/04_music_websockets.pl:1003`) reports container/video/audio MIMEs with the exact H.264
+   `profile_idc`/`level_idc` string (`_music_video_probe_facts`, `:1061-1121`); the client gate
+   (`public/js/music.js:7691-7713`) takes the browser path with no overlay for `video_ok`, the muted overlay for a
+   browser-demuxable-but-undecodable video, and no engine for audio-only / AVI / MKV / MPG. `m4v` is listed and
+   `mkv` hidden (`perl/Music.pl:62-63`) (§6).
 
-2. **`.webm`/`.ogg`/`.opus` typed as audio.** `music_probe_effective_type`
+2. **`.enc` name check.** `studio_video_source_video_name` (`perl/Music/04_music_websockets.pl:949-956`) strips one
+   trailing `.enc` before the extension test; the engine still cannot read sealed bytes, so
+   `studio_video_source_file` refuses with a precise sentence (`:978`, "the video is sealed; the engine cannot read
+   it yet").
+
+3. **`.webm`/`.ogg`/`.opus` typed as audio.** `music_probe_effective_type`
    (`perl/Music/07_song_maker.pl:132-143`) reclassifies a path-typed video that has no video stream but a duration
-   as audio, and `music_now_playing_type` (`:149-162`) lets the now-playing appointment override the guess for the
-   track that is playing.
+   as audio, and `music_now_playing_type` (`:149-162`) lets the now-playing appointment override the guess.
 
-3. **The 20 s `run_thumb_command` request hold.** It now takes a caller bound
-   (`lib/JawnOS/Manager/Part03.pm:154-157`), and a video poster runs off the request path
-   (`lib/JawnOS/Manager/Part04.pm:62-98`) with a 3 s sealed budget (`:539`), so a slow decode no longer holds a
-   request worker.
+4. **The `run_thumb_command` request hold.** It takes a caller bound (`lib/JawnOS/Manager/Part03.pm:154-157`) and a
+   video poster runs off the request path (`lib/JawnOS/Manager/Part04.pm:72-98`) with a 3 s sealed budget (`:539`).
 
-4. **The frozen-clock hold.** The route's clock clear (`perl/Music/04_music_websockets.pl:529-533`, `:566-575`) and
-   the 5 s browser watchdog (`public/js/music.js:7451-7464`, `MUSIC_MSE_HOLD_LIMIT_MS` at L7106) release a held
-   stream in under a second, and the watchdog falls back to the original element if the picture never anchors.
+5. **The frozen-clock hold.** The route clears the clock (`perl/Music/04_music_websockets.pl:533`, `:575`, burst at
+   `:477`) and the 5 s browser watchdog (`public/js/music.js:7467-7474`, `MUSIC_MSE_HOLD_LIMIT_MS` at L7106)
+   releases a held stream and falls back to the original element.
 
 Remaining engine work:
 
-- **Sealed plaintext range endpoint.** The `.enc` name and refusal are correct, but the engine still needs a
-  loopback endpoint that decrypts ranges to plaintext (§4) before a sealed film can play.
-- **Engine audio muxing, or an audio-engine clock.** AVI/MKV/MPG still need the sound carried with the picture
-  (§3b), which also inverts the muted overlay (§3c); the stream must also announce its real codec — `avc1.42C01F`
-  is fixed today (`perl/Music/04_music_websockets.pl:432`).
-- **AVI/MPEG library gating.** `avi`, `mpg`, `mpeg` stay out of `%playable_suffix` until the engine path is
-  available and probed per machine (§6).
-- **Wall-clock seek flag.** The engine needs `seek` with `clock:false` so a seek never pins the audio master;
-  today the route works around it with clears, and this is the Rust change not made here.
+- **AVI/MKV/MPG audio (slice 2).** The browser cannot demux these, so the engine must carry the sound — mux AAC/Opus
+  into the stream or drive it from the audio engine's clock (§3b), which also inverts the muted overlay (§3c). The
+  stream must announce its real codec (`avc1.42C01F` is fixed today, `perl/Music/04_music_websockets.pl:438`).
+- **Sealed plaintext range endpoint (slice 3).** The `.enc` name and refusal are correct, but the engine still needs
+  a loopback endpoint that decrypts ranges to plaintext (§4).
+- **Wall-clock seek flag.** The engine needs `seek` with `clock:false` so a seek never pins the audio master; today
+  the route works around it with clears, and this is the Rust change not made here.
 
 ---
 
 ## 9. Open questions to measure
 
-- Does the house Qt WebEngine play the AAC track of an HEVC MP4 while refusing the video? That decides whether slice
-  1 is real or HEVC waits for slice 2. Measure on the desktop view, not headless (`docs/AGENTS-web.md`).
-- Does the browser demux general MKV at all, even H.264/AAC? If not, MKV is a §3b file and the library gate treats
-  it as engine-only.
-- For §3b, mux into the video stream or decode in the audio engine? Decide from the audio engine's measured
-  session; and what does a sealed CBC seek cost against the 500 ms gate (slice 3)?
+- **HEVC answered (§3a).** The house Qt WebEngine (6.11.2, Chromium 140) and Chromium 153 headless both demux an
+  HEVC MP4, play its AAC audio, and refuse the picture; slice 1's video-only engine source is viable.
+- **H.264 High 10 is a capability answer, not a policy.** The gate asks `isTypeSupported` with the exact
+  `profile_idc`/`level_idc` string (§3a); this laptop's build plays High 10 (`avc1.6E0028` → `'probably'`,
+  `isTypeSupported` true, full decode), so the browser path takes it. A build that returns false falls to the engine
+  overlay — the t/535 High 10 case simulates that 8-bit-only build. 1080p High 10 decode throughput remains
+  unmeasured (codec support is, performance is not).
+- **General MKV remains slice 2.** It is hidden from the library until the engine can carry its audio (§6).
+- For slice 2, mux into the video stream or decode in the audio engine (§3b)? Decide from the audio engine's
+  measured session; and what does a sealed CBC seek cost against the 500 ms gate (slice 3)?
