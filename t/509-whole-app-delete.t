@@ -70,4 +70,50 @@ ok(grep { $_ eq 'budget' } @calls, 'a silent record delete still refreshes the b
 run_delete(0, 0);
 ok(grep { $_ eq 'header' } @calls, 'an ordinary delete still sends the header');
 
+
+# --- Delete app asks for the word "delete", not the app's name --------------
+# The route refuses unless the person typed "delete" (case and edge spaces
+# aside). The app's own name is no longer a confirmation, so an old client or a
+# script that still sends it cannot delete the app.
+{
+	package FakeController;
+	sub new { my ($class, %p) = @_; return bless { params => \%p, rendered => undef }, $class }
+	sub param { my ($s, $k, $v) = @_; $s->{'params'}{$k} = $v if @_ > 2; return $s->{'params'}{$k}; }
+	sub render { my ($s, %a) = @_; $s->{'rendered'} = \%a; return 1; }
+}
+
+require(root() . '/lib/JawnOS/Controller/manager_misc12.pm');
+
+sub run_delete_route {
+	my ($params) = @_;
+	local *subs::unformat_name = sub { return $_[0] };
+	local *subs::app_removal_refusal = sub { return '' };
+	local *subs::app_removal_refusal_text = sub { return 'refused' };
+	local *subs::rightNow = sub { return $NOW };
+	local *subs::db_select = sub { return FakeRows->new([]) };
+	local *subs::db_query  = sub { return FakeRows->new([]) };
+	local *subs::html_name = sub { return $_[0] };
+	local *subs::log_writer = sub { return 1 };
+	local *Manager::deletion_registration = sub { return 1 };
+	local *Websocket::send = sub { return 1 };
+	local *Websocket::console_command = sub { return {} };
+	my $c = FakeController->new(%{$params});
+	&Manager::action_41622($c);
+	return $c->{'rendered'};
+}
+
+my $by_name = run_delete_route({ app => 'testapp', confirm_name => 'testapp' });
+is($by_name->{'json'}{'error'}, 'confirm', 'the app name is no longer a confirmation');
+is($by_name->{'status'}, 400, 'and it is refused');
+
+my $missing = run_delete_route({ app => 'testapp' });
+is($missing->{'json'}{'error'}, 'confirm', 'an empty confirmation is refused');
+
+my $word = run_delete_route({ app => 'testapp', confirm_name => 'delete' });
+is($word->{'json'}{'ok'}, 1, 'typing delete runs the whole-app delete');
+
+my $loose = run_delete_route({ app => 'testapp', confirm_name => '  DELETE  ' });
+is($loose->{'json'}{'ok'}, 1, 'case and edge spaces do not matter');
+
+
 done_testing();

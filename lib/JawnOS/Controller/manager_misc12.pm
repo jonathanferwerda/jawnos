@@ -393,9 +393,10 @@ sub action_41622 {
 	my $refusal = &subs::app_removal_refusal($app);
 	return $c->render(json => { ok => 0, error => $refusal, message => &subs::app_removal_refusal_text($refusal, 'delete') }, status => 403) if $refusal;
 	# Deleting an app is destructive and reaches every machine, so it is only done
-	# from Configure and only when the person has typed the app's own name.
+	# from Configure and only when the person has typed the word "delete".
+	my $confirm = lc(($c->param('confirm_name') // '') =~ s/^\s+|\s+$//gr);
 	return $c->render(json => { ok => 0, error => 'confirm' }, status => 400)
-		unless (($c->param('confirm_name') // '') eq $app);
+		unless $confirm eq 'delete';
 	my $server_time = $c->param('server_time') || &subs::rightNow();
 	my $appts = &subs::db_select('appointments', undef, { app => $app })->hashes || [];
 	foreach my $a ( @{$appts} ) {
