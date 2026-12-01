@@ -82,10 +82,17 @@ function Invoke-Netsh {
 $ruleName = 'JawnOS'
 $agentRuleName = 'JawnOS Remote Agent'
 
+# Start-Process joins -ArgumentList with spaces and adds no quotes of its own,
+# so a rule name with a space in it must carry its quotes here. Without them
+# netsh reads `name=JawnOS` plus two stray words: it adds the rule under the
+# truncated name and the delete below fails with a usage error.
+$ruleArg = 'name="' + $ruleName + '"'
+$agentRuleArg = 'name="' + $agentRuleName + '"'
+
 # Delete first so a reinstall or upgrade replaces the program path instead of
 # accumulating a second rule. On -Remove this is the removal.
-$deleteCode = Invoke-Netsh @('advfirewall', 'firewall', 'delete', 'rule', "name=$ruleName")
-$agentDeleteCode = Invoke-Netsh @('advfirewall', 'firewall', 'delete', 'rule', "name=$agentRuleName")
+$deleteCode = Invoke-Netsh @('advfirewall', 'firewall', 'delete', 'rule', $ruleArg)
+$agentDeleteCode = Invoke-Netsh @('advfirewall', 'firewall', 'delete', 'rule', $agentRuleArg)
 
 if ($Remove) {
     if ($deleteCode -eq 0) {
@@ -108,7 +115,7 @@ if (-not (Test-Path -LiteralPath $perl)) {
 
 $programArg = 'program="' + $perl + '"'
 $code = Invoke-Netsh @(
-    'advfirewall', 'firewall', 'add', 'rule', "name=$ruleName", 'dir=in',
+    'advfirewall', 'firewall', 'add', 'rule', $ruleArg, 'dir=in',
     'action=allow', $programArg, 'enable=yes', 'profile=private'
 )
 if ($code -ne 0) {
@@ -129,7 +136,7 @@ $agent = $agentCandidates | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
 if ($agent) {
     $agentProgramArg = 'program="' + $agent + '"'
     $agentCode = Invoke-Netsh @(
-        'advfirewall', 'firewall', 'add', 'rule', "name=$agentRuleName", 'dir=in',
+        'advfirewall', 'firewall', 'add', 'rule', $agentRuleArg, 'dir=in',
         'action=allow', $agentProgramArg, 'enable=yes', 'profile=any', 'protocol=udp'
     )
     if ($agentCode -eq 0) {

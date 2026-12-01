@@ -216,7 +216,10 @@ like($build, qr/Join-Path \$TreeDir 'server\\fullchain\.pem'/,
 # and the Setup.exe. A port rule or a second name would drift between them.
 
 like($firewall, qr/\$ruleName\s*=\s*'JawnOS'/, 'firewall.ps1 names the JawnOS rule');
-like($firewall, qr/name=\$ruleName/, 'both perl netsh calls use the one rule name');
+like($firewall, qr/'name="'\s*\+\s*\$ruleName\s*\+\s*'"/,
+	'the JawnOS rule name carries its own quotes for netsh');
+like($firewall, qr/Invoke-Netsh[\s\S]*?\$ruleArg[\s\S]*?\$ruleArg/,
+	'both perl netsh calls use the one quoted rule name');
 like($firewall, qr/program=/, 'the rule is program-scoped, not port-scoped');
 like($firewall, qr/perl\.exe/, 'the rule names the bundled perl.exe');
 like($firewall, qr/advfirewall/, 'firewall.ps1 talks to the firewall');
@@ -229,7 +232,13 @@ unlike($firewall, qr/C:\\Strawberry/i, 'firewall.ps1 does not hardcode C:\Strawb
 # needs an inbound rule that its unprivileged session cannot add itself.
 like($firewall, qr/\$agentRuleName\s*=\s*'JawnOS Remote Agent'/,
 	'firewall.ps1 names the remote-agent rule');
-like($firewall, qr/name=\$agentRuleName/, 'the agent netsh calls use that name');
+# Start-Process joins -ArgumentList with spaces and adds no quotes, so a name
+# with a space in it has to be quoted in the element itself; without the
+# quotes netsh saw `name=JawnOS` and created the rule under the wrong name.
+like($firewall, qr/'name="'\s*\+\s*\$agentRuleName\s*\+\s*'"/,
+	'the agent rule name carries its own quotes for netsh');
+like($firewall, qr/Invoke-Netsh[\s\S]*?\$agentRuleArg[\s\S]*?\$agentRuleArg/,
+	'both agent netsh calls use that quoted name');
 like($firewall, qr/remote-agent\.exe/, 'the agent rule names remote-agent.exe');
 like($firewall, qr/protocol=udp/, 'the agent rule is the narrow UDP rule');
 like($firewall, qr/profile=any/, 'the agent rule follows the laptop onto public networks');
