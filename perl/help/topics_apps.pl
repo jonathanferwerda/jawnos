@@ -248,7 +248,7 @@ $topic{'synth'} = {
 $topic{'music'} = {
 		'title' => 'Music', category => 'apps', app => 'music',
 		templates => [ 'templates/apps/music/music.html.ep', 'templates/apps/music/configuration.html.ep', 'templates/apps/music/audio.html.ep', 'templates/apps/music/files.html.ep', 'templates/apps/music/track_rows.html.ep', 'templates/apps/music/remote.html.ep', 'templates/apps/video.html.ep', 'templates/apps/video/markup.html.ep', 'templates/keyboard_music.html.ep', 'public/js/music.js', 'public/js/manager/keyboard.js' ],
-		controls => [ 'Theatre mode', 'Fullscreen', 'Visualization', 'Volume normalization', 'Remote audio format', 'Sync offset', 'Me audio delay', 'Remote delay', 'Left speaker', 'Stereo', 'Right speaker', 'Video enhancement', 'Sharpness', 'Quality', 'Frame rate', 'Remote picture', 'Local Video Engine', 'Video pedalboard', 'Apply', 'Picture quality for this machine', 'Video status', 'Control another machine', 'Full screen on the controlled machine', 'The stream output the music plays through', 'The speaker, headphones or Bluetooth device the chosen output plays through' ],
+		controls => [ 'Theatre mode', 'Fullscreen', 'Visualization', 'Volume normalization', 'Remote audio format', 'Sync offset', 'Me audio delay', 'Remote delay', 'Left speaker', 'Stereo', 'Right speaker', 'Video enhancement', 'Sharpness', 'Quality', 'Frame rate', 'Remote picture', 'Video pedalboard', 'Apply', 'Picture quality for this machine', 'Video status', 'Control another machine', 'Full screen on the controlled machine', 'The stream output the music plays through', 'The speaker, headphones or Bluetooth device the chosen output plays through' ],
 		verified => '2026-11-30',
 		summary => 'A player, a library, and the place music is organised.',
 		body => [
