@@ -1263,20 +1263,21 @@ function ollamaCloudRender(r) {
 	installed.forEach(function(name) {
 		var row = $('<div class="cfg-row"></div>');
 		row.append($('<label></label>').text(name));
-		row.append($('<button type="button" class="button ollama_cloud_toggle"></button>')
-			.attr('data-model', name).attr('data-on', 0).text(jawnosT('Remove')));
+		row.append($('<button type="button" class="button ollama_cloud_uninstall"></button>')
+			.attr('data-model', name).text(jawnosT('Uninstall')));
 		mine.append(row);
 	});
 	$('#ollama_cloud_installed_n').text(installed.length + ' ' + jawnosT(installed.length === 1 ? 'model' : 'models'));
 	$('#ollama_cloud_ready_note').text(r.ready ? '' : jawnosT('Enter the API key above to use these models.'));
 	var note = $('#ollama_cloud_install_note');
-	if (r.install) {
-		var results = r.install.results || [];
+	var outcome = r.install || r.uninstall;
+	if (outcome) {
+		var results = outcome.results || [];
 		if (!results.length) {
 			note.text(jawnosT('No machine here advertises Ollama.'));
 		}
 		else {
-			note.text(jawnosT('Installed on ') + results.map(function(x) {
+			note.text((r.uninstall ? jawnosT('Removed from ') : jawnosT('Installed on ')) + results.map(function(x) {
 				var who = x.hostname || x.signatorial || '';
 				return x.ok ? who : (who + ': ' + (x.error || jawnosT('failed')));
 			}).join(', '));
@@ -1328,6 +1329,23 @@ $(document).on('click', '.ollama_cloud_install', function() {
 		success: function(r) { ollamaCloudRender(r || {}); },
 		error: function() {
 			btn.prop('disabled', false).text(jawnosT('Install'));
+			$('#ollama_cloud_install_note').text(jawnosT('Could not reach the manager.'));
+		}
+	});
+});
+$(document).on('click', '.ollama_cloud_uninstall', function() {
+	var btn = $(this);
+	var model = btn.attr('data-model');
+	btn.prop('disabled', true).text(jawnosT('Removing…'));
+	$('#ollama_cloud_install_note').text(jawnosT('Removing from every machine that has Ollama…'));
+	$.ajax({
+		url: '/manager/configure/ollama_cloud',
+		type: 'POST',
+		dataType: 'json',
+		data: { model: model, uninstall: 1, timestamp: Date.now() },
+		success: function(r) { ollamaCloudRender(r || {}); },
+		error: function() {
+			btn.prop('disabled', false).text(jawnosT('Uninstall'));
 			$('#ollama_cloud_install_note').text(jawnosT('Could not reach the manager.'));
 		}
 	});

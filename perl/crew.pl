@@ -105,6 +105,16 @@ our %KINDS = (
 		cost    => 'light',
 		cache   => 0,
 	},
+	# The other half of an install: remove the local alias from every machine
+	# that holds one. A model that is already gone is the desired state, so the
+	# handler reports it as not removed instead of failing the fan-out.
+	'ollama.rm' => {
+		handler => \&_job_ollama_rm,
+		timeout => 120,
+		needs   => ['ollama'],
+		cost    => 'light',
+		cache   => 0,
+	},
 	# A machine with piper renders a spoken reply for one that has none (the
 	# watch's phone homebase is the app runtime: no glibc piper, no python).
 	# 8 kHz mono PCM comes back, the rate every reply path already uses.
@@ -1637,6 +1647,28 @@ sub _job_ollama_pull {
 	return { ok => 0, error => 'ollama pull failed: ' . ($tail || 'no output') }
 		if $status;
 	return { ok => 1, model => $model, detail => $tail };
+}
+
+# Remove a model's local alias from this machine's Ollama. `ollama rm` of a
+# model that is already gone is success for this caller: the desired state is
+# the same. The name is an argv, never a shell string.
+sub _job_ollama_rm {
+	my ($payload) = @_;
+	my $model = (ref $payload eq 'HASH') ? ($payload->{'model'} // '') : '';
+	return { ok => 0, error => 'no model was named' }
+		unless $model =~ /^[A-Za-z0-9][A-Za-z0-9._:+\/-]{0,119}$/;
+	my $bin = _ollama_binary();
+	return { ok => 0, error => 'Ollama is not installed on this machine' }
+		unless length $bin;
+	my ($out, $status) = _run_capped(90, $bin, 'rm', $model);
+	$out = '' unless defined $out;
+	my $tail = length $out > 400 ? substr($out, -400) : $out;
+	$tail =~ s/^\s+|\s+$//g;
+	return { ok => 1, model => $model, removed => 0, detail => $tail }
+		if $tail =~ /not found|no such model/i;
+	return { ok => 0, error => 'ollama rm failed: ' . ($tail || 'no output') }
+		if $status;
+	return { ok => 1, model => $model, removed => 1, detail => $tail };
 }
 
 sub _log {

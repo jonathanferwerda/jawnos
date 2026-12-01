@@ -55,7 +55,8 @@ like($crew, qr/dispatch_each.*can\(\$kind/s, 'and keeps only machines that can r
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_configure4.pm");
 like($controller, qr/\$c->param\('install'\)/, 'the panel action reads an install request');
 like($controller, qr/ai_ollama_cloud_alias\(\$model\)/, 'it maps the catalogue id to the local alias');
-like($controller, qr/dispatch_each\('ollama\.pull'/, 'and fans the pull out to the house');
+like($controller, qr/'ollama\.pull'/, 'it names the pull kind');
+like($controller, qr/dispatch_each\(\$kind/, 'and fans the pull out to the house');
 like($controller, qr/render_in_subprocess/, 'the pull runs off the request worker');
 
 my $template = read_file("$root/templates/configure/plat_setting_list.html.ep");
