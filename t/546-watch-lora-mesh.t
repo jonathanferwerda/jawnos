@@ -58,9 +58,10 @@ ok($restore_at >= 0 && $apply_at > $restore_at,
 # --- one helper owns the transmit; nothing aborts it with startReceive --------
 like($jw_net, qr/static bool loraSend\(const String &payload\) \{/, 'one send helper exists');
 my ($send) = $jw_net =~ /(static bool loraSend\(.*?\n\})/s;
-ok($send, 'the send helper body was found');
-like($send, qr/radio\.startTransmit\(out\);/, 'it owns the only active transmit');
-like($send, qr/loraTxPending = true;\s*\n\s*loraTxAt = millis\(\);/, 'it marks the transmit pending and timed');
+my ($queue) = $jw_net =~ /(static bool loraQueuePayload\(.*?\n\})/s;
+ok($send && $queue, 'the send and listen-before-talk helpers were found');
+like($queue, qr/radio\.startTransmit\(out\);/, 'the queue owns the only active transmit');
+like($queue, qr/loraTxPending = true;\s*\n\s*loraTxAt = millis\(\);/, 'it marks the transmit pending and timed');
 like($send, qr/payload\.length\(\) > 240/, 'and refuses a payload too big for one frame');
 like($send, qr/if \(!hasRadio/, 'a missing radio refuses instead of touching it');
 

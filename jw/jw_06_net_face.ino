@@ -117,6 +117,11 @@ static void loraApply() {
   loraApplyRequested = false;
   loraTxPending = false;
   operationDone = false;
+  // A pending listen-before-talk retry belongs to the old settings; a re-apply
+  // must not resurrect it on the new channel.
+  loraPendingPayload = "";
+  loraPendingAt = 0;
+  loraPendingTries = 0;
   lora_has_signal = false;
   loraSignalDirty = true;
   int state = radio.begin(lora_frequency, lora_bandwidth, lora_spreading_factor, 7,
@@ -144,19 +149,40 @@ static void loraApply() {
                 (unsigned)lora_spreading_factor, lora_bandwidth, (int)lora_tx_power);
 }
 
-// One raw transmit. startTransmit() is asynchronous: the frame is done when
-// DIO1 fires and loraService() calls finishTransmit(), so this only arms it and
-// returns. A second send while one is in flight is refused, and the payload is
-// bounded to what the SX1262 holds in one frame.
-static bool loraSend(const String &payload) {
-  if (!hasRadio || !loraBegun || payload.length() == 0 || payload.length() > 240) {
-    Serial.printf("[lora] send refused (%u bytes, radio %d)\n",
-                  (unsigned)payload.length(), (int)(hasRadio && loraBegun));
+// The listen-before-talk path, shared by a fresh send and the pending retry in
+// loraService(). The SX1262 can CAD, so a message waits out a busy channel
+// instead of talking over a packet already in the air. One payload is held; each
+// try is bounded, then dropped and the receive state is re-armed. Returns true
+// when the frame was started or is queued for a retry, false when it could not
+// go out at all.
+static bool loraQueuePayload(const String &payload) {
+  if (!hasRadio || !loraBegun || payload.length() == 0) {
     return false;
   }
-  if (loraTxPending) {
-    Serial.println("[lora] send refused: a transmit is already in flight");
-    return false;
+  int16_t cad = radio.scanChannel();
+  // scanChannel() is blocking and its CAD_DONE also fires DIO1, so the flag it
+  // leaves behind is not a received packet.
+  operationDone = false;
+  if (cad == RADIOLIB_LORA_DETECTED) {
+    loraPendingPayload = payload;
+    if (loraPendingTries < 255) { loraPendingTries++; }
+    if (loraPendingTries <= 4) {
+      loraPendingAt = millis() + 80 + (esp_random() % 120);
+      Serial.printf("[lora] channel busy, retrying (%u)\n", (unsigned)loraPendingTries);
+    }
+    else {
+      Serial.printf("[lora] channel busy, dropped after %u tries\n", (unsigned)loraPendingTries);
+      loraPendingPayload = "";
+      loraPendingTries = 0;
+      // The CAD put the radio in standby; a dropped message must not leave it
+      // deaf for the next packet.
+      radio_follow_receive(true);
+    }
+    return true;
+  }
+  if (cad != RADIOLIB_CHANNEL_FREE) {
+    // CAD could not answer; a message is better late than never
+    Serial.printf("[lora] channel scan failed (%d); sending anyway\n", cad);
   }
   loraTxPending = true;
   loraTxAt = millis();
@@ -173,8 +199,33 @@ static bool loraSend(const String &payload) {
     radio_follow_receive(true);
     return false;
   }
+  loraPendingPayload = "";
+  loraPendingTries = 0;
   Serial.printf("[lora] queued %u bytes\n", (unsigned)payload.length());
   return true;
+}
+
+// One raw transmit. startTransmit() is asynchronous: the frame is done when
+// DIO1 fires and loraService() calls finishTransmit(), so this only arms it and
+// returns. A second send while a transmit is in flight or a busy-channel retry
+// is waiting is refused, and the payload is bounded to what the SX1262 holds in
+// one frame. A busy channel accepts the send and holds it for the retry.
+static bool loraSend(const String &payload) {
+  if (!hasRadio || !loraBegun || payload.length() == 0 || payload.length() > 240) {
+    Serial.printf("[lora] send refused (%u bytes, radio %d)\n",
+                  (unsigned)payload.length(), (int)(hasRadio && loraBegun));
+    return false;
+  }
+  if (loraTxPending) {
+    Serial.println("[lora] send refused: a transmit is already in flight");
+    return false;
+  }
+  if (loraPendingPayload.length()) {
+    Serial.println("[lora] send refused: a retry is already pending");
+    return false;
+  }
+  loraPendingTries = 0;
+  return loraQueuePayload(payload);
 }
 
 // A packet id already in the ring is a duplicate that must not file twice.
@@ -214,6 +265,12 @@ static void loraService() {
     radio_follow_receive(true);
     Serial.println("[lora] transmit done");
     return;
+  }
+  // A payload the channel was busy for waits here, then re-enters the CAD path
+  // (which either starts the transmit or schedules the next jittered try).
+  if (loraPendingPayload.length() && millis() >= loraPendingAt) {
+    String pending = loraPendingPayload;
+    loraQueuePayload(pending);
   }
   if (loraTxPending && millis() - loraTxAt > 5000) {
     loraTxPending = false;

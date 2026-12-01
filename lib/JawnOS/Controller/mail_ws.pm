@@ -363,37 +363,53 @@ sub action_45571 {
 
 						}
 					}, { name => 'embedded mail msg' });
-					if ($trusted && &subs::setting_grabber({ app => 'mail', setting => 'lora_toggle' }) eq 'on') {
-						foreach my $device_type ( qw/watch teletype microcontroller/ ) {
-							my $chips = &subs::device_lister(&subs::rightNow(), $device_type, undef, 'all');
-							foreach my $watch ( @{$chips} ) {
-								if (eval {$watch->{'ip'} }) {
-									my $watch_port = $ENV{PORT_ARM};
-									my $ws_port = $ENV{PORT_MSG};
-									my $od = &subs::setting_grabber({ app => 'watch', setting => 'operator_door' });
-									my $op_d = eval { decode_json $od } || {};
-									my $secret = &subs::note_encrypter($op_d->{'__shutup'}->{'patience'}, &subs::session_suds($c));
-									$secret = encode_base64($secret // '', '');
-									my $watch_home = 'http://' . $watch->{'ip'} . ':' . $config->{'port'} . '/chat_received?s=' . $secret . '&timestamp=' . $m->{'timestamp'} . '&uuid=' . $m->{'uuid'};
-
-									my $ping_ip = $watch->{'ip'};
-									my $ping_test = '';
-									if (&subs::peer_host_is_literal($ping_ip) && open(my $ping_fh, '-|', 'timeout', '.2', 'ping', '-c', '1', $ping_ip)) {
-										local $/;
-										$ping_test = <$ping_fh> // '';
-										close $ping_fh;
-									}
-									if ($ping_test =~ /ttl/gi) {
-										&subs::subprocessor(sub {
-									    Mojo::IOLoop->reset;
-
-											my $ua = Mojo::UserAgent->new();
-											my $res = $ua->get($watch_home)->result;
-										}, { name => 'lora embedded sender' });
-									}
-								}
+				}
+				# The LoRa fan-out runs once per message, not once per remote machine:
+				# inside the loop above it posted the same Chat broadcast R times. It
+				# also reaches exactly one device - teletype first (the deck: it has
+				# CAD and 22 dBm), then a watch, then a microcontroller - because a
+				# device that receives the message rebroadcasts it over the air:
+				# posting to every device put the same frame on the channel N times.
+				# Dedupe stops duplicate rows, not duplicate airtime.
+				if ($trusted && &subs::setting_grabber({ app => 'mail', setting => 'lora_toggle' }) eq 'on') {
+					my $od = &subs::setting_grabber({ app => 'watch', setting => 'operator_door' });
+					my $op_d = eval { decode_json $od } || {};
+					my $secret = &subs::note_encrypter($op_d->{'__shutup'}->{'patience'}, &subs::session_suds($c));
+					$secret = encode_base64($secret // '', '');
+					# The first reachable device carries the message; the rest stay quiet
+					# so only one over-the-air broadcast goes out. Order matters: the
+					# deck is tried first for its CAD and 22 dBm.
+					my $broadcaster;
+					foreach my $device_type ( qw/teletype watch microcontroller/ ) {
+						my $chips = &subs::device_lister(&subs::rightNow(), $device_type, undef, 'all');
+						foreach my $device ( @{$chips} ) {
+							next unless eval { $device->{'ip'} };
+							my $ping_ip = $device->{'ip'};
+							my $ping_test = '';
+							if (&subs::peer_host_is_literal($ping_ip) && open(my $ping_fh, '-|', 'timeout', '.2', 'ping', '-c', '1', $ping_ip)) {
+								local $/;
+								$ping_test = <$ping_fh> // '';
+								close $ping_fh;
+							}
+							if ($ping_test =~ /ttl/gi) {
+								$broadcaster = $device;
+								last;
 							}
 						}
+						last if $broadcaster;
+					}
+					if ($broadcaster) {
+						my $watch_home = 'http://' . $broadcaster->{'ip'} . ':' . $config->{'port'} . '/chat_received?s=' . $secret . '&timestamp=' . $m->{'timestamp'} . '&uuid=' . $m->{'uuid'};
+						# One post: the answering device puts the message on the air once.
+						&subs::subprocessor(sub {
+						    Mojo::IOLoop->reset;
+
+							my $ua = Mojo::UserAgent->new();
+							my $res = $ua->get($watch_home)->result;
+						}, { name => 'lora embedded sender' });
+					}
+					else {
+						$log->info('lora broadcast skipped: no reachable device');
 					}
 				}
 
