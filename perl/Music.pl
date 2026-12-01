@@ -57,7 +57,10 @@ our $music_permissive = 0;
 # (about 0.15s of a 0.2s walk over a large library). A look-up of the final three
 # or four lowercased characters answers the same question in constant time. The
 # extensionless tail is still allowed ("WAV" ends in wav), exactly as before.
-my %playable_suffix = map { $_ => 1 } qw/mp3 m4a wav flac mp4 mkv mov webm weba wmv/;
+# Engine-only containers stay out until the engine can carry their sound: general
+# Matroska is the same trap as AVI, a listed file the browser cannot open fails
+# silently, so mkv waits for slice 2 (docs/music-video-engine-source.md §6).
+my %playable_suffix = map { $_ => 1 } qw/mp3 m4a wav flac mp4 m4v mov webm weba wmv/;
 my %cover_suffix = map { $_ => 1 } qw/jpg png/;
 
 sub playable_name($name) {

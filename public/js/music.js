@@ -7105,6 +7105,13 @@ var MUSIC_MSE_SEEK_EPSILON = 0.1;
 // inside a second; this is only the safety net.
 var MUSIC_MSE_HOLD_LIMIT_MS = 5000;
 
+// A probe whose file never reports metadata must not hang the picture: after
+// this long the overlay gives up and #video keeps the ordinary browser path. A
+// 1.18 GB file loadedmetadata took 2729 ms on the laptop, so 2 s would drop the
+// overlay on exactly the large files this path targets; 5 s matches the hold
+// watchdog and still bounds the wait.
+var MUSIC_MSE_START_LIMIT_MS = 5000;
+
 // addSourceBuffer wants a full MIME type, not the bare codec the route names.
 // A bare avc1.42C01F is refused as unsupported even though the MIME probe says
 // the browser can decode it.
@@ -7116,6 +7123,10 @@ var music_video_mse = {
 	ws: null, ms: null, sb: null, url: '', overlay: null, original: null,
 	active: false, stream: '', codec: MUSIC_MSE_CODEC, queue: [], handlers: null,
 	start: 0, file: '',
+	// The capability probe decides the run: `probe` holds the server's frame,
+	// `started` records the one `start` control this run has sent. `start_pending`
+	// holds a chosen start until #video has metadata; `start_timer` gives up on it.
+	probe: null, started: false, start_pending: false, start_timer: null,
 	// `revealed` gates the black dress and `reveal_requested` holds the one
 	// queued animation frame; `observer` follows every rewrite of #video's
 	// dress so the two rectangles never drift apart.
@@ -7529,6 +7540,54 @@ function musicVideoMseControl(action, extra) {
 	try { ws.send(JSON.stringify(d)); } catch (e) {}
 }
 
+// The probe has chosen a path, so ask the engine to plan and run. It fires once:
+// a probe that repeats on a re-entry must not add a second start.
+function musicVideoMseStartRun() {
+	var m = music_video_mse;
+	if (m.started) { return; }
+	var ws = m.ws;
+	if (!ws || ws.readyState != 1) { return; }
+	musicVideoMseControl('start');
+	m.started = true;
+}
+
+// A probe has chosen a path, but the engine start waits for #video's metadata so
+// the sound is loaded and the overlay anchors onto a live element.
+function musicVideoMseRequestStart() {
+	var m = music_video_mse;
+	if (m.started) { return; }
+	m.start_pending = true;
+	musicVideoMseMaybeStart();
+}
+
+// Start the engine once the original reports metadata (a readyState past 0 or a
+// real duration); until then arm the one short timer that gives up and leaves
+// the browser path. Repeated metadata re-entries start only once.
+function musicVideoMseMaybeStart() {
+	var m = music_video_mse;
+	if (!m.start_pending || m.started) { return; }
+	var v = m.original;
+	var ready = !!(v && ((v.readyState || 0) >= 1 || (isFinite(v.duration) && v.duration > 0)));
+	if (ready) {
+		m.start_pending = false;
+		musicVideoMseStartTimerCancel();
+		musicVideoMseStartRun();
+		return;
+	}
+	if (m.start_timer != null) { return; }
+	m.start_timer = setTimeout(function() {
+		m.start_timer = null;
+		if (m.active && m.start_pending && !m.started) { musicVideoMseStop(); }
+	}, MUSIC_MSE_START_LIMIT_MS);
+}
+
+function musicVideoMseStartTimerCancel() {
+	var m = music_video_mse;
+	if (m.start_timer == null) { return; }
+	try { clearTimeout(m.start_timer); } catch (e) {}
+	m.start_timer = null;
+}
+
 function musicVideoMseResetSource() {
 	var m = music_video_mse;
 	musicVideoMseHoldCancel();
@@ -7629,6 +7688,30 @@ function musicVideoMseMessage(raw) {
 	var d = null;
 	try { d = JSON.parse(raw); } catch (e) { return; }
 	if (!d) { return; }
+	if (d.type == 'probe') {
+		m.probe = d;
+		// `#video` already plays an audio-only file; there is no picture to run.
+		if (!d.video_codec) { musicVideoMseStop(); return; }
+		var v = musicVideoMseOriginal();
+		// The browser decodes the video itself: #video keeps the picture and the
+		// sound, so the overlay is not needed. The engine runs only for files the
+		// browser cannot open.
+		var video_ok = !!(window.MediaSource && window.MediaSource.isTypeSupported
+			&& d.video_mime && window.MediaSource.isTypeSupported(d.video_mime));
+		// The browser cannot decode the picture but can play this container and its
+		// audio, so `#video` keeps the sound while the engine draws the picture into
+		// the muted overlay.
+		var container_ok = !!(v && v.canPlayType && d.container_mime
+			&& v.canPlayType(d.container_mime) !== '');
+		var audio_ok = !!(v && v.canPlayType && d.audio_mime
+			&& v.canPlayType(d.audio_mime) !== '');
+		if (video_ok) { musicVideoMseStop(); return; }
+		if (container_ok && audio_ok) { musicVideoMseRequestStart(); return; }
+		// The browser cannot play this container or its audio at all; slice 2
+		// carries both streams, so wait for it rather than draw a soundless picture.
+		musicVideoMseStop();
+		return;
+	}
 	if (d.type == 'stream') {
 		m.stream = d.stream || '';
 		m.start = d.start || 0;
@@ -7661,6 +7744,12 @@ function musicVideoMseConnect() {
 	m.ws = ws;
 	// Nothing from before the first `stream` reply belongs in the source buffer.
 	m.awaiting = true;
+	// A fresh socket gets a fresh hello and probe, so the new probe must be able
+	// to send its own start (a reconnect after a missing-socket seek).
+	m.probe = null;
+	m.started = false;
+	m.start_pending = false;
+	musicVideoMseStartTimerCancel();
 	ws.onopen = function() {
 		if (m.ws !== ws) { return; }
 		var song = (tree && tree.songs && tree.songs[0]) ? tree.songs[0] : {};
@@ -7736,6 +7825,10 @@ function musicVideoMseStart() {
 	m.original = v;
 	m.revealed = false;
 	m.reveal_requested = false;
+	m.probe = null;
+	m.started = false;
+	m.start_pending = false;
+	musicVideoMseStartTimerCancel();
 	musicVideoMseEnsureOverlay(v);
 	musicVideoMseListen();
 	musicVideoMseConnect();
@@ -7746,6 +7839,8 @@ function musicVideoMseStop() {
 	if (!m) { return; }
 	m.active = false;
 	musicVideoMseHoldCancel();
+	musicVideoMseStartTimerCancel();
+	m.start_pending = false;
 	m.revealed = false;
 	m.reveal_requested = false;
 	// A stream that failed while the sound was held must not leave it paused.
@@ -7768,13 +7863,28 @@ function musicVideoMseStop() {
 	m.file = '';
 	m.codec = MUSIC_MSE_CODEC;
 	m.start = 0;
+	m.probe = null;
+	m.started = false;
+	m.start_pending = false;
 }
 
 function musicVideoStart() {
-	musicVideoStop();
-	if (!tree || !tree.songs || !tree.songs[0] || tree.songs[0].type != 'video') { return; }
 	var v = tree && tree.sound;
+	var file = (tree && tree.songs && tree.songs[0] && tree.songs[0].type == 'video')
+		? String(tree.songs[0].file || '') : '';
+	// A metadata re-entry for the same video must not tear down the probe it is
+	// waiting on; only a different song or element stops the current run.
+	if (!(music_video_mse.active && music_video_mse.original === v && music_video_mse.file === file)) {
+		musicVideoStop();
+	}
+	if (!tree || !tree.songs || !tree.songs[0] || tree.songs[0].type != 'video') { return; }
 	if (!v || !v.tagName || v.tagName.toLowerCase() != 'video') { return; }
+	// The probe decides the path, so the MSE socket starts for every video before
+	// the dimensions are known; an engine-only file has none here yet.
+	musicVideoMseStart();
+	// A metadata re-entry releases a start the probe deferred until the sound
+	// was loaded; a first call has no pending start and does nothing here.
+	musicVideoMseMaybeStart();
 	if (!v.videoWidth || !v.videoHeight) {
 		if (!v._musicVideoMeta) {
 			v._musicVideoMeta = 1;
@@ -7785,7 +7895,6 @@ function musicVideoStart() {
 		}
 		return;
 	}
-	musicVideoMseStart();
 	musicVideoMachinesLoad(function() {
 		if (!tree || tree.sound !== v || !tree.songs || !tree.songs[0] || tree.songs[0].type != 'video') { return; }
 		var enabled = musicVideoEnabledMachines();

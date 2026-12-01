@@ -9,6 +9,7 @@ use URI::Encode qw(uri_encode);
 use Cwd ();
 use File::Path ();
 use File::Spec ();
+use POSIX ();
 use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
 use MIME::Base64 ();
 
@@ -366,13 +367,13 @@ sub music_video_plan_sinks {
 
 # ---- Music video: the engine's fMP4 stream to the browser's MSE player ------
 #
-# The ordinary <video> element remains the audio and the fallback. When the
-# browser can decode H.264 through MSE, it opens this socket instead of drawing
-# the picture from the remote rail: the manager plans one `stream` sink on the
-# current Music file, seeks before start, and relays the engine's loopback fMP4
-# bytes unchanged. The engine is a singleton, so a Studio preview or broadcast
-# is refused rather than killed; a stream sink left by a previous Music window
-# is stale and is replaced. This route owns the engine it starts, so a viewer
+# The ordinary <video> element remains the audio and the fallback. A hello
+# resolves the file and answers with an ffprobe `probe` frame so the browser can
+# choose its own decoder or the engine; it starts nothing. A `start` from the
+# browser checks the engine (a stale Music stream is replaced, a Studio preview
+# or broadcast is refused rather than killed), then plans one `stream` sink on
+# the current Music file, seeks before start, and relays the engine's loopback
+# fMP4 bytes unchanged. This route owns the engine it starts, so a viewer
 # leaving never leaves a detached run behind.
 Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	unless ($c->session('authentication') eq 'approved') { $c->rendered(403); return; }
@@ -616,7 +617,9 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 
 	# A hello carries the Music player's file and playhead. The file is resolved
 	# through the same media-root check every Studio source uses; no root is
-	# invented here. The engine's own status decides whether it is free.
+	# invented here. It answers with the ffprobe facts so the browser can choose
+	# its own decoder or the engine, and starts nothing: `start` owns the engine
+	# check and the plan/seek/start.
 	my $hello = sub {
 		my ($d) = @_;
 		$st->{'closed'} = 0;
@@ -627,24 +630,13 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
 		$st->{'time'} = 0 + $time;
 
-		my $status = &JawnOS::Video::Engine::video_engine_status();
-		if (ref $status eq 'HASH' && $status->{'ok'} && $status->{'running'}) {
-			if (studio_video_has_stream_sink($status)) {
-				# A stale Music MSE run: this route replaces it with its own.
-				$close_stream->();
-				my $stopped = &JawnOS::Video::Engine::video_engine_stop();
-				unless (ref $stopped eq 'HASH' && $stopped->{'ok'}) {
-					$refuse->('the previous video stream could not be stopped');
-					return;
-				}
-				$st->{'started'} = 0;
-			} else {
-				# A Studio preview or broadcast: never kill another program.
-				$refuse->('the video engine is busy with another program');
-				return;
-			}
+		my $probe = &music_video_probe($spec->{'path'});
+		unless (ref $probe eq 'HASH') {
+			$refuse->('the video source could not be probed');
+			return;
 		}
-		$begin->($st->{'time'});
+		$st->{'probe'} = $probe;
+		$reply->({ type => 'probe', %{$probe} });
 	};
 
 	$c->on(text => sub {
@@ -655,6 +647,31 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		if ($type eq 'hello') { $hello->($d); return; }
 		return unless $type eq 'control';
 		my $action = $d->{'action'} || '';
+		if ($action eq 'start') {
+			return unless $st->{'spec'} && !$st->{'closed'};
+			# A second start while this route's run is up is ignored.
+			return if $st->{'started'};
+			# The engine's own status decides whether it is free. A stale Music
+			# MSE run is this route's to replace; a Studio preview or broadcast
+			# is another program and is never killed.
+			my $status = &JawnOS::Video::Engine::video_engine_status();
+			if (ref $status eq 'HASH' && $status->{'ok'} && $status->{'running'}) {
+				if (studio_video_has_stream_sink($status)) {
+					$close_stream->();
+					my $stopped = &JawnOS::Video::Engine::video_engine_stop();
+					unless (ref $stopped eq 'HASH' && $stopped->{'ok'}) {
+						$refuse->('the previous video stream could not be stopped');
+						return;
+					}
+					$st->{'started'} = 0;
+				} else {
+					$refuse->('the video engine is busy with another program');
+					return;
+				}
+			}
+			$begin->($st->{'time'});
+			return;
+		}
 		if ($action eq 'seek') {
 			return unless $st->{'spec'} && !$st->{'closed'};
 			my $time = $d->{'time'};
@@ -970,6 +987,226 @@ sub studio_video_source_file {
 	return ('the video source could not be resolved', undef)
 		unless defined $abs && length $abs;
 	return (undef, { kind => 'ffmpeg', path => $abs });
+}
+
+# ---- Music video: the server's ffprobe capability probe ---------------------
+#
+# The browser cannot see inside a file, so it cannot know which container and
+# codecs it holds. ffprobe answers exactly that: the container, the video and
+# audio stream codecs, and the RFC 6381 strings the browser's canPlayType /
+# isTypeSupported need. One bounded run per file, cached by path, size and
+# mtime so a reconnecting window does not re-probe. A sealed file never reaches
+# here (studio_video_source_file refuses it first); the probe reads plaintext
+# only.
+my %music_video_probe_cache;
+
+sub music_video_probe {
+	my ($path) = @_;
+	return undef unless defined $path && !ref $path && length $path;
+	my @stat = stat($path);
+	return undef unless @stat && -f _;
+	my $key = join("\0", $path, $stat[7], $stat[9]);
+	return $music_video_probe_cache{$key} if exists $music_video_probe_cache{$key};
+	my $json = _music_video_probe_json($path);
+	my $facts = defined $json ? _music_video_probe_facts($json, $path) : undef;
+	$music_video_probe_cache{$key} = $facts;
+	return $facts;
+}
+
+# One bounded ffprobe run. The child writes the JSON to a pipe; five seconds or
+# a killed child is a failed probe, never a hung worker. An unreadable file and
+# a missing ffprobe both fall out as undef.
+sub _music_video_probe_json {
+	my ($path) = @_;
+	pipe(my $read_fh, my $write_fh) or return undef;
+	my $pid = fork();
+	unless (defined $pid) {
+		close $read_fh;
+		close $write_fh;
+		return undef;
+	}
+	unless ($pid) {
+		close $read_fh;
+		open(STDOUT, '>&', $write_fh) or POSIX::_exit(127);
+		open(STDERR, '>', File::Spec->devnull) or POSIX::_exit(127);
+		close $write_fh;
+		exec('ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', $path)
+			or POSIX::_exit(127);
+	}
+	close $write_fh;
+	my $output = '';
+	my $ok = eval {
+		local $SIG{ALRM} = sub { die "probe timeout\n" };
+		alarm 5;
+		local $/;
+		$output = <$read_fh> // '';
+		alarm 0;
+		1;
+	};
+	alarm 0;
+	if (!$ok) {
+		kill 'KILL', $pid;
+		close $read_fh;
+		waitpid($pid, 0);
+		return undef;
+	}
+	close $read_fh;
+	waitpid($pid, 0);
+	return undef unless $? == 0;
+	return length $output ? $output : undef;
+}
+
+# The ffprobe JSON into the one shape the client reads. An empty probe (no
+# format and no streams) is a failure, not an empty file.
+sub _music_video_probe_facts {
+	my ($json, $path) = @_;
+	my $data = eval { decode_json($json) };
+	return undef unless ref $data eq 'HASH';
+	my $format = ref $data->{'format'} eq 'HASH' ? $data->{'format'} : {};
+	my $streams = ref $data->{'streams'} eq 'ARRAY' ? $data->{'streams'} : [];
+	my ($video) = grep { ref $_ eq 'HASH' && ($_->{'codec_type'} // '') eq 'video' } @{$streams};
+	my ($audio) = grep { ref $_ eq 'HASH' && ($_->{'codec_type'} // '') eq 'audio' } @{$streams};
+	my $format_name = $format->{'format_name'} // '';
+	return undef unless length($format_name) || @{$streams};
+
+	my ($container, $container_mime) = _music_video_container($path, $format_name);
+
+	my $video_codec = $video ? ($video->{'codec_name'} // '') : '';
+	my $audio_codec = $audio ? ($audio->{'codec_name'} // '') : '';
+
+	my %video_codec_string = (
+		hevc  => 'hvc1',
+		vp9   => 'vp09.00.10.08',
+		vp8   => 'vp8',
+		mpeg4 => 'mp4v',
+		av1   => 'av01.0.05M.08',
+	);
+	my %audio_codec_string = (
+		aac    => 'mp4a.40.2',
+		opus   => 'opus',
+		mp3    => 'mp4a.40.34',
+		vorbis => 'vorbis',
+		ac3    => 'ac-3',
+	);
+	my $video_string = ($video_codec eq 'h264')
+		? _music_video_h264_codec($video)
+		: ($video_codec_string{$video_codec} // '');
+	my $audio_string = $audio_codec_string{$audio_codec} // '';
+
+	my $video_mime = (length($video_string) && length($container_mime))
+		? $container_mime . '; codecs="' . $video_string . '"' : '';
+	my $audio_mime = (length($audio_string) && length($container_mime))
+		? $container_mime . '; codecs="' . $audio_string . '"' : '';
+
+	my $fps = 0;
+	if ($video) {
+		for my $rate_key (qw(avg_frame_rate r_frame_rate)) {
+			my $r = _music_video_rate($video->{$rate_key});
+			if ($r > 0) { $fps = $r; last; }
+		}
+	}
+
+	return {
+		container      => $container,
+		format         => $format_name,
+		video_codec    => $video_codec,
+		audio_codec    => $audio_codec,
+		width          => $video ? int($video->{'width'} // 0) : 0,
+		height         => $video ? int($video->{'height'} // 0) : 0,
+		fps            => $fps,
+		duration       => _music_video_duration($format, $video, $audio),
+		container_mime => $container_mime,
+		video_mime     => $video_mime,
+		audio_mime     => $audio_mime,
+	};
+}
+
+# The container family and its MIME. The path's extension decides: ffprobe
+# reports "matroska,webm" for both WebM and a general MKV, and an MKV carrying
+# H.264/AAC is not a WebM the browser can open. Only a .webm name earns the
+# browser's WebM MIME; a .mkv (or an unknown name whose format is matroska/webm)
+# is matroska/video-x-matroska, which the client gate sends to the engine. An
+# unknown container has no MIME, so the client has nothing to ask the browser and
+# falls to the engine too.
+sub _music_video_container {
+	my ($path, $name) = @_;
+	my $base = defined $path && !ref $path ? $path : '';
+	$base =~ s{.*/}{}s;
+	$base =~ s/\.enc\z//i;
+	my $ext = ($base =~ /\.([A-Za-z0-9]+)\z/) ? lc $1 : '';
+
+	return ('webm', 'video/webm') if $ext eq 'webm';
+	return ('matroska', 'video/x-matroska') if $ext eq 'mkv';
+	return ('mp4', 'video/mp4')
+		if $ext eq 'mp4' || $ext eq 'm4v' || $ext eq 'mov';
+	return ('avi', 'video/x-msvideo') if $ext eq 'avi';
+	return ('mpeg', 'video/mpeg') if $ext eq 'mpg' || $ext eq 'mpeg';
+
+	# No recognised extension: let the probed format choose, but never claim a
+	# WebM without a .webm name.
+	my @names = map { lc } split /,/, ($name // '');
+	my %has = map { $_ => 1 } @names;
+	return ('matroska', 'video/x-matroska') if $has{'matroska'} || $has{'webm'};
+	return ('mp4', 'video/mp4')
+		if $has{'mp4'} || $has{'mov'} || $has{'m4a'} || $has{'3gp'} || $has{'3g2'} || $has{'mj2'};
+	return ('avi', 'video/x-msvideo') if $has{'avi'};
+	return ('mpeg', 'video/mpeg') if grep { $_ =~ /mpeg/ } @names;
+	return ('other', '');
+}
+
+# The exact avc1.PPCCLL for an H.264 stream, from ffprobe's profile and level. A
+# fixed baseline string would tell the client gate it can decode a High 10 file,
+# so the profile byte is the stream's real profile and the level byte its real
+# level. The plain baseline constant is only the fallback when ffprobe names
+# neither.
+sub _music_video_h264_codec {
+	my ($stream) = @_;
+	return 'avc1.42E01E' unless ref $stream eq 'HASH';
+	my $level = $stream->{'level'};
+	return 'avc1.42E01E'
+		unless defined $level && !ref $level && $level =~ /\A\d+\z/ && $level <= 255;
+	my $name = lc($stream->{'profile'} // '');
+	$name =~ s/\s+/ /g;
+	$name =~ s/\s+(?:predictive|intra)\z//;
+	my %profile_idc = (
+		'baseline'             => 0x42,
+		'constrained baseline' => 0x42,
+		'main'                 => 0x4D,
+		'high'                 => 0x64,
+		'high 10'              => 0x6E,
+		'high 4:2:2'           => 0x7A,
+		'high 4:4:4'           => 0xF4,
+	);
+	my $idc = $profile_idc{$name};
+	return 'avc1.42E01E' unless defined $idc;
+	my $constraint = ($name eq 'constrained baseline') ? 0xE0 : 0x00;
+	return sprintf('avc1.%02X%02X%02X', $idc, $constraint, $level);
+}
+
+# ffprobe rates are "num/den" or a plain number; anything unreadable is 0.
+sub _music_video_rate {
+	my ($rate) = @_;
+	return 0 unless defined $rate && !ref $rate && length $rate;
+	if ($rate =~ m{\A(\d+)/(\d+)\z}) {
+		my ($num, $den) = ($1, $2);
+		return 0 unless $den > 0;
+		return $num / $den;
+	}
+	return 0 + $rate if $rate =~ /\A\d+(?:\.\d+)?\z/;
+	return 0;
+}
+
+# The container's duration first, then a stream's. 0 when none is readable.
+sub _music_video_duration {
+	my ($format, $video, $audio) = @_;
+	my @candidates = ( $format->{'duration'} );
+	push @candidates, $video->{'duration'} if ref $video eq 'HASH';
+	push @candidates, $audio->{'duration'} if ref $audio eq 'HASH';
+	foreach my $d (@candidates) {
+		next unless defined $d && !ref $d && $d =~ /\A\d+(?:\.\d+)?\z/;
+		return 0 + $d;
+	}
+	return 0;
 }
 
 # A take's src is only accepted when a server holds the bytes. A blob is the

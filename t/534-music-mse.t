@@ -1,16 +1,18 @@
 # tests-for: perl/Music/04_music_websockets.pl perl/hooks.pl perl/help/topics_apps.pl lib/JawnOS/Video/Engine.pm
 # covers:    the Music MSE websocket: an unapproved session is refused, a
-#            non-media file is refused with the source helper's sentence, the
-#            engine is checked for a stale stream or a busy program, the plan /
-#            seek / start order and the stream-sink status poll, the clock clear
-#            that releases a nonzero start's pinned master (and the absence of a
-#            seek for a zero start), the recurring clear after an in-place seek
-#            that stops on the next fragment, the stream reply and the raw binary
-#            relay, an in-place seek that keeps the run and the relay (no re-dial),
-#            a close that stops the engine, a busy engine that is left alone, a stale
-#            stream run that is replaced, and a missing engine that answers with a
-#            sentence. The engine is a fake Unix socket and the sink is a fake TCP
-#            listener; no jawn-video binary is required.
+#            non-media file is refused with the source helper's sentence, a hello
+#            answers with the ffprobe probe frame and starts nothing, a start
+#            checks the engine for a stale stream or a busy program, the plan /
+#            seek / start order and the stream-sink status poll, a second start
+#            while the run is up is ignored, the clock clear that releases a
+#            nonzero start's pinned master (and the absence of a seek for a zero
+#            start), the recurring clear after an in-place seek that stops on the
+#            next fragment, the stream reply and the raw binary relay, an in-place
+#            seek that keeps the run and the relay (no re-dial), a close that stops
+#            the engine, a busy engine that is left alone, a stale stream run that
+#            is replaced, and a missing engine that answers with a sentence. The
+#            engine is a fake Unix socket and the sink is a fake TCP listener; no
+#            jawn-video binary is required.
 
 use strict;
 use warnings;
@@ -84,6 +86,30 @@ $APP = MseFakeApp->new;
 my $loaded = do "$root/perl/Music/04_music_websockets.pl";
 is($@, '', 'the websocket file compiles');
 ok($loaded, 'the websocket file loads');
+
+# The probe reads a real file through ffprobe; this route test uses a 128-byte
+# placeholder, so the facts are stubbed. The wire frame and the split from
+# start are what this file proves; the probe itself is t/553.
+{
+	no warnings 'redefine';
+	*Manager::music_video_probe = sub {
+		my ($path) = @_;
+		return undef unless defined $path && -f $path;
+		return {
+			container      => 'mp4',
+			format         => 'mov,mp4,m4a,3gp,3g2,mj2',
+			video_codec    => 'h264',
+			audio_codec    => 'aac',
+			width          => 1280,
+			height         => 720,
+			fps            => 24,
+			duration       => 5,
+			container_mime => 'video/mp4',
+			video_mime     => 'video/mp4; codecs="avc1.42E01E"',
+			audio_mime     => 'video/mp4; codecs="mp4a.40.2"',
+		};
+	};
+}
 
 # --- the stream port helper --------------------------------------------------
 {
@@ -357,6 +383,19 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		quality => '720p', enhance => {},
 	}));
 
+	# A hello validates and answers with the ffprobe facts; it starts nothing.
+	my ($probe) = grep { ($_->{'type'} // '') eq 'probe' } sent_texts($c);
+	ok($probe, 'hello answers with a probe frame');
+	is($probe->{'container'}, 'mp4', 'the probe names the container');
+	is($probe->{'video_codec'}, 'h264', 'and the video codec');
+	is($probe->{'video_mime'}, 'video/mp4; codecs="avc1.42E01E"',
+		'with the video MIME the browser checks');
+	is($probe->{'audio_mime'}, 'video/mp4; codecs="mp4a.40.2"',
+		'and the audio MIME');
+	is(scalar engine_actions($log), 0, 'hello never touches the engine');
+
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+
 	ok(pump_until(sub {
 		my @texts = sent_texts($c);
 		return scalar(grep { ($_->{'type'} // '') eq 'stream' } @texts);
@@ -386,6 +425,13 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	my ($seek) = grep { ($_->{'action'} // '') eq 'seek' } @requests;
 	is($seek->{'master_sample'}, 600000, 'the seek is int(time * 48000)');
 	is($seek->{'rate'}, 48000, 'at 48 kHz');
+
+	# A second start while this route's run is up is ignored.
+	my $actions_up = scalar engine_actions($log);
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	Mojo::IOLoop->one_tick(0.02);
+	is(scalar(engine_actions($log)), $actions_up,
+		'a second start while the run is up is ignored');
 
 	my $conn = accept_stream($listener);
 	if ($conn) {
@@ -470,6 +516,12 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		quality => '720p', enhance => {},
 	}));
 
+	ok(scalar(grep { ($_->{'type'} // '') eq 'probe' } sent_texts($c)),
+		'hello answers with the probe before any start');
+	is(scalar engine_actions($log), 0, 'hello starts nothing');
+
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+
 	ok(pump_until(sub {
 		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
 	}), 'a zero start still announces its stream');
@@ -501,10 +553,18 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	$route->($c);
 	$c->{'handlers'}{'text'}->($c, hello_json());
 
+	ok(scalar(grep { ($_->{'type'} // '') eq 'probe' } sent_texts($c)),
+		'hello answers with the probe frame');
+	is(scalar engine_actions($log), 0, 'hello does not ask the engine');
+	ok(!$c->{'finished'}, 'and the socket stays open for start');
+
+	# The busy check belongs to start, not hello.
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+
 	my @texts = sent_texts($c);
-	is(scalar @texts, 1, 'one refusal sentence is sent');
-	is($texts[0]{'type'}, 'error', 'it is an error frame');
-	is($texts[0]{'error'}, 'the video engine is busy with another program',
+	my ($error) = grep { ($_->{'type'} // '') eq 'error' } @texts;
+	ok($error, 'start sends one refusal sentence');
+	is($error->{'error'}, 'the video engine is busy with another program',
 		'a Studio run is left alone');
 	ok($c->{'finished'}, 'and the browser can fall back');
 	is_deeply([ engine_actions($log) ], [qw(status)],
@@ -522,6 +582,12 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	my $c = MseFakeController->new(auth => 'approved');
 	$route->($c);
 	$c->{'handlers'}{'text'}->($c, hello_json());
+
+	ok(scalar(grep { ($_->{'type'} // '') eq 'probe' } sent_texts($c)),
+		'hello answers with the probe before start');
+	is(scalar engine_actions($log), 0, 'and the stale engine is not touched yet');
+
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
 
 	ok(pump_until(sub {
 		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
@@ -552,10 +618,16 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	$route->($c);
 	$c->{'handlers'}{'text'}->($c, hello_json());
 
+	ok(scalar(grep { ($_->{'type'} // '') eq 'probe' } sent_texts($c)),
+		'hello answers with the probe even with no engine');
+	ok(!$c->{'finished'}, 'and the socket stays open for start');
+
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+
 	my @texts = sent_texts($c);
-	is(scalar @texts, 1, 'a missing engine answers once');
-	is($texts[0]{'type'}, 'error', 'with an error frame');
-	like($texts[0]{'error'}, qr/not running on this machine/,
+	my ($error) = grep { ($_->{'type'} // '') eq 'error' } @texts;
+	ok($error, 'a missing engine answers once');
+	like($error->{'error'}, qr/not running on this machine/,
 		'and the engine client names the missing engine');
 	ok($c->{'finished'}, 'the socket closes so the ordinary player can play');
 }
