@@ -1000,6 +1000,253 @@ impl Effect for Grain {
     }
 }
 
+/// Replace pixels whose hue and saturation match a key colour with a solid
+/// fill — a green screen with any key hue.
+///
+/// `hue` is the key hue in degrees (`0..=359`, default `120`). `tolerance` is
+/// the widest circular hue distance still keyed, in degrees (`0..=100`, default
+/// `30`). `softness` is the width of the feather inside that edge (`0..=100`,
+/// default `10`), so a keyed pixel blends toward the fill instead of snapping.
+/// `min_sat` keeps a near-grey pixel from being keyed (`0..=100`, default `20`).
+/// The fill is `fill_r`/`fill_g`/`fill_b` (`0..=255`, default black). Alpha is
+/// preserved; the picture's shape never changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChromaKey {
+    hue: u16,
+    tolerance: u8,
+    softness: u8,
+    min_sat: u8,
+    fill: [u8; 3],
+}
+
+impl ChromaKey {
+    /// Build the effect from its key hue, feathering and fill colour.
+    pub fn new(hue: u16, tolerance: u8, softness: u8, min_sat: u8, fill: [u8; 3]) -> Self {
+        Self {
+            hue: hue.min(359),
+            tolerance: tolerance.min(100),
+            softness: softness.min(100),
+            min_sat: min_sat.min(100),
+            fill,
+        }
+    }
+
+    /// The key hue in degrees.
+    pub fn hue(&self) -> u16 {
+        self.hue
+    }
+
+    /// The widest keyed hue distance, in degrees.
+    pub fn tolerance(&self) -> u8 {
+        self.tolerance
+    }
+
+    /// The feather width, in degrees.
+    pub fn softness(&self) -> u8 {
+        self.softness
+    }
+
+    /// The minimum saturation a pixel must have to be keyed.
+    pub fn min_sat(&self) -> u8 {
+        self.min_sat
+    }
+
+    /// The solid fill the keyed pixels become.
+    pub fn fill(&self) -> [u8; 3] {
+        self.fill
+    }
+}
+
+impl Default for ChromaKey {
+    fn default() -> Self {
+        Self::new(120, 30, 10, 20, [0, 0, 0])
+    }
+}
+
+impl Effect for ChromaKey {
+    fn name(&self) -> &'static str {
+        "chroma_key"
+    }
+
+    fn apply(&self, frame: &mut Frame) {
+        let key_hue = i32::from(self.hue);
+        let tolerance = i32::from(self.tolerance);
+        let softness = i32::from(self.softness);
+        let min_sat = i32::from(self.min_sat);
+        let fill = [
+            i32::from(self.fill[0]),
+            i32::from(self.fill[1]),
+            i32::from(self.fill[2]),
+        ];
+        for y in 0..frame.height {
+            for pixel in frame.visible_row_mut(y).chunks_exact_mut(BYTES_PER_PIXEL) {
+                let (hue, sat) = rgb_hue_saturation(pixel[0], pixel[1], pixel[2]);
+                if sat < min_sat {
+                    continue;
+                }
+                let mut distance = (hue - key_hue).abs();
+                if distance > 180 {
+                    distance = 360 - distance;
+                }
+                let strength = key_strength(distance, tolerance, softness);
+                if strength == 0 {
+                    continue;
+                }
+                for channel in 0..3 {
+                    let value = i32::from(pixel[channel]);
+                    pixel[channel] =
+                        (value + (fill[channel] - value) * strength / 100).clamp(0, 255) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Hue in `0..=359` and saturation in `0..=100` for one RGB pixel.
+fn rgb_hue_saturation(r: u8, g: u8, b: u8) -> (i32, i32) {
+    let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    if delta == 0 {
+        return (0, 0);
+    }
+    let sat = delta * 100 / max.max(1);
+    let hue = if max == r {
+        60 * (g - b) / delta
+    } else if max == g {
+        60 * (b - r) / delta + 120
+    } else {
+        60 * (r - g) / delta + 240
+    };
+    (((hue % 360) + 360) % 360, sat)
+}
+
+/// The 0..=100 key strength for a hue `distance`, feathering the inner edge by
+/// `softness` degrees.
+fn key_strength(distance: i32, tolerance: i32, softness: i32) -> i32 {
+    if distance > tolerance {
+        return 0;
+    }
+    if softness == 0 {
+        return 100;
+    }
+    let inner = (tolerance - softness).max(0);
+    if distance <= inner {
+        100
+    } else {
+        (tolerance - distance) * 100 / (tolerance - inner)
+    }
+}
+
+/// Posterize each channel and darken strong edges — a comic-book look.
+///
+/// `levels` is the number of posterized steps (`2..=64`, default `6`). `edge`
+/// is how much an edge pixel is darkened, in percent (`0..=100`, default `40`).
+/// `threshold` is the Sobel edge magnitude, on Rec. 709 luma over the 3x3
+/// neighbourhood, at which darkening begins (`0..=255`, default `60`). The
+/// effect copies the frame once so the neighbourhood reads untouched pixels;
+/// padding and alpha are preserved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cartoon {
+    levels: u8,
+    edge: u8,
+    threshold: u8,
+}
+
+impl Cartoon {
+    /// Build the effect from its posterize depth, darkening and edge threshold.
+    pub fn new(levels: u8, edge: u8, threshold: u8) -> Self {
+        Self {
+            levels: levels.clamp(2, 64),
+            edge: edge.min(100),
+            threshold,
+        }
+    }
+
+    /// The number of posterized steps.
+    pub fn levels(&self) -> u8 {
+        self.levels
+    }
+
+    /// The percentage an edge pixel is darkened.
+    pub fn edge(&self) -> u8 {
+        self.edge
+    }
+
+    /// The edge magnitude at which darkening begins.
+    pub fn threshold(&self) -> u8 {
+        self.threshold
+    }
+}
+
+impl Default for Cartoon {
+    fn default() -> Self {
+        Self::new(6, 40, 60)
+    }
+}
+
+/// The largest Sobel magnitude on 8-bit luma: `sqrt(1020^2 + 1020^2)`.
+const SOBEL_MAX: f64 = 1442.5;
+
+impl Effect for Cartoon {
+    fn name(&self) -> &'static str {
+        "cartoon"
+    }
+
+    fn apply(&self, frame: &mut Frame) {
+        let width = frame.width;
+        let height = frame.height;
+        let stride = frame.stride;
+        if width == 0 || height == 0 {
+            return;
+        }
+        let levels = i32::from(self.levels);
+        let edge = i32::from(self.edge);
+        let threshold = i32::from(self.threshold);
+        let source = frame.data.clone();
+        let luma = |x: u32, y: u32| -> i32 {
+            let base = y as usize * stride + x as usize * BYTES_PER_PIXEL;
+            i32::from(rec709_luma(source[base], source[base + 1], source[base + 2]))
+        };
+        for y in 0..height {
+            let row = frame.visible_row_mut(y);
+            let y0 = y.saturating_sub(1);
+            let y2 = (y + 1).min(height - 1);
+            for x in 0..width {
+                let x0 = x.saturating_sub(1);
+                let x2 = (x + 1).min(width - 1);
+                let gx = (luma(x2, y0) + 2 * luma(x2, y) + luma(x2, y2))
+                    - (luma(x0, y0) + 2 * luma(x0, y) + luma(x0, y2));
+                let gy = (luma(x0, y2) + 2 * luma(x, y2) + luma(x2, y2))
+                    - (luma(x0, y0) + 2 * luma(x, y0) + luma(x2, y0));
+                let magnitude = ((gx * gx + gy * gy) as f64).sqrt();
+                let normalized = (magnitude * 255.0 / SOBEL_MAX) as i32;
+                let edge_hit = normalized >= threshold;
+                let base = y as usize * stride + x as usize * BYTES_PER_PIXEL;
+                let out = x as usize * BYTES_PER_PIXEL;
+                for channel in 0..3 {
+                    let mut value = i32::from(posterize(source[base + channel], levels));
+                    if edge_hit {
+                        value = value * (100 - edge) / 100;
+                    }
+                    row[out + channel] = value.clamp(0, 255) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Map one channel to `levels` evenly spaced steps across `0..=255`.
+fn posterize(value: u8, levels: i32) -> u8 {
+    if levels < 2 {
+        return value;
+    }
+    let v = i32::from(value);
+    let index = (v * levels / 256).min(levels - 1);
+    (index * 255 / (levels - 1)) as u8
+}
+
 /// A stable signed 16-bit noise value for one pixel of one frame.
 fn noise_at(x: u32, y: u32, pts: i64) -> i32 {
     let mut hash = u64::from(x).wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -1362,5 +1609,77 @@ mod tests {
         assert_eq!(Vignette::new(255, 255).amount(), 100);
         assert_eq!(Vignette::new(255, 255).radius(), 100);
         assert_eq!(Grain::new(255).amount(), 100);
+    }
+
+    #[test]
+    fn chroma_key_replaces_green_with_the_fill_and_leaves_red() {
+        let mut frame = Frame::new(2, 1, 0);
+        frame.set_pixel(0, 0, [0, 255, 0, 200]);
+        frame.set_pixel(1, 0, [255, 0, 0, 90]);
+
+        ChromaKey::default().apply(&mut frame);
+
+        // Green matches the default 120 degree key hue and becomes the black fill.
+        assert_eq!(frame.pixel(0, 0), Some([0, 0, 0, 200]));
+        // Red is 120 degrees away, well outside the 30 degree tolerance: untouched.
+        assert_eq!(frame.pixel(1, 0), Some([255, 0, 0, 90]));
+    }
+
+    #[test]
+    fn chroma_key_blends_toward_a_non_black_fill() {
+        let mut frame = Frame::new(1, 1, 0);
+        frame.set_pixel(0, 0, [0, 255, 0, 255]);
+
+        ChromaKey::new(120, 30, 10, 20, [100, 50, 25]).apply(&mut frame);
+
+        // A fully keyed pixel lands exactly on the fill; alpha is kept.
+        assert_eq!(frame.pixel(0, 0), Some([100, 50, 25, 255]));
+    }
+
+    #[test]
+    fn chroma_key_clamps_its_controls_when_built() {
+        let keyed = ChromaKey::new(9_999, 255, 255, 255, [0, 0, 0]);
+        assert_eq!(keyed.hue(), 359);
+        assert_eq!(keyed.tolerance(), 100);
+        assert_eq!(keyed.softness(), 100);
+        assert_eq!(keyed.min_sat(), 100);
+    }
+
+    #[test]
+    fn cartoon_posterizes_to_the_requested_levels() {
+        let mut frame = Frame::new(2, 1, 0);
+        frame.set_pixel(0, 0, [100, 100, 100, 255]);
+        frame.set_pixel(1, 0, [200, 200, 200, 255]);
+
+        // Threshold 255 keeps the flat frame from edge darkening.
+        Cartoon::new(2, 40, 255).apply(&mut frame);
+        assert_eq!(frame.pixel(0, 0), Some([0, 0, 0, 255]));
+        assert_eq!(frame.pixel(1, 0), Some([255, 255, 255, 255]));
+    }
+
+    #[test]
+    fn cartoon_darkens_an_edge() {
+        // A hard vertical edge: two black pixels then two white ones.
+        let mut frame = Frame::new(4, 1, 0);
+        for x in 0..4 {
+            let value = if x < 2 { 0 } else { 255 };
+            frame.set_pixel(x, 0, [value, value, value, 255]);
+        }
+
+        // levels 64 keeps 0 and 255; a 100% edge darkens the boundary pixel.
+        Cartoon::new(64, 100, 30).apply(&mut frame);
+        assert_eq!(frame.pixel(2, 0), Some([0, 0, 0, 255]), "edge pixel darkened");
+        assert_eq!(frame.pixel(3, 0), Some([255, 255, 255, 255]), "interior kept");
+        assert_eq!(frame.pixel(0, 0), Some([0, 0, 0, 255]));
+    }
+
+    #[test]
+    fn cartoon_clamps_its_controls_when_built() {
+        let cartoon = Cartoon::new(0, 255, 255);
+        assert_eq!(cartoon.levels(), 2);
+        assert_eq!(cartoon.edge(), 100);
+        assert_eq!(cartoon.threshold(), 255);
+        assert_eq!(Cartoon::new(255, 0, 0).levels(), 64);
+        assert_eq!(Cartoon::default().levels(), 6);
     }
 }

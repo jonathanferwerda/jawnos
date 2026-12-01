@@ -31,16 +31,24 @@ like($script, qr/typeof musicVideoPrimary == 'function' && musicVideoPrimary\(\)
 like($script, qr/typeof musicPlayToggleLocal == 'function'[\s\S]*?musicPlayToggleLocal\(\)/,
 	'and toggles through the play button path');
 
-# --- the enhancement becomes engine colour inserts -------------------------
-like($js, qr/function musicVideoFxPlan\(\)/, 'the FX plan builder is defined');
-like($js, qr/name: 'sharpen', bypass: 0, controls: \{ amount: sharp_amount \}/,
-	'sharpen maps to the engine sharpen amount');
-like($js, qr/name: 'contrast', bypass: 0, controls: \{ amount: contrast_amount \}/,
-	'contrast maps to the engine contrast amount');
-like($js, qr/name: 'saturation', bypass: 0, controls: \{ amount: saturation_amount \}/,
-	'saturation maps to the engine saturation amount');
-like($js, qr/name: 'brightness', bypass: 0, controls: \{ level: brightness_level \}/,
-	'brightness maps to the engine brightness level');
+# --- the enhancement is a real remaster chain, and the colour pedals -------
+like($js, qr/function musicVideoEnhanceInserts\(\)/, 'the remaster chain builder is defined');
+like($js, qr/name: 'color_balance', bypass: 0, controls: \{ low: low, mid: mid, high: high \}/,
+	'color balance shapes shadows/mids/highlights');
+like($js, qr/name: 'contrast', bypass: 0, controls: \{ amount: amount, pivot: 128 \}/,
+	'contrast is a remaster stage');
+like($js, qr/name: 'saturation', bypass: 0, controls: \{ amount: amount \}/,
+	'saturation is a remaster stage');
+like($js, qr/name: 'sharpen', bypass: 0, controls: \{ amount: amount \}/,
+	'sharpen is a remaster stage');
+like($js, qr/name: 'grain'/, 'grain finishes HD and Cinema');
+like($js, qr/name: 'vignette'/, 'vignette finishes Cinema');
+like($js, qr/name: 'chroma_key'/, 'green screen is a chroma-key insert');
+like($js, qr/name: 'cartoon'/, 'cartoonify is an insert');
+like($js, qr/name: 'brightness', bypass: 0, controls: \{ level: v\.brightness\.level \}/,
+	'the brightness pedal maps to the engine');
+like($js, qr/controls: \{ amount: v\.contrast\.amount, pivot: 128 \}/,
+	'the contrast pedal maps to the engine');
 like($js, qr/if \(inserts\.length\) \{ plan\.inserts = inserts; \}/,
 	'the inserts ride the plan only when non-empty');
 like($js, qr/function musicVideoEngineReplan\(\)/, 'the engine re-plan helper is defined');

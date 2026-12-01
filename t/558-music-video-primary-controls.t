@@ -77,7 +77,10 @@ like($js, qr/typeof musicVideoGraphDetach == 'function'[\s\S]*?musicVideoGraphDe
 # --- the video pedalboard rides the hello and the start ---------------------
 like($js, qr/function musicVideoFxPlan\(\)/, 'the FX plan builder is defined');
 like($js, qr/plan\.geometry = \{ ops: geometry \}/, 'enabled geometry ops are emitted');
-like($js, qr/plan\.timeline = \{ ops: timeline \}/, 'enabled timeline ops are emitted');
+like($js, qr/if \(inserts\.length\) \{ plan\.inserts = inserts; \}/, 'the inserts ride the plan');
+like($js, qr/name: 'chroma_key'/, 'the green screen keys the picture');
+like($js, qr/name: 'cartoon'/, 'cartoonify is a plan insert');
+unlike($js, qr/name: 'crossfade'|name: 'wipe'|name: 'freeze'/, 'the single-source-invalid timeline ops are gone');
 like($js, qr/var hello_fx = musicVideoFxPlan\(\);/,
 	'the MSE hello carries the FX plan');
 like($js, qr/musicVideoMseControl\('start', fx\)/,

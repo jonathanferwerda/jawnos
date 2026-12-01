@@ -419,3 +419,26 @@ audio PTS and seek. This slice proves AVI/MKV/MPG with sound, overlay-primary an
   filter for those frames, so the enhancement is applied once, by the engine. The compatible pump still carries
   the raw frames and its receiver still filters them; the only gap is the pump fallback when `remote_engine` is on
   but the engine is not running, where that fallback's frames go unfiltered on the peer.
+
+## 12. The Music pedalboard, reworked
+
+- **Geometry that resizes the picture now streams.** The fMP4 stream sink used to be bound at the *source* size,
+  so any plan whose geometry changed the output size (scale, a 90/270 rotate, a size-changing crop) made
+  `StreamSink::write` drop the browser client on the size change — the picture froze. `run_worker` now binds the
+  sinks at `geometry.output_dimensions(source)`, mirroring the record sink (`serve.rs` `sink_dimensions` /
+  `build_sinks`, with a unit test). Crop, Scale and Rotate therefore all work; a *live* plan change that alters the
+  size still rebinds through Music's Apply, which restarts the run.
+- **Rotate is quarter turns.** The client used to take a typed value `% 4`, so 90 became 2 turns (180°) and 45
+  became 1 turn (a resize, hence the old freeze). It is now a 0/90/180/270 select that clamps to turns 0..3.
+- **The timeline ops are gone from Music.** Freeze, Crossfade and Wipe are single-stream blends that need a second
+  picture or a live trigger; on one Music source they degenerate (crossfade/wipe dissolve the opening frame into
+  itself, freeze stutters at start). They remain Studio's, where the switcher provides two pictures.
+- **New colour pedals.** The pedalboard keeps Crop/Scale/Rotate and adds Green screen, Cartoonify, Brightness and
+  Contrast. Green screen and Cartoonify are new engine effects (`chroma_key` and `cartoon`, plan.rs/lib.rs): chroma
+  key keys a green/blue hue to a fill colour (a single source has no second picture to composite, so the fill is a
+  solid colour, not a background image); cartoon posterizes each channel and darkens Sobel edges. Brightness and
+  Contrast reuse the existing effects.
+- **The enhancement is a real remaster.** The presets build an ordered insert chain — `color_balance` (shadows/
+  mids/highlights), `contrast`, `saturation`, `sharpen`, then `grain` and `vignette` for HD/Cinema — instead of a
+  single sharpen, and the old `min(1, k*450)` cap that sent a sharpen amount of 1 is gone. The engine still cannot
+  invent resolution, but it now shapes tone and detail the way a remaster does.

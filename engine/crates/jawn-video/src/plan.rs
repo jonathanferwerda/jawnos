@@ -23,8 +23,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::{
-    Blur, Brightness, ColorBalance, Contrast, Effect, Frame, GeometryOp, GeometryPlan, Grain,
-    Grayscale, Hue, Mirror, Pipeline, Saturation, Sharpen, TimelineOp, TimelinePlan, Vignette,
+    Blur, Brightness, Cartoon, ChromaKey, ColorBalance, Contrast, Effect, Frame, GeometryOp,
+    GeometryPlan, Grain, Grayscale, Hue, Mirror, Pipeline, Saturation, Sharpen, TimelineOp,
+    TimelinePlan, Vignette,
 };
 
 /// The effect names this slice can build.
@@ -40,6 +41,8 @@ pub const SUPPORTED_EFFECTS: &[&str] = &[
     "blur",
     "vignette",
     "grain",
+    "chroma_key",
+    "cartoon",
 ];
 
 /// True when this slice has an implementation for `name`.
@@ -67,6 +70,16 @@ const CONTROL_RANGES: &[(&str, &str, i64, i64)] = &[
     ("vignette", "amount", 0, 100),
     ("vignette", "radius", 0, 100),
     ("grain", "amount", 0, 100),
+    ("chroma_key", "hue", 0, 359),
+    ("chroma_key", "tolerance", 0, 100),
+    ("chroma_key", "softness", 0, 100),
+    ("chroma_key", "min_sat", 0, 100),
+    ("chroma_key", "fill_r", 0, 255),
+    ("chroma_key", "fill_g", 0, 255),
+    ("chroma_key", "fill_b", 0, 255),
+    ("cartoon", "levels", 2, 64),
+    ("cartoon", "edge", 0, 100),
+    ("cartoon", "threshold", 0, 255),
 ];
 
 /// The accepted range for one control, or `None` when the pair is not known.
@@ -403,6 +416,22 @@ fn build_effect(insert: &Insert) -> Option<Box<dyn Effect>> {
         ))),
         "grain" => Some(Box::new(Grain::new(
             control("amount", 0).clamp(0, 100) as u8,
+        ))),
+        "chroma_key" => Some(Box::new(ChromaKey::new(
+            control("hue", 120).clamp(0, 359) as u16,
+            control("tolerance", 30).clamp(0, 100) as u8,
+            control("softness", 10).clamp(0, 100) as u8,
+            control("min_sat", 20).clamp(0, 100) as u8,
+            [
+                control("fill_r", 0).clamp(0, 255) as u8,
+                control("fill_g", 0).clamp(0, 255) as u8,
+                control("fill_b", 0).clamp(0, 255) as u8,
+            ],
+        ))),
+        "cartoon" => Some(Box::new(Cartoon::new(
+            control("levels", 6).clamp(2, 64) as u8,
+            control("edge", 40).clamp(0, 100) as u8,
+            control("threshold", 60).clamp(0, 255) as u8,
         ))),
         _ => None,
     }
@@ -811,7 +840,7 @@ mod tests {
     #[test]
     fn validate_reports_unknown_effects_and_out_of_range_controls() {
         let plan = VideoPlan::with_inserts(vec![
-            Insert::new("chroma_key"),
+            Insert::new("sparkle"),
             Insert::new("brightness").with_control("level", 999),
             Insert::new("brightness").with_control("level", -1_000),
         ]);
@@ -821,7 +850,7 @@ mod tests {
             vec![
                 PlanProblem::UnknownEffect {
                     index: 0,
-                    name: "chroma_key".to_string()
+                    name: "sparkle".to_string()
                 },
                 PlanProblem::ControlOutOfRange {
                     index: 1,
@@ -846,7 +875,7 @@ mod tests {
     #[test]
     fn repair_drops_unknown_effects_and_clamps_brightness() {
         let mut plan = VideoPlan::with_inserts(vec![
-            Insert::new("chroma_key"),
+            Insert::new("sparkle"),
             Insert::new("brightness")
                 .with_control("level", 999)
                 .with_bypass(true),
@@ -862,7 +891,7 @@ mod tests {
             report.dropped,
             vec![DroppedEffect {
                 index: 0,
-                name: "chroma_key".to_string()
+                name: "sparkle".to_string()
             }]
         );
         assert_eq!(
@@ -894,7 +923,7 @@ mod tests {
     #[test]
     fn repair_is_idempotent() {
         let mut plan = VideoPlan::with_inserts(vec![
-            Insert::new("chroma_key"),
+            Insert::new("sparkle"),
             Insert::new("brightness").with_control("level", 300),
         ]);
         let first = plan.repair();
@@ -953,7 +982,7 @@ mod tests {
     #[test]
     fn an_unknown_insert_never_reaches_the_pipeline() {
         let plan = VideoPlan::with_inserts(vec![
-            Insert::new("chroma_key"),
+            Insert::new("sparkle"),
             Insert::new("grayscale"),
         ]);
         assert_eq!(plan.pipeline().names(), vec!["grayscale"]);
@@ -980,12 +1009,12 @@ mod tests {
     #[test]
     fn a_repair_report_reads_back_to_a_human() {
         let mut plan = VideoPlan::with_inserts(vec![
-            Insert::new("chroma_key"),
+            Insert::new("sparkle"),
             Insert::new("brightness").with_control("level", 999),
         ]);
         let report = plan.repair();
         let text = report.to_string();
-        assert!(text.contains("chroma_key"));
+        assert!(text.contains("sparkle"));
         assert!(text.contains("brightness.level 999 -> 255"));
         assert_eq!(PlanRepair::default().to_string(), "plan needed no repair");
     }
@@ -1185,5 +1214,72 @@ mod tests {
             GeometryOp::Rotate { turns: 1 }
         );
         assert_eq!(plan.validate(), Ok(()));
+    }
+
+    #[test]
+    fn chroma_key_and_cartoon_are_registered_with_their_ranges() {
+        for name in ["chroma_key", "cartoon"] {
+            assert!(SUPPORTED_EFFECTS.contains(&name), "{name} is supported");
+            assert!(is_known_effect(name));
+        }
+        for (effect, control, min, max) in [
+            ("chroma_key", "hue", 0, 359),
+            ("chroma_key", "tolerance", 0, 100),
+            ("chroma_key", "softness", 0, 100),
+            ("chroma_key", "min_sat", 0, 100),
+            ("chroma_key", "fill_r", 0, 255),
+            ("chroma_key", "fill_g", 0, 255),
+            ("chroma_key", "fill_b", 0, 255),
+            ("cartoon", "levels", 2, 64),
+            ("cartoon", "edge", 0, 100),
+            ("cartoon", "threshold", 0, 255),
+        ] {
+            assert_eq!(
+                control_range(effect, control),
+                Some((min, max)),
+                "{effect}.{control}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_effect_builds_chroma_key_and_cartoon_with_defaults() {
+        for name in ["chroma_key", "cartoon"] {
+            let effect = build_effect(&Insert::new(name)).expect("known effect builds");
+            assert_eq!(effect.name(), name);
+        }
+    }
+
+    #[test]
+    fn repair_clamps_chroma_key_and_cartoon_controls() {
+        let mut plan = VideoPlan::with_inserts(vec![
+            Insert::new("chroma_key")
+                .with_control("hue", 999)
+                .with_control("tolerance", -5)
+                .with_control("min_sat", 500)
+                .with_control("fill_r", 300),
+            Insert::new("cartoon")
+                .with_control("levels", 1)
+                .with_control("edge", -1)
+                .with_control("threshold", 500),
+        ]);
+
+        let report = plan.repair();
+        assert_eq!(report.dropped, Vec::new());
+        assert_eq!(report.clamped.len(), 7);
+
+        let chroma = &plan.inserts[0].controls;
+        assert_eq!(chroma["hue"], 359);
+        assert_eq!(chroma["tolerance"], 0);
+        assert_eq!(chroma["min_sat"], 100);
+        assert_eq!(chroma["fill_r"], 255);
+
+        let cartoon = &plan.inserts[1].controls;
+        assert_eq!(cartoon["levels"], 2);
+        assert_eq!(cartoon["edge"], 0);
+        assert_eq!(cartoon["threshold"], 255);
+
+        assert_eq!(plan.validate(), Ok(()));
+        assert_eq!(plan.pipeline().names(), vec!["chroma_key", "cartoon"]);
     }
 }

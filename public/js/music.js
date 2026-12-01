@@ -6914,21 +6914,33 @@ function musicVideoSet(v) {
 	}
 }
 
-// ---- the video FX rack (the Studio's video pedalboard, applied to Music) ----
+// ---- the video FX rack (the Music video pedalboard) -----------------------
 //
-// The engine takes a plan of geometry and timeline ops. Studio builds them from
-// its rack; Music applies the same six ops to its own picture. The values live
-// in the `video` setting's `fx` object and ride the MSE hello and start, so the
-// engine re-plans. An empty stage is omitted (the identity), exactly as Studio.
+// The engine takes a plan of geometry ops and pixel inserts. Music keeps a
+// focused set that works on a single live source: Crop, Scale and Rotate on the
+// frame, then colour pedals (Green screen, Cartoonify, Brightness, Contrast).
+// The Studio's timeline ops (freeze/crossfade/wipe) are deliberately absent:
+// they need two pictures or a live trigger this single-source stream does not
+// have. The values live in the `video` setting's `fx` object and ride the MSE
+// hello and start, so the engine re-plans. An empty stage is omitted.
 var music_video_fx_defaults = {
 	crop: { x: 0, y: 0, width: 640, height: 360 },
 	scale: { width: 1280, height: 720, mode: 'fit' },
 	rotate: { turns: 0 },
-	freeze: { frames: 3 },
-	crossfade: { duration: 12 },
-	wipe: { direction: 'left', feather: 4, duration: 12 }
+	greenscreen: { key: 'green', tolerance: 30, fill: '#000000' },
+	cartoon: { levels: 6, edge: 40, threshold: 60 },
+	brightness: { level: 0 },
+	contrast: { amount: 0 }
 };
-var music_video_fx_names = ['crop', 'scale', 'rotate', 'freeze', 'crossfade', 'wipe'];
+var music_video_fx_names = ['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast'];
+// The natural range of each numeric control, so a typed value clamps to what
+// the engine accepts instead of being reduced or rejected. `turns` is quarter
+// turns: 1 = 90 degrees, never a degree value (typing 90 used to become 2).
+var music_video_fx_ranges = {
+	x: [0, 16384], y: [0, 16384], width: [1, 16384], height: [1, 16384],
+	turns: [0, 3], tolerance: [0, 100], levels: [2, 64], edge: [0, 100],
+	threshold: [0, 255], level: [-255, 255], amount: [-100, 100]
+};
 
 function musicVideoFxInt(value, fallback, min, max) {
 	var n = parseInt(value, 10);
@@ -6953,9 +6965,12 @@ function musicVideoFxClamp(fx) {
 		for (var k in def) {
 			if (!Object.prototype.hasOwnProperty.call(def, k)) { continue; }
 			if (k == 'mode') { v[k] = /^(fit|fill|stretch)$/.test(src[k]) ? src[k] : def[k]; }
-			else if (k == 'direction') { v[k] = /^(left|right|up|down)$/.test(src[k]) ? src[k] : def[k]; }
-			else if (k == 'turns') { v[k] = ((parseInt(src[k], 10) || 0) % 4 + 4) % 4; }
-			else { v[k] = musicVideoFxInt(src[k], def[k], 0, 16384); }
+			else if (k == 'key') { v[k] = /^(green|blue)$/.test(src[k]) ? src[k] : def[k]; }
+			else if (k == 'fill') { v[k] = /^#[0-9a-fA-F]{6}$/.test(src[k]) ? String(src[k]).toLowerCase() : def[k]; }
+			else {
+				var range = music_video_fx_ranges[k] || [0, 16384];
+				v[k] = musicVideoFxInt(src[k], def[k], range[0], range[1]);
+			}
 		}
 		out.values[name] = v;
 		out.enabled[name] = !!enabled[name];
@@ -6963,42 +6978,69 @@ function musicVideoFxClamp(fx) {
 	return out;
 }
 
+// A CSS-style `#rrggbb` fill into the engine's 0..255 channels.
+function musicVideoFxHex(hex, fallback) {
+	var m = String(hex || '').match(/^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/);
+	if (!m) { return fallback; }
+	return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+}
+
+// The enhancement preset's remaster chain, in the engine's natural units and
+// applied in order: color_balance shapes the shadows/mids/highlights, contrast
+// and saturation deepen and enrich, sharpen adds detail, then grain and a
+// vignette give a filmic finish. It cannot invent resolution, but this is a real
+// tonal remaster rather than a single filter. The Sharpness slider scales the
+// unsharp amount; each preset has its own weight so Cinema stays softer than HD.
+function musicVideoEnhanceInserts() {
+	var p = music_video.preset || 'off';
+	var slider = Math.max(0, Math.min(100, music_video.sharpen || 0));
+	var factor = (p === 'cinema') ? 0.4 : (p === 'hd' ? 0.7 : 0.6);
+	var sharpen = Math.round(slider * factor);
+	var ins = [];
+	function cb(low, mid, high) { if (low || mid || high) { ins.push({ name: 'color_balance', bypass: 0, controls: { low: low, mid: mid, high: high } }); } }
+	function contrast(amount) { if (amount) { ins.push({ name: 'contrast', bypass: 0, controls: { amount: amount, pivot: 128 } }); } }
+	function sat(amount) { if (amount) { ins.push({ name: 'saturation', bypass: 0, controls: { amount: amount } }); } }
+	function sharp(amount) { if (amount) { ins.push({ name: 'sharpen', bypass: 0, controls: { amount: amount } }); } }
+	function grain(amount) { if (amount) { ins.push({ name: 'grain', bypass: 0, controls: { amount: amount } }); } }
+	function vig(amount, radius) { if (amount) { ins.push({ name: 'vignette', bypass: 0, controls: { amount: amount, radius: radius } }); } }
+	if (p === 'clean') { cb(-4, 2, 6); contrast(6); sat(4); sharp(sharpen || 18); }
+	else if (p === 'hd') { cb(-8, 3, 10); contrast(10); sat(8); sharp(sharpen || 32); grain(2); }
+	else if (p === 'cinema') { cb(-12, 4, 14); contrast(14); sat(10); sharp(sharpen || 24); grain(5); vig(12, 60); }
+	else if (p === 'custom') { cb(-4, 2, 6); contrast(5); sat(3); sharp(sharpen); }
+	else if (sharpen) { sharp(sharpen); }
+	return ins;
+}
+
 // The plan extras the route merges into the engine plan. Only an enabled op is
-// emitted, and no stage is emitted when empty (the identity plan).
+// emitted, and no stage is emitted when empty (the identity plan). Inserts run
+// green screen first (key on the raw green before grading shifts it), then the
+// preset's remaster, then Cartoonify, Brightness and Contrast.
 function musicVideoFxPlan() {
 	var fx = music_video.fx || musicVideoFxClamp({});
 	var v = fx.values || {};
 	var e = fx.enabled || {};
-	// The colour enhancement (presets + Sharpness) is the same picture treatment
-	// the browser gets as CSS; for the engine it is sent as colour inserts, in
-	// the CSS order (unsharp, contrast, saturation, brightness). The engine reads
-	// the natural units: contrast/saturation are percent amounts, sharpen is a
-	// percent unsharp, brightness is an additive level. Values are whole numbers
-	// and are clamped by the engine's repair gate.
 	var inserts = [];
-	var enh = (typeof musicVideoEnhanceValues == 'function') ? musicVideoEnhanceValues() : null;
-	if (enh) {
-		var sharp_amount = Math.round(Math.max(0, Math.min(1, (enh.k || 0) * 450)));
-		var contrast_amount = Math.round(((enh.contrast || 1) - 1) * 100);
-		var saturation_amount = Math.round(((enh.saturate || 1) - 1) * 100);
-		var brightness_level = Math.round(((enh.brightness || 1) - 1) * 128);
-		if (sharp_amount) { inserts.push({ name: 'sharpen', bypass: 0, controls: { amount: sharp_amount } }); }
-		if (contrast_amount) { inserts.push({ name: 'contrast', bypass: 0, controls: { amount: contrast_amount } }); }
-		if (saturation_amount) { inserts.push({ name: 'saturation', bypass: 0, controls: { amount: saturation_amount } }); }
-		if (brightness_level) { inserts.push({ name: 'brightness', bypass: 0, controls: { level: brightness_level } }); }
+	if (e.greenscreen) {
+		var fill = musicVideoFxHex(v.greenscreen.fill, [0, 0, 0]);
+		inserts.push({ name: 'chroma_key', bypass: 0, controls: {
+			hue: (v.greenscreen.key === 'blue') ? 240 : 120,
+			tolerance: v.greenscreen.tolerance,
+			softness: 10, min_sat: 20,
+			fill_r: fill[0], fill_g: fill[1], fill_b: fill[2]
+		} });
 	}
+	var enh = (typeof musicVideoEnhanceInserts == 'function') ? musicVideoEnhanceInserts() : [];
+	for (var i = 0; i < enh.length; i++) { inserts.push(enh[i]); }
+	if (e.cartoon) { inserts.push({ name: 'cartoon', bypass: 0, controls: { levels: v.cartoon.levels, edge: v.cartoon.edge, threshold: v.cartoon.threshold } }); }
+	if (e.brightness) { inserts.push({ name: 'brightness', bypass: 0, controls: { level: v.brightness.level } }); }
+	if (e.contrast) { inserts.push({ name: 'contrast', bypass: 0, controls: { amount: v.contrast.amount, pivot: 128 } }); }
 	var geometry = [];
 	if (e.crop) { geometry.push({ name: 'crop', controls: { x: v.crop.x, y: v.crop.y, width: v.crop.width || 1, height: v.crop.height || 1 } }); }
 	if (e.scale) { geometry.push({ name: 'scale', controls: { width: v.scale.width || 1, height: v.scale.height || 1, mode: v.scale.mode } }); }
 	if (e.rotate) { geometry.push({ name: 'rotate', controls: { turns: v.rotate.turns } }); }
-	var timeline = [];
-	if (e.freeze) { timeline.push({ name: 'freeze', controls: { frames: v.freeze.frames } }); }
-	if (e.crossfade) { timeline.push({ name: 'crossfade', controls: { duration: v.crossfade.duration } }); }
-	if (e.wipe) { timeline.push({ name: 'wipe', controls: { direction: v.wipe.direction, feather: v.wipe.feather, duration: v.wipe.duration } }); }
 	var plan = {};
 	if (inserts.length) { plan.inserts = inserts; }
 	if (geometry.length) { plan.geometry = { ops: geometry }; }
-	if (timeline.length) { plan.timeline = { ops: timeline }; }
 	return plan;
 }
 
@@ -8900,10 +8942,16 @@ $(document).on('change', '#music_video_local_engine', function() {
 	}
 });
 
-// The video pedalboard's controls live in the Audio drawer. A change is saved as
-// the rack's state; Apply re-plans the running picture so the engine draws it
-// (the MSE hello/start carry the ops).
-$(document).on('change input', '#music_video_fx [data-fx-op]', function() {
+// The video pedalboard's controls live in the Audio drawer. A control's
+// `change` (a toggle, a selection, or a number left) applies the rack at once;
+// a keystroke only records the value, so a number is not replanned per digit.
+// Apply re-sends the whole rack. The MSE hello/start carry the ops.
+$(document).on('change', '#music_video_fx [data-fx-op]', function() {
+	musicVideoFxRead();
+	musicVideoSave();
+	musicVideoEngineReplan();
+});
+$(document).on('input', '#music_video_fx [data-fx-op]', function() {
 	musicVideoFxRead();
 	musicVideoSave();
 });
