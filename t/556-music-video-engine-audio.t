@@ -68,14 +68,24 @@ like($js, qr/if \(musicVideoPrimary\(\)\) \{ return music_video_mse\.overlay; \}
 
 # --- the probe decision -----------------------------------------------------
 like($js, qr/var has_audio = !!d\.audio_codec;/, 'the probe reads the source audio');
-like($js, qr/var browser_av = container_ok && \(!has_audio \|\| audio_ok\);/,
-	'a silent file needs no audio codec to be browser-playable');
-like($js, qr/var browser_ok = video_ok && browser_av;/, 'the browser keeps a file it plays whole');
-like($js, qr/if \(browser_ok\) \{ musicVideoMseStop\(\); return; \}/,
+like($js, qr/function musicVideoMseCodecOf/, 'a helper reads a codec out of a probe MIME');
+ok(index($js, 'var full_mime = (d.container_mime && vcodec)') >= 0,
+	'the probe builds the combined video+audio MIME');
+ok(index($js, 'var full_play = !!(') >= 0,
+	'the browser is asked whether it plays the file whole');
+ok(index($js, "v.canPlayType(full_mime) !== ''") >= 0,
+	'full_play is canPlayType on the combined MIME');
+ok(index($js, 'var browser_av = !full_play && demuxable && audio_ok;') >= 0,
+	'only a demuxable container with playable audio takes the muted picture');
+ok(index($js, 'var demuxable = /^(?:mp4|webm|mov)$/i.test') >= 0,
+	'the demuxable set is mp4, webm and mov only');
+like($js, qr/if \(full_play\) \{ musicVideoMseStop\(\); return; \}/,
 	'Compatibility keeps the browser for a whole-playable file');
 like($js, qr/m\.primary = true;/, 'an engine-audio file makes the overlay primary');
 like($js, qr/if \(browser_av\) \{ m\.primary = false; musicVideoMseRequestStart\(\); return; \}/,
-	'HEVC and engine H.264 keep a muted overlay with #video sound');
+	'HEVC keeps a muted overlay with #video sound');
+like($js, qr/if \(full_play \|\| browser_av\) \{ m\.primary = false; musicVideoMseRequestStart\(\); return; \}/,
+	'Engine keeps the browser sound where it can play the file');
 
 # --- the transport ----------------------------------------------------------
 like($js, qr/var el = \(typeof musicVideoClockEl == 'function'\) \? \(musicVideoClockEl\(\) \|\| tree\.sound\) : tree\.sound;/,
@@ -98,6 +108,7 @@ like($music, qr/for my \$bin \( qw\/ffmpeg ffprobe\/ \)/, 'and both ffmpeg and f
 like($music, qr/if \(\$music_engine_ready\) \{ \$playable_suffix\{\$_\} = 1 for qw\/avi mpg mpeg mkv\/; \}/,
 	'the engine-only suffixes are listed only when ready');
 like($js, qr/function musicEngineOnlyFile\(name\)/, 'the client knows the engine-only suffixes');
+ok(index($js, 'return /\.(?:avi|mpg|mpeg)$/i.test') >= 0, 'AVI and MPEG are engine-only; Matroska is not');
 like($js, qr/function musicEngineRowsApply\(\)/, 'and can hide their rows');
 like($js, qr/var hide = \(music_video\.local_engine \|\| 'compat'\) == 'browser';/,
 	'the rows are hidden while the selector is Browser');
@@ -110,9 +121,11 @@ like($js, qr/if \(!musicEngineOnlyFile\(tree\.songs\[0\]\.file\)\) \{/,
 # --- the help ---------------------------------------------------------------
 like($help, qr/is played by the video engine when this machine can serve its audio path/,
 	'the help says the engine now carries the sound');
-like($help, qr/Browser never starts the engine and keeps picture and sound in the browser, and hides those engine-only files/,
-	'the help says Browser hides the engine-only files');
-like($help, qr/Subtitles are left out for them because the browser cannot read their text track/,
+like($help, qr/Browser never starts the engine and keeps picture and sound in the browser, and hides AVI and MPEG files/,
+	'the help says Browser hides AVI and MPEG files');
+like($help, qr/Matroska stays listed because the browser may play it/,
+	'the help keeps Matroska on the browser');
+like($help, qr/Subtitles are left out for the engine-only containers because the browser cannot read their text track/,
 	'the help names the subtitle omission');
 
 done_testing();
