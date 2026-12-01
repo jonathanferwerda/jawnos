@@ -1398,6 +1398,12 @@ like($emerge, qr/var app_colour = jawnosWindowEmergeAppColour\(origin\.app\);\s*
 	'and its title bar is repainted from the live app colour');
 like($emerge, qr/requestIdleCallback\(drafted, \{ timeout: 1200 \}\)/,
 	'the copy is taken once the desk is idle, not in the open\'s last frame');
+like($emerge, qr/var load = function \(\) \{\s*if \(started\) \{ return; \}\s*started = true;\s*try \{ jawnosEmergePreviewLoad\(\); \}/s,
+	'the stored pictures are read as soon as the part is parsed');
+like($emerge, qr/if \(document\.body\) \{ load\(\); \}/,
+	'without waiting for an idle callback a version-bump reload would outlast');
+like($emerge, qr/document\.addEventListener\('DOMContentLoaded', function \(\) \{\s*load\(\),?/s,
+	'and the DOM-ready path only starts it if the body was not there yet');
 
 # --- a prediction never wears the previous theme ------------------------------
 like($store, qr/function jawnosWindowsThemeNow\(\)/,
