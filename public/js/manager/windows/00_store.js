@@ -262,6 +262,22 @@ function jawnosWindowsWipe(db) {
 	});
 }
 
+// An empty person label (a ticket or desktop load that names no session) is the
+// same machine's own store, not another session. The desktop's label flips
+// between '' and 'desktop', and every flip used to wipe the predictions. Two
+// different non-empty labels are still different people, and a different
+// machine is still refused.
+function jawnosWindowsScopeCompatible(old_scope, new_scope) {
+	var a = String(old_scope || '');
+	var b = String(new_scope || '');
+	if (a === b) { return true; }
+	var pa = a.split('|');
+	var pb = b.split('|');
+	if (pa.length < 2 || pb.length < 2) { return false; }
+	if (String(pa[0]) !== String(pb[0])) { return false; }
+	return !String(pa[1] || '').length || !String(pb[1] || '').length;
+}
+
 // The key is made once per scope and kept in the same database. It is not
 // extractable, so a copied database yields nothing without this profile's key.
 function jawnosWindowsReady() {
@@ -279,9 +295,12 @@ function jawnosWindowsReady() {
 		return jawnosWindowsMetaGet(db).then(function (meta) {
 			return jawnosWindowsKeyGet(db).then(function (key) {
 				var scope = jawnosWindowsScope();
-				if (key && meta && meta.scope === scope && meta.v === JAWNOS_WINDOWS_VERSION) {
+				if (key && meta && jawnosWindowsScopeCompatible(meta.scope, scope) && meta.v === JAWNOS_WINDOWS_VERSION) {
 					jawnosWindowsKeyCache = key;
-					jawnosWindowsDiag('ready scope=' + scope + ' key=yes');
+					if (String(meta.scope) !== String(scope)) {
+						jawnosWindowsMetaPut(db, { scope: scope, v: JAWNOS_WINDOWS_VERSION }).then(null, function () {});
+					}
+					jawnosWindowsDiag('ready scope=' + scope + ' key=yes restamp=' + (String(meta.scope) !== String(scope) ? 'yes' : 'no'));
 					return key;
 				}
 				// no key, or one for another machine or person: the old ciphertext
