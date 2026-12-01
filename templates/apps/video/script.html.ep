@@ -139,9 +139,15 @@
 					var bar_node = document.getElementById(bar_miss + '_position');
 					var bar_scrubbing = bar_node && bar_node.jawnosScrubbing;
 					var bar_focused = bar_node && bar_node === document.activeElement;
+					// The engine-primary overlay is the media element; #video is parked with
+					// no duration or clock there, so the bar reads the overlay.
+					var bar_clock = (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) || v;
+					// A live MSE stream's own duration is Infinity; the probe knows the
+					// file's length, so the bar uses musicVideoDuration.
+					var bar_dur = (typeof musicVideoDuration == 'function') ? musicVideoDuration() : (bar_clock.duration || 0);
 					if (!bar_scrubbing) {
-						if (!bar_focused) { $('#' + bar_miss + '_position').val(v.duration ? v.currentTime / v.duration * 100 : 0); }
-						$('#<%= $id %>_time_display').text(numeral(v.currentTime).format('00:00:00'));
+						if (!bar_focused) { $('#' + bar_miss + '_position').val(bar_dur ? bar_clock.currentTime / bar_dur * 100 : 0); }
+						$('#<%= $id %>_time_display').text(numeral(bar_clock.currentTime).format('00:00:00'));
 					}
 					<% if ($source eq 'music') { %>
 					// the title is placed and wrapped by its own css now; sizing it here
@@ -699,8 +705,12 @@
 					duration = (typeof music_remote_state === 'object' && parseFloat(music_remote_state.duration)) || 0;
 				}
 				else {
-					var s = document.getElementById('<%= $id %>');
-					if (s && isFinite(s.duration)) { duration = s.duration; }
+					// the overlay when the engine is primary; #video has no duration for
+					// an engine-only file. Elsewhere #video is the media element. A live
+					// MSE stream reports Infinity, so the probe's duration is the truth.
+					var s = (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) || document.getElementById('<%= $id %>');
+					duration = (typeof musicVideoDuration == 'function' && musicVideoDuration())
+						|| (s && isFinite(s.duration) ? s.duration : 0);
 				}
 				if (!duration) { return; }
 				var text = (typeof numeral === 'function') ? numeral(duration * percent / 100).format('00:00:00') : '';
@@ -730,9 +740,15 @@
 					if (typeof musicRemoteSeekPercent === 'function') { musicRemoteSeekPercent(percent); }
 					return;
 				}
-				var v = document.getElementById('<%= $id %>');
-				if (v && isFinite(v.duration) && v.duration) {
-					v.currentTime = (v.duration * (percent / 100));
+				// Drive whichever element is playing: the overlay when the engine is
+				// primary (#video is parked with no source there), else #video. The
+				// length comes from musicVideoDuration: a live MSE stream's own
+				// duration is Infinity, so the probe's duration is used.
+				var v = (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) || document.getElementById('<%= $id %>');
+				var dur = (typeof musicVideoDuration == 'function' && musicVideoDuration())
+					|| (v && isFinite(v.duration) ? v.duration : 0);
+				if (v && dur) {
+					v.currentTime = (dur * (percent / 100));
 				}
 			}
 			function <%= $miss %>SeekRelease(el) {
@@ -826,7 +842,9 @@
 			function <%= $miss %>SeekPreviewShow(time) {
 				var p = <%= $miss %>SeekPreview;
 				var main = document.getElementById('<%= $id %>');
-				var src = main && (main.currentSrc || main.getAttribute('src')) || '';
+				// #video has no src in the engine-primary path; mediaMaker keeps the
+				// /play URL on the element for exactly this preview.
+				var src = main && (main.preview_src || main.currentSrc || main.getAttribute('src')) || '';
 				clearTimeout(p.hideTimer);
 				p.hideTimer = 0;
 				p.visible = true;
@@ -929,7 +947,11 @@
 				var remote_duration = (remote_target && typeof music_remote_state === 'object' && parseFloat(music_remote_state.duration)) || 0;
 				var is_video = remote_target ? (remote_type === 'video') : (vid.attr('type') == 'video');
 				if (is_video) {
-					var time = ((remote_target ? remote_duration : v.duration) * (x / width));
+					// A live MSE stream's own duration is Infinity; musicVideoDuration
+					// gives the probe's length for the engine-primary path.
+					var local_duration = (typeof musicVideoDuration == 'function' && musicVideoDuration())
+						|| (isFinite(v.duration) ? v.duration : 0);
+					var time = ((remote_target ? remote_duration : local_duration) * (x / width));
 					$('#<%= $miss %>_position_preview_info').text(numeral(time).format('00:00:00')).show();
 					if (remote_target) {
 						var remote_bucket = Math.max(0, Math.round(time));
@@ -958,7 +980,11 @@
 					}
 					var instant = false;
 <% if ($source eq 'music') { %>
-					instant = <%= $miss %>SeekPreviewShow(time);
+					// An engine-only picture has no browser-decodable copy, so a hidden
+					// <video> would load it and fail; ask the server for the frame instead.
+					if (!(typeof musicVideoPrimary == 'function' && musicVideoPrimary())) {
+						instant = <%= $miss %>SeekPreviewShow(time);
+					}
 <% } %>
 					if (instant) { return; }
 					// A whole-second bucket: the server runs ffmpeg for every position it
@@ -973,8 +999,10 @@
 					// no finite duration. Either one used to request
 					// /&thumb=ya&position=NaN - the home page, once per hover - and
 					// a screenful of hovers held the workers.
-					var previewSrc = v.currentSrc || v.src || '';
-					if (!previewSrc || previewSrc.indexOf('/file_open?') < 0 || !isFinite(bucket)) { return; }
+					// mediaMaker stashes the /play URL for the engine-primary path where
+					// #video has no src; both /play and /file_open answer &thumb=ya.
+					var previewSrc = v.preview_src || v.currentSrc || v.src || '';
+					if (!previewSrc || !/^\/(?:play|file_open)\?/.test(previewSrc) || !isFinite(bucket)) { return; }
 					var previewKey = previewSrc + '#' + bucket;
 					var paintPreview = function() {
 						if (v.lastPositionPreviewKey !== previewKey) {

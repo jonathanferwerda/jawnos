@@ -216,6 +216,50 @@
 	</div>
 </div>
 <div class="music_cfg_section">
+	<h4 class="music_cfg_heading" hint="<%= &subs::ui('Crop, scale and rotate the picture, and timeline effects the video engine draws') %>"><%= &subs::ui('Video pedalboard') %></h4>
+	<div id="music_video_fx">
+		<% foreach my $op (qw/crop scale rotate freeze crossfade wipe/) { %>
+		<div class="music_cfg_field music_cfg_field_wide">
+			<label class="music_cfg_label" for="music_video_fx_<%= $op %>_enabled" hint="<%= &subs::ui('Enable this effect') %>">
+				<input type="checkbox" id="music_video_fx_<%= $op %>_enabled" data-fx-op="<%= $op %>"> <%= &subs::ui($op) %>
+			</label>
+			<div class="music_sync_row">
+			<% if ($op eq 'crop') { %>
+				<input type="number" id="music_video_fx_crop_x" data-fx-op="crop" min="0" max="16384" step="1" value="0" hint="x">
+				<input type="number" id="music_video_fx_crop_y" data-fx-op="crop" min="0" max="16384" step="1" value="0" hint="y">
+				<input type="number" id="music_video_fx_crop_width" data-fx-op="crop" min="1" max="16384" step="1" value="640" hint="width">
+				<input type="number" id="music_video_fx_crop_height" data-fx-op="crop" min="1" max="16384" step="1" value="360" hint="height">
+			<% } elsif ($op eq 'scale') { %>
+				<input type="number" id="music_video_fx_scale_width" data-fx-op="scale" min="1" max="16384" step="1" value="1280" hint="width">
+				<input type="number" id="music_video_fx_scale_height" data-fx-op="scale" min="1" max="16384" step="1" value="720" hint="height">
+				<select id="music_video_fx_scale_mode" data-fx-op="scale" hint="<%= &subs::ui('How the picture fills the frame') %>">
+					<option value="fit">fit</option>
+					<option value="fill">fill</option>
+					<option value="stretch">stretch</option>
+				</select>
+			<% } elsif ($op eq 'rotate') { %>
+				<input type="number" id="music_video_fx_rotate_turns" data-fx-op="rotate" min="0" max="3" step="1" value="0" hint="<%= &subs::ui('Quarter turns') %>">
+			<% } elsif ($op eq 'freeze') { %>
+				<input type="number" id="music_video_fx_freeze_frames" data-fx-op="freeze" min="0" max="3600" step="1" value="3" hint="<%= &subs::ui('Frames') %>">
+			<% } elsif ($op eq 'crossfade') { %>
+				<input type="number" id="music_video_fx_crossfade_duration" data-fx-op="crossfade" min="0" max="3600" step="1" value="12" hint="<%= &subs::ui('Frames') %>">
+			<% } elsif ($op eq 'wipe') { %>
+				<select id="music_video_fx_wipe_direction" data-fx-op="wipe" hint="<%= &subs::ui('Direction') %>">
+					<option value="left">left</option>
+					<option value="right">right</option>
+					<option value="up">up</option>
+					<option value="down">down</option>
+				</select>
+				<input type="number" id="music_video_fx_wipe_feather" data-fx-op="wipe" min="0" max="1024" step="1" value="4" hint="<%= &subs::ui('Feather') %>">
+				<input type="number" id="music_video_fx_wipe_duration" data-fx-op="wipe" min="0" max="3600" step="1" value="12" hint="<%= &subs::ui('Frames') %>">
+			<% } %>
+			</div>
+		</div>
+		<% } %>
+		<button type="button" id="music_video_fx_apply" class="hover" hint="<%= &subs::ui('Apply the video pedalboard to the picture') %>"><%= &subs::ui('Apply') %></button>
+	</div>
+</div>
+<div class="music_cfg_section">
 	<h4 class="music_cfg_heading"><%= &subs::lang('music.equalizer') %></h4>
 	<div id="music_equalizer" preset="<%= $eq->{'preset'} || 'flat' %>">
 		<div id="music_eq_presets" class="music_eq_presets">

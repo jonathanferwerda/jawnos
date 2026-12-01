@@ -44,7 +44,7 @@ like($script, qr/vidOn\('change', '#<%= \$miss %>_position'[\s\S]*?<%= \$miss %>
 	'a keyboard change commits too');
 like($script, qr/vidOn\('input', '#<%= \$miss %>_position'[\s\S]*?if \(!this\.jawnosScrubbing\) \{ <%= \$miss %>SeekCommit\(this\); \}/,
 	'and a keyboard input step commits, but a drag does not');
-like($script, qr/v\.currentTime = \(v\.duration \* \(percent \/ 100\)\);/,
+like($script, qr/v\.currentTime = \(dur \* \(percent \/ 100\)\);/,
 	'the commit moves the element to the dragged position');
 like($script, qr/<%= \$miss %>SeekClock\(this\);/,
 	'the readout follows the finger during the drag');

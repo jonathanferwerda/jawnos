@@ -1,0 +1,93 @@
+# tests-for: public/js/music.js templates/apps/video/script.html.ep templates/apps/music/audio.html.ep templates/apps/music/music.html.ep
+# covers:    The engine-primary overlay (AVI/general MKV/MPG): the play button
+#            mirrors the overlay's own play/pause so it no longer needs two
+#            presses; the seek bar, its clock and its hover preview read and
+#            drive the overlay clock, and the preview falls back to the server's
+#            ffmpeg frame for a container the browser cannot decode; the
+#            overlay's sound is routed through the shared Web Audio chain
+#            (equalizer/normalization/Me level); and the Studio-style video FX
+#            plan (geometry/timeline) rides the MSE hello and start from the
+#            Music `video` setting's `fx` rack. Static checks; the MSE wire
+#            itself is exercised in t/535 and the route merge in t/534.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+
+my $root   = "$FindBin::Bin/..";
+my $js     = read_file("$root/public/js/music.js");
+my $script = read_file("$root/templates/apps/video/script.html.ep");
+my $audio  = read_file("$root/templates/apps/music/audio.html.ep");
+my $music  = read_file("$root/templates/apps/music/music.html.ep");
+
+# --- the play button tells the truth in the engine-primary path -------------
+like($js, qr/function musicVideoPlayGlyph\(playing\)/, 'the overlay has a play-glyph helper');
+like($js, qr/musicVideoPlayGlyph\(true\)/, 'the overlay play event shows pause');
+like($js, qr/musicVideoPlayGlyph\(false\)/, 'the overlay pause event shows play');
+like($js, qr/playing \? jawnosPauseIcon\(\) : jawnosPlayIcon\(\)/,
+	'the glyph picks the pause/play icon from the overlay state');
+like($js, qr/oh\.play = function\(\)[\s\S]*?musicVideoPlayGlyph\(true\)/,
+	'oh.play mirrors a playing overlay onto the button');
+like($js, qr/oh\.pause = function\(\)[\s\S]*?musicVideoPlayGlyph\(false\)/,
+	'oh.pause mirrors a paused overlay onto the button');
+
+# --- the seek bar and its clock read the overlay ----------------------------
+like($js, qr/tree\.sound\.preview_src = url;/,
+	'mediaMaker keeps the /play URL on the parked element for the preview');
+like($script, qr/var bar_clock = \(typeof musicVideoClockEl == 'function' && musicVideoClockEl\(\)\) \|\| v;/,
+	'the player tick reads the clock element for the bar and time');
+like($script, qr/var s = \(typeof musicVideoClockEl == 'function' && musicVideoClockEl\(\)\)/,
+	'the seek clock reads the clock element duration');
+like($script, qr/var v = \(typeof musicVideoClockEl == 'function' && musicVideoClockEl\(\)\) \|\| document\.getElementById/,
+	'the seek commit drives the clock element');
+like($js, qr/function musicVideoDuration\(\)/, 'a duration helper backs a live MSE stream');
+like($js, qr/m\.probe\.duration/, 'the duration falls back to the probe for an engine-primary file');
+like($script, qr/typeof musicVideoDuration == 'function' && musicVideoDuration\(\)/,
+	'the seek, the bar and the hover use the duration helper');
+like($script, qr/var bar_dur = \(typeof musicVideoDuration/, 'the player tick uses the duration helper');
+like($js, qr/\.\(\?:avi\|mpg\|mpeg\|ts\|m2ts\|mts\|flv\|asf\|wmv\|ogv\|m2v\|vob\)\$/,
+	'the new engine-only containers are blanked off #video before the probe');
+
+# --- the hover preview falls back to the server frame -----------------------
+like($script, qr/main\.preview_src \|\| main\.currentSrc/,
+	'the instant preview reads the stashed /play URL');
+like($script, qr/v\.preview_src \|\| v\.currentSrc/,
+	'the server-frame fallback reads the stashed /play URL');
+like($script, qr/\(\?:play\|file_open\)/,
+	'the fallback accepts both /play and /file_open for a frame');
+like($script, qr/typeof musicVideoPrimary == 'function' && musicVideoPrimary\(\)/,
+	'an engine-primary picture skips the browser hidden-copy preview');
+
+# --- the overlay through the shared Web Audio chain -------------------------
+like($js, qr/function musicVideoGraphAttach\(\)/, 'the overlay attach helper is defined');
+like($js, qr/createMediaElementSource\(o\)/, 'the overlay is captured as its own source');
+like($js, qr/overlaySource\.connect\(g\.compressor\)/, 'the overlay joins the shared chain');
+like($js, qr/function musicVideoGraphDetach\(\)/, 'the overlay source has a release helper');
+like($js, qr/musicVisual\.overlaySource && musicVisual\.overlayEl === primaryEl/,
+	'the volume apply uses the graph level once the overlay is captured');
+like($js, qr/overlaySource: null,/, 'the overlay source is tracked on the graph state');
+like($js, qr/typeof musicVideoGraphDetach == 'function'[\s\S]*?musicVideoGraphDetach\(\)/,
+	'a stopped run releases the overlay source');
+
+# --- the video pedalboard rides the hello and the start ---------------------
+like($js, qr/function musicVideoFxPlan\(\)/, 'the FX plan builder is defined');
+like($js, qr/plan\.geometry = \{ ops: geometry \}/, 'enabled geometry ops are emitted');
+like($js, qr/plan\.timeline = \{ ops: timeline \}/, 'enabled timeline ops are emitted');
+like($js, qr/var hello_fx = musicVideoFxPlan\(\);/,
+	'the MSE hello carries the FX plan');
+like($js, qr/musicVideoMseControl\('start', fx\)/,
+	'the MSE start control carries the FX plan');
+like($js, qr/fx: music_video\.fx \|\| musicVideoFxClamp\(\{\}\)/,
+	'the video setting saves the FX rack');
+like($js, qr/musicVideoFxClamp\(fx \|\| \{\}\)/, 'the saved rack is clamped on read');
+like($audio, qr/id="music_video_fx"/, 'the Audio drawer renders the FX rack');
+like($audio, qr/id="music_video_fx_apply"/, 'the drawer has an Apply control');
+like($audio, qr/data-fx-op="/, 'the rack inputs are tagged for the delegated handler');
+like($music, qr/fx="<%= encode_json\(/, 'the Music window ships the FX rack to the client');
+
+done_testing();

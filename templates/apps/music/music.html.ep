@@ -31,7 +31,8 @@
 		me="<%= ((defined $mvo_data->{'me'} && $mvo_data->{'me'} eq 'off') ? 'off' : 'on') %>"
 		fps="<%= $video->{'fps'} || 24 %>"
 		remote_engine="<%= $video->{'remote_engine'} ? 1 : 0 %>"
-		local_engine="<%= $video_local_engine %>"></div>
+		local_engine="<%= $video_local_engine %>"
+		fx="<%= encode_json($video->{'fx'} || {}) %>"></div>
 	<div id="interface" class="theme_surface" style="position:absolute;top:0px;background-color:<%= $background_colour %>; width:100%;	<% unless ($window_maker ne 'yes') { %>position:sticky;<% } %>">
 
 		<div id="audio_controls">
