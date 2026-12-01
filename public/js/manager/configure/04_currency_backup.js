@@ -559,19 +559,18 @@ $(document).on('click', '.vacuum_app', function() {
 
 // Deleting a whole app takes every record, setting and piece of stock with it and
 // rides to every machine. It lives here, not in the appointment editor, and the
-// person has to type the app's own name before it runs.
+// person has to type "delete" before it runs.
 $(document).on('click', '.delete_whole_app', function() {
 	var app = $(this).attr('app');
-	jawnosPrompt('Delete the app "' + app + '"?\n\nThis removes every record, setting and piece of stock in it, and the deletion is copied to every machine.\n\nType the app\'s name to confirm:', '', function (typed) {
-		var normal = (typed || '').trim().toLowerCase().replace(/\s+/g, '_');
-		if (normal !== app) {
-			jawnosAlertText('The name did not match. Nothing was deleted.');
+	jawnosPrompt('Delete the app "' + app + '"?\n\nThis removes every record, setting and piece of stock in it, and the deletion is copied to every machine.\n\nType delete to confirm:', '', function (typed) {
+		if ((typed || '').trim().toLowerCase() !== 'delete') {
+			jawnosAlertText('Type delete to confirm. Nothing was deleted.');
 			return;
 		}
 		$.ajax({
 			url: '/manager/delete_whole_app',
 			type: 'POST',
-			data: { app: app, confirm_name: app, timestamp: Date.now(), server_time: Date.now() },
+			data: { app: app, confirm_name: 'delete', timestamp: Date.now(), server_time: Date.now() },
 			success: function() {
 				$('.app_block[app="' + app + '"]').remove();
 				$('.appointment_configuration_cell[app="' + app + '"]').remove();
