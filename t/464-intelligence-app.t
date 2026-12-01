@@ -383,6 +383,7 @@ subs::preload($_) for qw(
 	like($cost, qr/\@provider_order/, 'the provider options are ordered');
 	like($cost, qr/selected/, 'and the remembered account is selected');
 	like($cost, qr/intelligence_ollama_source/, 'the Ollama row carries the local or cloud source picker');
+	like($cost, qr/ai_ollama_balance_source\(\$balance_report\)/, 'the source picker follows the choice carried on the reading');
 	like($cost, qr/option value="cloud"/, 'the picker offers the ollama.com balance');
 	like($cost, qr/balance_last_known/, 'a balance that could not be read is marked as the last known one');
 	like($cost, qr/\$b->\{'stale'\}/, 'the table reads the stale flag the capture leaves');

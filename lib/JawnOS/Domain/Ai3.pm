@@ -176,16 +176,57 @@ sub ai_balance_report {
 }
 
 # Where the Cost pill reads Ollama: its local daemon (which keeps no balance) or
-# the ollama.com account. It is one choice for the house, stored on the shared
-# row so a laptop, phone or tablet opens the same view. A select writes its value
-# JSON-quoted, so those quotes are stripped here rather than at every reader.
-sub ai_ollama_balance_source {
+# the ollama.com account. It is one choice for the house. A select writes its
+# value JSON-quoted, so those quotes are stripped once here rather than at every
+# reader. Returns '' when this machine has no explicit choice of its own.
+sub ai_ollama_source_explicit {
 	my $raw = &subs::setting_grabber({ app => '__president', setting => 'ai_ollama_source', device => 'all' });
-	return 'local' unless defined $raw && length $raw;
+	return '' unless defined $raw && length $raw;
 	$raw =~ s/^\s*"(.*)"\s*$/$1/s;
 	$raw = lc $raw;
 	return 'cloud' if $raw eq 'cloud' || $raw eq 'ollama.com' || $raw eq 'remote';
 	return 'local';
+}
+
+# The Ollama source to read. An explicit house choice on this machine wins. When
+# this machine never touched the dropdown it has no row of its own, and the
+# settings table can lag for hours; the elected balance reader then fell back to
+# local and stopped reading ollama.com even though a person had chosen cloud on
+# another machine. The choice is carried on the shared reading too (see
+# ai_balance_source_publish), and the reading syncs every few minutes, so follow
+# what it holds before defaulting to local.
+sub ai_ollama_balance_source {
+	my ($report) = @_;
+	my $explicit = &ai_ollama_source_explicit();
+	return $explicit if length $explicit;
+	$report = &ai_balance_report() unless ref $report eq 'HASH';
+	my $synced = (ref $report eq 'HASH') ? ($report->{'ollama_source'} // '') : '';
+	return 'cloud' if $synced eq 'cloud';
+	return 'local';
+}
+
+# A machine that holds an explicit house choice writes it onto the shared balance
+# reading. The reading syncs every few minutes, unlike the settings table, so this
+# is how the elected reader - on a machine that never touched the dropdown -
+# learns the source a person chose elsewhere. One statement sets only that key,
+# only when it differs, so the rows and history the reader wrote are untouched.
+# Returns 1 when it ran the update.
+sub ai_balance_source_publish {
+	my $choice = &ai_ollama_source_explicit();
+	return 0 unless length $choice;
+	my $now = &subs::rightNow();
+	my $result = eval {
+		&subs::db_query(
+			"update ai_balance_reading"
+			. " set data = json_set(data, '\$.ollama_source', ?), server_time = ?, timestamp = ?"
+			. " where uuid = 'ai_balance_reading'"
+			. " and json_valid(data)"
+			. " and (json_extract(data, '\$.ollama_source') is null"
+			. " or json_extract(data, '\$.ollama_source') <> ?)",
+			$choice, $now, $now, $choice
+		);
+	};
+	return defined $result ? 1 : 0;
 }
 
 # The balance document from ollama.com's GET /api/balance, as a Cost row. A
@@ -399,7 +440,14 @@ sub ai_balance_capture {
 	# Ollama: its local daemon keeps no balance, but the cloud plan publishes one.
 	# The Cost pill's Ollama picker decides which is meant; local stays the
 	# default so no key leaves the house unless a person asks for the cloud read.
-	my $ollama_source = &ai_ollama_balance_source();
+	# The source is stamped on the reading only when this machine has an explicit
+	# choice or the reading already carries one, so a reader that never touched the
+	# dropdown cannot overwrite another machine's choice with a bare default.
+	my $ollama_explicit = &ai_ollama_source_explicit();
+	my $ollama_prev = (ref $cur eq 'HASH' && defined $cur->{'ollama_source'}) ? $cur->{'ollama_source'} : '';
+	my $ollama_source = length $ollama_explicit ? $ollama_explicit
+		: ($ollama_prev eq 'cloud' ? 'cloud' : 'local');
+	my $ollama_stamp = (length $ollama_explicit || $ollama_prev =~ /^(?:cloud|local)$/) ? $ollama_source : '';
 	if ($ollama_source eq 'cloud') {
 		my $key = $secret->($settings->{'ollama_key'});
 		my $row = { available => undef, currency => 'USD', note => 'no key' };
@@ -498,6 +546,7 @@ sub ai_balance_capture {
 	# sample at this instant.
 	&ai_balance_fill_last_known($rows, $history);
 	my $report = { at => $now, rows => $rows, history => $history };
+	$report->{'ollama_source'} = $ollama_stamp if length $ollama_stamp;
 	# Update the one row in place and insert only when there is none, like
 	# cache_set: an update is one atomic statement, so a crash leaves either the
 	# old reading or the new one, never neither.
@@ -528,6 +577,11 @@ sub ai_balance_capture {
 # and no machine reads, so a missing elector never fans the reads back out to
 # every peer. A peer that is not the reader returns 0 without a network call.
 sub ai_balance_refresh {
+	# Publish an explicit Ollama-source choice onto the shared reading before
+	# deciding who reads, so a choice made on a machine that is not the reader
+	# still reaches it. The settings table syncs slowly; the reading does not, and
+	# ai_ollama_balance_source follows what the reading carries.
+	eval { &ai_balance_source_publish() };
 	my $reader = eval { &crew::elect('ai.balance', live_ms => 8 * 60 * 1000) };
 	return 0 unless defined $reader && $reader eq (&subs::ai_house_me() // '');
 	my $cur = &ai_balance_report();
