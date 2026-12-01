@@ -187,6 +187,19 @@ Close codes: `1000` normal, `1008` auth/version/policy, `1011` internal.
   MUST have a local stop that works without the viewer. Consent (who accepted,
   and the House's accept/decline) is the session flow outside this wire
   protocol.
+- The Windows endpoint implements that customer side (`remote/agent/src/consent.rs`,
+  `remote/agent/src/ui.rs`): before the room is dialled, a native message box
+  asks "Allow <house> to view and control this screen?" (Allow/Deny), naming the
+  House from the room URL's handle and the room from the URL path. Deny exits
+  cleanly without connecting, answering an offer, or capturing. Allow joins, and
+  the switch `hello`'s verified `subject` upgrades the name in a small
+  always-on-top indicator with a Stop button;
+  Stop tells the viewer `{"type":"stop"}`, closes the data channel and the room
+  with `bye` and close `1000`, releases any held input, stops capture and exits.
+  Closing the indicator is the same stop. The room pass is never shown and
+  never named in a window. `--consent=none` (`--headless`) joins without asking,
+  for tests and automation; the prompt is refused off Windows rather than
+  skipped silently.
 - The agent SHOULD stop injecting while the local person is using the pointer
   or keyboard, as the house's `local_input_at` rule already does; that is agent
   policy, not something the wire can enforce.

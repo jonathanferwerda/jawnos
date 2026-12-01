@@ -34,6 +34,7 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use crate::capture::{self, CaptureConfig, CapturedFrame};
+use crate::consent::{self, ConsentMode, LOCAL_STOP_REASON, LocalSession};
 use crate::protocol::{
     AgentInfo, BatchError, Hello, InputEvent, MAX_PICTURE_BYTES, Screen, build_frame,
     looks_like_jpeg, parse_batch,
@@ -129,20 +130,37 @@ enum Incoming {
     Frame(Option<CapturedFrame>),
     Stats,
     Keepalive,
+    /// The customer pressed Stop (or closed the indicator) on this machine.
+    LocalStop,
 }
 
 /// Join one switch room and run the contract over its data path.
+///
+/// `consent` decides whether the local person is asked before an offer is
+/// answered or capture starts; `LocalSession` also owns the visible indicator
+/// and the Stop button that ends this end of the session.
 pub async fn run(
     url: String,
     grant: String,
     jpeg: Option<PathBuf>,
     stun: &[String],
     turn_options: &webrtc::TurnOptions,
+    consent_mode: ConsentMode,
 ) -> Result<(), String> {
     #[cfg(windows)]
     crate::windows::make_dpi_aware();
     require_tls_for_remote(&url)?;
     let target = with_grant(&url, &grant);
+
+    // §7: ask before dialing, so a Deny never joins the room at all. The
+    // question names the room URL's handle and room — the switch's verified
+    // `subject` is not known until the room hello, and the indicator below
+    // upgrades to it. The query (the pass) is never read.
+    let asked = consent::session_name(&url, None, None, None);
+    if !LocalSession::ask(consent_mode, &asked)? {
+        eprintln!("remote-agent: the local person declined the session; nothing was shared");
+        return Ok(());
+    }
 
     let started = Instant::now();
     let (mut socket, _response) = tokio::time::timeout(
@@ -164,6 +182,11 @@ pub async fn run(
         hello.media.as_deref().unwrap_or("unknown"),
         hello.data
     );
+
+    // The indicator is up as soon as the room is joined, and its name now
+    // carries the switch's verified subject when the hello has one.
+    let name = consent::session_name(&url, None, None, hello.subject.as_deref());
+    let mut local = LocalSession::indicator(consent_mode, &name)?;
 
     let ice_servers = webrtc::ice_servers(&hello.ice_servers, stun);
     let mut injector = Injector::new();
@@ -240,6 +263,7 @@ pub async fn run(
                         frame = capture::newest_frame(stream.capture.frames()) => Incoming::Frame(frame),
                         _ = tokio::time::sleep(keepalive_wait(next_keepalive, Instant::now())) => Incoming::Keepalive,
                         _ = tokio::time::sleep(stats_wait) => Incoming::Stats,
+                        _ = local.wait_stop() => Incoming::LocalStop,
                     }
                 }
                 None => tokio::select! {
@@ -251,15 +275,29 @@ pub async fn run(
                     }
                     event = live.events.recv() => Incoming::Session(event),
                     _ = tokio::time::sleep(keepalive_wait(next_keepalive, Instant::now())) => Incoming::Keepalive,
+                    _ = local.wait_stop() => Incoming::LocalStop,
                 },
             },
             None => tokio::select! {
                 ws = tokio::time::timeout(wait, socket.next()) => Incoming::Ws(ws),
                 _ = tokio::time::sleep(keepalive_wait(next_keepalive, Instant::now())) => Incoming::Keepalive,
+                _ = local.wait_stop() => Incoming::LocalStop,
             },
         };
 
         match incoming {
+            Incoming::LocalStop => {
+                // The customer's own stop: tell the viewer on the contract, then
+                // fall through to the shared cleanup, which closes the data
+                // channel, releases held input, stops capture and sends `bye`.
+                if let Some(session) = live.as_ref() {
+                    let _ = session
+                        .commands
+                        .send(WebRtcCommand::SendJson(br#"{"type":"stop"}"#.to_vec()))
+                        .await;
+                }
+                break LOCAL_STOP_REASON;
+            }
             Incoming::Keepalive => {
                 // A WebSocket Ping is a protocol control frame, not one of the
                 // six relayed kinds, so the switch's socket layer (not its
@@ -385,6 +423,7 @@ pub async fn run(
                                         if let Some(path) = jpeg.as_deref() {
                                             send_picture(&mut socket, path, &from, started).await?;
                                         }
+                                        local.set_connected(true);
                                     }
                                 }
                                 "input" => {
@@ -478,6 +517,7 @@ pub async fn run(
                             "welcome" => {
                                 if !welcomed {
                                     welcomed = true;
+                                    local.set_connected(true);
                                     eprintln!(
                                         "remote-agent: session {} — viewer quality {}, fps {}",
                                         contract["session"].as_str().unwrap_or("?"),
@@ -643,6 +683,9 @@ pub async fn run(
     };
 
     injector.release();
+    // Dropping the capture handle stops WGC and joins the encoder.
+    drop(streaming.take());
+    local.close();
     if let Some(mut session) = live.take() {
         let _ = session.commands.send(WebRtcCommand::Close).await;
         let _ = tokio::time::timeout(Duration::from_secs(2), &mut session.task).await;

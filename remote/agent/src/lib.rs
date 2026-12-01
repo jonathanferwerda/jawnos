@@ -9,6 +9,7 @@
 
 pub mod capture;
 pub mod chunk;
+pub mod consent;
 pub mod inject;
 pub mod keys;
 pub mod protocol;
@@ -20,3 +21,7 @@ pub mod webrtc;
 
 #[cfg(windows)]
 pub mod windows;
+
+/// The customer-facing Windows UI (consent and the session indicator).
+#[cfg(windows)]
+pub mod ui;

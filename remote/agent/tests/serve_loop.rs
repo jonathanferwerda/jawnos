@@ -55,6 +55,7 @@ async fn serve_loop_hello_picture_input_stop() {
 
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_remote-agent"))
         .args([
+            "--consent=none",
             "--serve",
             "--url",
             &format!("ws://127.0.0.1:{port}/"),
