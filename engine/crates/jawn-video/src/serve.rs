@@ -31,7 +31,8 @@ use serde_json::{json, Map, Value};
 use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
 use crate::plan::{PlanProblem, PlanRepair};
 use crate::sink::{
-    BroadcastFormat, BroadcastSink, PngFileSink, PreviewSink, RecordSink, Sink, StreamFormat,
+    BroadcastFormat, BroadcastProfile, BroadcastSink, PngFileSink, PreviewSink, RecordSink, Sink,
+    StreamFormat,
     StreamSink,
 };
 use crate::source::{FrameRate, Source, SourceError, SourceInfo, TestPatternSource};
@@ -248,6 +249,8 @@ enum SinkSpec {
         port: u16,
         /// The wire format the viewers receive.
         format: BroadcastFormat,
+        /// The MJPEG encoder's quality profile.
+        profile: BroadcastProfile,
     },
     /// A live H.264 fMP4 (or WebM) stream to one browser; port `0` asks for a
     /// free one.
@@ -275,6 +278,8 @@ struct SinkStatus {
     port: Option<u16>,
     /// The broadcast wire format, for a broadcast.
     format: Option<String>,
+    /// The broadcast quality profile, for a broadcast.
+    profile: Option<BroadcastProfile>,
 }
 
 /// The state a running worker publishes to the control thread.
@@ -317,6 +322,8 @@ struct SharedInner {
     overlay_generation: u64,
     /// A record command waiting for the worker to take it.
     record_command: Option<RecordCommand>,
+    /// A broadcast quality profile waiting for the worker to take it.
+    broadcast_quality: Option<BroadcastProfile>,
     /// The live or most recent recording.
     record: RecordStatus,
 }
@@ -385,6 +392,7 @@ impl Engine {
                     overlay: None,
                     overlay_generation: 0,
                     record_command: None,
+                    broadcast_quality: None,
                     record: RecordStatus::default(),
                 }),
             }),
@@ -489,7 +497,7 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(action) => action,
         None => {
             return error_line(
-                "video needs \"action\": plan, start, stop, switch, seek, clock, overlay, record or status",
+                "video needs \"action\": plan, start, stop, switch, seek, clock, overlay, record, broadcast_quality or status",
             )
         }
     };
@@ -502,9 +510,10 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "clock" => clock_command(engine, object),
         "overlay" => overlay_command(engine, object),
         "record" => record_command(engine, object),
+        "broadcast_quality" => broadcast_quality_command(engine, object),
         "status" => status_command(engine),
         other => error_line(format_args!(
-            "unknown video action {other:?}; expected plan, start, stop, switch, seek, clock, overlay, record or status"
+            "unknown video action {other:?}; expected plan, start, stop, switch, seek, clock, overlay, record, broadcast_quality or status"
         )),
     }
 }
@@ -839,6 +848,13 @@ fn status_command(engine: &Engine) -> String {
             if let Some(format) = &status.format {
                 entry["format"] = json!(format);
             }
+            if let Some(profile) = status.profile {
+                entry["profile"] = json!({
+                    "q": profile.q,
+                    "height": profile.height,
+                    "name": profile.name(),
+                });
+            }
             entry
         })
         .collect();
@@ -878,6 +894,66 @@ fn status_command(engine: &Engine) -> String {
         "overlay": overlay,
         "recording": recording,
         "last_error": &inner.last_error,
+    })
+    .to_string()
+}
+
+/// `{"cmd":"video","action":"broadcast_quality","q":N,"height":H}` (or a
+/// `profile` tier name): change the live MJPEG broadcast encoder's quality
+/// without replanning the program or restarting the decoder.
+///
+/// The worker drops and respawns only the encoder on its next frame; the
+/// listener, the bound port and every viewer stay attached. With no worker the
+/// stored plan is updated so the next start binds the new profile.
+fn broadcast_quality_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
+    let profile = match parse_broadcast_profile(object) {
+        Ok(profile) => profile,
+        Err(message) => return error_line(message),
+    };
+    let has_broadcast = engine
+        .sinks
+        .iter()
+        .any(|sink| matches!(sink, SinkSpec::Broadcast { .. }));
+    if !has_broadcast {
+        return error_line("there is no broadcast sink to set the quality on");
+    }
+
+    for sink in engine.sinks.iter_mut() {
+        if let SinkSpec::Broadcast {
+            profile: stored, ..
+        } = sink
+        {
+            *stored = profile;
+        }
+    }
+    let running = engine.is_running();
+    {
+        let mut inner = lock(&engine.shared);
+        for sink in inner.sinks.iter_mut() {
+            if let SinkSpec::Broadcast {
+                profile: stored, ..
+            } = sink
+            {
+                *stored = profile;
+            }
+        }
+        for status in inner.sink_status.iter_mut() {
+            if status.name == "broadcast" {
+                status.profile = Some(profile);
+            }
+        }
+        if running {
+            inner.broadcast_quality = Some(profile);
+        }
+    }
+    json!({
+        "ok": 1,
+        "broadcast": {
+            "q": profile.q,
+            "height": profile.height,
+            "name": profile.name(),
+        },
+        "queued": running,
     })
     .to_string()
 }
@@ -1517,6 +1593,45 @@ fn parse_wipe_direction(controls: &Map<String, Value>) -> Result<WipeDirection, 
     }
 }
 
+/// Validate a broadcast quality profile. `q` is ffmpeg's `-q:v` (1 best, 31
+/// worst); `height` is an even cap that is never used to upscale.
+fn validate_broadcast_profile(profile: &BroadcastProfile) -> Result<(), String> {
+    if !(1..=31).contains(&profile.q) {
+        return Err("broadcast quality must be 1 (best) to 31 (worst)".to_string());
+    }
+    if profile.height < 2 || profile.height > 4320 || profile.height % 2 != 0 {
+        return Err("broadcast height must be an even number from 2 to 4320".to_string());
+    }
+    Ok(())
+}
+
+/// Parse a broadcast quality profile from `profile` (a tier name) and/or
+/// explicit `quality`/`q` and `height`. An absent object is today's `q5`/720.
+fn parse_broadcast_profile(object: &Map<String, Value>) -> Result<BroadcastProfile, String> {
+    let mut profile = match object.get("profile") {
+        None | Some(Value::Null) => BroadcastProfile::default(),
+        Some(Value::String(name)) => BroadcastProfile::from_name(name).ok_or_else(|| {
+            format!(
+                "unknown broadcast profile {name:?}; expected \"high\", \"medium\", \"low\" or \"lowest\""
+            )
+        })?,
+        Some(other) => {
+            return Err(format!(
+                "unknown broadcast profile \"{other}\"; expected \"high\", \"medium\", \"low\" or \"lowest\""
+            ))
+        }
+    };
+    let quality = optional_u32(object, "quality")?.or(optional_u32(object, "q")?);
+    if let Some(q) = quality {
+        profile.q = q;
+    }
+    if let Some(height) = optional_u32(object, "height")? {
+        profile.height = height;
+    }
+    validate_broadcast_profile(&profile)?;
+    Ok(profile)
+}
+
 /// Parse the `sinks` array, defaulting to one loopback preview.
 fn parse_sinks(plan: &Map<String, Value>) -> Result<Vec<SinkSpec>, String> {
     let Some(value) = plan.get("sinks") else {
@@ -1557,7 +1672,12 @@ fn parse_sinks(plan: &Map<String, Value>) -> Result<Vec<SinkSpec>, String> {
                         ))
                     }
                 };
-                sinks.push(SinkSpec::Broadcast { port, format });
+                let profile = parse_broadcast_profile(object)?;
+                sinks.push(SinkSpec::Broadcast {
+                    port,
+                    format,
+                    profile,
+                });
             }
             "stream" => {
                 let port = optional_u32(object, "port")?.unwrap_or(0);
@@ -1767,10 +1887,17 @@ fn sink_specs_json(specs: &[SinkSpec]) -> Value {
         .iter()
         .map(|spec| match spec {
             SinkSpec::Preview { port } => json!({ "kind": "preview", "port": port }),
-            SinkSpec::Broadcast { port, format } => json!({
+            SinkSpec::Broadcast {
+                port,
+                format,
+                profile,
+            } => json!({
                 "kind": "broadcast",
                 "port": port,
                 "format": format.as_str(),
+                "profile": profile.name(),
+                "quality": profile.q,
+                "height": profile.height,
             }),
             SinkSpec::Stream { port, format } => json!({
                 "kind": "stream",
@@ -1796,21 +1923,29 @@ fn sink_specs_to_status(specs: &[SinkSpec]) -> Vec<SinkStatus> {
                 name: "preview".to_string(),
                 port: if *port == 0 { None } else { Some(*port) },
                 format: None,
+                profile: None,
             },
-            SinkSpec::Broadcast { port, format } => SinkStatus {
+            SinkSpec::Broadcast {
+                port,
+                format,
+                profile,
+            } => SinkStatus {
                 name: "broadcast".to_string(),
                 port: if *port == 0 { None } else { Some(*port) },
                 format: Some(format.as_str().to_string()),
+                profile: Some(*profile),
             },
             SinkSpec::Stream { port, format } => SinkStatus {
                 name: "stream".to_string(),
                 port: if *port == 0 { None } else { Some(*port) },
                 format: Some(format.as_str().to_string()),
+                profile: None,
             },
             SinkSpec::Png { .. } => SinkStatus {
                 name: "png-file".to_string(),
                 port: None,
                 format: None,
+                profile: None,
             },
         })
         .collect()
@@ -1916,6 +2051,7 @@ fn build_sinks(
                     name: "png-file".to_string(),
                     port: None,
                     format: None,
+                    profile: None,
                 });
             }
             SinkSpec::Preview { port } => {
@@ -1926,10 +2062,15 @@ fn build_sinks(
                     name: "preview".to_string(),
                     port: bound,
                     format: None,
+                    profile: None,
                 });
             }
-            SinkSpec::Broadcast { port, format } => {
-                let sink = BroadcastSink::bind_with_format(*port, *format)
+            SinkSpec::Broadcast {
+                port,
+                format,
+                profile,
+            } => {
+                let sink = BroadcastSink::bind_with_profile(*port, *format, *profile)
                     .map_err(|error| error.to_string())?;
                 let bound = sink.local_addr().ok().map(|address| address.port());
                 sinks.push(Box::new(sink));
@@ -1937,6 +2078,7 @@ fn build_sinks(
                     name: "broadcast".to_string(),
                     port: bound,
                     format: Some(format.as_str().to_string()),
+                    profile: Some(*profile),
                 });
             }
             SinkSpec::Stream { port, format } => {
@@ -1954,6 +2096,7 @@ fn build_sinks(
                     name: "stream".to_string(),
                     port: bound,
                     format: Some(format.as_str().to_string()),
+                    profile: None,
                 });
             }
         }
@@ -2396,6 +2539,29 @@ fn run_worker(
                 finalize_recording(&shared, &mut recorder, &mut pending_record);
             }
             None => {}
+        }
+
+        // A broadcast quality change applies between frames. Only the MJPEG
+        // encoder is dropped; the listener, the port and the viewers stay.
+        let broadcast_quality = {
+            let mut inner = lock(&shared);
+            inner.broadcast_quality.take()
+        };
+        if let Some(profile) = broadcast_quality {
+            let mut applied = false;
+            for sink in sinks.iter_mut() {
+                if sink.set_broadcast_profile(profile) {
+                    applied = true;
+                }
+            }
+            if applied {
+                let mut inner = lock(&shared);
+                for status in inner.sink_status.iter_mut() {
+                    if status.name == "broadcast" {
+                        status.profile = Some(profile);
+                    }
+                }
+            }
         }
 
         if pipeline_generation != seen_pipeline {
@@ -3626,6 +3792,129 @@ mod tests {
     }
 
     #[test]
+    fn a_broadcast_plan_defaults_to_todays_profile_and_accepts_tiers() {
+        let default = json!({"sinks": [{"kind": "broadcast", "port": 0}]});
+        let specs = parse_sinks(default.as_object().expect("an object")).expect("default");
+        match &specs[0] {
+            SinkSpec::Broadcast { profile, .. } => {
+                assert_eq!(*profile, BroadcastProfile::default())
+            }
+            other => panic!("expected a broadcast, got {other:?}"),
+        }
+
+        let tiers = [
+            ("high", 5u32, 720u32),
+            ("medium", 10, 720),
+            ("low", 12, 480),
+            ("lowest", 15, 360),
+        ];
+        for (name, q, height) in tiers {
+            let plan = json!({"sinks": [{"kind": "broadcast", "profile": name}]});
+            let specs =
+                parse_sinks(plan.as_object().expect("an object")).expect("a named tier");
+            match &specs[0] {
+                SinkSpec::Broadcast { profile, .. } => {
+                    assert_eq!(profile.q, q, "{name} q");
+                    assert_eq!(profile.height, height, "{name} height");
+                }
+                other => panic!("expected a broadcast, got {other:?}"),
+            }
+        }
+
+        // Explicit numbers override the named tier; `q` is the command spelling.
+        let mixed = json!({"sinks": [{"kind": "broadcast", "profile": "low", "quality": 8}]});
+        let specs = parse_sinks(mixed.as_object().expect("an object")).expect("mixed");
+        match &specs[0] {
+            SinkSpec::Broadcast { profile, .. } => {
+                assert_eq!(profile.q, 8);
+                assert_eq!(profile.height, 480);
+            }
+            other => panic!("expected a broadcast, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_unknown_or_invalid_broadcast_profile_is_refused() {
+        for sink in [
+            json!({"kind": "broadcast", "profile": "ultra"}),
+            json!({"kind": "broadcast", "quality": 0}),
+            json!({"kind": "broadcast", "height": 481}),
+        ] {
+            let plan = json!({ "sinks": [sink] });
+            assert!(
+                parse_sinks(plan.as_object().expect("an object")).is_err(),
+                "a bad profile is refused: {sink}"
+            );
+        }
+    }
+
+    #[test]
+    fn status_reports_the_broadcast_profile_and_the_command_changes_it() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 1},
+                "sinks": [{"kind": "broadcast", "port": 0, "profile": "medium"}]
+            }
+        })
+        .to_string();
+        let planned = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(planned["ok"], 1, "plan reply: {planned}");
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["sinks"][0]["name"], "broadcast");
+        assert_eq!(status["sinks"][0]["profile"]["name"], "medium");
+        assert_eq!(status["sinks"][0]["profile"]["q"], 10);
+        assert_eq!(status["sinks"][0]["profile"]["height"], 720);
+
+        let changed = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"broadcast_quality","q":12,"height":480}"#,
+        ));
+        assert_eq!(changed["ok"], 1, "command reply: {changed}");
+        assert_eq!(changed["broadcast"]["name"], "low");
+        assert_eq!(changed["broadcast"]["q"], 12);
+        assert_eq!(changed["broadcast"]["height"], 480);
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["sinks"][0]["profile"]["name"], "low");
+    }
+
+    #[test]
+    fn a_broadcast_quality_command_needs_a_broadcast_sink() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 1},
+                "sinks": [{"kind": "preview", "port": 0}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        let refused = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"broadcast_quality","q":10,"height":720}"#,
+        ));
+        assert_eq!(refused["ok"], 0);
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("no broadcast sink")
+        );
+    }
+
+    #[test]
     fn a_plan_with_preview_and_broadcast_reports_both() {
         let plan = json!({
             "sinks": [
@@ -3640,7 +3929,7 @@ mod tests {
             other => panic!("expected a preview, got {other:?}"),
         }
         match &specs[1] {
-            SinkSpec::Broadcast { port, format } => {
+            SinkSpec::Broadcast { port, format, .. } => {
                 assert_eq!(*port, 0);
                 assert_eq!(*format, BroadcastFormat::Jvid);
             }
@@ -3667,7 +3956,7 @@ mod tests {
             .expect("a broadcast sink is accepted");
         assert_eq!(specs.len(), 1);
         match &specs[0] {
-            SinkSpec::Broadcast { port, format } => {
+            SinkSpec::Broadcast { port, format, .. } => {
                 assert_eq!(*port, 0);
                 assert_eq!(*format, BroadcastFormat::Jvid);
             }
@@ -3687,7 +3976,7 @@ mod tests {
         let specs = parse_sinks(plan.as_object().expect("an object"))
             .expect("an mjpeg broadcast is accepted");
         match &specs[0] {
-            SinkSpec::Broadcast { port, format } => {
+            SinkSpec::Broadcast { port, format, .. } => {
                 assert_eq!(*port, 0);
                 assert_eq!(*format, BroadcastFormat::Mjpeg);
             }
@@ -3882,6 +4171,7 @@ mod tests {
             &[SinkSpec::Broadcast {
                 port: 0,
                 format: BroadcastFormat::Jvid,
+                profile: BroadcastProfile::default(),
             }],
             &test_info(64, 48),
         )
@@ -3890,6 +4180,7 @@ mod tests {
         assert_eq!(sinks[0].name(), "broadcast");
         assert_eq!(status[0].name, "broadcast");
         assert_eq!(status[0].format.as_deref(), Some("jvid"));
+        assert_eq!(status[0].profile, Some(BroadcastProfile::default()));
         let port = status[0].port.expect("the broadcast reports its bound port");
         assert!(port > 0, "port 0 is answered with a real port");
         sinks[0].finish().expect("finish");

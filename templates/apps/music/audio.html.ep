@@ -63,6 +63,18 @@
 	}
 	return 'off';
 }; %>
+<%# The per-peer quality cap: Auto unless the stored mvo entry names one.
+    music_video_entry reads both the legacy 'on'/'off' and the richer object. %>
+<% my $video_output_cap = sub {
+	my ($rm, $key) = @_;
+	foreach my $alias ( $rm->{'uuid'}, $key, $rm->{'ip'}, $rm->{'hostname'} ) {
+		next unless defined $alias && length $alias;
+		next unless defined $mvo->{$alias};
+		my (undef, $cap) = &Manager::music_video_entry($mvo->{$alias});
+		return $cap;
+	}
+	return 'auto';
+}; %>
 <div class="music_cfg_bar" hint="Drag here to move this panel">
 	<span class="music_cfg_bar_title"><%= &subs::lang('music.audio') %></span>
 	<button type="button" id="music_audio_close" class="music_cfg_close hover" hint="Close" aria-label="Close">&times;</button>
@@ -94,6 +106,13 @@
 			<span class="music_output_box" value="<%= $key %>">
 				<% unless ($is_server) { %>
 					<button type="button" class="music_video_output_select hover" value="<%= $key %>" state="<%= $vstate %>" hint="<%= &subs::ui('Video on this machine') %>" aria-label="<%= &subs::ui('Video on this machine') %>"><span class="music_video_tv"></span></button>
+					<% my $machine_cap = $video_output_cap->($rm, $key); %>
+					<select class="music_video_quality_select" data-key="<%= $key %>" hint="<%= &subs::ui('Picture quality for this machine') %>" aria-label="<%= &subs::ui('Picture quality for this machine') %>">
+						<% foreach my $qc ( qw/auto high medium low lowest/ ) { %>
+							<option value="<%= $qc %>" <% if ($machine_cap eq $qc) { %>selected<% } %>><%= &subs::ui(ucfirst $qc) %></option>
+						<% } %>
+					</select>
+					<span class="music_video_quality_state" data-key="<%= $key %>"></span>
 				<% } %>
 				<span class="music_output_group" value="<%= $key %>" state="<%= $channel %>">
 					<button class="music_audio_output_select music_output_left hover" value="<%= $key %>" channel="left" state="<%= $channel eq 'left' ? 'left' : 'off' %>" hint="Left speaker">L</button>

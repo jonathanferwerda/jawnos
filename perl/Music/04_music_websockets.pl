@@ -240,6 +240,11 @@ Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 		$relay_ensure->();
 	};
 
+	if ($engine_wanted) {
+		# One window every 2 s: measure the peers and step the shared encoder.
+		$st->{'quality_timer'} = Mojo::IOLoop->recurring(2 => sub { &music_video_quality_tick($st); });
+	}
+
 	$c->on(text => sub {
 		my ($c, $msg) = @_;
 		my $d = eval { decode_json $msg } || {};
@@ -251,7 +256,7 @@ Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 			my $r = $d->{'rate'} || 1;
 			$st->{'rate'} = ($r =~ /^\d+(?:\.\d+)?$/ && $r >= 0.25 && $r <= 4) ? $r : 1;
 			$st->{'playing_hint'} = ($d->{'playing'} // 1) ? 1 : 0;
-			&music_video_source_sync_outputs($c, $st, $d->{'outputs'} || []);
+			&music_video_source_sync_outputs($c, $st, $d->{'outputs'} || [], $d->{'caps'});
 			eval { $c->tx->send({text => encode_json({ type => 'stream', stream => $st->{'stream' } })}); };
 			if ($engine_wanted) {
 				my $time = $d->{'time'};
@@ -262,7 +267,7 @@ Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 			else { &music_video_pump_sync($st, $d->{'time'}, (($d->{'playing'} // 1) ? 1 : 0)); }
 		}
 		elsif ($type eq 'outputs') {
-			&music_video_source_sync_outputs($c, $st, $d->{'outputs'} || []);
+			&music_video_source_sync_outputs($c, $st, $d->{'outputs'} || [], $d->{'caps'});
 			my $n = scalar keys %{ $st->{'want'} || {} };
 			if (!$n) { &music_video_pump_stop($st); &music_video_engine_relay_stop($st); }
 			elsif ($engine_wanted) { $relay_ensure->(); }
@@ -343,8 +348,19 @@ Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 # has always been.
 sub music_video_plan_sinks {
 	my @sinks = ( { kind => 'stream', port => 0, format => 'fmp4' } );
-	push @sinks, { kind => 'broadcast', port => 0, format => 'mjpeg' }
-		if (defined &music_video_engine_remote && &music_video_engine_remote());
+	if (defined &music_video_engine_remote && &music_video_engine_remote()) {
+		# Start the broadcast where the ladder already is rather than at the
+		# default, so a seek or a re-plan does not send a burst at high first.
+		my $tier = &music_video_quality_current_tier();
+		push @sinks, {
+			kind => 'broadcast',
+			port => 0,
+			format => 'mjpeg',
+			profile => $tier->{'name'},
+			quality => $tier->{'q'},
+			height => $tier->{'height'},
+		};
+	}
 	return \@sinks;
 }
 

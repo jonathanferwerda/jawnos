@@ -74,6 +74,13 @@ pub trait Sink {
     /// frames (PNG, MJPEG) and for a recording whose file spans the jump.
     fn discontinuity(&mut self) {}
 
+    /// Apply a new MJPEG broadcast quality profile. A sink other than a
+    /// broadcast ignores it; a broadcast drops only its encoder and reports
+    /// true, keeping its listener and viewers.
+    fn set_broadcast_profile(&mut self, _profile: BroadcastProfile) -> bool {
+        false
+    }
+
     /// Flush and release the sink. Calling it twice is allowed.
     fn finish(&mut self) -> Result<(), SinkError>;
 }
@@ -524,6 +531,8 @@ pub struct BroadcastSink {
     sequence: u32,
     finished: bool,
     format: BroadcastFormat,
+    /// The MJPEG encoder's quality profile, changeable in place.
+    profile: BroadcastProfile,
     /// The MJPEG encoder, spawned lazily once a viewer wants a frame.
     encoder: Option<MjpegEncoder>,
 }
@@ -586,6 +595,90 @@ impl BroadcastClient {
     }
 }
 
+/// The MJPEG broadcast's quality profile: ffmpeg's `-q:v` (lower is better)
+/// and an output-height cap. Today's broadcast is `q: 5, height: 720`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BroadcastProfile {
+    /// ffmpeg's `-q:v` value, 1 (best) to 31 (worst).
+    pub q: u32,
+    /// A taller source is scaled down to this height; a shorter one is never
+    /// upscaled.
+    pub height: u32,
+}
+
+impl Default for BroadcastProfile {
+    fn default() -> Self {
+        Self { q: 5, height: 720 }
+    }
+}
+
+impl BroadcastProfile {
+    /// The four ladder tiers. `high` is today's broadcast.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "high" => Some(Self { q: 5, height: 720 }),
+            "medium" => Some(Self { q: 10, height: 720 }),
+            "low" => Some(Self { q: 12, height: 480 }),
+            "lowest" => Some(Self { q: 15, height: 360 }),
+            _ => None,
+        }
+    }
+
+    /// The tier name, for a status line. A profile off the ladder (an explicit
+    /// `quality`/`height`) reports `custom`.
+    pub fn name(&self) -> &'static str {
+        match (self.q, self.height) {
+            (5, 720) => "high",
+            (10, 720) => "medium",
+            (12, 480) => "low",
+            (15, 360) => "lowest",
+            _ => "custom",
+        }
+    }
+
+    /// The ffmpeg scale filter for a source of `height`: cap the output when it
+    /// is taller, otherwise only make the dimensions even. Never upscales.
+    pub fn scale_filter(&self, height: u32) -> String {
+        if self.height > 0 && self.height < height {
+            format!("scale=-2:{}", self.height)
+        } else {
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2".to_string()
+        }
+    }
+}
+
+/// The ffmpeg argument list for one MJPEG broadcast encoder, without the
+/// program name. Pure so a test pins the q/scale contract without spawning.
+fn mjpeg_arguments(width: u32, height: u32, profile: BroadcastProfile) -> Vec<String> {
+    let size = format!("{width}x{height}");
+    vec![
+        "-nostdin".to_string(),
+        "-hide_banner".to_string(),
+        "-loglevel".to_string(),
+        "error".to_string(),
+        "-f".to_string(),
+        "rawvideo".to_string(),
+        "-pix_fmt".to_string(),
+        "rgba".to_string(),
+        "-s".to_string(),
+        size,
+        "-r".to_string(),
+        "25".to_string(),
+        "-i".to_string(),
+        "pipe:0".to_string(),
+        "-an".to_string(),
+        "-vf".to_string(),
+        profile.scale_filter(height),
+        "-c:v".to_string(),
+        "mjpeg".to_string(),
+        "-q:v".to_string(),
+        profile.q.to_string(),
+        "-f".to_string(),
+        "image2pipe".to_string(),
+        "pipe:1".to_string(),
+    ]
+}
+
 /// One ffmpeg process turning raw RGBA into a stream of complete JPEGs.
 ///
 /// The reader thread splits ffmpeg's stdout on JPEG SOI/EOI pairs and hands
@@ -599,38 +692,17 @@ struct MjpegEncoder {
     reader: Option<JoinHandle<()>>,
     width: u32,
     height: u32,
+    profile: BroadcastProfile,
 }
 
 impl MjpegEncoder {
-    fn spawn(width: u32, height: u32) -> Result<Self, SinkError> {
-        let size = format!("{width}x{height}");
+    fn spawn(
+        width: u32,
+        height: u32,
+        profile: BroadcastProfile,
+    ) -> Result<Self, SinkError> {
         let mut child = Command::new("ffmpeg")
-            .args([
-                "-nostdin",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "rgba",
-                "-s",
-                &size,
-                "-r",
-                "25",
-                "-i",
-                "pipe:0",
-                "-an",
-                "-vf",
-                "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-                "-c:v",
-                "mjpeg",
-                "-q:v",
-                "5",
-                "-f",
-                "image2pipe",
-                "pipe:1",
-            ])
+            .args(mjpeg_arguments(width, height, profile))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -663,6 +735,7 @@ impl MjpegEncoder {
             reader: Some(reader),
             width,
             height,
+            profile,
         })
     }
 
@@ -760,6 +833,16 @@ impl BroadcastSink {
     /// Bind `127.0.0.1:port` with the chosen wire format; port `0` asks the
     /// OS for a free one.
     pub fn bind_with_format(port: u16, format: BroadcastFormat) -> Result<Self, SinkError> {
+        Self::bind_with_profile(port, format, BroadcastProfile::default())
+    }
+
+    /// Bind `127.0.0.1:port` with the chosen wire format and MJPEG quality
+    /// profile; port `0` asks the OS for a free one.
+    pub fn bind_with_profile(
+        port: u16,
+        format: BroadcastFormat,
+        profile: BroadcastProfile,
+    ) -> Result<Self, SinkError> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| {
             SinkError::Io(format!("bind broadcast on 127.0.0.1:{port}: {error}"))
         })?;
@@ -772,6 +855,7 @@ impl BroadcastSink {
             sequence: 0,
             finished: false,
             format,
+            profile,
             encoder: None,
         })
     }
@@ -789,6 +873,11 @@ impl BroadcastSink {
     /// The wire format this sink publishes.
     pub fn format(&self) -> BroadcastFormat {
         self.format
+    }
+
+    /// The MJPEG quality profile this sink will encode at.
+    pub fn profile(&self) -> BroadcastProfile {
+        self.profile
     }
 
     /// The address a viewer should connect to.
@@ -888,13 +977,21 @@ impl BroadcastSink {
             PixelFormat::Rgba8 => {}
         }
         let respawn = match self.encoder.as_ref() {
-            Some(encoder) => encoder.width != frame.width() || encoder.height != frame.height(),
+            Some(encoder) => {
+                encoder.width != frame.width()
+                    || encoder.height != frame.height()
+                    || encoder.profile != self.profile
+            }
             None => true,
         };
         if respawn {
             // Taking the old encoder drops it, which kills and reaps ffmpeg.
             self.encoder = None;
-            self.encoder = Some(MjpegEncoder::spawn(frame.width(), frame.height())?);
+            self.encoder = Some(MjpegEncoder::spawn(
+                frame.width(),
+                frame.height(),
+                self.profile,
+            )?);
         }
 
         let write_result = self
@@ -971,6 +1068,15 @@ impl Sink for BroadcastSink {
         // Dropping the encoder kills and reaps ffmpeg.
         self.encoder = None;
         Ok(())
+    }
+
+    /// Apply a new quality profile to the live MJPEG encoder. Only the encoder
+    /// is dropped (and respawned on the next frame); the listener, the bound
+    /// port and every viewer stay attached.
+    fn set_broadcast_profile(&mut self, profile: BroadcastProfile) -> bool {
+        self.profile = profile;
+        self.encoder = None;
+        true
     }
 }
 
@@ -2114,6 +2220,82 @@ mod tests {
 
         sink.finish().expect("finish");
         assert_eq!(sink.client_count(), 0, "finish closes every viewer");
+    }
+
+    #[test]
+    fn the_broadcast_quality_tiers_pin_q_and_scale() {
+        let cases = [
+            ("high", 5u32, 720u32, "scale=trunc(iw/2)*2:trunc(ih/2)*2"),
+            ("medium", 10, 720, "scale=trunc(iw/2)*2:trunc(ih/2)*2"),
+            ("low", 12, 480, "scale=-2:480"),
+            ("lowest", 15, 360, "scale=-2:360"),
+        ];
+        for (name, q, height, scale) in cases {
+            let profile = BroadcastProfile::from_name(name).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(profile.q, q, "{name} q");
+            assert_eq!(profile.height, height, "{name} height");
+            assert_eq!(profile.name(), name, "{name} name");
+            let arguments = mjpeg_arguments(1280, 720, profile);
+            let q_index = arguments
+                .iter()
+                .position(|argument| argument == "-q:v")
+                .expect("a -q:v flag");
+            assert_eq!(arguments[q_index + 1], q.to_string(), "{name} -q:v");
+            let vf_index = arguments
+                .iter()
+                .position(|argument| argument == "-vf")
+                .expect("a -vf flag");
+            assert_eq!(arguments[vf_index + 1], scale, "{name} scale");
+        }
+        assert_eq!(BroadcastProfile::from_name("ultra"), None);
+        assert_eq!(
+            BroadcastProfile::default(),
+            BroadcastProfile::from_name("high").expect("high")
+        );
+    }
+
+    #[test]
+    fn a_tall_quality_cap_never_upscales() {
+        let profile = BroadcastProfile::from_name("low").expect("low");
+        assert_eq!(
+            profile.scale_filter(360),
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "a source shorter than the cap is not upscaled"
+        );
+        assert_eq!(profile.scale_filter(1080), "scale=-2:480");
+    }
+
+    #[test]
+    fn an_in_place_profile_keeps_the_port_and_the_viewers() {
+        let mut sink = BroadcastSink::bind_loopback_with_format(BroadcastFormat::Mjpeg)
+            .expect("bind an MJPEG broadcast");
+        let addr = sink.local_addr().expect("the bound address");
+        let _client = TcpStream::connect(addr).expect("connect the viewer");
+        for _ in 0..200 {
+            sink.accept_clients().expect("accept the viewer");
+            if sink.client_count() == 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(sink.client_count(), 1, "the viewer attached");
+        assert_eq!(sink.profile(), BroadcastProfile::default());
+
+        assert!(
+            sink.set_broadcast_profile(BroadcastProfile::from_name("low").expect("low")),
+            "a broadcast accepts a new profile"
+        );
+        assert_eq!(
+            sink.profile(),
+            BroadcastProfile::from_name("low").expect("low")
+        );
+        assert_eq!(
+            sink.local_addr().expect("the bound address"),
+            addr,
+            "the bound port is unchanged"
+        );
+        assert_eq!(sink.client_count(), 1, "the viewer is unchanged");
+        sink.finish().expect("finish");
     }
 
     #[test]

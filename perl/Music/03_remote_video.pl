@@ -41,12 +41,14 @@ sub music_video_machines {
 			$state = $mvo->{$alias};
 			last;
 		}
+		my ($enabled, $cap) = &music_video_entry($state);
 		push @out, {
 			key => $key,
 			label => &subs::device_hostname_better($rm->{'hostname'}, '', $rm->{'fqdn'}) || $rm->{'hostname'} || $key,
 			device => ($rm->{'device'} || ''),
 			uuid => ($rm->{'uuid'} || ''),
-			enabled => ($state && $state eq 'on') ? 1 : 0
+			enabled => $enabled,
+			cap => $cap
 		};
 	}
 	return \@out;
@@ -59,6 +61,164 @@ sub music_video_settings {
 	return eval { decode_json(&subs::setting_grabber({ app => 'music', setting => 'mvo' }) // '') } || {};
 }
 
+# ---- broadcast quality: one shared encoder, a per-peer cap, an auto ladder ---
+#
+# The engine's MJPEG broadcast is one encoder shared by every peer, so a
+# constrained peer cannot receive a different picture than the others. The
+# manager instead lowers that one encoder, and each peer may cap how low it is
+# willing to go. The tiers run best to worst; the exact q and height are what
+# the engine's `broadcast_quality` command applies.
+our @music_video_quality_tiers = (
+	{ name => 'high',   q => 5,  height => 720 },
+	{ name => 'medium', q => 10, height => 720 },
+	{ name => 'low',    q => 12, height => 480 },
+	{ name => 'lowest', q => 15, height => 360 },
+);
+
+# A cap names a tier; `auto` is no cap (the best tier). The index is its place
+# on the ladder, so the lowest quality any enabled peer accepts is the largest.
+our %music_video_quality_cap_index = ( auto => 0, high => 0, medium => 1, low => 2, lowest => 3 );
+
+# The tier the manager last applied to the engine (or planned), so a re-plan
+# such as a seek starts where the run already is.
+our $music_video_quality_current = 0;
+
+# The live ladder state: the automatic tier, the cap floor, the last step and
+# the recent behind-windows per peer. Kept in the manager process.
+our %music_video_quality_state = (
+	auto => 0,
+	floor => 0,
+	last_step => 0,
+	clean_since => undef,
+	forced_by => '',
+	peers => {},
+);
+
+sub music_video_quality_tier_index($name) {
+	return undef unless defined $name && !ref $name;
+	for my $i (0 .. $#music_video_quality_tiers) {
+		return $i if $music_video_quality_tiers[$i]->{'name'} eq $name;
+	}
+	return undef;
+}
+
+sub music_video_quality_tier($index) {
+	$index = 0 unless defined $index && $index =~ /^\d+$/;
+	$index = $#music_video_quality_tiers if $index > $#music_video_quality_tiers;
+	return $music_video_quality_tiers[$index];
+}
+
+# The tier the current run is (or will be) planned at. A helper so the
+# websocket file can read it without naming a package variable.
+sub music_video_quality_current_tier {
+	return &music_video_quality_tier($music_video_quality_current);
+}
+
+sub music_video_quality_label($index) {
+	my $tier = &music_video_quality_tier($index);
+	return ucfirst $tier->{'name'};
+}
+
+# An mvo value is either the legacy 'on'/'off' or an object
+# { on => 0|1, cap => auto|high|medium|low|lowest }. Every reader goes through
+# here, so an old stored map and a new one mean the same thing.
+sub music_video_entry($value) {
+	my ($enabled, $cap) = (0, 'auto');
+	if (ref $value eq 'HASH') {
+		my $on = $value->{'on'};
+		$enabled = ($on && $on ne 'off' && $on ne '0') ? 1 : 0;
+		$cap = $value->{'cap'}
+			if defined $value->{'cap'} && !ref $value->{'cap'}
+				&& exists $music_video_quality_cap_index{ $value->{'cap'} };
+	}
+	elsif (defined $value && !ref $value) {
+		$enabled = ($value eq 'on') ? 1 : 0;
+	}
+	return ($enabled, $cap);
+}
+
+# The value written back to mvo. Keep the legacy string while the cap is Auto,
+# so anything that only understands 'on'/'off' still reads this peer; a real
+# cap needs the object.
+sub music_video_entry_value($enabled, $cap) {
+	$cap = 'auto'
+		unless defined $cap && !ref $cap && exists $music_video_quality_cap_index{$cap};
+	return $cap eq 'auto' ? ($enabled ? 'on' : 'off') : { on => ($enabled ? 1 : 0), cap => $cap };
+}
+
+# The worst quality (largest index) any enabled peer will accept.
+sub music_video_quality_cap_floor($caps) {
+	my $floor = 0;
+	foreach my $cap ( @{$caps || []} ) {
+		my $index = (defined $cap && exists $music_video_quality_cap_index{$cap})
+			? $music_video_quality_cap_index{$cap} : 0;
+		$floor = $index if $index > $floor;
+	}
+	return $floor;
+}
+
+# The tier actually applied: the worse of the automatic tier and the cap floor.
+sub music_video_quality_effective($auto, $floor) {
+	$auto = 0 unless defined $auto && $auto =~ /^\d+$/;
+	$floor = 0 unless defined $floor && $floor =~ /^\d+$/;
+	return $auto > $floor ? $auto : $floor;
+}
+
+# One ladder evaluation. `peers` is { key => [behind flags, newest last] } and
+# at most the last three windows are read, so two behind windows in three make
+# a peer behind. Down one tier when any peer is behind and at least 10 s has
+# passed since the last step; up one tier only after every peer has been clean
+# for 30 s, and never above the cap floor. One clean window cannot step up.
+sub music_video_quality_ladder($state, $now) {
+	my $auto = $state->{'auto'} // 0;
+	my $floor = $state->{'floor'} // 0;
+	$now = 0 unless defined $now && $now =~ /^\d+$/;
+	my @behind;
+	foreach my $key ( sort keys %{ $state->{'peers'} || {} } ) {
+		my @windows = @{ $state->{'peers'}->{$key} || [] };
+		my $count = 0;
+		$count += $_ ? 1 : 0 for @windows;
+		push @behind, $key if $count >= 2;
+	}
+	if (@behind) {
+		$state->{'clean_since'} = undef;
+		$state->{'forced_by'} = $behind[0];
+		# The first step is immediate; later down steps hold 10 s.
+		if ((!$state->{'last_step'} || $now - $state->{'last_step'} >= 10_000)
+			&& $auto < $#music_video_quality_tiers) {
+			$auto++;
+			$state->{'last_step'} = $now;
+			$state->{'stepped'} = -1;
+		}
+		else { $state->{'stepped'} = 0; }
+	}
+	else {
+		$state->{'forced_by'} = '';
+		$state->{'clean_since'} = $now unless defined $state->{'clean_since'};
+		$state->{'stepped'} = 0;
+		if ($now - ($state->{'clean_since'} // $now) >= 30_000
+			&& $auto > $floor
+			&& (!$state->{'last_step'} || $now - $state->{'last_step'} >= 10_000)) {
+			$auto--;
+			$state->{'last_step'} = $now;
+			$state->{'clean_since'} = $now;
+			$state->{'stepped'} = 1;
+		}
+	}
+	$state->{'auto'} = $auto;
+	$state->{'floor'} = $floor;
+	$state->{'effective'} = &music_video_quality_effective($auto, $floor);
+	return $auto;
+}
+
+# "Medium (Phone is behind)" - the status line's words.
+sub music_video_quality_status($state) {
+	my $label = &music_video_quality_label($state->{'effective'} // 0);
+	my $peer = $state->{'forced_by'};
+	return $label unless defined $peer && !ref $peer && length $peer;
+	return "$label ($peer is behind)";
+}
+
 # The `video` setting's producer choice. Absent, unreadable or zero is the
 # existing pump, so a bad setting cannot move the picture; only a literal 1
 # asks for the engine's broadcast sink, with the pump as fallback.
@@ -69,7 +229,9 @@ sub music_video_engine_remote {
 
 sub music_video_local_enabled {
 	my $mvo = &music_video_settings();
-	return (defined $mvo->{'me'} && $mvo->{'me'} eq 'off') ? 0 : 1;
+	return 1 unless defined $mvo->{'me'};
+	my ($enabled) = &music_video_entry($mvo->{'me'});
+	return $enabled;
 }
 
 # The manager's config, including ws_port. Music.pl sets $music_config in the
@@ -142,7 +304,8 @@ sub music_video_source_client_open($c, $st, $key) {
 	my $ua = Mojo::UserAgent->new()->connect_timeout(5)->request_timeout(0)->inactivity_timeout(0);
 	if ($source_verified) { &subs::peer_tls_verify($ua) } else { $ua->insecure(1) }
 	$ua->on(start => sub { my ($ua, $tx) = @_; &subs::peer_sign_request($tx->req); });
-	my $cl = { key => $key, rm => $rm, ua => $ua, up => 0, ready => 0 };
+	my $cap = $st->{'caps'}->{$key} || 'auto';
+	my $cl = { key => $key, rm => $rm, ua => $ua, up => 0, ready => 0, cap => $cap };
 	$st->{'clients'}->{$key} = $cl;
 	my $source = &subs::signatorial_designer();
 	my $full = $url . '?peer=1&signatorial=' . uri_encode($source)
@@ -206,11 +369,21 @@ sub music_video_source_client_open($c, $st, $key) {
 	});
 }
 
-sub music_video_source_sync_outputs($c, $st, $outputs) {
+sub music_video_source_sync_outputs($c, $st, $outputs, $caps) {
 	my %want;
 	foreach my $key ( @{$outputs || []} ) {
 		next unless defined $key && length $key;
 		$want{$key} = 1;
+	}
+	$st->{'caps'} = {};
+	foreach my $key ( keys %{ $caps || {} } ) {
+		next unless defined $key && length $key;
+		my $cap = $caps->{$key};
+		$st->{'caps'}->{$key} = $cap
+			if defined $cap && !ref $cap && exists $music_video_quality_cap_index{$cap};
+	}
+	foreach my $key ( keys %{ $st->{'clients'} } ) {
+		$st->{'clients'}->{$key}->{'cap'} = $st->{'caps'}->{$key} || 'auto';
 	}
 	$st->{'want'} = \%want;
 	foreach my $key (keys %want) {
@@ -247,13 +420,16 @@ sub music_video_peer_frame($cl, $frame) {
 		delete $cl->{'pending'};
 		return;
 	}
+	$cl->{'frames_in'} = ($cl->{'frames_in'} || 0) + 1;
 	my $tx = $cl->{'tx'};
 	if (length($tx->{write} // '')) {
 		$cl->{'pending'} = $frame;   # newest wins; never more than one
+		$cl->{'replaced'} = ($cl->{'replaced'} || 0) + 1;
 		&music_video_peer_watch_drain($cl);
 		return;
 	}
 	delete $cl->{'pending'};
+	$cl->{'sent'} = ($cl->{'sent'} || 0) + 1;
 	eval { $tx->send({binary => $frame}); };
 }
 
@@ -302,13 +478,104 @@ sub music_video_peer_cap_send_buffer($loop, $tx, $cap) {
 # has said it is ready; a frame that arrives before a peer's receiver is ready
 # is simply not sent, and a busy peer keeps only the newest frame (above).
 sub music_video_program_forward($st, $frame) {
+	$st->{'frames_produced'} = ($st->{'frames_produced'} || 0) + 1;
 	foreach my $key (keys %{$st->{'clients'}}) {
 		&music_video_peer_frame($st->{'clients'}->{$key}, $frame);
 	}
 }
 
+# Stop the 2 s ladder timer for a closed source. Idempotent.
+sub music_video_quality_stop($st) {
+	if (my $id = delete $st->{'quality_timer'}) {
+		eval { Mojo::IOLoop->remove($id); };
+	}
+	delete $st->{'quality_peers'};
+	delete $st->{'quality_labels'};
+}
+
+# One 2 s window. A peer is behind when it replaced a frame or still holds a
+# queue; two of the last three windows make it behind for the ladder. When the
+# effective tier changes, the engine's broadcast encoder is told in place; the
+# browser gets the tier and the peer that forced it every window.
+sub music_video_quality_tick($st, $now) {
+	return unless $st && ($st->{'engine_relay'} || $st->{'engine_polling'});
+	return unless $st->{'want'} && keys %{ $st->{'want'} };
+	$now = &subs::rightNow() unless defined $now && $now =~ /^\d+$/;
+	my (%windows, @caps, @peer_stats);
+	$st->{'quality_labels'} ||= {};
+	foreach my $key ( sort keys %{ $st->{'want'} } ) {
+		next unless defined $key && length $key;
+		my $cl = $st->{'clients'}->{$key};
+		my $behind = 0;
+		my $label = $key;
+		if ($cl) {
+			my $tx = $cl->{'tx'};
+			my $depth = $tx ? length($tx->{write} // '') : 0;
+			my $replaced = $cl->{'replaced'} || 0;
+			my $frames_in = $cl->{'frames_in'} || 0;
+			my $sent = $cl->{'sent'} || 0;
+			my $queued = $replaced > 0 || $depth > 0 || defined $cl->{'pending'};
+			$behind = $queued ? 1 : 0;
+			$cl->{'replaced'} = 0;
+			$cl->{'frames_in'} = 0;
+			$cl->{'sent'} = 0;
+			$label = $cl->{'rm'}->{'hostname'}
+				|| $cl->{'rm'}->{'fqdn'}
+				|| $key if ref $cl->{'rm'} eq 'HASH';
+			$st->{'quality_labels'}->{$key} = $label;
+			push @peer_stats, {
+				key => $key,
+				label => $label,
+				in => $frames_in,
+				sent => $sent,
+				replaced => $replaced,
+				depth => $depth,
+			};
+		}
+		push @caps, ($cl ? ($cl->{'cap'} || 'auto') : 'auto');
+		my @old = @{ $st->{'quality_peers'}->{$key} || [] };
+		push @old, $behind;
+		shift @old while @old > 3;
+		$windows{$key} = \@old;
+	}
+	$st->{'quality_peers'} = \%windows;
+	$music_video_quality_state{'peers'} = \%windows;
+	$music_video_quality_state{'floor'} = &music_video_quality_cap_floor(\@caps);
+	&music_video_quality_ladder(\%music_video_quality_state, $now);
+	my $effective = $music_video_quality_state{'effective'} // 0;
+	my $tier = &music_video_quality_tier($effective);
+	if ($effective != $music_video_quality_current) {
+		$music_video_quality_current = $effective;
+		eval {
+			require JawnOS::Video::Engine;
+			&JawnOS::Video::Engine::video_engine_broadcast_quality($tier->{'q'}, $tier->{'height'});
+		};
+	}
+	if ($st->{'browser'} && $st->{'browser'}->tx->is_websocket) {
+		my $forced = $music_video_quality_state{'forced_by'} || '';
+		$forced = $st->{'quality_labels'}->{$forced}
+			if length $forced && $st->{'quality_labels'}->{$forced};
+		my $auto_tier = &music_video_quality_tier($music_video_quality_state{'auto'} // 0);
+		my $floor_tier = &music_video_quality_tier($music_video_quality_state{'floor'} // 0);
+		eval {
+			$st->{'browser'}->tx->send({text => encode_json({
+				type => 'quality',
+				tier => $tier->{'name'},
+				label => &music_video_quality_label($effective),
+				q => $tier->{'q'},
+				height => $tier->{'height'},
+				auto => $auto_tier->{'name'},
+				cap_floor => $floor_tier->{'name'},
+				forced_by => $forced,
+				peers => \@peer_stats,
+			})});
+		};
+	}
+}
+
 sub music_video_source_close($st) {
 	delete $st->{'want'};
+	&music_video_quality_stop($st);
 	&music_video_pump_stop($st);
 	&music_video_engine_relay_stop($st);
 	foreach my $key (keys %{$st->{'clients'}}) {
@@ -372,6 +639,7 @@ sub music_video_pump_resume($st) {
 }
 
 sub music_video_pump_emit($st, $jpeg) {
+	$st->{'frames_produced'} = ($st->{'frames_produced'} || 0) + 1;
 	my $seq = ++$st->{'pump_frames'};
 	my $rate = $st->{'rate'} || 1;
 	my $media = ($st->{'pump_time'} || 0)

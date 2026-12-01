@@ -264,7 +264,7 @@ like($serve_rs, qr/fn a_plan_with_preview_and_broadcast_reports_both/,
 like($serve_rs, qr/fn parse_sinks_accepts_broadcast_and_rejects_an_unknown_kind/,
 	'and parse_sinks accepts broadcast, refuses an unknown kind');
 like($serve_rs, qr/BroadcastFormat/, 'serve.rs uses the BroadcastFormat type');
-like($serve_rs, qr/BroadcastSink::bind_with_format/, 'and binds the broadcast sink with the chosen format');
+like($serve_rs, qr/BroadcastSink::bind_with_profile/, 'and binds the broadcast sink with the chosen format and quality');
 like($serve_rs, qr/"format"/, 'the broadcast status carries a format field');
 
 like($sink_rs, qr/pub enum BroadcastFormat/, 'sink.rs names the BroadcastFormat type');

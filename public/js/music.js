@@ -148,7 +148,7 @@ var musicVideoStats = { waits: 0, stalled_ms: 0, black_runs: 0, black_ms: 0, bla
 // The Audio drawer's Video section. Each active peer has a TV box, and Me has
 // one too; the audio stream follows the picture to the same machines while a
 // video plays. One setting, like the equalizer.
-var music_video = { preset: 'off', sharpen: 0, quality: '720p', fps: 24, remote_engine: 0, me: 1, mvo: {} };
+var music_video = { preset: 'off', sharpen: 0, quality: '720p', fps: 24, remote_engine: 0, me: 1, mvo: {}, quality_state: null };
 var music_video_machines = [];
 var music_video_peers = {};
 var music_video_save_timer = 0;
@@ -6845,7 +6845,15 @@ function musicVideoPaint() {
 			return;
 		}
 		var m = musicVideoMachineByKey(key);
-		if (m) { $(this).find('.music_video_output_select').attr('state', m.enabled ? 'on' : 'off'); }
+		if (m) {
+			$(this).find('.music_video_output_select').attr('state', m.enabled ? 'on' : 'off');
+			var sel = $(this).find('.music_video_quality_select');
+			sel.val(musicVideoCapFor(m));
+			sel.css('display', m.enabled ? '' : 'none');
+			var qstate = $(this).find('.music_video_quality_state');
+			qstate.text(m.enabled ? musicVideoQualityStateText(m) : '');
+			qstate.css('display', m.enabled ? '' : 'none');
+		}
 	});
 	musicVideoStatusPaint();
 }
@@ -6854,6 +6862,35 @@ function musicVideoMachineByKey(key) {
 	var found = null;
 	$.each(music_video_machines, function(i, m) { if (m && m.key === key) { found = m; return false; } });
 	return found;
+}
+
+function musicVideoCapFor(m) {
+	var cap = (m && m.cap) || 'auto';
+	return /^(auto|high|medium|low|lowest)$/.test(cap) ? cap : 'auto';
+}
+
+// An mvo entry keeps the legacy 'on'/'off' string while the cap is Auto, so an
+// older reader still understands this peer; a real cap needs the object.
+function musicVideoOutputEntry(on, cap) {
+	cap = /^(auto|high|medium|low|lowest)$/.test(cap || '') ? cap : 'auto';
+	return cap === 'auto' ? (on ? 'on' : 'off') : { on: on ? 1 : 0, cap: cap };
+}
+
+function musicVideoQualityLabel(name) {
+	return { high: 'High', medium: 'Medium', low: 'Low', lowest: 'Lowest' }[name] || name || '';
+}
+
+// "Auto -> Medium" for this machine; the forcing peer is named in the status.
+function musicVideoQualityStateText(m) {
+	var qs = music_video.quality_state;
+	if (!qs || !qs.tier) { return ''; }
+	var t = function(s) {
+		var v = (typeof jawnosT === 'function') ? jawnosT(s) : s;
+		return (v === undefined || v === null || v === '') ? s : v;
+	};
+	var cap = musicVideoCapFor(m);
+	var from = (cap === 'auto') ? t('Auto') : t(musicVideoQualityLabel(cap));
+	return from + ' \u2192 ' + t(musicVideoQualityLabel(qs.tier));
 }
 
 function musicVideoEnabledMachines() {
@@ -6882,9 +6919,10 @@ function musicVideoOutputsSave() {
 	mvo.me = music_video.me ? 'on' : 'off';
 	$.each(music_video_machines, function(i, m) {
 		if (!m || !m.key) { return; }
-		var state = m.enabled ? 'on' : 'off';
-		mvo[m.key] = state;
-		if (m.uuid) { mvo[m.uuid] = state; }
+		var on = m.enabled ? 1 : 0;
+		var cap = musicVideoCapFor(m);
+		mvo[m.key] = musicVideoOutputEntry(on, cap);
+		if (m.uuid) { mvo[m.uuid] = musicVideoOutputEntry(on, cap); }
 	});
 	music_video.mvo = mvo;
 	settingSetter({ app: 'music', setting: 'mvo', value: JSON.stringify(mvo) });
@@ -6894,7 +6932,9 @@ function musicVideoOutputsUpdate() {
 	if (!music_video_stream.active) { return; }
 	var keys = musicVideoEnabledKeys();
 	if (!keys.length) { musicVideoRemoteStop(); return; }
-	musicVideoSendRaw({ type: 'outputs', outputs: keys });
+	var caps = {};
+	$.each(musicVideoEnabledMachines(), function(i, m) { caps[m.key] = musicVideoCapFor(m); });
+	musicVideoSendRaw({ type: 'outputs', outputs: keys, caps: caps });
 }
 
 function musicVideoStatusPaint() {
@@ -6912,7 +6952,14 @@ function musicVideoStatusPaint() {
 		var word = state == 'ready' ? t('ready') : (state == 'error' ? t('failed') : (state == 'closed' ? t('closed') : t('waiting')));
 		parts.push((m.label || m.key) + ' ' + word);
 	});
-	el.textContent = t('Sending to') + ': ' + parts.join(', ');
+	var line = t('Sending to') + ': ' + parts.join(', ');
+	var qs = music_video.quality_state;
+	if (qs && qs.tier) {
+		var q = t(musicVideoQualityLabel(qs.tier));
+		if (qs.forced_by) { q += ' (' + qs.forced_by + ' ' + t('is behind') + ')'; }
+		line += ' \u2014 ' + t('Quality') + ': ' + q;
+	}
+	el.textContent = line;
 }
 
 function musicVideoSave() {
@@ -7607,10 +7654,13 @@ function musicVideoOpen(v, machines) {
 			var ms = (musicStream.latencies && m && m.key) ? musicStream.latencies[m.key] : 0;
 			if (ms) { delays[m.key] = Math.max(0, Math.min(1500, ms)); }
 		});
+		var caps = {};
+		$.each(machines, function(i, m) { caps[m.key] = musicVideoCapFor(m); });
 		try {
 			ws.send(JSON.stringify({
 				type: 'hello',
 				outputs: $.map(machines, function(m) { return m.key; }),
+				caps: caps,
 				file: (tree && tree.songs && tree.songs[0]) ? String(tree.songs[0].file || '') : '',
 				title: (tree && tree.songs && tree.songs[0]) ? String(tree.songs[0].file || '').split('/').pop() : '',
 				width: w,
@@ -7631,6 +7681,7 @@ function musicVideoOpen(v, machines) {
 		try { d = JSON.parse(e.data); } catch (err) { return; }
 		if (!d) { return; }
 		if (d.type == 'stream') { music_video_stream.stream = d.stream || ''; return; }
+		if (d.type == 'quality') { music_video.quality_state = d; musicVideoStatusPaint(); return; }
 		if (d.type == 'peer' || d.type == 'error') {
 			if (d.key) { music_video_peers[d.key] = d.state || (d.type == 'error' ? 'error' : 'open'); }
 			musicVideoStatusPaint();
@@ -7666,6 +7717,7 @@ function musicVideoRemoteStop() {
 	s.paused = false;
 	s.stream = '';
 	music_video_peers = {};
+	music_video.quality_state = null;
 	musicVideoStatusPaint();
 	if (was && typeof musicScreenApply == 'function') { musicScreenApply(); }
 }
@@ -8003,6 +8055,17 @@ $(document).on('click', '#music_audio_output .music_video_output_select', functi
 		if (!music_video_stream.active && musicVideoEnabledMachines().length) { musicVideoStart(); }
 		else { musicVideoOutputsUpdate(); }
 	}
+});
+
+$(document).on('change', '.music_video_quality_select', function() {
+	var key = $(this).attr('data-key');
+	var cap = $(this).val();
+	var m = musicVideoMachineByKey(key);
+	if (!m) { return; }
+	m.cap = /^(auto|high|medium|low|lowest)$/.test(cap) ? cap : 'auto';
+	musicVideoPaint();
+	musicVideoOutputsSave();
+	if (music_video_stream.active) { musicVideoOutputsUpdate(); }
 });
 
 $(document).on('change', '#music_video_quality, #music_video_fps', function() {

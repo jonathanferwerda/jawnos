@@ -957,6 +957,52 @@ proven here.
 - Gate: four peers at 720p30 on the LAN/tailnet, CPU headroom on the sender,
   no per-peer ffmpeg, and a clean reconnect after a peer reboot.
 
+#### Phase 3 quality ladder and per-peer cap (v1)
+
+One shared MJPEG encoder serves every peer, so quality is a shared ladder, not
+a per-peer stream. The broadcast sink carries a profile: ffmpeg's `-q:v` and an
+output-height cap (`scale=-2:H`, even width, never upscaling). Today's
+behaviour is `q 5`, height 720, and a plan without a profile keeps it.
+
+| Tier | `-q:v` | Height cap | Measured on `.shots/source720.mp4` (8 s, 25 fps, `-threads 4`) |
+| --- | --- | --- | --- |
+| `high` | 5 | 720 | 1.22 MB/s, 9.7 Mbit/s |
+| `medium` | 10 | 720 | 0.83 MB/s, 6.6 Mbit/s |
+| `low` | 12 | 480 | 0.41 MB/s, 3.3 Mbit/s |
+| `lowest` | 15 | 360 | 0.22 MB/s, 1.8 Mbit/s |
+
+The field run that motivated this ladder measured one `high` stream on the live
+program at 2.27–2.31 MB/s (18.2–18.5 Mbit/s), so this clip understates motion;
+the ratios between tiers, not the absolute numbers, are what the ladder uses.
+
+The plan's `broadcast` sink accepts `quality` and `height`, or one `profile`
+tier name, defaulting to today's values. A running engine takes
+
+    {"cmd":"video","action":"broadcast_quality","q":12,"height":480}
+
+or `"profile":"low"`. The command drops and respawns only the MJPEG encoder:
+the listener, the bound port and the attached peers stay, and neither the
+decoder nor the program is replanned. `status` reports the live profile on the
+broadcast sink as `{ "q": 12, "height": 480, "name": "low" }`.
+
+The manager measures each peer every 2 s: frames produced, frames handed to it,
+frames replaced in its one-slot queue, and its current `{write}` depth. A peer
+is behind when it replaced frames or held a non-empty queue in 2 of the last 3
+windows. Any behind peer steps the shared tier down one, at most once per
+10 s; only after every enabled peer has been clean for 30 s does it step one
+back up, and never above the worst manual cap among the enabled peers. The
+tier is sent only when it changes and is remembered, so a seek or a re-plan
+starts at the current tier. Each enabled machine stores a cap in
+`music_video.mvo`: the legacy `'on'`/`'off'` strings still mean Auto, and a cap
+is the object `{ "on": 1, "cap": "low" }`.
+
+Honest limits: this trades picture quality — and at `low` and `lowest`,
+resolution — for a usable peer count. It cannot carry a link slower than the
+lowest tier (still ~1.8 Mbit/s on this clip): such a peer keeps falling behind.
+And because there is one encoder, a single constrained peer lowers the picture
+for every peer on that sender; the cap only forbids going below what each
+machine offered to accept.
+
 ---
 
 ## 9. Open questions and what to measure

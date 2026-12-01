@@ -174,6 +174,21 @@ sub video_engine_status {
 	return video_engine_command({ cmd => 'video', action => 'status' });
 }
 
+# Change the live MJPEG broadcast encoder's quality in place. `q` is ffmpeg's
+# `-q:v` and `height` caps the output; the worker drops and respawns only the
+# encoder, keeping the listener, its port and every viewer. With no broadcast
+# sink the engine refuses, and the caller can ignore that: the ladder only asks
+# when it has a broadcast run.
+sub video_engine_broadcast_quality {
+	my ($q, $height) = @_;
+	my $request = { cmd => 'video', action => 'broadcast_quality' };
+	$request->{'q'} = 0 + $q
+		if defined $q && !ref $q && $q =~ /\A\d+\z/;
+	$request->{'height'} = 0 + $height
+		if defined $height && !ref $height && $height =~ /\A\d+\z/;
+	return video_engine_command($request);
+}
+
 # The engine's own program writer. `on` is the only field a stop sends; a start
 # also names the file the manager reserved and the quality to write at. The
 # manager reserves an empty file first, so the engine overwriting it is the

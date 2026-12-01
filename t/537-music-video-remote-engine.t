@@ -156,8 +156,23 @@ for my $case (@plan_cases) {
 		my ($broadcast) = grep { $_->{'kind'} eq 'broadcast' } @$sinks;
 		is($broadcast->{'format'}, 'mjpeg', "$name: the peer sink is MJPEG");
 		is($broadcast->{'port'}, 0, "$name: the peer sink asks for a port");
+		is($broadcast->{'profile'}, 'high', "$name: the broadcast starts at the default tier");
+		is($broadcast->{'quality'}, 5, "$name: the default q is 5");
+		is($broadcast->{'height'}, 720, "$name: the default height cap is 720");
 	}
 }
+
+# --- table: a re-plan starts at the current tier ----------------------------
+# The manager remembers the tier the ladder last applied; a seek or a fresh
+# MSE route plans the broadcast at that tier, not back at High.
+$subs::video_json = '{"remote_engine":1}';
+$Manager::music_video_quality_current = 2;
+my $lowered = Manager::music_video_plan_sinks();
+my ($lowered_broadcast) = grep { $_->{'kind'} eq 'broadcast' } @$lowered;
+is($lowered_broadcast->{'profile'}, 'low', 'a re-plan carries the current tier name');
+is($lowered_broadcast->{'quality'}, 12, 'a re-plan carries the current q');
+is($lowered_broadcast->{'height'}, 480, 'a re-plan carries the current height cap');
+$Manager::music_video_quality_current = 0;
 
 # --- table: the source route's producer contract ----------------------------
 # These are the decisions the route makes for a playing video: read the choice

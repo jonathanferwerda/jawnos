@@ -51,12 +51,12 @@ like($js, qr/var request = \$\.ajax\(\{\s*\n\s*url: '\/music\/audio'/,
 # --- a remote video output stays off ---------------------------------------
 like($video_routes, qr/foreach my \$alias \( \$rm->\{'uuid'\}, \$key, \$rm->\{'ip'\}, \$rm->\{'hostname'\} \)/,
 	'the output map is read by the stable uuid and every alias');
-like($video_routes, qr/enabled => \(\$state && \$state eq 'on'\) \? 1 : 0/,
-	'a missing video output entry is off, not on');
+like($video_routes, qr/&music_video_entry\(\$state\)/,
+	'the output map is read through the shared entry parser, where a missing entry is off');
 like($js, qr/var mvo = \$\.extend\(\{\}, music_video\.mvo \|\| \{\}\);/,
 	'a save merges the map instead of dropping machines that are offline');
-like($js, qr/if \(m\.uuid\) \{ mvo\[m\.uuid\] = state; \}/,
-	'the stable uuid is written beside the stream key');
+like($js, qr/if \(m\.uuid\) \{ mvo\[m\.uuid\] = musicVideoOutputEntry\(on, cap\); \}/,
+	'the stable uuid is written beside the stream key, with the same state and cap');
 like($music_routes, qr/me => &music_video_local_enabled\(\), mvo => &music_video_settings\(\)/,
 	'the live outputs route carries the map the save must merge');
 like($video_routes, qr/sub music_video_config/,
