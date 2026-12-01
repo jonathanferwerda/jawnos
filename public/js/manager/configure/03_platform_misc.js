@@ -38,6 +38,7 @@ $(document).on('click', '#plat_setting', function() {
 			data: { timestamp: timestamp },
 			success: function(response){
 				$('#plat_setting_list').html(response);
+				ollamaCloudLoad();
 				if (jawnosConfigureShow('plat_setting', $('#plat_setting_list'))) {
 					b.attr('status', 'active');
 				}
@@ -1203,3 +1204,95 @@ $(document).on('click', '.balance_bars rect.hit', function() {
 	if (typeof jawnosBalanceBucketRefresh === 'function') { jawnosBalanceBucketRefresh(series[0]); }
 });
 
+
+// --- Ollama cloud models ----------------------------------------------------
+// The Ollama card's two lists: every model Ollama publishes in its cloud
+// catalogue, and the house's enabled list. The model is called directly at
+// ollama.com with the key above, so no device needs a local Ollama.
+function ollamaCloudLoad(refresh) {
+	var box = $('#ollama_cloud_available');
+	if (!box.length) { return; }
+	box.html($('<span class="cfg-note"></span>').text(jawnosT('Loading…')));
+	$.ajax({
+		url: '/manager/configure/ollama_cloud',
+		type: 'POST',
+		dataType: 'json',
+		data: { refresh: refresh ? 1 : 0, timestamp: Date.now() },
+		success: function(r) { ollamaCloudRender(r || {}); },
+		error: function() {
+			$('#ollama_cloud_available').html($('<span class="cfg-note"></span>').text(jawnosT('Could not reach the model list.')));
+		}
+	});
+}
+
+function ollamaCloudRow(name, caps, size, on) {
+	var row = $('<div class="cfg-row ollama_cloud_row"></div>').attr('data-model', name);
+	row.append($('<label></label>').text(name));
+	var meta = (caps || []).join(' · ');
+	if (typeof size === 'number' && size > 0) {
+		meta += (meta ? ' · ' : '') + (Math.round(size / 100000000) / 10) + ' GB';
+	}
+	row.append($('<span class="cfg-note" style="margin:0;flex:1 1 auto;overflow-wrap:anywhere;"></span>').text(meta));
+	var btn = $('<button type="button" class="button ollama_cloud_toggle"></button>')
+		.attr('data-model', name)
+		.attr('data-on', on ? 0 : 1)
+		.text(on ? jawnosT('Remove') : jawnosT('Add'));
+	row.append(btn);
+	return row;
+}
+
+function ollamaCloudRender(r) {
+	var available = r.available || [];
+	var installed = r.installed || [];
+	var on = {};
+	installed.forEach(function(m) { on[m] = 1; });
+	var list = $('#ollama_cloud_available').empty();
+	available.forEach(function(m) {
+		var name = (m && (m.name || m.model)) || '';
+		if (!name) { return; }
+		list.append(ollamaCloudRow(name, m.capabilities || [], m.size, !!on[name]));
+	});
+	var mine = $('#ollama_cloud_installed').empty();
+	if (!installed.length) {
+		mine.append($('<span class="cfg-note"></span>').text(jawnosT('Nothing installed yet.')));
+	}
+	installed.forEach(function(name) {
+		var row = $('<div class="cfg-row"></div>');
+		row.append($('<label></label>').text(name));
+		row.append($('<button type="button" class="button ollama_cloud_toggle"></button>')
+			.attr('data-model', name).attr('data-on', 0).text(jawnosT('Remove')));
+		mine.append(row);
+	});
+	$('#ollama_cloud_installed_n').text(installed.length + ' ' + jawnosT(installed.length === 1 ? 'model' : 'models'));
+	$('#ollama_cloud_ready_note').text(r.ready ? '' : jawnosT('Enter the API key above to use these models.'));
+	ollamaCloudFilter();
+}
+
+function ollamaCloudFilter() {
+	var q = ($('#ollama_cloud_filter').val() || '').toLowerCase();
+	$('#ollama_cloud_available .ollama_cloud_row').each(function() {
+		var name = ($(this).attr('data-model') || '').toLowerCase();
+		$(this).toggle(!q || name.indexOf(q) >= 0);
+	});
+}
+
+$(document).on('input', '#ollama_cloud_filter', ollamaCloudFilter);
+$(document).on('click', '#ollama_cloud_refresh', function() { ollamaCloudLoad(true); });
+$(document).on('click', '.ollama_cloud_toggle', function() {
+	var btn = $(this);
+	var model = btn.attr('data-model');
+	var on = btn.attr('data-on') === '1' || btn.attr('data-on') === 1;
+	btn.prop('disabled', true);
+	$.ajax({
+		url: '/manager/configure/ollama_cloud',
+		type: 'POST',
+		dataType: 'json',
+		data: { model: model, on: on ? 1 : 0, timestamp: Date.now() },
+		success: function(r) { ollamaCloudRender(r || {}); },
+		error: function() {
+			btn.prop('disabled', false);
+			$('#ollama_cloud_ready_note').text(jawnosT('Could not save the choice.'));
+		}
+	});
+});
+$(function() { if ($('#ollama_cloud_available').length) { ollamaCloudLoad(); } });

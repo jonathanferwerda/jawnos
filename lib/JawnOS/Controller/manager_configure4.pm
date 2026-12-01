@@ -838,6 +838,41 @@ sub action_60005 {
 	return $c->render(json => { ok => 1, period => $period });
 }
 
+# ---- Ollama cloud models (Configure -> Plat -> Provider access) -------------
+# The Ollama card's two lists: the public cloud catalogue and the house's
+# enabled list. A model in the payload is added or removed; either way the
+# answer is the same state, so the panel repaints from one response.
+# POST /manager/configure/ollama_cloud
+sub action_19440 {
+	my $c = shift;
+	unless (($c->session('privilege') || '') eq 'citizen') {
+		return $c->render(status => 403, json => { ok => 0, error => 'citizen only' });
+	}
+	my $model = $c->param('model') // '';
+	if (length $model) {
+		my $names = &subs::ai_ollama_cloud_names([ $model ]);
+		unless (ref $names eq 'ARRAY' && scalar @{$names} && $names->[0] eq $model) {
+			return $c->render(status => 400, json => { ok => 0, error => 'not a model name' });
+		}
+		my @list = @{ &subs::ai_ollama_cloud_models() };
+		if ($c->param('on')) {
+			push @list, $model unless grep { $_ eq $model } @list;
+		}
+		else {
+			@list = grep { $_ ne $model } @list;
+		}
+		&subs::ai_ollama_cloud_set(\@list);
+	}
+	my $installed = &subs::ai_ollama_cloud_models();
+	my $available = &subs::ai_ollama_cloud_catalogue({ refresh => ($c->param('refresh') ? 1 : 0) });
+	return $c->render(json => {
+		ok        => 1,
+		ready     => (&subs::ai_provider_ready('ollama_cloud') ? 1 : 0),
+		available => $available,
+		installed => $installed,
+	});
+}
+
 # POST /manager/vacation/presence
 # Presence simulation is part of the Away card, so it saves beside the period
 # rather than through a second settings path of its own.

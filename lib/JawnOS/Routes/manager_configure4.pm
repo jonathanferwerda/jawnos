@@ -24,6 +24,7 @@ sub routes {
 	[19387, 'get', '/manager/configure/restore_list', 'action_19387'],
 	[19400, 'post', '/manager/configure/where_audit/run', 'action_19400'],
 	[19422, 'post', '/manager/configure/utility_controller/peer', 'action_19422'],
+	[19440, 'post', '/manager/configure/ollama_cloud', 'action_19440'],
 	[60001, 'post', '/manager/vacation/start', 'action_60001'],
 	[60002, 'post', '/manager/vacation/end', 'action_60002'],
 	[60003, 'post', '/manager/vacation/cancel', 'action_60003'],
