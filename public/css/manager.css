@@ -395,7 +395,7 @@ html, body {
 /* the strip's floats have no line of text to hold the strip open any more, so
    the strip contains its own floats - flow-root does it without clipping the
    icons that hang a whisker past it */
-.appointment_header_background { display: flow-root; }
+.appointment_header_background { display: flow-root; min-height: 40px; }
 .walkman_controls { height: 60px; }
 .editorial_controls { height: 50px;}
 .window_view {

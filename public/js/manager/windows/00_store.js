@@ -365,6 +365,7 @@ function jawnosWindowsSave(identity, patch) {
 							ct: sealed.ct,
 							at: value.at,
 							bytes: (String(value.shell || '')).length + (String(value.preview || '')).length
+								+ (String(value.header || '')).length
 								+ (value.view ? JSON.stringify(value.view).length : 0)
 								+ (value.clothesline ? JSON.stringify(value.clothesline).length : 0)
 						};

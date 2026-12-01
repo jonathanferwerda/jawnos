@@ -54,7 +54,11 @@ function jawnosWindowsPrefetchEligible(app) {
 	if (!app || app == 'Denied') { return false; }
 	// a stale app is asked for even though a picture is held: that is the point
 	var stale = !!jawnosWindowsPrefetchStale[app];
-	if (!stale && typeof jawnosEmergePreviews != 'undefined' && jawnosEmergePreviews && jawnosEmergePreviews[app]) { return false; }
+	var held = (typeof jawnosEmergePreviews != 'undefined' && jawnosEmergePreviews) ? jawnosEmergePreviews[app] : null;
+	// a picture whose header was never settled is not the whole window: ask again
+	// so the timer's answer supplies the strip. An empty strip already answered is
+	// a known answer - an appointment with no row has no dots, and that is honest.
+	if (!stale && held && held.header !== undefined) { return false; }
 	if (typeof jawnosWindowsHasWindow == 'function' && jawnosWindowsHasWindow(jawnosWindowsIdentity(app, {}))) { return false; }
 	var tried = jawnosWindowsPrefetchTried[app] || 0;
 	if (tried && Date.now() - tried < JAWNOS_WINDOWS_PREFETCH_RETRY) { return false; }
@@ -106,7 +110,9 @@ function jawnosWindowsPrefetchCheck(app) {
 	// appointment has marked it stale
 	jawnosWindowsGet(jawnosWindowsIdentity(app, {})).then(function (row) {
 		var theme = (typeof jawnosEmergeThemeNow == 'function') ? jawnosEmergeThemeNow() : '';
-		if (!jawnosWindowsPrefetchStale[app] && row && row.preview && String(row.theme || '') === String(theme)) { jawnosWindowsPrefetchNext(); return; }
+		// a record whose header was never settled is not complete either: the next
+		// timer answer writes the strip beside the picture, empty or not
+		if (!jawnosWindowsPrefetchStale[app] && row && row.preview && row.header !== undefined && String(row.theme || '') === String(theme)) { jawnosWindowsPrefetchNext(); return; }
 		jawnosWindowsPrefetchFetch(app);
 	}).then(null, function () {
 		jawnosWindowsPrefetchFetch(app);
@@ -155,11 +161,15 @@ function jawnosWindowsPrefetchTake(app, response) {
 	if (!html || html.length > JAWNOS_EMERGE_PREVIEW_BYTES) { return false; }
 	var at = Date.now();
 	var theme = (typeof jawnosEmergeThemeNow == 'function') ? jawnosEmergeThemeNow() : '';
-	jawnosEmergePreviewKeep(real_app, node, html, theme, at);
+	// The strip above the transport row is kept beside the picture as well as in
+	// it. A prediction the timer draws may be a window whose header had no row
+	// yet; the strip is what lets the press still show one.
+	var header = (typeof jawnosEmergePreviewHeaderHtml == 'function') ? jawnosEmergePreviewHeaderHtml(node) : '';
+	jawnosEmergePreviewKeep(real_app, node, html, theme, at, header);
 	delete jawnosWindowsPrefetchStale[real_app];
 	delete jawnosWindowsPrefetchStale[app];
 	if (typeof jawnosEmergePreviewSave == 'function') {
-		jawnosEmergePreviewSave({ app: real_app, html: html, at: at, theme: theme }, node).then(function () {
+		jawnosEmergePreviewSave({ app: real_app, html: html, header: header, at: at, theme: theme }, node).then(function () {
 			if (typeof jawnosEmergePreviewPrune == 'function') { jawnosEmergePreviewPrune(); }
 		}, function () {});
 	}

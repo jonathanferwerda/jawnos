@@ -553,4 +553,8 @@ like($misc_js, qr/jawnosWindowsIndexModeApply\(v\.value\)/,
 like($help, qr/Indexed Windows, beside it, chooses what the browser keeps/,
 	'the help topic explains the new choice');
 
-done_testing();
+# --- the appointment strip keeps its place ----------------------------------
+like($css, qr/\.appointment_header_background \{[^}]*min-height:\s*40px/s,
+	'the appointment header strip reserves its one-row height even when empty');
+
+ done_testing();

@@ -149,10 +149,12 @@ like($centre, qr/cached => \$c->param\('cached'\)/,
 	'the centre view honours the no-cache request');
 like($prefetch, qr/jawnosEmergePreviewSanitize\(node\)/,
 	'the answer is cleaned exactly as a capture is');
-like($prefetch, qr/jawnosEmergePreviewKeep\(real_app, node, html, theme, at\)/,
-	'the picture joins the press memory map');
-like($prefetch, qr/jawnosEmergePreviewSave\(\{ app: real_app, html: html, at: at, theme: theme \}, node\)/,
-	'and the sealed store');
+like($prefetch, qr/jawnosEmergePreviewKeep\(real_app, node, html, theme, at, header\)/,
+	'the picture joins the press memory map with its header');
+like($prefetch, qr/jawnosEmergePreviewSave\(\{ app: real_app, html: html, header: header, at: at, theme: theme \}, node\)/,
+	'and the sealed store keeps the strip beside the picture');
+like($prefetch, qr/jawnosEmergePreviewHeaderHtml\(node\)/,
+	'a timer answer supplies the strip it was drawn with');
 like($prefetch, qr/function jawnosWindowsIndexChanged\(\)/,
 	'the switch stops or starts the scan');
 like($prefetch, qr/var jawnosWindowsPrefetchStale = \{\};/,
@@ -161,10 +163,10 @@ like($prefetch, qr/function jawnosWindowsPreviewStale\(app, stamp\)/,
 	'the stale hook is callable by name');
 like($prefetch, qr/if \(stamp && at && Number\(stamp\) <= at\) \{ return false; \}/,
 	'a header older than the picture does not force a request');
-like($prefetch, qr/if \(!stale && typeof jawnosEmergePreviews/,
-	'a stale app is eligible even though a picture is held');
-like($prefetch, qr/if \(!jawnosWindowsPrefetchStale\[app\] && row && row\.preview/,
-	'and the stored picture does not stop the fresh request');
+like($prefetch, qr/if \(!stale && held && held\.header !== undefined\) \{ return false; \}/,
+	'a picture whose strip is settled keeps the app out, and an unsettled one is asked for again');
+like($prefetch, qr/if \(!jawnosWindowsPrefetchStale\[app\] && row && row\.preview && row\.header !== undefined/,
+	'and a stored record with no settled header does not stop the fresh request');
 like($prefetch, qr/delete jawnosWindowsPrefetchStale\[real_app\];/,
 	'the fresh answer clears the mark');
 like($emerge, qr/delete jawnosWindowsPrefetchStale\[app\];/,
@@ -247,14 +249,15 @@ ctx.jawnosWindowsHasWindow = function (id) { return id === 'Open||'; };
 ctx.jawnosWindowsIndexChanged = function () { changes++; };
 ctx.jawnosEmergeThemeNow = function () { return 'theme1'; };
 ctx.jawnosEmergePreviewSanitize = function (n) { sanitized.push(n); return n; };
-ctx.jawnosEmergePreviewKeep = function (app, node, html, theme, at) { kept.push({ app: app, node: node, html: html, theme: theme, at: at }); };
+ctx.jawnosEmergePreviewHeaderHtml = function (n) { return (n && n.attrs && n.attrs.app === 'Coffee') ? '<div class="appointment_header_background">H</div>' : ''; };
+ctx.jawnosEmergePreviewKeep = function (app, node, html, theme, at, header) { kept.push({ app: app, node: node, html: html, theme: theme, at: at, header: header }); };
 ctx.jawnosEmergePreviewSave = function (record, node) { saved.push(record); return Promise.resolve(true); };
 ctx.jawnosEmergePreviewPrune = function () {};
 ctx.jpReport = function () { return []; };
 ctx.jawnosWindowTimestamp = function () { return 777; };
 ctx.appts = { Coffee: {}, Denied: {}, mail: {}, Done: {}, Open: {} };
 ctx.wardrobe = [{ app: 'Water' }];
-ctx.jawnosEmergePreviews = { Done: { node: el({}), html: 'x', at: 1, theme: 'theme1' } };
+ctx.jawnosEmergePreviews = { Done: { node: el({}), html: 'x', header: '<div class="appointment_header_background"></div>', at: 1, theme: 'theme1' } };
 vm.runInContext(fs.readFileSync(process.argv[3], 'utf8'), ctx, { filename: '07_prefetch.js' });
 ctx.jawnosWindowsIndexChanged = function () { changes++; };
 
@@ -299,7 +302,9 @@ const tick = function () { return new Promise(function (r) { setTimeout(r, 0); }
 	requests[0].success('<div class="wind" app="Coffee"></div>');
 	check('the picture is cleaned', sanitized.length === 1);
 	check('it joins the memory map', kept.length === 1 && kept[0].app === 'Coffee' && kept[0].theme === 'theme1');
+	check('and carries its header', kept[0].header === '<div class="appointment_header_background">H</div>');
 	check('and the sealed store', saved.length === 1 && saved[0].app === 'Coffee');
+	check('the header is kept beside the picture', saved[0].header === '<div class="appointment_header_background">H</div>');
 
 	// a denial or a private window is never a picture
 	parsed.firstElementChild = el({ app: 'Denied' });
@@ -310,19 +315,22 @@ const tick = function () { return new Promise(function (r) { setTimeout(r, 0); }
 	// a stored picture for this theme is not asked for again
 	if (ctx.jawnosWindowsPrefetchTimer) { clearTimeout(ctx.jawnosWindowsPrefetchTimer); ctx.jawnosWindowsPrefetchTimer = null; }
 	ctx.jawnosWindowsPrefetchTried = {};
-	ctx.__store_row = { preview: 'x', theme: 'theme1' };
+	ctx.__store_row = { preview: 'x', header: '<div></div>', theme: 'theme1' };
 	requests.length = 0;
 	ctx.jawnosWindowsPrefetchStart();
 	await tick();
-	check('a picture already on disk is not re-requested', requests.length === 0);
+	check('a complete picture already on disk is not re-requested', requests.length === 0);
 
 	// a new appointment asks for that app again, even with a picture held
 	if (ctx.jawnosWindowsPrefetchTimer) { clearTimeout(ctx.jawnosWindowsPrefetchTimer); ctx.jawnosWindowsPrefetchTimer = null; }
 	ctx.jawnosWindowsPrefetchBusy = false;
 	ctx.jawnosWindowsPrefetchTried = {};
-	ctx.__store_row = { preview: 'x', theme: 'theme1' };
+	ctx.__store_row = { preview: 'x', header: '<div></div>', theme: 'theme1' };
+	ctx.jawnosEmergePreviews.Coffee = { node: el({}), html: 'x', header: '<div></div>', at: 1, theme: 'theme1' };
+	check('a complete picture keeps the app out', ctx.jawnosWindowsPrefetchEligible('Coffee') === false);
 	ctx.jawnosEmergePreviews.Coffee = { node: el({}), html: 'x', at: 1, theme: 'theme1' };
-	check('a picture held keeps the app out', ctx.jawnosWindowsPrefetchEligible('Coffee') === false);
+	check('a picture with no header is asked for again', ctx.jawnosWindowsPrefetchEligible('Coffee') === true);
+	ctx.jawnosEmergePreviews.Coffee = { node: el({}), html: 'x', header: '<div></div>', at: 1, theme: 'theme1' };
 	check('an open window is never marked stale', ctx.jawnosWindowsPreviewStale('Open') === false);
 	requests.length = 0;
 	check('a new appointment takes the app again', ctx.jawnosWindowsPreviewStale('Coffee') === true);
@@ -335,10 +343,10 @@ const tick = function () { return new Promise(function (r) { setTimeout(r, 0); }
 	check('the fresh answer clears the stale mark', !ctx.jawnosWindowsPrefetchStale.Coffee);
 	ctx.jawnos_bar_settings.indexed_windows = 'all';
 	var pic_at = Date.now();
-	ctx.jawnosEmergePreviews.Coffee = { node: el({}), html: 'x', at: pic_at, theme: 'theme1' };
+	ctx.jawnosEmergePreviews.Coffee = { node: el({}), html: 'x', header: '<div></div>', at: pic_at, theme: 'theme1' };
 	check('a header older than the picture does not refresh it', ctx.jawnosWindowsPreviewStale('Coffee', pic_at - 1000) === false);
 	ctx.jawnos_bar_settings.indexed_windows = 'open';
-	ctx.jawnosEmergePreviews.Coffee = { node: el({}), html: 'x', at: 1, theme: 'theme1' };
+	ctx.jawnosEmergePreviews.Coffee = { node: el({}), html: 'x', header: '<div></div>', at: 1, theme: 'theme1' };
 	check('on open keeps the last picture', ctx.jawnosWindowsPreviewStale('Coffee') === false);
 
 	if (ctx.jawnosWindowsPrefetchTimer) { clearTimeout(ctx.jawnosWindowsPrefetchTimer); }

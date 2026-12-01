@@ -1414,6 +1414,56 @@ function jawnosEmergePreviewPrune() {
 	return jawnosWindowsPrune();
 }
 
+// The appointment header is the strip above the transport row. It is kept with
+// the picture as its own field as well as inside the markup: a prediction a
+// timer drew can be a window whose header had no row yet, and the header the
+// desk already holds is better than a strip that is not there at all.
+function jawnosEmergePreviewHeader(node) {
+	if (!node || typeof node.querySelector != 'function') { return null; }
+	try { return node.querySelector('.appointment_header_background') || null; } catch (e) { return null; }
+}
+function jawnosEmergePreviewHeaderHtml(node) {
+	var header = jawnosEmergePreviewHeader(node);
+	if (!header) { return ''; }
+	try { return header.outerHTML || ''; } catch (e) { return ''; }
+}
+// Put the kept header on a picture whose own markup has none, or whose strip is
+// empty, and make sure the strip exists at all so its reserved height holds.
+// This runs on the clone the ghost draws, never on the kept node, so a picture
+// stays exactly what was stored.
+function jawnosEmergePreviewHeaderApply(node, header_html) {
+	if (!node || typeof node.querySelector != 'function') { return node; }
+	var appointment = null;
+	try { appointment = node.querySelector('.appointment'); } catch (e) { return node; }
+	if (!appointment) { return node; }
+	var header = jawnosEmergePreviewHeader(appointment);
+	var has_row = false;
+	if (header) {
+		// the template always draws the empty span that holds the budget lights, so
+		// a strip with no dots and no light is the empty one a timer can leave
+		try { has_row = !!(header.querySelector('.appointment_header, .budget_light')); } catch (e) { has_row = false; }
+	}
+	var empty = !header || !has_row;
+	if (empty && header_html) {
+		var box = (typeof document != 'undefined' && document.createElement) ? document.createElement('div') : null;
+		if (box) {
+			box.innerHTML = header_html;
+			var incoming = box.firstElementChild;
+			if (incoming) {
+				if (header && header.parentNode) { header.parentNode.replaceChild(incoming, header); }
+				else { appointment.insertBefore(incoming, appointment.firstChild); }
+				header = incoming;
+			}
+		}
+	}
+	if (!jawnosEmergePreviewHeader(appointment) && typeof document != 'undefined' && document.createElement) {
+		var blank = document.createElement('div');
+		blank.className = 'appointment_header_background';
+		appointment.insertBefore(blank, appointment.firstChild);
+	}
+	return node;
+}
+
 function jawnosEmergePreviewSave(record, el) {
 	if (typeof jawnosWindowsIndexOn == 'function' && !jawnosWindowsIndexOn()) { return Promise.resolve(); }
 	if (!record || !record.app || record.app == 'Denied' || typeof jawnosWindowsSave != 'function') { return Promise.resolve(); }
@@ -1430,6 +1480,7 @@ function jawnosEmergePreviewSave(record, el) {
 	return jawnosWindowsSave(jawnosWindowsIdentity(record.app, {}), {
 		app: record.app,
 		preview: record.html,
+		header: (record.header !== undefined) ? String(record.header || '') : jawnosEmergePreviewHeaderHtml(el),
 		theme: (record.theme !== undefined) ? record.theme : jawnosEmergeThemeNow(),
 		at: record.at || Date.now()
 	});
@@ -1472,7 +1523,14 @@ function jawnosEmergePreviewLoad() {
 				if (held + html.length > JAWNOS_EMERGE_PREVIEW_MEMORY) { continue; }
 				var node = jawnosEmergePreviewParse(row.preview);
 				if (node) {
-					jawnosEmergePreviews[row.app] = { node: node, html: row.preview, at: row.at || 0, theme: String(row.theme || '') };
+					// a record written before the header was kept on its own still
+					// carries it in the markup, so read it back once here; one with no
+					// header at all is left unknown so the timer asks once and settles it
+					var known = (row.header !== undefined && row.header !== null);
+					var header = known ? String(row.header) : jawnosEmergePreviewHeaderHtml(node);
+					var picture = { node: node, html: row.preview, at: row.at || 0, theme: String(row.theme || '') };
+					if (known || header) { picture.header = header; }
+					jawnosEmergePreviews[row.app] = picture;
 					held += html.length;
 					loaded++;
 				}
@@ -1528,8 +1586,9 @@ function jawnosEmergePreviewSanitize(node) {
 // and by the markup it is holding, so a handful of big windows cannot crowd out
 // the rest of the desk. A prefetched window (07_prefetch.js) is kept the same
 // way, so the prediction and the press agree on one budget.
-function jawnosEmergePreviewKeep(app, node, html, theme, at) {
-	jawnosEmergePreviews[app] = { node: node, html: html, at: at, theme: theme };
+function jawnosEmergePreviewKeep(app, node, html, theme, at, header) {
+	var header_html = (header !== undefined && header !== null) ? String(header) : jawnosEmergePreviewHeaderHtml(node);
+	jawnosEmergePreviews[app] = { node: node, html: html, header: header_html, at: at, theme: theme };
 	var apps = [];
 	for (var key in jawnosEmergePreviews) {
 		if (jawnosEmergePreviews.hasOwnProperty(key)) { apps.push(key); }
@@ -1572,12 +1631,13 @@ function jawnosEmergePreviewCapture(win) {
 	try { html = node.outerHTML || ''; } catch (e) { html = ''; }
 	var at = Date.now();
 	var theme = jawnosEmergeThemeNow();
-	jawnosEmergePreviewKeep(app, node, html, theme, at);
+	var header = jawnosEmergePreviewHeaderHtml(node);
+	jawnosEmergePreviewKeep(app, node, html, theme, at, header);
 	// the live window has just said what the app looks like now; a stale mark
 	// from a header that raced its append has nothing left to ask for
 	if (typeof jawnosWindowsPrefetchStale != 'undefined' && jawnosWindowsPrefetchStale) { delete jawnosWindowsPrefetchStale[app]; }
 	if (html && html.length <= JAWNOS_EMERGE_PREVIEW_BYTES) {
-		jawnosEmergePreviewSave({ app: app, html: html, at: at, theme: theme }, win).then(jawnosEmergePreviewPrune, function () {});
+		jawnosEmergePreviewSave({ app: app, html: html, header: header, at: at, theme: theme }, win).then(jawnosEmergePreviewPrune, function () {});
 	}
 	return true;
 }
@@ -1768,6 +1828,11 @@ function jawnosEmergePreviewBuild(origin, host) {
 	var style = null;
 	try {
 		node = snapshot.node.cloneNode(true);
+		// the prediction is drawn from what was stored; if that picture has no
+		// header (a timer drew it before the appointment had one) the kept header
+		// supplies it, and the strip's reserved height holds the transport row
+		// still even when there is nothing to supply yet
+		try { jawnosEmergePreviewHeaderApply(node, snapshot.header); } catch (header_error) {}
 		scope = document.createElement('div');
 		style = document.createElement('style');
 		built = jawnosEmergePreviewSheet();

@@ -95,6 +95,12 @@ like($windows, qr/jawnosWindowsShellCaptureSoon\(wind_el/, 'a re-rendered window
 like($windows, qr/jawnosWindowsShellCaptureSoon\(\$\('#' \+ window_id\), 1500\)/, 'an appended window is kept even with the motions off');
 like($emerge, qr/jawnosWindowsShellCapture\(win\)/, 'the settle/close/sweep capture also keeps the shell');
 like($emerge, qr/return jawnosWindowsSave\(jawnosWindowsIdentity\(record\.app, \{\}\)/, 'the press preview shares the one store');
+like($emerge, qr/header: \(record\.header !== undefined\) \? String\(record\.header \|\| ''\) : jawnosEmergePreviewHeaderHtml\(el\)/,
+	'the header strip is written beside the picture');
+like($emerge, qr/function jawnosEmergePreviewHeaderApply\(node, header_html\)/,
+	'and a prediction can take the kept strip when its own picture has none');
+like($store, qr/\+ \(String\(value\.header \|\| ''\)\)\.length/,
+	'that strip counts against the store byte budget');
 like($emerge, qr/row\.preview/, 'the reload reads the preview from the shared record');
 unlike($emerge, qr/indexedDB\.open\(|jawn_emerge/, 'the old plaintext preview store is gone');
 like($store, qr/deleteDatabase\('jawn_emerge'\)/, 'the old plaintext store is removed once');
