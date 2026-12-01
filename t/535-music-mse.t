@@ -562,8 +562,14 @@ is(overlay.currentTime, 42, 'the picture is placed on the stream start');
 is(v.currentTime, 42, 'the sound is placed on the same start');
 ok(!v.paused && !overlay.paused, 'both start together from the stream start');
 ok(!music_video_mse.revealed, 'the anchor alone does not paint the overlay');
+// The anchor's park can drop readyState for a moment; the reveal retries on the
+// next frame instead of losing its one chance and hiding the picture for good.
+overlay.currentTime = 200;
 flushRAF();
-ok(music_video_mse.revealed, 'the next animation frame reveals it after a frame is decoded');
+ok(!music_video_mse.revealed, 'a frame that is not ready yet is not revealed');
+overlay.currentTime = 42;
+flushRAF();
+ok(music_video_mse.revealed, 'the first ready animation frame reveals it');
 overlayStyle = overlay.getAttribute('style');
 ok(/background\s*:\s*#000/.test(overlayStyle), 'the revealed overlay paints black behind its own frame');
 ok(!/visibility\s*:\s*hidden/.test(overlayStyle), 'and its hiding style is gone');
@@ -755,6 +761,7 @@ ok(/left:80px/.test(geoStyle) && /top:40px/.test(geoStyle),
 	'a dress that misses the box is pinned to the original rect');
 ok(/width:640px/.test(geoStyle) && /height:360px/.test(geoStyle),
 	'with the original measured width and height');
+ok(/box-sizing:border-box/.test(geoStyle), 'the measured box includes the copied border');
 ok(/object-fit:contain/.test(geoStyle), 'and the original computed object-fit');
 v._rect = null; container._rect = null; geo._rect = null;
 
