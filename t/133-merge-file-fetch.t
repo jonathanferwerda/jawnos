@@ -30,6 +30,10 @@ ok( index($src, 'eval { write_file($dest,$fd) }') >= 0,
 	'a file that cannot be written is skipped, the row is kept' );
 ok( index($src, 'my $file_data = $configuration->{\'remote\'}->{\'ua\'}->get($url)->result;') < 0,
 	'the unguarded fetch is gone' );
+ok( index($src, "&Websocket::send('tab', { console => &Websocket::console_command('calculator') });") >= 0,
+	'a merge tells every tab to repaint the appointment view' );
+ok( index($src, "&subs::cache_delete({ app => \$u->{'app'}, context => 'template' });") >= 0,
+	'a merge drops the moved app\'s cached window so the next render is current' );
 
 # A machine set to files on demand keeps the reference and not the bytes: the
 # eager copy above is skipped, and the entry names where the file lives so the

@@ -25,7 +25,7 @@ sub source { my $text = read_file("$root/$_[0]"); return defined $text ? $text :
   sub req { return bless {}, 'RelayReq' }
 }
 
-my (@inserted, @updates, @pushed, @relay, @audio, @automation, @ledger);
+my (@inserted, @updates, @pushed, @relay, @audio, @automation, @ledger, @cache_deleted);
 our $RECORD_SETTING = 'system';
 {
 	no warnings 'redefine';
@@ -46,6 +46,7 @@ our $RECORD_SETTING = 'system';
 	local *subs::source_parent_link = sub { return undef };
 	local *subs::db_insert = sub { push @inserted, { %{$_[1]} }; return 1 };
 	local *subs::db_update = sub { push @updates, { set => { %{$_[1]} }, where => { %{$_[2]} } }; return 1 };
+	local *subs::cache_delete = sub { push @cache_deleted, $_[0]->{'app'}; return 1 };
 	local *subs::appt_header_printer = sub { return ('header', []) };
 	local *subs::source_header_printer = sub { return 1 };
 	local *subs::unformat_name = sub { return $_[0] };
@@ -71,6 +72,7 @@ our $RECORD_SETTING = 'system';
 		my (%extra) = @_;
 		@inserted = ();
 		@relay = ();
+		@cache_deleted = ();
 		Manager::appointment_writer(RelayCtx->new, {
 			app => 'relay_test',
 			type => 'stop',
@@ -99,6 +101,9 @@ our $RECORD_SETTING = 'system';
 		'and names the origin as the capture machine');
 	ok(!exists $inserted[0]{'remote_signatorial'}, 'which never reaches SQL');
 	is($relay[0]{'params'}{'mirror'}, 'yes', 'and marks the row as a mirror for the peer');
+	ok(scalar(grep { ref $_->{'console'} eq 'ARRAY' && $_->{'console'}->[0] eq 'calculator' } @pushed),
+		'a written row tells every tab to repaint the appointment view');
+	is_deeply(\@cache_deleted, ['relay_test'], 'and drops the app\'s cached window render');
 
 	# A caller that already sent the movement says so.
 	write_row(relayed => 'yes');
@@ -120,6 +125,7 @@ our $RECORD_SETTING = 'system';
 		@audio = ();
 		@automation = ();
 		@ledger = ();
+		@cache_deleted = ();
 		Manager::appointment_writer(RelayCtx->new, {
 			app => 'relay_rec',
 			type => 'record',
@@ -135,6 +141,7 @@ our $RECORD_SETTING = 'system';
 	ok(!@audio, 'a mirrored record starts no recorder on the peer');
 	ok(!@automation, 'and toggles no device');
 	ok(!@ledger, 'and writes no ledger entry');
+	is_deeply(\@cache_deleted, ['relay_rec'], 'a mirrored write drops the cached window too');
 	is(scalar @inserted, 1, 'the mirrored row is still written');
 	is($inserted[0]{'seen'}, 'yes', 'and is not left unseen for the Alarm');
 

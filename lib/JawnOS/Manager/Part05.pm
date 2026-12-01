@@ -540,6 +540,11 @@ sub appointment_writer($c,$app) {
 	# writes, not renders, and they are what makes the new child appear on the
 	# screen at once - they stay for a quiet child too. A press then forks the
 	# window once, not once per child, and still shows every child immediately.
+	# A mirror or a quiet child writes a row without rendering the window (the
+	# press that started it did). The cached wrapper now describes the row before
+	# this write, so drop it: the next centre view - a press, or the browser's idle
+	# prefetch - renders the state this row left.
+	&subs::cache_delete({ app => $app->{'app'}, context => 'template' }) if ($mirror || $quiet_child);
 	&Websocket::send('tab', { console => &Websocket::console_command('calculator')});
 	&Websocket::send('tab', { console => &Websocket::console_command('appointmentDetailGrabber', $app->{'app'}, $app->{'uuid'})});
 	&Websocket::send('tab', { console => &Websocket::console_command('continentRecord', { uuid => $app->{'uuid'}, app => $app->{'app'}, purpose => 'app', timestamp => $app->{'timestamp'}, navigation => 'once' })});

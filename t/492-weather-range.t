@@ -101,7 +101,10 @@ like($month->{'speech'}, qr/Open-Meteo's record for March 2026/, 'a named month 
 like($month->{'speech'}, qr/highs averaging 2/, 'summarised across the month');
 
 my $three = &ask('now', 'what was the weather 3 months ago');
-like($three->{'speech'}, qr/August 2026/, 'months ago becomes that month');
+# not a fixed month name: the suite must read the same on either side of a
+# month boundary, when "3 months ago" moves from August to September
+my $three_month_label = Time::Piece->localtime(int($now / 1000))->add_months(-3)->strftime('%B %Y');
+like($three->{'speech'}, qr/\Q$three_month_label\E/, 'months ago becomes that month');
 like($three->{'speech'}, qr/highs averaging 2/, 'and is summarised the same way');
 
 my $yesterday = &ask('now', 'what was the weather yesterday');

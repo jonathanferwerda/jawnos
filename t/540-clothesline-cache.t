@@ -143,8 +143,10 @@ like($prefetch, qr/jawnosWindowsHasWindow\(jawnosWindowsIdentity\(app, \{\}\)\)/
 	'and neither is one whose window is standing');
 like($prefetch, qr/url: '\/manager\/centre_view'/,
 	'the real centre view is asked for');
-like($prefetch, qr/source: 'prefetch'/,
-	'marked as the browser\'s own idle warm');
+like($prefetch, qr/source: 'prefetch', cached: 'no'/,
+	'marked as the browser\'s own idle warm, and forced past the server template cache');
+like($centre, qr/cached => \$c->param\('cached'\)/,
+	'the centre view honours the no-cache request');
 like($prefetch, qr/jawnosEmergePreviewSanitize\(node\)/,
 	'the answer is cleaned exactly as a capture is');
 like($prefetch, qr/jawnosEmergePreviewKeep\(real_app, node, html, theme, at\)/,
@@ -153,6 +155,20 @@ like($prefetch, qr/jawnosEmergePreviewSave\(\{ app: real_app, html: html, at: at
 	'and the sealed store');
 like($prefetch, qr/function jawnosWindowsIndexChanged\(\)/,
 	'the switch stops or starts the scan');
+like($prefetch, qr/var jawnosWindowsPrefetchStale = \{\};/,
+	'a new appointment can mark an app\'s picture stale');
+like($prefetch, qr/function jawnosWindowsPreviewStale\(app, stamp\)/,
+	'the stale hook is callable by name');
+like($prefetch, qr/if \(stamp && at && Number\(stamp\) <= at\) \{ return false; \}/,
+	'a header older than the picture does not force a request');
+like($prefetch, qr/if \(!stale && typeof jawnosEmergePreviews/,
+	'a stale app is eligible even though a picture is held');
+like($prefetch, qr/if \(!jawnosWindowsPrefetchStale\[app\] && row && row\.preview/,
+	'and the stored picture does not stop the fresh request');
+like($prefetch, qr/delete jawnosWindowsPrefetchStale\[real_app\];/,
+	'the fresh answer clears the mark');
+like($emerge, qr/delete jawnosWindowsPrefetchStale\[app\];/,
+	'and a live capture clears it too');
 like($prefetch, qr/if \(mode == 'off'\) \{[\s\S]{0,220}jawnosEmergePreviews = \{\};/,
 	'off drops the parsed pictures');
 like($prefetch, qr/if \(mode == 'all'\) \{ jawnosWindowsPrefetchStart\(\); \}/,
@@ -276,6 +292,7 @@ const tick = function () { return new Promise(function (r) { setTimeout(r, 0); }
 	await tick();
 	check('the centre view is asked for', requests.length === 1 && requests[0].url === '/manager/centre_view');
 	check('and marked as a prefetch', /"source":"prefetch"/.test(requests[0].data.app) && requests[0].data.source === 'prefetch');
+	check('the fresh render is forced', requests[0].data.cached === 'no');
 
 	// the answer becomes the next press's picture
 	parsed.firstElementChild = el({ app: 'Coffee' });
@@ -298,6 +315,31 @@ const tick = function () { return new Promise(function (r) { setTimeout(r, 0); }
 	ctx.jawnosWindowsPrefetchStart();
 	await tick();
 	check('a picture already on disk is not re-requested', requests.length === 0);
+
+	// a new appointment asks for that app again, even with a picture held
+	if (ctx.jawnosWindowsPrefetchTimer) { clearTimeout(ctx.jawnosWindowsPrefetchTimer); ctx.jawnosWindowsPrefetchTimer = null; }
+	ctx.jawnosWindowsPrefetchBusy = false;
+	ctx.jawnosWindowsPrefetchTried = {};
+	ctx.__store_row = { preview: 'x', theme: 'theme1' };
+	ctx.jawnosEmergePreviews.Coffee = { node: el({}), html: 'x', at: 1, theme: 'theme1' };
+	check('a picture held keeps the app out', ctx.jawnosWindowsPrefetchEligible('Coffee') === false);
+	check('an open window is never marked stale', ctx.jawnosWindowsPreviewStale('Open') === false);
+	requests.length = 0;
+	check('a new appointment takes the app again', ctx.jawnosWindowsPreviewStale('Coffee') === true);
+	delete ctx.jawnosWindowsPrefetchTried.Coffee;
+	check('a stale app is eligible despite its picture', ctx.jawnosWindowsPrefetchEligible('Coffee') === true);
+	await tick();
+	check('a stale app is asked for despite the stored picture', requests.length === 1);
+	parsed.firstElementChild = el({ app: 'Coffee' });
+	requests[0].success('<div></div>');
+	check('the fresh answer clears the stale mark', !ctx.jawnosWindowsPrefetchStale.Coffee);
+	ctx.jawnos_bar_settings.indexed_windows = 'all';
+	var pic_at = Date.now();
+	ctx.jawnosEmergePreviews.Coffee = { node: el({}), html: 'x', at: pic_at, theme: 'theme1' };
+	check('a header older than the picture does not refresh it', ctx.jawnosWindowsPreviewStale('Coffee', pic_at - 1000) === false);
+	ctx.jawnos_bar_settings.indexed_windows = 'open';
+	ctx.jawnosEmergePreviews.Coffee = { node: el({}), html: 'x', at: 1, theme: 'theme1' };
+	check('on open keeps the last picture', ctx.jawnosWindowsPreviewStale('Coffee') === false);
 
 	if (ctx.jawnosWindowsPrefetchTimer) { clearTimeout(ctx.jawnosWindowsPrefetchTimer); }
 	process.exit(failures ? 1 : 0);

@@ -1573,6 +1573,9 @@ function jawnosEmergePreviewCapture(win) {
 	var at = Date.now();
 	var theme = jawnosEmergeThemeNow();
 	jawnosEmergePreviewKeep(app, node, html, theme, at);
+	// the live window has just said what the app looks like now; a stale mark
+	// from a header that raced its append has nothing left to ask for
+	if (typeof jawnosWindowsPrefetchStale != 'undefined' && jawnosWindowsPrefetchStale) { delete jawnosWindowsPrefetchStale[app]; }
 	if (html && html.length <= JAWNOS_EMERGE_PREVIEW_BYTES) {
 		jawnosEmergePreviewSave({ app: app, html: html, at: at, theme: theme }, win).then(jawnosEmergePreviewPrune, function () {});
 	}

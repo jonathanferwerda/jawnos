@@ -514,7 +514,7 @@ sub action_25928 {
 	my $timestamp = $c->param('timestamp');
 	if ($app->{'name'}) {
 		&padlock_time_extender($c);
-		my $window = &centre_view_grabber({ c => $c, app => $app->{'name'}, timestamp => $timestamp, jp_report => $jp_report, source => $c->param('source') });
+		my $window = &centre_view_grabber({ c => $c, app => $app->{'name'}, timestamp => $timestamp, jp_report => $jp_report, source => $c->param('source'), cached => $c->param('cached') });
 		if ($c->param('source') ne 'ws' && $c->param('source') ne 'prefetch') {
 			# A hidden tab has nobody looking at it; mirroring into it was a
 			# 40-49 KB fetch and render that stole the main thread from the tab

@@ -226,5 +226,17 @@ JS
 	is($rc, 0, 'the private-place, app, grant, media and scope rules hold in a bare context');
 }
 
+# --- a written appointment refreshes the picture -----------------------------
+like($websocket, qr/if \(typeof jawnosWindowsPreviewStale == 'function'\) \{ jawnosWindowsPreviewStale\(data\['app'\], header_stamp\); \}/,
+	'a header push marks the app\'s prediction stale');
+like($websocket, qr/jawnosWindowsPreviewStale\(app, caught_up_stamp\); \}/,
+	'a resync marks every app it catches up');
+like($websocket, qr/jawnosWindowsPreviewStale\(merged_app\); \}/,
+	'a merged appts frame marks each app stale');
+like($websocket, qr/jawnosApptsMergeTimer = setTimeout\(calculator, 250\);/,
+	'and asks for the view that frame replaced');
+like($websocket, qr/if \(typeof jawnosWindowsPrefetchStart == 'function'\) \{ jawnosWindowsPrefetchStart\(\); \}/,
+	'a new clothesline reaches the idle scan');
+
 
 done_testing();

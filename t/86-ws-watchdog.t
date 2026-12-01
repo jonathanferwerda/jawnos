@@ -122,9 +122,9 @@ like($handler, qr/last_update'\) \|\| 0/,
 	'which is the template\'s last_update, not the frame\'s arrival time');
 like($handler, qr/incoming_stamp < existing_stamp/,
 	'an older header never replaces a newer one');
-like($handler, qr/else if \( data\['type'\] == 'header' \) \{\s*jawnosHeaderApply\(data\['app'\], data\['header'\], data\['timestamp'\]\);/,
+like($handler, qr/else if \( data\['type'\] == 'header' \) \{\s*var header_stamp = jawnosHeaderApply\(data\['app'\], data\['header'\], data\['timestamp'\]\);/,
 	'the live header push uses it');
-like($handler, qr/else if \( data\['type'\] == 'resync' \) \{.*?\$\.each\(data\['headers'\] \|\| \{\}, function \(app, html\) \{\s*jawnosHeaderApply\(app, html, data\['timestamp'\]\);/s,
+like($handler, qr/else if \( data\['type'\] == 'resync' \) \{.*?\$\.each\(data\['headers'\] \|\| \{\}, function \(app, html\) \{\s*var caught_up_stamp = jawnosHeaderApply\(app, html, data\['timestamp'\]\);/s,
 	'the catch-up applies every header in the frame');
 like($app_back, qr/if \(response && response\['header'\] && typeof jawnosHeaderApply === 'function'\) \{\s*jawnosHeaderApply\(app, response\['header'\], response\['server_time'\]\);/s,
 	'the press that caused a start/stop applies the header it was answered with');

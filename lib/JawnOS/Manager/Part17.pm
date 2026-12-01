@@ -845,6 +845,10 @@ sub merge_finish {
 		my $u = $updateables->[$n];
 		next unless ref $u eq 'HASH' && $u->{'app'};
 		&budget_runner($u->{'app'});
+		# The merge wrote this app's rows; the window wrapper cached before it is
+		# the old view. Drop it so the next render (the browser's idle prefetch, or
+		# a press) draws the state the merge left.
+		&subs::cache_delete({ app => $u->{'app'}, context => 'template' });
 		&subs::appt_header_printer({ app => $u->{'app'}, timestamp => &subs::rightNow() });
 		&Websocket::send('tab', { console => &Websocket::console_command('appointmentDetailGrabber', $u->{'app'}, $u->{'uuid'})});
 		$percentage = sprintf("%.2f", $n / $results_size * 100);
@@ -860,6 +864,12 @@ sub merge_finish {
 		}
 	}
 	&deletion_performer($configuration->{'remote'}->{'deletions'}) if $configuration->{'remote'};
+	# The merge wrote rows the appointment view draws, and may have applied
+	# deletions. A press sends this same "repaint from the house" frame; a merge
+	# sends it now too, so the timeline, clockface, narrator and leaderboard are
+	# current before their next poll (and the browser's own view cache is
+	# rewritten from the answer).
+	&Websocket::send('tab', { console => &Websocket::console_command('calculator') });
 }
 
 # Merge an encrypted snapshot: the full-migration / deep-gimme / v2 path. A normal

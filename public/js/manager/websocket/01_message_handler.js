@@ -7,6 +7,8 @@
 // (a notification, a padlock, terminal output), and rAF stops while hidden.
 var wsMessageQueue = [];
 var wsMessageFlushTimer = null;
+// A merged view is one repaint, not one per app in the frame.
+var jawnosApptsMergeTimer = null;
 
 // --- the browser as the machine's speaker -----------------------------------
 // Windows has no audio engine and no SoX, so the server hands a notification's
@@ -61,9 +63,9 @@ function jawnosHeaderStamp(header) {
 }
 
 function jawnosHeaderApply(app, html, timestamp) {
-	if (!app || !html) { return; }
+	if (!app || !html) { return 0; }
 	var header = $('.wind[app="' + app + '"]').find('.appointment_header_background');
-	if (!header.length) { return; }
+	if (!header.length) { return 0; }
 	var incoming = null;
 	try {
 		var box = document.createElement('div');
@@ -75,7 +77,7 @@ function jawnosHeaderApply(app, html, timestamp) {
 	// An older header must not replace a newer one. A resync or a beat reply
 	// stamps the whole batch with the frame's time, so the header's own stamp is
 	// the only honest order.
-	if (incoming_stamp && existing_stamp && incoming_stamp < existing_stamp) { return; }
+	if (incoming_stamp && existing_stamp && incoming_stamp < existing_stamp) { return incoming_stamp; }
 	header.replaceWith('' + html + '');
 	header = $('.wind[app="' + app + '"]').find('.appointment_header_background');
 	header.attr('last_updated', incoming_stamp || Date.now());
@@ -86,6 +88,7 @@ function jawnosHeaderApply(app, html, timestamp) {
 	if (typeof jawnosWindowsShellCaptureSoon == 'function') {
 		jawnosWindowsShellCaptureSoon($('.wind[app="' + app + '"]'), 1500);
 	}
+	return incoming_stamp;
 }
 
 function wsMessageHandler(event) {
@@ -526,6 +529,17 @@ function wsMessageDispatch(raw) {
 
 			var dappts = remote_appts['appts'];
 			appts = { ...appts, ...dappts };
+			// A relay or merge replaced the rows this view was drawn from. The
+			// cached window picture for each of them is out of date, and the view
+			// itself has to be redrawn from the house rather than trusted as it is.
+			for (var merged_app in dappts) {
+				if (!dappts.hasOwnProperty(merged_app)) { continue; }
+				if (typeof jawnosWindowsPreviewStale == 'function') { jawnosWindowsPreviewStale(merged_app); }
+			}
+			if (typeof calculator == 'function') {
+				clearTimeout(jawnosApptsMergeTimer);
+				jawnosApptsMergeTimer = setTimeout(calculator, 250);
+			}
 		}
 
 
@@ -571,19 +585,23 @@ function wsMessageDispatch(raw) {
 			appointment_chron();
 		}
 		else if ( data['type'] == 'header' ) {
-			jawnosHeaderApply(data['app'], data['header'], data['timestamp']);
+			var header_stamp = jawnosHeaderApply(data['app'], data['header'], data['timestamp']);
 			var blci = $('.budget_current_information[app="' + data['app'] + '"]');
 			var circumstance = blci.attr('circumstance');
 			if (circumstance && blci.is(':visible')) {
 				if (typeof budgetLight === 'function') { budgetLight(data['app'],circumstance,'open'); }
 			}
+			// The header is a written appointment: the app's next press should show
+			// the new state, not the picture taken before it.
+			if (typeof jawnosWindowsPreviewStale == 'function') { jawnosWindowsPreviewStale(data['app'], header_stamp); }
 		}
 		else if ( data['type'] == 'resync' ) {
 			// The catch-up for a socket that was away: every open window's current
 			// appointment header, in one frame. A start or stop that happened while
 			// the link slept is painted here, without a reload.
 			$.each(data['headers'] || {}, function (app, html) {
-				jawnosHeaderApply(app, html, data['timestamp']);
+				var caught_up_stamp = jawnosHeaderApply(app, html, data['timestamp']);
+				if (typeof jawnosWindowsPreviewStale == 'function') { jawnosWindowsPreviewStale(app, caught_up_stamp); }
 			});
 		}
 		else if ( data['type'] == 'budget' ) {
@@ -605,6 +623,8 @@ function wsMessageDispatch(raw) {
 				clotheslineHanger(data['clothesline'] || []);
 				if (typeof deskPosition === 'function') { deskPosition(); }
 			}
+			// a new line may name an app this desk never had a picture of
+			if (typeof jawnosWindowsPrefetchStart == 'function') { jawnosWindowsPrefetchStart(); }
 		}
 		else if (data['type'] == 'transmitter') {
 			var timestamp = Date.now();

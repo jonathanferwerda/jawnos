@@ -16,6 +16,10 @@ var JAWNOS_WINDOWS_PREFETCH_RETRY = 600000;
 var jawnosWindowsPrefetchTimer = null;
 var jawnosWindowsPrefetchBusy = false;
 var jawnosWindowsPrefetchTried = {};
+// Apps whose picture a new appointment has made out of date. The store check is
+// skipped for them until the fresh answer lands, so a merge does not leave the
+// old window standing just because it is already on the disk.
+var jawnosWindowsPrefetchStale = {};
 
 function jawnosWindowsPrefetchCandidates() {
 	var names = [];
@@ -48,10 +52,34 @@ function jawnosWindowsPrefetchCandidates() {
 
 function jawnosWindowsPrefetchEligible(app) {
 	if (!app || app == 'Denied') { return false; }
-	if (typeof jawnosEmergePreviews != 'undefined' && jawnosEmergePreviews && jawnosEmergePreviews[app]) { return false; }
+	// a stale app is asked for even though a picture is held: that is the point
+	var stale = !!jawnosWindowsPrefetchStale[app];
+	if (!stale && typeof jawnosEmergePreviews != 'undefined' && jawnosEmergePreviews && jawnosEmergePreviews[app]) { return false; }
 	if (typeof jawnosWindowsHasWindow == 'function' && jawnosWindowsHasWindow(jawnosWindowsIdentity(app, {}))) { return false; }
 	var tried = jawnosWindowsPrefetchTried[app] || 0;
 	if (tried && Date.now() - tried < JAWNOS_WINDOWS_PREFETCH_RETRY) { return false; }
+	return true;
+}
+
+// A new appointment - a press relayed from another machine, or a merge - makes
+// the picture the app's next press would show out of date. Everything asks for
+// that app again; On open keeps the last window it saw, as its name says. An
+// open window is live, and its own capture on the way out keeps the record, so
+// it is not asked for here.
+function jawnosWindowsPreviewStale(app, stamp) {
+	app = String(app || '');
+	if (!app || app == 'Denied') { return false; }
+	if (typeof jawnosWindowsIndexAll != 'function' || !jawnosWindowsIndexAll()) { return false; }
+	if (typeof jawnosWindowsHasWindow == 'function' && jawnosWindowsHasWindow(jawnosWindowsIdentity(app, {}))) { return false; }
+	// A picture taken after the header was written already shows that header; a
+	// resync of an unchanged one costs no request. With no parsed picture in hand
+	// there is nothing to compare, and asking once is the safe side.
+	var at = 0;
+	if (typeof jawnosEmergePreviews != 'undefined' && jawnosEmergePreviews && jawnosEmergePreviews[app]) { at = jawnosEmergePreviews[app].at || 0; }
+	if (stamp && at && Number(stamp) <= at) { return false; }
+	jawnosWindowsPrefetchStale[app] = 1;
+	delete jawnosWindowsPrefetchTried[app];
+	jawnosWindowsPrefetchStart();
 	return true;
 }
 
@@ -74,10 +102,11 @@ function jawnosWindowsPrefetchStart() {
 }
 
 function jawnosWindowsPrefetchCheck(app) {
-	// a preview this browser already holds is not asked for again
+	// a preview this browser already holds is not asked for again, unless a new
+	// appointment has marked it stale
 	jawnosWindowsGet(jawnosWindowsIdentity(app, {})).then(function (row) {
 		var theme = (typeof jawnosEmergeThemeNow == 'function') ? jawnosEmergeThemeNow() : '';
-		if (row && row.preview && String(row.theme || '') === String(theme)) { jawnosWindowsPrefetchNext(); return; }
+		if (!jawnosWindowsPrefetchStale[app] && row && row.preview && String(row.theme || '') === String(theme)) { jawnosWindowsPrefetchNext(); return; }
 		jawnosWindowsPrefetchFetch(app);
 	}).then(null, function () {
 		jawnosWindowsPrefetchFetch(app);
@@ -93,7 +122,7 @@ function jawnosWindowsPrefetchFetch(app) {
 	$.ajax({
 		url: '/manager/centre_view',
 		type: 'GET',
-		data: { app: JSON.stringify(appt), timestamp: stamp, source: 'prefetch' },
+		data: { app: JSON.stringify(appt), timestamp: stamp, source: 'prefetch', cached: 'no' },
 		success: function (response) {
 			jawnosWindowsPrefetchTake(app, response);
 			jawnosWindowsPrefetchNext();
@@ -127,6 +156,8 @@ function jawnosWindowsPrefetchTake(app, response) {
 	var at = Date.now();
 	var theme = (typeof jawnosEmergeThemeNow == 'function') ? jawnosEmergeThemeNow() : '';
 	jawnosEmergePreviewKeep(real_app, node, html, theme, at);
+	delete jawnosWindowsPrefetchStale[real_app];
+	delete jawnosWindowsPrefetchStale[app];
 	if (typeof jawnosEmergePreviewSave == 'function') {
 		jawnosEmergePreviewSave({ app: real_app, html: html, at: at, theme: theme }, node).then(function () {
 			if (typeof jawnosEmergePreviewPrune == 'function') { jawnosEmergePreviewPrune(); }
@@ -154,6 +185,7 @@ function jawnosWindowsIndexChanged() {
 	if (jawnosWindowsPrefetchTimer) { clearTimeout(jawnosWindowsPrefetchTimer); jawnosWindowsPrefetchTimer = null; }
 	jawnosWindowsPrefetchBusy = false;
 	if (mode == 'off') {
+		jawnosWindowsPrefetchStale = {};
 		if (typeof jawnosEmergePreviews != 'undefined') { jawnosEmergePreviews = {}; }
 		if (typeof jawnosWindowEmergeGhostCancel == 'function') { jawnosWindowEmergeGhostCancel(); }
 		return;
