@@ -26,6 +26,7 @@ use warnings;
 use Mojo::JSON qw(decode_json encode_json);
 use Sereal::Decoder qw(decode_sereal);
 use POSIX ();
+use File::Temp qw(tempfile);
 use IO::Select;
 use IPC::Open3;
 use MIME::Base64 qw(decode_base64 encode_base64);
@@ -639,6 +640,36 @@ sub dispatch {
 	return $body;
 }
 
+# One peer's turn in a fan-out. Blocking on purpose: it may run in a forked
+# child whose ioloop is frozen, where a promise would never progress.
+sub _dispatch_peer {
+	my ($rm, $kind, $payload, $me, $timeout) = @_;
+	my $sig = $rm->{'signatorial'} || '';
+	my $host = $rm->{'hostname'} || $sig;
+	my ($ua, $p) = &subs::peer_useragent($rm);
+	return { signatorial => $sig, hostname => $host, local => 0, ok => 0, error => 'could not reach ' . $host }
+		unless $ua;
+	my $job_id = new_job_id($kind);
+	my $res = eval {
+		$ua->inactivity_timeout($timeout)->post(
+			$p->{'manager'} . '/manager/crew/job?signatorial=' . $me => json => {
+				kind     => $kind,
+				job_id   => $job_id,
+				payload  => $payload,
+				origin   => $me,
+				deadline => time + $timeout,
+			}
+		)->result;
+	};
+	my $body = ($res && $res->is_success) ? eval { decode_json $res->body } : undef;
+	return { signatorial => $sig, hostname => $host, local => 0, ok => 1, result => $body->{'result'} }
+		if ref $body eq 'HASH' && $body->{'ok'};
+	return { signatorial => $sig, hostname => $host, local => 0, ok => 0,
+		error => (ref $body eq 'HASH' && defined $body->{'error'})
+			? $body->{'error'}
+			: ($@ || ($res ? 'HTTP ' . $res->code : 'no answer')) };
+}
+
 # Place a job on every machine that can run it, once each: the fan-out the
 # Ollama cloud install needs. Unlike place(), this is not a choice of one
 # machine - each able machine is a target, and one failure never stops the
@@ -673,6 +704,7 @@ sub dispatch_each {
 
 	my $rows = &subs::db_select('remote_machines')->hashes || [];
 	my %row = map { ($_->{'signatorial'} || '') => $_ } @{$rows};
+	my @targets;
 	foreach my $advert ( @{ advert_list() } ) {
 		my $sig = $advert->{'signatorial'};
 		next unless $sig && $sig ne $me;
@@ -683,33 +715,57 @@ sub dispatch_each {
 			push @results, { signatorial => $sig, hostname => $host, local => 0, ok => 0, error => 'no connection to ' . $host };
 			next;
 		}
-		my ($ua, $p) = &subs::peer_useragent($rm);
-		unless ($ua) {
-			push @results, { signatorial => $sig, hostname => $host, local => 0, ok => 0, error => 'could not reach ' . $host };
-			next;
+		push @targets, { sig => $sig, host => $host, rm => $rm };
+	}
+
+	# One worker per peer, so a slow machine does not hold the others up. The
+	# forked child's ioloop is frozen, so each worker uses a blocking request; a
+	# house without fork keeps the old one-at-a-time path.
+	my $timeout = ($spec->{'timeout'} || 60) + 30;
+	my $parallel = eval {
+		require JawnOS::Platform;
+		JawnOS::Platform::use_fork() ? 1 : 0;
+	} || 0;
+	if ($parallel && @targets) {
+		my @children;
+		foreach my $target ( @targets ) {
+			my ($fh) = tempfile('jawnos-fanout-XXXXXX', TMPDIR => 1, UNLINK => 1);
+			my $pid = fork();
+			if (!defined $pid) {
+				close $fh;
+				push @results, _dispatch_peer($target->{'rm'}, $kind, $payload, $me, $timeout);
+				next;
+			}
+			if (!$pid) {
+				# One JSON row, then leave without END blocks or destructors: the
+				# parent's database and log must be touched once, not twice.
+				my $result = eval { _dispatch_peer($target->{'rm'}, $kind, $payload, $me, $timeout) };
+				$result = { signatorial => $target->{'sig'}, hostname => $target->{'host'}, local => 0, ok => 0, error => ($@ || 'the fan-out child failed') }
+					unless ref $result eq 'HASH';
+				eval {
+					seek($fh, 0, 0);
+					truncate($fh, 0);
+					print $fh encode_json($result);
+					close $fh;
+				};
+				POSIX::_exit(0);
+			}
+			push @children, [ $pid, $fh, $target ];
 		}
-		my $job_id = new_job_id($kind);
-		my $timeout = $spec->{'timeout'} || 60;
-		my $res = eval {
-			$ua->inactivity_timeout($timeout + 30)->post(
-				$p->{'manager'} . '/manager/crew/job?signatorial=' . $me => json => {
-					kind     => $kind,
-					job_id   => $job_id,
-					payload  => $payload,
-					origin   => $me,
-					deadline => time + $timeout + 30,
-				}
-			)->result;
-		};
-		my $body = ($res && $res->is_success) ? eval { decode_json $res->body } : undef;
-		if (ref $body eq 'HASH' && $body->{'ok'}) {
-			push @results, { signatorial => $sig, hostname => $host, local => 0, ok => 1, result => $body->{'result'} };
+		foreach my $child ( @children ) {
+			my ($pid, $fh, $target) = @{$child};
+			waitpid($pid, 0);
+			my $json = do { local $/; seek($fh, 0, 0); <$fh> };
+			close $fh;
+			my $result = eval { decode_json($json // '') };
+			$result = { signatorial => $target->{'sig'}, hostname => $target->{'host'}, local => 0, ok => 0, error => 'the fan-out child did not answer' }
+				unless ref $result eq 'HASH';
+			push @results, $result;
 		}
-		else {
-			push @results, { signatorial => $sig, hostname => $host, local => 0, ok => 0,
-				error => (ref $body eq 'HASH' && defined $body->{'error'})
-					? $body->{'error'}
-					: ($@ || ($res ? 'HTTP ' . $res->code : 'no answer')) };
+	}
+	else {
+		foreach my $target ( @targets ) {
+			push @results, _dispatch_peer($target->{'rm'}, $kind, $payload, $me, $timeout);
 		}
 	}
 	return { ok => 1, results => \@results };
