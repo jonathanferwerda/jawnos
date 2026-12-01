@@ -216,6 +216,38 @@ for my $case (@hysteresis) {
 	is($after->{'ip'}, $tailnet, 'a row with no address takes the record address');
 }
 
+# A live directory push corrects a row that already holds a name: the name is a
+# resolver candidate, and the first answering literal (the tailnet here) wins on
+# this cycle, without waiting for the 3-failure counter.
+{
+	my $sig = 'directory-name-peer';
+	subs::db_delete('remote_machines', { signatorial => $sig });
+	subs::db_insert('remote_machines', {
+		uuid        => 'directory-name-uuid',
+		signatorial => $sig,
+		ip          => 'table.example',
+		tailnet_ip  => $tailnet,
+		port        => 45545,
+		manager     => "https://$lan:45545",
+		network     => encode_json({ tailscale0 => { ip => $tailnet, port => 45545 } }),
+		server_time => 1000,
+	});
+	{
+		no warnings qw(redefine once);
+		local *subs::peer_address_answers = sub { return 1 };
+		AddressDirectory::apply({
+			$sig => {
+				signatorial => $sig, ip => 'table.example', port => 45545,
+				network => { tailscale0 => { ip => $tailnet, port => 45545 } },
+				at => 2000,
+			},
+		});
+	}
+	my $after = subs::db_select('remote_machines', undef, { signatorial => $sig })->hashes->[0] || {};
+	is($after->{'ip'}, $tailnet, 'a directory cycle corrects a stored name to a literal');
+	ok(subs::peer_host_is_literal($after->{'ip'}), 'and the corrected ip is a literal');
+}
+
 # --- a beacon: the gadget observation never becomes ip -----------------------
 {
 	my $sig = 'beacon-gadget-peer';

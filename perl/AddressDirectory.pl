@@ -485,12 +485,16 @@ sub apply {
 			$update{$field} = $value;
 		}
 		# `ip` is the one stable, last-confirmed address, not whichever address
-		# this record happened to observe. A record can only fill an empty row;
-		# an existing address moves through peer_stable_ip's hysteresis on the
-		# beacon/report rails, never through a directory sync. A name is only a
-		# resolver candidate, so a record cannot put one in `ip` either.
-		if (!length($row->{'ip'} // '') && defined $record->{'ip'} && length $record->{'ip'}) {
-			my $stable = &subs::peer_stable_ip($row, { seen => $record->{'ip'}, probe => sub { 1 } });
+		# this record happened to observe. An empty row is filled from the
+		# record's literals. A row holding a name is already wrong and is
+		# corrected now, with a real probe, without waiting for the failure
+		# counter. A literal that is merely different moves only through the
+		# beacon/report hysteresis, never through a directory sync.
+		my $local_ip = $row->{'ip'} // '';
+		if (defined $record->{'ip'} && length $record->{'ip'}
+			&& (!length $local_ip || !&subs::peer_host_is_literal($local_ip))) {
+			my $probe = length $local_ip ? \&subs::peer_address_answers : sub { 1 };
+			my $stable = &subs::peer_stable_ip($row, { seen => $record->{'ip'}, probe => $probe });
 			$update{'ip'} = $stable->{'ip'}
 				if $stable->{'changed'} && length $stable->{'ip'};
 		}

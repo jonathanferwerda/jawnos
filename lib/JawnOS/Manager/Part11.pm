@@ -217,6 +217,16 @@ sub remote_device_connect($rdata) {
 			return $returner if ($returner->{'body'}->{'signatorial'} || '') eq $signatorial;
 			my $nd = &subs::db_select('remote_machines', undef, { signatorial => $returner->{'body'}->{'signatorial'} })->hashes;
 			my $uuid = $nd->[0]->{'uuid'} ? $nd->[0]->{'uuid'} : &subs::random_string_creator(15);
+			# The login route may be the peer's name, but `ip` is an address
+			# column: preserve a stored literal, correct a stored name to a
+			# literal, and never write a name here. The route itself is still
+			# the one that just answered for TLS and the manager url.
+			my $stable_ip = $ip;
+			my $known_row = ($nd->[0] && ref $nd->[0] eq 'HASH') ? $nd->[0] : $sig_row;
+			if ($known_row) {
+				my $stable = &subs::peer_stable_ip($known_row, { seen => $ip, probe => sub { 1 } });
+				$stable_ip = $stable->{'ip'} if length $stable->{'ip'};
+			}
 
 			$bti = $returner->{'body'}->{'browser_tab_id'};
 			my $ssh_port = $returner->{'body'}->{'ssh_port'} || $config->{'ssh_port'};
@@ -294,7 +304,7 @@ sub remote_device_connect($rdata) {
 				my $cookies = encode_json \@cookies;
 
 				my $remote_machine = {
-					ip => $ip,
+					ip => $stable_ip,
 					fqdn => $returner->{'body'}->{'fqdn'},
 					port => $tuns->{'PORT_AHOY'} || $port,
 					ws_port => $tuns->{'PORT_MSG'} || $returner->{'body'}->{'ws_port'},
@@ -324,6 +334,10 @@ sub remote_device_connect($rdata) {
 					archive => eval { return encode_json $returner->{'body'}->{'archive'} } || undef,
 					archive_dir => $returner->{'body'}->{'archive_dir'}
 				};
+				# A name is a resolver candidate, not a value for this column. An
+				# update that omits `ip` keeps the stored literal; a brand-new row
+				# starts without one and the next directory/beacon cycle fills it.
+				delete $remote_machine->{'ip'} unless &subs::peer_host_is_literal($remote_machine->{'ip'} // '');
 
 				# A citizen's own machine carries full trust. A peer enrolled in
 				# future passes privilege => 'peer' and its own scope; an insert with
