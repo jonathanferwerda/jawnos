@@ -29,6 +29,7 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_System_LibraryLoader",
 ] }
 # Live capture (Windows Graphics Capture) and the JPEG the wire carries.
 # Target-gated so a Linux host builds and tests the pure half without them.

@@ -243,6 +243,29 @@ a WebRTC dependency.
   ride it; the agent says so when no `--jpeg` was given.
 - If neither an offer nor a `data` path arrives within 15 s, the endpoint says
   why on stderr and exits non-zero.
+- **Customer consent and local stop (§7).** Before dialing, the Windows
+  endpoint asks the local person, in a native message box: *Allow "<house>" to
+  view and control this screen?* The name is the room URL's `<handle>`/`<room>`
+  and is never the pass. **Deny** exits cleanly without connecting or sharing
+  anything. **Allow** joins the room, and once the switch's `hello` arrives the
+  verified `subject` upgrades the name in a small always-on-top indicator with a
+  **Stop** button and a connecting/connected line.
+  - **Stop** is the customer's own end: the loop breaks with `stop from the
+    local person` and the ordinary cleanup runs — `{"type":"stop"}` on the data
+    channel, the WebRTC channel closed, held input released, capture stopped,
+    `bye` on the room and close `1000`. It needs nothing from the viewer.
+    Closing the indicator (title-bar X) is the same stop.
+  - The indicator runs on its own thread with its own message pump, so the
+    async loop never waits on a window; it selects on the Stop channel like any
+    other input.
+  - `--consent prompt|none` chooses the behaviour (default: `prompt` on a
+    Windows build, `none` elsewhere); `--headless` is `--consent=none`. Headless
+    logs that the question was skipped. An explicit `--consent=prompt` on a host
+    without a Windows desktop is refused before dialing: *the consent prompt
+    needs a Windows desktop; pass --consent=none*. Tests and automation pass
+    `--consent=none`.
+- `--serve` takes the same consent and Stop, naming the viewer's host instead
+  of a switch room.
 - `--serve` with `--jpeg` keeps its one-shot checkpoint behaviour.
 
 Verification: `cargo test -j 4` runs the unit tests and the live tests

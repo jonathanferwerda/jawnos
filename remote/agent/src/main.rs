@@ -21,6 +21,7 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use remote_agent::capture::{self, CaptureConfig, CapturedFrame};
+use remote_agent::consent::{self, ConsentMode, LOCAL_STOP_REASON, LocalSession};
 use remote_agent::protocol::{
     AgentInfo, BatchError, FRAME_MAGIC, Hello, InputEvent, MAX_PICTURE_BYTES, Screen, Welcome,
     build_frame, frame_header_hex, looks_like_jpeg, parse_batch,
@@ -61,6 +62,8 @@ enum ServeInput {
     Ws(WsNext),
     Frame(Option<CapturedFrame>),
     Stats,
+    /// The customer pressed Stop on this machine.
+    LocalStop,
 }
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -89,9 +92,15 @@ fn run() -> Result<(), String> {
         print!("{}", usage());
         return Ok(());
     }
+    // Consent is a customer-side promise: ask on a Windows desktop unless the
+    // caller opted out for tests or automation. The flag is validated even for
+    // `--check` so a typo is named rather than ignored; a desktop is only
+    // required once a session actually runs.
+    let consent_mode = ConsentMode::from_arg(args.consent.as_deref())?;
     if args.check {
         return run_check();
     }
+    consent::consent_supported(consent_mode, cfg!(windows))?;
 
     let room_mode = args.room.is_some() || args.pass.is_some();
     if room_mode && args.serve {
@@ -127,6 +136,7 @@ fn run() -> Result<(), String> {
                 insecure: args.turn_insecure,
                 roots: Vec::new(),
             },
+            consent_mode,
         ));
     }
 
@@ -141,7 +151,7 @@ fn run() -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|error| format!("tokio runtime: {error}"))?;
-    runtime.block_on(serve(url, grant, args.jpeg))
+    runtime.block_on(serve(url, grant, args.jpeg, consent_mode))
 }
 
 /// The agent dials out, but its ICE socket receives the viewer's packets, so a
@@ -194,10 +204,12 @@ fn live_capture_gate(serve: bool, have_jpeg: bool) -> Result<(), String> {
 fn usage() -> &'static str {
     "usage:\n\
      \x20 remote-agent --check\n\
-     \x20 remote-agent --serve --url <wss://…> --grant <token> [--jpeg <path>]\n\
+     \x20 remote-agent --serve --url <wss://…> --grant <token> [--jpeg <path>] [--consent prompt|none]\n\
      \x20 remote-agent --room <wss://…|…/v1/rooms/<h>/<r>/ws> --pass <ticket>\n\
      \x20   [--handle <h> --room-name <r>] [--jpeg <path>] [--stun <host:port>]...\n\
-     \x20   [--turn-insecure]\n"
+     \x20   [--turn-insecure] [--consent prompt|none]\n\
+     consent: prompt (default on Windows) asks the local person before joining;\n\
+     \x20        none is headless for tests and automation.\n"
 }
 
 // ------------------------------------------------------------------- --check
@@ -255,11 +267,24 @@ fn screen_size() -> (u32, u32) {
 
 // ------------------------------------------------------------------- --serve
 
-async fn serve(url: String, grant: String, jpeg: Option<PathBuf>) -> Result<(), String> {
+async fn serve(
+    url: String,
+    grant: String,
+    jpeg: Option<PathBuf>,
+    consent_mode: ConsentMode,
+) -> Result<(), String> {
     #[cfg(windows)]
     remote_agent::windows::make_dpi_aware();
     require_tls_for_remote(&url)?;
     let target = with_grant(&url, &grant);
+
+    // §7: ask before dialing, so a Deny never opens a socket. The direct path
+    // has no switch room, so the name is the viewer's host.
+    let viewer_name = consent::serve_name(&url);
+    if !LocalSession::ask(consent_mode, &viewer_name)? {
+        eprintln!("remote-agent: the local person declined the session; nothing was shared");
+        return Ok(());
+    }
 
     let name = machine_name();
     let (width, height) = screen_size();
@@ -278,6 +303,11 @@ async fn serve(url: String, grant: String, jpeg: Option<PathBuf>) -> Result<(), 
         .map_err(|error| format!("send hello: {error}"))?;
 
     let welcome = wait_welcome(&mut socket).await?;
+
+    // The visible indicator and local Stop, up for the whole session.
+    let mut local = LocalSession::indicator(consent_mode, &viewer_name)?;
+    local.set_connected(true);
+
     eprintln!(
         "remote-agent: session {} — {}x{}, hello fps {}, viewer quality {}",
         welcome.session, width, height, hello.fps, welcome.quality
@@ -343,11 +373,19 @@ async fn serve(url: String, grant: String, jpeg: Option<PathBuf>) -> Result<(), 
                 ws = tokio::time::timeout(idle_remaining, socket.next()) => ServeInput::Ws(ws),
                 frame = remote_agent::capture::newest_frame(handle.frames()) => ServeInput::Frame(frame),
                 _ = tokio::time::sleep(stats_wait) => ServeInput::Stats,
+                _ = local.wait_stop() => ServeInput::LocalStop,
             },
-            None => ServeInput::Ws(tokio::time::timeout(idle_remaining, socket.next()).await),
+            None => tokio::select! {
+                ws = tokio::time::timeout(idle_remaining, socket.next()) => ServeInput::Ws(ws),
+                _ = local.wait_stop() => ServeInput::LocalStop,
+            },
         };
 
         match incoming {
+            ServeInput::LocalStop => {
+                let _ = send_json(&mut socket, json!({"type": "stop"})).await;
+                break LOCAL_STOP_REASON;
+            }
             ServeInput::Ws(Err(_)) => break "no traffic for 30 s",
             ServeInput::Ws(Ok(None)) => break "connection closed",
             ServeInput::Ws(Ok(Some(Err(error)))) => return Err(format!("read: {error}")),
@@ -454,6 +492,9 @@ async fn serve(url: String, grant: String, jpeg: Option<PathBuf>) -> Result<(), 
     };
 
     injector.release();
+    // Dropping the capture handle stops WGC and joins the encoder.
+    drop(capture.take());
+    local.close();
     eprintln!("remote-agent: {stop_reason}");
     let _ = socket
         .send(Message::Close(Some(CloseFrame {
@@ -587,6 +628,8 @@ struct Args {
     pass: Option<String>,
     handle: Option<String>,
     room_name: Option<String>,
+    /// `prompt` (the Windows default) asks before joining; `none` is headless.
+    consent: Option<String>,
     /// Repeatable `--stun <host:port>` for the WebRTC ICE gatherer.
     stun: Vec<String>,
     /// Accept any TURN TLS certificate. A lab switch with a self-signed cert
@@ -623,6 +666,10 @@ impl Args {
                 "--room-name" => {
                     args.room_name = Some(argv.next().ok_or("--room-name needs a value")?);
                 }
+                "--consent" => {
+                    args.consent = Some(argv.next().ok_or("--consent needs a value")?);
+                }
+                "--headless" => args.consent = Some("none".to_string()),
                 "--stun" => {
                     args.stun.push(argv.next().ok_or("--stun needs a value")?);
                 }
@@ -638,6 +685,9 @@ impl Args {
                 }
                 other if other.starts_with("--room-name=") => {
                     args.room_name = Some(other["--room-name=".len()..].to_string());
+                }
+                other if other.starts_with("--consent=") => {
+                    args.consent = Some(other["--consent=".len()..].to_string());
                 }
                 other if other.starts_with("--room=") => {
                     args.room = Some(other["--room=".len()..].to_string());

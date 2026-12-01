@@ -133,4 +133,90 @@ like( $agent_turn, qr/fn long_term_key/, 'long-term credentials are keyed, not r
 like( $agent_turn, qr/METHOD_CHANNEL_BIND/, 'channels are bound for peer traffic' );
 unlike( $agent_turn, qr/eprintln!.*credential/, 'a credential is never logged' );
 
+# §7 of the contract — the customer side: consent before joining, a visible
+# indicator, and a local Stop that works without the viewer. The wording and
+# the name resolution are pure (`src/consent.rs`); the window is `src/ui.rs`.
+my $agent_consent = do {
+	open my $fh, '<', "$root/remote/agent/src/consent.rs" or die "read agent consent: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_consent, qr/fn prompt_text/, 'the agent asks for consent' );
+like( $agent_consent, qr/view and control this screen/,
+	'and the question is about viewing and controlling the screen' );
+like( $agent_consent, qr/fn session_name/,
+	'the house and room come from the room URL and the hello subject' );
+like( $agent_consent, qr/fn percent_decode/,
+	'a percent-encoded handle or room is shown decoded' );
+like( $agent_consent, qr/LOCAL_STOP_REASON/, 'the local Stop has its own stop reason' );
+like( $agent_consent, qr/consent skipped \(--consent=none\)/,
+	'--consent=none joins without asking, and says so' );
+like( $agent_consent, qr/fn ask\(/, 'consent is asked before dialing' );
+like( $agent_consent, qr/fn indicator\(/, 'the indicator is opened after joining' );
+like( $agent_consent, qr/consent prompt needs a Windows desktop/,
+	'an explicit prompt off Windows is refused, not silently skipped' );
+like( $agent_consent, qr/fn wait_stop/, 'the loop can await the local Stop without blocking' );
+
+my $agent_ui = do {
+	open my $fh, '<', "$root/remote/agent/src/ui.rs" or die "read agent ui: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_ui, qr/MessageBoxW/, 'consent is a native Windows message box' );
+like( $agent_ui, qr/MB_DEFBUTTON2/, 'and the default button is Deny' );
+like( $agent_ui, qr/w!\("Stop"\)/, 'the indicator has a Stop button' );
+like( $agent_ui, qr/WS_EX_TOPMOST/, 'the indicator stays on top of other windows' );
+like( $agent_ui, qr/WM_COMMAND/, 'the button press is handled' );
+like( $agent_ui, qr/fn press_stop/, 'and becomes the local stop' );
+
+my $agent_room2 = do {
+	open my $fh, '<', "$root/remote/agent/src/room.rs" or die "read agent room: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_room2, qr/LocalSession::ask/,
+	'consent is asked before the room is dialled' );
+like( $agent_room2, qr/LocalSession::indicator/,
+	'the indicator is opened once the room is joined' );
+like( $agent_room2, qr/Incoming::LocalStop/,
+	'the room loop wakes on the local Stop' );
+like( $agent_room2, qr/LOCAL_STOP_REASON/,
+	'and leaves through the ordinary cleanup with its own reason' );
+like( $agent_room2, qr/\{"type": "bye"\}/, 'leaving the room sends bye' );
+like( $agent_room2, qr/CloseCode::Normal/, 'and closes the room normally' );
+like( $agent_room2, qr/local\.close\(\)/, 'the indicator is removed when the session ends' );
+
+# The flags that keep automation headless are parsed and documented.
+my $agent_main2 = do {
+	open my $fh, '<', "$root/remote/agent/src/main.rs" or die "read agent main: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_main2, qr/"--consent"/, '--consent is a flag' );
+like( $agent_main2, qr/"--headless"/, '--headless is the same as --consent=none' );
+
+# An explicit prompt on a host with no desktop is refused before dialing, so a
+# Linux run is deterministic and names the flag that makes it headless.
+SKIP: {
+	skip q{the Windows prompt is real on Windows}, 1 if $^O eq q{MSWin32};
+	my ( $prompt_status, $prompt_output ) = capture(
+		q{cargo}, q{run}, q{--quiet}, q{--manifest-path}, $manifest, q{--},
+		q{--consent=prompt},
+		q{--room}, q{wss://house.example/v1/rooms/house/lobby/ws},
+		q{--pass}, q{test-pass},
+	);
+	isnt( $prompt_status, 0, '--consent=prompt off Windows exits non-zero' );
+	like( $prompt_output, qr/consent prompt needs a Windows desktop/,
+		'and says why' );
+	unlike( $prompt_output, qr/test-pass/, 'without ever printing the pass' );
+}
+
+my ( $bogus_status, $bogus_output ) = capture(
+	q{cargo}, q{run}, q{--quiet}, q{--manifest-path}, $manifest, q{--},
+	q{--consent=maybe}, q{--check},
+);
+isnt( $bogus_status, 0, 'an unknown --consent value is refused' );
+like( $bogus_output, qr/unknown --consent value/,
+	'and the value is named as the mistake' );
+
 done_testing();

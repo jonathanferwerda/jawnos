@@ -94,6 +94,7 @@ async fn room_join_picture_input_stop() {
 
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_remote-agent"))
         .args([
+            "--consent=none",
             "--room",
             &format!("ws://127.0.0.1:{port}/v1/rooms/house/lobby/ws"),
             "--pass",

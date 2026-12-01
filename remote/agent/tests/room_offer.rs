@@ -40,6 +40,7 @@ async fn a_switch_offer_is_answered_with_a_data_channel_sdp() {
 
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_remote-agent"))
         .args([
+            "--consent=none",
             "--room",
             &format!("ws://127.0.0.1:{port}/v1/rooms/house/lobby/ws"),
             "--pass",
