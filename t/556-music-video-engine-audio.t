@@ -1,0 +1,118 @@
+# tests-for: public/js/music.js perl/Music/04_music_websockets.pl perl/Music.pl perl/help/topics_apps.pl
+# covers:    The engine-audio client integration: the route's stream reply now
+#            names the muxed AAC audio and the full video+audio MIME; the client
+#            builds the SourceBuffer from that MIME and keeps the video-only
+#            type for a silent stream; the overlay becomes the media element for
+#            AVI/general MKV/MPG (unmuted, #video parked) while HEVC and an
+#            engine H.264 keep #video's sound; the transport (play/pause, seek,
+#            time display, rate, and the reconnect hello) reads and drives the
+#            overlay when it is primary; the library lists the engine-only
+#            suffixes only where music_video_engine_ready() says the audio path
+#            is served, hides those rows under the Browser selector, and leaves
+#            the browser <track> out for them. Static checks; the gate itself is
+#            exercised in t/535 and the sink in the Rust tests.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+
+my $root  = "$FindBin::Bin/..";
+my $js    = read_file("$root/public/js/music.js");
+my $route = read_file("$root/perl/Music/04_music_websockets.pl");
+my $music = read_file("$root/perl/Music.pl");
+my $help  = read_file("$root/perl/help/topics_apps.pl");
+
+# --- the route's stream reply ----------------------------------------------
+like($route, qr/my \$has_audio = \(\(\$probe->\{'audio_codec'\} \/\/ ''\) ne ''\)/,
+	'the route reads whether the probe found an audio stream');
+like($route, qr/my \$audio_codec = \$has_audio \? 'mp4a\.40\.2' : '';/,
+	'fMP4 carries the source audio as AAC, or nothing when silent');
+like($route, qr/audio_codec => \$audio_codec,/, 'the stream reply names the audio codec');
+like($route, qr/mime\s+=> \$mime,/, 'and the full MIME');
+like($route, qr/\. \(\$audio_codec \? ', ' \. \$audio_codec : ''\) \./,
+	'the MIME lists the audio codec beside the video codec');
+
+# --- the client MIME --------------------------------------------------------
+like($js, qr/function musicVideoMseMime\(codec, audio, container\)/,
+	'the MIME helper takes the audio and container');
+like($js, qr/if \(audio\) \{ list \+= ', ' \+ audio; \}/, 'the codecs share one list');
+like($js, qr/function musicVideoMseContainer\(format\)/,
+	'a helper maps fmp4/webm to their container MIME');
+like($js, qr/return \(format == 'webm'\) \? 'video\/webm' : 'video\/mp4';/,
+	'WebM is video/webm and everything else video/mp4');
+like($js, qr/function musicVideoMseOpenSource\(codec, audio, container, mime\)/,
+	'OpenSource takes the full stream shape');
+like($js, qr/m\.mime = mime \|\| musicVideoMseMime\(m\.codec, m\.audio, m\.container\)/,
+	'it prefers the route MIME and otherwise builds one');
+like($js, qr/m\.sb = ms\.addSourceBuffer\(m\.mime\)/,
+	'the SourceBuffer is opened with the full video+audio type');
+like($js, qr/m\.audio = d\.audio_codec \|\| '';/, 'the stream reply stores the audio codec');
+like($js, qr/musicVideoMseOpenSource\(d\.codec \|\| MUSIC_MSE_CODEC, m\.audio, m\.container, m\.mime\)/,
+	'the stream reply opens the source with the audio it names');
+
+# --- the primary overlay ----------------------------------------------------
+like($js, qr/function musicVideoMsePrimaryApply\(\)/, 'there is a primary-apply step');
+like($js, qr/if \(primary && m\.audio\).*?o\.muted = false/s,
+	'the engine-audio overlay is unmuted');
+like($js, qr/if \(primary\) \{ try \{ v\.muted = true; \} catch \(e\) \{\} try \{ v\.pause\(\); \}/,
+	'and #video is parked muted and paused');
+like($js, qr/function musicVideoPrimary\(\)/, 'a primary predicate exists');
+like($js, qr/function musicVideoClockEl\(\)/, 'a clock-element helper exists');
+like($js, qr/if \(musicVideoPrimary\(\)\) \{ return music_video_mse\.overlay; \}/,
+	'the clock is the overlay when primary');
+
+# --- the probe decision -----------------------------------------------------
+like($js, qr/var has_audio = !!d\.audio_codec;/, 'the probe reads the source audio');
+like($js, qr/var browser_av = container_ok && \(!has_audio \|\| audio_ok\);/,
+	'a silent file needs no audio codec to be browser-playable');
+like($js, qr/var browser_ok = video_ok && browser_av;/, 'the browser keeps a file it plays whole');
+like($js, qr/if \(browser_ok\) \{ musicVideoMseStop\(\); return; \}/,
+	'Compatibility keeps the browser for a whole-playable file');
+like($js, qr/m\.primary = true;/, 'an engine-audio file makes the overlay primary');
+like($js, qr/if \(browser_av\) \{ m\.primary = false; musicVideoMseRequestStart\(\); return; \}/,
+	'HEVC and engine H.264 keep a muted overlay with #video sound');
+
+# --- the transport ----------------------------------------------------------
+like($js, qr/var el = \(typeof musicVideoClockEl == 'function'\) \? \(musicVideoClockEl\(\) \|\| tree\.sound\) : tree\.sound;/,
+	'play drives the clock element');
+like($js, qr/var el = musicVideoClockEl\(\) \|\| tree\.sound;.*?#progress_bar'.*?el\.currentTime = seek_to/s,
+	'the seek bar reads and drives the clock element');
+like($js, qr/musicVideoClockEl\(\) \|\| \(tree && tree\.sound\).*?el\.duration/s,
+	'the wheel seek uses the clock element');
+like($js, qr/var clock = musicVideoClockEl\(\) \|\| tree\.sound;.*?clock\.currentTime/s,
+	'the time display reads the clock element');
+like($js, qr/var reconnect_at = \(m\.seek_target != null\) \? m\.seek_target : \(clock\.currentTime \|\| 0\);.*?time: reconnect_at/s,
+	'the reconnect hello carries the recorded seek target, fixing the 2B audio-start limit');
+like($js, qr/var v = musicVideoClockEl\(\) \|\| m\.original;/, 'the engine seek reads the clock element');
+like($js, qr/var clock = m\.primary \? m\.overlay : m\.original;/, 'the anchor places the media element');
+
+# --- the library gate -------------------------------------------------------
+like($music, qr/^sub music_video_engine_ready \{/m, 'Music.pl has the readiness predicate');
+like($music, qr/-x \$binary/, 'the predicate checks the staged engine binary');
+like($music, qr/for my \$bin \( qw\/ffmpeg ffprobe\/ \)/, 'and both ffmpeg and ffprobe');
+like($music, qr/if \(\$music_engine_ready\) \{ \$playable_suffix\{\$_\} = 1 for qw\/avi mpg mpeg mkv\/; \}/,
+	'the engine-only suffixes are listed only when ready');
+like($js, qr/function musicEngineOnlyFile\(name\)/, 'the client knows the engine-only suffixes');
+like($js, qr/function musicEngineRowsApply\(\)/, 'and can hide their rows');
+like($js, qr/var hide = \(music_video\.local_engine \|\| 'compat'\) == 'browser';/,
+	'the rows are hidden while the selector is Browser');
+like($js, qr/musicEngineRowsApply\(\);/, 'the rows are re-applied after a render');
+
+# Subtitles are left out for the containers the browser cannot parse.
+like($js, qr/if \(!musicEngineOnlyFile\(tree\.songs\[0\]\.file\)\) \{/,
+	'the browser <track> is left out for engine-only containers');
+
+# --- the help ---------------------------------------------------------------
+like($help, qr/is played by the video engine when this machine can serve its audio path/,
+	'the help says the engine now carries the sound');
+like($help, qr/Browser never starts the engine and keeps picture and sound in the browser, and hides those engine-only files/,
+	'the help says Browser hides the engine-only files');
+like($help, qr/Subtitles are left out for them because the browser cannot read their text track/,
+	'the help names the subtitle omission');
+
+done_testing();

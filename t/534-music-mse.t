@@ -406,6 +406,9 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is($stream->{'type'}, 'stream', 'the reply is a stream frame');
 	is($stream->{'format'}, 'fmp4', 'it names fragmented MP4');
 	is($stream->{'codec'}, 'avc1.42C01F', 'and the H.264 codec string');
+	is($stream->{'audio_codec'}, 'mp4a.40.2', 'the stream carries the source audio as AAC');
+	is($stream->{'mime'}, 'video/mp4; codecs="avc1.42C01F, mp4a.40.2"',
+		'and the full video+audio MIME the SourceBuffer needs');
 	is($stream->{'start'}, 12.5, 'with the playhead the browser sent');
 	ok(($stream->{'stream'} // '') =~ /\S/, 'and a stream id');
 

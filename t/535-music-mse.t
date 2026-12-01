@@ -35,11 +35,14 @@ like($mse, qr{'/manager/music/video/mse'}, 'the route is /manager/music/video/ms
 like($mse, qr/MUSIC_MSE_CODEC\s*=\s*'avc1\.42C01F'/, 'the default codec is the engine\'s avc1.42C01F');
 like($mse, qr/window\.MediaSource\s*&&\s*window\.MediaSource\.isTypeSupported/,
 	'the browser is asked whether it can decode the codec');
-like($mse, qr{MediaSource\.isTypeSupported\(musicVideoMseMime\(\)\)},
-	'the support probe uses the fMP4 MIME');
-like($mse, qr{function musicVideoMseMime\(codec\)}, 'the MIME helper is defined');
-like($mse, qr{'video/mp4; codecs="' \+ \(codec \|\| MUSIC_MSE_CODEC\) \+ '"'},
+like($mse, qr{MediaSource\.isTypeSupported\(musicVideoMseMime\(codec, audio, container\)\)},
+	'the support probe uses the full fMP4 MIME');
+like($mse, qr{function musicVideoMseMime\(codec, audio, container\)}, 'the MIME helper is defined');
+like($mse, qr{type \+ '; codecs="' \+ list \+ '"'},
 	'the MIME helper builds the full type addSourceBuffer needs');
+like($mse, qr/if \(audio\) \{ list \+= ', ' \+ audio; \}/,
+	'the video+audio codecs share one list');
+like($mse, qr/audio_codec: d\.audio_codec|m\.audio = d\.audio_codec/, 'the stream reply carries the audio codec');
 like($mse, qr/type: 'hello'/, 'the client sends a hello');
 for my $key (qw(file time playing rate width height fps quality enhance)) {
 	like($mse, qr/\b\Q$key\E:/, "the hello carries $key");
@@ -72,8 +75,8 @@ like($mse, qr/getBoundingClientRect\(\)/, 'the layout can fall back to the measu
 # --- MediaSource and the append --------------------------------------------
 like($mse, qr/new window\.MediaSource\(\)/, 'a MediaSource is created');
 like($mse, qr/addEventListener\('sourceopen'/, 'the source buffer waits for sourceopen');
-like($mse, qr/ms\.addSourceBuffer\(musicVideoMseMime\(m\.codec\)\)/,
-	'the SourceBuffer uses the full fMP4 MIME, not the bare codec');
+like($mse, qr/ms\.addSourceBuffer\(m\.mime\)/,
+	'the SourceBuffer uses the full video+audio MIME, not the bare codec');
 like($mse, qr/sb\.mode = 'segments'/, 'the SourceBuffer appends segments');
 like($mse, qr/sb\.timestampOffset = m\.start \|\| 0/, 'the SourceBuffer is shifted onto the song clock');
 like($mse, qr/m\.sb\.appendBuffer\(chunk\)/, 'binary chunks are appended');
@@ -84,8 +87,9 @@ like($mse, qr/m\.ms\.endOfStream\(\)/, 'endOfStream is called only on a real end
 # --- the clock and the stream-start anchor ---------------------------------
 like($mse, qr/!m\.anchored/, 'the picture is held until the stream is anchored');
 like($mse, qr/function musicVideoMseAnchor\(\)/, 'there is a stream-start anchor');
-like($mse, qr/m\.resume = !!\(v && !v\.paused && !v\.ended\)/, 'the anchor remembers whether the sound was playing');
-like($mse, qr/v\.currentTime = t/, 'the anchor places the sound at the stream start');
+like($mse, qr/m\.resume = m\.primary/, 'the stream reply resumes what the person was playing');
+like($mse, qr/!!\(v && !v\.paused && !v\.ended\)/, 'and #video\'s play state in the browser paths');
+like($mse, qr/clock\.currentTime = t/, 'the anchor places the media at the stream start');
 like($mse, qr/m\.overlay\.currentTime = t/, 'and the picture on the same start');
 like($mse, qr/if \(m\.anchoring && Math\.abs\(\(v\.currentTime \|\| 0\) - \(m\.anchor_time \|\| 0\)\) <= MUSIC_MSE_SEEK_EPSILON\)/,
 	'the anchor\'s own seek is not mistaken for a person\'s seek');
@@ -104,7 +108,7 @@ like($mse, qr/m\.overlay\.playbackRate = base \* \(diff < 0 \? 1\.05 : 0\.95\)/,
 like($mse, qr/Math\.abs\(diff\) > 0\.5/, 'a real desync is rebased, not nudged');
 like($mse, qr/m\.overlay\.playbackRate = base/, 'the rate is mirrored');
 like($mse, qr/try \{ m\.overlay\.pause\(\); \}/, 'pause is mirrored');
-like($mse, qr/try \{ v\.play\(\); \}/, 'the held sound is released with the picture');
+like($mse, qr/m\.original\.play\(\)/, 'the held sound is released with the picture in the browser paths');
 like($mse, qr/musicVideoMseSync\(true\)/, 'a reset syncs directly');
 
 # --- the hold watchdog is a safety net -------------------------------------
@@ -478,6 +482,7 @@ var URL = {
 };
 var WebSocket = FakeWebSocket;
 var music_video = { fps: 30, quality: '1080p' };
+var music_video_want_play = 0;
 function musicVideoEnhanceValues() {
 	return { contrast: 1.1, saturate: 1.2, brightness: 1, k: 0.1 };
 }
@@ -917,8 +922,9 @@ v.readyState = 4;
 reSock.message(JSON.stringify(hevcProbe));
 is(startCount(reSock), 1, 'the fresh probe sends its own start');
 
-// AVI: the container is not playable, so there is no sound behind the engine's
-// picture. Start nothing; slice 2 will carry the audio.
+// AVI: the browser cannot demux the container or play its audio, so the engine
+// now carries both. Compatibility starts the engine and the overlay becomes the
+// media element (primary).
 v.playableTypes = ['audio/mpeg'];
 var aviSock = probeOpen({
 	type: 'probe', file: '/films/probe.avi', container: 'avi', format: 'avi',
@@ -926,11 +932,11 @@ var aviSock = probeOpen({
 	container_mime: 'video/x-msvideo', video_mime: 'video/x-msvideo; codecs="mp4v"',
 	audio_mime: 'audio/mpeg'
 }, true);
-is(startCount(aviSock), 0, 'AVI probe: an unplayable container sends no start');
-ok(!music_video_mse.active, 'AVI probe: the overlay stops');
-is(document.getElementById('music_video_mse'), null, 'AVI probe: the overlay is removed');
+is(startCount(aviSock), 1, 'AVI probe: the engine now carries its sound');
+ok(music_video_mse.active, 'AVI probe: the overlay stays active');
+ok(music_video_mse.primary, 'AVI probe: the overlay is the media element');
 
-// MKV: the browser cannot demux the container at all, so slice 2 owns it.
+// MKV: the browser cannot demux the container at all, so the engine carries it.
 v.playableTypes = ['video/mp4', 'audio/mp4'];
 var mkvSock = probeOpen({
 	type: 'probe', file: '/films/probe.mkv', container: 'matroska', format: 'matroska',
@@ -938,9 +944,9 @@ var mkvSock = probeOpen({
 	container_mime: 'video/x-matroska', video_mime: 'video/mp4; codecs="hvc1.1.6.L93.B0"',
 	audio_mime: 'audio/mp4; codecs="mp4a.40.2"'
 }, true);
-is(startCount(mkvSock), 0, 'MKV probe: an unplayable container sends no start');
-ok(!music_video_mse.active, 'MKV probe: the overlay stops');
-is(document.getElementById('music_video_mse'), null, 'MKV probe: the overlay is removed');
+is(startCount(mkvSock), 1, 'MKV probe: the engine now carries its sound');
+ok(music_video_mse.active, 'MKV probe: the overlay stays active');
+ok(music_video_mse.primary, 'MKV probe: the overlay is the media element');
 
 // Audio-only: #video already plays it, so there is nothing for the overlay.
 v.playableTypes = [];
@@ -956,12 +962,13 @@ ok(!music_video_mse.active, 'audio-only probe: the overlay stops');
 // #video keeps both picture and sound. The engine is only for browser-rejected
 // files, so a decodable video never starts it.
 v.playableTypes = ['video/mp4', 'audio/mp4'];
-var h264Sock = probeOpen({
+var h264Probe = {
 	type: 'probe', file: '/films/probe.mp4', container: 'mp4', format: 'mp4',
 	video_codec: 'h264', audio_codec: 'aac', width: 1280, height: 720, fps: 30, duration: 60,
 	container_mime: 'video/mp4', video_mime: 'video/mp4; codecs="avc1.42C01F"',
 	audio_mime: 'audio/mp4; codecs="mp4a.40.2"'
-}, true);
+};
+var h264Sock = probeOpen(h264Probe, true);
 is(startCount(h264Sock), 0, 'H.264 baseline: the browser decodes it, no engine start');
 ok(!music_video_mse.active, 'H.264 baseline: the overlay stops');
 is(document.getElementById('music_video_mse'), null, 'H.264 baseline: the overlay is removed');
@@ -978,6 +985,63 @@ var high10Sock = probeOpen({
 }, true);
 is(startCount(high10Sock), 1, 'High 10 probe the browser refuses: exactly one start');
 ok(music_video_mse.active, 'High 10 probe: the engine draws the picture');
+
+// The local-engine choice (default Compatibility) gates the same probe three
+// ways. Compatibility is the slice 1 gate above; Browser never opens the
+// socket; Engine always draws the picture, so an H.264 file the browser could
+// show itself is still routed through the engine, and a container the browser
+// cannot open is picture-only as soon as the probe names a video codec.
+music_video.local_engine = 'browser';
+musicVideoMseStop();
+var browserBefore = sockets.length;
+tree.songs[0].type = 'video';
+tree.songs[0].file = '/films/probe.mp4';
+musicVideoMseStart();
+is(sockets.length, browserBefore, 'Browser: no MSE socket is opened');
+ok(!music_video_mse.active, 'Browser: the overlay stays off and #video keeps picture and sound');
+
+music_video.local_engine = 'compat';
+v.playableTypes = ['video/mp4', 'audio/mp4'];
+var compatH264 = probeOpen(h264Probe, true);
+is(startCount(compatH264), 0, 'Compatibility: a decodable H.264 keeps the browser picture, no start');
+var compatHevc = probeOpen(hevcProbe, true);
+is(startCount(compatHevc), 1, 'Compatibility: HEVC starts the engine picture once');
+
+music_video.local_engine = 'engine';
+v.playableTypes = ['video/mp4', 'audio/mp4'];
+var engineH264 = probeOpen(h264Probe, true);
+is(startCount(engineH264), 1, 'Engine: an H.264 probe starts the engine picture');
+ok(music_video_mse.active, 'Engine: the H.264 overlay stays active');
+// AVI: the browser can neither demux the container nor play its audio, so there
+// is no sound and no metadata to wait for. Picture-only starts at once.
+v.playableTypes = ['audio/mpeg'];
+var engineAvi = probeOpen({
+	type: 'probe', file: '/films/probe.avi', container: 'avi', format: 'avi',
+	video_codec: 'mpeg4', audio_codec: 'mp3', width: 640, height: 480, fps: 25, duration: 90,
+	container_mime: 'video/x-msvideo', video_mime: 'video/x-msvideo; codecs="mp4v"',
+	audio_mime: 'audio/mpeg'
+}, false);
+is(startCount(engineAvi), 1, 'Engine: AVI starts the engine media');
+ok(music_video_mse.active, 'Engine: the AVI overlay stays active');
+ok(music_video_mse.primary, 'Engine: the AVI overlay is primary');
+// A muxed stream carries the sound into the primary overlay: the element is
+// unmuted, #video is parked muted, and the SourceBuffer MIME names both codecs.
+engineAvi.message(JSON.stringify({
+	type: 'stream', stream: 'savi', start: 0, format: 'fmp4', codec: 'avc1.42C01F',
+	audio_codec: 'mp4a.40.2', mime: 'video/mp4; codecs="avc1.42C01F, mp4a.40.2"'
+}));
+is(music_video_mse.audio, 'mp4a.40.2', 'Engine audio: the stream names the AAC audio codec');
+var primaryOverlay = document.getElementById('music_video_mse');
+ok(primaryOverlay && primaryOverlay.muted === false, 'Engine audio: the primary overlay is unmuted');
+ok(v.muted === true, 'Engine audio: #video is parked muted');
+var primaryMs = music_video_mse.ms;
+if (primaryMs) {
+	primaryMs.readyState = 'open';
+	primaryMs.dispatch('sourceopen');
+}
+ok(primaryMs && primaryMs.sb && /mp4a\.40\.2/.test(primaryMs.sb.codec),
+	'Engine audio: the SourceBuffer MIME carries the audio codec');
+music_video.local_engine = 'compat';
 
 // Probe before metadata: the start waits, then fires once when the sound reports
 // metadata. musicVideoStart's loadedmetadata re-entry calls musicVideoMseMaybeStart

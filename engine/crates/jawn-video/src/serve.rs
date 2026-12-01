@@ -20,7 +20,7 @@
 //! monotonic deadline at the plan's frame rate.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -231,6 +231,20 @@ impl SourceSpec {
             #[cfg(feature = "gst")]
             SourceSpec::Gst { width, height, .. } => (*width, *height),
             SourceSpec::Test { width, height, .. } => (*width, *height),
+        }
+    }
+
+    /// The file a stream sink may draw sound from, if this source has one.
+    ///
+    /// Only the ffmpeg file source is known to carry the source's audio; a
+    /// synthetic pattern has none, and the GStreamer source is video-only for
+    /// this slice, so its stream stays silent exactly as before.
+    fn audio_path(&self) -> Option<&Path> {
+        match self {
+            SourceSpec::Ffmpeg { path, .. } => Some(path.as_path()),
+            #[cfg(feature = "gst")]
+            SourceSpec::Gst { .. } => None,
+            SourceSpec::Test { .. } => None,
         }
     }
 }
@@ -2037,9 +2051,13 @@ fn build_gst_source(
 }
 
 /// Bind every sink, reporting the actual preview port.
+///
+/// `audio` is the source file whose sound the stream sink should carry, when
+/// the source has one; a synthetic or video-only source passes `None`.
 fn build_sinks(
     specs: &[SinkSpec],
     info: &SourceInfo,
+    audio: Option<&Path>,
 ) -> Result<(Vec<Box<dyn Sink>>, Vec<SinkStatus>), String> {
     let mut sinks: Vec<Box<dyn Sink>> = Vec::with_capacity(specs.len());
     let mut status = Vec::with_capacity(specs.len());
@@ -2088,8 +2106,15 @@ fn build_sinks(
                             .to_string(),
                     );
                 }
-                let sink = StreamSink::bind(*port, *format, info.width, info.height, info.fps)
-                    .map_err(|error| error.to_string())?;
+                let sink = StreamSink::bind(
+                    *port,
+                    *format,
+                    info.width,
+                    info.height,
+                    info.fps,
+                    audio.map(Path::to_path_buf),
+                )
+                .map_err(|error| error.to_string())?;
                 let bound = sink.port().ok();
                 sinks.push(Box::new(sink));
                 status.push(SinkStatus {
@@ -2413,7 +2438,8 @@ fn run_worker(
         }
     };
     let mut mixer = ProgramMixer::new(source);
-    let (mut sinks, mut sink_status) = match build_sinks(&initial_sinks, &mixer.program_info()) {
+    let (mut sinks, mut sink_status) =
+        match build_sinks(&initial_sinks, &mixer.program_info(), source_spec.audio_path()) {
         Ok(built) => built,
         Err(message) => {
             finalize_recording(&shared, &mut recorder, &mut pending_record);
@@ -2488,9 +2514,11 @@ fn run_worker(
                     );
                     // The program timeline restarts at zero. A streaming sink
                     // keeps its client and drops only its encoder, so the next
-                    // fragment is encoded afresh on the same connection.
+                    // fragment is encoded afresh on the same connection. The
+                    // seek target lets it start the source's audio here too.
+                    let start_seconds = target_pts.max(0) as f64 / 1_000_000_000.0;
                     for sink in sinks.iter_mut() {
-                        sink.discontinuity();
+                        sink.discontinuity(start_seconds);
                     }
                     {
                         let mut inner = lock(&shared);
@@ -2593,7 +2621,11 @@ fn run_worker(
                 let _ = sink.finish();
             }
             drop(sinks);
-            match build_sinks(&new_sinks, &mixer.program_info()) {
+            match build_sinks(
+                &new_sinks,
+                &mixer.program_info(),
+                current_spec.as_ref().and_then(SourceSpec::audio_path),
+            ) {
                 Ok((new_sinks, new_status)) => {
                     sinks = new_sinks;
                     let mut inner = lock(&shared);
@@ -4057,6 +4089,7 @@ mod tests {
                 format: StreamFormat::Fmp4,
             }],
             &test_info(64, 48),
+            None,
         )
         .expect("bind the stream sink");
         assert_eq!(sinks.len(), 1);
@@ -4174,6 +4207,7 @@ mod tests {
                 profile: BroadcastProfile::default(),
             }],
             &test_info(64, 48),
+            None,
         )
         .expect("bind the broadcast sink");
         assert_eq!(sinks.len(), 1);
