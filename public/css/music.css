@@ -1487,6 +1487,49 @@ body.dark_theme[data-texture]:not(:is([data-texture="plain"], [data-texture="rou
 	border-color: var(--music-on);
 	color: #fff;
 }
+/* The per-machine quality cap sits under the TV button and above the L/name/R
+   pill. It is a preference, so it stays on screen whether the picture is on or
+   off; state="off" only greys it. The select is capped so it cannot widen the
+   box past the drawer and split the three-button pill below it. */
+.music_cfg_drawer .music_video_quality_select {
+	flex: 0 0 auto;
+	width: 100%;
+	max-width: 132px;
+	box-sizing: border-box;
+	height: auto;
+	min-height: 0;
+	margin: 0;
+	padding: 1px 5px;
+	font-size: 11px;
+	line-height: 1.5;
+	border: 1px solid var(--music-line);
+	border-radius: 6px;
+	background: var(--panel);
+	color: var(--ink);
+	box-shadow: none;
+	cursor: var(--jawnos-cursor-pointer, pointer);
+}
+.music_cfg_drawer .music_video_quality_select:hover {
+	border-color: var(--music-accent);
+}
+.music_cfg_drawer .music_video_quality_select:focus {
+	outline: none;
+	border-color: var(--music-accent);
+	box-shadow: 0 0 0 2px var(--music-accent);
+}
+.music_cfg_drawer .music_video_quality_select[state="off"] {
+	opacity: .55;
+}
+.music_cfg_drawer .music_video_quality_state {
+	flex: 0 0 auto;
+	max-width: 132px;
+	font-size: 10px;
+	line-height: 1.25;
+	text-align: center;
+	color: var(--ink-muted);
+	white-space: normal;
+}
+.music_cfg_drawer .music_video_quality_state:empty { display: none; }
 .music_cfg_drawer .music_video_tv {
 	display: block;
 	width: 22px;
