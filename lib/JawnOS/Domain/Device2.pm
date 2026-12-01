@@ -831,6 +831,13 @@ sub ai_provider_ready {
 	return 0 unless defined $id && length $id;
 	# a peer's own Ollama we hold a cached model list for is offered by its device
 	return 1 if $id =~ /^ollama:/;
+	# Ollama's cloud is not a row in ai_providers: it reuses the local Ollama
+	# card's key, and a direct call needs nothing else. Ready when that key is set.
+	if ($id eq 'ollama_cloud') {
+		my $values = &subs::settings_grabber({ app => 'mail', settings => [ 'ollama_key' ] });
+		my $v = $values->{'ollama_key'};
+		return (defined $v && length $v) ? 1 : 0;
+	}
 	my ($p) = grep { ($_->{'id'} || '') eq $id } @{ &subs::ai_providers() };
 	return 0 unless $p;
 	if ($id eq 'ollama') {
@@ -927,6 +934,10 @@ sub ai_model_provider {
 	# a peer's own Ollama: @<device>/<model>, so a model can be picked by the
 	# machine that runs it
 	return 'ollama_remote' if $model =~ /^\@[^\/]+\/.+$/;
+	# Ollama's cloud, called directly at ollama.com with the API key: it needs no
+	# local daemon, so every device can use it. The name after the prefix is the
+	# upstream id (gemma4:31b), not the local :cloud alias.
+	return 'ollama_cloud' if $model =~ /^ollama_cloud:/;
 	return $1 if $model =~ /^([a-z]+):/ && grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba/;
 	return 'ollama';
 }

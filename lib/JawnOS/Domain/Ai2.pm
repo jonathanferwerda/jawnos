@@ -169,6 +169,121 @@ sub ai_catalogue_available {
 	return \@out;
 }
 
+# Ollama's public cloud catalogue, as the rows a picker can offer. The endpoint
+# needs no key: it is the same list the cloud model library shows
+# (https://ollama.com/search?c=cloud) and each row already states its
+# capabilities, so a cloud model whose name says nothing still reaches the right
+# role. Only the shapes we use are kept.
+sub ai_ollama_cloud_catalogue_from_doc {
+	my ($doc) = @_;
+	my @out;
+	my %seen;
+	my $models = (ref $doc eq 'HASH' && ref $doc->{'models'} eq 'ARRAY') ? $doc->{'models'} : [];
+	foreach my $m ( @{$models} ) {
+		next unless ref $m eq 'HASH';
+		my $name = $m->{'name'};
+		$name = $m->{'model'} unless defined $name && length $name;
+		next unless defined $name && !ref $name
+			&& $name =~ /^[A-Za-z0-9][A-Za-z0-9._:+\/-]{0,119}$/;
+		next if $seen{$name}++;
+		my @caps = grep { defined $_ && !ref $_ && length $_ }
+			@{ ref $m->{'capabilities'} eq 'ARRAY' ? $m->{'capabilities'} : [] };
+		my %row = ( name => $name, model => $name, capabilities => \@caps );
+		$row{'size'} = $m->{'size'} + 0
+			if defined $m->{'size'} && $m->{'size'} =~ /^\d+$/;
+		$row{'modified_at'} = $m->{'modified_at'}
+			if defined $m->{'modified_at'} && !ref $m->{'modified_at'};
+		push @out, \%row;
+	}
+	return \@out;
+}
+
+# The catalogue, cached for ten minutes. A network miss keeps the last good
+# list rather than blanking the panel; an empty cached answer is remembered too,
+# so a house with no route to ollama.com does not probe on every open.
+sub ai_ollama_cloud_catalogue {
+	my ($opt) = @_;
+	$opt ||= {};
+	my $now = &subs::rightNow();
+	my $cached = eval { &subs::cache_get({ app => 'mail', context => 'ollama_cloud_catalogue' }) };
+	return $cached->{'models'} || []
+		if !$opt->{'refresh'}
+		&& ref $cached eq 'HASH'
+		&& defined $cached->{'at'}
+		&& $now - $cached->{'at'} < 600000
+		&& ref $cached->{'models'} eq 'ARRAY';
+	my $ua = Mojo::UserAgent->new(connect_timeout => 4, inactivity_timeout => 8, request_timeout => 12);
+	my $tx = eval { $ua->get('https://ollama.com/api/tags') };
+	my $doc = ($tx && !$tx->error && $tx->res->is_success)
+		? eval { decode_json($tx->res->body) } : undef;
+	if (ref $doc eq 'HASH') {
+		my $models = &ai_ollama_cloud_catalogue_from_doc($doc);
+		eval { &subs::cache_set({ app => 'mail', context => 'ollama_cloud_catalogue', warranty => '-10m' },
+			{ at => $now, models => $models }) };
+		return $models;
+	}
+	return $cached->{'models'}
+		if ref $cached eq 'HASH' && ref $cached->{'models'} eq 'ARRAY';
+	eval { &subs::cache_set({ app => 'mail', context => 'ollama_cloud_catalogue', warranty => '-10m' },
+		{ at => $now, models => [] }) };
+	return [];
+}
+
+# The house's enabled cloud models, normalised: JSON array, a bare JSON string,
+# or a comma list all read the same. A name is a model id, never a path, so a
+# value that is not one is dropped instead of reaching a request.
+sub ai_ollama_cloud_names {
+	my ($raw) = @_;
+	my @names;
+	if (ref $raw eq 'ARRAY') { @names = @{$raw} }
+	elsif (defined $raw && length $raw) {
+		my $list = eval { decode_json($raw) };
+		# A generic settings write JSON-quotes its value, so a saved list can
+		# arrive one level deeper than the array itself.
+		if (defined $list && !ref $list && $list =~ /^\s*\[/) {
+			my $again = eval { decode_json($list) };
+			$list = $again if ref $again eq 'ARRAY';
+		}
+		if (ref $list eq 'ARRAY') { @names = @{$list} }
+		elsif (defined $list && !ref $list) { @names = split /[\s,]+/, $list }
+		else { @names = split /[\s,]+/, $raw }
+	}
+	my (%seen, @out);
+	foreach my $n ( @names ) {
+		next unless defined $n && !ref $n;
+		$n =~ s/^\s+|\s+$//g;
+		next unless $n =~ /^[A-Za-z0-9][A-Za-z0-9._:+\/-]{0,119}$/;
+		next if $seen{$n}++;
+		push @out, $n;
+	}
+	return \@out;
+}
+
+# One list for the whole house, on the `all` settings row: a model enabled on
+# the laptop is enabled on every device, exactly like the key it calls with.
+sub ai_ollama_cloud_models {
+	my $raw = eval { &subs::setting_grabber({ app => 'mail', setting => 'ollama_cloud_models', device => 'all' }) };
+	return &ai_ollama_cloud_names($raw);
+}
+
+# Replace the house's list. The pickers cache a catalogue for ten minutes keyed
+# by ai_catalogue_signature, which does not move for a setting, so the two
+# cached lists are dropped here: a model added in Plat is offered at once.
+sub ai_ollama_cloud_set {
+	my ($list) = @_;
+	my $names = &ai_ollama_cloud_names($list);
+	&subs::setting_setter({
+		app    => 'mail',
+		setting => 'ollama_cloud_models',
+		value  => encode_json($names),
+		device => 'all',
+	});
+	my $sig = &ai_catalogue_signature();
+	eval { &subs::cache_delete({ app => 'mail', context => 'help_models_' . $sig }) };
+	eval { &subs::cache_delete({ app => 'search', context => 'ai_models_' . $sig }) };
+	return $names;
+}
+
 # Pass a capability (chat, vision, image, audio) to keep only models that serve it.
 sub ai_model_catalogue {
 	my ($cap) = @_;
@@ -212,6 +327,25 @@ sub ai_model_catalogue {
 		}
 		@rm_models = grep { my $m = $_; scalar( grep { $_ eq $cap } @{ $m->{'caps'} } ) } @rm_models if $cap;
 		push @out, { id => 'ollama:' . $device, label => 'Ollama \x{00b7} ' . $device, models => \@rm_models } if @rm_models;
+	}
+	# The house's enabled cloud models come after the local and peer groups, so a
+	# model this machine (or a peer) already runs is listed first. Ollama's direct
+	# API needs only the key, which is why this group is offered on a device with
+	# no daemon at all.
+	if (&ai_provider_ready('ollama_cloud')) {
+		my $enabled = &ai_ollama_cloud_models();
+		if (ref $enabled eq 'ARRAY' && scalar @{$enabled}) {
+			my %meta = map { ($_->{'name'} || '') => $_ } @{ &ai_ollama_cloud_catalogue() };
+			my @cloud;
+			foreach my $name ( @{$enabled} ) {
+				my $mi = $meta{$name} || { name => $name, capabilities => [] };
+				my @caps = &ai_model_caps('ollama_cloud', $name, $mi);
+				next if $cap && !grep { $_ eq $cap } @caps;
+				my $value = 'ollama_cloud:' . $name;
+				push @cloud, { value => $value, name => $name, caps => \@caps, paid => &ai_model_paid($value), trial => 0, bucket => &ai_model_bucket($value) };
+			}
+			push @out, { id => 'ollama_cloud', label => 'Ollama Cloud', models => \@cloud } if @cloud;
+		}
 	}
 	return \@out;
 }
@@ -296,7 +430,7 @@ sub ai_parts_google {
 # The provider-specific wire message for one of our messages.
 sub ai_wire_message {
 	my ($provider, $m) = @_;
-	if ($provider eq 'ollama') {
+	if ($provider eq 'ollama' || $provider eq 'ollama_cloud') {
 		my %c = ( role => $m->{'role'}, content => ($m->{'content'} || '') );
 		my @im = map { $_->{'data'} } grep { defined $_->{'data'} } &ai_message_media($m);
 		$c{'images'} = \@im if @im;
@@ -680,6 +814,7 @@ sub ai_chat_raw {
 	my ($provider, $real) = ('ollama', $model);
 	if ($model =~ /^\@cf/) { ($provider, $real) = ('cloudflare', $model); }
 	elsif ($model =~ /^\@([^\/]+)\/(.+)$/) { ($provider, $real) = ('ollama_remote', $2); }
+	elsif ($model =~ /^ollama_cloud:(.+)$/) { ($provider, $real) = ('ollama_cloud', $1); }
 	elsif ($model =~ /^([a-z]+):(.+)$/) {
 		if (grep { $_ eq $1 } qw/openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba/) { ($provider, $real) = ($1, $2); }
 	}
@@ -695,7 +830,7 @@ sub ai_chat_raw {
 	# A caller that passes a sink wants the tokens as they arrive. A peer's own
 	# Ollama and Cloudflare are relayed or answered whole, so they never stream.
 	my $sink = (ref $opt eq 'HASH' && ref $opt->{'on_delta'} eq 'CODE') ? $opt->{'on_delta'} : undef;
-	my $wants_stream = ($sink && $provider ne 'ollama_remote' && $provider ne 'cloudflare') ? 1 : 0;
+	my $wants_stream = ($sink && $provider ne 'ollama_remote' && $provider ne 'cloudflare' && $provider ne 'ollama_cloud') ? 1 : 0;
 
 	# a peer's own Ollama: carry the call to that machine's manager, which runs it
 	# against its local daemon and hands the answer back over the same rail
@@ -754,6 +889,17 @@ sub ai_chat_raw {
 		if (open(my $fh, "-|", "nproc")) { $nproc = <$fh>; chomp($nproc); close($fh); }
 		$payload = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0, options => { num_thread => $nproc - 2, num_ctx => &ai_ollama_num_ctx($real) } };
 	}
+	elsif ($provider eq 'ollama_cloud') {
+		# Ollama's cloud API takes the same body as the local daemon but the
+		# account's API key instead of a signed-in public key, and runs with no
+		# daemon on the machine at all. No options: num_thread and num_ctx are
+		# about a local load, and cloud models already advertise their window.
+		my $key = $secret->($settings->{'ollama_key'});
+		return (undef, 'no Ollama API key is set') unless length $key;
+		$url = 'https://ollama.com/api/chat';
+		$headers = { 'Authorization' => 'Bearer ' . $key, 'Content-Type' => 'application/json' };
+		$payload = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0 };
+	}
 	else {
 		# the OpenAI-compatible crowd: openai, xai, mistral, groq, openrouter, deepseek, opencode, alibaba
 		my %ep = (
@@ -811,7 +957,7 @@ sub ai_chat_raw {
 		elsif ($provider eq 'google') {
 			$payload->{'generationConfig'} = { thinkingConfig => { thinkingBudget => ($level eq 'low' ? 1024 : $level eq 'high' ? 8192 : 24576) } };
 		}
-		elsif ($provider eq 'ollama') {
+		elsif ($provider eq 'ollama' || $provider eq 'ollama_cloud') {
 			$payload->{'think'} = ($level eq 'max' ? 'high' : $level);
 		}
 		elsif ($provider eq 'openrouter') {
@@ -1264,6 +1410,7 @@ sub ai_model_thinks {
 	return 0 unless defined $model && length $model;
 	my $v = lc $model;
 	$v =~ s/^\@cf\///;   # Cloudflare's own @cf/... ids
+	$v =~ s/^ollama_cloud://;   # the direct cloud transport's prefix
 	# strip a leading provider: only when it names a real provider, so an Ollama
 	# tag (qwen3:8b) keeps the colon that carries its size
 	foreach my $p ( @{ &subs::ai_providers() } ) {

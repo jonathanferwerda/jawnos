@@ -808,6 +808,7 @@ sub _choice_context {
 			deepseek   => 'deepseek_key',
 			opencode   => 'opencode_key',
 			alibaba    => 'alibaba_key',
+			ollama_cloud => 'ollama_key',
 		},
 		bucket_ok => sub {
 			my ($bucket) = @_;
