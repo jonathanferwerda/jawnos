@@ -51,16 +51,33 @@ our $music_files = [];
 our $music_thumb_files = [];
 our $music_permissive = 0;
 
-# The playable and cover extensions the walk looks for. The old wanted() tested
-# them with /mp3$|m4a$|.../i - a ten-way case-insensitive suffix match run on
-# every entry of every folder, and the one part of the walk that cost real time
-# (about 0.15s of a 0.2s walk over a large library). A look-up of the final three
-# or four lowercased characters answers the same question in constant time. The
-# extensionless tail is still allowed ("WAV" ends in wav), exactly as before.
-# Engine-only containers stay out until the engine can carry their sound: general
-# Matroska is the same trap as AVI, a listed file the browser cannot open fails
-# silently, so mkv waits for slice 2 (docs/music-video-engine-source.md §6).
+# Can this machine serve the video engine's audio path? That is the staged
+# jawn-video binary plus ffmpeg and ffprobe on PATH. The suffix gate below and
+# the client's engine-only rows both depend on it; a machine without it must
+# not list containers the browser cannot open (a listed file that fails
+# silently is worse than an absent one). Parameters make the predicate testable.
+sub music_video_engine_ready {
+	my ($binary, $path) = @_;
+	$binary = 'perl/video/jawn-video' unless defined $binary;
+	$path = $ENV{'PATH'} unless defined $path;
+	return 0 unless length($binary // '') && -x $binary;
+	my %found;
+	for my $dir ( split /:/, ($path // '') ) {
+		next unless length $dir;
+		for my $bin ( qw/ffmpeg ffprobe/ ) {
+			$found{$bin} = 1 if !$found{$bin} && -x "$dir/$bin";
+		}
+	}
+	return ($found{'ffmpeg'} && $found{'ffprobe'}) ? 1 : 0;
+}
+
+# Engine-only containers play through that audio path; list them only where it
+# is served, so the library never offers a file this machine cannot open. The
+# walk looks every suffix up by the final three or four lowercased characters,
+# which is constant-time rather than a many-way suffix regex.
+my $music_engine_ready = &music_video_engine_ready();
 my %playable_suffix = map { $_ => 1 } qw/mp3 m4a wav flac mp4 m4v mov webm weba wmv/;
+if ($music_engine_ready) { $playable_suffix{$_} = 1 for qw/avi mpg mpeg mkv/; }
 my %cover_suffix = map { $_ => 1 } qw/jpg png/;
 
 sub playable_name($name) {

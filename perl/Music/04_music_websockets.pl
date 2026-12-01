@@ -430,12 +430,24 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# bytes are dialled rather than after the relay is up.
 	my $announce_stream = sub {
 		$st->{'id'} = &subs::random_string_creator(20);
+		# The stream sink is fMP4: H.264 video, and the source file's audio muxed
+		# in as AAC when it has one (engine/crates/jawn-video/src/sink.rs). The
+		# browser builds its SourceBuffer from the full MIME, so a silent source
+		# keeps the video-only type.
+		my $probe = $st->{'probe'} || {};
+		my $has_audio = (($probe->{'audio_codec'} // '') ne '') ? 1 : 0;
+		my $audio_codec = $has_audio ? 'mp4a.40.2' : '';
+		my $video_codec = 'avc1.42C01F';
+		my $mime = 'video/mp4; codecs="' . $video_codec
+			. ($audio_codec ? ', ' . $audio_codec : '') . '"';
 		$reply->({
 			type   => 'stream',
 			stream => $st->{'id'},
 			start  => 0 + $st->{'time'},
 			format => 'fmp4',
-			codec  => 'avc1.42C01F',
+			codec  => $video_codec,
+			audio_codec => $audio_codec,
+			mime   => $mime,
 		});
 	};
 

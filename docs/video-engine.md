@@ -813,6 +813,13 @@ picture while `#video` keeps the sound. Measured: an HEVC MP4 decodes audio-only
 path (slice 2). The gate, the exact H.264 profile/level capability check, and the measurements are in
 `docs/music-video-engine-source.md`.
 
+**Slice 2 local source plan.** Slice 2 gives the engine the sound as well as the picture, so the local MSE overlay
+becomes the primary element for the engine-audio containers (AVI/general MKV/MPG): it is unmuted and routed through
+the Music volume/equalizer graph, `#video` is parked, and the transport (seek bar, play/pause, rate, currentTime)
+drives the overlay. A demuxable container the browser can still play (HEVC) keeps its browser audio and the muted
+overlay. The client and library plan — overlay-primary, clock, remote, subtitles, the library re-add and the Local
+Video Engine selector, and the gates — is `docs/music-video-engine-source.md` §10.
+
 **Remote picture choice (2026-11-30).** Music's Audio drawer now has a Remote
 picture selector, stored as `remote_engine` in the `music` `video` setting.
 Compatible picture (the default) is the existing MJPEG pump. Engine picture

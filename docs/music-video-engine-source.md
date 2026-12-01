@@ -210,7 +210,8 @@ The rule is per machine:
   `public/js/music.js:7127-7132`) — and even then only after slice 2, since they need the engine to carry their
   audio.
 - `mkv` stays hidden until slice 2, for the same reason it was removed (`perl/Music.pl:63`): the browser cannot
-  demux a general Matroska file, so the browser path cannot serve it.
+  demux a general Matroska file, so the browser path cannot serve it. Slice 2 re-adds it with `avi`/`mpg`/`mpeg`
+  only where the engine audio path is served and the selector is not Browser (§10.5).
 
 Sealed video is refused by `studio_video_source_file` (§4), and an audio-only `.webm`/`.ogg`/`.opus` is typed by
 probe, not by extension (§8).
@@ -237,7 +238,7 @@ gate (`:7871-7887`); remote picture stays behind it. Measured on the HEVC MP4 ab
 **Slice 2 — the engine carries picture and sound.** Mux AAC/Opus into the same fMP4/WebM (or decode in the audio
 engine and share the clock) so AVI, general MKV and MPG play with sound. The overlay becomes the primary element
 here (§3c): transport, clock and seek bar read it, `#video` is parked. Gate the four numbers below inside one muxed
-stream, where the two-element drift should be near zero.
+stream, where the two-element drift should be near zero. The concrete client and library plan is §10.
 
 The Music Audio drawer also gains a **Local Video Engine** selector, stored as `local_engine` in the `music`
 `video` setting: **Browser** never starts the engine (the browser `<video>` keeps picture and sound),
@@ -312,3 +313,78 @@ Remaining engine work:
 - **General MKV remains slice 2.** It is hidden from the library until the engine can carry its audio (§6).
 - For slice 2, mux into the video stream or decode in the audio engine (§3b)? Decide from the audio engine's
   measured session; and what does a sealed CBC seek cost against the 500 ms gate (slice 3)?
+
+---
+
+## 10. Slice 2 client and library plan
+
+The engine's stream will carry the sound as well as the picture (the sink's audio work in progress; today it still
+passes `-an`, `engine/crates/jawn-video/src/sink.rs:1193`). Slice 2 moves the overlay from a muted picture beside
+`#video` to the primary element for the engine-audio path. The client and library changes follow; the selector and
+engine audio are other subagents' work.
+
+### 10.1 Overlay primary (engine-audio path)
+
+When the engine carries the sound, `#music_video_mse` becomes the element that plays it: clear the `muted`/
+`defaultMuted` set at creation (`public/js/music.js:7298-7300`), connect it into the Music volume/equalizer graph
+(`musicVolumeApply`, `:85-121`; `musicGraphWanted`, `:250-255`) or hand it to the audio engine, and park `#video`
+(muted, hidden, paused). Transport then reads and drives the overlay instead of `tree.sound`: the seek-bar commit
+(`:5748-5760`), play/pause (`musicPlayToggleLocal`, `:5483`), rate (`musicVideoMseRate`, `:7518`), the timeupdate
+cursor (`:4773-4803`) and `currentTime`. Theatre/fullscreen keep following `#video`'s box through
+`musicVideoMseLayout` (`:7179`). The browser path (selector `Browser`, or Compatibility when the browser can decode)
+is unchanged: `video_ok` stays on `#video` for picture and sound.
+
+The engine keeps a **picture-only** case — a demuxable container whose audio the browser can play (HEVC; §10.6).
+There the overlay stays muted and `#video` keeps the sound, as in slice 1; only the engine-audio containers
+(AVI / general MKV / MPG) take the overlay-primary path.
+
+### 10.2 Clock and A/V
+
+In one muxed stream the overlay's `currentTime` is the clock and the video and audio PTS share the container
+timeline, so intra-stream A/V drift is an encoder question, not a two-element correction. Anchor once at the buffered
+start (`musicVideoMseAnchor`, `:7487`), keep `musicVideoMseSync` (`:7397`) as jitter only, and drive seeks through
+the route's in-place `seek`/`stream`/`start` (`perl/Music/04_music_websockets.pl:521-576`). Measure the 40 ms gate by
+comparing the overlay's presented frame PTS with its audio clock over 30 minutes (and, for a remote, with the
+receiver's lead); one element makes the two-element drift vanish by construction. The `master_sample` clear (`:533`,
+`:575`) still matters for the picture-only browser-audio case, whose master is `#video`.
+
+### 10.3 Remote
+
+With the overlay primary, the audio tap for `musicStream`/`musicAhead` (`:134-138`, `:1364`) reads the overlay (or
+the audio engine), not `tree.sound`; the remote picture (`musicVideoOpen`, `:7908`; pump or engine broadcast) still
+starts only when enabled outputs exist, and `#video` stays parked. The left/right output split and a manual Me delay
+are the exceptions that force the main element into the graph (`musicNativeVideoWanted`, `:238-246`); with the
+overlay primary those read the overlay. The WebKit main-element capture penalty does not apply to the overlay, whose
+clock the engine owns.
+
+### 10.4 Subtitles and chapters
+
+The browser `<track>` (`#video_subtitles`, `:4470-4489`, loaded `:4593-4595`) is parsed from a container the browser
+decodes; for AVI/general MKV/MPG it cannot. Slice 2 needs either an engine/ffmpeg extraction served as WebVTT to a
+`<track>` on the overlay, or the theatre leaves them out and says so. Chapters and tiles read the probe's `duration`
+(`music_video_probe`, `perl/Music/04_music_websockets.pl:1003`) and keep working; only the text track is at risk.
+
+### 10.5 Library gate
+
+Re-add `avi`, `mpg`, `mpeg`, `mkv` to `%playable_suffix` (`perl/Music.pl:63`) only when this machine serves the
+engine audio path — `jawn-video` present, `ffmpeg`/`ffprobe` on `PATH`, MSE (`musicVideoMseSupported`,
+`public/js/music.js:7147`), and the Local Video Engine selector is not `Browser`. The walk is per device, so a remote
+archive row (`archive_host`) whose machine cannot be checked stays hidden; when the engine is stopped the suffixes
+drop out again, matching §6's rule that a listed unplayable file is worse.
+
+### 10.6 Local Video Engine selector
+
+`Browser` / `Compatibility` (default) / `Engine`, stored as `local_engine` in the `music` `video` setting (§7).
+`Browser` never starts the engine; `Compatibility` is the slice 1 gate; `Engine` always draws the picture and has two
+sub-cases — a demuxable container the browser can play keeps browser audio with a muted overlay, and an undemuxable
+container (AVI/MKV/MPG) takes the overlay-primary engine-audio path. The choice is read when a video starts; changing
+it restarts the picture like Remote picture.
+
+### 10.7 Gates and tests
+
+Prove: first frame under 500 ms, seek under 500 ms, A/V drift under 40 ms over 30 minutes, under 6 Mbit/s at 720p30,
+and the browser fallback with the engine stopped (`docs/video-engine.md:804-805`). Tests: the JS node harness
+(t/534, t/535) for the gate and overlay-primary wiring, Perl for the probe/selector/library (t/553, t/554), Rust for
+the sink's audio mux and stream args. Live: the Qt WebEngine desktop view and Chromium headless, timing frame-vs-
+audio PTS and seek. This slice proves AVI/MKV/MPG with sound, overlay-primary and the selector; sealed `.enc`
+(slice 3) stays open — it needs the plaintext endpoint (§4) before it can play at all.

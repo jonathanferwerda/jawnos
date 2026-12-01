@@ -72,7 +72,11 @@ pub trait Sink {
     /// that keys its state to one continuous timeline may discard that state
     /// here; the default keeps everything, which is right for independent
     /// frames (PNG, MJPEG) and for a recording whose file spans the jump.
-    fn discontinuity(&mut self) {}
+    ///
+    /// `start_seconds` is where the program resumed in its source file, so a
+    /// sink that muxes the source's audio can seek it to the same place. The
+    /// first timeline begins at zero.
+    fn discontinuity(&mut self, _start_seconds: f64) {}
 
     /// Apply a new MJPEG broadcast quality profile. A sink other than a
     /// broadcast ignores it; a broadcast drops only its encoder and reports
@@ -1151,17 +1155,36 @@ fn stream_rate(fps: FrameRate) -> (String, u32) {
     (rate, u32::try_from(gop).unwrap_or(u32::MAX))
 }
 
+/// The audio half of a live stream.
+///
+/// The stream encoder always receives pictures on its stdin; when the source
+/// file also carries sound, it is muxed in as a second input so the browser's
+/// stream is not silent. `start_seconds` is where in `path` this timeline
+/// begins: zero for the first play, and the seek target after an in-place seek,
+/// so sound and picture resume together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StreamAudio {
+    /// The source file whose audio stream is muxed alongside the pictures.
+    pub path: PathBuf,
+    /// Seconds into `path` where this timeline starts.
+    pub start_seconds: f64,
+}
+
 /// The ffmpeg argument list for one live stream, without the program name.
 ///
 /// Pure so a test can pin the contract without spawning a process: raw RGBA on
 /// stdin, a 720p cap on the output, H.264 in fragmented MP4 by default or VP9
-/// in WebM. The container's media timeline starts at zero; the browser shifts
-/// it to the song position with its `SourceBuffer.timestampOffset`.
+/// in WebM. When `audio` is given, the source file is a second input seeked to
+/// the timeline start and its first audio stream is muxed in (AAC in fMP4,
+/// Opus in WebM); a file with no audio track, or no `audio` at all, stays
+/// video-only. The container's media timeline starts at zero; the browser
+/// shifts it to the song position with its `SourceBuffer.timestampOffset`.
 pub fn stream_arguments(
     format: StreamFormat,
     width: u32,
     height: u32,
     fps: FrameRate,
+    audio: Option<&StreamAudio>,
 ) -> Result<Vec<String>, SinkError> {
     if width == 0 || height == 0 {
         return Err(SinkError::InvalidFrame(
@@ -1190,10 +1213,39 @@ pub fn stream_arguments(
         rate.as_str(),
         "-i",
         "pipe:0",
-        "-an",
-        "-vf",
-        scale.as_str(),
     ]);
+
+    // With a source to draw sound from, the original file is a second input,
+    // seeked to the timeline start by an input seek (as the video decoder is).
+    // `1:a:0?` maps its first audio stream when it has one and is a no-op when
+    // it does not, so a video-only file still produces a valid stream. Without
+    // an audio source, `-an` keeps the pictures-only contract.
+    match audio {
+        Some(audio) => {
+            let start = format!("{}", audio.start_seconds.max(0.0));
+            let path = audio.path.to_string_lossy().into_owned();
+            args.extend(strings(&[
+                "-ss",
+                start.as_str(),
+                "-i",
+                path.as_str(),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0?",
+            ]));
+        }
+        None => args.push("-an".to_string()),
+    }
+    args.extend(strings(&["-vf", scale.as_str()]));
+
+    // 128 kbit/s is transparent enough for a music stream and small enough not
+    // to lift the 5 Mbit/s video cap's tail.
+    let audio_codec = |args: &mut Vec<String>, codec: &str| {
+        if audio.is_some() {
+            args.extend(strings(&["-c:a", codec, "-b:a", "128k"]));
+        }
+    };
 
     match format {
         StreamFormat::Fmp4 => {
@@ -1226,10 +1278,9 @@ pub fn stream_arguments(
                 fragment.as_str(),
                 "-movflags",
                 "frag_keyframe+empty_moov+default_base_moof",
-                "-f",
-                "mp4",
-                "pipe:1",
             ]));
+            audio_codec(&mut args, "aac");
+            args.extend(strings(&["-f", "mp4", "pipe:1"]));
         }
         StreamFormat::Webm => {
             args.extend(strings(&[
@@ -1245,10 +1296,9 @@ pub fn stream_arguments(
                 "32",
                 "-g",
                 gop.as_str(),
-                "-f",
-                "webm",
-                "pipe:1",
             ]));
+            audio_codec(&mut args, "libopus");
+            args.extend(strings(&["-f", "webm", "pipe:1"]));
         }
     }
     Ok(args)
@@ -1274,8 +1324,9 @@ impl StreamEncoder {
         width: u32,
         height: u32,
         fps: FrameRate,
+        audio: Option<&StreamAudio>,
     ) -> Result<Self, SinkError> {
-        let arguments = stream_arguments(format, width, height, fps)?;
+        let arguments = stream_arguments(format, width, height, fps, audio)?;
         let mut child = Command::new("ffmpeg")
             .args(&arguments)
             .stdin(Stdio::piped())
@@ -1391,6 +1442,10 @@ pub struct StreamSink {
     width: u32,
     height: u32,
     fps: FrameRate,
+    /// The source file whose audio is muxed into the stream, if any.
+    audio: Option<PathBuf>,
+    /// Where in `audio` this timeline starts; the seek target after a jump.
+    audio_start_seconds: f64,
     encoder: Option<StreamEncoder>,
     finished: bool,
 }
@@ -1398,12 +1453,16 @@ pub struct StreamSink {
 impl StreamSink {
     /// Bind `127.0.0.1:port` for a program of the given shape; port `0` asks
     /// the OS for a free one.
+    ///
+    /// `audio` is the source file whose sound should travel with the pictures;
+    /// `None` (a synthetic or video-only source) keeps the stream silent.
     pub fn bind(
         port: u16,
         format: StreamFormat,
         width: u32,
         height: u32,
         fps: FrameRate,
+        audio: Option<PathBuf>,
     ) -> Result<Self, SinkError> {
         if width == 0 || height == 0 {
             return Err(SinkError::InvalidFrame(
@@ -1423,6 +1482,8 @@ impl StreamSink {
             width,
             height,
             fps,
+            audio,
+            audio_start_seconds: 0.0,
             encoder: None,
             finished: false,
         })
@@ -1476,6 +1537,19 @@ impl StreamSink {
         self.encoder = None;
     }
 
+    /// Spawn one encoder for the current shape and audio position.
+    ///
+    /// The audio input's `-ss` is read here, so a seek target recorded by
+    /// [`Sink::discontinuity`] is what the next encoder seeks the source's
+    /// sound to.
+    fn spawn_encoder(&self) -> Result<StreamEncoder, SinkError> {
+        let audio = self.audio.as_ref().map(|path| StreamAudio {
+            path: path.clone(),
+            start_seconds: self.audio_start_seconds,
+        });
+        StreamEncoder::spawn(self.format, self.width, self.height, self.fps, audio.as_ref())
+    }
+
     /// Keep the viewer and the bound listener, replace only the encoder.
     ///
     /// An in-place seek restarts the media timeline at zero. The old encoder
@@ -1498,9 +1572,7 @@ impl StreamSink {
         // encoder absent and let the next write retry (and drop the client if
         // it still fails), exactly as the lazy path did.
         if self.width != 0 && self.height != 0 {
-            if let Ok(encoder) =
-                StreamEncoder::spawn(self.format, self.width, self.height, self.fps)
-            {
+            if let Ok(encoder) = self.spawn_encoder() {
                 self.encoder = Some(encoder);
             }
         }
@@ -1561,7 +1633,7 @@ impl Sink for StreamSink {
             return Ok(());
         }
         if self.encoder.is_none() {
-            match StreamEncoder::spawn(self.format, self.width, self.height, self.fps) {
+            match self.spawn_encoder() {
                 Ok(encoder) => self.encoder = Some(encoder),
                 // A missing or broken ffmpeg is a stream fault, not a graph fault.
                 Err(_) => {
@@ -1583,9 +1655,12 @@ impl Sink for StreamSink {
         Ok(())
     }
 
-    fn discontinuity(&mut self) {
+    fn discontinuity(&mut self, start_seconds: f64) {
         // A seek moves the program in place; the browser resets its MSE and
-        // the fresh fragment arrives on the same loopback socket.
+        // the fresh fragment arrives on the same loopback socket. The fresh
+        // encoder seeks the source's audio to the same place the picture
+        // resumes, so sound and video restart together rather than back at 0.
+        self.audio_start_seconds = start_seconds.max(0.0);
         if self.client.is_some() {
             self.keep_client_drop_encoder();
         }
@@ -2600,6 +2675,7 @@ mod tests {
             1280,
             720,
             FrameRate::hz(30),
+            None,
         )
         .expect("fmp4 arguments");
         let codec = fmp4
@@ -2628,12 +2704,20 @@ mod tests {
             "the first fragment waits at most 150 ms (microseconds)"
         );
         assert_eq!(fmp4[fmp4.len() - 1], "pipe:1");
+        // No audio source: the pictures-only contract is unchanged.
+        assert!(
+            fmp4.contains(&"-an".to_string()),
+            "no audio input disables sound"
+        );
+        assert!(!fmp4.contains(&"-c:a".to_string()));
+        assert!(!fmp4.contains(&"-map".to_string()));
 
         let webm = stream_arguments(
             StreamFormat::Webm,
             320,
             240,
             FrameRate::new(30_000, 1001),
+            None,
         )
         .expect("webm arguments");
         let codec = webm
@@ -2671,7 +2755,7 @@ mod tests {
             (FrameRate::hz(60), "15"),
         ];
         for (fps, want) in cases {
-            let args = stream_arguments(StreamFormat::Fmp4, 640, 360, fps).expect("fmp4 arguments");
+            let args = stream_arguments(StreamFormat::Fmp4, 640, 360, fps, None).expect("fmp4 arguments");
             let gop = args.iter().position(|a| a == "-g").expect("a -g flag");
             assert_eq!(args[gop + 1], want, "-g for {fps:?}");
             let min = args
@@ -2688,12 +2772,12 @@ mod tests {
 
     #[test]
     fn the_stream_sink_reports_its_port_before_a_client() {
-        let sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+        let sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
             .expect("bind the stream sink");
         assert_eq!(sink.format(), StreamFormat::Fmp4);
         assert!(!sink.has_client());
         assert!(sink.port().expect("the bound port") > 0);
-        assert!(StreamSink::bind(0, StreamFormat::Fmp4, 0, 48, FrameRate::hz(30)).is_err());
+        assert!(StreamSink::bind(0, StreamFormat::Fmp4, 0, 48, FrameRate::hz(30), None).is_err());
     }
 
     #[test]
@@ -2713,7 +2797,7 @@ mod tests {
             return;
         }
 
-        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
             .expect("bind the stream sink");
         let addr = sink.local_addr().expect("the bound address");
         let mut client = TcpStream::connect(addr).expect("connect the browser");
@@ -2875,7 +2959,7 @@ mod tests {
             eprintln!("skipping: ffmpeg is not installed");
             return;
         }
-        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
             .expect("bind the stream sink");
         let mut client = attach_stream_client(&mut sink);
         let frame = stream_test_frame(64, 48, 128);
@@ -2889,7 +2973,7 @@ mod tests {
         // A seek: keep the viewer and the bound listener, replace the encoder
         // at once so ffmpeg's startup overlaps the engine's decode to the
         // target. The next frame goes into the already-spawned encoder.
-        sink.discontinuity();
+        sink.discontinuity(0.0);
         assert!(sink.has_client(), "a discontinuity keeps the client");
         assert!(
             sink.encoder.is_some(),
@@ -2924,7 +3008,7 @@ mod tests {
             eprintln!("skipping: ffmpeg is not installed");
             return;
         }
-        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
             .expect("bind the stream sink");
         let mut client = attach_stream_client(&mut sink);
         let frame = stream_test_frame(64, 48, 128);
@@ -2938,7 +3022,7 @@ mod tests {
         // The seek respawns the encoder eagerly, so the first frame after it is
         // written into an encoder that is already warm; ffmpeg's ~177 ms
         // startup runs under the engine's decode to the target.
-        sink.discontinuity();
+        sink.discontinuity(0.0);
         assert!(sink.has_client(), "a discontinuity keeps the client");
         assert!(
             sink.encoder.is_some(),
@@ -2963,9 +3047,318 @@ mod tests {
         sink.finish().expect("finish");
     }
 
+    // ---- the stream sink's audio ---------------------------------------------
+
+    #[test]
+    fn stream_arguments_carry_the_source_audio() {
+        let audio = StreamAudio {
+            path: PathBuf::from("/tmp/song.avi"),
+            start_seconds: 1.5,
+        };
+        let fmp4 = stream_arguments(
+            StreamFormat::Fmp4,
+            640,
+            360,
+            FrameRate::hz(30),
+            Some(&audio),
+        )
+        .expect("fmp4 arguments");
+        // The source file is a second input, seeked to the timeline start.
+        let seek = fmp4.iter().position(|a| a == "-ss").expect("an input seek");
+        assert_eq!(fmp4[seek + 1], "1.5", "the audio starts where the picture does");
+        assert_eq!(fmp4[seek + 2], "-i");
+        assert_eq!(fmp4[seek + 3], "/tmp/song.avi");
+        // The raw video stdin is mapped first, the file's audio optionally second.
+        let map = fmp4.iter().position(|a| a == "-map").expect("a map flag");
+        assert_eq!(fmp4[map + 1], "0:v:0");
+        assert_eq!(fmp4[map + 2], "-map");
+        assert_eq!(fmp4[map + 3], "1:a:0?", "a silent file maps no audio");
+        // AAC at 128 kbit/s, and no `-an` turning the sound off.
+        let codec = fmp4.iter().position(|a| a == "-c:a").expect("an audio codec");
+        assert_eq!(fmp4[codec + 1], "aac");
+        let bitrate = fmp4.iter().position(|a| a == "-b:a").expect("an audio bitrate");
+        assert_eq!(fmp4[bitrate + 1], "128k");
+        assert!(!fmp4.contains(&"-an".to_string()), "audio is mapped in");
+        // The picture contract is untouched.
+        assert!(fmp4.contains(&"zerolatency".to_string()));
+        assert_eq!(fmp4[fmp4.len() - 3..].to_vec(), vec!["-f", "mp4", "pipe:1"]);
+
+        let webm = stream_arguments(
+            StreamFormat::Webm,
+            640,
+            360,
+            FrameRate::hz(30),
+            Some(&audio),
+        )
+        .expect("webm arguments");
+        let codec = webm.iter().position(|a| a == "-c:a").expect("an audio codec");
+        assert_eq!(webm[codec + 1], "libopus");
+        assert!(!webm.contains(&"-an".to_string()));
+        assert_eq!(webm[webm.len() - 3..].to_vec(), vec!["-f", "webm", "pipe:1"]);
+    }
+
+    fn ffprobe_available() -> bool {
+        Command::new("ffprobe")
+            .arg("-version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    /// A 2 s AVI, with a 440 Hz tone or silent, to stand in for a source file.
+    fn make_audio_fixture(dir: &Path, with_audio: bool) -> PathBuf {
+        let path = dir.join(if with_audio { "with-audio.avi" } else { "silent.avi" });
+        let mut command = Command::new("ffmpeg");
+        command.args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=160x120:rate=30:duration=2",
+        ]);
+        if with_audio {
+            command.args(["-f", "lavfi", "-i", "sine=frequency=440:duration=2"]);
+        }
+        command.args(["-c:v", "mpeg4", "-q:v", "5"]);
+        if with_audio {
+            command.args(["-c:a", "mp3", "-b:a", "128k", "-shortest"]);
+        }
+        command.arg(&path);
+        let status = command.status().expect("run ffmpeg to build the fixture");
+        assert!(status.success(), "ffmpeg could not build the fixture");
+        path
+    }
+
+    fn write_capture(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = dir.join(name);
+        fs::write(&path, bytes).expect("write the capture");
+        path
+    }
+
+    fn ffprobe_stream_types(path: &Path) -> Vec<String> {
+        let output = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(path)
+            .output()
+            .expect("run ffprobe");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(|line| line.trim().trim_end_matches(',').to_string())
+            .filter(|line| !line.is_empty())
+            .collect()
+    }
+
+    /// The first presentation timestamp of one stream, in seconds.
+    fn ffprobe_first_pts(path: &Path, stream: &str) -> Option<f64> {
+        let output = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                stream,
+                "-show_entries",
+                "packet=pts_time",
+                "-of",
+                "csv=p=0",
+                "-read_intervals",
+                "%+#1",
+            ])
+            .arg(path)
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .next()
+            .map(|line| line.trim().trim_end_matches(',').to_string())
+            .and_then(|value| value.parse::<f64>().ok())
+    }
+
+    fn moof_count(bytes: &[u8]) -> usize {
+        bytes.windows(4).filter(|window| *window == b"moof").count()
+    }
+
+    /// Drive a sink until at least two fragments have crossed the socket: more
+    /// than the `moov` that declares the tracks, so packets are in the capture
+    /// too. Bounded, reading each iteration, so a stalled decoder cannot hang.
+    fn drive_two_fragments(sink: &mut StreamSink, client: &mut TcpStream, frame: &Frame) -> Vec<u8> {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut received = Vec::new();
+        while Instant::now() < deadline {
+            sink.write(frame).expect("write a stream frame");
+            read_available(client, &mut received);
+            if has_box(&received, b"ftyp")
+                && has_box(&received, b"moov")
+                && moof_count(&received) >= 2
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        received
+    }
+
+    #[test]
+    fn the_stream_sink_carries_the_source_audio() {
+        if !ffmpeg_available() || !ffprobe_available() {
+            eprintln!("skipping: ffmpeg/ffprobe is not installed");
+            return;
+        }
+        let dir = temp_dir("stream-audio");
+        let source = make_audio_fixture(&dir, true);
+        let mut sink = StreamSink::bind(
+            0,
+            StreamFormat::Fmp4,
+            160,
+            120,
+            FrameRate::hz(30),
+            Some(source),
+        )
+        .expect("bind the stream sink with audio");
+        let mut client = attach_stream_client(&mut sink);
+        let frame = stream_test_frame(160, 120, 100);
+
+        let received = drive_two_fragments(&mut sink, &mut client, &frame);
+        assert!(has_box(&received, b"moov"), "the stream wrote a moov");
+        sink.finish().expect("finish");
+
+        let capture = write_capture(&dir, "capture.mp4", &received);
+        let kinds = ffprobe_stream_types(&capture);
+        assert!(
+            kinds.contains(&"video".to_string()),
+            "the capture carries video: {kinds:?}"
+        );
+        assert!(
+            kinds.contains(&"audio".to_string()),
+            "the source's audio is muxed in: {kinds:?}"
+        );
+
+        // The measured A/V start: the first audio and video packets must agree
+        // within the 40 ms drift gate, with no extra timestamps flags.
+        let video = ffprobe_first_pts(&capture, "v:0").expect("a first video packet");
+        let audio = ffprobe_first_pts(&capture, "a:0").expect("a first audio packet");
+        assert!(
+            (audio - video).abs() < 0.040,
+            "the first audio/video pts delta is {:.4}s (video {video}, audio {audio})",
+            (audio - video).abs()
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_seek_restarts_the_stream_audio_at_the_target() {
+        if !ffmpeg_available() || !ffprobe_available() {
+            eprintln!("skipping: ffmpeg/ffprobe is not installed");
+            return;
+        }
+        let dir = temp_dir("stream-seek-audio");
+        let source = make_audio_fixture(&dir, true);
+        let mut sink = StreamSink::bind(
+            0,
+            StreamFormat::Fmp4,
+            160,
+            120,
+            FrameRate::hz(30),
+            Some(source),
+        )
+        .expect("bind the stream sink with audio");
+        let mut client = attach_stream_client(&mut sink);
+        let frame = stream_test_frame(160, 120, 100);
+        let _first = drive_two_fragments(&mut sink, &mut client, &frame);
+        assert!(sink.encoder.is_some(), "the first stream spawned ffmpeg");
+
+        // The worker seeks to 1.0 s: the picture restarts at zero and the sound
+        // must be seeked to the same place in the file, not back to the start.
+        sink.discontinuity(1.0);
+        assert!(sink.has_client(), "a discontinuity keeps the client");
+        assert!(sink.encoder.is_some(), "the seek spawns a fresh encoder");
+        assert_eq!(sink.audio_start_seconds, 1.0);
+        let audio = sink.audio.as_ref().map(|path| StreamAudio {
+            path: path.clone(),
+            start_seconds: sink.audio_start_seconds,
+        });
+        let arguments = stream_arguments(
+            sink.format,
+            sink.width,
+            sink.height,
+            sink.fps,
+            audio.as_ref(),
+        )
+        .expect("the restarted encoder's arguments");
+        let seek = arguments.iter().position(|a| a == "-ss").expect("an input seek");
+        assert_eq!(arguments[seek + 1], "1", "the audio seeks to the target");
+
+        let mut stale = Vec::new();
+        read_available(&mut client, &mut stale);
+        let restarted = drive_two_fragments(&mut sink, &mut client, &frame);
+        sink.finish().expect("finish");
+
+        let capture = write_capture(&dir, "restarted.mp4", &restarted);
+        let kinds = ffprobe_stream_types(&capture);
+        assert!(
+            kinds.contains(&"audio".to_string()),
+            "the restarted stream still carries audio: {kinds:?}"
+        );
+        assert!(
+            kinds.contains(&"video".to_string()),
+            "the restarted stream still carries video: {kinds:?}"
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_source_without_audio_stays_video_only() {
+        if !ffmpeg_available() || !ffprobe_available() {
+            eprintln!("skipping: ffmpeg/ffprobe is not installed");
+            return;
+        }
+        let dir = temp_dir("stream-silent");
+        let source = make_audio_fixture(&dir, false);
+        let mut sink = StreamSink::bind(
+            0,
+            StreamFormat::Fmp4,
+            160,
+            120,
+            FrameRate::hz(30),
+            Some(source),
+        )
+        .expect("bind the stream sink with a silent source");
+        let mut client = attach_stream_client(&mut sink);
+        let frame = stream_test_frame(160, 120, 100);
+
+        let mut received = Vec::new();
+        drive_until(&mut sink, &mut client, &frame, &mut received, |bytes| {
+            has_box(bytes, b"ftyp") && has_box(bytes, b"moov") && has_box(bytes, b"moof")
+        });
+        sink.finish().expect("finish");
+
+        let capture = write_capture(&dir, "silent.mp4", &received);
+        let kinds = ffprobe_stream_types(&capture);
+        assert!(
+            kinds.contains(&"video".to_string()),
+            "a silent source still streams video: {kinds:?}"
+        );
+        assert!(
+            !kinds.contains(&"audio".to_string()),
+            "`1:a:0?` adds no track for a silent file: {kinds:?}"
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn a_shape_change_drops_the_stream_client_and_encoder() {
-        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
             .expect("bind the stream sink");
         let _client = attach_stream_client(&mut sink);
         assert!(sink.has_client());
@@ -2985,7 +3378,7 @@ mod tests {
             eprintln!("skipping: ffmpeg is not installed");
             return;
         }
-        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
             .expect("bind the stream sink");
         let _client = attach_stream_client(&mut sink);
         let frame = stream_test_frame(64, 48, 64);
@@ -3020,7 +3413,7 @@ mod tests {
             eprintln!("skipping: ffmpeg is not installed");
             return;
         }
-        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30))
+        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
             .expect("bind the stream sink");
         let _client = attach_stream_client(&mut sink);
         let frame = stream_test_frame(64, 48, 32);
@@ -3077,7 +3470,7 @@ mod tests {
         }
         assert!(sink.encoder.is_some(), "the MJPEG encoder is up");
         let viewers = sink.client_count();
-        sink.discontinuity();
+        sink.discontinuity(0.0);
         assert_eq!(sink.client_count(), viewers, "viewers are kept");
         assert!(sink.encoder.is_some(), "the MJPEG encoder is kept");
         sink.finish().expect("finish");

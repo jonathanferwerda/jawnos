@@ -369,6 +369,39 @@ foreach my $code ( keys %qa_labels ) {
 	$catalog{$code} = { %{$catalog{$code} || {}}, %add };
 }
 
+# Music's own Local Video Engine choice (the Audio drawer). Like the blocks
+# above, these are core labels on every machine, so they are written here in
+# every interface language rather than left to the English backfill. The words
+# are Music-specific on purpose: an Engine here is the video engine, not the
+# Studio or audio engine.
+my @music_local_video_keys = qw(
+	music.video_local_engine music.video_local_browser
+	music.video_local_compat music.video_local_always
+);
+my %music_local_video_labels = (
+	en => [ 'Local Video Engine', 'Browser', 'Compatibility', 'Engine' ],
+	zh => [ '本地视频引擎', '浏览器', '兼容', '引擎' ],
+	fr => [ 'Moteur vidéo local', 'Navigateur', 'Compatibilité', 'Moteur' ],
+	es => [ 'Motor de vídeo local', 'Navegador', 'Compatibilidad', 'Motor' ],
+	de => [ 'Lokale Video-Engine', 'Browser', 'Kompatibilität', 'Engine' ],
+	pt => [ 'Motor de vídeo local', 'Navegador', 'Compatibilidade', 'Mecanismo' ],
+	hi => [ 'स्थानीय वीडियो इंजन', 'ब्राउज़र', 'संगतता', 'इंजन' ],
+	ar => [ 'محرك الفيديو المحلي', 'المتصفح', 'التوافق', 'المحرك' ],
+	bn => [ 'স্থানীয় ভিডিও ইঞ্জিন', 'ব্রাউজার', 'সামঞ্জস্য', 'ইঞ্জিন' ],
+	ru => [ 'Локальный видеодвижок', 'Браузер', 'Совместимость', 'Движок' ],
+	ja => [ 'ローカル動画エンジン', 'ブラウザ', '互換性', 'エンジン' ],
+	pa => [ 'ਸਥਾਨਕ ਵੀਡੀਓ ਇੰਜਣ', 'ਬ੍ਰਾਊਜ਼ਰ', 'ਅਨੁਕੂਲਤਾ', 'ਇੰਜਣ' ],
+	id => [ 'Mesin Video Lokal', 'Peramban', 'Kompatibilitas', 'Mesin' ],
+	ko => [ '로컬 비디오 엔진', '브라우저', '호환성', '엔진' ],
+	it => [ 'Motore video locale', 'Browser', 'Compatibilità', 'Motore' ],
+	tr => [ 'Yerel Video Motoru', 'Tarayıcı', 'Uyumluluk', 'Motor' ],
+);
+foreach my $code ( keys %music_local_video_labels ) {
+	my %add;
+	@add{@music_local_video_keys} = @{$music_local_video_labels{$code}};
+	$catalog{$code} = { %{$catalog{$code} || {}}, %add };
+}
+
 foreach my $code ( keys %catalog ) {
 	next if $code eq 'en';
 	foreach my $key ( keys %{$catalog{'en'}} ) {

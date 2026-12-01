@@ -37,7 +37,7 @@
 	$local_delay = 0 if $local_delay < 0;
 	$local_delay = 400 if $local_delay > 400;
 %>
-<% my $video = eval { decode_json($crate->{'settings'}->{'video'} // '') } || {};
+<% my $video = eval { decode_json($crate->{'settings'}->{'video'} // '') } || {}; %>
 	my $video_preset = $video->{'preset'} || 'off';
 	$video_preset = 'off' unless $video_preset =~ /^(off|clean|hd|cinema|custom)$/;
 	my $video_sharpen = defined $video->{'sharpen'} ? $video->{'sharpen'} : 0;
@@ -45,8 +45,10 @@
 	$video_sharpen = 100 if $video_sharpen > 100;
 	my $video_remote = (($video->{'remote'} // 'on') eq 'off') ? 'off' : 'on';
 	my $video_quality = (($video->{'quality'} || '720p') eq '1080p') ? '1080p' : '720p';
-	my $video_fps = $video->{'fps'} || 24;
+		my $video_fps = $video->{'fps'} || 24;
 	$video_fps = 24 unless grep { $_ == $video_fps } (15, 24, 30);
+	my $video_local_engine = $video->{'local_engine'} || 'compat';
+	$video_local_engine = 'compat' unless $video_local_engine =~ /^(browser|compat|engine)$/;
 	<% my @video_machines = @{ $video_machines || [] };
 	my $mvo = $mvo || eval { decode_json($crate->{'settings'}->{'mvo'} // '') } || {};
 %>
@@ -202,6 +204,14 @@
 		<select id="music_video_remote_engine" hint="<%= &subs::ui('Which picture this machine sends to remote screens') %>">
 			<option value="pump" <%= $video->{'remote_engine'} ? '' : 'selected' %>><%= &subs::ui('Compatible picture (MJPEG)') %></option>
 			<option value="engine" <%= $video->{'remote_engine'} ? 'selected' : '' %>><%= &subs::ui('Engine picture') %></option>
+		</select>
+	</div>
+	<div class="music_cfg_field music_cfg_field_wide">
+		<label class="music_cfg_label" for="music_video_local_engine" hint="<%= &subs::ui('Which picture this machine draws for a video') %>" title="<%= &subs::ui('Browser never starts the local engine and keeps picture and sound; Compatibility runs the engine only when the browser cannot decode the picture but can play the container and its audio; Engine always routes the picture through the engine') %>"><%= &subs::lang('music.video_local_engine') %></label>
+		<select id="music_video_local_engine" hint="<%= &subs::ui('Which picture this machine draws for a video') %>">
+			<option value="browser" <%= $video_local_engine eq 'browser' ? 'selected' : '' %>><%= &subs::lang('music.video_local_browser') %></option>
+			<option value="compat" <%= $video_local_engine eq 'compat' ? 'selected' : '' %>><%= &subs::lang('music.video_local_compat') %></option>
+			<option value="engine" <%= $video_local_engine eq 'engine' ? 'selected' : '' %>><%= &subs::lang('music.video_local_always') %></option>
 		</select>
 	</div>
 </div>
