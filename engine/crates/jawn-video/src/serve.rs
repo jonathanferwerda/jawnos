@@ -2050,14 +2050,33 @@ fn build_gst_source(
         .map_err(|error| error.to_string())
 }
 
+/// The size the stream sink binds at: the geometry chain's output when a plan
+/// changes the picture size, and the source's own shape otherwise.
+///
+/// The record sink already binds at the frame it is handed; the stream sink is
+/// bound once, before the first frame, so it must be told the geometry the
+/// worker will actually produce. A plan change that alters the output size
+/// still rebinds by restarting the run (Music's Apply restarts the worker), so
+/// the live shape-change drop path in `StreamSink::write` is not hit.
+fn sink_dimensions(geometry: Option<&GeometryPlan>, info: &SourceInfo) -> (u32, u32) {
+    geometry
+        .and_then(|plan| plan.output_dimensions(info.width, info.height).ok())
+        .unwrap_or((info.width, info.height))
+}
+
 /// Bind every sink, reporting the actual preview port.
 ///
 /// `audio` is the source file whose sound the stream sink should carry, when
 /// the source has one; a synthetic or video-only source passes `None`.
+///
+/// `size` is the picture size the stream sink is bound at, from
+/// [`sink_dimensions`], so a geometry plan that changes the picture size still
+/// streams instead of freezing the client.
 fn build_sinks(
     specs: &[SinkSpec],
     info: &SourceInfo,
     audio: Option<&Path>,
+    size: (u32, u32),
 ) -> Result<(Vec<Box<dyn Sink>>, Vec<SinkStatus>), String> {
     let mut sinks: Vec<Box<dyn Sink>> = Vec::with_capacity(specs.len());
     let mut status = Vec::with_capacity(specs.len());
@@ -2100,7 +2119,8 @@ fn build_sinks(
                 });
             }
             SinkSpec::Stream { port, format } => {
-                if info.width == 0 || info.height == 0 {
+                let (width, height) = size;
+                if width == 0 || height == 0 {
                     return Err(
                         "the stream sink needs a program with a non-zero width and height"
                             .to_string(),
@@ -2109,8 +2129,8 @@ fn build_sinks(
                 let sink = StreamSink::bind(
                     *port,
                     *format,
-                    info.width,
-                    info.height,
+                    width,
+                    height,
                     info.fps,
                     audio.map(Path::to_path_buf),
                 )
@@ -2438,8 +2458,20 @@ fn run_worker(
         }
     };
     let mut mixer = ProgramMixer::new(source);
-    let (mut sinks, mut sink_status) =
-        match build_sinks(&initial_sinks, &mixer.program_info(), source_spec.audio_path()) {
+    let (mut geometry, mut timeline) = {
+        let inner = lock(&shared);
+        (
+            inner.video_plan.geometry.clone(),
+            TimelineStage::new(inner.video_plan.timeline.clone().unwrap_or_default()),
+        )
+    };
+    let (sink_width, sink_height) = sink_dimensions(geometry.as_ref(), &mixer.program_info());
+    let (mut sinks, mut sink_status) = match build_sinks(
+        &initial_sinks,
+        &mixer.program_info(),
+        source_spec.audio_path(),
+        (sink_width, sink_height),
+    ) {
         Ok(built) => built,
         Err(message) => {
             finalize_recording(&shared, &mut recorder, &mut pending_record);
@@ -2458,13 +2490,6 @@ fn run_worker(
     let mut pipeline = {
         let inner = lock(&shared);
         inner.video_plan.pipeline()
-    };
-    let (mut geometry, mut timeline) = {
-        let inner = lock(&shared);
-        (
-            inner.video_plan.geometry.clone(),
-            TimelineStage::new(inner.video_plan.timeline.clone().unwrap_or_default()),
-        )
     };
     let (mut seen_overlay, mut overlay) = {
         let inner = lock(&shared);
@@ -2621,10 +2646,13 @@ fn run_worker(
                 let _ = sink.finish();
             }
             drop(sinks);
+            let (sink_width, sink_height) =
+                sink_dimensions(geometry.as_ref(), &mixer.program_info());
             match build_sinks(
                 &new_sinks,
                 &mixer.program_info(),
                 current_spec.as_ref().and_then(SourceSpec::audio_path),
+                (sink_width, sink_height),
             ) {
                 Ok((new_sinks, new_status)) => {
                     sinks = new_sinks;
@@ -4090,6 +4118,7 @@ mod tests {
             }],
             &test_info(64, 48),
             None,
+            (64, 48),
         )
         .expect("bind the stream sink");
         assert_eq!(sinks.len(), 1);
@@ -4208,6 +4237,7 @@ mod tests {
             }],
             &test_info(64, 48),
             None,
+            (64, 48),
         )
         .expect("bind the broadcast sink");
         assert_eq!(sinks.len(), 1);
@@ -4218,6 +4248,30 @@ mod tests {
         let port = status[0].port.expect("the broadcast reports its bound port");
         assert!(port > 0, "port 0 is answered with a real port");
         sinks[0].finish().expect("finish");
+    }
+
+    #[test]
+    fn sink_dimensions_follow_a_size_changing_geometry() {
+        let info = test_info(64, 48);
+        // No geometry, or one that keeps the shape: the source's own size.
+        assert_eq!(sink_dimensions(None, &info), (64, 48));
+        let mut half = GeometryPlan::new();
+        half.push(GeometryOp::Rotate { turns: 2 });
+        assert_eq!(sink_dimensions(Some(&half), &info), (64, 48));
+
+        // A scale binds at the scaled size.
+        let mut scale = GeometryPlan::new();
+        scale.push(GeometryOp::Scale {
+            width: 32,
+            height: 32,
+            mode: ScaleMode::Stretch,
+        });
+        assert_eq!(sink_dimensions(Some(&scale), &info), (32, 32));
+
+        // A quarter turn swaps width and height.
+        let mut rotate = GeometryPlan::new();
+        rotate.push(GeometryOp::Rotate { turns: 1 });
+        assert_eq!(sink_dimensions(Some(&rotate), &info), (48, 64));
     }
 
     #[test]

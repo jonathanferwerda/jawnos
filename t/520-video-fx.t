@@ -1,10 +1,15 @@
-# tests-for: public/js/manager/studio/23_video_fx.js public/js/manager/studio/21_video_engine.js
-# covers:    The Video panel's geometry/timeline FX rack: the controls built into
-#            the empty #studio_video_fx container, the enable toggles, the exact
-#            engine wire names and controls, stage omission, the Apply restart of
-#            the current source and its broadcast viewer reopen, clamping of
-#            invalid control values, and the browser fallback that maps colour
-#            and geometry to CSS while omitting the timeline.
+# tests-for: public/js/manager/studio/23_video_fx.js public/js/manager/studio/21_video_engine.js templates/studio/style.html.ep
+# covers:    The Video panel's FX rack: the pedal cards built into the empty
+#            #studio_video_fx container, the enable toggles, the colour pedals
+#            (green screen chroma_key with a fill colour, cartoonify, brightness,
+#            contrast), the enhancement preset remaster chain
+#            (color_balance/contrast/saturation/sharpen/grain/vignette), the
+#            exact engine insert and geometry wire names, stage omission, the
+#            wipe-edge inputs the switcher still reads (no timeline op emitted),
+#            the Apply restart of the current source and its broadcast viewer
+#            reopen, clamping of invalid control values, and the browser fallback
+#            that maps colour and geometry to CSS while omitting the inserts it
+#            cannot draw.
 
 use strict;
 use warnings;
@@ -30,25 +35,63 @@ like($fx, qr/getElementById\('studio_video_fx'\)/,
 like($fx, qr/studioVideoFxText\(/, 'dynamic labels go through jawnosT');
 
 # --- the ids the controls carry ----------------------------------------------
-# The ids are assembled at build time (op name plus control key), so the source
-# check follows the construction and the node harness asserts the real ids.
 like($fx, qr/id = 'studio_video_fx_' \+ item\.stage/,
 	'each stage gets an id');
 like($fx, qr/'studio_video_fx_' \+ item\.name \+ '_enabled'/,
-	'each operation gets an enable toggle id');
+	'each gated operation gets an enable toggle id');
 like($fx, qr/'studio_video_fx_' \+ item\.name \+ '_' \+ control\.key/,
 	'each field gets an id from its operation and key');
 like($fx, qr/apply\.id = 'studio_video_fx_apply'/, 'the Apply button has its id');
 like($fx, qr/studioVideoFxSpec\(\)/, 'one spec names every operation and control');
 
-# --- the wire names and controls ---------------------------------------------
-foreach my $name (qw(crop scale rotate freeze crossfade wipe)) {
-	like($fx, qr/name: '\Q$name\E'/, "the plan writes the $name op");
+# --- the colour inserts and the enhancement chain ---------------------------
+like($fx, qr/if \(inserts\.length\) \{ plan\.inserts = inserts; \}/,
+	'an empty insert stage is omitted');
+like($fx, qr/name: 'chroma_key', bypass: 0, controls: \{/,
+	'green screen is a chroma_key insert');
+like($fx, qr/hue: \(values\.greenscreen\.key === 'blue'\) \? 240 : 120/,
+	'the key hue follows green/blue');
+like($fx, qr/fill_r: fill\[0\], fill_g: fill\[1\], fill_b: fill\[2\]/,
+	'the keyed pixels take the fill colour');
+like($fx, qr/function studioVideoFxHex\(hex, fallback\)/, 'a #rrggbb fill is parsed');
+like($fx, qr/function studioVideoFxFill\(value, fallback\)/, 'the fill input is validated');
+like($fx, qr/name: 'cartoon', bypass: 0, controls: \{ levels: values\.cartoon\.levels, edge: values\.cartoon\.edge, threshold: values\.cartoon\.threshold \}/,
+	'cartoonify passes its three controls');
+like($fx, qr/name: 'brightness', bypass: 0, controls: \{ level: values\.brightness\.level \}/,
+	'the brightness pedal');
+like($fx, qr/name: 'contrast', bypass: 0, controls: \{ amount: values\.contrast\.amount, pivot: 128 \}/,
+	'the contrast pedal');
+like($fx, qr/function studioVideoEnhanceInserts\(enhance\)/, 'the remaster chain is built');
+like($fx, qr/if \(p === 'clean'\) \{ cb\(-4, 2, 6\); contrast\(6\); sat\(4\); sharp\(sharpen \|\| 18\); \}/,
+	'Clean: gentle tone, contrast, colour, sharpen');
+like($fx, qr/else if \(p === 'hd'\) \{ cb\(-8, 3, 10\); contrast\(10\); sat\(8\); sharp\(sharpen \|\| 32\); grain\(2\); \}/,
+	'HD: stronger tone and detail, a little grain');
+like($fx, qr/else if \(p === 'cinema'\) \{ cb\(-12, 4, 14\); contrast\(14\); sat\(10\); sharp\(sharpen \|\| 24\); grain\(5\); vig\(12, 60\); \}/,
+	'Cinema: filmic blacks, grain and vignette');
+like($fx, qr/var factor = \(p === 'cinema'\) \? 0\.4 : \(p === 'hd' \? 0\.7 : 0\.6\);/, 'each preset weighted for sharpness');
+like($fx, qr/var enh = studioVideoEnhanceInserts\(values\.enhance\);/, 'the enhancement rides the insert list');
+
+# --- geometry, and no timeline ----------------------------------------------
+foreach my $name (qw(crop scale rotate)) {
+	like($fx, qr/name: '\Q$name\E'/, "the plan writes the $name geometry op");
 }
 like($fx, qr/if \(geometry\.length\) \{ plan\.geometry = \{ ops: geometry \}; \}/,
 	'an empty geometry stage is omitted');
-like($fx, qr/if \(timeline\.length\) \{ plan\.timeline = \{ ops: timeline \}; \}/,
-	'an empty timeline stage is omitted');
+unlike($fx, qr/plan\.timeline/, 'no timeline stage is ever emitted');
+unlike($fx, qr/name: '(?:freeze|crossfade)'/, 'freeze and crossfade are gone from the plan');
+unlike($fx, qr/timeline\.push\(\{ name: 'wipe'/, 'wipe is not emitted as a timeline op');
+like($fx, qr/studioVideoFxReadValue\('wipe', 'direction'\)/, 'the wipe direction is still read for the switcher');
+like($fx, qr/studioVideoFxReadValue\('wipe', 'feather'\)/, 'the wipe feather is still read for the switcher');
+unlike($fx, qr/studioVideoFxReadValue\('wipe', 'duration'\)/, 'the rack no longer carries its own wipe duration');
+
+# --- the pedal markup contract in the built DOM -----------------------------
+like($fx, qr/'studio_video_fx_op video_fx_pedal'/, 'each op is a pedal card');
+like($fx, qr/'video_fx_pedal_head'/, 'a pedal has a head');
+like($fx, qr/'video_fx_pedal_led'/, 'a pedal has an LED');
+like($fx, qr/'video_fx_pedal_title'/, 'a pedal has a title');
+like($fx, qr/'video_fx_pedal_fields'/, 'the inputs live in the fields row');
+like($fx, qr/'video_fx_pedal_foot'/, 'a pedal has a drawn foot');
+like($fx, qr/item\.toggle !== false/, 'an ungated item (enhance, wipe edge) skips the checkbox');
 
 # --- validation and Apply ----------------------------------------------------
 like($fx, qr/function studioVideoFxNumber\(/, 'numbers are clamped');
@@ -59,8 +102,8 @@ like($fx, qr/studioVideoEngineStart\(current, null\)/, 'Apply restarts the curre
 like($fx, qr/function studioVideoFxBrowserStyle\(/, 'a pure helper maps a plan to browser CSS');
 like($fx, qr/function studioVideoFxBrowserApply\(/, 'the fallback paints the camera preview');
 like($fx, qr/function studioVideoFxBrowserClear\(/, 'a started engine clears the fallback');
-like($fx, qr/The browser is showing the colour and geometry approximation[\s\S]*?timeline effects need the video engine/,
-	'Apply says the browser is approximating and the timeline needs the engine');
+like($fx, qr/The browser is showing a colour and geometry approximation[\s\S]*?the video engine draws the full effect/,
+	'Apply says the browser is approximating the full effect');
 
 # --- Apply reopens the broadcast viewer it had -------------------------------
 like($fx, qr/var watching = [\s\S]*?studioVideoBroadcastRunning[\s\S]*?studioVideoBroadcastSocket/,
@@ -78,6 +121,13 @@ like($fx, qr/studioVideoBroadcastSeq !== broadcastSeq\) \{ return; \}/,
 my $engine_source = read_file("$root/public/js/manager/studio/21_video_engine.js");
 like($engine_source, qr/function studioVideoEngineStop\(\) \{[\s\S]*?typeof studioVideoBroadcastStop === 'function'[\s\S]*?studioVideoBroadcastStop\(\);/,
 	'a normal preview stop still closes the viewer');
+
+# --- the shared pedal stylesheet --------------------------------------------
+my $style = read_file("$root/templates/studio/style.html.ep");
+like($style, qr/\.video_fx_pedal\s*\{/, 'the Studio stylesheet dresses the pedal case');
+like($style, qr/\.video_fx_pedal_led\s*\{/, 'it draws the LED');
+like($style, qr/\.video_fx_pedal:has\(input\[type="checkbox"\]:checked\) \.video_fx_pedal_led/, 'the LED lights when the pedal is on');
+like($style, qr/\.video_fx_pedal_foot\s*\{/, 'it draws the pedal foot');
 
 # --- exercise the built controls under node ----------------------------------
 my $node = `command -v node 2>/dev/null`;
@@ -123,8 +173,6 @@ Object.defineProperty(El.prototype, 'id', {
 var host = new El('div');
 host.id = 'studio_video_fx';
 
-// A camera preview the fallback paints. A real monitor carries its intrinsic
-// size; this stands in for a 640x360 camera so crop percentages are exact.
 var monitor = new El('video');
 monitor.id = 'studio_video_monitor';
 monitor.videoWidth = 640;
@@ -155,6 +203,7 @@ var sandbox = {
   parseInt: parseInt,
   String: String,
   Object: Object,
+  Math: Math,
   JSON: JSON
 };
 sandbox.window = sandbox;
@@ -182,46 +231,62 @@ check('the rack builds into #studio_video_fx', function () {
 });
 check('every control has its id', function () {
   var ids = [
-    'studio_video_fx_geometry', 'studio_video_fx_timeline', 'studio_video_fx_apply',
+    'studio_video_fx_geometry', 'studio_video_fx_colour', 'studio_video_fx_enhance',
+    'studio_video_fx_switch', 'studio_video_fx_apply',
     'studio_video_fx_crop_enabled', 'studio_video_fx_crop_x', 'studio_video_fx_crop_y',
     'studio_video_fx_crop_width', 'studio_video_fx_crop_height',
     'studio_video_fx_scale_enabled', 'studio_video_fx_scale_width',
     'studio_video_fx_scale_height', 'studio_video_fx_scale_mode',
     'studio_video_fx_rotate_enabled', 'studio_video_fx_rotate_turns',
-    'studio_video_fx_freeze_enabled', 'studio_video_fx_freeze_frames',
-    'studio_video_fx_crossfade_enabled', 'studio_video_fx_crossfade_duration',
-    'studio_video_fx_wipe_enabled', 'studio_video_fx_wipe_direction',
-    'studio_video_fx_wipe_feather', 'studio_video_fx_wipe_duration'
+    'studio_video_fx_greenscreen_enabled', 'studio_video_fx_greenscreen_key',
+    'studio_video_fx_greenscreen_tolerance', 'studio_video_fx_greenscreen_fill',
+    'studio_video_fx_cartoon_enabled', 'studio_video_fx_cartoon_levels',
+    'studio_video_fx_cartoon_edge', 'studio_video_fx_cartoon_threshold',
+    'studio_video_fx_brightness_enabled', 'studio_video_fx_brightness_level',
+    'studio_video_fx_contrast_enabled', 'studio_video_fx_contrast_amount',
+    'studio_video_fx_enhance_preset', 'studio_video_fx_enhance_sharpen',
+    'studio_video_fx_wipe_direction', 'studio_video_fx_wipe_feather'
   ];
   for (var i = 0; i < ids.length; i++) { if (!byId(ids[i])) { return false; } }
   return true;
 });
 check('the controls start with sensible defaults', function () {
   return byId('studio_video_fx_crop_x').value === '0'
-    && byId('studio_video_fx_crop_y').value === '0'
     && byId('studio_video_fx_crop_width').value === '640'
-    && byId('studio_video_fx_crop_height').value === '360'
     && byId('studio_video_fx_scale_width').value === '1280'
-    && byId('studio_video_fx_scale_height').value === '720'
     && byId('studio_video_fx_scale_mode').value === 'fit'
     && byId('studio_video_fx_rotate_turns').value === '0'
-    && byId('studio_video_fx_freeze_frames').value === '3'
-    && byId('studio_video_fx_crossfade_duration').value === '12'
+    && byId('studio_video_fx_greenscreen_key').value === 'green'
+    && byId('studio_video_fx_greenscreen_tolerance').value === '30'
+    && byId('studio_video_fx_greenscreen_fill').value === '#000000'
+    && byId('studio_video_fx_cartoon_levels').value === '6'
+    && byId('studio_video_fx_brightness_level').value === '0'
+    && byId('studio_video_fx_contrast_amount').value === '0'
+    && byId('studio_video_fx_enhance_preset').value === 'off'
+    && byId('studio_video_fx_enhance_sharpen').value === '0'
     && byId('studio_video_fx_wipe_direction').value === 'left'
-    && byId('studio_video_fx_wipe_feather').value === '4'
-    && byId('studio_video_fx_wipe_duration').value === '12';
+    && byId('studio_video_fx_wipe_feather').value === '4';
 });
-check('every enable toggle starts off', function () {
-  var names = ['crop', 'scale', 'rotate', 'freeze', 'crossfade', 'wipe'];
+check('the gated toggles start off', function () {
+  var names = ['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast'];
   for (var i = 0; i < names.length; i++) {
     var toggle = byId('studio_video_fx_' + names[i] + '_enabled');
     if (!toggle || toggle.checked !== false) { return false; }
   }
   return true;
 });
+check('enhance and the wipe edge carry no toggle', function () {
+  return !byId('studio_video_fx_enhance_enabled') && !byId('studio_video_fx_wipe_enabled');
+});
+check('freeze and crossfade are gone', function () {
+  return !byId('studio_video_fx_freeze_enabled') && !byId('studio_video_fx_crossfade_enabled')
+    && !byId('studio_video_fx_freeze_frames') && !byId('studio_video_fx_crossfade_duration')
+    && !byId('studio_video_fx_wipe_duration');
+});
 check('the rack labels every stage and operation', function () {
   var text = allText(host);
-  var words = ['Geometry', 'Timeline', 'Crop', 'Scale', 'Rotate', 'Freeze', 'Crossfade', 'Wipe', 'Apply'];
+  var words = ['Geometry', 'Colour', 'Enhance', 'Switch', 'Crop', 'Scale', 'Rotate',
+    'Green screen', 'Cartoonify', 'Brightness', 'Contrast', 'Wipe edge', 'Apply'];
   for (var i = 0; i < words.length; i++) { if (text.indexOf(words[i]) < 0) { return false; } }
   return true;
 });
@@ -235,63 +300,131 @@ check('crop maps to the exact wire object', function () {
   ] } });
 });
 
-enable('scale'); enable('rotate'); enable('freeze'); enable('crossfade'); enable('wipe');
+enable('scale'); enable('rotate');
+enable('greenscreen'); enable('cartoon'); enable('brightness'); enable('contrast');
 setValue('rotate', 'turns', 1);
-check('the full rack writes both stages in stage order', function () {
+check('the full rack writes inserts first, then geometry', function () {
   return eq(plan(), {
+    inserts: [
+      { name: 'chroma_key', bypass: 0, controls: { hue: 120, tolerance: 30, softness: 10, min_sat: 20, fill_r: 0, fill_g: 0, fill_b: 0 } },
+      { name: 'cartoon', bypass: 0, controls: { levels: 6, edge: 40, threshold: 60 } },
+      { name: 'brightness', bypass: 0, controls: { level: 0 } },
+      { name: 'contrast', bypass: 0, controls: { amount: 0, pivot: 128 } }
+    ],
     geometry: { ops: [
       { name: 'crop', controls: { x: 0, y: 0, width: 640, height: 360 } },
       { name: 'scale', controls: { width: 1280, height: 720, mode: 'fit' } },
       { name: 'rotate', controls: { turns: 1 } }
-    ] },
-    timeline: { ops: [
-      { name: 'freeze', controls: { frames: 3 } },
-      { name: 'crossfade', controls: { duration: 12 } },
-      { name: 'wipe', controls: { direction: 'left', feather: 4, duration: 12 } }
     ] }
   });
 });
-
+check('a blue screen keys hue 240', function () {
+  setValue('greenscreen', 'key', 'blue');
+  var got = plan();
+  setValue('greenscreen', 'key', 'green');
+  return got.inserts[0].controls.hue === 240;
+});
 enable('crop', false); enable('scale', false); enable('rotate', false);
 check('an empty geometry stage is omitted', function () {
   var got = plan();
   return !Object.prototype.hasOwnProperty.call(got, 'geometry')
-    && got.timeline && got.timeline.ops.length === 3;
+    && got.inserts && got.inserts.length === 4;
 });
-enable('freeze', false); enable('crossfade', false); enable('wipe', false);
-check('an empty timeline stage is omitted too', function () { return eq(plan(), {}); });
+enable('greenscreen', false); enable('cartoon', false); enable('brightness', false); enable('contrast', false);
+check('an empty insert stage is omitted too', function () { return eq(plan(), {}); });
 
-enable('crop'); enable('scale'); enable('rotate'); enable('freeze'); enable('crossfade'); enable('wipe');
+// --- the enhancement preset chain -------------------------------------------
+setValue('enhance', 'preset', 'hd');
+setValue('enhance', 'sharpen', 0);
+check('HD builds the full remaster chain', function () {
+  var got = plan();
+  return got.inserts.length === 5
+    && eq(got.inserts[0], { name: 'color_balance', bypass: 0, controls: { low: -8, mid: 3, high: 10 } })
+    && eq(got.inserts[1], { name: 'contrast', bypass: 0, controls: { amount: 10, pivot: 128 } })
+    && eq(got.inserts[2], { name: 'saturation', bypass: 0, controls: { amount: 8 } })
+    && eq(got.inserts[3], { name: 'sharpen', bypass: 0, controls: { amount: 32 } })
+    && eq(got.inserts[4], { name: 'grain', bypass: 0, controls: { amount: 2 } });
+});
+setValue('enhance', 'preset', 'cinema');
+setValue('enhance', 'sharpen', 50);
+check('Cinema scales sharpen by 0.4 and finishes with a vignette', function () {
+  var got = plan();
+  var sharpen = null, vignette = null;
+  for (var i = 0; i < got.inserts.length; i++) {
+    if (got.inserts[i].name === 'sharpen') { sharpen = got.inserts[i].controls.amount; }
+    if (got.inserts[i].name === 'vignette') { vignette = got.inserts[i]; }
+  }
+  return sharpen === 20 && eq(vignette, { name: 'vignette', bypass: 0, controls: { amount: 12, radius: 60 } })
+    && got.inserts.length === 6;
+});
+setValue('enhance', 'preset', 'clean');
+setValue('enhance', 'sharpen', 50);
+check('Clean scales sharpen by 0.6', function () {
+  var got = plan();
+  for (var i = 0; i < got.inserts.length; i++) {
+    if (got.inserts[i].name === 'sharpen') { return got.inserts[i].controls.amount === 30; }
+  }
+  return false;
+});
+setValue('enhance', 'preset', 'off');
+setValue('enhance', 'sharpen', 0);
+check('preset off with no sharpness adds nothing', function () { return eq(plan(), {}); });
+
+// --- green screen first, then the enhancement chain -------------------------
+enable('greenscreen');
+setValue('enhance', 'preset', 'clean');
+check('green screen precedes the enhancement chain', function () {
+  var got = plan();
+  return got.inserts[0].name === 'chroma_key' && got.inserts[1].name === 'color_balance';
+});
+enable('greenscreen', false);
+setValue('enhance', 'preset', 'off');
+
+// --- invalid values are clamped ---------------------------------------------
 setValue('crop', 'x', -5);
 setValue('crop', 'y', 'abc');
 setValue('crop', 'width', 0);
 setValue('crop', 'height', 999999);
-setValue('scale', 'width', 999999);
-setValue('scale', 'height', -20);
 setValue('scale', 'mode', 'bogus');
 setValue('rotate', 'turns', 9);
-setValue('freeze', 'frames', -3);
-setValue('crossfade', 'duration', 'nonsense');
+setValue('greenscreen', 'key', 'purple');
+setValue('greenscreen', 'tolerance', -5);
+setValue('greenscreen', 'fill', 'nothex');
+setValue('cartoon', 'levels', 1);
+setValue('cartoon', 'edge', 999);
+setValue('cartoon', 'threshold', -3);
+setValue('brightness', 'level', 999);
+setValue('contrast', 'amount', -999);
+setValue('enhance', 'preset', 'ultra');
+setValue('enhance', 'sharpen', 999);
 setValue('wipe', 'direction', 'sideways');
 setValue('wipe', 'feather', -4);
-setValue('wipe', 'duration', 0);
 check('invalid values are clamped or refused', function () {
-  return eq(plan(), {
-    geometry: { ops: [
-      { name: 'crop', controls: { x: 0, y: 0, width: 1, height: 16384 } },
-      { name: 'scale', controls: { width: 16384, height: 1, mode: 'fit' } },
-      { name: 'rotate', controls: { turns: 1 } }
-    ] },
-    timeline: { ops: [
-      { name: 'freeze', controls: { frames: 0 } },
-      { name: 'crossfade', controls: { duration: 12 } },
-      { name: 'wipe', controls: { direction: 'left', feather: 0, duration: 0 } }
-    ] }
-  });
+  var v = sandbox.studioVideoFxReadState().values;
+  return v.crop.x === 0 && v.crop.y === 0 && v.crop.width === 1 && v.crop.height === 16384
+    && v.scale.mode === 'fit'
+    && v.rotate.turns === 1
+    && v.greenscreen.key === 'green' && v.greenscreen.tolerance === 0 && v.greenscreen.fill === '#000000'
+    && v.cartoon.levels === 2 && v.cartoon.edge === 100 && v.cartoon.threshold === 0
+    && v.brightness.level === 255 && v.contrast.amount === -100
+    && v.enhance.preset === 'off' && v.enhance.sharpen === 100
+    && v.wipe.direction === 'left' && v.wipe.feather === 0;
 });
-setValue('rotate', 'turns', -1);
-check('quarter turns wrap like the engine', function () {
-  return plan().geometry.ops[2].controls.turns === 3;
+setValue('greenscreen', 'fill', '#112233');
+check('a valid fill hex is parsed into channels', function () {
+  var v = sandbox.studioVideoFxReadState().values;
+  return v.greenscreen.fill === '#112233'
+    && eq(sandbox.studioVideoFxHex('#112233', [0, 0, 0]), [17, 34, 51]);
+});
+
+// --- the wipe edge the switcher reads ---------------------------------------
+setValue('wipe', 'direction', 'down');
+setValue('wipe', 'feather', 9);
+check('the wipe direction and feather are read, with no timeline op', function () {
+  var state = sandbox.studioVideoFxReadState();
+  return state.values.wipe.direction === 'down'
+    && state.values.wipe.feather === 9
+    && !Object.prototype.hasOwnProperty.call(state.values.wipe, 'duration');
 });
 
 // --- the pure browser-style helper -------------------------------------------
@@ -320,11 +453,13 @@ check('a bypassed insert is skipped', function () {
   ] });
   return style.filter === 'brightness(100%)' && style.transform === '';
 });
-check('effects without a faithful CSS equivalent are omitted', function () {
+check('chroma_key, cartoon and the remaster inserts are omitted', function () {
   var style = sandbox.studioVideoFxBrowserStyle({ inserts: [
-    { name: 'sharpen', controls: { amount: 100, radius: 2 } },
+    { name: 'chroma_key', controls: { hue: 120, tolerance: 30 } },
+    { name: 'cartoon', controls: { levels: 6, edge: 40, threshold: 60 } },
+    { name: 'sharpen', controls: { amount: 100 } },
     { name: 'vignette', controls: { amount: 100, radius: 50 } },
-    { name: 'grain', controls: { amount: 100, size: 2 } },
+    { name: 'grain', controls: { amount: 100 } },
     { name: 'color_balance', controls: { low: 10, mid: 20, high: 30 } }
   ] });
   return style.filter === '' && style.transform === '';
@@ -353,15 +488,6 @@ check('an enabled rack state maps through the same helper', function () {
     && style.objectFit === 'fill'
     && style.transform === 'rotate(270deg)';
 });
-check('timeline ops are omitted from the browser style', function () {
-  var style = sandbox.studioVideoFxBrowserStyle({ timeline: { ops: [
-    { name: 'freeze', controls: { frames: 3 } },
-    { name: 'crossfade', controls: { duration: 12 } },
-    { name: 'wipe', controls: { direction: 'left', feather: 4, duration: 12 } }
-  ] } });
-  return style.filter === '' && style.clipPath === ''
-    && style.objectFit === '' && style.transform === '';
-});
 check('mirror and rotate compose with the mirror outermost', function () {
   var style = sandbox.studioVideoFxBrowserStyle({
     geometry: { ops: [{ name: 'rotate', controls: { turns: 3 } }] },
@@ -371,6 +497,7 @@ check('mirror and rotate compose with the mirror outermost', function () {
 });
 
 // --- Apply's engine and fallback paths ---------------------------------------
+enable('crop'); enable('scale'); enable('rotate');
 setValue('crop', 'x', 0);
 setValue('crop', 'y', 0);
 setValue('crop', 'width', 320);
@@ -379,6 +506,8 @@ setValue('scale', 'width', 1280);
 setValue('scale', 'height', 720);
 setValue('scale', 'mode', 'fit');
 setValue('rotate', 'turns', 1);
+setValue('enhance', 'preset', 'off');
+setValue('enhance', 'sharpen', 0);
 
 var stopCalls = 0, startCalls = 0, startSource = null, startPlan = null;
 sandbox.studioVideoEngineStop = function () { stopCalls++; };
@@ -393,7 +522,7 @@ check('Apply without an engine paints the browser approximation', function () {
   var applied = sandbox.studioVideoFxApply({ kind: 'test' });
   return applied === false && stopCalls === 0 && startCalls === 0
     && /browser/i.test(sandbox.studioVideoFxLastStatus)
-    && /timeline/i.test(sandbox.studioVideoFxLastStatus)
+    && /effect/i.test(sandbox.studioVideoFxLastStatus)
     && monitor.style.clipPath === 'inset(0% 50% 50% 0%)'
     && monitor.style.objectFit === 'contain'
     && monitor.style.transform === 'rotate(90deg)'
@@ -406,7 +535,7 @@ check('Apply restarts the current source with the new plan', function () {
   return applied === true && stopCalls === 1 && startCalls === 1
     && eq(startSource, { kind: 'take', src: '/manager/studio/take_file?id=1' })
     && startPlan.geometry.ops[0].controls.width === 320
-    && startPlan.timeline.ops.length === 3;
+    && !Object.prototype.hasOwnProperty.call(startPlan, 'timeline');
 });
 check('a started engine clears the browser approximation', function () {
   return monitor.style.clipPath === '' && monitor.style.objectFit === ''

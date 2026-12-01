@@ -1,4 +1,4 @@
-# tests-for: templates/studio/markup.html.ep public/js/manager/studio/22_video_switcher.js public/js/manager/studio/21_video_engine.js perl/help/topics_apps.pl
+# tests-for: templates/studio/markup.html.ep templates/studio/style.html.ep public/js/manager/studio/22_video_switcher.js public/js/manager/studio/21_video_engine.js perl/help/topics_apps.pl
 # covers:    The Video panel: its taskbar entry and stable ids, the program canvas
 #            and hidden monitor videos moved out of the transport, the source list
 #            (every video take, Test pattern, Music and the engine's own Record
@@ -145,6 +145,12 @@ is_deeply(\@named, [qw(21_video_engine.js 22_video_switcher.js 23_video_fx.js 24
 like($style, qr/#studio_video_panel\s*\{/, 'the panel has its own styles');
 like($style, qr/#studio_video_engine\s*\{[\s\S]*?object-fit:\s*contain/, 
 	'the program canvas is fitted to its box');
+like($style, qr/\.video_fx_pedal\s*\{/, 'the stylesheet dresses the pedal case');
+like($style, qr/\.video_fx_pedal_led\s*\{/, 'the stylesheet draws the pedal LED');
+like($style, qr/\.video_fx_pedal:has\(input\[type="checkbox"\]:checked\) \.video_fx_pedal_led/,
+	'the LED lights when the pedal is on');
+like($style, qr/\.video_fx_pedal_foot\s*\{/, 'the stylesheet draws the pedal foot');
+like($style, qr/\.video_fx_pedal_fields\s*\{/, 'the stylesheet lays out the fields row');
 
 # --- the help topic ----------------------------------------------------------
 require "$root/perl/help.pl";

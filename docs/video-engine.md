@@ -476,7 +476,8 @@ side owns it rather than faking it.
 | `crop` | visible rectangle | `x`, `y`, `width`, `height` | native |
 | `scale` | fit/fill/letterbox | `width`, `height`, `mode` | native |
 | `rotate` | quarter turns | `turns` | native |
-| `chroma_key` | key on a colour | `hue`, `tolerance`, `softness` | native |
+| `chroma_key` | key on a colour (single source: fill colour) | `hue`, `tolerance`, `softness`, `min_sat`, `fill_r`, `fill_g`, `fill_b` | native |
+| `cartoon` | posterize + edge darkening | `levels`, `edge`, `threshold` | native |
 | `luma_key` | key on brightness | `level`, `softness` | native |
 | `overlay` | text or image | `x`, `y`, `opacity` | native |
 | `subtitle` | the Music track's cue | (text, not a knob) | native |
