@@ -349,6 +349,8 @@ subs::preload($_) for qw(
 	like($tpl, qr/class="intelligence_days_cell"/, 'the weekday cell stays in the table so columns line up');
 	like($tpl, qr/class="intelligence_days_none"/, 'a scope without weekdays shows a dash');
 	like($tpl, qr/include 'configure\/currency_amount'/, 'the provider balance reuses the currency picker');
+	like($tpl, qr/balance_last_known/, 'a provider balance that could not be read is marked last known');
+	like($domain, qr/stale\s*=>\s*\$b->\{'stale'\}/, 'the Providers pill carries the stale flag the capture leaves');
 	like($tpl, qr/intelligence_history_ranges \{[^}]*overflow-x: auto/, 'the filter and history pill rows scroll sideways');
 	like($tpl, qr/class="intelligence_next_run" data-scope=/, 'the row names the next-run span the picker updates');
 
@@ -382,6 +384,9 @@ subs::preload($_) for qw(
 	like($cost, qr/selected/, 'and the remembered account is selected');
 	like($cost, qr/intelligence_ollama_source/, 'the Ollama row carries the local or cloud source picker');
 	like($cost, qr/option value="cloud"/, 'the picker offers the ollama.com balance');
+	like($cost, qr/balance_last_known/, 'a balance that could not be read is marked as the last known one');
+	like($cost, qr/\$b->\{'stale'\}/, 'the table reads the stale flag the capture leaves');
+	like($cost, qr/\$b->\{'known_at'\}/, 'and reads when that last balance was taken');
 	like($js, qr{url: '/manager/intelligence/balance_source'}, 'the source picker posts to the balance source route');
 	my $costplot = read_file("$FindBin::Bin/../templates/apps/intelligence/cost_plot.html.ep");
 	like($costplot, qr/class="balance_plot" window=/, 'the plot names its window');

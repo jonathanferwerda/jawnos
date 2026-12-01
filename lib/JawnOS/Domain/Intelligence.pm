@@ -568,6 +568,8 @@ sub intelligence_providers {
 			available => $b->{'available'},
 			currency  => $b->{'currency'},
 			note      => $b->{'note'},
+			stale     => $b->{'stale'},
+			known_at  => $b->{'known_at'},
 		};
 	}
 
