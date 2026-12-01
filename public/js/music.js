@@ -7085,6 +7085,11 @@ function musicVideoMachinesLoad(cb) {
 // the overlay away for the same fallback.
 var MUSIC_MSE_CODEC = 'avc1.42C01F';
 
+// Attributes the overlay must share with #video for the stylesheet to treat it
+// as the same picture. `theatre_mode` is the one the theatre toggles; copying
+// its absence too keeps a stale 'on' from outliving the theatre.
+var MUSIC_MSE_LAYOUT_ATTRS = ['theatre_mode'];
+
 // A person's seek starts at `seeking`, so the engine is asked then and its
 // round trip runs under the original element's own seek. `seeked` only
 // confirms. Any target inside this window (a confirmation, a Qt-delivered
@@ -7102,6 +7107,10 @@ var music_video_mse = {
 	ws: null, ms: null, sb: null, url: '', overlay: null, original: null,
 	active: false, stream: '', codec: MUSIC_MSE_CODEC, queue: [], handlers: null,
 	start: 0, file: '',
+	// `revealed` gates the black dress and `reveal_requested` holds the one
+	// queued animation frame; `observer` follows every rewrite of #video's
+	// dress so the two rectangles never drift apart.
+	revealed: false, reveal_requested: false, observer: null,
 	// Anchoring state: the picture and the sound are held at `start` until the
 	// first fragment is decoded, then released together. `awaiting` drops the
 	// previous run's bytes while a seek rebuilds the source.
@@ -7149,9 +7158,101 @@ function musicVideoMseLayout() {
 	var v = m.original;
 	if (!m.overlay || !v) { return; }
 	m.overlay.setAttribute('class', musicVideoMseClass(v));
+	for (var i = 0; i < MUSIC_MSE_LAYOUT_ATTRS.length; i++) {
+		var name = MUSIC_MSE_LAYOUT_ATTRS[i];
+		var value = v.getAttribute ? v.getAttribute(name) : null;
+		if (value === null) { m.overlay.removeAttribute(name); }
+		else { m.overlay.setAttribute(name, value); }
+	}
 	var style = v.getAttribute ? (v.getAttribute('style') || '') : (v.style ? v.style.cssText : '');
 	if (style && style.charAt(style.length - 1) != ';') { style += ';'; }
-	m.overlay.setAttribute('style', style + 'pointer-events:none;background:#000;');
+	// The black dress is the overlay's own cover, so it cannot be painted before
+	// the overlay has a frame to show; the original #video stays visible until
+	// then. `musicVideoMseReveal` lifts both once a frame is presented.
+	style += 'pointer-events:none;';
+	if (m.revealed) { style += 'background:#000;'; }
+	else { style += 'opacity:0;visibility:hidden;background:transparent;'; }
+	m.overlay.setAttribute('style', style);
+	musicVideoMseGeometry(style);
+}
+
+// The copied inline style usually lands the overlay on #video exactly, but a
+// dress that only a stylesheet applies (or a stale one) can leave it on another
+// rectangle. When the measured boxes disagree, pin the overlay to the original's
+// box in its offset parent's coordinates.
+function musicVideoMseGeometry(style) {
+	var m = music_video_mse;
+	var v = m.original;
+	var o = m.overlay;
+	if (!v || !o || !v.getBoundingClientRect || !o.getBoundingClientRect) { return; }
+	var vr = null, or = null;
+	try { vr = v.getBoundingClientRect(); or = o.getBoundingClientRect(); } catch (e) { return; }
+	if (!vr || !or || !(vr.width > 0 && vr.height > 0)) { return; }
+	if (Math.abs(or.left - vr.left) <= 1 && Math.abs(or.top - vr.top) <= 1
+		&& Math.abs(or.width - vr.width) <= 1 && Math.abs(or.height - vr.height) <= 1) {
+		var tune = musicVideoMseObjectDress(v, o);
+		if (tune) { o.setAttribute('style', style + tune); }
+		return;
+	}
+	var parent = o.offsetParent || o.parentNode;
+	if (!parent || !parent.getBoundingClientRect) { return; }
+	var pr = null;
+	try { pr = parent.getBoundingClientRect(); } catch (e) { return; }
+	if (!pr) { return; }
+	var fill = 'position:absolute;'
+		+ 'left:' + (vr.left - pr.left - (parent.clientLeft || 0)) + 'px;'
+		+ 'top:' + (vr.top - pr.top - (parent.clientTop || 0)) + 'px;'
+		+ 'width:' + vr.width + 'px;height:' + vr.height + 'px;'
+		+ 'max-width:none;max-height:none;right:auto;bottom:auto;margin:0;';
+	if (typeof window.getComputedStyle == 'function') {
+		var cs = null;
+		try { cs = window.getComputedStyle(v); } catch (e) {}
+		if (cs) {
+			var fit = cs.objectFit || cs.getPropertyValue('object-fit');
+			var position = cs.objectPosition || cs.getPropertyValue('object-position');
+			if (fit) { fill += 'object-fit:' + fit + ';'; }
+			if (position) { fill += 'object-position:' + position + ';'; }
+		}
+	}
+	o.setAttribute('style', style + fill);
+}
+
+// The overlay's own stylesheet says object-fit:contain; the original may be
+// drawn with another fit, so copy the original's computed pair when they differ.
+function musicVideoMseObjectDress(v, o) {
+	if (typeof window.getComputedStyle != 'function') { return ''; }
+	var cs = null, os = null;
+	try { cs = window.getComputedStyle(v); } catch (e) { return ''; }
+	try { os = window.getComputedStyle(o); } catch (e) {}
+	if (!cs) { return ''; }
+	var out = '';
+	var fit = cs.objectFit || cs.getPropertyValue('object-fit');
+	var ofit = os ? (os.objectFit || os.getPropertyValue('object-fit')) : '';
+	if (fit && fit != ofit) { out += 'object-fit:' + fit + ';'; }
+	var pos = cs.objectPosition || cs.getPropertyValue('object-position');
+	var opos = os ? (os.objectPosition || os.getPropertyValue('object-position')) : '';
+	if (pos && pos != opos) { out += 'object-position:' + pos + ';'; }
+	return out;
+}
+
+// Show the overlay only after one of its own frames has been painted. The
+// anchor has already parked it on the buffered start; the next animation frame
+// is the first the compositor can show, so the original stays visible until
+// then instead of a black cover over it.
+function musicVideoMseReveal() {
+	var m = music_video_mse;
+	if (!m.overlay || m.revealed || m.reveal_requested) { return; }
+	m.reveal_requested = true;
+	var raf = (window && typeof window.requestAnimationFrame == 'function')
+		? function(fn) { window.requestAnimationFrame(fn); }
+		: function(fn) { setTimeout(fn, 16); };
+	raf(function() {
+		m.reveal_requested = false;
+		if (!m.active || !m.overlay || m.revealed) { return; }
+		if (m.overlay.readyState < 2) { return; }
+		m.revealed = true;
+		musicVideoMseLayout();
+	});
 }
 
 function musicVideoMseEnsureOverlay(v) {
@@ -7221,6 +7322,18 @@ function musicVideoMseListen() {
 	h.ended = function() { musicVideoMseEndStream(); musicVideoMseStop(); };
 	for (var k in h) { v.addEventListener(k, h[k]); }
 	m.handlers = h;
+	// The theatre rewrites #video's whole style attribute, and other paths do
+	// the same; follow the element rather than each caller so the overlay keeps
+	// the same rectangle after any dress change.
+	if (window.MutationObserver) {
+		try {
+			m.observer = new window.MutationObserver(function() { musicVideoMseLayout(); });
+			m.observer.observe(v, {
+				attributes: true,
+				attributeFilter: ['style', 'class', 'theatre_mode']
+			});
+		} catch (e) { m.observer = null; }
+	}
 	try { window.addEventListener('resize', musicVideoMseLayout); } catch (e) {}
 	try { document.addEventListener('fullscreenchange', musicVideoMseLayout); } catch (e) {}
 	try { document.addEventListener('webkitfullscreenchange', musicVideoMseLayout); } catch (e) {}
@@ -7235,6 +7348,10 @@ function musicVideoMseUnlisten() {
 		}
 	}
 	m.handlers = null;
+	if (m.observer) {
+		try { m.observer.disconnect(); } catch (e) {}
+		m.observer = null;
+	}
 	try { window.removeEventListener('resize', musicVideoMseLayout); } catch (e) {}
 	try { document.removeEventListener('fullscreenchange', musicVideoMseLayout); } catch (e) {}
 	try { document.removeEventListener('webkitfullscreenchange', musicVideoMseLayout); } catch (e) {}
@@ -7305,7 +7422,10 @@ function musicVideoMseAnchorIfReady() {
 	var m = music_video_mse;
 	if (!m.active || !m.overlay || m.anchored) { return; }
 	musicVideoMseSeekToBuffered();
-	if (m.overlay.readyState >= 2) { musicVideoMseAnchor(); }
+	if (m.overlay.readyState >= 2) {
+		musicVideoMseAnchor();
+		musicVideoMseReveal();
+	}
 }
 
 // Release the held sound and the decoded picture together at the stream start.
@@ -7371,6 +7491,11 @@ function musicVideoMseResetSource() {
 	var m = music_video_mse;
 	m.queue = [];
 	m.stream = '';
+	// A replaced source has no frame yet; hide the black dress again until the
+	// next fragment decodes instead of covering the picture with it.
+	m.revealed = false;
+	m.reveal_requested = false;
+	if (m.overlay) { musicVideoMseLayout(); }
 	if (m.sb) {
 		try { m.sb.removeEventListener('updateend', musicVideoMseAppended); } catch (e) {}
 		m.sb = null;
@@ -7565,6 +7690,8 @@ function musicVideoMseStart() {
 	m.active = true;
 	m.file = file;
 	m.original = v;
+	m.revealed = false;
+	m.reveal_requested = false;
 	musicVideoMseEnsureOverlay(v);
 	musicVideoMseListen();
 	musicVideoMseConnect();
@@ -7574,6 +7701,8 @@ function musicVideoMseStop() {
 	var m = music_video_mse;
 	if (!m) { return; }
 	m.active = false;
+	m.revealed = false;
+	m.reveal_requested = false;
 	// A stream that failed while the sound was held must not leave it paused.
 	if (m.held && m.original && m.original.paused) {
 		try { m.original.play(); } catch (e) {}

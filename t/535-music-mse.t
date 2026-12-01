@@ -59,8 +59,15 @@ like($mse, qr/c == 'music_video_enhanced' \|\| c == 'music_video_sharp'/,
 	'the enhancement classes are stripped from the copy');
 like($mse, qr/m\.overlay\.setAttribute\('class', musicVideoMseClass\(v\)\)/,
 	'it copies the original class without the enhancement filters');
-like($mse, qr/m\.overlay\.setAttribute\('style', style \+ 'pointer-events:none;background:#000;'\)/,
-	'it copies the original inline geometry and passes pointers through');
+like($mse, qr/style \+= 'pointer-events:none;'/, 'it passes pointers through to the controls');
+like($mse, qr/style \+= 'opacity:0;visibility:hidden;background:transparent;'/,
+	'it stays hidden, with no black cover, until a frame is revealed');
+like($mse, qr/style \+= 'background:#000;'/, 'the revealed overlay paints its own black behind the frame');
+like($mse, qr/MUSIC_MSE_LAYOUT_ATTRS = \['theatre_mode'\]/, 'the layout mirrors theatre_mode');
+like($mse, qr/attributeFilter: \['style', 'class', 'theatre_mode'\]/,
+	'a MutationObserver follows every dress change on #video');
+like($mse, qr/m\.observer\.disconnect\(\)/, 'teardown disconnects the observer');
+like($mse, qr/getBoundingClientRect\(\)/, 'the layout can fall back to the measured box');
 
 # --- MediaSource and the append --------------------------------------------
 like($mse, qr/new window\.MediaSource\(\)/, 'a MediaSource is created');
@@ -185,6 +192,8 @@ function FakeEl(tag) {
 	this.defaultMuted = false;
 	this._src = '';
 	this._inDoc = true;
+	this._rect = null;
+	this._observers = [];
 }
 // currentTime and buffered are the truth; readyState is derived from whether
 // currentTime sits inside an appended range, the way a browser derives it.
@@ -224,6 +233,7 @@ FakeEl.prototype.setAttribute = function(k, v) {
 	this.attrs[k] = String(v);
 	if (k === 'class') { this.className = String(v); }
 	if (k === 'style') { this.style.cssText = String(v); }
+	this._notify(k);
 };
 FakeEl.prototype.getAttribute = function(k) {
 	if (k === 'style') { return this.style.cssText || null; }
@@ -234,7 +244,19 @@ FakeEl.prototype.removeAttribute = function(k) {
 	if (k === 'class') { this.className = ''; }
 	if (k === 'style') { this.style.cssText = ''; }
 	if (k === 'src') { this.src = ''; }
+	this._notify(k);
 };
+FakeEl.prototype._notify = function(attr) {
+	var list = this._observers || [];
+	for (var i = 0; i < list.length; i++) {
+		var ob = list[i];
+		if (!ob.active) { continue; }
+		var filter = ob.opts && ob.opts.attributeFilter;
+		if (filter && filter.indexOf(attr) < 0) { continue; }
+		ob.cb([{ type: 'attributes', attributeName: attr, target: this }], ob);
+	}
+};
+FakeEl.prototype.getBoundingClientRect = function() { return this._rect; };
 FakeEl.prototype.addEventListener = function(ev, fn) {
 	(this.listeners[ev] = this.listeners[ev] || []).push(fn);
 };
@@ -372,8 +394,39 @@ FakeWebSocket.prototype.open = function() { this.readyState = 1; if (this.onopen
 FakeWebSocket.prototype.message = function(data) { if (this.onmessage) { this.onmessage({ data: data }); } };
 
 var document = new FakeDocument();
+var rafQueue = [];
+var observers = [];
+function FakeMutationObserver(cb) {
+	this.cb = cb;
+	this.active = false;
+	this.opts = null;
+	this.target = null;
+	observers.push(this);
+}
+FakeMutationObserver.prototype.observe = function(el, opts) {
+	this.target = el;
+	this.opts = opts || {};
+	this.active = true;
+	(el._observers = el._observers || []).push(this);
+};
+FakeMutationObserver.prototype.disconnect = function() { this.active = false; };
+FakeMutationObserver.prototype.takeRecords = function() { return []; };
+function flushRAF() {
+	var q = rafQueue;
+	rafQueue = [];
+	for (var i = 0; i < q.length; i++) { q[i](0); }
+}
 var window = {
 	MediaSource: FakeMediaSource,
+	MutationObserver: FakeMutationObserver,
+	requestAnimationFrame: function(fn) { rafQueue.push(fn); return rafQueue.length; },
+	getComputedStyle: function() {
+		return {
+			objectFit: 'contain',
+			objectPosition: '50% 50%',
+			getPropertyValue: function(k) { return k === 'object-fit' ? 'contain' : '50% 50%'; }
+		};
+	},
 	addEventListener: function() {},
 	removeEventListener: function() {}
 };
@@ -443,6 +496,7 @@ function mseAppend(run) {
 	run.sock.message(new ArrayBuffer(4));
 	run.ms.sb.updating = false;
 	run.ms.sb.dispatch('updateend');
+	flushRAF();
 }
 
 // --- start ----------------------------------------------------------------
@@ -461,8 +515,12 @@ ok(overlay && overlay.className.indexOf('music_video_enhanced') < 0, 'it does no
 ok(overlay && overlay.className.indexOf('media_out') >= 0, 'it copies the original geometry class');
 var overlayStyle = overlay ? overlay.getAttribute('style') : '';
 ok(/pointer-events\s*:\s*none/.test(overlayStyle), 'pointer events pass through to the controls');
-ok(/background\s*:\s*#000/.test(overlayStyle), 'it has a black background');
+ok(/opacity\s*:\s*0/.test(overlayStyle), 'the overlay is transparent at creation');
+ok(/visibility\s*:\s*hidden/.test(overlayStyle), 'and not displayed before it has a frame');
+ok(!/background\s*:\s*#000/.test(overlayStyle), 'no black cover is painted over the original');
+ok(/background\s*:\s*transparent/.test(overlayStyle), 'its dress is transparent until reveal');
 ok(/top:103px/.test(overlayStyle), 'it copies the original inline geometry');
+is(overlay.getAttribute('theatre_mode'), null, 'the overlay starts with the original\'s no-theatre state');
 
 // --- hello ----------------------------------------------------------------
 sockets[0].open();
@@ -503,6 +561,27 @@ ok(music_video_mse.anchored, 'the first decoded fragment anchors the pair');
 is(overlay.currentTime, 42, 'the picture is placed on the stream start');
 is(v.currentTime, 42, 'the sound is placed on the same start');
 ok(!v.paused && !overlay.paused, 'both start together from the stream start');
+ok(!music_video_mse.revealed, 'the anchor alone does not paint the overlay');
+flushRAF();
+ok(music_video_mse.revealed, 'the next animation frame reveals it after a frame is decoded');
+overlayStyle = overlay.getAttribute('style');
+ok(/background\s*:\s*#000/.test(overlayStyle), 'the revealed overlay paints black behind its own frame');
+ok(!/visibility\s*:\s*hidden/.test(overlayStyle), 'and its hiding style is gone');
+
+// --- the dress is mirrored from #video -----------------------------------
+v.setAttribute('theatre_mode', 'on');
+is(overlay.getAttribute('theatre_mode'), 'on', 'the overlay mirrors theatre_mode=on');
+v.setAttribute('style', 'max-height:calc(100% - 10px);height:calc(100% - 10px);width:100%;object-fit:contain;top:10px;position:absolute;');
+overlayStyle = overlay.getAttribute('style');
+ok(/width:100%/.test(overlayStyle) && /height:calc\(100% - 10px\)/.test(overlayStyle),
+	'a theatre toggle re-runs the layout and takes the big dress');
+v.setAttribute('theatre_mode', 'off');
+v.setAttribute('style', 'border:solid;border-radius:7px;border-width:5px;width:30%;right:10px;bottom:120px;position:absolute;z-index:1200;');
+is(overlay.getAttribute('theatre_mode'), 'off', 'the overlay mirrors theatre_mode=off');
+ok(/width:30%/.test(overlay.getAttribute('style')) && /bottom:120px/.test(overlay.getAttribute('style')),
+	'leaving the theatre re-runs the layout and takes the corner dress');
+v.removeAttribute('theatre_mode');
+is(overlay.getAttribute('theatre_mode'), null, 'clearing theatre_mode clears it on the overlay too');
 
 // --- stale bytes, jitter, pause, play, rate --------------------------------
 music_video_mse.awaiting = true;
@@ -664,6 +743,21 @@ v.currentTime = 60;
 v.dispatch('seeked');
 is(seekTimes(rapid.sock).length - rapidBase, 2, 'the delayed confirmation adds no third seek');
 
+// --- geometry fallback: a dress that does not size the overlay -----------
+v.setAttribute('style', 'width:30%;right:10px;bottom:120px;position:absolute;');
+v._rect = { left: 100, top: 50, width: 640, height: 360 };
+container._rect = { left: 20, top: 10, width: 1000, height: 600 };
+var geo = document.getElementById('music_video_mse');
+geo._rect = { left: 0, top: 0, width: 0, height: 0 };
+v.setAttribute('theatre_mode', 'off');
+var geoStyle = geo.getAttribute('style');
+ok(/left:80px/.test(geoStyle) && /top:40px/.test(geoStyle),
+	'a dress that misses the box is pinned to the original rect');
+ok(/width:640px/.test(geoStyle) && /height:360px/.test(geoStyle),
+	'with the original measured width and height');
+ok(/object-fit:contain/.test(geoStyle), 'and the original computed object-fit');
+v._rect = null; container._rect = null; geo._rect = null;
+
 // --- a server error falls back to the original ----------------------------
 var live = music_video_mse.ws;
 live.message(JSON.stringify({ type: 'error', error: 'engine unavailable' }));
@@ -685,7 +779,15 @@ musicVideoMseStart();
 is(sockets.length, before, 'without MediaSource nothing starts');
 window.MediaSource = realMS;
 
+// --- teardown removes the observer and the overlay -----------------------
+var finalRun = mseStartAt(3);
+mseAppend(finalRun);
+var watched = music_video_mse.observer;
+ok(!!watched, 'a running overlay watches #video for dress changes');
 musicVideoMseStop();
+ok(music_video_mse.observer === null, 'teardown forgets the observer');
+ok(watched && watched.active === false, 'and disconnects it');
+is(document.getElementById('music_video_mse'), null, 'and removes the overlay');
 musicVideoMseStop();
 ok(true, 'stop is idempotent');
 
