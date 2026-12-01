@@ -9,9 +9,11 @@
 
 pub mod capture;
 pub mod chunk;
+pub mod clipboard;
 pub mod consent;
 pub mod inject;
 pub mod keys;
+pub mod local_input;
 pub mod protocol;
 pub mod room;
 pub mod stream;

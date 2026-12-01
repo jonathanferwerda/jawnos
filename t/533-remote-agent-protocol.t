@@ -78,6 +78,12 @@ like(
 );
 like( $check_output, qr/^hello \{"type":"hello"/m, '--check prints the hello' );
 like( $check_output, qr/^input 5 events ok /m, '--check parses and validates the sample batch' );
+my $expected_caps = qr/"caps":\["jpeg","input","clipboard"\]/;
+like(
+	$check_output,
+	$expected_caps,
+	'--check prints the full contract hello, text clipboard included'
+);
 
 SKIP: {
 	skip q{the non-Windows refusal does not apply on Windows}, 1 if $^O eq q{MSWin32};
@@ -210,6 +216,68 @@ SKIP: {
 		'and says why' );
 	unlike( $prompt_output, qr/test-pass/, 'without ever printing the pass' );
 }
+
+# §5 clipboard — text implemented end to end; images are named as absent.
+my $agent_protocol = do {
+	open my $fh, '<', "$root/remote/agent/src/protocol.rs" or die "read agent protocol: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_protocol, qr/"clipboard"/, 'the hello caps include a clipboard cap' );
+like( $agent_protocol, qr/fn caps\(/, 'caps are computed from what the build can service' );
+
+my $agent_clipboard = do {
+	open my $fh, '<', "$root/remote/agent/src/clipboard.rs" or die "read agent clipboard: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_clipboard, qr/pub trait ClipboardBackend/, 'the clipboard has a testable backend trait' );
+like( $agent_clipboard, qr/MAX_CLIPBOARD_TEXT_BYTES/, 'the text cap is named' );
+like( $agent_clipboard, qr/1024 \* 1024/, 'the text cap is one MiB' );
+like( $agent_clipboard, qr/fn dispatch_batch/, 'one shared dispatch answers both input paths' );
+like(
+	$agent_clipboard,
+	qr/image clipboard is not available in this build/,
+	'an image clipboard is named as not carried, not silently ignored'
+);
+unlike(
+	$agent_clipboard,
+	qr/"clipboard is not available in this build"/,
+	'the old text-not-available path is gone'
+);
+unlike( $agent_main, qr/clipboard is not available in this build/,
+	'--serve no longer answers every clipboard event as unavailable' );
+unlike( $agent_room2, qr/clipboard is not available in this build/,
+	'the room loop no longer answers every clipboard event as unavailable' );
+like( $agent_main, qr/clipboard::dispatch_batch/, '--serve routes input through the shared clipboard dispatch' );
+like( $agent_room2, qr/clipboard::dispatch_batch/, 'the room loop routes input through it too' );
+
+# §7 local-input yield — a real policy and both run loops use it.
+my $agent_lib = do {
+	open my $fh, '<', "$root/remote/agent/src/lib.rs" or die "read agent lib: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_lib, qr/pub mod clipboard/, 'the clipboard is a testable module' );
+like( $agent_lib, qr/pub mod local_input/, 'the local-input yield is a testable module' );
+
+my $agent_local_input = do {
+	open my $fh, '<', "$root/remote/agent/src/local_input.rs" or die "read agent local_input: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_local_input, qr/GetLastInputInfo/, 'Windows local input comes from GetLastInputInfo' );
+like( $agent_local_input, qr/YIELD_THRESHOLD/, 'the yield threshold is named' );
+like( $agent_local_input, qr/500/, 'and is 500 ms' );
+like( $agent_local_input, qr/fn should_yield/, 'the policy and its boundary cases are testable' );
+like( $agent_local_input, qr/LocalActivity/, 'the last-local-input timestamp is a pure type' );
+like( $agent_main, qr/local_input\.should_yield/, '--serve checks the yield policy before injecting' );
+like( $agent_room2, qr/local_input\s*\.\s*should_yield/s, 'the room loop checks it too' );
+like(
+	$agent_clipboard,
+	qr/if yield_local \{\s*injector\.release\(\);/s,
+	'local activity lifts held input before the dropped events, so nothing stays pressed'
+);
 
 my ( $bogus_status, $bogus_output ) = capture(
 	q{cargo}, q{run}, q{--quiet}, q{--manifest-path}, $manifest, q{--},

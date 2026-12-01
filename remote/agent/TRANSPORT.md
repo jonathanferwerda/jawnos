@@ -205,6 +205,21 @@ a WebRTC dependency.
   `ack`, `ping`/`pong`, `stop`, `geometry` and `stats` run over the channel.
   JSON rides kind 0 and pictures kind 1 in the `JRC1` envelope (`src/chunk.rs`).
   The agent never offers and ignores a second offer while a session is live.
+- **Clipboard is text-only in this build (§5).** The agent advertises
+  `clipboard` and answers `clipboard_get` with `{"kind":"text","text":…}` from
+  the Windows clipboard; `clipboard_set` writes it and `paste` writes it, waits
+  60 ms, then sends Ctrl+V. An image clipboard answers `image clipboard is not
+  available in this build` and images are never advertised. Text over 1 MiB is
+  refused with `too_large`; off Windows the stub reports the clipboard
+  unavailable. Replies ride the transport that carried the input — a plain text
+  frame on `--serve`, `JRC1` kind 0 on the data channel (`src/clipboard.rs`).
+- **Local-input yield (§7).** While the person at this machine is using the
+  pointer or keyboard the agent stops injecting: `GetLastInputInfo` is polled at
+  most every 250 ms and local input newer than 500 ms counts as active.
+  `move`, `move_rel`, `button`, `wheel`, `key` and `type` are dropped, not
+  queued, and `paste` skips only its Ctrl+V. `release`, `clipboard_get`,
+  `clipboard_set`, `stop`, `ping`/`pong`, `ack`, `stats` and `geometry` still
+  run (`src/local_input.rs`).
 - ICE servers are the room `hello`'s `ice_servers` when non-empty plus each
   repeatable `--stun <host:port>` (`stun:stun.l.google.com:19302` by default).
   When the hello carries a relay URL with long-term credentials the agent

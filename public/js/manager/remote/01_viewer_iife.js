@@ -571,7 +571,11 @@
 	function start(mode) {
 		tearDown(false);
 		setStatus(mode === 'switch' ? T('Minting a switch room…') : T('Opening a local test relay…'));
-		$.post('/manager/remote/start', { mode: mode }).done(function (r) {
+		var body = { mode: mode };
+		// The pass lifetime is chosen on the page; the House validates it again.
+		var ttl = byId('remote_pass_ttl');
+		if (ttl && ttl.value) { body.pass_ttl = ttl.value; }
+		$.post('/manager/remote/start', body).done(function (r) {
 			if (!r || (r.error && !r.agent_ws)) {
 				setStatus((r && r.error) || T('The House could not start the session.'));
 				return;

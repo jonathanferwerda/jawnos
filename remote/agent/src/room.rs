@@ -34,11 +34,10 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use crate::capture::{self, CaptureConfig, CapturedFrame};
+use crate::clipboard::{self, ClipboardBackend, ThreadSleeper};
 use crate::consent::{self, ConsentMode, LOCAL_STOP_REASON, LocalSession};
-use crate::protocol::{
-    AgentInfo, BatchError, Hello, InputEvent, MAX_PICTURE_BYTES, Screen, build_frame,
-    looks_like_jpeg, parse_batch,
-};
+use crate::local_input::{self, YIELD_THRESHOLD};
+use crate::protocol::{AgentInfo, Hello, MAX_PICTURE_BYTES, Screen, build_frame, looks_like_jpeg};
 use crate::stream::{Decision, Pacer, STATS_INTERVAL};
 use crate::transport::{encode_hex, require_tls_for_remote, with_grant};
 use crate::webrtc::{self, Command as WebRtcCommand, SessionEvent as WebRtcEvent};
@@ -57,9 +56,20 @@ impl Injector {
         Self
     }
 
-    fn apply(&mut self, _event: &InputEvent) {}
+    fn apply(&mut self, _event: &crate::protocol::InputEvent) {}
 
     fn release(&mut self) {}
+}
+
+#[cfg(not(windows))]
+impl crate::inject::InputSink for Injector {
+    fn apply(&mut self, event: &crate::protocol::InputEvent) {
+        Injector::apply(self, event);
+    }
+
+    fn release(&mut self) {
+        Injector::release(self);
+    }
 }
 
 type Socket =
@@ -190,6 +200,8 @@ pub async fn run(
 
     let ice_servers = webrtc::ice_servers(&hello.ice_servers, stun);
     let mut injector = Injector::new();
+    let mut clipboard = clipboard::platform();
+    let mut local_input = local_input::LocalInput::new(local_input::platform());
     let mut viewer: Option<String> = None;
     let mut contract_started = false;
     let mut live: Option<Live> = None;
@@ -427,8 +439,17 @@ pub async fn run(
                                     }
                                 }
                                 "input" => {
-                                    handle_input(payload, &mut socket, &mut injector, &from)
-                                        .await?;
+                                    let yield_local =
+                                        local_input.should_yield(Instant::now(), YIELD_THRESHOLD);
+                                    handle_input(
+                                        payload,
+                                        &mut socket,
+                                        &mut injector,
+                                        &from,
+                                        clipboard.as_mut(),
+                                        yield_local,
+                                    )
+                                    .await?;
                                 }
                                 "stop" => {
                                     let _ = send_data_text(
@@ -560,7 +581,14 @@ pub async fn run(
                                 if !welcomed {
                                     continue;
                                 }
-                                for response in input_responses(text, &mut injector) {
+                                let yield_local =
+                                    local_input.should_yield(Instant::now(), YIELD_THRESHOLD);
+                                for response in input_responses(
+                                    text,
+                                    &mut injector,
+                                    clipboard.as_mut(),
+                                    yield_local,
+                                ) {
                                     session
                                         .commands
                                         .send(WebRtcCommand::SendJson(response.into_bytes()))
@@ -879,51 +907,27 @@ async fn handle_input(
     socket: &mut Socket,
     injector: &mut Injector,
     to: &str,
+    clipboard: &mut dyn ClipboardBackend,
+    yield_local: bool,
 ) -> Result<(), String> {
-    for response in input_responses(text, injector) {
+    for response in input_responses(text, injector, clipboard, yield_local) {
         send_data_text(socket, Some(to), &response).await?;
     }
     Ok(())
 }
 
-/// Apply one input batch and return the error frames it needs (if any).
-fn input_responses(text: &str, injector: &mut Injector) -> Vec<String> {
-    let mut responses = Vec::new();
-    match parse_batch(text) {
-        Ok(events) => {
-            for event in &events {
-                match event {
-                    InputEvent::ClipboardGet => {
-                        responses.push(
-                            r#"{"type":"clipboard","kind":"error","error":"clipboard is not available in this build"}"#
-                                .to_string(),
-                        );
-                    }
-                    InputEvent::ClipboardSet { .. } | InputEvent::Paste { .. } => {
-                        responses.push(
-                            r#"{"type":"error","code":"unsupported","message":"clipboard is not available in this build"}"#
-                                .to_string(),
-                        );
-                    }
-                    _ => injector.apply(event),
-                }
-            }
-        }
-        Err(BatchError::TooLarge) | Err(BatchError::TooManyEvents) => {
-            responses.push(
-                r#"{"type":"error","code":"too_large","message":"input batch rejected"}"#
-                    .to_string(),
-            );
-        }
-        Err(BatchError::Malformed) => {
-            responses.push(
-                r#"{"type":"error","code":"internal","message":"malformed input batch"}"#
-                    .to_string(),
-            );
-        }
-        Err(BatchError::NotInput) => {}
-    }
-    responses
+/// Apply one input batch and return the JSON replies it needs (if any).
+fn input_responses(
+    text: &str,
+    injector: &mut Injector,
+    clipboard: &mut dyn ClipboardBackend,
+    yield_local: bool,
+) -> Vec<String> {
+    let mut sleeper = ThreadSleeper;
+    clipboard::dispatch_batch(text, clipboard, &mut sleeper, injector, yield_local)
+        .into_iter()
+        .map(|value| value.to_string())
+        .collect()
 }
 
 fn parse_object(text: &str) -> Option<Value> {
@@ -932,7 +936,7 @@ fn parse_object(text: &str) -> Option<Value> {
 }
 
 fn contract_hello(name: &str, width: u32, height: u32) -> Hello {
-    Hello::new(
+    Hello::platform(
         AgentInfo {
             id: agent_id(name),
             name: name.to_string(),

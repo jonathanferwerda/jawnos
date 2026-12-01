@@ -7,7 +7,8 @@
 	.remote_viewer_button[disabled] { opacity:.45; cursor:var(--jawnos-cursor-default, default); }
 	.remote_viewer_status { font-size:12px; opacity:.8; min-height:1.2em; }
 	.remote_viewer_field { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:12px; }
-	.remote_viewer_field input { font:inherit; font-size:12px; flex:1 1 260px; min-width:0; padding:4px 7px; color:inherit; border:1px solid var(--line); border-radius:6px; background:var(--panel); }
+	.remote_viewer_field input, .remote_viewer_field select { font:inherit; font-size:12px; flex:1 1 260px; min-width:0; padding:4px 7px; color:inherit; border:1px solid var(--line); border-radius:6px; background:var(--panel); }
+	.remote_viewer_field select { flex:0 1 auto; min-width:86px; }
 	.remote_viewer_field input[readonly] { opacity:.85; }
 	.remote_viewer_field input.remote_viewer_invite { font-family:var(--mono-font, monospace); font-size:16px; font-weight:700; letter-spacing:.24em; text-transform:uppercase; text-align:center; }
 	.remote_viewer_box { border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .55); background:var(--panel); padding:8px 10px; display:flex; flex-direction:column; gap:7px; }
@@ -27,6 +28,15 @@
 <div id="remote_viewer_app" class="remote_viewer_app">
 	<div class="remote_viewer_bar">
 		<div class="remote_viewer_title"><%= &subs::ui('Remote screen') %></div>
+		<div class="remote_viewer_field">
+			<label for="remote_pass_ttl"><%= &subs::ui('Pass lasts') %></label>
+			<select id="remote_pass_ttl" hint="<%= &subs::ui('How long the one-use pass and invite code stay valid') %>">
+<% for my $ttl (@{ $remote_pass_ttls || [] }) { %>
+<% my $label = $ttl < 3600 ? ($ttl / 60) . 'm' : ($ttl % 3600 == 0 ? ($ttl / 3600) . 'h' : int($ttl / 3600) . 'h' . (($ttl % 3600) / 60) . 'm'); %>
+				<option value="<%= $ttl %>"<% if ($ttl == ($remote_pass_ttl || 900)) { %> selected<% } %>><%= $label %></option>
+<% } %>
+			</select>
+		</div>
 		<button type="button" id="remote_start_switch" class="remote_viewer_button" hint="<%= &subs::ui('Mint a switch room and a one-use pass, then join as this House') %>"><%= &subs::ui('Start on the switch') %></button>
 		<button type="button" id="remote_start_local" class="remote_viewer_button" hint="<%= &subs::ui('Open a House-local relay for a loopback test') %>"><%= &subs::ui('Start a local test relay') %></button>
 		<button type="button" id="remote_stop" class="remote_viewer_button" disabled hint="<%= &subs::ui('End the session') %>"><%= &subs::ui('Stop') %></button>
@@ -48,7 +58,7 @@
 			<button type="button" id="remote_copy_invite" class="remote_viewer_button" hint="<%= &subs::ui('Copy the short code for the customer') %>"><%= &subs::ui('Copy code') %></button>
 			<button type="button" id="remote_speak_invite" class="remote_viewer_button" hint="<%= &subs::ui('Read the code aloud, a character at a time') %>"><%= &subs::ui('Read aloud') %></button>
 		</div>
-		<div class="remote_viewer_note"><%= &subs::ui('The customer runs the JawnOS Remote Agent, types this code, and approves the agent\'s own consent window. The code works once and expires with the room.') %></div>
+		<div class="remote_viewer_note"><%= &subs::ui('The customer runs the JawnOS Remote Agent, types this code, and approves the agent\'s own consent window. The code works once and expires when the pass does.') %></div>
 		<div class="remote_viewer_label"><%= &subs::ui('Give the agent this address') %></div>
 		<div class="remote_viewer_field">
 			<input type="text" id="remote_agent_ws" readonly spellcheck="false">
@@ -77,7 +87,7 @@
 		<textarea id="remote_clipboard" readonly placeholder="<%= &subs::ui('Clipboard from that machine') %>" spellcheck="false"></textarea>
 	</div>
 
-	<div class="remote_viewer_note"><%= &subs::ui('The switch is only the rendezvous: the room, its pass and the house grant bring this view and the agent together. The deployed switch relays signaling only, not this protocol\'s JSON or picture frames. A local test relay is the loopback-only way to prove the viewer now; its two sockets run on the plain WebSocket listener\'s one worker.') %></div>
+	<div class="remote_viewer_note"><%= &subs::ui('The switch is the rendezvous only: the room, its pass and the house grant bring this view and the agent together. The desktop rides a WebRTC data channel - offer, answer and ICE over the room socket - so the switch carries no picture and no input. The agent asks the customer\'s permission, shows an indicator and has its own Stop. The local test relay is a loopback-only test path; its two sockets run on the plain WebSocket listener\'s one worker.') %></div>
 	<div id="remote_log" class="remote_viewer_log"></div>
 </div>
 <% for my $script ( &subs::js_script_urls('public/js/manager/remote.js') ) { %>

@@ -76,17 +76,38 @@ pub struct Hello {
     pub fps: u32,
 }
 
+/// The caps a build can actually service. The clipboard is text-only and needs
+/// the Win32 clipboard; the non-Windows harness omits it rather than promising
+/// an error for something the viewer could not use.
+pub fn caps(clipboard: bool) -> Vec<String> {
+    let mut caps = vec!["jpeg".to_string(), "input".to_string()];
+    if clipboard {
+        caps.push("clipboard".to_string());
+    }
+    caps
+}
+
 impl Hello {
-    /// A hello naming only what this slice implements. Capture and clipboard
-    /// are later slices, so they are not advertised: caps are advisory, and a
-    /// viewer that believes an unimplemented one would wait for nothing.
+    /// The conformance sample: every cap the v1 Windows endpoint implements.
+    /// `--check` prints this on any host, so the contract shape stays visible.
     pub fn new(agent: AgentInfo, screen: Screen, fps: u32) -> Self {
+        Self::with_caps(agent, screen, fps, true)
+    }
+
+    /// The hello this host can actually service. The Linux harness omits the
+    /// clipboard because it has no Win32 clipboard; a Viewer must not send
+    /// clipboard events for a cap it did not see.
+    pub fn platform(agent: AgentInfo, screen: Screen, fps: u32) -> Self {
+        Self::with_caps(agent, screen, fps, cfg!(windows))
+    }
+
+    fn with_caps(agent: AgentInfo, screen: Screen, fps: u32, clipboard: bool) -> Self {
         Self {
             kind: hello_type(),
             version: PROTOCOL_VERSION,
             agent,
             screen,
-            caps: vec!["jpeg".to_string(), "input".to_string()],
+            caps: caps(clipboard),
             fps,
         }
     }
@@ -119,7 +140,9 @@ impl std::fmt::Display for FrameError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::TooShort => write!(f, "frame header is shorter than {FRAME_HEADER_LEN} bytes"),
-            Self::BadMagic(magic) => write!(f, "frame magic is {magic:#010x}, not {FRAME_MAGIC:#010x}"),
+            Self::BadMagic(magic) => {
+                write!(f, "frame magic is {magic:#010x}, not {FRAME_MAGIC:#010x}")
+            }
         }
     }
 }
@@ -423,8 +446,7 @@ pub fn parse_batch(text: &str) -> Result<Vec<InputEvent>, BatchError> {
         events: Vec<Value>,
     }
 
-    let envelope: Envelope =
-        serde_json::from_str(text).map_err(|_| BatchError::Malformed)?;
+    let envelope: Envelope = serde_json::from_str(text).map_err(|_| BatchError::Malformed)?;
     if envelope.kind != "input" {
         return Err(BatchError::NotInput);
     }
@@ -710,8 +732,51 @@ mod tests {
         assert_eq!(json["screen"]["w"], 1920);
         assert_eq!(json["screen"]["monitor"], 0);
         assert_eq!(json["fps"], 15);
+        let caps = json["caps"].as_array().expect("caps");
+        assert!(caps.iter().any(|cap| cap == "jpeg"), "caps: {caps:?}");
+        assert!(caps.iter().any(|cap| cap == "input"), "caps: {caps:?}");
+        assert!(
+            caps.iter().any(|cap| cap == "clipboard"),
+            "the conformance hello names the text clipboard: {caps:?}"
+        );
+        assert!(
+            !caps.iter().any(|cap| cap == "clipboard_image"),
+            "v1 is text-only: {caps:?}"
+        );
         let back: Hello = serde_json::from_value(json).expect("round trip");
         assert_eq!(back, hello);
+    }
+
+    #[test]
+    fn the_caps_name_only_what_the_build_can_service() {
+        let with = caps(true);
+        assert!(with.contains(&"jpeg".to_string()), "{with:?}");
+        assert!(with.contains(&"input".to_string()), "{with:?}");
+        assert!(with.contains(&"clipboard".to_string()), "{with:?}");
+
+        let without = caps(false);
+        assert!(without.contains(&"jpeg".to_string()), "{without:?}");
+        assert!(!without.contains(&"clipboard".to_string()), "{without:?}");
+    }
+
+    #[test]
+    fn the_platform_hello_names_only_what_this_host_can_service() {
+        let hello = Hello::platform(
+            AgentInfo {
+                id: "a7f3".into(),
+                name: "host".into(),
+                os: "windows".into(),
+                arch: "x86_64".into(),
+            },
+            Screen::new(1920, 1080),
+            15,
+        );
+        assert_eq!(
+            hello.caps.iter().any(|cap| cap == "clipboard"),
+            cfg!(windows),
+            "caps: {:?}",
+            hello.caps
+        );
     }
 
     #[test]

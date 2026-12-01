@@ -21,10 +21,12 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use remote_agent::capture::{self, CaptureConfig, CapturedFrame};
+use remote_agent::clipboard::{self, ClipboardBackend, ThreadSleeper};
 use remote_agent::consent::{self, ConsentMode, LOCAL_STOP_REASON, LocalSession};
+use remote_agent::local_input::{self, YIELD_THRESHOLD};
 use remote_agent::protocol::{
-    AgentInfo, BatchError, FRAME_MAGIC, Hello, InputEvent, MAX_PICTURE_BYTES, Screen, Welcome,
-    build_frame, frame_header_hex, looks_like_jpeg, parse_batch,
+    AgentInfo, FRAME_MAGIC, Hello, MAX_PICTURE_BYTES, Screen, Welcome, build_frame,
+    frame_header_hex, looks_like_jpeg, parse_batch,
 };
 use remote_agent::room;
 use remote_agent::stream::{Decision, Pacer, STATS_INTERVAL};
@@ -44,9 +46,20 @@ impl Injector {
         Self
     }
 
-    fn apply(&mut self, _event: &InputEvent) {}
+    fn apply(&mut self, _event: &remote_agent::protocol::InputEvent) {}
 
     fn release(&mut self) {}
+}
+
+#[cfg(not(windows))]
+impl remote_agent::inject::InputSink for Injector {
+    fn apply(&mut self, event: &remote_agent::protocol::InputEvent) {
+        Injector::apply(self, event);
+    }
+
+    fn release(&mut self) {
+        Injector::release(self);
+    }
 }
 
 type Socket =
@@ -241,6 +254,21 @@ fn hello_for(name: &str, w: u32, h: u32) -> Hello {
     )
 }
 
+/// The hello this host can service: on Windows that includes the text
+/// clipboard; the non-Windows harness omits it (it has no clipboard).
+fn hello_for_platform(name: &str, w: u32, h: u32) -> Hello {
+    Hello::platform(
+        AgentInfo {
+            id: agent_id(name),
+            name: name.to_string(),
+            os: "windows".to_string(),
+            arch: std::env::consts::ARCH.to_string(),
+        },
+        Screen::new(w, h),
+        15,
+    )
+}
+
 /// A stable-looking agent id without storing state: the same machine name maps
 /// to the same id. The viewer treats it as opaque; it is not a secret.
 fn agent_id(seed: &str) -> String {
@@ -288,7 +316,7 @@ async fn serve(
 
     let name = machine_name();
     let (width, height) = screen_size();
-    let hello = hello_for(&name, width, height);
+    let hello = hello_for_platform(&name, width, height);
     let hello_json =
         serde_json::to_string(&hello).map_err(|error| format!("hello JSON: {error}"))?;
 
@@ -314,6 +342,8 @@ async fn serve(
     );
 
     let mut injector = Injector::new();
+    let mut clipboard = clipboard::platform();
+    let mut local_input = local_input::LocalInput::new(local_input::platform());
     let seq = 1u32;
     let has_jpeg = jpeg.is_some();
 
@@ -398,7 +428,18 @@ async fn serve(
                             Err(_) => continue,
                         };
                         match value["type"].as_str().unwrap_or("") {
-                            "input" => handle_input(&text, &mut socket, &mut injector).await?,
+                            "input" => {
+                                let yield_local =
+                                    local_input.should_yield(Instant::now(), YIELD_THRESHOLD);
+                                handle_input(
+                                    &text,
+                                    &mut socket,
+                                    &mut injector,
+                                    clipboard.as_mut(),
+                                    yield_local,
+                                )
+                                .await?
+                            }
                             "ping" => {
                                 let at = value.get("at").cloned().unwrap_or(Value::Null);
                                 send_json(&mut socket, json!({"type": "pong", "at": at})).await?;
@@ -547,60 +588,13 @@ async fn handle_input(
     text: &str,
     socket: &mut Socket,
     injector: &mut Injector,
+    clipboard: &mut dyn ClipboardBackend,
+    yield_local: bool,
 ) -> Result<(), String> {
-    match parse_batch(text) {
-        Ok(events) => {
-            for event in &events {
-                match event {
-                    InputEvent::ClipboardGet => {
-                        send_json(
-                            socket,
-                            json!({
-                                "type": "clipboard",
-                                "kind": "error",
-                                "error": "clipboard is not available in this build",
-                            }),
-                        )
-                        .await?;
-                    }
-                    InputEvent::ClipboardSet { .. } | InputEvent::Paste { .. } => {
-                        send_json(
-                            socket,
-                            json!({
-                                "type": "error",
-                                "code": "unsupported",
-                                "message": "clipboard is not available in this build",
-                            }),
-                        )
-                        .await?;
-                    }
-                    _ => injector.apply(event),
-                }
-            }
-        }
-        Err(BatchError::TooLarge) | Err(BatchError::TooManyEvents) => {
-            send_json(
-                socket,
-                json!({
-                    "type": "error",
-                    "code": "too_large",
-                    "message": "input batch rejected",
-                }),
-            )
-            .await?;
-        }
-        Err(BatchError::Malformed) => {
-            send_json(
-                socket,
-                json!({
-                    "type": "error",
-                    "code": "internal",
-                    "message": "malformed input batch",
-                }),
-            )
-            .await?;
-        }
-        Err(BatchError::NotInput) => {}
+    let mut sleeper = ThreadSleeper;
+    for response in clipboard::dispatch_batch(text, clipboard, &mut sleeper, injector, yield_local)
+    {
+        send_json(socket, response).await?;
     }
     Ok(())
 }

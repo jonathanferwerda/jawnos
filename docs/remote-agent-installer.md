@@ -22,9 +22,15 @@ This page is only the front door.
 3. The customer opens **JawnOS Remote Agent** from the Start menu, types the
    House address and the code, and approves the agent's own consent window. The
    launcher fetches the room and pass from the House and starts the agent.
-4. The invite code is spent the moment it is redeemed; the room and pass live
-   for two hours (the pass is one-use at the switch). A new **Start** issues a
-   new room, pass and code.
+4. The invite code is spent the moment it is redeemed. The room and the House
+   grant live two hours; the agent's pass and its invite code live as long as
+   the operator chose on Remote screen (one minute to two hours, default 15
+   minutes) and the pass is accepted directly at the room socket, where it is
+   never spent, so a leaked pass dies when that window ends. A new **Start**
+   issues a new room, pass and code.
+   Best-effort revocation once the session is established is still a follow-up:
+   the switch's revoke body is not documented in this tree, so it is not
+   invented here.
 
 ## The invite route (`GET /invite/<code>`)
 
@@ -46,7 +52,7 @@ This page is only the front door.
     rows that expire with the window);
   - **one use**: it deletes the row and acts on the affected-row count, so two
     racing fetches cannot both redeem the same code;
-  - enforces the expiry (the pass's own two-hour life);
+  - enforces the expiry (the pass's own short life);
   - writes a secret-free audit line (`remote invite: redeemed <code> room=… from
     <addr>`) through `subs::log_writer` — **the pass is never logged**;
   - returns the room, the granted socket URL and the pass **once**.
