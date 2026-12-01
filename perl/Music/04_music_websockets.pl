@@ -390,6 +390,21 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		gen     => 0,
 	};
 
+	# The client may carry a video-effects plan: `inserts` (the engine's effect
+	# rack), `geometry` and `timeline`. Only the shapes are checked here; the
+	# engine validates and repairs the contents. A `start` carries a changed
+	# rack and overrides the hello's, key by key.
+	my $take_fx = sub {
+		my ($d) = @_;
+		my $fx = $st->{'fx'} || {};
+		$fx->{'inserts'} = $d->{'inserts'} if ref($d->{'inserts'}) eq 'ARRAY';
+		$fx->{'geometry'} = $d->{'geometry'}
+			if ref($d->{'geometry'}) eq 'HASH' && ref($d->{'geometry'}{'ops'}) eq 'ARRAY';
+		$fx->{'timeline'} = $d->{'timeline'}
+			if ref($d->{'timeline'}) eq 'HASH' && ref($d->{'timeline'}{'ops'}) eq 'ARRAY';
+		$st->{'fx'} = $fx;
+	};
+
 	# The clock clears after an in-place seek are a short burst; they are defined
 	# below, after the relay helpers that use them.
 	my ($stop_clears, $schedule_clears);
@@ -605,6 +620,16 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			sinks   => &music_video_plan_sinks(),
 			inserts => [],
 		};
+		# The client's video-effects plan, when it sent one: this route forwards
+		# only the shapes it accepted, and the engine validates and repairs them.
+		if (ref($st->{'fx'}) eq 'HASH') {
+			my $fx = $st->{'fx'};
+			$plan->{'inserts'} = $fx->{'inserts'} if ref($fx->{'inserts'}) eq 'ARRAY';
+			$plan->{'geometry'} = $fx->{'geometry'}
+				if ref($fx->{'geometry'}) eq 'HASH' && ref($fx->{'geometry'}{'ops'}) eq 'ARRAY';
+			$plan->{'timeline'} = $fx->{'timeline'}
+				if ref($fx->{'timeline'}) eq 'HASH' && ref($fx->{'timeline'}{'ops'}) eq 'ARRAY';
+		}
 		my $planned = &JawnOS::Video::Engine::video_engine_plan($plan);
 		$fail->($planned->{'error'})
 			unless ref $planned eq 'HASH' && $planned->{'ok'};
@@ -635,6 +660,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	my $hello = sub {
 		my ($d) = @_;
 		$st->{'closed'} = 0;
+		$take_fx->($d);
 		my ($why, $spec) = studio_video_source_file($d->{'file'});
 		if (defined $why) { $refuse->($why); return; }
 		$st->{'spec'} = $spec;
@@ -663,6 +689,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			return unless $st->{'spec'} && !$st->{'closed'};
 			# A second start while this route's run is up is ignored.
 			return if $st->{'started'};
+			# A changed rack or plan arrives with the start and applies here.
+			$take_fx->($d);
 			# The engine's own status decides whether it is free. A stale Music
 			# MSE run is this route's to replace; a Studio preview or broadcast
 			# is another program and is never killed.
@@ -735,7 +763,7 @@ Manager::app->routes->websocket('/manager/music/stream' => sub ($c) {
 				$st->{'file'} = $d->{'file'} || '';
 				$st->{'type'} = ($d->{'music_data'} && $d->{'music_data'}->{'type'})
 					? $d->{'music_data'}->{'type'}
-					: ($st->{'file'} =~ /\.(mp4|mkv|mov|webm|wmv|avi)$/i ? 'video' : 'audio');
+					: (studio_video_source_video_name($st->{'file'}) ? 'video' : 'audio');
 				$st->{'rate'} = &music_stream_rate($d->{'rate'});
 				$st->{'codec'} = (($d->{'codec'} || 'pcm') eq 'opus') ? 'opus' : 'pcm';
 				my $channel = lc($d->{'channel'} || 'stereo');
@@ -956,7 +984,7 @@ sub studio_video_frames {
 # The extension list mirrors the video half of %Manager::media_type_for_ext. It
 # is the manager's only judgement before the engine probes the stream; a file
 # with a video name that is not really video is still refused by ffprobe.
-our %studio_video_source_ext = map { $_ => 1 } qw(mp4 m4v mkv webm mov wmv avi mpg mpeg);
+our %studio_video_source_ext = map { $_ => 1 } qw(mp4 m4v mkv webm mov wmv avi mpg mpeg ts m2ts mts 3gp 3g2 ogv flv asf qt m2v vob);
 
 sub studio_video_source_video_name {
 	my ($path) = @_;
@@ -1153,6 +1181,15 @@ sub _music_video_container {
 		if $ext eq 'mp4' || $ext eq 'm4v' || $ext eq 'mov';
 	return ('avi', 'video/x-msvideo') if $ext eq 'avi';
 	return ('mpeg', 'video/mpeg') if $ext eq 'mpg' || $ext eq 'mpeg';
+	return ('ogg', 'video/ogg') if $ext eq 'ogv';
+	return ('mpegts', 'video/mp2t') if $ext eq 'ts' || $ext eq 'm2ts' || $ext eq 'mts';
+	return ('flv', 'video/x-flv') if $ext eq 'flv';
+	return ('asf', 'video/x-ms-asf') if $ext eq 'asf';
+	return ('asf', 'video/x-ms-wmv') if $ext eq 'wmv';
+	return ('mp4', 'video/3gpp') if $ext eq '3gp';
+	return ('mp4', 'video/3gpp2') if $ext eq '3g2';
+	return ('mp4', 'video/mp4') if $ext eq 'qt';
+	return ('mpeg', 'video/mpeg') if $ext eq 'm2v' || $ext eq 'vob';
 
 	# No recognised extension: let the probed format choose, but never claim a
 	# WebM without a .webm name.
@@ -1161,6 +1198,10 @@ sub _music_video_container {
 	return ('matroska', 'video/x-matroska') if $has{'matroska'} || $has{'webm'};
 	return ('mp4', 'video/mp4')
 		if $has{'mp4'} || $has{'mov'} || $has{'m4a'} || $has{'3gp'} || $has{'3g2'} || $has{'mj2'};
+	return ('ogg', 'video/ogg') if $has{'ogg'};
+	return ('mpegts', 'video/mp2t') if $has{'mpegts'};
+	return ('flv', 'video/x-flv') if $has{'flv'};
+	return ('asf', 'video/x-ms-asf') if $has{'asf'};
 	return ('avi', 'video/x-msvideo') if $has{'avi'};
 	return ('mpeg', 'video/mpeg') if grep { $_ =~ /mpeg/ } @names;
 	return ('other', '');

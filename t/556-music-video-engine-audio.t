@@ -127,7 +127,10 @@ like($music, qr/for my \$bin \( qw\/ffmpeg ffprobe\/ \)/, 'and both ffmpeg and f
 like($music, qr/if \(\$music_engine_ready\) \{ \$playable_suffix\{\$_\} = 1 for qw\/avi mpg mpeg mkv\/; \}/,
 	'the engine-only suffixes are listed only when ready');
 like($js, qr/function musicEngineOnlyFile\(name\)/, 'the client knows the engine-only suffixes');
-ok(index($js, 'return /\.(?:avi|mpg|mpeg)$/i.test') >= 0, 'AVI and MPEG are engine-only; Matroska is not');
+ok(index($js, 'return /\.(?:avi|mpg|mpeg|ts|m2ts|mts|flv|asf|wmv|ogv|m2v|vob)$/i.test') >= 0,
+	'AVI, MPEG and the other undemuxable containers are engine-only');
+my ($engine_only_body) = $js =~ /function musicEngineOnlyFile\(name\)\s*\{(.*?)\n\}/s;
+unlike($engine_only_body // '', qr/\bmkv\b/, 'Matroska is not engine-only; the probe decides it');
 like($js, qr/function musicEngineRowsApply\(\)/, 'and can hide their rows');
 like($js, qr/var hide = \(music_video\.local_engine \|\| 'compat'\) == 'browser';/,
 	'the rows are hidden while the selector is Browser');

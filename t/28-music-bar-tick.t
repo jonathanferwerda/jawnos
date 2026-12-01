@@ -32,15 +32,16 @@ my $video = template_source('apps/video');
 # The seek preview asks the server for one frame at a position. It used
 # v.src and an unguarded bucket, so an unloaded video (or one whose duration
 # was still NaN) requested /&thumb=ya&position=NaN - the home page, once per
-# hover. Read the loaded URL and refuse anything that is not a file_open
-# address or a finite position.
+# hover. Read the loaded URL (and the stashed /play URL an engine-primary video
+# keeps where #video has no src), and refuse anything that is not a /play or
+# /file_open address or a finite position.
 my $video_script = read_file("$FindBin::Bin/../templates/apps/video/script.html.ep");
-like($video_script, qr/var previewSrc = v\.currentSrc \|\| v\.src/,
-	'the seek preview reads the loaded URL, not only the src attribute');
+like($video_script, qr/var previewSrc = v\.preview_src \|\| v\.currentSrc \|\| v\.src/,
+	'the seek preview reads the stashed and loaded URL, not only the src attribute');
 like($video_script, qr/!isFinite\(bucket\)/,
 	'and never asks for a NaN position');
-like($video_script, qr/previewSrc\.indexOf\('\/file_open\?'\)/,
-	'and only builds a preview for a file_open URL');
+like($video_script, qr/\(\?:play\|file_open\)/,
+	'and only builds a preview for a /play or /file_open URL');
 unlike($video_script, qr/attr\('src', v\.src \+ '&thumb=ya/,
 	'so an unloaded video cannot request /&thumb=ya&position=NaN');
 

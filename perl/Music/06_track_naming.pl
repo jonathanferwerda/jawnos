@@ -73,7 +73,7 @@ sub music_strip_release {
 # A file's extension tells us how to play it, never what it is. song_maker has
 # already removed the audio ones it recognises; this finishes the job for video
 # (and for a sealed track, whose real extension sits inside .enc).
-my $music_media_extension = qr/\.(?:mp4|m4v|mkv|avi|mov|webm|wmv|flv|mpg|mpeg|m2ts|ts|mp3|m4a|wav|flac|aac|ogg|opus|aiff|wma)$/i;
+my $music_media_extension = qr/\.(?:mp4|m4v|mkv|avi|mov|webm|wmv|flv|mpg|mpeg|m2ts|ts|mts|3gp|3g2|ogv|asf|qt|m2v|vob|mp3|m4a|wav|flac|aac|ogg|oga|opus|aiff|aif|wma|m4b|mp2|mka|spx|weba)$/i;
 sub music_media_stem {
 	my $text = shift;
 	return '' unless defined $text;
@@ -235,7 +235,7 @@ sub music_media_labels {
 		my $tag_ok = length($tag_title)
 			&& $tag_title !~ /\bS\d{1,2}\s*[EXM]\d{1,3}\b/i
 			&& $tag_title !~ /\b(?:\d{3,4}p|4k|x26[45]|hevc|web[ .-]?dl|blu[ .-]?ray)\b/i
-			&& $tag_title !~ /\.(?:mp4|m4v|mkv|avi|mov|webm|wmv|flv|mpg|mpeg|m2ts|ts)$/i;
+			&& $tag_title !~ /\.(?:mp4|m4v|mkv|avi|mov|webm|wmv|flv|mpg|mpeg|m2ts|ts|mts|3gp|3g2|ogv|asf|qt|m2v|vob|mp3|m4a|wav|flac|aac|ogg|oga|opus|aiff|aif|wma|m4b|mp2|mka|spx|weba)$/i;
 		if ($ep->{'episode'}) {
 			$artist = &music_strip_release($ep->{'show'});
 			# Doctor Who 2005 is the same show as Doctor Who in the folder

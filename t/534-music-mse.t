@@ -425,6 +425,8 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		[ { kind => 'stream', port => 0, format => 'fmp4' } ],
 		'and asks for one fMP4 stream sink');
 	is_deeply($plan->{'plan'}{'inserts'}, [], 'with no inserts of its own');
+	ok(!exists $plan->{'plan'}{'geometry'}, 'and no geometry when the client sent none');
+	ok(!exists $plan->{'plan'}{'timeline'}, 'nor a timeline');
 	my ($seek) = grep { ($_->{'action'} // '') eq 'seek' } @requests;
 	is($seek->{'master_sample'}, 600000, 'the seek is int(time * 48000)');
 	is($seek->{'rate'}, 48000, 'at 48 kHz');
@@ -544,6 +546,77 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	if ($conn) { binmode $conn; $conn->autoflush(1); }
 	$c->{'handlers'}{'finish'}->($c);
 	is((engine_actions($log))[-1], 'stop', 'a zero start still stops the engine on leave');
+}
+
+# --- the client's video-effects plan reaches the engine ---------------------
+# A hello may carry inserts, geometry and timeline; when the client sends them,
+# the plan the route hands the engine carries them unchanged.
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	my $fx = eval { decode_json(hello_json()) };
+	$fx->{'inserts'}  = [ { name => 'bloom', bypass => 0, controls => { amount => 0.4 } } ];
+	$fx->{'geometry'} = { ops => [ { kind => 'fit' } ] };
+	$fx->{'timeline'} = { ops => [ { kind => 'fade', at => 0 } ] };
+	$c->{'handlers'}{'text'}->($c, encode_json($fx));
+
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the effects plan start announces its stream');
+
+	my ($plan) = grep { ($_->{'action'} // '') eq 'plan' } engine_requests($log);
+	is_deeply($plan->{'plan'}{'inserts'},
+		[ { name => 'bloom', bypass => 0, controls => { amount => 0.4 } } ],
+		"the hello's inserts reach the engine plan");
+	is_deeply($plan->{'plan'}{'geometry'}, { ops => [ { kind => 'fit' } ] },
+		'and its geometry');
+	is_deeply($plan->{'plan'}{'timeline'}, { ops => [ { kind => 'fade', at => 0 } ] },
+		'and its timeline');
+
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+	$c->{'handlers'}{'finish'}->($c);
+}
+
+# --- a start carries a changed rack and overrides the hello ------------------
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	my $fx = eval { decode_json(hello_json()) };
+	$fx->{'inserts'}  = [ { name => 'bloom' } ];
+	$fx->{'geometry'} = { ops => [ { kind => 'fit' } ] };
+	$c->{'handlers'}{'text'}->($c, encode_json($fx));
+
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'start',
+		inserts => [ { name => 'grain', bypass => 1 } ],
+	}));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'a start with a changed rack announces its stream');
+
+	my ($plan) = grep { ($_->{'action'} // '') eq 'plan' } engine_requests($log);
+	is_deeply($plan->{'plan'}{'inserts'}, [ { name => 'grain', bypass => 1 } ],
+		"the start's inserts override the hello's");
+	is_deeply($plan->{'plan'}{'geometry'}, { ops => [ { kind => 'fit' } ] },
+		'a geometry the start omits is kept from the hello');
+
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+	$c->{'handlers'}{'finish'}->($c);
 }
 
 # --- a busy engine is refused, never stopped ---------------------------------

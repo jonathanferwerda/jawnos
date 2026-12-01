@@ -388,3 +388,24 @@ and the browser fallback with the engine stopped (`docs/video-engine.md:804-805`
 the sink's audio mux and stream args. Live: the Qt WebEngine desktop view and Chromium headless, timing frame-vs-
 audio PTS and seek. This slice proves AVI/MKV/MPG with sound, overlay-primary and the selector; sealed `.enc`
 (slice 3) stays open — it needs the plaintext endpoint (§4) before it can play at all.
+
+## 11. Follow-ups landed after the primary slice
+
+- **More containers.** `%playable_suffix` now also lists common audio (`ogg oga opus aac aiff aif m4b wma mp2 mka
+  spx`) and, only on a machine with the engine, `ts m2ts mts 3gp 3g2 ogv flv asf qt m2v vob`; `playable_name`
+  reads the real extension (so a 2-char `.ts` can match). The probe's container map, the `/play` MIME map, the
+  cheap row typing and the stem/title lists know the same names (`perl/Music.pl`, `perl/Music/04_music_websockets.pl`,
+  `lib/JawnOS/Manager/Core1_tables_hooks.pm`, `perl/Music/07_song_maker.pl`, `perl/Music/06_track_naming.pl`).
+- **The play button follows the overlay.** Its `play`/`pause` set the pause/play glyph; `#video` is parked and fires
+  neither, so the button used to take two presses to catch up (`musicVideoPlayGlyph`).
+- **Seek and the hover preview read the overlay.** The bar, its clock and the hover frame use `musicVideoClockEl()`
+  when the overlay is primary; the preview keeps the `/play` URL on the parked element (`preview_src`) and falls
+  back to the server's ffmpeg frame (both `/play` and `/file_open` answer `&thumb=ya`), skipping the hidden
+  browser copy for a container it cannot decode (`templates/apps/video/script.html.ep`).
+- **The overlay's sound is in the Web Audio chain.** A second `MediaElementSource` on the overlay joins the same
+  compressor, so the equalizer, normalization and Me level apply, and the remote tap (`remoteGain`) hears the
+  overlay too — this closes the two follow-ups named in v0.1.4214. The source is released when the run stops.
+- **The Studio video pedalboard applies to Music.** The `video` setting's `fx` rack (crop/scale/rotate and
+  freeze/crossfade/wipe) is sent as `geometry`/`timeline` on the MSE hello and start; the route stores the shapes
+  and merges them into the plan, and the engine validates them. A rack change and Apply re-plans this machine's
+  picture; a remote program keeps its own plan.

@@ -94,8 +94,21 @@ function musicVolumeApply() {
 	// mirrors the volume and the mute only.
 	var primaryEl = (typeof musicVideoClockEl == 'function') ? musicVideoClockEl() : null;
 	if (primaryEl && primaryEl !== tree.sound) {
-		try { primaryEl.volume = musicLocalVolume(); } catch (e) {}
-		try { primaryEl.muted = music_muted; } catch (e) {}
+		// Once the overlay is captured into the shared graph its level lives in
+		// localGain/remoteGain, exactly like #video's; before then it carries its
+		// own volume and mute.
+		var overlay_captured = !!(typeof musicVisual !== 'undefined' && musicVisual
+			&& musicVisual.overlaySource && musicVisual.overlayEl === primaryEl);
+		if (overlay_captured) {
+			try { primaryEl.volume = 1; } catch (e) {}
+			try { primaryEl.muted = false; } catch (e) {}
+			try { if (musicVisual.localGain) { musicVisual.localGain.gain.value = musicLocalVolume(); } } catch (e) {}
+			try { if (musicVisual.remoteGain) { musicVisual.remoteGain.gain.value = musicRemoteVolume(); } } catch (e) {}
+		}
+		else {
+			try { primaryEl.volume = musicLocalVolume(); } catch (e) {}
+			try { primaryEl.muted = music_muted; } catch (e) {}
+		}
 		try { tree.sound.volume = 0; } catch (e) {}
 		try { tree.sound.muted = true; } catch (e) {}
 		try { if (typeof musicAhead != 'undefined' && musicAhead.chain) { musicAhead.chain.out.gain.value = musicRemoteVolume(); } } catch (e) {}
@@ -164,7 +177,7 @@ var musicVideoStats = { waits: 0, stalled_ms: 0, black_runs: 0, black_ms: 0, bla
 // The Audio drawer's Video section. Each active peer has a TV box, and Me has
 // one too; the audio stream follows the picture to the same machines while a
 // video plays. One setting, like the equalizer.
-var music_video = { preset: 'off', sharpen: 0, quality: '720p', fps: 24, remote_engine: 0, local_engine: 'compat', me: 1, mvo: {}, quality_state: null };
+var music_video = { preset: 'off', sharpen: 0, quality: '720p', fps: 24, remote_engine: 0, local_engine: 'compat', me: 1, mvo: {}, quality_state: null, fx: null };
 // What the person asked for on the current video: 1 playing, 0 paused. In the
 // engine-primary path #video never fires `playing` (it has no metadata), so the
 // overlay's own resume state comes from this intent, not tree.sound.state.
@@ -4599,6 +4612,11 @@ function mediaMaker(data) {
 					url += '&remote_uuid=' + playing_row.remote_uuid;
 				}
 
+				// #video gets no src in the engine-primary path, so the seek preview has
+				// no stream to ask for a frame. Keep the /play URL (which also answers
+				// &thumb=ya&position=) for the hover preview and the engine frame.
+				tree.sound.preview_src = url;
+
 				// An engine-only container (AVI/MPG) in Compatibility or Engine has
 				// the engine overlay as its media. #video must not try to open the
 				// file: its load error fired onerror, which tore the overlay down.
@@ -6016,16 +6034,20 @@ var musicSeekTarget = null;
 var musicSeekRaf = 0;
 function musicSeekBy(seconds) {
 	var el = musicVideoClockEl() || (tree && tree.sound);
-	if (!el || !isFinite(el.duration) || !el.duration) { return; }
+	// A live MSE stream's own duration is Infinity; musicVideoDuration gives the
+	// probe's length for the engine-primary path.
+	var dur = (typeof musicVideoDuration == 'function' && musicVideoDuration())
+		|| (el && isFinite(el.duration) ? el.duration : 0);
+	if (!el || !dur) { return; }
 	// a trackpad sends a stream of small deltas: accumulate them and seek once a
 	// frame, or a long scroll decodes a frame per event and the picture stutters
 	var base = (musicSeekTarget == null) ? (el.currentTime || 0) : musicSeekTarget;
-	musicSeekTarget = Math.max(0, Math.min(el.duration, base + seconds));
+	musicSeekTarget = Math.max(0, Math.min(dur, base + seconds));
 	var to = musicSeekTarget;
 	// move the visible bar at once; the playing interval tells a remote output
 	// about the jump in its usual drift check
 	var m = $('#video').attr('miss');
-	if (m) { $('#' + m + '_position').val(to / el.duration * 100); }
+	if (m) { $('#' + m + '_position').val(to / dur * 100); }
 	$('#elapsed_progress').text(numeral(to).format('00:00:00'));
 	if (musicSeekRaf) { return; }
 	musicSeekRaf = requestAnimationFrame(function() {
@@ -6884,13 +6906,142 @@ function musicVideoSet(v) {
 	// is the slice 1 gate (default), Engine always draws through the engine.
 	var le = v.local_engine;
 	music_video.local_engine = (le == 'browser' || le == 'engine') ? le : 'compat';
+	// The Studio-style video pedalboard applied to this machine's own picture.
+	if (v.fx !== undefined) {
+		var fx = v.fx;
+		if (typeof fx == 'string') { fx = (fx && typeof isJson == 'function' && isJson(fx)) ? JSON.parse(fx) : {}; }
+		music_video.fx = musicVideoFxClamp(fx || {});
+	}
 }
 
-// The containers the browser cannot play at all: AVI and MPEG. Matroska is not
+// ---- the video FX rack (the Studio's video pedalboard, applied to Music) ----
+//
+// The engine takes a plan of geometry and timeline ops. Studio builds them from
+// its rack; Music applies the same six ops to its own picture. The values live
+// in the `video` setting's `fx` object and ride the MSE hello and start, so the
+// engine re-plans. An empty stage is omitted (the identity), exactly as Studio.
+var music_video_fx_defaults = {
+	crop: { x: 0, y: 0, width: 640, height: 360 },
+	scale: { width: 1280, height: 720, mode: 'fit' },
+	rotate: { turns: 0 },
+	freeze: { frames: 3 },
+	crossfade: { duration: 12 },
+	wipe: { direction: 'left', feather: 4, duration: 12 }
+};
+var music_video_fx_names = ['crop', 'scale', 'rotate', 'freeze', 'crossfade', 'wipe'];
+
+function musicVideoFxInt(value, fallback, min, max) {
+	var n = parseInt(value, 10);
+	if (!isFinite(n)) { n = fallback; }
+	if (n < min) { n = min; }
+	if (n > max) { n = max; }
+	return n;
+}
+
+// Coerce whatever the setting held (or a fresh {}) into the rack's shape. A
+// missing value falls back to the Studio default, so an enabled op always emits
+// a positive size the engine will accept.
+function musicVideoFxClamp(fx) {
+	var out = { values: {}, enabled: {} };
+	var values = (fx && fx.values && typeof fx.values == 'object') ? fx.values : {};
+	var enabled = (fx && fx.enabled && typeof fx.enabled == 'object') ? fx.enabled : {};
+	for (var i = 0; i < music_video_fx_names.length; i++) {
+		var name = music_video_fx_names[i];
+		var def = music_video_fx_defaults[name];
+		var src = (values[name] && typeof values[name] == 'object') ? values[name] : {};
+		var v = {};
+		for (var k in def) {
+			if (!Object.prototype.hasOwnProperty.call(def, k)) { continue; }
+			if (k == 'mode') { v[k] = /^(fit|fill|stretch)$/.test(src[k]) ? src[k] : def[k]; }
+			else if (k == 'direction') { v[k] = /^(left|right|up|down)$/.test(src[k]) ? src[k] : def[k]; }
+			else if (k == 'turns') { v[k] = ((parseInt(src[k], 10) || 0) % 4 + 4) % 4; }
+			else { v[k] = musicVideoFxInt(src[k], def[k], 0, 16384); }
+		}
+		out.values[name] = v;
+		out.enabled[name] = !!enabled[name];
+	}
+	return out;
+}
+
+// The plan extras the route merges into the engine plan. Only an enabled op is
+// emitted, and no stage is emitted when empty (the identity plan).
+function musicVideoFxPlan() {
+	var fx = music_video.fx || musicVideoFxClamp({});
+	var v = fx.values || {};
+	var e = fx.enabled || {};
+	var geometry = [];
+	if (e.crop) { geometry.push({ name: 'crop', controls: { x: v.crop.x, y: v.crop.y, width: v.crop.width || 1, height: v.crop.height || 1 } }); }
+	if (e.scale) { geometry.push({ name: 'scale', controls: { width: v.scale.width || 1, height: v.scale.height || 1, mode: v.scale.mode } }); }
+	if (e.rotate) { geometry.push({ name: 'rotate', controls: { turns: v.rotate.turns } }); }
+	var timeline = [];
+	if (e.freeze) { timeline.push({ name: 'freeze', controls: { frames: v.freeze.frames } }); }
+	if (e.crossfade) { timeline.push({ name: 'crossfade', controls: { duration: v.crossfade.duration } }); }
+	if (e.wipe) { timeline.push({ name: 'wipe', controls: { direction: v.wipe.direction, feather: v.wipe.feather, duration: v.wipe.duration } }); }
+	var plan = {};
+	if (geometry.length) { plan.geometry = { ops: geometry }; }
+	if (timeline.length) { plan.timeline = { ops: timeline }; }
+	return plan;
+}
+
+// Read the rack's inputs back into the setting's shape. The controls carry the
+// defaults, so an unparsed value is clamped to a usable one.
+function musicVideoFxRead() {
+	var fx = music_video.fx || (music_video.fx = musicVideoFxClamp({}));
+	for (var i = 0; i < music_video_fx_names.length; i++) {
+		var name = music_video_fx_names[i];
+		var box = document.getElementById('music_video_fx_' + name + '_enabled');
+		if (box) { fx.enabled[name] = !!box.checked; }
+		var def = music_video_fx_defaults[name];
+		for (var k in def) {
+			if (!Object.prototype.hasOwnProperty.call(def, k)) { continue; }
+			var input = document.getElementById('music_video_fx_' + name + '_' + k);
+			if (!input) { continue; }
+			fx.values[name][k] = input.value;
+		}
+	}
+	music_video.fx = musicVideoFxClamp(fx);
+}
+
+function musicVideoFxPaint() {
+	var fx = music_video.fx || musicVideoFxClamp({});
+	for (var i = 0; i < music_video_fx_names.length; i++) {
+		var name = music_video_fx_names[i];
+		var box = document.getElementById('music_video_fx_' + name + '_enabled');
+		if (box) { box.checked = !!fx.enabled[name]; }
+		var def = music_video_fx_defaults[name];
+		for (var k in def) {
+			if (!Object.prototype.hasOwnProperty.call(def, k)) { continue; }
+			var input = document.getElementById('music_video_fx_' + name + '_' + k);
+			if (input) { input.value = fx.values[name][k]; }
+		}
+	}
+}
+
+// Apply the rack: save it, then re-plan the running engine. The picture returns
+// to the same second (start_at), and the fresh socket's hello carries the new
+// extras. Only this machine's picture restarts; a remote program is unchanged.
+function musicVideoFxApply() {
+	musicVideoFxRead();
+	musicVideoSave();
+	if (typeof music_video_mse != 'undefined' && music_video_mse.active
+		&& tree && tree.songs && tree.songs[0] && tree.songs[0].type == 'video') {
+		var at = 0;
+		try { at = (musicVideoClockEl() || {}).currentTime || 0; } catch (e) {}
+		if (at) { tree.sound.start_at = at; }
+		musicVideoMseStop();
+		musicVideoMseStart();
+	}
+}
+
+// The containers the browser cannot demux at all: AVI, MPEG, MPEG-TS, FLV, ASF/
+// WMV, Ogg video, MPEG-2 elementary/program streams and VOB. Matroska is not
 // here because the browser plays some MKV files whole (H.264/AAC), so the probe
-// decides those; only AVI/MPEG are engine-audio by definition.
+// decides those; 3GP/3G2 and QuickTime are the MP4 family and may play, so the
+// probe decides them too. These engine-only rows are blanked off #video before
+// the probe (so its load error cannot tear down the overlay) and hidden under
+// the Browser selector.
 function musicEngineOnlyFile(name) {
-	return /\.(?:avi|mpg|mpeg)$/i.test(String(name || ''));
+	return /\.(?:avi|mpg|mpeg|ts|m2ts|mts|flv|asf|wmv|ogv|m2v|vob)$/i.test(String(name || ''));
 }
 
 // With the Local Video Engine selector on Browser those containers cannot play
@@ -6916,7 +7067,8 @@ function musicVideoLoad() {
 		fps: el.getAttribute('fps'),
 		remote_engine: el.getAttribute('remote_engine'),
 		local_engine: el.getAttribute('local_engine'),
-		me: el.getAttribute('me')
+		me: el.getAttribute('me'),
+		fx: el.getAttribute('fx')
 	});
 	musicVideoPaint();
 	musicVideoEnhanceApply();
@@ -6953,6 +7105,7 @@ function musicVideoPaint() {
 	});
 	musicVideoStatusPaint();
 	musicEngineRowsApply();
+	musicVideoFxPaint();
 }
 
 function musicVideoMachineByKey(key) {
@@ -7073,7 +7226,8 @@ function musicVideoSave() {
 				quality: music_video.quality,
 				fps: music_video.fps,
 				remote_engine: music_video.remote_engine ? 1 : 0,
-				local_engine: music_video.local_engine || 'compat'
+				local_engine: music_video.local_engine || 'compat',
+				fx: music_video.fx || musicVideoFxClamp({})
 			})
 		});
 	}, 250);
@@ -7245,6 +7399,20 @@ function musicVideoPrimary() {
 function musicVideoClockEl() {
 	if (musicVideoPrimary()) { return music_video_mse.overlay; }
 	return (tree && tree.sound) ? tree.sound : null;
+}
+
+// The media's length for the seek bar. A live MSE stream reports Infinity until
+// it ends (the engine never closes it), so the probe's own duration is the truth
+// for the engine-primary path; a browser element's finite duration wins, and the
+// queue entry is the last fallback. Returns 0 when nothing knows.
+function musicVideoDuration() {
+	var el = musicVideoClockEl();
+	if (el && isFinite(el.duration) && el.duration > 0) { return el.duration; }
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	if (m && m.probe && isFinite(m.probe.duration) && m.probe.duration > 0) { return m.probe.duration; }
+	var entry = (typeof musicCurrentEntry == 'function') ? musicCurrentEntry() : null;
+	var d = parseFloat(entry && (entry.duration || (entry.info && entry.info.duration)));
+	return (isFinite(d) && d > 0) ? d : 0;
 }
 
 var music_video_mse = {
@@ -7454,6 +7622,16 @@ function musicVideoMseEnsureOverlay(v) {
 	return m.overlay;
 }
 
+// The engine-primary overlay is the media element, so its play/pause is the
+// person's transport. Mirror it on the play button: #video is parked and fires
+// neither event, so without this the button stayed on "play" while the overlay
+// already played (it took two presses to catch up).
+function musicVideoPlayGlyph(playing) {
+	if (typeof jawnosPauseIcon != 'function' || typeof jawnosPlayIcon != 'function') { return; }
+	if (typeof $ != 'function') { return; }
+	try { $('#play_logo').attr('src', playing ? jawnosPauseIcon() : jawnosPlayIcon()); } catch (e) {}
+}
+
 function musicVideoMseListen() {
 	var m = music_video_mse;
 	var v = m.original;
@@ -7503,8 +7681,19 @@ function musicVideoMseListen() {
 			musicVideoMseSeek();
 		};
 		oh.seeked = oh.seeking;
-		oh.play = function() { if (musicVideoPrimary()) { music_video_want_play = 1; if (tree && tree.sound) { tree.sound.state = 1; } } };
-		oh.pause = function() { if (musicVideoPrimary()) { music_video_want_play = 0; if (tree && tree.sound) { tree.sound.state = 0; } } };
+		oh.play = function() {
+			if (!musicVideoPrimary()) { return; }
+			music_video_want_play = 1;
+			if (tree && tree.sound) { tree.sound.state = 1; }
+			musicVideoPlayGlyph(true);
+			if (typeof musicVideoGraphAttach == 'function') { try { musicVideoGraphAttach(); } catch (e) {} }
+		};
+		oh.pause = function() {
+			if (!musicVideoPrimary()) { return; }
+			music_video_want_play = 0;
+			if (tree && tree.sound) { tree.sound.state = 0; }
+			musicVideoPlayGlyph(false);
+		};
 		oh.ended = function() {
 			if (!musicVideoPrimary()) { return; }
 			if (tree && tree.sound && typeof tree.sound.onended == 'function') { tree.sound.onended(); }
@@ -7691,6 +7880,7 @@ function musicVideoMseAnchor() {
 	if (m.primary && music_video_want_play) {
 		try { m.overlay.play(); } catch (e) {}
 	}
+	if (typeof musicVideoGraphAttach == 'function') { try { musicVideoGraphAttach(); } catch (e) {} }
 }
 
 function musicVideoMsePause() {
@@ -7731,7 +7921,8 @@ function musicVideoMseStartRun() {
 	if (m.started) { return; }
 	var ws = m.ws;
 	if (!ws || ws.readyState != 1) { return; }
-	musicVideoMseControl('start');
+	var fx = (typeof musicVideoFxPlan == 'function') ? musicVideoFxPlan() : null;
+	musicVideoMseControl('start', fx);
 	m.started = true;
 }
 
@@ -7900,6 +8091,9 @@ function musicVideoMsePrimaryApply() {
 		else { try { v.muted = (typeof music_muted != 'undefined') ? music_muted : false; } catch (e) {} }
 	}
 	if (typeof musicVolumeApply == 'function') { try { musicVolumeApply(); } catch (e) {} }
+	// Route the overlay's sound through the Web Audio chain (equalizer,
+	// normalization, Me level) once it is the media element.
+	if (typeof musicVideoGraphAttach == 'function') { try { musicVideoGraphAttach(); } catch (e) {} }
 }
 
 function musicVideoMseMessage(raw) {
@@ -8018,7 +8212,7 @@ function musicVideoMseConnect() {
 			? m.seek_target
 			: (blank ? ((tree && tree.sound && tree.sound.start_at) || 0) : (clock.currentTime || 0));
 		try {
-			ws.send(JSON.stringify({
+			var hello = {
 				type: 'hello',
 				file: String(song.file || ''),
 				time: reconnect_at,
@@ -8029,7 +8223,14 @@ function musicVideoMseConnect() {
 				fps: music_video.fps,
 				quality: music_video.quality,
 				enhance: musicVideoEnhanceValues()
-			}));
+			};
+			// The video pedalboard rides the hello too, so a reconnect re-applies the
+			// same geometry and timeline the start will name.
+			if (typeof musicVideoFxPlan == 'function') {
+				var hello_fx = musicVideoFxPlan();
+				for (var fk in hello_fx) { if (Object.prototype.hasOwnProperty.call(hello_fx, fk)) { hello[fk] = hello_fx[fk]; } }
+			}
+			ws.send(JSON.stringify(hello));
 		} catch (e) {}
 	};
 	ws.onmessage = function(e) {
@@ -8128,7 +8329,9 @@ function musicVideoMseStop() {
 	m.anchor_time = 0;
 	m.seek_target = null;
 	// Leave the engine-audio primary state before the overlay leaves the DOM, so
-	// the transport and musicVolumeApply return to #video.
+	// the transport and musicVolumeApply return to #video. Release the overlay's
+	// Web Audio source first: the element is about to be removed.
+	if (typeof musicVideoGraphDetach == 'function') { try { musicVideoGraphDetach(); } catch (e) {} }
 	m.primary = false;
 	m.audio = '';
 	m.container = 'video/mp4';
@@ -8663,6 +8866,18 @@ $(document).on('change', '#music_video_local_engine', function() {
 	}
 });
 
+// The video pedalboard's controls live in the Audio drawer. A change is saved as
+// the rack's state; Apply re-plans the running picture so the engine draws it
+// (the MSE hello/start carry the ops).
+$(document).on('change input', '#music_video_fx [data-fx-op]', function() {
+	musicVideoFxRead();
+	musicVideoSave();
+});
+$(document).on('click', '#music_video_fx_apply', function(e) {
+	if (e && e.preventDefault) { e.preventDefault(); }
+	musicVideoFxApply();
+});
+
 function musicAudioPanelLoad(show) {
 	// the sheet moved onto the frame, not the fresh shell a render may have left
 	var panel = musicConfigSheet('music_audio_panel');
@@ -8803,6 +9018,10 @@ var musicVisual = {
 	localLeft: null,
 	localRight: null,
 	localMerge: null,
+	// The engine-primary overlay's own capture into the shared chain, kept
+	// apart from #video's so a later audio track still has its capture.
+	overlaySource: null,
+	overlayEl: null,
 	graphLatency: 0,
 	eqFilters: null,
 	eqBass: null,
@@ -9256,6 +9475,45 @@ function musicAudioGraph() {
 	musicAheadRetarget();
 	musicLocalDelayApply();
 	return musicVisual;
+}
+
+// ---- the engine-primary overlay through the same Web Audio chain -----------
+//
+// A media element can be captured once. The overlay is a separate element from
+// #video, so its own MediaElementSource joins the one compressor as a second
+// input; #video's capture (if it has one) is left intact for a later audio
+// track. The equalizer, normalization and Me level are then the same nodes the
+// browser element uses, so the overlay sounds like every other track. The
+// source is released when the run stops and the element leaves the DOM.
+function musicVideoGraphAttach() {
+	if (typeof musicVideoPrimary != 'function' || !musicVideoPrimary()) { return; }
+	var o = (typeof music_video_mse != 'undefined' && music_video_mse) ? music_video_mse.overlay : null;
+	if (!o) { return; }
+	if (musicVisual.overlayEl === o && musicVisual.overlaySource) { return; }
+	if (typeof musicAudioGraph != 'function') { return; }
+	var g = null;
+	try { g = musicAudioGraph(); } catch (e) { g = null; }
+	if (!g || !g.ctx || !g.compressor) { return; }
+	musicVideoGraphDetach();
+	try {
+		musicVisual.overlaySource = g.ctx.createMediaElementSource(o);
+		musicVisual.overlaySource.connect(g.compressor);
+		musicVisual.overlayEl = o;
+	} catch (e) {
+		musicVisual.overlaySource = null;
+		musicVisual.overlayEl = null;
+		return;
+	}
+	// Captured: the element is a pass-through and the graph carries the level.
+	try { o.muted = false; o.volume = 1; } catch (e) {}
+	try { musicVolumeApply(); } catch (e) {}
+}
+
+function musicVideoGraphDetach() {
+	if (typeof musicVisual === 'undefined' || !musicVisual) { return; }
+	if (musicVisual.overlaySource) { try { musicVisual.overlaySource.disconnect(); } catch (e) {} }
+	musicVisual.overlaySource = null;
+	musicVisual.overlayEl = null;
 }
 
 // ---- whole-track measurement ------------------------------------------------

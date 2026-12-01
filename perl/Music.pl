@@ -73,18 +73,22 @@ sub music_video_engine_ready {
 
 # Engine-only containers play through that audio path; list them only where it
 # is served, so the library never offers a file this machine cannot open. The
-# walk looks every suffix up by the final three or four lowercased characters,
-# which is constant-time rather than a many-way suffix regex.
+# walk reads the file's real extension and looks it up once, which is
+# constant-time rather than a many-way suffix regex and still finds a short
+# two-character container such as .ts or .qt.
 my $music_engine_ready = &music_video_engine_ready();
-my %playable_suffix = map { $_ => 1 } qw/mp3 m4a wav flac mp4 m4v mov webm weba wmv/;
+my %playable_suffix = map { $_ => 1 } qw/mp3 m4a wav flac mp4 m4v mov webm weba wmv ogg oga opus aac aiff aif m4b wma mp2 mka spx/;
+# The engine's containers, listed only where it is served. Kept on two lines so
+# the original base set stays legible beside the extended video containers.
 if ($music_engine_ready) { $playable_suffix{$_} = 1 for qw/avi mpg mpeg mkv/; }
+if ($music_engine_ready) { $playable_suffix{$_} = 1 for qw/ts m2ts mts 3gp 3g2 ogv flv asf qt m2v vob/; }
 my %cover_suffix = map { $_ => 1 } qw/jpg png/;
 
 sub playable_name($name) {
-	my $tail = lc substr($name, -4);
-	return 1 if $playable_suffix{$tail};
-	return 1 if $playable_suffix{substr($tail, -3)};
-	return 0;
+	return 0 unless defined $name && !ref $name;
+	my $ext = ($name =~ /\.([A-Za-z0-9]+)\z/) ? lc $1 : '';
+	return 0 unless length $ext;
+	return $playable_suffix{$ext} ? 1 : 0;
 }
 
 sub playable_enc_name($name) {

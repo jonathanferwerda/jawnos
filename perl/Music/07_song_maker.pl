@@ -185,7 +185,7 @@ sub music_row_new($path, $ctx, $archive_row, $noise) {
 	# loop no match used to leave $1 holding the caller's directory capture,
 	# which then made every video look like audio
 	my $extension = '';
-	if ($media =~ s/(\.mp3$|\.m4a$|\.wav$|\.flac$)//gi) { $extension = $1; }
+	if ($media =~ s/(\.(?:mp3|m4a|wav|flac|ogg|oga|opus|aac|aiff|aif|wma|m4b|mp2|mka|spx|weba))$//gi) { $extension = $1; }
 	my $stem = $media;
 	my $type;
 	if ($archive_row) { $type = ($archive_row->{'type'} eq 'video') ? 'video' : 'audio'; }
