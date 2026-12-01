@@ -54,6 +54,10 @@ sub routes {
 	[9301, 'get', '/manager/remote', 'action_9301'],
 	[9302, 'post', '/manager/remote/start', 'action_9302'],
 	[9303, 'websocket', '/manager/remote/ws', 'action_9303'],
+	# The public, code-gated invite the customer's launcher redeems for a switch
+	# room and one-use pass. It sits outside /manager because the customer has no
+	# JawnOS session; the code is the credential and it is spent once.
+	[9305, 'get', '/invite/:code', 'action_9305'],
 	);
 }
 

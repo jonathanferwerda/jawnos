@@ -1,0 +1,30 @@
+[package]
+name = "jawnos-remote-launcher"
+version = "0.1.0"
+edition = "2021"
+description = "JawnOS Remote Agent launcher: redeem a one-time invite code and start the agent"
+publish = false
+
+[[bin]]
+name = "jawnos-remote-launcher"
+path = "src/main.rs"
+
+# The launcher is the customer's half of the remote-desktop invite. It is not
+# the agent and it carries none of the agent's protocol: it takes the short code
+# the operator read out, asks the House's public /invite/<code> route for the
+# switch room and one-use pass, and hands them to the agent. The agent's own
+# consent window is the approval; the launcher never captures or shows a screen.
+#
+# The pure half (code normalising, URL building, invite JSON parsing, the agent
+# command line) is in lib.rs and is unit-tested on any host, so `cargo test`
+# proves the logic without a Windows box or a network. Only the HTTPS fetch and
+# the process spawn are platform code.
+[dependencies]
+native-tls = "0.2"
+serde_json = "1"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+opt-level = "s"

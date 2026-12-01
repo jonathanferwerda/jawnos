@@ -9,6 +9,7 @@
 	.remote_viewer_field { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:12px; }
 	.remote_viewer_field input { font:inherit; font-size:12px; flex:1 1 260px; min-width:0; padding:4px 7px; color:inherit; border:1px solid var(--line); border-radius:6px; background:var(--panel); }
 	.remote_viewer_field input[readonly] { opacity:.85; }
+	.remote_viewer_field input.remote_viewer_invite { font-family:var(--mono-font, monospace); font-size:16px; font-weight:700; letter-spacing:.24em; text-transform:uppercase; text-align:center; }
 	.remote_viewer_box { border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .55); background:var(--panel); padding:8px 10px; display:flex; flex-direction:column; gap:7px; }
 	.remote_viewer_box[hidden] { display:none !important; }
 	.remote_viewer_label { font-size:11px; opacity:.7; text-transform:uppercase; letter-spacing:.04em; }
@@ -41,6 +42,13 @@
 	</div>
 
 	<div id="remote_pass_box" class="remote_viewer_box" hidden>
+		<div class="remote_viewer_label"><%= &subs::ui('Give the customer this invite code') %></div>
+		<div class="remote_viewer_field">
+			<input type="text" id="remote_invite_code" class="remote_viewer_invite" readonly spellcheck="false" autocapitalize="characters" aria-label="<%= &subs::ui('Invite code') %>">
+			<button type="button" id="remote_copy_invite" class="remote_viewer_button" hint="<%= &subs::ui('Copy the short code for the customer') %>"><%= &subs::ui('Copy code') %></button>
+			<button type="button" id="remote_speak_invite" class="remote_viewer_button" hint="<%= &subs::ui('Read the code aloud, a character at a time') %>"><%= &subs::ui('Read aloud') %></button>
+		</div>
+		<div class="remote_viewer_note"><%= &subs::ui('The customer runs the JawnOS Remote Agent, types this code, and approves the agent\'s own consent window. The code works once and expires with the room.') %></div>
 		<div class="remote_viewer_label"><%= &subs::ui('Give the agent this address') %></div>
 		<div class="remote_viewer_field">
 			<input type="text" id="remote_agent_ws" readonly spellcheck="false">
