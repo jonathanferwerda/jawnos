@@ -272,6 +272,10 @@ like( $agent_local_input, qr/500/, 'and is 500 ms' );
 like( $agent_local_input, qr/fn should_yield/, 'the policy and its boundary cases are testable' );
 like( $agent_local_input, qr/LocalActivity/, 'the last-local-input timestamp is a pure type' );
 like( $agent_main, qr/local_input\.should_yield/, '--serve checks the yield policy before injecting' );
+like( $agent_room2, qr/room_closed/, 'the room loop remembers a closed signaling socket' );
+like( $agent_room2, qr/if !room_closed/, 'a closed room socket is not polled again' );
+like($agent_room2, qr/Incoming::Idle/, 'the data channel still has an idle deadline');
+like($agent_room2, qr/data channel carries the session/, 'the close is named as non-fatal');
 like( $agent_room2, qr/local_input\s*\.\s*should_yield/s, 'the room loop checks it too' );
 like(
 	$agent_clipboard,

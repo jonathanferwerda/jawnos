@@ -310,6 +310,22 @@ sub jg_room_pass {
 	return { %$res, handle => $h, room => $r };
 }
 
+# Stop a pass or grant before its expiry. The switch revokes by the token's
+# `jti`, which the mint above returns beside the ticket; the room socket then
+# refuses the pass and closes any socket that presented it. Owner-only, so the
+# House signs the request like every other room write.
+sub jg_room_revoke {
+	my ($c, $handle, $room, $jti, $expires) = @_;
+	my $h = &jg_slug($handle);
+	my $r = &jg_room_slug($room);
+	return { error => 'no room' } unless length $h && length $r;
+	return { error => 'no pass id' }
+		unless defined $jti && $jti =~ /\A[A-Za-z0-9_-]{8,128}\z/;
+	my $body = { jti => $jti };
+	$body->{'expires'} = int($expires) if $expires;
+	return &jg_call($c, 'POST', "/v1/rooms/$h/$r/revoke", $jg_json->encode($body), 1);
+}
+
 # Applications the switch holds for this house. They arrive from people who
 # have no house identity, so this is the one signed read that names no person.
 sub jg_applications {

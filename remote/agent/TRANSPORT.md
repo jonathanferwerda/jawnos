@@ -59,11 +59,12 @@ wss://<switch>/v1/rooms/<handle>/<room>/ws?grant=<JG1… pass>
 This is the whole agent rendezvous. Two consequences are worth stating because
 they are not the documented one-use semantics:
 
-1. **The pass is not spent.** Only `POST …/token` decrements `uses_left`
-   (`rooms.ex:860-863`). Used directly at the socket, it stays valid until its
-   `exp` or a revocation. The House should mint the pass with a short `expires`
-   (`jg_room_pass` default is now + 7200 s, `perl/junderground.pl:300`) and
-   revoke it (`POST …/revoke`, `router.ex:426-440`) or accept reuse until then.
+1. **The pass is not spent at the socket.** Only `POST …/token` decrements
+   `uses_left` (`rooms.ex:860-863`). The House mints the pass with the
+   operator's chosen expiry and revokes it (`jg_room_revoke`, `POST …/revoke`,
+   `router.ex:426-440`) as soon as the agent's contract `hello` arrives, or when
+   the viewer stops. The switch then closes this socket; while a data channel is
+   live the agent treats that close as non-fatal (see §5).
 2. **Presence is the House's.** A socket is not a roster entry
    (`docs/API.md:595-596`); an agent that must appear in `GET …/presence` needs
    the House to heartbeat for it, or a switch change that accepts a bearer grant
@@ -220,6 +221,11 @@ a WebRTC dependency.
   queued, and `paste` skips only its Ctrl+V. `release`, `clipboard_get`,
   `clipboard_set`, `stop`, `ping`/`pong`, `ack`, `stats` and `geometry` still
   run (`src/local_input.rs`).
+- **A revoked pass closes the signaling socket, not the session.** Once the
+  House revokes the pass, the switch closes the agent's room socket. While a
+  WebRTC data channel is live the agent records the close (`room_closed` in
+  `src/room.rs`), stops the signaling keepalive, and keeps applying the
+  contract on the channel; only the data channel's own idle deadline ends it.
 - ICE servers are the room `hello`'s `ice_servers` when non-empty plus each
   repeatable `--stun <host:port>` (`stun:stun.l.google.com:19302` by default).
   When the hello carries a relay URL with long-term credentials the agent

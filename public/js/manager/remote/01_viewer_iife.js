@@ -20,6 +20,7 @@
 		screen: { w: 960, h: 540 },
 		caps: [],
 		session: '',
+		revokeId: '',
 		lastSeq: -1,
 		drawnSeq: -1,
 		lastAckSeq: -1,
@@ -125,6 +126,7 @@
 	}
 
 	function tearDown(notify) {
+		revokePass();
 		if (R.on && notify !== false) {
 			// Release first, then end: the agent must let go of every key and
 			// button this session holds before the channel closes.
@@ -258,6 +260,10 @@
 		});
 		R.on = true;
 		R.live = true;
+		// The agent's contract hello arrived over the data channel, so the pass
+		// has done its job. Revoke it at the switch now; the agent keeps the
+		// channel after the switch closes its signaling socket.
+		revokePass();
 		R.rxAt = Date.now();
 		startTimers();
 		clipboardReady(hasCap('clipboard'));
@@ -540,11 +546,28 @@
 		byId('remote_pass').value = r.pass || r.session || '';
 		var invite = byId('remote_invite_code');
 		if (invite) { invite.value = r.invite_code || ''; }
+		R.revokeId = r.revoke_id || '';
 		box.hidden = false;
 		var url = byId('remote_ws_url');
 		var grant = byId('remote_grant');
 		if (url && r.viewer_ws) { url.value = r.viewer_ws; }
 		if (grant) { grant.value = r.grant || r.session || ''; }
+	}
+
+	// Spend the one-use revoke id the House kept beside the pass. The first
+	// success (or the page going away) is the end of the pass's usefulness;
+	// later calls are silent no-ops.
+	function revokePass(beacon) {
+		var id = R.revokeId;
+		if (!id) { return; }
+		R.revokeId = '';
+		if (beacon && navigator.sendBeacon) {
+			try {
+				navigator.sendBeacon('/manager/remote/revoke', new URLSearchParams({ revoke_id: id }));
+				return;
+			} catch (e) {}
+		}
+		$.post('/manager/remote/revoke', { revoke_id: id }).fail(function () {});
 	}
 
 	// Read the invite code out loud one character at a time, so it can be given
@@ -717,7 +740,10 @@
 		T: T,
 		closed: transportClosed
 	};
-	if (typeof window !== 'undefined') { window.jawnosRemoteViewer = viewerApi; }
+	if (typeof window !== 'undefined') {
+		window.jawnosRemoteViewer = viewerApi;
+		window.addEventListener('pagehide', function () { revokePass(true); });
+	}
 
 	$(function () {
 		bind();

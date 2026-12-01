@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm lib/JawnOS/Manager/Part30.pm perl/hooks.pl templates/apps/remote.html.ep public/js/manager/remote/01_viewer_iife.js perl/help/topics_web.pl remote/launcher/ installer/remote/
+# tests-for: lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm perl/junderground.pl lib/JawnOS/Manager/Part30.pm perl/hooks.pl templates/apps/remote.html.ep public/js/manager/remote/01_viewer_iife.js perl/help/topics_web.pl remote/launcher/ installer/remote/
 # covers:    The customer invite: a public one-time code route the launcher
 #            redeems for a switch room and pass; the launcher's Rust core; the
 #            agent-only Inno installer; and the viewer's short-code card. Every
@@ -107,19 +107,25 @@ like($create, qr/expires => \$info->\{'expires'\} \|\| \(time \+ \$REMOTE_PASS_T
 	'the invite default expiry matches the pass life');
 like($redeem, qr/\$now > \$data->\{'expires'\}/, 'an invite past the pass life is refused at redemption');
 
-# TODO: the pass is still only expired, never revoked. Its one-use semantics do
-# not apply at the room socket, so a leaked pass stays reusable until it expires;
-# a best-effort revoke once the session is established is the follow-up. It is
-# not implemented because the switch's revoke body is not confirmable in-tree:
-# `remote/agent/TRANSPORT.md:66` cites only `POST …/revoke` at router.ex:426-440,
-# and router.ex is not in this tree. This marker names the gap; it never asserts
-# that reuse is safe.
-TODO: {
-	local $TODO = 'lib/JawnOS/Controller/manager_misc2.pm:1209 and perl/junderground.pl:296: '
-		. 'revoke the agent pass (jg_room_revoke) once the session is established; '
-		. 'the switch revoke body (POST …/revoke, router.ex:426-440) is not confirmable in-tree';
-	ok(0, 'the agent pass is revoked after the session is established, not just expired');
-}
+# The pass is revoked, not merely expired. The switch mints it beside a jti;
+# the House keeps that jti behind a one-use row and spends the row on the agent's
+# hello or on Stop.
+my $jg = slurp('perl/junderground.pl');
+like($jg, qr/sub jg_room_revoke/, 'the House has a signed pass-revoke helper');
+like($jg, qr{/v1/rooms/\$h/\$r/revoke}, 'it calls the switch revoke route');
+like($jg, qr/\\A\[A-Za-z0-9_-\]\{8,128\}\\z/, 'it refuses a malformed pass id');
+like($start, qr/my \$pass_jti = \$pass->\{'jti'\}/, 'Start keeps the switch jti of the pass');
+like($start, qr/context => 'remote_revoke'/, 'Start stores a one-use revoke row');
+like($start, qr/revoke_id => \$revoke_id/, 'Start hands the viewer a revoke id');
+like($whole, qr/sub action_9306/, 'the revoke route has its action');
+like($whole, qr/context => 'remote_revoke'/, 'the action reads the same row');
+like($whole, qr/jg_room_revoke/, 'the action calls the switch');
+like($whole, qr/db_delete\('cache', \{ uuid => \$row/, 'the row is spent before the call');
+my $remote_viewer = slurp('public/js/manager/remote/01_viewer_iife.js');
+like($remote_viewer, qr/function revokePass/, 'the viewer spends the revoke id once');
+like($remote_viewer, qr/sendBeacon\('\/manager\/remote\/revoke'/, 'a pagehide uses a beacon');
+like($remote_viewer, qr/R\.live = true;[\s\S]{0,400}revokePass\(\)/, 'the agent hello revokes the pass');
+
 
 # ------------------------------------------------------------- the two gates
 my $public = slurp('lib/JawnOS/Manager/Part30.pm');

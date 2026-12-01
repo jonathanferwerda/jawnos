@@ -25,6 +25,8 @@ ok(exists $at{'get /manager/remote'}, 'the viewer page has a route');
 is($at{'get /manager/remote'}{'action'}, 'action_9301', 'the page route reaches its action');
 ok(exists $at{'post /manager/remote/start'}, 'the start route exists');
 is($at{'post /manager/remote/start'}{'action'}, 'action_9302', 'the start route reaches its action');
+ok(exists $at{'post /manager/remote/revoke'}, 'the pass revoke route exists');
+is($at{'post /manager/remote/revoke'}{'action'}, 'action_9306', 'the revoke route reaches its action');
 ok(exists $at{'websocket /manager/remote/ws'}, 'the loopback relay is a websocket route');
 is($at{'websocket /manager/remote/ws'}{'action'}, 'action_9303', 'the relay route reaches its action');
 
@@ -40,6 +42,7 @@ sub action_body {
 my $page = action_body($controller, 'action_9301');
 my $start = action_body($controller, 'action_9302');
 my $relay = action_body($controller, 'action_9303');
+my $revoke_action = action_body($controller, 'action_9306');
 
 like($page, qr/template => 'apps\/remote'/, 'the page renders the viewer template');
 like($page, qr/window_maker/, 'the page is a manager window');
@@ -54,6 +57,7 @@ like($start, qr/viewer_ws/, 'Start returns the address the viewer dials');
 like($start, qr/PORT_WS_PLAIN/, 'the local path prefers the plain loopback listener');
 like($start, qr/mode eq 'local'/, 'the test relay has its own start mode');
 like($start, qr/pass_ttl/, 'Start reads the chosen pass lifetime');
+like($start, qr/revoke_id => \$revoke_id/, 'Start returns a one-use revoke id');
 like($start, qr/REMOTE_PASS_TTL_OK/, 'and only accepts a listed lifetime');
 like($controller, qr/REMOTE_PASS_TTL_CHOICES/, 'the lifetimes are a fixed list');
 
@@ -63,6 +67,9 @@ like($relay, qr/\$c->on\(text/, 'the relay forwards text frames');
 like($relay, qr/\$c->on\(binary/, 'the relay forwards binary frames');
 like($relay, qr/remote_address/, 'the relay is loopback-only');
 like($relay, qr/every_param\('grant'\)/, 'the relay accepts the local test token on both sockets');
+like($revoke_action, qr/session\('privilege'\)/, 'the revoke route is citizen-only');
+like($revoke_action, qr/context => 'remote_revoke'/, 'it reads the one-use revoke row');
+like($revoke_action, qr/jg_room_revoke/, 'it revokes the pass at the switch');
 
 # ----------------------------------------------------------------- template
 my $template_file = "$root/templates/apps/remote.html.ep";
@@ -118,6 +125,8 @@ like($js, qr/KP_Enter/, 'a canonical keypad name is sent');
 like($js, qr/type: 'input', events: batch/, 'input leaves as {type:"input",events:[...]}');
 like($js, qr/msg\.to = R\.agentJti/, 'a batch is addressed to the agent jti');
 like($js, qr/pass_ttl/, 'the viewer sends the chosen pass lifetime');
+like($js, qr/function revokePass/, 'the viewer spends the revoke id');
+like($js, qr/sendBeacon\('\/manager\/remote\/revoke'/, 'a pagehide uses a beacon');
 like($js, qr/t: 'move', x:/, 'pointer moves are normalized fractions');
 like($js, qr/t: 'wheel', dy:/, 'the wheel is sent');
 like($js, qr/t: 'release'/, 'release is sent before the session ends');
@@ -169,6 +178,7 @@ for my $file (@{ $topic->{'templates'} || [] }) {
 like(help_source(), qr/\$topic\{'remote'\}/, 'the topic lives in a help part');
 ok(grep { $_ eq 'Pass lasts' } @{ $topic->{'controls'} || [] }, 'the help lists the Pass lasts control');
 like(join(' ', @{ $topic->{'body'} || [] }), qr/one minute to two hours/, 'the help names the selectable pass lifetime');
+like(join(' ', @{ $topic->{'body'} || [] }), qr/revokes the pass/, 'the help says the House revokes the pass');
 my $body = join(' ', @{ $topic->{'body'} || [] });
 like($body, qr/WebRTC data channel/, 'the help says the desktop rides a WebRTC data channel');
 like($body, qr/rendezvous only/, 'the help calls the switch the rendezvous only');

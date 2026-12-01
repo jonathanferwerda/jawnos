@@ -139,6 +139,8 @@ enum Incoming {
     Session(Option<WebRtcEvent>),
     Frame(Option<CapturedFrame>),
     Stats,
+    /// No data-channel traffic for the idle window after the room socket closed.
+    Idle,
     Keepalive,
     /// The customer pressed Stop (or closed the indicator) on this machine.
     LocalStop,
@@ -210,6 +212,7 @@ pub async fn run(
     let mut streaming: Option<LiveCapture> = None;
     let mut next_stats = Instant::now() + STATS_INTERVAL;
     let mut last_ws = Instant::now();
+    let mut room_closed = false;
     let mut next_keepalive = keepalive_deadline(Instant::now());
     let mut offer_deadline = (!hello.data).then(|| Instant::now() + OFFER_TIMEOUT);
 
@@ -265,7 +268,7 @@ pub async fn run(
                 Some(stream) => {
                     let stats_wait = next_stats.saturating_duration_since(Instant::now());
                     tokio::select! {
-                        ws = tokio::time::timeout(wait, socket.next()) => {
+                        ws = tokio::time::timeout(wait, socket.next()), if !room_closed => {
                             if matches!(&ws, Ok(Some(Ok(_)))) {
                                 last_ws = Instant::now();
                             }
@@ -275,11 +278,12 @@ pub async fn run(
                         frame = capture::newest_frame(stream.capture.frames()) => Incoming::Frame(frame),
                         _ = tokio::time::sleep(keepalive_wait(next_keepalive, Instant::now())) => Incoming::Keepalive,
                         _ = tokio::time::sleep(stats_wait) => Incoming::Stats,
+                        _ = tokio::time::sleep(wait), if room_closed => Incoming::Idle,
                         _ = local.wait_stop() => Incoming::LocalStop,
                     }
                 }
                 None => tokio::select! {
-                    ws = tokio::time::timeout(wait, socket.next()) => {
+                    ws = tokio::time::timeout(wait, socket.next()), if !room_closed => {
                         if matches!(&ws, Ok(Some(Ok(_)))) {
                             last_ws = Instant::now();
                         }
@@ -287,11 +291,12 @@ pub async fn run(
                     }
                     event = live.events.recv() => Incoming::Session(event),
                     _ = tokio::time::sleep(keepalive_wait(next_keepalive, Instant::now())) => Incoming::Keepalive,
+                    _ = tokio::time::sleep(wait), if room_closed => Incoming::Idle,
                     _ = local.wait_stop() => Incoming::LocalStop,
                 },
             },
             None => tokio::select! {
-                ws = tokio::time::timeout(wait, socket.next()) => Incoming::Ws(ws),
+                ws = tokio::time::timeout(wait, socket.next()), if !room_closed => Incoming::Ws(ws),
                 _ = tokio::time::sleep(keepalive_wait(next_keepalive, Instant::now())) => Incoming::Keepalive,
                 _ = local.wait_stop() => Incoming::LocalStop,
             },
@@ -311,6 +316,10 @@ pub async fn run(
                 break LOCAL_STOP_REASON;
             }
             Incoming::Keepalive => {
+                if room_closed {
+                    next_keepalive = keepalive_deadline(Instant::now());
+                    continue;
+                }
                 // A WebSocket Ping is a protocol control frame, not one of the
                 // six relayed kinds, so the switch's socket layer (not its
                 // signaling relay) answers it with a Pong. Browsers cannot send
@@ -322,6 +331,7 @@ pub async fn run(
                 }
                 next_keepalive = keepalive_deadline(Instant::now());
             }
+            Incoming::Idle => break "no data-channel traffic for 120 s",
             Incoming::Ws(Err(_)) => {
                 if live.is_some() {
                     break "no traffic for 120 s";
@@ -339,8 +349,26 @@ pub async fn run(
                 }
                 break "no traffic for 120 s";
             }
-            Incoming::Ws(Ok(None)) => break "connection closed",
-            Incoming::Ws(Ok(Some(Err(error)))) => return Err(format!("read: {error}")),
+            Incoming::Ws(Ok(None)) => {
+                if live.is_some() {
+                    eprintln!(
+                        "remote-agent: the room socket closed; the data channel carries the session"
+                    );
+                    room_closed = true;
+                    continue;
+                }
+                break "connection closed";
+            }
+            Incoming::Ws(Ok(Some(Err(error)))) => {
+                if live.is_some() {
+                    eprintln!(
+                        "remote-agent: room socket read failed ({error}); the data channel carries the session"
+                    );
+                    room_closed = true;
+                    continue;
+                }
+                return Err(format!("read: {error}"));
+            }
             Incoming::Ws(Ok(Some(Ok(message)))) => match message {
                 Message::Text(text) => {
                     let value: Value = match serde_json::from_str(&text) {
@@ -483,7 +511,16 @@ pub async fn run(
                         .await
                         .map_err(|error| format!("pong: {error}"))?;
                 }
-                Message::Close(_) => break "switch closed",
+                Message::Close(_) => {
+                    if live.is_some() {
+                        eprintln!(
+                            "remote-agent: the switch closed the room socket; the data channel carries the session"
+                        );
+                        room_closed = true;
+                        continue;
+                    }
+                    break "switch closed";
+                }
                 _ => {}
             },
             Incoming::Session(None) => {
