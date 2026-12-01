@@ -1256,7 +1256,13 @@ sub peer_address_answers {
 		my ($c) = @_;
 		require Mojo::UserAgent;
 		my $ua = Mojo::UserAgent->new;
-		$ua->connect_timeout(2)->inactivity_timeout(2)->request_timeout(3)->insecure(1);
+		$ua->connect_timeout(2)->inactivity_timeout(2)->request_timeout(3);
+		# The transport is the one peer_secure_url proved for this candidate: a
+		# house-CA listener is verified, and the plain manager port - a peer with
+		# no leaf, or none naming this address - keeps the signed fallback. The
+		# probe carries no credentials; the claim is checked against the peer's
+		# own signatorial.
+		if ($c->{'verified'}) { &subs::peer_tls_verify($ua) } else { $ua->insecure(1) }
 		my $tx = eval { $ua->get($c->{'url'} => { user_agent => $sig }) };
 		return '' unless $tx && !$tx->error && $tx->res->is_success;
 		return $tx->res->body || '';

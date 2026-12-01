@@ -50,8 +50,8 @@
 	{
 		"id": "tls.insecure",
 		"path": "lib/JawnOS/Domain/House.pm",
-		"evidence": "$ua->connect_timeout(2)->inactivity_timeout(2)->request_timeout(3)->insecure(1);",
-		"reason": "peer_address_answers asks a peer whether its host answers with one short GET carrying the peer's own signatorial, and peer_presence_probe verifies the answer against that signature. A peer may be on the plain manager port with no house-CA listener, so the probe keeps the signed insecure fallback; the signature, not the certificate, authenticates it."
+		"evidence": "if ($c->{'verified'}) { &subs::peer_tls_verify($ua) } else { $ua->insecure(1) }",
+		"reason": "peer_address_answers' stable-ip reachability probe takes the transport peer_secure_url proved for the candidate: a house-CA listener is verified, and only the plain manager port - a peer with no leaf, or a leaf that does not name this address - keeps the signed insecure fallback. The probe carries no credentials; it sends only the peer's public signatorial as the user agent, and every real request still rides the signed peer rail with its own leaf check."
 	},
 	{
 		"id": "tls.insecure",

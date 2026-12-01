@@ -191,10 +191,10 @@ ok(!(grep { !$_->{'known'} } @js), 'both are known through their evidence-pinned
 
 # The accepted-by-design TLS fallbacks are evidence-pinned too: the entry names
 # the source line, so a reflow cannot break the trunk and a new insecure call
-# cannot inherit the accepted one. Twenty-one entries cover twenty-three findings
-# because Remote's helper line appears in two branches under one entry and
-# Lan's identical line appears in nearby_position and operator_door_push under
-# another.
+# cannot inherit the accepted one. Twenty-one entries cover twenty-three
+# findings because Remote's helper line appears in two branches under one entry
+# and Lan's identical line appears in nearby_position and operator_door_push
+# under another.
 my @tls_entries = grep { $_->{'id'} eq 'tls.insecure' } @{$allow};
 is(scalar @tls_entries, 21, 'the accepted insecure-TLS sites are listed');
 ok(!(grep { !defined $_->{'evidence'} || !length $_->{'evidence'} } @tls_entries),
