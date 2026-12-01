@@ -547,6 +547,10 @@ sub ai_balance_window {
 	$window_data->{'balance'} = $balance;
 	$window_data->{'runway_hours'} = $runway_hours;
 	$window_data->{'runway_days'} = defined $runway_hours ? $runway_hours / 24 : undef;
+	# When that runway reaches zero, on the clock the chart is drawn in, so the
+	# line can say the date as well as the span. The run is measured from the last
+	# real reading, not from an assumed zero at this instant.
+	$window_data->{'zero_at'} = defined $runway_hours ? $last->{'t'} + $runway_hours * 3600000 : undef;
 	# What that burn costs over the usual spans, in the chart's own currency.
 	$window_data->{'expense_day'} = $per_day;
 	$window_data->{'expense_week'} = defined $per_day ? $per_day * 7 : undef;
@@ -1727,6 +1731,31 @@ sub ai_balance_span_label {
 	return sprintf('%.0f min', $hours * 60) if $hours < 1;
 	return sprintf('%.0f h', $hours) if $hours < 48;
 	return sprintf('%.0f d', $hours / 24);
+}
+
+# The runway in words rather than the chart's short abbreviations, because "About
+# 10 days left at this rate" is a sentence and "10 d" is an axis label. Time::
+# Duration keeps the two largest units a person needs ("10 days", "1 day and
+# 6 hours"); an under-a-minute runway still names a unit.
+sub ai_balance_runway_words {
+	my ($hours) = @_;
+	$hours = 0 unless defined $hours && $hours > 0;
+	my $seconds = int($hours * 3600 + 0.5);
+	return 'under a minute' if $seconds < 60;
+	return duration($seconds);
+}
+
+# The moment a runway reaches zero on the machine's clock - "Dec 9, 2026
+# 9:33pm" - so the runway line can name the date as well as the span. Empty
+# when there is no moment to name.
+sub ai_balance_runway_at_label {
+	my ($ms) = @_;
+	return '' unless defined $ms && $ms =~ /^-?\d+(?:\.\d+)?$/;
+	my $t = localtime(int($ms / 1000));
+	return '' unless ref $t;
+	my $text = $t->strftime('%b %e, %Y %l:%M%P');
+	$text =~ s/\s+/ /g;
+	return $text;
 }
 
 # Money in a label: two decimals are right for a balance, but a slow spend is

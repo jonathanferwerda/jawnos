@@ -29,7 +29,9 @@
 			<% $rate_text .= ' · ' . $span; %>
 			<p class="intelligence_sub balance_rate" data-base-per-day="<%= sprintf('%.6f', $line->{'per_day'}) %>" data-template="<%= $rate_template %>" data-span="<%= $span %>"><%= $rate_text %></p>
 			<% if (defined $line->{'runway_hours'} && $line->{'runway_hours'} > 0) { %>
-				<p class="intelligence_sub balance_runway"><%= &subs::lang('configure.balance_runway', &subs::ai_balance_span_label($line->{'runway_hours'})) %></p>
+				<% my $runway = &subs::ai_balance_runway_words($line->{'runway_hours'}); %>
+				<% my $until = &subs::ai_balance_runway_at_label($line->{'zero_at'}); %>
+				<p class="intelligence_sub balance_runway"><%= &subs::lang('configure.balance_runway', $runway) %><% if (length $until) { %> (<%= $until %>)<% } %></p>
 			<% } else { %>
 				<p class="intelligence_sub balance_spent"><%= &subs::ui('The balance is spent by this period') %></p>
 			<% } %>
@@ -65,8 +67,9 @@
 			   one has no time left to report, so the line is absent in both cases
 			   rather than reading "0 min". %>
 			<% if (defined $line->{'runway_hours'} && $line->{'runway_hours'} > 0) { %>
-				<% my $runway = &subs::ai_balance_span_label($line->{'runway_hours'}); %>
-				<p class="intelligence_sub balance_runway"><%= &subs::lang('configure.balance_runway', $runway) %></p>
+				<% my $runway = &subs::ai_balance_runway_words($line->{'runway_hours'}); %>
+				<% my $until = &subs::ai_balance_runway_at_label($line->{'zero_at'}); %>
+				<p class="intelligence_sub balance_runway"><%= &subs::lang('configure.balance_runway', $runway) %><% if (length $until) { %> (<%= $until %>)<% } %></p>
 			<% } %>
 			<% if (defined $line->{'expense_day'} && $line->{'expense_day'} > 0.005) { %>
 				<% my $expense_template = &subs::lang('configure.balance_expense', '{0}', '{1}', '{2}'); %>

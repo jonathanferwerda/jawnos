@@ -47,6 +47,16 @@
 	<% my @balance_windows = @{ $balance_chart->{'windows'} }; %>
 	<% my %pill_label = ('1h' => 'configure.window_hour', '1d' => 'configure.window_day', '1w' => 'configure.window_week', '1m' => 'configure.window_month', '1y' => 'configure.window_year'); %>
 	<% my %window_label = ('1h' => 'configure.last_hour', '1d' => 'configure.last_day', '1w' => 'configure.last_week', '1m' => 'configure.last_month', '1y' => 'configure.last_year'); %>
+	<%# The account a person last chose is one house setting, so another machine
+	   opens the same view. All providers is first in the list and is the default
+	   when nothing has been chosen yet. %>
+	<% my $saved_provider = &subs::setting_grabber({ app => '__president', setting => 'ai_balance_provider', device => 'all' }); %>
+	<% $saved_provider =~ s/^\s*"(.*)"\s*$/$1/s if defined $saved_provider; %>
+	<% my %provider_known = map { ($_->{'provider'} || '') => 1 } @balance_series; %>
+	<% my ($all_series) = grep { ($_->{'provider'} || '') eq '__all' } @balance_series; %>
+	<% my $active_provider = (defined $saved_provider && length $saved_provider && $provider_known{$saved_provider}) ? $saved_provider
+		: ($all_series ? '__all' : (@balance_series ? ($balance_series[0]->{'provider'} || '') : '')); %>
+	<% my @provider_order = ((grep { ($_->{'provider'} || '') eq '__all' } @balance_series), (grep { ($_->{'provider'} || '') ne '__all' } @balance_series)); %>
 	<div class="balance_chart">
 		<div class="balance_chart_head">
 			<span class="balance_title">
@@ -54,8 +64,8 @@
 				<% if ($balance_chart->{'tz'}) { %><span class="intelligence_sub" hint="Times are in this machine's zone"><%= $balance_chart->{'tz'} %></span><% } %>
 				<% if (@balance_series) { %>
 					<select class="balance_provider" aria-label="<%= &subs::lang('configure.provider') %>">
-						<% foreach my $series ( @balance_series ) { %>
-							<option value="<%= $series->{'provider'} %>"><%= $series->{'label'} %></option>
+						<% foreach my $series ( @provider_order ) { %>
+							<option value="<%= $series->{'provider'} %>"<% if (($series->{'provider'} || '') eq $active_provider) { %> selected<% } %>><%= $series->{'label'} %></option>
 						<% } %>
 					</select>
 				<% } %>
@@ -67,10 +77,9 @@
 			</span>
 		</div>
 		<% if (@balance_series) { %>
-			<% my $first = 1; %>
 			<% foreach my $series ( @balance_series ) { %>
 				<% my $series_currency = $series->{'currency'} || $balance_chart->{'base'} || ''; %>
-				<div class="balance_series" data-provider="<%= $series->{'provider'} %>" data-currency="<%= $series_currency %>"<% if (!$first) { %> style="display:none;"<% } %>>
+				<div class="balance_series" data-provider="<%= $series->{'provider'} %>" data-currency="<%= $series_currency %>"<% if (($series->{'provider'} || '') ne $active_provider) { %> style="display:none;"<% } %>>
 					<div class="balance_series_head">
 					<span class="balance_series_amount">
 						<% if (defined $series->{'source_available'}) { %>
@@ -97,8 +106,7 @@
 					<%== include 'apps/intelligence/cost_plot', series => $series, window => $window, wd => $wd, series_currency => $series_currency, window_label => \%window_label, hidden => ($window ne '1d') ? 1 : 0 %>
 				<% } %>
 			</div>
-				<% $first = 0; %>
-			<% } %>
+		<% } %>
 		<% } else { %>
 			<p class="intelligence_sub"><%= &subs::lang('configure.balance_collecting') %></p>
 		<% } %>

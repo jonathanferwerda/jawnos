@@ -170,6 +170,10 @@ $(document).on('change', '.balance_provider', function () {
 	chart.find('.balance_series').each(function () {
 		$(this).css('display', ($(this).attr('data-provider') || '') === provider ? '' : 'none');
 	});
+	// The choice is one house setting, so another device opens the same view.
+	if (typeof settingSetter === 'function') {
+		settingSetter({ app: '__president', setting: 'ai_balance_provider', device: 'all', value: provider });
+	}
 });
 
 $(document).on('click', '.localstorage_delete', function() {

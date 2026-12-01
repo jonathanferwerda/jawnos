@@ -15,7 +15,7 @@ use JawnOSTest;
 # The domain layer is lazy: load the real definitions before the local *subs::
 # stubs below, or a later module load would replace them.
 subs::preload($_) for qw(crypto_rates_read crypto_report_currency exchange_rate);
-subs::preload($_) for qw(ai_spend_since ai_spend_buckets ai_spend_roles ai_spend_minute_ms ai_spend_minute_key ai_spend_sessions ai_spend_daily_buckets ai_spend_daily_roles ai_spend_daily_since ai_balance_external_daily ai_balance_role_label ai_balance_active_html ai_balance_roles_html);
+subs::preload($_) for qw(ai_spend_since ai_spend_buckets ai_spend_roles ai_spend_minute_ms ai_spend_minute_key ai_spend_sessions ai_spend_daily_buckets ai_spend_daily_roles ai_spend_daily_since ai_balance_external_daily ai_balance_runway_words ai_balance_runway_at_label ai_balance_role_label ai_balance_active_html ai_balance_roles_html);
 subs::preload($_) for qw(ai_ollama_balance_row ai_ollama_balance_source);
 
 # The Intelligence Cost pill's "Balance drop" chart. These tests pin the five
@@ -65,6 +65,8 @@ is $day->{'points'}->[0]->{'t'}, $day->{'start'},
 cmp_ok abs($day->{'points'}->[0]->{'v'} - (90 - 20 / 13)), '<', 0.001,
 	'its value is the line between the sample before and the first inside';
 is $day->{'hours'}, 23, 'the covered span runs twenty-three hours';
+is $day->{'zero_at'}, $day->{'last'}->{'t'} + $day->{'runway_hours'} * $H,
+	'the runway names the moment it reaches zero, from the last reading';
 cmp_ok abs($day->{'change'} - (90 - 20 / 13 - 70)), '<', 0.001,
 	'the change is the fall from the window start to the last sample';
 cmp_ok abs($day->{'per_day'} - $day->{'change'} / 23 * 24), '<', 0.001,
@@ -170,6 +172,12 @@ is &subs::ai_balance_span_label(5), '5 h', 'a day span reads in hours';
 is &subs::ai_balance_span_label(24), '24 h', '24 hours keeps hours';
 is &subs::ai_balance_span_label(48), '2 d', 'two days crosses to days';
 is &subs::ai_balance_span_label(168), '7 d', 'a week reads in days';
+is &subs::ai_balance_runway_words(240), '10 days', 'the runway reads in whole days';
+is &subs::ai_balance_runway_words(24), '1 day', 'and a single day stays singular';
+is &subs::ai_balance_runway_words(0.01), 'under a minute', 'a tiny runway still names a unit';
+is &subs::ai_balance_runway_at_label(ts(2026, 12, 9, 21, 33)), 'Dec 9, 2026 9:33pm',
+	'the zero point is named on the clock';
+is &subs::ai_balance_runway_at_label(undef), '', 'no zero point has no label';
 
 is &subs::currency_money(12.345), '12.35', 'normal money keeps two decimals';
 is &subs::currency_money(0.0042), '0.0042', 'a slow spend keeps four';
@@ -618,6 +626,7 @@ is &subs::ai_minute_key($aligned), localtime(int($aligned / 1000))->strftime('%Y
 	like $now_html, qr/data-can-next="1"/, 'as the chart reported';
 	like $now_html, qr/class="balance_spark"/, 'the line is drawn';
 	like $now_html, qr/class="balance_hours"/, 'with the bars beneath it';
+	like $now_html, qr/left at this rate \(/, 'the runway names the date it would run out';
 
 	my $year_html = $mt->render($src, {
 		series => { provider => 'deepseek', currency => 'USD' },
