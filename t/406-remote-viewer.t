@@ -53,6 +53,9 @@ like($start, qr/agent_ws/, 'Start returns the address the agent dials');
 like($start, qr/viewer_ws/, 'Start returns the address the viewer dials');
 like($start, qr/PORT_WS_PLAIN/, 'the local path prefers the plain loopback listener');
 like($start, qr/mode eq 'local'/, 'the test relay has its own start mode');
+like($start, qr/pass_ttl/, 'Start reads the chosen pass lifetime');
+like($start, qr/REMOTE_PASS_TTL_OK/, 'and only accepts a listed lifetime');
+like($controller, qr/REMOTE_PASS_TTL_CHOICES/, 'the lifetimes are a fixed list');
 
 like($relay, qr/TEST PATH ONLY/, 'the relay names itself a test path');
 like($relay, qr/remote_relay/, 'the relay pairs sockets by session');
@@ -68,9 +71,15 @@ my $template = template_source('apps/remote');
 like($template, qr/id="remote_canvas"/, 'the template carries the picture canvas');
 like($template, qr/js_script_urls\('public\/js\/manager\/remote\.js'\)/, 'the template loads the viewer script and its parts');
 like($template, qr/id="remote_start_switch"/, 'the switch Start button is present');
+like($template, qr/id="remote_pass_ttl"/, 'the pass lifetime is a dropdown');
+like($template, qr/remote_pass_ttls/, 'the choices come from the controller');
 like($template, qr/id="remote_start_local"/, 'the local relay button is present');
 like($template, qr/id="remote_stop"/, 'the Stop button is present');
 like($template, qr/subs::ui\(/, 'the template text goes through the translation helper');
+like($template, qr/WebRTC data channel/, 'the template says the desktop rides a WebRTC data channel');
+unlike($template, qr/relays signaling only, not this protocol|cannot carry this page/,
+	'the template no longer claims the switch cannot carry the desktop');
+like($template, qr/rendezvous only/, 'the template calls the switch the rendezvous only');
 
 # --------------------------------------------------------------------- script
 my $js = js_source('public/js/manager/remote.js');
@@ -108,6 +117,7 @@ like($js, qr/Control_L/, 'a canonical modifier name is sent');
 like($js, qr/KP_Enter/, 'a canonical keypad name is sent');
 like($js, qr/type: 'input', events: batch/, 'input leaves as {type:"input",events:[...]}');
 like($js, qr/msg\.to = R\.agentJti/, 'a batch is addressed to the agent jti');
+like($js, qr/pass_ttl/, 'the viewer sends the chosen pass lifetime');
 like($js, qr/t: 'move', x:/, 'pointer moves are normalized fractions');
 like($js, qr/t: 'wheel', dy:/, 'the wheel is sent');
 like($js, qr/t: 'release'/, 'release is sent before the session ends');
@@ -157,5 +167,14 @@ for my $file (@{ $topic->{'templates'} || [] }) {
 	ok(-e "$root/$file", "the topic names the existing file $file");
 }
 like(help_source(), qr/\$topic\{'remote'\}/, 'the topic lives in a help part');
+ok(grep { $_ eq 'Pass lasts' } @{ $topic->{'controls'} || [] }, 'the help lists the Pass lasts control');
+like(join(' ', @{ $topic->{'body'} || [] }), qr/one minute to two hours/, 'the help names the selectable pass lifetime');
+my $body = join(' ', @{ $topic->{'body'} || [] });
+like($body, qr/WebRTC data channel/, 'the help says the desktop rides a WebRTC data channel');
+like($body, qr/rendezvous only/, 'the help calls the switch the rendezvous only');
+like($body, qr/local test relay/, 'the help keeps the local relay as a test path');
+like($body, qr/asks the customer\'s permission/, 'the help names the agent\'s consent step');
+unlike($body, qr/cannot carry this page|local test relay is the working picture path/,
+	'the help no longer claims the switch cannot carry the desktop');
 
 done_testing();

@@ -1121,6 +1121,19 @@ sub action_9002 {
 
 our %remote_relay;
 
+# The agent's pass is a bearer URL: the agent presents it directly at the room
+# socket, where it is verified but never spent. It must therefore not outlive
+# the handshake, so it gets its own short life, well inside the room and the
+# viewer grant. Every caller that mints or stores the pass uses this one value.
+our $REMOTE_PASS_TTL = 900; # default: 15 minutes
+# The pass and its invite code can be as short as a minute or as long as the
+# room itself. The choices are even 15-minute steps; the first is the short
+# floor. A value not in this list is ignored, so a hand-made request cannot
+# mint a pass that outlives the room.
+our @REMOTE_PASS_TTL_CHOICES = (60, 900, 1800, 2700, 3600, 4500, 5400, 6300, 7200);
+our %REMOTE_PASS_TTL_OK = map { $_ => 1 } @REMOTE_PASS_TTL_CHOICES;
+our $REMOTE_PASS_TTL_MAX = 7200;
+
 # GET /manager/remote
 # The House half of the remote desktop: a citizen mints a switch room and a
 # one-use pass for the agent, joins that room as this House, and watches the
@@ -1136,6 +1149,10 @@ sub action_9301 {
 		return $c->render(template => 'guest_layouts/denial', layout => undef,
 			message => '... access denied.', status => 403);
 	}
+	$c->stash(
+		remote_pass_ttls => \@REMOTE_PASS_TTL_CHOICES,
+		remote_pass_ttl => $REMOTE_PASS_TTL,
+	);
 	my $content = $c->render_to_string(template => 'apps/remote');
 	my $contents = &window_maker({
 		user_agent => $c->param('user_agent'),
@@ -1160,6 +1177,15 @@ sub action_9302 {
 	my $mode = $c->param('mode') || 'switch';
 	$mode = 'switch' unless $mode =~ /^(?:switch|local)$/;
 	my $until = time + 7200;
+	# The room and the viewer grant live two hours. The agent's pass is chosen
+	# on the page, from one minute to the same two hours; an unlisted value is
+	# ignored so a hand-made request cannot outlive the room. The pass is
+	# accepted as the socket grant and never spent there, so its life is the
+	# whole window in which a leaked URL works.
+	my $pass_ttl = $c->param('pass_ttl');
+	$pass_ttl = $REMOTE_PASS_TTL
+		unless defined $pass_ttl && $pass_ttl =~ /^\d+$/ && $REMOTE_PASS_TTL_OK{$pass_ttl + 0};
+	my $pass_until = time + $pass_ttl;
 
 	if ($mode eq 'local') {
 		my $session = &subs::random_string_creator(24);
@@ -1197,7 +1223,7 @@ sub action_9302 {
 	return $c->render(json => { ok => 0, error => ($made->{'error'} || 'the switch did not register the room') })
 		if $made->{'error'};
 	my $pass = &jg_room_pass($c, $handle, $room,
-		uses => 1, expires => $until, meta => { purpose => 'remote-desktop' });
+		uses => 1, expires => $pass_until, meta => { purpose => 'remote-desktop' });
 	return $c->render(json => { ok => 0, error => ($pass->{'error'} || 'the switch did not mint a pass') })
 		if $pass->{'error'};
 	my $pass_token = $pass->{'ticket'} || $pass->{'pass'} || $pass->{'grant'} || '';
@@ -1222,7 +1248,7 @@ sub action_9302 {
 			room => $room,
 			pass => $pass_token,
 			switch => $switch,
-			expires => $until,
+			expires => $pass_until,
 		})
 		: {};
 	$c->render(json => {
@@ -1309,16 +1335,17 @@ sub remote_invite_create {
 	my ($c, $info) = @_;
 	my $now = &subs::rightNow();
 	my $code = &subs::random_string_creator(8, 'A-Z0-9');
-	# Prune anything older than the pass's own two-hour life so the cache does not
-	# grow with dead codes. The expires guard at redemption is the real limit.
+	# Prune anything older than the longest pass life so the cache does not grow
+	# with dead codes. A row's own `expires` is the real limit, and the redeem
+	# guard re-checks it; this only bounds the table.
 	&subs::db_query('delete from cache where context = ? and server_time < ?',
-		'remote_invite', $now - (2 * 3600 * 1000));
+		'remote_invite', $now - ($REMOTE_PASS_TTL_MAX * 1000));
 	my $data = {
 		room => $info->{'room'} || '',
 		handle => $info->{'handle'} || '',
 		pass => $info->{'pass'} || '',
 		switch => $info->{'switch'} || '',
-		expires => $info->{'expires'} || (time + 7200),
+		expires => $info->{'expires'} || (time + $REMOTE_PASS_TTL),
 		issued => int($now / 1000),
 	};
 	my $stored = &subs::db_insert('cache', {
@@ -1378,6 +1405,8 @@ sub remote_invite_redeem {
 		&subs::db_delete('cache', { uuid => $row->{'uuid'} });
 		return { status => 404, json => { ok => 0, error => 'this code has expired or was already used' } };
 	}
+	# The row expires with the pass, not with the room: a pass that is past its
+	# short life is refused here too, so a redeemed code cannot hand out a dead one.
 	if (($data->{'expires'} || 0) && $now > $data->{'expires'}) {
 		&subs::db_delete('cache', { uuid => $row->{'uuid'} });
 		return { status => 404, json => { ok => 0, error => 'this code has expired or was already used' } };

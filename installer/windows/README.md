@@ -50,14 +50,21 @@ machine without the Evergreen WebView2 runtime falls back to the browser.
 
 ## Remote screen agent
 
-`remote-agent.exe` (built from `remote/agent`) is optional and is not staged in
-the bundle yet. It dials out, but the viewer reaches its WebRTC ICE socket, so
-Windows must allow inbound traffic for the program; without a rule the packets
-are dropped and the viewer never connects. The agent runs unprivileged and
-cannot add the rule itself.
+`remote-agent.exe` (built from `remote/agent`) is not part of this Windows
+bundle. It ships in its own agent-only installer (`installer/remote/`,
+`agent.iss`), which installs only the agent and its launcher and adds the
+inbound rule below; `docs/remote-agent-installer.md` is the full runbook (the
+invite flow, the build and the signing steps). This section records only why the
+agent needs the rule and how `firewall.ps1` can add it.
 
-`firewall.ps1` owns the rule, and so does the uninstall. When the agent is
-available, put it at `runtime\tools\remote-agent.exe` (or the install root) or
+The agent dials out, but the viewer reaches its WebRTC ICE socket, so Windows
+must allow inbound traffic for the program; without a rule the packets are
+dropped and the viewer never connects. The agent runs unprivileged and cannot
+add the rule itself.
+
+`firewall.ps1` owns the rule, and so does the uninstall. The agent-only
+installer adds the same rule itself; when the agent is staged into this bundle
+instead, put it at `runtime\tools\remote-agent.exe` (or the install root) or
 pass `-AgentExe <path>` to `firewall.ps1`; the elevated step then adds:
 
 ```powershell

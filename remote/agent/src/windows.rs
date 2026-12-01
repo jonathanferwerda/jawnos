@@ -12,14 +12,13 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, MOUSEINPUT,
-    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
-    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSE_EVENT_FLAGS, SendInput, VIRTUAL_KEY,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE,
+    MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput,
+    VIRTUAL_KEY,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
-};
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 
 use crate::inject::{Action, SessionInput};
 use crate::keys::KeyCode;
@@ -56,6 +55,16 @@ impl Default for Injector {
     }
 }
 
+impl crate::inject::InputSink for Injector {
+    fn apply(&mut self, event: &InputEvent) {
+        Injector::apply(self, event);
+    }
+
+    fn release(&mut self) {
+        Injector::release(self);
+    }
+}
+
 /// The contract reports physical pixels. Without this call GetSystemMetrics
 /// answers in the scaled coordinate space and a 150% display would make the
 /// viewer's fractions disagree with the pointer mapping.
@@ -69,12 +78,7 @@ pub fn make_dpi_aware() {
 
 pub fn screen_size() -> (u32, u32) {
     // SAFETY: GetSystemMetrics is a pure query.
-    let (w, h) = unsafe {
-        (
-            GetSystemMetrics(SM_CXSCREEN),
-            GetSystemMetrics(SM_CYSCREEN),
-        )
-    };
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     let w = if w > 0 { w as u32 } else { 1920 };
     let h = if h > 0 { h as u32 } else { 1080 };
     (w, h)
@@ -109,12 +113,7 @@ fn append_action(action: &Action, out: &mut Vec<INPUT>) {
         Action::MoveAbs { x, y } => {
             let x = (x.clamp(0.0, 1.0) * 65535.0).round() as i32;
             let y = (y.clamp(0.0, 1.0) * 65535.0).round() as i32;
-            out.push(mouse(
-                x,
-                y,
-                0,
-                MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
-            ));
+            out.push(mouse(x, y, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE));
         }
         Action::MoveRel { dx, dy } => {
             out.push(mouse(
@@ -232,6 +231,8 @@ fn finite_round(value: f64) -> i32 {
 }
 
 fn wheel_units(direction: f64) -> u32 {
-    let units = (direction * WHEEL_DELTA).round().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+    let units = (direction * WHEEL_DELTA)
+        .round()
+        .clamp(i32::MIN as f64, i32::MAX as f64) as i32;
     units as u32
 }

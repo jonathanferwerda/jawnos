@@ -5,8 +5,15 @@
 //! The Windows layer maps each `Action` to `SendInput`; a test can assert the
 //! plan here without a Windows host.
 
-use crate::keys::{parse_key_spec, Combination, KeyCode};
+use crate::keys::{Combination, KeyCode, parse_key_spec};
 use crate::protocol::{Button, InputEvent};
+
+/// What the clipboard dispatcher needs from a platform injector. The plan is
+/// `SessionInput`; this is the send/release boundary, so tests can record it.
+pub trait InputSink {
+    fn apply(&mut self, event: &InputEvent);
+    fn release(&mut self);
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -43,10 +50,7 @@ impl SessionInput {
     pub fn apply(&mut self, event: &InputEvent) -> Vec<Action> {
         match event {
             InputEvent::Move { x, y } => vec![Action::MoveAbs { x: *x, y: *y }],
-            InputEvent::MoveRel { dx, dy } => vec![Action::MoveRel {
-                dx: *dx,
-                dy: *dy,
-            }],
+            InputEvent::MoveRel { dx, dy } => vec![Action::MoveRel { dx: *dx, dy: *dy }],
             InputEvent::Button { b, d } => {
                 let down = d.0;
                 if down {
@@ -177,7 +181,7 @@ impl SessionInput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keys::{key_code, Modifier};
+    use crate::keys::{Modifier, key_code};
     use crate::protocol::Flag;
 
     fn key_down(name: &str) -> Action {
@@ -209,7 +213,12 @@ mod tests {
         let actions = input.apply(&key_event("ctrl+v", None));
         assert_eq!(
             actions,
-            vec![key_down("Control_L"), key_down("v"), key_up("v"), key_up("Control_L")]
+            vec![
+                key_down("Control_L"),
+                key_down("v"),
+                key_up("v"),
+                key_up("Control_L")
+            ]
         );
         assert!(input.held_keys().is_empty());
     }

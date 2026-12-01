@@ -163,6 +163,28 @@ image-paste batch allowance applies only to a viewer that saw the cap.
 - `paste` writes the clipboard, waits 50–80 ms for the selection owner, then
   sends Ctrl+V. If it cannot write, it answers `error`.
 
+The Windows agent implements the **text** half in v1 and advertises
+`clipboard`; it does not advertise or carry images. On an image clipboard its
+`clipboard_get` answers the `kind:"error"` frame naming the build:
+
+```json
+{"type":"clipboard","kind":"error","error":"image clipboard is not available in this build"}
+```
+
+and `clipboard_set`/`paste` with `kind:"image"` answer the ordinary error
+frame with the same words:
+
+```json
+{"type":"error","code":"unsupported","message":"image clipboard is not available in this build"}
+```
+
+Text is preserved byte for byte (no CRLF rewriting) and an agent refuses text
+over **1 MiB** with `too_large`; the 64 KiB input-batch cap (§4) binds earlier
+for inbound text. A build without a clipboard (the non-Windows test harness)
+answers `clipboard_get` with a `kind:"error"` frame and refuses writes, rather
+than advertising a clipboard it cannot service. `paste` is still
+set-then-Ctrl+V, and it lifts any key it left held even if the injection fails.
+
 ## 6. Control, errors and liveness
 
 | type | direction | meaning |
@@ -202,7 +224,15 @@ Close codes: `1000` normal, `1008` auth/version/policy, `1011` internal.
   skipped silently.
 - The agent SHOULD stop injecting while the local person is using the pointer
   or keyboard, as the house's `local_input_at` rule already does; that is agent
-  policy, not something the wire can enforce.
+  policy, not something the wire can enforce. The Windows agent does this: it
+  reads `GetLastInputInfo` (polled at most every 250 ms) and treats local input
+  newer than 500 ms as active. While active it skips `move`, `move_rel`,
+  `button`, `wheel`, `key` and `type`, and skips the Ctrl+V half of `paste`; it
+  still applies `release`, still reads/writes the clipboard (`clipboard_get`,
+  `clipboard_set`, and the write half of `paste` are not injection), and the
+  loop keeps handling `stop`, `ping`/`pong`, `ack`, `stats` and `geometry`. The
+  skipped events are dropped, not queued, so the person's own input wins and no
+  backlog fires when they stop.
 
 ## 8. Mapping to what the house already does
 

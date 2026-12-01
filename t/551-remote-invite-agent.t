@@ -85,6 +85,42 @@ like($redeem, qr/log_writer/, 'redeeming writes an audit line');
 my ($audit_line) = $redeem =~ /(log_writer\([^;]*;)/s || '';
 unlike($audit_line, qr/\bpass\b|\$data->\{'pass'\}/, 'the audit line never names the pass');
 
+# The agent's pass is a bearer URL accepted directly at the room socket and
+# never spent there, so it gets its own short life, separate from the room and
+# the viewer grant (two hours). An expired pass must not be redeemable.
+my $whole = slurp('lib/JawnOS/Controller/manager_misc2.pm');
+like($whole, qr/our \$REMOTE_PASS_TTL = 900/, 'the default pass life is fifteen minutes');
+like($whole, qr/our \@REMOTE_PASS_TTL_CHOICES = \(60, 900, 1800, 2700, 3600, 4500, 5400, 6300, 7200\)/,
+	'the choices run from one minute to two hours in even 15-minute steps');
+like($whole, qr/our %REMOTE_PASS_TTL_OK/, 'only a listed lifetime is accepted');
+like($start, qr/my \$pass_ttl = \$c->param\('pass_ttl'\)/, 'Start reads the chosen pass lifetime');
+like($start, qr/my \$pass_until = time \+ \$pass_ttl/, 'the pass has the chosen expiry');
+like($start, qr/\$REMOTE_PASS_TTL_OK\{\$pass_ttl \+ 0\}/,
+	'an unlisted lifetime falls back to the default');
+like($start, qr/jg_room_pass\(\$c, \$handle, \$room,\s*uses => 1, expires => \$pass_until/s,
+	'Start mints the pass with the chosen expiry, not the two-hour room expiry');
+like($start, qr/remote_invite_create\(\$c, \{.*?expires => \$pass_until/s,
+	'the invite cache row stores the pass expiry');
+like($create, qr/\$now - \(\$REMOTE_PASS_TTL_MAX \* 1000\)/,
+	'the invite prune keeps the longest pass life');
+like($create, qr/expires => \$info->\{'expires'\} \|\| \(time \+ \$REMOTE_PASS_TTL\)/,
+	'the invite default expiry matches the pass life');
+like($redeem, qr/\$now > \$data->\{'expires'\}/, 'an invite past the pass life is refused at redemption');
+
+# TODO: the pass is still only expired, never revoked. Its one-use semantics do
+# not apply at the room socket, so a leaked pass stays reusable until it expires;
+# a best-effort revoke once the session is established is the follow-up. It is
+# not implemented because the switch's revoke body is not confirmable in-tree:
+# `remote/agent/TRANSPORT.md:66` cites only `POST …/revoke` at router.ex:426-440,
+# and router.ex is not in this tree. This marker names the gap; it never asserts
+# that reuse is safe.
+TODO: {
+	local $TODO = 'lib/JawnOS/Controller/manager_misc2.pm:1209 and perl/junderground.pl:296: '
+		. 'revoke the agent pass (jg_room_revoke) once the session is established; '
+		. 'the switch revoke body (POST …/revoke, router.ex:426-440) is not confirmable in-tree';
+	ok(0, 'the agent pass is revoked after the session is established, not just expired');
+}
+
 # ------------------------------------------------------------- the two gates
 my $public = slurp('lib/JawnOS/Manager/Part30.pm');
 like($public, qr{return 1 if \$path =~ m\{\^/invite\(\?:/\|\$\)\}}, 'the app gate exempts /invite in app_public_path');
