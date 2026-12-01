@@ -166,6 +166,17 @@ sub video_engine_seek {
 	});
 }
 
+# Clear the worker's audio master clock so it follows wall time again. A seek
+# (or any status line that published a sample) pins the master to an audio
+# playhead; when no transport is publishing samples that master never advances,
+# and the worker holds every frame after the first. A browser-driven Music
+# stream has no such transport, so it must clear the master and let the worker
+# run on the wall clock. The engine answers this as a clock command with no
+# master_sample (mode 'wall').
+sub video_engine_clock_clear {
+	return video_engine_command({ cmd => 'video', action => 'clock' });
+}
+
 sub video_engine_stop {
 	return video_engine_command({ cmd => 'video', action => 'stop' });
 }

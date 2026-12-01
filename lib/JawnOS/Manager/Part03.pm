@@ -152,11 +152,14 @@ sub native_thumb_png {
 }
 
 sub run_thumb_command {
-	my ($command) = @_;
+	my ($command, $timeout) = @_;
+	# A caller that must not hold a request can pass a shorter bound; the default
+	# stays the twenty seconds the decode has always been given.
+	$timeout = 20 unless defined $timeout && $timeout =~ /^\d+$/ && $timeout > 0;
 	my $out = '';
 	eval {
 		local $SIG{ALRM} = sub { die "thumbnail command timed out\n" };
-		alarm 20;
+		alarm $timeout;
 		$out = `$command`;
 		alarm 0;
 	};

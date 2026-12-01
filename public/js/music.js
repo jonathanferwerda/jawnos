@@ -7099,6 +7099,12 @@ var MUSIC_MSE_LAYOUT_ATTRS = ['theatre_mode'];
 // duplicate, or the anchor's own park) is not a new engine seek.
 var MUSIC_MSE_SEEK_EPSILON = 0.1;
 
+// A stream that never delivers a fragment must not keep the sound held for
+// ever: if the engine's hold is not released in this long, the overlay gives up
+// and the ordinary player resumes the sound. A healthy stream anchors well
+// inside a second; this is only the safety net.
+var MUSIC_MSE_HOLD_LIMIT_MS = 5000;
+
 // addSourceBuffer wants a full MIME type, not the bare codec the route names.
 // A bare avc1.42C01F is refused as unsupported even though the MIME probe says
 // the browser can decode it.
@@ -7121,7 +7127,10 @@ var music_video_mse = {
 	// `seek_target` is the time of the seek the engine is working on (or the
 	// time the picture is anchored at); a repeat inside MUSIC_MSE_SEEK_EPSILON
 	// is the same seek, never a second one.
-	anchor_time: 0, seek_target: null
+	anchor_time: 0, seek_target: null,
+	// The one-shot hold watchdog: armed when a stream reply holds the sound,
+	// cleared on the anchor, a stop, or a fresh source.
+	hold_timer: null
 };
 
 function musicVideoMseSupported() {
@@ -7439,6 +7448,27 @@ function musicVideoMseAnchorIfReady() {
 	}
 }
 
+// Arm the one-shot hold watchdog. A stream reply that holds the sound starts
+// it; the anchor, a stop or a fresh source clears it. If it fires while the
+// picture is still held and not anchored, the overlay gives up so the original
+// element resumes the sound. This is only the safety net; the route's clock
+// clear is what releases a healthy stream inside a second.
+function musicVideoMseHoldWatch() {
+	var m = music_video_mse;
+	musicVideoMseHoldCancel();
+	if (!m.active || !m.held || m.anchored) { return; }
+	m.hold_timer = setTimeout(function() {
+		m.hold_timer = null;
+		if (m.active && m.held && !m.anchored) { musicVideoMseStop(); }
+	}, MUSIC_MSE_HOLD_LIMIT_MS);
+}
+function musicVideoMseHoldCancel() {
+	var m = music_video_mse;
+	if (m.hold_timer == null) { return; }
+	try { clearTimeout(m.hold_timer); } catch (e) {}
+	m.hold_timer = null;
+}
+
 // Release the held sound and the decoded picture together at the stream start.
 // This runs once per stream, after the first fragment has decoded; the engine
 // owns the clock at that instant, so the constant encoder/fragment lead is
@@ -7449,6 +7479,7 @@ function musicVideoMseAnchor() {
 	if (!m.active || !m.overlay || !v || m.anchored) { return; }
 	m.anchored = true;
 	m.held = false;
+	musicVideoMseHoldCancel();
 	var t = musicVideoMseStartTime();
 	m.anchor_time = t;
 	// The engine's run now sits at the buffered start; a delayed `seeked` from
@@ -7500,6 +7531,7 @@ function musicVideoMseControl(action, extra) {
 
 function musicVideoMseResetSource() {
 	var m = music_video_mse;
+	musicVideoMseHoldCancel();
 	m.queue = [];
 	m.stream = '';
 	// A replaced source has no frame yet; hide the black dress again until the
@@ -7611,6 +7643,7 @@ function musicVideoMseMessage(raw) {
 		m.resume = !!(v && !v.paused && !v.ended);
 		m.held = m.resume;
 		if (v) { try { v.pause(); } catch (e) {} }
+		musicVideoMseHoldWatch();
 		musicVideoMseOpenSource(d.codec || MUSIC_MSE_CODEC);
 		return;
 	}
@@ -7712,6 +7745,7 @@ function musicVideoMseStop() {
 	var m = music_video_mse;
 	if (!m) { return; }
 	m.active = false;
+	musicVideoMseHoldCancel();
 	m.revealed = false;
 	m.reveal_requested = false;
 	// A stream that failed while the sound was held must not leave it paused.

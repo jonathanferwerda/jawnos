@@ -2,13 +2,15 @@
 # covers:    the Music MSE websocket: an unapproved session is refused, a
 #            non-media file is refused with the source helper's sentence, the
 #            engine is checked for a stale stream or a busy program, the plan /
-#            seek / start order and the stream-sink status poll, the stream reply
-#            and the raw binary relay, an in-place seek that keeps the run and
-#            the relay (no re-dial), a close that stops the
-#            engine, a busy engine that is left alone, a stale stream run that is
-#            replaced, and a missing engine that answers with a sentence. The
-#            engine is a fake Unix socket and the sink is a fake TCP listener;
-#            no jawn-video binary is required.
+#            seek / start order and the stream-sink status poll, the clock clear
+#            that releases a nonzero start's pinned master (and the absence of a
+#            seek for a zero start), the recurring clear after an in-place seek
+#            that stops on the next fragment, the stream reply and the raw binary
+#            relay, an in-place seek that keeps the run and the relay (no re-dial),
+#            a close that stops the engine, a busy engine that is left alone, a stale
+#            stream run that is replaced, and a missing engine that answers with a
+#            sentence. The engine is a fake Unix socket and the sink is a fake TCP
+#            listener; no jawn-video binary is required.
 
 use strict;
 use warnings;
@@ -245,6 +247,7 @@ sub start_engine {
 			}
 			elsif ($action eq 'plan') { $reply = { ok => 1 } }
 			elsif ($action eq 'seek')  { $reply = { ok => 1 } }
+			elsif ($action eq 'clock') { $reply = { ok => 1 } }
 			elsif ($action eq 'start') { $running = 1; $reply = { ok => 1, running => 1 } }
 			elsif ($action eq 'stop')  { $running = 0; $reply = { ok => 1, running => 0 } }
 			else { $reply = { ok => 0, error => 'unknown action' } }
@@ -369,8 +372,10 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 
 	my @requests = engine_requests($log);
 	is_deeply([ map { $_->{'action'} } @requests ],
-		[qw(status plan seek start status)],
-		'the engine is asked status, plan, seek, start, then status for the port');
+		[qw(status plan seek start status clock)],
+		'the engine is asked status, plan, seek, start, status for the port, then a clock clear at relay open');
+	ok(scalar(grep { ($_->{'action'} // '') eq 'clock' } @requests),
+		'a nonzero start clears the pinned master once the relay opens');
 	my ($plan) = grep { ($_->{'action'} // '') eq 'plan' } @requests;
 	is_deeply($plan->{'plan'}{'source'}, { kind => 'ffmpeg', path => $video_abs },
 		'the plan names the Music file by its resolved path');
@@ -395,6 +400,7 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	# --- a seek keeps the run and the relay, and sends a new stream reply ---
 	{
 		my $before = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+		my $actions_before = scalar(engine_actions($log));
 		$c->{'handlers'}{'text'}->($c, encode_json({
 			type => 'control', action => 'seek', time => 30,
 		}));
@@ -406,9 +412,12 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		is($now[-1]{'start'}, 30, 'with the new playhead');
 
 		my @actions = engine_actions($log);
-		is_deeply([ @actions[5 .. 5] ],
-			[qw(seek)],
-			'a seek seeks the running worker in place, with no status poll, stop or replan');
+		my @after = @actions[$actions_before .. $#actions];
+		ok(scalar(grep { $_ eq 'seek' } @after),
+			'a seek seeks the running worker in place');
+		ok(!scalar(grep { $_ eq 'plan' || $_ eq 'stop' || $_ eq 'status' } @after),
+			'with no status poll, stop or replan');
+		is($after[1] // '', 'clock', 'a clock clear follows the seek at once');
 		my @seeks = grep { ($_->{'action'} // '') eq 'seek' } engine_requests($log);
 		is($seeks[-1]{'master_sample'}, 1440000, 'the in-place seek goes to int(30 * 48000)');
 
@@ -417,17 +426,69 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		# carries the new fragment.
 		my $select = IO::Select->new($listener);
 		is(scalar(@{[ $select->can_read(0.2) ]}), 0, 'the live relay is kept, not re-dialled');
+		# The seek's clock clears repeat until the relay reads the new fragment;
+		# pump the loop so the recurring clear fires, then prove the read stops it.
+		my $clocks = sub { scalar(grep { ($_->{'action'} // '') eq 'clock' } engine_requests($log)) };
+		my $clocks_before = $clocks->();
+		pump_until(sub { $clocks->() > $clocks_before }, 0.6);
+		cmp_ok($clocks->(), '>', $clocks_before,
+			'the clock clear repeats while the new fragment is pending');
+
 		if ($conn) {
 			print {$conn} "fmp4-chunk-two";
 			ok(pump_until(sub { scalar(sent_binaries($c)) >= 2 }), 'the same connection relays the new stream');
 			my @binaries = sent_binaries($c);
 			is($binaries[1]{'binary'}, 'fmp4-chunk-two', 'the same connection carries the new bytes');
+			# The first new bytes stop the burst; drive one timer so the loop
+			# returns, and prove the recurring clear did not fire again.
+			my $clocks_at_read = $clocks->();
+			my $sentinel = 0;
+			Mojo::IOLoop->timer(0.3 => sub { $sentinel = 1 });
+			pump_until(sub { $sentinel }, 1);
+			is($clocks->(), $clocks_at_read, 'the first new fragment stops the recurring clock clears');
 		}
 	}
 
 	# --- close stops the engine this route started -------------------------
 	$c->{'handlers'}{'finish'}->($c);
 	is((engine_actions($log))[-1], 'stop', 'leaving stops the engine this route started');
+}
+
+# --- a zero start keeps the wall clock: no seek, and plan before start -------
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'hello', file => $video, time => 0, playing => 1,
+		rate => 1, width => 1280, height => 720, fps => 24,
+		quality => '720p', enhance => {},
+	}));
+
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'a zero start still announces its stream');
+
+	my @actions = engine_actions($log);
+	is_deeply(\@actions, [qw(status plan start status clock)],
+		'a zero start plans, starts and clears the clock, with no seek');
+	ok(!scalar(grep { $_ eq 'seek' } @actions), 'a fresh start at zero sends no seek');
+	my ($plan_at, $start_at) = (-1, -1);
+	for (my $i = 0; $i < @actions; $i++) {
+		$plan_at = $i if $actions[$i] eq 'plan';
+		$start_at = $i if $actions[$i] eq 'start';
+	}
+	cmp_ok($plan_at, '<', $start_at, 'the plan precedes the start');
+
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+	$c->{'handlers'}{'finish'}->($c);
+	is((engine_actions($log))[-1], 'stop', 'a zero start still stops the engine on leave');
 }
 
 # --- a busy engine is refused, never stopped ---------------------------------
@@ -467,8 +528,8 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	}), 'the replacement stream replies');
 
 	is_deeply([ engine_actions($log) ],
-		[qw(status stop plan seek start status)],
-		'a stale stream run is stopped before the replacement is planned');
+		[qw(status stop plan seek start status clock)],
+		'a stale stream run is stopped before the replacement is planned, then the clock clears');
 
 	my $conn = accept_stream($listener);
 	if ($conn) {

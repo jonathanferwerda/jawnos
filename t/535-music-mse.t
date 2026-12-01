@@ -107,6 +107,16 @@ like($mse, qr/try \{ m\.overlay\.pause\(\); \}/, 'pause is mirrored');
 like($mse, qr/try \{ v\.play\(\); \}/, 'the held sound is released with the picture');
 like($mse, qr/musicVideoMseSync\(true\)/, 'a reset syncs directly');
 
+# --- the hold watchdog is a safety net -------------------------------------
+like($mse, qr/MUSIC_MSE_HOLD_LIMIT_MS = 5000/, 'the hold watchdog limit is 5 s');
+like($mse, qr/function musicVideoMseHoldWatch\(\)/, 'a hold watchdog is defined');
+like($mse, qr/function musicVideoMseHoldCancel\(\)/, 'and it can be cancelled');
+like($mse, qr/m\.hold_timer = setTimeout\(function\(\) \{/, 'the watchdog is a one-shot timer');
+like($mse, qr/if \(m\.active && m\.held && !m\.anchored\) \{ musicVideoMseStop\(\); \}/,
+	'it falls back to the ordinary player when the hold never clears');
+like($mse, qr/musicVideoMseHoldWatch\(\);/, 'a held stream reply arms the watchdog');
+like($mse, qr/musicVideoMseHoldCancel\(\);/, 'an anchor, a stop or a fresh source cancels it');
+
 # --- seek and fallback ------------------------------------------------------
 like($mse, qr/function musicVideoMseSeek\(\)/, 'the seek has one entry point');
 like($mse, qr/h\.seeking = function\(\) \{/,
@@ -785,6 +795,28 @@ window.MediaSource = null;
 musicVideoMseStart();
 is(sockets.length, before, 'without MediaSource nothing starts');
 window.MediaSource = realMS;
+
+// --- hold watchdog: a stream with no fragment falls back -------------------
+// No fragment ever arrives, so the engine's hold is never released. The
+// watchdog is a one-shot timer; fake timers let us fire it deterministically.
+var fakeTimers = [];
+var realSetTimeout = setTimeout;
+var realClearTimeout = clearTimeout;
+setTimeout = function(fn, ms) { fakeTimers.push({ fn: fn, ms: ms, cancelled: false }); return fakeTimers.length - 1; };
+clearTimeout = function(id) { if (id != null && fakeTimers[id]) { fakeTimers[id].cancelled = true; } };
+MUSIC_MSE_HOLD_LIMIT_MS = 7;
+var holdRun = mseStartAt(7);
+ok(music_video_mse.held, 'a stream reply holds the sound before a frame');
+var holdId = music_video_mse.hold_timer;
+ok(holdId != null, 'a held stream arms the hold watchdog');
+ok(fakeTimers[holdId] && fakeTimers[holdId].ms === MUSIC_MSE_HOLD_LIMIT_MS, 'the watchdog waits the hold limit');
+ok(music_video_mse.active, 'the overlay is active while the sound is held');
+ok(v.paused, 'the sound is paused while held');
+fakeTimers[holdId].fn();
+ok(!music_video_mse.active, 'with no fragment the watchdog falls back');
+ok(!v.paused, 'the original sound resumes after the watchdog');
+setTimeout = realSetTimeout;
+clearTimeout = realClearTimeout;
 
 // --- teardown removes the observer and the overlay -----------------------
 var finalRun = mseStartAt(3);
