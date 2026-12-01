@@ -247,37 +247,53 @@ sub dingaling_is_news($c, $visitor, $authentication, $peer_call) {
 # row with no pinned key, is still news.
 sub dingaling_known_machine($c, $visitor) {
 	$visitor = '' unless defined $visitor;
+	# The durable identity of a machine is its signatorial, not the address it
+	# happens to hold today: a tailnet or LAN address changes, and two machines
+	# can hold one address at different times. A relay names the machine that
+	# sent it (source_signatorial, and relay_from on a flood); a peer session
+	# names its signer. If the request names a machine, that name decides: an
+	# enrolled row places it even when the address its row last pinned is stale,
+	# and a name no row knows is a stranger whatever address it arrives from.
+	my $named = 0;
+	if ($c) {
+		# A peer session was authenticated when it was minted; an expired
+		# warranty is not the machine becoming a stranger.
+		if (($c->session('peer') || '') eq '1') {
+			my $sig = $c->session('peer_signatorial') || '';
+			if (length $sig) {
+				$named = 1;
+				my $self = eval { &subs::db_select('remote_machines', undef, { signatorial => $sig })->hash };
+				return 1 if $self;
+			}
+		}
+		# Read each in scalar context: a repeated param would answer a list here,
+		# and the loop would then be fed somebody else's extra values.
+		my $source_sig = $c->param('source_signatorial');
+		my $relay_from_sig = $c->param('relay_from');
+		foreach my $sig ( $source_sig, $relay_from_sig ) {
+			next unless defined $sig && !ref $sig && length $sig;
+			$named = 1;
+			# A signatorial is a hex name, never a path or a display name.
+			next unless $sig =~ /^[0-9a-f]{16,64}$/i;
+			# peer_roster_row resolves a direct row or a hub mirror copy, and
+			# carries the key a restore or an older sync left off the row. The
+			# signatorial is the identity here; the pinned key is what auth uses,
+			# and the Dingaling is only an alert - a row that lost its key still
+			# names the machine, and ringing the house for it is the false
+			# positive this test removes.
+			my $row = eval { &subs::peer_roster_row($sig) };
+			return 1 if $row;
+		}
+	}
+	# A named caller is answered by that name alone. Falling back to the address
+	# here would suppress the ding for a stranger that named itself but happens
+	# to hold an enrolled machine's old address - the very reuse the signatorial
+	# test exists to avoid.
+	return 0 if $named;
 	return 0 unless length $visitor;
-	# A peer session was authenticated when it was minted; an expired warranty
-	# is not the machine becoming a stranger.
-	if ($c && ($c->session('peer') || '') eq '1') {
-		my $sig = $c->session('peer_signatorial') || '';
-		if (length $sig) {
-			my $self = eval { &subs::db_select('remote_machines', undef, { signatorial => $sig })->hash };
-			return 1 if $self;
-		}
-	}
-	my $rows = eval { &subs::db_select('remote_machines')->hashes } || [];
-	foreach my $rm ( @{$rows} ) {
-		# A row with no pinned key is a name the house has not enrolled, so its
-		# address proves nothing.
-		next unless length($rm->{'pubkey'} || '');
-		return 1 if ($rm->{'ip'} || '') eq $visitor;
-		return 1 if ($rm->{'tailnet_ip'} || '') eq $visitor;
-		return 1 if ($rm->{'manager_file'} || '') eq $visitor;
-		# The handshake carries every interface the peer last reported. Read the
-		# row's own ip/ip6 only: a gateway or broadcast address in the same blob
-		# belongs to the network, not to the machine that sent the request.
-		next unless $rm->{'network'};
-		my $nets = eval { decode_json $rm->{'network'} } || {};
-		next unless ref $nets eq 'HASH';
-		foreach my $nic ( values %{$nets} ) {
-			next unless ref $nic eq 'HASH';
-			return 1 if ($nic->{'ip'} || '') eq $visitor;
-			return 1 if ($nic->{'ip6'} || '') eq $visitor;
-		}
-	}
-	return 0;
+	# A request that names no machine (a browser, a legacy caller) still gets the
+	# old answer: the roster row that pins the address or durable name it offers.
+	return &subs::peer_machine_for_address($visitor) ? 1 : 0;
 }
 
 sub authentication_passer($c) {
@@ -474,6 +490,11 @@ sub authentication_passer($c) {
 				&subs::db_query('delete from cache where context=? and uuid=?', 'dingaling', $visitor);
 				&subs::db_query('insert into cache (uuid, context, app, server_time, timestamp) values (?,?,?,?,?)', $visitor, 'dingaling', '__president', $now, $now);
 			}
+			# Name it on the machine that rings: the notification carries the
+			# visitor and the path, but only each host's own log can say *this*
+			# machine is the one minting them - the fact that finally finds a
+			# peer every other host already suppresses.
+			$log->info('dingaling from ' . $visitor . ' ' . $string . ' auth=' . ($authentication || '-')) if $log;
 			&notification_sender({ app => 'customs', role => 'citizen', type => 'authentication', title => 'Dingaling', message => $visitor . ' ' . $string, image => "/images/make believe/lock.png" },$dob);
 		}
 	}

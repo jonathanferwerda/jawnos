@@ -21,11 +21,15 @@ use Test::More;
 use JawnOSTest;
 
 require(root() . '/lib/JawnOS/Manager/Part33.pm');
+# The address test lives in the domain layer now, next to peer_roster_row_in,
+# so the Dingaling and the peer gate read one roster. Loaded directly here so
+# the mocked db_select below is the only source it sees.
+require(root() . '/lib/JawnOS/Domain/Crypt.pm');
 
 package FakeController;
 sub new {
 	my ($class, %args) = @_;
-	return bless { stash => $args{'stash'} || {}, session => $args{'session'} || {} }, $class;
+	return bless { stash => $args{'stash'} || {}, session => $args{'session'} || {}, params => $args{'params'} || {} }, $class;
 }
 sub stash {
 	my ($self, $key, $value) = @_;
@@ -36,6 +40,11 @@ sub session {
 	my ($self, $key, $value) = @_;
 	$self->{'session'}->{$key} = $value if @_ > 2;
 	return $self->{'session'}->{$key};
+}
+sub param {
+	my ($self, $key, $value) = @_;
+	$self->{'params'}->{$key} = $value if @_ > 2;
+	return $self->{'params'}->{$key};
 }
 # A query standing in for subs::db_select: hashes for a roster read and hash
 # for the one-row peer-session lookup.
@@ -80,6 +89,27 @@ my $roster = [
 	{ uuid => 'keyless-uuid', signatorial => 'keyless-sig',
 		ip => '192.168.1.50', tailnet_ip => '', manager_file => 'keyless',
 		pubkey => '', network => '{"eth0":{"ip":"192.168.1.50"}}' },
+	# The hub is how a non-hub peer learns a machine it has no direct row for:
+	# those `mirrors` entries are candidates too, and they carry the key a
+	# direct row may have lost. A relay from either must not ring the house.
+	{ uuid => 'hub-uuid', signatorial => 'hub-sig',
+		ip => '100.64.0.2', tailnet_ip => '100.64.0.2', pubkey => 'PEM',
+		manager => 'https://100.64.0.2:45545/manager',
+		mirrors => '[{"signatorial":"mirror-sig","hostname":"Mirror","ip":"100.64.0.42","tailnet_ip":"100.64.0.42","pubkey":"PEM"},{"signatorial":"lost-key-sig","hostname":"LostKey","pubkey":"PEM"}]' },
+	# A direct row a restore or an older sync left without its key; the hub's
+	# mirror copy still carries it, so the address it pins still places it.
+	{ uuid => 'lost-key-uuid', signatorial => 'lost-key-sig',
+		ip => '100.64.0.43', tailnet_ip => '', pubkey => '',
+		manager => 'https://lostkey.example:3000/manager',
+		network => '{"eth0":{"ip":"100.64.0.43"}}' },
+	# A row with a real (hex) signatorial, for the relay-name tests: the gate
+	# only trusts a param that looks like a signatorial.
+	{ uuid => 'relay-uuid', signatorial => 'a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8',
+		ip => '203.0.113.200', tailnet_ip => '203.0.113.200', pubkey => 'PEM' },
+	# A named machine whose row lost its key still names itself by signatorial;
+	# the alert is advisory, and auth still refuses it.
+	{ uuid => 'named-keyless-uuid', signatorial => 'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3',
+		ip => '203.0.113.201', pubkey => '' },
 ];
 {
 	no warnings 'redefine';
@@ -106,6 +136,34 @@ my $roster = [
 	ok(!Manager::dingaling_known_machine($bare, '192.168.1.1'), 'a gateway in that blob does not');
 	ok(!Manager::dingaling_known_machine($bare, '192.168.1.50'), 'a row with no pinned key proves nothing');
 	ok(!Manager::dingaling_known_machine($bare, '203.0.113.9'), 'an address no row knows is still a stranger');
+	ok(Manager::dingaling_known_machine($bare, '100.64.0.42'),
+		'a machine only the hub\'s mirrors blob names is placed by its address');
+	ok(Manager::dingaling_known_machine($bare, '100.64.0.43'),
+		'a direct row whose key a mirror copy still carries is not a stranger');
+	ok(Manager::dingaling_known_machine($bare, 'lostkey.example'),
+		'the host of a manager URL places the machine');
+	ok(Manager::dingaling_known_machine($bare, '::ffff:100.64.0.1'),
+		'an IPv4-mapped IPv6 address is the same machine');
+
+	# The stable identity is the signatorial, not the address. A relay that
+	# names itself is placed by that name even when the address it arrives from
+	# is unknown or has changed; a name no row knows is a stranger even when it
+	# arrives from an address an enrolled row pins.
+	my $relay_named = FakeController->new(params => { source_signatorial => 'a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8' });
+	ok(Manager::dingaling_known_machine($relay_named, '203.0.113.77'),
+		'a relay naming an enrolled signatorial is placed from a changed address');
+	my $relay_from = FakeController->new(params => { relay_from => 'a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8' });
+	ok(Manager::dingaling_known_machine($relay_from, '203.0.113.78'),
+		'and relay_from names the same machine');
+	my $relay_unknown = FakeController->new(params => { source_signatorial => 'deadbeefdeadbeefdeadbeefdeadbeef' });
+	ok(!Manager::dingaling_known_machine($relay_unknown, '192.168.1.147'),
+		'a name no row knows is a stranger even from an enrolled address');
+	my $relay_bad_name = FakeController->new(params => { source_signatorial => 'not-a-signatorial' });
+	ok(!Manager::dingaling_known_machine($relay_bad_name, '192.168.1.147'),
+		'a name claim that is not a signatorial is not rescued by its address');
+	my $relay_keyless = FakeController->new(params => { source_signatorial => 'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3' });
+	ok(Manager::dingaling_known_machine($relay_keyless, '203.0.113.99'),
+		'a named machine is placed even when its row lost the key');
 }
 
 # The gate has to answer with the proof, not only with the cookie, and place a
@@ -119,5 +177,13 @@ like($source, qr/my \$peer_call = \$c->stash\('peer_verified_key'\) \|\| \(\$app
 	'the Dingaling branch reads the peer proof');
 like($source, qr/if \(&dingaling_is_news\(\$c, \$visitor, \$authentication, \$peer_call\)\s*\n\s*&& !&dingaling_known_machine\(\$c, \$visitor\)\)/,
 	'and places a known roster machine before ringing');
+like($source, qr/return &subs::peer_machine_for_address\(\$visitor\) \? 1 : 0;/,
+	'and places an unnamed caller by the address it offers');
+like($source, qr/foreach my \$sig \( \$source_sig, \$relay_from_sig \)/,
+	'and decides a named relay by its signatorial, not its address');
+like($source, qr/return 0 if \$named;/,
+	'so an unknown name is not rescued by an address an enrolled row pins');
+like($source, qr/\$log->info\('dingaling from '/,
+	'the minting machine names the visitor and path in its own log');
 
 done_testing();

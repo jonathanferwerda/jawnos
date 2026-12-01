@@ -480,6 +480,22 @@ sub peer_row_for_request {
 			$c->stash('peer_verified_key' => $peer_key) if $peer_key;
 		}
 	}
+	# A relay names the machine that sent it. The name locates the row; the
+	# signature is still the proof, so verify it against that row rather than
+	# trusting the name alone. This is the same test studio_remote_peer_ok makes.
+	# A row with no pinned key is not proof on this rail: first-contact pinning
+	# is for enrolment, never for a privileged action, so the key must already
+	# be on the row.
+	if (!$peer_key) {
+		my $name = $c->param('source_signatorial');
+		if (defined $name && !ref $name && $name =~ /^[0-9a-f]{16,64}$/i) {
+			my $row = eval { &subs::peer_roster_row($name) };
+			if ($row && length($row->{'pubkey'} || '') && &subs::peer_verify($c, $row)) {
+				$peer_key = $row->{'uuid'} || $row->{'signatorial'};
+				$c->stash('peer_verified_key' => $peer_key) if $peer_key;
+			}
+		}
+	}
 	return undef unless $peer_key;
 	return &subs::db_select('remote_machines', undef, { uuid => $peer_key })->hash
 		|| &subs::db_select('remote_machines', undef, { signatorial => $peer_key })->hash;
@@ -488,7 +504,19 @@ sub peer_row_for_request {
 sub peer_action_gate {
 	my ($c, $action) = @_;
 	my $rm = &peer_row_for_request($c);
-	return 1 unless $rm;
+	unless ($rm) {
+		# A request that arrived on the relay but proved no peer is not this
+		# machine's own press. A local press carries no relay marker; a relay
+		# always does, so refuse the unproved one instead of running it as local.
+		# Before this, an unverifiable relay fell through here as a "local"
+		# caller and ran the action it could not prove. remote_uuid is not here:
+		# the browser also uses it to view another machine, so it is a target.
+		foreach my $key (qw(relay_id remoted dissemination source_signatorial relay_from)) {
+			my $value = $c->param($key);
+			return 0 if defined $value && !ref $value && length $value;
+		}
+		return 1;
+	}
 	my $need = &subs::peer_action_scope($action) || 'resident';
 	return &subs::peer_allows($c, $rm, $need) ? 1 : 0;
 }

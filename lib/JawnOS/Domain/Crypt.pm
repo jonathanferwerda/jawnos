@@ -639,6 +639,80 @@ sub peer_roster_row {
 	return &peer_roster_row_in($signatorial, $rows);
 }
 
+# Place a connection address on the roster: the direct row, or a machine the
+# hub listed in another row's `mirrors` blob, that pins it. This is the roster
+# evidence the peer gate already trusts (a pinned key, direct or inherited from
+# the hub's copy), applied to an address instead of a signatorial. A relay that
+# arrives without its signature - a stale relay cookie, an app poll, a tunnel
+# that dropped the headers - is still the house's own machine, and must not read
+# as a stranger at the door. It proves nothing and grants nothing: the Dingaling
+# is only an alert, and auth stays with peer_verify/peer_allows.
+#
+# A row pins its best route (ip), its tailnet address, its advertised name
+# (fqdn/manager_file), the host of its manager URL, and every interface in its
+# handshake blob. An IPv4-mapped IPv6 address (::ffff:1.2.3.4) is the same
+# machine as 1.2.3.4. A row with no pinned key proves nothing unless a mirror
+# copy carries the key a restore or an older sync left off the row - the same
+# inheritance peer_roster_row_in already does for a signatorial.
+sub peer_machine_for_address {
+	my ($address) = @_;
+	my $norm = sub {
+		my $v = shift;
+		return '' unless defined $v && length $v;
+		$v =~ s/^\s+|\s+$//g;
+		$v =~ s/^::ffff://i;
+		return lc $v;
+	};
+	my $want = $norm->($address);
+	return undef unless length $want;
+	my $rows = eval { &db_select('remote_machines')->hashes } || [];
+	return undef unless ref $rows eq 'ARRAY';
+	# The hub's mirror copies are candidates in their own right, and they also
+	# carry the key a direct row can lose.
+	my (@candidates, %mirror_key);
+	foreach my $rm ( @{$rows} ) {
+		next unless ref $rm eq 'HASH';
+		push @candidates, $rm;
+		next unless $rm->{'mirrors'};
+		my $list = eval { decode_json $rm->{'mirrors'} } || [];
+		next unless ref $list eq 'ARRAY';
+		foreach my $mirror ( @{$list} ) {
+			next unless ref $mirror eq 'HASH';
+			my $sig = $mirror->{'signatorial'} || '';
+			$mirror_key{$sig} = $mirror->{'pubkey'}
+				if length($sig) && length($mirror->{'pubkey'} || '');
+			push @candidates, $mirror;
+		}
+	}
+	my $forms = sub {
+		my $rm = shift;
+		my @out = ( $rm->{'ip'}, $rm->{'tailnet_ip'}, $rm->{'fqdn'}, $rm->{'manager_file'} );
+		foreach my $url ( $rm->{'manager'}, $rm->{'tailnet_manager'} ) {
+			next unless defined $url && length $url;
+			push @out, $1 if $url =~ m{^[a-z][a-z0-9+.\-]*://([^/:]+)}i;
+		}
+		if ($rm->{'network'}) {
+			my $nets = eval { decode_json $rm->{'network'} } || {};
+			if (ref $nets eq 'HASH') {
+				foreach my $nic ( values %{$nets} ) {
+					next unless ref $nic eq 'HASH';
+					push @out, $nic->{'ip'}, $nic->{'ip6'};
+				}
+			}
+		}
+		return map { $norm->($_) } grep { defined $_ && length $_ } @out;
+	};
+	foreach my $rm ( @candidates ) {
+		my $key = $rm->{'pubkey'} || '';
+		$key = $mirror_key{ $rm->{'signatorial'} || '' } || '' unless length $key;
+		next unless length $key;
+		foreach my $form ( $forms->($rm) ) {
+			return $rm if length($form) && $form eq $want;
+		}
+	}
+	return undef;
+}
+
 # A login must prove the name it claims. peer_verify's unsigned path exists for
 # a keyless row's first contact; a session that names a machine already on the
 # roster is never allowed to use it.
