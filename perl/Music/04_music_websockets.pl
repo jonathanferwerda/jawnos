@@ -389,6 +389,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		gen     => 0,
 	};
 
+	# The clock clears after an in-place seek are a short burst; they are defined
+	# below, after the relay helpers that use them.
+	my ($stop_clears, $schedule_clears);
+
 	# One text frame out. Nothing is sent after a close, so a late timer or a
 	# loopback read cannot land on a socket the browser has left.
 	my $reply = sub {
@@ -413,6 +417,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	};
 
 	my $close_stream = sub {
+		$stop_clears->() if $stop_clears;
 		if (my $stream = $st->{'stream'}) {
 			$st->{'stream'} = undef;
 			eval { $stream->close; };
@@ -449,6 +454,32 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$refuse->($sentence);
 	};
 
+	# The worker applies a seek at the top of its next loop, so a clock clear
+	# sent before that is overwritten by the seek's own master_sample. Clear now
+	# and keep clearing every 0.2 s until the relay reads the seek's new fragment
+	# (or two seconds pass), then stop. A clear that fails is ignored.
+	$stop_clears = sub {
+		if (my $id = delete $st->{'clear_timer'}) {
+			eval { Mojo::IOLoop->remove($id); };
+		}
+	};
+	$schedule_clears = sub {
+		my ($gen) = @_;
+		$stop_clears->();
+		$st->{'clear_left'} = 10;
+		my $tick;
+		$tick = sub {
+			$st->{'clear_timer'} = undef;
+			return if $st->{'closed'} || $gen != $st->{'gen'};
+			return unless ($st->{'clear_left'} // 0) > 0;
+			$st->{'clear_left'}--;
+			eval { &JawnOS::Video::Engine::video_engine_clock_clear(); };
+			$st->{'clear_timer'} = Mojo::IOLoop->timer(0.2 => $tick)
+				if $st->{'clear_left'} > 0 && !$st->{'closed'} && $gen == $st->{'gen'};
+		};
+		$st->{'clear_timer'} = Mojo::IOLoop->timer(0.2 => $tick);
+	};
+
 	my ($open_stream, $poll_stream, $begin);
 
 	# One dial, one raw relay. The worker is single-threaded, so the loopback is
@@ -473,10 +504,15 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				return;
 			}
 			$st->{'stream'} = $stream;
+			# A legitimate hold must not let the loopback's idle timeout close the
+			# relay at 15 s; the browser watchdog is what gives up on a hold.
+			eval { $stream->timeout(0); };
 			$stream->on(read => sub {
 				my ($stream, $bytes) = @_;
 				return unless $st->{'stream'} && $st->{'stream'} == $stream;
 				return if $st->{'closed'};
+				# A fresh fragment means the seek's clears reached the worker.
+				$stop_clears->();
 				# A viewer that cannot keep up must not buffer the whole stream.
 				return if length($c->tx->{write} // '') > 8 * 1024 * 1024;
 				eval { $c->tx->send({binary => $bytes}); };
@@ -490,6 +526,11 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				$stop_engine->();
 				eval { $c->finish; };
 			});
+			# The plan or seek may have pinned the audio master. This stream has no
+			# transport publishing samples, so clear it now that the relay is up; a
+			# failed reply is ignored.
+			eval { &JawnOS::Video::Engine::video_engine_clock_clear(); }
+				if !$st->{'closed'} && $gen == $st->{'gen'};
 			$announce_stream->() if $announce;
 		});
 	};
@@ -527,6 +568,11 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$announce_stream->() if $kept;
 		my $seek = &JawnOS::Video::Engine::video_engine_seek(int($time * 48000), 48000);
 		return 0 unless ref $seek eq 'HASH' && $seek->{'ok'};
+		# Clear now and keep clearing until the worker has taken the seek and the
+		# relay has read its new fragment; the seek pins the master, and a single
+		# clear sent before the worker's loop would be overwritten.
+		eval { &JawnOS::Video::Engine::video_engine_clock_clear(); };
+		$schedule_clears->($gen);
 		$open_stream->($gen, $st->{'port'}, 1) unless $kept;
 		return 1;
 	};
@@ -550,10 +596,16 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$fail->($planned->{'error'})
 			unless ref $planned eq 'HASH' && $planned->{'ok'};
 		return if $st->{'closed'} || $gen != $st->{'gen'};
-		my $seek = &JawnOS::Video::Engine::video_engine_seek(int($time * 48000), 48000);
-		$fail->($seek->{'error'})
-			unless ref $seek eq 'HASH' && $seek->{'ok'};
-		return if $st->{'closed'} || $gen != $st->{'gen'};
+		# A fresh start at zero must stay on the wall clock: a seek pins the
+		# worker's audio master, and with no transport publishing samples that
+		# master never advances, so every frame after the first would be held.
+		# Only a nonzero start seeks.
+		if ($time > 0) {
+			my $seek = &JawnOS::Video::Engine::video_engine_seek(int($time * 48000), 48000);
+			$fail->($seek->{'error'})
+				unless ref $seek eq 'HASH' && $seek->{'ok'};
+			return if $st->{'closed'} || $gen != $st->{'gen'};
+		}
 		my $started = &JawnOS::Video::Engine::video_engine_start();
 		$fail->($started->{'error'})
 			unless ref $started eq 'HASH' && $started->{'ok'};
@@ -882,6 +934,9 @@ sub studio_video_source_video_name {
 	return 0 unless defined $path && !ref $path && length $path;
 	my $base = $path;
 	$base =~ s{.*/}{}s;
+	# A sealed file is still the media it wraps: a single trailing .enc is not
+	# part of its name, so x.webm.enc is named a video exactly as x.webm is.
+	$base =~ s/\.enc\z//i;
 	return 0 unless $base =~ /\.([A-Za-z0-9]+)\z/;
 	return $studio_video_source_ext{ lc $1 } ? 1 : 0;
 }
@@ -899,6 +954,12 @@ sub studio_video_source_file {
 		if $path =~ m{(?:\A|/)\.\.(?:/|\z)};
 	return ('the video source is not a video file', undef)
 		unless studio_video_source_video_name($path);
+	# A sealed file's bytes are not what ffmpeg reads: the container has to be
+	# opened first, which the engine cannot do yet. Say so plainly rather than
+	# hand it a path it will fail on, or call it "not a video file" when the
+	# name says it plainly is one.
+	return ('the video is sealed; the engine cannot read it yet', undef)
+		if $path =~ /\.enc\z/i;
 	return ('the video source file does not exist', undef)
 		unless -e $path && -f $path;
 	return ('the video source file cannot be read', undef)

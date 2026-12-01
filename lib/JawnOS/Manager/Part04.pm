@@ -59,6 +59,45 @@ use IPC::Open2 qw(open2);
 
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
 
+# A video poster is the one thumbnail that costs an ffmpeg decode, and a 1 GB
+# video can outlast the browser. The Music shelf asks for one per card and the
+# browser opens several at once, so a slow or stuck decode held request workers
+# and starved /play. This keeps that decode off the request: the card is
+# answered with a placeholder, a child runs the exact pipeline the request used
+# to run, and a later view reads the cache it writes. A marker beside the cache
+# stops two requests extracting the same frame twice; one left by a killed
+# child is abandoned after the command's own bound. It is a closure, not an
+# indexed helper, because it is reached only from this part.
+our $video_poster_off_request_path;
+$video_poster_off_request_path = sub {
+	my ($cache_file, $command) = @_;
+	return 0 unless defined $cache_file && length $cache_file;
+	return 0 unless defined $command && length $command;
+	my $marker = $cache_file . '.lock';
+	my $fh;
+	unless (sysopen($fh, $marker, O_CREAT | O_EXCL | O_WRONLY, 0600)) {
+		# a live sibling is already extracting this frame; an old marker was
+		# left by a child killed before it could clean up
+		my @st = stat($marker);
+		return 0 unless @st && time() - $st[9] > 60;
+		unlink $marker;
+		return 0 unless sysopen($fh, $marker, O_CREAT | O_EXCL | O_WRONLY, 0600);
+	}
+	close $fh;
+	&subs::subprocessor(sub {
+		Mojo::IOLoop->reset;
+		my $bytes = eval { &run_thumb_command($command) };
+		if (defined $bytes && length $bytes) {
+			# write beside the cache and move it into place, so a reader never
+			# sees a half-written poster
+			my $tmp = $cache_file . '.tmp' . &subs::random_string_creator(6);
+			if (write_file($tmp, $bytes)) { rename $tmp, $cache_file or unlink $tmp; }
+		}
+		unlink $marker;
+	}, { name => 'video poster' });
+	return 1;
+};
+
 sub rock_and_roll($c) {
 	my $man = 'rejected';
 	my $file = $c->param('file');
@@ -281,9 +320,19 @@ sub rock_and_roll($c) {
 		}
 		# Do not decrypt an original and run ImageMagick while every other
 		# worker is doing the same; a taken slot answers immediately instead.
+		# A sealed video's poster is the one thumb an appointment uuid may not own:
+		# the Music shelf asks for it by path, with no app_uuid/timestamp, so
+		# file_data above stays empty and the old uuid test never fired. The shelf
+		# then ran one full decode per card, in parallel, and a slow 1 GB video
+		# pinned the workers /play needed. Give the sealed video the same slot, so
+		# one generation runs and the rest of the cards answer a placeholder the
+		# browser retries.
+		my $sealed_video_thumb = ($wants_thumb && $thumbnail_size ne 'none'
+			&& $file =~ /\.(?:mp4|m4v|webm|mpg|mpeg|mov|mkv|avi|ts|m2ts|3gp|3g2|ogv|flv|wmv)\.enc$/i) ? 1 : 0;
 		my $thumb_slot;
-		if ($wants_thumb && $thumbnail_size ne 'none' && $file =~ /\.enc$/i
-			&& $file_data->{'uuid'} && (!$file_data->{'thumb'} || !-e $file_data->{'thumb'})) {
+		if ($sealed_video_thumb
+			|| ($wants_thumb && $thumbnail_size ne 'none' && $file =~ /\.enc$/i
+				&& $file_data->{'uuid'} && (!$file_data->{'thumb'} || !-e $file_data->{'thumb'}))) {
 			$thumb_slot = &thumb_generation_slot();
 			unless ($thumb_slot) {
 				&thumb_placeholder($c);
@@ -480,14 +529,41 @@ sub rock_and_roll($c) {
 										my $seek = defined $hover_position ? sprintf('%.3f', $hover_position) : &subs::thumbnail_seek_position($c->param('duration'));
 										my $command2 = 'ffmpeg -nostdin -ss ' . &subs::shell_quote($seek) . ' -f ' . &subs::shell_quote($ext) . ' -i ' . &subs::shell_quote($filename) . ' -vframes 1 -c:v png -f image2pipe - | magick - -resize ' . &subs::shell_quote($thumbnail_size) . ' - ';
 										$file_data->{'type'} = 'video';
+										# A stuck decode on a 1 GB sealed video must not hold the request
+										# for twenty seconds. Give the frame a short shared budget and
+										# answer the card with the placeholder the browser retries; the
+										# whole-file decrypt after it is the expensive part on a big
+										# file, so only try it while budget remains.
+										my $thumb_deadline = time() + 3;
 										$data = &native_thumb_png($filename, $thumbnail_size);
-										$data = &run_thumb_command($command2) unless defined $data && length $data;
-										if ($opened->{'stream'} && (!defined $data || !length $data)) {
-											my $whole = &subs::note_open_container($opened->{'container'}, $opened->{'secret'}, $opened->{'standard'}, 1);
+										$data = &run_thumb_command($command2, 3) unless defined $data && length $data;
+										my $left = $thumb_deadline - time();
+										if ($opened->{'stream'} && (!defined $data || !length $data) && $left > 0) {
+											my $whole;
+											eval {
+												local $SIG{ALRM} = sub { die "sealed thumb decrypt timed out\n" };
+												alarm($left > 1 ? int($left) : 1);
+												$whole = &subs::note_open_container($opened->{'container'}, $opened->{'secret'}, $opened->{'standard'}, 1);
+												alarm 0;
+											};
+											alarm 0;
 											if (defined $whole && length $whole) {
 												write_file($filename, $whole);
-												$data = &run_thumb_command($command2);
+												$left = $thumb_deadline - time();
+												$data = &run_thumb_command($command2, $left > 1 ? int($left) : 1);
 											}
+										}
+										if (!defined $data || !length $data) {
+											# no frame within the budget: do not hand back the raw
+											# decrypted bytes as a picture, and do not leave the
+											# decrypted temp behind
+											&subs::subprocessor(sub {
+												Mojo::IOLoop->reset;
+												system('shred', '-u', $filename);
+											}, { name => 'thumb shredder' });
+											close($thumb_slot) if $thumb_slot;
+											&thumb_placeholder($c);
+											return;
 										}
 									}
 									elsif ($file_data->{'type'} eq 'image' || grep { $_ eq $ext } qw/bmp tiff jpg png/) {
@@ -728,6 +804,26 @@ sub rock_and_roll($c) {
 						$tfile = $thumb_folder . '/' . $tfile;
 						if ( -e $tfile && !$c->param('position')) {
 							$data = read_file($tfile);
+						}
+						elsif (!$c->param('position') && ($c->param('chapter') // '') ne 'ya'
+							&& (($file_data->{'type'} // '') eq 'video' || ($ext // '') =~ /^(?:mp4|m4v|webm|mpg|mpeg|mov|mkv|avi|ts|m2ts|3gp|3g2|ogv|flv|wmv)$/i)) {
+							# A poster extraction on a large video can outlast the browser.
+							# Do the frame once, in a child, and answer this card now; the
+							# next view reads the cache. A hover (position) and a chapter
+							# still ask for their own frame inline, as before.
+							my $seek = &subs::thumbnail_seek_position($c->param('duration'));
+							my $command = 'ffmpeg -nostdin -ss ' . &subs::shell_quote($seek) . ' -i ' . &subs::shell_quote($file) . ' -vframes 1 -c:v png -f image2pipe - | magick - -resize 200x200 -';
+							my $native = &native_thumb_png($file, 200);
+							if (defined $native && length $native) {
+								# the device bridge answered without a decode
+								write_file($tfile, $native);
+								$data = $native;
+							}
+							else {
+								&$video_poster_off_request_path($tfile, $command);
+								&thumb_placeholder($c);
+								return;
+							}
 						}
 						else {
 							my $save = 1;

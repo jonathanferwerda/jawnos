@@ -123,6 +123,45 @@ sub music_probe_context {
 	return { file_information => {}, thumb_cache => {}, archive => {} };
 }
 
+# What a file really is, once it has been probed. An extension is only a guess:
+# .webm, .weba, .ogg, .opus and .aac can carry sound alone. A file the path
+# called video that has no video stream but a duration is audio. A probe that
+# proved neither (a failed read) leaves the path's guess alone, so a broken
+# probe never silently becomes a track. Only the drawn window and the playing
+# track are probed, so the cheap path stays cheap.
+sub music_probe_effective_type($type, $info) {
+	return $type unless defined $type && $type eq 'video';
+	return $type unless ref $info eq 'HASH';
+	my $has_video = 0;
+	foreach my $dim ( qw(width height) ) {
+		my $value = $info->{$dim};
+		$has_video = 1 if defined $value && $value =~ /\A\d+\z/ && $value > 0;
+	}
+	return $type if $has_video;
+	my $has_sound = (defined $info->{'duration'} && $info->{'duration'} =~ /\d/);
+	return $has_sound ? 'audio' : $type;
+}
+
+# The kind a journal recording was filed as, read for the one track that is
+# playing. The appointments.file column is a JSON list, so the path's slashes
+# arrive escaped and a whole-path match misses; the base name carries no slash
+# and is what the list holds. One lookup per render, never one per library row.
+sub music_now_playing_type($file) {
+	return undef unless defined $file && length $file && !ref $file;
+	my $base = $file;
+	$base =~ s{.*/}{}s;
+	return undef unless length $base;
+	my $row = eval {
+		&subs::db_query(
+			"select type from appointments where instr(coalesce(file,''), ?) > 0 and type in ('audio','video') order by cast(timestamp as integer) desc limit 1",
+			$base
+		)->hash;
+	};
+	return undef unless ref $row eq 'HASH';
+	my $type = $row->{'type'} // '';
+	return ($type eq 'audio' || $type eq 'video') ? $type : undef;
+}
+
 # The one write back to the ffprobe cache: only folders this render actually
 # probed are touched, so walking a window never rewrites the whole library.
 sub music_flush_information($ctx) {
@@ -235,6 +274,14 @@ sub music_song_probe($ctx, $f) {
 	# spend an ffprobe on a ghost
 	return $f unless $filename && -e $filename;
 
+	# A sealed file is never probed, so its kind comes from the record that made
+	# it. For the track that is playing, the journal appointment is the authority
+	# - one cheap lookup, keyed by the file, never one per library row.
+	if (($ctx->{'now_playing_file'} // '') eq $filename && length $filename) {
+		my $np_type = $ctx->{'now_playing_type'} // '';
+		$f->{'type'} = $np_type if $np_type eq 'audio' || $np_type eq 'video';
+	}
+
 	if (($f->{'type'} // '') eq 'audio') {
 		my $folder = $f->{'album_folder'} || '';
 		unless (exists $ctx->{'thumb_cache'}->{$folder}) {
@@ -273,6 +320,12 @@ sub music_song_probe($ctx, $f) {
 				$f->{'info'} = {};
 			}
 		}
+		# The extension is a guess; the probe is the authority. A name that says
+		# video can wrap sound alone (an audio-only WebM, Ogg, Opus or AAC), so a
+		# probe that finds no video stream but a duration has proven it audio. This
+		# runs on the cached answer too, so a row stays audio once it has been read.
+		my $effective = &music_probe_effective_type($f->{'type'}, $f->{'info'});
+		$f->{'type'} = $effective if defined $effective && $effective ne ($f->{'type'} // '');
 		my $tags = (ref $f->{'info'} eq 'HASH' && ref $f->{'info'}->{'tags'} eq 'HASH') ? $f->{'info'}->{'tags'} : {};
 		foreach my $i ( qw/artist album track genre title date composer publisher lyrics lyrics-eng/ ) {
 			if ($i =~ /lyrics/ && $tags->{$i}) {
@@ -343,6 +396,12 @@ sub music_json_param($c, $name) {
 sub music_window_songs($rows, $data) {
 	my $ctx = $data->{'context'} || &music_probe_context();
 	my $now_playing = $data->{'now_playing'} || {};
+	# The playing track's kind is worth one lookup: a sealed recording is never
+	# probed, so the appointment that filed it is the only cheap authority.
+	if (($now_playing->{'file'} // '') =~ /\S/ && !defined $ctx->{'now_playing_file'}) {
+		$ctx->{'now_playing_file'} = $now_playing->{'file'};
+		$ctx->{'now_playing_type'} = &music_now_playing_type($now_playing->{'file'});
+	}
 	my $remote_uuid = $data->{'remote_uuid'};
 	# a window is a few screens; do not let one request turn into a whole
 	# library of probes
@@ -405,6 +464,12 @@ sub song_maker($data) {
 	$ctx->{'computer_name'} = $computer_name;
 	$ctx->{'background_colour'} = $background_colour;
 	$ctx->{'dark_background_colour'} = $dark_background_colour;
+	# The playing track's kind is worth one lookup: a sealed recording is never
+	# probed, so the appointment that filed it is the only cheap authority.
+	if (($now_playing->{'file'} // '') =~ /\S/) {
+		$ctx->{'now_playing_file'} = $now_playing->{'file'};
+		$ctx->{'now_playing_type'} = &music_now_playing_type($now_playing->{'file'});
+	}
 	my $artists = {};
 	my $albums = {};
 	my $songs = [];
