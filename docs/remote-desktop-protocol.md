@@ -352,6 +352,13 @@ unchanged; this section is how §2–§6 travel in production.
   `video` is a relayed kind, `want` names no media action, the switch accepts on/off, and the agent ignores
   it. `to` names the agent's jti when known, so the no-op reaches only it.
 
+- **The pass is revoked after the handshake.** Once the agent's contract `hello`
+  arrives over the data channel, the viewer calls the House's revoke route; the
+  House revokes the pass `jti` at the switch. The switch then closes the agent's
+  signaling socket. The agent treats that close as non-fatal while the data
+  channel is live (`room_closed` in `remote/agent/src/room.rs`), and the viewer
+  drops its idle room socket; the desktop continues peer to peer.
+
 ### 10.2 The channel
 
 - Label `jawnos-remote`. The viewer creates it with `ordered: true` and neither

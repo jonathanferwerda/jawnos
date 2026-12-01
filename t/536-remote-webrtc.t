@@ -65,6 +65,9 @@ like($js, qr/function clearKeepalive\(\) \{[^}]*clearInterval\(W\.keepalive\)/,
 unlike($js, qr/function clearTimers\(\) \{[^}]*clearInterval/,
 	'clearing the open timeout does not stop the keepalive');
 like($js, qr/window\.jawnosRemoteWebrtc = \{[\s\S]*?KEEPALIVE_MS/, 'the interval is exposed for this test');
+like($js, qr/function dropRoom/, 'the viewer can drop the idle room socket');
+like($js, qr/isOpen\(W\.dc\)/, 'a leave after the channel opens keeps the session');
+like($js, qr/ws\.close\(1000, 'room done'\)/, 'the room socket closes without the peer');
 like($js, qr/switch's room hello, not the agent's protocol hello/, 'the switch hello and the agent hello stay separate');
 
 # --------------------------------------------------------- the codec under node

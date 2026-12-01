@@ -53,6 +53,7 @@ sub routes {
 	[9743, 'get', '/manager/backup_serve', 'action_9743'],
 	[9301, 'get', '/manager/remote', 'action_9301'],
 	[9302, 'post', '/manager/remote/start', 'action_9302'],
+	[9306, 'post', '/manager/remote/revoke', 'action_9306'],
 	[9303, 'websocket', '/manager/remote/ws', 'action_9303'],
 	# The public, code-gated invite the customer's launcher redeems for a switch
 	# room and one-use pass. It sits outside /manager because the customer has no

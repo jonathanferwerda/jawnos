@@ -26,11 +26,8 @@ This page is only the front door.
    grant live two hours; the agent's pass and its invite code live as long as
    the operator chose on Remote screen (one minute to two hours, default 15
    minutes) and the pass is accepted directly at the room socket, where it is
-   never spent, so a leaked pass dies when that window ends. A new **Start**
+   never spent, but the House revokes it at the switch as soon as the agent\'s contract hello arrives (and again on Stop), so a leaked pass stops working then. The switch closes the agent\'s signaling socket; the agent keeps the data channel. A new **Start**
    issues a new room, pass and code.
-   Best-effort revocation once the session is established is still a follow-up:
-   the switch's revoke body is not documented in this tree, so it is not
-   invented here.
 
 ## The invite route (`GET /invite/<code>`)
 

@@ -223,6 +223,17 @@
 		if (W.keepalive) { clearInterval(W.keepalive); W.keepalive = null; }
 	}
 
+	// The room is signaling only. Once the data channel is live the House may
+	// revoke the agent pass, and the switch then closes the agent's socket and
+	// broadcasts `leave`. The desktop does not need the room any more, so drop
+	// this side's socket without touching the peer connection.
+	function dropRoom() {
+		clearKeepalive();
+		var ws = W.roomWs;
+		W.roomWs = null;
+		if (ws) { try { ws.close(1000, 'room done'); } catch (e) {} }
+	}
+
 	// The room socket carries signaling only, so once the data channel is live
 	// neither side speaks on it and the switch would close it after two idle
 	// minutes. `video` with `want:'off'` is one of the six relayed kinds, names
@@ -511,6 +522,14 @@
 
 	function onLeave(msg) {
 		if (W.agentJti && msg.from_jti === W.agentJti) {
+			if (isOpen(W.dc)) {
+				// The House revokes the agent pass once its hello arrives, and the
+				// switch then closes the agent's signaling socket. The desktop is
+				// already on the data channel, so keep it and drop the idle room.
+				note(T('The agent left the room; the data channel carries the session.'));
+				dropRoom();
+				return;
+			}
 			status(T('The agent left the room.'));
 			note(T('The agent left the room.'));
 			shutdown();

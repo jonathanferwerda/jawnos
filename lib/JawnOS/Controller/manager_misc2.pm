@@ -1229,6 +1229,7 @@ sub action_9302 {
 	my $pass_token = $pass->{'ticket'} || $pass->{'pass'} || $pass->{'grant'} || '';
 	return $c->render(json => { ok => 0, error => 'the switch returned an empty pass' })
 		unless length $pass_token;
+	my $pass_jti = $pass->{'jti'} || '';
 
 	# The House participant spends its own grant, not the agent's one-use pass.
 	my $joined = &jg_join($c, $handle, $room, '');
@@ -1238,6 +1239,33 @@ sub action_9302 {
 	$ws =~ s{^http}{ws};
 	$ws =~ s{/+\z}{};
 	my $room_path = '/v1/rooms/' . $handle . '/' . $room . '/ws';
+	# The pass is a bearer URL accepted directly at the room socket. Keep its
+	# switch jti behind a random id the viewer spends once: when the agent's
+	# hello arrives (or the page goes away), this revokes the pass at the switch,
+	# so it stops working well before its chosen expiry. The browser never sees
+	# the jti; it only sends this id back.
+	my $revoke_id = '';
+	if (length $pass_jti) {
+		my $now_ms = &subs::rightNow();
+		&subs::db_query('delete from cache where context = ? and server_time < ?',
+			'remote_revoke', $now_ms - ($REMOTE_PASS_TTL_MAX * 1000));
+		$revoke_id = &subs::random_string_creator(24);
+		my $kept = &subs::db_insert('cache', {
+			uuid => &subs::random_string_creator(18),
+			context => 'remote_revoke',
+			subcontext => $revoke_id,
+			app => '__president',
+			data => encode_json({
+				handle => $handle,
+				room => $room,
+				jti => $pass_jti,
+				expires => $pass_until,
+			}),
+			server_time => $now_ms,
+			timestamp => $now_ms,
+		});
+		$revoke_id = '' unless $kept;
+	}
 	# A short, read-aloud code the customer types into the launcher, which fetches
 	# it back from the public /invite/<code> route. It is only useful once the House
 	# has joined (a room with no House participant has nothing to show), so it is
@@ -1263,9 +1291,38 @@ sub action_9302 {
 		agent_ws => "$ws$room_path?grant=" . url_escape($pass_token),
 		grant => $grant,
 		jti => $joined->{'jti'} || '',
+		revoke_id => $revoke_id,
 		invite_code => ($invite->{'code'} || ''),
 		invite_url => ($invite->{'url'} || ''),
 		error => (length($grant) ? undef : ($joined->{'error'} || 'the house could not join its own room')),
+	});
+}
+
+# POST /manager/remote/revoke
+# The viewer sends only the random id from Start, once, when the agent's hello
+# arrives or the page goes away. The House still holds the handle, room and
+# switch jti, so the pass never returns to the browser. The row is deleted
+# before the switch call, so a retry or a double press cannot spend it twice;
+# a missing id answers the same way and is harmless.
+sub action_9306 {
+	my $c = shift;
+	unless (($c->session('authentication') || '') eq 'approved'
+		&& ($c->session('privilege') || '') eq 'citizen') {
+		return $c->render(json => { ok => 0, error => 'denied' });
+	}
+	my $id = $c->param('revoke_id') || '';
+	return $c->render(json => { ok => 0, error => 'no revoke id' })
+		unless $id =~ /\A[A-Za-z0-9]{16,64}\z/;
+	my $row = &subs::db_select('cache', undef,
+		{ context => 'remote_revoke', subcontext => $id })->hashes->[0];
+	return $c->render(json => { ok => 1, already => 1 }) unless $row;
+	my $data = eval { decode_json($row->{'data'} || '') } || {};
+	&subs::db_delete('cache', { uuid => $row->{'uuid'} });
+	my $revoked = &jg_room_revoke($c, $data->{'handle'}, $data->{'room'},
+		$data->{'jti'}, $data->{'expires'});
+	return $c->render(json => {
+		ok => ($revoked->{'error'} ? 0 : 1),
+		error => $revoked->{'error'},
 	});
 }
 
