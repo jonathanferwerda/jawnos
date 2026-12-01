@@ -7,7 +7,10 @@
 #            cached shell stores them without the runtime state. The reveal
 #            answers a real move or tap only: the bars sliding away change the
 #            hover target and the engine raises its own mouseenter at the
-#            picture, which used to show them again for ever.
+#            picture, which used to show them again for ever. A pointer over
+#            the chrome itself keeps it: hovering the player bar must not slide
+#            the bar out from under the cursor, so only a resting pointer over
+#            the picture clears the bars.
 
 use strict;
 use warnings;
@@ -113,12 +116,27 @@ like($video, qr/\$\('#interface'\)\.fadeOut\('slow'\)/,
 unlike($markup, qr/class="media_controls[^>]*style="[^"]*opacity:1/,
 	'the player bar carries no inline opacity to fight the slide');
 
-# A resting pointer over a bar is still chrome: once it stops, the bars leave
-# with the picture, so a room watching from across the screen does not need a
-# mouse move to clear them.
+# The chrome is kept while the pointer is over it: hovering the player bar (or
+# the interface) is a person aiming at a control, so the bars must not slide
+# away under the cursor. The chapter strip and the tools panel float above the
+# bar's own box (bottom:112px against a 110px bar), so elementsFromPoint gives
+# them without the bar as an ancestor; each is matched by its own id or the
+# idle beat would clear the chrome while the pointer rests on it. Only a
+# resting pointer over the picture clears the bars.
 like($video, qr/var idle = \(mouse\.lastX == mouse\.x && mouse\.lastY == mouse\.y\);/,
 	'the idle test asks whether the pointer moved');
-like($video, qr/if \(!idle\) \{ seen = 1; \}/, 'a bar under a resting pointer no longer keeps the chrome');
+my ($keep) = $video =~ /(if \(<% if \(\$id eq 'video'\) \{ %>.*?seen = 1;\s*\n\t+\})/s;
+ok(defined $keep, 'the branch that answers the chrome is found');
+like($keep || '', qr/'<%= \$miss %>_controls'/, 'the player bar answers it');
+like($keep || '', qr/'<%= \$miss %>_tools_panel'/, 'so does the More tools panel');
+like($keep || '', qr/'<%= \$miss %>_chapters'/, 'and the chapter strip above the bar');
+like($keep || '', qr/'interface'/, 'and the interface');
+like($keep || '', qr/seen = 1;/, 'a pointer over the chrome keeps it');
+unlike($keep || '', qr/idle/, 'whether the pointer rests does not matter over the chrome');
+unlike($video, qr/if \(!idle\) \{ seen = 1; \}/,
+	'hovering the chrome no longer slides it away from the cursor');
+like($video, qr/if \(idle &&  \$\(v\)\.attr\('id'\) != '<%= \$miss %>_controls'\)/,
+	'a resting pointer over the picture still clears them');
 
 # Leaving the big picture gives both bars back; the idle timer may have left
 # them off the edges.
