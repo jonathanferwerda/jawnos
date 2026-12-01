@@ -130,11 +130,28 @@ sub lorawan_send_text($text) {
 	my $s = &lorawan_settings();
 	return { ok => 0, error => 'LoRaWAN is not enabled.' } unless $s->{'enabled'} eq 'on';
 	return { ok => 0, error => 'There is nothing to send.' } unless defined $text && length $text;
-	return &lorawan_deck_call('/lorawan_send', {
+	my $sent = &lorawan_deck_call('/lorawan_send', {
 		s => 'manager',
 		message => $text,
 		confirmed => $s->{'confirmed'},
 	});
+	# A frame that went out but drew no ACK, or a message refused as too long, is
+	# not delivery. The deck says so with ok=0 and its own error, but the deck
+	# call wraps any HTTP 200 as ok=1 -- so hand the deck's verdict back instead.
+	if ( ref $sent eq 'HASH' && $sent->{'ok'} ) {
+		my $res = $sent->{'result'};
+		unless ( ref $res eq 'HASH' && $res->{'ok'} ) {
+			my $why = ( ref $res eq 'HASH' ) ? $res->{'error'} : '';
+			$why = 'not acknowledged' unless defined $why && length $why;
+			return {
+				ok => 0,
+				error => "$why",
+				status => ( ref $res eq 'HASH' ? $res->{'status'} : undef ),
+				device => $sent->{'device'},
+			};
+		}
+	}
+	return $sent;
 }
 
 sub lorawan_webhook_text($body) {
