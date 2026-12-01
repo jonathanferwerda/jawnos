@@ -6846,13 +6846,14 @@ function musicVideoPaint() {
 		}
 		var m = musicVideoMachineByKey(key);
 		if (m) {
-			$(this).find('.music_video_output_select').attr('state', m.enabled ? 'on' : 'off');
+			var on = m.enabled ? 'on' : 'off';
+			$(this).find('.music_video_output_select').attr('state', on);
+			// The cap is a preference, not a picture: it stays on screen for
+			// every peer, greyed by state="off" when that peer's video is off.
 			var sel = $(this).find('.music_video_quality_select');
-			sel.val(musicVideoCapFor(m));
-			sel.css('display', m.enabled ? '' : 'none');
+			sel.val(musicVideoCapFor(m)).attr('state', on);
 			var qstate = $(this).find('.music_video_quality_state');
-			qstate.text(m.enabled ? musicVideoQualityStateText(m) : '');
-			qstate.css('display', m.enabled ? '' : 'none');
+			qstate.text(musicVideoQualityStateText(m)).attr('state', on);
 		}
 	});
 	musicVideoStatusPaint();
@@ -6890,7 +6891,9 @@ function musicVideoQualityStateText(m) {
 	};
 	var cap = musicVideoCapFor(m);
 	var from = (cap === 'auto') ? t('Auto') : t(musicVideoQualityLabel(cap));
-	return from + ' \u2192 ' + t(musicVideoQualityLabel(qs.tier));
+	var text = from + ' \u2192 ' + t(musicVideoQualityLabel(qs.tier));
+	if (qs.forced_by) { text += ' (' + qs.forced_by + ' ' + t('is behind') + ')'; }
+	return text;
 }
 
 function musicVideoEnabledMachines() {
