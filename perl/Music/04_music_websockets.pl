@@ -53,6 +53,7 @@ Manager::app->routes->websocket('/manager/music/video' => sub ($c) {
 					fps => ($d->{'fps'} || 24),
 					format => ($d->{'format'} || ''),
 					ws_port => ($d->{'ws_port'} || ''),
+					engine => ($d->{'engine'} ? 1 : 0),
 					enhance => ($d->{'enhance'} || {}),
 					delay_ms => ($d->{'delay_ms'} || 100)
 				};

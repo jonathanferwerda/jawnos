@@ -214,8 +214,6 @@
 			<option value="engine" <%= $video_local_engine eq 'engine' ? 'selected' : '' %>><%= &subs::lang('music.video_local_always') %></option>
 		</select>
 	</div>
-</div>
-<div class="music_cfg_section">
 	<h4 class="music_cfg_heading" hint="<%= &subs::ui('Crop, scale and rotate the picture, and timeline effects the video engine draws') %>"><%= &subs::ui('Video pedalboard') %></h4>
 	<div id="music_video_fx">
 		<% foreach my $op (qw/crop scale rotate freeze crossfade wipe/) { %>

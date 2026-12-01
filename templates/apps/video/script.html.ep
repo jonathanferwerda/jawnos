@@ -385,6 +385,15 @@
 					// a finger that just scrubbed or set the volume must not also toggle
 					// playback on the click the browser ends the touch with
 					if (<%= $miss %>Touch.moved) { <%= $miss %>Touch.moved = false; return; }
+					// The engine-primary overlay is the media element; #video is parked
+					// with no clock, so a tap on the picture goes through the same path as
+					// the play button: it drives the overlay, the play intent and the
+					// remote stream, and sets the glyph from the icon set.
+					if (typeof musicVideoPrimary == 'function' && musicVideoPrimary()
+						&& typeof musicPlayToggleLocal == 'function') {
+						musicPlayToggleLocal();
+						return;
+					}
 					var v = document.getElementById('<%= $id %>');
 					if (v.paused) {
 						<% if ($source eq 'music') { %>if (typeof musicVolumeApply == 'function') { musicVolumeApply(); }<% } %>
