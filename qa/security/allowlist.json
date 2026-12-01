@@ -49,6 +49,12 @@
 	},
 	{
 		"id": "tls.insecure",
+		"path": "lib/JawnOS/Domain/House.pm",
+		"evidence": "$ua->connect_timeout(2)->inactivity_timeout(2)->request_timeout(3)->insecure(1);",
+		"reason": "peer_address_answers asks a peer whether its host answers with one short GET carrying the peer's own signatorial, and peer_presence_probe verifies the answer against that signature. A peer may be on the plain manager port with no house-CA listener, so the probe keeps the signed insecure fallback; the signature, not the certificate, authenticates it."
+	},
+	{
+		"id": "tls.insecure",
 		"path": "perl/Music/02_remote_audio_stream.pl",
 		"evidence": "if ($source_verified) { &subs::peer_tls_verify($ua) } else { $ua->insecure(1) }",
 		"reason": "music_source_uri decides whether the audio source is proved by its house-CA leaf; a proven source is verified and an unproven one keeps the signed insecure stream. The source signature authenticates the stream."
