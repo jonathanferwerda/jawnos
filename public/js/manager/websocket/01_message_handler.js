@@ -72,6 +72,11 @@ function jawnosHeaderApply(app, html, timestamp) {
 		box.innerHTML = html;
 		incoming = box.querySelector('.appointment_header_background');
 	} catch (e) { incoming = null; }
+	// A header always wears the strip. A payload without one is not a header:
+	// replacing the live strip with it would leave the window's transport row
+	// riding right under the title bar, and the capture a beat later would
+	// write that header-less window to the disk for every reload to paint.
+	if (!/(appointment_header_background)/.test(html)) { return Number(timestamp || 0); }
 	var incoming_stamp = jawnosHeaderStamp(incoming) || Number(timestamp || 0) || 0;
 	var existing_stamp = jawnosHeaderStamp(header[0]);
 	// An older header must not replace a newer one. A resync or a beat reply

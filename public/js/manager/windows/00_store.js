@@ -633,6 +633,20 @@ function jawnosWindowsHasWindow(identity) {
 function jawnosWindowsShellCapture(win) {
 	if (!jawnosWindowsIndexOn()) { return false; }
 	if (typeof $ != 'function') { return false; }
+	// A window whose appointment lost its header strip is a moment, not a
+	// record: the strip-less capture would stand in the disk for every reload
+	// and press to paint, and nothing in the desk repairs a stored one. The
+	// read-modify-write keeps the last good shell; a live push or a re-render
+	// puts the strip back, and the capture that follows writes it again.
+	var stripless_appointment = function (node) {
+		if (!node) { return false; }
+		var appointment = null;
+		try { appointment = node.querySelector('.appointment'); } catch (e) { appointment = null; }
+		if (!appointment) { return false; }
+		var strip = null;
+		try { strip = appointment.querySelector('.appointment_header_background'); } catch (e) { strip = null; }
+		return !strip;
+	};
 	var el = $(win)[0];
 	if (!el || el.nodeType !== 1 || !el.parentNode) { return false; }
 	var app = el.getAttribute('app') || '';
@@ -663,6 +677,7 @@ function jawnosWindowsShellCapture(win) {
 	var html = '';
 	try { html = node.outerHTML || ''; } catch (e) { return false; }
 	if (!html || html.length > JAWNOS_WINDOWS_MAX_WINDOW_BYTES) { return false; }
+	if (stripless_appointment(node)) { return false; }
 	jawnosWindowsSave(identity, { shell: html, ts: stamp, app: app, theme: jawnosWindowsThemeNow(), at: Date.now() });
 	return true;
 }
