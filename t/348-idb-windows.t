@@ -285,5 +285,24 @@ like($websocket, qr/jawnosApptsMergeTimer = setTimeout\(calculator, 250\);/,
 like($websocket, qr/if \(typeof jawnosWindowsPrefetchStart == 'function'\) \{ jawnosWindowsPrefetchStart\(\); \}/,
 	'a new clothesline reaches the idle scan');
 
+# --- an appointment's header is a record's own, kept whole -------------------
+# The window the desk keeps (shell, press picture) and the live strip a push
+# replaces are the same appointment's header. A strip-less payload is not a
+# header, and a strip-less appointment is a moment, not a record: any of the
+# three would leave the transport row riding right under the title bar when
+# the desk next paints the window from the disk.
+like($websocket, qr/if \(!\/\(appointment_header_background\)\/\.test\(html\)\) \{ return Number\(timestamp \|\| 0\); \}/,
+	'a header payload with no strip is refused, and keeps the live one');
+like($websocket, qr/incoming = box\.querySelector\('\.appointment_header_background'\)/,
+	'the refusal reads the payload\'s own strip wrapper');
+like($store, qr/stripless_appointment = function \(node\)/,
+	'the shell capture names the appointment that lost its header');
+like($store, qr/if \(stripless_appointment\(node\)\) \{ return false; \}/,
+	'and a strip-less shell is not written: the last good record stays');
+like($emerge, qr/try \{ appointment = node\.querySelector\('\.appointment'\); \} catch \(e\)/,
+	'the press picture checks its appointment the same way');
+like($emerge, qr/if \(!strip_check\) \{ return false; \}/,
+	'and a strip-less picture does not overwrite the one the desk holds');
+
 
 done_testing();

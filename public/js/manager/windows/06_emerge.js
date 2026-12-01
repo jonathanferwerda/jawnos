@@ -1653,6 +1653,17 @@ function jawnosEmergePreviewCapture(win) {
 	try { node = win.cloneNode(true); } catch (e) { node = null; }
 	if (!node) { return false; }
 	jawnosEmergePreviewSanitize(node);
+	// The same rule the shell keeps: an appointment that lost its header is a
+	// moment, not the app's next press. The picture the desk already holds (or
+	// the store's) stays, and the capture that follows a put-back header
+	// writes the whole window again.
+	var appt_check = null;
+	try { appt_check = node.querySelector('.appointment'); } catch (e) { appt_check = null; }
+	if (appt_check) {
+		var strip_check = null;
+		try { strip_check = appt_check.querySelector('.appointment_header_background'); } catch (e) { strip_check = null; }
+		if (!strip_check) { return false; }
+	}
 	var html = '';
 	try { html = node.outerHTML || ''; } catch (e) { html = ''; }
 	var at = Date.now();
