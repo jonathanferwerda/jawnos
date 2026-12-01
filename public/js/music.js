@@ -6930,16 +6930,20 @@ var music_video_fx_defaults = {
 	greenscreen: { key: 'green', tolerance: 30, fill: '#000000' },
 	cartoon: { levels: 6, edge: 40, threshold: 60 },
 	brightness: { level: 0 },
-	contrast: { amount: 0 }
+	contrast: { amount: 0 },
+	blackwhite: {},
+	sepia: { mix: 100 },
+	colourize: { strength: 70 }
 };
-var music_video_fx_names = ['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast'];
+var music_video_fx_names = ['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast', 'blackwhite', 'sepia', 'colourize'];
 // The natural range of each numeric control, so a typed value clamps to what
 // the engine accepts instead of being reduced or rejected. `turns` is quarter
 // turns: 1 = 90 degrees, never a degree value (typing 90 used to become 2).
 var music_video_fx_ranges = {
 	x: [0, 16384], y: [0, 16384], width: [1, 16384], height: [1, 16384],
 	turns: [0, 3], tolerance: [0, 100], levels: [2, 64], edge: [0, 100],
-	threshold: [0, 255], level: [-255, 255], amount: [-100, 100]
+	threshold: [0, 255], level: [-255, 255], amount: [-100, 100],
+	mix: [0, 100], strength: [0, 100]
 };
 
 function musicVideoFxInt(value, fallback, min, max) {
@@ -7034,6 +7038,11 @@ function musicVideoFxPlan() {
 	if (e.cartoon) { inserts.push({ name: 'cartoon', bypass: 0, controls: { levels: v.cartoon.levels, edge: v.cartoon.edge, threshold: v.cartoon.threshold } }); }
 	if (e.brightness) { inserts.push({ name: 'brightness', bypass: 0, controls: { level: v.brightness.level } }); }
 	if (e.contrast) { inserts.push({ name: 'contrast', bypass: 0, controls: { amount: v.contrast.amount, pivot: 128 } }); }
+	// Black-and-white first, so a sepia or colourize stage can tint the grey
+	// picture rather than the other way round.
+	if (e.blackwhite) { inserts.push({ name: 'grayscale', bypass: 0, controls: {} }); }
+	if (e.sepia) { inserts.push({ name: 'sepia', bypass: 0, controls: { mix: v.sepia.mix } }); }
+	if (e.colourize) { inserts.push({ name: 'colourize', bypass: 0, controls: { strength: v.colourize.strength } }); }
 	var geometry = [];
 	if (e.crop) { geometry.push({ name: 'crop', controls: { x: v.crop.x, y: v.crop.y, width: v.crop.width || 1, height: v.crop.height || 1 } }); }
 	if (e.scale) { geometry.push({ name: 'scale', controls: { width: v.scale.width || 1, height: v.scale.height || 1, mode: v.scale.mode } }); }

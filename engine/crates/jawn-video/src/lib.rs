@@ -55,9 +55,7 @@ pub use geometry::{
 };
 #[cfg(feature = "gst")]
 pub use gst::GstSource;
-pub use overlay::{
-    Overlay, OverlayError, OverlayImage, MAX_OVERLAY_BYTES, MAX_OVERLAY_DIMENSION,
-};
+pub use overlay::{Overlay, OverlayError, OverlayImage, MAX_OVERLAY_BYTES, MAX_OVERLAY_DIMENSION};
 pub use plan::{
     is_known_effect, ControlChange, DroppedEffect, Insert, PlanProblem, PlanRepair, VideoPlan,
     BRIGHTNESS_MAX, BRIGHTNESS_MIN, SUPPORTED_EFFECTS,
@@ -193,7 +191,9 @@ impl Frame {
         if stride % BYTES_PER_PIXEL != 0 {
             return Err(FrameError::UnalignedStride { stride });
         }
-        let need = stride.checked_mul(height as usize).ok_or(FrameError::TooLarge)?;
+        let need = stride
+            .checked_mul(height as usize)
+            .ok_or(FrameError::TooLarge)?;
         if data.len() < need {
             return Err(FrameError::DataTooShort {
                 have: data.len(),
@@ -524,8 +524,7 @@ impl Effect for Contrast {
             for pixel in frame.visible_row_mut(y).chunks_exact_mut(BYTES_PER_PIXEL) {
                 for channel in 0..3 {
                     let value = i32::from(pixel[channel]);
-                    pixel[channel] =
-                        ((value - pivot) * factor / 100 + pivot).clamp(0, 255) as u8;
+                    pixel[channel] = ((value - pivot) * factor / 100 + pivot).clamp(0, 255) as u8;
                 }
             }
         }
@@ -764,7 +763,9 @@ impl Effect for Sharpen {
                     for ny in y0..=y1 {
                         for nx in x0..=x1 {
                             sum += u32::from(
-                                source[ny as usize * stride + nx as usize * BYTES_PER_PIXEL + channel],
+                                source[ny as usize * stride
+                                    + nx as usize * BYTES_PER_PIXEL
+                                    + channel],
                             );
                             count += 1;
                         }
@@ -1207,7 +1208,11 @@ impl Effect for Cartoon {
         let source = frame.data.clone();
         let luma = |x: u32, y: u32| -> i32 {
             let base = y as usize * stride + x as usize * BYTES_PER_PIXEL;
-            i32::from(rec709_luma(source[base], source[base + 1], source[base + 2]))
+            i32::from(rec709_luma(
+                source[base],
+                source[base + 1],
+                source[base + 2],
+            ))
         };
         for y in 0..height {
             let row = frame.visible_row_mut(y);
@@ -1256,6 +1261,126 @@ fn noise_at(x: u32, y: u32, pts: i64) -> i32 {
     hash = hash.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
     hash ^= hash >> 33;
     ((hash >> 48) & 0xFFFF) as i32 - 32768
+}
+
+/// Pull the picture toward a warm sepia tone, via the classic sepia matrix.
+///
+/// `mix` is clamped to `0..=100` when built; `0` is the identity and `100` is
+/// the full sepia matrix. Each channel is computed in integer fixed point
+/// (divide by 1000), then the original is lerped toward that result by
+/// `mix`/100. Alpha is preserved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sepia {
+    mix: u8,
+}
+
+impl Sepia {
+    /// Build the effect with a mix percentage.
+    pub fn new(mix: u8) -> Self {
+        Self { mix: mix.min(100) }
+    }
+
+    /// The percentage the effect applies.
+    pub fn mix(&self) -> u8 {
+        self.mix
+    }
+}
+
+impl Effect for Sepia {
+    fn name(&self) -> &'static str {
+        "sepia"
+    }
+
+    fn apply(&self, frame: &mut Frame) {
+        if self.mix == 0 {
+            return;
+        }
+        let mix = i32::from(self.mix);
+        for y in 0..frame.height {
+            for pixel in frame.visible_row_mut(y).chunks_exact_mut(BYTES_PER_PIXEL) {
+                let r = i32::from(pixel[0]);
+                let g = i32::from(pixel[1]);
+                let b = i32::from(pixel[2]);
+                let sepia = [
+                    ((393 * r + 769 * g + 189 * b) / 1000).clamp(0, 255),
+                    ((349 * r + 686 * g + 168 * b) / 1000).clamp(0, 255),
+                    ((272 * r + 534 * g + 131 * b) / 1000).clamp(0, 255),
+                ];
+                for channel in 0..3 {
+                    let value = i32::from(pixel[channel]);
+                    pixel[channel] =
+                        (value + (sepia[channel] - value) * mix / 100).clamp(0, 255) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Give a black-and-white picture a plausible colour tint — a heuristic
+/// false-colour, not a learned reconstruction.
+///
+/// `strength` is clamped to `0..=100` when built; `0` is the identity and
+/// `100` replaces each pixel with its tint. The tint is the Rec. 709 luma `Y`
+/// read as a position between a cool shadow and a warm highlight, then rescaled
+/// so the tint's own luma is `Y`. The pixel is lerped from the original toward
+/// that tint by `strength`/100. Deterministic and O(n); alpha is preserved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Colourize {
+    strength: u8,
+}
+
+impl Colourize {
+    /// Build the effect with a strength percentage.
+    pub fn new(strength: u8) -> Self {
+        Self {
+            strength: strength.min(100),
+        }
+    }
+
+    /// The percentage the effect applies.
+    pub fn strength(&self) -> u8 {
+        self.strength
+    }
+}
+
+impl Effect for Colourize {
+    fn name(&self) -> &'static str {
+        "colourize"
+    }
+
+    fn apply(&self, frame: &mut Frame) {
+        if self.strength == 0 {
+            return;
+        }
+        const SHADOW: [i32; 3] = [30, 40, 90];
+        const HIGHLIGHT: [i32; 3] = [255, 235, 205];
+        let strength = i32::from(self.strength);
+        for y in 0..frame.height {
+            for pixel in frame.visible_row_mut(y).chunks_exact_mut(BYTES_PER_PIXEL) {
+                let y_luma = i32::from(rec709_luma(pixel[0], pixel[1], pixel[2]));
+                let mut tint = [0i32; 3];
+                for channel in 0..3 {
+                    tint[channel] =
+                        SHADOW[channel] + (HIGHLIGHT[channel] - SHADOW[channel]) * y_luma / 255;
+                }
+                let tint_luma = i32::from(rec709_luma(
+                    tint[0].clamp(0, 255) as u8,
+                    tint[1].clamp(0, 255) as u8,
+                    tint[2].clamp(0, 255) as u8,
+                ));
+                if tint_luma > 0 {
+                    for channel in 0..3 {
+                        tint[channel] = (tint[channel] * y_luma / tint_luma).clamp(0, 255);
+                    }
+                }
+                for channel in 0..3 {
+                    let original = i32::from(pixel[channel]);
+                    pixel[channel] = (original + (tint[channel] - original) * strength / 100)
+                        .clamp(0, 255) as u8;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1434,10 +1559,7 @@ mod tests {
 
     #[test]
     fn a_source_can_drive_a_sink_through_the_public_traits() {
-        let dir = std::env::temp_dir().join(format!(
-            "jawn-video-seam-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("jawn-video-seam-{}", std::process::id()));
         let mut source = TestPatternSource::bars(2, 2, FrameRate::hz(30), Some(1));
         let mut sink = PngFileSink::new(&dir, "seam");
 
@@ -1448,7 +1570,10 @@ mod tests {
         sink.write(&frame).expect("write the frame as a PNG");
 
         let bytes = std::fs::read(sink.path_for(0)).expect("read the written file");
-        assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        assert_eq!(
+            &bytes[..8],
+            &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1564,8 +1689,16 @@ mod tests {
             }
         }
         Vignette::new(100, 0).apply(&mut frame);
-        assert_eq!(frame.pixel(0, 0), Some([0, 0, 0, 255]), "the corner is black");
-        assert_eq!(frame.pixel(1, 1), Some([200, 200, 200, 255]), "the center is untouched");
+        assert_eq!(
+            frame.pixel(0, 0),
+            Some([0, 0, 0, 255]),
+            "the corner is black"
+        );
+        assert_eq!(
+            frame.pixel(1, 1),
+            Some([200, 200, 200, 255]),
+            "the center is untouched"
+        );
     }
 
     #[test]
@@ -1668,8 +1801,16 @@ mod tests {
 
         // levels 64 keeps 0 and 255; a 100% edge darkens the boundary pixel.
         Cartoon::new(64, 100, 30).apply(&mut frame);
-        assert_eq!(frame.pixel(2, 0), Some([0, 0, 0, 255]), "edge pixel darkened");
-        assert_eq!(frame.pixel(3, 0), Some([255, 255, 255, 255]), "interior kept");
+        assert_eq!(
+            frame.pixel(2, 0),
+            Some([0, 0, 0, 255]),
+            "edge pixel darkened"
+        );
+        assert_eq!(
+            frame.pixel(3, 0),
+            Some([255, 255, 255, 255]),
+            "interior kept"
+        );
         assert_eq!(frame.pixel(0, 0), Some([0, 0, 0, 255]));
     }
 
@@ -1681,5 +1822,69 @@ mod tests {
         assert_eq!(cartoon.threshold(), 255);
         assert_eq!(Cartoon::new(255, 0, 0).levels(), 64);
         assert_eq!(Cartoon::default().levels(), 6);
+    }
+
+    #[test]
+    fn sepia_at_zero_mix_is_the_identity() {
+        let mut frame = rgb_frame(2, 2);
+        let before = frame.clone();
+        Sepia::new(0).apply(&mut frame);
+        assert_eq!(frame, before);
+    }
+
+    #[test]
+    fn sepia_full_mix_moves_red_toward_the_matrix() {
+        let mut frame = Frame::new(1, 1, 0);
+        frame.set_pixel(0, 0, [255, 0, 0, 200]);
+
+        Sepia::new(100).apply(&mut frame);
+
+        // Red through the classic matrix, integer-divided by 1000.
+        assert_eq!(frame.pixel(0, 0), Some([100, 88, 69, 200]));
+    }
+
+    #[test]
+    fn sepia_mix_lerps_between_original_and_matrix() {
+        let mut frame = Frame::new(1, 1, 0);
+        frame.set_pixel(0, 0, [255, 0, 0, 255]);
+
+        Sepia::new(50).apply(&mut frame);
+
+        // Halfway from (255, 0, 0) to (100, 88, 69): (178, 44, 34).
+        assert_eq!(frame.pixel(0, 0), Some([178, 44, 34, 255]));
+    }
+
+    #[test]
+    fn colourize_at_zero_strength_is_the_identity() {
+        let mut frame = rgb_frame(2, 2);
+        let before = frame.clone();
+        Colourize::new(0).apply(&mut frame);
+        assert_eq!(frame, before);
+    }
+
+    #[test]
+    fn colourize_full_strength_tints_gray_and_keeps_luma() {
+        let mut frame = Frame::new(1, 1, 0);
+        frame.set_pixel(0, 0, [128, 128, 128, 200]);
+
+        Colourize::new(100).apply(&mut frame);
+
+        let [r, g, b, a] = frame.pixel(0, 0).expect("pixel in range");
+        assert_eq!(a, 200, "alpha is preserved");
+        assert!(
+            !(r == g && g == b),
+            "a mid-gray is tinted off neutral, got {r},{g},{b}"
+        );
+        let luma = i32::from(rec709_luma(r, g, b));
+        assert!(
+            (luma - 128).abs() <= 3,
+            "tint keeps the luma near 128, got {luma}"
+        );
+    }
+
+    #[test]
+    fn sepia_and_colourize_clamp_their_controls_when_built() {
+        assert_eq!(Sepia::new(255).mix(), 100);
+        assert_eq!(Colourize::new(255).strength(), 100);
     }
 }

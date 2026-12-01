@@ -1665,6 +1665,15 @@ body.dark_theme[data-texture]:not(:is([data-texture="plain"], [data-texture="rou
 	gap: 6px;
 	align-items: center;
 }
+.video_fx_pedal_fields input[type="number"],
+.video_fx_pedal_fields select {
+	width: 5.5em;
+	height: 1.9em;
+	padding: 0 4px;
+	font-size: .82em;
+	line-height: 1;
+	box-sizing: border-box;
+}
 .video_fx_pedal_foot {
 	display: flex;
 	justify-content: space-evenly;

@@ -2,14 +2,16 @@
 # covers:    The Video panel's FX rack: the pedal cards built into the empty
 #            #studio_video_fx container, the enable toggles, the colour pedals
 #            (green screen chroma_key with a fill colour, cartoonify, brightness,
-#            contrast), the enhancement preset remaster chain
+#            contrast, black-and-white grayscale, sepia, colourize), the
+#            enhancement preset remaster chain
 #            (color_balance/contrast/saturation/sharpen/grain/vignette), the
-#            exact engine insert and geometry wire names, stage omission, the
-#            wipe-edge inputs the switcher still reads (no timeline op emitted),
-#            the Apply restart of the current source and its broadcast viewer
-#            reopen, clamping of invalid control values, and the browser fallback
-#            that maps colour and geometry to CSS while omitting the inserts it
-#            cannot draw.
+#            exact engine insert and geometry wire names and their order, stage
+#            omission, the always-on pedals' lit LED and their control-less
+#            fields row, the wipe-edge inputs the switcher still reads (no
+#            timeline op emitted), the Apply restart of the current source and
+#            its broadcast viewer reopen, clamping of invalid control values, and
+#            the browser fallback that maps colour and geometry to CSS while
+#            omitting the inserts it cannot draw.
 
 use strict;
 use warnings;
@@ -61,6 +63,22 @@ like($fx, qr/name: 'brightness', bypass: 0, controls: \{ level: values\.brightne
 	'the brightness pedal');
 like($fx, qr/name: 'contrast', bypass: 0, controls: \{ amount: values\.contrast\.amount, pivot: 128 \}/,
 	'the contrast pedal');
+like($fx, qr/\{ stage: 'colour', name: 'blackwhite', label: '[^']*', controls: \[\] \}/,
+	'black and white is a control-less colour pedal');
+like($fx, qr/\{ stage: 'colour', name: 'sepia', label: '[^']*', controls: \[\n\s*\{ key: 'mix', label: '[^']*', type: 'number', min: 0, max: 100 \}/,
+	'sepia carries a 0..100 mix');
+like($fx, qr/\{ stage: 'colour', name: 'colourize', label: '[^']*', controls: \[\n\s*\{ key: 'strength', label: '[^']*', type: 'number', min: 0, max: 100 \}/,
+	'colourize carries a 0..100 strength');
+like($fx, qr/sepia: \{ mix: 100 \},[\s\S]*?colourize: \{ strength: 70 \}/,
+	'the sepia and colourize defaults');
+like($fx, qr/if \(enabled\.blackwhite\) \{ inserts\.push\(\{ name: 'grayscale', bypass: 0, controls: \{\} \}\); \}/,
+	'black-and-white emits a control-less grayscale insert');
+like($fx, qr/if \(enabled\.sepia\) \{ inserts\.push\(\{ name: 'sepia', bypass: 0, controls: \{ mix: values\.sepia\.mix \} \}\); \}/,
+	'sepia emits its mix');
+like($fx, qr/if \(enabled\.colourize\) \{ inserts\.push\(\{ name: 'colourize', bypass: 0, controls: \{ strength: values\.colourize\.strength \} \}\); \}/,
+	'colourize emits its strength');
+like($fx, qr/if \(enabled\.contrast\)[^\n]*\n\tif \(enabled\.blackwhite\)[^\n]*\n\tif \(enabled\.sepia\)[^\n]*\n\tif \(enabled\.colourize\)[^\n]*\n\n\tvar geometry/,
+	'grayscale, sepia and colourize follow contrast and precede geometry');
 like($fx, qr/function studioVideoEnhanceInserts\(enhance\)/, 'the remaster chain is built');
 like($fx, qr/if \(p === 'clean'\) \{ cb\(-4, 2, 6\); contrast\(6\); sat\(4\); sharp\(sharpen \|\| 18\); \}/,
 	'Clean: gentle tone, contrast, colour, sharpen');
@@ -92,6 +110,8 @@ like($fx, qr/'video_fx_pedal_title'/, 'a pedal has a title');
 like($fx, qr/'video_fx_pedal_fields'/, 'the inputs live in the fields row');
 like($fx, qr/'video_fx_pedal_foot'/, 'a pedal has a drawn foot');
 like($fx, qr/item\.toggle !== false/, 'an ungated item (enhance, wipe edge) skips the checkbox');
+like($fx, qr/video_fx_pedal_always/, 'an always-on pedal (enhance, wipe edge) carries the lit class');
+like($fx, qr/if \(item\.controls && item\.controls\.length\) \{/, 'a control-less pedal skips the empty fields row');
 
 # --- validation and Apply ----------------------------------------------------
 like($fx, qr/function studioVideoFxNumber\(/, 'numbers are clamped');
@@ -127,6 +147,8 @@ my $style = read_file("$root/templates/studio/style.html.ep");
 like($style, qr/\.video_fx_pedal\s*\{/, 'the Studio stylesheet dresses the pedal case');
 like($style, qr/\.video_fx_pedal_led\s*\{/, 'it draws the LED');
 like($style, qr/\.video_fx_pedal:has\(input\[type="checkbox"\]:checked\) \.video_fx_pedal_led/, 'the LED lights when the pedal is on');
+like($style, qr/\.video_fx_pedal_always \.video_fx_pedal_led\s*\{/, 'the always-on pedal LED is lit by CSS');
+like($style, qr/\.video_fx_pedal_fields input:not\(\[type="checkbox"\]\)[\s\S]*?box-shadow:\s*inset/, 'the fields row inputs read as inset pedal controls');
 like($style, qr/\.video_fx_pedal_foot\s*\{/, 'it draws the pedal foot');
 
 # --- exercise the built controls under node ----------------------------------
@@ -225,6 +247,25 @@ function allText(node) {
   return text;
 }
 function plan() { return sandbox.studioVideoEnginePlanExtras({ kind: 'test' }); }
+function hasClass(node, cls) { return !!node && (' ' + node.className + ' ').indexOf(' ' + cls + ' ') >= 0; }
+function findPedal(name) {
+  var stack = [host];
+  while (stack.length) {
+    var n = stack.pop();
+    if (n.attributes && n.attributes['data-fx-pedal'] === name) { return n; }
+    for (var i = 0; i < n.children.length; i++) { stack.push(n.children[i]); }
+  }
+  return null;
+}
+function findClass(node, cls) {
+  if (!node) { return null; }
+  if (hasClass(node, cls)) { return node; }
+  for (var i = 0; i < node.children.length; i++) {
+    var found = findClass(node.children[i], cls);
+    if (found) { return found; }
+  }
+  return null;
+}
 
 check('the rack builds into #studio_video_fx', function () {
   return sandbox.studioVideoFxBuild() === true && host.children.length > 0;
@@ -244,6 +285,9 @@ check('every control has its id', function () {
     'studio_video_fx_cartoon_edge', 'studio_video_fx_cartoon_threshold',
     'studio_video_fx_brightness_enabled', 'studio_video_fx_brightness_level',
     'studio_video_fx_contrast_enabled', 'studio_video_fx_contrast_amount',
+    'studio_video_fx_blackwhite_enabled',
+    'studio_video_fx_sepia_enabled', 'studio_video_fx_sepia_mix',
+    'studio_video_fx_colourize_enabled', 'studio_video_fx_colourize_strength',
     'studio_video_fx_enhance_preset', 'studio_video_fx_enhance_sharpen',
     'studio_video_fx_wipe_direction', 'studio_video_fx_wipe_feather'
   ];
@@ -262,13 +306,16 @@ check('the controls start with sensible defaults', function () {
     && byId('studio_video_fx_cartoon_levels').value === '6'
     && byId('studio_video_fx_brightness_level').value === '0'
     && byId('studio_video_fx_contrast_amount').value === '0'
+    && byId('studio_video_fx_sepia_mix').value === '100'
+    && byId('studio_video_fx_colourize_strength').value === '70'
     && byId('studio_video_fx_enhance_preset').value === 'off'
     && byId('studio_video_fx_enhance_sharpen').value === '0'
     && byId('studio_video_fx_wipe_direction').value === 'left'
     && byId('studio_video_fx_wipe_feather').value === '4';
 });
 check('the gated toggles start off', function () {
-  var names = ['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast'];
+  var names = ['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast',
+    'blackwhite', 'sepia', 'colourize'];
   for (var i = 0; i < names.length; i++) {
     var toggle = byId('studio_video_fx_' + names[i] + '_enabled');
     if (!toggle || toggle.checked !== false) { return false; }
@@ -286,12 +333,25 @@ check('freeze and crossfade are gone', function () {
 check('the rack labels every stage and operation', function () {
   var text = allText(host);
   var words = ['Geometry', 'Colour', 'Enhance', 'Switch', 'Crop', 'Scale', 'Rotate',
-    'Green screen', 'Cartoonify', 'Brightness', 'Contrast', 'Wipe edge', 'Apply'];
+    'Green screen', 'Cartoonify', 'Brightness', 'Contrast', 'Black & white', 'Sepia',
+    'Colourize', 'Wipe edge', 'Apply'];
   for (var i = 0; i < words.length; i++) { if (text.indexOf(words[i]) < 0) { return false; } }
   return true;
 });
 
-check('no enabled op is the identity plan', function () { return eq(plan(), {}); });
+check('enhance and the wipe edge are lit as always-on pedals', function () {
+  var enh = findPedal('enhance');
+  var wipe = findPedal('wipe');
+  var sepia = findPedal('sepia');
+  return hasClass(enh, 'video_fx_pedal_always') && enh.attributes['data-always'] === '1'
+    && hasClass(wipe, 'video_fx_pedal_always') && wipe.attributes['data-always'] === '1'
+    && !hasClass(sepia, 'video_fx_pedal_always');
+});
+check('a toggle-only pedal leaves no empty fields row', function () {
+  var bw = findPedal('blackwhite');
+  return bw && !findClass(bw, 'video_fx_pedal_fields')
+    && bw && findClass(bw, 'video_fx_pedal_led');
+});
 
 enable('crop');
 check('crop maps to the exact wire object', function () {
@@ -380,6 +440,23 @@ check('green screen precedes the enhancement chain', function () {
 enable('greenscreen', false);
 setValue('enhance', 'preset', 'off');
 
+// --- black-and-white, sepia and colourize after contrast --------------------
+enable('brightness'); enable('contrast');
+enable('blackwhite'); enable('sepia'); enable('colourize');
+setValue('sepia', 'mix', 80);
+setValue('colourize', 'strength', 40);
+check('black-and-white, sepia and colourize follow contrast in order', function () {
+  var got = plan();
+  var names = [];
+  for (var i = 0; i < got.inserts.length; i++) { names.push(got.inserts[i].name); }
+  return names.join(',') === 'brightness,contrast,grayscale,sepia,colourize'
+    && eq(got.inserts[2], { name: 'grayscale', bypass: 0, controls: {} })
+    && eq(got.inserts[3], { name: 'sepia', bypass: 0, controls: { mix: 80 } })
+    && eq(got.inserts[4], { name: 'colourize', bypass: 0, controls: { strength: 40 } });
+});
+enable('brightness', false); enable('contrast', false);
+enable('blackwhite', false); enable('sepia', false); enable('colourize', false);
+
 // --- invalid values are clamped ---------------------------------------------
 setValue('crop', 'x', -5);
 setValue('crop', 'y', 'abc');
@@ -395,6 +472,8 @@ setValue('cartoon', 'edge', 999);
 setValue('cartoon', 'threshold', -3);
 setValue('brightness', 'level', 999);
 setValue('contrast', 'amount', -999);
+setValue('sepia', 'mix', 999);
+setValue('colourize', 'strength', -5);
 setValue('enhance', 'preset', 'ultra');
 setValue('enhance', 'sharpen', 999);
 setValue('wipe', 'direction', 'sideways');
@@ -407,6 +486,7 @@ check('invalid values are clamped or refused', function () {
     && v.greenscreen.key === 'green' && v.greenscreen.tolerance === 0 && v.greenscreen.fill === '#000000'
     && v.cartoon.levels === 2 && v.cartoon.edge === 100 && v.cartoon.threshold === 0
     && v.brightness.level === 255 && v.contrast.amount === -100
+    && v.sepia.mix === 100 && v.colourize.strength === 0
     && v.enhance.preset === 'off' && v.enhance.sharpen === 100
     && v.wipe.direction === 'left' && v.wipe.feather === 0;
 });

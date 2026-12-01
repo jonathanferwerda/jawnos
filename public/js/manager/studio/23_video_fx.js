@@ -8,12 +8,14 @@
 //   inserts: [ chroma_key {hue,tolerance,softness,min_sat,fill_r,g,b} |
 //              color_balance | contrast | saturation | sharpen | grain |
 //              vignette | cartoon {levels,edge,threshold} |
-//              brightness {level} | contrast {amount,pivot} ]
+//              brightness {level} | contrast {amount,pivot} |
+//              grayscale {} | sepia {mix} | colourize {strength} ]
 //   geometry: { ops: [ crop {x,y,width,height} | scale {width,height,mode} |
 //                      rotate {turns} ] }
 // Inserts run green screen first, then the enhancement preset's remaster,
-// then cartoon, brightness and contrast. The wipe-edge inputs feed the
-// switcher's client-side transition, so no timeline op is emitted here. An
+// then cartoon, brightness, contrast, and finally black-and-white, sepia and
+// colourize. The wipe-edge inputs feed the switcher's client-side transition,
+// so no timeline op is emitted here. An
 // empty stage is omitted, and the default (nothing enabled) is the identity.
 
 var STUDIO_VIDEO_FX_MAX_DIMENSION = 16384; // engine::geometry::MAX_DIMENSION
@@ -28,7 +30,8 @@ var studioVideoFxState = {
 	values: studioVideoFxDefaultValues(),
 	enabled: {
 		crop: false, scale: false, rotate: false,
-		greenscreen: false, cartoon: false, brightness: false, contrast: false
+		greenscreen: false, cartoon: false, brightness: false, contrast: false,
+		blackwhite: false, sepia: false, colourize: false
 	}
 };
 
@@ -45,6 +48,9 @@ function studioVideoFxDefaultValues() {
 		cartoon: { levels: 6, edge: 40, threshold: 60 },
 		brightness: { level: 0 },
 		contrast: { amount: 0 },
+		blackwhite: {},
+		sepia: { mix: 100 },
+		colourize: { strength: 70 },
 		wipe: { direction: 'left', feather: 4 },
 		enhance: { preset: 'off', sharpen: 0 }
 	};
@@ -120,6 +126,9 @@ function studioVideoFxReadState() {
 	state.enabled.cartoon = studioVideoFxReadEnabled('cartoon');
 	state.enabled.brightness = studioVideoFxReadEnabled('brightness');
 	state.enabled.contrast = studioVideoFxReadEnabled('contrast');
+	state.enabled.blackwhite = studioVideoFxReadEnabled('blackwhite');
+	state.enabled.sepia = studioVideoFxReadEnabled('sepia');
+	state.enabled.colourize = studioVideoFxReadEnabled('colourize');
 
 	state.values.crop = {
 		x: studioVideoFxNumber(studioVideoFxReadValue('crop', 'x'), 0, 0, STUDIO_VIDEO_FX_MAX_DIMENSION),
@@ -150,6 +159,13 @@ function studioVideoFxReadState() {
 	};
 	state.values.contrast = {
 		amount: studioVideoFxNumber(studioVideoFxReadValue('contrast', 'amount'), 0, -100, 100)
+	};
+	state.values.blackwhite = {};
+	state.values.sepia = {
+		mix: studioVideoFxNumber(studioVideoFxReadValue('sepia', 'mix'), 100, 0, 100)
+	};
+	state.values.colourize = {
+		strength: studioVideoFxNumber(studioVideoFxReadValue('colourize', 'strength'), 70, 0, 100)
 	};
 	state.values.wipe = {
 		direction: studioVideoFxChoice(studioVideoFxReadValue('wipe', 'direction'), STUDIO_VIDEO_FX_DIRECTIONS, 'left'),
@@ -213,6 +229,9 @@ function studioVideoFxBuildPlan(state) {
 	if (enabled.cartoon) { inserts.push({ name: 'cartoon', bypass: 0, controls: { levels: values.cartoon.levels, edge: values.cartoon.edge, threshold: values.cartoon.threshold } }); }
 	if (enabled.brightness) { inserts.push({ name: 'brightness', bypass: 0, controls: { level: values.brightness.level } }); }
 	if (enabled.contrast) { inserts.push({ name: 'contrast', bypass: 0, controls: { amount: values.contrast.amount, pivot: 128 } }); }
+	if (enabled.blackwhite) { inserts.push({ name: 'grayscale', bypass: 0, controls: {} }); }
+	if (enabled.sepia) { inserts.push({ name: 'sepia', bypass: 0, controls: { mix: values.sepia.mix } }); }
+	if (enabled.colourize) { inserts.push({ name: 'colourize', bypass: 0, controls: { strength: values.colourize.strength } }); }
 
 	var geometry = [];
 	if (enabled.crop) {
@@ -501,6 +520,13 @@ function studioVideoFxSpec() {
 		{ stage: 'colour', name: 'contrast', label: 'Contrast', controls: [
 			{ key: 'amount', label: 'Amount', type: 'number', min: -100, max: 100 }
 		] },
+		{ stage: 'colour', name: 'blackwhite', label: 'Black & white', controls: [] },
+		{ stage: 'colour', name: 'sepia', label: 'Sepia', controls: [
+			{ key: 'mix', label: 'Mix', type: 'number', min: 0, max: 100 }
+		] },
+		{ stage: 'colour', name: 'colourize', label: 'Colourize', controls: [
+			{ key: 'strength', label: 'Strength', type: 'number', min: 0, max: 100 }
+		] },
 		{ stage: 'enhance', name: 'enhance', label: 'Enhance', toggle: false, controls: [
 			{ key: 'preset', label: 'Preset', type: 'select', options: [
 				{ value: 'off', label: 'Off' },
@@ -523,10 +549,12 @@ function studioVideoFxSpec() {
 }
 
 function studioVideoFxBuildOp(section, item) {
-	var block = studioVideoFxNode('div', 'studio_video_fx_op video_fx_pedal');
-	if (block.setAttribute) { block.setAttribute('data-fx-pedal', item.name); }
-
 	var gated = (item.toggle !== false);
+	var block = studioVideoFxNode('div', 'studio_video_fx_op video_fx_pedal' + (gated ? '' : ' video_fx_pedal_always'));
+	if (block.setAttribute) {
+		block.setAttribute('data-fx-pedal', item.name);
+		if (!gated) { block.setAttribute('data-always', '1'); }
+	}
 	var head = studioVideoFxNode('div', 'video_fx_pedal_head');
 	var led = studioVideoFxNode('span', 'video_fx_pedal_led');
 	if (led.setAttribute) { led.setAttribute('aria-hidden', 'true'); }
@@ -550,20 +578,22 @@ function studioVideoFxBuildOp(section, item) {
 	}
 	block.appendChild(head);
 
-	var fields = studioVideoFxNode('div', 'video_fx_pedal_fields');
 	var inputs = [];
-	for (var i = 0; i < item.controls.length; i++) {
-		var control = item.controls[i];
-		var id = 'studio_video_fx_' + item.name + '_' + control.key;
-		var value = studioVideoFxState.values[item.name][control.key];
-		var input = (control.type === 'select')
-			? studioVideoFxSelectInput(id, control, value)
-			: studioVideoFxNumberInput(id, control, value);
-		input.disabled = gated ? !toggle.checked : false;
-		inputs.push(input);
-		fields.appendChild(studioVideoFxField(control, input));
+	if (item.controls && item.controls.length) {
+		var fields = studioVideoFxNode('div', 'video_fx_pedal_fields');
+		for (var i = 0; i < item.controls.length; i++) {
+			var control = item.controls[i];
+			var id = 'studio_video_fx_' + item.name + '_' + control.key;
+			var value = studioVideoFxState.values[item.name][control.key];
+			var input = (control.type === 'select')
+				? studioVideoFxSelectInput(id, control, value)
+				: studioVideoFxNumberInput(id, control, value);
+			input.disabled = gated ? !toggle.checked : false;
+			inputs.push(input);
+			fields.appendChild(studioVideoFxField(control, input));
+		}
+		block.appendChild(fields);
 	}
-	block.appendChild(fields);
 
 	var foot = studioVideoFxNode('span', 'video_fx_pedal_foot');
 	if (foot.setAttribute) { foot.setAttribute('aria-hidden', 'true'); }

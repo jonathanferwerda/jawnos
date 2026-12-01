@@ -1372,6 +1372,12 @@
 		background: var(--accent);
 		box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 70%, transparent);
 	}
+	/* Always-on pedals (Enhance, Wipe edge) carry no checkbox, so light their
+	   LED directly: they are always in circuit. */
+	.video_fx_pedal_always .video_fx_pedal_led {
+		background: var(--accent);
+		box-shadow: 0 0 7px color-mix(in srgb, var(--accent) 75%, transparent);
+	}
 	.video_fx_pedal_title {
 		font-weight: bold;
 		font-size: .9em;
@@ -1386,6 +1392,20 @@
 		gap: 6px;
 		align-items: center;
 	}
+	/* Compact pedal controls: the number, range and select inputs read as small
+	   inset knobs rather than full-size form fields. */
+	.video_fx_pedal_fields input:not([type="checkbox"]),
+	.video_fx_pedal_fields select {
+		background: color-mix(in srgb, var(--panel-2) 55%, #000);
+		color: inherit;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		box-shadow: inset 0 1px 3px rgba(0, 0, 0, .55);
+		padding: 2px 5px;
+		font-size: .85em;
+		min-width: 0;
+	}
+	.video_fx_pedal_fields select { padding-right: 3px; }
 	.video_fx_pedal_foot {
 		display: flex;
 		justify-content: space-evenly;

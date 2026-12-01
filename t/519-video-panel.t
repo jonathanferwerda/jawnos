@@ -151,6 +151,9 @@ like($style, qr/\.video_fx_pedal:has\(input\[type="checkbox"\]:checked\) \.video
 	'the LED lights when the pedal is on');
 like($style, qr/\.video_fx_pedal_foot\s*\{/, 'the stylesheet draws the pedal foot');
 like($style, qr/\.video_fx_pedal_fields\s*\{/, 'the stylesheet lays out the fields row');
+like($style, qr/\.video_fx_pedal_always \.video_fx_pedal_led\s*\{/, 'the always-on pedal LED is lit');
+like($style, qr/\.video_fx_pedal_fields input:not\(\[type="checkbox"\]\)[\s\S]*?box-shadow:\s*inset/,
+	'the fields row inputs read as inset pedal controls');
 
 # --- the help topic ----------------------------------------------------------
 require "$root/perl/help.pl";

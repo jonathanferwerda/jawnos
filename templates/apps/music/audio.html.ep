@@ -321,6 +321,40 @@
 			</div>
 			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
 		</div>
+		<div class="video_fx_pedal" data-fx-pedal="blackwhite">
+			<div class="video_fx_pedal_head">
+				<span class="video_fx_pedal_led" aria-hidden="true"></span>
+				<label class="video_fx_pedal_title" for="music_video_fx_blackwhite_enabled" hint="<%= &subs::ui('Drain the colour to black and white') %>">
+					<input type="checkbox" id="music_video_fx_blackwhite_enabled" data-fx-op="blackwhite"> <%= &subs::ui('Black & white') %>
+				</label>
+			</div>
+			<div class="video_fx_pedal_fields"></div>
+			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+		</div>
+		<div class="video_fx_pedal" data-fx-pedal="sepia">
+			<div class="video_fx_pedal_head">
+				<span class="video_fx_pedal_led" aria-hidden="true"></span>
+				<label class="video_fx_pedal_title" for="music_video_fx_sepia_enabled" hint="<%= &subs::ui('Warm the picture to an old photograph') %>">
+					<input type="checkbox" id="music_video_fx_sepia_enabled" data-fx-op="sepia"> <%= &subs::ui('Sepia') %>
+				</label>
+			</div>
+			<div class="video_fx_pedal_fields">
+				<input type="number" id="music_video_fx_sepia_mix" data-fx-op="sepia" min="0" max="100" step="1" value="100" hint="<%= &subs::ui('Mix') %>">
+			</div>
+			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+		</div>
+		<div class="video_fx_pedal" data-fx-pedal="colourize">
+			<div class="video_fx_pedal_head">
+				<span class="video_fx_pedal_led" aria-hidden="true"></span>
+				<label class="video_fx_pedal_title" for="music_video_fx_colourize_enabled" hint="<%= &subs::ui('Return colour to a black-and-white picture') %>">
+					<input type="checkbox" id="music_video_fx_colourize_enabled" data-fx-op="colourize"> <%= &subs::ui('Colourize') %>
+				</label>
+			</div>
+			<div class="video_fx_pedal_fields">
+				<input type="number" id="music_video_fx_colourize_strength" data-fx-op="colourize" min="0" max="100" step="1" value="70" hint="<%= &subs::ui('Strength') %>">
+			</div>
+			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+		</div>
 		<button type="button" id="music_video_fx_apply" class="hover" hint="<%= &subs::ui('Apply the video pedalboard to the picture') %>"><%= &subs::ui('Apply') %></button>
 	</div>
 </div>

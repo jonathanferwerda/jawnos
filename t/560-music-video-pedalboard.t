@@ -3,7 +3,8 @@
 #            geometry (rotate is a quarter-turn 0..3 select, so 90 degrees is
 #            one turn and never a degree value reduced mod 4); the single-source
 #            colour pedals green screen (chroma_key with a fill colour),
-#            cartoonify (cartoon), brightness and contrast; the Studio timeline
+#            cartoonify (cartoon), brightness, contrast and the tint pedals
+#            black & white (grayscale), sepia and colourize; the Studio timeline
 #            ops (freeze/crossfade/wipe) are gone because one live stream cannot
 #            express them; and the enhancement presets build a real remaster
 #            chain (color_balance/contrast/saturation/sharpen/grain/vignette).
@@ -22,8 +23,8 @@ my $js    = read_file("$root/public/js/music.js");
 my $audio = read_file("$root/templates/apps/music/audio.html.ep");
 
 # --- the rack's op set ------------------------------------------------------
-like($js, qr/var music_video_fx_names = \['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast'\];/,
-	'the rack keeps crop/scale/rotate and the colour pedals');
+like($js, qr/var music_video_fx_names = \['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast', 'blackwhite', 'sepia', 'colourize'\];/,
+	'the rack keeps crop/scale/rotate, the colour pedals and the tint pedals');
 unlike($js, qr/var music_video_fx_names = \[[^\]]*'(?:freeze|crossfade|wipe)'/,
 	'the timeline ops are gone from the Music rack');
 unlike($js, qr/\{ name: '(?:freeze|crossfade|wipe)'/, 'no timeline insert is ever emitted');
@@ -68,6 +69,31 @@ like($js, qr/threshold: \[0, 255\]/, 'edge threshold clamps');
 like($js, qr/level: \[-255, 255\]/, 'brightness clamps to -255..255');
 like($js, qr/amount: \[-100, 100\]/, 'contrast clamps to -100..100');
 like($js, qr/var range = music_video_fx_ranges\[k\] \|\| \[0, 16384\];/, 'the numeric clamp reads the range map');
+
+# --- the tint pedals: black & white, sepia, colourize -----------------------
+like($js, qr/blackwhite: \{\},\n\tsepia: \{ mix: 100 \},\n\tcolourize: \{ strength: 70 \}/,
+	'black & white is a bare toggle; sepia defaults to full mix; colourize to 70');
+like($js, qr/mix: \[0, 100\], strength: \[0, 100\]/, 'sepia mix and colourize strength clamp to 0..100');
+
+# Black & white emits the engine's existing grayscale (not a new effect); sepia
+# and colourize carry their own controls. They sit after Brightness/Contrast and
+# before geometry, so a grey picture can then be sepia'd or colourized.
+like($js, qr/if \(e\.blackwhite\) \{ inserts\.push\(\{ name: 'grayscale', bypass: 0, controls: \{\} \}\); \}/,
+	'black & white maps to the engine grayscale insert');
+like($js, qr/if \(e\.sepia\) \{ inserts\.push\(\{ name: 'sepia', bypass: 0, controls: \{ mix: v\.sepia\.mix \} \}\); \}/,
+	'sepia carries its mix');
+like($js, qr/if \(e\.colourize\) \{ inserts\.push\(\{ name: 'colourize', bypass: 0, controls: \{ strength: v\.colourize\.strength \} \}\); \}/,
+	'colourize carries its strength');
+like($js, qr/if \(e\.contrast\) \{[^\n]*\}[\s\S]*?if \(e\.blackwhite\)[\s\S]*?if \(e\.sepia\)[\s\S]*?if \(e\.colourize\)[\s\S]*?var geometry = \[\];/,
+	'grayscale, sepia, colourize come after contrast and before geometry, in that order');
+
+# --- the drawer cards for the three tint pedals ----------------------------
+like($audio, qr/id="music_video_fx_blackwhite_enabled" data-fx-op="blackwhite"/, 'the drawer has the black & white toggle');
+like($audio, qr/data-fx-pedal="blackwhite">[\s\S]*?<div class="video_fx_pedal_fields"><\/div>/, 'black & white has no fields');
+like($audio, qr/id="music_video_fx_sepia_enabled" data-fx-op="sepia"/, 'the drawer has the sepia toggle');
+like($audio, qr/id="music_video_fx_sepia_mix"[^>]*min="0"[^>]*max="100"[^>]*value="100"/, 'sepia mix spans 0..100 at 100');
+like($audio, qr/id="music_video_fx_colourize_enabled" data-fx-op="colourize"/, 'the drawer has the colourize toggle');
+like($audio, qr/id="music_video_fx_colourize_strength"[^>]*min="0"[^>]*max="100"[^>]*value="70"/, 'colourize strength spans 0..100 at 70');
 
 # --- the enhancement is a remaster chain per preset -------------------------
 like($js, qr/function musicVideoEnhanceInserts\(\)/, 'the remaster chain is built');

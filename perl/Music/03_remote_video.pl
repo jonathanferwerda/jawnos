@@ -655,6 +655,56 @@ sub music_video_pump_emit($st, $jpeg) {
 	}
 }
 
+# The pump's colour bake. When Remote picture is the engine, the peer receiver
+# is told `engine` and does not filter what it draws: the engine's plan carries
+# the enhancement, but its fallback - this pump - sends raw frames. So the pump
+# bakes the client's enhancement into its own filter chain, and only then. With
+# the setting off the pump is the normal producer and the receiver still applies
+# the CSS filter, so baking here too would double it.
+#
+# Each value is a multiplier from `musicVideoEnhanceValues`: contrast, saturate
+# and brightness are CSS factors around 1, and k is the sharpen strength
+# (0..0.45). Every one is read as a number and clamped to the range ffmpeg's
+# filters accept; nothing from the wire is ever interpolated as a string.
+sub music_video_pump_enhance_filter($enhance) {
+	return '' unless ref $enhance eq 'HASH';
+	my $num = sub {
+		my ($v) = @_;
+		return undef if !defined $v || ref $v;
+		return undef unless $v =~ /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+		return $v + 0;
+	};
+	my (@eq, @chain);
+	my $c = $num->($enhance->{'contrast'});
+	if (defined $c && abs($c - 1) > 0.001) {
+		$c = 2 if $c > 2;
+		$c = 0 if $c < 0;
+		push @eq, 'contrast=' . sprintf('%.3f', $c);
+	}
+	my $s = $num->($enhance->{'saturate'});
+	if (defined $s && abs($s - 1) > 0.001) {
+		$s = 3 if $s > 3;
+		$s = 0 if $s < 0;
+		push @eq, 'saturation=' . sprintf('%.3f', $s);
+	}
+	my $b = $num->($enhance->{'brightness'});
+	if (defined $b && abs($b - 1) > 0.001) {
+		$b = 2 if $b > 2;
+		$b = 0 if $b < 0;
+		# ffmpeg's eq brightness is an offset in -1..1, not a multiplier
+		push @eq, 'brightness=' . sprintf('%.3f', $b - 1);
+	}
+	push @chain, 'eq=' . join(':', @eq) if @eq;
+	my $k = $num->($enhance->{'k'});
+	if (defined $k && $k > 0) {
+		$k = 1.5 if $k > 1.5;
+		# the CSS side sharpens with a 3x3 unsharp kernel of strength k, and
+		# ffmpeg's luma_amount is that same strength, so k is the amount
+		push @chain, 'unsharp=5:5:' . sprintf('%.3f', $k);
+	}
+	return join(',', @chain);
+}
+
 sub music_video_pump_start($st, $time) {
 	&music_video_pump_stop($st);
 	return unless $st->{'want'} && keys %{ $st->{'want'} };
@@ -668,11 +718,18 @@ sub music_video_pump_start($st, $time) {
 	my $rate = $st->{'rate'} || 1;
 	$rate = 1 unless $rate =~ /^\d+(?:\.\d+)?$/ && $rate >= 0.25 && $rate <= 4;
 	$time = 0 unless defined $time && $time =~ /^\d+(?:\.\d+)?$/;
+	my $vf = 'scale=-2:' . $h;
+	# Only the engine path is missing its receiver filter; the plain pump's
+	# frames are filtered there, so appending here would apply it twice.
+	if (&music_video_engine_remote()) {
+		my $bake = &music_video_pump_enhance_filter($st->{'hello'}->{'enhance'} || {});
+		$vf .= ',' . $bake if length $bake;
+	}
 	my @cmd = ('ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error');
 	push @cmd, ('-ss', sprintf('%.3f', $time)) if $time > 0;
 	push @cmd, ($rate == 1 ? '-re' : '-readrate', ($rate == 1 ? () : $rate),
 		'-i', $st->{'file'}, '-an', '-threads', '4',
-		'-vf', 'scale=-2:' . $h, '-r', $fps, '-f', 'image2pipe',
+		'-vf', $vf, '-r', $fps, '-f', 'image2pipe',
 		'-vcodec', 'mjpeg', '-q:v', $q, 'pipe:1');
 	my $pid = open(my $fh, '-|', @cmd);
 	return unless $pid;

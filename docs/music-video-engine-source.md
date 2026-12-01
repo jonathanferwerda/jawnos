@@ -442,3 +442,15 @@ audio PTS and seek. This slice proves AVI/MKV/MPG with sound, overlay-primary an
   mids/highlights), `contrast`, `saturation`, `sharpen`, then `grain` and `vignette` for HD/Cinema — instead of a
   single sharpen, and the old `min(1, k*450)` cap that sent a sharpen amount of 1 is gone. The engine still cannot
   invent resolution, but it now shapes tone and detail the way a remaster does.
+- **More colour pedals: Sepia, Black and white, Colourize.** Sepia (`sepia`, control `mix` 0..100) lerps toward the
+  classic sepia matrix. Black and white reuses the existing `grayscale` (no new effect). Colourize (`colourize`,
+  control `strength` 0..100) is a heuristic: it reads luma and tints shadows cool and highlights warm, preserving
+  luma — it suggests colour on a black-and-white picture, it does not recover the original colours (that would
+  need a model). They run grayscale → sepia → colourize, after the remaster and the other colour pedals. Both
+  pedalboards (Music and Studio) offer them; Studio sends them as inserts in its plan.
+- **The pump fallback keeps the enhancement.** When Remote picture is Engine but the engine is not running, the
+  compatible pump is the fallback and the peer receiver (told `engine`) skips its CSS filter. The pump now bakes
+  the client's enhancement into its own `ffmpeg` chain (`eq` contrast/saturation/brightness plus `unsharp`),
+  gated on `music_video_engine_remote()` so the normal pump path (receiver filters) is unchanged.
+- **Stomp-box polish.** The always-on Enhance and Wipe-edge pedals light their LED, and the fields read as compact
+  pedal controls, in both racks.

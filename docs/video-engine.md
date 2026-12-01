@@ -478,6 +478,8 @@ side owns it rather than faking it.
 | `rotate` | quarter turns | `turns` | native |
 | `chroma_key` | key on a colour (single source: fill colour) | `hue`, `tolerance`, `softness`, `min_sat`, `fill_r`, `fill_g`, `fill_b` | native |
 | `cartoon` | posterize + edge darkening | `levels`, `edge`, `threshold` | native |
+| `sepia` | brown-tone matrix, mix with the original | `mix` | native |
+| `colourize` | heuristic luma→tint (suggests colour; does not recover it) | `strength` | native |
 | `luma_key` | key on brightness | `level`, `softness` | native |
 | `overlay` | text or image | `x`, `y`, `opacity` | native |
 | `subtitle` | the Music track's cue | (text, not a knob) | native |

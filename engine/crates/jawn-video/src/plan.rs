@@ -23,9 +23,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::{
-    Blur, Brightness, Cartoon, ChromaKey, ColorBalance, Contrast, Effect, Frame, GeometryOp,
-    GeometryPlan, Grain, Grayscale, Hue, Mirror, Pipeline, Saturation, Sharpen, TimelineOp,
-    TimelinePlan, Vignette,
+    Blur, Brightness, Cartoon, ChromaKey, ColorBalance, Colourize, Contrast, Effect, Frame,
+    GeometryOp, GeometryPlan, Grain, Grayscale, Hue, Mirror, Pipeline, Saturation, Sepia, Sharpen,
+    TimelineOp, TimelinePlan, Vignette,
 };
 
 /// The effect names this slice can build.
@@ -43,6 +43,8 @@ pub const SUPPORTED_EFFECTS: &[&str] = &[
     "grain",
     "chroma_key",
     "cartoon",
+    "sepia",
+    "colourize",
 ];
 
 /// True when this slice has an implementation for `name`.
@@ -80,6 +82,8 @@ const CONTROL_RANGES: &[(&str, &str, i64, i64)] = &[
     ("cartoon", "levels", 2, 64),
     ("cartoon", "edge", 0, 100),
     ("cartoon", "threshold", 0, 255),
+    ("sepia", "mix", 0, 100),
+    ("colourize", "strength", 0, 100),
 ];
 
 /// The accepted range for one control, or `None` when the pair is not known.
@@ -380,9 +384,7 @@ impl VideoPlan {
 
 /// Build one effect from its insert, or `None` when the name is unknown.
 fn build_effect(insert: &Insert) -> Option<Box<dyn Effect>> {
-    let control = |name: &str, default: i64| {
-        insert.controls.get(name).copied().unwrap_or(default)
-    };
+    let control = |name: &str, default: i64| insert.controls.get(name).copied().unwrap_or(default);
     match insert.name.as_str() {
         "grayscale" => Some(Box::new(Grayscale)),
         "mirror" => Some(Box::new(Mirror)),
@@ -397,7 +399,7 @@ fn build_effect(insert: &Insert) -> Option<Box<dyn Effect>> {
             control("amount", 0).clamp(-100, 100) as i16,
         ))),
         "hue" => Some(Box::new(Hue::new(
-            control("degrees", 0).clamp(-180, 180) as i16,
+            control("degrees", 0).clamp(-180, 180) as i16
         ))),
         "color_balance" => Some(Box::new(ColorBalance::new(
             control("low", 0).clamp(-255, 255) as i16,
@@ -405,17 +407,15 @@ fn build_effect(insert: &Insert) -> Option<Box<dyn Effect>> {
             control("high", 0).clamp(-255, 255) as i16,
         ))),
         "sharpen" => Some(Box::new(Sharpen::new(
-            control("amount", 0).clamp(0, 100) as u8,
+            control("amount", 0).clamp(0, 100) as u8
         ))),
-        "blur" => Some(Box::new(Blur::new(
-            control("radius", 0).clamp(0, 64) as u8,
-        ))),
+        "blur" => Some(Box::new(Blur::new(control("radius", 0).clamp(0, 64) as u8))),
         "vignette" => Some(Box::new(Vignette::new(
             control("amount", 0).clamp(0, 100) as u8,
             control("radius", 50).clamp(0, 100) as u8,
         ))),
         "grain" => Some(Box::new(Grain::new(
-            control("amount", 0).clamp(0, 100) as u8,
+            control("amount", 0).clamp(0, 100) as u8
         ))),
         "chroma_key" => Some(Box::new(ChromaKey::new(
             control("hue", 120).clamp(0, 359) as u16,
@@ -433,6 +433,10 @@ fn build_effect(insert: &Insert) -> Option<Box<dyn Effect>> {
             control("edge", 40).clamp(0, 100) as u8,
             control("threshold", 60).clamp(0, 255) as u8,
         ))),
+        "sepia" => Some(Box::new(Sepia::new(control("mix", 0).clamp(0, 100) as u8))),
+        "colourize" => Some(Box::new(Colourize::new(
+            control("strength", 0).clamp(0, 100) as u8,
+        ))),
         _ => None,
     }
 }
@@ -446,44 +450,14 @@ fn geometry_controls(op: &GeometryOp) -> Vec<(&'static str, i64, i64, i64)> {
             width,
             height,
         } => vec![
-            (
-                "x",
-                i64::from(*x),
-                0,
-                GEOMETRY_MAX_DIMENSION,
-            ),
-            (
-                "y",
-                i64::from(*y),
-                0,
-                GEOMETRY_MAX_DIMENSION,
-            ),
-            (
-                "width",
-                i64::from(*width),
-                1,
-                GEOMETRY_MAX_DIMENSION,
-            ),
-            (
-                "height",
-                i64::from(*height),
-                1,
-                GEOMETRY_MAX_DIMENSION,
-            ),
+            ("x", i64::from(*x), 0, GEOMETRY_MAX_DIMENSION),
+            ("y", i64::from(*y), 0, GEOMETRY_MAX_DIMENSION),
+            ("width", i64::from(*width), 1, GEOMETRY_MAX_DIMENSION),
+            ("height", i64::from(*height), 1, GEOMETRY_MAX_DIMENSION),
         ],
         GeometryOp::Scale { width, height, .. } => vec![
-            (
-                "width",
-                i64::from(*width),
-                1,
-                GEOMETRY_MAX_DIMENSION,
-            ),
-            (
-                "height",
-                i64::from(*height),
-                1,
-                GEOMETRY_MAX_DIMENSION,
-            ),
+            ("width", i64::from(*width), 1, GEOMETRY_MAX_DIMENSION),
+            ("height", i64::from(*height), 1, GEOMETRY_MAX_DIMENSION),
         ],
         GeometryOp::Rotate { turns } => vec![("turns", i64::from(*turns), 0, 3)],
     }
@@ -492,33 +466,17 @@ fn geometry_controls(op: &GeometryOp) -> Vec<(&'static str, i64, i64, i64)> {
 /// The numeric controls one timeline op exposes, with their accepted range.
 fn timeline_controls(op: &TimelineOp) -> Vec<(&'static str, i64, i64, i64)> {
     match op {
-        TimelineOp::Freeze { frames } => vec![(
-            "frames",
-            i64::from(*frames),
-            0,
-            TIMELINE_MAX_FRAMES,
-        )],
-        TimelineOp::Crossfade { duration } => vec![(
-            "duration",
-            i64::from(*duration),
-            0,
-            TIMELINE_MAX_FRAMES,
-        )],
+        TimelineOp::Freeze { frames } => {
+            vec![("frames", i64::from(*frames), 0, TIMELINE_MAX_FRAMES)]
+        }
+        TimelineOp::Crossfade { duration } => {
+            vec![("duration", i64::from(*duration), 0, TIMELINE_MAX_FRAMES)]
+        }
         TimelineOp::Wipe {
             feather, duration, ..
         } => vec![
-            (
-                "feather",
-                i64::from(*feather),
-                0,
-                WIPE_FEATHER_MAX,
-            ),
-            (
-                "duration",
-                i64::from(*duration),
-                0,
-                TIMELINE_MAX_FRAMES,
-            ),
+            ("feather", i64::from(*feather), 0, WIPE_FEATHER_MAX),
+            ("duration", i64::from(*duration), 0, TIMELINE_MAX_FRAMES),
         ],
     }
 }
@@ -534,7 +492,15 @@ fn repair_geometry_op(index: usize, op: &mut GeometryOp, report: &mut Vec<Contro
         } => {
             clamp_field(index, "crop", "x", x, 0, GEOMETRY_MAX_DIMENSION, report);
             clamp_field(index, "crop", "y", y, 0, GEOMETRY_MAX_DIMENSION, report);
-            clamp_field(index, "crop", "width", width, 1, GEOMETRY_MAX_DIMENSION, report);
+            clamp_field(
+                index,
+                "crop",
+                "width",
+                width,
+                1,
+                GEOMETRY_MAX_DIMENSION,
+                report,
+            );
             clamp_field(
                 index,
                 "crop",
@@ -546,7 +512,15 @@ fn repair_geometry_op(index: usize, op: &mut GeometryOp, report: &mut Vec<Contro
             );
         }
         GeometryOp::Scale { width, height, .. } => {
-            clamp_field(index, "scale", "width", width, 1, GEOMETRY_MAX_DIMENSION, report);
+            clamp_field(
+                index,
+                "scale",
+                "width",
+                width,
+                1,
+                GEOMETRY_MAX_DIMENSION,
+                report,
+            );
             clamp_field(
                 index,
                 "scale",
@@ -580,7 +554,15 @@ fn repair_geometry_op(index: usize, op: &mut GeometryOp, report: &mut Vec<Contro
 fn repair_timeline_op(index: usize, op: &mut TimelineOp, report: &mut Vec<ControlChange>) {
     match op {
         TimelineOp::Freeze { frames } => {
-            clamp_field(index, "freeze", "frames", frames, 0, TIMELINE_MAX_FRAMES, report);
+            clamp_field(
+                index,
+                "freeze",
+                "frames",
+                frames,
+                0,
+                TIMELINE_MAX_FRAMES,
+                report,
+            );
         }
         TimelineOp::Crossfade { duration } => {
             clamp_field(
@@ -596,7 +578,15 @@ fn repair_timeline_op(index: usize, op: &mut TimelineOp, report: &mut Vec<Contro
         TimelineOp::Wipe {
             feather, duration, ..
         } => {
-            clamp_field(index, "wipe", "feather", feather, 0, WIPE_FEATHER_MAX, report);
+            clamp_field(
+                index,
+                "wipe",
+                "feather",
+                feather,
+                0,
+                WIPE_FEATHER_MAX,
+                report,
+            );
             clamp_field(
                 index,
                 "wipe",
@@ -981,10 +971,7 @@ mod tests {
 
     #[test]
     fn an_unknown_insert_never_reaches_the_pipeline() {
-        let plan = VideoPlan::with_inserts(vec![
-            Insert::new("sparkle"),
-            Insert::new("grayscale"),
-        ]);
+        let plan = VideoPlan::with_inserts(vec![Insert::new("sparkle"), Insert::new("grayscale")]);
         assert_eq!(plan.pipeline().names(), vec!["grayscale"]);
     }
 
@@ -1092,11 +1079,9 @@ mod tests {
 
     #[test]
     fn an_unknown_control_is_ignored_by_validate_and_repair() {
-        let mut plan = VideoPlan::with_inserts(vec![
-            Insert::new("blur")
-                .with_control("radius", 8)
-                .with_control("from_a_newer_pedal", 999),
-        ]);
+        let mut plan = VideoPlan::with_inserts(vec![Insert::new("blur")
+            .with_control("radius", 8)
+            .with_control("from_a_newer_pedal", 999)]);
         assert_eq!(plan.validate(), Ok(()));
         assert!(plan.repair().is_clean());
         assert_eq!(plan.inserts[0].controls["from_a_newer_pedal"], 999);
@@ -1105,9 +1090,8 @@ mod tests {
     #[test]
     fn the_new_effects_build_and_run_from_a_plan() {
         // Saturation at -100 is exactly the grayscale luma, through the plan.
-        let plan = VideoPlan::with_inserts(vec![
-            Insert::new("saturation").with_control("amount", -100),
-        ]);
+        let plan =
+            VideoPlan::with_inserts(vec![Insert::new("saturation").with_control("amount", -100)]);
         let mut saturated = frame([255, 0, 0, 255]);
         plan.apply(&mut saturated);
         assert_eq!(saturated.pixel(0, 0), Some([54, 54, 54, 255]));
@@ -1281,5 +1265,46 @@ mod tests {
 
         assert_eq!(plan.validate(), Ok(()));
         assert_eq!(plan.pipeline().names(), vec!["chroma_key", "cartoon"]);
+    }
+
+    #[test]
+    fn sepia_and_colourize_are_registered_with_their_ranges() {
+        for name in ["sepia", "colourize"] {
+            assert!(SUPPORTED_EFFECTS.contains(&name), "{name} is supported");
+            assert!(is_known_effect(name));
+        }
+        for (effect, control, min, max) in
+            [("sepia", "mix", 0, 100), ("colourize", "strength", 0, 100)]
+        {
+            assert_eq!(
+                control_range(effect, control),
+                Some((min, max)),
+                "{effect}.{control}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_effect_builds_sepia_and_colourize_with_defaults() {
+        for name in ["sepia", "colourize"] {
+            let effect = build_effect(&Insert::new(name)).expect("known effect builds");
+            assert_eq!(effect.name(), name);
+        }
+    }
+
+    #[test]
+    fn repair_clamps_sepia_and_colourize_controls() {
+        let mut plan = VideoPlan::with_inserts(vec![
+            Insert::new("sepia").with_control("mix", 500),
+            Insert::new("colourize").with_control("strength", -5),
+        ]);
+
+        let report = plan.repair();
+        assert_eq!(report.dropped, Vec::new());
+        assert_eq!(report.clamped.len(), 2);
+        assert_eq!(plan.inserts[0].controls["mix"], 100);
+        assert_eq!(plan.inserts[1].controls["strength"], 0);
+        assert_eq!(plan.validate(), Ok(()));
+        assert_eq!(plan.pipeline().names(), vec!["sepia", "colourize"]);
     }
 }
