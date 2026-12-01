@@ -37,7 +37,7 @@
 	$local_delay = 0 if $local_delay < 0;
 	$local_delay = 400 if $local_delay > 400;
 %>
-<% my $video = eval { decode_json($crate->{'settings'}->{'video'} // '') } || {}; %>
+<% my $video = eval { decode_json($crate->{'settings'}->{'video'} // '') } || {};
 	my $video_preset = $video->{'preset'} || 'off';
 	$video_preset = 'off' unless $video_preset =~ /^(off|clean|hd|cinema|custom)$/;
 	my $video_sharpen = defined $video->{'sharpen'} ? $video->{'sharpen'} : 0;
@@ -45,11 +45,11 @@
 	$video_sharpen = 100 if $video_sharpen > 100;
 	my $video_remote = (($video->{'remote'} // 'on') eq 'off') ? 'off' : 'on';
 	my $video_quality = (($video->{'quality'} || '720p') eq '1080p') ? '1080p' : '720p';
-		my $video_fps = $video->{'fps'} || 24;
+	my $video_fps = $video->{'fps'} || 24;
 	$video_fps = 24 unless grep { $_ == $video_fps } (15, 24, 30);
 	my $video_local_engine = $video->{'local_engine'} || 'compat';
 	$video_local_engine = 'compat' unless $video_local_engine =~ /^(browser|compat|engine)$/;
-	<% my @video_machines = @{ $video_machines || [] };
+	my @video_machines = @{ $video_machines || [] };
 	my $mvo = $mvo || eval { decode_json($crate->{'settings'}->{'mvo'} // '') } || {};
 %>
 <% my @eq_freq = (31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000); %>

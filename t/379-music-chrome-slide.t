@@ -164,4 +164,18 @@ like($js, qr/function musicTitleFit\(\)/, 'the bar shrinks a long title to fit')
 like($js, qr/node\.scrollWidth > node\.clientWidth/, 'by measuring the text against its room');
 like($video, qr/musicTitleSet\(played_title\)/, 'the bar tick uses the fitting setter');
 
+
+# The pointer follows the chrome: it is hidden only in the same beat that
+# slides the bars out, and returns whenever the chrome is kept. A pointer over
+# the interface, the player bar, the More tools panel or the chapter strip is a
+# person aiming at a control, so the pointer must stay while that chrome stays.
+like($video, qr/if \(seen == 0\) \{[\s\S]*?css\(\{'cursor': 'none'\}\)[\s\S]*?clearInterval\(<%=\s*\$miss\s*%>Tools\['toolbarTimeout'\]\)/,
+	'the pointer hides with the chrome');
+like($video, qr/else \{\s*\n\t+\$\('#<%=\s*\$id\s*%>, #<%=\s*\$miss\s*%>_container<% if \(\$source eq 'music'\) \{ %>, #interface<% \} %>'\)\s*\n\t+\.css\(\{'cursor': 'var\(--jawnos-cursor-default, auto\)'\}\);/,
+	'the interface keeps its pointer whenever the chrome stays');
+unlike($video, qr/var seen = 0;\s*\n\s*\$\('#<%=\s*\$id\s*%>, #<%=\s*\$miss\s*%>_container'\)\.css\(\{'cursor': 'none'\}\);/s,
+	'the pointer is not hidden before the chrome is decided');
+unlike($video, qr/if \(idle &&  \$\(v\)\.attr\('id'\) != '<%=\s*\$miss\s*%>_controls'\) \{\s*\n\s*seen = 0;\s*\n\s*\$\('#/s,
+	'a resting pointer over the picture does not hide the cursor on its own');
+
 done_testing();

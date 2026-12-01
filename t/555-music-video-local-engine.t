@@ -121,4 +121,15 @@ like($help, qr/Compatibility is the default/, 'the help says Compatibility is th
 like($help, qr/Engine always draws the picture through the engine/,
 	'the help describes Engine');
 
+
+# The video settings block is one Perl block. A stray "%>" split it into
+# template text: $video_preset and $video_local_engine were then undeclared
+# under strict, so /music/audio returned an error string and the Audio drawer
+# stayed an empty line rather than drawing. t/297 relaxes strict vars, so only
+# an explicit check on the block holds this.
+like($audio, qr/<% my \$video = [^%]*?my \$video_preset = /s,
+	'audio.html.ep keeps the video settings in one Perl block');
+like($audio, qr/<% my \$video = [^%]*?my \$video_local_engine = /s,
+	'including the local-engine setting');
+
 done_testing();
