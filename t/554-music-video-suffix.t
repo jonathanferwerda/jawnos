@@ -3,7 +3,10 @@
 #            decodable containers, and the engine-only mkv, avi, mpg and mpeg
 #            are added only when this machine serves the video engine's audio
 #            path (music_video_engine_ready: the staged jawn-video binary plus
-#            ffmpeg and ffprobe on PATH). playable_name's four/three-character
+#            ffmpeg and ffprobe on PATH). Matroska stays in that merge because
+#            the server cannot know whether a given MKV plays whole in the
+#            browser; the client decides that at probe time and keeps a
+#            full-play MKV in the browser. playable_name's four/three-character
 #            tail lookup finds the listed suffixes and rejects the unlisted
 #            ones. A source pin: perl/Music.pl boots a Mojo app, so this test
 #            reads the initializer and evaluates the real sub bodies instead of

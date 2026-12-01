@@ -6865,14 +6865,17 @@ function musicVideoSet(v) {
 	music_video.local_engine = (le == 'browser' || le == 'engine') ? le : 'compat';
 }
 
-// The containers only the video engine can open. The browser cannot demux them,
-// so the library lists them only where the engine serves their sound.
+// The containers the browser cannot play at all: AVI and MPEG. Matroska is not
+// here because the browser plays some MKV files whole (H.264/AAC), so the probe
+// decides those; only AVI/MPEG are engine-audio by definition.
 function musicEngineOnlyFile(name) {
-	return /\.(?:avi|mpg|mpeg|mkv)$/i.test(String(name || ''));
+	return /\.(?:avi|mpg|mpeg)$/i.test(String(name || ''));
 }
 
 // With the Local Video Engine selector on Browser those containers cannot play
 // here, so their rows are hidden from the list until another mode is chosen.
+// Matroska stays: a browser that plays it whole keeps it, and a browser that
+// cannot will simply not start the engine in Browser mode (the probe stops).
 function musicEngineRowsApply() {
 	var hide = (music_video.local_engine || 'compat') == 'browser';
 	$('#music_files .music_file').each(function() {
@@ -7195,6 +7198,13 @@ function musicVideoMseMime(codec, audio, container) {
 	var list = codec || MUSIC_MSE_CODEC;
 	if (audio) { list += ', ' + audio; }
 	return type + '; codecs="' + list + '"';
+}
+
+// The codec a probe MIME names (`video/mp4; codecs="avc1..."` -> `avc1...`).
+// The full-play answer needs the two probe codecs joined into one MIME.
+function musicVideoMseCodecOf(mime) {
+	var m = String(mime || '').match(/codecs="([^"]+)"/i);
+	return m ? m[1] : '';
 }
 
 // The container a wire format names; the engine streams fMP4 or WebM.
@@ -7875,37 +7885,40 @@ function musicVideoMseMessage(raw) {
 		// `#video` already plays an audio-only file; there is no picture to run.
 		if (!d.video_codec) { musicVideoMseStop(); return; }
 		var v = musicVideoMseOriginal();
-		// The browser decodes the video itself: #video keeps the picture and the
-		// sound, so the overlay is not needed.
-		var video_ok = !!(window.MediaSource && window.MediaSource.isTypeSupported
-			&& d.video_mime && window.MediaSource.isTypeSupported(d.video_mime));
-		// The browser can demux this container and play its audio, so `#video` can
-		// keep the sound while the engine draws the picture into the muted overlay.
-		var container_ok = !!(v && v.canPlayType && d.container_mime
-			&& v.canPlayType(d.container_mime) !== '');
-		var audio_ok = !!(v && v.canPlayType && d.audio_mime
-			&& v.canPlayType(d.audio_mime) !== '');
 		var mode = music_video.local_engine || 'compat';
 		// Browser never opens this socket; a stale probe must not start it either.
 		if (mode == 'browser') { musicVideoMseStop(); return; }
-		// Does the source carry sound, and can the browser play that sound from
-		// this container? A silent file needs no audio codec to be playable.
 		var has_audio = !!d.audio_codec;
-		var browser_av = container_ok && (!has_audio || audio_ok);
-		var browser_ok = video_ok && browser_av;
-		// The overlay is the media element whenever the browser cannot supply the
-		// sound from this container: one muxed stream carries picture and sound.
-		// A demuxable container whose audio the browser plays (HEVC) keeps #video's
-		// sound and a muted overlay instead.
+		// The browser can play the file whole only when it accepts the combined
+		// video+audio MIME. A container-only answer was too permissive: the live
+		// MKV claimed `video/x-matroska` (so the old gate chose the muted engine
+		// picture) while MSE refused its HEVC picture and the browser's own sound
+		// was the only thing that worked. `full_play` decides the browser path.
+		var vcodec = musicVideoMseCodecOf(d.video_mime);
+		var acodec = has_audio ? musicVideoMseCodecOf(d.audio_mime) : '';
+		var full_mime = (d.container_mime && vcodec)
+			? (d.container_mime + '; codecs="' + vcodec + (acodec ? ', ' + acodec : '') + '"')
+			: '';
+		var full_play = !!(v && v.canPlayType && full_mime && v.canPlayType(full_mime) !== '');
+		// Only a container the browser demuxes, with audio it can decode, may take
+		// the muted engine picture while #video keeps the sound. AVI/MPEG and an
+		// unplayable Matroska do not: they take the primary engine path, where the
+		// muxed stream carries both picture and sound.
+		var audio_ok = !!(v && v.canPlayType && d.audio_mime && v.canPlayType(d.audio_mime) !== '');
+		var demuxable = /^(?:mp4|webm|mov)$/i.test(String(d.container || ''));
+		var browser_av = !full_play && demuxable && audio_ok;
 		if (mode == 'engine') {
-			if (browser_av) { m.primary = false; musicVideoMseRequestStart(); return; }
+			// Engine always draws the picture; it keeps the browser's sound when the
+			// browser can play the file whole or at least demux it and play its audio.
+			if (full_play || browser_av) { m.primary = false; musicVideoMseRequestStart(); return; }
 			m.primary = true;
 			musicVideoMseStartRun();
 			return;
 		}
-		// Compatibility (the default): a file the browser plays whole stays in the
-		// browser; the engine supplies the picture (muted) or the whole media.
-		if (browser_ok) { musicVideoMseStop(); return; }
+		// Compatibility (the default): the browser keeps a file it plays whole; the
+		// engine supplies a muted picture beside the browser's sound, or the whole
+		// media (engine sound and picture) for anything else.
+		if (full_play) { musicVideoMseStop(); return; }
 		if (browser_av) { m.primary = false; musicVideoMseRequestStart(); return; }
 		m.primary = true;
 		musicVideoMseStartRun();
