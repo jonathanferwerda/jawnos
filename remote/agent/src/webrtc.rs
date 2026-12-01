@@ -143,6 +143,31 @@ fn normalize_stun(value: &str) -> String {
     }
 }
 
+/// Whether an ICE URL names a TURN relay (`turn:` or `turns:`).
+fn is_turn_url(url: &str) -> bool {
+    url.starts_with("turn:") || url.starts_with("turns:")
+}
+
+/// The distinct TURN URLs in `servers`, in order.
+///
+/// str0m 0.26 is sans-I/O and performs no TURN allocation (`Turn` is `:x:` in
+/// its feature table), so the agent cannot turn these URLs into relay
+/// candidates. The run loop names them once instead of failing silently: an
+/// operator can then tell a direct-path failure from a room that offered only a
+/// relay, and the room socket never has to carry an opaque error. URLs are
+/// logged, never the credentials beside them.
+pub fn turn_urls(servers: &[IceServer]) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    for server in servers {
+        for url in &server.urls {
+            if is_turn_url(url) && !urls.iter().any(|seen| seen == url) {
+                urls.push(url.clone());
+            }
+        }
+    }
+    urls
+}
+
 /// Answer a viewer offer and return the session plus its SDP answer.
 ///
 /// `bind` exists for tests; production discovers the local interface address
@@ -429,15 +454,14 @@ impl Session {
     }
 
     /// Ask each usable STUN server for our server-reflexive address and trickle
-    /// the result. TURN allocation is not supported by str0m, so `turn:` URLs
-    /// are skipped (v1 has no relay fallback, §10.1).
+    /// the result. TURN allocation is not supported by str0m 0.26, so `turn:`
+    /// and `turns:` URLs are skipped and named once (v1 has no relay fallback,
+    /// §10.1).
     async fn gather_stun(&mut self, events: &mut mpsc::Sender<SessionEvent>) -> Result<(), String> {
         let mut requests: HashMap<TransId, SocketAddr> = HashMap::new();
-        let mut skipped_turn = false;
         for server in &self.servers {
             for url in &server.urls {
-                if url.starts_with("turn:") || url.starts_with("turns:") {
-                    skipped_turn = true;
+                if is_turn_url(url) {
                     continue;
                 }
                 let Some(address) = stun_addr(url).await else {
@@ -459,9 +483,13 @@ impl Session {
                 requests.insert(transaction, address);
             }
         }
-        if skipped_turn {
+        let turn = turn_urls(&self.servers);
+        if !turn.is_empty() {
             eprintln!(
-                "remote-agent: TURN is unsupported; STUN gathering only (v1 has no relay fallback)"
+                "remote-agent: TURN is unavailable with str0m 0.26 (no relay allocation); \
+                 gathering host/STUN only, so a symmetric-NAT session cannot relay (v1 has no \
+                 relay fallback); skipped {}",
+                turn.join(", ")
             );
         }
         if requests.is_empty() {
@@ -590,6 +618,33 @@ mod tests {
     fn a_string_room_ice_server_is_understood() {
         let servers = ice_servers(&[json!("stun:room.example:3478")], &[]);
         assert_eq!(servers[0].urls[0], "stun:room.example:3478");
+    }
+
+    #[test]
+    fn turn_urls_are_named_and_deduplicated() {
+        let room = vec![
+            json!({
+                "urls": ["stun:room.example:3478", "turn:relay.example:3478?transport=udp"],
+                "username": "u",
+                "credential": "c",
+            }),
+            json!("turns:relay.example:5349"),
+            json!("turn:relay.example:3478?transport=udp"),
+        ];
+        let servers = ice_servers(&room, &["192.0.2.1:3478".to_string()]);
+        assert_eq!(
+            turn_urls(&servers),
+            vec![
+                "turn:relay.example:3478?transport=udp".to_string(),
+                "turns:relay.example:5349".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn turn_urls_ignores_stun_and_host_entries() {
+        let servers = ice_servers(&[], &["192.0.2.1:3478".to_string()]);
+        assert!(turn_urls(&servers).is_empty());
     }
 
     #[tokio::test]

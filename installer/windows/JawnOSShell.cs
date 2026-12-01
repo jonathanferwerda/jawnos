@@ -157,7 +157,17 @@ namespace JawnOS
             try
             {
                 Directory.CreateDirectory(userData);
-                environment = await CoreWebView2Environment.CreateAsync(null, userData, null);
+                // One environment serves every page this shell loads: the
+                // Manager and the child windows OpenWindow opens for a house
+                // host. It carries the mDNS fix because the remote screen's
+                // agent cannot parse the `.local` candidate Chromium would
+                // otherwise send (see WithoutMdnsHiding). A link to any other
+                // site never reaches this environment: OnNewWindow hands it to
+                // the system browser, whose own Chromium is untouched.
+                CoreWebView2EnvironmentOptions options = new CoreWebView2EnvironmentOptions();
+                options.AdditionalBrowserArguments =
+                    WithoutMdnsHiding(options.AdditionalBrowserArguments);
+                environment = await CoreWebView2Environment.CreateAsync(null, userData, options);
                 await web.EnsureCoreWebView2Async(environment);
                 webReady = true;
                 try { web.DefaultBackgroundColor = Color.Black; }
@@ -197,6 +207,47 @@ namespace JawnOS
             statusTimer.Tick += (sender, args) => UpdateStatus();
             statusTimer.Start();
             UpdateStatus();
+        }
+
+        // Chromium hides a host ICE candidate's LAN address behind an mDNS name
+        // (`<uuid>.local`) unless WebRtcHideLocalIpsWithMdns is disabled. The
+        // Rust remote agent's str0m ICE rejects that name as an invalid IP
+        // address, so the viewer's offer never connects. Turn the one feature
+        // off, merging into a `--disable-features=` switch if one is already
+        // present rather than appending a second: Chromium keeps only the last
+        // occurrence, so a second switch would drop what the first disabled.
+        static string WithoutMdnsHiding(string arguments)
+        {
+            const string feature = "WebRtcHideLocalIpsWithMdns";
+            const string prefix = "--disable-features=";
+            if (string.IsNullOrEmpty(arguments))
+            {
+                return prefix + feature;
+            }
+            string[] tokens = arguments.Split(
+                new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            int target = -1;
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                if (!tokens[i].StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                target = i;
+                foreach (string name in tokens[i].Substring(prefix.Length).Split(','))
+                {
+                    if (string.Equals(name, feature, StringComparison.Ordinal))
+                    {
+                        return arguments;
+                    }
+                }
+            }
+            if (target < 0)
+            {
+                return arguments + " " + prefix + feature;
+            }
+            tokens[target] = tokens[target] + "," + feature;
+            return string.Join(" ", tokens);
         }
 
         // ---- startup and navigation --------------------------------------

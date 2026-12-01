@@ -96,4 +96,17 @@ my $agent_main = do {
 like( $agent_main, qr/JawnOS Remote Agent/, 'the agent names the firewall rule it needs' );
 like( $agent_main, qr/protocol=udp/, 'and prints the inbound UDP rule' );
 
+# str0m 0.26 is sans-I/O and does no TURN allocation (`Turn` is unsupported in
+# its feature table), so the agent must not pretend to relay: it skips the
+# room's TURN URLs, names them, and keeps gathering host and STUN candidates.
+my $agent_webrtc = do {
+	open my $fh, '<', "$root/remote/agent/src/webrtc.rs" or die "read agent webrtc: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_webrtc, qr/TURN is unavailable with str0m 0\.26/,
+	'the diagnostic names the relay gap instead of failing silently' );
+like( $agent_webrtc, qr/fn turn_urls/, 'the skipped TURN URLs are collected, not dropped silently' );
+like( $agent_webrtc, qr/fn is_turn_url/, 'a turn:/turns: URL is recognised' );
+
 done_testing();

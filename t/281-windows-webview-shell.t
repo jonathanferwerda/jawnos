@@ -2,10 +2,10 @@
 # covers:    the WebView2 Windows shell and the lane that ships it. The VM200
 #            session proved the shell renders and signs in; these are the
 #            source invariants behind that session: the same ticket the Linux
-#            shell uses, the per-origin certificate decision, the tray's
-#            controls, the single-instance mutex with a show signal, and the
-#            installer preferring webview\ over Qt and the browser when the
-#            Evergreen runtime is present.
+#            shell uses, the per-origin certificate decision, the mDNS host-ICE
+#            flag the remote agent needs, the tray's controls, the single-instance
+#            mutex with a show signal, and the installer preferring webview\ over
+#            Qt and the browser when the Evergreen runtime is present.
 
 use strict;
 use warnings;
@@ -59,6 +59,29 @@ like($cs, qr/CoreWebView2ServerCertificateErrorAction\.Default/,
 like($cs, qr/CoreWebView2PermissionKind\.Microphone/, 'the microphone is offered to the house');
 like($cs, qr/CoreWebView2PermissionKind\.Camera/, 'so is the camera');
 like($cs, qr/CoreWebView2PermissionKind\.ClipboardRead/, 'and clipboard reads');
+
+# --- the shell: WebRTC host candidates --------------------------------------
+# Chromium hides a host ICE candidate's LAN address behind `<uuid>.local` unless
+# WebRtcHideLocalIpsWithMdns is disabled, and the Rust agent's str0m ICE rejects
+# that name as an invalid IP. The Qt manager turns the same feature off through
+# its Chromium flags (gpu.py); the Windows shell has to do it through the
+# WebView2 environment options, where its command-line arguments live.
+like($cs, qr/CoreWebView2EnvironmentOptions/, 'the shell builds environment options');
+like($cs, qr/AdditionalBrowserArguments\s*=/, 'and sets the browser arguments on them');
+like($cs, qr/WithoutMdnsHiding\(/, 'the arguments go through the merge helper');
+like($cs, qr/WebRtcHideLocalIpsWithMdns/, 'which disables the mDNS host-address hider');
+like($cs, qr/--disable-features=/, 'as a --disable-features entry, like the Qt shell');
+like($cs, qr/CreateAsync\(null, userData, options\)/,
+	'the environment is created with those options');
+is(scalar(() = $cs =~ /CoreWebView2Environment\.CreateAsync/g), 1,
+	'one environment serves the shell');
+
+# That one environment reaches only the house: the Manager and the child
+# windows OpenWindow opens for a house host. A link to any other site is handed
+# to the system browser, whose own Chromium is untouched, so the flag does not
+# widen the LAN-address exposure to arbitrary Browse sites.
+like($cs, qr/if \(IsHouseHost\(uri\.Host\)\)/, 'only a house host gets a shell window');
+like($cs, qr/Process\.Start\(e\.Uri\)/, 'any other site opens in the system browser');
 
 # --- the shell: window, tray and quit ---------------------------------------
 

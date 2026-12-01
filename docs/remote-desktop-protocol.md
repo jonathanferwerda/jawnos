@@ -272,9 +272,13 @@ unchanged; this section is how §2–§6 travel in production.
   `webrtc-datachannel`. No audio or video m-line is offered in v1.
 - ICE servers come from the room `hello`'s `ice_servers` when it is not empty;
   otherwise from the viewer's configured list. A public STUN server is the
-  default. A TURN server is required when either side is behind a symmetric
-  NAT; without one the channel does not connect and the viewer says so. v1 has
-  no relay fallback.
+  default. A viewer may use the room's TURN server; the agent cannot. Its
+  str0m 0.26 is sans-I/O and performs no TURN allocation (`Turn` is
+  unsupported in its feature table), so it gathers host and STUN candidates
+  only and names the skipped `turn:`/`turns:` URLs once on stderr. A symmetric
+  NAT on the agent's side therefore has no relay fallback in v1: the channel
+  does not connect and the viewer says so. v1 has no relay fallback on either
+  side.
 - The room socket is signaling only: once the data channel opens neither side
   sends relayed JSON. The switch closes an idle socket after 120 s
   (`remote/agent/TRANSPORT.md` §2), so both sides keep it alive. The agent sends
