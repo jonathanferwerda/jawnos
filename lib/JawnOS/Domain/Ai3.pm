@@ -152,12 +152,27 @@ sub ai_house_report {
 # default and keeps no balance there; its cloud plan does publish one, and the
 # row's own picker chooses which is meant. The rest (OpenAI, Anthropic, Google,
 # xAI, Mistral, Cloudflare) have none, so they read "—". Only providers with an
-# account on file are listed at all. The read itself is done off the page
-# by President.pl's ai balance loop; this only ever reads the cached result, so a
-# page load never waits on a provider.
+# account on file are listed at all. The reading is one row in the synced
+# `ai_balance_reading` table, written by the elected Crew reader (ai_balance_capture)
+# and carried to every machine like the rest of the AI ledger - a phone that sleeps
+# through the laptop's reading still opens the same chart. This only ever reads
+# that row, so a page load never waits on a provider and never calls one.
 sub ai_balance_report {
+	my $row = eval { &subs::db_select_simple('ai_balance_reading', ['data'], { uuid => 'ai_balance_reading' })->hashes->[0] };
+	if ($row && defined $row->{'data'} && length $row->{'data'}) {
+		my $doc = eval { decode_json($row->{'data'}) };
+		if (ref $doc eq 'HASH' && ref $doc->{'rows'} eq 'ARRAY' && ref $doc->{'history'} eq 'HASH') {
+			return $doc;
+		}
+	}
+	# A machine that has not synced the row yet - or one still holding the old
+	# cache-only reading - falls back to that cache, so the chart never empties.
 	my $cache = &subs::cache_get({ app => '__president', context => 'ai_balance' });
-	return (ref $cache eq 'HASH' && $cache->{'rows'}) ? $cache : { at => 0, rows => [] };
+	if (ref $cache eq 'HASH' && $cache->{'rows'}) {
+		$cache->{'history'} = {} unless ref $cache->{'history'} eq 'HASH';
+		return $cache;
+	}
+	return { at => 0, rows => [], history => {} };
 }
 
 # Where the Cost pill reads Ollama: its local daemon (which keeps no balance) or
@@ -214,7 +229,127 @@ sub ai_ollama_balance_row {
 	return { available => undef, currency => 'USD', note => $note };
 }
 
-sub ai_balance_refresh {
+# Fold a fresh reading's rows into the rolling history and return the history.
+# Pure apart from the legacy cache read: it reads the old cache-only history
+# (if any), unions it by instant so the laptop's old dense year is not thrown
+# away when the reading moves into its synced row, thins the series as it ages,
+# and keeps only the providers still registered. Every point for the last day
+# (the Hour and Day bars' money), one an hour out to the week, one per three
+# hours out to the month, one a day out to the year, and nothing past 400 days.
+# A failed read is skipped rather than recorded as zero; a provider that leaves
+# the settings loses its line. A reading inside the same five minutes replaces
+# the last point instead of drawing a second one at the same minute.
+sub ai_balance_merge {
+	my ($cur, $rows, $now) = @_;
+	$now = &subs::rightNow() unless defined $now;
+	$rows = [] unless ref $rows eq 'ARRAY';
+	# Copy the series rather than aliasing the caller's report: the merge thins
+	# and replaces points in place, and a pure helper must not edit its input.
+	my %history;
+	if (ref $cur eq 'HASH' && ref $cur->{'history'} eq 'HASH') {
+		foreach my $provider ( keys %{ $cur->{'history'} } ) {
+			my $series = $cur->{'history'}->{$provider};
+			$history{$provider} = ref $series eq 'ARRAY'
+				? [ map { ref $_ eq 'HASH' ? { %{$_} } : $_ } @{$series} ]
+				: $series;
+		}
+	}
+	# The reading used to live in the machine-local cache, which never syncs. Union
+	# that history by instant so the years a machine already drew stay dense; a
+	# point we already hold wins, so the union never doubles a minute.
+	my $legacy = &subs::cache_get({ app => '__president', context => 'ai_balance' });
+	if (ref $legacy eq 'HASH' && ref $legacy->{'history'} eq 'HASH') {
+		foreach my $provider ( keys %{ $legacy->{'history'} } ) {
+			my $old = $legacy->{'history'}->{$provider};
+			next unless ref $old eq 'ARRAY';
+			my $series = $history{$provider};
+			$series = $history{$provider} = [] unless ref $series eq 'ARRAY';
+			my %have = map { ($_->{'t'} // '') => 1 } grep { ref $_ eq 'HASH' && defined $_->{'t'} } @{$series};
+			foreach my $point ( @{$old} ) {
+				next unless ref $point eq 'HASH' && defined $point->{'t'};
+				next if $have{ $point->{'t'} }++;
+				push @{$series}, $point;
+			}
+		}
+	}
+	my $floor = $now - 400 * 24 * 60 * 60 * 1000;
+	my $day_ago = $now - 24 * 60 * 60 * 1000;
+	my $week_ago = $now - 7 * 24 * 60 * 60 * 1000;
+	my $month_ago = $now - 35 * 24 * 60 * 60 * 1000;
+	my %listed = map { ($_->{'provider'} || '') => 1 } @{$rows};
+	foreach my $provider ( keys %history ) {
+		delete $history{$provider} unless $listed{$provider};
+	}
+	foreach my $row ( @{$rows} ) {
+		my $series = $history{ $row->{'provider'} };
+		$series = $history{ $row->{'provider'} } = [] unless ref $series eq 'ARRAY';
+		@{$series} = grep { ref $_ eq 'HASH' && defined $_->{'t'} && ($_->{'t'} || 0) >= $floor } @{$series};
+		# thin the older points to one an hour, then one per three hours, then daily
+		my (%slot, @kept);
+		foreach my $point ( sort { $a->{'t'} <=> $b->{'t'} } @{$series} ) {
+			my $t = $point->{'t'} || 0;
+			if ($t >= $day_ago) { push @kept, $point; next; }
+			my $key = ($t >= $week_ago) ? 'h' . int($t / 3600000)
+				: ($t >= $month_ago) ? 't' . int($t / 10800000)
+				: 'd' . int($t / 86400000);
+			next if $slot{$key}++;
+			push @kept, $point;
+		}
+		@{$series} = @kept;
+		next unless defined $row->{'available'} && $row->{'available'} =~ /^-?\d+(?:\.\d+)?$/;
+		my $last = $series->[-1];
+		if ($last && $now - ($last->{'t'} || 0) < 300000) {
+			# a manual or second read inside the job's own interval replaces the
+			# point instead of drawing a second one at the same minute
+			$last->{'v'} = $row->{'available'} + 0;
+			$last->{'c'} = $row->{'currency'} || $last->{'c'};
+		}
+		else {
+			push @{$series}, { t => $now, v => $row->{'available'} + 0, c => ($row->{'currency'} || '') };
+		}
+	}
+	return \%history;
+}
+
+# Combine the rows this machine just read with the house's previous rows, so a
+# machine holding only some of the keys - or none, on a manual read - updates
+# what it can and leaves the providers it could not refresh intact. Without
+# this, a phone with a subset of keys would erase another machine's lines from
+# the shared row. Ordered by the provider registry so the panel's list never
+# reshuffles. Pure, so a test can pin it.
+sub ai_balance_rows_merge {
+	my ($old_rows, $new_rows) = @_;
+	my %combined;
+	foreach my $old ( @{ ref $old_rows eq 'ARRAY' ? $old_rows : [] } ) {
+		next unless ref $old eq 'HASH' && length($old->{'provider'} // '');
+		$combined{ $old->{'provider'} } = $old;
+	}
+	foreach my $row ( @{ ref $new_rows eq 'ARRAY' ? $new_rows : [] } ) {
+		next unless ref $row eq 'HASH' && length($row->{'provider'} // '');
+		$combined{ $row->{'provider'} } = $row;
+	}
+	my (%placed, @ordered);
+	foreach my $p ( @{ &subs::ai_providers() } ) {
+		my $id = $p->{'id'} // '';
+		next if $placed{$id}++ || !$combined{$id};
+		push @ordered, $combined{$id};
+	}
+	foreach my $id ( sort keys %combined ) {
+		next if $placed{$id}++;
+		push @ordered, $combined{$id};
+	}
+	return \@ordered;
+}
+
+# Read every registered provider once and record the reading in the one synced
+# row. This is the only place a balance is fetched; ai_balance_refresh elects a
+# single reader to call it, so the whole house does not spend a key's rate limit
+# per machine. The history merge is ai_balance_merge; the row is written by
+# updating the fixed-uuid row in place (or inserting it once), matching
+# cache_set's update-or-insert so a crash leaves the old reading or the new one.
+sub ai_balance_capture {
+	my $now = &subs::rightNow();
+	my $cur = &ai_balance_report();
 	my @key_settings = &subs::ai_key_settings();
 	my $settings = &subs::settings_grabber({ app => 'mail', settings => [ @key_settings ] });
 	my $suds = &subs::suds_grabber();
@@ -320,56 +455,47 @@ sub ai_balance_refresh {
 			note      => $m ? $m->{'note'} : 'no balance API',
 		};
 	}
-	# Keep a rolling year of what each account held, thinned as it ages: every
-	# ten-minute reading for the last day (that is the Hour and Day bars' money),
-	# one per hour out to the week, one per three hours out to the month, and one
-	# per day out to the year. A year at full resolution would be fifty thousand
-	# points per provider in one cache row; this is about eight hundred. A failed
-	# read is skipped rather than recorded as zero, and a provider that leaves the
-	# settings loses its line. The warranty outlives the window so the hair
-	# cutter does not take the row (and the year) out from under it.
-	my $now = &subs::rightNow();
-	my $previous = &subs::cache_get({ app => '__president', context => 'ai_balance' });
-	my $history = (ref $previous eq 'HASH' && ref $previous->{'history'} eq 'HASH') ? $previous->{'history'} : {};
-	my $floor = $now - 400 * 24 * 60 * 60 * 1000;
-	my $day_ago = $now - 24 * 60 * 60 * 1000;
-	my $week_ago = $now - 7 * 24 * 60 * 60 * 1000;
-	my $month_ago = $now - 35 * 24 * 60 * 60 * 1000;
-	my %listed = map { ($_->{'provider'} || '') => 1 } @rows;
-	foreach my $provider ( keys %{$history} ) {
-		delete $history->{$provider} unless $listed{$provider};
+	# Keep the rows this machine did not refresh (it may hold only some keys, or
+	# none on a manual read), then fold the fresh ones into the history.
+	my $rows = &ai_balance_rows_merge((ref $cur eq 'HASH' ? $cur->{'rows'} : undef), \@rows);
+	my $history = &ai_balance_merge($cur, $rows, $now);
+	my $report = { at => $now, rows => $rows, history => $history };
+	# Update the one row in place and insert only when there is none, like
+	# cache_set: an update is one atomic statement, so a crash leaves either the
+	# old reading or the new one, never neither.
+	my $found = eval { &subs::db_select_simple('ai_balance_reading', ['uuid'], { uuid => 'ai_balance_reading' }) };
+	my $existing = $found ? $found->hashes->[0] : undef;
+	my $data = encode_json($report);
+	if ($existing && $existing->{'uuid'}) {
+		&subs::db_update('ai_balance_reading', {
+			data        => $data,
+			timestamp   => $now,
+			server_time => $now,
+		}, { uuid => 'ai_balance_reading' });
 	}
-	foreach my $row ( @rows ) {
-		my $series = $history->{ $row->{'provider'} };
-		$series = $history->{ $row->{'provider'} } = [] unless ref $series eq 'ARRAY';
-		@{$series} = grep { ref $_ eq 'HASH' && defined $_->{'t'} && ($_->{'t'} || 0) >= $floor } @{$series};
-		# thin the older points to one an hour, then one per three hours, then daily
-		my (%slot, @kept);
-		foreach my $point ( sort { $a->{'t'} <=> $b->{'t'} } @{$series} ) {
-			my $t = $point->{'t'} || 0;
-			if ($t >= $day_ago) { push @kept, $point; next; }
-			my $key = ($t >= $week_ago) ? 'h' . int($t / 3600000)
-				: ($t >= $month_ago) ? 't' . int($t / 10800000)
-				: 'd' . int($t / 86400000);
-			next if $slot{$key}++;
-			push @kept, $point;
-		}
-		@{$series} = @kept;
-		next unless defined $row->{'available'} && $row->{'available'} =~ /^-?\d+(?:\.\d+)?$/;
-		my $last = $series->[-1];
-		if ($last && $now - ($last->{'t'} || 0) < 300000) {
-			# a manual or second read inside the job's own interval replaces the
-			# point instead of drawing a second one at the same minute
-			$last->{'v'} = $row->{'available'} + 0;
-			$last->{'c'} = $row->{'currency'} || $last->{'c'};
-		}
-		else {
-			push @{$series}, { t => $now, v => $row->{'available'} + 0, c => ($row->{'currency'} || '') };
-		}
+	else {
+		&subs::db_insert('ai_balance_reading', {
+			uuid        => 'ai_balance_reading',
+			data        => $data,
+			timestamp   => $now,
+			server_time => $now,
+		});
 	}
-	my $report = { at => $now, rows => \@rows, history => $history };
-	&subs::cache_set({ app => '__president', context => 'ai_balance', warranty => '-400d' }, $report);
-	return $report;
+	return { at => $now, read => scalar @{$rows} };
+}
+
+# Do a reading, but only on the machine the house has elected as the balance
+# reader, and no more often than every four minutes. The election is crew::elect
+# (a job kind with a live window): if Crew is unavailable the eval yields undef
+# and no machine reads, so a missing elector never fans the reads back out to
+# every peer. A peer that is not the reader returns 0 without a network call.
+sub ai_balance_refresh {
+	my $reader = eval { &crew::elect('ai.balance', live_ms => 8 * 60 * 1000) };
+	return 0 unless defined $reader && $reader eq (&subs::ai_house_me() // '');
+	my $cur = &ai_balance_report();
+	return 0 if ($cur->{'at'} || 0) > 0 && (&subs::rightNow() - $cur->{'at'}) < 4 * 60 * 1000;
+	&ai_balance_capture();
+	return 1;
 }
 
 # The OpenCode Go allowance, read from its usage document: what is left of the

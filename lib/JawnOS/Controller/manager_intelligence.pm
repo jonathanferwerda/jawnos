@@ -250,10 +250,10 @@ sub action_92005 {
 #
 # Where the Cost pill reads the Ollama balance: its local daemon (which keeps no
 # balance) or the ollama.com account. The choice is one house setting, so the
-# laptop, phone and tablet open the same view. The background balance loop owns
-# the providers and this never waits on one at page load, but a person who just
-# changed the answer has asked for it, so the loop is run once here to fill the
-# row now instead of at the next tick.
+# laptop, phone and tablet open the same view. A manual read here counts as the
+# house reading: it is captured into the shared, synced balance row, so the same
+# balance reaches every machine, phone included. The periodic reader is elected
+# by Crew; this fills the row now instead of waiting for that reader's next tick.
 sub action_92007 {
 	my $c = shift;
 	my $source = $c->param('source') // '';
@@ -267,7 +267,7 @@ sub action_92007 {
 		$c->render(json => { ok => 0, error => &subs::ui('Could not save the Ollama balance source.') });
 		return;
 	}
-	eval { &subs::ai_balance_refresh() };
+	eval { &subs::ai_balance_capture() };
 	my $report = &subs::ai_balance_report();
 	$c->render(json => { ok => 1, source => $source, at => $report->{'at'} });
 }

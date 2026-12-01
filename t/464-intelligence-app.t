@@ -40,6 +40,14 @@ subs::preload($_) for qw(
 	sub list_schedules { return { schedules => $_[0]->{'schedules'} } }
 }
 
+# The balance-source action only reads one param and renders one JSON answer.
+{
+	package FakeSourceController;
+	sub new    { my ($class, $params) = @_; return bless { params => $params || {}, json => undef }, $class }
+	sub param  { my ($self, $name) = @_; return $self->{'params'}->{$name} }
+	sub render { my ($self, %args) = @_; $self->{'json'} = $args{'json'}; return 1 }
+}
+
 # ---------------------------------------------------------------- role groups
 {
 	local *subs::db_query = sub {
@@ -297,7 +305,8 @@ subs::preload($_) for qw(
 		'Ollama\'s balance source is 92007 POST /manager/intelligence/balance_source');
 	like($controller, qr/sub\s+action_92007\b/, 'the controller defines the balance source action');
 	like($controller, qr/ai_ollama_source/, 'the balance source is the shared house setting');
-	like($controller, qr/ai_balance_refresh/, 'choosing the source reads the balance once');
+	like($controller, qr/ai_balance_capture/, 'choosing the source captures the house balance');
+	unlike($controller, qr/ai_balance_refresh/, 'the source change no longer runs the old per-caller refresh');
 	like($controller, qr/ai_balance\s*=>\s*eval \{ &subs::ai_balance_report\(\) \}/,
 		'the window is given the cached provider balances');
 	like($controller, qr/intelligence_spread\(\)/, 'the spread action calls the domain spread');
@@ -391,6 +400,30 @@ subs::preload($_) for qw(
 	like($maps, qr/intelligence\s*=>\s*\[qw\(\/js\/manager\/intelligence\.js\)\]/, 'the app script is lazy');
 	like($maps, qr/intelligence\s*=>\s*\[qw\(intelligenceOpener\)\]/, 'the entry stub is declared');
 	like($maps, qr/intelligence_toggle\s*=>\s*'intelligence'/, 'the first click is routed to the app');
+}
+
+# A person's manual change of the Ollama source is itself a real reading: the
+# action captures it as the house reading (written to the shared, synced row),
+# never the old per-caller refresh. Stub the house setting, the capture and the
+# report so this holds without a database or a provider.
+{
+	require "$FindBin::Bin/../lib/JawnOS/Controller/manager_intelligence.pm";
+	my ($captured, $refreshed) = (0, 0);
+	no warnings 'redefine';
+	local *subs::setting_setter    = sub { return 1 };
+	local *subs::setting_grabber   = sub { return 'cloud' };
+	local *subs::ai_balance_capture = sub { $captured++; return 1 };
+	local *subs::ai_balance_refresh = sub { $refreshed++; return 1 };
+	local *subs::ai_balance_report  = sub { return { at => '2026-01-01T00:00:00Z' } };
+	local *subs::ui = sub { my ($t) = @_; return defined $t ? $t : '' };
+
+	my $c = FakeSourceController->new({ source => 'cloud' });
+	Manager::action_92007($c);
+	ok($captured, 'choosing the source captures the balance as the house reading');
+	is($refreshed, 0, 'and never runs the old per-caller refresh');
+	is($c->{'json'}{'ok'}, 1, 'the source change answers ok');
+	is($c->{'json'}{'source'}, 'cloud', 'and echoes the chosen source');
+	is($c->{'json'}{'at'}, '2026-01-01T00:00:00Z', 'with the report timestamp');
 }
 
 # ------------------------------------------------------------------ the icon

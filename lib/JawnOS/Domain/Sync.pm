@@ -59,7 +59,7 @@ our %note_standard_supported;
 # They still travel: sync_rows_pull includes every carry table in a planned pull.
 sub sync_carry_tables {
 	return [ qw(
-		continent ai_budget ai_jobs ai_house notifications
+		continent ai_balance_reading ai_budget ai_jobs ai_house notifications
 		numbering paired_devices routers scan_house where_calls where_feedback
 		window_events
 	) ];

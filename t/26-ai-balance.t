@@ -7,6 +7,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use Mojo::JSON qw(encode_json);
 use Time::Piece;
 use Mojo::Template;
 use File::Slurp qw(read_file);
@@ -961,6 +962,189 @@ is &subs::ai_balance_role_label(''), 'Other', 'a call that did not say who asked
 	%setting = ();
 	my $off = &subs::ai_alert_check($alert_report, $now);
 	is scalar @{ $off->{'fired'} }, 0, 'no thresholds means nothing to report';
+}
+
+# ---- the synced reading: report, merge and the elected reader --------------
+# The reading moved out of the machine-local cache (which gb's forbidden list
+# keeps off the sync) and into one synced row, written by one elected reader.
+# These pin the report's table-first read and its legacy fallback, the pure
+# history merge, and the election and four-minute guard around the read.
+
+# The report reads the fixed-uuid row first, and only falls back to the old
+# cache when the row is missing or not the shape the chart expects.
+{
+	no warnings 'redefine';
+	my $doc = {
+		at => $now,
+		rows => [ { provider => 'deepseek', label => 'DeepSeek', available => 70, currency => 'USD' } ],
+		history => { deepseek => [ { t => $now, v => 70, c => 'USD' } ] },
+	};
+	local *subs::db_select_simple = sub { FakeSince->new([ { data => encode_json($doc) } ]) };
+	local *subs::cache_get = sub { undef };
+	my $r = &subs::ai_balance_report();
+	is $r->{'at'}, $now, 'the report reads the synced row';
+	is $r->{'rows'}->[0]->{'provider'}, 'deepseek', 'with its rows';
+	is $r->{'history'}->{'deepseek'}->[0]->{'v'}, 70, 'and its history';
+}
+{
+	no warnings 'redefine';
+	# A row whose data will not decode, or that is not the chart's shape, is not
+	# read; the machine's old cache is still a usable answer.
+	local *subs::db_select_simple = sub { FakeSince->new([ { data => 'not json{' } ]) };
+	local *subs::cache_get = sub { return { at => $now - 1000, rows => [ { provider => 'deepseek', available => 60 } ], history => { deepseek => [] } } };
+	my $r = &subs::ai_balance_report();
+	is $r->{'at'}, $now - 1000, 'an unreadable row falls back to the legacy cache';
+}
+{
+	no warnings 'redefine';
+	# Valid JSON but rows is not an array: still not the chart's shape.
+	local *subs::db_select_simple = sub { FakeSince->new([ { data => '{"at":1,"rows":{},"history":{}}' } ]) };
+	local *subs::cache_get = sub { undef };
+	is_deeply &subs::ai_balance_report(), { at => 0, rows => [], history => {} },
+		'nothing stored reads as an empty report';
+}
+
+# The merge appends a fresh numeric reading, replaces a point made within the
+# same five minutes, thins old points, drops a provider that left, and unions
+# the old cache history without doubling a minute.
+{
+	no warnings 'redefine';
+	local *subs::cache_get = sub { undef };
+	my $cur = { at => $now - 600_000, history => { deepseek => [ { t => $now - 600_000, v => 100, c => 'USD' } ] } };
+	my $rows = [ { provider => 'deepseek', label => 'DeepSeek', available => 90, currency => 'USD' } ];
+	my $h = &subs::ai_balance_merge($cur, $rows, $now);
+	is scalar @{ $h->{'deepseek'} }, 2, 'a fresh reading appends a point';
+	is $h->{'deepseek'}->[-1]->{'v'}, 90, 'with the new balance';
+	is $h->{'deepseek'}->[-1]->{'t'}, $now, 'at the reading time';
+	is scalar @{ $cur->{'history'}->{'deepseek'} }, 1, 'without editing the input history';
+}
+{
+	no warnings 'redefine';
+	local *subs::cache_get = sub { undef };
+	my $cur = { at => $now, history => { deepseek => [ { t => $now, v => 100, c => 'USD' } ] } };
+	my $rows = [ { provider => 'deepseek', available => 85, currency => 'USD' } ];
+	my $h = &subs::ai_balance_merge($cur, $rows, $now);
+	is scalar @{ $h->{'deepseek'} }, 1, 'a reading seconds later replaces the last point';
+	is $h->{'deepseek'}->[0]->{'v'}, 85, 'with the newer balance';
+}
+{
+	no warnings 'redefine';
+	local *subs::cache_get = sub { undef };
+	# Ten points inside one hour, older than a day but inside the week: one kept.
+	my $base = $aligned - 30 * $H;
+	my @dense = map { { t => $base + $_ * 60_000, v => 100 - $_, c => 'USD' } } ( 0 .. 9 );
+	my $cur = { history => { deepseek => \@dense } };
+	my $rows = [ { provider => 'deepseek', available => 90, currency => 'USD' } ];
+	my $h = &subs::ai_balance_merge($cur, $rows, $now);
+	is scalar @{ $h->{'deepseek'} }, 2, 'points older than a day thin to one an hour, plus the new reading';
+	is $h->{'deepseek'}->[0]->{'v'}, 100, 'keeping the first point in the hour';
+}
+{
+	no warnings 'redefine';
+	local *subs::cache_get = sub { undef };
+	my $cur = { history => {
+		deepseek => [ { t => $now - 600_000, v => 1, c => 'USD' } ],
+		openrouter => [ { t => $now - 600_000, v => 2, c => 'USD' } ],
+	} };
+	my $rows = [ { provider => 'deepseek', available => 3, currency => 'USD' } ];
+	my $h = &subs::ai_balance_merge($cur, $rows, $now);
+	ok !exists $h->{'openrouter'}, 'a provider no longer registered loses its line';
+	ok exists $h->{'deepseek'}, 'and the listed one is kept';
+}
+{
+	no warnings 'redefine';
+	# The old cache's dense year is unioned in, but a minute held twice keeps the
+	# current reading rather than drawing a second point.
+	my $legacy_hist = { deepseek => [
+		{ t => $now - 400 * $H, v => 50, c => 'USD' },
+		{ t => $now - 600_000, v => 95, c => 'USD' },
+	] };
+	local *subs::cache_get = sub { return { at => $now, rows => [], history => $legacy_hist } };
+	my $cur = { history => { deepseek => [ { t => $now - 600_000, v => 100, c => 'USD' } ] } };
+	my $rows = [ { provider => 'deepseek', available => 90, currency => 'USD' } ];
+	my $h = &subs::ai_balance_merge($cur, $rows, $now);
+	my ($old) = grep { $_->{'t'} == $now - 400 * $H } @{ $h->{'deepseek'} };
+	ok $old, 'the legacy cache history is unioned in';
+	is $old->{'v'}, 50, 'with its old value';
+	is scalar( grep { $_->{'t'} == $now - 600_000 } @{ $h->{'deepseek'} } ), 1, 'a minute held twice is not doubled';
+	my ($dup) = grep { $_->{'t'} == $now - 600_000 } @{ $h->{'deepseek'} };
+	is $dup->{'v'}, 100, 'and keeps the current reading';
+}
+
+# A machine with only some keys, or none on a manual read, must not erase the
+# providers it could not refresh; the fresh rows win and the registry orders them.
+{
+	no warnings 'redefine';
+	local *subs::ai_providers = sub { [ { id => 'deepseek', label => 'DeepSeek' }, { id => 'openrouter', label => 'OpenRouter' } ] };
+	my $old = [
+		{ provider => 'openrouter', label => 'OpenRouter', available => 40, currency => 'USD' },
+		{ provider => 'deepseek',   label => 'DeepSeek',   available => 60, currency => 'USD' },
+	];
+	my $new = [ { provider => 'deepseek', label => 'DeepSeek', available => 55, currency => 'USD' } ];
+	my $rows = &subs::ai_balance_rows_merge($old, $new);
+	is scalar @{$rows}, 2, 'the provider this machine did not read is kept';
+	is $rows->[0]->{'provider'}, 'deepseek', 'the registry orders the rows';
+	is $rows->[0]->{'available'}, 55, 'and the fresh reading wins';
+	is $rows->[1]->{'provider'}, 'openrouter', 'with the unread provider after it';
+	is_deeply &subs::ai_balance_rows_merge(undef, []), [], 'no rows on either side is an empty list';
+}
+
+# The refresh elects one reader. A peer elected means this machine does no read;
+# this machine elected means it captures, but not more than every four minutes.
+{
+	no warnings 'redefine';
+	my $captured = 0;
+	local *crew::elect = sub { 'peer-signatorial' };
+	local *subs::ai_house_me = sub { 'my-signatorial' };
+	local *subs::ai_balance_capture = sub { $captured++; return { at => $now, read => 0 } };
+	local *subs::ai_balance_report = sub { { at => 0, rows => [], history => {} } };
+	local *subs::rightNow = sub { $now };
+	is &subs::ai_balance_refresh(), 0, 'a peer elected as reader means this machine does nothing';
+	is $captured, 0, 'and makes no reading';
+}
+{
+	no warnings 'redefine';
+	my $captured = 0;
+	local *crew::elect = sub { 'my-signatorial' };
+	local *subs::ai_house_me = sub { 'my-signatorial' };
+	local *subs::ai_balance_capture = sub { $captured++; return { at => $now, read => 3 } };
+	local *subs::ai_balance_report = sub { { at => 0, rows => [], history => {} } };
+	local *subs::rightNow = sub { $now };
+	is &subs::ai_balance_refresh(), 1, 'the elected reader does a reading';
+	is $captured, 1, 'by calling ai_balance_capture once';
+}
+{
+	no warnings 'redefine';
+	my $captured = 0;
+	local *crew::elect = sub { 'my-signatorial' };
+	local *subs::ai_house_me = sub { 'my-signatorial' };
+	local *subs::ai_balance_capture = sub { $captured++ };
+	local *subs::ai_balance_report = sub { { at => $now - 60_000, rows => [], history => {} } };
+	local *subs::rightNow = sub { $now };
+	is &subs::ai_balance_refresh(), 0, 'a reading under four minutes old is not repeated';
+	is $captured, 0, 'so no second reading is made';
+}
+{
+	no warnings 'redefine';
+	my $captured = 0;
+	local *crew::elect = sub { 'my-signatorial' };
+	local *subs::ai_house_me = sub { 'my-signatorial' };
+	local *subs::ai_balance_capture = sub { $captured++ };
+	local *subs::ai_balance_report = sub { { at => $now - 5 * 60 * 1000, rows => [], history => {} } };
+	local *subs::rightNow = sub { $now };
+	is &subs::ai_balance_refresh(), 1, 'a reading older than four minutes is refreshed';
+	is $captured, 1, 'by one new reading';
+}
+{
+	no warnings 'redefine';
+	my $captured = 0;
+	# No elector (crew::elect is undefined here): the eval yields undef, so no
+	# machine reads rather than every peer fanning the read back out.
+	local *subs::ai_house_me = sub { 'my-signatorial' };
+	local *subs::ai_balance_capture = sub { $captured++ };
+	local *subs::rightNow = sub { $now };
+	is &subs::ai_balance_refresh(), 0, 'no elector means no machine reads';
+	is $captured, 0, 'and nothing is captured';
 }
 
 done_testing();
