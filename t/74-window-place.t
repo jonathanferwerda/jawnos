@@ -92,6 +92,7 @@ like($fit, qr/var foot = viewH - \(\(typeof windowBottomClearance == 'function'\
 	'but the taskbar strip is a hard edge for every desktop window');
 like($fit, qr/if \(!windowPhoneChecker\(\) && winTop \+ win\.height\(\) > foot\)/,
 	'and a piled window is clamped too, so a saved height cannot run off the bottom');
+like($windows, qr/var limit = .*typeof headerHeight.*reservedSpots.*header/, 'the top line comes from the measured bar, not a printer-only reserve');
 
 # --- a phone window is the glass, never a pixel width ------------------------
 # The manager page carries its UI zoom on `html` (`zoom: N%`), which scales
@@ -373,6 +374,15 @@ function eq(actual, want, label) {
 	if (actual === want) { console.log('ok ' + label); }
 	else { failures++; console.log('not ok ' + label + ': got ' + actual + ', want ' + want); }
 }
+
+// A top taskbar's line comes from headerHeight, not from reservedSpots: the
+// latter is only written when a printer draws, and a desk with a background
+// picture never does. Without this a reload's cascade started at 0.
+eq(ctx.windowTopLimit(), 0, 'the top line falls back to the reserved header before a bar is measured');
+ctx.headerHeight = 44;
+eq(ctx.windowTopLimit(), 44, 'a measured top bar is the line a window must clear even when no printer drew');
+delete ctx.headerHeight;
+eq(ctx.windowTopLimit(), 0, 'and the reserved header is the fallback again');
 
 function open(windows, id) {
 	ctx.windowTiledRestore = {};

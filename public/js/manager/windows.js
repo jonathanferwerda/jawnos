@@ -736,10 +736,14 @@ function windowMaker(response, fragment) {
 	return window_id;
 }
 
-// Where a window's top may sit: under the reserved line, and under the
-// clothesline too when the desk wears one - on every device, not only phones.
+// Where a window's top may sit: under the top bar, and under the clothesline
+// too when the desk wears one - on every device, not only phones. headerHeight
+// is the measured line jawnosBarsApply writes whenever a bar takes the top
+// edge; reservedSpots is only refreshed by a printer, and a desk with a
+// background picture never draws one - a stale 0 there put a reload's cascade
+// at the very top, under the bar.
 function windowTopLimit() {
-	var limit = reservedSpots['header'] || 0;
+	var limit = (typeof headerHeight != 'undefined') ? Math.max(0, headerHeight || 0) : (reservedSpots['header'] || 0);
 	if (clothesLinePos['exists'] == 1) {
 		limit = limit + clothesLineHeight + clothesLinePos['bordersize'];
 	}
