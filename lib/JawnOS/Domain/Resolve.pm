@@ -272,6 +272,7 @@ sub saved_birthdays {
 		next unless defined $when && $when =~ /\S/ && $name =~ /\S/;
 		$name = lc $name;
 		$name =~ s/['\x{2019}]//g;
+		$name =~ s/_/ /g;
 		$name =~ s/\s+/ /g; $name =~ s/^\s+|\s+$//g;
 		$bday{$name} = $when;
 	}
@@ -290,6 +291,7 @@ sub saved_birthday_ms {
 	return &resolve_when($own, $now) if defined $own && $own =~ /\S/;
 	my $clean = lc $name;
 	$clean =~ s/['\x{2019}]//g;
+	$clean =~ s/_/ /g;
 	$clean =~ s/\s+/ /g; $clean =~ s/^\s+|\s+$//g;
 	my $all = &saved_birthdays();
 	my $hit = $all->{$clean};
