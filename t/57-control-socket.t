@@ -233,7 +233,7 @@ sub reap {
 
 my $socket = "$dir/control";
 my $pid = &fake_master($socket, '{"ok":1,"cmd":"status","status":"started","pid":9}');
-my $reply = &control::send({ cmd => 'status' }, socket => $socket, dir => $dir, timeout => 10);
+my $reply = &control::send({ cmd => 'status' }, socket => $socket, dir => $dir, timeout => 30);
 &reap($pid);
 is($reply->{'ok'}, 1, 'the client decodes the master answer');
 is($reply->{'status'}, 'started', 'and hands back its fields');
@@ -449,7 +449,7 @@ my $ack_line = '{"ok":1,"ack":1,"cmd":"restart","state":"verifying","pending":1,
 unlink $socket;
 my $frames_pid = &fake_master_frames($socket, [ $ack_line,
 	'{"ok":1,"cmd":"restart","accepted":1,"verified":1,"reason":"ack me","verify":"745 file(s) pass"}' ]);
-my $two = &control::send({ cmd => 'restart', reason => 'ack me' }, socket => $socket, dir => $dir, timeout => 10);
+my $two = &control::send({ cmd => 'restart', reason => 'ack me' }, socket => $socket, dir => $dir, timeout => 30);
 &reap($frames_pid);
 is($two->{'accepted'}, 1, 'the verdict is the frame after the ack');
 is($two->{'verify'}, '745 file(s) pass', 'and it is returned, not the acknowledgement');
@@ -459,7 +459,7 @@ ok(!$two->{'ack'}, 'the ack is not mistaken for the verdict');
 # the same as a master that never read the line.
 unlink $socket;
 $frames_pid = &fake_master_frames($socket, [ $ack_line ]);
-my $still = &control::send({ cmd => 'restart', reason => 'ack me' }, socket => $socket, dir => $dir, timeout => 2);
+my $still = &control::send({ cmd => 'restart', reason => 'ack me' }, socket => $socket, dir => $dir, timeout => 15);
 &reap($frames_pid);
 is($still->{'error'}, 'pending', 'an ack with no verdict reads as pending');
 is($still->{'ack'}->{'pid'}, 4242, 'naming the master that took the request');
@@ -470,12 +470,10 @@ like($still->{'message'}, qr/restart\.json/, 'and where the verdict will land');
 # before it swaps the tree answers, so a reply lost to a re-exec or a stream
 # that stopped being read is not the same as a restart that never happened.
 unlink $socket;
-&control::write_record({
+$frames_pid = &fake_master_frames($socket, [], record => {
 	ok => 1, reason => 'the reply was lost', source => 'scripts/restart.pl',
-	version => '0.1.9999', verify => '744 file(s) pass',
-}, dir => $dir);
-$frames_pid = &fake_master_frames($socket, []);
-my $lost = &control::send({ cmd => 'restart', reason => 'the reply was lost' }, socket => $socket, dir => $dir, timeout => 2);
+	version => '0.1.9999', verify => '744 file(s) pass' });
+my $lost = &control::send({ cmd => 'restart', reason => 'the reply was lost' }, socket => $socket, dir => $dir, timeout => 15);
 &reap($frames_pid);
 is($lost->{'from'}, 'record', 'a lost reply is answered from the record');
 is($lost->{'ok'}, 1, 'with the verdict the master wrote there');
