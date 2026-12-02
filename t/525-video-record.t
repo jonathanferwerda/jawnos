@@ -238,7 +238,65 @@ SKIP: {
 		'the rendered file is removed once the engine has it');
 }
 
-# --- the Record button and the engine part -----------------------------------
+# --- a seek is forwarded as a sample count, clamped ------------------------
+{
+	my @sent;
+	local *JawnOS::Video::Engine::video_engine_command = sub {
+		push @sent, $_[0];
+		return { ok => 1, seek => 'relayed' };
+	};
+
+	my $answer = Manager::studio_video_command('seek', { seconds => 1.5 });
+	is_deeply($sent[0], {
+		cmd           => 'video',
+		action        => 'seek',
+		master_sample => 72000,
+		rate          => 48000,
+	}, 'seek converts seconds to a 48 kHz sample count');
+	is($answer->{seek}, 'relayed', 'the engine reply is returned unchanged');
+
+	Manager::studio_video_command('seek', { seconds => 25 * 3600 });
+	is($sent[1]{master_sample}, 24 * 3600 * 48000, 'a seek is clamped to 24 hours');
+
+	my $before = scalar @sent;
+	for my $bad (undef, -1, 'NaN', '1e400', {}, []) {
+		my $refused = Manager::studio_video_command('seek', { seconds => $bad });
+		is($refused->{ok}, 0, 'a bad seek is refused');
+		like($refused->{error}, qr/number of seconds/, 'and says what it needs');
+	}
+	is(scalar @sent, $before, 'a bad seek never reaches the engine');
+}
+
+# --- pause and resume are forwarded for the bounce's frame lock ------------
+{
+	my @calls;
+	local *JawnOS::Video::Engine::video_engine_pause = sub {
+		push @calls, 'pause';
+		return { ok => 1, action => 'pause' };
+	};
+	local *JawnOS::Video::Engine::video_engine_resume = sub {
+		push @calls, 'resume';
+		return { ok => 1, action => 'resume' };
+	};
+	my $paused = Manager::studio_video_command('pause', {});
+	my $resumed = Manager::studio_video_command('resume', {});
+	is_deeply(\@calls, ['pause', 'resume'], 'pause and resume reach the engine');
+	is($paused->{action}, 'pause', 'the pause reply is returned');
+	is($resumed->{action}, 'resume', 'the resume reply is returned');
+}
+
+# --- clearing the seek clock puts a bounce back on the wall clock ----------
+{
+	my $called = 0;
+	local *JawnOS::Video::Engine::video_engine_clock_clear = sub {
+		$called++;
+		return { ok => 1, clock => { mode => 'wall' } };
+	};
+	my $answer = Manager::studio_video_command('clock', {});
+	is($called, 1, 'clock clears the master clock');
+	is($answer->{clock}{mode}, 'wall', 'the wall-mode reply is returned');
+}
+
 my $markup = slurp("$root/templates/studio/markup.html.ep");
 my $engine = slurp("$root/public/js/manager/studio/21_video_engine.js");
 my $switcher = slurp("$root/public/js/manager/studio/22_video_switcher.js");

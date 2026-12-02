@@ -663,6 +663,10 @@ function studioVideoFxBuildPlan(state) {
 // The engine part calls this while it builds the plan. The resolved source is
 // accepted for that call shape, but the FX are per preview, not per source.
 function studioVideoEnginePlanExtras(source) {
+	// A bounced video take already has its track's board cooked into its
+	// pixels. Sending the board again would grade it twice, so the plan is the
+	// plain source with no inserts and no geometry.
+	if (source && source.video_printed) { return {}; }
 	// The program reads the board of the track the source belongs to. The
 	// visible board is authoritative when it is that track (it may hold edits
 	// not applied yet); otherwise the stored board is used. The board is never

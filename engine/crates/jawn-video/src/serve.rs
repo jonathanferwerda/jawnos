@@ -3184,7 +3184,47 @@ fn run_worker(
             Some(RecordCommand::Start(request)) => {
                 finalize_recording(&shared, &mut recorder, &mut pending_record);
                 publish_record_request(&shared, &request);
-                pending_record = Some(request);
+                // Seed the recorder with the frame the program is showing
+                // (the paused or seeked frame), so a bounce picture starts
+                // exactly where its printed audio does. With no frame yet,
+                // wait for the first one as before.
+                match last_output.clone() {
+                    Some(mut held) => {
+                        if let Some(overlay) = overlay.as_deref() {
+                            overlay.apply(&mut held);
+                        }
+                        let config = RecordConfig {
+                            path: request.path.clone(),
+                            crf: request.crf,
+                            width: held.width(),
+                            height: held.height(),
+                            fps: mixer.program_info().fps,
+                        };
+                        match RecordSink::spawn(&config) {
+                            Ok(mut active) => {
+                                let written = active.write(&held);
+                                {
+                                    let mut inner = lock(&shared);
+                                    inner.record.on = written.is_ok();
+                                    inner.record.path = Some(active.path().to_path_buf());
+                                    inner.record.frames = active.frames();
+                                    inner.record.width = active.width();
+                                    inner.record.height = active.height();
+                                    inner.record.error = written.err().map(|e| e.to_string());
+                                }
+                                recorder = Some(active);
+                            }
+                            Err(error) => {
+                                let mut inner = lock(&shared);
+                                inner.record.on = false;
+                                inner.record.error = Some(error.to_string());
+                            }
+                        }
+                    }
+                    None => {
+                        pending_record = Some(request);
+                    }
+                }
             }
             Some(RecordCommand::Stop) => {
                 finalize_recording(&shared, &mut recorder, &mut pending_record);
@@ -5790,6 +5830,105 @@ mod tests {
         ));
         assert_eq!(again["ok"], 1);
         assert!(lock(&engine.shared).seek_request.is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn record_started_while_paused_seeds_the_held_frame() {
+        if std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let dir = temp_dir("record-seed");
+        let path = dir.join("seed.webm");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 320, "height": 180, "fps": 15, "frames": 300}
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"start"}"#
+            ))["ok"],
+            1
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if video_status(&mut engine)["frames"].as_u64().unwrap_or(0) > 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        let paused = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"pause"}"#,
+        ));
+        assert_eq!(paused["paused"], true);
+        thread::sleep(Duration::from_millis(120));
+
+        let record = json!({
+            "cmd": "video",
+            "action": "record",
+            "on": true,
+            "path": path.to_string_lossy(),
+            "crf": 30
+        })
+        .to_string();
+        let started = reply(&handle_line(&mut engine, &record));
+        assert_eq!(started["ok"], 1, "record reply: {started}");
+
+        // The held frame is written without a resume.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut seeded = 0;
+        while Instant::now() < deadline {
+            seeded = video_status(&mut engine)["recording"]["frames"]
+                .as_u64()
+                .unwrap_or(0);
+            if seeded >= 1 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            seeded >= 1,
+            "the paused frame was not seeded into the recorder"
+        );
+
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"resume"}"#
+            ))["ok"],
+            1
+        );
+        thread::sleep(Duration::from_millis(350));
+        let stopped = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"record","on":false}"#,
+        ));
+        assert_eq!(stopped["ok"], 1);
+        assert!(
+            stopped["recording"]["frames"].as_u64().unwrap_or(0) > 1,
+            "the recorder did not continue after resume"
+        );
+        let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        assert!(size > 0, "the recording file is empty");
+        let _ = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"stop"}"#,
+        ));
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -928,6 +928,7 @@ function studioLoad(uuid) {
 						duration: duration, encoding: vr['encoding'], src: vr['src'], status: 'stop', track: el,
 						loop: vr['loop'] ? true : false,
 						printed: vr['printed'] ? true : false,
+						video_printed: vr['video_printed'] ? true : false,
 						note_clip: vr['note_clip'] ? 1 : 0,
 						notes: Array.isArray(vr['notes']) ? vr['notes'] : null,
 						patch: vr['patch'] || null,

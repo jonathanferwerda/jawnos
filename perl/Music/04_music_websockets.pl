@@ -1960,6 +1960,16 @@ sub studio_video_command {
 		if $action eq 'record';
 	return &JawnOS::Video::Engine::video_engine_stop()
 		if $action eq 'stop';
+	# A bounce pauses on the seeked frame, arms the record, then resumes, so the
+	# recorded picture starts exactly where the printed audio does.
+	# A bounce pauses on the seeked frame, clears the seek's master clock so the
+	# worker can pace in wall mode again, arms the record, then resumes.
+	return &JawnOS::Video::Engine::video_engine_clock_clear()
+		if $action eq 'clock';
+	return &JawnOS::Video::Engine::video_engine_pause()
+		if $action eq 'pause';
+	return &JawnOS::Video::Engine::video_engine_resume()
+		if $action eq 'resume';
 	return &JawnOS::Video::Engine::video_engine_status()
 		if $action eq 'status';
 	if ($action eq 'param') {
@@ -1967,6 +1977,26 @@ sub studio_video_command {
 		return { ok => 0, error => 'a video parameter needs a control name' }
 			unless defined $name && length $name;
 		return &JawnOS::Video::Engine::video_engine_param($name, $d->{'value'});
+	}
+	if ($action eq 'seek') {
+		# A seek is a whole sample count, never a ref or a NaN. A finite
+		# non-negative number is clamped to a day and converted at the engine's
+		# 48 kHz rate.
+		my $seconds = $d->{'seconds'};
+		return { ok => 0, error => 'seek needs a non-negative number of seconds' }
+			unless defined $seconds && !ref $seconds
+				&& $seconds =~ /\A\s*\+?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*\z/;
+		$seconds += 0;
+		return { ok => 0, error => 'seek needs a finite number of seconds' }
+			unless $seconds >= 0 && $seconds == $seconds && ($seconds - $seconds) == 0;
+		my $max = 24 * 60 * 60;
+		$seconds = $max if $seconds > $max;
+		return &JawnOS::Video::Engine::video_engine_command({
+			cmd           => 'video',
+			action        => 'seek',
+			master_sample => int($seconds * 48000),
+			rate          => 48000,
+		});
 	}
 	return { ok => 0, error => 'the studio video socket does not know that action' };
 }

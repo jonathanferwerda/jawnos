@@ -670,6 +670,8 @@ function studioSaver() {
 				// A bounced take already carries its Out pedals; the reloaded
 				// take must keep skipping them on playback and export.
 				printed: take.printed ? 1 : 0,
+				// A bounced video take carries its track's video board too.
+				video_printed: take.video_printed ? 1 : 0,
 				note_clip: take.note_clip ? 1 : 0,
 				notes: take.notes || null,
 				patch: take.patch || null,

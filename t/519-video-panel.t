@@ -56,6 +56,8 @@ foreach my $id (qw(
 )) {
 	like($markup, qr/id="\Q$id\E"/, "the panel carries #$id");
 }
+like($markup, qr/id="studio_selection_bounce"[^\n]*video board/,
+	'the Bounce hint names the video board too');
 like($markup, qr/id="studio_video_take_sources"/, 'the take list has its own container');
 like($markup, qr/id="studio_video_engine_toggle"/, 'the engine preview button is in the panel');
 like($markup, qr/id="studio_video_engine_source"/, 'the engine source selector is in the panel');

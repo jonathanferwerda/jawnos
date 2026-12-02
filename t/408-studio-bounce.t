@@ -40,7 +40,7 @@ like($edit, qr/studioClipMenuRow\(menu, 'bounce', studioLayoutText\('Bounce'\)/,
 	'the take menu offers Bounce');
 like($edit, qr/command == 'delete'[\s\S]{0,120}studioRemoveTake\(hit\.ch, hit\.take\)/,
 	'Delete removes the clicked take');
-like($edit, qr/command == 'bounce'[\s\S]{0,120}studioBounceTake\(hit\.ch, hit\.take\)/,
+like($edit, qr/command == 'bounce'[\s\S]{0,500}studioBounceTake\(hit\.ch, hit\.take\)/,
 	'Bounce prints the clicked take');
 
 # --- an explicit loop range wins over the bar count -------------------------
@@ -152,11 +152,77 @@ like($sel, qr/encoding: 'audio\/wav',/, 'the new take is encoded as WAV');
 like($sel, qr/uuid: null,/, 'the new take is a fresh file');
 like($sel, qr/return bounced;/, 'the channel count is returned');
 
-my ($clear) = $bounce =~ /function studioBounceClearSpan\(ch, start, end\) \{(.*?)\n\}/s;
+my ($clear) = $bounce =~ /function studioBounceClearSpan\(ch, start, end, videoOnly\) \{(.*?)\n\}/s;
 ok(defined $clear, 'the span clearing helper is found');
 $clear = '' unless defined $clear;
 like($clear, qr/studioSplitTake\(ch, hit\.take, hit\.at\)/, 'straddling takes are split at the edge');
 like($clear, qr/studioRemoveTake\(ch, take\)/, 'takes wholly inside the range are removed');
+like($clear, qr/if \(videoOnly && !studioVideoBounceIsVideo\(take\)\)/, 'a video bounce clears only video takes');
+
+# --- the video bounce -------------------------------------------------------
+like($bounce, qr/async function studioVideoBounceTake\(ch, take, start, end\)/,
+	'a video take is bounced through the video engine');
+my ($video) = $bounce =~ /async function studioVideoBounceTake\(ch, take, start, end\) \{(.*?)\n\}/s;
+ok(defined $video, 'the video bounce is found');
+$video = '' unless defined $video;
+like($bounce, qr/\/\^blob:\/i\.test\(src\)[\s\S]{0,40}\^data:/,
+	'a browser-only blob or data take is refused before the engine starts');
+like($video, qr/This video take is only in this browser; save or import it as a server file first\./,
+	'and the refusal is a plain sentence');
+like($video, qr/var clipStart = Math\.max\(from, takeStart\);/, 'the range is clipped to the take start');
+like($video, qr/var clipEnd = Math\.min\(to, takeStart \+ takeSpan\);/, 'and to the take end');
+like($video, qr/var sourceStart = studioBounceNumber\(take\.offset, 0\) \+ \(clipStart - takeStart\);/, 'the file in-point follows the clip');
+like($video, qr/extract\.append\('action', 'extract'\)/, 'the take audio is extracted first');
+like($video, qr/extract\.append\('src', src\)[\s\S]{0,40}extract\.append\('channel', String\(ch\)\)/,
+	'the extract posts the take file and channel');
+like($video, qr/decoder\.decodeAudioData\(bytes\)/, 'the WAV is decoded in the browser');
+like($video, qr/studioBounceChain\(off, studioChannelEngine\(ch\)\)/, 'the audio renders through the track Out chain');
+like($video, qr/studioBounceSchedule\(off, chain\.input, synthetic, decoded, clipStart, clipEnd\)/,
+	'the synthetic take places the decoded audio across the clip');
+like($video, qr/studioBufferToWav\(rendered\)/, 'the audio half is a WAV');
+like($video, qr/studioVideoEngineStart\(\{ kind: 'take', src: src, ch: Number\(ch\), video_printed: !!take\.video_printed \}/,
+	'the engine plays the take with that track board');
+like($video, qr/studioVideoEngineSeek\(sourceStart\)/, 'the engine seeks to the clip in-point');
+like($video, qr/var framesBefore = studioVideoEngineFrames;[\s\S]{0,140}studioVideoBounceFrames\(framesBefore, 5000\)/,
+	'the record waits for a frame after the seek');
+like($video, qr/var paused = studioVideoEnginePause\(true\);[\s\S]{0,420}studioVideoEnginePause\(false\)/,
+	'the engine pauses on the seeked frame and resumes for the record');
+like($video, qr/studioVideoEngineClockClear\(\);[\s\S]{0,120}studioVideoEngineSilentRecording = true/,
+	'the seek clock is cleared before the silent record is armed');
+my ($record) = $bounce =~ /function studioVideoBounceRecord\(on\) \{(.*?)\n\}/s;
+ok(defined $record, 'the record step is a promise');
+$record = '' unless defined $record;
+like($record, qr/studioVideoEngineRecord\(on/,
+	'the recording starts and stops through the engine');
+like($video, qr/studioVideoEngineSilentRecording = true;/, 'the intermediate recording is silent');
+like($video, qr/form\.append\('action', 'bounce_video'\)/, 'the manager muxes the two halves');
+like($video, qr/form\.append\('video', recordedSrc\)[\s\S]{0,60}form\.append\('video_temp', '1'\)/,
+	'the engine file is a temporary video');
+like($video, qr/form\.append\('audio', wav, 'bounce\.wav'\)/, 'the printed WAV is the audio half');
+like($video, qr/form\.append\('start', String\(clipStart\)\)[\s\S]{0,60}form\.append\('duration', String\(span\)\)/,
+	'the mux is placed at the clip');
+like($video, qr/studioBounceClearSpan\(ch, clipStart, clipEnd, true\)/, 'the muxed take replaces the clip');
+like($video, qr/encoding: 'video\/webm'/, 'the new take is a WebM video');
+like($video, qr/video_printed: true/, 'and is marked video printed');
+like($video, qr/name: studioBounceText\('Bounced video'\)/, 'the new take is named Bounced video');
+like($video, qr/duration: result\.duration \|\| span/, 'the answer settles the take length');
+like($video, qr/studioReindexTakes\(ch\);[\s\S]{0,80}studioSaver\(\);[\s\S]{0,40}studioTakesChanged\(\);[\s\S]{0,40}studioDrawChannel\(ch\);[\s\S]{0,40}studioDrawTracks\(\)/,
+	'the new take is reindexed, saved and drawn');
+like($video, qr/Bounced the video section\./, 'the status names the result');
+like($video, qr/if \(studioVideoBounceBusy\) \{[\s\S]{0,100}A video bounce is already running\./,
+	'a second bounce is refused');
+like($video, qr/studioVideoBounceRestoreStatus\(prior\)/, 'a failure puts the status line back');
+
+like($edit, qr/indexOf\('video'\) !== -1[\s\S]{0,220}\? studioVideoBounceTake\(hit\.ch, hit\.take,/,
+	'the clip menu uses the video bounce for a video take');
+like($sel, qr/studioVideoBounceIsVideo\(take\) && studioBounceTakeOverlaps\(take, from, to\)/,
+	'the selection finds the video takes over the range');
+like($sel, qr/if \(videos\.length > 1\)[\s\S]{0,200}Several video takes cover this range/,
+	'several video takes are refused in plain words');
+like($sel, qr/if \(videos\.length === 1\) \{ videoJobs\.push/,
+	'one video take is queued for the video bounce');
+like($sel, qr/await studioVideoBounceTake\(videoJobs\[j\]\.ch, videoJobs\[j\]\.take, from, to\)/,
+	'the queued channel is bounced after the audio renders');
 
 # --- the parts are in the split manifest ------------------------------------
 like($studio, qr/16_bounce\.js\s+-\s+print a take or a selection/,
@@ -164,7 +230,10 @@ like($studio, qr/16_bounce\.js\s+-\s+print a take or a selection/,
 
 # --- printed survives a save and a reload -----------------------------------
 like($knobs, qr/printed: take\.printed \? 1 : 0/, 'the song record saves the printed flag');
+like($knobs, qr/video_printed: take\.video_printed \? 1 : 0/, 'the song record saves the video printed flag');
 like($load, qr/printed: vr\['printed'\] \? true : false/, 'a loaded take restores the printed flag');
+like($load, qr/video_printed: vr\['video_printed'\] \? true : false/,
+	'a loaded take restores the video printed flag');
 like($bounce, qr/if \(take\.printed\) \{[\s\S]{0,120}already printed/,
 	'a printed take is not printed a second time');
 

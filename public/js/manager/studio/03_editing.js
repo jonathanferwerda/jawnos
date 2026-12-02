@@ -304,6 +304,7 @@ function studioSplitTake(ch, take, t) {
 	// halves index the same printed buffer, so the right half must not run the
 	// chain a second time on playback.
 	if (!noteSplit && take.printed) { right.printed = true; }
+	if (!noteSplit && take.video_printed) { right.video_printed = true; }
 	if (!noteSplit && take.buffer) { right.buffer = take.buffer; }
 	// A razor cut ends the looper behaviour: both halves become ordinary clips.
 	take.loop = false;
@@ -608,6 +609,7 @@ function studioClipSnapshot(take) {
 		encoding: take.encoding,
 		loop: !!take.loop,
 		printed: !!take.printed,
+		video_printed: !!take.video_printed,
 		note_clip: take.note_clip ? 1 : 0,
 		notes: take.notes ? JSON.parse(JSON.stringify(take.notes)) : null,
 		patch: take.patch ? JSON.parse(JSON.stringify(take.patch)) : null,
@@ -695,6 +697,7 @@ function studioPasteTake(ch, t) {
 	// A copied printed take is already wet, so it keeps that flag and its
 	// rendered buffer; otherwise the copy would run the Out chain again.
 	if (!clip.note_clip && clip.printed) { pasted.printed = true; }
+	if (!clip.note_clip && clip.video_printed) { pasted.video_printed = true; }
 	if (!clip.note_clip && clip.buffer) { pasted.buffer = clip.buffer; }
 	// A saved clip already has a server file; an unsaved one must carry its blob
 	// so the pasted copy gets uploaded too. A note clip carries neither.
@@ -791,11 +794,15 @@ $(document).on('click', '.studio_clip_menu .studio_menu_row', function (e) {
 		studioRemoveTake(hit.ch, hit.take);
 	}
 	else if (command == 'bounce') {
-		// A printed take is ordinary audio: its notes no longer edit it.
-		var bounced = studioBounceTake(hit.ch, hit.take);
+		// A video take has no audio pedal chain to print; its bounce is the
+		// video board, rendered by the engine and muxed with the printed audio.
+		var videoTake = !!(hit.take.encoding && String(hit.take.encoding).indexOf('video') !== -1);
+		var bounced = videoTake
+			? studioVideoBounceTake(hit.ch, hit.take, hit.take.startTime, hit.take.startTime + (hit.take.duration || 0))
+			: studioBounceTake(hit.ch, hit.take);
 		if (bounced && typeof bounced.then === 'function') {
 			bounced.then(function (ok) {
-				if (!ok) { return; }
+				if (!ok || videoTake) { return; }
 				delete hit.take.note_clip;
 				delete hit.take.notes;
 				studioSaver();

@@ -468,7 +468,10 @@ function studioVideoSwitcherVideoTakes() {
 				name: (typeof studioMediaTakeName === 'function')
 					? studioMediaTakeName(ch, take, ir)
 					: ('Take ' + (Number(ir) + 1)),
-				src: studioVideoSwitcherServerSrc(take)
+				src: studioVideoSwitcherServerSrc(take),
+				// A bounced take keeps its board in its own pixels; the source
+				// and its plan must say so.
+				video_printed: !!(take && take.video_printed)
 			});
 		});
 	});
@@ -552,6 +555,7 @@ function studioVideoSwitcherRender() {
 			'data-video-src': row.src || String((row.take && (row.take.src || row.take.serverSrc)) || ''),
 			'data-video-label': row.track + ' · ' + row.name,
 			'data-video-selectable': row.src ? '1' : '0',
+			'data-video-printed': row.video_printed ? '1' : '0',
 			'aria-pressed': 'false'
 		});
 		if (!row.src) { button.addClass('studio_video_source_off'); }
@@ -701,6 +705,7 @@ function studioVideoSwitcherChoose(button) {
 		source = { kind: 'take', src: src };
 		var takeCh = parseInt(button.attr('data-video-channel'), 10);
 		if (isFinite(takeCh) && takeCh > 0) { source.ch = takeCh; }
+		if (button.attr('data-video-printed') === '1') { source.video_printed = true; }
 	}
 	else if (kind === 'camera') {
 		var camera = parseInt(button.attr('data-video-channel'), 10);

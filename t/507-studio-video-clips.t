@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/studio/01_transport.js public/js/manager/studio/02_canvas.js t/507-studio-video-clips.t
+# tests-for: public/js/manager/studio/01_transport.js public/js/manager/studio/02_canvas.js public/js/manager/studio/03_editing.js public/js/manager/studio/04_knobs.js public/js/manager/studio/06_controls.js t/507-studio-video-clips.t
 # covers:    A video take in the Studio timeline is more than a purple block.
 #            Playback still rides its media element, but the take also asks the
 #            audio decoder for the container's audio track (best effort, for the
@@ -18,6 +18,9 @@ use RepoSource qw(repo_root);
 my $root      = repo_root();
 my $transport = read_file("$root/public/js/manager/studio/01_transport.js");
 my $canvas    = read_file("$root/public/js/manager/studio/02_canvas.js");
+my $edit      = read_file("$root/public/js/manager/studio/03_editing.js");
+my $knobs     = read_file("$root/public/js/manager/studio/04_knobs.js");
+my $load      = read_file("$root/public/js/manager/studio/06_controls.js");
 
 ok(length $transport, 'the transport script is found');
 ok(length $canvas,    'the canvas script is found');
@@ -122,6 +125,18 @@ like($channel, qr/'rgba\(120,60,190,0\.5\)'/, 'a video clip still fills purple')
 like($channel, qr/if \(take\.loop && take\.duration > 0\) \{/, 'a looping video still ghosts its passes');
 like($channel, qr/ctx\.strokeStyle = selected \? colour : '#04325f';/, 'selection still outlines the clip');
 like($channel, qr/if \(xfDraw > 0 && take\.duration\) \{/, 'crossfade shading still runs');
+
+# --- the video printed flag survives the song and the razor ------------------
+like($knobs, qr/video_printed: take\.video_printed \? 1 : 0/,
+	'the song record saves the video printed flag');
+like($load, qr/video_printed: vr\['video_printed'\] \? true : false/,
+	'a loaded take restores the video printed flag');
+like($edit, qr/video_printed: !!take\.video_printed/,
+	'a copied take carries the video printed flag');
+like($edit, qr/if \(!noteSplit && take\.video_printed\) \{ right\.video_printed = true; \}/,
+	'a split video take keeps its flag on both halves');
+like($edit, qr/if \(!clip\.note_clip && clip\.video_printed\) \{ pasted\.video_printed = true; \}/,
+	'a pasted video take keeps its flag');
 
 # --- the hidden monitor is untouched ----------------------------------------
 like($canvas, qr/function studioVideoPreview\(pos\)/, 'the hidden monitor preview still exists');

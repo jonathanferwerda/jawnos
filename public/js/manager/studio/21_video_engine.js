@@ -23,9 +23,17 @@ var studioVideoEngineHandlers = null;
 // manager reserves the file and answers with its path and the take URL; the
 // preview owns the state until it stops, then the take joins the source list.
 var studioVideoEngineRecording = false;
+// A bounce records a short silent-free intermediate file only to mux it with
+// the printed audio. While this is set the stopped file stays out of the
+// source list, so the muxed take is the only take the bounce leaves behind.
+var studioVideoEngineSilentRecording = false;
 var studioVideoEngineRecordingPath = '';
 var studioVideoEngineRecordingSrc = '';
 var studioVideoEngineRecordings = [];
+// Frames painted from the engine since the preview started. A bounce waits for
+// this to move after a seek, so the record starts on the seeked picture instead
+// of an arbitrary delay.
+var studioVideoEngineFrames = 0;
 // The broadcast viewer is a second, independent socket: the engine's broadcast
 // sink fans the same program out to every local viewer, while this window's
 // preview keeps its own connection. It never shares the preview's request FIFO.
@@ -78,6 +86,9 @@ function studioVideoEngineSource() {
 		// A take carries its channel, so the plan uses that track's board.
 		var takeSource = { kind: 'take', src: src };
 		if (take && take.ch) { takeSource.ch = Number(take.ch); }
+		// A bounced take already carries the board in its pixels; the plan must
+		// not grade it a second time.
+		if (take && take.video_printed) { takeSource.video_printed = true; }
 		return takeSource;
 	}
 	return { kind: 'test' };
@@ -164,6 +175,45 @@ function studioVideoEngineRecord(on, handlers) {
 	return true;
 }
 
+// Move the running program to a source position. The manager answers with a
+// plain ok/error, so it joins the same FIFO as a switch (a refusal must not be
+// mistaken for a failed plan).
+function studioVideoEngineSeek(seconds) {
+	var at = parseFloat(seconds);
+	if (!isFinite(at) || at < 0) { return false; }
+	if (studioVideoEnginePlanPending) { return false; }
+	var socket = studioVideoEngineSocket;
+	if (!socket || socket.readyState !== 1) { return false; }
+	if (!studioVideoEngineSend({ action: 'seek', seconds: at })) { return false; }
+	studioVideoEngineRequests.push({ kind: 'seek', handlers: {} });
+	return true;
+}
+
+// Freeze the running program on the frame it shows, or continue from it. A
+// bounce pauses after the seek, arms the record, then resumes: the first
+// recorded frame is the paused one, so picture and printed audio share a start.
+function studioVideoEnginePause(on) {
+	if (studioVideoEnginePlanPending) { return false; }
+	var socket = studioVideoEngineSocket;
+	if (!socket || socket.readyState !== 1) { return false; }
+	var action = on ? 'pause' : 'resume';
+	if (!studioVideoEngineSend({ action: action })) { return false; }
+	studioVideoEngineRequests.push({ kind: action, handlers: {} });
+	return true;
+}
+
+// A seek publishes a master sample so the worker can land on it; after the
+// paused seek frame is taken, the bounce clears that clock so the resume paces
+// in wall mode instead of holding forever at the fixed sample.
+function studioVideoEngineClockClear() {
+	if (studioVideoEnginePlanPending) { return false; }
+	var socket = studioVideoEngineSocket;
+	if (!socket || socket.readyState !== 1) { return false; }
+	if (!studioVideoEngineSend({ action: 'clock' })) { return false; }
+	studioVideoEngineRequests.push({ kind: 'clock', handlers: {} });
+	return true;
+}
+
 // A stopped preview keeps the file the engine wrote: it is renamed into the
 // source list as a saved take, once, so the person can switch to it later.
 function studioVideoEngineRecordingSaved() {
@@ -173,6 +223,7 @@ function studioVideoEngineRecordingSaved() {
 	studioVideoEngineRecordButton(false);
 	studioVideoEngineRecordingPath = '';
 	studioVideoEngineRecordingSrc = '';
+	if (studioVideoEngineSilentRecording) { return; }
 	if (!path || !src) { return; }
 	var i;
 	for (i = 0; i < studioVideoEngineRecordings.length; i++) {
@@ -258,6 +309,7 @@ function studioVideoEngineStart(sourceOverride, handlers) {
 
 	studioVideoEngineShow(true);
 	studioVideoEngineButton(true);
+	studioVideoEngineFrames = 0;
 	studioVideoEngineStatus('');
 	// The engine paints the program itself, so any browser FX approximation on
 	// the camera preview it replaces must not linger underneath it.
@@ -479,6 +531,7 @@ function studioVideoEngineFrame(buffer) {
 	if (!width || !height || stride < width * 4) { return; }
 	if (buffer.byteLength < 32 + stride * height) { return; }
 
+	studioVideoEngineFrames++;
 	var canvas = document.getElementById('studio_video_engine');
 	if (!canvas) { return; }
 	if (canvas.width !== width) { canvas.width = width; }

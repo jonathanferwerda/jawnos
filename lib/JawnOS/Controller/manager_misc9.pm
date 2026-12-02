@@ -1543,6 +1543,18 @@ sub action_44023 {
 		return;
 	}
 
+	# Video bounce: pull the audio from a video take, then mux the browser's
+	# rendered Out chain back onto the engine's silent recording. Both actions
+	# take a take URL, never a path.
+	if ($action eq 'extract') {
+		&studio_video_take_extract($c);
+		return;
+	}
+	if ($action eq 'bounce_video') {
+		&studio_video_take_bounce($c);
+		return;
+	}
+
 	if ($action eq 'status') {
 		my $status = &JawnOS::Audio::Engine::audio_engine_status();
 		$status = {} unless ref $status eq 'HASH';
@@ -2982,6 +2994,272 @@ sub studio_video_take_reserve {
 	}
 }
 
+# Resolve a request's take reference for the video bounce. Only two URL shapes
+# are considered: the take_file URL this machine serves (a direct child of the
+# recording folder, through studio_engine_take_source_path), and a /file_open
+# URL naming a saved take. A bare path, a data: blob or anything else is
+# refused, so the request can never name an arbitrary file. A sealed (.enc)
+# file is decrypted to scratch for the caller to remove, and that plain copy is
+# checked against the media roots before it is used. Returns (error, path,
+# scratch); the error is one clear sentence.
+sub studio_video_take_source {
+	my ($src) = @_;
+	return ('name a take file to read') unless defined $src && !ref $src && length $src;
+
+	my $take = &studio_engine_take_source_path($src);
+	return (undef, $take, undef) if defined $take;
+
+	return ('that is not a take file this machine serves')
+		unless $src =~ m{\A/file_open\?(?:.*&)?(?:file|track)=([^&]+)};
+	my $path = uri_decode($1);
+	return ('that is not an absolute file this machine serves')
+		unless defined $path && length $path && File::Spec->file_name_is_absolute($path);
+	my $abs = Cwd::abs_path($path);
+	return ('no such file in this house') unless defined $abs && -f $abs && -r $abs;
+	return ('that file is not in this house\'s media')
+		unless &subs::media_path_allowed($abs);
+	return (undef, $abs, undef) unless $abs =~ /\.enc\z/i;
+
+	my $plain = &attachment_plain_path({ f => $abs, name => 'take' });
+	return ('that sealed take could not be read')
+		unless defined $plain && length $plain && -f $plain && -r $plain;
+	unless (&subs::media_path_allowed($plain)) {
+		unlink $plain;
+		return ('that sealed take did not decrypt into this house\'s media');
+	}
+	return (undef, $plain, $plain);
+}
+
+# The video extension behind a take's name, with a sealed .enc suffix ignored.
+# Undefined means the file is not one of the video containers the engine and the
+# browser record.
+sub studio_video_take_is_video {
+	my ($path) = @_;
+	return undef unless defined $path && length $path;
+	(my $stem = $path) =~ s/\.enc\z//i;
+	my ($ext) = $stem =~ /\.([A-Za-z0-9]+)\z/;
+	return undef unless defined $ext && $studio_video_take_ext{lc $ext};
+	return lc $ext;
+}
+
+# The extract output is bounded like the upload: two hours of stereo PCM at
+# 48 kHz is about 1.4 GiB, so 2 GiB leaves room for the container while still
+# refusing something no Studio take can be.
+our $studio_video_extract_max_seconds = 2 * 60 * 60;
+our $studio_video_extract_max_bytes   = 2 * 1024 * 1024 * 1024;
+our $studio_video_bounce_max_seconds  = 2 * 60 * 60;
+our $studio_video_bounce_max_bytes    = 2 * 1024 * 1024 * 1024;
+
+# POST /manager/studio/take `action=extract`: pull the audio out of a video take
+# so the browser can render its Out chain. The input is a take_file or
+# /file_open URL, never a path. The encoder writes PCM WAV to a temp file; the route
+# answers it as audio/wav and unlinks the temp when the response finishes.
+sub studio_video_take_extract {
+	my ($c) = @_;
+
+	my ($error, $path, $scratch) = &studio_video_take_source($c->param('src'));
+	if (!defined $error) {
+		my $ext = &studio_video_take_is_video($path);
+		$error = 'that file is not a video' unless defined $ext;
+	}
+	if (defined $error) {
+		unlink $scratch if defined $scratch && -f $scratch;
+		$c->render(json => { ok => 0, error => $error }, status => 400);
+		return;
+	}
+
+	my $encoder = &studio_export_ffmpeg();
+	unless (length $encoder) {
+		unlink $scratch if defined $scratch and -f $scratch;
+		$c->render(json => { ok => 0, error => 'the video encoder is not installed on this machine' }, status => 503);
+		return;
+	}
+	my $seconds = &studio_video_take_duration($path);
+	if ($seconds > $studio_video_extract_max_seconds) {
+		unlink $scratch if defined $scratch && -f $scratch;
+		$c->render(json => { ok => 0, error => 'that video is longer than two hours' }, status => 413);
+		return;
+	}
+
+	require File::Temp;
+	my ($fh, $out) = File::Temp::tempfile(
+		'studio-extract-XXXXXX', TMPDIR => 1, SUFFIX => '.wav', UNLINK => 0,
+	);
+	unless ($fh) {
+		unlink $scratch if defined $scratch && -f $scratch;
+		$c->render(json => { ok => 0, error => 'the extracted audio could not be written' }, status => 503);
+		return;
+	}
+	close $fh;
+
+	my @command = &studio_video_extract_command($path, $out);
+	$command[0] = $encoder if @command;
+	my ($status, $stderr) = &studio_video_encode_run(@command);
+	unlink $scratch if defined $scratch && -f $scratch;
+
+	my $size = (-e $out) ? (-s $out) : 0;
+	if ($status != 0 || !$size) {
+		unlink $out;
+		my $no_audio = ($stderr // '') =~ /does not contain any stream|matches no streams|audio: not found/i;
+		$c->render(json => {
+			ok    => 0,
+			error => $no_audio ? 'this video has no audio' : 'the audio could not be extracted',
+		}, status => ($no_audio ? 422 : 500));
+		return;
+	}
+	if ($size > $studio_video_extract_max_bytes) {
+		unlink $out;
+		$c->render(json => { ok => 0, error => 'the extracted audio is larger than 2 GiB' }, status => 413);
+		return;
+	}
+
+	$c->res->headers->content_type('audio/wav');
+	$c->res->headers->cache_control('private, no-store');
+	$c->res->on(finish => sub { unlink $out if defined $out && -e $out; });
+	$c->reply->file($out);
+}
+
+# POST /manager/studio/take `action=bounce_video`: the engine recorded video
+# with no audio, the browser rendered the Out chain as WAV, and this muxes the
+# two. The video must be a recording in the take folder (the engine's own
+# silent take); the audio is a RIFF/WAVE upload inside the existing 1 GiB cap.
+# Every failure unlinks the new file and the audio temp and leaves the input
+# alone; only a successful bounce removes the input when video_temp asks.
+sub studio_video_take_bounce {
+	my ($c) = @_;
+
+	my $folder = &studio_take_folder();
+	unless (length $folder) {
+		$c->render(json => { ok => 0, error => 'no recording folder is set, so a bounce has nowhere to go' }, status => 503);
+		return;
+	}
+	require File::Path;
+	my $ready = eval { File::Path::make_path($folder); 1 };
+	unless ($ready && -d $folder) {
+		$c->render(json => { ok => 0, error => 'the recording folder could not be created' }, status => 503);
+		return;
+	}
+
+	my ($error, $video, $scratch) = &studio_video_take_source($c->param('video'));
+	my $ext;
+	if (!defined $error) {
+		$ext = &studio_video_take_is_video($video);
+		$error = 'the bounce takes a video take' unless defined $ext;
+	}
+	if (!defined $error) {
+		my ($volume, $dir, $base) = File::Spec->splitpath($video);
+		my $parent = (defined $dir && length $dir) ? Cwd::abs_path($dir) : undef;
+		my $root = Cwd::abs_path($folder);
+		unless (defined $parent && defined $root && $parent eq $root
+			&& $base =~ /\Astudio-take-\d+-\d+(?:-ch\d+)?\.(?:webm|mp4|mkv|mov)\z/) {
+			$error = 'the video to bounce must be a recording in the take folder';
+		}
+	}
+	if (defined $error) {
+		unlink $scratch if defined $scratch && -f $scratch;
+		$c->render(json => { ok => 0, error => $error }, status => 400);
+		return;
+	}
+
+	my $upload = $c->req->uploads('audio')->[0];
+	unless ($upload) {
+		$c->render(json => { ok => 0, error => 'a video bounce needs the rendered audio in "audio"' }, status => 400);
+		return;
+	}
+	my $size = $upload->size;
+	if (!defined $size || $size < 1) {
+		$c->render(json => { ok => 0, error => 'the rendered audio is empty' }, status => 400);
+		return;
+	}
+	if ($size > $studio_video_take_max_bytes) {
+		$c->render(json => { ok => 0, error => 'the rendered audio is larger than the 1 GiB limit' }, status => 413);
+		return;
+	}
+
+	# The audio is written beside the take so the mux reads and writes one
+	# volume; the browser's upload is the only thing this route moves.
+	require File::Temp;
+	my ($temp_fh, $temp) = File::Temp::tempfile(
+		'studio-bounce-XXXXXX', DIR => $folder, SUFFIX => '.wav', UNLINK => 0,
+	);
+	unless ($temp_fh) {
+		$c->render(json => { ok => 0, error => 'the rendered audio could not be saved' }, status => 503);
+		return;
+	}
+	close $temp_fh;
+	unlink $temp;
+	eval { $upload->move_to($temp) };
+	unless (-e $temp && (-s $temp) > 0) {
+		unlink $temp if -e $temp;
+		$c->render(json => { ok => 0, error => 'the rendered audio could not be saved' }, status => 500);
+		return;
+	}
+	my $header = '';
+	if (open(my $afh, '<', $temp)) {
+		binmode $afh;
+		read($afh, $header, 12);
+		close $afh;
+	}
+	unless (substr($header, 0, 4) eq 'RIFF' && substr($header, 8, 4) eq 'WAVE') {
+		unlink $temp;
+		$c->render(json => { ok => 0, error => 'the rendered audio must be a RIFF/WAVE file' }, status => 400);
+		return;
+	}
+
+	my $ch = 1;
+	my $asked_ch = $c->param('channel');
+	$ch = $1 if defined $asked_ch && !ref $asked_ch && $asked_ch =~ /\A\s*\+?(\d+)\s*\z/;
+	$ext = 'webm' unless defined $ext && ($ext eq 'webm' || $ext eq 'mp4' || $ext eq 'mov');
+	my ($reserve_error, $out) = &studio_video_take_reserve($folder, $ch, $ext);
+	if (defined $reserve_error) {
+		unlink $temp;
+		$c->render(json => { ok => 0, error => $reserve_error }, status => 503);
+		return;
+	}
+
+	my $encoder = &studio_export_ffmpeg();
+	unless (length $encoder) {
+		unlink $out, $temp;
+		$c->render(json => { ok => 0, error => 'the video encoder is not installed on this machine' }, status => 503);
+		return;
+	}
+	my @command = &studio_video_bounce_command($video, $temp, $out, $ext);
+	$command[0] = $encoder if @command;
+	my ($status, $stderr) = &studio_video_encode_run(@command);
+	unlink $temp if -e $temp;
+
+	unless ($status == 0 && -e $out && (-s $out) > 0) {
+		unlink $out if -e $out;
+		$c->render(json => { ok => 0, error => 'the video could not be muxed' }, status => 500);
+		return;
+	}
+	if ((-s $out) > $studio_video_bounce_max_bytes) {
+		unlink $out;
+		$c->render(json => { ok => 0, error => 'the bounced video is larger than 2 GiB' }, status => 413);
+		return;
+	}
+	my $seconds = &studio_video_take_duration($out);
+	if ($seconds > $studio_video_bounce_max_seconds) {
+		unlink $out;
+		$c->render(json => { ok => 0, error => 'the bounced video is longer than two hours' }, status => 413);
+		return;
+	}
+
+	my $video_temp = $c->param('video_temp');
+	$video_temp = (defined $video_temp && !ref $video_temp
+		&& $video_temp =~ /\A\s*(?:1|true|yes|on)\s*\z/i) ? 1 : 0;
+	unlink $video if $video_temp && -f $video;
+	unlink $scratch if defined $scratch && -f $scratch;
+
+	$c->render(json => {
+		ok       => 1,
+		src      => '/manager/studio/take_file?file=' . uri_encode($out),
+		path     => $out,
+		type     => $studio_take_content_type{$ext} || 'video/webm',
+		duration => $seconds,
+	});
+}
+
 # The inserts the engine can build. `reverb2` is the web's alias for reverb and
 # is not a second name; the page sends the engine's spelling. The engine's
 # `InsertKind` is still the authority: this list only refuses a chain the socket
@@ -4078,6 +4356,87 @@ sub studio_export_ffmpeg {
 		return $path if -x $path;
 	}
 	return '';
+}
+
+# The extract command as a list for system(): a video in, PCM WAV out. The
+# paths are separate argv entries, so a path can neither split the command nor
+# reach a shell.
+sub studio_video_extract_command {
+	my ($in, $out) = @_;
+	return () unless defined $in && length $in && defined $out && length $out;
+	return ('ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', $in,
+		'-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 'wav', $out);
+}
+
+# The mux command as a list for system(): the engine's silent video, the
+# browser's rendered audio, the picture copied and the audio encoded for the
+# container. WebM takes Opus; MP4 and MOV take AAC.
+sub studio_video_bounce_command {
+	my ($video, $audio, $out, $ext) = @_;
+	return () unless defined $video && length $video
+		&& defined $audio && length $audio && defined $out && length $out;
+	my $codec = (defined $ext && $ext eq 'webm') ? 'libopus' : 'aac';
+	return ('ffmpeg', '-nostdin', '-v', 'error', '-y',
+		'-i', $video, '-i', $audio,
+		'-map', '0:v:0', '-map', '1:a:0',
+		'-c:v', 'copy', '-c:a', $codec, '-shortest', $out);
+}
+
+# Run one list as a child and collect its stderr, so "this video has no audio"
+# can be told from a failed encode. No shell is involved.
+sub studio_video_encode_run {
+	my (@command) = @_;
+	return (-1, 'no command') unless @command;
+	my ($in, $out, $err);
+	my $pid = eval { open3($in, $out, $err, @command) };
+	return (-1, $@ || 'the encoder could not start') unless $pid;
+	close $in if $in;
+	my $stderr = '';
+	if ($err) {
+		local $/;
+		$stderr = <$err> // '';
+		close $err;
+	}
+	close $out if $out;
+	waitpid($pid, 0);
+	return ($?, $stderr);
+}
+
+# A staged ffprobe or PATH's, used only to read a duration. A machine without it
+# answers 0, and the route falls back to its byte cap.
+sub studio_video_ffprobe {
+	my $staged = $ENV{'JAWNOS_FFPROBE'};
+	return $staged if defined $staged && length $staged && -x $staged;
+	foreach my $dir (split /:/, ($ENV{'PATH'} // '')) {
+		next unless length $dir;
+		my $path = File::Spec->catfile($dir, 'ffprobe');
+		return $path if -x $path;
+	}
+	return '';
+}
+
+# A media file's length in seconds. A missing ffprobe, a failed probe or an
+# unreadable answer is 0, which callers treat as "unknown" rather than as a
+# zero-length file.
+sub studio_video_take_duration {
+	my ($path) = @_;
+	return 0 unless defined $path && length $path && -f $path;
+	my $probe = &studio_video_ffprobe();
+	return 0 unless length $probe;
+	my ($in, $out, $err);
+	my $pid = eval {
+		open3($in, $out, $err, $probe,
+			'-v', 'error', '-show_entries', 'format=duration',
+			'-of', 'default=nw=1:nk=1', $path)
+	};
+	return 0 unless $pid;
+	close $in if $in;
+	my $text = '';
+	if ($out) { local $/; $text = <$out> // ''; close $out; }
+	close $err if $err;
+	waitpid($pid, 0);
+	return 0 unless $? == 0;
+	return ($text =~ /^\s*(\d+(?:\.\d+)?)\s*$/) ? $1 + 0 : 0;
 }
 
 # <studio folder>/<track>.<format>, with a numeric suffix when that name is

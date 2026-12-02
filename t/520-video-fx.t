@@ -32,6 +32,8 @@ my $fx = read_file($path);
 # --- the part is the FX hook the engine merges -------------------------------
 like($fx, qr/function studioVideoEnginePlanExtras\(source\)/,
 	'the part defines the plan-extras hook');
+like($fx, qr/if \(source && source\.video_printed\) \{ return \{\}; \}/,
+	'a printed video take sends an empty plan and is not graded again');
 like($fx, qr/getElementById\('studio_video_fx'\)/,
 	'the controls are built into #studio_video_fx');
 like($fx, qr/studioVideoFxText\(/, 'dynamic labels go through jawnosT');
@@ -773,6 +775,10 @@ check('the plan uses the source channel board', function () {
   var names = [];
   for (var i = 0; i < (got.inserts || []).length; i++) { names.push(got.inserts[i].name); }
   return names.indexOf('brightness') >= 0;
+});
+check('a printed video take sends no board', function () {
+  var got = sandbox.studioVideoEnginePlanExtras({ kind: 'take', ch: 2, video_printed: true });
+  return !got.inserts && !got.geometry && !got.time && !got.sources;
 });
 
 var failed = 0;

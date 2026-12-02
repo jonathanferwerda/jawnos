@@ -255,7 +255,7 @@
 		<div id="studio_selection_bar" class="studio_selection_bar" style="display:none;" role="status" aria-live="polite">
 			<span id="studio_selection_label" class="studio_selection_label"></span>
 			<button id="studio_selection_loop" class="hover" hint="<%= &subs::ui('Repeat this time range') %>"><%= &subs::ui('Loop') %></button>
-			<button id="studio_selection_bounce" class="hover" hint="<%= &subs::ui('Print this range through each track\'s pedals') %>"><%= &subs::ui('Bounce') %></button>
+			<button id="studio_selection_bounce" class="hover" hint="<%= &subs::ui('Print this range through each track\'s pedals and the video board') %>"><%= &subs::ui('Bounce') %></button>
 			<button id="studio_selection_export" class="hover" hint="<%= &subs::ui('Export this range as a file') %>"><%= &subs::ui('Export') %></button>
 			<button id="studio_selection_clear" class="hover" hint="<%= &subs::ui('Clear the selection') %>"><%= &subs::ui('Clear') %></button>
 		</div>
