@@ -333,8 +333,11 @@ sub run_wave {
 
 	my $finished = time;
 	my (undef, $tested) = git_in($tmp, 'rev-parse', 'HEAD');
+	# The wave gate is the non-nightly suite; the promoter must not trust this
+	# record as a release gate (it runs --nightly itself).
 	LandQueue::tested_write($dir, $tested,
-		trunk => $opt->{'trunk'}, size => scalar(@integrated), scope => $scope);
+		trunk => $opt->{'trunk'}, size => scalar(@integrated), scope => $scope,
+		nightly => 0);
 	for my $i (@integrated) {
 		my $t = $i->{'ticket'};
 		my $wait = ($t->{'started_at'} // $finished) - ($t->{'submitted_at'} // $finished);

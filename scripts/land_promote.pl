@@ -10,11 +10,12 @@
 # there, tested. main is the stable branch the app runs. This job takes the land
 # lock (so a wave is never half-landed), rebases nothing, and only then
 # fast-forwards main to the working tip and restarts the primary checkout. The
-# coordinator records the tip and the scope of the suite it passed; only a tip it
-# tested with the FULL suite is promoted without another run (a normally scoped
-# working wave, or a hand push, gets the full suite here first), so main is
-# always gated by the whole suite. If main is not an ancestor of working, or the
-# suite is red, nothing moves; the event log says why.
+# coordinator records the tip and the scope of the suite it passed; a record is
+# trusted only when it says the tip passed the FULL suite AND the nightly
+# hardware gates. A working wave is non-nightly by design, a scoped wave and a
+# hand push are not full, so the release branch normally runs the suite itself
+# with --nightly. If main is not an ancestor of working, or the suite is red,
+# nothing moves; the event log says why.
 #
 # It bootstraps origin/working from origin/main when the branch does not exist
 # yet. One promotion at a time; a held land lock is a later look, not a failure.
@@ -30,6 +31,14 @@ use Getopt::Long qw(GetOptions);
 use POSIX qw(strftime);
 
 require "$FindBin::Bin/land_lib.pl";
+
+# The promoter runs under systemd, whose PATH omits the user's cargo bin. The
+# release gate now includes the `# suite: nightly` Rust tests, so put cargo on
+# PATH before the suite asks for it (the same rule qa/run.pl follows).
+my $cargo_bin = (($ENV{'HOME'} || '') . '/.cargo/bin');
+if ($cargo_bin =~ m{/} && -d $cargo_bin) {
+	$ENV{'PATH'} = $ENV{'PATH'} ? "$cargo_bin:$ENV{'PATH'}" : $cargo_bin;
+}
 
 my %opt = (
 	'trunk'   => 'working',
@@ -135,7 +144,9 @@ my $working_sha = ref_sha($working);
 my $main_sha = ref_sha($main);
 my $tested = LandQueue::tested_read($dir);
 my $recorded = ($tested && ($tested->{'sha'} // '') eq $working_sha) ? 1 : 0;
-my $trusted = ($recorded && ($tested->{'scope'} // '') eq 'full') ? 1 : 0;
+my $trusted = ($recorded
+	&& ($tested->{'scope'} // '') eq 'full'
+	&& ($tested->{'nightly'} // 0)) ? 1 : 0;
 
 if ($opt{'dry_run'}) {
 	print "land_promote: would " . ($trusted ? 'fast-forward' : 'test')
@@ -145,7 +156,7 @@ if ($opt{'dry_run'}) {
 
 my $worktree_made = 0;
 if ($trusted) {
-	print "land_promote: $working is the tip the queue tested with the full suite; the suite is not repeated\n";
+	print "land_promote: $working is the tip the queue tested with the full nightly suite; the suite is not repeated\n";
 }
 else {
 	print "land_promote: $working was not fully tested, so the release branch gets the full suite\n"
@@ -160,7 +171,7 @@ else {
 	$worktree_made = 1;
 
 	my ($src, $sout) = LandQueue::run_in($wt,
-		'timeout', $opt{'timeout'}, $^X, "$wt/scripts/run_tests.pl", '--jobs', $opt{'jobs'});
+		'timeout', $opt{'timeout'}, $^X, "$wt/scripts/run_tests.pl", '--jobs', $opt{'jobs'}, '--nightly');
 	write_file($log, $sout);
 	if ($src != 0) {
 		git_in($primary, 'worktree', 'remove', '--force', $wt);

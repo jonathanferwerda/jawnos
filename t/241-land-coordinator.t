@@ -691,7 +691,7 @@ subtest 'an ignored file in the primary does not block the apply' => sub {
 	is($head, $work, 'the primary took the fast-forward beside an ignored file');
 };
 
-subtest 'the working coordinator promotes the tested tip at the end of the drain' => sub {
+subtest 'the working coordinator promotes the tip; the release gate adds the nightly tests' => sub {
 	my $f = fixture();
 	make_working($f);
 	git($f->{'wt1'}, 'checkout', '-B', 'agent/one', 'origin/working');
@@ -711,11 +711,37 @@ subtest 'the working coordinator promotes the tested tip at the end of the drain
 	is($head, $main, 'the primary stays on main and follows it');
 
 	my @suite = lines("$f->{'marker'}/suite");
-	is(scalar @suite, 1, 'the promotion does not repeat the suite the wave ran');
+	is(scalar @suite, 2, 'the release gate repeats the suite with the nightly tests');
+	like($suite[-1], qr/--nightly/, 'the promoter asks for the nightly gates the wave skipped');
 
 	my ($prc, $pout) = promoter($f);
 	is($prc, 0, 'a second promoter run is quiet') or diag($pout);
 	like($pout, qr/nothing new/, 'main already has the tip');
+};
+
+subtest 'a full nightly record is trusted, so the suite is not repeated' => sub {
+	my $f = fixture();
+	make_working($f);
+	git($f->{'wt1'}, 'checkout', '-B', 'agent/one', 'origin/working');
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'}, '--trunk', 'working');
+	is($erc, 0, 'the branch enqueues against working') or diag($eout);
+
+	my ($crc, $cout) = coordinator($f, '--trunk', 'working', '--no-apply', '--train-size', '1', '--jobs', '1');
+	is($crc, 0, 'the working coordinator drains') or diag($cout);
+
+	# The shape a nightly full drain would write: the wave's record says the tip
+	# passed the nightly gates too, so the promoter may skip the release suite.
+	my $path = "$f->{'primary'}/.git/land-queue/tested.json";
+	my $rec = JSON::PP->new->decode(read_file($path));
+	$rec->{'nightly'} = 1;
+	write_file($path, JSON::PP->new->canonical->encode($rec));
+
+	my ($prc, $pout) = promoter($f);
+	is($prc, 0, 'the promoter runs') or diag($pout);
+	like($pout, qr/full nightly suite; the suite is not repeated/, 'it trusts the nightly-tested tip');
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 1, 'the nightly-tested tip is not run twice');
 };
 
 subtest 'a hand push to working still gets the full suite' => sub {
@@ -729,6 +755,7 @@ subtest 'a hand push to working still gets the full suite' => sub {
 	like($out, qr/promoted main/, 'it promotes') or diag($out);
 	my @suite = lines("$f->{'marker'}/suite");
 	is(scalar @suite, 1, 'the tip the queue did not test is gated here');
+	like($suite[-1], qr/--nightly/, 'the hand-pushed tip is gated with the nightly tests');
 };
 
 subtest 'a scoped working gate is not trusted for the release' => sub {
@@ -754,7 +781,7 @@ subtest 'a scoped working gate is not trusted for the release' => sub {
 	like($pout, qr/full suite/, 'it names the full gate it runs for a scoped tip') or diag($pout);
 	my @suite = lines("$f->{'marker'}/suite");
 	is(scalar @suite, 2, 'the release ran the suite again, in full');
-	like($suite[-1], qr/^--jobs \d+$/, 'the full run named no test, so it ran everything');
+	like($suite[-1], qr/^--jobs \d+ --nightly$/, 'the full run named no test and asked for the nightly gates');
 };
 
 subtest 'a wave runs the tests that claim its files' => sub {

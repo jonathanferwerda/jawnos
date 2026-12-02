@@ -115,7 +115,9 @@ bare-repo guard. The path is only how the script is found; it still works on the
    same way. A path the picker cannot map still runs everything, so the fast path only spares prose.
    The gate's suite is the non-nightly one: tests marked `# suite: nightly` — the Rust/hardware
    gates — are skipped here and named explicitly run anyway; the nightly `qa/run.pl --profile full`
-   passes `--nightly` (with `$HOME/.cargo/bin` on PATH) to cover them.
+   passes `--nightly` (with `$HOME/.cargo/bin` on PATH) to cover them. The promotion to `main` runs
+   the suite with `--nightly` too (and puts cargo on PATH), so the release branch always gets the
+   hardware gates even when the wave that tested `working` did not.
 6. Bump `VERSION`, rewrite the tip subject to `v<new> - <summary>` (an existing prefix is replaced,
    never stacked), amend. The body is preserved.
 7. `git push origin HEAD:refs/heads/main` — fast-forward only, and the lock is why it stays one. The
