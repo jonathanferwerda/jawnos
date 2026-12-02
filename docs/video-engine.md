@@ -218,12 +218,15 @@ one-frame test encode succeeds. `auto` (the default) tries VA-API, then QSV,
 then NVENC, and falls back to `libx264`; `JAWN_VIDEO_HWACCEL=none|vaapi|qsv|nvenc`
 overrides it. VA-API uploads through `-vaapi_device /dev/dri/renderD128` and
 `format=nv12,hwupload`, QSV uses `h264_qsv`, NVENC `h264_nvenc`; the GOP,
-1080p ceiling, fragment cadence and fMP4 flags are shared, while `-profile:v
+fragment cadence and fMP4 flags are shared, while `-profile:v
 baseline` and the libx264-only `-keyint_min` / `-sc_threshold` stay on the
 software path. The software level and bitrate cap follow the output height
-(level 3.1/5 Mbit/s up to 720p, 4.0/8 Mbit/s at 1080p30, 4.2/12 Mbit/s above
-30 fps); the hardware encoders keep their own level and the shared 5 Mbit/s
-cap. The decoder asks ffmpeg for
+(level 3.1/5 Mbit/s up to 720p, 4.0/8 Mbit/s at 1080p30, 5.0/20 Mbit/s at
+1440p, 5.1/30 Mbit/s at 2160p30 and 6.0/80 Mbit/s at 4320p30). Above 1080p the
+engine refuses the run without a hardware H.264 encoder; an uncapped Studio
+plan keeps the stream's default 1080 ceiling, and a plan `max_height` may ask
+for more only on that hardware path. The hardware encoders keep their own level
+and bitrate. The decoder asks ffmpeg for
 `-hwaccel auto` (a software fallback on a machine with no device), and the
 stream skips a `scale` when the frame is already at or below the ceiling and
 even, so a small preview is not upscaled for nothing; an odd or small frame
@@ -391,10 +394,14 @@ reported `silent` rather than failing the whole plan (the patchbay's rule,
 
 A plan may carry an optional top-level `max_height`: the source then decodes at
 that height (aspect preserved, even dimensions, never upscaled), so effects and
-the RGBA pipe run at the output size rather than the source's. Music sets it to
-720 for the MSE stream when the fx rack has no geometry ops; a geometry plan
-ignores it, because crop coordinates are in source pixels. Studio sends no
-`max_height` and keeps the source shape.
+the RGBA pipe run at the output size rather than the source's. Music maps its
+Quality tier to it: `720p` 720, `1080p` 1080, `4K (2160p)` 2160 and
+`8K (4320p)` 4320; a geometry plan ignores it, because crop coordinates are in
+source pixels. The engine caps the decoded size at the source and never
+upscales, and it refuses more than 1080 lines without a hardware H.264 encoder,
+where the route's spawn/stream error is the fallback path. Studio sends no
+`max_height` and keeps the source shape, so its stream keeps the default 1080
+ceiling.
 
 ### 4.3 The clock model
 
@@ -1144,23 +1151,28 @@ periodic pause with Cartoonify.
   `Blur` lost a redundant full-frame clone on the same pass; `Sharpen` still
   copies (it needs the untouched neighbourhood) and is the next candidate.
 - **The work now runs at the stream size.** Music sends `max_height` from its
-  quality setting (720p or 1080p) on a geometry-free plan, so ffmpeg decodes at
-  that height (aspect preserved, even dims, never upscaled) and the effects and
-  the RGBA pipe handle 3.7 MB/frame instead of 8.3 MB. The stream sink's own
+  quality setting (720p, 1080p, 4K or 8K) on a geometry-free plan, so ffmpeg
+  decodes at that height (aspect preserved, even dims, never upscaled) and the
+  effects and the RGBA pipe run at the output size. The stream sink's own
   `scale` is then skipped. A geometry plan keeps the source shape; Studio is
   unchanged.
 - **The encoder level follows the output height.** The live MSE stream no
   longer forces level 3.1 and a 5 Mbit/s cap on a 1080p picture. The software
   H.264 encoder keeps baseline level 3.1 at `-maxrate 5M -bufsize 10M` up to
-  720p, declares level 4.0 with an 8 Mbit/s cap for 1080p at or under 30 fps,
-  and level 4.2 with 12 Mbit/s above that. `veryfast`/`zerolatency`, the GOP and
-  the pixel format are unchanged, and hardware encoders still choose their own
-  level. The route announces the matching `avc1.42C028` (1080p) or
-  `avc1.42C01F` (720p) codec string in the `stream` reply, following the
-  source/quality ceiling rather than a size a geometry plan may still change.
-- **The stream sink's outer ceiling is now 1080, not 720.** The plan's own
+  720p, level 4.0 with an 8 Mbit/s cap up to 1080p, level 5.0 with 20 Mbit/s at
+  1440p, level 5.1 with 30 Mbit/s at 2160p30 and level 6.0 with 80 Mbit/s at
+  4320p30. `veryfast`/`zerolatency`, the GOP and the pixel format are unchanged,
+  and hardware encoders still choose their own level. Above 1080p the engine
+  requires a hardware H.264 encoder and otherwise falls back with a reported
+  reason; the compatible MJPEG pump stays at 1080. The route announces the
+  matching `avc1.42C03C` (6.0), `avc1.42C033` (5.1), `avc1.42C032` (5.0),
+  `avc1.42C028` (4.0) or `avc1.42C01F` (3.1) codec string in the `stream`
+  reply, following the source/quality ceiling rather than a size a geometry
+  plan may still change.
+- **The stream sink's default outer ceiling is now 1080, not 720.** The plan's own
   `max_height` already shapes the frame, so the sink no longer scales a 1080p
-  plan back to 720; a 4K source still comes down to 1080, and an odd or small
+  plan back to 720; an uncapped 4K source still comes down to 1080, a plan that
+  asks for 2160/4320 rises above it only on hardware, and an odd or small
   frame keeps its own height instead of being forced to the ceiling.
 - **The frame rate is capped at the source and the person's choice.** Music
   also sends `max_fps` from its frame-rate setting (15/24/30). The engine caps

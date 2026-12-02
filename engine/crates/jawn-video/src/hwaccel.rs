@@ -325,6 +325,7 @@ fn probe_command(encoder: HwEncoder) -> Command {
         PROBE_HEIGHT,
         PROBE_FPS,
         &gop,
+        crate::sink::DEFAULT_STREAM_MAX_HEIGHT,
     ));
     command.args(["-f", "null", "-"]);
     command
@@ -457,8 +458,14 @@ mod tests {
             HwEncoder::Qsv,
             HwEncoder::Nvenc,
         ] {
-            let live_options =
-                h264_encoder_options(encoder, PROBE_WIDTH, PROBE_HEIGHT, PROBE_FPS, &gop);
+            let live_options = h264_encoder_options(
+                encoder,
+                PROBE_WIDTH,
+                PROBE_HEIGHT,
+                PROBE_FPS,
+                &gop,
+                crate::sink::DEFAULT_STREAM_MAX_HEIGHT,
+            );
 
             // The live stream embeds exactly this option run, so a probe that
             // passes is proving the real list, not an approximation.
@@ -469,6 +476,7 @@ mod tests {
                 PROBE_FPS,
                 None,
                 encoder,
+                crate::sink::DEFAULT_STREAM_MAX_HEIGHT,
             )
             .expect("live arguments");
             assert!(

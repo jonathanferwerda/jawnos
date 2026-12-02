@@ -44,7 +44,8 @@
 	$video_sharpen = 0 if $video_sharpen < 0;
 	$video_sharpen = 100 if $video_sharpen > 100;
 	my $video_remote = (($video->{'remote'} // 'on') eq 'off') ? 'off' : 'on';
-	my $video_quality = (($video->{'quality'} || '720p') eq '1080p') ? '1080p' : '720p';
+	my $video_quality = ($video->{'quality'} || '720p');
+	$video_quality = '720p' unless $video_quality =~ /\A(?:720p|1080p|2160p|4320p)\z/;
 	my $video_fps = $video->{'fps'} || 24;
 	$video_fps = 24 unless grep { $_ == $video_fps } (15, 24, 30);
 	my $video_local_engine = $video->{'local_engine'} || 'compat';
@@ -188,6 +189,8 @@
 			<select id="music_video_quality" hint="<%= &subs::ui('The size of the picture sent to other machines') %>">
 				<option value="720p" <% if ($video_quality eq '720p') { %>selected<% } %>>720p</option>
 				<option value="1080p" <% if ($video_quality eq '1080p') { %>selected<% } %>>1080p</option>
+				<option value="2160p" <% if ($video_quality eq '2160p') { %>selected<% } %>>4K (2160p)</option>
+				<option value="4320p" <% if ($video_quality eq '4320p') { %>selected<% } %>>8K (4320p)</option>
 			</select>
 		</div>
 		<div class="music_cfg_field">

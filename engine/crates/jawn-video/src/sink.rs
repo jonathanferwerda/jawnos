@@ -1118,13 +1118,13 @@ impl StreamFormat {
     }
 }
 
-/// The height this slice caps the stream encoder at.
+/// The height the live stream falls back to when the plan names no cap.
 ///
-/// A plan's own `max_height` has already shaped the frame it hands the sink,
-/// so this is the outer safety ceiling, not a second 720p cap: Music's 1080p
-/// choice must reach the encoder at 1920x1080, while a taller Studio source is
-/// still scaled down to this height.
-const STREAM_MAX_HEIGHT: u32 = 1080;
+/// A plan's own `max_height` has already shaped the frame it hands the sink, so
+/// the ceiling is plan-driven: Music's 1080p choice reaches the encoder at
+/// 1920x1080, its 4K/8K tiers reach it at 2160/4320, and a plan with no cap
+/// (Studio, Test, Gst) keeps the historical 1080 ceiling.
+pub(crate) const DEFAULT_STREAM_MAX_HEIGHT: u32 = 1080;
 
 /// Bytes a slow browser may fall behind before the sink disconnects it.
 const STREAM_MAX_PENDING_BYTES: usize = 8 << 20;
@@ -1200,7 +1200,23 @@ pub fn stream_arguments(
     fps: FrameRate,
     audio: Option<&StreamAudio>,
 ) -> Result<Vec<String>, SinkError> {
-    stream_arguments_with_encoder(format, width, height, fps, audio, HwEncoder::Software)
+    stream_arguments_with_encoder(
+        format,
+        width,
+        height,
+        fps,
+        audio,
+        HwEncoder::Software,
+        DEFAULT_STREAM_MAX_HEIGHT,
+    )
+}
+
+/// The even height the encoder actually sees at one shape and ceiling.
+///
+/// The scale target and the level/bitrate rule both use this, so a frame is
+/// never described at a taller height than it is encoded at.
+fn effective_stream_height(height: u32, max_height: u32) -> u32 {
+    (height.min(max_height) & !1).max(2)
 }
 
 /// True when the live stream must run a `scale` filter.
@@ -1210,38 +1226,59 @@ pub fn stream_arguments(
 /// scales, because yuv420p needs both even, and anything over the ceiling
 /// scales down. Skipping the pass is the whole reason to check: a scale on a
 /// small preview moves pixels for nothing.
-fn stream_needs_scale(width: u32, height: u32) -> bool {
-    height > STREAM_MAX_HEIGHT || width % 2 != 0 || height % 2 != 0
+fn stream_needs_scale(width: u32, height: u32, max_height: u32) -> bool {
+    height > max_height || width % 2 != 0 || height % 2 != 0
 }
 
 /// The scale filter, when [`stream_needs_scale`] says one is needed.
 ///
 /// The target keeps the frame's own height (rounded even to the ceiling)
 /// instead of always forcing the ceiling: an odd 719-line preview must not be
-/// upscaled to 1080, while a 4K frame is brought down to the ceiling.
-fn stream_scale_filter(width: u32, height: u32) -> Option<String> {
-    if !stream_needs_scale(width, height) {
+/// upscaled to 1080, while a 4K frame over a 2160 plan cap is brought down to
+/// 2160.
+fn stream_scale_filter(width: u32, height: u32, max_height: u32) -> Option<String> {
+    if !stream_needs_scale(width, height, max_height) {
         return None;
     }
-    let target = (height.min(STREAM_MAX_HEIGHT) & !1).max(2);
+    let target = effective_stream_height(height, max_height);
     Some(format!("scale=-2:{target}"))
 }
 
-/// The H.264 level and bitrate window the software encoder uses at one shape.
+/// The H.264 level and bitrate window an encoder uses at one shape.
 ///
-/// The stream was tuned for 720p: level 3.1 with a 5 Mbit/s cap is unchanged
-/// there. A taller output needs a higher level, and the bitrate cap and its
-/// buffer rise with it; a rate above 30 fps at 1080p needs level 4.2. Music's
-/// own rates top out at 30 fps, so 1080p there lands on 4.0. The width is part
-/// of the signature because level limits also depend on the frame's macroblock
-/// count, but today only the height and rate move the answer.
+/// `height` is the effective encoded height, already reduced to the stream
+/// ceiling; `fps` above 30 needs the next level up at every tier. The stream
+/// was tuned for 720p (level 3.1, 5 Mbit/s) and each tier raises the level and
+/// both the cap and its buffer: 1080p, 1440p, 2160p (4K) and above 2160 (8K).
+/// The width is part of the signature because level limits also depend on the
+/// frame's macroblock count, but today only the height and rate move the
+/// answer.
 pub(crate) fn h264_level_and_bitrate(
     _width: u32,
     height: u32,
     fps: FrameRate,
 ) -> (&'static str, &'static str, &'static str) {
-    if height > 720 {
-        if fps.as_f64() > 30.0 {
+    let above_30 = fps.as_f64() > 30.0;
+    if height > 2160 {
+        if above_30 {
+            ("6.2", "120M", "240M")
+        } else {
+            ("6.0", "80M", "160M")
+        }
+    } else if height > 1440 {
+        if above_30 {
+            ("5.2", "40M", "80M")
+        } else {
+            ("5.1", "30M", "60M")
+        }
+    } else if height > 1080 {
+        if above_30 {
+            ("5.1", "30M", "60M")
+        } else {
+            ("5.0", "20M", "40M")
+        }
+    } else if height > 720 {
+        if above_30 {
             ("4.2", "12M", "24M")
         } else {
             ("4.0", "8M", "16M")
@@ -1270,17 +1307,19 @@ pub(crate) fn h264_encoder_options(
     height: u32,
     fps: FrameRate,
     gop: &str,
+    max_height: u32,
 ) -> Vec<String> {
     let strings =
         |parts: &[&str]| -> Vec<String> { parts.iter().map(|part| part.to_string()).collect() };
-    let scale = stream_scale_filter(width, height);
+    let scale = stream_scale_filter(width, height, max_height);
+    let effective_height = effective_stream_height(height, max_height);
+    let (level, maxrate, bufsize) = h264_level_and_bitrate(width, effective_height, fps);
     let mut options = Vec::new();
     match encoder {
         HwEncoder::Software => {
             if let Some(scale) = &scale {
                 options.extend(strings(&["-vf", scale.as_str()]));
             }
-            let (level, maxrate, bufsize) = h264_level_and_bitrate(width, height, fps);
             // The software list keeps its own order (and its libx264-only
             // options) so the emitted arguments stay byte-for-byte unchanged.
             options.extend(strings(&[
@@ -1369,12 +1408,16 @@ pub(crate) fn h264_encoder_options(
                 "-cq",
                 "23",
                 "-b:v",
-                "5M",
+                maxrate,
             ]));
         }
     }
-    // Every hardware H.264 encoder accepts the GOP and the bitrate window.
-    options.extend(strings(&["-g", gop, "-maxrate", "5M", "-bufsize", "10M"]));
+    // Every hardware H.264 encoder accepts the GOP and the same rate window the
+    // software path computed for this shape; hardware keeps its own profile and
+    // level, so neither is forced here.
+    options.extend(strings(&[
+        "-g", gop, "-maxrate", maxrate, "-bufsize", bufsize,
+    ]));
     options
 }
 
@@ -1411,17 +1454,30 @@ pub fn stream_arguments_with_encoder(
     fps: FrameRate,
     audio: Option<&StreamAudio>,
     encoder: HwEncoder,
+    max_height: u32,
 ) -> Result<Vec<String>, SinkError> {
     if width == 0 || height == 0 {
         return Err(SinkError::InvalidFrame(
             "the stream sink needs a non-zero width and height".to_string(),
         ));
     }
+    // Software H.264 cannot keep up with 4K/8K in real time. Only the software
+    // encoder is refused: a hardware encoder is given the attempt, and its spawn
+    // failure becomes the reported error if the driver cannot do that size.
+    // The 128x72 probe is far below this gate, so it is unaffected.
+    let effective_height = effective_stream_height(height, max_height);
+    if effective_height > 1080 && encoder == HwEncoder::Software {
+        return Err(SinkError::Record(
+            "4K/8K live streaming needs a hardware H.264 encoder; this machine has no \
+             working one"
+                .to_string(),
+        ));
+    }
     let size = format!("{width}x{height}");
     let (rate, gop) = stream_rate(fps);
     let gop = gop.to_string();
     let fragment = (STREAM_FRAGMENT_MILLIS * 1000).to_string();
-    let scale = stream_scale_filter(width, height);
+    let scale = stream_scale_filter(width, height, max_height);
 
     let strings =
         |parts: &[&str]| -> Vec<String> { parts.iter().map(|part| part.to_string()).collect() };
@@ -1477,7 +1533,9 @@ pub fn stream_arguments_with_encoder(
         StreamFormat::Fmp4 => {
             // The same builder the encode probe runs, so a probe that passed
             // means this exact option list is what the live stream will send.
-            args.extend(h264_encoder_options(encoder, width, height, fps, &gop));
+            args.extend(h264_encoder_options(
+                encoder, width, height, fps, &gop, max_height,
+            ));
             // Fragment cadence and muxer flags are output options; the probe
             // writes to `-f null`, so they stay outside the encoder options.
             args.extend(h264_muxer_arguments(&fragment));
@@ -1535,8 +1593,10 @@ impl StreamEncoder {
         fps: FrameRate,
         audio: Option<&StreamAudio>,
         encoder: HwEncoder,
+        max_height: u32,
     ) -> Result<Self, SinkError> {
-        let arguments = stream_arguments_with_encoder(format, width, height, fps, audio, encoder)?;
+        let arguments =
+            stream_arguments_with_encoder(format, width, height, fps, audio, encoder, max_height)?;
         let mut child = Command::new("ffmpeg")
             .args(&arguments)
             .stdin(Stdio::piped())
@@ -1658,6 +1718,8 @@ pub struct StreamSink {
     format: StreamFormat,
     width: u32,
     height: u32,
+    /// The plan-driven height ceiling; frames above it are scaled down.
+    max_height: u32,
     fps: FrameRate,
     /// The source file whose audio is muxed into the stream, if any.
     audio: Option<PathBuf>,
@@ -1673,6 +1735,10 @@ impl StreamSink {
     ///
     /// `audio` is the source file whose sound should travel with the pictures;
     /// `None` (a synthetic or video-only source) keeps the stream silent.
+    ///
+    /// `max_height` is the stream ceiling: the plan's `max_height` when it has
+    /// one, else [`DEFAULT_STREAM_MAX_HEIGHT`]. A frame at or below it keeps its
+    /// own height; a taller one is scaled down to it.
     pub fn bind(
         port: u16,
         format: StreamFormat,
@@ -1680,6 +1746,7 @@ impl StreamSink {
         height: u32,
         fps: FrameRate,
         audio: Option<PathBuf>,
+        max_height: u32,
     ) -> Result<Self, SinkError> {
         if width == 0 || height == 0 {
             return Err(SinkError::InvalidFrame(
@@ -1697,6 +1764,7 @@ impl StreamSink {
             format,
             width,
             height,
+            max_height,
             fps,
             audio,
             audio_start_seconds: 0.0,
@@ -1775,6 +1843,7 @@ impl StreamSink {
             self.fps,
             audio.as_ref(),
             encoder,
+            self.max_height,
         ) {
             Ok(spawned) => Ok(spawned),
             Err(error) => {
@@ -2992,8 +3061,8 @@ mod tests {
     #[test]
     fn software_h264_level_and_bitrate_follow_the_output_shape() {
         // 720p keeps the contract the stream shipped with; a taller picture
-        // raises the level and the bitrate cap, and 1080p above 30 fps needs
-        // level 4.2 to hold its macroblock rate.
+        // raises the level and the bitrate cap, and every tier above 30 fps
+        // needs the next level up to hold its macroblock rate.
         let cases = [
             (1280, 720, FrameRate::hz(30), "3.1", "5M", "10M"),
             (1920, 1080, FrameRate::hz(30), "4.0", "8M", "16M"),
@@ -3033,6 +3102,128 @@ mod tests {
         assert_eq!(
             h264_level_and_bitrate(640, 360, FrameRate::hz(60)),
             ("3.1", "5M", "10M")
+        );
+
+        // The high tiers, which the software encoder cannot reach live but
+        // which the same rule sizes for a hardware encoder.
+        let high = [
+            (1440, 30, "5.0", "20M", "40M"),
+            (1440, 60, "5.1", "30M", "60M"),
+            (2160, 30, "5.1", "30M", "60M"),
+            (2160, 60, "5.2", "40M", "80M"),
+            (4320, 30, "6.0", "80M", "160M"),
+            (4320, 60, "6.2", "120M", "240M"),
+        ];
+        for (height, rate, level, maxrate, bufsize) in high {
+            assert_eq!(
+                h264_level_and_bitrate(0, height, FrameRate::hz(rate)),
+                (level, maxrate, bufsize),
+                "{height}p at {rate} fps"
+            );
+        }
+    }
+
+    #[test]
+    fn a_4k_software_stream_is_refused_but_hardware_is_allowed() {
+        let fps = FrameRate::hz(30);
+        let refused = stream_arguments_with_encoder(
+            StreamFormat::Fmp4,
+            3840,
+            2160,
+            fps,
+            None,
+            HwEncoder::Software,
+            2160,
+        )
+        .expect_err("software cannot stream 4K live");
+        assert!(
+            refused.to_string().contains("hardware H.264 encoder"),
+            "the refusal names the hardware need: {refused}"
+        );
+
+        // The same shape is allowed for each hardware encoder; whether the
+        // driver can do it is a spawn failure, not an argument refusal.
+        for encoder in [HwEncoder::Vaapi, HwEncoder::Qsv, HwEncoder::Nvenc] {
+            let args = stream_arguments_with_encoder(
+                StreamFormat::Fmp4,
+                3840,
+                2160,
+                fps,
+                None,
+                encoder,
+                2160,
+            )
+            .unwrap_or_else(|error| panic!("{encoder:?} refused 4K: {error}"));
+            assert!(args.contains(&"-maxrate".to_string()));
+        }
+
+        // Below the gate the software encoder is still allowed (720p/1080p).
+        stream_arguments_with_encoder(
+            StreamFormat::Fmp4,
+            1920,
+            1080,
+            fps,
+            None,
+            HwEncoder::Software,
+            1080,
+        )
+        .expect("1080p still runs on software");
+    }
+
+    #[test]
+    fn the_plan_ceiling_controls_the_stream_scale_target() {
+        let fps = FrameRate::hz(30);
+        let scale = |width: u32, height: u32, ceiling: u32| -> Option<String> {
+            let args = stream_arguments_with_encoder(
+                StreamFormat::Fmp4,
+                width,
+                height,
+                fps,
+                None,
+                HwEncoder::Nvenc,
+                ceiling,
+            )
+            .expect("hardware arguments");
+            args.iter()
+                .position(|arg| arg == "-vf")
+                .map(|at| args[at + 1].clone())
+        };
+
+        // 4K at its own ceiling is encoded as-is.
+        assert_eq!(scale(3840, 2160, 2160), None);
+        // 8K over a 2160 plan cap is brought down to 2160.
+        assert_eq!(scale(7680, 4320, 2160), Some("scale=-2:2160".to_string()));
+        // 8K with a 4320 plan cap is not scaled at all.
+        assert_eq!(scale(7680, 4320, 4320), None);
+    }
+
+    #[test]
+    fn the_stream_sink_stores_its_plan_ceiling() {
+        let high = StreamSink::bind(
+            0,
+            StreamFormat::Fmp4,
+            3840,
+            2160,
+            FrameRate::hz(30),
+            None,
+            2160,
+        )
+        .expect("bind a 4K stream");
+        assert_eq!(high.max_height, 2160, "a 4K plan is not scaled to 1080");
+
+        let default = StreamSink::bind(
+            0,
+            StreamFormat::Fmp4,
+            64,
+            48,
+            FrameRate::hz(30),
+            None,
+            DEFAULT_STREAM_MAX_HEIGHT,
+        )
+        .expect("bind the default stream");
+        assert_eq!(
+            default.max_height, 1080,
+            "no plan cap keeps the 1080 ceiling"
         );
     }
 
@@ -3131,6 +3322,7 @@ mod tests {
             fps,
             None,
             HwEncoder::Vaapi,
+            DEFAULT_STREAM_MAX_HEIGHT,
         )
         .expect("vaapi arguments");
         let device = vaapi
@@ -3160,9 +3352,16 @@ mod tests {
         );
 
         // QSV: nv12 in, h264_qsv with global quality 23.
-        let qsv =
-            stream_arguments_with_encoder(StreamFormat::Fmp4, 640, 360, fps, None, HwEncoder::Qsv)
-                .expect("qsv arguments");
+        let qsv = stream_arguments_with_encoder(
+            StreamFormat::Fmp4,
+            640,
+            360,
+            fps,
+            None,
+            HwEncoder::Qsv,
+            DEFAULT_STREAM_MAX_HEIGHT,
+        )
+        .expect("qsv arguments");
         let filter = qsv.iter().position(|a| a == "-vf").expect("a filter flag");
         assert_eq!(qsv[filter + 1], "format=nv12", "no scale below the cap");
         assert!(qsv.contains(&"h264_qsv".to_string()));
@@ -3180,6 +3379,7 @@ mod tests {
             fps,
             None,
             HwEncoder::Nvenc,
+            DEFAULT_STREAM_MAX_HEIGHT,
         )
         .expect("nvenc arguments");
         assert!(nvenc.contains(&"h264_nvenc".to_string()));
@@ -3202,16 +3402,23 @@ mod tests {
         let cq = nvenc.iter().position(|a| a == "-cq").expect("a cq flag");
         assert_eq!(nvenc[cq + 1], "23");
 
-        // Every hardware encoder keeps the GOP, cap and fragment cadence.
-        for args in [&vaapi, &qsv, &nvenc] {
+        // Every hardware encoder keeps the GOP, the shape's rate cap and the
+        // fragment cadence. 1080p now caps at 8 Mbit/s; 720p and below keep 5.
+        for (args, maxrate) in [(&vaapi, "8M"), (&qsv, "5M"), (&nvenc, "5M")] {
             assert!(args.contains(&"-g".to_string()));
             assert!(args.contains(&"-maxrate".to_string()));
-            assert!(args.contains(&"5M".to_string()));
+            assert!(
+                args.contains(&maxrate.to_string()),
+                "expected a {maxrate} cap in {args:?}"
+            );
             assert!(args.contains(&"-bufsize".to_string()));
             assert!(args.contains(&"-frag_duration".to_string()));
             assert!(args.contains(&"frag_keyframe+empty_moov+default_base_moof".to_string()));
             assert_eq!(args[args.len() - 3..].to_vec(), vec!["-f", "mp4", "pipe:1"]);
         }
+        // NVENC's target bitrate follows the same cap, not a hardcoded 5M.
+        let nvenc_rate = nvenc.iter().position(|a| a == "-b:v").expect("a b:v flag");
+        assert_eq!(nvenc[nvenc_rate + 1], "5M", "720p nvenc target");
     }
 
     #[test]
@@ -3223,6 +3430,7 @@ mod tests {
             FrameRate::hz(30),
             None,
             HwEncoder::Vaapi,
+            DEFAULT_STREAM_MAX_HEIGHT,
         )
         .expect("webm arguments");
         assert!(args.contains(&"libvpx-vp9".to_string()));
@@ -3235,12 +3443,29 @@ mod tests {
 
     #[test]
     fn the_stream_sink_reports_its_port_before_a_client() {
-        let sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
-            .expect("bind the stream sink");
+        let sink = StreamSink::bind(
+            0,
+            StreamFormat::Fmp4,
+            64,
+            48,
+            FrameRate::hz(30),
+            None,
+            DEFAULT_STREAM_MAX_HEIGHT,
+        )
+        .expect("bind the stream sink");
         assert_eq!(sink.format(), StreamFormat::Fmp4);
         assert!(!sink.has_client());
         assert!(sink.port().expect("the bound port") > 0);
-        assert!(StreamSink::bind(0, StreamFormat::Fmp4, 0, 48, FrameRate::hz(30), None).is_err());
+        assert!(StreamSink::bind(
+            0,
+            StreamFormat::Fmp4,
+            0,
+            48,
+            FrameRate::hz(30),
+            None,
+            DEFAULT_STREAM_MAX_HEIGHT
+        )
+        .is_err());
     }
 
     #[test]
@@ -3260,8 +3485,16 @@ mod tests {
             return;
         }
 
-        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
-            .expect("bind the stream sink");
+        let mut sink = StreamSink::bind(
+            0,
+            StreamFormat::Fmp4,
+            64,
+            48,
+            FrameRate::hz(30),
+            None,
+            DEFAULT_STREAM_MAX_HEIGHT,
+        )
+        .expect("bind the stream sink");
         let addr = sink.local_addr().expect("the bound address");
         let mut client = TcpStream::connect(addr).expect("connect the browser");
         client
@@ -3424,8 +3657,16 @@ mod tests {
             eprintln!("skipping: ffmpeg is not installed");
             return;
         }
-        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
-            .expect("bind the stream sink");
+        let mut sink = StreamSink::bind(
+            0,
+            StreamFormat::Fmp4,
+            64,
+            48,
+            FrameRate::hz(30),
+            None,
+            DEFAULT_STREAM_MAX_HEIGHT,
+        )
+        .expect("bind the stream sink");
         let mut client = attach_stream_client(&mut sink);
         let frame = stream_test_frame(64, 48, 128);
 
@@ -3476,8 +3717,16 @@ mod tests {
             eprintln!("skipping: ffmpeg is not installed");
             return;
         }
-        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
-            .expect("bind the stream sink");
+        let mut sink = StreamSink::bind(
+            0,
+            StreamFormat::Fmp4,
+            64,
+            48,
+            FrameRate::hz(30),
+            None,
+            DEFAULT_STREAM_MAX_HEIGHT,
+        )
+        .expect("bind the stream sink");
         let mut client = attach_stream_client(&mut sink);
         let frame = stream_test_frame(64, 48, 128);
 
@@ -3719,6 +3968,7 @@ mod tests {
             120,
             FrameRate::hz(30),
             Some(source),
+            DEFAULT_STREAM_MAX_HEIGHT,
         )
         .expect("bind the stream sink with audio");
         let mut client = attach_stream_client(&mut sink);
@@ -3766,6 +4016,7 @@ mod tests {
             120,
             FrameRate::hz(30),
             Some(source),
+            DEFAULT_STREAM_MAX_HEIGHT,
         )
         .expect("bind the stream sink with audio");
         let mut client = attach_stream_client(&mut sink);
@@ -3830,6 +4081,7 @@ mod tests {
             120,
             FrameRate::hz(30),
             Some(source),
+            DEFAULT_STREAM_MAX_HEIGHT,
         )
         .expect("bind the stream sink with a silent source");
         let mut client = attach_stream_client(&mut sink);
@@ -3856,8 +4108,16 @@ mod tests {
 
     #[test]
     fn a_shape_change_drops_the_stream_client_and_encoder() {
-        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
-            .expect("bind the stream sink");
+        let mut sink = StreamSink::bind(
+            0,
+            StreamFormat::Fmp4,
+            64,
+            48,
+            FrameRate::hz(30),
+            None,
+            DEFAULT_STREAM_MAX_HEIGHT,
+        )
+        .expect("bind the stream sink");
         let _client = attach_stream_client(&mut sink);
         assert!(sink.has_client());
 
@@ -3876,8 +4136,16 @@ mod tests {
             eprintln!("skipping: ffmpeg is not installed");
             return;
         }
-        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
-            .expect("bind the stream sink");
+        let mut sink = StreamSink::bind(
+            0,
+            StreamFormat::Fmp4,
+            64,
+            48,
+            FrameRate::hz(30),
+            None,
+            DEFAULT_STREAM_MAX_HEIGHT,
+        )
+        .expect("bind the stream sink");
         let _client = attach_stream_client(&mut sink);
         let frame = stream_test_frame(64, 48, 64);
         for _ in 0..200 {
@@ -3913,8 +4181,16 @@ mod tests {
             eprintln!("skipping: ffmpeg is not installed");
             return;
         }
-        let mut sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
-            .expect("bind the stream sink");
+        let mut sink = StreamSink::bind(
+            0,
+            StreamFormat::Fmp4,
+            64,
+            48,
+            FrameRate::hz(30),
+            None,
+            DEFAULT_STREAM_MAX_HEIGHT,
+        )
+        .expect("bind the stream sink");
         let _client = attach_stream_client(&mut sink);
         let frame = stream_test_frame(64, 48, 32);
         for _ in 0..200 {

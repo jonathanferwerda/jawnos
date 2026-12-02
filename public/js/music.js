@@ -6938,7 +6938,8 @@ function musicVideoSet(v) {
 	music_video.preset = (p == 'clean' || p == 'hd' || p == 'cinema' || p == 'custom') ? p : 'off';
 	var s = parseFloat(v.sharpen);
 	music_video.sharpen = isFinite(s) ? Math.max(0, Math.min(100, s)) : 0;
-	music_video.quality = (v.quality == '1080p') ? '1080p' : '720p';
+	music_video.quality = (v.quality == '1080p' || v.quality == '2160p' || v.quality == '4320p')
+		? v.quality : '720p';
 	if (v.me !== undefined) { music_video.me = (v.me === 0 || v.me === 'off' || v.me === false) ? 0 : 1; }
 	var f = parseInt(v.fps, 10);
 	music_video.fps = (f == 15 || f == 24 || f == 30) ? f : 24;
@@ -9230,7 +9231,11 @@ function musicVideoStart(local_only) {
 function musicVideoOpen(v, machines) {
 	machines = machines || musicVideoEnabledMachines();
 	if (!machines.length) { return; }
-	var targetH = (music_video.quality == '1080p') ? 1080 : 720;
+	var targetH = (music_video.quality == '1080p') ? 1080
+		: (music_video.quality == '2160p') ? 2160
+		: (music_video.quality == '4320p') ? 4320 : 720;
+	// The compatible MJPEG pump stays at 1080; the engine picture carries 4K/8K.
+	if (targetH > 1080) { targetH = 1080; }
 	var aspect = v.videoWidth / v.videoHeight;
 	if (!isFinite(aspect) || aspect <= 0) { return; }
 	var h = targetH;
@@ -9686,7 +9691,8 @@ $(document).on('change', '.music_video_quality_select', function() {
 });
 
 $(document).on('change', '#music_video_quality, #music_video_fps', function() {
-	music_video.quality = $('#music_video_quality').val() == '1080p' ? '1080p' : '720p';
+	var q = $('#music_video_quality').val();
+	music_video.quality = /^(720p|1080p|2160p|4320p)$/.test(q) ? q : '720p';
 	var f = parseInt($('#music_video_fps').val(), 10);
 	music_video.fps = (f == 15 || f == 24 || f == 30) ? f : 24;
 	musicVideoSave();

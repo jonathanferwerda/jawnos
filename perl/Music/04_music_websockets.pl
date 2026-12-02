@@ -465,12 +465,17 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		# A geometry plan can still change the final picture size, so the
 		# decoder reads the true level from the stream's SPS; the announced level
 		# follows the source/quality ceiling instead. Music's own rates are
-		# 15/24/30 fps, so level 4.0 (0x28) is the 1080p ceiling here and
-		# baseline 3.1 (0x1F) covers 720p and below.
+		# 15/24/30 fps, so the ladder is baseline 3.1 (0x1F) up to 720p, level 4.0
+		# (0x28) up to 1080p, level 5.0 (0x32) above that, level 5.1 (0x33) above
+		# 1440p and level 6.0 (0x3C) above 4K.
 		my $src_h = ($st->{'probe'} && $st->{'probe'}{'height'}) ? 0 + $st->{'probe'}{'height'} : 0;
 		my $cap = $st->{'quality'} || 720;
 		my $out_h = ($src_h > 0 && $src_h < $cap) ? $src_h : $cap;
-		my $video_codec = ($out_h > 720) ? 'avc1.42C028' : 'avc1.42C01F';
+		my $video_codec = ($out_h > 2160) ? 'avc1.42C03C'
+			: ($out_h > 1440) ? 'avc1.42C033'
+			: ($out_h > 1080) ? 'avc1.42C032'
+			: ($out_h > 720)  ? 'avc1.42C028'
+			:                   'avc1.42C01F';
 		my $mime = 'video/mp4; codecs="' . $video_codec
 			. ($audio_codec ? ', ' . $audio_codec : '') . '"';
 		$reply->({
@@ -722,11 +727,13 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
 		$st->{'time'} = 0 + $time;
 		# The player's own quality/fps choice caps the engine's work. The engine
-		# never upscales, so 1080p is a ceiling on the source; only the three fps
-		# the player offers are accepted, and the engine still caps at the source's.
+		# never upscales, so the quality is a ceiling on the source; 4K/8K need a
+		# hardware encoder that supports the size. Only the three fps the player
+		# offers are accepted, and the engine still caps at the source's.
 		my $quality = $d->{'quality'};
-		$st->{'quality'} = (defined $quality && !ref $quality && $quality eq '1080p')
-			? 1080 : 720;
+		my %quality_height = ( '720p' => 720, '1080p' => 1080, '2160p' => 2160, '4320p' => 4320 );
+		$st->{'quality'} = (defined $quality && !ref $quality && exists $quality_height{$quality})
+			? $quality_height{$quality} : 720;
 		my $fps = $d->{'fps'};
 		$st->{'fps'} = (defined $fps && !ref $fps && $fps =~ /\A(?:15|24|30)\z/)
 			? 0 + $fps : undef;

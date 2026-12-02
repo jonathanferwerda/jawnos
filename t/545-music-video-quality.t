@@ -246,4 +246,26 @@ like($css, qr/\.music_cfg_drawer \.music_video_quality_state:empty \{ display: n
 like($help, qr/'Picture quality for this machine'/, 'the help inventory lists the new control');
 like($help, qr/Medium \(Phone is behind\)/, 'the help topic names the forcing peer');
 
+# --- the explicit 4K/8K quality tier ---------------------------------------
+# The local Quality select is a different control from the per-peer cap above:
+# it picks the picture size this machine sends, including the engine's high
+# tier, while the compatible pump stays at 1080.
+like($audio, qr/<option value="2160p".*?>4K \(2160p\)<\/option>/,
+	'the drawer offers the 4K tier as 2160p');
+like($audio, qr/<option value="4320p".*?>8K \(4320p\)<\/option>/,
+	'the drawer offers the 8K tier as 4320p');
+like($audio, qr/\\A\(\?:720p\|1080p\|2160p\|4320p\)\\z/,
+	'the template validates every quality tier');
+
+like($js, qr/\(v\.quality == '1080p' \|\| v\.quality == '2160p' \|\| v\.quality == '4320p'\)/,
+	'musicVideoSet accepts the 4K and 8K tiers');
+like($js, qr{/\^\(720p\|1080p\|2160p\|4320p\)\$/\.test\(q\)},
+	'the Quality change handler validates every tier');
+like($js, qr/music_video\.quality == '2160p'\) \? 2160/,
+	'the pump target reads 4K as 2160');
+like($js, qr/music_video\.quality == '4320p'\) \? 4320/,
+	'the pump target reads 8K as 4320');
+like($js, qr/if \(targetH > 1080\) \{ targetH = 1080; \}/,
+	'the compatible pump is capped at 1080');
+
 done_testing();

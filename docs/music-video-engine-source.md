@@ -431,7 +431,11 @@ audio PTS and seek. This slice proves AVI/MKV/MPG with sound, overlay-primary an
   longer what makes the picture appear; a per-route token stops a stale socket's finish killing a newer run. A
   live replan re-syncs the muted overlay (on `replanned` and on the first rebuilt fragment) and carries the live
   playhead so a rebind resumes there. The hello's quality and frame rate now reach the engine as `max_height` and
-  `max_fps`; both only lower the probed source. Pause/resume idle and wake the worker without touching the MSE
+  `max_fps`; both only lower the probed source. Quality is `720p`/`1080p`/`4K (2160p)`/`8K (4320p)` → `max_height`
+  720/1080/2160/4320; 4K and 8K require a hardware H.264 encoder, so the software path and the compatible MJPEG pump
+  stay at 1080 (the engine reports why it fell back). The stream announces the matching H.264 level: 3.1 up to 720p,
+  4.0 up to 1080p, 5.0 above 1080p/at 1440p, 5.1 above 1440p/at 2160p30 and 6.0 above 2160p/at 4320p30, with software
+  caps of 5/8/20/30/80 Mbit/s. Pause/resume idle and wake the worker without touching the MSE
   buffer (`public/js/music.js`, `perl/Music/04_music_websockets.pl`, `lib/JawnOS/Video/Engine.pm`,
   `engine/crates/jawn-video/src/serve.rs`).
 
@@ -470,8 +474,8 @@ audio PTS and seek. This slice proves AVI/MKV/MPG with sound, overlay-primary an
 - **Stomp-box polish.** The always-on Enhance and Wipe-edge pedals light their LED, and the fields read as compact
   pedal controls, in both racks.
 - **Cartoonify is cheap enough for realtime (2026-12-02).** The effect builds one luma plane instead of eight luma
-  reads per pixel and dropped its float `sqrt`, about 8× faster; Music also decodes at `max_height` 720 when the rack
-  has no geometry, so the effects and the RGBA pipe run at the stream size. The engine's `status.hwaccel` says which
+  reads per pixel and dropped its float `sqrt`, about 8× faster; Music also decodes at the `max_height` of its
+  chosen quality tier when the rack has no geometry, so the effects and the RGBA pipe run at the stream size. The engine's `status.hwaccel` says which
   encoder was chosen. `docs/video-engine.md` §8 has the numbers.
 - **A pedal change no longer gaps the picture (2026-12-01).** The rack and the enhancement preset ride a `replan`
   control instead of a stop/start, so the engine rebuilds the filter chain on the same decoder and encoder. The

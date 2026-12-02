@@ -629,6 +629,124 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	}
 }
 
+# --- the 4K and 8K tiers -----------------------------------------------------
+# The tier maps to the plan's max_height; the engine caps it at the source. The
+# announced level follows the resulting output height, so 2160 lines is level
+# 5.1 (0x33) and 4320 lines is level 6.0 (0x3C).
+for my $case (
+	[ '2160p', 3840, 2160, 2160, 'avc1.42C033', '4K' ],
+	[ '4320p', 7680, 4320, 4320, 'avc1.42C03C', '8K' ],
+) {
+	my ($quality, $width, $height, $want_h, $want_codec, $label) = @$case;
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+	{
+		no warnings 'redefine';
+		local *Manager::music_video_probe = sub {
+			my ($path) = @_;
+			return undef unless defined $path && -f $path;
+			return {
+				container      => 'mp4',
+				format         => 'mov,mp4,m4a,3gp,3g2,mj2',
+				video_codec    => 'h264',
+				audio_codec    => 'aac',
+				width          => $width,
+				height         => $height,
+				fps            => 30,
+				duration       => 5,
+				container_mime => 'video/mp4',
+				video_mime     => 'video/mp4; codecs="avc1.42E01E"',
+				audio_mime     => 'video/mp4; codecs="mp4a.40.2"',
+			};
+		};
+
+		my $c = MseFakeController->new(auth => 'approved');
+		$route->($c);
+		$c->{'handlers'}{'text'}->($c, encode_json({
+			type => 'hello', file => $video, time => 0, playing => 1,
+			rate => 1, width => $width, height => $height, fps => 30,
+			quality => $quality, enhance => {},
+		}));
+		$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+		ok(pump_until(sub {
+			return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+		}), "a $quality hello starts");
+
+		my ($plan) = grep { ($_->{'action'} // '') eq 'plan' } engine_requests($log);
+		is($plan->{'plan'}{'max_height'}, $want_h,
+			"the $label quality sends max_height $want_h");
+
+		my ($stream) = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+		is($stream->{'codec'}, $want_codec,
+			"a $height-line $label output announces its H.264 level");
+		is($stream->{'mime'}, "video/mp4; codecs=\"$want_codec, mp4a.40.2\"",
+			"and the MIME matches the announced $label level");
+
+		my $conn = accept_stream($listener);
+		if ($conn) { binmode $conn; $conn->autoflush(1); }
+		$c->{'handlers'}{'finish'}->($c);
+	}
+}
+
+# A source smaller than the selected tier caps the announced level: 1080 lines
+# at a 2160p quality is still out_h 1080, so level 4.0 (0x28), never the tier's
+# 5.1. (At exactly 720 lines the ladder's `> 720` is false, so it announces
+# 3.1.)
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+	{
+		no warnings 'redefine';
+		local *Manager::music_video_probe = sub {
+			my ($path) = @_;
+			return undef unless defined $path && -f $path;
+			return {
+				container      => 'mp4',
+				format         => 'mov,mp4,m4a,3gp,3g2,mj2',
+				video_codec    => 'h264',
+				audio_codec    => 'aac',
+				width          => 1920,
+				height         => 1080,
+				fps            => 30,
+				duration       => 5,
+				container_mime => 'video/mp4',
+				video_mime     => 'video/mp4; codecs="avc1.42E01E"',
+				audio_mime     => 'video/mp4; codecs="mp4a.40.2"',
+			};
+		};
+
+		my $c = MseFakeController->new(auth => 'approved');
+		$route->($c);
+		$c->{'handlers'}{'text'}->($c, encode_json({
+			type => 'hello', file => $video, time => 0, playing => 1,
+			rate => 1, width => 1920, height => 1080, fps => 30,
+			quality => '2160p', enhance => {},
+		}));
+		$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+		ok(pump_until(sub {
+			return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+		}), 'a 2160p hello over a 1080-line source starts');
+
+		my ($plan) = grep { ($_->{'action'} // '') eq 'plan' } engine_requests($log);
+		is($plan->{'plan'}{'max_height'}, 2160,
+			'the 4K tier still sends max_height 2160 for the engine to cap');
+
+		my ($stream) = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+		is($stream->{'codec'}, 'avc1.42C028',
+			'a 1080-line source at 4K announces level 4.0 (out_h is the source)');
+
+		my $conn = accept_stream($listener);
+		if ($conn) { binmode $conn; $conn->autoflush(1); }
+		$c->{'handlers'}{'finish'}->($c);
+	}
+}
+
 # An unknown quality falls back to 720 and an fps outside 15/24/30 is ignored.
 {
 	my $listener = start_stream_server();

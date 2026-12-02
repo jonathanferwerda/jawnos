@@ -33,7 +33,7 @@ use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
 use crate::plan::{PlanProblem, PlanRepair};
 use crate::sink::{
     BroadcastFormat, BroadcastProfile, BroadcastSink, PngFileSink, PreviewSink, RecordSink, Sink,
-    StreamFormat, StreamSink,
+    StreamFormat, StreamSink, DEFAULT_STREAM_MAX_HEIGHT,
 };
 use crate::source::{FrameRate, Source, SourceError, SourceInfo, TestPatternSource};
 #[cfg(feature = "gst")]
@@ -2482,6 +2482,17 @@ fn sink_dimensions(geometry: Option<&GeometryPlan>, info: &SourceInfo) -> (u32, 
         .unwrap_or((info.width, info.height))
 }
 
+/// The live stream's height ceiling: the plan's cap, or the historical 1080
+/// when the plan names none.
+///
+/// A plan that asks for 2160 (4K) or 4320 (8K) is not scaled back to 1080: the
+/// bound size is already capped to `min(source, max_height)`, so the ceiling is
+/// the intended output. With no plan cap (Studio, Test, Gst) the sink keeps the
+/// 1080 ceiling it has always had.
+fn stream_ceiling(max_height: Option<u32>) -> u32 {
+    max_height.unwrap_or(DEFAULT_STREAM_MAX_HEIGHT)
+}
+
 /// Bind every sink, reporting the actual preview port.
 ///
 /// `audio` is the source file whose sound the stream sink should carry, when
@@ -2489,13 +2500,16 @@ fn sink_dimensions(geometry: Option<&GeometryPlan>, info: &SourceInfo) -> (u32, 
 ///
 /// `size` is the picture size the stream sink is bound at, from
 /// [`sink_dimensions`], so a geometry plan that changes the picture size still
-/// streams instead of freezing the client.
+/// streams instead of freezing the client. `max_height` is the plan's cap and
+/// becomes the stream ceiling; `None` falls back to 1080.
 fn build_sinks(
     specs: &[SinkSpec],
     info: &SourceInfo,
     audio: Option<&Path>,
     size: (u32, u32),
+    max_height: Option<u32>,
 ) -> Result<(Vec<Box<dyn Sink>>, Vec<SinkStatus>), String> {
+    let ceiling = stream_ceiling(max_height);
     let mut sinks: Vec<Box<dyn Sink>> = Vec::with_capacity(specs.len());
     let mut status = Vec::with_capacity(specs.len());
     for spec in specs {
@@ -2551,6 +2565,7 @@ fn build_sinks(
                     height,
                     info.fps,
                     audio.map(Path::to_path_buf),
+                    ceiling,
                 )
                 .map_err(|error| error.to_string())?;
                 let bound = sink.port().ok();
@@ -2892,6 +2907,7 @@ fn run_worker(
         &mixer.program_info(),
         source_spec.audio_path(),
         (sink_width, sink_height),
+        source_spec.max_height(),
     ) {
         Ok(built) => built,
         Err(message) => {
@@ -3091,6 +3107,7 @@ fn run_worker(
                 &mixer.program_info(),
                 current_spec.as_ref().and_then(SourceSpec::audio_path),
                 (sink_width, sink_height),
+                current_spec.as_ref().and_then(SourceSpec::max_height),
             ) {
                 Ok((new_sinks, new_status)) => {
                     sinks = new_sinks;
@@ -5468,6 +5485,7 @@ mod tests {
             &test_info(64, 48),
             None,
             (64, 48),
+            None,
         )
         .expect("bind the stream sink");
         assert_eq!(sinks.len(), 1);
@@ -5476,6 +5494,48 @@ mod tests {
         assert_eq!(status[0].format.as_deref(), Some("fmp4"));
         let port = status[0].port.expect("the stream reports its bound port");
         assert!(port > 0, "port 0 is answered with a real port");
+        sinks[0].finish().expect("finish");
+    }
+
+    #[test]
+    fn a_4k_plan_lifts_the_stream_ceiling_and_an_uncapped_plan_keeps_1080() {
+        // A plan cap of 2160 is the stream ceiling, so a 4K source is bound at
+        // its intended output instead of being scaled back to 1080.
+        assert_eq!(stream_ceiling(Some(2160)), 2160);
+        assert_eq!(
+            capped_dimensions(3840, 2160, 2160),
+            (3840, 2160),
+            "the plan's source is already capped to the ceiling"
+        );
+        let (mut sinks, status) = build_sinks(
+            &[SinkSpec::Stream {
+                port: 0,
+                format: StreamFormat::Fmp4,
+            }],
+            &test_info(3840, 2160),
+            None,
+            (3840, 2160),
+            Some(2160),
+        )
+        .expect("bind a 4K stream");
+        assert_eq!(status[0].name, "stream");
+        assert!(status[0].port.expect("the bound port") > 0);
+        sinks[0].finish().expect("finish");
+
+        // No plan cap (Studio, Test, Gst) keeps the historical 1080 ceiling.
+        assert_eq!(DEFAULT_STREAM_MAX_HEIGHT, 1080);
+        assert_eq!(stream_ceiling(None), 1080);
+        let (mut sinks, _) = build_sinks(
+            &[SinkSpec::Stream {
+                port: 0,
+                format: StreamFormat::Fmp4,
+            }],
+            &test_info(640, 360),
+            None,
+            (640, 360),
+            None,
+        )
+        .expect("bind a stream with no plan cap");
         sinks[0].finish().expect("finish");
     }
 
@@ -5830,6 +5890,7 @@ mod tests {
             &test_info(64, 48),
             None,
             (64, 48),
+            None,
         )
         .expect("bind the broadcast sink");
         assert_eq!(sinks.len(), 1);
