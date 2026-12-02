@@ -1,0 +1,188 @@
+name: test-suite
+
+# The repository's own gate on GitHub's Linux runner:
+#
+#   pull_request          the scoped picker over the changed files
+#   push to main/working  the full suite
+#   workflow_dispatch     the full suite (a manual probe of this file)
+#
+# `perl scripts/run_tests.pl` is the runner, never bare `prove -l t`: it boots
+# the app once and forks a child per test file. `perl scripts/tests_for.pl
+# --range BASE...HEAD --run` maps the change to the tests that claim it and
+# execs the same runner; a changed path no test claims falls back to the full
+# suite, so the picker never narrows a change past its test. When it does fall
+# back, the run uses the runner's directory form - the same non-nightly suite a
+# push runs - rather than naming all 854 files, because naming a file is the
+# runner's own "run it anyway" contract.
+#
+# The suite's contract excludes the three `# suite: nightly` files (the
+# test-runner tests, the real engine build, and the remote-agent protocol)
+# unless --nightly is given; that is the same "full suite" the pre-push hook
+# and a landing run. This workflow does NOT run the nightly profile. Every other
+# t/*.t file runs, unless the picker selects a nightly test the change itself
+# edits (naming it explicitly runs it by contract).
+#
+# A clean clone is not a worktree: config.json is gitignored and
+# database/jawnos.db is not in git. perl/subroutines.pl reads the config at
+# load, so without the seed step every test dies before its first assertion.
+# Both files are written from the tracked example and schema, exactly as
+# platform-p0.yml does, and neither is tracked.
+#
+# Hosted-runner limits: there is no display, audio/Bluetooth/serial hardware,
+# systemd user session, or desktop app. The suite is written to skip those, and
+# the system tools it can use are installed below (the Debian set docs/docker.md
+# names). Nothing here starts the app or a server.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - working
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  # A newer PR supersedes its own earlier run; a push to main/working is the
+  # landing's full-suite evidence, so it is allowed to finish even if another
+  # push arrives behind it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  suite:
+    name: perl-suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # MakeMaker must never wait for an answer on a module build.
+      PERL_MM_USE_DEFAULT: 1
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # The picker diffs the pull request against its base commit, and a few
+          # tests inspect history; a shallow clone leaves both without an answer.
+          fetch-depth: 0
+
+      # cpanm runs as the unprivileged runner user and cannot write site_perl.
+      # Every module goes to ~/perl5 (a local::lib). The cache key is this file:
+      # changing the module list below invalidates the cache, while a restore-key
+      # still warms a build whose key moved.
+      - name: Restore CPAN cache
+        id: cpan-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/perl5
+            ~/.cpanm
+          key: ${{ runner.os }}-perl-${{ hashFiles('.github/workflows/test-suite.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-perl-
+
+      - name: System packages
+        # The build tools are for Net::SSLeay, CryptX, DBD::SQLite and Sereal;
+        # the rest is the command-line set the tree and its tests name (see
+        # scripts/jawnos_deps.pl @tools and docs/docker.md). A test that needs
+        # one of these skips when it is absent, so this widens coverage rather
+        # than gating the suite on any single tool.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential pkg-config cpanminus \
+            libssl-dev zlib1g-dev libzstd-dev libsqlite3-dev libexpat1-dev \
+            ca-certificates tzdata procps util-linux \
+            openssl sqlite3 argon2 curl \
+            openssh-client sshpass autossh rsync \
+            net-tools iproute2 inotify-tools \
+            ffmpeg imagemagick tesseract-ocr qrencode zbar-tools \
+            espeak sox zip unzip tmux git
+
+      - name: Perl
+        # ubuntu-24.04 pins Perl 5.38 (threaded), which is what the runner has;
+        # President.pl and several tests need a threaded interpreter.
+        run: |
+          perl -v
+          perl -V:usethreads
+          perl -MConfig -e 'die "perl is not threaded\n" unless $Config{usethreads} eq "define"'
+
+      - name: CPAN dependencies
+        id: cpan
+        # Makefile.PL lists only Mojolicious, so --installdeps . would install
+        # one module and leave the app unloadable. This is the repository's own
+        # list: scripts/jawnos_deps.pl @modules plus the modules Dockerfile
+        # carries for the domain layer (Text::Unidecode, Email::Sender) and
+        # Archive::Zip, which the tests load. The pinned lines are the set this
+        # house runs; unpinned, cpanm pulls a newer Mojolicious/Mojo::SQLite/
+        # Minion trio that the app was not tested against.
+        run: |
+          cpanm --local-lib "$HOME/perl5" --notest --quiet \
+            Mojolicious@9.39 \
+            Mojo::SQLite@3.009 \
+            Minion@10.31 \
+            Minion::Backend::SQLite@5.0.0 \
+            Mojo::IOLoop::ReadWriteFork@2.02 \
+            Sereal::Encoder@5.004 \
+            Sereal::Decoder@5.004 \
+            CryptX@0.085 \
+            DBD::SQLite@1.76 \
+            DBI Archive::Zip Authen::SASL Clone Compress::Zlib Crypt::Simple \
+            Data::UUID Date::Parse Email::Sender Email::Stuffer File::Slurp \
+            File::Type Hash::Merge HTML::Strip LWP::Protocol::https \
+            LWP::UserAgent MIME::Parser Net::IMAP::Client Net::SSLeay \
+            Number::Format SQL::Abstract Text::Unidecode Time::Duration \
+            URI::Encode WWW::Mechanize Mojolicious::Plugin::RenderFile
+
+          arch=$(perl -MConfig -e 'print $Config{archname}')
+          echo "PERL5LIB=$HOME/perl5/lib/perl5:$HOME/perl5/lib/perl5/$arch" >> "$GITHUB_ENV"
+          echo "$HOME/perl5/bin" >> "$GITHUB_PATH"
+
+      - name: Seed config and test database
+        run: |
+          cp -n config.json.example config.json
+          sqlite3 database/jawnos.db < database/schema.sql
+          test -s config.json
+          test -s database/jawnos.db
+
+      - name: Scoped tests (pull request)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # fetch-depth: 0 normally has the base already; a fork base may not,
+          # and a diff that silently came back empty would run nothing.
+          git cat-file -e "$BASE_SHA^{commit}"
+
+          # Ask the picker first so we can tell a scoped selection from its
+          # fail-safe. tests_for.pl puts every file in `tests` on a fallback;
+          # naming them would also name the nightly ones, so a fallback runs the
+          # directory form instead (nightly excluded, exactly like a push).
+          selection="$RUNNER_TEMP/tests-for.json"
+          perl scripts/tests_for.pl --range "$BASE_SHA...HEAD" --json > "$selection"
+          full=$(perl -MJSON::PP -0777 -ne 'print decode_json($_)->{full}' "$selection")
+          if [ "$full" = "1" ]; then
+            echo "No test claims the change; running the non-nightly full suite."
+            perl scripts/run_tests.pl --jobs 4
+          else
+            # Re-maps and execs the same runner with the selection. It exits 0
+            # when nothing needs to run (a docs-only change).
+            perl scripts/tests_for.pl --range "$BASE_SHA...HEAD" --run
+          fi
+
+      - name: Full suite (push or manual)
+        if: github.event_name != 'pull_request'
+        run: perl scripts/run_tests.pl --jobs 4
+
+      - name: Save CPAN cache
+        # Save after the suite so a failing test still leaves the next run a
+        # warm module tree; only a successful install is worth keeping.
+        if: always() && steps.cpan.outcome == 'success' && steps.cpan-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/perl5
+            ~/.cpanm
+          key: ${{ steps.cpan-cache.outputs.cache-primary-key }}
