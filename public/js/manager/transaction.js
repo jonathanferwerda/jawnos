@@ -315,6 +315,21 @@ function transactionTaxFromTax(anchor, amount, tax, total, inclusive, aux) {
 	return { amount: amount, tax: tax, total: amount + aux + (inclusive ? 0 : tax) };
 }
 
+// A receipt is the paper's own record: its printed total is the figure paid, so
+// a correction keeps that total and never switches the line's base to the
+// amount. A form without a receipt still lets the last figure set win.
+function transactionTaxReceipt(line) {
+	var ad = line.closest('.app_details');
+	return !!(ad.attr('receipt_uuid') || ad.attr('receipt_total') || ad.attr('receipt_tax'));
+}
+
+// On a receipt line the total is fixed, so a corrected exclusive amount leaves
+// it alone and the tax is whatever is left. A gross amount is the total itself
+// and takes the normal amount path instead.
+function transactionTaxReceiptAmount(total, amount, aux) {
+	return { amount: amount, tax: total - (aux || 0) - amount, total: total };
+}
+
 // The total is the figure paid, so the amount beside it is the pre-tax
 // subtotal and the line no longer reads its amount as gross. Turning the
 // button off by hand keeps this one line's reading without writing a new
@@ -471,7 +486,7 @@ function transactionTaxSettle(e) {
 		tax_in.val(numeral(figures.tax).format('0.00'));
 	}
 	else if (e.hasClass('aux')) {
-		iq.attr('tax_anchor', 'amount');
+		if (!transactionTaxReceipt(iq)) { iq.attr('tax_anchor', 'amount'); }
 		total_in.val(numeral(amount + aux + (inclusive ? 0 : tax)).format('0.00'));
 	}
 	else if (e.hasClass('tax')) {
@@ -499,21 +514,21 @@ function transactionTaxSettle(e) {
 	else if (e.hasClass('tax_exemption')) {
 		// the exemption ID is recorded beside the line; it changes no amount
 	}
-	else if (e.hasClass('amount')) {
+	else if (e.hasClass('amount') || e.hasClass('quantity')) {
 		amount = amount * multiplier;
 		amount_in.val(numeral(amount).format('0.00'));
-		iq.attr('tax_anchor', 'amount');
-		figures = transactionTaxApply(amount, rate, inclusive, aux);
-		tax_in.val(numeral(figures.tax).format('0.00'));
-		total_in.val(numeral(figures.total).format('0.00'));
-	}
-	else if (e.hasClass('quantity')) {
-		amount = amount * multiplier;
-		amount_in.val(numeral(amount).format('0.00'));
-		iq.attr('tax_anchor', 'amount');
-		figures = transactionTaxApply(amount, rate, inclusive, aux);
-		tax_in.val(numeral(figures.tax).format('0.00'));
-		total_in.val(numeral(figures.total).format('0.00'));
+		if (transactionTaxReceipt(iq) && !inclusive) {
+			// a receipt keeps its printed total: correcting the amount leaves it
+			// alone and the tax is whatever is left
+			figures = transactionTaxReceiptAmount(total, amount, aux);
+			tax_in.val(numeral(figures.tax).format('0.00'));
+		}
+		else {
+			iq.attr('tax_anchor', 'amount');
+			figures = transactionTaxApply(amount, rate, inclusive, aux);
+			tax_in.val(numeral(figures.tax).format('0.00'));
+			total_in.val(numeral(figures.total).format('0.00'));
+		}
 	}
 	txTenderChange(iq.closest('.app_details'));
 	transactionStorageSaver(app);
@@ -546,12 +561,13 @@ $(document).on('focus', '.purchase_details .purchase_input', function() {
 $(document).on('input', '.purchase_details .purchase_input', function() {
 	var e = $(this);
 	var line = e.closest('.purchase_details');
+	var receipt = transactionTaxReceipt(line);
 	var figure = '';
 	if (e.hasClass('total')) { figure = 'total'; line.attr('tax_anchor', 'total'); }
-	else if (e.hasClass('amount')) { figure = 'amount'; line.attr('tax_anchor', 'amount'); }
+	else if (e.hasClass('amount')) { figure = 'amount'; if (!receipt) { line.attr('tax_anchor', 'amount'); } }
 	else if (e.hasClass('tax')) { figure = 'tax'; }
-	else if (e.hasClass('aux')) { figure = 'aux'; line.attr('tax_anchor', 'amount'); }
-	else if (e.hasClass('quantity')) { figure = 'quantity'; line.attr('tax_anchor', 'amount'); }
+	else if (e.hasClass('aux')) { figure = 'aux'; if (!receipt) { line.attr('tax_anchor', 'amount'); } }
+	else if (e.hasClass('quantity')) { figure = 'quantity'; if (!receipt) { line.attr('tax_anchor', 'amount'); } }
 	if (!figure) { return; }
 	e.attr('settle_dirty', '1');
 	line.attr('last_figure', figure);
