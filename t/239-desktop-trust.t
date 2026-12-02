@@ -37,7 +37,7 @@ SKIP: {
 		my $key = "$dir/$name.key";
 		my $cmd = join(' ', map { "'$_'" } (
 			$openssl, 'req', '-x509', '-newkey', 'rsa:2048',
-			'-nodes', '-quiet',
+			'-nodes',
 			'-keyout', $key, '-out', $cert{$name}, '-days', '2',
 			'-subj', "/CN=jawnos-trust-test-$name"));
 		system("$cmd >/dev/null 2>&1") == 0

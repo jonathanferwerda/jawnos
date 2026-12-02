@@ -79,6 +79,8 @@ jobs:
           path: |
             ~/perl5
             ~/.cpanm
+            ~/.cargo/registry
+            ~/.cargo/git
           key: ${{ runner.os }}-perl-${{ hashFiles('.github/workflows/test-suite.yml') }}
           restore-keys: |
             ${{ runner.os }}-perl-
@@ -147,6 +149,19 @@ jobs:
           test -s config.json
           test -s database/jawnos.db
 
+      - name: Warm the cargo registry
+        # t/428 and t/429 run cargo build/test --offline. The runner's cargo is
+        # present but its registry is empty, so the workspace's optional
+        # gstreamer crates cannot resolve. Fetch the locked graph first; a
+        # machine without cargo keeps its skip path.
+        run: |
+          if command -v cargo >/dev/null 2>&1; then
+            cargo --version
+            cargo fetch --manifest-path engine/Cargo.toml --locked
+          else
+            echo "cargo is absent; the engine tests will skip"
+          fi
+
       - name: Scoped tests (pull request)
         if: github.event_name == 'pull_request'
         env:
@@ -185,4 +200,6 @@ jobs:
           path: |
             ~/perl5
             ~/.cpanm
+            ~/.cargo/registry
+            ~/.cargo/git
           key: ${{ steps.cpan-cache.outputs.cache-primary-key }}
