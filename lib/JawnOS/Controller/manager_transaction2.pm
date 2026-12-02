@@ -480,6 +480,106 @@ sub action_16986 {
 			}
 		}
 	}
+	elsif ($movement eq 'refund') {
+		# A refund points at the transaction it reverses. It keeps the positive
+		# figures the form showed; the ledger signs them by direction (see
+		# warehouse_money_mirror). A refund of an expense is money back in; a
+		# refund of an income is money back out. A refund of a refund is refused.
+		my $refund_of = $c->param('refund_of') || '';
+		my $original = $refund_of ne ''
+			? &subs::db_query("select * from appointments where uuid=? and type='transaction'", $refund_of)->hashes->[0]
+			: undef;
+		if (!$original) {
+			$c->render(json => { error => &subs::ui('Choose a transaction to refund.') });
+			return;
+		}
+		if (($original->{'movement'} || '') eq 'refund') {
+			$c->render(json => { error => &subs::ui('A refund cannot itself be refunded.') });
+			return;
+		}
+		# Older rows have no movement; the sign of the total says which one it was.
+		my $original_movement = $original->{'movement'} || '';
+		if ($original_movement eq '') {
+			my $original_total = &subs::numeric_formatter($original->{'total'} // '') + 0;
+			$original_movement = $original_total < 0 ? 'expense' : ($original_total > 0 ? 'income' : '');
+		}
+		if ($original_movement ne 'expense' && $original_movement ne 'income') {
+			$c->render(json => { error => &subs::ui('Only an expense or income can be refunded.') });
+			return;
+		}
+		my $direction = $original_movement eq 'expense' ? 'in' : 'out';
+		# The refund form sends positive figures. Normalise them here from both the
+		# form and the saved draft so the appointment keeps them positive; the
+		# warehouse row is the one that carries the direction.
+		$amount = abs(&subs::numeric_formatter($amount)) if defined $amount && $amount ne '';
+		$tax = abs(&subs::numeric_formatter($tax)) if defined $tax && $tax ne '';
+		$aux = abs(&subs::numeric_formatter($aux)) if defined $aux && $aux ne '';
+		$total = abs(&subs::numeric_formatter($total)) if defined $total && $total ne '';
+		my $refund_draft = ref $transactions->{'refund'} eq 'HASH' ? $transactions->{'refund'} : {};
+		foreach my $key ( grep { $_ ne 'totals' && $_ ne 'crypto' } keys %{$refund_draft} ) {
+			my $line = $refund_draft->{$key};
+			next unless ref $line eq 'HASH';
+			foreach my $f ( qw/amount tax aux total/ ) {
+				next unless defined $line->{$f} && $line->{$f} ne '';
+				$line->{$f} = abs(&subs::numeric_formatter($line->{$f}));
+			}
+		}
+		my $refund_totals = ref $refund_draft->{'totals'} eq 'HASH' ? $refund_draft->{'totals'} : {};
+		foreach my $f ( qw/amount tax aux total/ ) {
+			next unless defined $refund_totals->{$f} && $refund_totals->{$f} ne '';
+			$refund_totals->{$f} = abs(&subs::numeric_formatter($refund_totals->{$f}));
+		}
+		$jtransactions = encode_json $transactions;
+		# The selected taxes ride beside the line, copied onto the refund so a later
+		# catalog change cannot rewrite the reversed bill. An empty draft snapshot
+		# falls back to the original row's snapshot.
+		my $refund_snapshot = &subs::tax_transaction_snapshot($refund_draft);
+		my $refund_taxes = (ref $refund_snapshot eq 'ARRAY' && scalar @{$refund_snapshot})
+			? encode_json($refund_snapshot)
+			: ($original->{'taxes'} // '');
+		my $figure = sub {
+			my ($draft, $param) = @_;
+			my $v = (defined $draft && $draft ne '') ? $draft : $param;
+			return $v unless defined $v && $v ne '';
+			return abs(&subs::numeric_formatter($v));
+		};
+		my $r_total = $figure->($refund_totals->{'total'}, $total);
+		my $r_amount = $figure->($refund_totals->{'amount'}, $amount);
+		my $r_tax = $figure->($refund_totals->{'tax'}, $tax);
+		my $r_aux = $figure->($refund_totals->{'aux'}, $aux);
+		$app = &subs::unformat_name($c->param('refund_category')) || $original->{'app'};
+		$account = $c->param('account') || $original->{'account'};
+		my $write = {
+			timestamp => $timestamp,
+			app => $app,
+			notes => $notes,
+			total => $r_total,
+			amount => $r_amount,
+			tax => $r_tax,
+			aux => $r_aux,
+			type => 'transaction',
+			aux_description => $aux_description || $original->{'aux_description'},
+			duration => $duration,
+			account => $account,
+			project => $project,
+			warranty => $warranty,
+			item => $item || $original->{'item'},
+			vendor => $vendor || $original->{'vendor'},
+			quantity => $quantity || $original->{'quantity'},
+			movement => 'refund',
+			'state' => $state || $original->{'state'},
+			has_tax => $has_tax || $original->{'has_tax'},
+			has_totes => $has_totes || $original->{'has_totes'},
+			unit => $unit || $original->{'unit'},
+			uuid => $uuid,
+			data => $jtransactions,
+			taxes => $refund_taxes,
+			refund_of => $refund_of,
+			refund_direction => $direction,
+			currency => $c->param('currency') || $original->{'currency'}
+		};
+		&appointment_writer($c,$write);
+	}
 	elsif ($movement eq 'transfer') {
 		my $write1_uuid = &subs::random_string_creator(20);
 		my $write2_uuid = &subs::random_string_creator(20);

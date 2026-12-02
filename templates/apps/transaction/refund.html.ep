@@ -1,0 +1,34 @@
+<%
+	# A refund is a positive line pointed at the original transaction. The
+	# search reaches the whole house, so the original may be an expense or an
+	# income from any app. The account above the line and this category choose
+	# where the refund lands in the budget; both start from the original and
+	# either can be overridden here.
+	no warnings 'uninitialized';
+	my $app_names = &subs::appointment_names();
+%>
+<div class="tx_refund_body">
+	<div class="tx_row tx_refund_lookup">
+		<span class="tx_field">
+			<label><%= &subs::ui('Original transaction') %></label>
+			<input class="refund_find" type="text" placeholder="<%= &subs::ui('Search expenses and income') %>">
+		</span>
+		<span class="tx_field">
+			<label><%= &subs::ui('Refund of') %></label>
+			<select class="refund_of" attribute="refund_of" name="refund_of">
+				<option value=""><%= &subs::ui('Choose the original transaction') %></option>
+			</select>
+		</span>
+		<span class="tx_field">
+			<label><%= &subs::ui('Category') %></label>
+			<select class="refund_category" attribute="refund_category" name="refund_category">
+				<% foreach my $name ( sort keys %{$app_names} ) { %>
+					<option value="<%= $name %>"<% if ($name eq $a) { %> selected<% } %>><%= &subs::format_name($name) %></option>
+				<% } %>
+			</select>
+		</span>
+	</div>
+	<input type="hidden" class="refund_direction" attribute="refund_direction" name="refund_direction" value="">
+	<p class="tx_refund_note"><%= &subs::ui('The original transaction\'s account and category are recommended. The account above overrides the account, and this category overrides the category.') %></p>
+	<%= include 'apps/transaction/expense', appts => $appts, a => $a, app => $app %>
+</div>

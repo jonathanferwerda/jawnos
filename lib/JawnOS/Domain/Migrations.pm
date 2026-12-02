@@ -219,6 +219,8 @@ sub update_database($data) {
 		'alter table appointments add column autostop VARCHAR(10)',
 		'alter table appointments add column taxes LONGTEXT',
 		'alter table appointments add column tax_exemption VARCHAR(255)',
+		'alter table appointments add column refund_of VARCHAR(255)',
+		'alter table appointments add column refund_direction VARCHAR(10)',
 		'alter table mailbox add column sender VARCHAR(25)',
 		'alter table mailbox add column email_server VARCHAR(255)',
 		# schema.sql has carried these two for a while, but the migration list

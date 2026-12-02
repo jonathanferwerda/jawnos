@@ -272,4 +272,59 @@ sub action_16974 {
 
 }
 
+# GET /manager/transaction/refund_find
+# The refund form searches the whole house for the transaction being refunded,
+# not just the app it is entered in: the original may be an expense or an
+# income, and it may belong to another app. Read-only.
+sub action_16975 {
+	my $c = shift;
+	my $term = $c->param('term') // '';
+	my $limit = $c->param('limit');
+	$limit = 50 unless defined $limit && $limit =~ /^\d+$/ && $limit > 0;
+	$limit = 200 if $limit > 200;
+
+	my $where = "type='transaction' and movement in ('expense','income')";
+	my @bind;
+	if (length $term) {
+		$where .= ' and (vendor like ? or item like ? or app like ? or uuid like ? or cast(total as text) like ?)';
+		@bind = (('%' . $term . '%') x 5);
+	}
+	my $rows = &subs::db_query('select * from appointments where ' . $where . ' order by cast(timestamp as integer) desc limit ?', @bind, $limit)->hashes;
+
+	my @refunds;
+	foreach my $row ( @{$rows} ) {
+		my $timestamp = $row->{'timestamp'};
+		my $when = '';
+		if (defined $timestamp && $timestamp =~ /^\d+$/) {
+			$when = POSIX::strftime('%b %e, %Y %I:%M %p', localtime(int($timestamp / 1000)));
+		}
+		my $tax_codes = [];
+		if (defined $row->{'taxes'} && length $row->{'taxes'}) {
+			my $decoded = eval { return decode_json($row->{'taxes'}) };
+			if (ref $decoded eq 'ARRAY') {
+				$tax_codes = [ grep { length } map { ref $_ eq 'HASH' ? ($_->{'code'} // '') : $_ } @{$decoded} ];
+			}
+		}
+		push @refunds, {
+			uuid => $row->{'uuid'},
+			timestamp => $timestamp,
+			when => $when,
+			app => $row->{'app'},
+			app_name => &subs::format_name($row->{'app'}),
+			vendor => $row->{'vendor'},
+			item => $row->{'item'},
+			amount => $row->{'amount'},
+			tax => $row->{'tax'},
+			total => $row->{'total'},
+			account => $row->{'account'},
+			movement => $row->{'movement'},
+			has_tax => $row->{'has_tax'},
+			has_totes => $row->{'has_totes'},
+			direction => ($row->{'movement'} eq 'expense' ? 'in' : 'out'),
+			tax_codes => $tax_codes,
+		};
+	}
+	$c->render(json => { ok => 1, rows => \@refunds });
+}
+
 1;

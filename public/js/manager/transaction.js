@@ -1080,3 +1080,89 @@ function transactionStorageDeleter(app) {
 	if (typeof settingDeleter === 'function') { settingDeleter({ app: app, setting: 'transaction_draft' }); }
 }
 
+// A refund is filled from the transaction it refunds. The search route answers
+// the matching receipts, and the picker on the line is rebuilt from them. A
+// choice copies the receipt's own figures (see the change handler below); they
+// are never recomputed from the tax rate.
+function transactionRefundFind(line, term) {
+	if (!line || !line.length) { return; }
+	var select = line.find('.refund_of');
+	if (!select.length) { return; }
+	$.ajax({
+		url: '/manager/transaction/refund_find',
+		type: 'GET',
+		data: { term: term || '' },
+		success: function(response) {
+			if (!response || !response.ok) { return; }
+			select.html('');
+			select.append($('<option>').attr('value', ''));
+			$.each(response.rows || [], function(i, row) {
+				var name = row.vendor || row.item || '';
+				var label = [row.when, row.app_name, name, numeral(row.total).format('0.00')]
+					.filter(function(s) { return s !== undefined && s !== null && s !== ''; })
+					.join(' \u00b7 ');
+				var option = $('<option>').attr('value', row.uuid || '').text(label);
+				option.attr('data-app', row.app || '');
+				option.attr('data-account', row.account || '');
+				option.attr('data-vendor', row.vendor || '');
+				option.attr('data-item', row.item || '');
+				option.attr('data-amount', (row.amount === undefined || row.amount === null) ? '' : row.amount);
+				option.attr('data-tax', (row.tax === undefined || row.tax === null) ? '' : row.tax);
+				option.attr('data-total', (row.total === undefined || row.total === null) ? '' : row.total);
+				option.attr('data-direction', row.direction || '');
+				option.attr('data-taxes', JSON.stringify(row.tax_codes || []));
+				option.attr('data-has-tax', row.has_tax || '');
+				option.attr('data-has-totes', row.has_totes || '');
+				select.append(option);
+			});
+		}
+	});
+}
+
+$(document).on('input', '.refund_find', function() {
+	var input = $(this);
+	var line = input.closest('.purchase_details');
+	if (input.data('refund_find_timer')) { clearTimeout(input.data('refund_find_timer')); }
+	input.data('refund_find_timer', setTimeout(function() {
+		input.removeData('refund_find_timer');
+		transactionRefundFind(line, input.val() || '');
+	}, 250));
+});
+
+$(document).on('change', '.refund_of', function() {
+	var select = $(this);
+	if (!select.val()) { return; }
+	var line = select.closest('.purchase_details');
+	var ad = select.closest('.app_details');
+	var app = ad.attr('app');
+	var option = select.find('option:selected');
+	// refunds are positive; the stored figures may carry a sign
+	var positive = function(v) {
+		if (v === undefined || v === null || $.trim(String(v)) === '') { return ''; }
+		return numeral(Math.abs(numeral(v).value())).format('0.00');
+	};
+	line.find('[attribute="vendor"]').val(option.attr('data-vendor') || '');
+	line.find('[attribute="item"]').val(option.attr('data-item') || '');
+	line.find('[attribute="amount"]').val(positive(option.attr('data-amount')));
+	line.find('[attribute="tax"]').val(positive(option.attr('data-tax')));
+	line.find('[attribute="total"]').val(positive(option.attr('data-total')));
+	var account = option.attr('data-account') || '';
+	if (account) { ad.find('select.account').val(account); }
+	// the app the receipt came from is the recommended category; the person can
+	// change it afterward
+	line.find('.refund_category').val(option.attr('data-app') || '');
+	var codes = [];
+	try { codes = JSON.parse(option.attr('data-taxes') || '[]'); } catch (e) { codes = []; }
+	if (!$.isArray(codes)) { codes = []; }
+	line.find('select.taxes[attribute="taxes"]').val(codes);
+	line.find('[attribute="tax_known"]').val(codes.length ? '1' : '0');
+	line.find('.refund_direction').val(option.attr('data-direction') || '');
+	var tax_button = line.find('.purchase_config[config="tax"]');
+	if (tax_button.length) { purchaseConfigPaint(tax_button, option.attr('data-has-tax') == 'on'); }
+	var totes_button = line.find('.purchase_config[config="totes"]');
+	if (totes_button.length) { purchaseConfigPaint(totes_button, option.attr('data-has-totes') == 'on'); }
+	transactionStorageSaver(app);
+	if (typeof txTaxDeltaPaint === 'function') { txTaxDeltaPaint(ad); }
+	if (typeof txTenderChange === 'function') { txTenderChange(ad); }
+});
+

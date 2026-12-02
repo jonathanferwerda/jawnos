@@ -10,6 +10,7 @@ sub routes {
 	[16939, 'get', '/manager/transaction/information', 'action_16939'],
 	[16961, 'get', '/manager/transaction/history_retriever', 'action_16961'],
 	[16974, 'post', '/manager/transaction/status', 'action_16974'],
+	[16975, 'get', '/manager/transaction/refund_find', 'action_16975'],
 	);
 }
 

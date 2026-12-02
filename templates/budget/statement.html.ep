@@ -331,7 +331,7 @@
 		<div style="opacity:.65;margin-top:6px;max-width:75%;"><%= &subs::ui('Every money move posts once with its other side: a bank account against the app that earned or spent it, an invoice against receivables, and a transfer against the other account. The clearing line is money moved to an account whose leg was not recorded.') %></div>
 	<% } elsif ($display eq 'statement') { %>
 		<table class="budget_ledger" style="width:100%;border:groove;border-color:var(--line);">
-			<% foreach my $d (qw/income expense transfer/) { %>
+			<% foreach my $d (qw/income expense refund transfer/) { %>
 				<thead>
 					<tr></tr>
 					<tr><th colspan=<%= @{$columns} %> style="text-align:center;font-size:26px;"><%= &subs::format_name($d) %></th></tr>

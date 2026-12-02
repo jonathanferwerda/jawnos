@@ -851,6 +851,16 @@ sub warehouse_money_mirror {
 	return if $exists;
 	my $movement = $row->{'movement'};
 	$movement = 'expense' if (!defined $movement || $movement eq '') && $type eq 'purchase';
+	# A refund is kept on its appointment with the positive figures the form
+	# showed, but the ledger has to carry the direction of the money: a refund of
+	# an expense (in) puts money back, a refund of an income (out) takes it back
+	# out, so only the 'out' row is negated.
+	my %money = map { $_ => $row->{$_} } qw/amount tax aux total/;
+	if (($movement // '') eq 'refund' && ($row->{'refund_direction'} // '') eq 'out') {
+		foreach my $f ( keys %money ) {
+			$money{$f} = $money{$f} * -1 if defined $money{$f} && $money{$f} ne '';
+		}
+	}
 	&subs::db_insert('warehouse', {
 		kind => 'money',
 		type => $type,
@@ -862,10 +872,10 @@ sub warehouse_money_mirror {
 		model => $row->{'model'},
 		quantity => $row->{'quantity'},
 		unit => $row->{'unit'},
-		amount => $row->{'amount'},
-		tax => $row->{'tax'},
-		aux => $row->{'aux'},
-		total => $row->{'total'},
+		amount => $money{'amount'},
+		tax => $money{'tax'},
+		aux => $money{'aux'},
+		total => $money{'total'},
 		duration => $row->{'duration'},
 		vendor => $row->{'vendor'},
 		manufacturer => $row->{'manufacturer'},

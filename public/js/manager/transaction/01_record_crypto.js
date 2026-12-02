@@ -247,6 +247,14 @@ $(document).on('change', '.transaction.movement', function() {
 		success: function(response) {
 			$('.transaction_movement_container[app="' + app + '"]').html(response.html);
 			transactionStorageRetriever(app);
+			// a refund line asks for a receipt to refund; list the recent ones
+			// as soon as its form appears
+			var container = $('.transaction_movement_container[app="' + app + '"]');
+			var refund_find = container.find('.refund_find');
+			if (refund_find.length) {
+				var refund_line = refund_find.closest('.purchase_details');
+				transactionRefundFind(refund_line.length ? refund_line : container.find('.purchase_details').first(), '');
+			}
 		}
 	});
 
@@ -387,6 +395,8 @@ $(document).on('click', '.record_purchase', function() {
 		account: account,
 		project: project,
 		movement: movement,
+		refund_of: iq.find('.refund_of').val() || '',
+		refund_category: iq.find('.refund_category').val() || '',
 		time_machine: time_machine,
 		timeshift: timeshift,
 		amount: amount,

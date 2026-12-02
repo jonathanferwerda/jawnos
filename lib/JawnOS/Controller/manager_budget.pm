@@ -311,6 +311,7 @@ sub action_21514 {
 			income => [],
 			expense => [],
 			transfer => [],
+			refund => [],
 			totals => {},
 			settings => &subs::settings_grabber({ app => $t->{'app' } })
 		} unless $tally->{$t->{'app'}};
@@ -335,6 +336,7 @@ sub action_21514 {
 			income => [],
 			expense => [],
 			transfer => [],
+			refund => [],
 			totals => { },
 			settings => &subs::settings_grabber({ app => $pushable })
 		} unless $tally->{$pushable};
@@ -403,6 +405,16 @@ sub action_21514 {
 				}
 				foreach my $col ( @columns ) {
 					$totals->{'expense'}->{$col} += $t->{$col} unless $t->{$col} =~ /[a-zA-Z]/ || $t->{$col} !~ /[0-9]/;
+				}
+			}
+			elsif ($t->{'movement'} eq 'refund') {
+				$t->{'t'} = 'refund';
+				$t->{'occurences'} = 1;
+				$t->{'duration'} = abs $t->{'duration'};
+				# refunds keep their ledger sign: direction 'in' is money back, 'out'
+				# is money out, and they are their own line, not folded into income
+				foreach my $col ( @columns ) {
+					$totals->{'refund'}->{$col} += $t->{$col} unless $t->{$col} =~ /[a-zA-Z]/ || $t->{$col} !~ /[0-9]/;
 				}
 			}
 			foreach my $col ( @columns ) {
