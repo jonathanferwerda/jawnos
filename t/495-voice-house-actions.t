@@ -1,4 +1,4 @@
-# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl lib/JawnOS/Routes/manager_clock.pm lib/JawnOS/Routes/manager_misc6.pm lib/JawnOS/Routes/manager_transaction2.pm lib/JawnOS/Routes/manager_budget.pm lib/JawnOS/Routes/manager_budget2.pm lib/JawnOS/Routes/manager_misc.pm lib/JawnOS/Routes/manager_misc5.pm
+# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl lib/JawnOS/Routes/manager_clock.pm lib/JawnOS/Routes/manager_misc6.pm lib/JawnOS/Routes/manager_transaction2.pm lib/JawnOS/Routes/manager_budget.pm lib/JawnOS/Routes/manager_budget2.pm lib/JawnOS/Routes/manager_misc.pm lib/JawnOS/Routes/manager_misc5.pm lib/JawnOS/Domain/Warehouse.pm
 # covers:    The house-side actions voice was missing: the clock's alarm and
 #           timer, the tasks list/add/tick, a recorded spend and an account
 #           balance, a bill and the runway, the warehouse shelf and an app's
@@ -13,6 +13,8 @@ use utf8;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use File::Temp qw(tempfile);
+use Mojo::SQLite;
 use JawnOSTest;
 
 require './perl/gb/03_engines_and_tools.pl';
@@ -21,7 +23,7 @@ require './perl/gb/09_voice_actions_house.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due warehouse/on_hand warehouse/stock_in inventory/usage);
+my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due warehouse/on_hand warehouse/stock_in warehouse/low inventory/usage);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the house actions file declares entries');
 
@@ -140,6 +142,11 @@ for my $p ( qw(item place quantity reason) ) {
 for my $p ( qw(item place quantity) ) {
 	ok($stockin->{'required'}->{$p}, 'warehouse stock_in requires ' . $p);
 }
+my $low = entry_is('warehouse/low', 'read', 'get', '/manager/warehouse/low', 'warehouse low');
+is_deeply([ sort keys %{ $low->{'params'} } ], [], 'warehouse low takes no parameter');
+my $warehouse_help = help::get('warehouse') || {};
+like(join(' ', @{ $warehouse_help->{'body'} || [] }), qr/Low stock days/,
+	'the warehouse help states the Low stock days rule the sweep uses');
 
 # Inventory: the app's details route.
 my $usage = entry_is('inventory/usage', 'read', 'get', '/manager/inventory/details', 'inventory usage');
@@ -213,6 +220,16 @@ like($onhand->{'speech'}->({ item => 'milk', on_hand => { each => 12 } }, { item
 like($onhand->{'speech'}->({ item => 'milk', on_hand => {} }, { item => 'milk' }),
 	qr/no milk on hand/, 'an empty shelf says none is on hand');
 
+is($low->{'speech'}->({ count => 0, items => [] }, {}), 'Nothing is running low.',
+	'an empty sweep is an honest answer, not an error');
+like($low->{'speech'}->({ count => 1, items => [ { item => 'email_test' } ] }, {}),
+	qr/One item is running low: email_test\./, 'a single low item is named');
+like($low->{'speech'}->({ count => 4, items => [ map { { item => $_ } } qw(email_test email_tester testing testings) ] }, {}),
+	qr/4 items are running low: email_test, email_tester, testing, and 1 more/,
+	'a long sweep names three and counts the rest');
+is($low->{'speech'}->({}, {}), 'I could not read the shelves.',
+	'a missing answer says it could not read');
+
 like($stockin->{'speech'}->({ ok => 1, item => 'milk', quantity => 12, unit => 'each' }, {}),
 	qr/added 12 each of milk to the shelf/, 'stock in names the amount and item');
 like($stockin->{'speech'}->({ ok => 0, error => 'quantity' }, {}),
@@ -222,5 +239,50 @@ like($usage->{'speech'}->({ app => 'water', total_occurences => 3, total_duratio
 	qr/Water has 3 records and about 1 hour 30 minutes/, 'usage counts records and hours');
 like($usage->{'speech'}->({ app => 'water', total_occurences => 0 }, {}),
 	qr/no record for water/, 'an app with no records says so');
+
+# ------------------------------------------------------------ the sweep
+# One rule, its own throwaway database: a drawn shelf inside Low stock days is
+# low, a well-stocked shelf is not, and a shelf with no draw has no pace to
+# read. Fixture names only.
+my ($fh, $dbfile) = tempfile('jawnos-stock-low-XXXXXX', TMPDIR => 1, UNLINK => 1);
+close $fh;
+my $sql = Mojo::SQLite->new('sqlite:' . $dbfile);
+my $db  = $sql->db;
+$db->query('create table settings (setting text, value text, timestamp text, id integer primary key autoincrement, app text, server_time text, device text, browser_tab_id text, uuid text, ost text, subsetting text)');
+$db->query('create table warehouse (item text, unit text, quantity text, kind text, type text, account text, timestamp text)');
+my @st = stat($dbfile);
+$gb::database_holder = {
+	server_time => &subs::rightNow(),
+	database    => $dbfile,
+	db          => $db,
+	dbh         => $db->dbh,
+	sql         => $sql,
+	pid         => $$,
+	dev         => $st[0],
+	ino         => $st[1],
+};
+my $now = ts(2026, 12, 2, 12, 0, 0);
+# email_test: one left, five drawn in the window - six days of stock.
+$db->query('insert into warehouse (item, unit, quantity, kind, type, account, timestamp) values (?,?,?,?,?,?,?)',
+	'email_test', 'each', '6', 'stock', 'purchase', '', $now - 5 * 86400000);
+$db->query('insert into warehouse (item, unit, quantity, kind, type, account, timestamp) values (?,?,?,?,?,?,?)',
+	'email_test', 'each', '-5', 'stock', 'usage', '', $now - 2 * 86400000);
+# email_tester: plenty left.
+$db->query('insert into warehouse (item, unit, quantity, kind, type, account, timestamp) values (?,?,?,?,?,?,?)',
+	'email_tester', 'each', '100', 'stock', 'purchase', '', $now - 5 * 86400000);
+$db->query('insert into warehouse (item, unit, quantity, kind, type, account, timestamp) values (?,?,?,?,?,?,?)',
+	'email_tester', 'each', '-5', 'stock', 'usage', '', $now - 2 * 86400000);
+# testing: empty, but no draw in the window - no pace to read.
+$db->query('insert into warehouse (item, unit, quantity, kind, type, account, timestamp) values (?,?,?,?,?,?,?)',
+	'testing', 'each', '0', 'stock', 'purchase', '', $now - 5 * 86400000);
+
+my $sweep = &subs::warehouse_low_stock($now);
+is($sweep->{'count'}, 1, 'the sweep finds the one drawn shelf that is low');
+is($sweep->{'items'}->[0]->{'item'}, 'email_test', 'it names the low item');
+is($sweep->{'items'}->[0]->{'state'}, 'low', 'its reading is low, not urgent');
+cmp_ok($sweep->{'items'}->[0]->{'days_left'}, '<', 7,
+	'its Days left is inside the Low stock days threshold');
+like($low->{'speech'}->($sweep, {}), qr/One item is running low: email_test\./,
+	'the spoken answer reads the sweep');
 
 done_testing();

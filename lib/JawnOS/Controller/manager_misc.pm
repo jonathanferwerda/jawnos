@@ -670,6 +670,17 @@ sub action_5502 {
 	$c->render(json => { item => $item, on_hand => $stock, packaging => $packaging, restock => $restock });
 }
 
+# GET /manager/warehouse/low
+# Every item the house draws whose Days left is inside its Low stock days - the
+# all-items answer to "what is running low?" the shelf's own reading, so the
+# sweep, the spoken answer and the Market's due test share one rule.
+sub action_5503 {
+	my $c = shift;
+	my $timestamp = $c->param('timestamp');
+	$timestamp = undef unless defined $timestamp && $timestamp =~ /^\d+$/;
+	$c->render(json => &subs::warehouse_low_stock($timestamp));
+}
+
 # GET /manager/editor
 sub action_7071 {
 	my $c = shift;

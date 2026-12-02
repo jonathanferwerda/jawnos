@@ -105,6 +105,41 @@ sub warehouse_expiry_sweep {
 	return $written;
 }
 
+# Every item on a shelf that is running low, read the way the appointment
+# panel's Days left and the shopping list's due test read it: an item counts
+# when its own Days left is inside its Low stock days (seven unless the item
+# sets them) and the house has drawn from it in the last thirty days - a shelf
+# with no pace to read is not running low. One rule for the sweep, the spoken
+# answer and the help, so they cannot drift apart.
+sub warehouse_low_stock {
+	my ($now) = @_;
+	$now = &subs::rightNow() unless defined $now;
+	my $rows = &subs::db_query(
+		"select distinct item from warehouse
+		  where item is not null and item != ''
+		    and coalesce(nullif(kind,''),'stock') = 'stock'
+		    and coalesce(type,'') != 'inventory' and coalesce(account,'') = ''
+		  order by item"
+	);
+	my @items;
+	foreach my $r ( @{ $rows ? $rows->hashes : [] } ) {
+		my $item = $r->{'item'};
+		next unless defined $item && length $item;
+		my $shelf = eval { &subs::stock_days_for($item, $now) };
+		next unless $shelf && ref $shelf->{'units'} eq 'ARRAY';
+		my @low = grep { ($_->{'out_30'} || 0) > 0 && ($_->{'stock_state'} || '') ne '' } @{ $shelf->{'units'} };
+		next unless @low;
+		my ($soonest) = sort { ($a->{'days_left'} // 0) <=> ($b->{'days_left'} // 0) } @low;
+		push @items, {
+			item      => $item,
+			days_left => $soonest->{'days_left'},
+			state     => $soonest->{'stock_state'},
+		};
+	}
+	@items = sort { ($a->{'days_left'} // 0) <=> ($b->{'days_left'} // 0) || $a->{'item'} cmp $b->{'item'} } @items;
+	return { count => scalar @items, items => \@items };
+}
+
 sub task_checker {
 	my $one_app = shift;
 	my $server_time = &subs::rightNow();

@@ -25,6 +25,7 @@ sub routes {
 	[5455, 'post', '/manager/warehouse/stock_in', 'action_5455'],
 	[5474, 'get', '/manager/warehouse/journal', 'action_5474'],
 	[5502, 'get', '/manager/warehouse/on_hand', 'action_5502'],
+	[5503, 'get', '/manager/warehouse/low', 'action_5503'],
 	[7071, 'get', '/manager/editor', 'action_7071'],
 	[18101, 'get', '/manager/app_section', 'action_18101'],
 	[7077, 'get', '/manager/magazine/neighbour_publish', 'action_7077'],

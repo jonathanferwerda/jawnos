@@ -436,6 +436,33 @@ push @gb::app_actions, (
 		},
 	},
 
+	{
+		app => 'warehouse', do => 'low', kind => 'read',
+		method => 'get', route => '/manager/warehouse/low',
+		params => {},
+		desc => 'list every item running low on stock',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			return 'I could not read the shelves.' unless keys %{$d};
+			my $count = defined $d->{'count'} ? $d->{'count'} + 0 : 0;
+			return 'Nothing is running low.' unless $count;
+			my @names;
+			foreach my $row ( @{ ref $d->{'items'} eq 'ARRAY' ? $d->{'items'} : [] } ) {
+				next unless ref $row eq 'HASH';
+				my $item = $row->{'item'} // '';
+				push @names, $item if length $item;
+			}
+			my @shown = @names > 3 ? @names[0 .. 2] : @names;
+			my $say = $count == 1 ? 'One item is running low' : $count . ' items are running low';
+			if (@shown) {
+				$say .= ': ' . join(', ', @shown);
+				$say .= ', and ' . ($count - scalar @shown) . ' more' if $count > scalar @shown;
+			}
+			return $say . '.';
+		},
+	},
+
 	# ---- Inventory -------------------------------------------------------
 	{
 		app => 'inventory', do => 'usage', kind => 'read',
