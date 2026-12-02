@@ -6,7 +6,7 @@
 > OS/session · Data & records · Devices & networks · Handheld · T-Deck · Shopping & warehouse ·
 > Platforms & multi-user · Coding nightly · Cross-cutting · OS backbones.
 
-The remaining plan, audited against the tree at **v0.1.2994** (2026-11-15). Done
+The remaining plan, audited against the tree at **v0.1.4263** (2026-12-02). Done
 work is marked so it is not redone; everything unmarked is still to do. Keep this
 in step as items land.
 
@@ -232,7 +232,8 @@ Still to do:
 - **WebUSB** — enable it (a MIDI keyboard is planned).
 - **Permissions** — the web app half reported `navigator.*` not working; verify
   geolocation/camera/mic/notifications grants in the WebView.
-- **Default apps** — Phone is settable; SMS needed adb (see Phone above).
+- **Default apps** — Phone is settable; SMS is requested through the app's
+  `ROLE_SMS` prompt from the Chat header (see Phone above).
 
 ## Desktop — `desktop/`
 

@@ -362,13 +362,13 @@ The bars can be moved, hidden or set to auto-hide, and the interface scales to t
 
 ## How it's built
 
-- **Backend:** Perl, using [Mojolicious::Lite](https://mojolicious.org) as the web framework.
-  `jawn` is the launcher — it runs `President.pl` in a PTY and restarts it if it dies — and
-  `President.pl` is the Mojolicious app that boots the servers, workers and sockets.
+- **Backend:** Perl, using [Mojolicious](https://mojolicious.org) as the web framework.
+  `jawn` is the launcher — it runs `perl/President.pl` in a PTY and restarts it if it dies — and
+  `perl/President.pl` is the Mojolicious app that boots the servers, workers and sockets.
 - **Data:** SQLite (via `Mojo::SQLite` / `SQL::Abstract`). Most internal message passing between
   processes is [Sereal](https://metacpan.org/pod/Sereal)-encoded over Unix sockets, and
   [Minion](https://metacpan.org/pod/Minion) carries the background jobs.
-- **Processes:** the app runs as a set of purpose-specific servers. `President.pl` starts a dock
+- **Processes:** the app runs as a set of purpose-specific servers. `perl/President.pl` starts a dock
   server, a WebSocket server, the main prefork server, an alarm worker, and the watch, teletype
   and music servers, each identified by `PURPOSE` and each loading the module that suits it. In
   development they run under Morbo for hot reloading; in production they run as prefork workers,
@@ -392,14 +392,18 @@ The bars can be moved, hidden or set to auto-hide, and the interface scales to t
 
 | Path | What it is |
 | --- | --- |
-| `jawn` | Launcher/supervisor — starts `President.pl` in a PTY and restarts it on crash |
-| `President.pl` | The Mojolicious app — boots the servers, workers and sockets |
-| `Manager.pl` | The main application: routes and the bulk of the features |
-| `gb.pl` | Global state shared across the app |
-| `subroutines.pl` | Shared helper library |
-| `Websocket.pl` | WebSocket server and live updates |
-| `Alarm.pl`, `Music.pl`, `teletype.pl`, `watch.pl`, `tunnel.pl`, `hooks.pl` | Feature modules (alarms, music, notes, terminals, smartwatch, the peer tunnel, device hooks) |
-| `help.pl` | The built-in guide's topic registry, served by the Help app |
+| `jawn` | Launcher/supervisor — starts `perl/President.pl` in a PTY and restarts it on crash |
+| `jawnos-desktop`, `jawnosctl`, `jawnos-bt-daemon` | The desktop app's launcher, CLI and Bluetooth LE bridge (implementation in `desktop/`) |
+| `perl/President.pl` | The Mojolicious app — boots the servers, workers and sockets |
+| `perl/Manager.pl` | The main application: routes and the bulk of the features |
+| `perl/gb.pl` | Global state shared across the app |
+| `perl/subroutines.pl` | Shared helper library |
+| `perl/Websocket.pl` | WebSocket server and live updates |
+| `perl/Alarm.pl`, `perl/Music.pl`, `perl/teletype.pl`, `perl/watch.pl`, `perl/tunnel.pl`, `perl/hooks.pl` | Feature modules (alarms, music, notes, terminals, smartwatch, the peer tunnel, device hooks) |
+| `perl/help.pl` | The built-in guide's topic registry, served by the Help app |
+| `lib/` | The application modules: `JawnOS.pm`, the Manager parts and their `AUTOLOAD` map, Controller route actions and the lazy `Domain/` helpers |
+| `engine/` | The Rust audio and video engine sources, built into `perl/audio/jawn-audio` and `perl/video/jawn-video` |
+| `installer/` | The Windows `Setup.exe` (Inno Setup 6) and the remote screen agent's installer |
 | `templates/` | Embedded-Perl page templates: pages at the top level plus per-feature folders (`apps/`, `folders/`, `store/`, `mail/`, `configure/`, `travel/`, `handbook/`, …) |
 | `public/` | Front-end JavaScript, CSS and images (including the icon sets in `public/icons/sets/`) |
 | `desktop/` | The Linux app: the Qt WebEngine desktop view and Browse window, the Qt control panel, the CLI and the BlueZ BLE bridge |
@@ -432,10 +436,11 @@ the do-it-yourself fallback.
 
 ## Installation
 
-The first run of `./jawn` drives the whole install: it gets missing dependencies, then opens a web
-wizard that writes `config.json` and builds you an encrypted database (see
-[First run](#first-run)). If you would rather install the dependencies yourself first, the
-per-platform instructions below will do it — the wizard still handles the config and database.
+The first run of `./jawn` drives the whole install: it gets missing dependencies, then seeds
+`config.json` and builds an encrypted database by default, printing the unlock code (set
+`JAWNOS_WIZARD=1` for the web wizard; see [First run](#first-run)). If you would rather install
+the dependencies yourself first, the per-platform instructions below will do it — setup still
+handles the config and database.
 
 To check (and optionally install) dependencies on their own:
 
@@ -446,6 +451,25 @@ perl scripts/jawnos_deps.pl --sh      # print the install commands as a shell sc
 perl scripts/jawnos_deps.pl --desktop # also check/install the desktop's Qt WebEngine view
                                       # and the colour emoji font Chat's SMS emoji need
 ```
+
+### What you can install today
+
+- **Docker (a server).** `docker compose up -d --build` builds and runs the
+  same tree as a headless house on <https://127.0.0.1:45545/>.
+- **The Linux desktop app.** `./desktop/install.sh` installs the app, CLI and
+  dashboard under `~/.local`; the three commands also run in place from a
+  checkout. The tree ships no prebuilt desktop package.
+- **The JawnOS OS image.** `desktop/mkosi/` is the image seed (Arch first,
+  Debian second): `perl scripts/mkosi_build.pl` builds one artefact that boots
+  as a live USB and installs to disk. The seed is in the tree; the built image
+  is published from jawnos.ca (dl.jawnos.ca).
+- **Windows.** `installer/windows/` builds a per-user
+  `JawnOS-<version>-Setup.exe` (Inno Setup 6) over a bundled Strawberry Perl
+  runtime. The current build carries a **self-signed test signature**
+  (`CN=JawnOS Test Signing`), so Windows reports an untrusted publisher; a
+  CA-issued certificate is still to come.
+- **MSI.** Owner-reported and under test only. No MSI is released; the platform
+  roadmap keeps it as an optional managed-deployment path.
 
 ### Docker (a server)
 
@@ -516,7 +540,7 @@ adb shell settings put global max_phantom_processes 2147483647
 ```
 cd jawnos
 
-chmod +x jawn President.pl
+chmod +x jawn
 
 ./jawn
 ```
@@ -643,7 +667,7 @@ sudo cpanm --notest --force Mojolicious::Lite \
 From the `jawnos` directory:
 
 ```
-chmod +x jawn President.pl
+chmod +x jawn
 ./jawn
 ```
 
@@ -656,20 +680,25 @@ On the first run — or any time `config.json` is missing — JawnOS walks you t
    where OpenSSL is older), falling back to scrypt and then PBKDF2 only when neither provider is
    present, and the share records the one it used. No libsodium or compiler is needed —
    the Ed25519 → X25519 conversion is plain Perl on top of CryptX.
-2. **`config.json`.** A web wizard opens at <http://127.0.0.1:3210/wizard> where you fill in your
-   name, device, ports and media folders; it writes `config.json` for you. The
+2. **`config.json`.** By default the first run **seeds it without a browser**: it writes the
+   defaults (or the answers in `JAWNOS_NAME`, `JAWNOS_EMAIL`, `JAWNOS_DOMAIN`, `JAWNOS_LANGUAGE`,
+   `JAWNOS_ARCHIVE_DIR`, `JAWNOS_DEVICE` and `JAWNOS_THEME`) and carries on. Set
+   `JAWNOS_WIZARD=1` to open the web wizard at <http://127.0.0.1:3210/wizard> instead, where you
+   can fill in your name, device, ports and media folders. Either path writes `config.json`. The
    `signatorial` is a file that will not change — JawnOS reads it at start-up, hashes it and uses
-   it to encrypt cookies. Leave that field blank and the wizard generates one for you.
-3. **Database.** There is nothing to pick or move. The wizard builds the machine's one database,
-   `database/jawnos.db`, from the shipped factory seed (`database/initial.enc`) and shows you a
+   it to encrypt cookies; leave that field blank and the wizard generates one.
+3. **Database.** There is nothing to pick or move. Setup builds the machine's one database,
+   `database/jawnos.db`, from the shipped factory seed (`database/initial.enc`) and prints a
    numeric unlock code it generated. Write that code down — you type it at the gate screen to
    unlock JawnOS. The copy it seals into `database/backups/` is the app's own backup; `initial.enc`
    stays the factory template (regenerate it with `perl scripts/factory_seed.pl`).
 
-When setup finishes the wizard closes and JawnOS boots. Your browser opens at the gate with the
-new database listed; enter your unlock code to get in.
+When setup finishes JawnOS boots. Open the gate at
+`https://127.0.0.1:<working_port>/gate` with the new database listed and enter your unlock code to
+get in (the wizard path opens the browser for you; the seed path prints the code and paths).
 
-To re-run the wizard later, start with `./jawn --setup`. To run just the wizard:
+To re-run setup later, start with `./jawn --setup` (it seeds again by default;
+`JAWNOS_WIZARD=1 ./jawn --setup` opens the wizard). To run just the wizard:
 
 ```
 perl scripts/jawnos_setup.pl              # opens at http://127.0.0.1:3210/wizard
@@ -684,14 +713,14 @@ light and dark cuts, seventeen selectable icon sets, hover and long-press hints 
 interface, and an in-app guide that explains every topic. Development is continuous and the tree
 changes daily, so expect rough edges, particularly in the newest apps.
 
-Recent work has gone into the **Folders** file manager and the desk (tabs, Places, the Recycle
-Bin and desk shortcuts); into **Gallery** (albums, lazy grids and a full-screen viewer); into the
-money side (**Accounting** with its double-entry journal and bank reconciliation, **Crypto**
-wallets, and the Store's Register); into **People** and **Relational** (the signed house crest,
-construct crests and cross-house lookup); into **Handbook**, **Clock**, **Synth** and **Studio**;
-into the colour schemes, textures and corner radius that dress the desktop; and into the mesh's
-band-level sync repair. Voice and the wake word, the Guide and its agents, and the self-healing
-watch remain active areas.
+Recent work has gone into the **remote screen** (customer invites, an operator panel, and a
+TURN-capable agent); into **Music's video engine** (the Rust engine, hardware encode, 4K/8K
+quality tiers and the shared pedalboard in Studio); into **Accounting's** transactions (refunds,
+receipt and tax correction, and reconciliation); into **LoRa/LoRaWAN** messaging and the mesh
+broadcaster; into the **clothesline** and the desk; into the **Windows installer** and the
+platform seams behind it; into **CloudSync**, provider balances and Ollama model management; and
+into the test and landing gates. Voice and the wake word, the Guide and its agents, and the
+self-healing watch remain active areas.
 
 ## License
 

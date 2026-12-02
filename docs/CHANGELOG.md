@@ -3,8 +3,1715 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-02
+
+- v0.1.4263 - clothesline: let the head show the next two routines
+- v0.1.4262 - clothesline: record pill opens, and fix the anchor and due edge cases
+- v0.1.4261 - qa: load Harness at run time so the push guard compiles the runner
+- qa: commit the headless refund fixture test
+- v0.1.4260 - remote desktop: a live session is a desktop-subtype appointment
+- v0.1.4259 - accounting: backfill the transaction source_uuid on old purchase rows
+- v0.1.4258 - music video: add explicit 4K/8K quality tiers
+- v0.1.4257 - transaction: net refunds in the statements and keep the original
+- v0.1.4256 - ledger: count only money moves; refresh a corrected app label
+- v0.1.4255 - music video: idle the engine when a reload restores a paused video
+- v0.1.4254 - transaction: add a refund type that works both ways
+- v0.1.4253 - AGENTS: keep the map under its budget
+- restart: record a fresh master boot and a master reload
+- v0.1.4252 - music video: stream 1080p at level 4.0 with a matching bitrate
+- v0.1.4251 - transaction: a receipt keeps its printed total as the correction base
+- v0.1.4250 - music video: keep a paused engine video paused across a reload
+- v0.1.4249 - music video: start engine-only files, idle on pause, sync after replans, cap the source rate
+- v0.1.4248 - transaction: a receipt or draft restore keeps its total as the tax base
+- v0.1.4247 - peers: refresh the hub mirror roster on the signed handshake
+- v0.1.4246 - transaction: a hand-typed tax uses the figure set last as its base
+- v0.1.4245 - windows: reload the pile under the clothesline, not over it
+- v0.1.4244 - transaction: settle a keypad-typed figure on blur and before Save
+- v0.1.4243 - tools: prune the shared cargo cache on the nightly
+- v0.1.4242 - tests: the release gate runs the nightly hardware tests
+- v0.1.4241 - music: resume engine video on reload and let pedals start the engine
+- v0.1.4240 - transaction: total-then-tax, a synced draft, and tax on by default
+- v0.1.4239 - tests: nightly Rust gate, picker commit gate, crew test tool
+- v0.1.4238 - tests: keep the engine target groups honest
+- v0.1.4237 - tests: run the pure engine targets and voice crates in parallel
+- v0.1.4236 - video: blend modes, perspective pinning and a silent-source speed stage
+- v0.1.4235 - tests: reuse a cargo target cache and cap cargo jobs
+- v0.1.4234 - video: a full pedalboard catalogue that never re-times a frame
+- v0.1.4233 - tests: split the slow locator, audio, audit and engine-build files
+- v0.1.4232 - remote access: send the confirm request as a JSON object
+- v0.1.4231 - video engine: a faster cartoon pass, a stream-size plan cap, and a visible hwaccel status
+- v0.1.4230 - switch client: name the failed call and its error code
+- v0.1.4229 - remote desktop protocol: status is v1 with the live relay validation outstanding
+- v0.1.4228 - windows: take the top line from the measured bar, not a printer reserve
+- v0.1.4227 - music video: live replan, hardware encode, seek by second, scroll guard, opt-in embed
+- v0.1.4226 - remote agent: conformance selftest and TURN certificate pinning
+
+## 2026-12-01
+
+- v0.1.4225 - remote agent: fetch the session a spent code names
+- v0.1.4224 - music video: sepia, black and white, colourize; pump fallback keeps enhancement; stomp polish
+- v0.1.4223 - remote access: the operator's generate/pending/confirm panel
+- v0.1.4222 - peers: the Dingaling places an unnamed caller by its roster address again
+- v0.1.4221 - music video: working geometry, colour pedals, remaster; Studio mirrors it as stomp boxes
+- v0.1.4220 - remote screen: name the House address the customer types
+- help: retire the stale Local Video Engine control
+- v0.1.4219 - music video: picture tap, enhancement through the engine, pedalboard placement, remote FX
+- v0.1.4218 - music video: more containers, overlay transport, Web Audio and the pedalboard
+- v0.1.4217 - music video: keep the engine-only file off the parked element
+- v0.1.4216 - music: draw the Audio drawer and keep the pointer with the chrome
+- v0.1.4215 - music video: choose the browser by the whole file and the engine by the container
+- v0.1.4214 - music video: carry the engine audio and make the overlay primary
+- v0.1.4213 - music: keep the theatre chrome while the pointer is over it
+- v0.1.4212 - music video: probe the source and run the engine only when the browser cannot
+- v0.1.4211 - remote screen: revoke the one-use pass after the handshake
+- v0.1.4210 - music video: release the engine clock hold, fix sealed/audio typing, bound posters
+- v0.1.4209 - ai: carry the house Ollama-source choice on the balance reading
+- v0.1.4208 - ai: show a provider's last known balance when a read fails
+- v0.1.4207 - remote-agent: text clipboard, local-input yield, and a chosen pass lifetime
+- remote screen: customer invite, launcher, and agent-only installer
+- remote-agent: ask before sharing the screen, and give the customer a Stop
+- v0.1.4206 - notifications: a verified peer is placed by its signatorial, not its address
+- v0.1.4205 - ai: one house-wide balance reading, elected by the Crew
+- v0.1.4204 - security: allowlist the stable-ip reachability probe's signed fallback
+- v0.1.4203 - windows: keep the window store when the desktop's session label is empty
+- v0.1.4202 - windows: reserve the header inline and report the store's decisions
+- v0.1.4201 - music: keep every peer's quality cap visible in the Audio drawer
+- v0.1.4200 - lora: one mesh broadcaster, and the watch listens before it talks
+- v0.1.4199 - lorawan: one uplink per message, an honest ACK, and a saved session
+- v0.1.4198 - windows: read the stored predictions when the page is parsed, not at idle
+- v0.1.4197 - music: retry the MSE reveal and stop the fallback double-counting its border
+- v0.1.4196 - remote-agent: TURN over TCP and TLS
+- v0.1.4195 - music: hide the MSE overlay until its first frame; mirror the theatre dress
+- v0.1.4194 - crew: fan a job out to all able peers in parallel
+- v0.1.4193 - lora: make the 433 MHz raw mesh usable and stop duplicate filings
+- v0.1.4192 - music: hash a track's path as UTF-8 bytes
+- v0.1.4191 - windows: keep a prediction when a running appointment moves the room
+- v0.1.4190 - crew: uninstall Ollama cloud models from every machine with Ollama
+- v0.1.4189 - music: per-peer quality cap and automatic downgrade for the engine broadcast
+- v0.1.4188 - deck: catch up with the watch on now_me, WiFi push, and boot diagnostics
+- v0.1.4187 - crew: install Ollama cloud models on every machine with Ollama
+- v0.1.4186 - plat: add Ollama cloud models to the AI panel
+- v0.1.4185 - installer: copy firewall.ps1 into the install folder
+- installer: quote the firewall rule names for netsh
+- v0.1.4184 - windows: reserve the appointment header in a prediction
+- v0.1.4183 - ollama-cloud: call the cloud API directly with the house key
+- v0.1.4182 - video: retry a negative peer-port probe and name a failed source
+- v0.1.4181 - remote-agent: allocate a TURN relay for symmetric-NAT agents
+- v0.1.4180 - watch, deck: keep the radio awake for an OTA upload
+- v0.1.4179 - peer ip: correct a stored name on the live directory cycle
+- v0.1.4178 - peer ip: temporary diagnostic for the live name correction
+- v0.1.4177 - Intelligence Cost: remember the account and date the runway
+- v0.1.4176 - peer ip: never store a name in the ip column
+- v0.1.4175 - peer ip: keep one last-confirmed address per peer
+- v0.1.4174 - windows: refresh a prediction when an appointment is relayed or merged
+- v0.1.4173 - WebView2: stop mDNS hiding the viewer's host ICE; be honest about TURN
+
+## 2026-11-30
+
+- v0.1.4172 - backfill: move a restored house crest onto the 'all' row
+- v0.1.4171 - Intelligence Cost: read the Year window from the day rollup
+- v0.1.4170 - windows: index appointments never opened, with a three-way switch
+- v0.1.4169 - watch: show a notification on the clock, not a blocking box; fix Not
+- v0.1.4168 - Remote desktop: stop mDNS-hiding ICE in the Qt view; install the agent firewall rule
+- v0.1.4167 - misc folders: match the names locally in setting_grabber
+- misc folder settings stay local to the machine
+- v0.1.4166 - Intelligence Cost: Year window, All providers total, short pill labels
+- v0.1.4165 - crew: pin a peer model by the hostname the picker stores
+- v0.1.4164 - Plat AI: recognize deepseek-v4.1-flash, read role _fallback settings
+- v0.1.4163 - Ollama: give a :cloud model the 1M window, keep 32K local
+- v0.1.4162 - Music video seek: fire at seeking, dedup, and pre-spawn the encoder
+- v0.1.4161 - intelligence: read the Ollama cloud balance from its own row
+- v0.1.4160 - remote: a 60 s offer window and a switch-valid keepalive
+- v0.1.4159 - Music video relay: one pending frame per peer, not a drop every 33ms
+- v0.1.4158 - Music video seek: keep the encoder path cheap across an in-place seek
+- v0.1.4157 - Music MSE: anchor at the buffered start; skip the seek status poll
+- v0.1.4156 - Music MSE: anchor the picture to the stream start and seek in place
+- v0.1.4155 - remote: reach the switch with build_tx/start, not Mojo::UserAgent->request
+- v0.1.4154 - video: give addSourceBuffer the fMP4 MIME, not the bare codec
+- v0.1.4153 - remote: keep the switch room socket alive in a live session
+- v0.1.4152 - remote: live screen capture in the agent
+- v0.1.4151 - video: choose the engine or the pump for Music's remote picture
+- remote: classify the remote viewer routes under device
+- v0.1.4150 - remote: WebRTC data-channel transport for the viewer
+- v0.1.4149 - remote-agent: answer WebRTC offers and carry JRC1 over the data channel
+- v0.1.4148 - remote: the viewer broadcasts its offer
+- v0.1.4147 - remote: bind the protocol to a WebRTC data channel
+- v0.1.4146 - remote: the viewer's labels go through the house ui helper
+- remote: the viewer test finds qa/lib from the guard's temp file
+- remote: the House viewer and the switch rendezvous
+- v0.1.4145 - clothesline: find the next midnight without timelocal(day + 1)
+- editor, notes, phone: Ctrl+S saves the work in hand
+- v0.1.4144 - video phase 2: Music MSE over the engine fMP4
+- v0.1.4143 - Studio: make the panel taskbar a visibility switch
+- v0.1.4142 - start menu: keep every app in All apps alongside Recent
+- v0.1.4141 - studio, marker, ide: Ctrl+S saves, asking for a name when none is attached
+- v0.1.4140 - Studio: give the panel windows the desk's window effects
+- v0.1.4139 - windows: title-bar icon opens a window menu, with always on top
+- v0.1.4138 - video: spaces in the mixer seek function
+- v0.1.4136 - video phase 1: browser fallback and source recovery
+- v0.1.4135 - Intelligence: load only the pill a person opens
+- v0.1.4134 - covers: shared resolver in Store and Folders, and a video cover
+- v0.1.4133 - remote: a loopback viewer proves the agent's serve loop
+- v0.1.4132 - remote: protocol contract, the WGC selftest and the SendInput agent slice
+- v0.1.4131 - video: split MVID frames in the program relay
+- v0.1.4130 - video: offer Motion JPEG beside raw JVID for the broadcast
+- v0.1.4129 - video: carry the peer's ws_port through the source hello
+- v0.1.4128 - video: read ws_port even when Music.pl did not set the config
+- v0.1.4127 - video: put the remote receiver on the peer's ws worker
+- v0.1.4126 - video: keep a slow broadcast viewer and hear the peer sooner
+- v0.1.4125 - video: give broadcast clients a bounded write timeout
+- v0.1.4124 - video phase 8: reconnect the broadcast viewer and reach remote screens
+- v0.1.4123 - studio: correct the fader cap height and stack the scale behind it
+- v0.1.4122 - video phase 7: build video on restart and broadcast the program
+- v0.1.4121 - studio: make the ridged fader cap a little taller
+- v0.1.4120 - studio: draw the channel faders as ridged console caps
+- v0.1.4119 - webp: default the pull refresh on, and document the icon-set step
+- v0.1.4118 - video phase 6: record the engine program and rasterize overlay headlessly
+- v0.1.4117 - webp: opt-in pull-time refresh using content fingerprints
+- v0.1.4116 - studio: console fader taper and media import
+- v0.1.4115 - music: a seek drag owns the thumb and commits on release
+- v0.1.4114 - tests: t/93 reads the direct Store claim, not the retired derived case
+- v0.1.4113 - webp: serve a lossless sidecar for public PNGs on Accept
+- v0.1.4112 - web assets: time slow requests, gzip static files, cache by content
+- v0.1.4111 - video phase 5: server-side mixer and overlay composite
+
+## 2026-11-29
+
+- v0.1.4110 - video phase 4: recorded takes, video panel, FX, overlay and Marker
+- v0.1.4109 - intelligence: move the API balances from Sys to a Cost pill
+- v0.1.4108 - video phase 3: real sources, audio clock, geometry and timeline
+- v0.1.4107 - mail: keep the email row's warranty, record only the duration
+- v0.1.4106 - mail: measure the writing at the press, not after the SMTP round trip
+- v0.1.4105 - video phase 2: Studio preview over the engine and the master clock
+- v0.1.4104 - mail: a letter's timeline entry is its writing time, not the app warranty
+- v0.1.4103 - store: the built-in invoice letter does not depend on a store name
+- v0.1.4102 - store: a themed invoice letter and a self-filling invoice template
+- v0.1.4101 - video phase 1: stage atomically and restage on a pull
+- video phase 1: jawn-video command server
+- video phase 1: opt-in GStreamer source
+- video phase 1: ffmpeg subprocess source
+- video phase 1: pixel effect catalogue and loopback preview
+- v0.1.4100 - notifications: use the Parameters accessor that exists
+- v0.1.4099 - notifications: a read mark reaches every machine's bell
+- v0.1.4098 - store: cart handlers run once; close the cart from its button or Escape
+- v0.1.4097 - embedded: OTA reads the newest token and the board port; a device's reported address wins
+- v0.1.4096 - video-engine: phase 1 source/sink seam and first pure-Rust pieces
+- v0.1.4095 - watch: make an HTTP WiFi update survive the next boot
+- v0.1.4094 - remote control: local pointer and keyboard always win
+- v0.1.4093 - remote control: keep the dialling user agent alive
+- v0.1.4092 - studio: New song starts blank, and the configuration loses Channels
+- v0.1.4091 - remote control: send a whole frame to one backend process
+- v0.1.4090 - video-engine: phase 0 measurements and the backend decision
+- v0.1.4089 - remote control: trace input on both machines, and scale the pointer to the target screen
+- v0.1.4088 - studio: save mastering racks, name them at the top, and shorten Def
+- v0.1.4087 - delete app: the rows leave without the budget fork re-seeding the app
+- v0.1.4086 - remote control: pace input to the peer and acknowledge each batch
+- v0.1.4085 - studio: paint video stills and waveforms, add the Media sheet
+- v0.1.4084 - ui: a phone window is the glass at every UI zoom
+- v0.1.4083 - warranty: the App panel reads the house row, and late apps get one
+- v0.1.4082 - remote control: start the next address before the first gives up
+- v0.1.4081 - remote control: the tailnet is the dial's next address, not a simultaneous handshake
+- v0.1.4080 - studio: the Record count-in clicks on the engine too
+- v0.1.4078 - remote control: race the LAN and the tailnet, and keep the tailnet for HTTP
+- v0.1.4077 - studio: the engine is the only audio path, and a stomp never gaps
+- v0.1.4076 - remote control: one hello turns the socket on
+- v0.1.4075 - self: keep the hips default as a circumference
+- v0.1.4074 - studio: the drum kit sounds on the engine even with no transport
+- v0.1.4073 - self: measurements, wardrobe, appointment search and Now removal
+- v0.1.4072 - remote control: take the websocket Mojo actually hands you
+- v0.1.4071 - remote control: try the address the row last reached
+- v0.1.4070 - remote control: ask for hello after the upgrade
+- v0.1.4069 - remote control: trace the dial's connect and answer
+- v0.1.4068 - engine: a live transport param, so a stomp during playback has no gap
+- v0.1.4067 - studio: play on the engine takes the Listen's output
+- v0.1.4066 - remote control: dial the peer listener, not the manager port
+- v0.1.4065 - health: edit the body profile from the outline
+- v0.1.4064 - remote control: dial the manager port the signed route reaches
+- v0.1.4063 - remote control: dial in the worker that serves the page
+- v0.1.4062 - remote control: a dial watchdog and signing trace
+- v0.1.4061 - remote control: log the dial and the worker's decision
+- v0.1.4060 - remote control: hold the input socket in the websocket worker
+- v0.1.4059 - health: place any appointment on a body part, and dress the outline
+- v0.1.4058 - remote control: retry a control-socket dial that never answered
+- v0.1.4057 - remote control: send input over the manager socket from the first batch
+- v0.1.4056 - health: animate the History span and show private appointments
+- v0.1.4055 - remote control: the peer input socket rides the signed rail, and a tty worker finds the display
+- v0.1.4054 - voice: generated media is sealed with the house key
+
+## 2026-11-28
+
+- v0.1.4053 - studio: a track footswitch is a live engine parameter
+- v0.1.4052 - studio: native loop pedal
+- v0.1.4051 - studio: release a running Listen before a take
+- v0.1.4050 - health: keep experiences saved on the old limb zones
+- v0.1.4049 - studio: thirty-two engine tracks and several monitors at once
+- v0.1.4048 - health: a segmented body with hands, feet and 45 zones
+- v0.1.4047 - files: a missing media path is checked for its root, not its existence
+- v0.1.4046 - health: import Mojo::JSON in the page, and render it in a test
+- v0.1.4045 - files: a synced media row with no source is found on the house
+- v0.1.4044 - health: a locked body map app (Now, History, Designate)
+- v0.1.4043 - camera: a tile opens a larger view, and a failed thumb is not a black box
+- v0.1.4042 - configure: a forgotten roster row leaves a tombstone
+- v0.1.4041 - deps: xdotool is the X11 injector, and the report names the one in use
+- v0.1.4040 - voice: pass the topic id to the verb map
+- v0.1.4039 - voice: the Assistant scope may make media
+- v0.1.4038 - remote control: relative moves, a kept-alive socket and image clipboard
+- v0.1.4037 - sync: keep the lost-resident decision where it can be tested
+- v0.1.4036 - voice: speak the staged time on the house clock
+- v0.1.4035 - engine: sync a take's header every two seconds, not every beat
+- v0.1.4034 - sync: recover a tree that lost its scheduler
+- v0.1.4033 - engine: widen the hardware disk queue for multitrack
+- engine: a live patch replaces the boot plan error in status
+- audio: manage off rebuilds the card's nodes before handing it back
+- v0.1.4032 - voice: stage in words, a configurable card, and the Guide's media make
+- v0.1.4031 - remote control: restore the switch, the held modifiers and the wheel
+- v0.1.4030 - access: the login gate admits a signed peer
+- v0.1.4029 - voice: the appointment loop, communications by name, and the whole app surface
+- v0.1.4028 - relay: a refused relay also reaches the manager log
+- v0.1.4027 - studio: end a listen when the transport it rides stops
+- studio: let a listen ride a playing transport and stop only itself
+- studio: pin the bus take's patch, refresh the agent index
+- studio: lend the capture to a take while the house patch runs
+- studio: forward the capture offset and report a take's first_sample
+- studio: reserve every take name in a second
+- v0.1.4026 - relay: a gate or login page is a refusal, not a delivery
+- v0.1.4025 - access: a signed peer is not held to a resident's app scope
+- v0.1.4024 - voice: show the question and answer on the machine last touched
+- v0.1.4023 - studio: address insert knobs by the take's plan index
+- v0.1.4022 - voice: tell another machine what to do
+- v0.1.4021 - appointments: send the row before the house side effects
+- v0.1.4020 - studio: record sends on the engine and monitor the chosen track
+- v0.1.4019 - weather: the whole forecast and the archive
+- v0.1.4018 - voice: camera and window control in the funnel
+- v0.1.4017 - guide: the screen gets the watch's app, weather and history
+- v0.1.4016 - watch: the clip POST names its host and the watch's own address
+- v0.1.4014 - voice: history and visit answers, and the Guide's held-write card
+- v0.1.4013 - watch: the C library clock comes from the RTC chip before TLS
+- v0.1.4011 - watch: the clip POST gets the same connect deadline the busy listener needs
+- v0.1.4010 - voice: hold a spoken app write for the next yes
+- v0.1.4009 - watch: a late now_me cannot walk the clock back, and the WiFi POST is diagnosable
+- v0.1.4008 - appointments: a relayed row is a mirror, not a second press
+- v0.1.4007 - voice: the app-action bridge runs one declared app route
+- v0.1.4006 - appointments: a relayed row never starts a capture on a peer
+- v0.1.4005 - appointments: the writer hands each written row to the peers
+- v0.1.4004 - voice: funnel a spoken request to one help topic
+- v0.1.4003 - voice: the reply reaches the watch, and a spoken command acts now
+- v0.1.4002 - silence: a press settles the house from the row it wrote
+- v0.1.4001 - silence: the alarm pass reads the device's legacy Silence box
+- v0.1.4000 - watch: let a busy house answer the WiFi voice upload
+- v0.1.3999 - silence: a closed owner row ends the 15-minute sync hold
+- v0.1.3998 - voice: the watch's reply audio in small parts, and a truthful command reply
+- v0.1.3997 - watch: free the Com stream so the ship task can fall back to BLE
+- v0.1.3996 - voice: open the mic at the voice's end, not before it
+- v0.1.3995 - watch: collect the answer over WiFi when no bridge is there
+- v0.1.3994 - guide: give the rule verbs their Manager wrappers
+- v0.1.3993 - downloads: the app release names 0.118.379 (jawnos-app-1377-0.118.379.apk)
+- v0.1.3992 - voice: the mic is already listening when the person starts
+- v0.1.3991 - intelligence: move Guide rules and commands to a Rules pill
+- v0.1.3990 - watch: give the recorder the microphone, and stream Com over WiFi
+- watch: a teal ring for a Rec memo, and the recorder's path on the console
+- v0.1.3989 - ai: model pickers offer only providers this house can reach
+- v0.1.3987 - guide: let the Guide remember and follow behavioural rules
+- v0.1.3986 - voice: name each stage, refuse false successes, add chunked WiFi upload
+- v0.1.3985 - search: AI turns into a bottom conversation, with a Pen hand-off
+- v0.1.3984 - notes: bulk delete and a multi-category filter
+- v0.1.3983 - ai: model caches follow a changed list; QA says free trial
+- v0.1.3981 - ai: Alibaba lists only the models still on free trial
+- v0.1.3979 - loc: classify a wav as an asset
+- v0.1.3978 - voice: words land in the field as they are spoken
+- v0.1.3977 - downloads: the app release names 0.118.378 (jawnos-app-1376-0.118.378.apk)
+- v0.1.3976 - ai: model pickers open a provider accordion
+- v0.1.3975 - ai: add the Alibaba (Qwen) provider
+- v0.1.3974 - voice: keep the associate's interim words after a reply
+- v0.1.3973 - where: cut locator misses and audit tokens
+- v0.1.3972 - voice: the phone's recogniser fills the field as the person speaks
+- v0.1.3971 - voice: the warm piper survives the Python wheel
+- v0.1.3970 - voice: a warm piper for reply audio, and the phone's own voice
+- v0.1.3969 - search: choose the AI model and keep a conversation
+- v0.1.3968 - downloads: the app release names 0.118.377 (jawnos-app-1375-0.118.377.apk)
+
+## 2026-11-27
+
+- v0.1.3967 - voice: the piper ability reads its lists in list context
+- v0.1.3966 - voice: answer a WiFi clip at once, and speak on a machine without piper
+- v0.1.3965 - notifications: the read mark is the house's, and a relay names its machine
+- v0.1.3964 - search: the dock magnifier opens the Apps tab
+- v0.1.3963 - search: the dock magnifier loads the lazy Search chunk
+- v0.1.3962 - taskbar: a closed app pin's menu reads the bar's own pin, not the dock
+- v0.1.3961 - music: an encrypted file keeps its kind, and the picture keeps its enhancement
+- v0.1.3960 - music: a track keeps its id across a render, so the queue keeps its place
+- v0.1.3959 - taskbar: a pinned app's open window keeps its own context menu
+- v0.1.3958 - controllers: move a dropped game's upload off the request
+- v0.1.3957 - controllers: keep the upload request open for a slow transfer
+- v0.1.3956 - watch: stop WiFi before a real light sleep; add a boot diagnostics record
+- v0.1.3955 - controllers: drop a game on a controller and file it by system
+- v0.1.3954 - whisper: base is the local default, and the linker follows app data
+- v0.1.3952 - whisper: the warm server leaves the manager's terminal
+- Merge remote-tracking branch 'origin/main' into HEAD
+- v0.1.3950 - deps: the runtime marker leaves the extras alone
+- v0.1.3948 - deps: --only selects one optional app
+- v0.1.3946 - whisper: run the engine through the linker on the app runtime
+- v0.1.3944 - controllers: reach a peer's ROM card over ssh
+- v0.1.3944 - whisper: the file engine does not need the IVR's Python
+- v0.1.3943 - whisper: the phone/tablet transcribe locally
+- v0.1.3942 - transcription: whisper is the engine; sherpa is shelved
+- v0.1.3941 - transcription: local:sherpa is a service, and the sherpa build is version- and ABI-gated
+- v0.1.3940 - engine: jawn-asr keeps a take's first and last words
+- v0.1.3939 - docs: the transcription roadmap, for whoever picks this up next
+- v0.1.3938 - studio: keep Configure inside the window, and stop the sync list shrinking
+- v0.1.3937 - downloads: the app release names 0.118.376 (jawnos-app-1374-0.118.376.apk)
+- v0.1.3936 - dictation: the manager's note about the IME's recogniser is no longer true
+- v0.1.3935 - downloads: the app release names 0.118.375 (jawnos-app-1373-0.118.375.apk)
+- v0.1.3934 - engine: jawn-asr, a separate sherpa-onnx recogniser behind an off-by-default feature
+- v0.1.3933 - voice: a memo's transcript comes from the file, a command's from whichever arrives first
+- v0.1.3932 - studio: unique pedal tints, a move menu, and a tuckable Configure
+- v0.1.3931 - downloads: the app release names 0.118.374 (jawnos-app-1372-0.118.374.apk)
+- v0.1.3930 - engine: a pushed PCM source, so audio from BLE can be a microphone
+- v0.1.3929 - help: the keyboard and the Guide say who may hear them, and the associate follows the Guide
+- v0.1.3928 - dictation: the phone's own recogniser answers when the keyboard's or the Guide's role says so
+- v0.1.3927 - studio: draw every pedal in the theme body, and hide the knob hint on change
+- v0.1.3926 - ivr: the screened call names its transcription service, from Plat or the Phone pane
+- v0.1.3925 - watch: the file records 16 kHz when WiFi carries it, and the live stream stays 8 kHz
+- v0.1.3924 - voice: the installer checks the live reader, and the watch's capture rates are written down
+- v0.1.3923 - studio: a fixed lower-case stomp, and clockwise knobs
+- v0.1.3922 - transcription: a role per surface, and the phone recogniser as a client service
+- v0.1.3921 - studio: a drawn stomp plate, trackpad scroll, and saved-board names
+- v0.1.3920 - watch: the Bluetooth line sits beside the Wigi button and wraps
+- v0.1.3918 - help: a jawnosT label in a listed JavaScript file is a control
+- v0.1.3917 - studio: grow the board with the pedal size; tighten the track panel
+- v0.1.3916 - watch: Com is push-to-talk; Wigi moves to the Net page under BT
+- v0.1.3915 - whisper: a machine without the engine transcribes on a house peer
+- v0.1.3914 - studio: control a peer's pedalboard live
+- v0.1.3913 - studio: delete a saved pedalboard with a tombstone
+- v0.1.3912 - watch: Rec button files a note; spoken commands still run before the Guide
+
+## 2026-11-26
+
+- v0.1.3911 - studio: whole-window configure, pedal size, stomp artwork, live engine params, shared boards
+- v0.1.3910 - names: a person's own name change carries their app's history
+- v0.1.3909 - engine: count a refused OUT submit and keep its slot
+- v0.1.3907 - windows: record the first audio-tools build and install on VM200
+- v0.1.3906 - engine: report the monitor's own peak, and fix Auto settling without evidence
+- v0.1.3905 - studio: Auto finds the shortest monitor buffer this device holds
+- v0.1.3904 - power: a first charging read uses the resting estimate
+- v0.1.3902 - gou: a second jawn stands down, and the charging estimate rises
+- v0.1.3901 - windows: carry the VC++ runtime beside Piper
+- v0.1.3900 - studio: a monitor buffer picker beside Monitor through
+- v0.1.3899 - advertise_watching: draw each source once and only when it changes
+- v0.1.3898 - music: remember the remoted library across a reload and refresh the watched frame
+- v0.1.3897 - gou: the screen comes up even when X restarts once
+- v0.1.3896 - studio: the monitor picker reaches a track's Monitor, and remembers the choice
+- v0.1.3895 - windows: fetch the audio tools with curl.exe
+- v0.1.3894 - intelligence: spread evaluations across the week, month and clock, and remember the sort
+- v0.1.3893 - music: a remote library follows the controlled machine, and the controller advertises its picture
+- v0.1.3892 - gou: the card is mounted before the archive is read or written
+- v0.1.3891 - studio: a pedal re-arms the Configure Listen, not only a track's Monitor
+- v0.1.3890 - windows: bundle Piper and SoX, and the default voice
+- v0.1.3889 - studio: a USB monitor re-arms without losing the one that is playing
+- v0.1.3888 - music: one fullscreen control, a title that shrinks, and a library that stays remote
+- v0.1.3887 - audio: Windows hears the chime and the voice in the browser
+- v0.1.3886 - intelligence: keep the pills visible, make days a dropdown, sort evaluations
+- v0.1.3885 - gou: the eMMC boots JawnOS with a card in the slot
+- v0.1.3884 - audio: the monitor carries the master rack, and the picker re-reads the device
+- v0.1.3883 - music: clear the chrome on idle and keep a remote play's queue
+- v0.1.3882 - intelligence: read the ledger, list every evaluated app, and pick a balance currency
+- v0.1.3881 - music: remote controller previews and fullscreen follow the table
+- v0.1.3880 - studio: say why Direct USB is missing from the monitor picker
+- v0.1.3879 - studio: choose the monitor's path, and hear the master rack as a bypass
+- v0.1.3878 - intelligence: read weekdays back before rescheduling
+- v0.1.3877 - engine: the USB monitor runs the take's strip, its channel, and the master rack
+- v0.1.3876 - intelligence: render the window and save days with the cadence
+- v0.1.3875 - intelligence: change evaluation frequency from the app
+- intelligence: add token/spend app, external spend, Pen provider access
+- v0.1.3874 - music: tell peers when an archive rescan changes the listing
+- v0.1.3873 - downloads: the app release names 0.118.373 (jawnos-app-1371-0.118.373.apk)
+- v0.1.3872 - music: watch the archive drive and rescan on a real change
+- v0.1.3871 - routers: one card per gateway, matched by MAC or address
+- v0.1.3870 - docs: the 32 kHz monitor measured, and where the crackle comes from
+- v0.1.3869 - engine: resample the USB monitor to the endpoint's rate
+- v0.1.3868 - music: archive checks every hour
+- v0.1.3867 - sync: a refused router row fails the pull instead of being skipped
+- v0.1.3866 - start menu: the search reads Search, and the soft keyboard no longer closes it
+- v0.1.3865 - resume: a child resumes on its own after its parent ended
+- v0.1.3864 - music: archive media drift queues a rescan; periodic checks every 15 minutes
+- v0.1.3863 - start menu: the header search is the house search on every page
+- v0.1.3862 - sys: one unreadable table is a marked row, not a whole-panel 500
+- v0.1.3861 - engine: set and verify the USB playback rate before monitoring
+- v0.1.3860 - music: archives read a local manifest, revalidated by a media-aware digest
+- v0.1.3859 - start menu: a page with no catalogue searches the house like #search
+- v0.1.3858 - usual: a cheaper profile, the line in the press reply, and one choice per row
+- v0.1.3857 - start menu: the sheet hangs from its button's bar; search and Configure stay in the header
+- v0.1.3856 - sync: a carry stream's refused row does not fail the pull
+- v0.1.3855 - device and drums: a busy challenge, a moving carry stream, a quiet kit
+- v0.1.3854 - start menu: one labeled responsive panel, recents and a More menu
+- v0.1.3853 - docs: the PCM2902 rate sequence and the 32 kHz fallback
+- v0.1.3851 - docs: the direct USB path, its 32 kHz output, and the monitor lessons
+- v0.1.3849 - downloads: the app release names 0.118.372 (jawnos-app-1370-0.118.372.apk)
+- v0.1.3848 - engine: keep two OUT URBs in flight and measure the OUT cadence
+- v0.1.3847 - downloads: the app release names 0.118.371 (jawnos-app-1369-0.118.371.apk)
+- v0.1.3846 - engine: pace the USB monitor on one thread and trim at a high water
+- v0.1.3845 - downloads: the app release names 0.118.370 (jawnos-app-1368-0.118.370.apk)
+- v0.1.3844 - engine: sweep the USB monitor depth and measure the cable round trip
+- v0.1.3843 - studio: a table-sized board, track menu, strip buttons and clock
+- v0.1.3842 - downloads: the app release names 0.118.369 (jawnos-app-1367-0.118.369.apk)
+- v0.1.3841 - downloads: the app release names 0.118.368 (jawnos-app-1366-0.118.368.apk)
+- v0.1.3840 - downloads: the app release names 0.118.367 (jawnos-app-1365-0.118.367.apk)
+- v0.1.3839 - engine: the USB monitor is primed and shallow, and reports its runway
+- v0.1.3838 - downloads: the app release names 0.118.366 (jawnos-app-1364-0.118.366.apk)
+- v0.1.3837 - engine: direct-USB (usbfs) capture + monitor backend
+- v0.1.3836 - studio: an exact pitch shift from -24 to +24 on the engine and in the browser
+- v0.1.3835 - icons: the chosen set dresses notices, transport and the last hand-drawn tiles
+- v0.1.3834 - downloads: the app release names 0.118.365 (jawnos-app-1363-0.118.365.apk)
+- v0.1.3833 - help: a visible label is a control, in either quote style
+- studio: adopt an engine take into the song on save
+- v0.1.3832 - studio: a motif badge on each newer pedal's face
+- v0.1.3831 - downloads: the app release names 0.118.364 (jawnos-app-1362-0.118.364.apk)
+- v0.1.3830 - marker: draw an app's icon, and notices fall back to the bell
+- v0.1.3829 - downloads: the app release names 0.118.363 (jawnos-app-1361-0.118.363.apk)
+- v0.1.3828 - notifications: a rostered machine never rings the Dingaling
+- v0.1.3827 - tasks: pull a phone call's row now; write a scheduled stop
+- v0.1.3826 - studio: save an engine take into the song
+- v0.1.3825 - downloads: the app release names 0.118.362 (jawnos-app-1360-0.118.362.apk)
+- v0.1.3824 - tasks: repair the completions a stop row dropped
+- v0.1.3823 - notifications: row picture at 36px
+- v0.1.3822 - engine: ask for a 48-frame burst and a 4 ms buffer
+- v0.1.3821 - studio: Record takes the interface on the engine
+- v0.1.3820 - downloads: the app release names 0.118.362 (jawnos-app-1360-0.118.362.apk)
+- v0.1.3819 - notifications: icon centred beside the text, a little larger
+- v0.1.3818 - studio: record the first measured Oboe round trip on the tablet
+- v0.1.3817 - tasks: a completion writes its row, not a stop movement
+
+## 2026-11-25
+
+- v0.1.3816 - studio: hand-drawn faces for the ten newer pedals
+- v0.1.3815 - studio: the disk queue's slack is 48 KiB, not 256 KiB
+- v0.1.3814 - downloads: the app release names 0.118.361 (jawnos-app-1359-0.118.361.apk)
+- v0.1.3813 - studio: the disk queue is the measured loss, and the round-trip probe reaches the panel
+- v0.1.3812 - downloads: the app release names 0.118.361 (jawnos-app-1359-0.118.361.apk)
+- v0.1.3811 - db: the factory seed carries the current schema again
+- v0.1.3810 - usual: no writer falls back to the usual type
+- v0.1.3809 - gou: the archive card mounts by automount, so a pulled card returns
+- v0.1.3808 - studio: ten new pedals on both the engine and the browser
+- v0.1.3807 - studio: the channel pan is the last stage, after the pedals
+- v0.1.3806 - usual: make the usual parent a stop
+- v0.1.3805 - studio: knob defaults, inline pedalboard, saved boards, pan stage
+- v0.1.3804 - oboe: say how the native panel is reached
+- v0.1.3803 - oboe: the slice landed as 3801, not 3800
+- v0.1.3802 - usual: replay the learned appointment profile
+- v0.1.3801 - oboe: a plan-carrying take and the tone+delay fixture
+- v0.1.3800 - downloads: the app release names 0.118.360 (jawnos-app-1358-0.118.360.apk)
+- v0.1.3799 - oboe: report frames written and the overflow split
+- v0.1.3798 - studio: wire a new channel's empty In chain to the recorder
+- v0.1.3797 - downloads: the app release names 0.118.359 (jawnos-app-1357-0.118.359.apk)
+- v0.1.3796 - studio: keep bypassed pedals off the audio graph, add a pedal menu, and open Sync
+- v0.1.3795 - docs: record the first on-device Oboe gate
+- v0.1.3794 - studio: use baseLatency when outputLatency is not reported
+- v0.1.3793 - studio: do not shift the browser clock when a latency is unknown
+- v0.1.3792 - studio: one clock for the engine and the browser drum scheduler
+- v0.1.3791 - studio: zoom to 1/64 notes and lock the timeline to the playhead
+- v0.1.3790 - studio: give the drum players a feel you can hear
+- v0.1.3789 - studio: synth loops as editable note clips, a full Synth panel, and a piano roll
+- v0.1.3788 - sync: a whole-table row read resumes after the last merged batch
+- v0.1.3787 - studio: tile-scoped pedal actions and a Phaser pedal
+- v0.1.3786 - config: a changed config.json is read even with a warm cache
+- v0.1.3785 - studio: keep the drum chart on the metronome grid; Monitor off silences the take input
+- v0.1.3784 - studio: draw a take as it records on a two minute timeline
+- v0.1.3783 - engine: link the Android cdylib against libc++_shared
+- studio: export the Oboe backend contract for the phone page
+- v0.1.3782 - downloads: the app release names 0.118.358 (jawnos-app-1356-0.118.358.apk)
+- v0.1.3781 - studio: players and styles give the drum chart a drummer
+- v0.1.3780 - mapengine: whole-pixel canvas size stops wiping the radar map; no repaint at the zoom ceiling
+- v0.1.3779 - peers: reach a cookie-less controller, skip the USB gadget, list joined controllers
+- v0.1.3778 - downloads: the app release names 0.118.357 (jawnos-app-1355-0.118.357.apk)
+- v0.1.3777 - astronomy: backfill warranties on the sky's old measure rows
+- v0.1.3776 - downloads: the app release names 0.118.356 (jawnos-app-1354-0.118.356.apk)
+- v0.1.3775 - astronomy: date daily readings in the past and give them the house warranty
+- v0.1.3774 - downloads: the app release names 0.118.356 (jawnos-app-1354-0.118.356.apk)
+- v0.1.3773 - session warranty slides on use; paired devices keep a forever session
+- v0.1.3772 - downloads: the app release names 0.118.355 (jawnos-app-1353-0.118.355.apk)
+- v0.1.3771 - gou: set the OS time zone when the eMMC image is installed
+- v0.1.3770 - studio: log why a relayed Studio request is refused
+- v0.1.3769 - studio: sign the relay's GET query without an empty first pair
+- v0.1.3768 - studio: name the caller on a single-target relay
+- v0.1.3767 - studio: let the peer rail reach the Studio remote routes
+- v0.1.3766 - studio: stop the relay from stringifying its body params
+- v0.1.3765 - sync: name a Sereal protocol every puller can read
+- v0.1.3764 - studio: read the remote routes' numeric ok in the controller
+- v0.1.3763 - studio: add the optional Oboe phone capture backend
+- v0.1.3762 - studio: the monitor stream taps the house patch and survives a transport stop
+- v0.1.3761 - network: keep this machine's own LAN on the main table
+- peer: offer the listener by the port the row carries
+- v0.1.3760 - studio: the native panner reaches the engine plan, the take list and the help
+- docs: plan the Oboe engine slice (crate is not in the offline cache)
+- studio: make the stereo panner a native channel pan LFO
+- studio: stream the controlled machine's monitor to this tablet
+- studio: stream the table's monitor to the controller
+- v0.1.3759 - controller: readmit an older board and put tailscale in the image
+- v0.1.3758 - controller: make a joined board a direct hub peer with a tailnet key
+- v0.1.3757 - studio: the take list, help and index follow the new pedals
+- studio: browser-only mastering Learn on the master rack
+- studio: remote monitor picker and the target's arrangement on the controller
+- studio: tempo-synced time controls, tremolo, and a stereo panner
+- v0.1.3756 - sound: the Remote pill names whose hardware the device list is
+- v0.1.3754 - gou: adopt the house key at join so a controller can sync
+- v0.1.3753 - music: This machine's output, and hardware from the chosen Output
+- v0.1.3751 - music: the remote panel's sound pickers, and a chip glow that stays
+- v0.1.3750 - studio: the help keeps the master strip at the far right, and refresh the agent index
+- studio: wire the ten master bands to the engine path, and the help explains the mirror
+- docs: design mastering automation for the master
+- audio: the master EQ is a ten-band graphic, drawn as a rack
+- studio: remote-control UI for another machine's Studio
+- studio: server half of remote Studio control
+- studio: mirror the engine's pedal circuits in the browser
+- v0.1.3749 - sound: the remote device list re-reads while it is open
+- v0.1.3748 - music: choose a peer's hardware, keep its search and shape
+- v0.1.3746 - test: the engine's crate tests run one at a time under the suite
+- help: the Sound registry does not list aria-only Music labels as controls
+- audio: one solved fuzz curve, and the docs say so
+- audio: the browser mirrors the JH-2 and valve amp, and the pedal audit lands
+- audio: the core pedals model the RAT, DM-2, Dyna Comp and a real tone stack
+- audio: the equalizer is a Baxandall stack
+- audio: the limiter models the 1176 FET
+- audio: the reverb springs and plates model real tanks
+- audio: the flanger models the Electric Mistress
+- audio: the fuzz and the amp model the JH-2 and a valve stack
+- v0.1.3745 - music: a loopback row is never a remote output
+- v0.1.3744 - music: name the local library right, pick a peer's output, fullscreen it
+- v0.1.3743 - music: the phone's player bar keeps one row
+- v0.1.3741 - music: remote rows start in place and keep their history
+- v0.1.3739 - music: the fullscreen chrome stays gone
+- v0.1.3736 - docs: the P5 record names the 96/384 ALSA pair
+- v0.1.3735 - music: remote controls play the chosen track and keep their clock
+- v0.1.3733 - sound: a Remote pill carries the widget's Music controls
+- v0.1.3731 - controller: reset log names the caller's address and user agent
+- v0.1.3730 - music: the widget's peer volume no longer moves this machine
+- v0.1.3728 - music: a volume gesture in a peer's window starts from its bar
+
+## 2026-11-24
+
+- v0.1.3726 - music: the player bar sets the controlled machine's level
+- v0.1.3724 - music: the Sound widget sets a remote Music app's volume
+- v0.1.3722 - ws: a worker that served a page socket delivers its own pushes
+- v0.1.3720 - ws: a page that fell back to its origin returns to the listener
+- v0.1.3718 - music: a remote window mirrors the host list, selections and search
+- v0.1.3717 - music: the visualization is a list in a fullscreen player
+- v0.1.3716 - ws: only the websocket worker binds the push sockets
+- v0.1.3715 - studio: the drag clone rides the cursor, and a knob shows its value
+- v0.1.3714 - music: remote play on the console channel, and mirror the host view
+- v0.1.3713 - audio: a monitor that underruns queues the lead again
+- v0.1.3712 - studio: a pedal change on the monitored track re-arms the Listen
+- v0.1.3711 - sound: the device picker leaves out cards that cannot play
+- v0.1.3710 - audio: duplex ALSA runs 96/384, not 64/256
+- v0.1.3709 - music: remote-control another machine's Music app
+- v0.1.3708 - studio: channel cords on the engine, and ramped app faders
+- v0.1.3707 - music: bring the player bar back over the album artwork
+- v0.1.3705 - studio: engine app voices follow their channel strip
+- v0.1.3704 - desktop: a locked page is an answer, not a silent Manager
+- v0.1.3703 - music: restore the full-screen view after a reload
+- v0.1.3702 - studio: choose the engine voices or the browser's
+- v0.1.3701 - studio: the drum machine plays on the engine's clock
+- v0.1.3700 - audio: native synth and drum-machine crates for the engine
+- v0.1.3699 - audio: a player source carries Studio app PCM through the plan
+- v0.1.3698 - studio: live inputs follow the channel output; pin and picker UI
+- v0.1.3697 - mouse: keep the old event globals for an injected reader
+- v0.1.3696 - studio: take delete and bounce, panel pin, select/cut tools, Open dialog
+- v0.1.3695 - mouse: record the pointer natively, in the capture phase
+- v0.1.3694 - probe: a per-machine opt-in arms every browser on that device
+- tunnel: never replace an unreadable house key
+- v0.1.3693 - session: an unreadable vault does not evict a live session
+- v0.1.3692 - session: name a cookie the house cannot read
+- v0.1.3691 - session: name the check that sends a live session to the Gate
+- v0.1.3690 - music: let the seek preview follow the fullscreen, not the window frame
+- v0.1.3689 - audio: map the card's default-device helper in the domain loader
+- weather: read the nearest airport's METAR for the precipitation word
+- v0.1.3688 - audio: do not unmute a card output the person had switched off
+- v0.1.3687 - audio: hold the card's own mixer at unity, and assume no interface
+- v0.1.3686 - backup: show local and card storage use in Enc
+- v0.1.3685 - weather: read the precipitation word for rain and snow, not the temperature
+- v0.1.3684 - audio: name the ALSA card by id, not by the kernel's number
+- v0.1.3683 - backup: Enc retention tiers, card restore, offsite copy and monthly proof
+- v0.1.3682 - weather: start and stop the rain and snow apps on the reading; add a snowfall chart
+- v0.1.3681 - music: the Audio drawer closes after a window render
+- v0.1.3680 - roadmap: the Music app's remote listeners as an engine clock question
+- v0.1.3679 - astronomy: keep daily readings on the person's day and out of the upcoming list
+- v0.1.3678 - backup: tiered retention, compression and an archive-card copy
+- v0.1.3677 - weather: record a 24 h radar archive, a model rain forecast, a Plat Weather pill and a Radar tab; never draw an empty map
+- v0.1.3676 - audio: keep the mix across a crash the supervisor is about to retry
+- v0.1.3675 - audio: write the handover level the moment the output is listed
+- v0.1.3674 - audio: wait for the output a WirePlumber restart has not rebuilt yet
+- v0.1.3673 - qa: regenerate the nightly agent index for the new domain subs
+- audio: choose an ALSA card or a PipeWire profile from Sound
+- v0.1.3672 - windows: keep the press preview's pinned places current
+- v0.1.3671 - weather: accordion space alerts and a radar time slider
+- v0.1.3670 - docs: P2 passes on the UM2's Pro Audio profile
+- v0.1.3669 - weather: expire space alerts, chart rainfall and Kp, add a radar panel
+- v0.1.3668 - windows: fit a half to its own side, not the full desk
+- v0.1.3667 - docs: record the first P2 gate run and its two blockers
+- v0.1.3666 - audio: the gate reports the real peak and retries a busy socket
+- v0.1.3665 - studio: remember panel places and trim the drum grid on first open
+- v0.1.3664 - music: chapter cards preview their clip; restore the thumb video preview
+- v0.1.3663 - engine: an ALSA listen counts its blocks instead of a Result
+- v0.1.3662 - docs: the P2 gate's four-track help matches the UM2
+- v0.1.3661 - audio: a take can send one track into another
+- v0.1.3660 - tailnet: revive the app's tunnel when it says connected but has no TUN
+
+## 2026-11-23
+
+- gallery: painted demo media and theme scenes
+- gallery: give the phone a seeded home and map
+- gallery: capture the site's screenshots from the working hosts
+- v0.1.3659 - ticket: --host pins a ticket's origin
+- v0.1.3658 - firmware: bump the Pico to 0.1.2293
+- v0.1.3657 - studio: always keep a grabbable title bar
+- v0.1.3656 - ota: keep the Pico's watchdog fed through an upload, and report a close
+- v0.1.3655 - ota: send the Pico image as the body, not a retry-sensitive stream
+- v0.1.3654 - studio: say when the House patch fader re-patches
+- v0.1.3653 - studio: the input picker's House patch monitors, mutes and records the plan's sources
+- audio: a patch source carries its own gain, inserts and live footswitch
+- v0.1.3652 - firmware: bump the Pico to 0.1.2291
+- v0.1.3651 - studio: panel presets and shortcuts, a taller fader, and channel sends
+- v0.1.3650 - relay: log a manual delivery that reaches no peer
+- v0.1.3649 - embedded: keep the type-to-chip memory in the house settings
+- v0.1.3648 - sync: a peer that never finished a pull says so
+- v0.1.3647 - audio: record a running patch's bus as a take
+- v0.1.3646 - studio: the panels become interior windows and Studio can raise again
+- v0.1.3645 - embedded: return to the last device chosen for each type
+- v0.1.3644 - watch: a pushed network joins from cold, persists, and stays off the console
+- v0.1.3643 - handbook: open a device from Today and pair the embedded type with its chip
+- v0.1.3642 - music: the chapter row scrolls under the wheel, never the film
+- v0.1.3641 - watch: keep the panel's asleep state while a push joins
+- v0.1.3640 - handbook: keep Projects under Accounting when Devices joins Today
+- v0.1.3639 - handbook: list house relays on Today and switch them there
+- v0.1.3638 - watch: a BLE WiFi push ends the doze instead of waiting for a tap
+- v0.1.3637 - universal: keep the last real pointer through non-mouse events
+- v0.1.3636 - music: draw the chapter row and arm the theatre's idle hide
+- v0.1.3635 - music: a film's chapters above the player in the theatre and fullscreen
+- v0.1.3634 - power: make the low-battery guard's warning and shutdown adjustable
+- v0.1.3633 - embedded: every embedded device is 2.4 GHz only
+- v0.1.3632 - security: say whether the house is open on the Padlock view
+- v0.1.3631 - power: a guard switch on the Power page, and a computer guard
+- v0.1.3630 - embedded: a homebase is a LAN address, not Tailscale
+- v0.1.3629 - security: the phone page button navigates from the template
+- v0.1.3628 - security: the phone unlock page is a button and can open the house
+- v0.1.3627 - power: hold the Gou's charging gauge and guard a low battery
+- v0.1.3626 - security: the phone key can open the whole house
+- v0.1.3625 - security: an unlock redraws the view the person chose
+- v0.1.3624 - security: a refresh replaces the app body, not the window
+- v0.1.3623 - games: land on the shelf, and stop a controller suspending on idle
+- v0.1.3622 - embedded: repair a stale homebase, and carry Wi-Fi on Now Me
+- v0.1.3621 - Tarot: draw only on the card, and read its meaning from Info
+- v0.1.3620 - Space weather: a local magnetometer, and the audit's fixes
+- v0.1.3618 - Expand space weather: Dst, scales, alerts, forecast, solar indices, aurora, local field
+- v0.1.3617 - firmware: the deck uplink task survives and trusts only fresh pongs
+- v0.1.3616 - audio: a peer source reads with its own placement buffer
+- v0.1.3615 - Astronomy: local moon, space weather, and the wide evaluation
+- v0.1.3614 - tdeck: show the LoRa channel and last packet signal in the Radio tab
+- v0.1.3613 - sync: a bulk appointment stamp cannot overwrite ost
+- v0.1.3612 - tdeck: configurable raw LoRa and GPS, with CAD and a real 22 dBm
+- v0.1.3611 - recordings: save to this machine's own folder
+- v0.1.3610 - music: walk this machine's own media folders
+- v0.1.3609 - sync: a row batch may outlive 15s
+- v0.1.3608 - audio: the deck streams a live 16 kHz take
+- v0.1.3607 - sync: a peer's loopback NIC is not a route to it
+- v0.1.3606 - engine: keep every take frame when the clock offset is negative
+- v0.1.3605 - roadmap: defer the T-Deck as a recording source
+- v0.1.3604 - clothesline: key the curated day on the house clock, not the box UTC
+- v0.1.3603 - music: don't measure the list while the theatre hides it
+
+## 2026-11-22
+
+- v0.1.3602 - settings: a backfill stamp cannot move the 25k-row hour
+- v0.1.3601 - tasks: a stale page clock is not a task write time
+- v0.1.3600 - settings: only a born default may be healed by an older peer value
+- v0.1.3599 - sync: leave a machine-local trace of every pull decision
+- v0.1.3598 - silence: keep the mixer snapshot out of the boot wipe
+- v0.1.3597 - appointments: a stale page clock is not a write time
+- v0.1.3596 - sync: finish an appointment read by row count, not band
+- v0.1.3595 - sync: appointments localise by the hour too
+- v0.1.3594 - sync: settings localise by the hour, so one write stops re-reading the week
+- v0.1.3593 - roadmap: P4 closed out, gate unrun
+- v0.1.3592 - vacation: one machine owns presence, and away words survive a gone clip
+- presence: replay a learned remote while away
+- phone: an optional recorded away greeting
+- v0.1.3591 - roadmap: live capture hardware and the Sound latency control
+- v0.1.3590 - engine: a live capture is clocked by its source
+- v0.1.3589 - phone: an away greeting for the IVR
+- v0.1.3588 - vacation mode: shift task renewals and shade the calendar band
+- v0.1.3587 - engine: a live capture survives a long take
+- v0.1.3586 - sound: a peer's declared latency is editable
+- v0.1.3585 - vacation mode: house-wide detector, keep lists and held-notice review
+- v0.1.3584 - roadmap: P4's peer id, latency and live capture
+- v0.1.3583 - engine: a peer sends its live capture
+- v0.1.3582 - records: the appointment time repair can run on a phone
+- v0.1.3581 - engine: a peer's declared latency places it earlier
+- v0.1.3580 - vacation mode: opt-in 24h quiet-period detector on the Away card
+- v0.1.3579 - engine: more than one peer on the uplink
+- v0.1.3578 - vacation mode: away periods pause the pace, not the record
+- v0.1.3577 - records: put back the appointment times the incident re-stamped
+- v0.1.3576 - roadmap: P4's shorter buffer and delivered tail
+- v0.1.3575 - engine: the uplink reads a shorter placement buffer
+- v0.1.3574 - engine: a take's last block beats the deadline
+- v0.1.3573 - sync: a band the house already covers is not read back
+- v0.1.3572 - roadmap: P4's stable offset measured live
+- v0.1.3571 - engine: a take is stamped from the least-delayed pong
+- v0.1.3569 - roadmap: P4's placement buffer and the PipeWire quantum that caused the EIO
+- v0.1.3568 - audio: a pipewire engine asks for a block the server can keep
+- v0.1.3567 - engine: peer audio is placed where it was played
+- v0.1.3566 - music: lay out every mounted row so a lazy slice cannot jump
+- v0.1.3565 - records: unlink a backup's plaintext temp when shred is absent
+- v0.1.3564 - engine: a pong that outlives its cycle is still a measurement
+- v0.1.3563 - music: restore the list view, smooth lazy slices, keep the bar title
+- v0.1.3562 - engine: a retried WELCOME keeps the receiver, and a short take keeps drift 0
+- v0.1.3561 - tests: P4's own-ring peer, persistent counters, and a named patch failure
+- v0.1.3560 - engine: a failed patch names its target and the default sink
+- v0.1.3559 - sync: cluster the repair window by gaps, not one hour
+- v0.1.3558 - engine: uplink counters survive a session re-handshake
+- v0.1.3557 - engine: a peer source mixes from its own ring, not an interface channel
+- v0.1.3556 - sync: start the repair window at the incident burst
+- v0.1.3555 - sync: carry window events and add a settings time repair
+- v0.1.3554 - sync: refuse an unkeyed write and keep the live progress dot
+- v0.1.3553 - engine: the sender sends audio before it waits for the pong
+- v0.1.3551 - home plate: a cleared flag stays cleared, and the map keeps its controls in step
+- v0.1.3550 - engine: a deadline that fits a start gap, and a drift worth using
+- v0.1.3548 - engine: a retried HELLO keeps its session
+- v0.1.3546 - roadmap: P4's sender, the house's uplink, and the channel gap
+- v0.1.3545 - sound: the house can receive a peer
+- v0.1.3544 - engine: a peer sends its take on the master's clock
+- v0.1.3542 - roadmap: P4's master uplink and P3's shared tag and deadline
+- v0.1.3541 - pipedream: random boards, animated flow, and levels that grow
+- v0.1.3540 - engine: a peer's input is a patch source on the master
+- v0.1.3538 - engine: one tag for both transports, and a deadline for a lost tail
+- v0.1.3536 - engine: a restarted clock master no longer ends the peer's run
+- v0.1.3534 - roadmap: P3's session has a lease and the bearer carries audio
+- v0.1.3532 - engine: a clock session has a lease and a peer handshakes again
+- v0.1.3531 - engine: P3's audio bearer, authenticated PCM with a jitter buffer
+- v0.1.3529 - home plate: a ground of None still draws the house map
+- v0.1.3527 - engine: an authenticated clock session, never an open port
+- v0.1.3526 - home plate: a second init waits for the basemap chunk
+- v0.1.3524 - home plate: load the travel basemap before the map draws
+- v0.1.3522 - sync: the kick drops a short brake, not a deliberate hold
+
+## 2026-11-21
+
+- v0.1.3520 - engine: a clock probe can wait for a Wi-Fi LAN and fit the whole run
+- v0.1.3518 - home plate: give the map the house vector basemap loader
+- v0.1.3516 - windows: an upgrade stops the desktop shell before replacing it
+- v0.1.3515 - home plate: the backfill writes the row it read, not every settings row
+- v0.1.3514 - engine: a clock-only UDP probe and offset/drift estimator for P3
+- v0.1.3513 - home plate: draw the ground instead of typing a radius
+- v0.1.3512 - studio: settle the clip's first click in the playback gate
+- v0.1.3511 - studio: report the take's peak and let the gate note a short click count
+- v0.1.3510 - studio: let the P2 gate run four tracks on one input
+- v0.1.3509 - studio: monitor a take beside the engine transport, bounce the mix, and gate P2
+- v0.1.3508 - windows: keep public predictions in a private place; stop a stale header
+- v0.1.3507 - clothesline: the rail's press opens a window on the desk again
+- v0.1.3506 - studio: cache decoded transport takes and reach the master rack
+- v0.1.3505 - music: keep the window's row pitch stable on a mixed slice
+- v0.1.3504 - windows: a WebView2 desktop shell and tray, beside the Qt lane
+- v0.1.3503 - music: keep the slid-away chrome out of the focus order
+- v0.1.3502 - music: slide the theatre chrome instead of fading it
+- v0.1.3501 - studio: hear take edits on the engine transport
+- v0.1.3500 - Plat: offer OpenCode's free models and mark them free
+- v0.1.3499 - audio: raise the output after the default moves, so a restart does not burst
+- v0.1.3498 - Add OpenCode provider and show its Go allowance in API balances
+- v0.1.3497 - studio: engine take records beside the transport, retunes gain, counts in
+- v0.1.3496 - studio: transport takes play through their Out pedals and master rack
+- v0.1.3495 - studio: the engine renders the takes, not just the click
+- v0.1.3494 - studio: the engine owns the transport clock, the bar-phase click and the loop
+- v0.1.3493 - music: ask for the next batch of tracks two screens before the bottom
+- v0.1.3492 - studio: the engine generates the metronome click for an engine take
+- v0.1.3491 - music: a scroll window survives a non-ASCII track name
+- v0.1.3490 - music: drop the Max Files cap; the windowed library lists the whole queue
+- v0.1.3489 - music: window the library over a queue manifest; studio: paint only what is visible and keep the metronome ahead of a stall
+- v0.1.3488 - windows: the installer reads the probe's real exit code
+- v0.1.3486 - studio: draw the chain as stompboxes, and stop the monitor's feedback loop
+- v0.1.3485 - appointment theme: the press's own reply carries the new bundle
+- v0.1.3484 - music: make the location-roots folder list optional
+- v0.1.3483 - music: per-machine settings and local-first archive fallback
+- v0.1.3482 - studio: hear the interface in both ears, and add FX from one list
+- v0.1.3480 - manager: a close hook per app, and the four retainers it releases
+- v0.1.3479 - engine: take SIGTERM through the same clean stop as quit
+- v0.1.3477 - audio: hand the machine back at the person's level, after the engine lets go
+- v0.1.3476 - manager: ask the engine for layout once per poll, and take the attribute out of the delegated selector
+- v0.1.3475 - studio: draw the FX chain in the pedalboard, not the track panel
+- media: resolve a cached Music path to its archive copy
+- studio: keep the input/output selector inside the window
+- studio: a plan source tagged with this machine is local
+- media: serve the archive drive from /file_open and /play
+- v0.1.3474 - receipts: read the printed tax marker, remember item tax, reconcile the total
+- v0.1.3473 - audio: an idle engine makes no wakeups, and the block follows the plan
+
+## 2026-11-20
+
+- v0.1.3481 - controller: hide the desk's full-screen exit icon on standalone pages
+- v0.1.3478 - controller: a screen-off timeout in Configuration, a working Power page, Deepjawn by default
+- v0.1.3471 - stop: a stopped parent closes its default children on every peer
+- v0.1.3470 - windows: a scroll never draws the preview, not even for a frame
+- v0.1.3468 - windows: a scroll in the start menu is not a press
+- v0.1.3466 - docs: the roadmap's P5 intro and Â§9 match the engine that is in the tree
+- v0.1.3465 - audio: a routed input can name its own capture node
+- v0.1.3464 - audio: never let the engine play into the sink it captures
+- v0.1.3463 - transaction: Repeat last keeps its tax, and a new expense is net
+- v0.1.3462 - notifications: the recorded-payment window is arithmetic, not text
+- v0.1.3461 - sound: a wheel notch over a volume slider moves it
+- v0.1.3460 - stop: the twin window is arithmetic, not text
+- v0.1.3459 - desktop shell: destroy every page before the shared profile goes
+- v0.1.3458 - audio: never hand the engine a stranded system source
+- v0.1.3457 - desktop browse: one profile for the process so pages outlive it
+- v0.1.3456 - audio: take down an orphan engine, and a mix without its record
+- v0.1.3454 - ivr gateway: require an adapter, align the pane, carry the prompt gain
+- ivr engine gateway: carry the call's PCM over two FIFOs (4b-2)
+- v0.1.3453 - audio: keep the plan and picker pair out of the boot wipe
+- v0.1.3452 - IVR: the engine binds the gateway's inbound port (4b-2 keeps the PCM move)
+- v0.1.3451 - audio: one engine per socket, and no silent ALSA fallback
+- v0.1.3450 - audio: a duplex PipeWire plan keeps the system mix, and captures its inputs itself
+- v0.1.3449 - IVR: the engine gateway port contract (the Phase 4b handoff)
+- v0.1.3448 - audio: give the mix the level, the hardware sink unity
+- v0.1.3447 - audio: pace the system mix, and give the mix sink the person's level
+- v0.1.3446 - sound: the Apps pill follows open windows and scrolls
+- v0.1.3445 - audio: one `system` key, and a supervisor that follows the plan
+- v0.1.3444 - audio: own the machine's output on PipeWire too, and restart on every choice
+- v0.1.3443 - audio: engine-owned playback, Apps mixer, and a mode-aware manage rule
+- v0.1.3442 - stop: one press closes one session across the mesh
+- v0.1.3440 - downloads: the app release names 0.118.354 (jawnos-app-1352-0.118.354.apk)
+- v0.1.3439 - Flag gateways that share a Bluetooth name
+- v0.1.3438 - IVR: a backend seam and a truthful audio readiness signal
+- v0.1.3437 - downloads: the app release names 0.118.353 (jawnos-app-1351-0.118.353.apk)
+- v0.1.3436 - IVR: the transcript follows the gateway that answered
+- v0.1.3435 - downloads: the app release names 0.118.352 (jawnos-app-1350-0.118.352.apk)
+- v0.1.3434 - IVR: every candidate arms; the chosen gateway is routed
+- v0.1.3433 - audio: rebuild the staged engine when its source moves
+- v0.1.3432 - IVR: rank the gateways and advertise the ability
+- v0.1.3431 - audio: zero-xrun duplex monitor, system mix in takes and listens, handset source
+- v0.1.3430 - studio: monitor the chosen input, carry system audio, trim the transport and fader
+- v0.1.3429 - stop: a backdated press never closes a later session
+
+## 2026-11-19
+
+- v0.1.3428 - studio: a new track's strip joins the console before Master
+- v0.1.3427 - downloads: the app release names 0.118.351 (jawnos-app-1349-0.118.351.apk)
+- v0.1.3426 - release notes: the notification shows the sealed photo in memory
+- v0.1.3425 - notification: decrypt a sealed main image in memory for the large icon
+- v0.1.3424 - studio: draw recorded takes, toggle the shelf, dock where dropped, jacks together
+- v0.1.3423 - studio: rebuild the channel strip, drop the effect palette, and zoom the timeline
+- v0.1.3422 - downloads: the app release names 0.118.350 (jawnos-app-1348-0.118.350.apk)
+- v0.1.3421 - release notes: each appointment tile gets its own picture
+- v0.1.3420 - marker: no square around a stroke, and a pointer move that only moves the ring
+- v0.1.3419 - studio: Jtune is a rack pedal where the chain puts it
+- v0.1.3418 - downloads: the app release names 0.118.349 (jawnos-app-1347-0.118.349.apk)
+- v0.1.3417 - network: the DERP candidate keeps a .yaml suffix so configtest reads it
+- v0.1.3416 - keyboard: shift shows the capitals it types
+- v0.1.3415 - release notes: home tiles wear the notice's picture
+- v0.1.3414 - studio: drum loop library, drums as input, split effect chains, exports, widener and strip controls
+- v0.1.3413 - appointment stats: name the elapsed share in each period header
+- v0.1.3412 - network: choose the public DERP regions, and keep the relay in view
+- v0.1.3411 - crew: the peer advert routes ride the bare signed rail
+- v0.1.3410 - downloads: the app release names 0.118.347 (jawnos-app-1345-0.118.347.apk)
+- v0.1.3409 - release notes: home tiles badge the live notices
+- v0.1.3408 - marker: the show buttons and the brush ring sit above the board; the panel wears the desk's ink
+- v0.1.3407 - navigation: let the capture's error reach the runner's log
+- v0.1.3406 - downloads: the app release names 0.118.346 (jawnos-app-1344-0.118.346.apk)
+- v0.1.3405 - navigation: route the motion tail to Device2, and pin the place type
+- v0.1.3404 - release notes: the notification build is 1344
+- v0.1.3403 - studio: tune the selected chain, and put the track volume on the strip
+- v0.1.3402 - marker: wire Init to the size dialog, tool cursors, ring from the chosen size; drop dead session wait
+- marker: regenerate the agent index; drop a stray temp file
+- marker: a paper to draw on, rulers, a brush ring and a Gimp-shaped selection
+- marker: three-column shell, rulers, status bar, paper sizes (WIP)
+- v0.1.3401 - network: the public DERP relay is a Crew toggle any peer can press
+- v0.1.3400 - studio: hold the playhead while a take records
+- v0.1.3399 - downloads: the app release names 0.118.338 (jawnos-app-1336-0.118.338.apk)
+- v0.1.3398 - release notes: each app's notification stands on its own
+- v0.1.3397 - screen recording: the chosen window follows the press to the recorder
+- v0.1.3396 - studio: drum kits, beat velocity, timeline ruler and clip editing, track colours
+- studio: scaffold the drum-kit, velocity, ruler, split and track-colour hooks
+- v0.1.3395 - studio: frame the drawn pedals, make the stomp the switch, and tune with Jtune
+- v0.1.3394 - windows: a prediction wears the current theme, and a press on it waits
+- windows: reap shells written by another build
+- v0.1.3393 - studio: the per-track Monitor choice is saved with the song
+- v0.1.3392 - studio: remove the helper script from the monitor landing
+- v0.1.3391 - studio: monitor per track, and native engines never fall back
+- v0.1.3390 - sync: try the tailnet before a same-LAN address
+- v0.1.3389 - studio/desktop: a screen and window picker, and Marker/Music as channel inputs
+- v0.1.3388 - sync: keep the tailnet first and fall back to a live tunnel
+- v0.1.3387 - studio: the phone's monitor is its native stream
+- v0.1.3386 - downloads: the app release names 0.118.337 (jawnos-app-1335-0.118.337.apk)
+- v0.1.3385 - sync: trust a peer's loopback only while its tunnel is live
+- v0.1.3384 - studio: a footswitch on every pedal and theme-drawn pedals with real knobs
+- v0.1.3383 - desktop: screen capture in Browse, and a Studio screen plug that shares the screen
+- v0.1.3382 - silence: record when the snapshot was set and last checked
+- v0.1.3381 - silence: a stale snapshot stops commanding the mixer
+- v0.1.3380 - studio: name the channel's inputs, and let Monitor use the engine's Listen
+- v0.1.3379 - start menu: give Pipedream and Minesweeper their games icons
+- v0.1.3378 - sync: let the kick see a peer's failure while a pull is in flight
+- v0.1.3377 - studio: arm live input mid-take, and let Configure scroll
+- v0.1.3376 - studio: a take's monitor carries the live input, and a track names its input and width
+- v0.1.3375 - navigation: catch the start-menu button in core, not Travel's chunk
+- v0.1.3374 - timeline: hold a cached view to its own scope, not a fixed ten minutes
+- v0.1.3373 - clothesline: read the learned day, and paint the day's flow on the rail
+- v0.1.3371 - timeline: paint the last view before the first poll
+- v0.1.3370 - layout: load the canvas printers as one chunk after the core
+- v0.1.3369 - clothesline: the day closes at its wind-down, and the windows show their flow
+- v0.1.3368 - studio: a full-width track volume and a Monitor button
+- v0.1.3367 - twirl: one animation loop, centred board and textured tiles
+- v0.1.3366 - tasks: a tick under Open closes the row like a window
+- v0.1.3365 - games: add Pipedream and Minesweeper, and a recent-first 8-column launcher
+- v0.1.3364 - studio: panels fit their content, resize in width, and the rows below take the slack
+- v0.1.3363 - travel: keep the last few own places, and start a new leg sooner
+- v0.1.3362 - studio: Listen names the interface's inputs and uses the selected rack
+- v0.1.3361 - clothesline: close the day at its night, and read the window flow
+- v0.1.3360 - reload: wait for the build that will serve, not just an answer
+- v0.1.3359 - bundle: one core script instead of fourteen parser-blocking tags
+- v0.1.3358 - reset: return the header before the re-hang; keep the preview in private mode
+- windows: keep an appended window's shell, not only a settled one
+- v0.1.3357 - clothesline: the learned day drives the line, and windows record their flow
+- v0.1.3356 - studio: a drum machine and a key map
+- v0.1.3355 - windows: a sealed restorable shell, and a manager page without the whole house's colours
+- v0.1.3354 - travel: a trip changes hands when the carrier goes quiet
+- v0.1.3353 - clothesline: learn the day's rests and profiles, and read device liveness
+- v0.1.3352 - studio: the timeline keeps a track's row
+- v0.1.3351 - files: fetch on demand as a promise, not a forked child
+
+## 2026-11-18
+
+- v0.1.3350 - games: a play heartbeat closes the appointment when its window goes
+- v0.1.3349 - search: print the aka that matched after the app's name
+- v0.1.3348 - studio: the console leaves the timeline room
+- v0.1.3347 - studio: the drag cursor follows the set, not the system arrow
+- travel: one device files an activity, and the distance reads that device
+- v0.1.3346 - files: fetch on demand in a child, not in the request worker
+- v0.1.3345 - studio: the theme's colours, a real console, and panels that fit
+- v0.1.3344 - search: answer an app's akas, never a private one
+- v0.1.3343 - websockets: keep a closed session for a month, capped and indexed
+- v0.1.3342 - files: skip stale peers and remember a failed on-demand fetch
+- v0.1.3341 - video: never ask for a seek preview without a file address
+- v0.1.3340 - ui: a phone deck is six windows, and a re-cascade that changes nothing touches nothing
+- v0.1.3339 - cards: keep short play, anchor the drag ghost, size the tarot by CSS
+- v0.1.3338 - clothesline: read the wave from the day's order, not the clock
+- v0.1.3337 - appointments: a zero offset is not a clock time
+- app_ticket: scope the rotation's fallback write to its client
+- v0.1.3336 - ui: a window keeps its deck when its node is replaced
+- v0.1.3335 - clothesline: place the wave by when the last step finished, not its repeat count
+- v0.1.3334 - desktop/app_ticket: never trust or keep a refused ticket
+- v0.1.3333 - ui: a window lost its deck counted for nothing, so two windows shared a step
+- v0.1.3332 - studio: Jtune is the tuner, and the autotune is JawnPitch
+- v0.1.3331 - desktop: heal a rotated login ticket from the tree's .shots
+- v0.1.3330 - windows: a saved height cannot run off the bottom of the screen
+- v0.1.3329 - ui: a phone window lands at its own step in the deck
+- v0.1.3328 - gate/denial: keep the random page on the theme's side of the light line
+- v0.1.3327 - ui: a phone's cascade is a deck, and a walk stays in the deck it was made in
+- v0.1.3326 - travel world: a level horizon, a drag that grabs the scene, and a step on a double-tap
+- v0.1.3325 - ui: a press's reservation is where its window lands, and a search result pours out of itself
+- v0.1.3324 - travel world: the walk keeps its height, and the ground is painted from the archive
+- v0.1.3323 - studio: the pedals button, and a sheet that cannot fall off the window
+- v0.1.3322 - ui: one answer for the pile a window lands in, and a dark explosion on a dark desk
+- v0.1.3321 - cards: one-press modes, a card that fills the stage, play starts on touch
+- v0.1.3320 - ui: a full pile starts a new one, and a piled window is no longer squeezed
+- v0.1.3319 - studio: a dock that leaves the timeline, and lamps you can read
+- v0.1.3318 - ui: size the preview cache from a day's use, and cap the store at fifty megabytes
+- v0.1.3317 - studio: arrange gives the timeline the room
+- v0.1.3316 - ui: the preview cache holds a desk of apps, and remembers the least-used last
+- v0.1.3315 - ui: the preview holds until the window behind it is opaque
+- v0.1.3314 - studio: a DAW arrangement, a pedalboard that fits, and pedal lamps
+- v0.1.3313 - ui: the preview follows the view a window was closed on
+- v0.1.3312 - ui: the preview wears the desk's live theme, not the stylesheet's light one
+- v0.1.3311 - downloads: the app release names 0.118.336 (jawnos-app-1334-0.118.336.apk)
+- v0.1.3310 - ui: the preview is the app's own window, kept from the last open
+- v0.1.3309 - studio: the rack knobs drive the native engine
+- v0.1.3308 - build: stage the engine without stopping it
+- v0.1.3307 - transaction: a typed total leaves the subtotal in Amount, and the recent-input list follows its field
+- v0.1.3306 - ui: the preview grows for as long as this desk takes to open a window
+- v0.1.3305 - docs: the mobile audio plan
+- studio: a per-track rack, a mastering chain, and the shared effect contract
+- engine: the studio effect rack and the mastering chain
+- v0.1.3304 - sound: the section pills ask the desk's cursor token
+- ui: a window landing mid-growth retargets the growth's own end, not the box
+- v0.1.3303 - sound: the sections are pills, and the last one is remembered
+- v0.1.3302 - ui: the preview does not replay its tail, and a dragged pile leans as one sheet
+- v0.1.3301 - tests: the splash test follows the additional board script
+- games: a fresh flash applies the OpenSSL compat at first boot
+- v0.1.3300 - sound: pick the engine's audio interface from the patchbay
+- v0.1.3299 - ui: the dock's row waits for the window to land, then animates in on a quiet frame
+- ui: a window's dock face loads quietly, and a launcher app is the whole glass
+- v0.1.3298 - docs: restore the lone-agent landing sentence the map test pins
+- packages: see and clear the private OpenSSL layer for RetroArch
+- games: stage the OpenSSL 4 RetroArch needs without replacing OpenSSL 3
+- v0.1.3297 - sound: the supervisor starts with jawn, and the sections get headers
+- v0.1.3296 - studio audio: boot restore, machine attribution, and live faders
+- v0.1.3295 - land: the hook refuses an unmarked push to main, and the warden names its trunk
+- v0.1.3294 - ui: close reorients the pile at once, the preview never freezes, and widget panels unfold
+- v0.1.3293 - games: the launch log belongs to the person
+- v0.1.3291 - clock: the phone broadcast names the user it runs as, so the ring is delivered
+- v0.1.3290 - downloads: the app release names 0.118.334 (jawnos-app-1332-0.118.334.apk)
+- v0.1.3289 - games: an offline house cannot hold a local launch
+- v0.1.3287 - ui: shorter closes, one unfold per open, and a dock that moves its faces
+- v0.1.3285 - dock: a see-through bottom dock no longer holds the foot of a window
+- v0.1.3284 - studio audio: live monitoring, a packing layout, and a build that keeps ALSA
+- v0.1.3283 - power: a speed-limit stepper in the taskbar panel, so Performance keeps a custom cap
+- v0.1.3282 - theme: a live change repaints the desk canvas, and the wallpaper reads the theme
+- v0.1.3281 - windows: a half snap answers the edge, not a tenth of the desk
+- v0.1.3280 - help review: give the model real lines, not a literal backslash-n
+- v0.1.3279 - power: watch the cable every ten seconds, and let the panel's Performance lift the cap
+- v0.1.3278 - studio audio: where the guitar stands, and what the grid was meant to be
+- v0.1.3277 - window emerge: the preview waits for its own click before taking the pointer
+
+## 2026-11-17
+
+- v0.1.3276 - windows: a half snap grows from the drop, and a preview outlives a slow app
+- v0.1.3275 - window full screen: a button beside the pin, and a corner way back
+- v0.1.3274 - shell: the start menu unfolds, and a top bar never covers the clothesline
+- v0.1.3273 - window effects: minimize into the tile, and a close that plays
+- v0.1.3272 - budget notifications: name a crossing by its calendar period, so every device agrees
+- v0.1.3271 - window effects: the jiggle belongs to the control, not to every press
+- v0.1.3270 - studio: the panels grid, drag both ways, and a maximise that covers the desk
+- v0.1.3269 - window emerge: answer an already-open press with a raise and a jiggle
+- v0.1.3268 - window emerge: guard open presses, anchor places, step the phone pile
+- v0.1.3267 - studio: measured overdubs, per-file monitor strips, and a layout that fits
+- v0.1.3266 - games: play sessions carry a warranty, and the culler only expires a real one
+- v0.1.3265 - window emerge: dark-tint the preview bar and map every launcher
+- v0.1.3264 - games: let a peer read the shelf and ask for one game
+- v0.1.3263 - window emerge: match the real chrome and tighten the prediction
+- v0.1.3262 - controllers: the join reads the token's payload, so a token actually redeems
+- v0.1.3261 - games: the shelf draws the rest of the house, and Get copies one game over
+- v0.1.3260 - studio audio: the kill-tree race, overdub, and an adopted engine it can vouch for
+- v0.1.3259 - files: keep a record's file on demand, and give the space back when the disk fills
+- v0.1.3258 - qa: frames - measure the drag with the app's own spring
+- v0.1.3257 - start menu: let the maker be called without the games rows
+- v0.1.3256 - studio audio: the panel, adoption, and playback through the strips
+- v0.1.3255 - games: the controller map draws the two pads side by side, and a stick can be assigned
+- v0.1.3254 - windows: preview the window at the press and settle the clothesline snap
+- v0.1.3253 - start menu: hand the template its device, so the JSON route can render
+- v0.1.3252 - qa: frames - a hidden window is not the real view, so say so
+- v0.1.3251 - controllers: the flash writes the newest staged image, not a deleted name
+- v0.1.3250 - studio audio: N inputs, an armed chain over the socket, and a supervisor
+- v0.1.3249 - qa: frames - say what page was measured, and never echo the ticket
+- v0.1.3248 - qa: frames - let a real page settle before sampling it
+- v0.1.3247 - qa: frames - the view's smoothness as a measurement, not an impression
+- v0.1.3246 - gou: first boot survives an empty token, and a controller does not gate itself
+- v0.1.3245 - windows: a window pours out, drags like cloth, and effects have a level
+- v0.1.3244 - landing units: pin the suite job count at six
+- v0.1.3243 - landing: use a core-aware suite job count
+- v0.1.3242 - studio audio: two tracks from the interface, the reverb, and live knobs
+- v0.1.3241 - desktop: sign back in when the Gate appears mid-run
+- v0.1.3240 - games: run a DOS game on the handheld and in the browser
+- trunk: main's lone roadmap commit rejoins, and the newer document wins
+- v0.1.3239 - windows: show the half before the drop and keep it under the pointer
+- v0.1.3238 - suite: the lander names the failing test file and line
+- v0.1.3237 - windows: give the desk back its old compositor manners
+- v0.1.3236 - studio audio: the pedalboard reaches the engine, and the manager can arm a take
+- v0.1.3235 - windows: half mode keeps the desk's half and gives back the old size
+- v0.1.3234 - tests: do not race the guard's own probe on the socket
+- v0.1.3233 - engine: takes land on a disk thread, and the manager can arm one
+- v0.1.3232 - engine: record a take to a WAV, and the floor under the round trip
+- v0.1.3231 - studio audio: the interface measures 2.7 ms, PipeWire 52
+- v0.1.3230 - t/335: stand on FindBin, not the guard's missing @INC
+- v0.1.3229 - studio audio: pick a backend, and measure the round trip with the cable
+- v0.1.3228 - loc: count Rust, and give Cargo's files a category
+- studio audio: measure the interface, report the browser, elect a master
+- engine: the P1 skeleton, a build seam and a suite that runs it
+- studio audio: a roadmap for a native engine and the house patchbay
+- v0.1.3227 - qa: reap headless browsers whose CDP launcher died
+- v0.1.3226 - autoscale: retire an orphaned supervisor and never grow a pool of zero
+- v0.1.3225 - let docs-only landings skip the suite
+- v0.1.3225 - studio audio: a roadmap for a native low-latency engine
+- v0.1.3224 - localstorage: the debrief stops carrying bare indices
+- v0.1.3223 - notifications: chime picker also takes device types, controller included
+- v0.1.3222 - windows: the desk poll stops rebuilding an idle taskbar
+- v0.1.3221 - notifications: appointments as accordions, listed from every device, with a per-app choice of chime machines
+- v0.1.3220 - budget notifications: a moving reading rewrites its card, and the app gains per-app pickers and an Appointments view
+- v0.1.3219 - clock: an unanswered alarm stops after five minutes
+- v0.1.3218 - downloads: the app release names 0.118.333 (jawnos-app-1331-0.118.333.apk)
+- v0.1.3217 - clothesline: a step started again keeps its pill in a curated head
+- v0.1.3216 - clothesline: a curated day advances, and the line is the House's
+- v0.1.3215 - clock: the alarm keeps its face until it is answered, and a snooze is visible in the Clock
+- v0.1.3214 - tls: the main listener serves the house-CA leaf when fullchain is the bootstrap pair
+- v0.1.3213 - downloads: the app release names 0.118.332 (jawnos-app-1330-0.118.332.apk)
+- v0.1.3210 - clothesline: an even choice between routines goes by the day's own flow
+- v0.1.3209 - clothesline: a run-up step in the habit's own routine can win
+- v0.1.3208 - clothesline: a habit's routine is decided by the hour, and an even choice by the day's reach
+- v0.1.3207 - clothesline: a habit in the hour before a routine leads into it
+- v0.1.3206 - clothesline: a habit sits beside the hour it happens, not at the end of the order
+- v0.1.3205 - ws: drop the gallery_images handler the server stopped sending
+- v0.1.3204 - appointments: every row says what started it, and the line keeps to the person's own steps
+- v0.1.3203 - ws: one relay socket for every app, and a path both halves share
+- v0.1.3202 - clothesline: a routine is named for the hour most of its pills happen
+- v0.1.3201 - clothesline: the day in its own order, a routine picker, and the habits it missed
+- v0.1.3200 - travel: the install button asks the desk for its pointer
+- v0.1.3199 - travel: the missing-library note installs it
+- v0.1.3198 - clothesline: the week drawn as routines, a typed find box, and the clock's wave
+- v0.1.3197 - texture: a material with no tile is answered, not built
+- v0.1.3196 - web: keep the refresh probe off until a developer asks for it
+- v0.1.3195 - doctor: the report says when a repair stopped early
+- v0.1.3194 - doctor: a salvaged table's rowid walk is bounded
+- v0.1.3193 - sync: send 2000-row batches, and give warehouse the mobile slot
+- v0.1.3192 - encode_json: finish the sweep, eight more bare calls
+- v0.1.3191 - ws: retire an app's listener without a shell or an undefined id
+- v0.1.3190 - alarm: announce a short start before its own stop
+- v0.1.3189 - clothesline: anticipatory settings, and the week's pills to curate
+- v0.1.3188 - duration: read the running session under the field
+- v0.1.3187 - locator audit: a miss the locator later answered is not a gap
+- v0.1.3186 - encode_json: a computed value keeps the keys after it
+- v0.1.3185 - ws: stop the retry storm and the teardown on every focus
+- v0.1.3184 - desktop: F5 and a tray item reload a wedged Manager view
+- v0.1.3183 - clothesline: a span answered as its two ends covers the hours between
+- v0.1.3182 - clothesline: a full minute list means the whole hour
+- v0.1.3180 - clothesline: read the Guide's answer as UTF-8, so another language works
+
+## 2026-11-16
+
+- v0.1.3212 - locator: the two clothesline predicates are mapped to the module that defines them
+- v0.1.3211 - clothesline: the privacy filter checks the steps the line offers, not two months of them
+- v0.1.3181 - vacuum and doctor: clean orphaned app data and repair real database damage
+- v0.1.3179 - configure: adopt keeps the timestamp and type it computes
+- v0.1.3178 - locator audit: survive a non-UTF-8 byte in the ledger
+- v0.1.3177 - ai: unwrap a hash-shaped answer, and let a span answer as its two ends
+- v0.1.3176 - sync: let the bookkeeping tables ride, not take the mobile slot
+- v0.1.3175 - downloads: the app release names 0.118.331 (jawnos-app-1329-0.118.331.apk)
+- v0.1.3174 - notifications: the phone gets the app and its moment
+- v0.1.3173 - configure: Vacuum clears records and keeps the app's configuration
+- configure: Vacuum and Delete app share one refusal for house apps and Permanent cards
+- v0.1.3172 - plat: an intelligence test for a model, and a phrase in any language
+- v0.1.3171 - locator: match a guessed name where the source spells the words apart
+- v0.1.3170 - downloads: the app release names 0.118.330 (jawnos-app-1328-0.118.330.apk)
+- v0.1.3169 - peer: give the TLS probe four seconds
+- v0.1.3168 - notifications: a press on a notice opens its appointment window
+- v0.1.3167 - locator: resolve the local agents by name, and keep flags out of the misses
+- v0.1.3166 - guide: tell an icon from a picture when dragged onto
+- v0.1.3165 - configure: adopt previews stream lazily instead of a broken thumb
+- v0.1.3164 - peer: name the refused peer, and re-login a row with no session
+- v0.1.3163 - clothesline: read the schedule list here, with a card per schedule
+- v0.1.3162 - configure: adopt scans once per folder and refuses an empty selection
+- v0.1.3161 - travel world: each texture asks a fresh URL
+- v0.1.3160 - peer: handshake without a stored cookie, and retry a failed probe
+- v0.1.3159 - clothesline: right-press menu, anticipatory say, and a schedule in words
+- v0.1.3158 - travel: a texture is fetched by a plain image, not a CORS loader
+- v0.1.3157 - settings: a new device's born defaults cannot overwrite the house
+- v0.1.3156 - sync: judge a stalled rail peer by peer, not house-wide
+- hooks: cache a resident's roles without assigning to stash()
+- v0.1.3155 - file_open: a picture is served as an image, inline
+- v0.1.3154 - travel world: a town you can see, on the ground you measured
+- v0.1.3153 - docs: the hat plan says what phase 0 now is
+- v0.1.3152 - firmware: phase 0 closes the loop
+- v0.1.3151 - travel world: a print is a print from both sides
+- v0.1.3150 - travel world: a county plate is a wash, not ground
+- v0.1.3149 - travel world: open looking a little down, through a thinner haze
+- v0.1.3148 - firmware: the hat hears its wake word
+- v0.1.3147 - travel world: the haze wears the sky's colour
+- v0.1.3146 - firmware: the hat speaks the house bridge envelope
+- v0.1.3145 - travel world: a sky, the land's own colours, and a start on the point
+- v0.1.3144 - firmware: the jh target, a displayless hat peripheral
+- docs: correct the hat parts list against live Canadian checks
+- v0.1.3143 - weather: hourly labels fall back to the house clock's Eastern default
+- v0.1.3142 - weather: start the hourly strip at the hour ahead
+- v0.1.3141 - travel world: lift the loading veil, and load the map plates as pictures
+- v0.1.3140 - travel: a walkable A-Frame world of the ground you press
+- v0.1.3139 - docs: the JawnHat plan â a displayless sensor cap
+- v0.1.3138 - travel: the street map's style has no sky layer to offer
+- v0.1.3137 - travel: the town stands up, and the globe opens tilted
+- v0.1.3136 - Store: archive stale orders, name from the floor, draw the plan
+- v0.1.3135 - travel: the globe's worker needs script-src blob: as well
+- v0.1.3134 - Clothesline: a running step waits at its usual stop, the line opens at its first pill
+- v0.1.3133 - sync: the scheduled kick only touches a stalled rail
+- v0.1.3132 - travel: the globe's workers and its installer, repaired
+- v0.1.3131 - Store: keep open orders and add a seating floor
+- v0.1.3130 - sync: the headless relay keeps its own minute
+- v0.1.3129 - clothesline: the alphabetical rest is only what is registered now
+- v0.1.3128 - continent: index the position history the clothesline reads
+- v0.1.3126 - clothesline: the day reads in waves, and the line learns the ground you are on
+- v0.1.3124 - controllers: a step that cannot patch the device tree says why
+- v0.1.3123 - clothesline: a divider between the anticipatory and alphabetical steps
+- v0.1.3122 - controllers: Configuration's Power is a controller page, with its timeouts
+- v0.1.3121 - clothesline: keep the routine's day, and re-hang on every press
+- v0.1.3120 - controllers: an empty join token fails the flash, and the code needs a grant
+- v0.1.3119 - clothesline: the common day, moved steps and longer cadences
+- v0.1.3118 - controllers: the flash bar counts the check, and a second press joins it
+- v0.1.3117 - clothesline: lead with the routine's next steps, then the rest
+- v0.1.3116 - controllers: the code leaves the disk the moment it is a password
+- v0.1.3115 - tasks: expire a task the routine has left behind
+- v0.1.3114 - controllers: only a ticked box wipes the card
+- v0.1.3113 - controllers: the panel asks for the password and the card before the launcher
+- v0.1.3112 - clothesline: hang the routine's own order, repeats and due days
+- v0.1.3111 - dock: an empty dock tucks, and a background tap puts it away
+- v0.1.3110 - controllers: the flash makes the board's panel able to power off
+- v0.1.3109 - travel: the backdrop is the canvas, never twice it
+- v0.1.3108 - controllers: the archive card is found by what it is, and formatted as a card
+- v0.1.3107 - travel: one MapLibre per page, and a backdrop that is sized first
+- travel: the backdrop is twice the box, scaled by half
+- v0.1.3106 - osm_basemap: widen default bbox to the Demo City-London corridor
+- v0.1.3105 - travel: the house's street map is a provider, under the plates
+- v0.1.3104 - weather: name the session an adopted orphan stops
+- v0.1.3103 - database: the factory seed carries the current schema
+- v0.1.3102 - palette: every duty works from a blank box, and Marker layers carry them
+- v0.1.3101 - tests: mms.download is a known bridge method
+- v0.1.3100 - downloads: the app release names 0.118.329 (jawnos-app-1327-0.118.329.apk)
+- v0.1.3099 - controllers: the panel guard cannot fail a pass that heals nothing
+- v0.1.3098 - messages: the poll pulls a picture message nobody fetched
+- v0.1.3097 - downloads: the app release names 0.118.328 (jawnos-app-1326-0.118.328.apk)
+- v0.1.3096 - qa: nightly sees real work, lands on working, and reports
+- v0.1.3095 - notifications: one row for a house-wide event, plus a cleanup
+- v0.1.3094 - store: the till unlock is a PIN, a tag or a passkey
+- v0.1.3093 - desktop: a panel with no window manager still fills the glass
+- v0.1.3092 - downloads: the app release names 0.118.327 (jawnos-app-1325-0.118.327.apk)
+- v0.1.3091 - relay: the Box Office collects applications from thejunderground
+- v0.1.3090 - weather: accumulate the daily total, and stop an orphan where it cleared
+- v0.1.3089 - controllers: the kiosk is the whole glass from its first start
+- v0.1.3088 - downloads: the app release names 0.118.326 (jawnos-app-1324-0.118.326.apk)
+- v0.1.3087 - travel: the street map follows its window, and waits for a slow phone
+- v0.1.3086 - weather: one reading a day, and a rule adopts an app it finds running
+- v0.1.3085 - controllers: the board keeps the unlock code that opens its own house
+- v0.1.3084 - Travel street map: follow the archive's own max zoom, and say when it will not draw
+- v0.1.3083 - downloads: the app release names 0.118.325 (jawnos-app-1323-0.118.325.apk)
+- v0.1.3082 - controllers: first boot hands the tree's runtime state back to the board's account
+- v0.1.3081 - weather: a running rain app keeps today's precipitation reading
+- v0.1.3080 - downloads: the app release names 0.118.324 (jawnos-app-1322-0.118.324.apk)
+- v0.1.3079 - store: a till is opened, counted and locked
+- v0.1.3078 - osm_basemap: prefer a cache-built tilemaker so --maxzoom can go deeper
+
+## 2026-11-15
+
+- osm_basemap: add --maxzoom and refuse deeper than tilemaker can tile
+- v0.1.3077 - Travel: a fourth long-press view, the house's own vector street map
+- v0.1.3076 - deps: optional tilemaker/osmium for the OSM basemap
+- v0.1.3075 - downloads: the app release names 0.118.323 (jawnos-app-1321-0.118.323.apk)
+- v0.1.3074 - sync: a size drop with no edit to explain it keeps the local file
+- v0.1.3073 - sync: send the signed handshake without the stored session cookie
+- v0.1.3072 - relay: a fresh room and pass when the first one expires
+- v0.1.3070 - relay: an interview is a room on the switch, not a house session
+- v0.1.3069 - basemap: no name in the URL is the newest archive staged
+- v0.1.3068 - basemap: write the archive the verifier accepts
+- v0.1.3067 - Children never hold the tree's listeners; a managed job is not a wedge
+- v0.1.3066 - qa: the nightly index follows the basemap route
+- basemap: the house builds its own street map from OSM
+- v0.1.3065 - phone: a line belongs to the phone, not to localhost
+- v0.1.3064 - staff: an application names a role, and a resident is held to it
+- v0.1.3063 - t: a run names its commit, and two more flakes name their cause
+- v0.1.3062 - sync: a windowed pull dials the route it proved, and decides its TLS there
+- v0.1.3061 - downloads: the app release names 0.118.322 (jawnos-app-1320-0.118.322.apk)
+- v0.1.3060 - phone: the house knows its own lines
+- v0.1.3059 - travel: the 3D ground has a house scale, above the map plates
+- v0.1.3058 - app releases: a rerun before the ticket lands queues nothing
+- v0.1.3057 - app releases: a publish queues downloads.json instead of dirtying the checkout
+- v0.1.3056 - app releases: publish 0.118.321
+- v0.1.3055 - access: one ladder, a route map, and staff roles
+- v0.1.3054 - t: three flakes wait for the condition instead of racing a deadline
+- v0.1.3053 - travel: the 3D model opens on the places, and its labels stop piling up
+- v0.1.3052 - chat: a group MMS is a thread of its own
+- v0.1.3051 - app: downloads.json names 0.118.320
+- v0.1.3050 - travel: a nearby picture the house cannot open is left out
+- v0.1.3049 - travel: the 3D model frames the ground you pressed, not the whole county
+- v0.1.3048 - configure: show document numbers and the offline block in Store
+- v0.1.3047 - windows: a window can move to another desktop
+- v0.1.3046 - market: the shopping badge carries the due runway
+- v0.1.3045 - travel: a stale fixed End cannot widen a window that has an age
+- v0.1.3044 - loc: the trend column says what it compares with
+- v0.1.3043 - market: name the runway on a due row
+- v0.1.3042 - t: the flakes follow --jobs 2, not load
+- v0.1.3041 - shell: saved rooms and machines as workspace sources
+- v0.1.3040 - camera: a photo keeps the direction the phone was facing
+- v0.1.3039 - Store: refresh a paper picture when its file changes, and log a skip
+- v0.1.3038 - store: number documents from one house series and build them as a cart
+- v0.1.3037 - shell: workspaces are desktops, and a switcher widget
+- v0.1.3036 - market: a shelf inside its low-stock days is due
+- v0.1.3035 - Cards: add Spider Solitaire and size every table to the window
+- v0.1.3034 - loc: keep every night in trend.jsonl, and draw the long trend
+- v0.1.3033 - travel: a long press offers street view, a 3D model and a globe
+- v0.1.3032 - tax: a fresh house starts with its home currency's rates
+- v0.1.3030 - loc: name every non-code extension, and count the house every night
+- v0.1.3029 - Store: the PAID stamp is painted above the product picture
+- v0.1.3028 - appointment inventory: colour days left when stock is low
+- v0.1.3027 - tax: a house catalog, exemptions, and cash rounding
+- v0.1.3026 - phone: group MMS, picture previews, and the live-ring alarm
+- v0.1.3025 - appointment inventory: days of stock left beside the level
+- v0.1.3024 - Store: the receipt carries only the logo; item pictures are invoice-only
+- v0.1.3023 - controllers: the board arrives logged in, waits for its card, and paints one mark
+- v0.1.3022 - t: record the open flake task and how to run the suite off a dev checkout
+- v0.1.3021 - taskbar: a Desktop widget, and Power no longer needs a pack
+- v0.1.3020 - Store: the papers carry the logo and the item pictures
+- v0.1.3019 - travel: the Start/End age has one name on both sides, and Update waits for it
+- v0.1.3018 - loc: a tracked line count, with vendored and generated data weighed separately
+- v0.1.3017 - appointment inventory: period rows for the shelf's in and out
+- v0.1.3016 - configure: show the lead rate beside the lookups the audit measured
+- v0.1.3015 - translations: guard the server-provided phone and store labels
+- v0.1.3014 - phone: the house's ringtone and inbound MMS
+- v0.1.3013 - appointment stats: a pace row carries each reading to the period's end
+- v0.1.3012 - translations: guard the editor and notes label wrappers
+- v0.1.3011 - travel: one row per place in the list, and "here" instead of "0 m N"
+- v0.1.3010 - where: record the leads a miss printed, so the audit can follow them
+- v0.1.3009 - docs: the last WeasyPrint mention leaves the README
+- v0.1.3008 - translations: give the dock menu its own catalog labels
+- v0.1.3007 - tz: give each device its own time zone
+- v0.1.3006 - translations: guard the maps that build labels at runtime
+- v0.1.3005 - Store: the papers have one renderer, and weasyprint leaves the tree
+- v0.1.3004 - navigation: measure on the WGS84 ellipsoid, and a probe that watches the pace
+- v0.1.3003 - where: walk all of lib/ and answer a miss with the nearest names
+- v0.1.3002 - translations: label the person name field and the remaining power actions
+- v0.1.3001 - eval: read the house time zone, and let Me set it
+- v0.1.3000 - PDF: a paper embeds only the glyphs it drew; Packages: more managers and purge; Store: a receipt-paper switch
+- v0.1.2999 - messages: the Chat header asks for the SMS role
+- v0.1.2998 - power: remember the charge ceiling and resume the plan on start
+- v0.1.2997 - start menu: give the keyboard icon its own catalog label
+- v0.1.2996 - travel: ages for Start/End, distances from where you are, and the phone's navigation capture
+- v0.1.2995 - docs: the handoff notes say what is actually left
+- v0.1.2994 - webui: keep the retry the dark page promises, and stop a 2s socket storm
+- v0.1.2993 - promotion: a stray file in the primary blocks the apply, not the trunk
+- v0.1.2992 - docs: the remaining scan, store and packages work for tomorrow
+- v0.1.2990 - Packages: a start-menu app for the software this machine runs
+- v0.1.2988 - PDF: the store's paper is drawn on the phone
+- v0.1.2986 - controllers: the first-boot unit actually runs, and a 2 GB board keeps its kiosk
+- v0.1.2984 - Store: a receipt for every payment, stapled to the revised invoice
+- v0.1.2982 - controllers: a flashed board gets a real machine-id, so the boot reaches the kiosk
+- v0.1.2981 - help: give every hinted app a controls list
+- v0.1.2980 - Sys: a peer's job switch and interval reach that machine at once too
+- v0.1.2979 - Store: a machine with no PDF renderer says why the invoice has no paper
+- v0.1.2978 - windows: the runtime probe cannot freeze the Setup
+- v0.1.2976 - Store: an invoice keeps a paper version when it is saved
+- v0.1.2975 - Sys: a pool set on a peer's card reaches that machine at once
+- v0.1.2974 - help: check a topic's controls against fixed labels, and add 25 lists
+- v0.1.2973 - controllers: the eMMC recovers itself, and a finished flash restarts the board
+- v0.1.2972 - games: a quick switch keeps the play session, and a sub-minute game is dropped
+- v0.1.2971 - Market: the receipts list says which apps use a receipt
+- v0.1.2970 - Sys: a peer's utility card draws the same buckets as this machine's
+- v0.1.2969 - help: re-vet the registry, and let a same-day vetting count
+- v0.1.2968 - clock: skip is one local day, and a queued wake cannot outlive it
+- v0.1.2967 - Market: the vendor and every item point at the receipt's page
+- v0.1.2966 - Sys: a worker range sticks per machine, and the utility controller picks a device
+- v0.1.2965 - agents: a multi-part task may run as parallel sub-agents
+- v0.1.2964 - controllers: the flashed board carries the recovery image
+- v0.1.2963 - Market: a receipt can be thrown away, and its paper follows the purchase
+- v0.1.2962 - windows: the shortcuts carry the JawnOS mark
+- v0.1.2961 - controllers: read the leaf relay's port from any manager shape
+- v0.1.2960 - controllers: the leaf relay reaches the house by its public name
+- v0.1.2959 - controllers: the leaf relay presents the machine's peer session too
+- v0.1.2958 - Market: a receipt finds the vendor the House already keeps
+- v0.1.2957 - controllers: a client's join asks the house CA for the board's leaf
+- v0.1.2956 - windows: the app icon opens the interface, and the log is made without touch
+- v0.1.2954 - controllers: make the flash progress file readable by the manager
+- v0.1.2953 - controllers: the provisioner records its own pid before it checks the image
+- v0.1.2952 - controllers: record the flash session leader before its first progress line
+- v0.1.2951 - controllers: open the flash password file before removing its name
+- v0.1.2950 - controllers: a flash shows its progress, survives a restart, and can be cancelled
+- v0.1.2949 - Scan help: the loaded feeder is the trigger, not the printer's button
+- v0.1.2947 - Market: a receipt keeps its printed time and can name its category
+- v0.1.2945 - Scan: a health probe says in the log why a phone stood aside
+- v0.1.2943 - Scan: a computer takes the paper, a phone is the fallback
+- v0.1.2941 - Accounting: an expense is written negative, Refund the exception
+- v0.1.2940 - notes: rebuild the pre-vault picture-plus-numerics login key
+- v0.1.2939 - Scan: a jammed feeder says it is jammed
+- v0.1.2937 - tests: a kept receipt is one row for the house, naming its machine
+- v0.1.2936 - Scan: the printer PDF opens on a phone, one paper is one scan
+- v0.1.2935 - controllers: put the join token's X's last so File::Temp accepts the template
+- v0.1.2934 - network: wired profiles, and systemd-creds without a password prompt
+- v0.1.2932 - Network: JawnOS-owned networking and encrypted credentials
+- v0.1.2931 - scan: read a scanner rule a peer left on this device's row
+
+## 2026-11-14
+
+- v0.1.2929 - network: exempt the peer key route from the session gate
+- v0.1.2928 - scan: log through the domain helper, and give the phone's ledger copy time
+- v0.1.2925 - notes: pull the security candidates from a trusted peer
+- v0.1.2924 - scan: ask every interface for the printer's network
+- v0.1.2921 - controllers: name a joining board under the house domain and issue its leaf
+- v0.1.2920 - scan: a phone borrows the printer address the house found
+- v0.1.2917 - Games: record the played game in its own app again
+- v0.1.2916 - Network: passphrase dialog, shared scans, connected-first Wi-Fi
+- v0.1.2915 - watch: console sleep/wifi control, and end a USB doze when the cable goes
+- v0.1.2914 - scan: a phone beside an eSCL printer is a scanner too
+- v0.1.2912 - notes: a reseal moves server_time so the other machines pull it
+- v0.1.2911 - Register: guard an option Add by its category too
+- v0.1.2910 - scan: find the eSCL printer when the saved address is stale
+- v0.1.2909 - controllers: seed the board's own config before the first boot, and take Wi-Fi from the Network app
+- v0.1.2908 - scan: the printer's eSCL service first, and per-scanner auto-scan
+- v0.1.2907 - Fall back to the condition word when no rain gauge reports
+- v0.1.2906 - catalogue dedupe: merge duplicate option rows too
+- v0.1.2905 - notes: carry a machine's security candidates to another house
+- v0.1.2904 - Compile every template in the suite
+- v0.1.2903 - Games options: one row per game, filed under Games
+- v0.1.2902 - catalogue dedupe: sign a tombstone with the database's machine, not the checkout's
+- v0.1.2901 - Wire rain and snow to precipitation, held to the next check
+- v0.1.2900 - catalogue: merge duplicate model rows and stop Add minting twins
+- v0.1.2899 - notes: a backfill that tries every credential the security table holds
+- v0.1.2898 - Fix manager layout: compile the probe switch as one block
+- v0.1.2897 - Network: join Wi-Fi with DHCP/static and DNS
+- v0.1.2896 - workers: per-server pools and configurable ranges
+- v0.1.2895 - Make the inventory panel explain itself
+- v0.1.2894 - refresh-probe: clear the log tail's EOF flag
+- v0.1.2893 - scan: the Feeder press runs the scanner, and a bare scanner entry cannot 500
+- v0.1.2892 - watch: actually sleep with a bridge linked, and stop polling what does not change
+- v0.1.2891 - refresh probe: include it by default for the reload investigation
+- v0.1.2890 - notes: recover a lost-key note when the old passphrase is supplied
+- v0.1.2889 - Expose precipitation rate and total as weather measures
+- v0.1.2888 - refresh probe: survive reloads and run 24h across devices
+- v0.1.2887 - t/123: raise the map's size budget to 20,000 bytes
+- v0.1.2886 - Harden measure writes against a bare app_measures entry
+- v0.1.2885 - AGENTS.md: put the worktree rule on the first screen
+- v0.1.2884 - Fix inventory details 500 for a bare app_measures entry
+
+## 2026-11-13
+
+- v0.1.2883 - Games appointments carry the played game as an option
+- v0.1.2882 - scan: a Scan app holding paper until it is filed
+- v0.1.2881 - docs: the switch's SFU is live
+- v0.1.2880 - store: hide privacy in Manager and offer the till to a walk-in
+- v0.1.2879 - Cards and Twirl keep Games play appointments
+- v0.1.2878 - scan: delegate the ADF watch to one machine, computer before mobile
+- v0.1.2877 - controllers: scan for the network before New, and choose the card's fate before it boots
+- v0.1.2876 - docs: P7 records TURN, backups and the separate admin key
+- v0.1.2875 - docs: coturn is the switch's TURN server
+- v0.1.2874 - print: scan from the printer's eSCL service, so a phone can scan
+- v0.1.2873 - controllers: a card the board cannot place waits for a person, and Format asks twice
+- v0.1.2872 - docs: the switch data is backed up nightly
+- v0.1.2871 - Weather: the alert accordion uses the statement's first line
+- v0.1.2870 - docs: the switch's admin key is its own key
+- v0.1.2869 - cards: restore the table on refresh and keep the solitaire hand
+- v0.1.2868 - Weather: the statement body is an accordion
+- v0.1.2867 - Weather: read the alert report body inline
+- v0.1.2866 - routes: give the mail template delete its own path, retire the dead clothesline POST
+- v0.1.2865 - controllers: the first-boot script travels with the flash, not with the image
+- v0.1.2864 - Weather: alert headline, report link, and the place's own name
+- v0.1.2863 - docs: align the switch runbook with the retained-VPS roadmap
+- v0.1.2862 - docs: the switch's deploy and backup runbook
+- v0.1.2861 - controllers: a flashed board joins the house on its first boot
+- v0.1.2860 - docs: the switch runs on the VPS, and the VPS stays
+- v0.1.2859 - solitaire: a valid drop glows on the card and its target
+- v0.1.2858 - routes: give the Weather actions their own numbers
+- v0.1.2857 - junderground: sign with the session's resolved key
+- v0.1.2856 - Weather: give the Sources dialog a Back button
+- v0.1.2855 - solitaire: a dragged card stays under the point it was grabbed
+- v0.1.2854 - print: choose a network printer as default, and pick up ADF receipts
+- v0.1.2853 - Weather: choose a place's source, Closest by default
+- v0.1.2852 - solitaire: align the first revealed card and send a double-click home
+- v0.1.2851 - controllers: the board's network is typed before New, and storage walks itself through
+- v0.1.2850 - solitaire: print the pips and fit the table to its window
+- v0.1.2849 - print: Find printers finds a Wi-Fi printer without its address
+- v0.1.2848 - controllers: the roster window is Controllers, not the handheld Controller
+- v0.1.2847 - sound: Quiet and Mute reach the sound paths, and silence stops walking every node
+- v0.1.2846 - gou_provision: the gadget is not removable
+- v0.1.2845 - sound: a house level of Silence takes the house quiet with no appointment
+- v0.1.2844 - sound: the house level and per-app profiles in the widget and app
+- v0.1.2843 - sound: four levels replace the Silence box
+- v0.1.2842 - gou_image_build: build the eMMC image from a card dump, and repair one
+- v0.1.2841 - controllers: New writes the house onto a fresh board
+- v0.1.2840 - music: recover an interrupted audio context without a reload
+- v0.1.2839 - controllers: storage, ROMs, and a games-shelf home
+- v0.1.2838 - silence: pin that a state change never reloads the page
+- v0.1.2837 - controllers: a roster for the machines that join the house
+- v0.1.2836 - silence: a verified peer's stop suppresses its lagging row
+- v0.1.2835 - offline_check: report what still answers without the WAN
+- v0.1.2834 - power: stop the competing daemon, and keep checking who manages
+- v0.1.2833 - power: restore the manager JawnOS took over from
+- v0.1.2832 - relay: include the peer's own name in the fallback routes
+- v0.1.2831 - relay: try the peer's other addresses when the stored one is dead
+- v0.1.2830 - power: add a JawnOS manages power switch
+- v0.1.2829 - silence: an owner this machine watched stops at once
+- v0.1.2828 - power: take the saved plan back when the machine has booted
+- v0.1.2827 - silence: keep the snapshot until the mixer takes the restore
+- v0.1.2826 - silence: relay the alarm pass's start, and only informed stops
+- v0.1.2825 - silence: hold a relayed state across the sync pass
+- v0.1.2824 - records: normalize the sms join, collapse chat/import duplicates, and file call transcripts incoming
+- v0.1.2822 - silence: a start written for later waits for its own time
+- v0.1.2821 - app releases: publish 0.118.315
+- v0.1.2820 - silence: the alarm pass ends silence as well as starting it
+
+## 2026-11-12
+
+- v0.1.2819 - records: rebuild sms direction from the phone's own appointment notes
+- v0.1.2818 - app releases: publish 0.118.314
+- v0.1.2817 - music: shuffle and repeat read as lit switches like subtitles
+- v0.1.2816 - silence: hand the state to the phone app and keep the reception armed
+- v0.1.2815 - music: subtitles stay in the More tools panel and are detected by their cues
+- v0.1.2814 - chat: recent conversations, honest sms direction, and a composer that fits its line
+- v0.1.2813 - silence mode: an appointment can quiet the whole house
+- v0.1.2812 - music: a film's last subtitle no longer lingers after a search or reload
+- v0.1.2811 - gou launcher: every app it deals follows the one-at-a-time rule
+- v0.1.2810 - gou launcher: the saved window cannot come back over the new app
+- v0.1.2809 - help: the desk between piles does not pick a pile, and a moved pile stays one
+- v0.1.2808 - windows: a moved pile stays a pile, so its top grabs it whole
+- v0.1.2807 - gou launcher: Home closes the app, and the Phone app remembers its tab
+- v0.1.2806 - shell: keep taskbars horizontal, and anchor docks left/centre/right
+- v0.1.2805 - windows: join a pile only when the drag is over its windows
+- v0.1.2804 - windows: a dragged block can start a pile on a lone window
+- v0.1.2803 - shell: multiple workspaces, taskbars and docks, dragged to an edge or floating
+- v0.1.2802 - gou launcher: arrows walk the tiles, the theme dresses the pages, and covers finish their response
+- v0.1.2801 - windows: a pile travels whole, joins at its standard size, and comes back as it was
+- v0.1.2800 - windows: piles give up a window at once, take an anchored one, and a drop can start a new pile
+- v0.1.2799 - windows: only a pinned window takes the saved view's place
+- v0.1.2798 - music: restore the saved track by its key, not only its file
+- v0.1.2797 - windows: pressing an app that is already open walks its window to the foot
+- v0.1.2796 - dock: an empty dock keeps its menu, and the search strip reaches it
+- v0.1.2795 - music: the player cache names the track that is playing, not the first row
+- v0.1.2794 - windows: the foot of the pile is the front, and a press walks there
+- v0.1.2793 - dock: its own pins, and open windows as faces
+- v0.1.2792 - windows: a bespoke opener still claims the slot its press reserved
+- v0.1.2791 - dock: the Add items list opens beside the menu, and the dock menu is the dock's own
+- v0.1.2790 - windows: hold the slot at the press, not when the window arrives
+- v0.1.2789 - windows: an opening test that opens a row and reads each slot
+- v0.1.2788 - windows: fix the tile drop test, and show the slot while dragging
+- v0.1.2787 - windows: start the updated house without the old tree's reload environment
+- v0.1.2786 - windows: drop a dragged window into the stack, and reorder it there
+- v0.1.2785 - windows: keep the tile's order across a reload, and let a drag leave it
+- v0.1.2784 - windows: close the step a closed tiled window leaves
+- v0.1.2783 - docs: what a clean Windows install actually answered
+- v0.1.2782 - win: upload through the portable dir maker, and give Windows its NICs
+- v0.1.2781 - win: stop the writer killing the manager, unbreak Pen, and redirect /manager/store
+- v0.1.2780 - win: keep /manager's soft keyboard JSON off the looping XS encoder
+
+## 2026-11-11
+
+- v0.1.2779 - mail: seal SMS bodies at rest and tombstone the init demo rows
+- v0.1.2778 - firmware: bump all three boards for the house-CA change
+- firmware: the teletype rail serves the house-CA leaf too
+- firmware: verify the house CA instead of accepting any peer
+- v0.1.2777 - notes: reseal keyboard blobs and ticket secrets; leave unrecoverable mail bodies
+- v0.1.2776 - notes: reseal the remaining note-shaped data, including the vault
+- v0.1.2775 - security: pin the six reviewed design TLS sites by evidence
+- v0.1.2774 - notes: bring saved notes to JS1 and keep the watch/LoRa token door strict
+- v0.1.2773 - restart: a Windows restart answers, and a failed boot says why
+- v0.1.2772 - security: trust decisions for the six peer/local TLS sites
+- v0.1.2771 - win: keep platform probes off the request path
+- v0.1.2770 - security: allowlist the accepted insecure-TLS fallbacks by evidence
+- v0.1.2769 - Windows updater: stop the house before Setup, start it once after
+- v0.1.2768 - security: one TLS decision for the five standalone peer UAs
+- v0.1.2767 - universal: retry a woken client's 401 before reloading
+- v0.1.2766 - desktop: open the Manager first, the ticket only on the Gate
+- v0.1.2765 - TLS: let remote_useragent_maker make the verification decision
+- v0.1.2764 - Windows: a house key from the OS, and a seed that cannot be skipped
+- v0.1.2763 - security: drop no-op insecure(1) on plain-HTTP board calls
+- v0.1.2762 - security: pin the allowlist by evidence, not by line
+- v0.1.2761 - notes: read legacy notes, walk the adjacent record, and line up the note text
+- v0.1.2760 - app: point downloads at 0.118.312 and note the Gate re-arm
+- v0.1.2759 - security: re-pin the console-router evals after the notesCategoriesReload entry
+- security_audit: a comment naming insecure TLS is not a finding
+- v0.1.2758 - Console router: route notesCategoriesReload
+- v0.1.2757 - docs: record ks5 host default-deny (2026-11-11)
+- v0.1.2756 - The Controller's saved picture is each tab's own
+- v0.1.2755 - Security: production Mojo mode, alarm routes, and HSTS
+- v0.1.2754 - security_audit: whole SSH comments, line-pinned allowlist, real listeners
+- v0.1.2753 - docs: record ks5 SSH hardening and external exposure
+- v0.1.2752 - The Controller opens on its last picture, and beats faster
+- v0.1.2750 - CloudSync: name the reason in the badge's hint
+- v0.1.2749 - Notes: keep pasted spacing, and let the house edit its categories
+- v0.1.2748 - CloudSync: a yellow question mark for a device that never answers
+- v0.1.2747 - release: shrink the signing artifact and tag the built commit
+- v0.1.2746 - The Controller tab breathes again, and Remote control shows its panel
+- v0.1.2745 - CloudSync: show a file's sync state on its icon
+- v0.1.2744 - Retire the keyboard alias route
+- v0.1.2742 - release: hash the installer raw and survive gh release not-found
+- v0.1.2741 - peers: an absent tunnel no longer hides the direct route
+- v0.1.2739 - peers: verify a direct route even when the row still says tunnel
+- v0.1.2738 - escape client-chosen fields in the controller and taskbar DOM
+- escape client-chosen fields in the controller and taskbar DOM
+- v0.1.2737 - Notes: one-line guide headings and a note screen
+- v0.1.2736 - updater: keep the Windows install local-only
+- Windows: self-update from the release Setup.exe
+- v0.1.2735 - docs: Windows release runbook and winget manifest template
+- v0.1.2734 - The Network widget's VPN switch, and the keyboard panels' last routes
+- v0.1.2733 - release: ignore the Windows build directory
+- windows-release: build, sign and publish the Windows installer feed
+- v0.1.2732 - settings: a command setting is not script
+- v0.1.2731 - notes: a session's notes belong to the uuid, not to one app
+- v0.1.2730 - security: close the server-side DOM sinks
+- v0.1.2729 - configure: update and thinking settings live with their subjects
+- v0.1.2728 - notifications: a linked machine is not a visitor
+- v0.1.2726 - Remote control is the Network app's Remote Machines accordion
+- v0.1.2725 - manager: one reload per move, and none for a synced VERSION
+- v0.1.2724 - installer: record the signed test artifact and the releases/ location
+- v0.1.2723 - budget: settle a threshold reading on its inclusive side
+- v0.1.2722 - installer: ask for the house config and remove generated files
+- v0.1.2721 - peer: use another advertised address when the stored one cannot prove itself
+- v0.1.2720 - security: sanitize stored text in the printer, IDE tabs and homepage
+- v0.1.2719 - peer: bound a reconnector pass, and issue leaves for every advertised address
+- v0.1.2718 - sync: refuse forged backup ciphers; trusted peer for pull and backup
+- v0.1.2717 - Keyboard panels move into their apps; the dock shares the taskbar's pins
+- v0.1.2716 - ssrf: refuse private web grabs, forwarded loopback, unpinned tarballs
+- v0.1.2715 - security: run the last shell sinks as argv lists
+- v0.1.2714 - peer: keep the deny rung when the desk mints a pass
+- peer: a grant, not a session, opens the shell and the desk
+- v0.1.2713 - music: bound /play slices, keep remote outputs off, read the newest debrief
+- v0.1.2712 - keyboard: the handheld controller raises the dock like a phone
+- v0.1.2711 - peer: keep the session cookie the login actually served
+- v0.1.2710 - installer: one per-user Setup.exe owner and one firewall owner
+- v0.1.2709 - games: answer card art from an index, and go back one launcher page
+- v0.1.2708 - peer: accept a row's advertised address when choosing the verified listener
+- v0.1.2707 - sync: keep the backup footer readable and take the row stream on Sync
+- v0.1.2706 - cloud sync: a deleted file stays deleted through a seed and a stale peer
+- v0.1.2705 - cloud sync: a peer's register unions, never shrinks the device list
+- v0.1.2704 - cloud sync: a deleted file never disappears on the other devices
+- v0.1.2703 - security: board token transport and logging
+- v0.1.2701 - security: never send the house key over unverified TLS
+- v0.1.2699 - security: app_status stops leaking a pending enrollment code
+- v0.1.2698 - sync: the presence probe asks in plaintext, so an off-LAN peer is not lost
+- v0.1.2697 - security: send a conservative Content-Security-Policy on pages
+- v0.1.2696 - platform: record the verified Windows installer
+- v0.1.2695 - installer: make the builder parse and remove every shortcut
+- installer: fix the Windows first-run probes and paths
+- installer: exclude the database sidecars by bare name
+- installer: build the bundle from a tree without git
+- installer: a Windows bundle and first-run install
+- v0.1.2694 - cloud sync: sweep from a process whose loop is not reset under it
+- v0.1.2693 - security: roll the AEAD seal across a mixed-version house
+- v0.1.2692 - release: rerunning a publish no longer dirties downloads.json
+- v0.1.2691 - security: seal with AES-GCM instead of the legacy layering
+- v0.1.2690 - peer: dial the listener when it answers, and keep the identity a row shares
+- v0.1.2689 - release: app 0.118.311 points the tailnet at an admin-set server
+- v0.1.2688 - tests: sweep abandoned scratch before the sandbox, and reclaim a failed stamp
+- v0.1.2687 - security: a random session key, and no derived fallback
+- v0.1.2686 - peer: prove either half of a row's identity, and only dial a listener that proves its address
+- v0.1.2685 - security: OS entropy, a strict decrypt, and the last reflected HTML
+- v0.1.2684 - folders: the listing route passes the keys the page compiles against
+- v0.1.2683 - folders: open Places on the first press in a fresh thin window
+- folders: Places on a thin window, CloudSync as a place, and a Sync drawer
+- v0.1.2682 - qa: refresh the agent index for the cloud sync storage move
+- cloud sync: keep registrations and per-base state in the cache table
+- v0.1.2681 - security: the coding agent, restores, sync packs, and firmware auth
+- v0.1.2679 - platform: record the verified Windows restart path
+- v0.1.2678 - security: a real shell quoter, guest scope, and store data scope
+- v0.1.2677 - CloudSync: stream the upload from its asset, and keep registrations local
+- v0.1.2676 - master: take the old tree's workers on a restart
+- v0.1.2675 - security: peer signatures bind the body and recipient, and an empty grant is visitor
+- v0.1.2674 - verify: a compile that exits 0 is a pass
+- v0.1.2673 - shell: keep each quoted command inside one backtick string
+- v0.1.2672 - security: the guest socket has no pty, and a pinned key is not a grant
+- v0.1.2670 - CloudSync: let the peer routes past the login gate
+- v0.1.2669 - master: stop the tree inheriting the private listeners
+- v0.1.2668 - Configure QA: forward Release Now to a machine that has the service
+- v0.1.2667 - fix: compile a changed .t with t/lib on @INC in the push guard
+- v0.1.2665 - Configure QA: add Release Now for the land promotion
+- v0.1.2664 - killer: stop the tree without a POSIX parent
+
 ## 2026-11-10
 
+- games: run DOS games through DOSBox on the emulated shelf
+- v0.1.2659 - security: a request timestamp is a number and every remaining shell takes a list
+- v0.1.2663 - CloudSync: keep device rows as hashes in the check dialog
+- v0.1.2662 - master: keep the started status on boot, and default coding off without fork
+- v0.1.2661 - CloudSync: make the folder mesh bidirectional
+- v0.1.2660 - packaging: make the clean Debian and Arch installs boot
+- v0.1.2659 - appointments: a hand-started option attaches to the running parent
+- v0.1.2658 - platform: give Cloudflare chat a real output budget
+- v0.1.2657 - security: require a same-origin browser and close the remaining shell sites
+- v0.1.2656 - CloudSync: mirror folders to chosen house devices
+- v0.1.2655 - platform: offer DeepSeek Flash to Vision and trust Ollama's capabilities
+- v0.1.2654 - security: close the second-pass audit findings
+- v0.1.2653 - platform: test Vision with a picture, not a line
+- v0.1.2652 - packaging: add Debian and AUR scaffolds
+- v0.1.2651 - Alert and prompt in the house dialog everywhere too
+- v0.1.2650 - audit: test the shell-base64 guard and add the unpinned-peer rule
+- v0.1.2649 - Ask questions in the house dialog, not the engine's confirm
+- v0.1.2648 - guard: escape the sandbox paths and let a restart wait
+- v0.1.2647 - hardening: keep base64 in Perl, pin peer keys, and prove peer logins
+- v0.1.2646 - data: split the writable store from the read-only tree
+- v0.1.2645 - White text wherever the desktop paints a black ground
+- v0.1.2644 - release: set the promotion cadence in words, from hourly to a third friday
+- v0.1.2643 - guard: make the Windows environment gaps pass
+- v0.1.2642 - master: verify a restart without blocking the loop
+- v0.1.2641 - timeline: take the dot's ink edge from the Button Border slider
+- v0.1.2640 - timeline: crop each icon to its ink so it fills the dot
+- v0.1.2639 - gou: recover a stalled kiosk, and keep a launch log
+- v0.1.2638 - app release: hand gh the notes as the file's bytes
+- v0.1.2637 - verify: capture compiler output through files, not pipes
+- v0.1.2636 - sync: keep the peer-listener port in the literal manager fallback
+- v0.1.2635 - docs: the changelog catches up from v0.1.1598
+- v0.1.2634 - timeline: grow the dot a pixel and round the plate at 17
 - v0.1.2633 - release: a branch per machine, a weekly release, and a scoped working gate
 - v0.1.2632 - timeline: zoom the pseudonym plate and round its corners into the dot
 - v0.1.2631 - landing: promote at the end of a drain without repeating the suite
