@@ -1,6 +1,6 @@
 # Voice command audit
 
-**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4291 · **Scope:** watch, T-Deck,
+**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4296 · **Scope:** watch, T-Deck,
 Guide window, Guide associate · **Status:** inventory, refreshed against the voice funnel and the
 app-action bridge.
 
@@ -36,9 +36,9 @@ data work first. "Runs" means at least one surface can do it today.
   `start/begin/open/launch/play/run/resume` or `stop/end/close/finish/pause/halt/quit` plus an app
   name. A hit writes a toggle and a start/stop appointment (`lib/JawnOS/Domain/Ai.pm:826` and `:871`).
   Everything else addressed to the house goes to the Guide (`Ai.pm:1330-1720`).
-- **Fast resolvers answer before the model.** `voice_funnel_fast` (`lib/JawnOS/Domain/VoiceFunnel.pm:581`)
-  handles weather (`:1095`) and history/visit (`:429`) deterministically, and the spoken brain has
-  `find` and `stop` branches. These never call an LLM.
+- **Fast resolvers answer before the model.** `voice_funnel_fast` (`lib/JawnOS/Domain/VoiceFunnel.pm`)
+  handles weather, person (who/contact/relationship/birthday) and history/visit deterministically, and
+  the spoken brain has `find` and `stop` branches. These never call an LLM.
 - **The spoken Guide brain is topic-scoped.** `voice_funnel_verbs`
   (`lib/JawnOS/Domain/VoiceFunnel.pm:249`) offers the common core plus only the verbs the matched help
   topic can act on; when no topic matches, the fallback set is
@@ -87,10 +87,9 @@ for "colbeck", "coldbeck" and "coalbeck", and deduplicate `people` rows before n
 
 ### "When did I last see Jordan Blake?"
 
-**Runs** through the history resolver, which selects past-only for `last`. The typed `find` tool still
-has its older defect: its `last` is the maximum timestamp **regardless of now**
-(`lib/JawnOS/Manager/Part01.pm:477`), so if the model reaches `find` instead of the fast resolver it
-can report the future as "last". Fixing `find`'s selector is listed below.
+**Runs** through the history resolver, and through the typed `find` tool as well: `find`'s `last` is
+now the newest moment at or before now (`lib/JawnOS/Manager/Part01.pm:484`), so a future meeting is
+reported as `next`, never as "last".
 
 ### "What's the weather?" / "What'll the weather be tomorrow?"
 
@@ -126,7 +125,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 11 | "What's on my calendar today?" | Appointments | New | No agenda resolver; the history resolver needs a named entity. |
 | 12 | "What's my next appointment?" | Appointments | Wire | `find` computes the next moment and is spoken; still a search, not an agenda. |
 | 13 | "When do I next see Jordan Blake?" | Appointments | Runs | History resolver, `which=next`. |
-| 14 | "When did I last see Jordan Blake?" | Appointments | Runs | History resolver, past-only `last`. Typed `find` still includes the future. |
+| 14 | "When did I last see Jordan Blake?" | Appointments | Runs | History resolver and typed `find` both select past-only `last`; a future row is `next`. |
 | 15 | "When was I last at the White Pine Trail?" | Appointments | Runs | Visit resolver over `type='stop'` + `continent`. |
 | 16 | "How long was I at the White Pine Trail?" | Appointments | Runs | History resolver, `which=duration`. |
 | 17 | "How many times did I go to the White Pine Trail this month?" | Appointments | Runs | History resolver, `which=count` + period. |
@@ -138,13 +137,13 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 
 | # | Say | App | Status | Evidence / note |
 |---|---|---|---|---|
-| 21 | "Who is Jordan Blake?" | People | New | `people` table (`schema.sql:179`); no people resolver or app action. Dedupe sync duplicates. |
-| 22 | "What's Jordan Blake's phone number?" | People | Wire | Typed Guide only: `lookup` reads the person's contact lines through `contact_lines()` once a matching appointment names the app. The appointment query now selects only real columns. |
-| 23 | "How do I know Jordan Blake?" | Relational | New | `relational_workspace` `lib/JawnOS/Manager/Part23.pm:174`. |
+| 21 | "Who is Jordan Blake?" | People | Runs | Person resolver (`voice_funnel_person_answer`): relationship, contact lines and birthday. |
+| 22 | "What's Jordan Blake's phone number?" | People | Runs | Person resolver reads the primary line through `contact_lines()`; typed Guide and wrist share the answer. |
+| 23 | "How do I know Jordan Blake?" | Relational | Runs | Person resolver, `person_relationship_value` plus `relationship_label`. |
 | 24 | "Who are my friends?" | People | New | `settings relationship=friend`; no resolver. |
 | 25 | "Who did I see last week?" | People | New | Join person apps to `appointments` by date. |
 | 26 | "Who haven't I seen in a month?" | People | New | `max(timestamp)` per person app. |
-| 27 | "When is Brian's birthday?" | People | New | `saved_birthday_ms` `lib/JawnOS/Domain/Resolve.pm:285`; sparse data. |
+| 27 | "When is Brian's birthday?" | People | Runs | Person resolver, `saved_birthday_ms($app)`; a birthday stored only under a display name may miss (see risks). |
 | 28 | "When did I last talk to Brian?" | People/Phone | New | Call and SMS rows under the person key. |
 | 29 | "Who did I spend the most time with this month?" | People | New | Sum durations per person app. |
 | 30 | "Add Brian as a friend." | People | New/Confirm | Relationship write on `settings`; confirm first. |
@@ -326,7 +325,7 @@ These are real, but they either duplicate a neighbour or need a gap closed first
 | 1 | `weather` | **Done** - fast resolver, forecast and archive. |
 | 2 | `visit` | **Done** - history/visit resolver. |
 | 3 | `history` | **Done** - first/last/next/count/duration. |
-| 4 | `person` | **Open** - no people resolver or action; contact, relationship, birthday, last seen. |
+| 4 | `person` | **Done** - who/contact/relationship/birthday; last-seen is the history resolver. |
 | 5 | `place` | **Partly** - `where_when` and `show_place` are typed; no place resolver. |
 | 6 | `note` / `task` | **Partly** - tasks add/list/tick and note add run; note read/search open. |
 | 7 | `remind` | **Open** - `create` + `clock`/`alarm` exist, no single reminder verb. |
@@ -349,7 +348,7 @@ Adding 120 verbs to the Guide prompt would bloat every turn and invite wrong pic
 | `agenda` | `period` (today/tomorrow/week/date) | 11, 12, 18, reserve | open |
 | `history` | `entity`, `which` (first/last/next), `type`, `period` | 13-20 | built (fast) |
 | `visit` | `place`, `metric` (last/duration/count), `period` | 15-17 | built (fast) |
-| `person` | `name`, `field` (who/contact/relationship/birthday/last) | 21-30 | open |
+| `person` | `name`, `field` (who/contact/relationship/birthday) | 21-23, 27 | built (fast) |
 | `place` | `mode` (where/day/distance/nearest/most), `place` | 31-39 | open |
 | `note` | `do` (add/read/search/delete), `text`, `when` | 41-44 | partly (add) |
 | `task` | `do` (list/add/complete), `text`, `when` | 45-48 | built (app) |
@@ -374,6 +373,7 @@ voice layer before the model, not by adding tools.
 | Tool schema (name, args, example, description) | `perl/gb/03_engines_and_tools.pl:86` |
 | Prompt is generated from the registry | `perl/help.pl:795` |
 | Server allow-list for the Guide | `perl/help.pl:723`; enforced at `lib/JawnOS/Controller/manager_help.pm` (the tools pass) |
+| Person route | `GET /manager/help/person` -> `action_37705` (`lib/JawnOS/Routes/manager_help.pm:42`, `lib/JawnOS/Controller/manager_help.pm:854`) |
 | Spoken watch/deck verbs (topic-scoped) | `lib/JawnOS/Domain/VoiceFunnel.pm:249`; fallback set `lib/JawnOS/Domain/Ai.pm:1450` |
 | Peer-hop allow-list and executor | `lib/JawnOS/Manager/Part28.pm:454` and `:469` |
 | Browser executor and label | `public/js/manager/help.js:362` and `:314` |
@@ -399,12 +399,15 @@ voice layer before the model, not by adding tools.
   command that works typed may still be impossible on the watch unless it is added deliberately.
 - **`open` collision.** `open/launch/run/play` are appointment-start verbs (`Ai.pm:861`). A window
   command needs a separate verb or a disambiguation step; the Guide's `open_app` is the window path.
-- **`find` is not a query engine.** It scans at most 80 unordered rows (`Part01:459`) and its `last`
-  includes the future (`:477`). Counts, "last seen", and large apps need SQL `ORDER BY` and `type`
-  filters. The voice history resolver is correct; the typed `find` tool is not.
+- **`find` is still a sample.** It scans at most 80 unordered rows (`Part01:459`), so a busy app can
+  omit the true newest past row. Its `last` is now past-only and `next` is future-only (v0.1.4295);
+  counts and large apps still need SQL `ORDER BY` and `type` filters.
 - **`lookup` reads contacts, not arbitrary settings.** Appointment notes come from `appointments`,
   and phone/email come from the contact lines through `contact_lines()`; the `address` setting and
   other house values are still not exposed. A hidden app is never included.
+- **A birthday has two stores.** `saved_birthday_ms($app)` reads the person app's `birthday` setting;
+  a birthday entered under the display name in Configure → App → Birthdays may not match the app
+  key, so the person resolver can miss it. A display-name fallback is the follow-up.
 - **Write actions need confirmation.** Paying a bill, sending mail/SMS, installing packages, OTA,
   pairing/Now Me, ringing up a sale, and backup all change state. The spoken path is one-shot, so it
   must be held for the next yes rather than staged silently.
@@ -423,12 +426,14 @@ voice layer before the model, not by adding tools.
 
 ## Verification (2026-12-02)
 
-- `perl scripts/where.pl --outline lib/JawnOS/Domain/VoiceFunnel.pm` - the only fast resolvers are
-  weather and history/visit.
+- `perl scripts/where.pl --outline lib/JawnOS/Domain/VoiceFunnel.pm` - the fast resolvers are weather,
+  person and history/visit.
 - `grep` of `@gb::app_actions` in `perl/gb/0*.pl` and `10/11` - 48 declared actions across about 30
   apps; no people, place, agenda or note-read action.
 - `perl scripts/agent_help.pl --schema=appointments` - no `phone` or `email` column; the fixed query
   selects `app, notes, timestamp`, and `t/490-guide-parity.t` proves the note and contact rows.
-- `sed -n` of `lib/JawnOS/Manager/Part01.pm:451-478` - `find` still caps at 80 rows and its `last`
-  still includes the future.
-- No source or database files are changed by this refresh; the only file written is this document.
+- `perl scripts/run_tests.pl t/483-voice-funnel.t` - the person resolver claims who/contact/
+  relationship/birthday and leaves history's shapes alone.
+- `perl scripts/run_tests.pl t/488-history-visit.t` - `find`'s `last` is the newest past-or-present
+  row and `next` is the future row; the 80-row cap remains.
+- The person resolver and the `find` fix landed as v0.1.4296 and v0.1.4295; this file is their doc sync.
