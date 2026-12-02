@@ -1,10 +1,12 @@
 # Remote desktop wire protocol, v1
 
-**Status:** draft, 2026-11-30. The endpoint is `remote/` (Rust, Windows first);
-the viewer is the house's Network panel. This is the contract both sides
-implement. It deliberately reuses the picture format and the input vocabulary
-the house already speaks, so the viewer's decoder and the controller's queue do
-not fork.
+**Status:** v1, 2026-12-01 (Windows). The endpoint is `remote/` (Rust, Windows
+first); the viewer is the house's Network panel. This is the contract both sides
+implement. The one outstanding v1 validation is live `?transport=tcp` and
+`turns:` against the switch's coturn and a symmetric-NAT agent (§10.1); the wire
+contract itself is implemented. It deliberately reuses the picture format and
+the input vocabulary the house already speaks, so the viewer's decoder and the
+controller's queue do not fork.
 
 **Non-goals for v1:** audio, file transfer, remote shell, unattended access,
 multi-monitor, and H.264. They are named so an implementation does not invent
