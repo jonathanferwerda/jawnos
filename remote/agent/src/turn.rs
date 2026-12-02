@@ -196,6 +196,9 @@ pub struct TurnConfig {
     /// Extra PEM trust anchors, e.g. a private switch CA. Empty uses the
     /// platform store.
     pub tls_roots: Vec<Vec<u8>>,
+    /// SHA-256 of the TURN server's leaf certificate DER (§10.1 pinning).
+    /// `None` keeps the platform-chain (and `tls_roots`) check only.
+    pub tls_pin: Option<[u8; 32]>,
 }
 
 impl TurnConfig {
@@ -213,6 +216,7 @@ impl TurnConfig {
             server_name: None,
             insecure: false,
             tls_roots: Vec::new(),
+            tls_pin: None,
         }
     }
 
@@ -225,7 +229,7 @@ impl TurnConfig {
 
 impl fmt::Debug for TurnConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Never print the credentials.
+        // Never print the credentials or the certificate pin.
         f.debug_struct("TurnConfig")
             .field("server", &self.server)
             .field("transport", &self.transport)
@@ -254,6 +258,60 @@ impl fmt::Display for TurnError {
 }
 
 impl std::error::Error for TurnError {}
+
+// ------------------------------------------------------- TLS certificate pin
+
+/// Parse a certificate pin: exactly 32 bytes written as 64 hex digits. `:`,
+/// `-`, spaces and tabs are accepted as separators so a fingerprint copied
+/// from `openssl` or a certificate viewer is usable unchanged.
+///
+/// The error names the shape, not the value; the caller names the flag.
+pub fn parse_pin_hex(value: &str) -> Result<[u8; 32], String> {
+    let mut digits = String::with_capacity(64);
+    for ch in value.chars() {
+        match ch {
+            ':' | '-' | ' ' | '\t' => continue,
+            c if c.is_ascii_hexdigit() => digits.push(c),
+            other => return Err(format!("not a hex digit: {other:?}")),
+        }
+    }
+    if digits.len() != 64 {
+        return Err(format!(
+            "needs 32 bytes (64 hex digits), got {}",
+            digits.len()
+        ));
+    }
+    let mut pin = [0u8; 32];
+    for (index, byte) in pin.iter_mut().enumerate() {
+        let pair = &digits[index * 2..index * 2 + 2];
+        *byte = u8::from_str_radix(pair, 16).map_err(|_| format!("bad hex pair {pair:?}"))?;
+    }
+    Ok(pin)
+}
+
+/// The SHA-256 of a leaf certificate's DER encoding — the value `--turn-pin`
+/// compares against.
+pub fn cert_pin(der: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(der);
+    let mut pin = [0u8; 32];
+    pin.copy_from_slice(&digest);
+    pin
+}
+
+/// Compare the server's leaf certificate with `expected`.
+///
+/// A mismatch names the problem and nothing else: the pin is a certificate
+/// hash but there is no reason to echo it, and the credential is never here.
+pub fn check_pin(expected: &[u8; 32], der: &[u8]) -> Result<(), TurnError> {
+    if cert_pin(der) == *expected {
+        Ok(())
+    } else {
+        Err(TurnError::Protocol(
+            "TURN TLS certificate pin mismatch".to_string(),
+        ))
+    }
+}
 
 /// A parsed STUN/TURN message.
 #[derive(Debug, Clone)]
@@ -708,6 +766,23 @@ async fn establish(
                         // the TURN credential.
                         TurnError::Io(format!("TLS handshake with {}: {error}", config.server))
                     })?;
+                // §10.1 pinning: the chain already verified (unless insecure),
+                // and an explicit pin is checked against the leaf DER too.
+                if let Some(pin) = config.tls_pin.as_ref() {
+                    let certificate = stream
+                        .get_ref()
+                        .peer_certificate()
+                        .map_err(|error| {
+                            TurnError::Protocol(format!("TURN TLS peer certificate: {error}"))
+                        })?
+                        .ok_or_else(|| {
+                            TurnError::Protocol("TURN TLS peer sent no certificate".to_string())
+                        })?;
+                    let der = certificate.to_der().map_err(|error| {
+                        TurnError::Protocol(format!("TURN TLS certificate DER: {error}"))
+                    })?;
+                    check_pin(pin, &der)?;
+                }
                 Ok((Connection::Stream(StreamConnection::new(stream)), local))
             } else {
                 Ok((Connection::Stream(StreamConnection::new(tcp)), local))
@@ -1458,9 +1533,56 @@ mod tests {
             "a-secret",
         );
         config.transport = TurnTransport::Tls;
+        config.tls_pin = Some([0xFE; 32]);
         let text = format!("{config:?}");
         assert!(text.contains("192.0.2.1:3478"));
         assert!(text.contains("Tls"), "{text}");
+        assert!(!text.contains("a-user"), "{text}");
+        assert!(!text.contains("a-secret"), "{text}");
+        assert!(!text.contains("tls_pin"), "{text}");
+        assert!(!text.contains("254"), "{text}");
+    }
+
+    #[test]
+    fn a_pin_is_64_hex_digits_with_optional_separators() {
+        let plain = "ab".repeat(32);
+        let expected: [u8; 32] = [0xAB; 32];
+        assert_eq!(parse_pin_hex(&plain).expect("plain pin"), expected);
+
+        let colon = (0..32).map(|_| "AB").collect::<Vec<_>>().join(":");
+        let dashed = (0..32).map(|_| "ab").collect::<Vec<_>>().join("-");
+        assert_eq!(parse_pin_hex(&colon).expect("colon pin"), expected);
+        assert_eq!(parse_pin_hex(&dashed).expect("dashed pin"), expected);
+        assert_eq!(
+            parse_pin_hex(&format!("{}  {}", "ab".repeat(16), "ab".repeat(16)))
+                .expect("spaced pin"),
+            expected
+        );
+    }
+
+    #[test]
+    fn a_malformed_pin_names_the_shape_not_the_value() {
+        let short = parse_pin_hex("abcd").expect_err("too short");
+        assert!(short.contains("64 hex digits"), "{short}");
+
+        let odd = parse_pin_hex(&"a".repeat(63)).expect_err("odd");
+        assert!(odd.contains("64 hex digits"), "{odd}");
+
+        let bad = parse_pin_hex(&format!("zz{}", "ab".repeat(31))).expect_err("not hex");
+        assert!(bad.contains("not a hex digit"), "{bad}");
+    }
+
+    #[test]
+    fn a_pin_matches_the_leaf_der_and_a_wrong_pin_does_not() {
+        let der = b"not really a certificate, but bytes are bytes";
+        let pin = cert_pin(der);
+        assert!(check_pin(&pin, der).is_ok());
+
+        let mut wrong = pin;
+        wrong[0] ^= 0xFF;
+        let error = check_pin(&wrong, der).expect_err("mismatch");
+        let text = error.to_string();
+        assert!(text.contains("pin mismatch"), "{text}");
         assert!(!text.contains("a-user"), "{text}");
         assert!(!text.contains("a-secret"), "{text}");
     }

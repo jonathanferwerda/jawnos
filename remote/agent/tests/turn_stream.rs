@@ -265,8 +265,9 @@ async fn tcp_stream_allocates_and_carries_channel_data() {
     task.abort();
 }
 
-/// A throwaway CA and a `localhost` leaf, as PEM, for the TLS tests.
-fn test_identity() -> (native_tls::Identity, String) {
+/// A throwaway CA and a `localhost` leaf, as PEM, for the TLS tests. The leaf
+/// DER is returned so a test can pin it.
+fn test_identity() -> (native_tls::Identity, String, Vec<u8>) {
     let ca_key = rcgen::KeyPair::generate().expect("ca key");
     let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).expect("ca params");
     ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
@@ -302,7 +303,7 @@ fn test_identity() -> (native_tls::Identity, String) {
         leaf_key.serialize_pem().as_bytes(),
     )
     .expect("identity");
-    (identity, ca.pem())
+    (identity, ca.pem(), leaf.der().as_ref().to_vec())
 }
 
 async fn mock_tls(identity: native_tls::Identity) -> (SocketAddr, tokio::task::JoinHandle<()>) {
@@ -327,7 +328,7 @@ async fn mock_tls(identity: native_tls::Identity) -> (SocketAddr, tokio::task::J
 
 #[tokio::test]
 async fn tls_stream_allocates_with_a_configured_ca() {
-    let (identity, ca_pem) = test_identity();
+    let (identity, ca_pem, _leaf_der) = test_identity();
     let (server_addr, task) = mock_tls(identity).await;
 
     let mut config = TurnConfig::new(server_addr, USERNAME, PASSWORD);
@@ -363,7 +364,7 @@ async fn tls_stream_allocates_with_a_configured_ca() {
 
 #[tokio::test]
 async fn an_untrusted_tls_certificate_fails_without_naming_the_credential() {
-    let (identity, _ca_pem) = test_identity();
+    let (identity, _ca_pem, _leaf_der) = test_identity();
     let (server_addr, task) = mock_tls(identity).await;
 
     let mut config = TurnConfig::new(server_addr, USERNAME, PASSWORD);
@@ -380,5 +381,51 @@ async fn an_untrusted_tls_certificate_fails_without_naming_the_credential() {
     assert!(!text.contains(PASSWORD), "{text}");
     assert!(!text.contains(USERNAME), "{text}");
     assert!(text.contains("TLS"), "{text}");
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_matching_tls_pin_allocates_over_tls() {
+    let (identity, ca_pem, leaf_der) = test_identity();
+    let pin = turn::cert_pin(&leaf_der);
+    let (server_addr, task) = mock_tls(identity).await;
+
+    let mut config = TurnConfig::new(server_addr, USERNAME, PASSWORD);
+    config.transport = TurnTransport::Tls;
+    config.server_name = Some("localhost".to_string());
+    config.tls_roots = vec![ca_pem.into_bytes()];
+    config.tls_pin = Some(pin);
+
+    let client = timeout(
+        Duration::from_secs(5),
+        turn::TurnClient::allocate(&config, "127.0.0.1:0".parse().expect("bind")),
+    )
+    .await
+    .expect("allocate timed out")
+    .expect("a matching pin allocates");
+    assert_eq!(client.transport(), TurnTransport::Tls);
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_wrong_tls_pin_fails_without_naming_the_credential() {
+    let (identity, ca_pem, _leaf_der) = test_identity();
+    let (server_addr, task) = mock_tls(identity).await;
+
+    let mut config = TurnConfig::new(server_addr, USERNAME, PASSWORD);
+    config.transport = TurnTransport::Tls;
+    config.server_name = Some("localhost".to_string());
+    config.tls_roots = vec![ca_pem.into_bytes()];
+    config.tls_pin = Some([0x5A; 32]);
+
+    let error =
+        match turn::TurnClient::allocate(&config, "127.0.0.1:0".parse().expect("bind")).await {
+            Ok(_) => panic!("a wrong certificate pin must fail"),
+            Err(error) => error,
+        };
+    let text = error.to_string();
+    assert!(text.contains("pin mismatch"), "{text}");
+    assert!(!text.contains(PASSWORD), "{text}");
+    assert!(!text.contains(USERNAME), "{text}");
     task.abort();
 }

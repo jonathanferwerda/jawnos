@@ -15,7 +15,9 @@ This page is only the front door.
 1. The operator opens **Remote screen** and presses **Start on the switch**.
    The House mints a switch room and a one-use pass, joins as the House
    participant, and also mints a **short invite code** (eight letters and
-   digits) shown at the top of the card.
+   digits) shown at the top of the card. (The appointment Connect group's
+   **Remote access** panel is the other front door; see *The Remote access
+   panel and the session token* below.)
 2. The operator gives the customer two things: the **House address** and the
    **invite code**. **Copy code** puts the code on the clipboard and **Read
    aloud** spells it out a character at a time for a phone call.
@@ -23,11 +25,14 @@ This page is only the front door.
    House address and the code, and approves the agent's own consent window. The
    launcher fetches the room and pass from the House and starts the agent.
 4. The invite code is spent the moment it is redeemed. The room and the House
-   grant live two hours; the agent's pass and its invite code live as long as
-   the operator chose on Remote screen (one minute to two hours, default 15
-   minutes) and the pass is accepted directly at the room socket, where it is
-   never spent, but the House revokes it at the switch as soon as the agent\'s contract hello arrives (and again on Stop), so a leaked pass stops working then. The switch closes the agent\'s signaling socket; the agent keeps the data channel. A new **Start**
-   issues a new room, pass and code.
+   grant live two hours; the agent's pass and its invite code live for the
+   operator's chosen pass lifetime (one minute to two hours, default 15
+   minutes). The pass is accepted directly at the room socket, where it is
+   never spent, but the House revokes it at the switch as soon as the agent's
+   contract hello arrives (and again on Stop), so a leaked pass stops working
+   then. The switch closes the agent's signaling socket; the agent keeps the
+   data channel. A new **Start** (or **Generate code** on the panel) issues a
+   new room, pass and code.
 
 ## The invite route (`GET /invite/<code>`)
 
@@ -94,6 +99,34 @@ Build (Windows x64):
 cd remote\launcher
 cargo build --release            # jawnos-remote-launcher.exe
 ```
+
+## The Remote access panel and the session token
+
+The appointment **Connect** group carries a **Remote access** control
+(`public/js/manager/manager/13_remote_access.js`). It is the House half of the
+customer-site door:
+
+- **Generate code** mints a room and a one-use pass and registers an
+  eight-character code at the switch; the panel shows it with **Copy** and
+  **Read aloud** beside a **Waiting** list.
+- The customer spends the code at **https://thejunderground.com** and downloads
+  the build the site names, `JawnOS-Remote-Agent-<token>.exe`.
+- **Confirm** (disabled until the switch reports the code redeemed) joins the
+  room the agent already sits in and opens the existing Remote screen viewer
+  pre-filled. There is no second viewer.
+
+That per-token build is the zero-argument path: run it as downloaded, or pass
+`--session <token>`, and it asks the switch `GET /v1/remote/session?t=…` for the
+room and pass (`remote/agent/src/session.rs`). A plain `remote-agent.exe` never
+fetches, and an explicit `--room`/`--pass` wins. The token is short-lived and
+bound to the address that spent the code; the pass is never logged.
+
+The agent's other session flags: `--consent prompt|none` (the default is the
+Windows prompt; `--consent=none`/`--headless` skips it) and the TURN TLS flags
+`--turn-insecure` (skip platform verification for a lab switch) and
+`--turn-pin <hex-sha256>` (require the TURN server's leaf certificate DER to
+hash to this value). The wire contract is `docs/remote-desktop-protocol.md` §7
+and §10.1.
 
 ## The installer (`installer/remote/agent.iss`)
 

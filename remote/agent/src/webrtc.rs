@@ -172,11 +172,13 @@ pub fn turn_urls(servers: &[IceServer]) -> Vec<String> {
 ///
 /// `insecure` skips certificate and hostname verification — a lab switch only;
 /// production relies on the platform trust store. `roots` adds PEM anchors,
-/// e.g. a private CA, on top of that store.
+/// e.g. a private CA, on top of that store. `tls_pin` pins the TURN server's
+/// leaf certificate DER (SHA-256); `None` leaves the chain check alone.
 #[derive(Debug, Clone, Default)]
 pub struct TurnOptions {
     pub insecure: bool,
     pub roots: Vec<Vec<u8>>,
+    pub tls_pin: Option<[u8; 32]>,
 }
 
 /// Answer a viewer offer and return the session plus its SDP answer.
@@ -770,6 +772,7 @@ async fn find_turn_configs(servers: &[IceServer], options: &TurnOptions) -> Vec<
                     server_name: Some(parsed.host.clone()),
                     insecure: options.insecure,
                     tls_roots: options.roots.clone(),
+                    tls_pin: options.tls_pin,
                 },
             ));
         }

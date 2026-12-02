@@ -16,6 +16,7 @@ pub mod keys;
 pub mod local_input;
 pub mod protocol;
 pub mod room;
+pub mod selftest;
 pub mod session;
 pub mod stream;
 pub mod transport;

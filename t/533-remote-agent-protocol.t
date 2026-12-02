@@ -85,6 +85,26 @@ like(
 	'--check prints the full contract hello, text clipboard included'
 );
 
+# §9/§10.4 --selftest: the pure conformance checks run on any host; only the
+# capture timing half needs Windows.
+my ( $selftest_status, $selftest_output ) =
+	capture( 'cargo', 'run', '--quiet', '--manifest-path', $manifest, '--', '--selftest', '--frames', '1' );
+if ( $selftest_status != 0 ) {
+	diag( tail_of($selftest_output) );
+}
+is( $selftest_status, 0, '--selftest runs the pure conformance checks without a Windows host' );
+like( $selftest_output, qr/^selftest: [1-9]\d* checks ok$/m, '--selftest prints its summary' );
+like( $selftest_output, qr/^ok frame-header$/m, 'the frame header vector is checked' );
+like( $selftest_output, qr/^ok input-batch$/m, 'the input batch vector is checked' );
+like( $selftest_output, qr/^ok chunk-json$/m, 'the JSON chunk vector is checked' );
+like( $selftest_output, qr/^ok chunk-picture$/m, 'the picture chunk vector is checked' );
+like( $selftest_output, qr/44 49 56 4D 00 00 00 00 00 00 29 40 02 00 00 00/,
+	'--selftest prints the §9 header' );
+like( $selftest_output, qr/4A 52 43 31 00 07 00 00 00 00 00 01 00/,
+	'--selftest prints the §10.4 JSON header' );
+like( $selftest_output, qr/4A 52 43 31 01 08 00 00 00 00 00 02 00/,
+	'--selftest prints the §10.4 picture header' );
+
 SKIP: {
 	skip q{the non-Windows refusal does not apply on Windows}, 1 if $^O eq q{MSWin32};
 	my ( $serve_status, $serve_output ) = capture( q{cargo}, q{run}, q{--quiet}, q{--manifest-path}, $manifest, q{--}, q{--serve} );
@@ -138,6 +158,16 @@ like( $agent_turn, qr/danger_accept_invalid_certs/,
 like( $agent_turn, qr/fn long_term_key/, 'long-term credentials are keyed, not replayed' );
 like( $agent_turn, qr/METHOD_CHANNEL_BIND/, 'channels are bound for peer traffic' );
 unlike( $agent_turn, qr/eprintln!.*credential/, 'a credential is never logged' );
+
+# §10.1 certificate pinning: --turn-pin is the SHA-256 of the leaf DER, checked
+# after the handshake. A mismatch is named and carries no credential.
+like( $agent_turn, qr/fn parse_pin_hex/, 'a --turn-pin value is parsed as hex' );
+like( $agent_turn, qr/sha2/, 'the certificate pin is SHA-256' );
+like( $agent_turn, qr/Sha256/, 'the leaf certificate DER is hashed with Sha256' );
+like( $agent_turn, qr/fn check_pin/, 'a pin is compared with the leaf certificate' );
+like( $agent_turn, qr/TURN TLS certificate pin mismatch/, 'a pin mismatch is named' );
+like( $agent_turn, qr/peer_certificate/, 'the leaf comes from the completed handshake' );
+like( $agent_turn, qr/to_der/, 'and is hashed in its DER form' );
 
 # §7 of the contract — the customer side: consent before joining, a visible
 # indicator, and a local Stop that works without the viewer. The wording and
@@ -200,6 +230,12 @@ my $agent_main2 = do {
 };
 like( $agent_main2, qr/"--consent"/, '--consent is a flag' );
 like( $agent_main2, qr/"--headless"/, '--headless is the same as --consent=none' );
+like( $agent_main2, qr/"--selftest"/, '--selftest is a flag' );
+like( $agent_main2, qr/"--turn-pin"/, '--turn-pin is a flag' );
+like( $agent_main2, qr/tls_pin/, 'the pin is passed into the TURN options' );
+like( $agent_main2, qr/--turn-insecure given; ignoring --turn-pin/,
+	'--turn-insecure wins over a pin and says so once' );
+like( $agent_webrtc, qr/tls_pin/, 'TurnOptions carries the certificate pin' );
 
 # An explicit prompt on a host with no desktop is refused before dialing, so a
 # Linux run is deterministic and names the flag that makes it headless.
@@ -260,6 +296,18 @@ my $agent_lib = do {
 };
 like( $agent_lib, qr/pub mod clipboard/, 'the clipboard is a testable module' );
 like( $agent_lib, qr/pub mod local_input/, 'the local-input yield is a testable module' );
+like( $agent_lib, qr/pub mod selftest/, 'the selftest checks are a testable module' );
+
+my $agent_selftest = do {
+	open my $fh, '<', "$root/remote/agent/src/selftest.rs" or die "read agent selftest: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_selftest, qr/fn check_frame_header/, 'the §9 frame header is a pure check' );
+like( $agent_selftest, qr/fn check_input_batch/, 'the §9 input batch is a pure check' );
+like( $agent_selftest, qr/fn check_chunk_json/, 'the §10.4 JSON vector is a pure check' );
+like( $agent_selftest, qr/fn check_chunk_picture/, 'the §10.4 picture vector is a pure check' );
+like( $agent_selftest, qr/fn pure_checks/, 'the pure checks are collected for --selftest' );
 
 my $agent_local_input = do {
 	open my $fh, '<', "$root/remote/agent/src/local_input.rs" or die "read agent local_input: $!\n";

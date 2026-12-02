@@ -26,11 +26,15 @@ switch as the rendezvous only.
   every frame is independent and carries a sequence number, so the viewer
   decodes each one and drops stale or missing frames rather than waiting.
 - Anything beyond loopback MUST use TLS (`wss://`). The credential is a bearer
-  grant in the URL (`?grant=`), one use and short-lived — the switch's room
-  pass in production (`jg_room_pass`, `perl/junderground.pl:291`) or a shared
-  token in the checkpoint. The agent spends it at the viewer/switch; it never
-  reaches the house's private API. The house's peer socket and its signed HTTP
-  route are a different transport and stay as they are.
+  grant in the URL (`?grant=`), short-lived — the switch's room pass in
+  production (`jg_room_pass`, `perl/junderground.pl:296`) or a shared token in
+  the checkpoint. It is handed out once: by the House on `GET /invite/<code>`
+  for the launcher, or by the switch on `GET /v1/remote/session` for a
+  per-token agent (§11). The House revokes it once the agent's contract `hello`
+  arrives or the operator presses Stop (§10.1). The agent presents it at the
+  viewer/switch; it never reaches the house's private API. The house's peer
+  socket and its signed HTTP route are a different transport and stay as they
+  are.
 - v1 caps: input batch ≤ 64 KiB (6 MiB when the batch carries an image paste);
   picture ≤ 8 MiB; clipboard image ≤ 4 MiB decoded.
 
@@ -274,9 +278,17 @@ One input batch:
 ]}
 ```
 
-- The `--selftest` mode of the agent (a later slice) is the executable half of
-  this section: capture N frames, print per-frame timing, and apply a scripted
-  batch without a network peer.
+- **`remote-agent --selftest [--frames N] [--json]`** is the executable half of
+  this section: the checks run with no network, no injection and no socket. On
+  any host it checks the §9 frame-header vector, the sample input batch (the
+  five events above), and both §10.4 chunk vectors (a single-chunk JSON `msg` 7
+  that reassembles to `{"type":"welcome",…}`; a §3 picture split across two
+  `msg` 8 chunks that reassembles to one `DIVM` frame).
+  It prints one `ok <name>` line per check and a final `selftest: N checks ok`,
+  and exits 0 (1 on a conformance failure); `--json` prints one JSON object.
+  On Windows it also captures N frames (default 60) from the primary monitor
+  and reports capture/encode timings; elsewhere it prints
+  `capture skipped: needs a Windows host` and still exits 0.
 
 ## 10. Transport binding: WebRTC data channel (v1 production)
 
@@ -339,10 +351,15 @@ unchanged; this section is how §2–§6 travel in production.
   for a lab switch and is never needed for a public CA. A private CA can be
   supplied as an extra PEM anchor in code (`TurnOptions::roots`), but there is no
   CLI flag for it yet.
-- What remains for the relay: TLS certificate pinning (today only the platform
-  chain and the optional extra anchor), and live validation of `?transport=tcp`
-  and `turns:` against the switch's coturn and a symmetric-NAT agent. The
-  allocation, permissions and channels are refreshed on a timer.
+- **`--turn-pin <hex-sha256>`** pins the TURN server's leaf certificate: the
+  expected SHA-256 of the leaf certificate DER, checked after the `turns:` TLS
+  handshake. The platform chain and hostname checks above still run
+  first; a mismatch fails that relay and falls through to the next URL, then to
+  host/STUN. `--turn-insecure` ignores the pin and says so once on stderr. The
+  pin and the credentials are never logged.
+- What remains for the relay: live validation of `?transport=tcp` and `turns:`
+  against the switch's coturn and a symmetric-NAT agent (it needs the live
+  switch). The allocation, permissions and channels are refreshed on a timer.
 - The room socket is signaling only: once the data channel opens neither side
   sends relayed JSON. The switch closes an idle socket after 120 s
   (`remote/agent/TRANSPORT.md` §2), so both sides keep it alive. The agent sends
@@ -426,3 +443,72 @@ magic       kind msg      part  parts  §3 frame bytes
 The two headers are 13 bytes. The vector is order-checked the same way as §9:
 a decoder that reassembles the first into `{"type":"welcome",…}` and the second
 into a frame with the `DIVM` magic passes.
+
+## 11. Front door: House address, code and session
+
+The customer never types a switch room URL or a pass. They type the **House
+address** and a short **invite code**, and the launcher builds the invite URL
+(§11.1). The customer site may instead hand them a per-token agent build that
+fetches its own session (§11.3). The switch is still the rendezvous; §10 is
+unchanged.
+
+### 11.1 The House address (v0.1.4220)
+
+- The customer types the House address, not the switch room URL. The House
+  derives it once with `remote_house_origin`
+  (`lib/JawnOS/Controller/manager_misc2.pm:1653`): the crest origin (the
+  configured domain, else this machine's LAN address on the working port),
+  falling back to the request base only when it has neither.
+- `action_9302` returns it as `house_address`
+  (`lib/JawnOS/Controller/manager_misc2.pm:1182`), and `remote_invite_create`
+  builds `<address>/invite/<code>` from it
+  (`lib/JawnOS/Controller/manager_misc2.pm:1677`).
+- The launcher accepts only that address and the code: it builds
+  `https://<address>/invite/<code>` and upgrades a plain `http://` except for a
+  loopback House (`remote/launcher/src/lib.rs`). It never accepts a switch
+  `wss://` room URL or a pass.
+- The operator card labels the field **"Give the customer this address"** with a
+  **Copy** button; the direct-agent block below it is separately labelled
+  ("Give the agent this address", "Copy agent address") so the two addresses
+  cannot be confused (`templates/apps/remote.html.ep:55`).
+- It fixes a failure: the desktop shell opens the page at a loopback base, so
+  the old card built `https://wss:/invite/<code>` and the fetch failed.
+- `t/551` pins the helper, the start reply, the invite origin, the card fields
+  and the viewer wiring.
+
+### 11.2 Operator generate / pending / confirm (v0.1.4223)
+
+The House half is a **Remote access** control in the appointment Connect group;
+the three routes are in `lib/JawnOS/Controller/manager_misc2.pm`.
+
+| step | route | what it does |
+| --- | --- | --- |
+| generate | `POST /manager/remote_access/generate` (`action_9307`) | mints a room and one-use pass, registers an eight-character CSPRNG code with the switch, keeps only where the code belongs |
+| pending | `GET /manager/remote_access/pending` (`action_9308`) | merges the House's own `remote_access` rows with the switch's waiting list |
+| confirm | `POST /manager/remote_access/confirm` (`action_9309`) | joins the room the agent already sits in and returns the viewer's grant |
+
+- The panel shows the code with **Copy** and **Read aloud**, beside a **Waiting**
+  list.
+- **Confirm** joins the room the agent already sits in and opens the existing
+  Remote screen viewer pre-filled, so there is one viewer to maintain.
+- **Pending** merges the House's own rows with the switch's list and falls back
+  to the local rows when the switch cannot answer. **Confirm** stays disabled
+  until the switch reports the code redeemed, so the operator cannot join an
+  empty room.
+- No pass is stored or returned by the House: the switch holds it for the
+  one-time download. The revoke id lives in the `remote_access` row, so Confirm
+  does not scan revoke rows.
+- `t/520` covers the three routes, the code, the panel and its Confirm guard.
+
+### 11.3 The session token (v0.1.4225)
+
+- The switch answers `GET /v1/remote/session?t=<token>` with the room and
+  one-use pass it holds for a spent code.
+- The agent reads the token from its own filename
+  (`JawnOS-Remote-Agent-<token>.exe`) or `--session`; a plain `remote-agent.exe`
+  never fetches. An explicit `--room`/`--pass` wins.
+- The fetch is a small blocking HTTPS `GET` before the tokio runtime, reusing
+  native-tls; the token is short-lived and bound to the address that spent the
+  code, and the pass is never logged (`remote/agent/src/session.rs`).
+- The agent then joins the room exactly as before (§10.1).
+- Its eight unit tests live in `remote/agent/src/session.rs`.

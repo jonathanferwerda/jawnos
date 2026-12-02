@@ -29,8 +29,10 @@ use remote_agent::protocol::{
     frame_header_hex, looks_like_jpeg, parse_batch,
 };
 use remote_agent::room;
+use remote_agent::selftest::{self, CHECK_BATCH, DEFAULT_FRAMES};
 use remote_agent::stream::{Decision, Pacer, STATS_INTERVAL};
 use remote_agent::transport::{require_tls_for_remote, room_ws_url, with_grant};
+use remote_agent::turn;
 
 #[cfg(windows)]
 use remote_agent::windows::Injector;
@@ -81,17 +83,9 @@ enum ServeInput {
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
-const CHECK_BATCH: &str = r#"{"type":"input","events":[
-  {"t":"move","x":0.5,"y":0.25},
-  {"t":"button","b":"left","d":1},
-  {"t":"button","b":"left","d":0},
-  {"t":"type","s":"hello"},
-  {"t":"key","k":"ctrl+v"}
-]}"#;
-
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(message) => {
             eprintln!("remote-agent: {message}");
             ExitCode::from(2)
@@ -99,11 +93,20 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), String> {
+fn run() -> Result<ExitCode, String> {
     let args = Args::parse(std::env::args().skip(1))?;
     if args.help {
         print!("{}", usage());
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
+    }
+    // §9/§10.4 conformance: pure checks on every host, plus capture timing on
+    // Windows. Runs before consent so CI never needs a desktop.
+    if args.selftest {
+        let frames = args.frames.unwrap_or(DEFAULT_FRAMES);
+        if frames == 0 {
+            return Err("--frames must be at least 1".to_string());
+        }
+        return run_selftest(frames, args.json);
     }
     // Consent is a customer-side promise: ask on a Windows desktop unless the
     // caller opted out for tests or automation. The flag is validated even for
@@ -111,7 +114,8 @@ fn run() -> Result<(), String> {
     // required once a session actually runs.
     let consent_mode = ConsentMode::from_arg(args.consent.as_deref())?;
     if args.check {
-        return run_check();
+        run_check()?;
+        return Ok(ExitCode::SUCCESS);
     }
     consent::consent_supported(consent_mode, cfg!(windows))?;
 
@@ -166,7 +170,18 @@ fn run() -> Result<(), String> {
             .enable_all()
             .build()
             .map_err(|error| format!("tokio runtime: {error}"))?;
-        return runtime.block_on(room::run(
+        // `--turn-insecure` wins: a pin against a certificate the agent is
+        // told not to check is meaningless, so say once that it is ignored.
+        // Never print the pin or the credential.
+        let turn_pin = if args.turn_insecure {
+            if args.turn_pin.is_some() {
+                eprintln!("remote-agent: --turn-insecure given; ignoring --turn-pin");
+            }
+            None
+        } else {
+            args.turn_pin
+        };
+        runtime.block_on(room::run(
             url,
             grant,
             args.jpeg,
@@ -174,9 +189,11 @@ fn run() -> Result<(), String> {
             &remote_agent::webrtc::TurnOptions {
                 insecure: args.turn_insecure,
                 roots: Vec::new(),
+                tls_pin: turn_pin,
             },
             consent_mode,
-        ));
+        ))?;
+        return Ok(ExitCode::SUCCESS);
     }
 
     if !args.serve {
@@ -190,7 +207,8 @@ fn run() -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|error| format!("tokio runtime: {error}"))?;
-    runtime.block_on(serve(url, grant, args.jpeg, consent_mode))
+    runtime.block_on(serve(url, grant, args.jpeg, consent_mode))?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// The agent dials out, but its ICE socket receives the viewer's packets, so a
@@ -243,10 +261,11 @@ fn live_capture_gate(serve: bool, have_jpeg: bool) -> Result<(), String> {
 fn usage() -> &'static str {
     "usage:\n\
      \x20 remote-agent --check\n\
+     \x20 remote-agent --selftest [--frames N] [--json]\n\
      \x20 remote-agent --serve --url <wss://…> --grant <token> [--jpeg <path>] [--consent prompt|none]\n\
      \x20 remote-agent --room <wss://…|…/v1/rooms/<h>/<r>/ws> --pass <ticket>\n\
      \x20   [--handle <h> --room-name <r>] [--jpeg <path>] [--stun <host:port>]...\n\
-     \x20   [--turn-insecure] [--consent prompt|none]\n\
+     \x20   [--turn-insecure | --turn-pin <sha256>] [--consent prompt|none]\n\
      \x20 remote-agent --session <token> [--switch <https://…>] [--session-insecure]\n\
      \x20   (or run JawnOS-Remote-Agent-<token>.exe; the token comes from the filename)\n\
      consent: prompt (default on Windows) asks the local person before joining;\n\
@@ -267,6 +286,237 @@ fn run_check() -> Result<(), String> {
         serde_json::to_string(&events).map_err(|error| format!("batch JSON: {error}"))?;
     println!("input {} events ok {normalized}", events.len());
     Ok(())
+}
+
+// ---------------------------------------------------------------- --selftest
+
+/// What the Windows capture half measured. Off Windows this stays `ran: false`
+/// and the pure checks still decide the exit code.
+#[derive(Debug, Default)]
+struct CaptureReport {
+    ran: bool,
+    ok: bool,
+    frames: u32,
+    requested: u32,
+    /// Average pickup latency in milliseconds.
+    capture_ms: f64,
+    /// Average JPEG encode time in milliseconds, from `CapturedFrame`.
+    encode_ms: f64,
+    per_frame: Vec<(f64, f64)>,
+    detail: Option<String>,
+}
+
+/// The executable half of §9/§10.4: pure checks on every host, capture timing
+/// on Windows. Exits 1 when a conformance check fails, 0 otherwise.
+fn run_selftest(frames: u32, json: bool) -> Result<ExitCode, String> {
+    let mut checks = selftest::pure_checks();
+    let (capture_check, capture) = capture_report(frames);
+    if let Some(check) = capture_check {
+        checks.push(check);
+    }
+
+    let passed = checks.iter().filter(|check| check.ok).count();
+    let all_ok = passed == checks.len();
+
+    if json {
+        for check in checks.iter().filter(|check| !check.ok) {
+            eprintln!(
+                "remote-agent: selftest {} failed: {}",
+                check.name,
+                check.detail.as_deref().unwrap_or("failed")
+            );
+        }
+        let checks_json: Vec<Value> = checks
+            .iter()
+            .map(|check| {
+                json!({
+                    "name": check.name,
+                    "ok": check.ok,
+                    "vector": check.vector,
+                    "detail": check.detail,
+                })
+            })
+            .collect();
+        let per_frame: Vec<Value> = capture
+            .per_frame
+            .iter()
+            .map(
+                |(capture_ms, encode_ms)| json!({"capture_ms": capture_ms, "encode_ms": encode_ms}),
+            )
+            .collect();
+        let report = json!({
+            "ok": all_ok,
+            "checks": checks_json,
+            "passed": passed,
+            "total": checks.len(),
+            "frames": frames,
+            "vectors": {
+                "frame_header": selftest::FRAME_HEADER_VECTOR,
+                "frame_header_actual": checks
+                    .iter()
+                    .find(|check| check.name == "frame-header")
+                    .and_then(|check| check.vector.clone()),
+                "input_batch_events": selftest::INPUT_BATCH_EVENTS,
+                "chunk_json_header": selftest::CHUNK_JSON_HEADER,
+                "chunk_json_actual": checks
+                    .iter()
+                    .find(|check| check.name == "chunk-json")
+                    .and_then(|check| check.vector.clone()),
+                "chunk_picture_header": selftest::CHUNK_PICTURE_HEADER,
+                "chunk_picture_actual": checks
+                    .iter()
+                    .find(|check| check.name == "chunk-picture")
+                    .and_then(|check| check.vector.clone()),
+            },
+            "capture": {
+                "ran": capture.ran,
+                "ok": capture.ok,
+                "frames": capture.frames,
+                "requested": capture.requested,
+                "capture_ms": capture.capture_ms,
+                "encode_ms": capture.encode_ms,
+                "per_frame": per_frame,
+                "detail": capture.detail,
+            },
+        });
+        println!(
+            "{}",
+            serde_json::to_string(&report).map_err(|error| format!("selftest JSON: {error}"))?
+        );
+        return Ok(if all_ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
+    }
+
+    for check in &checks {
+        if check.ok {
+            println!("ok {}", check.name);
+            if let Some(vector) = &check.vector {
+                println!("{} {vector}", check.name);
+            }
+        } else {
+            eprintln!(
+                "remote-agent: selftest {} failed: {}",
+                check.name,
+                check.detail.as_deref().unwrap_or("failed")
+            );
+        }
+    }
+
+    if !capture.ran {
+        println!("capture skipped: needs a Windows host");
+    } else {
+        for (index, (capture_ms, encode_ms)) in capture.per_frame.iter().enumerate() {
+            println!("capture frame {index} capture_ms={capture_ms:.3} encode_ms={encode_ms:.3}");
+        }
+        println!(
+            "capture frames={} capture_ms={:.3} encode_ms={:.3}",
+            capture.frames, capture.capture_ms, capture.encode_ms
+        );
+    }
+
+    if all_ok {
+        println!("selftest: {} checks ok", checks.len());
+        Ok(ExitCode::SUCCESS)
+    } else {
+        eprintln!("selftest: {passed} of {} checks ok", checks.len());
+        Ok(ExitCode::from(1))
+    }
+}
+
+/// Off Windows the capture half is skipped, not failed: the pure checks are the
+/// meaningful part in CI.
+#[cfg(not(windows))]
+fn capture_report(frames: u32) -> (Option<selftest::CheckResult>, CaptureReport) {
+    (
+        None,
+        CaptureReport {
+            ran: false,
+            ok: true,
+            requested: frames,
+            ..Default::default()
+        },
+    )
+}
+
+/// Windows: capture `frames` pictures at 15 fps / quality 75 and time the
+/// pickup and the JPEG encode. No picture bytes are printed.
+#[cfg(windows)]
+fn capture_report(frames: u32) -> (Option<selftest::CheckResult>, CaptureReport) {
+    let mut report = CaptureReport {
+        ran: true,
+        requested: frames,
+        ..Default::default()
+    };
+    let fail = |report: CaptureReport, detail: String| {
+        let check = selftest::CheckResult {
+            name: "capture",
+            ok: false,
+            vector: None,
+            detail: Some(detail.clone()),
+        };
+        (
+            Some(check),
+            CaptureReport {
+                detail: Some(detail),
+                ok: false,
+                ..report
+            },
+        )
+    };
+
+    let handle = match capture::start(CaptureConfig::new(15, 75)) {
+        Ok(handle) => handle,
+        Err(error) => return fail(report, error),
+    };
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => return fail(report, format!("tokio runtime: {error}")),
+    };
+
+    let (captured, per_frame) = runtime.block_on(async move {
+        let mut handle = handle;
+        let receiver = handle.frames();
+        let mut per_frame = Vec::with_capacity(frames as usize);
+        while per_frame.len() < frames as usize {
+            let started = Instant::now();
+            match tokio::time::timeout(Duration::from_secs(5), capture::newest_frame(receiver))
+                .await
+            {
+                Ok(Some(frame)) => {
+                    let capture_ms = started.elapsed().as_secs_f64() * 1000.0;
+                    per_frame.push((capture_ms, frame.encode_ms));
+                }
+                Ok(None) => break,
+                Err(_) => break,
+            }
+        }
+        (per_frame.len() as u32, per_frame)
+    });
+
+    report.frames = captured;
+    report.per_frame = per_frame;
+    if captured > 0 {
+        let count = captured as f64;
+        report.capture_ms = report.per_frame.iter().map(|(ms, _)| ms).sum::<f64>() / count;
+        report.encode_ms = report.per_frame.iter().map(|(_, ms)| ms).sum::<f64>() / count;
+    }
+    report.ok = captured == frames;
+    if !report.ok {
+        report.detail = Some(format!("captured {captured} of {frames} frames"));
+    }
+    let check = selftest::CheckResult {
+        name: "capture",
+        ok: report.ok,
+        vector: None,
+        detail: report.detail.clone(),
+    };
+    (Some(check), report)
 }
 
 fn hello_for(name: &str, w: u32, h: u32) -> Hello {
@@ -664,6 +914,14 @@ struct Args {
     /// Accept any TURN TLS certificate. A lab switch with a self-signed cert
     /// needs it; a public CA does not.
     turn_insecure: bool,
+    /// SHA-256 of the TURN server's leaf certificate DER (§10.1 pinning).
+    turn_pin: Option<[u8; 32]>,
+    /// `--selftest`: the pure §9/§10.4 checks, plus capture timing on Windows.
+    selftest: bool,
+    /// How many frames the capture half pulls; `0` is refused.
+    frames: Option<u32>,
+    /// Print the selftest report as one JSON object.
+    json: bool,
 }
 
 impl Args {
@@ -710,6 +968,38 @@ impl Args {
                     args.stun.push(argv.next().ok_or("--stun needs a value")?);
                 }
                 "--turn-insecure" => args.turn_insecure = true,
+                "--selftest" => args.selftest = true,
+                "--json" => args.json = true,
+                "--frames" => {
+                    let value = argv.next().ok_or("--frames needs a value")?;
+                    args.frames = Some(
+                        value
+                            .parse::<u32>()
+                            .map_err(|_| format!("--frames needs a number, got {value:?}"))?,
+                    );
+                }
+                "--turn-pin" => {
+                    let value = argv.next().ok_or("--turn-pin needs a value")?;
+                    args.turn_pin = Some(
+                        turn::parse_pin_hex(&value)
+                            .map_err(|error| format!("--turn-pin: {error}"))?,
+                    );
+                }
+                other if other.starts_with("--frames=") => {
+                    let value = &other["--frames=".len()..];
+                    args.frames = Some(
+                        value
+                            .parse::<u32>()
+                            .map_err(|_| format!("--frames needs a number, got {value:?}"))?,
+                    );
+                }
+                other if other.starts_with("--turn-pin=") => {
+                    let value = &other["--turn-pin=".len()..];
+                    args.turn_pin = Some(
+                        turn::parse_pin_hex(value)
+                            .map_err(|error| format!("--turn-pin: {error}"))?,
+                    );
+                }
                 other if other.starts_with("--url=") => {
                     args.url = Some(other["--url=".len()..].to_string());
                 }
