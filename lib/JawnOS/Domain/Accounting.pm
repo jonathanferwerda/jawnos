@@ -367,6 +367,44 @@ sub guide_message_warranty {
 	return $default;
 }
 
+# A purchase row names its transaction in source_uuid. The current writer puts
+# the transaction uuid at the front of the purchase uuid too, so a shared
+# prefix is the strongest link. Old rows share only the moment and account, so
+# those come next, then the same account and total within the hour a register
+# may take to close. Two candidates at the winning rank are left alone.
+sub purchase_source_uuid_parent {
+	my ($purchase, $transactions) = @_;
+	return undef unless ref $purchase eq 'HASH' && ref $transactions eq 'ARRAY';
+	my $uuid = $purchase->{'uuid'} // '';
+	my $when = (defined $purchase->{'timestamp'} && "$purchase->{'timestamp'}" =~ /^\d+$/) ? $purchase->{'timestamp'} + 0 : undef;
+	my $account = $purchase->{'account'} // '';
+	my $total = abs(&subs::numeric_formatter($purchase->{'total'} // $purchase->{'amount'} // 0)) + 0;
+	my @ranked;
+	foreach my $t ( @{$transactions} ) {
+		next unless ref $t eq 'HASH' && defined $t->{'uuid'} && length $t->{'uuid'};
+		if (length $uuid && index($uuid, $t->{'uuid'} . '-') == 0) {
+			push @ranked, [ 0, $t ];
+			next;
+		}
+		next unless defined $when && defined $t->{'timestamp'} && "$t->{'timestamp'}" =~ /^\d+$/;
+		next unless $account ne '' && ($t->{'account'} // '') eq $account;
+		my $t_when = $t->{'timestamp'} + 0;
+		my $t_total = abs(&subs::numeric_formatter($t->{'total'} // $t->{'amount'} // 0)) + 0;
+		my $same_total = $total > 0.004 && abs($t_total - $total) < 0.005 ? 1 : 0;
+		if ($t_when == $when) {
+			push @ranked, [ $same_total ? 1 : 2, $t ];
+		}
+		elsif ($same_total && abs($t_when - $when) <= 3600000) {
+			push @ranked, [ 3, $t ];
+		}
+	}
+	return undef unless @ranked;
+	my $best = (sort { $a->[0] <=> $b->[0] } @ranked)[0][0];
+	my @winners = grep { $_->[0] == $best } @ranked;
+	return undef if scalar @winners != 1;
+	return $winners[0][1];
+}
+
 	sub backfills() {
 	# A warranty is one value for the house, not one per device (see
 	# warranty_device). Older builds wrote a row per device and the machines
@@ -1113,6 +1151,32 @@ sub guide_message_warranty {
 				$copied++;
 			}
 			&subs::say_it("backfill music_settings_per_machine: copied $copied row(s) onto " . substr($machine, 0, 8));
+			return 1;
+		},
+		'purchase_source_uuid_v1' => sub {
+			# Old purchase rows were written before the child uuid carried its
+			# transaction, so they name no source_uuid and the ledger cannot tell a
+			# purchase breakdown from a second purchase. Link each to the one
+			# transaction it belongs to; an ambiguous row is left for a person.
+			my $linked = 0;
+			my @appt_purchases = @{ &subs::db_query("select uuid, timestamp, account, total, amount from appointments where type='purchase' and (source_uuid is null or source_uuid='' or source_uuid not in (select uuid from appointments where type='transaction'))")->hashes || [] };
+			my @appt_tx = @{ &subs::db_query("select uuid, timestamp, account, total, amount from appointments where type='transaction'")->hashes || [] };
+			foreach my $purchase ( @appt_purchases ) {
+				my $parent = purchase_source_uuid_parent($purchase, \@appt_tx);
+				next unless $parent;
+				&subs::db_update('appointments', { source_uuid => $parent->{'uuid'} }, { uuid => $purchase->{'uuid'} });
+				$linked++;
+			}
+			my $ledger_linked = 0;
+			my @ledger_purchases = @{ &subs::db_query("select uuid, timestamp, account, total, amount from warehouse where kind='money' and type='purchase' and (source_uuid is null or source_uuid='' or source_uuid not in (select uuid from warehouse where kind='money' and type='transaction'))")->hashes || [] };
+			my @ledger_tx = @{ &subs::db_query("select uuid, timestamp, account, total, amount from warehouse where kind='money' and type='transaction'")->hashes || [] };
+			foreach my $purchase ( @ledger_purchases ) {
+				my $parent = purchase_source_uuid_parent($purchase, \@ledger_tx);
+				next unless $parent;
+				&subs::db_query('update warehouse set source_uuid=?, server_time=? where kind=? and uuid=?', $parent->{'uuid'}, &subs::rightNow(), 'money', $purchase->{'uuid'});
+				$ledger_linked++;
+			}
+			&subs::say_it('backfill purchase_source_uuid_v1: linked ' . $linked . ' appointment(s) and ' . $ledger_linked . ' ledger row(s)');
 			return 1;
 		},
 	};

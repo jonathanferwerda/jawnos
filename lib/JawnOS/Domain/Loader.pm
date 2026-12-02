@@ -141,7 +141,7 @@ sub preload {
 
 # Three subs are written one tab in at file scope in their module, so the
 # column-0 scan below misses them; the module still defines them on load.
-$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Accounting' for qw(backfills);
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Accounting' for qw(backfills purchase_source_uuid_parent);
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Sent' for qw(statement_preparer word_reader);
 
 our $AUTOLOAD;
