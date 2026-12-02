@@ -37,6 +37,14 @@ like( $agent_webrtc, qr/fn turn_urls/, 'the TURN URLs are collected, not dropped
 like( $agent_webrtc, qr/fn is_turn_url/, 'a turn:/turns: URL is recognised' );
 like( $agent_webrtc, qr/fn find_turn_configs/,
 	'the agent tries every relay transport, UDP then TCP then TLS' );
+like( $agent_webrtc, qr/fn is_mdns_candidate/,
+	'an mDNS/non-literal ICE candidate is recognised' );
+like( $agent_webrtc, qr/ignoring remote candidate/,
+	'a candidate str0m cannot parse is ignored, not fatal' );
+like( $agent_webrtc, qr/FLUSH_CHUNKS_PER_TURN/,
+	'picture chunks are flushed in bounded turns' );
+like( $agent_webrtc, qr/flush_wait/,
+	'a picture backlog wakes the loop so input is polled between turns' );
 
 # The TURN client itself: one relay allocation and the long-term-credential
 # handshake, without a credential ever reaching a log line. The relay can ride

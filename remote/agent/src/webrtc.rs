@@ -35,6 +35,10 @@ pub const DEFAULT_STUN: &str = "stun:stun.l.google.com:19302";
 const CHANNEL_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long STUN gathering may delay the run loop.
 const STUN_TIMEOUT: Duration = Duration::from_secs(2);
+/// How many data-channel chunks one flush pass may write before the loop
+/// returns to read the socket and the command channel. A picture is a handful
+/// of chunks; the bound keeps a backlog from delaying an input batch or an ack.
+const FLUSH_CHUNKS_PER_TURN: usize = 4;
 
 /// One `RTCIceServer`, the shape the room `hello` and the viewer use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -279,6 +283,17 @@ pub async fn answer(
     ))
 }
 
+/// True when an ICE candidate line names an mDNS host instead of a literal
+/// address. Browsers hide host candidates behind `.local` names; str0m's
+/// `Candidate` parser rejects those, but a rejected trickle must not end the
+/// session (the relay or a real host candidate still works).
+fn is_mdns_candidate(text: &str) -> bool {
+    matches!(
+        text.split_whitespace().nth(4),
+        Some(address) if address.parse::<IpAddr>().is_err()
+    )
+}
+
 /// One answered peer connection and the UDP socket that carries it.
 pub struct Session {
     rtc: Rtc,
@@ -347,17 +362,24 @@ impl Session {
             }
 
             let wait = deadline.saturating_duration_since(Instant::now());
+            // A picture backlog must not starve the socket: after the bounded
+            // flush, wake at once so the next pass reads input/acks first.
+            let flush_wait = if self.outgoing.is_empty() {
+                wait
+            } else {
+                Duration::ZERO
+            };
             let outcome = match self.turn.as_mut() {
                 Some(turn) => tokio::select! {
                     command = commands.recv() => Outcome::Command(command),
                     packet = self.socket.recv_from(&mut buf) => Outcome::Packet(packet),
                     received = turn.recv_message(&mut turn_buf) => Outcome::Turn(received),
-                    _ = tokio::time::sleep(wait) => Outcome::Timeout,
+                    _ = tokio::time::sleep(flush_wait) => Outcome::Timeout,
                 },
                 None => tokio::select! {
                     command = commands.recv() => Outcome::Command(command),
                     packet = self.socket.recv_from(&mut buf) => Outcome::Packet(packet),
-                    _ = tokio::time::sleep(wait) => Outcome::Timeout,
+                    _ = tokio::time::sleep(flush_wait) => Outcome::Timeout,
                 },
             };
 
@@ -424,8 +446,17 @@ impl Session {
                     // An empty candidate is end-of-candidates.
                     return Ok(false);
                 }
-                let candidate: Candidate = serde_json::from_value(value)
-                    .map_err(|error| format!("remote candidate: {error}"))?;
+                if is_mdns_candidate(text) {
+                    eprintln!("remote-agent: ignoring mDNS ICE candidate");
+                    return Ok(false);
+                }
+                let candidate: Candidate = match serde_json::from_value(value) {
+                    Ok(candidate) => candidate,
+                    Err(error) => {
+                        eprintln!("remote-agent: ignoring remote candidate: {error}");
+                        return Ok(false);
+                    }
+                };
                 let remote = candidate.addr();
                 self.rtc.add_remote_candidate(candidate);
                 // A TURN permission must exist before str0m sends a check to
@@ -462,7 +493,10 @@ impl Session {
         events: &mut mpsc::Sender<SessionEvent>,
         mut deadline: Instant,
     ) -> Result<Instant, String> {
-        while !self.outgoing.is_empty() {
+        for _ in 0..FLUSH_CHUNKS_PER_TURN {
+            if self.outgoing.is_empty() {
+                return Ok(deadline);
+            }
             let Some(id) = self.channel else {
                 return Ok(deadline);
             };
@@ -960,5 +994,22 @@ mod tests {
         assert!(answer_sdp.contains("a=sctp-port"), "{answer_sdp}");
         assert!(answer_sdp.contains("a=fingerprint:sha-256"), "{answer_sdp}");
         assert!(answer_sdp.contains("127.0.0.1"), "{answer_sdp}");
+    }
+
+    #[test]
+    fn an_mdns_candidate_is_recognised() {
+        assert!(is_mdns_candidate(
+            "candidate:1 1 udp 2113937151 3ec2c2c0-e0a2-4e51-b712-5a9f0c8280f5.local 46673 typ host"
+        ));
+    }
+
+    #[test]
+    fn a_literal_ip_candidate_is_not_mdns() {
+        assert!(!is_mdns_candidate(
+            "candidate:1 1 udp 2113937151 192.168.1.5 46673 typ host"
+        ));
+        assert!(!is_mdns_candidate(
+            "candidate:1 1 udp 2113937151 2001:db8::1 46673 typ host"
+        ));
     }
 }
