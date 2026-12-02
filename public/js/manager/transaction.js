@@ -11,8 +11,7 @@ var originalTransactionAutofills = {};
 // outlay and turned negative before the form does its arithmetic on it. The
 // Refund button marks a line, and a line brought back from history carries the
 // mark its stored sign implies, so a refund keeps its positive figure.
-$(document).on('change', '.purchase_details .amount, .purchase_details .tax, .purchase_details .aux, .purchase_details .total', function() {
-	var input = $(this);
+function transactionSignNormalize(input) {
 	var line = input.closest('.purchase_details');
 	var ad = line.closest('.app_details');
 	if (ad.find('.movement').val() != 'expense') { return; }
@@ -20,6 +19,10 @@ $(document).on('change', '.purchase_details .amount, .purchase_details .tax, .pu
 	if ($.trim(input.val() || '') === '') { return; }
 	var value = numeral(input.val()).value();
 	if (value > 0) { input.val(numeral(-value).format('0.00')); }
+}
+
+$(document).on('change', '.purchase_details .amount, .purchase_details .tax, .purchase_details .aux, .purchase_details .total', function() {
+	transactionSignNormalize($(this));
 });
 
 $(document).on('change', '.purchase_input', function() {
@@ -393,20 +396,16 @@ $(document).on('change', '.purchase_details .vendor', function() {
 	taxExemptionFetch($(this).closest('.purchase_details'), $(this).val());
 });
 
-$(document).on('change', '.purchase_input', function() {
-	var e = $(this);
-	var iq = $(this).closest('.app_details');
+// Settle a line after one of its figures moves. `e` is the field the person
+// changed; the figures it does not own are recomputed so Amount, Tax and Total
+// always agree. The on-screen keypad writes a field's value directly and fires
+// only `input`, never `change`, so this also runs when the field loses focus and
+// once more before Save: a total typed on the keypad can no longer be recorded
+// beside a stale amount and tax.
+function transactionTaxSettle(e) {
+	var iq = e.closest('.app_details');
 	var app = iq.attr('app');
 	iq = e.closest('.purchase_details');
-	// Only a field that moves a figure recalculates the line. A vendor change is
-	// the history retriever's cue to repopulate the invoice picker; letting it
-	// fall into the catch-all recomputed the line from the amount and an empty
-	// tax selection, wiping the tax and total Repeat last had just restored.
-	if (!e.hasClass('amount') && !e.hasClass('tax') && !e.hasClass('aux')
-		&& !e.hasClass('total') && !e.hasClass('quantity')
-		&& !e.hasClass('taxes') && !e.hasClass('tax_exemption')) {
-		return;
-	}
 	var quantity_in = iq.find('.quantity');
 	var quantity = numeral(quantity_in.val() || 1).value();
 	var multiplier = 1;
@@ -473,6 +472,7 @@ $(document).on('change', '.purchase_input', function() {
 	}
 	else if (e.hasClass('taxes')) {
 		iq.find('[attribute="tax_known"]').val('1');
+		iq.attr('last_figure', 'taxes');
 		// A typed Total stays the figure paid: picking the tax takes it out of
 		// that total instead of adding it on top and moving the total. The line
 		// is then read as tax-exclusive, its Amount being the pre-tax subtotal.
@@ -507,7 +507,53 @@ $(document).on('change', '.purchase_input', function() {
 	txTenderChange(iq.closest('.app_details'));
 	transactionStorageSaver(app);
 	txTaxDeltaPaint(iq.closest('.app_details'));
+	// the settle read every figure on the line, so no field is still waiting
+	iq.find('.purchase_input').attr('settle_dirty', '0');
+}
 
+$(document).on('change', '.purchase_input', function() {
+	var e = $(this);
+	// Only a field that moves a figure recalculates the line. A vendor change is
+	// the history retriever's cue to repopulate the invoice picker; letting it
+	// fall into the catch-all recomputed the line from the amount and an empty
+	// tax selection, wiping the tax and total Repeat last had just restored.
+	if (!e.hasClass('amount') && !e.hasClass('tax') && !e.hasClass('aux')
+		&& !e.hasClass('total') && !e.hasClass('quantity')
+		&& !e.hasClass('taxes') && !e.hasClass('tax_exemption')) {
+		return;
+	}
+	transactionTaxSettle(e);
+});
+
+// Remember which figure the person is typing before the value is committed, so
+// a blurred field knows it still owes a settle and a tax picked next reads the
+// right anchor. The keypad never fires `change`, but it does fire `input`.
+$(document).on('focus', '.purchase_details .purchase_input', function() {
+	$(this).attr('settle_dirty', '0');
+});
+
+$(document).on('input', '.purchase_details .purchase_input', function() {
+	var e = $(this);
+	var line = e.closest('.purchase_details');
+	var figure = '';
+	if (e.hasClass('total')) { figure = 'total'; line.attr('tax_anchor', 'total'); }
+	else if (e.hasClass('amount')) { figure = 'amount'; line.attr('tax_anchor', 'amount'); }
+	else if (e.hasClass('tax')) { figure = 'tax'; line.attr('tax_anchor', 'total'); }
+	else if (e.hasClass('aux')) { figure = 'aux'; line.attr('tax_anchor', 'amount'); }
+	else if (e.hasClass('quantity')) { figure = 'quantity'; line.attr('tax_anchor', 'amount'); }
+	if (!figure) { return; }
+	e.attr('settle_dirty', '1');
+	line.attr('last_figure', figure);
+});
+
+// A figure the keypad wrote is committed when the field loses focus, even
+// though the browser never saw a native edit and so fires no `change`. The
+// sign and the settle run directly, without the change event's name autofill.
+$(document).on('blur', '.purchase_details .purchase_input', function() {
+	var e = $(this);
+	if (e.attr('settle_dirty') != '1') { return; }
+	transactionSignNormalize(e);
+	transactionTaxSettle(e);
 });
 
 // The suggestion list is fixed to the viewport so a window's own scroll cannot

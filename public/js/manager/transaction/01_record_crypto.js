@@ -278,6 +278,23 @@ $(document).on('click', '.record_purchase', function() {
 	var iq = $(this).closest('.app_details');
 	var appointment = iq.closest('.appointment');
 	var app = iq.attr('app');
+	// A figure the on-screen keypad wrote is committed before it is read: the
+	// keypad never fires change, and Save can be pressed while the field still
+	// has focus, so a stale amount or tax must not reach the record. Settle the
+	// figure the person edited last; a settle clears every field it just read.
+	iq.find('.purchase_details').each(function() {
+		var line = $(this);
+		var figure = line.attr('last_figure') || '';
+		var field = figure ? line.find('.purchase_input[attribute="' + figure + '"]') : $();
+		if (!field.length || field.attr('settle_dirty') != '1') {
+			field = line.find('.purchase_input').filter(function() {
+				return $(this).attr('settle_dirty') == '1';
+			}).last();
+		}
+		if (!field.length) { return; }
+		transactionSignNormalize(field);
+		transactionTaxSettle(field);
+	});
 	// a receipt carries its own moment; the save sends that instead of now, and an
 	// Ago or the Time Machine still overrides it on the server as usual
 	var receipt_timestamp = iq.attr('receipt_timestamp') || '';

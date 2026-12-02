@@ -12,11 +12,12 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
-use File::Slurp qw(write_file);
+use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
 use RepoSource;
 
 my $js   = js_source('public/js/manager/transaction.js');
+my $part = read_file("$FindBin::Bin/../public/js/manager/transaction/01_record_crypto.js");
 my $help = help_source();
 
 # --- the line remembers which figure the person typed ----------------------
@@ -40,11 +41,26 @@ ok($selection,  'the selection helper is one function');
 like($help, qr/A total you typed is the figure paid, so picking its tax after it takes the tax out of the total/,
 	'the transactions topic explains the total-then-tax order');
 
+# --- a keypad-typed figure settles even without a native change -------------
+# The on-screen keypad writes .value directly and fires only input, so `change`
+# never comes; the total was saved beside a stale amount and tax until blur and
+# Save learned to settle it too.
+like($js, qr/function transactionTaxSettle\(e\)/, 'the line math is one settle function');
+like($js, qr/transactionTaxSettle\(e\);/, 'the change handler runs the settle');
+like($js, qr/\$\(document\)\.on\('blur', '\.purchase_details \.purchase_input'/,
+	'a blurred money field settles');
+like($js, qr/if \(e\.attr\('settle_dirty'\) != '1'\) \{ return; \}/,
+	'only a field the keypad actually changed settles on blur');
+like($js, qr/if \(e\.hasClass\('total'\)\) \{ figure = 'total'; line\.attr\('tax_anchor', 'total'\); \}/,
+	'typing a total records the total anchor before the change commits');
+like($part, qr/attr\('settle_dirty'\) == '1'/, 'Save commits a figure the keypad wrote');
+like($part, qr/transactionTaxSettle\(field\);/, 'by running the same settle the change event does');
+
 my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;
 
 SKIP: {
-	skip 'node is needed to play the add-a-transaction sequence', 5
+	skip 'node is needed to play the add-a-transaction sequence', 6
 		unless $apply && $from_total && $selection && $node && -x $node;
 
 	my $harness = <<'JS';
@@ -64,6 +80,7 @@ out.push('after_hst='      + line('total',  '-101.68', '0', '-101.68', 1.13, 0))
 out.push('hst_then_total=' + line('total',  '0',       '0', '-101.68', 1.13, 0));
 out.push('amount_then_hst=' + line('amount', '-89.98',  '0', '-89.98',  1.13, 0));
 out.push('no_rate='        + line('total',  '0',       '0', '-56.49',  1,    0));
+out.push('server_total='   + line('total',  '0',       '0', '-42.19',  1.13, 0));
 console.log(out.join('\n'));
 JS
 	$harness =~ s/__APPLY__/$apply/;
@@ -77,6 +94,7 @@ JS
 	is($got{'hst_then_total'},  '-89.98,-11.7,-101.68', 'picking HST first and typing the total gives the same line');
 	is($got{'amount_then_hst'}, '-89.98,-11.7,-101.68', 'typing the amount then HST still adds the tax to the total');
 	is($got{'no_rate'},         '-56.49,0,-56.49',      'with no tax the amount is the total');
+	is($got{'server_total'},    '-37.34,-4.85,-42.19',  'the keypad total -42.19 at 13% settles to -37.34 and -4.85');
 }
 
 done_testing();
