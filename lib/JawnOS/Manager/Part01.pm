@@ -445,9 +445,9 @@ sub help_search_summary {
 }
 
 # One search over the person's records: the appointments that match (by app, file
-# or notes), the files they carry, the first, newest and next such moments, and
-# any named thing in the content tables. This is the read behind the guide's find
-# action and the time machine's own fallback.
+# or notes), the files they carry, the first, newest past-or-present and next such
+# moments, and any named thing in the content tables. This is the read behind the
+# guide's find action and the time machine's own fallback.
 sub help_search($q, $device = undef) {
 	$q = '' unless defined $q;
 	my $like = '%' . join('%', split /\s+/, $q) . '%';
@@ -479,7 +479,9 @@ sub help_search($q, $device = undef) {
 			next unless $when;
 			my $hit = { app => $r->{'app'}, ts => $ts, when => $when };
 			$first = $hit if !$first || $ts < $first->{'ts'};
-			$last  = $hit if !$last  || $ts > $last->{'ts'};
+			# "last" is the newest moment at or before now: a future row is the
+			# next meeting, never the last.
+			$last  = $hit if $ts <= $now && (!$last || $ts > $last->{'ts'});
 			$next  = $hit if $ts >= $now && (!$next || $ts < $next->{'ts'});
 		}
 		foreach my $table ( sort keys %help_search_tables ) {

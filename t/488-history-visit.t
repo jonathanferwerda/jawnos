@@ -1,11 +1,12 @@
-# tests-for: lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part01.pm
 # covers:    A spoken history/visit question is answered from the person's own
 #           appointments without a model. The resolver names the record's app
 #           through help_search, reads only that app's rows, and reports the
 #           past-only last, the next, the first, a stop's duration and a count.
 #           An entity it cannot resolve is left to the Guide, a bare "next
 #           appointment" is not claimed, and the weather fast path still owns a
-#           weather question.
+#           weather question. help_search itself (the typed Guide's find) also
+#           reports a past-only last, never a future row.
 
 use strict;
 use warnings;
@@ -30,7 +31,7 @@ my $dbfile = "$JawnOSTest::SANDBOX/history-visit-unit.sqlite";
 unlink $dbfile if -e $dbfile;
 my $sql = Mojo::SQLite->new('sqlite:' . $dbfile);
 my $db = $sql->db;
-$db->query('create table appointments (uuid text, app text, type text, timestamp text, duration integer, notes text)');
+$db->query('create table appointments (uuid text, app text, type text, timestamp text, duration integer, notes text, file text, project text, club text, account text, vendor text)');
 
 my $now = &subs::rightNow();
 my $day = 86400000;
@@ -196,6 +197,27 @@ my $when = sub {
 	};
 	my $weather = &subs::voice_funnel_fast("what's the weather", { chip_id => 'x' });
 	ok($weather && $weather->{'kind'} eq 'weather', 'a weather question still takes the weather path');
+}
+
+{
+	# help_search backs the typed Guide's find. Its last is the newest moment at
+	# or before now, so a future appointment is next, never last.
+	require 'JawnOS/Manager/Part01.pm';
+	local *Manager::help_app_visible = sub { return 1 };
+	local *subs::appointment_private_now = sub { return 0 };
+	local *subs::private_reachable_now = sub { return 0 };
+
+	my $found = &Manager::help_search('jordan blake');
+	is($found->{'last'}->{'ts'}, $ts{'last'}, 'find last is the newest past row');
+	is($found->{'next'}->{'ts'}, $ts{'next'}, 'find next is the earliest future row');
+	is($found->{'first'}->{'ts'}, $ts{'first'}, 'find first is still the oldest row');
+
+	# An app with only past rows still reports its own last.
+	$insert->('archived_app', 'start', $now - 20 * $day, undef, 'archived one');
+	$insert->('archived_app', 'start', $now - 4 * $day, undef, 'archived two');
+	my $past = &Manager::help_search('archived_app');
+	is($past->{'last'}->{'ts'}, $now - 4 * $day, 'an all-past app reports its newest past row as last');
+	ok(!defined $past->{'next'}, 'an all-past app has no next');
 }
 
 done_testing();
