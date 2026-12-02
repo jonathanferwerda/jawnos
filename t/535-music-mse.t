@@ -187,6 +187,7 @@ unlike($mse, qr/o\.setAttribute\('autoplay', ''\)/, 'the overlay is not created 
 like($mse, qr/if \(m\.resume\) \{ try \{ m\.overlay\.setAttribute\('autoplay', ''\); \}/, 'a playing run arms autoplay');
 like($mse, qr/m\.overlay\.removeAttribute\('autoplay'\)/, 'a paused restore removes it');
 like($mse, qr/else \{\s*\/\/ A paused restore must hold its frame[\s\S]*?m\.overlay\.pause\(\)/, 'and the anchor keeps the paused frame parked');
+like($mse, qr/else \{\s*\/\/ A paused restore must hold its frame[\s\S]*?musicVideoMseTransport\('pause'\)/, 'and a paused restore idles the engine too');
 like($mse, qr/if \(d\.type == 'probe'\)/, 'the client handles the capability probe');
 like($mse, qr/if \(!d\.video_codec\) \{ musicVideoMseStop\(\); return; \}/,
 	'an audio-only probe stops the overlay');

@@ -8603,6 +8603,9 @@ function musicVideoMseAnchor() {
 		// A paused restore must hold its frame, even if an earlier autoplay
 		// attribute or a pending play slipped through.
 		try { m.overlay.pause(); } catch (e) {}
+		// The engine has no pause of its own until we say so: a paused restore
+		// must idle too, not decode frames the browser will never show.
+		musicVideoMseTransport('pause');
 	}
 	// Primary: the parked #video has no source, so its paused state says nothing.
 	// The person's play intent releases the overlay; a paused restore leaves it
