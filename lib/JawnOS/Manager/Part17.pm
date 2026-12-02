@@ -302,6 +302,12 @@ sub merge_table_rows {
 									# Window/tab state is the machine's own view, not a setting: a
 									# peer's snapshot must never open or move a window here.
 									if (($r->{'setting'} || '') =~ /^(?:open_tabs|scrollTop|jopen|dimensions)$/) { next; }
+									# The `junderground` handle names THIS house at the switch; it is not a
+									# shared preference. Machines of different houses share a device class,
+									# so a peer's row lands on our class and replaces our handle. The other
+									# house then signs as a handle it does not own and the switch answers
+									# `bad_signature`. Keep the row local to the machine/house.
+									if (($r->{'app'} // '') eq 'junderground' && ($r->{'setting'} // '') eq 'handle') { next; }
 									# A folder location names a place on ONE machine. Even if the
 									# protection list stops naming `misc`, a peer's row must never
 									# replace this machine's folder - the phones and laptops do not

@@ -1333,6 +1333,10 @@ sub durable_settings_where {
 		# wearing a house row. It must never start a pull toward a peer whose
 		# filesystem is not this one.
 		. " and not (app = 'misc' and setting in ('photo_location','video_location','rec_location','music_location','document_location','scan_location','download_location'))"
+		# The `junderground` handle names this house at the switch, so it must not
+		# start a pull toward a peer of another house (same device class, different
+		# handle); merging that row would make us sign as a handle we do not own.
+		. " and not (app = 'junderground' and setting = 'handle')"
 		. " and setting not in ('open_tabs','scrollTop','jopen','dimensions','utility_controller','remote_connect_timer','remote_upgrade','remote_backup_lock','remote_auth_probe_timer','ws_pa','chip_chyea','settings_sync_timer','remote_sync_state','log','schema_version','toggle','ci','errors','email_config')"
 		. " and setting not like 'remote\\_%' escape '\\'";
 }
