@@ -847,8 +847,16 @@ sub warehouse_money_mirror {
 	# an inventory row is a balance anchor, not a move; it already has its own
 	# warehouse row (kind inventory)
 	return if ($row->{'movement'} || '') eq 'inventory';
-	my $exists = &subs::db_query('select uuid from warehouse where kind=? and uuid=? limit 1', 'money', $row->{'uuid'})->hashes->[0];
-	return if $exists;
+	my $exists = &subs::db_query('select uuid, app from warehouse where kind=? and uuid=? limit 1', 'money', $row->{'uuid'})->hashes->[0];
+	if ($exists) {
+		# The appointment can be corrected after it was first mirrored (its app
+		# renamed, a bad label repaired). The ledger row is keyed by that uuid, so
+		# refresh the label rather than leaving the first write's value behind.
+		my $app = defined $row->{'app'} ? "$row->{'app'}" : '';
+		&subs::db_update('warehouse', { app => $app }, { kind => 'money', uuid => $row->{'uuid'} })
+			if $app ne '' && $app !~ /^\s*\{/ && $app ne ($exists->{'app'} // '');
+		return;
+	}
 	my $movement = $row->{'movement'};
 	$movement = 'expense' if (!defined $movement || $movement eq '') && $type eq 'purchase';
 	# A refund is kept on its appointment with the positive figures the form

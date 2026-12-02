@@ -274,7 +274,7 @@ sub action_21514 {
 		# the money moves now come from the warehouse ledger; the balance anchors
 		# (inventory-movement appointments) are kept where they are for now, so the
 		# statement is unchanged while the money it tallies lives on the ledger
-		my $money_moves = &subs::db_query("select * from warehouse where kind = 'money' and account = ? and timestamp >= ? and timestamp $t2_comp ? order by timestamp",
+		my $money_moves = &subs::db_query("select * from warehouse where kind = 'money' and type = 'transaction' and account = ? and timestamp >= ? and timestamp $t2_comp ? order by timestamp",
 			$accounting->{'app'},$last_inventory,$t2)->hashes;
 		my $money_anchors = &subs::db_query("select * from appointments where account = ? and type != ? and movement = ? and timestamp >= ? and timestamp $t2_comp ? order by timestamp",
 			$accounting->{'app'}, 'inventory', 'inventory', $last_inventory,$t2)->hashes;

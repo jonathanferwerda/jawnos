@@ -120,7 +120,7 @@ sub warehouse_moves($opts) {
 	}
 	# money moves: the ledger's own rows, mirrored from the transactions that
 	# carried them, so both this view and the budget read one store
-	my $mfilter = "where kind = 'money'";
+	my $mfilter = "where kind = 'money' and type = 'transaction'";
 	my @margs;
 	if (defined $search && $search ne '') { $mfilter .= ' and (account like ? or app like ?)'; push @margs, ('%' . $search . '%') x 2; }
 	push @margs, $limit;
