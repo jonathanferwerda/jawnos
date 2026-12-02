@@ -62,7 +62,7 @@ $topic{'notes'} = {
 		title => 'Notes', category => 'apps', app => 'notes',
 		templates => [ 'templates/notes/notes.html.ep', 'public/js/manager/notes.js' ],
 		controls => [ 'Choose the categories to show', 'Add, rename or remove a category', 'File the note you are about to write', 'Save the note under the chosen category', 'Open the whole note on its own screen', 'Write the changed words back', 'Select every note in the list', 'Clear the selection', 'Delete every selected note', 'Select this note' ],
-		verified => '2026-11-27',
+		verified => '2026-12-02',
 		summary => 'Free-form notes filed under the house\'s categories or Uncategorized, each open or completed, shown as a one-line heading and opened on a screen of its own for editing, plus the drafts of notes being typed in an appointment.',
 		body => [
 			'Notes is the house\'s free-form notebook. Every note is a row of its own, newest first, and the row is one line: a heading, never the whole note. When the Guide has a model, it condenses the note into that heading; when it does not, the heading is the note\'s first words cut at a word boundary. A narrow window cuts the heading with an ellipsis, and pressing the row opens the whole note.',
@@ -72,7 +72,8 @@ $topic{'notes'} = {
 			'Notes ride the house sync, so a note written on one machine appears on the rest. Press a note\'s heading to open it on a screen of its own, where the whole note fills the window in the rich editor: change the words, pick a category and a status, then press Save (or Ctrl+S) to write it (Back leaves it exactly as it was). Drag a note onto an appointment window to fold it into that app\'s notes. The X on a row is a two-click delete, and the row\'s tick feeds the bulk delete: Select all ticks every note the filter is showing, Clear all unticks them, and Delete selected arms on the first press like the X and removes every ticked note on the second. A deleted note is tombstoned rather than erased: the row stays so every machine learns it is gone, but it is not listed again.',
 			'While an appointment\'s Notes field is being typed into, the words are kept as a draft: this browser holds a copy on every keystroke, against a crash or a refresh, and the house holds one in this same table so it reaches every machine. A draft belongs to no category - it is not a note you filed - so it is marked Draft instead of carrying a chip\'s name, and the appointment name beside it says where it came from. The draft is rewritten in place as the words grow - it is one row, not a new note per save - until the appointment is saved, which clears it.',
 			'A browser that still held older notes in its own storage hands every non-empty one over the first time it opens the manager after this, so they turn up here under their appointment names instead of having to be found by hand. A draft the house already has is kept, so an old copy cannot undo newer words. A note that was written before categories existed reads as a Journal note.',
-			'A voice memo from the watch\'s Rec button arrives here as a note, stamped at the moment you began speaking. The watch keeps its ten most recent memos, so an older spoken note drops out of this list when the eleventh arrives; a note you typed is never counted against that limit.'
+			'A voice memo from the watch\'s Rec button arrives here as a note, stamped at the moment you began speaking. The watch keeps its ten most recent memos, so an older spoken note drops out of this list when the eleventh arrives; a note you typed is never counted against that limit.',
+			'A spoken question about a note is answered without the Guide\'s model: "what did I note about the roof" reads the notes whose words match, newest first, "read my last note" reads the newest, and "what did I write yesterday" reads that day\'s newest note. The number is said when more than one matches. A deleted note is never read, and a note under a hidden app is not read.'
 		],
 		steps => [
 			'Open Notes and type in the box at the foot; press Save or Ctrl+S (Enter saves on a desk, Shift+Enter makes a line).',
@@ -83,7 +84,8 @@ $topic{'notes'} = {
 			'Press a note\'s one-line heading to open the whole note; edit the words, choose its category and status, and press Save. Back returns to the list without writing.',
 			'Use the small editor on a note to change its category or its status (Open or Completed) in place.',
 			'Drag a note onto an appointment window to fold it into that app\'s notes.',
-			'Press X twice to delete one note, or tick notes and press Delete selected twice to remove them together.'
+			'Press X twice to delete one note, or tick notes and press Delete selected twice to remove them together.',
+			'Ask the Guide by voice: "what did I note about the roof" or "read my last note".'
 		],
 		related => [ 'editor', 'folders', 'handbook', 'store', 'market', 'people' ]
 	};
@@ -91,21 +93,23 @@ $topic{'tasks'} = {
 		title => 'Tasks', category => 'apps', app => 'tasks',
 		controls => [ 'Configure', 'Delete' ],
 		summary => 'Nested checklists with colour, priority, renewal, budget and expiry.',
-		verified => '2026-11-22',
+		verified => '2026-12-02',
 		body => [
 			'Tasks is a nested checklist. Each item carries a colour, a priority, a renewal interval and a budget, so a task can repeat on its own and keep its own tally.',
 			'Ticking an item off can record the matching appointment, so doing the thing and logging the thing are one action.',
 			'Ticking under the Open filter makes the row leave the way a window closes - a fade, a crumble or a burst, at the desk\'s Window Effects level - and the list closes up behind it.',
 			'A task\'s colour fills its row, and the desktop composes that colour with its own theme, so the row still reads as that task while its name, its fields and the numbers in it stay legible in a light or a dark theme. The row under the list - Sort, Filter and the totals - is the app\'s own surface, not a task\'s colour, so it looks the same after a change is saved as it did when the list was opened.',
 			'A task the routine has left behind is Expired rather than open: four or more runs in a row where every other task was ticked and this one was not is enough. An expired task dims in the list and leaves the Open filter until it is ticked again; after that it rejoins the open order when its own renewal comes due. Choose Expired under Filter to see those tasks.',
-			'Away time does not age a renewal. A task that came due while you were away is not overdue on the first morning back, and the runs you missed while away do not expire it; its own renewal count resumes from the day you returned.'
+			'Away time does not age a renewal. A task that came due while you were away is not overdue on the first morning back, and the runs you missed while away do not expire it; its own renewal count resumes from the day you returned.',
+			'The same state is read by voice without a model. "What are my open tasks" reads every list you can see and names the tasks Open shows - a task is open until it is ticked done, and an expired task is not open; name one app ("for Email Test") to read only that list. "What\'s due today" names the tasks whose own renewal falls on today, in every list or in the one you name. A hidden app\'s list is not read.'
 		],
 		steps => [
 			'Open Tasks and add a list.',
 			'Add items; nest related ones under a parent to build a checklist.',
 			'Give an item a colour, a priority, a renewal interval or a budget as needed.',
 			'Use Filter to show All, Open, Done or Expired tasks; tick an expired task to bring it back.',
-			'Tick an item off — if it is set to, the matching appointment is recorded for you.'
+			'Tick an item off — if it is set to, the matching appointment is recorded for you.',
+			'Ask the Guide by voice: "what are my open tasks" (add "for Email Test" to read one list) or "what\'s due today".'
 		],
 		related => [ 'appointments', 'measures' ]
 	};

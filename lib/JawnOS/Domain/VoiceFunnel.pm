@@ -829,8 +829,336 @@ sub voice_funnel_place_answer($text, $meta = {}) {
 	return &_voice_funnel_place_day($period, $device);
 }
 
+# ---- notes and tasks -------------------------------------------------------
+
+# A note is a row in its own table, not an appointment. A tombstoned row is still
+# the row (a peer must see it), but the app never shows it again, so a spoken
+# read must not read it either.
+sub _voice_funnel_note_marker {
+	my $marker = eval { &subs::notes_delete_marker() };
+	return (defined $marker && length $marker) ? $marker : 'deleting';
+}
+
+# A note as a person hears it: the words, not the markup, on one line, cut at a
+# word boundary. A note longer than this keeps its opening; the whole text is on
+# the note's own screen when they open it.
+sub _voice_funnel_note_text($text) {
+	$text = '' unless defined $text;
+	$text =~ s/<[^>]*>/ /g;
+	$text =~ s/&nbsp;/ /g;
+	$text =~ s/&amp;/&/g;
+	$text =~ s/&lt;/</g;
+	$text =~ s/&gt;/>/g;
+	$text =~ s/&quot;/"/g;
+	$text =~ s/&#39;/'/g;
+	$text =~ s/\s+/ /g;
+	$text =~ s/^\s+|\s+$//g;
+	return '' unless length $text;
+	return $text if length($text) <= 280;
+	my @kept;
+	my $chars = 0;
+	foreach my $word ( split / /, $text ) {
+		my $add = @kept ? 1 + length($word) : length($word);
+		last if $chars + $add > 280;
+		push @kept, $word;
+		$chars += $add;
+	}
+	return join ' ', @kept;
+}
+
+# The local day or week a period names, in the same bounds the place resolver
+# reads. An unknown period has no bounds, so its caller keeps the turn.
+sub _voice_funnel_period_bounds($period, $now) {
+	return () unless defined $period && length $period;
+	my $unit = $period eq 'this week' ? 'week' : 'day';
+	my $anchor = $period eq 'yesterday' ? $now - 86400000 : $now;
+	my ($begin, $end) = &subs::period_bounds($unit, $anchor);
+	return (defined $begin && defined $end) ? ($begin, $end) : ();
+}
+
+# A topic's matching words. "the" and the possessive articles are not the note's
+# subject, and a one-letter token is noise; the rest must each appear whole.
+my %VF_NOTE_TOPIC_STOP = map { $_ => 1 } qw(the a an my our that this these those of);
+sub _voice_funnel_note_tokens($words) {
+	$words = '' unless defined $words;
+	my $flat = lc $words;
+	$flat =~ s/['\x{2019}]//g;
+	$flat =~ s/[^\p{L}\p{N}]+/ /g;
+	return grep { length($_) > 1 && !$VF_NOTE_TOPIC_STOP{$_} } split /\s+/, $flat;
+}
+
+sub _voice_funnel_note_matches($text, @token) {
+	$text = lc(defined $text ? $text : '');
+	foreach my $word (@token) {
+		my $re = quotemeta($word);
+		return 0 unless $text =~ /(?<![\p{L}\p{N}])$re(?![\p{L}\p{N}])/;
+	}
+	return 1;
+}
+
+# Answer a note question from the rows the Notes app lists - newest first, the
+# tombstoned rows excluded, the app's own visibility honoured - without a model.
+# It claims only the note shapes; a request that does not resolve returns undef
+# so the Guide keeps its turn.
+sub voice_funnel_note_answer($text, $meta = {}) {
+	$meta ||= {};
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	my ($topic, $period, $last);
+	if ($low =~ /\bwhat\s+do\s+(?:my|our)\s+notes\s+say\s+about\s+(.+?)\s*[?.!]*$/) {
+		$topic = $1;
+	}
+	elsif ($low =~ /\b(?:what|which)\s+did\s+(?:i|we)\s+(?:note|write|wrote)\s+(?:down\s+)?about\s+(.+?)\s*[?.!]*$/) {
+		$topic = $1;
+	}
+	elsif ($low =~ /\b(?:read|show|tell)\s+(?:me\s+)?(?:my|our)\s+(?:last|latest|newest)\s+note\b/) {
+		$last = 1;
+	}
+	elsif ($low =~ /\bread\s+(?:me\s+)?(?:my|our)\s+notes?\b/) {
+		$last = 1;
+	}
+	elsif ($low =~ /\bwhat\s+was\s+(?:my|our)\s+(?:last|latest|newest)\s+note\b/) {
+		$last = 1;
+	}
+	elsif ($low =~ /\b(?:what|which)\s+did\s+(?:i|we)\s+(?:note|write|wrote)\s+(?:down\s+)?(today|yesterday|this\s+week)\b/) {
+		$period = $1;
+		$last = 1;
+	}
+	else {
+		return undef;
+	}
+	# "what did i note about the roof yesterday" - the period belongs to the
+	# question, not to the topic.
+	if (defined $topic && $topic =~ s/\s+(today|yesterday|this\s+week)\s*$//) {
+		$period = $1;
+	}
+	if (defined $period) {
+		$period =~ s/\s+/ /g;
+		$period =~ s/^\s+|\s+$//g;
+	}
+	if (defined $topic) {
+		$topic =~ s/^\s+|\s+$//g;
+	}
+	return undef unless $last || (defined $topic && length $topic);
+	my $device = $meta->{'chip_id'};
+	my $marker = &_voice_funnel_note_marker();
+	my $rows = eval { &subs::db_query(
+		"select uuid, text, timestamp, app from notes where coalesce(text, '') != '' and coalesce(ost, '') != ? order by cast(timestamp as integer) desc limit 300",
+		$marker)->hashes } || [];
+	my $now = &subs::rightNow();
+	my ($begin, $end);
+	if (defined $period && length $period) {
+		($begin, $end) = &_voice_funnel_period_bounds($period, $now);
+		return undef unless defined $begin;
+	}
+	my @token = defined $topic ? &_voice_funnel_note_tokens($topic) : ();
+	return undef if defined $topic && !@token;
+	my @match;
+	foreach my $row ( @{$rows} ) {
+		# A row belongs to the app it was written under; a real note names
+		# Notes. A hidden app's note is not read, exactly as the lookup is.
+		my $row_app = ($row->{'app'} // '') ne '' ? $row->{'app'} : 'notes';
+		next unless eval { &Manager::help_app_visible($row_app, $device) };
+		my $ts = ($row->{'timestamp'} // 0) + 0;
+		next if defined $begin && ($ts < $begin || $ts >= $end);
+		next if @token && !&_voice_funnel_note_matches($row->{'text'}, @token);
+		my $say = &_voice_funnel_note_text($row->{'text'});
+		next unless length $say;
+		push @match, { text => $say, ts => $ts };
+		last unless defined $topic;
+	}
+	return undef unless @match;
+	my $newest = $match[0];
+	my $from = defined $period && length $period ? (' from ' . $period) : '';
+	my $speech;
+	if (defined $topic) {
+		my $n = scalar @match;
+		$speech = $n == 1
+			? 'Your note about ' . $topic . $from . ' says: ' . $newest->{'text'}
+			: 'You have ' . $n . ' notes about ' . $topic . $from . '. The newest says: ' . $newest->{'text'};
+	}
+	else {
+		$speech = 'Your last note' . $from . ' says: ' . $newest->{'text'};
+	}
+	$speech .= '.' unless $speech =~ /[.!?]\s*$/;
+	return { handled => 1, kind => 'note', speech => $speech };
+}
+
+# A task is an item in an app's `tasks` setting. The setting is the only place
+# the app keeps them, and task_grabber reads it the same way; the expiry scan is
+# what makes "expired" mean the same here as in the app's Open filter.
+sub _voice_funnel_task_list($app) {
+	return [] unless defined $app && length $app;
+	my $raw = eval { &subs::setting_grabber({ app => $app, setting => 'tasks' }) };
+	return [] unless defined $raw && length $raw;
+	my $tasks = eval { decode_json($raw) };
+	return [] unless ref $tasks eq 'ARRAY';
+	my @keep = grep {
+		ref $_ eq 'HASH' && (($_->{'uuid'} // '') ne '') && (($_->{'task'} // '') ne '')
+	} @{$tasks};
+	return [] unless @keep;
+	eval { &subs::task_expiry_scan($app, \@keep) };
+	return \@keep;
+}
+
+# The app names whose task lists exist. It is the same scan task_checker makes:
+# one `tasks` row per app, not a hardcoded list. Visibility is the caller's job,
+# because an unreadable list is not an empty one.
+sub _voice_funnel_task_apps {
+	my $rows = eval {
+		&subs::db_query("select app from settings where setting = 'tasks' and value is not null and app is not null and app != ''")->hashes;
+	} || [];
+	my (%seen, @apps);
+	foreach my $row ( @{$rows} ) {
+		my $app = $row->{'app'} // '';
+		next unless length $app;
+		next if $seen{$app}++;
+		push @apps, $app;
+	}
+	return @apps;
+}
+
+# A named task list. The app's own key is tried first, then the Guide's name
+# lookup; a list that cannot be settled on one app is left to the Guide rather
+# than guessed.
+sub _voice_funnel_task_app_from_words($words, $device) {
+	$words = '' unless defined $words;
+	$words =~ s/^\s+|\s+$//g;
+	return undef unless length $words;
+	my $key = eval { &subs::unformat_name($words) } // '';
+	if (length $key) {
+		my $list = &_voice_funnel_task_list($key);
+		if (@{$list}) {
+			my $visible = eval { &Manager::help_app_visible($key, $device) };
+			return $visible ? $key : undef;
+		}
+	}
+	my $found = eval { &Manager::help_search($words, $device) } || {};
+	my @cand;
+	foreach my $entry ( @{ $found->{'apps'} || [] } ) {
+		my $app = $entry->{'app'} // '';
+		next unless length $app;
+		next unless eval { &Manager::help_app_visible($app, $device) };
+		my $list = &_voice_funnel_task_list($app);
+		push @cand, $app if @{$list};
+	}
+	return @cand == 1 ? $cand[0] : undef;
+}
+
+# The app's own Open rule: a task is open when it is not ticked done, or when its
+# renewal has elapsed again; an expired task is not open. This is the same
+# derivation task_grabber makes before its Open filter runs.
+sub _voice_funnel_task_open($t, $now) {
+	return 0 if $t->{'expired'};
+	my $completed = lc($t->{'completed'} // '');
+	return 0 if $completed eq 'expired';
+	return 1 unless $completed eq 'on';
+	my $renew = ($t->{'renew_freq'} // 0) + 0;
+	my $last = ($t->{'last_completed'} // 0) + 0;
+	return 1 if $renew > 0 && &subs::task_renewal_anchor($last, $now) + $renew < $now;
+	return 0;
+}
+
+# A task's own renewal moment, on the local day the person is living in.
+sub _voice_funnel_task_due_today($t, $now, $begin, $end) {
+	my $renew = ($t->{'renew_freq'} // 0) + 0;
+	return 0 unless $renew > 0;
+	my $last = ($t->{'last_completed'} // 0) + 0;
+	my $due = &subs::task_renewal_anchor($last, $now) + $renew;
+	return ($due >= $begin && $due < $end) ? 1 : 0;
+}
+
+# Answer "what are my open tasks" and "what's due today" from the task lists
+# themselves. The rule is the app's: open is what its Open filter shows, and due
+# is the task's own renewal falling on today's local day. A named app scopes the
+# answer; no name reads every list the person can see.
+sub voice_funnel_task_answer($text, $meta = {}) {
+	$meta ||= {};
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	my ($mode, $app_words);
+	if ($low =~ /\bwhat(?:'s|s|\s+is)\s+due\b/
+		|| $low =~ /\b(?:what|which)\s+tasks?\s+are\s+due\b/) {
+		return undef if $low =~ /\b(?:tomorrow|next\s+week|next\s+month|this\s+month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/;
+		$mode = 'due';
+	}
+	elsif ($low =~ /\b(?:what|which|list|show|read|tell\s+me)\b.*\bopen\s+tasks?\b/
+		|| $low =~ /\b(?:what|which)\s+tasks?\s+(?:do\s+i\s+have|are)\b.*\bopen\b/) {
+		$mode = 'open';
+	}
+	else {
+		return undef;
+	}
+	$app_words = $1 if $low =~ /\b(?:for|in|on)\s+(.+?)\s*[?.!]*$/;
+	my $device = $meta->{'chip_id'};
+	my $app;
+	if (defined $app_words && length $app_words) {
+		$app = &_voice_funnel_task_app_from_words($app_words, $device);
+		return undef unless defined $app;
+	}
+	my @apps = defined $app ? ($app) : &_voice_funnel_task_apps();
+	my @visible = grep { eval { &Manager::help_app_visible($_, $device) } } @apps;
+	# Every list is hidden: the house has an answer, but this turn may not read
+	# it, so the Guide keeps the turn rather than saying "no tasks" wrongly.
+	return undef if @apps && !@visible;
+	my $now = &subs::rightNow();
+	my ($begin, $end) = &subs::period_bounds('day', $now);
+	return undef unless defined $begin && defined $end;
+	my @name;
+	foreach my $list_app (@visible) {
+		my $list = &_voice_funnel_task_list($list_app);
+		foreach my $t ( @{$list} ) {
+			if ($mode eq 'open') {
+				next unless &_voice_funnel_task_open($t, $now);
+			}
+			else {
+				next unless &_voice_funnel_task_due_today($t, $now, $begin, $end);
+			}
+			my $name = eval { &subs::format_name($t->{'task'}) } // '';
+			$name = $t->{'task'} unless length $name;
+			push @name, $name if length $name;
+		}
+	}
+	my $label = defined $app ? (eval { &subs::format_name($app) } // '') : '';
+	my $n = scalar @name;
+	my @shown = $n > 6 ? @name[0 .. 5] : @name;
+	my $more = $n > 6 ? ' and ' . ($n - 6) . ' more' : '';
+	my $speech;
+	if ($mode eq 'due') {
+		unless ($n) {
+			$speech = length $label ? $label . ' has nothing due today.' : 'Nothing is due today.';
+		}
+		elsif (length $label) {
+			$speech = $label . ($n == 1 ? ' has one task due today: ' : ' has ' . $n . ' tasks due today: ')
+				. &_voice_funnel_list(@shown) . $more . '.';
+		}
+		else {
+			$speech = ($n == 1 ? 'One task is due today: ' : $n . ' tasks are due today: ')
+				. &_voice_funnel_list(@shown) . $more . '.';
+		}
+	}
+	else {
+		unless ($n) {
+			$speech = length $label ? 'You have no open tasks for ' . $label . '.' : 'You have no open tasks.';
+		}
+		else {
+			$speech = 'You have ' . ($n == 1 ? 'one open task' : $n . ' open tasks')
+				. (length $label ? ' for ' . $label : '') . ': '
+				. &_voice_funnel_list(@shown) . $more . '.';
+		}
+	}
+	return { handled => 1, kind => 'task', speech => $speech };
+}
+
 sub voice_funnel_fast($text, $meta = {}) {
 	my $low = lc(defined $text ? $text : '');
+	# Notes and tasks claim their own shapes before any other resolver: a note
+	# about the weather is a note, and a task list named after an app is a task
+	# list. Neither can be mistaken for a forecast, a visit or a place.
+	my $note = &voice_funnel_note_answer($text, $meta);
+	return $note if $note;
+	my $task = &voice_funnel_task_answer($text, $meta);
+	return $task if $task;
 	# "weather station" is an app, not the forecast; leave that to the app grammar.
 	return undef if $low =~ /\bstation\b/;
 	# A weather question is answered from the forecast or the archive before the

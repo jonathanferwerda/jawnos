@@ -9,7 +9,10 @@
 #           resolver answers who/contact/relationship/birthday questions from the
 #           same name lookup, and leaves history its "when did I last see" turn.
 #           The place resolver answers where am I, where did I go in a period,
-#           and which place I visit most from the fixes and measured places.
+#           and which place I visit most from the fixes and measured places. The
+#           note and task resolvers read the Notes rows and the task lists
+#           without a model, honouring deletion and app visibility and stating
+#           the open/due rules they use.
 
 use strict;
 use warnings;
@@ -22,6 +25,7 @@ use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use JawnOSTest;
 use Mojo::SQLite;
+use Mojo::JSON qw(encode_json);
 
 binmode Test::More->builder->output,         ':encoding(UTF-8)';
 binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
@@ -36,6 +40,7 @@ my $sql = Mojo::SQLite->new('sqlite:' . $dbfile);
 my $db = $sql->db;
 $db->query('create table people (app text, name text, status text)');
 $db->query('create table settings (app text, setting text, value text, device text, server_time text)');
+$db->query('create table notes (uuid text, timestamp text, server_time text, app text, device text, text text, ost text, category text, status text)');
 $db->query("insert into people (app, name, status) values ('jon_ferwerda', 'Jonathan Ferwerda', 'active')");
 $db->query("insert into people (app, name, status) values ('jon_ferwerda', 'Jonathan Ferwerda', 'active')");
 $db->query("insert into people (app, name, status) values ('jordan_blake', 'Jordan Blake', 'active')");
@@ -309,6 +314,145 @@ ok(!&subs::voice_funnel_place_answer('when did i last see jordan blake'), 'histo
 	local *subs::voice_funnel_history_answer = sub { die 'history ran after place claimed the turn' };
 	my $fast_place = &subs::voice_funnel_fast('where am i');
 	is($fast_place->{'kind'}, 'place', 'the fast path tries place before history');
+}
+
+# ------------------------------------------------------------ note fast path
+# The note resolver reads the rows the Notes app lists: newest first, the
+# tombstoned rows skipped in the query, a hidden Notes app left to the Guide.
+my $note_now = &subs::rightNow();
+my ($today_begin) = &subs::period_bounds('day', $note_now);
+my ($yday_begin) = &subs::period_bounds('day', $note_now - 86400000);
+my @note_rows = (
+	[ 'n1', $today_begin + 60000, 'Roof quote from email_test: replace the shingles.', '', 'notes' ],
+	[ 'n2', $today_begin + 50000, 'The roof gutters need cleaning.', '', 'notes' ],
+	[ 'n3', $yday_begin + 3600000, 'Roof inspection notes from yesterday.', '', 'notes' ],
+	[ 'n4', $today_begin + 40000, 'Buy milk.', '', 'notes' ],
+	[ 'n5', $today_begin + 30000, 'Roof secret.', 'deleting', 'notes' ],
+	[ 'n6', $today_begin + 20000, 'The proof is in the reading.', '', 'notes' ],
+	[ 'n7', $today_begin + 10000, 'Roof plan for the hidden app.', '', 'hidden_app' ],
+);
+$db->query('delete from notes');
+foreach my $row (@note_rows) {
+	$db->query("insert into notes (uuid, timestamp, app, text, ost) values (?, ?, ?, ?, ?)", $row->[0], $row->[1], $row->[4], $row->[2], $row->[3]);
+}
+{
+	local *Manager::help_app_visible = sub { return ($_[0] // '') ne 'hidden_app' };
+	my $about = &subs::voice_funnel_note_answer('what did i note about the roof', { chip_id => 'watch-test' });
+	ok($about && $about->{'handled'}, 'what did i note about the roof is answered without a model');
+	is($about->{'kind'}, 'note', 'the note answer is kind note');
+	like($about->{'speech'}, qr/3 notes about the roof/, 'the count is spoken when more than one matches');
+	like($about->{'speech'}, qr/replace the shingles/, 'the newest matching note is spoken');
+	unlike($about->{'speech'}, qr/Roof secret/, 'a tombstoned note is not read');
+	unlike($about->{'speech'}, qr/plan for the hidden app/, 'a hidden app\'s note is not read');
+	unlike($about->{'speech'}, qr/proof/, 'a match is whole-word, not a word inside another');
+
+	my $last = &subs::voice_funnel_note_answer('read my last note', { chip_id => 'watch-test' });
+	ok($last && $last->{'handled'}, 'read my last note is answered');
+	like($last->{'speech'}, qr/your last note .* replace the shingles/i, 'the newest note is read');
+
+	my $yday = &subs::voice_funnel_note_answer('what did i write yesterday', { chip_id => 'watch-test' });
+	ok($yday && $yday->{'handled'}, 'what did i write yesterday is answered');
+	like($yday->{'speech'}, qr/from yesterday/, 'the period is named');
+	like($yday->{'speech'}, qr/inspection notes/, 'that day\'s newest note is read');
+
+	ok(!&subs::voice_funnel_note_answer('what did i note about the submarine'),
+		'no matching note leaves the turn to the Guide');
+	ok(!&subs::voice_funnel_note_answer('what are my open tasks'),
+		'a task question is not a note question');
+
+	local *Manager::help_app_visible = sub { my $a = $_[0] // ''; return $a ne 'notes' && $a ne 'hidden_app'; };
+	ok(!&subs::voice_funnel_note_answer('what did i note about the roof'),
+		'a hidden Notes app is left to the Guide');
+}
+
+# ------------------------------------------------------------ task fast path
+# "Open" is the app's own Open filter: not ticked done, with an expired task
+# excluded (and a recurring task whose renewal elapsed open again). "Due today"
+# is the task's own renewal falling on today's local day.
+my $task_now = &subs::rightNow();
+my ($day_begin) = &subs::period_bounds('day', $task_now);
+my %task_json = (
+	email_test => encode_json([
+		{ uuid => 'e1', task => 'take_out_garbage', completed => 'off', renew_freq => 0 },
+		{ uuid => 'e2', task => 'water_plants', completed => 'on', renew_freq => 0 },
+		{ uuid => 'e3', task => 'clean_gutters', completed => 'off', renew_freq => 86400000, last_completed => $day_begin - 86400000 + 3600000 },
+		{ uuid => 'e4', task => 'old_chore', completed => 'off', expired => 1, renew_freq => 0 },
+		{ uuid => 'e5', task => 'pay_rent', completed => 'on', renew_freq => 86400000, last_completed => $day_begin - 3 * 86400000 },
+	]),
+	demo_home => encode_json([
+		{ uuid => 'h1', task => 'sweep_floor', completed => 'off', renew_freq => 0 },
+		{ uuid => 'h2', task => 'mow_lawn', completed => 'on', renew_freq => 86400000, last_completed => $task_now - 2 * 86400000 },
+	]),
+	hidden_app => encode_json([
+		{ uuid => 'x1', task => 'secret_task', completed => 'off', renew_freq => 0 },
+	]),
+	empty_app => '[]',
+);
+$db->query('delete from settings where setting = ?', 'tasks');
+foreach my $app (sort keys %task_json) {
+	$db->query("insert into settings (app, setting, value, device, server_time) values (?, 'tasks', ?, '', '')", $app, $task_json{$app});
+}
+{
+	local *Manager::help_app_visible = sub { return ($_[0] // '') ne 'hidden_app' };
+	local *subs::setting_grabber = sub { my ($s) = @_; return $task_json{ $s->{'app'} } // '' };
+	local *subs::task_expiry_scan = sub { return $_[1] };
+	local *subs::task_renewal_anchor = sub { return 0 + ($_[0] || 0) };
+
+	my $open = &subs::voice_funnel_task_answer('what are my open tasks', { chip_id => 'watch-test' });
+	ok($open && $open->{'handled'}, 'open tasks are answered without a model');
+	is($open->{'kind'}, 'task', 'the task answer is kind task');
+	like($open->{'speech'}, qr/5 open tasks/, 'every visible list is read');
+	like($open->{'speech'}, qr/Take Out Garbage/, 'an unticked task is open');
+	like($open->{'speech'}, qr/Mow Lawn/, 'a recurring task past its renewal is open again');
+	unlike($open->{'speech'}, qr/Water Plants/, 'a ticked task is not open');
+	unlike($open->{'speech'}, qr/Old Chore/, 'an expired task is not open');
+	unlike($open->{'speech'}, qr/Secret Task/, 'a hidden app\'s list is not read');
+
+	my $scoped = &subs::voice_funnel_task_answer('what are my open tasks for email test', { chip_id => 'watch-test' });
+	ok($scoped && $scoped->{'handled'}, 'a named task list is answered');
+	like($scoped->{'speech'}, qr/3 open tasks for Email Test/, 'only the named list is read');
+	unlike($scoped->{'speech'}, qr/Sweep Floor/, 'another app\'s task is not named');
+
+	my $due = &subs::voice_funnel_task_answer("what's due today", { chip_id => 'watch-test' });
+	ok($due && $due->{'handled'}, 'what is due today is answered');
+	like($due->{'speech'}, qr/one task is due today: Clean Gutters/i, 'the renewal due today is named');
+	unlike($due->{'speech'}, qr/Pay Rent/, 'a task whose renewal is not today is not named');
+
+	my $scoped_due = &subs::voice_funnel_task_answer("what's due today for email test", { chip_id => 'watch-test' });
+	ok($scoped_due && $scoped_due->{'handled'}, 'a named list can answer due today');
+	like($scoped_due->{'speech'}, qr/Email Test has one task due today/, 'the named list scopes the due answer');
+
+	ok(!&subs::voice_funnel_task_answer('what are my open tasks for hidden app'),
+		'a hidden list is left to the Guide');
+	ok(!&subs::voice_funnel_task_answer("what's due tomorrow"),
+		'a period this resolver does not read is left to the Guide');
+	ok(!&subs::voice_funnel_task_answer('what did i note about the roof'),
+		'a note question is not a task question');
+}
+
+# The fast path reaches the note and task resolvers before history.
+{
+	local *subs::voice_funnel_note_answer = sub { return { handled => 1, kind => 'note', speech => 'Note.' } };
+	local *subs::voice_funnel_weather_answer = sub { die 'weather ran before note' };
+	my $fast_weather_note = &subs::voice_funnel_fast('what did i note about the weather');
+	is($fast_weather_note->{'kind'}, 'note', 'a note about the weather is a note, not a forecast');
+}
+{
+	local *subs::voice_funnel_person_answer = sub { return undef };
+	local *subs::voice_funnel_place_answer = sub { return undef };
+	local *subs::voice_funnel_note_answer = sub { return { handled => 1, kind => 'note', speech => 'Note.' } };
+	local *subs::voice_funnel_history_answer = sub { die 'history ran after note claimed the turn' };
+	my $fast_note = &subs::voice_funnel_fast('what did i note about the roof');
+	is($fast_note->{'kind'}, 'note', 'the fast path tries note before history');
+}
+{
+	local *subs::voice_funnel_person_answer = sub { return undef };
+	local *subs::voice_funnel_place_answer = sub { return undef };
+	local *subs::voice_funnel_note_answer = sub { return undef };
+	local *subs::voice_funnel_task_answer = sub { return { handled => 1, kind => 'task', speech => 'Task.' } };
+	local *subs::voice_funnel_history_answer = sub { die 'history ran after task claimed the turn' };
+	my $fast_task = &subs::voice_funnel_fast('what are my open tasks');
+	is($fast_task->{'kind'}, 'task', 'the fast path tries task before history');
 }
 
 # ------------------------------------------------------------ measure identity fallback

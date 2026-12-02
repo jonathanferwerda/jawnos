@@ -897,5 +897,54 @@ sub action_37706 {
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
 
+# The note answer the watch's fast resolver gives, for the Guide window and its
+# associate. "query" reads notes about that topic, "last" reads the newest note,
+# and "period" narrows either to today, yesterday or this week.
+# GET /manager/help/note
+sub action_37707 {
+	my $c = shift;
+	my $query = $c->param('query') || '';
+	$query =~ s/^\s+|\s+$//g;
+	my $period = lc($c->param('period') || '');
+	$period = '' unless $period =~ /^(?:today|yesterday|this week)$/;
+	my $last = $c->param('last') ? 1 : 0;
+	unless (length($query) || $last || length($period)) {
+		return $c->render(json => { ok => 0, error => 'Ask about a note first.' });
+	}
+	my $text;
+	if    (length $query)   { $text = 'what did i note about ' . $query . (length $period ? ' ' . $period : ''); }
+	elsif (length $period)  { $text = 'what did i write ' . $period; }
+	else                    { $text = 'read my last note'; }
+	my $device = eval { &media_unlock_device($c) } || '';
+	my $r = eval { &subs::voice_funnel_note_answer($text, { chip_id => $device }) } || {};
+	return $c->render(json => { ok => 0, error => 'I could not find that note.' })
+		unless $r->{'handled'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
+# The task answer the watch's fast resolver gives, for the Guide window and its
+# associate. "mode" picks open or due today, and "app" scopes the answer to one
+# task list.
+# GET /manager/help/task
+sub action_37708 {
+	my $c = shift;
+	my $mode = lc($c->param('mode') || '');
+	my $app = $c->param('app') || '';
+	$app =~ s/^\s+|\s+$//g;
+	$mode = 'open' if !length($mode) && length($app);
+	unless (length $mode) {
+		return $c->render(json => { ok => 0, error => 'Ask about tasks first.' });
+	}
+	$mode = 'open' unless $mode =~ /^(?:open|due)$/;
+	my $text = $mode eq 'due'
+		? ("what's due today" . (length $app ? ' for ' . $app : ''))
+		: ('what are my open tasks' . (length $app ? ' for ' . $app : ''));
+	my $device = eval { &media_unlock_device($c) } || '';
+	my $r = eval { &subs::voice_funnel_task_answer($text, { chip_id => $device }) } || {};
+	return $c->render(json => { ok => 0, error => 'I could not read your tasks.' })
+		unless $r->{'handled'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
 
 1;
