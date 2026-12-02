@@ -144,14 +144,14 @@ is_deeply($adcanon->{'waves'}, [0, 0, 0, 0, 0, 0, 1],
 
 my $wscan = { sessions => $wseq, start_app => 'wake_up' };
 my $wone = subs::clothesline_sequence_anticipate($wscan, $base + 60000);
-is_deeply([ map { $_->{'app'} } @{$wone->{'list'}} ], [qw(wake_up pee water coffee lunch tea)],
-	'the line shows the wave under way and the one after, never two ahead');
+is_deeply([ map { $_->{'app'} } @{$wone->{'list'}} ], [qw(wake_up pee water coffee lunch tea bed)],
+	'the line shows the wave under way and the two after it');
 is($wone->{'current_wave'}, 0, 'the wave under way is the one the last finished step sits in');
 
 $wscan->{'done'} = { wake_up => 1, pee => 1, water => 1, coffee => 1 };
 my $wtwo = subs::clothesline_sequence_anticipate($wscan, $base + 60000);
-is_deeply([ map { $_->{'app'} } @{$wtwo->{'list'}} ], [qw(lunch tea)],
-	'the finished wake-up wave leaves the lunch wave, and the evening waits');
+is_deeply([ map { $_->{'app'} } @{$wtwo->{'list'}} ], [qw(lunch tea bed)],
+	'the finished wake-up wave leaves the lunch and evening waves');
 
 $wscan->{'done'} = { map { $_ => 1 } qw(wake_up pee water coffee lunch tea) };
 my $wthree = subs::clothesline_sequence_anticipate($wscan, $base + 60000);
@@ -194,8 +194,8 @@ my $bhead = subs::clothesline_sequence_anticipate($bscan, $base + (310 * 60000),
 	limit => 10, canonical => $bcanon);
 is($bhead->{'current_wave'}, 1,
 	'two morning toothbrushings leave the head at the lunch wave, not the night');
-ok(!(grep { $_->{'app'} eq 'bed' } @{$bhead->{'list'}}),
-	'and the bed is not named as a next step while the day is still at lunch');
+ok((grep { $_->{'app'} eq 'bed' } @{$bhead->{'list'}}),
+	'and the two-routine head reaches the bed from the lunch wave');
 
 # A bed made at nine in the morning is a morning position, not the night's.
 $bscan->{'done'} = { wake_up => 1, bed => 1 };

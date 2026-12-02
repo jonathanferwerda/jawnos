@@ -2614,9 +2614,13 @@ sub clothesline_sequence_anticipate {
 	# A pill the person added by hand belongs to no routine, so it is not left
 	# behind when the wave limit moves on.
 	my %keep = map { $_ => 1 } grep { defined $_ && length $_ } @{ $opt{'keep'} || [] };
-	# `next_wave` off keeps the routine under way only; the default lets the one
-	# after it ride along, as the rail always has.
+	# `next_wave` off keeps the routine under way only; the default lets the two
+	# after it ride along. A busy day breaks into many short waves (fifteen to
+	# twenty minutes here), so one wave ahead covered half an hour and the
+	# afternoon's next step was often two bursts away. Two covers the next
+	# routine and keeps the head's promise without running the whole day.
 	my $next_wave = (defined $opt{'next_wave'}) ? ($opt{'next_wave'} ? 1 : 0) : 1;
+	my $ahead = $next_wave ? 2 : 0;
 
 	# Which wave the last finished step sits in: the line shows that wave's
 	# remainder and the one after it, never a wave two ahead. The wave is read
@@ -2750,7 +2754,7 @@ sub clothesline_sequence_anticipate {
 		my $wave = ($waves && defined $waves->[$i]) ? $waves->[$i] : 0;
 		if (!$all) {
 			next if $wave < $current_wave && !$keep{$app};
-			next if $wave > $current_wave + $next_wave && !$keep{$app};
+			next if $wave > $current_wave + $ahead && !$keep{$app};
 		}
 		next if $seen{$app}++;
 		my $due = ($scan->{'apps'}{$app} && defined $scan->{'apps'}{$app}{'due'}) ? $scan->{'apps'}{$app}{'due'} : 1;
