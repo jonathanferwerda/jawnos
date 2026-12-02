@@ -434,13 +434,14 @@ sub jg_remote_pending {
 }
 
 # Tell the switch the operator accepted a waiting session, so the House may
-# join the room. Empty body; the code names the request.
+# join the room. The code names the request; the body is {} because the switch's
+# read_json rejects an empty body (its own test sends {}).
 sub jg_remote_confirm {
 	my ($c, $code) = @_;
 	my $h = &jg_slug(&jg_handle());
 	return { error => 'no house' } unless length $h;
 	return { error => 'no code' } unless defined $code && $code =~ /\A[A-Z0-9]{8}\z/;
-	return &jg_call($c, 'POST', "/v1/houses/$h/remote/requests/$code/confirm", '', 1);
+	return &jg_call($c, 'POST', "/v1/houses/$h/remote/requests/$code/confirm", $jg_json->encode({}), 1);
 }
 
 sub jg_people_key {

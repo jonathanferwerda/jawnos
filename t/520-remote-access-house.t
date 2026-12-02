@@ -102,7 +102,8 @@ like($register, qr/\\A\[A-Z0-9\]\{8\}\\z/, 'register refuses a code that is not 
 like($register, qr/1\);/, 'register signs the call');
 like($sw_pending, qr{/v1/houses/\$h/remote/requests}, 'pending reads the requests route');
 like($sw_confirm, qr{remote/requests/\$code/confirm}, 'confirm posts to the request confirm route');
-like($sw_confirm, qr/'', 1\)/, 'confirm signs an empty-body call');
+like($sw_confirm, qr/\$jg_json->encode\(\{\}\), 1\)/, 'confirm signs a {} body call');
+unlike($sw_confirm, qr/'', 1\)/, 'confirm no longer sends an empty body');
 
 # The switch's error atom (bad_signature, ...) lives only in the answer, so
 # jg_call names it on the way out - one line, deduped, never the body or a
