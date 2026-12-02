@@ -150,6 +150,26 @@ is(scalar(() = do { open(my $fh, '<', "$dir/restart.log") or die $!; <$fh> }), 1
 
 is(&control::read_record(dir => "$dir/nothing-here"), undef, 'no record reads as undef, not as an error');
 
+# A fresh master has no restart_commit to write its record. Record the boot,
+# but never overwrite a record this same master already wrote.
+my $boot_dir = tempdir(CLEANUP => 1);
+ok(&control::record_boot(dir => $boot_dir, pid => 111, version => '1.2.3'),
+	'a fresh master records its boot');
+my $boot = &control::read_record(dir => $boot_dir);
+is($boot->{'source'}, 'master-boot', 'the boot has its own source');
+is($boot->{'master_pid'}, 111, 'and names the master');
+is($boot->{'version'}, '1.2.3', 'and the version it booted');
+is($boot->{'status_before'}, 'off', 'the master was not serving before');
+ok(!&control::record_boot(dir => $boot_dir, pid => 111, version => '1.2.3'),
+	'the same master does not overwrite its own record');
+is(&control::read_record(dir => $boot_dir)->{'at'}, $boot->{'at'},
+	'and the record it wrote is left alone');
+ok(&control::record_boot(dir => $boot_dir, pid => 222, version => '1.2.4'),
+	'a new master replaces the previous boot record');
+my $next = &control::read_record(dir => $boot_dir);
+is($next->{'master_pid'}, 222, 'with its own pid');
+like($next->{'reason'}, qr/started fresh.*after/, 'and names the record it replaced');
+
 # -------------------------------------------------------------------- the client
 # A stand-in master: accept once, read one line, answer with a canned reply.
 sub fake_master {

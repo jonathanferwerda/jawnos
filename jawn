@@ -535,6 +535,9 @@ else {
 	print "Coding worker is off on this machine ($why)\n";
 	&coding_stop() if &coding_running();
 }
+# A fresh master (a launcher after a crash or a stand-down) did not run
+# restart_commit; make the record name this master and the version it booted.
+&control::record_boot(version => &tree_version(), pid => $$, dir => &home('~/.president'));
 &control_socket();
 &log_socket();
 sub master_time_looper() {
@@ -1003,6 +1006,21 @@ sub master_reload {
 			}));
 			$pending_restart = undef;
 		}
+		# The reload is a restart of the master too: record it before the exec,
+		# so restart.json names what is about to serve and not the previous
+		# incarnation. The boot record at the top of the new master sees this pid
+		# already recorded and stays quiet.
+		&control::write_record({
+			ok => 1,
+			reason => 'the master changed on disk',
+			source => 'master-reload',
+			requested_by => 0,
+			status_before => ($status eq 'frozen' ? 'frozen' : 'started'),
+			version => &tree_version(),
+			master_pid => $$,
+			verify => $proof->{'summary'} || 'reload',
+			report => '',
+		}, dir => &home('~/.president'));
 		write_file($status_file, 'good');
 		$master_timer_paused = 1;
 		# The re-exec starts a fresh tree in this master; the old tree's workers

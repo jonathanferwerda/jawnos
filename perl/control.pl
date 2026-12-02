@@ -281,6 +281,37 @@ sub read_record {
 	return ref $record eq 'HASH' ? $record : undef;
 }
 
+# A master that starts fresh - a launcher after a crash or a stand-down, the
+# mobile app's autostart - never ran restart_commit, so the last record would
+# otherwise name the previous master and version. Record the boot itself, but
+# leave a record this master already wrote alone: a restart or a reload is
+# newer news than the boot that preceded it.
+sub record_boot {
+	my (%opt) = @_;
+	my $dir = &_president_dir(%opt);
+	my $pid = $opt{'pid'} || $$;
+	my $prev = &read_record(dir => $dir);
+	return 0 if $prev && defined $prev->{'master_pid'}
+		&& $prev->{'master_pid'} =~ /^\d+$/ && $prev->{'master_pid'} == $pid;
+	my $reason = 'the master started fresh';
+	if ($prev && ($prev->{'at'} || '') =~ /\S/) {
+		$reason .= ' after ' . &clean_text($prev->{'at'}, 40);
+		$reason .= ': ' . &clean_text($prev->{'reason'} || '', 120)
+			if length($prev->{'reason'} || '');
+	}
+	return &write_record({
+		ok => 1,
+		reason => &clean_text($reason, 300),
+		source => 'master-boot',
+		requested_by => 0,
+		status_before => 'off',
+		version => $opt{'version'} || '',
+		master_pid => $pid,
+		verify => 'boot',
+		report => '',
+	}, dir => $dir);
+}
+
 # One small file, read whole. Shared by the record and the status file, which
 # are both a handful of bytes a reader must never see half written.
 sub read_text {

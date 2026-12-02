@@ -170,4 +170,10 @@ unlike($restart_code, qr/\$ENV\{'HOME'\}[^\n]*president[\/\\]status/,
 like($restart_code, qr/&control::await_record\(/, 'the fallback waits for the record instead of hoping');
 like($restart_code, qr/'pending'/, 'a caller that gave up on the verdict is told so plainly');
 
+# A master that starts fresh (the launcher after a crash or a stand-down)
+# and a master that reloads itself both write a record; otherwise restart.json
+# names the previous incarnation and version (the 2026-12-02 Gou boot).
+like($master, qr/control::record_boot\(version => &tree_version\(\), pid => \$\$/, 'a fresh master records its boot');
+like($master, qr/source => 'master-reload'/, 'a master reload records itself');
+
 done_testing();
