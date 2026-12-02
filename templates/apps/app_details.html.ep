@@ -4,6 +4,7 @@
     common case, and the select's own first option is the same value. %>
 <% my $movement_choice = $app->{'movement'} || $appts->{$a}->{'setting'}->{'movement'} || 'expense'; %>
 <span class="app_details" uuid="<%= $random_string %>" app="<%= $a %>" <% unless ($app->{'timestamp'}) { %>style="display:none;" <% } %>><br>
+	<input type="hidden" class="transaction_draft" app="<%= $a %>" value="<%= $appts->{$a}->{'setting'}->{'transaction_draft'} %>">
 
 	<label>Type</label>
 	<select class="transaction movement app_setting" app="<%= $a %>" attribute="movement">

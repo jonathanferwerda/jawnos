@@ -1,0 +1,82 @@
+# tests-for: public/js/manager/transaction.js templates/apps/transaction/expense.html.ep perl/help/topics_functions.pl
+# covers:    Adding an expense in the order a person actually works - type the
+#            Total, then pick the tax code - used to lose the tax: the total was
+#            read while no rate was known (tax 0), and choosing HST afterwards
+#            recomputed from the Amount and moved the total the person typed.
+#            The line now remembers which figure it is anchored on, so a typed
+#            Total stays the figure paid and the tax is taken out of it.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(write_file);
+use File::Temp qw(tempdir);
+use RepoSource;
+
+my $js   = js_source('public/js/manager/transaction.js');
+my $help = help_source();
+
+# --- the line remembers which figure the person typed ----------------------
+like($js, qr/iq\.attr\('tax_anchor', 'total'\)/, 'a typed Total anchors the line on the total');
+like($js, qr/iq\.attr\('tax_anchor', 'amount'\)/, 'a typed Amount anchors it on the amount');
+like($js, qr/if \(iq\.attr\('tax_anchor'\) == 'total'\) \{/, 'a tax selection reads the anchor');
+like($js, qr/transactionTaxExclusive\(iq\);\s+inclusive = false;/,
+	'a total-anchored line stops reading its amount as gross');
+like($js, qr/figures = transactionTaxOnSelection\(iq\.attr\('tax_anchor'\), amount, tax, total, rate, inclusive, aux\);/,
+	'the tax selection is settled by the helper, not by the amount alone');
+
+# --- the arithmetic is one testable function -------------------------------
+my ($apply)      = $js =~ /(function transactionTaxApply\(amount, rate, inclusive, aux\) \{.*?\n\})/s;
+my ($from_total) = $js =~ /(function transactionTaxFromTotal\(total, rate, aux\) \{.*?\n\})/s;
+my ($selection)  = $js =~ /(function transactionTaxOnSelection\(anchor, amount, tax, total, rate, inclusive, aux\) \{.*?\n\})/s;
+ok($apply,      'the amount-to-tax helper is one function');
+ok($from_total, 'the total-to-amount helper is one function');
+ok($selection,  'the selection helper is one function');
+
+# --- the guide says the total keeps its tax --------------------------------
+like($help, qr/A total you typed is the figure paid, so picking its tax after it takes the tax out of the total/,
+	'the transactions topic explains the total-then-tax order');
+
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+
+SKIP: {
+	skip 'node is needed to play the add-a-transaction sequence', 5
+		unless $apply && $from_total && $selection && $node && -x $node;
+
+	my $harness = <<'JS';
+function num(v) { return Number(v); }
+__APPLY__
+__FROM_TOTAL__
+__SELECTION__
+
+function r2(n) { return Math.round(n * 100) / 100; }
+function line(anchor, amount, tax, total, rate, aux) {
+	var f = transactionTaxOnSelection(anchor, num(amount), num(tax), num(total), rate, false, aux);
+	return [ r2(f.amount), r2(f.tax), r2(f.total) ].join(',');
+}
+var out = [];
+out.push('total_then_hst='  + line('total',  '0',       '0', '-101.68', 1,    0));
+out.push('after_hst='      + line('total',  '-101.68', '0', '-101.68', 1.13, 0));
+out.push('hst_then_total=' + line('total',  '0',       '0', '-101.68', 1.13, 0));
+out.push('amount_then_hst=' + line('amount', '-89.98',  '0', '-89.98',  1.13, 0));
+out.push('no_rate='        + line('total',  '0',       '0', '-56.49',  1,    0));
+console.log(out.join('\n'));
+JS
+	$harness =~ s/__APPLY__/$apply/;
+	$harness =~ s/__FROM_TOTAL__/$from_total/;
+	$harness =~ s/__SELECTION__/$selection/;
+	my $dir = tempdir(CLEANUP => 1);
+	write_file("$dir/flow.js", $harness);
+	my %got = map { /^([\w_]+)=(.*)$/ ? ($1 => $2) : () } `$node $dir/flow.js 2>&1`;
+	is($got{'total_then_hst'},  '-101.68,0,-101.68',   'a total typed before a tax leaves amount=total, tax=0');
+	is($got{'after_hst'},       '-89.98,-11.7,-101.68', 'picking HST afterwards takes the tax out of the typed total');
+	is($got{'hst_then_total'},  '-89.98,-11.7,-101.68', 'picking HST first and typing the total gives the same line');
+	is($got{'amount_then_hst'}, '-89.98,-11.7,-101.68', 'typing the amount then HST still adds the tax to the total');
+	is($got{'no_rate'},         '-56.49,0,-56.49',      'with no tax the amount is the total');
+}
+
+done_testing();

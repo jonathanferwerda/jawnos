@@ -233,6 +233,10 @@ function settingDeleter(setter) {
 	var app = setter['app'];
 	var setting = setter['setting'];
 	var device = setter['device'];
+	// The row is gone, so an identical value written later is a real write, not
+	// a repeat of one this page still remembers as sent.
+	var key = (device || '') + '\u0000' + app + '\u0000' + setting + '\u0000' + (setter['subsetting'] || '');
+	delete settingSetterSent[key];
 	return $.ajax({
 		url: '/manager/setting_deleter',
 		type: 'POST',

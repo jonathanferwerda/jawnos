@@ -288,18 +288,30 @@ sub action_16986 {
 		}
 
 		&appointment_writer($c,$write);
-		# The item's tax choice is remembered from the line the person saved, so the
-		# next receipt or transaction starts from it. Only an explicit choice is
-		# written; an untouched picker leaves the item unknown.
+		# The tax choice is remembered from the line the person saved, so the next
+		# receipt or transaction starts from it - most specific first: the item, else
+		# the vendor, else the app. Only an explicit choice is written; an untouched
+		# picker leaves the scope unknown, and an empty choice is a remembered off.
 		foreach my $key ( keys %{ ref $transactions->{$movement} eq 'HASH' ? $transactions->{$movement} : {} } ) {
 			next if $key eq 'totals' || $key eq 'crypto';
 			my $line = $transactions->{$movement}->{$key};
 			next unless ref $line eq 'HASH' && $line->{'tax_known'};
 			my $codes = &subs::tax_codes_value($line->{'taxes'});
+			my @targets;
 			foreach my $item ( grep { length } map { &subs::unformat_name($_) } split /,/, ($line->{'item'} || '') ) {
 				my $init = &subs::setting_initializer($item, &subs::rightNow());
-				my $item_app = $init->{'app'} || $item;
-				&subs::setting_setter({ app => $item_app, setting => 'tax_codes', value => encode_json($codes) });
+				push @targets, ($init->{'app'} || $item);
+			}
+			unless (scalar @targets) {
+				my $vendor_name = $line->{'vendor'} || $vendor;
+				if (defined $vendor_name && length $vendor_name) {
+					my $known = &subs::db_query('select 1 from settings where app=? limit 1', &subs::unformat_name($vendor_name))->hashes->[0];
+					push @targets, &subs::unformat_name($vendor_name) if $known;
+				}
+				push @targets, $app if !scalar @targets && defined $app && length $app;
+			}
+			foreach my $target ( @targets ) {
+				&subs::setting_setter({ app => $target, setting => 'tax_codes', value => encode_json($codes) });
 			}
 		}
 		# The paper the shopping run was read off belongs to the purchase it paid

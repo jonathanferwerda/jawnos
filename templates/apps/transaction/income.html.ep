@@ -7,13 +7,24 @@
 	no warnings 'uninitialized';
 	my $has_models = scalar @{$appts->{$a}->{'model'} || []} > 0;
 	# The line's own selection is a snapshot (codes, or whole entries when the
-	# catalog has changed); a line that never chose one starts from the customer's
-	# usual taxes. An explicit empty selection stays empty.
+	# catalog has changed) and wins. A line that never chose one starts from the
+	# item's remembered taxes, then the customer's, then the app's, and finally the
+	# catalog defaults - tax on unless one of them remembers an explicit off. An
+	# explicit empty selection stays empty.
 	my $tax_catalog = &subs::tax_catalog();
 	my $tax_vendor = &subs::tax_exemption_for($app->{'vendor'} || $appts->{$a}->{'last_transaction'}->{'vendor'}, $tax_catalog);
-	my @tax_codes = map { ref $_ ? ($_->{'code'} // '') : $_ } @{ &subs::tax_codes_value($app->{'taxes'}) };
-	@tax_codes = grep { length } @tax_codes;
-	@tax_codes = @{ $tax_vendor->{'codes'} } unless (defined $app->{'taxes'} && length $app->{'taxes'});
+	my @tax_codes;
+	if (defined $app->{'taxes'} && length $app->{'taxes'}) {
+		@tax_codes = grep { length } map { ref $_ ? ($_->{'code'} // '') : $_ } @{ &subs::tax_codes_value($app->{'taxes'}) };
+	}
+	else {
+		@tax_codes = @{ &subs::tax_line_default_codes({
+			item => ($app->{'item'} || $appts->{$a}->{'last_transaction'}->{'item'}),
+			vendor => ($app->{'vendor'} || $appts->{$a}->{'last_transaction'}->{'vendor'}),
+			app => $a,
+			catalog => $tax_catalog,
+		}) };
+	}
 	@tax_codes = () if $tax_vendor->{'exempt'};
 	my %tax_selected = map { $_ => 1 } @tax_codes;
 	my $tax_exemption_id = (defined $app->{'tax_exemption'} && length $app->{'tax_exemption'}) ? $app->{'tax_exemption'} : ($tax_vendor->{'id'} || '');

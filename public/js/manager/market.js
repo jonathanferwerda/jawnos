@@ -140,7 +140,7 @@ function marketCheckoutOpen(t) {
 	if (!t || !t.app) { return; }
 	var app = t.app;
 	var stored = t.storage ? JSON.stringify(t.storage) : '';
-	if (stored) { localStorage.setItem('transactionSaver_' + app, stored); }
+	if (stored) { transactionDraftSeed(app, stored); }
 	appointmentGrabber(app, Date.now());
 	var tries = 0;
 	var iv = setInterval(function() {
@@ -155,7 +155,7 @@ function marketCheckoutOpen(t) {
 			var m = w.find('.app_details .movement');
 			if (m.length) { m.val('expense').trigger('change'); }
 			var fill = function() {
-				if (stored) { localStorage.setItem('transactionSaver_' + app, stored); }
+				if (stored) { transactionDraftSeed(app, stored); }
 				if (t.account) { w.find('.app_details .account').val(t.account); }
 				if (typeof transactionStorageRetriever === 'function') { transactionStorageRetriever(app); }
 				// the receipt's own moment, so Save records the day it was printed

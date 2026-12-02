@@ -420,6 +420,33 @@ sub tax_exemption_for {
 	return { exempt => $exempt, id => $id, country => $country, codes => \@codes };
 }
 
+# The codes a new line starts with, most specific first: the item's own
+# remembered choice, then the vendor's, then the app's, and finally tax on - the
+# catalog's own default entries. An explicit empty choice is a remembered "tax
+# off" and stops the search; a tax-exempt scope is off too.
+sub tax_line_default_codes {
+	my ($opts) = @_;
+	$opts ||= {};
+	my $catalog = $opts->{'catalog'} || &tax_catalog();
+	my (%seen, @scopes);
+	foreach my $name ( $opts->{'item'}, $opts->{'vendor'}, $opts->{'app'} ) {
+		next unless defined $name && length $name;
+		foreach my $one ( grep { length } split /\s*,\s*/, $name ) {
+			my $scope = &unformat_name($one);
+			push @scopes, $scope unless $seen{$scope}++;
+		}
+	}
+	foreach my $scope ( @scopes ) {
+		my $settings = eval { &settings_grabber({ app => $scope, benign => 1 }) } || {};
+		return [] if (($settings->{'tax_exempt'} // '') eq 'on');
+		next unless exists $settings->{'tax_codes'};
+		return [ grep { !ref && length } @{ &tax_codes_value($settings->{'tax_codes'}) } ];
+	}
+	my @defaults = map { $_->{'code'} } grep { $_->{'default'} } @{$catalog};
+	@defaults = ( $catalog->[0]->{'code'} ) unless scalar @defaults || !scalar @{$catalog};
+	return [ grep { defined && length } @defaults ];
+}
+
 sub tax_countries {
 	my ($catalog) = @_;
 	my %seen;

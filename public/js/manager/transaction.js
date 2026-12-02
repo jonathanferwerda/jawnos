@@ -275,6 +275,32 @@ function transactionTaxApply(amount, rate, inclusive, aux) {
 	return { tax: net_tax, total: amount + net_tax + aux };
 }
 
+// The Total is the figure paid, so its tax is the portion already inside it:
+// take the pre-tax amount and the tax itself out of the total, leaving the total
+// as typed. This is the arithmetic a typed Total has always done; it is its own
+// function so a tax-selection change can reuse it without moving the total.
+function transactionTaxFromTotal(total, rate, aux) {
+	if (!(rate > 0)) { rate = 1; }
+	var taxable = total - (aux || 0);
+	var amount = taxable / rate;
+	return { amount: amount, tax: taxable - amount };
+}
+
+// Which figure the person anchored the line on decides how a tax selection is
+// read. A line whose Total they typed keeps that total and picks the tax out of
+// it; otherwise the Amount is the net figure and the tax is added (or read out
+// of a gross amount). `tax_anchor` is set on the line when the Total or the
+// Amount is edited, so "type the total, then pick the tax" is no longer the
+// order that loses the tax.
+function transactionTaxOnSelection(anchor, amount, tax, total, rate, inclusive, aux) {
+	if (anchor == 'total' && total) {
+		var from_total = transactionTaxFromTotal(total, rate, aux);
+		return { amount: from_total.amount, tax: from_total.tax, total: total };
+	}
+	var applied = transactionTaxApply(amount, rate, inclusive, aux);
+	return { amount: amount, tax: applied.tax, total: applied.total };
+}
+
 // The total is the figure paid, so the amount beside it is the pre-tax
 // subtotal and the line no longer reads its amount as gross. Turning the
 // button off by hand keeps this one line's reading without writing a new
@@ -426,27 +452,36 @@ $(document).on('change', '.purchase_input', function() {
 	if (e.hasClass('total')) {
 		total = total * multiplier;
 		total_in.val(numeral(total).format('0.00'));
+		iq.attr('tax_anchor', 'total');
 		// the total already holds the tax, so the amount is the subtotal before
 		// it; that is the amount the line then adds its tax to
 		if (inclusive && rate > 1) { transactionTaxExclusive(iq); }
-		var taxable = total - aux;
-		amount = taxable / rate;
-		tax = taxable - amount;
-		amount_in.val(numeral(amount).format('0.00'));
-		tax_in.val(numeral(tax).format('0.00'));
+		figures = transactionTaxFromTotal(total, rate, aux);
+		amount_in.val(numeral(figures.amount).format('0.00'));
+		tax_in.val(numeral(figures.tax).format('0.00'));
 	}
 	else if (e.hasClass('aux')) {
+		iq.attr('tax_anchor', 'amount');
 		total_in.val(numeral(amount + aux + (inclusive ? 0 : tax)).format('0.00'));
 	}
 	else if (e.hasClass('tax')) {
 		// the person's own figure wins and the total stays put, so the amount
 		// follows it. A gross amount already contains its tax.
+		iq.attr('tax_anchor', 'total');
 		amount = total - aux - (inclusive ? 0 : tax);
 		amount_in.val(numeral(amount).format('0.00'));
 	}
 	else if (e.hasClass('taxes')) {
 		iq.find('[attribute="tax_known"]').val('1');
-		figures = transactionTaxApply(amount, rate, inclusive, aux);
+		// A typed Total stays the figure paid: picking the tax takes it out of
+		// that total instead of adding it on top and moving the total. The line
+		// is then read as tax-exclusive, its Amount being the pre-tax subtotal.
+		if (iq.attr('tax_anchor') == 'total') {
+			transactionTaxExclusive(iq);
+			inclusive = false;
+		}
+		figures = transactionTaxOnSelection(iq.attr('tax_anchor'), amount, tax, total, rate, inclusive, aux);
+		amount_in.val(numeral(figures.amount).format('0.00'));
 		tax_in.val(numeral(figures.tax).format('0.00'));
 		total_in.val(numeral(figures.total).format('0.00'));
 	}
@@ -456,6 +491,7 @@ $(document).on('change', '.purchase_input', function() {
 	else if (e.hasClass('amount')) {
 		amount = amount * multiplier;
 		amount_in.val(numeral(amount).format('0.00'));
+		iq.attr('tax_anchor', 'amount');
 		figures = transactionTaxApply(amount, rate, inclusive, aux);
 		tax_in.val(numeral(figures.tax).format('0.00'));
 		total_in.val(numeral(figures.total).format('0.00'));
@@ -463,6 +499,7 @@ $(document).on('change', '.purchase_input', function() {
 	else if (e.hasClass('quantity')) {
 		amount = amount * multiplier;
 		amount_in.val(numeral(amount).format('0.00'));
+		iq.attr('tax_anchor', 'amount');
 		figures = transactionTaxApply(amount, rate, inclusive, aux);
 		tax_in.val(numeral(figures.tax).format('0.00'));
 		total_in.val(numeral(figures.total).format('0.00'));
@@ -577,15 +614,28 @@ $(document).on('click', '.autocomplete_item', function() {
 	$('.transaction_autocomplete').html('').hide();
 });
 
+// Drafts of a transaction in progress. They live in the app's settings now, so
+// the house syncs them, with an in-memory copy for the current page and a
+// debounced write (the saver runs on every keystroke while a line is typed).
+var transactionDraftCache = {};
+var transactionDraftTimers = {};
+
+// Put a draft into the store without typing it (a receipt run, a retrieved
+// history, a migration): the cache answers this page at once and the setting
+// carries it to the house.
+function transactionDraftSeed(app, raw) {
+	transactionDraftCache[app] = raw || '';
+	if (typeof settingSetter === 'function') { settingSetter({ app: app, setting: 'transaction_draft', value: raw || '' }); }
+}
+
 function transactionStorageSaver(app) {
 	var appt = $('.appointment[app="' + app + '"]');
 	var movement = appt.find('.movement.app_setting[attribute="movement"]').val();
 	var uuid = appt.find('.app_details').attr('uuid');
 	var vendor = appt.find('.vendor.purchase_input').val();
 	var information = appt.find('.transaction_information.purchase_input').val();
-	var storage = localStorage.getItem('transactionSaver_' + app);
 	var worth_it = 0;
-	storage = {};
+	var storage = {};
 	if (!storage[movement]) {
 		storage[movement] = {};
 		storage[movement]['totals'] = { uuid: uuid, vendor: vendor, information: information };
@@ -656,12 +706,20 @@ function transactionStorageSaver(app) {
 		$(v).text(numeral(storage[movement]['totals'][att]).format('0.00'));
 	});
 	var jStorage = JSON.stringify(storage);
-	if (worth_it == 1) {
-		localStorage.setItem('transactionSaver_' + app, jStorage);
-	}
-	else {
-		localStorage.removeItem('transactionSaver_' + app);
-	}
+	// The draft is an app setting now, so it syncs to the house instead of living
+	// in one browser. Keep the newest copy in memory for this page (a retrieve or
+	// a second line reads it without waiting) and debounce the write.
+	transactionDraftCache[app] = worth_it ? jStorage : '';
+	if (transactionDraftTimers[app]) { clearTimeout(transactionDraftTimers[app]); }
+	transactionDraftTimers[app] = setTimeout(function() {
+		delete transactionDraftTimers[app];
+		if (worth_it) {
+			if (typeof settingSetter === 'function') { settingSetter({ app: app, setting: 'transaction_draft', value: jStorage }); }
+		}
+		else {
+			if (typeof settingDeleter === 'function') { settingDeleter({ app: app, setting: 'transaction_draft' }); }
+		}
+	}, 600);
 	return storage;
 }
 
@@ -786,7 +844,22 @@ function transactionStorageRetriever(app) {
 	var appt = $('.appointment[app="' + app + '"]');
 	var movement = appt.find('.movement.app_setting[attribute="movement"]').val();
 	var storage;
-	try { storage = JSON.parse(localStorage.getItem('transactionSaver_' + app)) || {}; }
+	var raw = transactionDraftCache[app];
+	if (raw === undefined) {
+		// The page carries the draft the house synced; the in-memory copy is newer
+		// once this session has typed. A leftover localStorage draft is moved into
+		// settings once, so an in-progress transaction survives the upgrade.
+		raw = appt.find('.transaction_draft').val() || '';
+		if (!raw) {
+			try { raw = localStorage.getItem('transactionSaver_' + app) || ''; } catch (e) { raw = ''; }
+			if (raw) {
+				transactionDraftSeed(app, raw);
+				try { localStorage.removeItem('transactionSaver_' + app); } catch (e) {}
+			}
+		}
+		transactionDraftCache[app] = raw;
+	}
+	try { storage = raw ? JSON.parse(raw) : {}; }
 	catch (e) { storage = {}; }
 	if (storage[movement]) {
 		// the stored items, in the order they were written
@@ -925,6 +998,8 @@ function transactionStorageDeleter(app) {
 	for (var n = 1; n <= length; n++) {
 		$(pd[n]).remove();
 	}
-	var storage = localStorage.removeItem('transactionSaver_' + app);
+	transactionDraftCache[app] = '';
+	if (transactionDraftTimers[app]) { clearTimeout(transactionDraftTimers[app]); delete transactionDraftTimers[app]; }
+	if (typeof settingDeleter === 'function') { settingDeleter({ app: app, setting: 'transaction_draft' }); }
 }
 

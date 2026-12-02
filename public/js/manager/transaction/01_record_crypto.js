@@ -72,9 +72,8 @@ $(document).on('click', '.transaction_history_retriever', function() {
 		success: function(response) {
 			thr.attr('timestamp',response.timestamp);
 			// an app with no earlier transaction has nothing to bring back
-			if (response.data) {
-				localStorage.setItem('transactionSaver_' + app, response.data);
-			}
+			// hand the retrieved draft to the settings-backed store, then retrieve
+			if (response.data) { transactionDraftSeed(app, response.data); }
 			transactionStorageRetriever(app);
 		}
 	});
