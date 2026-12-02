@@ -1355,7 +1355,7 @@
 		border: 1px solid var(--line, #333);
 		border-radius: 4px;
 		overflow: hidden;
-		cursor: pointer;
+		cursor: var(--jawnos-cursor-pointer, pointer);
 	}
 	.studio_video_monitor_tile.studio_video_monitor_program {
 		outline: 2px solid #3f8cff;
