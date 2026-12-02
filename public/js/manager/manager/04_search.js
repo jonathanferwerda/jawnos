@@ -277,7 +277,6 @@ function jawnosSearchResultsPlace(input, box) {
 		'right': 'auto',
 		// the keyboard sits at 40002: it always paints over the list
 		'z-index': 40001,
-		'border-width': '3px',
 		'text-align': 'center'
 	};
 	if (place_below) {

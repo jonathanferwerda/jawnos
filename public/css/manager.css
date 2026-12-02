@@ -1057,15 +1057,12 @@ body.dark_theme #taskbar { background-image: linear-gradient(rgba(255,255,255,.0
 }
 #search::placeholder { color: var(--ink); opacity: .55; }
 /* The search's dropdown: one app per row, its picture beside its name. The box
-   scrolls when there are more matches than the screen should hold. */
+   scrolls when there are more matches than the screen should hold. The face and
+   the row fill are shared with every other in-input search list (universal.css);
+   only the house search's type size is its own. */
 #search_results { overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; }
 #manager_search_results { display: flex; flex-direction: column; }
 .manager_search_result {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	padding: 7px 10px;
-	text-align: left;
 	font-size: 20px;
 	line-height: 1.15;
 }
@@ -1082,19 +1079,15 @@ body.dark_theme #taskbar { background-image: linear-gradient(rgba(255,255,255,.0
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-.manager_search_result.search_selected { background-color: var(--accent-soft, #e6effb); }
 /* The start menu's house search draws the global search's rows in its own box
-   under the header's filter: the same face as #search_results, made on demand so
-   a menu page swap cannot take it down. jawnosSearchResultsPlace() gives it the
-   filter's width and the side with room. */
+   under the header's filter. The shared face (universal.css) gives it the
+   window's frame; this rule keeps the box's own scrolling. The box is made on
+   demand so a menu page swap cannot take it down, and jawnosSearchResultsPlace()
+   gives it the filter's width and the side with room. */
 #start_menu_search_results {
 	box-sizing: border-box;
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	background-color: var(--panel);
-	border: 2px solid var(--line);
-	border-radius: 12px;
-	box-shadow: 0 16px 40px rgba(0,0,0,.30);
 }
 #start_menu_search_results .manager_search_results_list {
 	display: flex;

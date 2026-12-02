@@ -520,8 +520,70 @@ input[type="month"], input[type="week"] { cursor: var(--jawnos-cursor-text, text
 	cursor: var(--jawnos-cursor-pointer, pointer);
 }
 
-.manager_search_result:hover {
+/* Every in-input search list wears the same surface: the frame a JawnOS window
+   wears, so a result dropdown reads as part of the desk rather than a squared
+   box of its own. Placement, sizing and scrolling stay with each app; only the
+   face is shared. */
+#search_results,
+#start_menu_search_results,
+#customer_search_results,
+#store_register_results,
+#store_register_customer_results,
+#store_floor_customer_results,
+#health_search_results {
+	border-style: solid;
+	border-width: var(--window_border, 3px);
+	border-color: var(--window_border_colour, var(--line));
+	border-radius: var(--window_radius, var(--jawnos-corner, 12px));
+	background-color: var(--panel);
+	box-shadow: 0 16px 40px rgba(0,0,0,.30);
+	padding: 4px;
+	box-sizing: border-box;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	color: var(--ink);
+}
+/* The Register and the floor keep their list in the page from the start; an
+   empty one is not a framed empty box. */
+#store_register_results:empty,
+#store_register_customer_results:empty,
+#store_floor_customer_results:empty { display: none; }
+/* A result is one flat row on that surface: no card of its own, one soft fill
+   under the pointer or while the keyboard has it. */
+.manager_search_result,
+.cx_result,
+.store_register_result,
+.store_register_customer_result,
+.health_search_result {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	height: auto;
+	box-sizing: border-box;
+	padding: 7px 10px;
+	border: 0;
+	/* A button row still carries the Button Border's !important width; its
+	   colour is not important, so a transparent edge leaves it flat like a
+	   div row without fighting that setting. */
+	border-color: transparent;
+	border-radius: calc(var(--jawnos-corner, 12px) * .5);
+	background-color: transparent;
+	font: inherit;
+	text-align: left;
+	color: inherit;
+	cursor: var(--jawnos-cursor-pointer, pointer);
+}
+
+.manager_search_result:hover,
+.manager_search_result.search_selected,
+.cx_result:hover,
+.store_register_result:hover,
+.store_register_customer_result:hover,
+.health_search_result:hover,
+.health_search_result.health_search_on {
 	background-color: var(--accent-soft, #e6effb);
+	border-color: transparent;
 }
 
 .hover_showing:hover {

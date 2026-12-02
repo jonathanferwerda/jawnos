@@ -168,8 +168,8 @@
 #health .health_remove:hover { background: rgba(0,0,0,0.12); }
 #health .health_search { font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(0,0,0,0.3); background: rgba(255,255,255,0.75); color: inherit; width: 100%; box-sizing: border-box; }
 #health .health_search_results { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
-#health .health_search_result { display: flex; gap: 8px; align-items: baseline; font-size: 14px; padding: 3px 6px; border-radius: 6px; cursor: var(--jawnos-cursor-pointer, pointer); text-align: left; border: 0; background: transparent; color: inherit; font-family: inherit; }
-#health .health_search_result:hover, #health .health_search_result.health_search_on { background: rgba(43,102,102,0.16); }
+#health .health_search_results:empty { display: none; }
+#health .health_search_result { font-size: 14px; }
 #health .health_wardrobe_new { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: end; margin: 4px 0 8px 0; }
 #health .health_field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 #health .health_field span { opacity: 0.75; }
