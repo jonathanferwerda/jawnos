@@ -95,14 +95,41 @@ sub cargo_available {
 	return $? == 0 ? 1 : 0;
 }
 
+# A shared cargo target dir: the landing train runs the suite in a fresh
+# worktree, where an in-tree target/ is always cold. Reusing a stable dir makes
+# the dependency build incremental across waves; cargo fingerprints the sources,
+# so a warm dir cannot hide a broken build. Cargo locks the dir, and an
+# unwritable cache falls back to a private tempdir.
+sub cargo_target_dir {
+	my ($name) = @_;
+	my $base = $ENV{'JAWNOS_CARGO_TARGET_CACHE'};
+	if ( !defined $base || !length $base ) {
+		my $cache = $ENV{'XDG_CACHE_HOME'};
+		$cache = "$ENV{'HOME'}/.cache" unless defined $cache && length $cache;
+		$base = "$cache/jawnos-cargo";
+	}
+	my $dir = "$base/$name";
+	my $ok  = eval { make_path($dir); -d $dir && -w $dir };
+	return $dir if $ok;
+	return tempdir( CLEANUP => 1 );
+}
+
+# Two jobs for the crate build: the suite already runs six jobs on this box, and
+# an unbounded cargo build starves the other tests (and itself) under load.
+sub cargo_jobs {
+	my $jobs = $ENV{'JAWNOS_CARGO_JOBS'} // 2;
+	return $jobs =~ /^\d+$/ && $jobs > 0 ? $jobs : 2;
+}
+
 # --- the real crate builds, stages and runs ---------------------------------
 SKIP: {
 	skip 'no cargo toolchain on this machine', 7 unless cargo_available();
 
 	my $dir  = fixture();
-	my $ware = tempdir( CLEANUP => 1 );
+	my $ware = cargo_target_dir('engine');
 	copy_tree( "$root/engine", "$dir/engine" );
 	local $ENV{'CARGO_TARGET_DIR'} = $ware;
+	local $ENV{'CARGO_BUILD_JOBS'} = cargo_jobs();
 
 	my ( $status, $out, $err ) = run_in($dir);
 	is( $status, 0, 'the engine builds' ) or diag( $out . $err );

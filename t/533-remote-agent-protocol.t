@@ -6,6 +6,8 @@
 use strict;
 use warnings;
 
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
 use FindBin;
 use IO::Select;
 use IPC::Open3 qw(open3);
@@ -21,6 +23,32 @@ sub cargo_available {
 	<$fh>;
 	close $fh;
 	return $? == 0 ? 1 : 0;
+}
+
+# A shared cargo target dir: the landing train runs the suite in a fresh
+# worktree, where an in-tree target/ is always cold. Reusing a stable dir makes
+# the dependency build incremental across waves; cargo fingerprints the sources,
+# so a warm dir cannot hide a broken build. Cargo locks the dir, and an
+# unwritable cache falls back to a private tempdir.
+sub cargo_target_dir {
+	my ($name) = @_;
+	my $base = $ENV{'JAWNOS_CARGO_TARGET_CACHE'};
+	if ( !defined $base || !length $base ) {
+		my $cache = $ENV{'XDG_CACHE_HOME'};
+		$cache = "$ENV{'HOME'}/.cache" unless defined $cache && length $cache;
+		$base = "$cache/jawnos-cargo";
+	}
+	my $dir = "$base/$name";
+	my $ok  = eval { make_path($dir); -d $dir && -w $dir };
+	return $dir if $ok;
+	return tempdir( CLEANUP => 1 );
+}
+
+# Two jobs for the crate build: the suite already runs six jobs on this box, and
+# an unbounded cargo build starves the other tests (and itself) under load.
+sub cargo_jobs {
+	my $jobs = $ENV{'JAWNOS_CARGO_JOBS'} // 2;
+	return $jobs =~ /^\d+$/ && $jobs > 0 ? $jobs : 2;
 }
 
 # Drain both pipes together: cargo puts progress on stderr and test output on
@@ -57,8 +85,12 @@ sub tail_of {
 
 plan skip_all => 'cargo is not installed' unless cargo_available();
 
+my $jobs = cargo_jobs();
+local $ENV{'CARGO_TARGET_DIR'} = cargo_target_dir('remote-agent');
+local $ENV{'CARGO_BUILD_JOBS'} = $jobs;
+
 my ( $status, $output ) =
-	capture( 'cargo', 'test', '-j', '4', '--manifest-path', $manifest );
+	capture( 'cargo', 'test', '-j', $jobs, '--manifest-path', $manifest );
 if ( $status != 0 ) {
 	diag( tail_of($output) );
 }
