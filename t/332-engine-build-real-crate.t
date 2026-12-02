@@ -123,7 +123,7 @@ sub cargo_jobs {
 
 # --- the real crate builds, stages and runs ---------------------------------
 SKIP: {
-	skip 'no cargo toolchain on this machine', 10 unless cargo_available();
+	skip 'no cargo toolchain on this machine', 11 unless cargo_available();
 
 	my $dir  = fixture();
 	my $ware = cargo_target_dir('engine');
@@ -170,6 +170,18 @@ SKIP: {
 		my ( $code, $text, $err ) = capture(@cmd);
 		is( $code, 0, "the $label pass" ) or diag( $text . $err );
 	}
+
+	# The old --workspace ran every integration target for free; the explicit
+	# lists above do not. A new engine/tests/*.rs must be added to one of them,
+	# or it would silently stop running.
+	my @targets = map {
+		( my $n = $_ ) =~ s{.*/}{};
+		$n =~ s{\.rs$}{};
+		$n;
+	} glob("$dir/engine/tests/*.rs");
+	my %grouped = map { $_ => 1 } qw(cli socket sender uplink reverb disk mixer bearing);
+	my @ungrouped = grep { !$grouped{$_} } @targets;
+	is_deeply( \@ungrouped, [], 'every integration target is in a run group' );
 }
 
 done_testing();
