@@ -258,4 +258,11 @@ like($markup, qr/Bounce the selected range or video take through its track/, 'it
 like($switcher, qr/#studio_video_bounce/, 'the button is wired');
 like($switcher, qr/studioVideoBounceSelection\(sel\)/, 'it uses the video-only selection bounce');
 
+
+# --- the bounce progress line -----------------------------------------------
+like($markup, qr/id="studio_video_bounce_progress"/, 'the Video panel has a bounce progress bar');
+like($markup, qr/id="studio_video_bounce_status"/, 'and a bounce status line');
+like($markup, qr/role="status" aria-live="polite"/, 'the status line is announced');
+like($style, qr/\.studio_video_bounce_progress\s*\{/, 'the progress bar is styled');
+
 done_testing();

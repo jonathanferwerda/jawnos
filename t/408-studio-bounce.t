@@ -152,12 +152,13 @@ like($sel, qr/encoding: 'audio\/wav',/, 'the new take is encoded as WAV');
 like($sel, qr/uuid: null,/, 'the new take is a fresh file');
 like($sel, qr/return bounced;/, 'the channel count is returned');
 
-my ($clear) = $bounce =~ /function studioBounceClearSpan\(ch, start, end, videoOnly\) \{(.*?)\n\}/s;
+my ($clear) = $bounce =~ /function studioBounceClearSpan\(ch, start, end, videoOnly, mediaOnly\) \{(.*?)\n\}/s;
 ok(defined $clear, 'the span clearing helper is found');
 $clear = '' unless defined $clear;
 like($clear, qr/studioSplitTake\(ch, hit\.take, hit\.at\)/, 'straddling takes are split at the edge');
 like($clear, qr/studioRemoveTake\(ch, take\)/, 'takes wholly inside the range are removed');
 like($clear, qr/if \(videoOnly && !studioVideoBounceIsVideo\(take\)\)/, 'a video bounce clears only video takes');
+like($clear, qr/if \(mediaOnly && take\.note_clip\)/, 'a range clears audio and video without touching notes');
 
 # --- the video bounce -------------------------------------------------------
 like($bounce, qr/async function studioVideoBounceTake\(ch, take, start, end\)/,
@@ -179,8 +180,8 @@ like($video, qr/studioBounceSchedule\(off, chain\.input, synthetic, decoded, cli
 like($video, qr/studioBufferToWav\(rendered\)/, 'the audio half is a WAV');
 like($video, qr/studioVideoBounceRender\(ch, src, sourceStart, span, wav\)/,
 	'the engine record and mux run in the shared helper');
-like($video, qr/studioVideoBounceStore\(ch, clipStart, span, result\)/,
-	'the shared helper stores the muxed take');
+like($video, qr/studioVideoBounceStore\(ch, clipStart, span, result, false\)/,
+	'a single clip stores without clearing the audio takes');
 like($video, qr/if \(studioVideoBounceBusy\) \{[\s\S]{0,100}A video bounce is already running\./,
 	'a second bounce is refused');
 like($video, qr/studioVideoBounceRestoreStatus\(prior\)/, 'a failure puts the status line back');
@@ -239,13 +240,14 @@ $record = '' unless defined $record;
 like($record, qr/studioVideoEngineRecord\(on/,
 	'the recording starts and stops through the engine');
 
-like($bounce, qr/function studioVideoBounceStore\(ch, clipStart, span, result\)/,
+like($bounce, qr/function studioVideoBounceStore\(ch, clipStart, span, result, clearAll\)/,
 	'the muxed take is stored by a shared helper');
-my ($store) = $bounce =~ /function studioVideoBounceStore\(ch, clipStart, span, result\) \{(.*?)\n\}/s;
+my ($store) = $bounce =~ /function studioVideoBounceStore\(ch, clipStart, span, result, clearAll\) \{(.*?)\n\}/s;
 ok(defined $store, 'the store helper is found');
 $store = '' unless defined $store;
-like($store, qr/studioBounceClearSpan\(ch, clipStart, clipStart \+ span, true\)/,
-	'the muxed take replaces only video takes in the clip');
+like($store, qr/studioBounceClearSpan\(ch, clipStart, clipStart \+ span, !clearAll, !!clearAll\)/,
+	'a range bounce clears every take; a single clip only the video take');
+like($bounce, qr/studioVideoBounceStore\(ch, from, span, (?:result|printedResult|mixedResult), true\)/, 'a range asks for the audio takes to be replaced');
 like($store, qr/encoding: 'video\/webm'/, 'the new take is a WebM video');
 like($store, qr/video_printed: true/, 'and is marked video printed');
 like($store, qr/name: studioBounceText\('Bounced video'\)/, 'the new take is named Bounced video');
@@ -292,7 +294,7 @@ like($bounce, qr/form\.append\('segments', JSON\.stringify\(segments\)\)/, 'the 
 like($range, qr/studioVideoBounceRender\(ch, montageSrc, 0, span, wav\)/,
 	'the montage is recorded from its own beginning');
 like($range, qr/studioVideoBounceCleanup\(montageSrc\)/, 'the montage temp is cleaned up');
-like($range, qr/studioVideoBounceStore\(ch, from, span, result\)/,
+like($range, qr/studioVideoBounceStore\(ch, from, span, result, true\)/,
 	'one video take stands in for the whole range');
 like($range, qr/if \(studioVideoBounceBusy\) \{[\s\S]{0,100}A video bounce is already running\./,
 	'a second montage bounce is refused');
@@ -342,9 +344,9 @@ unlike($range, qr/mixes video takes already printed with raw ones/,
 	'a mixed range is no longer refused');
 like($range, qr/var allPrinted = printedCount === takes\.length && takes\.length > 0;/,
 	'an all-printed range is recognised');
-like($range, qr/if \(allPrinted\)[\s\S]{0,260}studioVideoBounceMux\(ch, montageSrc, wav, 0, span, true\)/,
+like($range, qr/if \(allPrinted\)[\s\S]{0,520}studioVideoBounceMux\(ch, montageSrc, wav, 0, span, true\)/,
 	'an all-printed range is concatenated and muxed, not recorded again');
-like($range, qr/if \(!mixed\)[\s\S]{0,220}studioVideoBounceRender\(ch, montageSrc, 0, span, wav\)/,
+like($range, qr/if \(!mixed\)[\s\S]{0,460}studioVideoBounceRender\(ch, montageSrc, 0, span, wav\)/,
 	'an all-raw range is still recorded through the board');
 
 # --- the mixed range is split into runs of one state ------------------------
@@ -370,7 +372,7 @@ like($range, qr/var runVideo = runSrc;/, 'a printed run keeps its montage unchan
 like($range, qr/studioVideoBounceConcat\(runVideos\)/, 'the run videos are concatenated');
 like($range, qr/studioVideoBounceMux\(ch, concatSrc, wav, 0, span, true\)/,
 	'the concatenated video is muxed with the whole WAV');
-like($range, qr/studioVideoBounceStore\(ch, from, span, mixedResult\)/,
+like($range, qr/studioVideoBounceStore\(ch, from, span, mixedResult, true\)/,
 	'one take replaces the whole mixed range');
 like($range, qr/for \(var c = 0; c < runVideos\.length; c\+\+\) \{ await studioVideoBounceCleanup\(runVideos\[c\]\); \}/,
 	'the run videos are cleaned up after the concat');
@@ -385,5 +387,24 @@ like($bounce, qr/form\.append\('action', 'concat'\)/, 'the manager is asked to c
 like($bounce, qr/form\.append\('clips', JSON\.stringify\(clips\)\)/, 'the already-recorded run videos are posted');
 like($bounce, qr/async function studioVideoBounceMux\(ch, videoSrc, wav, sourceStart, span, videoTemp\)/,
 	'one mux helper serves the engine recording and the printed montage');
+
+
+# --- audio takes share the range, and the bounce shows progress --------------
+like($range, qr/var audioTakes = studioChannelTakes\(ch\)\.filter\(function \(take\) \{[\s\S]{0,180}!take\.note_clip[\s\S]{0,40}!studioVideoBounceIsVideo\(take\)/,
+	'the audio takes in the range are collected');
+like($range, qr/var audioRaw = audioTakes\.some\(function \(take\) \{ return !take\.printed; \}\)/,
+	'a raw audio take needs the Out chain');
+like($range, qr/var anyRaw = pieces\.some[\s\S]{0,140}\|\| audioRaw;/,
+	'raw audio joins the chain decision');
+like($range, qr/studioBounceSchedule\(off, audioTakes\[a\]\.printed \? off\.destination : chain\.input, audioTakes\[a\], audioBuffer, from, to\)/,
+	'audio takes mix into the same WAV');
+like($bounce, qr/function studioVideoBounceProgress\(percent, text\)/,
+	'the bounce has one progress helper');
+like($bounce, qr/function studioVideoBounceProgressDone\(text\)/,
+	'and a completed phase');
+like($bounce, qr/studioVideoBounceBusyRender\(true\)/,
+	'the Bounce video button goes busy');
+like($range, qr/(?:Recording raw run|Joining printed run)[\s\S]{0,120}runs\.length/,
+	'a mixed range names the run it is on');
 
 done_testing();

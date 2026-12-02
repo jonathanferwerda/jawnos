@@ -571,6 +571,10 @@
 				</select>
 				<button type="button" id="studio_video_broadcast_toggle" class="studio_video_broadcast_toggle hover" aria-pressed="false" hint="<%= &subs::ui('Watch the program in a broadcast window') %>"><%= &subs::ui('Broadcast') %></button>
 			</div>
+			<div id="studio_video_bounce_line" class="studio_video_bounce_line">
+				<progress id="studio_video_bounce_progress" class="studio_video_bounce_progress" max="100" value="0" hidden></progress>
+				<span id="studio_video_bounce_status" class="studio_video_bounce_status" role="status" aria-live="polite"></span>
+			</div>
 			<div id="studio_video_sources" class="studio_video_sources" hint="<%= &subs::ui('Choose the video the program shows') %>">
 				<button type="button" class="studio_video_source hover" data-video-kind="test" data-video-label="<%= &subs::ui('Test pattern') %>" aria-pressed="false"><%= &subs::ui('Test pattern') %></button>
 				<button type="button" class="studio_video_source hover" data-video-kind="music" data-video-label="<%= &subs::ui('Music') %>" aria-pressed="false"><%= &subs::ui('Music') %></button>

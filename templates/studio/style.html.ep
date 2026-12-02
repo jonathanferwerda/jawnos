@@ -1410,6 +1410,19 @@
 		height: 24px;
 		flex: 0 0 24px;
 	}
+	.studio_video_bounce_line {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 14px;
+		font-size: 11px;
+	}
+	.studio_video_bounce_progress {
+		width: 120px;
+		height: 8px;
+		flex: 0 0 auto;
+	}
+	.studio_video_bounce_status { opacity: .85; }
 	#studio_video_sources,
 	.studio_video_take_sources {
 		display: flex;
