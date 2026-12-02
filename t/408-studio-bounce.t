@@ -213,11 +213,11 @@ like($render, qr/var paused = studioVideoEnginePause\(true\);[\s\S]{0,420}studio
 like($render, qr/studioVideoEngineClockClear\(\);[\s\S]{0,120}studioVideoEngineSilentRecording = true/,
 	'the seek clock is cleared before the silent record is armed');
 like($render, qr/studioVideoEngineSilentRecording = true;/, 'the intermediate recording is silent');
-like($render, qr/form\.append\('action', 'bounce_video'\)/, 'the manager muxes the two halves');
-like($render, qr/form\.append\('video', recordedSrc\)[\s\S]{0,60}form\.append\('video_temp', '1'\)/,
+like($bounce, qr/form\.append\('action', 'bounce_video'\)/, 'the manager muxes the two halves');
+like($bounce, qr/form\.append\('video', videoSrc\)[\s\S]{0,120}form\.append\('video_temp', '1'\)/,
 	'the engine file is a temporary video');
-like($render, qr/form\.append\('audio', wav, 'bounce\.wav'\)/, 'the printed WAV is the audio half');
-like($render, qr/form\.append\('start', String\(sourceStart\)\)[\s\S]{0,60}form\.append\('duration', String\(span\)\)/,
+like($bounce, qr/form\.append\('audio', wav, 'bounce\.wav'\)/, 'the printed WAV is the audio half');
+like($bounce, qr/form\.append\('start', String\(sourceStart\)\)[\s\S]{0,80}form\.append\('duration', String\(span\)\)/,
 	'the mux is placed at the clip');
 my ($record) = $bounce =~ /function studioVideoBounceRecord\(on\) \{(.*?)\n\}/s;
 ok(defined $record, 'the record step is a promise');
@@ -235,7 +235,7 @@ like($store, qr/studioBounceClearSpan\(ch, clipStart, clipStart \+ span, true\)/
 like($store, qr/encoding: 'video\/webm'/, 'the new take is a WebM video');
 like($store, qr/video_printed: true/, 'and is marked video printed');
 like($store, qr/name: studioBounceText\('Bounced video'\)/, 'the new take is named Bounced video');
-like($store, qr/duration: result\.duration \|\| span/, 'the answer settles the take length');
+like($store, qr/duration: span,/, 'the timeline take is the requested span');
 like($store, qr/studioReindexTakes\(ch\);[\s\S]{0,80}studioSaver\(\);[\s\S]{0,40}studioTakesChanged\(\);[\s\S]{0,40}studioDrawChannel\(ch\);[\s\S]{0,40}studioDrawTracks\(\)/,
 	'the new take is reindexed, saved and drawn');
 like($store, qr/Bounced the video section\./, 'the status names the result');
@@ -266,8 +266,8 @@ like($range, qr/catch \(e\) \{ decoded = null; \}[\s\S]{0,80}if \(!decoded\) \{ 
 like($range, qr/startTime: pieces\[i\]\.at,[\s\S]{0,40}offset: 0,[\s\S]{0,40}duration: pieces\[i\]\.duration/,
 	'the synthetic take sits at the segment start');
 like($range, qr/studioBounceChain\(off, studioChannelEngine\(ch\)\)/, 'the whole range renders through the Out chain');
-like($range, qr/studioBounceSchedule\(off, chain\.input, synthetic, decoded, from, to\)/,
-	'every synthetic take is scheduled across the range');
+like($range, qr/studioBounceSchedule\(off, allPrinted \? off\.destination : chain\.input, synthetic, decoded, from, to\)/,
+	'every synthetic take is scheduled across the range, dry when printed');
 like($range, qr/studioBufferToWav\(rendered\)/, 'the montage audio is a WAV');
 like($range, qr/form\.append\('action', 'montage'\)/, 'the manager is asked for a montage');
 like($range, qr/form\.append\('segments', JSON\.stringify\(segments\)\)/, 'the src and gap segments are posted');
@@ -312,5 +312,23 @@ like($tools, qr/var destination = \(take\.printed && input\.dry\) \? input\.dry 
 	'the selection export schedules a printed take dry');
 like($studio, qr/if \(c\.printBus\) \{ c\.printBus\.connect\(sink\); \}/,
 	'a printed take still reaches the channel\'s output send');
+
+
+# --- printed pieces are joined, never graded twice ---------------------------
+like($bounce, qr/async function studioVideoBounceSelection\(sel\)/,
+	'a selection can bounce only its video tracks');
+like($bounce, qr/var printedCount = 0;/, 'the range counts the printed takes');
+like($bounce, qr/printedCount > 0 && printedCount < takes\.length/,
+	'a mixed printed/raw range is recognised');
+like($bounce, qr/mixes video takes already printed with raw ones/,
+	'and refused with a plain sentence');
+like($bounce, qr/var allPrinted = printedCount === takes\.length/,
+	'an all-printed range is recognised');
+like($bounce, qr/if \(allPrinted\)[\s\S]{0,220}studioVideoBounceMux\(ch, montageSrc, wav, 0, span, true\)/,
+	'an all-printed range is concatenated and muxed, not recorded again');
+like($bounce, qr/studioBounceSchedule\(off, allPrinted \? off\.destination : chain\.input/,
+	'printed audio goes straight out; raw audio runs through the Out chain');
+like($bounce, qr/async function studioVideoBounceMux\(ch, videoSrc, wav, sourceStart, span, videoTemp\)/,
+	'one mux helper serves the engine recording and the printed montage');
 
 done_testing();

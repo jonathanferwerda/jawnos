@@ -816,4 +816,32 @@ $(document).on('click', '#studio_media_refresh, #studio_media_close', function (
 	setTimeout(studioVideoSwitcherRender, 0);
 });
 
+// The Video panel's Bounce door: the selected range when it has video takes,
+// otherwise the selected video take. It never bounces audio tracks in a mixed
+// selection; the selection bar's Bounce is the audio and combined door.
+$(document).on('click', '#studio_video_bounce', function (e) {
+	e.preventDefault();
+	if (typeof studioVideoBounceBusy !== 'undefined' && studioVideoBounceBusy) {
+		studioVideoSwitcherStatus(studioVideoSwitcherText('A video bounce is already running.'));
+		return;
+	}
+	var sel = (typeof studioSelection !== 'undefined') ? studioSelection : null;
+	if (sel && sel.channels && typeof studioVideoBounceSelection === 'function') {
+		var hasVideo = Object.keys(sel.channels).some(function (ch) {
+			if (!sel.channels[ch]) { return false; }
+			return studioChannelTakes(ch).some(function (take) {
+				return take && take.status != 'recording' && studioVideoBounceIsVideo(take)
+					&& studioBounceTakeOverlaps(take, sel.start, sel.end);
+			});
+		});
+		if (hasVideo) { studioVideoBounceSelection(sel); return; }
+	}
+	var selected = (typeof studioSelectedTake !== 'undefined') ? studioSelectedTake : null;
+	if (selected && selected.take && typeof studioVideoBounceIsVideo === 'function' && studioVideoBounceIsVideo(selected.take)) {
+		studioVideoBounceRange(selected.ch, selected.take.startTime, selected.take.startTime + (selected.take.duration || 0));
+		return;
+	}
+	studioVideoSwitcherStatus(studioVideoSwitcherText('Select a range or a video take with video in it first.'));
+});
+
 $(function () { studioVideoSwitcherRender(); studioVideoCamerasRender(); });

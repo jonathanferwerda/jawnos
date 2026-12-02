@@ -250,4 +250,12 @@ like($body, qr/The engine performs the switch/,
 like($body, qr/browser draws a transition only as a fallback/,
 	'and the browser transition is the fallback');
 
+
+# --- the dedicated Bounce video door ----------------------------------------
+like($markup, qr/id="studio_video_bounce"/, 'the Video panel has a Bounce video button');
+like($markup, qr/Bounce video/, 'the button is labelled Bounce video');
+like($markup, qr/Bounce the selected range or video take through its track/, 'its hint names the range or take');
+like($switcher, qr/#studio_video_bounce/, 'the button is wired');
+like($switcher, qr/studioVideoBounceSelection\(sel\)/, 'it uses the video-only selection bounce');
+
 done_testing();
