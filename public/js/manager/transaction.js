@@ -304,6 +304,17 @@ function transactionTaxOnSelection(anchor, amount, tax, total, rate, inclusive, 
 	return { amount: amount, tax: applied.tax, total: applied.total };
 }
 
+// A hand-typed tax is corrected against whichever figure the person set last.
+// A line anchored on a typed Total keeps that total - it is the figure paid -
+// and the amount becomes the subtotal left after the tax. Otherwise the Amount
+// is the base and the Total is rebuilt around the typed tax.
+function transactionTaxFromTax(anchor, amount, tax, total, inclusive, aux) {
+	if (anchor == 'total') {
+		return { amount: total - aux - (inclusive ? 0 : tax), tax: tax, total: total };
+	}
+	return { amount: amount, tax: tax, total: amount + aux + (inclusive ? 0 : tax) };
+}
+
 // The total is the figure paid, so the amount beside it is the pre-tax
 // subtotal and the line no longer reads its amount as gross. Turning the
 // button off by hand keeps this one line's reading without writing a new
@@ -464,11 +475,11 @@ function transactionTaxSettle(e) {
 		total_in.val(numeral(amount + aux + (inclusive ? 0 : tax)).format('0.00'));
 	}
 	else if (e.hasClass('tax')) {
-		// the person's own figure wins and the total stays put, so the amount
-		// follows it. A gross amount already contains its tax.
-		iq.attr('tax_anchor', 'total');
-		amount = total - aux - (inclusive ? 0 : tax);
-		amount_in.val(numeral(amount).format('0.00'));
+		// The hand-typed tax is the figure being corrected; the base is whichever
+		// of Amount or Total the person set last (the line's tax_anchor).
+		figures = transactionTaxFromTax(iq.attr('tax_anchor'), amount, tax, total, inclusive, aux);
+		amount_in.val(numeral(figures.amount).format('0.00'));
+		total_in.val(numeral(figures.total).format('0.00'));
 	}
 	else if (e.hasClass('taxes')) {
 		iq.find('[attribute="tax_known"]').val('1');
@@ -538,7 +549,7 @@ $(document).on('input', '.purchase_details .purchase_input', function() {
 	var figure = '';
 	if (e.hasClass('total')) { figure = 'total'; line.attr('tax_anchor', 'total'); }
 	else if (e.hasClass('amount')) { figure = 'amount'; line.attr('tax_anchor', 'amount'); }
-	else if (e.hasClass('tax')) { figure = 'tax'; line.attr('tax_anchor', 'total'); }
+	else if (e.hasClass('tax')) { figure = 'tax'; }
 	else if (e.hasClass('aux')) { figure = 'aux'; line.attr('tax_anchor', 'amount'); }
 	else if (e.hasClass('quantity')) { figure = 'quantity'; line.attr('tax_anchor', 'amount'); }
 	if (!figure) { return; }
