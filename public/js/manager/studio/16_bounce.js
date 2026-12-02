@@ -31,16 +31,42 @@ function studioBounceStatus(text) {
 // A long bounce paints its phase in the Video panel (and the selection bar).
 // The bar's value is a percentage; the text names the step, including run N of
 // M when a mixed range has several runs.
-function studioVideoBounceProgress(percent, text) {
+function studioVideoBounceEtaText(seconds) {
+	var value = Math.max(0, Math.round(seconds));
+	if (value < 60) { return value + 's'; }
+	return Math.floor(value / 60) + ':' + ('0' + (value % 60)).slice(-2);
+}
+function studioVideoBounceStatusText() {
+	var text = studioVideoBouncePhase || '';
+	if (studioVideoBounceRemaining !== null && studioVideoBounceRemaining > 0.5) {
+		text += ' \u00b7 ' + studioBounceText('about') + ' ' + studioVideoBounceEtaText(studioVideoBounceRemaining) + ' ' + studioBounceText('left');
+	}
+	return text;
+}
+function studioVideoBounceRenderStatus() {
+	var text = studioVideoBounceStatusText();
+	var status = document.getElementById('studio_video_bounce_status');
+	if (status) { status.textContent = text; }
+	studioBounceStatus(text);
+}
+function studioVideoBounceProgress(percent, text, remaining) {
 	var value = Math.max(0, Math.min(100, Math.round(percent)));
 	var bar = document.getElementById('studio_video_bounce_progress');
 	if (bar) { bar.hidden = false; bar.value = value; }
-	var status = document.getElementById('studio_video_bounce_status');
-	if (status) { status.textContent = text || ''; }
-	studioBounceStatus(text || '');
+	studioVideoBouncePhase = text || '';
+	studioVideoBounceRemaining = (remaining === undefined || remaining === null) ? null : Math.max(0, remaining);
+	studioVideoBounceRenderStatus();
 }
+// A cancel can land after the mux has already made the final take. Remove that
+// take before reporting the cancellation, so nothing is left behind.
+async function studioVideoBounceAfterMux(result) {
+	if (!studioVideoBounceCancel) { return; }
+	if (result && result.src) { await studioVideoBounceCleanup(result.src); }
+	studioVideoBounceCheckCancel();
+}
+
 function studioVideoBounceProgressDone(text) {
-	studioVideoBounceProgress(100, text);
+	studioVideoBounceProgress(100, text, null);
 	setTimeout(function () {
 		var bar = document.getElementById('studio_video_bounce_progress');
 		if (bar) { bar.hidden = true; bar.value = 0; }
@@ -49,15 +75,38 @@ function studioVideoBounceProgressDone(text) {
 function studioVideoBounceProgressFail(text) {
 	var bar = document.getElementById('studio_video_bounce_progress');
 	if (bar) { bar.value = 0; bar.hidden = true; }
+	if (typeof $ === 'function') { $('#studio_video_bounce_cancel').hide().prop('disabled', false); }
 	if (text) {
 		var status = document.getElementById('studio_video_bounce_status');
 		if (status) { status.textContent = text; }
+		studioBounceStatus(text);
 	}
 }
 function studioVideoBounceBusyRender(on) {
+	studioVideoBounceActive = !!on;
+	if (on) { studioVideoBounceCancel = false; }
 	if (typeof $ !== 'function') { return; }
 	var button = $('#studio_video_bounce');
 	if (button.length) { button.prop('disabled', !!on).attr('aria-busy', on ? 'true' : 'false'); }
+	var cancel = $('#studio_video_bounce_cancel');
+	if (cancel.length) {
+		cancel.prop('disabled', false);
+		if (on) { cancel.show(); } else { cancel.hide(); }
+	}
+}
+function studioVideoBounceCancelRequest() {
+	if (!studioVideoBounceActive || studioVideoBounceCancel) { return; }
+	studioVideoBounceCancel = true;
+	studioVideoBouncePhase = studioBounceText('Cancelling the bounce\u2026');
+	studioVideoBounceRemaining = null;
+	studioVideoBounceRenderStatus();
+	if (typeof $ === 'function') { $('#studio_video_bounce_cancel').prop('disabled', true); }
+}
+function studioVideoBounceCheckCancel() {
+	if (!studioVideoBounceCancel) { return; }
+	var error = new Error(studioBounceText('The bounce was cancelled.'));
+	error.cancelled = true;
+	throw error;
 }
 
 function studioBounceRate() {
@@ -270,6 +319,10 @@ async function studioBounceTake(ch, take) {
 // on its own.
 
 var studioVideoBounceBusy = false;
+var studioVideoBounceCancel = false;
+var studioVideoBounceActive = false;
+var studioVideoBouncePhase = '';
+var studioVideoBounceRemaining = null;
 
 function studioVideoBounceIsVideo(take) {
 	return !!(take && take.encoding && String(take.encoding).indexOf('video') !== -1);
@@ -425,7 +478,7 @@ async function studioVideoBounceConcat(clips) {
 // Draw `span` seconds from `sourceStart` of `src` through the video board and
 // record it silently. Returns the recorded take's file; the caller owns (and
 // deletes) that temp. The channel picks the board the raw picture is graded by.
-async function studioVideoBounceRecordVideo(src, sourceStart, span, ch) {
+async function studioVideoBounceRecordVideo(src, sourceStart, span, ch, etaAfter) {
 	if (studioVideoEngineRunning) { studioVideoEngineStop(); }
 	if (!studioVideoEngineStart({ kind: 'take', src: src, ch: Number(ch) }, {})) {
 		throw new Error('the video engine is not available here');
@@ -433,11 +486,13 @@ async function studioVideoBounceRecordVideo(src, sourceStart, span, ch) {
 	if (!(await studioVideoBounceEngineReady(10000))) {
 		throw new Error('the video engine did not start');
 	}
+	studioVideoBounceCheckCancel();
 	var framesBefore = studioVideoEngineFrames;
 	if (!studioVideoEngineSeek(sourceStart)) {
 		throw new Error('the video engine could not seek to the clip');
 	}
 	await studioVideoBounceFrames(framesBefore, 5000);
+	studioVideoBounceCheckCancel();
 	// Freeze on the seeked frame, arm the record, then resume. The first
 	// recorded frame is the paused one, so the picture starts at the same
 	// point as the printed audio instead of a frame or two later.
@@ -451,19 +506,33 @@ async function studioVideoBounceRecordVideo(src, sourceStart, span, ch) {
 	}
 	var recordedSrc = String(started.src || studioVideoEngineRecordingSrc || '');
 	if (!recordedSrc) { throw new Error('the video engine recorded no file'); }
-	await studioVideoBounceWait(Math.max(0, span) * 1000 + 500);
+	// The record itself is real time: show an ETA that includes the raw runs
+	// still to come, and stop early when Cancel was pressed.
+	var until = Date.now() + Math.max(0, span) * 1000 + 500;
+	while (Date.now() < until && !studioVideoBounceCancel) {
+		studioVideoBounceRemaining = ((until - Date.now()) / 1000) + (etaAfter || 0);
+		studioVideoBounceRenderStatus();
+		await studioVideoBounceWait(200);
+	}
+	var cancelled = studioVideoBounceCancel;
 	var stopped = await studioVideoBounceRecord(false);
 	recordedSrc = String(stopped.src || recordedSrc);
 	// The manager closes the file just after the stop reply.
 	await studioVideoBounceWait(500);
+	if (cancelled) {
+		studioVideoEngineStop();
+		studioVideoEngineSilentRecording = false;
+		await studioVideoBounceCleanup(recordedSrc);
+		studioVideoBounceCheckCancel();
+	}
 	studioVideoEngineStop();
 	studioVideoEngineSilentRecording = false;
 	return recordedSrc;
 }
 
 // Record the take through the board, then mux the printed WAV onto it.
-async function studioVideoBounceRender(ch, src, sourceStart, span, wav) {
-	var recordedSrc = await studioVideoBounceRecordVideo(src, sourceStart, span, ch);
+async function studioVideoBounceRender(ch, src, sourceStart, span, wav, etaAfter) {
+	var recordedSrc = await studioVideoBounceRecordVideo(src, sourceStart, span, ch, etaAfter);
 	return await studioVideoBounceMux(ch, recordedSrc, wav, sourceStart, span, true);
 }
 
@@ -565,7 +634,7 @@ async function studioVideoBounceTake(ch, take, start, end) {
 
 	studioVideoBounceBusy = true;
 	studioVideoBounceBusyRender(true);
-	studioVideoBounceProgress(5, studioBounceText('Bouncing the video section\u2026'));
+	studioVideoBounceProgress(5, studioBounceText('Bouncing the video section\u2026'), span);
 	try {
 		var decoded = await studioVideoBounceExtract(src, ch);
 
@@ -584,10 +653,12 @@ async function studioVideoBounceTake(ch, take, start, end) {
 		studioBounceSchedule(off, chain.input, synthetic, decoded, clipStart, clipEnd);
 		var rendered = await off.startRendering();
 		var wav = studioBufferToWav(rendered);
+		studioVideoBounceCheckCancel();
 
-		studioVideoBounceProgress(50, studioBounceText('Recording the picture\u2026'));
-		var result = await studioVideoBounceRender(ch, src, sourceStart, span, wav);
-		studioVideoBounceProgress(90, studioBounceText('Finishing the take\u2026'));
+		studioVideoBounceProgress(50, studioBounceText('Recording the picture\u2026'), span);
+		var result = await studioVideoBounceRender(ch, src, sourceStart, span, wav, 0);
+		await studioVideoBounceAfterMux(result);
+		studioVideoBounceProgress(90, studioBounceText('Finishing the take\u2026'), 0);
 		studioVideoBounceStore(ch, clipStart, span, result, false);
 		studioVideoBounceProgressDone(studioBounceText('Bounced the video section.'));
 		return true;
@@ -598,6 +669,12 @@ async function studioVideoBounceTake(ch, take, start, end) {
 		// Put back whatever the bar said before this attempt; a failure must not
 		// leave "Bouncing..." on screen forever.
 		studioVideoBounceRestoreStatus(prior);
+		if (error && error.cancelled) {
+			var cancelText = studioBounceText('Bounce cancelled.');
+			studioBounceStatus(cancelText);
+			studioVideoBounceProgressFail(cancelText);
+			return false;
+		}
 		var why = (error && error.message) ? error.message : '';
 		var failText = studioBounceText('The video bounce failed.') + (why ? ' ' + why : '');
 		studioBounceStatus(failText);
@@ -693,7 +770,7 @@ async function studioVideoBounceRange(ch, start, end) {
 	var span = to - from;
 	studioVideoBounceBusy = true;
 	studioVideoBounceBusyRender(true);
-	studioVideoBounceProgress(2, studioBounceText('Bouncing the video section\u2026'));
+	studioVideoBounceProgress(2, studioBounceText('Bouncing the video section\u2026'), allPrinted ? 2 : span + 2);
 	var montageSrc = '';
 	var runVideos = [];
 	var temps = [];
@@ -739,16 +816,19 @@ async function studioVideoBounceRange(ch, start, end) {
 		}
 		var rendered = await off.startRendering();
 		var wav = studioBufferToWav(rendered);
-		studioVideoBounceProgress(20, studioBounceText('Rendered the audio; building the picture\u2026'));
+		studioVideoBounceCheckCancel();
+		studioVideoBounceProgress(20, studioBounceText('Rendered the audio; building the picture\u2026'), allPrinted ? 2 : span);
 
 		// A printed range is concatenated and muxed as it is; the board and the
 		// Out chain must not run a second time.
 		if (allPrinted) {
-			studioVideoBounceProgress(35, studioBounceText('Joining the printed picture\u2026'));
+			studioVideoBounceProgress(35, studioBounceText('Joining the printed picture\u2026'), 2);
 			montageSrc = await studioVideoBounceMontage(ch, segments);
 			temps.push(montageSrc);
-			studioVideoBounceProgress(80, studioBounceText('Muxing the printed audio\u2026'));
+			studioVideoBounceCheckCancel();
+			studioVideoBounceProgress(80, studioBounceText('Muxing the printed audio\u2026'), 1);
 			var printedResult = await studioVideoBounceMux(ch, montageSrc, wav, 0, span, true);
+			await studioVideoBounceAfterMux(printedResult);
 			cleaned = true;
 			studioVideoBounceStore(ch, from, span, printedResult, true);
 			studioVideoBounceProgressDone(studioBounceText('Bounced the video section.'));
@@ -757,14 +837,16 @@ async function studioVideoBounceRange(ch, start, end) {
 		// An all-raw range is recorded from zero through the track's board, then
 		// muxed with the rendered audio.
 		if (!mixed) {
-			studioVideoBounceProgress(35, studioBounceText('Building the picture\u2026'));
+			studioVideoBounceProgress(35, studioBounceText('Building the picture\u2026'), span);
 			montageSrc = await studioVideoBounceMontage(ch, segments);
 			temps.push(montageSrc);
-			studioVideoBounceProgress(50, studioBounceText('Recording the picture\u2026'));
-			var result = await studioVideoBounceRender(ch, montageSrc, 0, span, wav);
+			studioVideoBounceCheckCancel();
+			studioVideoBounceProgress(50, studioBounceText('Recording the picture\u2026'), span);
+			var result = await studioVideoBounceRender(ch, montageSrc, 0, span, wav, 0);
+			await studioVideoBounceAfterMux(result);
 			await studioVideoBounceCleanup(montageSrc);
 			cleaned = true;
-			studioVideoBounceProgress(90, studioBounceText('Finishing the take\u2026'));
+			studioVideoBounceProgress(90, studioBounceText('Finishing the take\u2026'), 0);
 			studioVideoBounceStore(ch, from, span, result, true);
 			studioVideoBounceProgressDone(studioBounceText('Bounced the video section.'));
 			return true;
@@ -801,24 +883,29 @@ async function studioVideoBounceRange(ch, start, end) {
 		});
 		for (var r = 0; r < runs.length; r++) {
 			var run = runs[r];
+			var rawAfter = 0;
+			for (var q = r + 1; q < runs.length; q++) { if (!runs[q].printed) { rawAfter += runs[q].span; } }
 			var runText = (run.printed ? studioBounceText('Joining printed run') : studioBounceText('Recording raw run'))
 				+ ' ' + (r + 1) + ' / ' + runs.length;
-			studioVideoBounceProgress(20 + (45 * (r + 1) / runs.length), runText);
+			studioVideoBounceProgress(20 + (45 * (r + 1) / runs.length), runText, run.printed ? rawAfter : run.span + rawAfter);
 			var runSrc = await studioVideoBounceMontage(ch, run.segments);
 			temps.push(runSrc);
+			studioVideoBounceCheckCancel();
 			// A raw run is graded through the board and recorded; a printed run
 			// already carries its own chain in the pixels.
 			var runVideo = runSrc;
 			if (!run.printed) {
-				runVideo = await studioVideoBounceRecordVideo(runSrc, 0, run.span, ch);
+				runVideo = await studioVideoBounceRecordVideo(runSrc, 0, run.span, ch, rawAfter);
 				await studioVideoBounceCleanup(runSrc);
 			}
 			runVideos.push(runVideo);
 		}
-		studioVideoBounceProgress(72, studioBounceText('Joining the runs\u2026'));
+		studioVideoBounceProgress(72, studioBounceText('Joining the runs\u2026'), 1);
 		concatSrc = await studioVideoBounceConcat(runVideos);
-		studioVideoBounceProgress(88, studioBounceText('Muxing the printed audio\u2026'));
+		studioVideoBounceCheckCancel();
+		studioVideoBounceProgress(88, studioBounceText('Muxing the printed audio\u2026'), 1);
 		var mixedResult = await studioVideoBounceMux(ch, concatSrc, wav, 0, span, true);
+		await studioVideoBounceAfterMux(mixedResult);
 		concatSrc = '';
 		// The run videos and montage temps are no longer needed now that the
 		// concat is muxed; a stale temp must not fail a finished bounce.
@@ -833,6 +920,12 @@ async function studioVideoBounceRange(ch, start, end) {
 		if (studioVideoEngineRunning) { studioVideoEngineStop(); }
 		studioVideoEngineSilentRecording = false;
 		studioVideoBounceRestoreStatus(prior);
+		if (error && error.cancelled) {
+			var cancelText = studioBounceText('Bounce cancelled.');
+			studioBounceStatus(cancelText);
+			studioVideoBounceProgressFail(cancelText);
+			return false;
+		}
 		var why = (error && error.message) ? error.message : '';
 		var failText = studioBounceText('The video bounce failed.') + (why ? ' ' + why : '');
 		studioBounceStatus(failText);
@@ -872,6 +965,7 @@ async function studioVideoBounceSelection(sel) {
 	}
 	var bounced = 0;
 	for (var i = 0; i < jobs.length; i++) {
+		if (studioVideoBounceCancel) { break; }
 		if (await studioVideoBounceRange(jobs[i], sel.start, sel.end)) { bounced++; }
 	}
 	return bounced > 0;

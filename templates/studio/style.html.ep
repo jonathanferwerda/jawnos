@@ -1423,6 +1423,13 @@
 		flex: 0 0 auto;
 	}
 	.studio_video_bounce_status { opacity: .85; }
+	.studio_video_bounce_cancel {
+		font-size: 11px;
+		height: 18px;
+		min-height: 18px;
+		line-height: 16px;
+		padding: 0 6px;
+	}
 	#studio_video_sources,
 	.studio_video_take_sources {
 		display: flex;

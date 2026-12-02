@@ -265,4 +265,12 @@ like($markup, qr/id="studio_video_bounce_status"/, 'and a bounce status line');
 like($markup, qr/role="status" aria-live="polite"/, 'the status line is announced');
 like($style, qr/\.studio_video_bounce_progress\s*\{/, 'the progress bar is styled');
 
+
+# --- cancel the long bounce --------------------------------------------------
+like($markup, qr/id="studio_video_bounce_cancel"/, 'the bounce line has a Cancel button');
+like($markup, qr/Stop this bounce/, 'the button says what it does');
+like($style, qr/\.studio_video_bounce_cancel\s*\{/, 'the Cancel button is styled');
+like($switcher, qr/#studio_video_bounce_cancel/, 'the Cancel button is wired');
+like($switcher, qr/studioVideoBounceCancelRequest/, 'and asks the bounce to stop');
+
 done_testing();

@@ -816,6 +816,11 @@ $(document).on('click', '#studio_media_refresh, #studio_media_close', function (
 	setTimeout(studioVideoSwitcherRender, 0);
 });
 
+$(document).on('click', '#studio_video_bounce_cancel', function (e) {
+	e.preventDefault();
+	if (typeof studioVideoBounceCancelRequest === 'function') { studioVideoBounceCancelRequest(); }
+});
+
 // The Video panel's Bounce door: the selected range when it has video takes,
 // otherwise the selected video take. It never bounces audio tracks in a mixed
 // selection; the selection bar's Bounce is the audio and combined door.

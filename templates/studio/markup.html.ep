@@ -574,6 +574,7 @@
 			<div id="studio_video_bounce_line" class="studio_video_bounce_line">
 				<progress id="studio_video_bounce_progress" class="studio_video_bounce_progress" max="100" value="0" hidden></progress>
 				<span id="studio_video_bounce_status" class="studio_video_bounce_status" role="status" aria-live="polite"></span>
+				<button type="button" id="studio_video_bounce_cancel" class="studio_video_bounce_cancel hover" hint="<%= &subs::ui('Stop this bounce') %>" style="display:none;"><%= &subs::ui('Cancel') %></button>
 			</div>
 			<div id="studio_video_sources" class="studio_video_sources" hint="<%= &subs::ui('Choose the video the program shows') %>">
 				<button type="button" class="studio_video_source hover" data-video-kind="test" data-video-label="<%= &subs::ui('Test pattern') %>" aria-pressed="false"><%= &subs::ui('Test pattern') %></button>
