@@ -22,11 +22,10 @@ Two commands read the tree's test-checked indexes. **Reach for them before `grep
 - `perl scripts/where.pl <name>` — one line, `file:line`: a Manager helper, a domain sub, a route
 action (`action_7408`), a route path (`/manager/pen`, including one a service registers), a help topic
 by name, a JavaScript, firmware, or a Perl declaration anywhere in `lib/`, `perl/` or `scripts/`, or a
-file (its topics). A miss prints its mention lines with their text, and up to three `near` names — a
-typo, or a guessed name whose words do exist — so it is judgeable without opening the file. A
+file (its topics). A miss prints its mention lines with their text, and up to three `near` names. A
 `--topics`/`--tools` pattern that matches nothing says so and exits 1. A JS/firmware declaration comes with its body
 (`--body`); `--outline FILE`
-lists declarations as `line<TAB>kind name`, so read the range, not the file.
+lists declarations as `line<TAB>kind name`.
 `--topics`/`--tools` list the help registry/probe shelf (PATTERN narrows), `--tech <app>` prints the technical brief
 (routes compressed as `/a{b,c}`; `--routes` expands them). After you act on a hit,
 report it: `where.pl --report <name> right --at path:line`; if it was wrong,
@@ -119,11 +118,9 @@ The Zed panel keeps every byte it is shown; zram + earlyoom only slow the crash.
   (`magick in.png -resize 1024x1024\> -quality 82 /tmp/small.webp`).
 - **Delegate** builds, suites, `logcat` and repo-wide searches to a sub-agent returning finding +
   `file:line` + reproduce command, no raw logs.
-- **A task with several independent parts may run as sub-agents in parallel** — one per part, each with
-  a disjoint write set (or read-only), each given the full context it needs (paths, constraints, what
-  "done" means) and returning what changed, `file:line` and how it was verified; they do not see this
-  thread. The main thread owns the plan, the review and the commit, and keeps the edits when the parts
-  touch the same files. Sub-agent writes still go through the task's worktree.
+- **A task with several independent parts may run as sub-agents in parallel** — one per part, disjoint
+  write sets, full context, returning `file:line` and verification; the main thread owns the plan,
+  review and commit. Sub-agent writes still go through the task's worktree.
 - **Checkpoint** each step in `.shots/AGENT-CHECKPOINT.md` and commit it. It may be shared: identify
   yourself, re-read, replace only your own entry.
 - **Ask for the hunk** (`where.pl --outline`, `--body`), not the file; keep the prefix stable. Full
