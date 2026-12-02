@@ -1,6 +1,6 @@
 # Voice command audit
 
-**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4296 · **Scope:** watch, T-Deck,
+**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4300 · **Scope:** watch, T-Deck,
 Guide window, Guide associate · **Status:** inventory, refreshed against the voice funnel and the
 app-action bridge.
 
@@ -37,8 +37,9 @@ data work first. "Runs" means at least one surface can do it today.
   name. A hit writes a toggle and a start/stop appointment (`lib/JawnOS/Domain/Ai.pm:826` and `:871`).
   Everything else addressed to the house goes to the Guide (`Ai.pm:1330-1720`).
 - **Fast resolvers answer before the model.** `voice_funnel_fast` (`lib/JawnOS/Domain/VoiceFunnel.pm`)
-  handles weather, person (who/contact/relationship/birthday) and history/visit deterministically, and
-  the spoken brain has `find` and `stop` branches. These never call an LLM.
+  handles weather, person (who/contact/relationship/birthday), place (where am I / where did I go /
+  most visited) and history/visit deterministically, and the spoken brain has `find` and `stop`
+  branches. These never call an LLM.
 - **The spoken Guide brain is topic-scoped.** `voice_funnel_verbs`
   (`lib/JawnOS/Domain/VoiceFunnel.pm:249`) offers the common core plus only the verbs the matched help
   topic can act on; when no topic matches, the fallback set is
@@ -143,7 +144,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 24 | "Who are my friends?" | People | New | `settings relationship=friend`; no resolver. |
 | 25 | "Who did I see last week?" | People | New | Join person apps to `appointments` by date. |
 | 26 | "Who haven't I seen in a month?" | People | New | `max(timestamp)` per person app. |
-| 27 | "When is Brian's birthday?" | People | Runs | Person resolver, `saved_birthday_ms($app)`; a birthday stored only under a display name may miss (see risks). |
+| 27 | "When is Brian's birthday?" | People | Runs | Person resolver, `saved_birthday_ms($app)`; app-key/display-name matching is fixed (v0.1.4299). |
 | 28 | "When did I last talk to Brian?" | People/Phone | New | Call and SMS rows under the person key. |
 | 29 | "Who did I spend the most time with this month?" | People | New | Sum durations per person app. |
 | 30 | "Add Brian as a friend." | People | New/Confirm | Relationship write on `settings`; confirm first. |
@@ -152,14 +153,14 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 
 | # | Say | App | Status | Evidence / note |
 |---|---|---|---|---|
-| 31 | "Where am I?" | Travel | Wire | `where_when` is spoken when the topic scopes to travel; it needs a time, not "now". |
-| 32 | "Where was I last Tuesday at 3pm?" | Travel | Wire | `where_when` works only with an absolute date; normalize the relative phrase first. |
-| 33 | "Where did I go today?" | Travel | New | `travel_collapse_places` `lib/JawnOS/Domain/Travel.pm:269`; restrict to place constructs. |
-| 34 | "How far did I drive today?" | Travel | New | The existing helper sums `app='walk'` (`Part28:80`); generalize to the `me` track. |
-| 35 | "When did I last leave the house?" | Travel | New | Home plate geometry `lib/JawnOS/Domain/Plates.pm:148,332`. |
-| 36 | "What's the nearest place I've measured?" | Travel | New | `help_place` `Controller/manager_help.pm:486`. |
-| 37 | "Which place do I visit most?" | Travel | New | Count `stop` rows per place; exclude home constructs. |
-| 38 | "How far is the White Pine Trail from home?" | Travel | New | Two plate anchors + geodesic distance. |
+| 31 | "Where am I?" | Travel | Runs | Place resolver `_voice_funnel_place_here` reads `Manager::help_where(now)` and names the nearest measured place. |
+| 32 | "Where was I last Tuesday at 3pm?" | Travel | Wire | `where_when` is spoken for a travel topic but needs an absolute date; the place resolver defers a named time. |
+| 33 | "Where did I go today?" | Travel | Runs | Place resolver `_voice_funnel_place_day` over `continent` + `travel_collapse_places`, for today/yesterday/this or last week. |
+| 34 | "How far did I drive today?" | Travel | New | The existing helper sums `app='walk'` (`Part28:80`); the place resolver leaves distance to a later pass. |
+| 35 | "When did I last leave the house?" | Travel | New | Home plate geometry `lib/JawnOS/Domain/Plates.pm:148,332`; not in the place resolver yet. |
+| 36 | "What's the nearest place I've measured?" | Travel | New | `help_place` `Controller/manager_help.pm:486`; the resolver names the nearest place for "where am I" but has no standalone nearest query. |
+| 37 | "Which place do I visit most?" | Travel | Runs | Place resolver `_voice_funnel_place_most` counts past `stop` rows with the history resolver's visibility and private gates; a tie returns undef. |
+| 38 | "How far is the White Pine Trail from home?" | Travel | New | Two plate anchors + geodesic distance; distance is the open half of the place resolver. |
 | 39 | "Show me the White Pine Trail on the map." | Travel | Wire | `show_place` exists (`gb/03:107`) but is not in the spoken set. |
 | 40 | "What's my home address?" | Settings | Wire | `lookup` now reads contacts for matching apps, but not the `address` setting; that remains the next step. |
 
@@ -326,7 +327,7 @@ These are real, but they either duplicate a neighbour or need a gap closed first
 | 2 | `visit` | **Done** - history/visit resolver. |
 | 3 | `history` | **Done** - first/last/next/count/duration. |
 | 4 | `person` | **Done** - who/contact/relationship/birthday; last-seen is the history resolver. |
-| 5 | `place` | **Partly** - `where_when` and `show_place` are typed; no place resolver. |
+| 5 | `place` | **Done** for where am I / where did I go / most visited; distance and nearest remain open. |
 | 6 | `note` / `task` | **Partly** - tasks add/list/tick and note add run; note read/search open. |
 | 7 | `remind` | **Open** - `create` + `clock`/`alarm` exist, no single reminder verb. |
 | 8 | `measure` | **Done** for walk/weight; steps and arbitrary measures open. |
@@ -349,7 +350,7 @@ Adding 120 verbs to the Guide prompt would bloat every turn and invite wrong pic
 | `history` | `entity`, `which` (first/last/next), `type`, `period` | 13-20 | built (fast) |
 | `visit` | `place`, `metric` (last/duration/count), `period` | 15-17 | built (fast) |
 | `person` | `name`, `field` (who/contact/relationship/birthday) | 21-23, 27 | built (fast) |
-| `place` | `mode` (where/day/distance/nearest/most), `place` | 31-39 | open |
+| `place` | `mode` (where/day/most), `place` | 31, 33, 37 | built (fast) |
 | `note` | `do` (add/read/search/delete), `text`, `when` | 41-44 | partly (add) |
 | `task` | `do` (list/add/complete), `text`, `when` | 45-48 | built (app) |
 | `remind` | `text`, `when`, `app` | 49 | open |
@@ -374,6 +375,7 @@ voice layer before the model, not by adding tools.
 | Prompt is generated from the registry | `perl/help.pl:795` |
 | Server allow-list for the Guide | `perl/help.pl:723`; enforced at `lib/JawnOS/Controller/manager_help.pm` (the tools pass) |
 | Person route | `GET /manager/help/person` -> `action_37705` (`lib/JawnOS/Routes/manager_help.pm:42`, `lib/JawnOS/Controller/manager_help.pm:854`) |
+| Place route | `GET /manager/help/whereabout` -> `action_37706` (`lib/JawnOS/Routes/manager_help.pm:43`, `lib/JawnOS/Controller/manager_help.pm:878`) |
 | Spoken watch/deck verbs (topic-scoped) | `lib/JawnOS/Domain/VoiceFunnel.pm:249`; fallback set `lib/JawnOS/Domain/Ai.pm:1450` |
 | Peer-hop allow-list and executor | `lib/JawnOS/Manager/Part28.pm:454` and `:469` |
 | Browser executor and label | `public/js/manager/help.js:362` and `:314` |
@@ -405,9 +407,13 @@ voice layer before the model, not by adding tools.
 - **`lookup` reads contacts, not arbitrary settings.** Appointment notes come from `appointments`,
   and phone/email come from the contact lines through `contact_lines()`; the `address` setting and
   other house values are still not exposed. A hidden app is never included.
-- **A birthday has two stores.** `saved_birthday_ms($app)` reads the person app's `birthday` setting;
-  a birthday entered under the display name in Configure → App → Birthdays may not match the app
-  key, so the person resolver can miss it. A display-name fallback is the follow-up.
+- **Birthday names now bridge app keys and display names.** `saved_birthday_ms` turns underscores
+  into spaces (v0.1.4299), so an app key like `jordan_blake` matches `Jordan Blake = …` in the
+  Configure → App → Birthdays list; a saved name whose words differ still relies on the existing
+  subset match.
+- **A place name round-trips through the app key.** "Where am I" maps `help_where`'s display name
+  back to an app with `unformat_name` for the visibility gate; a name that does not round-trip leaves
+  the wrist unanswered rather than naming a hidden place.
 - **Write actions need confirmation.** Paying a bill, sending mail/SMS, installing packages, OTA,
   pairing/Now Me, ringing up a sale, and backup all change state. The spoken path is one-shot, so it
   must be held for the next yes rather than staged silently.
@@ -432,8 +438,10 @@ voice layer before the model, not by adding tools.
   apps; no people, place, agenda or note-read action.
 - `perl scripts/agent_help.pl --schema=appointments` - no `phone` or `email` column; the fixed query
   selects `app, notes, timestamp`, and `t/490-guide-parity.t` proves the note and contact rows.
-- `perl scripts/run_tests.pl t/483-voice-funnel.t` - the person resolver claims who/contact/
-  relationship/birthday and leaves history's shapes alone.
+- `perl scripts/run_tests.pl t/483-voice-funnel.t` - the person and place resolvers claim their
+  shapes and leave weather/history alone.
+- `perl scripts/run_tests.pl t/583-birthday-app-name.t` - an app key and a display name both find
+  the saved birthday.
 - `perl scripts/run_tests.pl t/488-history-visit.t` - `find`'s `last` is the newest past-or-present
   row and `next` is the future row; the 80-row cap remains.
-- The person resolver and the `find` fix landed as v0.1.4296 and v0.1.4295; this file is their doc sync.
+- The person, place, birthday and `find` changes landed as v0.1.4295-v0.1.4300; this file is their doc sync.
