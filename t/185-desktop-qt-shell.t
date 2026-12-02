@@ -3,9 +3,11 @@
 #           page in Chromium, which is the engine with WebRTC, the ticket cookie
 #           kept on disk, microphone/camera grants, the house's own certificate
 #           accepted, the page bridge, supervision, the control panel's look and
-#           tray, the GPU flags that keep the embedded card in use, and a video's
-#           fullscreen. The GTK dashboard and WebKitGTK view are deleted, not just
-#           unreachable.
+#           tray, the GPU flags that keep the embedded card in use, a video's
+#           fullscreen, and the opt-in native video child: its env-gated
+#           capability, the allowlisted video_embed request, the /play and
+#           geometry validation, and the same-profile child. The GTK dashboard
+#           and WebKitGTK view are deleted, not just unreachable.
 
 use strict;
 use warnings;
@@ -205,6 +207,123 @@ like($bridge, qr/def app_sign_b64/, 'with its signer');
 like($bridge, qr/def browse_launcher/, 'and the Browse launcher');
 like($bridge, qr/BROWSE_BRIDGE_JS/, 'the Browse shim');
 like($bridge, qr/MEDIA_MONITOR_JS/, 'and the media monitor the keep-awake uses');
+
+# Native video hosting: the shell tells a page it is in the Qt view, and
+# whether this build can place a child QWebEngineView over it. The marker is
+# absent on an external page, so Music keeps its in-page <video>; inside the
+# shell it is present, and canEmbed is the effective (env-gated) capability.
+like($bridge, qr/def video_host_flags\(hostable, embed_supported=False\)/,
+	'one pure decision for the video-host marker');
+like($bridge, qr/def video_host_js\(hostable, embed_supported=False\)/,
+	'and one page script built from it');
+like($qt, qr/bridge\.video_host_js\(True, video_embed_enabled\(\)\)/,
+	'the shell injects the marker with the effective capability');
+like($qt, qr/^VIDEO_EMBED_SUPPORTED = False$/m,
+	'the build floor is off: the embed is opt-in');
+like($qt, qr/def video_embed_enabled\(\):/, 'and the env opt-in decides the effective flag');
+like($qt, qr/JAWN_VIDEO_EMBED/, 'the operator opts in with JAWN_VIDEO_EMBED');
+unlike($browse, qr/video_host_js/,
+	'Browse, a real browser, does not advertise native video hosting');
+
+# The action is allowlisted and follows the existing __jawnAppResult reply.
+like($qt, qr/"resume_fullscreen",\s*\n\s*"video_embed"\)/,
+	'video_embed is an allowlisted bridge action');
+like($qt, qr/def video_embed_command\(message, view_obj\):/,
+	'one handler owns its four ops');
+like($qt, qr/state\["page"\]\.runJavaScript\(script\)/,
+	'controls run as validated script in the child');
+like($qt, qr/QWebEngineView\(view_obj\)/, 'the child is a view of its window');
+like($qt, qr/QWebEnginePage\(profile, child\)/,
+	'and shares the one jawnos profile');
+like($qt, qr/child\.setGeometry\(x, y, width, height\)/, 'the rect positions it');
+like($qt, qr/child\.raise_\(\)/, 'and raises it over the page');
+like($qt, qr/page_obj\.loadStarted\.connect\(_forget_video_embed\)/,
+	'a main-page navigation forgets the child');
+like($qt, qr/video_embeds\["teardowns"\]/, 'each window registers its teardown');
+like($qt, qr/for teardown in list\(video_embeds\["teardowns"\]\):/,
+	'the child is destroyed before the profile');
+
+my $videohost = `cd "$root" && PYTHONPATH=desktop python3 -c '
+from jawnos_desktop import bridge
+import json, os
+print("external", repr(bridge.video_host_js(False, True)))
+print("noembed", json.dumps(bridge.video_host_flags(True, False), sort_keys=True))
+print("embed", json.dumps(bridge.video_host_flags(True, True), sort_keys=True))
+print("js", bridge.video_host_js(True, True).replace("\\n", " "))
+' 2>&1`;
+like($videohost, qr/^external ''$/m,
+	'an external page gets no marker at all');
+like($videohost, qr/^noembed .*"canEmbed": false.*"embedded": false.*"kind": "qwebengine".*$/m,
+	'our shell without the opt-in still names itself and admits no embed');
+like($videohost, qr/^embed .*"canEmbed": true.*$/m,
+	'with the opt-in, the same marker offers the embed');
+like($videohost, qr/^js .*window\.jawnosVideoHost = "qwebengine".*window\.JawnDesktop\.videoHost = \{.*"canEmbed": true.*$/m,
+	'the script exposes the documented hook');
+
+# The flag is env-gated at shell start and defaults off.
+my $embedflag = `cd "$root" && PYTHONPATH=desktop python3 -c '
+import os
+from jawnos_desktop import qt_shell as q
+for key in ("JAWN_VIDEO_EMBED",):
+    os.environ.pop(key, None)
+print("absent", q.video_embed_enabled())
+os.environ["JAWN_VIDEO_EMBED"] = "1"
+print("on", q.video_embed_enabled())
+os.environ["JAWN_VIDEO_EMBED"] = "0"
+print("off", q.video_embed_enabled())
+os.environ["JAWN_VIDEO_EMBED"] = "true"
+print("true", q.video_embed_enabled())
+' 2>&1`;
+like($embedflag, qr/^absent False$/m, 'the embed is off when the operator does not ask');
+like($embedflag, qr/^on True$/m, 'JAWN_VIDEO_EMBED=1 turns it on');
+like($embedflag, qr/^off False$/m, 'an explicit 0 pins it off');
+like($embedflag, qr/^true True$/m, 'true is accepted too');
+
+# The request contract's validation is pure, so it runs without Qt.
+my $embedpure = `cd "$root" && PYTHONPATH=desktop python3 -c '
+from jawnos_desktop import bridge as b
+print("src-play", b.video_embed_src("/play?track=x"))
+print("src-file", b.video_embed_src("/file_open?file=x"))
+print("src-cross", b.video_embed_src("https://evil/play"))
+print("src-proto", b.video_embed_src("//evil/play"))
+print("src-prefix", b.video_embed_src("/player"))
+print("src-route", b.video_embed_src("/manager/play"))
+print("src-scheme", b.video_embed_src("javascript:/play"))
+print("rect", b.video_embed_rect({"x": 4, "y": 6, "width": 80, "height": 40}, 2))
+print("rect-dpr", b.video_embed_rect({"x": 4, "y": 6, "width": 80, "height": 40}, "nan"))
+print("rect-shape", b.video_embed_rect("nope"))
+print("rect-zero", b.video_embed_rect({"x": 0, "y": 0, "width": 0, "height": 10}))
+print("rect-clamp", b.video_embed_rect({"x": -1, "y": 2, "width": 999999, "height": 999999}))
+print("rect-bounds", b.video_embed_rect({"x": 10, "y": 10, "width": 100, "height": 100}, 1, (50, 50)))
+print("ctl-none", b.video_embed_control_js({}))
+ctl = b.video_embed_control_js({"play": False, "muted": True, "volume": 5, "currentTime": -9})
+print("ctl", ctl)
+print("html-video", b.video_embed_html("/play?track=x").count("<video"))
+print("html-script", "<script" in b.video_embed_html("/play?track=x"))
+print("html-escape", b.video_embed_html("/play?track=a&b=1").count("&amp;"))
+' 2>&1`;
+like($embedpure, qr/^src-play \/play\?track=x$/m, 'a /play path is accepted');
+like($embedpure, qr/^src-file \/file_open\?file=x$/m, 'and a /file_open path');
+like($embedpure, qr/^src-cross None$/m, 'another origin is refused');
+like($embedpure, qr/^src-proto None$/m, 'a protocol-relative path is refused');
+like($embedpure, qr/^src-prefix None$/m, 'a path that merely starts with /play is refused');
+like($embedpure, qr/^src-route None$/m, 'a Manager route that ends in play is refused');
+like($embedpure, qr/^src-scheme None$/m, 'a scheme is refused');
+like($embedpure, qr/^rect \(4, 6, 80, 40\)$/m,
+	'CSS px map 1:1 to widget geometry; dpr does not scale');
+like($embedpure, qr/^rect-dpr None$/m, 'a nonsense dpr is refused');
+like($embedpure, qr/^rect-shape None$/m, 'a non-dict rect is refused');
+like($embedpure, qr/^rect-zero None$/m, 'a zero-size rect is refused');
+like($embedpure, qr/^rect-clamp \(-1, 2, 16384, 16384\)$/m,
+	'a hostile rect is clamped to the sane maximum');
+like($embedpure, qr/^rect-bounds \(10, 10, 40, 40\)$/m,
+	'and clipped to the main view');
+like($embedpure, qr/^ctl-none None$/m, 'an empty control is not a script');
+like($embedpure, qr/^ctl .*jawnos-video.*v\.volume=1\.0000.*v\.muted=true.*v\.pause\(\).*$/m,
+	'control values are clamped and become one safe script');
+like($embedpure, qr/^html-video 1$/m, 'the child page carries exactly one video');
+like($embedpure, qr/^html-script False$/m, 'and no script of the page\'s own');
+like($embedpure, qr/^html-escape 1$/m, 'the stream URL is HTML-escaped');
 
 # A reload cannot re-enter fullscreen on its own, but the shell can hand the
 # page a trusted click: Qt-delivered input is a real gesture to Chromium.

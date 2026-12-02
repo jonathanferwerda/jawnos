@@ -71,4 +71,14 @@ like($paint, qr/if \(!scrubbing\) \{/,
 like($script, qr/typeof musicRemoteTarget === 'function' && musicRemoteTarget\(\)[\s\S]*?seek_percent[\s\S]*?musicRemoteSeekPercent\(percent\)/,
 	'a remote seek still sends one seek_percent, from the commit');
 
+# --- the engine-primary clock takes the intended second --------------------
+# On a live MSE stream writing an unbuffered target clamps currentTime, so the
+# seek paths hand the engine the intended second instead of reading it back.
+like($script, qr/if \(typeof musicVideoPrimary == 'function' && musicVideoPrimary\(\) && typeof musicVideoMseSeek == 'function'\)/,
+	'each seek path drives the engine only when the overlay is the clock');
+like($script, qr/musicVideoMseSeek\(seconds\);/, 'SeekTo hands the engine its intended second');
+like($script, qr/musicVideoMseSeek\(dur \* \(percent \/ 100\)\);/, 'the commit hands the engine the intended second too');
+like($script, qr/var base = \(<%= \$miss %>ScrubValue == null\) \? \(clock\.currentTime \|\| 0\)/,
+	'the scrub reads its base from the clock element, not the parked #video');
+
 done_testing();

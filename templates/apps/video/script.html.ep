@@ -418,23 +418,45 @@
 				var t = $(target);
 				// The library, the sheets, a control and the chapter row have their own
 				// use for a wheel or a finger; the picture and its bars keep the gesture.
-				if (t.closest('#music_library, #music_configuration, #music_padlock, #search_results, input, select, textarea, button, .jog_wheel, .music_chapters').length) { return false; }
+				if (t.closest('#music_library, #music_configuration, #music_audio_panel, #music_remote_panel, #music_padlock, #search_results, input, select, textarea, button, .music_cfg_drawer, .jog_wheel, .music_chapters').length) { return false; }
 				// a finger on the transport belongs to its slider or button, not to a
 				// scrub; a wheel over the bars has nothing else to do, so it still scrubs
 				if (mode == 'touch' && t.closest('#<%= $miss %>_controls, #interface').length) { return false; }
+				// Any ancestor that is a real scroller (its computed overflow-y is auto
+				// or scroll and it has room to scroll) owns the wheel/finger: a drawer,
+				// a detail sheet or the library scrolls, it does not change the volume
+				// or scrub. Walk up to, but not including, the gesture root, so the
+				// picture and its bars still keep the gesture.
+				var root = null;
+				try { root = document.querySelector(<%= $miss %>GestureRoot); } catch (err) { root = null; }
+				var node = target;
+				while (node && node !== root && node.nodeType == 1) {
+					var cs = null;
+					try { cs = window.getComputedStyle ? window.getComputedStyle(node) : null; } catch (err) { cs = null; }
+					var oy = cs ? (cs.overflowY || cs.getPropertyValue('overflow-y')) : '';
+					if ((oy == 'auto' || oy == 'scroll') && node.scrollHeight > node.clientHeight + 1) { return false; }
+					node = node.parentNode;
+				}
 				return true;
 			}
 			function <%= $miss %>SeekTo(seconds) {
-				var v = document.getElementById('<%= $id %>');
-				if (!v) { return; }
-				if (v.duration && !isNaN(v.duration)) {
-					seconds = Math.max(0, Math.min(v.duration, seconds));
+				// The clock is the overlay when the engine is primary; #video is parked
+				// and has no duration there. A live MSE stream reports Infinity, so
+				// clamp with musicVideoDuration, and ask the engine for the intended
+				// second directly: writing an unbuffered target onto the overlay clamps
+				// currentTime, so reading it back would seek to the old buffered spot.
+				var clock = (typeof musicVideoClockEl == 'function' && musicVideoClockEl())
+					|| document.getElementById('<%= $id %>');
+				if (!clock) { return; }
+				var dur = (typeof musicVideoDuration == 'function' && musicVideoDuration())
+					|| (clock && isFinite(clock.duration) ? clock.duration : 0);
+				if (dur > 0 && isFinite(dur)) { seconds = Math.max(0, Math.min(dur, seconds)); }
+				else { seconds = Math.max(0, seconds); }
+				clock.currentTime = seconds;
+				if (typeof musicVideoPrimary == 'function' && musicVideoPrimary() && typeof musicVideoMseSeek == 'function') {
+					musicVideoMseSeek(seconds);
 				}
-				else {
-					seconds = Math.max(0, seconds);
-				}
-				v.currentTime = seconds;
-				$('#<%= $miss %>_time_display').text(numeral(v.currentTime).format('00:00:00.0000'));
+				$('#<%= $miss %>_time_display').text(numeral(seconds).format('00:00:00.0000'));
 			}
 			function <%= $miss %>VolumeTo(level) {
 				level = Math.max(0, Math.min(1, level));
@@ -468,9 +490,12 @@
 				});
 			}
 			function <%= $miss %>ScrubBy(seconds) {
-				var v = document.getElementById('<%= $id %>');
-				if (!v) { return; }
-				var base = (<%= $miss %>ScrubValue == null) ? v.currentTime : <%= $miss %>ScrubValue;
+				// The base is the clock element: in primary that is the overlay, while
+				// the parked #video sits at 0 and would scrub from the start.
+				var clock = (typeof musicVideoClockEl == 'function' && musicVideoClockEl())
+					|| document.getElementById('<%= $id %>');
+				if (!clock) { return; }
+				var base = (<%= $miss %>ScrubValue == null) ? (clock.currentTime || 0) : <%= $miss %>ScrubValue;
 				<%= $miss %>ScrubTo(base + seconds);
 			}
 			function <%= $miss %>WheelKind(deltaX, deltaY, deltaMode) {
@@ -758,6 +783,11 @@
 					|| (v && isFinite(v.duration) ? v.duration : 0);
 				if (v && dur) {
 					v.currentTime = (dur * (percent / 100));
+					// In primary the engine owns the clock; hand it the intended second
+					// directly, since the overlay clamps an unbuffered currentTime.
+					if (typeof musicVideoPrimary == 'function' && musicVideoPrimary() && typeof musicVideoMseSeek == 'function') {
+						musicVideoMseSeek(dur * (percent / 100));
+					}
 				}
 			}
 			function <%= $miss %>SeekRelease(el) {

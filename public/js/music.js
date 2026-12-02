@@ -88,6 +88,21 @@ var musicGraphTrying = false;
 function musicVolumeApply() {
 	if (!tree || !tree.sound) { return; }
 	musicLocalChannelApply();
+	if (typeof musicVideoEmbedActive == 'function' && musicVideoEmbedActive()) {
+		// The native child carries the picture and the sound (see the embed
+		// block); it is a separate renderer off this page's Web Audio graph. #video
+		// stays loaded because the transport reads its clock, but it must not
+		// sound as well. The local gain is zeroed too, for the case where the
+		// element is captured: muting the element need not silence its graph
+		// source. The child gets the intended level from the transport mirror.
+		try { tree.sound.volume = 0; } catch (e) {}
+		try { tree.sound.muted = true; } catch (e) {}
+		try { if (musicVisual && musicVisual.localGain) { musicVisual.localGain.gain.value = 0; } } catch (e) {}
+		if (typeof musicVideoEmbedControl == 'function') {
+			try { musicVideoEmbedControl(); } catch (e) {}
+		}
+		return;
+	}
 	// Engine-audio primary: the overlay carries the sound, so the level and the
 	// mute switch go there while #video stays parked and silent. Routing the
 	// overlay into the equalizer/normalization graph is a follow-up; this slice
@@ -2348,6 +2363,9 @@ $(document).on('click touchend', '.close_button[app="music"]', function() {
 	clearTimeout(musicFullscreenExitTimer);
 	try { playerCacheSaver(undefined, true); } catch (e) {}
 	musicKeepalive(false);
+	// The native child (when the shell offered one) is ours to withdraw; the
+	// element it mirrored is about to leave the page.
+	try { musicVideoEmbedHide(); } catch (e) {}
 	if (musicShelfWatcher) { musicShelfWatcher.disconnect(); musicShelfWatcher = null; }
 	// Closing the window gives the AudioContext (and so its Pulse stream) back
 	// to the browser. The leaked streams were the unused ones treeMaker made on
@@ -4667,6 +4685,9 @@ function mediaMaker(data) {
 					musicVideoStart();
 				}
 				else { musicVideoStop(); }
+				// The native child (when the shell offers it) is a mirror of this
+				// browser <video>, never of the engine MSE overlay. Sync decides.
+				try { musicVideoEmbedSync(); } catch (e) {}
 				// the seek bar is only redrawn by the playing interval, which does not run
 				// while paused, so a paused restore would otherwise leave it sitting at 0
 				// even though the track is at its saved position
@@ -4811,6 +4832,9 @@ function mediaMaker(data) {
 					}
 					clearInterval(interval);
 					interval = setInterval(function(){
+						// The native child is positioned in widget coordinates; a layout
+						// change the window listeners did not see still gets corrected here.
+						try { musicVideoEmbedRectSync(); } catch (e) {}
 						// The subtitles button is a preference, so it lives in the More
 						// tools panel and is always there - hiding it until a track
 						// happened to parse made it impossible to find. Only the
@@ -5831,15 +5855,25 @@ $(document).on('click change', '#progress_bar', function(e) {
   var el = musicVideoClockEl() || tree.sound;
   var total_width = $('#progress_bar').width();
   var current_location = e.offsetX;
-  var seek_to = (current_location / total_width) * (el ? el.duration : 0);
+  // A live MSE stream's own duration is Infinity, so the seek needs the probe's
+  // duration through musicVideoDuration, not el.duration.
+  var dur = (typeof musicVideoDuration == 'function' && musicVideoDuration())
+    || (el && isFinite(el.duration) ? el.duration : 0);
+  var seek_to = (current_location / total_width) * dur;
   // a touch that reports no offset (or a track whose duration is not known yet)
   // used to set currentTime to NaN, which aborts the whole handler
   if (!total_width || !isFinite(seek_to) || !tree.songs[0] || !el) { return; }
   el.currentTime = seek_to;
+  // The engine owns the clock in primary; hand it the intended second directly,
+  // since writing an unbuffered target clamps el.currentTime and reading it back
+  // would seek to the old buffered position.
+  if (typeof musicVideoPrimary == 'function' && musicVideoPrimary() && typeof musicVideoMseSeek == 'function') {
+    musicVideoMseSeek(seek_to);
+  }
 	remoteTrackToggle({
 		file: tree.songs[0].file,
 		toggle: 'seek',
-		seek: el.currentTime
+		seek: seek_to
 	});
  });
 
@@ -6922,7 +6956,8 @@ function musicVideoSet(v) {
 // The Studio's timeline ops (freeze/crossfade/wipe) are deliberately absent:
 // they need two pictures or a live trigger this single-source stream does not
 // have. The values live in the `video` setting's `fx` object and ride the MSE
-// hello and start, so the engine re-plans. An empty stage is omitted.
+// hello, start and replan, so the engine re-plans. Both stages are always
+// named, so an empty rack clears the previous one.
 var music_video_fx_defaults = {
 	crop: { x: 0, y: 0, width: 640, height: 360 },
 	scale: { width: 1280, height: 720, mode: 'fit' },
@@ -7016,7 +7051,8 @@ function musicVideoEnhanceInserts() {
 }
 
 // The plan extras the route merges into the engine plan. Only an enabled op is
-// emitted, and no stage is emitted when empty (the identity plan). Inserts run
+// emitted, and both stages are always named so an empty rack clears the old
+// chain on a live replan. Inserts run
 // green screen first (key on the raw green before grading shifts it), then the
 // preset's remaster, then Cartoonify, Brightness and Contrast.
 function musicVideoFxPlan() {
@@ -7047,10 +7083,10 @@ function musicVideoFxPlan() {
 	if (e.crop) { geometry.push({ name: 'crop', controls: { x: v.crop.x, y: v.crop.y, width: v.crop.width || 1, height: v.crop.height || 1 } }); }
 	if (e.scale) { geometry.push({ name: 'scale', controls: { width: v.scale.width || 1, height: v.scale.height || 1, mode: v.scale.mode } }); }
 	if (e.rotate) { geometry.push({ name: 'rotate', controls: { turns: v.rotate.turns } }); }
-	var plan = {};
-	if (inserts.length) { plan.inserts = inserts; }
-	if (geometry.length) { plan.geometry = { ops: geometry }; }
-	return plan;
+	// Always name both stages, even when empty: a live replan merges key by key,
+	// so an empty array is how turning every pedal (or the whole geometry rack)
+	// off clears the previous chain instead of leaving it on the picture.
+	return { inserts: inserts, geometry: { ops: geometry } };
 }
 
 // Read the rack's inputs back into the setting's shape. The controls carry the
@@ -7087,19 +7123,30 @@ function musicVideoFxPaint() {
 	}
 }
 
-// Restart the engine picture so a fresh plan carries the change. The picture
-// returns to the same second (start_at) and the fresh socket's hello carries
-// the new extras (inserts/geometry/timeline). Only this machine's picture
-// restarts; a remote program is unchanged. Nothing happens on the browser path.
+// Carry a changed plan (the FX rack, the enhancement preset or Sharpness) onto
+// the running engine picture without a gap. When the run is live and its socket
+// is open, the route rebuilds the filter chain on the same decoder/encoder and
+// SourceBuffer, so the picture keeps playing and answers `replanned`. Only when
+// there is no live run to update in place does the old full restart happen, and
+// then to the same second (start_at). Only this machine's picture replans; a
+// remote program is unchanged. Nothing happens on the browser path.
 function musicVideoEngineReplan() {
-	if (typeof music_video_mse != 'undefined' && music_video_mse.active
-		&& tree && tree.songs && tree.songs[0] && tree.songs[0].type == 'video') {
-		var at = 0;
-		try { at = (musicVideoClockEl() || {}).currentTime || 0; } catch (e) {}
-		if (at) { tree.sound.start_at = at; }
-		musicVideoMseStop();
-		musicVideoMseStart();
+	if (typeof music_video_mse == 'undefined' || !music_video_mse.active
+		|| !tree || !tree.songs || !tree.songs[0] || tree.songs[0].type != 'video') { return; }
+	var m = music_video_mse;
+	var ws = m.ws;
+	// A started run on an open socket can take the change in place.
+	if (m.started && ws && ws.readyState == 1) {
+		musicVideoMseControl('replan', musicVideoFxPlan());
+		return;
 	}
+	// No live run to update: the old fallback still restarts the picture, so a
+	// changed plan lands even while the socket is reconnecting.
+	var at = 0;
+	try { at = (musicVideoClockEl() || {}).currentTime || 0; } catch (e) {}
+	if (at) { tree.sound.start_at = at; }
+	musicVideoMseStop();
+	musicVideoMseStart();
 }
 
 // Apply the rack: save it, then re-plan the running engine.
@@ -7404,6 +7451,216 @@ function musicVideoMachinesLoad(cb) {
 		},
 		error: function() { if (cb) { cb(); } }
 	});
+}
+
+// ---- the native video embed (desktop shell) --------------------------------
+// Some builds of the desktop shell can place a native child QWebEngineView
+// over #video (window.JawnDesktop.videoHost.canEmbed). When it can, Music asks
+// the shell to show that child over the picture and mirrors the transport into
+// it. This is OPT-IN, off unless the operator started the shell with
+// JAWN_VIDEO_EMBED=1: a second Chromium view is not a proven cheaper decoder
+// (decode and the GPU process are process-global), it is a seam to measure.
+//
+// Only the browser <video> path is embedded. The engine MSE overlay's bytes
+// live in this page and cannot be handed to another view, so an active overlay
+// always wins and the embed stays off.
+//
+// The tradeoff, stated plainly: the child is a separate renderer and does not
+// join this page's Web Audio graph, so the equalizer and normalization do not
+// apply while it carries the sound. Any bridge error leaves the in-page <video>
+// playing; there is no dialog and no reload.
+
+function musicVideoEmbedWanted(host, primary, overlay, tag, type, src) {
+	if (!host || !host.canEmbed) { return false; }
+	if (primary || overlay) { return false; }
+	if (String(tag || '').toLowerCase() != 'video') { return false; }
+	if (type != 'video') { return false; }
+	return /^\/play(?:\?|$)/.test(String(src || ''));
+}
+
+var music_video_embed = {
+	active: false,
+	src: '',
+	el: null,
+	last_rect: '',
+	raf: 0,
+	armed: false
+};
+
+function musicVideoEmbedHost() {
+	try {
+		var host = window.JawnDesktop && window.JawnDesktop.videoHost;
+		return (host && host.canEmbed) ? host : null;
+	} catch (e) { return null; }
+}
+
+function musicVideoEmbedActive() {
+	return !!(typeof music_video_embed != 'undefined' && music_video_embed
+		&& music_video_embed.active);
+}
+
+function musicVideoEmbedEligible() {
+	var v = (tree && tree.sound) || null;
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	var overlay = !!(m && m.active && m.overlay);
+	var primary = (typeof musicVideoPrimary == 'function') && musicVideoPrimary();
+	var type = (tree && tree.songs && tree.songs[0]) ? tree.songs[0].type : '';
+	var src = '';
+	if (v) {
+		try { src = v.getAttribute ? (v.getAttribute('src') || '') : (v.src || ''); }
+		catch (e) { src = ''; }
+		if (!src && v.currentSrc) { src = v.currentSrc; }
+	}
+	if (typeof musicRemoteTarget == 'function' && musicRemoteTarget()) { return false; }
+	return musicVideoEmbedWanted(musicVideoEmbedHost(), primary, overlay,
+		v && v.tagName, type, src);
+}
+
+function musicVideoEmbedPost(message) {
+	try {
+		var bridge = window.__jawnQtBridge;
+		if (!bridge || typeof bridge.postMessage != 'function') { return false; }
+		bridge.postMessage('jawnos', JSON.stringify(message));
+		return true;
+	} catch (e) { return false; }
+}
+
+function musicVideoEmbedRect() {
+	var v = tree && tree.sound;
+	if (!v || !v.getBoundingClientRect) { return null; }
+	var r = null;
+	try { r = v.getBoundingClientRect(); } catch (e) { return null; }
+	if (!r || !(r.width > 0) || !(r.height > 0)) { return null; }
+	return {
+		x: r.left,
+		y: r.top,
+		width: r.width,
+		height: r.height,
+		dpr: window.devicePixelRatio || 1
+	};
+}
+
+function musicVideoEmbedPayload(rect) {
+	return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+}
+
+// Mirror the transport into the child. The page's own #video remains the clock
+// (the seek bar reads it), so the child is driven from here rather than
+// reporting back; two decoders can drift by a frame, which the flag is meant
+// to measure rather than hide.
+function musicVideoEmbedControl() {
+	if (!musicVideoEmbedActive()) { return; }
+	var v = tree && tree.sound;
+	if (!v) { return; }
+	var muted = (typeof music_muted != 'undefined') ? !!music_muted : false;
+	var level = muted ? 0 : ((typeof musicLocalVolume == 'function')
+		? musicLocalVolume() : (isFinite(v.volume) ? v.volume : 1));
+	musicVideoEmbedPost({
+		action: 'video_embed',
+		op: 'control',
+		play: !v.paused && !v.ended,
+		muted: muted,
+		volume: Math.max(0, Math.min(1, level)),
+		currentTime: v.currentTime || 0
+	});
+}
+
+// One namespaced set of listeners per element, so an element swap (a track
+// that needed a fresh native video) does not stack handlers.
+function musicVideoEmbedListen(v) {
+	if (!v || music_video_embed.el === v) { return; }
+	music_video_embed.el = v;
+	try {
+		$(v).off('.music_video_embed');
+		$(v).on('play.music_video_embed pause.music_video_embed ' +
+			'ended.music_video_embed seeking.music_video_embed ' +
+			'seeked.music_video_embed volumechange.music_video_embed ' +
+			'ratechange.music_video_embed',
+			function () { musicVideoEmbedControl(); });
+	} catch (e) {}
+}
+
+function musicVideoEmbedRectSync() {
+	if (!musicVideoEmbedActive()) { return; }
+	var rect = musicVideoEmbedRect();
+	if (!rect) { return; }
+	var key = [Math.round(rect.x), Math.round(rect.y),
+		Math.round(rect.width), Math.round(rect.height)].join(',');
+	if (key === music_video_embed.last_rect) { return; }
+	music_video_embed.last_rect = key;
+	musicVideoEmbedPost({
+		action: 'video_embed',
+		op: 'rect',
+		rect: musicVideoEmbedPayload(rect),
+		dpr: rect.dpr
+	});
+}
+
+function musicVideoEmbedSoon() {
+	if (music_video_embed.raf) { return; }
+	var run = function () {
+		music_video_embed.raf = 0;
+		musicVideoEmbedRectSync();
+	};
+	if (window.requestAnimationFrame) { music_video_embed.raf = window.requestAnimationFrame(run); }
+	else { music_video_embed.raf = setTimeout(run, 16); }
+}
+
+function musicVideoEmbedArm() {
+	if (music_video_embed.armed) { return; }
+	music_video_embed.armed = true;
+	window.addEventListener('resize', musicVideoEmbedSoon);
+	document.addEventListener('scroll', musicVideoEmbedSoon, true);
+	document.addEventListener('fullscreenchange', musicVideoEmbedSoon);
+	document.addEventListener('webkitfullscreenchange', musicVideoEmbedSoon);
+	window.addEventListener('pagehide', function () { musicVideoEmbedHide(); });
+	window.addEventListener('beforeunload', function () { musicVideoEmbedHide(); });
+}
+
+function musicVideoEmbedHide() {
+	if (!musicVideoEmbedActive()) { return; }
+	music_video_embed.active = false;
+	music_video_embed.src = '';
+	music_video_embed.last_rect = '';
+	musicVideoEmbedPost({ action: 'video_embed', op: 'hide' });
+	// #video was muted while the child carried the sound; put the page's own
+	// level back now that the child is gone.
+	try { if (typeof musicVolumeApply == 'function') { musicVolumeApply(); } } catch (e) {}
+}
+
+// The one decision point: show (or re-position) the child when the current
+// picture qualifies, hide it otherwise. Safe to call from any transport event.
+function musicVideoEmbedSync() {
+	if (!musicVideoEmbedEligible()) { musicVideoEmbedHide(); return; }
+	var v = tree.sound;
+	var src = '';
+	try { src = v.getAttribute('src') || v.currentSrc || ''; } catch (e) { src = ''; }
+	var rect = musicVideoEmbedRect();
+	if (!rect) { return; }
+	if (musicVideoEmbedActive() && music_video_embed.src == src) {
+		musicVideoEmbedRectSync();
+		return;
+	}
+	musicVideoEmbedArm();
+	musicVideoEmbedListen(v);
+	// Only trust the child after the request actually left the page. A bridge
+	// that is absent or throws leaves the in-page <video> untouched.
+	var sent = musicVideoEmbedPost({
+		action: 'video_embed',
+		op: 'show',
+		src: src,
+		rect: musicVideoEmbedPayload(rect),
+		dpr: rect.dpr
+	});
+	if (!sent) { music_video_embed.active = false; return; }
+	music_video_embed.active = true;
+	music_video_embed.src = src;
+	music_video_embed.last_rect = '';
+	musicVideoEmbedRectSync();
+	musicVideoEmbedControl();
+	// The child now carries the sound, so silence #video's own output without
+	// stopping its clock (musicVolumeApply owns that rule).
+	try { if (typeof musicVolumeApply == 'function') { musicVolumeApply(); } } catch (e) {}
 }
 
 // ---- the Music picture over MSE (Phase 2) ---------------------------------
@@ -8170,6 +8427,10 @@ function musicVideoMsePrimaryApply() {
 	// Route the overlay's sound through the Web Audio chain (equalizer,
 	// normalization, Me level) once it is the media element.
 	if (typeof musicVideoGraphAttach == 'function') { try { musicVideoGraphAttach(); } catch (e) {} }
+	// An active overlay (primary or the muted browser_av picture) is never the
+	// native child's to copy; sync hides the embed and shows it again only when
+	// the browser <video> is the whole picture.
+	try { musicVideoEmbedSync(); } catch (e) {}
 }
 
 function musicVideoMseMessage(raw) {
@@ -8222,6 +8483,12 @@ function musicVideoMseMessage(raw) {
 		return;
 	}
 	if (d.type == 'stream') {
+		// A stream naming a new run resets the source buffer even when a previous
+		// run is still up: a route-side rebind (the output size changed) rebuilds
+		// the stream while the client kept playing, and the fresh bytes cannot
+		// share the old buffer. On an in-place seek the client already reset the
+		// source before asking, so m.ms is null there and this is a no-op.
+		if (m.ms && d.stream && d.stream != m.stream) { musicVideoMseResetSource(); }
 		m.stream = d.stream || '';
 		m.start = d.start || 0;
 		m.audio = d.audio_codec || '';
@@ -8245,6 +8512,13 @@ function musicVideoMseMessage(raw) {
 		if (m.held) { musicVideoMseHoldWatch(); }
 		musicVideoMsePrimaryApply();
 		musicVideoMseOpenSource(d.codec || MUSIC_MSE_CODEC, m.audio, m.container, m.mime);
+		return;
+	}
+	if (d.type == 'replanned') {
+		// The route rebuilt the effect chain on the same decoder, encoder and
+		// SourceBuffer; the stream, the buffer and the playhead all stay, so the
+		// picture never blanks. A change the route could not apply in place comes
+		// back as a fresh `stream`, which the branch above resets on.
 		return;
 	}
 	if (d.type == 'error') { musicVideoMseStop(); }
@@ -8324,12 +8598,23 @@ function musicVideoMseConnect() {
 // on the same socket and the browser rebases a new source buffer on that start.
 // Bytes from the replaced run are dropped while `awaiting`. A missing socket
 // still takes the full reconnect path.
-function musicVideoMseSeek() {
+function musicVideoMseSeek(target) {
 	var m = music_video_mse;
 	if (!m.active) { return; }
 	// In primary the overlay is the clock; otherwise #video is.
 	var v = musicVideoClockEl() || m.original;
-	var target = (v && v.currentTime) || 0;
+	// An explicit target is the second a caller already knows (the seek bar or a
+	// picture gesture). Writing an unbuffered target onto a live MSE overlay
+	// clamps its currentTime, so reading it back here would name the old buffered
+	// position and dedup against the old target - the seek would be lost or land
+	// in the wrong place. Use the intended second as-is; the event-driven callers
+	// (seeking/seeked) pass none and read the clock as before.
+	if (typeof target === 'number' && isFinite(target)) {
+		target = Math.max(0, target);
+	}
+	else {
+		target = (v && v.currentTime) || 0;
+	}
 	// One engine seek per person's seek: the `seeked` that confirms the
 	// `seeking` already sent, a Qt-delivered repeat, and the anchor's own park
 	// all name a target inside this window and are ignored.
@@ -8427,6 +8712,9 @@ function musicVideoMseStop() {
 	m.probe = null;
 	m.started = false;
 	m.start_pending = false;
+	// The overlay is gone; if #video holds the browser picture again, the opt-in
+	// child may come back. Sync decides from the current element and src.
+	try { musicVideoEmbedSync(); } catch (e) {}
 }
 
 function musicVideoStart(local_only) {
@@ -8546,6 +8834,9 @@ function musicVideoOpen(v, machines) {
 function musicVideoStop() {
 	musicVideoRemoteStop();
 	musicVideoMseStop();
+	// A stop is a track change, a teardown or the engine taking over: forget
+	// the native child unless sync still finds a browser <video> picture.
+	try { musicVideoEmbedSync(); } catch (e) {}
 }
 
 // The remote signed-WSS program only. The MSE overlay is independent, so a

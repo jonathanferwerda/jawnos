@@ -454,3 +454,8 @@ audio PTS and seek. This slice proves AVI/MKV/MPG with sound, overlay-primary an
   gated on `music_video_engine_remote()` so the normal pump path (receiver filters) is unchanged.
 - **Stomp-box polish.** The always-on Enhance and Wipe-edge pedals light their LED, and the fields read as compact
   pedal controls, in both racks.
+- **A pedal change no longer gaps the picture (2026-12-01).** The rack and the enhancement preset ride a `replan`
+  control instead of a stop/start, so the engine rebuilds the filter chain on the same decoder and encoder. The
+  client always names `inserts` and `geometry`, so turning everything off clears the old chain. A change that resizes
+  the output still takes the full restart, because the stream sink is bound once at its size. Engine hardware
+  decode/encode and the seek-target fix are in `docs/video-engine.md` §3.2 and §8.

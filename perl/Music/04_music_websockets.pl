@@ -606,6 +606,27 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		return 1;
 	};
 
+	# The plan both a first start and a live replan hand the engine: this route's
+	# source, one stream sink, and the client's video-effects plan when it sent
+	# one. Only the shapes it accepted are forwarded; the engine validates and
+	# repairs the contents.
+	my $build_plan = sub {
+		my $plan = {
+			source  => $st->{'spec'},
+			sinks   => &music_video_plan_sinks(),
+			inserts => [],
+		};
+		if (ref($st->{'fx'}) eq 'HASH') {
+			my $fx = $st->{'fx'};
+			$plan->{'inserts'} = $fx->{'inserts'} if ref($fx->{'inserts'}) eq 'ARRAY';
+			$plan->{'geometry'} = $fx->{'geometry'}
+				if ref($fx->{'geometry'}) eq 'HASH' && ref($fx->{'geometry'}{'ops'}) eq 'ARRAY';
+			$plan->{'timeline'} = $fx->{'timeline'}
+				if ref($fx->{'timeline'}) eq 'HASH' && ref($fx->{'timeline'}{'ops'}) eq 'ARRAY';
+		}
+		return $plan;
+	};
+
 	# Plan, seek, start, in the engine's order. A seek is sent before start so
 	# the first frame is the one the browser asked for. A seek after playback
 	# already began stops this route's run first; the engine is a singleton.
@@ -616,21 +637,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$close_stream->();
 		$stop_engine->();
 		$st->{'time'} = $time;
-		my $plan = {
-			source  => $st->{'spec'},
-			sinks   => &music_video_plan_sinks(),
-			inserts => [],
-		};
-		# The client's video-effects plan, when it sent one: this route forwards
-		# only the shapes it accepted, and the engine validates and repairs them.
-		if (ref($st->{'fx'}) eq 'HASH') {
-			my $fx = $st->{'fx'};
-			$plan->{'inserts'} = $fx->{'inserts'} if ref($fx->{'inserts'}) eq 'ARRAY';
-			$plan->{'geometry'} = $fx->{'geometry'}
-				if ref($fx->{'geometry'}) eq 'HASH' && ref($fx->{'geometry'}{'ops'}) eq 'ARRAY';
-			$plan->{'timeline'} = $fx->{'timeline'}
-				if ref($fx->{'timeline'}) eq 'HASH' && ref($fx->{'timeline'}{'ops'}) eq 'ARRAY';
-		}
+		my $plan = $build_plan->();
 		my $planned = &JawnOS::Video::Engine::video_engine_plan($plan);
 		$fail->($planned->{'error'})
 			unless ref $planned eq 'HASH' && $planned->{'ok'};
@@ -721,6 +728,27 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			# In place while the Music run is up; otherwise rebuild it.
 			$seek_in_place->($t) or $begin->($t);
 			return;
+		}
+		elsif ($action eq 'replan') {
+			return unless $st->{'spec'} && !$st->{'closed'};
+			# A changed rack arrives like a start's and overrides the stored one.
+			$take_fx->($d);
+			# Before the run starts the merged rack is enough: the next start
+			# plans with it, so nothing is sent to the engine here.
+			unless ($st->{'started'}) {
+				$reply->({ type => 'replanned', rebind => 0 });
+				return;
+			}
+			my $planned = &JawnOS::Video::Engine::video_engine_replan($build_plan->());
+			# A live replan keeps the decoder, relay, clock and stream id: the
+			# smooth path. Only a rebind (the output size changed) or an engine
+			# that cannot replan falls back to the full plan/seek/start rebuild,
+			# whose fresh `stream` frame resets the browser's MediaSource.
+			if (ref $planned eq 'HASH' && $planned->{'ok'} && !$planned->{'rebind'}) {
+				$reply->({ type => 'replanned', rebind => 0 });
+				return;
+			}
+			$begin->($st->{'time'});
 		}
 		if ($action eq 'stop') {
 			$st->{'gen'}++;

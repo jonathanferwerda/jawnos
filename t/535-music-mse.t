@@ -122,7 +122,7 @@ like($mse, qr/musicVideoMseHoldWatch\(\);/, 'a held stream reply arms the watchd
 like($mse, qr/musicVideoMseHoldCancel\(\);/, 'an anchor, a stop or a fresh source cancels it');
 
 # --- seek and fallback ------------------------------------------------------
-like($mse, qr/function musicVideoMseSeek\(\)/, 'the seek has one entry point');
+like($mse, qr/function musicVideoMseSeek\(target\)/, 'the seek has one entry point');
 like($mse, qr/h\.seeking = function\(\) \{/,
 	'a person\'s seek fires on `seeking`, before the element\'s own seek finishes');
 like($mse, qr/h\.seeked = function\(\) \{/, '`seeked` is a confirmation, not the only trigger');
@@ -133,7 +133,11 @@ like($mse, qr/m\.seek_target = target;/, 'the engine seek records its target');
 like($mse, qr/m\.seek_target = t;/, 'the anchor records the target it parked on');
 like($mse, qr/musicVideoMseControl\('seek', \{ time: target \}\)/,
 	'a seek is an in-place control message, not a reconnect');
-like($mse, qr/var target = \(v && v\.currentTime\) \|\| 0;/, 'it carries the element\'s current time');
+like($mse, qr/target = \(v && v\.currentTime\) \|\| 0;/, 'without an explicit target it reads the element\'s current time');
+like($mse, qr/if \(typeof target === 'number' && isFinite\(target\)\)/,
+	'an explicit intended second is used as-is, never read back from a clamped clock');
+like($mse, qr/if \(d\.type == 'replanned'\) \{/,
+	'a replanned reply is handled without touching the source buffer');
 like($mse, qr/if \(ws && ws\.readyState == 1\) \{/, 'the live socket is kept for the seek');
 like($mse, qr/m\.awaiting = true;/, 'the replaced run\'s bytes are dropped while awaiting');
 like($mse, qr/if \(!m\.active \|\| !data \|\| m\.awaiting\) \{ return; \}/,
@@ -143,6 +147,12 @@ like($mse, qr/if \(ws\) \{ try \{ ws\.close\(\); \} catch \(e\) \{\} \}/,
 	'a missing socket still takes the full reconnect');
 like($mse, qr/musicVideoMseConnect\(\)/, 'the fallback reconnects');
 like($mse, qr/if \(d\.type == 'error'\) \{ musicVideoMseStop\(\); \}/, 'a server error falls back');
+like($js, qr/musicVideoMseControl\('replan', musicVideoFxPlan\(\)\)/,
+	'an fx change on a live run re-plans in place');
+like($js, qr/if \(m\.started && ws && ws\.readyState == 1\) \{[\s\S]*?musicVideoMseControl\('replan'/,
+	'the live replan path does not stop or start the engine');
+like($js, qr/if \(m\.ms && d\.stream && d\.stream != m\.stream\) \{ musicVideoMseResetSource\(\); \}/,
+	'a stream naming a new run resets the source buffer (a rebind fallback)');
 like($mse, qr/ws\.onerror = function\(\) \{ if \(m\.ws === ws\) \{ musicVideoMseStop\(\); \}/,
 	'a socket error falls back');
 like($mse, qr/ws\.onclose = function\(\) \{ if \(m\.ws === ws\) \{ m\.ws = null; musicVideoMseStop\(\); \}/,
@@ -181,8 +191,8 @@ like($mse, qr/v\.readyState \|\| 0\) >= 1 \|\| \(isFinite\(v\.duration\)/,
 like($js, qr/musicVideoMseMaybeStart\(\);/, 'a metadata re-entry releases a pending start');
 like($js, qr/if \(!enabled\.length\) \{ musicVideoRemoteStop\(\)/,
 	'a start with no remote output tears down only the remote program');
-like($js, qr/function musicVideoStop\(\) \{\s*musicVideoRemoteStop\(\);\s*musicVideoMseStop\(\);\s*\}/s,
-	'the full stop ends both programs');
+like($js, qr/function musicVideoStop\(\) \{\s*musicVideoRemoteStop\(\);\s*musicVideoMseStop\(\);.*?musicVideoEmbedSync\(\);\s*\}/s,
+	'the full stop ends both programs and forgets the native child');
 like($js, qr{/manager/music/video\?browser=1}, 'the remote program route is unchanged');
 like($js, qr/function musicVideoOpen\(v, machines\)/, 'the remote open is unchanged');
 like($js, qr/function musicVideoMachinesLoad\(cb\)/, 'the remote machine load is unchanged');
@@ -519,6 +529,10 @@ function is(a, b, name) {
 JS
 
 	print $fh $mse, "\n";
+	# EngineReplan sits just outside the marked MSE region; carry it in so the
+	# harness can drive a live FX replan and the fallback path.
+	my ($replan_fn) = $js =~ /(function musicVideoEngineReplan\(\) \{.*?\n\})/s;
+	print $fh $replan_fn, "\n" if $replan_fn;
 
 	print $fh <<'JS';
 // --- helpers: drive one MSE start, then one append -------------------------
@@ -1127,6 +1141,69 @@ ok(music_video_mse.anchored, 'primary anchor: the first fragment anchors the pic
 ok(primaryOverlay.paused === false, 'primary anchor: the play intent starts the overlay');
 music_video_want_play = 0;
 music_video.local_engine = 'compat';
+
+// --- a live overlay clamps an unbuffered target; the engine gets the intent ---
+// Setting an unbuffered second on a live MSE overlay clamps currentTime to the
+// old buffered spot, so reading it back would name the old position. The seek
+// bar and the picture gesture pass the intended second explicitly; the engine
+// must target it exactly once, and the clamped element's own seeking adds none.
+var clampRun = mseStartAt(10);
+mseAppend(clampRun);
+music_video_mse.primary = true; // the overlay is the clock
+var clampOverlay = document.getElementById('music_video_mse');
+var clampBase = controlCount(clampRun.sock, 'seek');
+// The browser refuses the far seek and the clock stays at the old buffered spot.
+clampOverlay._currentTime = clampRun.ms.sb.timestampOffset || 10;
+// Without an explicit target the read-back names the old second and dedups.
+musicVideoMseSeek();
+is(controlCount(clampRun.sock, 'seek') - clampBase, 0,
+	'seek clamp: reading the clamped clock back sends no seek');
+// With the intended second, one engine seek carries it exactly.
+musicVideoMseSeek(3600);
+is(controlCount(clampRun.sock, 'seek') - clampBase, 1,
+	'seek clamp: an explicit target sends exactly one engine seek');
+var clampMsg = lastControl(clampRun.sock, 'seek');
+is(clampMsg && clampMsg.time, 3600,
+	'seek clamp: the engine targets the intended second, not the clamped clock');
+// The element's own delayed seeking/seeked (the clamped read-back) add nothing.
+var clampOverlay2 = document.getElementById('music_video_mse');
+if (clampOverlay2) { clampOverlay2.dispatch('seeking'); clampOverlay2.dispatch('seeked'); }
+is(controlCount(clampRun.sock, 'seek') - clampBase, 1,
+	'seek clamp: the clamped element\'s seeking adds no second engine seek');
+music_video_mse.primary = false;
+
+// --- a live FX replan keeps the run: no stop/start, no gap -------------------
+var replanRun = mseStartAt(5);
+// The probe's `start` is what marks the run started on the client.
+musicVideoMseStartRun();
+mseAppend(replanRun);
+ok(music_video_mse.started, 'replan: the run is started');
+var replanSockets = sockets.length;
+// The rack builder the plan rides; declared late so the earlier hello did not
+// carry it.
+musicVideoFxPlan = function() { return { inserts: [ { name: 'sepia' } ] }; };
+// An fx apply (musicVideoFxApply) reads the rack and re-plans the engine.
+musicVideoEngineReplan();
+is(controlCount(replanRun.sock, 'replan'), 1, 'replan: an fx apply sends one replan control');
+is(sockets.length, replanSockets, 'replan: no new socket is opened (no stop/start)');
+is(replanRun.sock.readyState, 1, 'replan: the live socket stays open');
+var replanMsg = lastControl(replanRun.sock, 'replan');
+ok(replanMsg && replanMsg.inserts && replanMsg.inserts[0] && replanMsg.inserts[0].name === 'sepia',
+	'replan: the new rack rides the control');
+// The route answers `replanned`: stream, buffer and playhead all stay.
+var keptMs = music_video_mse.ms;
+var keptSb = music_video_mse.sb;
+var keptStream = music_video_mse.stream;
+replanRun.sock.message(JSON.stringify({ type: 'replanned', rebind: 0 }));
+ok(music_video_mse.ms === keptMs, 'replanned: the MediaSource is the same object');
+ok(music_video_mse.sb === keptSb, 'replanned: the SourceBuffer is kept');
+is(music_video_mse.stream, keptStream, 'replanned: the stream id is unchanged');
+// A fallback full restart arrives as a fresh `stream` and resets the source.
+replanRun.sock.message(JSON.stringify({
+	type: 'stream', stream: 'rebound', start: 5, format: 'fmp4', codec: 'avc1.42C01F'
+}));
+ok(music_video_mse.ms !== keptMs, 'rebind stream: a fresh MediaSource replaces the old one');
+is(music_video_mse.stream, 'rebound', 'rebind stream: the new run is named');
 
 // Probe before metadata: the start waits, then fires once when the sound reports
 // metadata. musicVideoStart's loadedmetadata re-entry calls musicVideoMseMaybeStart

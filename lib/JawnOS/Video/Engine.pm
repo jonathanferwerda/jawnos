@@ -149,6 +149,16 @@ sub video_engine_start {
 	return video_engine_command({ cmd => 'video', action => 'start' });
 }
 
+# Change a running plan's effect rack in place, without restarting the decoder
+# or encoder. The engine answers ok with `rebind` 0 when it applied the change
+# live, or `rebind` 1 when the output size changed and the caller must restart.
+# An engine too old to know the action answers ok 0, and the caller falls back
+# to a full plan/seek/start.
+sub video_engine_replan {
+	my ($plan) = @_;
+	return video_engine_command({ cmd => 'video', action => 'replan', plan => $plan });
+}
+
 # The playhead a worker should begin from, in the audio master clock's samples.
 # A route sends seek before start so the first frame is the one the person
 # asked for; the default rate is the house's 48 kHz clock.

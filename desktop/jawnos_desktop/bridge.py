@@ -10,9 +10,13 @@ either shell module.
 """
 
 import base64
+import html as htmlmod
+import json
+import math
 import os
 import shutil
 import sys
+from urllib.parse import urlparse
 
 from . import DESKTOP_DIR, core
 
@@ -85,6 +89,243 @@ MEDIA_MONITOR_JS = """
     report();
 })();
 """
+
+
+# ---- native video hosting ---------------------------------------------------
+# The desktop shell is itself a QWebEngineView. A page can ask it to place a
+# second, native QWebEngineView over a rectangle -- the Music video, drawn by a
+# view of its own instead of the in-page <video>. Chromium's decode and
+# compositor are process-wide, so a second view does not by itself make decoding
+# cheaper; it is a seam for a path the page cannot reach (a dedicated renderer,
+# or a hardware-overlay surface). The marker below is the feature detection the
+# web app needs: it names the host and says whether this build can embed.
+#
+# Only the shell injects it, and only into a page the shell hosts (the Manager).
+# Browse has its own page scripts and a plain browser injects nothing, so both
+# keep their <video> and the absent marker is the fallback signal. The shape is
+# documented in docs/video-engine-embed.md.
+
+VIDEO_HOST_KIND = "qwebengine"
+VIDEO_HOST_API = 1
+
+
+def video_host_flags(hostable, embed_supported=False):
+    """The capability record advertised by the shell, or None.
+
+    ``hostable`` is False for any page not hosted by the desktop shell (a plain
+    browser, or Browse), which is what keeps the marker absent there.
+    ``embed_supported`` is the shell's own capability: this build can place a
+    native child QWebEngineView over the page. The marker is still exposed when
+    it is false, so the web app can tell "inside our shell, but no embed" from
+    "not our shell at all".
+    """
+    if not hostable:
+        return None
+    return {
+        "kind": VIDEO_HOST_KIND,
+        "api": VIDEO_HOST_API,
+        "canEmbed": bool(embed_supported),
+        "embedded": False,
+    }
+
+
+def video_host_js(hostable, embed_supported=False):
+    """The page script that advertises native video hosting, or ''.
+
+    Two globals, both absent on an external page:
+
+        window.jawnosVideoHost       == "qwebengine"
+        window.JawnDesktop.videoHost == {kind, api, canEmbed, embedded}
+
+    A page feature-detects with
+
+        var host = window.JawnDesktop && window.JawnDesktop.videoHost;
+        if (host && host.canEmbed) { ... } else { /* keep <video> */ }
+
+    ``embedded`` flips to true only once a child view is actually on screen;
+    ``canEmbed`` is the build capability. The script is idempotent and runs at
+    document creation, after the desktop marker, so JawnDesktop already exists.
+    """
+    flags = video_host_flags(hostable, embed_supported)
+    if flags is None:
+        return ""
+    return (
+        "(function () {\n"
+        "  window.jawnosVideoHost = " + json.dumps(VIDEO_HOST_KIND) + ";\n"
+        "  window.JawnDesktop = window.JawnDesktop || {};\n"
+        "  window.JawnDesktop.videoHost = " + json.dumps(flags) + ";\n"
+        "})();\n"
+    )
+
+
+# ---- the video_embed request ------------------------------------------------
+# The page asks the shell to place a native child QWebEngineView over #video:
+#
+#   {action: "video_embed", op: "show", src: "/play?track=...",
+#    rect: {x, y, width, height}, dpr: 1.0, id?: ...}
+#   {action: "video_embed", op: "rect", rect: {...}, dpr: 1.0}
+#   {action: "video_embed", op: "hide"}
+#   {action: "video_embed", op: "control", play?, muted?, volume?, currentTime?}
+#
+# The shell trusts nothing but geometry: values are finite numbers, the rect is
+# clamped, and src must be a same-origin relative /play (or /file_open) path.
+# The tiny page the child loads carries only a <video>, so the profile's session
+# cookie and the page's own /play route keep working without a new route.
+
+VIDEO_EMBED_OPS = ("show", "rect", "hide", "control")
+
+# The only paths a child may load. /play is the stream; /file_open answers the
+# seek-preview frames, which are not embedded today but are harmless to allow.
+VIDEO_EMBED_SRC_PREFIXES = ("/play", "/file_open")
+
+# A child view larger than this is a bug or a hostile page, not a video.
+VIDEO_EMBED_MAX_EDGE = 16384
+
+
+def _finite(value):
+    """A float from a page-supplied value, or None. Never raises."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def video_embed_src(src):
+    """The validated same-origin stream path, or None.
+
+    Only an absolute path beginning with /play or /file_open is accepted. A
+    scheme, a host, a protocol-relative //host, a backslash, or an embedded
+    newline is refused, so the child can never be pointed at another origin.
+    """
+    if not isinstance(src, str):
+        return None
+    path = src.strip()
+    if not path or len(path) > 4096:
+        return None
+    if not path.startswith("/") or path.startswith("//"):
+        return None
+    if any(ch in path for ch in ("\\", "\x00", "\r", "\n")):
+        return None
+    parsed = urlparse(path)
+    if parsed.scheme or parsed.netloc:
+        return None
+    route = parsed.path or ""
+    for prefix in VIDEO_EMBED_SRC_PREFIXES:
+        if route == prefix or route.startswith(prefix + "/"):
+            return path
+    return None
+
+
+def video_embed_rect(rect, dpr=1.0, bounds=None):
+    """Map a page getBoundingClientRect() into (x, y, width, height), or None.
+
+    The rect arrives in CSS pixels; a Qt widget's geometry is in
+    device-independent pixels, and at the view's zoom factor one CSS pixel is
+    one DIP. So the numbers are used as-is -- multiplying by ``dpr`` would
+    double the child on a 2x screen. ``dpr`` is validated (positive, finite)
+    and carried for a future zoom-aware path, but it does not scale here.
+
+    Bad shapes (not a dict, missing keys, NaN/Infinity, zero or negative size)
+    return None. Positions may be negative (a partly scrolled picture); edges
+    and size are clamped to the sane maximum. When ``bounds`` (the main view's
+    width, height) is given, the rect is clipped to it.
+    """
+    if not isinstance(rect, dict):
+        return None
+    # An absent dpr is fine; a present but nonsense one is refused.
+    if dpr is not None:
+        ratio = _finite(dpr)
+        if ratio is None or ratio <= 0:
+            return None
+    x = _finite(rect.get("x"))
+    y = _finite(rect.get("y"))
+    width = _finite(rect.get("width"))
+    height = _finite(rect.get("height"))
+    if x is None or y is None or width is None or height is None:
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    limit = float(VIDEO_EMBED_MAX_EDGE)
+    x = max(-limit, min(limit, x))
+    y = max(-limit, min(limit, y))
+    width = min(limit, width)
+    height = min(limit, height)
+    if bounds is not None:
+        try:
+            max_w, max_h = float(bounds[0]), float(bounds[1])
+        except (TypeError, ValueError, IndexError):
+            max_w = max_h = limit
+        if max_w <= 0 or max_h <= 0:
+            return None
+        if x >= max_w or y >= max_h:
+            return None
+        width = min(width, max_w - max(0.0, x))
+        height = min(height, max_h - max(0.0, y))
+    left = int(round(x))
+    top = int(round(y))
+    out_w = int(round(width))
+    out_h = int(round(height))
+    if out_w <= 0 or out_h <= 0:
+        return None
+    return (left, top, out_w, out_h)
+
+
+def video_embed_html(src):
+    """The child page: one <video>, same-origin base, nothing else.
+
+    Loaded with QWebEnginePage.setHtml(html, QUrl(manager_origin)), so the
+    relative /play path resolves against the Manager and the profile's session
+    cookie rides along. No script, no Manager SPA, no bridge.
+    """
+    if not isinstance(src, str) or not src:
+        return ""
+    safe = htmlmod.escape(src, quote=True)
+    return (
+        "<!doctype html><html><head><meta charset=\"utf-8\">"
+        "<style>html,body{margin:0;padding:0;height:100%;background:#000;"
+        "overflow:hidden}video{width:100%;height:100%;object-fit:contain;"
+        "background:#000}</style></head><body>"
+        "<video id=\"jawnos-video\" autoplay playsinline src=\"" + safe + "\">"
+        "</video></body></html>"
+    )
+
+
+def video_embed_control_js(message):
+    """JavaScript for one control message, or None when it carries nothing.
+
+    Only booleans and finite numbers become script; anything else is dropped
+    rather than interpolated, so a page cannot inject into the child. Volume is
+    clamped to 0..1 and the position to a day, matching what a media element
+    accepts.
+    """
+    if not isinstance(message, dict):
+        return None
+    parts = []
+    current = _finite(message.get("currentTime"))
+    if current is not None:
+        parts.append("v.currentTime=%.3f;" % max(0.0, min(86400.0, current)))
+    volume = _finite(message.get("volume"))
+    if volume is not None:
+        parts.append("v.volume=%.4f;" % max(0.0, min(1.0, volume)))
+    muted = message.get("muted")
+    if isinstance(muted, bool):
+        parts.append("v.muted=%s;" % ("true" if muted else "false"))
+    play = message.get("play")
+    if isinstance(play, bool):
+        if play:
+            parts.append(
+                "var p=v.play();if(p&&p.catch){p.catch(function(){});}")
+        else:
+            parts.append("try{v.pause();}catch(e){}")
+    if not parts:
+        return None
+    return (
+        "(function(){var v=document.getElementById(\"jawnos-video\");"
+        "if(!v){return;}" + "".join(parts) + "})();"
+    )
 
 
 # ---- the app's own identity -------------------------------------------------

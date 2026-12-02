@@ -10,7 +10,11 @@
 #            next fragment, the stream reply and the raw binary relay, an in-place
 #            seek that keeps the run and the relay (no re-dial), a close that stops
 #            the engine, a busy engine that is left alone, a stale stream run that
-#            is replaced, and a missing engine that answers with a sentence. The
+#            is replaced, a live replan that keeps the run, relay and stream id, a
+#            replan that reports rebind (full rebuild plus a fresh stream), a
+#            replan an old engine rejects (the same fallback, no error dialog), a
+#            replan before start that only stores the rack, and a missing engine
+#            that answers with a sentence. The
 #            engine is a fake Unix socket and the sink is a fake TCP listener; no
 #            jawn-video binary is required.
 
@@ -245,6 +249,9 @@ sub start_engine {
 
 		my $mode = $opt{'mode'} // 'fresh';
 		my $port = $opt{'port'} // 1;
+		# A live replan applied in place (`live`), one that needs a restart
+		# (`rebind`), or an engine too old to know the action (anything else).
+		my $replan = $opt{'replan'} // 'unsupported';
 		my $running = ($mode eq 'busy' || $mode eq 'stale') ? 1 : 0;
 
 		while (1) {
@@ -276,6 +283,11 @@ sub start_engine {
 			elsif ($action eq 'clock') { $reply = { ok => 1 } }
 			elsif ($action eq 'start') { $running = 1; $reply = { ok => 1, running => 1 } }
 			elsif ($action eq 'stop')  { $running = 0; $reply = { ok => 1, running => 0 } }
+			elsif ($action eq 'replan') {
+				if ($replan eq 'live') { $reply = { ok => 1, rebind => 0, running => 1 } }
+				elsif ($replan eq 'rebind') { $reply = { ok => 1, rebind => 1 } }
+				else { $reply = { ok => 0, error => 'unknown action' } }
+			}
 			else { $reply = { ok => 0, error => 'unknown action' } }
 
 			print {$client} encode_json($reply), "\n";
@@ -613,6 +625,192 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		"the start's inserts override the hello's");
 	is_deeply($plan->{'plan'}{'geometry'}, { ops => [ { kind => 'fit' } ] },
 		'a geometry the start omits is kept from the hello');
+
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+	$c->{'handlers'}{'finish'}->($c);
+}
+
+# --- a live replan keeps the run, relay and stream id ------------------------
+# A replan while the run is up asks the engine to change the effect chain in
+# place. When it answers rebind 0 the browser keeps its MediaSource: no stop, no
+# plan, no seek, no start, and no new `stream` frame.
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port, replan => 'live');
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, hello_json());
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the run starts and announces its stream');
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+
+	my $streams_before = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	my $actions_before = scalar(engine_actions($log));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'replan',
+		inserts  => [ { name => 'sepia' } ],
+		geometry => { ops => [ { kind => 'fit' } ] },
+	}));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'replanned' } sent_texts($c));
+	}), 'a live replan answers with a replanned frame');
+	my ($replanned) = grep { ($_->{'type'} // '') eq 'replanned' } sent_texts($c);
+	is($replanned->{'rebind'}, 0, 'it reports no rebind');
+
+	my @all = engine_actions($log);
+	my @after = @all[$actions_before .. $#all];
+	is($after[0] // '', 'replan', 'the engine gets one replan command');
+	ok(!scalar(grep { $_ eq 'stop' || $_ eq 'plan' || $_ eq 'seek' || $_ eq 'start' } @after),
+		'with no stop, plan, seek or start');
+	my ($replan_req) = grep { ($_->{'action'} // '') eq 'replan' } engine_requests($log);
+	is_deeply($replan_req->{'plan'}{'inserts'}, [ { name => 'sepia' } ],
+		'the replan forwards the new rack');
+	is_deeply($replan_req->{'plan'}{'geometry'}, { ops => [ { kind => 'fit' } ] },
+		'and the geometry');
+	is(scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)), $streams_before,
+		'and no new stream frame: the browser keeps its MediaSource');
+	if ($conn) {
+		my $before = scalar(sent_binaries($c));
+		print {$conn} "fmp4-after-replan";
+		ok(pump_until(sub { scalar(sent_binaries($c)) > $before }),
+			'the same relay still carries bytes after a live replan');
+	}
+
+	$c->{'handlers'}{'finish'}->($c);
+}
+
+# --- a replan that reports rebind rebuilds the stream -----------------------
+# The output size changed, so the engine cannot keep the encoder: the route
+# takes the full stop / plan / seek / start and announces a fresh `stream`.
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port, replan => 'rebind');
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, hello_json());
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the first run announces its stream');
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+
+	my $streams_before = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	my $actions_before = scalar(engine_actions($log));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'replan',
+		inserts  => [ { name => 'sepia' } ],
+		geometry => { ops => [ { kind => 'resize', width => 640, height => 360 } ] },
+	}));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)) > $streams_before;
+	}), 'a rebind announces a fresh stream for a new MediaSource');
+
+	my @all = engine_actions($log);
+	my @after = @all[$actions_before .. $#all];
+	is($after[0] // '', 'replan', 'the engine is asked to replan first');
+	ok(scalar(grep { $_ eq 'stop' } @after), 'then the run is stopped');
+	ok(scalar(grep { $_ eq 'plan' } @after), 're-planned');
+	ok(scalar(grep { $_ eq 'seek' } @after), 'and seeked');
+	ok(scalar(grep { $_ eq 'start' } @after), 'and started again');
+
+	my ($replan_req) = grep { ($_->{'action'} // '') eq 'replan' } engine_requests($log);
+	is_deeply($replan_req->{'plan'}{'inserts'}, [ { name => 'sepia' } ],
+		'the replan forwarded the merged rack');
+	my @plans = grep { ($_->{'action'} // '') eq 'plan' } engine_requests($log);
+	is_deeply($plans[-1]{'plan'}{'inserts'}, [ { name => 'sepia' } ],
+		'and the fallback plan carries it too');
+
+	my $conn2 = accept_stream($listener);
+	if ($conn2) { binmode $conn2; $conn2->autoflush(1); }
+	$c->{'handlers'}{'finish'}->($c);
+}
+
+# --- an engine without replan falls back, without an error dialog ----------
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	# No replan option: the fake engine answers `unknown action`, as an older
+	# binary would.
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, hello_json());
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the first run announces its stream');
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+
+	my $streams_before = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	my $actions_before = scalar(engine_actions($log));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'replan',
+		inserts => [ { name => 'sepia' } ],
+	}));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)) > $streams_before;
+	}), 'an unsupported replan rebuilds and announces a fresh stream');
+
+	my @all = engine_actions($log);
+	my @after = @all[$actions_before .. $#all];
+	is($after[0] // '', 'replan', 'the engine still gets the replan attempt');
+	ok(scalar(grep { $_ eq 'stop' } @after), 'then the fallback stops the run');
+	ok(scalar(grep { $_ eq 'plan' } @after), 're-plans');
+	ok(scalar(grep { $_ eq 'start' } @after), 'and starts it');
+	ok(!scalar(grep { ($_->{'type'} // '') eq 'error' } sent_texts($c)),
+		'the engine error is never shown as a dialog');
+	ok(!$c->{'finished'}, 'and the browser keeps the socket');
+
+	my $conn2 = accept_stream($listener);
+	if ($conn2) { binmode $conn2; $conn2->autoflush(1); }
+	$c->{'handlers'}{'finish'}->($c);
+}
+
+# --- a replan before start only updates the stored rack --------------------
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port, replan => 'live');
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, hello_json());
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'replan',
+		inserts => [ { name => 'sepia' } ],
+	}));
+	my ($replanned) = grep { ($_->{'type'} // '') eq 'replanned' } sent_texts($c);
+	ok($replanned, 'a replan before start answers replanned');
+	is($replanned->{'rebind'}, 0, 'with no rebind');
+	is(scalar engine_actions($log), 0, 'and it never touches the engine');
+
+	# The merged rack is what the next start plans.
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the next start announces its stream');
+	my ($plan) = grep { ($_->{'action'} // '') eq 'plan' } engine_requests($log);
+	is_deeply($plan->{'plan'}{'inserts'}, [ { name => 'sepia' } ],
+		'and plans the rack the pre-start replan stored');
 
 	my $conn = accept_stream($listener);
 	if ($conn) { binmode $conn; $conn->autoflush(1); }

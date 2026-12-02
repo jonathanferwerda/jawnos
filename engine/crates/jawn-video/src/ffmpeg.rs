@@ -313,23 +313,10 @@ struct Spawned {
 /// argument list and the pipe setup cannot drift between them. A zero start
 /// leaves `-ss` off entirely, keeping the first-spawn command unchanged.
 fn spawn_ffmpeg(path: &Path, start_seconds: f64) -> Result<Spawned, SourceError> {
+    let arguments = decode_arguments(path, start_seconds, crate::hwaccel::decode_enabled());
     let mut command = Command::new("ffmpeg");
     command
-        .arg("-nostdin")
-        .arg("-hide_banner")
-        .arg("-loglevel")
-        .arg("error");
-    if start_seconds > 0.0 {
-        command.arg("-ss").arg(format!("{start_seconds}"));
-    }
-    command
-        .arg("-i")
-        .arg(path)
-        .arg("-f")
-        .arg("rawvideo")
-        .arg("-pix_fmt")
-        .arg("rgba")
-        .arg("-")
+        .args(&arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -366,6 +353,38 @@ fn spawn_ffmpeg(path: &Path, start_seconds: f64) -> Result<Spawned, SourceError>
         stderr_reader,
         stderr_tail,
     })
+}
+
+/// The ffmpeg argument list that decodes `path` to raw RGBA on stdout.
+///
+/// Pure so a test can pin the decode contract without spawning a process. The
+/// list is the first-spawn shape unchanged; when `hw` is set it inserts
+/// `-hwaccel auto` just before `-i`, letting ffmpeg use a hardware decoder when
+/// the box has one and silently fall back to software when it does not. A zero
+/// start leaves `-ss` off, so the list stays byte-identical to the old one when
+/// hardware is disabled.
+fn decode_arguments(path: &Path, start_seconds: f64, hw: bool) -> Vec<String> {
+    let mut args: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error"]
+        .iter()
+        .map(|part| part.to_string())
+        .collect();
+    if start_seconds > 0.0 {
+        args.push("-ss".to_string());
+        args.push(format!("{start_seconds}"));
+    }
+    // `-hwaccel` is an input option, so it must sit before `-i`.
+    if hw {
+        args.push("-hwaccel".to_string());
+        args.push("auto".to_string());
+    }
+    args.push("-i".to_string());
+    args.push(path.to_string_lossy().into_owned());
+    args.extend(
+        ["-f", "rawvideo", "-pix_fmt", "rgba", "-"]
+            .iter()
+            .map(|part| part.to_string()),
+    );
+    args
 }
 
 /// Append a non-empty stderr tail to an error message.
@@ -702,5 +721,47 @@ mod tests {
             "pts {} is not near 1 s",
             frame.pts()
         );
+    }
+
+    #[test]
+    fn decode_arguments_add_hwaccel_auto_only_when_hardware_is_on() {
+        let path = Path::new("/tmp/movie.mp4");
+        let software = decode_arguments(path, 0.0, false);
+        assert!(
+            !software.contains(&"-hwaccel".to_string()),
+            "software decode has no hwaccel flag: {software:?}"
+        );
+        // The first-spawn list is otherwise unchanged: raw RGBA on stdout.
+        assert_eq!(software[0], "-nostdin");
+        assert_eq!(software.last().map(String::as_str), Some("-"));
+        let input = software
+            .iter()
+            .position(|a| a == "-i")
+            .expect("an input flag");
+        assert_eq!(software[input + 1], "/tmp/movie.mp4");
+
+        let hardware = decode_arguments(path, 0.0, true);
+        let hwaccel = hardware
+            .iter()
+            .position(|a| a == "-hwaccel")
+            .expect("a hwaccel flag");
+        assert_eq!(hardware[hwaccel + 1], "auto");
+        let input = hardware
+            .iter()
+            .position(|a| a == "-i")
+            .expect("an input flag");
+        assert!(hwaccel < input, "-hwaccel must precede its input");
+    }
+
+    #[test]
+    fn decode_arguments_keep_the_seek_before_the_input() {
+        let path = Path::new("/tmp/movie.mp4");
+        let args = decode_arguments(path, 2.5, true);
+        let seek = args.iter().position(|a| a == "-ss").expect("a seek flag");
+        assert_eq!(args[seek + 1], "2.5");
+        let input = args.iter().position(|a| a == "-i").expect("an input flag");
+        assert!(seek < input, "-ss must precede its input");
+        // With no seek, the flag is absent, exactly as the old list was.
+        assert!(!decode_arguments(path, 0.0, false).contains(&"-ss".to_string()));
     }
 }

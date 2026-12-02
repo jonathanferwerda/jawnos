@@ -49,8 +49,8 @@ like($js, qr/name: 'brightness', bypass: 0, controls: \{ level: v\.brightness\.l
 	'the brightness pedal maps to the engine');
 like($js, qr/controls: \{ amount: v\.contrast\.amount, pivot: 128 \}/,
 	'the contrast pedal maps to the engine');
-like($js, qr/if \(inserts\.length\) \{ plan\.inserts = inserts; \}/,
-	'the inserts ride the plan only when non-empty');
+like($js, qr/return \{ inserts: inserts, geometry: \{ ops: geometry \} \};/,
+	'the inserts ride the plan, and an empty rack clears the old chain');
 like($js, qr/function musicVideoEngineReplan\(\)/, 'the engine re-plan helper is defined');
 like($js, qr/musicVideoEnhanceApply\(\);\s*\n\tmusicVideoSave\(\);[\s\S]*?musicVideoEngineReplan\(\);/,
 	'a preset change re-plans the engine');

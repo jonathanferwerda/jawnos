@@ -38,6 +38,7 @@ mod ffmpeg;
 mod geometry;
 #[cfg(feature = "gst")]
 mod gst;
+mod hwaccel;
 #[cfg(feature = "serve")]
 mod mixer;
 mod overlay;
@@ -55,16 +56,18 @@ pub use geometry::{
 };
 #[cfg(feature = "gst")]
 pub use gst::GstSource;
+pub use hwaccel::HwEncoder;
 pub use overlay::{Overlay, OverlayError, OverlayImage, MAX_OVERLAY_BYTES, MAX_OVERLAY_DIMENSION};
 pub use plan::{
     is_known_effect, ControlChange, DroppedEffect, Insert, PlanProblem, PlanRepair, VideoPlan,
     BRIGHTNESS_MAX, BRIGHTNESS_MIN, SUPPORTED_EFFECTS,
 };
 pub use sink::{
-    encode_png, record_arguments, record_codec_for_path, stream_arguments, BroadcastFormat,
-    BroadcastSink, PngFileSink, PreviewHeader, PreviewSink, RecordCodec, RecordConfig, RecordSink,
-    Sink, SinkError, StreamAudio, StreamFormat, StreamSink, BROADCAST_MAX_CLIENTS,
-    DEFAULT_RECORD_CRF, MAX_RECORD_CRF, PREVIEW_HEADER_LEN, PREVIEW_MAGIC, PREVIEW_VERSION,
+    encode_png, record_arguments, record_codec_for_path, stream_arguments,
+    stream_arguments_with_encoder, BroadcastFormat, BroadcastSink, PngFileSink, PreviewHeader,
+    PreviewSink, RecordCodec, RecordConfig, RecordSink, Sink, SinkError, StreamAudio, StreamFormat,
+    StreamSink, BROADCAST_MAX_CLIENTS, DEFAULT_RECORD_CRF, MAX_RECORD_CRF, PREVIEW_HEADER_LEN,
+    PREVIEW_MAGIC, PREVIEW_VERSION,
 };
 pub use source::{FrameRate, Source, SourceError, SourceInfo, TestPattern, TestPatternSource};
 pub use timeline::{TimelineOp, TimelinePlan, TimelineStage, WipeDirection};

@@ -26,6 +26,7 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::hwaccel::{self, HwEncoder};
 use crate::source::FrameRate;
 use crate::{Frame, PixelFormat, BYTES_PER_PIXEL};
 
@@ -1146,7 +1147,10 @@ const STREAM_FRAGMENT_MILLIS: u128 = 150;
 
 /// The whole-number frame rate used by `-r`, and the GOP used by `-g` and
 /// `-keyint_min`: the frame count nearest `STREAM_GOP_MILLIS`, at least one.
-fn stream_rate(fps: FrameRate) -> (String, u32) {
+///
+/// Crate-visible so the [`hwaccel`] encode probe can reproduce the live `-g`
+/// value and prove the real option list works, not an approximation of it.
+pub(crate) fn stream_rate(fps: FrameRate) -> (String, u32) {
     let rate = format!("{}/{}", fps.numerator, fps.denominator);
     let numerator = u128::from(fps.numerator) * STREAM_GOP_MILLIS;
     let denominator = u128::from(fps.denominator) * 1000;
@@ -1179,12 +1183,195 @@ pub struct StreamAudio {
 /// Opus in WebM); a file with no audio track, or no `audio` at all, stays
 /// video-only. The container's media timeline starts at zero; the browser
 /// shifts it to the song position with its `SourceBuffer.timestampOffset`.
+///
+/// This is the software path: it always asks for `libx264`/`libvpx-vp9`. The
+/// sink chooses an encoder from [`hwaccel`] and calls
+/// [`stream_arguments_with_encoder`]; keeping this entry point means every
+/// caller and test that pins the software contract keeps working unchanged.
 pub fn stream_arguments(
     format: StreamFormat,
     width: u32,
     height: u32,
     fps: FrameRate,
     audio: Option<&StreamAudio>,
+) -> Result<Vec<String>, SinkError> {
+    stream_arguments_with_encoder(format, width, height, fps, audio, HwEncoder::Software)
+}
+
+/// True when the live stream must run the `scale=-2:720` filter.
+///
+/// A frame already at or below the cap with even width and height needs no
+/// swscale pass: the encoder accepts it directly. An odd dimension still
+/// scales, because yuv420p needs both even, and anything over the cap scales
+/// down. Skipping the pass is the whole reason to check: `scale=-2:720` on a
+/// small preview upscales it to the cap for nothing.
+fn stream_needs_scale(width: u32, height: u32) -> bool {
+    height > STREAM_MAX_HEIGHT || width % 2 != 0 || height % 2 != 0
+}
+
+/// The scale filter, when [`stream_needs_scale`] says one is needed.
+fn stream_scale_filter(width: u32, height: u32) -> Option<String> {
+    stream_needs_scale(width, height).then(|| format!("scale=-2:{STREAM_MAX_HEIGHT}"))
+}
+
+/// The codec, filter and rate options an H.264 encoder accepts.
+///
+/// One builder feeds both the live stream and the [`hwaccel`] one-frame probe,
+/// so a probe can only pass when the exact argument list the live stream will
+/// use also works. It carries the scale filter (when the shape needs one), the
+/// encoder-specific pixel conversion, the codec and its quality/bitrate
+/// options, and the `-g`/`-maxrate`/`-bufsize` window every H.264 encoder here
+/// accepts. `-keyint_min` and `-sc_threshold` are libx264-only and stay on the
+/// software path, because hardware encoders reject options they do not list.
+///
+/// Muxer options (`-frag_duration`, `-movflags`) are deliberately absent: the
+/// probe writes to `-f null`, which has no such options, and they never reach
+/// an encoder.
+pub(crate) fn h264_encoder_options(
+    encoder: HwEncoder,
+    width: u32,
+    height: u32,
+    gop: &str,
+) -> Vec<String> {
+    let strings =
+        |parts: &[&str]| -> Vec<String> { parts.iter().map(|part| part.to_string()).collect() };
+    let scale = stream_scale_filter(width, height);
+    let mut options = Vec::new();
+    match encoder {
+        HwEncoder::Software => {
+            if let Some(scale) = &scale {
+                options.extend(strings(&["-vf", scale.as_str()]));
+            }
+            // The software list keeps its own order (and its libx264-only
+            // options) so the emitted arguments stay byte-for-byte unchanged.
+            options.extend(strings(&[
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-tune",
+                "zerolatency",
+                "-profile:v",
+                "baseline",
+                "-level",
+                "3.1",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                gop,
+                "-keyint_min",
+                gop,
+                "-sc_threshold",
+                "0",
+                "-crf",
+                "23",
+                "-maxrate",
+                "5M",
+                "-bufsize",
+                "10M",
+            ]));
+            return options;
+        }
+        HwEncoder::Vaapi => {
+            // Upload the pictures to the render node; the scale (when needed)
+            // runs on the CPU first, then nv12 is uploaded.
+            let mut filter = String::new();
+            if let Some(scale) = &scale {
+                filter.push_str(scale);
+                filter.push(',');
+            }
+            filter.push_str("format=nv12,hwupload");
+            options.extend(strings(&[
+                "-vaapi_device",
+                hwaccel::vaapi_device(),
+                "-vf",
+                filter.as_str(),
+                "-c:v",
+                "h264_vaapi",
+                "-qp",
+                "23",
+            ]));
+        }
+        HwEncoder::Qsv => {
+            // Quick Sync takes nv12 and does the upload itself; no explicit
+            // `-vaapi_device` is passed.
+            let mut filter = String::new();
+            if let Some(scale) = &scale {
+                filter.push_str(scale);
+                filter.push(',');
+            }
+            filter.push_str("format=nv12");
+            options.extend(strings(&[
+                "-vf",
+                filter.as_str(),
+                "-c:v",
+                "h264_qsv",
+                "-preset",
+                "veryfast",
+                "-global_quality",
+                "23",
+            ]));
+        }
+        HwEncoder::Nvenc => {
+            // NVENC converts the input itself, so only a needed scale filter is
+            // added.
+            if let Some(scale) = &scale {
+                options.extend(strings(&["-vf", scale.as_str()]));
+            }
+            options.extend(strings(&[
+                "-c:v",
+                "h264_nvenc",
+                "-preset",
+                "p4",
+                "-tune",
+                "ll",
+                "-rc",
+                "vbr",
+                "-cq",
+                "23",
+                "-b:v",
+                "5M",
+            ]));
+        }
+    }
+    // Every hardware H.264 encoder accepts the GOP and the bitrate window.
+    options.extend(strings(&["-g", gop, "-maxrate", "5M", "-bufsize", "10M"]));
+    options
+}
+
+/// The MP4 muxer flags that make the live stream fragmented and low-latency.
+///
+/// Kept apart from [`h264_encoder_options`] because these are output options,
+/// not encoder options: the one-frame probe writes to `-f null` and cannot
+/// take them.
+fn h264_muxer_arguments(fragment: &str) -> Vec<String> {
+    [
+        "-frag_duration",
+        fragment,
+        "-movflags",
+        "frag_keyframe+empty_moov+default_base_moof",
+    ]
+    .iter()
+    .map(|part| part.to_string())
+    .collect()
+}
+
+/// The ffmpeg argument list for one live stream with a chosen encoder.
+///
+/// `encoder` only affects H.264 in fragmented MP4: a WebM stream is always VP9
+/// (`libvpx-vp9`), because none of the hardware H.264 encoders can fill a WebM
+/// container, so the choice is ignored there. Every H.264 encoder keeps the same
+/// GOP, fragment cadence, bitrate cap, 720p cap and frame-rate contract; only
+/// the codec flags and the filter chain that feeds it differ. Hardware encoders
+/// do not get `-profile:v baseline` because drivers disagree on which profiles
+/// they accept.
+pub fn stream_arguments_with_encoder(
+    format: StreamFormat,
+    width: u32,
+    height: u32,
+    fps: FrameRate,
+    audio: Option<&StreamAudio>,
+    encoder: HwEncoder,
 ) -> Result<Vec<String>, SinkError> {
     if width == 0 || height == 0 {
         return Err(SinkError::InvalidFrame(
@@ -1195,9 +1382,10 @@ pub fn stream_arguments(
     let (rate, gop) = stream_rate(fps);
     let gop = gop.to_string();
     let fragment = (STREAM_FRAGMENT_MILLIS * 1000).to_string();
-    let scale = format!("scale=-2:{STREAM_MAX_HEIGHT}");
+    let scale = stream_scale_filter(width, height);
 
-    let strings = |parts: &[&str]| -> Vec<String> { parts.iter().map(|part| part.to_string()).collect() };
+    let strings =
+        |parts: &[&str]| -> Vec<String> { parts.iter().map(|part| part.to_string()).collect() };
     let mut args = strings(&[
         "-nostdin",
         "-hide_banner",
@@ -1237,7 +1425,6 @@ pub fn stream_arguments(
         }
         None => args.push("-an".to_string()),
     }
-    args.extend(strings(&["-vf", scale.as_str()]));
 
     // 128 kbit/s is transparent enough for a music stream and small enough not
     // to lift the 5 Mbit/s video cap's tail.
@@ -1249,40 +1436,20 @@ pub fn stream_arguments(
 
     match format {
         StreamFormat::Fmp4 => {
-            args.extend(strings(&[
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-tune",
-                "zerolatency",
-                "-profile:v",
-                "baseline",
-                "-level",
-                "3.1",
-                "-pix_fmt",
-                "yuv420p",
-                "-g",
-                gop.as_str(),
-                "-keyint_min",
-                gop.as_str(),
-                "-sc_threshold",
-                "0",
-                "-crf",
-                "23",
-                "-maxrate",
-                "5M",
-                "-bufsize",
-                "10M",
-                "-frag_duration",
-                fragment.as_str(),
-                "-movflags",
-                "frag_keyframe+empty_moov+default_base_moof",
-            ]));
+            // The same builder the encode probe runs, so a probe that passed
+            // means this exact option list is what the live stream will send.
+            args.extend(h264_encoder_options(encoder, width, height, &gop));
+            // Fragment cadence and muxer flags are output options; the probe
+            // writes to `-f null`, so they stay outside the encoder options.
+            args.extend(h264_muxer_arguments(&fragment));
             audio_codec(&mut args, "aac");
             args.extend(strings(&["-f", "mp4", "pipe:1"]));
         }
         StreamFormat::Webm => {
+            // VP9 only; the encoder choice does not apply to WebM.
+            if let Some(scale) = &scale {
+                args.extend(strings(&["-vf", scale.as_str()]));
+            }
             args.extend(strings(&[
                 "-c:v",
                 "libvpx-vp9",
@@ -1316,6 +1483,9 @@ struct StreamEncoder {
     reader: Option<JoinHandle<()>>,
     width: u32,
     height: u32,
+    /// The encoder this process was spawned with, so a mid-stream write failure
+    /// can be attributed to hardware (and latched to software) or software.
+    encoder: HwEncoder,
 }
 
 impl StreamEncoder {
@@ -1325,8 +1495,9 @@ impl StreamEncoder {
         height: u32,
         fps: FrameRate,
         audio: Option<&StreamAudio>,
+        encoder: HwEncoder,
     ) -> Result<Self, SinkError> {
-        let arguments = stream_arguments(format, width, height, fps, audio)?;
+        let arguments = stream_arguments_with_encoder(format, width, height, fps, audio, encoder)?;
         let mut child = Command::new("ffmpeg")
             .args(&arguments)
             .stdin(Stdio::piped())
@@ -1359,6 +1530,7 @@ impl StreamEncoder {
             reader: Some(reader),
             width,
             height,
+            encoder,
         })
     }
 
@@ -1547,7 +1719,30 @@ impl StreamSink {
             path: path.clone(),
             start_seconds: self.audio_start_seconds,
         });
-        StreamEncoder::spawn(self.format, self.width, self.height, self.fps, audio.as_ref())
+        // Detection is cached process-wide, so the capability probe runs at
+        // most once — on this first spawn — and a seek or reconnect reuses it.
+        // A mid-stream hardware failure sets a latch that `selected_encoder`
+        // consults on every call, so the next spawn here chooses software.
+        let encoder = hwaccel::selected_encoder();
+        match StreamEncoder::spawn(
+            self.format,
+            self.width,
+            self.height,
+            self.fps,
+            audio.as_ref(),
+            encoder,
+        ) {
+            Ok(spawned) => Ok(spawned),
+            Err(error) => {
+                // A hardware encoder that cannot even start is a runtime
+                // failure the one-frame probe missed; latch software for later
+                // spawns.
+                if encoder.is_hardware() {
+                    hwaccel::note_hardware_failure();
+                }
+                Err(error)
+            }
+        }
     }
 
     /// Keep the viewer and the bound listener, replace only the encoder.
@@ -1642,12 +1837,21 @@ impl Sink for StreamSink {
                 }
             }
         }
-        let write_failed = self
+        let (was_hardware, write_failed) = self
             .encoder
             .as_mut()
-            .map(|encoder| encoder.write(frame).is_err())
-            .unwrap_or(false);
+            .map(|encoder| (encoder.encoder.is_hardware(), encoder.write(frame).is_err()))
+            .unwrap_or((false, false));
         if write_failed {
+            if was_hardware {
+                // The hardware encoder's write pipe broke after the probe
+                // passed. Latch software so the next spawn (a reconnect or a
+                // seek) is safe. This run still drops the viewer on purpose: a
+                // mid-stream swap would splice a second `ftyp`/`moov` into a
+                // MediaSource that already accepted the first, and MSE rejects
+                // a second initialization segment on the same SourceBuffer.
+                hwaccel::note_hardware_failure();
+            }
             self.drop_client();
             return Ok(());
         }
@@ -2770,6 +2974,162 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn a_frame_at_or_below_the_cap_with_even_sides_is_not_rescaled() {
+        // 720p and smaller even frames are encoded as-is; an odd side or a
+        // frame over the cap still gets the scale filter, because yuv420p
+        // needs even sides and the cap must be enforced.
+        let small = stream_arguments(StreamFormat::Fmp4, 640, 360, FrameRate::hz(30), None)
+            .expect("small fmp4 arguments");
+        assert!(
+            !small.contains(&"-vf".to_string()),
+            "no swscale below the cap: {small:?}"
+        );
+
+        let at_cap = stream_arguments(StreamFormat::Fmp4, 1280, 720, FrameRate::hz(30), None)
+            .expect("720p arguments");
+        assert!(
+            !at_cap.contains(&"-vf".to_string()),
+            "720p needs no rescale"
+        );
+
+        let odd = stream_arguments(StreamFormat::Fmp4, 641, 360, FrameRate::hz(30), None)
+            .expect("odd arguments");
+        let filter = odd.iter().position(|a| a == "-vf").expect("a scale filter");
+        assert_eq!(odd[filter + 1], "scale=-2:720");
+
+        let tall = stream_arguments(StreamFormat::Fmp4, 1280, 1080, FrameRate::hz(30), None)
+            .expect("tall arguments");
+        let filter = tall
+            .iter()
+            .position(|a| a == "-vf")
+            .expect("a scale filter");
+        assert_eq!(tall[filter + 1], "scale=-2:720", "1080p is capped to 720");
+    }
+
+    #[test]
+    fn hardware_encoders_swap_the_codec_and_keep_the_container_contract() {
+        let fps = FrameRate::hz(30);
+        let software = stream_arguments(StreamFormat::Fmp4, 1280, 1080, fps, None)
+            .expect("software arguments");
+        assert!(software.contains(&"libx264".to_string()));
+        assert!(
+            software.contains(&"baseline".to_string()),
+            "software keeps baseline"
+        );
+        assert!(software.contains(&"-sc_threshold".to_string()));
+
+        // VA-API: upload to the render node, encode with h264_vaapi at -qp 23.
+        let vaapi = stream_arguments_with_encoder(
+            StreamFormat::Fmp4,
+            1280,
+            1080,
+            fps,
+            None,
+            HwEncoder::Vaapi,
+        )
+        .expect("vaapi arguments");
+        let device = vaapi
+            .iter()
+            .position(|a| a == "-vaapi_device")
+            .expect("a device flag");
+        assert_eq!(vaapi[device + 1], "/dev/dri/renderD128");
+        let filter = vaapi
+            .iter()
+            .position(|a| a == "-vf")
+            .expect("a filter flag");
+        assert_eq!(
+            vaapi[filter + 1],
+            "scale=-2:720,format=nv12,hwupload",
+            "a tall frame is scaled before upload"
+        );
+        assert!(vaapi.contains(&"h264_vaapi".to_string()));
+        let qp = vaapi.iter().position(|a| a == "-qp").expect("a qp flag");
+        assert_eq!(vaapi[qp + 1], "23");
+        assert!(
+            !vaapi.contains(&"baseline".to_string()),
+            "no forced profile on hardware"
+        );
+        assert!(
+            !vaapi.contains(&"-sc_threshold".to_string()),
+            "libx264-only option is omitted"
+        );
+
+        // QSV: nv12 in, h264_qsv with global quality 23.
+        let qsv =
+            stream_arguments_with_encoder(StreamFormat::Fmp4, 640, 360, fps, None, HwEncoder::Qsv)
+                .expect("qsv arguments");
+        let filter = qsv.iter().position(|a| a == "-vf").expect("a filter flag");
+        assert_eq!(qsv[filter + 1], "format=nv12", "no scale below the cap");
+        assert!(qsv.contains(&"h264_qsv".to_string()));
+        let quality = qsv
+            .iter()
+            .position(|a| a == "-global_quality")
+            .expect("a quality flag");
+        assert_eq!(qsv[quality + 1], "23");
+
+        // NVENC: p4/ll/vbr/cq 23 with a 5 Mbit/s target and no filter at 720p.
+        let nvenc = stream_arguments_with_encoder(
+            StreamFormat::Fmp4,
+            1280,
+            720,
+            fps,
+            None,
+            HwEncoder::Nvenc,
+        )
+        .expect("nvenc arguments");
+        assert!(nvenc.contains(&"h264_nvenc".to_string()));
+        assert!(
+            !nvenc.contains(&"-vf".to_string()),
+            "NVENC converts on its own at 720p"
+        );
+        let preset = nvenc
+            .iter()
+            .position(|a| a == "-preset")
+            .expect("a preset flag");
+        assert_eq!(nvenc[preset + 1], "p4");
+        let tune = nvenc
+            .iter()
+            .position(|a| a == "-tune")
+            .expect("a tune flag");
+        assert_eq!(nvenc[tune + 1], "ll");
+        let rc = nvenc.iter().position(|a| a == "-rc").expect("an rc flag");
+        assert_eq!(nvenc[rc + 1], "vbr");
+        let cq = nvenc.iter().position(|a| a == "-cq").expect("a cq flag");
+        assert_eq!(nvenc[cq + 1], "23");
+
+        // Every hardware encoder keeps the GOP, cap and fragment cadence.
+        for args in [&vaapi, &qsv, &nvenc] {
+            assert!(args.contains(&"-g".to_string()));
+            assert!(args.contains(&"-maxrate".to_string()));
+            assert!(args.contains(&"5M".to_string()));
+            assert!(args.contains(&"-bufsize".to_string()));
+            assert!(args.contains(&"-frag_duration".to_string()));
+            assert!(args.contains(&"frag_keyframe+empty_moov+default_base_moof".to_string()));
+            assert_eq!(args[args.len() - 3..].to_vec(), vec!["-f", "mp4", "pipe:1"]);
+        }
+    }
+
+    #[test]
+    fn a_webm_stream_stays_vp9_whatever_the_encoder_choice() {
+        let args = stream_arguments_with_encoder(
+            StreamFormat::Webm,
+            640,
+            360,
+            FrameRate::hz(30),
+            None,
+            HwEncoder::Vaapi,
+        )
+        .expect("webm arguments");
+        assert!(args.contains(&"libvpx-vp9".to_string()));
+        assert!(!args.contains(&"h264_vaapi".to_string()));
+        assert_eq!(
+            args[args.len() - 3..].to_vec(),
+            vec!["-f", "webm", "pipe:1"]
+        );
+    }
+
     #[test]
     fn the_stream_sink_reports_its_port_before_a_client() {
         let sink = StreamSink::bind(0, StreamFormat::Fmp4, 64, 48, FrameRate::hz(30), None)
@@ -3391,11 +3751,13 @@ mod tests {
         }
         assert!(sink.encoder.is_some(), "the stream spawned ffmpeg");
 
-        // The viewer is not reading: queue it past the cap so the next drain
-        // disowns it.
+        // The viewer is not reading: queue it far past the cap so the next
+        // drain disowns it. Queue well over the cap (several times) because the
+        // kernel's loopback send/receive buffers can absorb a few megabytes of a
+        // small frame before userspace sees backpressure.
         {
             let client = sink.client.as_mut().expect("the client");
-            client.pending = vec![0u8; STREAM_MAX_PENDING_BYTES + 1];
+            client.pending = vec![0u8; STREAM_MAX_PENDING_BYTES * 4];
             client.offset = 0;
         }
         let deadline = Instant::now() + Duration::from_secs(5);

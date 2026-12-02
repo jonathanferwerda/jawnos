@@ -511,12 +511,13 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(action) => action,
         None => {
             return error_line(
-                "video needs \"action\": plan, start, stop, switch, seek, clock, overlay, record, broadcast_quality or status",
+                "video needs \"action\": plan, replan, start, stop, switch, seek, clock, overlay, record, broadcast_quality or status",
             )
         }
     };
     match action {
         "plan" => plan_command(engine, object),
+        "replan" => replan_command(engine, object),
         "start" => start_command(engine),
         "stop" => stop_command(engine),
         "switch" => switch_command(engine, object),
@@ -527,7 +528,7 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "broadcast_quality" => broadcast_quality_command(engine, object),
         "status" => status_command(engine),
         other => error_line(format_args!(
-            "unknown video action {other:?}; expected plan, start, stop, switch, seek, clock, overlay, record, broadcast_quality or status"
+            "unknown video action {other:?}; expected plan, replan, start, stop, switch, seek, clock, overlay, record, broadcast_quality or status"
         )),
     }
 }
@@ -587,6 +588,93 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "problems": problems_json(&problems),
         "repair": repair.to_string(),
         "running": engine.is_running(),
+    })
+    .to_string()
+}
+
+/// `{"cmd":"video","action":"replan","plan":{...}}`: change a run's inserts,
+/// geometry and timeline without restarting the decoder or encoder.
+///
+/// A colour or insert change is a picture-only edit. The worker rebuilds its
+/// effect chain when `pipeline_generation` moves and keeps every sink, so a
+/// replan that leaves the output size alone applies in place and the stream
+/// never gaps. A change that would resize the output cannot be applied in place:
+/// the stream sink is bound once at its size, so it is refused with
+/// [`{"ok":1,"rebind":true}`] and the caller restarts the run.
+///
+/// `source` and `sinks` in the plan are deliberately ignored — a replan never
+/// changes the program or its outputs, only what is drawn onto it.
+fn replan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
+    let Some(source) = engine.source.clone() else {
+        return error_line("no video plan is loaded; send a video plan first");
+    };
+    let plan = match object.get("plan").and_then(Value::as_object) {
+        Some(plan) => plan,
+        None => return error_line("replan needs a \"plan\" object"),
+    };
+    let mut inserts = match parse_inserts(plan) {
+        Ok(inserts) => inserts,
+        Err(message) => return error_line(message),
+    };
+    inserts.geometry = match parse_geometry(plan) {
+        Ok(geometry) => geometry,
+        Err(message) => return error_line(message),
+    };
+    inserts.timeline = match parse_timeline(plan) {
+        Ok(timeline) => timeline,
+        Err(message) => return error_line(message),
+    };
+
+    // Repair and validate exactly as `plan`: an unknown effect is dropped and a
+    // known control is clamped, and an unrepresentable geometry is refused.
+    let repair = inserts.repair();
+    let (source_width, source_height) = source.dimensions();
+    let new_dimensions = match &inserts.geometry {
+        Some(geometry) => match geometry.output_dimensions(source_width, source_height) {
+            Ok(dimensions) => dimensions,
+            Err(error) => return error_line(format_args!("geometry is invalid: {error}")),
+        },
+        None => (source_width, source_height),
+    };
+    let problems = match inserts.validate() {
+        Ok(()) => Vec::new(),
+        Err(problems) => problems,
+    };
+
+    // The current output size is the stored plan's geometry walked by dimension,
+    // or the source shape when that plan has no geometry.
+    let current_dimensions = match &engine.inserts.geometry {
+        Some(geometry) => geometry
+            .output_dimensions(source_width, source_height)
+            .unwrap_or((source_width, source_height)),
+        None => (source_width, source_height),
+    };
+    if current_dimensions != new_dimensions {
+        // A size change needs a fresh sink, so the caller must restart the run.
+        // Nothing is stored: the plan still describes the frame on screen.
+        return json!({ "ok": 1, "rebind": true }).to_string();
+    }
+
+    // Same size: apply in place. Setting the stored inserts and moving only the
+    // pipeline generation rebuilds the effect chain; `sink_generation`, `sinks`,
+    // `source` and `running` are left exactly as they were.
+    engine.inserts = inserts.clone();
+    {
+        let mut inner = lock(&engine.shared);
+        inner.video_plan = inserts.clone();
+        inner.pipeline_generation += 1;
+    }
+    let running = engine.is_running();
+    json!({
+        "ok": 1,
+        "rebind": false,
+        "running": running,
+        "inserts": engine.inserts.names(),
+        "geometry": engine.inserts.geometry_names(),
+        "timeline": engine.inserts.timeline_names(),
+        "dropped": dropped_json(&repair),
+        "clamped": clamped_json(&repair),
+        "problems": problems_json(&problems),
     })
     .to_string()
 }
@@ -2618,15 +2706,19 @@ fn run_worker(
         }
 
         if pipeline_generation != seen_pipeline {
-            let (new_pipeline, new_geometry) = {
+            let (new_pipeline, new_geometry, new_timeline) = {
                 let inner = lock(&shared);
                 (
                     inner.video_plan.pipeline(),
                     inner.video_plan.geometry.clone(),
+                    TimelineStage::new(inner.video_plan.timeline.clone().unwrap_or_default()),
                 )
             };
             pipeline = new_pipeline;
             geometry = new_geometry;
+            // A live replan can change the timeline as well as the inserts; the
+            // sinks and the decoder stay bound, so only this stage is rebuilt.
+            timeline = new_timeline;
             seen_pipeline = pipeline_generation;
         }
 
@@ -3260,6 +3352,261 @@ mod tests {
             error.contains("bytes") || error.contains("large"),
             "error explains the size: {error}"
         );
+    }
+
+
+    #[test]
+    fn a_replan_needs_a_loaded_plan() {
+        let mut engine = Engine::new();
+        let replied = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"replan","plan":{"inserts":[{"name":"grayscale"}]}}"#,
+        ));
+        assert_eq!(replied["ok"], 0, "replan reply: {replied}");
+        assert!(replied["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("no video plan is loaded"));
+    }
+
+    #[test]
+    fn a_same_size_replan_updates_the_live_pipeline_without_rebinding() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 8, "fps": 30, "frames": 600},
+                "inserts": [{"name": "brightness", "controls": {"level": 10}}],
+                "sinks": [{"kind": "preview", "port": 0}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        let started = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"start"}"#,
+        ));
+        assert_eq!(started["ok"], 1, "start reply: {started}");
+
+        // Wait for the worker to be alive and writing, so this is a genuinely
+        // live replan and not a stored-plan edit.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut frames = 0;
+        while Instant::now() < deadline {
+            let status = reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"status"}"#,
+            ));
+            frames = status["frames"].as_u64().unwrap_or(0);
+            if frames >= 1 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(frames >= 1, "the worker wrote {frames} frame(s)");
+
+        let (before_pipeline, before_sinks) = {
+            let inner = lock(&engine.shared);
+            (inner.pipeline_generation, inner.sink_generation)
+        };
+        let replan = json!({
+            "cmd": "video",
+            "action": "replan",
+            "plan": {
+                "inserts": [{"name": "grayscale"}],
+                "geometry": null,
+                "timeline": null
+            }
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &replan));
+        assert_eq!(replied["ok"], 1, "replan reply: {replied}");
+        assert_eq!(
+            replied["rebind"], false,
+            "a same-size replan applies in place"
+        );
+        assert_eq!(replied["running"], true);
+        assert_eq!(replied["inserts"], json!(["grayscale"]));
+
+        let (after_pipeline, after_sinks) = {
+            let inner = lock(&engine.shared);
+            (inner.pipeline_generation, inner.sink_generation)
+        };
+        assert_eq!(
+            after_pipeline,
+            before_pipeline + 1,
+            "the pipeline generation moves"
+        );
+        assert_eq!(after_sinks, before_sinks, "the sinks are not rebound");
+        let live_names = {
+            let inner = lock(&engine.shared);
+            inner
+                .video_plan
+                .names()
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            live_names,
+            vec!["grayscale".to_string()],
+            "the live plan changed"
+        );
+
+        let stopped = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"stop"}"#,
+        ));
+        assert_eq!(stopped["ok"], 1);
+    }
+
+    #[test]
+    fn a_replan_that_changes_output_dimensions_reports_rebind_and_does_not_apply() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 16, "height": 16, "fps": 30, "frames": 1},
+                "inserts": [{"name": "grayscale"}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        let (before_pipeline, before_sinks) = {
+            let inner = lock(&engine.shared);
+            (inner.pipeline_generation, inner.sink_generation)
+        };
+
+        let replan = json!({
+            "cmd": "video",
+            "action": "replan",
+            "plan": {
+                "inserts": [{"name": "blur"}],
+                "geometry": {"ops": [
+                    {"name": "scale", "controls": {"width": 8, "height": 8, "mode": "stretch"}}
+                ]}
+            }
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &replan));
+        assert_eq!(replied["ok"], 1, "replan reply: {replied}");
+        assert_eq!(replied["rebind"], true, "a size change needs a fresh sink");
+        assert!(replied.get("running").is_none(), "nothing was applied");
+
+        // The stored plan still describes the frame that is on screen.
+        assert_eq!(engine.inserts.names(), vec!["grayscale"]);
+        assert!(engine.inserts.geometry.is_none());
+        let (after_pipeline, after_sinks) = {
+            let inner = lock(&engine.shared);
+            (inner.pipeline_generation, inner.sink_generation)
+        };
+        assert_eq!(
+            after_pipeline, before_pipeline,
+            "the pipeline generation is untouched"
+        );
+        assert_eq!(after_sinks, before_sinks);
+    }
+
+    #[test]
+    fn a_live_replan_changes_the_status_names() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 8, "fps": 30, "frames": 600},
+                "inserts": [{"name": "brightness", "controls": {"level": 10}}],
+                "sinks": [{"kind": "preview", "port": 0}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"start"}"#
+            ))["ok"],
+            1
+        );
+
+        let replan = json!({
+            "cmd": "video",
+            "action": "replan",
+            "plan": {
+                "inserts": [{"name": "grayscale"}],
+                "timeline": {"ops": [{"name": "freeze", "controls": {"frames": 2}}]}
+            }
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &replan));
+        assert_eq!(replied["ok"], 1, "replan reply: {replied}");
+        assert_eq!(replied["rebind"], false);
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["inserts"], json!(["grayscale"]));
+        assert_eq!(status["timeline"], json!(["freeze"]));
+        assert_eq!(status["running"], true);
+
+        let stopped = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"stop"}"#,
+        ));
+        assert_eq!(stopped["ok"], 1);
+    }
+
+    #[test]
+    fn a_replan_repairs_and_refuses_like_a_plan() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 4, "height": 4, "fps": 30, "frames": 1},
+                "inserts": [{"name": "grayscale"}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+
+        // An unknown effect is dropped and a known control is clamped, exactly
+        // as `plan` repairs the same array.
+        let repaired = json!({
+            "cmd": "video",
+            "action": "replan",
+            "plan": {
+                "inserts": [
+                    {"name": "not_an_effect"},
+                    {"name": "blur", "controls": {"radius": 999}}
+                ]
+            }
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &repaired));
+        assert_eq!(replied["ok"], 1, "replan reply: {replied}");
+        assert_eq!(replied["rebind"], false);
+        assert_eq!(replied["inserts"], json!(["blur"]));
+        assert_eq!(replied["dropped"][0]["name"], "not_an_effect");
+        assert_eq!(replied["clamped"][0]["control"], "radius");
+        assert_eq!(replied["clamped"][0]["to"], 64);
+
+        // An unknown geometry op is refused with the same sentence as `plan`.
+        let bad_geometry = json!({
+            "cmd": "video",
+            "action": "replan",
+            "plan": {"geometry": {"ops": [{"name": "bogus"}]}}
+        })
+        .to_string();
+        let refused = reply(&handle_line(&mut engine, &bad_geometry));
+        assert_eq!(refused["ok"], 0, "geometry reply: {refused}");
+        assert!(refused["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("unknown geometry op"));
     }
 
     #[test]

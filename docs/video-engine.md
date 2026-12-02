@@ -11,6 +11,14 @@
 > not yet measured. Phase 0's numbers and backend decision are in
 > `docs/video-engine-phase0.md`.
 >
+> **2026-12-01:** a live `replan` applies an effect-rack change without restarting
+> the decoder or encoder (only an output-size change rebuilds the run), the live
+> stream selects a real hardware encoder (VA-API / QSV / NVENC) behind a cached
+> probe and decodes with `-hwaccel auto`, and Music's seek now names the intended
+> second instead of reading back a clamped live-MSE clock. The QWebEngineView
+> embed was investigated and is **not** a CPU win by itself; see
+> `docs/video-engine-embed.md`. Details in §3.2, §4.5 and §8.
+>
 > **Entry point:** this document is the design and the measurement plan. The
 > audio engine it must follow is `docs/studio-audio-roadmap.md`; the effect
 > contract it must mirror is `docs/studio-effects.md`; the separate-process
@@ -194,6 +202,21 @@ default crate never links the C library (`docs/engine-asr.md:20-38`).
 Do not require acceleration. A machine with a CPU-only path must render
 720p/24 effects and send a compressed frame; acceleration is a quality and
 headroom improvement, not a gate.
+
+**Implemented (2026-12-01).** The live stream asks a cached probe, never a guess
+(`engine/crates/jawn-video/src/hwaccel.rs`): a hardware H.264 encoder is used
+only when its device node exists, `ffmpeg -hwaccels` lists the API, and a
+one-frame test encode succeeds. `auto` (the default) tries VA-API, then QSV,
+then NVENC, and falls back to `libx264`; `JAWN_VIDEO_HWACCEL=none|vaapi|qsv|nvenc`
+overrides it. VA-API uploads through `-vaapi_device /dev/dri/renderD128` and
+`format=nv12,hwupload`, QSV uses `h264_qsv`, NVENC `h264_nvenc`; the GOP,
+720p cap, `-maxrate 5M -bufsize 10M`, fragment cadence and fMP4 flags are
+shared, while `-profile:v baseline` and the libx264-only `-keyint_min` /
+`-sc_threshold` stay on the software path. The decoder asks ffmpeg for
+`-hwaccel auto` (a software fallback on a machine with no device), and the
+stream skips `scale=-2:720` when the frame is already at or below the cap and
+even, so a small preview is not upscaled for nothing. WebM stays VP9, the MJPEG
+broadcast is unchanged, and every failure degrades to software.
 
 ### 3.3 Packaging, size and licensing
 
@@ -407,6 +430,7 @@ Keep the existing vocabulary. A future engine answers:
 
 ```json
 {"cmd":"video","action":"plan","plan":{...}}
+{"cmd":"video","action":"replan","plan":{...}}
 {"cmd":"video","action":"start"}
 {"cmd":"video","action":"stop"}
 {"cmd":"video","action":"status"}
@@ -434,6 +458,19 @@ encode failure lands in `status.recording.error` and never stops the preview.
 (`engine/src/socket.rs:1830-1850`); bypass is a parameter, not a new plan. A
 video plan that names a sink this machine cannot bind is reported `silent` and
 contributes nothing, never an error for the whole graph.
+
+`replan` is the live effect-rack edit, added 2026-12-01. It takes the same
+`inserts` / `geometry` / `timeline` shape as `plan`, ignores `source` and
+`sinks`, repairs and validates exactly as `plan` does, and never restarts the
+decoder or encoder: it moves only the pipeline generation, so the worker rebuilds
+the chain and keeps every sink and the running stream. A change that would alter
+the output size (a crop/scale/rotate that resizes) cannot be applied in place
+because the stream sink is bound once at its size; the reply is
+`{"ok":1,"rebind":true}` and the caller restarts the run with `plan`/`start`.
+An applied change answers `{"ok":1,"rebind":false, ...}`, and an engine that
+does not know the action answers `ok:0`, which every caller treats as the old
+fallback. Music uses it for the pedalboard and the enhancement preset, so a
+colour change no longer gaps the picture.
 
 ---
 
@@ -961,6 +998,38 @@ route's announce-before-seek and the absent-relay fallback. Live re-measurement
 is still owed: the parts above imply roughly 287 ms engine seek + 177 ms first
 fragment ≈ 465 ms before IPC and relay, so the 500 ms gate is plausible but not
 proven here.
+
+### Phase 2 — smoothness, seek and hardware (2026-12-01)
+
+Three fixes to the live Music picture, all gated by tests.
+
+- **A live effect change does not gap the picture.** The old client stopped and
+  restarted the engine to carry a new rack. `video replan` (engine), the
+  `replan` control on `/manager/music/video/mse`, and `musicVideoEngineReplan`
+  now update the filter chain on the same decoder, encoder and SourceBuffer. The
+  route answers `{"type":"replanned"}` and the browser leaves its media alone; a
+  same-size geometry change applies too, and a resizing one falls back to the
+  full `plan`/`seek`/`start` (whose fresh `stream` resets MSE). The client always
+  names both stages, so turning every pedal off sends `inserts: []` and clears
+  the old chain instead of leaving it on the picture. The worker also rebuilds
+  its timeline stage on a pipeline change, not only on a sink or program change.
+- **Seek names the intended second.** A live MSE overlay clamps an unbuffered
+  `currentTime` to the nearest buffered position, so reading it back after a seek
+  named the old spot and the dedup dropped the seek. `musicVideoMseSeek(target)`
+  now takes the intended second from the seek bar, the progress bar and the
+  picture gestures; the element write only feeds the immediate UI, and a single
+  engine `seek` is sent. The gesture path also stopped driving the parked
+  `#video` and now resolves `musicVideoClockEl()`.
+- **A wheel over a Music panel scrolls the panel.** `vidGestureAllowed` excludes
+  `#music_audio_panel`, `#music_remote_panel` and every `.music_cfg_drawer`, and,
+  more generally, any ancestor (below the gesture root) whose computed
+  `overflow-y` is `auto`/`scroll` and which can actually scroll. A wheel or finger
+  there belongs to the scroller, never to the volume or the scrub.
+
+The CPU side is §3.2: hardware decode/encode behind a probe, and no redundant
+upscale. The QWebEngineView question is answered in
+`docs/video-engine-embed.md`: a second view changes neither codec nor GPU process,
+so the shell now only exposes a capability hook and the embed stays off.
 
 ### Phase 3 — remote broadcast to `remote_machines`
 

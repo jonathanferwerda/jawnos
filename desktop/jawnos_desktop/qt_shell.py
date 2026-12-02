@@ -655,6 +655,29 @@ def momentum_enabled():
     return value not in ("0", "false", "no", "off")
 
 
+# The host view ships in this build but is OFF by default. The effective
+# capability is the operator's opt-in (JAWN_VIDEO_EMBED=1 read at shell start),
+# so a machine that has not asked for it keeps the in-page <video> and canEmbed
+# stays honest. See docs/video-engine-embed.md.
+VIDEO_EMBED_SUPPORTED = False
+
+
+def video_embed_enabled():
+    """The effective embed capability for this process.
+
+    ``JAWN_VIDEO_EMBED`` overrides the build floor: 1/true/yes/on turns the
+    child view on, 0/false/no/off pins it off, and an absent value keeps
+    ``VIDEO_EMBED_SUPPORTED`` (false here). Read once, when the shell starts and
+    installs the bridge, so the marker and the handler always agree.
+    """
+    value = str(os.environ.get("JAWN_VIDEO_EMBED", "")).strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    return bool(VIDEO_EMBED_SUPPORTED)
+
+
 def _webchannel_js():
     """Qt's QWebChannel JavaScript, read from the resource the library ships."""
     try:
@@ -1477,6 +1500,11 @@ def main(argv=None):
     # Filled once the Manager's window plumbing below exists; a page only asks
     # for a new window after it has loaded something, which is later still.
     new_window_handler = {"open": None}
+    # Live native video children, one per window. They are child widgets, so the
+    # top-level sweep in _close_shell_pages cannot see them; each window
+    # registers a teardown here so the child is forgotten before the profile is
+    # released (a QWebEnginePage must not outlive its QWebEngineProfile).
+    video_embeds = {"teardowns": []}
 
     class JawnView(QWebEngineView):
         """The view, and the window state also kept in desktop.json."""
@@ -1820,6 +1848,133 @@ def main(argv=None):
                 pass
         return None
 
+    # ---- the native video child -------------------------------------------
+    # One QWebEngineView child per window, on the SAME `jawnos` profile (the
+    # session cookie must ride along), showing one <video> loaded from /play.
+    # The page sends getBoundingClientRect(); the child is positioned in the
+    # main view's own widget coordinates, which is where a child widget's
+    # geometry lives. CSS px == DIP at the view's zoom factor, so the rect maps
+    # 1:1 (bridge.video_embed_rect documents why dpr does not scale it).
+    def _video_embed_hide(state):
+        """Forget and destroy the child, page first, before anything else."""
+        child = state.get("view")
+        child_page = state.get("page")
+        state["view"] = None
+        state["page"] = None
+        if child is None and child_page is None:
+            return
+        if child is not None:
+            try:
+                child.hide()
+            except Exception:
+                pass
+        if child_page is not None:
+            try:
+                child_page.deleteLater()
+            except Exception:
+                pass
+        if child is not None:
+            try:
+                child.deleteLater()
+            except Exception:
+                pass
+
+    def _video_embed_place(state, view_obj, rect):
+        """Put the child on the rect, in the main view's widget coordinates."""
+        child = state.get("view")
+        if child is None:
+            return False
+        x, y, width, height = rect
+        try:
+            child.setGeometry(x, y, width, height)
+            child.raise_()
+        except Exception:
+            return False
+        return True
+
+    def _video_embed_show(state, view_obj, src, rect):
+        """Create (or replace) the single child view and load its tiny page."""
+        _video_embed_hide(state)
+        page_html = bridge.video_embed_html(src)
+        if not page_html:
+            return {"ok": False, "error": "bad src"}
+        child = None
+        child_page = None
+        try:
+            # A plain QWebEnginePage, not JawnPage: the child opens no windows
+            # and gets no app bridge. It shares the one profile.
+            child = QWebEngineView(view_obj)
+            child_page = QWebEnginePage(profile, child)
+            child.setPage(child_page)
+            try:
+                child_page.settings().setAttribute(
+                    QWebEngineSettings.WebAttribute
+                    .PlaybackRequiresUserGesture, False)
+            except Exception:
+                pass
+            child_page.setHtml(page_html, QUrl(state.get("base") or ""))
+        except Exception:
+            _video_embed_hide({"view": child, "page": child_page})
+            return {"ok": False, "error": "unavailable"}
+        state["view"] = child
+        state["page"] = child_page
+        if not _video_embed_place(state, view_obj, rect):
+            _video_embed_hide(state)
+            return {"ok": False, "error": "unavailable"}
+        try:
+            child.show()
+            child.raise_()
+        except Exception:
+            _video_embed_hide(state)
+            return {"ok": False, "error": "unavailable"}
+        return {"ok": True}
+
+    def video_embed_command(message, view_obj):
+        """One allowlisted video_embed op; the caller answers the page."""
+        if not video_embed_enabled():
+            return {"ok": False, "error": "disabled"}
+        state = getattr(view_obj, "_jawn_video_embed", None)
+        if state is None:
+            return {"ok": False, "error": "unavailable"}
+        op = message.get("op")
+        if op not in bridge.VIDEO_EMBED_OPS:
+            return {"ok": False, "error": "bad op"}
+        if op == "hide":
+            _video_embed_hide(state)
+            return {"ok": True}
+        bounds = (view_obj.width(), view_obj.height())
+        if op == "show":
+            src = bridge.video_embed_src(message.get("src"))
+            if not src:
+                return {"ok": False, "error": "bad src"}
+            rect = bridge.video_embed_rect(
+                message.get("rect"), message.get("dpr"), bounds)
+            if rect is None:
+                return {"ok": False, "error": "bad rect"}
+            return _video_embed_show(state, view_obj, src, rect)
+        if op == "rect":
+            if state.get("view") is None:
+                return {"ok": False, "error": "not showing"}
+            rect = bridge.video_embed_rect(
+                message.get("rect"), message.get("dpr"), bounds)
+            if rect is None:
+                return {"ok": False, "error": "bad rect"}
+            if not _video_embed_place(state, view_obj, rect):
+                return {"ok": False, "error": "unavailable"}
+            return {"ok": True}
+        if op == "control":
+            if state.get("view") is None:
+                return {"ok": False, "error": "not showing"}
+            script = bridge.video_embed_control_js(message)
+            if script is None:
+                return {"ok": False, "error": "bad control"}
+            try:
+                state["page"].runJavaScript(script)
+            except Exception:
+                return {"ok": False, "error": "unavailable"}
+            return {"ok": True}
+        return {"ok": False, "error": "bad op"}
+
     def install_bridge(page_obj, view_obj, allowed_host, manager_base, extra_js=""):
         if QWebChannel is not None:
             channel = QWebChannel(page_obj)
@@ -1842,7 +1997,8 @@ def main(argv=None):
         if channel_js:
             source += channel_js + "\n"
         source += (_BRIDGE_SHIM_JS + "\n" + bridge.DESKTOP_MARKER_JS + "\n" +
-                   bridge.BROWSE_BRIDGE_JS + "\n" + bridge.MEDIA_MONITOR_JS)
+                   bridge.BROWSE_BRIDGE_JS + "\n" + bridge.MEDIA_MONITOR_JS + "\n" +
+                   bridge.video_host_js(True, video_embed_enabled()))
         if momentum_enabled():
             source += "\n" + _MOMENTUM_JS
         script = QWebEngineScript()
@@ -1857,6 +2013,21 @@ def main(argv=None):
             script.setWorldId(QWebEngineScript.MainWorld)
         script.setRunsOnSubFrames(False)
         page_obj.scripts().insert(script)
+
+        if video_embed_enabled():
+            # One child per window. `page_obj.loadStarted` is a main-frame
+            # navigation: the old child must not sit over the new page.
+            state = {"view": None, "page": None, "base": manager_base}
+            view_obj._jawn_video_embed = state
+
+            def _forget_video_embed(*_args):
+                _video_embed_hide(state)
+
+            video_embeds["teardowns"].append(_forget_video_embed)
+            try:
+                page_obj.loadStarted.connect(_forget_video_embed)
+            except Exception:
+                pass
 
     def synthetic_click(view, x=8, y=None):
         """Deliver a trusted click to the page in a WebEngine view.
@@ -1927,7 +2098,8 @@ def main(argv=None):
             return
         if action not in ("app_pubkey", "app_sign", "media_state",
                           "open_manager", "browse", "screen_list",
-                          "screen_want", "screen_cancel", "resume_fullscreen"):
+                          "screen_want", "screen_cancel", "resume_fullscreen",
+                          "video_embed"):
             return
         # Only the manager's own origin may use the bridge. A public page
         # loaded in this view must not be able to borrow the app's key.
@@ -1961,6 +2133,26 @@ def main(argv=None):
         if os.environ.get("JAWNOS_QT_DEBUG"):
             sys.stderr.write("qt-bridge %s host=%r allowed_host=%r\n" % (
                 action, host, allowed_host))
+        if action == "video_embed":
+            # The native child, off by default (JAWN_VIDEO_EMBED=1). Geometry
+            # and the /play path are validated in video_embed_command; the page
+            # is answered through __jawnAppResult like the other actions.
+            msg_id = message.get("id") or ""
+            try:
+                reply = video_embed_command(message, view_obj)
+            except Exception:
+                reply = {"ok": False, "error": "unavailable"}
+            if msg_id:
+                try:
+                    page_obj.runJavaScript(
+                        "window.__jawnAppResult && window.__jawnAppResult(%s, %s);"
+                        % (json.dumps(msg_id), json.dumps(reply)))
+                except Exception:
+                    pass
+            if os.environ.get("JAWNOS_QT_DEBUG"):
+                sys.stderr.write("qt-embed %s ok=%s error=%r\n" % (
+                    message.get("op"), reply.get("ok"), reply.get("error")))
+            return
         if action == "media_state":
             media["audio"] = bool(message.get("audio"))
             media["video"] = bool(message.get("video"))
@@ -2692,6 +2884,14 @@ def main(argv=None):
         still not deleted"), leaving a black window. Delete every JawnOS view
         and its page here, flush the queued deletions, then let the profile go.
         """
+        # The native video children are child widgets, not top-level ones, so
+        # the sweep below cannot see them. Forget each before any page or the
+        # profile is released, the same ordering as the views themselves.
+        for teardown in list(video_embeds["teardowns"]):
+            try:
+                teardown()
+            except Exception:
+                pass
         for widget in QApplication.topLevelWidgets():
             if not isinstance(widget, QWebEngineView):
                 continue
