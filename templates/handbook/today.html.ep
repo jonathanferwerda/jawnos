@@ -14,7 +14,7 @@
 			<% unless ($t->{'is_today'}) { %>
 				<button id="handbook_today_reset" class="handbook_today_reset"><%= &subs::ui('Today') %></button>
 			<% } %>
-			<button class="handbook_today_reset handbook_link" chapter="handbook" hint="<%= &subs::ui('Chapters') %>"><%= &subs::ui('Chapters') %></button>
+			<button id="handbook_today_evaluate" class="handbook_today_reset" hint="<%= &subs::ui('Evaluate') %>"><%= &subs::ui('Evaluate') %></button>
 		</div>
 		<div class="handbook_today_lookup">
 			<% if ($t->{'unread'}) { %><div class="handbook_today_unread"><%= &subs::ui('That day could not be read; showing today.') %></div><% } %>

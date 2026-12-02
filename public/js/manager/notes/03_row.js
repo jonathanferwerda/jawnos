@@ -302,12 +302,12 @@ $(document).on('click', '#notes_delete_selected', function() {
 
 // The hand-off. Store, Market and People are windowMaker apps, so they open
 // through appWindowOpener, which loads a lazy app's chunk first. The Handbook is
-// not one: its own grabber is what its links use, and it opens on Today.
+// not one: its own opener is what its links use, and it opens on Today.
 $(document).on('click', '.notes_category_open', function() {
 	var target = $(this).attr('target') || '';
 	if (!target) { return; }
 	if (target == 'handbook') {
-		if (typeof handbookGrabber == 'function') { handbookGrabber('today'); }
+		if (typeof handbookTodayGo == 'function') { handbookTodayGo(); }
 		return;
 	}
 	if (typeof appWindowOpener == 'function') { appWindowOpener(target, Date.now(), { visible: 'yes' }); }

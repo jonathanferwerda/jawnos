@@ -61,7 +61,7 @@ my @cases = (
 	[ { method => 'get',  path => '/manager/configure' },       0, 'configure is requested (and expected 403)' ],
 	[ { method => 'get',  path => '/manager/configure/backup_now' }, 1, 'a write behind a GET is skipped' ],
 	[ { method => 'get',  path => '/manager/self_deploy' },     1, 'a peer lever is skipped' ],
-	[ { method => 'get',  path => '/manager/handbook/:chapter' }, 2, 'a parameterised path waits for arguments' ],
+	[ { method => 'get',  path => '/box_office/:uuid' }, 2, 'a parameterised path waits for arguments' ],
 	[ { method => 'websocket', path => '/manager/ws' },         1, 'a websocket is skipped' ],
 );
 for my $c (@cases) {

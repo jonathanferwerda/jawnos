@@ -245,60 +245,17 @@ $(document).on('click', '#store_toggle', function() {
 });
 
 $(document).on('click', '#handbook_toggle', function() {
-
-	var chapter = localStorage.getItem('handbook_chapter') || 'today';
-	if (chapter == 'undefined' || chapter == 'null') { chapter = 'today'; }
-	var url = '/manager/handbook/' + chapter;
-	var page = localStorage.getItem('handbook_page');
-	var window_saver = sessionStorage.getItem('window_storage');
-	var open_windows = JSON.parse(window_saver) || {};
-	var timestamp = Date.now();
-	$.ajax({
-		url: url,
-		data: { page: page, windows: window_saver },
-		type: 'GET',
-		data: { window_maker: 'yes', timestamp: timestamp },
-		success: function(response) {
-			windowMaker(response)
-		}, error: function (response) { 
-		}
-	});
+	handbookTodayGo();
 });
-
-$(document).on('click', '.handbook_link', function() {
-	var chapter = $(this).attr('chapter');
-	var page = $(this).attr('page');
-	var type = $(this).attr('type');
-	handbookGrabber(chapter,page,type);
-});
-
-function handbookGrabber(chapter,page,type) {
-	if (chapter) { localStorage.setItem('handbook_chapter', chapter); }
-	if (page) { localStorage.setItem('handbook_page', page); }
-	var url = '/manager/handbook/' + chapter;
-	var window_saver = sessionStorage.getItem('window_storage');
-	var open_windows = JSON.parse(window_saver) || {};
-	var timestamp = Date.now();
-	$.ajax({
-		url: url,
-		type: 'GET',
-		data: { window_maker: 'yes', timestamp: timestamp, page: page, type: type, windows: window_saver },
-		success: function(response) {
-			windowMaker(response)
-		}, error: function (response) { 
-		}
-	});
-}
 
 // --- Handbook: Today -------------------------------------------------------
 // The daily page carries its own day in a `day` param. Typing is read by the
 // same resolver the clock uses (today, yesterday, jul 16, 2025-10-21), and the
 // whole window is re-rendered in place, so its size and place are kept.
 function handbookTodayGo(day) {
-	localStorage.setItem('handbook_chapter', 'today');
 	var timestamp = Date.now();
 	$.ajax({
-		url: '/manager/handbook/today',
+		url: '/manager/handbook',
 		type: 'GET',
 		data: { window_maker: 'yes', timestamp: timestamp, day: day },
 		success: function(response) {
@@ -306,6 +263,22 @@ function handbookTodayGo(day) {
 		}
 	});
 }
+
+function handbookEvaluate() {
+	var timestamp = Date.now();
+	$.ajax({
+		url: '/manager/handbook/evaluate',
+		type: 'GET',
+		data: { window_maker: 'yes', timestamp: timestamp },
+		success: function(response) {
+			windowMaker(response);
+		}
+	});
+}
+
+$(document).on('click', '#handbook_today_evaluate', function() {
+	handbookEvaluate();
+});
 
 $(document).on('click', '.handbook_today_arrow', function() {
 	handbookTodayGo($(this).attr('day'));
@@ -486,21 +459,5 @@ $(document).on('click', '.handbook_today_planted_jump', function(e) {
 	handbookTodayGo($(this).attr('day'));
 });
 
-$(document).on('click', '.handbook_setting', function() {
-	var a = $(this);
-	var app = a.attr('app');
-	var setting = a.attr('setting');
-	var value = a.attr('value');
 
-	$.ajax({
-		url: '/manager/handbook/settings',
-		type: 'POST',
-		data: { app: app, setting: setting, value: value },
-		success: function(response) {
-			a.attr('value', response[app]);
-		}
-	});
-
-
-});
 

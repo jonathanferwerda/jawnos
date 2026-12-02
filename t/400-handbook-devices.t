@@ -144,4 +144,29 @@ subtest 'the Today page, its route and its script are wired together' => sub {
 	like($help, qr/Devices, under Money/, 'the Handbook topic explains the card');
 };
 
+subtest 'Evaluate replaces the chapter shelf' => sub {
+	my $root = root();
+	my $template = read_file("$root/templates/handbook/today.html.ep");
+	like($template, qr/handbook_today_evaluate/, 'Today offers Evaluate');
+	unlike($template, qr/Chapters/, 'the Chapters button is gone');
+	ok(!-e "$root/templates/handbook/handbook.html.ep", 'the chapter shelf is gone');
+	ok(!-e "$root/templates/handbook/1 title.html.ep", 'the first chapter is gone');
+	ok(!-e "$root/templates/handbook/2 music.html.ep", 'the second chapter is gone');
+	ok(!-e "$root/templates/handbook/8 warranty.html.ep", 'the warranty chapter is gone');
+
+	my $routes = read_file("$root/lib/JawnOS/Routes/manager_misc10.pm");
+	like($routes, qr/\[34484, 'get', '\/manager\/handbook', 'action_34484'\]/, 'Today has its own route');
+	like($routes, qr/\[34485, 'get', '\/manager\/handbook\/evaluate', 'action_34485'\]/, 'Evaluate has its own route');
+	unlike($routes, qr{/manager/handbook/:chapter}, 'there is no chapter route');
+
+	my $js = read_file("$root/public/js/manager/manager/08_handbook.js");
+	like($js, qr#url: '/manager/handbook/evaluate'#, 'the script opens Evaluate');
+	unlike($js, qr/handbookGrabber|handbook_chapter/, 'the chapter mechanism is gone');
+
+	my $help = read_file("$root/perl/help/topics_configure.pl");
+	like($help, qr/'Evaluate'/, 'the help names the Evaluate control');
+	unlike($help, qr/'Chapters'/, 'the Chapters control is gone');
+	unlike($help, qr/chaptered notes/, 'the chaptered summary is gone');
+};
+
 done_testing();

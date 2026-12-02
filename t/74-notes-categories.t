@@ -360,7 +360,7 @@ my $js = js_source('js/manager/notes.js');
 like( $js, qr/function notesCategoryApply/, 'the filter is applied by the app script' );
 like( $js, qr/notesCategoryFilter/, 'the chosen category outlives a refresh of the list' );
 like( $js, qr/appWindowOpener\(target/, 'Store, Market and People open through the window opener' );
-like( $js, qr/handbookGrabber\('today'\)/, 'Dreams opens the Handbook on Today' );
+like( $js, qr/handbookTodayGo\(\)/, 'Dreams opens the Handbook on Today' );
 like( $js, qr/category: \$\('#notes_category'\)\.val\(\)/, 'a save names its category' );
 like( $js, qr/function notesHeaderPaint/, 'the list paints one-line headings' );
 like( $js, qr{url: '/manager/note_header'}, 'a visible row asks for its heading' );

@@ -2684,9 +2684,6 @@ html.jawnos_webview #start_menu #admin_console_toggle {
 	background-color: darkgrey;
 }
 
-.handbook_setting[value=enabled] {
-	background-color: yellow;
-}
 
 /* --- Handbook: Today ------------------------------------------------------
    The daily page is a journal, not a form: a day header that doubles as a time

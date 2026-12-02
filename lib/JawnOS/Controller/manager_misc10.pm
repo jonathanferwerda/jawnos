@@ -488,42 +488,24 @@ sub action_32830 {
 	$c->render(json => { plates => \@out });
 }
 
-# GET /manager/handbook/:chapter
+# GET /manager/handbook
 sub action_34484 {
 	my $c = shift;
 	my $timestamp = $c->param('timestamp') || &subs::rightNow();
-	my $chapter = $c->stash('chapter') || 'handbook';
-	# an older client could store the literal string "undefined" as its chapter;
-	# the daily page is the better landing place for that than a blank chapter
-	$chapter = 'today' if $chapter eq 'undefined' || $chapter eq 'null';
-	my $type = $c->param('type');
-	my $windows = eval { return decode_json $c->param('windows') } || {};
+	my $today = &handbook_today($c->param('day'), $timestamp);
+	my $contents = $c->render_to_string(
+		template => 'handbook/today',
+		today => $today
+	);
+	my $website = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => 'handbook', contents => $contents }, $timestamp);
+	$c->render(text => $website);
+}
 
-	my $contents;
-	if ($chapter eq 'today') {
-		my $today = &handbook_today($c->param('day'), $timestamp);
-		$contents = $c->render_to_string(
-			template => 'handbook/today',
-			today => $today
-		);
-	}
-	else {
-		my $settings = &subs::settings_grabber({ app => 'handbook' });
-		$settings->{'diagrams'} = eval { return decode_json $settings->{'diagrams'} } || [];
-		my $pseudonyms = &pseudonym_maker('viewer', '');
-		my $page = $c->param('page') || 'i';
-		my $template = 'handbook/handbook';
-		$contents = $c->render_to_string(
-			template => $template,
-			layout => 'handbook',
-			page => $page,
-			chapter => $chapter,
-			window_maker => $c->param('window_maker'),
-			windows => $windows,
-			type => $type,
-			pseudonyms => $pseudonyms
-		);
-	}
+# GET /manager/handbook/evaluate
+sub action_34485 {
+	my $c = shift;
+	my $timestamp = $c->param('timestamp') || &subs::rightNow();
+	my $contents = $c->render_to_string(template => 'handbook/evaluation');
 	my $website = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => 'handbook', contents => $contents }, $timestamp);
 	$c->render(text => $website);
 }

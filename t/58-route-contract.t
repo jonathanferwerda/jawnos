@@ -168,7 +168,7 @@ ok(defined $policy->{'tier_exempt'} && length $policy->{'tier_exempt'}, 'tier ex
 # A POST is never requested in this layer; a known read always is.
 my ($skip_post) = Probe::classify($policy, { method => 'post', path => '/manager/say_it' });
 my ($skip_read) = Probe::classify($policy, { method => 'get',  path => '/manager/health' });
-my ($skip_arg)  = Probe::classify($policy, { method => 'get',  path => '/manager/handbook/:chapter' });
+my ($skip_arg)  = Probe::classify($policy, { method => 'get',  path => '/box_office/:uuid' });
 my ($skip_w)    = Probe::classify($policy, { method => 'get',  path => '/manager/configure/backup_now' });
 is($skip_post, 1, 'a POST route is skipped');
 is($skip_read, 0, 'a safe GET is requested');

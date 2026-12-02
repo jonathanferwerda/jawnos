@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_misc7.pm templates/handbook/handbook.html.ep templates/appointment_details.html.ep
+# tests-for: lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Controller/manager_misc7.pm templates/appointment_details.html.ep
 # covers:    A note belongs to a session, not to one app: the same uuid can be
 #            written on three app rows and only one carries the ciphertext, so
 #            the reader asks by uuid and decrypts with the session's key. What it
@@ -123,9 +123,6 @@ my $routes = read_file("$root/lib/JawnOS/Routes/manager_misc7.pm");
 like($routes, qr{\[25901, 'get', '/manager/note_retriever', 'action_25901'\]},
 	'the route keeps its /manager/ path, behind the session gate');
 
-my $handbook = read_file("$root/templates/handbook/handbook.html.ep");
-like($handbook, qr/&subs::note_retriever\(\$app->\{'uuid'\}, &subs::session_suds\(\$c\) \|\| &subs::suds_grabber\(\)\)/,
-	'the handbook calls the reader with the new signature');
 
 # The note a Notes button reveals is a block, so it starts on its own line under
 # the button instead of running on beside the row's inline buttons.

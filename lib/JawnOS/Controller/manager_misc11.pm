@@ -804,28 +804,7 @@ sub action_37578 {
 	$c->render(json => { ok => 1, signature => ($row->{'signature'} || '') });
 }
 
-# POST /manager/handbook/settings
-sub action_37667 {
-	my $c = shift;
-	my $setting = $c->param('setting');
-	my $value = $c->param('value');
-	my $app = $c->param('app');
-	my $handbook_settings = eval { return decode_json &subs::setting_grabber({ app => 'handbook', setting => $setting }) } || {};
 
-	if ($handbook_settings->{$app} eq 'enabled') {
-		undef $handbook_settings->{$app};
-	}
-	elsif ($setting eq 'favourites') {
-		$handbook_settings->{$app} = 'enabled';
-	}
-
-	my $jsetting = encode_json $handbook_settings;
-	&subs::setting_setter({ app => 'handbook', setting => $setting, value => $jsetting });
-
-	$c->render(json => $handbook_settings);
-
-
-}
 
 # GET /manager/telephony
 sub action_40591 {

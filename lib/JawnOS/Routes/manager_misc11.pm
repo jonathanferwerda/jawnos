@@ -44,7 +44,7 @@ sub routes {
 	[37571, 'post', '/manager/coding/approve', 'action_37571'],
 	[37572, 'post', '/manager/coding/reject', 'action_37572'],
 	[37578, 'post', '/manager/js_error', 'action_37578'],
-	[37667, 'post', '/manager/handbook/settings', 'action_37667'],
+
 	[40591, 'get', '/manager/telephony', 'action_40591'],
 	[40666, 'post', '/manager/sms/device', 'action_40666'],
 	[40678, 'post', '/manager/sms/result', 'action_40678'],
