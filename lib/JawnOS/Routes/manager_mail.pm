@@ -33,6 +33,7 @@ sub routes {
 	[31701, 'get', '/manager/mail/email/rail', 'action_31701'],
 	[31717, 'get', '/manager/mail/email/list', 'action_31717'],
 	[31756, 'get', '/manager/mail/email/search', 'action_31756'],
+	[31763, 'get', '/manager/mail/email/read_text', 'action_31763'],
 	);
 }
 

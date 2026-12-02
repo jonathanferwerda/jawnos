@@ -1,10 +1,11 @@
-# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/10_voice_actions_comms.pl lib/JawnOS/Routes/voice_music_extra.pm lib/JawnOS/Controller/voice_music_extra.pm
-# covers:    The communications actions voice was missing: mail send and search,
-#           chat/sms send_text, the phone dial and the Music transport. Every
-#           entry names a route the server dispatches (or the new music route
-#           module), a kind and method that agree, an app-scoped help topic and
-#           a speech sub; the key actions carry the exact parameters their
-#           controllers read.
+# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/10_voice_actions_comms.pl lib/JawnOS/Routes/voice_music_extra.pm lib/JawnOS/Controller/voice_music_extra.pm lib/JawnOS/Controller/manager_mail.pm lib/JawnOS/Routes/manager_mail.pm
+# covers:    The communications actions voice was missing: mail send, search and a
+#           spoken read of a letter, chat/sms send_text, the phone dial and the
+#           Music transport. Every entry names a route the server dispatches (or
+#           the new music route module), a kind and method that agree, an
+#           app-scoped help topic and a speech sub; the key actions carry the
+#           exact parameters their controllers read. The mail read speaks a
+#           fixture letter and refuses a body sealed to another key.
 
 use strict;
 use warnings;
@@ -14,15 +15,17 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use JawnOSTest;
+use Mojo::SQLite;
 
 require './perl/gb/03_engines_and_tools.pl';
 my $base = scalar @gb::app_actions;
 require './perl/gb/10_voice_actions_comms.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
+require 'JawnOS/Controller/manager_mail.pm';
 require 'JawnOS/Routes/voice_music_extra.pm';
 
-my %mine_key = map { $_ => 1 } qw(email/send email/search chat/send_text phone/dial music/transport);
+my %mine_key = map { $_ => 1 } qw(email/send email/search email/read chat/send_text phone/dial music/transport);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the communications actions file declares entries');
 
@@ -83,6 +86,101 @@ for my $r ( qw(to subject body) ) {
 my $search = entry_is('email/search', 'read', 'get', '/manager/mail/email/search', 'email search');
 is_deeply([ sort keys %{ $search->{'params'} } ], [ 'folder', 'q' ], 'email search declares q and folder');
 ok($search->{'required'}->{'q'}, 'email search requires q');
+
+# The spoken read returns a letter's body, not a count or a set of matches.
+my $read = entry_is('email/read', 'read', 'get', '/manager/mail/email/read_text', 'email read');
+is_deeply([ sort keys %{ $read->{'params'} } ], [ 'folder', 'search', 'uuid', 'which' ],
+	'email read declares which, uuid, search and folder');
+
+# A throwaway database holds only the fixture rows, so no real letter is read.
+# suds_grabber is fixed to the key the readable fixture was sealed with; the
+# sealed fixture is sealed to a key this session does not hold.
+{
+	my $dbfile = "$JawnOSTest::SANDBOX/mail-read-unit.sqlite";
+	unlink $dbfile if -e $dbfile;
+	my $sql = Mojo::SQLite->new('sqlite:' . $dbfile);
+	my $db = $sql->db;
+	$db->query('create table mailbox (uuid text, timestamp text, server_time text, ost text, body text, status text, email text, from_email text, subject text, cc text, bcc text, seen text, starred text, thread text)');
+	$db->query('create table settings (setting text, value text, timestamp text, id integer primary key, app text, server_time text, device text, browser_tab_id text, uuid text unique, ost text, subsetting text, seed text)');
+	$db->query('create table security (level text, credential text, server_time text, timestamp text, database text, uuid text unique, ost text)');
+	my @st = stat($dbfile);
+	$gb::database_holder = {
+		server_time => &subs::rightNow(), database => $dbfile,
+		db => $db, dbh => $db->dbh, sql => $sql, pid => $$, dev => $st[0], ino => $st[1],
+	};
+	subs::preload('suds_grabber');
+	local *subs::suds_grabber = sub { return 'mail-read-fixture-key' };
+
+	my $read_uuid = 'test-mail-read-fixture';
+	&subs::db_insert('mailbox', {
+		uuid => $read_uuid,
+		timestamp => &subs::rightNow() - 60000,
+		status => 'inbox',
+		email => 'email_test@example.test',
+		subject => &subs::note_encrypter('mail-read-fixture-key', 'Roof quote for email_test'),
+		body => &subs::note_encrypter('mail-read-fixture-key', 'The roof quote is ready for review. Please call before noon.'),
+		seen => 'yes',
+	});
+	&subs::db_insert('mailbox', {
+		uuid => 'test-mail-read-sealed',
+		timestamp => &subs::rightNow() - 120000,
+		status => 'inbox',
+		email => 'email_test@example.test',
+		subject => &subs::note_encrypter('mail-read-fixture-key', 'Sealed letter'),
+		body => &subs::note_encrypter('another-house-key', 'this must not be spoken'),
+		seen => 'yes',
+	});
+
+	{
+		package MailReadTestController;
+		sub new { my ($class, %param) = @_; return bless { param => \%param }, $class }
+		sub param { return $_[0]->{'param'}->{$_[1]} }
+		sub render { my ($self, %args) = @_; $self->{'rendered'} = $args{'json'}; return 1 }
+	}
+
+	my $c1 = MailReadTestController->new(uuid => $read_uuid);
+	main::Manager::action_31763($c1);
+	my $got = $c1->{'rendered'};
+	is($got->{'result'}, 'ok', 'the read route answers a readable letter');
+	is($got->{'subject'}, 'Roof quote for email_test', 'the read route returns the subject');
+	is($got->{'from'}, 'email_test@example.test', 'the read route returns the sender');
+	like($got->{'body'}, qr/roof quote is ready/i, 'the read route returns the plain body');
+	ok($got->{'when'}, 'the read route returns when the letter arrived');
+
+	my $read_speech = $read->{'speech'}->($got, { folder => 'inbox' });
+	like($read_speech, qr/Roof quote for email_test/, 'the read speech names the subject');
+	like($read_speech, qr/email_test\@example\.test/, 'the read speech names the sender');
+	like($read_speech, qr/roof quote is ready/i, 'the read speech speaks the body');
+	like($read_speech, qr/^Your latest email is from/, 'the read speech calls it the latest email');
+
+	my $c2 = MailReadTestController->new(uuid => 'test-mail-read-sealed');
+	main::Manager::action_31763($c2);
+	my $sealed = $c2->{'rendered'};
+	ok($sealed->{'sealed'}, 'a body sealed to another key is reported sealed');
+	is($sealed->{'body'}, '', 'the sealed body is not handed over');
+	my $sealed_speech = $read->{'speech'}->($sealed, { uuid => 'test-mail-read-sealed' });
+	like($sealed_speech, qr/sealed and I cannot read/, 'the read speech refuses the sealed body');
+	unlike($sealed_speech, qr/this must not be spoken/, 'the sealed body is never spoken');
+
+	my $c3 = MailReadTestController->new(search => 'roof quote');
+	main::Manager::action_31763($c3);
+	is($c3->{'rendered'}->{'uuid'}, $read_uuid, 'a search reads the matching letter');
+
+	{
+		local *Manager::email_folder_rows = sub {
+			my ($folder) = @_;
+			return [ grep { ($_->{'status'} // '') eq ($folder // '') } @{ &subs::db_query('select * from mailbox')->hashes } ];
+		};
+		my $c4 = MailReadTestController->new(folder => 'inbox');
+		main::Manager::action_31763($c4);
+		is($c4->{'rendered'}->{'uuid'}, $read_uuid, 'the default reads the newest letter in the folder');
+	}
+
+	my $c5 = MailReadTestController->new(uuid => 'no-such-letter');
+	main::Manager::action_31763($c5);
+	is($c5->{'rendered'}->{'result'}, 'none', 'a missing letter answers none');
+	like($read->{'speech'}->($c5->{'rendered'}, {}), qr/could not find/, 'the read speech says it could not find the letter');
+}
 
 # Chat owns the SMS road.
 my $text = entry_is('chat/send_text', 'write', 'post', '/manager/sms/message', 'chat send_text');

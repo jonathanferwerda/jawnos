@@ -77,10 +77,11 @@ $topic{'mailbox'} = {
 		title => 'Mailbox', category => 'apps', app => 'mailbox',
 		templates => [ 'templates/mail/mailbox.html.ep', 'templates/mail/conversation.html.ep', 'templates/mail/message.html.ep', 'public/js/mailbox.js' ],
 		controls => [ 'Configure', 'Menu', 'New file', 'Remove', 'Telephone' ],
-		verified => '2026-11-15',
+		verified => '2026-12-02',
 		summary => 'The whole mailbox in one window — email, sms, lora, the dial, the list, pass threads and the pen.',
 		body => [
 			'Mailbox speaks IMAP and SMTP directly. Mail arrives on the desktop rather than in a separate client: a new message raises the mailbox dot in the start menu and, if no mailbox is watching, a notification.',
+			'Ask the Guide to read your latest email and it speaks the subject, the sender, the date and the opening of the body; a letter sealed to another key is named and left unread.',
 			'Sent mail is filed back onto the recipient\'s app, and its attachments are filed and sealed, so a document you emailed is still findable from the thing it belongs to. Alongside email it carries SMS, the internal message and paper-route system, and the Pen assistant — each of those sections also opens as an app of its own now, while the umbrella still carries them all.',
 			'The dial is the house\'s radio: a set of appointments picked across the social construct groups names one thread, and a tab only hears messages addressed to the set it is tuned to. Advertise opens the tuned set to guests, who may then tune the same channel from the mailbox on the public page.',
 			'A paperclip beside the composer attaches files to the next message; they ride the message on the ticket road and go as an MMS on the phone road, as one picture message with its words in it.',

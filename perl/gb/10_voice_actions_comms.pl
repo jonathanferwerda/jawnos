@@ -68,6 +68,56 @@ push @gb::app_actions, (
 			return 'No letters match' . ($q ne '' ? ' "' . $q . '"' : ' that') . '.';
 		},
 	},
+	{
+		app => 'email', do => 'read', kind => 'read',
+		method => 'get', route => '/manager/mail/email/read_text',
+		params => {
+			which => 'latest for the newest letter in the folder, optional (latest by default)',
+			uuid => 'one letter\'s uuid, when it is known, optional',
+			search => 'words to find in the subject, body, sender or copies, optional',
+			folder => 'the folder to read from, optional (inbox by default)',
+		},
+		desc => 'read the newest email, or one found by its words',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			return 'I could not read an email.' unless keys %{$d};
+			my $result = $d->{'result'} // '';
+			return 'I could not find that letter.' if $result eq 'none';
+			if (($d->{'sealed'} // 0) || $result eq 'sealed') {
+				return 'I found that letter, but its body is sealed and I cannot read it without the key.';
+			}
+			my $subject = ($d->{'subject'} // '') ne '' ? $d->{'subject'} : 'no subject';
+			my $from = ($d->{'from'} // '') ne '' ? $d->{'from'} : 'someone';
+			my $when = '';
+			if (my $ms = ($d->{'when'} // 0)) {
+				my @lt = localtime(int($ms / 1000));
+				$when = sprintf('%d-%02d-%02d at %d:%02d %s',
+					$lt[5] + 1900, $lt[4] + 1, $lt[3],
+					($lt[2] % 12) || 12, $lt[1], $lt[2] >= 12 ? 'pm' : 'am');
+			}
+			my $lead = ((($p->{'uuid'} // '') ne '') || (($p->{'search'} // '') ne ''))
+				? 'That email' : 'Your latest email';
+			my $said = $lead . ' is from ' . $from . ', subject "' . $subject . '"';
+			$said .= ', sent ' . $when if length $when;
+			$said .= '.';
+			my $body = $d->{'body'} // '';
+			$body =~ s/\s+/ /g;
+			$body =~ s/^\s+|\s+$//g;
+			my $long = length($body) > 200;
+			if ($long) {
+				my $next = substr($body, 200, 1);
+				$body = substr($body, 0, 200);
+				if ($next =~ /\S/) {
+					$body =~ s/\S+$//;
+					$body =~ s/\s+$//;
+				}
+			}
+			$said .= ' It says: ' . $body . ($long ? '...' : '') if length $body;
+			return $said;
+		},
+	},
 
 	# ---- Chat / SMS -------------------------------------------------------
 	# The SMS road belongs to the Chat app's help topic (app => 'chat').

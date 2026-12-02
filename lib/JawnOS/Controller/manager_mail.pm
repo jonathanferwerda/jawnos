@@ -465,6 +465,83 @@ sub action_31513 {
 	$c->render(json => { html => $html });
 }
 
+# GET /manager/mail/email/read_text
+# The spoken read of one letter: its subject, sender, date and body as plain
+# text. The screen's reader (action_31513) renders a whole thread to HTML, which
+# a voice turn cannot speak, so this opens the same mailbox rows and answers the
+# newest letter (or the one named by uuid or by its words) bare. A body whose
+# ciphertext will not open under this session's key is reported sealed rather
+# than handed over empty.
+sub action_31763 {
+	my $c = shift;
+	my $suds = &subs::suds_grabber();
+	my $folder = $c->param('folder');
+	my $uuid = $c->param('uuid') || '';
+	my $search = $c->param('search') || '';
+	my $row;
+	if (length $uuid) {
+		$row = &subs::db_select('mailbox', undef, { uuid => $uuid })->hashes->[0];
+	}
+	elsif ($search =~ /\S/) {
+		my $needle = lc $search;
+		my @rows = (defined $folder && length $folder)
+			? @{ &email_folder_rows($folder) }
+			: @{ &subs::db_query("select * from mailbox where status != 'trash' and coalesce(status, '') != 'ignored'")->hashes };
+		my @matched = grep {
+			my $hay = lc join ' ',
+				&subs::note_decrypter($suds, $_->{'subject'} || ''),
+				&subs::note_decrypter($suds, $_->{'body'} || ''),
+				($_->{'email'} || ''), ($_->{'cc'} || ''), ($_->{'bcc'} || ''),
+				($_->{'from_email'} || '');
+			index($hay, $needle) >= 0;
+		} @rows;
+		($row) = sort { ($b->{'timestamp'} || 0) <=> ($a->{'timestamp'} || 0) } @matched;
+	}
+	else {
+		my $in = (defined $folder && length $folder) ? $folder : 'inbox';
+		my @rows = @{ &email_folder_rows($in) };
+		($row) = sort { ($b->{'timestamp'} || 0) <=> ($a->{'timestamp'} || 0) } @rows;
+	}
+	return $c->render(json => { result => 'none' }) unless $row;
+
+	my $subject = &subs::note_decrypter($suds, $row->{'subject'} || '');
+	my $cipher = $row->{'body'} || '';
+	my $body = &subs::note_decrypter($suds, $cipher);
+	my $sealed = (length $cipher && !length $body) ? 1 : 0;
+
+	# who it is from: an inbox row carries the sender in `email`; a sent, outbox
+	# or draft row carries the recipient there and our own account in from_email.
+	my $from = $row->{'email'} || '';
+	if (($row->{'status'} || '') =~ /^(?:sent|outbox|draft)$/) {
+		my $accounts = eval { decode_json &subs::setting_grabber({ app => 'mailbox', setting => 'email_config' }) } || [];
+		my ($account) = grep { ($_->{'uuid'} // '') eq ($row->{'from_email'} // '') } @{$accounts};
+		$from = $account ? ($account->{'email'} || '') : ($row->{'from_email'} || $from);
+	}
+
+	# the body as speech can read it: markup gone, whitespace folded, entities
+	# decoded by HTML::Strip
+	my $text = '';
+	unless ($sealed) {
+		my $strip = HTML::Strip->new;
+		$text = $strip->parse($body);
+		$strip->eof;
+		$text =~ s/\r\n?/\n/g;
+		$text =~ s/[ \t]+/ /g;
+		$text =~ s/\n{3,}/\n\n/g;
+		$text =~ s/^\s+|\s+$//g;
+	}
+
+	$c->render(json => {
+		result => $sealed ? 'sealed' : 'ok',
+		sealed => $sealed,
+		uuid => $row->{'uuid'},
+		subject => $subject,
+		from => $from,
+		when => 0 + ($row->{'timestamp'} || 0),
+		body => $text,
+	});
+}
+
 # star a letter, or flag it unread again: the one place the list and the reading
 # pane both write the flag
 # POST /manager/mail/email/flag
