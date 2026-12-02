@@ -1386,14 +1386,15 @@ our $studio_video_switch_max_ms       = 10_000;
 our $studio_video_switch_max_feather  = 1024;
 
 # One transition in, one engine transition out. The browser sends what the
-# Cut/Fade/Wipe and Duration controls hold; this narrows it to the mixer's
-# wire (kind, duration_ms, and for a wipe its edge direction and softness).
+# Cut/Fade/Wipe/Blend and Duration controls hold; this narrows it to the
+# mixer's wire (kind, duration_ms, for a wipe its edge direction and softness,
+# and for a blend its math mode).
 sub studio_video_switch_transition {
 	my ($raw) = @_;
 	$raw = {} unless ref $raw eq 'HASH';
 	my $kind = $raw->{'kind'};
 	$kind = 'cut'
-		unless defined $kind && !ref $kind && $kind =~ /\A(?:cut|fade|wipe)\z/;
+		unless defined $kind && !ref $kind && $kind =~ /\A(?:cut|fade|wipe|blend)\z/;
 	my $duration = $raw->{'duration_ms'};
 	$duration = $studio_video_switch_default_ms
 		unless defined $duration && !ref $duration && $duration =~ /\A[0-9]+\z/;
@@ -1414,6 +1415,13 @@ sub studio_video_switch_transition {
 			if $feather > $studio_video_switch_max_feather;
 		$transition{'direction'} = $direction;
 		$transition{'feather'} = $feather;
+	}
+	if ($kind eq 'blend') {
+		my $mode = $raw->{'mode'};
+		$mode = 'multiply'
+			unless defined $mode && !ref $mode
+			&& $mode =~ /\A(?:normal|multiply|screen|overlay|add|difference)\z/;
+		$transition{'mode'} = $mode;
 	}
 	return \%transition;
 }

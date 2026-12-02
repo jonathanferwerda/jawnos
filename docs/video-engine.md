@@ -559,9 +559,28 @@ side owns it rather than faking it.
 | `crt` | curvature, scanlines, phosphor mask, jitter | `curvature`, `scanlines`, `mask`, `jitter` | native |
 | `pixelate` | UV quantization | `size` | native |
 | `halftone` | dot-matrix halftone | `size`, `mix` | native |
-| `transform` | pan, zoom and rotate in place | `x`, `y`, `zoom`, `rotate` | native |
+| `transform` | pan, zoom and rotate in place, around a chosen anchor | `x`, `y`, `zoom`, `rotate`, `anchor_x`, `anchor_y` | native |
+| `perspective` | pin the four corners (a homography) | `tl_x/y`, `tr_x/y`, `bl_x/y`, `br_x/y` | native |
 | `shape_mask` | feathered rectangle/ellipse alpha mask | `shape`, `x`, `y`, `width`, `height`, `feather`, `invert` | native |
 | `trails` | bounded ring-buffer frame echoes | `count`, `decay`, `mix` | native |
+
+**The speed stage is not an insert.** `{"time":{"speed":50,"mode":"blend"}}`
+is a plan-level stage (`engine/crates/jawn-video/src/retime.rs`) that wraps a
+**silent** source in `RetimedSource`: output frame *i* is read from source
+position `i * speed / 100`, nearest or frame-blended, and re-stamped with an
+output `pts`. A source with an audio path is never wrapped, because moving its
+picture against its own sound is exactly the sync failure the contract forbids.
+`replan` refuses a speed change with `rebind`, so the caller restarts the run
+and the worker builds the new wrapper. Optical-flow interpolation is not
+implemented; nearest and frame blend are.
+
+**Blend modes are a two-source transition.** A switch's `transition` may name
+`kind:"blend"` plus a `mode` (`normal`, `multiply`, `screen`, `overlay`, `add` or
+`difference`); `mixer.rs` calls `timeline::blend_frames_mode`, the same integer
+math as a crossfade, and the Studio switcher's Blend button selects it. The
+browser fallback maps the modes onto the canvas compositor. A blend needs two
+pictures, which is why it is a switch transition rather than a per-source
+insert.
 
 The first three are implemented in `engine/crates/jawn-video/src/lib.rs`. The extended families live in `engine/crates/jawn-video/src/effects/` (`color`, `optics`, `spatial`, `style`, `time`); `plan.rs` registers every name above. `chroma_key` also has a `spill` control, and its `softness` is the edge feather.
 `crossfade`, `wipe` and `freeze` are **timeline** effects: they need two frames

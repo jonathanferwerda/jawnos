@@ -44,6 +44,7 @@ mod hwaccel;
 mod mixer;
 mod overlay;
 mod plan;
+mod retime;
 #[cfg(feature = "serve")]
 pub mod serve;
 mod sink;
@@ -64,6 +65,7 @@ pub use plan::{
     is_known_effect, ControlChange, DroppedEffect, Insert, PlanProblem, PlanRepair, VideoPlan,
     BRIGHTNESS_MAX, BRIGHTNESS_MIN, SUPPORTED_EFFECTS,
 };
+pub use retime::{RetimedSource, TimeMode, TimePlan, DEFAULT_SPEED, MAX_SPEED, MIN_SPEED};
 pub use sink::{
     encode_png, record_arguments, record_codec_for_path, stream_arguments,
     stream_arguments_with_encoder, BroadcastFormat, BroadcastSink, PngFileSink, PreviewHeader,
@@ -72,7 +74,7 @@ pub use sink::{
     PREVIEW_MAGIC, PREVIEW_VERSION,
 };
 pub use source::{FrameRate, Source, SourceError, SourceInfo, TestPattern, TestPatternSource};
-pub use timeline::{TimelineOp, TimelinePlan, TimelineStage, WipeDirection};
+pub use timeline::{BlendMode, TimelineOp, TimelinePlan, TimelineStage, WipeDirection};
 
 /// Bytes in one RGBA8 pixel.
 pub const BYTES_PER_PIXEL: usize = 4;

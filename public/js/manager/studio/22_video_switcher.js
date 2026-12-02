@@ -179,7 +179,7 @@ function studioVideoSwitcherWipe(kind, fallback) {
 // Duration controls. The engine keeps the plan's effects and timeline across
 // it, so only the program source changes.
 function studioVideoSwitcherTransition() {
-	var mode = (studioVideoSwitchMode === 'fade' || studioVideoSwitchMode === 'wipe')
+	var mode = (studioVideoSwitchMode === 'fade' || studioVideoSwitchMode === 'wipe' || studioVideoSwitchMode === 'blend')
 		? studioVideoSwitchMode : 'cut';
 	var duration = studioVideoSwitcherDuration();
 	var transition = {
@@ -189,6 +189,9 @@ function studioVideoSwitcherTransition() {
 	if (mode === 'wipe') {
 		transition.direction = studioVideoSwitcherWipe('direction', 'left');
 		transition.feather = parseInt(studioVideoSwitcherWipe('feather', '0'), 10) || 0;
+	}
+	if (mode === 'blend') {
+		transition.mode = String($('#studio_video_blend_mode').val() || 'multiply');
 	}
 	return transition;
 }
@@ -206,11 +209,12 @@ function studioVideoSwitcherFallback(source, transition, hold, label) {
 		studioVideoSwitcherRestore(hold);
 		return false;
 	}
-	// A fade or wipe with no previous frame is just a cut.
+	// A fade, wipe or blend with no previous frame is just a cut.
 	var mode = transition && transition.kind;
-	if ((mode === 'fade' || mode === 'wipe') && hold) {
+	if ((mode === 'fade' || mode === 'wipe' || mode === 'blend') && hold) {
 		studioVideoTransition = {
 			mode: mode,
+			blend: transition && transition.mode,
 			old: hold,
 			duration: studioVideoSwitcherDuration(),
 			start: studioVideoSwitcherNow()
@@ -291,6 +295,21 @@ function studioVideoEngineTransitionFrame(ctx, width, height) {
 		ctx.clip();
 		ctx.drawImage(transition.old, 0, 0, width, height);
 	}
+	else if (transition.mode === 'blend') {
+		// The browser fallback uses the canvas compositor; the engine uses its
+		// own integer blend, so the two paths agree on the visible modes.
+		var ops = {
+			multiply: 'multiply',
+			screen: 'screen',
+			overlay: 'overlay',
+			add: 'lighter',
+			difference: 'difference'
+		};
+		ctx.globalCompositeOperation = ops[transition.blend] || 'multiply';
+		ctx.globalAlpha = 1 - progress;
+		ctx.drawImage(transition.old, 0, 0, width, height);
+		ctx.globalCompositeOperation = 'source-over';
+	}
 	ctx.restore();
 }
 
@@ -303,7 +322,7 @@ function studioVideoEngineTransitionReset() {
 $(document).on('click', '#studio_video_switcher .studio_video_switch', function (e) {
 	e.preventDefault();
 	var mode = String($(this).attr('data-video-switch') || 'cut');
-	studioVideoSwitchMode = (mode === 'fade' || mode === 'wipe') ? mode : 'cut';
+	studioVideoSwitchMode = (mode === 'fade' || mode === 'wipe' || mode === 'blend') ? mode : 'cut';
 	$('#studio_video_switcher .studio_video_switch').each(function () {
 		$(this).attr('aria-pressed',
 			$(this).attr('data-video-switch') === studioVideoSwitchMode ? 'true' : 'false');

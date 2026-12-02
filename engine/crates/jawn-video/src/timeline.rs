@@ -218,8 +218,7 @@ fn apply_op(
             }
         }
         TimelineOp::Crossfade { duration } => {
-            let Some((anchor, passed, duration)) =
-                transition(state, &frame, context, *duration)
+            let Some((anchor, passed, duration)) = transition(state, &frame, context, *duration)
             else {
                 return Some(frame);
             };
@@ -234,8 +233,7 @@ fn apply_op(
             feather,
             duration,
         } => {
-            let Some((anchor, passed, duration)) =
-                transition(state, &frame, context, *duration)
+            let Some((anchor, passed, duration)) = transition(state, &frame, context, *duration)
             else {
                 return Some(frame);
             };
@@ -267,9 +265,7 @@ fn transition<'a>(
         || state
             .anchor
             .as_ref()
-            .map(|anchor| {
-                anchor.width() != frame.width() || anchor.height() != frame.height()
-            })
+            .map(|anchor| anchor.width() != frame.width() || anchor.height() != frame.height())
             .unwrap_or(true);
     if starts {
         state.anchor = Some(frame.clone());
@@ -292,24 +288,113 @@ fn transition<'a>(
 
 /// Blend `current` over `anchor`; weight 0 is the anchor, 255 the current frame.
 pub(crate) fn blend_frames(anchor: &Frame, current: &Frame, weight: u8) -> Frame {
+    blend_frames_mode(anchor, current, weight, BlendMode::Normal)
+}
+
+/// How two pictures combine: an ordinary crossfade or a standard math mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlendMode {
+    /// The ordinary weighted crossfade.
+    #[default]
+    Normal,
+    /// Darken: `from * to`.
+    Multiply,
+    /// Lighten: `1 - (1-from) * (1-to)`.
+    Screen,
+    /// Contrast-preserving multiply/screen, keyed on the outgoing picture.
+    Overlay,
+    /// Additive, saturated at white.
+    Add,
+    /// Absolute difference.
+    Difference,
+}
+
+impl BlendMode {
+    /// Parse the switch's or the plan's wire name.
+    pub fn from_wire(name: &str) -> Option<Self> {
+        match name {
+            "normal" | "fade" => Some(BlendMode::Normal),
+            "multiply" => Some(BlendMode::Multiply),
+            "screen" => Some(BlendMode::Screen),
+            "overlay" => Some(BlendMode::Overlay),
+            "add" => Some(BlendMode::Add),
+            "difference" => Some(BlendMode::Difference),
+            _ => None,
+        }
+    }
+
+    /// The wire name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            BlendMode::Normal => "normal",
+            BlendMode::Multiply => "multiply",
+            BlendMode::Screen => "screen",
+            BlendMode::Overlay => "overlay",
+            BlendMode::Add => "add",
+            BlendMode::Difference => "difference",
+        }
+    }
+
+    /// The combined channel value before the transition weight is applied.
+    fn channel(self, from: u8, to: u8) -> u32 {
+        let from = u32::from(from);
+        let to = u32::from(to);
+        match self {
+            BlendMode::Normal => to,
+            BlendMode::Multiply => (from * to + 127) / 255,
+            BlendMode::Screen => 255 - ((255 - from) * (255 - to) + 127) / 255,
+            BlendMode::Overlay => {
+                if from < 128 {
+                    (2 * from * to + 127) / 255
+                } else {
+                    255 - (2 * (255 - from) * (255 - to) + 127) / 255
+                }
+            }
+            BlendMode::Add => (from + to).min(255),
+            BlendMode::Difference => from.abs_diff(to),
+        }
+    }
+}
+
+/// Blend `current` over `anchor` with one of the standard math modes.
+pub(crate) fn blend_frames_mode(
+    anchor: &Frame,
+    current: &Frame,
+    weight: u8,
+    mode: BlendMode,
+) -> Frame {
     let mut output = anchor.clone();
     output.set_pts(current.pts());
     for y in 0..current.height() {
         for x in 0..current.width() {
             if let (Some(from), Some(to)) = (anchor.pixel(x, y), current.pixel(x, y)) {
-                output.set_pixel(x, y, blend_pixel(from, to, weight));
+                output.set_pixel(x, y, blend_pixel_mode(from, to, weight, mode));
             }
         }
     }
     output
 }
 
+fn blend_pixel_mode(from: [u8; 4], to: [u8; 4], weight: u8, mode: BlendMode) -> [u8; 4] {
+    let weight = u32::from(weight);
+    let inverse = 255 - weight;
+    let mix = |a: u8, combined: u32| -> u8 {
+        ((u32::from(a) * inverse + combined * weight + 127) / 255) as u8
+    };
+    [
+        mix(from[0], mode.channel(from[0], to[0])),
+        mix(from[1], mode.channel(from[1], to[1])),
+        mix(from[2], mode.channel(from[2], to[2])),
+        // Alpha is coverage, not colour: it always crossfades.
+        blend_pixel(from, to, weight as u8)[3],
+    ]
+}
+
 fn blend_pixel(from: [u8; 4], to: [u8; 4], weight: u8) -> [u8; 4] {
     let weight = u32::from(weight);
     let inverse = 255 - weight;
-    let channel = |a: u8, b: u8| {
-        ((u32::from(a) * inverse + u32::from(b) * weight + 127) / 255) as u8
-    };
+    let channel =
+        |a: u8, b: u8| ((u32::from(a) * inverse + u32::from(b) * weight + 127) / 255) as u8;
     [
         channel(from[0], to[0]),
         channel(from[1], to[1]),
@@ -396,9 +481,62 @@ mod tests {
     }
 
     #[test]
+    fn every_blend_mode_combines_two_pictures_and_keeps_alpha_a_crossfade() {
+        let black = solid(1, 1, 0, 0);
+        let white = solid(1, 1, 255, 1);
+        let half = solid(1, 1, 128, 2);
+        let channel = |mode: BlendMode, from: &Frame, to: &Frame, weight: u8| {
+            blend_frames_mode(from, to, weight, mode)
+                .pixel(0, 0)
+                .unwrap()
+        };
+
+        // Black over white is the clearest separation of the modes.
+        assert_eq!(channel(BlendMode::Multiply, &black, &white, 255)[0], 0);
+        assert_eq!(channel(BlendMode::Screen, &black, &white, 255)[0], 255);
+        assert_eq!(channel(BlendMode::Overlay, &black, &white, 255)[0], 0);
+        assert_eq!(channel(BlendMode::Add, &black, &white, 255)[0], 255);
+        assert_eq!(channel(BlendMode::Difference, &black, &white, 255)[0], 255);
+
+        // Mid grey over itself: multiply darkens, screen lightens, difference is
+        // zero, add saturates, overlay stays near the base.
+        assert!(channel(BlendMode::Multiply, &half, &half, 255)[0] < 128);
+        assert!(channel(BlendMode::Screen, &half, &half, 255)[0] > 128);
+        assert_eq!(channel(BlendMode::Difference, &half, &half, 255)[0], 0);
+        assert_eq!(channel(BlendMode::Add, &half, &half, 255)[0], 255);
+        let overlay = channel(BlendMode::Overlay, &half, &half, 255)[0];
+        assert!((overlay as i32 - 128).abs() <= 2, "overlay was {overlay}");
+
+        // Zero weight is always the outgoing picture, in every mode.
+        for mode in [
+            BlendMode::Normal,
+            BlendMode::Multiply,
+            BlendMode::Screen,
+            BlendMode::Overlay,
+            BlendMode::Add,
+            BlendMode::Difference,
+        ] {
+            assert_eq!(channel(mode, &half, &white, 0), [128, 128, 128, 255]);
+        }
+        // Alpha crossfades even in a math mode.
+        let mut from = solid(1, 1, 10, 0);
+        let mut to = solid(1, 1, 20, 1);
+        from.set_pixel(0, 0, [10, 10, 10, 0]);
+        to.set_pixel(0, 0, [20, 20, 20, 255]);
+        assert_eq!(
+            blend_frames_mode(&from, &to, 128, BlendMode::Screen)
+                .pixel(0, 0)
+                .unwrap()[3],
+            128
+        );
+    }
+
+    #[test]
     fn freeze_holds_the_first_frame_for_n_frames_then_passes() {
         let mut stage = TimelineStage::new(plan(TimelineOp::Freeze { frames: 3 }));
-        let first = stage.apply(solid(2, 2, 10, 0), &context(0)).expect("the first frame");
+        let first = stage
+            .apply(solid(2, 2, 10, 0), &context(0))
+            .expect("the first frame");
         assert_eq!(first.pixel(0, 0), Some([10, 10, 10, 255]));
         assert!(stage.apply(solid(2, 2, 20, 1), &context(1)).is_none());
         assert!(stage.apply(solid(2, 2, 30, 2), &context(2)).is_none());
@@ -411,7 +549,9 @@ mod tests {
     #[test]
     fn crossfade_reaches_zero_fifty_and_one_hundred_percent() {
         let mut stage = TimelineStage::new(plan(TimelineOp::Crossfade { duration: 2 }));
-        let start = stage.apply(solid(2, 2, 0, 0), &context(0)).expect("the anchor");
+        let start = stage
+            .apply(solid(2, 2, 0, 0), &context(0))
+            .expect("the anchor");
         assert_eq!(start.pixel(0, 0), Some([0, 0, 0, 255]));
 
         let half = stage
@@ -419,7 +559,10 @@ mod tests {
             .expect("the halfway frame");
         assert_eq!((half.width(), half.height()), (2, 2));
         let value = half.pixel(0, 0).expect("a pixel")[0];
-        assert!((99..=101).contains(&value), "expected about 100, got {value}");
+        assert!(
+            (99..=101).contains(&value),
+            "expected about 100, got {value}"
+        );
 
         let done = stage
             .apply(solid(2, 2, 200, 2), &context(2))
@@ -500,7 +643,9 @@ mod tests {
         let mut stage = TimelineStage::new(TimelinePlan::new());
         assert!(stage.is_empty());
         let source = solid(3, 2, 9, 11);
-        let output = stage.apply(source.clone(), &context(0)).expect("passthrough");
+        let output = stage
+            .apply(source.clone(), &context(0))
+            .expect("passthrough");
         assert_eq!(output, source);
         assert_eq!((output.width(), output.height()), (3, 2));
     }

@@ -557,6 +557,14 @@
 				<button type="button" class="studio_video_switch hover" data-video-switch="cut" aria-pressed="true" hint="<%= &subs::ui('Switch to the chosen video with a hard cut') %>"><%= &subs::ui('Cut') %></button>
 				<button type="button" class="studio_video_switch hover" data-video-switch="fade" aria-pressed="false" hint="<%= &subs::ui('Fade from the current picture to the chosen video') %>"><%= &subs::ui('Fade') %></button>
 				<button type="button" class="studio_video_switch hover" data-video-switch="wipe" aria-pressed="false" hint="<%= &subs::ui('Wipe from the current picture to the chosen video') %>"><%= &subs::ui('Wipe') %></button>
+				<button type="button" class="studio_video_switch hover" data-video-switch="blend" aria-pressed="false" hint="<%= &subs::ui('Blend the two pictures with a math mode') %>"><%= &subs::ui('Blend') %></button>
+				<select id="studio_video_blend_mode" class="studio_video_blend_mode" hint="<%= &subs::ui('How the two pictures combine') %>">
+					<option value="multiply" selected><%= &subs::ui('Multiply') %></option>
+					<option value="screen"><%= &subs::ui('Screen') %></option>
+					<option value="overlay"><%= &subs::ui('Overlay') %></option>
+					<option value="add"><%= &subs::ui('Add') %></option>
+					<option value="difference"><%= &subs::ui('Difference') %></option>
+				</select>
 				<label class="studio_video_duration_label"><%= &subs::ui('Duration') %>
 					<input id="studio_video_switch_duration" class="studio_video_switch_duration" type="number" min="0.1" max="5" step="0.1" value="0.5" hint="<%= &subs::ui('How long a fade or wipe takes, in seconds') %>">
 				</label>

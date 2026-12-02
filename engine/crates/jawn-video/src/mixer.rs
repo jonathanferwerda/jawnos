@@ -26,8 +26,8 @@
 //! the same pixels. Everything here is dependency-free.
 
 use crate::source::{FrameRate, Source, SourceInfo};
-use crate::timeline::{blend_frames, wipe_frames};
-use crate::{Frame, WipeDirection};
+use crate::timeline::{blend_frames, blend_frames_mode, wipe_frames};
+use crate::{BlendMode, Frame, WipeDirection};
 
 /// The three ways a switch can change the program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +36,8 @@ pub(crate) enum TransitionKind {
     Cut,
     /// Blend the two sources over a fixed number of frames.
     Fade,
+    /// Combine the two sources with a standard math blend mode.
+    Blend,
     /// Reveal the target across a moving edge.
     Wipe,
 }
@@ -46,6 +48,7 @@ impl TransitionKind {
         match name {
             "cut" => Some(TransitionKind::Cut),
             "fade" => Some(TransitionKind::Fade),
+            "blend" => Some(TransitionKind::Blend),
             "wipe" => Some(TransitionKind::Wipe),
             _ => None,
         }
@@ -56,6 +59,7 @@ impl TransitionKind {
         match self {
             TransitionKind::Cut => "cut",
             TransitionKind::Fade => "fade",
+            TransitionKind::Blend => "blend",
             TransitionKind::Wipe => "wipe",
         }
     }
@@ -72,6 +76,8 @@ pub(crate) struct Transition {
     pub(crate) direction: WipeDirection,
     /// Wipe edge softness in pixels; zero is a hard edge.
     pub(crate) feather: u32,
+    /// Which mode a `Blend` transition uses; ignored by cut, fade and wipe.
+    pub(crate) mode: BlendMode,
 }
 
 impl Transition {
@@ -87,7 +93,14 @@ impl Transition {
             frames,
             direction,
             feather,
+            mode: BlendMode::Normal,
         }
+    }
+
+    /// Choose the math mode a `Blend` transition uses, builder style.
+    pub(crate) fn with_mode(mut self, mode: BlendMode) -> Self {
+        self.mode = mode;
+        self
     }
 
     /// The immediate transition.
@@ -107,6 +120,10 @@ impl Transition {
             TransitionKind::Fade => {
                 let weight = (u128::from(progress) * 255 / u128::from(total)) as u8;
                 blend_frames(from, to, weight)
+            }
+            TransitionKind::Blend => {
+                let weight = (u128::from(progress) * 255 / u128::from(total)) as u8;
+                blend_frames_mode(from, to, weight, self.mode)
             }
             TransitionKind::Wipe => {
                 wipe_frames(from, to, self.direction, self.feather, progress, total)
@@ -205,15 +222,14 @@ impl ProgramMixer {
     }
 
     /// The running transition and how many frames it has left, if any.
-    pub(crate) fn transition_status(&self) -> Option<(TransitionKind, u64)> {
-        self.transition
-            .as_ref()
-            .map(|active| {
-                (
-                    active.transition.kind,
-                    active.transition.frames.saturating_sub(active.passed),
-                )
-            })
+    pub(crate) fn transition_status(&self) -> Option<(TransitionKind, BlendMode, u64)> {
+        self.transition.as_ref().map(|active| {
+            (
+                active.transition.kind,
+                active.transition.mode,
+                active.transition.frames.saturating_sub(active.passed),
+            )
+        })
     }
 
     /// Queue a hard cut for the next frame, superseding any transition.
@@ -518,11 +534,18 @@ mod tests {
     #[test]
     fn a_soft_wipe_has_a_gradient_at_the_edge() {
         let hard = first_wipe_frame(WipeDirection::Left, 0);
-        assert_eq!(hard.pixel(1, 0), Some(RED), "a hard edge is one or the other");
+        assert_eq!(
+            hard.pixel(1, 0),
+            Some(RED),
+            "a hard edge is one or the other"
+        );
 
         let soft = first_wipe_frame(WipeDirection::Left, 2);
         let edge = soft.pixel(1, 0).expect("a pixel");
-        assert!(edge[0] > 0 && edge[2] > 0, "feather blends the edge: {edge:?}");
+        assert!(
+            edge[0] > 0 && edge[2] > 0,
+            "feather blends the edge: {edge:?}"
+        );
     }
 
     #[test]

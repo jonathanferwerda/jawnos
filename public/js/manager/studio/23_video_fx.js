@@ -48,7 +48,8 @@ var studioVideoFxState = {
 		lens_distortion: false, chromatic_aberration: false, gaussian_blur: false,
 		kawase_blur: false, motion_blur: false, zoom_blur: false, unsharp: false,
 		film_grain: false, glitch: false, crt: false, pixelate: false, halftone: false,
-		transform: false, shape_mask: false, trails: false
+		transform: false, shape_mask: false, trails: false,
+		perspective: false, speed: false
 	}
 };
 
@@ -84,9 +85,11 @@ function studioVideoFxDefaultValues() {
 		crt: { curvature: 30, scanlines: 40, mask: 30, jitter: 10 },
 		pixelate: { size: 8 },
 		halftone: { size: 6, mix: 100 },
-		transform: { x: 0, y: 0, zoom: 100, rotate: 0 },
+		transform: { x: 0, y: 0, zoom: 100, rotate: 0, anchor_x: 50, anchor_y: 50 },
 		shape_mask: { shape: 1, x: 10, y: 10, width: 80, height: 80, feather: 20, invert: 0 },
 		trails: { count: 4, decay: 60, mix: 50 },
+		perspective: { tl_x: 0, tl_y: 0, tr_x: 0, tr_y: 0, bl_x: 0, bl_y: 0, br_x: 0, br_y: 0 },
+		speed: { speed: 100, mode: 'nearest' },
 		wipe: { direction: 'left', feather: 4 },
 		enhance: { preset: 'off', sharpen: 0 }
 	};
@@ -184,6 +187,8 @@ function studioVideoFxReadState() {
 	state.enabled.transform = studioVideoFxReadEnabled('transform');
 	state.enabled.shape_mask = studioVideoFxReadEnabled('shape_mask');
 	state.enabled.trails = studioVideoFxReadEnabled('trails');
+	state.enabled.perspective = studioVideoFxReadEnabled('perspective');
+	state.enabled.speed = studioVideoFxReadEnabled('speed');
 
 	state.values.crop = {
 		x: studioVideoFxNumber(studioVideoFxReadValue('crop', 'x'), 0, 0, STUDIO_VIDEO_FX_MAX_DIMENSION),
@@ -278,7 +283,23 @@ function studioVideoFxReadState() {
 		x: studioVideoFxNumber(studioVideoFxReadValue('transform', 'x'), 0, -100, 100),
 		y: studioVideoFxNumber(studioVideoFxReadValue('transform', 'y'), 0, -100, 100),
 		zoom: studioVideoFxNumber(studioVideoFxReadValue('transform', 'zoom'), 100, 0, 400),
-		rotate: studioVideoFxNumber(studioVideoFxReadValue('transform', 'rotate'), 0, -180, 180)
+		rotate: studioVideoFxNumber(studioVideoFxReadValue('transform', 'rotate'), 0, -180, 180),
+		anchor_x: studioVideoFxNumber(studioVideoFxReadValue('transform', 'anchor_x'), 50, 0, 100),
+		anchor_y: studioVideoFxNumber(studioVideoFxReadValue('transform', 'anchor_y'), 50, 0, 100)
+	};
+	state.values.perspective = {
+		tl_x: studioVideoFxNumber(studioVideoFxReadValue('perspective', 'tl_x'), 0, -100, 100),
+		tl_y: studioVideoFxNumber(studioVideoFxReadValue('perspective', 'tl_y'), 0, -100, 100),
+		tr_x: studioVideoFxNumber(studioVideoFxReadValue('perspective', 'tr_x'), 0, -100, 100),
+		tr_y: studioVideoFxNumber(studioVideoFxReadValue('perspective', 'tr_y'), 0, -100, 100),
+		bl_x: studioVideoFxNumber(studioVideoFxReadValue('perspective', 'bl_x'), 0, -100, 100),
+		bl_y: studioVideoFxNumber(studioVideoFxReadValue('perspective', 'bl_y'), 0, -100, 100),
+		br_x: studioVideoFxNumber(studioVideoFxReadValue('perspective', 'br_x'), 0, -100, 100),
+		br_y: studioVideoFxNumber(studioVideoFxReadValue('perspective', 'br_y'), 0, -100, 100)
+	};
+	state.values.speed = {
+		speed: studioVideoFxNumber(studioVideoFxReadValue('speed', 'speed'), 100, 10, 400),
+		mode: studioVideoFxChoice(studioVideoFxReadValue('speed', 'mode'), ['nearest', 'blend'], 'nearest')
 	};
 	state.values.shape_mask = {
 		shape: studioVideoFxNumber(studioVideoFxReadValue('shape_mask', 'shape'), 1, 0, 1),
@@ -410,7 +431,8 @@ function studioVideoFxBuildPlan(state) {
 	if (enabled.crt) { inserts.push({ name: 'crt', bypass: 0, controls: { curvature: values.crt.curvature, scanlines: values.crt.scanlines, mask: values.crt.mask, jitter: values.crt.jitter } }); }
 	if (enabled.pixelate) { inserts.push({ name: 'pixelate', bypass: 0, controls: { size: values.pixelate.size } }); }
 	if (enabled.halftone) { inserts.push({ name: 'halftone', bypass: 0, controls: { size: values.halftone.size, mix: values.halftone.mix } }); }
-	if (enabled.transform) { inserts.push({ name: 'transform', bypass: 0, controls: { x: values.transform.x, y: values.transform.y, zoom: values.transform.zoom, rotate: values.transform.rotate } }); }
+	if (enabled.transform) { inserts.push({ name: 'transform', bypass: 0, controls: { x: values.transform.x, y: values.transform.y, zoom: values.transform.zoom, rotate: values.transform.rotate, anchor_x: values.transform.anchor_x, anchor_y: values.transform.anchor_y } }); }
+	if (enabled.perspective) { inserts.push({ name: 'perspective', bypass: 0, controls: { tl_x: values.perspective.tl_x, tl_y: values.perspective.tl_y, tr_x: values.perspective.tr_x, tr_y: values.perspective.tr_y, bl_x: values.perspective.bl_x, bl_y: values.perspective.bl_y, br_x: values.perspective.br_x, br_y: values.perspective.br_y } }); }
 	if (enabled.shape_mask) { inserts.push({ name: 'shape_mask', bypass: 0, controls: { shape: values.shape_mask.shape, x: values.shape_mask.x, y: values.shape_mask.y, width: values.shape_mask.width, height: values.shape_mask.height, feather: values.shape_mask.feather, invert: values.shape_mask.invert } }); }
 	if (enabled.trails) { inserts.push({ name: 'trails', bypass: 0, controls: { count: values.trails.count, decay: values.trails.decay, mix: values.trails.mix } }); }
 	if (enabled.cartoon) { inserts.push({ name: 'cartoon', bypass: 0, controls: { levels: values.cartoon.levels, edge: values.cartoon.edge, threshold: values.cartoon.threshold } }); }
@@ -439,6 +461,13 @@ function studioVideoFxBuildPlan(state) {
 	var plan = {};
 	if (inserts.length) { plan.inserts = inserts; }
 	if (geometry.length) { plan.geometry = { ops: geometry }; }
+	// Speed is a source-level stage, not an insert: it changes how fast the
+	// silent source is read, so the engine rebuilds the source wrapper. Only
+	// send it when it differs from real time, so an untouched pedal is the
+	// identity plan.
+	if (enabled.speed && values.speed.speed !== 100) {
+		plan.time = { speed: values.speed.speed, mode: values.speed.mode };
+	}
 	return plan;
 }
 
@@ -801,7 +830,19 @@ function studioVideoFxSpec() {
 			{ key: 'x', label: 'X', type: 'number', min: -100, max: 100 },
 			{ key: 'y', label: 'Y', type: 'number', min: -100, max: 100 },
 			{ key: 'zoom', label: 'Zoom', type: 'number', min: 0, max: 400 },
-			{ key: 'rotate', label: 'Rotate', type: 'number', min: -180, max: 180 }
+			{ key: 'rotate', label: 'Rotate', type: 'number', min: -180, max: 180 },
+			{ key: 'anchor_x', label: 'Anchor X', type: 'number', min: 0, max: 100 },
+			{ key: 'anchor_y', label: 'Anchor Y', type: 'number', min: 0, max: 100 }
+		] },
+		{ stage: 'spatial', name: 'perspective', label: 'Perspective', controls: [
+			{ key: 'tl_x', label: 'TL X', type: 'number', min: -100, max: 100 },
+			{ key: 'tl_y', label: 'TL Y', type: 'number', min: -100, max: 100 },
+			{ key: 'tr_x', label: 'TR X', type: 'number', min: -100, max: 100 },
+			{ key: 'tr_y', label: 'TR Y', type: 'number', min: -100, max: 100 },
+			{ key: 'bl_x', label: 'BL X', type: 'number', min: -100, max: 100 },
+			{ key: 'bl_y', label: 'BL Y', type: 'number', min: -100, max: 100 },
+			{ key: 'br_x', label: 'BR X', type: 'number', min: -100, max: 100 },
+			{ key: 'br_y', label: 'BR Y', type: 'number', min: -100, max: 100 }
 		] },
 		{ stage: 'spatial', name: 'shape_mask', label: 'Shape mask', controls: [
 			{ key: 'shape', label: 'Shape', type: 'select', options: [
@@ -822,6 +863,13 @@ function studioVideoFxSpec() {
 			{ key: 'count', label: 'Count', type: 'number', min: 1, max: 16 },
 			{ key: 'decay', label: 'Decay', type: 'number', min: 0, max: 100 },
 			{ key: 'mix', label: 'Mix', type: 'number', min: 0, max: 100 }
+		] },
+		{ stage: 'time', name: 'speed', label: 'Speed', controls: [
+			{ key: 'speed', label: 'Speed %', type: 'number', min: 10, max: 400 },
+			{ key: 'mode', label: 'Mode', type: 'select', options: [
+				{ value: 'nearest', label: 'Nearest' },
+				{ value: 'blend', label: 'Frame blend' }
+			] }
 		] },
 		{ stage: 'enhance', name: 'enhance', label: 'Enhance', toggle: false, controls: [
 			{ key: 'preset', label: 'Preset', type: 'select', options: [

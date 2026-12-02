@@ -1,4 +1,4 @@
-# tests-for: perl/Music/04_music_websockets.pl public/js/manager/studio/22_video_switcher.js
+# tests-for: perl/Music/04_music_websockets.pl public/js/manager/studio/22_video_switcher.js templates/studio/markup.html.ep
 # covers:    The server-side studio switch: the websocket branch resolves the
 #            source and forwards one exact `switch` command with a sanitised
 #            transition (kind, duration_ms, wipe direction/feather), refuses a
@@ -18,6 +18,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use Mojo::JSON qw(decode_json);
 use File::Temp qw(tempfile);
+use File::Slurp qw(read_file);
 
 use JawnOS::Video::Engine ();
 
@@ -163,6 +164,29 @@ my $test_source = { kind => 'test', width => 320, height => 240, fps => 15, fram
 	});
 	is_deeply($calls[5][0]{transition}, { kind => 'fade', duration_ms => 400 },
 		'direction and feather are dropped from a non-wipe');
+
+	Manager::studio_video_command('switch', {
+		source     => { kind => 'test' },
+		transition => { kind => 'blend', duration_ms => 700, mode => 'screen' },
+	});
+	is_deeply($calls[6][0]{transition},
+		{ kind => 'blend', duration_ms => 700, mode => 'screen' },
+		'a blend keeps its math mode');
+
+	Manager::studio_video_command('switch', {
+		source     => { kind => 'test' },
+		transition => { kind => 'blend', duration_ms => 700, mode => 'sparkle' },
+	});
+	is_deeply($calls[7][0]{transition},
+		{ kind => 'blend', duration_ms => 700, mode => 'multiply' },
+		'a bad blend mode falls back to multiply');
+
+	Manager::studio_video_command('switch', {
+		source     => { kind => 'test' },
+		transition => { kind => 'fade', duration_ms => 400, mode => 'screen' },
+	});
+	is_deeply($calls[8][0]{transition}, { kind => 'fade', duration_ms => 400 },
+		'a mode is dropped from a non-blend transition');
 }
 
 # --- the route relays a switch too -------------------------------------------
@@ -366,6 +390,20 @@ check('a wipe falls back to the FX wipe controls', function () {
   return eq(sandbox.studioVideoSwitcherTransition(),
     { kind: 'wipe', duration_ms: 250, direction: 'up', feather: 6 });
 });
+check('a blend carries its math mode', function () {
+  sandbox.studioVideoSwitchMode = 'blend';
+  setValue('studio_video_switch_duration', '0.5');
+  setValue('studio_video_blend_mode', 'screen');
+  return eq(sandbox.studioVideoSwitcherTransition(),
+    { kind: 'blend', duration_ms: 500, mode: 'screen' });
+});
+check('a blend with no mode control falls back to multiply', function () {
+  sandbox.studioVideoSwitchMode = 'blend';
+  setValue('studio_video_switch_duration', '0.5');
+  delete elements.studio_video_blend_mode;
+  return eq(sandbox.studioVideoSwitcherTransition(),
+    { kind: 'blend', duration_ms: 500, mode: 'multiply' });
+});
 check('the duration control is bounded like the old preview', function () {
   sandbox.studioVideoSwitchMode = 'fade';
   setValue('studio_video_switch_duration', '99');
@@ -471,5 +509,13 @@ JS
 		fail('every browser check passes');
 	}
 }
+my $markup = read_file("$root/templates/studio/markup.html.ep");
+my $switcher = read_file("$root/public/js/manager/studio/22_video_switcher.js");
+like($markup, qr/data-video-switch="blend"/, 'the switcher offers a Blend button');
+like($markup, qr/id="studio_video_blend_mode"/, 'and a mode select');
+like($markup, qr/<option value="difference"/, 'with the Difference mode');
+like($switcher, qr/mode === 'fade' \|\| mode === 'wipe' \|\| mode === 'blend'/, 'the switcher accepts Blend');
+like($switcher, qr/transition\.mode = String\(\$\('#studio_video_blend_mode'\)/, 'a blend reads its mode');
+like($switcher, qr/globalCompositeOperation = ops\[transition\.blend\]/, 'the browser fallback composites the old frame in that mode');
 
 done_testing();

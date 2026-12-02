@@ -6985,14 +6985,15 @@ var music_video_fx_defaults = {
 	crt: { curvature: 30, scanlines: 40, mask: 30, jitter: 10 },
 	pixelate: { size: 8 },
 	halftone: { size: 6, mix: 100 },
-	transform: { x: 0, y: 0, zoom: 100, rotate: 0 },
+	transform: { x: 0, y: 0, zoom: 100, rotate: 0, anchor_x: 50, anchor_y: 50 },
+	perspective: { tl_x: 0, tl_y: 0, tr_x: 0, tr_y: 0, bl_x: 0, bl_y: 0, br_x: 0, br_y: 0 },
 	shape_mask: { shape: 1, x: 10, y: 10, width: 80, height: 80, feather: 20, invert: 0 },
 	trails: { count: 4, decay: 60, mix: 50 }
 };
 var music_video_fx_names = ['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast', 'blackwhite', 'sepia', 'colourize',
 	'lift_gamma_gain', 'duotone', 'lut', 'bloom', 'lens_distortion', 'chromatic_aberration',
 	'gaussian_blur', 'kawase_blur', 'motion_blur', 'zoom_blur', 'unsharp', 'film_grain',
-	'glitch', 'crt', 'pixelate', 'halftone', 'transform', 'shape_mask', 'trails'];
+	'glitch', 'crt', 'pixelate', 'halftone', 'transform', 'perspective', 'shape_mask', 'trails'];
 // The natural range of each numeric control, so a typed value clamps to what
 // the engine accepts instead of being reduced or rejected. `turns` is quarter
 // turns: 1 = 90 degrees, never a degree value (typing 90 used to become 2).
@@ -7011,6 +7012,9 @@ var music_video_fx_ranges = {
 	mask: [0, 100], jitter: [0, 100], zoom: [0, 400], rotate: [-180, 180],
 	shape: [0, 1], invert: [0, 1], feather: [0, 100], spill: [0, 100],
 	'transform.x': [-100, 100], 'transform.y': [-100, 100],
+	'transform.anchor_x': [0, 100], 'transform.anchor_y': [0, 100],
+	tl_x: [-100, 100], tl_y: [-100, 100], tr_x: [-100, 100], tr_y: [-100, 100],
+	bl_x: [-100, 100], bl_y: [-100, 100], br_x: [-100, 100], br_y: [-100, 100],
 	'transform.zoom': [0, 400], 'transform.rotate': [-180, 180],
 	'shape_mask.x': [0, 100], 'shape_mask.y': [0, 100],
 	'shape_mask.width': [1, 100], 'shape_mask.height': [1, 100],
@@ -7164,7 +7168,19 @@ function musicVideoFxNewSpec() {
 			{ key: 'x', label: 'X', type: 'number', min: -100, max: 100, step: 1 },
 			{ key: 'y', label: 'Y', type: 'number', min: -100, max: 100, step: 1 },
 			{ key: 'zoom', label: 'Zoom', type: 'number', min: 0, max: 400, step: 1 },
-			{ key: 'rotate', label: 'Rotate', type: 'number', min: -180, max: 180, step: 1 }
+			{ key: 'rotate', label: 'Rotate', type: 'number', min: -180, max: 180, step: 1 },
+			{ key: 'anchor_x', label: 'Anchor X', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'anchor_y', label: 'Anchor Y', type: 'number', min: 0, max: 100, step: 1 }
+		] },
+		{ name: 'perspective', label: 'Perspective', stage: 'geometry', controls: [
+			{ key: 'tl_x', label: 'TL X', type: 'number', min: -100, max: 100, step: 1 },
+			{ key: 'tl_y', label: 'TL Y', type: 'number', min: -100, max: 100, step: 1 },
+			{ key: 'tr_x', label: 'TR X', type: 'number', min: -100, max: 100, step: 1 },
+			{ key: 'tr_y', label: 'TR Y', type: 'number', min: -100, max: 100, step: 1 },
+			{ key: 'bl_x', label: 'BL X', type: 'number', min: -100, max: 100, step: 1 },
+			{ key: 'bl_y', label: 'BL Y', type: 'number', min: -100, max: 100, step: 1 },
+			{ key: 'br_x', label: 'BR X', type: 'number', min: -100, max: 100, step: 1 },
+			{ key: 'br_y', label: 'BR Y', type: 'number', min: -100, max: 100, step: 1 }
 		] },
 		{ name: 'shape_mask', label: 'Shape mask', stage: 'mask', controls: [
 			{ key: 'shape', label: 'Shape', type: 'select', options: [
@@ -7371,7 +7387,12 @@ function musicVideoFxPlan() {
 	if (e.pixelate) { inserts.push({ name: 'pixelate', bypass: 0, controls: { size: v.pixelate.size } }); }
 	if (e.halftone) { inserts.push({ name: 'halftone', bypass: 0, controls: { size: v.halftone.size, mix: v.halftone.mix } }); }
 	if (e.transform) { inserts.push({ name: 'transform', bypass: 0, controls: {
-		x: v.transform.x, y: v.transform.y, zoom: v.transform.zoom, rotate: v.transform.rotate
+		x: v.transform.x, y: v.transform.y, zoom: v.transform.zoom, rotate: v.transform.rotate,
+		anchor_x: v.transform.anchor_x, anchor_y: v.transform.anchor_y
+	} }); }
+	if (e.perspective) { inserts.push({ name: 'perspective', bypass: 0, controls: {
+		tl_x: v.perspective.tl_x, tl_y: v.perspective.tl_y, tr_x: v.perspective.tr_x, tr_y: v.perspective.tr_y,
+		bl_x: v.perspective.bl_x, bl_y: v.perspective.bl_y, br_x: v.perspective.br_x, br_y: v.perspective.br_y
 	} }); }
 	if (e.shape_mask) { inserts.push({ name: 'shape_mask', bypass: 0, controls: {
 		shape: v.shape_mask.shape, x: v.shape_mask.x, y: v.shape_mask.y,

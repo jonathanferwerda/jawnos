@@ -27,8 +27,8 @@ use crate::{
     Bloom, Blur, Brightness, Cartoon, ChromaKey, ChromaticAberration, ColorBalance, Colourize,
     Contrast, Crt, Duotone, Effect, FilmGrain, Frame, GaussianBlur, GeometryOp, GeometryPlan,
     Glitch, Grain, Grayscale, Halftone, Hue, KawaseBlur, LensDistortion, LiftGammaGain, Lut3d,
-    Mirror, MotionBlur, Pipeline, Pixelate, Saturation, Sepia, ShapeMask, Sharpen, TimelineOp,
-    TimelinePlan, Trails, Transform2d, Unsharp, Vignette, ZoomBlur,
+    Mirror, MotionBlur, Perspective, Pipeline, Pixelate, Saturation, Sepia, ShapeMask, Sharpen,
+    TimePlan, TimelineOp, TimelinePlan, Trails, Transform2d, Unsharp, Vignette, ZoomBlur,
 };
 
 /// The effect names this slice can build.
@@ -66,6 +66,7 @@ pub const SUPPORTED_EFFECTS: &[&str] = &[
     "halftone",
     "transform",
     "shape_mask",
+    "perspective",
     "trails",
 ];
 
@@ -151,6 +152,8 @@ const CONTROL_RANGES: &[(&str, &str, i64, i64)] = &[
     ("transform", "y", -100, 100),
     ("transform", "zoom", 0, 400),
     ("transform", "rotate", -180, 180),
+    ("transform", "anchor_x", 0, 100),
+    ("transform", "anchor_y", 0, 100),
     ("shape_mask", "shape", 0, 1),
     ("shape_mask", "x", 0, 100),
     ("shape_mask", "y", 0, 100),
@@ -158,6 +161,14 @@ const CONTROL_RANGES: &[(&str, &str, i64, i64)] = &[
     ("shape_mask", "height", 1, 100),
     ("shape_mask", "feather", 0, 100),
     ("shape_mask", "invert", 0, 1),
+    ("perspective", "tl_x", -100, 100),
+    ("perspective", "tl_y", -100, 100),
+    ("perspective", "tr_x", -100, 100),
+    ("perspective", "tr_y", -100, 100),
+    ("perspective", "bl_x", -100, 100),
+    ("perspective", "bl_y", -100, 100),
+    ("perspective", "br_x", -100, 100),
+    ("perspective", "br_y", -100, 100),
     ("trails", "count", 1, 16),
     ("trails", "decay", 0, 100),
     ("trails", "mix", 0, 100),
@@ -246,6 +257,8 @@ pub struct VideoPlan {
     pub geometry: Option<GeometryPlan>,
     /// Optional temporal effects, applied after the inserts.
     pub timeline: Option<TimelinePlan>,
+    /// Optional playback speed for a silent source.
+    pub time: Option<TimePlan>,
 }
 
 impl VideoPlan {
@@ -260,7 +273,14 @@ impl VideoPlan {
             inserts,
             geometry: None,
             timeline: None,
+            time: None,
         }
+    }
+
+    /// Attach a playback-speed stage, builder style.
+    pub fn with_time(mut self, time: TimePlan) -> Self {
+        self.time = Some(time);
+        self
     }
 
     /// Attach a geometry chain, builder style.
@@ -410,6 +430,15 @@ impl VideoPlan {
                 }
             }
         }
+        if let Some(time) = &self.time {
+            if !(crate::MIN_SPEED..=crate::MAX_SPEED).contains(&time.speed) {
+                problems.push(PlanProblem::TimeSpeedOutOfRange {
+                    speed: time.speed,
+                    min: crate::MIN_SPEED,
+                    max: crate::MAX_SPEED,
+                });
+            }
+        }
         if problems.is_empty() {
             Ok(())
         } else {
@@ -465,6 +494,9 @@ impl VideoPlan {
             for (index, op) in timeline.ops.iter_mut().enumerate() {
                 repair_timeline_op(index, op, &mut report.timeline_clamped);
             }
+        }
+        if let Some(time) = self.time.as_mut() {
+            time.speed = time.speed.clamp(crate::MIN_SPEED, crate::MAX_SPEED);
         }
 
         report
@@ -611,11 +643,27 @@ fn build_effect(insert: &Insert) -> Option<Box<dyn Effect>> {
             control("size", 1).clamp(1, 64) as u8,
             control("mix", 0).clamp(0, 100) as u8,
         ))),
-        "transform" => Some(Box::new(Transform2d::new(
-            control("x", 0).clamp(-100, 100) as i16,
-            control("y", 0).clamp(-100, 100) as i16,
-            control("zoom", 100).clamp(0, 400) as u16,
-            control("rotate", 0).clamp(-180, 180) as i16,
+        "transform" => Some(Box::new(
+            Transform2d::new(
+                control("x", 0).clamp(-100, 100) as i16,
+                control("y", 0).clamp(-100, 100) as i16,
+                control("zoom", 100).clamp(0, 400) as u16,
+                control("rotate", 0).clamp(-180, 180) as i16,
+            )
+            .with_anchor(
+                control("anchor_x", 50).clamp(0, 100) as u8,
+                control("anchor_y", 50).clamp(0, 100) as u8,
+            ),
+        )),
+        "perspective" => Some(Box::new(Perspective::new(
+            control("tl_x", 0).clamp(-100, 100) as i16,
+            control("tl_y", 0).clamp(-100, 100) as i16,
+            control("tr_x", 0).clamp(-100, 100) as i16,
+            control("tr_y", 0).clamp(-100, 100) as i16,
+            control("bl_x", 0).clamp(-100, 100) as i16,
+            control("bl_y", 0).clamp(-100, 100) as i16,
+            control("br_x", 0).clamp(-100, 100) as i16,
+            control("br_y", 0).clamp(-100, 100) as i16,
         ))),
         "shape_mask" => Some(Box::new(ShapeMask::new(
             control("shape", 0).clamp(0, 1) as u8,
@@ -872,6 +920,15 @@ pub enum PlanProblem {
         /// The highest accepted value.
         max: i64,
     },
+    /// The playback speed is outside `MIN_SPEED..=MAX_SPEED`.
+    TimeSpeedOutOfRange {
+        /// The speed as written.
+        speed: u16,
+        /// The lowest accepted speed.
+        min: u16,
+        /// The highest accepted speed.
+        max: u16,
+    },
 }
 
 impl fmt::Display for PlanProblem {
@@ -913,6 +970,9 @@ impl fmt::Display for PlanProblem {
                 f,
                 "timeline op {index}: {op}.{control}={value} is outside {min}..={max}"
             ),
+            PlanProblem::TimeSpeedOutOfRange { speed, min, max } => {
+                write!(f, "time speed {speed} is outside {min}..={max}")
+            }
         }
     }
 }
@@ -1374,7 +1434,18 @@ mod tests {
                 .with_control("x", 5)
                 .with_control("y", -5)
                 .with_control("zoom", 110)
-                .with_control("rotate", 5),
+                .with_control("rotate", 5)
+                .with_control("anchor_x", 40)
+                .with_control("anchor_y", 60),
+            Insert::new("perspective")
+                .with_control("tl_x", 5)
+                .with_control("tl_y", 0)
+                .with_control("tr_x", -5)
+                .with_control("tr_y", 0)
+                .with_control("bl_x", 0)
+                .with_control("bl_y", -5)
+                .with_control("br_x", 0)
+                .with_control("br_y", 5),
             Insert::new("shape_mask")
                 .with_control("shape", 1)
                 .with_control("x", 10)

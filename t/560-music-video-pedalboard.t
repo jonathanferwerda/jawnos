@@ -25,7 +25,7 @@ my $audio = read_file("$root/templates/apps/music/audio.html.ep");
 # --- the rack's op set ------------------------------------------------------
 like($js, qr/var music_video_fx_names = \['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast', 'blackwhite', 'sepia', 'colourize',[\s\S]*?'trails'\];/,
 	'the rack keeps crop/scale/rotate and the colour pedals, then adds the full new catalogue ending with trails');
-for my $name (qw(lift_gamma_gain duotone lut bloom lens_distortion chromatic_aberration gaussian_blur kawase_blur motion_blur zoom_blur unsharp film_grain glitch crt pixelate halftone transform shape_mask trails)) {
+for my $name (qw(lift_gamma_gain duotone lut bloom lens_distortion chromatic_aberration gaussian_blur kawase_blur motion_blur zoom_blur unsharp film_grain glitch crt pixelate halftone transform perspective shape_mask trails)) {
 	like($js, qr/'\Q$name\E'/, "the rack names the $name pedal");
 }
 unlike($js, qr/var music_video_fx_names = \[[^\]]*'(?:freeze|crossfade|wipe)'/,
@@ -121,10 +121,13 @@ like($js, qr/name: 'duotone', bypass: 0, controls: \{\s*shadow_r: ds\[0\]/, 'duo
 like($js, qr/name: 'lut', bypass: 0, controls: \{ preset: v\.lut\.preset, amount: v\.lut\.amount \}/, 'the LUT pedal emits preset and amount');
 like($js, qr/if \(v\.lut\.file\) \{ lut\.file = v\.lut\.file; \}/, 'a named .cube/.3dl file rides the insert');
 like($js, qr/name: 'bloom', bypass: 0, controls: \{\s*threshold: v\.bloom\.threshold/, 'bloom emits its four controls');
-for my $name (qw(lens_distortion chromatic_aberration gaussian_blur kawase_blur motion_blur zoom_blur unsharp film_grain glitch crt pixelate halftone transform shape_mask trails)) {
+for my $name (qw(lens_distortion chromatic_aberration gaussian_blur kawase_blur motion_blur zoom_blur unsharp film_grain glitch crt pixelate halftone transform perspective shape_mask trails)) {
 	like($js, qr/name: '\Q$name\E', bypass: 0, controls:/, "the $name pedal emits a wire insert");
 }
 like($js, qr/name: 'shape_mask', bypass: 0, controls: \{\s*shape: v\.shape_mask\.shape/, 'shape_mask passes its shape and rectangle');
+like($js, qr/name: 'perspective', bypass: 0, controls: \{\s*tl_x: v\.perspective\.tl_x/, 'perspective passes its eight corners');
+like($js, qr/anchor_x: v\.transform\.anchor_x/, 'the transform passes its anchor');
+like($js, qr/'transform\.anchor_x': \[0, 100\]/, 'the transform anchor is a percentage');
 like($js, qr/name: 'trails', bypass: 0, controls: \{\s*count: v\.trails\.count/, 'trails passes count/decay/mix');
 like($js, qr/'transform\.x': \[-100, 100\]/, 'transform x has its own negative range, not crop x');
 like($js, qr/'shape_mask\.width': \[1, 100\]/, 'the mask width is a percentage');
@@ -132,7 +135,7 @@ like($js, qr/else if \(k == 'file'\)/, 'the clamp keeps the LUT path as a string
 
 # The engine contract: every insert name is one the Rust plan builds.
 my $rust = read_file("$root/engine/crates/jawn-video/src/plan.rs");
-for my $name (qw(lift_gamma_gain duotone lut bloom lens_distortion chromatic_aberration gaussian_blur kawase_blur motion_blur zoom_blur unsharp film_grain glitch crt pixelate halftone transform shape_mask trails)) {
+for my $name (qw(lift_gamma_gain duotone lut bloom lens_distortion chromatic_aberration gaussian_blur kawase_blur motion_blur zoom_blur unsharp film_grain glitch crt pixelate halftone transform perspective shape_mask trails)) {
 	like($rust, qr/"\Q$name\E"/, "the engine plan knows the $name wire name");
 }
 

@@ -39,9 +39,10 @@ use crate::source::{FrameRate, Source, SourceError, SourceInfo, TestPatternSourc
 #[cfg(feature = "gst")]
 use crate::GstSource;
 use crate::{
-    pts_ns_to_samples, record_codec_for_path, samples_to_pts_ns, FfmpegSource, Frame, FrameContext,
-    GeometryOp, GeometryPlan, Insert, Overlay, RecordConfig, ScaleMode, TimelineOp, TimelinePlan,
-    TimelineStage, VideoPlan, WipeDirection, DEFAULT_RECORD_CRF, MAX_RECORD_CRF,
+    pts_ns_to_samples, record_codec_for_path, samples_to_pts_ns, BlendMode, FfmpegSource, Frame,
+    FrameContext, GeometryOp, GeometryPlan, Insert, Overlay, RecordConfig, RetimedSource,
+    ScaleMode, TimeMode, TimePlan, TimelineOp, TimelinePlan, TimelineStage, VideoPlan,
+    WipeDirection, DEFAULT_RECORD_CRF, MAX_RECORD_CRF,
 };
 
 /// Samples per second in the master clock when a `clock` command omits `rate`.
@@ -85,6 +86,8 @@ struct SwitchTransition {
     direction: WipeDirection,
     /// Wipe edge softness in pixels.
     feather: u32,
+    /// The math mode a `blend` transition uses.
+    mode: BlendMode,
 }
 
 impl SwitchTransition {
@@ -96,6 +99,7 @@ impl SwitchTransition {
             duration_frames: None,
             direction: WipeDirection::Left,
             feather: 0,
+            mode: BlendMode::Normal,
         }
     }
 
@@ -110,7 +114,7 @@ impl SwitchTransition {
             (None, None) => frames_from_ms(DEFAULT_SWITCH_MS, fps),
         }
         .clamp(1, MAX_SWITCH_FRAMES);
-        Transition::new(self.kind, frames, self.direction, self.feather)
+        Transition::new(self.kind, frames, self.direction, self.feather).with_mode(self.mode)
     }
 }
 
@@ -164,8 +168,10 @@ struct RecordStatus {
 /// The transition the status line reports while one runs.
 #[derive(Clone, Debug)]
 struct TransitionStatus {
-    /// The wire name: `fade` or `wipe`.
+    /// The wire name: `fade`, `blend` or `wipe`.
     kind: String,
+    /// The blend mode while a `blend` transition runs, or `normal`.
+    mode: String,
     /// Blended frames still to produce.
     remaining: u64,
 }
@@ -567,6 +573,10 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Ok(timeline) => timeline,
         Err(message) => return error_line(message),
     };
+    inserts.time = match parse_time(plan) {
+        Ok(time) => time,
+        Err(message) => return error_line(message),
+    };
     let max_height = match parse_max_height(plan) {
         Ok(max_height) => max_height,
         Err(message) => return error_line(message),
@@ -610,6 +620,7 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "inserts": engine.inserts.names(),
         "geometry": engine.inserts.geometry_names(),
         "timeline": engine.inserts.timeline_names(),
+        "time": time_json(&engine.inserts),
         "sinks": sink_specs_json(&engine.sinks),
         "dropped": dropped_json(&repair),
         "clamped": clamped_json(&repair),
@@ -652,6 +663,10 @@ fn replan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Ok(timeline) => timeline,
         Err(message) => return error_line(message),
     };
+    inserts.time = match parse_time(plan) {
+        Ok(time) => time,
+        Err(message) => return error_line(message),
+    };
 
     // Repair and validate exactly as `plan`: an unknown effect is dropped and a
     // known control is clamped, and an unrepresentable geometry is refused.
@@ -682,6 +697,12 @@ fn replan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         // Nothing is stored: the plan still describes the frame on screen.
         return json!({ "ok": 1, "rebind": true }).to_string();
     }
+    // A speed change needs a fresh source wrapper, which is the same restart
+    // shape: the caller re-sends `plan`/`start`, and that worker builds the new
+    // retimed source. Nothing is stored here.
+    if inserts.time != engine.inserts.time {
+        return json!({ "ok": 1, "rebind": true }).to_string();
+    }
 
     // Same size: apply in place. Setting the stored inserts and moving only the
     // pipeline generation rebuilds the effect chain; `sink_generation`, `sinks`,
@@ -700,6 +721,7 @@ fn replan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "inserts": engine.inserts.names(),
         "geometry": engine.inserts.geometry_names(),
         "timeline": engine.inserts.timeline_names(),
+        "time": time_json(&engine.inserts),
         "dropped": dropped_json(&repair),
         "clamped": clamped_json(&repair),
         "problems": problems_json(&problems),
@@ -759,6 +781,7 @@ fn switch_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "source": source_name,
         "transition": {
             "kind": transition.kind.as_str(),
+            "mode": transition.mode.as_str(),
             "duration_ms": transition.duration_ms,
             "duration": transition.duration_frames,
             "direction": transition.direction.as_str(),
@@ -995,7 +1018,7 @@ fn status_command(engine: &Engine) -> String {
     let transition = inner
         .transition
         .as_ref()
-        .map(|status| json!({ "kind": &status.kind, "remaining": status.remaining }));
+        .map(|status| json!({ "kind": &status.kind, "mode": &status.mode, "remaining": status.remaining }));
     let overlay = inner.overlay.as_ref().map(|overlay| {
         json!({
             "width": overlay.width(),
@@ -1022,6 +1045,7 @@ fn status_command(engine: &Engine) -> String {
         "inserts": engine.inserts.names(),
         "geometry": engine.inserts.geometry_names(),
         "timeline": engine.inserts.timeline_names(),
+        "time": time_json(&engine.inserts),
         "controls": inserts_json(&engine.inserts),
         "clock": clock,
         "overlay": overlay,
@@ -1741,6 +1765,55 @@ fn parse_timeline(plan: &Map<String, Value>) -> Result<Option<TimelinePlan>, Str
     Ok(Some(TimelinePlan { ops }))
 }
 
+/// Parse the optional `time` object: `{"speed":50,"mode":"blend"}`.
+///
+/// A missing object, a `null`, or a speed of 100 is `None`, the identity. The
+/// speed is clamped to the plan's range; an unknown mode is an error rather
+/// than a silent fallback, because a mistyped interpolation mode would look
+/// like a broken pedal.
+fn parse_time(plan: &Map<String, Value>) -> Result<Option<TimePlan>, String> {
+    let Some(value) = plan.get("time") else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let object = value.as_object().ok_or("\"time\" must be an object")?;
+    let speed = match object.get("speed") {
+        None | Some(Value::Null) => crate::DEFAULT_SPEED,
+        Some(value) => {
+            let number = value_to_i64(value)?;
+            if !(0..=i64::from(u16::MAX)).contains(&number) {
+                return Err("time \"speed\" is out of range".to_string());
+            }
+            number as u16
+        }
+    };
+    let mode = match object.get("mode") {
+        None | Some(Value::Null) => TimeMode::Nearest,
+        Some(value) => {
+            let name = value.as_str().ok_or("time \"mode\" must be a string")?;
+            TimeMode::from_wire(name).ok_or_else(|| {
+                format!("unknown time mode {name:?}; expected \"nearest\" or \"blend\"")
+            })?
+        }
+    };
+    let time = TimePlan::new(speed, mode);
+    if time.is_identity() {
+        Ok(None)
+    } else {
+        Ok(Some(time))
+    }
+}
+
+/// The `time` stage as JSON, or `null`.
+fn time_json(plan: &VideoPlan) -> Value {
+    match plan.time {
+        Some(time) => json!({"speed": time.speed, "mode": time.mode.as_str()}),
+        None => Value::Null,
+    }
+}
+
 fn control_i64(controls: &Map<String, Value>, key: &str, default: i64) -> Result<i64, String> {
     match controls.get(key) {
         None | Some(Value::Null) => Ok(default),
@@ -1927,7 +2000,9 @@ fn parse_transition(object: &Map<String, Value>) -> Result<SwitchTransition, Str
     let kind = match transition.get("kind").and_then(Value::as_str) {
         None => TransitionKind::Cut,
         Some(name) => TransitionKind::from_wire(name).ok_or_else(|| {
-            format!("unknown transition kind {name:?}; expected \"cut\", \"fade\" or \"wipe\"")
+            format!(
+                "unknown transition kind {name:?}; expected \"cut\", \"fade\", \"blend\" or \"wipe\""
+            )
         })?,
     };
     Ok(SwitchTransition {
@@ -1936,6 +2011,19 @@ fn parse_transition(object: &Map<String, Value>) -> Result<SwitchTransition, Str
         duration_frames: optional_u32(transition, "duration")?,
         direction: parse_wipe_direction(transition)?,
         feather: optional_u32(transition, "feather")?.unwrap_or(0),
+        mode: match transition.get("mode") {
+            None | Some(Value::Null) => BlendMode::Normal,
+            Some(value) => {
+                let name = value
+                    .as_str()
+                    .ok_or("transition \"mode\" must be a string")?;
+                BlendMode::from_wire(name).ok_or_else(|| {
+                    format!(
+                        "unknown blend mode {name:?}; expected normal, multiply, screen, overlay, add or difference"
+                    )
+                })?
+            }
+        },
     })
 }
 
@@ -2183,7 +2271,29 @@ fn problems_json(problems: &[PlanProblem]) -> Value {
 // --- the worker -------------------------------------------------------------
 
 /// Build the source a worker will pull from.
-fn build_source(spec: &SourceSpec) -> Result<Box<dyn Source>, String> {
+///
+/// A silent source may carry the plan's playback-speed stage. A source with an
+/// audio path never does: its sound would stay at real time while its picture
+/// moved, which is the one thing the sync rule forbids.
+/// True when a source may carry the playback-speed stage.
+///
+/// Only a silent source may: moving a picture against its own audio is the
+/// A/V-sync failure the effect contract exists to prevent. A time of 100 is the
+/// identity and never wraps anything.
+fn should_retime(spec: &SourceSpec, time: &TimePlan) -> bool {
+    !time.is_identity() && spec.audio_path().is_none()
+}
+
+fn build_source(spec: &SourceSpec, time: &TimePlan) -> Result<Box<dyn Source>, String> {
+    let source = build_plain_source(spec)?;
+    if !should_retime(spec, time) {
+        return Ok(source);
+    }
+    Ok(Box::new(RetimedSource::new(source, *time)))
+}
+
+/// Build the source itself, before any speed stage wraps it.
+fn build_plain_source(spec: &SourceSpec) -> Result<Box<dyn Source>, String> {
     match spec {
         SourceSpec::Test {
             width,
@@ -2491,6 +2601,7 @@ fn restart_source(
     attempts: &mut u32,
     shared: &Shared,
     stop: &AtomicBool,
+    time: &TimePlan,
     error: &SourceError,
 ) -> RestartResult {
     let resume_pts = last_output
@@ -2505,7 +2616,7 @@ fn restart_source(
     let mut last_failure = error.to_string();
     while *attempts < MAX_DECODER_RESTARTS {
         *attempts += 1;
-        match build_source(spec) {
+        match build_source(spec, time) {
             Ok(source) => {
                 let mut fresh = ProgramMixer::new(source);
                 let seek_error = fresh.seek_to(resume_pts).err();
@@ -2555,7 +2666,7 @@ fn publish_program(
     shared: &Shared,
     mixer: &ProgramMixer,
     published_name: &mut String,
-    published_transition: &mut Option<(TransitionKind, u64)>,
+    published_transition: &mut Option<(TransitionKind, BlendMode, u64)>,
 ) {
     let name = mixer.program_name().to_string();
     let status = mixer.transition_status();
@@ -2566,8 +2677,9 @@ fn publish_program(
     *published_transition = status;
     let mut inner = lock(shared);
     inner.source_name = name;
-    inner.transition = status.map(|(kind, remaining)| TransitionStatus {
+    inner.transition = status.map(|(kind, mode, remaining)| TransitionStatus {
         kind: kind.as_str().to_string(),
+        mode: mode.as_str().to_string(),
         remaining,
     });
 }
@@ -2643,8 +2755,12 @@ fn run_worker(
 ) {
     let mut recorder: Option<RecordSink> = None;
     let mut pending_record = initial_record;
+    let time: TimePlan = {
+        let inner = lock(&shared);
+        inner.video_plan.time.unwrap_or_default()
+    };
 
-    let source = match build_source(&source_spec) {
+    let source = match build_source(&source_spec, &time) {
         Ok(source) => source,
         Err(message) => {
             finalize_recording(&shared, &mut recorder, &mut pending_record);
@@ -2703,7 +2819,7 @@ fn run_worker(
     let mut pending: Option<MixerFrame> = None;
     let mut master_mode = false;
     let mut published_name = mixer.program_name().to_string();
-    let mut published_transition: Option<(TransitionKind, u64)> = None;
+    let mut published_transition: Option<(TransitionKind, BlendMode, u64)> = None;
     // The source the program is meant to show: the initial plan's source, then
     // the last switch target that built. A decoder failure rebuilds this one.
     let mut current_spec = Some(source_spec);
@@ -2882,7 +2998,7 @@ fn run_worker(
             inner.switch_request.take()
         };
         if let Some(request) = switch {
-            match build_source(&request.source) {
+            match build_source(&request.source, &time) {
                 Ok(target) => {
                     let name = request.source.display_name().to_string();
                     let transition = request.transition.resolve(&mixer.program_info().fps);
@@ -2923,6 +3039,7 @@ fn run_worker(
                     &mut decoder_attempts,
                     &shared,
                     &stop,
+                    &time,
                     &error,
                 ) {
                     RestartResult::Ready(fresh) => {
@@ -3182,7 +3299,7 @@ fn run_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{PixelFormat, PreviewHeader, PREVIEW_HEADER_LEN};
+    use crate::{PixelFormat, PreviewHeader, MAX_SPEED, PREVIEW_HEADER_LEN};
     use std::fs;
     use std::io::Read;
     use std::net::{Ipv4Addr, TcpStream};
@@ -3205,6 +3322,49 @@ mod tests {
     /// Parse a reply line; the unit tests may panic on a malformed reply.
     fn reply(line: &str) -> Value {
         serde_json::from_str(line).expect("reply is one JSON object")
+    }
+
+    #[test]
+    fn a_silent_source_is_retimed_and_an_audio_source_is_not() {
+        let silent = SourceSpec::Test {
+            width: 4,
+            height: 4,
+            fps: FrameRate::hz(30),
+            frames: Some(10),
+        };
+        let audio = SourceSpec::Ffmpeg {
+            path: PathBuf::from("/tmp/movie.mp4"),
+            width: 4,
+            height: 4,
+            fps: FrameRate::hz(30),
+            scale: false,
+            max_height: None,
+        };
+        let fast = TimePlan::new(200, TimeMode::Nearest);
+        assert!(should_retime(&silent, &fast));
+        assert!(!should_retime(&audio, &fast), "audio keeps real time");
+        assert!(!should_retime(&silent, &TimePlan::default()));
+    }
+
+    #[test]
+    fn a_blend_transition_parses_its_mode_and_refuses_an_unknown_one() {
+        let object = json!({
+            "transition": {"kind": "blend", "mode": "multiply", "duration": 4}
+        });
+        let map = object.as_object().expect("object");
+        let transition = parse_transition(map).expect("a blend transition");
+        assert_eq!(transition.kind, TransitionKind::Blend);
+        assert_eq!(transition.mode, BlendMode::Multiply);
+        assert_eq!(transition.duration_frames, Some(4));
+
+        let normal = json!({"transition": {"kind": "blend"}});
+        let transition = parse_transition(normal.as_object().expect("object"))
+            .expect("a blend with no mode is normal");
+        assert_eq!(transition.mode, BlendMode::Normal);
+
+        let bad = json!({"transition": {"kind": "blend", "mode": "sparkle"}});
+        let error = parse_transition(bad.as_object().expect("object")).expect_err("unknown mode");
+        assert!(error.contains("unknown blend mode"), "{error}");
     }
 
     #[test]
@@ -3648,6 +3808,107 @@ mod tests {
             .as_str()
             .unwrap_or("")
             .contains("no video plan is loaded"));
+    }
+
+    #[test]
+    fn a_time_stage_parses_clamps_and_replans_as_a_rebind() {
+        let parse = |value: Value| parse_time(value.as_object().expect("object"));
+        assert_eq!(parse(json!({})), Ok(None));
+        assert_eq!(parse(json!({"time": null})), Ok(None));
+        assert_eq!(
+            parse(json!({"time": {"speed": 100}})),
+            Ok(None),
+            "real time is the identity"
+        );
+        let half = parse(json!({"time": {"speed": 50, "mode": "blend"}}))
+            .expect("a half-speed blend")
+            .expect("a stage");
+        assert_eq!(half.speed, 50);
+        assert_eq!(half.mode, TimeMode::Blend);
+        let clamped = parse(json!({"time": {"speed": 9999}}))
+            .expect("a clamped speed")
+            .expect("a stage");
+        assert_eq!(clamped.speed, MAX_SPEED);
+        assert!(parse(json!({"time": {"speed": 50, "mode": "sparkle"}})).is_err());
+
+        // A live run accepts a colour replan but refuses a speed change with
+        // `rebind`, because the source wrapper must be rebuilt.
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 600},
+                "sinks": [{"kind": "preview", "port": 0}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"start"}"#
+            ))["ok"],
+            1
+        );
+        let speed = json!({
+            "cmd": "video",
+            "action": "replan",
+            "plan": {"time": {"speed": 200, "mode": "nearest"}}
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &speed));
+        assert_eq!(replied["ok"], 1);
+        assert_eq!(replied["rebind"], true, "a speed change needs a restart");
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"stop"}"#
+            ))["ok"],
+            1
+        );
+    }
+
+    #[test]
+    fn a_retimed_test_pattern_writes_the_shortened_frame_count() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 4, "height": 4, "fps": 10, "frames": 10},
+                "time": {"speed": 200, "mode": "nearest"},
+                "sinks": [{"kind": "preview", "port": 0}]
+            }
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(replied["ok"], 1, "plan reply: {replied}");
+        assert_eq!(replied["time"], json!({"speed": 200, "mode": "nearest"}));
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"start"}"#
+            ))["ok"],
+            1
+        );
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut frames = 0;
+        let mut running = true;
+        while Instant::now() < deadline {
+            let status = reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"status"}"#,
+            ));
+            frames = status["frames"].as_u64().unwrap_or(0);
+            running = status["running"].as_bool().unwrap_or(false);
+            if !running && frames > 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(frames, 5, "10 source frames at 200% are 5 output frames");
+        assert!(!running, "the retimed source ended with the program");
     }
 
     #[test]

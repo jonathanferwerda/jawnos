@@ -24,6 +24,6 @@ pub use color::{Duotone, LiftGammaGain, Lut3d, LutError};
 pub use optics::{
     Bloom, ChromaticAberration, GaussianBlur, KawaseBlur, LensDistortion, MotionBlur, ZoomBlur,
 };
-pub use spatial::{ShapeMask, Transform2d};
+pub use spatial::{Perspective, ShapeMask, Transform2d};
 pub use style::{Crt, FilmGrain, Glitch, Halftone, Pixelate, Unsharp};
 pub use time::Trails;

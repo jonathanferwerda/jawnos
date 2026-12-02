@@ -410,12 +410,14 @@ enable('lift_gamma_gain', false); enable('duotone', false); enable('lut', false)
 
 var newOptics = ['bloom', 'lens_distortion', 'chromatic_aberration', 'gaussian_blur', 'kawase_blur', 'motion_blur', 'zoom_blur', 'unsharp'];
 var newStyle = ['film_grain', 'glitch', 'crt', 'pixelate', 'halftone'];
-var newSpatial = ['transform', 'shape_mask'];
+var newSpatial = ['transform', 'perspective', 'shape_mask'];
 var newTime = ['trails'];
 var allNew = newOptics.concat(newStyle, newSpatial, newTime);
 for (var n = 0; n < allNew.length; n++) { enable(allNew[n]); }
 setValue('shape_mask', 'shape', 1);
 setValue('transform', 'zoom', 120);
+setValue('transform', 'anchor_x', 0);
+setValue('perspective', 'tl_x', 10);
 setValue('trails', 'count', 5);
 check('the full new catalogue emits one wire insert each, in chain order', function () {
   var got = plan();
@@ -426,11 +428,26 @@ check('the full new catalogue emits one wire insert each, in chain order', funct
   var byName = {};
   for (var j = 0; j < got.inserts.length; j++) { byName[got.inserts[j].name] = got.inserts[j].controls; }
   return byName.shape_mask.shape === 1 && byName.transform.zoom === 120
+    && byName.transform.anchor_x === 0
+    && byName.perspective.tl_x === 10
     && byName.trails.count === 5 && byName.motion_blur.distance === 16
     && byName.bloom.threshold === 200 && byName.crt.curvature === 30;
 });
 for (var m = 0; m < allNew.length; m++) { enable(allNew[m], false); }
 check('turning the new pedals off returns to the identity plan', function () { return eq(plan(), {}); });
+
+// --- the speed stage is a plan-level time object, not an insert -------------
+enable('speed');
+setValue('speed', 'speed', 50);
+setValue('speed', 'mode', 'blend');
+check('the speed pedal writes the time stage and no insert', function () {
+  var got = plan();
+  return !got.inserts && !got.geometry && eq(got.time, { speed: 50, mode: 'blend' });
+});
+setValue('speed', 'speed', 100);
+check('real time is the identity plan', function () { return eq(plan(), {}); });
+enable('speed', false);
+check('a disabled speed pedal leaves no time stage', function () { return eq(plan(), {}); });
 
 // --- the enhancement preset chain -------------------------------------------
 setValue('enhance', 'preset', 'hd');
