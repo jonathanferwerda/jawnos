@@ -11,6 +11,7 @@ pub mod capture;
 pub mod chunk;
 pub mod clipboard;
 pub mod consent;
+pub mod help;
 pub mod inject;
 pub mod keys;
 pub mod local_input;

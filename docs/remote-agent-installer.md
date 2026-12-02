@@ -10,6 +10,41 @@ The transport itself (the switch room, the WebRTC data channel, the DIVM frame)
 is described in `docs/remote-desktop-protocol.md` and `remote/agent/TRANSPORT.md`.
 This page is only the front door.
 
+## Customer-initiated remote help (v0.1.4301)
+
+The installed app has its own front door for a customer who is calling for
+help. It never asks for a House address. The **JawnOS Remote Help** Start-menu
+entry runs `remote-agent.exe --help`:
+
+1. The app asks the public switch for a code: `POST /v1/remote/help` on
+   `https://thejunderground.com`. The mint is anonymous and rate-limited, the
+   code lives five minutes, and it works once. The reply also carries the
+   waiting room, the complete agent socket and its one-use `agent_pass`.
+2. It shows the eight-character code large, with **Cancel**, and the warning:
+   *Read this code to the person helping you. Only give it to someone you
+   called.*
+3. It joins the waiting room as the agent with that pass.
+4. The operator enters the code in JawnOS and the House joins as the viewer.
+   The switch's room `join`/`hello` frame carries the House `name`; the app
+   uses it (falling back to the House handle) in the question.
+5. The customer sees **Allow remote control from <House name>?** with the
+   literal **Allow remote control** button and **Deny**. Nothing is captured and
+   no input is applied before Allow; a `welcome` that arrives first only
+   remembers what to start. After Allow the capture and input start and the
+   always-on-top indicator with **Stop** remains. Deny, Stop, Cancel or a
+   closed window sends `stop`/`bye` and exits, sharing nothing.
+6. Each launch mints a new code; there is no persistent access. If the room
+   socket drops before the data channel, the agent grant is spent: the app says
+   the code can only be used once and exits, and the customer opens the app
+   again for a new code.
+
+`--help` is the help mode. `--usage` (or `-h`) prints the flag list. A plain
+`remote-agent.exe` launched with no arguments on Windows and without a session
+token in its filename also opens help, so the Start-menu entry can name the exe
+directly. The per-token `JawnOS-Remote-Agent-<token>.exe` still fetches its own
+session (`GET /v1/remote/session?t=…`) and the launcher/invite path below is
+unchanged. The app calls only the switch: no House address, no house API.
+
 ## The short story
 
 1. The operator opens **Remote screen** and presses **Start on the switch**.
@@ -146,9 +181,27 @@ the JawnOS tree. It:
   consistent for every user);
 - adds the **`JawnOS Remote Agent`** inbound UDP allow rule (`netsh advfirewall`,
   all profiles) for the agent's ICE socket;
-- adds a Start-menu shortcut to the launcher (no desktop icon, no autostart — the
-  agent runs only for a session the customer starts);
+- adds two Start-menu shortcuts: **JawnOS Remote Help** (`remote-agent.exe
+  --help`, the customer-initiated flow above) and **JawnOS Remote Agent**
+  (`jawnos-remote-launcher.exe`, the invite-code path). No desktop icon and no
+  autostart — the agent runs only for a session the customer starts;
 - on uninstall, **removes the rule and the files**.
+
+## Public downloads
+
+The switch site publishes a deliberate split:
+
+| URL | what it is |
+| --- | --- |
+| `/downloads/JawnOS-Remote-Agent.exe` | the **bare agent** (no installer) |
+| `/downloads/JawnOS-Remote-Agent-Setup.exe` | the **bare agent**, same bytes |
+| `/downloads/JawnOS-Remote-Agent-Installer.exe` | the **installer**, with the Start-menu help shortcut |
+
+The site's per-token `/remote/` page downloads the bare agent and renames it
+`JawnOS-Remote-Agent-<token>.exe`; the token in the filename is what makes it
+fetch its session. The installer is the separate file a customer runs when they
+want the Start-menu help entry. A published file is the exact signed build:
+re-signing changes its bytes and invalidates the SHA-256.
 
 Build and sign:
 

@@ -162,14 +162,44 @@ fn parse_target(url: &str) -> Result<Target, String> {
 }
 
 fn get_json(url: &str, insecure: bool, timeout_secs: u64) -> Result<String, String> {
+    request_json(url, "GET", None, insecure, timeout_secs)
+}
+
+/// A blocking HTTPS `POST` with a JSON body, over the same transport as the
+/// token fetch. The help mint (`POST /v1/remote/help`) uses it.
+pub fn post_json(
+    url: &str,
+    body: &str,
+    insecure: bool,
+    timeout_secs: u64,
+) -> Result<String, String> {
+    request_json(url, "POST", Some(body), insecure, timeout_secs)
+}
+
+fn request_json(
+    url: &str,
+    method: &str,
+    body: Option<&str>,
+    insecure: bool,
+    timeout_secs: u64,
+) -> Result<String, String> {
     let target = parse_target(url)?;
     let host_header = if target.port == 443 || target.port == 80 {
         target.host.clone()
     } else {
         format!("{}:{}", target.host, target.port)
     };
+    let body = body.unwrap_or("");
+    let content = if method == "POST" {
+        format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            body.len()
+        )
+    } else {
+        String::new()
+    };
     let request = format!(
-        "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\nUser-Agent: jawnos-remote-agent\r\n\r\n",
+        "{method} {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\n{content}Connection: close\r\nUser-Agent: jawnos-remote-agent\r\n\r\n{body}",
         target.path, host_header
     );
 

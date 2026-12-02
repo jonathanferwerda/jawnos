@@ -111,18 +111,26 @@ JawnOS Remote Agent $Version
 This installs two programs: the remote agent (remote-agent.exe) and its
 launcher (jawnos-remote-launcher.exe). It does not install JawnOS.
 
-To start a session:
+Remote help (customer-initiated):
+  1. Open "JawnOS Remote Help" from the Start menu. The app asks the public
+     switch for a one-time code and shows it.
+  2. Read the code to the person helping you. Only give it to someone you
+     called. They enter it in JawnOS.
+  3. When they join, a window asks "Allow remote control from <House>?".
+     Nothing is shared until you press "Allow remote control".
+  4. Press Stop (or close the window) at any time to end the session.
+
+  Each launch makes a new code. If the app says the code can only be used
+  once, open the app again for a new one.
+
+Connecting with an invite code from a House (the older path):
   1. Open "JawnOS Remote Agent" from the Start menu.
   2. Type the eight-character invite code the operator gave you, and the
      House address it came from, then press Enter.
-  3. Approve the agent's consent window. That approval is what lets the House
-     see and control this screen; you can stop the session at any time.
-
-The invite code works once and expires with the room. If it has expired or was
-already used, ask the operator for a new one.
+  3. Approve the agent's consent window.
 
 The installer added one inbound UDP firewall rule named "JawnOS Remote Agent"
-so the House can reach this machine's session. Uninstalling removes the rule
+so a House can reach this machine's session. Uninstalling removes the rule
 and these files.
 
 Windows may warn that the publisher is unknown. That is expected until the

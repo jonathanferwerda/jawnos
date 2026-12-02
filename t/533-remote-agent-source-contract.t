@@ -222,4 +222,129 @@ like(
 	'local activity lifts held input before the dropped events, so nothing stays pressed'
 );
 
+# Customer-initiated remote help. The app mints one anonymous code at the
+# public switch, shows it, and holds capture and input until the customer
+# answers Allow. Nothing here may print the code, the pass or the grant.
+my $agent_help = do {
+	open my $fh, '<', "$root/remote/agent/src/help.rs" or die "read agent help: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_help, qr{/v1/remote/help}, 'the help mint is the public switch path' );
+like( $agent_help, qr/DEFAULT_SWITCH.*thejunderground\.com/s,
+	'the default switch is thejunderground.com, overridable for tests' );
+like( $agent_help, qr/fn parse_help_mint/,
+	'the mint reply names the code, room and one-use pass' );
+like( $agent_help, qr/fn fetch_help_mint/,
+	'the mint reuses the session transport before the runtime' );
+like( $agent_help, qr/Read this code to the person helping you/,
+	'the code window tells the customer to read the code to the helper' );
+like( $agent_help, qr/Only give it to someone you called/,
+	'and only to someone the customer called' );
+like( $agent_help, qr/Allow remote control/,
+	'the Allow window uses the literal Allow remote control button' );
+like( $agent_help, qr/fn house_name/,
+	"the House's name comes from the switch's join/hello frame" );
+like( $agent_help, qr/open the app again/i,
+	'a one-use failure sends the customer back to the app for a new code' );
+like( $agent_help, qr/struct CodeWindowHandle/,
+	'the code window is a custom Windows window' );
+like( $agent_help, qr/struct AllowWindowHandle/,
+	'the Allow decision is its own custom window' );
+unlike( $agent_help, qr/eprintln!.*agent_pass/, 'the help pass is never printed' );
+
+my $agent_ui2 = $agent_ui;
+like( $agent_ui2, qr/fn show_error/, 'a help failure has an error window' );
+like( $agent_ui2, qr/CreateFontW/, 'the code is drawn large' );
+like( $agent_ui2, qr/w!\("Cancel"\)/, 'the code window has Cancel' );
+like( $agent_ui2, qr/crate::help::ALLOW_BUTTON/,
+	'the Allow window uses the shared literal button' );
+like( $agent_ui2, qr/BS_DEFPUSHBUTTON/, 'and Deny is the default button' );
+like( $agent_ui2, qr/crate::help::DENY_BUTTON/, 'Deny is present' );
+
+like( $agent_main2, qr/"--help" => args\.help = true/,
+	'--help is customer help, not the usage text' );
+like( $agent_main2, qr/"--usage"/, '--usage prints the usage text' );
+like( $agent_main2, qr/fn run_help/, '--help runs the help flow' );
+like( $agent_main2, qr/fetch_help_mint/, 'the help flow mints one code' );
+like( $agent_main2, qr/argv\.is_empty\(\)[\s\S]{0,120}?token_from_exe/,
+	'a no-argument Windows launch without a session token is help mode' );
+like( $agent_main2, qr/Some\(room::HelpSession \{ code: mint\.code \}\)/,
+	'the minted code rides into the room loop' );
+
+like( $agent_room2, qr/pub struct HelpSession/, 'the room loop carries the help code' );
+like( $agent_room2, qr/let mut allowed = !help_mode/,
+	'nothing is allowed before the Allow window in help mode' );
+like( $agent_room2, qr/Incoming::HelpDecision/, 'the loop wakes on the Allow decision' );
+like( $agent_room2, qr/help_denied/,
+	'Deny sends stop and ends the session without sharing' );
+like( $agent_room2, qr/denied by the customer/, 'and its stop reason names the customer' );
+like( $agent_room2, qr/help_cancelled/,
+	'Cancel on the code window ends the request without sharing' );
+like( $agent_room2, qr/pending_capture/, 'a welcome before Allow waits, and starts nothing' );
+like( $agent_room2, qr/pending_picture/, 'a picture before Allow waits too' );
+like(
+	$agent_room2,
+	qr/if !allowed \{[\s\S]{0,900}?pending_capture = Some\(config\)/,
+	'the welcome path remembers capture instead of starting it before Allow'
+);
+like( $agent_room2, qr/if !welcomed \|\| !allowed \{\s*continue;/,
+	'no input is applied before Allow'
+);
+like( $agent_room2, qr/if !allowed \{\s*continue;/,
+	'the older data-relay input path is gated the same way'
+);
+like( $agent_room2, qr/LocalSession::indicator\(ConsentMode::Prompt/,
+	'the Stop indicator opens only after Allow' );
+like( $agent_room2, qr/ONE_USE_MESSAGE/,
+	'a socket lost before the data channel reports the one-use code' );
+
+my $agent_session2 = do {
+	open my $fh, '<', "$root/remote/agent/src/session.rs" or die "read agent session: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_session2, qr/pub fn post_json/,
+	'the session transport carries the help POST' );
+like( $agent_session2, qr/Content-Length/, 'a POST carries its JSON body length' );
+
+# The installed app opens the help mode from the Start menu; the launcher and
+# the per-token website build stay available.
+my $agent_iss = do {
+	open my $fh, '<', "$root/installer/remote/agent.iss" or die "read agent iss: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_iss, qr/JawnOS Remote Help/, 'the installer adds the Start-menu help shortcut' );
+like( $agent_iss, qr/remote-agent\.exe"; Parameters: "--help"/,
+	'and it runs the agent in help mode' );
+like( $agent_iss, qr/jawnos-remote-launcher\.exe/,
+	'the launcher stays installed for the per-token and invite paths' );
+
+my $agent_build = do {
+	open my $fh, '<', "$root/installer/remote/build.ps1" or die "read agent build: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_build, qr/JawnOS Remote Help/,
+	'the build README names the help shortcut' );
+
+my $installer_doc = do {
+	open my $fh, '<', "$root/docs/remote-agent-installer.md" or die "read installer doc: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $installer_doc, qr{POST /v1/remote/help}, 'the runbook names the anonymous mint' );
+like( $installer_doc, qr/JawnOS Remote Help/, 'the runbook names the Start-menu shortcut' );
+like( $installer_doc, qr{/downloads/JawnOS-Remote-Agent-Installer\.exe},
+	'the runbook states the public installer path' );
+
+my $protocol_doc = do {
+	open my $fh, '<', "$root/docs/remote-desktop-protocol.md" or die "read protocol doc: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $protocol_doc, qr{POST /v1/remote/help}, 'the wire doc names the help mint' );
+like( $protocol_doc, qr/Allow remote control/, 'and the Allow gate before capture' );
+
 done_testing();

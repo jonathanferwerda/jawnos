@@ -71,10 +71,12 @@ Source: "{#AgentPayloadDir}\jawnos-remote-launcher.exe"; DestDir: "{app}"; Flags
 Source: "{#AgentPayloadDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
 
 [Icons]
-; A Start-menu shortcut to the launcher (all users). The customer opens it,
-; types the invite code the operator read out, and approves the agent's own
-; consent window. There is deliberately no desktop icon and no autostart: the
-; agent runs only when the customer starts it for a session.
+; Two Start-menu entries. "JawnOS Remote Help" is the customer-initiated
+; flow: it mints a one-use code at the public switch and shows it, and the
+; customer reads it to the person helping them. "JawnOS Remote Agent" is the
+; older launcher/invite path, kept for the one-off website build and the
+; per-token download. Neither has a desktop icon or autostart.
+Name: "{group}\JawnOS Remote Help"; Filename: "{app}\remote-agent.exe"; Parameters: "--help"; WorkingDir: "{app}"; Comment: "Get remote help: show a one-use code to the person helping you"
 Name: "{group}\JawnOS Remote Agent"; Filename: "{app}\jawnos-remote-launcher.exe"; WorkingDir: "{app}"; Comment: "Connect to a remote House with an invite code"
 
 [Run]
@@ -102,8 +104,11 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssDone then
     MsgBox('JawnOS Remote Agent is installed.' + #13#10#13#10 +
-           'Open it from the Start menu, type the invite code the operator gave you, ' +
-           'and approve the agent''s consent window to begin.' + #13#10#13#10 +
+           'For remote help, open "JawnOS Remote Help" from the Start menu and read ' +
+           'the code to the person helping you. They enter it in JawnOS, and you ' +
+           'approve "Allow remote control" before anything is shared.' + #13#10#13#10 +
+           'The "JawnOS Remote Agent" entry connects with an invite code from a House. ' +
+           #13#10#13#10 +
            'Uninstalling removes the program and its "JawnOS Remote Agent" firewall rule.',
            mbInformation, MB_OK);
 end;

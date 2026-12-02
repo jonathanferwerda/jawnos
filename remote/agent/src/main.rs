@@ -94,10 +94,20 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<ExitCode, String> {
-    let args = Args::parse(std::env::args().skip(1))?;
-    if args.help {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let args = Args::parse(argv.clone().into_iter())?;
+    if args.usage {
         print!("{}", usage());
         return Ok(ExitCode::SUCCESS);
+    }
+    // Customer-initiated help: `--help` explicitly, or a Start-menu launch of a
+    // plain untokened exe on Windows. The per-token website build keeps its
+    // filename, so running it with no arguments still asks the switch for its
+    // session below.
+    let help_mode = args.help
+        || (cfg!(windows) && argv.is_empty() && remote_agent::session::token_from_exe().is_none());
+    if help_mode {
+        return run_help(args);
     }
     // §9/§10.4 conformance: pure checks on every host, plus capture timing on
     // Windows. Runs before consent so CI never needs a desktop.
@@ -154,6 +164,7 @@ fn run() -> Result<ExitCode, String> {
     live_capture_gate(args.serve, args.jpeg.is_some())?;
     if room_mode {
         warn_if_agent_rule_missing();
+        let turn = turn_options(&args);
         let base = args
             .room
             .or(args.url)
@@ -173,25 +184,14 @@ fn run() -> Result<ExitCode, String> {
         // `--turn-insecure` wins: a pin against a certificate the agent is
         // told not to check is meaningless, so say once that it is ignored.
         // Never print the pin or the credential.
-        let turn_pin = if args.turn_insecure {
-            if args.turn_pin.is_some() {
-                eprintln!("remote-agent: --turn-insecure given; ignoring --turn-pin");
-            }
-            None
-        } else {
-            args.turn_pin
-        };
         runtime.block_on(room::run(
             url,
             grant,
             args.jpeg,
             &args.stun,
-            &remote_agent::webrtc::TurnOptions {
-                insecure: args.turn_insecure,
-                roots: Vec::new(),
-                tls_pin: turn_pin,
-            },
+            &turn,
             consent_mode,
+            None,
         ))?;
         return Ok(ExitCode::SUCCESS);
     }
@@ -209,6 +209,62 @@ fn run() -> Result<ExitCode, String> {
         .map_err(|error| format!("tokio runtime: {error}"))?;
     runtime.block_on(serve(url, grant, args.jpeg, consent_mode))?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// The customer-initiated help flow: mint one code at the public switch, show
+/// it, join the waiting room, and hold capture and input until the customer
+/// answers **Allow remote control**. Nothing here prints the code, the pass or
+/// the granted URL.
+fn run_help(args: Args) -> Result<ExitCode, String> {
+    if !cfg!(windows) {
+        return Err("the help window needs a Windows desktop".to_string());
+    }
+    let switch = args
+        .switch
+        .clone()
+        .unwrap_or_else(|| remote_agent::help::DEFAULT_SWITCH.to_string());
+    let url = remote_agent::help::mint_url(&switch)?;
+    let mint = remote_agent::help::fetch_help_mint(&url, args.session_insecure, 30)?;
+    eprintln!("remote-agent: help code minted; waiting for the House");
+
+    let room_name = mint.room_name().map(str::to_string);
+    let room_url = room_ws_url(&mint.agent_ws, mint.handle.as_deref(), room_name.as_deref())?;
+    require_tls_for_remote(&room_url)?;
+    warn_if_agent_rule_missing();
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("tokio runtime: {error}"))?;
+    let turn = turn_options(&args);
+    runtime.block_on(room::run(
+        room_url,
+        mint.agent_pass,
+        args.jpeg,
+        &args.stun,
+        &turn,
+        ConsentMode::None,
+        Some(room::HelpSession { code: mint.code }),
+    ))?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The TURN options both room paths use. `--turn-insecure` wins over a pin and
+/// says so once; a credential or the pin is never printed.
+fn turn_options(args: &Args) -> remote_agent::webrtc::TurnOptions {
+    let turn_pin = if args.turn_insecure {
+        if args.turn_pin.is_some() {
+            eprintln!("remote-agent: --turn-insecure given; ignoring --turn-pin");
+        }
+        None
+    } else {
+        args.turn_pin
+    };
+    remote_agent::webrtc::TurnOptions {
+        insecure: args.turn_insecure,
+        roots: Vec::new(),
+        tls_pin: turn_pin,
+    }
 }
 
 /// The agent dials out, but its ICE socket receives the viewer's packets, so a
@@ -260,6 +316,10 @@ fn live_capture_gate(serve: bool, have_jpeg: bool) -> Result<(), String> {
 
 fn usage() -> &'static str {
     "usage:\n\
+     \x20 remote-agent --help\n\
+     \x20   (customer remote help: mint a one-use code and wait for a House; the\n\
+     \x20    installed app opens this from the Start menu, or with no arguments)\n\
+     \x20 remote-agent --usage\n\
      \x20 remote-agent --check\n\
      \x20 remote-agent --selftest [--frames N] [--json]\n\
      \x20 remote-agent --serve --url <wss://…> --grant <token> [--jpeg <path>] [--consent prompt|none]\n\
@@ -890,7 +950,10 @@ async fn send_json(socket: &mut Socket, value: Value) -> Result<(), String> {
 struct Args {
     check: bool,
     serve: bool,
+    /// Customer-initiated remote help (`--help`, or a no-argument Windows launch).
     help: bool,
+    /// Print this program's usage (`--usage`, `-h`).
+    usage: bool,
     url: Option<String>,
     grant: Option<String>,
     jpeg: Option<PathBuf>,
@@ -931,7 +994,8 @@ impl Args {
             match arg.as_str() {
                 "--check" => args.check = true,
                 "--serve" => args.serve = true,
-                "-h" | "--help" => args.help = true,
+                "--help" => args.help = true,
+                "-h" | "--usage" | "-?" => args.usage = true,
                 "--url" => {
                     args.url = Some(argv.next().ok_or("--url needs a value")?);
                 }

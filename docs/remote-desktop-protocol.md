@@ -228,6 +228,22 @@ Close codes: `1000` normal, `1008` auth/version/policy, `1011` internal.
   never named in a window. `--consent=none` (`--headless`) joins without asking,
   for tests and automation; the prompt is refused off Windows rather than
   skipped silently.
+
+- **Customer-initiated help has a second, stricter gate.** The installed app's
+  **JawnOS Remote Help** (`remote-agent --help`, or a plain no-argument Windows
+  launch) asks the public switch for a one-use code, shows the code large, and
+  joins the waiting room without asking the local person first — the customer
+  already started the flow. The question moves to **Allow remote control from
+  <House name>?** when the House joins, with a literal **Allow remote control**
+  button and **Deny**; the name comes from the switch room `join`/`hello` frame
+  (`name`, then `subject`/`handle`). Capture and input MUST NOT start before
+  Allow: a `welcome` that arrives first only records the requested capture
+  configuration, and an `input` batch is ignored. Allow starts capture/input
+  and the indicator with Stop; Deny, Stop, Cancel or a closed code window sends
+  `{"type":"stop"}` where a channel exists, then `bye`, and exits sharing
+  nothing. The code and the agent grant are one-use and live five minutes; a
+  room socket that drops before the data channel is reported as "open the app
+  again", never retried. Nothing is persisted between launches. See §11.4.
 - The agent SHOULD stop injecting while the local person is using the pointer
   or keyboard, as the house's `local_input_at` rule already does; that is agent
   policy, not something the wire can enforce. The Windows agent does this: it
@@ -514,3 +530,50 @@ the three routes are in `lib/JawnOS/Controller/manager_misc2.pm`.
   code, and the pass is never logged (`remote/agent/src/session.rs`).
 - The agent then joins the room exactly as before (§10.1).
 - Its eight unit tests live in `remote/agent/src/session.rs`.
+
+### 11.4 Customer-initiated help (v0.1.4301)
+
+A customer with no House of their own asks the **switch** for help, without a
+House address and without a per-token download:
+
+```http
+POST /v1/remote/help HTTP/1.1
+Host: thejunderground.com
+Content-Type: application/json
+
+{}
+```
+
+```json
+{"ok":true,"code":"ABCD1234","room":"help/help-<hex>",
+ "agent_ws":"wss://thejunderground.com/v1/rooms/help/help-<hex>/ws?grant=<pass>",
+ "agent_pass":"<pass>","expires":1700000000,"handle":"help"}
+```
+
+- The mint is anonymous and rate-limited; the code is eight characters, lives
+  five minutes, and works once. The agent grant is one-use too.
+- The app shows the code large with the warning *Read this code to the person
+  helping you. Only give it to someone you called.* (`remote/agent/src/help.rs`,
+  `remote/agent/src/ui.rs`).
+- It joins `agent_ws` with `agent_pass`, exactly as §10.1 describes. It does
+  **not** set a 60 s offer deadline: the customer may take minutes to read the
+  code out, so the room is kept alive until the House joins.
+- The operator redeems the code in JawnOS; the House joins as the viewer and
+  the switch's `join`/`hello` frame carries the House `name`. The app asks
+  **Allow remote control from <House name>?** with a literal **Allow remote
+  control** button and **Deny**.
+- **Nothing is captured or injected before Allow.** A `welcome` that arrives
+  first stores the capture configuration (or waits to send a `--jpeg`
+  picture); an `input` batch is dropped. Allow starts the capture, the input
+  path and the visible Stop indicator.
+- Deny, Stop, Cancel or closing either window sends `stop` (when a data path
+  exists), closes with `bye` and normal close `1000`, and exits. Nothing is
+  persisted; each launch mints a new code.
+- If the room socket drops before the data channel, the app exits with the
+  one-use message (*Open the app again for a new code*), not a retry.
+- The app calls only the switch. No House address is accepted or stored, and
+  the code, pass and granted URL are never printed.
+- The mode is `--help`; `--usage` prints the flag list. A no-argument Windows
+  launch of a plain (untokened) `remote-agent.exe` defaults to help, which is
+  what the Start-menu shortcut starts. The per-token build keeps its filename
+  and its `--session`/filename fetch from §11.3.

@@ -36,6 +36,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use crate::capture::{self, CaptureConfig, CapturedFrame};
 use crate::clipboard::{self, ClipboardBackend, ThreadSleeper};
 use crate::consent::{self, ConsentMode, LOCAL_STOP_REASON, LocalSession};
+use crate::help;
 use crate::local_input::{self, YIELD_THRESHOLD};
 use crate::protocol::{AgentInfo, Hello, MAX_PICTURE_BYTES, Screen, build_frame, looks_like_jpeg};
 use crate::stream::{Decision, Pacer, STATS_INTERVAL};
@@ -144,6 +145,37 @@ enum Incoming {
     Keepalive,
     /// The customer pressed Stop (or closed the indicator) on this machine.
     LocalStop,
+    /// The customer cancelled the help code window.
+    HelpCancel,
+    /// The customer answered the Allow window: `true` is Allow.
+    HelpDecision(bool),
+}
+
+/// What a customer-initiated help session carries into the room loop: the
+/// one-time code the customer reads out. Nothing here is captured or injected
+/// until the Allow window is answered.
+#[derive(Clone, Debug)]
+pub struct HelpSession {
+    pub code: String,
+}
+
+/// Await a code-window cancel only when the window exists; otherwise wait
+/// forever so the `select!` arm is inert.
+async fn recv_cancel(rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<()>>) -> Option<()> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Await an Allow decision only when the window exists.
+async fn recv_decision(
+    rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<bool>>,
+) -> Option<bool> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Join one switch room and run the contract over its data path.
@@ -158,32 +190,61 @@ pub async fn run(
     stun: &[String],
     turn_options: &webrtc::TurnOptions,
     consent_mode: ConsentMode,
+    help_session: Option<HelpSession>,
 ) -> Result<(), String> {
     #[cfg(windows)]
     crate::windows::make_dpi_aware();
     require_tls_for_remote(&url)?;
     let target = with_grant(&url, &grant);
+    let help_mode = help_session.is_some();
 
-    // §7: ask before dialing, so a Deny never joins the room at all. The
-    // question names the room URL's handle and room — the switch's verified
-    // `subject` is not known until the room hello, and the indicator below
-    // upgrades to it. The query (the pass) is never read.
-    let asked = consent::session_name(&url, None, None, None);
-    if !LocalSession::ask(consent_mode, &asked)? {
-        eprintln!("remote-agent: the local person declined the session; nothing was shared");
-        return Ok(());
+    // §7: ask before dialing, so a Deny never joins the room at all. A help
+    // session replaces this question with the Allow window inside the room: the
+    // customer already asked for help, and the House is not in the room yet.
+    if !help_mode {
+        let asked = consent::session_name(&url, None, None, None);
+        if !LocalSession::ask(consent_mode, &asked)? {
+            eprintln!("remote-agent: the local person declined the session; nothing was shared");
+            return Ok(());
+        }
     }
 
     let started = Instant::now();
-    let (mut socket, _response) = tokio::time::timeout(
+    let (mut socket, _response) = match tokio::time::timeout(
         Duration::from_secs(15),
         tokio_tungstenite::connect_async(target.as_str()),
     )
     .await
-    .map_err(|_| format!("connect {url}: timed out"))?
-    .map_err(|error| format!("connect {url}: {error}"))?;
+    {
+        Ok(Ok(socket)) => socket,
+        Ok(Err(error)) => {
+            if help_mode {
+                help::show_error(&format!(
+                    "JawnOS Remote Help could not reach the switch: {error}"
+                ));
+            }
+            return Err(format!("connect {url}: {error}"));
+        }
+        Err(_) => {
+            if help_mode {
+                help::show_error(
+                    "JawnOS Remote Help could not reach the switch; check the network and open the app again.",
+                );
+            }
+            return Err(format!("connect {url}: timed out"));
+        }
+    };
 
-    let hello = wait_room_hello(&mut socket).await?;
+    let hello = match wait_room_hello(&mut socket).await {
+        Ok(hello) => hello,
+        Err(error) if help_mode => {
+            // The agent grant is one-use: a socket that failed before the data
+            // channel cannot be retried, so send the customer back to the app.
+            help::show_error(help::ONE_USE_MESSAGE);
+            return Err(format!("{} ({error})", help::ONE_USE_MESSAGE));
+        }
+        Err(error) => return Err(error),
+    };
     eprintln!(
         "remote-agent: room {} joined as {} (jti {}, role {}, peers {}, media {}, data {})",
         hello.room,
@@ -195,10 +256,35 @@ pub async fn run(
         hello.data
     );
 
+    // The help code window goes up now that the room is joined, and stays until
+    // the House joins. A normal session opens the indicator instead, as before.
+    let (mut help_code, mut code_cancel) = match help_session.as_ref() {
+        Some(session) => {
+            let (window, cancel) = help::CodeWindowHandle::open(&session.code)?;
+            (Some(window), Some(cancel))
+        }
+        None => (None, None),
+    };
+    let mut help_allow: Option<help::AllowWindowHandle> = None;
+    let mut allow_decision: Option<tokio::sync::mpsc::UnboundedReceiver<bool>> = None;
+    let mut house: Option<String> = None;
+    // Nothing is captured or injected until this is true. A help session starts
+    // false; an ordinary session starts true because consent was already asked.
+    let mut allowed = !help_mode;
+    let mut pending_capture: Option<CaptureConfig> = None;
+    let mut pending_picture = false;
+    let mut help_denied = false;
+    let mut help_cancelled = false;
+
     // The indicator is up as soon as the room is joined, and its name now
-    // carries the switch's verified subject when the hello has one.
+    // carries the switch's verified subject when the hello has one. In help
+    // mode it is deferred until Allow, so "Stop" appears only for a live share.
     let name = consent::session_name(&url, None, None, hello.subject.as_deref());
-    let mut local = LocalSession::indicator(consent_mode, &name)?;
+    let mut local = if help_mode {
+        LocalSession::headless()
+    } else {
+        LocalSession::indicator(consent_mode, &name)?
+    };
 
     let ice_servers = webrtc::ice_servers(&hello.ice_servers, stun);
     let mut injector = Injector::new();
@@ -214,7 +300,14 @@ pub async fn run(
     let mut last_ws = Instant::now();
     let mut room_closed = false;
     let mut next_keepalive = keepalive_deadline(Instant::now());
-    let mut offer_deadline = (!hello.data).then(|| Instant::now() + OFFER_TIMEOUT);
+    // A help session waits for the House to redeem the code, which can take
+    // minutes; the 60 s offer window is for a direct room and would end a help
+    // session before the customer had finished reading the code out.
+    let mut offer_deadline = if help_mode {
+        None
+    } else {
+        (!hello.data).then(|| Instant::now() + OFFER_TIMEOUT)
+    };
 
     if hello.data {
         let (width, height) = screen_size();
@@ -280,6 +373,8 @@ pub async fn run(
                         _ = tokio::time::sleep(stats_wait) => Incoming::Stats,
                         _ = tokio::time::sleep(wait), if room_closed => Incoming::Idle,
                         _ = local.wait_stop() => Incoming::LocalStop,
+                        _ = recv_cancel(&mut code_cancel), if code_cancel.is_some() => Incoming::HelpCancel,
+                        decision = recv_decision(&mut allow_decision), if allow_decision.is_some() => Incoming::HelpDecision(decision.unwrap_or(false)),
                     }
                 }
                 None => tokio::select! {
@@ -293,16 +388,96 @@ pub async fn run(
                     _ = tokio::time::sleep(keepalive_wait(next_keepalive, Instant::now())) => Incoming::Keepalive,
                     _ = tokio::time::sleep(wait), if room_closed => Incoming::Idle,
                     _ = local.wait_stop() => Incoming::LocalStop,
+                    _ = recv_cancel(&mut code_cancel), if code_cancel.is_some() => Incoming::HelpCancel,
+                    decision = recv_decision(&mut allow_decision), if allow_decision.is_some() => Incoming::HelpDecision(decision.unwrap_or(false)),
                 },
             },
             None => tokio::select! {
                 ws = tokio::time::timeout(wait, socket.next()), if !room_closed => Incoming::Ws(ws),
                 _ = tokio::time::sleep(keepalive_wait(next_keepalive, Instant::now())) => Incoming::Keepalive,
                 _ = local.wait_stop() => Incoming::LocalStop,
+                _ = recv_cancel(&mut code_cancel), if code_cancel.is_some() => Incoming::HelpCancel,
+                decision = recv_decision(&mut allow_decision), if allow_decision.is_some() => Incoming::HelpDecision(decision.unwrap_or(false)),
             },
         };
 
         match incoming {
+            Incoming::HelpCancel => {
+                if let Some(window) = help_code.take() {
+                    window.close();
+                }
+                if let Some(window) = help_allow.take() {
+                    window.close();
+                }
+                help_cancelled = true;
+                if let Some(session) = live.as_ref() {
+                    let _ = session
+                        .commands
+                        .send(WebRtcCommand::SendJson(br#"{"type":"stop"}"#.to_vec()))
+                        .await;
+                }
+                break "cancelled by the customer";
+            }
+            Incoming::HelpDecision(allow) => {
+                if let Some(window) = help_allow.take() {
+                    window.close();
+                }
+                allow_decision = None;
+                if !allow {
+                    help_denied = true;
+                    if let Some(session) = live.as_ref() {
+                        let _ = session
+                            .commands
+                            .send(WebRtcCommand::SendJson(br#"{"type":"stop"}"#.to_vec()))
+                            .await;
+                    }
+                    break "denied by the customer";
+                }
+                allowed = true;
+                // The Allow is the consent: the indicator, capture and input
+                // all start here, never before.
+                let allowed_name = consent::session_name(&url, None, None, house.as_deref());
+                match LocalSession::indicator(ConsentMode::Prompt, &allowed_name) {
+                    Ok(indicator) => local = indicator,
+                    Err(error) => {
+                        eprintln!("remote-agent: the session indicator could not open: {error}");
+                        return Err(error);
+                    }
+                }
+                local.set_connected(welcomed);
+                if let Some(config) = pending_capture.take() {
+                    let handle = capture::start(config)
+                        .map_err(|error| format!("live capture unavailable: {error}"))?;
+                    eprintln!(
+                        "remote-agent: live capture on the primary monitor at up to {} fps, JPEG quality {}",
+                        config.fps, config.quality
+                    );
+                    streaming = Some(LiveCapture {
+                        capture: handle,
+                        pacer: Pacer::new(config.fps, config.quality as u32, Instant::now()),
+                    });
+                    next_stats = Instant::now() + STATS_INTERVAL;
+                }
+                if pending_picture {
+                    pending_picture = false;
+                    if let Some(path) = jpeg.as_deref() {
+                        if let Some(session) = live.as_ref() {
+                            let frame = read_picture(path, started, 1, "data channel")?;
+                            session
+                                .commands
+                                .send(WebRtcCommand::SendPicture(frame))
+                                .await
+                                .map_err(|_| "the WebRTC task stopped".to_string())?;
+                        } else if let Some(to) = viewer.as_deref() {
+                            send_picture(&mut socket, path, to, started).await?;
+                        }
+                    }
+                }
+                eprintln!(
+                    "remote-agent: the customer allowed remote control from {}",
+                    house.as_deref().unwrap_or("the person helping them")
+                );
+            }
             Incoming::LocalStop => {
                 // The customer's own stop: tell the viewer on the contract, then
                 // fall through to the shared cleanup, which closes the data
@@ -367,6 +542,9 @@ pub async fn run(
                     room_closed = true;
                     continue;
                 }
+                if help_mode {
+                    break "the room socket failed before the data channel";
+                }
                 return Err(format!("read: {error}"));
             }
             Incoming::Ws(Ok(Some(Ok(message)))) => match message {
@@ -378,6 +556,27 @@ pub async fn run(
                     match value["type"].as_str().unwrap_or("") {
                         "hello" => {}
                         "join" => {
+                            if let Some(name) = help::house_name(&value) {
+                                house = Some(name);
+                            }
+                            // The House is in the room: the code can go, and the
+                            // customer is asked before anything is captured.
+                            if help_mode && !allowed && help_allow.is_none() {
+                                if let Some(window) = help_code.take() {
+                                    window.close();
+                                }
+                                code_cancel = None;
+                                match help::AllowWindowHandle::open(house.as_deref()) {
+                                    Ok((window, decision)) => {
+                                        help_allow = Some(window);
+                                        allow_decision = Some(decision);
+                                    }
+                                    Err(error) => {
+                                        eprintln!("remote-agent: {error}");
+                                        break "the Allow window could not open";
+                                    }
+                                }
+                            }
                             if let Some(jti) = value["from_jti"].as_str() {
                                 eprintln!(
                                     "remote-agent: peer joined {} ({jti})",
@@ -394,6 +593,15 @@ pub async fn run(
                                     "remote-agent: peer left {} ({jti})",
                                     value["subject"].as_str().unwrap_or("?")
                                 );
+                            }
+                            if help_mode && !allowed && help_allow.is_some() {
+                                // The House left before the customer answered:
+                                // withdraw the question and end this one-use code.
+                                if let Some(window) = help_allow.take() {
+                                    window.close();
+                                }
+                                help_denied = true;
+                                break "the House left before Allow";
                             }
                         }
                         "offer" => {
@@ -460,13 +668,39 @@ pub async fn run(
                                             contract["quality"].as_u64().unwrap_or(0),
                                             contract["fps"].as_u64().unwrap_or(0)
                                         );
-                                        if let Some(path) = jpeg.as_deref() {
+                                        if !allowed {
+                                            pending_picture |= jpeg.is_some();
+                                            if help_mode && help_allow.is_none() {
+                                                if let Some(window) = help_code.take() {
+                                                    window.close();
+                                                }
+                                                code_cancel = None;
+                                                match help::AllowWindowHandle::open(
+                                                    house.as_deref(),
+                                                ) {
+                                                    Ok((window, decision)) => {
+                                                        help_allow = Some(window);
+                                                        allow_decision = Some(decision);
+                                                    }
+                                                    Err(error) => {
+                                                        eprintln!("remote-agent: {error}");
+                                                        break "the Allow window could not open";
+                                                    }
+                                                }
+                                            }
+                                        } else if let Some(path) = jpeg.as_deref() {
                                             send_picture(&mut socket, path, &from, started).await?;
                                         }
                                         local.set_connected(true);
                                     }
                                 }
                                 "input" => {
+                                    // Nothing is injected before the customer
+                                    // answers Allow, even if an input batch
+                                    // arrives on the relay first.
+                                    if !allowed {
+                                        continue;
+                                    }
                                     let yield_local =
                                         local_input.should_yield(Instant::now(), YIELD_THRESHOLD);
                                     handle_input(
@@ -582,7 +816,36 @@ pub async fn run(
                                         contract["quality"].as_u64().unwrap_or(0),
                                         contract["fps"].as_u64().unwrap_or(0)
                                     );
-                                    if let Some(path) = jpeg.as_deref() {
+                                    let config = CaptureConfig::new(
+                                        contract["fps"].as_u64().unwrap_or(0) as u32,
+                                        contract["quality"].as_u64().unwrap_or(0) as u32,
+                                    );
+                                    if !allowed {
+                                        // Welcome before Allow: remember what to
+                                        // start, and start nothing. The picture
+                                        // waits too; nothing is shared yet.
+                                        if jpeg.is_some() {
+                                            pending_picture = true;
+                                        } else {
+                                            pending_capture = Some(config);
+                                        }
+                                        if help_mode && help_allow.is_none() {
+                                            if let Some(window) = help_code.take() {
+                                                window.close();
+                                            }
+                                            code_cancel = None;
+                                            match help::AllowWindowHandle::open(house.as_deref()) {
+                                                Ok((window, decision)) => {
+                                                    help_allow = Some(window);
+                                                    allow_decision = Some(decision);
+                                                }
+                                                Err(error) => {
+                                                    eprintln!("remote-agent: {error}");
+                                                    break "the Allow window could not open";
+                                                }
+                                            }
+                                        }
+                                    } else if let Some(path) = jpeg.as_deref() {
                                         let frame = read_picture(path, started, 1, "data channel")?;
                                         session
                                             .commands
@@ -590,10 +853,6 @@ pub async fn run(
                                             .await
                                             .map_err(|_| "the WebRTC task stopped".to_string())?;
                                     } else {
-                                        let config = CaptureConfig::new(
-                                            contract["fps"].as_u64().unwrap_or(0) as u32,
-                                            contract["quality"].as_u64().unwrap_or(0) as u32,
-                                        );
                                         let handle = capture::start(config).map_err(|error| {
                                             format!("live capture unavailable: {error}")
                                         })?;
@@ -605,8 +864,8 @@ pub async fn run(
                                         streaming = Some(LiveCapture {
                                             capture: handle,
                                             pacer: Pacer::new(
-                                                contract["fps"].as_u64().unwrap_or(0) as u32,
-                                                contract["quality"].as_u64().unwrap_or(0) as u32,
+                                                config.fps,
+                                                config.quality as u32,
                                                 Instant::now(),
                                             ),
                                         });
@@ -615,7 +874,7 @@ pub async fn run(
                                 }
                             }
                             "input" => {
-                                if !welcomed {
+                                if !welcomed || !allowed {
                                     continue;
                                 }
                                 let yield_local =
@@ -751,6 +1010,12 @@ pub async fn run(
     // Dropping the capture handle stops WGC and joins the encoder.
     drop(streaming.take());
     local.close();
+    if let Some(window) = help_code.take() {
+        window.close();
+    }
+    if let Some(window) = help_allow.take() {
+        window.close();
+    }
     if let Some(mut session) = live.take() {
         let _ = session.commands.send(WebRtcCommand::Close).await;
         let _ = tokio::time::timeout(Duration::from_secs(2), &mut session.task).await;
@@ -768,6 +1033,18 @@ pub async fn run(
             reason: "stop".into(),
         })))
         .await;
+    if help_mode {
+        if help_denied {
+            eprintln!("remote-agent: {}", help::DENIED_MESSAGE);
+        } else if help_cancelled {
+            eprintln!("remote-agent: the customer cancelled; nothing was shared");
+        } else if !welcomed {
+            // The agent grant is one-use. A socket that ended before the data
+            // channel carried the session cannot be tried again.
+            help::show_error(help::ONE_USE_MESSAGE);
+            return Err(format!("{} ({stop_reason})", help::ONE_USE_MESSAGE));
+        }
+    }
     Ok(())
 }
 
