@@ -51,6 +51,21 @@ impl FrameRate {
         f64::from(self.numerator) / f64::from(self.denominator)
     }
 
+    /// The slower of this rate and `max`, keeping the rational form.
+    ///
+    /// The comparison cross-multiplies, so a rate such as `30000/1001` stays
+    /// exact: only the actual frame time decides which rate is slower, never a
+    /// rounded floating-point value. An equal rate keeps `self`.
+    pub fn capped(self, max: FrameRate) -> FrameRate {
+        let self_scaled = u64::from(self.numerator) * u64::from(max.denominator);
+        let max_scaled = u64::from(max.numerator) * u64::from(self.denominator);
+        if self_scaled <= max_scaled {
+            self
+        } else {
+            max
+        }
+    }
+
     /// Frame `frame_index`'s presentation time in nanoseconds.
     ///
     /// The product is taken before the division, so the time of frame *n* is
@@ -73,8 +88,8 @@ impl FrameRate {
             return 0;
         }
         let ns = pts_ns as u128;
-        let index = ns * u128::from(self.numerator)
-            / (1_000_000_000u128 * u128::from(self.denominator));
+        let index =
+            ns * u128::from(self.numerator) / (1_000_000_000u128 * u128::from(self.denominator));
         u64::try_from(index).unwrap_or(u64::MAX)
     }
 }
@@ -201,12 +216,7 @@ impl TestPatternSource {
     }
 
     /// SMPTE-like bars over a moving grayscale ramp.
-    pub fn bars(
-        width: u32,
-        height: u32,
-        fps: FrameRate,
-        frame_count: Option<u64>,
-    ) -> Self {
+    pub fn bars(width: u32, height: u32, fps: FrameRate, frame_count: Option<u64>) -> Self {
         Self::new(width, height, fps, frame_count, TestPattern::SmpteBars)
     }
 
@@ -269,8 +279,7 @@ impl TestPatternSource {
                 }
             } else {
                 for x in 0..width {
-                    let shifted =
-                        ((u64::from(x) + u64::from(sweep)) % u64::from(width)) as u32;
+                    let shifted = ((u64::from(x) + u64::from(sweep)) % u64::from(width)) as u32;
                     let value = ((u64::from(shifted) * 255) / u64::from(width)) as u8;
                     frame.set_pixel(x, y, [value, value, value, 255]);
                 }
@@ -335,7 +344,10 @@ mod tests {
     #[test]
     fn the_first_frame_is_the_first_pts_and_the_expected_bars() {
         let mut source = TestPatternSource::bars(4, 4, FrameRate::hz(30), Some(3));
-        let frame = source.next_frame().expect("no source error").expect("a frame");
+        let frame = source
+            .next_frame()
+            .expect("no source error")
+            .expect("a frame");
 
         assert_eq!(frame.pts(), 0);
         assert_eq!(frame.width(), 4);
@@ -355,7 +367,13 @@ mod tests {
     fn each_frame_carries_its_index_as_a_pts() {
         let mut source = TestPatternSource::bars(8, 4, FrameRate::hz(30), Some(3));
         let pts: Vec<i64> = (0..3)
-            .map(|_| source.next_frame().expect("no error").expect("a frame").pts())
+            .map(|_| {
+                source
+                    .next_frame()
+                    .expect("no error")
+                    .expect("a frame")
+                    .pts()
+            })
             .collect();
         assert_eq!(pts, vec![0, 33_333_333, 66_666_666]);
     }
@@ -450,6 +468,25 @@ mod tests {
         assert_eq!(source.next_index(), 0);
         let frame = source.next_frame().expect("no error").expect("a frame");
         assert_eq!(frame.pts(), 0);
+    }
+
+    #[test]
+    fn capped_returns_the_slower_rate_and_keeps_the_ratio_exact() {
+        let sixty = FrameRate::hz(60);
+        let twenty_four = FrameRate::hz(24);
+        assert_eq!(sixty.capped(twenty_four), twenty_four);
+        assert_eq!(twenty_four.capped(sixty), twenty_four);
+        assert_eq!(twenty_four.capped(twenty_four), twenty_four);
+
+        // 29.97 is slower than a 30 fps cap, so the rational source rate wins.
+        let ntsc = FrameRate::new(30_000, 1_001);
+        assert_eq!(ntsc.capped(FrameRate::hz(30)), ntsc);
+        assert_eq!(ntsc.capped(FrameRate::hz(24)), FrameRate::hz(24));
+        // A cap slower than the source still keeps its own rational form.
+        assert_eq!(
+            FrameRate::hz(60).capped(FrameRate::new(24_000, 1_001)),
+            FrameRate::new(24_000, 1_001)
+        );
     }
 
     #[test]

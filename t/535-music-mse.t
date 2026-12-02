@@ -138,6 +138,9 @@ like($mse, qr/if \(typeof target === 'number' && isFinite\(target\)\)/,
 	'an explicit intended second is used as-is, never read back from a clamped clock');
 like($mse, qr/if \(d\.type == 'replanned'\) \{/,
 	'a replanned reply is handled without touching the source buffer');
+like($mse, qr/m\.replan_sync = true;\s*\n\s*musicVideoMseSync\(true\);/, 'a replanned reply rebases the muted picture');
+like($mse, qr/if \(m\.replan_sync\) \{ m\.replan_sync = false; musicVideoMseSync\(true\); return; \}/,
+	'and the first rebuilt fragment rebases again');
 like($mse, qr/if \(ws && ws\.readyState == 1\) \{/, 'the live socket is kept for the seek');
 like($mse, qr/m\.awaiting = true;/, 'the replaced run\'s bytes are dropped while awaiting');
 like($mse, qr/if \(!m\.active \|\| !data \|\| m\.awaiting\) \{ return; \}/,
@@ -147,8 +150,12 @@ like($mse, qr/if \(ws\) \{ try \{ ws\.close\(\); \} catch \(e\) \{\} \}/,
 	'a missing socket still takes the full reconnect');
 like($mse, qr/musicVideoMseConnect\(\)/, 'the fallback reconnects');
 like($mse, qr/if \(d\.type == 'error'\) \{ musicVideoMseStop\(\); \}/, 'a server error falls back');
-like($js, qr/musicVideoMseControl\('replan', musicVideoFxPlan\(\)\)/,
-	'an fx change on a live run re-plans in place');
+like($js, qr/var plan = \(typeof musicVideoFxPlan == 'function'\) \? musicVideoFxPlan\(\) : null;/,
+	'an fx change on a live run builds the plan object');
+like($js, qr/plan\.time = at;/,
+	'and carries the live playhead so a rebind resumes there');
+like($js, qr/musicVideoMseControl\('replan', plan\)/,
+	'the live replan sends that plan');
 like($js, qr/if \(m\.started && ws && ws\.readyState == 1\) \{[\s\S]*?musicVideoMseControl\('replan'/,
 	'the live replan path does not stop or start the engine');
 like($js, qr/if \(m\.ms && d\.stream && d\.stream != m\.stream\) \{ musicVideoMseResetSource\(\); \}/,
@@ -170,6 +177,12 @@ like($js, qr/musicVideoMseStart\(\);.*?musicVideoMseMaybeStart\(\);.*?if \(!v\.v
 like($js, qr/if \(!v\.videoWidth \|\| !v\.videoHeight\) \{.*?musicVideoMachinesLoad\(/s,
 	'the remote program stays behind the known-dimensions check');
 like($js, qr/musicVideoMseStartRun\(\)/, 'a helper sends the one start control');
+like($mse, qr/if \(!ws \|\| ws\.readyState != 1\) \{ m\.start_pending = true; return; \}/,
+	'a start on a closed socket arms a pending retry');
+like($mse, qr/ws\.send\(JSON\.stringify\(hello\)\);[\s\S]*?musicVideoMseMaybeStart\(\);/, 'and ws.onopen releases a pending start');
+like($mse, qr/var engine_only = !!\(song && typeof musicEngineOnlyFile == 'function'/, 'MaybeStart knows an engine-only row');
+like($mse, qr/var blank = !!\(v && v\.getAttribute && !v\.getAttribute\('src'\)\);/, 'and treats its blank parked element as ready');
+like($mse, qr/var ready = !!m\.primary \|\| \(engine_only && blank\)/, 'a primary run is ready without #video metadata, and a blank engine-only row too');
 like($mse, qr/if \(d\.type == 'probe'\)/, 'the client handles the capability probe');
 like($mse, qr/if \(!d\.video_codec\) \{ musicVideoMseStop\(\); return; \}/,
 	'an audio-only probe stops the overlay');
@@ -196,6 +209,15 @@ like($js, qr/function musicVideoStop\(\) \{\s*musicVideoRemoteStop\(\);\s*musicV
 like($js, qr{/manager/music/video\?browser=1}, 'the remote program route is unchanged');
 like($js, qr/function musicVideoOpen\(v, machines\)/, 'the remote open is unchanged');
 like($js, qr/function musicVideoMachinesLoad\(cb\)/, 'the remote machine load is unchanged');
+
+# --- pause idles the engine; the overlay keeps its frame --------------------
+like($mse, qr/function musicVideoMseTransport\(action\) \{/, 'a transport helper exists');
+like($mse, qr/if \(!m\.active \|\| !m\.started \|\| !m\.anchored \|\| m\.awaiting\) \{ return; \}/,
+	'only a live, anchored, settled run takes a transport control');
+like($mse, qr/musicVideoMseTransport\('pause'\)/, 'pause idles the engine');
+like($mse, qr/musicVideoMseTransport\('resume'\)/, 'play resumes it');
+like($mse, qr/musicVideoMseControl\(action, \{ time: \(m\.overlay && m\.overlay\.currentTime\) \|\| 0 \}\)/,
+	'and the paused second rides the control');
 
 # --- the stylesheet ---------------------------------------------------------
 like($style, qr/#music_video_mse \{[^}]*position:\s*absolute[^}]*object-fit:\s*contain[^}]*background:\s*#000[^}]*pointer-events:\s*none/s,
@@ -529,6 +551,10 @@ function is(a, b, name) {
 JS
 
 	print $fh $mse, "\n";
+	# The deferred start asks the engine-only table, which sits outside the marked
+	# MSE region; carry the real function in.
+	my ($engine_only_fn) = $js =~ /(function musicEngineOnlyFile\(name\) \{.*?\n\})/s;
+	print $fh $engine_only_fn, "\n" if $engine_only_fn;
 	# EngineReplan sits just outside the marked MSE region; carry it in so the
 	# harness can drive a live FX replan and the fallback path.
 	my ($replan_fn) = $js =~ /(function musicVideoEngineReplan\(\) \{.*?\n\})/s;
@@ -889,7 +915,7 @@ ok(true, 'stop is idempotent');
 function probeOpen(probe, ready) {
 	musicVideoMseStop();
 	tree.songs[0].type = 'video';
-	tree.songs[0].file = '/films/probe.mkv';
+	tree.songs[0].file = probe.file || '/films/probe.mkv';
 	v.videoWidth = 0;
 	v.videoHeight = 0;
 	musicVideoMseStart();
@@ -1142,6 +1168,36 @@ ok(primaryOverlay.paused === false, 'primary anchor: the play intent starts the 
 music_video_want_play = 0;
 music_video.local_engine = 'compat';
 
+// A pedal must not demote an engine-only row: AVI/MPG have no browser picture
+// or sound, so a pedal switches the engine on but leaves the row primary. The
+// blank parked #video is itself the ready signal, so the start is not held.
+musicVideoFxActive = function() { return true; };
+v.playableTypes = ['audio/mpeg'];
+var aviFxSock = probeOpen({
+	type: 'probe', file: '/films/probe.avi', container: 'avi', format: 'avi',
+	video_codec: 'mpeg4', audio_codec: 'mp3', width: 640, height: 480, fps: 25, duration: 90,
+	container_mime: 'video/x-msvideo', video_mime: 'video/x-msvideo; codecs="mp4v"',
+	audio_mime: 'audio/mpeg'
+}, false);
+is(startCount(aviFxSock), 1, 'AVI + fx: the engine-only row starts without waiting on metadata');
+ok(music_video_mse.started, 'AVI + fx: the deferred start resolved from the blank element');
+ok(!music_video_mse.start_pending, 'AVI + fx: no metadata wait is left pending');
+ok(music_video_mse.active, 'AVI + fx: the run stays active');
+ok(music_video_mse.primary, 'AVI + fx: the overlay stays primary, not a muted picture over a blank #video');
+musicVideoFxActive = function() { return false; };
+
+// StartRun on a socket that is not open yet arms a pending start; onopen
+// retries it after the hello instead of dropping it.
+var pendingRun = mseStartAt(4);
+pendingRun.sock.readyState = 0;
+musicVideoMseStartRun();
+ok(music_video_mse.start_pending, 'closed socket: the start is armed, not dropped');
+is(startCount(pendingRun.sock), 0, 'closed socket: nothing is sent yet');
+v.readyState = 4;
+v.duration = 120;
+pendingRun.sock.open();
+is(startCount(pendingRun.sock), 1, 'onopen retries the pending start once');
+
 // --- a live overlay clamps an unbuffered target; the engine gets the intent ---
 // Setting an unbuffered second on a live MSE overlay clamps currentTime to the
 // old buffered spot, so reading it back would name the old position. The seek
@@ -1190,20 +1246,70 @@ is(replanRun.sock.readyState, 1, 'replan: the live socket stays open');
 var replanMsg = lastControl(replanRun.sock, 'replan');
 ok(replanMsg && replanMsg.inserts && replanMsg.inserts[0] && replanMsg.inserts[0].name === 'sepia',
 	'replan: the new rack rides the control');
-// The route answers `replanned`: stream, buffer and playhead all stay.
+is(replanMsg && replanMsg.time, 5, 'replan: the live playhead rides the control too');
+// The route answers `replanned`: stream, buffer and playhead all stay, and the
+// muted picture is rebased at once and again on the first rebuilt fragment.
 var keptMs = music_video_mse.ms;
 var keptSb = music_video_mse.sb;
 var keptStream = music_video_mse.stream;
+var replanOverlay = document.getElementById('music_video_mse');
+v.currentTime = 50;
+replanOverlay.currentTime = 40;
 replanRun.sock.message(JSON.stringify({ type: 'replanned', rebind: 0 }));
 ok(music_video_mse.ms === keptMs, 'replanned: the MediaSource is the same object');
 ok(music_video_mse.sb === keptSb, 'replanned: the SourceBuffer is kept');
 is(music_video_mse.stream, keptStream, 'replanned: the stream id is unchanged');
+is(replanOverlay.currentTime, 50, 'replanned: the picture rebases onto the sound at once');
+ok(music_video_mse.replan_sync, 'replanned: the first rebuilt fragment will rebase again');
+v.currentTime = 60;
+replanOverlay.currentTime = 50;
+mseAppend(replanRun);
+is(replanOverlay.currentTime, 60, 'replanned append: the rebuilt fragment rebases again');
+ok(!music_video_mse.replan_sync, 'replanned append: the flag is cleared');
 // A fallback full restart arrives as a fresh `stream` and resets the source.
 replanRun.sock.message(JSON.stringify({
 	type: 'stream', stream: 'rebound', start: 5, format: 'fmp4', codec: 'avc1.42C01F'
 }));
 ok(music_video_mse.ms !== keptMs, 'rebind stream: a fresh MediaSource replaces the old one');
 is(music_video_mse.stream, 'rebound', 'rebind stream: the new run is named');
+
+// --- pause idles the engine; the paused frame stays ------------------------
+// The anchor's own initial #video pause must not reach the engine: only a live,
+// anchored, started run takes a transport control. The overlay and its
+// MediaSource stay intact, so the paused frame keeps showing.
+music_video_mse.primary = true;
+var idleRun = mseStartAt(8);
+musicVideoMseStartRun();
+mseAppend(idleRun);
+// mseStartAt's Stop resets primary; set it once the run is anchored.
+music_video_mse.primary = true;
+var idleOverlay = document.getElementById('music_video_mse');
+var idleSockets = sockets.length;
+idleOverlay.paused = true;
+idleOverlay.dispatch('pause');
+is(controlCount(idleRun.sock, 'pause'), 1, 'primary pause: one pause control reaches the engine');
+is(sockets.length, idleSockets, 'primary pause: no new socket');
+is(idleRun.sock.readyState, 1, 'primary pause: the socket stays open');
+ok(music_video_mse.ms && music_video_mse.sb, 'primary pause: the MediaSource is kept');
+var idlePause = lastControl(idleRun.sock, 'pause');
+is(idlePause && idlePause.time, idleOverlay.currentTime, 'primary pause: the paused second rides the control');
+ok(idleOverlay.paused, 'primary pause: the overlay keeps its paused frame');
+idleOverlay.dispatch('play');
+is(controlCount(idleRun.sock, 'resume'), 1, 'primary play: one resume control');
+ok(music_video_mse.ms && music_video_mse.sb, 'primary play: the same MediaSource resumes');
+
+// The muted-picture path idles the engine too, while the browser keeps the sound.
+music_video_mse.primary = false;
+var soundRun = mseStartAt(9);
+musicVideoMseStartRun();
+mseAppend(soundRun);
+v.paused = true;
+v.dispatch('pause');
+is(controlCount(soundRun.sock, 'pause'), 1, 'non-primary pause: the engine is idled');
+ok(!music_video_mse.overlay || music_video_mse.overlay.paused, 'non-primary pause: the muted picture pauses too');
+v.paused = false;
+v.dispatch('play');
+is(controlCount(soundRun.sock, 'resume'), 1, 'non-primary play: the engine resumes');
 
 // Probe before metadata: the start waits, then fires once when the sound reports
 // metadata. musicVideoStart's loadedmetadata re-entry calls musicVideoMseMaybeStart

@@ -174,6 +174,13 @@ anchors the picture to the stream start (`musicVideoMseAnchor`, `public/js/music
 - **§3b (audio engine decodes):** the audio engine's `master_sample` stays the master and the video graph follows
   it (§4.3); the browser element is silent.
 
+**Pause idles the engine (this change).** A browser pause used to leave the worker decoding and encoding at full
+rate. `{"cmd":"video","action":"pause"}` now stops `next_frame` and every sink write while keeping the decoder,
+encoder, relay, sinks and the browser's MediaSource; the browser keeps the paused frame. `resume` continues from that
+frame and restarts wall-clock pacing, and a seek while paused presents exactly one frame. Music sends both from the
+overlay's own `play`/`pause` (primary) and from `#video`'s in the muted-picture path, guarded so the anchor's initial
+park cannot pause the engine. The engine reports `status.paused`.
+
 Seek keeps the existing control shape: `{type:control, action:seek, time}` to the route, which calls
 `video_engine_seek` and replies with a fresh `stream`/`start` the browser rebases on (`musicVideoMseSeek`
 L7664-7690; route L606-613). A sealed CBC file additionally pays a decrypt restart (§4).
@@ -419,6 +426,14 @@ audio PTS and seek. This slice proves AVI/MKV/MPG with sound, overlay-primary an
   filter for those frames, so the enhancement is applied once, by the engine. The compatible pump still carries
   the raw frames and its receiver still filters them; the only gap is the pump fallback when `remote_engine` is on
   but the engine is not running, where that fallback's frames go unfiltered on the peer.
+- **Engine-only rows start, pedals re-sync, and pause idles.** Compatibility now sends every engine-drawn row
+  through the deferred start path and treats the blank parked `#video` of an AVI/MPG as ready, so a pedal is no
+  longer what makes the picture appear; a per-route token stops a stale socket's finish killing a newer run. A
+  live replan re-syncs the muted overlay (on `replanned` and on the first rebuilt fragment) and carries the live
+  playhead so a rebind resumes there. The hello's quality and frame rate now reach the engine as `max_height` and
+  `max_fps`; both only lower the probed source. Pause/resume idle and wake the worker without touching the MSE
+  buffer (`public/js/music.js`, `perl/Music/04_music_websockets.pl`, `lib/JawnOS/Video/Engine.pm`,
+  `engine/crates/jawn-video/src/serve.rs`).
 
 ## 12. The Music pedalboard, reworked
 

@@ -366,9 +366,18 @@ A `VideoPlan` mirrors `ChannelPlan` (`engine/src/plan.rs:72-115`):
     {"kind": "preview", "port": 0},
     {"kind": "broadcast", "port": 0},
     {"kind": "peer", "target": "livingroom", "fps": 24, "quality": "720p"}
-  ]
+  ],
+  "max_height": 720,
+  "max_fps": 24
 }
 ```
+
+`max_height` and `max_fps` are optional program caps for an ffmpeg file
+source. Both never upscale or speed up: the source's own shape is probed first
+and the cap only lowers it. `max_fps` drops frames at decode (ffmpeg's `fps`
+filter), so it saves scale, RGBA and encode work rather than only retiming the
+output. A plan with geometry, a timeline or a speed/retime stage ignores the
+caps, because those stages own pixels or the timeline.
 
 The plan is validated and repaired on read (`lib/JawnOS/Audio/Plan.pm:225-260`
 is the audio precedent). An unknown effect is dropped whole, a control outside
@@ -448,6 +457,8 @@ Keep the existing vocabulary. A future engine answers:
 {"cmd":"video","action":"replan","plan":{...}}
 {"cmd":"video","action":"start"}
 {"cmd":"video","action":"stop"}
+{"cmd":"video","action":"pause"}
+{"cmd":"video","action":"resume"}
 {"cmd":"video","action":"status"}
 {"cmd":"video","action":"record","on":true,"path":"/absolute/out.webm","crf":30}
 {"cmd":"video","action":"record","on":false}
@@ -473,6 +484,16 @@ sink first selects one, then `software`/`vaapi`/`qsv`/`nvenc` — and
 `max_height` when a cap is in force. Reading status never runs the encoder
 probe; the one-time `jawn-video: hwaccel=…` stderr line lands in the supervisor
 log.
+
+`pause` idles the running worker in place: it stops asking the decoder for
+frames and presents none, while the decoder, encoder, sinks, loopback relay and
+the browser's MediaSource all stay. The browser keeps the last frame it
+received. `resume` continues from that frame and restarts the wall-clock
+pacing, so no held frames burst and no seek is needed. A seek that lands while
+paused presents exactly one frame at the new position, then idles again. Both
+commands are idempotent and never stop or rebuild the run; `status.paused` is
+true only while a run is alive and paused. `status` also reports `max_height`,
+`max_fps` and the effective `fps {numerator, denominator, value}`.
 
 `param` is the same live path as the audio strip's inserts
 (`engine/src/socket.rs:1830-1850`); bypass is a parameter, not a new plan. A
@@ -1118,11 +1139,20 @@ periodic pause with Cartoonify.
   720p, pinned by a reference test that reproduces the old float result exactly.
   `Blur` lost a redundant full-frame clone on the same pass; `Sharpen` still
   copies (it needs the untouched neighbourhood) and is the next candidate.
-- **The work now runs at the stream size.** Music sends `max_height: 720` on a
-  geometry-free plan, so ffmpeg decodes at 720p (aspect preserved, even dims,
-  never upscaled) and the effects and the RGBA pipe handle 3.7 MB/frame instead
-  of 8.3 MB. The stream sink's own `scale` is then skipped. A geometry plan
-  keeps the source shape; Studio is unchanged.
+- **The work now runs at the stream size.** Music sends `max_height` from its
+  quality setting (720p or 1080p) on a geometry-free plan, so ffmpeg decodes at
+  that height (aspect preserved, even dims, never upscaled) and the effects and
+  the RGBA pipe handle 3.7 MB/frame instead of 8.3 MB. The stream sink's own
+  `scale` is then skipped. A geometry plan keeps the source shape; Studio is
+  unchanged.
+- **The frame rate is capped at the source and the person's choice.** Music
+  also sends `max_fps` from its frame-rate setting (15/24/30). The engine caps
+  it at the source's own `r_frame_rate` and drops frames at decode with ffmpeg's
+  `fps` filter, so a 60 fps file played at 24 runs the scale/RGBA/encode path at
+  24. Measured on a 10 s 1080p60 fixture: decode+RGBA+x264 fell from 17.8 s to
+  11.1 s of user CPU (−38%%); x264 alone fell 12.8 s to 8.15 s (−36%%). H.264
+  decode itself does not drop, so the win is the post-decode path. The cap yields
+  to geometry, a timeline or a speed/retime stage.
 - **Hardware is visible.** `status.hwaccel` and the one-time
   `jawn-video: hwaccel=…` log line let a person confirm whether VA-API/QSV/NVENC
   engaged on a given machine (a box with no `/dev/dri` reports `software`). The
@@ -1131,6 +1161,25 @@ periodic pause with Cartoonify.
 
 The remaining CPU levers are hardware decode (per-machine) and a lighter
 `sharpen`; the cap and the effect fix are the ones measured here.
+
+### Phase 2 — pause, source-rate cap and Music start (2026-12-02)
+
+- **A pause idles the engine.** `video pause` stops `next_frame` and every sink
+  write while keeping the run, the relay and the browser's MSE buffer, so the
+  paused frame stays on screen and CPU falls to the 25 ms idle poll. `video
+  resume` continues at the same frame and restarts pacing. A seek while paused
+  presents one frame. Music sends both from the overlay's own play/pause.
+- **Music starts engine-only files in Compatibility.** The probe now treats the
+  blank parked `#video` of an AVI/MPG as ready and always takes the deferred
+  start path; a pedal no longer demotes an engine-only row to a muted overlay
+  over an element that has no source. A route token makes a stale socket's
+  finish unable to stop a newer Music run.
+- **A live replan re-syncs the picture.** The `replanned` reply plus the first
+  rebuilt fragment rebase the muted overlay onto the browser's sound clock, and
+  the replan carries the live playhead so a size-changing rebind resumes there
+  instead of at the run's start.
+- **Music's quality and frame rate reach the plan.** The hello's `quality` and
+  `fps` set `max_height` and `max_fps`; both only lower the source.
 
 ### Phase 3 — remote broadcast to `remote_machines`
 

@@ -376,6 +376,12 @@ sub music_video_plan_sinks {
 # the current Music file, seeks before start, and relays the engine's loopback
 # fMP4 bytes unchanged. This route owns the engine it starts, so a viewer
 # leaving never leaves a detached run behind.
+#
+# The engine is a singleton. `music_video_engine_owner` names the route whose
+# start currently owns it, so a stale route finishing after a newer run took
+# over cannot stop that newer run.
+our $music_video_engine_owner;
+
 Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	unless ($c->session('authentication') eq 'approved') { $c->rendered(403); return; }
 	require JawnOS::Video::Engine;
@@ -389,6 +395,9 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		started => 0,
 		closed  => 0,
 		gen     => 0,
+		# This route's identity for the singleton engine; only the route whose
+		# token is the owner may stop a run it started.
+		token   => &subs::random_string_creator(20),
 	};
 
 	# The client may carry a video-effects plan: `inserts` (the engine's effect
@@ -467,12 +476,21 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		});
 	};
 
-	# Only the engine this route started is its to stop. A Studio run stopped
-	# by the busy check was already stopped before this flag was set.
+	# Only the engine this route started, and still owns, is its to stop. A
+	# stale route finishing after a newer Music run took the singleton must
+	# leave that newer run alone.
 	my $stop_engine = sub {
 		return unless $st->{'started'};
+		if ($st->{'owns'}
+			&& (!defined $music_video_engine_owner
+				|| $music_video_engine_owner eq $st->{'token'})) {
+			eval { &JawnOS::Video::Engine::video_engine_stop(); };
+		}
 		$st->{'started'} = 0;
-		eval { &JawnOS::Video::Engine::video_engine_stop(); };
+		$st->{'owns'} = 0;
+		$music_video_engine_owner = undef
+			if defined $music_video_engine_owner
+				&& $music_video_engine_owner eq $st->{'token'};
 	};
 
 	my $fail = sub {
@@ -609,10 +627,13 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# The plan both a first start and a live replan hand the engine: this route's
 	# source, one stream sink, and the client's video-effects plan when it sent
 	# one. Only the shapes it accepted are forwarded; the engine validates and
-	# repairs the contents. A plan with no geometry is capped at the 720p stream
-	# height so the engine decodes and runs its effects at 1280x720 instead of the
-	# source's full size. Geometry coordinates are source pixels, so a geometry
-	# plan never carries the cap; the engine enforces that too.
+	# repairs the contents. A plan with no geometry is capped at the selected
+	# stream height (1080 or 720) so the engine decodes and runs its effects at
+	# that size instead of the source's full size; it never upscales. Geometry
+	# coordinates are source pixels, so a geometry plan never carries the cap.
+	# With no geometry and no timeline the client's chosen fps caps the frame
+	# rate too (the engine never exceeds the source's), which cuts CPU on a
+	# high-fps source.
 	my $build_plan = sub {
 		my $plan = {
 			source  => $st->{'spec'},
@@ -630,7 +651,12 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		my $has_geometry = ref($plan->{'geometry'}) eq 'HASH'
 			&& ref($plan->{'geometry'}{'ops'}) eq 'ARRAY'
 			&& scalar @{ $plan->{'geometry'}{'ops'} };
-		$plan->{'max_height'} = 720 unless $has_geometry;
+		my $has_timeline = ref($plan->{'timeline'}) eq 'HASH'
+			&& ref($plan->{'timeline'}{'ops'}) eq 'ARRAY'
+			&& scalar @{ $plan->{'timeline'}{'ops'} };
+		$plan->{'max_height'} = $st->{'quality'} || 720 unless $has_geometry;
+		$plan->{'max_fps'} = $st->{'fps'}
+			if !$has_geometry && !$has_timeline && $st->{'fps'};
 		return $plan;
 	};
 
@@ -644,6 +670,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$close_stream->();
 		$stop_engine->();
 		$st->{'time'} = $time;
+		delete $st->{'paused_at'};
 		my $plan = $build_plan->();
 		my $planned = &JawnOS::Video::Engine::video_engine_plan($plan);
 		$fail->($planned->{'error'})
@@ -664,6 +691,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			unless ref $started eq 'HASH' && $started->{'ok'};
 		return if $st->{'closed'} || $gen != $st->{'gen'};
 		$st->{'started'} = 1;
+		# This route's successful start now owns the singleton engine, so only
+		# this route (or a newer one) may stop it.
+		$st->{'owns'} = 1;
+		$music_video_engine_owner = $st->{'token'};
 		$poll_stream->($gen, 0);
 	};
 
@@ -682,6 +713,15 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		my $time = $d->{'time'};
 		$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
 		$st->{'time'} = 0 + $time;
+		# The player's own quality/fps choice caps the engine's work. The engine
+		# never upscales, so 1080p is a ceiling on the source; only the three fps
+		# the player offers are accepted, and the engine still caps at the source's.
+		my $quality = $d->{'quality'};
+		$st->{'quality'} = (defined $quality && !ref $quality && $quality eq '1080p')
+			? 1080 : 720;
+		my $fps = $d->{'fps'};
+		$st->{'fps'} = (defined $fps && !ref $fps && $fps =~ /\A(?:15|24|30)\z/)
+			? 0 + $fps : undef;
 
 		my $probe = &music_video_probe($spec->{'path'});
 		unless (ref $probe eq 'HASH') {
@@ -727,11 +767,28 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			$begin->($st->{'time'});
 			return;
 		}
+		if ($action eq 'pause' || $action eq 'resume') {
+			return unless $st->{'spec'} && !$st->{'closed'};
+			# Idle the running worker in place: the relay, the port, the stream id,
+			# the encoder and the browser's MediaSource all stay. A resume picks up
+			# at the paused frame, so it never seeks.
+			if ($action eq 'pause') {
+				my $at = $d->{'time'};
+				$st->{'paused_at'} = 0 + $at
+					if defined $at && !ref $at && $at =~ /\A\d+(?:\.\d+)?\z/;
+				eval { &JawnOS::Video::Engine::video_engine_pause(); };
+			}
+			else {
+				eval { &JawnOS::Video::Engine::video_engine_resume(); };
+			}
+			return;
+		}
 		if ($action eq 'seek') {
 			return unless $st->{'spec'} && !$st->{'closed'};
 			my $time = $d->{'time'};
 			$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
 			my $t = 0 + $time;
+			delete $st->{'paused_at'};
 			# In place while the Music run is up; otherwise rebuild it.
 			$seek_in_place->($t) or $begin->($t);
 			return;
@@ -740,6 +797,11 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			return unless $st->{'spec'} && !$st->{'closed'};
 			# A changed rack arrives like a start's and overrides the stored one.
 			$take_fx->($d);
+			# The client sends the live playhead with the change; a rebind below
+			# must resume there, not at the second the run originally started.
+			my $live = $d->{'time'};
+			$st->{'time'} = 0 + $live
+				if defined $live && !ref $live && $live =~ /\A\d+(?:\.\d+)?\z/;
 			# Before the run starts the merged rack is enough: the next start
 			# plans with it, so nothing is sent to the engine here.
 			unless ($st->{'started'}) {
@@ -760,6 +822,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		if ($action eq 'stop') {
 			$st->{'gen'}++;
 			$st->{'closed'} = 1;
+			delete $st->{'paused_at'};
 			$close_stream->();
 			$stop_engine->();
 			eval { $c->finish; };

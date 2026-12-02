@@ -7505,9 +7505,16 @@ function musicVideoEngineReplan() {
 	}
 	if (!m.active) { return; }
 	var ws = m.ws;
-	// A started run on an open socket can take the change in place.
+	// A started run on an open socket can take the change in place. The route
+	// needs the live playhead too: if it must rebind the output size, it resumes
+	// at this second instead of rewinding to the run's start.
 	if (m.started && ws && ws.readyState == 1) {
-		musicVideoMseControl('replan', musicVideoFxPlan());
+		var plan = (typeof musicVideoFxPlan == 'function') ? musicVideoFxPlan() : null;
+		if (!plan) { plan = {}; }
+		var at = 0;
+		try { at = (musicVideoClockEl() || {}).currentTime || 0; } catch (e) {}
+		plan.time = at;
+		musicVideoMseControl('replan', plan);
 		return;
 	}
 	// No live run to update: the old fallback still restarts the picture, so a
@@ -8143,6 +8150,10 @@ var music_video_mse = {
 	// first fragment is decoded, then released together. `awaiting` drops the
 	// previous run's bytes while a seek rebuilds the source.
 	anchored: false, awaiting: true, resume: false, held: false, anchoring: false,
+	// `replan_sync` asks the first fragment after an in-place effect rebuild to
+	// rebase the muted picture onto the sound, exactly as the `replanned` reply
+	// already did, so a live pedal change cannot leave the pair apart.
+	replan_sync: false,
 	// `seek_target` is the time of the seek the engine is working on (or the
 	// time the picture is anchored at); a repeat inside MUSIC_MSE_SEEK_EPSILON
 	// is the same seek, never a second one.
@@ -8366,9 +8377,16 @@ function musicVideoMseListen() {
 		musicVideoMseSeek();
 	};
 	h.loadedmetadata = function() { musicVideoMseSync(true); };
-	h.play = function() { musicVideoMseSync(true); };
+	h.play = function() {
+		if (!m.primary) { musicVideoMseTransport('resume'); }
+		musicVideoMseSync(true);
+	};
 	h.playing = function() { musicVideoMseSync(true); };
-	h.pause = function() { if (!m.primary) { musicVideoMsePause(); } };
+	h.pause = function() {
+		if (m.primary) { return; }
+		musicVideoMseTransport('pause');
+		musicVideoMsePause();
+	};
 	h.ratechange = function() { musicVideoMseRate(); };
 	h.timeupdate = function() { musicVideoMseSync(false); };
 	h.ended = function() { if (m.primary) { return; } musicVideoMseEndStream(); musicVideoMseStop(); };
@@ -8386,6 +8404,7 @@ function musicVideoMseListen() {
 		oh.seeked = oh.seeking;
 		oh.play = function() {
 			if (!musicVideoPrimary()) { return; }
+			musicVideoMseTransport('resume');
 			music_video_want_play = 1;
 			if (tree && tree.sound) { tree.sound.state = 1; }
 			musicVideoPlayGlyph(true);
@@ -8393,6 +8412,7 @@ function musicVideoMseListen() {
 		};
 		oh.pause = function() {
 			if (!musicVideoPrimary()) { return; }
+			musicVideoMseTransport('pause');
 			music_video_want_play = 0;
 			if (tree && tree.sound) { tree.sound.state = 0; }
 			musicVideoPlayGlyph(false);
@@ -8617,13 +8637,25 @@ function musicVideoMseControl(action, extra) {
 	try { ws.send(JSON.stringify(d)); } catch (e) {}
 }
 
+// Idle the engine on a pause without tearing the run down: the stream, the
+// MediaSource and the last frame all stay, so the paused picture keeps showing
+// while the engine rests. Only a live, anchored, settled run takes it; the
+// anchor's own initial #video pause must never reach the engine.
+function musicVideoMseTransport(action) {
+	var m = music_video_mse;
+	if (!m.active || !m.started || !m.anchored || m.awaiting) { return; }
+	musicVideoMseControl(action, { time: (m.overlay && m.overlay.currentTime) || 0 });
+}
+
 // The probe has chosen a path, so ask the engine to plan and run. It fires once:
 // a probe that repeats on a re-entry must not add a second start.
 function musicVideoMseStartRun() {
 	var m = music_video_mse;
 	if (m.started) { return; }
 	var ws = m.ws;
-	if (!ws || ws.readyState != 1) { return; }
+	// A socket that is not open yet keeps the chosen start pending; `onopen`
+	// retries it after the hello, rather than dropping it silently.
+	if (!ws || ws.readyState != 1) { m.start_pending = true; return; }
 	var fx = (typeof musicVideoFxPlan == 'function') ? musicVideoFxPlan() : null;
 	musicVideoMseControl('start', fx);
 	m.started = true;
@@ -8644,8 +8676,19 @@ function musicVideoMseRequestStart() {
 function musicVideoMseMaybeStart() {
 	var m = music_video_mse;
 	if (!m.start_pending || m.started) { return; }
+	var song = tree && tree.songs && tree.songs[0];
+	// An engine-only row parks a blank #video with no source, so it will never
+	// report metadata; the blank parked element is itself the ready signal.
+	var engine_only = !!(song && typeof musicEngineOnlyFile == 'function'
+		&& musicEngineOnlyFile(song.file) && (music_video.local_engine || 'compat') != 'browser');
 	var v = m.original;
-	var ready = !!(v && ((v.readyState || 0) >= 1 || (isFinite(v.duration) && v.duration > 0)));
+	var blank = !!(v && v.getAttribute && !v.getAttribute('src'));
+	// A primary run needs no #video metadata: the engine owns picture and sound and
+	// the source was probed server-side. That also covers a container the browser
+	// cannot demux but which is not on the blanked engine-only list (3GP, MKV).
+	// Only the muted-picture rows wait for the browser element that carries sound.
+	var ready = !!m.primary || (engine_only && blank)
+		|| !!(v && ((v.readyState || 0) >= 1 || (isFinite(v.duration) && v.duration > 0)));
 	if (ready) {
 		m.start_pending = false;
 		musicVideoMseStartTimerCancel();
@@ -8762,6 +8805,11 @@ function musicVideoMseAppended() {
 	musicVideoMseFlush();
 	var m = music_video_mse;
 	if (!m.anchored) { musicVideoMseAnchorIfReady(); }
+	// The first fragment after an in-place effect rebuild rebases the picture
+	// onto the sound, not just the `replanned` reply that preceded it. Clearing
+	// `anchored` here would rewind the sound to the buffered start in the
+	// muted-picture path, so only the flag moves.
+	if (m.replan_sync) { m.replan_sync = false; musicVideoMseSync(true); return; }
 	musicVideoMseSync(false);
 }
 
@@ -8837,24 +8885,30 @@ function musicVideoMseMessage(raw) {
 		var browser_av = !full_play && demuxable && audio_ok;
 		// A pedalboard that is on forces the engine even in Compatibility: a
 		// playable file would otherwise keep the browser picture and the pedals
-		// would appear to do nothing. #video keeps its sound; the engine draws a
-		// muted overlay, the same shape as the browser_av row.
+		// would appear to do nothing. The container still decides `primary`: a
+		// file with browser sound keeps it, while an engine-only row stays primary.
 		var fx_on = (typeof musicVideoFxActive == 'function') && musicVideoFxActive();
+		// The picture path follows the container, never the pedalboard. Only a file
+		// the browser can play whole, or demux with playable audio, keeps the
+		// browser's picture; everything else (AVI/MPG included) is engine-primary.
+		// A pedal must not demote an engine-only row to a muted overlay over the
+		// blank #video it parked.
+		var primary = !(full_play || browser_av);
 		if (mode == 'engine') {
-			// Engine always draws the picture; it keeps the browser's sound when the
-			// browser can play the file whole or at least demux it and play its audio.
-			if (full_play || browser_av) { m.primary = false; musicVideoMseRequestStart(); return; }
-			m.primary = true;
-			musicVideoMseStartRun();
+			// Engine always draws the picture; when the browser can play the file
+			// whole or demux it and play its audio, the overlay stays muted and
+			// #video keeps the sound. An engine-only container has no browser sound,
+			// so its muxed stream is the media element.
+			m.primary = primary;
+			musicVideoMseRequestStart();
 			return;
 		}
 		// Compatibility (the default): the browser keeps a file it plays whole; the
 		// engine supplies a muted picture beside the browser's sound, or the whole
 		// media (engine sound and picture) for anything else.
 		if (full_play && !fx_on) { musicVideoMseStop(); return; }
-		if (browser_av || fx_on) { m.primary = false; musicVideoMseRequestStart(); return; }
-		m.primary = true;
-		musicVideoMseStartRun();
+		m.primary = primary;
+		musicVideoMseRequestStart();
 		return;
 	}
 	if (d.type == 'stream') {
@@ -8892,8 +8946,12 @@ function musicVideoMseMessage(raw) {
 	if (d.type == 'replanned') {
 		// The route rebuilt the effect chain on the same decoder, encoder and
 		// SourceBuffer; the stream, the buffer and the playhead all stay, so the
-		// picture never blanks. A change the route could not apply in place comes
-		// back as a fresh `stream`, which the branch above resets on.
+		// picture never blanks. The replay can still drift the muted picture, so
+		// rebase now and again on the first rebuilt fragment. A change the route
+		// could not apply in place comes back as a fresh `stream`, which the branch
+		// above resets on.
+		m.replan_sync = true;
+		musicVideoMseSync(true);
 		return;
 	}
 	if (d.type == 'error') { musicVideoMseStop(); }
@@ -8970,6 +9028,9 @@ function musicVideoMseConnect() {
 			}
 			ws.send(JSON.stringify(hello));
 		} catch (e) {}
+		// A start chosen before the socket opened (a pending probe or a closed
+		// socket on the first call) retries now that the hello is out.
+		musicVideoMseMaybeStart();
 	};
 	ws.onmessage = function(e) {
 		if (m.ws !== ws) { return; }
@@ -9072,6 +9133,7 @@ function musicVideoMseStop() {
 	}
 	m.held = false;
 	m.anchored = false;
+	m.replan_sync = false;
 	m.awaiting = true;
 	m.resume = false;
 	m.anchoring = false;

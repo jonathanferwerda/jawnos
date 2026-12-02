@@ -288,6 +288,9 @@ sub start_engine {
 				elsif ($replan eq 'rebind') { $reply = { ok => 1, rebind => 1 } }
 				else { $reply = { ok => 0, error => 'unknown action' } }
 			}
+			elsif ($action eq 'pause' || $action eq 'resume') {
+				$reply = { ok => 1, running => $running, paused => ($action eq 'pause' ? 1 : 0) };
+			}
 			else { $reply = { ok => 0, error => 'unknown action' } }
 
 			print {$client} encode_json($reply), "\n";
@@ -441,6 +444,8 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	ok(!exists $plan->{'plan'}{'timeline'}, 'nor a timeline');
 	is($plan->{'plan'}{'max_height'}, 720,
 		'a geometry-free plan is capped at the 720p stream height');
+	is($plan->{'plan'}{'max_fps'}, 24,
+		"and the hello's 24 fps caps the frame rate");
 	my ($seek) = grep { ($_->{'action'} // '') eq 'seek' } @requests;
 	is($seek->{'master_sample'}, 600000, 'the seek is int(time * 48000)');
 	is($seek->{'rate'}, 48000, 'at 48 kHz');
@@ -562,6 +567,120 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is((engine_actions($log))[-1], 'stop', 'a zero start still stops the engine on leave');
 }
 
+# --- the hello's quality and fps cap the engine's work ----------------------
+# 1080p is a ceiling, never an upscale; the engine still caps at the source.
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'hello', file => $video, time => 0, playing => 1,
+		rate => 1, width => 1920, height => 1080, fps => 30,
+		quality => '1080p', enhance => {},
+	}));
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'a 1080p/30 hello starts');
+
+	my ($plan) = grep { ($_->{'action'} // '') eq 'plan' } engine_requests($log);
+	is($plan->{'plan'}{'max_height'}, 1080,
+		'the selected 1080p caps the plan height');
+	is($plan->{'plan'}{'max_fps'}, 30,
+		'and the selected 30 fps caps the frame rate');
+
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+	$c->{'handlers'}{'finish'}->($c);
+}
+
+# An unknown quality falls back to 720 and an fps outside 15/24/30 is ignored.
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'hello', file => $video, time => 0, playing => 1,
+		rate => 1, width => 1920, height => 1080, fps => 60,
+		quality => '4k', enhance => {},
+	}));
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'an unknown quality/fps hello still starts');
+
+	my ($plan) = grep { ($_->{'action'} // '') eq 'plan' } engine_requests($log);
+	is($plan->{'plan'}{'max_height'}, 720,
+		'an unknown quality falls back to 720');
+	ok(!exists $plan->{'plan'}{'max_fps'},
+		'an fps the player does not offer is not forwarded');
+
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+	$c->{'handlers'}{'finish'}->($c);
+}
+
+# --- pause idles the engine and resume keeps the same stream ----------------
+# Neither tears down the relay, the port or the MediaSource, so the paused
+# frame stays visible and a resume never seeks.
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, hello_json());
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the run starts before a pause');
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+
+	my $streams_before = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	my $actions_before = scalar(engine_actions($log));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'pause', time => 12.5,
+	}));
+	my @all = engine_actions($log);
+	my @after = @all[$actions_before .. $#all];
+	is($after[0] // '', 'pause', 'pause reaches the engine');
+	ok(!scalar(grep { $_ eq 'stop' || $_ eq 'plan' || $_ eq 'seek' || $_ eq 'start' } @after),
+		'pause does not stop, re-plan, seek or restart');
+	is(scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)), $streams_before,
+		'pause sends no new stream frame');
+	ok(!$c->{'finished'}, 'pause keeps the browser socket open');
+
+	$actions_before = scalar(engine_actions($log));
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'resume' }));
+	@all = engine_actions($log);
+	@after = @all[$actions_before .. $#all];
+	is($after[0] // '', 'resume', 'resume reaches the engine');
+	ok(!scalar(grep { $_ eq 'stop' || $_ eq 'plan' || $_ eq 'seek' || $_ eq 'start' } @after),
+		'resume does not stop, re-plan, seek or restart');
+
+	if ($conn) {
+		my $before = scalar(sent_binaries($c));
+		print {$conn} "fmp4-after-pause";
+		ok(pump_until(sub { scalar(sent_binaries($c)) > $before }),
+			'the same relay still carries bytes after pause and resume');
+	}
+	$c->{'handlers'}{'finish'}->($c);
+}
+
 # --- the client's video-effects plan reaches the engine ---------------------
 # A hello may carry inserts, geometry and timeline; when the client sends them,
 # the plan the route hands the engine carries them unchanged.
@@ -595,6 +714,8 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		'and its timeline');
 	ok(!exists $plan->{'plan'}{'max_height'},
 		'a geometry plan carries no height cap: its coordinates are source pixels');
+	ok(!exists $plan->{'plan'}{'max_fps'},
+		'and no fps cap when a timeline is present');
 
 	my $conn = accept_stream($listener);
 	if ($conn) { binmode $conn; $conn->autoflush(1); }
@@ -719,6 +840,7 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		type => 'control', action => 'replan',
 		inserts  => [ { name => 'sepia' } ],
 		geometry => { ops => [ { kind => 'resize', width => 640, height => 360 } ] },
+		time     => 33.5,
 	}));
 	ok(pump_until(sub {
 		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)) > $streams_before;
@@ -738,6 +860,11 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	my @plans = grep { ($_->{'action'} // '') eq 'plan' } engine_requests($log);
 	is_deeply($plans[-1]{'plan'}{'inserts'}, [ { name => 'sepia' } ],
 		'and the fallback plan carries it too');
+	my @seeks = grep { ($_->{'action'} // '') eq 'seek' } engine_requests($log);
+	is($seeks[-1]{'master_sample'}, 1608000,
+		'the rebind resumes at the live second the client sent, not the run start');
+	my @stream_frames = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+	is($stream_frames[-1]{'start'}, 33.5, 'and announces that same live second');
 
 	my $conn2 = accept_stream($listener);
 	if ($conn2) { binmode $conn2; $conn2->autoflush(1); }
@@ -889,6 +1016,46 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is((engine_actions($log))[-1], 'stop', 'and leaving still stops it');
 }
 
+# --- a stale route cannot stop the newer run it lost ------------------------
+# The engine is a singleton: route B's start replaces route A's run. When A's
+# socket then finishes it must not stop the engine B now owns.
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $a = MseFakeController->new(auth => 'approved');
+	$route->($a);
+	$a->{'handlers'}{'text'}->($a, hello_json());
+	$a->{'handlers'}{'text'}->($a, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($a));
+	}), 'route A starts and owns the engine');
+	my $conn_a = accept_stream($listener);
+	if ($conn_a) { binmode $conn_a; $conn_a->autoflush(1); }
+
+	my $b = MseFakeController->new(auth => 'approved');
+	$route->($b);
+	$b->{'handlers'}{'text'}->($b, hello_json());
+	$b->{'handlers'}{'text'}->($b, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($b));
+	}), 'route B replaces the stale run');
+	my $conn_b = accept_stream($listener);
+	if ($conn_b) { binmode $conn_b; $conn_b->autoflush(1); }
+
+	my $before = scalar(engine_actions($log));
+	$a->{'handlers'}{'finish'}->($a);
+	Mojo::IOLoop->one_tick(0.02);
+	is(scalar(engine_actions($log)), $before,
+		'route A finishing does not stop the run route B owns');
+
+	$b->{'handlers'}{'finish'}->($b);
+	is((engine_actions($log))[-1], 'stop', 'the owning route still stops the engine');
+}
+
 # --- a missing engine is one sentence, not a hung socket ---------------------
 {
 	local $ENV{JAWNOS_VIDEO_SOCKET} = "$dir/not-here.sock";
@@ -935,6 +1102,14 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		my $video_body = join("\n", @{ $video_topic->{'body'} || [] });
 		unlike($video_body, qr/MSE/, 'the separate Video player topic is untouched');
 	}
+}
+
+{
+	my $engine = slurp("$root/lib/JawnOS/Video/Engine.pm");
+	like($engine, qr/sub video_engine_pause \{\s*return video_engine_command\(\{ cmd => 'video', action => 'pause' \}\);\s*\}/s,
+		'the client sends the engine pause action');
+	like($engine, qr/sub video_engine_resume \{\s*return video_engine_command\(\{ cmd => 'video', action => 'resume' \}\);\s*\}/s,
+		'and its resume action');
 }
 
 # The same hello shape every scenario sends.

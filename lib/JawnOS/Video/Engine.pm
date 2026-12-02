@@ -149,6 +149,18 @@ sub video_engine_start {
 	return video_engine_command({ cmd => 'video', action => 'start' });
 }
 
+# Pause the running worker without tearing anything down: the decoder, the
+# encoder, the loopback relay and the browser's MediaSource all stay, so the
+# last frame keeps showing while the engine idles. Resume picks up at that
+# frame; neither command seeks or restarts the stream.
+sub video_engine_pause {
+	return video_engine_command({ cmd => 'video', action => 'pause' });
+}
+
+sub video_engine_resume {
+	return video_engine_command({ cmd => 'video', action => 'resume' });
+}
+
 # Change a running plan's effect rack in place, without restarting the decoder
 # or encoder. The engine answers ok with `rebind` 0 when it applied the change
 # live, or `rebind` 1 when the output size changed and the caller must restart.

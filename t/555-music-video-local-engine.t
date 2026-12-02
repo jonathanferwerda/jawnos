@@ -101,7 +101,14 @@ like($js, qr/mode == 'browser'\).*?musicVideoMseStop/s,
 	'Browser mode stops the overlay instead of opening a socket');
 like($js, qr/mode == 'engine'\).*?musicVideoMseRequestStart/s,
 	'Engine mode requests the engine start');
-like($js, qr/musicVideoMseStartRun\(\);/, 'Engine starts picture-only files at once');
+# Both modes now defer the start through the same request; no probe branch
+# starts the engine one-shot (an AVI/MPG row starts without a pedal too).
+like($js, qr/var primary = !\(full_play \|\| browser_av\);/, 'the picture path follows the container, not the pedal');
+like($js, qr/m\.primary = primary;\s*\n\s*musicVideoMseRequestStart\(\);/, 'both modes start through the deferred request');
+my ($probe_branch) = $js =~ /if \(d\.type == 'probe'\) \{(.*?)\n\t\}\n\tif \(d\.type == 'stream'\)/s;
+ok(defined $probe_branch, 'the probe branch is visible');
+unlike($probe_branch // '', qr/musicVideoMseStartRun\(\)/,
+	'no probe branch starts the engine one-shot');
 
 # Preset and sharpen changes must not tear the picture down: their handlers
 # save and apply the enhancement, but never call musicVideoStart.

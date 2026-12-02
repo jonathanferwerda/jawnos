@@ -50,6 +50,10 @@ pub struct FfmpegSource {
     /// When set, ffmpeg scales every decoded frame to these dims before it
     /// writes the RGBA bytes, so the pipe never carries the source's own size.
     scale: Option<(u32, u32)>,
+    /// When set, ffmpeg drops decoded frames to this rate before it writes the
+    /// RGBA bytes. Rawvideo carries no timestamps, so the frame index Rust
+    /// derives the `pts` from must advance at exactly this rate.
+    fps_cap: Option<FrameRate>,
     path: PathBuf,
     child: Child,
     stdout: ChildStdout,
@@ -73,7 +77,7 @@ impl FfmpegSource {
         height: u32,
         fps: FrameRate,
     ) -> Result<Self, SourceError> {
-        Self::open(path.into(), width, height, fps, None)
+        Self::open(path.into(), width, height, fps, None, None)
     }
 
     /// Like [`FfmpegSource::new`], but asks ffmpeg to scale the decoded picture
@@ -90,7 +94,41 @@ impl FfmpegSource {
         height: u32,
         fps: FrameRate,
     ) -> Result<Self, SourceError> {
-        Self::open(path.into(), width, height, fps, Some((width, height)))
+        Self::open(path.into(), width, height, fps, Some((width, height)), None)
+    }
+
+    /// Like [`FfmpegSource::new`], but asks ffmpeg to drop frames to `fps_cap`.
+    ///
+    /// The cap never raises the source's rate: the caller passes a rate already
+    /// chosen by [`FrameRate::capped`]. ffmpeg's `fps` filter is a constant-rate
+    /// resampler, so frame *n* on the pipe is still the frame due at
+    /// `n / fps_cap` and Rust's derived `pts` stays correct.
+    pub fn capped(
+        path: impl Into<PathBuf>,
+        width: u32,
+        height: u32,
+        fps: FrameRate,
+        fps_cap: FrameRate,
+    ) -> Result<Self, SourceError> {
+        Self::open(path.into(), width, height, fps, None, Some(fps_cap))
+    }
+
+    /// Like [`FfmpegSource::scaled`], but also drops frames to `fps_cap`.
+    pub fn scaled_capped(
+        path: impl Into<PathBuf>,
+        width: u32,
+        height: u32,
+        fps: FrameRate,
+        fps_cap: FrameRate,
+    ) -> Result<Self, SourceError> {
+        Self::open(
+            path.into(),
+            width,
+            height,
+            fps,
+            Some((width, height)),
+            Some(fps_cap),
+        )
     }
 
     fn open(
@@ -99,6 +137,7 @@ impl FfmpegSource {
         height: u32,
         fps: FrameRate,
         scale: Option<(u32, u32)>,
+        fps_cap: Option<FrameRate>,
     ) -> Result<Self, SourceError> {
         if width == 0 || height == 0 {
             return Err(SourceError::InvalidConfig(
@@ -113,7 +152,7 @@ impl FfmpegSource {
                     "ffmpeg frame dimensions overflow the address space".to_string(),
                 )
             })?;
-        let spawned = spawn_ffmpeg(&path, 0.0, scale)?;
+        let spawned = spawn_ffmpeg(&path, 0.0, scale, fps_cap)?;
 
         Ok(Self {
             width,
@@ -121,6 +160,7 @@ impl FfmpegSource {
             fps,
             frame_bytes,
             scale,
+            fps_cap,
             path,
             child: spawned.child,
             stdout: spawned.stdout,
@@ -295,7 +335,7 @@ impl Source for FfmpegSource {
         }
         self.finished = true;
         let seconds = target as f64 / 1_000_000_000.0;
-        let spawned = spawn_ffmpeg(&self.path, seconds, self.scale)?;
+        let spawned = spawn_ffmpeg(&self.path, seconds, self.scale, self.fps_cap)?;
         self.child = spawned.child;
         self.stdout = spawned.stdout;
         self.stderr_reader = Some(spawned.stderr_reader);
@@ -343,8 +383,15 @@ fn spawn_ffmpeg(
     path: &Path,
     start_seconds: f64,
     scale: Option<(u32, u32)>,
+    fps_cap: Option<FrameRate>,
 ) -> Result<Spawned, SourceError> {
-    let arguments = decode_arguments(path, start_seconds, crate::hwaccel::decode_enabled(), scale);
+    let arguments = decode_arguments(
+        path,
+        start_seconds,
+        crate::hwaccel::decode_enabled(),
+        scale,
+        fps_cap,
+    );
     let mut command = Command::new("ffmpeg");
     command
         .args(&arguments)
@@ -395,14 +442,22 @@ fn spawn_ffmpeg(
 /// start leaves `-ss` off, so the list stays byte-identical to the old one when
 /// hardware is disabled and no scale is asked for.
 ///
-/// `scale` is the program cap's even target size. It is an output option, so
-/// it follows `-i`; ffmpeg then hands back exactly the capped frame instead of
-/// the source's taller one.
+/// `scale` is the program cap's even target size, and `fps_cap` is the source's
+/// rate already capped by the plan. Both are output options, so they follow
+/// `-i`; ffmpeg then hands back exactly the capped frame instead of the
+/// source's taller or faster one. The two share one `-vf` list because ffmpeg
+/// takes a single filtergraph per output.
+///
+/// The rate cap uses the `fps` filter, not `-r`: rawvideo carries no
+/// timestamps, so Rust re-derives each frame's `pts` from its index. `fps` is a
+/// constant-rate resampler that drops frames at decode while frame *n* stays the
+/// frame due at `n / rate`; `-r` would retime the pipe without that guarantee.
 fn decode_arguments(
     path: &Path,
     start_seconds: f64,
     hw: bool,
     scale: Option<(u32, u32)>,
+    fps_cap: Option<FrameRate>,
 ) -> Vec<String> {
     let mut args: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error"]
         .iter()
@@ -419,9 +474,16 @@ fn decode_arguments(
     }
     args.push("-i".to_string());
     args.push(path.to_string_lossy().into_owned());
+    let mut filters: Vec<String> = Vec::new();
     if let Some((width, height)) = scale {
+        filters.push(format!("scale={width}:{height}"));
+    }
+    if let Some(cap) = fps_cap {
+        filters.push(format!("fps={}/{}", cap.numerator, cap.denominator));
+    }
+    if !filters.is_empty() {
         args.push("-vf".to_string());
-        args.push(format!("scale={width}:{height}"));
+        args.push(filters.join(","));
     }
     args.extend(
         ["-f", "rawvideo", "-pix_fmt", "rgba", "-"]
@@ -772,7 +834,7 @@ mod tests {
     #[test]
     fn decode_arguments_add_hwaccel_auto_only_when_hardware_is_on() {
         let path = Path::new("/tmp/movie.mp4");
-        let software = decode_arguments(path, 0.0, false, None);
+        let software = decode_arguments(path, 0.0, false, None, None);
         assert!(
             !software.contains(&"-hwaccel".to_string()),
             "software decode has no hwaccel flag: {software:?}"
@@ -786,7 +848,7 @@ mod tests {
             .expect("an input flag");
         assert_eq!(software[input + 1], "/tmp/movie.mp4");
 
-        let hardware = decode_arguments(path, 0.0, true, None);
+        let hardware = decode_arguments(path, 0.0, true, None, None);
         let hwaccel = hardware
             .iter()
             .position(|a| a == "-hwaccel")
@@ -803,9 +865,9 @@ mod tests {
     fn decode_arguments_scale_the_cap_only_when_asked() {
         let path = Path::new("/tmp/movie.mp4");
         // No cap: exactly the old list, with no filter at all.
-        assert!(!decode_arguments(path, 0.0, false, None).contains(&"-vf".to_string()));
+        assert!(!decode_arguments(path, 0.0, false, None, None).contains(&"-vf".to_string()));
 
-        let args = decode_arguments(path, 0.0, false, Some((1280, 720)));
+        let args = decode_arguments(path, 0.0, false, Some((1280, 720)), None);
         let filter = args
             .iter()
             .position(|a| a == "-vf")
@@ -817,14 +879,46 @@ mod tests {
     }
 
     #[test]
+    fn decode_arguments_cap_the_rate_with_the_fps_filter() {
+        let path = Path::new("/tmp/movie.mp4");
+
+        // A rate-only cap still writes one `-vf`, using `fps`, never `-r`.
+        let args = decode_arguments(path, 0.0, false, None, Some(FrameRate::hz(24)));
+        let filter = args.iter().position(|a| a == "-vf").expect("an fps filter");
+        assert_eq!(args[filter + 1], "fps=24/1");
+        assert!(
+            !args.contains(&"-r".to_string()),
+            "rawvideo keeps no retime flag"
+        );
+
+        // Scale and rate share the one filtergraph, scale first.
+        let args = decode_arguments(path, 0.0, false, Some((1280, 720)), Some(FrameRate::hz(24)));
+        let filter = args
+            .iter()
+            .position(|a| a == "-vf")
+            .expect("a combined filter");
+        assert_eq!(args[filter + 1], "scale=1280:720,fps=24/1");
+        assert_eq!(
+            args.iter().filter(|a| *a == "-vf").count(),
+            1,
+            "one -vf list only"
+        );
+
+        // A rational cap keeps its exact denominator.
+        let args = decode_arguments(path, 0.0, false, None, Some(FrameRate::new(24_000, 1_001)));
+        let filter = args.iter().position(|a| a == "-vf").expect("an fps filter");
+        assert_eq!(args[filter + 1], "fps=24000/1001");
+    }
+
+    #[test]
     fn decode_arguments_keep_the_seek_before_the_input() {
         let path = Path::new("/tmp/movie.mp4");
-        let args = decode_arguments(path, 2.5, true, None);
+        let args = decode_arguments(path, 2.5, true, None, None);
         let seek = args.iter().position(|a| a == "-ss").expect("a seek flag");
         assert_eq!(args[seek + 1], "2.5");
         let input = args.iter().position(|a| a == "-i").expect("an input flag");
         assert!(seek < input, "-ss must precede its input");
         // With no seek, the flag is absent, exactly as the old list was.
-        assert!(!decode_arguments(path, 0.0, false, None).contains(&"-ss".to_string()));
+        assert!(!decode_arguments(path, 0.0, false, None, None).contains(&"-ss".to_string()));
     }
 }

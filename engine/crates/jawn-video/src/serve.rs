@@ -197,6 +197,9 @@ enum SourceSpec {
         /// status line; the worker does not need it because `width`/`height`
         /// already carry the capped shape.
         max_height: Option<u32>,
+        /// The plan's frame-rate cap, when one is in force. `fps` already
+        /// carries the effective rate, so this is for the status line.
+        max_fps: Option<u32>,
         /// True when ffmpeg must scale at decode to reach that shape.
         scale: bool,
     },
@@ -253,6 +256,26 @@ impl SourceSpec {
             #[cfg(feature = "gst")]
             SourceSpec::Gst { .. } => None,
             SourceSpec::Test { .. } => None,
+        }
+    }
+
+    /// The plan's frame-rate cap, when the source was decoded under one.
+    fn max_fps(&self) -> Option<u32> {
+        match self {
+            SourceSpec::Ffmpeg { max_fps, .. } => *max_fps,
+            #[cfg(feature = "gst")]
+            SourceSpec::Gst { .. } => None,
+            SourceSpec::Test { .. } => None,
+        }
+    }
+
+    /// The effective rate the worker will produce, capped shape included.
+    fn fps(&self) -> FrameRate {
+        match self {
+            SourceSpec::Ffmpeg { fps, .. } => *fps,
+            #[cfg(feature = "gst")]
+            SourceSpec::Gst { fps, .. } => *fps,
+            SourceSpec::Test { fps, .. } => *fps,
         }
     }
 
@@ -330,6 +353,8 @@ struct SharedInner {
     sink_generation: u64,
     /// Frames written since the run started.
     frames: u64,
+    /// True while the worker should idle without decoding or writing.
+    paused: bool,
     /// True while the worker is alive.
     running: bool,
     /// The last source or sink failure, for a status line.
@@ -416,6 +441,7 @@ impl Engine {
                     pipeline_generation: 0,
                     sink_generation: 0,
                     frames: 0,
+                    paused: false,
                     running: false,
                     last_error: None,
                     source_name: String::new(),
@@ -533,7 +559,7 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(action) => action,
         None => {
             return error_line(
-                "video needs \"action\": plan, replan, start, stop, switch, seek, clock, overlay, record, broadcast_quality or status",
+                "video needs \"action\": plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality or status",
             )
         }
     };
@@ -542,6 +568,8 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "replan" => replan_command(engine, object),
         "start" => start_command(engine),
         "stop" => stop_command(engine),
+        "pause" => pause_command(engine),
+        "resume" => resume_command(engine),
         "switch" => switch_command(engine, object),
         "seek" => seek_command(engine, object),
         "clock" => clock_command(engine, object),
@@ -550,7 +578,7 @@ fn handle_video(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "broadcast_quality" => broadcast_quality_command(engine, object),
         "status" => status_command(engine),
         other => error_line(format_args!(
-            "unknown video action {other:?}; expected plan, replan, start, stop, switch, seek, clock, overlay, record, broadcast_quality or status"
+            "unknown video action {other:?}; expected plan, replan, start, stop, pause, resume, switch, seek, clock, overlay, record, broadcast_quality or status"
         )),
     }
 }
@@ -581,6 +609,10 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Ok(max_height) => max_height,
         Err(message) => return error_line(message),
     };
+    let max_fps = match parse_max_fps(plan) {
+        Ok(max_fps) => max_fps,
+        Err(message) => return error_line(message),
+    };
     // Geometry wins over the cap: its coordinates are source pixels, and a
     // size-changing op must keep working. A plan with any geometry never caps,
     // even if a caller sent both.
@@ -589,7 +621,16 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
     } else {
         max_height
     };
-    let source = match parse_source(plan, cap) {
+    // A frame-rate cap also yields to anything that owns the timeline: geometry
+    // changes the pixels per frame, and a timeline or speed stage changes which
+    // source frame is due, so a decode-time drop would fight it.
+    let fps_cap =
+        if inserts.geometry.is_some() || inserts.timeline.is_some() || inserts.time.is_some() {
+            None
+        } else {
+            max_fps
+        };
+    let source = match parse_source(plan, cap, fps_cap) {
         Ok(source) => source,
         Err(message) => return error_line(message),
     };
@@ -744,7 +785,7 @@ fn switch_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(source) if !source.is_null() => {}
         _ => return error_line("switch needs a \"source\" object naming what to show next"),
     }
-    let source = match parse_source(object, None) {
+    let source = match parse_source(object, None, None) {
         Ok(source) => source,
         Err(message) => return error_line(message),
     };
@@ -826,6 +867,7 @@ fn start_command(engine: &mut Engine) -> String {
         inner.frames = 0;
         inner.last_error = None;
         inner.running = true;
+        inner.paused = false;
         inner.switch_request = None;
         inner.transition = None;
         inner.source_name = source.display_name().to_string();
@@ -888,6 +930,8 @@ fn stop_command(engine: &mut Engine) -> String {
     {
         let mut inner = lock(&engine.shared);
         inner.running = false;
+        // A stopped run is not paused: the next start begins moving frames.
+        inner.paused = false;
         // Drop a switch or record the stopped worker never took. The worker
         // finalizes a live recording before it returns, so the file is closed.
         inner.switch_request = None;
@@ -927,6 +971,30 @@ fn clock_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         }
     })
     .to_string()
+}
+
+/// `{"cmd":"video","action":"pause"}`: stop presenting frames without
+/// touching the worker, decoder, encoder, sinks or the MSE stream.
+///
+/// Idempotent: pausing a paused run answers `ok:1` and `paused:true`. The
+/// worker keeps every piece of run state and simply idles; the browser keeps
+/// showing the last frame it received.
+fn pause_command(engine: &mut Engine) -> String {
+    {
+        let mut inner = lock(&engine.shared);
+        inner.paused = true;
+    }
+    json!({ "ok": 1, "paused": true }).to_string()
+}
+
+/// `{"cmd":"video","action":"resume"}`: let the worker present frames
+/// again from where it paused. Idempotent, and never a restart.
+fn resume_command(engine: &mut Engine) -> String {
+    {
+        let mut inner = lock(&engine.shared);
+        inner.paused = false;
+    }
+    json!({ "ok": 1, "paused": false }).to_string()
 }
 
 /// `{"cmd":"video","action":"seek","master_sample":N,"rate":48000}`:
@@ -1034,9 +1102,19 @@ fn status_command(engine: &Engine) -> String {
     // poll `status` often, and a probe forks ffmpeg.
     let hwaccel = hwaccel_json(hwaccel::current());
     let max_height = engine.source.as_ref().and_then(SourceSpec::max_height);
+    let max_fps = engine.source.as_ref().and_then(SourceSpec::max_fps);
+    let fps = engine.source.as_ref().map(|spec| {
+        let fps = spec.fps();
+        json!({
+            "numerator": fps.numerator,
+            "denominator": fps.denominator,
+            "value": fps.as_f64(),
+        })
+    });
     json!({
         "ok": 1,
         "running": running,
+        "paused": running && inner.paused,
         "frames": inner.frames,
         "source": source,
         "program": program,
@@ -1052,6 +1130,8 @@ fn status_command(engine: &Engine) -> String {
         "recording": recording,
         "hwaccel": hwaccel,
         "max_height": max_height,
+        "max_fps": max_fps,
+        "fps": fps,
         "last_error": &inner.last_error,
     })
     .to_string()
@@ -1456,8 +1536,13 @@ fn handle_param(engine: &mut Engine, object: &Map<String, Value>) -> String {
 ///
 /// `max_height` is the plan's program cap, already ignored when the plan has
 /// geometry. It applies to the ffmpeg file source only: that is the source
-/// whose decode pipeline can scale before the RGBA pipe.
-fn parse_source(plan: &Map<String, Value>, max_height: Option<u32>) -> Result<SourceSpec, String> {
+/// whose decode pipeline can scale before the RGBA pipe. `max_fps` is the
+/// frame-rate cap, already ignored when the plan owns the timeline.
+fn parse_source(
+    plan: &Map<String, Value>,
+    max_height: Option<u32>,
+    max_fps: Option<u32>,
+) -> Result<SourceSpec, String> {
     let source = plan
         .get("source")
         .and_then(Value::as_object)
@@ -1482,7 +1567,7 @@ fn parse_source(plan: &Map<String, Value>, max_height: Option<u32>) -> Result<So
                 frames,
             })
         }
-        "ffmpeg" => resolve_ffmpeg(source, max_height),
+        "ffmpeg" => resolve_ffmpeg(source, max_height, max_fps),
         "gst" => resolve_gst(source),
         other => Err(format!(
             "unknown source kind {other:?}; expected \"ffmpeg\", \"gst\" or \"test\""
@@ -1492,17 +1577,26 @@ fn parse_source(plan: &Map<String, Value>, max_height: Option<u32>) -> Result<So
 
 /// Resolve an ffmpeg source, probing only the fields the caller left out.
 ///
-/// A `max_height` cap always costs one probe, because the file's own shape is
-/// what the aspect-preserving target is computed from.
+/// A `max_height` or `max_fps` cap always costs one probe, because the file's
+/// own shape is what the cap is computed from. When both are present the same
+/// probe supplies both the capped size and the capped rate.
 fn resolve_ffmpeg(
     source: &Map<String, Value>,
     max_height: Option<u32>,
+    max_fps: Option<u32>,
 ) -> Result<SourceSpec, String> {
     let path = required_path(source)?;
-    if let Some(max_height) = max_height {
+    if max_height.is_some() || max_fps.is_some() {
         let info = FfmpegSource::probe(&path).map_err(|error| error.to_string())?;
-        let fps = optional_fps(source)?.unwrap_or(info.fps);
-        let (width, height) = capped_dimensions(info.width, info.height, max_height);
+        let requested = optional_fps(source)?.unwrap_or(info.fps);
+        let fps = match max_fps {
+            Some(cap) => requested.capped(FrameRate::hz(cap)),
+            None => requested,
+        };
+        let (width, height) = match max_height {
+            Some(cap) => capped_dimensions(info.width, info.height, cap),
+            None => (info.width, info.height),
+        };
         validate_dimensions(width, height)?;
         let scale = (width, height) != (info.width, info.height);
         return Ok(SourceSpec::Ffmpeg {
@@ -1510,7 +1604,8 @@ fn resolve_ffmpeg(
             width,
             height,
             fps,
-            max_height: Some(max_height),
+            max_height,
+            max_fps,
             scale,
         });
     }
@@ -1527,6 +1622,7 @@ fn resolve_ffmpeg(
         height,
         fps,
         max_height: None,
+        max_fps: None,
         scale: false,
     })
 }
@@ -1538,6 +1634,17 @@ fn resolve_ffmpeg(
 fn parse_max_height(plan: &Map<String, Value>) -> Result<Option<u32>, String> {
     match optional_u32(plan, "max_height")? {
         Some(0) => Err("\"max_height\" must be a positive integer".to_string()),
+        cap => Ok(cap),
+    }
+}
+
+/// The plan's optional frame-rate cap.
+///
+/// Zero is refused rather than read as "no cap": a caller that meant no cap
+/// leaves the field out.
+fn parse_max_fps(plan: &Map<String, Value>) -> Result<Option<u32>, String> {
+    match optional_u32(plan, "max_fps")? {
+        Some(0) => Err("\"max_fps\" must be a positive integer".to_string()),
         cap => Ok(cap),
     }
 }
@@ -2308,13 +2415,16 @@ fn build_plain_source(spec: &SourceSpec) -> Result<Box<dyn Source>, String> {
             width,
             height,
             fps,
+            max_fps,
             scale,
             ..
         } => {
-            let built = if *scale {
-                FfmpegSource::scaled(path, *width, *height, *fps)
-            } else {
-                FfmpegSource::new(path, *width, *height, *fps)
+            let fps_cap = max_fps.map(|cap| fps.capped(FrameRate::hz(cap)));
+            let built = match (fps_cap, *scale) {
+                (Some(cap), true) => FfmpegSource::scaled_capped(path, *width, *height, *fps, cap),
+                (Some(cap), false) => FfmpegSource::capped(path, *width, *height, *fps, cap),
+                (None, true) => FfmpegSource::scaled(path, *width, *height, *fps),
+                (None, false) => FfmpegSource::new(path, *width, *height, *fps),
             };
             built
                 .map(|source| Box::new(source) as Box<dyn Source>)
@@ -2827,15 +2937,21 @@ fn run_worker(
     let mut decoder_attempts: u32 = 0;
     // The previous master sample, so a backward seek can be told from jitter.
     let mut last_master: Option<u64> = None;
+    // True while the run was paused on the previous iteration, so the resume
+    // edge can restart pacing rather than burst the frames held behind it.
+    let mut was_paused = false;
+    // Set by a seek that lands while paused: present the new position once,
+    // then go quiet again.
+    let mut present_once = false;
 
     while !stop.load(Ordering::SeqCst) {
         // A seek is applied before anything else in the loop, including before
         // the first `next_frame`, so a request sent before `start` lands before
         // the first frame. On success the old pending frame is discarded; on
         // failure the request is still cleared so the loop cannot spin on it.
-        let seek = {
+        let (seek, paused_at_seek) = {
             let mut inner = lock(&shared);
-            inner.seek_request.take()
+            (inner.seek_request.take(), inner.paused)
         };
         if let Some(request) = seek {
             let target_pts = samples_to_pts_ns(request.master_sample, request.rate);
@@ -2864,7 +2980,14 @@ fn run_worker(
                     }
                     last_master = Some(request.master_sample);
                     master_mode = true;
-                    continue;
+                    // A paused run presents exactly one frame at the new
+                    // position before it idles; a running one returns to the
+                    // top exactly as before.
+                    if paused_at_seek {
+                        present_once = true;
+                    } else {
+                        continue;
+                    }
                 }
                 Err(error) => {
                     let mut inner = lock(&shared);
@@ -3022,6 +3145,31 @@ fn run_worker(
                 }
             }
         }
+
+        // A paused run keeps its decoder, encoder, sinks, pending frame and
+        // last output exactly as they are: it only stops asking for frames.
+        // The browser keeps showing the frame it already has. A seek that
+        // arrived while paused sets `present_once` so the new position is shown
+        // once before the graph goes quiet again.
+        let paused = {
+            let inner = lock(&shared);
+            inner.paused
+        };
+        if paused && !present_once {
+            was_paused = true;
+            if !sleep_until(Instant::now() + Duration::from_millis(25), &stop) {
+                break;
+            }
+            continue;
+        }
+        if !paused && was_paused {
+            // Leaving pause: restart pacing now and forget the last master
+            // sample so the held frame neither bursts nor looks backward.
+            was_paused = false;
+            deadline = Instant::now();
+            last_master = None;
+        }
+        present_once = false;
 
         let tick = match pending.take() {
             Some(tick) => tick,
@@ -3339,6 +3487,7 @@ mod tests {
             fps: FrameRate::hz(30),
             scale: false,
             max_height: None,
+            max_fps: None,
         };
         let fast = TimePlan::new(200, TimeMode::Nearest);
         assert!(should_retime(&silent, &fast));
@@ -3581,6 +3730,29 @@ mod tests {
         clip
     }
 
+    /// An mp4 fixture of `size` at `rate`, written by ffmpeg itself.
+    fn make_clip_rate(dir: &Path, name: &str, size: &str, rate: &str) -> PathBuf {
+        let clip = dir.join(name);
+        let status = std::process::Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("testsrc=size={size}:rate={rate}:duration=0.5"),
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&clip)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("run ffmpeg to build the fixture");
+        assert!(status.success(), "ffmpeg could not build the fixture");
+        clip
+    }
+
     #[test]
     fn a_plan_with_max_height_decodes_and_binds_at_the_cap() {
         if !ffmpeg_available() {
@@ -3630,6 +3802,161 @@ mod tests {
         assert!(
             status["hwaccel"].is_object(),
             "status carries the hwaccel object"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plan_refuses_a_zero_max_fps() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 4, "height": 4, "fps": 30, "frames": 1},
+                "max_fps": 0
+            }
+        })
+        .to_string();
+        let refused = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(refused["ok"], 0, "zero cap: {refused}");
+        assert!(refused["error"].as_str().unwrap_or("").contains("max_fps"));
+    }
+
+    #[test]
+    fn a_plan_with_max_fps_caps_a_60fps_source_to_24() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let dir = temp_dir("fps-cap");
+        let clip = make_clip_rate(&dir, "fast.mp4", "16x16", "60");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "ffmpeg", "path": clip.to_string_lossy()},
+                "max_fps": 24,
+                "sinks": []
+            }
+        })
+        .to_string();
+        let planned = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(planned["ok"], 1, "plan reply: {planned}");
+        assert_eq!(
+            engine.source.as_ref().expect("a source").fps(),
+            FrameRate::hz(24)
+        );
+        assert_eq!(
+            engine.source.as_ref().expect("a source").max_fps(),
+            Some(24)
+        );
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["max_fps"], 24, "status names the cap in force");
+        assert_eq!(status["fps"]["numerator"], 24);
+        assert_eq!(status["fps"]["denominator"], 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_max_fps_cap_keeps_a_2997_source_exact() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let dir = temp_dir("fps-ntsc");
+        let clip = make_clip_rate(&dir, "ntsc.mp4", "16x16", "30000/1001");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "ffmpeg", "path": clip.to_string_lossy()},
+                "max_fps": 30,
+                "sinks": []
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        let source = engine.source.as_ref().expect("a source");
+        assert_eq!(source.fps(), FrameRate::new(30_000, 1_001));
+        assert_eq!(source.max_fps(), Some(30));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_max_fps_cap_leaves_a_480p_source_at_its_own_size() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let dir = temp_dir("fps-480p");
+        let clip = make_clip_rate(&dir, "sd.mp4", "640x480", "30");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "ffmpeg", "path": clip.to_string_lossy()},
+                "max_fps": 24,
+                "sinks": []
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        match &engine.source {
+            Some(SourceSpec::Ffmpeg {
+                width,
+                height,
+                max_height,
+                max_fps,
+                scale,
+                ..
+            }) => {
+                assert_eq!((*width, *height), (640, 480), "the rate cap never resizes");
+                assert_eq!(*max_height, None);
+                assert_eq!(*max_fps, Some(24));
+                assert!(!*scale, "no decode scale is added for a rate cap");
+            }
+            other => panic!("expected an ffmpeg source, got {other:?}"),
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_timeline_plan_ignores_the_max_fps_cap() {
+        // A timeline owns which frame is due, so a decode-time drop would fight
+        // it. The plan is accepted; the cap simply does not reach the source.
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let dir = temp_dir("fps-timeline");
+        let clip = make_clip_rate(&dir, "plain.mp4", "16x16", "60");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "ffmpeg", "path": clip.to_string_lossy()},
+                "max_fps": 24,
+                "timeline": {"ops": [{"name": "freeze", "controls": {"frames": 3}}]}
+            }
+        })
+        .to_string();
+        let planned = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(planned["ok"], 1, "plan reply: {planned}");
+        let source = engine.source.as_ref().expect("a source");
+        assert_eq!(source.max_fps(), None, "the timeline owns the rate");
+        assert_eq!(
+            source.fps(),
+            FrameRate::hz(60),
+            "the source rate is untouched"
         );
         let _ = fs::remove_dir_all(&dir);
     }
@@ -5254,6 +5581,241 @@ mod tests {
         ));
         assert_eq!(again["ok"], 1);
         assert!(lock(&engine.shared).seek_request.is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Read the current status through the same parser the socket uses.
+    fn video_status(engine: &mut Engine) -> Value {
+        reply(&handle_line(engine, r#"{"cmd":"video","action":"status"}"#))
+    }
+
+    #[test]
+    fn pause_stops_frames_and_resume_continues() {
+        let dir = temp_dir("pause-resume");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 300},
+                "sinks": [{"kind": "png", "dir": dir.to_string_lossy(), "prefix": "frame"}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"start"}"#
+            ))["ok"],
+            1
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut frames = 0;
+        while Instant::now() < deadline {
+            frames = video_status(&mut engine)["frames"].as_u64().unwrap_or(0);
+            if frames > 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(frames > 0, "the worker never wrote a frame");
+
+        let paused = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"pause"}"#,
+        ));
+        assert_eq!(paused["ok"], 1, "pause reply: {paused}");
+        assert_eq!(paused["paused"], true);
+
+        // Let the worker reach its idle check, then confirm the count is still.
+        thread::sleep(Duration::from_millis(120));
+        let baseline = video_status(&mut engine)["frames"].as_u64().unwrap_or(0);
+        thread::sleep(Duration::from_millis(150));
+        let held = video_status(&mut engine);
+        assert_eq!(
+            held["frames"].as_u64().unwrap_or(0),
+            baseline,
+            "a paused worker wrote another frame"
+        );
+        assert_eq!(held["paused"], true);
+
+        let resumed = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"resume"}"#,
+        ));
+        assert_eq!(resumed["ok"], 1, "resume reply: {resumed}");
+        assert_eq!(resumed["paused"], false);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut advanced = baseline;
+        while Instant::now() < deadline {
+            advanced = video_status(&mut engine)["frames"].as_u64().unwrap_or(0);
+            if advanced > baseline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            advanced > baseline,
+            "resume did not advance frames: {advanced} vs {baseline}"
+        );
+        assert_eq!(video_status(&mut engine)["paused"], false);
+
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"stop"}"#
+            ))["ok"],
+            1
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pause_before_start_is_accepted_and_start_clears_it() {
+        let mut engine = Engine::new();
+        // Pause is accepted and idempotent before a run exists.
+        for _ in 0..2 {
+            let paused = reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"pause"}"#,
+            ));
+            assert_eq!(paused["ok"], 1, "pause reply: {paused}");
+            assert_eq!(paused["paused"], true);
+        }
+        let status = video_status(&mut engine);
+        assert_eq!(status["running"], false);
+        assert_eq!(
+            status["paused"], false,
+            "paused only reports true while a run is alive"
+        );
+
+        let dir = temp_dir("pause-before-start");
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 300},
+                "sinks": [{"kind": "png", "dir": dir.to_string_lossy(), "prefix": "frame"}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+
+        let started = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"start"}"#,
+        ));
+        assert_eq!(started["ok"], 1, "start reply: {started}");
+
+        // Start clears the stored pause, so the run actually presents frames.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut frames = 0;
+        while Instant::now() < deadline {
+            frames = video_status(&mut engine)["frames"].as_u64().unwrap_or(0);
+            if frames > 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(frames > 0, "a pause before start stopped the run");
+        assert_eq!(video_status(&mut engine)["paused"], false);
+
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"stop"}"#
+            ))["ok"],
+            1
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_seek_while_paused_presents_one_frame_and_stays_paused() {
+        let dir = temp_dir("pause-seek");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 300},
+                "sinks": [{"kind": "png", "dir": dir.to_string_lossy(), "prefix": "frame"}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"start"}"#
+            ))["ok"],
+            1
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut frames = 0;
+        while Instant::now() < deadline {
+            frames = video_status(&mut engine)["frames"].as_u64().unwrap_or(0);
+            if frames > 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(frames > 0, "the worker never wrote a frame");
+
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"pause"}"#
+            ))["ok"],
+            1
+        );
+        // Let the pause take effect before the seek arrives.
+        thread::sleep(Duration::from_millis(120));
+        let baseline = video_status(&mut engine)["frames"].as_u64().unwrap_or(0);
+
+        let seek = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"seek","master_sample":48000,"rate":48000}"#,
+        ));
+        assert_eq!(seek["ok"], 1, "seek reply: {seek}");
+
+        // The worker presents exactly one frame at the new position.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut presented = baseline;
+        while Instant::now() < deadline {
+            presented = video_status(&mut engine)["frames"].as_u64().unwrap_or(0);
+            if presented > baseline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            presented,
+            baseline + 1,
+            "a paused seek must present exactly one frame"
+        );
+
+        // And it stays paused rather than resuming the whole timeline.
+        thread::sleep(Duration::from_millis(150));
+        let after = video_status(&mut engine);
+        assert_eq!(
+            after["frames"].as_u64().unwrap_or(0),
+            baseline + 1,
+            "the worker kept presenting after the paused seek"
+        );
+        assert_eq!(after["paused"], true);
+
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"stop"}"#
+            ))["ok"],
+            1
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

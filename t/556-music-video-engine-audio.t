@@ -81,11 +81,11 @@ ok(index($js, 'var demuxable = /^(?:mp4|webm|mov)$/i.test') >= 0,
 	'the demuxable set is mp4, webm and mov only');
 like($js, qr/if \(full_play && !fx_on\) \{ musicVideoMseStop\(\); return; \}/,
 	'Compatibility keeps the browser for a whole-playable file unless a pedal is on');
-like($js, qr/m\.primary = true;/, 'an engine-audio file makes the overlay primary');
-like($js, qr/if \(browser_av \|\| fx_on\) \{ m\.primary = false; musicVideoMseRequestStart\(\); return; \}/,
-	'a pedal or HEVC keeps a muted overlay with #video sound');
-like($js, qr/if \(full_play \|\| browser_av\) \{ m\.primary = false; musicVideoMseRequestStart\(\); return; \}/,
-	'Engine keeps the browser sound where it can play the file');
+like($js, qr/var primary = !\(full_play \|\| browser_av\);/, 'the picture path follows the container, not the pedal');
+like($js, qr/m\.primary = primary;/,
+	'an engine-audio file makes the overlay primary in both modes');
+like($js, qr/m\.primary = primary;\s*\n\s*musicVideoMseRequestStart\(\);/, 'Engine defers its start through the same request');
+like($js, qr/if \(mode == 'engine'\) \{[\s\S]*?m\.primary = primary;[\s\S]*?musicVideoMseRequestStart\(\);/, 'Engine keeps the browser sound where it can play the file');
 
 # --- the engine-only primary load (no source on the parked element) --------
 ok(index($js, 'var engine_primary_load = !!(') >= 0,
