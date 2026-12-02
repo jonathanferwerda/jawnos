@@ -1,0 +1,200 @@
+#!/usr/bin/perl
+
+# qa/refund/run - the committed headless refund fixture test.
+#
+#   perl qa/refund/run                  # build a fenced Harness copy, seed, drive, tear down
+#   perl qa/refund/run --root /tmp/qa   # where the copy and results live
+#
+# The fixture is a scratch app (refund_qa), an account (qa_account), and two
+# transactions: an expense and an income. qa/refund/flow.js opens that app in
+# headless Chromium, chooses Type Refund, searches the whole house, and checks
+# that each original fills positive figures, recommends its account/category,
+# and carries the right direction to the ledger. It never presses Save.
+#
+# A missing Chromium or a Node without a global WebSocket is a skip, not a
+# failure. The copy is a Harness instance; the live house is only read.
+
+use strict;
+use warnings;
+
+BEGIN {
+	my $base = (($ENV{'HOME'} || '') . '/perl5/lib/perl5');
+	if ($base =~ m{/} && -d $base) {
+		my @dirs = ($base);
+		if (opendir(my $dh, $base)) {
+			for my $name (sort readdir $dh) {
+				my $dir = "$base/$name";
+				push @dirs, $dir
+					if $name ne '.' && $name ne '..' && -d $dir
+					&& ($name =~ /-linux-/ || $name =~ /^[0-9]+\.[0-9]+/);
+			}
+			closedir $dh;
+		}
+		my %in_inc = map { $_ => 1 } @INC;
+		unshift @INC, grep { !$in_inc{$_} } @dirs;
+		my $lib = join ':', @dirs;
+		$ENV{'PERL5LIB'} = $ENV{'PERL5LIB'}
+			? "$lib:$ENV{'PERL5LIB'}" : $lib;
+	}
+}
+
+use FindBin;
+use lib "$FindBin::Bin/../lib", "$FindBin::Bin/../../lib";
+
+use Cwd qw(abs_path);
+use File::Path qw(make_path);
+use IPC::Open3 qw(open3);
+use JSON::PP;
+use Mojo::SQLite;
+use POSIX ();
+use Symbol qw(gensym);
+use Time::HiRes qw(time);
+
+use Harness;
+
+my $repo = abs_path("$FindBin::Bin/../..");
+die "qa/refund: no live tree at $repo\n" unless -f "$repo/perl/subroutines.pl";
+
+my %opt = (
+	root   => $ENV{'JAWNOS_QA_ROOT'} || (($ENV{'HOME'} || '/tmp') . '/jawnos-qa'),
+	source => 'head',
+);
+my @argv = @ARGV;
+while (my $arg = shift @argv) {
+	if ($arg eq '--root')        { $opt{'root'} = shift @argv // ''; next }
+	if ($arg =~ /^--root=(.*)$/) { $opt{'root'} = $1; next }
+	if ($arg eq '--source')        { $opt{'source'} = shift @argv // 'head'; next }
+	if ($arg =~ /^--source=(.*)$/) { $opt{'source'} = $1; next }
+	if ($arg eq '--help' || $arg eq '-h') {
+		print "usage: perl qa/refund/run [--root DIR] [--source head|worktree]\n";
+		exit 0;
+	}
+	die "qa/refund: unknown argument: $arg\n";
+}
+
+sub which {
+	my ($name) = @_;
+	my $path = `command -v $name 2>/dev/null`;
+	chomp $path if defined $path;
+	return (defined $path && length $path && -x $path) ? $path : undef;
+}
+
+my $chrome = which('chromium') || which('chromium-browser') || which('google-chrome');
+my $node   = which('node');
+my @skip;
+push @skip, 'chromium is not installed' unless $chrome;
+push @skip, 'node is not installed' unless $node;
+if ($node) {
+	my $rc = system($node, '-e', 'process.exit(typeof WebSocket === "function" ? 0 : 1)');
+	push @skip, 'node has no global WebSocket' if $rc != 0;
+}
+if (@skip) {
+	print 'skip: ' . join('; ', @skip) . "\n";
+	exit 0;
+}
+
+sub rand_str {
+	my ($n) = @_;
+	my @c = ('a' .. 'z', 'A' .. 'Z', '0' .. '9');
+	return join '', map { $c[int(rand(@c))] } 1 .. $n;
+}
+
+sub capture {
+	my @cmd = @_;
+	my $err = gensym;
+	my $pid = open3(my $in, my $out, $err, @cmd);
+	close $in;
+	local $/;
+	my $stdout = <$out> // '';
+	close $out;
+	my $stderr = <$err> // '';
+	close $err;
+	waitpid($pid, 0);
+	return ($stdout, $stderr, $?);
+}
+
+my $h = Harness->new(repo => $repo, root => $opt{'root'}, source => $opt{'source'});
+my $finished = 0;
+END { eval { $h->stop_all() } if $h && !$finished }
+
+$h->private_tmp();
+$h->bind_live_read_only();
+$h->export_tree();
+$h->seed();
+$h->make_certificate();
+$h->pick_ports();
+
+# ---- the fixture -----------------------------------------------------------
+# A scratch category app and account, plus one expense and one income original.
+# These live only in the disposable Harness copy.
+my $now = int(time() * 1000);
+my $expense_uuid = rand_str(40);
+my $income_uuid  = rand_str(40);
+my $db_path = $h->tree . '/database/jawnos.db';
+my $sqlite = Mojo::SQLite->new('sqlite:' . $db_path);
+my $db = $sqlite->db;
+$db->query('PRAGMA busy_timeout=5000');
+
+my @settings = (
+	[ 'refund_qa',  'pos',          'category' ],
+	[ 'refund_qa',  'movement',     'expense'  ],
+	[ 'refund_qa',  'unit',         'each'     ],
+	[ 'refund_qa',  'account',      'qa_account' ],
+	[ 'refund_qa',  'currency',     'CAD'      ],
+	[ 'refund_qa',  'warranty',     '-10y'     ],
+	[ 'qa_account', 'pos',          'account'  ],
+	[ 'qa_account', 'currency',     'CAD'      ],
+	[ 'qa_account', 'payment_type', 'checking' ],
+);
+foreach my $s (@settings) {
+	$db->insert('settings', {
+		app => $s->[0], setting => $s->[1], value => $s->[2],
+		device => 'computer', timestamp => $now, server_time => $now,
+		uuid => rand_str(20),
+	});
+}
+
+my %base = (
+	type => 'transaction', app => 'refund_qa', account => 'qa_account',
+	currency => 'CAD', device => 'computer', server_time => $now,
+	quantity => '1', unit => 'each', 'state' => 'delivered',
+	vendor => 'qa_vendor', item => 'qa_item', taxes => '[]', data => '',
+);
+$db->insert('appointments', {
+	%base, uuid => $expense_uuid, timestamp => '' . ($now - 3600000),
+	movement => 'expense', amount => '-10.00', tax => '-1.30', total => '-11.30',
+});
+$db->insert('appointments', {
+	%base, uuid => $income_uuid, timestamp => '' . ($now - 1800000),
+	movement => 'income', amount => '20.00', tax => '0.00', total => '20.00',
+});
+undef $db;
+undef $sqlite;
+
+# ---- boot and drive --------------------------------------------------------
+$h->write_config(live => 1);
+my $boot = eval { $h->boot(name => 'main', timeout => 180) };
+if (!$boot) {
+	print "fail: the QA instance did not boot: $@\n";
+	exit 1;
+}
+my $session = $h->session();
+if (!$session->{'ok'}) {
+	print 'fail: no loopback session (status ' . ($session->{'status'} // '?') . ")\n";
+	exit 1;
+}
+my $url = $h->url_for('/manager');
+print "refund fixture: app refund_qa, expense $expense_uuid, income $income_uuid\n";
+print "refund fixture: manager $url\n";
+
+my @cmd = ($node, "$FindBin::Bin/flow.js", $url,
+	$expense_uuid, $income_uuid, 'qa_vendor', 'refund_qa', 'qa_account', $chrome);
+my ($stdout, $stderr, $status) = capture(@cmd);
+print $stdout;
+print $stderr if length $stderr;
+my $rc = $status >> 8;
+$h->stop_all();
+$finished = 1;
+
+print "RESULT: " . ($rc == 0 ? 'PASS' : 'FAIL') . "\n";
+exit($rc == 0 ? 0 : 1);

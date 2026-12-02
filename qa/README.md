@@ -367,6 +367,14 @@ process, after the fenced child has exited, because the fence deliberately
 removes the live network, and the parent files only a report this run wrote: an
 old `ux-report.md` left by a night that died is never re-filed.
 
+**The refund form fixture.** The l6 lane also runs a deterministic headless
+check (`qa/refund/run`): it makes its own Harness copy, seeds a scratch
+`refund_qa` app and `qa_account` with one expense and one income original,
+drives Chromium to choose Type Refund, search the whole house and select each,
+and checks the positive figures, the recommended account/category and the
+ledger direction. It never presses Save. A missing Chromium, or a node without
+a global WebSocket, is a skip.
+
 ### Schedule it
 
 ```sh

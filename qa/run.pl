@@ -775,6 +775,21 @@ if ($want_l6) {
 			}
 		}
 	}
+	# The deterministic half: the refund form is driven with a seeded fixture, so
+	# a regression in the type/search/fill path fails the night even when no note
+	# asked for it. It makes its own Harness copy and never presses Save.
+	my $refund_log = $h->logs . '/refund.log';
+	$say->("\n[l6] refund form fixture (headless)");
+	my $refund_rc = run_program($^X, "$FindBin::Bin/refund/run", $refund_log, {},
+		'--root', $h->root, '--source', $opt{'source'});
+	push @{ $report{'device_logs'} ||= [] }, $refund_log;
+	if ($refund_rc != 0) {
+		my @tail = tail_lines($refund_log, 6);
+		$fatal->("l6: the refund fixture test failed (exit $refund_rc): " . join(' / ', @tail));
+	}
+	else {
+		$say->('[l6] refund form fixture ok');
+	}
 }
 
 # ---------------------------------------------------------------------------
