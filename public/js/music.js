@@ -6962,15 +6962,37 @@ var music_video_fx_defaults = {
 	crop: { x: 0, y: 0, width: 640, height: 360 },
 	scale: { width: 1280, height: 720, mode: 'fit' },
 	rotate: { turns: 0 },
-	greenscreen: { key: 'green', tolerance: 30, fill: '#000000' },
+	greenscreen: { key: 'green', tolerance: 30, fill: '#000000', spill: 0 },
 	cartoon: { levels: 6, edge: 40, threshold: 60 },
 	brightness: { level: 0 },
 	contrast: { amount: 0 },
 	blackwhite: {},
 	sepia: { mix: 100 },
-	colourize: { strength: 70 }
+	colourize: { strength: 70 },
+	lift_gamma_gain: { lift: 0, gamma: 0, gain: 0, temperature: 0, tint: 0 },
+	duotone: { shadow: '#203060', highlight: '#f0b070', mix: 100 },
+	lut: { preset: 1, amount: 100, file: '' },
+	bloom: { threshold: 200, radius: 24, amount: 60, tint: 30 },
+	lens_distortion: { amount: 20 },
+	chromatic_aberration: { amount: 30 },
+	gaussian_blur: { radius: 8 },
+	kawase_blur: { radius: 16 },
+	motion_blur: { angle: 0, distance: 16 },
+	zoom_blur: { amount: 40, cx: 50, cy: 50 },
+	unsharp: { amount: 50, radius: 2 },
+	film_grain: { amount: 30, size: 2 },
+	glitch: { amount: 40, block: 16 },
+	crt: { curvature: 30, scanlines: 40, mask: 30, jitter: 10 },
+	pixelate: { size: 8 },
+	halftone: { size: 6, mix: 100 },
+	transform: { x: 0, y: 0, zoom: 100, rotate: 0 },
+	shape_mask: { shape: 1, x: 10, y: 10, width: 80, height: 80, feather: 20, invert: 0 },
+	trails: { count: 4, decay: 60, mix: 50 }
 };
-var music_video_fx_names = ['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast', 'blackwhite', 'sepia', 'colourize'];
+var music_video_fx_names = ['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast', 'blackwhite', 'sepia', 'colourize',
+	'lift_gamma_gain', 'duotone', 'lut', 'bloom', 'lens_distortion', 'chromatic_aberration',
+	'gaussian_blur', 'kawase_blur', 'motion_blur', 'zoom_blur', 'unsharp', 'film_grain',
+	'glitch', 'crt', 'pixelate', 'halftone', 'transform', 'shape_mask', 'trails'];
 // The natural range of each numeric control, so a typed value clamps to what
 // the engine accepts instead of being reduced or rejected. `turns` is quarter
 // turns: 1 = 90 degrees, never a degree value (typing 90 used to become 2).
@@ -6978,7 +7000,38 @@ var music_video_fx_ranges = {
 	x: [0, 16384], y: [0, 16384], width: [1, 16384], height: [1, 16384],
 	turns: [0, 3], tolerance: [0, 100], levels: [2, 64], edge: [0, 100],
 	threshold: [0, 255], level: [-255, 255], amount: [-100, 100],
-	mix: [0, 100], strength: [0, 100]
+	mix: [0, 100], strength: [0, 100],
+	// The newer pedals share a few control names with different units, so a
+	// `name.key` entry overrides the plain one for that pedal only.
+	lift: [-100, 100], gamma: [-100, 100], gain: [-100, 100],
+	temperature: [-100, 100], tint: [-100, 100], preset: [0, 4],
+	radius: [0, 64], distance: [1, 64], angle: [0, 359],
+	cx: [0, 100], cy: [0, 100], count: [1, 16], decay: [0, 100],
+	size: [1, 128], block: [1, 64], curvature: [0, 100], scanlines: [0, 100],
+	mask: [0, 100], jitter: [0, 100], zoom: [0, 400], rotate: [-180, 180],
+	shape: [0, 1], invert: [0, 1], feather: [0, 100], spill: [0, 100],
+	'transform.x': [-100, 100], 'transform.y': [-100, 100],
+	'transform.zoom': [0, 400], 'transform.rotate': [-180, 180],
+	'shape_mask.x': [0, 100], 'shape_mask.y': [0, 100],
+	'shape_mask.width': [1, 100], 'shape_mask.height': [1, 100],
+	'shape_mask.feather': [0, 100], 'shape_mask.shape': [0, 1],
+	'shape_mask.invert': [0, 1],
+	'trails.count': [1, 16], 'trails.decay': [0, 100], 'trails.mix': [0, 100],
+	'halftone.size': [1, 64], 'halftone.mix': [0, 100],
+	'pixelate.size': [1, 128], 'film_grain.size': [1, 8],
+	'film_grain.amount': [0, 100], 'unsharp.radius': [1, 16],
+	'unsharp.amount': [0, 100], 'motion_blur.distance': [1, 64],
+	'motion_blur.angle': [0, 359], 'bloom.radius': [0, 64],
+	'bloom.threshold': [0, 255], 'bloom.amount': [0, 100], 'bloom.tint': [0, 100],
+	'gaussian_blur.radius': [0, 64], 'kawase_blur.radius': [0, 64],
+	'zoom_blur.amount': [0, 100], 'zoom_blur.cx': [0, 100], 'zoom_blur.cy': [0, 100],
+	'lut.preset': [0, 4], 'lut.amount': [0, 100],
+	'duotone.mix': [0, 100],
+	'crt.curvature': [0, 100], 'crt.scanlines': [0, 100],
+	'crt.mask': [0, 100], 'crt.jitter': [0, 100],
+	'glitch.amount': [0, 100], 'glitch.block': [1, 64],
+	'lens_distortion.amount': [-100, 100], 'chromatic_aberration.amount': [0, 100],
+	'greenscreen.spill': [0, 100]
 };
 
 function musicVideoFxInt(value, fallback, min, max) {
@@ -7005,9 +7058,10 @@ function musicVideoFxClamp(fx) {
 			if (!Object.prototype.hasOwnProperty.call(def, k)) { continue; }
 			if (k == 'mode') { v[k] = /^(fit|fill|stretch)$/.test(src[k]) ? src[k] : def[k]; }
 			else if (k == 'key') { v[k] = /^(green|blue)$/.test(src[k]) ? src[k] : def[k]; }
-			else if (k == 'fill') { v[k] = /^#[0-9a-fA-F]{6}$/.test(src[k]) ? String(src[k]).toLowerCase() : def[k]; }
+			else if (k == 'fill' || k == 'shadow' || k == 'highlight') { v[k] = /^#[0-9a-fA-F]{6}$/.test(src[k]) ? String(src[k]).toLowerCase() : def[k]; }
+			else if (k == 'file') { v[k] = (typeof src[k] == 'string') ? src[k] : def[k]; }
 			else {
-				var range = music_video_fx_ranges[k] || [0, 16384];
+				var range = music_video_fx_ranges[name + '.' + k] || music_video_fx_ranges[k] || [0, 16384];
 				v[k] = musicVideoFxInt(src[k], def[k], range[0], range[1]);
 			}
 		}
@@ -7022,6 +7076,212 @@ function musicVideoFxHex(hex, fallback) {
 	var m = String(hex || '').match(/^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/);
 	if (!m) { return fallback; }
 	return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+}
+
+// The newer pedals have no static markup in the drawer, so they are built
+// here. `type` is a DOM input type (number, color, select); a select carries
+// its options. The order is the drawing order used by musicVideoFxPlan.
+function musicVideoFxText(label) {
+	return (typeof jawnosT === 'function') ? jawnosT(label) : label;
+}
+
+function musicVideoFxNewSpec() {
+	return [
+		{ name: 'lift_gamma_gain', label: 'Lift, gamma & gain', stage: 'grade', controls: [
+			{ key: 'lift', label: 'Lift', type: 'number', min: -100, max: 100, step: 1 },
+			{ key: 'gamma', label: 'Gamma', type: 'number', min: -100, max: 100, step: 1 },
+			{ key: 'gain', label: 'Gain', type: 'number', min: -100, max: 100, step: 1 },
+			{ key: 'temperature', label: 'Temperature', type: 'number', min: -100, max: 100, step: 1 },
+			{ key: 'tint', label: 'Tint', type: 'number', min: -100, max: 100, step: 1 }
+		] },
+		{ name: 'duotone', label: 'Duotone', stage: 'colour', controls: [
+			{ key: 'shadow', label: 'Shadow', type: 'color' },
+			{ key: 'highlight', label: 'Highlight', type: 'color' },
+			{ key: 'mix', label: 'Mix', type: 'number', min: 0, max: 100, step: 1 }
+		] },
+		{ name: 'lut', label: 'Film look', stage: 'look', controls: [
+			{ key: 'preset', label: 'Preset', type: 'select', options: [
+				{ value: 0, label: 'None' }, { value: 1, label: 'Teal & orange' },
+				{ value: 2, label: 'Bleach bypass' }, { value: 3, label: 'Warm film' },
+				{ value: 4, label: 'Cool film' }
+			] },
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'file', label: 'LUT file', type: 'text' }
+		] },
+		{ name: 'bloom', label: 'Bloom', stage: 'light', controls: [
+			{ key: 'threshold', label: 'Threshold', type: 'number', min: 0, max: 255, step: 1 },
+			{ key: 'radius', label: 'Radius', type: 'number', min: 0, max: 64, step: 1 },
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'tint', label: 'Tint', type: 'number', min: 0, max: 100, step: 1 }
+		] },
+		{ name: 'lens_distortion', label: 'Lens distortion', stage: 'lens', controls: [
+			{ key: 'amount', label: 'Amount', type: 'number', min: -100, max: 100, step: 1 }
+		] },
+		{ name: 'chromatic_aberration', label: 'Chromatic aberration', stage: 'lens', controls: [
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100, step: 1 }
+		] },
+		{ name: 'gaussian_blur', label: 'Gaussian blur', stage: 'blur', controls: [
+			{ key: 'radius', label: 'Radius', type: 'number', min: 0, max: 64, step: 1 }
+		] },
+		{ name: 'kawase_blur', label: 'Kawase blur', stage: 'blur', controls: [
+			{ key: 'radius', label: 'Radius', type: 'number', min: 0, max: 64, step: 1 }
+		] },
+		{ name: 'motion_blur', label: 'Motion blur', stage: 'blur', controls: [
+			{ key: 'angle', label: 'Angle', type: 'number', min: 0, max: 359, step: 1 },
+			{ key: 'distance', label: 'Distance', type: 'number', min: 1, max: 64, step: 1 }
+		] },
+		{ name: 'zoom_blur', label: 'Zoom blur', stage: 'blur', controls: [
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'cx', label: 'Centre X', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'cy', label: 'Centre Y', type: 'number', min: 0, max: 100, step: 1 }
+		] },
+		{ name: 'unsharp', label: 'Unsharp mask', stage: 'detail', controls: [
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'radius', label: 'Radius', type: 'number', min: 1, max: 16, step: 1 }
+		] },
+		{ name: 'film_grain', label: 'Film grain', stage: 'texture', controls: [
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'size', label: 'Size', type: 'number', min: 1, max: 8, step: 1 }
+		] },
+		{ name: 'glitch', label: 'Glitch', stage: 'texture', controls: [
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'block', label: 'Block', type: 'number', min: 1, max: 64, step: 1 }
+		] },
+		{ name: 'crt', label: 'CRT', stage: 'texture', controls: [
+			{ key: 'curvature', label: 'Curvature', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'scanlines', label: 'Scanlines', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'mask', label: 'Mask', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'jitter', label: 'Jitter', type: 'number', min: 0, max: 100, step: 1 }
+		] },
+		{ name: 'pixelate', label: 'Pixelate', stage: 'stylize', controls: [
+			{ key: 'size', label: 'Size', type: 'number', min: 1, max: 128, step: 1 }
+		] },
+		{ name: 'halftone', label: 'Halftone', stage: 'stylize', controls: [
+			{ key: 'size', label: 'Size', type: 'number', min: 1, max: 64, step: 1 },
+			{ key: 'mix', label: 'Mix', type: 'number', min: 0, max: 100, step: 1 }
+		] },
+		{ name: 'transform', label: 'Transform', stage: 'geometry', controls: [
+			{ key: 'x', label: 'X', type: 'number', min: -100, max: 100, step: 1 },
+			{ key: 'y', label: 'Y', type: 'number', min: -100, max: 100, step: 1 },
+			{ key: 'zoom', label: 'Zoom', type: 'number', min: 0, max: 400, step: 1 },
+			{ key: 'rotate', label: 'Rotate', type: 'number', min: -180, max: 180, step: 1 }
+		] },
+		{ name: 'shape_mask', label: 'Shape mask', stage: 'mask', controls: [
+			{ key: 'shape', label: 'Shape', type: 'select', options: [
+				{ value: 0, label: 'Rectangle' }, { value: 1, label: 'Ellipse' }
+			] },
+			{ key: 'x', label: 'X', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'y', label: 'Y', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'width', label: 'Width', type: 'number', min: 1, max: 100, step: 1 },
+			{ key: 'height', label: 'Height', type: 'number', min: 1, max: 100, step: 1 },
+			{ key: 'feather', label: 'Feather', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'invert', label: 'Invert', type: 'select', options: [
+				{ value: 0, label: 'Off' }, { value: 1, label: 'On' }
+			] }
+		] },
+		{ name: 'trails', label: 'Trails', stage: 'motion', controls: [
+			{ key: 'count', label: 'Count', type: 'number', min: 1, max: 16, step: 1 },
+			{ key: 'decay', label: 'Decay', type: 'number', min: 0, max: 100, step: 1 },
+			{ key: 'mix', label: 'Mix', type: 'number', min: 0, max: 100, step: 1 }
+		] }
+	];
+}
+
+function musicVideoFxBuildControl(name, c) {
+	var input;
+	if (c.type == 'select') {
+		input = document.createElement('select');
+		for (var i = 0; i < c.options.length; i++) {
+			var opt = document.createElement('option');
+			opt.value = String(c.options[i].value);
+			opt.appendChild(document.createTextNode(musicVideoFxText(c.options[i].label)));
+			input.appendChild(opt);
+		}
+	} else {
+		input = document.createElement('input');
+		input.type = c.type;
+		if (c.type == 'number') {
+			if (c.min !== undefined) { input.min = String(c.min); }
+			if (c.max !== undefined) { input.max = String(c.max); }
+			input.step = String(c.step || 1);
+		}
+	}
+	input.id = 'music_video_fx_' + name + '_' + c.key;
+	input.setAttribute('data-fx-op', name);
+	input.setAttribute('hint', musicVideoFxText(c.label));
+	return input;
+}
+
+// One pedal card, matching the static markup's classes and ids so the read and
+// paint loops handle it unchanged.
+function musicVideoFxBuildCard(name, label, stage, controls) {
+	var card = document.createElement('div');
+	card.className = 'video_fx_pedal';
+	card.setAttribute('data-fx-pedal', name);
+	if (stage) { card.setAttribute('data-fx-stage', stage); }
+	var head = document.createElement('div');
+	head.className = 'video_fx_pedal_head';
+	var led = document.createElement('span');
+	led.className = 'video_fx_pedal_led';
+	led.setAttribute('aria-hidden', 'true');
+	var title = document.createElement('label');
+	title.className = 'video_fx_pedal_title';
+	title.setAttribute('for', 'music_video_fx_' + name + '_enabled');
+	title.setAttribute('hint', musicVideoFxText(label));
+	var box = document.createElement('input');
+	box.type = 'checkbox';
+	box.id = 'music_video_fx_' + name + '_enabled';
+	box.setAttribute('data-fx-op', name);
+	title.appendChild(box);
+	title.appendChild(document.createTextNode(' ' + musicVideoFxText(label)));
+	head.appendChild(led);
+	head.appendChild(title);
+	card.appendChild(head);
+	var fields = document.createElement('div');
+	fields.className = 'video_fx_pedal_fields';
+	for (var i = 0; i < controls.length; i++) { fields.appendChild(musicVideoFxBuildControl(name, controls[i])); }
+	card.appendChild(fields);
+	var foot = document.createElement('span');
+	foot.className = 'video_fx_pedal_foot';
+	foot.setAttribute('aria-hidden', 'true');
+	for (var j = 0; j < 4; j++) { foot.appendChild(document.createElement('span')); }
+	card.appendChild(foot);
+	return card;
+}
+
+// Green screen's card is static, but its new `spill` control is not: append it
+// to that card's existing fields row, idempotently.
+function musicVideoFxBuildSpill() {
+	var box = document.getElementById('music_video_fx_greenscreen_enabled');
+	if (!box || document.getElementById('music_video_fx_greenscreen_spill')) { return; }
+	var node = box;
+	while (node && node.nodeType === 1 && (' ' + node.className + ' ').indexOf(' video_fx_pedal ') < 0) { node = node.parentNode; }
+	if (!node || node.nodeType !== 1) { return; }
+	var fields = node.querySelector ? node.querySelector('.video_fx_pedal_fields') : null;
+	if (!fields) {
+		fields = document.createElement('div');
+		fields.className = 'video_fx_pedal_fields';
+		var foot = node.querySelector ? node.querySelector('.video_fx_pedal_foot') : null;
+		if (foot) { node.insertBefore(fields, foot); } else { node.appendChild(fields); }
+	}
+	fields.appendChild(musicVideoFxBuildControl('greenscreen', { key: 'spill', label: 'Spill', type: 'number', min: 0, max: 100, step: 1 }));
+}
+
+// Idempotent: the drawer HTML can arrive after the first paint, so this runs on
+// every paint and adds only the cards (and the spill control) not yet present.
+function musicVideoFxBuildNew() {
+	var rack = document.getElementById('music_video_fx');
+	if (!rack) { return; }
+	var spec = musicVideoFxNewSpec();
+	var apply = document.getElementById('music_video_fx_apply');
+	for (var i = 0; i < spec.length; i++) {
+		var s = spec[i];
+		if (document.getElementById('music_video_fx_' + s.name + '_enabled')) { continue; }
+		var card = musicVideoFxBuildCard(s.name, s.label, s.stage, s.controls || []);
+		if (apply && apply.parentNode === rack) { rack.insertBefore(card, apply); }
+		else { rack.appendChild(card); }
+	}
+	musicVideoFxBuildSpill();
 }
 
 // The enhancement preset's remaster chain, in the engine's natural units and
@@ -7052,9 +7312,10 @@ function musicVideoEnhanceInserts() {
 
 // The plan extras the route merges into the engine plan. Only an enabled op is
 // emitted, and both stages are always named so an empty rack clears the old
-// chain on a live replan. Inserts run
-// green screen first (key on the raw green before grading shifts it), then the
-// preset's remaster, then Cartoonify, Brightness and Contrast.
+// chain on a live replan. Inserts run green screen first (key on the raw green
+// before grading shifts it), then the grade and look pedals (lift/gamma/gain,
+// duotone, LUT), then the preset's remaster and the picture-shaping chain, and
+// finally Cartoonify, Brightness, Contrast, the greyscale tints.
 function musicVideoFxPlan() {
 	var fx = music_video.fx || musicVideoFxClamp({});
 	var v = fx.values || {};
@@ -7065,12 +7326,61 @@ function musicVideoFxPlan() {
 		inserts.push({ name: 'chroma_key', bypass: 0, controls: {
 			hue: (v.greenscreen.key === 'blue') ? 240 : 120,
 			tolerance: v.greenscreen.tolerance,
-			softness: 10, min_sat: 20,
+			softness: 10, min_sat: 20, spill: v.greenscreen.spill || 0,
 			fill_r: fill[0], fill_g: fill[1], fill_b: fill[2]
 		} });
 	}
+	// The grade and look pedals sit on the raw frame, before the preset's
+	// remaster chain, so a LUT or duotone is not re-graded underneath it.
+	if (e.lift_gamma_gain) { inserts.push({ name: 'lift_gamma_gain', bypass: 0, controls: {
+		lift: v.lift_gamma_gain.lift, gamma: v.lift_gamma_gain.gamma, gain: v.lift_gamma_gain.gain,
+		temperature: v.lift_gamma_gain.temperature, tint: v.lift_gamma_gain.tint
+	} }); }
+	if (e.duotone) {
+		var ds = musicVideoFxHex(v.duotone.shadow, [32, 48, 96]);
+		var dh = musicVideoFxHex(v.duotone.highlight, [240, 176, 112]);
+		inserts.push({ name: 'duotone', bypass: 0, controls: {
+			shadow_r: ds[0], shadow_g: ds[1], shadow_b: ds[2],
+			highlight_r: dh[0], highlight_g: dh[1], highlight_b: dh[2],
+			mix: v.duotone.mix
+		} });
+	}
+	if (e.lut) {
+		var lut = { name: 'lut', bypass: 0, controls: { preset: v.lut.preset, amount: v.lut.amount } };
+		if (v.lut.file) { lut.file = v.lut.file; }
+		inserts.push(lut);
+	}
 	var enh = (typeof musicVideoEnhanceInserts == 'function') ? musicVideoEnhanceInserts() : [];
 	for (var i = 0; i < enh.length; i++) { inserts.push(enh[i]); }
+	// The picture-shaping pedals come next, in the engine's own order.
+	if (e.bloom) { inserts.push({ name: 'bloom', bypass: 0, controls: {
+		threshold: v.bloom.threshold, radius: v.bloom.radius, amount: v.bloom.amount, tint: v.bloom.tint
+	} }); }
+	if (e.lens_distortion) { inserts.push({ name: 'lens_distortion', bypass: 0, controls: { amount: v.lens_distortion.amount } }); }
+	if (e.chromatic_aberration) { inserts.push({ name: 'chromatic_aberration', bypass: 0, controls: { amount: v.chromatic_aberration.amount } }); }
+	if (e.gaussian_blur) { inserts.push({ name: 'gaussian_blur', bypass: 0, controls: { radius: v.gaussian_blur.radius } }); }
+	if (e.kawase_blur) { inserts.push({ name: 'kawase_blur', bypass: 0, controls: { radius: v.kawase_blur.radius } }); }
+	if (e.motion_blur) { inserts.push({ name: 'motion_blur', bypass: 0, controls: { angle: v.motion_blur.angle, distance: v.motion_blur.distance } }); }
+	if (e.zoom_blur) { inserts.push({ name: 'zoom_blur', bypass: 0, controls: { amount: v.zoom_blur.amount, cx: v.zoom_blur.cx, cy: v.zoom_blur.cy } }); }
+	if (e.unsharp) { inserts.push({ name: 'unsharp', bypass: 0, controls: { amount: v.unsharp.amount, radius: v.unsharp.radius } }); }
+	if (e.film_grain) { inserts.push({ name: 'film_grain', bypass: 0, controls: { amount: v.film_grain.amount, size: v.film_grain.size } }); }
+	if (e.glitch) { inserts.push({ name: 'glitch', bypass: 0, controls: { amount: v.glitch.amount, block: v.glitch.block } }); }
+	if (e.crt) { inserts.push({ name: 'crt', bypass: 0, controls: {
+		curvature: v.crt.curvature, scanlines: v.crt.scanlines, mask: v.crt.mask, jitter: v.crt.jitter
+	} }); }
+	if (e.pixelate) { inserts.push({ name: 'pixelate', bypass: 0, controls: { size: v.pixelate.size } }); }
+	if (e.halftone) { inserts.push({ name: 'halftone', bypass: 0, controls: { size: v.halftone.size, mix: v.halftone.mix } }); }
+	if (e.transform) { inserts.push({ name: 'transform', bypass: 0, controls: {
+		x: v.transform.x, y: v.transform.y, zoom: v.transform.zoom, rotate: v.transform.rotate
+	} }); }
+	if (e.shape_mask) { inserts.push({ name: 'shape_mask', bypass: 0, controls: {
+		shape: v.shape_mask.shape, x: v.shape_mask.x, y: v.shape_mask.y,
+		width: v.shape_mask.width, height: v.shape_mask.height,
+		feather: v.shape_mask.feather, invert: v.shape_mask.invert
+	} }); }
+	if (e.trails) { inserts.push({ name: 'trails', bypass: 0, controls: {
+		count: v.trails.count, decay: v.trails.decay, mix: v.trails.mix
+	} }); }
 	if (e.cartoon) { inserts.push({ name: 'cartoon', bypass: 0, controls: { levels: v.cartoon.levels, edge: v.cartoon.edge, threshold: v.cartoon.threshold } }); }
 	if (e.brightness) { inserts.push({ name: 'brightness', bypass: 0, controls: { level: v.brightness.level } }); }
 	if (e.contrast) { inserts.push({ name: 'contrast', bypass: 0, controls: { amount: v.contrast.amount, pivot: 128 } }); }
@@ -7110,6 +7420,9 @@ function musicVideoFxRead() {
 
 function musicVideoFxPaint() {
 	var fx = music_video.fx || musicVideoFxClamp({});
+	// The drawer's newer pedals are markup built on first paint; an existing
+	// card makes this a no-op, and it never calls back into paint.
+	musicVideoFxBuildNew();
 	for (var i = 0; i < music_video_fx_names.length; i++) {
 		var name = music_video_fx_names[i];
 		var box = document.getElementById('music_video_fx_' + name + '_enabled');

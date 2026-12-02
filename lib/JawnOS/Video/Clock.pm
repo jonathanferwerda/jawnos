@@ -12,6 +12,14 @@ package JawnOS::Video::Clock;
 # `TransportControl::position`). A reply may also carry an explicit sample, and
 # a take's status carries the running transport as a nested object; both shapes
 # are read here.
+#
+# The position is where the transport has *written*, which is ahead of what a
+# listener hears by the output device's own queue. `clock_sample` subtracts
+# that: `buffer + period` when the status carries them, or an explicit
+# `latency_frames`/`latency_ms` when the audio engine reports one. An engine
+# that later inserts audio effects of its own reports their latency in the same
+# field, so the picture stays with the sound through an audio pedal chain too.
+# A missing latency is zero, which is the old behaviour.
 
 use strict;
 use warnings;
@@ -34,19 +42,50 @@ sub clock_sample {
 	my $rate = _rate($object->{'rate'});
 	$rate = _rate($reply->{'rate'}) unless defined $rate;
 
+	my ($sample, $hz);
 	for my $key (qw(master_sample position_samples position_frames)) {
 		my $value = $object->{$key};
 		next unless _sample($value);
-		return ($value + 0, $rate // $DEFAULT_RATE);
+		($sample, $hz) = ($value + 0, $rate // $DEFAULT_RATE);
+		last;
+	}
+	if (!defined $sample) {
+		my $position = $object->{'position'};
+		return () unless _seconds($position);
+		$hz = $rate // $DEFAULT_RATE;
+		$sample = int($position * $hz + 0.5);
 	}
 
-	my $position = $object->{'position'};
-	if (_seconds($position)) {
-		my $hz = $rate // $DEFAULT_RATE;
-		return (int($position * $hz + 0.5), $hz);
-	}
+	# Follow what is heard, not what has been written: the device queue (and,
+	# later, an audio insert chain) is already ahead of the speaker.
+	my $latency = _output_latency($object, $reply, $hz);
+	$sample = $sample > $latency ? $sample - $latency : 0;
+	return ($sample, $hz);
+}
 
-	return ();
+# Frames the audio output is already ahead of the speaker, or zero.
+#
+# An explicit `latency_frames` on the transport object or its wrapper wins; an
+# explicit `latency_ms` is converted at the status rate. With neither, the
+# device's `buffer` plus `period` (both in frames) is the queue the engine just
+# filled. A malformed or negative value is ignored rather than trusted.
+sub _output_latency {
+	my ($object, $reply, $rate) = @_;
+	for my $source ($object, $reply) {
+		my $frames = $source->{'latency_frames'};
+		return $frames + 0 if _sample($frames);
+		my $ms = $source->{'latency_ms'};
+		if (_seconds($ms)) {
+			my $hz = $rate // $DEFAULT_RATE;
+			return int($ms / 1000 * $hz + 0.5);
+		}
+	}
+	my $buffer = $object->{'buffer'};
+	my $period = $object->{'period'};
+	if (_sample($buffer) && _sample($period)) {
+		return $buffer + $period;
+	}
+	return 0;
 }
 
 # The video engine's clock command: the sample and the rate it is counted at,

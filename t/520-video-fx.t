@@ -366,7 +366,7 @@ setValue('rotate', 'turns', 1);
 check('the full rack writes inserts first, then geometry', function () {
   return eq(plan(), {
     inserts: [
-      { name: 'chroma_key', bypass: 0, controls: { hue: 120, tolerance: 30, softness: 10, min_sat: 20, fill_r: 0, fill_g: 0, fill_b: 0 } },
+      { name: 'chroma_key', bypass: 0, controls: { hue: 120, tolerance: 30, softness: 10, min_sat: 20, spill: 0, fill_r: 0, fill_g: 0, fill_b: 0 } },
       { name: 'cartoon', bypass: 0, controls: { levels: 6, edge: 40, threshold: 60 } },
       { name: 'brightness', bypass: 0, controls: { level: 0 } },
       { name: 'contrast', bypass: 0, controls: { amount: 0, pivot: 128 } }
@@ -392,6 +392,45 @@ check('an empty geometry stage is omitted', function () {
 });
 enable('greenscreen', false); enable('cartoon', false); enable('brightness', false); enable('contrast', false);
 check('an empty insert stage is omitted too', function () { return eq(plan(), {}); });
+
+// --- the new colour, optics, stylize, spatial and time pedals ---------------
+enable('lift_gamma_gain'); setValue('lift_gamma_gain', 'gain', 10);
+enable('duotone'); setValue('duotone', 'mix', 50);
+enable('lut'); setValue('lut', 'preset', 2); setValue('lut', 'file', '/tmp/look.cube');
+check('grading pedals write lift_gamma_gain, duotone and lut in order', function () {
+  var got = plan();
+  return got.inserts.length === 3
+    && got.inserts[0].name === 'lift_gamma_gain' && got.inserts[0].controls.gain === 10
+    && got.inserts[1].name === 'duotone' && got.inserts[1].controls.mix === 50
+    && got.inserts[1].controls.shadow_r === 32 && got.inserts[1].controls.highlight_b === 112
+    && got.inserts[2].name === 'lut' && got.inserts[2].controls.preset === 2
+    && got.inserts[2].file === '/tmp/look.cube';
+});
+enable('lift_gamma_gain', false); enable('duotone', false); enable('lut', false);
+
+var newOptics = ['bloom', 'lens_distortion', 'chromatic_aberration', 'gaussian_blur', 'kawase_blur', 'motion_blur', 'zoom_blur', 'unsharp'];
+var newStyle = ['film_grain', 'glitch', 'crt', 'pixelate', 'halftone'];
+var newSpatial = ['transform', 'shape_mask'];
+var newTime = ['trails'];
+var allNew = newOptics.concat(newStyle, newSpatial, newTime);
+for (var n = 0; n < allNew.length; n++) { enable(allNew[n]); }
+setValue('shape_mask', 'shape', 1);
+setValue('transform', 'zoom', 120);
+setValue('trails', 'count', 5);
+check('the full new catalogue emits one wire insert each, in chain order', function () {
+  var got = plan();
+  var names = [];
+  for (var i = 0; i < got.inserts.length; i++) { names.push(got.inserts[i].name); }
+  var want = newOptics.concat(newStyle, newSpatial, newTime);
+  if (names.join(',') !== want.join(',')) { return false; }
+  var byName = {};
+  for (var j = 0; j < got.inserts.length; j++) { byName[got.inserts[j].name] = got.inserts[j].controls; }
+  return byName.shape_mask.shape === 1 && byName.transform.zoom === 120
+    && byName.trails.count === 5 && byName.motion_blur.distance === 16
+    && byName.bloom.threshold === 200 && byName.crt.curvature === 30;
+});
+for (var m = 0; m < allNew.length; m++) { enable(allNew[m], false); }
+check('turning the new pedals off returns to the identity plan', function () { return eq(plan(), {}); });
 
 // --- the enhancement preset chain -------------------------------------------
 setValue('enhance', 'preset', 'hd');

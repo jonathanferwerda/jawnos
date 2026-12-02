@@ -1,7 +1,9 @@
 # tests-for: perl/Video.pl lib/JawnOS/Video/Clock.pm
 # covers:    the audio master clock feed: the sample read out of an audio
 #            transport status (an explicit sample, a seconds position with a
-#            rate, and no position at all), the clock and clear commands, and
+#            rate, and no position at all), the output-queue latency it
+#            subtracts (buffer + period, or an explicit latency), the clock and
+#            clear commands, and
 #            a supervisor that forwards a playing transport's sample, clears
 #            it when the audio engine goes away, and is never held by a silent
 #            one.
@@ -53,6 +55,34 @@ my $root = abs_path("$FindBin::Bin/..");
 	is(scalar @none, 0, 'a status with no position yields no sample');
 	@none = JawnOS::Video::Clock::clock_sample('not a hash');
 	is(scalar @none, 0, 'and neither does a non-hash');
+
+	# The device queue is ahead of the speaker; the picture follows the sound.
+	($sample, $rate) = JawnOS::Video::Clock::clock_sample({
+		master_sample => 96000, rate => 48000, buffer => 256, period => 64,
+	});
+	is($sample, 96000 - 320, 'the device buffer and period are removed from the clock');
+	is($rate, 48000, 'with the same rate');
+
+	($sample, $rate) = JawnOS::Video::Clock::clock_sample({
+		position => 2.5, rate => 48000, latency_frames => 480,
+	});
+	is($sample, 120000 - 480, 'an explicit latency_frames is removed');
+
+	($sample, $rate) = JawnOS::Video::Clock::clock_sample({
+		position => 2.5, rate => 48000, latency_ms => 10,
+	});
+	is($sample, 120000 - 480, 'an explicit latency_ms is converted at the status rate');
+
+	($sample, $rate) = JawnOS::Video::Clock::clock_sample({
+		master_sample => 100, rate => 48000, latency_frames => 1000,
+	});
+	is($sample, 0, 'a latency longer than the position saturates at zero');
+
+	($sample, $rate) = JawnOS::Video::Clock::clock_sample({
+		transport => { master_sample => 4800, rate => 44100, buffer => 128, period => 32 },
+	});
+	is($sample, 4800 - 160, 'a nested transport subtracts its own queue');
+	is($rate, 44100, 'at its own rate');
 
 	my $command = JawnOS::Video::Clock::clock_command(96000, 48000);
 	is_deeply(

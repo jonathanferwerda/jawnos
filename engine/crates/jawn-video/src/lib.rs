@@ -34,6 +34,7 @@
 use std::fmt;
 
 mod context;
+mod effects;
 mod ffmpeg;
 mod geometry;
 #[cfg(feature = "gst")]
@@ -50,6 +51,7 @@ mod source;
 mod timeline;
 
 pub use context::{pts_ns_to_samples, samples_to_pts_ns, FrameContext};
+pub use effects::*;
 pub use ffmpeg::FfmpegSource;
 pub use geometry::{
     GeometryError, GeometryOp, GeometryPlan, ScaleMode, MAX_DIMENSION, MAX_OUTPUT_BYTES,
@@ -1024,6 +1026,7 @@ pub struct ChromaKey {
     softness: u8,
     min_sat: u8,
     fill: [u8; 3],
+    spill: u8,
 }
 
 impl ChromaKey {
@@ -1035,7 +1038,19 @@ impl ChromaKey {
             softness: softness.min(100),
             min_sat: min_sat.min(100),
             fill,
+            spill: 0,
         }
+    }
+
+    /// Suppress the spill of the key colour on the pixels the key keeps.
+    ///
+    /// `spill` is the percentage of the key-coloured fringe to pull back
+    /// toward the other two channels (`0..=100`); `0` is off, which is what
+    /// every older plan and saved song gets. Builder style so the four
+    /// existing arguments keep their meaning.
+    pub fn with_spill(mut self, spill: u8) -> Self {
+        self.spill = spill.min(100);
+        self
     }
 
     /// The key hue in degrees.
@@ -1062,6 +1077,11 @@ impl ChromaKey {
     pub fn fill(&self) -> [u8; 3] {
         self.fill
     }
+
+    /// The spill suppression, in percent.
+    pub fn spill(&self) -> u8 {
+        self.spill
+    }
 }
 
 impl Default for ChromaKey {
@@ -1085,6 +1105,8 @@ impl Effect for ChromaKey {
             i32::from(self.fill[1]),
             i32::from(self.fill[2]),
         ];
+        let spill = i32::from(self.spill);
+        let spill_channel = key_spill_channel(self.hue);
         for y in 0..frame.height {
             for pixel in frame.visible_row_mut(y).chunks_exact_mut(BYTES_PER_PIXEL) {
                 let (hue, sat) = rgb_hue_saturation(pixel[0], pixel[1], pixel[2]);
@@ -1096,6 +1118,25 @@ impl Effect for ChromaKey {
                     distance = 360 - distance;
                 }
                 let strength = key_strength(distance, tolerance, softness);
+                // Spill suppression pulls the key-coloured fringe back toward
+                // the other two channels, including the feathered edge the key
+                // only partly removes. It runs before the fill so a keyed
+                // pixel still lands on the fill colour.
+                if spill > 0 && distance <= tolerance + 30 {
+                    let channels = [
+                        i32::from(pixel[0]),
+                        i32::from(pixel[1]),
+                        i32::from(pixel[2]),
+                    ];
+                    let other = match spill_channel {
+                        0 => (channels[1] + channels[2]) / 2,
+                        1 => (channels[0] + channels[2]) / 2,
+                        _ => (channels[0] + channels[1]) / 2,
+                    };
+                    let channel = channels[spill_channel];
+                    let pulled = channel - (channel - other) * spill / 100;
+                    pixel[spill_channel] = pulled.clamp(0, 255) as u8;
+                }
                 if strength == 0 {
                     continue;
                 }
@@ -1106,6 +1147,16 @@ impl Effect for ChromaKey {
                 }
             }
         }
+    }
+}
+
+/// The channel a key hue leaves as spill: green for a green key, blue for a
+/// blue key, and red otherwise.
+fn key_spill_channel(hue: u16) -> usize {
+    match hue {
+        60..=180 => 1,
+        181..=300 => 2,
+        _ => 0,
     }
 }
 
@@ -1849,6 +1900,24 @@ mod tests {
 
         // A fully keyed pixel lands exactly on the fill; alpha is kept.
         assert_eq!(frame.pixel(0, 0), Some([100, 50, 25, 255]));
+    }
+
+    #[test]
+    fn chroma_key_spill_suppression_pulls_the_edge_colour_back() {
+        // A pixel just outside the key (tolerance 0) is not replaced, but its
+        // green fringe is pulled toward the other two channels when spill is
+        // on. The same pixel without spill is untouched.
+        let mut frame = Frame::new(1, 1, 0);
+        frame.set_pixel(0, 0, [100, 200, 50, 255]);
+        ChromaKey::new(120, 0, 0, 0, [0, 0, 0]).apply(&mut frame);
+        assert_eq!(frame.pixel(0, 0), Some([100, 200, 50, 255]));
+
+        let mut spilled = Frame::new(1, 1, 0);
+        spilled.set_pixel(0, 0, [100, 200, 50, 255]);
+        ChromaKey::new(120, 0, 0, 0, [0, 0, 0])
+            .with_spill(100)
+            .apply(&mut spilled);
+        assert_eq!(spilled.pixel(0, 0), Some([100, 75, 50, 255]));
     }
 
     #[test]

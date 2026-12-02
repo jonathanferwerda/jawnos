@@ -543,9 +543,27 @@ side owns it rather than faking it.
 | `crossfade` | two clips | `duration` | native (timeline stage) |
 | `wipe` | directional transition | `direction`, `feather` | native (timeline stage) |
 | `freeze` | hold a frame | `frames` | native (timeline stage) |
-| `lut` | 3D LUT | `amount` | native |
+| `lut` | 3D LUT | `preset`, `amount`; optional `file` | native |
+| `lift_gamma_gain` | lift/gamma/gain plus temperature and tint | `lift`, `gamma`, `gain`, `temperature`, `tint` | native |
+| `duotone` | luminance mapped to a two-colour ramp | `shadow_r/g/b`, `highlight_r/g/b`, `mix` | native |
+| `bloom` | thresholded bright pixels, blurred and added | `threshold`, `radius`, `amount`, `tint` | native |
+| `lens_distortion` | barrel/pincushion UV warp | `amount` | native |
+| `chromatic_aberration` | radial RGB split | `amount` | native |
+| `gaussian_blur` | separable Gaussian | `radius` | native |
+| `kawase_blur` | dual-filter Kawase | `radius` | native |
+| `motion_blur` | directional blur | `angle`, `distance` | native |
+| `zoom_blur` | radial blur from a focus point | `amount`, `cx`, `cy` | native |
+| `unsharp` | unsharp mask with a radius | `amount`, `radius` | native |
+| `film_grain` | animated procedural grain (pts-seeded) | `amount`, `size` | native |
+| `glitch` | block displacement, scanlines, RGB split | `amount`, `block` | native |
+| `crt` | curvature, scanlines, phosphor mask, jitter | `curvature`, `scanlines`, `mask`, `jitter` | native |
+| `pixelate` | UV quantization | `size` | native |
+| `halftone` | dot-matrix halftone | `size`, `mix` | native |
+| `transform` | pan, zoom and rotate in place | `x`, `y`, `zoom`, `rotate` | native |
+| `shape_mask` | feathered rectangle/ellipse alpha mask | `shape`, `x`, `y`, `width`, `height`, `feather`, `invert` | native |
+| `trails` | bounded ring-buffer frame echoes | `count`, `decay`, `mix` | native |
 
-The first three are implemented in `engine/crates/jawn-video/src/lib.rs`.
+The first three are implemented in `engine/crates/jawn-video/src/lib.rs`. The extended families live in `engine/crates/jawn-video/src/effects/` (`color`, `optics`, `spatial`, `style`, `time`); `plan.rs` registers every name above. `chroma_key` also has a `spill` control, and its `softness` is the edge feather.
 `crossfade`, `wipe` and `freeze` are **timeline** effects: they need two frames
 or the previous one, so Phase 1 gives them a separate stage rather than
 mutable state hidden inside the stateless `Effect` trait. The browser fallback
@@ -561,6 +579,22 @@ native-only insert from the browser.
   not change dimensions, stride or format.
 - `Pipeline` is the ordered chain; `apply` runs each effect on the previous
   result. Empty is the identity.
+- **Effects never re-time a frame.** Every effect in `lib.rs` and `effects/`
+  leaves width, height, stride, format and `pts` untouched (the `trails`
+  effect keeps its history in a mutex but restores the current `pts`, and
+  resets on a backward seek). The worker compares a frame's `pts` to the audio
+  `master_sample` to hold, drop or present it, so preserving `pts` is what
+  keeps picture and sound lined up with any pedal chain, including a live
+  bypass toggle. `plan.rs` has a catalogue-wide test for this invariant.
+- **The clock follows the heard sound.** `JawnOS::Video::Clock::clock_sample`
+  subtracts the audio output's queue from the transport position (the status's
+  `buffer + period`, or an explicit `latency_frames`/`latency_ms`). An audio
+  engine that later routes Music through its insert chain reports that chain's
+  latency in the same field, so picture and sound stay together through audio
+  pedals as well as video ones.
+- **A `.cube`/`.3dl` file LUT** is named by an insert's optional `file` field;
+  the engine reads it when the pipeline is rebuilt, never per frame, and a bad
+  path falls back to the insert's preset look instead of failing the plan.
 - A `Source`/`Sink` pair puts a decoder in front and a preview/broadcast sink
   behind; the first test-pattern source and PNG file sink are in this crate.
   `FrameContext` carries the master sample, rate and frame index for timeline

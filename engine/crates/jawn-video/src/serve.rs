@@ -1596,6 +1596,17 @@ fn parse_inserts(plan: &Map<String, Value>) -> Result<VideoPlan, String> {
                     .insert(control.clone(), value_to_i64(value)?);
             }
         }
+        // Only `lut` reads a file today. The path is resolved when the
+        // pipeline is rebuilt, not per frame; a bad path falls back to the
+        // insert's preset look rather than failing the whole plan.
+        if let Some(file) = object.get("file") {
+            let file = file
+                .as_str()
+                .ok_or("insert \"file\" must be a string path")?;
+            if !file.is_empty() {
+                insert.source = Some(file.to_string());
+            }
+        }
         inserts.push(insert);
     }
     Ok(VideoPlan::with_inserts(inserts))
@@ -3729,6 +3740,130 @@ mod tests {
             r#"{"cmd":"video","action":"stop"}"#,
         ));
         assert_eq!(stopped["ok"], 1);
+    }
+
+    #[test]
+    fn a_live_replan_toggles_the_whole_catalogue_without_stopping_the_picture() {
+        // Switching a pedal on and off is the most common live edit. It must
+        // rebuild the effect chain in place, keep the decoder/encoder and the
+        // stream, and never record an error or stop the worker. This drives the
+        // real worker over a test pattern and every new effect at once.
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 16, "height": 12, "fps": 30, "frames": 600},
+                "sinks": [{"kind": "preview", "port": 0}]
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"start"}"#
+            ))["ok"],
+            1
+        );
+
+        let wait_frames = |engine: &mut Engine, at_least: u64| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut frames = 0;
+            while Instant::now() < deadline {
+                let status = reply(&handle_line(engine, r#"{"cmd":"video","action":"status"}"#));
+                frames = status["frames"].as_u64().unwrap_or(0);
+                if frames >= at_least {
+                    return frames;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            frames
+        };
+        let first = wait_frames(&mut engine, 2);
+        assert!(first >= 2, "the worker wrote {first} frame(s)");
+
+        let inserts = json!([
+            {"name": "lift_gamma_gain", "controls": {"lift": 5, "gamma": -5, "gain": 5, "temperature": 10, "tint": -10}},
+            {"name": "duotone", "controls": {"shadow_r": 32, "shadow_g": 48, "shadow_b": 96, "highlight_r": 240, "highlight_g": 176, "highlight_b": 112, "mix": 60}},
+            {"name": "lut", "controls": {"preset": 1, "amount": 80}},
+            {"name": "bloom", "controls": {"threshold": 180, "radius": 2, "amount": 40, "tint": 30}},
+            {"name": "lens_distortion", "controls": {"amount": 20}},
+            {"name": "chromatic_aberration", "controls": {"amount": 30}},
+            {"name": "gaussian_blur", "controls": {"radius": 2}},
+            {"name": "kawase_blur", "controls": {"radius": 2}},
+            {"name": "motion_blur", "controls": {"angle": 45, "distance": 4}},
+            {"name": "zoom_blur", "controls": {"amount": 30, "cx": 50, "cy": 50}},
+            {"name": "unsharp", "controls": {"amount": 40, "radius": 2}},
+            {"name": "film_grain", "controls": {"amount": 20, "size": 2}},
+            {"name": "glitch", "controls": {"amount": 30, "block": 4}},
+            {"name": "crt", "controls": {"curvature": 20, "scanlines": 20, "mask": 20, "jitter": 10}},
+            {"name": "pixelate", "controls": {"size": 2}},
+            {"name": "halftone", "controls": {"size": 2, "mix": 50}},
+            {"name": "transform", "controls": {"x": 5, "y": -5, "zoom": 110, "rotate": 5}},
+            {"name": "shape_mask", "controls": {"shape": 1, "x": 10, "y": 10, "width": 80, "height": 80, "feather": 20, "invert": 0}},
+            {"name": "trails", "controls": {"count": 3, "decay": 60, "mix": 50}}
+        ]);
+        let on = json!({
+            "cmd": "video",
+            "action": "replan",
+            "plan": {"inserts": inserts}
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &on));
+        assert_eq!(replied["ok"], 1, "replan on reply: {replied}");
+        assert_eq!(replied["rebind"], false, "a colour change applies in place");
+        assert_eq!(replied["running"], true);
+        assert_eq!(replied["inserts"].as_array().map(Vec::len), Some(19));
+        let on_frames = wait_frames(&mut engine, first + 2);
+        assert!(
+            on_frames > first,
+            "the picture kept advancing with the pedals on"
+        );
+
+        // Every pedal off: a bypassed insert stays in the plan but leaves the
+        // pipeline, so this is the same size and also applies in place.
+        let off_list = inserts
+            .as_array()
+            .expect("inserts array")
+            .iter()
+            .map(|insert| {
+                let mut object = insert.as_object().expect("insert object").clone();
+                object.insert("bypass".to_string(), json!(true));
+                Value::Object(object)
+            })
+            .collect::<Vec<_>>();
+        let off = json!({
+            "cmd": "video",
+            "action": "replan",
+            "plan": {"inserts": off_list}
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &off));
+        assert_eq!(replied["ok"], 1, "replan off reply: {replied}");
+        assert_eq!(replied["running"], true);
+        let off_frames = wait_frames(&mut engine, on_frames + 2);
+        assert!(
+            off_frames > on_frames,
+            "the picture kept advancing with every pedal off"
+        );
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["running"], true, "the worker is still running");
+        assert!(
+            status["last_error"].is_null(),
+            "no effect toggle recorded an error: {status}"
+        );
+        assert_eq!(
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"stop"}"#
+            ))["ok"],
+            1
+        );
     }
 
     #[test]

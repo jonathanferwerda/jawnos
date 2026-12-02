@@ -1,4 +1,4 @@
-# tests-for: engine/crates/jawn-video/src/sink.rs engine/crates/jawn-video/src/serve.rs engine/crates/jawn-video/src/lib.rs docs/video-engine.md perl/Music/04_music_websockets.pl public/js/manager/studio/21_video_engine.js templates/studio/markup.html.ep perl/help/topics_apps.pl
+# tests-for: engine/crates/jawn-video/src/sink.rs engine/crates/jawn-video/src/serve.rs engine/crates/jawn-video/src/lib.rs engine/crates/jawn-video/src/plan.rs engine/crates/jawn-video/src/effects/color.rs engine/crates/jawn-video/src/effects/optics.rs engine/crates/jawn-video/src/effects/spatial.rs engine/crates/jawn-video/src/effects/style.rs engine/crates/jawn-video/src/effects/time.rs docs/video-engine.md perl/Music/04_music_websockets.pl public/js/manager/studio/21_video_engine.js templates/studio/markup.html.ep perl/help/topics_apps.pl
 # covers:    The program broadcast: BroadcastSink and its two viewers, the
 #            two-sink plan, studio_video_broadcast_port, the
 #            /manager/studio/video/program route and its auth gate, the markup

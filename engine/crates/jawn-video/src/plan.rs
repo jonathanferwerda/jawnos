@@ -21,11 +21,14 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
 
 use crate::{
-    Blur, Brightness, Cartoon, ChromaKey, ColorBalance, Colourize, Contrast, Effect, Frame,
-    GeometryOp, GeometryPlan, Grain, Grayscale, Hue, Mirror, Pipeline, Saturation, Sepia, Sharpen,
-    TimelineOp, TimelinePlan, Vignette,
+    Bloom, Blur, Brightness, Cartoon, ChromaKey, ChromaticAberration, ColorBalance, Colourize,
+    Contrast, Crt, Duotone, Effect, FilmGrain, Frame, GaussianBlur, GeometryOp, GeometryPlan,
+    Glitch, Grain, Grayscale, Halftone, Hue, KawaseBlur, LensDistortion, LiftGammaGain, Lut3d,
+    Mirror, MotionBlur, Pipeline, Pixelate, Saturation, Sepia, ShapeMask, Sharpen, TimelineOp,
+    TimelinePlan, Trails, Transform2d, Unsharp, Vignette, ZoomBlur,
 };
 
 /// The effect names this slice can build.
@@ -45,6 +48,25 @@ pub const SUPPORTED_EFFECTS: &[&str] = &[
     "cartoon",
     "sepia",
     "colourize",
+    "lift_gamma_gain",
+    "duotone",
+    "lut",
+    "bloom",
+    "lens_distortion",
+    "chromatic_aberration",
+    "gaussian_blur",
+    "kawase_blur",
+    "motion_blur",
+    "zoom_blur",
+    "unsharp",
+    "film_grain",
+    "glitch",
+    "crt",
+    "pixelate",
+    "halftone",
+    "transform",
+    "shape_mask",
+    "trails",
 ];
 
 /// True when this slice has an implementation for `name`.
@@ -84,6 +106,61 @@ const CONTROL_RANGES: &[(&str, &str, i64, i64)] = &[
     ("cartoon", "threshold", 0, 255),
     ("sepia", "mix", 0, 100),
     ("colourize", "strength", 0, 100),
+    ("chroma_key", "spill", 0, 100),
+    ("lift_gamma_gain", "lift", -100, 100),
+    ("lift_gamma_gain", "gamma", -100, 100),
+    ("lift_gamma_gain", "gain", -100, 100),
+    ("lift_gamma_gain", "temperature", -100, 100),
+    ("lift_gamma_gain", "tint", -100, 100),
+    ("duotone", "shadow_r", 0, 255),
+    ("duotone", "shadow_g", 0, 255),
+    ("duotone", "shadow_b", 0, 255),
+    ("duotone", "highlight_r", 0, 255),
+    ("duotone", "highlight_g", 0, 255),
+    ("duotone", "highlight_b", 0, 255),
+    ("duotone", "mix", 0, 100),
+    ("lut", "preset", 0, 4),
+    ("lut", "amount", 0, 100),
+    ("bloom", "threshold", 0, 255),
+    ("bloom", "radius", 0, 64),
+    ("bloom", "amount", 0, 100),
+    ("bloom", "tint", 0, 100),
+    ("lens_distortion", "amount", -100, 100),
+    ("chromatic_aberration", "amount", 0, 100),
+    ("gaussian_blur", "radius", 0, 64),
+    ("kawase_blur", "radius", 0, 64),
+    ("motion_blur", "angle", 0, 359),
+    ("motion_blur", "distance", 1, 64),
+    ("zoom_blur", "amount", 0, 100),
+    ("zoom_blur", "cx", 0, 100),
+    ("zoom_blur", "cy", 0, 100),
+    ("unsharp", "amount", 0, 100),
+    ("unsharp", "radius", 1, 16),
+    ("film_grain", "amount", 0, 100),
+    ("film_grain", "size", 1, 8),
+    ("glitch", "amount", 0, 100),
+    ("glitch", "block", 1, 64),
+    ("crt", "curvature", 0, 100),
+    ("crt", "scanlines", 0, 100),
+    ("crt", "mask", 0, 100),
+    ("crt", "jitter", 0, 100),
+    ("pixelate", "size", 1, 128),
+    ("halftone", "size", 1, 64),
+    ("halftone", "mix", 0, 100),
+    ("transform", "x", -100, 100),
+    ("transform", "y", -100, 100),
+    ("transform", "zoom", 0, 400),
+    ("transform", "rotate", -180, 180),
+    ("shape_mask", "shape", 0, 1),
+    ("shape_mask", "x", 0, 100),
+    ("shape_mask", "y", 0, 100),
+    ("shape_mask", "width", 1, 100),
+    ("shape_mask", "height", 1, 100),
+    ("shape_mask", "feather", 0, 100),
+    ("shape_mask", "invert", 0, 1),
+    ("trails", "count", 1, 16),
+    ("trails", "decay", 0, 100),
+    ("trails", "mix", 0, 100),
 ];
 
 /// The accepted range for one control, or `None` when the pair is not known.
@@ -123,6 +200,11 @@ pub struct Insert {
     pub bypass: bool,
     /// The insert's knobs, keyed by the control name the effect reads.
     pub controls: BTreeMap<String, i64>,
+    /// An optional file this insert reads, when its effect has one. Only `lut`
+    /// uses it today: a `.cube` or `.3dl` colour table. The path is resolved
+    /// when the worker rebuilds its pipeline, never per frame, and a bad path
+    /// falls back to the preset look instead of failing the plan.
+    pub source: Option<String>,
 }
 
 impl Insert {
@@ -132,12 +214,19 @@ impl Insert {
             name: name.into(),
             bypass: false,
             controls: BTreeMap::new(),
+            source: None,
         }
     }
 
     /// Set one control, builder style.
     pub fn with_control(mut self, name: impl Into<String>, value: i64) -> Self {
         self.controls.insert(name.into(), value);
+        self
+    }
+
+    /// Name the file this insert reads, builder style.
+    pub fn with_source(mut self, path: impl Into<String>) -> Self {
+        self.source = Some(path.into());
         self
     }
 
@@ -417,17 +506,20 @@ fn build_effect(insert: &Insert) -> Option<Box<dyn Effect>> {
         "grain" => Some(Box::new(Grain::new(
             control("amount", 0).clamp(0, 100) as u8
         ))),
-        "chroma_key" => Some(Box::new(ChromaKey::new(
-            control("hue", 120).clamp(0, 359) as u16,
-            control("tolerance", 30).clamp(0, 100) as u8,
-            control("softness", 10).clamp(0, 100) as u8,
-            control("min_sat", 20).clamp(0, 100) as u8,
-            [
-                control("fill_r", 0).clamp(0, 255) as u8,
-                control("fill_g", 0).clamp(0, 255) as u8,
-                control("fill_b", 0).clamp(0, 255) as u8,
-            ],
-        ))),
+        "chroma_key" => Some(Box::new(
+            ChromaKey::new(
+                control("hue", 120).clamp(0, 359) as u16,
+                control("tolerance", 30).clamp(0, 100) as u8,
+                control("softness", 10).clamp(0, 100) as u8,
+                control("min_sat", 20).clamp(0, 100) as u8,
+                [
+                    control("fill_r", 0).clamp(0, 255) as u8,
+                    control("fill_g", 0).clamp(0, 255) as u8,
+                    control("fill_b", 0).clamp(0, 255) as u8,
+                ],
+            )
+            .with_spill(control("spill", 0).clamp(0, 100) as u8),
+        )),
         "cartoon" => Some(Box::new(Cartoon::new(
             control("levels", 6).clamp(2, 64) as u8,
             control("edge", 40).clamp(0, 100) as u8,
@@ -436,6 +528,108 @@ fn build_effect(insert: &Insert) -> Option<Box<dyn Effect>> {
         "sepia" => Some(Box::new(Sepia::new(control("mix", 0).clamp(0, 100) as u8))),
         "colourize" => Some(Box::new(Colourize::new(
             control("strength", 0).clamp(0, 100) as u8,
+        ))),
+        "lift_gamma_gain" => Some(Box::new(LiftGammaGain::new(
+            control("lift", 0).clamp(-100, 100) as i16,
+            control("gamma", 0).clamp(-100, 100) as i16,
+            control("gain", 0).clamp(-100, 100) as i16,
+            control("temperature", 0).clamp(-100, 100) as i16,
+            control("tint", 0).clamp(-100, 100) as i16,
+        ))),
+        "duotone" => Some(Box::new(Duotone::new(
+            [
+                control("shadow_r", 32).clamp(0, 255) as u8,
+                control("shadow_g", 48).clamp(0, 255) as u8,
+                control("shadow_b", 96).clamp(0, 255) as u8,
+            ],
+            [
+                control("highlight_r", 240).clamp(0, 255) as u8,
+                control("highlight_g", 176).clamp(0, 255) as u8,
+                control("highlight_b", 112).clamp(0, 255) as u8,
+            ],
+            control("mix", 0).clamp(0, 100) as u8,
+        ))),
+        "lut" => {
+            let amount = control("amount", 0).clamp(0, 100) as u8;
+            let loaded = insert
+                .source
+                .as_deref()
+                .and_then(|path| Lut3d::from_path(Path::new(path), amount).ok());
+            Some(Box::new(loaded.unwrap_or_else(|| {
+                Lut3d::preset(control("preset", 0).clamp(0, 4) as u8, amount)
+            })))
+        }
+        "bloom" => Some(Box::new(Bloom::new(
+            control("threshold", 200).clamp(0, 255) as u8,
+            control("radius", 24).clamp(0, 64) as u8,
+            control("amount", 60).clamp(0, 100) as u8,
+            control("tint", 0).clamp(0, 100) as u8,
+        ))),
+        "lens_distortion" => Some(Box::new(LensDistortion::new(
+            control("amount", 0).clamp(-100, 100) as i16,
+        ))),
+        "chromatic_aberration" => Some(Box::new(ChromaticAberration::new(
+            control("amount", 0).clamp(0, 100) as u8,
+        ))),
+        "gaussian_blur" => Some(Box::new(GaussianBlur::new(
+            control("radius", 0).clamp(0, 64) as u8,
+        ))),
+        "kawase_blur" => Some(Box::new(KawaseBlur::new(
+            control("radius", 0).clamp(0, 64) as u8
+        ))),
+        "motion_blur" => Some(Box::new(MotionBlur::new(
+            control("angle", 0).rem_euclid(360) as u16,
+            control("distance", 1).clamp(1, 64) as u8,
+        ))),
+        "zoom_blur" => Some(Box::new(ZoomBlur::new(
+            control("amount", 0).clamp(0, 100) as u8,
+            control("cx", 50).clamp(0, 100) as u8,
+            control("cy", 50).clamp(0, 100) as u8,
+        ))),
+        "unsharp" => Some(Box::new(Unsharp::new(
+            control("amount", 0).clamp(0, 100) as u8,
+            control("radius", 1).clamp(1, 16) as u8,
+        ))),
+        "film_grain" => Some(Box::new(FilmGrain::new(
+            control("amount", 0).clamp(0, 100) as u8,
+            control("size", 1).clamp(1, 8) as u8,
+        ))),
+        "glitch" => Some(Box::new(Glitch::new(
+            control("amount", 0).clamp(0, 100) as u8,
+            control("block", 1).clamp(1, 64) as u8,
+        ))),
+        "crt" => Some(Box::new(Crt::new(
+            control("curvature", 0).clamp(0, 100) as u8,
+            control("scanlines", 0).clamp(0, 100) as u8,
+            control("mask", 0).clamp(0, 100) as u8,
+            control("jitter", 0).clamp(0, 100) as u8,
+        ))),
+        "pixelate" => Some(Box::new(Pixelate::new(
+            control("size", 1).clamp(1, 128) as u8
+        ))),
+        "halftone" => Some(Box::new(Halftone::new(
+            control("size", 1).clamp(1, 64) as u8,
+            control("mix", 0).clamp(0, 100) as u8,
+        ))),
+        "transform" => Some(Box::new(Transform2d::new(
+            control("x", 0).clamp(-100, 100) as i16,
+            control("y", 0).clamp(-100, 100) as i16,
+            control("zoom", 100).clamp(0, 400) as u16,
+            control("rotate", 0).clamp(-180, 180) as i16,
+        ))),
+        "shape_mask" => Some(Box::new(ShapeMask::new(
+            control("shape", 0).clamp(0, 1) as u8,
+            control("x", 0).clamp(0, 100) as u8,
+            control("y", 0).clamp(0, 100) as u8,
+            control("width", 100).clamp(1, 100) as u8,
+            control("height", 100).clamp(1, 100) as u8,
+            control("feather", 0).clamp(0, 100) as u8,
+            control("invert", 0).clamp(0, 1) as u8,
+        ))),
+        "trails" => Some(Box::new(Trails::new(
+            control("count", 4).clamp(1, 16) as u8,
+            control("decay", 60).clamp(0, 100) as u8,
+            control("mix", 50).clamp(0, 100) as u8,
         ))),
         _ => None,
     }
@@ -1087,6 +1281,191 @@ mod tests {
         assert_eq!(plan.inserts[0].controls["from_a_newer_pedal"], 999);
     }
 
+    /// A plan with one representative insert for every supported effect.
+    ///
+    /// The catalogue is the pedalboard's promise: a name in `SUPPORTED_EFFECTS`
+    /// must build, validate and run. The controls here are deliberately
+    /// non-neutral so each builder exercises its real path, and `trails` is
+    /// included because it is the one effect with internal history.
+    fn every_effect_plan() -> VideoPlan {
+        let inserts = vec![
+            Insert::new("grayscale"),
+            Insert::new("mirror"),
+            Insert::new("brightness").with_control("level", 12),
+            Insert::new("contrast")
+                .with_control("amount", 10)
+                .with_control("pivot", 128),
+            Insert::new("saturation").with_control("amount", 20),
+            Insert::new("hue").with_control("degrees", 15),
+            Insert::new("color_balance")
+                .with_control("low", -4)
+                .with_control("mid", 2)
+                .with_control("high", 6),
+            Insert::new("sharpen").with_control("amount", 20),
+            Insert::new("blur").with_control("radius", 2),
+            Insert::new("vignette")
+                .with_control("amount", 10)
+                .with_control("radius", 50),
+            Insert::new("grain").with_control("amount", 4),
+            Insert::new("chroma_key")
+                .with_control("hue", 120)
+                .with_control("tolerance", 30)
+                .with_control("softness", 10)
+                .with_control("min_sat", 20)
+                .with_control("spill", 40),
+            Insert::new("cartoon")
+                .with_control("levels", 6)
+                .with_control("edge", 40)
+                .with_control("threshold", 60),
+            Insert::new("sepia").with_control("mix", 50),
+            Insert::new("colourize").with_control("strength", 20),
+            Insert::new("lift_gamma_gain")
+                .with_control("lift", 5)
+                .with_control("gamma", -5)
+                .with_control("gain", 5)
+                .with_control("temperature", 10)
+                .with_control("tint", -10),
+            Insert::new("duotone")
+                .with_control("shadow_r", 32)
+                .with_control("shadow_g", 48)
+                .with_control("shadow_b", 96)
+                .with_control("highlight_r", 240)
+                .with_control("highlight_g", 176)
+                .with_control("highlight_b", 112)
+                .with_control("mix", 60),
+            Insert::new("lut")
+                .with_control("preset", 1)
+                .with_control("amount", 80),
+            Insert::new("bloom")
+                .with_control("threshold", 180)
+                .with_control("radius", 2)
+                .with_control("amount", 40)
+                .with_control("tint", 30),
+            Insert::new("lens_distortion").with_control("amount", 20),
+            Insert::new("chromatic_aberration").with_control("amount", 30),
+            Insert::new("gaussian_blur").with_control("radius", 2),
+            Insert::new("kawase_blur").with_control("radius", 2),
+            Insert::new("motion_blur")
+                .with_control("angle", 45)
+                .with_control("distance", 4),
+            Insert::new("zoom_blur")
+                .with_control("amount", 30)
+                .with_control("cx", 50)
+                .with_control("cy", 50),
+            Insert::new("unsharp")
+                .with_control("amount", 40)
+                .with_control("radius", 2),
+            Insert::new("film_grain")
+                .with_control("amount", 20)
+                .with_control("size", 2),
+            Insert::new("glitch")
+                .with_control("amount", 30)
+                .with_control("block", 4),
+            Insert::new("crt")
+                .with_control("curvature", 20)
+                .with_control("scanlines", 20)
+                .with_control("mask", 20)
+                .with_control("jitter", 10),
+            Insert::new("pixelate").with_control("size", 2),
+            Insert::new("halftone")
+                .with_control("size", 2)
+                .with_control("mix", 50),
+            Insert::new("transform")
+                .with_control("x", 5)
+                .with_control("y", -5)
+                .with_control("zoom", 110)
+                .with_control("rotate", 5),
+            Insert::new("shape_mask")
+                .with_control("shape", 1)
+                .with_control("x", 10)
+                .with_control("y", 10)
+                .with_control("width", 80)
+                .with_control("height", 80)
+                .with_control("feather", 20)
+                .with_control("invert", 0),
+            Insert::new("trails")
+                .with_control("count", 3)
+                .with_control("decay", 60)
+                .with_control("mix", 50),
+        ];
+        VideoPlan::with_inserts(inserts)
+    }
+
+    #[test]
+    fn every_effect_preserves_shape_and_pts_so_audio_stays_in_sync() {
+        // The engine follows the audio master clock by comparing each frame's
+        // own `pts`; an effect that changed the timestamp or the picture size
+        // could drift the picture against the sound. This test is the contract
+        // the whole pedalboard leans on, run over the full catalogue.
+        let plan = every_effect_plan();
+        assert_eq!(plan.names().len(), SUPPORTED_EFFECTS.len());
+        assert_eq!(plan.validate(), Ok(()));
+        let pipeline = plan.pipeline();
+        assert_eq!(pipeline.len(), SUPPORTED_EFFECTS.len());
+
+        // 6x4 visible pixels with a 4-byte pad on every row, so a write into
+        // the padding would show up below.
+        let width = 6u32;
+        let height = 4u32;
+        let stride = width as usize * 4 + 4;
+        let mut data = vec![0u8; stride * height as usize];
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let at = y * stride + x * 4;
+                data[at] = (x * 40) as u8;
+                data[at + 1] = (y * 60) as u8;
+                data[at + 2] = ((x + y) * 20) as u8;
+                data[at + 3] = 200;
+            }
+            // Poison the padding: an effect must leave it alone.
+            for pad in width as usize * 4..stride {
+                data[y * stride + pad] = 0xAB;
+            }
+        }
+        let mut frame = Frame::from_rgba(width, height, stride, 123_456_789, data.clone())
+            .expect("a padded frame");
+
+        pipeline.apply(&mut frame);
+
+        assert_eq!(frame.width(), width, "an effect changed the width");
+        assert_eq!(frame.height(), height, "an effect changed the height");
+        assert_eq!(frame.stride(), stride, "an effect changed the stride");
+        assert_eq!(frame.pts(), 123_456_789, "an effect changed the pts");
+        for y in 0..height as usize {
+            for pad in width as usize * 4..stride {
+                assert_eq!(
+                    frame.data()[y * stride + pad],
+                    0xAB,
+                    "an effect wrote into row padding at y={y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn toggling_every_effect_off_and_on_keeps_the_timestamp() {
+        // A footswitch is a bypass bit, not a new timeline: rebuilding the
+        // chain off and on must leave the frame's pts where it was.
+        let mut on = every_effect_plan();
+        let mut frame = Frame::new(4, 3, 42);
+        on.apply(&mut frame);
+        assert_eq!(frame.pts(), 42);
+
+        for insert in on.inserts.iter_mut() {
+            insert.bypass = true;
+        }
+        on.apply(&mut frame);
+        assert_eq!(frame.pts(), 42);
+        assert_eq!(on.pipeline().len(), 0);
+
+        for insert in on.inserts.iter_mut() {
+            insert.bypass = false;
+        }
+        on.apply(&mut frame);
+        assert_eq!(frame.pts(), 42);
+        assert_eq!(on.pipeline().len(), SUPPORTED_EFFECTS.len());
+    }
+
     #[test]
     fn the_new_effects_build_and_run_from_a_plan() {
         // Saturation at -100 is exactly the grayscale luma, through the plan.
@@ -1104,6 +1483,60 @@ mod tests {
         let mut plain = frame([12, 34, 56, 78]);
         identity.apply(&mut plain);
         assert_eq!(plain.pixel(0, 0), Some([12, 34, 56, 78]));
+    }
+
+    #[test]
+    fn a_lut_insert_reads_a_cube_file_and_a_bad_path_falls_back() {
+        // The `.cube` path is the pedalboard's file LUT. A good file is used;
+        // a missing or malformed one leaves the insert's preset look in place
+        // instead of dropping the pedal.
+        let dir = std::env::temp_dir().join(format!(
+            "jawn-lut-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let identity = dir.join("identity.cube");
+        // A 2x2x2 identity cube: red varies fastest, then green, then blue.
+        let mut cube =
+            String::from("TITLE \"identity\"\nLUT_3D_SIZE 2\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n");
+        for b in 0..2 {
+            for g in 0..2 {
+                for r in 0..2 {
+                    cube.push_str(&format!("{} {} {}\n", r, g, b));
+                }
+            }
+        }
+        std::fs::write(&identity, cube).expect("write cube");
+
+        let mut frame = Frame::new(2, 1, 9);
+        frame.set_pixel(0, 0, [0, 0, 0, 255]);
+        frame.set_pixel(1, 0, [255, 128, 64, 255]);
+        let before = [frame.pixel(0, 0), frame.pixel(1, 0)];
+
+        let plan = VideoPlan::with_inserts(vec![Insert::new("lut")
+            .with_control("amount", 100)
+            .with_control("preset", 1)
+            .with_source(identity.to_string_lossy().to_string())]);
+        assert_eq!(plan.validate(), Ok(()));
+        plan.apply(&mut frame);
+        assert_eq!([frame.pixel(0, 0), frame.pixel(1, 0)], before);
+        assert_eq!(frame.pts(), 9);
+
+        // A path that does not exist cannot fail the plan: the preset runs.
+        let missing = VideoPlan::with_inserts(vec![Insert::new("lut")
+            .with_control("amount", 100)
+            .with_control("preset", 1)
+            .with_source(dir.join("nope.cube").to_string_lossy().to_string())]);
+        let mut other = Frame::new(2, 1, 9);
+        other.set_pixel(0, 0, [0, 0, 0, 255]);
+        other.set_pixel(1, 0, [255, 255, 255, 255]);
+        missing.apply(&mut other);
+        assert_eq!(other.pts(), 9);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

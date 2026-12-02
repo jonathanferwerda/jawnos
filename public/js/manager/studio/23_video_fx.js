@@ -5,17 +5,29 @@
 // it reads the live controls and writes only the stages that have an enabled op.
 //
 // Wire shape (engine/crates/jawn-video/src/plan.rs):
-//   inserts: [ chroma_key {hue,tolerance,softness,min_sat,fill_r,g,b} |
-//              color_balance | contrast | saturation | sharpen | grain |
-//              vignette | cartoon {levels,edge,threshold} |
+//   inserts: [ chroma_key {hue,tolerance,softness,min_sat,spill,fill_r,g,b} |
+//              lift_gamma_gain {lift,gamma,gain,temperature,tint} |
+//              duotone {shadow_r,g,b,highlight_r,g,b,mix} |
+//              lut {preset,amount} | color_balance | contrast | saturation |
+//              sharpen | grain | vignette | bloom {threshold,radius,amount,tint} |
+//              lens_distortion {amount} | chromatic_aberration {amount} |
+//              gaussian_blur {radius} | kawase_blur {radius} |
+//              motion_blur {angle,distance} | zoom_blur {amount,cx,cy} |
+//              unsharp {amount,radius} | film_grain {amount,size} |
+//              glitch {amount,block} | crt {curvature,scanlines,mask,jitter} |
+//              pixelate {size} | halftone {size,mix} |
+//              transform {x,y,zoom,rotate} |
+//              shape_mask {shape,x,y,width,height,feather,invert} |
+//              trails {count,decay,mix} | cartoon {levels,edge,threshold} |
 //              brightness {level} | contrast {amount,pivot} |
 //              grayscale {} | sepia {mix} | colourize {strength} ]
 //   geometry: { ops: [ crop {x,y,width,height} | scale {width,height,mode} |
 //                      rotate {turns} ] }
-// Inserts run green screen first, then the enhancement preset's remaster,
-// then cartoon, brightness, contrast, and finally black-and-white, sepia and
-// colourize. The wipe-edge inputs feed the switcher's client-side transition,
-// so no timeline op is emitted here. An
+// Inserts run green screen first, then the grade (lift/gamma/gain, duotone,
+// LUT), the enhancement preset's remaster, the optics and stylize pedals, then
+// transform, shape mask and trails, and finally cartoon, brightness, contrast,
+// and black-and-white, sepia and colourize. The wipe-edge inputs feed the
+// switcher's client-side transition, so no timeline op is emitted here. An
 // empty stage is omitted, and the default (nothing enabled) is the identity.
 
 var STUDIO_VIDEO_FX_MAX_DIMENSION = 16384; // engine::geometry::MAX_DIMENSION
@@ -31,7 +43,12 @@ var studioVideoFxState = {
 	enabled: {
 		crop: false, scale: false, rotate: false,
 		greenscreen: false, cartoon: false, brightness: false, contrast: false,
-		blackwhite: false, sepia: false, colourize: false
+		blackwhite: false, sepia: false, colourize: false,
+		lift_gamma_gain: false, duotone: false, lut: false, bloom: false,
+		lens_distortion: false, chromatic_aberration: false, gaussian_blur: false,
+		kawase_blur: false, motion_blur: false, zoom_blur: false, unsharp: false,
+		film_grain: false, glitch: false, crt: false, pixelate: false, halftone: false,
+		transform: false, shape_mask: false, trails: false
 	}
 };
 
@@ -44,13 +61,32 @@ function studioVideoFxDefaultValues() {
 		crop: { x: 0, y: 0, width: 640, height: 360 },
 		scale: { width: 1280, height: 720, mode: 'fit' },
 		rotate: { turns: 0 },
-		greenscreen: { key: 'green', tolerance: 30, fill: '#000000' },
+		greenscreen: { key: 'green', tolerance: 30, spill: 0, fill: '#000000' },
 		cartoon: { levels: 6, edge: 40, threshold: 60 },
 		brightness: { level: 0 },
 		contrast: { amount: 0 },
 		blackwhite: {},
 		sepia: { mix: 100 },
 		colourize: { strength: 70 },
+		lift_gamma_gain: { lift: 0, gamma: 0, gain: 0, temperature: 0, tint: 0 },
+		duotone: { shadow: '#203060', highlight: '#f0b070', mix: 100 },
+		lut: { preset: 1, amount: 100, file: '' },
+		bloom: { threshold: 200, radius: 24, amount: 60, tint: 30 },
+		lens_distortion: { amount: 20 },
+		chromatic_aberration: { amount: 30 },
+		gaussian_blur: { radius: 8 },
+		kawase_blur: { radius: 16 },
+		motion_blur: { angle: 0, distance: 16 },
+		zoom_blur: { amount: 40, cx: 50, cy: 50 },
+		unsharp: { amount: 50, radius: 2 },
+		film_grain: { amount: 30, size: 2 },
+		glitch: { amount: 40, block: 16 },
+		crt: { curvature: 30, scanlines: 40, mask: 30, jitter: 10 },
+		pixelate: { size: 8 },
+		halftone: { size: 6, mix: 100 },
+		transform: { x: 0, y: 0, zoom: 100, rotate: 0 },
+		shape_mask: { shape: 1, x: 10, y: 10, width: 80, height: 80, feather: 20, invert: 0 },
+		trails: { count: 4, decay: 60, mix: 50 },
 		wipe: { direction: 'left', feather: 4 },
 		enhance: { preset: 'off', sharpen: 0 }
 	};
@@ -129,6 +165,25 @@ function studioVideoFxReadState() {
 	state.enabled.blackwhite = studioVideoFxReadEnabled('blackwhite');
 	state.enabled.sepia = studioVideoFxReadEnabled('sepia');
 	state.enabled.colourize = studioVideoFxReadEnabled('colourize');
+	state.enabled.lift_gamma_gain = studioVideoFxReadEnabled('lift_gamma_gain');
+	state.enabled.duotone = studioVideoFxReadEnabled('duotone');
+	state.enabled.lut = studioVideoFxReadEnabled('lut');
+	state.enabled.bloom = studioVideoFxReadEnabled('bloom');
+	state.enabled.lens_distortion = studioVideoFxReadEnabled('lens_distortion');
+	state.enabled.chromatic_aberration = studioVideoFxReadEnabled('chromatic_aberration');
+	state.enabled.gaussian_blur = studioVideoFxReadEnabled('gaussian_blur');
+	state.enabled.kawase_blur = studioVideoFxReadEnabled('kawase_blur');
+	state.enabled.motion_blur = studioVideoFxReadEnabled('motion_blur');
+	state.enabled.zoom_blur = studioVideoFxReadEnabled('zoom_blur');
+	state.enabled.unsharp = studioVideoFxReadEnabled('unsharp');
+	state.enabled.film_grain = studioVideoFxReadEnabled('film_grain');
+	state.enabled.glitch = studioVideoFxReadEnabled('glitch');
+	state.enabled.crt = studioVideoFxReadEnabled('crt');
+	state.enabled.pixelate = studioVideoFxReadEnabled('pixelate');
+	state.enabled.halftone = studioVideoFxReadEnabled('halftone');
+	state.enabled.transform = studioVideoFxReadEnabled('transform');
+	state.enabled.shape_mask = studioVideoFxReadEnabled('shape_mask');
+	state.enabled.trails = studioVideoFxReadEnabled('trails');
 
 	state.values.crop = {
 		x: studioVideoFxNumber(studioVideoFxReadValue('crop', 'x'), 0, 0, STUDIO_VIDEO_FX_MAX_DIMENSION),
@@ -147,7 +202,97 @@ function studioVideoFxReadState() {
 	state.values.greenscreen = {
 		key: studioVideoFxChoice(studioVideoFxReadValue('greenscreen', 'key'), ['green', 'blue'], 'green'),
 		tolerance: studioVideoFxNumber(studioVideoFxReadValue('greenscreen', 'tolerance'), 30, 0, 100),
+		spill: studioVideoFxNumber(studioVideoFxReadValue('greenscreen', 'spill'), 0, 0, 100),
 		fill: studioVideoFxFill(studioVideoFxReadValue('greenscreen', 'fill'), '#000000')
+	};
+	state.values.lift_gamma_gain = {
+		lift: studioVideoFxNumber(studioVideoFxReadValue('lift_gamma_gain', 'lift'), 0, -100, 100),
+		gamma: studioVideoFxNumber(studioVideoFxReadValue('lift_gamma_gain', 'gamma'), 0, -100, 100),
+		gain: studioVideoFxNumber(studioVideoFxReadValue('lift_gamma_gain', 'gain'), 0, -100, 100),
+		temperature: studioVideoFxNumber(studioVideoFxReadValue('lift_gamma_gain', 'temperature'), 0, -100, 100),
+		tint: studioVideoFxNumber(studioVideoFxReadValue('lift_gamma_gain', 'tint'), 0, -100, 100)
+	};
+	state.values.duotone = {
+		shadow: studioVideoFxFill(studioVideoFxReadValue('duotone', 'shadow'), '#203060'),
+		highlight: studioVideoFxFill(studioVideoFxReadValue('duotone', 'highlight'), '#f0b070'),
+		mix: studioVideoFxNumber(studioVideoFxReadValue('duotone', 'mix'), 100, 0, 100)
+	};
+	state.values.lut = {
+		preset: studioVideoFxNumber(studioVideoFxReadValue('lut', 'preset'), 1, 0, 4),
+		amount: studioVideoFxNumber(studioVideoFxReadValue('lut', 'amount'), 100, 0, 100),
+		file: String(studioVideoFxReadValue('lut', 'file') || '')
+	};
+	state.values.bloom = {
+		threshold: studioVideoFxNumber(studioVideoFxReadValue('bloom', 'threshold'), 200, 0, 255),
+		radius: studioVideoFxNumber(studioVideoFxReadValue('bloom', 'radius'), 24, 0, 64),
+		amount: studioVideoFxNumber(studioVideoFxReadValue('bloom', 'amount'), 60, 0, 100),
+		tint: studioVideoFxNumber(studioVideoFxReadValue('bloom', 'tint'), 30, 0, 100)
+	};
+	state.values.lens_distortion = {
+		amount: studioVideoFxNumber(studioVideoFxReadValue('lens_distortion', 'amount'), 20, -100, 100)
+	};
+	state.values.chromatic_aberration = {
+		amount: studioVideoFxNumber(studioVideoFxReadValue('chromatic_aberration', 'amount'), 30, 0, 100)
+	};
+	state.values.gaussian_blur = {
+		radius: studioVideoFxNumber(studioVideoFxReadValue('gaussian_blur', 'radius'), 8, 0, 64)
+	};
+	state.values.kawase_blur = {
+		radius: studioVideoFxNumber(studioVideoFxReadValue('kawase_blur', 'radius'), 16, 0, 64)
+	};
+	state.values.motion_blur = {
+		angle: studioVideoFxNumber(studioVideoFxReadValue('motion_blur', 'angle'), 0, 0, 359),
+		distance: studioVideoFxNumber(studioVideoFxReadValue('motion_blur', 'distance'), 16, 1, 64)
+	};
+	state.values.zoom_blur = {
+		amount: studioVideoFxNumber(studioVideoFxReadValue('zoom_blur', 'amount'), 40, 0, 100),
+		cx: studioVideoFxNumber(studioVideoFxReadValue('zoom_blur', 'cx'), 50, 0, 100),
+		cy: studioVideoFxNumber(studioVideoFxReadValue('zoom_blur', 'cy'), 50, 0, 100)
+	};
+	state.values.unsharp = {
+		amount: studioVideoFxNumber(studioVideoFxReadValue('unsharp', 'amount'), 50, 0, 100),
+		radius: studioVideoFxNumber(studioVideoFxReadValue('unsharp', 'radius'), 2, 1, 16)
+	};
+	state.values.film_grain = {
+		amount: studioVideoFxNumber(studioVideoFxReadValue('film_grain', 'amount'), 30, 0, 100),
+		size: studioVideoFxNumber(studioVideoFxReadValue('film_grain', 'size'), 2, 1, 8)
+	};
+	state.values.glitch = {
+		amount: studioVideoFxNumber(studioVideoFxReadValue('glitch', 'amount'), 40, 0, 100),
+		block: studioVideoFxNumber(studioVideoFxReadValue('glitch', 'block'), 16, 1, 64)
+	};
+	state.values.crt = {
+		curvature: studioVideoFxNumber(studioVideoFxReadValue('crt', 'curvature'), 30, 0, 100),
+		scanlines: studioVideoFxNumber(studioVideoFxReadValue('crt', 'scanlines'), 40, 0, 100),
+		mask: studioVideoFxNumber(studioVideoFxReadValue('crt', 'mask'), 30, 0, 100),
+		jitter: studioVideoFxNumber(studioVideoFxReadValue('crt', 'jitter'), 10, 0, 100)
+	};
+	state.values.pixelate = {
+		size: studioVideoFxNumber(studioVideoFxReadValue('pixelate', 'size'), 8, 1, 128)
+	};
+	state.values.halftone = {
+		size: studioVideoFxNumber(studioVideoFxReadValue('halftone', 'size'), 6, 1, 64),
+		mix: studioVideoFxNumber(studioVideoFxReadValue('halftone', 'mix'), 100, 0, 100)
+	};
+	state.values.transform = {
+		x: studioVideoFxNumber(studioVideoFxReadValue('transform', 'x'), 0, -100, 100),
+		y: studioVideoFxNumber(studioVideoFxReadValue('transform', 'y'), 0, -100, 100),
+		zoom: studioVideoFxNumber(studioVideoFxReadValue('transform', 'zoom'), 100, 0, 400),
+		rotate: studioVideoFxNumber(studioVideoFxReadValue('transform', 'rotate'), 0, -180, 180)
+	};
+	state.values.shape_mask = {
+		shape: studioVideoFxNumber(studioVideoFxReadValue('shape_mask', 'shape'), 1, 0, 1),
+		x: studioVideoFxNumber(studioVideoFxReadValue('shape_mask', 'x'), 10, 0, 100),
+		y: studioVideoFxNumber(studioVideoFxReadValue('shape_mask', 'y'), 10, 0, 100),
+		width: studioVideoFxNumber(studioVideoFxReadValue('shape_mask', 'width'), 80, 1, 100),
+		height: studioVideoFxNumber(studioVideoFxReadValue('shape_mask', 'height'), 80, 1, 100),
+		feather: studioVideoFxNumber(studioVideoFxReadValue('shape_mask', 'feather'), 20, 0, 100),
+		invert: studioVideoFxNumber(studioVideoFxReadValue('shape_mask', 'invert'), 0, 0, 1)
+	};
+	state.values.trails = {
+		count: studioVideoFxNumber(studioVideoFxReadValue('trails', 'count'), 4, 1, 16),
+		decay: studioVideoFxNumber(studioVideoFxReadValue('trails', 'decay'), 60, 0, 100),
+		mix: studioVideoFxNumber(studioVideoFxReadValue('trails', 'mix'), 50, 0, 100)
 	};
 	state.values.cartoon = {
 		levels: studioVideoFxNumber(studioVideoFxReadValue('cartoon', 'levels'), 6, 2, 64),
@@ -221,11 +366,53 @@ function studioVideoFxBuildPlan(state) {
 			hue: (values.greenscreen.key === 'blue') ? 240 : 120,
 			tolerance: values.greenscreen.tolerance,
 			softness: 10, min_sat: 20,
+			spill: values.greenscreen.spill || 0,
 			fill_r: fill[0], fill_g: fill[1], fill_b: fill[2]
 		} });
 	}
+	if (enabled.lift_gamma_gain) {
+		inserts.push({ name: 'lift_gamma_gain', bypass: 0, controls: {
+			lift: values.lift_gamma_gain.lift, gamma: values.lift_gamma_gain.gamma,
+			gain: values.lift_gamma_gain.gain,
+			temperature: values.lift_gamma_gain.temperature,
+			tint: values.lift_gamma_gain.tint
+		} });
+	}
+	if (enabled.duotone) {
+		var shadow = studioVideoFxHex(values.duotone.shadow, [32, 48, 96]);
+		var highlight = studioVideoFxHex(values.duotone.highlight, [240, 176, 112]);
+		inserts.push({ name: 'duotone', bypass: 0, controls: {
+			shadow_r: shadow[0], shadow_g: shadow[1], shadow_b: shadow[2],
+			highlight_r: highlight[0], highlight_g: highlight[1], highlight_b: highlight[2],
+			mix: values.duotone.mix
+		} });
+	}
+	if (enabled.lut) {
+		var lut = { name: 'lut', bypass: 0, controls: { preset: values.lut.preset, amount: values.lut.amount } };
+		// A `.cube`/`.3dl` path is optional: when the person names a file the
+		// engine reads it once and prefers it to the preset; a missing file
+		// falls back to the preset instead of failing the plan.
+		if (values.lut.file) { lut.file = values.lut.file; }
+		inserts.push(lut);
+	}
 	var enh = studioVideoEnhanceInserts(values.enhance);
 	for (var i = 0; i < enh.length; i++) { inserts.push(enh[i]); }
+	if (enabled.bloom) { inserts.push({ name: 'bloom', bypass: 0, controls: { threshold: values.bloom.threshold, radius: values.bloom.radius, amount: values.bloom.amount, tint: values.bloom.tint } }); }
+	if (enabled.lens_distortion) { inserts.push({ name: 'lens_distortion', bypass: 0, controls: { amount: values.lens_distortion.amount } }); }
+	if (enabled.chromatic_aberration) { inserts.push({ name: 'chromatic_aberration', bypass: 0, controls: { amount: values.chromatic_aberration.amount } }); }
+	if (enabled.gaussian_blur) { inserts.push({ name: 'gaussian_blur', bypass: 0, controls: { radius: values.gaussian_blur.radius } }); }
+	if (enabled.kawase_blur) { inserts.push({ name: 'kawase_blur', bypass: 0, controls: { radius: values.kawase_blur.radius } }); }
+	if (enabled.motion_blur) { inserts.push({ name: 'motion_blur', bypass: 0, controls: { angle: values.motion_blur.angle, distance: values.motion_blur.distance } }); }
+	if (enabled.zoom_blur) { inserts.push({ name: 'zoom_blur', bypass: 0, controls: { amount: values.zoom_blur.amount, cx: values.zoom_blur.cx, cy: values.zoom_blur.cy } }); }
+	if (enabled.unsharp) { inserts.push({ name: 'unsharp', bypass: 0, controls: { amount: values.unsharp.amount, radius: values.unsharp.radius } }); }
+	if (enabled.film_grain) { inserts.push({ name: 'film_grain', bypass: 0, controls: { amount: values.film_grain.amount, size: values.film_grain.size } }); }
+	if (enabled.glitch) { inserts.push({ name: 'glitch', bypass: 0, controls: { amount: values.glitch.amount, block: values.glitch.block } }); }
+	if (enabled.crt) { inserts.push({ name: 'crt', bypass: 0, controls: { curvature: values.crt.curvature, scanlines: values.crt.scanlines, mask: values.crt.mask, jitter: values.crt.jitter } }); }
+	if (enabled.pixelate) { inserts.push({ name: 'pixelate', bypass: 0, controls: { size: values.pixelate.size } }); }
+	if (enabled.halftone) { inserts.push({ name: 'halftone', bypass: 0, controls: { size: values.halftone.size, mix: values.halftone.mix } }); }
+	if (enabled.transform) { inserts.push({ name: 'transform', bypass: 0, controls: { x: values.transform.x, y: values.transform.y, zoom: values.transform.zoom, rotate: values.transform.rotate } }); }
+	if (enabled.shape_mask) { inserts.push({ name: 'shape_mask', bypass: 0, controls: { shape: values.shape_mask.shape, x: values.shape_mask.x, y: values.shape_mask.y, width: values.shape_mask.width, height: values.shape_mask.height, feather: values.shape_mask.feather, invert: values.shape_mask.invert } }); }
+	if (enabled.trails) { inserts.push({ name: 'trails', bypass: 0, controls: { count: values.trails.count, decay: values.trails.decay, mix: values.trails.mix } }); }
 	if (enabled.cartoon) { inserts.push({ name: 'cartoon', bypass: 0, controls: { levels: values.cartoon.levels, edge: values.cartoon.edge, threshold: values.cartoon.threshold } }); }
 	if (enabled.brightness) { inserts.push({ name: 'brightness', bypass: 0, controls: { level: values.brightness.level } }); }
 	if (enabled.contrast) { inserts.push({ name: 'contrast', bypass: 0, controls: { amount: values.contrast.amount, pivot: 128 } }); }
@@ -365,10 +552,17 @@ function studioVideoFxBrowserStyle(stateOrPlan, frame) {
 		else if (insert.name === 'blur') {
 			filters.push('blur(' + studioVideoFxNumber(knobs.radius, 0, 0, 64) + 'px)');
 		}
+		else if (insert.name === 'gaussian_blur' || insert.name === 'kawase_blur') {
+			// CSS blur is a gaussian-ish approximation of either engine blur; cap it
+			// so a wide radius cannot make the browser preview unusable.
+			filters.push('blur(' + studioVideoFxNumber(knobs.radius, 0, 0, 40) + 'px)');
+		}
 		else if (insert.name === 'mirror') {
 			colourTransforms.push('scaleX(-1)');
 		}
-		// sharpen, vignette, grain and color_balance: omitted, never faked.
+		// sharpen, vignette, grain, color_balance, the grade/LUT/bloom pedals, the
+		// lens and aberration warps, the stylize and spatial inserts and trails:
+		// omitted, never faked.
 	}
 
 	style.filter = filters.join(' ');
@@ -459,9 +653,9 @@ function studioVideoFxNumberInput(id, control, value) {
 	input.name = id;
 	if (control.min !== undefined) { input.min = String(control.min); }
 	if (control.max !== undefined) { input.max = String(control.max); }
-	input.step = String(control.step || 1);
+	if (control.type !== 'text') { input.step = String(control.step || 1); }
 	input.value = String(value);
-	input.style.width = (control.type === 'color') ? '42px' : '58px';
+	input.style.width = (control.type === 'color') ? '42px' : ((control.type === 'text') ? '150px' : '58px');
 	return input;
 }
 
@@ -507,7 +701,37 @@ function studioVideoFxSpec() {
 				{ value: 'blue', label: 'Blue' }
 			] },
 			{ key: 'tolerance', label: 'Tolerance', type: 'number', min: 0, max: 100 },
+			{ key: 'spill', label: 'Spill', type: 'number', min: 0, max: 100 },
 			{ key: 'fill', label: 'Fill', type: 'color' }
+		] },
+		{ stage: 'colour', name: 'lift_gamma_gain', label: 'Lift / gamma / gain', controls: [
+			{ key: 'lift', label: 'Lift', type: 'number', min: -100, max: 100 },
+			{ key: 'gamma', label: 'Gamma', type: 'number', min: -100, max: 100 },
+			{ key: 'gain', label: 'Gain', type: 'number', min: -100, max: 100 },
+			{ key: 'temperature', label: 'Temperature', type: 'number', min: -100, max: 100 },
+			{ key: 'tint', label: 'Tint', type: 'number', min: -100, max: 100 }
+		] },
+		{ stage: 'colour', name: 'duotone', label: 'Duotone', controls: [
+			{ key: 'shadow', label: 'Shadow', type: 'color' },
+			{ key: 'highlight', label: 'Highlight', type: 'color' },
+			{ key: 'mix', label: 'Mix', type: 'number', min: 0, max: 100 }
+		] },
+		{ stage: 'colour', name: 'lut', label: 'LUT', controls: [
+			{ key: 'preset', label: 'Preset', type: 'select', options: [
+				{ value: '0', label: 'None' },
+				{ value: '1', label: 'Teal & orange' },
+				{ value: '2', label: 'Bleach bypass' },
+				{ value: '3', label: 'Warm film' },
+				{ value: '4', label: 'Cool film' }
+			] },
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100 },
+			{ key: 'file', label: 'LUT file', type: 'text' }
+		] },
+		{ stage: 'colour', name: 'bloom', label: 'Bloom', controls: [
+			{ key: 'threshold', label: 'Threshold', type: 'number', min: 0, max: 255 },
+			{ key: 'radius', label: 'Radius', type: 'number', min: 0, max: 64 },
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100 },
+			{ key: 'tint', label: 'Tint', type: 'number', min: 0, max: 100 }
 		] },
 		{ stage: 'colour', name: 'cartoon', label: 'Cartoonify', controls: [
 			{ key: 'levels', label: 'Levels', type: 'number', min: 2, max: 64 },
@@ -526,6 +750,78 @@ function studioVideoFxSpec() {
 		] },
 		{ stage: 'colour', name: 'colourize', label: 'Colourize', controls: [
 			{ key: 'strength', label: 'Strength', type: 'number', min: 0, max: 100 }
+		] },
+		{ stage: 'optics', name: 'lens_distortion', label: 'Lens distortion', controls: [
+			{ key: 'amount', label: 'Amount', type: 'number', min: -100, max: 100 }
+		] },
+		{ stage: 'optics', name: 'chromatic_aberration', label: 'Chromatic aberration', controls: [
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100 }
+		] },
+		{ stage: 'optics', name: 'gaussian_blur', label: 'Gaussian blur', controls: [
+			{ key: 'radius', label: 'Radius', type: 'number', min: 0, max: 64 }
+		] },
+		{ stage: 'optics', name: 'kawase_blur', label: 'Kawase blur', controls: [
+			{ key: 'radius', label: 'Radius', type: 'number', min: 0, max: 64 }
+		] },
+		{ stage: 'optics', name: 'motion_blur', label: 'Motion blur', controls: [
+			{ key: 'angle', label: 'Angle', type: 'number', min: 0, max: 359 },
+			{ key: 'distance', label: 'Distance', type: 'number', min: 1, max: 64 }
+		] },
+		{ stage: 'optics', name: 'zoom_blur', label: 'Zoom blur', controls: [
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100 },
+			{ key: 'cx', label: 'Centre X', type: 'number', min: 0, max: 100 },
+			{ key: 'cy', label: 'Centre Y', type: 'number', min: 0, max: 100 }
+		] },
+		{ stage: 'optics', name: 'unsharp', label: 'Unsharp mask', controls: [
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100 },
+			{ key: 'radius', label: 'Radius', type: 'number', min: 1, max: 16 }
+		] },
+		{ stage: 'style', name: 'film_grain', label: 'Film grain', controls: [
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100 },
+			{ key: 'size', label: 'Size', type: 'number', min: 1, max: 8 }
+		] },
+		{ stage: 'style', name: 'glitch', label: 'Glitch', controls: [
+			{ key: 'amount', label: 'Amount', type: 'number', min: 0, max: 100 },
+			{ key: 'block', label: 'Block', type: 'number', min: 1, max: 64 }
+		] },
+		{ stage: 'style', name: 'crt', label: 'CRT', controls: [
+			{ key: 'curvature', label: 'Curvature', type: 'number', min: 0, max: 100 },
+			{ key: 'scanlines', label: 'Scanlines', type: 'number', min: 0, max: 100 },
+			{ key: 'mask', label: 'Mask', type: 'number', min: 0, max: 100 },
+			{ key: 'jitter', label: 'Jitter', type: 'number', min: 0, max: 100 }
+		] },
+		{ stage: 'style', name: 'pixelate', label: 'Pixelate', controls: [
+			{ key: 'size', label: 'Size', type: 'number', min: 1, max: 128 }
+		] },
+		{ stage: 'style', name: 'halftone', label: 'Halftone', controls: [
+			{ key: 'size', label: 'Size', type: 'number', min: 1, max: 64 },
+			{ key: 'mix', label: 'Mix', type: 'number', min: 0, max: 100 }
+		] },
+		{ stage: 'spatial', name: 'transform', label: 'Transform', controls: [
+			{ key: 'x', label: 'X', type: 'number', min: -100, max: 100 },
+			{ key: 'y', label: 'Y', type: 'number', min: -100, max: 100 },
+			{ key: 'zoom', label: 'Zoom', type: 'number', min: 0, max: 400 },
+			{ key: 'rotate', label: 'Rotate', type: 'number', min: -180, max: 180 }
+		] },
+		{ stage: 'spatial', name: 'shape_mask', label: 'Shape mask', controls: [
+			{ key: 'shape', label: 'Shape', type: 'select', options: [
+				{ value: '0', label: 'Rectangle' },
+				{ value: '1', label: 'Ellipse' }
+			] },
+			{ key: 'x', label: 'X', type: 'number', min: 0, max: 100 },
+			{ key: 'y', label: 'Y', type: 'number', min: 0, max: 100 },
+			{ key: 'width', label: 'Width', type: 'number', min: 1, max: 100 },
+			{ key: 'height', label: 'Height', type: 'number', min: 1, max: 100 },
+			{ key: 'feather', label: 'Feather', type: 'number', min: 0, max: 100 },
+			{ key: 'invert', label: 'Invert', type: 'select', options: [
+				{ value: '0', label: 'Off' },
+				{ value: '1', label: 'On' }
+			] }
+		] },
+		{ stage: 'time', name: 'trails', label: 'Trails', controls: [
+			{ key: 'count', label: 'Count', type: 'number', min: 1, max: 16 },
+			{ key: 'decay', label: 'Decay', type: 'number', min: 0, max: 100 },
+			{ key: 'mix', label: 'Mix', type: 'number', min: 0, max: 100 }
 		] },
 		{ stage: 'enhance', name: 'enhance', label: 'Enhance', toggle: false, controls: [
 			{ key: 'preset', label: 'Preset', type: 'select', options: [
@@ -631,7 +927,10 @@ function studioVideoFxBuild() {
 			section.style.flexDirection = 'column';
 			section.style.gap = '2px';
 			var heading = studioVideoFxNode('div', 'studio_video_fx_heading');
-			var headings = { geometry: 'Geometry', colour: 'Colour', enhance: 'Enhance', switch: 'Switch' };
+			var headings = {
+				geometry: 'Geometry', colour: 'Colour', optics: 'Optics', style: 'Stylize',
+				spatial: 'Spatial', time: 'Time', enhance: 'Enhance', switch: 'Switch'
+			};
 			heading.textContent = studioVideoFxText(headings[item.stage] || item.stage);
 			heading.style.fontWeight = 'bold';
 			heading.style.opacity = '.85';

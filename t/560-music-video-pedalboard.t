@@ -23,8 +23,11 @@ my $js    = read_file("$root/public/js/music.js");
 my $audio = read_file("$root/templates/apps/music/audio.html.ep");
 
 # --- the rack's op set ------------------------------------------------------
-like($js, qr/var music_video_fx_names = \['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast', 'blackwhite', 'sepia', 'colourize'\];/,
-	'the rack keeps crop/scale/rotate, the colour pedals and the tint pedals');
+like($js, qr/var music_video_fx_names = \['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast', 'blackwhite', 'sepia', 'colourize',[\s\S]*?'trails'\];/,
+	'the rack keeps crop/scale/rotate and the colour pedals, then adds the full new catalogue ending with trails');
+for my $name (qw(lift_gamma_gain duotone lut bloom lens_distortion chromatic_aberration gaussian_blur kawase_blur motion_blur zoom_blur unsharp film_grain glitch crt pixelate halftone transform shape_mask trails)) {
+	like($js, qr/'\Q$name\E'/, "the rack names the $name pedal");
+}
 unlike($js, qr/var music_video_fx_names = \[[^\]]*'(?:freeze|crossfade|wipe)'/,
 	'the timeline ops are gone from the Music rack');
 unlike($js, qr/\{ name: '(?:freeze|crossfade|wipe)'/, 'no timeline insert is ever emitted');
@@ -68,7 +71,7 @@ like($js, qr/levels: \[2, 64\]/, 'cartoon levels clamp');
 like($js, qr/threshold: \[0, 255\]/, 'edge threshold clamps');
 like($js, qr/level: \[-255, 255\]/, 'brightness clamps to -255..255');
 like($js, qr/amount: \[-100, 100\]/, 'contrast clamps to -100..100');
-like($js, qr/var range = music_video_fx_ranges\[k\] \|\| \[0, 16384\];/, 'the numeric clamp reads the range map');
+like($js, qr/var range = music_video_fx_ranges\[name \+ '\.' \+ k\] \|\| music_video_fx_ranges\[k\] \|\| \[0, 16384\];/, 'the numeric clamp reads the per-pedal range map before the plain key');
 
 # --- the tint pedals: black & white, sepia, colourize -----------------------
 like($js, qr/blackwhite: \{\},\n\tsepia: \{ mix: 100 \},\n\tcolourize: \{ strength: 70 \}/,
@@ -108,5 +111,47 @@ like($js, qr/var factor = \(p === 'cinema'\) \? 0\.4 : \(p === 'hd' \? 0\.7 : 0\
 # --- a control change applies the rack --------------------------------------
 like($js, qr/\$\(document\)\.on\('change', '#music_video_fx \[data-fx-op\]'[\s\S]*?musicVideoEngineReplan\(\);/,
 	'a pedal change re-plans the engine');
+
+# --- the new pedals: plan order, controls and the dynamically built cards ---
+like($js, qr/function musicVideoFxNewSpec\(\)/, 'one spec names the new pedals');
+like($js, qr/function musicVideoFxBuildNew\(\)/, 'the new cards are built into the existing rack');
+like($js, qr/musicVideoFxBuildNew\(\);/, 'paint builds the new cards before reading their values');
+like($js, qr/name: 'lift_gamma_gain', bypass: 0, controls: \{\s*lift: v\.lift_gamma_gain\.lift/, 'lift/gamma/gain is a wire insert');
+like($js, qr/name: 'duotone', bypass: 0, controls: \{\s*shadow_r: ds\[0\]/, 'duotone expands its shadow colour');
+like($js, qr/name: 'lut', bypass: 0, controls: \{ preset: v\.lut\.preset, amount: v\.lut\.amount \}/, 'the LUT pedal emits preset and amount');
+like($js, qr/if \(v\.lut\.file\) \{ lut\.file = v\.lut\.file; \}/, 'a named .cube/.3dl file rides the insert');
+like($js, qr/name: 'bloom', bypass: 0, controls: \{\s*threshold: v\.bloom\.threshold/, 'bloom emits its four controls');
+for my $name (qw(lens_distortion chromatic_aberration gaussian_blur kawase_blur motion_blur zoom_blur unsharp film_grain glitch crt pixelate halftone transform shape_mask trails)) {
+	like($js, qr/name: '\Q$name\E', bypass: 0, controls:/, "the $name pedal emits a wire insert");
+}
+like($js, qr/name: 'shape_mask', bypass: 0, controls: \{\s*shape: v\.shape_mask\.shape/, 'shape_mask passes its shape and rectangle');
+like($js, qr/name: 'trails', bypass: 0, controls: \{\s*count: v\.trails\.count/, 'trails passes count/decay/mix');
+like($js, qr/'transform\.x': \[-100, 100\]/, 'transform x has its own negative range, not crop x');
+like($js, qr/'shape_mask\.width': \[1, 100\]/, 'the mask width is a percentage');
+like($js, qr/else if \(k == 'file'\)/, 'the clamp keeps the LUT path as a string');
+
+# The engine contract: every insert name is one the Rust plan builds.
+my $rust = read_file("$root/engine/crates/jawn-video/src/plan.rs");
+for my $name (qw(lift_gamma_gain duotone lut bloom lens_distortion chromatic_aberration gaussian_blur kawase_blur motion_blur zoom_blur unsharp film_grain glitch crt pixelate halftone transform shape_mask trails)) {
+	like($rust, qr/"\Q$name\E"/, "the engine plan knows the $name wire name");
+}
+
+# --- every new pedal keeps the shared stomp-box presentation -----------------
+like($js, qr/'video_fx_pedal'/, 'a new card is the shared pedal case');
+like($js, qr/'video_fx_pedal_head'/, 'a new card has a head');
+like($js, qr/'video_fx_pedal_led'/, 'a new card has an LED');
+like($js, qr/'video_fx_pedal_fields'/, 'a new card puts its inputs in the fields row');
+like($js, qr/'video_fx_pedal_foot'/, 'a new card draws the foot');
+
+# --- the picture and sound stay on one clock --------------------------------
+like($js, qr/function musicVideoEngineReplan\(\)[\s\S]*?musicVideoMseControl\('replan'/, 'a live pedal change replans in place, never restarts the audio or decoder');
+my ($plan_body) = $js =~ /(function musicVideoFxPlan\(\).*?function musicVideoFxRead\()/s;
+ok(defined $plan_body, 'the plan builder is a self-contained function');
+unlike($plan_body || '', qr/currentTime|playbackRate|start_at/, 'the plan builder never moves the audio clock');
+
+# The Rust invariant: applying the whole catalogue leaves the frame pts alone.
+like($rust, qr/fn every_effect_preserves_shape_and_pts_so_audio_stays_in_sync/, 'the engine tests that every effect preserves shape and pts');
+like($rust, qr/assert_eq!\(frame\.pts\(\), 123_456_789/, 'and asserts the pts is untouched');
+
 
 done_testing();
