@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Manager/Part22.pm public/css/manager.css public/js/manager/windows.js public/js/manager/windows/01_storage.js public/js/manager/windows/02_fit.js public/js/manager/windows/03_stack.js public/js/manager/manager/09_app_back.js
+# tests-for: lib/JawnOS/Manager/Part22.pm public/css/manager.css public/js/manager/windows.js public/js/manager/windows/01_storage.js public/js/manager/windows/02_fit.js public/js/manager/windows/03_stack.js public/js/manager/manager/09_app_back.js public/js/manager/clothesline.js
 # covers:    A window's place used to be saved automatically and invisibly, so a desk full of windows became a memory of wh...
 
 use strict;
@@ -24,6 +24,7 @@ my $stack = read_file("$root/public/js/manager/windows/03_stack.js");
 my $storage = read_file("$root/public/js/manager/windows/01_storage.js");
 my $back = read_file("$root/public/js/manager/manager/09_app_back.js");
 my $windows = read_file("$root/public/js/manager/windows.js");
+my $clothesline = read_file("$root/public/js/manager/clothesline.js");
 my $css = read_file("$root/public/css/manager.css");
 
 # --- the setting the window reads -------------------------------------------
@@ -93,6 +94,12 @@ like($fit, qr/var foot = viewH - \(\(typeof windowBottomClearance == 'function'\
 like($fit, qr/if \(!windowPhoneChecker\(\) && winTop \+ win\.height\(\) > foot\)/,
 	'and a piled window is clamped too, so a saved height cannot run off the bottom');
 like($windows, qr/var limit = .*typeof headerHeight.*reservedSpots.*header/, 'the top line comes from the measured bar, not a printer-only reserve');
+like($windows, qr/if \(typeof clothesLineHeight != 'undefined' && clothesLineHeight > 0\)/,
+	'the rail band is reserved from its setting, not from its first paint');
+like($windows, qr/function windowTopLineApply\(\)[\s\S]{0,400}windowTiledRelayout\(\)/,
+	'a line that moves after the restore lays the piles out again');
+like($clothesline, qr/if \(typeof windowTopLineApply == 'function'\) \{ windowTopLineApply\(\); \}/,
+	'the hanger tells the desk when the band has moved');
 
 # --- a phone window is the glass, never a pixel width ------------------------
 # The manager page carries its UI zoom on `html` (`zoom: N%`), which scales
@@ -383,6 +390,24 @@ ctx.headerHeight = 44;
 eq(ctx.windowTopLimit(), 44, 'a measured top bar is the line a window must clear even when no printer drew');
 delete ctx.headerHeight;
 eq(ctx.windowTopLimit(), 0, 'and the reserved header is the fallback again');
+
+// A reload restores its windows before the rail's first paint, so the band
+// cannot wait for a garment to be drawn: clothesLineHeight is seeded from the
+// setting at parse, and the cascade starts under it straight away.
+ctx.headerHeight = 44;
+ctx.clothesLineHeight = 40;
+ctx.clothesLinePos = { exists: 0, bordersize: 5 };
+eq(ctx.windowTopLimit(), 89, 'the rail band is reserved before its first paint');
+
+// And if the band does arrive after the windows (or moves later), the piles are
+// laid out again under the new line instead of keeping the rail's old one.
+dom = [new El('window_a', { pre_dimensioned: '0', tile: '0' })];
+dom[0].style.top = '44px';
+ctx.windowTopLineApply();
+eq(dom[0].style.top, 89, 'a line that moves after the restore re-anchors the pile');
+ctx.clothesLineHeight = 0;
+ctx.clothesLinePos = { exists: 0 };
+delete ctx.headerHeight;
 
 function open(windows, id) {
 	ctx.windowTiledRestore = {};

@@ -86,6 +86,9 @@ function clotheslineHanger(clothes) {
 	if (!clotheslineEnabled) {
 		clothesLinePos['exists'] = 0;
 		clothesLinePos['maxHeight'] = clothesLinePos['minHeight'] = headerHeight;
+		// the band is gone: let the desk lay its tiled windows out under the line
+		// that is left, instead of keeping the rail's place
+		if (typeof windowTopLineApply == 'function') { windowTopLineApply(); }
 		return;
 	}
 
@@ -277,6 +280,10 @@ function clotheslineHanger(clothes) {
 		ctx.restore();
 		hangingClothes = 0;
 	}
+	// This paint may have hung the band for the first time since the reload, or
+	// moved it (a new height, a bar that just took the edge). Windows already
+	// placed keep the line they were given, so re-anchor the piles now.
+	if (typeof windowTopLineApply == 'function') { windowTopLineApply(); }
 }
 
 // The day's window flow, as a quiet band along the rail's foot. The rail reply

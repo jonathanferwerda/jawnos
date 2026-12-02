@@ -741,13 +741,30 @@ function windowMaker(response, fragment) {
 // is the measured line jawnosBarsApply writes whenever a bar takes the top
 // edge; reservedSpots is only refreshed by a printer, and a desk with a
 // background picture never draws one - a stale 0 there put a reload's cascade
-// at the very top, under the bar.
+// at the very top, under the bar. The rail's band comes from its setting, not
+// from clothesLinePos' first paint: clothesLineHeight is seeded at parse, while
+// `exists` only turns on once a garment has been drawn - and a reload restores
+// its windows before that, which put the default pile over the clothesline.
 function windowTopLimit() {
 	var limit = (typeof headerHeight != 'undefined') ? Math.max(0, headerHeight || 0) : (reservedSpots['header'] || 0);
-	if (clothesLinePos['exists'] == 1) {
-		limit = limit + clothesLineHeight + clothesLinePos['bordersize'];
+	if (typeof clothesLineHeight != 'undefined' && clothesLineHeight > 0) {
+		limit = limit + clothesLineHeight + ((typeof clothesLinePos != 'undefined' && clothesLinePos['bordersize']) || 0);
 	}
 	return limit;
+}
+
+// The line can move after the windows are already on the desk: the rail hangs
+// its first garments a beat after a reload, its height or its on/off switch
+// changes, or a top bar finally takes the edge. A tiled window is placed from
+// its pile's anchor, so the pile keeps the old line until it is laid out again.
+// clotheslineHanger calls this after a paint, the one place the band moves; the
+// guard makes the many repaints that do not move it free.
+var windowTopLineLast = null;
+function windowTopLineApply() {
+	var line = windowTopLimit();
+	if (windowTopLineLast !== null && line === windowTopLineLast) { return; }
+	windowTopLineLast = line;
+	if (typeof windowTiledRelayout == 'function') { windowTiledRelayout(); }
 }
 
 // The same ceiling for the panels that float over the desk instead of riding in
