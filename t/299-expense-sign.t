@@ -41,7 +41,7 @@ like($market, qr/total => \(\$net_total \+ \$tax_total\) \* \$sign, timestamp =>
 # --- and the guide says it in the on-screen words --------------------------
 like($help, qr/saved with a negative sign: a receipt total typed as 151\.37 is recorded as -151\.37/,
 	'the transactions topic says an expense is negative');
-like($help, qr/Refund, under More details, flips that line back to positive/,
-	'and points at Refund for the exception');
+like($help, qr/it has its own type \(see below\), entered positive, so the original it reverses sets the direction/,
+	'and points at the Refund type for the exception');
 
 done_testing();

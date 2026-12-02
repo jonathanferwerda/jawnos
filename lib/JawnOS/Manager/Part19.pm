@@ -510,6 +510,7 @@ sub accounting_reports {
 			if (($t->{'movement'} || '') eq 'income') { $in += $total; }
 			elsif (($t->{'movement'} || '') eq 'expense') { $out += -$total; }
 			elsif (($t->{'movement'} || '') eq 'payment') { $out += -$total; }
+			elsif (($t->{'movement'} || '') eq 'refund') { if ($total >= 0) { $in += $total; } else { $out += -$total; } }
 			elsif (($t->{'movement'} || '') eq 'transfer') { $transfer += $total; }
 		}
 		$cash_opening += $opening;
@@ -525,6 +526,7 @@ sub accounting_reports {
 		if (($t->{'movement'} || '') eq 'income') { $op_in += $total; }
 		elsif (($t->{'movement'} || '') eq 'expense') { $op_out += -$total; }
 		elsif (($t->{'movement'} || '') eq 'payment') { $op_out += -$total; }
+		elsif (($t->{'movement'} || '') eq 'refund') { if ($total >= 0) { $op_in += $total; } else { $op_out += -$total; } }
 		elsif (($t->{'movement'} || '') eq 'transfer') { $transfers += $total; }
 	}
 	my ($prior_in,$prior_out,$prior_transfers) = (0,0,0);
@@ -533,6 +535,7 @@ sub accounting_reports {
 		if (($t->{'movement'} || '') eq 'income') { $prior_in += $total; }
 		elsif (($t->{'movement'} || '') eq 'expense') { $prior_out += -$total; }
 		elsif (($t->{'movement'} || '') eq 'payment') { $prior_out += -$total; }
+		elsif (($t->{'movement'} || '') eq 'refund') { if ($total >= 0) { $prior_in += $total; } else { $prior_out += -$total; } }
 		elsif (($t->{'movement'} || '') eq 'transfer') { $prior_transfers += $total; }
 	}
 	my $change = $cash_closing - $cash_opening;

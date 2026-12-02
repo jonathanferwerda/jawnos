@@ -8,6 +8,7 @@
 	my $app_names = &subs::appointment_names();
 %>
 <div class="tx_refund_body">
+	<style>.tx_refund_body .plusminus { display: none; }</style>
 	<div class="tx_row tx_refund_lookup">
 		<span class="tx_field">
 			<label><%= &subs::ui('Original transaction') %></label>

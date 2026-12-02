@@ -726,6 +726,10 @@ function transactionStorageSaver(app) {
 		storage[movement]['totals']['receipt_total'] = appt.find('.app_details').attr('receipt_total') || '';
 		storage[movement]['totals']['tax_policy'] = appt.find('.app_details').attr('tax_policy') || '';
 		storage[movement]['totals']['receipt_when'] = appt.find('.app_details').attr('receipt_when') || '';
+		// the refund's original and category override travel with the draft, so a
+		// reopened refund still points at the transaction it reverses
+		storage[movement]['totals']['refund_of'] = appt.find('.refund_of').val() || '';
+		storage[movement]['totals']['refund_category'] = appt.find('.refund_category').val() || '';
 	}
 	$('.purchase_details[app="' + app + '"]').each(function(i,v) {
 		var uuid = $(v).attr('uuid');
@@ -1022,6 +1026,9 @@ function transactionStorageRetriever(app) {
 		else { details.removeAttr('receipt_total'); }
 		if (totals['tax_policy']) { details.attr('tax_policy', totals['tax_policy']); }
 		else { details.removeAttr('tax_policy'); }
+		// a refund keeps the original it reverses and the category the person chose
+		if (totals['refund_category']) { appt.find('.refund_category').val(totals['refund_category']); }
+		if (totals['refund_of']) { appt.find('.purchase_details').attr('refund_saved', totals['refund_of']); }
 		txReceiptPaint(details);
 		txTaxDeltaPaint(details);
 		txTenderPaint(appt.find('.app_details'));
@@ -1115,6 +1122,15 @@ function transactionRefundFind(line, term) {
 				option.attr('data-has-totes', row.has_totes || '');
 				select.append(option);
 			});
+			// the draft's own original may be older than the recent list; keep it
+			// selectable so a reopened refund can still save
+			var saved = line.attr('refund_saved');
+			if (saved) {
+				if (!select.find('option[value="' + saved + '"]').length) {
+					select.append($('<option>').attr('value', saved).text((typeof jawnosT === 'function') ? jawnosT('Saved original') : 'Saved original'));
+				}
+				select.val(saved);
+			}
 		}
 	});
 }

@@ -178,6 +178,26 @@ sub accounting_journal_rebuild {
 					@lines = ([$code,$total,0],[&accounting_app_account($app,'expense'),0,$total]);
 				}
 			}
+			elsif ($movement eq 'refund') {
+				# A refund reverses part of an expense or an income. The warehouse
+				# signed it by direction: positive is money back in (an expense
+				# refund), negative is money out (an income refund). The journal
+				# posts the mirror image so the statements net it.
+				my $tax_part = abs(($row->{'tax'} || 0) + 0);
+				if ($total >= 0) {
+					my $cost = $total - $tax_part;
+					$cost = 0 if $cost < 0;
+					@lines = ([$code,$total,0],[&accounting_app_account($app,'expense'),0,$cost]);
+					push @lines, [$tax_account,0,$tax_part] if $tax_part > 0.004;
+				}
+				else {
+					my $owed = abs($total);
+					my $revenue = $owed - $tax_part;
+					$revenue = 0 if $revenue < 0;
+					@lines = ([&accounting_app_account($app,'income'),$revenue,0],[$code,0,$owed]);
+					push @lines, [$tax_account,$tax_part,0] if $tax_part > 0.004;
+				}
+			}
 			elsif ($movement eq 'transfer') {
 				@lines = $total >= 0
 					? ([$code,$total,0],[$clearing,0,$total])
