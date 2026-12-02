@@ -39,7 +39,7 @@ BEGIN {
 }
 
 use FindBin;
-use lib "$FindBin::Bin/../lib", "$FindBin::Bin/../../lib";
+use lib "$FindBin::Bin/../lib", "$FindBin::Bin/../../lib", "qa/lib";
 
 use Cwd qw(abs_path);
 use File::Path qw(make_path);
@@ -50,7 +50,10 @@ use POSIX ();
 use Symbol qw(gensym);
 use Time::HiRes qw(time);
 
-use Harness;
+# Harness is loaded at run time: the landing guard compiles a single copied
+# file, where `use Harness` would look beside the copy and fail. The relative
+# `qa/lib` above is what finds it from the repo root in that copy.
+require Harness;
 
 my $repo = abs_path("$FindBin::Bin/../..");
 die "qa/refund: no live tree at $repo\n" unless -f "$repo/perl/subroutines.pl";
