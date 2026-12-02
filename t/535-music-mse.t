@@ -183,6 +183,10 @@ like($mse, qr/ws\.send\(JSON\.stringify\(hello\)\);[\s\S]*?musicVideoMseMaybeSta
 like($mse, qr/var engine_only = !!\(song && typeof musicEngineOnlyFile == 'function'/, 'MaybeStart knows an engine-only row');
 like($mse, qr/var blank = !!\(v && v\.getAttribute && !v\.getAttribute\('src'\)\);/, 'and treats its blank parked element as ready');
 like($mse, qr/var ready = !!m\.primary \|\| \(engine_only && blank\)/, 'a primary run is ready without #video metadata, and a blank engine-only row too');
+unlike($mse, qr/o\.setAttribute\('autoplay', ''\)/, 'the overlay is not created autoplaying');
+like($mse, qr/if \(m\.resume\) \{ try \{ m\.overlay\.setAttribute\('autoplay', ''\); \}/, 'a playing run arms autoplay');
+like($mse, qr/m\.overlay\.removeAttribute\('autoplay'\)/, 'a paused restore removes it');
+like($mse, qr/else \{\s*\/\/ A paused restore must hold its frame[\s\S]*?m\.overlay\.pause\(\)/, 'and the anchor keeps the paused frame parked');
 like($mse, qr/if \(d\.type == 'probe'\)/, 'the client handles the capability probe');
 like($mse, qr/if \(!d\.video_codec\) \{ musicVideoMseStop\(\); return; \}/,
 	'an audio-only probe stops the overlay');

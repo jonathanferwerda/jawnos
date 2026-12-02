@@ -8319,7 +8319,9 @@ function musicVideoMseEnsureOverlay(v) {
 		o.setAttribute('muted', '');
 		o.setAttribute('playsinline', '');
 		o.setAttribute('webkit-playsinline', '');
-		o.setAttribute('autoplay', '');
+		// Autoplay is not set here: a page reload that restores a paused video
+		// must stay paused. The `stream` handler arms it only when the run's own
+		// resume state says the person left it playing; the anchor plays explicitly.
 		if (!o._music_mse_meta) {
 			o._music_mse_meta = 1;
 			o.addEventListener('loadedmetadata', function() { musicVideoMseSync(true); });
@@ -8596,6 +8598,11 @@ function musicVideoMseAnchor() {
 	if (m.resume) {
 		try { m.overlay.play(); } catch (e) {}
 		if (!m.primary) { try { m.original.play(); } catch (e) {} }
+	}
+	else {
+		// A paused restore must hold its frame, even if an earlier autoplay
+		// attribute or a pending play slipped through.
+		try { m.overlay.pause(); } catch (e) {}
 	}
 	// Primary: the parked #video has no source, so its paused state says nothing.
 	// The person's play intent releases the overlay; a paused restore leaves it
@@ -8934,6 +8941,16 @@ function musicVideoMseMessage(raw) {
 		m.resume = m.primary
 			? !!music_video_want_play
 			: !!(v && !v.paused && !v.ended);
+		// Arm autoplay only for a run that means to play. A paused restore leaves
+		// the element without it, so data arriving cannot start the picture; the
+		// anchor then keeps it parked on the paused frame.
+		if (m.overlay) {
+			if (m.resume) { try { m.overlay.setAttribute('autoplay', ''); } catch (e) {} }
+			else {
+				try { m.overlay.removeAttribute('autoplay'); } catch (e) {}
+				try { m.overlay.pause(); } catch (e) {}
+			}
+		}
 		// Only the muted-picture path holds #video's sound until the anchor; the
 		// primary overlay's own first fragment anchors the picture and it plays.
 		m.held = m.resume && !m.primary;
