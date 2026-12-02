@@ -1,9 +1,9 @@
 # tests-for: perl/gb/03_engines_and_tools.pl perl/help.pl lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm public/js/manager/help.js lib/JawnOS/Domain/VoiceFunnel.pm
 # covers:    The Guide window and its associate have the watch's answers: the app
 #           tool is no longer voice-only, the full Guide prompt offers app,
-#           weather and history, the weather/history routes read the same
-#           resolvers the wrist uses, and the Associate executes them in the
-#           browser. A no-argument route call is an error, not a forecast fetch.
+#           weather, history and person, the weather/history/person routes read
+#           the same resolvers the wrist uses, and the Associate executes them in
+#           the browser. A no-argument route call is an error, not a forecast fetch.
 
 use strict;
 use warnings;
@@ -29,11 +29,13 @@ my $live = &help::live_verb_names();
 ok($live->{'app'}, 'the full Guide may choose the app tool');
 ok($live->{'weather'}, 'and the weather tool');
 ok($live->{'history'}, 'and the history tool');
+ok($live->{'person'}, 'and the person tool');
 
 my $prompt = &help::actions_prompt(undef, 0, '');
 like($prompt, qr/"action":"app"/, 'the Guide prompt offers app');
 like($prompt, qr/"action":"weather"/, 'the Guide prompt offers weather');
 like($prompt, qr/"action":"history"/, 'the Guide prompt offers history');
+like($prompt, qr/"action":"person"/, 'the Guide prompt offers person');
 like(&help::app_action_lines('market'), qr/"add_item"/,
 	'a Market turn carries its declared app actions');
 
@@ -46,8 +48,10 @@ unlike($gb_src, qr/voice_only/, 'and no tool is marked voice-only');
 my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };
 is($route{'get /manager/help/weather'}, 'action_37703', 'the weather route names its action');
 is($route{'get /manager/help/history'}, 'action_37704', 'the history route names its action');
+is($route{'get /manager/help/person'}, 'action_37705', 'the person route names its action');
 ok(defined &main::Manager::action_37703, 'the weather action exists');
 ok(defined &main::Manager::action_37704, 'the history action exists');
+ok(defined &main::Manager::action_37705, 'the person action exists');
 
 my $app = Mojolicious->new(quiet => 1);
 my @keep_tx;
@@ -97,11 +101,30 @@ $c = $controller->('/manager/help/history');
 my $bare_h = $c->res->json;
 ok($bare_h && !$bare_h->{'ok'}, 'a no-argument history call is an error');
 
+# ------------------------------------------------------------ person
+local *subs::voice_funnel_person_answer = sub {
+	my ($text, $meta) = @_;
+	return { handled => 1, speech => 'Asked: ' . $text };
+};
+$c = $controller->('/manager/help/person');
+$c->req->url->query({ query => 'Jordan Blake', field => 'phone' });
+&main::Manager::action_37705($c);
+my $p = $c->res->json;
+ok($p && $p->{'ok'}, 'the person route answers');
+like($p->{'speech'}, qr/what's Jordan Blake's phone number/, 'the field shapes the resolver question');
+
+$c = $controller->('/manager/help/person');
+&main::Manager::action_37705($c);
+my $bare_p = $c->res->json;
+ok($bare_p && !$bare_p->{'ok'}, 'a no-argument person call is an error');
+
 # ------------------------------------------------------------ the screen's executor
 my $js = read_file('public/js/manager/help.js');
 like($js, qr{/manager/help/weather}, 'the Associate asks for the weather');
 like($js, qr{/manager/help/history}, 'the Associate asks for history');
+like($js, qr{/manager/help/person}, 'the Associate asks for a person');
 like($js, qr/could not read the forecast/i, 'and has a failure line for weather');
+like($js, qr/could not look that person up/i, 'and has a failure line for a person');
 
 my $ctl = read_file('lib/JawnOS/Controller/manager_help.pm');
 like($ctl, qr/app_action_lines/, 'the Guide prompt carries the app action list');

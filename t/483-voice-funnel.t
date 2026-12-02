@@ -5,7 +5,9 @@
 #           longer word, a weak match goes to the tiny router agent, the scoped
 #           verb set is smaller than the full Guide vocabulary, and "me" reads
 #           as Jonathan Ferwerda when the house has no my_name row. Weather is
-#           the first resolver that answers without a model at all.
+#           the first resolver that answers without a model at all. The person
+#           resolver answers who/contact/relationship/birthday questions from the
+#           same name lookup, and leaves history its "when did I last see" turn.
 
 use strict;
 use warnings;
@@ -128,6 +130,74 @@ my $answer = &subs::voice_funnel_weather_answer('tomorrow', 'now', 'what is the 
 ok($answer && $answer->{'handled'}, 'weather is answered without a Guide model');
 like($answer->{'speech'}, qr/Tomorrow/, 'the answer names tomorrow');
 like($answer->{'speech'}, qr/high 6/, 'the answer carries the high');
+
+# ------------------------------------------------------------ person fast path
+# The person resolver reads the same name resolver as the Guide and the person
+# app's own settings, so a spoken "who is", contact, relationship or birthday
+# question needs no model. It claims only its own shapes; history keeps
+# "when did I last see <name>".
+{
+	my $target = { ok => 1, target => { app => 'jordan_blake', name => 'Jordan Blake' } };
+	local *subs::guide_resolve_target = sub { return $target };
+	local *Manager::help_app_visible = sub { return 1 };
+	local *subs::format_name = sub { return 'Jordan Blake' };
+	local *subs::person_relationship_value = sub { return 'friend' };
+	local *subs::relationship_label = sub { return 'Friend' };
+	local *subs::saved_birthday_ms = sub { return 1709500000000 };
+	local *subs::contact_lines = sub {
+		my ($kind) = @_;
+		return $kind eq 'phone'
+			? { jordan_blake => [ { value => '555-0100', primary => 1 } ] }
+			: { jordan_blake => [ { value => 'test@example.test', primary => 1 } ] };
+	};
+	my $who = &subs::voice_funnel_person_answer('who is jordan blake', { chip_id => 'watch-test' });
+	ok($who && $who->{'handled'}, 'a who question is answered without a model');
+	is($who->{'kind'}, 'person', 'the person answer is kind person');
+	is($who->{'app'}, 'jordan_blake', 'the answer names the person app');
+	like($who->{'speech'}, qr/Jordan Blake is a friend/, 'who names the relationship');
+	like($who->{'speech'}, qr/555-0100/, 'who carries the saved phone');
+	like($who->{'speech'}, qr/test\@example\.test/, 'who carries the saved email');
+
+	my $phone = &subs::voice_funnel_person_answer("what's jordan blake's phone number");
+	ok($phone && $phone->{'handled'}, 'a phone question is answered');
+	like($phone->{'speech'}, qr/555-0100/, 'the primary phone line is spoken');
+
+	my $email = &subs::voice_funnel_person_answer("what is jordan blake's email");
+	ok($email && $email->{'handled'}, 'an email question is answered');
+	like($email->{'speech'}, qr/test\@example\.test/, 'the primary email line is spoken');
+
+	my $rel = &subs::voice_funnel_person_answer('how do i know jordan blake');
+	ok($rel && $rel->{'handled'}, 'a relationship question is answered');
+	like($rel->{'speech'}, qr/as a friend/, 'the relationship word is spoken');
+
+	my $bday = &subs::voice_funnel_person_answer("when is jordan blake's birthday");
+	ok($bday && $bday->{'handled'}, 'a birthday question is answered');
+	like($bday->{'speech'}, qr/birthday is /, 'the birthday is spoken');
+
+	ok(!&subs::voice_funnel_person_answer('when did i last see jordan blake'),
+		'history keeps its when-did-i-see turn');
+	ok(!&subs::voice_funnel_person_answer("what's the weather tomorrow"),
+		'weather is not a person question');
+	ok(!&subs::voice_funnel_person_answer('add milk to the shopping list'),
+		'a non-person request is not claimed');
+
+	$target = { ok => 0, reason => 'ambiguous', candidates => [] };
+	ok(!&subs::voice_funnel_person_answer('who is jordan'),
+		'an ambiguous name is left to the Guide');
+	$target = { ok => 1, target => { app => 'jordan_blake', name => 'Jordan Blake' } };
+
+	local *Manager::help_app_visible = sub { return 0 };
+	ok(!&subs::voice_funnel_person_answer('who is jordan blake'),
+		'a hidden person is left to the Guide');
+}
+
+# The fast path reaches the person resolver before the history resolver.
+{
+	local *subs::voice_funnel_person_answer = sub { return { handled => 1, kind => 'person', speech => 'Person.' } };
+	local *subs::voice_funnel_history_answer = sub { die 'history ran after person claimed the turn' };
+	my $fast_person = &subs::voice_funnel_fast('who is jordan blake');
+	is($fast_person->{'kind'}, 'person', 'the fast path tries person before history');
+}
 
 # ------------------------------------------------------------ measure identity fallback
 # help_measure used to require me/my_name; the funnel self app is the fallback.

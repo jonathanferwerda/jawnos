@@ -578,6 +578,108 @@ sub voice_funnel_history_answer($text, $meta = {}) {
 	return $result->('You last saw ' . $label . ' on ' . $when . '.');
 }
 
+# Answer a "who is <name>", "what's <name>'s phone/email", "how do I know
+# <name>" or "when is <name>'s birthday" question from the person's own
+# records, without a model. It claims only those shapes: "when did I last see
+# <name>" belongs to voice_funnel_history_answer, and an ambiguous or tied name
+# returns undef so the Guide can ask which person was meant.
+sub voice_funnel_person_answer($text, $meta = {}) {
+	$meta ||= {};
+	my $low = lc(defined $text ? $text : '');
+	my ($name, $field);
+	if ($low =~ /\bwhen(?:['\x{2019}]s|s|\s+is|\s+was)\s+(.+?)[\x27\x{2019}]s\s+birthday\b/) {
+		($name, $field) = ($1, 'birthday');
+	}
+	elsif ($low =~ /\bhow\s+do\s+(?:i|we|you)\s+know\s+(.+?)\s*[?.!]*$/) {
+		($name, $field) = ($1, 'relationship');
+	}
+	elsif ($low =~ /\bwhat(?:['\x{2019}]s|s|\s+is)\s+(?:my|our)\s+relationship\s+(?:to|with)\s+(.+?)\s*[?.!]*$/) {
+		($name, $field) = ($1, 'relationship');
+	}
+	elsif ($low =~ /\bwhat(?:['\x{2019}]s|s|\s+is|\s+are)\s+(.+?)[\x27\x{2019}]s\s+(phone(?:\s+number)?|mobile|cell(?:ular)?|number|e-?mail(?:\s+address)?|mail)\b/) {
+		$name = $1;
+		$field = $2 =~ /mail/ ? 'email' : 'phone';
+	}
+	elsif ($low =~ /\bwho(?:['\x{2019}]s|\s+(?:is|was|are))\s+(.+?)\s*[?.!]*$/) {
+		($name, $field) = ($1, 'who');
+	}
+	else {
+		return undef;
+	}
+	$name =~ s/^\s+|\s+$//g;
+	return undef unless length $name;
+	my $resolved = eval { &subs::guide_resolve_target($name, kind => 'person') } || {};
+	return undef unless ref $resolved eq 'HASH' && $resolved->{'ok'}
+		&& ref $resolved->{'target'} eq 'HASH';
+	my $target = $resolved->{'target'};
+	my $app = $target->{'app'} // '';
+	return undef unless length $app;
+	# A hidden or private person is not readable here; the Guide keeps its turn.
+	my $device = $meta->{'chip_id'};
+	my $visible = eval { &Manager::help_app_visible($app, $device) };
+	return undef unless $visible;
+	my $label = ($target->{'name'} // '') ne '' ? $target->{'name'} : eval { &subs::format_name($app) };
+	$label = $app unless defined $label && length $label;
+	my $result = sub {
+		my ($speech) = @_;
+		return { handled => 1, kind => 'person', app => $app, speech => $speech };
+	};
+	# The primary line the house keeps for the person; a line with no primary
+	# marker falls back to the first it holds.
+	my $primary_line = sub {
+		my ($kind) = @_;
+		my $lines = eval { &subs::contact_lines($kind, $app) } || {};
+		my $list = $lines->{$app} || [];
+		my ($line) = grep { ($_->{'primary'} // 0) } @{$list};
+		$line ||= $list->[0];
+		return $line ? ($line->{'value'} // '') : '';
+	};
+	if ($field eq 'phone' || $field eq 'email') {
+		my $value = $primary_line->($field);
+		return undef unless length $value;
+		return $result->($label . "'s " . $field . ' is ' . $value . '.');
+	}
+	if ($field eq 'relationship') {
+		my $rel = eval { &subs::person_relationship_value($app) } || '';
+		return undef unless length $rel;
+		return $result->('That is you.') if $rel eq 'self';
+		my $word = lc(eval { &subs::relationship_label($rel) } || $rel);
+		my $article = $word =~ /^[aeiou]/ ? 'an' : 'a';
+		return $result->('You know ' . $label . ' as ' . $article . ' ' . $word . '.');
+	}
+	if ($field eq 'birthday') {
+		my $birth = eval { &subs::saved_birthday_ms($app) };
+		return undef unless defined $birth && $birth =~ /^-?\d+$/;
+		my $when = localtime($birth / 1000)->strftime('%B %d');
+		$when =~ s/\b0(\d)/$1/;
+		return $result->($label . "'s birthday is " . $when . '.');
+	}
+	# "who is <name>" gives what the house holds at a glance: the relationship,
+	# then the saved contact lines and birthday. Nothing known is left to the Guide.
+	my @sentence;
+	my $rel = eval { &subs::person_relationship_value($app) } || '';
+	if ($rel eq 'self') {
+		push @sentence, $label . ' is you.';
+	}
+	elsif (length $rel) {
+		my $word = lc(eval { &subs::relationship_label($rel) } || $rel);
+		my $article = $word =~ /^[aeiou]/ ? 'an' : 'a';
+		push @sentence, $label . ' is ' . $article . ' ' . $word . '.';
+	}
+	my $phone = $primary_line->('phone');
+	push @sentence, 'Phone ' . $phone . '.' if length $phone;
+	my $email = $primary_line->('email');
+	push @sentence, 'Email ' . $email . '.' if length $email;
+	my $birth = eval { &subs::saved_birthday_ms($app) };
+	if (defined $birth && $birth =~ /^-?\d+$/) {
+		my $when = localtime($birth / 1000)->strftime('%B %d');
+		$when =~ s/\b0(\d)/$1/;
+		push @sentence, 'Birthday ' . $when . '.';
+	}
+	return undef unless @sentence;
+	return $result->(join ' ', @sentence);
+}
+
 sub voice_funnel_fast($text, $meta = {}) {
 	my $low = lc(defined $text ? $text : '');
 	# "weather station" is an app, not the forecast; leave that to the app grammar.
@@ -593,6 +695,10 @@ sub voice_funnel_fast($text, $meta = {}) {
 			: 'now';
 		return &voice_funnel_weather_answer('', $what, $low);
 	}
+	# A person question claims its own shapes before history; an ambiguous name
+	# or a shape history owns ("when did I last see ...") returns undef here.
+	my $person = &voice_funnel_person_answer($text, $meta);
+	return $person if $person;
 	# History/visit questions read the person's own appointments. The resolver
 	# returns undef when the entity or the question does not resolve, so the
 	# router and the model keep their turns.

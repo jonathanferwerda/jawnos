@@ -847,5 +847,29 @@ sub action_37704 {
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
 
+# The person answer the watch's fast resolver gives, for the Guide window and
+# its associate. The query is the person in the person's words; the field shapes
+# the question the resolver reads.
+# GET /manager/help/person
+sub action_37705 {
+	my $c = shift;
+	my $query = $c->param('query') || '';
+	$query =~ s/^\s+|\s+$//g;
+	return $c->render(json => { ok => 0, error => 'Name the person.' })
+		unless length $query;
+	my $field = lc($c->param('field') || 'who');
+	$field = 'who' unless $field =~ /^(?:who|phone|email|relationship|birthday)$/;
+	my $text = $field eq 'phone' ? "what's " . $query . "'s phone number"
+		: $field eq 'email' ? "what's " . $query . "'s email"
+		: $field eq 'relationship' ? 'how do i know ' . $query
+		: $field eq 'birthday' ? 'when is ' . $query . "'s birthday"
+		: 'who is ' . $query;
+	my $device = eval { &media_unlock_device($c) } || '';
+	my $r = eval { &subs::voice_funnel_person_answer($text, { chip_id => $device }) } || {};
+	return $c->render(json => { ok => 0, error => 'I could not find that person.' })
+		unless $r->{'handled'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
 
 1;

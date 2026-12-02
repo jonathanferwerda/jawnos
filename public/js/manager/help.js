@@ -321,6 +321,7 @@ function helpActionLabel(a) {
 	if (a.action === 'measure') { return 'Measuring…'; }
 	if (a.action === 'weather') { return 'Checking the weather…'; }
 	if (a.action === 'history') { return 'Looking up that history…'; }
+	if (a.action === 'person') { return 'Looking up ' + (a.query || 'that person') + '…'; }
 	if (a.action === 'app') { return 'Working with ' + (a.app || 'the app') + '…'; }
 	if (a.action === 'remote') { return 'Telling ' + (a.machine || 'the machine') + '…'; }
 	if (a.action === 'update') { return 'Changing “' + (a.app || a.title || 'the appointment') + '”…'; }
@@ -619,6 +620,13 @@ function helpDoAction(a, cb) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that.'); return; }
 			cb(r.speech || '', r.speech || '');
 		}).fail(function () { cb('I could not look that up.'); });
+		return;
+	}
+	if (a.action === 'person') {
+		$.get('/manager/help/person', { query: a.query || '', field: a.field || 'who' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that person.'); return; }
+			cb(r.speech || '', r.speech || '');
+		}).fail(function () { cb('I could not look that person up.'); });
 		return;
 	}
 	if (a.action === 'translate') {
