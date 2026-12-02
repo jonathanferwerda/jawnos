@@ -34,6 +34,7 @@ Run from the repo root, or with an explicit path. `sh` tools run under
 | `mixer-test.pl` | Which handset commands would be used, and which device is the call's pair on? | `./scripts/tools/mixer-test.pl --mac AA:BB:CC:DD:EE:FF` | read; `--ensure` creates the virtual handset |
 | `json-stress.pl` | How long does JSON::PP take on a large escape/nesting shape, and does it refuse it? | `./scripts/tools/json-stress.pl uesc 4` | read |
 | `test-suite.sh` | Which tests this change selects, and whether they pass (picker by default; `--full`; `--nightly` for the Rust gate) | `./scripts/tools/test-suite.sh --files lib/JawnOS.pm` | runs tests (writes only temp sandboxes) |
+| `cargo-cache.pl` | Is the shared cargo target cache over its size cap, and which crate directories would be pruned? (oldest first) | `./scripts/tools/cargo-cache.pl --max-mb 4096 --dry-run` | deletes cache subdirs under `--dir`; `--dry-run` reads only |
 | `refresh-probe.pl` | Why did the WebUI reload, and on which device? The browser half (`public/js/probe/refresh-probe.js`) posts hide/wake/socket/reload events; this half tails the manager log and the code tree beside them, then reports per device over a long run | `./scripts/tools/refresh-probe.pl --listen '*' --cert server/fullchain.pem --key server/privkey.pem --hours 24`, then `--report --last 24h` | read; `--out FILE` writes |
 
 ## Notes

@@ -33,6 +33,9 @@ PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/home/jawn/jawnos-qa
+# The engine/hardware gates build into the shared cargo cache; the prune
+# and the build need it writable even though the rest of HOME is read-only.
+ReadWritePaths=/home/jawn/.cache/jawnos-cargo
 NoNewPrivileges=yes
 IPAddressDeny=any
 IPAddressAllow=localhost

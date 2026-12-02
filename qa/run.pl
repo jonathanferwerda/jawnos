@@ -125,6 +125,13 @@ if ($cargo_bin =~ m{/} && -d $cargo_bin) {
 
 my $repo = abs_path("$FindBin::Bin/..");
 
+# Keep the shared cargo cache bounded before the hardware gates build into it.
+# Only the nightly full profile does this; a smoke run must not touch the cache.
+if ($opt{'profile'} eq 'full' && grep { $_ eq 'l0' } @layers
+	&& -f "$repo/scripts/tools/cargo-cache.pl") {
+	system($^X, "$repo/scripts/tools/cargo-cache.pl", '--quiet');
+}
+
 # ---------------------------------------------------------------------------
 # l0 - the existing regression suite. It is hermetic by construction (t/lib's
 # sandbox), so it runs outside the fence: inside a user namespace the process
