@@ -439,6 +439,8 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 	is_deeply($plan->{'plan'}{'inserts'}, [], 'with no inserts of its own');
 	ok(!exists $plan->{'plan'}{'geometry'}, 'and no geometry when the client sent none');
 	ok(!exists $plan->{'plan'}{'timeline'}, 'nor a timeline');
+	is($plan->{'plan'}{'max_height'}, 720,
+		'a geometry-free plan is capped at the 720p stream height');
 	my ($seek) = grep { ($_->{'action'} // '') eq 'seek' } @requests;
 	is($seek->{'master_sample'}, 600000, 'the seek is int(time * 48000)');
 	is($seek->{'rate'}, 48000, 'at 48 kHz');
@@ -591,6 +593,8 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		'and its geometry');
 	is_deeply($plan->{'plan'}{'timeline'}, { ops => [ { kind => 'fade', at => 0 } ] },
 		'and its timeline');
+	ok(!exists $plan->{'plan'}{'max_height'},
+		'a geometry plan carries no height cap: its coordinates are source pixels');
 
 	my $conn = accept_stream($listener);
 	if ($conn) { binmode $conn; $conn->autoflush(1); }
@@ -625,6 +629,8 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 		"the start's inserts override the hello's");
 	is_deeply($plan->{'plan'}{'geometry'}, { ops => [ { kind => 'fit' } ] },
 		'a geometry the start omits is kept from the hello');
+	ok(!exists $plan->{'plan'}{'max_height'},
+		'and the kept geometry keeps the height cap out');
 
 	my $conn = accept_stream($listener);
 	if ($conn) { binmode $conn; $conn->autoflush(1); }

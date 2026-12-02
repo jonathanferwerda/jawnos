@@ -47,6 +47,9 @@ pub struct FfmpegSource {
     height: u32,
     fps: FrameRate,
     frame_bytes: usize,
+    /// When set, ffmpeg scales every decoded frame to these dims before it
+    /// writes the RGBA bytes, so the pipe never carries the source's own size.
+    scale: Option<(u32, u32)>,
     path: PathBuf,
     child: Child,
     stdout: ChildStdout,
@@ -70,6 +73,33 @@ impl FfmpegSource {
         height: u32,
         fps: FrameRate,
     ) -> Result<Self, SourceError> {
+        Self::open(path.into(), width, height, fps, None)
+    }
+
+    /// Like [`FfmpegSource::new`], but asks ffmpeg to scale the decoded picture
+    /// to `width`x`height`.
+    ///
+    /// The caller has already computed an even, aspect-preserving size (Music's
+    /// `max_height` cap). ffmpeg writes exactly that many bytes per frame, so
+    /// the effects, the sinks and the RGBA pipe never see the taller source.
+    /// [`FfmpegSource::describe`] reports the capped shape, because that is
+    /// what the frames carry.
+    pub fn scaled(
+        path: impl Into<PathBuf>,
+        width: u32,
+        height: u32,
+        fps: FrameRate,
+    ) -> Result<Self, SourceError> {
+        Self::open(path.into(), width, height, fps, Some((width, height)))
+    }
+
+    fn open(
+        path: PathBuf,
+        width: u32,
+        height: u32,
+        fps: FrameRate,
+        scale: Option<(u32, u32)>,
+    ) -> Result<Self, SourceError> {
         if width == 0 || height == 0 {
             return Err(SourceError::InvalidConfig(
                 "ffmpeg source needs a non-zero width and height".to_string(),
@@ -83,15 +113,14 @@ impl FfmpegSource {
                     "ffmpeg frame dimensions overflow the address space".to_string(),
                 )
             })?;
-        let path = path.into();
-
-        let spawned = spawn_ffmpeg(&path, 0.0)?;
+        let spawned = spawn_ffmpeg(&path, 0.0, scale)?;
 
         Ok(Self {
             width,
             height,
             fps,
             frame_bytes,
+            scale,
             path,
             child: spawned.child,
             stdout: spawned.stdout,
@@ -211,10 +240,7 @@ impl Source for FfmpegSource {
                     format!("ffmpeg exited with {status} while decoding"),
                     &tail,
                 )),
-                None => Err(io_with_tail(
-                    "could not wait for ffmpeg".to_string(),
-                    &tail,
-                )),
+                None => Err(io_with_tail("could not wait for ffmpeg".to_string(), &tail)),
             };
         }
 
@@ -236,9 +262,10 @@ impl Source for FfmpegSource {
 
         let pts = self.fps.frame_duration_ns(self.index);
         let stride = self.width as usize * BYTES_PER_PIXEL;
-        let frame = Frame::from_rgba(self.width, self.height, stride, pts, data).map_err(|error| {
-            SourceError::InvalidConfig(format!("ffmpeg produced an unusable frame: {error}"))
-        })?;
+        let frame =
+            Frame::from_rgba(self.width, self.height, stride, pts, data).map_err(|error| {
+                SourceError::InvalidConfig(format!("ffmpeg produced an unusable frame: {error}"))
+            })?;
         self.index += 1;
         Ok(Some(frame))
     }
@@ -268,7 +295,7 @@ impl Source for FfmpegSource {
         }
         self.finished = true;
         let seconds = target as f64 / 1_000_000_000.0;
-        let spawned = spawn_ffmpeg(&self.path, seconds)?;
+        let spawned = spawn_ffmpeg(&self.path, seconds, self.scale)?;
         self.child = spawned.child;
         self.stdout = spawned.stdout;
         self.stderr_reader = Some(spawned.stderr_reader);
@@ -312,8 +339,12 @@ struct Spawned {
 /// One helper serves [`FfmpegSource::new`] and [`FfmpegSource::seek_to`], so the
 /// argument list and the pipe setup cannot drift between them. A zero start
 /// leaves `-ss` off entirely, keeping the first-spawn command unchanged.
-fn spawn_ffmpeg(path: &Path, start_seconds: f64) -> Result<Spawned, SourceError> {
-    let arguments = decode_arguments(path, start_seconds, crate::hwaccel::decode_enabled());
+fn spawn_ffmpeg(
+    path: &Path,
+    start_seconds: f64,
+    scale: Option<(u32, u32)>,
+) -> Result<Spawned, SourceError> {
+    let arguments = decode_arguments(path, start_seconds, crate::hwaccel::decode_enabled(), scale);
     let mut command = Command::new("ffmpeg");
     command
         .args(&arguments)
@@ -362,8 +393,17 @@ fn spawn_ffmpeg(path: &Path, start_seconds: f64) -> Result<Spawned, SourceError>
 /// `-hwaccel auto` just before `-i`, letting ffmpeg use a hardware decoder when
 /// the box has one and silently fall back to software when it does not. A zero
 /// start leaves `-ss` off, so the list stays byte-identical to the old one when
-/// hardware is disabled.
-fn decode_arguments(path: &Path, start_seconds: f64, hw: bool) -> Vec<String> {
+/// hardware is disabled and no scale is asked for.
+///
+/// `scale` is the program cap's even target size. It is an output option, so
+/// it follows `-i`; ffmpeg then hands back exactly the capped frame instead of
+/// the source's taller one.
+fn decode_arguments(
+    path: &Path,
+    start_seconds: f64,
+    hw: bool,
+    scale: Option<(u32, u32)>,
+) -> Vec<String> {
     let mut args: Vec<String> = ["-nostdin", "-hide_banner", "-loglevel", "error"]
         .iter()
         .map(|part| part.to_string())
@@ -379,6 +419,10 @@ fn decode_arguments(path: &Path, start_seconds: f64, hw: bool) -> Vec<String> {
     }
     args.push("-i".to_string());
     args.push(path.to_string_lossy().into_owned());
+    if let Some((width, height)) = scale {
+        args.push("-vf".to_string());
+        args.push(format!("scale={width}:{height}"));
+    }
     args.extend(
         ["-f", "rawvideo", "-pix_fmt", "rgba", "-"]
             .iter()
@@ -467,9 +511,8 @@ fn parse_probe_output(text: &str) -> Result<SourceInfo, SourceError> {
             "the video stream has no r_frame_rate".to_string(),
         ));
     };
-    let fps = parse_frame_rate(rate).ok_or_else(|| {
-        SourceError::InvalidConfig(format!("unparseable r_frame_rate {rate:?}"))
-    })?;
+    let fps = parse_frame_rate(rate)
+        .ok_or_else(|| SourceError::InvalidConfig(format!("unparseable r_frame_rate {rate:?}")))?;
 
     Ok(SourceInfo {
         format: PixelFormat::Rgba8,
@@ -529,8 +572,8 @@ mod tests {
 
     #[test]
     fn a_garbage_rate_is_rejected_with_its_value_named() {
-        let error = parse("width=4\nheight=4\nr_frame_rate=fast/quick\n")
-            .expect_err("an unparseable rate");
+        let error =
+            parse("width=4\nheight=4\nr_frame_rate=fast/quick\n").expect_err("an unparseable rate");
         match error {
             SourceError::InvalidConfig(message) => {
                 assert!(message.contains("r_frame_rate"), "message was {message:?}");
@@ -708,7 +751,10 @@ mod tests {
 
         let mut source = FfmpegSource::new(&clip, 4, 4, FrameRate::hz(30)).expect("spawn ffmpeg");
         // One frame first, so the seek replaces a decoder that has started.
-        source.next_frame().expect("decode a frame").expect("a frame");
+        source
+            .next_frame()
+            .expect("decode a frame")
+            .expect("a frame");
         source
             .seek_to(1_000_000_000)
             .expect("the ffmpeg source can seek");
@@ -726,7 +772,7 @@ mod tests {
     #[test]
     fn decode_arguments_add_hwaccel_auto_only_when_hardware_is_on() {
         let path = Path::new("/tmp/movie.mp4");
-        let software = decode_arguments(path, 0.0, false);
+        let software = decode_arguments(path, 0.0, false, None);
         assert!(
             !software.contains(&"-hwaccel".to_string()),
             "software decode has no hwaccel flag: {software:?}"
@@ -740,7 +786,7 @@ mod tests {
             .expect("an input flag");
         assert_eq!(software[input + 1], "/tmp/movie.mp4");
 
-        let hardware = decode_arguments(path, 0.0, true);
+        let hardware = decode_arguments(path, 0.0, true, None);
         let hwaccel = hardware
             .iter()
             .position(|a| a == "-hwaccel")
@@ -754,14 +800,31 @@ mod tests {
     }
 
     #[test]
+    fn decode_arguments_scale_the_cap_only_when_asked() {
+        let path = Path::new("/tmp/movie.mp4");
+        // No cap: exactly the old list, with no filter at all.
+        assert!(!decode_arguments(path, 0.0, false, None).contains(&"-vf".to_string()));
+
+        let args = decode_arguments(path, 0.0, false, Some((1280, 720)));
+        let filter = args
+            .iter()
+            .position(|a| a == "-vf")
+            .expect("a scale filter");
+        assert_eq!(args[filter + 1], "scale=1280:720");
+        let input = args.iter().position(|a| a == "-i").expect("an input flag");
+        assert!(filter > input, "-vf is an output option and follows -i");
+        assert_eq!(args.last().map(String::as_str), Some("-"));
+    }
+
+    #[test]
     fn decode_arguments_keep_the_seek_before_the_input() {
         let path = Path::new("/tmp/movie.mp4");
-        let args = decode_arguments(path, 2.5, true);
+        let args = decode_arguments(path, 2.5, true, None);
         let seek = args.iter().position(|a| a == "-ss").expect("a seek flag");
         assert_eq!(args[seek + 1], "2.5");
         let input = args.iter().position(|a| a == "-i").expect("an input flag");
         assert!(seek < input, "-ss must precede its input");
         // With no seek, the flag is absent, exactly as the old list was.
-        assert!(!decode_arguments(path, 0.0, false).contains(&"-ss".to_string()));
+        assert!(!decode_arguments(path, 0.0, false, None).contains(&"-ss".to_string()));
     }
 }

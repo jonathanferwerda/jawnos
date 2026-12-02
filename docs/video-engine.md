@@ -19,6 +19,14 @@
 > embed was investigated and is **not** a CPU win by itself; see
 > `docs/video-engine-embed.md`. Details in §3.2, §4.5 and §8.
 >
+> **2026-12-02:** a measured performance pass. `cartoon` was recomputing luma up
+> to eight times per pixel over the whole frame and taking a float `sqrt`; it now
+> builds one luma plane and uses an integer edge test, about 8× faster (1080p
+> ~86 ms/frame → ~8 ms, 720p ~38 ms → ~4 ms), which removes the periodic Music
+> pause when Cartoonify is on. Music also asks the decoder for a `max_height`
+> (720) so effects and the RGBA pipe run at the stream size instead of the source
+> size, and `status` now reports the hardware encoder. See §8.
+>
 > **Entry point:** this document is the design and the measurement plan. The
 > audio engine it must follow is `docs/studio-audio-roadmap.md`; the effect
 > contract it must mirror is `docs/studio-effects.md`; the separate-process
@@ -368,6 +376,13 @@ its range is clamped or refused, and a sink this machine cannot bind is
 reported `silent` rather than failing the whole plan (the patchbay's rule,
 `engine/src/patchbay.rs:210-258`).
 
+A plan may carry an optional top-level `max_height`: the source then decodes at
+that height (aspect preserved, even dimensions, never upscaled), so effects and
+the RGBA pipe run at the output size rather than the source's. Music sets it to
+720 for the MSE stream when the fx rack has no geometry ops; a geometry plan
+ignores it, because crop coordinates are in source pixels. Studio sends no
+`max_height` and keeps the source shape.
+
 ### 4.3 The clock model
 
 Audio is the master. Video follows.
@@ -452,7 +467,12 @@ from the program. `on:false` closes stdin, waits for ffmpeg and clears the
 recording; `stop` finalizes a live one before joining the worker. A spawn or
 encode failure lands in `status.recording.error` and never stops the preview.
 `status` carries `recording: {on, armed, path, frames, width, height, error}`;
-`path` stays visible after a stop so the caller can find the file.
+`path` stays visible after a stop so the caller can find the file. It also
+carries `hwaccel: {encoder, probed}` — `encoder` is `unprobed` until the stream
+sink first selects one, then `software`/`vaapi`/`qsv`/`nvenc` — and
+`max_height` when a cap is in force. Reading status never runs the encoder
+probe; the one-time `jawn-video: hwaccel=…` stderr line lands in the supervisor
+log.
 
 `param` is the same live path as the audio strip's inserts
 (`engine/src/socket.rs:1830-1850`); bypass is a parameter, not a new plan. A
@@ -1030,6 +1050,34 @@ The CPU side is §3.2: hardware decode/encode behind a probe, and no redundant
 upscale. The QWebEngineView question is answered in
 `docs/video-engine-embed.md`: a second view changes neither codec nor GPU process,
 so the shell now only exposes a capability hook and the embed stays off.
+
+### Phase 2 — performance (2026-12-02)
+
+A measured pass on the two things the laptop showed: high engine CPU and a
+periodic pause with Cartoonify.
+
+- **`cartoon` was the pause.** It cloned the whole frame and recomputed Rec.709
+  luma up to eight times per pixel in the Sobel window, then took an `f64`
+  `sqrt` per pixel. Measured with the effect alone (release): 1080p mean
+  85.6 ms/frame (p95 118 ms) and 720p mean 38.1 ms, against a 33.3 ms budget at
+  30 fps. It now builds one luma plane, uses an integer squared-gradient edge
+  test and a posterize LUT, and writes in place: ~8 ms at 1080p and ~4 ms at
+  720p, pinned by a reference test that reproduces the old float result exactly.
+  `Blur` lost a redundant full-frame clone on the same pass; `Sharpen` still
+  copies (it needs the untouched neighbourhood) and is the next candidate.
+- **The work now runs at the stream size.** Music sends `max_height: 720` on a
+  geometry-free plan, so ffmpeg decodes at 720p (aspect preserved, even dims,
+  never upscaled) and the effects and the RGBA pipe handle 3.7 MB/frame instead
+  of 8.3 MB. The stream sink's own `scale` is then skipped. A geometry plan
+  keeps the source shape; Studio is unchanged.
+- **Hardware is visible.** `status.hwaccel` and the one-time
+  `jawn-video: hwaccel=…` log line let a person confirm whether VA-API/QSV/NVENC
+  engaged on a given machine (a box with no `/dev/dri` reports `software`). The
+  probe now runs the live option list, and a runtime failure latches software
+  for the rest of the process.
+
+The remaining CPU levers are hardware decode (per-machine) and a lighter
+`sharpen`; the cap and the effect fix are the ones measured here.
 
 ### Phase 3 — remote broadcast to `remote_machines`
 

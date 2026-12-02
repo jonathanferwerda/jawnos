@@ -609,7 +609,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# The plan both a first start and a live replan hand the engine: this route's
 	# source, one stream sink, and the client's video-effects plan when it sent
 	# one. Only the shapes it accepted are forwarded; the engine validates and
-	# repairs the contents.
+	# repairs the contents. A plan with no geometry is capped at the 720p stream
+	# height so the engine decodes and runs its effects at 1280x720 instead of the
+	# source's full size. Geometry coordinates are source pixels, so a geometry
+	# plan never carries the cap; the engine enforces that too.
 	my $build_plan = sub {
 		my $plan = {
 			source  => $st->{'spec'},
@@ -624,6 +627,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			$plan->{'timeline'} = $fx->{'timeline'}
 				if ref($fx->{'timeline'}) eq 'HASH' && ref($fx->{'timeline'}{'ops'}) eq 'ARRAY';
 		}
+		my $has_geometry = ref($plan->{'geometry'}) eq 'HASH'
+			&& ref($plan->{'geometry'}{'ops'}) eq 'ARRAY'
+			&& scalar @{ $plan->{'geometry'}{'ops'} };
+		$plan->{'max_height'} = 720 unless $has_geometry;
 		return $plan;
 	};
 

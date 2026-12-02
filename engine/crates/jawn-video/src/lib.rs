@@ -826,7 +826,10 @@ impl Effect for Blur {
         }
         let radius = i32::from(self.radius);
         let divisor = (2 * radius + 1) as u32;
-        let source = frame.data.clone();
+        // The horizontal pass reads the frame and writes only the scratch
+        // buffer, so no copy of the frame is needed; the vertical pass then
+        // reads the scratch buffer and writes the frame.
+        let source = frame.data();
         let mut horizontal = vec![0u8; stride * height as usize];
 
         for y in 0..height {
@@ -1149,8 +1152,8 @@ fn key_strength(distance: i32, tolerance: i32, softness: i32) -> i32 {
 /// is how much an edge pixel is darkened, in percent (`0..=100`, default `40`).
 /// `threshold` is the Sobel edge magnitude, on Rec. 709 luma over the 3x3
 /// neighbourhood, at which darkening begins (`0..=255`, default `60`). The
-/// effect copies the frame once so the neighbourhood reads untouched pixels;
-/// padding and alpha are preserved.
+/// effect builds one luma plane per frame so the neighbourhood reads untouched
+/// pixels; padding and alpha are preserved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cartoon {
     levels: u8,
@@ -1190,9 +1193,6 @@ impl Default for Cartoon {
     }
 }
 
-/// The largest Sobel magnitude on 8-bit luma: `sqrt(1020^2 + 1020^2)`.
-const SOBEL_MAX: f64 = 1442.5;
-
 impl Effect for Cartoon {
     fn name(&self) -> &'static str {
         "cartoon"
@@ -1201,48 +1201,127 @@ impl Effect for Cartoon {
     fn apply(&self, frame: &mut Frame) {
         let width = frame.width;
         let height = frame.height;
-        let stride = frame.stride;
         if width == 0 || height == 0 {
             return;
         }
         let levels = i32::from(self.levels);
         let edge = i32::from(self.edge);
         let threshold = i32::from(self.threshold);
-        let source = frame.data.clone();
-        let luma = |x: u32, y: u32| -> i32 {
-            let base = y as usize * stride + x as usize * BYTES_PER_PIXEL;
-            i32::from(rec709_luma(
-                source[base],
-                source[base + 1],
-                source[base + 2],
-            ))
-        };
-        for y in 0..height {
-            let row = frame.visible_row_mut(y);
+        let w = width as usize;
+        let h = height as usize;
+
+        // One Rec. 709 luma per pixel, computed once. The Sobel window then
+        // reads this plane, instead of recomputing luma up to eight times per
+        // pixel (and copying the whole frame to keep the source untouched).
+        let mut luma = vec![0u8; w * h];
+        for (y, plane_row) in luma.chunks_exact_mut(w).enumerate() {
+            let row = frame.row(y as u32);
+            for (dst, pixel) in plane_row.iter_mut().zip(row.chunks_exact(BYTES_PER_PIXEL)) {
+                *dst = rec709_luma(pixel[0], pixel[1], pixel[2]);
+            }
+        }
+
+        // Posterize is a pure 8-bit map, so resolve both the plain and the
+        // edge-darkened result once for every channel value, rather than
+        // dividing per pixel. `dark` is exactly `posterize(v) * (100-edge)/100`.
+        let keep = 100 - edge;
+        let mut plain = [0u8; 256];
+        let mut dark = [0u8; 256];
+        for value in 0..256usize {
+            let posterized = posterize(value as u8, levels);
+            plain[value] = posterized;
+            dark[value] = (i32::from(posterized) * keep / 100) as u8;
+        }
+
+        // The old float form (`normalized = magnitude * 255 / SOBEL_MAX` then
+        // `normalized >= threshold`) is exactly `gx^2 + gy^2 >= limit^2` for
+        // integer gx/gy, with the threshold scaled onto the Sobel magnitude.
+        // Squaring the exact rational `threshold * SOBEL_MAX / 255`
+        // (`SOBEL_MAX = 1442.5 = 2885/2 = 577 * 5/2`) and rounding that square
+        // up keeps the decision bit-for-bit identical, unlike rounding the
+        // limit before squaring (which is stricter by up to one magnitude step).
+        // threshold^2 * 577^2 / 102^2, rounded up.
+        let threshold_sq = i64::from(threshold) * i64::from(threshold);
+        let limit_sq = (threshold_sq * 332_929 + 10_403) / 10_404;
+
+        for y in 0..h {
             let y0 = y.saturating_sub(1);
-            let y2 = (y + 1).min(height - 1);
-            for x in 0..width {
-                let x0 = x.saturating_sub(1);
-                let x2 = (x + 1).min(width - 1);
-                let gx = (luma(x2, y0) + 2 * luma(x2, y) + luma(x2, y2))
-                    - (luma(x0, y0) + 2 * luma(x0, y) + luma(x0, y2));
-                let gy = (luma(x0, y2) + 2 * luma(x, y2) + luma(x2, y2))
-                    - (luma(x0, y0) + 2 * luma(x, y0) + luma(x2, y0));
-                let magnitude = ((gx * gx + gy * gy) as f64).sqrt();
-                let normalized = (magnitude * 255.0 / SOBEL_MAX) as i32;
-                let edge_hit = normalized >= threshold;
-                let base = y as usize * stride + x as usize * BYTES_PER_PIXEL;
-                let out = x as usize * BYTES_PER_PIXEL;
-                for channel in 0..3 {
-                    let mut value = i32::from(posterize(source[base + channel], levels));
-                    if edge_hit {
-                        value = value * (100 - edge) / 100;
-                    }
-                    row[out + channel] = value.clamp(0, 255) as u8;
+            let y2 = (y + 1).min(h - 1);
+            let top = &luma[y0 * w..y0 * w + w];
+            let mid = &luma[y * w..y * w + w];
+            let bottom = &luma[y2 * w..y2 * w + w];
+            let row = frame.visible_row_mut(y as u32);
+
+            // Interior columns index their neighbours directly, so the bounds
+            // checks disappear from the hot loop; only the two border columns
+            // need clamped indices.
+            if w >= 3 {
+                for x in 1..w - 1 {
+                    cartoon_pixel(
+                        x,
+                        x - 1,
+                        x + 1,
+                        top,
+                        mid,
+                        bottom,
+                        row,
+                        &plain,
+                        &dark,
+                        limit_sq,
+                    );
                 }
+                cartoon_pixel(0, 0, 1, top, mid, bottom, row, &plain, &dark, limit_sq);
+                cartoon_pixel(
+                    w - 1,
+                    w - 2,
+                    w - 1,
+                    top,
+                    mid,
+                    bottom,
+                    row,
+                    &plain,
+                    &dark,
+                    limit_sq,
+                );
+            } else if w == 2 {
+                cartoon_pixel(0, 0, 1, top, mid, bottom, row, &plain, &dark, limit_sq);
+                cartoon_pixel(1, 0, 1, top, mid, bottom, row, &plain, &dark, limit_sq);
+            } else {
+                // w == 1: the left and right taps are the pixel itself.
+                cartoon_pixel(0, 0, 0, top, mid, bottom, row, &plain, &dark, limit_sq);
             }
         }
     }
+}
+
+/// Posterize one pixel through `plain` or, when the Sobel window crosses the
+/// edge limit, through `dark`. `top`/`mid`/`bottom` are the luma rows around
+/// the pixel and `x0`/`x2` are its clamped neighbour columns.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn cartoon_pixel(
+    x: usize,
+    x0: usize,
+    x2: usize,
+    top: &[u8],
+    mid: &[u8],
+    bottom: &[u8],
+    row: &mut [u8],
+    plain: &[u8; 256],
+    dark: &[u8; 256],
+    limit_sq: i64,
+) {
+    // gx: right column minus left; gy: bottom row minus top, per Sobel.
+    let gx = (i32::from(top[x2]) + 2 * i32::from(mid[x2]) + i32::from(bottom[x2]))
+        - (i32::from(top[x0]) + 2 * i32::from(mid[x0]) + i32::from(bottom[x0]));
+    let gy = (i32::from(bottom[x0]) + 2 * i32::from(bottom[x]) + i32::from(bottom[x2]))
+        - (i32::from(top[x0]) + 2 * i32::from(top[x]) + i32::from(top[x2]));
+    let squared = i64::from(gx) * i64::from(gx) + i64::from(gy) * i64::from(gy);
+    let table = if squared >= limit_sq { dark } else { plain };
+    let base = x * BYTES_PER_PIXEL;
+    row[base] = table[usize::from(row[base])];
+    row[base + 1] = table[usize::from(row[base + 1])];
+    row[base + 2] = table[usize::from(row[base + 2])];
 }
 
 /// Map one channel to `levels` evenly spaced steps across `0..=255`.
@@ -1815,6 +1894,105 @@ mod tests {
             "interior kept"
         );
         assert_eq!(frame.pixel(0, 0), Some([0, 0, 0, 255]));
+    }
+
+    #[test]
+    fn cartoon_matches_the_slow_float_reference() {
+        // The reference is the original algorithm: a full-frame copy, a luma
+        // lookup per Sobel tap and an f64 sqrt for the magnitude. The rewrite
+        // must produce identical bytes, so a regression in the luma plane, the
+        // Sobel window, the edge decision or the posterize LUT is caught here.
+        fn slow(frame: &Frame, levels: i32, edge: i32, threshold: i32) -> Frame {
+            let width = frame.width;
+            let height = frame.height;
+            let stride = frame.stride;
+            let source = frame.data.clone();
+            let luma = |x: u32, y: u32| -> i32 {
+                let base = y as usize * stride + x as usize * BYTES_PER_PIXEL;
+                i32::from(rec709_luma(
+                    source[base],
+                    source[base + 1],
+                    source[base + 2],
+                ))
+            };
+            let mut out = frame.clone();
+            for y in 0..height {
+                let y0 = y.saturating_sub(1);
+                let y2 = (y + 1).min(height - 1);
+                let row = out.visible_row_mut(y);
+                for x in 0..width {
+                    let x0 = x.saturating_sub(1);
+                    let x2 = (x + 1).min(width - 1);
+                    let gx = (luma(x2, y0) + 2 * luma(x2, y) + luma(x2, y2))
+                        - (luma(x0, y0) + 2 * luma(x0, y) + luma(x0, y2));
+                    let gy = (luma(x0, y2) + 2 * luma(x, y2) + luma(x2, y2))
+                        - (luma(x0, y0) + 2 * luma(x, y0) + luma(x2, y0));
+                    let magnitude = ((gx * gx + gy * gy) as f64).sqrt();
+                    let normalized = (magnitude * 255.0 / 1442.5) as i32;
+                    let edge_hit = normalized >= threshold;
+                    let base = y as usize * stride + x as usize * BYTES_PER_PIXEL;
+                    let out_base = x as usize * BYTES_PER_PIXEL;
+                    for channel in 0..3 {
+                        let mut value = i32::from(posterize(source[base + channel], levels));
+                        if edge_hit {
+                            value = value * (100 - edge) / 100;
+                        }
+                        row[out_base + channel] = value.clamp(0, 255) as u8;
+                    }
+                }
+            }
+            out
+        }
+
+        let sizes = [
+            (1u32, 1u32),
+            (1, 5),
+            (5, 1),
+            (3, 2),
+            (13, 9),
+            (17, 6),
+            (32, 18),
+        ];
+        let controls = [
+            (6u8, 40u8, 60u8),
+            (2, 0, 0),
+            (64, 100, 255),
+            (5, 73, 30),
+            (3, 50, 120),
+        ];
+        for (i, &(width, height)) in sizes.iter().enumerate() {
+            // Alternate packed and padded rows so the padding check rides along.
+            let stride = width as usize * BYTES_PER_PIXEL + (i % 2) * 8;
+            let mut data = vec![0u8; stride * height as usize];
+            for y in 0..height as usize {
+                for x in 0..width as usize {
+                    let base = y * stride + x * BYTES_PER_PIXEL;
+                    data[base] = ((x * 37 + y * 11 + i * 7) % 256) as u8;
+                    data[base + 1] = ((x * 5 + y * 53 + i * 13) % 256) as u8;
+                    data[base + 2] = ((x * 91 + y * 3 + i * 29) % 256) as u8;
+                    data[base + 3] = 200 + ((x + y + i) % 55) as u8;
+                }
+                for pad in width as usize * BYTES_PER_PIXEL..stride {
+                    data[y * stride + pad] = 0xAB;
+                }
+            }
+            let original = Frame::from_rgba(width, height, stride, 0, data).unwrap();
+            for &(levels, edge, threshold) in &controls {
+                let cartoon = Cartoon::new(levels, edge, threshold);
+                let mut optimized = original.clone();
+                cartoon.apply(&mut optimized);
+                let reference = slow(
+                    &original,
+                    i32::from(cartoon.levels()),
+                    i32::from(cartoon.edge()),
+                    i32::from(cartoon.threshold()),
+                );
+                assert_eq!(
+                    optimized, reference,
+                    "{width}x{height} levels {levels} edge {edge} threshold {threshold}"
+                );
+            }
+        }
     }
 
     #[test]

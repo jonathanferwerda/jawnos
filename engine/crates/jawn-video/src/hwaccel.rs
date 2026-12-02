@@ -47,6 +47,16 @@ impl HwEncoder {
     pub const fn is_hardware(self) -> bool {
         !matches!(self, HwEncoder::Software)
     }
+
+    /// The name the status line and the startup log report.
+    pub const fn name(self) -> &'static str {
+        match self {
+            HwEncoder::Software => "software",
+            HwEncoder::Vaapi => "vaapi",
+            HwEncoder::Qsv => "qsv",
+            HwEncoder::Nvenc => "nvenc",
+        }
+    }
 }
 
 /// The environment variable that overrides detection.
@@ -190,14 +200,37 @@ fn selected_from(probe: HwEncoder, failed: bool) -> HwEncoder {
     }
 }
 
+/// The cached probe answer, written at most once per process.
+///
+/// Kept at module scope so [`current`] can read it without running the probe.
+static SELECTED: OnceLock<HwEncoder> = OnceLock::new();
+
 /// The encoder this process should use, probing once and caching the answer.
 ///
 /// The probe result is cached in the `OnceLock`; the runtime failure latch is
 /// re-read on every call, so a hardware failure after the probe still returns
-/// [`HwEncoder::Software`].
+/// [`HwEncoder::Software`]. The first call prints exactly one stderr line naming
+/// the probe result, so the supervisor log says whether hardware engaged.
 pub fn selected_encoder() -> HwEncoder {
-    static SELECTED: OnceLock<HwEncoder> = OnceLock::new();
-    selected_from(*SELECTED.get_or_init(detect), hardware_failed())
+    let probe = *SELECTED.get_or_init(|| {
+        let encoder = detect();
+        eprintln!("jawn-video: hwaccel={}", encoder.name());
+        encoder
+    });
+    selected_from(probe, hardware_failed())
+}
+
+/// The cached probe answer, without running a probe.
+///
+/// `None` until [`selected_encoder`] has been called at least once. The runtime
+/// failure latch is applied, so the name is the encoder actually in use.
+/// Callers that poll (the `status` action) must use this, never
+/// [`selected_encoder`].
+#[cfg_attr(not(feature = "serve"), allow(dead_code))]
+pub fn current() -> Option<HwEncoder> {
+    SELECTED
+        .get()
+        .map(|probe| selected_from(*probe, hardware_failed()))
 }
 
 /// True when the file decoder may ask ffmpeg for `-hwaccel auto`.
@@ -399,6 +432,18 @@ mod tests {
         assert!(HwEncoder::Vaapi.is_hardware());
         assert!(HwEncoder::Qsv.is_hardware());
         assert!(HwEncoder::Nvenc.is_hardware());
+    }
+
+    #[test]
+    fn every_encoder_has_the_name_the_status_line_reports() {
+        for (encoder, name) in [
+            (HwEncoder::Software, "software"),
+            (HwEncoder::Vaapi, "vaapi"),
+            (HwEncoder::Qsv, "qsv"),
+            (HwEncoder::Nvenc, "nvenc"),
+        ] {
+            assert_eq!(encoder.name(), name);
+        }
     }
 
     #[test]

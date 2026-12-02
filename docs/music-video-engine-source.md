@@ -454,6 +454,10 @@ audio PTS and seek. This slice proves AVI/MKV/MPG with sound, overlay-primary an
   gated on `music_video_engine_remote()` so the normal pump path (receiver filters) is unchanged.
 - **Stomp-box polish.** The always-on Enhance and Wipe-edge pedals light their LED, and the fields read as compact
   pedal controls, in both racks.
+- **Cartoonify is cheap enough for realtime (2026-12-02).** The effect builds one luma plane instead of eight luma
+  reads per pixel and dropped its float `sqrt`, about 8× faster; Music also decodes at `max_height` 720 when the rack
+  has no geometry, so the effects and the RGBA pipe run at the stream size. The engine's `status.hwaccel` says which
+  encoder was chosen. `docs/video-engine.md` §8 has the numbers.
 - **A pedal change no longer gaps the picture (2026-12-01).** The rack and the enhancement preset ride a `replan`
   control instead of a stop/start, so the engine rebuilds the filter chain on the same decoder and encoder. The
   client always names `inserts` and `geometry`, so turning everything off clears the old chain. A change that resizes

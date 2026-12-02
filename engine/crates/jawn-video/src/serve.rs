@@ -28,21 +28,21 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
+use crate::hwaccel;
 use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
 use crate::plan::{PlanProblem, PlanRepair};
 use crate::sink::{
     BroadcastFormat, BroadcastProfile, BroadcastSink, PngFileSink, PreviewSink, RecordSink, Sink,
-    StreamFormat,
-    StreamSink,
+    StreamFormat, StreamSink,
 };
 use crate::source::{FrameRate, Source, SourceError, SourceInfo, TestPatternSource};
-use crate::{
-    pts_ns_to_samples, record_codec_for_path, samples_to_pts_ns, FfmpegSource, Frame,
-    FrameContext, GeometryOp, GeometryPlan, Insert, Overlay, RecordConfig, ScaleMode, TimelineOp,
-    TimelinePlan, TimelineStage, VideoPlan, WipeDirection, DEFAULT_RECORD_CRF, MAX_RECORD_CRF,
-};
 #[cfg(feature = "gst")]
 use crate::GstSource;
+use crate::{
+    pts_ns_to_samples, record_codec_for_path, samples_to_pts_ns, FfmpegSource, Frame, FrameContext,
+    GeometryOp, GeometryPlan, Insert, Overlay, RecordConfig, ScaleMode, TimelineOp, TimelinePlan,
+    TimelineStage, VideoPlan, WipeDirection, DEFAULT_RECORD_CRF, MAX_RECORD_CRF,
+};
 
 /// Samples per second in the master clock when a `clock` command omits `rate`.
 const DEFAULT_MASTER_RATE: u32 = 48_000;
@@ -187,6 +187,12 @@ enum SourceSpec {
         height: u32,
         /// The forced frame rate.
         fps: FrameRate,
+        /// The plan's program-height cap, when one is in force. Kept for the
+        /// status line; the worker does not need it because `width`/`height`
+        /// already carry the capped shape.
+        max_height: Option<u32>,
+        /// True when ffmpeg must scale at decode to reach that shape.
+        scale: bool,
     },
     /// The GStreamer file source, only when the `gst` feature is on.
     #[cfg(feature = "gst")]
@@ -231,6 +237,16 @@ impl SourceSpec {
             #[cfg(feature = "gst")]
             SourceSpec::Gst { width, height, .. } => (*width, *height),
             SourceSpec::Test { width, height, .. } => (*width, *height),
+        }
+    }
+
+    /// The plan's program-height cap, when the source was decoded under one.
+    fn max_height(&self) -> Option<u32> {
+        match self {
+            SourceSpec::Ffmpeg { max_height, .. } => *max_height,
+            #[cfg(feature = "gst")]
+            SourceSpec::Gst { .. } => None,
+            SourceSpec::Test { .. } => None,
         }
     }
 
@@ -539,10 +555,6 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(plan) => plan,
         None => return error_line("video plan needs a \"plan\" object"),
     };
-    let source = match parse_source(plan) {
-        Ok(source) => source,
-        Err(message) => return error_line(message),
-    };
     let mut inserts = match parse_inserts(plan) {
         Ok(inserts) => inserts,
         Err(message) => return error_line(message),
@@ -553,6 +565,22 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
     };
     inserts.timeline = match parse_timeline(plan) {
         Ok(timeline) => timeline,
+        Err(message) => return error_line(message),
+    };
+    let max_height = match parse_max_height(plan) {
+        Ok(max_height) => max_height,
+        Err(message) => return error_line(message),
+    };
+    // Geometry wins over the cap: its coordinates are source pixels, and a
+    // size-changing op must keep working. A plan with any geometry never caps,
+    // even if a caller sent both.
+    let cap = if inserts.geometry.is_some() {
+        None
+    } else {
+        max_height
+    };
+    let source = match parse_source(plan, cap) {
+        Ok(source) => source,
         Err(message) => return error_line(message),
     };
     let sinks = match parse_sinks(plan) {
@@ -694,7 +722,7 @@ fn switch_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(source) if !source.is_null() => {}
         _ => return error_line("switch needs a \"source\" object naming what to show next"),
     }
-    let source = match parse_source(object) {
+    let source = match parse_source(object, None) {
         Ok(source) => source,
         Err(message) => return error_line(message),
     };
@@ -888,9 +916,7 @@ fn clock_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
 fn seek_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
     let master_sample = match optional_u64(object, "master_sample") {
         Ok(Some(sample)) => sample,
-        Ok(None) => {
-            return error_line("seek needs a non-negative integer \"master_sample\"")
-        }
+        Ok(None) => return error_line("seek needs a non-negative integer \"master_sample\""),
         Err(message) => return error_line(message),
     };
     let rate = match optional_u32(object, "rate") {
@@ -966,9 +992,10 @@ fn status_command(engine: &Engine) -> String {
         "rate": inner.rate,
     });
     let program = source.clone();
-    let transition = inner.transition.as_ref().map(|status| {
-        json!({ "kind": &status.kind, "remaining": status.remaining })
-    });
+    let transition = inner
+        .transition
+        .as_ref()
+        .map(|status| json!({ "kind": &status.kind, "remaining": status.remaining }));
     let overlay = inner.overlay.as_ref().map(|overlay| {
         json!({
             "width": overlay.width(),
@@ -980,6 +1007,10 @@ fn status_command(engine: &Engine) -> String {
     });
     let armed = engine.armed_record.is_some() && !running;
     let recording = record_status_json(&inner.record, armed);
+    // `current` reads the cache and never probes: the Music and Studio routes
+    // poll `status` often, and a probe forks ffmpeg.
+    let hwaccel = hwaccel_json(hwaccel::current());
+    let max_height = engine.source.as_ref().and_then(SourceSpec::max_height);
     json!({
         "ok": 1,
         "running": running,
@@ -995,9 +1026,23 @@ fn status_command(engine: &Engine) -> String {
         "clock": clock,
         "overlay": overlay,
         "recording": recording,
+        "hwaccel": hwaccel,
+        "max_height": max_height,
         "last_error": &inner.last_error,
     })
     .to_string()
+}
+
+/// The `hwaccel` status object: the cached decision, never a probe.
+///
+/// `None` means the stream encoder has not asked yet, so the status says
+/// `unprobed` rather than guessing. Once the probe has run, the name is the
+/// encoder in use (after any runtime hardware-failure latch).
+fn hwaccel_json(current: Option<crate::HwEncoder>) -> Value {
+    match current {
+        Some(encoder) => json!({ "encoder": encoder.name(), "probed": true }),
+        None => json!({ "encoder": "unprobed", "probed": false }),
+    }
 }
 
 /// `{"cmd":"video","action":"broadcast_quality","q":N,"height":H}` (or a
@@ -1231,9 +1276,7 @@ fn parse_record_request(object: &Map<String, Value>) -> Result<RecordRequest, St
         Some(path) if !path.is_empty() => PathBuf::from(path),
         Some(_) => return Err("record \"path\" must not be empty".to_string()),
         None => {
-            return Err(
-                "record needs an absolute \"path\" ending .webm, .mp4 or .mov".to_string(),
-            )
+            return Err("record needs an absolute \"path\" ending .webm, .mp4 or .mov".to_string())
         }
     };
     record_codec_for_path(&path).map_err(|error| error.to_string())?;
@@ -1255,11 +1298,7 @@ fn parse_record_request(object: &Map<String, Value>) -> Result<RecordRequest, St
     let crf = match optional_u32(object, "crf")? {
         None => DEFAULT_RECORD_CRF,
         Some(crf) if crf <= u32::from(MAX_RECORD_CRF) => crf as u8,
-        Some(_) => {
-            return Err(format!(
-                "record crf must be between 0 and {MAX_RECORD_CRF}"
-            ))
-        }
+        Some(_) => return Err(format!("record crf must be between 0 and {MAX_RECORD_CRF}")),
     };
     Ok(RecordRequest { path, crf })
 }
@@ -1324,7 +1363,9 @@ fn handle_param(engine: &mut Engine, object: &Map<String, Value>) -> String {
         _ => return error_line("param needs a \"name\" like \"brightness.level\""),
     };
     let Some((effect, control)) = name.rsplit_once('.') else {
-        return error_line("param name must be \"<effect>.<control>\", for example \"brightness.level\"");
+        return error_line(
+            "param name must be \"<effect>.<control>\", for example \"brightness.level\"",
+        );
     };
     let value = match object.get("value") {
         Some(value) => value,
@@ -1388,7 +1429,11 @@ fn handle_param(engine: &mut Engine, object: &Map<String, Value>) -> String {
 // --- parsing the wire form --------------------------------------------------
 
 /// Parse the `source` object, probing a file source for any missing shape.
-fn parse_source(plan: &Map<String, Value>) -> Result<SourceSpec, String> {
+///
+/// `max_height` is the plan's program cap, already ignored when the plan has
+/// geometry. It applies to the ffmpeg file source only: that is the source
+/// whose decode pipeline can scale before the RGBA pipe.
+fn parse_source(plan: &Map<String, Value>, max_height: Option<u32>) -> Result<SourceSpec, String> {
     let source = plan
         .get("source")
         .and_then(Value::as_object)
@@ -1413,7 +1458,7 @@ fn parse_source(plan: &Map<String, Value>) -> Result<SourceSpec, String> {
                 frames,
             })
         }
-        "ffmpeg" => resolve_ffmpeg(source),
+        "ffmpeg" => resolve_ffmpeg(source, max_height),
         "gst" => resolve_gst(source),
         other => Err(format!(
             "unknown source kind {other:?}; expected \"ffmpeg\", \"gst\" or \"test\""
@@ -1422,8 +1467,29 @@ fn parse_source(plan: &Map<String, Value>) -> Result<SourceSpec, String> {
 }
 
 /// Resolve an ffmpeg source, probing only the fields the caller left out.
-fn resolve_ffmpeg(source: &Map<String, Value>) -> Result<SourceSpec, String> {
+///
+/// A `max_height` cap always costs one probe, because the file's own shape is
+/// what the aspect-preserving target is computed from.
+fn resolve_ffmpeg(
+    source: &Map<String, Value>,
+    max_height: Option<u32>,
+) -> Result<SourceSpec, String> {
     let path = required_path(source)?;
+    if let Some(max_height) = max_height {
+        let info = FfmpegSource::probe(&path).map_err(|error| error.to_string())?;
+        let fps = optional_fps(source)?.unwrap_or(info.fps);
+        let (width, height) = capped_dimensions(info.width, info.height, max_height);
+        validate_dimensions(width, height)?;
+        let scale = (width, height) != (info.width, info.height);
+        return Ok(SourceSpec::Ffmpeg {
+            path,
+            width,
+            height,
+            fps,
+            max_height: Some(max_height),
+            scale,
+        });
+    }
     let (width, height, fps) = resolve_shape(
         optional_u32(source, "width")?,
         optional_u32(source, "height")?,
@@ -1436,7 +1502,20 @@ fn resolve_ffmpeg(source: &Map<String, Value>) -> Result<SourceSpec, String> {
         width,
         height,
         fps,
+        max_height: None,
+        scale: false,
     })
+}
+
+/// The plan's optional program-height cap.
+///
+/// Zero is refused rather than ignored: a caller that meant "no cap" leaves
+/// the field out.
+fn parse_max_height(plan: &Map<String, Value>) -> Result<Option<u32>, String> {
+    match optional_u32(plan, "max_height")? {
+        Some(0) => Err("\"max_height\" must be a positive integer".to_string()),
+        cap => Ok(cap),
+    }
 }
 
 /// Resolve a GStreamer source, or explain the missing feature.
@@ -1461,8 +1540,10 @@ fn resolve_gst(source: &Map<String, Value>) -> Result<SourceSpec, String> {
 /// Resolve a GStreamer source when the feature is off.
 #[cfg(not(feature = "gst"))]
 fn resolve_gst(_source: &Map<String, Value>) -> Result<SourceSpec, String> {
-    Err("the \"gst\" source needs this engine built with the gst feature; use \"ffmpeg\" instead"
-        .to_string())
+    Err(
+        "the \"gst\" source needs this engine built with the gst feature; use \"ffmpeg\" instead"
+            .to_string(),
+    )
 }
 
 /// Fill any missing shape from one probe of the file.
@@ -1493,9 +1574,7 @@ fn parse_inserts(plan: &Map<String, Value>) -> Result<VideoPlan, String> {
     let Some(value) = plan.get("inserts") else {
         return Ok(VideoPlan::new());
     };
-    let array = value
-        .as_array()
-        .ok_or("\"inserts\" must be an array")?;
+    let array = value.as_array().ok_or("\"inserts\" must be an array")?;
     let mut inserts = Vec::with_capacity(array.len());
     for item in array {
         let object = item.as_object().ok_or("each insert must be an object")?;
@@ -1530,9 +1609,7 @@ fn parse_geometry(plan: &Map<String, Value>) -> Result<Option<GeometryPlan>, Str
     if value.is_null() {
         return Ok(None);
     }
-    let object = value
-        .as_object()
-        .ok_or("\"geometry\" must be an object")?;
+    let object = value.as_object().ok_or("\"geometry\" must be an object")?;
     let array = object
         .get("ops")
         .and_then(Value::as_array)
@@ -1543,7 +1620,9 @@ fn parse_geometry(plan: &Map<String, Value>) -> Result<Option<GeometryPlan>, Str
 
     let mut ops = Vec::with_capacity(array.len());
     for item in array {
-        let object = item.as_object().ok_or("each geometry op must be an object")?;
+        let object = item
+            .as_object()
+            .ok_or("each geometry op must be an object")?;
         let name = object
             .get("name")
             .and_then(Value::as_str)
@@ -1603,9 +1682,7 @@ fn parse_timeline(plan: &Map<String, Value>) -> Result<Option<TimelinePlan>, Str
     if value.is_null() {
         return Ok(None);
     }
-    let object = value
-        .as_object()
-        .ok_or("\"timeline\" must be an object")?;
+    let object = value.as_object().ok_or("\"timeline\" must be an object")?;
     let array = object
         .get("ops")
         .and_then(Value::as_array)
@@ -1616,7 +1693,9 @@ fn parse_timeline(plan: &Map<String, Value>) -> Result<Option<TimelinePlan>, Str
 
     let mut ops = Vec::with_capacity(array.len());
     for item in array {
-        let object = item.as_object().ok_or("each timeline op must be an object")?;
+        let object = item
+            .as_object()
+            .ok_or("each timeline op must be an object")?;
         let name = object
             .get("name")
             .and_then(Value::as_str)
@@ -1651,11 +1730,7 @@ fn parse_timeline(plan: &Map<String, Value>) -> Result<Option<TimelinePlan>, Str
     Ok(Some(TimelinePlan { ops }))
 }
 
-fn control_i64(
-    controls: &Map<String, Value>,
-    key: &str,
-    default: i64,
-) -> Result<i64, String> {
+fn control_i64(controls: &Map<String, Value>, key: &str, default: i64) -> Result<i64, String> {
     match controls.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(value) => value_to_i64(value).map_err(|_| format!("{key} must be a number")),
@@ -1684,7 +1759,9 @@ fn parse_wipe_direction(controls: &Map<String, Value>) -> Result<WipeDirection, 
     match controls.get("direction") {
         None | Some(Value::Null) => Ok(WipeDirection::Left),
         Some(Value::String(name)) => WipeDirection::from_wire(name).ok_or_else(|| {
-            format!("unknown wipe direction {name:?}; expected \"left\", \"right\", \"up\" or \"down\"")
+            format!(
+                "unknown wipe direction {name:?}; expected \"left\", \"right\", \"up\" or \"down\""
+            )
         }),
         Some(value) => {
             let number = value_to_i64(value)?;
@@ -1839,9 +1916,7 @@ fn parse_transition(object: &Map<String, Value>) -> Result<SwitchTransition, Str
     let kind = match transition.get("kind").and_then(Value::as_str) {
         None => TransitionKind::Cut,
         Some(name) => TransitionKind::from_wire(name).ok_or_else(|| {
-            format!(
-                "unknown transition kind {name:?}; expected \"cut\", \"fade\" or \"wipe\""
-            )
+            format!("unknown transition kind {name:?}; expected \"cut\", \"fade\" or \"wipe\"")
         })?,
     };
     Ok(SwitchTransition {
@@ -2112,9 +2187,18 @@ fn build_source(spec: &SourceSpec) -> Result<Box<dyn Source>, String> {
             width,
             height,
             fps,
-        } => FfmpegSource::new(path, *width, *height, *fps)
-            .map(|source| Box::new(source) as Box<dyn Source>)
-            .map_err(|error| error.to_string()),
+            scale,
+            ..
+        } => {
+            let built = if *scale {
+                FfmpegSource::scaled(path, *width, *height, *fps)
+            } else {
+                FfmpegSource::new(path, *width, *height, *fps)
+            };
+            built
+                .map(|source| Box::new(source) as Box<dyn Source>)
+                .map_err(|error| error.to_string())
+        }
         #[cfg(feature = "gst")]
         SourceSpec::Gst {
             path,
@@ -2136,6 +2220,21 @@ fn build_gst_source(
     GstSource::new(path, width, height, fps)
         .map(|source| Box::new(source) as Box<dyn Source>)
         .map_err(|error| error.to_string())
+}
+
+/// The even, aspect-preserving size a `max_height` cap produces.
+///
+/// The height is the cap rounded down to an even number; the width follows the
+/// source aspect, rounded to the nearest even number, so the encoder's yuv420p
+/// never sees an odd dimension. A source already at or below the cap is left
+/// alone: the cap never upscales a small file.
+fn capped_dimensions(width: u32, height: u32, max_height: u32) -> (u32, u32) {
+    let cap = (max_height & !1).max(2);
+    if height <= cap {
+        return (width, height);
+    }
+    let scaled = ((width as u64 * cap as u64 + height as u64 / 2) / height as u64) as u32;
+    ((scaled & !1).max(2), cap)
 }
 
 /// The size the stream sink binds at: the geometry chain's output when a plan
@@ -2309,9 +2408,7 @@ fn backward_seek(prev: u64, master: u64, rate: u32, frame_samples: u64) -> Optio
         return None;
     }
     let behind = prev - master;
-    let threshold = frame_samples
-        .saturating_mul(2)
-        .max(u64::from(rate) / 4);
+    let threshold = frame_samples.saturating_mul(2).max(u64::from(rate) / 4);
     if behind > threshold {
         Some(samples_to_pts_ns(master, rate))
     } else {
@@ -2414,9 +2511,8 @@ fn restart_source(
                 return RestartResult::Ready(fresh);
             }
             Err(build_error) => {
-                last_failure = format!(
-                    "source error: {error}; rebuilding the decoder failed: {build_error}"
-                );
+                last_failure =
+                    format!("source error: {error}; rebuilding the decoder failed: {build_error}");
                 let mut inner = lock(shared);
                 inner.last_error = Some(last_failure.clone());
                 drop(inner);
@@ -2751,9 +2847,8 @@ fn run_worker(
                     let mut inner = lock(&shared);
                     inner.sink_status = new_status;
                     // A new plan starts a new timeline run.
-                    timeline = TimelineStage::new(
-                        inner.video_plan.timeline.clone().unwrap_or_default(),
-                    );
+                    timeline =
+                        TimelineStage::new(inner.video_plan.timeline.clone().unwrap_or_default());
                     geometry = inner.video_plan.geometry.clone();
                     seen_sinks = sink_generation;
                     drop(inner);
@@ -2779,9 +2874,7 @@ fn run_worker(
             match build_source(&request.source) {
                 Ok(target) => {
                     let name = request.source.display_name().to_string();
-                    let transition = request
-                        .transition
-                        .resolve(&mixer.program_info().fps);
+                    let transition = request.transition.resolve(&mixer.program_info().fps);
                     // This is now the program the worker should keep alive if
                     // its decoder fails, whether the change is a cut or a blend.
                     current_spec = Some(request.source.clone());
@@ -2910,10 +3003,7 @@ fn run_worker(
                         frame,
                         program_changed: false,
                     });
-                    if !sleep_until(
-                        Instant::now() + Duration::from_millis(2),
-                        &stop,
-                    ) {
+                    if !sleep_until(Instant::now() + Duration::from_millis(2), &stop) {
                         break;
                     }
                     continue;
@@ -3138,7 +3228,10 @@ mod tests {
         let planned = reply(&handle_line(&mut engine, &plan));
         assert_eq!(planned["ok"], 1, "plan reply: {planned}");
 
-        let started = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#));
+        let started = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"start"}"#,
+        ));
         assert_eq!(started["ok"], 1, "start reply: {started}");
 
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -3156,7 +3249,10 @@ mod tests {
         }
         assert!(frames >= 2, "the worker wrote {frames} frame(s)");
 
-        let stopped = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"stop"}"#));
+        let stopped = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"stop"}"#,
+        ));
         assert_eq!(stopped["ok"], 1);
         assert_eq!(stopped["running"], false);
 
@@ -3231,10 +3327,7 @@ mod tests {
             r#"{"cmd":"param","target":"video","name":"nope.level","value":1}"#,
         ));
         assert_eq!(missing["ok"], 0);
-        assert!(missing["error"]
-            .as_str()
-            .unwrap_or("")
-            .contains("nope"));
+        assert!(missing["error"].as_str().unwrap_or("").contains("nope"));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -3259,6 +3352,184 @@ mod tests {
         assert_eq!(value["dropped"][0]["name"], "not_an_effect");
         assert_eq!(value["clamped"][0]["control"], "radius");
         assert_eq!(value["clamped"][0]["to"], 64);
+    }
+
+    #[test]
+    fn a_plan_refuses_a_zero_max_height() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 4, "height": 4, "fps": 30, "frames": 1},
+                "max_height": 0
+            }
+        })
+        .to_string();
+        let refused = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(refused["ok"], 0, "zero cap: {refused}");
+        assert!(refused["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("max_height"));
+    }
+
+    #[test]
+    fn a_max_height_cap_preserves_the_aspect_and_stays_even() {
+        // 1080p at a 720 cap is the Music case.
+        assert_eq!(capped_dimensions(1920, 1080, 720), (1280, 720));
+        // A source already at the cap, or below it, is never upscaled.
+        assert_eq!(capped_dimensions(1280, 720, 720), (1280, 720));
+        assert_eq!(capped_dimensions(640, 480, 720), (640, 480));
+        // Odd inputs are rounded to even dimensions on both axes.
+        let (width, height) = capped_dimensions(1919, 1079, 721);
+        assert_eq!((width % 2, height % 2), (0, 0));
+        assert_eq!(height, 720);
+    }
+
+    /// An mp4 fixture of `size` at 30 fps, written by ffmpeg itself.
+    fn make_clip(dir: &Path, name: &str, size: &str) -> PathBuf {
+        let clip = dir.join(name);
+        let status = std::process::Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("testsrc=size={size}:rate=30:duration=0.5"),
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&clip)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("run ffmpeg to build the fixture");
+        assert!(status.success(), "ffmpeg could not build the fixture");
+        clip
+    }
+
+    #[test]
+    fn a_plan_with_max_height_decodes_and_binds_at_the_cap() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let dir = temp_dir("cap-plan");
+        let clip = make_clip(&dir, "cap.mp4", "16x16");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "ffmpeg", "path": clip.to_string_lossy(), "fps": 30},
+                "max_height": 8,
+                "sinks": []
+            }
+        })
+        .to_string();
+        let planned = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(planned["ok"], 1, "plan reply: {planned}");
+
+        match &engine.source {
+            Some(SourceSpec::Ffmpeg {
+                width,
+                height,
+                max_height,
+                scale,
+                ..
+            }) => {
+                assert_eq!((*width, *height), (8, 8), "the cap shapes the decode");
+                assert_eq!(*max_height, Some(8));
+                assert!(*scale, "ffmpeg must scale the taller source at decode");
+            }
+            other => panic!("expected an ffmpeg source, got {other:?}"),
+        }
+
+        // The sink binds at the program shape, which is now the capped one.
+        let (width, height) = engine.source.as_ref().expect("a source").dimensions();
+        assert_eq!(sink_dimensions(None, &test_info(width, height)), (8, 8));
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["max_height"], 8, "status names the cap in force");
+        assert!(
+            status["hwaccel"].is_object(),
+            "status carries the hwaccel object"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plan_with_geometry_ignores_the_max_height_cap() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg is not installed");
+            return;
+        }
+        let dir = temp_dir("cap-geometry");
+        let clip = make_clip(&dir, "geom.mp4", "16x16");
+        let mut engine = Engine::new();
+        // A full-frame crop only validates against the uncapped source: if the
+        // cap had been applied first, the picture would be 8x8 and the plan
+        // would be refused.
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "ffmpeg", "path": clip.to_string_lossy(), "fps": 30},
+                "max_height": 8,
+                "geometry": {"ops": [
+                    {"name": "crop", "controls": {"x": 0, "y": 0, "width": 16, "height": 16}}
+                ]},
+                "sinks": []
+            }
+        })
+        .to_string();
+        let planned = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(planned["ok"], 1, "geometry wins: {planned}");
+        assert_eq!(planned["geometry"], json!(["crop"]));
+
+        match &engine.source {
+            Some(SourceSpec::Ffmpeg {
+                width,
+                height,
+                max_height,
+                scale,
+                ..
+            }) => {
+                assert_eq!((*width, *height), (16, 16), "the source keeps its own size");
+                assert_eq!(*max_height, None, "the cap is not in force");
+                assert!(!*scale, "no decode scale is added");
+            }
+            other => panic!("expected an ffmpeg source, got {other:?}"),
+        }
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert!(status["max_height"].is_null(), "status names no cap");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unprobed_hwaccel_status_names_no_encoder() {
+        // The Music and Studio routes poll status often, so the shape when the
+        // cache is empty must not force a probe: it says `unprobed`.
+        assert_eq!(
+            hwaccel_json(None),
+            json!({"encoder": "unprobed", "probed": false})
+        );
+        assert_eq!(
+            hwaccel_json(Some(crate::HwEncoder::Vaapi)),
+            json!({"encoder": "vaapi", "probed": true})
+        );
+        assert_eq!(
+            hwaccel_json(Some(crate::HwEncoder::Software)),
+            json!({"encoder": "software", "probed": true})
+        );
     }
 
     #[test]
@@ -3353,7 +3624,6 @@ mod tests {
             "error explains the size: {error}"
         );
     }
-
 
     #[test]
     fn a_replan_needs_a_loaded_plan() {
@@ -3632,7 +3902,10 @@ mod tests {
         assert_eq!(planned["ok"], 1, "plan reply: {planned}");
         assert_eq!(planned["geometry"], json!(["crop", "scale"]));
 
-        let started = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#));
+        let started = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"start"}"#,
+        ));
         assert_eq!(started["ok"], 1, "start reply: {started}");
 
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -3649,7 +3922,10 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         assert!(frames >= 3, "the worker wrote {frames} frame(s)");
-        let stopped = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"stop"}"#));
+        let stopped = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"stop"}"#,
+        ));
         assert_eq!(stopped["ok"], 1);
 
         let mut pngs = 0;
@@ -3779,10 +4055,7 @@ mod tests {
             r#"{"cmd":"video","action":"switch","source":{"kind":"test"}}"#,
         ));
         assert_eq!(value["ok"], 0);
-        assert!(value["error"]
-            .as_str()
-            .unwrap_or("")
-            .contains("plan first"));
+        assert!(value["error"].as_str().unwrap_or("").contains("plan first"));
     }
 
     #[test]
@@ -3800,10 +4073,7 @@ mod tests {
             r#"{"cmd":"video","action":"switch"}"#,
         ));
         assert_eq!(value["ok"], 0);
-        assert!(value["error"]
-            .as_str()
-            .unwrap_or("")
-            .contains("source"));
+        assert!(value["error"].as_str().unwrap_or("").contains("source"));
     }
 
     #[test]
@@ -3857,7 +4127,10 @@ mod tests {
         .to_string();
         assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
         assert_eq!(
-            reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#))["ok"],
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"start"}"#
+            ))["ok"],
             1
         );
 
@@ -3919,7 +4192,10 @@ mod tests {
             &mut engine,
             r#"{"cmd":"video","action":"status"}"#,
         ));
-        assert_eq!(status["running"], true, "the failed switch did not stop the run");
+        assert_eq!(
+            status["running"], true,
+            "the failed switch did not stop the run"
+        );
 
         let stopped = reply(&handle_line(
             &mut engine,
@@ -3944,7 +4220,10 @@ mod tests {
         .to_string();
         assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
         assert_eq!(
-            reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#))["ok"],
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"start"}"#
+            ))["ok"],
             1
         );
 
@@ -4091,10 +4370,7 @@ mod tests {
             let replied = reply(&handle_line(&mut engine, &command.to_string()));
             assert_eq!(replied["ok"], 0, "{label}: {replied}");
             assert!(
-                replied["error"]
-                    .as_str()
-                    .unwrap_or("")
-                    .contains("overlay"),
+                replied["error"].as_str().unwrap_or("").contains("overlay"),
                 "{label} names the stage: {replied}"
             );
             let status = reply(&handle_line(
@@ -4142,7 +4418,10 @@ mod tests {
         })
         .to_string();
         assert_eq!(reply(&handle_line(&mut engine, &set))["ok"], 1);
-        let started = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#));
+        let started = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"start"}"#,
+        ));
         assert_eq!(started["ok"], 1, "start reply: {started}");
 
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -4159,8 +4438,8 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         let port = port.expect("the preview sink published its port");
-        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-            .expect("connect to the preview sink");
+        let mut stream =
+            TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("connect to the preview sink");
         stream
             .set_read_timeout(Some(Duration::from_secs(2)))
             .expect("set a read timeout");
@@ -4193,7 +4472,10 @@ mod tests {
         }
         assert!(saw_composite, "no preview frame carried the overlay");
 
-        let stopped = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"stop"}"#));
+        let stopped = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"stop"}"#,
+        ));
         assert_eq!(stopped["ok"], 1);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -4217,8 +4499,7 @@ mod tests {
         ];
         for (name, q, height) in tiers {
             let plan = json!({"sinks": [{"kind": "broadcast", "profile": name}]});
-            let specs =
-                parse_sinks(plan.as_object().expect("an object")).expect("a named tier");
+            let specs = parse_sinks(plan.as_object().expect("an object")).expect("a named tier");
             match &specs[0] {
                 SinkSpec::Broadcast { profile, .. } => {
                     assert_eq!(profile.q, q, "{name} q");
@@ -4313,12 +4594,10 @@ mod tests {
             r#"{"cmd":"video","action":"broadcast_quality","q":10,"height":720}"#,
         ));
         assert_eq!(refused["ok"], 0);
-        assert!(
-            refused["error"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("no broadcast sink")
-        );
+        assert!(refused["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("no broadcast sink"));
     }
 
     #[test]
@@ -4491,7 +4770,9 @@ mod tests {
             let inner = lock(&engine.shared);
             assert_eq!(inner.master_sample, Some(96000));
             assert_eq!(inner.rate, 48000);
-            let request = inner.seek_request.expect("the seek is queued for the worker");
+            let request = inner
+                .seek_request
+                .expect("the seek is queued for the worker");
             assert_eq!(request.master_sample, 96000);
             assert_eq!(request.rate, 48000);
         }
@@ -4535,7 +4816,10 @@ mod tests {
             r#"{"cmd":"video","action":"seek","master_sample":96000,"rate":48000}"#,
         ));
         assert_eq!(seek["ok"], 1);
-        let started = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#));
+        let started = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"start"}"#,
+        ));
         assert_eq!(started["ok"], 1, "start reply: {started}");
 
         // The worker takes the request at the top of its first loop, before it
@@ -4561,7 +4845,10 @@ mod tests {
         assert_eq!(status["clock"]["mode"], "master");
         assert_eq!(status["clock"]["master_sample"], 96000);
 
-        let stopped = reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"stop"}"#));
+        let stopped = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"stop"}"#,
+        ));
         assert_eq!(stopped["ok"], 1);
 
         // A seek sent while stopped is stored for the next start too.
@@ -4592,7 +4879,9 @@ mod tests {
         assert_eq!(status[0].name, "broadcast");
         assert_eq!(status[0].format.as_deref(), Some("jvid"));
         assert_eq!(status[0].profile, Some(BroadcastProfile::default()));
-        let port = status[0].port.expect("the broadcast reports its bound port");
+        let port = status[0]
+            .port
+            .expect("the broadcast reports its bound port");
         assert!(port > 0, "port 0 is answered with a real port");
         sinks[0].finish().expect("finish");
     }
@@ -4808,7 +5097,10 @@ mod tests {
         assert_eq!(armed["armed"], true, "arm reply: {armed}");
 
         assert_eq!(
-            reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#))["ok"],
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"start"}"#
+            ))["ok"],
             1
         );
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -4829,7 +5121,10 @@ mod tests {
         assert!(recorded >= 2, "the recorder wrote {recorded} frame(s)");
 
         assert_eq!(
-            reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"stop"}"#))["ok"],
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"stop"}"#
+            ))["ok"],
             1
         );
         let status = reply(&handle_line(
@@ -4863,7 +5158,10 @@ mod tests {
         .to_string();
         assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
         assert_eq!(
-            reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"start"}"#))["ok"],
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"start"}"#
+            ))["ok"],
             1
         );
 
@@ -4907,7 +5205,10 @@ mod tests {
         assert!(off["recording"]["error"].is_null());
 
         assert_eq!(
-            reply(&handle_line(&mut engine, r#"{"cmd":"video","action":"stop"}"#))["ok"],
+            reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"stop"}"#
+            ))["ok"],
             1
         );
         let metadata = fs::metadata(&path).expect("the recording exists");

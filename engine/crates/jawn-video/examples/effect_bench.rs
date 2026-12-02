@@ -14,7 +14,7 @@
 use std::fs;
 use std::time::Instant;
 
-use jawn_video::{Brightness, Frame, Grayscale, Mirror, Pipeline};
+use jawn_video::{Brightness, Cartoon, Frame, Grayscale, Mirror, Pipeline};
 
 fn fill(frame: &mut Frame) {
     let width = frame.width();
@@ -54,6 +54,9 @@ fn pipeline(chain: &str) -> Pipeline {
         }
         "brightness" => {
             pipeline.push(Brightness::new(12));
+        }
+        "cartoon" => {
+            pipeline.push(Cartoon::default());
         }
         _ => {
             pipeline
@@ -95,13 +98,11 @@ fn main() {
     println!("run\tresolution\tchain\tframes\tms_per_frame\tp50_ms\tp95_ms\tfps\tchecksum");
     let start_rss = rss_kb();
 
-    for (width, height, name) in [
-        (1280u32, 720u32, "720p"),
-        (1920u32, 1080u32, "1080p"),
-    ] {
+    for (width, height, name) in [(1280u32, 720u32, "720p"), (1920u32, 1080u32, "1080p")] {
         run(&format!("{name}-gray"), width, height, 300, "grayscale");
         run(&format!("{name}-mirror"), width, height, 300, "mirror");
         run(&format!("{name}-bright"), width, height, 300, "brightness");
+        run(&format!("{name}-cartoon"), width, height, 300, "cartoon");
         run(&format!("{name}-chain3"), width, height, 600, "chain3");
     }
 
@@ -112,8 +113,6 @@ fn main() {
     let after = rss_kb();
 
     if let (Some(start), Some(before), Some(after)) = (start_rss, before, after) {
-        println!(
-            "rss_kb_start\t{start}\nrss_kb_before_long\t{before}\nrss_kb_after_long\t{after}"
-        );
+        println!("rss_kb_start\t{start}\nrss_kb_before_long\t{before}\nrss_kb_after_long\t{after}");
     }
 }
