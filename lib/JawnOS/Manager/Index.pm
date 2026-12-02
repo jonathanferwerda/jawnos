@@ -645,6 +645,7 @@ our %SUB = (
 	'thumb_generation_slot'                  => 'JawnOS/Manager/Part03.pm',
 	'thumb_placeholder'                      => 'JawnOS/Manager/Part03.pm',
 	'thumbnail_creator'                      => 'JawnOS/Manager/Part13.pm',
+	'image_magick_command'                   => 'JawnOS/Manager/Part13.pm',
 	'thumbs_bundle_one'                      => 'JawnOS/Manager/Part02.pm',
 	'thumbs_bundle_type'                     => 'JawnOS/Manager/Part02.pm',
 	'ticket_blacklist'                       => 'JawnOS/Manager/Part12.pm',

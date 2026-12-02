@@ -247,6 +247,7 @@ sub qrcode_generator;
 sub qrcode_updater;
 sub random_word_grabber;
 sub thumbnail_creator;
+sub image_magick_command;
 sub sealed_file_bytes;
 sub travel_map_record;
 sub map_legend_metres;

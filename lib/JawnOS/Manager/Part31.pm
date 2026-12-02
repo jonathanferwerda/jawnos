@@ -533,7 +533,7 @@ sub mms_part_prepare($path, $mime) {
 	`mkdir -p "$dir"` unless -e $dir;
 	my $out = $dir . '/' . &subs::random_string_creator(8) . '-mms.jpg';
 	my $converted = &subs::image_bridge_convert($path, $out, max_width => 1280, max_height => 960, quality => 82, auto_orient => 1);
-	my $rc = defined $converted ? 0 : system('magick', $path, '-auto-orient', '-strip', '-resize', '1280x960>', '-quality', '82', $out);
+	my $rc = defined $converted ? 0 : system(&image_magick_command(), $path, '-auto-orient', '-strip', '-resize', '1280x960>', '-quality', '82', $out);
 	return (($rc == 0 && -e $out && (-s $out) > 0) ? ($out, 'image/jpeg') : ($path, $mime));
 }
 
@@ -603,7 +603,7 @@ sub mms_attachment_store {
 				# thumb file the row carries instead of writing frames over it.
 				eval {
 					local $SIG{'__WARN__'} = sub { };
-					system('magick', $file . '[0]', '-auto-orient', '-strip', '-resize', '320x320>', '-quality', '82', $thumb_path);
+					system(&image_magick_command(), $file . '[0]', '-auto-orient', '-strip', '-resize', '320x320>', '-quality', '82', $thumb_path);
 				};
 				unlink $thumb_path unless -e $thumb_path && (-s $thumb_path) > 0;
 			}
