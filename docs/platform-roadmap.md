@@ -6,9 +6,10 @@ Linux**: every seam exists and the probe asks it (v0.1.2584). Windows now comes 
 Windows runner, no-fork servers and named jobs, the `Process` backend, cold-start DB/cert bootstrap
 and a trivially easy clean install have landed and been exercised on VM200; restart from the app
 and the CLI is verified (four consecutive restarts, v0.1.2676), and the Windows installer bundle is
-built and verified on VM200 (v0.1.2695). P3 remains in progress for the single signed Setup.exe,
-the reproducible runtime build, the Qt shell/tray and the remaining platform bodies. P2 (macOS) is
-deferred until a Mac or a macOS CI runner exists. Runbook and acceptance checklist: `docs/platform-p0.md`.
+built and verified on VM200 (v0.1.2695). P3 remains in progress for the single signed Setup.exe
+(an MSI is built and under bug-test; see P3), the reproducible runtime build, the Qt shell/tray and
+the remaining platform bodies. P2 (macOS) is deferred until a Mac or a macOS CI runner exists.
+Runbook and acceptance checklist: `docs/platform-p0.md`.
 **Related:** `desktop/README.md` (the Qt shell and today's supervisor), `docs/docker.md` (the
 headless server), `docs/migration-roadmap.md` (the Go path, the alternative endgame),
 `docs/infrastructure-roadmap.md` (where containers still belong).
@@ -43,7 +44,7 @@ Accepted 2026-11-08, unless marked otherwise.
 | D1 | Windows and macOS are **full house machines** (`device=computer`) | **accepted** | Feature parity with the Linux desktop, not a remote client. |
 | D2 | The server is **local** to the shell, on the same loopback | **accepted** | No remote server and no container/VM boundary in the desktop build. |
 | D3 | macOS is **native**: a notarized `.app` with a bundled relocatable Perl 5.40 | **accepted** | POSIX means `fork`, threads, signals, PTY and UNIX sockets keep working. |
-| D4 | Windows is **pure native**: a signed per-user `Setup.exe` (Inno Setup 6) over a bundled Perl runtime | **accepted 2026-11-11** | No WSL and no Docker dependency. Direct distribution (D9) does not need MSI; a signed MSI is a P4/P5 option if managed deployment appears, and MSIX is rejected because package identity fights the in-tree update and the LAN/firewall model. This is the largest risk; see §6.1 and §10. |
+| D4 | Windows is **pure native**: a signed per-user `Setup.exe` (Inno Setup 6) over a bundled Perl runtime | **accepted 2026-11-11** | No WSL and no Docker dependency. Direct distribution (D9) does not need MSI. An MSI is built and under bug-test: the owner reports it installs and mints a ticket, but it is not the published artifact and was not found in the build tree on 2026-12-02. `Setup.exe` stays the release path until the MSI passes; a signed MSI then remains a P4/P5 option for managed deployment. MSIX is rejected because package identity fights the in-tree update and the LAN/firewall model. This is the largest risk; see §6.1 and §10. |
 | D5 | Ports are a **bounded range**: fixed base plus offsets, plus a configured tunnel range | **accepted** | Replaces the random `50000–65000` tunnel pool. |
 | D6 | Docker remains the **headless server** deployment only | **accepted** | `docs/docker.md`; not the desktop. |
 | D7 | Qt WebEngine stays the only UI engine | **accepted** | Already true; no GTK/WebKitGTK fallback. |
@@ -248,7 +249,7 @@ container. Keep them:
 
 | Capability | Linux today | macOS target | Windows target | Priority |
 |---|---|---|---|---|
-| Qt app shell, tray/menu bar, autostart | yes | native `.app` | native MSI/MSIX | Must |
+| Qt app shell, tray/menu bar, autostart | yes | native `.app` | native `Setup.exe` (MSI later) | Must |
 | Web UI, app-key bridge, peer windows, Browse | yes | Qt | Qt | Must |
 | BLE bridge (watches/boards) | BlueZ | CoreBluetooth | WinRT | Must |
 | Watch/teletype HTTP+WS | yes | direct | direct | Must |
@@ -260,7 +261,7 @@ container. Keep them:
 | Notifications, clipboard, open-with | xclip/notify-send | native | native | Must |
 | File manager / Folders | yes | native paths | native paths | Must |
 | Backup / restore | yes | port | port | Must |
-| Auto-update | Linux shell | Sparkle or custom | MSIX/custom | Must |
+| Auto-update | Linux shell | Sparkle or custom | custom updater | Must |
 | First-run + unlock code in the app | Linux shell | new | new | Must |
 | Serial / USB firmware | `/dev/tty*` | `/dev/cu.*` | `COM*` | Must |
 | Printing | CUPS | CUPS | spooler | Should |
@@ -421,6 +422,15 @@ lane wired: `webview\JawnOSShell.exe` is a C# WebView2 window with the Linux tra
 built by `prepare-webview.ps1` and started by `launch.ps1` when the machine has the Evergreen
 WebView2 runtime. The Qt shell is the fallback when the payload carries `runtime\python`.
 
+**The Linux OS image is the separate one-command install** (2026-12-02, VM103 `jawn-image`): the
+JawnOS image is written to disk — `lsblk` shows `sda1` vfat `JAWNOS-ESP`, `sda2` ext4
+`jawnos-root`, and `sda3` ext4 `jawnos-state-img` at `/home/jawn` — `/etc/os-release` is
+`PRETTY_NAME="JawnOS"`, and the tree is `/home/jawn/jawnos` at VERSION 0.1.1941 with
+`./perl/President.pl` workers running from it. There is no `~/.local/share/jawnos/desktop`, so this
+proves the **live-image / install-to-disk** path, not a distro plus `desktop/install.sh`. That script
+still warns that `python3-gi`, `python3-dbus` and `bluez` are missing (`desktop/install.sh:58-68`).
+Do not read VM103 as evidence for the Windows installer.
+
 **Windows sound is the browser's — no engine.** The audio engine (`perl/audio/jawn-audio`, the
 WASAPI/ASIO device seam) is not built or run on Windows: `scripts/build_engine.pl` says so and
 stages nothing. A machine with no SoX `play` hands the notification chime (`type => 'sound'`) and
@@ -452,6 +462,11 @@ shell is still to do.
 
 **Next:**
 
+- **MSI bug-test (owner-reported).** The owner reports an MSI on VM200 that installs and mints a
+  ticket; it is still being bug-tested. The 2026-12-02 check did not find a `jawnos*.msi` under
+  `C:\winxfer` or on `C:\Users\jawn\Desktop`, so it is not the published artifact and `Setup.exe`
+  stays the release path until the MSI passes. The newest local Setup build is 0.1.4187
+  (`C:\winxfer\inno\dist`), ahead of the newest public GitHub asset (0.1.2788).
 - The restart verdict is written **before** the tree swap, so control is briefly unavailable during
   the restart itself (up to ~2 minutes on the first, cold guard; later ones are ~4 s). Seed
   `verify-manifest` at install time so a fresh install's first restart does not pay the full
@@ -472,9 +487,9 @@ shell is still to do.
   is the one rule and elevates itself for the optional LAN step. `[UninstallDelete]` removes the
   config, database, certificates and generated launchers that Inno did not install. Compile and
   exercise it on VM200 (install, upgrade over a running house, uninstall, reinstall), then sign it
-  (Authenticode). An MSI is a P4/P5 option and MSIX is out of scope (D4). Also make the runtime
-  build reproducible (download the portable Strawberry and `cpanm` the pinned set from
-  `.github/workflows/platform-p0.yml`) instead of trusting a prepared runtime, and seed
+  (Authenticode). A signed MSI is the P4/P5 managed-deployment option; MSIX is out of scope (D4).
+  Also make the runtime build reproducible (download the portable Strawberry and `cpanm` the pinned
+  set from `.github/workflows/platform-p0.yml`) instead of trusting a prepared runtime, and seed
   `verify-manifest` at install time.
 - The desktop is wired on Windows in two lanes: `webview\JawnOSShell.exe` (C# WebView2, the
   default where the Evergreen runtime exists — it renders on a VM without a 3D GPU) and the Qt
@@ -492,6 +507,8 @@ shell is still to do.
 
 - Reception, hardware wallet, tailnet controls, sleep/wake, crash recovery, backup/restore,
   migrations, performance/memory, and a security review of every loopback/TCP control surface.
+- The signed MSI, if its bug-test passes (owner-reported install and ticket mint today); until then
+  `Setup.exe` is the release artifact.
 - Auto-update, signing renewal, clean uninstall, and data-directory migration.
 
 ### P5 — release and QA
@@ -532,7 +549,7 @@ and there is no Mac. The hardware lane below stands as the acceptance rig.
 | Audio/reception parity is much more than a backend swap | High | Medium | `Must`/`Should`/`Later` matrix; defer reception. |
 | Three platform implementations drift | Medium | High | Thin interface, shared fixtures, one probe; no copy-pasted probes. |
 | Scope creep from "full house" | High | Medium | The capability matrix is the contract; `Later` is allowed. |
-| Signing/auto-update/installer friction | Medium | Medium | Choose Sparkle/MSIX early; test upgrade and uninstall. |
+| Signing/auto-update/installer friction | Medium | Medium | Choose the update mechanism early; test upgrade and uninstall. |
 | The Go migration makes this work obsolete | Medium | Medium | Keep the platform seam thin; the Go path can reuse the interfaces. |
 
 ## 11. Definition of done
