@@ -64,8 +64,6 @@ function jawnosHeaderStamp(header) {
 
 function jawnosHeaderApply(app, html, timestamp) {
 	if (!app || !html) { return 0; }
-	var header = $('.wind[app="' + app + '"]').find('.appointment_header_background');
-	if (!header.length) { return 0; }
 	var incoming = null;
 	try {
 		var box = document.createElement('div');
@@ -78,6 +76,17 @@ function jawnosHeaderApply(app, html, timestamp) {
 	// write that header-less window to the disk for every reload to paint.
 	if (!/(appointment_header_background)/.test(html)) { return Number(timestamp || 0); }
 	var incoming_stamp = jawnosHeaderStamp(incoming) || Number(timestamp || 0) || 0;
+	var header = $('.wind[app="' + app + '"]').find('.appointment_header_background');
+	if (!header.length) {
+		// The window is closed, but the press-time picture is still the app's
+		// record on the disk. A relayed write or a merge updates this header
+		// without re-rendering the window, so write the strip into that record
+		// too; otherwise the next press paints the state from before the write.
+		if (typeof jawnosEmergePreviewHeaderUpdate == 'function') {
+			jawnosEmergePreviewHeaderUpdate(app, html, incoming_stamp);
+		}
+		return incoming_stamp;
+	}
 	var existing_stamp = jawnosHeaderStamp(header[0]);
 	// An older header must not replace a newer one. A resync or a beat reply
 	// stamps the whole batch with the frame's time, so the header's own stamp is
@@ -92,6 +101,10 @@ function jawnosHeaderApply(app, html, timestamp) {
 	// copy current, so a reload paints the status it was last showing.
 	if (typeof jawnosWindowsShellCaptureSoon == 'function') {
 		jawnosWindowsShellCaptureSoon($('.wind[app="' + app + '"]'), 1500);
+	}
+	// The press picture keeps the same strip beside it (see above).
+	if (typeof jawnosEmergePreviewHeaderUpdate == 'function') {
+		jawnosEmergePreviewHeaderUpdate(app, html, incoming_stamp);
 	}
 	return incoming_stamp;
 }

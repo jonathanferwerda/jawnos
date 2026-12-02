@@ -1436,10 +1436,14 @@ function jawnosEmergePreviewHeaderHtml(node) {
 	if (!header) { return ''; }
 	try { return header.outerHTML || ''; } catch (e) { return ''; }
 }
-// Put the kept header on a picture whose own markup has none, or whose strip is
-// empty, and make sure the strip exists at all so its reserved height holds.
-// This runs on the clone the ghost draws, never on the kept node, so a picture
-// stays exactly what was stored.
+// Put the kept header on a picture, replacing the strip the picture was stored
+// with: the strip kept beside the picture is the newest one this app has, and a
+// header push writes it here even when the window is closed - a relayed write or
+// a merge updates the header without re-rendering the window. A picture with no
+// row is supplied from it the same way, and a picture with no strip at all gets
+// the strip's reserved height so its transport row never jumps. This runs on
+// the clone the ghost draws, never on the kept node, so a picture stays exactly
+// what was stored.
 function jawnosEmergePreviewHeaderApply(node, header_html) {
 	if (!node || typeof node.querySelector != 'function') { return node; }
 	var appointment = null;
@@ -1450,18 +1454,15 @@ function jawnosEmergePreviewHeaderApply(node, header_html) {
 	// before the rule (or one built while the CSS was still arriving) must not
 	// let the transport row jump when the header has no row to draw
 	if (header) { try { header.style.minHeight = '40px'; } catch (e) {} }
-	var has_row = false;
-	if (header) {
-		// the template always draws the empty span that holds the budget lights, so
-		// a strip with no dots and no light is the empty one a timer can leave
-		try { has_row = !!(header.querySelector('.appointment_header, .budget_light')); } catch (e) { has_row = false; }
-	}
-	var empty = !header || !has_row;
-	if (empty && header_html) {
+	// A kept strip is always the newest: replace the picture's own strip, not
+	// just an empty one, or the prediction would show the state from before the
+	// write that updated the header.
+	if (header_html) {
 		var box = (typeof document != 'undefined' && document.createElement) ? document.createElement('div') : null;
 		if (box) {
 			box.innerHTML = header_html;
-			var incoming = box.firstElementChild;
+			var incoming = null;
+			try { incoming = box.querySelector('.appointment_header_background') || box.firstElementChild; } catch (e) { incoming = box.firstElementChild; }
 			if (incoming) {
 				try { incoming.style.minHeight = '40px'; } catch (e) {}
 				if (header && header.parentNode) { header.parentNode.replaceChild(incoming, header); }
@@ -1485,6 +1486,48 @@ function jawnosEmergePreviewHeaderApply(node, header_html) {
 		else { appointment.insertBefore(blank, appointment.firstChild); }
 	}
 	return node;
+}
+
+// The stamp a header wears, read from the markup so this needs no DOM: a live
+// push sets last_updated and the template writes last_update. The larger is the
+// header's own age, whichever door it came through.
+function jawnosEmergeHeaderStamp(header_html) {
+	var html = String(header_html || '');
+	if (!html) { return 0; }
+	var updated = html.match(/\blast_updated\s*=\s*["']?\s*(\d+)/i);
+	var at = html.match(/\blast_update\s*=\s*["']?\s*(\d+)/i);
+	return Math.max(updated ? (Number(updated[1]) || 0) : 0, at ? (Number(at[1]) || 0) : 0);
+}
+
+// A header push names the app's newest strip. The record the next press paints
+// keeps that strip beside the picture, and a relayed write or a merge updates
+// the header without re-rendering the window - so it is written here too, or
+// the prediction shows the strip from before the write. The store's write chain
+// reads and checks the stamp in one turn, so a preview saved at the same moment
+// cannot be overwritten by an older header.
+function jawnosEmergePreviewHeaderUpdate(app, header_html, stamp) {
+	app = String(app || '');
+	if (!app || app == 'Denied' || !header_html) { return Promise.resolve(false); }
+	if (typeof jawnosWindowsIndexOn == 'function' && !jawnosWindowsIndexOn()) { return Promise.resolve(false); }
+	if (typeof jawnosWindowsSave != 'function') { return Promise.resolve(false); }
+	var at = Number(stamp || 0);
+	if (!(at > 0)) { at = 0; }
+	// the parsed picture is what this session's next press draws
+	var held = (typeof jawnosEmergePreviews != 'undefined' && jawnosEmergePreviews) ? jawnosEmergePreviews[app] : null;
+	if (held) {
+		var held_stamp = jawnosEmergeHeaderStamp(held.header);
+		if (!at || !held_stamp || at >= held_stamp) { held.header = String(header_html); }
+	}
+	// a picture is the only thing this record can update: no picture, no press
+	return jawnosWindowsSave(jawnosWindowsIdentity(app, {}), {
+		app: app,
+		header: String(header_html)
+	}, function (value) {
+		if (!value || !value.preview) { return false; }
+		if (String(value.header || '') === String(header_html)) { return false; }
+		var stored = jawnosEmergeHeaderStamp(value.header);
+		return !(stored && at && at < stored);
+	});
 }
 
 function jawnosEmergePreviewSave(record, el) {

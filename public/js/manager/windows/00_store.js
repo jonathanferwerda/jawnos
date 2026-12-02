@@ -399,8 +399,11 @@ function jawnosWindowsIdentityOf(el) {
 
 // Read-modify-write, one at a time, so a header capture and a preview save of
 // the same app cannot erase each other. A failed write is swallowed: a full
-// disk or a closed connection must never take the window down with it.
-function jawnosWindowsSave(identity, patch) {
+// disk or a closed connection must never take the window down with it. A caller
+// whose patch must lose to a newer write (a header push against a preview save)
+// passes a guard: it runs inside the same turn of the chain as the read, against
+// the record as it stands, and returns false to leave the record untouched.
+function jawnosWindowsSave(identity, patch, guard) {
 	var run = function () {
 		if (!identity || !patch) { return Promise.resolve(false); }
 		return jawnosWindowsReady().then(function (key) {
@@ -409,6 +412,7 @@ function jawnosWindowsSave(identity, patch) {
 					return jawnosWindowsUnseal(key, row);
 				}).then(function (value) {
 					value = (value && typeof value == 'object') ? value : {};
+					if (typeof guard == 'function' && !guard(value)) { return false; }
 					for (var field in patch) {
 						if (patch.hasOwnProperty(field)) { value[field] = patch[field]; }
 					}

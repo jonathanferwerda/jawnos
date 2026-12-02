@@ -305,4 +305,91 @@ like($emerge, qr/if \(!strip_check\) \{ return false; \}/,
 	'and a strip-less picture does not overwrite the one the desk holds');
 
 
+# --- a header push updates the prediction's own record ----------------------
+# The press-time picture is kept per app, and its strip is kept beside it. A
+# relayed write or a merge updates the header without re-rendering the window,
+# so the push must write that strip into the record even when the app has no
+# open window; the live window's shell alone is not enough.
+like($websocket, qr/if \(!header\.length\) \{[\s\S]{0,600}jawnosEmergePreviewHeaderUpdate\(app, html, incoming_stamp\)/,
+	'a header push with no open window still writes the press picture');
+like($websocket, qr/jawnosWindowsShellCaptureSoon\([\s\S]{0,300}jawnosEmergePreviewHeaderUpdate\(app, html, incoming_stamp\)/,
+	'an open window writes both the shell and the picture');
+like($emerge, qr/function jawnosEmergePreviewHeaderUpdate\(app, header_html, stamp\)/,
+	'the picture update is its own step');
+like($emerge, qr/header: String\(header_html\)/,
+	'it patches the kept strip beside the picture');
+like($emerge, qr/if \(!value \|\| !value\.preview\) \{ return false; \}/,
+	'and never invents a picture for a record that has none');
+like($emerge, qr/if \(String\(value\.header \|\| ''\) === String\(header_html\)\) \{ return false; \}/,
+	'an unchanged strip is not written again');
+like($emerge, qr/return !\(stored && at && at < stored\);/,
+	'an older header loses to the strip already on the disk');
+like($store, qr/function jawnosWindowsSave\(identity, patch, guard\)/,
+	'the store lets a patch refuse itself inside the write chain');
+like($store, qr/if \(typeof guard == 'function' && !guard\(value\)\) \{ return false; \}/,
+	'and the guard runs against the record as it stands');
+unlike($emerge, qr/var empty = !header \|\| !has_row;/,
+	'the prediction no longer keeps an older strip just because it has a row');
+like($emerge, qr/header\.parentNode\.replaceChild\(incoming, header\)/,
+	'it replaces the picture\'s strip with the kept one');
+
+SKIP: {
+	skip 'node is needed to play the header update', 1 unless $node && -x $node;
+
+	my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $fh <<'JS';
+'use strict';
+const fs = require('fs');
+const vm = require('vm');
+let failures = 0;
+function check(name, ok) { if (!ok) { failures++; console.log('not ok: ' + name); } }
+const saves = [];
+let indexed = true;
+const sandbox = {
+	Promise: Promise, Math: Math, Number: Number, String: String, Date: Date,
+	setTimeout: setTimeout, clearTimeout: clearTimeout, console: console,
+	document: { body: null, createElement: null }
+};
+sandbox.window = sandbox;
+const ctx = vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx, { filename: '06_emerge.js' });
+ctx.jawnosWindowsIndexOn = function () { return indexed; };
+ctx.jawnosWindowsIdentity = function (app) { return app + '||'; };
+ctx.jawnosWindowsSave = function (identity, patch, guard) {
+	saves.push({ identity: identity, patch: patch, guard: guard });
+	return Promise.resolve(true);
+};
+ctx.jawnosEmergePreviews = {
+	Coffee: { html: 'x', header: '<div class="appointment_header_background" last_update="100"></div>', at: 1, theme: 't' }
+};
+const newer = '<div class="appointment_header_background" last_update="200">H</div>';
+(async function () {
+	await ctx.jawnosEmergePreviewHeaderUpdate('Coffee', newer, 200);
+	check('the picture is updated in memory', ctx.jawnosEmergePreviews.Coffee.header.indexOf('>H<') >= 0);
+	check('the record is written', saves.length === 1 && saves[0].patch.app === 'Coffee');
+	check('with the new strip', saves[0].patch.header === newer);
+	const guard = saves[0].guard;
+	check('a newer push is accepted', guard({ preview: 'x', header: '<div class="appointment_header_background" last_update="100"></div>' }) === true);
+	check('an older push is refused', guard({ preview: 'x', header: '<div class="appointment_header_background" last_update="300"></div>' }) === false);
+	check('a record with no picture is refused', guard({ header: newer }) === false);
+	check('an unchanged strip is not written', guard({ preview: 'x', header: newer }) === false);
+	ctx.jawnosEmergePreviews.Coffee.header = '<div class="appointment_header_background" last_update="300"></div>';
+	await ctx.jawnosEmergePreviewHeaderUpdate('Coffee', newer, 200);
+	check('an older push does not replace the newer memory strip', ctx.jawnosEmergePreviews.Coffee.header.indexOf('300') >= 0);
+	const before = saves.length;
+	indexed = false;
+	const off = await ctx.jawnosEmergePreviewHeaderUpdate('Coffee', newer, 300);
+	check('the off mode writes nothing', off === false && saves.length === before);
+	check('and leaves the picture alone', ctx.jawnosEmergePreviews.Coffee.header.indexOf('300') >= 0);
+	process.exit(failures ? 1 : 0);
+})();
+JS
+	close $fh;
+
+	my $out = `$node "$harness" "$root/public/js/manager/windows/06_emerge.js" 2>&1`;
+	my $rc = $? >> 8;
+	diag($out) if $rc;
+	is($rc, 0, 'a header push updates the prediction strip, in order, and only when the index is on');
+}
+
 done_testing();
