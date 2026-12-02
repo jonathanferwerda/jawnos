@@ -12,7 +12,7 @@
 			</div>
 			<button class="handbook_today_arrow" day="<%= $t->{'next_day'} %>" hint="<%= &subs::ui('Next day') %>">&rsaquo;</button>
 			<% unless ($t->{'is_today'}) { %>
-				<button id="handbook_today_reset" class="handbook_today_reset"><%= &subs::ui('Today') %></button>
+				<button id="handbook_today_reset" class="handbook_today_reset" hint="<%= &subs::ui('Today') %>"><%= &subs::ui('Today') %></button>
 			<% } %>
 			<button id="handbook_today_evaluate" class="handbook_today_reset" hint="<%= &subs::ui('Evaluate') %>"><%= &subs::ui('Evaluate') %></button>
 		</div>
@@ -203,7 +203,7 @@
 				<div class="handbook_today_empty"><%= &subs::ui('No measure has been recorded.') %></div>
 			<% } %>
 
-			<h4><%= &subs::ui('Journal') %></h4>
+			<h4 hint="<%= &subs::ui('Journal') %>"><%= &subs::ui('Journal') %></h4>
 			<div class="handbook_today_journal_write">
 				<textarea id="handbook_today_journal_text" placeholder="<%= &subs::ui('What happened, what you want, what you are dreaming about...') %>"></textarea>
 				<div class="handbook_today_journal_actions">

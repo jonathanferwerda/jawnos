@@ -185,7 +185,7 @@ $topic{'box_office'} = {
 $topic{'handbook'} = {
 		title => 'Handbook', category => 'apps', app => 'handbook',
 		templates => [ 'templates/handbook/today.html.ep', 'templates/handbook/evaluation.html.ep' ],
-		controls => [ 'Evaluate', 'Home', 'Next day', 'Previous day', 'The day as a journal', 'Turn this device on or off', 'Type a day and press Enter' ],
+		controls => [ 'Evaluate', 'Today', 'Next day', 'Previous day', 'Journal', 'Turn this device on or off', 'Type a day and press Enter' ],
 		verified => '2026-12-02',
 		summary => 'The day as a journal, and the whole-house evaluation.',
 		body => [
