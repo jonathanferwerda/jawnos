@@ -128,6 +128,21 @@ function intelligenceSectionReady(name) {
 	}
 }
 
+// The balance reader runs on the house's elected machine, so a fresh reading
+// reaches this browser as a push rather than a press. Redraw the Cost pill when
+// it is the section on screen, keeping the reader's place; another pill, or a
+// window that is closed, has nothing to update.
+function intelligenceBalancePushed(at) {
+	var win = $('#intelligence');
+	if (!win.length || !win.is(':visible')) { return; }
+	if (intelligenceSectionActive() !== 'cost') { return; }
+	var holder = win.find('.intelligence_section[data-section="cost"]').first();
+	var top = holder.scrollTop();
+	intelligenceSectionLoad('cost', function () {
+		holder.scrollTop(top);
+	});
+}
+
 // --- the History ranges ------------------------------------------------------
 function intelligenceHistoryNames() {
 	var names = [];

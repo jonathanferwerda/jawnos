@@ -1232,4 +1232,21 @@ is &subs::ai_balance_role_label(''), 'Other', 'a call that did not say who asked
 	is $captured, 0, 'and nothing is captured';
 }
 
+# A fresh reading is pushed to every open WebUI, so a Cost pill left open can
+# redraw without a press. The frame names the instant the reading was taken.
+{
+	no warnings 'redefine';
+	my @frames;
+	local *Websocket::send = sub { push @frames, [@_]; return 1 };
+	is &subs::ai_balance_push($now), 1, 'a balance push answers';
+	is scalar @frames, 1, 'and sends one frame';
+	is $frames[0]->[0], 'server', 'on the server channel every open window keeps';
+	is ref $frames[0]->[1], 'HASH', 'as a JSON-ready message';
+	is $frames[0]->[1]->{'ai_balance_at'}, $now, 'naming the instant the reading was taken';
+}
+{
+	my $ai3 = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Ai3.pm");
+	like $ai3, qr/&ai_balance_push\(\$now\);/, 'a capture pushes the reading it just wrote';
+}
+
 done_testing();

@@ -415,6 +415,17 @@ sub ai_balance_fill_last_known {
 	return $rows;
 }
 
+# Tell any open WebUI that a fresh balance reading landed. The reader is the
+# machine the house elected, not the browser showing the Cost pill, so without
+# this push an open page would keep the figures it loaded until its next press.
+# The worker has Websocket.pl loaded; a test or a process without the socket
+# must never fail a read because of it, so the send is wrapped.
+sub ai_balance_push {
+	my ($at) = @_;
+	eval { &Websocket::send('server', { ai_balance_at => ($at || 0) + 0 }); };
+	return 1;
+}
+
 # Read every registered provider once and record the reading in the one synced
 # row. This is the only place a balance is fetched; ai_balance_refresh elects a
 # single reader to call it, so the whole house does not spend a key's rate limit
@@ -568,6 +579,7 @@ sub ai_balance_capture {
 			server_time => $now,
 		});
 	}
+	&ai_balance_push($now);
 	return { at => $now, read => scalar @{$rows} };
 }
 

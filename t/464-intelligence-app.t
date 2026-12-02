@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/configure/03_platform_misc.js templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
+# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/websocket/01_message_handler.js public/js/manager/configure/03_platform_misc.js templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
 # covers:    The Intelligence app (lazy pills): its seven domain panels, the role grouping,
 #            empty-database tolerance, evaluation scope/cadence and history range
 #            shaping, the editable cadence/days controls, the route and
@@ -373,6 +373,11 @@ subs::preload($_) for qw(
 	like($js, qr/cache:\s*false/, 'a reload is not answered from the browser cache');
 	like($js, qr/section: section/, 'the opener names the pill a person left open');
 	like($js, qr/intelligenceSectionLoad\(name\)/, 'pressing the pill already open reloads it');
+	like($js, qr/function intelligenceBalancePushed/, 'a fresh balance push redraws an open Cost pill');
+	like($js, qr/intelligenceSectionActive\(\) !== 'cost'/, 'but only when Cost is the section on screen');
+	my $wsjs = read_file("$FindBin::Bin/../public/js/manager/websocket/01_message_handler.js");
+	like($wsjs, qr/data\['ai_balance_at'\]/, 'the socket dispatcher recognises a balance push');
+	like($wsjs, qr/intelligenceBalancePushed\(/, 'and hands it to the Intelligence app');
 
 	my $cost = read_file("$FindBin::Bin/../templates/apps/intelligence/cost.html.ep");
 	like($cost, qr/intelligence_scroll/, 'the balances table scrolls on a narrow window');

@@ -150,6 +150,12 @@ function wsMessageDispatch(raw) {
 		if (data['coding_run'] && typeof jawnosCodingRunPushed === 'function') {
 			jawnosCodingRunPushed(data['coding_run'], data['coding_conversation']);
 		}
+		// A fresh provider balance reading: the elected machine captured it into
+		// the shared row. The Intelligence app's Cost pill is the window that shows
+		// it, so it re-reads that one section in place when it is on screen.
+		if (data['ai_balance_at'] && typeof intelligenceBalancePushed === 'function') {
+			intelligenceBalancePushed(data['ai_balance_at']);
+		}
 		// The reception's live transcript: the sentence being recognised, then the
 		// finished line. Pushed on the phone's channel, so only the Phone pane
 		// draws it; a pane that missed the push catches up from the status poll.
