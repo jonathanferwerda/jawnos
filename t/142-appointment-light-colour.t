@@ -69,7 +69,7 @@ my $add = sub {
 	$db->query('insert into settings (uuid, app, setting, device, value, server_time) values (?,?,?,?,?,?)',
 		'row-' . $app . '-' . $setting, $app, $setting, 'computer', $value, $now);
 };
-$add->('demo_appt', 'uuid', 'u-demotown');
+$add->('demo_appt', 'uuid', 'u-demo');
 $add->('demo_appt', 'colour', '#394658');
 $add->('demo_appt', 'dark_colour', '#374456');
 $add->('free_appt', 'uuid', 'u-free');
@@ -81,10 +81,10 @@ $add->('tiled_appt', 'dimensions', '{"left":10,"top":20,"width":400,"height":500
 $add->('broken_appt', 'place', 'lock');
 $add->('broken_appt', 'dimensions', 'not json');
 
-my $demotown = &subs::settings_grabber({ app => 'demo_appt' });
-is( $demotown->{'colour'}, '#a7b8d0',
+my $demo_appt = &subs::settings_grabber({ app => 'demo_appt' });
+is( $demo_appt->{'colour'}, '#a7b8d0',
 	'the settings getter paints a light desk with the light pair' );
-is( $demotown->{'dark_colour'}, '#394658',
+is( $demo_appt->{'dark_colour'}, '#394658',
 	'and a dark desk with the colour the row stored' );
 
 my $free = &subs::settings_grabber({ app => 'free_appt' });
