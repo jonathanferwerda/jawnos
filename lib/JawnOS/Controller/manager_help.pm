@@ -871,5 +871,31 @@ sub action_37705 {
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
 
+# The place answer the watch's fast resolver gives, for the Guide window and
+# its associate. "mode" picks the shape - where (now), day (a period) or most
+# (the most-visited place) - and the period names the day or week.
+# GET /manager/help/whereabout
+sub action_37706 {
+	my $c = shift;
+	unless (length($c->param('mode')) || length($c->param('period'))) {
+		return $c->render(json => { ok => 0, error => 'Ask where first.' });
+	}
+	my $mode = lc($c->param('mode') || 'where');
+	$mode = 'where' unless $mode =~ /^(?:where|day|most)$/;
+	my $text;
+	if ($mode eq 'most') { $text = 'which place do i visit most'; }
+	elsif ($mode eq 'day') {
+		my $period = lc($c->param('period') || 'today');
+		$period = 'today' unless $period =~ /^(?:today|yesterday|this week|last week)$/;
+		$text = 'where did i go ' . $period;
+	}
+	else { $text = 'where am i'; }
+	my $device = eval { &media_unlock_device($c) } || '';
+	my $r = eval { &subs::voice_funnel_place_answer($text, { chip_id => $device }) } || {};
+	return $c->render(json => { ok => 0, error => 'I could not find that place.' })
+		unless $r->{'handled'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
 
 1;

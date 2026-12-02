@@ -680,6 +680,154 @@ sub voice_funnel_person_answer($text, $meta = {}) {
 	return $result->(join ' ', @sentence);
 }
 
+# ---- place resolver --------------------------------------------------------
+
+# The places the house has measured: an app with a home plate is a place a
+# person can be at. A fix on the continent track names the app that was running,
+# so restricting to these apps keeps a walk or the current-position track out
+# of "where did I go".
+sub _voice_funnel_place_apps {
+	my $rows = eval {
+		&subs::db_query("select app from settings where setting = 'home_plate' and app is not null and app != ''")->hashes;
+	} || [];
+	return { map { $_->{'app'} => 1 } grep { defined $_->{'app'} && length $_->{'app'} } @{$rows} };
+}
+
+# A spoken distance, in the words a person uses: metres up close, kilometres
+# farther out. help_where hands back kilometres with three decimals.
+sub _voice_funnel_km($km) {
+	$km = 0 + (defined $km ? $km : 0);
+	my $metres = $km * 1000;
+	return int($metres / 10 + 0.5) * 10 . ' metres' if $metres < 1000;
+	return sprintf('%.1f km', $km);
+}
+
+# "A", "A and B", "A, B and C".
+sub _voice_funnel_list {
+	my @items = grep { defined $_ && length $_ } @_;
+	return '' unless @items;
+	return $items[0] if @items == 1;
+	my $last = pop @items;
+	return join(', ', @items) . ' and ' . $last;
+}
+
+# "Where am I" is the newest fix, named by the nearest measured place. A
+# hidden place is not named here, exactly as help_app_visible keeps a hidden app
+# out of the history answer; the Guide keeps the turn instead.
+sub _voice_funnel_place_here($device) {
+	my $r = eval { &Manager::help_where(&subs::rightNow()) } || {};
+	return undef unless ref $r eq 'HASH' && $r->{'found'}
+		&& defined $r->{'place'} && length $r->{'place'};
+	my $app = &subs::unformat_name($r->{'place'});
+	my $visible = eval { &Manager::help_app_visible($app, $device) } || 0;
+	return undef unless $visible;
+	my $speech = 'You are at ' . $r->{'place'};
+	$speech .= ', about ' . &_voice_funnel_km($r->{'place_km'}) . ' away'
+		if defined $r->{'place_km'} && $r->{'place_km'} =~ /^-?\d+(?:\.\d+)?$/;
+	return { handled => 1, kind => 'place', speech => $speech . '.' };
+}
+
+# "Where did I go today" reads the fixes in one period, collapses an app's
+# near-coincident fixes into one place, and lists the distinct measured places.
+sub _voice_funnel_place_day($period, $device) {
+	my $now = &subs::rightNow();
+	my $unit = ($period eq 'this week' || $period eq 'last week') ? 'week' : 'day';
+	my $anchor = $period eq 'yesterday' ? $now - 86400000
+		: $period eq 'last week' ? $now - 7 * 86400000
+		: $now;
+	my ($begin, $end) = &subs::period_bounds($unit, $anchor);
+	return undef unless defined $begin && defined $end;
+	my $rows = eval {
+		&subs::db_query(
+			"select app, latitude, longitude, timestamp from continent where cast(timestamp as integer) >= ? and cast(timestamp as integer) < ? and latitude is not null and latitude != '' order by cast(timestamp as integer) desc limit 400",
+			$begin, $end)->hashes;
+	} || [];
+	return undef unless @{$rows};
+	my $place = &_voice_funnel_place_apps();
+	my @fix = grep {
+		$place->{ $_->{'app'} // '' }
+			&& (eval { &Manager::help_app_visible($_->{'app'}, $device) } || 0)
+	} @{$rows};
+	return undef unless @fix;
+	my $collapsed = eval { &subs::travel_collapse_places(\@fix, 50) } || [];
+	my (%seen, @names);
+	foreach my $row ( @{$collapsed} ) {
+		my $name = &subs::format_name($row->{'app'});
+		next unless length $name;
+		next if $seen{$name}++;
+		push @names, $name;
+	}
+	return undef unless @names;
+	my $label = $period eq 'this week' ? 'This week'
+		: $period eq 'last week' ? 'Last week'
+		: ucfirst($period);
+	my @shown = @names > 6 ? @names[0 .. 5] : @names;
+	my $more = @names > 6 ? ' and ' . (scalar(@names) - 6) . ' more' : '';
+	return {
+		handled => 1, kind => 'place',
+		speech => $label . ' you went to ' . &_voice_funnel_list(@shown) . $more . '.',
+	};
+}
+
+# "Which place do I visit most" counts the past stop appointments per measured
+# place, with the same visibility and private-row gates the history resolver
+# reads. A tie has no single answer, so it is left to the Guide.
+sub _voice_funnel_place_most($device) {
+	my $place = &_voice_funnel_place_apps();
+	return undef unless %{$place};
+	my $now = &subs::rightNow();
+	my $rows = eval {
+		&subs::db_query(
+			'select uuid, app, type, timestamp, duration, notes from appointments where type = ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer) desc',
+			'stop', $now)->hashes;
+	} || [];
+	my $private_open = eval { (&subs::private_reachable_now() && &subs::private_revealed($device)) ? 1 : 0 } || 0;
+	my %count;
+	foreach my $row ( @{$rows} ) {
+		my $app = $row->{'app'} // '';
+		next unless length $app && $place->{$app};
+		my $visible = eval { &Manager::help_app_visible($app, $device) } || 0;
+		next unless $visible;
+		next if (eval { &subs::appointment_private_now($row) } || 0) && !$private_open;
+		$count{$app}++;
+	}
+	my @ranked = sort { $count{$b} <=> $count{$a} || $a cmp $b } keys %count;
+	return undef unless @ranked;
+	my $top = $ranked[0];
+	return undef if @ranked > 1 && $count{$top} == $count{ $ranked[1] };
+	my $name = &subs::format_name($top);
+	return undef unless length $name;
+	my $n = $count{$top};
+	return {
+		handled => 1, kind => 'place',
+		speech => 'You visit ' . $name . ' most, with ' . $n . ($n == 1 ? ' visit.' : ' visits.'),
+	};
+}
+
+# Answer a place question from the recorded fixes and the measured places. It
+# claims only its own shapes: a named place, a time ("where was I at 3pm") and a
+# tied count are left to the Guide.
+sub voice_funnel_place_answer($text, $meta = {}) {
+	$meta ||= {};
+	my $low = lc(defined $text ? $text : '');
+	my $device = $meta->{'chip_id'};
+	if ($low =~ /\b(?:which|what)\s+place\b/ && $low =~ /\bmost\b/) {
+		return &_voice_funnel_place_most($device);
+	}
+	if ($low =~ /\bwhere\s+(?:am|are)\s+(?:i|we)\b/) {
+		return &_voice_funnel_place_here($device);
+	}
+	return undef unless $low =~ /\bwhere\b/
+		&& $low =~ /\b(?:go|went|gone|going|been|visited?|visiting|travel(?:led|ed|ing)?|stayed?|staying)\b/;
+	my $period = $low =~ /\bthis\s+week\b/ ? 'this week'
+		: $low =~ /\blast\s+week\b/ ? 'last week'
+		: $low =~ /\byesterday\b/ ? 'yesterday'
+		: $low =~ /\btoday\b/ ? 'today'
+		: '';
+	return undef unless length $period;
+	return &_voice_funnel_place_day($period, $device);
+}
+
 sub voice_funnel_fast($text, $meta = {}) {
 	my $low = lc(defined $text ? $text : '');
 	# "weather station" is an app, not the forecast; leave that to the app grammar.
@@ -699,6 +847,10 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# or a shape history owns ("when did I last see ...") returns undef here.
 	my $person = &voice_funnel_person_answer($text, $meta);
 	return $person if $person;
+	# A place question (where am I / where did I go / which place most) reads the
+	# fixes and plates before history can read the same words as a visit.
+	my $place = &voice_funnel_place_answer($text, $meta);
+	return $place if $place;
 	# History/visit questions read the person's own appointments. The resolver
 	# returns undef when the entity or the question does not resolve, so the
 	# router and the model keep their turns.

@@ -322,6 +322,7 @@ function helpActionLabel(a) {
 	if (a.action === 'weather') { return 'Checking the weather…'; }
 	if (a.action === 'history') { return 'Looking up that history…'; }
 	if (a.action === 'person') { return 'Looking up ' + (a.query || 'that person') + '…'; }
+	if (a.action === 'place') { return 'Looking up that place…'; }
 	if (a.action === 'app') { return 'Working with ' + (a.app || 'the app') + '…'; }
 	if (a.action === 'remote') { return 'Telling ' + (a.machine || 'the machine') + '…'; }
 	if (a.action === 'update') { return 'Changing “' + (a.app || a.title || 'the appointment') + '”…'; }
@@ -627,6 +628,13 @@ function helpDoAction(a, cb) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that person.'); return; }
 			cb(r.speech || '', r.speech || '');
 		}).fail(function () { cb('I could not look that person up.'); });
+		return;
+	}
+	if (a.action === 'place') {
+		$.get('/manager/help/whereabout', { mode: a.mode || 'where', period: a.period || 'today' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that place.'); return; }
+			cb(r.speech || '', r.speech || '');
+		}).fail(function () { cb('I could not look that place up.'); });
 		return;
 	}
 	if (a.action === 'translate') {

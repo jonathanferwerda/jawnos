@@ -8,6 +8,8 @@
 #           the first resolver that answers without a model at all. The person
 #           resolver answers who/contact/relationship/birthday questions from the
 #           same name lookup, and leaves history its "when did I last see" turn.
+#           The place resolver answers where am I, where did I go in a period,
+#           and which place I visit most from the fixes and measured places.
 
 use strict;
 use warnings;
@@ -197,6 +199,116 @@ like($answer->{'speech'}, qr/high 6/, 'the answer carries the high');
 	local *subs::voice_funnel_history_answer = sub { die 'history ran after person claimed the turn' };
 	my $fast_person = &subs::voice_funnel_fast('who is jordan blake');
 	is($fast_person->{'kind'}, 'person', 'the fast path tries person before history');
+}
+
+# ------------------------------------------------------------ place fast path
+# The place resolver answers "where am I" from the newest fix and the nearest
+# measured place, "where did I go" from the continent fixes in one period, and
+# "which place do I visit most" from the past stop appointments. Hidden places
+# are not named, and a shape another resolver owns is left alone.
+sub FakeQuery::hashes { return $_[0]->{'rows'} }
+{
+	require "$FindBin::Bin/../lib/JawnOS/Manager/Part28.pm";
+	local *Manager::help_where = sub {
+		return { found => 1, place => 'Demo City', place_km => '0.045', at => 'Tuesday, December 02 2026 at 3:40PM' };
+	};
+	local *Manager::help_app_visible = sub { return 1 };
+	my $here = &subs::voice_funnel_place_answer('where am i', { chip_id => 'watch-test' });
+	ok($here && $here->{'handled'}, 'where am i is answered without a model');
+	is($here->{'kind'}, 'place', 'the place answer is kind place');
+	like($here->{'speech'}, qr/Demo City/, 'the nearest place is spoken');
+	like($here->{'speech'}, qr/50 metres/, 'the distance is spoken');
+
+	local *Manager::help_where = sub { return { found => 0 } };
+	ok(!&subs::voice_funnel_place_answer('where am i', { chip_id => 'watch-test' }),
+		'no place fix leaves the turn to the Guide');
+}
+
+# The day and most-visited answers read the house's own fixes and rows, so the
+# database is stubbed with only the fixtures each shape needs.
+{
+	my $now = &subs::rightNow();
+	my ($today_begin) = &subs::period_bounds('day', $now);
+	local *subs::db_query = sub {
+		my ($sql, @args) = @_;
+		my $rows = [];
+		if ($sql =~ /from settings/) {
+			$rows = [ { app => 'demo_city' }, { app => 'test_park' }, { app => 'hidden_place' } ];
+		}
+		elsif ($sql =~ /from continent/) {
+			$rows = (($args[0] // -1) == $today_begin) ? [
+				{ app => 'demo_city',    latitude => '42.9700', longitude => '-82.4000', timestamp => $today_begin + 2000 },
+				{ app => 'demo_city',    latitude => '42.9700', longitude => '-82.4001', timestamp => $today_begin + 3000 },
+				{ app => 'test_park',    latitude => '42.9800', longitude => '-82.4100', timestamp => $today_begin + 4000 },
+				{ app => 'walk',         latitude => '42.9750', longitude => '-82.4050', timestamp => $today_begin + 5000 },
+				{ app => 'hidden_place', latitude => '42.9900', longitude => '-82.4200', timestamp => $today_begin + 6000 },
+			] : [];
+		}
+		elsif ($sql =~ /from appointments/) {
+			$rows = [
+				(map { { app => 'demo_city', type => 'stop', timestamp => '1600000000000', uuid => 'd' . $_ } } 1 .. 3),
+				{ app => 'test_park', type => 'stop', timestamp => '1600000000001', uuid => 't1' },
+				(map { { app => 'hidden_place', type => 'stop', timestamp => '1600000000002', uuid => 'h' . $_ } } 1 .. 9),
+				(map { { app => 'walk', type => 'stop', timestamp => '1600000000003', uuid => 'w' . $_ } } 1 .. 12),
+			];
+		}
+		return bless { rows => $rows }, 'FakeQuery';
+	};
+	local *Manager::help_app_visible = sub { return ($_[0] // '') ne 'hidden_place' };
+	local *subs::appointment_private_now = sub { return 0 };
+	local *subs::private_reachable_now = sub { return 0 };
+	local *subs::private_revealed = sub { return 0 };
+
+	my $day = &subs::voice_funnel_place_answer('where did i go today', { chip_id => 'watch-test' });
+	ok($day && $day->{'handled'}, 'where did i go today is answered');
+	like($day->{'speech'}, qr/Today you went to/, 'the day answer names the period');
+	like($day->{'speech'}, qr/Demo City/, 'a place from today is named');
+	like($day->{'speech'}, qr/Test Park/, 'the other place is named');
+	unlike($day->{'speech'}, qr/\bWalk\b/, 'the walk track is not a place');
+	unlike($day->{'speech'}, qr/Hidden Place/, 'a hidden place is not named');
+
+	ok(!&subs::voice_funnel_place_answer('where did i go yesterday', { chip_id => 'watch-test' }),
+		'a period with no fixes leaves the turn to the Guide');
+
+	my $most = &subs::voice_funnel_place_answer('which place do i visit most', { chip_id => 'watch-test' });
+	ok($most && $most->{'handled'}, 'the most-visited place is answered');
+	like($most->{'speech'}, qr/Demo City/, 'the most-visited measured place is named');
+	like($most->{'speech'}, qr/3 visits/, 'the visit count is spoken');
+	unlike($most->{'speech'}, qr/Hidden Place/, 'a hidden place is not named');
+	unlike($most->{'speech'}, qr/\bWalk\b/, 'a non-place track is not named');
+}
+
+# A tie for the most visits has no single answer; the Guide keeps its turn.
+{
+	local *subs::db_query = sub {
+		my ($sql) = @_;
+		my $rows = $sql =~ /from settings/
+			? [ { app => 'demo_city' }, { app => 'test_park' } ]
+			: [ (map { { app => 'demo_city', type => 'stop', timestamp => '1', uuid => 'd' . $_ } } 1 .. 2),
+			    (map { { app => 'test_park', type => 'stop', timestamp => '2', uuid => 't' . $_ } } 1 .. 2) ];
+		return bless { rows => $rows }, 'FakeQuery';
+	};
+	local *Manager::help_app_visible = sub { return 1 };
+	local *subs::appointment_private_now = sub { return 0 };
+	local *subs::private_reachable_now = sub { return 0 };
+	local *subs::private_revealed = sub { return 0 };
+	ok(!&subs::voice_funnel_place_answer('which place do i visit most', { chip_id => 'watch-test' }),
+		'a tied count is left to the Guide');
+}
+
+# Shapes another resolver owns are not place questions.
+ok(!&subs::voice_funnel_place_answer("what's the weather tomorrow"), 'weather is not a place question');
+ok(!&subs::voice_funnel_place_answer('add milk to the shopping list'), 'a non-place request is not claimed');
+ok(!&subs::voice_funnel_place_answer("what's jordan blake's phone number"), 'a person question is not claimed');
+ok(!&subs::voice_funnel_place_answer('when did i last see jordan blake'), 'history keeps its when-did-i-see turn');
+
+# The fast path reaches the place resolver before the history resolver.
+{
+	local *subs::voice_funnel_person_answer = sub { return undef };
+	local *subs::voice_funnel_place_answer = sub { return { handled => 1, kind => 'place', speech => 'Place.' } };
+	local *subs::voice_funnel_history_answer = sub { die 'history ran after place claimed the turn' };
+	my $fast_place = &subs::voice_funnel_fast('where am i');
+	is($fast_place->{'kind'}, 'place', 'the fast path tries place before history');
 }
 
 # ------------------------------------------------------------ measure identity fallback

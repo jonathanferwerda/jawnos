@@ -40,6 +40,7 @@ sub routes {
 	[37703, 'get', '/manager/help/weather', 'action_37703'],
 	[37704, 'get', '/manager/help/history', 'action_37704'],
 	[37705, 'get', '/manager/help/person', 'action_37705'],
+	[37706, 'get', '/manager/help/whereabout', 'action_37706'],
 	);
 }
 

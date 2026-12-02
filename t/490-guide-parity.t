@@ -1,9 +1,10 @@
 # tests-for: perl/gb/03_engines_and_tools.pl perl/help.pl lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm public/js/manager/help.js lib/JawnOS/Domain/VoiceFunnel.pm
 # covers:    The Guide window and its associate have the watch's answers: the app
 #           tool is no longer voice-only, the full Guide prompt offers app,
-#           weather, history and person, the weather/history/person routes read
-#           the same resolvers the wrist uses, and the Associate executes them in
-#           the browser. A no-argument route call is an error, not a forecast fetch.
+#           weather, history, person and place, the weather/history/person/place
+#           routes read the same resolvers the wrist uses, and the Associate
+#           executes them in the browser. A no-argument route call is an error,
+#           not a forecast fetch.
 
 use strict;
 use warnings;
@@ -30,12 +31,14 @@ ok($live->{'app'}, 'the full Guide may choose the app tool');
 ok($live->{'weather'}, 'and the weather tool');
 ok($live->{'history'}, 'and the history tool');
 ok($live->{'person'}, 'and the person tool');
+ok($live->{'place'}, 'and the place tool');
 
 my $prompt = &help::actions_prompt(undef, 0, '');
 like($prompt, qr/"action":"app"/, 'the Guide prompt offers app');
 like($prompt, qr/"action":"weather"/, 'the Guide prompt offers weather');
 like($prompt, qr/"action":"history"/, 'the Guide prompt offers history');
 like($prompt, qr/"action":"person"/, 'the Guide prompt offers person');
+like($prompt, qr/"action":"place"/, 'the Guide prompt offers place');
 like(&help::app_action_lines('market'), qr/"add_item"/,
 	'a Market turn carries its declared app actions');
 
@@ -49,9 +52,11 @@ my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->ta
 is($route{'get /manager/help/weather'}, 'action_37703', 'the weather route names its action');
 is($route{'get /manager/help/history'}, 'action_37704', 'the history route names its action');
 is($route{'get /manager/help/person'}, 'action_37705', 'the person route names its action');
+is($route{'get /manager/help/whereabout'}, 'action_37706', 'the place route names its action');
 ok(defined &main::Manager::action_37703, 'the weather action exists');
 ok(defined &main::Manager::action_37704, 'the history action exists');
 ok(defined &main::Manager::action_37705, 'the person action exists');
+ok(defined &main::Manager::action_37706, 'the place action exists');
 
 my $app = Mojolicious->new(quiet => 1);
 my @keep_tx;
@@ -118,13 +123,33 @@ $c = $controller->('/manager/help/person');
 my $bare_p = $c->res->json;
 ok($bare_p && !$bare_p->{'ok'}, 'a no-argument person call is an error');
 
+# ------------------------------------------------------------ place
+local *subs::voice_funnel_place_answer = sub {
+	my ($text, $meta) = @_;
+	return { handled => 1, speech => 'Asked: ' . $text };
+};
+$c = $controller->('/manager/help/whereabout');
+$c->req->url->query({ mode => 'day', period => 'yesterday' });
+&main::Manager::action_37706($c);
+my $pl = $c->res->json;
+ok($pl && $pl->{'ok'}, 'the place route answers');
+like($pl->{'speech'}, qr/where did i go yesterday/, 'the mode and period shape the resolver question');
+
+$c = $controller->('/manager/help/whereabout');
+&main::Manager::action_37706($c);
+my $bare_pl = $c->res->json;
+ok($bare_pl && !$bare_pl->{'ok'}, 'a no-argument place call is an error');
+like($bare_pl->{'error'}, qr/where/i, 'and says what to ask');
+
 # ------------------------------------------------------------ the screen's executor
 my $js = read_file('public/js/manager/help.js');
 like($js, qr{/manager/help/weather}, 'the Associate asks for the weather');
 like($js, qr{/manager/help/history}, 'the Associate asks for history');
 like($js, qr{/manager/help/person}, 'the Associate asks for a person');
+like($js, qr{/manager/help/whereabout}, 'the Associate asks for a place');
 like($js, qr/could not read the forecast/i, 'and has a failure line for weather');
 like($js, qr/could not look that person up/i, 'and has a failure line for a person');
+like($js, qr/a\.action === 'place'/, 'and has a place branch');
 
 my $ctl = read_file('lib/JawnOS/Controller/manager_help.pm');
 like($ctl, qr/app_action_lines/, 'the Guide prompt carries the app action list');
