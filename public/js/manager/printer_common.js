@@ -149,7 +149,11 @@ $(document).on('click', '.background', function (e) {
 					}
 				}
 			}
-			appointmentGrabber(o[4]['name'],timestamp);
+			// A garment clicked on the rail is a clothesline open: name the source
+			// so the house can pair it with a press that follows. Other canvases
+			// (the timeline, the leaderboard) keep the generic source.
+			var grab_source = (o[4] && o[4]['type'] == 'clothes') ? 'clothesline' : undefined;
+			appointmentGrabber(o[4]['name'],timestamp,grab_source);
 			return false;
 		}
 	});

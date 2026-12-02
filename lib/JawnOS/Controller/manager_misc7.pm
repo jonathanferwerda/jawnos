@@ -514,6 +514,19 @@ sub action_25928 {
 	my $timestamp = $c->param('timestamp');
 	if ($app->{'name'}) {
 		&padlock_time_extender($c);
+		# A pill clicked on the rail names the clothesline as its source. Record
+		# the half the window events cannot: which head position was shown when the
+		# person opened it. The press that follows is the other half.
+		if (($c->param('source') || '') eq 'clothesline') {
+			eval {
+				&subs::clothesline_open_record({
+					app => $app->{'name'},
+					timestamp => $timestamp,
+					browser_tab_id => $c->param('browser_tab_id'),
+					device_id => $c->param('device_id'),
+				});
+			};
+		}
 		my $window = &centre_view_grabber({ c => $c, app => $app->{'name'}, timestamp => $timestamp, jp_report => $jp_report, source => $c->param('source'), cached => $c->param('cached') });
 		if ($c->param('source') ne 'ws' && $c->param('source') ne 'prefetch') {
 			# A hidden tab has nobody looking at it; mirroring into it was a

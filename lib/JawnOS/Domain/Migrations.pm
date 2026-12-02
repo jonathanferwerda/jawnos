@@ -773,6 +773,26 @@ sub update_database($data) {
 		'create index if not exists idx3_window_events on window_events (window_id, cast(timestamp as integer))',
 		'create index if not exists idx4_window_events on window_events (cast(warranty as integer))',
 		'create index if not exists idx5_window_events on window_events (device_id, cast(timestamp as integer))',
+		# One row per pill opened from the rail: the app, the moment, and the head
+		# position the person was looking at. The press that follows is an appoint-
+		# ment with source press/nfc, so the audit can pair shown with taken.
+		'create table if not exists clothesline_opens (
+			uuid VARCHAR(255) unique,
+			app VARCHAR(500),
+			timestamp VARCHAR(25),
+			rank VARCHAR(25),
+			wave VARCHAR(25),
+			in_head VARCHAR(25),
+			browser_tab_id VARCHAR(255),
+			device_id VARCHAR(255),
+			hostname VARCHAR(500),
+			server_time VARCHAR(255),
+			ost VARCHAR(25),
+			warranty VARCHAR(25)
+		)',
+		'create index if not exists idx1_clothesline_opens on clothesline_opens (app, cast(timestamp as integer))',
+		'create index if not exists idx2_clothesline_opens on clothesline_opens (cast(timestamp as integer))',
+		'create index if not exists idx3_clothesline_opens on clothesline_opens (cast(warranty as integer))',
 		'CREATE INDEX idx1_continent on continent (app)',
 		'CREATE INDEX idx2_continent on continent (app,uuid)',
 		# navigation_information asks continent for the current (type='temporary')

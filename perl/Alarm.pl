@@ -399,6 +399,9 @@ sub alarm_haircut() {
 	# The window transitions carry the same month's warranty, so they expire with
 	# the sessions they were reported over.
 	&subs::db_query('delete from window_events where cast(warranty as integer) < cast(? as integer)', $timestamp);
+	# Pill opens are telemetry for the same month: when the person opened a
+	# clothesline pill, and whether a press followed.
+	&subs::db_query('delete from clothesline_opens where cast(warranty as integer) < cast(? as integer)', $timestamp);
 
 	# Keep the planner's statistics honest. optimize only re-runs ANALYZE for tables
 	# whose stats are stale or missing, and analysis_limit keeps each run bounded,

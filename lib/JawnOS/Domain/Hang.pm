@@ -52,6 +52,56 @@ sub clothesline_house_setting {
 	return eval { &setting_grabber({ app => $app, setting => $setting }) } || '';
 }
 
+# One pill opened from the rail: the app, when, and where it sat in the head the
+# person was looking at. The press that follows is already an appointment with
+# source press/nfc, so this row is the other half of shown-then-taken. It is
+# telemetry only: never a step of the routine, and never read by the model.
+# Returns 1 when the row was written, 0 otherwise (a missing table, a blank app).
+sub clothesline_open_record {
+	my $data = ref $_[0] eq 'HASH' ? $_[0] : (@_ % 2 == 0 ? { @_ } : {});
+	my $app = $data->{'app'};
+	return 0 unless defined $app && !ref $app && length $app;
+	$app = substr($app, 0, 500);
+	my $server_time = &rightNow();
+	my $timestamp = (defined $data->{'timestamp'} && $data->{'timestamp'} =~ /^\d+$/)
+		? $data->{'timestamp'} + 0 : $server_time;
+	# The head the person saw is the one last hung, so the rank and wave are read
+	# from it rather than recomputed (a recompute would describe a head they did
+	# not have in front of them). A pill in the alphabetical tail has no rank.
+	my $head = eval { decode_json &clothesline_house_setting('__president', 'clothesline') } || [];
+	$head = [] unless ref $head eq 'ARRAY';
+	my ($in_head, $rank, $wave) = (0, undef, undef);
+	my $at = 0;
+	foreach my $item ( @{$head} ) {
+		next unless ref $item eq 'HASH';
+		$at++ if $item->{'head'};
+		next unless defined $item->{'app'} && $item->{'app'} eq $app;
+		$in_head = $item->{'head'} ? 1 : 0;
+		$rank = $at if $in_head && $at;
+		$wave = 0 + $item->{'wave'} if defined $item->{'wave'} && $item->{'wave'} =~ /^\d+$/;
+		last;
+	}
+	my $ok = eval {
+		&db_insert('clothesline_opens', {
+			uuid => &random_string_creator(40),
+			app => $app,
+			timestamp => $timestamp,
+			rank => (defined $rank ? $rank : ''),
+			wave => (defined $wave ? $wave : ''),
+			in_head => $in_head ? 1 : 0,
+			browser_tab_id => (defined $data->{'browser_tab_id'} && !ref $data->{'browser_tab_id'} ? substr($data->{'browser_tab_id'}, 0, 255) : ''),
+			device_id => (defined $data->{'device_id'} && !ref $data->{'device_id'} ? substr($data->{'device_id'}, 0, 255) : ''),
+			hostname => (defined $data->{'hostname'} && !ref $data->{'hostname'} ? substr($data->{'hostname'}, 0, 500) : ''),
+			server_time => $server_time,
+			ost => $server_time,
+			# the month the retained window events keep
+			warranty => $server_time + (30 * 86400 * 1000),
+		});
+		1;
+	};
+	return $ok ? 1 : 0;
+}
+
 # One app's hang as the House keeps it: the `all` row wins, otherwise the newest
 # of the per-device copies, so a hang set on the phone is the one the laptop
 # reads before either has saved the House row.

@@ -197,6 +197,79 @@ my $night_out = $window ? {
 	rests => $window->{'days'},
 } : undef;
 
+# ---- the pill opens, and the presses they became --------------------------
+# One read of the telemetry the manager records when a rail pill is opened. An
+# open followed by a press for the same app within the window is the
+# shown-to-taken rate: a rank-1 open that is not taken says the head was wrong;
+# a tail open that is taken says the head buried the step. A database without
+# the table (an older house, a fresh fixture) reports none rather than an error.
+my $open_window_ms = 10 * 60 * 1000;
+my $open_since = $now - ($days * 86400 * 1000);
+my $open_raw = eval {
+	&subs::db_query(q{select app, timestamp, rank, wave, in_head from clothesline_opens where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer)}, $open_since, $now)->hashes->to_array;
+};
+my $opens_known = defined $open_raw ? 1 : 0;
+my $opens = ref $open_raw eq 'ARRAY' ? $open_raw : [];
+my %presses;
+foreach my $r ( @{$rows} ) {
+	next unless ref $r eq 'HASH';
+	my $src = lc($r->{'source'} // '');
+	next unless $src eq 'press' || $src eq 'nfc';
+	my $typ = lc($r->{'type'} // '');
+	next unless $typ eq 'usual' || $typ eq 'stop';
+	next unless defined $r->{'timestamp'} && $r->{'timestamp'} =~ /^\d+$/;
+	push @{ $presses{$r->{'app'}} }, 0 + $r->{'timestamp'};
+}
+my $part_of_day = sub {
+	my @t = localtime(int($_[0] / 1000));
+	my $h = $t[2];
+	return 'morning' if $h >= 5 && $h < 11;
+	return 'midday' if $h >= 11 && $h < 14;
+	return 'afternoon' if $h >= 14 && $h < 17;
+	return 'evening' if $h >= 17 && $h < 22;
+	return 'night';
+};
+my ($open_total, $open_taken) = (0, 0);
+my (%rank_n, %rank_taken, %part_n, %part_taken, %app_n, %app_taken);
+foreach my $o ( @{$opens} ) {
+	next unless ref $o eq 'HASH';
+	my $app = $o->{'app'};
+	my $t = $o->{'timestamp'};
+	next unless defined $app && length $app && defined $t && $t =~ /^\d+$/;
+	$open_total++;
+	my $taken = 0;
+	foreach my $pt ( @{ $presses{$app} || [] } ) {
+		if ($pt > $t && $pt <= $t + $open_window_ms) { $taken = 1; last; }
+	}
+	$open_taken++ if $taken;
+	my $rank = (defined $o->{'rank'} && $o->{'rank'} =~ /^\d+$/) ? 0 + $o->{'rank'} : undef;
+	my $rk = !defined $rank ? 'tail' : $rank <= 1 ? 'rank1' : $rank <= 3 ? 'rank2-3' : 'rank4+';
+	$rank_n{$rk}++; $rank_taken{$rk} += $taken;
+	my $pk = $part_of_day->($t);
+	$part_n{$pk}++; $part_taken{$pk} += $taken;
+	$app_n{$app}++; $app_taken{$app} += $taken;
+}
+my $rate = sub { my ($n, $k) = @_; return $n ? int($k / $n * 100 + 0.5) : 0; };
+my @open_rank = map { { key => $_, n => $rank_n{$_}, taken => $rank_taken{$_}, rate => $rate->($rank_n{$_}, $rank_taken{$_}) } }
+	grep { $rank_n{$_} } qw(rank1 rank2-3 rank4+ tail);
+my @open_part;
+foreach my $pk ( qw(morning midday afternoon evening night) ) {
+	next unless $part_n{$pk};
+	push @open_part, { key => $pk, n => $part_n{$pk}, taken => $part_taken{$pk}, rate => $rate->($part_n{$pk}, $part_taken{$pk}) };
+}
+my @open_apps = map { { app => $_, n => $app_n{$_}, taken => $app_taken{$_}, rate => $rate->($app_n{$_}, $app_taken{$_}) } }
+	sort { $app_n{$b} <=> $app_n{$a} || $a cmp $b } grep { $app_n{$_} } keys %app_n;
+my $opens_out = {
+	known => $opens_known,
+	window_ms => $open_window_ms,
+	total => $open_total,
+	taken => $open_taken,
+	rate => $rate->($open_total, $open_taken),
+	by_rank => \@open_rank,
+	by_part => \@open_part,
+	apps => [ @open_apps[0 .. (@open_apps > 12 ? 11 : $#open_apps)] ],
+};
+
 my $out = {
 	generated_at_text => &subs::clock_zone_text($now, $zone, '%Y-%m-%d %H:%M'),
 	database => $db_path,
@@ -208,6 +281,7 @@ my $out = {
 	selected_profile => ($selected ? $selected->{'id'} : undef),
 	night_window => $night_out,
 	source => $model->{'source'},
+	opens => $opens_out,
 };
 
 if ($json) {
@@ -276,6 +350,28 @@ if ($night_out) {
 else {
 	print "night window: not learned yet\n";
 }
+print "\n== OPENS\n";
+if (!$opens_out->{'known'}) {
+	print "no opens table in this database - nothing recorded yet\n";
+}
+elsif (!$opens_out->{'total'}) {
+	print "no pill opens in this window\n";
+}
+else {
+	printf "%d open(s), %d became a press within %d min (%d%%)\n",
+		$opens_out->{'total'}, $opens_out->{'taken'}, int($opens_out->{'window_ms'} / 60000), $opens_out->{'rate'};
+	foreach my $r ( @{ $opens_out->{'by_rank'} } ) {
+		printf "  %-8s %4d open(s)  %3d%% taken\n", $r->{'key'}, $r->{'n'}, $r->{'rate'};
+	}
+	foreach my $p ( @{ $opens_out->{'by_part'} } ) {
+		printf "  %-9s %4d open(s)  %3d%% taken\n", $p->{'key'}, $p->{'n'}, $p->{'rate'};
+	}
+	my @top = @{ $opens_out->{'apps'} };
+	if (@top) {
+		print "  top apps: " . join(', ', map { $_->{'app'} . ' ' . $_->{'taken'} . '/' . $_->{'n'} } @top) . "\n";
+	}
+}
+
 print "\ndone - nothing written.\n";
 
 $unzone->() if $unzone;

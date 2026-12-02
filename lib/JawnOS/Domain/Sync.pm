@@ -61,7 +61,7 @@ sub sync_carry_tables {
 	return [ qw(
 		continent ai_balance_reading ai_budget ai_jobs ai_house notifications
 		numbering paired_devices routers scan_house where_calls where_feedback
-		window_events
+		window_events clothesline_opens
 	) ];
 }
 

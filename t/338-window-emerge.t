@@ -52,7 +52,7 @@ like($index, qr/if \(edge && !\(group && group\.length\)\)/,
 # The press lives in printer_common.js, the core file the desk already loads: a
 # desk page never requests the layout chunk. A press left in a printer is dead
 # there, and the rail's buttons stop opening windows.
-like($common, qr/jawnosWindowOriginFromPoint[\s\S]{0,1600}appointmentGrabber\(o\[4\]\['name'\],timestamp\)/,
+like($common, qr/jawnosWindowOriginFromPoint[\s\S]{0,2400}appointmentGrabber\(o\[4\]\['name'\],timestamp,grab_source\)/,
 	'the canvas pill records its rectangle and preview before the opener');
 like($common, qr/jawnosWindowOriginFromPoint[\s\S]{0,1600}jawnosWindowEmergeGhostStart\(origin\)/,
 	'the canvas starts the preview from the hit path');

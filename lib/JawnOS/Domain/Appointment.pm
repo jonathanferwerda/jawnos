@@ -2311,6 +2311,20 @@ sub clothesline_routine_scan {
 						if ($residue{$res} > $best_residue) { ($keep, $best_residue) = ($res, $residue{$res}); }
 					}
 					$due = (($today % $cadence) == $keep) ? 1 : 0;
+					# A step taken on most of the recent days is a daily habit,
+					# whatever the whole window's gap mode still says: a habit
+					# that recently became daily after an every-other-day stretch
+					# leaves the window's cadence at 2 and its residue off today,
+					# which would drop a step the person has taken most of the
+					# last fortnight. The last two weeks win over a stale
+					# residue; a step that is genuinely every other day (seven of
+					# fourteen) is still not due off its day. The trade: the
+					# window remembers the old cadence for a while, so a short
+					# daily run can make a former every-other-day step due on its
+					# old off day until the window catches up.
+					my $recent = scalar keys %{ $recent_days{$app} || {} };
+					my $most = int(($session_days * 3) / 4);
+					$due = 1 if $recent >= $most;
 				}
 			}
 		}
@@ -2648,7 +2662,7 @@ sub clothesline_sequence_anticipate {
 					: (ref $scan->{'day'} eq 'HASH' && defined $scan->{'day'}{'start'}) ? $scan->{'day'}{'start'}
 					: undef;
 				my $near = (defined $opt{'near'} && $opt{'near'} > 0) ? $opt{'near'}
-					: (ref $scan->{'pause'} && $scan->{'pause'} > 0) ? $scan->{'pause'}
+					: (defined $scan->{'pause'} && $scan->{'pause'} > 0) ? $scan->{'pause'}
 					: (90 * 60 * 1000);
 				my $off_of = sub {
 					my ($i) = @_;
@@ -2665,13 +2679,24 @@ sub clothesline_sequence_anticipate {
 						next if $i < $at || $used{$i};
 						my $wave = defined $waves->[$i] ? $waves->[$i] : 0;
 						my $off = $off_of->($i);
+						# A press belongs to an occurrence in the wave under way or
+						# the one after it. A far occurrence enters only when the step
+						# has none nearer and its own hour points at it (a bed pressed at
+						# night after a skipped day), never in preference to a waiting
+						# one: that was what let a slower afternoon carry the head past
+						# the steps still to come.
+						my $in_window = $wave <= $current_wave + 1;
 						my $close = (defined $act_off && defined $off) ? (abs($off - $act_off) <= $near ? 1 : 0) : 0;
-						next unless $wave <= $current_wave + 1 || $close;
-						push @pick, { i => $i, wave => $wave, off => $off };
+						next unless $in_window || $close;
+						push @pick, { i => $i, wave => $wave, off => $off, near => $in_window };
 						# the person is already at this occurrence, not waiting for it
 						push @passed, $i if defined $off && defined $act_off && $off <= $act_off;
 					}
 					next unless @pick;
+					# A nearer occurrence wins outright; the clock only chooses among
+					# the ones the wave already allows.
+					my @window = grep { $_->{'near'} } @pick;
+					@pick = @window if @window;
 					# The occurrence a press belongs to is the one its own hour of the day
 					# points at. Those the person is already past win, the latest of them;
 					# with none, the nearest one ahead. A caller with no day clock keeps
@@ -2680,14 +2705,18 @@ sub clothesline_sequence_anticipate {
 					if (!defined $act_off) { $best = $pick[0]; }
 					else {
 						my %passed = map { $_ => 1 } @passed;
-						my @prefer = @passed ? (grep { $passed{ $_->{'i'} } } @pick) : @pick;
+						my @prefer = grep { $passed{ $_->{'i'} } } @pick;
+						# A far passed occurrence may have been filtered out above; with
+						# none left the nearest one ahead is the answer, not an empty pick.
+						my $past = @prefer ? 1 : 0;
+						@prefer = @pick unless $past;
 						$best = $prefer[0];
 						foreach my $c ( @prefer ) {
 							my ($a, $b) = ($c->{'off'}, $best->{'off'});
 							next if !defined $a && defined $b;
 							if (defined $a && defined $b) {
 								# a passed occurrence: the latest one; else the nearest ahead
-								my $cmp = @passed ? ($b <=> $a) : (abs($a - $act_off) <=> abs($b - $act_off));
+								my $cmp = $past ? ($b <=> $a) : (abs($a - $act_off) <=> abs($b - $act_off));
 								next if $cmp > 0;
 								next if $cmp == 0 && $c->{'i'} > $best->{'i'};
 							}

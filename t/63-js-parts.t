@@ -357,8 +357,9 @@ ok($core_set{'/js/manager/backgroundprinter.js'}, 'the desk wallpaper printer st
 my $common = read_file("$root/public/js/manager/printer_common.js");
 like($common, qr/\$\(document\)\.on\('click', '\.background'/,
 	'the canvas press that opens a window is core');
-like($common, qr/appointmentGrabber\(o\[4\]\['name'\],timestamp\);/,
-	'and it reaches the window opener');
+like($common, qr/appointmentGrabber\(o\[4\]\['name'\],timestamp,grab_source\);/,
+	'and it reaches the window opener with the source it was given');
+like($common, qr/'clothesline' : undefined/, 'a rail garment names the clothesline source');
 unlike(read_file("$root/public/js/manager/leaderboardprinter.js"), qr/\$\(document\)\.on\('click', '\.background'/,
 	'no layout printer carries a press the desk cannot load');
 

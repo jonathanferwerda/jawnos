@@ -205,6 +205,22 @@ my $bearly = subs::clothesline_sequence_anticipate($bscan, $base + (60 * 60000),
 is($bearly->{'current_wave'}, 0, 'a bed made at nine does not carry the head to the night');
 ok(!(grep { $_->{'app'} eq 'bed' } @{$bearly->{'list'}}), 'and the finished bed is taken out');
 
+# A step pressed at its own far hour still belongs there when the day has no
+# nearer occurrence waiting: a bed pressed at night, after a day that never
+# reached the evening, moves the head to the night rather than leaving the press
+# with no home. It must not outrank a nearer occurrence, which the skipped-wave
+# case above pins.
+my $bnight = {
+	apps => { map { $_ => { due => 1 } } @{$bseq} },
+	current => { start => $base },
+	done => { wake_up => 1, bed => 1 },
+	done_ms => { wake_up => [$base], bed => [ $base + (870 * 60000) ] },
+};
+my $bnhead = subs::clothesline_sequence_anticipate($bnight, $base + (870 * 60000),
+	limit => 10, canonical => $bcanon);
+is($bnhead->{'current_wave'}, 3, 'a bed pressed at its own hour reaches the night wave');
+ok(!(grep { $_->{'app'} eq 'bed' } @{$bnhead->{'list'}}), 'and the finished bed is still taken out');
+
 # The same progress earlier or later on the clock sits in the same wave: the
 # clock is not what places the day.
 my $latebase = $base + (3 * 3600000);
@@ -325,6 +341,33 @@ is(due_on('every_3', [1, 4, 7, 10, 13], 2026, 11, 15), 0, 'and off the days betw
 # every fifth day: 1, 6, 11, so 16 is due and 15 is not
 is(due_on('every_5', [1, 6, 11], 2026, 11, 16), 1, 'every fifth day is due on its turn');
 is(due_on('every_5', [1, 6, 11], 2026, 11, 15), 0, 'and off the days between');
+
+# --- a daily habit the whole window still calls every other day -------------
+# The step ran every other day through October and then every day from the fifth
+# of November. The window's most common gap is still two days, and its residue
+# calls the sixteenth off, but eleven of the last fourteen days is a daily
+# habit: the residue is stale evidence, not a reason to drop the step.
+my @drift;
+push @drift, map { row('drift', JawnOSTest::ts(2026, 10, $_, 9, 0)) }
+	(1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31);
+push @drift, map { row('drift', JawnOSTest::ts(2026, 11, $_, 9, 0)) } (5 .. 15);
+my $drift = subs::clothesline_routine_scan(\@drift, JawnOSTest::ts(2026, 11, 16, 12, 0),
+	window_days => 60, session_days => 14);
+is($drift->{'apps'}{'drift'}{'cadence'}, 2,
+	'the whole window still reads the old every-other-day cadence');
+cmp_ok($drift->{'apps'}{'drift'}{'recent_days'}, '>=', 10,
+	'while most of the last fortnight is daily');
+is($drift->{'apps'}{'drift'}{'due'}, 1,
+	'a step done most of the last fourteen days is due even off the window residue');
+
+# A genuine every-other-day step is seven of fourteen - not most of them - and
+# still waits for its turn off the day; the every_2 case above is the same data.
+my $steady = subs::clothesline_routine_scan(
+	[ map { row('steady', JawnOSTest::ts(2026, 11, $_, 9, 0)) } (2, 4, 6, 8, 10, 12, 14) ],
+	JawnOSTest::ts(2026, 11, 15, 12, 0), window_days => 60, session_days => 14);
+cmp_ok($steady->{'apps'}{'steady'}{'recent_days'}, '<', 10,
+	'a genuine every-other-day step is only seven of fourteen');
+is($steady->{'apps'}{'steady'}{'due'}, 0, 'and is still not due on its off day');
 
 # every thirtieth day, the far end of the range
 my @monthly = (

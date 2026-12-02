@@ -69,6 +69,15 @@ for my $off (3, 2, 1) {
 	}
 }
 cmp_ok($inserted, '>', 100, 'the fixture seeded a dense window');
+# Two pill opens: one in the head, taken as a press a minute later; one in the
+# tail, not taken. The audit pairs each with the first press of the same app
+# inside ten minutes.
+$dbh->query(q{create table clothesline_opens (uuid varchar(255) unique, app varchar(500), timestamp varchar(25), rank varchar(25), wave varchar(25), in_head varchar(25), browser_tab_id varchar(255), device_id varchar(255), hostname varchar(500), server_time varchar(255), ost varchar(25), warranty varchar(25))});
+my $open_ms = ($today0 - 86400 + 8 * 3600) * 1000 - 60000;
+$dbh->query(q{insert into clothesline_opens (uuid, app, timestamp, rank, wave, in_head) values (?,?,?,?,?,?)},
+	'open-head', 'wake_up', $open_ms, 1, 0, 1);
+$dbh->query(q{insert into clothesline_opens (uuid, app, timestamp, rank, wave, in_head) values (?,?,?,?,?,?)},
+	'open-tail', 'dinner', $open_ms, '', 1, 0);
 # Leave a clean WAL database: the app's connection only re-issues WAL when the
 # file is not already in it, so this keeps the run a pure read.
 $dbh->query('PRAGMA journal_mode=WAL');
@@ -137,6 +146,10 @@ like($out, qr/^night window 22:00->08:00 over 2 rest\(s\)/m,
 	'and the learned night window is printed');
 like($out, qr/^\s+head now: /m, 'the newest day carries the rail head');
 like($out, qr/liveness: none \(no retained sockets\)/, 'empty sockets are reported as no liveness');
+like($out, qr/^== OPENS$/m, 'it prints the opens section');
+like($out, qr/2 open\(s\), 1 became a press within 10 min \(50%\)/, 'the shown-to-taken rate is printed');
+like($out, qr/rank1\s+1 open\(s\)\s+100% taken/, 'a rank-1 open that was taken');
+like($out, qr/tail\s+1 open\(s\)\s+0% taken/, 'a tail open that was not');
 
 is(db_hash(), $before, 'the text run leaves the database byte-for-byte unchanged');
 
@@ -155,6 +168,9 @@ is($j->{'days'}[1]{'state'}, 'closed', 'the middle day closed at its night');
 is($j->{'days'}[2]{'state'}, 'resting', 'the newest day is resting at its night');
 ok($j->{'days'}[2]{'rest'}, 'the newest day names the rest that opened it');
 ok($j->{'days'}[2]{'head'}, 'and only the newest day carries a head');
+is($j->{'opens'}{'known'}, 1, 'the opens table is known');
+is($j->{'opens'}{'total'}, 2, 'both opens are in the structure');
+is($j->{'opens'}{'taken'}, 1, 'one became a press');
 is(db_hash(), $before, 'the --json run writes nothing either');
 
 done_testing();
