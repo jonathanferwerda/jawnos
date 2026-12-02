@@ -252,4 +252,54 @@ sub action_22542 {
 	$c->render(json => $returner );
 }
 
+# GET /manager/budget/spend_summary
+# The spend voice was missing: a total over one period, optionally at one
+# vendor. It reads the same money ledger the spend route writes and the budget
+# statements read, so an expense recorded on the screen is counted here.
+sub action_22561 {
+	my $c = shift;
+	my $period = lc($c->param('period') // 'month');
+	$period = 'month' unless $period =~ /^(?:day|week|month|year)$/;
+	my $now = $c->param('timestamp') || &subs::rightNow();
+	my ($start, $end) = &subs::father_time({ scope => $period, ts => 'this', timestamp => $now });
+	my $vendor = $c->param('vendor') // '';
+	# A vendor is stored in its key form, so "Walmart" and "wal-mart" are one
+	# shop: compare the letters and numbers only.
+	my $vendor_key = lc $vendor;
+	$vendor_key =~ s/[^[:alnum:]]//g;
+	my $sql = "select coalesce(sum(abs(cast(total as real))),0) as total, count(*) as count from warehouse where kind='money' and type='transaction' and movement='expense' and cast(timestamp as integer) >= cast(? as integer) and cast(timestamp as integer) <= cast(? as integer)";
+	my @binds = ($start, $end);
+	if (length $vendor_key) {
+		$sql .= " and replace(replace(replace(lower(vendor),'-',''),'_',''),' ','') = ?";
+		push @binds, $vendor_key;
+	}
+	my $row = &subs::db_query($sql, @binds)->hashes->[0] || {};
+	$c->render(json => {
+		ok => 1,
+		period => $period,
+		start => $start,
+		end => $end,
+		vendor => $vendor,
+		total => ($row->{'total'} || 0) + 0,
+		count => ($row->{'count'} || 0) + 0,
+	});
+}
+
+# GET /manager/budget/bills_due
+# The open payables at this moment. accounting_payables() already raises the
+# schedules that have come due and nets the payments against each bill, so the
+# answer is the same set Payables shows. An empty set is an answer, not an
+# error: there is nothing to pay.
+sub action_22579 {
+	my $c = shift;
+	my $now = $c->param('timestamp') || &subs::rightNow();
+	my $payables = &accounting_payables($now);
+	$c->render(json => {
+		ok => 1,
+		count => $payables->{'count'} + 0,
+		total => $payables->{'total'} + 0,
+		rows => $payables->{'rows'},
+	});
+}
+
 1;

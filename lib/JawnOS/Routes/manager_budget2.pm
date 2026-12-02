@@ -12,6 +12,8 @@ sub routes {
 	[22257, 'post', '/manager/budget/payable/schedule/toggle', 'action_22257'],
 	[22269, 'get', '/manager/budget/current_information', 'action_22269'],
 	[22542, 'get', '/manager/budget/autocalc', 'action_22542'],
+	[22561, 'get', '/manager/budget/spend_summary', 'action_22561'],
+	[22579, 'get', '/manager/budget/bills_due', 'action_22579'],
 	);
 }
 

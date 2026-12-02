@@ -21,7 +21,7 @@ require './perl/gb/09_voice_actions_house.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway warehouse/on_hand warehouse/stock_in inventory/usage);
+my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due warehouse/on_hand warehouse/stock_in inventory/usage);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the house actions file declares entries');
 
@@ -120,6 +120,15 @@ my $runway = entry_is('budget/runway', 'read', 'get', '/manager/budget', 'budget
 ok($runway->{'params'}->{'display'}, 'budget runway declares the display');
 ok($runway->{'required'}->{'display'}, 'budget runway requires the display');
 
+# The two read answers the money voice was missing: a spend total for a period
+# (optionally one vendor) and the open bills.
+my $spendsum = entry_is('budget/spend_summary', 'read', 'get', '/manager/budget/spend_summary', 'budget spend_summary');
+for my $p ( qw(period vendor timestamp) ) {
+	ok($spendsum->{'params'}->{$p}, 'budget spend_summary declares ' . $p);
+}
+my $bills = entry_is('budget/bills_due', 'read', 'get', '/manager/budget/bills_due', 'budget bills_due');
+ok($bills->{'params'}->{'timestamp'}, 'budget bills_due declares the timestamp');
+
 # Warehouse: on hand and stock in.
 my $onhand = entry_is('warehouse/on_hand', 'read', 'get', '/manager/warehouse/on_hand', 'warehouse on_hand');
 ok($onhand->{'params'}->{'item'}, 'warehouse on_hand declares the item');
@@ -188,6 +197,16 @@ like($payable->{'speech'}->({ ok => 1, scheduled => 1 }, {}), qr/repeating bill/
 
 like($runway->{'speech'}->({ runway => { held => 500, available => 300 } }, {}),
 	qr/hold 500\.00, with 300\.00 available/, 'the runway speaks the held and available money');
+
+is($spendsum->{'speech'}->({ period => 'month', total => 123.45, count => 2 }, {}),
+	'You spent 123.45 this month.', 'the spend summary speaks the total and the period');
+is($spendsum->{'speech'}->({ period => 'week', total => 12, vendor => 'wal-mart' }, {}),
+	'You spent 12.00 at wal-mart this week.', 'a spend summary names the vendor when given');
+is($bills->{'speech'}->({ count => 0, total => 0, rows => [] }, {}),
+	'Nothing is due.', 'an empty bill set is an honest answer, not an error');
+like($bills->{'speech'}->({ count => 1, total => 42.5, rows => [ { vendor => 'wal-mart', age => 12 } ] }, {}),
+	qr/One bill is due now, totalling 42\.50 for wal-mart\. The oldest is 12 days old\./,
+	'the bills due speaks the count, total, vendor and age');
 
 like($onhand->{'speech'}->({ item => 'milk', on_hand => { each => 12 } }, { item => 'milk' }),
 	qr/Milk: 12 each on hand/, 'on hand names the item and its units');

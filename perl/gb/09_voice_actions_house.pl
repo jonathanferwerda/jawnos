@@ -310,6 +310,62 @@ push @gb::app_actions, (
 			return ucfirst($say) . '.';
 		},
 	},
+	{
+		app => 'budget', do => 'spend_summary', kind => 'read',
+		method => 'get', route => '/manager/budget/spend_summary',
+		params => {
+			period => 'day, week, month or year, the window to total, optional (month by default)',
+			vendor => 'the vendor to narrow the total to, optional',
+			timestamp => 'the moment to read it at, optional',
+		},
+		desc => 'read how much was spent over a period, at one vendor or all',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $period = lc($d->{'period'} // $p->{'period'} // 'month');
+			my %when = (
+				day => 'today', week => 'this week',
+				month => 'this month', year => 'this year',
+			);
+			my $total = ($d->{'total'} // 0) + 0;
+			my $vendor = $d->{'vendor'} // $p->{'vendor'} // '';
+			my $say = 'You spent ' . sprintf('%.2f', $total);
+			$say .= ' at ' . $vendor if length $vendor;
+			return $say . ' ' . ($when{$period} || 'this month') . '.';
+		},
+	},
+	{
+		app => 'budget', do => 'bills_due', kind => 'read',
+		method => 'get', route => '/manager/budget/bills_due',
+		params => {
+			timestamp => 'the moment to read them at, optional',
+		},
+		desc => 'read the bills that are owed and still open',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $rows = (ref $d->{'rows'} eq 'ARRAY') ? $d->{'rows'} : [];
+			my $count = defined $d->{'count'} ? $d->{'count'} + 0 : scalar @{$rows};
+			return 'Nothing is due.' unless $count;
+			my $say = $count == 1 ? 'One bill is due now' : $count . ' bills are due now';
+			$say .= ', totalling ' . sprintf('%.2f', ($d->{'total'} // 0) + 0);
+			my @vendors;
+			foreach my $row ( @{$rows} ) {
+				last if @vendors >= 3;
+				next unless ref $row eq 'HASH';
+				my $vendor = $row->{'vendor'} // '';
+				push @vendors, $vendor if length $vendor;
+			}
+			$say .= ' for ' . join(', ', @vendors) if @vendors;
+			$say .= '.';
+			my ($oldest) = sort { ($b->{'age'} // 0) <=> ($a->{'age'} // 0) }
+				grep { ref $_ eq 'HASH' && defined $_->{'age'} } @{$rows};
+			$say .= ' The oldest is ' . $oldest->{'age'} . ' days old.'
+				if $oldest && $oldest->{'age'} > 0;
+			return $say;
+		},
+	},
 
 	# ---- Warehouse -------------------------------------------------------
 	{
