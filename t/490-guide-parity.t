@@ -108,4 +108,55 @@ like($ctl, qr/app_action_lines/, 'the Guide prompt carries the app action list')
 like($ctl, qr/confirmed.*1/, 'and tells the model to confirm a write');
 like($ctl, qr/voice_funnel_scope/, 'a general Guide turn can find the app by its words');
 
+
+# ------------------------------------------------------------ lookup
+# The appointments table has no phone/email columns; the old query selected
+# them, so its eval failed and the appointment half of lookup returned nothing.
+# The fix reads notes from appointments and the person's contact lines from the
+# house's own reader.
+sub FakeQuery::hashes { return $_[0]->{'rows'} }
+
+my @lookup_sql;
+my $lookup_appt = { app => 'email_test', notes => 'roof quote', timestamp => '1766000000000' };
+my $lookup_hidden = { app => 'hidden_app', notes => 'roof secret', timestamp => '1766000000000' };
+my $lookup_mail = {
+	app => 'email_test', subject => 'Roof quote', phone => '', email => '', body => 'the roof',
+	timestamp => '1766000000000',
+};
+local *subs::db_query = sub {
+	my ($sql, @args) = @_;
+	push @lookup_sql, $sql;
+	my $rows = $sql =~ /from appointments/ ? [ $lookup_appt, $lookup_hidden ]
+		: $sql =~ /from notes/ ? []
+		: $sql =~ /from mailbox/ ? [ $lookup_mail ]
+		: [];
+	return bless { rows => $rows }, 'FakeQuery';
+};
+local *Manager::help_app_visible = sub { return ($_[0] // '') ne 'hidden_app' };
+local *subs::appointment_private_now = sub { return 0 };
+local *subs::notes_delete_marker = sub { return 'DELETED' };
+local *subs::contact_lines = sub {
+	my ($kind) = @_;
+	return $kind eq 'phone'
+		? { email_test => [ { value => '555-0100', primary => 1 } ], hidden_app => [ { value => '555-0199' } ] }
+		: { email_test => [ { value => 'test@example.test', primary => 1 } ], hidden_app => [ { value => 'hidden@example.test' } ] };
+};
+
+$c = $controller->('/manager/help/lookup');
+$c->req->url->query({ q => 'roof' });
+&main::Manager::action_35025($c);
+my $lr = $c->res->json;
+ok($lr && $lr->{'ok'}, 'the lookup route answers');
+my @lookup_rows = @{ $lr->{'rows'} || [] };
+my ($appt_row) = grep { ($_->{'source'} // '') eq 'appointment' } @lookup_rows;
+my ($contact_row) = grep { ($_->{'source'} // '') eq 'contact' } @lookup_rows;
+ok($appt_row, 'an appointment note is returned');
+like($appt_row->{'text'} // '', qr/roof quote/, 'the note carries the matched words');
+ok($contact_row, 'the person contact lines are returned');
+like($contact_row->{'text'} // '', qr/555-0100/, 'the contact row carries the phone');
+like($contact_row->{'text'} // '', qr/test\@example\.test/, 'and the email');
+ok(!scalar(grep { ($_->{'app'} // '') eq 'hidden_app' } @lookup_rows), 'a hidden app is not returned');
+my ($appt_sql) = grep { /from appointments/ } @lookup_sql;
+unlike($appt_sql // '', qr/\bphone\b|\bemail\b/, 'the appointment query no longer selects missing columns');
+
 done_testing();

@@ -432,10 +432,10 @@ sub action_35016 {
 }
 
 # A value the person already keeps in this house, for the page agent to fill in:
-# their own contact fields and notes from the appointments log, notes and mail.
-# Only rows whose app the visibility rule shows here are read, and credentials,
-# settings and device tables are never touched, so a lookup cannot hand a model
-# a secret. The words searched are the person's own.
+# their own contact lines and notes from the appointments log, notes and mail.
+# Only apps the visibility rule shows here are read, and the only settings read
+# are the contact lines (phone/email), through the house's own contact API, so a
+# lookup cannot hand a model a secret. The words searched are the person's own.
 # GET /manager/help/lookup
 sub action_35025 {
 	my $c = shift;
@@ -456,16 +456,33 @@ sub action_35025 {
 		return substr($v, 0, 500);
 	};
 	my @rows;
-	my $appts = eval { &subs::db_query("select app, notes, phone, email, timestamp from appointments where app like ? or notes like ? or phone like ? or email like ? order by timestamp desc limit 12", $like, $like, $like, $like)->hashes } || [];
+	my %contact_app;
+	# Appointments keep notes, not phone/email columns. The contact lines for the
+	# person apps this search names are read once below, through contact_lines().
+	my $appts = eval { &subs::db_query("select app, notes, timestamp from appointments where app like ? or notes like ? order by timestamp desc limit 12", $like, $like)->hashes } || [];
 	foreach my $r ( @{$appts} ) {
 		next unless &help_app_visible($r->{'app'}, $device);
 		next if &subs::appointment_private_now($r);
+		$contact_app{ $r->{'app'} } = 1 if length($r->{'app'} // '');
+		my $note = $clean->($r->{'notes'});
+		next unless length $note;
+		push @rows, { source => 'appointment', app => $r->{'app'}, when => $r->{'timestamp'}, text => 'note ' . $note };
+	}
+	# The person's saved lines for the apps the search named. contact_lines() is
+	# the Phone app's own reader; a hidden app is never in %contact_app.
+	my $phones = eval { &subs::contact_lines('phone') } || {};
+	my $emails = eval { &subs::contact_lines('email') } || {};
+	foreach my $app ( sort keys %contact_app ) {
 		my @bits;
-		push @bits, 'phone ' . $clean->($r->{'phone'}) if length($r->{'phone'} // '');
-		push @bits, 'email ' . $clean->($r->{'email'}) if length($r->{'email'} // '');
-		push @bits, 'note ' . $clean->($r->{'notes'}) if length($r->{'notes'} // '');
+		foreach my $pair ( [ 'phone', $phones ], [ 'email', $emails ] ) {
+			my ($kind, $lines) = @{$pair};
+			my $list = $lines->{$app};
+			next unless ref $list eq 'ARRAY' && @{$list};
+			my $value = $clean->($list->[0]->{'value'});
+			push @bits, $kind . ' ' . $value if length $value;
+		}
 		next unless @bits;
-		push @rows, { source => 'appointment', app => $r->{'app'}, when => $r->{'timestamp'}, text => join('; ', @bits) };
+		push @rows, { source => 'contact', app => $app, text => join('; ', @bits) };
 	}
 	# A tombstoned note is still a row for the sync's sake, but its words are gone
 	# as far as the Guide is concerned, exactly as they are in the Notes app.

@@ -139,7 +139,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | # | Say | App | Status | Evidence / note |
 |---|---|---|---|---|
 | 21 | "Who is Jordan Blake?" | People | New | `people` table (`schema.sql:179`); no people resolver or app action. Dedupe sync duplicates. |
-| 22 | "What's Jordan Blake's phone number?" | People | New | Contact is in `settings`; `lookup` still selects non-existent `appointments.phone/email` (`lib/JawnOS/Controller/manager_help.pm:451`), so its appointment half silently returns nothing. |
+| 22 | "What's Jordan Blake's phone number?" | People | Wire | Typed Guide only: `lookup` reads the person's contact lines through `contact_lines()` once a matching appointment names the app. The appointment query now selects only real columns. |
 | 23 | "How do I know Jordan Blake?" | Relational | New | `relational_workspace` `lib/JawnOS/Manager/Part23.pm:174`. |
 | 24 | "Who are my friends?" | People | New | `settings relationship=friend`; no resolver. |
 | 25 | "Who did I see last week?" | People | New | Join person apps to `appointments` by date. |
@@ -162,7 +162,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 37 | "Which place do I visit most?" | Travel | New | Count `stop` rows per place; exclude home constructs. |
 | 38 | "How far is the White Pine Trail from home?" | Travel | New | Two plate anchors + geodesic distance. |
 | 39 | "Show me the White Pine Trail on the map." | Travel | Wire | `show_place` exists (`gb/03:107`) but is not in the spoken set. |
-| 40 | "What's my home address?" | Settings | Wire | `lookup` can read the house's own values once its appointment query is fixed. |
+| 40 | "What's my home address?" | Settings | Wire | `lookup` now reads contacts for matching apps, but not the `address` setting; that remains the next step. |
 
 ### 5. Notes, tasks, and reminders (41-50)
 
@@ -402,9 +402,9 @@ voice layer before the model, not by adding tools.
 - **`find` is not a query engine.** It scans at most 80 unordered rows (`Part01:459`) and its `last`
   includes the future (`:477`). Counts, "last seen", and large apps need SQL `ORDER BY` and `type`
   filters. The voice history resolver is correct; the typed `find` tool is not.
-- **`lookup` is structurally broken** for appointments: it selects `phone`/`email` columns that do not
-  exist (`manager_help.pm:451` vs `agent_help.pl --schema=appointments`), so its `eval` silently
-  returns `[]`. Its notes half works.
+- **`lookup` reads contacts, not arbitrary settings.** Appointment notes come from `appointments`,
+  and phone/email come from the contact lines through `contact_lines()`; the `address` setting and
+  other house values are still not exposed. A hidden app is never included.
 - **Write actions need confirmation.** Paying a bill, sending mail/SMS, installing packages, OTA,
   pairing/Now Me, ringing up a sale, and backup all change state. The spoken path is one-shot, so it
   must be held for the next yes rather than staged silently.
@@ -427,8 +427,8 @@ voice layer before the model, not by adding tools.
   weather and history/visit.
 - `grep` of `@gb::app_actions` in `perl/gb/0*.pl` and `10/11` - 48 declared actions across about 30
   apps; no people, place, agenda or note-read action.
-- `perl scripts/agent_help.pl --schema=appointments` - no `phone` or `email` column, confirming the
-  `lookup` defect.
+- `perl scripts/agent_help.pl --schema=appointments` - no `phone` or `email` column; the fixed query
+  selects `app, notes, timestamp`, and `t/490-guide-parity.t` proves the note and contact rows.
 - `sed -n` of `lib/JawnOS/Manager/Part01.pm:451-478` - `find` still caps at 80 rows and its `last`
   still includes the future.
 - No source or database files are changed by this refresh; the only file written is this document.
