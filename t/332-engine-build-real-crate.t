@@ -123,7 +123,7 @@ sub cargo_jobs {
 
 # --- the real crate builds, stages and runs ---------------------------------
 SKIP: {
-	skip 'no cargo toolchain on this machine', 7 unless cargo_available();
+	skip 'no cargo toolchain on this machine', 10 unless cargo_available();
 
 	my $dir  = fixture();
 	my $ware = cargo_target_dir('engine');
@@ -147,16 +147,29 @@ SKIP: {
 
 	# The crate's own tests are the only guard on the graph and the header, so
 	# the suite runs them too rather than trusting a manual `cargo test`. The
-	# app voices (synth, drums) are workspace members and their tests run here
-	# too, so a DSP crate is never a file the suite skips.
-	# One test thread: the CLI tests spawn the binary and measure timing, and
-	# under the suite's own load even four let them starve each other. The
-	# serial crate run is slower but deterministic; a real failure still fails.
-	my ( $tcode, $ttext, $terr ) = capture(
-		'cargo', 'test', '--offline', '--workspace', '--manifest-path',
-		"$dir/engine/Cargo.toml", '--', '--test-threads=1'
+	# timing-sensitive targets (a spawned engine, a live socket) stay on one
+	# thread so they cannot starve each other; the pure ones (reverb, disk, the
+	# voice crates) get cargo's default parallelism, because serialising them
+	# costs wall clock and asserts nothing.
+	my $manifest = "$dir/engine/Cargo.toml";
+	my %groups = (
+		'live timing targets' => [
+			'--test', 'cli', '--test', 'socket', '--test', 'sender', '--test', 'uplink',
+			'--', '--test-threads=1',
+		],
+		'pure integration targets' => [
+			'--test', 'reverb', '--test', 'disk', '--test', 'mixer', '--test', 'bearing',
+		],
+		'unit and bin targets' => [ '--lib', '--bins' ],
+		'voice crates' => [ '-p', 'jawn-synth', '-p', 'jawn-drums', '-p', 'jawn-video' ],
 	);
-	is( $tcode, 0, q{the crate's own tests pass} ) or diag( $ttext . $terr );
+	for my $label (
+		'live timing targets', 'pure integration targets', 'unit and bin targets', 'voice crates'
+	) {
+		my @cmd = ( 'cargo', 'test', '--offline', '--manifest-path', $manifest, @{ $groups{$label} } );
+		my ( $code, $text, $err ) = capture(@cmd);
+		is( $code, 0, "the $label pass" ) or diag( $text . $err );
+	}
 }
 
 done_testing();

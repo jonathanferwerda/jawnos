@@ -43,7 +43,7 @@ like( $workspace, qr/^jawn-synth\s*=\s*\{\s*path\s*=\s*"crates\/jawn-synth"\s*\}
 	'the engine links the synth crate' );
 like( $workspace, qr/^jawn-drums\s*=\s*\{\s*path\s*=\s*"crates\/jawn-drums"\s*\}/m,
 	'and the drums crate' );
-like( $build_test . $build_real, qr/'--workspace'/, 'the suite runs every member crate\'s tests, not just the binary\'s' );
+like( $build_test . $build_real, qr/'-p',\s*'jawn-synth'.*'-p',\s*'jawn-drums'.*'-p',\s*'jawn-video'/s, 'the suite runs every member crate\'s tests, not just the binary\'s' );
 
 # --- pure Rust, no dependencies ---------------------------------------------
 like( $synth_toml, qr/^name\s*=\s*"jawn-synth"/m, 'the synth crate is named for the engine' );
