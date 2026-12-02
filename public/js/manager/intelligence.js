@@ -128,6 +128,52 @@ function intelligenceSectionReady(name) {
 	}
 }
 
+// What a live redraw must put back after it replaces the Cost section: the
+// currency each series was shown in and the period its chart had been stepped
+// to. The window and provider survive already (localStorage and the house
+// setting), so only these are lost with the markup.
+function intelligenceBalanceView(holder) {
+	var view = { currency: {}, period: {} };
+	$(holder).find('.balance_series').each(function () {
+		var series = $(this);
+		var provider = series.attr('data-provider') || '';
+		var picker = series.find('.currency_picker').first();
+		if (picker.length) { view.currency[provider] = picker.val() || ''; }
+		if (typeof jawnosBalanceNavPlot === 'function') {
+			var plot = jawnosBalanceNavPlot(series);
+			var offset = plot.length ? parseInt(plot.attr('data-offset'), 10) : 0;
+			if (isFinite(offset) && offset !== 0) {
+				view.period[provider] = { window: plot.attr('window') || '1d', offset: offset };
+			}
+		}
+	});
+	return view;
+}
+
+function intelligenceBalanceViewRestore(holder, view) {
+	$(holder).find('.balance_series').each(function () {
+		var series = $(this);
+		var provider = series.attr('data-provider') || '';
+		var code = view.currency[provider] || '';
+		if (!code) { return; }
+		var picker = series.find('.currency_picker').first();
+		if (!picker.length || picker.val() === code) { return; }
+		var known = false;
+		picker.find('option').each(function () {
+			if ($(this).attr('value') === code) { known = true; }
+		});
+		if (!known) { return; }
+		picker.val(code);
+		if (typeof jawnosCurrencyApply === 'function') { jawnosCurrencyApply(picker[0]); }
+	});
+	if (typeof jawnosBalancePeriodLoad !== 'function') { return; }
+	$(holder).find('.balance_series').each(function () {
+		var provider = $(this).attr('data-provider') || '';
+		var period = view.period[provider];
+		if (period) { jawnosBalancePeriodLoad(this, period.window, period.offset); }
+	});
+}
+
 // The balance reader runs on the house's elected machine, so a fresh reading
 // reaches this browser as a push rather than a press. Redraw the Cost pill when
 // it is the section on screen, keeping the reader's place; another pill, or a
@@ -138,8 +184,10 @@ function intelligenceBalancePushed(at) {
 	if (intelligenceSectionActive() !== 'cost') { return; }
 	var holder = win.find('.intelligence_section[data-section="cost"]').first();
 	var top = holder.scrollTop();
+	var view = intelligenceBalanceView(holder);
 	intelligenceSectionLoad('cost', function () {
 		holder.scrollTop(top);
+		intelligenceBalanceViewRestore(holder, view);
 	});
 }
 

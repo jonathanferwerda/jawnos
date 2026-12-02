@@ -375,6 +375,9 @@ subs::preload($_) for qw(
 	like($js, qr/intelligenceSectionLoad\(name\)/, 'pressing the pill already open reloads it');
 	like($js, qr/function intelligenceBalancePushed/, 'a fresh balance push redraws an open Cost pill');
 	like($js, qr/intelligenceSectionActive\(\) !== 'cost'/, 'but only when Cost is the section on screen');
+	like($js, qr/function intelligenceBalanceView/, 'and remembers the currency and period it replaced');
+	like($js, qr/function intelligenceBalanceViewRestore/, 'putting them back after the redraw');
+	like($js, qr/jawnosBalancePeriodLoad\(this, period.window, period.offset\)/, 'replaying a stepped-back period');
 	my $wsjs = read_file("$FindBin::Bin/../public/js/manager/websocket/01_message_handler.js");
 	like($wsjs, qr/data\['ai_balance_at'\]/, 'the socket dispatcher recognises a balance push');
 	like($wsjs, qr/intelligenceBalancePushed\(/, 'and hands it to the Intelligence app');
@@ -403,6 +406,8 @@ subs::preload($_) for qw(
 	like($curjs, qr/device: 'all'/, 'as a house setting for every device');
 	my $cfgjs = read_file("$FindBin::Bin/../public/js/manager/configure/03_platform_misc.js");
 	like($cfgjs, qr{url: '/manager/intelligence/cost_period'}, 'the period arrows ask the Intelligence route');
+	like($cfgjs, qr/function jawnosBalancePeriodLoad/, 'the period loader is shared by the arrows and the live redraw');
+	like($cfgjs, qr/jawnosBalancePeriodLoad\(series, win, offset\)/, 'the arrows step through it');
 	unlike($cfgjs, qr/jawnosBalanceWindowRestore\(c\[0\]\)/, 'the Sys panel no longer restores a chart it does not draw');
 
 	my $menu = read_file("$FindBin::Bin/../templates/start_menu/start_menu.html.ep");

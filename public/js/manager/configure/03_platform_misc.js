@@ -1142,17 +1142,17 @@ function jawnosBalanceNavSync(series) {
 	series.find('.balance_period_prev').prop('disabled', plot.attr('data-can-prev') !== '1');
 	series.find('.balance_period_next').prop('disabled', plot.attr('data-can-next') !== '1');
 }
-$(document).on('click', '.balance_period_prev, .balance_period_next', function() {
-	var button = $(this);
-	if (button.prop('disabled')) { return; }
-	var series = button.closest('.balance_series');
-	var plot = jawnosBalanceNavPlot(series);
-	if (!plot.length) { return; }
-	var win = plot.attr('window') || '1d';
-	var offset = parseInt(plot.attr('data-offset'), 10);
+// Ask the server for one period of a series and swap that window's plot in. The
+// arrows step one period; a live balance push replays the period a person had
+// open after it redraws the pill, so both go through here.
+function jawnosBalancePeriodLoad(series, win, offset) {
+	series = (series && series.jquery) ? series : $(series);
+	win = win || '1d';
+	offset = parseInt(offset, 10);
 	if (!isFinite(offset)) { offset = 0; }
-	offset += button.hasClass('balance_period_next') ? 1 : -1;
-	button.closest('.balance_period_nav').find('button').prop('disabled', true);
+	var plot = series.find('.balance_plot[window="' + win + '"]').first();
+	var wasVisible = plot.length ? plot.css('display') !== 'none' : true;
+	series.find('.balance_period_nav button').prop('disabled', true);
 	$.ajax({
 		url: '/manager/intelligence/cost_period',
 		type: 'GET',
@@ -1171,8 +1171,8 @@ $(document).on('click', '.balance_period_prev, .balance_period_next', function()
 			fresh.attr('data-label', response.label || '');
 			fresh.attr('data-can-prev', response.can_prev ? '1' : '0');
 			fresh.attr('data-can-next', response.can_next ? '1' : '0');
-			fresh.css('display', '');
-			plot.replaceWith(fresh);
+			fresh.css('display', wasVisible ? '' : 'none');
+			if (plot.length) { plot.replaceWith(fresh); }
 			var picker = series.find('.currency_picker')[0];
 			if (picker && typeof jawnosCurrencyApply === 'function') { jawnosCurrencyApply(picker); }
 			jawnosBalanceNavSync(series);
@@ -1181,6 +1181,18 @@ $(document).on('click', '.balance_period_prev, .balance_period_next', function()
 			jawnosBalanceNavSync(series);
 		}
 	});
+}
+$(document).on('click', '.balance_period_prev, .balance_period_next', function() {
+	var button = $(this);
+	if (button.prop('disabled')) { return; }
+	var series = button.closest('.balance_series');
+	var plot = jawnosBalanceNavPlot(series);
+	if (!plot.length) { return; }
+	var win = plot.attr('window') || '1d';
+	var offset = parseInt(plot.attr('data-offset'), 10);
+	if (!isFinite(offset)) { offset = 0; }
+	offset += button.hasClass('balance_period_next') ? 1 : -1;
+	jawnosBalancePeriodLoad(series, win, offset);
 });
 
 // Pressing a bar opens that bar's line under the chart - its drop, its share of
