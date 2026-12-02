@@ -1363,6 +1363,17 @@ sub voice_brain {
 			if (($pending->{'kind'} // '') eq 'promote') {
 				if ($answer eq 'yes') {
 					my $r = eval { &Manager::guide_promote_staged(&subs::controller_builder(), $pending->{'uuid'}) } || {};
+					# A reminder's held row also carries the Clock alarm; it is set
+					# only once the appointment it belongs to is saved.
+					if (!$r->{'error'} && ref $pending->{'alarm'} eq 'HASH') {
+						eval { &Manager::app_action_execute(&subs::controller_builder(), {
+							action => 'app', app => 'clock', do => 'alarm',
+							params => $pending->{'alarm'},
+						}, {
+							voice => 1, resume => 1,
+							chip_id => ($meta->{'chip_id'} // ''),
+						}) };
+					}
 					my $speech = $r->{'error'}
 						? ('I could not save it: ' . $r->{'error'} . '.')
 						: ('Saved ' . ($pending->{'label'} || 'the appointment') . '.');
@@ -1447,7 +1458,7 @@ sub voice_brain {
 	}
 	my $verbs = ($scope && $scope->{'ok'} && ref $scope->{'verbs'} eq 'HASH')
 		? $scope->{'verbs'}
-		: { map { $_ => 1 } qw/say ask done measure where_when create generate play_music open_app close_app remote alias unalias/ };
+		: { map { $_ => 1 } qw/say ask done measure where_when create remind generate play_music open_app close_app remote alias unalias/ };
 	my $system = &help::actions_prompt($verbs, 0, $text) . "\n\n";
 	$system .= "Only the actions listed above exist on this turn; ignore any rule that names an action not listed.\n";
 	$system .= "This came in as a spoken command to the person's watch, transcribed on-device: "
@@ -1534,6 +1545,62 @@ sub voice_brain {
 		$reply->($speech);
 		$log->info('voice: brain staged "' . $detail . '"');
 		return { handled => 1, action => 'create', staged => $staged->{'staged'}, said => $speech };
+	}
+	# A reminder is the Guide's write path with a start appointment, plus the
+	# clock alarm that makes it fire. It stages exactly like create and holds the
+	# uuid for the wrist's next "yes"; the alarm rides on the same held row, so a
+	# voice turn still cannot certify its own write.
+	if ($a eq 'remind') {
+		my $text = $action->{'text'} // $action->{'title'} // '';
+		my $when = $action->{'when'};
+		my $timestamp = (defined $when && length $when)
+			? &subs::guide_resolve_when($when)
+			: ($meta->{'ts'} || &subs::rightNow());
+		my $app = &subs::unformat_name($action->{'app'} // '');
+		$app = ($scope->{'app'} // '') if !length $app && $scope && $scope->{'ok'};
+		$app = 'reminders' unless length $app;
+		my $staged = eval { &Manager::guide_stage_appointment(&subs::controller_builder(), {
+			app => $app, type => 'start', timestamp => $timestamp,
+			title => $text, notes => $action->{'notes'},
+		}) };
+		return undef unless $staged && $staged->{'staged'};
+		my $what = $staged->{'title'} || $text || &subs::format_name($staged->{'app'}) || 'it';
+		# The same words create uses: the house clock's time and how far ahead it is.
+		my $clock = &subs::clock_zone_text($staged->{'timestamp'}, undef, '%I:%M%P');
+		$clock =~ s/^0//;
+		$clock =~ s/:00(?=[ap]m\z)//;
+		$clock = lc $clock;
+		$clock = 'that time' unless length $clock;
+		my $delta = ($staged->{'timestamp'} // 0) - &subs::rightNow();
+		my $ahead = $delta > 60000 ? (', in ' . &Manager::guide_length_words($delta)) : '';
+		my $detail = $what . ' at ' . $clock . $ahead;
+		# The Clock app already owns the alarm; the reminder supplies its words
+		# and the time as the hour and minute that route takes.
+		my @lt = localtime(int(($staged->{'timestamp'} // 0) / 1000));
+		my $alarm = {
+			action => 'add', hour => $lt[2], minute => $lt[3],
+			label => $what, app => $staged->{'app'}, enabled => 1,
+		};
+		my $confirm = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });
+		if (defined $confirm && $confirm eq 'off') {
+			my $promoted = eval { &Manager::guide_promote_staged(&subs::controller_builder(), $staged->{'staged'}) };
+			if ($promoted && !$promoted->{'error'}) {
+				eval { &Manager::app_action_execute(&subs::controller_builder(), {
+					action => 'app', app => 'clock', do => 'alarm', params => $alarm,
+				}, { voice => 1, resume => 1, chip_id => ($meta->{'chip_id'} // '') }) };
+				my $speech = 'Saved the reminder to ' . $detail . '.';
+				$reply->($speech);
+				$log->info('voice: brain saved a reminder "' . $detail . '"');
+				return { handled => 1, action => 'remind', saved => 1, said => $speech };
+			}
+		}
+		eval { &Manager::app_action_pending_store({ chip_id => ($meta->{'chip_id'} // '') }, {
+			kind => 'promote', uuid => $staged->{'staged'}, label => ('the reminder to ' . $detail), alarm => $alarm,
+		}) };
+		my $speech = 'Staging a reminder to ' . $detail . '. Say yes to save it.';
+		$reply->($speech);
+		$log->info('voice: brain staged a reminder "' . $detail . '"');
+		return { handled => 1, action => 'remind', staged => $staged->{'staged'}, said => $speech };
 	}
 	# The rest of the appointment loop. A change or a delete stages a proposal
 	# the next "yes" applies; undo acts at once. Without these a spoken create

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Ai.pm lib/JawnOS/Manager/Part29.pm
+# tests-for: lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Manager/Part29.pm perl/gb/03_engines_and_tools.pl
 # covers:    The spoken appointment loop end to end on the wrist: create stages and
 #           holds its id for the next "yes"; a held staged appointment is promoted
 #           on yes and discarded on no (and on an unrelated answer); update and
@@ -18,8 +18,10 @@ use Test::More;
 use JawnOSTest;
 
 require './perl/help.pl';
+require './perl/gb/03_engines_and_tools.pl';
 require 'JawnOS/Manager/Part29.pm';
 require 'JawnOS/Domain/Ai.pm';
+require 'JawnOS/Domain/VoiceFunnel.pm';
 &subs::preload($_) for qw(voice_brain voice_card_show voice_funnel_enabled ai_role_models
 	ai_role_thinking_effective evaluation_model_call_role guide_resolve_action
 	controller_builder watch_reply setting_grabber rightNow unformat_name format_name
@@ -32,7 +34,7 @@ sub error { }
 package main;
 
 # ------------------------------------------------------------ the harness
-my (@replied, @promoted, @staged);
+my (@replied, @promoted, @staged, @stage_calls, @alarms);
 my $next_action = '';
 my $confirm_setting = 'on';
 my $promote_result = { ok => 1 };
@@ -69,8 +71,16 @@ local *subs::db_update = sub {
 };
 local *Manager::guide_stage_appointment = sub {
 	my ($c, $params) = @_;
-	return { staged => 'u-new', title => 'Dentist', app => 'dentist',
+	push @stage_calls, $params;
+	my $title = $params->{'title'} // '';
+	$title = 'Dentist' unless length $title;
+	return { staged => 'u-new', title => $title, app => ($params->{'app'} // 'dentist'),
 		timestamp => $now + 14_340_000 };
+};
+local *Manager::app_action_execute = sub {
+	my ($c, $action, $opts) = @_;
+	push @alarms, { action => $action, opts => $opts };
+	return { ok => 1, speech => 'The alarm is set.' };
 };
 local *Manager::guide_promote_staged = sub {
 	my ($c, $uuid) = @_;
@@ -156,6 +166,77 @@ like($replied[0] // '', qr/^Saved Dentist at 5pm, in 3h 59m\.$/,
 	'and speaks the saved appointment and its time');
 ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'nothing is held');
 $confirm_setting = 'on';
+
+# ------------------------------------------------------------ remind
+# A reminder is a start appointment plus the clock alarm that makes it fire.
+$next_action = '{"action":"remind","text":"call Jordan Blake","when":"tomorrow at 3","app":"people"}';
+@stage_calls = ();
+@alarms = ();
+@promoted = ();
+$v = turn('remind me to call Jordan Blake tomorrow at three');
+ok($v && $v->{'handled'}, 'remind is claimed');
+is($v->{'action'}, 'remind', 'the turn is a remind');
+is($v->{'staged'}, 'u-new', 'the staged id is returned');
+is($stage_calls[0]{'type'}, 'start', 'the reminder is staged as a start appointment');
+is($stage_calls[0]{'title'}, 'call Jordan Blake', 'the reminder words become the title');
+is($stage_calls[0]{'app'}, 'people', 'the reminder is filed on the app the person named');
+like($replied[0] // '', qr/^Staging a reminder to call Jordan Blake at 5pm, in 3h 59m\. Say yes to save it\.$/,
+	'remind repeats the words and the time');
+ok(Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'the reminder is held for the speaking wrist');
+is(scalar @alarms, 0, 'no clock alarm is set before the yes');
+
+# yes promotes the held appointment and sets its alarm
+@promoted = ();
+$v = turn('yes');
+ok($v && $v->{'handled'} && $v->{'saved'}, 'a yes saves the held reminder');
+is_deeply(\@promoted, ['u-new'], 'the held reminder is promoted');
+is(scalar @alarms, 1, 'and sets the clock alarm');
+is($alarms[0]{'action'}{'app'}, 'clock', 'the alarm is the Clock app action');
+is($alarms[0]{'action'}{'do'}, 'alarm', 'the alarm is the declared alarm action');
+is($alarms[0]{'action'}{'params'}{'action'}, 'add', 'the alarm is added');
+is($alarms[0]{'action'}{'params'}{'label'}, 'call Jordan Blake', 'the alarm carries the reminder words');
+my @lt = localtime(int(($now + 14_340_000) / 1000));
+is($alarms[0]{'action'}{'params'}{'hour'}, $lt[2], 'the alarm carries the reminder hour');
+is($alarms[0]{'action'}{'params'}{'minute'}, $lt[3], 'and its minute');
+like($replied[0] // '', qr/^Saved the reminder to call Jordan Blake at 5pm, in 3h 59m\.$/,
+	'and speaks the saved reminder');
+ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'the hold is gone');
+
+# no discards the reminder without setting its alarm
+$next_action = '{"action":"remind","text":"call Jordan Blake","when":"tomorrow at 3","app":"people"}';
+turn('remind me to call Jordan Blake tomorrow at three');
+@promoted = ();
+@alarms = ();
+@discarded = ();
+$v = turn('no');
+ok($v && $v->{'handled'} && $v->{'dropped'}, 'a no leaves the reminder unsaved');
+is(scalar @promoted, 0, 'a no does not promote it');
+is(scalar @alarms, 0, 'a no sets no alarm');
+is(scalar @discarded, 1, 'the staged row is marked discarded');
+
+# The Confirmation Requirement off saves the reminder and its alarm at once.
+$confirm_setting = 'off';
+$next_action = '{"action":"remind","text":"call Jordan Blake","when":"tomorrow at 3","app":"people"}';
+@promoted = ();
+@alarms = ();
+$v = turn('remind me to call Jordan Blake tomorrow at three');
+ok($v && $v->{'handled'} && $v->{'saved'}, 'with the requirement off remind saves at once');
+is_deeply(\@promoted, ['u-new'], 'the staged reminder is promoted');
+is(scalar @alarms, 1, 'and its clock alarm is set');
+ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'nothing is held');
+$confirm_setting = 'on';
+
+# The Guide offers the verb, and the funnel offers it to the clock family only.
+my ($remind_tool) = grep { ($_->{'name'} // '') eq 'remind' } @gb::guide_tools;
+ok($remind_tool, 'the Guide declares a remind tool');
+is_deeply([ sort keys %{ $remind_tool->{'args'} // {} } ], [ 'app', 'text', 'when' ],
+	'the remind tool takes text, when and app');
+like(&help::actions_prompt({ remind => 1 }, 0, ''), qr/"action":"remind"/,
+	'the scoped prompt offers remind');
+ok(subs::voice_funnel_verbs({ app => 'clock', id => 'clock' })->{'remind'},
+	'the clock scope may remind');
+ok(!subs::voice_funnel_verbs({ app => 'weather', id => 'weather' })->{'remind'},
+	'the weather scope may not');
 
 # ------------------------------------------------------------ update and delete
 $next_action = '{"action":"update","app":"Dentist","when":"friday at four","duration":"an hour"}';

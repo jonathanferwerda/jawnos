@@ -256,6 +256,7 @@ sub voice_funnel_verbs($t, $id = undef) {
 	$v{'measure'} = 1 if $app =~ /measure|budget|health|weight/;
 	$v{'where_when'} = 1 if $app =~ /travel|place|weather|navigation/;
 	$v{'create'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;
+	$v{'remind'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;
 	$v{'stop'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;
 	$v{'update'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;
 	$v{'delete'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;

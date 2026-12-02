@@ -109,6 +109,8 @@ function helpBody(topic, search) {
 var jawnos_help_chat = [];
 // the appointment the guide last staged (create), so a later promote can save it
 var jawnos_help_last_staged = null;
+// a reminder's clock alarm, set only when its promote saves the appointment
+var jawnos_help_last_alarm = null;
 
 function helpChatLog() { return $('.wind[app="help"] .help_chat_log'); }
 
@@ -468,9 +470,43 @@ function helpDoAction(a, cb) {
 		}).fail(function () { cb('I could not stage that.'); });
 		return;
 	}
+	if (a.action === 'remind') {
+		// a reminder is a start appointment plus the clock alarm that makes it
+		// fire: stage it through create's route, then set the alarm only once the
+		// proposal is saved
+		var text = a.text || a.title || '';
+		if (!text) { cb('I did not catch what to remind you about.'); return; }
+		$.post('/manager/help/stage', { app: a.app || '', title: text, notes: a.notes || '', timestamp: a.when || '', type: 'start' }, function (r) {
+			if (r && r.ask) { cb(r.ask, r.ask); return; }
+			if (!r || !r.staged) { cb('I could not stage that reminder.'); return; }
+			var at = new Date(parseInt(r.timestamp, 10));
+			var alarm = { action: 'add', hour: at.getHours(), minute: at.getMinutes(), label: text };
+			var set_alarm = function () {
+				$.post('/manager/clock/alarm', alarm, function () {
+					cb('Reminder set: ' + text + ' at ' + at.toLocaleString() + '.', 'Done - I will remind you.');
+				}).fail(function () {
+					cb('Saved the reminder, but the alarm did not set.', 'Done - the reminder is saved.');
+				});
+			};
+			if (typeof assistantConfirmRequired === 'function' && !assistantConfirmRequired()) {
+				$.post('/manager/help/promote', { uuid: r.staged }, function (p) {
+					if (p && p.error) { cb('I could not save that: ' + p.error); return; }
+					set_alarm();
+				}).fail(function () { cb('I staged it but could not save it.'); });
+				return;
+			}
+			jawnos_help_last_staged = r.staged;
+			jawnos_help_last_alarm = alarm;
+			cb('Staged a reminder to "' + text + '" for ' + at.toLocaleString() + '. It is NOT saved yet.',
+				'I have staged it - say yes and I will save it.');
+		}).fail(function () { cb('I could not stage that reminder.'); });
+		return;
+	}
 	if (a.action === 'promote') {
 		if (!jawnos_help_last_staged) { cb('There is nothing staged to save.'); return; }
 		var id = jawnos_help_last_staged;
+		var alarm = jawnos_help_last_alarm;
+		jawnos_help_last_alarm = null;
 		$.post('/manager/help/promote', { uuid: id }, function (r) {
 			jawnos_help_last_staged = null;
 			if (r && r.error) { cb('I could not save that: ' + r.error); return; }
@@ -478,6 +514,7 @@ function helpDoAction(a, cb) {
 				cb('Done - ' + (r.summary || 'I made the change') + '. Say "undo that" to put it back.', 'Done - ' + (r.summary || 'I made the change') + '.');
 				return;
 			}
+			if (alarm) { $.post('/manager/clock/alarm', alarm, function () { }); }
 			cb('Saved it as a real appointment.', 'Done - it is saved.');
 		}).fail(function () { cb('I could not save that.'); });
 		return;
@@ -487,6 +524,7 @@ function helpDoAction(a, cb) {
 		var drop = jawnos_help_last_staged;
 		$.post('/manager/help/discard', { uuid: drop }, function () {
 			jawnos_help_last_staged = null;
+			jawnos_help_last_alarm = null;
 			cb('Dropped the staged appointment.', 'Done - I threw it away.');
 		}).fail(function () { cb('I could not drop that.'); });
 		return;
