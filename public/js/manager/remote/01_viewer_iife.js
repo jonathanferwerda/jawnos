@@ -31,7 +31,9 @@
 		flushDelay: null,
 		mods: {},
 		pingTimer: null,
-		ackTimer: null
+		ackTimer: null,
+		apptApp: 'remote',
+		apptUuid: ''
 	};
 
 	var canvas = null;
@@ -72,6 +74,48 @@
 		if (el) { el.disabled = !on; }
 	}
 
+	// ------------------------------------------------------ desktop appointment
+
+	// The running session is a regular start appointment with subtype `desktop` on
+	// the app whose Connect group opened this viewer (the plain Remote screen
+	// records under the app itself). It starts when the agent's contract hello
+	// arrives and the same viewer closes that exact row, so the whole regular
+	// start/stop logic runs; the subtype is what tells a helpdesk session apart.
+	function startDeskAppointment() {
+		if (R.apptUuid || !R.apptApp) { return; }
+		$.post('/manager/reset', { app: R.apptApp, type: 'start', subtype: 'desktop', timestamp: Date.now() })
+			.done(function (r) {
+				if (!r || !r.uuid) { note(T('The desktop appointment did not start.')); return; }
+				if (R.live) {
+					R.apptUuid = r.uuid;
+					R.apptApp = r.app || R.apptApp;
+					note(T('Desktop appointment started'));
+				}
+				else {
+					// The session ended before the House answered: close the row it
+					// opened rather than leave a desktop session running.
+					stopDeskUuid(r.app || R.apptApp, r.uuid, false);
+				}
+			})
+			.fail(function () { note(T('The desktop appointment did not start.')); });
+	}
+
+	function stopDeskUuid(app, uuid, beacon) {
+		if (!app || !uuid) { return; }
+		var data = { app: app, type: 'stop', uuid: uuid, timestamp: Date.now() };
+		if (beacon && navigator.sendBeacon) {
+			try { navigator.sendBeacon('/manager/reset', new URLSearchParams(data)); return; } catch (e) {}
+		}
+		$.post('/manager/reset', data).fail(function () {});
+	}
+
+	function stopDeskAppointment(beacon) {
+		var uuid = R.apptUuid || '';
+		if (!uuid) { return; }
+		R.apptUuid = '';
+		stopDeskUuid(R.apptApp, uuid, beacon === true);
+	}
+
 	// ------------------------------------------------------------ transport
 
 	function connect(url, mode) {
@@ -100,6 +144,7 @@
 			R.ws = null;
 			R.on = false;
 			R.live = false;
+			stopDeskAppointment();
 			stopTimers();
 			clipboardReady(false);
 			editableInput(byId('remote_stop'), false);
@@ -127,6 +172,7 @@
 
 	function tearDown(notify) {
 		revokePass();
+		stopDeskAppointment(notify === true);
 		if (R.on && notify !== false) {
 			// Release first, then end: the agent must let go of every key and
 			// button this session holds before the channel closes.
@@ -206,6 +252,7 @@
 				if (msg.from_jti && msg.from_jti === R.agentJti) {
 					R.agentJti = '';
 					R.on = false;
+					stopDeskAppointment();
 					stopTimers();
 					setStatus(T('The agent left.'));
 				}
@@ -260,6 +307,7 @@
 		});
 		R.on = true;
 		R.live = true;
+		startDeskAppointment();
 		// The agent's contract hello arrived over the data channel, so the pass
 		// has done its job. Revoke it at the switch now; the agent keeps the
 		// channel after the switch closes its signaling socket.
@@ -667,6 +715,8 @@
 	// ------------------------------------------------------------------- bind
 
 	function bind() {
+		var appEl = byId('remote_viewer_app');
+		if (appEl) { R.apptApp = appEl.getAttribute('data-remote-appt') || R.apptApp; }
 		canvas = byId('remote_canvas');
 		if (!canvas) { return; }
 		ctx = canvas.getContext('2d');
@@ -747,6 +797,7 @@
 	function transportClosed() {
 		R.on = false;
 		R.live = false;
+		stopDeskAppointment();
 		stopTimers();
 		clipboardReady(false);
 		editableInput(byId('remote_stop'), false);
@@ -766,7 +817,7 @@
 	};
 	if (typeof window !== 'undefined') {
 		window.jawnosRemoteViewer = viewerApi;
-		window.addEventListener('pagehide', function () { revokePass(true); });
+		window.addEventListener('pagehide', function () { revokePass(true); stopDeskAppointment(true); });
 	}
 
 	$(function () {

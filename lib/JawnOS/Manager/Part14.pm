@@ -73,6 +73,11 @@ sub manager_reset($c) {
 	my $server_time = $c->param('server_time') || &subs::rightNow() || $timestamp;
 	$c->param('server_time' => $server_time);
 	my $type = $c->param('type');
+	# A remote-helpdesk session is a regular start with subtype=desktop: it runs
+	# the whole start/stop logic (toggle, automation, defaults, stock, duration)
+	# and is told apart only by its subtype. Only the one subtype this build writes
+	# is accepted, so a stray parameter cannot label an arbitrary press.
+	my $subtype = (($c->param('subtype') // '') eq 'desktop') ? 'desktop' : '';
 
 	# A command carries the press's id from the watch/deck; a second copy (the
 	# direct relay and the queued one, or two machines draining the queue) must
@@ -314,7 +319,7 @@ sub manager_reset($c) {
 		# press, not a second session: reuse the open row and refresh it instead of
 		# minting a twin uuid the stop will never name. Only a live start is deduped;
 		# a scheduled one waits for its own time and the stop paths settle it.
-		my $twin = $seen eq 'yes' && $type eq 'start'
+		my $twin = $seen eq 'yes' && $type eq 'start' && !length $subtype
 			? (&subs::session_open_near($app, $type, $timestamp, 2000))->[0]
 			: undef;
 		if ($twin && $twin->{'uuid'}) {
@@ -330,6 +335,7 @@ sub manager_reset($c) {
 			quantity => $quantity,
 			project => $project,
 			type => $type,
+			subtype => (length $subtype ? $subtype : undef),
 			status => $status,
 			duration => (abs $duration) * -1,
 			start_notes => $notes,

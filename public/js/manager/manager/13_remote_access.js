@@ -85,6 +85,9 @@ function remoteAccessOpenViewer(control, r) {
 			ws: r.viewer_ws,
 			grant: r.grant || '',
 			revoke_id: r.revoke_id || '',
+			// The appointment whose Connect group opened this viewer owns the
+			// running desktop session; the page records it as type=desktop.
+			appt_app: r.app || control.attr('app') || '',
 			window_maker: 'yes',
 			app: 'remote',
 			timestamp: Date.now()

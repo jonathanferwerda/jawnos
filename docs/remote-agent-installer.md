@@ -115,6 +115,14 @@ customer-site door:
   room the agent already sits in and opens the existing Remote screen viewer
   pre-filled. There is no second viewer.
 
+While that viewer is live it starts a regular start appointment with
+**subtype `desktop`** on the app whose Connect group opened it (the plain Remote
+screen, opened from the start menu, records on the `remote` app). Stop ends that
+same row through the ordinary stop path, so the appointment gets all the regular
+logic - the app's switch, stock movement, usual extras and usual length
+included. A second Start, or a reload whose Stop never landed, starts its own
+row; the viewer closes the uuid its own hello opened.
+
 That per-token build is the zero-argument path: run it as downloaded, or pass
 `--session <token>`, and it asks the switch `GET /v1/remote/session?t=…` for the
 room and pass (`remote/agent/src/session.rs`). A plain `remote-agent.exe` never

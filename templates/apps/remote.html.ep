@@ -25,7 +25,7 @@
 	.remote_viewer_note { font-size:11px; opacity:.7; line-height:1.45; }
 	.remote_viewer_log { font-family:var(--mono-font, monospace); font-size:11px; opacity:.7; white-space:pre-wrap; max-height:90px; overflow-y:auto; }
 </style>
-<div id="remote_viewer_app" class="remote_viewer_app" data-remote-ws="<%= $remote_ws || '' %>" data-remote-grant="<%= $remote_grant || '' %>" data-remote-revoke="<%= $remote_revoke_id || '' %>">
+<div id="remote_viewer_app" class="remote_viewer_app" data-remote-ws="<%= $remote_ws || '' %>" data-remote-grant="<%= $remote_grant || '' %>" data-remote-revoke="<%= $remote_revoke_id || '' %>" data-remote-appt="<%= $remote_appt_app || 'remote' %>">
 	<div class="remote_viewer_bar">
 		<div class="remote_viewer_title"><%= &subs::ui('Remote screen') %></div>
 		<div class="remote_viewer_field">

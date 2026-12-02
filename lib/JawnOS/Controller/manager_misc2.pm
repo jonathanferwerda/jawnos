@@ -1159,10 +1159,18 @@ sub action_9301 {
 	# that is not a websocket address is dropped rather than shown as real.
 	my $remote_ws = $c->param('ws') || '';
 	$remote_ws = '' unless $remote_ws =~ /\Awss?:\/\//i;
+	# The appointment whose Connect group opened this viewer; the plain Remote
+	# screen (the start menu) records under the app itself. A desktop session is
+	# written as this app's own type=desktop row, not the app's start.
+	my $remote_appt_app = &subs::unformat_name($c->param('appt_app') || '');
+	$remote_appt_app =~ s/[\x00-\x1f]//g;
+	$remote_appt_app = substr($remote_appt_app, 0, 300);
+	$remote_appt_app = 'remote' unless length $remote_appt_app;
 	$c->stash(
 		remote_ws => $remote_ws,
 		remote_grant => ($c->param('grant') || ''),
 		remote_revoke_id => ($c->param('revoke_id') || ''),
+		remote_appt_app => $remote_appt_app,
 	);
 	my $content = $c->render_to_string(template => 'apps/remote');
 	my $contents = &window_maker({
