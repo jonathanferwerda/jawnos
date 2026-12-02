@@ -132,23 +132,21 @@ like( $text, qr/--maxzoom=\$opt\{'maxzoom'\} needs tilemaker 3\.1\.0 or newer/,
 like( $text, qr/\$cache\/tilemaker-bin\/tilemaker/,
 	'a tilemaker built into the cache is preferred over the one in PATH' );
 
-# The default is the house's Demo City-London corridor, not the old county plate:
-# both city centres, and so the 402 between them, must fall inside it. Read the
-# corners from the script's own default rather than restating them here.
+# The default is a neutral demo bbox, not the house's own corridor: a real
+# region is chosen with --bbox/--name. Read the corners from the script's own
+# default rather than restating them here, and check its middle is contained.
 my ($default_bbox) = $text =~ /^\s*bbox\s*=>\s*'([^']+)'/m;
 ok( $default_bbox, 'the script has a default bbox' );
 my ($w, $s, $e, $n) = split /,/, $default_bbox // '';
 is( scalar( split /,/, $default_bbox // '' ), 4,
-	'the default bbox is minlon,minlat,maxlon,maxlat' );
+	'the default bbox is four corners: minlon,minlat,maxlon,maxlat' );
+ok( $w < $e && $s < $n, 'the corners describe a real box' );
 my $inside = sub {
 	my ( $lon, $lat ) = @_;
 	return defined $lon && defined $w && $w <= $lon && $lon <= $e && $s <= $lat && $lat <= $n;
 };
-ok( $inside->( -82.4066, 42.9745 ), 'Demo City (44.0000,-80.0000) is inside the default corridor' );
-ok( $inside->( -81.2453, 42.9849 ), 'London (44.0000,-80.0000) is inside the default corridor' );
-ok( $inside->( ( -82.4066 + -81.2453 ) / 2, ( 42.9745 + 42.9849 ) / 2 ),
-	'the 402 midpoint between the cities is inside too' );
-cmp_ok( $n, '<=', 43.2, 'the north edge stops short of Lake Huron' );
+ok( $inside->( ( $w + $e ) / 2, ( $s + $n ) / 2 ),
+	'a point in the middle of the default demo bbox is inside it' );
 
 # ---- --status, run for real on a fixture -------------------------------
 # A stand-in pmtiles CLI keeps this test off the network: the script only runs
@@ -174,10 +172,10 @@ like( $out, qr/nothing staged/, 'and says so' );
 like( $out, qr/osm_basemap\.pl --all/, 'naming the command that builds one' );
 
 make_path("$store/basemaps");
-write_file( "$store/basemaps/county.pmtiles", 'x' x 2048 );
+write_file( "$store/basemaps/demo-region.pmtiles", 'x' x 2048 );
 ( $code, $out ) = $run->( '--status', "--cache=$cache" );
 is( $code, 0, '--status with an archive staged exits 0' );
-like( $out, qr/basemap: county\.pmtiles/, 'it names the archive' );
+like( $out, qr/basemap: demo-region\.pmtiles/, 'it names the archive' );
 like( $out, qr/2 KB/, 'with its size' );
 like( $out, qr/min zoom: 6/, 'and the pmtiles CLI\'s own zoom lines' );
 
@@ -208,6 +206,8 @@ like( $out, qr/unknown argument '--nonsense'/, 'by name' );
 ( $code, $out ) = $run->( '--bboxx=1,2,3,4' );
 isnt( $code, 0, 'an unknown --option=value is refused' );
 like( $out, qr/unknown option '--bboxx'/, 'by name too, not silently ignored' );
+( $code, $out ) = $run->( '--bbox=-80.5,43.8,-79.5,44.2' );
+is( $code, 0, '--bbox is a known option that still parses' );
 
 # ---- --maxzoom: refused when wrong, patched when right ------------------
 ( $code, $out ) = $run->( '--maxzoom=banana', "--cache=$cache" );
@@ -225,7 +225,7 @@ SKIP: {
 
 	( $code, $out ) = $run->( '--dry-run', "--cache=$cache" );
 	is( $code, 0, '--dry-run writes the profile and stops' );
-	my $patched = "$cache/config-county-z14.json";
+	my $patched = "$cache/config-demo-region-z14.json";
 	ok( -f $patched, 'the default copy lands in the cache, never /usr/share' );
 	my $cfg = JSON::PP->new->decode( scalar read_file($patched) );
 	is( $cfg->{settings}{maxzoom}, 14, 'the default leaves the top-level zoom at 14' );
@@ -233,7 +233,7 @@ SKIP: {
 
 	( $code, $out ) = $run->( '--dry-run', '--maxzoom=16', "--cache=$cache" );
 	is( $code, 0, '--dry-run at z16 succeeds' );
-	$patched = "$cache/config-county-z16.json";
+	$patched = "$cache/config-demo-region-z16.json";
 	ok( -f $patched, 'the patched profile is named for the zoom asked for' );
 	$cfg = JSON::PP->new->decode( scalar read_file($patched) );
 	is( $cfg->{settings}{maxzoom}, 16, 'the top-level maxzoom is raised to N' );

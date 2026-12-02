@@ -447,7 +447,7 @@ sub peer_sign_message {
 # key). They live in the app's own state dir on fresh File::Temp names, not on
 # /tmp under a pseudo-random name: a phone without shred leaves /tmp names
 # behind, and a leftover file the process cannot truncate turned every signed
-# request into a 500 (a phone, found over the mesh), while a world-writable /tmp
+# request into a 500 (a peer, found over the mesh), while a world-writable /tmp
 # also lets a local name be pre-made as a symlink to clobber.
 sub peer_temp_file {
 	my ($tag) = @_;

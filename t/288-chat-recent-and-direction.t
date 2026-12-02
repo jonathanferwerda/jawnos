@@ -20,17 +20,17 @@ my $root = repo_root();
 # before that (public) still names its sender in manager_file.
 is( &subs::mail_message_incoming({ phone => '5555550101', status => 'sent', manager_file => 'Me' }, 'Me'), 0,
 	'a sent sms is the house\'s own' );
-is( &subs::mail_message_incoming({ phone => '5555550101', status => 'inbox', manager_file => 'Dave' }, 'Me'), 1,
+is( &subs::mail_message_incoming({ phone => '5555550101', status => 'inbox', manager_file => 'Peer' }, 'Me'), 1,
 	'an inbox sms came from its sender' );
 foreach my $received (qw(received recieved)) {
-	is( &subs::mail_message_incoming({ phone => '5555550101', status => $received, manager_file => 'Dave' }, 'Me'), 1,
+	is( &subs::mail_message_incoming({ phone => '5555550101', status => $received, manager_file => 'Peer' }, 'Me'), 1,
 		"a '$received' sms is incoming" );
 }
-is( &subs::mail_message_incoming({ phone => '5555550101', status => 'public', manager_file => 'Dave' }, 'Me'), 1,
+is( &subs::mail_message_incoming({ phone => '5555550101', status => 'public', manager_file => 'Peer' }, 'Me'), 1,
 	'a legacy public sms with someone else as writer is incoming' );
 is( &subs::mail_message_incoming({ phone => '5555550101', status => 'public', manager_file => 'Me' }, 'Me'), 0,
 	'a legacy public sms written by the house is outgoing' );
-is( &subs::mail_message_incoming({ contact => 'ticket', status => 'sent', manager_file => 'Dave' }, 'Me'), 1,
+is( &subs::mail_message_incoming({ contact => 'ticket', status => 'sent', manager_file => 'Peer' }, 'Me'), 1,
 	'a ticket row still falls back to its writer' );
 is( &subs::mail_message_incoming({ contact => 'ticket', status => 'sent', manager_file => 'Me' }, 'Me'), 0,
 	'the house\'s ticket row is outgoing' );

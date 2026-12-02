@@ -625,9 +625,9 @@ setting("market", "shopping_list", json.dumps(market_list))
 # A saved home place means Weather opens on a real reading instead of asking for
 # a GPS fix the demo machine does not have.
 weather_place = uid(24)
-setting("home", "home_plate", {"latitude": 42.9745, "longitude": -82.4049, "label": "Demo City", "legend": "Home"})
+setting("home", "home_plate", {"latitude": 44.0, "longitude": -80.0, "label": "Demo City", "legend": "Home"})
 setting("weather", "locations", json.dumps([{
-    "lat": 42.9745, "lon": -82.4049, "name": "Demo City", "uuid": weather_place,
+    "lat": 44.0, "lon": -80.0, "name": "Demo City", "uuid": weather_place,
 }]))
 setting("weather", "home_place", weather_place)
 setting("weather", "home_label", "Demo City")

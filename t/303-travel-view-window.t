@@ -99,10 +99,11 @@ cmp_ok( abs( $flinders->{'bearing'} - 306.8681583 ), '<', 0.001, 'and on the ref
 # The ellipsoid is not the sphere. Over a county the difference is tens of
 # metres, which is why the sphere was never good enough for a distance read off
 # a map; the antipodal fallback has to answer in the same shape.
-my $ellipsoid = &subs::geodesic_offset( 44.0000,-80.0000, 44.0000,-80.0000 );  # home -> Demo City
-my $sphere    = &subs::geodesic_offset_sphere( 44.0000,-80.0000, 44.0000,-80.0000 );
-cmp_ok( abs( $ellipsoid->{'metres'} - $sphere->{'metres'} ), '>', 20, 'the ellipsoid differs from the sphere over ~33 km' );
+my $ellipsoid = &subs::geodesic_offset( 44.0000, -80.0000, 44.1000, -80.4000 );  # home -> across the demo county
+my $sphere    = &subs::geodesic_offset_sphere( 44.0000, -80.0000, 44.1000, -80.4000 );
+cmp_ok( abs( $ellipsoid->{'metres'} - $sphere->{'metres'} ), '>', 20, 'the ellipsoid differs from the sphere over ~34 km' );
 cmp_ok( $ellipsoid->{'metres'}, '>', 33000, 'and the county really is about 34 km away' );
+cmp_ok( $ellipsoid->{'metres'}, '<', 40000, 'but still a county-scale trip, not the far side of the province' );
 my $antipode = &subs::geodesic_offset_sphere( 43, -82, -43, 98 );
 cmp_ok( $antipode->{'metres'}, '>', 19000000, 'the fallback measures a half-world trip' );
 

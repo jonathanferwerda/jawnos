@@ -41,8 +41,8 @@
 		"~/storage/shared/Recordings"
 	],
 	"scanners": [{
-		"name": "Officejet LivingRoom",
-		"address": "hpaio:/net/officejet_3830_series?ip=192.168.2.6",
+		"name": "Officejet Demo",
+		"address": "hpaio:/net/officejet_3830_series?ip=192.0.2.6",
 		"resolution": "300",
 		"feeds": [ "ADF", "Flatbed" ]
 	}]

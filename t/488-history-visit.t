@@ -87,7 +87,7 @@ my $when = sub {
 	local *Manager::help_search = sub {
 		my ($q) = @_;
 		my %app_for = (
-			'brian coulbeck'   => 'jordan_blake',
+			'jordan blake'   => 'jordan_blake',
 			'white pine trail' => 'white_pine_trail',
 		);
 		my $app = $app_for{ lc(defined $q ? $q : '') };
@@ -98,7 +98,7 @@ my $when = sub {
 	local *subs::appointment_private_now = sub { return 0 };
 
 	# ------------------------------------------------------------ last
-	my $last = &subs::voice_funnel_history_answer('when did i last see brian coulbeck', { chip_id => 'x' });
+	my $last = &subs::voice_funnel_history_answer('when did i last see jordan blake', { chip_id => 'x' });
 	ok($last && $last->{'handled'}, 'a last-seen question is handled');
 	is($last->{'kind'}, 'history', 'the answer is a history answer');
 	is($last->{'app'}, 'jordan_blake', 'the app is the person');
@@ -108,7 +108,7 @@ my $when = sub {
 	unlike($last->{'speech'}, qr/\Q@{[ $when->($ts{'next'}) ]}\E/, 'a future row is never last');
 
 	# ------------------------------------------------------------ next
-	my $next = &subs::voice_funnel_history_answer('when is the next time i see brian coulbeck', { chip_id => 'x' });
+	my $next = &subs::voice_funnel_history_answer('when is the next time i see jordan blake', { chip_id => 'x' });
 	ok($next, 'a next-seen question is handled');
 	is($next->{'which'}, 'next', 'the question is a next');
 	like($next->{'speech'}, qr/^You next see Jordan Blake on /, 'the speech names the next meeting');
@@ -116,7 +116,7 @@ my $when = sub {
 	unlike($next->{'speech'}, qr/\Q@{[ $when->($ts{'last'}) ]}\E/, 'next is not a past row');
 
 	# ------------------------------------------------------------ first
-	my $first = &subs::voice_funnel_history_answer('when did i first see brian coulbeck', { chip_id => 'x' });
+	my $first = &subs::voice_funnel_history_answer('when did i first see jordan blake', { chip_id => 'x' });
 	ok($first, 'a first-seen question is handled');
 	is($first->{'which'}, 'first', 'the question is a first');
 	like($first->{'speech'}, qr/^You first saw Jordan Blake on /, 'the speech says first');
@@ -163,7 +163,7 @@ my $when = sub {
 	like($open_at->{'speech'}, qr/^You are at White Pine Trail now, since /,
 		'a recent open start reads as where the person is now');
 
-	my $mail = &subs::voice_funnel_history_answer('when did i last message brian coulbeck', { chip_id => 'x' });
+	my $mail = &subs::voice_funnel_history_answer('when did i last message jordan blake', { chip_id => 'x' });
 	ok(!defined $mail, 'a mail question is left to the Guide, not read from appointments');
 
 	# ------------------------------------------------------------ unresolvable
@@ -182,7 +182,7 @@ my $when = sub {
 	}
 
 	# ------------------------------------------------------------ fast path
-	my $fast = &subs::voice_funnel_fast('when did i last see brian coulbeck', { chip_id => 'x' });
+	my $fast = &subs::voice_funnel_fast('when did i last see jordan blake', { chip_id => 'x' });
 	ok($fast && $fast->{'handled'}, 'the fast path claims a history question');
 	is($fast->{'kind'}, 'history', 'the fast path reports a history answer');
 

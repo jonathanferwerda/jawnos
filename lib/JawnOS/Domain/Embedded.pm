@@ -461,7 +461,7 @@ sub house_levels_sync {
 		my $stored_manager = $rm->{'manager'} || '';
 		my ($ua, $p) = &peer_useragent($rm);
 		# The manager URL is the name the house knows the machine by
-		# (phone.jonathanferwerda.com); the OS hostname is often a bare hostname or
+		# (phone.example.com); the OS hostname is often a bare name or
 		# "localhost". Prefer the URL label, and fall back to the hostname.
 		my ($pname) = (($rm->{'manager'} || ($p->{'manager'} || '')) =~ m{^https?://([^/:]+)});
 		# Strip a domain only from a name. A dotted-decimal manager is an address,

@@ -489,7 +489,7 @@ Shadow remains available to check the deny list first.
 ## Devices & networks
 
 Done: a scan sweeps each local subnet as well as reading the neighbour table, so
-an appliance the machine has never talked to - the printer at 192.168.2.6 - now
+an appliance the machine has never talked to - the printer at 192.0.2.6 - now
 appears where the ARP cache alone never listed it (`subs::subnet_sweep`, nmap
 with a ping-sweep fallback, private ranges only; only resolved rows are kept, so
 a half-resolved ARP entry is not mistaken for a device). The **Dev** panel is

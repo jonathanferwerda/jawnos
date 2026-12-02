@@ -29,9 +29,9 @@ window.jawnosMap = (function () {
 		mapbox: { name: 'Mapbox', url: 'https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/{z}/{x}/{y}?access_token={key}', max: 20, credit: '© Mapbox © OpenStreetMap', group: 'key', needs: 'key', cors: true },
 		stadia: { name: 'Stadia Maps', url: 'https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}.png?api_key={key}', max: 20, credit: '© Stadia Maps © OpenStreetMap', group: 'key', needs: 'key', cors: true },
 		thunderforest: { name: 'Thunderforest', url: 'https://tile.thunderforest.com/cycle/{z}/{x}/{y}.png?apikey={key}', max: 22, credit: '© Thunderforest © OpenStreetMap', group: 'key', needs: 'key', cors: true },
-		// Demo (or any county) GIS: paste the service's tile template here. Most
+		// A county GIS: paste the service's tile template here. Most
 		// ArcGIS REST services are .../MapServer/tile/{z}/{y}/{x} — note y before x.
-		county: { name: 'Demo / county GIS', url: null, max: 19, group: 'url', needs: 'url', cors: true },
+		county: { name: 'County / GIS', url: null, max: 19, group: 'url', needs: 'url', cors: true },
 		// any other service: paste its {z}/{x}/{y} template into the box next to this picker
 		custom: { name: 'Custom URL', url: null, group: 'url', needs: 'url', cors: true },
 		// The house's own vector basemap. `vector` says there is no tile template:
@@ -210,7 +210,7 @@ window.jawnosMap = (function () {
 			var key = effectiveKey();
 			if (key === 'none') { return null; } // offline: the measured maps only
 			var p = providers[key];
-			// a provider with no baked-in URL (Demo, or Custom) draws from the paste box
+			// a provider with no baked-in URL (a county, or Custom) draws from the paste box
 			var tpl = (p && p.url) ? p.url : customUrl;
 			if (!tpl) { return null; }
 			// a keyed service draws nothing until its key is given

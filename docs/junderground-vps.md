@@ -7,18 +7,18 @@ on **2026-11-13** (git `c68a4b2`, tag `v0.1.13`), not against the upstream
 README's defaults.
 
 Host `cloud` (`vps-7c120a57`, OVH VPS, Debian 13, `198.51.100.10`), reached
-with `ssh cloud` as `debian` with passwordless sudo. The service runs as `jg`.
+with `ssh cloud` as `admin` with passwordless sudo. The service runs as `svc`.
 
 ## 1. What runs where
 
 | Piece | Location |
 | --- | --- |
-| App tree | `/opt/junderground`, owned `jg:jg`, git `origin` = `https://github.com/jonathanferwerda/junderground`, branch `master` |
+| App tree | `/opt/junderground`, owned `svc:svc`, git `origin` = `https://github.com/jonathanferwerda/junderground`, branch `master` |
 | Release | `/opt/junderground/_build/prod/rel/junderground` (27 MB under `_build`; `deps` is 1.9 MB more) |
 | Unit | `/etc/systemd/system/junderground.service` |
 | Drop-in | `/etc/systemd/system/junderground.service.d/admin.conf` |
 | Drop-in (media) | `/etc/systemd/system/junderground.service.d/turn.conf` (`EnvironmentFile` + `JG_TURN_URLS`) |
-| Data | `/var/lib/junderground`, mode `700`, `jg:jg` |
+| Data | `/var/lib/junderground`, mode `700`, `svc:svc` |
 | Backup | `/usr/local/sbin/junderground-backup.sh`; `junderground-backup.{service,timer}`, 03:20 UTC |
 | Off-box copy | `vivotop` pulls nightly to `~/jawnos-backups/junderground`, 04:20 local |
 | Front door | `/etc/caddy/Caddyfile`, Caddy 2.6.2, ports 80/443 |
@@ -31,7 +31,7 @@ with `ssh cloud` as `debian` with passwordless sudo. The service runs as `jg`.
 | SFU path | Caddy `handle_path /sfu/*` → `127.0.0.1:7880`; public base `wss://thejunderground.com/sfu` |
 | SFU ports | `7881/tcp` and `50000–60000/udp` public; `7880/tcp` only behind Caddy |
 
-The unit is `Type=simple`, `User=jg`, `Group=jg`,
+The unit is `Type=simple`, `User=svc`, `Group=svc`,
 `WorkingDirectory=/opt/junderground`, and starts the release in the foreground:
 
 ```
@@ -217,14 +217,14 @@ existing grants name it.
 
 ## 2. Deploy and upgrade
 
-The release is built on the host, as `jg`, from `master`. There is no container
+The release is built on the host, as `svc`, from `master`. There is no container
 and no image: `/opt` is the deployment.
 
 First record the rollback point and look at the tree:
 
 ```
-sudo -u jg -H git -C /opt/junderground rev-parse HEAD
-sudo -u jg -H git -C /opt/junderground status --short --branch
+sudo -u svc -H git -C /opt/junderground rev-parse HEAD
+sudo -u svc -H git -C /opt/junderground status --short --branch
 ```
 
 The tree is expected to show `M mix.lock`: `mix deps.get` moves bandit from
@@ -233,10 +233,10 @@ The tree is expected to show `M mix.lock`: `mix deps.get` moves bandit from
 Fetch master and build:
 
 ```
-sudo -u jg -H git -C /opt/junderground fetch origin
-sudo -u jg -H git -C /opt/junderground reset --hard origin/master
-sudo -u jg -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix deps.get'
-sudo -u jg -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix release --overwrite'
+sudo -u svc -H git -C /opt/junderground fetch origin
+sudo -u svc -H git -C /opt/junderground reset --hard origin/master
+sudo -u svc -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix deps.get'
+sudo -u svc -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix release --overwrite'
 sudo systemctl restart junderground
 ```
 
@@ -247,9 +247,9 @@ the task that built `_build/prod/rel/junderground/releases/0.1.0`. `MIX_ENV=prod
 is required for the path the unit starts, and `mix release` compiles, so no
 separate `mix compile` is needed.
 
-Run the build as `jg`, not root: the tree, `deps` and `_build` belong to `jg`,
-and `-H` gives Mix jg's own home (`/home/jg`) for its caches. A root build leaves
-root-owned files that the next `jg` build cannot overwrite.
+Run the build as `svc`, not root: the tree, `deps` and `_build` belong to `svc`,
+and `-H` gives Mix svc's own home (`/home/svc`) for its caches. A root build leaves
+root-owned files that the next `svc` build cannot overwrite.
 
 Verify:
 
@@ -268,9 +268,9 @@ The unit starts a fixed path, so rollback is a rebuild, not a symlink flip:
 
 ```
 sudo systemctl stop junderground
-sudo -u jg -H git -C /opt/junderground reset --hard <previous-sha>
-sudo -u jg -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix deps.get'
-sudo -u jg -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix release --overwrite'
+sudo -u svc -H git -C /opt/junderground reset --hard <previous-sha>
+sudo -u svc -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix deps.get'
+sudo -u svc -H sh -c 'cd /opt/junderground && MIX_ENV=prod mix release --overwrite'
 sudo systemctl start junderground
 ```
 
@@ -396,7 +396,7 @@ commit or this doc.
 ### Recovery if the laptop is lost
 
 The admin private key exists only at `~/.junderground/admin.key` on the laptop.
-Losing that machine does not lock the switch: log in to the VPS as `debian` (or
+Losing that machine does not lock the switch: log in to the VPS as `admin` (or
 any root-capable account), generate a new keypair, and replace the value in the
 drop-in as root. This is the same edit as a rotation, done from the VPS side:
 
@@ -429,12 +429,12 @@ not yet a backup.
 | Backup script | `/usr/local/sbin/junderground-backup.sh`, root, mode `0700` |
 | Backup unit | `/etc/systemd/system/junderground-backup.service` (`Type=oneshot`) |
 | Backup timer | `/etc/systemd/system/junderground-backup.timer`, `OnCalendar=*-*-* 03:20:00 UTC`, `Persistent=true`, `RandomizedDelaySec=5m` |
-| Local stage | `/var/backups/junderground/`, `root:debian`, mode `0750` |
-| Archive | `junderground-<YYYYMMDDTHHMMSSZ>.tar.gz`, `root:debian`, mode `0640` |
-| Sidecar | the same name plus `.sha256`, `root:debian`, mode `0640` |
+| Local stage | `/var/backups/junderground/`, `root:admin`, mode `0750` |
+| Archive | `junderground-<YYYYMMDDTHHMMSSZ>.tar.gz`, `root:admin`, mode `0640` |
+| Sidecar | the same name plus `.sha256`, `root:admin`, mode `0640` |
 | Retention | tarballs and sidecars older than 14 days are deleted each run |
 | Laptop pull | `~/.config/systemd/user/junderground-backup-pull.{service,timer}` on `vivotop` |
-| Laptop copy | `/home/jawn/jawnos-backups/junderground/`, mode `0700` |
+| Laptop copy | `/home/admin/jawnos-backups/junderground/`, mode `0700` |
 
 The script runs as root (it stops the unit and writes `/var/backups`) with
 `umask 027`. Each run:
@@ -455,7 +455,7 @@ The script runs as root (it stops the unit and writes `/var/backups`) with
 
 Nothing prints the key: the journal holds the unit's start/finish lines and the
 archive path, not the archive contents. The directory stays `0750` and the files
-`0640` because the tarball carries `server.key`; membership in the `debian`
+`0640` because the tarball carries `server.key`; membership in the `admin`
 group is what lets the laptop read them over SSH.
 
 The outage is the stop/start of that one run — about two seconds at 03:20 UTC,
@@ -471,11 +471,11 @@ The laptop pulls the directory at **04:20** local
 
 ```
 /usr/bin/rsync -a --delete -e "ssh -p 8022 -o BatchMode=yes -o ConnectTimeout=10" \
-  debian@198.51.100.10:/var/backups/junderground/ \
-  /home/jawn/jawnos-backups/junderground/
+  admin@198.51.100.10:/var/backups/junderground/ \
+  /home/admin/jawnos-backups/junderground/
 ```
 
-It logs in as `debian`, so that account needs both the laptop's SSH key
+It logs in as `admin`, so that account needs both the laptop's SSH key
 authorized and the host key trusted. The stale `[198.51.100.10]:8022` line in
 `~/.ssh/known_hosts` (left from before the VPS reinstall) was replaced on
 **2026-11-13**. The presented key was verified three ways before the swap —
@@ -487,7 +487,7 @@ never disabled; the previous file is `~/.ssh/known_hosts.bak-20261113`.
 Verify the pulled copy on the laptop:
 
 ```
-cd /home/jawn/jawnos-backups/junderground
+cd /home/admin/jawnos-backups/junderground
 ls -l
 sha256sum -c junderground-<ts>.tar.gz.sha256
 ```
@@ -495,7 +495,7 @@ sha256sum -c junderground-<ts>.tar.gz.sha256
 ### Restore drill
 
 The archive is restore-tested without touching the live directory: extract the
-newest tarball into `/tmp/jg-restore-test` while the service keeps running,
+newest tarball into `/tmp/svc-restore-test` while the service keeps running,
 confirm `junderground/` holds the six `*.dets` and `server.key` (89 bytes, mode
 `0600`), then remove the temporary directory. The 2026-11-13 drill did exactly
 that against `junderground-20261113T165612Z.tar.gz` and passed. That proves the
@@ -511,7 +511,7 @@ old directory until the new one verifies:
 sudo systemctl stop junderground
 sudo mv /var/lib/junderground /var/lib/junderground.before-restore-$(date +%F-%H%M)
 sudo tar -C /var/lib -xzf /var/backups/junderground/<archive>.tar.gz
-sudo chown -R jg:jg /var/lib/junderground
+sudo chown -R svc:svc /var/lib/junderground
 sudo chmod 700 /var/lib/junderground
 sudo chmod 600 /var/lib/junderground/server.key
 sudo find /var/lib/junderground -name '*.dets' -exec chmod 600 {} +
@@ -561,7 +561,7 @@ switch identity and the admission/audit tables are this switch's.
 | TURN advertised | `curl -sS https://thejunderground.com/v1/meta` | `turn.urls` has the `transport=udp` and `transport=tcp` URLs |
 | Backup timer | `systemctl list-timers junderground-backup.timer --no-pager` | next run about 03:20 UTC daily |
 | Last backup | `sudo systemctl show junderground-backup.service -p Result` | `Result=success` |
-| Archives | `sudo ls -l /var/backups/junderground/` | tarball + `.sha256`, `root:debian`, `0640` |
+| Archives | `sudo ls -l /var/backups/junderground/` | tarball + `.sha256`, `root:admin`, `0640` |
 | Pull timer (laptop) | `systemctl --user list-timers junderground-backup-pull.timer` | next run about 04:20 local |
 | Pulled copy (laptop) | `cd ~/jawnos-backups/junderground && sha256sum -c *.sha256` | `OK` |
 
@@ -693,7 +693,7 @@ Verified 2026-11-13 on `cloud`: `systemctl cat junderground`, `ss -lntp`,
 The backup install was verified the same day: `junderground-backup.service`
 (`Result=success`), `junderground-backup.timer` enabled, a
 1,607-byte `junderground-20261113T165612Z.tar.gz` whose sidecar passed
-`sha256sum -c` on both hosts, and a `/tmp/jg-restore-test` drill that found all
+`sha256sum -c` on both hosts, and a `/tmp/svc-restore-test` drill that found all
 six DETS tables and the 89-byte `server.key`.
 
 coturn 4.6.1-2 was installed and verified the same day: `3478/udp` and

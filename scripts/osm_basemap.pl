@@ -3,13 +3,13 @@
 #
 # The Travel map's providers are other people's tile servers, and the measured
 # plates only cover the places someone stood. This builds a real street map of
-# the house's corridor - Demo City to London - from an OpenStreetMap extract, into
+# a default region from an OpenStreetMap extract, into
 # one .pmtiles archive the app serves itself at /manager/travel/basemap.
 #
 #   perl scripts/osm_basemap.pl --status      # what is staged, and its extent
 #   perl scripts/osm_basemap.pl --all         # download, cut, build, stage
 #   perl scripts/osm_basemap.pl --build       # again from the cut extract
-#   perl scripts/osm_basemap.pl --bbox=-82.4,42.6,-81.7,43.4 --name=county
+#   perl scripts/osm_basemap.pl --bbox=-80.5,43.8,-79.5,44.2 --name=demo-region
 #   perl scripts/osm_basemap.pl --build --maxzoom=16   # deeper than the profile
 #
 # The chain is Geofabrik's regional extract (1 GB for Ontario, fetched once into
@@ -29,12 +29,9 @@
 # level and each layer raised to the zoom asked for. The Lua processor stays as
 # the package ships it.
 #
-# The default bbox is the house's corridor: Demo City (44.0000,-80.0000) and
-# London (44.0000,-80.0000), with the 402 between them, drawn out from the two
-# city centres with a margin. The north edge sits just above the cities and the
-# west edge just past Demo City, so the box does not spend its tiles on Lake Huron;
-# the south edge is deeper because it is all land. The default name stays the
-# county the corridor runs through.
+# The default bbox and name are a neutral demo region (the one in the usage
+# example above), not the house's own ground: --bbox and --name select the real
+# region to build.
 use strict;
 use warnings;
 use FindBin qw($RealBin);
@@ -53,8 +50,8 @@ my $MAXZOOM = 17;
 
 my %opt = (
 	region  => 'north-america/canada/ontario',
-	name    => 'county',
-	bbox    => '-80.50000,43.80000,-79.50000,44.20000',
+	name    => 'demo-region',
+	bbox    => '-80.5,43.8,-79.5,44.2',
 	cache   => File::Spec->catdir( JawnOS::Platform::Paths::home(), '.cache', 'jawnos-basemap' ),
 	maxzoom => 14,
 );
@@ -88,7 +85,7 @@ perl scripts/osm_basemap.pl --fetch           the regional extract, into the cac
 perl scripts/osm_basemap.pl --extract         cut the county out of it
 perl scripts/osm_basemap.pl --build           tile the cut extract into basemaps/
   --region=north-america/canada/ontario   Geofabrik path of the regional extract
-  --name=county                          the archive's name (and the route's ?name=)
+  --name=demo-region                      the archive's name (and the route's ?name=)
   --bbox=minlon,minlat,maxlon,maxlat      the ground to tile
   --maxzoom=N                             tile up to zoom N (default 14; the
                                           profile stops at 14, so raise it;

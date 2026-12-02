@@ -537,7 +537,7 @@ sub telephone_call_log_check {
 
 		# the log carries the number in whatever shape the carrier sent it (+1…,
 		# bare digits, sometimes with the country code) while the house keeps its
-		# contacts as they were typed (555-555-0106, 5555550107, the odd +1…).
+		# contacts as they were typed (555-555-0105, 5555550106, the odd +1…).
 		# Match on the last ten digits of both: a raw substring test meant a
 		# contact stored without the country code (or with dashes) never met its
 		# own call - which is why a working termux-call-log still filed nothing.

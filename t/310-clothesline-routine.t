@@ -845,10 +845,10 @@ ok(!$oscan->{'apps'}{'legacy_child'}, 'a child with no origin still belongs to i
 # a caller's number is filed as its own app; a named contact with a number is a
 # person. The list is read once per request, so this seeds it before the first
 # question.
-subs::setting_setter({ app => '5555550105', setting => 'phone', value => '5555550105' });
-subs::setting_setter({ app => 'demo_contact', setting => 'phone', value => '15555550108' });
+subs::setting_setter({ app => '5555550104', setting => 'phone', value => '5555550104' });
+subs::setting_setter({ app => 'demo_contact', setting => 'phone', value => '5555550108' });
 %subs::clothesline_number_cache = ();
-is(subs::clothesline_number_app('5555550105'), 1, 'a number filed as its own app is a caller');
+is(subs::clothesline_number_app('5555550104'), 1, 'a number filed as its own app is a caller');
 is(subs::clothesline_number_app('28849'), 0, 'a number the house never filed is not one');
 is(subs::clothesline_number_app('demo_contact'), 0, 'a named contact with a number is a person');
 
@@ -856,7 +856,7 @@ subs::setting_setter({ app => 'secret_thing', setting => 'visible', value => 'pr
 subs::visibility_cache_clear();
 is(subs::clothesline_app_off_line('secret_thing'), 1, 'a private app is never on the line');
 is(subs::clothesline_app_off_line('coffee'), 0, 'a public app still is');
-is(subs::clothesline_app_off_line('5555550105'), 1, 'and neither is a spam caller');
+is(subs::clothesline_app_off_line('5555550104'), 1, 'and neither is a spam caller');
 
 my $quiet = subs::clothesline_daily_hours(JawnOSTest::ts(2026, 11, 16, 12, 0),
 	history => [ [ row('hush', JawnOSTest::ts(2026, 11, 15, 9, 0), 'stop'),

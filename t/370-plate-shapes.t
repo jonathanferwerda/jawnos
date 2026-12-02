@@ -132,14 +132,14 @@ is( $canonical->encode($many), $many_once, 'and a large plate normalizes idempot
 # ---------------------------------------------------------- pattern branches
 my $pattern = {
 	kind => 'pattern',
-	match => { brand => 'Walmart', region => { lat => 43, lon => -81, radius_m => 50000 } },
+	match => { brand => 'Walmart', region => { lat => 44, lon => -80, radius_m => 50000 } },
 	branches => [
-		{ name => 'Demo City', latitude => 43.000, longitude => -81.000, areas => [ { shape => 'circle', lat => 43.000, lon => -81.000, radius_m => 200 } ] },
-		{ name => 'London', latitude => 43.010, longitude => -81.000, areas => [ { shape => 'circle', lat => 43.010, lon => -81.000, radius_m => 200 } ] },
+		{ name => 'Demo City', latitude => 44.000, longitude => -80.000, areas => [ { shape => 'circle', lat => 44.000, lon => -80.000, radius_m => 200 } ] },
+		{ name => 'Far City', latitude => 44.010, longitude => -80.000, areas => [ { shape => 'circle', lat => 44.010, lon => -80.000, radius_m => 200 } ] },
 	],
 };
-is( &subs::plate_contains($pattern, 43.0005, -81), 1, 'a pattern matches its cached branches' );
-is( &subs::plate_contains($pattern, 43.0105, -81), 1, 'any branch, not only the first' );
+is( &subs::plate_contains($pattern, 44.0005, -80), 1, 'a pattern matches its cached branches' );
+is( &subs::plate_contains($pattern, 44.0105, -80), 1, 'any branch, not only the first' );
 is( &subs::plate_contains($pattern, 43.005, -81), 0, 'the search region is not itself a plate' );
 is( scalar @{ &subs::plate_areas($pattern) }, 2, 'the two branches give two areas' );
 

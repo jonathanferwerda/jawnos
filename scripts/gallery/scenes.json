@@ -249,7 +249,7 @@
       "kind": "app",
       "app": "weather",
       "settle": 2500,
-      "after": "(function(){var $w=$('.wind[app=\"weather\"]').last();$w.find('#weather_lat').val('42.9745');$w.find('#weather_lon').val('-82.4049');$w.find('#weather_source').val('Demo City, Ontario');weatherLoad(true);return 'ok';})()",
+      "after": "(function(){var $w=$('.wind[app=\"weather\"]').last();$w.find('#weather_lat').val('44.0');$w.find('#weather_lon').val('-80.0');$w.find('#weather_source').val('Demo City, Ontario');weatherLoad(true);return 'ok';})()",
       "after_settle": 9000,
       "site": {
         "include": true,

@@ -26,8 +26,8 @@ sub music_trim_text {
 }
 
 # A folder or file name rather than a tag: dots and underscores stand in for
-# spaces, and a name stored wholly in lower case is title-cased. A name that
-# already carries a capital keeps its own spelling (Demo Band stays Demo Band).
+# spaces, and a name stored wholly in lower case is title-cased. A capital
+# inside a name keeps its own spelling.
 sub music_path_text {
 	my $text = &music_trim_text(shift);
 	$text =~ s/[._]+/ /g;

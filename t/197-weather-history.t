@@ -129,13 +129,13 @@ ok(length subs::weather_day_key(1700000000000), 'a timestamp has a day key');
 	no warnings 'redefine';
 	my $notice = 'Demo Town Weather';
 	my @settings = (
-		{ app => 'cambridge_weather', value => 'https://api.weather.gc.ca/collections/citypageweather-realtime/items/on-82?f=json' },
-		{ app => 'weather', value => 'https://api.weather.gc.ca/collections/citypageweather-realtime/items/on-137?f=json' },
+		{ app => 'othercity_weather', value => 'https://api.weather.gc.ca/collections/citypageweather-realtime/items/demo-82?f=json' },
+		{ app => 'weather', value => 'https://api.weather.gc.ca/collections/citypageweather-realtime/items/demo-137?f=json' },
 	);
 	local *subs::db_query = sub {
 		my ($query, @args) = @_;
 		if (($query // '') =~ /setting = 'notification_text'/) {
-			my $value = ($args[0] // '') eq 'weather' ? $notice : 'Cambridge Weather';
+			my $value = ($args[0] // '') eq 'weather' ? $notice : 'Other City Weather';
 			return bless { rows => [ { value => $value } ] }, 'FakeResult';
 		}
 		return bless { rows => \@settings }, 'FakeResult' if ($query // '') =~ /from settings/;
@@ -145,7 +145,7 @@ ok(length subs::weather_day_key(1700000000000), 'a timestamp has a day key');
 	};
 	local *subs::weather_history_place = sub {
 		my ($id) = @_;
-		return { name => ($id eq 'on-137' ? 'London' : 'Cambridge'), region => '' };
+		return { name => ($id eq 'demo-137' ? 'Sample City' : 'Other City'), region => '' };
 	};
 	local *subs::cache_get = sub {
 		my ($q) = @_;
@@ -162,31 +162,31 @@ ok(length subs::weather_day_key(1700000000000), 'a timestamp has a day key');
 	my $sources = subs::weather_history_sources('dev:phone');
 	my ($station) = grep { ($_->{'app'} // '') eq 'weather_station' } @{$sources};
 	my ($weather) = grep { ($_->{'app'} // '') eq 'weather' } @{$sources};
-	my ($cambridge) = grep { ($_->{'app'} // '') eq 'cambridge_weather' } @{$sources};
+	my ($othercity) = grep { ($_->{'app'} // '') eq 'othercity_weather' } @{$sources};
 	is($station->{'label'}, 'Demo Town Weather', 'the station source is named for its place');
 	is($weather->{'label'}, 'Demo Town Weather', 'a named old source keeps the person\'s name');
-	is($cambridge->{'label'}, 'Cambridge Weather', 'and the other old source keeps its city');
-	is($weather->{'city'}, 'London', 'the provider city still rides along for matching');
+	is($othercity->{'label'}, 'Other City Weather', 'and the other old source keeps its city');
+	is($weather->{'city'}, 'Sample City', 'the provider city still rides along for matching');
 	is($station->{'show_city'}, 0, 'the station label already carries its place');
 	is($weather->{'show_city'}, 0, 'and an old source does too');
 
 	$notice = 'Weather';
 	my $generic = subs::weather_history_sources('dev:phone');
 	my ($plain) = grep { ($_->{'app'} // '') eq 'weather' } @{$generic};
-	is($plain->{'label'}, 'London Weather', 'a generic app name falls back to the provider city');
+	is($plain->{'label'}, 'Sample City Weather', 'a generic app name falls back to the provider city');
 
-	local *subs::weather_location_find = sub { { name => 'Demo Beach', lat => 38.74, lon => 0.22 } };
+	local *subs::weather_location_find = sub { { name => 'Demo Beach', lat => 44.2, lon => -80.2 } };
 	local *subs::weather_name_is_coordinate = sub { 0 };
-	my $saved = subs::weather_history_sources('loc:javea');
-	my ($javea) = grep { ($_->{'app'} // '') eq 'weather_station' } @{$saved};
-	is($javea->{'label'}, 'Demo Beach Weather', 'a saved place names the station source');
-	is(subs::weather_history_station_place('loc:javea', { location => 'loc:javea', place => 'Demo Shores' }), 'Demo Beach', 'the saved place name beats the provider name');
+	my $saved = subs::weather_history_sources('loc:demobeach');
+	my ($demobeach) = grep { ($_->{'app'} // '') eq 'weather_station' } @{$saved};
+	is($demobeach->{'label'}, 'Demo Beach Weather', 'a saved place names the station source');
+	is(subs::weather_history_station_place('loc:demobeach', { location => 'loc:demobeach', place => 'Demo Shores' }), 'Demo Beach', 'the saved place name beats the provider name');
 
-	local *subs::weather_device_fix = sub { { lat => 46.23, lon => -63.10 } };
+	local *subs::weather_device_fix = sub { { lat => 44.4, lon => -80.4 } };
 	local *subs::weather_place_name = sub { 'Sample Town' };
 	my $device = subs::weather_history_sources('dev:other');
-	my ($charlottetown) = grep { ($_->{'app'} // '') eq 'weather_station' } @{$device};
-	is($charlottetown->{'label'}, 'Sample Town Weather', 'a device at a known place uses that place');
+	my ($sampletown) = grep { ($_->{'app'} // '') eq 'weather_station' } @{$device};
+	is($sampletown->{'label'}, 'Sample Town Weather', 'a device at a known place uses that place');
 }
 
 # --- each place keeps its own history source ---------------------------------
@@ -194,7 +194,7 @@ ok(length subs::weather_day_key(1700000000000), 'a timestamp has a day key');
 	my $now = 1794010000000;
 	my @reading_rows = (
 		{ app => 'weather_station', timestamp => $now - 3600000, measures => Mojo::JSON::encode_json([{ ts => '' . ($now - 3600000), temperature => '10', place => 'loc:demotown' }]) },
-		{ app => 'weather_station', timestamp => $now - 1800000, measures => Mojo::JSON::encode_json([{ ts => '' . ($now - 1800000), temperature => '20', place => 'loc:toronto' }]) },
+		{ app => 'weather_station', timestamp => $now - 1800000, measures => Mojo::JSON::encode_json([{ ts => '' . ($now - 1800000), temperature => '20', place => 'loc:farcity' }]) },
 	);
 	no warnings 'redefine';
 	local *subs::rightNow = sub { $now };
@@ -210,26 +210,26 @@ ok(length subs::weather_day_key(1700000000000), 'a timestamp has a day key');
 	};
 	local *subs::cache_get = sub {
 		my ($q) = @_;
-		return { place => 'Toronto', place_key => 'loc:toronto', location => 'loc:toronto' }
+		return { place => 'Far City', place_key => 'loc:farcity', location => 'loc:farcity' }
 			if ($q->{'context'} // '') eq 'observe' && ($q->{'subcontext'} // '') eq 'last';
 		return {};
 	};
 	local *subs::cache_set = sub { 1 };
 	local *subs::weather_history_station_place = sub {
 		my ($loc) = @_;
-		return $loc eq 'loc:demotown' ? 'Demo Town' : 'Toronto';
+		return $loc eq 'loc:demotown' ? 'Demo Town' : 'Far City';
 	};
-	local *subs::weather_location_find = sub { my $u = shift; return { uuid => $u, name => ($u eq 'demotown' ? 'Demo Town' : 'Toronto'), lat => 43, lon => -81, anchor => 0 }; };
+	local *subs::weather_location_find = sub { my $u = shift; return { uuid => $u, name => ($u eq 'demotown' ? 'Demo Town' : 'Far City'), lat => 44, lon => -80, anchor => 0 }; };
 	local *subs::weather_place_name = sub { '' };
 	local *subs::ui = sub { return defined $_[0] ? "$_[0]" : '' };
 	local *subs::format_name = sub { my $n = shift // ''; return $n; };
-	my $sources = subs::weather_history_sources('loc:toronto');
+	my $sources = subs::weather_history_sources('loc:farcity');
 	my ($current) = grep { ($_->{'app'} // '') eq 'weather_station' } @{$sources};
 	my ($old) = grep { ($_->{'app'} // '') eq 'weather_station:loc:demotown' } @{$sources};
-	is($current->{'label'}, 'Toronto Weather', 'the current home is the station source');
+	is($current->{'label'}, 'Far City Weather', 'the current home is the station source');
 	is($old->{'label'}, 'Demo Town Weather', 'the old home keeps its own source');
 	is($old->{'location'}, 'loc:demotown', 'and its own place key');
-	my $built = subs::weather_history_build({ location => 'loc:toronto', force => 1 });
+	my $built = subs::weather_history_build({ location => 'loc:farcity', force => 1 });
 	my %days = map { ($_ // '') => 1 } keys %{ $built->{'days'} || {} };
 	ok($days{'weather_station'}, 'the current place has history days');
 	ok($days{'weather_station:loc:demotown'}, 'and the old place keeps its days');

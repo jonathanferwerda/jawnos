@@ -48,7 +48,7 @@ Measured, not assumed. Re-measure before acting; this section goes stale.
 | **cloud** | OVH VPS, Debian 13, **2 vCPU, 3.7 GB, 40 GB** | the **junderground switch** and the public apex; its Headscale and its own JawnOS server are stopped (state kept for rollback) |
 | **ks5** | Kimsufi, Proxmox VE 9.2.25, **4c/8t, 64 GB, 2×450 GB NVMe** | the host + `tailscaled`; `dev` (100), `house` (101, the JawnOS server + hub) and `headscale` (102) on `vmbr1` |
 | **tablet** | Android | tailnet client only |
-| **phone** | Android | tailnet client — registered 2026-11-02, `100.64.0.9` |
+| **phone** | Android | tailnet client — registered 2026-11-02, `192.0.2.9` |
 
 Headscale lists `table`, `cloud`, `laptop`, `tablet`, `phone` and (since 2026-11-02) `ks5`.
 
@@ -71,7 +71,7 @@ Measured after the install and two reboot drills:
 
 - Proxmox VE **9.2.25** (Debian 13, kernel 7.0.14-26-pve), hostname `ks5`.
 - Intel Xeon E3-1270 v6: 4 cores / 8 threads; **64 GB** DDR4 ECC; 2 × 450 GB NVMe.
-- Public **203.0.113.10** (gateway `.254`), tailnet **100.64.0.11**, SSH **8022**.
+- Public **203.0.113.10** (gateway `.254`), tailnet **192.0.2.11**, SSH **8022**.
 - **ZFS root**: `rpool` is a mirror of `nvme0n1p3` + `nvme1n1p3`, with `rpool/zd0` (80 GiB) on `/`
   and `root=ZFS=rpool/zd0`. A second mirror `data` uses the rest of both disks (~326 GiB) for
   `/var/lib/vz`. `/boot` (ext4) and `/boot/efi` (vfat) stay on md RAID1; swap is 2 × 1 GiB.
@@ -87,12 +87,12 @@ Measured after the install and two reboot drills:
 - The OVH template wrote **no `storage.cfg`**: `local` (dir on `/var/lib/vz`) was the only storage,
   so containers had no snapshot target. A **`local-zfs`** zfspool was added on `data` for
   `images,rootdir`; `local` keeps ISO/template/backup.
-- Hardening in place: SSH is **`jawn`** (UID 1000, `sudo` group, NOPASSWD) — keys only
+- Hardening in place: SSH is **`admin`** (UID 1000, `sudo` group, NOPASSWD) — keys only
   (`PasswordAuthentication no`), root login disabled, and **8022 restricted to the tailnet
-  (`100.64.0.0/10`) and `10.20.0.0/24`**; unattended upgrades on, `console=ttyS0` in the cmdline,
-  and **8006 accepts only `100.64.0.0/10`**. Details and the external port table: "External
+  and the container bridge (`192.0.2.0/24`)**; unattended upgrades on, `console=ttyS0` in the cmdline,
+  and **8006 accepts only `192.0.2.0/24`**. Details and the external port table: "External
   exposure" below.
-- **Headscale (P5)** runs in CT **102** (`10.20.0.30`), v0.29.5, with the VPS's state. DNAT
+- **Headscale (P5)** runs in CT **102** (`192.0.2.30`), v0.29.5, with the VPS's state. DNAT
   forwards **443/tcp** and **3478/udp** to it; an OUTPUT rule is needed too, because the host's own
   traffic to its public IP does not traverse PREROUTING.
 - **Host snapshots work** (`zfs snapshot rpool/zd0@…`), but a rollback needs rescue or the
@@ -105,17 +105,17 @@ Measured after the install and two reboot drills:
 Re-measured from `cloud` against the ks5 public address.
 
 - **Root login is disabled.** The drop-in `/etc/ssh/sshd_config.d/10-jawnos-hardening.conf` sets
-  `PermitRootLogin no`, `AllowUsers jawn`, `MaxAuthTries 3` and `LoginGraceTime 20`; the one login
-  is `jawn` (UID 1000, `sudo` group, NOPASSWD).
-- **The PVE host firewall accepts 8022 only from `100.64.0.0/10` and `10.20.0.0/24`** and DROPs
+  `PermitRootLogin no`, `AllowUsers admin`, `MaxAuthTries 3` and `LoginGraceTime 20`; the one login
+  is `admin` (UID 1000, `sudo` group, NOPASSWD).
+- **The PVE host firewall accepts 8022 only from the tailnet and the container bridge (`192.0.2.0/24`)** and DROPs
   the rest on both IPv4 and IPv6; 8022 was closed from the VPS on both.
 - **fail2ban is installed and active:** the `[sshd]` jail watches port 8022 (systemd backend,
-  `maxretry 3`, `findtime 10m`, `bantime 1h`) and ignores `100.64.0.0/10` and `10.20.0.0/24`.
+  `maxretry 3`, `findtime 10m`, `bantime 1h`) and ignores the tailnet and the container bridge.
 - **Host input is default-deny since 2026-11-11.** A final `IN DROP` in
   `/etc/pve/nodes/ks5/host.fw` closes host input by default; explicit `IN ACCEPT` rules keep
   `udp/41641` (tailscale direct) and `icmp`/`ipv6-icmp` open. The datacenter policy stays
   `policy_in: ACCEPT`, so guest FORWARD traffic (the three containers) is unaffected. Verified
-  after apply: tailnet SSH (`100.64.0.11:8022`) and LAN SSH (`10.20.0.1:8022`) still work, `dev`
+  after apply: tailnet SSH (`192.0.2.11:8022`) and LAN SSH (`192.0.2.1:8022`) still work, `dev`
   still egresses as `203.0.113.10`, tailscale still reaches ks5 directly on 41641, and
   443/45545/45546/45550 stay public while 8022/8006 stay closed; ICMP echo still answers.
 - **Deliberate consequence:** PVE's management-set rules (the set is `203.0.113.0/24`) now sit
@@ -127,9 +127,9 @@ What still answers on the public address:
 
 | Port | State | Destination |
 |---|---|---|
-| 443/tcp | public | `10.20.0.30` — Headscale (CT 102) |
-| 45545/tcp, 45546/tcp | public | `10.20.0.20` — the hub (CT 101) |
-| 45550/tcp | public | `10.20.0.20` — the hub's bell/alarm listener |
+| 443/tcp | public | `192.0.2.30` — Headscale (CT 102) |
+| 45545/tcp, 45546/tcp | public | `192.0.2.20` — the hub (CT 101) |
+| 45550/tcp | public | `192.0.2.20` — the hub's bell/alarm listener |
 | 45551/tcp | not forwarded | — |
 | 8006/tcp | tailnet only | the PVE host |
 | 25, 111, 3128 | dropped | — |
@@ -147,7 +147,7 @@ owns the `thejunderground.com` apex. Deploy, data and backup detail: `docs/junde
   **2026-11-13 16:02 UTC** when the admin drop-in was installed; its data was first written
   **2026-11-11 04:44 UTC**. Code is `/opt/junderground` at **master `c68a4b2`, v0.1.13**, with the
   prod release in `_build/prod/rel`. It listens on `127.0.0.1:4100`.
-- **Data** is `/var/lib/junderground` (owner `jg`): the six DETS tables — `admission`, `houses`,
+- **Data** is `/var/lib/junderground` (owner `svc`): the six DETS tables — `admission`, `houses`,
   `lexicon`, `peers`, `rentals`, `rooms` — plus `server.key` (`0600`). **These are not backed up**
   (P7).
 - **Admin access** was wired 2026-11-13 through
@@ -319,9 +319,9 @@ switch.
 
 The firmware is hardwired to a **LAN** manager, not to the public name:
 
-- **alarmclock (Pico 2 W)** — `const char* host = "192.168.1.3";`
+- **alarmclock (Pico 2 W)** — `const char* host = "198.51.100.3";`
   (`jp/alarmclock/alarmclock_01_globals_clock_ble.ino:16`).
-- **T-Deck (`jt`) and T-Watch (`jw`)** — probe `192.168.2.3:45547` at setup
+- **T-Deck (`jt`) and T-Watch (`jw`)** — probe the manager's LAN address on `:45547` at setup
   (`jt/jt_03_setup.ino`), and store the house's `{"ip":…,"arm":45547}` in their config.
 
 So **a manager on the KS-5 cannot serve them**: they are on the house WiFi and cannot route to a
@@ -403,7 +403,7 @@ Nothing is deleted until its replacement answers. That ordering *is* the rollbac
       mirror `data` (~326 GiB) for `/var/lib/vz`, with `/boot` and `/boot/efi` still ext4/vfat on
       md RAID1.
 - [x] **ARC capped** at 12 GB in `/etc/modprobe.d/zfs.conf`, set at runtime too.
-- [x] Firewall **8006 off the internet** (PVE firewall: accept from `100.64.0.0/10`, drop the rest).
+- [x] Firewall **8006 off the internet** (PVE firewall: accept from `192.0.2.0/24`, drop the rest).
       SSH keys only on 8022; unattended upgrades enabled.
 - [x] `console=ttyS0,115200n8` already on the kernel cmdline.
 - [x] **Two reboot drills passed**: both pools import, `/var/lib/vz` mounts, the ARC cap,
@@ -418,24 +418,24 @@ Nothing is deleted until its replacement answers. That ordering *is* the rollbac
       --accept-dns=false` on the host. Outbound only; `accept-dns=false` keeps the host's own
       resolver, which the containers need.
 - [x] The reinstall invalidated the old node, so Headscale ID 10 was deleted before rejoining.
-      `headscale nodes list` shows `ks5` at **100.64.0.11**, online.
+      `headscale nodes list` shows `ks5` at **192.0.2.11**, online.
 - **Exit:** the new node is in the tailnet. P3 is next.
 
 ### P3 — The containers — DONE 2026-11-02
 
 - [x] `dev`: privileged LXC **100**, Debian 13, **8 cores / 40 GB + 8 GB swap, 256 GB** on
-      `local-zfs` (resized after P3; it was 4/8/40), `10.20.0.10` on `vmbr1`. Repo cloned as `jawn`
-      at `/home/jawn/jawnos`; no `releases/`, no mesh, no tunnels. It joined the tailnet at P8.
+      `local-zfs` (resized after P3; it was 4/8/40), `192.0.2.10` on `vmbr1`. Repo cloned as `admin`
+      at `/home/admin/jawnos`; no `releases/`, no mesh, no tunnels. It joined the tailnet at P8.
 - [x] **Fresh database** from `database/schema.sql` (38 tables). Never a copy of the live
       `jawnos.db` — that is the cross-machine restore `AGENTS.md` documents (D7).
-- [x] `house`: unprivileged LXC **101**, 2 cores / 2 GB, 20 GB, `10.20.0.20`; the app moves in at P6.
-- [x] Reachability chose **(a)**: `vmbr1` is `10.20.0.1/24` with NAT to `vmbr0`, the host advertises
-      `10.20.0.0/24`, Headscale node 11 approved it, and the laptop runs
+- [x] `house`: unprivileged LXC **101**, 2 cores / 2 GB, 20 GB, `192.0.2.20`; the app moves in at P6.
+- [x] Reachability chose **(a)**: `vmbr1` is `192.0.2.1/24` with NAT to `vmbr0`, the host advertises
+      `192.0.2.0/24`, Headscale node 11 approved it, and the laptop runs
       `tailscale set --accept-routes`. Both containers answer on the tailnet route.
-- [x] Both containers run `sshd` on **8022**, keys only, as `jawn`. Debian 13 socket-activates SSH,
+- [x] Both containers run `sshd` on **8022**, keys only, as `admin`. Debian 13 socket-activates SSH,
       so the port is moved in an `ssh.socket` drop-in — `Port` in `sshd_config` does nothing.
-- [x] **Zed remote**: `ssh -p 8022 jawn@10.20.0.10` works from the laptop; the remote tree is
-      `/home/jawn/jawnos`.
+- [x] **Zed remote**: `ssh -p 8022 admin@192.0.2.10` works from the laptop; the remote tree is
+      `/home/admin/jawnos`.
 - [x] `perl scripts/run_tests.pl --jobs 6`: **162 files, green, 21.8 s** on the server.
 - **Fresh-clone gaps found and fixed:** a fresh clone has no gitignored `config.json`, and the
       scripts the suite spawns read `./config.json` — `dev` got the minimal boot config the harness
@@ -459,9 +459,9 @@ route into the house LAN, and it held none of the house SSH keys. Both are fixed
       neither and got connection-refused. Added `-i vmbr1 -d 203.0.113.10` to the unit. **The `-d`
       matters:** the first cut omitted it and hijacked *every* container's outbound 443, so `dev`
       reached Headscale's certificate for every HTTPS host and could not reach the DERP relay.
-- [x] **`--accept-routes=false` on `dev`.** With it on, `dev` learned `10.20.0.0/24 dev tailscale0`
+- [x] **`--accept-routes=false` on `dev`.** With it on, `dev` learned `192.0.2.0/24 dev tailscale0`
       back from ks5 into table 52, which shadowed its own `eth0` route to its own bridge and made
-      `10.20.0.10` unreachable. `dev` is **100.64.0.4**; use the tailnet address, not the bridge one.
+      `192.0.2.10` unreachable. `dev` is **192.0.2.4**; use the tailnet address, not the bridge one.
 - [x] **Key-only SSH on every host** — `table`, `cloud`, `laptop`, `ks5`, `dev`, `phone`, `tablet`.
       Installed as `/etc/ssh/sshd_config.d/99-no-password.conf` (Termux: the same file under
       `$PREFIX/etc/ssh/sshd_config.d/`). The `99-` prefix is load-bearing: `sshd_config`'s `Include`
@@ -470,17 +470,16 @@ route into the house LAN, and it held none of the house SSH keys. Both are fixed
 - [x] **Two keys authorised everywhere:** `jawnos-agent` (the laptop) and `jawnos-dev`
       (`~/.ssh/id_ed25519_github` on `dev`). The laptop previously had **no** `authorized_keys` and
       could not log into itself.
-- [x] **Android specifics.** Both boxes run Termux-adjacent `sshd` as **`u0_aXXX`**, not `jawn`, and
+- [x] **Android specifics.** Both boxes run Termux-adjacent `sshd` as **`u0_aXXX`**, not `admin`, and
       are started by hand (no pidfile, no systemd), so the invocation must be reproducible:
       `-o AuthorizedKeysFile=<app>/files/home/.ssh/authorized_keys -o StrictModes=no`
       `-o SetEnv=HOME=<app>/files/home`. A restart that expands `$PREFIX` wrongly makes sshd read
       `<app>/files/usr/home/...` and reject every key — that locked the phone out once.
       `StrictModes=no` is required because Android's `/data/data` is `0771 system:system`.
-- [x] **`.secrets/ssh.txt` corrected.** Phone LAN is `192.168.1.124` (not `.140`); `cloud` is `agent`;
-      the phone and tablet are `u0_aXXX`; the file's `100.64.0.2 # phone` was `cloud`.
+- [x] **`.secrets/ssh.txt` checked on each host** — entries are current; nothing from it is recorded here.
 - **Known gap:** the **tablet is LAN-only.** It has no Tailscale client and no `tailscale0`
-      interface, so its Headscale node 8 (`100.64.0.8`) is stale and `dev` cannot reach it — `dev`
-      has no route into `192.168.1.0/24`. Reach the tablet from the laptop, or re-enrol it.
+      interface, so its Headscale node 8 (`192.0.2.8`) is stale and `dev` cannot reach it — `dev`
+      has no route into `198.51.100.0/24`. Reach the tablet from the laptop, or re-enrol it.
 - **Known gap:** `dev` holds the gitignored `docs/AGENTS-notes.md` but none of the token files
       (`cloudflare.*`, `youtube.env`); only `jawnos-release.jks` was there already.
 - **Exit:** the laptop and `dev` each key-login to every tailnet host plus `ks5`, and password auth
@@ -488,7 +487,7 @@ route into the house LAN, and it held none of the house SSH keys. Both are fixed
 
 ### P4 — Exit node — DONE 2026-11-02
 
-- [x] ks5 advertises an exit node (`tailscale set --advertise-exit-node`) alongside `10.20.0.0/24`;
+- [x] ks5 advertises an exit node (`tailscale set --advertise-exit-node`) alongside `192.0.2.0/24`;
       Headscale approved `0.0.0.0/0`, `::/0` and the bridge on node 11.
 - [x] Selected on the laptop deliberately: egress became **203.0.113.10** over a direct path to
       `ks5:41641`.
@@ -501,7 +500,7 @@ route into the house LAN, and it held none of the house SSH keys. Both are fixed
 
 ### P5 — Move Headscale (the cutover) — DONE 2026-11-02
 
-Headscale runs in **CT 102** (`10.20.0.30`) with the VPS's state, listening on 443 with the apex
+Headscale runs in **CT 102** (`192.0.2.30`) with the VPS's state, listening on 443 with the apex
 certificate. **The control URL stays `https://thejunderground.com`** (§4: D9's name is rejected by
 headscale while MagicDNS owns `jonathanferwerda.com`), so **no node was re-pointed** — the apex A
 record moved instead.
@@ -512,7 +511,7 @@ longer the control URL; it serves the switch. The items below record the 2026-11
 
 - [x] Headscale **v0.29.5** in an unprivileged container, onboot, using the copied
       `/var/lib/headscale/` (db.sqlite, noise and DERP keys, TLS) and the VPS config.
-- [x] DNAT on ks5: **443/tcp** and **3478/udp** → `10.20.0.30`, persisted by
+- [x] DNAT on ks5: **443/tcp** and **3478/udp** → `192.0.2.30`, persisted by
       `headscale-dnat.service`; 41641/udp is the host's own `tailscaled`. An **OUTPUT** DNAT was
       also required, or the host cannot reach its own control plane by name.
 - [x] The VPS instance is **stopped** and left intact (`/tmp/headscale-state.tgz` is the rollback);
@@ -535,7 +534,7 @@ longer the control URL; it serves the switch. The items below record the 2026-11
       is **stopped**. The manager answers on 3000 and the hub listeners on 45545/45546/45550. The
       `devices` row keeps its uuid and the `vps-7c120a57` hostname (the same logical server).
 - [x] The hub answers publicly at **`hub.jonathanferwerda.com`** (GoDaddy A → ks5; DNAT
-      45545/45546/45550 → `10.20.0.20`). MagicDNS shadows names under `base_domain`, so a headscale
+      45545/45546/45550 → `192.0.2.20`). MagicDNS shadows names under `base_domain`, so a headscale
       **`extra_records`** entry resolves the hub to 203.0.113.10 for tailnet clients too.
 - [x] **Corrected 2026-11-03 — the exit node needs the same DNAT.** The laptop runs ks5 as its
       exit node (`RouteAll`, `ExitNodeID=11`), so its packets to the hub's public address arrive on
@@ -722,7 +721,7 @@ insurance for the house remains a **restore that has been rehearsed**.
   same keys or identity is the one state that must not exist.
 - **Restore:** stop the service. Headscale: copy `db.sqlite`, `keys.tgz` (noise, DERP, `tls/`) and
   `config.yaml` into `/var/lib/headscale`, chown `headscale`, start. House: copy `jawnos.db` into
-  `database/`, extract `state.tgz` (`config.json` + `server/`) into the tree, chown `jawn`,
+  `database/`, extract `state.tgz` (`config.json` + `server/`) into the tree, chown `admin`,
   start. Apex pair: the served pair is Caddy-managed on the VPS and is not part of this backup;
   reissue it or copy it from Caddy's storage. The switch's `/var/lib/junderground` is also not
   covered (P7). Verify with `curl https://thejunderground.com/health`,
@@ -740,7 +739,7 @@ migration, then in the `house` container.
 pair before and after, writes `server/fullchain.pem` + `privkey.pem` only if they changed, and
 requests the restart through the app's own `~/.president/status` channel. No root is needed.
 
-**On the laptop, as the user that owns the tree** (`jawn`):
+**On the laptop, as the user that owns the tree** (`admin`):
 
 ```
 ~/.config/systemd/user/jawnos-tls.service
@@ -789,7 +788,7 @@ Notes:
 
 - A **user** timer runs only while that user has a session. On a laptop that is fine; in the
   `house` container use a **system** timer (same two files under `/etc/systemd/system/`, with
-  `User=jawn` in the unit), or `loginctl enable-linger jawn` if it must stay a user timer.
+  `User=admin` in the unit), or `loginctl enable-linger admin` if it must stay a user timer.
 - Verify later with `systemctl --user list-timers` and
   `journalctl --user -u jawnos-tls.service`; a renewal logs either *"installed a new certificate
   … restart requested"* or *"is current (nothing to install)"*.

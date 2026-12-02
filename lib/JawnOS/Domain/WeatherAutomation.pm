@@ -11,7 +11,7 @@ package subs;
 #     `weather_station.weather_rules` and evaluated here.
 #
 # The observation is written under `weather_station` rather than `weather`: the
-# old `weather` app keeps logging its London history every hour, and mixing a
+# old `weather` app keeps logging its old city history every hour, and mixing a
 # Cambridge reading into that source would corrupt the History tab.
 #
 # Loaded on demand by lib/JawnOS/Domain/Loader.pm.
@@ -837,7 +837,7 @@ sub weather_measure_rule_evaluate($values, $series, $uuid, $now, $location = '',
 
 # ---- the rules' home --------------------------------------------------------
 # The first read carries the old app's rules over. `weather` keeps its hourly
-# readings for the History tab, but its rules are cleared so the London page
+# readings for the History tab, but its rules are cleared so the old page
 # cannot start or stop an app for a condition the house does not have.
 sub weather_observe_prepare() {
 	my $app = &weather_automation_app();
@@ -1308,7 +1308,7 @@ sub weather_location_options() {
 # ---- place names ------------------------------------------------------------
 # A coordinate is not a name. The weather provider answers with the city it is
 # reading for, so keep those answers: the picker and the rule sentences show
-# `Kitchener`, not 43.4500, -80.4900. The cache is by hundredth of a degree,
+# `Sample City`, not 44.1000, -80.1000. The cache is by hundredth of a degree,
 # the same ground the forecast cache covers.
 sub weather_name_is_coordinate($name) {
 	return 0 unless defined $name && length $name;

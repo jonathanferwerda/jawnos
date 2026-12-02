@@ -221,7 +221,7 @@ sub help_music_file($c, $q, $shuffle) {
 	# The guide searches the whole library, not the music window's browsing pick:
 	# music_search reads a selected artist or album as *the folder set to walk*,
 	# so with one artist lit the guide answered "found nothing" while the file
-	# sat in the library ("The Test Band Army" against a lit ac/dc). The
+	# sat in the library ("The Test Band Track Eight" against a lit ac/dc). The
 	# person's own words are the scope here.
 	$settings->{'artist'} = [];
 	$settings->{'album'} = [];

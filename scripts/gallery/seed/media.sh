@@ -136,7 +136,7 @@ landscape "$STAGE/Pictures/marker-landscape.jpg" '#1d4a73' '#f0d09a' '#46657f' '
   -stroke '#e3b877' -strokewidth 18 -draw 'line 600,0 660,1200' \
   -stroke '#b9b3a1' -strokewidth 5 \
   -draw 'line 340,0 276,520' -draw 'line 276,520 185,1200' \
-  -fill '#5d5c54' -stroke none -pointsize 46 -gravity northwest -annotate +380+26 'SARNIA' \
+  -fill '#5d5c54' -stroke none -pointsize 46 -gravity northwest -annotate +380+26 'DEMO CITY' \
   -pointsize 22 -annotate +384+76 'HARBOURFRONT' \
   -pointsize 20 -fill '#77766c' -annotate +700+340 'MARKET' -annotate +1030+470 'PARK' \
   -annotate +120+560 'HARBOUR' -annotate +60+640 'MARINA' \

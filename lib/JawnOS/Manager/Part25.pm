@@ -716,7 +716,7 @@ sub travel_grabber($c) {
 }
 
 # A map's home plate is its anchor on the globe: a pixel at a latitude/longitude.
-# Measuring can also leave it as a named legend instead ("county mall") - the
+# Measuring can also leave it as a named legend instead ("demo mall") - the
 # home_plate setting of the app it names - so fold whichever exists into the
 # map's home_plate, and the client has one shape to read. The map is modified in
 # place; the resolved plate is returned.

@@ -35,8 +35,8 @@ no warnings 'redefine';
 my $ec = {
 	properties => {
 		lastUpdated => '2026-11-06T16:02:03Z',
-		name => { en => 'Kitchener-Waterloo', fr => 'Kitchener-Waterloo' },
-		region => { en => 'Waterloo', fr => 'Waterloo' },
+		name => { en => 'Sample City', fr => 'Sample City' },
+		region => { en => 'Sample Region', fr => 'Sample Region' },
 		currentConditions => {
 			temperature => { value => { en => 7.9 } },
 			relativeHumidity => { value => { en => 82 } },
@@ -84,7 +84,7 @@ my $ec = {
 
 my $out = subs::weather_ec_normalize($ec);
 is($out->{'provider'}, 'ec', 'EC keeps its provider');
-is($out->{'location_name'}, 'Kitchener-Waterloo', 'EC names the nearest city');
+is($out->{'location_name'}, 'Sample City', 'EC names the nearest city');
 is($out->{'current'}{'temperature'}, 7.9, 'EC reads the nested temperature');
 is($out->{'current'}{'feels_like'}, 6, 'EC reads the wind chill as feels-like');
 is($out->{'current'}{'wind_direction'}, 'WNW', 'EC keeps the wind direction word');
@@ -232,7 +232,7 @@ is($mo->{'daily'}[0]{'high'}, 11, 'Open-Meteo reads the high');
 	};
 	# The Weather app once cached an EC city page before it read the hourly
 	# periods, so the strip stayed empty for the whole cache window.
-	$store{'weather|forecast|43.45_-80.49_ec'} = {
+	$store{'weather|forecast|44.10_-80.10_ec'} = {
 		fetched_at => $now, provider => 'ec',
 		current => {}, hourly => [], daily => [],
 	};
@@ -253,27 +253,27 @@ is($mo->{'daily'}[0]{'high'}, 11, 'Open-Meteo reads the high');
 		$seen_url{$url}++;
 		if ($url =~ m{/items\?}) {
 			return ({ features => [ {
-				geometry => { coordinates => [-80.49, 43.45] },
-				properties => { identifier => 'on-82', name => 'Kitchener-Waterloo', region => 'Waterloo' },
+				geometry => { coordinates => [-80.10, 44.10] },
+				properties => { identifier => 'on-82', name => 'Sample City', region => 'Sample Region' },
 			} ] }, undef);
 		}
 		return ($ec_live, undef) if $url =~ m{/items/on-82\?};
 		return (undef, 'unexpected URL');
 	};
-	my $fetched = subs::weather_fetch(43.45, -80.49, {});
+	my $fetched = subs::weather_fetch(44.10, -80.10, {});
 	is($fetched->{'error'}, undef, 'the fetch answers');
 	is(scalar @{ $fetched->{'hourly'} || [] }, 1, 'a cached payload with no hourly periods is fetched again');
 	is(scalar @{ $fetched->{'daily'} || [] }, 2, 'day and night merge into one calendar day');
 	my $tomorrow = &subs::weather_day_key($now + 86400000);
-	my $snap = $store{'weather|forecast_history|43.45_-80.49'} || {};
+	my $snap = $store{'weather|forecast_history|44.10_-80.10'} || {};
 	ok($snap->{$tomorrow}{1}, 'the forecast is kept for the day it is about');
 	is($snap->{$tomorrow}{1}{'high'}, 6, 'the snapshot keeps the forecast high');
-	ok($store{'weather|forecast|43.45_-80.49_ec'}{'fetched_at'}, 'the fresh answer is cached');
+	ok($store{'weather|forecast|44.10_-80.10_ec'}{'fetched_at'}, 'the fresh answer is cached');
 	ok(!$snap->{ &subs::weather_day_key($now) }, 'today has no lead time to score');
 }
 
 # --- provider choice ---------------------------------------------------------
-is(subs::weather_provider_default(43.5, -80.5), 'ec', 'Canada uses Environment Canada');
+is(subs::weather_provider_default(44.1, -80.1), 'ec', 'Canada uses Environment Canada');
 is(subs::weather_provider_default(40.7, -74.0), 'nws', 'the US uses the National Weather Service');
 is(subs::weather_provider_default(51.5, -0.1), 'openmeteo', 'elsewhere uses Open-Meteo');
 is(subs::weather_provider_for(51.5, -0.1, 'ec'), 'ec', 'an explicit provider wins');
@@ -283,8 +283,8 @@ is(subs::weather_compass(0), 'N', '0 degrees is north');
 is(subs::weather_compass(180), 'S', '180 degrees is south');
 is(subs::weather_wmo_text(0), 'Clear sky', 'WMO 0 is clear');
 is(subs::weather_wmo_text(95), 'Thunderstorm', 'WMO 95 is a thunderstorm');
-cmp_ok(subs::weather_distance_km(43.45, -80.49, 43.65, -79.38), '>', 50, 'Kitchener to Toronto is a real distance');
-cmp_ok(subs::weather_distance_km(43.45, -80.49, 43.65, -79.38), '<', 150, 'and not an absurd one');
+cmp_ok(subs::weather_distance_km(44.10, -80.10, 45.20, -80.20), '>', 50, 'Sample City to Far City is a real distance');
+cmp_ok(subs::weather_distance_km(44.10, -80.10, 45.20, -80.20), '<', 150, 'and not an absurd one');
 
 # --- the fix list reads the real schema --------------------------------------
 # weather_device_fixes joined remote_machines on a column the table does not
@@ -295,7 +295,7 @@ cmp_ok(subs::weather_distance_km(43.45, -80.49, 43.65, -79.38), '<', 150, 'and n
 	my $dbh = DBI->connect('dbi:SQLite:dbname=:memory:', '', '',
 		{ RaiseError => 1, PrintError => 0 });
 	$dbh->do($_) for grep { /\S/ } split /;[ \t]*\n/, $sql;
-	$dbh->do("insert into continent (signatorial, type, latitude, longitude, accuracy, server_time) values ('sig-one', 'temporary', '43.45', '-80.49', '5', '1794000000000')");
+	$dbh->do("insert into continent (signatorial, type, latitude, longitude, accuracy, server_time) values ('sig-one', 'temporary', '44.10', '-80.10', '5', '1794000000000')");
 	$dbh->do("insert into remote_machines (signatorial, hostname) values ('sig-one', 'table')");
 	no warnings 'redefine';
 	local *subs::db_query = sub {
@@ -401,7 +401,7 @@ is(scalar @{ subs::weather_automation_matches($rules, 'Partly Cloudy') }, 0, 'a 
 		my ($query, @bind) = @_;
 		if (($query // '') =~ /from continent/) {
 			return bless { rows => [ {
-				signatorial => 'sig-one', latitude => '43.45', longitude => '-80.49',
+				signatorial => 'sig-one', latitude => '44.10', longitude => '-80.10',
 				accuracy => '5', server_time => '' . $now,
 			} ] }, 'FakeResult';
 		}
@@ -452,7 +452,7 @@ is(scalar @{ subs::weather_automation_matches($rules, 'Partly Cloudy') }, 0, 'a 
 	is($state->{'locations'}[1]{'label'}, 'This device', 'and offers this device');
 	ok($store{'setting|weather_station|app_measures'}, 'the station app gets the rules');
 	my $old = Mojo::JSON::decode_json($store{'setting|weather|app_measures'});
-	is(scalar @{$old->{'condition'}{'cm'}}, 0, 'the old London app no longer drives automations');
+	is(scalar @{$old->{'condition'}{'cm'}}, 0, 'the old Other City app no longer drives automations');
 
 	my $first = subs::weather_observe_record({ current => { condition => 'Light Rain' } }, {});
 	is($first->{'ok'}, 1, 'a condition is recorded');
@@ -474,7 +474,7 @@ is(scalar @{ subs::weather_automation_matches($rules, 'Partly Cloudy') }, 0, 'a 
 	is($changed->{'matched'}[0]{'app'}, 'snowing', 'the snow rule answers');
 
 	local *subs::weather_observe_now = sub { return { ok => 1, condition => 'Snow' } };
-	local *subs::weather_locations = sub { [ { uuid => 'demotown', name => 'Demo Town', lat => 43.0023, lon => -81.9419, anchor => 1 } ] };
+	local *subs::weather_locations = sub { [ { uuid => 'demotown', name => 'Demo Town', lat => 44.0000, lon => -80.0000, anchor => 1 } ] };
 	$store{'weather|observe|lock'} = { at => $now - 5 * 60 * 1000 };
 	is(subs::weather_observe_tick()->{'skipped'}, 'held', 'the lock holds a second machine');
 	delete $store{'weather|observe|lock'};
@@ -1432,11 +1432,11 @@ is(subs::weather_rule_location_normalize(undef), '', 'no location is the old glo
 	local *subs::signatorial_designer = sub { 'phone' };
 	local *subs::rightNow = sub { $now };
 	local *subs::weather_device_fix = sub {
-		return $_[0] eq 'phone' ? { lat => 43.0023, lon => -81.9419 } : undef;
+		return $_[0] eq 'phone' ? { lat => 44.0000, lon => -80.0000 } : undef;
 	};
 	local *subs::weather_locations = sub {
 		return [
-			{ uuid => 'demotown', name => 'Demo Town', lat => 43.0023, lon => -81.9419, anchor => 1 },
+			{ uuid => 'demotown', name => 'Demo Town', lat => 44.0000, lon => -80.0000, anchor => 1 },
 			{ uuid => 'cottage', name => 'Cottage', lat => 45, lon => -79, anchor => 0 },
 			{ uuid => 'cabin', name => 'Cabin', lat => 45.5, lon => -79.5, anchor => 0 },
 		];
@@ -1566,7 +1566,7 @@ is(subs::weather_rule_location_normalize(undef), '', 'no location is the old glo
 	local *subs::signatorial_designer = sub { 'phone' };
 	local *subs::db_query = sub {
 		return bless { rows => [ {
-			signatorial => 'phone', latitude => '43.45', longitude => '-80.49',
+			signatorial => 'phone', latitude => '44.10', longitude => '-80.10',
 			accuracy => '5', server_time => '' . $now, label => 'Phone',
 		} ] }, 'FakeResult';
 	};
@@ -1585,8 +1585,8 @@ is(subs::weather_rule_location_normalize(undef), '', 'no location is the old glo
 		return bless { rows => [ { value => Mojo::JSON::encode_json([{ uuid => 'cottage', name => 'cottage', lat => 45, lon => -79 }]) } ] }, 'FakeResult'
 			if ($q // '') =~ /setting = 'locations'/;
 		return bless { rows => [
-			{ signatorial => 'phone', latitude => '43.45', longitude => '-80.49', accuracy => '5', server_time => '' . $now, label => 'Phone' },
-			{ signatorial => 'table', latitude => '43.50', longitude => '-80.40', accuracy => '9', server_time => '' . ($now - 1000), label => 'table' },
+			{ signatorial => 'phone', latitude => '44.10', longitude => '-80.10', accuracy => '5', server_time => '' . $now, label => 'Phone' },
+			{ signatorial => 'table', latitude => '44.15', longitude => '-80.05', accuracy => '9', server_time => '' . ($now - 1000), label => 'table' },
 		] }, 'FakeResult';
 	};
 	local *subs::setting_grabber = sub {
@@ -1669,10 +1669,10 @@ is(subs::weather_rule_location_normalize(undef), '', 'no location is the old glo
 			if ($q // '') =~ /setting = 'locations'/ && $store{'setting|weather|locations'};
 		return bless { rows => [] }, 'FakeResult';
 	};
-	my $saved = subs::weather_location_save('Cottage', 43.45, -80.49);
+	my $saved = subs::weather_location_save('Cottage', 44.10, -80.10);
 	is($saved->{'uuid'}, 'locuuid1234', 'a saved location gets a uuid');
 	is(subs::weather_location_find('locuuid1234')->{'name'}, 'Cottage', 'and can be found by it');
-	my $renamed = subs::weather_location_save('The cottage', 43.45, -80.49);
+	my $renamed = subs::weather_location_save('The cottage', 44.10, -80.10);
 	is($renamed->{'uuid'}, 'locuuid1234', 'the same ground keeps its uuid');
 	is(scalar @{ $renamed->{'locations'} }, 1, 'and is not duplicated');
 	is($renamed->{'locations'}[0]{'name'}, 'The cottage', 'the new name wins');
@@ -1862,8 +1862,8 @@ is(subs::weather_rule_location_normalize(undef), '', 'no location is the old glo
 }
 
 # --- a place reads as a name, and machines at one place are one entry --------
-is(subs::weather_name_is_coordinate('Location 46.2260, -63.0998'), 1, 'the map\'s coordinate fill is not a name');
-is(subs::weather_name_is_coordinate('46.2260, -63.0998'), 1, 'a bare coordinate is not a name');
+is(subs::weather_name_is_coordinate('Location 44.2000, -80.2000'), 1, 'the map\'s coordinate fill is not a name');
+is(subs::weather_name_is_coordinate('44.2000, -80.2000'), 1, 'a bare coordinate is not a name');
 is(subs::weather_name_is_coordinate('Cottage'), 0, 'a real name is a name');
 is(subs::weather_name_is_coordinate(''), 0, 'an empty name is not a coordinate either');
 
@@ -1879,10 +1879,10 @@ is(subs::weather_name_is_coordinate(''), 0, 'an empty name is not a coordinate e
 		$store{ 'setting|' . $q->{'app'} . '|' . $q->{'setting'} } = $q->{'value'};
 		return 1;
 	};
-	is(subs::weather_place_name(43.45, -80.49), '', 'a place has no name until one is learned');
-	is(subs::weather_place_name_remember(43.45, -80.49, ' Kitchener '), 1, 'the provider name is remembered');
-	is(subs::weather_place_name(43.451, -80.492), 'Kitchener', 'a coordinate near it shares the name');
-	is(subs::weather_place_name_remember(43.45, -80.49, 'Location 43.4500, -80.4900'), 0, 'a coordinate is never stored as a name');
+	is(subs::weather_place_name(44.10, -80.10), '', 'a place has no name until one is learned');
+	is(subs::weather_place_name_remember(44.10, -80.10, ' Sample City '), 1, 'the provider name is remembered');
+	is(subs::weather_place_name(44.101, -80.102), 'Sample City', 'a coordinate near it shares the name');
+	is(subs::weather_place_name_remember(44.10, -80.10, 'Location 44.1000, -80.1000'), 0, 'a coordinate is never stored as a name');
 }
 
 {
@@ -1900,18 +1900,18 @@ is(subs::weather_name_is_coordinate(''), 0, 'an empty name is not a coordinate e
 	local *subs::weather_provider_for = sub { 'openmeteo' };
 	local *subs::rightNow = sub { 1000000 };
 	local *subs::weather_reverse_geocode = sub { '' };
-	is(subs::weather_place_lookup(38.74, 0.22), '', 'a place the geocoder cannot name stays empty');
-	is_deeply([ sort keys %{ subs::weather_place_misses() } ], ['38.74,0.22'], 'and the miss is remembered for that place');
-	is(subs::weather_place_lookup(38.74, 0.22), '', 'so the same place is not asked again');
+	is(subs::weather_place_lookup(44.3, -80.3), '', 'a place the geocoder cannot name stays empty');
+	is_deeply([ sort keys %{ subs::weather_place_misses() } ], ['44.30,-80.30'], 'and the miss is remembered for that place');
+	is(subs::weather_place_lookup(44.3, -80.3), '', 'so the same place is not asked again');
 	local *subs::weather_reverse_geocode = sub { 'Demo Beach' };
-	is(subs::weather_place_lookup(46.23, -63.10), 'Demo Beach', 'another place is still tried and named by the geocoder');
-	is(subs::weather_place_name(46.23, -63.10), 'Demo Beach', 'and the name is kept');
+	is(subs::weather_place_lookup(44.2, -80.2), 'Demo Beach', 'another place is still tried and named by the geocoder');
+	is(subs::weather_place_name(44.2, -80.2), 'Demo Beach', 'and the name is kept');
 }
 
 {
 	no warnings 'redefine';
 	local *subs::setting_grabber = sub { return undef };
-	is(subs::weather_provider_for(46.226, -63.0998), 'ec', 'a Canadian coordinate reads its provider without an override');
+	is(subs::weather_provider_for(44.20, -80.20), 'ec', 'a Canadian coordinate reads its provider without an override');
 }
 
 {
@@ -1919,8 +1919,8 @@ is(subs::weather_name_is_coordinate(''), 0, 'an empty name is not a coordinate e
 	local *subs::signatorial_designer = sub { 'phone' };
 	local *subs::setting_grabber = sub { return undef };
 	my $groups = subs::weather_place_groups([
-		{ signatorial => 'phone', label => 'Phone', lat => 43.4500, lon => -80.4900, seen => 100 },
-		{ signatorial => 'laptop', label => 'Laptop', lat => 43.4502, lon => -80.4901, seen => 90 },
+		{ signatorial => 'phone', label => 'Phone', lat => 44.1000, lon => -80.1000, seen => 100 },
+		{ signatorial => 'laptop', label => 'Laptop', lat => 44.1002, lon => -80.1001, seen => 90 },
 		{ signatorial => 'cabin', label => 'Cabin phone', lat => 45.0000, lon => -79.0000, seen => 80 },
 	]);
 	is(scalar @{$groups}, 2, 'machines at one place are one entry');
@@ -1937,9 +1937,9 @@ is(subs::weather_name_is_coordinate(''), 0, 'an empty name is not a coordinate e
 	local *subs::signatorial_designer = sub { 'phone' };
 	local *subs::setting_grabber = sub { return undef };
 	my $groups = subs::weather_place_groups([
-		{ signatorial => 'phone', label => 'Phone', lat => 43.4500, lon => -80.4900, seen => 100 },
-		{ signatorial => 'laptop', label => 'Laptop', lat => 43.4860, lon => -80.4900, seen => 90 },
-		{ signatorial => 'cabin', label => 'Cabin', lat => 43.4500, lon => -80.4000, seen => 80 },
+		{ signatorial => 'phone', label => 'Phone', lat => 44.1000, lon => -80.1000, seen => 100 },
+		{ signatorial => 'laptop', label => 'Laptop', lat => 44.1360, lon => -80.1000, seen => 90 },
+		{ signatorial => 'cabin', label => 'Cabin', lat => 44.1000, lon => -80.0100, seen => 80 },
 	]);
 	is(scalar @{$groups}, 2, 'a machine within five kilometres shares the place');
 	is($groups->[0]{'devices_text'}, 'This device, Laptop', 'and is one entry, not two');
@@ -1962,11 +1962,11 @@ is(subs::weather_name_is_coordinate(''), 0, 'an empty name is not a coordinate e
 	no warnings 'redefine';
 	local *subs::weather_http_get = sub {
 		my ($url) = @_;
-		return ({ city => 'Demo Beach', locality => 'Demo Bay', principalSubdivision => 'Valencia' }, undef)
-			if $url =~ /latitude=38\.74/;
+		return ({ city => 'Demo Beach', locality => 'Demo Bay', principalSubdivision => 'Sample Region' }, undef)
+			if $url =~ /latitude=44\.3/;
 		return ({ city => '', locality => 'Somewhere' }, undef);
 	};
-	is(subs::weather_reverse_geocode(38.74, 0.22), 'Demo Beach', 'a coordinate outside the national services is named');
+	is(subs::weather_reverse_geocode(44.3, -80.3), 'Demo Beach', 'a coordinate outside the national services is named');
 	is(subs::weather_reverse_geocode(10, 10), 'Somewhere', 'the locality is the fallback when there is no city');
 	local *subs::weather_http_get = sub { return ({}, undef) };
 	is(subs::weather_reverse_geocode(10, 10), '', 'an answer with no name is no name');
@@ -1977,13 +1977,13 @@ is(subs::weather_name_is_coordinate(''), 0, 'an empty name is not a coordinate e
 	local *subs::signatorial_designer = sub { 'phone' };
 	local *subs::setting_grabber = sub {
 		my ($q) = @_;
-		return Mojo::JSON::encode_json({ '43.45,-80.49' => 'Kitchener' }) if $q->{'setting'} eq 'place_names';
+		return Mojo::JSON::encode_json({ '44.10,-80.10' => 'Sample City' }) if $q->{'setting'} eq 'place_names';
 		return undef;
 	};
 	my $groups = subs::weather_place_groups([
-		{ signatorial => 'phone', label => 'Phone', lat => 43.4500, lon => -80.4900, seen => 100 },
+		{ signatorial => 'phone', label => 'Phone', lat => 44.1000, lon => -80.1000, seen => 100 },
 	]);
-	is($groups->[0]{'label'}, 'Kitchener', 'a learned place shows its name instead of the device');
+	is($groups->[0]{'label'}, 'Sample City', 'a learned place shows its name instead of the device');
 }
 
 # --- the EC city lookup's user agent verifies TLS ---------------------------
@@ -2063,14 +2063,14 @@ SKIP: {
 {
 	my $locs = Mojo::JSON::encode_json([
 		{ uuid => 'a', name => 'Cottage', lat => 45, lon => -79 },
-		{ uuid => 'b', name => '46.2260, -63.0998', lat => 46.226, lon => -63.0998 },
+		{ uuid => 'b', name => '44.2000, -80.2000', lat => 44.200, lon => -80.200 },
 		{ uuid => 'c', name => 'Location 44.0000, -80.0000', lat => 44, lon => -80 },
 	]);
 	no warnings 'redefine';
 	local *subs::setting_grabber = sub {
 		my ($q) = @_;
 		return $locs if $q->{'app'} eq 'weather' && $q->{'setting'} eq 'locations';
-		return Mojo::JSON::encode_json({ '46.23,-63.10' => 'Sample Town' }) if $q->{'setting'} eq 'place_names';
+		return Mojo::JSON::encode_json({ '44.20,-80.20' => 'Sample Town' }) if $q->{'setting'} eq 'place_names';
 		return undef;
 	};
 	local *subs::db_query = sub {
@@ -2091,7 +2091,7 @@ SKIP: {
 	my %cache;
 	my $now = 1794010000000;
 	$store{'setting|weather|locations'} = Mojo::JSON::encode_json([
-		{ uuid => 'abc', name => '43.4500, -80.4900', lat => 43.45, lon => -80.49 },
+		{ uuid => 'abc', name => '44.1000, -80.1000', lat => 44.10, lon => -80.10 },
 	]);
 	no warnings 'redefine';
 	local *subs::rightNow = sub { $now };
@@ -2125,14 +2125,14 @@ SKIP: {
 	local *Manager::appt_measure_writer = sub { return 'measure-uuid' };
 	my $result = subs::weather_observe_record({
 		current => { condition => 'Rain' },
-		location_name => 'Kitchener',
-		lat => 43.45, lon => -80.49,
+		location_name => 'Sample City',
+		lat => 44.10, lon => -80.10,
 	}, { location => 'loc:abc' });
 	is($result->{'ok'}, 1, 'the observation is recorded');
 	my $names = Mojo::JSON::decode_json($store{'setting|weather|place_names'} // '{}');
-	is($names->{'43.45,-80.49'}, 'Kitchener', 'the reading names its place');
+	is($names->{'44.10,-80.10'}, 'Sample City', 'the reading names its place');
 	my $locs = Mojo::JSON::decode_json($store{'setting|weather|locations'});
-	is($locs->[0]{'name'}, 'Kitchener', 'and a coordinate-named saved place takes the name');
+	is($locs->[0]{'name'}, 'Sample City', 'and a coordinate-named saved place takes the name');
 	is($locs->[0]{'uuid'}, 'abc', 'keeping its uuid');
 }
 
@@ -2157,30 +2157,30 @@ SKIP: {
 			if ($q // '') =~ /setting = 'locations'/ && $store{'setting|weather|locations'};
 		return bless { rows => [] }, 'FakeResult';
 	};
-	my $place = subs::weather_location_for_fix(44.0000,-80.0000, 'Demo Shores', { create => 1, seen => 1794020000000 });
+	my $place = subs::weather_location_for_fix(44.0000, -80.0000, 'Demo Shores', { create => 1, seen => 1794020000000 });
 	ok($place, 'a fix becomes a place');
 	is($place->{'name'}, 'Demo Shores', 'named by the provider');
 	is($place->{'auto'}, 1, 'marked automatic');
 	is($place->{'anchor'}, 0, 'and not anchored');
 	is(subs::weather_place_match_km(), 30, 'a saved place is matched within thirty kilometres');
-	my $near_km = subs::weather_saved_place_km(44.0000,-80.0000);
+	my $near_km = subs::weather_saved_place_km(44.2000, -80.0000);
 	ok(defined $near_km && $near_km > 20 && $near_km < 25, 'a nearby fix measures its distance to the saved place');
-	my $again = subs::weather_location_for_fix(44.0000,-80.0000, 'Demo Shores', { create => 1 });
+	my $again = subs::weather_location_for_fix(44.0007, -80.0006, 'Demo Shores', { create => 1 });
 	is($again->{'uuid'}, $place->{'uuid'}, 'the same ground keeps one place');
-	my $saved = subs::weather_location_save('Demo Town', 44.0000,-80.0000, { anchor => 1, auto => 0 });
+	my $saved = subs::weather_location_save('Demo Town', 44.0001, -79.9999, { anchor => 1, auto => 0 });
 	my $demotown = subs::weather_location_find($saved->{'uuid'});
 	is($demotown->{'uuid'}, $place->{'uuid'}, 'naming the ground reuses the auto place');
 	is($demotown->{'name'}, 'Demo Town', 'and keeps the name the person gave it');
 	is($demotown->{'anchor'}, 1, 'the place is anchored');
-	my $found = subs::weather_location_for_fix(44.0000,-80.0000, 'Demo Shores', { create => 0 });
+	my $found = subs::weather_location_for_fix(44.0001, -80.0001, 'Demo Shores', { create => 0 });
 	is($found->{'uuid'}, $place->{'uuid'}, 'a later fix lands on the anchored place');
 	is($found->{'name'}, 'Demo Town', 'and does not take the provider name back');
 	my $toggled = subs::weather_location_anchor($place->{'uuid'}, 0);
 	is($toggled->{'anchor'}, 0, 'the anchor can be turned off again');
 	is(scalar @{ $toggled->{'locations'} }, 1, 'and the place is still listed');
-	my $near = subs::weather_location_for_fix(44.0000,-80.0000, 'Nearby', { create => 0 });
+	my $near = subs::weather_location_for_fix(44.2000, -80.0000, 'Nearby', { create => 0 });
 	is($near->{'uuid'}, $place->{'uuid'}, 'a fix within thirty kilometres is the same place');
-	my $far = subs::weather_location_for_fix(44.0000,-80.0000, 'Faraway', { create => 1 });
+	my $far = subs::weather_location_for_fix(44.6000, -80.0000, 'Faraway', { create => 1 });
 	isnt($far->{'uuid'}, $place->{'uuid'}, 'a fix beyond thirty kilometres is a new place');
 }
 
@@ -2196,13 +2196,13 @@ SKIP: {
 			if ($q // '') =~ /setting = 'locations'/ && $store{'locations'};
 		return bless { rows => [] }, 'FakeResult';
 	};
-	$store{'home_plate'} = Mojo::JSON::encode_json({ latitude => '43.0024', longitude => '-81.9419' });
+	$store{'home_plate'} = Mojo::JSON::encode_json({ latitude => '44.0001', longitude => '-80.0000' });
 	$store{'locations'} = Mojo::JSON::encode_json([
-		{ uuid => 'demotown', name => 'Demo Town', lat => 43.0023, lon => -81.9419, anchor => 1 },
+		{ uuid => 'demotown', name => 'Demo Town', lat => 44.0000, lon => -80.0000, anchor => 1 },
 	]);
 	my $plate = subs::weather_home_plate();
 	is($plate->{'from'}, 'home', 'the home app plate is the house');
-	is($plate->{'lat'}, 43.0024, 'and carries its latitude');
+	is($plate->{'lat'}, 44.0001, 'and carries its latitude');
 	my $home_place = subs::weather_home_place();
 	is($home_place->{'uuid'}, 'demotown', 'the picker finds the place at the home plate');
 	$store{'home_plate'} = '';
@@ -2217,7 +2217,7 @@ SKIP: {
 {
 	no warnings 'redefine';
 	local *subs::weather_locations = sub { [] };
-	is(subs::weather_saved_place_km(44.0000,-80.0000), undef, 'no saved place has no distance');
+	is(subs::weather_saved_place_km(44.0000, -80.0000), undef, 'no saved place has no distance');
 }
 
 # --- moving the home plate unanchors the old home ----------------------------
@@ -2226,9 +2226,9 @@ SKIP: {
 	my %anchors;
 	no warnings 'redefine';
 	local *subs::rightNow = sub { 1794030000000 };
-	local *subs::weather_home_place = sub { { uuid => 'toronto', name => 'Toronto', lat => 43.65, lon => -79.38 } };
+	local *subs::weather_home_place = sub { { uuid => 'farcity', name => 'Far City', lat => 45.20, lon => -80.20 } };
 	local *subs::weather_location_find = sub {
-		return { uuid => 'demotown', name => 'Demo Town', lat => 43.0023, lon => -81.9419, anchor => 1 } if $_[0] eq 'demotown';
+		return { uuid => 'demotown', name => 'Demo Town', lat => 44.0000, lon => -80.0000, anchor => 1 } if $_[0] eq 'demotown';
 		return { uuid => $_[0], name => uc $_[0], anchor => 0 };
 	};
 	local *subs::weather_location_anchor = sub { my ($u, $a) = @_; $anchors{$u} = $a; return { anchor => $a }; };
@@ -2239,12 +2239,12 @@ SKIP: {
 	};
 	local *subs::setting_setter = sub { my ($q) = @_; $store{ $q->{'setting'} } = $q->{'value'}; return 1; };
 	my $place = subs::weather_home_place_sync();
-	is($place->{'uuid'}, 'toronto', 'the new home plate is the home place');
+	is($place->{'uuid'}, 'farcity', 'the new home plate is the home place');
 	is($anchors{'demotown'}, 0, 'the old home is unanchored');
-	is($store{'home_place'}, 'toronto', 'and the new home is remembered');
+	is($store{'home_place'}, 'farcity', 'and the new home is remembered');
 	%anchors = ();
 	subs::weather_home_place_sync();
-	ok(!exists $anchors{'toronto'} && !exists $anchors{'demotown'}, 'the same home is left alone');
+	ok(!exists $anchors{'farcity'} && !exists $anchors{'demotown'}, 'the same home is left alone');
 	$store{'home_place'} = 'demotown';
 	delete $anchors{'demotown'};
 	local *subs::weather_location_find = sub { { uuid => 'demotown', anchor => 0 } };
@@ -2280,10 +2280,10 @@ SKIP: {
 	};
 	local *subs::format_name = sub { return $_[0] eq 'weather_station' ? 'Weather Station' : 'Weather'; };
 	local *subs::ui = sub { return $_[0] // ''; };
-	subs::weather_home_name_sync({ name => 'Toronto' });
-	is($store{'text_weather'}, 'Toronto Weather', 'the weather app follows the new home');
-	is($store{'text_weather_station'}, 'Toronto Weather', 'and the station display name too');
-	is($store{'home_label'}, 'Toronto Weather', 'and the remembered label moves');
+	subs::weather_home_name_sync({ name => 'Far City' });
+	is($store{'text_weather'}, 'Far City Weather', 'the weather app follows the new home');
+	is($store{'text_weather_station'}, 'Far City Weather', 'and the station display name too');
+	is($store{'home_label'}, 'Far City Weather', 'and the remembered label moves');
 	$store{'text_weather'} = 'My Weather';
 	$store{'text_weather_station'} = 'Demo Town Weather';
 	$store{'home_label'} = 'Demo Town Weather';
@@ -2291,7 +2291,7 @@ SKIP: {
 	is($store{'text_weather'}, 'My Weather', 'a name the person chose is left alone');
 	is($store{'text_weather_station'}, 'Demo City Weather', 'a name still tracking the home follows');
 	$store{'home_label'} = 'Demo City Weather';
-	subs::weather_home_name_sync({ name => '43.6500, -79.3800' });
+	subs::weather_home_name_sync({ name => '45.2000, -80.2000' });
 	is($store{'home_label'}, 'Demo City Weather', 'an unnamed place does not move the label');
 }
 
@@ -2301,11 +2301,11 @@ SKIP: {
 	local *subs::weather_observe_prepare = sub { {} };
 	local *subs::weather_automation_rules = sub { [ { location => '' } ] };
 	local *subs::weather_measure_rules = sub { [] };
-	local *subs::weather_locations = sub { [ { uuid => 'demotown', name => 'Demo Town', lat => 43.0023, lon => -81.9419, anchor => 1 } ] };
-	local *subs::weather_device_fixes = sub { [ { signatorial => 'phone', lat => 43.0023, lon => -81.9419 } ] };
+	local *subs::weather_locations = sub { [ { uuid => 'demotown', name => 'Demo Town', lat => 44.0000, lon => -80.0000, anchor => 1 } ] };
+	local *subs::weather_device_fixes = sub { [ { signatorial => 'phone', lat => 44.0000, lon => -80.0000 } ] };
 	my $keys = subs::weather_rule_locations();
 	is_deeply($keys, ['loc:demotown'], 'the anchored place keeps its pass and the covered phone is not doubled');
-	local *subs::weather_device_fixes = sub { [ { signatorial => 'phone', lat => 42.97, lon => -82.40 } ] };
+	local *subs::weather_device_fixes = sub { [ { signatorial => 'phone', lat => 44.00, lon => -80.00 } ] };
 	$keys = subs::weather_rule_locations();
 	is_deeply($keys, ['loc:demotown'], 'a phone away from the anchor is not a station of its own');
 }
@@ -2353,11 +2353,11 @@ SKIP: {
 		return bless { rows => [] }, 'FakeResult';
 	};
 	$store{'setting|weather|locations'} = Mojo::JSON::encode_json([
-		{ uuid => 'demotown', name => 'Demo Town', lat => 43.0023, lon => -81.9419, anchor => 1, auto => 0 },
+		{ uuid => 'demotown', name => 'Demo Town', lat => 44.0000, lon => -80.0000, anchor => 1, auto => 0 },
 	]);
 	my $r = subs::weather_observe_record({
 		current => { condition => 'Rain', temperature => 7 },
-		location_name => 'Demo Shores', lat => 43.0023, lon => -81.9419,
+		location_name => 'Demo Shores', lat => 44.0000, lon => -80.0000,
 	}, { location => 'dev:phone', force => 1 });
 	is($r->{'ok'}, 1, 'the anchored reading is recorded');
 	is($written[0]{'place'}, 'loc:demotown', 'the reading carries the anchored place');
@@ -2365,12 +2365,12 @@ SKIP: {
 	is($cache{'weather|observe|last'}{'place_key'}, 'loc:demotown', 'the last observation points History at the place');
 
 	$store{'setting|weather|locations'} = Mojo::JSON::encode_json([
-		{ uuid => 'democity', name => 'Demo City', lat => 42.97, lon => -82.40, anchor => 0, auto => 1 },
+		{ uuid => 'democity', name => 'Demo City', lat => 44.00, lon => -80.00, anchor => 0, auto => 1 },
 	]);
 	@written = ();
 	$r = subs::weather_observe_record({
 		current => { condition => 'Cloudy', temperature => 12 },
-		location_name => 'Demo City', lat => 42.97, lon => -82.40,
+		location_name => 'Demo City', lat => 44.00, lon => -80.00,
 	}, { location => 'dev:phone', force => 1 });
 	is($r->{'ok'}, 1, 'the visiting reading is recorded');
 	is($written[0]{'place'}, 'loc:democity', 'it carries the place it was taken at');
@@ -2393,7 +2393,7 @@ SKIP: {
 		return 1;
 	};
 	$store{'setting|weather|locations'} = Mojo::JSON::encode_json([
-		{ uuid => 'democity', name => 'Demo City', lat => 42.97, lon => -82.40, auto => 1 },
+		{ uuid => 'democity', name => 'Demo City', lat => 44.00, lon => -80.00, auto => 1 },
 	]);
 	local *subs::db_query = sub {
 		my ($q) = @_;
@@ -2624,7 +2624,7 @@ like($loader, qr/weather_observe_leader/, 'and the household leader');
 {
 	my $obs = {
 		stationID => 'IDEMO001', neighborhood => 'Demo Town',
-		obsTimeUtc => '2026-11-13T15:24:08Z', lat => 43.018, lon => -81.948,
+		obsTimeUtc => '2026-11-13T15:24:08Z', lat => 44.0157, lon => -80.0061,
 		humidity => 82, winddir => 46, qcStatus => 1,
 		metric => {
 			temp => 3.7, heatIndex => 3.7, dewpt => 0.8, windSpeed => 12.2,

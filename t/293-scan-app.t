@@ -127,7 +127,7 @@ is(subs::scan_doc_kind("Total 4.43"), 'document', 'one money word alone is not e
 	local *subs::rightNow = sub { return 1_800_000_000_000; };
 	local *subs::device_lister = sub { return undef; };
 	my @shapes = (
-		[ 'a bare address string', { scanners => [ 'hpaio:/net/officejet_3830_series?ip=192.168.2.6' ] } ],
+		[ 'a bare address string', { scanners => [ 'hpaio:/net/officejet_3830_series?ip=192.0.2.6' ] } ],
 		[ 'a hash of scanners',    { scanners => { officejet => { address => 'x', feeds => [ 'ADF' ] } } } ],
 		[ 'a bare feeds value',    { scanners => [ { address => 'x', feeds => 'ADF', resolution => '300' } ] } ],
 		[ 'no scanners key',       {} ],
@@ -139,7 +139,7 @@ is(subs::scan_doc_kind("Total 4.43"), 'document', 'one money word alone is not e
 		is($command, undef, 'and says that scanner cannot do that (' . $shape->[0] . ')');
 	}
 	local $Manager::config = { scanners => [ {
-		address => 'hpaio:/net/officejet_3830_series?ip=192.168.2.6',
+		address => 'hpaio:/net/officejet_3830_series?ip=192.0.2.6',
 		resolution => '300',
 		feeds => [ 'ADF', 'Flatbed' ],
 	} ] };
@@ -150,8 +150,8 @@ is(subs::scan_doc_kind("Total 4.43"), 'document', 'one money word alone is not e
 	require File::Temp;
 	my $dir = File::Temp::tempdir(CLEANUP => 1);
 	no warnings 'redefine';
-	local *subs::printer_live_ip = sub { return '192.168.2.6'; };
-	local *subs::config_reader = sub { return { scanners => [ 'hpaio:/net/officejet_3830_series?ip=192.168.2.6' ] } };
+	local *subs::printer_live_ip = sub { return '192.0.2.6'; };
+	local *subs::config_reader = sub { return { scanners => [ 'hpaio:/net/officejet_3830_series?ip=192.0.2.6' ] } };
 	local *JawnOS::Platform::Print::scan_capabilities = sub { return { adf => { width => 2550, height => 4200 } } };
 	local *JawnOS::Platform::Print::scan_escl = sub { return ( 'the scanner did not answer', [] ); };
 	my $escl = eval { Manager::scanner_escl_pages('adf', $dir . '/receipt_test') };

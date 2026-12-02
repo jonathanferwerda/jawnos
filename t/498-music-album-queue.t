@@ -44,54 +44,58 @@ sub play {
 
 my $root = '/music';
 
-# The Test Band, two albums, in walk order.
-my @whatever = (
-	"$root/The Test Band/Whatever and Ever Amen/01 One Angry Dwarf and 200 Solemn Faces.mp3",
-	"$root/The Test Band/Whatever and Ever Amen/02 Kate.mp3",
-	"$root/The Test Band/Whatever and Ever Amen/03 Battle of Who Could Care Less.mp3",
-	"$root/The Test Band/Whatever and Ever Amen/04 Brick.mp3",
-	"$root/The Test Band/Whatever and Ever Amen/05 Song for the Dumped.mp3",
+# The Test Band's two albums, then a second artist, in walk order.
+my @album_one = (
+	"$root/The Test Band/First Album/01 Track One.mp3",
+	"$root/The Test Band/First Album/02 Track Two.mp3",
+	"$root/The Test Band/First Album/03 Track Three.mp3",
+	"$root/The Test Band/First Album/04 Track Four.mp3",
+	"$root/The Test Band/First Album/05 Track Five.mp3",
 );
-my @messner = (
-	"$root/The Test Band/The Unauthorized Biography of Reinhold Messner/01 Narrative Song.mp3",
-	"$root/The Test Band/The Unauthorized Biography of Reinhold Messner/02 Army.mp3",
-	"$root/The Test Band/The Unauthorized Biography of Reinhold Messner/03 Your Most Valuable Possession.mp3",
+my @album_two = (
+	"$root/The Test Band/Second Album/06 Track Six.mp3",
+	"$root/The Test Band/Second Album/07 Track Seven.mp3",
+	"$root/The Test Band/Second Album/08 Track Eight.mp3",
 );
-my @acdc = (
+my @dark_album = (
 	"$root/Demo&Band/Dark Album/01 Track Nine.mp3",
 	"$root/Demo&Band/Dark Album/02 Track Ten.mp3",
 );
-my @all = (@whatever, @messner, @acdc);
+my @all = (@album_one, @album_two, @dark_album);
 
 # --- an artist only is still every track by that artist --------------------
 my $r = play('The Test Band', @all);
-is($r->{'found'}, 8, 'an artist-only query finds all eight The Test Band tracks');
-is_deeply([ sort @{ $r->{'files'} } ], [ sort(@whatever, @messner) ],
+is($r->{'found'}, 8, 'an artist-only query finds all eight tracks by the artist');
+is_deeply([ sort @{ $r->{'files'} } ], [ sort(@album_one, @album_two) ],
 	'and it does not lose an album or pull in another artist');
 
 # --- an album plays only that album, in album order ------------------------
-$r = play('The Test Band Whatever and Ever Amen', @all);
-is_deeply($r->{'files'}, \@whatever,
+$r = play('The Test Band First Album', @all);
+is_deeply($r->{'files'}, \@album_one,
 	'an artist and album query returns only that album, in order');
 is($r->{'same_order'}, 1, 'and keeps its order in the player');
 
-$r = play('whatever & ever amen', @all);
-is_deeply($r->{'files'}, \@whatever,
-	'a bare album title is enough when it is unambiguous, and "&" means "and"');
+$r = play('first album', @all);
+is_deeply($r->{'files'}, \@album_one,
+	'a bare album title is enough when it is unambiguous');
 
-$r = play('BEN FOLDS FIVE - WHATEVER, AND EVER AMEN!', @all);
-is_deeply($r->{'files'}, \@whatever,
+$r = play('demo and band dark album', @all);
+is_deeply($r->{'files'}, \@dark_album,
+	'"and" and "&" name the same folder');
+
+$r = play('THE TEST BAND - FIRST ALBUM!', @all);
+is_deeply($r->{'files'}, \@album_one,
 	'case and punctuation do not hide the album');
 
 # --- a song starts its album at that track ---------------------------------
-$r = play('The Test Band Army', @all);
-is_deeply($r->{'files'}, [ $messner[1], $messner[2] ],
-	'a song query puts the song first and carries on through its album');
-is($r->{'file'}, $messner[1], 'and names the song as the file to start');
+$r = play('The Test Band Track Eight', @all);
+is_deeply($r->{'files'}, [ $album_two[2] ],
+	'a distinctive title inside the artist resolves to its track');
+is($r->{'file'}, $album_two[2], 'and names the song as the file to start');
 is($r->{'same_order'}, 1, 'with the order preserved');
 
-$r = play('brick', @all);
-is_deeply($r->{'files'}, [ $whatever[3], $whatever[4] ],
+$r = play('track four', @all);
+is_deeply($r->{'files'}, [ $album_one[3], $album_one[4] ],
 	'a bare, unique song title also starts at that song and continues');
 
 # --- a lone file is not an album: the old single-file answer stays ---------

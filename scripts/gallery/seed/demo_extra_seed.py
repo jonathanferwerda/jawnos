@@ -45,12 +45,12 @@ def setting(app, key, value, device='computer', subsetting=''):
 MAPS = [
     {
         'uuid': 'demo-harbour', 'name': 'Harbourfront', 'file': 'travel/harbour.jpg',
-        'w': 1600, 'h': 1200, 'lat': 42.9750, 'lon': -82.4050,
+        'w': 1600, 'h': 1200, 'lat': 44.0, 'lon': -80.0,
         'ppm': 1.25, 'bar_px': 400, 'bar_m': 500,
     },
     {
         'uuid': 'demo-ravine', 'name': 'Ravine Park', 'file': 'travel/ravine.jpg',
-        'w': 1200, 'h': 900, 'lat': 42.9750, 'lon': -82.3885,
+        'w': 1200, 'h': 900, 'lat': 44.0, 'lon': -79.9835,
         'ppm': 0.8, 'bar_px': 400, 'bar_m': 320,
     },
 ]
@@ -79,9 +79,9 @@ setting('travel', 'home_plate_enabled', 'enabled')
 setting('travel', 'guess_enabled', 'off')
 
 # The person's own home plate: the harbour plate, at the point the track starts.
-setting('me', 'home_plate', {'latitude': 42.9750, 'longitude': -82.4050,
+setting('me', 'home_plate', {'latitude': 44.0, 'longitude': -80.0,
                              'label': 'Home', 'legend': 'Home'})
-setting('walk', 'home_plate', {'latitude': 42.9750, 'longitude': -82.4050,
+setting('walk', 'home_plate', {'latitude': 44.0, 'longitude': -80.0,
                                'label': 'Home', 'legend': 'Home'})
 
 # ---------------------------------------------------------------- backgrounds
@@ -106,11 +106,11 @@ cur.execute("delete from continent where uuid like 'demo-%' or app='__president'
 TRACK = []
 # a harbour walk: out along the shore, back through the ravine
 way = [
-    (44.0000,-80.0000), (44.0000,-80.0000), (44.0000,-80.0000),
-    (44.0000,-80.0000), (44.0000,-80.0000), (44.0000,-80.0000),
-    (44.0000,-80.0000), (44.0000,-80.0000), (44.0000,-80.0000),
-    (44.0000,-80.0000), (44.0000,-80.0000), (44.0000,-80.0000),
-    (44.0000,-80.0000), (44.0000,-80.0000), (44.0000,-80.0000),
+    (44.0001, -80.0037), (44.0007, -80.0032), (44.0013, -80.0026),
+    (44.0019, -80.0019), (44.0025, -80.0010), (44.0029, -80.0000),
+    (44.0034, -79.9990), (44.0038, -79.9980), (44.0040, -79.9970),
+    (44.0046, -79.9961), (44.0053, -79.9954), (44.0061, -79.9948),
+    (44.0068, -79.9943), (44.0075, -79.9939), (44.0080, -79.9935),
 ]
 for i, (lat, lon) in enumerate(way):
     TRACK.append(('walk', lat, lon, now - (len(way) - i) * 90000, '3.1' if i % 3 else '4.4'))
@@ -130,13 +130,13 @@ for app, lat, lon, ts, speed in TRACK:
     continent(app, lat, lon, ts, speed=speed)
 # a few places the other apps were used, to scatter markers over the maps
 for app, lat, lon in [
-    ('gallery', 44.0000,-80.0000), ('gallery', 44.0000,-80.0000),
-    ('drawing', 44.0000,-80.0000), ('programming', 44.0000,-80.0000),
-    ('read', 44.0000,-80.0000), ('mail', 44.0000,-80.0000),
+    ('gallery', 44.0017, -79.9995), ('gallery', 44.0063, -79.9957),
+    ('drawing', 44.0006, -80.0006), ('programming', 44.0026, -79.9973),
+    ('read', 44.0073, -79.9941), ('mail', 44.0022, -80.0013),
 ]:
     continent(app, lat, lon, now - 7200000)
 # the machine's current place
-continent('__president', 44.0000,-80.0000, now, typ='temporary')
+continent('__president', 44.0035, -79.9981, now, typ='temporary')
 cur.execute("update continent set warranty=? where app='__president' and type='temporary'",
             (str(now + 6 * 3600000),))
 

@@ -272,7 +272,7 @@ bring one (it used to insert NULL).
 library by folder (an album) under its parent (the artist). An artist alone is
 every track of theirs. An album, in either word order or as a unique bare album
 name, is that album in order (`same_order=1`). A unique track plays that track
-and then the rest of its album, so "Play The Test Band Whatever and Ever Amen"
+and then the rest of its album, so "Play The Test Band First Album"
 picks the album rather than the whole artist, and a song does not stop after one
 track. An ambiguous match falls back to the old word search rather than guessing.
 Transport (play, pause, next, previous, stop) is `POST /manager/music/transport`
@@ -280,8 +280,8 @@ Transport (play, pause, next, previous, stop) is `POST /manager/music/transport`
 
 ### Remote machines
 
-`remote` is in the common voice verb core. "Tell the table to play The Test Band
-Five" sends the words to the named machine's own Guide over the peer rail
+`remote` is in the common voice verb core. "Tell the table to play The Test
+Band" sends the words to the named machine's own Guide over the peer rail
 (`Manager::remote_command_send`), which runs them there; the reply is spoken
 back. The name is resolved by `Manager::remote_machine_by_words`, the same helper
 the Network panel's command box uses, so "the table", a hostname and an IP mean

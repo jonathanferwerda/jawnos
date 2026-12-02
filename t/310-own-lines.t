@@ -102,10 +102,10 @@ my $rows = sub {
 
 # ---------------------------------------------------------------- the group
 {
-	local *subs::db_query = sub { return FakeRows->new([ { phone => '5555550101', cc => '5555550101, 5555550104' } ]) };
+	local *subs::db_query = sub { return FakeRows->new([ { phone => '5555550101', cc => '5555550101, 5555550107' } ]) };
 	local *subs::own_phone_number = sub { return (($_[0] // '') eq '5555550101') ? 1 : 0 };
 	my $people = Manager::mailws_group_addresses('mms:42');
-	is_deeply( $people, ['5555550104'], 'the house\'s own line is not one of the people to reply to' );
+	is_deeply( $people, ['5555550107'], 'the house\'s own line is not one of the people to reply to' );
 }
 
 {
