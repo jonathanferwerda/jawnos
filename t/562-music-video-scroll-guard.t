@@ -49,6 +49,12 @@ my ($wheel) = $script =~ /(vidOn\(<%= \$miss %>WheelEvent, <%= \$miss %>GestureR
 ok($wheel, 'the wheel handler is readable as a hunk');
 unlike($wheel || '', qr/preventDefault/, 'the wheel handler never preventDefaults - a scroller keeps its wheel');
 
+# A two-finger sideways swipe over the picture is a nudge, not a leap: it scrubs
+# a quarter second a pixel, half the old half-second rate.
+like($wheel, qr/<%= \$miss %>ScrubBy\(deltaX \* 0\.25 \* speed\);/,
+	'a sideways trackpad swipe scrubs at a quarter second a pixel');
+unlike($wheel, qr/deltaX \* 0\.5 \* speed/, 'the old half-second rate is gone');
+
 # --- run the actual guard in node ------------------------------------------
 my ($guard) = $script =~ /(function <%= \$miss %>GestureAllowed\(target, mode\) \{.*?\n\t*\})\s*function <%= \$miss %>SeekTo/s;
 ok($guard && length $guard, 'the guard is extractable for the node harness');

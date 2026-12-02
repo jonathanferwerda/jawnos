@@ -529,7 +529,10 @@
 				// volume. A wheel mouse keeps its old vertical scrub.
 				if (<%= $miss %>WheelKind(deltaX, deltaY, ev.deltaMode || 0) == 'trackpad') {
 					if (Math.abs(deltaX) > Math.abs(deltaY)) {
-						if (deltaX) { <%= $miss %>ScrubBy(deltaX * 0.5 * speed); }
+						// A trackpad's sideways pixels are fine-grained, so a quarter second
+						// apiece keeps a two-finger swipe a nudge rather than a leap; the
+						// old half second a pixel raced through the track.
+						if (deltaX) { <%= $miss %>ScrubBy(deltaX * 0.25 * speed); }
 					}
 					else if (deltaY) {
 						<%= $miss %>VolumeTo(<%= $miss %>VolumeLevel() - deltaY * 0.002);
@@ -790,6 +793,33 @@
 					}
 				}
 			}
+			// Where a pointer sits on the seek bar, as a 0..1 fraction of the track.
+			// A range input's thumb is inset by half its width at each end, so the
+			// browser maps the pointer to (x - thumb/2) / (width - thumb); x / width
+			// reads ahead of the pointer through the left half - a couple of percent,
+			// which is tens of seconds on a long film. `thumb` is the width measured
+			// from the bar's own mapping (below); 16 px is the engines' default.
+			function <%= $miss %>SeekFraction(x, width, thumb) {
+				thumb = (isFinite(thumb) && thumb >= 0) ? thumb : 16;
+				var span = width - thumb;
+				var fraction = (span > 0) ? ((x - thumb / 2) / span) : ((width > 0) ? (x / width) : 0);
+				if (!isFinite(fraction)) { return 0; }
+				return Math.max(0, Math.min(1, fraction));
+			}
+			// The thumb width from one real press: the browser chose `value` for that
+			// pointer pixel, so v = (x - h) / (width - 2h) and h = (v*width - x)/(2v-1),
+			// and the width is 2h. The denominator vanishes at the middle, so only a
+			// sample outside the middle fifth counts; an implausible result leaves
+			// the default in place rather than poisoning the mapping.
+			function <%= $miss %>SeekThumbFromSample(width, x, value) {
+				var v = parseFloat(value) / 100;
+				if (!isFinite(v) || !isFinite(x) || !(width > 0)) { return 0; }
+				if (x < 0 || x > width) { return 0; }
+				if (Math.abs(2 * v - 1) < 0.2) { return 0; }
+				var thumb = 2 * ((v * width - x) / (2 * v - 1));
+				if (!isFinite(thumb) || thumb < 0 || thumb > Math.min(48, width)) { return 0; }
+				return thumb;
+			}
 			function <%= $miss %>SeekRelease(el) {
 				var wasScrubbing = !!el.jawnosScrubbing;
 				el.jawnosScrubbing = false;
@@ -816,6 +846,15 @@
 				if (!this.jawnosScrubbing) { <%= $miss %>SeekCommit(this); }
 			});
 			vidOn(<%= $miss %>SeekUp, '#<%= $miss %>_position', function(e) {
+				// The bar's own mapping measures its thumb: the value the browser picked
+				// for this pixel is one sample of (x - h)/(width - 2h), so the preview
+				// stops assuming a thumb size on an engine whose default differs. A
+				// cancelled gesture has no reliable sample, so it only releases.
+				if (String(e.type || '').indexOf('cancel') < 0) {
+					var ev = e.originalEvent || {};
+					var measured = <%= $miss %>SeekThumbFromSample($(this).width(), ev.offsetX, this.value);
+					if (measured) { this.jawnosSeekThumb = measured; }
+				}
 				<%= $miss %>SeekRelease(this);
 			});
 			vidOn('change', '#<%= $miss %>_position', function(e) {
@@ -939,6 +978,8 @@
 				var width = $(this).width();
 				var val = $(this).val();
 				var x = e.originalEvent.offsetX;
+				var thumb = (isFinite(this.jawnosSeekThumb) && this.jawnosSeekThumb >= 0) ? this.jawnosSeekThumb : 16;
+				var seek_fraction = <%= $miss %>SeekFraction(x, width, thumb);
 				var h = $('#<%= $miss %>_position_preview').height();
 				var w = $('#<%= $miss %>_position_preview').width();
 				// The preview is fixed to the viewport, so a fullscreen player fills
@@ -990,7 +1031,7 @@
 					// gives the probe's length for the engine-primary path.
 					var local_duration = (typeof musicVideoDuration == 'function' && musicVideoDuration())
 						|| (isFinite(v.duration) ? v.duration : 0);
-					var time = ((remote_target ? remote_duration : local_duration) * (x / width));
+					var time = ((remote_target ? remote_duration : local_duration) * seek_fraction);
 					$('#<%= $miss %>_position_preview_info').text(numeral(time).format('00:00:00')).show();
 					if (remote_target) {
 						var remote_bucket = Math.max(0, Math.round(time));
