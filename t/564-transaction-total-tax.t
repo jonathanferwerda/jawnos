@@ -67,6 +67,8 @@ like($js, qr/return \{ amount: total - aux - \(inclusive \? 0 : tax\), tax: tax,
 	'a total-anchored line keeps the total and derives the amount');
 like($js, qr/return \{ amount: amount, tax: tax, total: amount \+ aux \+ \(inclusive \? 0 : tax\) \};/,
 	'an amount-anchored line keeps the amount and rebuilds the total');
+like($js, qr/if \(\$\.trim\(block\.find\('\.total'\)\.val\(\) \|\| ''\) !== ''\) \{ block\.attr\('tax_anchor', 'total'\); \}/,
+	'a restored line - a receipt or an old draft - anchors on its total');
 
 my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;

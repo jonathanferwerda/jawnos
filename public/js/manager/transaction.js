@@ -975,6 +975,10 @@ function transactionStorageRetriever(app) {
 			if (inclusive !== null) {
 				purchaseConfigPaint(block.find('.purchase_config[config="tax"]'), inclusive);
 			}
+			// A restored line's total is the figure paid - a receipt's printed total,
+			// or the total a draft was left on - so a hand-typed tax corrects the
+			// amount against it. Editing the amount moves the anchor to the amount.
+			if ($.trim(block.find('.total').val() || '') !== '') { block.attr('tax_anchor', 'total'); }
 		});
 		// whatever block is left unclaimed belongs to no stored item
 		$.each(available, function(i,v) { v.remove(); });
