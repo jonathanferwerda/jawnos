@@ -308,6 +308,12 @@ sub body {
 		'-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 'wav', '/out.wav',
 	], 'the extract command is a list: video in, 48 kHz stereo PCM WAV out');
 
+	my @ranged = Manager::studio_video_extract_command('/in video.webm', '/out.wav', 1.5, 2);
+	is_deeply(\@ranged, [
+		'ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', 1.5, '-i', '/in video.webm',
+		'-t', 2, '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 'wav', '/out.wav',
+	], 'a ranged extract seeks before -i and bounds the output after it');
+
 	my $webm = join ' ', Manager::studio_video_bounce_command('/v.webm', '/a.wav', '/o.webm', 'webm');
 	like($webm, qr/-map 0:v:0 -map 1:a:0 -c:v copy -c:a libopus -shortest/,
 		'webm mux copies the picture and encodes Opus');
@@ -315,6 +321,36 @@ sub body {
 		qr/-c:a aac/, 'mp4 mux encodes AAC');
 	like(join(' ', Manager::studio_video_bounce_command('/v.mov', '/a.wav', '/o.mov', 'mov')),
 		qr/-c:a aac/, 'mov mux encodes AAC');
+}
+
+# --- montage argv: two clips and a black gap --------------------------------
+
+{
+	my @plan = (
+		{ kind => 'src', path => '/v1.webm', start => 1.5, duration => 2 },
+		{ kind => 'gap', duration => 0.5 },
+		{ kind => 'src', path => '/v2.webm', start => 0, duration => 3 },
+	);
+	my @montage = Manager::studio_video_montage_command(\@plan, '/out.webm');
+	is_deeply([@montage[0 .. 8]],
+		['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', '/v1.webm', '-i', '/v2.webm'],
+		'the montage takes one input per source, in source order');
+	is($montage[9], '-filter_complex', 'one filter graph is passed as a single argument');
+	is($montage[10],
+		'[0:v]trim=start=1.5:duration=2,setpts=PTS-STARTPTS,'
+		. 'scale=1280:720:force_original_aspect_ratio=decrease,'
+		. 'pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=15[v0];'
+		. 'color=c=black:s=1280x720:r=15:d=0.5,setpts=PTS-STARTPTS,setsar=1[v1];'
+		. '[1:v]trim=start=0:duration=3,setpts=PTS-STARTPTS,'
+		. 'scale=1280:720:force_original_aspect_ratio=decrease,'
+		. 'pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=15[v2];'
+		. '[v0][v1][v2]concat=n=3:v=1:a=0[v]',
+		'the graph trims, scales, pads and concats the clips with a black gap');
+	is_deeply([@montage[11 .. $#montage]], [
+		'-map', '[v]', '-an',
+		'-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', '32',
+		'-deadline', 'realtime', '-cpu-used', '8', '-pix_fmt', 'yuv420p', '/out.webm',
+	], 'the montage maps the picture and encodes VP9 with no audio');
 }
 
 # --- extract: a take becomes WAV bytes, temp removed on finish ---------------
@@ -537,6 +573,202 @@ sub body {
 	Manager::action_44023($foreign);
 	is($foreign->{'status'}, 400, 'a video outside the take folder is refused');
 	like($foreign->{'json'}{'error'}, qr/take folder/, 'the refusal names the take folder');
+}
+
+# --- extract: a source range becomes -ss and -t -------------------------------
+
+{
+	my $video = File::Spec->catfile($folder, 'studio-take-1700000350-1-ch1.webm');
+	write_file($video, "WEBM\x00range");
+	my $url = '/manager/studio/take_file?file=' . uri_encode($video);
+	my @runs;
+	local *Manager::studio_export_ffmpeg = sub { '/test/ffmpeg' };
+	local *Manager::studio_video_take_duration = sub { 100 };
+	local *Manager::studio_video_encode_run = sub {
+		my @cmd = @_;
+		push @runs, [@cmd];
+		File::Slurp::write_file($cmd[-1], 'RIFF....WAVEfmt ');
+		return (0, '');
+	};
+	my $c = FakeCtx->new(params => {
+		action => 'extract', src => $url, start => '1.5', duration => '2.5',
+	});
+	Manager::action_44023($c);
+	is($c->{'status'}, 200, 'a ranged extract is accepted');
+	my @cmd = @{ $runs[0] };
+	my ($ss, $in, $t) = (-1, -1, -1);
+	for my $i (0 .. $#cmd) {
+		$ss = $i if $cmd[$i] eq '-ss';
+		$in = $i if $cmd[$i] eq '-i';
+		$t  = $i if $cmd[$i] eq '-t';
+	}
+	ok($ss >= 0 && $ss < $in, '-ss is before -i');
+	ok($t > $in, '-t is after -i');
+	is($cmd[$ss + 1], '1.5', 'the start is the requested second');
+	is($cmd[$t + 1], '2.5', 'the duration bounds the encode');
+	$c->res->finish;
+	ok(!-e $c->{'reply'}{'file'}, 'the ranged WAV temp is removed on finish');
+}
+
+{
+	my $video = File::Spec->catfile($folder, 'studio-take-1700000351-1-ch1.webm');
+	write_file($video, "WEBM\x00range");
+	my $url = '/manager/studio/take_file?file=' . uri_encode($video);
+	local *Manager::studio_export_ffmpeg = sub { '/test/ffmpeg' };
+	local *Manager::studio_video_take_duration = sub { 0 };
+	local *Manager::studio_video_encode_run = sub { return (0, '') };
+
+	my $before = FakeCtx->new(params => { action => 'extract', src => $url, start => '-1' });
+	Manager::action_44023($before);
+	is($before->{'status'}, 400, 'a start before zero is refused');
+	like($before->{'json'}{'error'}, qr/before the beginning/, 'the refusal says so');
+
+	my $zero = FakeCtx->new(params => { action => 'extract', src => $url, duration => '0' });
+	Manager::action_44023($zero);
+	is($zero->{'status'}, 400, 'a zero duration is refused');
+
+	my $nan = FakeCtx->new(params => { action => 'extract', src => $url, duration => 'NaN' });
+	Manager::action_44023($nan);
+	is($nan->{'status'}, 400, 'a non-finite duration is refused');
+}
+
+# --- montage: several takes and a gap become one temporary WebM --------------
+
+{
+	my $v1 = File::Spec->catfile($folder, 'studio-take-1700000500-1-ch1.webm');
+	my $v2 = File::Spec->catfile($folder, 'studio-take-1700000500-2-ch1.webm');
+	write_file($v1, "WEBM\x00one");
+	write_file($v2, "WEBM\x00two");
+	my $u1 = '/manager/studio/take_file?file=' . uri_encode($v1);
+	my $u2 = '/manager/studio/take_file?file=' . uri_encode($v2);
+	my $segments = '[{"src":"' . $u1 . '","start":1.5,"duration":2},'
+		. '{"gap":0.5},'
+		. '{"src":"' . $u2 . '","start":0,"duration":3}]';
+
+	my $seen;
+	local *Manager::studio_export_ffmpeg = sub { '/test/ffmpeg' };
+	local *Manager::studio_video_encode_run = sub {
+		my @cmd = @_;
+		$seen = [@cmd];
+		File::Slurp::write_file($cmd[-1], "WEBM\x00montage");
+		return (0, '');
+	};
+	my $c = FakeCtx->new(params => {
+		action => 'montage', channel => '2', segments => $segments,
+	});
+	Manager::action_44023($c);
+	is($c->{'status'}, 200, 'the montage is accepted');
+	is($c->{'json'}{'ok'}, 1, 'the montage answers ok');
+	like($c->{'json'}{'src'}, qr{\A/manager/studio/take_file\?file=},
+		'the montage carries a take_file URL');
+	like(basename($c->{'json'}{'path'}), qr{-ch2\.webm\z},
+		'the montage is a WebM in the take folder with the channel');
+	is($c->{'json'}{'type'}, 'video/webm', 'the answer names the content type');
+	is($c->{'json'}{'duration'}, 5.5, 'the answer sums the clips and the gap');
+	ok(-f $c->{'json'}{'path'}, 'the montage file exists');
+	my $filter = $seen->[10];
+	like($filter // '', qr/trim=start=1\.5:duration=2/, 'the first clip is trimmed');
+	like($filter // '', qr/color=c=black:s=1280x720:r=15:d=0\.5/, 'the gap is black');
+	like($filter // '', qr/concat=n=3:v=1:a=0\[v\]/, 'and the three segments concat');
+}
+
+# --- montage refusals and cleanup on failure --------------------------------
+
+{
+	my $v1 = File::Spec->catfile($folder, 'studio-take-1700000510-1-ch1.webm');
+	write_file($v1, "WEBM\x00one");
+	my $u1 = '/manager/studio/take_file?file=' . uri_encode($v1);
+	local *Manager::studio_export_ffmpeg = sub { '/test/ffmpeg' };
+
+	my $empty = FakeCtx->new(params => { action => 'montage', segments => '[]' });
+	Manager::action_44023($empty);
+	is($empty->{'status'}, 400, 'an empty montage is refused');
+	like($empty->{'json'}{'error'}, qr/at least one segment/, 'the refusal says so');
+
+	my $many = '[' . join(',', ('{"gap":0.1}') x 129) . ']';
+	my $toomany = FakeCtx->new(params => { action => 'montage', segments => $many });
+	Manager::action_44023($toomany);
+	is($toomany->{'status'}, 400, 'more than 128 segments is refused');
+	like($toomany->{'json'}{'error'}, qr/more than 128/, 'the refusal names the limit');
+
+	my $long = '[{"src":"' . $u1 . '","start":0,"duration":1},{"gap":1800}]';
+	my $toolong = FakeCtx->new(params => { action => 'montage', segments => $long });
+	Manager::action_44023($toolong);
+	is($toolong->{'status'}, 413, 'a montage over 30 minutes is refused');
+
+	my $missing = '/manager/studio/take_file?file='
+		. uri_encode(File::Spec->catfile($folder, 'studio-take-1700000599-1-ch1.webm'));
+	my $bad = FakeCtx->new(params => {
+		action => 'montage',
+		segments => '[{"src":"' . $missing . '","start":0,"duration":1}]',
+	});
+	Manager::action_44023($bad);
+	is($bad->{'status'}, 400, 'a missing source is refused');
+	like($bad->{'json'}{'error'}, qr/segment 1/, 'the refusal names the segment');
+
+	my $badrange = FakeCtx->new(params => {
+		action => 'montage',
+		segments => '[{"src":"' . $u1 . '","start":-1,"duration":1}]',
+	});
+	Manager::action_44023($badrange);
+	is($badrange->{'status'}, 400, 'a negative start is refused');
+
+	my $zerolen = FakeCtx->new(params => {
+		action => 'montage',
+		segments => '[{"src":"' . $u1 . '","start":0,"duration":0}]',
+	});
+	Manager::action_44023($zerolen);
+	is($zerolen->{'status'}, 400, 'a zero duration is refused');
+
+	my $out;
+	local *Manager::studio_video_encode_run = sub {
+		my @cmd = @_;
+		$out = $cmd[-1];
+		return (1, 'encode failed');
+	};
+	my $failed = FakeCtx->new(params => {
+		action => 'montage',
+		segments => '[{"src":"' . $u1 . '","start":0,"duration":1}]',
+	});
+	Manager::action_44023($failed);
+	is($failed->{'status'}, 500, 'a failed montage is refused');
+	ok(defined $out && !-e $out, 'the reserved montage output is removed');
+	ok(-e $v1, 'and the source take is left alone');
+}
+
+# --- cleanup removes a temporary take, never a saved one --------------------
+
+{
+	my $temp = File::Spec->catfile($folder, 'studio-take-1700000600-1-ch1.webm');
+	write_file($temp, "WEBM\x00temp");
+	my $c = FakeCtx->new(params => {
+		action => 'cleanup',
+		src => '/manager/studio/take_file?file=' . uri_encode($temp),
+	});
+	Manager::action_44023($c);
+	is($c->{'status'}, 200, 'a temporary take is cleaned up');
+	is($c->{'json'}{'ok'}, 1, 'cleanup answers ok');
+	ok(!-e $temp, 'and the file is gone');
+
+	my $saved = File::Spec->catfile($folder, 'studio-take-1700000601-1-ch1.webm');
+	write_file($saved, "WEBM\x00saved");
+	my $open = FakeCtx->new(params => {
+		action => 'cleanup',
+		src => '/file_open?file=' . uri_encode($saved),
+	});
+	Manager::action_44023($open);
+	is($open->{'status'}, 400, 'a saved take named by file_open is refused');
+	ok(-e $saved, 'and left on disk');
+
+	my $other = File::Spec->catfile($folder, 'notes.txt');
+	write_file($other, 'keep me');
+	my $plain = FakeCtx->new(params => {
+		action => 'cleanup',
+		src => '/manager/studio/take_file?file=' . uri_encode($other),
+	});
+	Manager::action_44023($plain);
+	is($plain->{'status'}, 400, 'a file that is not a take is refused');
+	ok(-e $other, 'and left on disk');
 }
 
 done_testing();

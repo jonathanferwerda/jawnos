@@ -1555,6 +1555,18 @@ sub action_44023 {
 		return;
 	}
 
+	# Montage: trim several takes onto one canvas and concatenate them, with
+	# black gaps, into one temporary video the browser records through the
+	# engine. Cleanup removes that temporary when the mux is done.
+	if ($action eq 'montage') {
+		&studio_video_take_montage($c);
+		return;
+	}
+	if ($action eq 'cleanup') {
+		&studio_video_take_cleanup($c);
+		return;
+	}
+
 	if ($action eq 'status') {
 		my $status = &JawnOS::Audio::Engine::audio_engine_status();
 		$status = {} unless ref $status eq 'HASH';
@@ -3049,13 +3061,25 @@ our $studio_video_extract_max_seconds = 2 * 60 * 60;
 our $studio_video_extract_max_bytes   = 2 * 1024 * 1024 * 1024;
 our $studio_video_bounce_max_seconds  = 2 * 60 * 60;
 our $studio_video_bounce_max_bytes    = 2 * 1024 * 1024 * 1024;
+our $studio_video_montage_max_seconds  = 30 * 60;
+our $studio_video_montage_max_segments = 128;
 
 # POST /manager/studio/take `action=extract`: pull the audio out of a video take
 # so the browser can render its Out chain. The input is a take_file or
 # /file_open URL, never a path. The encoder writes PCM WAV to a temp file; the route
 # answers it as audio/wav and unlinks the temp when the response finishes.
+#
+# Optional `start` and `duration` name a source range in seconds. `-ss` goes
+# before `-i` so the encoder seeks first, and `-t` after it bounds the encode;
+# both are optional, so a request without them extracts the whole file as before.
 sub studio_video_take_extract {
 	my ($c) = @_;
+
+	my ($range_error, $start, $duration) = &studio_video_take_range($c);
+	if (defined $range_error) {
+		$c->render(json => { ok => 0, error => $range_error }, status => 400);
+		return;
+	}
 
 	my ($error, $path, $scratch) = &studio_video_take_source($c->param('src'));
 	if (!defined $error) {
@@ -3075,7 +3099,7 @@ sub studio_video_take_extract {
 		return;
 	}
 	my $seconds = &studio_video_take_duration($path);
-	if ($seconds > $studio_video_extract_max_seconds) {
+	if (!defined $duration && $seconds > $studio_video_extract_max_seconds) {
 		unlink $scratch if defined $scratch && -f $scratch;
 		$c->render(json => { ok => 0, error => 'that video is longer than two hours' }, status => 413);
 		return;
@@ -3092,7 +3116,7 @@ sub studio_video_take_extract {
 	}
 	close $fh;
 
-	my @command = &studio_video_extract_command($path, $out);
+	my @command = &studio_video_extract_command($path, $out, $start, $duration);
 	$command[0] = $encoder if @command;
 	my ($status, $stderr) = &studio_video_encode_run(@command);
 	unlink $scratch if defined $scratch && -f $scratch;
@@ -3117,6 +3141,35 @@ sub studio_video_take_extract {
 	$c->res->headers->cache_control('private, no-store');
 	$c->res->on(finish => sub { unlink $out if defined $out && -e $out; });
 	$c->reply->file($out);
+}
+
+# The optional source range for an extract. Both numbers are seconds and must
+# be finite; start may not be before zero, duration must be longer than zero
+# and no longer than the extract cap. Undefined means the request did not ask
+# for that edge, so the whole file is read.
+sub studio_video_take_range {
+	my ($c) = @_;
+	my ($start, $duration);
+
+	my $raw_start = $c->param('start');
+	if (defined $raw_start && !ref $raw_start && length $raw_start) {
+		return ('the start must be a number of seconds', undef, undef)
+			unless $raw_start =~ /\A\s*[+-]?(?:\d{1,10}(?:\.\d{1,10})?|\.\d{1,10})\s*\z/;
+		$start = 0 + $raw_start;
+		return ('the start must not be before the beginning', undef, undef) if $start < 0;
+	}
+
+	my $raw_duration = $c->param('duration');
+	if (defined $raw_duration && !ref $raw_duration && length $raw_duration) {
+		return ('the duration must be a number of seconds', undef, undef)
+			unless $raw_duration =~ /\A\s*[+-]?(?:\d{1,10}(?:\.\d{1,10})?|\.\d{1,10})\s*\z/;
+		$duration = 0 + $raw_duration;
+		return ('the duration must be longer than zero', undef, undef) if $duration <= 0;
+		return ('the duration is longer than two hours', undef, undef)
+			if $duration > $studio_video_extract_max_seconds;
+	}
+
+	return (undef, $start, $duration);
 }
 
 # POST /manager/studio/take `action=bounce_video`: the engine recorded video
@@ -3258,6 +3311,192 @@ sub studio_video_take_bounce {
 		type     => $studio_take_content_type{$ext} || 'video/webm',
 		duration => $seconds,
 	});
+}
+
+# One finite seconds value from a decoded JSON segment. A number or a numeric
+# string is accepted; anything else (a reference, an exponent, an infinity) is
+# undefined, so a segment can never inject a filter it did not name.
+sub studio_video_seconds {
+	my ($value) = @_;
+	return undef if ref $value || !defined $value;
+	my $text = "$value";
+	return undef unless $text =~ /\A\s*[+-]?(?:\d{1,10}(?:\.\d{1,10})?|\.\d{1,10})\s*\z/;
+	return 0 + $text;
+}
+
+# POST /manager/studio/take `action=montage`: trim several takes to the same
+# 1280x720 canvas, join them with black gaps, and write one temporary WebM the
+# browser records through the engine. `segments` is JSON, a list of
+# `{src,start,duration}` clips and `{gap}` silences. Every source goes through
+# the take-file resolver (a direct child of the recording folder, or a saved
+# take under the media roots), every number is bounded, and the whole montage
+# is capped at 30 minutes. The inputs are `-i` in source order; a gap is a
+# generated colour source and takes no input. On failure the reserved output
+# and any decrypted scratch are removed.
+sub studio_video_take_montage {
+	my ($c) = @_;
+
+	my $raw = $c->param('segments');
+	my $list = eval { decode_json(defined $raw && !ref $raw ? $raw : '') };
+	unless (ref $list eq 'ARRAY') {
+		$c->render(json => { ok => 0, error => 'the montage needs a list of segments' }, status => 400);
+		return;
+	}
+	if (!@$list) {
+		$c->render(json => { ok => 0, error => 'the montage needs at least one segment' }, status => 400);
+		return;
+	}
+	if (@$list > $studio_video_montage_max_segments) {
+		$c->render(json => {
+			ok => 0,
+			error => "the montage has more than $studio_video_montage_max_segments segments",
+		}, status => 400);
+		return;
+	}
+
+	my $folder = &studio_take_folder();
+	unless (length $folder) {
+		$c->render(json => { ok => 0, error => 'no recording folder is set, so a montage has nowhere to go' }, status => 503);
+		return;
+	}
+	require File::Path;
+	my $ready = eval { File::Path::make_path($folder); 1 };
+	unless ($ready && -d $folder) {
+		$c->render(json => { ok => 0, error => 'the recording folder could not be created' }, status => 503);
+		return;
+	}
+
+	my $ch = 1;
+	my $asked_ch = $c->param('channel');
+	$ch = $1 if defined $asked_ch && !ref $asked_ch && $asked_ch =~ /\A\s*\+?(\d+)\s*\z/;
+
+	my (@plan, @scratch);
+	my $total = 0;
+	my $clips = 0;
+	my $fail = sub {
+		my ($message, $status) = @_;
+		unlink $_ for grep { defined $_ && -f $_ } @scratch;
+		$c->render(json => { ok => 0, error => $message }, status => ($status || 400));
+		return;
+	};
+
+	for my $index (0 .. $#$list) {
+		my $where = 'segment ' . ($index + 1);
+		my $segment = $list->[$index];
+		unless (ref $segment eq 'HASH') {
+			$fail->("$where is not an object");
+			return;
+		}
+
+		if (defined $segment->{'gap'}) {
+			my $gap = &studio_video_seconds($segment->{'gap'});
+			unless (defined $gap && $gap > 0) {
+				$fail->("$where has a gap that is not longer than zero");
+				return;
+			}
+			if ($gap > $studio_video_montage_max_seconds) {
+				$fail->("$where has a gap longer than 30 minutes", 413);
+				return;
+			}
+			push @plan, { kind => 'gap', duration => $gap };
+			$total += $gap;
+			next;
+		}
+
+		my ($error, $path, $scratch) = &studio_video_take_source($segment->{'src'});
+		if (defined $error) {
+			$fail->("$where $error");
+			return;
+		}
+		my $ext = &studio_video_take_is_video($path);
+		unless (defined $ext) {
+			unlink $scratch if defined $scratch && -f $scratch;
+			$fail->("$where is not a video");
+			return;
+		}
+		my $start = &studio_video_seconds($segment->{'start'});
+		my $duration = &studio_video_seconds($segment->{'duration'});
+		unless (defined $start && $start >= 0) {
+			unlink $scratch if defined $scratch && -f $scratch;
+			$fail->("$where needs a start that is not before the beginning");
+			return;
+		}
+		unless (defined $duration && $duration > 0) {
+			unlink $scratch if defined $scratch && -f $scratch;
+			$fail->("$where needs a duration longer than zero");
+			return;
+		}
+		if ($start > $studio_video_montage_max_seconds || $duration > $studio_video_montage_max_seconds) {
+			unlink $scratch if defined $scratch && -f $scratch;
+			$fail->("$where is longer than 30 minutes", 413);
+			return;
+		}
+		push @plan, { kind => 'src', path => $path, start => $start, duration => $duration };
+		push @scratch, $scratch if defined $scratch;
+		$total += $duration;
+		$clips++;
+	}
+
+	unless ($clips) {
+		$fail->('the montage needs at least one video segment');
+		return;
+	}
+	if ($total > $studio_video_montage_max_seconds) {
+		$fail->('the montage is longer than 30 minutes', 413);
+		return;
+	}
+
+	my $encoder = &studio_export_ffmpeg();
+	unless (length $encoder) {
+		$fail->('the video encoder is not installed on this machine', 503);
+		return;
+	}
+
+	my ($reserve_error, $out) = &studio_video_take_reserve($folder, $ch, 'webm');
+	if (defined $reserve_error) {
+		$fail->($reserve_error, 503);
+		return;
+	}
+
+	my @command = &studio_video_montage_command(\@plan, $out);
+	$command[0] = $encoder if @command;
+	my ($status, $stderr) = &studio_video_encode_run(@command);
+	unlink $_ for grep { defined $_ && -f $_ } @scratch;
+
+	unless ($status == 0 && -e $out && (-s $out) > 0) {
+		unlink $out if -e $out;
+		$c->render(json => { ok => 0, error => 'the montage could not be rendered' }, status => 500);
+		return;
+	}
+
+	$c->render(json => {
+		ok       => 1,
+		src      => '/manager/studio/take_file?file=' . uri_encode($out),
+		path     => $out,
+		type     => $studio_take_content_type{'webm'} || 'video/webm',
+		duration => $total,
+	});
+}
+
+# POST /manager/studio/take `action=cleanup`: remove a temporary take the
+# montage wrote. The source must resolve through the take-file rule - a
+# `studio-take-*` direct child of the recording folder - so a saved take named
+# by /file_open is never touched.
+sub studio_video_take_cleanup {
+	my ($c) = @_;
+	my $path = &studio_engine_take_source_path($c->param('src'));
+	unless (defined $path) {
+		$c->render(json => {
+			ok => 0,
+			error => 'only a temporary take in the recording folder can be removed',
+		}, status => 400);
+		return;
+	}
+	unless (unlink $path) {
+		$c->render(json => { ok => 0, error => 'the temporary take could not be removed' }, status => 500);
+		return;
+	}
+	$c->render(json => { ok => 1 });
 }
 
 # The inserts the engine can build. `reverb2` is the web's alias for reverb and
@@ -4360,12 +4599,56 @@ sub studio_export_ffmpeg {
 
 # The extract command as a list for system(): a video in, PCM WAV out. The
 # paths are separate argv entries, so a path can neither split the command nor
-# reach a shell.
+# reach a shell. An optional start and duration narrow the input to a source
+# range: `-ss` seeks before `-i` and `-t` bounds the output after it.
 sub studio_video_extract_command {
-	my ($in, $out) = @_;
+	my ($in, $out, $start, $duration) = @_;
 	return () unless defined $in && length $in && defined $out && length $out;
-	return ('ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', $in,
-		'-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 'wav', $out);
+	my @command = ('ffmpeg', '-nostdin', '-v', 'error', '-y');
+	push @command, '-ss', $start if defined $start && !ref $start && length $start;
+	push @command, '-i', $in;
+	push @command, '-t', $duration if defined $duration && !ref $duration && length $duration;
+	push @command, '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 'wav', $out;
+	return @command;
+}
+
+# The montage command as a list for system(): one `-i` per source in the order
+# the plan names them (a gap takes no input), one filter chain per segment, and
+# a concat of every labelled segment. `[v0][v1]...` is the whole picture; the
+# audio is dropped because the browser renders the Out chain and muxes it back.
+sub studio_video_montage_command {
+	my ($plan, $out) = @_;
+	return () unless ref $plan eq 'ARRAY' && @$plan
+		&& defined $out && !ref $out && length $out;
+	my @command = ('ffmpeg', '-nostdin', '-v', 'error', '-y');
+	push @command, ('-i', $_->{'path'})
+		for grep { defined $_->{'kind'} && $_->{'kind'} eq 'src' } @$plan;
+
+	my (@filters, $input, $label);
+	$input = 0;
+	$label = 0;
+	for my $segment (@$plan) {
+		my $duration = $segment->{'duration'};
+		if (defined $segment->{'kind'} && $segment->{'kind'} eq 'src') {
+			my $start = $segment->{'start'};
+			push @filters, "[$input:v]trim=start=$start:duration=$duration,setpts=PTS-STARTPTS,"
+				. "scale=1280:720:force_original_aspect_ratio=decrease,"
+				. "pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=15[v$label]";
+			$input++;
+		}
+		else {
+			push @filters, "color=c=black:s=1280x720:r=15:d=$duration,setpts=PTS-STARTPTS,setsar=1[v$label]";
+		}
+		$label++;
+	}
+	my $concat = join('', map { "[v$_]" } 0 .. $label - 1) . "concat=n=$label:v=1:a=0[v]";
+	push @filters, $concat;
+
+	push @command, '-filter_complex', join(';', @filters),
+		'-map', '[v]', '-an',
+		'-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', '32',
+		'-deadline', 'realtime', '-cpu-used', '8', '-pix_fmt', 'yuv420p', $out;
+	return @command;
 }
 
 # The mux command as a list for system(): the engine's silent video, the

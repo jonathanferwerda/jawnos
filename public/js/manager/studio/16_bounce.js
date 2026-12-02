@@ -310,6 +310,141 @@ function studioVideoBounceRecord(on) {
 	});
 }
 
+// Pull one video file's audio as a decoded buffer. Optional start/duration are
+// source seconds, so a montage segment extracts only the clip it needs.
+async function studioVideoBounceExtract(src, ch, start, duration) {
+	var body = new URLSearchParams();
+	body.append('action', 'extract');
+	body.append('src', src);
+	body.append('channel', String(ch));
+	var from = studioBounceNumber(start, NaN);
+	var span = studioBounceNumber(duration, NaN);
+	if (isFinite(from) && from > 0) { body.append('start', String(from)); }
+	if (isFinite(span) && span > 0) { body.append('duration', String(span)); }
+	var response = await fetch('/manager/studio/take', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+		body: body.toString()
+	});
+	var type = String(response.headers.get('content-type') || '');
+	if (!response.ok || /json/i.test(type)) {
+		var answer = null;
+		try { answer = await response.json(); } catch (e) { answer = null; }
+		throw new Error((answer && answer.error) || ('the server answered ' + (response.status || '?')));
+	}
+	var bytes = await response.arrayBuffer();
+	var rate = studioBounceRate();
+	var decoder = new OfflineAudioContext(2, 1, rate);
+	return await decoder.decodeAudioData(bytes);
+}
+
+// Draw `span` seconds from `sourceStart` of `src` through the video board,
+// record it silently, and mux the printed WAV onto it. The result is the
+// manager's bounce_video answer; the caller owns the take it becomes.
+async function studioVideoBounceRender(ch, src, sourceStart, span, wav) {
+	if (studioVideoEngineRunning) { studioVideoEngineStop(); }
+	if (!studioVideoEngineStart({ kind: 'take', src: src, ch: Number(ch) }, {})) {
+		throw new Error('the video engine is not available here');
+	}
+	if (!(await studioVideoBounceEngineReady(10000))) {
+		throw new Error('the video engine did not start');
+	}
+	var framesBefore = studioVideoEngineFrames;
+	if (!studioVideoEngineSeek(sourceStart)) {
+		throw new Error('the video engine could not seek to the clip');
+	}
+	await studioVideoBounceFrames(framesBefore, 5000);
+	// Freeze on the seeked frame, arm the record, then resume. The first
+	// recorded frame is the paused one, so the picture starts at the same
+	// point as the printed audio instead of a frame or two later.
+	var paused = studioVideoEnginePause(true);
+	if (paused) { await studioVideoBounceWait(120); }
+	studioVideoEngineClockClear();
+	studioVideoEngineSilentRecording = true;
+	var started = await studioVideoBounceRecord(true);
+	if (paused && !studioVideoEnginePause(false)) {
+		throw new Error('the video engine could not resume');
+	}
+	var recordedSrc = String(started.src || studioVideoEngineRecordingSrc || '');
+	if (!recordedSrc) { throw new Error('the video engine recorded no file'); }
+	await studioVideoBounceWait(Math.max(0, span) * 1000 + 500);
+	var stopped = await studioVideoBounceRecord(false);
+	recordedSrc = String(stopped.src || recordedSrc);
+	// The manager closes the file just after the stop reply.
+	await studioVideoBounceWait(500);
+
+	var form = new FormData();
+	form.append('action', 'bounce_video');
+	form.append('channel', String(ch));
+	form.append('video', recordedSrc);
+	form.append('video_temp', '1');
+	form.append('audio', wav, 'bounce.wav');
+	form.append('start', String(sourceStart));
+	form.append('duration', String(span));
+	var mux = await fetch('/manager/studio/take', { method: 'POST', body: form });
+	var result = null;
+	try { result = await mux.json(); } catch (e) { result = null; }
+	if (!mux.ok || !result || result.ok !== 1) {
+		throw new Error((result && result.error) || ('the server answered ' + (mux.status || '?')));
+	}
+
+	studioVideoEngineStop();
+	studioVideoEngineSilentRecording = false;
+	return result;
+}
+
+// Replace the video takes in [clipStart, clipStart + span] with the one muxed
+// take, leaving audio takes on the same track untouched.
+function studioVideoBounceStore(ch, clipStart, span, result) {
+	var m = mixer[ch];
+	if (!m) { throw new Error('the track is gone'); }
+	studioBounceClearSpan(ch, clipStart, clipStart + span, true);
+	if (!m.media) { m.media = {}; }
+	if (!m.media.out) { m.media.out = []; }
+	var el = document.createElement('video');
+	el.className = 'studio_video';
+	el.style.display = 'none';
+	el.preload = 'auto';
+	$('#studio_track_container').append(el);
+	m.media.out.push({
+		uuid: null,
+		startTime: clipStart,
+		offset: 0,
+		duration: result.duration || span,
+		status: 'stop',
+		loop: false,
+		encoding: 'video/webm',
+		src: result.src,
+		video_printed: true,
+		name: studioBounceText('Bounced video'),
+		track: el
+	});
+	mixer['time']['duration'] = Math.max(mixer['time']['duration'] || 0, clipStart + (result.duration || span));
+	studioReindexTakes(ch);
+	studioSaver();
+	studioTakesChanged();
+	studioDrawChannel(ch);
+	studioDrawTracks();
+	studioBounceStatus(studioBounceText('Bounced the video section.'));
+}
+
+// Remove a montage temp file. A stale temp is harmless, so a failure is not
+// allowed to fail the bounce that already succeeded.
+async function studioVideoBounceCleanup(src) {
+	if (!src) { return; }
+	try {
+		var body = new URLSearchParams();
+		body.append('action', 'cleanup');
+		body.append('src', src);
+		await fetch('/manager/studio/take', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+			body: body.toString()
+		});
+	}
+	catch (e) {}
+}
+
 // Print [start, end] of one video take: the audio through the Out chain, the
 // picture through the video board, then muxed by the manager into one take.
 async function studioVideoBounceTake(ch, take, start, end) {
@@ -356,29 +491,11 @@ async function studioVideoBounceTake(ch, take, start, end) {
 	studioVideoBounceBusy = true;
 	studioBounceStatus(studioBounceText('Bouncing the video section\u2026'));
 	try {
-		// The take's own audio track, as a server-side WAV.
-		var extract = new URLSearchParams();
-		extract.append('action', 'extract');
-		extract.append('src', src);
-		extract.append('channel', String(ch));
-		var response = await fetch('/manager/studio/take', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
-			body: extract.toString()
-		});
-		var type = String(response.headers.get('content-type') || '');
-		if (!response.ok || /json/i.test(type)) {
-			var answer = null;
-			try { answer = await response.json(); } catch (e) { answer = null; }
-			throw new Error((answer && answer.error) || ('the server answered ' + (response.status || '?')));
-		}
-		var bytes = await response.arrayBuffer();
-		var rate = studioBounceRate();
-		var decoder = new OfflineAudioContext(2, 1, rate);
-		var decoded = await decoder.decodeAudioData(bytes);
+		var decoded = await studioVideoBounceExtract(src, ch);
 
 		// Print the same span through this track's Out chain. The synthetic
 		// take places the decoded take at its own timeline slot and in-point.
+		var rate = studioBounceRate();
 		var off = new OfflineAudioContext(2, Math.max(1, Math.ceil(span * rate)), rate);
 		var chain = studioBounceChain(off, studioChannelEngine(ch));
 		chain.output.connect(off.destination);
@@ -392,87 +509,8 @@ async function studioVideoBounceTake(ch, take, start, end) {
 		var rendered = await off.startRendering();
 		var wav = studioBufferToWav(rendered);
 
-		// The engine draws the same span of the take. Its recording is the video
-		// half of the mux, so it is kept out of the song's source list.
-		if (studioVideoEngineRunning) { studioVideoEngineStop(); }
-		if (!studioVideoEngineStart({ kind: 'take', src: src, ch: Number(ch), video_printed: !!take.video_printed }, {})) {
-			throw new Error('the video engine is not available here');
-		}
-		if (!(await studioVideoBounceEngineReady(10000))) {
-			throw new Error('the video engine did not start');
-		}
-		var framesBefore = studioVideoEngineFrames;
-		if (!studioVideoEngineSeek(sourceStart)) {
-			throw new Error('the video engine could not seek to the clip');
-		}
-		await studioVideoBounceFrames(framesBefore, 5000);
-		// Freeze on the seeked frame, arm the record, then resume. The first
-		// recorded frame is the paused one, so the picture starts at the same
-		// point as the printed audio instead of a frame or two later.
-		var paused = studioVideoEnginePause(true);
-		if (paused) { await studioVideoBounceWait(120); }
-		studioVideoEngineClockClear();
-		studioVideoEngineSilentRecording = true;
-		var started = await studioVideoBounceRecord(true);
-		if (paused && !studioVideoEnginePause(false)) {
-			throw new Error('the video engine could not resume');
-		}
-		var recordedSrc = String(started.src || studioVideoEngineRecordingSrc || '');
-		if (!recordedSrc) { throw new Error('the video engine recorded no file'); }
-		await studioVideoBounceWait(Math.max(0, span) * 1000 + 500);
-		var stopped = await studioVideoBounceRecord(false);
-		recordedSrc = String(stopped.src || recordedSrc);
-		// The manager closes the file just after the stop reply.
-		await studioVideoBounceWait(500);
-
-		var form = new FormData();
-		form.append('action', 'bounce_video');
-		form.append('channel', String(ch));
-		form.append('video', recordedSrc);
-		form.append('video_temp', '1');
-		form.append('audio', wav, 'bounce.wav');
-		form.append('start', String(clipStart));
-		form.append('duration', String(span));
-		var mux = await fetch('/manager/studio/take', { method: 'POST', body: form });
-		var result = null;
-		try { result = await mux.json(); } catch (e) { result = null; }
-		if (!mux.ok || !result || result.ok !== 1) {
-			throw new Error((result && result.error) || ('the server answered ' + (mux.status || '?')));
-		}
-
-		studioVideoEngineStop();
-		studioVideoEngineSilentRecording = false;
-
-		var m = mixer[ch];
-		if (!m) { throw new Error('the track is gone'); }
-		studioBounceClearSpan(ch, clipStart, clipEnd, true);
-		if (!m.media) { m.media = {}; }
-		if (!m.media.out) { m.media.out = []; }
-		var el = document.createElement('video');
-		el.className = 'studio_video';
-		el.style.display = 'none';
-		el.preload = 'auto';
-		$('#studio_track_container').append(el);
-		m.media.out.push({
-			uuid: null,
-			startTime: clipStart,
-			offset: 0,
-			duration: result.duration || span,
-			status: 'stop',
-			loop: false,
-			encoding: 'video/webm',
-			src: result.src,
-			video_printed: true,
-			name: studioBounceText('Bounced video'),
-			track: el
-		});
-		mixer['time']['duration'] = Math.max(mixer['time']['duration'] || 0, clipStart + (result.duration || span));
-		studioReindexTakes(ch);
-		studioSaver();
-		studioTakesChanged();
-		studioDrawChannel(ch);
-		studioDrawTracks();
-		studioBounceStatus(studioBounceText('Bounced the video section.'));
+		var result = await studioVideoBounceRender(ch, src, sourceStart, span, wav);
+		studioVideoBounceStore(ch, clipStart, span, result);
 		return true;
 	}
 	catch (error) {
@@ -486,6 +524,138 @@ async function studioVideoBounceTake(ch, take, start, end) {
 		return false;
 	}
 	finally {
+		studioVideoBounceBusy = false;
+	}
+}
+
+// Print [start, end] across every video take on the channel. The manager
+// trims, scales and concatenates the takes into one temp video (with black
+// gaps where no take covers the range); the browser then prints the matching
+// audio segments through the Out chain and records that one montage source.
+async function studioVideoBounceRange(ch, start, end) {
+	var label = $('#studio_selection_label');
+	if (!label.length) { label = $('#studio_export_state'); }
+	var prior = label.length ? label.text() : '';
+	if (studioVideoBounceBusy) {
+		studioBounceStatus(studioBounceText('A video bounce is already running.'));
+		return false;
+	}
+	var from = Math.max(0, studioBounceNumber(start, 0));
+	var to = studioBounceNumber(end, from);
+	if (!(to > from)) {
+		studioBounceStatus(studioBounceText('Pick a range inside the video takes.'));
+		return false;
+	}
+	var takes = studioChannelTakes(ch).filter(function (take) {
+		return take && take.status != 'recording' && studioVideoBounceIsVideo(take)
+			&& studioBounceTakeOverlaps(take, from, to);
+	});
+	if (!takes.length) {
+		studioBounceStatus(studioBounceText('There is no video take on this track in the range.'));
+		return false;
+	}
+	takes.sort(function (a, b) {
+		return studioBounceNumber(a && a.startTime, 0) - studioBounceNumber(b && b.startTime, 0);
+	});
+	for (var t = 0; t < takes.length; t++) {
+		if (!studioVideoBounceSrc(takes[t])) {
+			studioBounceStatus(studioBounceText('This video take is only in this browser; save or import it as a server file first.'));
+			return false;
+		}
+	}
+
+	// Walk the range in take order. A cursor marks the end of what a montage
+	// segment already covers, so overlapping takes are never repeated and every
+	// uncovered second becomes a black gap.
+	var segments = [];
+	var pieces = [];
+	var cursor = from;
+	takes.forEach(function (take) {
+		var ts = Math.max(0, studioBounceNumber(take.startTime, 0));
+		var takeSpan = studioBounceNumber(take.duration, 0);
+		if (!(takeSpan > 0)) {
+			takeSpan = (take.buffer && take.buffer.duration)
+				? Math.max(0, take.buffer.duration - Math.max(0, studioBounceNumber(take.offset, 0)))
+				: 0;
+		}
+		if (!(takeSpan > 0)) { return; }
+		var clipStart = Math.max(cursor, ts, from);
+		var clipEnd = Math.min(ts + takeSpan, to);
+		if (!(clipEnd > clipStart)) { return; }
+		if (clipStart > cursor + 1e-6) { segments.push({ gap: clipStart - cursor }); }
+		var src = studioVideoBounceSrc(take);
+		var segStart = Math.max(0, studioBounceNumber(take.offset, 0) + (clipStart - ts));
+		var segSpan = clipEnd - clipStart;
+		segments.push({ src: src, start: segStart, duration: segSpan });
+		pieces.push({ src: src, start: segStart, duration: segSpan, at: clipStart });
+		cursor = clipEnd;
+	});
+	if (cursor < to - 1e-6) { segments.push({ gap: to - cursor }); }
+	if (!segments.length) {
+		studioBounceStatus(studioBounceText('There is no video take on this track in the range.'));
+		return false;
+	}
+
+	var span = to - from;
+	studioVideoBounceBusy = true;
+	studioBounceStatus(studioBounceText('Bouncing the video section\u2026'));
+	var montageSrc = '';
+	var cleaned = false;
+	try {
+		// Each take's audio, clipped to the part the montage uses. A take with
+		// no audio leaves its video in place and contributes silence.
+		var rate = studioBounceRate();
+		var off = new OfflineAudioContext(2, Math.max(1, Math.ceil(span * rate)), rate);
+		var chain = studioBounceChain(off, studioChannelEngine(ch));
+		chain.output.connect(off.destination);
+		for (var i = 0; i < pieces.length; i++) {
+			var decoded = null;
+			try {
+				decoded = await studioVideoBounceExtract(pieces[i].src, ch, pieces[i].start, pieces[i].duration);
+			}
+			catch (e) { decoded = null; }
+			if (!decoded) { continue; }
+			var synthetic = {
+				buffer: decoded,
+				startTime: pieces[i].at,
+				offset: 0,
+				duration: pieces[i].duration
+			};
+			studioBounceSchedule(off, chain.input, synthetic, decoded, from, to);
+		}
+		var rendered = await off.startRendering();
+		var wav = studioBufferToWav(rendered);
+
+		var form = new FormData();
+		form.append('action', 'montage');
+		form.append('channel', String(ch));
+		form.append('segments', JSON.stringify(segments));
+		var response = await fetch('/manager/studio/take', { method: 'POST', body: form });
+		var montage = null;
+		try { montage = await response.json(); } catch (e) { montage = null; }
+		if (!response.ok || !montage || montage.ok !== 1 || !montage.src) {
+			throw new Error((montage && montage.error) || ('the server answered ' + (response.status || '?')));
+		}
+		montageSrc = String(montage.src);
+
+		// The montage starts at 0 by construction, so the engine records it from
+		// the beginning for the whole selected span.
+		var result = await studioVideoBounceRender(ch, montageSrc, 0, span, wav);
+		await studioVideoBounceCleanup(montageSrc);
+		cleaned = true;
+		studioVideoBounceStore(ch, from, span, result);
+		return true;
+	}
+	catch (error) {
+		if (studioVideoEngineRunning) { studioVideoEngineStop(); }
+		studioVideoEngineSilentRecording = false;
+		studioVideoBounceRestoreStatus(prior);
+		var why = (error && error.message) ? error.message : '';
+		studioBounceStatus(studioBounceText('The video bounce failed.') + (why ? ' ' + why : ''));
+		return false;
+	}
+	finally {
+		if (montageSrc && !cleaned) { await studioVideoBounceCleanup(montageSrc); }
 		studioVideoBounceBusy = false;
 	}
 }
@@ -534,24 +704,18 @@ async function studioBounceSelection(start, end, channels) {
 	// Render first, while every take is still on the timeline.
 	var renders = [];
 	var videoJobs = [];
-	var explained = false;
 	for (var i = 0; i < keys.length; i++) {
 		var ch = keys[i];
 		var c = studioChannelEngine(ch);
 		var takes = studioChannelTakes(ch).filter(function (take) {
 			return take && take.status != 'recording';
 		});
-		// A track's video takes are bounced through the video board; one take
-		// is unambiguous, several are not, and the rest of the range stays put.
+		// One or more video takes are printed through the video board as a
+		// montage; the rest of the channel's audio is left to a separate bounce.
 		var videos = takes.filter(function (take) {
 			return studioVideoBounceIsVideo(take) && studioBounceTakeOverlaps(take, from, to);
 		});
-		if (videos.length > 1) {
-			studioBounceStatus(studioBounceText('Several video takes cover this range on track ' + ch + '; bounce one take instead.'));
-			explained = true;
-			continue;
-		}
-		if (videos.length === 1) { videoJobs.push({ ch: ch, take: videos[0] }); continue; }
+		if (videos.length) { videoJobs.push({ ch: ch }); continue; }
 		if (!c || !c.outInserts || !c.outInserts.length) { continue; }
 		if (!takes.some(function (take) { return studioBounceTakeOverlaps(take, from, to); })) { continue; }
 		try {
@@ -564,7 +728,7 @@ async function studioBounceSelection(start, end, channels) {
 	}
 
 	if (!renders.length && !videoJobs.length) {
-		if (!explained) { studioBounceStatus(studioBounceText('There is no pedal chain to print on this track.')); }
+		studioBounceStatus(studioBounceText('There is no pedal chain to print on this track.'));
 		return 0;
 	}
 
@@ -612,7 +776,7 @@ async function studioBounceSelection(start, end, channels) {
 	// The video bounces edit their own span, so they run once the audio renders
 	// have already read the takes as they were.
 	for (var j = 0; j < videoJobs.length; j++) {
-		if (await studioVideoBounceTake(videoJobs[j].ch, videoJobs[j].take, from, to)) { bounced++; }
+		if (await studioVideoBounceRange(videoJobs[j].ch, from, to)) { bounced++; }
 	}
 	return bounced;
 }
