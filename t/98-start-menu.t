@@ -216,6 +216,16 @@ like($menu_js, qr/key === 'ArrowDown'/, 'the rows step down with the arrow keys'
 like($menu_js, qr/key === 'ArrowUp'/, 'and up');
 like($menu_js, qr/key === 'Home'/, 'Home jumps to the first row');
 like($menu_js, qr/key === 'End'/, 'and End to the last');
+# Running, Upcoming and Expiring draw live appointment rows, so reopening one of
+# them must fetch fresh markup; only the app catalogue may come from the cache.
+like($menu_js, qr/function startMenuLivePage\(menu\)/,
+	'a live page is named by its own helper');
+like($menu_js, qr/menu === 'run' \|\| menu === 'up' \|\| menu === 'exp'/,
+	'and the helper names Running, Upcoming and Expiring');
+like($menu_js, qr/if \(!source && !startMenuLivePage\(menu\) && startMenuHtml\[menu\]\)/,
+	'startMenuToggle serves cached markup only when the page is not live');
+unlike($menu_js, qr/if \(!source && startMenuHtml\[menu\]\)/,
+	'and never serves a live page from the cache');
 like($taskbar_js, qr/\$\('#start_menu \.start_menu_search_slot'\)/,
 	'the search is placed in the menu header slot');
 like($taskbar_js, qr/matchMedia\('\(max-width:620px\)'\)/,

@@ -193,6 +193,12 @@ $(document).on('click', '.remote_control_open', function() {
 	if (!open()) { setTimeout(open, 400); }
 });
 
+// Running, Upcoming and Expiring are read from live appointment rows, so the
+// markup kept from the last open is already history by the next one.
+function startMenuLivePage(menu) {
+	return menu === 'run' || menu === 'up' || menu === 'exp';
+}
+
 function startMenuToggle(data) {
 	if (typeof data == 'undefined') { data = {}; }
 	var source = data['source'];
@@ -215,7 +221,7 @@ function startMenuToggle(data) {
 		// instead of fetching again. Every fetch re-stamps every icon with the moment
 		// it ran, so a fresh fetch pulled every picture over again on every open - the
 		// flash. A press on a tab (source 'menu') is the refresh, and always fetches.
-		if (!source && startMenuHtml[menu]) {
+		if (!source && !startMenuLivePage(menu) && startMenuHtml[menu]) {
 			startMenuRender(startMenuHtml[menu], st);
 			if (keyboard) { startMenuFocusInitial(); }
 			return;
