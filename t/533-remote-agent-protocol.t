@@ -2,6 +2,7 @@
 # covers:    docs/remote-desktop-protocol.md — the agent's pure half (hello/welcome,
 #            the 16-byte Motion JPEG header, clamps, key specs and the injection plan)
 #            must pass on the build host, and --check must print the conformance vector.
+# suite: nightly
 
 use strict;
 use warnings;

@@ -1,6 +1,7 @@
 # tests-for: scripts/run_tests.pl scripts/run_tests_fork.pl
 # covers:    the suite runner - the fork engine, its job cap, the prove fallback,
-#            and the commit stamp that names the tree a run actually tested
+#            the nightly opt-in, and the commit stamp that names the tree a run
+#            actually tested
 
 use strict;
 use warnings;
@@ -105,9 +106,15 @@ like($out, qr{^\S*perl scripts/run_tests_fork\.pl --jobs \d+ -v t/01-names\.t\n$
 like($out, qr{^\S*perl scripts/run_tests_fork\.pl --jobs \d+ -v t\n$},
 	'a switch alone still gets the t/ target');
 
-# 5. --prove builds the old prove command
+# 5. --prove builds the old prove command. prove reads no nightly marker, so
+#    the fallback expands the directory itself and keeps the landing gate free
+#    of `# suite: nightly` tests.
 ($rc, $out) = dry('--prove');
-like($out, qr{^prove -l -j \d+ t\n$}, '--prove is the old path');
+like($out, qr{^prove -l -j \d+ t/00-load\.t\b},
+	'--prove is the old path and names the tests explicitly');
+like($out, qr{\bt/01-names\.t\b}, 'the expanded target list reaches the named file');
+unlike($out, qr{t/332-engine-build-real-crate\.t},
+	'the prove fallback drops nightly tests');
 
 ($rc, $out) = dry('--prove', '--timer', 't/01-names.t');
 like($out, qr{^prove -l -j \d+ --timer t/01-names\.t\n$},
@@ -115,8 +122,10 @@ like($out, qr{^prove -l -j \d+ --timer t/01-names\.t\n$},
 
 # 6. a prove switch the engine does not know falls back automatically
 ($rc, $out) = dry('--timer');
-like($out, qr{^prove -l -j \d+ --timer t\n$},
+like($out, qr{^prove -l -j \d+ --timer t/00-load\.t\b},
 	'an unknown switch falls back to prove');
+unlike($out, qr{t/332-engine-build-real-crate\.t},
+	'and the fallback still drops nightly tests');
 
 # 7. a bad --jobs is refused rather than silently serialised
 ($rc, $out) = dry('--jobs=0');
@@ -274,6 +283,36 @@ subtest 'an unreadable HEAD is reported as unknown, not fatal' => sub {
 	like($out, qr/s wallclock \(HEAD unknown\)/, 'the summary says the tree is unknown');
 	unlike($err, qr/fatal:/, "git's complaint is not leaked into the run");
 	unlike($out, qr/\bWARNING\b/, 'nothing to warn about');
+};
+
+# 13. nightly tests are opt-in, but naming one always runs it
+subtest 'nightly tests are opt-in' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	my $plain   = "$dir/plain.t";
+	my $nightly = "$dir/nightly.t";
+	open(my $fh, '>', $plain) or die "$plain: $!";
+	print $fh "use Test::More;\nok(1, 'plain');\ndone_testing;\n";
+	close $fh;
+	open(my $nh, '>', $nightly) or die "$nightly: $!";
+	print $nh "# suite: nightly\nuse Test::More;\nok(1, 'nightly');\ndone_testing;\n";
+	close $nh;
+
+	my ($rc, $out) = run_engine($dir);
+	is($rc, 0, 'a directory run exits 0');
+	like($out, qr/plain\.t\s+ok/, 'the plain test runs');
+	unlike($out, qr/nightly\.t/, 'the nightly test is skipped without --nightly');
+
+	($rc, $out) = run_engine('--nightly', $dir);
+	is($rc, 0, '--nightly exits 0');
+	like($out, qr/plain\.t\s+ok/, '--nightly still runs the plain test');
+	like($out, qr/nightly\.t\s+ok/, '--nightly runs the nightly test');
+
+	($rc, $out) = run_engine($nightly);
+	is($rc, 0, 'naming the nightly file exits 0 without --nightly');
+	like($out, qr/nightly\.t\s+ok/, 'naming the nightly file runs it');
+
+	($rc, $out) = dry('--nightly', $dir);
+	like($out, qr/--nightly/, '--dry-run shows --nightly');
 };
 
 done_testing();

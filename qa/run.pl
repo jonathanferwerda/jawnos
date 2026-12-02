@@ -116,6 +116,13 @@ $say->('JawnOS QA ' . ($ENV{'JAWNOS_QA_NS'} ? '[namespaced]' : '[unfenced]'));
 $say->('profile=' . $opt{'profile'} . ' layers=' . join(',', @layers)
 	. ' source=' . $opt{'source'});
 
+# The nightly unit runs under a systemd PATH that omits the user's cargo bin,
+# and the full profile runs the Rust/hardware gate. Add it once, before l0.
+my $cargo_bin = (($ENV{'HOME'} || '') . '/.cargo/bin');
+if ($cargo_bin =~ m{/} && -d $cargo_bin) {
+	$ENV{'PATH'} = $ENV{'PATH'} ? "$cargo_bin:$ENV{'PATH'}" : $cargo_bin;
+}
+
 my $repo = abs_path("$FindBin::Bin/..");
 
 # ---------------------------------------------------------------------------
@@ -135,13 +142,16 @@ if (grep { $_ eq 'l0' } @layers) {
 		$l0_result->{'ok'} = $l0_result->{'exit'} == 0 ? 1 : 0;
 	}
 	else {
-		$say->("\n[l0] perl scripts/run_tests.pl");
+		my $nightly = $opt{'profile'} eq 'full' ? '--nightly' : '';
+		$say->("\n[l0] perl scripts/run_tests.pl" . ($nightly ? ' --nightly' : ''));
 		my $t0 = time;
 		# run_tests.pl boots the harness once and forks one child per test, so a
 		# non-interactive ssh session needs no prove on PATH. The prove fallback
-		# is only for a tree older than the runner.
+		# is only for a tree older than the runner. The full profile is the
+		# nightly suite, so it asks for the `# suite: nightly` hardware gates; the
+		# landing/pre-push gate leaves them out.
 		my $rc = -f 'scripts/run_tests.pl'
-			? system($^X, 'scripts/run_tests.pl')
+			? system($^X, 'scripts/run_tests.pl', ($nightly ? '--nightly' : ()))
 			: system($^X, '-MApp::Prove', '-e',
 				'my $p = App::Prove->new; $p->process_args(@ARGV); exit($p->run ? 0 : 1)',
 				'--', '-l', 't');

@@ -12,8 +12,13 @@
 #   perl scripts/run_tests_fork.pl                 every t/*.t, min(8, cores) at once
 #   perl scripts/run_tests_fork.pl --jobs 4        a specific job count
 #   perl scripts/run_tests_fork.pl --serial        one test at a time
+#   perl scripts/run_tests_fork.pl --nightly       include `# suite: nightly` tests
 #   perl scripts/run_tests_fork.pl -v t/01-names.t verbose TAP
 #   perl scripts/run_tests_fork.pl t/01-names.t t/02-formatters.t
+#
+# A test whose first 40 lines carry `# suite: nightly` is skipped when a
+# directory is expanded (the default target included), unless --nightly is
+# given. A file named on the command line always runs, with or without it.
 #
 # Every run names the short commit it started on, on the same summary line as
 # the file and assertion counts, and warns on stderr if HEAD moved under it (the
@@ -60,10 +65,11 @@ delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COM
 # child is reaped, and say so when the two disagree.
 my $head_before = head_commit();
 
-my ($jobs, $serial, $verbose, $quiet);
+my ($jobs, $serial, $verbose, $quiet, $nightly);
 GetOptions(
 	'jobs=s'    => \$jobs,
 	'serial'    => sub { $serial = 1 },
+	'nightly'   => \$nightly,
 	'verbose|v' => \$verbose,
 	'quiet'     => \$quiet,
 	'help|h'    => sub { usage(); exit 0 },
@@ -93,7 +99,11 @@ my @tests;
 for my $target (@targets) {
 	my $path = $target =~ m{^/} ? $target : "$root/$target";
 	$path = abs_path($path) // $path;
-	if    (-d $path) { push @tests, sort glob("$path/*.t") }
+	if (-d $path) {
+		# A directory is the opt-in boundary: nightly work is left to the
+		# nightly suite unless --nightly asks for it.
+		push @tests, grep { $nightly || !is_nightly($_) } sort glob("$path/*.t");
+	}
 	elsif (-f $path) { push @tests, $path }
 	else             { print STDERR "run_tests_fork: no such test: $target\n"; exit 2 }
 }
@@ -180,6 +190,20 @@ if (length $head_before && length $head_after && $head_after ne $head_before) {
 exit(@failed ? 1 : 0);
 
 # --- helpers -----------------------------------------------------------------
+
+# A test declares itself nightly with `# suite: nightly` in its first 40
+# lines. Only a directory expansion consults this; an explicit file target is
+# never dropped, so naming one runs it whether or not --nightly is given.
+sub is_nightly {
+	my ($file) = @_;
+	open(my $fh, '<', $file) or return 0;
+	my $line_no = 0;
+	while (defined(my $line = <$fh>)) {
+		return 1 if $line =~ /^\s*#\s*suite:\s*nightly\b/;
+		last if ++$line_no >= 40;
+	}
+	return 0;
+}
 
 sub start_test {
 	my ($test) = @_;
@@ -397,10 +421,12 @@ Usage: perl scripts/run_tests_fork.pl [options] [test files or directories...]
   --jobs N   run N test files at once (clamped to the core count by
              scripts/run_tests.pl; this script honours what it is given)
   --serial   run one file at a time
+  --nightly  include `# suite: nightly` tests when expanding a directory
   -v         print each test's TAP
   --quiet    only print failures
 
-With no paths this runs every t/*.t. The app environment is booted once and
-forked per test; scripts/run_tests.pl is the front door.
+With no paths this runs every non-nightly t/*.t. A file named explicitly runs
+even when it is nightly. The app environment is booted once and forked per
+test; scripts/run_tests.pl is the front door.
 USAGE
 }

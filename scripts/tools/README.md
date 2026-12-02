@@ -33,6 +33,7 @@ Run from the repo root, or with an explicit path. `sh` tools run under
 | `audio-pipe-test.sh` | Does a tone into the call sink reach its monitor, and into the prompt sink reach the virtual mic? (no phone call) | `./scripts/tools/audio-pipe-test.sh` | plays a 0.5 s tone; writes temp raw files |
 | `mixer-test.pl` | Which handset commands would be used, and which device is the call's pair on? | `./scripts/tools/mixer-test.pl --mac AA:BB:CC:DD:EE:FF` | read; `--ensure` creates the virtual handset |
 | `json-stress.pl` | How long does JSON::PP take on a large escape/nesting shape, and does it refuse it? | `./scripts/tools/json-stress.pl uesc 4` | read |
+| `test-suite.sh` | Which tests this change selects, and whether they pass (picker by default; `--full`; `--nightly` for the Rust gate) | `./scripts/tools/test-suite.sh --files lib/JawnOS.pm` | runs tests (writes only temp sandboxes) |
 | `refresh-probe.pl` | Why did the WebUI reload, and on which device? The browser half (`public/js/probe/refresh-probe.js`) posts hide/wake/socket/reload events; this half tails the manager log and the code tree beside them, then reports per device over a long run | `./scripts/tools/refresh-probe.pl --listen '*' --cert server/fullchain.pem --key server/privkey.pem --hours 24`, then `--report --last 24h` | read; `--out FILE` writes |
 
 ## Notes

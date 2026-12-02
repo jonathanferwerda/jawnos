@@ -51,7 +51,9 @@ The bill is generated text, not stored context. **Ask for the hunk**, and for th
 **Keep the prefix stable**
 (caching only pays when the top of the context does not move); **one thread plus narrow sub-agents**
 returning `file:line`, never raw logs; **cap the loop** — plan → approve → execute, paste the failing
-lines, `sed -n` a range instead of reading the file. **Ask the locator, not the map:**
+lines, `sed -n` a range instead of reading the file; before a commit run the scoped picker
+(`perl scripts/tests_for.pl --staged --run`, or `scripts/tools/test-suite.sh`), not the full suite, and
+paste the failing lines rather than re-running the suite. **Ask the locator, not the map:**
 `perl scripts/where.pl <name>`; `--tech <app>` prints the technical brief; `--tools` lists the
 shareable probes. The four local agents
 (Guide, Coding, Evaluation, Pen), the creative apps and how a new app is added: `docs/AGENTS-agents.md`.

@@ -2,6 +2,7 @@
 # covers:    P1 (docs/studio-audio-roadmap.md): the engine is optional, so its build script must say
 #            "missing" rather than fail, must name a missing toolchain instead of a shell error, and
 #            must stage a binary that runs the null device and passes the crate's own tests.
+# suite: nightly
 
 use strict;
 use warnings;

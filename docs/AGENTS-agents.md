@@ -19,6 +19,24 @@ The bill is generated text, not stored context. Four rules that move it:
   reports the topics covering it); `--topics` lists the help registry and `--tech <name>` prints the
   tier-2 technical brief. Reading `Index.pm` or grepping nine parts costs ~20 KB for the same answer.
 
+## Running the tests
+
+`scripts/tools/test-suite.sh` is the crew's one way to run the right tests. It resolves the repo
+root from its own path, so it works from any cwd:
+
+- **Default** — a working tree that differs from HEAD (new files included) runs the picker,
+  `perl scripts/tests_for.pl --run`; a clean tree runs the full non-nightly suite,
+  `perl scripts/run_tests.pl`.
+- **`--full`** — force the full non-nightly suite.
+- **`--nightly`** — add the `# suite: nightly` tests (`perl scripts/run_tests.pl --nightly`).
+  The nightly pass is `perl qa/run.pl --profile full`, which is where the Rust gates run.
+- **`--files PATH...`** — ask the picker about explicit paths.
+- **`--jobs N` / `--serial` / `--quiet`** — forwarded to the runner.
+- **`--dry-run`** — print the command and run nothing.
+
+It exits with the runner's status, so a red test is a non-zero tool exit. The picker's default is
+working tree vs HEAD; the pre-push hook still runs the full suite.
+
 **Agents (local, optional, and all on the same records).** Four, plus the generators Pen can call:
 
 - **Guide** — `help.pl`, `POST /manager/help/ask`, `subs::evaluation_model_call`. Teaches the program
