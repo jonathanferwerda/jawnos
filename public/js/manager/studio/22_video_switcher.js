@@ -816,7 +816,7 @@ $(document).on('click', '#studio_media_refresh, #studio_media_close', function (
 	setTimeout(studioVideoSwitcherRender, 0);
 });
 
-$(document).on('click', '#studio_video_bounce_cancel', function (e) {
+$(document).on('click', '#studio_video_bounce_cancel, #studio_selection_bounce_cancel', function (e) {
 	e.preventDefault();
 	if (typeof studioVideoBounceCancelRequest === 'function') { studioVideoBounceCancelRequest(); }
 });

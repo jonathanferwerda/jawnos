@@ -273,4 +273,10 @@ like($style, qr/\.studio_video_bounce_cancel\s*\{/, 'the Cancel button is styled
 like($switcher, qr/#studio_video_bounce_cancel/, 'the Cancel button is wired');
 like($switcher, qr/studioVideoBounceCancelRequest/, 'and asks the bounce to stop');
 
+
+# --- cancel on the selection bar too ----------------------------------------
+like($markup, qr/id="studio_selection_bounce_cancel"/, 'the selection bar has a Cancel button');
+like($markup, qr/id="studio_selection_bounce_cancel"[^\n]*Stop this bounce/, 'it shares the Cancel hint');
+like($switcher, qr/#studio_video_bounce_cancel, #studio_selection_bounce_cancel/, 'both cancel doors share the handler');
+
 done_testing();

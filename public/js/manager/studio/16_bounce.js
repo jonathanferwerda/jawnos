@@ -88,7 +88,7 @@ function studioVideoBounceBusyRender(on) {
 	if (typeof $ !== 'function') { return; }
 	var button = $('#studio_video_bounce');
 	if (button.length) { button.prop('disabled', !!on).attr('aria-busy', on ? 'true' : 'false'); }
-	var cancel = $('#studio_video_bounce_cancel');
+	var cancel = $('#studio_video_bounce_cancel, #studio_selection_bounce_cancel');
 	if (cancel.length) {
 		cancel.prop('disabled', false);
 		if (on) { cancel.show(); } else { cancel.hide(); }

@@ -427,6 +427,7 @@ like($range, qr/var rawAfter = 0;/, 'a mixed run totals the raw time after it');
 like($range, qr/studioVideoBounceRecordVideo\(runSrc, 0, run\.span, ch, rawAfter\)/,
 	'and passes it to its recording');
 like($bounce, qr/async function studioVideoBounceAfterMux\(result\)/, 'a post-mux cancel removes the final take');
+like($bounce, qr/#studio_video_bounce_cancel, #studio_selection_bounce_cancel/, 'both cancel doors share the busy state');
 like($bounce, qr/if \(studioVideoBounceCancel\) \{ break; \}/, 'a cancelled selection does not start the next track');
 
 done_testing();
