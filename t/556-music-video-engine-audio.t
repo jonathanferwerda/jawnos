@@ -79,11 +79,11 @@ ok(index($js, 'var browser_av = !full_play && demuxable && audio_ok;') >= 0,
 	'only a demuxable container with playable audio takes the muted picture');
 ok(index($js, 'var demuxable = /^(?:mp4|webm|mov)$/i.test') >= 0,
 	'the demuxable set is mp4, webm and mov only');
-like($js, qr/if \(full_play\) \{ musicVideoMseStop\(\); return; \}/,
-	'Compatibility keeps the browser for a whole-playable file');
+like($js, qr/if \(full_play && !fx_on\) \{ musicVideoMseStop\(\); return; \}/,
+	'Compatibility keeps the browser for a whole-playable file unless a pedal is on');
 like($js, qr/m\.primary = true;/, 'an engine-audio file makes the overlay primary');
-like($js, qr/if \(browser_av\) \{ m\.primary = false; musicVideoMseRequestStart\(\); return; \}/,
-	'HEVC keeps a muted overlay with #video sound');
+like($js, qr/if \(browser_av \|\| fx_on\) \{ m\.primary = false; musicVideoMseRequestStart\(\); return; \}/,
+	'a pedal or HEVC keeps a muted overlay with #video sound');
 like($js, qr/if \(full_play \|\| browser_av\) \{ m\.primary = false; musicVideoMseRequestStart\(\); return; \}/,
 	'Engine keeps the browser sound where it can play the file');
 
@@ -102,8 +102,13 @@ ok(index($js, 'if (m.primary && music_video_want_play) {') >= 0,
 	'the primary anchor starts from the play intent');
 ok(index($js, "var blank = !!(v && v.getAttribute && !v.getAttribute('src')") >= 0,
 	'the hello knows a blank parked element');
-ok(index($js, 'tree.sound.start_at) || 0') >= 0,
-	'and sends the requested start when the element is blank');
+like($js, qr/var requested = \(tree && tree\.sound && tree\.sound\.start_at != null\)/,
+	'the hello reads the requested start');
+like($js, qr/if \(at <= 0\.5 && requested != null && requested > 0\.5\) \{ at = requested; \}/,
+	'and uses it until the element can answer for itself');
+like($js, qr/function musicVideoFxActive\(\)/, 'a helper answers whether any pedal is on');
+like($js, qr/var fx_on = \(typeof musicVideoFxActive == 'function'\) && musicVideoFxActive\(\);/,
+	'the probe reads it');
 
 # --- the transport ----------------------------------------------------------
 like($js, qr/var el = \(typeof musicVideoClockEl == 'function'\) \? \(musicVideoClockEl\(\) \|\| tree\.sound\) : tree\.sound;/,

@@ -3702,23 +3702,31 @@ function playerCacheSaver(type, force) {
 		}
 		var unlocked = 0;
 		if ($('#music').attr('unlock')) { unlocked = 1; }
-		// A media element that has not read its metadata yet reports 0:00 for a
-		// position it was only asked to start at. Writing that zero would forget
-		// the place the person left off: a paused restore is loaded but never
-		// played, so no playing beat ever corrects it and the next open starts the
-		// track (or the one before it) from the beginning. Keep the position that
-		// was asked for until the element can answer for itself.
-		var at = tree.sound.currentTime;
-		if (tree.sound.readyState < 1) {
+		// The clock that owns the picture: the engine overlay in primary mode,
+		// else the element. A parked #video is blank and always reports 0, which
+		// is how an engine-primary reload used to forget its place.
+		var clock_el = (typeof musicVideoClockEl == 'function') ? (musicVideoClockEl() || tree.sound) : tree.sound;
+		var primary = !!(clock_el && clock_el !== tree.sound
+			&& typeof music_video_mse != 'undefined' && music_video_mse.primary);
+		var at = clock_el ? clock_el.currentTime : tree.sound.currentTime;
+		if (!primary && tree.sound.readyState < 1) {
 			if (tree.sound.start_at == null) { tree.sound.start_at = at; }
 			at = tree.sound.start_at;
 		}
-		else { tree.sound.start_at = null; }
+		else if (!primary) { tree.sound.start_at = null; }
+		else if (!(at > 0) && tree.sound.start_at != null) {
+			// The overlay exists but has not started yet; keep the requested
+			// restore time instead of writing the unstarted zero.
+			at = tree.sound.start_at;
+		}
+		var duration = (clock_el && isFinite(clock_el.duration)) ? clock_el.duration
+			: ((tree.sound.duration && isFinite(tree.sound.duration)) ? tree.sound.duration : 0);
+		var state = primary ? (music_video_want_play ? 1 : 0) : tree.sound.state;
 		var current_entry = (typeof musicCurrentEntry == 'function') ? musicCurrentEntry() : null;
 		var playerData = { 
 			key: tree.current_track, 
 			'currentTime': at, 
-			duration: (tree.sound.duration || 0),
+			duration: duration,
 			file: playerCacheFile(), 
 			// the track's own label, so a controller names it as this window does;
 			// a bare file would otherwise show its whole name
@@ -3727,7 +3735,7 @@ function playerCacheSaver(type, force) {
 			remote_uuid: current_entry ? (current_entry.remote_uuid || '') : '',
 			volume: musicVolumeLevel(), 
 			muted: music_muted, 
-			state: tree.sound.state, 
+			state: state, 
 			theatre_mode: $('#video').attr('theatre_mode'), 
 			// the person's full-screen choice, carried across a reload; see
 			// musicFullscreenIntent. The live element is not the answer here: a
@@ -7326,6 +7334,24 @@ function musicVideoEnhanceInserts() {
 	return ins;
 }
 
+// True when any video pedal, or the enhancement preset, is on.
+//
+// Compatibility leaves the engine off for a file the browser plays whole, so a
+// pedal would look like it did nothing there. A file with effects on is sent
+// through the engine's muted picture while #video keeps the sound; with every
+// pedal off the browser path is untouched.
+function musicVideoFxActive() {
+	if (music_video.preset && music_video.preset != 'off') { return true; }
+	if ((music_video.sharpen || 0) > 0) { return true; }
+	var fx = music_video.fx;
+	if (!fx || !fx.enabled) { return false; }
+	for (var name in fx.enabled) {
+		if (!Object.prototype.hasOwnProperty.call(fx.enabled, name)) { continue; }
+		if (fx.enabled[name]) { return true; }
+	}
+	return false;
+}
+
 // The plan extras the route merges into the engine plan. Only an enabled op is
 // emitted, and both stages are always named so an empty rack clears the old
 // chain on a live replan. Inserts run green screen first (key on the raw green
@@ -7465,9 +7491,19 @@ function musicVideoFxPaint() {
 // then to the same second (start_at). Only this machine's picture replans; a
 // remote program is unchanged. Nothing happens on the browser path.
 function musicVideoEngineReplan() {
-	if (typeof music_video_mse == 'undefined' || !music_video_mse.active
+	if (typeof music_video_mse == 'undefined'
 		|| !tree || !tree.songs || !tree.songs[0] || tree.songs[0].type != 'video') { return; }
 	var m = music_video_mse;
+	// A pedal switched on while the browser still owns the picture has no run to
+	// re-plan: start the engine here, at the same second, so the pedal is real.
+	if (!m.active && (typeof musicVideoFxActive == 'function') && musicVideoFxActive()) {
+		var at = 0;
+		try { at = (musicVideoClockEl() || {}).currentTime || 0; } catch (e) {}
+		if (at) { tree.sound.start_at = at; }
+		musicVideoMseStart();
+		return;
+	}
+	if (!m.active) { return; }
 	var ws = m.ws;
 	// A started run on an open socket can take the change in place.
 	if (m.started && ws && ws.readyState == 1) {
@@ -8799,6 +8835,11 @@ function musicVideoMseMessage(raw) {
 		var audio_ok = !!(v && v.canPlayType && d.audio_mime && v.canPlayType(d.audio_mime) !== '');
 		var demuxable = /^(?:mp4|webm|mov)$/i.test(String(d.container || ''));
 		var browser_av = !full_play && demuxable && audio_ok;
+		// A pedalboard that is on forces the engine even in Compatibility: a
+		// playable file would otherwise keep the browser picture and the pedals
+		// would appear to do nothing. #video keeps its sound; the engine draws a
+		// muted overlay, the same shape as the browser_av row.
+		var fx_on = (typeof musicVideoFxActive == 'function') && musicVideoFxActive();
 		if (mode == 'engine') {
 			// Engine always draws the picture; it keeps the browser's sound when the
 			// browser can play the file whole or at least demux it and play its audio.
@@ -8810,8 +8851,8 @@ function musicVideoMseMessage(raw) {
 		// Compatibility (the default): the browser keeps a file it plays whole; the
 		// engine supplies a muted picture beside the browser's sound, or the whole
 		// media (engine sound and picture) for anything else.
-		if (full_play) { musicVideoMseStop(); return; }
-		if (browser_av) { m.primary = false; musicVideoMseRequestStart(); return; }
+		if (full_play && !fx_on) { musicVideoMseStop(); return; }
+		if (browser_av || fx_on) { m.primary = false; musicVideoMseRequestStart(); return; }
 		m.primary = true;
 		musicVideoMseStartRun();
 		return;
@@ -8892,15 +8933,28 @@ function musicVideoMseConnect() {
 		var blank = !!(v && v.getAttribute && !v.getAttribute('src')
 			&& (typeof musicEngineOnlyFile == 'function' ? musicEngineOnlyFile(song.file) : false)
 			&& (music_video.local_engine || 'compat') != 'browser');
-		var reconnect_at = (m.seek_target != null)
-			? m.seek_target
-			: (blank ? ((tree && tree.sound && tree.sound.start_at) || 0) : (clock.currentTime || 0));
+		var at = clock.currentTime || 0;
+		var requested = (tree && tree.sound && tree.sound.start_at != null) ? tree.sound.start_at : null;
+		// Before metadata the element reports 0 even when it was asked to restore
+		// at 12:00; use the requested start until it can answer for itself.
+		if (at <= 0.5 && requested != null && requested > 0.5) { at = requested; }
+		var reconnect_at = (m.seek_target != null) ? m.seek_target : at;
+		var playing;
+		if (blank) {
+			playing = music_video_want_play ? 1 : 0;
+		}
+		else if ((clock.readyState || 0) < 1) {
+			// Before metadata the element may not have started; a restore sets the
+			// play intent, but an element already playing still answers for itself.
+			playing = (!clock.paused && !clock.ended) ? 1 : (music_video_want_play ? 1 : 0);
+		}
+		else { playing = (clock.paused || clock.ended) ? 0 : 1; }
 		try {
 			var hello = {
 				type: 'hello',
 				file: String(song.file || ''),
 				time: reconnect_at,
-				playing: blank ? (music_video_want_play ? 1 : 0) : ((clock.paused || clock.ended) ? 0 : 1),
+				playing: playing,
 				rate: (clock.playbackRate || 1),
 				width: v.videoWidth || 0,
 				height: v.videoHeight || 0,

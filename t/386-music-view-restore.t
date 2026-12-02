@@ -33,6 +33,13 @@ like($saver // '', qr/\bview: \(musicViewOf\(\) \|\| musicViewLast\)/,
 	'the player cache carries the list view beside the resizes');
 like($saver // '', qr/if \(musicUnlocked\(\)\) \{/,
 	'and the unlocked window still refuses the write');
+like($saver // '', qr/var clock_el = \(typeof musicVideoClockEl == 'function'\)/,
+	'the cache reads the clock that owns the picture');
+like($saver // '', qr/var primary = !!\(clock_el && clock_el !== tree\.sound/,
+	'so an engine-primary reload saves the overlay position');
+like($saver // '', qr/else if \(!\(at > 0\) && tree\.sound\.start_at != null\)/,
+	'and keeps the requested start before the overlay begins');
+like($saver // '', qr/state: state,/, 'the play intent follows the overlay in primary');
 
 # The view is tied to the queue it was taken from, not just its offset.
 like($view_of // '', qr/getElementById\('music_queue_data'\)/,

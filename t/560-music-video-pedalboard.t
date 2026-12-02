@@ -148,6 +148,8 @@ like($js, qr/'video_fx_pedal_foot'/, 'a new card draws the foot');
 
 # --- the picture and sound stay on one clock --------------------------------
 like($js, qr/function musicVideoEngineReplan\(\)[\s\S]*?musicVideoMseControl\('replan'/, 'a live pedal change replans in place, never restarts the audio or decoder');
+like($js, qr/if \(!m\.active && \(typeof musicVideoFxActive == 'function'\) && musicVideoFxActive\(\)\)/, 'a pedal switched on while the browser owns the picture starts the engine');
+like($js, qr/function musicVideoFxActive\(\)[\s\S]*?music_video\.preset[\s\S]*?fx\.enabled/, 'the active test covers the enhancement preset and every pedal');
 my ($plan_body) = $js =~ /(function musicVideoFxPlan\(\).*?function musicVideoFxRead\()/s;
 ok(defined $plan_body, 'the plan builder is a self-contained function');
 unlike($plan_body || '', qr/currentTime|playbackRate|start_at/, 'the plan builder never moves the audio clock');
