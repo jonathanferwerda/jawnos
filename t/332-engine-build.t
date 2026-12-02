@@ -185,31 +185,6 @@ SH
 	return $path;
 }
 
-# A scratch copy of the real crate, never the checkout's own target/.
-sub copy_tree {
-	my ( $from, $to ) = @_;
-	make_path($to);
-	opendir( my $dh, $from ) or die "$from: $!";
-	my @names = sort grep { $_ ne '.' && $_ ne '..' && $_ ne 'target' } readdir $dh;
-	closedir $dh;
-	foreach my $name (@names) {
-		my $src = "$from/$name";
-		my $dst = "$to/$name";
-		if ( -d $src ) { copy_tree( $src, $dst ); next }
-		next unless -f $src;
-		copy( $src, $dst ) or die "$src: $!";
-	}
-	return 1;
-}
-
-sub cargo_available {
-	my $pid = open( my $fh, '-|', 'cargo', '--version' );
-	return 0 unless $pid;
-	<$fh>;
-	close $fh;
-	return $? == 0 ? 1 : 0;
-}
-
 # --- --check, both ways ------------------------------------------------------
 {
 	my $dir = fixture();
@@ -359,43 +334,6 @@ sub cargo_available {
 	is( $status, 0, '--if-stale builds after an engine source changes' ) or diag( $stdout . $stderr );
 	like( $stdout, qr/^built: /m, 'and reports the new build' );
 	isnt( ( stat $out )[1], $first, 'and stages a new binary' );
-}
-
-# --- the real crate builds, stages and runs ---------------------------------
-SKIP: {
-	skip 'no cargo toolchain on this machine', 7 unless cargo_available();
-
-	my $dir  = fixture();
-	my $ware = tempdir( CLEANUP => 1 );
-	copy_tree( "$root/engine", "$dir/engine" );
-	local $ENV{'CARGO_TARGET_DIR'} = $ware;
-
-	my ( $status, $out, $err ) = run_in($dir);
-	is( $status, 0, 'the engine builds' ) or diag( $out . $err );
-	ok( -x "$dir/perl/audio/jawn-audio", 'and the binary is staged executable' );
-	like( $out, qr/^built: /m, 'and the script says where' );
-
-	my $bin = "$dir/perl/audio/jawn-audio";
-	my ( $ran, $text, $prose ) = capture(
-		$bin, '--run', '--seconds', '0.1', '--rate', '48000', '--frames', '64',
-		'--tone', '440', '--json'
-	);
-	is( $ran, 0, 'the null device runs' ) or diag($prose);
-	like( $text, qr/"device":"null"/, 'and names the null device' );
-	like( $text, qr/"blocks":75/, 'and counts its blocks' );
-
-	# The crate's own tests are the only guard on the graph and the header, so
-	# the suite runs them too rather than trusting a manual `cargo test`. The
-	# app voices (synth, drums) are workspace members and their tests run here
-	# too, so a DSP crate is never a file the suite skips.
-	# One test thread: the CLI tests spawn the binary and measure timing, and
-	# under the suite's own load even four let them starve each other. The
-	# serial crate run is slower but deterministic; a real failure still fails.
-	my ( $tcode, $ttext, $terr ) = capture(
-		'cargo', 'test', '--offline', '--workspace', '--manifest-path',
-		"$dir/engine/Cargo.toml", '--', '--test-threads=1'
-	);
-	is( $tcode, 0, q{the crate's own tests pass} ) or diag( $ttext . $terr );
 }
 
 # --- a requested sherpa is staged with its libraries, or fails loudly -------

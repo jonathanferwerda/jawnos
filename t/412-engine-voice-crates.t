@@ -27,6 +27,9 @@ my $machine    = read_file("$root/engine/crates/jawn-drums/src/machine.rs");
 my $pattern    = read_file("$root/engine/crates/jawn-drums/src/pattern.rs");
 my $player     = read_file("$root/engine/crates/jawn-drums/src/player.rs");
 my $build_test = read_file("$root/t/332-engine-build.t");
+# The real crate build lives in its own part since t/332 was split so the
+# static checks run beside it; the workspace invocation is what this pins.
+my $build_real = read_file("$root/t/332-engine-build-real-crate.t");
 my $roadmap    = read_file("$root/docs/studio-audio-roadmap.md");
 
 ok( length $workspace,  'the engine manifest is found' );
@@ -40,7 +43,7 @@ like( $workspace, qr/^jawn-synth\s*=\s*\{\s*path\s*=\s*"crates\/jawn-synth"\s*\}
 	'the engine links the synth crate' );
 like( $workspace, qr/^jawn-drums\s*=\s*\{\s*path\s*=\s*"crates\/jawn-drums"\s*\}/m,
 	'and the drums crate' );
-like( $build_test, qr/'--workspace'/, 'the suite runs every member crate\'s tests, not just the binary\'s' );
+like( $build_test . $build_real, qr/'--workspace'/, 'the suite runs every member crate\'s tests, not just the binary\'s' );
 
 # --- pure Rust, no dependencies ---------------------------------------------
 like( $synth_toml, qr/^name\s*=\s*"jawn-synth"/m, 'the synth crate is named for the engine' );
