@@ -1382,10 +1382,14 @@ sub action_9307 {
 	my $room = &jg_room_slug('remote-' . substr(&subs::random_string_creator(12), 0, 12) . '-' . time);
 	my $made = &jg_room_register($c, $handle, $room,
 		name => 'Remote screen', policy => 'invite', max => 2, expires => $until);
+	&subs::log_writer('remote access generate: room register failed: ' . $switch_error->($made, 'unknown'))
+		if $made->{'error'};
 	return $c->render(json => { ok => 0, error => $switch_error->($made, 'the switch did not register the room') })
 		if $made->{'error'};
 	my $pass = &jg_room_pass($c, $handle, $room,
 		uses => 1, expires => $pass_until, meta => { purpose => 'remote-access' });
+	&subs::log_writer('remote access generate: pass mint failed: ' . $switch_error->($pass, 'unknown'))
+		if $pass->{'error'};
 	return $c->render(json => { ok => 0, error => $switch_error->($pass, 'the switch did not mint a pass') })
 		if $pass->{'error'};
 	my $pass_token = $pass->{'ticket'} || $pass->{'pass'} || $pass->{'grant'} || '';
@@ -1404,6 +1408,8 @@ sub action_9307 {
 		expires => $pass_until,
 		label => $label,
 	);
+	&subs::log_writer('remote access generate: code register failed: ' . $switch_error->($registered, 'unknown'))
+		if $registered->{'error'};
 	return $c->render(json => { ok => 0, error => $switch_error->($registered, 'the switch did not register the code') })
 		if $registered->{'error'};
 

@@ -59,6 +59,13 @@ like($generate, qr/jti => \$pass_jti/, 'the revoke row keeps the switch jti behi
 like($generate, qr/url => 'https:\/\/thejunderground\.com'/, 'generate names the customer site');
 like($generate, qr/revoke_id => \$revoke_id/, 'generate returns the revoke id');
 like($generate, qr/ok => 0, error => \$switch_error->\(\$registered/, 'a failed switch call is not success');
+like($generate, qr/log_writer\('remote access generate: room register failed: ' \. \$switch_error->\(\$made/,
+	'generate logs a failed room register with its switch code');
+like($generate, qr/log_writer\('remote access generate: pass mint failed: ' \. \$switch_error->\(\$pass/,
+	'generate logs a failed pass mint with its switch code');
+like($generate, qr/log_writer\('remote access generate: code register failed: ' \. \$switch_error->\(\$registered/,
+	'generate logs a failed code register with its switch code');
+unlike($generate, qr/log_writer\([^)]*\$pass_token/, 'generate never logs the pass token');
 
 like($pending, qr/context => 'remote_access'/, 'pending reads the local remote_access rows');
 like($pending, qr/jg_remote_pending/, 'pending reads the switch waiting list');
@@ -96,7 +103,30 @@ like($register, qr/1\);/, 'register signs the call');
 like($sw_pending, qr{/v1/houses/\$h/remote/requests}, 'pending reads the requests route');
 like($sw_confirm, qr{remote/requests/\$code/confirm}, 'confirm posts to the request confirm route');
 like($sw_confirm, qr/'', 1\)/, 'confirm signs an empty-body call');
-unlike($jg, qr/log_writer.*pass|pass.*log_writer/s, 'the switch client never logs the pass');
+
+# The switch's error atom (bad_signature, ...) lives only in the answer, so
+# jg_call names it on the way out - one line, deduped, never the body or a
+# credential. The live switch is not available, so this pins the source shape.
+my $call = action_body($jg, 'jg_call');
+my $log_fail = action_body($jg, 'jg_log_failure');
+like($jg, qr/sub jg_log_failure/, 'the switch client has a failure logger');
+like($call, qr/&jg_log_failure\(\$method, \$path, \$http, \$decoded->\{'error'\}, \$ts, \$nonce\)/,
+	'jg_call names the failed call with its method, path, http and signing facts');
+like($call, qr/if \$http >= 400 \|\| \$decoded->\{'error'\}/s,
+	'jg_call logs an HTTP error or a decoded error');
+like($log_fail, qr/switch call failed: \$method \$path http=\$http error=\$code/,
+	'the failure line carries method, path, http and the error code');
+like($log_fail, qr/ref \$error eq 'HASH' \? \(\$error->\{'code'\} \/\/ ''\)/,
+	'the error code is normalised from a hashref');
+like($log_fail, qr/\$line \.= " ts=\$ts nonce=\$nonce" if defined \$ts && defined \$nonce/,
+	'a signed call adds its timestamp and nonce, an unsigned read omits them');
+like($jg, qr/our %jg_failure_logged/, 'the failure log dedupes through a package hash');
+like($log_fail, qr/\$jg_failure_logged\{\$key\}\+\+/, 'only the first of an identical failure is logged');
+like($log_fail, qr/&subs::log_writer\(\$line\)/, 'the switch client logs through subs::log_writer');
+unlike($log_fail, qr/\$body|\$pass|\$token|\$grant|\$priv/,
+	'the failure log never interpolates the body or a credential');
+unlike($jg, qr/(?:log_writer|jg_log_failure|switch call failed)[^\n]*(?:\$pass|\$token|\$grant|\$priv)/,
+	'the switch client never logs the pass or a credential');
 
 # ----------------------------------------------------------------- template
 my $wrapper = template_source('appointment_wrapper');

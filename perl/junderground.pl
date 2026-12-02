@@ -86,11 +86,32 @@ sub jg_key {
 	return (defined $key && length $key == 32) ? $key : undef;
 }
 
+# The switch names a failure (bad_signature, ...) only in its answer, so without
+# a line here the code vanishes and the caller can only say "denied". One line
+# per distinct failure per process: jg_remote_pending polls every 6s and the
+# deployed switch 404s it, so repeats are suppressed until a restart - which is
+# exactly the fresh first line a transient needs. The body, the pass, the grant
+# and the key are never logged.
+our %jg_failure_logged;
+
+sub jg_log_failure {
+	my ($method, $path, $http, $error, $ts, $nonce) = @_;
+	my $code = ref $error eq 'HASH' ? ($error->{'code'} // '') : ($error // '');
+	$code = 'http ' . $http unless length $code;
+	my $key = join(' ', $method, $path, $http, $code);
+	return if $jg_failure_logged{$key}++;
+	my $line = "switch call failed: $method $path http=$http error=$code";
+	$line .= " ts=$ts nonce=$nonce" if defined $ts && defined $nonce;
+	eval { &subs::log_writer($line); 1 };
+	return;
+}
+
 sub jg_call {
 	my ($c, $method, $path, $body, $auth) = @_;
 	my $base = &jg_url();
 	return { error => 'no junderground url' } unless length $base;
 
+	my ($ts, $nonce);
 	my %headers = ('content-type' => 'application/json');
 	if ($auth) {
 		my $priv = &jg_key($c);
@@ -99,8 +120,8 @@ sub jg_call {
 		my $handle = &jg_handle($crest);
 		return { error => 'no house handle' } unless length $handle;
 
-		my $ts = time;
-		my $nonce = &jg_nonce();
+		$ts = time;
+		$nonce = &jg_nonce();
 		my $msg = join("\n", $method, $path, sha256_hex($body // ''), $ts, $nonce);
 		my $key = Crypt::PK::Ed25519->new;
 		$key->import_key_raw($priv, 'private');
@@ -121,11 +142,14 @@ sub jg_call {
 	# A connection that never completed carries no response: the switch did not
 	# answer, which is an error for the caller, not a crash here.
 	return { error => 'the switch did not answer', http => 0 } unless $res;
+	my $http = $res->code;
 	my $decoded = eval { decode_json($res->body) } || {};
-	$decoded->{'http'} = $res->code;
-	if ($res->code >= 400 && !$decoded->{'error'}) {
-		$decoded->{'error'} = 'http ' . $res->code;
+	$decoded->{'http'} = $http;
+	if ($http >= 400 && !$decoded->{'error'}) {
+		$decoded->{'error'} = 'http ' . $http;
 	}
+	&jg_log_failure($method, $path, $http, $decoded->{'error'}, $ts, $nonce)
+		if $http >= 400 || $decoded->{'error'};
 	return $decoded;
 }
 
