@@ -36,6 +36,39 @@ var STUDIO_VIDEO_FX_MODES = ['fit', 'fill', 'stretch'];
 var STUDIO_VIDEO_FX_DIRECTIONS = ['left', 'right', 'up', 'down'];
 var STUDIO_VIDEO_FX_BROWSER_STATUS = 'The browser is showing a colour and geometry approximation; the video engine draws the full effect';
 
+// The default chain is also the order the plan has always emitted: the key and
+// grade first, the enhancement remaster just after the grade (the LUT emitter
+// fires it), then the optics, stylize, spatial and time pedals, and finally the
+// geometry ops. Dragging a card reorders the same list; the plan follows it.
+var STUDIO_VIDEO_FX_ORDER = [
+	'crop', 'scale', 'rotate',
+	'greenscreen', 'lift_gamma_gain', 'duotone', 'lut', 'bloom',
+	'lens_distortion', 'chromatic_aberration', 'gaussian_blur', 'kawase_blur',
+	'motion_blur', 'zoom_blur', 'unsharp', 'film_grain', 'glitch', 'crt',
+	'pixelate', 'halftone', 'transform', 'perspective', 'shape_mask', 'trails',
+	'cartoon', 'brightness', 'contrast', 'blackwhite', 'sepia', 'colourize'
+];
+
+// Keep every known name exactly once. An order from another build, or one that
+// is missing a pedal, still yields a complete chain: unknown names are dropped
+// and the missing pedals join at the end, so nothing silently leaves the plan.
+function studioVideoFxNormalizeOrder(order) {
+	var out = [];
+	var seen = {};
+	var list = (order && order.length) ? order : [];
+	for (var i = 0; i < list.length; i++) {
+		var name = String(list[i] || '');
+		if (STUDIO_VIDEO_FX_ORDER.indexOf(name) >= 0 && !seen[name]) {
+			seen[name] = true;
+			out.push(name);
+		}
+	}
+	for (var j = 0; j < STUDIO_VIDEO_FX_ORDER.length; j++) {
+		if (!seen[STUDIO_VIDEO_FX_ORDER[j]]) { out.push(STUDIO_VIDEO_FX_ORDER[j]); }
+	}
+	return out;
+}
+
 var studioVideoFxBuilt = false;
 var studioVideoFxLastStatus = '';
 var studioVideoFxState = {
@@ -50,7 +83,8 @@ var studioVideoFxState = {
 		film_grain: false, glitch: false, crt: false, pixelate: false, halftone: false,
 		transform: false, shape_mask: false, trails: false,
 		perspective: false, speed: false
-	}
+	},
+	order: studioVideoFxNormalizeOrder()
 };
 
 function studioVideoFxText(text) {
@@ -154,6 +188,25 @@ function studioVideoFxReadValue(name, control) {
 	if (input) { return input.value; }
 	var row = (studioVideoFxState.values && studioVideoFxState.values[name]) || {};
 	return row[control];
+}
+
+// The chain's on-screen order is the order the person dragged; the plan uses
+// it. Without a built chain (a sandbox, or before the first build) the stored
+// order stands, so the default rack keeps the documented plan order.
+function studioVideoFxReadOrder() {
+	var chain = studioVideoFxElement('studio_video_fx_chain');
+	var names = [];
+	if (chain && chain.children) {
+		for (var i = 0; i < chain.children.length; i++) {
+			var node = chain.children[i];
+			if (!node) { continue; }
+			var name = null;
+			if (node.getAttribute) { name = node.getAttribute('data-fx-pedal'); }
+			else if (node.attributes) { name = node.attributes['data-fx-pedal']; }
+			if (name) { names.push(String(name)); }
+		}
+	}
+	return studioVideoFxNormalizeOrder(names.length ? names : studioVideoFxState.order);
 }
 
 function studioVideoFxReadState() {
@@ -341,6 +394,7 @@ function studioVideoFxReadState() {
 		preset: studioVideoFxChoice(studioVideoFxReadValue('enhance', 'preset'), ['off', 'clean', 'hd', 'cinema'], 'off'),
 		sharpen: studioVideoFxNumber(studioVideoFxReadValue('enhance', 'sharpen'), 0, 0, 100)
 	};
+	state.order = studioVideoFxReadOrder();
 	return state;
 }
 
@@ -371,91 +425,101 @@ function studioVideoEnhanceInserts(enhance) {
 	return ins;
 }
 
-// Only the stages with an enabled op; an empty stage is omitted entirely, so
-// the default controls keep the plan's identity. Inserts run green screen
-// first (key on the raw green before grading shifts it), then the preset's
-// remaster, then cartoon, brightness and contrast. Geometry follows.
+// Only the pedals with an enabled op; an empty stage is omitted entirely, so
+// the default controls keep the plan's identity. The chain's order is the
+// person's: the emitters are keyed by name and walked in state.order, so a
+// dragged card moves its wire op. Green screen stays wherever it is dropped,
+// and the enhancement remaster rides with the LUT (the grade boundary).
 function studioVideoFxBuildPlan(state) {
 	var source = state || studioVideoFxReadState();
 	var values = source.values || {};
 	var enabled = source.enabled || {};
+	var order = studioVideoFxNormalizeOrder(source.order || (studioVideoFxState && studioVideoFxState.order));
 
 	var inserts = [];
-	if (enabled.greenscreen) {
-		var fill = studioVideoFxHex(values.greenscreen.fill, [0, 0, 0]);
-		inserts.push({ name: 'chroma_key', bypass: 0, controls: {
-			hue: (values.greenscreen.key === 'blue') ? 240 : 120,
-			tolerance: values.greenscreen.tolerance,
-			softness: 10, min_sat: 20,
-			spill: values.greenscreen.spill || 0,
-			fill_r: fill[0], fill_g: fill[1], fill_b: fill[2]
-		} });
-	}
-	if (enabled.lift_gamma_gain) {
-		inserts.push({ name: 'lift_gamma_gain', bypass: 0, controls: {
-			lift: values.lift_gamma_gain.lift, gamma: values.lift_gamma_gain.gamma,
-			gain: values.lift_gamma_gain.gain,
-			temperature: values.lift_gamma_gain.temperature,
-			tint: values.lift_gamma_gain.tint
-		} });
-	}
-	if (enabled.duotone) {
-		var shadow = studioVideoFxHex(values.duotone.shadow, [32, 48, 96]);
-		var highlight = studioVideoFxHex(values.duotone.highlight, [240, 176, 112]);
-		inserts.push({ name: 'duotone', bypass: 0, controls: {
-			shadow_r: shadow[0], shadow_g: shadow[1], shadow_b: shadow[2],
-			highlight_r: highlight[0], highlight_g: highlight[1], highlight_b: highlight[2],
-			mix: values.duotone.mix
-		} });
-	}
-	if (enabled.lut) {
-		var lut = { name: 'lut', bypass: 0, controls: { preset: values.lut.preset, amount: values.lut.amount } };
-		// A `.cube`/`.3dl` path is optional: when the person names a file the
-		// engine reads it once and prefers it to the preset; a missing file
-		// falls back to the preset instead of failing the plan.
-		if (values.lut.file) { lut.file = values.lut.file; }
-		inserts.push(lut);
-	}
-	var enh = studioVideoEnhanceInserts(values.enhance);
-	for (var i = 0; i < enh.length; i++) { inserts.push(enh[i]); }
-	if (enabled.bloom) { inserts.push({ name: 'bloom', bypass: 0, controls: { threshold: values.bloom.threshold, radius: values.bloom.radius, amount: values.bloom.amount, tint: values.bloom.tint } }); }
-	if (enabled.lens_distortion) { inserts.push({ name: 'lens_distortion', bypass: 0, controls: { amount: values.lens_distortion.amount } }); }
-	if (enabled.chromatic_aberration) { inserts.push({ name: 'chromatic_aberration', bypass: 0, controls: { amount: values.chromatic_aberration.amount } }); }
-	if (enabled.gaussian_blur) { inserts.push({ name: 'gaussian_blur', bypass: 0, controls: { radius: values.gaussian_blur.radius } }); }
-	if (enabled.kawase_blur) { inserts.push({ name: 'kawase_blur', bypass: 0, controls: { radius: values.kawase_blur.radius } }); }
-	if (enabled.motion_blur) { inserts.push({ name: 'motion_blur', bypass: 0, controls: { angle: values.motion_blur.angle, distance: values.motion_blur.distance } }); }
-	if (enabled.zoom_blur) { inserts.push({ name: 'zoom_blur', bypass: 0, controls: { amount: values.zoom_blur.amount, cx: values.zoom_blur.cx, cy: values.zoom_blur.cy } }); }
-	if (enabled.unsharp) { inserts.push({ name: 'unsharp', bypass: 0, controls: { amount: values.unsharp.amount, radius: values.unsharp.radius } }); }
-	if (enabled.film_grain) { inserts.push({ name: 'film_grain', bypass: 0, controls: { amount: values.film_grain.amount, size: values.film_grain.size } }); }
-	if (enabled.glitch) { inserts.push({ name: 'glitch', bypass: 0, controls: { amount: values.glitch.amount, block: values.glitch.block } }); }
-	if (enabled.crt) { inserts.push({ name: 'crt', bypass: 0, controls: { curvature: values.crt.curvature, scanlines: values.crt.scanlines, mask: values.crt.mask, jitter: values.crt.jitter } }); }
-	if (enabled.pixelate) { inserts.push({ name: 'pixelate', bypass: 0, controls: { size: values.pixelate.size } }); }
-	if (enabled.halftone) { inserts.push({ name: 'halftone', bypass: 0, controls: { size: values.halftone.size, mix: values.halftone.mix } }); }
-	if (enabled.transform) { inserts.push({ name: 'transform', bypass: 0, controls: { x: values.transform.x, y: values.transform.y, zoom: values.transform.zoom, rotate: values.transform.rotate, anchor_x: values.transform.anchor_x, anchor_y: values.transform.anchor_y } }); }
-	if (enabled.perspective) { inserts.push({ name: 'perspective', bypass: 0, controls: { tl_x: values.perspective.tl_x, tl_y: values.perspective.tl_y, tr_x: values.perspective.tr_x, tr_y: values.perspective.tr_y, bl_x: values.perspective.bl_x, bl_y: values.perspective.bl_y, br_x: values.perspective.br_x, br_y: values.perspective.br_y } }); }
-	if (enabled.shape_mask) { inserts.push({ name: 'shape_mask', bypass: 0, controls: { shape: values.shape_mask.shape, x: values.shape_mask.x, y: values.shape_mask.y, width: values.shape_mask.width, height: values.shape_mask.height, feather: values.shape_mask.feather, invert: values.shape_mask.invert } }); }
-	if (enabled.trails) { inserts.push({ name: 'trails', bypass: 0, controls: { count: values.trails.count, decay: values.trails.decay, mix: values.trails.mix } }); }
-	if (enabled.cartoon) { inserts.push({ name: 'cartoon', bypass: 0, controls: { levels: values.cartoon.levels, edge: values.cartoon.edge, threshold: values.cartoon.threshold } }); }
-	if (enabled.brightness) { inserts.push({ name: 'brightness', bypass: 0, controls: { level: values.brightness.level } }); }
-	if (enabled.contrast) { inserts.push({ name: 'contrast', bypass: 0, controls: { amount: values.contrast.amount, pivot: 128 } }); }
-	if (enabled.blackwhite) { inserts.push({ name: 'grayscale', bypass: 0, controls: {} }); }
-	if (enabled.sepia) { inserts.push({ name: 'sepia', bypass: 0, controls: { mix: values.sepia.mix } }); }
-	if (enabled.colourize) { inserts.push({ name: 'colourize', bypass: 0, controls: { strength: values.colourize.strength } }); }
-
 	var geometry = [];
-	if (enabled.crop) {
-		geometry.push({ name: 'crop', controls: {
-			x: values.crop.x, y: values.crop.y,
-			width: values.crop.width, height: values.crop.height
-		} });
+
+	function emitEnhance() {
+		var enh = studioVideoEnhanceInserts(values.enhance);
+		for (var e = 0; e < enh.length; e++) { inserts.push(enh[e]); }
 	}
-	if (enabled.scale) {
-		geometry.push({ name: 'scale', controls: {
-			width: values.scale.width, height: values.scale.height, mode: values.scale.mode
-		} });
-	}
-	if (enabled.rotate) {
-		geometry.push({ name: 'rotate', controls: { turns: values.rotate.turns } });
+
+	var emitters = {
+		greenscreen: function () {
+			if (!enabled.greenscreen) { return; }
+			var fill = studioVideoFxHex(values.greenscreen.fill, [0, 0, 0]);
+			inserts.push({ name: 'chroma_key', bypass: 0, controls: {
+				hue: (values.greenscreen.key === 'blue') ? 240 : 120,
+				tolerance: values.greenscreen.tolerance,
+				softness: 10, min_sat: 20,
+				spill: values.greenscreen.spill || 0,
+				fill_r: fill[0], fill_g: fill[1], fill_b: fill[2]
+			} });
+		},
+		lift_gamma_gain: function () {
+			if (!enabled.lift_gamma_gain) { return; }
+			inserts.push({ name: 'lift_gamma_gain', bypass: 0, controls: {
+				lift: values.lift_gamma_gain.lift, gamma: values.lift_gamma_gain.gamma,
+				gain: values.lift_gamma_gain.gain,
+				temperature: values.lift_gamma_gain.temperature,
+				tint: values.lift_gamma_gain.tint
+			} });
+		},
+		duotone: function () {
+			if (!enabled.duotone) { return; }
+			var shadow = studioVideoFxHex(values.duotone.shadow, [32, 48, 96]);
+			var highlight = studioVideoFxHex(values.duotone.highlight, [240, 176, 112]);
+			inserts.push({ name: 'duotone', bypass: 0, controls: {
+				shadow_r: shadow[0], shadow_g: shadow[1], shadow_b: shadow[2],
+				highlight_r: highlight[0], highlight_g: highlight[1], highlight_b: highlight[2],
+				mix: values.duotone.mix
+			} });
+		},
+		lut: function () {
+			if (enabled.lut) {
+				var lut = { name: 'lut', bypass: 0, controls: { preset: values.lut.preset, amount: values.lut.amount } };
+				// A `.cube`/`.3dl` path is optional: when the person names a file the
+				// engine reads it once and prefers it to the preset; a missing file
+				// falls back to the preset instead of failing the plan.
+				if (values.lut.file) { lut.file = values.lut.file; }
+				inserts.push(lut);
+			}
+			// The preset remaster sits with the grade, right after the LUT, as it
+			// always has; a reordered LUT carries it along rather than splitting the
+			// grade chain.
+			emitEnhance();
+		},
+		bloom: function () { if (enabled.bloom) { inserts.push({ name: 'bloom', bypass: 0, controls: { threshold: values.bloom.threshold, radius: values.bloom.radius, amount: values.bloom.amount, tint: values.bloom.tint } }); } },
+		lens_distortion: function () { if (enabled.lens_distortion) { inserts.push({ name: 'lens_distortion', bypass: 0, controls: { amount: values.lens_distortion.amount } }); } },
+		chromatic_aberration: function () { if (enabled.chromatic_aberration) { inserts.push({ name: 'chromatic_aberration', bypass: 0, controls: { amount: values.chromatic_aberration.amount } }); } },
+		gaussian_blur: function () { if (enabled.gaussian_blur) { inserts.push({ name: 'gaussian_blur', bypass: 0, controls: { radius: values.gaussian_blur.radius } }); } },
+		kawase_blur: function () { if (enabled.kawase_blur) { inserts.push({ name: 'kawase_blur', bypass: 0, controls: { radius: values.kawase_blur.radius } }); } },
+		motion_blur: function () { if (enabled.motion_blur) { inserts.push({ name: 'motion_blur', bypass: 0, controls: { angle: values.motion_blur.angle, distance: values.motion_blur.distance } }); } },
+		zoom_blur: function () { if (enabled.zoom_blur) { inserts.push({ name: 'zoom_blur', bypass: 0, controls: { amount: values.zoom_blur.amount, cx: values.zoom_blur.cx, cy: values.zoom_blur.cy } }); } },
+		unsharp: function () { if (enabled.unsharp) { inserts.push({ name: 'unsharp', bypass: 0, controls: { amount: values.unsharp.amount, radius: values.unsharp.radius } }); } },
+		film_grain: function () { if (enabled.film_grain) { inserts.push({ name: 'film_grain', bypass: 0, controls: { amount: values.film_grain.amount, size: values.film_grain.size } }); } },
+		glitch: function () { if (enabled.glitch) { inserts.push({ name: 'glitch', bypass: 0, controls: { amount: values.glitch.amount, block: values.glitch.block } }); } },
+		crt: function () { if (enabled.crt) { inserts.push({ name: 'crt', bypass: 0, controls: { curvature: values.crt.curvature, scanlines: values.crt.scanlines, mask: values.crt.mask, jitter: values.crt.jitter } }); } },
+		pixelate: function () { if (enabled.pixelate) { inserts.push({ name: 'pixelate', bypass: 0, controls: { size: values.pixelate.size } }); } },
+		halftone: function () { if (enabled.halftone) { inserts.push({ name: 'halftone', bypass: 0, controls: { size: values.halftone.size, mix: values.halftone.mix } }); } },
+		transform: function () { if (enabled.transform) { inserts.push({ name: 'transform', bypass: 0, controls: { x: values.transform.x, y: values.transform.y, zoom: values.transform.zoom, rotate: values.transform.rotate, anchor_x: values.transform.anchor_x, anchor_y: values.transform.anchor_y } }); } },
+		perspective: function () { if (enabled.perspective) { inserts.push({ name: 'perspective', bypass: 0, controls: { tl_x: values.perspective.tl_x, tl_y: values.perspective.tl_y, tr_x: values.perspective.tr_x, tr_y: values.perspective.tr_y, bl_x: values.perspective.bl_x, bl_y: values.perspective.bl_y, br_x: values.perspective.br_x, br_y: values.perspective.br_y } }); } },
+		shape_mask: function () { if (enabled.shape_mask) { inserts.push({ name: 'shape_mask', bypass: 0, controls: { shape: values.shape_mask.shape, x: values.shape_mask.x, y: values.shape_mask.y, width: values.shape_mask.width, height: values.shape_mask.height, feather: values.shape_mask.feather, invert: values.shape_mask.invert } }); } },
+		trails: function () { if (enabled.trails) { inserts.push({ name: 'trails', bypass: 0, controls: { count: values.trails.count, decay: values.trails.decay, mix: values.trails.mix } }); } },
+		cartoon: function () { if (enabled.cartoon) { inserts.push({ name: 'cartoon', bypass: 0, controls: { levels: values.cartoon.levels, edge: values.cartoon.edge, threshold: values.cartoon.threshold } }); } },
+		brightness: function () { if (enabled.brightness) { inserts.push({ name: 'brightness', bypass: 0, controls: { level: values.brightness.level } }); } },
+		contrast: function () { if (enabled.contrast) { inserts.push({ name: 'contrast', bypass: 0, controls: { amount: values.contrast.amount, pivot: 128 } }); } },
+		blackwhite: function () { if (enabled.blackwhite) { inserts.push({ name: 'grayscale', bypass: 0, controls: {} }); } },
+		sepia: function () { if (enabled.sepia) { inserts.push({ name: 'sepia', bypass: 0, controls: { mix: values.sepia.mix } }); } },
+		colourize: function () { if (enabled.colourize) { inserts.push({ name: 'colourize', bypass: 0, controls: { strength: values.colourize.strength } }); } },
+		crop: function () { if (enabled.crop) { geometry.push({ name: 'crop', controls: { x: values.crop.x, y: values.crop.y, width: values.crop.width, height: values.crop.height } }); } },
+		scale: function () { if (enabled.scale) { geometry.push({ name: 'scale', controls: { width: values.scale.width, height: values.scale.height, mode: values.scale.mode } }); } },
+		rotate: function () { if (enabled.rotate) { geometry.push({ name: 'rotate', controls: { turns: values.rotate.turns } }); } }
+	};
+
+	for (var i = 0; i < order.length; i++) {
+		var emit = emitters[order[i]];
+		if (emit) { emit(); }
 	}
 
 	var plan = {};
@@ -892,7 +956,7 @@ function studioVideoFxSpec() {
 	];
 }
 
-function studioVideoFxBuildOp(section, item) {
+function studioVideoFxBuildOp(section, item, reorderable) {
 	var gated = (item.toggle !== false);
 	var block = studioVideoFxNode('div', 'studio_video_fx_op video_fx_pedal' + (gated ? '' : ' video_fx_pedal_always'));
 	if (block.setAttribute) {
@@ -920,6 +984,17 @@ function studioVideoFxBuildOp(section, item) {
 		title.textContent = studioVideoFxText(item.label);
 		head.appendChild(title);
 	}
+	// The grip is the drag handle: the card's own face is built from controls,
+	// so the sortable needs one place that is always safe to grab.
+	if (reorderable) {
+		var grip = studioVideoFxNode('span', 'video_fx_pedal_grip');
+		grip.textContent = '⠿';
+		if (grip.setAttribute) {
+			grip.setAttribute('aria-hidden', 'true');
+			grip.setAttribute('hint', studioVideoFxText('Drag to reorder this pedal'));
+		}
+		head.appendChild(grip);
+	}
 	block.appendChild(head);
 
 	var inputs = [];
@@ -939,23 +1014,81 @@ function studioVideoFxBuildOp(section, item) {
 		block.appendChild(fields);
 	}
 
-	var foot = studioVideoFxNode('span', 'video_fx_pedal_foot');
-	if (foot.setAttribute) { foot.setAttribute('aria-hidden', 'true'); }
+	// A gated pedal's foot is the stomp switch: one button means the whole plate
+	// is the target and its on/off state cannot move it. An always-on pedal keeps
+	// an inert drawn plate.
+	var foot;
+	if (gated) {
+		foot = studioVideoFxNode('button', 'video_fx_pedal_foot video_fx_pedal_stomp');
+		foot.type = 'button';
+		if (foot.setAttribute) {
+			foot.setAttribute('aria-pressed', toggle.checked ? 'true' : 'false');
+			foot.setAttribute('hint', studioVideoFxText('Turn this video effect on or off'));
+		}
+	}
+	else {
+		foot = studioVideoFxNode('span', 'video_fx_pedal_foot');
+		if (foot.setAttribute) { foot.setAttribute('aria-hidden', 'true'); }
+	}
 	for (var s = 0; s < 4; s++) { foot.appendChild(studioVideoFxNode('span')); }
 	block.appendChild(foot);
 
 	if (gated) {
-		toggle.addEventListener('change', function () {
-			studioVideoFxState.enabled[item.name] = !!toggle.checked;
-			for (var j = 0; j < inputs.length; j++) { inputs[j].disabled = !toggle.checked; }
+		var setEnabled = function (on) {
+			toggle.checked = !!on;
+			studioVideoFxState.enabled[item.name] = !!on;
+			for (var j = 0; j < inputs.length; j++) { inputs[j].disabled = !on; }
+			if (foot.setAttribute) { foot.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+		};
+		// The checkbox updates the state only; the foot is the stomp that also
+		// tells the engine, so a press never applies twice.
+		toggle.addEventListener('change', function () { setEnabled(toggle.checked); });
+		foot.addEventListener('click', function (event) {
+			if (event && event.preventDefault) { event.preventDefault(); }
+			setEnabled(!toggle.checked);
+			if (typeof studioVideoFxApply === 'function') { studioVideoFxApply(); }
 		});
 	}
 
 	section.appendChild(block);
 }
 
+// Dragging a card writes the chain's new order to the state and re-applies the
+// rack, exactly as the Apply button does. The grip is the only handle, so the
+// knobs, selects, LED and stomp stay clickable.
+function studioVideoFxInitSortable() {
+	if (typeof $ !== 'function') { return; }
+	var chain = $('#studio_video_fx_chain');
+	if (!chain.length || typeof chain.sortable !== 'function' || chain.hasClass('ui-sortable')) { return; }
+	var dropped = false;
+	var settle = function () {
+		// Let sortable finish its own stop before applying, so the DOM order is
+		// final when it is read.
+		setTimeout(function () {
+			studioVideoFxState.order = studioVideoFxReadOrder();
+			studioVideoFxApply();
+		}, 0);
+	};
+	chain.sortable({
+		items: '> .video_fx_pedal',
+		handle: '.video_fx_pedal_grip',
+		tolerance: 'pointer',
+		placeholder: 'studio_rack_placeholder',
+		forcePlaceholderSize: true,
+		helper: 'clone',
+		appendTo: 'body',
+		zIndex: 90000,
+		cancel: 'input, select, button, .video_fx_pedal_foot, .video_fx_pedal_led',
+		cursor: 'var(--jawnos-cursor-grabbing, grabbing)',
+		update: function () { dropped = true; settle(); },
+		stop: function () { if (!dropped) { settle(); } dropped = false; }
+	});
+}
+
 // Build the rack once. The panel's container is empty markup; the values live in
-// the inputs, so they survive a source switch and no rerender is needed.
+// the inputs, so they survive a source switch and no rerender is needed. The
+// reorderable pedals share one chain; the always-on/non-insert pedals sit below
+// it in their own container.
 function studioVideoFxBuild() {
 	if (studioVideoFxBuilt) { return true; }
 	if (typeof document === 'undefined' || !document.getElementById) { return false; }
@@ -964,30 +1097,32 @@ function studioVideoFxBuild() {
 	studioVideoFxBuilt = true;
 	if (host.setAttribute) { host.setAttribute('aria-hidden', 'false'); }
 
-	var sections = {};
+	var chain = studioVideoFxNode('div', 'studio_video_fx_chain');
+	chain.id = 'studio_video_fx_chain';
+	host.appendChild(chain);
+
+	var extras = studioVideoFxNode('div', 'studio_video_fx_extras');
+	extras.id = 'studio_video_fx_extras';
+	var extrasHeading = studioVideoFxNode('div', 'studio_video_fx_heading');
+	extrasHeading.textContent = studioVideoFxText('Extras');
+	extrasHeading.style.fontWeight = 'bold';
+	extrasHeading.style.opacity = '.85';
+	extras.appendChild(extrasHeading);
+
 	var spec = studioVideoFxSpec();
-	for (var i = 0; i < spec.length; i++) {
-		var item = spec[i];
-		if (!sections[item.stage]) {
-			var section = studioVideoFxNode('div', 'studio_video_fx_section');
-			section.id = 'studio_video_fx_' + item.stage;
-			section.style.display = 'flex';
-			section.style.flexDirection = 'column';
-			section.style.gap = '2px';
-			var heading = studioVideoFxNode('div', 'studio_video_fx_heading');
-			var headings = {
-				geometry: 'Geometry', colour: 'Colour', optics: 'Optics', style: 'Stylize',
-				spatial: 'Spatial', time: 'Time', enhance: 'Enhance', switch: 'Switch'
-			};
-			heading.textContent = studioVideoFxText(headings[item.stage] || item.stage);
-			heading.style.fontWeight = 'bold';
-			heading.style.opacity = '.85';
-			section.appendChild(heading);
-			host.appendChild(section);
-			sections[item.stage] = section;
-		}
-		studioVideoFxBuildOp(sections[item.stage], item);
+	var byName = {};
+	for (var i = 0; i < spec.length; i++) { byName[spec[i].name] = spec[i]; }
+
+	var order = studioVideoFxNormalizeOrder(studioVideoFxState.order);
+	for (var o = 0; o < order.length; o++) {
+		if (byName[order[o]]) { studioVideoFxBuildOp(chain, byName[order[o]], true); }
 	}
+
+	var extraNames = ['enhance', 'wipe', 'speed'];
+	for (var e = 0; e < extraNames.length; e++) {
+		if (byName[extraNames[e]]) { studioVideoFxBuildOp(extras, byName[extraNames[e]], false); }
+	}
+	host.appendChild(extras);
 
 	var apply = studioVideoFxNode('button', 'studio_video_fx_apply hover');
 	apply.type = 'button';
@@ -999,6 +1134,8 @@ function studioVideoFxBuild() {
 		studioVideoFxApply();
 	});
 	host.appendChild(apply);
+
+	studioVideoFxInitSortable();
 	return true;
 }
 

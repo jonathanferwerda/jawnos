@@ -1043,8 +1043,18 @@ function studioPedalboardOpen(show) {
 	if (show) {
 		board.show();
 		studioPedalboardPlace();
+		// The board opens on the mode it is set to (Audio after every close); the
+		// video rack moves into its slot from the Video panel's home.
+		if (typeof studioBoardModeApply === 'function') {
+			studioBoardModeApply((typeof studioBoardMode !== 'undefined') ? studioBoardMode : 'audio');
+		}
 	}
-	else { board.hide(); }
+	else {
+		board.hide();
+		// Closing returns the video rack to the Video panel and the board to Audio,
+		// so the next open never starts half in Video mode.
+		if (typeof studioBoardModeApply === 'function') { studioBoardModeApply('audio'); }
+	}
 	if (show && typeof studioRackRender === 'function') { studioRackRender(studioPaletteChannel()); }
 	return show;
 }

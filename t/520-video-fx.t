@@ -37,8 +37,11 @@ like($fx, qr/getElementById\('studio_video_fx'\)/,
 like($fx, qr/studioVideoFxText\(/, 'dynamic labels go through jawnosT');
 
 # --- the ids the controls carry ----------------------------------------------
-like($fx, qr/id = 'studio_video_fx_' \+ item\.stage/,
-	'each stage gets an id');
+like($fx, qr/chain\.id = 'studio_video_fx_chain'/, 'the reorderable pedals share one chain container');
+like($fx, qr/extras\.id = 'studio_video_fx_extras'/, 'the always-on and non-insert pedals sit in extras');
+like($fx, qr/var STUDIO_VIDEO_FX_ORDER/, 'the default chain order is named');
+like($fx, qr/function studioVideoFxNormalizeOrder/, 'an order from elsewhere is normalised');
+like($fx, qr/order: studioVideoFxNormalizeOrder\(\)/, 'the state carries the chain order');
 like($fx, qr/'studio_video_fx_' \+ item\.name \+ '_enabled'/,
 	'each gated operation gets an enable toggle id');
 like($fx, qr/'studio_video_fx_' \+ item\.name \+ '_' \+ control\.key/,
@@ -77,8 +80,12 @@ like($fx, qr/if \(enabled\.sepia\) \{ inserts\.push\(\{ name: 'sepia', bypass: 0
 	'sepia emits its mix');
 like($fx, qr/if \(enabled\.colourize\) \{ inserts\.push\(\{ name: 'colourize', bypass: 0, controls: \{ strength: values\.colourize\.strength \} \}\); \}/,
 	'colourize emits its strength');
-like($fx, qr/if \(enabled\.contrast\)[^\n]*\n\tif \(enabled\.blackwhite\)[^\n]*\n\tif \(enabled\.sepia\)[^\n]*\n\tif \(enabled\.colourize\)[^\n]*\n\n\tvar geometry/,
-	'grayscale, sepia and colourize follow contrast and precede geometry');
+like($fx, qr/for \(var i = 0; i < order\.length; i\+\+\)[\s\S]*?emitters\[order\[i\]\]/,
+	'the plan walks the chain order through per-name emitters');
+like($fx, qr/lut: function \(\)[\s\S]*?emitEnhance\(\)/,
+	'the enhancement remaster rides with the LUT (the grade boundary)');
+like($fx, qr/studioVideoFxState\.order = studioVideoFxReadOrder\(\)/,
+	'a drag stores the DOM order');
 like($fx, qr/function studioVideoEnhanceInserts\(enhance\)/, 'the remaster chain is built');
 like($fx, qr/if \(p === 'clean'\) \{ cb\(-4, 2, 6\); contrast\(6\); sat\(4\); sharp\(sharpen \|\| 18\); \}/,
 	'Clean: gentle tone, contrast, colour, sharpen');
@@ -87,7 +94,7 @@ like($fx, qr/else if \(p === 'hd'\) \{ cb\(-8, 3, 10\); contrast\(10\); sat\(8\)
 like($fx, qr/else if \(p === 'cinema'\) \{ cb\(-12, 4, 14\); contrast\(14\); sat\(10\); sharp\(sharpen \|\| 24\); grain\(5\); vig\(12, 60\); \}/,
 	'Cinema: filmic blacks, grain and vignette');
 like($fx, qr/var factor = \(p === 'cinema'\) \? 0\.4 : \(p === 'hd' \? 0\.7 : 0\.6\);/, 'each preset weighted for sharpness');
-like($fx, qr/var enh = studioVideoEnhanceInserts\(values\.enhance\);/, 'the enhancement rides the insert list');
+like($fx, qr/function emitEnhance\(\)[\s\S]*?studioVideoEnhanceInserts\(values\.enhance\)/, 'the enhancement rides the insert list');
 
 # --- geometry, and no timeline ----------------------------------------------
 foreach my $name (qw(crop scale rotate)) {
@@ -109,6 +116,11 @@ like($fx, qr/'video_fx_pedal_led'/, 'a pedal has an LED');
 like($fx, qr/'video_fx_pedal_title'/, 'a pedal has a title');
 like($fx, qr/'video_fx_pedal_fields'/, 'the inputs live in the fields row');
 like($fx, qr/'video_fx_pedal_foot'/, 'a pedal has a drawn foot');
+like($fx, qr/'video_fx_pedal_foot video_fx_pedal_stomp'/, 'a gated pedal has a real stomp button');
+like($fx, qr/'video_fx_pedal_grip'/, 'a reorderable card has a drag grip');
+like($fx, qr/Drag to reorder this pedal/, 'the grip carries a translatable hint');
+like($fx, qr/items: '> \.video_fx_pedal'/, 'the chain is the sortable container');
+like($fx, qr/handle: '\.video_fx_pedal_grip'/, 'the grip is the only drag handle');
 like($fx, qr/item\.toggle !== false/, 'an ungated item (enhance, wipe edge) skips the checkbox');
 like($fx, qr/video_fx_pedal_always/, 'an always-on pedal (enhance, wipe edge) carries the lit class');
 like($fx, qr/if \(item\.controls && item\.controls\.length\) \{/, 'a control-less pedal skips the empty fields row');
@@ -150,6 +162,9 @@ like($style, qr/\.video_fx_pedal:has\(input\[type="checkbox"\]:checked\) \.video
 like($style, qr/\.video_fx_pedal_always \.video_fx_pedal_led\s*\{/, 'the always-on pedal LED is lit by CSS');
 like($style, qr/\.video_fx_pedal_fields input:not\(\[type="checkbox"\]\)[\s\S]*?box-shadow:\s*inset/, 'the fields row inputs read as inset pedal controls');
 like($style, qr/\.video_fx_pedal_foot\s*\{/, 'it draws the pedal foot');
+like($style, qr/\.video_fx_pedal_grip\s*\{/, 'it styles the drag grip');
+like($style, qr/\.video_fx_pedal_stomp\s*\{/, 'it resets the stomp button');
+like($style, qr/\.studio_video_fx_chain\s*,?[\s\S]*?flex-direction:\s*column/, 'the chain stacks its cards');
 
 # --- exercise the built controls under node ----------------------------------
 my $node = `command -v node 2>/dev/null`;
@@ -267,13 +282,22 @@ function findClass(node, cls) {
   return null;
 }
 
+function pedalNames(container) {
+  var names = [];
+  if (!container || !container.children) { return names; }
+  for (var i = 0; i < container.children.length; i++) {
+    var node = container.children[i];
+    if (node.attributes && node.attributes['data-fx-pedal']) { names.push(node.attributes['data-fx-pedal']); }
+  }
+  return names;
+}
+
 check('the rack builds into #studio_video_fx', function () {
   return sandbox.studioVideoFxBuild() === true && host.children.length > 0;
 });
 check('every control has its id', function () {
   var ids = [
-    'studio_video_fx_geometry', 'studio_video_fx_colour', 'studio_video_fx_enhance',
-    'studio_video_fx_switch', 'studio_video_fx_apply',
+    'studio_video_fx_chain', 'studio_video_fx_extras', 'studio_video_fx_apply',
     'studio_video_fx_crop_enabled', 'studio_video_fx_crop_x', 'studio_video_fx_crop_y',
     'studio_video_fx_crop_width', 'studio_video_fx_crop_height',
     'studio_video_fx_scale_enabled', 'studio_video_fx_scale_width',
@@ -330,11 +354,11 @@ check('freeze and crossfade are gone', function () {
     && !byId('studio_video_fx_freeze_frames') && !byId('studio_video_fx_crossfade_duration')
     && !byId('studio_video_fx_wipe_duration');
 });
-check('the rack labels every stage and operation', function () {
+check('the rack labels every pedal and its operation', function () {
   var text = allText(host);
-  var words = ['Geometry', 'Colour', 'Enhance', 'Switch', 'Crop', 'Scale', 'Rotate',
+  var words = ['Extras', 'Crop', 'Scale', 'Rotate',
     'Green screen', 'Cartoonify', 'Brightness', 'Contrast', 'Black & white', 'Sepia',
-    'Colourize', 'Wipe edge', 'Apply'];
+    'Colourize', 'Enhance', 'Wipe edge', 'Apply'];
   for (var i = 0; i < words.length; i++) { if (text.indexOf(words[i]) < 0) { return false; } }
   return true;
 });
@@ -351,6 +375,58 @@ check('a toggle-only pedal leaves no empty fields row', function () {
   var bw = findPedal('blackwhite');
   return bw && !findClass(bw, 'video_fx_pedal_fields')
     && bw && findClass(bw, 'video_fx_pedal_led');
+});
+check('the chain holds every reorderable pedal in the default plan order', function () {
+  var want = 'crop,scale,rotate,greenscreen,lift_gamma_gain,duotone,lut,bloom,lens_distortion,chromatic_aberration,gaussian_blur,kawase_blur,motion_blur,zoom_blur,unsharp,film_grain,glitch,crt,pixelate,halftone,transform,perspective,shape_mask,trails,cartoon,brightness,contrast,blackwhite,sepia,colourize';
+  return pedalNames(byId('studio_video_fx_chain')).join(',') === want;
+});
+check('speed, enhance and the wipe edge stay off the reorderable chain', function () {
+  var extras = pedalNames(byId('studio_video_fx_extras'));
+  var chain = pedalNames(byId('studio_video_fx_chain'));
+  return extras.indexOf('enhance') >= 0 && extras.indexOf('wipe') >= 0 && extras.indexOf('speed') >= 0
+    && chain.indexOf('speed') < 0 && chain.indexOf('enhance') < 0 && chain.indexOf('wipe') < 0;
+});
+check('every reorderable card carries the grip hint', function () {
+  var grip = findClass(findPedal('sepia'), 'video_fx_pedal_grip');
+  return grip && grip.attributes['aria-hidden'] === 'true'
+    && grip.attributes['hint'] === 'Drag to reorder this pedal';
+});
+check('a gated pedal has a stomp button, an always-on pedal keeps its plate', function () {
+  var foot = findClass(findPedal('sepia'), 'video_fx_pedal_stomp');
+  var enhFoot = findClass(findPedal('enhance'), 'video_fx_pedal_foot');
+  return foot && foot.tagName === 'button' && foot.attributes['aria-pressed'] === 'false'
+    && enhFoot && enhFoot.tagName === 'span';
+});
+check('the stomp toggles the enable checkbox and applies once', function () {
+  var foot = findClass(findPedal('sepia'), 'video_fx_pedal_stomp');
+  var toggle = byId('studio_video_fx_sepia_enabled');
+  var mix = byId('studio_video_fx_sepia_mix');
+  var origApply = sandbox.studioVideoFxApply;
+  var calls = 0;
+  sandbox.studioVideoFxApply = function () { calls++; return false; };
+  foot.listeners.click({ preventDefault: function () {} });
+  var on = toggle.checked === true && calls === 1 && foot.attributes['aria-pressed'] === 'true'
+    && mix.disabled === false;
+  foot.listeners.click({ preventDefault: function () {} });
+  var off = toggle.checked === false && calls === 2 && foot.attributes['aria-pressed'] === 'false'
+    && mix.disabled === true;
+  sandbox.studioVideoFxApply = origApply;
+  return on && off;
+});
+check('the plan follows a reordered chain', function () {
+  var got = sandbox.studioVideoFxBuildPlan({
+    order: ['brightness', 'greenscreen', 'contrast'],
+    values: sandbox.studioVideoFxDefaultValues(),
+    enabled: { greenscreen: true, brightness: true, contrast: true }
+  });
+  var names = [];
+  for (var i = 0; i < (got.inserts || []).length; i++) { names.push(got.inserts[i].name); }
+  return names.join(',') === 'brightness,chroma_key,contrast';
+});
+check('unknown and missing order names are normalised', function () {
+  var order = sandbox.studioVideoFxNormalizeOrder(['sepia', 'bogus', 'sepia']);
+  return order[0] === 'sepia' && order.indexOf('bogus') < 0
+    && order.length === 30 && order[order.length - 1] === 'colourize';
 });
 
 enable('crop');

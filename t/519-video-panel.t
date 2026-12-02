@@ -83,6 +83,14 @@ like($markup, qr/data-video-switch="cut"/, 'the switcher has Cut');
 like($markup, qr/data-video-switch="fade"/, 'the switcher has Fade');
 like($markup, qr/data-video-switch="wipe"/, 'the switcher has Wipe');
 like($markup, qr/id="studio_video_fx"[^>]*>\s*<\/div>/, 'the FX container starts empty');
+like($markup, qr/id="studio_video_fx_home"/, 'the video rack has a home in the Video panel');
+like($markup, qr/id="studio_video_fx_home"[^>]*>\s*<div id="studio_video_fx"/,
+	'the video rack starts in its home');
+like($markup, qr/data-board-mode="audio"[^\n]*Audio/, 'the pedalboard has an Audio mode');
+like($markup, qr/data-board-mode="video"[^\n]*Video/, 'the pedalboard has a Video mode');
+like($markup, qr/id="studio_video_fx_slot"/, 'the pedalboard has a slot for the video rack');
+like($markup, qr/id="studio_video_fx_slot"[\s\S]*?Video effects apply to the program, not this track/,
+	'the slot says the video FX apply to the program');
 like($markup, qr/id="studio_video_overlay"[^>]*>\s*<\/div>/, 'the overlay container starts empty');
 
 # --- the switcher script -----------------------------------------------------

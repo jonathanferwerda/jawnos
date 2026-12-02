@@ -19,6 +19,11 @@
 // The chain a tile is being dragged from, held only for the duration of a drop.
 var studioRackDragChain = null;
 
+// The board shows either the selected track's audio chain or the program's video
+// FX. Every open starts on Audio; the mode changes what the board shows, never
+// which track is selected.
+var studioBoardMode = 'audio';
+
 // A finger has to hold a tile before a reorder starts, so a quick swipe can
 // travel along the board instead of picking up a pedal. A mouse is unaffected:
 // a trusted press puts the drag back to instant. Touch Punch turns the touch
@@ -671,6 +676,9 @@ function studioRackRender(ch) {
 			}
 		});
 	}
+	// The mode's face (and the In/Out toggle it owns) is reasserted after every
+	// render, because a render rebuilds the chain header and the rack.
+	if (typeof studioBoardModeApply === 'function') { studioBoardModeApply(studioBoardMode); }
 }
 
 function studioRackRenderAll() {
@@ -1071,8 +1079,41 @@ function studioPaletteLabel() {
 	if (!el.length) { return; }
 	var ch = studioPaletteChannel();
 	var chain = studioRackChain(ch);
-	// the label names the chain too, because Add follows it
-	el.text(studioLayoutText('Track') + ' ' + ch + ' · ' + studioLayoutText(chain === 'out' ? 'Out' : 'In'));
+	// The label names the chain too, because Add follows it; in Video mode it
+	// names the program instead, since the video rack is not per track.
+	var place = (studioBoardMode === 'video')
+		? studioLayoutText('Video')
+		: studioLayoutText(chain === 'out' ? 'Out' : 'In');
+	el.text(studioLayoutText('Track') + ' ' + ch + ' · ' + place);
+}
+
+// Show the board's Audio or Video face. The video rack is one node: it lives in
+// #studio_video_fx_home (the Video panel) and moves into #studio_video_fx_slot
+// for Video mode, never duplicated, so its ids stay unique.
+function studioBoardModeApply(mode) {
+	mode = (mode === 'video') ? 'video' : 'audio';
+	studioBoardMode = mode;
+	var video = (mode === 'video');
+	var board = $('#pedalboard');
+	if (board.length) { board.attr('data-board-mode', mode); }
+
+	$('#studio_pedalboard_chain [data-board-mode]').each(function () {
+		$(this).attr('aria-pressed', ($(this).attr('data-board-mode') === mode) ? 'true' : 'false');
+	});
+
+	// The audio face: the track rack, the In/Out switch, the saved boards and
+	// the palette's Add controls. Video mode replaces them with the video rack.
+	var audioOnly = $('#studio_pedalboard_rack, #studio_pedalboard_chain .studio_board_presets, #studio_pedalboard_chain .studio_chain_toggle, #studio_palette_effect, #studio_palette_add');
+	if (video) { audioOnly.hide(); } else { audioOnly.show(); }
+
+	var slot = $('#studio_video_fx_slot');
+	if (slot.length) { slot.toggle(video).attr('aria-hidden', video ? 'false' : 'true'); }
+
+	var fx = $('#studio_video_fx');
+	var target = video ? slot : $('#studio_video_fx_home');
+	if (fx.length && target.length && fx.parent()[0] !== target[0]) { fx.appendTo(target); }
+	if (video && typeof studioVideoFxBuild === 'function') { studioVideoFxBuild(); }
+	studioPaletteLabel();
 }
 
 function studioPaletteAdd() {
@@ -1093,6 +1134,10 @@ function studioPaletteAdd() {
 }
 
 $(document).on('click', '#studio_palette_add', function () { studioPaletteAdd(); });
+
+$(document).on('click', '#studio_pedalboard_chain [data-board-mode]', function () {
+	studioBoardModeApply($(this).attr('data-board-mode'));
+});
 
 // The pedalboard follows the selected strip or track panel. The selection handler
 // itself is in 03_editing.js; this runs after it in bundle order, so the sheet

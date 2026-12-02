@@ -7047,6 +7047,35 @@ var music_video_fx_ranges = {
 	'greenscreen.spill': [0, 100]
 };
 
+// The pedalboard's default top-to-bottom order: the same sequence the plan
+// emits, so a saved rack from before ordering existed still looks the same.
+// Dragging or using a card's arrows rewrites this list in `fx.order`.
+var music_video_fx_order = ['crop', 'scale', 'rotate', 'greenscreen', 'lift_gamma_gain', 'duotone', 'lut', 'bloom',
+	'lens_distortion', 'chromatic_aberration', 'gaussian_blur', 'kawase_blur', 'motion_blur',
+	'zoom_blur', 'unsharp', 'film_grain', 'glitch', 'crt', 'pixelate', 'halftone',
+	'transform', 'perspective', 'shape_mask', 'trails', 'cartoon', 'brightness',
+	'contrast', 'blackwhite', 'sepia', 'colourize'];
+
+// Keep every known pedal exactly once: the saved relative order wins, unknown
+// names are dropped and anything new is appended in the default order.
+function musicVideoFxOrder(saved) {
+	var out = [];
+	var seen = {};
+	if (saved && saved.length) {
+		for (var i = 0; i < saved.length; i++) {
+			var n = saved[i];
+			if (typeof n == 'string' && !seen[n] && Object.prototype.hasOwnProperty.call(music_video_fx_defaults, n)) {
+				out.push(n);
+				seen[n] = true;
+			}
+		}
+	}
+	for (var j = 0; j < music_video_fx_order.length; j++) {
+		if (!seen[music_video_fx_order[j]]) { out.push(music_video_fx_order[j]); }
+	}
+	return out;
+}
+
 function musicVideoFxInt(value, fallback, min, max) {
 	var n = parseInt(value, 10);
 	if (!isFinite(n)) { n = fallback; }
@@ -7081,6 +7110,7 @@ function musicVideoFxClamp(fx) {
 		out.values[name] = v;
 		out.enabled[name] = !!enabled[name];
 	}
+	out.order = musicVideoFxOrder(fx && fx.order);
 	return out;
 }
 
@@ -7266,9 +7296,11 @@ function musicVideoFxBuildCard(name, label, stage, controls) {
 	fields.className = 'video_fx_pedal_fields';
 	for (var i = 0; i < controls.length; i++) { fields.appendChild(musicVideoFxBuildControl(name, controls[i])); }
 	card.appendChild(fields);
-	var foot = document.createElement('span');
-	foot.className = 'video_fx_pedal_foot';
-	foot.setAttribute('aria-hidden', 'true');
+	var foot = document.createElement('button');
+	foot.type = 'button';
+	foot.className = 'video_fx_pedal_foot video_fx_pedal_stomp';
+	foot.setAttribute('aria-label', musicVideoFxText('Turn this pedal on or off'));
+	foot.setAttribute('hint', musicVideoFxText('Turn this pedal on or off'));
 	for (var j = 0; j < 4; j++) { foot.appendChild(document.createElement('span')); }
 	card.appendChild(foot);
 	return card;
@@ -7307,6 +7339,109 @@ function musicVideoFxBuildNew() {
 		else { rack.appendChild(card); }
 	}
 	musicVideoFxBuildSpill();
+}
+
+// Give every card the same controls the static markup does not author: the drag
+// grip, the up/down arrows, and a stomp foot that is a real button. Idempotent,
+// so a re-paint never doubles a control.
+function musicVideoFxDecorate() {
+	var cards = document.querySelectorAll('#music_video_fx .video_fx_pedal[data-fx-pedal]');
+	for (var i = 0; i < cards.length; i++) {
+		var card = cards[i];
+		var head = card.querySelector('.video_fx_pedal_head');
+		if (head && !head.querySelector('.video_fx_pedal_grip')) {
+			var grip = document.createElement('span');
+			grip.className = 'video_fx_pedal_grip';
+			grip.setAttribute('aria-hidden', 'true');
+			grip.setAttribute('hint', musicVideoFxText('Drag to reorder'));
+			head.insertBefore(grip, head.firstChild);
+		}
+		if (head && !head.querySelector('.video_fx_pedal_move')) {
+			var move = document.createElement('span');
+			move.className = 'video_fx_pedal_move';
+			move.appendChild(musicVideoFxMoveButton('up', 'Move this pedal up'));
+			move.appendChild(musicVideoFxMoveButton('down', 'Move this pedal down'));
+			head.appendChild(move);
+		}
+		var foot = card.querySelector('.video_fx_pedal_foot');
+		if (foot && foot.tagName != 'BUTTON') {
+			var btn = document.createElement('button');
+			btn.type = 'button';
+			btn.className = 'video_fx_pedal_foot video_fx_pedal_stomp';
+			while (foot.firstChild) { btn.appendChild(foot.firstChild); }
+			if (!btn.firstChild) { for (var g = 0; g < 4; g++) { btn.appendChild(document.createElement('span')); } }
+			foot.parentNode.replaceChild(btn, foot);
+			foot = btn;
+		}
+		if (foot) {
+			foot.removeAttribute('aria-hidden');
+			foot.setAttribute('aria-label', musicVideoFxText('Turn this pedal on or off'));
+			foot.setAttribute('hint', musicVideoFxText('Turn this pedal on or off'));
+		}
+	}
+}
+
+function musicVideoFxMoveButton(dir, label) {
+	var btn = document.createElement('button');
+	btn.type = 'button';
+	btn.setAttribute('data-fx-move', dir);
+	btn.setAttribute('aria-label', musicVideoFxText(label));
+	btn.setAttribute('hint', musicVideoFxText(label));
+	btn.appendChild(document.createTextNode(dir == 'up' ? '\u25b2' : '\u25bc'));
+	return btn;
+}
+
+// Put the cards in `fx.order` and keep Apply last. appendChild moves an
+// existing node, so this is a stable reorder, not a rebuild.
+function musicVideoFxOrderDom() {
+	var rack = document.getElementById('music_video_fx');
+	if (!rack) { return; }
+	var fx = music_video.fx || musicVideoFxClamp({});
+	var order = fx.order || musicVideoFxOrder([]);
+	var apply = document.getElementById('music_video_fx_apply');
+	for (var i = 0; i < order.length; i++) {
+		var card = rack.querySelector('.video_fx_pedal[data-fx-pedal="' + order[i] + '"]');
+		if (card) { rack.appendChild(card); }
+	}
+	if (apply && apply.parentNode === rack) { rack.appendChild(apply); }
+}
+
+// Up is dead on the first card and Down on the last.
+function musicVideoFxMoveState() {
+	var cards = document.querySelectorAll('#music_video_fx .video_fx_pedal[data-fx-pedal]');
+	for (var i = 0; i < cards.length; i++) {
+		var up = cards[i].querySelector('[data-fx-move="up"]');
+		var down = cards[i].querySelector('[data-fx-move="down"]');
+		if (up) { up.disabled = (i === 0); }
+		if (down) { down.disabled = (i === cards.length - 1); }
+	}
+}
+
+// Drag-to-reorder on the grip. jQuery UI is on the Music page; the guard keeps
+// a re-paint from wrapping the rack a second time.
+function musicVideoFxSortable() {
+	var rack = document.getElementById('music_video_fx');
+	if (!rack || typeof $ == 'undefined' || !$.fn || !$.fn.sortable) { return; }
+	var $rack = $(rack);
+	if ($rack.hasClass('ui-sortable')) { return; }
+	$rack.sortable({
+		items: '> .video_fx_pedal',
+		handle: '.video_fx_pedal_grip',
+		cancel: 'input, select, textarea, button, input[type="checkbox"], .video_fx_pedal_foot',
+		axis: 'y',
+		update: musicVideoFxSorted,
+		stop: musicVideoFxSorted
+	});
+}
+
+// A drag changed the DOM order: read it back, normalise Apply to the end, and
+// save/re-plan on the same path a control change uses.
+function musicVideoFxSorted() {
+	musicVideoFxRead();
+	musicVideoFxOrderDom();
+	musicVideoFxMoveState();
+	musicVideoSave();
+	musicVideoEngineReplan();
 }
 
 // The enhancement preset's remaster chain, in the engine's natural units and
@@ -7353,94 +7488,100 @@ function musicVideoFxActive() {
 	return false;
 }
 
-// The plan extras the route merges into the engine plan. Only an enabled op is
-// emitted, and both stages are always named so an empty rack clears the old
-// chain on a live replan. Inserts run green screen first (key on the raw green
-// before grading shifts it), then the grade and look pedals (lift/gamma/gain,
-// duotone, LUT), then the preset's remaster and the picture-shaping chain, and
-// finally Cartoonify, Brightness, Contrast, the greyscale tints.
+// The plan extras the route merges into the engine plan. Each pedal has its own
+// emitter, and the emitters run in `fx.order`, so moving a card changes the
+// order the engine applies the chain. Only an enabled op is emitted, and both
+// stages are always named so an empty rack clears the old chain on a live
+// replan. The preset's remaster chain keeps the grade/look pedals' spot (right
+// after lut), so a rack with no custom order emits exactly as it did before.
 function musicVideoFxPlan() {
 	var fx = music_video.fx || musicVideoFxClamp({});
 	var v = fx.values || {};
 	var e = fx.enabled || {};
 	var inserts = [];
-	if (e.greenscreen) {
-		var fill = musicVideoFxHex(v.greenscreen.fill, [0, 0, 0]);
-		inserts.push({ name: 'chroma_key', bypass: 0, controls: {
-			hue: (v.greenscreen.key === 'blue') ? 240 : 120,
-			tolerance: v.greenscreen.tolerance,
-			softness: 10, min_sat: 20, spill: v.greenscreen.spill || 0,
-			fill_r: fill[0], fill_g: fill[1], fill_b: fill[2]
-		} });
-	}
-	// The grade and look pedals sit on the raw frame, before the preset's
-	// remaster chain, so a LUT or duotone is not re-graded underneath it.
-	if (e.lift_gamma_gain) { inserts.push({ name: 'lift_gamma_gain', bypass: 0, controls: {
-		lift: v.lift_gamma_gain.lift, gamma: v.lift_gamma_gain.gamma, gain: v.lift_gamma_gain.gain,
-		temperature: v.lift_gamma_gain.temperature, tint: v.lift_gamma_gain.tint
-	} }); }
-	if (e.duotone) {
-		var ds = musicVideoFxHex(v.duotone.shadow, [32, 48, 96]);
-		var dh = musicVideoFxHex(v.duotone.highlight, [240, 176, 112]);
-		inserts.push({ name: 'duotone', bypass: 0, controls: {
-			shadow_r: ds[0], shadow_g: ds[1], shadow_b: ds[2],
-			highlight_r: dh[0], highlight_g: dh[1], highlight_b: dh[2],
-			mix: v.duotone.mix
-		} });
-	}
-	if (e.lut) {
-		var lut = { name: 'lut', bypass: 0, controls: { preset: v.lut.preset, amount: v.lut.amount } };
-		if (v.lut.file) { lut.file = v.lut.file; }
-		inserts.push(lut);
-	}
-	var enh = (typeof musicVideoEnhanceInserts == 'function') ? musicVideoEnhanceInserts() : [];
-	for (var i = 0; i < enh.length; i++) { inserts.push(enh[i]); }
-	// The picture-shaping pedals come next, in the engine's own order.
-	if (e.bloom) { inserts.push({ name: 'bloom', bypass: 0, controls: {
-		threshold: v.bloom.threshold, radius: v.bloom.radius, amount: v.bloom.amount, tint: v.bloom.tint
-	} }); }
-	if (e.lens_distortion) { inserts.push({ name: 'lens_distortion', bypass: 0, controls: { amount: v.lens_distortion.amount } }); }
-	if (e.chromatic_aberration) { inserts.push({ name: 'chromatic_aberration', bypass: 0, controls: { amount: v.chromatic_aberration.amount } }); }
-	if (e.gaussian_blur) { inserts.push({ name: 'gaussian_blur', bypass: 0, controls: { radius: v.gaussian_blur.radius } }); }
-	if (e.kawase_blur) { inserts.push({ name: 'kawase_blur', bypass: 0, controls: { radius: v.kawase_blur.radius } }); }
-	if (e.motion_blur) { inserts.push({ name: 'motion_blur', bypass: 0, controls: { angle: v.motion_blur.angle, distance: v.motion_blur.distance } }); }
-	if (e.zoom_blur) { inserts.push({ name: 'zoom_blur', bypass: 0, controls: { amount: v.zoom_blur.amount, cx: v.zoom_blur.cx, cy: v.zoom_blur.cy } }); }
-	if (e.unsharp) { inserts.push({ name: 'unsharp', bypass: 0, controls: { amount: v.unsharp.amount, radius: v.unsharp.radius } }); }
-	if (e.film_grain) { inserts.push({ name: 'film_grain', bypass: 0, controls: { amount: v.film_grain.amount, size: v.film_grain.size } }); }
-	if (e.glitch) { inserts.push({ name: 'glitch', bypass: 0, controls: { amount: v.glitch.amount, block: v.glitch.block } }); }
-	if (e.crt) { inserts.push({ name: 'crt', bypass: 0, controls: {
-		curvature: v.crt.curvature, scanlines: v.crt.scanlines, mask: v.crt.mask, jitter: v.crt.jitter
-	} }); }
-	if (e.pixelate) { inserts.push({ name: 'pixelate', bypass: 0, controls: { size: v.pixelate.size } }); }
-	if (e.halftone) { inserts.push({ name: 'halftone', bypass: 0, controls: { size: v.halftone.size, mix: v.halftone.mix } }); }
-	if (e.transform) { inserts.push({ name: 'transform', bypass: 0, controls: {
-		x: v.transform.x, y: v.transform.y, zoom: v.transform.zoom, rotate: v.transform.rotate,
-		anchor_x: v.transform.anchor_x, anchor_y: v.transform.anchor_y
-	} }); }
-	if (e.perspective) { inserts.push({ name: 'perspective', bypass: 0, controls: {
-		tl_x: v.perspective.tl_x, tl_y: v.perspective.tl_y, tr_x: v.perspective.tr_x, tr_y: v.perspective.tr_y,
-		bl_x: v.perspective.bl_x, bl_y: v.perspective.bl_y, br_x: v.perspective.br_x, br_y: v.perspective.br_y
-	} }); }
-	if (e.shape_mask) { inserts.push({ name: 'shape_mask', bypass: 0, controls: {
-		shape: v.shape_mask.shape, x: v.shape_mask.x, y: v.shape_mask.y,
-		width: v.shape_mask.width, height: v.shape_mask.height,
-		feather: v.shape_mask.feather, invert: v.shape_mask.invert
-	} }); }
-	if (e.trails) { inserts.push({ name: 'trails', bypass: 0, controls: {
-		count: v.trails.count, decay: v.trails.decay, mix: v.trails.mix
-	} }); }
-	if (e.cartoon) { inserts.push({ name: 'cartoon', bypass: 0, controls: { levels: v.cartoon.levels, edge: v.cartoon.edge, threshold: v.cartoon.threshold } }); }
-	if (e.brightness) { inserts.push({ name: 'brightness', bypass: 0, controls: { level: v.brightness.level } }); }
-	if (e.contrast) { inserts.push({ name: 'contrast', bypass: 0, controls: { amount: v.contrast.amount, pivot: 128 } }); }
-	// Black-and-white first, so a sepia or colourize stage can tint the grey
-	// picture rather than the other way round.
-	if (e.blackwhite) { inserts.push({ name: 'grayscale', bypass: 0, controls: {} }); }
-	if (e.sepia) { inserts.push({ name: 'sepia', bypass: 0, controls: { mix: v.sepia.mix } }); }
-	if (e.colourize) { inserts.push({ name: 'colourize', bypass: 0, controls: { strength: v.colourize.strength } }); }
+	var emitters = {
+		greenscreen: function() {
+			var fill = musicVideoFxHex(v.greenscreen.fill, [0, 0, 0]);
+			inserts.push({ name: 'chroma_key', bypass: 0, controls: {
+				hue: (v.greenscreen.key === 'blue') ? 240 : 120,
+				tolerance: v.greenscreen.tolerance,
+				softness: 10, min_sat: 20, spill: v.greenscreen.spill || 0,
+				fill_r: fill[0], fill_g: fill[1], fill_b: fill[2]
+			} });
+		},
+		lift_gamma_gain: function() { inserts.push({ name: 'lift_gamma_gain', bypass: 0, controls: {
+			lift: v.lift_gamma_gain.lift, gamma: v.lift_gamma_gain.gamma, gain: v.lift_gamma_gain.gain,
+			temperature: v.lift_gamma_gain.temperature, tint: v.lift_gamma_gain.tint
+		} }); },
+		duotone: function() {
+			var ds = musicVideoFxHex(v.duotone.shadow, [32, 48, 96]);
+			var dh = musicVideoFxHex(v.duotone.highlight, [240, 176, 112]);
+			inserts.push({ name: 'duotone', bypass: 0, controls: {
+				shadow_r: ds[0], shadow_g: ds[1], shadow_b: ds[2],
+				highlight_r: dh[0], highlight_g: dh[1], highlight_b: dh[2],
+				mix: v.duotone.mix
+			} });
+		},
+		lut: function() {
+			var lut = { name: 'lut', bypass: 0, controls: { preset: v.lut.preset, amount: v.lut.amount } };
+			if (v.lut.file) { lut.file = v.lut.file; }
+			inserts.push(lut);
+		},
+		bloom: function() { inserts.push({ name: 'bloom', bypass: 0, controls: {
+			threshold: v.bloom.threshold, radius: v.bloom.radius, amount: v.bloom.amount, tint: v.bloom.tint
+		} }); },
+		lens_distortion: function() { inserts.push({ name: 'lens_distortion', bypass: 0, controls: { amount: v.lens_distortion.amount } }); },
+		chromatic_aberration: function() { inserts.push({ name: 'chromatic_aberration', bypass: 0, controls: { amount: v.chromatic_aberration.amount } }); },
+		gaussian_blur: function() { inserts.push({ name: 'gaussian_blur', bypass: 0, controls: { radius: v.gaussian_blur.radius } }); },
+		kawase_blur: function() { inserts.push({ name: 'kawase_blur', bypass: 0, controls: { radius: v.kawase_blur.radius } }); },
+		motion_blur: function() { inserts.push({ name: 'motion_blur', bypass: 0, controls: { angle: v.motion_blur.angle, distance: v.motion_blur.distance } }); },
+		zoom_blur: function() { inserts.push({ name: 'zoom_blur', bypass: 0, controls: { amount: v.zoom_blur.amount, cx: v.zoom_blur.cx, cy: v.zoom_blur.cy } }); },
+		unsharp: function() { inserts.push({ name: 'unsharp', bypass: 0, controls: { amount: v.unsharp.amount, radius: v.unsharp.radius } }); },
+		film_grain: function() { inserts.push({ name: 'film_grain', bypass: 0, controls: { amount: v.film_grain.amount, size: v.film_grain.size } }); },
+		glitch: function() { inserts.push({ name: 'glitch', bypass: 0, controls: { amount: v.glitch.amount, block: v.glitch.block } }); },
+		crt: function() { inserts.push({ name: 'crt', bypass: 0, controls: {
+			curvature: v.crt.curvature, scanlines: v.crt.scanlines, mask: v.crt.mask, jitter: v.crt.jitter
+		} }); },
+		pixelate: function() { inserts.push({ name: 'pixelate', bypass: 0, controls: { size: v.pixelate.size } }); },
+		halftone: function() { inserts.push({ name: 'halftone', bypass: 0, controls: { size: v.halftone.size, mix: v.halftone.mix } }); },
+		transform: function() { inserts.push({ name: 'transform', bypass: 0, controls: {
+			x: v.transform.x, y: v.transform.y, zoom: v.transform.zoom, rotate: v.transform.rotate,
+			anchor_x: v.transform.anchor_x, anchor_y: v.transform.anchor_y
+		} }); },
+		perspective: function() { inserts.push({ name: 'perspective', bypass: 0, controls: {
+			tl_x: v.perspective.tl_x, tl_y: v.perspective.tl_y, tr_x: v.perspective.tr_x, tr_y: v.perspective.tr_y,
+			bl_x: v.perspective.bl_x, bl_y: v.perspective.bl_y, br_x: v.perspective.br_x, br_y: v.perspective.br_y
+		} }); },
+		shape_mask: function() { inserts.push({ name: 'shape_mask', bypass: 0, controls: {
+			shape: v.shape_mask.shape, x: v.shape_mask.x, y: v.shape_mask.y,
+			width: v.shape_mask.width, height: v.shape_mask.height,
+			feather: v.shape_mask.feather, invert: v.shape_mask.invert
+		} }); },
+		trails: function() { inserts.push({ name: 'trails', bypass: 0, controls: {
+			count: v.trails.count, decay: v.trails.decay, mix: v.trails.mix
+		} }); },
+		cartoon: function() { inserts.push({ name: 'cartoon', bypass: 0, controls: { levels: v.cartoon.levels, edge: v.cartoon.edge, threshold: v.cartoon.threshold } }); },
+		brightness: function() { inserts.push({ name: 'brightness', bypass: 0, controls: { level: v.brightness.level } }); },
+		contrast: function() { if (e.contrast) { inserts.push({ name: 'contrast', bypass: 0, controls: { amount: v.contrast.amount, pivot: 128 } }); } },
+		// Black-and-white first, so a sepia or colourize stage can tint the grey
+		// picture rather than the other way round.
+		blackwhite: function() { if (e.blackwhite) { inserts.push({ name: 'grayscale', bypass: 0, controls: {} }); } },
+		sepia: function() { if (e.sepia) { inserts.push({ name: 'sepia', bypass: 0, controls: { mix: v.sepia.mix } }); } },
+		colourize: function() { if (e.colourize) { inserts.push({ name: 'colourize', bypass: 0, controls: { strength: v.colourize.strength } }); } }
+	};
 	var geometry = [];
-	if (e.crop) { geometry.push({ name: 'crop', controls: { x: v.crop.x, y: v.crop.y, width: v.crop.width || 1, height: v.crop.height || 1 } }); }
-	if (e.scale) { geometry.push({ name: 'scale', controls: { width: v.scale.width || 1, height: v.scale.height || 1, mode: v.scale.mode } }); }
-	if (e.rotate) { geometry.push({ name: 'rotate', controls: { turns: v.rotate.turns } }); }
+	emitters.crop = function() { if (e.crop) { geometry.push({ name: 'crop', controls: { x: v.crop.x, y: v.crop.y, width: v.crop.width || 1, height: v.crop.height || 1 } }); } };
+	emitters.scale = function() { if (e.scale) { geometry.push({ name: 'scale', controls: { width: v.scale.width || 1, height: v.scale.height || 1, mode: v.scale.mode } }); } };
+	emitters.rotate = function() { if (e.rotate) { geometry.push({ name: 'rotate', controls: { turns: v.rotate.turns } }); } };
+	var order = fx.order || musicVideoFxOrder([]);
+	for (var i = 0; i < order.length; i++) {
+		var name = order[i];
+		if (e[name] && typeof emitters[name] == 'function') { emitters[name](); }
+		if (name == 'lut') {
+			var enh = (typeof musicVideoEnhanceInserts == 'function') ? musicVideoEnhanceInserts() : [];
+			for (var j = 0; j < enh.length; j++) { inserts.push(enh[j]); }
+		}
+	}
 	// Always name both stages, even when empty: a live replan merges key by key,
 	// so an empty array is how turning every pedal (or the whole geometry rack)
 	// off clears the previous chain instead of leaving it on the picture.
@@ -7451,6 +7592,17 @@ function musicVideoFxPlan() {
 // defaults, so an unparsed value is clamped to a usable one.
 function musicVideoFxRead() {
 	var fx = music_video.fx || (music_video.fx = musicVideoFxClamp({}));
+	// A drag or an arrow click changes the cards' DOM order; read it back so the
+	// saved setting and the plan follow the same sequence the person sees.
+	var cards = document.querySelectorAll('#music_video_fx .video_fx_pedal[data-fx-pedal]');
+	if (cards.length) {
+		var order = [];
+		for (var c = 0; c < cards.length; c++) {
+			var dn = cards[c].getAttribute('data-fx-pedal');
+			if (dn) { order.push(dn); }
+		}
+		if (order.length) { fx.order = order; }
+	}
 	for (var i = 0; i < music_video_fx_names.length; i++) {
 		var name = music_video_fx_names[i];
 		var box = document.getElementById('music_video_fx_' + name + '_enabled');
@@ -7482,6 +7634,12 @@ function musicVideoFxPaint() {
 			if (input) { input.value = fx.values[name][k]; }
 		}
 	}
+	// The built cards, the drag grip and the arrows arrive here; reorder the DOM
+	// to the saved/read order and keep Apply last.
+	musicVideoFxDecorate();
+	musicVideoFxOrderDom();
+	musicVideoFxMoveState();
+	musicVideoFxSortable();
 }
 
 // Carry a changed plan (the FX rack, the enhancement preset or Sharpness) onto
@@ -9730,6 +9888,39 @@ $(document).on('change', '#music_video_fx [data-fx-op]', function() {
 $(document).on('input', '#music_video_fx [data-fx-op]', function() {
 	musicVideoFxRead();
 	musicVideoSave();
+});
+// A card's arrows swap it with its neighbour in fx.order, repaint the order and
+// re-plan. Reading first keeps values and the current order in step.
+$(document).on('click', '#music_video_fx .video_fx_pedal_move button[data-fx-move]', function(e) {
+	if (e && e.preventDefault) { e.preventDefault(); }
+	var dir = $(this).attr('data-fx-move');
+	var name = $(this).closest('.video_fx_pedal[data-fx-pedal]').attr('data-fx-pedal');
+	if (!name || (dir != 'up' && dir != 'down')) { return; }
+	musicVideoFxRead();
+	var fx = music_video.fx;
+	var order = fx.order.slice();
+	var i = order.indexOf(name);
+	var j = (dir == 'up') ? i - 1 : i + 1;
+	if (i < 0 || j < 0 || j >= order.length) { return; }
+	var tmp = order[i];
+	order[i] = order[j];
+	order[j] = tmp;
+	fx.order = order;
+	music_video.fx = musicVideoFxClamp(fx);
+	musicVideoFxPaint();
+	musicVideoSave();
+	musicVideoEngineReplan();
+});
+// The foot plate is a real button: it toggles the pedal's checkbox and rides
+// the same read/save/replan path as a change, without firing a second change.
+$(document).on('click', '#music_video_fx .video_fx_pedal_stomp', function(e) {
+	if (e && e.preventDefault) { e.preventDefault(); }
+	var box = $(this).closest('.video_fx_pedal[data-fx-pedal]').find('input[type="checkbox"][data-fx-op]').first();
+	if (!box.length) { return; }
+	box.prop('checked', !box.prop('checked'));
+	musicVideoFxRead();
+	musicVideoSave();
+	musicVideoEngineReplan();
 });
 $(document).on('click', '#music_video_fx_apply', function(e) {
 	if (e && e.preventDefault) { e.preventDefault(); }

@@ -232,7 +232,7 @@
 				<input type="number" id="music_video_fx_crop_width" data-fx-op="crop" min="1" max="16384" step="1" value="640" hint="width">
 				<input type="number" id="music_video_fx_crop_height" data-fx-op="crop" min="1" max="16384" step="1" value="360" hint="height">
 			</div>
-			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+			<button type="button" class="video_fx_pedal_foot video_fx_pedal_stomp" aria-label="<%= &subs::ui('Turn this pedal on or off') %>" hint="<%= &subs::ui('Turn this pedal on or off') %>"><span></span><span></span><span></span><span></span></button>
 		</div>
 		<div class="video_fx_pedal" data-fx-pedal="scale">
 			<div class="video_fx_pedal_head">
@@ -250,7 +250,7 @@
 					<option value="stretch">stretch</option>
 				</select>
 			</div>
-			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+			<button type="button" class="video_fx_pedal_foot video_fx_pedal_stomp" aria-label="<%= &subs::ui('Turn this pedal on or off') %>" hint="<%= &subs::ui('Turn this pedal on or off') %>"><span></span><span></span><span></span><span></span></button>
 		</div>
 		<div class="video_fx_pedal" data-fx-pedal="rotate">
 			<div class="video_fx_pedal_head">
@@ -267,7 +267,7 @@
 					<option value="3">270&deg;</option>
 				</select>
 			</div>
-			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+			<button type="button" class="video_fx_pedal_foot video_fx_pedal_stomp" aria-label="<%= &subs::ui('Turn this pedal on or off') %>" hint="<%= &subs::ui('Turn this pedal on or off') %>"><span></span><span></span><span></span><span></span></button>
 		</div>
 		<div class="video_fx_pedal" data-fx-pedal="greenscreen">
 			<div class="video_fx_pedal_head">
@@ -284,7 +284,7 @@
 				<input type="number" id="music_video_fx_greenscreen_tolerance" data-fx-op="greenscreen" min="0" max="100" step="1" value="30" hint="<%= &subs::ui('Tolerance') %>">
 				<input type="color" id="music_video_fx_greenscreen_fill" data-fx-op="greenscreen" value="#000000" hint="<%= &subs::ui('Fill colour') %>">
 			</div>
-			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+			<button type="button" class="video_fx_pedal_foot video_fx_pedal_stomp" aria-label="<%= &subs::ui('Turn this pedal on or off') %>" hint="<%= &subs::ui('Turn this pedal on or off') %>"><span></span><span></span><span></span><span></span></button>
 		</div>
 		<div class="video_fx_pedal" data-fx-pedal="cartoon">
 			<div class="video_fx_pedal_head">
@@ -298,7 +298,7 @@
 				<input type="number" id="music_video_fx_cartoon_edge" data-fx-op="cartoon" min="0" max="100" step="1" value="40" hint="<%= &subs::ui('Edge strength') %>">
 				<input type="number" id="music_video_fx_cartoon_threshold" data-fx-op="cartoon" min="0" max="255" step="1" value="60" hint="<%= &subs::ui('Edge threshold') %>">
 			</div>
-			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+			<button type="button" class="video_fx_pedal_foot video_fx_pedal_stomp" aria-label="<%= &subs::ui('Turn this pedal on or off') %>" hint="<%= &subs::ui('Turn this pedal on or off') %>"><span></span><span></span><span></span><span></span></button>
 		</div>
 		<div class="video_fx_pedal" data-fx-pedal="brightness">
 			<div class="video_fx_pedal_head">
@@ -310,7 +310,7 @@
 			<div class="video_fx_pedal_fields">
 				<input type="number" id="music_video_fx_brightness_level" data-fx-op="brightness" min="-255" max="255" step="1" value="0" hint="<%= &subs::ui('Level') %>">
 			</div>
-			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+			<button type="button" class="video_fx_pedal_foot video_fx_pedal_stomp" aria-label="<%= &subs::ui('Turn this pedal on or off') %>" hint="<%= &subs::ui('Turn this pedal on or off') %>"><span></span><span></span><span></span><span></span></button>
 		</div>
 		<div class="video_fx_pedal" data-fx-pedal="contrast">
 			<div class="video_fx_pedal_head">
@@ -322,7 +322,7 @@
 			<div class="video_fx_pedal_fields">
 				<input type="number" id="music_video_fx_contrast_amount" data-fx-op="contrast" min="-100" max="100" step="1" value="0" hint="<%= &subs::ui('Amount') %>">
 			</div>
-			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+			<button type="button" class="video_fx_pedal_foot video_fx_pedal_stomp" aria-label="<%= &subs::ui('Turn this pedal on or off') %>" hint="<%= &subs::ui('Turn this pedal on or off') %>"><span></span><span></span><span></span><span></span></button>
 		</div>
 		<div class="video_fx_pedal" data-fx-pedal="blackwhite">
 			<div class="video_fx_pedal_head">
@@ -332,7 +332,7 @@
 				</label>
 			</div>
 			<div class="video_fx_pedal_fields"></div>
-			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+			<button type="button" class="video_fx_pedal_foot video_fx_pedal_stomp" aria-label="<%= &subs::ui('Turn this pedal on or off') %>" hint="<%= &subs::ui('Turn this pedal on or off') %>"><span></span><span></span><span></span><span></span></button>
 		</div>
 		<div class="video_fx_pedal" data-fx-pedal="sepia">
 			<div class="video_fx_pedal_head">
@@ -344,7 +344,7 @@
 			<div class="video_fx_pedal_fields">
 				<input type="number" id="music_video_fx_sepia_mix" data-fx-op="sepia" min="0" max="100" step="1" value="100" hint="<%= &subs::ui('Mix') %>">
 			</div>
-			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+			<button type="button" class="video_fx_pedal_foot video_fx_pedal_stomp" aria-label="<%= &subs::ui('Turn this pedal on or off') %>" hint="<%= &subs::ui('Turn this pedal on or off') %>"><span></span><span></span><span></span><span></span></button>
 		</div>
 		<div class="video_fx_pedal" data-fx-pedal="colourize">
 			<div class="video_fx_pedal_head">
@@ -356,7 +356,7 @@
 			<div class="video_fx_pedal_fields">
 				<input type="number" id="music_video_fx_colourize_strength" data-fx-op="colourize" min="0" max="100" step="1" value="70" hint="<%= &subs::ui('Strength') %>">
 			</div>
-			<span class="video_fx_pedal_foot" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+			<button type="button" class="video_fx_pedal_foot video_fx_pedal_stomp" aria-label="<%= &subs::ui('Turn this pedal on or off') %>" hint="<%= &subs::ui('Turn this pedal on or off') %>"><span></span><span></span><span></span><span></span></button>
 		</div>
 		<button type="button" id="music_video_fx_apply" class="hover" hint="<%= &subs::ui('Apply the video pedalboard to the picture') %>"><%= &subs::ui('Apply') %></button>
 	</div>

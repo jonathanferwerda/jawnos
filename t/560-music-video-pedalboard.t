@@ -1,4 +1,4 @@
-# tests-for: public/js/music.js templates/apps/music/audio.html.ep
+# tests-for: public/js/music.js templates/apps/music/audio.html.ep public/css/music.css
 # covers:    The redesigned Music video pedalboard: crop, scale and rotate as
 #            geometry (rotate is a quarter-turn 0..3 select, so 90 degrees is
 #            one turn and never a degree value reduced mod 4); the single-source
@@ -21,6 +21,7 @@ use File::Slurp qw(read_file);
 my $root  = "$FindBin::Bin/..";
 my $js    = read_file("$root/public/js/music.js");
 my $audio = read_file("$root/templates/apps/music/audio.html.ep");
+my $css   = read_file("$root/public/css/music.css");
 
 # --- the rack's op set ------------------------------------------------------
 like($js, qr/var music_video_fx_names = \['crop', 'scale', 'rotate', 'greenscreen', 'cartoon', 'brightness', 'contrast', 'blackwhite', 'sepia', 'colourize',[\s\S]*?'trails'\];/,
@@ -144,7 +145,7 @@ like($js, qr/'video_fx_pedal'/, 'a new card is the shared pedal case');
 like($js, qr/'video_fx_pedal_head'/, 'a new card has a head');
 like($js, qr/'video_fx_pedal_led'/, 'a new card has an LED');
 like($js, qr/'video_fx_pedal_fields'/, 'a new card puts its inputs in the fields row');
-like($js, qr/'video_fx_pedal_foot'/, 'a new card draws the foot');
+like($js, qr/'video_fx_pedal_foot video_fx_pedal_stomp'/, 'a new card draws the foot as a stomp button');
 
 # --- the picture and sound stay on one clock --------------------------------
 like($js, qr/function musicVideoEngineReplan\(\)[\s\S]*?musicVideoMseControl\('replan'/, 'a live pedal change replans in place, never restarts the audio or decoder');
@@ -157,6 +158,54 @@ unlike($plan_body || '', qr/currentTime|playbackRate|start_at/, 'the plan builde
 # The Rust invariant: applying the whole catalogue leaves the frame pts alone.
 like($rust, qr/fn every_effect_preserves_shape_and_pts_so_audio_stays_in_sync/, 'the engine tests that every effect preserves shape and pts');
 like($rust, qr/assert_eq!\(frame\.pts\(\), 123_456_789/, 'and asserts the pts is untouched');
+
+# --- reordering the pedals --------------------------------------------------
+like($js, qr/var music_video_fx_order = \['crop', 'scale', 'rotate', 'greenscreen', 'lift_gamma_gain', 'duotone', 'lut', 'bloom',[\s\S]*?'colourize'\];/,
+	'the default order puts geometry first, then the plan emission order');
+like($js, qr/function musicVideoFxOrder\(saved\)/, 'a saved order is normalised');
+like($js, qr/out\.order = musicVideoFxOrder\(fx && fx\.order\);/, 'clamp fills or repairs fx.order');
+like($js, qr/var order = fx\.order \|\| musicVideoFxOrder\(\[\]\);/, 'the plan emits in fx.order');
+like($js, qr/for \(var i = 0; i < order\.length; i\+\+\) \{[\s\S]*?emitters\[name\]\(\);/, 'the plan runs a per-name emitter in order');
+like($js, qr/if \(name == 'lut'\) \{[\s\S]*?musicVideoEnhanceInserts\(\)/, 'the remaster chain keeps the grade pedals\' spot after lut');
+like($js, qr/if \(order\.length\) \{ fx\.order = order; \}/, 'read records the drawn order');
+like($js, qr/querySelectorAll\('#music_video_fx \.video_fx_pedal\[data-fx-pedal\]'\)/, 'read walks the cards');
+like($js, qr/function musicVideoFxOrderDom\(\)/, 'the DOM is reordered to fx.order');
+like($js, qr/if \(apply && apply\.parentNode === rack\) \{ rack\.appendChild\(apply\); \}/, 'Apply stays last');
+like($js, qr/video_fx_pedal_grip/, 'every card has a drag grip');
+like($js, qr/video_fx_pedal_move/, 'every card has an up/down group');
+like($js, qr/data-fx-move/, 'the arrows carry a direction');
+like($js, qr/function musicVideoFxMoveState\(\)/, 'the move buttons know their ends');
+like($js, qr/up\.disabled = \(i === 0\)/, 'Up is off on the first card');
+like($js, qr/down\.disabled = \(i === cards\.length - 1\)/, 'Down is off on the last card');
+like($js, qr/\.on\('click', '#music_video_fx \.video_fx_pedal_move button\[data-fx-move\]'/, 'a click moves the pedal');
+like($js, qr/order\[i\] = order\[j\];[\s\S]*?order\[j\] = tmp;/, 'the move swaps neighbours in fx.order');
+like($js, qr/function musicVideoFxSortable\(\)/, 'the rack is sortable');
+like($js, qr/\.sortable\(\{/, 'jQuery UI sortable is initialised');
+like($js, qr/handle: '\.video_fx_pedal_grip'/, 'the grip is the drag handle');
+like($js, qr/hasClass\('ui-sortable'\)/, 'sortable init is idempotent');
+like($js, qr/update: musicVideoFxSorted,[\s\S]*?stop: musicVideoFxSorted/, 'update and stop re-read the order');
+like($js, qr/function musicVideoFxSorted\(\)[\s\S]*?musicVideoFxRead\(\);[\s\S]*?musicVideoSave\(\);[\s\S]*?musicVideoEngineReplan\(\);/,
+	'a drag reads, saves and re-plans');
+like($js, qr/music_video\.fx = musicVideoFxClamp\(fx \|\| \{\}\);/, 'a saved setting is clamped (order included)');
+like($js, qr/fx: music_video\.fx \|\| musicVideoFxClamp\(\{\}\)/, 'save persists fx including order');
+
+# --- the stomp foot is a real button ---------------------------------------
+like($audio, qr/<button type="button" class="video_fx_pedal_foot video_fx_pedal_stomp"/, 'the static foot is a button');
+like($audio, qr/Turn this pedal on or off/, 'the stomp has a spoken label');
+unlike($audio, qr/<span class="video_fx_pedal_foot"/, 'no inert foot span remains');
+like($js, qr/className = 'video_fx_pedal_foot video_fx_pedal_stomp'/, 'a built card foot is a button too');
+like($js, qr/\.on\('click', '#music_video_fx \.video_fx_pedal_stomp'/, 'the stomp is wired');
+like($js, qr/box\.prop\('checked', !box\.prop\('checked'\)\)/, 'the stomp flips the pedal checkbox');
+like($js, qr/box\.prop\('checked',[\s\S]*?musicVideoFxRead\(\);[\s\S]*?musicVideoSave\(\);[\s\S]*?musicVideoEngineReplan\(\);/,
+	'the stomp rides the read/save/replan path without a second change');
+
+# --- the new controls keep the compact pedal look ---------------------------
+like($css, qr/\.video_fx_pedal_grip\s*\{/, 'the grip has a style');
+like($css, qr/\.video_fx_pedal_move\s*\{/, 'the arrow group has a style');
+like($css, qr/\.video_fx_pedal_move button\s*\{/, 'the arrows are sized for the compact head');
+like($css, qr/\.video_fx_pedal_stomp\s*\{/, 'the stomp button resets to the plate look');
+like($css, qr/\.video_fx_pedal:has\(input\[type="checkbox"\]:checked\) \.video_fx_pedal_stomp\s*\{/,
+	'and lights up while the pedal is engaged');
 
 
 done_testing();

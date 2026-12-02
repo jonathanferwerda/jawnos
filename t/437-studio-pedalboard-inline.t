@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/studio/03_editing.js public/js/manager/studio/07_layout.js templates/studio/style.html.ep
+# tests-for: public/js/manager/studio/03_editing.js public/js/manager/studio/07_layout.js public/js/manager/studio/09_pedals.js templates/studio/style.html.ep
 # covers:    The Studio pedalboard as a row of the Tracks panel instead of a
 #            bottom sheet: opening carries #pedalboard into #studio_viewer,
 #            right after the calling track's row, with the inline class and a
@@ -29,6 +29,7 @@ my $root = $FindBin::Bin;
 $root =~ s{/t$}{};
 my $edit   = slurp("$root/public/js/manager/studio/03_editing.js");
 my $layout = slurp("$root/public/js/manager/studio/07_layout.js");
+my $pedals = slurp("$root/public/js/manager/studio/09_pedals.js");
 my $style  = slurp("$root/templates/studio/style.html.ep");
 
 # --- the board is placed under the calling track's row ----------------------
@@ -76,6 +77,28 @@ like($layout,
 	qr/function\s+studioRemoteSelectTrack[\s\S]*?studioSelectedChannel\s*=\s*ch;[\s\S]*?studioPedalboardFollow\(\)/,
 	'a remote select moves the board with the selection');
 
+# --- the board's Audio/Video mode -------------------------------------------
+like($pedals, qr/var studioBoardMode = 'audio'/,
+	'the board starts in Audio mode');
+like($pedals, qr/function studioBoardModeApply\(mode\)/,
+	'one helper applies the mode');
+like($pedals,
+	qr/function studioBoardModeApply\(mode\)[\s\S]*?attr\(\s*'data-board-mode'[\s\S]*?studio_video_fx_slot/,
+	'the helper tags the board and finds the video slot');
+like($pedals, qr/#studio_pedalboard_rack[^\n]*\.studio_board_presets[^\n]*#studio_palette_effect[^\n]*#studio_palette_add/,
+	'video mode hides the audio-only controls');
+like($pedals, qr/fx\.appendTo\(\s*target\s*\)/,
+	'it moves the single video rack into the slot and back');
+like($pedals, qr/studioVideoFxBuild\(\)/,
+	'video mode builds the rack if it is not built yet');
+like($pedals, qr/'#studio_pedalboard_chain \[data-board-mode\]'/,
+	'the mode buttons are delegated');
+like($pedals, qr/studioBoardMode === 'video'[\s\S]*?studioLayoutText\('Video'\)/,
+	'the label names Video mode');
+like($edit,
+	qr/function studioPedalboardOpen[\s\S]*?studioBoardModeApply\(\s*'audio'\s*\)/,
+	'closing the board restores Audio mode');
+
 # --- the inline CSS clears the bottom sheet's absolute placement ------------
 like($style, qr/#studio_viewer\s*>\s*#pedalboard/,
 	'the panel placement is scoped to the viewer, or to the inline class');
@@ -93,9 +116,14 @@ like($style,
 like($style,
 	qr/#pedalboard\.studio_board_inline\s*\{[^}]*z-index:\s*3/s,
 	'the board sits above the selection overlay');
-like($style,
-	qr/#studio_pedalboard_rack\s*\{[^}]*overflow-x:\s*auto/s,
+like($style, qr/#studio_pedalboard_rack\s*\{[^}]*overflow-x:\s*auto/s,
 	'the rack keeps its horizontal scroll');
+like($style, qr/\.studio_board_mode\[aria-pressed="true"\]\s*\{/,
+	'the chosen mode button is highlighted');
+like($style, qr/#studio_video_fx_slot\s*\{[^}]*overflow-y:\s*auto/s,
+	'the video slot scrolls vertically');
+like($style, qr/\.video_fx_pedal_grip\s*\{/, 'the drag grip is styled');
+like($style, qr/\.video_fx_pedal_stomp\s*\{/, 'the stomp button is reset');
 like($style,
 	qr/#pedalboard\.studio_board_inline\s*\{[^}]*max-height:\s*min\(calc\(344px \* var\(--studio-pedal-zoom, 1\)\), 80vh\)/s,
 	'the inline board grows with the pedal size, so a bigger tile is not clipped');

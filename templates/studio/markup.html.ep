@@ -55,6 +55,13 @@
 		   is a named copy of this track's chain, kept in the house's settings like
 		   the synth loops, so it is one press away elsewhere. %>
 		<div id="studio_pedalboard_chain" class="studio_pedalboard_chain">
+			<%# Audio shows this track's chain; Video shows the program's FX rack in
+			   the same board. The mode buttons sit first so the switch is always
+			   reachable, even when the saved-board group is hidden. %>
+			<span class="studio_board_modes" role="group" aria-label="<%= &subs::ui('Pedalboard mode') %>">
+				<button type="button" class="studio_board_mode hover" data-board-mode="audio" aria-pressed="true" hint="<%= &subs::ui('Edit this track\'s audio effects') %>"><%= &subs::ui('Audio') %></button>
+				<button type="button" class="studio_board_mode hover" data-board-mode="video" aria-pressed="false" hint="<%= &subs::ui('Edit the program\'s video effects') %>"><%= &subs::ui('Video') %></button>
+			</span>
 			<span class="studio_board_presets" role="group" aria-label="<%= &subs::ui('Saved pedalboards') %>">
 				<input id="studio_board_save_name" class="studio_board_save_name" placeholder="<%= &subs::ui('Pedalboard name') %>" hint="<%= &subs::ui('Name this pedalboard') %>">
 				<select id="studio_board_presets" hint="<%= &subs::ui('Load a saved pedalboard, most recently used first') %>">
@@ -65,6 +72,11 @@
 			</span>
 		</div>
 		<div id="studio_pedalboard_rack" class="studio_channel_rack" hint="<%= &subs::ui('The effects in this track\'s chain, in order') %>"></div>
+		<%# Video mode moves the one #studio_video_fx node here; the note says the
+		   rack is the program's, not this track's. Hidden until Video is chosen. %>
+		<div id="studio_video_fx_slot" class="studio_video_fx_slot" aria-hidden="true">
+			<p class="studio_video_fx_scope"><%= &subs::ui('Video effects apply to the program, not this track') %></p>
+		</div>
 	</div>
 	<%# The tile library. It is never shown: studioRackRender() clones one tile per
 	   insert into the board, so every pedal keeps its controls and stomp. %>
@@ -570,7 +582,9 @@
 				</label>
 			</div>
 			<%# Reserved for the next round: per-source FX and the text/icon overlay. %>
-			<div id="studio_video_fx" class="studio_video_fx" aria-hidden="true"></div>
+			<div id="studio_video_fx_home" class="studio_video_fx_home">
+				<div id="studio_video_fx" class="studio_video_fx" aria-hidden="true"></div>
+			</div>
 			<div id="studio_video_overlay" class="studio_video_overlay" aria-hidden="true"></div>
 			<div id="studio_video_status" class="studio_video_status" role="status" aria-live="polite"></div>
 		</div>

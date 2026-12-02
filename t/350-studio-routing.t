@@ -222,8 +222,8 @@ like($move, qr/if \(out\) \{ studioRebuildOutputs\(ch\); \} else \{ studioRebuil
 like($rack, qr/studioSetChannelChain\(ch, \$\(this\)\.attr\('chain'\)\);/, 'clicking a choice selects that chain');
 like($rack, qr/\.studio_chain_choice/, 'the choice buttons are wired');
 like($rack, qr/studioSetInsert\(ch, name, true, chain\);/, 'the palette’s Add uses the selected chain');
-like($rack, qr/studioLayoutText\('Track'\) \+ ' ' \+ ch \+ ' · ' \+ studioLayoutText\(chain === 'out' \? 'Out' : 'In'\)/,
-	'the palette label names the track and the chain');
+like($rack, qr/var place = \(studioBoardMode === 'video'\)[\s\S]*?: studioLayoutText\(chain === 'out' \? 'Out' : 'In'\);[\s\S]*?studioLayoutText\('Track'\) \+ ' ' \+ ch \+ ' · ' \+ place/,
+	'the palette label names the track and the In/Out chain, or Video mode');
 like($rack, qr/studioSetInsert\(t\.ch, t\.name, false, t\.chain\);/, 'X removes an insert from the chain its tile shows');
 like($rack, qr/else if \(chain !== 'out'\) \{[\s\S]{0,220}?if \(typeof studioEngineIsPath === 'function' && studioEngineIsPath\(\)\) \{ studioEngineInsertParam\(ch, name, control, value\); \}/,
 	'an In insert\'s knob reaches a take or a listen');
