@@ -92,6 +92,11 @@ The Zed panel keeps every byte it is shown; zram + earlyoom only slow the crash.
 ## Rules
 
 
+- **A roadmap or doc you work on stays current.** If you change a roadmap, audit, handoff or design
+  doc — or ship behaviour one describes — update it in the same commit. A roadmap that still says
+  "next", "not built" or "planned" after the work landed is a defect of that change, not a separate
+  task. If the doc has drifted beyond your change, fix what you can and name the rest in the commit
+  message.
 - **Maintain the locator from its ledger.** Before changing `scripts/where.pl` or its maps, run
   `perl scripts/where_audit.pl --prompt` and fix what it names: misses, wrong reports, map drift.
   Confirm each case in the source, add a test for each new shape, and report a hit you acted on.
