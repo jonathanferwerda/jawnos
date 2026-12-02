@@ -838,6 +838,10 @@ sub remote_useragent_maker($data) {
 			$url .= '&cuts=' . Mojo::Util::url_escape(&subs::sync_map_encode(\%cuts));
 		}
 		$url .= '&tombstone_cursor=' . int($data->{'tombstone_cursor'} || 0) if $auth_test eq 'yes';
+		# A hub that cannot be reached through the tunnel heartbeat still has
+		# the union roster; ask for it on the signed handshake when the stored
+		# blob is missing or a day old (see subs::remote_machine_mirrors_due).
+		$url .= '&want_mirrors=1' if $auth_test eq 'yes' && &subs::remote_machine_mirrors_due($rm);
 		# The handshake is a cheap route that must answer quickly. The UA's other
 		# timeout (3000s) exists so a snapshot pull can wait on a peer building a
 		# large export; inheriting it here meant one stuck peer froze the whole

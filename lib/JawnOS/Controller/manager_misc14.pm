@@ -460,6 +460,12 @@ sub action_46107 {
 					digest => &subs::sync_digest_map(),
 					above => \%above,
 				};
+				# A spoke with no tunnel heartbeat asks for the mirror roster here;
+				# only the hub holds the union, so only a server answers. The caller
+				# stores it against its own row (see remote_machine_mirrors_store).
+				if ($c->param('want_mirrors') && &subs::device_setter() eq 'server') {
+					$json->{'mirrors'} = &subs::remote_machine_mirror_payload();
+				}
 				$c->render(json => $json);
 
 				my $deletions = eval { return decode_json $rm->[-1]->{'deletions'} } || [];

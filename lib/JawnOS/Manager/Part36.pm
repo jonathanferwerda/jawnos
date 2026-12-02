@@ -224,6 +224,12 @@ sub remote_machine_reconnector($c) {
 						if (&subs::peer_data_hydrate($rm, $rj)) {
 							&subs::db_update('remote_machines', { data => encode_json($rm->{'data'}) }, { signatorial => $rj->{'signatorial'} });
 						}
+						# The hub's mirror roster is the only place a spoke with no tunnel
+						# learns the mobile peers. Store it when the handshake answered with
+						# one; a leaf never sends this (the route answers only on a server),
+						# so the blob is only ever replaced by the hub's own view.
+						&subs::remote_machine_mirrors_store($rm, $rj->{'mirrors'})
+							if ref $rj->{'mirrors'} eq 'ARRAY';
 						# The handshake answered JSON, but a gate-exempt route answers even to
 						# a lapsed cookie, so ask a gated but read-only route with the stored
 						# cookie too. HTML back (not the route's JSON) means the session is

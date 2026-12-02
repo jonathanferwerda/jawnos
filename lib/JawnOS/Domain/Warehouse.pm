@@ -540,6 +540,56 @@ sub remote_machine_mirror_row {
 	return \%row;
 }
 
+# The roster a server hands a peer. The handshake answers this only when the
+# caller asks (`want_mirrors`), because a full roster is tens of kilobytes and
+# most passes need none of it; sesh_check and the tunnel heartbeat use the same
+# view.
+sub remote_machine_mirror_payload {
+	my $rows = eval { &subs::db_select('remote_machines')->hashes } || [];
+	return [ grep { defined $_ } map { &subs::remote_machine_mirror_row($_) } @{$rows} ];
+}
+
+# Should this handshake ask the peer for its mirror roster? Only the hub keeps
+# the union, and its roster changes rarely, so ask when the blob is missing or
+# a day old. The stamp is a local cache row, never synced: each machine keeps
+# its own clock, and a fresh process with no stamp asks once - which is what
+# repairs a row written before this refresh existed.
+sub remote_machine_mirrors_due {
+	my ($rm) = @_;
+	return 0 unless ref $rm eq 'HASH';
+	my $device = $rm->{'device'} || '';
+	$device = $rm->{'data'}->{'device'} || ''
+		if !length($device) && ref($rm->{'data'}) eq 'HASH';
+	return 0 unless $device eq 'server';
+	my $sig = $rm->{'signatorial'} || '';
+	return 0 unless $sig =~ /^[0-9a-f]{16,64}$/i;
+	my $mirrors = $rm->{'mirrors'} || '';
+	return 1 unless length($mirrors) && $mirrors !~ /^\s*\[\s*\]\s*$/;
+	my $seen = eval { &subs::db_query('select server_time from cache where context=? and uuid=? order by server_time desc limit 1', 'mirror_refresh', $sig)->hashes->[0] };
+	return 1 unless $seen && $seen->{'server_time'} && $seen->{'server_time'} > &subs::rightNow() - (24 * 60 * 60 * 1000);
+	return 0;
+}
+
+# Persist the mirror roster a handshake answered with. Entries pass through the
+# same view a stored blob does, so a nested or oversized field cannot grow the
+# row. The hub is the authority when it answers: an empty array still replaces a
+# stale blob, because that is the hub saying it knows no other machines.
+sub remote_machine_mirrors_store {
+	my ($rm, $mirrors) = @_;
+	return 0 unless ref $rm eq 'HASH' && ref $mirrors eq 'ARRAY';
+	my $sig = $rm->{'signatorial'} || '';
+	return 0 unless length $sig;
+	my @keep = grep { defined $_ } map { &subs::remote_machine_mirror_row($_) } @{$mirrors};
+	my $now = &subs::rightNow();
+	&subs::db_update('remote_machines', { mirrors => encode_json(\@keep), server_time => $now }, { signatorial => $sig });
+	# Stamp only after the row write: a failed update must be retried on the
+	# next pass, not hidden behind a day-long clock.
+	&subs::db_query('delete from cache where context=? and uuid=?', 'mirror_refresh', $sig);
+	&subs::db_query('insert into cache (uuid, context, app, server_time, timestamp) values (?,?,?,?,?)',
+		$sig, 'mirror_refresh', '__president', $now, $now);
+	return scalar @keep;
+}
+
 # The login body stored in `data` was kept whole, including the debriefer (a
 # multi-kilobyte audit log), the browser tab id and the password path. Callers
 # read only these fields, so keep those and let the rest go.
