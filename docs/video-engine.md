@@ -218,12 +218,16 @@ one-frame test encode succeeds. `auto` (the default) tries VA-API, then QSV,
 then NVENC, and falls back to `libx264`; `JAWN_VIDEO_HWACCEL=none|vaapi|qsv|nvenc`
 overrides it. VA-API uploads through `-vaapi_device /dev/dri/renderD128` and
 `format=nv12,hwupload`, QSV uses `h264_qsv`, NVENC `h264_nvenc`; the GOP,
-720p cap, `-maxrate 5M -bufsize 10M`, fragment cadence and fMP4 flags are
-shared, while `-profile:v baseline` and the libx264-only `-keyint_min` /
-`-sc_threshold` stay on the software path. The decoder asks ffmpeg for
+1080p ceiling, fragment cadence and fMP4 flags are shared, while `-profile:v
+baseline` and the libx264-only `-keyint_min` / `-sc_threshold` stay on the
+software path. The software level and bitrate cap follow the output height
+(level 3.1/5 Mbit/s up to 720p, 4.0/8 Mbit/s at 1080p30, 4.2/12 Mbit/s above
+30 fps); the hardware encoders keep their own level and the shared 5 Mbit/s
+cap. The decoder asks ffmpeg for
 `-hwaccel auto` (a software fallback on a machine with no device), and the
-stream skips `scale=-2:720` when the frame is already at or below the cap and
-even, so a small preview is not upscaled for nothing. WebM stays VP9, the MJPEG
+stream skips a `scale` when the frame is already at or below the ceiling and
+even, so a small preview is not upscaled for nothing; an odd or small frame
+keeps its own height rather than being forced to the ceiling. WebM stays VP9, the MJPEG
 broadcast is unchanged, and every failure degrades to software.
 
 ### 3.3 Packaging, size and licensing
@@ -1145,6 +1149,19 @@ periodic pause with Cartoonify.
   the RGBA pipe handle 3.7 MB/frame instead of 8.3 MB. The stream sink's own
   `scale` is then skipped. A geometry plan keeps the source shape; Studio is
   unchanged.
+- **The encoder level follows the output height.** The live MSE stream no
+  longer forces level 3.1 and a 5 Mbit/s cap on a 1080p picture. The software
+  H.264 encoder keeps baseline level 3.1 at `-maxrate 5M -bufsize 10M` up to
+  720p, declares level 4.0 with an 8 Mbit/s cap for 1080p at or under 30 fps,
+  and level 4.2 with 12 Mbit/s above that. `veryfast`/`zerolatency`, the GOP and
+  the pixel format are unchanged, and hardware encoders still choose their own
+  level. The route announces the matching `avc1.42C028` (1080p) or
+  `avc1.42C01F` (720p) codec string in the `stream` reply, following the
+  source/quality ceiling rather than a size a geometry plan may still change.
+- **The stream sink's outer ceiling is now 1080, not 720.** The plan's own
+  `max_height` already shapes the frame, so the sink no longer scales a 1080p
+  plan back to 720; a 4K source still comes down to 1080, and an odd or small
+  frame keeps its own height instead of being forced to the ceiling.
 - **The frame rate is capped at the source and the person's choice.** Music
   also sends `max_fps` from its frame-rate setting (15/24/30). The engine caps
   it at the source's own `r_frame_rate` and drops frames at decode with ffmpeg's

@@ -569,34 +569,64 @@ ok(ref $route eq 'CODE', 'the MSE websocket route is registered');
 
 # --- the hello's quality and fps cap the engine's work ----------------------
 # 1080p is a ceiling, never an upscale; the engine still caps at the source.
+# The announced H.264 level follows that ceiling (level 4.0 at 1080p), while a
+# 720p source or a 720p quality keeps level 3.1.
 {
 	my $listener = start_stream_server();
 	my $port = $listener->sockport;
 	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
 	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
 	local *subs::media_path_allowed = sub { 1 };
+	# This block proves the 1080p ceiling, so its probe reports a 1080-line
+	# source rather than the file-wide 720-line stub.
+	{
+		no warnings 'redefine';
+		local *Manager::music_video_probe = sub {
+			my ($path) = @_;
+			return undef unless defined $path && -f $path;
+			return {
+				container      => 'mp4',
+				format         => 'mov,mp4,m4a,3gp,3g2,mj2',
+				video_codec    => 'h264',
+				audio_codec    => 'aac',
+				width          => 1920,
+				height         => 1080,
+				fps            => 30,
+				duration       => 5,
+				container_mime => 'video/mp4',
+				video_mime     => 'video/mp4; codecs="avc1.42E01E"',
+				audio_mime     => 'video/mp4; codecs="mp4a.40.2"',
+			};
+		};
 
-	my $c = MseFakeController->new(auth => 'approved');
-	$route->($c);
-	$c->{'handlers'}{'text'}->($c, encode_json({
-		type => 'hello', file => $video, time => 0, playing => 1,
-		rate => 1, width => 1920, height => 1080, fps => 30,
-		quality => '1080p', enhance => {},
-	}));
-	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
-	ok(pump_until(sub {
-		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
-	}), 'a 1080p/30 hello starts');
+		my $c = MseFakeController->new(auth => 'approved');
+		$route->($c);
+		$c->{'handlers'}{'text'}->($c, encode_json({
+			type => 'hello', file => $video, time => 0, playing => 1,
+			rate => 1, width => 1920, height => 1080, fps => 30,
+			quality => '1080p', enhance => {},
+		}));
+		$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+		ok(pump_until(sub {
+			return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+		}), 'a 1080p/30 hello starts');
 
-	my ($plan) = grep { ($_->{'action'} // '') eq 'plan' } engine_requests($log);
-	is($plan->{'plan'}{'max_height'}, 1080,
-		'the selected 1080p caps the plan height');
-	is($plan->{'plan'}{'max_fps'}, 30,
-		'and the selected 30 fps caps the frame rate');
+		my ($plan) = grep { ($_->{'action'} // '') eq 'plan' } engine_requests($log);
+		is($plan->{'plan'}{'max_height'}, 1080,
+			'the selected 1080p caps the plan height');
+		is($plan->{'plan'}{'max_fps'}, 30,
+			'and the selected 30 fps caps the frame rate');
 
-	my $conn = accept_stream($listener);
-	if ($conn) { binmode $conn; $conn->autoflush(1); }
-	$c->{'handlers'}{'finish'}->($c);
+		my ($stream) = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+		is($stream->{'codec'}, 'avc1.42C028',
+			'a 1080p output announces H.264 level 4.0');
+		is($stream->{'mime'}, 'video/mp4; codecs="avc1.42C028, mp4a.40.2"',
+			'and the MIME matches the announced level');
+
+		my $conn = accept_stream($listener);
+		if ($conn) { binmode $conn; $conn->autoflush(1); }
+		$c->{'handlers'}{'finish'}->($c);
+	}
 }
 
 # An unknown quality falls back to 720 and an fps outside 15/24/30 is ignored.

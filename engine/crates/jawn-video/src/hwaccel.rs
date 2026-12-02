@@ -77,8 +77,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// stream at 30 fps uses.
 const PROBE_INPUT: &str = "testsrc=size=128x72:rate=30";
 
-/// The probe picture size, below the 720p cap and even on both sides, so the
-/// probe runs the same no-scale filter chain a small live frame does.
+/// The probe picture size, below the stream ceiling and even on both sides, so
+/// the probe runs the same no-scale filter chain a small live frame does.
 const PROBE_WIDTH: u32 = 128;
 const PROBE_HEIGHT: u32 = 72;
 
@@ -323,6 +323,7 @@ fn probe_command(encoder: HwEncoder) -> Command {
         encoder,
         PROBE_WIDTH,
         PROBE_HEIGHT,
+        PROBE_FPS,
         &gop,
     ));
     command.args(["-f", "null", "-"]);
@@ -456,7 +457,8 @@ mod tests {
             HwEncoder::Qsv,
             HwEncoder::Nvenc,
         ] {
-            let live_options = h264_encoder_options(encoder, PROBE_WIDTH, PROBE_HEIGHT, &gop);
+            let live_options =
+                h264_encoder_options(encoder, PROBE_WIDTH, PROBE_HEIGHT, PROBE_FPS, &gop);
 
             // The live stream embeds exactly this option run, so a probe that
             // passes is proving the real list, not an approximation.

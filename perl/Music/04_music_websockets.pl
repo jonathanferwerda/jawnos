@@ -462,7 +462,15 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		my $probe = $st->{'probe'} || {};
 		my $has_audio = (($probe->{'audio_codec'} // '') ne '') ? 1 : 0;
 		my $audio_codec = $has_audio ? 'mp4a.40.2' : '';
-		my $video_codec = 'avc1.42C01F';
+		# A geometry plan can still change the final picture size, so the
+		# decoder reads the true level from the stream's SPS; the announced level
+		# follows the source/quality ceiling instead. Music's own rates are
+		# 15/24/30 fps, so level 4.0 (0x28) is the 1080p ceiling here and
+		# baseline 3.1 (0x1F) covers 720p and below.
+		my $src_h = ($st->{'probe'} && $st->{'probe'}{'height'}) ? 0 + $st->{'probe'}{'height'} : 0;
+		my $cap = $st->{'quality'} || 720;
+		my $out_h = ($src_h > 0 && $src_h < $cap) ? $src_h : $cap;
+		my $video_codec = ($out_h > 720) ? 'avc1.42C028' : 'avc1.42C01F';
 		my $mime = 'video/mp4; codecs="' . $video_codec
 			. ($audio_codec ? ', ' . $audio_codec : '') . '"';
 		$reply->({

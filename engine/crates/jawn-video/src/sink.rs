@@ -199,9 +199,8 @@ impl Sink for PngFileSink {
         let bytes = encode_png(frame)?;
         let path = self.next_path();
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|error| {
-                SinkError::Io(format!("create {}: {error}", parent.display()))
-            })?;
+            fs::create_dir_all(parent)
+                .map_err(|error| SinkError::Io(format!("create {}: {error}", parent.display())))?;
         }
         fs::write(&path, &bytes)
             .map_err(|error| SinkError::Io(format!("write {}: {error}", path.display())))?;
@@ -380,9 +379,8 @@ pub struct PreviewSink {
 impl PreviewSink {
     /// Bind `127.0.0.1:port`; port `0` asks the OS for a free one.
     pub fn bind(port: u16) -> Result<Self, SinkError> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| {
-            SinkError::Io(format!("bind preview on 127.0.0.1:{port}: {error}"))
-        })?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .map_err(|error| SinkError::Io(format!("bind preview on 127.0.0.1:{port}: {error}")))?;
         listener
             .set_nonblocking(true)
             .map_err(|error| SinkError::Io(format!("preview listener: {error}")))?;
@@ -701,11 +699,7 @@ struct MjpegEncoder {
 }
 
 impl MjpegEncoder {
-    fn spawn(
-        width: u32,
-        height: u32,
-        profile: BroadcastProfile,
-    ) -> Result<Self, SinkError> {
+    fn spawn(width: u32, height: u32, profile: BroadcastProfile) -> Result<Self, SinkError> {
         let mut child = Command::new("ffmpeg")
             .args(mjpeg_arguments(width, height, profile))
             .stdin(Stdio::piped())
@@ -749,12 +743,18 @@ impl MjpegEncoder {
         let row_bytes = self.width as usize * BYTES_PER_PIXEL;
         let stdin = self.stdin.as_mut().ok_or(SinkError::AlreadyFinished)?;
         for y in 0..self.height {
-            stdin.write_all(&frame.row(y)[..row_bytes]).map_err(|error| {
-                SinkError::Record(format!("could not write frame to the MJPEG encoder: {error}"))
-            })?;
+            stdin
+                .write_all(&frame.row(y)[..row_bytes])
+                .map_err(|error| {
+                    SinkError::Record(format!(
+                        "could not write frame to the MJPEG encoder: {error}"
+                    ))
+                })?;
         }
         stdin.flush().map_err(|error| {
-            SinkError::Record(format!("could not flush frame to the MJPEG encoder: {error}"))
+            SinkError::Record(format!(
+                "could not flush frame to the MJPEG encoder: {error}"
+            ))
         })
     }
 
@@ -1119,7 +1119,12 @@ impl StreamFormat {
 }
 
 /// The height this slice caps the stream encoder at.
-const STREAM_MAX_HEIGHT: u32 = 720;
+///
+/// A plan's own `max_height` has already shaped the frame it hands the sink,
+/// so this is the outer safety ceiling, not a second 720p cap: Music's 1080p
+/// choice must reach the encoder at 1920x1080, while a taller Studio source is
+/// still scaled down to this height.
+const STREAM_MAX_HEIGHT: u32 = 1080;
 
 /// Bytes a slow browser may fall behind before the sink disconnects it.
 const STREAM_MAX_PENDING_BYTES: usize = 8 << 20;
@@ -1177,7 +1182,7 @@ pub struct StreamAudio {
 /// The ffmpeg argument list for one live stream, without the program name.
 ///
 /// Pure so a test can pin the contract without spawning a process: raw RGBA on
-/// stdin, a 720p cap on the output, H.264 in fragmented MP4 by default or VP9
+/// stdin, a 1080p cap on the output, H.264 in fragmented MP4 by default or VP9
 /// in WebM. When `audio` is given, the source file is a second input seeked to
 /// the timeline start and its first audio stream is muxed in (AAC in fMP4,
 /// Opus in WebM); a file with no audio track, or no `audio` at all, stays
@@ -1198,20 +1203,52 @@ pub fn stream_arguments(
     stream_arguments_with_encoder(format, width, height, fps, audio, HwEncoder::Software)
 }
 
-/// True when the live stream must run the `scale=-2:720` filter.
+/// True when the live stream must run a `scale` filter.
 ///
-/// A frame already at or below the cap with even width and height needs no
+/// A frame already at or below the ceiling with even width and height needs no
 /// swscale pass: the encoder accepts it directly. An odd dimension still
-/// scales, because yuv420p needs both even, and anything over the cap scales
-/// down. Skipping the pass is the whole reason to check: `scale=-2:720` on a
-/// small preview upscales it to the cap for nothing.
+/// scales, because yuv420p needs both even, and anything over the ceiling
+/// scales down. Skipping the pass is the whole reason to check: a scale on a
+/// small preview moves pixels for nothing.
 fn stream_needs_scale(width: u32, height: u32) -> bool {
     height > STREAM_MAX_HEIGHT || width % 2 != 0 || height % 2 != 0
 }
 
 /// The scale filter, when [`stream_needs_scale`] says one is needed.
+///
+/// The target keeps the frame's own height (rounded even to the ceiling)
+/// instead of always forcing the ceiling: an odd 719-line preview must not be
+/// upscaled to 1080, while a 4K frame is brought down to the ceiling.
 fn stream_scale_filter(width: u32, height: u32) -> Option<String> {
-    stream_needs_scale(width, height).then(|| format!("scale=-2:{STREAM_MAX_HEIGHT}"))
+    if !stream_needs_scale(width, height) {
+        return None;
+    }
+    let target = (height.min(STREAM_MAX_HEIGHT) & !1).max(2);
+    Some(format!("scale=-2:{target}"))
+}
+
+/// The H.264 level and bitrate window the software encoder uses at one shape.
+///
+/// The stream was tuned for 720p: level 3.1 with a 5 Mbit/s cap is unchanged
+/// there. A taller output needs a higher level, and the bitrate cap and its
+/// buffer rise with it; a rate above 30 fps at 1080p needs level 4.2. Music's
+/// own rates top out at 30 fps, so 1080p there lands on 4.0. The width is part
+/// of the signature because level limits also depend on the frame's macroblock
+/// count, but today only the height and rate move the answer.
+pub(crate) fn h264_level_and_bitrate(
+    _width: u32,
+    height: u32,
+    fps: FrameRate,
+) -> (&'static str, &'static str, &'static str) {
+    if height > 720 {
+        if fps.as_f64() > 30.0 {
+            ("4.2", "12M", "24M")
+        } else {
+            ("4.0", "8M", "16M")
+        }
+    } else {
+        ("3.1", "5M", "10M")
+    }
 }
 
 /// The codec, filter and rate options an H.264 encoder accepts.
@@ -1231,6 +1268,7 @@ pub(crate) fn h264_encoder_options(
     encoder: HwEncoder,
     width: u32,
     height: u32,
+    fps: FrameRate,
     gop: &str,
 ) -> Vec<String> {
     let strings =
@@ -1242,6 +1280,7 @@ pub(crate) fn h264_encoder_options(
             if let Some(scale) = &scale {
                 options.extend(strings(&["-vf", scale.as_str()]));
             }
+            let (level, maxrate, bufsize) = h264_level_and_bitrate(width, height, fps);
             // The software list keeps its own order (and its libx264-only
             // options) so the emitted arguments stay byte-for-byte unchanged.
             options.extend(strings(&[
@@ -1254,7 +1293,7 @@ pub(crate) fn h264_encoder_options(
                 "-profile:v",
                 "baseline",
                 "-level",
-                "3.1",
+                level,
                 "-pix_fmt",
                 "yuv420p",
                 "-g",
@@ -1266,9 +1305,9 @@ pub(crate) fn h264_encoder_options(
                 "-crf",
                 "23",
                 "-maxrate",
-                "5M",
+                maxrate,
                 "-bufsize",
-                "10M",
+                bufsize,
             ]));
             return options;
         }
@@ -1438,7 +1477,7 @@ pub fn stream_arguments_with_encoder(
         StreamFormat::Fmp4 => {
             // The same builder the encode probe runs, so a probe that passed
             // means this exact option list is what the live stream will send.
-            args.extend(h264_encoder_options(encoder, width, height, &gop));
+            args.extend(h264_encoder_options(encoder, width, height, fps, &gop));
             // Fragment cadence and muxer flags are output options; the probe
             // writes to `-f null`, so they stay outside the encoder options.
             args.extend(h264_muxer_arguments(&fragment));
@@ -1539,12 +1578,18 @@ impl StreamEncoder {
         let row_bytes = self.width as usize * BYTES_PER_PIXEL;
         let stdin = self.stdin.as_mut().ok_or(SinkError::AlreadyFinished)?;
         for y in 0..self.height {
-            stdin.write_all(&frame.row(y)[..row_bytes]).map_err(|error| {
-                SinkError::Record(format!("could not write frame to the stream encoder: {error}"))
-            })?;
+            stdin
+                .write_all(&frame.row(y)[..row_bytes])
+                .map_err(|error| {
+                    SinkError::Record(format!(
+                        "could not write frame to the stream encoder: {error}"
+                    ))
+                })?;
         }
         stdin.flush().map_err(|error| {
-            SinkError::Record(format!("could not flush frame to the stream encoder: {error}"))
+            SinkError::Record(format!(
+                "could not flush frame to the stream encoder: {error}"
+            ))
         })
     }
 
@@ -1641,9 +1686,8 @@ impl StreamSink {
                 "the stream sink needs a non-zero width and height".to_string(),
             ));
         }
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| {
-            SinkError::Io(format!("bind stream on 127.0.0.1:{port}: {error}"))
-        })?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .map_err(|error| SinkError::Io(format!("bind stream on 127.0.0.1:{port}: {error}")))?;
         listener
             .set_nonblocking(true)
             .map_err(|error| SinkError::Io(format!("stream listener: {error}")))?;
@@ -1962,10 +2006,7 @@ pub fn record_arguments(config: &RecordConfig) -> Result<Vec<String>, SinkError>
     }
 
     let size = format!("{}x{}", config.width, config.height);
-    let rate = format!(
-        "{}/{}",
-        config.fps.numerator, config.fps.denominator
-    );
+    let rate = format!("{}/{}", config.fps.numerator, config.fps.denominator);
     let crf = config.crf.to_string();
     let path = config.path.to_string_lossy().into_owned();
 
@@ -2136,18 +2177,17 @@ impl Sink for RecordSink {
         }
 
         let row_bytes = self.width as usize * BYTES_PER_PIXEL;
-        let stdin = self
-            .stdin
-            .as_mut()
-            .ok_or(SinkError::AlreadyFinished)?;
+        let stdin = self.stdin.as_mut().ok_or(SinkError::AlreadyFinished)?;
         for y in 0..self.height {
             // `row` includes any stride padding; ffmpeg gets only the pixels.
-            stdin.write_all(&frame.row(y)[..row_bytes]).map_err(|error| {
-                SinkError::Record(format!(
-                    "could not write frame to ffmpeg for {}: {error}",
-                    self.path.display()
-                ))
-            })?;
+            stdin
+                .write_all(&frame.row(y)[..row_bytes])
+                .map_err(|error| {
+                    SinkError::Record(format!(
+                        "could not write frame to ffmpeg for {}: {error}",
+                        self.path.display()
+                    ))
+                })?;
         }
         stdin.flush().map_err(|error| {
             SinkError::Record(format!(
@@ -2208,10 +2248,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("the clock is after the epoch")
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "jawn-video-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("jawn-video-{tag}-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&dir).expect("create the test directory");
         dir
     }
@@ -2323,8 +2361,14 @@ mod tests {
     #[test]
     fn frame_paths_are_sequential() {
         let sink = PngFileSink::new("/tmp/jawn-video-paths", "shot");
-        assert_eq!(sink.path_for(0), Path::new("/tmp/jawn-video-paths/shot_000000.png"));
-        assert_eq!(sink.path_for(41), Path::new("/tmp/jawn-video-paths/shot_000041.png"));
+        assert_eq!(
+            sink.path_for(0),
+            Path::new("/tmp/jawn-video-paths/shot_000000.png")
+        );
+        assert_eq!(
+            sink.path_for(41),
+            Path::new("/tmp/jawn-video-paths/shot_000041.png")
+        );
     }
 
     #[test]
@@ -2386,7 +2430,8 @@ mod tests {
     #[test]
     fn a_preview_write_with_no_client_is_a_no_op() {
         let mut sink = PreviewSink::bind_loopback().expect("bind a preview");
-        sink.write(&sample_frame()).expect("no client is not an error");
+        sink.write(&sample_frame())
+            .expect("no client is not an error");
         assert_eq!(sink.sequence(), 0);
         assert!(!sink.has_client());
     }
@@ -2400,12 +2445,8 @@ mod tests {
         let addr = sink.local_addr().expect("the bound address");
         let mut first = TcpStream::connect(addr).expect("connect the first viewer");
         let mut second = TcpStream::connect(addr).expect("connect the second viewer");
-        first
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .ok();
-        second
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .ok();
+        first.set_read_timeout(Some(Duration::from_secs(2))).ok();
+        second.set_read_timeout(Some(Duration::from_secs(2))).ok();
 
         let mut attached = false;
         for _ in 0..200 {
@@ -2451,9 +2492,7 @@ mod tests {
         let addr = sink.local_addr().expect("the bound address");
         let leaving = TcpStream::connect(addr).expect("connect the viewer that leaves");
         let mut staying = TcpStream::connect(addr).expect("connect the viewer that stays");
-        staying
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .ok();
+        staying.set_read_timeout(Some(Duration::from_secs(2))).ok();
 
         for _ in 0..200 {
             sink.accept_clients().expect("accept the viewers");
@@ -2579,8 +2618,14 @@ mod tests {
 
     #[test]
     fn a_broadcast_format_round_trips_through_its_wire_name() {
-        assert_eq!(BroadcastFormat::from_wire("jvid"), Some(BroadcastFormat::Jvid));
-        assert_eq!(BroadcastFormat::from_wire("mjpeg"), Some(BroadcastFormat::Mjpeg));
+        assert_eq!(
+            BroadcastFormat::from_wire("jvid"),
+            Some(BroadcastFormat::Jvid)
+        );
+        assert_eq!(
+            BroadcastFormat::from_wire("mjpeg"),
+            Some(BroadcastFormat::Mjpeg)
+        );
         assert_eq!(BroadcastFormat::from_wire("mpeg"), None);
         assert_eq!(BroadcastFormat::from_wire("JVID"), None);
         assert_eq!(BroadcastFormat::Jvid.as_str(), "jvid");
@@ -2674,8 +2719,16 @@ mod tests {
             0,
             "the first MVID frame carries sequence 0"
         );
-        assert_eq!(&received[16..18], &[0xFF, 0xD8], "the payload is a JPEG SOI");
-        assert_eq!(&received[end..end + 2], &[0xFF, 0xD9], "the JPEG ends at EOI");
+        assert_eq!(
+            &received[16..18],
+            &[0xFF, 0xD8],
+            "the payload is a JPEG SOI"
+        );
+        assert_eq!(
+            &received[end..end + 2],
+            &[0xFF, 0xD9],
+            "the JPEG ends at EOI"
+        );
 
         sink.finish().expect("finish");
     }
@@ -2797,8 +2850,12 @@ mod tests {
         for y in 0..2 {
             for x in 0..3 {
                 let start = y * 16 + x * BYTES_PER_PIXEL;
-                data[start..start + BYTES_PER_PIXEL]
-                    .copy_from_slice(&[x as u8 * 40, y as u8 * 60, 90, 255]);
+                data[start..start + BYTES_PER_PIXEL].copy_from_slice(&[
+                    x as u8 * 40,
+                    y as u8 * 60,
+                    90,
+                    255,
+                ]);
             }
         }
         let padded = Frame::from_rgba(3, 2, 16, 0, data).expect("a padded frame");
@@ -2846,11 +2903,7 @@ mod tests {
             let mut frame = Frame::new(64, 48, 0);
             for y in 0..48 {
                 for x in 0..64 {
-                    frame.set_pixel(
-                        x,
-                        y,
-                        [frame_index * 100, x as u8, y as u8, 255],
-                    );
+                    frame.set_pixel(x, y, [frame_index * 100, x as u8, y as u8, 255]);
                 }
             }
             sink.write(&frame).expect("write a frame");
@@ -2874,14 +2927,8 @@ mod tests {
 
     #[test]
     fn stream_arguments_select_h264_fmp4_and_vp9_webm() {
-        let fmp4 = stream_arguments(
-            StreamFormat::Fmp4,
-            1280,
-            720,
-            FrameRate::hz(30),
-            None,
-        )
-        .expect("fmp4 arguments");
+        let fmp4 = stream_arguments(StreamFormat::Fmp4, 1280, 720, FrameRate::hz(30), None)
+            .expect("fmp4 arguments");
         let codec = fmp4
             .iter()
             .position(|argument| argument == "-c:v")
@@ -2890,10 +2937,7 @@ mod tests {
         assert!(fmp4.contains(&"-tune".to_string()));
         assert!(fmp4.contains(&"zerolatency".to_string()));
         assert!(fmp4.contains(&"frag_keyframe+empty_moov+default_base_moof".to_string()));
-        assert_eq!(
-            fmp4[fmp4.len() - 3..].to_vec(),
-            vec!["-f", "mp4", "pipe:1"]
-        );
+        assert_eq!(fmp4[fmp4.len() - 3..].to_vec(), vec!["-f", "mp4", "pipe:1"]);
         let gop = fmp4
             .iter()
             .position(|argument| argument == "-g")
@@ -2904,7 +2948,8 @@ mod tests {
             .position(|argument| argument == "-frag_duration")
             .expect("a fragment duration flag");
         assert_eq!(
-            fmp4[fragment + 1], "150000",
+            fmp4[fragment + 1],
+            "150000",
             "the first fragment waits at most 150 ms (microseconds)"
         );
         assert_eq!(fmp4[fmp4.len() - 1], "pipe:1");
@@ -2945,6 +2990,53 @@ mod tests {
     }
 
     #[test]
+    fn software_h264_level_and_bitrate_follow_the_output_shape() {
+        // 720p keeps the contract the stream shipped with; a taller picture
+        // raises the level and the bitrate cap, and 1080p above 30 fps needs
+        // level 4.2 to hold its macroblock rate.
+        let cases = [
+            (1280, 720, FrameRate::hz(30), "3.1", "5M", "10M"),
+            (1920, 1080, FrameRate::hz(30), "4.0", "8M", "16M"),
+            (1920, 1080, FrameRate::hz(60), "4.2", "12M", "24M"),
+        ];
+        for (width, height, fps, level, maxrate, bufsize) in cases {
+            let args = stream_arguments(StreamFormat::Fmp4, width, height, fps, None)
+                .expect("fmp4 arguments");
+            let value = |flag: &str| {
+                let at = args
+                    .iter()
+                    .position(|argument| argument == flag)
+                    .unwrap_or_else(|| panic!("no {flag} for {width}x{height}@{fps:?}"));
+                args[at + 1].as_str()
+            };
+            assert_eq!(value("-level"), level, "level for {width}x{height}@{fps:?}");
+            assert_eq!(
+                value("-maxrate"),
+                maxrate,
+                "maxrate for {width}x{height}@{fps:?}"
+            );
+            assert_eq!(
+                value("-bufsize"),
+                bufsize,
+                "bufsize for {width}x{height}@{fps:?}"
+            );
+            assert_eq!(value("-profile:v"), "baseline", "baseline at every size");
+        }
+
+        // The pure helper is the rule, not a copy of it: 29.97 fps stays at
+        // 4.0 because it is at or under 30, and a small frame stays at 3.1
+        // whatever the rate.
+        assert_eq!(
+            h264_level_and_bitrate(1920, 1080, FrameRate::new(30_000, 1001)),
+            ("4.0", "8M", "16M")
+        );
+        assert_eq!(
+            h264_level_and_bitrate(640, 360, FrameRate::hz(60)),
+            ("3.1", "5M", "10M")
+        );
+    }
+
+    #[test]
     fn stream_arguments_cap_the_gop_near_a_quarter_second() {
         // The fragment cadence is the encoder's only contribution to the
         // Music MSE overlay's latency, so it is pinned per frame rate. The
@@ -2959,7 +3051,8 @@ mod tests {
             (FrameRate::hz(60), "15"),
         ];
         for (fps, want) in cases {
-            let args = stream_arguments(StreamFormat::Fmp4, 640, 360, fps, None).expect("fmp4 arguments");
+            let args =
+                stream_arguments(StreamFormat::Fmp4, 640, 360, fps, None).expect("fmp4 arguments");
             let gop = args.iter().position(|a| a == "-g").expect("a -g flag");
             assert_eq!(args[gop + 1], want, "-g for {fps:?}");
             let min = args
@@ -2973,7 +3066,6 @@ mod tests {
             assert!(args.contains(&"0".to_string()));
         }
     }
-
 
     #[test]
     fn a_frame_at_or_below_the_cap_with_even_sides_is_not_rescaled() {
@@ -2997,15 +3089,26 @@ mod tests {
         let odd = stream_arguments(StreamFormat::Fmp4, 641, 360, FrameRate::hz(30), None)
             .expect("odd arguments");
         let filter = odd.iter().position(|a| a == "-vf").expect("a scale filter");
-        assert_eq!(odd[filter + 1], "scale=-2:720");
+        assert_eq!(
+            odd[filter + 1],
+            "scale=-2:360",
+            "an odd width keeps its height"
+        );
 
         let tall = stream_arguments(StreamFormat::Fmp4, 1280, 1080, FrameRate::hz(30), None)
             .expect("tall arguments");
-        let filter = tall
+        assert!(
+            !tall.contains(&"-vf".to_string()),
+            "1080p is the ceiling and needs no rescale"
+        );
+
+        let huge = stream_arguments(StreamFormat::Fmp4, 3840, 2160, FrameRate::hz(30), None)
+            .expect("huge arguments");
+        let filter = huge
             .iter()
             .position(|a| a == "-vf")
             .expect("a scale filter");
-        assert_eq!(tall[filter + 1], "scale=-2:720", "1080p is capped to 720");
+        assert_eq!(huge[filter + 1], "scale=-2:1080", "4K is capped to 1080");
     }
 
     #[test]
@@ -3041,8 +3144,8 @@ mod tests {
             .expect("a filter flag");
         assert_eq!(
             vaapi[filter + 1],
-            "scale=-2:720,format=nv12,hwupload",
-            "a tall frame is scaled before upload"
+            "format=nv12,hwupload",
+            "1080p is under the ceiling, so only the format upload runs"
         );
         assert!(vaapi.contains(&"h264_vaapi".to_string()));
         let qp = vaapi.iter().position(|a| a == "-qp").expect("a qp flag");
@@ -3187,7 +3290,9 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut received: Vec<u8> = Vec::new();
         let has_box = |bytes: &[u8], name: &[u8; 4]| bytes.windows(4).any(|kind| kind == name);
-        while Instant::now() < deadline && !(has_box(&received, b"ftyp") && has_box(&received, b"moof")) {
+        while Instant::now() < deadline
+            && !(has_box(&received, b"ftyp") && has_box(&received, b"moof"))
+        {
             match sink.write(&frame) {
                 Ok(()) => {}
                 Err(error) => panic!("write a stream frame: {error}"),
@@ -3353,7 +3458,10 @@ mod tests {
             has_box(bytes, b"ftyp") && has_box(bytes, b"moov") && has_box(bytes, b"moof")
         });
         assert!(sink.has_client(), "the restarted stream reuses the client");
-        assert!(sink.encoder.is_some(), "the restarted stream spawned ffmpeg");
+        assert!(
+            sink.encoder.is_some(),
+            "the restarted stream spawned ffmpeg"
+        );
         assert_eq!(
             tfdt_base_decode_time(&restarted),
             Some(0),
@@ -3398,7 +3506,10 @@ mod tests {
             has_box(bytes, b"ftyp") && has_box(bytes, b"moov") && has_box(bytes, b"moof")
         });
         assert!(sink.has_client(), "the restarted stream reuses the client");
-        assert!(sink.encoder.is_some(), "the first post-seek frame used the eager encoder");
+        assert!(
+            sink.encoder.is_some(),
+            "the first post-seek frame used the eager encoder"
+        );
         assert_eq!(
             tfdt_base_decode_time(&restarted),
             Some(0),
@@ -3425,7 +3536,11 @@ mod tests {
         .expect("fmp4 arguments");
         // The source file is a second input, seeked to the timeline start.
         let seek = fmp4.iter().position(|a| a == "-ss").expect("an input seek");
-        assert_eq!(fmp4[seek + 1], "1.5", "the audio starts where the picture does");
+        assert_eq!(
+            fmp4[seek + 1],
+            "1.5",
+            "the audio starts where the picture does"
+        );
         assert_eq!(fmp4[seek + 2], "-i");
         assert_eq!(fmp4[seek + 3], "/tmp/song.avi");
         // The raw video stdin is mapped first, the file's audio optionally second.
@@ -3434,9 +3549,15 @@ mod tests {
         assert_eq!(fmp4[map + 2], "-map");
         assert_eq!(fmp4[map + 3], "1:a:0?", "a silent file maps no audio");
         // AAC at 128 kbit/s, and no `-an` turning the sound off.
-        let codec = fmp4.iter().position(|a| a == "-c:a").expect("an audio codec");
+        let codec = fmp4
+            .iter()
+            .position(|a| a == "-c:a")
+            .expect("an audio codec");
         assert_eq!(fmp4[codec + 1], "aac");
-        let bitrate = fmp4.iter().position(|a| a == "-b:a").expect("an audio bitrate");
+        let bitrate = fmp4
+            .iter()
+            .position(|a| a == "-b:a")
+            .expect("an audio bitrate");
         assert_eq!(fmp4[bitrate + 1], "128k");
         assert!(!fmp4.contains(&"-an".to_string()), "audio is mapped in");
         // The picture contract is untouched.
@@ -3451,10 +3572,16 @@ mod tests {
             Some(&audio),
         )
         .expect("webm arguments");
-        let codec = webm.iter().position(|a| a == "-c:a").expect("an audio codec");
+        let codec = webm
+            .iter()
+            .position(|a| a == "-c:a")
+            .expect("an audio codec");
         assert_eq!(webm[codec + 1], "libopus");
         assert!(!webm.contains(&"-an".to_string()));
-        assert_eq!(webm[webm.len() - 3..].to_vec(), vec!["-f", "webm", "pipe:1"]);
+        assert_eq!(
+            webm[webm.len() - 3..].to_vec(),
+            vec!["-f", "webm", "pipe:1"]
+        );
     }
 
     fn ffprobe_available() -> bool {
@@ -3469,7 +3596,11 @@ mod tests {
 
     /// A 2 s AVI, with a 440 Hz tone or silent, to stand in for a source file.
     fn make_audio_fixture(dir: &Path, with_audio: bool) -> PathBuf {
-        let path = dir.join(if with_audio { "with-audio.avi" } else { "silent.avi" });
+        let path = dir.join(if with_audio {
+            "with-audio.avi"
+        } else {
+            "silent.avi"
+        });
         let mut command = Command::new("ffmpeg");
         command.args([
             "-y",
@@ -3552,7 +3683,11 @@ mod tests {
     /// Drive a sink until at least two fragments have crossed the socket: more
     /// than the `moov` that declares the tracks, so packets are in the capture
     /// too. Bounded, reading each iteration, so a stalled decoder cannot hang.
-    fn drive_two_fragments(sink: &mut StreamSink, client: &mut TcpStream, frame: &Frame) -> Vec<u8> {
+    fn drive_two_fragments(
+        sink: &mut StreamSink,
+        client: &mut TcpStream,
+        frame: &Frame,
+    ) -> Vec<u8> {
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut received = Vec::new();
         while Instant::now() < deadline {
@@ -3656,7 +3791,10 @@ mod tests {
             audio.as_ref(),
         )
         .expect("the restarted encoder's arguments");
-        let seek = arguments.iter().position(|a| a == "-ss").expect("an input seek");
+        let seek = arguments
+            .iter()
+            .position(|a| a == "-ss")
+            .expect("an input seek");
         assert_eq!(arguments[seek + 1], "1", "the audio seeks to the target");
 
         let mut stale = Vec::new();
@@ -3791,7 +3929,8 @@ mod tests {
         // A dead encoder (its stdin gone, as after a broken pipe) is a stream
         // fault: the viewer goes with it and the graph keeps running.
         sink.encoder.as_mut().expect("the encoder").stdin = None;
-        sink.write(&frame).expect("a stream fault is not a graph error");
+        sink.write(&frame)
+            .expect("a stream fault is not a graph error");
         assert!(!sink.has_client(), "an encoder fault drops the client");
         assert!(sink.encoder.is_none(), "an encoder fault drops the encoder");
     }
