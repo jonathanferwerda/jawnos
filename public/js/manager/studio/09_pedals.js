@@ -591,6 +591,10 @@ function studioRackTile(ch, ins, chain) {
 }
 
 function studioRackRender(ch) {
+	// The video board follows the same selection as the audio chain. Doing it
+	// here means every path that redraws the rack (panel, strip, media, remote)
+	// also swaps the per-track video board, without a second set of handlers.
+	if (typeof studioVideoFxFollow === 'function') { studioVideoFxFollow(); }
 	var holder = $('#studio_pedalboard_rack');
 	var header = $('#studio_pedalboard_chain');
 	var c = studioBoardChannel(ch);
@@ -1112,6 +1116,7 @@ function studioBoardModeApply(mode) {
 	var fx = $('#studio_video_fx');
 	var target = video ? slot : $('#studio_video_fx_home');
 	if (fx.length && target.length && fx.parent()[0] !== target[0]) { fx.appendTo(target); }
+	if (video && typeof studioVideoFxFollow === 'function') { studioVideoFxFollow(); }
 	if (video && typeof studioVideoFxBuild === 'function') { studioVideoFxBuild(); }
 	studioPaletteLabel();
 }

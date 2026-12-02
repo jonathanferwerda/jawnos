@@ -83,6 +83,9 @@ $(document).on('click', '.armed',function() {
 	if (!mixer[channel]) { mixer[channel] = {}; }
 	mixer[channel].armed = { state: state, text: armed.text() };
 	studioInputStreamGrabber(channel,state);
+	// A monitor or arm change can open or close the camera; the Video panel's
+	// tiles and plan follow it.
+	if (typeof studioVideoCamerasRender === 'function') { studioVideoCamerasRender(); }
 	// A monitored app keeps its graph when the arm button leaves it unarmed;
 	// this only re-applies the choice, so it never starts a take.
 	if (typeof studioApplyMonitor === 'function') { studioApplyMonitor(); }
@@ -669,8 +672,11 @@ async function studioInputStreamGrabber(channel,state) {
 	if (!mixer[ch].media.rec) { mixer[ch].media.rec = []; }
 
 	// An armed channel keeps its input open for rec *and* loop: loop is the
-	// looper state, so it has to be able to capture the sample it repeats.
-	if (state != 'rec' && state != 'loop') {
+	// looper state, so it has to be able to capture the sample it repeats. A
+	// selected camera keeps it open for the Video panel's program/preview even
+	// while the track is not armed: opening the device lights its LED and may ask
+	// for permission, so only the two selected channels take this path.
+	if (state != 'rec' && state != 'loop' && state != 'preview') {
 		if (mixer[ch].media.inRaw) {
 			mixer[ch].media.inRaw.getTracks().forEach(function(track) { track.stop(); });
 		}
@@ -680,6 +686,7 @@ async function studioInputStreamGrabber(channel,state) {
 		studioDetachInput(ch);
 		clearInterval(mixer[ch].media.in_analyzer_timeout);
 		$('#studio_video_monitor_' + ch).hide();
+		if (typeof studioVideoCamerasRender === 'function') { studioVideoCamerasRender(); }
 		return;
 	}
 
@@ -810,6 +817,8 @@ function studioAttachCapturedStream(ch, stream) {
 		monitor.muted = true;
 		if (mixer[ch].media.video) { $(monitor).show(); }
 	}
+	// The Video panel shows this camera as a tile now that it has a picture.
+	if (typeof studioVideoCamerasRender === 'function') { studioVideoCamerasRender(); }
 	return combined;
 }
 
@@ -825,6 +834,7 @@ function studioMonitorAttachDevice(ch) {
 	var m = mixer[ch] && mixer[ch].media;
 	if (m && m.active) { return true; }
 	studioInputStreamGrabber(ch, 'rec');
+	if (typeof studioVideoCamerasRender === 'function') { studioVideoCamerasRender(); }
 	return true;
 }
 
@@ -835,6 +845,7 @@ function studioMonitorDetachDevice(ch) {
 	var m = mixer[ch] && mixer[ch].media;
 	if (!m || !m.active) { return; }
 	studioInputStreamGrabber(ch, 'off');
+	if (typeof studioVideoCamerasRender === 'function') { studioVideoCamerasRender(); }
 }
 
 // A patched app builds its channel graph when the plug is chosen; this is the

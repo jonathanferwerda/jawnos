@@ -41,6 +41,12 @@ like($markup, qr/id="studio_video_engine"[^\n]*aria-label="<%= &subs::ui\('Video
 like($markup, qr/id="studio_video_engine"[^\n]*style="display:none;"/,
 	'the canvas stays hidden until the preview starts');
 
+# --- the browser fallback camera --------------------------------------------
+like($markup, qr/id="studio_video_program"[\s\S]*id="studio_video_program_camera"/,
+	'the program box carries a camera fallback');
+like($markup, qr/id="studio_video_program_camera"[^\n]*style="display:none;"/,
+	'the fallback stays hidden until a camera is chosen');
+
 like($markup, qr/id="studio_video_engine_toggle"/, 'the markup carries the engine toggle');
 like($markup, qr/id="studio_video_engine_toggle"[^\n]*hint="<%= &subs::ui\('Preview the video engine on this channel'\) %>"/,
 	'the toggle names the preview in its hint');
@@ -87,8 +93,11 @@ like($engine, qr/action:\s*'stop'/, 'the part sends the stop action');
 
 # --- the source object -------------------------------------------------------
 like($engine, qr/studio_video_engine_source/, 'the part reads the source selector');
+like($engine, qr/studioVideoCameraMode/, 'camera mode is honoured by the source');
+like($engine, qr/studioVideoCameraProgramSource\(\)/, 'the program camera is a source');
 like($engine, qr/kind:\s*'test'/, 'the test choice builds a test source');
 like($engine, qr/kind:\s*'take',\s*src:\s*src/, 'the take choice carries the selected take src');
+like($engine, qr/takeSource\.ch = Number\(take\.ch\)/, 'a take source carries its channel');
 like($engine, qr/kind:\s*'music'/, 'the music choice builds a music source');
 like($engine, qr/\^blob:/i, 'a blob take is recognised');
 like($engine, qr/browser blob; save or import it as a server file first/,
@@ -97,6 +106,15 @@ like($engine, qr/action:\s*'plan',\s*source:\s*source/, 'the plan carries the re
 like($engine, qr/studioVideoEnginePlanPending/, 'start waits for the plan reply');
 like($engine, qr/if\s*\(studioVideoEnginePlanPending\)\s*\{[\s\S]*?action:\s*'start'/,
 	'start follows a successful plan reply');
+
+# --- the publish ports -------------------------------------------------------
+like($engine, qr/reply\.publish_ports/, 'a reply may carry publish_ports');
+like($engine, qr/studioVideoPublisherApply\(reply\.publish_ports\)/,
+	'the publisher follows the manager\'s ports');
+like($engine, qr/studioVideoPublisherStopAll\(\)/,
+	'stopping the engine stops its publishers');
+like($engine, qr/#studio_video_monitor, #studio_video_program_camera/,
+	'the engine hides only the program camera, not the monitor tiles');
 
 # --- the frame parser --------------------------------------------------------
 like($engine, qr/'JVID'/, 'the parser checks the JVID magic');

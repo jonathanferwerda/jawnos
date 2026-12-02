@@ -629,6 +629,14 @@ function studioSaver() {
 			return { name: ins.name, on: !ins.bypassed, controls: controls };
 		});
 		song[ch]['fx_chain'] = (c.rackChain === 'out') ? 'out' : 'in';
+		// Each track keeps its own video board. The visible board is read from
+		// its controls so an edit is saved even before Apply; every other track
+		// comes from the stored map.
+		if (typeof studioVideoFxStateFor === 'function') {
+			song[ch]['videoFx'] = (String(ch) === String(studioVideoFxChannel) && typeof studioVideoFxReadState === 'function')
+				? studioVideoFxNormalize(studioVideoFxReadState())
+				: studioVideoFxStateFor(ch);
+		}
 	});
 
 	// Mute and solo are the song's mix state too.
@@ -641,7 +649,13 @@ function studioSaver() {
 
 	// recorded takes: metadata only, the audio blobs are uploaded by studioSave
 	$.each(mixer, function(i,v) {
-		if (!/^[0-9]+$/.test(i) || !mixer[i].media || !mixer[i].media.out) { return; }
+		if (!/^[0-9]+$/.test(i)) { return; }
+		if (song[i] == undefined) { song[i] = {}; }
+		// A track without an AudioContext still owns its video board.
+		if (song[i].videoFx === undefined && typeof studioVideoFxStateFor === 'function') {
+			song[i].videoFx = studioVideoFxStateFor(i);
+		}
+		if (!mixer[i].media || !mixer[i].media.out) { return; }
 		if (song[i] == undefined) { song[i] = {}; }
 		song[i]['mixer'] = { out: [] };
 		mixer[i].media.out.forEach(function(take, ir) {
@@ -726,6 +740,10 @@ function studioRetriever() {
 					}
 					else { target.text(''); }
 				});
+				return;
+			}
+			if (n == 'videoFx') {
+				mixer[i].videoFx = (typeof studioVideoFxNormalize === 'function') ? studioVideoFxNormalize(w) : w;
 				return;
 			}
 			if (n == 'mixer' || n == 'fx' || n == 'fx_out' || n == 'fx_chain') { return; }
@@ -837,6 +855,8 @@ function studioRetriever() {
 		if (typeof studioRebuildOutputs === 'function') { studioRebuildOutputs(ch2); }
 	});
 	studioRackRenderAll();
+	// The selected track's video board is painted after the song's tracks exist.
+	if (typeof studioVideoFxFollow === 'function') { studioVideoFxFollow(); }
 	var master_records = mixer['admin'] && mixer['admin']['master'];
 	if (master_records && master_records.length) {
 		studioMasterRestore(master_records);

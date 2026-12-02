@@ -1331,6 +1331,74 @@
 		object-fit: contain;
 		background: #000;
 	}
+	#studio_video_program_camera {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		object-fit: contain;
+		background: #000;
+	}
+	.studio_video_monitors {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+		gap: 4px;
+		flex: 0 0 auto;
+		padding: 2px 0;
+		overflow: auto;
+	}
+	.studio_video_monitor_tile {
+		position: relative;
+		aspect-ratio: 16 / 9;
+		min-width: 0;
+		background: #000;
+		border: 1px solid var(--line, #333);
+		border-radius: 4px;
+		overflow: hidden;
+		cursor: pointer;
+	}
+	.studio_video_monitor_tile.studio_video_monitor_program {
+		outline: 2px solid #3f8cff;
+		outline-offset: -2px;
+	}
+	.studio_video_monitor_tile.studio_video_monitor_previewed {
+		outline: 2px solid #ffb020;
+		outline-offset: -2px;
+	}
+	/* A camera-configured channel with its device not open yet: the tile is the
+	   door that asks for it, so it stays visible but plainly not live. */
+	.studio_video_monitor_tile.studio_video_monitor_closed {
+		opacity: .55;
+		filter: grayscale(1);
+	}
+	.studio_video_monitor_video {
+		width: 100%;
+		height: 100%;
+		object-fit: contain;
+		display: block;
+		background: #000;
+	}
+	.studio_video_monitor_label {
+		position: absolute;
+		left: 4px;
+		bottom: 3px;
+		color: #fff;
+		font-size: 10px;
+		text-shadow: 0 1px 2px #000;
+		pointer-events: none;
+	}
+	.studio_video_monitor_preview {
+		position: absolute;
+		right: 3px;
+		top: 3px;
+		padding: 0 4px;
+		font-size: 10px;
+		line-height: 16px;
+	}
+	.studio_video_monitor_preview[aria-pressed="true"] {
+		background: #ffb020;
+		color: #000;
+	}
 	.studio_video_preview_controls {
 		display: flex;
 		align-items: center;

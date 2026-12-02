@@ -71,6 +71,11 @@ function studioVideoFxNormalizeOrder(order) {
 
 var studioVideoFxBuilt = false;
 var studioVideoFxLastStatus = '';
+// The track whose board the visible rack edits. Every track owns its own
+// `mixer[ch].videoFx`, saved with the song, so selecting a track swaps the
+// board and the program reads the source's track rather than one global rack.
+var studioVideoFxChannel = null;
+var studioVideoFxLoaded = false;
 var studioVideoFxState = {
 	values: studioVideoFxDefaultValues(),
 	enabled: {
@@ -127,6 +132,126 @@ function studioVideoFxDefaultValues() {
 		wipe: { direction: 'left', feather: 4 },
 		enhance: { preset: 'off', sharpen: 0 }
 	};
+}
+
+// A saved board is a partial record; fill it from the defaults and keep the
+// numeric controls numeric, so a song written by an older build still builds a
+// valid plan. `enabled` is a plain boolean map and `order` is normalised.
+function studioVideoFxNormalize(state) {
+	var defaults = studioVideoFxDefaultValues();
+	var values = (state && state.values && typeof state.values === 'object') ? state.values : {};
+	var enabled = (state && state.enabled && typeof state.enabled === 'object') ? state.enabled : {};
+	var out = { values: {}, enabled: {}, order: studioVideoFxNormalizeOrder(state && state.order) };
+	for (var name in defaults) {
+		if (!Object.prototype.hasOwnProperty.call(defaults, name)) { continue; }
+		var def = defaults[name];
+		var src = (values[name] && typeof values[name] === 'object') ? values[name] : {};
+		var row = {};
+		for (var key in def) {
+			if (!Object.prototype.hasOwnProperty.call(def, key)) { continue; }
+			var fallback = def[key];
+			var value = Object.prototype.hasOwnProperty.call(src, key) ? src[key] : fallback;
+			if (typeof fallback === 'number') {
+				var number = Number(value);
+				value = isFinite(number) ? number : fallback;
+			}
+			else if (typeof fallback === 'string') {
+				value = String(value);
+			}
+			row[key] = value;
+		}
+		out.values[name] = row;
+		out.enabled[name] = !!enabled[name];
+	}
+	return out;
+}
+
+// The board a track owns. A track with no saved board is the identity rack.
+function studioVideoFxStateFor(ch) {
+	var key = String(ch == null ? '' : ch);
+	if (!/^[0-9]+$/.test(key)) { return studioVideoFxNormalize(null); }
+	var m = (typeof mixer !== 'undefined' && mixer) ? mixer[key] : null;
+	return studioVideoFxNormalize(m && m.videoFx);
+}
+
+// Store the visible rack (or an explicit state) on a track. The song writer
+// reads this map, so the caller saves the song afterwards; this function never
+// recurses into studioSaver.
+function studioVideoFxSave(ch, state) {
+	var key = String(ch == null ? '' : ch);
+	if (!/^[0-9]+$/.test(key)) { return false; }
+	if (typeof mixer === 'undefined' || !mixer) { return false; }
+	if (!mixer[key]) { mixer[key] = {}; }
+	var next = state;
+	if (!next) {
+		next = (String(studioVideoFxChannel) === key) ? studioVideoFxReadState() : studioVideoFxStateFor(key);
+	}
+	mixer[key].videoFx = studioVideoFxNormalize(next);
+	if (String(studioVideoFxChannel) === key) { studioVideoFxState = mixer[key].videoFx; }
+	return true;
+}
+
+// Paint the visible rack from a track's board. The build runs once; this swaps
+// the values, the switches and the card order without rebuilding the controls.
+function studioVideoFxLoad(ch) {
+	var key = String(ch == null ? '' : ch);
+	if (!/^[0-9]+$/.test(key)) { return false; }
+	studioVideoFxChannel = key;
+	studioVideoFxLoaded = true;
+	studioVideoFxState = studioVideoFxStateFor(key);
+	if (!studioVideoFxBuilt || typeof $ !== 'function') { return true; }
+	var state = studioVideoFxState;
+	var chain = $('#studio_video_fx_chain');
+	$.each(state.order, function (_, name) {
+		var card = chain.children('[data-fx-pedal="' + name + '"]');
+		if (card.length) { chain.append(card); }
+	});
+	var spec = studioVideoFxSpec();
+	$.each(spec, function (_, item) {
+		var name = item.name;
+		var enabled = !!state.enabled[name];
+		var toggle = $('#studio_video_fx_' + name + '_enabled');
+		if (toggle.length) { toggle.prop('checked', enabled); }
+		$.each(item.controls || [], function (_, control) {
+			var input = $('#studio_video_fx_' + name + '_' + control.key);
+			if (input.length) { input.val(state.values[name][control.key]); }
+		});
+		// An always-on pedal (Enhance, Wipe edge) has no switch, so its fields
+		// stay usable; a gated pedal's fields follow its checkbox.
+		if (toggle.length) {
+			var card = toggle.closest('.video_fx_pedal');
+			card.find('.video_fx_pedal_fields input, .video_fx_pedal_fields select').prop('disabled', !enabled);
+			var foot = card.find('.video_fx_pedal_stomp');
+			if (foot.length) { foot.attr('aria-pressed', enabled ? 'true' : 'false'); }
+		}
+	});
+	studioVideoFxBrowserApplyAll(studioVideoFxState);
+	return true;
+}
+
+// The board follows the selected track: persist the one it leaves, then show
+// the one it arrives on. Called from studioRackRender, so every selection path
+// (panel, strip, media, remote) lands here without each handler knowing.
+function studioVideoFxFollow() {
+	var ch = String((typeof studioPaletteChannel === 'function')
+		? studioPaletteChannel()
+		: ((typeof studioSelectedChannel !== 'undefined') ? studioSelectedChannel : '1'));
+	if (!/^[0-9]+$/.test(ch)) { return; }
+	if (studioVideoFxChannel && String(studioVideoFxChannel) !== ch) { studioVideoFxSave(studioVideoFxChannel); }
+	if (String(studioVideoFxChannel) !== ch || !studioVideoFxLoaded) { studioVideoFxLoad(ch); }
+}
+
+// The channel a source belongs to: a camera/take carries it; otherwise the
+// selected track is the program's track.
+function studioVideoFxSourceChannel(source) {
+	if (source && (source.ch || source.channel)) { return String(source.ch || source.channel); }
+	if (typeof studioSelectedTake !== 'undefined' && studioSelectedTake && studioSelectedTake.ch) {
+		return String(studioSelectedTake.ch);
+	}
+	if (typeof studioSelectedChannel !== 'undefined' && /^[0-9]+$/.test(String(studioSelectedChannel))) {
+		return String(studioSelectedChannel);
+	}
+	return '1';
 }
 
 // --- validation --------------------------------------------------------------
@@ -538,7 +663,25 @@ function studioVideoFxBuildPlan(state) {
 // The engine part calls this while it builds the plan. The resolved source is
 // accepted for that call shape, but the FX are per preview, not per source.
 function studioVideoEnginePlanExtras(source) {
-	return studioVideoFxBuildPlan(studioVideoFxReadState());
+	// The program reads the board of the track the source belongs to. The
+	// visible board is authoritative when it is that track (it may hold edits
+	// not applied yet); otherwise the stored board is used. The board is never
+	// moved here: the person may be editing a preview camera's track while the
+	// program is another.
+	var ch = studioVideoFxSourceChannel(source);
+	var state = (!studioVideoFxChannel || String(studioVideoFxChannel) === String(ch))
+		? studioVideoFxReadState()
+		: studioVideoFxStateFor(ch);
+	// Multi-camera: a camera source carries its own board in `sources`, so the
+	// top-level chain stays empty and the frame is not processed twice. A file,
+	// test or Music source still uses the selected track's chain at the top.
+	var cameras = (typeof studioVideoCameraPlanSources === 'function') ? studioVideoCameraPlanSources() : null;
+	var perSource = !!(source && source.kind === 'publish' && cameras && cameras.sources
+		&& Object.keys(cameras.sources).length);
+	var plan = perSource ? {} : studioVideoFxBuildPlan(state);
+	if (cameras && cameras.sources) { plan.sources = cameras.sources; }
+	if (cameras && cameras.displayed) { plan.displayed = cameras.displayed; }
+	return plan;
 }
 
 // --- the browser fallback ----------------------------------------------------
@@ -686,8 +829,8 @@ function studioVideoFxBrowserMonitors() {
 	return monitors;
 }
 
-function studioVideoFxBrowserApply(state) {
-	var monitors = studioVideoFxBrowserMonitors();
+function studioVideoFxBrowserApply(state, only) {
+	var monitors = only ? [only] : studioVideoFxBrowserMonitors();
 	for (var i = 0; i < monitors.length; i++) {
 		var node = monitors[i];
 		if (!node || !node.style) { continue; }
@@ -698,6 +841,20 @@ function studioVideoFxBrowserApply(state) {
 		node.style.clipPath = style.clipPath;
 		node.style.objectFit = style.objectFit;
 		node.style.transform = style.transform;
+	}
+}
+
+// Each monitor wears its own track's board. The plain monitor (the timeline
+// take preview) uses the state just applied. The engine clears these styles
+// when it paints the program, so this is the browser fallback only.
+function studioVideoFxBrowserApplyAll(plainState) {
+	var monitors = studioVideoFxBrowserMonitors();
+	for (var i = 0; i < monitors.length; i++) {
+		var node = monitors[i];
+		if (!node || !node.id) { continue; }
+		var match = String(node.id).match(/^studio_video_monitor_([0-9]+)$/);
+		var state = match ? studioVideoFxStateFor(match[1]) : (plainState || studioVideoFxStateFor(studioVideoFxChannel));
+		studioVideoFxBrowserApply(state, node);
 	}
 }
 
@@ -1176,15 +1333,21 @@ function studioVideoFxCurrentSource() {
 // the new plan without a source switch. With no preview running the values wait
 // for the next start.
 function studioVideoFxApply(source) {
+	// Apply edits the board the person is looking at, not the program's track:
+	// a preview camera and the program may be different tracks. The restart's
+	// plan reads every displayed camera's stored board, so this save is enough.
+	var ch = studioVideoFxChannel || studioVideoFxSourceChannel(source || studioVideoFxCurrentSource());
 	var state = studioVideoFxReadState();
 	studioVideoFxState = state;
+	studioVideoFxSave(ch, state);
+	if (typeof studioSaver === 'function') { studioSaver(); }
 
-	var running = (typeof studioVideoEngineRunning !== 'undefined') && studioVideoEngineRunning;
 	var current = source || studioVideoFxCurrentSource();
+	var running = (typeof studioVideoEngineRunning !== 'undefined') && studioVideoEngineRunning;
 	if (!running || !current || typeof studioVideoEngineStart !== 'function') {
-		// No engine applies the plan, so the camera preview shows the colour and
-		// geometry approximation and the values still wait for the next start.
-		studioVideoFxBrowserApply(state);
+		// No engine applies the plan, so each camera preview shows its own track's
+		// colour and geometry approximation and the values wait for the next start.
+		studioVideoFxBrowserApplyAll(state);
 		studioVideoFxStatus(studioVideoFxText(STUDIO_VIDEO_FX_BROWSER_STATUS));
 		return false;
 	}
@@ -1196,7 +1359,7 @@ function studioVideoFxApply(source) {
 	if (typeof studioVideoEngineStop === 'function') { studioVideoEngineStop(); }
 	var started = studioVideoEngineStart(current, null);
 	if (!started) {
-		studioVideoFxBrowserApply(state);
+		studioVideoFxBrowserApplyAll(state);
 		studioVideoFxStatus(studioVideoFxText(STUDIO_VIDEO_FX_BROWSER_STATUS));
 		return false;
 	}
@@ -1220,6 +1383,18 @@ function studioVideoFxApply(source) {
 }
 
 // --- wiring ------------------------------------------------------------------
+
+// A control change updates the visible track's board and saves it. It does not
+// restart the engine; Apply is the press that replans, so typing a number does
+// not restart the preview per keystroke.
+if (typeof $ === 'function') {
+	$(document).on('change', '#studio_video_fx [id^="studio_video_fx_"]', function () {
+		if (!studioVideoFxChannel) { return; }
+		studioVideoFxState = studioVideoFxReadState();
+		studioVideoFxSave(studioVideoFxChannel, studioVideoFxState);
+		if (typeof studioSaver === 'function') { studioSaver(); }
+	});
+}
 
 if (typeof $ === 'function') {
 	$(function () { studioVideoFxBuild(); });

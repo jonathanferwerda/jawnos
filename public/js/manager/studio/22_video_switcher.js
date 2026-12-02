@@ -15,6 +15,398 @@ var studioVideoTransition = null;
 // it here keeps the socket closed on a source the server cannot read.
 var studioVideoSwitcherBlobText = 'The take is still a browser blob; save or import it as a server file first';
 
+// ---- multi-camera -----------------------------------------------------------
+// The Video panel shows every open camera as a monitor tile. One channel is the
+// program and one is the preview; those two publish pixels to the engine (when
+// it asks for them on a port) and carry their own track's FX board. Everything
+// here is browser-side: the engine and the manager own the wire contract.
+var studioVideoDisplayed = { program: null, preview: null };
+// The plan's size per published camera, remembered so the plan and the
+// publisher always send the same pixels even if the camera's intrinsic size
+// arrives between the two.
+var studioVideoCameraSizes = {};
+// Camera mode is on while the program source is the selected camera. Choosing
+// Test pattern, Music or a take (in the select or the source list) turns it off.
+var studioVideoCameraMode = false;
+// The ports the engine's last plan/status reply named, and the live publishers.
+var studioVideoPublishPorts = {};
+var studioVideoPublishers = {};
+
+function studioVideoCameraLabel(ch) {
+	ch = String(ch);
+	var input = $('.studio_track_name[channel="' + ch + '"]');
+	if (input.length) {
+		var named = $.trim(String(input.val() || ''));
+		if (named) { return named; }
+	}
+	return studioVideoSwitcherText('Camera') + ' ' + ch;
+}
+
+// Every channel configured with a camera is a tile, open or not: the panel can
+// open one on demand (the camera LED and permission prompt belong to that
+// choice). A closed camera has no stream yet; the tile is a door, not a picture.
+function studioVideoCameras() {
+	var rows = [];
+	var channels = [];
+	$.each(mixer, function (ch) {
+		if (/^[0-9]+$/.test(String(ch))) { channels.push(String(ch)); }
+	});
+	channels.sort(function (a, b) { return Number(a) - Number(b); });
+	$.each(channels, function (_, ch) {
+		var media = mixer[ch] && mixer[ch].media;
+		var plug = (typeof studioChannelInput === 'function') ? studioChannelInput(ch) : null;
+		if (!plug || plug['type'] !== 'usermedia') { return; }
+		if (String(plug['av'] || '').indexOf('v') < 0) { return; }
+		var live = !!(media && media.active && media.video && media.in);
+		rows.push({ ch: Number(ch), stream: live ? media.in : null, open: live, label: studioVideoCameraLabel(ch) });
+	});
+	return rows;
+}
+
+// The program then the preview, never the same channel twice.
+function studioVideoDisplayedList() {
+	var list = [];
+	$.each([studioVideoDisplayed.program, studioVideoDisplayed.preview], function (_, ch) {
+		var n = parseInt(ch, 10);
+		if (!isFinite(n) || n <= 0) { return; }
+		if (list.indexOf(n) < 0) { list.push(n); }
+	});
+	return list;
+}
+
+function studioVideoCameraIsLive(ch) {
+	var m = mixer[String(ch)] && mixer[String(ch)].media;
+	return !!(m && m.active && m.video && m.in);
+}
+
+// One published size for every camera. The program and preview share a canvas
+// so a fade, wipe or blend always has two frames of the same shape; two 720p
+// chains fit the engine's frame budget (docs/video-engine.md), and a camera is
+// a preview rather than a master. The publisher draws at exactly this size.
+var STUDIO_VIDEO_CAMERA_SIZE = { width: 1280, height: 720, fps: 15 };
+
+function studioVideoCameraSize(ch) {
+	void ch;
+	return { width: STUDIO_VIDEO_CAMERA_SIZE.width, height: STUDIO_VIDEO_CAMERA_SIZE.height, fps: STUDIO_VIDEO_CAMERA_SIZE.fps };
+}
+
+// The program as the engine's source. A camera source carries the channel so
+// the manager can name it "cam<ch>" and the FX lookup finds its board.
+function studioVideoCameraProgramSource() {
+	var ch = parseInt(studioVideoDisplayed.program, 10);
+	if (!isFinite(ch) || ch <= 0) { return null; }
+	return { kind: 'publish', id: 'cam' + ch, ch: ch };
+}
+
+// The per-camera half of the engine plan: each displayed channel's board, its
+// publish size and the names the binary frames are addressed by.
+function studioVideoCameraPlanSources() {
+	var sources = {};
+	var displayed = [];
+	$.each(studioVideoDisplayedList(), function (_, ch) {
+		var size = studioVideoCameraSize(ch);
+		studioVideoCameraSizes['cam' + ch] = size;
+		var row = { kind: 'publish', width: size.width, height: size.height, fps: size.fps };
+		if (typeof studioVideoFxBuildPlan === 'function' && typeof studioVideoFxStateFor === 'function') {
+			var board = studioVideoFxBuildPlan(studioVideoFxStateFor(ch));
+			if (board.inserts) { row.inserts = board.inserts; }
+			if (board.geometry) { row.geometry = board.geometry; }
+			if (board.time) { row.time = board.time; }
+		}
+		var name = 'cam' + ch;
+		sources[name] = row;
+		displayed.push(name);
+	});
+	return { sources: sources, displayed: displayed };
+}
+
+// Paint the program/preview markers on the tiles. A channel can only be one of
+// them, and program wins when a stale pair says otherwise.
+function studioVideoDisplayedPaint() {
+	$('#studio_video_monitors .studio_video_monitor_tile').each(function () {
+		var tile = $(this);
+		var ch = parseInt(tile.attr('data-video-channel'), 10);
+		var shown = '';
+		if (ch === parseInt(studioVideoDisplayed.program, 10)) { shown = 'program'; }
+		else if (ch === parseInt(studioVideoDisplayed.preview, 10)) { shown = 'preview'; }
+		tile.attr('data-video-displayed', shown)
+			.toggleClass('studio_video_monitor_program', shown === 'program')
+			.toggleClass('studio_video_monitor_previewed', shown === 'preview');
+		tile.find('.studio_video_monitor_preview')
+			.attr('aria-pressed', shown === 'preview' ? 'true' : 'false');
+	});
+}
+
+// Bind each live camera's stream to its tile, show only live tiles, and label
+// them with their track. Called whenever a camera opens or closes, a track is
+// created or removed, and after an arm or Monitor change.
+function studioVideoCamerasRender() {
+	var live = {};
+	$.each(studioVideoCameras(), function (_, cam) { live[cam.ch] = cam; });
+	$('#studio_video_monitors .studio_video_monitor_tile').each(function () {
+		var tile = $(this);
+		var ch = parseInt(tile.attr('data-video-channel'), 10);
+		var cam = live[ch];
+		var video = tile.find('video').first()[0];
+		if (!cam) {
+			if (video && video.srcObject) { try { video.srcObject = null; } catch (e) {} }
+			tile.hide().removeClass('studio_video_monitor_live');
+			return;
+		}
+		if (video && video.srcObject !== cam.stream) {
+			try {
+				video.srcObject = cam.stream;
+				video.muted = true;
+				var played = video.play();
+				if (played && played.catch) { played.catch(function () {}); }
+			} catch (e) {}
+		}
+		tile.find('.studio_video_monitor_label').text(cam.label);
+		tile.toggleClass('studio_video_monitor_closed', !cam.open)
+			.show().addClass('studio_video_monitor_live');
+	});
+	studioVideoDisplayedPaint();
+	studioVideoCameraSync();
+	studioVideoCameraFallback();
+	if (typeof studioVideoFxBrowserApplyAll === 'function') { studioVideoFxBrowserApplyAll(); }
+	if (typeof studioVideoPublisherSync === 'function') { studioVideoPublisherSync(); }
+}
+
+// Open or close one channel's camera for the selection. Opening asks the browser
+// for the device (a permission prompt the first time) and lights the camera LED;
+// an armed track already owns its camera, so it is left alone. Only a channel
+// this helper opened is closed again, and never while it is armed.
+function studioVideoCameraEnsure(ch, on) {
+	ch = String(ch);
+	if (!/^[0-9]+$/.test(ch)) { return false; }
+	if (!mixer[ch]) { mixer[ch] = {}; }
+	if (!mixer[ch].media) { mixer[ch].media = {}; }
+	var m = mixer[ch].media;
+	var armed = $('.studio_track_arm[channel="' + ch + '"]').attr('state');
+	var armedOpen = (armed === 'rec' || armed === 'loop');
+	if (on) {
+		if (m.active && m.video) { m.previewOpen = true; return true; }
+		if (armedOpen) { return true; }
+		var plug = (typeof studioChannelInput === 'function') ? studioChannelInput(ch) : null;
+		if (!plug || plug['type'] !== 'usermedia') { return false; }
+		if (String(plug['av'] || '').indexOf('v') < 0) { return false; }
+		m.previewOpen = true;
+		if (typeof studioInputStreamGrabber === 'function') { studioInputStreamGrabber(ch, 'preview'); }
+		return true;
+	}
+	if (armedOpen) { return false; }
+	if (!m.previewOpen) { return false; }
+	m.previewOpen = false;
+	if (typeof studioInputStreamGrabber === 'function') { studioInputStreamGrabber(ch, 'off'); }
+	return true;
+}
+
+// Keep exactly the displayed channels open; close only the cameras this panel
+// opened, so an armed track's capture is never disturbed.
+function studioVideoCameraSync() {
+	var want = {};
+	$.each(studioVideoDisplayedList(), function (_, ch) { want[String(ch)] = true; });
+	$.each(want, function (ch) { studioVideoCameraEnsure(ch, true); });
+	$.each(mixer, function (ch) {
+		if (!/^[0-9]+$/.test(String(ch)) || want[String(ch)]) { return; }
+		var m = mixer[ch] && mixer[ch].media;
+		if (m && m.previewOpen) { studioVideoCameraEnsure(ch, false); }
+	});
+}
+
+// The browser fallback for the program: while no engine runs, the selected
+// camera is the program picture, drawn with its own track's board.
+function studioVideoCameraFallback() {
+	var node = document.getElementById('studio_video_program_camera');
+	if (!node) { return; }
+	var ch = parseInt(studioVideoDisplayed.program, 10);
+	var m = isFinite(ch) ? (mixer[String(ch)] && mixer[String(ch)].media) : null;
+	var running = (typeof studioVideoEngineRunning !== 'undefined') && studioVideoEngineRunning;
+	if (running || !m || !m.video || !m.in) {
+		if (node.srcObject) { try { node.srcObject = null; } catch (e) {} }
+		$(node).hide();
+		return;
+	}
+	if (node.srcObject !== m.in) {
+		try {
+			node.srcObject = m.in;
+			node.muted = true;
+			var played = node.play();
+			if (played && played.catch) { played.catch(function () {}); }
+		} catch (e) {}
+	}
+	if (typeof studioVideoFxBrowserApply === 'function' && typeof studioVideoFxStateFor === 'function') {
+		studioVideoFxBrowserApply(studioVideoFxStateFor(ch), node);
+	}
+	$(node).show();
+}
+
+function studioVideoDisplayedApply() {
+	studioVideoCamerasRender();
+	studioVideoSwitcherRender();
+}
+
+function studioVideoCameraSet(kind, ch, quiet) {
+	var n = parseInt(ch, 10);
+	if (!isFinite(n) || n <= 0) { n = null; }
+	if (kind === 'program') {
+		studioVideoDisplayed.program = n;
+		if (n && studioVideoDisplayed.preview === n) { studioVideoDisplayed.preview = null; }
+		studioVideoCameraMode = !!n;
+	}
+	else if (kind === 'preview') {
+		studioVideoDisplayed.preview = (n && n !== studioVideoDisplayed.program) ? n : null;
+	}
+	else { return; }
+	studioVideoDisplayedApply();
+	// A new program or preview changes the per-source chains and the publish
+	// ports, and an in-place switch does not carry either. Re-plan so the new
+	// camera's board and port are installed; the picture returns as soon as the
+	// fresh source binds. A role swap inside the two planned cameras passes
+	// `quiet`, because both are already in the plan and the switch is the point.
+	if (!quiet && typeof studioVideoEngineRunning !== 'undefined' && studioVideoEngineRunning
+		&& typeof studioVideoEngineStop === 'function' && typeof studioVideoEngineStart === 'function') {
+		studioVideoEngineStop();
+		studioVideoEngineStart();
+	}
+}
+
+// A tile press makes that camera the program. A running engine switches to it
+// in place when it is already the preview (so the chosen Cut/Fade/Wipe is what
+// the person sees); any other camera is installed by a re-plan. Without an
+// engine the fallback overlay shows it and the next Start uses the camera source.
+function studioVideoCameraChooseProgram(ch) {
+	var n = parseInt(ch, 10);
+	var running = (typeof studioVideoEngineRunning !== 'undefined') && studioVideoEngineRunning;
+	var isPreview = running && isFinite(n) && n > 0 && n === parseInt(studioVideoDisplayed.preview, 10);
+	if (isPreview) {
+		var previous = parseInt(studioVideoDisplayed.program, 10);
+		studioVideoCameraSet('program', n, true);
+		if (isFinite(previous) && previous > 0 && previous !== n) { studioVideoCameraSet('preview', previous, true); }
+		studioVideoCameraMode = true;
+		var source = studioVideoCameraProgramSource();
+		if (source && typeof studioVideoSwitcherSwitch === 'function') {
+			return studioVideoSwitcherSwitch(source, studioVideoCameraLabel(n));
+		}
+		return true;
+	}
+	studioVideoCameraSet('program', ch);
+	return !!studioVideoDisplayed.program;
+}
+
+function studioVideoCameraChoosePreview(ch) {
+	var n = parseInt(ch, 10);
+	if (n === parseInt(studioVideoDisplayed.preview, 10)) { studioVideoCameraSet('preview', null); }
+	else { studioVideoCameraSet('preview', n); }
+}
+
+// ---- the publisher ---------------------------------------------------------
+// The engine names a port per published camera in its plan/status reply. For
+// each displayed channel with a port, draw the camera stream into a canvas at
+// the plan's size and send one binary frame on the existing engine socket:
+//   [u8 id_len][id utf8][u32 BE payload_len][tightly packed RGBA]
+function studioVideoPublisherIdBytes(name) {
+	if (typeof TextEncoder !== 'undefined') { return new TextEncoder().encode(name); }
+	var bytes = [];
+	for (var i = 0; i < name.length; i++) {
+		var c = name.charCodeAt(i);
+		if (c < 128) { bytes.push(c); }
+		else { bytes.push(0xc0 | (c >> 6)); bytes.push(0x80 | (c & 63)); }
+	}
+	return new Uint8Array(bytes);
+}
+
+function studioVideoPublisherStop(name) {
+	var pub = studioVideoPublishers[name];
+	if (!pub) { return; }
+	if (pub.timer) { clearInterval(pub.timer); }
+	if (pub.video) {
+		try { pub.video.pause(); } catch (e) {}
+		try { pub.video.srcObject = null; } catch (e) {}
+	}
+	delete studioVideoPublishers[name];
+}
+
+function studioVideoPublisherStopAll() {
+	$.each(studioVideoPublishers, function (name) { studioVideoPublisherStop(name); });
+	studioVideoPublishers = {};
+	studioVideoPublishPorts = {};
+}
+
+function studioVideoPublisherFrame(name) {
+	var pub = studioVideoPublishers[name];
+	if (!pub) { return; }
+	var socket = studioVideoEngineSocket;
+	if (!socket || socket.readyState !== 1) { studioVideoPublisherStop(name); return; }
+	var video = pub.video;
+	if (!video || !video.videoWidth || !video.videoHeight) { return; }
+	try { pub.ctx.drawImage(video, 0, 0, pub.width, pub.height); } catch (e) { return; }
+	var image;
+	try { image = pub.ctx.getImageData(0, 0, pub.width, pub.height); } catch (e) { return; }
+	var id = studioVideoPublisherIdBytes(name);
+	var header = 1 + id.length + 4;
+	var buffer = new ArrayBuffer(header + image.data.length);
+	var bytes = new Uint8Array(buffer);
+	bytes[0] = id.length;
+	bytes.set(id, 1);
+	new DataView(buffer).setUint32(1 + id.length, image.data.length);
+	bytes.set(image.data, header);
+	try { socket.send(buffer); } catch (e) { studioVideoPublisherStop(name); }
+}
+
+function studioVideoPublisherStart(ch, name, stream, port) {
+	var size = studioVideoCameraSizes[name] || studioVideoCameraSize(ch);
+	var video = document.createElement('video');
+	video.muted = true;
+	video.autoplay = true;
+	video.playsInline = true;
+	video.srcObject = stream;
+	try {
+		var played = video.play();
+		if (played && played.catch) { played.catch(function () {}); }
+	} catch (e) {}
+	var canvas = document.createElement('canvas');
+	canvas.width = size.width;
+	canvas.height = size.height;
+	var ctx = canvas.getContext('2d');
+	if (!ctx) { return; }
+	var pub = {
+		ch: ch, name: name, stream: stream, port: port, video: video,
+		canvas: canvas, ctx: ctx, width: size.width, height: size.height, timer: null
+	};
+	studioVideoPublishers[name] = pub;
+	pub.timer = setInterval(function () { studioVideoPublisherFrame(name); }, Math.max(16, Math.round(1000 / size.fps)));
+	studioVideoPublisherFrame(name);
+}
+
+// Start, keep or stop one publisher per displayed channel, following the last
+// publish_ports map. A channel that is not displayed is never published.
+function studioVideoPublisherSync() {
+	var wanted = {};
+	$.each(studioVideoDisplayedList(), function (_, ch) {
+		var name = 'cam' + ch;
+		var port = studioVideoPublishPorts[name];
+		if (port === undefined || port === null) { return; }
+		var stream = mixer[String(ch)] && mixer[String(ch)].media && mixer[String(ch)].media.in;
+		if (!stream) { return; }
+		wanted[name] = true;
+		var pub = studioVideoPublishers[name];
+		var size = studioVideoCameraSizes[name] || studioVideoCameraSize(ch);
+		if (pub && pub.stream === stream && String(pub.port) === String(port)
+			&& pub.width === size.width && pub.height === size.height) { return; }
+		studioVideoPublisherStop(name);
+		studioVideoPublisherStart(ch, name, stream, port);
+	});
+	$.each(studioVideoPublishers, function (name) {
+		if (!wanted[name]) { studioVideoPublisherStop(name); }
+	});
+}
+
+function studioVideoPublisherApply(ports) {
+	studioVideoPublishPorts = (ports && typeof ports === 'object') ? ports : {};
+	studioVideoPublisherSync();
+}
+
 function studioVideoSwitcherText(text) {
 	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
 }
@@ -109,6 +501,42 @@ function studioVideoSwitcherRender() {
 	var list = $('#studio_video_take_sources');
 	if (!list.length) { return; }
 	list.empty();
+	// The selected program camera is a source too, so the list can take it back
+	// after a Test/Music/take choice.
+	var program = parseInt(studioVideoDisplayed.program, 10);
+	if (isFinite(program) && program > 0) {
+		var camera = $('<button type="button" class="studio_video_source studio_video_source_camera hover"></button>');
+		camera.attr({
+			'data-video-kind': 'camera',
+			'data-video-channel': program,
+			'data-video-label': studioVideoCameraLabel(program),
+			'aria-pressed': 'false'
+		});
+		$('<span class="studio_video_source_track"></span>')
+			.text(studioVideoSwitcherText('Camera')).appendTo(camera);
+		$('<span class="studio_video_source_name"></span>')
+			.text(studioVideoCameraLabel(program)).appendTo(camera);
+		list.append(camera);
+	}
+	// The preview camera is a switch target too: choosing it blends the two
+	// cameras with the chosen Cut/Fade/Wipe, then the old program becomes the
+	// preview so both stay published.
+	var preview = parseInt(studioVideoDisplayed.preview, 10);
+	if (isFinite(preview) && preview > 0 && preview !== program) {
+		var pv = $('<button type="button" class="studio_video_source studio_video_source_camera studio_video_source_preview hover"></button>');
+		pv.attr({
+			'data-video-kind': 'camera',
+			'data-video-channel': preview,
+			'data-video-preview': '1',
+			'data-video-label': studioVideoCameraLabel(preview),
+			'aria-pressed': 'false'
+		});
+		$('<span class="studio_video_source_track"></span>')
+			.text(studioVideoSwitcherText('Preview')).appendTo(pv);
+		$('<span class="studio_video_source_name"></span>')
+			.text(studioVideoCameraLabel(preview)).appendTo(pv);
+		list.append(pv);
+	}
 	var rows = studioVideoSwitcherVideoTakes();
 	if (!rows.length) {
 		$('<span class="studio_video_sources_empty"></span>')
@@ -120,6 +548,7 @@ function studioVideoSwitcherRender() {
 		var button = $('<button type="button" class="studio_video_source studio_video_source_take hover"></button>');
 		button.attr({
 			'data-video-kind': 'take',
+			'data-video-channel': row.ch || '',
 			'data-video-src': row.src || String((row.take && (row.take.src || row.take.serverSrc)) || ''),
 			'data-video-label': row.track + ' · ' + row.name,
 			'data-video-selectable': row.src ? '1' : '0',
@@ -260,15 +689,33 @@ function studioVideoSwitcherChoose(button) {
 		return false;
 	}
 	var source = null;
-	if (kind === 'test') { source = { kind: 'test' }; }
-	else if (kind === 'music') { source = { kind: 'music' }; }
+	if (kind === 'test') { studioVideoCameraMode = false; source = { kind: 'test' }; }
+	else if (kind === 'music') { studioVideoCameraMode = false; source = { kind: 'music' }; }
 	else if (kind === 'take') {
+		studioVideoCameraMode = false;
 		var src = String(button.attr('data-video-src') || '');
 		if (!src) {
 			studioVideoSwitcherStatus(studioVideoSwitcherText(studioVideoSwitcherBlobText));
 			return false;
 		}
 		source = { kind: 'take', src: src };
+		var takeCh = parseInt(button.attr('data-video-channel'), 10);
+		if (isFinite(takeCh) && takeCh > 0) { source.ch = takeCh; }
+	}
+	else if (kind === 'camera') {
+		var camera = parseInt(button.attr('data-video-channel'), 10);
+		if (!isFinite(camera) || camera <= 0) { return false; }
+		// Both planned cameras already carry a board and a publish port, so the
+		// switch can blend them in place. The old program becomes the preview, so
+		// the pair stays published and a switch back is one press away.
+		var previous = parseInt(studioVideoDisplayed.program, 10);
+		studioVideoCameraSet('program', camera, true);
+		if (isFinite(previous) && previous > 0 && previous !== camera) {
+			studioVideoCameraSet('preview', previous, true);
+		}
+		studioVideoCameraMode = true;
+		source = studioVideoCameraProgramSource();
+		if (!source) { return false; }
 	}
 	else { return false; }
 	return studioVideoSwitcherSwitch(source, label);
@@ -334,6 +781,27 @@ $(document).on('click', '#studio_video_sources .studio_video_source', function (
 	studioVideoSwitcherChoose($(this));
 });
 
+// A select change is an explicit source choice: it leaves camera mode, so the
+// camera selection is not silently substituted for the chosen Test/Music/take.
+$(document).on('change', '#studio_video_engine_source', function () {
+	studioVideoCameraMode = false;
+});
+
+// A tile press makes its camera the program; the small Preview button toggles
+// that camera as the preview instead.
+$(document).on('click', '#studio_video_monitors .studio_video_monitor_tile', function (e) {
+	if ($(e.target).closest('.studio_video_monitor_preview').length) { return; }
+	e.preventDefault();
+	var ch = parseInt($(this).attr('data-video-channel'), 10);
+	if (typeof studioVideoCameraEnsure === 'function') { studioVideoCameraEnsure(ch, true); }
+	studioVideoCameraChooseProgram(ch);
+});
+$(document).on('click', '#studio_video_monitors .studio_video_monitor_preview', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	studioVideoCameraChoosePreview(parseInt($(this).closest('.studio_video_monitor_tile').attr('data-video-channel'), 10));
+});
+
 // The take list changes when media is imported or a take is recorded, so refresh
 // it when the panel is opened and when the Media sheet is rebuilt.
 $(document).on('click', '.studio_panel_task[data-panel="video"]', function () {
@@ -343,4 +811,4 @@ $(document).on('click', '#studio_media_refresh, #studio_media_close', function (
 	setTimeout(studioVideoSwitcherRender, 0);
 });
 
-$(function () { studioVideoSwitcherRender(); });
+$(function () { studioVideoSwitcherRender(); studioVideoCamerasRender(); });

@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/studio.js public/js/manager/studio/02_canvas.js public/js/manager/studio/04_knobs.js public/js/manager/studio/06_controls.js public/js/manager/studio/07_layout.js public/js/manager/studio/08_effects.js public/js/manager/studio/09_pedals.js public/js/manager/studio/10_master.js templates/studio/markup.html.ep templates/studio/style.html.ep perl/gb/05_abilities_and_studio.pl perl/help/topics_apps.pl t/345-studio-effects.t
+# tests-for: public/js/manager/studio.js public/js/manager/studio/02_canvas.js public/js/manager/studio/04_knobs.js public/js/manager/studio/06_controls.js public/js/manager/studio/07_layout.js public/js/manager/studio/08_effects.js public/js/manager/studio/09_pedals.js public/js/manager/studio/10_master.js public/js/manager/studio/23_video_fx.js templates/studio/markup.html.ep templates/studio/style.html.ep perl/gb/05_abilities_and_studio.pl perl/help/topics_apps.pl t/345-studio-effects.t
 # covers:    The browser side of docs/studio-effects.md: every contract name is in
 #            the palette and built by studioInsert, reverb has its five models on
 #            a dropdown, a track's rack is ordered/bypassed/removed rather than
@@ -22,6 +22,7 @@ my $controls_js = read_file("$root/public/js/manager/studio/06_controls.js");
 my $layout = read_file("$root/public/js/manager/studio/07_layout.js");
 my $fx     = read_file("$root/public/js/manager/studio/08_effects.js");
 my $rack   = read_file("$root/public/js/manager/studio/09_pedals.js");
+my $video_fx = read_file("$root/public/js/manager/studio/23_video_fx.js");
 my $master = read_file("$root/public/js/manager/studio/10_master.js");
 my $markup = read_file("$root/templates/studio/markup.html.ep");
 my $style  = read_file("$root/templates/studio/style.html.ep");
@@ -588,5 +589,23 @@ like($knobs, qr/studioEffectNatural\('pitch_shift', 'semitones', value\)/,
 	'the semitone display is the same -24..+24 mapping the engine gets');
 like($canvas, qr/studioKnobDisplay\(knob, input\.val\(\)\)/,
 	'the artwork hint speaks in semitones too');
+
+# A track keeps its own video board, beside its audio inserts, and the program
+# reads the board of the source's track. Camera sources carry their own chain,
+# so the program chain stays empty and a frame is not processed twice.
+like($video_fx, qr/function studioVideoFxNormalize\(state\)/,
+	'a saved video board is filled from the defaults');
+like($video_fx, qr/function studioVideoFxStateFor\(ch\)[\s\S]*?mixer\[key\]\.videoFx/,
+	'a track board is read from that track');
+like($video_fx, qr/function studioVideoFxSave\(ch, state\)/, 'one helper stores a track board');
+like($video_fx, qr/function studioVideoFxLoad\(ch\)/, 'one helper paints a track board');
+like($video_fx, qr/function studioVideoFxFollow\(\)/, 'the board follows the selected track');
+like($rack, qr/studioVideoFxFollow\(\)/, 'a rack render follows the selection');
+like($knobs, qr/song\[ch\]\['videoFx'\]/, 'the song writer saves a track\'s video board');
+like($knobs, qr/n == 'videoFx'[\s\S]*?mixer\[i\]\.videoFx/, 'the song reader restores it');
+like($video_fx, qr/function studioVideoEnginePlanExtras\(source\)[\s\S]*?studioVideoFxSourceChannel\(source\)/,
+	'the plan reads the source track\'s board');
+like($video_fx, qr/perSource[\s\S]*?plan\.sources = cameras\.sources/,
+	'camera sources carry their own chain and avoid a second program chain');
 
 done_testing();

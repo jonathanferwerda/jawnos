@@ -530,14 +530,12 @@
 		<div class="studio_video_body">
 			<div id="studio_video_program" class="studio_video_program" hint="<%= &subs::ui('The program picture, as the video engine renders it') %>">
 				<canvas id="studio_video_engine" class="studio_video_engine" aria-label="<%= &subs::ui('Video engine preview') %>" hint="<%= &subs::ui('Preview the video engine on this channel') %>" style="display:none;"></canvas>
-				<%# The video previews have no room in a one-row transport; they keep
-				   their elements here, hidden, so the monitor code still finds them. %>
-				<span id="studio_video_monitors" style="display:none;">
-					<% for (my $ch = 1; $ch <= $channel_count; $ch++) { %>
-						<video id="studio_video_monitor_<%= $ch %>" style="display:none;" muted autoplay class=""></video>
-					<% } %>
-					<video id="studio_video_monitor" style="display:none;" muted autoplay class=""></video>
-				</span>
+				<%# The browser fallback: the program camera, styled by its own track's
+				   board, shown while the engine is not painting the canvas. %>
+				<video id="studio_video_program_camera" class="studio_video_program_camera" style="display:none;" muted autoplay playsinline></video>
+				<%# The timeline take preview keeps its own hidden video, apart from the
+				   live camera tiles below. %>
+				<video id="studio_video_monitor" style="display:none;" muted autoplay class=""></video>
 				<%# The broadcast viewer: a second live view of the same program,
 				   over the program box only, opened by the Broadcast toggle. %>
 				<div id="studio_video_broadcast" class="studio_video_broadcast" style="display:none; position:absolute; inset:0; z-index:2; background:#000;">
@@ -545,6 +543,18 @@
 					<div id="studio_video_broadcast_status" class="studio_video_broadcast_status" role="status" aria-live="polite" style="position:absolute; left:6px; bottom:6px; color:#fff; text-shadow:0 1px 2px #000;"></div>
 					<button type="button" id="studio_video_broadcast_close" class="studio_video_broadcast_close hover" aria-label="<%= &subs::ui('Close the broadcast view') %>" hint="<%= &subs::ui('Close the broadcast view') %>" style="position:absolute; top:4px; right:4px;">&times;</button>
 				</div>
+			</div>
+			<%# Every live camera is a monitor tile. The program and the preview are
+			   the two channels published to the engine; a tile is shown only while
+			   its camera is open. %>
+			<div id="studio_video_monitors" class="studio_video_monitors" aria-label="<%= &subs::ui('Live cameras') %>">
+				<% for (my $ch = 1; $ch <= $channel_count; $ch++) { %>
+					<div class="studio_video_monitor_tile" data-video-channel="<%= $ch %>" data-video-displayed="" hint="<%= &subs::ui('Put this camera on the program') %>" style="display:none;">
+						<video id="studio_video_monitor_<%= $ch %>" class="studio_video_monitor_video" muted autoplay playsinline></video>
+						<span class="studio_video_monitor_label"><%= &subs::ui('Camera') %> <%= $ch %></span>
+						<button type="button" class="studio_video_monitor_preview hover" aria-pressed="false" hint="<%= &subs::ui('Show this camera in the preview') %>"><%= &subs::ui('Preview') %></button>
+					</div>
+				<% } %>
 			</div>
 			<div class="studio_video_preview_controls">
 				<img id="studio_video_engine_toggle" class="little_thumb hover video_engine_toggle" aria-pressed="false" hint="<%= &subs::ui('Preview the video engine on this channel') %>" src="<%= &subs::icon_for('/images/studio/green screen.png') %>">

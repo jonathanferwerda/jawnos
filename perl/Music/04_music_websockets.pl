@@ -1031,6 +1031,62 @@ our $studio_video_frame_cap  = 64 * 1024 * 1024;
 our $studio_video_poll_tries = 20;
 our $studio_video_poll_delay = 0.1;
 
+# A camera id names one publish sink (and one map key) on the browser wire, so
+# it is bounded and drawn from the characters every layer can carry unchanged.
+our $studio_video_publish_id_max = 64;
+
+sub studio_video_id {
+	my ($id) = @_;
+	return undef unless defined $id && !ref $id && length $id
+		&& length($id) <= $studio_video_publish_id_max
+		&& $id =~ /\A[A-Za-z0-9_.:-]+\z/;
+	return $id;
+}
+
+# The engine's `publish_ports` map, narrowed to the ids and ports this manager
+# can dial. A bad pair is dropped; a bad map must not break a plan's reply.
+sub studio_video_publish_ports {
+	my ($raw) = @_;
+	my %ports;
+	return \%ports unless ref $raw eq 'HASH';
+	for my $key (keys %$raw) {
+		my $id = studio_video_id($key);
+		next unless defined $id;
+		my $port = $raw->{$key};
+		next unless defined $port && !ref $port && $port =~ /\A\d+\z/;
+		$port += 0;
+		next unless $port > 0 && $port < 65536;
+		$ports{$id} = $port;
+	}
+	return \%ports;
+}
+
+# One browser camera frame: [u8 id_len][id utf8][u32 BE payload_len][RGBA].
+# Returns the id, the RGBA bytes and an error sentence for a frame that cannot
+# be trusted. The cap is checked from the declared length, before the payload
+# is copied, so a hostile length never grows this worker.
+sub studio_video_publish_frame {
+	my ($msg) = @_;
+	return (undef, undef, 'the camera frame is empty')
+		unless defined $msg && length $msg;
+	my $id_len = unpack('C', substr($msg, 0, 1));
+	return (undef, undef, 'the camera frame has no camera id')
+		unless $id_len >= 1 && $id_len <= $studio_video_publish_id_max;
+	return (undef, undef, 'the camera frame header is incomplete')
+		if length($msg) < 1 + $id_len + 4;
+	my $id = substr($msg, 1, $id_len);
+	return (undef, undef, 'the camera frame has an invalid camera id')
+		unless defined studio_video_id($id);
+	my $length = unpack('N', substr($msg, 1 + $id_len, 4));
+	return (undef, undef, 'the camera frame is larger than this manager forwards')
+		if $length > $studio_video_frame_cap;
+	return (undef, undef, 'the camera frame is incomplete')
+		unless $length == length($msg) - (1 + $id_len + 4);
+	return (undef, undef, 'the camera frame has no pixels')
+		unless $length;
+	return ($id, substr($msg, 1 + $id_len + 4), undef);
+}
+
 # One complete frame at a time out of a byte stream. Returns the frames that are
 # whole, the bytes that belong to the next one, and an error for a header that
 # cannot be trusted (magic, version, dimensions, size). Two wire shapes share
@@ -1450,10 +1506,18 @@ sub studio_video_source_resolve {
 	$kind = '' unless defined $kind && !ref $kind;
 	return (undef, { kind => 'test', width => 320, height => 240, fps => 15, frames => 300 })
 		if $kind eq 'test';
+	if ($kind eq 'publish') {
+		# A camera is a publish sink the engine already owns: the id is the
+		# whole source, so no file path is resolved here.
+		my $id = studio_video_id($source->{'id'});
+		return ('the video publish source needs a bounded camera id', undef)
+			unless defined $id;
+		return (undef, { kind => 'publish', id => $id });
+	}
 	return studio_video_source_file($source->{'path'}) if $kind eq 'path';
 	return studio_video_source_take($source->{'src'}) if $kind eq 'take';
 	return studio_video_source_music() if $kind eq 'music';
-	return ('the video source must be test, path, take or music', undef);
+	return ('the video source must be test, path, take, music or publish', undef);
 }
 
 # Defaults and caps for a switch's transition. A field the browser sends as
@@ -1777,6 +1841,51 @@ sub studio_video_record_command {
 	return $answer;
 }
 
+# The browser's camera map and its displayed order, merged into the plan the
+# engine sees. An entry that is not a bounded id naming a source object is
+# dropped: one bad camera must not cost the plan its picture.
+sub studio_video_plan_merge {
+	my ($plan, $d) = @_;
+	return $plan unless ref $plan eq 'HASH' && ref $d eq 'HASH';
+	# The program's own chain and timeline, exactly as the browser built them.
+	# The engine validates and repairs the contents; the manager only checks the
+	# wire shape so a bad field cannot drop the picture.
+	$plan->{'inserts'} = $d->{'inserts'} if ref $d->{'inserts'} eq 'ARRAY';
+	$plan->{'geometry'} = $d->{'geometry'}
+		if ref $d->{'geometry'} eq 'HASH' && ref $d->{'geometry'}{'ops'} eq 'ARRAY';
+	$plan->{'timeline'} = $d->{'timeline'}
+		if ref $d->{'timeline'} eq 'HASH' && ref $d->{'timeline'}{'ops'} eq 'ARRAY';
+	$plan->{'time'} = $d->{'time'}
+		if ref $d->{'time'} eq 'HASH';
+	for my $cap (qw(max_height max_fps)) {
+		next unless defined $d->{$cap} && !ref $d->{$cap} && $d->{$cap} =~ /\A\d+\z/;
+		$plan->{$cap} = $d->{$cap} + 0;
+	}
+	if (ref $d->{'sources'} eq 'HASH') {
+		my %sources;
+		for my $raw (keys %{ $d->{'sources'} }) {
+			my $id = studio_video_id($raw);
+			next unless defined $id;
+			my $spec = $d->{'sources'}{$raw};
+			next unless ref $spec eq 'HASH';
+			my $kind = $spec->{'kind'};
+			next unless defined $kind && !ref $kind && length($kind) <= 32
+				&& $kind =~ /\A[A-Za-z0-9_.:-]+\z/;
+			$sources{$id} = $spec;
+		}
+		$plan->{'sources'} = \%sources;
+	}
+	if (ref $d->{'displayed'} eq 'ARRAY') {
+		my @displayed;
+		for my $raw (@{ $d->{'displayed'} }) {
+			my $id = studio_video_id($raw);
+			push @displayed, $id if defined $id;
+		}
+		$plan->{'displayed'} = \@displayed;
+	}
+	return $plan;
+}
+
 # The browser's text is a command, never pixels. The engine's reply is relayed
 # unchanged: it already carries `ok`, and a failure is one sentence the caller
 # can show. Fully qualified calls keep the test free to replace one function.
@@ -1811,6 +1920,7 @@ sub studio_video_command {
 					{ kind => 'broadcast', port => 0, format => $format },
 				],
 			};
+			studio_video_plan_merge($plan, $d);
 			my $answer = &JawnOS::Video::Engine::video_engine_plan($plan);
 			# An engine staged before the broadcast sink still gives the
 			# preview: a no-cargo machine that has not rebuilt must not lose
@@ -1822,8 +1932,11 @@ sub studio_video_command {
 			}
 			return $answer;
 		}
-		return &JawnOS::Video::Engine::video_engine_plan($d->{'plan'})
-			if exists $d->{'plan'};
+		if (exists $d->{'plan'}) {
+			my $plan = $d->{'plan'};
+			studio_video_plan_merge($plan, $d) if ref $plan eq 'HASH';
+			return &JawnOS::Video::Engine::video_engine_plan($plan);
+		}
 		return { ok => 0, error => 'the studio video plan needs a source' };
 	}
 	if ($action eq 'switch') {
@@ -1944,13 +2057,42 @@ Manager::app->routes->websocket('/manager/studio/video' => sub ($c) {
 	unless ($c->session('authentication') eq 'approved') { $c->rendered(403); return; }
 	require JawnOS::Video::Engine;
 
-	my $st = { preview => undef, buffer => '', port => 0, closed => 0 };
+	my $st = {
+		preview => undef, buffer => '', port => 0, closed => 0,
+		# The engine's camera publish sinks, from its latest plan/status reply,
+		# and the one relay connection this browser holds per camera id.
+		publish_ports => {}, publish => {},
+	};
+
+	my $close_publish = sub {
+		my ($id) = @_;
+		my $client = delete $st->{'publish'}{$id};
+		my $stream = ref $client eq 'HASH' ? $client->{'stream'} : $client;
+		eval { $stream->close; } if $stream;
+	};
+
+	my $close_publishes = sub {
+		$close_publish->($_) for keys %{ $st->{'publish'} };
+	};
 
 	# The engine's reply, one text frame, unchanged.
 	my $reply = sub {
 		my ($answer) = @_;
 		$answer = { ok => 0, error => 'the video engine did not answer' }
 			unless ref $answer eq 'HASH';
+		# A plan or status reply may name the camera publish ports. A new map
+		# replaces the old one; a relay to a port the engine dropped, or moved,
+		# is closed so the next frame dials the current sink.
+		if (ref $answer->{'publish_ports'} eq 'HASH') {
+			my $ports = studio_video_publish_ports($answer->{'publish_ports'});
+			for my $id (keys %{ $st->{'publish'} }) {
+				my $slot = $st->{'publish'}{$id};
+				next if exists $ports->{$id} && ref $slot eq 'HASH'
+					&& defined $slot->{'port'} && $slot->{'port'} == $ports->{$id};
+				$close_publish->($id);
+			}
+			$st->{'publish_ports'} = $ports;
+		}
 		eval { $c->tx->send({text => encode_json($answer)}); };
 	};
 
@@ -2005,6 +2147,51 @@ Manager::app->routes->websocket('/manager/studio/video' => sub ($c) {
 		});
 	};
 
+	# A browser publishes each camera on its own loopback stream: one persistent
+	# TCP connection per camera id, one [u32 BE length][RGBA] write per frame.
+	# The engine validates the payload's size; this worker only bounds it (see
+	# studio_video_publish_frame) and refuses to queue a frame behind a stalled
+	# engine.
+	my $open_publish = sub {
+		my ($id, $port, $rgba) = @_;
+		return if $st->{'closed'};
+		$st->{'publish'}{$id} = { port => $port, pending => $rgba };
+		Mojo::IOLoop->client({host => '127.0.0.1', port => $port}, sub {
+			my ($loop, $err, $stream) = @_;
+			my $slot = $st->{'publish'}{$id};
+			return unless ref $slot eq 'HASH' && exists $slot->{'pending'};
+			if ($err || !$stream || $st->{'closed'}) {
+				delete $st->{'publish'}{$id};
+				eval { $stream->close; } if $stream;
+				return;
+			}
+			my $first = delete $slot->{'pending'};
+			$slot->{'stream'} = $stream;
+			$stream->on(error => sub { eval { $stream->close; }; });
+			$stream->on(close => sub {
+				my $now = $st->{'publish'}{$id};
+				delete $st->{'publish'}{$id}
+					if ref $now eq 'HASH' && defined $now->{'stream'}
+					&& $now->{'stream'} == $stream;
+			});
+			eval { $stream->write(pack('N', length($first)) . $first); };
+		});
+	};
+
+	my $relay_publish = sub {
+		my ($id, $rgba) = @_;
+		my $ports = $st->{'publish_ports'};
+		my $port = ref $ports eq 'HASH' ? $ports->{$id} : undef;
+		return unless defined $port;
+		my $slot = $st->{'publish'}{$id};
+		unless (ref $slot eq 'HASH') { $open_publish->($id, $port, $rgba); return; }
+		my $stream = $slot->{'stream'};
+		# a dial is still in flight: drop this frame rather than queue it
+		return unless $stream;
+		return if $stream->is_writing;
+		eval { $stream->write(pack('N', length($rgba)) . $rgba); };
+	};
+
 	# A start can return before the preview listener is bound: ask status for a
 	# moment instead of guessing a port or blocking the worker on a sleep.
 	my $poll_preview;
@@ -2025,6 +2212,7 @@ Manager::app->routes->websocket('/manager/studio/video' => sub ($c) {
 		# A stop closes the picture first, then lets the engine go; the reverse
 		# order would leave a frame in flight against a socket already gone.
 		$close_preview->() if $action eq 'stop';
+		$close_publishes->() if $action eq 'stop';
 		my $answer = studio_video_command($action, $d);
 		$reply->($answer);
 		if ($action eq 'start' && ref $answer eq 'HASH' && $answer->{'ok'}) {
@@ -2034,11 +2222,15 @@ Manager::app->routes->websocket('/manager/studio/video' => sub ($c) {
 	});
 
 	$c->on(binary => sub {
-		$reply->({ ok => 0, error => 'the studio video socket takes JSON commands, not binary frames' });
+		my ($c, $msg) = @_;
+		my ($id, $rgba) = studio_video_publish_frame($msg);
+		# A malformed or unknown camera frame is dropped, never answered: one
+		# text reply per frame would flood the browser's control socket.
+		$relay_publish->($id, $rgba) if defined $id;
 	});
 
 	# The browser leaving is not a stop: the engine's own lifecycle owns that.
-	$c->on(finish => sub { $close_preview->(); });
+	$c->on(finish => sub { $close_preview->(); $close_publishes->(); });
 });
 
 # ---- Studio video: the program, relayed to a second window -----------------

@@ -256,6 +256,25 @@ subs::archive_root();
 	like($error, qr/not playing a track/, 'the refusal says Music is not playing');
 }
 
+# --- a publish source names an engine camera, not a file ---------------------
+
+{
+	my ($error, $spec) = Manager::studio_video_source_resolve({ kind => 'publish', id => 'cam2' });
+	ok(!defined $error, 'a publish source is accepted') or diag($error);
+	is_deeply($spec, { kind => 'publish', id => 'cam2' },
+		'a publish source keeps its id and resolves no path');
+
+	($error, $spec) = Manager::studio_video_source_resolve({ kind => 'publish', id => 'bad id!' });
+	ok(defined $error, 'an unbounded publish id is refused');
+	like($error, qr/bounded camera id/, 'the refusal names the id rule');
+
+	($error, $spec) = Manager::studio_video_source_resolve({ kind => 'publish' });
+	ok(defined $error, 'a publish source without an id is refused');
+
+	($error, $spec) = Manager::studio_video_source_resolve({ kind => 'dance' });
+	like($error, qr/publish/, 'the kind refusal now names publish too');
+}
+
 # --- the command builds the engine plan from the resolved source -------------
 
 {
@@ -291,6 +310,36 @@ subs::archive_root();
 	is($reply->{'ok'}, 0, 'an unknown broadcast format is refused');
 	is($reply->{'error'}, 'unknown broadcast format "mpeg"; expected "jvid" or "mjpeg"',
 		'with one sentence naming both formats');
+
+	$reply = Manager::studio_video_command('plan', {
+		source => { kind => 'path', path => $video },
+		sources => {
+			cam1 => { kind => 'publish', id => 'cam1' },
+			'bad id!' => { kind => 'publish', id => 'cam1' },
+			cam3 => 'not a source',
+		},
+		displayed => [ 'cam1', 'bad id!', { id => 'cam2' }, 'cam2' ],
+	});
+	is_deeply($reply->{'plan'}{'sources'}, { cam1 => { kind => 'publish', id => 'cam1' } },
+		'a source hash survives, and only its valid entries do');
+	is_deeply($reply->{'plan'}{'displayed'}, [ 'cam1', 'cam2' ],
+		'the displayed order keeps bounded ids and drops the rest');
+	is($reply->{'plan'}{'source'}{'kind'}, 'ffmpeg',
+		'the program source is still resolved beside the camera map');
+	is_deeply($reply->{'plan'}{'sinks'}, [
+		{ kind => 'preview',   port => 0 },
+		{ kind => 'broadcast', port => 0, format => 'jvid' },
+	], 'the preview and broadcast sinks are unchanged');
+
+	$reply = Manager::studio_video_command('plan', {
+		plan => { fps => 15 },
+		sources => { cam2 => { kind => 'publish', id => 'cam2' } },
+		displayed => ['cam2'],
+	});
+	is_deeply($reply->{'plan'}{'sources'}, { cam2 => { kind => 'publish', id => 'cam2' } },
+		'a bare plan is merged too');
+	is_deeply($reply->{'plan'}{'displayed'}, ['cam2'], 'and carries the displayed order');
+	is($reply->{'plan'}{'fps'}, 15, 'the browser plan is otherwise untouched');
 
 	$reply = Manager::studio_video_command('plan', { plan => { fps => 15 } });
 	is_deeply($reply->{'plan'}, { fps => 15 }, 'a bare plan still passes through');

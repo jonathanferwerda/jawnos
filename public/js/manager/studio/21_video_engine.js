@@ -46,8 +46,15 @@ var studioVideoBroadcastRetryDelays = [300, 600, 1200, 2400, 4000];
 var studioVideoBroadcastMjpegSeq = -1;
 
 // The source the manager resolves before the engine sees it. Test pattern is
-// the default, so the button still works on a page with no media file.
+// the default, so the button still works on a page with no media file. A program
+// camera is the source while camera mode is on; choosing Test, Music or a take
+// in the source list turns that mode off.
 function studioVideoEngineSource() {
+	if (typeof studioVideoCameraMode !== 'undefined' && studioVideoCameraMode
+		&& typeof studioVideoCameraProgramSource === 'function') {
+		var camera = studioVideoCameraProgramSource();
+		if (camera) { return camera; }
+	}
 	var choice = $('#studio_video_engine_source').val() || 'test';
 	if (choice === 'music') { return { kind: 'music' }; }
 	if (choice === 'take') {
@@ -68,7 +75,10 @@ function studioVideoEngineSource() {
 			studioVideoEngineStatus(studioVideoEngineT('The take is still a browser blob; save or import it as a server file first'));
 			return null;
 		}
-		return { kind: 'take', src: src };
+		// A take carries its channel, so the plan uses that track's board.
+		var takeSource = { kind: 'take', src: src };
+		if (take && take.ch) { takeSource.ch = Number(take.ch); }
+		return takeSource;
 	}
 	return { kind: 'test' };
 }
@@ -195,10 +205,12 @@ function studioVideoEngineTeardown() {
 	studioVideoEngineHandlers = null;
 	// The preview is gone, so the viewer must not keep retrying.
 	if (typeof studioVideoBroadcastStop === 'function') { studioVideoBroadcastStop(); }
+	if (typeof studioVideoPublisherStopAll === 'function') { studioVideoPublisherStopAll(); }
 	if (typeof studioVideoEngineOverlayReset === 'function') { studioVideoEngineOverlayReset(); }
 	if (typeof studioVideoEngineTransitionReset === 'function') { studioVideoEngineTransitionReset(); }
 	studioVideoEngineShow(false);
 	studioVideoEngineButton(false);
+	if (typeof studioVideoCameraFallback === 'function') { studioVideoCameraFallback(); }
 }
 
 // A refusal before the preview starts: close the socket without clearing the
@@ -217,6 +229,8 @@ function studioVideoEngineFail(message) {
 	if (typeof studioVideoEngineTransitionReset === 'function') { studioVideoEngineTransitionReset(); }
 	studioVideoEngineShow(false);
 	studioVideoEngineButton(false);
+	if (typeof studioVideoPublisherStopAll === 'function') { studioVideoPublisherStopAll(); }
+	if (typeof studioVideoCameraFallback === 'function') { studioVideoCameraFallback(); }
 	studioVideoEngineStatus(message || '');
 	if (handlers && typeof handlers.fail === 'function') {
 		try { handlers.fail(message || ''); } catch (e) {}
@@ -248,9 +262,13 @@ function studioVideoEngineStart(sourceOverride, handlers) {
 	// The engine paints the program itself, so any browser FX approximation on
 	// the camera preview it replaces must not linger underneath it.
 	if (typeof studioVideoFxBrowserClear === 'function') { studioVideoFxBrowserClear(); }
-	// The engine preview and the camera preview share one place, so the camera
-	// video steps aside while the engine paints the canvas.
-	$('#studio_video_monitor, [id^="studio_video_monitor_"]').css('display', 'none');
+	// The engine preview and the camera fallback share the program box, so the
+	// camera video steps aside while the engine paints the canvas. The monitor
+	// tiles below stay visible: they are the live cameras, not the program.
+	$('#studio_video_monitor, #studio_video_program_camera').css('display', 'none');
+	// The tiles keep their own track's browser FX even while the engine runs;
+	// only the program canvas is the engine's.
+	if (typeof studioVideoFxBrowserApplyAll === 'function') { studioVideoFxBrowserApplyAll(); }
 
 	socket.onopen = function () {
 		if (studioVideoEngineSeq !== seq || studioVideoEngineSocket !== socket) { return; }
@@ -277,6 +295,12 @@ function studioVideoEngineStart(sourceOverride, handlers) {
 		if (typeof data === 'string') {
 			var reply = null;
 			try { reply = JSON.parse(data); } catch (e) { reply = null; }
+			// The manager answers a plan (or a status) with the port it listens on
+			// for each published camera. The publisher follows that map, and only
+			// the displayed channels are ever started.
+			if (reply && reply.publish_ports && typeof studioVideoPublisherApply === 'function') {
+				studioVideoPublisherApply(reply.publish_ports);
+			}
 			// A switch or overlay reply answers the request just sent: ok leaves the
 			// program running, a refusal leaves the old picture on air and hands the
 			// caller its fallback. Neither tears down the preview.
@@ -403,6 +427,7 @@ function studioVideoEngineStop() {
 	studioVideoEngineHandlers = null;
 	// A stopped preview must not leave a viewer retrying a sink that is gone.
 	if (typeof studioVideoBroadcastStop === 'function') { studioVideoBroadcastStop(); }
+	if (typeof studioVideoPublisherStopAll === 'function') { studioVideoPublisherStopAll(); }
 	if (typeof studioVideoEngineTransitionReset === 'function') { studioVideoEngineTransitionReset(); }
 	if (socket) {
 		if (socket.readyState === 1) {
@@ -412,6 +437,7 @@ function studioVideoEngineStop() {
 	}
 	studioVideoEngineShow(false);
 	studioVideoEngineButton(false);
+	if (typeof studioVideoCameraFallback === 'function') { studioVideoCameraFallback(); }
 	studioVideoEngineStatus('');
 	return true;
 }

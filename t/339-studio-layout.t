@@ -446,4 +446,19 @@ like($drumsjs, qr/function studioDrumsGridState\(\)/, 'the drums keep their stat
 like($drumsjs, qr/studioPanelTaskbarRefresh/, 'the hook refreshes the taskbar');
 unlike($drumsjs, qr/studio_panel_floating|studio_drums_open/, 'the old docked-grid state is gone');
 
-done_testing();
+# --- multi-camera: the selection keeps a camera open ------------------------
+like($inputs, qr/state != 'rec' && state != 'loop' && state != 'preview'/,
+	'the preview state keeps a camera open like rec and loop');
+like($inputs, qr/function studioInputStreamGrabber/, 'the grabber is still the one opener');
+like($inputs, qr/studioVideoCamerasRender\(\)/, 'an attach or detach redraws the camera tiles');
+like($layout, qr/#studio_video_monitors \.studio_video_monitor_tile/, 'a new track clones a monitor tile');
+like($layout, qr/studio_video_monitor_tile\[data-video-channel=/, 'removing a track removes its tile');
+like($layout, qr/studioVideoCamerasRender\(\)/, 'creating or removing a track redraws the tiles');
+
+# --- the monitor strip is visible in the panel ------------------------------
+like($markup, qr/id="studio_video_monitors"[^>]*class="studio_video_monitors"/,
+	'the monitor strip is a visible grid');
+like($style, qr/\.studio_video_monitors\s*\{[^}]*display:\s*grid/,
+	'the stylesheet lays the tiles out as a grid');
+
+ done_testing();

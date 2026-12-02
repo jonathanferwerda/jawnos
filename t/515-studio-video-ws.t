@@ -113,6 +113,74 @@ sub mjpeg_frame {
 	return pack('V d< V', 0x4D564944, $p{'media'} // 0, $p{'seq'} // 0) . $jpeg;
 }
 
+# One browser camera frame: [u8 id_len][id][u32 BE payload_len][RGBA].
+sub publish_frame {
+	my ($id, $rgba) = @_;
+	return pack('C', length($id)) . $id . pack('N', length($rgba)) . $rgba;
+}
+
+# --- the browser camera frame header -----------------------------------------
+
+{
+	my $p = publish_frame('cam1', "\x01\x02\x03\x04");
+	my ($id, $rgba, $err) = Manager::studio_video_publish_frame($p);
+	is($id, 'cam1', 'a valid camera frame names its id');
+	is($rgba, "\x01\x02\x03\x04", 'and hands back exactly its pixels');
+	ok(!defined $err, 'a valid camera frame is not an error');
+}
+
+{
+	my ($id, $rgba, $err) = Manager::studio_video_publish_frame('');
+	ok(!defined $id, 'an empty message has no camera');
+	like($err, qr/empty/, 'and says it is empty');
+}
+
+{
+	my ($id, $rgba, $err) = Manager::studio_video_publish_frame(pack('C', 0));
+	ok(!defined $id, 'a zero-length id has no camera');
+	like($err, qr/no camera id/, 'and says the id is missing');
+}
+
+{
+	my ($id, $rgba, $err) = Manager::studio_video_publish_frame(pack('C', 4) . 'cam');
+	ok(!defined $id, 'a truncated header has no camera');
+	like($err, qr/incomplete/, 'and waits for nothing: it is refused as incomplete');
+}
+
+{
+	my ($id, $rgba, $err) = Manager::studio_video_publish_frame(pack('C', 4) . 'c m1' . pack('N', 4) . 'RGBA');
+	ok(!defined $id, 'a camera id with a space is refused');
+	like($err, qr/invalid camera id/, 'and says the id is invalid');
+}
+
+{
+	# The declared length is checked before the payload is copied.
+	my $huge = pack('C', 4) . 'cam1' . pack('N', 64 * 1024 * 1024 + 1);
+	my ($id, $rgba, $err) = Manager::studio_video_publish_frame($huge);
+	ok(!defined $id, 'an oversized camera frame has no camera');
+	like($err, qr/larger/, 'and names the cap');
+}
+
+{
+	my $p = pack('C', 4) . 'cam1' . pack('N', 8) . 'RGBA';
+	my ($id, $rgba, $err) = Manager::studio_video_publish_frame($p);
+	ok(!defined $id, 'a frame shorter than its declared length is refused');
+	like($err, qr/incomplete/, 'and says it is incomplete');
+}
+
+{
+	my $p = pack('C', 4) . 'cam1' . pack('N', 2) . 'RGBA';
+	my ($id, $rgba, $err) = Manager::studio_video_publish_frame($p);
+	ok(!defined $id, 'a frame longer than its declared length is refused');
+	like($err, qr/incomplete/, 'and says it is incomplete');
+}
+
+{
+	is_deeply(Manager::studio_video_publish_ports({
+		cam1 => 41000, 'bad id' => 41001, cam2 => 0, cam3 => 70000, cam4 => '41002', cam5 => undef,
+	}), { cam1 => 41000, cam4 => 41002 }, 'only bounded ids with real ports survive');
+}
+
 {
 	my $m = mjpeg_frame();
 	my ($frames, $rest, $err) = Manager::studio_video_frames($m);
@@ -419,12 +487,41 @@ my $route = $APP->{routes}{'/manager/studio/video'};
 {
 	my $c = StudioFakeCtl->new(auth => 'approved');
 	$route->($c);
-	$c->{handlers}{binary}->($c, "\x00\x01");
-	my $sent = $c->tx->{sent};
-	is(scalar @$sent, 1, 'a binary message gets one text reply');
-	my $reply = decode_json($sent->[0]{text});
-	is($reply->{ok}, 0, 'the binary reply is an error');
-	like($reply->{error}, qr/JSON/, 'the error says the socket takes JSON');
+	my $binary = $c->{handlers}{binary};
+	$binary->($c, "\x00\x01");
+	$binary->($c, publish_frame('cam1', "\x01\x02\x03\x04"));
+	is(scalar @{ $c->tx->{sent} }, 0,
+		'a binary camera frame never gets a text reply, malformed or not');
+}
+
+{
+	my @dials;
+	local *Mojo::IOLoop::client = sub {
+		my ($class, $args, $cb) = @_;
+		push @dials, $args;
+		return;
+	};
+	local *JawnOS::Video::Engine::video_engine_plan = sub {
+		return { ok => 1, publish_ports => { cam1 => 41234, 'bad id' => 41235 } };
+	};
+
+	my $c = StudioFakeCtl->new(auth => 'approved');
+	$route->($c);
+	$c->{handlers}{text}->($c, '{"action":"plan","plan":{"fps":15}}');
+	my $reply = decode_json($c->tx->{sent}[0]{text});
+	is_deeply($reply->{publish_ports}, { cam1 => 41234, 'bad id' => 41235 },
+		'the plan reply carries the engine ports unchanged');
+
+	$c->{handlers}{binary}->($c, publish_frame('cam2', 'RGBA'));
+	is(scalar @dials, 0, 'a frame for an id the engine did not publish is ignored');
+
+	$c->{handlers}{binary}->($c, publish_frame('cam1', 'RGBA'));
+	is(scalar @dials, 1, 'a published camera dials once');
+	is_deeply($dials[0], { host => '127.0.0.1', port => 41234 },
+		'and dials the engine port for that id');
+	$c->{handlers}{binary}->($c, publish_frame('cam1', 'RGB2'));
+	is(scalar @dials, 1, 'the next frame reuses the connection');
+	$c->{handlers}{finish}->($c);
 }
 
 {

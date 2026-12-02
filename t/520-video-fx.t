@@ -754,6 +754,27 @@ check('a started engine clears the browser approximation', function () {
     && monitor.style.transform === '' && monitor.style.filter === '';
 });
 
+sandbox.mixer = {
+  '1': { videoFx: null },
+  '2': { videoFx: { values: { brightness: { level: -12 } }, enabled: { brightness: true }, order: ['brightness'] } }
+};
+sandbox.studioVideoFxChannel = '1';
+check('a track board is normalized and read by channel', function () {
+  var got = sandbox.studioVideoFxStateFor('2');
+  return got.enabled.brightness === true && got.values.brightness.level === -12
+    && got.order[0] === 'brightness' && got.order.length === 30;
+});
+check('a fresh track board is the identity rack', function () {
+  var got = sandbox.studioVideoFxStateFor('9');
+  return got.enabled.brightness === false && got.values.brightness.level === 0;
+});
+check('the plan uses the source channel board', function () {
+  var got = sandbox.studioVideoEnginePlanExtras({ kind: 'take', ch: 2 });
+  var names = [];
+  for (var i = 0; i < (got.inserts || []).length; i++) { names.push(got.inserts[i].name); }
+  return names.indexOf('brightness') >= 0;
+});
+
 var failed = 0;
 for (var i = 0; i < checks.length; i++) { if (!checks[i].ok) { failed++; } }
 process.stdout.write(JSON.stringify({ checks: checks, failed: failed }));

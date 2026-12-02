@@ -88,6 +88,18 @@ my $test_source = { kind => 'test', width => 320, height => 240, fps => 15, fram
 		return { ok => 1, queued => 1 };
 	};
 
+	Manager::studio_video_command('switch', { source => { kind => 'publish', id => 'cam2' } });
+	is_deeply($calls[0][0]{source}, { kind => 'publish', id => 'cam2' },
+		'a camera can be the program: its id is the source and no path is resolved');
+}
+
+{
+	my @calls;
+	local *JawnOS::Video::Engine::video_engine_command = sub {
+		push @calls, [@_];
+		return { ok => 1, queued => 1 };
+	};
+
 	Manager::studio_video_command('switch', {
 		source     => { kind => 'test' },
 		transition => { kind => 'wipe', duration_ms => 800, direction => 'right', feather => 6 },
@@ -111,7 +123,7 @@ my $test_source = { kind => 'test', width => 320, height => 240, fps => 15, fram
 
 	my $bad = Manager::studio_video_command('switch', { source => { kind => 'nope' } });
 	is($bad->{ok}, 0, 'an unknown source kind is refused');
-	like($bad->{error}, qr/test, path, take or music/, 'the refusal names the accepted kinds');
+	like($bad->{error}, qr/test, path, take, music or publish/, 'the refusal names the accepted kinds');
 
 	my $scalar = Manager::studio_video_command('switch', { source => 'test' });
 	is($scalar->{ok}, 0, 'a source that is not an object is refused');

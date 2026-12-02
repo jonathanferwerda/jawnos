@@ -1305,18 +1305,19 @@ function studioCreateTrack(ch) {
 	var strip = studioRewireChannel(stripTemplate.clone(), stripFrom, ch);
 	studioResetChannelMarkup(row, ch);
 	studioResetChannelMarkup(strip, ch);
-	var monitorTemplate = $('#studio_video_monitors video').first();
-	var monitor = $();
+	var monitorTemplate = $('#studio_video_monitors .studio_video_monitor_tile').first();
+	var tile = $();
 	if (monitorTemplate.length) {
-		var monitorFrom = parseInt((String(monitorTemplate.attr('id')).match(/_(\d+)$/) || [])[1], 10) || from;
-		monitor = studioRewireChannel(monitorTemplate.clone(), monitorFrom, ch);
-		studioResetChannelMarkup(monitor, ch);
-		monitor.attr('id', 'studio_video_monitor_' + ch).hide();
+		var monitorFrom = parseInt(monitorTemplate.attr('data-video-channel'), 10) || from;
+		tile = studioRewireChannel(monitorTemplate.clone(), monitorFrom, ch);
+		studioResetChannelMarkup(tile, ch);
+		tile.attr('data-video-channel', ch).attr('data-video-displayed', '').hide();
+		tile.find('video').attr('id', 'studio_video_monitor_' + ch).hide();
 	}
 
 	$('#studio_viewer').append(row);
 	$('#studio_mixer_strips').append(strip);
-	if (monitor.length) { $('#studio_video_monitors').append(monitor); }
+	if (tile.length) { $('#studio_video_monitors').append(tile); }
 
 	// keep the list in channel order even when a gap is filled
 	studioPlaceTrackRow(row, ch, '#studio_viewer');
@@ -1343,6 +1344,7 @@ function studioCreateTrack(ch) {
 	studioDrawChannel(ch);
 	studioLayoutQuiet = wasQuiet;
 	studioUpdateTrackCount();
+	if (typeof studioVideoCamerasRender === 'function') { studioVideoCamerasRender(); }
 	return ch;
 }
 
@@ -1461,7 +1463,8 @@ function studioRemoveTrack(ch, quiet) {
 	$('#studio_track_row_' + ch).remove();
 	$('#studio_mixer_strips .channel_' + ch).remove();
 	$('#studio_video_monitor_' + ch).remove();
-	$('#studio_track_container .studio_video[id^="studio_channel_' + ch + '_\"]').remove();
+	$('.studio_video_monitor_tile[data-video-channel="' + ch + '"]').remove();
+	$('#studio_track_container .studio_video[id^="studio_channel_' + ch + '_"]').remove();
 	$.each(incoming, function (i, src) {
 		if (studioAudio.channels[src] && typeof studioRebuildOutputs === 'function') { studioRebuildOutputs(src); }
 	});
@@ -1484,6 +1487,7 @@ function studioRemoveTrack(ch, quiet) {
 	if (typeof studioStripMuteSoloRender === 'function') { studioStripMuteSoloRender(); }
 	studioTakesChanged();
 	studioUpdateTrackCount();
+	if (typeof studioVideoCamerasRender === 'function') { studioVideoCamerasRender(); }
 	if (typeof studioUpdatePedalLamps === 'function') { studioUpdatePedalLamps(); }
 	// the sheet was showing the removed track's chain, so it draws the new one
 	if (typeof studioRackRender === 'function') { studioRackRender(studioSelectedChannel); }
@@ -2939,6 +2943,7 @@ function studioRemoteApplyCommand(command, payload) {
 			mixer[ch].armed = { state: 'rec', text: 'R' };
 			if (typeof studioInputStreamGrabber === 'function') { studioInputStreamGrabber(ch, 'rec'); }
 			if (typeof studioApplyMonitor === 'function') { studioApplyMonitor(); }
+			if (typeof studioVideoCamerasRender === 'function') { studioVideoCamerasRender(); }
 			if (typeof studioSaver === 'function') { studioSaver(); }
 			if (typeof studioDrawTracks === 'function') { studioDrawTracks(); }
 			return true;

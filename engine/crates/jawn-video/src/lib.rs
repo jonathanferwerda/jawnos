@@ -44,6 +44,7 @@ mod hwaccel;
 mod mixer;
 mod overlay;
 mod plan;
+mod publish;
 mod retime;
 #[cfg(feature = "serve")]
 pub mod serve;
@@ -65,6 +66,7 @@ pub use plan::{
     is_known_effect, ControlChange, DroppedEffect, Insert, PlanProblem, PlanRepair, VideoPlan,
     BRIGHTNESS_MAX, BRIGHTNESS_MIN, SUPPORTED_EFFECTS,
 };
+pub use publish::{PublishCatalog, PublishConfig, PublishHub, PublishSource, PublishStats};
 pub use retime::{RetimedSource, TimeMode, TimePlan, DEFAULT_SPEED, MAX_SPEED, MIN_SPEED};
 pub use sink::{
     encode_png, record_arguments, record_codec_for_path, stream_arguments,

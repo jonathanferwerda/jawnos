@@ -31,6 +31,7 @@ use serde_json::{json, Map, Value};
 use crate::hwaccel;
 use crate::mixer::{MixerFrame, ProgramMixer, Transition, TransitionKind};
 use crate::plan::{PlanProblem, PlanRepair};
+use crate::publish::{PublishCatalog, PublishConfig, PublishHub};
 use crate::sink::{
     BroadcastFormat, BroadcastProfile, BroadcastSink, PngFileSink, PreviewSink, RecordSink, Sink,
     StreamFormat, StreamSink, DEFAULT_STREAM_MAX_HEIGHT,
@@ -226,6 +227,17 @@ enum SourceSpec {
         /// How many frames to produce, or `None` for open-ended.
         frames: Option<u64>,
     },
+    /// A browser-published camera: raw RGBA frames over a loopback stream.
+    Publish {
+        /// The id the plan's `sources` map names.
+        id: String,
+        /// The configured frame width.
+        width: u32,
+        /// The configured frame height.
+        height: u32,
+        /// The configured frame rate.
+        fps: FrameRate,
+    },
 }
 
 impl SourceSpec {
@@ -236,6 +248,7 @@ impl SourceSpec {
             #[cfg(feature = "gst")]
             SourceSpec::Gst { .. } => "gst",
             SourceSpec::Test { .. } => "test-pattern",
+            SourceSpec::Publish { .. } => "publish",
         }
     }
 
@@ -246,6 +259,7 @@ impl SourceSpec {
             #[cfg(feature = "gst")]
             SourceSpec::Gst { width, height, .. } => (*width, *height),
             SourceSpec::Test { width, height, .. } => (*width, *height),
+            SourceSpec::Publish { width, height, .. } => (*width, *height),
         }
     }
 
@@ -256,6 +270,7 @@ impl SourceSpec {
             #[cfg(feature = "gst")]
             SourceSpec::Gst { .. } => None,
             SourceSpec::Test { .. } => None,
+            SourceSpec::Publish { .. } => None,
         }
     }
 
@@ -266,6 +281,7 @@ impl SourceSpec {
             #[cfg(feature = "gst")]
             SourceSpec::Gst { .. } => None,
             SourceSpec::Test { .. } => None,
+            SourceSpec::Publish { .. } => None,
         }
     }
 
@@ -276,6 +292,7 @@ impl SourceSpec {
             #[cfg(feature = "gst")]
             SourceSpec::Gst { fps, .. } => *fps,
             SourceSpec::Test { fps, .. } => *fps,
+            SourceSpec::Publish { fps, .. } => *fps,
         }
     }
 
@@ -290,6 +307,7 @@ impl SourceSpec {
             #[cfg(feature = "gst")]
             SourceSpec::Gst { .. } => None,
             SourceSpec::Test { .. } => None,
+            SourceSpec::Publish { .. } => None,
         }
     }
 }
@@ -417,6 +435,8 @@ pub struct Engine {
     sinks: Vec<SinkSpec>,
     /// The plan's inserts, kept in step with the shared copy.
     inserts: VideoPlan,
+    /// The per-id loopback listeners for browser-published cameras.
+    publish: Arc<PublishHub>,
     /// The state a worker publishes.
     shared: Arc<Shared>,
     /// Set to ask the worker to stop at its next check.
@@ -434,6 +454,7 @@ impl Engine {
             source: None,
             sinks: Vec::new(),
             inserts: VideoPlan::new(),
+            publish: Arc::new(PublishHub::new()),
             shared: Arc::new(Shared {
                 inner: Mutex::new(SharedInner {
                     video_plan: VideoPlan::new(),
@@ -613,6 +634,13 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Ok(max_fps) => max_fps,
         Err(message) => return error_line(message),
     };
+    // The per-source catalog must exist before `parse_source` can resolve a
+    // `kind: publish` program. Binding happens below, after every other check,
+    // so a refused plan leaves no listener behind.
+    let catalog = match parse_publish_sources(plan) {
+        Ok(catalog) => catalog,
+        Err(message) => return error_line(message),
+    };
     // Geometry wins over the cap: its coordinates are source pixels, and a
     // size-changing op must keep working. A plan with any geometry never caps,
     // even if a caller sent both.
@@ -630,7 +658,7 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         } else {
             max_fps
         };
-    let source = match parse_source(plan, cap, fps_cap) {
+    let source = match parse_source(plan, cap, fps_cap, &catalog) {
         Ok(source) => source,
         Err(message) => return error_line(message),
     };
@@ -653,6 +681,12 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Err(problems) => problems,
     };
     let source_name = source.display_name().to_string();
+    // Bind (or reuse) one loopback listener per published camera. The reply's
+    // `publish_ports` is what a browser needs to start sending frames.
+    let publish_ports = match engine.publish.install(&catalog) {
+        Ok(ports) => ports,
+        Err(message) => return error_line(message),
+    };
     engine.adopt_plan(source, sinks, inserts);
 
     json!({
@@ -663,6 +697,7 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "timeline": engine.inserts.timeline_names(),
         "time": time_json(&engine.inserts),
         "sinks": sink_specs_json(&engine.sinks),
+        "publish_ports": publish_ports,
         "dropped": dropped_json(&repair),
         "clamped": clamped_json(&repair),
         "problems": problems_json(&problems),
@@ -785,7 +820,7 @@ fn switch_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(source) if !source.is_null() => {}
         _ => return error_line("switch needs a \"source\" object naming what to show next"),
     }
-    let source = match parse_source(object, None, None) {
+    let source = match parse_source(object, None, None, &engine.publish.catalog()) {
         Ok(source) => source,
         Err(message) => return error_line(message),
     };
@@ -887,12 +922,22 @@ fn start_command(engine: &mut Engine) -> String {
 
     let shared = Arc::clone(&engine.shared);
     let stop = Arc::clone(&engine.stop);
+    let publish = Arc::clone(&engine.publish);
     let worker_source = source.clone();
     let worker_sinks = sinks.clone();
     let worker_record = armed_record.clone();
     let spawned = thread::Builder::new()
         .name("jawn-video".to_string())
-        .spawn(move || run_worker(worker_source, worker_sinks, shared, stop, worker_record));
+        .spawn(move || {
+            run_worker(
+                worker_source,
+                worker_sinks,
+                shared,
+                stop,
+                worker_record,
+                publish,
+            )
+        });
 
     match spawned {
         Ok(handle) => {
@@ -1120,6 +1165,7 @@ fn status_command(engine: &Engine) -> String {
         "program": program,
         "transition": transition,
         "sinks": sinks,
+        "publish_ports": engine.publish.ports(),
         "inserts": engine.inserts.names(),
         "geometry": engine.inserts.geometry_names(),
         "timeline": engine.inserts.timeline_names(),
@@ -1542,6 +1588,7 @@ fn parse_source(
     plan: &Map<String, Value>,
     max_height: Option<u32>,
     max_fps: Option<u32>,
+    publish: &PublishCatalog,
 ) -> Result<SourceSpec, String> {
     let source = plan
         .get("source")
@@ -1569,8 +1616,24 @@ fn parse_source(
         }
         "ffmpeg" => resolve_ffmpeg(source, max_height, max_fps),
         "gst" => resolve_gst(source),
+        "publish" => {
+            let id = source
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or("a publish source needs an \"id\" string")?;
+            validate_publish_id(id)?;
+            let config = publish.get(id).ok_or_else(|| {
+                format!("unknown publish source {id:?}; name it in the plan's \"sources\"")
+            })?;
+            Ok(SourceSpec::Publish {
+                id: id.to_string(),
+                width: config.width,
+                height: config.height,
+                fps: config.fps,
+            })
+        }
         other => Err(format!(
-            "unknown source kind {other:?}; expected \"ffmpeg\", \"gst\" or \"test\""
+            "unknown source kind {other:?}; expected \"ffmpeg\", \"gst\", \"test\" or \"publish\""
         )),
     }
 }
@@ -1741,6 +1804,81 @@ fn parse_inserts(plan: &Map<String, Value>) -> Result<VideoPlan, String> {
         inserts.push(insert);
     }
     Ok(VideoPlan::with_inserts(inserts))
+}
+
+/// The longest publish id the wire accepts.
+const MAX_PUBLISH_ID: usize = 128;
+
+/// Reject an id that is empty, oversized or carries a control character.
+fn validate_publish_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || id.len() > MAX_PUBLISH_ID {
+        return Err(format!(
+            "a publish source id must be 1..={MAX_PUBLISH_ID} bytes"
+        ));
+    }
+    if id.chars().any(char::is_control) {
+        return Err(format!(
+            "publish source id {id:?} contains a control character"
+        ));
+    }
+    Ok(())
+}
+
+/// Parse the plan's `sources` map into one configuration per published camera.
+///
+/// Each entry carries its own `inserts` and `geometry`; they are repaired and
+/// their geometry validated exactly like the program chain. Binding the
+/// listeners is the caller's next step, so a refused plan binds nothing.
+fn parse_publish_sources(plan: &Map<String, Value>) -> Result<PublishCatalog, String> {
+    let Some(value) = plan.get("sources") else {
+        return Ok(PublishCatalog::new());
+    };
+    if value.is_null() {
+        return Ok(PublishCatalog::new());
+    }
+    let sources = value.as_object().ok_or("\"sources\" must be an object")?;
+    let mut catalog = PublishCatalog::new();
+    for (id, entry) in sources {
+        validate_publish_id(id)?;
+        let object = entry
+            .as_object()
+            .ok_or_else(|| format!("publish source {id:?} must be an object"))?;
+        let kind = object
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("publish");
+        if kind != "publish" {
+            return Err(format!(
+                "publish source {id:?} has kind {kind:?}; expected \"publish\""
+            ));
+        }
+        let width = optional_u32(object, "width")?
+            .ok_or_else(|| format!("publish source {id:?} needs a \"width\""))?;
+        let height = optional_u32(object, "height")?
+            .ok_or_else(|| format!("publish source {id:?} needs a \"height\""))?;
+        let fps = optional_fps(object)?.unwrap_or(FrameRate::hz(30));
+        validate_dimensions(width, height)?;
+        let mut source_plan = parse_inserts(object)?;
+        source_plan.geometry = parse_geometry(object)?;
+        source_plan.repair();
+        if let Some(geometry) = &source_plan.geometry {
+            if let Err(error) = geometry.output_dimensions(width, height) {
+                return Err(format!(
+                    "publish source {id:?} geometry is invalid: {error}"
+                ));
+            }
+        }
+        catalog.insert(
+            id.clone(),
+            PublishConfig {
+                width,
+                height,
+                fps,
+                plan: source_plan,
+            },
+        );
+    }
+    Ok(catalog)
 }
 
 /// Parse the optional `geometry` object into its ordered ops.
@@ -2391,8 +2529,12 @@ fn should_retime(spec: &SourceSpec, time: &TimePlan) -> bool {
     !time.is_identity() && spec.audio_path().is_none()
 }
 
-fn build_source(spec: &SourceSpec, time: &TimePlan) -> Result<Box<dyn Source>, String> {
-    let source = build_plain_source(spec)?;
+fn build_source(
+    spec: &SourceSpec,
+    time: &TimePlan,
+    publish: &PublishHub,
+) -> Result<Box<dyn Source>, String> {
+    let source = build_plain_source(spec, publish)?;
     if !should_retime(spec, time) {
         return Ok(source);
     }
@@ -2400,7 +2542,7 @@ fn build_source(spec: &SourceSpec, time: &TimePlan) -> Result<Box<dyn Source>, S
 }
 
 /// Build the source itself, before any speed stage wraps it.
-fn build_plain_source(spec: &SourceSpec) -> Result<Box<dyn Source>, String> {
+fn build_plain_source(spec: &SourceSpec, publish: &PublishHub) -> Result<Box<dyn Source>, String> {
     match spec {
         SourceSpec::Test {
             width,
@@ -2437,6 +2579,10 @@ fn build_plain_source(spec: &SourceSpec) -> Result<Box<dyn Source>, String> {
             height,
             fps,
         } => build_gst_source(path, *width, *height, *fps),
+        SourceSpec::Publish { id, .. } => publish.open(id).map_or_else(
+            || Err(format!("publish source {id:?} is not bound in this plan")),
+            |source| Ok(Box::new(source) as Box<dyn Source>),
+        ),
     }
 }
 
@@ -2727,6 +2873,7 @@ fn restart_source(
     shared: &Shared,
     stop: &AtomicBool,
     time: &TimePlan,
+    publish: &PublishHub,
     error: &SourceError,
 ) -> RestartResult {
     let resume_pts = last_output
@@ -2741,7 +2888,7 @@ fn restart_source(
     let mut last_failure = error.to_string();
     while *attempts < MAX_DECODER_RESTARTS {
         *attempts += 1;
-        match build_source(spec, time) {
+        match build_source(spec, time, publish) {
             Ok(source) => {
                 let mut fresh = ProgramMixer::new(source);
                 let seek_error = fresh.seek_to(resume_pts).err();
@@ -2877,6 +3024,7 @@ fn run_worker(
     shared: Arc<Shared>,
     stop: Arc<AtomicBool>,
     initial_record: Option<RecordRequest>,
+    publish: Arc<PublishHub>,
 ) {
     let mut recorder: Option<RecordSink> = None;
     let mut pending_record = initial_record;
@@ -2885,7 +3033,7 @@ fn run_worker(
         inner.video_plan.time.unwrap_or_default()
     };
 
-    let source = match build_source(&source_spec, &time) {
+    let source = match build_source(&source_spec, &time, &publish) {
         Ok(source) => source,
         Err(message) => {
             finalize_recording(&shared, &mut recorder, &mut pending_record);
@@ -3138,7 +3286,7 @@ fn run_worker(
             inner.switch_request.take()
         };
         if let Some(request) = switch {
-            match build_source(&request.source, &time) {
+            match build_source(&request.source, &time, &publish) {
                 Ok(target) => {
                     let name = request.source.display_name().to_string();
                     let transition = request.transition.resolve(&mixer.program_info().fps);
@@ -3205,6 +3353,7 @@ fn run_worker(
                     &shared,
                     &stop,
                     &time,
+                    &publish,
                     &error,
                 ) {
                     RestartResult::Ready(fresh) => {
@@ -6233,5 +6382,142 @@ mod tests {
         let metadata = fs::metadata(&path).expect("the recording exists");
         assert!(metadata.len() > 0, "the recording is not empty");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plan_with_publish_sources_reports_ports_and_resolves_the_program() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "sources": {
+                    "cam-a": {
+                        "kind": "publish", "width": 4, "height": 3, "fps": 24,
+                        "inserts": [{"name": "brightness", "controls": {"level": 10}}]
+                    },
+                    "cam-b": {"kind": "publish", "width": 4, "height": 3, "fps": 24}
+                },
+                "displayed": ["cam-a", "cam-b"],
+                "source": {"kind": "publish", "id": "cam-a"},
+                "sinks": [{"kind": "preview", "port": 0}]
+            }
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(replied["ok"], 1, "{replied}");
+        let ports = replied["publish_ports"]
+            .as_object()
+            .expect("a publish_ports object");
+        assert_eq!(ports.len(), 2, "{replied}");
+        for id in ["cam-a", "cam-b"] {
+            assert!(
+                ports.get(id).and_then(Value::as_u64).unwrap_or(0) > 0,
+                "{id} has a bound port: {replied}"
+            );
+        }
+
+        let catalog = engine.publish.catalog();
+        let cam_a = catalog.get("cam-a").expect("cam-a is configured");
+        assert_eq!(cam_a.plan.names(), vec!["brightness"]);
+        match engine.source.as_ref() {
+            Some(SourceSpec::Publish {
+                id,
+                width,
+                height,
+                fps,
+            }) => {
+                assert_eq!(id, "cam-a");
+                assert_eq!((*width, *height), (4, 3));
+                assert_eq!(*fps, FrameRate::hz(24));
+            }
+            other => panic!("the program did not resolve to cam-a: {other:?}"),
+        }
+
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(
+            status["publish_ports"].as_object().map(Map::len),
+            Some(2),
+            "status carries the same ports: {status}"
+        );
+    }
+
+    #[test]
+    fn a_switch_to_a_second_published_id_reuses_its_listener() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "sources": {
+                    "cam-a": {"kind": "publish", "width": 4, "height": 3, "fps": 24},
+                    "cam-b": {"kind": "publish", "width": 4, "height": 3, "fps": 24}
+                },
+                "source": {"kind": "publish", "id": "cam-a"}
+            }
+        })
+        .to_string();
+        assert_eq!(reply(&handle_line(&mut engine, &plan))["ok"], 1);
+        let before = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ))["publish_ports"]
+            .clone();
+
+        let switch = json!({
+            "cmd": "video",
+            "action": "switch",
+            "source": {"kind": "publish", "id": "cam-b"}
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &switch));
+        assert_eq!(replied["ok"], 1, "{replied}");
+        assert_eq!(replied["queued"], false, "nothing is running to queue for");
+        assert_eq!(replied["source"], "publish");
+        match engine.source.as_ref() {
+            Some(SourceSpec::Publish { id, .. }) => assert_eq!(id, "cam-b"),
+            other => panic!("the switch did not resolve cam-b: {other:?}"),
+        }
+
+        let after = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ))["publish_ports"]
+            .clone();
+        assert_eq!(before, after, "a switch reuses the bound listener");
+    }
+
+    #[test]
+    fn a_plan_naming_an_unbound_publish_id_is_refused() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {"source": {"kind": "publish", "id": "ghost"}}
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(replied["ok"], 0, "{replied}");
+        assert!(
+            replied["error"].as_str().unwrap_or("").contains("ghost"),
+            "{replied}"
+        );
+    }
+
+    #[test]
+    fn a_plan_without_sources_keeps_an_empty_publish_map() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {"source": {"kind": "test", "width": 4, "height": 4, "frames": 1}}
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(replied["ok"], 1, "{replied}");
+        assert_eq!(replied["publish_ports"], json!({}));
     }
 }

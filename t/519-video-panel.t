@@ -75,6 +75,15 @@ like($panel, qr/id="studio_video_program"[\s\S]*id="studio_video_engine"/,
 like($panel, qr/id="studio_video_program"[\s\S]*id="studio_video_monitor"/,
 	'the hidden monitor videos sit inside the program box');
 like($panel, qr/id="studio_video_monitors"[\s\S]*id="studio_video_monitor_/, 'the per-channel monitor ids survive the move');
+like($panel, qr/id="studio_video_monitors"[^>]*class="studio_video_monitors"/,
+	'the monitor strip is a visible container, not a hidden span');
+unlike($panel, qr/id="studio_video_monitors"[^>]*style="display:none;"/,
+	'the monitor strip is not hidden');
+like($panel, qr/class="studio_video_monitor_tile"[^>]*data-video-channel="<%=\s*\$ch\s*%>"/,
+	'each tile names its channel');
+like($panel, qr/class="studio_video_monitor_label"/, 'each tile carries a label');
+like($panel, qr/class="studio_video_monitor_preview[^>]*aria-pressed="false"/,
+	'each tile has a Preview toggle');
 
 # --- the sources and the switch ---------------------------------------------
 like($markup, qr/data-video-kind="test"[^\n]*Test pattern/, 'the source list offers Test pattern');
@@ -109,6 +118,7 @@ like($switcher, qr/studioVideoSwitcherBlobText/, 'the sentence is available to t
 like($switcher, qr/kind: 'test'/, 'Test pattern builds a test source');
 like($switcher, qr/kind: 'music'/, 'Music builds a music source');
 like($switcher, qr/kind: 'take', src: src/, 'a video take builds a take source');
+like($switcher, qr/source\.ch = takeCh/, 'a take source carries its channel');
 like($switcher, qr/studioVideoEngineRecordings/,
 	'the takes the engine recorded join the source list');
 like($switcher, qr/track: 'Recording'/, 'an engine recording is labelled Recording');
@@ -125,6 +135,58 @@ like($switcher, qr/ctx\.clip\(\)/, 'Wipe reveals the new frame through a moving 
 like($switcher, qr/studioVideoSwitcherDuration/, 'the duration is read and bounded');
 like($switcher, qr/\$\(document\)\.on\('click', '#studio_video_sources \.studio_video_source'/,
 	'a source press is wired');
+
+# --- multi-camera ------------------------------------------------------------
+like($switcher, qr/function studioVideoCameras\(\)/, 'the switcher enumerates the live cameras');
+like($switcher, qr/media\.active[^\n]*media\.video/, 'only an active video channel is a camera');
+like($switcher, qr/plug\['type'\] !== 'usermedia'/, 'a camera is a usermedia plug');
+like($switcher, qr/plug\['av'\][^\n]*indexOf\('v'\)/, 'the plug must carry a video kind');
+like($switcher, qr/function studioVideoCamerasRender\(\)/, 'the tiles are rendered from the live list');
+like($switcher, qr/video\.srcObject = cam\.stream/, 'a tile binds the camera stream');
+like($switcher, qr/data-video-displayed/, 'a tile is marked as program or preview');
+like($switcher, qr/studio_video_monitor_program/, 'the program tile has its own class');
+like($switcher, qr/studio_video_monitor_previewed/, 'the preview tile has its own class');
+like($switcher, qr/var studioVideoDisplayed = \{ program: null, preview: null \};/,
+	'the selection keeps one program and one preview');
+like($switcher, qr/function studioVideoCameraSet\(kind, ch, quiet\)/, 'one helper sets the selection');
+like($switcher, qr/#studio_video_monitors \.studio_video_monitor_tile/, 'a tile press is wired');
+like($switcher, qr/#studio_video_monitors \.studio_video_monitor_preview/, 'the Preview toggle is wired');
+
+# --- the plan map ------------------------------------------------------------
+like($switcher, qr/studioInputStreamGrabber\(ch, 'preview'\)/, 'the selection opens a camera without an arm');
+like($switcher, qr/function studioVideoCameraEnsure\(ch, on\)/, 'one helper opens and closes the selected camera');
+like($switcher, qr/if \(armedOpen\) \{ return false; \}/, 'an armed track keeps its own camera');
+like($switcher, qr/function studioVideoCameraPlanSources\(\)/, 'the plan map is one function');
+like($switcher, qr/sources\[name\] = row/, 'each displayed camera is a source');
+like($switcher, qr/displayed\.push\(name\)/, 'each displayed camera joins the displayed list');
+like($switcher, qr/kind: 'publish', width: size\.width, height: size\.height, fps: size\.fps/,
+	'a camera source publishes at the monitor size and 15 fps');
+like($switcher, qr/studioVideoFxBuildPlan\(studioVideoFxStateFor\(ch\)\)/,
+	'each camera uses its own track board');
+like($switcher, qr/var STUDIO_VIDEO_CAMERA_SIZE = \{ width: 1280, height: 720, fps: 15 \}/,
+	'every camera publishes at one fixed 1280x720/15 size');
+like($switcher, qr/return \{ width: STUDIO_VIDEO_CAMERA_SIZE\.width, height: STUDIO_VIDEO_CAMERA_SIZE\.height, fps: STUDIO_VIDEO_CAMERA_SIZE\.fps \};/,
+	'the plan and publisher share that size');
+like($switcher, qr/return \{ kind: 'publish', id: 'cam' \+ ch, ch: ch \};/,
+	'the program source carries the camera id and channel');
+
+# --- the binary publisher ----------------------------------------------------
+like($switcher, qr/\[u8 id_len\]\[id utf8\]\[u32 BE payload_len\]/, 'the frame header is documented');
+like($switcher, qr/bytes\[0\] = id\.length/, 'the frame starts with the id length');
+like($switcher, qr/setUint32\(1 \+ id\.length, image\.data\.length\)/, 'the payload length is big-endian u32');
+like($switcher, qr/bytes\.set\(image\.data, header\)/, 'the RGBA pixels follow the header');
+like($switcher, qr/socket\.send\(buffer\)/, 'the frame goes on the engine socket');
+like($switcher, qr/function studioVideoPublisherApply\(ports\)/, 'the publisher follows publish_ports');
+like($switcher, qr/studioVideoPublishPorts\[name\]/, 'a publisher needs a port for its channel');
+like($switcher, qr/studioVideoDisplayedList\(\)/, 'only displayed channels are considered');
+like($switcher, qr/if \(!wanted\[name\]\) \{ studioVideoPublisherStop\(name\); \}/,
+	'a channel that is no longer displayed stops');
+
+# --- the browser fallback ----------------------------------------------------
+like($switcher, qr/function studioVideoCameraFallback\(\)/, 'the camera is the program without the engine');
+like($switcher, qr/studio_video_program_camera/, 'the fallback uses the program-box camera');
+like($switcher, qr/studioVideoFxBrowserApply\(studioVideoFxStateFor\(ch\), node\)/,
+	'the fallback wears its own track board');
 
 # --- the next-round hooks in the engine part --------------------------------
 like($engine, qr/typeof studioVideoEnginePlanExtras === 'function'/,
@@ -153,6 +215,11 @@ is_deeply(\@named, [qw(21_video_engine.js 22_video_switcher.js 23_video_fx.js 24
 like($style, qr/#studio_video_panel\s*\{/, 'the panel has its own styles');
 like($style, qr/#studio_video_engine\s*\{[\s\S]*?object-fit:\s*contain/, 
 	'the program canvas is fitted to its box');
+like($style, qr/#studio_video_program_camera\s*\{/, 'the fallback camera has its own styles');
+like($style, qr/\.studio_video_monitors\s*\{[^}]*display:\s*grid/, 'the monitor tiles are a grid');
+like($style, qr/\.studio_video_monitor_tile\s*\{/, 'a tile has its own styles');
+like($style, qr/\.studio_video_monitor_tile\.studio_video_monitor_program\s*\{/, 'the program tile is outlined');
+like($style, qr/\.studio_video_monitor_tile\.studio_video_monitor_previewed\s*\{/, 'the preview tile is outlined');
 like($style, qr/\.video_fx_pedal\s*\{/, 'the stylesheet dresses the pedal case');
 like($style, qr/\.video_fx_pedal_led\s*\{/, 'the stylesheet draws the pedal LED');
 like($style, qr/\.video_fx_pedal:has\(input\[type="checkbox"\]:checked\) \.video_fx_pedal_led/,
