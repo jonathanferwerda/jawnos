@@ -338,9 +338,6 @@ async function studioVideoBounceExtract(src, ch, start, duration) {
 	return await decoder.decodeAudioData(bytes);
 }
 
-// Draw `span` seconds from `sourceStart` of `src` through the video board,
-// record it silently, and mux the printed WAV onto it. The result is the
-// manager's bounce_video answer; the caller owns the take it becomes.
 // Send one silent video and the printed WAV to the manager, which muxes them
 // into a new take. `videoTemp` deletes the input after the mux (an engine
 // recording or a montage temp).
@@ -362,7 +359,41 @@ async function studioVideoBounceMux(ch, videoSrc, wav, sourceStart, span, videoT
 	return result;
 }
 
-async function studioVideoBounceRender(ch, src, sourceStart, span, wav) {
+// Montage already-normalized take files (and black gaps) into one temp video.
+// The manager trims, scales and joins them; the caller owns the temp.
+async function studioVideoBounceMontage(ch, segments) {
+	var form = new FormData();
+	form.append('action', 'montage');
+	form.append('channel', String(ch));
+	form.append('segments', JSON.stringify(segments));
+	var response = await fetch('/manager/studio/take', { method: 'POST', body: form });
+	var montage = null;
+	try { montage = await response.json(); } catch (e) { montage = null; }
+	if (!response.ok || !montage || montage.ok !== 1 || !montage.src) {
+		throw new Error((montage && montage.error) || ('the server answered ' + (response.status || '?')));
+	}
+	return String(montage.src);
+}
+
+// Join normalized run videos without re-encoding; the manager copies the
+// picture stream and the caller owns the returned temp.
+async function studioVideoBounceConcat(clips) {
+	var form = new FormData();
+	form.append('action', 'concat');
+	form.append('clips', JSON.stringify(clips));
+	var response = await fetch('/manager/studio/take', { method: 'POST', body: form });
+	var joined = null;
+	try { joined = await response.json(); } catch (e) { joined = null; }
+	if (!response.ok || !joined || joined.ok !== 1 || !joined.src) {
+		throw new Error((joined && joined.error) || ('the server answered ' + (response.status || '?')));
+	}
+	return String(joined.src);
+}
+
+// Draw `span` seconds from `sourceStart` of `src` through the video board and
+// record it silently. Returns the recorded take's file; the caller owns (and
+// deletes) that temp. The channel picks the board the raw picture is graded by.
+async function studioVideoBounceRecordVideo(src, sourceStart, span, ch) {
 	if (studioVideoEngineRunning) { studioVideoEngineStop(); }
 	if (!studioVideoEngineStart({ kind: 'take', src: src, ch: Number(ch) }, {})) {
 		throw new Error('the video engine is not available here');
@@ -393,12 +424,15 @@ async function studioVideoBounceRender(ch, src, sourceStart, span, wav) {
 	recordedSrc = String(stopped.src || recordedSrc);
 	// The manager closes the file just after the stop reply.
 	await studioVideoBounceWait(500);
-
-	var result = await studioVideoBounceMux(ch, recordedSrc, wav, sourceStart, span, true);
-
 	studioVideoEngineStop();
 	studioVideoEngineSilentRecording = false;
-	return result;
+	return recordedSrc;
+}
+
+// Record the take through the board, then mux the printed WAV onto it.
+async function studioVideoBounceRender(ch, src, sourceStart, span, wav) {
+	var recordedSrc = await studioVideoBounceRecordVideo(src, sourceStart, span, ch);
+	return await studioVideoBounceMux(ch, recordedSrc, wav, sourceStart, span, true);
 }
 
 // Replace the video takes in [clipStart, clipStart + span] with the one muxed
@@ -537,9 +571,10 @@ async function studioVideoBounceTake(ch, take, start, end) {
 }
 
 // Print [start, end] across every video take on the channel. The manager
-// trims, scales and concatenates the takes into one temp video (with black
-// gaps where no take covers the range); the browser then prints the matching
-// audio segments through the Out chain and records that one montage source.
+// trims, scales and concatenates the takes into temp videos (with black gaps
+// where no take covers the range); the browser prints the matching audio and
+// records each raw run, then joins printed and recorded runs without a second
+// encode.
 async function studioVideoBounceRange(ch, start, end) {
 	var label = $('#studio_selection_label');
 	if (!label.length) { label = $('#studio_export_state'); }
@@ -573,11 +608,8 @@ async function studioVideoBounceRange(ch, start, end) {
 	}
 	var printedCount = 0;
 	takes.forEach(function (take) { if (take.video_printed) { printedCount++; } });
-	if (printedCount > 0 && printedCount < takes.length) {
-		studioBounceStatus(studioBounceText('This range mixes video takes already printed with raw ones; bounce the raw clips or clear the printed ones first.'));
-		return false;
-	}
 	var allPrinted = printedCount === takes.length && takes.length > 0;
+	var mixed = printedCount > 0 && printedCount < takes.length;
 
 	// Walk the range in take order. A cursor marks the end of what a montage
 	// segment already covers, so overlapping takes are never repeated and every
@@ -601,8 +633,8 @@ async function studioVideoBounceRange(ch, start, end) {
 		var src = studioVideoBounceSrc(take);
 		var segStart = Math.max(0, studioBounceNumber(take.offset, 0) + (clipStart - ts));
 		var segSpan = clipEnd - clipStart;
-		segments.push({ src: src, start: segStart, duration: segSpan });
-		pieces.push({ src: src, start: segStart, duration: segSpan, at: clipStart });
+		segments.push({ src: src, start: segStart, duration: segSpan, printed: !!take.video_printed });
+		pieces.push({ src: src, start: segStart, duration: segSpan, at: clipStart, printed: !!take.video_printed });
 		cursor = clipEnd;
 	});
 	if (cursor < to - 1e-6) { segments.push({ gap: to - cursor }); }
@@ -615,16 +647,21 @@ async function studioVideoBounceRange(ch, start, end) {
 	studioVideoBounceBusy = true;
 	studioBounceStatus(studioBounceText('Bouncing the video section\u2026'));
 	var montageSrc = '';
+	var runVideos = [];
+	var temps = [];
+	var concatSrc = '';
 	var cleaned = false;
 	try {
 		// Each take's audio, clipped to the part the montage uses. A take with
 		// no audio leaves its video in place and contributes silence.
 		var rate = studioBounceRate();
 		var off = new OfflineAudioContext(2, Math.max(1, Math.ceil(span * rate)), rate);
-		// A printed range is already final: its audio goes straight out. A raw
-		// range renders through the Out chain. The mixed case was refused above.
+		// Printed audio is already final and goes straight out; raw audio is
+		// rendered through the Out chain. One chain serves the whole range, so
+		// each synthetic take chooses its own destination below.
+		var anyRaw = pieces.some(function (piece) { return !piece.printed; });
 		var chain = null;
-		if (!allPrinted) {
+		if (anyRaw) {
 			chain = studioBounceChain(off, studioChannelEngine(ch));
 			chain.output.connect(off.destination);
 		}
@@ -641,36 +678,84 @@ async function studioVideoBounceRange(ch, start, end) {
 				offset: 0,
 				duration: pieces[i].duration
 			};
-			studioBounceSchedule(off, allPrinted ? off.destination : chain.input, synthetic, decoded, from, to);
+			studioBounceSchedule(off, pieces[i].printed ? off.destination : chain.input, synthetic, decoded, from, to);
 		}
 		var rendered = await off.startRendering();
 		var wav = studioBufferToWav(rendered);
 
-		var form = new FormData();
-		form.append('action', 'montage');
-		form.append('channel', String(ch));
-		form.append('segments', JSON.stringify(segments));
-		var response = await fetch('/manager/studio/take', { method: 'POST', body: form });
-		var montage = null;
-		try { montage = await response.json(); } catch (e) { montage = null; }
-		if (!response.ok || !montage || montage.ok !== 1 || !montage.src) {
-			throw new Error((montage && montage.error) || ('the server answered ' + (response.status || '?')));
-		}
-		montageSrc = String(montage.src);
-
 		// A printed range is concatenated and muxed as it is; the board and the
-		// Out chain must not run a second time. A raw montage is recorded from
-		// zero through the track's board, then muxed with the rendered audio.
+		// Out chain must not run a second time.
 		if (allPrinted) {
+			montageSrc = await studioVideoBounceMontage(ch, segments);
+			temps.push(montageSrc);
 			var printedResult = await studioVideoBounceMux(ch, montageSrc, wav, 0, span, true);
 			cleaned = true;
 			studioVideoBounceStore(ch, from, span, printedResult);
 			return true;
 		}
-		var result = await studioVideoBounceRender(ch, montageSrc, 0, span, wav);
-		await studioVideoBounceCleanup(montageSrc);
+		// An all-raw range is recorded from zero through the track's board, then
+		// muxed with the rendered audio.
+		if (!mixed) {
+			montageSrc = await studioVideoBounceMontage(ch, segments);
+			temps.push(montageSrc);
+			var result = await studioVideoBounceRender(ch, montageSrc, 0, span, wav);
+			await studioVideoBounceCleanup(montageSrc);
+			cleaned = true;
+			studioVideoBounceStore(ch, from, span, result);
+			return true;
+		}
+
+		// A mixed range is printed in runs of the same state. Each run becomes
+		// its own video (a raw run is recorded through the board), then the run
+		// videos are concatenated without a second encode. A gap stays with the
+		// run it touches: leading gaps join the first run, trailing gaps the
+		// last.
+		var runs = [];
+		var leading = [];
+		var current = null;
+		segments.forEach(function (segment) {
+			if (segment.gap != null) {
+				if (!current) { leading.push(segment); return; }
+				current.segments.push(segment);
+				current.span += segment.gap;
+				return;
+			}
+			var printed = !!segment.printed;
+			if (!current) {
+				current = { printed: printed, segments: leading.slice(), span: 0 };
+				leading.forEach(function (gap) { current.span += gap.gap; });
+				leading = [];
+				runs.push(current);
+			}
+			else if (current.printed !== printed) {
+				current = { printed: printed, segments: [], span: 0 };
+				runs.push(current);
+			}
+			current.segments.push(segment);
+			current.span += segment.duration;
+		});
+		for (var r = 0; r < runs.length; r++) {
+			var run = runs[r];
+			var runSrc = await studioVideoBounceMontage(ch, run.segments);
+			temps.push(runSrc);
+			// A raw run is graded through the board and recorded; a printed run
+			// already carries its own chain in the pixels.
+			var runVideo = runSrc;
+			if (!run.printed) {
+				runVideo = await studioVideoBounceRecordVideo(runSrc, 0, run.span, ch);
+				await studioVideoBounceCleanup(runSrc);
+			}
+			runVideos.push(runVideo);
+		}
+		concatSrc = await studioVideoBounceConcat(runVideos);
+		var mixedResult = await studioVideoBounceMux(ch, concatSrc, wav, 0, span, true);
+		concatSrc = '';
+		// The run videos and montage temps are no longer needed now that the
+		// concat is muxed; a stale temp must not fail a finished bounce.
+		for (var c = 0; c < runVideos.length; c++) { await studioVideoBounceCleanup(runVideos[c]); }
+		for (var m = 0; m < temps.length; m++) { await studioVideoBounceCleanup(temps[m]); }
 		cleaned = true;
-		studioVideoBounceStore(ch, from, span, result);
+		studioVideoBounceStore(ch, from, span, mixedResult);
 		return true;
 	}
 	catch (error) {
@@ -682,7 +767,11 @@ async function studioVideoBounceRange(ch, start, end) {
 		return false;
 	}
 	finally {
-		if (montageSrc && !cleaned) { await studioVideoBounceCleanup(montageSrc); }
+		if (!cleaned) {
+			if (concatSrc) { await studioVideoBounceCleanup(concatSrc); }
+			for (var c2 = 0; c2 < runVideos.length; c2++) { await studioVideoBounceCleanup(runVideos[c2]); }
+			for (var m2 = 0; m2 < temps.length; m2++) { await studioVideoBounceCleanup(temps[m2]); }
+		}
 		studioVideoBounceBusy = false;
 	}
 }

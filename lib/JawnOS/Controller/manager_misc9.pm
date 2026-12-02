@@ -1562,6 +1562,14 @@ sub action_44023 {
 		&studio_video_take_montage($c);
 		return;
 	}
+
+	# A mixed range is rendered as several runs. Every run is already the
+	# montage's 1280x720/15 VP9, so joining them copies the picture instead of
+	# encoding it again.
+	if ($action eq 'concat') {
+		&studio_video_take_concat($c);
+		return;
+	}
 	if ($action eq 'cleanup') {
 		&studio_video_take_cleanup($c);
 		return;
@@ -3063,6 +3071,9 @@ our $studio_video_bounce_max_seconds  = 2 * 60 * 60;
 our $studio_video_bounce_max_bytes    = 2 * 1024 * 1024 * 1024;
 our $studio_video_montage_max_seconds  = 30 * 60;
 our $studio_video_montage_max_segments = 128;
+our $studio_video_concat_max_clips    = 64;
+our $studio_video_concat_max_seconds  = 30 * 60;
+our $studio_video_concat_max_bytes    = 2 * 1024 * 1024 * 1024;
 
 # POST /manager/studio/take `action=extract`: pull the audio out of a video take
 # so the browser can render its Out chain. The input is a take_file or
@@ -3497,6 +3508,146 @@ sub studio_video_take_cleanup {
 		return;
 	}
 	$c->render(json => { ok => 1 });
+}
+
+# POST /manager/studio/take `action=concat`: join the run videos a mixed bounce
+# already rendered into one WebM. Every run is the montage's 1280x720/15 VP9,
+# so the concat demuxer copies the picture and drops audio, which the browser
+# renders separately. `clips` is JSON, a list of take_file URLs. Each must
+# resolve to a real `studio-take-*` direct child of the recording folder, the
+# same rule cleanup uses: /file_open, a bare path, a directory, a missing file
+# and another folder are all refused. The temporary list lives beside the take
+# and is removed on success or failure; a partial output is removed too.
+sub studio_video_take_concat {
+	my ($c) = @_;
+
+	my $raw = $c->param('clips');
+	my $list = eval { decode_json(defined $raw && !ref $raw ? $raw : '') };
+	unless (ref $list eq 'ARRAY') {
+		$c->render(json => { ok => 0, error => 'the concat needs a list of clips' }, status => 400);
+		return;
+	}
+	if (!@$list) {
+		$c->render(json => { ok => 0, error => 'the concat needs at least one clip' }, status => 400);
+		return;
+	}
+	if (@$list > $studio_video_concat_max_clips) {
+		$c->render(json => {
+			ok => 0,
+			error => "the concat has more than $studio_video_concat_max_clips clips",
+		}, status => 400);
+		return;
+	}
+
+	my $folder = &studio_take_folder();
+	unless (length $folder) {
+		$c->render(json => { ok => 0, error => 'no recording folder is set, so a concat has nowhere to go' }, status => 503);
+		return;
+	}
+	require File::Path;
+	my $ready = eval { File::Path::make_path($folder); 1 };
+	unless ($ready && -d $folder) {
+		$c->render(json => { ok => 0, error => 'the recording folder could not be created' }, status => 503);
+		return;
+	}
+
+	my $ch = 1;
+	my $asked_ch = $c->param('channel');
+	$ch = $1 if defined $asked_ch && !ref $asked_ch && $asked_ch =~ /\A\s*\+?(\d+)\s*\z/;
+
+	my (@paths, $seconds, $bytes);
+	$seconds = 0;
+	$bytes   = 0;
+	for my $index (0 .. $#$list) {
+		my $where = 'clip ' . ($index + 1);
+		my $path = &studio_engine_take_source_path($list->[$index]);
+		unless (defined $path) {
+			$c->render(json => {
+				ok => 0,
+				error => "$where is not a recording in the take folder",
+			}, status => 400);
+			return;
+		}
+		push @paths, $path;
+		$bytes   += (-s $path) // 0;
+		$seconds += &studio_video_take_duration($path);
+	}
+	if ($bytes > $studio_video_concat_max_bytes) {
+		$c->render(json => { ok => 0, error => 'the concat is larger than 2 GiB' }, status => 413);
+		return;
+	}
+	if ($seconds > $studio_video_concat_max_seconds) {
+		$c->render(json => { ok => 0, error => 'the concat is longer than 30 minutes' }, status => 413);
+		return;
+	}
+
+	my $encoder = &studio_export_ffmpeg();
+	unless (length $encoder) {
+		$c->render(json => { ok => 0, error => 'the video encoder is not installed on this machine' }, status => 503);
+		return;
+	}
+
+	require File::Temp;
+	my ($list_fh, $concat_list) = File::Temp::tempfile(
+		'studio-concat-XXXXXX', DIR => $folder, SUFFIX => '.txt', UNLINK => 0,
+	);
+	unless ($list_fh) {
+		$c->render(json => { ok => 0, error => 'the concat list could not be written' }, status => 503);
+		return;
+	}
+	my $text = join '', map { "file '" . &studio_concat_quote($_) . "'\n" } @paths;
+	my $written = print {$list_fh} $text;
+	$written = 0 unless close $list_fh;
+	unless ($written) {
+		unlink $concat_list if -e $concat_list;
+		$c->render(json => { ok => 0, error => 'the concat list could not be written' }, status => 503);
+		return;
+	}
+
+	my ($reserve_error, $out) = &studio_video_take_reserve($folder, $ch, 'webm');
+	if (defined $reserve_error) {
+		unlink $concat_list if -e $concat_list;
+		$c->render(json => { ok => 0, error => $reserve_error }, status => 503);
+		return;
+	}
+
+	my @command = &studio_video_concat_command($concat_list, $out);
+	$command[0] = $encoder if @command;
+	my ($status, $stderr) = &studio_video_encode_run(@command);
+	unlink $concat_list if -e $concat_list;
+
+	unless ($status == 0 && -e $out && (-s $out) > 0) {
+		unlink $out if -e $out;
+		my $sentence = defined $stderr ? $stderr : '';
+		$sentence =~ s/\A\s+|\s+\z//g;
+		$sentence =~ s/\s+/ /g;
+		$sentence = 'the clips could not be concatenated' unless length $sentence;
+		$c->render(json => { ok => 0, error => $sentence }, status => 500);
+		return;
+	}
+	if ((-s $out) > $studio_video_concat_max_bytes) {
+		unlink $out;
+		$c->render(json => { ok => 0, error => 'the concatenated video is larger than 2 GiB' }, status => 413);
+		return;
+	}
+
+	$c->render(json => {
+		ok       => 1,
+		src      => '/manager/studio/take_file?file=' . uri_encode($out),
+		path     => $out,
+		type     => $studio_take_content_type{'webm'} || 'video/webm',
+		duration => &studio_video_take_duration($out),
+	});
+}
+
+# Escape one path for the concat demuxer's single-quoted `file` line. A path
+# from the take rule has a safe basename, but the recording folder itself is a
+# setting, so a quote in it must still not end the line early.
+sub studio_concat_quote {
+	my ($path) = @_;
+	return '' unless defined $path;
+	$path =~ s/'/'\\''/g;
+	return $path;
 }
 
 # The inserts the engine can build. `reverb2` is the web's alias for reverb and
@@ -4649,6 +4800,17 @@ sub studio_video_montage_command {
 		'-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', '32',
 		'-deadline', 'realtime', '-cpu-used', '8', '-pix_fmt', 'yuv420p', $out;
 	return @command;
+}
+
+# The concat command as a list for system(): the temporary list names the run
+# videos in order, the concat demuxer reads it with the safe-path check off
+# (every line was validated before it was written), and the picture is copied
+# with no audio because each run is already 1280x720/15 VP9 from the montage.
+sub studio_video_concat_command {
+	my ($list, $out) = @_;
+	return () unless defined $list && length $list && defined $out && length $out;
+	return ('ffmpeg', '-nostdin', '-v', 'error', '-y',
+		'-f', 'concat', '-safe', '0', '-i', $list, '-c:v', 'copy', '-an', $out);
 }
 
 # The mux command as a list for system(): the engine's silent video, the

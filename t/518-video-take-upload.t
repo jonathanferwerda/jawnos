@@ -736,6 +736,140 @@ sub body {
 	ok(-e $v1, 'and the source take is left alone');
 }
 
+# --- concat: run videos become one copied WebM, no re-encode -----------------
+
+{
+	my $v1 = File::Spec->catfile($folder, 'studio-take-1700000700-1-ch1.webm');
+	my $v2 = File::Spec->catfile($folder, 'studio-take-1700000700-2-ch1.webm');
+	write_file($v1, "WEBM\x00run one");
+	write_file($v2, "WEBM\x00run two");
+	my $u1 = '/manager/studio/take_file?file=' . uri_encode($v1);
+	my $u2 = '/manager/studio/take_file?file=' . uri_encode($v2);
+	my $clips = '["' . $u1 . '","' . $u2 . '"]';
+
+	my ($seen, $listed);
+	local *Manager::studio_export_ffmpeg = sub { '/test/ffmpeg' };
+	local *Manager::studio_video_take_duration = sub { 4 };
+	local *Manager::studio_video_encode_run = sub {
+		my @cmd = @_;
+		$seen = [@cmd];
+		my $i = 0;
+		$i++ while $i <= $#cmd && $cmd[$i] ne '-i';
+		$listed = read_file($cmd[$i + 1]) if $i < $#cmd;
+		File::Slurp::write_file($cmd[-1], "WEBM\x00joined");
+		return (0, '');
+	};
+	my $c = FakeCtx->new(params => { action => 'concat', channel => '3', clips => $clips });
+	Manager::action_44023($c);
+
+	is($c->{'status'}, 200, 'the concat is accepted');
+	is($c->{'json'}{'ok'}, 1, 'the concat answers ok');
+	like($c->{'json'}{'src'}, qr{\A/manager/studio/take_file\?file=},
+		'the concat carries a take_file URL');
+	like(basename($c->{'json'}{'path'}), qr{-ch3\.webm\z},
+		'the concat is a WebM in the take folder with the channel');
+	is($c->{'json'}{'type'}, 'video/webm', 'the answer names the content type');
+	is($c->{'json'}{'duration'}, 4, 'the answer probes the joined video length');
+	ok(-f $c->{'json'}{'path'}, 'the concatenated file exists');
+
+	my @cmd = @{ $seen // [] };
+	is($cmd[0], '/test/ffmpeg', 'the concat runs the staged encoder');
+	is_deeply([@cmd[1 .. 8]],
+		['-nostdin', '-v', 'error', '-y', '-f', 'concat', '-safe', '0'],
+		'the concat uses the concat demuxer with the safe-path check off');
+	is($cmd[9], '-i', 'the temporary list is the input');
+	is_deeply([@cmd[11 .. 13]], ['-c:v', 'copy', '-an'],
+		'the picture is copied and the audio is dropped');
+	is($cmd[14], $c->{'json'}{'path'}, 'the reserved WebM is the output');
+
+	is_deeply([split /\n/, $listed // ''], ["file '$v1'", "file '$v2'"],
+		'the list names each run once, in order');
+	ok(!-e $cmd[10], 'the temporary concat list is removed');
+}
+
+# --- concat refusals and cleanup on failure ----------------------------------
+
+{
+	my $v1 = File::Spec->catfile($folder, 'studio-take-1700000710-1-ch1.webm');
+	write_file($v1, "WEBM\x00one");
+	my $u1 = '/manager/studio/take_file?file=' . uri_encode($v1);
+	local *Manager::studio_export_ffmpeg = sub { '/test/ffmpeg' };
+	local *Manager::studio_video_take_duration = sub { 0 };
+	local *Manager::studio_video_encode_run = sub { return (0, '') };
+
+	my $empty = FakeCtx->new(params => { action => 'concat', clips => '[]' });
+	Manager::action_44023($empty);
+	is($empty->{'status'}, 400, 'an empty concat is refused');
+	like($empty->{'json'}{'error'}, qr/at least one clip/, 'the refusal says so');
+
+	my $many = '[' . join(',', ('"' . $u1 . '"') x 65) . ']';
+	my $toomany = FakeCtx->new(params => { action => 'concat', clips => $many });
+	Manager::action_44023($toomany);
+	is($toomany->{'status'}, 400, 'more than 64 clips is refused');
+	like($toomany->{'json'}{'error'}, qr/more than 64/, 'the refusal names the limit');
+
+	my $missing = '/manager/studio/take_file?file='
+		. uri_encode(File::Spec->catfile($folder, 'studio-take-1700000799-1-ch1.webm'));
+	my $bad = FakeCtx->new(params => { action => 'concat', clips => '["' . $missing . '"]' });
+	Manager::action_44023($bad);
+	is($bad->{'status'}, 400, 'a missing clip is refused');
+	like($bad->{'json'}{'error'}, qr/clip 1/, 'the refusal names the clip');
+
+	# A /file_open URL passes the media-root check but is never a concat clip:
+	# this action accepts only the take-file rule, like cleanup.
+	local *subs::media_path_allowed = sub { 1 };
+	my $outside_file = File::Spec->catfile($outside, 'studio-take-1700000711-1-ch1.webm');
+	write_file($outside_file, "WEBM\x00outside");
+	my $foreign = FakeCtx->new(params => {
+		action => 'concat', clips => '["/file_open?file=' . uri_encode($outside_file) . '"]',
+	});
+	Manager::action_44023($foreign);
+	is($foreign->{'status'}, 400, 'a clip outside the take folder is refused');
+
+	my $dir = File::Spec->catdir($folder, 'studio-take-1700000712-1-ch1.webm');
+	make_path($dir);
+	my $isdir = FakeCtx->new(params => {
+		action => 'concat',
+		clips => '["/manager/studio/take_file?file=' . uri_encode($dir) . '"]',
+	});
+	Manager::action_44023($isdir);
+	is($isdir->{'status'}, 400, 'a directory is refused as a clip');
+
+	my $other = File::Spec->catfile($folder, 'notes.webm');
+	write_file($other, 'keep me');
+	my $plain = FakeCtx->new(params => {
+		action => 'concat',
+		clips => '["/manager/studio/take_file?file=' . uri_encode($other) . '"]',
+	});
+	Manager::action_44023($plain);
+	is($plain->{'status'}, 400, 'a file that is not a take is refused');
+	ok(-e $other, 'and left on disk');
+}
+
+{
+	my $v1 = File::Spec->catfile($folder, 'studio-take-1700000720-1-ch1.webm');
+	write_file($v1, "WEBM\x00one");
+	my $u1 = '/manager/studio/take_file?file=' . uri_encode($v1);
+	my ($list_path, $out_path);
+	local *Manager::studio_export_ffmpeg = sub { '/test/ffmpeg' };
+	local *Manager::studio_video_take_duration = sub { 0 };
+	local *Manager::studio_video_encode_run = sub {
+		my @cmd = @_;
+		$list_path = $cmd[10];
+		$out_path  = $cmd[-1];
+		File::Slurp::write_file($out_path, 'partial');
+		return (1, 'Invalid data found when processing input');
+	};
+	my $c = FakeCtx->new(params => { action => 'concat', clips => '["' . $u1 . '"]' });
+	Manager::action_44023($c);
+	is($c->{'status'}, 500, 'a refused concat is a failure');
+	like($c->{'json'}{'error'}, qr/Invalid data found/,
+		"the encoder's own sentence is returned");
+	ok(defined $list_path && !-e $list_path, 'the concat list is removed');
+	ok(defined $out_path && !-e $out_path, 'the partial output is removed');
+	ok(-e $v1, 'and the source take is left alone');
+}
+
 # --- cleanup removes a temporary take, never a saved one --------------------
 
 {
