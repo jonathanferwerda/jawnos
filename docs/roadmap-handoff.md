@@ -380,7 +380,7 @@ before any compositor work, and it is small.
   was refused as local.
 - **Remote signature proven live in v0.1.804.** A throwaway key generated on the
   phone and paired from the laptop completed challenge/sign/unlock from
-  `192.168.2.4`; the log recorded `padlock: opened by Phone Probe`, and the probe
+  `192.0.2.4`; the log recorded `padlock: opened by Phone Probe`, and the probe
   device was then revoked. The default is now **Enforce**, seeded at boot for a
   house that has a paper recovery code (so a fresh house cannot lock itself out).
   The paper-code success path stays unexercised because the existing recovery

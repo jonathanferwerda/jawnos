@@ -28,14 +28,14 @@ python3 scripts/gallery/seed/gallery_seed.py     ~/jawnos/database/jawnos.db
 
 Never point this at a house database.
 
-**Desktop** — VM 103 (`jawn-image`, `10.20.0.40`) on ks5, reachable only
+**Desktop** — VM 103 (`jawn-image`, `192.0.2.40`) on ks5, reachable only
 through `jawnos-dev`. One persistent master opens the manager tunnel:
 
 ```sh
 ssh jawnos-dev 'ssh -M -S /tmp/vm103.sock -N -f \
   -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
   -i ~/.ssh/id_ed25519_github -p 22 \
-  -L 14650:127.0.0.1:45545 jawn@10.20.0.40'
+  -L 14650:127.0.0.1:45545 jawn@192.0.2.40'
 ```
 
 `capture.mjs` then runs on `jawnos-dev` against a headless Chromium on
@@ -173,7 +173,7 @@ The Android app (`~/jawnos-app/termux-app`) runs the same tree on a phone. The
 capture host is the x86_64 emulator on the dev box:
 
 ```
-jawnos-dev (100.64.0.4, SSH 8022)
+jawnos-dev (192.0.2.4, SSH 8022)
   ~/android-sdk                    SDK + emulator
   ~/.android/avd/jawn.avd          AVD (android-36, x86_64, 1080x2400)
     com.jawnos (jawnos-x86.apk)    the app; tree at files/home/jawnos

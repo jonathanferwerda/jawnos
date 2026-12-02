@@ -183,8 +183,8 @@ several ports.
 # host, /etc/network/interfaces (NIC name from `ip link`)
 auto br0
 iface br0 inet static
-    address 192.168.2.50/24
-    gateway 192.168.2.1
+    address 192.0.2.50/24
+    gateway 192.0.2.1
     bridge_ports enp0s31f6
     bridge_stp off
     bridge_fd 0
@@ -196,8 +196,8 @@ Container config:
 lxc.net.0.type = veth
 lxc.net.0.link = br0
 lxc.net.0.flags = up
-lxc.net.0.ipv4.address = 192.168.2.51/24
-lxc.net.0.ipv4.gateway = 192.168.2.1
+lxc.net.0.ipv4.address = 192.0.2.51/24
+lxc.net.0.ipv4.gateway = 192.0.2.1
 
 lxc.cgroup2.memory.max = 3G
 lxc.cgroup2.cpuset.cpus = 0-1

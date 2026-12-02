@@ -2,7 +2,7 @@
 # house_ca.pl - the house's own certificate authority for the peer rail.
 #
 #   perl scripts/house_ca.pl init
-#   perl scripts/house_ca.pl issue --name house --ip 10.20.0.20 --ip 100.64.0.20 \
+#   perl scripts/house_ca.pl issue --name house --ip 192.0.2.20 --ip 198.51.100.20 \
 #        --dns house.jonathanferwerda.com
 #   perl scripts/house_ca.pl verify --cert server/peer-fullchain.pem
 #   perl scripts/house_ca.pl show

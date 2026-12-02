@@ -69,9 +69,9 @@ my $add = sub {
 	$db->query('insert into settings (uuid, app, setting, device, value, server_time) values (?,?,?,?,?,?)',
 		'row-' . $app . '-' . $setting, $app, $setting, 'computer', $value, $now);
 };
-$add->('demotown_appt', 'uuid', 'u-demotown');
-$add->('demotown_appt', 'colour', '#394658');
-$add->('demotown_appt', 'dark_colour', '#374456');
+$add->('demo_appt', 'uuid', 'u-demotown');
+$add->('demo_appt', 'colour', '#394658');
+$add->('demo_appt', 'dark_colour', '#374456');
 $add->('free_appt', 'uuid', 'u-free');
 $add->('free_appt', 'colour', '#dba0c4');
 $add->('pinned_appt', 'place', 'lock');
@@ -81,7 +81,7 @@ $add->('tiled_appt', 'dimensions', '{"left":10,"top":20,"width":400,"height":500
 $add->('broken_appt', 'place', 'lock');
 $add->('broken_appt', 'dimensions', 'not json');
 
-my $demotown = &subs::settings_grabber({ app => 'demotown_appt' });
+my $demotown = &subs::settings_grabber({ app => 'demo_appt' });
 is( $demotown->{'colour'}, '#a7b8d0',
 	'the settings getter paints a light desk with the light pair' );
 is( $demotown->{'dark_colour'}, '#394658',
@@ -104,13 +104,13 @@ is( $colour_map->{'house_appt'}->{'colour'}, '#abcdef',
 	'a house-only colour reaches the preview map' );
 is( $adopted->{'value'}, '#abcdef',
 	'and is adopted onto this device for the real window' );
-is( $colour_map->{'demotown_appt'}->{'colour'}, '#a7b8d0',
+is( $colour_map->{'demo_appt'}->{'colour'}, '#a7b8d0',
 	'the preview map normalises a dark-born colour to its light face' );
-is( $colour_map->{'demotown_appt'}->{'dark'}, '#394658',
+is( $colour_map->{'demo_appt'}->{'dark'}, '#394658',
 	'and keeps the stored dark face' );
-is( $colour_map->{'demotown_appt'}->{'ink'}, &subs::contrast_ink('#a7b8d0'),
+is( $colour_map->{'demo_appt'}->{'ink'}, &subs::contrast_ink('#a7b8d0'),
 	'with the contrast ink the real navbar uses' );
-is( $colour_map->{'demotown_appt'}->{'dark_ink'}, &subs::contrast_ink('#394658'),
+is( $colour_map->{'demo_appt'}->{'dark_ink'}, &subs::contrast_ink('#394658'),
 	'and the dark face\'s ink' );
 is( $colour_map->{'free_appt'}->{'colour'}, '#dba0c4',
 	'a light appointment keeps its colour in the preview map' );
@@ -120,8 +120,8 @@ is( $colour_map->{'free_appt'}->{'dark'}, &subs::dark_colour_for('#dba0c4'),
 # --- a caller that names its apps gets only those ----------------------------
 # The manager page asks for its windows, and the house carries a colour for
 # every gallery track too: the whole map was 123KB of a 214KB page.
-my $named_map = &subs::app_colour_map(['demotown_appt']);
-is( $named_map->{'demotown_appt'}->{'colour'}, '#a7b8d0',
+my $named_map = &subs::app_colour_map(['demo_appt']);
+is( $named_map->{'demo_appt'}->{'colour'}, '#a7b8d0',
 	'a named app is in the map');
 ok( !exists $named_map->{'free_appt'},
 	'an app the caller did not name is left out' );
@@ -132,7 +132,7 @@ ok( !exists $named_map->{'house_appt'},
 my $container_map = &subs::app_colour_map([qw(gallery folders music)]);
 ok( exists $container_map->{$_}, "$_ keeps its colour in a named map" )
 	for qw(gallery folders music);
-ok( !exists $container_map->{'demotown_appt'},
+ok( !exists $container_map->{'demo_appt'},
 	'and an app not named is still left out' );
 
 # --- pinned places ----------------------------------------------------------

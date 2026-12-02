@@ -9,7 +9,7 @@
 #
 # Usage:
 #   perl scripts/phone_wake.pl                 # phone.jonathanferwerda.com:5555
-#   perl scripts/phone_wake.pl --host 192.168.2.4 --port 5555
+#   perl scripts/phone_wake.pl --host 192.0.2.4 --port 5555
 #   perl scripts/phone_wake.pl --dashboard     # open the dashboard instead
 #
 # Wireless debugging (Android 11+): pair once with `adb pair <ip>:<port>`, then

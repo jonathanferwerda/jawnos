@@ -777,7 +777,7 @@ records the number. The UM2 patch-cable and default speaker/mic runs landed on 2
   `jawnos-app-1359-0.118.361.apk`. The APK carries both `libjawn_audio.so` and the shim
   `libjawnaudio.so`; `llvm-nm` finds `jawn_audio_roundtrip` in the first and
   `Java_com_jawnos_app_JawnAudioEngine_nativeRoundTrip` in the second.
-- Tablet install: `adb connect 192.168.1.84:45491` was refused twice (the host answers and the
+- Tablet install: `adb connect 198.51.100.84:45491` was refused twice (the host answers and the
   port is open, so the wireless-debug pairing, not the network, is the blocker). The build is
   published for the in-app updater; installation is the person's step, or a fresh pairing.
 - On-device runs: the disk-queue take and both round-trip rows landed on 2026-11-25 (§11.8) —

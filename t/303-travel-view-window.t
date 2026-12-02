@@ -71,19 +71,19 @@ is( $backwards->{'start'}, $now - $hour, 'the earlier moment is the start' );
 is( $backwards->{'end'},   $now,         'and the later one the end' );
 
 # ---- distance and direction ----------------------------------------------
-my $north = &subs::geodesic_offset( 44.0000,-80.0000, 44.0000,-80.0000 );
+my $north = &subs::geodesic_offset( 43.0000, -75.9400, 43.0027, -75.9400 );
 cmp_ok( $north->{'metres'}, '>', 250, '0.0027 degrees of latitude is about 300 metres' );
 cmp_ok( $north->{'metres'}, '<', 350, 'and not kilometres' );
 cmp_ok( abs( $north->{'bearing'} ), '<', 0.5, 'straight north is a bearing of 0' );
 
-my $east = &subs::geodesic_offset( 44.0000,-80.0000, 44.0000,-80.0000 );
+my $east = &subs::geodesic_offset( 43.0000, -75.9400, 43.0000, -75.9360 );
 cmp_ok( $east->{'metres'}, '>', 250, '0.004 degrees of longitude is a distance too' );
 cmp_ok( abs( $east->{'bearing'} - 90 ), '<', 1, 'straight east is a bearing of 90' );
 
-my $south = &subs::geodesic_offset( 44.0000,-80.0000, 44.0000,-80.0000 );
+my $south = &subs::geodesic_offset( 43.0027, -75.9400, 43.0000, -75.9400 );
 cmp_ok( abs( $south->{'bearing'} - 180 ), '<', 0.5, 'back the other way is south' );
 
-is( &subs::geodesic_offset( 'x', -81, 43, -81 )->{'metres'}, 0, 'a row without a position is no distance' );
+is( &subs::geodesic_offset( 'x', -75, 43, -75 )->{'metres'}, 0, 'a row without a position is no distance' );
 
 # Vincenty's own worked example (WGS84): Flinders Peak -> Buninyong. The
 # published answer is 54972.271 m at an initial bearing of 306 52 05.37 (that
@@ -119,10 +119,10 @@ is( &subs::travel_compass(-90), 'W',  'a negative bearing wraps' );
 # one row per place: an app's fixes at the same spot are one place to go, and a
 # second visit in another place stays its own row
 my $collapse = &subs::travel_collapse_places([
-	{ app => 'president', name => 'President', latitude => '43.002400', longitude => '-81.942100' },
-	{ app => 'president', name => 'President', latitude => '43.002420', longitude => '-81.942120' },  # ~3 m away
-	{ app => 'water',     name => 'Water',     latitude => '43.002400', longitude => '-81.942100' },  # other app, same spot
-	{ app => 'president', name => 'President', latitude => '43.005000', longitude => '-81.942100' },  # ~290 m away
+	{ app => 'president', name => 'President', latitude => '43.002400', longitude => '-75.942100' },
+	{ app => 'president', name => 'President', latitude => '43.002420', longitude => '-75.942120' },  # ~3 m away
+	{ app => 'water',     name => 'Water',     latitude => '43.002400', longitude => '-75.942100' },  # other app, same spot
+	{ app => 'president', name => 'President', latitude => '43.005000', longitude => '-75.942100' },  # ~290 m away
 ], 50 );
 is( scalar @{ $collapse }, 3, 'a duplicate collapses, another app and another visit do not' );
 is( $collapse->[0]->{'latitude'}, '43.002400', 'the nearest row is the one kept' );

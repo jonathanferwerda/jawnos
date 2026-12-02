@@ -91,6 +91,6 @@ On the laptop, with the LAN and power up:
 Do not open an appointment or centre view just to look; it fans out to every tab and pops windows
 on the person's screen. Ask the panel instead.
 
-Known gap: the tablet is LAN-only, and `dev` has no route into `192.168.1.0/24`
+Known gap: the tablet is LAN-only, and `dev` has no route into `198.51.100.0/24`
 (`docs/infrastructure-roadmap.md`). From the laptop at home the tablet is still reachable on the
 LAN.

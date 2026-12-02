@@ -28,10 +28,10 @@ is( &subs::carrier_device(undef), undef, 'undef is not a list of fixes' );
 
 # A route passes db_query(...)->hashes, which is a Mojo::Collection rather than a
 # plain arrayref; both shapes must reach the same answer.
-my $collection = Mojo::Collection->new( fix( 1000, 'phone', 44.0000,-80.0000 ) );
+my $collection = Mojo::Collection->new( fix( 1000, 'phone', 43.0024, -75.9419 ) );
 is( &subs::carrier_device($collection)->{'signatorial'}, 'phone', 'a Mojo::Collection is a list of fixes too' );
 
-my $only = &subs::carrier_device( [ fix( 1000, 'phone', 44.0000,-80.0000 ) ] );
+my $only = &subs::carrier_device( [ fix( 1000, 'phone', 43.0024, -75.9419 ) ] );
 is( $only->{'signatorial'}, 'phone', 'one fix names its device' );
 is( $only->{'metres'},      0,       'one fix has covered no ground' );
 is( $only->{'fixes'},       1,       'one fix is counted' );
@@ -41,13 +41,13 @@ is( $only->{'devices'},     1,       'one device recorded' );
 # 0.002 degrees of latitude is about 222 m: four steps make a walk of ~890 m.
 my @walk;
 for my $i ( 1 .. 5 ) {
-	push @walk, fix( $i * 60000, 'phone', 43 + $i * 0.002, -81.94 );
+	push @walk, fix( $i * 60000, 'phone', 43 + $i * 0.002, -75.94 );
 }
 # The tablet stayed home: forty readings shuffling by ~11 m, every step under the
 # 25 m jitter floor, so it never travels anywhere however many rows it writes.
 my @tablet;
 for my $i ( 1 .. 40 ) {
-	push @tablet, fix( $i * 30000, 'tablet', 43.0024 + ( $i % 2 ? 0.00005 : -0.00005 ), -81.9419 );
+	push @tablet, fix( $i * 30000, 'tablet', 43.0024 + ( $i % 2 ? 0.00005 : -0.00005 ), -75.9419 );
 }
 my $carrier = &subs::carrier_device( [ @tablet, @walk ] );
 is( $carrier->{'signatorial'}, 'phone', 'the device that walked carries the appointment' );
@@ -61,44 +61,44 @@ is( $reversed->{'signatorial'}, 'phone', 'the answer does not depend on row orde
 is( $reversed->{'metres'}, $carrier->{'metres'}, 'the path is the same read backwards' );
 
 # ------------------------------------------------------------- parked machines
-my @quiet  = map { fix( $_, 'tablet', 44.0000,-80.0000 ) } 1 .. 3;
-my @busier = map { fix( $_, 'phone',  44.0000,-80.0000 ) } 1 .. 7;
+my @quiet  = map { fix( $_, 'tablet', 43.0024, -75.9419 ) } 1 .. 3;
+my @busier = map { fix( $_, 'phone',  43.0024, -75.9419 ) } 1 .. 7;
 is( &subs::carrier_device( [ @quiet, @busier ] )->{'signatorial'}, 'phone',
 	'when neither moved, the device with more fixes wins' );
 
-is( &subs::carrier_device( [ fix( 1, 'beta', 43, -81 ), fix( 2, 'alpha', 43, -81 ) ] )->{'signatorial'}, 'alpha',
+is( &subs::carrier_device( [ fix( 1, 'beta', 43, -75 ), fix( 2, 'alpha', 43, -75 ) ] )->{'signatorial'}, 'alpha',
 	'a dead heat is settled by name, so two reads agree' );
 
 # ------------------------------------------------------------------- bad rows
 my $partial = &subs::carrier_device( [
 	{ timestamp => 1, signatorial => 'tablet' },                    # no position
 	fix( 2, 'phone', '', '' ),                                      # an empty position
-	{ timestamp => 3, latitude => 'nonsense', longitude => '-81' },  # not a number
-	fix( 4, 'phone', 44.0000,-80.0000 ),                           # the only real one
+	{ timestamp => 3, latitude => 'nonsense', longitude => '-75' },  # not a number
+	fix( 4, 'phone', 43.0024, -75.9419 ),                           # the only real one
 ] );
 is( $partial->{'signatorial'}, 'phone', 'rows without a position are skipped' );
 is( $partial->{'devices'},     1,       'a device is only counted when it has a fix' );
 
 # Database rows arrive as strings; they must read the same as numbers.
 my $strings = &subs::carrier_device( [
-	{ timestamp => '1000', signatorial => 'phone', latitude => '43.0000', longitude => '-81.9400' },
-	{ timestamp => '2000', signatorial => 'phone', latitude => '43.0027', longitude => '-81.9400' },
+	{ timestamp => '1000', signatorial => 'phone', latitude => '43.0000', longitude => '-75.9400' },
+	{ timestamp => '2000', signatorial => 'phone', latitude => '43.0027', longitude => '-75.9400' },
 ] );
 is( $strings->{'signatorial'}, 'phone', 'numeric strings are positions too' );
 cmp_ok( $strings->{'metres'}, '>', 250, 'a 0.0027 degree step is counted' );
 cmp_ok( $strings->{'metres'}, '<', 350, 'and counted once, not doubled' );
 
 # A device missing its signatorial still takes part, under the empty name.
-my $anon = &subs::carrier_device( [ fix( 1, undef, 43, -81 ), fix( 2, undef, 43.0027, -81 ) ] );
+my $anon = &subs::carrier_device( [ fix( 1, undef, 43, -75 ), fix( 2, undef, 43.0027, -75 ) ] );
 is( $anon->{'signatorial'}, '', 'a fix with no signatorial is its own device' );
 
 # -------------------------------------------------------- jitter floor details
 # A shuffle under the floor does not reset the anchor: the next real step is
 # measured from where the device last truly was.
 my $jitter = &subs::carrier_device( [
-	fix( 1, 'phone', 43.0000, -81 ),
-	fix( 2, 'phone', 43.00009, -81 ), # ~10 m, under the floor: still standing
-	fix( 3, 'phone', 43.0027, -81 ),  # ~300 m from the first fix
+	fix( 1, 'phone', 43.0000, -75 ),
+	fix( 2, 'phone', 43.00009, -75 ), # ~10 m, under the floor: still standing
+	fix( 3, 'phone', 43.0027, -75 ),  # ~300 m from the first fix
 ] );
 cmp_ok( $jitter->{'metres'}, '>', 250, 'a real step after a shuffle is still counted' );
 cmp_ok( $jitter->{'metres'}, '<', 350, 'the shuffle itself adds nothing' );
@@ -115,17 +115,17 @@ is( &subs::movement_choice({ choice => 'auto', signatorial => 'phone' }), 'phone
 	'with no fixes yet, the device that is filing records' );
 
 is( &subs::movement_choice({ choice => 'auto', signatorial => 'phone', now => 900000, rows => [
-	fix( 1000, 'phone', 43.0000, -81 ),
-	fix( 2000, 'phone', 43.0027, -81 ),
+	fix( 1000, 'phone', 43.0000, -75 ),
+	fix( 2000, 'phone', 43.0027, -75 ),
 ] }), 'phone', 'a lone moving device records its own trip' );
 
 # The tablet is in the house writing jitter; the phone went for the walk.
 my @walking = (
-	fix( 1000, 'tablet', 44.0000,-80.0000 ),
-	fix( 2000, 'tablet', 44.0000,-80.0000 ),
-	fix( 3000, 'tablet', 44.0000,-80.0000 ),
-	fix( 4000, 'phone',  44.0000,-80.0000 ),
-	fix( 5000, 'phone',  44.0000,-80.0000 ),
+	fix( 1000, 'tablet', 43.00240, -75.9419 ),
+	fix( 2000, 'tablet', 43.00245, -75.9419 ),
+	fix( 3000, 'tablet', 43.00240, -75.9419 ),
+	fix( 4000, 'phone',  43.00000, -75.9400 ),
+	fix( 5000, 'phone',  43.00270, -75.9400 ),
 );
 is( &subs::movement_choice({ choice => 'auto', signatorial => 'phone', now => 6000, rows => [@walking] }), 'phone',
 	'the moving device takes the trip from the one left at home' );
@@ -136,10 +136,10 @@ is( &subs::movement_choice({ choice => 'auto', signatorial => 'tablet', now => 6
 # role does not swap from fix to fix. The other device is told to file nothing
 # rather than told the winner's name.
 my @together = (
-	fix( 1000, 'tablet', 43.0000, -81 ),
-	fix( 2000, 'tablet', 43.0027, -81 ),
-	fix( 2500, 'phone',  43.0000, -81 ),
-	fix( 3000, 'phone',  43.0030, -81 ),
+	fix( 1000, 'tablet', 43.0000, -75 ),
+	fix( 2000, 'tablet', 43.0027, -75 ),
+	fix( 2500, 'phone',  43.0000, -75 ),
+	fix( 3000, 'phone',  43.0030, -75 ),
 );
 is( &subs::movement_choice({ choice => 'auto', signatorial => 'tablet', now => 4000, rows => [@together] }), 'tablet',
 	'when both are moving, the one that started recording keeps it' );
@@ -149,30 +149,30 @@ is( &subs::movement_choice({ choice => 'auto', signatorial => 'phone', now => 40
 # The recorder left its fixes behind a quarter of an hour ago: hand the trip on
 # rather than lose it.
 my @gone = (
-	fix( 1000, 'tablet', 43.0000, -81 ),
-	fix( 2000, 'tablet', 43.0027, -81 ),
-	fix( 1000 + 20 * 60 * 1000, 'phone', 43.0000, -81 ),
+	fix( 1000, 'tablet', 43.0000, -75 ),
+	fix( 2000, 'tablet', 43.0027, -75 ),
+	fix( 1000 + 20 * 60 * 1000, 'phone', 43.0000, -75 ),
 );
 is( &subs::movement_choice({ choice => 'auto', signatorial => 'phone', now => 1000 + 20 * 60 * 1000, rows => [@gone] }), 'phone',
 	'a recorder that went quiet is replaced' );
 
 # Both parked where they last filed: this device answers for itself, and a fix
 # that has not left the place of the last one it filed is drift.
-my @parked = ( fix( 1, 'tablet', 44.0000,-80.0000 ), fix( 2, 'phone', 44.0000,-80.0000 ) );
+my @parked = ( fix( 1, 'tablet', 43.0024, -75.9419 ), fix( 2, 'phone', 43.0024, -75.9419 ) );
 is( &subs::movement_choice({ choice => 'auto', signatorial => 'phone', now => 2000, rows => [@parked],
-	fix => { latitude => 43.00242, longitude => -81.9419, timestamp => 2000 } }), 'none',
+	fix => { latitude => 43.00242, longitude => -75.9419, timestamp => 2000 } }), 'none',
 	'a device standing where it last filed files nothing' );
 
 # A device parked for hours can creep a hundred metres of jitter without going
 # anywhere. It must not take a real walk from the device that recorded it, even
 # if it was writing first.
-my @creep = ( fix( 1000, 'tablet', 43.00000, -81 ), fix( 2000, 'tablet', 43.00024, -81 ) );
+my @creep = ( fix( 1000, 'tablet', 43.00000, -75 ), fix( 2000, 'tablet', 43.00024, -75 ) );
 for my $i ( 3 .. 6 ) {
-	push @creep, fix( $i * 1000, 'tablet', ( $i % 2 ? 43.00024 : 43.00000 ), -81 );
+	push @creep, fix( $i * 1000, 'tablet', ( $i % 2 ? 43.00024 : 43.00000 ), -75 );
 }
-push @creep, fix( 7000, 'phone', 43.0000, -81 ), fix( 8000, 'phone', 43.0020, -81 ),
-	fix( 9000, 'phone', 43.0040, -81 ), fix( 10000, 'phone', 43.0060, -81 ),
-	fix( 11000, 'phone', 43.0080, -81 );
+push @creep, fix( 7000, 'phone', 43.0000, -75 ), fix( 8000, 'phone', 43.0020, -75 ),
+	fix( 9000, 'phone', 43.0040, -75 ), fix( 10000, 'phone', 43.0060, -75 ),
+	fix( 11000, 'phone', 43.0080, -75 );
 my $creep = &subs::movement_choice({ choice => 'auto', signatorial => 'phone', now => 12000, rows => [@creep] });
 is( $creep, 'phone', 'a creeping device does not take a real walk' );
 is( &subs::movement_choice({ choice => 'auto', signatorial => 'tablet', now => 12000, rows => [@creep] }), 'none',
@@ -185,45 +185,45 @@ is( &subs::movement_choice({ choice => 'auto', signatorial => 'tablet', now => 1
 # arrive. Its drift must not stand in for the trip.
 my @home_alone;
 for my $i ( 1 .. 40 ) {
-	push @home_alone, fix( $i * 120000, 'tablet', 43.0024 + ( $i % 2 ? 0.00005 : -0.00005 ), -81.9419 );
+	push @home_alone, fix( $i * 120000, 'tablet', 43.0024 + ( $i % 2 ? 0.00005 : -0.00005 ), -75.9419 );
 }
 is( &subs::movement_choice({ choice => 'auto', signatorial => 'tablet', now => 40 * 120000 + 120000, rows => [@home_alone],
-	fix => { latitude => 43.00245, longitude => -81.9419, timestamp => 40 * 120000 + 120000 } }), 'none',
+	fix => { latitude => 43.00245, longitude => -75.9419, timestamp => 40 * 120000 + 120000 } }), 'none',
 	'a device left in the house files nothing, even when it is the only one in view' );
 
 # The same device, actually carried out of the house: its fix has left the place
 # it last filed, so it records again - a tablet is not banned, it just has to move.
 is( &subs::movement_choice({ choice => 'auto', signatorial => 'tablet', now => 40 * 120000 + 120000, rows => [@home_alone],
-	fix => { latitude => 43.00375, longitude => -81.9419, timestamp => 40 * 120000 + 120000 } }), 'tablet',
+	fix => { latitude => 43.00375, longitude => -75.9419, timestamp => 40 * 120000 + 120000 } }), 'tablet',
 	'and the same device carried out of the house files again' );
 
 # A walk with a long stop in it: the gap since the last filed fix widens the test,
 # but only to ten minutes' worth, so the second leg still records.
-my @stopped = ( fix( 1, 'phone', 43.0000, -81 ) );
+my @stopped = ( fix( 1, 'phone', 43.0000, -75 ) );
 is( &subs::movement_choice({ choice => 'auto', signatorial => 'phone', now => 20 * 60000 + 120000, rows => [@stopped],
-	fix => { latitude => 43.0018, longitude => -81, timestamp => 20 * 60000 + 120000 } }), 'phone',
+	fix => { latitude => 43.0018, longitude => -75, timestamp => 20 * 60000 + 120000 } }), 'phone',
 	'a walk resumed after a long stop records its second leg' );
 
 # ------------------------------------- the machine's own places, not the activity
 # A device held silent by the one-device rule has no appointment rows at all, so
 # the question "is this machine moving?" has to be answered from its own places.
 # It keeps the last few: the current place and the ones it held before.
-my $still_tail = [ map { { latitude => 43.0024 + ( $_ % 2 ? 0.00005 : 0 ), longitude => -81.9419, timestamp => $_ * 120000 } } 1 .. 6 ];
+my $still_tail = [ map { { latitude => 43.0024 + ( $_ % 2 ? 0.00005 : 0 ), longitude => -75.9419, timestamp => $_ * 120000 } } 1 .. 6 ];
 is( &subs::movement_choice({ choice => 'auto', signatorial => 'tablet', now => 720000,
-	rows => [ fix( 600000, 'phone', 43.0100, -81 ) ],
-	fix => { latitude => 43.0024, longitude => -81.9419, timestamp => 720000 }, tail => $still_tail }), 'none',
+	rows => [ fix( 600000, 'phone', 43.0100, -75 ) ],
+	fix => { latitude => 43.0024, longitude => -75.9419, timestamp => 720000 }, tail => $still_tail }), 'none',
 	'a tail that never leaves one spot is standing still, whatever the activity holds' );
 
-my $walk_tail = [ map { { latitude => 43 + $_ * 0.00135, longitude => -81, timestamp => $_ * 120000 } } 1 .. 6 ];
+my $walk_tail = [ map { { latitude => 43 + $_ * 0.00135, longitude => -75, timestamp => $_ * 120000 } } 1 .. 6 ];
 is( &subs::movement_choice({ choice => 'auto', signatorial => 'phone', now => 720000,
-	rows => [ fix( 600000, 'tablet', 44.0000,-80.0000 ) ],
-	fix => { latitude => 43.0081, longitude => -81, timestamp => 720000 }, tail => $walk_tail }), 'phone',
+	rows => [ fix( 600000, 'tablet', 43.0024, -75.9419 ) ],
+	fix => { latitude => 43.0081, longitude => -75, timestamp => 720000 }, tail => $walk_tail }), 'phone',
 	'a tail that walks is a machine that is moving' );
 
 is( &subs::movement_choice({ choice => 'auto', signatorial => 'phone', now => 2000,
-	rows => [ fix( 1000, 'phone', 43.0000, -81 ) ],
-	fix => { latitude => 43.00135, longitude => -81, timestamp => 2000 },
-	tail => [ { latitude => 43, longitude => -81, timestamp => 1000 } ] }), 'phone',
+	rows => [ fix( 1000, 'phone', 43.0000, -75 ) ],
+	fix => { latitude => 43.00135, longitude => -75, timestamp => 2000 },
+	tail => [ { latitude => 43, longitude => -75, timestamp => 1000 } ] }), 'phone',
 	'one sample cannot judge, so the last filed fix still answers' );
 
 # The next device may start a pace or two after the carrier goes quiet - earlier
@@ -276,11 +276,11 @@ cmp_ok( $zigzag_metres, '>', 2 * $walk_metres, 'reading every row in time order 
 # stopped, then the next moving device's from where it took over.
 my @swap;
 for my $i ( 1 .. 5 ) {
-	push @swap, fix( $i * 120000, 'phone', 43.0000 + $i * 0.0025, -81 );
+	push @swap, fix( $i * 120000, 'phone', 43.0000 + $i * 0.0025, -75 );
 }
 my $resumed_at = 5 * 120000 + 20 * 60000;
 for my $i ( 1 .. 5 ) {
-	push @swap, fix( $resumed_at + $i * 120000, 'tablet', 43.0125 + $i * 0.0025, -81 );
+	push @swap, fix( $resumed_at + $i * 120000, 'tablet', 43.0125 + $i * 0.0025, -75 );
 }
 my $swap_track = &subs::carrier_track( \@swap );
 is_deeply( $swap_track->{'carriers'}, [ 'phone', 'tablet' ],
@@ -293,7 +293,7 @@ is( $swap_track->{'fixes'}[-1]->{'signatorial'}, 'tablet', 'and the new carrier 
 # trip: its drift is not a leg.
 my @died = (@walk);
 for my $i ( 1 .. 20 ) {
-	push @died, fix( 400000 + $i * 30000, 'tablet', 43.0024 + ( $i % 2 ? 0.00005 : -0.00005 ), -81.9419 );
+	push @died, fix( 400000 + $i * 30000, 'tablet', 43.0024 + ( $i % 2 ? 0.00005 : -0.00005 ), -75.9419 );
 }
 my $died_track = &subs::carrier_track( \@died );
 is_deeply( $died_track->{'carriers'}, ['phone'], 'a parked device never inherits a trip from one that died' );
@@ -302,12 +302,12 @@ is( scalar @{ $died_track->{'fixes'} }, scalar @walk, 'the track is the leg that
 # A short gap is not a handover: the carrier comes back, and what the other
 # device filed meanwhile was a gap, not a leg.
 my @blip = (
-	fix( 1000, 'phone', 43.0000, -81 ),
-	fix( 2000, 'phone', 43.0020, -81 ),
-	fix( 150000, 'tablet', 43.0200, -81 ),
-	fix( 250000, 'tablet', 43.0230, -81 ),
-	fix( 260000, 'phone', 43.0040, -81 ),
-	fix( 270000, 'phone', 43.0060, -81 ),
+	fix( 1000, 'phone', 43.0000, -75 ),
+	fix( 2000, 'phone', 43.0020, -75 ),
+	fix( 150000, 'tablet', 43.0200, -75 ),
+	fix( 250000, 'tablet', 43.0230, -75 ),
+	fix( 260000, 'phone', 43.0040, -75 ),
+	fix( 270000, 'phone', 43.0060, -75 ),
 );
 my $blip_track = &subs::carrier_track( \@blip );
 is_deeply( $blip_track->{'carriers'}, ['phone'], 'a carrier that comes back keeps its trip' );
@@ -317,8 +317,8 @@ is( scalar @{ $blip_track->{'fixes'} }, 4, 'and the gap is not joined as a leg' 
 # change hands just because the other one is also walking.
 my @convoy;
 for my $i ( 1 .. 5 ) {
-	push @convoy, fix( $i * 120000, 'phone', 43 + $i * 0.0020, -81 );
-	push @convoy, fix( $i * 120000 + 60000, 'tablet', 43 + $i * 0.0020, -81.0001 );
+	push @convoy, fix( $i * 120000, 'phone', 43 + $i * 0.0020, -75 );
+	push @convoy, fix( $i * 120000 + 60000, 'tablet', 43 + $i * 0.0020, -75.0001 );
 }
 my $convoy_track = &subs::carrier_track( \@convoy );
 is_deeply( $convoy_track->{'carriers'}, ['phone'], 'two devices travelling together still make one track' );
@@ -350,27 +350,27 @@ is_deeply( $one_track->{'carriers'}, [], 'and there is no handover to report' );
 is( &subs::home_plate_stop_armed({}), 0, 'no data arms nothing' );
 is( &subs::home_plate_stop_armed({ duties => undef }), 0, 'undef duties arm nothing' );
 is( &subs::home_plate_stop_armed({ duties => [] }), 0, 'an app with no plate arms nothing' );
-is( &subs::home_plate_stop_armed({ duties => [ { action => 'stop' } ], plate => { latitude => 43, longitude => -81 } }),
+is( &subs::home_plate_stop_armed({ duties => [ { action => 'stop' } ], plate => { latitude => 43, longitude => -75 } }),
 	1, 'an action with the base plate ground arms the switch now' );
-is( &subs::home_plate_stop_armed({ duties => [ { distance => '0.200' } ], plate => { latitude => 43, longitude => -81 } }),
+is( &subs::home_plate_stop_armed({ duties => [ { distance => '0.200' } ], plate => { latitude => 43, longitude => -75 } }),
 	0, 'a radius with the action left on none arms nothing' );
-is( &subs::home_plate_stop_armed({ duties => [ { distance => 0, action => 'stop' } ], plate => { latitude => 43, longitude => -81 } }),
+is( &subs::home_plate_stop_armed({ duties => [ { distance => 0, action => 'stop' } ], plate => { latitude => 43, longitude => -75 } }),
 	1, 'a legacy zero radius still uses the base plate ground' );
-is( &subs::home_plate_stop_armed({ duties => [ { distance => '0.200', action => 'stop', latitude => 43, longitude => -81 } ] }),
+is( &subs::home_plate_stop_armed({ duties => [ { distance => '0.200', action => 'stop', latitude => 43, longitude => -75 } ] }),
 	1, 'radius, action and its own ground arm the switch' );
-is( &subs::home_plate_stop_armed({ duties => [ { distance => '0.200', action => 'start' } ], plate => { latitude => 43, longitude => -81 } }),
+is( &subs::home_plate_stop_armed({ duties => [ { distance => '0.200', action => 'start' } ], plate => { latitude => 43, longitude => -75 } }),
 	1, 'the app base plate is ground enough' );
-is( &subs::home_plate_stop_armed({ duties => [ { distance => '0.200', action => 'command' } ], house => { latitude => 43, longitude => -81 } }),
+is( &subs::home_plate_stop_armed({ duties => [ { distance => '0.200', action => 'command' } ], house => { latitude => 43, longitude => -75 } }),
 	1, 'the house plate is ground enough' );
 is( &subs::home_plate_stop_armed({ duties => [ { distance => '0.200', action => 'stop' } ] }),
 	0, 'a plate with no coordinates anywhere arms nothing' );
 is( &subs::home_plate_stop_armed({ duties => [
-	{ distance => '0.200', action => 'none', latitude => 43, longitude => -81 },
-	{ distance => '0.300', action => 'record', latitude => 43, longitude => -81 }
+	{ distance => '0.200', action => 'none', latitude => 43, longitude => -75 },
+	{ distance => '0.300', action => 'record', latitude => 43, longitude => -75 }
 ] }), 1, 'one armed duty is enough among several' );
-is( &subs::home_plate_stop_armed({ duties => [ { action => 'stop', areas => [ { shape => 'circle', lat => 43, lon => -81, radius_m => 200 } ] } ] }),
+is( &subs::home_plate_stop_armed({ duties => [ { action => 'stop', areas => [ { shape => 'circle', lat => 43, lon => -75, radius_m => 200 } ] } ] }),
 	1, 'a circle flag with an action arms the switch' );
-is( &subs::home_plate_stop_armed({ duties => [ { action => 'stop', areas => [ { shape => 'path', width_m => 30, points => [ { lat => 43, lon => -81 }, { lat => 43.01, lon => -81 } ] } ] } ] }),
+is( &subs::home_plate_stop_armed({ duties => [ { action => 'stop', areas => [ { shape => 'path', width_m => 30, points => [ { lat => 43, lon => -75 }, { lat => 43.01, lon => -75 } ] } ] } ] }),
 	1, 'a path flag with an action arms the switch' );
 is( &subs::home_plate_stop_armed({ duties => [ { action => 'stop', areas => [] } ] }),
 	0, 'an area flag with no areas arms nothing' );
