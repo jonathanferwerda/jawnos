@@ -40,11 +40,15 @@ Some questions are better answered without a model:
 
 - **Weather** — `voice_funnel_weather_answer` reads the same forecast as the Weather app (`lib/JawnOS/Domain/Weather.pm:1139`), using the current GPS fix, the home plate, or a saved place. It answers “now”, any day the app carries (the forecast is fourteen days), rain chance, high/low and wind. A past day or period reads `weather_history_archive_days` (`lib/JawnOS/Domain/WeatherHistory.pm`) — Open-Meteo's gridded archive, the same feed behind the rainfall chart — so “March 5”, “3 months ago” and “last summer” answer. A comparison (“compare this week to last year”, “was it warmer last year”) reads both ranges and states the difference.
 - **History / visit** — `voice_funnel_history_answer` resolves the named person or place through `Manager::help_search`, reads only that app's appointments, and answers last (past only), first, next, a count, or a stop's duration. A start from the last twelve hours reads as “now”; an older lone start is the last time. A mail/chat verb ("message", "call", "email") is deliberately left to the model.
+- **Person** — `voice_funnel_person_answer` answers who someone is, their phone or email, how you know them, and their birthday. It resolves the name with `guide_resolve_target`, reads the primary line from `contact_lines`, the relationship from the person app, and the birthday from `saved_birthday_ms`; an ambiguous name returns undef so the Guide asks.
+- **Place** — `voice_funnel_place_answer` answers where you are (the nearest measured place), where you went today/yesterday/this or last week (the `continent` fixes collapsed by `travel_collapse_places`), and which place you visit most (past `stop` rows). Distance and a standalone nearest query are not built.
+- **Note / task** — `voice_funnel_note_answer` searches `notes.text`, skips tombstones and gates each app; `voice_funnel_task_answer` reads open and due-today tasks from the per-app `tasks` settings, using the Tasks app's own rule for open and due. Both run before weather and history, so "what did I note about the weather" is a note.
 - **Find / stop** — the spoken Guide now has a `find` branch (`Manager::help_search`) and a `stop` branch (`voice_command_apply`). These were already server-side; the funnel exposes them to the wrist.
 
-The Guide window and its associate call the same weather and history answers
-through `GET /manager/help/weather` and `GET /manager/help/history`, so a
-typed or spoken request on a screen gets the same answer as the wrist.
+The Guide window and its associate call the same answers through
+`GET /manager/help/weather`, `/history`, `/person`, `/whereabout`, `/note` and
+`/task`, so a typed or spoken request on a screen gets the same answer as the
+wrist.
 
 A fast resolver returns `{ handled => 1, speech => '...' }`; `voice_brain` speaks it and never calls the model. Add the next one when a question has a reliable, cheap answer.
 
@@ -147,6 +151,10 @@ summary. The registry is `@gb::app_actions` in
   Camera window's Take a photo button.
 - `camera` / `video` (write) — `POST /manager/camera/video`: press its Record a
   video button.
+- `budget` / `spend_summary` (read) — `GET /manager/budget/spend_summary`:
+  spend over a period, optionally at one vendor.
+- `budget` / `bills_due` (read) — `GET /manager/budget/bills_due`: the open
+  payables and when they are due.
 
 The gates are in code, not only in the prompt:
 
@@ -239,6 +247,14 @@ The clock's alarm route takes a time, so "set an alarm for 7:30" is one call
 (`action=add` with `hour`, `minute`, `days`, `label`); it used to force the next
 hour. The task, money, warehouse and inventory actions live in `09_`.
 
+### The spoken reminder
+
+`remind` is the appointment loop plus a Clock alarm. It stages a start
+appointment through the same held-write path as `create`, and on yes saves the
+appointment and sets the Clock alarm for its hour and minute. The alarm route
+carries no date, so a reminder for a later day can ring at the next matching
+clock time; the appointment keeps the correct date.
+
 ### The Guide makes media
 
 `generate` is a Guide tool on the screen and a spoken verb on the wrist. Both
@@ -313,10 +329,10 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
 ## Files
 
 - `lib/JawnOS/Domain/VoiceFunnel.pm` — catalogue, matcher, router, identity,
-  weather, history/visit, app action lines.
+  weather, history/visit, person, place, note/task, and app action lines.
 - `lib/JawnOS/Domain/Ai.pm` — fast path, scoped prompt, `find`/`stop`/`app`/
-  `open_app`/`close_app`/`remote` branches, and `voice_confirmation_kind` for
-  the held write's yes/no.
+  `remind`/`open_app`/`close_app`/`remote` branches, and
+  `voice_confirmation_kind` for the held write's yes/no.
 - `lib/JawnOS/Manager/Part29.pm` — `app_action_execute`: the registry gate,
   visibility, confirmation, route lookup and JSON dispatch; the held-write
   `app_action_pending_store`/`take`/`peek` and the Guide's
@@ -326,8 +342,8 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
 - `lib/JawnOS/Routes.pm` — `table`/`lookup`, the one route table the server and
   the bridge share.
 - `lib/JawnOS/Controller/manager_help.pm`, `lib/JawnOS/Routes/manager_help.pm` —
-  the held-write list, confirm and cancel routes, and the weather/history
-  routes the Guide uses.
+  the held-write list, confirm and cancel routes, and the weather/history/
+  person/place/note/task routes the Guide uses.
 - `lib/JawnOS/Controller/manager_misc6.pm`, `lib/JawnOS/Routes/manager_misc6.pm` —
   the camera photo/video routes.
 - `public/js/manager/camera.js`, `public/js/manager/windows/03_stack.js`,
@@ -356,9 +372,9 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
   `t/495-voice-house-actions.t`, `t/496-voice-comms-actions.t`,
   `t/497-voice-system-actions.t`, `t/498-music-album-queue.t`,
   `t/499-appointment-voice-loop.t`, `t/500-guide-undo-appointment.t`,
-  `t/501-voice-contact-names.t`,
+  `t/501-voice-contact-names.t`, `t/583-birthday-app-name.t`,
   `t/491-camera-window-voice.t`, `t/493-remote-voice.t` — matcher, scope,
-  router contract, identity, weather, history/visit, the action gates, the held
-  write, the Store family, the card, the Guide parity, the camera press, the
-  window close and the remote machine relay; `t/494-activity-card.t` covers the
-  activity stamp and the voice card.
+  router contract, identity, weather, history/visit, person, place, note/task,
+  the action gates, the held write, the reminder, the Store family, the card,
+  the Guide parity, the camera press, the window close and the remote machine
+  relay; `t/494-activity-card.t` covers the activity stamp and the voice card.

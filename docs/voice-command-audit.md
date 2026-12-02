@@ -1,6 +1,6 @@
 # Voice command audit
 
-**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4300 · **Scope:** watch, T-Deck,
+**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4306 · **Scope:** watch, T-Deck,
 Guide window, Guide associate · **Status:** inventory, refreshed against the voice funnel and the
 app-action bridge.
 
@@ -38,15 +38,15 @@ data work first. "Runs" means at least one surface can do it today.
   Everything else addressed to the house goes to the Guide (`Ai.pm:1330-1720`).
 - **Fast resolvers answer before the model.** `voice_funnel_fast` (`lib/JawnOS/Domain/VoiceFunnel.pm`)
   handles weather, person (who/contact/relationship/birthday), place (where am I / where did I go /
-  most visited) and history/visit deterministically, and the spoken brain has `find` and `stop`
-  branches. These never call an LLM.
+  most visited), note/task reads and history/visit deterministically, and the spoken brain has
+  `find`/`stop`/`remind` branches. These never call an LLM.
 - **The spoken Guide brain is topic-scoped.** `voice_funnel_verbs`
   (`lib/JawnOS/Domain/VoiceFunnel.pm:249`) offers the common core plus only the verbs the matched help
   topic can act on; when no topic matches, the fallback set is
-  `say ask done measure where_when create generate play_music open_app close_app remote alias unalias`
-  (`Ai.pm:1450`). The branches the brain actually runs are in `Ai.pm:1493-1710`.
+  `say ask done measure where_when create remind generate play_music open_app close_app remote alias unalias`
+  (`Ai.pm:1461`). The branches the brain actually runs are in `Ai.pm:1493-1710`.
 - **The app-action bridge adds one more verb, `app`.** It runs one declared action of the app the turn
-  was scoped to, through the app's own route, and speaks the result. There are **48 actions across
+  was scoped to, through the app's own route, and speaks the result. There are **50 actions across
   about 30 apps** in `@gb::app_actions` (`perl/gb/03_engines_and_tools.pl:165`, plus
   `09_voice_actions_house.pl`, `10_voice_actions_comms.pl`, `11_voice_actions_system.pl`). A write is
   held for the next yes unless the Confirmation Requirement is off (`lib/JawnOS/Manager/Part29.pm:756`).
@@ -169,14 +169,14 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | # | Say | App | Status | Evidence / note |
 |---|---|---|---|---|
 | 41 | "Add a note: call the plumber." | Notes | Runs | `notes`/`save` app action (write, confirm). |
-| 42 | "What did I note about the roof?" | Notes | Wire | `lookup`'s notes half works (`manager_help.pm:462-470`); `find` also scans `notes`. |
-| 43 | "What did I write down yesterday?" | Notes | New | Notes by timestamp, indexed. |
-| 44 | "Read my last note." | Notes | New | Notes route `lib/JawnOS/Routes/manager_misc6.pm:11`; no speech-shaped read. |
-| 45 | "What are my open tasks?" | Tasks | Runs | `tasks`/`list` app action. "Open" still needs a clear rule for recurring tasks. |
-| 46 | "What's due today?" | Tasks | New | Renewals + payables; "due" needs a definition. |
+| 42 | "What did I note about the roof?" | Notes | Runs | Note resolver `voice_funnel_note_answer` searches `notes.text`, skips tombstones and gates each app. |
+| 43 | "What did I write down yesterday?" | Notes | Runs | Note resolver, with today/yesterday/this-or-last-week periods. |
+| 44 | "Read my last note." | Notes | Runs | Note resolver, `last` reads the newest note. |
+| 45 | "What are my open tasks?" | Tasks | Runs | Task resolver `voice_funnel_task_answer`; "open" is the Tasks app's own rule (not done; an elapsed renewal reopens; expired excluded). |
+| 46 | "What's due today?" | Tasks | Runs | Task resolver; "due today" is a task's renewal anchor + frequency inside today. Payables are `budget`/`bills_due`. |
 | 47 | "Mark 'take out the garbage' done." | Tasks | Runs/Confirm | `tasks`/`tick` app action. |
 | 48 | "Add 'buy milk' to my tasks." | Tasks | Runs/Confirm | `tasks`/`add` app action. |
-| 49 | "Remind me to call Brian tomorrow at nine." | Clock | Wire | `create` stages the appointment and `clock`/`alarm` exists, but no single reminder verb. |
+| 49 | "Remind me to call Brian tomorrow at nine." | Clock | Runs | `remind` stages a start appointment plus the Clock alarm; the next yes saves it. |
 | 50 | "What did I miss?" | Notifications | Runs | `notifications`/`list` app action. |
 
 ### 6. Health and measures (51-60)
@@ -198,12 +198,12 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 
 | # | Say | App | Status | Evidence / note |
 |---|---|---|---|---|
-| 61 | "How much did I spend this month?" | Accounting | Wire | `budget`/`record_spend` writes a spend; there is no spend summary action. |
-| 62 | "How much did I spend at Walmart?" | Accounting | Wire | Vendor is `wal-mart`; normalize "Walmart" before querying. |
+| 61 | "How much did I spend this month?" | Accounting | Runs | `budget`/`spend_summary`; "month" is the budget app's rolling 30 days, not the calendar month. |
+| 62 | "How much did I spend at Walmart?" | Accounting | Runs | `budget`/`spend_summary` with a vendor; punctuation is stripped so "Walmart" matches `wal-mart`. |
 | 63 | "What was my biggest expense this month?" | Accounting | New | Top vendor/expense, not a text search. |
 | 64 | "What's my balance?" | Accounting | Runs | `budget`/`account_balance`. |
 | 65 | "How long will my money last?" | Accounting | Runs | `budget`/`runway`. |
-| 66 | "What bills are due?" | Accounting | Wire | `accounting_payables` exists; no read action. The live set is empty, so the honest answer is "nothing". |
+| 66 | "What bills are due?" | Accounting | Runs | `budget`/`bills_due` reads `accounting_payables`; an empty set speaks "Nothing is due." |
 | 67 | "Pay the hydro bill." | Pay | Wire/Confirm | `budget`/`record_payable` (write, confirm); strongest confirmation. |
 | 68 | "What's Bitcoin worth?" | Crypto | New | `crypto_rate` `lib/JawnOS/Domain/Crypto.pm:182`; no action. |
 | 69 | "What's my crypto worth?" | Crypto | New | `crypto_wallets_report` `Crypto.pm:305`; no action. |
@@ -328,10 +328,10 @@ These are real, but they either duplicate a neighbour or need a gap closed first
 | 3 | `history` | **Done** - first/last/next/count/duration. |
 | 4 | `person` | **Done** - who/contact/relationship/birthday; last-seen is the history resolver. |
 | 5 | `place` | **Done** for where am I / where did I go / most visited; distance and nearest remain open. |
-| 6 | `note` / `task` | **Partly** - tasks add/list/tick and note add run; note read/search open. |
-| 7 | `remind` | **Open** - `create` + `clock`/`alarm` exist, no single reminder verb. |
+| 6 | `note` / `task` | **Done** - note add/read/search and task list/add/tick; open and due rules documented. |
+| 7 | `remind` | **Done** - stages a start appointment and its Clock alarm. |
 | 8 | `measure` | **Done** for walk/weight; steps and arbitrary measures open. |
-| 9 | `money` | **Partly** - balance/runway/pay run; spend summaries open. |
+| 9 | `money` | **Done** for spend/balance/runway/bills/pay; biggest expense and crypto remain open. |
 | 10 | `stock` | **Partly** - on-hand and stock-in run; low-stock sweep open. |
 | 11 | `mail` | **Partly** - count/search/send run; read body open. |
 | 12 | `device` | **Partly** - lock/updates/IP run; battery, volume, OTA, Now Me open. |
@@ -351,11 +351,11 @@ Adding 120 verbs to the Guide prompt would bloat every turn and invite wrong pic
 | `visit` | `place`, `metric` (last/duration/count), `period` | 15-17 | built (fast) |
 | `person` | `name`, `field` (who/contact/relationship/birthday) | 21-23, 27 | built (fast) |
 | `place` | `mode` (where/day/most), `place` | 31, 33, 37 | built (fast) |
-| `note` | `do` (add/read/search/delete), `text`, `when` | 41-44 | partly (add) |
-| `task` | `do` (list/add/complete), `text`, `when` | 45-48 | built (app) |
-| `remind` | `text`, `when`, `app` | 49 | open |
+| `note` | `do` (read/search), `text`, `when` | 41-44 | built (fast) |
+| `task` | `mode` (open/due), `app` | 45-48 | built (fast + app) |
+| `remind` | `text`, `when`, `app` | 49 | built (action) |
 | `measure` | `name`, `period`, `target` | 51-60 | partly |
-| `money` | `mode` (spend/balance/runway/bills/pay), `vendor`, `period` | 61-70 | partly (app) |
+| `money` | `mode` (spend/balance/runway/bills/pay), `vendor`, `period` | 61-70 | built (app) for 61-66 |
 | `stock` | `mode` (list/add/on_hand/low/moves/sell), `item` | 71-80 | partly (app) |
 | `media` | `mode` (gallery/play/scan/draw/generate), `query` | 81-90 | partly (app) |
 | `mail` | `mode` (count/search/read/send/call), `query`, `to` | 91-97 | partly (app) |
@@ -376,7 +376,10 @@ voice layer before the model, not by adding tools.
 | Server allow-list for the Guide | `perl/help.pl:723`; enforced at `lib/JawnOS/Controller/manager_help.pm` (the tools pass) |
 | Person route | `GET /manager/help/person` -> `action_37705` (`lib/JawnOS/Routes/manager_help.pm:42`, `lib/JawnOS/Controller/manager_help.pm:854`) |
 | Place route | `GET /manager/help/whereabout` -> `action_37706` (`lib/JawnOS/Routes/manager_help.pm:43`, `lib/JawnOS/Controller/manager_help.pm:878`) |
-| Spoken watch/deck verbs (topic-scoped) | `lib/JawnOS/Domain/VoiceFunnel.pm:249`; fallback set `lib/JawnOS/Domain/Ai.pm:1450` |
+| Note/task routes | `GET /manager/help/note` -> `action_37707`, `GET /manager/help/task` -> `action_37708` (`lib/JawnOS/Routes/manager_help.pm:44-45`) |
+| Remind tool and branch | `perl/gb/03_engines_and_tools.pl:139`; spoken branch `lib/JawnOS/Domain/Ai.pm:1553` |
+| Money actions | `perl/gb/09_voice_actions_house.pl:314,339`; JSON routes `/manager/budget/spend_summary` and `/manager/budget/bills_due` |
+| Spoken watch/deck verbs (topic-scoped) | `lib/JawnOS/Domain/VoiceFunnel.pm:249`; fallback set `lib/JawnOS/Domain/Ai.pm:1461` |
 | Peer-hop allow-list and executor | `lib/JawnOS/Manager/Part28.pm:454` and `:469` |
 | Browser executor and label | `public/js/manager/help.js:362` and `:314` |
 | App-action registry | `perl/gb/03_engines_and_tools.pl:165`, `09_voice_actions_house.pl`, `10_voice_actions_comms.pl`, `11_voice_actions_system.pl` |
@@ -414,6 +417,13 @@ voice layer before the model, not by adding tools.
 - **A place name round-trips through the app key.** "Where am I" maps `help_where`'s display name
   back to an app with `unformat_name` for the visibility gate; a name that does not round-trip leaves
   the wrist unanswered rather than naming a hidden place.
+- **A reminder's Clock alarm has no date.** `clock`/`alarm` takes an hour and minute, so "tomorrow at
+  nine" can ring today at nine even though the staged appointment keeps the correct date. A date
+  guard or a dated alarm is the follow-up.
+- **"This month" is the budget app's rolling 30 days** (`subs::time_span`), not the calendar month;
+  the spend summary keeps that definition on purpose.
+- **The note resolver reads the same notes the Notes app lists**, including appointment-note drafts
+  when their app is visible; restrict it to `app = 'notes'` if voice should read only filed notes.
 - **Write actions need confirmation.** Paying a bill, sending mail/SMS, installing packages, OTA,
   pairing/Now Me, ringing up a sale, and backup all change state. The spoken path is one-shot, so it
   must be held for the next yes rather than staged silently.
@@ -434,14 +444,19 @@ voice layer before the model, not by adding tools.
 
 - `perl scripts/where.pl --outline lib/JawnOS/Domain/VoiceFunnel.pm` - the fast resolvers are weather,
   person and history/visit.
-- `grep` of `@gb::app_actions` in `perl/gb/0*.pl` and `10/11` - 48 declared actions across about 30
+- `grep` of `@gb::app_actions` in `perl/gb/0*.pl` and `10/11` - 50 declared actions across about 30
   apps; no people, place, agenda or note-read action.
 - `perl scripts/agent_help.pl --schema=appointments` - no `phone` or `email` column; the fixed query
   selects `app, notes, timestamp`, and `t/490-guide-parity.t` proves the note and contact rows.
-- `perl scripts/run_tests.pl t/483-voice-funnel.t` - the person and place resolvers claim their
-  shapes and leave weather/history alone.
+- `perl scripts/run_tests.pl t/483-voice-funnel.t` - the person, place, note and task resolvers claim
+  their shapes and leave weather/history alone.
+- `perl scripts/run_tests.pl t/499-appointment-voice-loop.t` - a reminder stages, holds for yes, and
+  saves with its Clock alarm.
+- `perl scripts/run_tests.pl t/495-voice-house-actions.t` - the spend summary and bills-due actions
+  name real JSON routes and speak their answers.
 - `perl scripts/run_tests.pl t/583-birthday-app-name.t` - an app key and a display name both find
   the saved birthday.
 - `perl scripts/run_tests.pl t/488-history-visit.t` - `find`'s `last` is the newest past-or-present
   row and `next` is the future row; the 80-row cap remains.
-- The person, place, birthday and `find` changes landed as v0.1.4295-v0.1.4300; this file is their doc sync.
+- The person, place, birthday, remind, money, note/task and `find` changes landed as
+  v0.1.4295-v0.1.4306; this file is their doc sync.
