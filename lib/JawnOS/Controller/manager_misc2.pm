@@ -1610,6 +1610,65 @@ sub action_9309 {
 	});
 }
 
+# POST /manager/remote/help
+# A customer starts the session: they mint a short code at the customer site,
+# read it to the operator, and the operator types it here. This House signs the
+# redeem with its own crest, so the switch answers only for an approved House,
+# and returns the same room socket and grant Confirm returns - the viewer opens
+# unchanged and waits for the customer's agent. The customer's Allow on their own
+# agent stays the final gate, and only the operator's browser ever receives the
+# viewer grant. The code, the pass and the grant are not logged.
+sub action_9310 {
+	my $c = shift;
+	unless (($c->session('authentication') || '') eq 'approved'
+		&& ($c->session('privilege') || '') eq 'citizen') {
+		return $c->render(json => { ok => 0, error => 'denied' });
+	}
+	my $code = uc($c->param('code') || '');
+	$code =~ s/\s+//g;
+	return $c->render(json => { ok => 0, error => 'that is not a code' })
+		unless $code =~ /\A[A-Z0-9]{8}\z/;
+
+	# The appointment whose Connect group asked for this viewer owns the running
+	# desktop session; the plain Remote screen records under the app itself. Same
+	# sanitising as the viewer page (action_9301).
+	my $appt_app = &subs::unformat_name($c->param('appt_app') || '');
+	$appt_app =~ s/[\x00-\x1f]//g;
+	$appt_app = substr($appt_app, 0, 300);
+	$appt_app = 'remote' unless length $appt_app;
+
+	my $switch = &jg_help_redeem($c, $code);
+	my $err = $switch->{'error'};
+	$err = $err->{'code'} if ref $err eq 'HASH';
+	return $c->render(json => { ok => 0, error => ($err || 'the switch did not redeem the code') })
+		if defined $err && length $err;
+
+	# The redeem is House-signed, so the answer must name this House. A mismatch
+	# would mean the switch handed back someone else's room; refuse it rather than
+	# open a viewer on it.
+	my $crest = &subs::crest_record_read();
+	my $handle = &jg_handle($crest);
+	my $got_handle = &jg_slug($switch->{'handle'} || '');
+	return $c->render(json => { ok => 0, error => 'the switch answered for another house' })
+		if length $handle && length $got_handle && $got_handle ne $handle;
+
+	my $viewer_ws = $switch->{'viewer_ws'} || '';
+	my $grant = $switch->{'grant'} || '';
+	return $c->render(json => { ok => 0, error => 'the switch returned no room' })
+		unless length $viewer_ws;
+
+	return $c->render(json => {
+		ok => 1,
+		viewer_ws => $viewer_ws,
+		grant => $grant,
+		handle => $switch->{'handle'} || $handle,
+		name => $switch->{'name'} || '',
+		room => $switch->{'room'} || '',
+		expires => $switch->{'expires'} || 0,
+		app => $appt_app,
+	});
+}
+
 # WEBSOCKET /manager/remote/ws
 # TEST PATH ONLY - not the production transport. A two-socket relay for a
 # loopback agent and the viewer page: the session token in the URL names the

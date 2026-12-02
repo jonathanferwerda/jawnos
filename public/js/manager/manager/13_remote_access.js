@@ -196,3 +196,41 @@ $(document).on('click', '.remote_access_confirm', function () {
 			remoteAccessStatus(control, remoteAccessT('The House did not answer.'));
 		});
 });
+
+// The customer started it: they read an eight-character code from the customer
+// site and the operator types it here. The House signs the redeem with its own
+// crest; the switch answers the room's viewer socket and grant, and the ordinary
+// Remote screen opens on it. No House address is typed or given.
+$(document).on('click', '.remote_access_help_connect', function () {
+	var button = $(this);
+	var control = remoteAccessControl(this);
+	var input = control.find('.remote_access_help_code').first();
+	var code = (input.val() || '').replace(/\s+/g, '').toUpperCase();
+	if (!/^[A-Z0-9]{8}$/.test(code)) {
+		remoteAccessStatus(control, remoteAccessT('Type the eight-character code the customer read to you.'));
+		return;
+	}
+	button.prop('disabled', true);
+	remoteAccessStatus(control, remoteAccessT('Connecting…'));
+	$.post('/manager/remote/help', {
+		code: code,
+		appt_app: control.attr('app') || '',
+		timestamp: Date.now()
+	})
+		.done(function (r) {
+			button.prop('disabled', false);
+			if (!r || !r.ok || !r.viewer_ws) {
+				remoteAccessStatus(control, (r && r.error) || remoteAccessT('The House could not connect to that code.'));
+				return;
+			}
+			input.val('');
+			remoteAccessStatus(control, r.name
+				? (remoteAccessT('Connecting to') + ' ' + r.name + '…')
+				: remoteAccessT('Connecting…'));
+			remoteAccessOpenViewer(control, r);
+		})
+		.fail(function () {
+			button.prop('disabled', false);
+			remoteAccessStatus(control, remoteAccessT('The House did not answer.'));
+		});
+});

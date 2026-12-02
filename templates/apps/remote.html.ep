@@ -51,6 +51,13 @@
 		<button type="button" id="remote_connect" class="remote_viewer_button" hint="<%= &subs::ui('Connect this viewer to a WebSocket address and grant') %>"><%= &subs::ui('Connect') %></button>
 	</div>
 
+	<div class="remote_viewer_field">
+		<span><%= &subs::ui('Connect to a customer') %></span>
+		<input type="text" id="remote_help_code" class="remote_viewer_invite" maxlength="8" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="<%= &subs::ui('8-character code') %>" aria-label="<%= &subs::ui('Customer help code') %>">
+		<button type="button" id="remote_help_connect" class="remote_viewer_button" hint="<%= &subs::ui('Connect to the customer who gave you this code') %>"><%= &subs::ui('Connect') %></button>
+		<span id="remote_help_status" class="remote_viewer_status" role="status" aria-live="polite"></span>
+	</div>
+
 	<div id="remote_pass_box" class="remote_viewer_box" hidden>
 		<div class="remote_viewer_label"><%= &subs::ui('Give the customer this address') %></div>
 		<div class="remote_viewer_field">

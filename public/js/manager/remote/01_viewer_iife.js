@@ -698,6 +698,44 @@
 		}
 	}
 
+	// A customer-initiated help session: the customer mints a code at the customer
+	// site and reads it to the operator, who types it here. The House signs the
+	// redeem with its own crest and answers the same viewer socket and grant a
+	// Confirm returns, so this viewer starts on it and waits for the customer's
+	// agent. No House address is typed or given.
+	function connectHelp() {
+		var input = byId('remote_help_code');
+		var status = byId('remote_help_status');
+		var code = input ? (input.value || '').replace(/\s+/g, '').toUpperCase() : '';
+		function say(text) { if (status) { status.textContent = text; } }
+		if (!/^[A-Z0-9]{8}$/.test(code)) {
+			say(T('Type the eight-character code the customer read to you.'));
+			return;
+		}
+		say(T('Connecting…'));
+		$.post('/manager/remote/help', { code: code, appt_app: R.apptApp || 'remote', timestamp: Date.now() }).done(function (r) {
+			if (!r || !r.ok || !r.viewer_ws) {
+				say((r && r.error) || T('The House could not connect to that code.'));
+				return;
+			}
+			if (input) { input.value = ''; }
+			if (r.app) { R.apptApp = r.app; }
+			R.revokeId = r.revoke_id || '';
+			var url = byId('remote_ws_url');
+			var grantField = byId('remote_grant');
+			if (url) { url.value = r.viewer_ws; }
+			if (grantField) { grantField.value = r.grant || ''; }
+			say(r.name ? (T('Connecting to') + ' ' + r.name + '…') : T('Connecting…'));
+			if (window.jawnosRemoteWebrtc && window.jawnosRemoteWebrtc.start) {
+				note(T('The switch is the rendezvous; the desktop rides a WebRTC data channel.'));
+				R.webrtc = window.jawnosRemoteWebrtc.start({ viewer_ws: r.viewer_ws, grant: r.grant || '', jti: '' }, viewerApi);
+			}
+			else {
+				connect(r.viewer_ws + (r.grant && r.viewer_ws.indexOf('grant=') === -1 ? (r.viewer_ws.indexOf('?') === -1 ? '?' : '&') + 'grant=' + encodeURIComponent(r.grant) : ''), 'switch');
+			}
+		}).fail(function () { say(T('The House did not answer.')); });
+	}
+
 	function copyField(id) {
 		var el = byId(id);
 		if (!el) { return; }
@@ -737,6 +775,14 @@
 			}
 			connect(url, 'direct');
 		});
+		var helpConnect = byId('remote_help_connect');
+		if (helpConnect) { helpConnect.addEventListener('click', connectHelp); }
+		var helpCode = byId('remote_help_code');
+		if (helpCode) {
+			helpCode.addEventListener('keydown', function (e) {
+				if (e.key === 'Enter') { e.preventDefault(); connectHelp(); }
+			});
+		}
 		byId('remote_copy_agent').addEventListener('click', function () { copyField('remote_agent_ws'); });
 		var copyHouse = byId('remote_copy_house');
 		if (copyHouse) { copyHouse.addEventListener('click', function () { copyField('remote_house_address'); }); }

@@ -444,6 +444,21 @@ sub jg_remote_confirm {
 	return &jg_call($c, 'POST', "/v1/houses/$h/remote/requests/$code/confirm", $jg_json->encode({}), 1);
 }
 
+# A customer-initiated help session starts at the customer site: the customer
+# mints an eight-character code there and reads it to the operator, who types it
+# into this House. The House signs the redeem with its own crest, so the switch
+# admits only an approved House and answers the room's viewer socket and grant.
+# The code is the only customer input; the pass, the code and the grant are never
+# logged here or by jg_call, which names only the method, path and error atom.
+sub jg_help_redeem {
+	my ($c, $code) = @_;
+	$code = uc($code // '');
+	$code =~ s/\s+//g;
+	return { error => 'no code' } unless $code =~ /\A[A-Z0-9]{8}\z/;
+	return &jg_call($c, 'POST', '/v1/remote/help/redeem',
+		$jg_json->encode({ code => $code }), 1);
+}
+
 sub jg_people_key {
 	my ($value) = @_;
 	$value = lc($value // '');

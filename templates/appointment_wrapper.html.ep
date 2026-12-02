@@ -164,6 +164,11 @@
 							<div class="remote_access_row">
 								<button type="button" class="remote_access_generate" app="<%= $a %>" hint="<%= &subs::ui('Generate code') %>"><%= &subs::ui('Generate code') %></button>
 							</div>
+							<div class="remote_access_row remote_access_help_row">
+								<span class="remote_access_help_label"><%= &subs::ui('Connect to a customer') %></span>
+								<input type="text" class="remote_access_help_code" app="<%= $a %>" maxlength="8" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="<%= &subs::ui('8-character code') %>" aria-label="<%= &subs::ui('Customer help code') %>">
+								<button type="button" class="remote_access_help_connect" app="<%= $a %>" hint="<%= &subs::ui('Connect to the customer who gave you this code') %>"><%= &subs::ui('Connect') %></button>
+							</div>
 							<div class="remote_access_row">
 								<input type="text" class="remote_access_code" app="<%= $a %>" readonly spellcheck="false" autocapitalize="characters" aria-label="<%= &subs::ui('Remote access code') %>">
 								<button type="button" class="remote_access_copy" app="<%= $a %>" hint="<%= &subs::ui('Copy code') %>"><%= &subs::ui('Copy') %></button>

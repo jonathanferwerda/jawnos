@@ -60,6 +60,9 @@ sub routes {
 	[9307, 'post', '/manager/remote_access/generate', 'action_9307'],
 	[9308, 'get', '/manager/remote_access/pending', 'action_9308'],
 	[9309, 'post', '/manager/remote_access/confirm', 'action_9309'],
+	# A customer-initiated help session: the operator types the code the customer
+	# read to them, the House signs the redeem, and the viewer opens on the room.
+	[9310, 'post', '/manager/remote/help', 'action_9310'],
 	[9303, 'websocket', '/manager/remote/ws', 'action_9303'],
 	# The public, code-gated invite the customer's launcher redeems for a switch
 	# room and one-use pass. It sits outside /manager because the customer has no

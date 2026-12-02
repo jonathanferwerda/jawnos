@@ -30,15 +30,17 @@ my %at = map { lc($_->{'method'}) . ' ' . $_->{'path'} => $_ } @$routes;
 is($at{'post /manager/remote_access/generate'}{'action'}, 'action_9307', 'generate route reaches its action');
 is($at{'get /manager/remote_access/pending'}{'action'}, 'action_9308', 'pending route reaches its action');
 is($at{'post /manager/remote_access/confirm'}{'action'}, 'action_9309', 'confirm route reaches its action');
+is($at{'post /manager/remote/help'}{'action'}, 'action_9310', 'customer-help route reaches its action');
 
 # --------------------------------------------------------------- controller
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_misc2.pm");
 my $generate = action_body($controller, 'action_9307');
 my $pending  = action_body($controller, 'action_9308');
 my $confirm  = action_body($controller, 'action_9309');
+my $help     = action_body($controller, 'action_9310');
 my $page     = action_body($controller, 'action_9301');
 
-for my $pair (['generate', $generate], ['pending', $pending], ['confirm', $confirm]) {
+for my $pair (['generate', $generate], ['pending', $pending], ['confirm', $confirm], ['help', $help]) {
 	like($pair->[1], qr/session\('privilege'\) .* eq 'citizen'|privilege.*?eq 'citizen'/s,
 		"$pair->[0] is citizen-only");
 }
@@ -83,6 +85,22 @@ like($confirm, qr/viewer_ws =>/, 'confirm returns the viewer socket');
 like($confirm, qr/grant => \$grant/, 'confirm returns the grant');
 like($confirm, qr/revoke_id => \$revoke_id/, 'confirm returns the revoke id for the viewer');
 
+# The customer-initiated help flow: the customer reads a code, the operator types
+# it, the House signs the redeem, and the same viewer consumes the answer. The
+# code is the only customer input; the agent pass never reaches this route.
+like($help, qr/jg_help_redeem\(\$c, \$code\)/, 'help redeems through the switch client');
+like($help, qr/param\('appt_app'\)/, 'help reads the appointment app');
+like($help, qr/appt_app = 'remote' unless length/, 'help defaults the desktop row to Remote screen');
+like($help, qr/\\A\[A-Z0-9\]\{8\}\\z/, 'help refuses a code that is not 8 from A-Z0-9');
+like($help, qr/got_handle ne \$handle/, 'help refuses a room the switch names for another house');
+like($help, qr/viewer_ws => \$viewer_ws/, 'help returns the viewer socket');
+like($help, qr/grant => \$grant/, 'help returns the grant');
+like($help, qr/name => \$switch->\{'name'\}/, 'help returns the House name');
+like($help, qr/app => \$appt_app/, 'help returns the appointment app for the desktop row');
+like($help, qr/ok => 0, error => \(\$err \|\|/, 'a failed redeem is not success');
+unlike($help, qr/log_writer/, 'help never logs the code or grant');
+unlike($help, qr/\{'pass'\}|pass =>/, 'help never handles the agent pass');
+
 like($page, qr/param\('ws'\)/, 'the viewer page reads a ws query param');
 like($page, qr/remote_ws =>/, 'the ws is stashed for the template');
 like($page, qr/param\('grant'\)/, 'the viewer page reads a grant query param');
@@ -104,6 +122,13 @@ like($sw_pending, qr{/v1/houses/\$h/remote/requests}, 'pending reads the request
 like($sw_confirm, qr{remote/requests/\$code/confirm}, 'confirm posts to the request confirm route');
 like($sw_confirm, qr/\$jg_json->encode\(\{\}\), 1\)/, 'confirm signs a {} body call');
 unlike($sw_confirm, qr/'', 1\)/, 'confirm no longer sends an empty body');
+my $help_redeem = action_body($jg, 'jg_help_redeem');
+like($jg, qr/sub jg_help_redeem/, 'the switch client has jg_help_redeem');
+like($help_redeem, qr{/v1/remote/help/redeem}, 'redeem posts to the customer help redeem route');
+like($help_redeem, qr/code => \$code/, 'redeem sends the code');
+like($help_redeem, qr/\\A\[A-Z0-9\]\{8\}\\z/, 'redeem refuses a code that is not 8 from A-Z0-9');
+like($help_redeem, qr/\$jg_json->encode\(\{ code => \$code \}\), 1\)/, 'redeem signs a JSON body call');
+unlike($help_redeem, qr/log_writer|print|warn/, 'redeem never logs the code');
 
 # The switch's error atom (bad_signature, ...) lives only in the answer, so
 # jg_call names it on the way out - one line, deduped, never the body or a
@@ -141,11 +166,17 @@ like($wrapper, qr/class="remote_access_list"/, 'the panel has a Waiting list');
 like($wrapper, qr/Nothing is shared until you confirm/, 'the panel says nothing is shared until Confirm');
 like($wrapper, qr/subs::ui\('Remote access'\)/, 'the control label is translatable');
 like($wrapper, qr/subs::ui\('Generate code'\)/, 'the generate label is translatable');
+like($wrapper, qr/class="remote_access_help_code"/, 'the panel takes the customer code');
+like($wrapper, qr/class="remote_access_help_connect"/, 'the panel has Connect to a customer');
+like($wrapper, qr/subs::ui\('Connect to a customer'\)/, 'Connect to a customer is translatable');
 
 my $remote_tpl = template_source('apps/remote');
 like($remote_tpl, qr/data-remote-ws="<%= \$remote_ws \|\| '' %>"/, 'the viewer page carries the confirmed ws');
 like($remote_tpl, qr/data-remote-grant=/, 'the viewer page carries the grant');
 like($remote_tpl, qr/data-remote-revoke=/, 'the viewer page carries the revoke id');
+like($remote_tpl, qr/id="remote_help_code"/, 'the Remote screen takes the customer code');
+like($remote_tpl, qr/id="remote_help_connect"/, 'the Remote screen has Connect to a customer');
+like($remote_tpl, qr/subs::ui\('Connect to a customer'\)/, 'the Remote screen label is translatable');
 
 # --------------------------------------------------------------------- script
 my $panel_js = "$root/public/js/manager/manager/13_remote_access.js";
@@ -163,11 +194,19 @@ like($panel, qr/speechSynthesis/, 'the code can be read aloud');
 unlike($panel, qr/console\.log|\.pass\b/, 'the panel never logs or holds the pass');
 like($panel, qr/var redeemed = !!req\.redeemed/, 'the panel reads the redemption state');
 like($panel, qr/\.prop\('disabled', !redeemed\)/, 'Confirm is disabled until the code is redeemed');
+like($panel, qr#/manager/remote/help#, 'the panel posts the customer code to the help route');
+like($panel, qr/remoteAccessOpenViewer\(control, r\)/, 'the panel opens the existing viewer for a help code');
+like($panel, qr/appt_app: control\.attr\('app'\)/, 'the panel hands the appointment app to the viewer');
+like($panel, qr/remote_access_help_code/, 'the panel reads its customer code field');
 
 my $viewer = read_file("$root/public/js/manager/remote/01_viewer_iife.js");
 like($viewer, qr/function startFromPage/, 'the viewer starts itself from the pre-filled page');
 like($viewer, qr/data-remote-ws/, 'the viewer reads the confirmed socket');
 like($viewer, qr/data-remote-revoke/, 'the viewer reads the revoke id');
+like($viewer, qr#/manager/remote/help#, 'the Remote screen posts the customer code to the help route');
+like($viewer, qr/function connectHelp/, 'the Remote screen can connect to a customer');
+like($viewer, qr/viewer_ws: r\.viewer_ws/, 'the Remote screen starts on the returned socket');
+like($viewer, qr/grant: r\.grant/, 'the Remote screen starts on the returned grant');
 
 my $node = qx(command -v node 2>/dev/null);
 chomp $node if defined $node;
@@ -185,12 +224,16 @@ my $body = join(' ', @{ $topic->{'body'} || [] });
 like($body, qr/Remote access/, 'the remote topic names the appointment panel');
 like($body, qr/Waiting list/, 'the remote topic names the Waiting list');
 like($body, qr/Nothing is shared until you press Confirm|Confirm joins/, 'the remote topic says nothing is shared until Confirm');
+like($body, qr/Connect to a customer/, 'the remote topic names Connect to a customer');
+like($body, qr/read it to you/, 'the remote topic says the customer reads the code');
+ok(grep { $_ eq 'Connect to a customer' } @{ $topic->{'controls'} || [] }, 'the remote topic lists Connect to a customer');
 
 my $appt = $help::topic{'appointment_windows'};
 ok(ref $appt eq 'HASH', 'the appointment windows topic exists');
 my $appt_body = join(' ', @{ $appt->{'body'} || [] });
 like($appt_body, qr/Remote access/, 'the appointment topic names Remote access');
 like($appt_body, qr/Generate code/, 'the appointment topic names Generate code');
+like($appt_body, qr/Connect to a customer/, 'the appointment topic names Connect to a customer');
 ok(grep { $_ eq 'Remote access' } @{ $appt->{'controls'} || [] }, 'the appointment topic lists the Remote access control');
 ok(grep { $_ eq 'Generate code' } @{ $appt->{'controls'} || [] }, 'the appointment topic lists Generate code');
 
