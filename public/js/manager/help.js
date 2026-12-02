@@ -365,6 +365,21 @@ function helpResolveWhen(when) {
 	return isNaN(d) ? Date.now() : d;
 }
 
+// A reminder's standalone Clock alarm carries no date, so it is only set for a
+// reminder later today; a later day relies on the appointment's own alarm. The
+// stage route resolves "tomorrow at nine" to the moment, so both this screen and
+// the wrist decide from the same server timestamp. The house zone is the one the
+// server reads, defaulting to Eastern when the setting is unset.
+function helpReminderSameDay(ms) {
+	var zone = (typeof jawnos_clock_timezone !== 'undefined' && jawnos_clock_timezone && jawnos_clock_timezone !== 'local')
+		? jawnos_clock_timezone : 'America/New_York';
+	var day = function (t) {
+		try { return new Date(t).toLocaleDateString('en-CA', { timeZone: zone }); }
+		catch (e) { return new Date(t).toLocaleDateString('en-CA'); }
+	};
+	return day(ms) === day(Date.now());
+}
+
 function helpDoAction(a, cb) {
 	a = a || {};
 	if (a.action === 'open_app') {
@@ -482,8 +497,15 @@ function helpDoAction(a, cb) {
 			if (r && r.ask) { cb(r.ask, r.ask); return; }
 			if (!r || !r.staged) { cb('I could not stage that reminder.'); return; }
 			var at = new Date(parseInt(r.timestamp, 10));
+			// the server resolved the moment; the standalone alarm is only for today
+			var same_day = helpReminderSameDay(parseInt(r.timestamp, 10));
 			var alarm = { action: 'add', hour: at.getHours(), minute: at.getMinutes(), label: text };
 			var set_alarm = function () {
+				if (!same_day) {
+					cb('Reminder set: ' + text + ' at ' + at.toLocaleString() + '. The appointment will remind you then.',
+						'Done - I will remind you then.');
+					return;
+				}
 				$.post('/manager/clock/alarm', alarm, function () {
 					cb('Reminder set: ' + text + ' at ' + at.toLocaleString() + '.', 'Done - I will remind you.');
 				}).fail(function () {
@@ -498,8 +520,10 @@ function helpDoAction(a, cb) {
 				return;
 			}
 			jawnos_help_last_staged = r.staged;
-			jawnos_help_last_alarm = alarm;
-			cb('Staged a reminder to "' + text + '" for ' + at.toLocaleString() + '. It is NOT saved yet.',
+			jawnos_help_last_alarm = same_day ? alarm : null;
+			cb(same_day
+				? ('Staged a reminder to "' + text + '" for ' + at.toLocaleString() + '. It is NOT saved yet.')
+				: ('Staged a reminder to "' + text + '" for ' + at.toLocaleString() + '. The appointment will remind you then. It is NOT saved yet.'),
 				'I have staged it - say yes and I will save it.');
 		}).fail(function () { cb('I could not stage that reminder.'); });
 		return;

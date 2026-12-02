@@ -1348,6 +1348,18 @@ sub voice_brain {
 			&subs::say_it($speech);
 		}
 	};
+	# A reminder's standalone Clock alarm carries no date, so it is only set for a
+	# reminder that falls later today; a later day relies on the appointment's own
+	# alarm, which fires at the right moment and keeps the correct date. Compare
+	# the house's calendar days, not the worker's: the box keeps UTC while the
+	# person reads the house zone.
+	my $same_day = sub {
+		my ($ms) = @_;
+		return 0 unless defined $ms && $ms =~ /^\s*\d+\s*$/;
+		my $day = &subs::clock_zone_text($ms, undef, '%Y-%m-%d');
+		my $today = &subs::clock_zone_text(&subs::rightNow(), undef, '%Y-%m-%d');
+		return ($day ne '' && $day eq $today) ? 1 : 0;
+	};
 	# A write proposed on an earlier turn rides on the next utterance from the
 	# watch that heard it - and only that watch. A spoken "yes" runs it now; "no"
 	# drops it; anything else drops it too, so an unrelated answer cannot confirm
@@ -1363,12 +1375,16 @@ sub voice_brain {
 			if (($pending->{'kind'} // '') eq 'promote') {
 				if ($answer eq 'yes') {
 					my $r = eval { &Manager::guide_promote_staged(&subs::controller_builder(), $pending->{'uuid'}) } || {};
-					# A reminder's held row also carries the Clock alarm; it is set
-					# only once the appointment it belongs to is saved.
-					if (!$r->{'error'} && ref $pending->{'alarm'} eq 'HASH') {
+					# A reminder's held row also carries the Clock alarm, but only for
+					# one that falls later today. It is set only once the appointment it
+					# belongs to is saved, and never for a later day, whose appointment
+					# carries the reminder itself.
+					my $alarm = (!$r->{'error'} && ref $pending->{'alarm'} eq 'HASH'
+						&& $same_day->($pending->{'timestamp'})) ? $pending->{'alarm'} : undef;
+					if ($alarm) {
 						eval { &Manager::app_action_execute(&subs::controller_builder(), {
 							action => 'app', app => 'clock', do => 'alarm',
-							params => $pending->{'alarm'},
+							params => $alarm,
 						}, {
 							voice => 1, resume => 1,
 							chip_id => ($meta->{'chip_id'} // ''),
@@ -1379,7 +1395,9 @@ sub voice_brain {
 						: ('Saved ' . ($pending->{'label'} || 'the appointment') . '.');
 					$reply->($speech);
 					$log->info('voice: brain promoted a staged appointment "' . $speech . '"');
-					return { handled => 1, action => 'promote', saved => 1, said => $speech };
+					my $out = { handled => 1, action => 'promote', saved => 1, said => $speech };
+					$out->{'alarm'} = $alarm if $alarm;
+					return $out;
 				}
 				if ($answer eq 'no') {
 					eval { &subs::db_update('staged_appointments', { status => 'discarded' }, { uuid => $pending->{'uuid'} }) };
@@ -1575,32 +1593,45 @@ sub voice_brain {
 		my $ahead = $delta > 60000 ? (', in ' . &Manager::guide_length_words($delta)) : '';
 		my $detail = $what . ' at ' . $clock . $ahead;
 		# The Clock app already owns the alarm; the reminder supplies its words
-		# and the time as the hour and minute that route takes.
+		# and the time as the hour and minute that route takes. The route carries
+		# no date, so the alarm is only set for a reminder that falls later today:
+		# a later day relies on the appointment's own alarm, which fires at the
+		# right moment and keeps the correct date.
 		my @lt = localtime(int(($staged->{'timestamp'} // 0) / 1000));
-		my $alarm = {
+		my $alarm = $same_day->($staged->{'timestamp'}) ? {
 			action => 'add', hour => $lt[2], minute => $lt[3],
 			label => $what, app => $staged->{'app'}, enabled => 1,
-		};
+		} : undef;
+		my $carry = $alarm ? '' : ' The appointment will remind you then.';
 		my $confirm = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });
 		if (defined $confirm && $confirm eq 'off') {
 			my $promoted = eval { &Manager::guide_promote_staged(&subs::controller_builder(), $staged->{'staged'}) };
 			if ($promoted && !$promoted->{'error'}) {
-				eval { &Manager::app_action_execute(&subs::controller_builder(), {
-					action => 'app', app => 'clock', do => 'alarm', params => $alarm,
-				}, { voice => 1, resume => 1, chip_id => ($meta->{'chip_id'} // '') }) };
-				my $speech = 'Saved the reminder to ' . $detail . '.';
+				if ($alarm) {
+					eval { &Manager::app_action_execute(&subs::controller_builder(), {
+						action => 'app', app => 'clock', do => 'alarm', params => $alarm,
+					}, { voice => 1, resume => 1, chip_id => ($meta->{'chip_id'} // '') }) };
+				}
+				my $speech = 'Saved the reminder to ' . $detail . '.' . $carry;
 				$reply->($speech);
 				$log->info('voice: brain saved a reminder "' . $detail . '"');
-				return { handled => 1, action => 'remind', saved => 1, said => $speech };
+				my $out = { handled => 1, action => 'remind', saved => 1, said => $speech };
+				$out->{'alarm'} = $alarm if $alarm;
+				return $out;
 			}
 		}
-		eval { &Manager::app_action_pending_store({ chip_id => ($meta->{'chip_id'} // '') }, {
-			kind => 'promote', uuid => $staged->{'staged'}, label => ('the reminder to ' . $detail), alarm => $alarm,
-		}) };
-		my $speech = 'Staging a reminder to ' . $detail . '. Say yes to save it.';
+		# The held row carries its timestamp so a later "yes" can re-check the day
+		# before the standalone alarm runs; a later day stores no alarm at all.
+		my $held = { kind => 'promote', uuid => $staged->{'staged'},
+			label => ('the reminder to ' . $detail), timestamp => $staged->{'timestamp'} };
+		$held->{'alarm'} = $alarm if $alarm;
+		eval { &Manager::app_action_pending_store({ chip_id => ($meta->{'chip_id'} // '') }, $held) };
+		my $speech = 'Staging a reminder to ' . $detail . '.' . $carry . ' Say yes to save it.';
 		$reply->($speech);
 		$log->info('voice: brain staged a reminder "' . $detail . '"');
-		return { handled => 1, action => 'remind', staged => $staged->{'staged'}, said => $speech };
+		my $out = { handled => 1, action => 'remind', staged => $staged->{'staged'}, said => $speech };
+		$out->{'alarm'} = $alarm if $alarm;
+		return $out;
 	}
 	# The rest of the appointment loop. A change or a delete stages a proposal
 	# the next "yes" applies; undo acts at once. Without these a spoken create

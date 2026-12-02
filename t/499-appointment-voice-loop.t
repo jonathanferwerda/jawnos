@@ -46,8 +46,17 @@ my @discarded;
 my $now = 1_800_000_000_000;
 local *subs::rightNow = sub { return $now };
 # the house clock comes from the time zone setting, not the worker's TZ; the real
-# reader is tested with the Clock app, so here it answers a fixed local string
-local *subs::clock_zone_text = sub { return '05:00pm' };
+# reader is tested with the Clock app, so here it answers a fixed local string and
+# a day the harness controls, so a same-day and a tomorrow reminder are both
+# testable without depending on the runner's zone.
+my $stage_day = '2027-01-15';
+local *subs::clock_zone_text = sub {
+	my ($ms, $zone, $format) = @_;
+	return '05:00pm' unless defined $format && $format eq '%Y-%m-%d';
+	return ($ms == $now) ? '2027-01-15' : $stage_day;
+};
+# the moment the stage route resolves "later today" or "tomorrow" to
+my $stage_ts = $now + 14_340_000;
 
 local $subs::log = bless {}, 'TestLog';
 local *subs::voice_card_show = sub { };
@@ -75,7 +84,7 @@ local *Manager::guide_stage_appointment = sub {
 	my $title = $params->{'title'} // '';
 	$title = 'Dentist' unless length $title;
 	return { staged => 'u-new', title => $title, app => ($params->{'app'} // 'dentist'),
-		timestamp => $now + 14_340_000 };
+		timestamp => $stage_ts };
 };
 local *Manager::app_action_execute = sub {
 	my ($c, $action, $opts) = @_;
@@ -168,15 +177,17 @@ ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'nothing is h
 $confirm_setting = 'on';
 
 # ------------------------------------------------------------ remind
-# A reminder is a start appointment plus the clock alarm that makes it fire.
-$next_action = '{"action":"remind","text":"call Jordan Blake","when":"tomorrow at 3","app":"people"}';
+# A reminder is a start appointment plus the clock alarm that makes it fire. A
+# reminder later today sets both.
+$next_action = '{"action":"remind","text":"call Jordan Blake","when":"in 3 hours","app":"people"}';
 @stage_calls = ();
 @alarms = ();
 @promoted = ();
-$v = turn('remind me to call Jordan Blake tomorrow at three');
+$v = turn('remind me to call Jordan Blake in three hours');
 ok($v && $v->{'handled'}, 'remind is claimed');
 is($v->{'action'}, 'remind', 'the turn is a remind');
 is($v->{'staged'}, 'u-new', 'the staged id is returned');
+ok(ref $v->{'alarm'} eq 'HASH', 'a same-day reminder carries its clock alarm');
 is($stage_calls[0]{'type'}, 'start', 'the reminder is staged as a start appointment');
 is($stage_calls[0]{'title'}, 'call Jordan Blake', 'the reminder words become the title');
 is($stage_calls[0]{'app'}, 'people', 'the reminder is filed on the app the person named');
@@ -190,12 +201,13 @@ is(scalar @alarms, 0, 'no clock alarm is set before the yes');
 $v = turn('yes');
 ok($v && $v->{'handled'} && $v->{'saved'}, 'a yes saves the held reminder');
 is_deeply(\@promoted, ['u-new'], 'the held reminder is promoted');
+ok(ref $v->{'alarm'} eq 'HASH', 'the save carries the clock alarm');
 is(scalar @alarms, 1, 'and sets the clock alarm');
 is($alarms[0]{'action'}{'app'}, 'clock', 'the alarm is the Clock app action');
 is($alarms[0]{'action'}{'do'}, 'alarm', 'the alarm is the declared alarm action');
 is($alarms[0]{'action'}{'params'}{'action'}, 'add', 'the alarm is added');
 is($alarms[0]{'action'}{'params'}{'label'}, 'call Jordan Blake', 'the alarm carries the reminder words');
-my @lt = localtime(int(($now + 14_340_000) / 1000));
+my @lt = localtime(int($stage_ts / 1000));
 is($alarms[0]{'action'}{'params'}{'hour'}, $lt[2], 'the alarm carries the reminder hour');
 is($alarms[0]{'action'}{'params'}{'minute'}, $lt[3], 'and its minute');
 like($replied[0] // '', qr/^Saved the reminder to call Jordan Blake at 5pm, in 3h 59m\.$/,
@@ -203,8 +215,8 @@ like($replied[0] // '', qr/^Saved the reminder to call Jordan Blake at 5pm, in 3
 ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'the hold is gone');
 
 # no discards the reminder without setting its alarm
-$next_action = '{"action":"remind","text":"call Jordan Blake","when":"tomorrow at 3","app":"people"}';
-turn('remind me to call Jordan Blake tomorrow at three');
+$next_action = '{"action":"remind","text":"call Jordan Blake","when":"in 3 hours","app":"people"}';
+turn('remind me to call Jordan Blake in three hours');
 @promoted = ();
 @alarms = ();
 @discarded = ();
@@ -216,15 +228,43 @@ is(scalar @discarded, 1, 'the staged row is marked discarded');
 
 # The Confirmation Requirement off saves the reminder and its alarm at once.
 $confirm_setting = 'off';
-$next_action = '{"action":"remind","text":"call Jordan Blake","when":"tomorrow at 3","app":"people"}';
+$next_action = '{"action":"remind","text":"call Jordan Blake","when":"in 3 hours","app":"people"}';
 @promoted = ();
 @alarms = ();
-$v = turn('remind me to call Jordan Blake tomorrow at three');
+$v = turn('remind me to call Jordan Blake in three hours');
 ok($v && $v->{'handled'} && $v->{'saved'}, 'with the requirement off remind saves at once');
 is_deeply(\@promoted, ['u-new'], 'the staged reminder is promoted');
+ok(ref $v->{'alarm'} eq 'HASH', 'the immediate save carries the clock alarm');
 is(scalar @alarms, 1, 'and its clock alarm is set');
 ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'nothing is held');
 $confirm_setting = 'on';
+
+# A reminder for a later day skips the standalone Clock alarm: the appointment
+# keeps the correct date and carries the reminder itself.
+$stage_ts = $now + 86_400_000;
+$stage_day = '2027-01-16';
+$next_action = '{"action":"remind","text":"call Jordan Blake","when":"tomorrow at 3","app":"people"}';
+@stage_calls = ();
+@alarms = ();
+@promoted = ();
+$v = turn('remind me to call Jordan Blake tomorrow at three');
+ok($v && $v->{'handled'}, 'a later-day remind is claimed');
+is($v->{'staged'}, 'u-new', 'the later-day reminder is still staged');
+ok(!exists $v->{'alarm'}, 'the later-day reminder carries no clock alarm');
+is($stage_calls[0]{'type'}, 'start', 'and is staged as a start appointment');
+like($replied[0] // '', qr/appointment will remind you then/, 'and says the appointment carries it');
+ok(Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'the later-day reminder is held for yes');
+is(scalar @alarms, 0, 'no clock alarm is set for a later day');
+
+# yes still saves the appointment, without the standalone alarm
+$v = turn('yes');
+ok($v && $v->{'handled'} && $v->{'saved'}, 'a yes saves the later-day reminder');
+is_deeply(\@promoted, ['u-new'], 'the held later-day reminder is promoted');
+ok(!exists $v->{'alarm'}, 'the save carries no clock alarm');
+is(scalar @alarms, 0, 'and no clock alarm is set');
+ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'the hold is gone');
+$stage_ts = $now + 14_340_000;
+$stage_day = '2027-01-15';
 
 # The Guide offers the verb, and the funnel offers it to the clock family only.
 my ($remind_tool) = grep { ($_->{'name'} // '') eq 'remind' } @gb::guide_tools;
