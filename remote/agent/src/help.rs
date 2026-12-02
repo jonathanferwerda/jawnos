@@ -13,6 +13,8 @@
 //! windows are in `crate::ui` (Windows only); `crate::room` owns the ordering
 //! that keeps capture and input off until Allow.
 
+use std::time::{Duration, Instant};
+
 use serde_json::Value;
 
 /// The public switch's anonymous help mint.
@@ -164,6 +166,57 @@ fn printable(value: &str) -> String {
         }
     }
     out.trim().chars().take(80).collect()
+}
+
+/// How long to wait between join attempts while the switch's room is not yet
+/// ready. A mint can answer a moment before the room is visible, and the House
+/// may not have redeemed the code yet; the code window stays up while this
+/// retries, until the code's own expiry.
+pub const RETRY_INTERVAL: Duration = Duration::from_secs(2);
+
+/// The last moment to keep retrying the join. It is the mint's expiry, capped
+/// at the code's five minutes and two seconds short so the grant is not spent
+/// on a request that would arrive after it expires. A mint without an expiry
+/// gets the full five minutes.
+pub fn connect_deadline(expires: Option<i64>, now_epoch: i64, now: Instant) -> Instant {
+    let remaining = match expires {
+        Some(expires) => (expires - now_epoch).max(0) as u64,
+        None => 300,
+    };
+    now + Duration::from_secs(remaining.min(300).saturating_sub(2))
+}
+
+/// A status that means "the room is not ready yet", not "this grant is bad".
+/// The switch answers 404 while the waiting room is still being created; 410
+/// means the code is gone and must not be retried.
+pub fn retryable_status(status: u16) -> bool {
+    matches!(status, 404 | 425 | 429 | 502 | 503 | 504)
+}
+
+pub fn expired_status(status: u16) -> bool {
+    status == 410
+}
+
+/// Whether the switch says the code/grant is gone, rather than not ready.
+pub fn expired_connect_error(error: &tokio_tungstenite::tungstenite::Error) -> bool {
+    matches!(
+        error,
+        tokio_tungstenite::tungstenite::Error::Http(response)
+            if expired_status(response.status().as_u16())
+    )
+}
+
+/// Whether a failed room dial is worth another attempt while the code lives.
+pub fn retryable_connect_error(error: &tokio_tungstenite::tungstenite::Error) -> bool {
+    match error {
+        tokio_tungstenite::tungstenite::Error::Http(response) => {
+            retryable_status(response.status().as_u16())
+        }
+        // A refused or reset connection is a transient network state; the
+        // deadline still bounds the wait.
+        tokio_tungstenite::tungstenite::Error::Io(_) => true,
+        _ => false,
+    }
 }
 
 /// The two windows a help session opens. On a non-Windows host there is no
@@ -343,5 +396,33 @@ mod tests {
         );
         assert!(ONE_USE_MESSAGE.contains("used once"));
         assert!(DENIED_MESSAGE.contains("Nothing was shared"));
+    }
+
+    #[test]
+    fn a_not_ready_room_is_retried_and_a_gone_code_is_not() {
+        assert!(retryable_status(404));
+        assert!(retryable_status(503));
+        assert!(!retryable_status(410));
+        assert!(!retryable_status(401));
+        assert!(expired_status(410));
+        assert!(!expired_status(404));
+    }
+
+    #[test]
+    fn the_retry_deadline_follows_the_mint_expiry() {
+        let now = Instant::now();
+        assert_eq!(
+            connect_deadline(None, 0, now),
+            now + Duration::from_secs(298)
+        );
+        assert_eq!(
+            connect_deadline(Some(100), 70, now),
+            now + Duration::from_secs(28)
+        );
+        assert_eq!(connect_deadline(Some(100), 200, now), now);
+        assert_eq!(
+            connect_deadline(Some(10_000), 0, now),
+            now + Duration::from_secs(298)
+        );
     }
 }

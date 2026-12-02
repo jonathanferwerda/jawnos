@@ -31,6 +31,11 @@ pub fn require_tls_for_remote(url: &str) -> Result<(), String> {
 }
 
 pub fn with_grant(url: &str, grant: &str) -> String {
+    // A URL the switch minted already carries its grant (and may carry other
+    // query parameters). It is authoritative; never stack a second grant.
+    if url.contains("grant=") {
+        return url.to_string();
+    }
     let separator = if url.contains('?') { '&' } else { '?' };
     format!("{url}{separator}grant={}", percent_encode(grant))
 }
@@ -155,6 +160,14 @@ mod tests {
         assert_eq!(
             with_grant("wss://house/agent?x=1", "abc"),
             "wss://house/agent?x=1&grant=abc"
+        );
+    }
+
+    #[test]
+    fn an_existing_grant_is_kept_not_stacked() {
+        assert_eq!(
+            with_grant("wss://house/room/ws?grant=kept&role=agent", "new"),
+            "wss://house/room/ws?grant=kept&role=agent"
         );
     }
 

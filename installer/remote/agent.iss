@@ -107,8 +107,7 @@ begin
            'For remote help, open "JawnOS Remote Help" from the Start menu and read ' +
            'the code to the person helping you. They enter it in JawnOS, and you ' +
            'approve "Allow remote control" before anything is shared.' + #13#10#13#10 +
-           'The "JawnOS Remote Agent" entry connects with an invite code from a House. ' +
-           #13#10#13#10 +
+           'The "JawnOS Remote Agent" entry connects with an invite code from a House. ' + #13#10#13#10 +
            'Uninstalling removes the program and its "JawnOS Remote Agent" firewall rule.',
            mbInformation, MB_OK);
 end;

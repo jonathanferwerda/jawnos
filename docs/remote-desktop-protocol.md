@@ -531,7 +531,7 @@ the three routes are in `lib/JawnOS/Controller/manager_misc2.pm`.
 - The agent then joins the room exactly as before (§10.1).
 - Its eight unit tests live in `remote/agent/src/session.rs`.
 
-### 11.4 Customer-initiated help (v0.1.4301)
+### 11.4 Customer-initiated help (v0.1.4304)
 
 A customer with no House of their own asks the **switch** for help, without a
 House address and without a per-token download:
@@ -555,9 +555,17 @@ Content-Type: application/json
 - The app shows the code large with the warning *Read this code to the person
   helping you. Only give it to someone you called.* (`remote/agent/src/help.rs`,
   `remote/agent/src/ui.rs`).
-- It joins `agent_ws` with `agent_pass`, exactly as §10.1 describes. It does
-  **not** set a 60 s offer deadline: the customer may take minutes to read the
-  code out, so the room is kept alive until the House joins.
+- It dials the exact `agent_ws` with `agent_pass` (the minted URL keeps its
+  own grant and query; a second grant is never stacked), exactly as §10.1
+  describes. It does **not** set a 60 s offer deadline: the customer may take
+  minutes to read the code out, so the room is kept alive until the House
+  joins.
+- The waiting room is created when the House redeems the code: until then the
+  switch answers the room socket with **404**, and after the code's life with
+  **410**. The app opens the code window before the first dial, retries 404 (and
+  a transient network failure) every two seconds until the mint's expiry, keeps
+  Cancel responsive during the wait, and treats 410 as final. A `bye`/close is
+  sent if Cancel lands after the socket opened.
 - The operator redeems the code in JawnOS; the House joins as the viewer and
   the switch's `join`/`hello` frame carries the House `name`. The app asks
   **Allow remote control from <House name>?** with a literal **Allow remote

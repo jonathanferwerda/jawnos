@@ -157,6 +157,8 @@ enum Incoming {
 #[derive(Clone, Debug)]
 pub struct HelpSession {
     pub code: String,
+    /// The mint's expiry, as a Unix epoch. The join may be retried until then.
+    pub expires: Option<i64>,
 }
 
 /// Await a code-window cancel only when the window exists; otherwise wait
@@ -198,6 +200,17 @@ pub async fn run(
     let target = with_grant(&url, &grant);
     let help_mode = help_session.is_some();
 
+    // The customer's code goes up before the dial: the code is the reason the
+    // app is open, and it must be visible even if the switch is slow or the
+    // waiting room is not ready on the first attempt.
+    let (mut help_code, mut code_cancel) = match help_session.as_ref() {
+        Some(session) => {
+            let (window, cancel) = help::CodeWindowHandle::open(&session.code)?;
+            (Some(window), Some(cancel))
+        }
+        None => (None, None),
+    };
+
     // §7: ask before dialing, so a Deny never joins the room at all. A help
     // session replaces this question with the Allow window inside the room: the
     // customer already asked for help, and the House is not in the room yet.
@@ -210,36 +223,122 @@ pub async fn run(
     }
 
     let started = Instant::now();
-    let (mut socket, _response) = match tokio::time::timeout(
-        Duration::from_secs(15),
-        tokio_tungstenite::connect_async(target.as_str()),
-    )
-    .await
-    {
-        Ok(Ok(socket)) => socket,
-        Ok(Err(error)) => {
-            if help_mode {
-                help::show_error(&format!(
-                    "JawnOS Remote Help could not reach the switch: {error}"
-                ));
+    // The switch can answer the mint a moment before the waiting room is
+    // joinable, so a 404 (and a transient network failure) is retried while the
+    // code lives. A 410 means the code is gone and is not retried.
+    let connect_deadline = help_session
+        .as_ref()
+        .map(|session| {
+            let now_epoch = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs() as i64)
+                .unwrap_or(0);
+            help::connect_deadline(session.expires, now_epoch, Instant::now())
+        })
+        .unwrap_or_else(Instant::now);
+    let (mut socket, _response) = loop {
+        let attempt = tokio::select! {
+            _ = recv_cancel(&mut code_cancel), if code_cancel.is_some() => {
+                if let Some(window) = help_code.take() {
+                    window.close();
+                }
+                eprintln!("remote-agent: the customer cancelled; nothing was shared");
+                return Ok(());
             }
-            return Err(format!("connect {url}: {error}"));
-        }
-        Err(_) => {
-            if help_mode {
-                help::show_error(
-                    "JawnOS Remote Help could not reach the switch; check the network and open the app again.",
-                );
+            attempt = tokio::time::timeout(
+                Duration::from_secs(15),
+                tokio_tungstenite::connect_async(target.as_str()),
+            ) => attempt,
+        };
+        match attempt
+        {
+            Ok(Ok(socket)) => break socket,
+            Ok(Err(error)) => {
+                if help_mode
+                    && help::retryable_connect_error(&error)
+                    && Instant::now() < connect_deadline
+                {
+                    eprintln!("remote-agent: the help room is not ready yet; retrying");
+                    tokio::select! {
+                        _ = recv_cancel(&mut code_cancel), if code_cancel.is_some() => {
+                            if let Some(window) = help_code.take() {
+                                window.close();
+                            }
+                            eprintln!("remote-agent: the customer cancelled; nothing was shared");
+                            return Ok(());
+                        }
+                        _ = tokio::time::sleep(help::RETRY_INTERVAL) => {}
+                    }
+                    continue;
+                }
+                if help_mode {
+                    if let Some(window) = help_code.take() {
+                        window.close();
+                    }
+                    let message = if help::expired_connect_error(&error) {
+                        help::ONE_USE_MESSAGE.to_string()
+                    } else {
+                        format!("JawnOS Remote Help could not reach the switch: {error}")
+                    };
+                    help::show_error(&message);
+                }
+                return Err(format!("connect {url}: {error}"));
             }
-            return Err(format!("connect {url}: timed out"));
+            Err(_) => {
+                if help_mode && Instant::now() < connect_deadline {
+                    eprintln!("remote-agent: the help room timed out; retrying");
+                    tokio::select! {
+                        _ = recv_cancel(&mut code_cancel), if code_cancel.is_some() => {
+                            if let Some(window) = help_code.take() {
+                                window.close();
+                            }
+                            eprintln!("remote-agent: the customer cancelled; nothing was shared");
+                            return Ok(());
+                        }
+                        _ = tokio::time::sleep(help::RETRY_INTERVAL) => {}
+                    }
+                    continue;
+                }
+                if help_mode {
+                    if let Some(window) = help_code.take() {
+                        window.close();
+                    }
+                    help::show_error(
+                        "JawnOS Remote Help could not reach the switch; check the network and open the app again.",
+                    );
+                }
+                return Err(format!("connect {url}: timed out"));
+            }
         }
     };
 
-    let hello = match wait_room_hello(&mut socket).await {
+    let hello = tokio::select! {
+        _ = recv_cancel(&mut code_cancel), if code_cancel.is_some() => {
+            if let Some(window) = help_code.take() {
+                window.close();
+            }
+            let _ = socket
+                .send(Message::Text(json!({"type": "bye"}).to_string().into()))
+                .await;
+            let _ = socket
+                .send(Message::Close(Some(CloseFrame {
+                    code: CloseCode::Normal,
+                    reason: "stop".into(),
+                })))
+                .await;
+            eprintln!("remote-agent: the customer cancelled; nothing was shared");
+            return Ok(());
+        }
+        result = wait_room_hello(&mut socket) => result,
+    };
+    let hello = match hello {
         Ok(hello) => hello,
         Err(error) if help_mode => {
             // The agent grant is one-use: a socket that failed before the data
             // channel cannot be retried, so send the customer back to the app.
+            if let Some(window) = help_code.take() {
+                window.close();
+            }
             help::show_error(help::ONE_USE_MESSAGE);
             return Err(format!("{} ({error})", help::ONE_USE_MESSAGE));
         }
@@ -256,15 +355,8 @@ pub async fn run(
         hello.data
     );
 
-    // The help code window goes up now that the room is joined, and stays until
-    // the House joins. A normal session opens the indicator instead, as before.
-    let (mut help_code, mut code_cancel) = match help_session.as_ref() {
-        Some(session) => {
-            let (window, cancel) = help::CodeWindowHandle::open(&session.code)?;
-            (Some(window), Some(cancel))
-        }
-        None => (None, None),
-    };
+    // The code window is already up; a normal session opens the indicator
+    // instead, as before.
     let mut help_allow: Option<help::AllowWindowHandle> = None;
     let mut allow_decision: Option<tokio::sync::mpsc::UnboundedReceiver<bool>> = None;
     let mut house: Option<String> = None;

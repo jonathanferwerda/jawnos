@@ -269,8 +269,10 @@ like( $agent_main2, qr/fn run_help/, '--help runs the help flow' );
 like( $agent_main2, qr/fetch_help_mint/, 'the help flow mints one code' );
 like( $agent_main2, qr/argv\.is_empty\(\)[\s\S]{0,120}?token_from_exe/,
 	'a no-argument Windows launch without a session token is help mode' );
-like( $agent_main2, qr/Some\(room::HelpSession \{ code: mint\.code \}\)/,
+like( $agent_main2, qr/code: mint\.code/,
 	'the minted code rides into the room loop' );
+like( $agent_main2, qr/expires: mint\.expires/,
+	'and the mint expiry bounds the join retry' );
 
 like( $agent_room2, qr/pub struct HelpSession/, 'the room loop carries the help code' );
 like( $agent_room2, qr/let mut allowed = !help_mode/,
@@ -346,5 +348,43 @@ my $protocol_doc = do {
 };
 like( $protocol_doc, qr{POST /v1/remote/help}, 'the wire doc names the help mint' );
 like( $protocol_doc, qr/Allow remote control/, 'and the Allow gate before capture' );
+
+# The waiting room is created when the House redeems the code, so the first
+# dial can answer 404. The app keeps the code window up and retries while the
+# code lives; a 410 is final and a Cancel is always responsive.
+like( $agent_room2, qr/pub struct HelpSession/, 'the room loop carries the help code' );
+like( $agent_room2, qr/expires: Option<i64>/, 'and the code expiry bounds the wait' );
+like( $agent_room2, qr/help::connect_deadline/, 'the join retry stops at the code expiry' );
+like( $agent_room2, qr/help::retryable_connect_error/,
+	'a not-ready room is retried instead of ending the help session' );
+like( $agent_room2, qr/help::expired_connect_error/,
+	'a gone code is not retried' );
+like( $agent_room2, qr/help::RETRY_INTERVAL/, 'the retry interval is named' );
+like(
+	$agent_room2,
+	qr/CodeWindowHandle::open[\s\S]*?connect_async/,
+	'the code window opens before the room is dialled'
+);
+like(
+	$agent_room2,
+	qr/tokio::select! \{[\s\S]{0,500}?recv_cancel[\s\S]{0,500}?connect_async/,
+	'Cancel stays responsive while the room is dialled'
+);
+like( $agent_room2, qr/the customer cancelled; nothing was shared/,
+	'Cancel before the room shares nothing and says so' );
+like( $agent_help, qr/pub const RETRY_INTERVAL/, 'the help module owns the retry interval' );
+like( $agent_help, qr/pub fn connect_deadline/, 'and the code-bounded deadline' );
+like( $agent_help, qr/pub fn retryable_status/, 'a 404/503 is classified as not ready' );
+like( $agent_help, qr/pub fn expired_status/, 'a 410 is classified as gone' );
+
+my $agent_transport2 = do {
+	open my $fh, '<', "$root/remote/agent/src/transport.rs" or die "read agent transport: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_transport2, qr{if url\.contains\("grant="\)},
+	'a minted room URL keeps its own grant and query' );
+like( $agent_main2, qr{mint\.agent_ws\.contains\("/v1/rooms/"\)},
+	'the help flow dials the exact room URL from the switch' );
 
 done_testing();

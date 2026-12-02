@@ -228,7 +228,13 @@ fn run_help(args: Args) -> Result<ExitCode, String> {
     eprintln!("remote-agent: help code minted; waiting for the House");
 
     let room_name = mint.room_name().map(str::to_string);
-    let room_url = room_ws_url(&mint.agent_ws, mint.handle.as_deref(), room_name.as_deref())?;
+    // The switch's URL is authoritative: it already carries the agent grant
+    // and any room query it needs. Only a bare origin is rebuilt.
+    let room_url = if mint.agent_ws.contains("/v1/rooms/") {
+        mint.agent_ws.clone()
+    } else {
+        room_ws_url(&mint.agent_ws, mint.handle.as_deref(), room_name.as_deref())?
+    };
     require_tls_for_remote(&room_url)?;
     warn_if_agent_rule_missing();
 
@@ -244,7 +250,10 @@ fn run_help(args: Args) -> Result<ExitCode, String> {
         &args.stun,
         &turn,
         ConsentMode::None,
-        Some(room::HelpSession { code: mint.code }),
+        Some(room::HelpSession {
+            code: mint.code,
+            expires: mint.expires,
+        }),
     ))?;
     Ok(ExitCode::SUCCESS)
 }
