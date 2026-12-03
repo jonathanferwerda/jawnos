@@ -721,6 +721,15 @@ function helpDoAction(a, cb) {
 		}).fail(function () { cb('I could not find that in your records.'); });
 		return;
 	}
+	if (a.action === 'travel') {
+		// the travel answers share the watch's resolver: a named moment, a drive,
+		// the last departure from home, the nearest place, or place-to-place distance
+		$.get('/manager/help/travel', { mode: a.mode || '', when: a.when || '', place: a.place || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not work that journey out.'); return; }
+			cb(r.speech || '', r.speech || '');
+		}).fail(function () { cb('I could not work that journey out.'); });
+		return;
+	}
 	if (a.action === 'translate') {
 		if (!a.text) { cb('I did not catch what to translate.'); return; }
 		$.post('/manager/translate', { to: a.to || '', from: a.from || '', text: a.text, model: a.model || '' }, function (r) {

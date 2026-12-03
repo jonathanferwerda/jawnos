@@ -1002,5 +1002,52 @@ sub action_37710 {
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
 
+# The travel answer the watch's fast resolver gives, for the Guide window and
+# its associate. "mode" picks the shape (where, drive, leave, nearest or
+# distance); "when" names a moment or period for where/drive, and "place"
+# names the measured place a distance is measured to. The natural-language
+# resolver reads the same words it reads on the wrist, so the screen and the
+# watch answer one way. No recognisable mode is not a travel question, so the
+# QA route pass reads nothing.
+# GET /manager/help/travel
+sub action_37711 {
+	my $c = shift;
+	my $mode = lc($c->param('mode') || '');
+	my $when = $c->param('when') || '';
+	my $place = $c->param('place') || '';
+	$when =~ s/^\s+|\s+$//g;
+	$place =~ s/^\s+|\s+$//g;
+	my %known = map { $_ => 1 } qw(where drive leave nearest distance);
+	unless ($known{$mode}) {
+		return $c->render(json => { ok => 0, error => 'Ask a travel question first.' });
+	}
+	my $text;
+	if ($mode eq 'where') {
+		return $c->render(json => { ok => 0, error => 'Name the moment to look at.' })
+			unless length $when;
+		$text = 'where was i ' . $when;
+	}
+	elsif ($mode eq 'drive') {
+		$when = 'today' unless length $when;
+		$text = 'how far did i drive ' . $when;
+	}
+	elsif ($mode eq 'leave') {
+		$text = 'when did i last leave home';
+	}
+	elsif ($mode eq 'nearest') {
+		$text = "what's the nearest place i've measured";
+	}
+	else {
+		return $c->render(json => { ok => 0, error => 'Name the place to measure from home.' })
+			unless length $place;
+		$text = 'how far is ' . $place . ' from home';
+	}
+	my $device = eval { &media_unlock_device($c) } || '';
+	my $r = eval { &subs::voice_travel_answer($text, { chip_id => $device }) } || {};
+	return $c->render(json => { ok => 0, error => 'I could not work that journey out.' })
+		unless $r->{'handled'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
 
 1;

@@ -155,13 +155,13 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | # | Say | App | Status | Evidence / note |
 |---|---|---|---|---|
 | 31 | "Where am I?" | Travel | Runs | Place resolver `_voice_funnel_place_here` reads `Manager::help_where(now)` and names the nearest measured place. |
-| 32 | "Where was I last Tuesday at 3pm?" | Travel | Wire | `where_when` is spoken for a travel topic but needs an absolute date; the place resolver defers a named time. |
+| 32 | "Where was I last Tuesday at 3pm?" | Travel | Runs | Travel resolver `voice_travel_answer` (`_travel_where_answer`) reads a named weekday or today/yesterday plus a clock or morning/afternoon, then `Manager::help_where(moment)`; an ambiguous day or no fix returns undef. |
 | 33 | "Where did I go today?" | Travel | Runs | Place resolver `_voice_funnel_place_day` over `continent` + `travel_collapse_places`, for today/yesterday/this or last week. |
-| 34 | "How far did I drive today?" | Travel | New | The existing helper sums `app='walk'` (`Part28:80`); the place resolver leaves distance to a later pass. |
-| 35 | "When did I last leave the house?" | Travel | New | Home plate geometry `lib/JawnOS/Domain/Plates.pm:148,332`; not in the place resolver yet. |
-| 36 | "What's the nearest place I've measured?" | Travel | New | `help_place` `Controller/manager_help.pm:486`; the resolver names the nearest place for "where am I" but has no standalone nearest query. |
+| 34 | "How far did I drive today?" | Travel | Runs | Travel resolver `_travel_drive_answer` sums `app='drive'` fixes the way `Part28:help_walk_distance_km` sums walks, paced for a vehicle (max gap/speed); today, yesterday, this/last week, this/last month. |
+| 35 | "When did I last leave the house?" | Travel | Runs | Travel resolver `_travel_leave_answer` finds the newest inside-to-outside crossing of the `home` plate (`Plates.pm` containment) in the last thirty days; no plate or no crossing returns undef. |
+| 36 | "What's the nearest place I've measured?" | Travel | Runs | Travel resolver `_travel_nearest_answer` takes the current fix from `Manager::help_where(now)` and names the closest visible home plate at any distance, with `Manager::help_distance_km`. |
 | 37 | "Which place do I visit most?" | Travel | Runs | Place resolver `_voice_funnel_place_most` counts past `stop` rows with the history resolver's visibility and private gates; a tie returns undef. |
-| 38 | "How far is the White Pine Trail from home?" | Travel | New | Two plate anchors + geodesic distance; distance is the open half of the place resolver. |
+| 38 | "How far is the White Pine Trail from home?" | Travel | Runs | Travel resolver `_travel_place_distance_answer` resolves the named plate and home (or where you are) through `Plates::plate_anchor`, then measures with `Manager::help_distance_km`; an unknown or ambiguous place returns undef. |
 | 39 | "Show me the White Pine Trail on the map." | Travel | Runs | Spoken `show_place` for the travel topic: the server resolves the measured place (`home_plate`, then tracked fixes), writes Travel's `map_view`, and opens Travel on it. |
 | 40 | "What's my home address?" | Settings | Runs | A spoken address turn answers without a model: `lookup` reads the `me`/`address` setting (falling back to the record/contact search for other words). |
 
