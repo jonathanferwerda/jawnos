@@ -1,11 +1,13 @@
-# tests-for: public/js/manager/manager.js public/js/manager/agents.js public/js/manager/coding/02_panels.js public/js/manager/keyboard.js perl/help/topics_functions.pl perl/help/topics_features.pl templates/manager.html.ep public/css/manager.css
+# tests-for: public/js/manager/manager.js public/js/manager/manager/01_assistant_conversation.js public/js/manager/agents.js public/js/manager/coding/02_panels.js public/js/manager/keyboard.js perl/help/topics_functions.pl perl/help/topics_features.pl templates/manager.html.ep public/css/manager.css
 # covers:    The floating panels - the dock's keyboard panels, the floating soft
 #            keyboard, the Guide associate, the Coding agent and the Agents list
 #            - are all sized by their edge or corner, and the size they were
 #            left at is remembered per device with their place. The dock panel
 #            restore no longer overwrites a saved width with the default. The
 #            associate stands at the page's own level, not inside the button
-#            shelf, so its z-index and alignment are its own.
+#            shelf, so its z-index and alignment are its own. An associate that
+#            was open is remembered by the browser, so a reload brings the same
+#            conversation back in the same place, like a window.
 
 use strict;
 use warnings;
@@ -18,6 +20,7 @@ use File::Slurp qw(read_file);
 
 my $root = repo_root();
 my $manager = js_source('public/js/manager/manager.js');
+my $guide = js_source('public/js/manager/manager/01_assistant_conversation.js');
 my $agents = js_source('public/js/manager/agents.js');
 my $coding = js_source('public/js/manager/coding/02_panels.js');
 my $keyboard = js_source('public/js/manager/keyboard.js');
@@ -60,6 +63,25 @@ like($template, qr{%>\n\t<div id="assistant_view"}, 'the associate follows the s
 unlike($manager_css, qr/#top_right_buttons #assistant_view/, 'the associate does not borrow the shelf for pointer events');
 like($manager_css, qr/\.assistant_view \{[^}]*text-align: left;/, 'the associate carries its own text alignment');
 like($manager, qr/var jawnos_assistant_top = 990000;/, 'the associate is raised by its own z-index, above the taskbar');
+
+# --- a reload brings the associate back like a window -----------------------
+like($manager, qr/jawnosAgentOpenRemember\('guide:' \+ \(panel\.attr\('conversation'\) \|\| 'assistant'\)\)/,
+	'showing an associate remembers it open');
+like($manager, qr/jawnosAgentOpenForget\('guide:' \+ \(panel\.attr\('conversation'\) \|\| 'assistant'\)\)/,
+	'closing it forgets it, so it stays closed');
+like($manager, qr/jawnosPanelPosSave\('guide:' \+ \(panel\.attr\('conversation'\) \|\| 'assistant'\), panel\)/,
+	'its opening place is saved with the conversation');
+like($guide, qr/function assistantRestoreConversation\b/, 'a panel the layout already ships is restored, not skipped');
+like($guide, qr/function assistantThreadReplay\b/, 'its remembered turns are fetched and replayed');
+like($guide, qr/panel\.data\('thread_loaded', 1\)/, 'a finished replay is not fetched again');
+like($guide, qr/function assistantSpawn\(source, reopened, conversation\)/,
+	'a named conversation is spawned under its own name');
+like($guide, qr/jawnosAgentOpenRemember\('guide:' \+ name\)/,
+	'opening a named conversation remembers it');
+like($agents, qr/assistantRestoreConversation\(name\)/,
+	'the reload path restores an existing associate instead of skipping it');
+like($agents, qr/var panel = \$\(\'\.assistant_view\'\)\.filter/,
+	'the existing panel is found by its conversation');
 
 # --- one resizable helper, by edge and corner -------------------------------
 like($manager, qr/function jawnosPanelResizable\(panel, keyOf\)/, 'the resizable helper exists');

@@ -136,22 +136,32 @@ function jawnosAgentOpenForget(key) {
 // the page is ready and twice after it: the window layout comes back over the
 // socket (windowRetriever) a beat or two later, and what the layout mounts must
 // win - a clone opened too early would otherwise sit beside it as a duplicate.
-// jawnosAgentsOpenPanels counts a hidden panel as present, which is right: its
-// row already brings it back, so making another would split one thread in two.
+// A guide panel the layout already ships (the taskbar's own associate) is a
+// hidden shell, not an open panel: if it was remembered open, it is the window
+// coming back, so it is restored with its thread rather than skipped.
 function jawnosAgentOpenRestore() {
 	var list = jawnosAgentOpenList();
 	if (!list.length) { return; }
 	var open = jawnosAgentsOpenPanels();
 	list.forEach(function (key) {
-		if (open[key]) { return; }
 		var bits = key.split(':');
 		var kind = bits.shift();
 		var name = bits.join(':');
 		if (!name) { return; }
 		if (kind === 'guide') {
+			var panel = $('.assistant_view').filter(function () { return ($(this).attr('conversation') || '') === name; });
+			if (panel.length) {
+				// a visible panel an earlier pass already opened is left where it is;
+				// the hidden layout shell is the one this pass has to fill and show
+				if (!panel.first().is(':visible') && typeof assistantRestoreConversation === 'function') { assistantRestoreConversation(name); }
+				open[key] = 1;
+				return;
+			}
+			if (open[key]) { return; }
 			if (typeof assistantOpenConversation === 'function') { assistantOpenConversation(name); open[key] = 1; }
 			return;
 		}
+		if (open[key]) { return; }
 		if (kind === 'coding' && typeof codingChatOpenConversation === 'function') { codingChatOpenConversation(name); open[key] = 1; }
 	});
 }

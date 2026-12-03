@@ -291,19 +291,21 @@ $(document).on('click', '#assistant', function () {
 
 // Another associate: a clone of an open one, with its own conversation name and
 // thread. Spawned panels are taken away by their close; the taskbar's own stays.
-// A reopened spawn is assistantOpenConversation materialising a named thread: it
-// is not remembered under the throwaway name this function invents (that name
-// is not a conversation a reload should open).
-function assistantSpawn(source, reopened) {
+// A reopened spawn is assistantOpenConversation materialising a named thread: the
+// name is passed in so its place is remembered under the conversation a reload
+// should open, not under a throwaway name this function invents.
+function assistantSpawn(source, reopened, conversation) {
 	source = (source && source.length) ? source : $('.assistant_view').first();
 	if (!source.length) { return $(); }
-	var name;
-	do {
-		jawnos_assistant_extra += 1;
-		name = 'assistant_' + jawnos_assistant_extra;
-	} while ($('.assistant_view[conversation="' + name + '"]').length);
+	var generated = !conversation;
+	if (generated) {
+		do {
+			jawnos_assistant_extra += 1;
+			conversation = 'assistant_' + jawnos_assistant_extra;
+		} while ($('.assistant_view').filter(function () { return ($(this).attr('conversation') || '') === conversation; }).length);
+	}
 	var clone = source.clone();
-	clone.attr('id', '').attr('conversation', name).attr('spawned', '1');
+	clone.attr('id', '').attr('conversation', conversation).attr('spawned', '1');
 	clone.data('thread', []).data('greeted', 0).data('title', '');
 	clone.removeData('topic');
 	clone.removeData('page_app');
@@ -314,14 +316,23 @@ function assistantSpawn(source, reopened) {
 	clone.find('.assistant_staged_panel').hide();
 	clone.find('.assistant_chat_log, .assistant_input_row').show();
 	clone.find('.assistant_config_menu').hide();
-	clone.find('.assistant_title').text('Guide\'s associate ' + jawnos_assistant_extra);
+	var label = 'Guide\'s associate';
+	if (generated) { label += ' ' + jawnos_assistant_extra; }
+	else {
+		// a restored assistant_N keeps its number; a named app thread just says
+		// Guide's associate until its own title arrives
+		var numbered = /^assistant_(\d+)$/.exec(conversation);
+		if (numbered) { label += ' ' + numbered[1]; }
+	}
+	clone.find('.assistant_title').text(label);
 	clone.removeAttr('drag_armed');
+	clone.removeAttr('thread_loading');
 	clone.find('.assistant_anchor').removeAttr('icon_armed').removeClass('ui-draggable ui-draggable-disabled ui-draggable-handle ui-draggable-dragging');
 	var off = (jawnos_assistant_extra % 6) * 26;
 	clone.css({ display: 'none', right: '', bottom: '', left: Math.max(6, (source.offset().left || 40) + 30 + off) + 'px', top: Math.max(6, (source.offset().top || 40) + 30 + off) + 'px' });
 	$(document.body).append(clone);
 	// the browser remembers a spawned panel, so a reload can put it back (agents.js)
-	if (!reopened && typeof jawnosAgentOpenRemember === 'function') { jawnosAgentOpenRemember('guide:' + name); }
+	if (!reopened && typeof jawnosAgentOpenRemember === 'function') { jawnosAgentOpenRemember('guide:' + conversation); }
 	assistantInitializer();
 	assistantButtonLabel(clone);
 	clone.find('.assistant_question').focus();
@@ -330,28 +341,18 @@ function assistantSpawn(source, reopened) {
 	return clone;
 }
 
-// Re-open a conversation from the agents list (or start its panel if none is
-// open): the remembered turns are fetched and replayed into the log.
-function assistantOpenConversation(name, title, question) {
-	var topic = (typeof assistantTopicFor === 'function') ? assistantTopicFor(name) : '';
-	var existing = $('.assistant_view[conversation="' + name + '"]');
-	if (existing.length) {
-		var open = assistantOpenPanel(existing.first());
-		if (topic) { open.data('topic', topic); }
-		if (question) {
-			open.find('.assistant_question').val(question);
-			if (typeof assistantAsk === 'function') { assistantAsk(open); }
-		}
-		return open;
-	}
-	var panel = assistantSpawn($('.assistant_view').first(), 1);
-	if (!panel.length) { return panel; }
-	panel.attr('conversation', name).data('title', title || '').data('greeted', 1);
-	panel.data('topic', topic);
-	panel.find('.assistant_chat_log').empty();
+// Fetch a named conversation's remembered turns and replay them into a panel.
+// A freshly spawned associate and the layout's own hidden shell (which exists
+// before the page has any thread) both come back through here.
+function assistantThreadReplay(panel, name, question) {
+	if (!panel || !panel.length || !name) { return; }
+	if (panel.attr('thread_loading') === String(name)) { return; }
+	panel.attr('thread_loading', String(name));
 	panel.data('thread', []);
-	assistantTitleShow(panel);
+	assistantLog(panel).empty();
 	$.get('/manager/agents/thread', { kind: 'guide', name: name }, function (r) {
+		panel.removeAttr('thread_loading');
+		panel.data('thread_loaded', 1);
 		var transcript = (r && r.transcript) || [];
 		panel.data('thread', transcript);
 		if (r && r.title) { panel.data('title', r.title); assistantTitleShow(panel); }
@@ -372,8 +373,49 @@ function assistantOpenConversation(name, title, question) {
 			panel.find('.assistant_question').val(question);
 			if (typeof assistantAsk === 'function') { assistantAsk(panel); }
 		}
-	});
+	}).fail(function () { panel.removeAttr('thread_loading'); });
+}
+
+// Re-open a conversation from the agents list (or start its panel if none is
+// open): the remembered turns are fetched and replayed into the log.
+function assistantOpenConversation(name, title, question) {
+	var topic = (typeof assistantTopicFor === 'function') ? assistantTopicFor(name) : '';
+	// a named conversation is one a reload should open; the generated assistant_N
+	// a bare spawn invents is not, so only this entry remembers it
+	if (name && typeof jawnosAgentOpenRemember === 'function') { jawnosAgentOpenRemember('guide:' + name); }
+	var existing = $('.assistant_view').filter(function () { return ($(this).attr('conversation') || '') === name; });
+	if (existing.length) {
+		var open = assistantOpenPanel(existing.first());
+		if (topic) { open.data('topic', topic); }
+		if (question) {
+			open.find('.assistant_question').val(question);
+			if (typeof assistantAsk === 'function') { assistantAsk(open); }
+		}
+		return open;
+	}
+	var panel = assistantSpawn($('.assistant_view').first(), 1, name);
+	if (!panel.length) { return panel; }
+	panel.data('title', title || '').data('greeted', 1);
+	panel.data('topic', topic);
+	panel.find('.assistant_chat_log').empty();
+	panel.data('thread', []);
+	assistantTitleShow(panel);
+	assistantThreadReplay(panel, name, question);
 	return panel;
+}
+
+// A reload that remembers an associate open may find the layout's own shell
+// rather than a spawned panel. Fill that shell with the conversation's turns
+// before it is shown, so the window comes back as it was left.
+function assistantRestoreConversation(name) {
+	var existing = $('.assistant_view').filter(function () { return ($(this).attr('conversation') || '') === name; });
+	if (!existing.length) { return (typeof assistantOpenConversation === 'function') ? assistantOpenConversation(name) : $(); }
+	var panel = existing.first();
+	if (!panel.data('thread_loaded') && !assistantThread(panel).length) {
+		panel.data('greeted', 1);
+		assistantThreadReplay(panel, name);
+	}
+	return assistantOpenPanel(panel);
 }
 
 // The window is armed once per panel: it drags by its header, and every panel

@@ -147,7 +147,11 @@ $(document).on('click', '.assistant_close', function() {
 	// a spawned associate was made on a whim: closing it takes it away, while the
 	// one the taskbar button owns stays put to be called back
 	if (panel.attr('spawned')) { panel.remove(); }
-	else { panel.hide(); }
+	else {
+		panel.hide();
+		// a closed panel is not one a reload should bring back
+		if (typeof jawnosAgentOpenForget === 'function') { jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'assistant')); }
+	}
 });
 
 // The configure button in the panel's navbar opens the small configuration menu
@@ -491,12 +495,11 @@ function assistantAnswerBubble(panel) {
 
 // ---- floating panels remember where they were -------------------------------
 // The Guide's associate, the Coding agents and the Agents list float over the
-// whole screen and drag by their header. A panel that has been moved keeps its
-// place in the app's window_places store - the one the windows use, so it rides
-// the debrief and comes back after a restart, not only a refresh. A panel never
-// moved has no place stored and keeps the spot its opener chooses: the
-// associate's corner, the coding panel's right/bottom default, the list's anchor
-// to its button.
+// whole screen and drag by their header. A panel's place is kept in the app's
+// window_places store - the one the windows use, so it rides the debrief and
+// comes back after a restart, not only a refresh. A panel saves it when dragged
+// or resized; the associate also saves the place it opens at, so a remembered
+// conversation returns to the same spot even if it was never moved.
 function jawnosPanelPosSave(key, panel) {
 	if (!key || !panel || !panel.length) { return; }
 	var left = parseFloat(panel.css('left')), top = parseFloat(panel.css('top'));
@@ -602,8 +605,15 @@ function assistantOpenPanel(panel) {
 			panel.css({ left: left + 'px', top: top + 'px', right: '', bottom: '' });
 		}
 		panel.css('visibility', '');
+		// save the place it opened at: a reload that remembers this conversation
+		// open puts it back here, not wherever the opener would choose today
+		if (typeof jawnosPanelPosSave == 'function') { jawnosPanelPosSave('guide:' + (panel.attr('conversation') || 'assistant'), panel); }
 	}
 	panel.css('z-index', ++jawnos_assistant_top);
+	// showing an associate is what the browser remembers: a reload brings this
+	// conversation back, wherever it was opened from (the taskbar, a window's
+	// question mark, a spawned panel). Closing it forgets it again.
+	if (typeof jawnosAgentOpenRemember === 'function') { jawnosAgentOpenRemember('guide:' + (panel.attr('conversation') || 'assistant')); }
 	jawnos_assistant_last = panel;
 	return panel;
 }
