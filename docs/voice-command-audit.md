@@ -1,6 +1,6 @@
 # Voice command audit
 
-**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4362 · **Scope:** watch, T-Deck,
+**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4369 · **Scope:** watch, T-Deck,
 Guide window, Guide associate · **Status:** inventory, refreshed against the voice funnel and the
 app-action bridge.
 
@@ -40,7 +40,7 @@ data work first. "Runs" means at least one surface can do it today.
   handles weather, person (who/contact/relationship/birthday), place (where am I / where did I go /
   most visited), note/task reads, agenda, measures, recall (appointment and people analytics),
   travel (distance, nearest place, named moment, leaving home), media (photo count, last drawing),
-  daily (world clock, friend, bill, purchase, repeat) and history/visit deterministically. The
+  daily (world clock, friend, bill, purchase, repeat, find-my-phone) and history/visit deterministically. The
   spoken brain has `find`/`stop`/`remind`, the built-tool verbs and the last-reply repeat. These
   never call an LLM.
 - **The spoken Guide brain is topic-scoped.** `voice_funnel_verbs`
@@ -232,7 +232,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | # | Say | App | Status | Evidence / note |
 |---|---|---|---|---|
 | 81 | "Show me photos from the cottage." | Gallery | Runs | Spoken `open_gallery` for gallery/media: the server resolves an album or search, writes Gallery's `apps`/`search`, and opens the window. |
-| 82 | "How many photos do I have?" | Gallery | Runs | Fast resolver `voice_media_answer` counts the visible image records behind the Gallery's tiles; the Guide window calls `GET /manager/help/media` (`mode=count`). A named album narrows it; an ambiguous album declines. No media Guide tool exists yet (`perl/gb/03_engines_and_tools.pl` is another wave-2 owner), so the typed Guide does not route here yet. |
+| 82 | "How many photos do I have?" | Gallery | Runs | Fast resolver `voice_media_answer` counts the visible image records behind the Gallery's tiles; the Guide window calls `GET /manager/help/media` (`mode=count`). A named album narrows it; an ambiguous album declines. The `media` Guide tool (`perl/gb/03_engines_and_tools.pl`) also lets the typed Guide select it. |
 | 83 | "Play some The Test Band." | Music | Runs | `play_music` is spoken; album/track queue is in `Manager::help_music_file`. |
 | 84 | "Play the next episode of <show>." | Music/Video | Runs | `voice_media_answer` reads the remembered queue (`cache_get({app=>'music',context=>'queue'})` -> `files`) and the current track from the player cache the browser writes (`lib/JawnOS/Controller/manager_ws.pm:657`, `cache_set({app=>'music',context=>'player'})`; its `file`, with `key` used only when it matches a queue file). It answers the next file, carries the ordered remainder as `play`, and the brain sends `musicToggle(play, 1)` through `Websocket::send`; the Guide window returns `play` and its associate calls `musicToggle`. A current track not in the queue, an unknown player, or the end of the queue declines rather than guessing. |
 | 85 | "Pause / resume / skip." | Music | Runs | `music`/`transport` app action -> `POST /manager/music/transport`. |
@@ -360,7 +360,7 @@ Adding 120 verbs to the Guide prompt would bloat every turn and invite wrong pic
 | `measure` | `name`, `period`, `target`, `when` (last/trend/goal/last night), `reading` | 51-60 | built (fast) |
 | `recall` | `mode` (doing/longest/time/friends/people/unseen/last_talk/most_time), `when`, `period`, `app`, `person` | 18-20, 24-29 | built (fast) |
 | `travel` | `mode` (where/drive/leave/nearest/distance), `when`, `period`, `place` | 32, 34-36, 38 | built (fast) |
-| `media` | `mode` (count/next/drawing), `query` | 82, 84, 88 | partly (count/drawing; next needs the player's position) |
+| `media` | `mode` (count/next/drawing), `query` | 82, 84, 88 | built (fast; next reads the stored player and plays the remainder) |
 | `daily` | `mode` (clock/friend/pay/purchases/repeat), `city`, `person`, `vendor`, `period` | 6, 30, 67, 70, 98 | built (fast) |
 | `money` | `mode` (spend/balance/runway/bills/pay/biggest/crypto), `vendor`, `period` | 61-70 | built (app) |
 | `stock` | `mode` (list/add/on_hand/low/moves/sell), `item` | 71-80 | built (app) |
@@ -512,10 +512,13 @@ voice layer before the model, not by adding tools.
   (map, gallery, translation, address, what-can-I-say) and the shop/till/shift/snooze actions run
   through their real routes and speak their JSON.
 - `perl scripts/run_tests.pl t/576-voice-travel.t t/577-voice-media.t t/578-voice-daily.t` - travel
-  (named moment, drive, departure, nearest, plate distance), media (count and last drawing; next
-  episode declines) and daily (world clock, friend, pay, purchases, repeat) accept several phrasings
-  and leave ambiguous shapes to the Guide.
+  (named moment, drive, departure, nearest, plate distance), media (count, last drawing, and next
+  episode from the stored player) and daily (world clock, friend, pay, purchases, repeat) accept
+  several phrasings and leave ambiguous shapes to the Guide.
+- `perl scripts/run_tests.pl t/580-voice-next-episode.t t/581-voice-phone.t t/582-voice-screen.t` -
+  the next episode reads the stored player and plays the remainder, the phone answers from its
+  `signatorial` fixes or presence, and the attached page answers "what's on my screen" without the
+  model.
 - The recall, built-tool and shop changes landed as v0.1.4353-v0.1.4355; the travel/media/daily wave
-  landed as v0.1.4358-v0.1.4362. This file is their doc sync. The three remaining gaps are now
-  closed: row 84 plays the next episode from the stored player, row 107 answers from the phone's
-  signatorial fixes with a presence fallback, and row 118 answers from the attached window.
+  landed as v0.1.4358-v0.1.4362; the three remaining gaps closed in v0.1.4367-v0.1.4369. This file is
+  their doc sync. **All 120 listed queries are now Runs or Runs/Confirm.**
