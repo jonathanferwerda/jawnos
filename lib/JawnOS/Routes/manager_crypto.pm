@@ -13,6 +13,8 @@ sub routes {
 	[8685, 'post', '/manager/crypto/proof_build', 'action_8685'],
 	[8759, 'get', '/manager/crypto/qr', 'action_8759'],
 	[8770, 'get', '/manager/crypto/rates', 'action_8770'],
+	[8780, 'get', '/manager/crypto/rate', 'action_8780'],
+	[8782, 'get', '/manager/crypto/holdings', 'action_8782'],
 	);
 }
 

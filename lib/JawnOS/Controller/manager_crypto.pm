@@ -344,4 +344,85 @@ sub action_8770 {
 	});
 }
 
+# One coin's rate in the house's reporting currency, read from the same snapshot
+# the form converts with. A coin name or code is accepted. No snapshot (or no
+# rate for that coin) is an honest answer, not a zero.
+# GET /manager/crypto/rate
+sub action_8780 {
+	my $c = shift;
+	my $base = uc($c->param('base') // '');
+	$base = &subs::crypto_report_currency() unless length $base;
+	my $asked = $c->param('coin') // '';
+	$asked =~ s/^\s+|\s+$//g;
+	my $asset;
+	if (length $asked) {
+		$asset = &subs::crypto_asset($asked);
+		unless ($asset) {
+			foreach my $a ( @{ &subs::crypto_assets() } ) {
+				next unless lc($a->{'name'} // '') eq lc($asked);
+				$asset = $a;
+				last;
+			}
+		}
+	}
+	my $r = &subs::crypto_rates_read();
+	my $snapshot = ($r->{'at'} || 0) ? 1 : 0;
+	my %out = (
+		base => $base,
+		at => $r->{'at'} || 0,
+		source => $r->{'source'} || '',
+		snapshot => $snapshot,
+	);
+	unless ($asset) {
+		$c->render(json => { %out, ok => 0, error => 'coin', coin => $asked });
+		return;
+	}
+	my $code = $asset->{'code'};
+	my $rate = &subs::crypto_rate($code, $base);
+	$c->render(json => {
+		%out,
+		ok => defined $rate ? 1 : 0,
+		coin => $code,
+		name => $asset->{'name'} || $code,
+		rate => defined $rate ? $rate + 0 : undef,
+	});
+}
+
+# What each wallet holds and what it is worth, from the same report the wallet
+# list reads. An empty list is an answer; a wallet with no rate is named without
+# inventing a market value.
+# GET /manager/crypto/holdings
+sub action_8782 {
+	my $c = shift;
+	my $wallets = &subs::crypto_wallets_report();
+	my $r = &subs::crypto_rates_read();
+	my (@rows, $total);
+	$total = 0;
+	foreach my $w ( @{$wallets} ) {
+		$total += $w->{'value'} + 0 if defined $w->{'value'};
+		push @rows, {
+			app => $w->{'app'},
+			name => $w->{'formatted_name'},
+			asset => $w->{'asset'},
+			native => $w->{'native'},
+			native_display => $w->{'native_display'},
+			rate => $w->{'rate'},
+			market => $w->{'market'},
+			book => $w->{'book'},
+			value => $w->{'value'},
+			valuation => $w->{'valuation'},
+			count => $w->{'count'},
+		};
+	}
+	$c->render(json => {
+		ok => 1,
+		base => &subs::crypto_report_currency(),
+		snapshot => ($r->{'at'} || 0) ? 1 : 0,
+		at => $r->{'at'} || 0,
+		count => scalar @rows,
+		total => $total,
+		wallets => \@rows,
+	});
+}
+
 1;

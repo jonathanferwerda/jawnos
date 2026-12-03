@@ -285,6 +285,30 @@ sub action_22561 {
 	});
 }
 
+# GET /manager/budget/biggest_expense
+# The largest single expense of a period, read from the same money ledger the
+# spend summary totals. The amount is the ledger's signed total made positive,
+# so a refund and a purchase are compared by what actually left.
+sub action_22592 {
+	my $c = shift;
+	my $period = lc($c->param('period') // 'month');
+	$period = 'month' unless $period =~ /^(?:day|week|month|year)$/;
+	my $now = $c->param('timestamp') || &subs::rightNow();
+	my ($start, $end) = &subs::father_time({ scope => $period, ts => 'this', timestamp => $now });
+	my $row = &subs::db_query("select vendor, item, abs(cast(total as real)) as amount, timestamp from warehouse where kind='money' and type='transaction' and movement='expense' and cast(timestamp as integer) >= cast(? as integer) and cast(timestamp as integer) <= cast(? as integer) order by abs(cast(total as real)) desc, cast(timestamp as integer) desc limit 1", $start, $end)->hashes->[0];
+	$c->render(json => {
+		ok => 1,
+		period => $period,
+		start => $start,
+		end => $end,
+		has => $row ? 1 : 0,
+		amount => $row ? ($row->{'amount'} || 0) + 0 : 0,
+		vendor => $row ? ($row->{'vendor'} // '') : '',
+		item => $row ? ($row->{'item'} // '') : '',
+		timestamp => $row ? ($row->{'timestamp'} || 0) + 0 : 0,
+	});
+}
+
 # GET /manager/budget/bills_due
 # The open payables at this moment. accounting_payables() already raises the
 # schedules that have come due and nets the payments against each bill, so the

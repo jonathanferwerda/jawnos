@@ -1,10 +1,12 @@
-# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl lib/JawnOS/Routes/manager_clock.pm lib/JawnOS/Routes/manager_misc6.pm lib/JawnOS/Routes/manager_transaction2.pm lib/JawnOS/Routes/manager_budget.pm lib/JawnOS/Routes/manager_budget2.pm lib/JawnOS/Routes/manager_misc.pm lib/JawnOS/Routes/manager_misc5.pm lib/JawnOS/Domain/Warehouse.pm
+# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl lib/JawnOS/Routes/manager_clock.pm lib/JawnOS/Routes/manager_misc6.pm lib/JawnOS/Routes/manager_transaction2.pm lib/JawnOS/Routes/manager_budget.pm lib/JawnOS/Routes/manager_budget2.pm lib/JawnOS/Routes/manager_crypto.pm lib/JawnOS/Routes/manager_misc.pm lib/JawnOS/Routes/manager_misc5.pm lib/JawnOS/Domain/Warehouse.pm
 # covers:    The house-side actions voice was missing: the clock's alarm and
 #           timer, the tasks list/add/tick, a recorded spend and an account
 #           balance, a bill and the runway, the warehouse shelf and an app's
 #           inventory. Every entry names a route the server dispatches, a kind
 #           and method that agree, an app-scoped help topic, a speech sub and a
-#           parameter map whose required fields are declared.
+#           parameter map whose required fields are declared. The money reads
+#           also answer the biggest expense of a period and a coin's rate and
+#           the wallets' holdings.
 
 use strict;
 use warnings;
@@ -23,7 +25,7 @@ require './perl/gb/09_voice_actions_house.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due warehouse/on_hand warehouse/stock_in warehouse/low inventory/usage);
+my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due budget/biggest_expense crypto/rate crypto/holdings warehouse/on_hand warehouse/stock_in warehouse/low inventory/usage);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the house actions file declares entries');
 
@@ -130,6 +132,20 @@ for my $p ( qw(period vendor timestamp) ) {
 }
 my $bills = entry_is('budget/bills_due', 'read', 'get', '/manager/budget/bills_due', 'budget bills_due');
 ok($bills->{'params'}->{'timestamp'}, 'budget bills_due declares the timestamp');
+my $biggest = entry_is('budget/biggest_expense', 'read', 'get', '/manager/budget/biggest_expense', 'budget biggest_expense');
+for my $p ( qw(period timestamp) ) {
+	ok($biggest->{'params'}->{$p}, 'budget biggest_expense declares ' . $p);
+}
+
+# Crypto: one coin's rate and the wallets' holdings, both app-scoped to crypto.
+my $crate = entry_is('crypto/rate', 'read', 'get', '/manager/crypto/rate', 'crypto rate');
+for my $p ( qw(coin base) ) {
+	ok($crate->{'params'}->{$p}, 'crypto rate declares ' . $p);
+}
+ok($crate->{'required'}->{'coin'}, 'crypto rate requires the coin');
+my $chold = entry_is('crypto/holdings', 'read', 'get', '/manager/crypto/holdings', 'crypto holdings');
+is_deeply([ sort keys %{ $chold->{'params'} } ], [], 'crypto holdings takes no parameter');
+ok(help::get('crypto'), 'crypto rate and holdings name the crypto help topic');
 
 # Warehouse: on hand and stock in.
 my $onhand = entry_is('warehouse/on_hand', 'read', 'get', '/manager/warehouse/on_hand', 'warehouse on_hand');
@@ -214,6 +230,28 @@ is($bills->{'speech'}->({ count => 0, total => 0, rows => [] }, {}),
 like($bills->{'speech'}->({ count => 1, total => 42.5, rows => [ { vendor => 'wal-mart', age => 12 } ] }, {}),
 	qr/One bill is due now, totalling 42\.50 for wal-mart\. The oldest is 12 days old\./,
 	'the bills due speaks the count, total, vendor and age');
+is($biggest->{'speech'}->({ period => 'month', amount => 123.45, vendor => 'wal-mart' }, {}),
+	'Your biggest expense this month was 123.45 at wal-mart.',
+	'the biggest expense names the amount, vendor and period');
+is($biggest->{'speech'}->({ period => 'year', amount => 0, has => 0 }, {}),
+	'You had no expenses this year.', 'an empty period says there was no expense');
+is($crate->{'speech'}->({ coin => 'BTC', base => 'CAD', rate => 60000, snapshot => 1 }, {}),
+	'BTC is 60000.00 CAD.', 'a coin rate speaks the coin, figure and currency');
+is($crate->{'speech'}->({ coin => 'BTC', base => 'CAD', snapshot => 0 }, {}),
+	'I do not have coin rates yet. Refresh them in Configure.',
+	'an empty snapshot is an honest answer, not a zero');
+like($crate->{'speech'}->({ coin => 'ETH', base => 'CAD', rate => undef, snapshot => 1 }, {}),
+	qr/do not have a rate for ETH/, 'a coin with no rate is named');
+is($chold->{'speech'}->({ count => 0, wallets => [] }, {}),
+	'You have no crypto wallets.', 'an empty wallet list is an honest answer');
+like($chold->{'speech'}->({ base => 'CAD', count => 1, wallets => [
+	{ asset => 'BTC', native_display => '0.5 BTC', rate => 60000, value => 30000 },
+] }, {}), qr/Your BTC wallet holds 0\.5 BTC, valued at 30000\.00 CAD/,
+	'the holdings speak the asset, the native amount and the value');
+like($chold->{'speech'}->({ base => 'CAD', count => 1, wallets => [
+	{ asset => 'BTC', native_display => '0.5 BTC', rate => undef, value => 250 },
+] }, {}), qr/no rate for it yet/,
+	'a wallet valued without a snapshot is not given a market figure');
 
 like($onhand->{'speech'}->({ item => 'milk', on_hand => { each => 12 } }, { item => 'milk' }),
 	qr/Milk: 12 each on hand/, 'on hand names the item and its units');

@@ -366,6 +366,95 @@ push @gb::app_actions, (
 			return $say;
 		},
 	},
+	{
+		app => 'budget', do => 'biggest_expense', kind => 'read',
+		method => 'get', route => '/manager/budget/biggest_expense',
+		params => {
+			period => 'day, week, month or year, the window to search, optional (month by default)',
+			timestamp => 'the moment to read it at, optional',
+		},
+		desc => 'read the largest expense of a period and who was paid',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $period = lc($d->{'period'} // $p->{'period'} // 'month');
+			my %when = (
+				day => 'today', week => 'this week',
+				month => 'this month', year => 'this year',
+			);
+			my $when = $when{$period} || 'this month';
+			my $amount = ($d->{'amount'} // 0) + 0;
+			return 'You had no expenses ' . $when . '.' unless $amount > 0;
+			my $vendor = $d->{'vendor'} // $p->{'vendor'} // '';
+			my $say = 'Your biggest expense ' . $when . ' was ' . sprintf('%.2f', $amount);
+			$say .= ' at ' . $vendor if length $vendor;
+			return $say . '.';
+		},
+	},
+
+	# ---- Crypto -----------------------------------------------------------
+	{
+		app => 'crypto', do => 'rate', kind => 'read',
+		method => 'get', route => '/manager/crypto/rate',
+		params => {
+			coin => 'the coin to read, a code or a name, e.g. BTC or Bitcoin (required)',
+			base => 'the currency to price it in, optional (the house reporting currency)',
+		},
+		required => { coin => 'the coin to read' },
+		desc => 'read one coin\'s current rate in the house currency',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $coin = $d->{'coin'} // $p->{'coin'} // '';
+			return 'I did not catch which coin.' unless length $coin;
+			return 'I do not have coin rates yet. Refresh them in Configure.'
+				unless $d->{'snapshot'};
+			return 'I do not have a rate for ' . uc($coin) . ' yet.'
+				unless defined $d->{'rate'};
+			my $say = uc($coin) . ' is ' . sprintf('%.2f', $d->{'rate'} + 0);
+			my $base = $d->{'base'} // $p->{'base'} // '';
+			$say .= ' ' . $base if length $base;
+			return $say . '.';
+		},
+	},
+	{
+		app => 'crypto', do => 'holdings', kind => 'read',
+		method => 'get', route => '/manager/crypto/holdings',
+		params => {},
+		desc => 'list the crypto wallets, what each holds and what it is worth',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $rows = (ref $d->{'wallets'} eq 'ARRAY') ? $d->{'wallets'} : [];
+			my $count = defined $d->{'count'} ? $d->{'count'} + 0 : scalar @{$rows};
+			return 'You have no crypto wallets.' unless $count;
+			my $base = $d->{'base'} // '';
+			my @bits;
+			foreach my $w ( @{$rows} ) {
+				last if @bits >= 3;
+				next unless ref $w eq 'HASH';
+				my $asset = $w->{'asset'} // '';
+				$asset = 'coin' unless length $asset;
+				my $native = $w->{'native_display'} // $w->{'native'};
+				next unless defined $native && length $native;
+				my $bit = 'your ' . $asset . ' wallet holds ' . $native;
+				if (defined $w->{'rate'} && defined $w->{'value'}) {
+					$bit .= ', valued at ' . sprintf('%.2f', $w->{'value'} + 0);
+					$bit .= ' ' . $base if length $base;
+				}
+				else {
+					$bit .= '; I have no rate for it yet';
+				}
+				push @bits, $bit;
+			}
+			return 'You have no crypto wallets.' unless @bits;
+			my $say = ucfirst(join('; ', @bits));
+			$say .= '; and ' . ($count - scalar @bits) . ' more' if $count > scalar @bits;
+			return $say . '.';
+		},
+	},
 
 	# ---- Warehouse -------------------------------------------------------
 	{

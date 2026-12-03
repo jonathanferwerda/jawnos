@@ -14,6 +14,7 @@ sub routes {
 	[22542, 'get', '/manager/budget/autocalc', 'action_22542'],
 	[22561, 'get', '/manager/budget/spend_summary', 'action_22561'],
 	[22579, 'get', '/manager/budget/bills_due', 'action_22579'],
+	[22592, 'get', '/manager/budget/biggest_expense', 'action_22592'],
 	);
 }
 

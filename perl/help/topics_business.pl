@@ -47,7 +47,7 @@ $topic{'store'} = {
 		related => [ 'budget', 'invoices_payments', 'market', 'crypto' ]
 	};
 $topic{'crypto'} = {
-		title => 'Crypto wallets and rates', category => 'functions',
+		title => 'Crypto wallets and rates', category => 'functions', app => 'crypto',
 		verified => '2026-11-15',
 		templates => [ 'templates/configure/pay_setting_list.html.ep', 'templates/configure/crypto_setting_list.html.ep', 'templates/configure/appointment_list.html.ep', 'templates/store/crypto_payment.html.ep', 'templates/store/printer/header.html.ep', 'templates/store/pay_box.html.ep', 'templates/store/list.html.ep', 'public/js/manager/configure.js', 'public/js/manager/transaction.js', 'public/js/store.js' ],
 		controls => [ 'Crypto payment' ],
