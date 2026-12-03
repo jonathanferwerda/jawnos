@@ -489,9 +489,10 @@ function helpDoAction(a, cb) {
 			if (!r || !r.staged) { cb('I could not stage that reminder.'); return; }
 			var at = new Date(parseInt(r.timestamp, 10));
 			// the server already decided, in the house zone, whether the reminder
-			// is today; the standalone alarm is only for a same-day reminder
+			// is today and the alarm's hour and minute; the screen posts that object
+			// as it is rather than read its own clock
 			var same_day = !!(r && r.same_day);
-			var alarm = { action: 'add', hour: at.getHours(), minute: at.getMinutes(), label: text };
+			var alarm = (r && r.alarm) || null;
 			var set_alarm = function () {
 				if (!same_day) {
 					cb('Reminder set: ' + text + ' at ' + at.toLocaleString() + '. The appointment will remind you then.',

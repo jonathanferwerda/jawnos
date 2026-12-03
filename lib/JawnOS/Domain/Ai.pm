@@ -1612,15 +1612,19 @@ sub voice_brain {
 		my $ahead = $delta > 60000 ? (', in ' . &Manager::guide_length_words($delta)) : '';
 		my $detail = $what . ' at ' . $clock . $ahead;
 		# The Clock app already owns the alarm; the reminder supplies its words
-		# and the time as the hour and minute that route takes. The route carries
-		# no date, so the alarm is only set for a reminder that falls later today:
-		# a later day relies on the appointment's own alarm, which fires at the
-		# right moment and keeps the correct date. The stage helper made that
-		# house-zone decision, the same field the screen reads.
-		my @lt = localtime(int(($staged->{'timestamp'} // 0) / 1000));
-		my $alarm = $staged->{'same_day'} ? {
-			action => 'add', hour => $lt[2], minute => $lt[3],
-			label => $what, app => $staged->{'app'}, enabled => 1,
+		# and the time as the hour and minute that route takes. The stage helper
+		# read that hour and minute in the house zone and handed them back, so the
+		# wrist no longer reads the worker's own clock. The route carries no date,
+		# so the alarm is only set for a reminder that falls later today: a later
+		# day relies on the appointment's own alarm, which fires at the right moment
+		# and keeps the correct date.
+		my $staged_alarm = ref $staged->{'alarm'} eq 'HASH' ? $staged->{'alarm'} : {};
+		my $alarm = ($staged->{'same_day'}
+			&& defined $staged_alarm->{'hour'} && defined $staged_alarm->{'minute'}) ? {
+			action => 'add', hour => $staged_alarm->{'hour'},
+			minute => $staged_alarm->{'minute'},
+			label => ($staged_alarm->{'label'} // $what),
+			app => $staged->{'app'}, enabled => 1,
 		} : undef;
 		my $carry = $alarm ? '' : ' The appointment will remind you then.';
 		my $confirm = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });

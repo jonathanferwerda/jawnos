@@ -55,10 +55,16 @@ local *subs::rightNow = sub { return $now };
 # a day the harness controls, so a same-day and a tomorrow reminder are both
 # testable without depending on the runner's zone.
 my $stage_day = '2027-01-15';
+my $stage_hour = 17;
+my $stage_minute = 0;
 local *subs::clock_zone_text = sub {
 	my ($ms, $zone, $format) = @_;
-	return '05:00pm' unless defined $format && $format eq '%Y-%m-%d';
-	return ($ms == $now) ? '2027-01-15' : $stage_day;
+	if (defined $format && $format eq '%Y-%m-%d') {
+		return ($ms == $now) ? '2027-01-15' : $stage_day;
+	}
+	return sprintf('%02d', $stage_hour) if defined $format && $format eq '%H';
+	return sprintf('%02d', $stage_minute) if defined $format && $format eq '%M';
+	return '05:00pm';
 };
 # the moment the stage route resolves "later today" or "tomorrow" to
 my $stage_ts = $now + 14_340_000;
@@ -90,8 +96,17 @@ local *Manager::guide_stage_appointment = sub {
 	$title = 'Dentist' unless length $title;
 	my $same_day = (&subs::clock_zone_text($stage_ts, undef, '%Y-%m-%d')
 		eq &subs::clock_zone_text(&subs::rightNow(), undef, '%Y-%m-%d')) ? 1 : 0;
+	my $alarm = {
+		action => 'add',
+		hour => 0 + &subs::clock_zone_text($stage_ts, undef, '%H'),
+		minute => 0 + &subs::clock_zone_text($stage_ts, undef, '%M'),
+		label => $title,
+		same_day => $same_day,
+		at => $stage_ts,
+		date => &subs::clock_zone_text($stage_ts, undef, '%Y-%m-%d'),
+	};
 	return { staged => 'u-new', title => $title, app => ($params->{'app'} // 'dentist'),
-		timestamp => $stage_ts, same_day => $same_day };
+		timestamp => $stage_ts, same_day => $same_day, alarm => $alarm };
 };
 local *Manager::app_action_execute = sub {
 	my ($c, $action, $opts) = @_;
@@ -138,11 +153,21 @@ sub turn {
 	});
 	is($today->{'staged'}, 'u-real', 'the real stage helper answers');
 	is($today->{'same_day'}, 1, 'the stage response carries same_day for a reminder today');
+	my $alarm = $today->{'alarm'} || {};
+	ok(ref $today->{'alarm'} eq 'HASH', 'the stage response carries the clock alarm object');
+	is($alarm->{'hour'}, 17, 'the alarm hour is the house-zone hour');
+	is($alarm->{'minute'}, 0, 'the alarm minute is the house-zone minute');
+	is($alarm->{'label'}, 'call Jordan Blake', 'the alarm label is the reminder words');
+	is($alarm->{'same_day'}, 1, 'the alarm carries the same-day verdict');
+	is($alarm->{'at'}, $now, 'the alarm carries the moment it is for');
+	is($alarm->{'date'}, '2027-01-15', 'and the house-zone date');
 	$stage_day = '2027-01-16';
 	my $later = &Manager::guide_stage_appointment(undef, {
 		app => 'reminders', type => 'start', timestamp => $stage_ts, title => 'call Jordan Blake',
 	});
 	is($later->{'same_day'}, 0, 'and carries same_day 0 for a reminder tomorrow');
+	is($later->{'alarm'}{'same_day'}, 0, 'the later-day alarm says it is not today');
+	is($later->{'alarm'}{'date'}, '2027-01-16', 'and carries the later house-zone date');
 	$stage_day = '2027-01-15';
 }
 
@@ -239,9 +264,8 @@ is($alarms[0]{'action'}{'app'}, 'clock', 'the alarm is the Clock app action');
 is($alarms[0]{'action'}{'do'}, 'alarm', 'the alarm is the declared alarm action');
 is($alarms[0]{'action'}{'params'}{'action'}, 'add', 'the alarm is added');
 is($alarms[0]{'action'}{'params'}{'label'}, 'call Jordan Blake', 'the alarm carries the reminder words');
-my @lt = localtime(int($stage_ts / 1000));
-is($alarms[0]{'action'}{'params'}{'hour'}, $lt[2], 'the alarm carries the reminder hour');
-is($alarms[0]{'action'}{'params'}{'minute'}, $lt[3], 'and its minute');
+is($alarms[0]{'action'}{'params'}{'hour'}, $stage_hour, 'the alarm carries the house-zone reminder hour');
+is($alarms[0]{'action'}{'params'}{'minute'}, $stage_minute, 'and its house-zone minute');
 like($replied[0] // '', qr/^Saved the reminder to call Jordan Blake at 5pm, in 3h 59m\.$/,
 	'and speaks the saved reminder');
 ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'the hold is gone');
@@ -304,8 +328,12 @@ $stage_day = '2027-01-15';
 my $help_js = read_file('public/js/manager/help.js');
 like($help_js, qr/var same_day = !!\(r && r\.same_day\)/,
 	'the reminder reads the server same_day field');
+like($help_js, qr/var alarm = \(r && r\.alarm\)/,
+	'and takes the alarm object the server returned');
 like($help_js, qr/if \(!same_day\)/,
 	'and posts the Clock alarm only when it is set');
+unlike($help_js, qr/at\.getHours\(\)/, 'the screen never takes the alarm hour from its own clock');
+unlike($help_js, qr/at\.getMinutes\(\)/, 'nor the alarm minute');
 unlike($help_js, qr/helpReminderSameDay/,
 	'the screen no longer recomputes the day itself');
 unlike($help_js, qr/toLocaleDateString\('en-CA', \{ timeZone/,

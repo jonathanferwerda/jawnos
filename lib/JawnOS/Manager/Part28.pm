@@ -1503,13 +1503,29 @@ sub guide_stage_appointment($c, $params) {
 	# resolved to the tree's own sign now (a start accrues negative), so the staged
 	# row shows the length the person will get
 	my $duration = &guide_duration_ms($params->{'duration'}, $type);
+	# The standalone Clock alarm a reminder sets takes an hour and a minute, not a
+	# date. Read them here, in the house zone, so the screen and the wrist post the
+	# same wall time instead of each reading its own clock. The date rides along for
+	# the record; a later day sets no standalone alarm, because that route cannot
+	# carry the date, and the appointment's own alarm rings then.
+	my $alarm_hour = &subs::clock_zone_text($timestamp, undef, '%H');
+	my $alarm_minute = &subs::clock_zone_text($timestamp, undef, '%M');
+	my $alarm = {
+		action => 'add',
+		hour => ($alarm_hour =~ /^\d+$/) ? 0 + $alarm_hour : 0,
+		minute => ($alarm_minute =~ /^\d+$/) ? 0 + $alarm_minute : 0,
+		label => ($title ne '' ? $title : $app),
+		same_day => $same_day,
+		at => $timestamp,
+		date => $day,
+	};
 	&subs::db_insert('staged_appointments', {
 		uuid => $uuid, staged_time => $now, source => ($params->{'source'} || 'guide'),
 		app => $app, type => $type, timestamp => $timestamp, title => $title,
 		notes => $notes, data => $data, duration => (defined $duration ? $duration : ''),
 		device => ($params->{'device'} || &subs::device_setter()), status => 'pending'
 	});
-	return { staged => $uuid, app => $app, type => $type, timestamp => $timestamp, title => $title, duration => $duration, same_day => $same_day };
+	return { staged => $uuid, app => $app, type => $type, timestamp => $timestamp, title => $title, duration => $duration, same_day => $same_day, alarm => $alarm };
 }
 
 sub guide_promote_staged($c, $uuid) {
