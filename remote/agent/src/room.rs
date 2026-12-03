@@ -98,6 +98,12 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// the 120 s `IDLE_TIMEOUT` rule.
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 
+/// The pre-`hello` notice a customer-initiated help session sends when its data
+/// path opens. The House viewer shows *Waiting for the customer to allow…* on
+/// it; Live and the desktop row still wait for the contract `hello`, which the
+/// agent holds until Allow. An ordinary (token/invite) session never sends it.
+pub const CONSENT_PENDING: &str = r#"{"type":"consent","state":"pending"}"#;
+
 /// How long the select loop may wait before the next room ping. A deadline
 /// already in the past yields zero, so the loop sends one ping and reschedules
 /// rather than spinning.
@@ -387,6 +393,7 @@ pub async fn run(
     let mut live: Option<Live> = None;
     let mut channel_open = false;
     let mut channel_hello_sent = false;
+    let mut consent_sent = false;
     let mut welcomed = false;
     let mut streaming: Option<LiveCapture> = None;
     let mut next_stats = Instant::now() + STATS_INTERVAL;
@@ -403,6 +410,16 @@ pub async fn run(
     };
 
     if hello.data {
+        // The data relay is this room's open data path. A help session tells the
+        // viewer it is waiting for the customer before any contract `hello`;
+        // the relay carries the notice as a text payload.
+        if help_consent_due(help_mode, consent_sent) {
+            send_data_text(&mut socket, None, CONSENT_PENDING).await?;
+            consent_sent = true;
+            eprintln!(
+                "remote-agent: told the viewer the help session is waiting for the customer to allow"
+            );
+        }
         if contract_hello_ready(help_mode, allowed, channel_hello_sent) {
             let (width, height) = screen_size();
             let contract = contract_hello(&machine_name(), width, height);
@@ -899,6 +916,15 @@ pub async fn run(
                 match event {
                     WebRtcEvent::ChannelOpen => {
                         channel_open = true;
+                        // Consent notice first: the viewer must say it is waiting
+                        // for the customer, not assume the session is live. Then
+                        // the held `hello` goes out only if Allow already came.
+                        if help_consent_due(help_mode, consent_sent) {
+                            send_consent_pending(session, &mut consent_sent).await?;
+                            eprintln!(
+                                "remote-agent: told the viewer the help session is waiting for the customer to allow"
+                            );
+                        }
                         if contract_hello_ready(help_mode, allowed, channel_hello_sent) {
                             send_channel_hello(session, &mut channel_hello_sent).await?;
                             eprintln!(
@@ -1376,6 +1402,26 @@ fn parse_object(text: &str) -> Option<Value> {
     value.is_object().then_some(value)
 }
 
+/// Whether this data path still owes the help consent notice. The notice is
+/// sent once, and only by a customer-initiated help session; the ordinary
+/// token/invite path never sends it.
+fn help_consent_due(help_mode: bool, already_sent: bool) -> bool {
+    help_mode && !already_sent
+}
+
+/// Send the pre-hello consent notice over the open WebRTC data channel once.
+/// It is not the contract `hello`: capture, input and the viewer's Live still
+/// wait for the `hello` sent after Allow.
+async fn send_consent_pending(session: &Live, sent: &mut bool) -> Result<(), String> {
+    session
+        .commands
+        .send(WebRtcCommand::SendJson(CONSENT_PENDING.as_bytes().to_vec()))
+        .await
+        .map_err(|_| "the WebRTC task stopped".to_string())?;
+    *sent = true;
+    Ok(())
+}
+
 /// Whether the contract `hello` may go out now. An ordinary room sends it as
 /// soon as its data channel opens; a customer-initiated help session holds it
 /// until the customer answers Allow, so the House viewer does not go Live (or
@@ -1472,6 +1518,21 @@ mod tests {
         );
         let future = now + Duration::from_secs(7);
         assert_eq!(keepalive_wait(future, now), Duration::from_secs(7));
+    }
+
+    #[test]
+    fn the_help_consent_notice_precedes_the_hello() {
+        // The exact pre-hello frame the House viewer accepts; it is not `hello`.
+        let value: Value = serde_json::from_str(CONSENT_PENDING).unwrap();
+        assert_eq!(value["type"], "consent");
+        assert_eq!(value["state"], "pending");
+        // A help session owes the notice once; the token/invite path never does.
+        assert!(help_consent_due(true, false));
+        assert!(!help_consent_due(true, true));
+        assert!(!help_consent_due(false, false));
+        assert!(!help_consent_due(false, true));
+        // The notice does not start the session: hello is still gated on Allow.
+        assert!(!contract_hello_ready(true, false, false));
     }
 
     #[test]

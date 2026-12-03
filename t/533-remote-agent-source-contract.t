@@ -310,7 +310,7 @@ like( $agent_room2, qr/!already_sent && \(!help_mode \|\| allowed\)/,
 	'an ordinary room sends hello at once; a help room only after Allow' );
 like(
 	$agent_room2,
-	qr/WebRtcEvent::ChannelOpen[\s\S]{0,400}?contract_hello_ready/,
+	qr/WebRtcEvent::ChannelOpen[\s\S]{0,900}?contract_hello_ready/,
 	'opening the data channel does not send hello before Allow'
 );
 like( $agent_room2, qr/holding the contract hello until the customer allows/,
@@ -325,6 +325,39 @@ like(
 	qr/AllowWindowHandle::open\(house\.as_deref\(\)\)/,
 	'the Allow window is asked with the House name from the room frame'
 );
+
+# Before Allow the help session is not silent on the new channel: it sends a
+# pre-hello consent notice so the House viewer can wait rather than guess. The
+# notice itself must never be read as the hello that starts Live.
+like( $agent_room2, qr/pub const CONSENT_PENDING/,
+	'the pre-hello consent notice is a named constant' );
+like( $agent_room2, qr/\{"type":"consent","state":"pending"\}/,
+	'it is exactly the frame the House viewer accepts' );
+like( $agent_room2, qr/fn help_consent_due/,
+	'whether the notice is owed is a named rule' );
+like( $agent_room2, qr/fn help_consent_due\(help_mode: bool, already_sent: bool\)[\s\S]{0,80}?help_mode && !already_sent/,
+	'only a help session sends it, and only once' );
+like(
+	$agent_room2,
+	qr/WebRtcEvent::ChannelOpen[\s\S]{0,400}?help_consent_due[\s\S]{0,400}?contract_hello_ready/,
+	'channel open sends consent before the held hello gate'
+);
+like( $agent_room2, qr/fn send_consent_pending/,
+	'the notice has its own data-channel sender' );
+like(
+	$agent_room2,
+	qr/if hello\.data \{[\s\S]{0,500}?help_consent_due[\s\S]{0,500}?contract_hello_ready/,
+	'the older data relay sends consent before its hello gate too'
+);
+like(
+	$agent_room2,
+	qr/help_denied = true;[\s\S]{0,700}?\{"type":"stop"\}/,
+	'Deny still sends stop before leaving'
+);
+like( $agent_room2, qr/help_cancelled = true;[\s\S]{0,700}?\{"type":"stop"\}/,
+	'Cancel/Stop still sends stop on a live data path' );
+like( $agent_room2, qr/send_data_text\(&mut socket, None, r#"\{"type":"stop"\}"#\)/,
+	'Deny on the data relay sends stop even without WebRTC' );
 
 my $agent_session2 = do {
 	open my $fh, '<', "$root/remote/agent/src/session.rs" or die "read agent session: $!\n";
@@ -373,6 +406,16 @@ my $protocol_doc = do {
 };
 like( $protocol_doc, qr{POST /v1/remote/help}, 'the wire doc names the help mint' );
 like( $protocol_doc, qr/Allow remote control/, 'and the Allow gate before capture' );
+like( $protocol_doc, qr/\{"type":"consent","state":"pending"\}/,
+	'the wire doc states the pre-hello consent notice' );
+like( $protocol_doc, qr/Waiting for the customer to allow/,
+	'and the words the House viewer shows while it waits' );
+like( $protocol_doc, qr/hello.*only after Allow|after Allow/is,
+	'the wire doc keeps the hello after Allow' );
+like( $installer_doc, qr/\{"type":"consent","state":"pending"\}/,
+	'the runbook says the app sends the consent notice when the channel opens' );
+like( $installer_doc, qr/Waiting for the customer to allow/,
+	'and names the waiting window the customer\'s helper sees' );
 
 # The waiting room is created when the House redeems the code, so the first
 # dial can answer 404. The app keeps the code window up and retries while the

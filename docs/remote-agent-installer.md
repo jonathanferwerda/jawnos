@@ -33,13 +33,15 @@ entry runs `remote-agent.exe --help`:
    uses it (falling back to the House handle) in the question.
 5. The customer sees **Allow remote control from <House name>?** with the
    literal **Allow remote control** button and **Deny**. The app answers the
-   viewer's offer and opens the data channel, but it holds the contract
-   `hello` until the customer allows: the House viewer goes **Live** and starts
-   its `test` desktop row on that `hello`, so both wait for consent. Nothing is
-   captured and no input is applied before Allow; an early `welcome` only
-   remembers what to start, and input batches are dropped. After Allow the app
-   sends the held `hello`, the viewer's `welcome` starts capture and input, and
-   the always-on-top indicator with **Stop** remains. Deny, Stop, Cancel or a
+   viewer's offer and opens the data channel, then immediately sends
+   `{"type":"consent","state":"pending"}` so the House viewer shows
+   *Waiting for the customer to allow…*. It holds the contract `hello` until
+   the customer allows: the viewer goes **Live** and starts its `test` desktop
+   row on that `hello`, so both wait for consent. Nothing is captured and no
+   input is applied before Allow; an early `welcome` only remembers what to
+   start, and input batches are dropped. After Allow the app sends the held
+   `hello`, the viewer's `welcome` starts capture and input, and the
+   always-on-top indicator with **Stop** remains. Deny, Stop, Cancel or a
    closed window sends `stop`/`bye` and exits, sharing nothing.
 6. Each launch mints a new code; there is no persistent access. If the room
    socket drops before the data channel, the agent grant is spent: the app says

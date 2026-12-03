@@ -45,6 +45,18 @@ switch as the rendezvous only.
 The agent sends `hello` first. The viewer answers `welcome` or `error`. Nothing
 else is accepted before `welcome`.
 
+A customer-initiated help session is the one exception to "`hello` first":
+when its data path opens, before the customer has answered Allow, the agent
+sends a consent notice, and `hello` follows only after Allow:
+
+```json
+{"type":"consent","state":"pending"}
+```
+
+The viewer shows *Waiting for the customer to allow…* on this notice. It is not
+a session start: no picture, input, `geometry`, `stats` or Live status may
+precede the `hello`. A token/invite session never sends `consent`.
+
 ```json
 {"type":"hello","version":1,
  "agent":{"id":"a7f3…","name":"Dorinda-PC","os":"windows","arch":"x86_64"},
@@ -239,8 +251,11 @@ Close codes: `1000` normal, `1008` auth/version/policy, `1011` internal.
   (`name`, then `subject`/`handle`). Capture and input MUST NOT start before
   Allow, and the agent MUST NOT send the contract `hello` before Allow either:
   the House viewer goes **Live** and starts its `test` desktop row on that
-  `hello`, so it waits for consent. Opening the data channel first is fine — it
-  stays responsive and carries no contract bytes. A `welcome` that arrives
+  `hello`, so it waits for consent. When the data channel (or the older data
+  relay) opens, the agent sends `{"type":"consent","state":"pending"}` and
+  holds the `hello`; the House viewer shows *Waiting for the customer to
+  allow…* until the `hello` arrives. The channel stays responsive and carries no
+  contract bytes other than that notice. A `welcome` that arrives
   first only records the requested capture configuration, and an `input` batch
   is ignored. Allow sends the held `hello`, then the viewer's `welcome` starts
   capture/input and the indicator with Stop; Deny, Stop, Cancel or a closed
@@ -409,7 +424,9 @@ unchanged; this section is how §2–§6 travel in production.
   later optimisation and MUST NOT be assumed.
 - When the channel opens the agent sends `hello` (§2) as its first logical
   message; the viewer answers `welcome`. Nothing else is accepted before
-  `welcome`.
+  `welcome`. A help session instead sends `{"type":"consent","state":"pending"}`
+  first and holds the `hello` until Allow, so the viewer's Live starts on the
+  `hello`, not on the channel opening.
 - A peer connection that has not opened its channel within 15 s is reported in
   the viewer's status line and abandoned. The viewer re-offers only on an
   explicit Start.
@@ -577,10 +594,12 @@ Content-Type: application/json
   **Allow remote control from <House name>?** with a literal **Allow remote
   control** button and **Deny**.
 - **Nothing is captured, injected or announced before Allow.** The agent opens
-  the data channel and answers signaling, but it does not send the contract
-  `hello` until the customer answers Allow. The House viewer goes Live and
-  starts its `test` desktop row only on that `hello`, so a viewer that opens
-  the channel early waits at its consent/Live boundary. A `welcome` that
+  the data channel and answers signaling, sends
+  `{"type":"consent","state":"pending"}` when it opens, and does not send the
+  contract `hello` until the customer answers Allow. The House viewer shows
+  *Waiting for the customer to allow…* on the consent notice, and goes Live and
+  starts its `test` desktop row only on the `hello`, so a viewer that opens the
+  channel early waits at its consent/Live boundary. A `welcome` that
   arrives first (only possible from a misbehaving viewer) stores the capture
   configuration (or waits to send a `--jpeg` picture); an `input` batch is
   dropped. Allow sends the held `hello`; the viewer's `welcome` then starts the
