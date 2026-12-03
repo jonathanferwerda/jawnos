@@ -43,7 +43,7 @@ Some questions are better answered without a model:
 - **Person** — `voice_funnel_person_answer` answers who someone is, their phone or email, how you know them, and their birthday. It resolves the name with `guide_resolve_target`, reads the primary line from `contact_lines`, the relationship from the person app, and the birthday from `saved_birthday_ms`; an ambiguous name returns undef so the Guide asks.
 - **Place** — `voice_funnel_place_answer` answers where you are (the nearest measured place), where you went today/yesterday/this or last week (the `continent` fixes collapsed by `travel_collapse_places`), and which place you visit most (past `stop` rows). Distance and a standalone nearest query are not built.
 - **Note / task** — `voice_funnel_note_answer` searches `notes.text`, skips tombstones and gates each app; `voice_funnel_task_answer` reads open and due-today tasks from the per-app `tasks` settings, using the Tasks app's own rule for open and due. Both run before weather and history, so "what did I note about the weather" is a note.
-- **Agenda** — `voice_funnel_agenda_answer` reads the visible appointments in a period (today, tomorrow, this week) or the next future row, groups a week by local day, and speaks each entry; hidden and private rows are skipped. It reads only the event types `start`, `stop`, `record` and `command`; media, invoice, measure and note rows are not events.
+- **Agenda** — `voice_funnel_agenda_answer` reads the visible appointments in a period (today, tomorrow, this week) or the next future row, groups a week by local day, and speaks each entry; hidden and private rows are skipped. It reads the synced `__president/agenda_types` setting, defaulting to `start`, `stop`, `record` and `command`; media, invoice, measure and note rows are not events.
 - **Find / stop** — the spoken Guide now has a `find` branch (`Manager::help_search`) and a `stop` branch (`voice_command_apply`). These were already server-side; the funnel exposes them to the wrist.
 
 The Guide window and its associate call the same answers through
@@ -159,7 +159,8 @@ summary. The registry is `@gb::app_actions` in
 - `warehouse` / `low` (read) — `GET /manager/warehouse/low`: every item the
   low-stock sweep finds.
 - `email` / `read` (read) — `GET /manager/mail/email/read_text`: one letter's
-  subject, sender and body (a sealed body is named, not read).
+  subject, sender and body, opened under the caller's session key; a keyless or
+  sealed body is named, not read.
 - `embedded` / `battery` (read) — `GET /manager/embedded/device_query`: a
   device's battery and charging state.
 - `embedded` / `ota` and `now_me` (write) — the existing firmware upload and
@@ -273,9 +274,9 @@ hour. The task, money, warehouse and inventory actions live in `09_`.
 appointment through the same held-write path as `create`, and on yes saves the
 appointment and sets the Clock alarm for its hour and minute. The alarm route
 carries no date, so the extra alarm is set only when the reminder falls today;
-the stage response carries the server's house-zone verdict, and the wrist and
-screen both read it. A later day relies on the appointment's own alarm. The
-alarm's hour and minute still come from the local clock.
+the stage response carries the full alarm object (house-zone hour, minute, date
+and same-day verdict), and the wrist and screen use it verbatim. A later day
+relies on the appointment's own alarm.
 
 ### The Guide makes media
 
@@ -410,7 +411,7 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
   `t/497-voice-system-actions.t`, `t/498-music-album-queue.t`,
   `t/499-appointment-voice-loop.t`, `t/500-guide-undo-appointment.t`,
   `t/501-voice-contact-names.t`, `t/583-birthday-app-name.t`,
-  `t/491-camera-window-voice.t`, `t/493-remote-voice.t` — matcher, scope,
+  `t/584-room-count.t`, `t/491-camera-window-voice.t`, `t/493-remote-voice.t` — matcher, scope,
   router contract, identity, weather, history/visit, person, place, note/task,
   agenda, the action gates, the held write, the reminder, the Store family,
   the low-stock sweep, moves and sale, mail read/calls/voicemail, device

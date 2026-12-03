@@ -1,6 +1,6 @@
 # Voice command audit
 
-**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4327 · **Scope:** watch, T-Deck,
+**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4334 · **Scope:** watch, T-Deck,
 Guide window, Guide associate · **Status:** inventory, refreshed against the voice funnel and the
 app-action bridge.
 
@@ -176,7 +176,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 46 | "What's due today?" | Tasks | Runs | Task resolver; "due today" is a task's renewal anchor + frequency inside today. Payables are `budget`/`bills_due`. |
 | 47 | "Mark 'take out the garbage' done." | Tasks | Runs/Confirm | `tasks`/`tick` app action. |
 | 48 | "Add 'buy milk' to my tasks." | Tasks | Runs/Confirm | `tasks`/`add` app action. |
-| 49 | "Remind me to call Brian tomorrow at nine." | Clock | Runs | `remind` stages a start appointment plus a same-day Clock alarm; the server decides the day and the next yes saves it. |
+| 49 | "Remind me to call Brian tomorrow at nine." | Clock | Runs | `remind` stages a start appointment plus a same-day Clock alarm; the stage response carries the server's full alarm object and the next yes saves it. |
 | 50 | "What did I miss?" | Notifications | Runs | `notifications`/`list` app action. |
 
 ### 6. Health and measures (51-60)
@@ -380,6 +380,7 @@ voice layer before the model, not by adding tools.
 | Remind tool and branch | `perl/gb/03_engines_and_tools.pl:139`; spoken branch `lib/JawnOS/Domain/Ai.pm:1553` |
 | Money actions | `perl/gb/09_voice_actions_house.pl:314,339`; JSON routes `/manager/budget/spend_summary` and `/manager/budget/bills_due` |
 | Agenda route | `GET /manager/help/agenda` -> `action_37709` (`lib/JawnOS/Routes/manager_help.pm:46`) |
+| Agenda types | setting `__president/agenda_types`; default `start stop record command`; both agenda queries bind it |
 | Low-stock route | `GET /manager/warehouse/low` -> `action_5503` (`lib/JawnOS/Routes/manager_misc.pm:28`) |
 | Mail read route | `GET /manager/mail/email/read_text` -> `action_31763` (`lib/JawnOS/Routes/manager_mail.pm:36`) |
 | Device routes | `GET /manager/volume` / `POST /manager/volume/set` (`action_45411`/`45412`); `device_query` (43287), `ota_uploader` (43561), `now_me` (43099), `room_count` (99711) |
@@ -424,10 +425,10 @@ voice layer before the model, not by adding tools.
 - **A place name round-trips through the app key.** "Where am I" maps `help_where`'s display name
   back to an app with `unformat_name` for the visibility gate; a name that does not round-trip leaves
   the wrist unanswered rather than naming a hidden place.
-- **A reminder's same-day alarm is decided on the server.** The stage response carries the house-zone
-  verdict, and the wrist and screen both read it. The alarm's hour and minute still come from the
-  browser's own clock, so a browser in another time zone can set the right day at the wrong wall-clock
-  time.
+- **A reminder's alarm is server-built.** The stage response carries the house-zone hour, minute, date
+  and same-day verdict, and the wrist and screen use that object verbatim. The confirmation sentence
+  still renders the time with the browser's `toLocaleString`, so another time zone can *show* a
+  different wall time than the one that will fire.
 - **A spoken sale needs one open order.** With no explicit `id`, `store`/`sell` uses the sole open
   register order; two open tabs make it refuse rather than guess, so the model should read
   `store`/`orders` first and pass the id.
@@ -437,16 +438,18 @@ voice layer before the model, not by adding tools.
 - **The low-stock sweep needs a draw.** It reports an item only when it has been drawn in the last 30
   days and reads low/urgent, matching Market; an already-empty item the house never consumes is not
   reported.
-- **Mail read uses the house vault key.** The body is decrypted with `suds_grabber` like the reader and
-  search, not a per-request key; a sealed body is named but never spoken. A manager session that can
-  reach the route can read any body sealed to the house key, exactly as the reader can. A voicemail
-  recording the gateway has kept but `Reception.pl` has not filed into an appointment is invisible
-  until the next filing pass.
+- **Mail read is gated on the caller's session key.** The body opens under `session_suds`, not the raw
+  house key; a keyless bootstrap session or an unopenable body is `sealed` and never spoken. The
+  on-screen template still calls `suds_grabber` internally, so the controller gate is what protects
+  it; passing the resolved key into the template is the follow-up. A voicemail recording the gateway
+  has kept but `Reception.pl` has not filed into an appointment is invisible until the next filing
+  pass.
 - **Crypto reads the live snapshot.** `crypto`/`rate` and `crypto`/`holdings` say "no rates yet" when
   the snapshot is empty, and an unpriced wallet says "no rate for it yet" rather than zero.
-- **The agenda is a closed event set.** It reads only `start`, `stop`, `record` and `command` rows;
-  `measure`, media, invoice and note records are not events. A custom or `usual`/`cancel` row that
-  should appear on the calendar would be silent until the set is widened.
+- **The agenda's event types are a house setting.** `__president/agenda_types` defaults to `start
+  stop record command`; an unset, empty or unusable value falls back to that default. A value made of
+  plausible typos (e.g. `starts`) replaces the default and silently hides every event, so the setting
+  is for deliberate type names only.
 - **"Turn it up" defaults to every active machine.** `sound`/`set_volume` defaults to `target => all`;
   the model must choose `self` to move only the speaker's output. A freshly booted machine may also
   answer "no battery reading" until the first levels pass fills the cache.
@@ -479,12 +482,14 @@ voice layer before the model, not by adding tools.
 - `perl scripts/agent_help.pl --schema=appointments` - no `phone` or `email` column; the fixed query
   selects `app, notes, timestamp`, and `t/490-guide-parity.t` proves the note and contact rows.
 - `perl scripts/run_tests.pl t/483-voice-funnel.t` - the person, place, note, task and agenda
-  resolvers claim their shapes; the agenda excludes media/invoice rows.
+  resolvers claim their shapes; the agenda honors `agenda_types` and excludes media/invoice rows.
 - `perl scripts/run_tests.pl t/499-appointment-voice-loop.t` - a reminder stages, holds for yes, and
-  saves with its Clock alarm.
+  saves with the server-built Clock alarm object.
 - `perl scripts/run_tests.pl t/495-voice-house-actions.t` - the spend, bills-due, low-stock, biggest-expense, crypto, moves and store actions name real routes and speak their answers.
-- `perl scripts/run_tests.pl t/496-voice-comms-actions.t` - mail read, who-called, missed calls and
-  voicemail speak fixtures and refuse sealed bodies.
+- `perl scripts/run_tests.pl t/496-voice-comms-actions.t` - mail read is gated on the session key;
+  who-called, missed calls and voicemail speak fixtures and refuse sealed bodies.
+- `perl scripts/run_tests.pl t/584-room-count.t` - the room-count route saves before Now Me, and a
+  board or bad count is refused without a push.
 - `perl scripts/run_tests.pl t/497-voice-system-actions.t` - battery, volume, OTA, Now Me and rooms
   name real routes and speak their answers.
 - `perl scripts/run_tests.pl t/583-birthday-app-name.t` - an app key and a display name both find
@@ -492,4 +497,4 @@ voice layer before the model, not by adding tools.
 - `perl scripts/run_tests.pl t/488-history-visit.t` - `find`'s `last` is the newest past-or-present
   row and `next` is the future row; the 80-row cap remains.
 - The person, place, birthday, remind, money, note/task, agenda, stock, mail, device and `find`
-  changes landed as v0.1.4295-v0.1.4327; this file is their doc sync.
+  changes landed as v0.1.4295-v0.1.4334; this file is their doc sync.
