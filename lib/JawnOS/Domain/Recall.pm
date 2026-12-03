@@ -10,7 +10,11 @@ package subs;
 # the turn instead of the watch guessing. Durations are stored in milliseconds
 # and read through abs(), exactly as voice_funnel_history_answer and
 # appointment_overlap read them; a session is one row updated in place from
-# start to stop, so summing a period does not double-count it.
+# start to stop, so a completed session is a `stop` whose duration is the
+# measured span. A row still open is a `start`, and the duration it carries is
+# the length the session was planned for, not the time it has run: the reads
+# below go through _recall_session_totals, which ignores a start's stored
+# duration and counts a running start from its timestamp to now instead.
 use strict;
 use warnings;
 use utf8;
@@ -164,12 +168,15 @@ sub _recall_longest($low, $device, $now) {
 		"select app, type, subtype, timestamp, duration, notes from appointments where app = ? order by cast(timestamp as integer) asc",
 		$app);
 	my $open = &_recall_private_open($device);
+	my @visible = grep { &_recall_row_visible($_, $device, $open) } @{$rows};
 	my @timed;
-	foreach my $row ( @{$rows} ) {
-		next unless &_recall_row_visible($row, $device, $open);
-		my $duration = &_recall_duration_ms($row);
-		next unless defined $duration && $duration > 0;
-		push @timed, { row => $row, duration => $duration, ts => 0 + $row->{'timestamp'} };
+	foreach my $part ( @{ &_recall_session_totals(\@visible, $now) } ) {
+		next unless defined $part->{'ms'} && $part->{'ms'} > 0;
+		push @timed, {
+			row => $part->{'row'},
+			duration => $part->{'ms'},
+			ts => 0 + ($part->{'row'}->{'timestamp'} // 0),
+		};
 	}
 	return undef unless @timed;
 	# Prefer the session rows; a row with no elapsed kind (a picture, a note)
@@ -235,14 +242,19 @@ sub _recall_time_spent($low, $device, $now) {
 		"select app, type, subtype, timestamp, duration, notes from appointments where app = ? and cast(timestamp as integer) >= ? and cast(timestamp as integer) < ? order by cast(timestamp as integer) asc",
 		$app, $begin, $end);
 	my $open = &_recall_private_open($device);
-	my $total = 0;
+	my @visible;
 	foreach my $row ( @{$rows} ) {
 		next unless &_recall_row_visible($row, $device, $open);
 		my $ts = $row->{'timestamp'};
 		next unless defined $ts && $ts =~ /^\d+$/;
 		next unless $ts + 0 >= $begin && $ts + 0 < $end;
-		my $duration = &_recall_duration_ms($row);
-		$total += $duration if defined $duration;
+		push @visible, $row;
+	}
+	# A running start reaches only to the period's edge, not past it.
+	my $asof = (defined $now && defined $end && $now > $end) ? $end : $now;
+	my $total = 0;
+	foreach my $part ( @{ &_recall_session_totals(\@visible, $asof) } ) {
+		$total += $part->{'ms'} if defined $part->{'ms'};
 	}
 	return undef unless $total > 0;
 	my $label = &_recall_app_name($app);
@@ -393,15 +405,21 @@ sub _recall_most_time($low, $device, $now) {
 	return undef unless @{$apps};
 	my $rows = &_recall_rows_for_apps($apps);
 	my $open = &_recall_private_open($device);
-	my %total;
+	my @visible;
 	foreach my $row ( @{$rows} ) {
 		next unless &_recall_row_visible($row, $device, $open);
 		my $ts = $row->{'timestamp'};
 		next unless defined $ts && $ts =~ /^\d+$/;
 		next unless $ts + 0 >= $begin && $ts + 0 < $end;
-		my $duration = &_recall_duration_ms($row);
-		next unless defined $duration;
-		$total{ $row->{'app'} } += $duration;
+		push @visible, $row;
+	}
+	# A running start reaches only to the period's edge, not past it.
+	my $asof = (defined $now && defined $end && $now > $end) ? $end : $now;
+	my %total;
+	foreach my $part ( @{ &_recall_session_totals(\@visible, $asof) } ) {
+		next unless defined $part->{'ms'};
+		my $app = $part->{'row'}->{'app'} // '';
+		$total{$app} += $part->{'ms'} if length $app;
 	}
 	my @ranked = sort { $total{$b} <=> $total{$a} } grep { ($total{$_} // 0) > 0 } keys %total;
 	return undef unless @ranked;
@@ -556,6 +574,47 @@ sub _recall_duration_ms($row) {
 	my $d = $row->{'duration'};
 	return undef unless defined $d && $d =~ /^\s*-?\d+(?:\.\d+)?\s*$/;
 	return abs(int($d + 0));
+}
+
+# The length each row actually contributes, with sessions read the way the log
+# stores them. A `stop`, a `record` or a plain row carries the measured span in
+# `duration`, so it counts by size. A `start` row is different: its duration is
+# the length the session was *planned* for, not the time it has run, so it is
+# never read. A start that a later stop completes is covered by that stop's
+# measured span and adds nothing; a start with no following stop is still
+# running and counts from its timestamp to `$now` (never negative). The rows are
+# walked in time order, so a start can only pair with a stop that follows it.
+sub _recall_session_totals($rows, $now) {
+	my @sorted = sort {
+		(0 + ($a->{'timestamp'} // 0)) <=> (0 + ($b->{'timestamp'} // 0))
+	} @{ ref $rows eq 'ARRAY' ? $rows : [] };
+	my %open;
+	my @out;
+	foreach my $row ( @sorted ) {
+		my $type = lc($row->{'type'} // '');
+		my $app = $row->{'app'} // '';
+		if ($type eq 'start') {
+			my $ts = $row->{'timestamp'};
+			push @{$open{$app}}, $row if defined $ts && $ts =~ /^\d+$/;
+			next;
+		}
+		if ($type eq 'stop' && @{$open{$app} || []}) {
+			# This stop is the measured end of the latest start before it, so
+			# the start's planned duration is not counted a second time.
+			pop @{$open{$app}};
+		}
+		my $ms = &_recall_duration_ms($row);
+		push @out, { row => $row, ms => $ms } if defined $ms;
+	}
+	my $asof = defined $now ? int($now + 0) : 0;
+	foreach my $app ( keys %open ) {
+		foreach my $row ( @{$open{$app}} ) {
+			my $elapsed = $asof - (0 + $row->{'timestamp'});
+			$elapsed = 0 if $elapsed < 0;
+			push @out, { row => $row, ms => int($elapsed) };
+		}
+	}
+	return \@out;
 }
 
 # A presence row: the person's own app was started, stopped or recorded, but a

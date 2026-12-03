@@ -122,7 +122,7 @@ our %DOMAIN_MODULE;
 
 	# Recall: the model-free analytics over the appointment log and the people
 	# the house knows (the fast voice path, the Guide tool and the help screen).
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Recall' for qw(voice_recall_answer voice_recall_action _recall_ask_text _recall_doing _recall_longest _recall_time_spent _recall_friends _recall_seen _recall_unseen _recall_last_talk _recall_most_time _recall_resolve_app _recall_app_stems _recall_resolve_person _recall_person_apps _recall_rows_for_apps _recall_rows _recall_app_visible _recall_private_open _recall_row_visible _recall_duration_ms _recall_presence _recall_app_name _recall_period_word _recall_period_bounds _recall_unseen_days _recall_span_words _recall_moment _recall_day_word _recall_duration_words _recall_list);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Recall' for qw(voice_recall_answer voice_recall_action _recall_ask_text _recall_doing _recall_longest _recall_time_spent _recall_friends _recall_seen _recall_unseen _recall_last_talk _recall_most_time _recall_resolve_app _recall_app_stems _recall_resolve_person _recall_person_apps _recall_rows_for_apps _recall_rows _recall_app_visible _recall_private_open _recall_row_visible _recall_duration_ms _recall_session_totals _recall_presence _recall_app_name _recall_period_word _recall_period_bounds _recall_unseen_days _recall_span_words _recall_moment _recall_day_word _recall_duration_words _recall_list);
 	# Query: the Guide's general read layer - bounded, whitelisted reads across
 	# the house's own rows (appointments, notes, people, places, measures and the
 	# evaluation's predictions) plus the briefing digest.
