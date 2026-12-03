@@ -929,6 +929,34 @@ sub action_28546 {
 	$c->render(json => { app => $song->{'app'}, uuid => $song->{'uuid'}, studio => $data, song => $song });
 }
 
+# GET /manager/studio/last_song
+#
+# The song this machine opened last, for the Guide's app-action bridge and the
+# spoken "load my last song". The Studio window already keeps the uuid in its
+# `last_song` setting when it loads a song; this reads the same setting and the
+# song row it names, without opening a window or changing the setting. No saved
+# song, or a uuid whose row is gone, is an honest zero rather than a guess.
+sub action_28547 {
+	my $c = shift;
+	my $uuid = &subs::setting_grabber({ app => 'studio', setting => 'last_song' }) || '';
+	$uuid = '' unless $uuid =~ /^[A-Za-z0-9_\-]+$/;
+	my $song = length $uuid
+		? &subs::db_select('appointments', undef, { type => 'studio', uuid => $uuid })->hashes->[0]
+		: undef;
+	unless ($song) {
+		$c->render(json => { ok => 0, error => 'There is no last song yet.' });
+		return;
+	}
+	my $name = $song->{'app'} // '';
+	$name = &subs::format_name($name) if length $name;
+	$c->render(json => {
+		ok => 1,
+		uuid => $song->{'uuid'},
+		app => ($song->{'app'} // ''),
+		name => $name,
+	});
+}
+
 # POST /manager/studio/delete
 sub action_28573 {
 	my $c = shift;

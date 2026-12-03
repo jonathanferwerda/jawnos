@@ -361,4 +361,42 @@ sub action_28081 {
 	$c->render(text => (&subs::setting_grabber({ app => 'gallery', setting => 'sort' }) // $sort));
 }
 
+# The same order write, answering JSON for the Guide's app-action bridge. A
+# page route that renders text cannot be read back as an observation, so the
+# voice_* twin exists beside it; the setting and its meaning are identical.
+# POST /manager/gallery/voice_sort
+sub action_28082 {
+	my $c = shift;
+	my $sort = lc($c->param('sort') || '');
+	$sort = ($sort eq 'asc') ? 'asc' : 'desc';
+	&subs::setting_setter({
+		app => 'gallery',
+		setting => 'sort',
+		value => $sort,
+		timestamp => $c->param('timestamp')
+	});
+	$c->render(json => {
+		ok => 1,
+		sort => (&subs::setting_grabber({ app => 'gallery', setting => 'sort' }) // $sort)
+	});
+}
+
+# The archive switch again, answering JSON for the Guide's app-action bridge.
+# POST /manager/gallery/voice_archive
+sub action_28083 {
+	my $c = shift;
+	my $status = lc($c->param('status') || '');
+	$status = ($status eq 'on') ? 'on' : 'off';
+	&subs::setting_setter({
+		app => 'gallery',
+		setting => 'archive',
+		value => $status,
+		timestamp => $c->param('timestamp')
+	});
+	$c->render(json => {
+		ok => 1,
+		archive => (&subs::setting_grabber({ app => 'gallery', setting => 'archive' }) // $status)
+	});
+}
+
 1;

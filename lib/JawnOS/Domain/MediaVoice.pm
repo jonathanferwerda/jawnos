@@ -43,6 +43,29 @@ sub voice_media_answer($text, $meta = {}) {
 	return $answer if $answer;
 	$answer = &_media_drawing_answer($low, $meta);
 	return $answer if $answer;
+	# Wave 3's media rows. A read runs through the app's declared action and
+	# answers now; a write is staged for the next "yes" by the same bridge, so
+	# the resolver never claims an action it did not perform.
+	$answer = &_media_now_playing($low, $meta);
+	return $answer if $answer;
+	$answer = &_media_queue_next($low, $meta);
+	return $answer if $answer;
+	$answer = &_media_subtitles($low, $meta);
+	return $answer if $answer;
+	$answer = &_media_normalize($low, $meta);
+	return $answer if $answer;
+	$answer = &_media_fullscreen($low, $meta);
+	return $answer if $answer;
+	$answer = &_media_output($low, $meta);
+	return $answer if $answer;
+	$answer = &_media_gallery_sort($low, $meta);
+	return $answer if $answer;
+	$answer = &_media_gallery_archive($low, $meta);
+	return $answer if $answer;
+	$answer = &_media_studio_last_song($low, $meta);
+	return $answer if $answer;
+	$answer = &_media_latency($low, $meta);
+	return $answer if $answer;
 	return undef;
 }
 
@@ -326,6 +349,249 @@ sub _media_noun($media, $count) {
 
 sub _media_number($count) {
 	return $count;
+}
+
+# ---- wave 3: the player, the rooms and the studio --------------------------
+
+# Run one declared app action through the same bridge the Guide uses. A voice
+# turn is marked so a write is held for the next utterance; a read runs now.
+sub _media_app_action($app, $do, $params, $meta) {
+	my $c = eval { &subs::controller_builder() };
+	return undef unless $c;
+	my $r = eval {
+		&Manager::app_action_execute($c, {
+			action => 'app',
+			app    => $app,
+			do     => $do,
+			params => (ref $params eq 'HASH' ? $params : {}),
+		}, {
+			voice   => 1,
+			chip_id => (defined $meta && ref $meta eq 'HASH' ? ($meta->{'chip_id'} // '') : ''),
+		});
+	};
+	return ref $r eq 'HASH' ? $r : undef;
+}
+
+# A handled read or a staged write is worth speaking; an error with no confirm
+# step is not (the house may hold no player, queue or song), so the Guide keeps
+# the turn.
+sub _media_spoken($r, $kind) {
+	return undef unless ref $r eq 'HASH';
+	my $speech = $r->{'speech'} // '';
+	return undef unless length $speech;
+	return undef unless $r->{'ok'} || $r->{'confirm'};
+	return {
+		handled => 1, kind => 'media', mode => $kind, speech => $speech,
+		($r->{'staged'} ? (staged => $r->{'staged'}) : ()),
+	};
+}
+
+# ---- 161. what's playing --------------------------------------------------
+# "What's playing right now?", "what song is this?", "what are we listening
+# to?". The answer is the player cache's own state, read through
+# GET /music/transport_state. No current track means the house holds no player,
+# so the resolver declines rather than saying "nothing" over a real question.
+sub _media_now_playing($low, $meta) {
+	return undef unless $low =~ /\bwhat(?:'s| is)\s+playing\b/
+		|| $low =~ /\bwhat\s+song\s+is\s+(?:this|that|playing)\b/
+		|| $low =~ /\bwhat(?:'s| is)\s+(?:this|that)\s+(?:song|track)\b/
+		|| $low =~ /\bwhat\s+are\s+we\s+listening\s+to\b/;
+	my $r = &_media_app_action('music', 'now_playing', {}, $meta);
+	return undef unless $r;
+	if ($r->{'ok'}) {
+		my $d = ref $r->{'data'} eq 'HASH' ? $r->{'data'} : {};
+		return undef unless length($d->{'file'} // '') || length($d->{'title'} // '');
+	}
+	return &_media_spoken($r, 'now_playing');
+}
+
+# ---- 167. what's next in the queue ----------------------------------------
+# "What's next in the queue?", "what's after this?", "what's coming up?". The
+# queue and the current row come from GET /music/remote_queue. No queue, or a
+# queue whose current row cannot be found, is a decline, never a guess.
+sub _media_queue_next($low, $meta) {
+	return undef unless $low =~ /\bwhat(?:'s| is)\s+next\s+in\s+(?:the\s+)?queue\b/
+		|| $low =~ /\bwhat(?:'s| is)\s+(?:coming\s+up|after\s+this|next)\b/
+		|| $low =~ /\bnext\s+(?:song|track)\s+in\s+(?:the\s+)?queue\b/;
+	return undef if $low =~ /\b(?:calendar|appointment|schedule|agenda)\b/;
+	my $r = &_media_app_action('music', 'queue_next', {}, $meta);
+	return undef unless $r;
+	if ($r->{'ok'}) {
+		my $d = ref $r->{'data'} eq 'HASH' ? $r->{'data'} : {};
+		my $songs = ref $d->{'songs'} eq 'ARRAY' ? $d->{'songs'} : [];
+		return undef unless @{$songs};
+		my ($at) = grep { ref $songs->[$_] eq 'HASH' && $songs->[$_]->{'current'} } 0 .. $#{$songs};
+		return undef unless defined $at;
+		return undef unless defined $songs->[$at + 1];
+	}
+	return &_media_spoken($r, 'queue_next');
+}
+
+# ---- 163. subtitles --------------------------------------------------------
+# "Turn on the subtitles", "put the captions on", "show subtitles". A question
+# ("are subtitles on?") is not a command and is left to the Guide.
+sub _media_subtitles($low, $meta) {
+	return undef unless $low =~ /\bsubtitles?\b|\bcaptions?\b/;
+	return undef if $low =~ /\b(?:are|is|do|does|were|was|why|whether)\b/ && $low !~ /\b(?:turn|put|show|switch|enable|disable|hide|stop)\b/;
+	return undef unless $low =~ /\b(?:turn|put|show|switch|enable|disable|hide|stop|get)\b/;
+	my $on = $low =~ /\b(?:off|disable|hide|stop|without|no)\b/ ? 0 : 1;
+	my $r = &_media_app_action('music', 'subtitles', { setting => 'subtitles', value => ($on ? 'showing' : 'hidden') }, $meta);
+	return &_media_spoken($r, 'subtitles');
+}
+
+# ---- 164. normalize --------------------------------------------------------
+# "Even out the loud and quiet songs", "normalise the volume", "make the quiet
+# songs louder". A question about the current setting stays with the Guide.
+sub _media_normalize($low, $meta) {
+	my $named = $low =~ /\b(?:normalis|normaliz)\w*\b/;
+	my $even = $low =~ /\b(?:loud|quiet|volume|level)\b/ && $low =~ /\b(?:even|level|match|balance|louder|consistent|similar)\b/;
+	return undef unless $named || $even;
+	return undef if $low =~ /^(?:is|are|was|were|do|does|did|why)\b/;
+	return undef if $low !~ /\b(?:turn|put|switch|enable|disable|make|even|normalis\w*|normaliz\w*|level|set|keep)\b/;
+	my $on = $low =~ /\b(?:off|disable|stop|without|leave)\b/ ? 0 : 1;
+	my $r = &_media_app_action('music', 'normalize', { setting => 'normalize', value => ($on ? 'mild' : 'off') }, $meta);
+	return &_media_spoken($r, 'normalize');
+}
+
+# ---- 168. fullscreen -------------------------------------------------------
+# "Go fullscreen", "full screen", "make the video fill the screen". Asking
+# whether the picture is fullscreen is not a command, so it declines.
+sub _media_fullscreen($low, $meta) {
+	my $full = $low =~ /\bfull\s*-?\s*screen\b/ || $low =~ /\bfill\s+the\s+screen\b/;
+	return undef unless $full;
+	return undef if $low =~ /^(?:is|are|was|were|does|do|did)\b/;
+	return undef unless $low =~ /\b(?:go|switch|make|put|enter|give|take|turn|set|exit|leave|close|stop)\b/ || $low =~ /^full\s*-?\s*screen\b/;
+	my $on = $low =~ /\b(?:exit|leave|stop|off|out\s+of)\b/ ? 0 : 1;
+	my $r = &_media_app_action('music', 'fullscreen', { value => ($on ? '1' : '0') }, $meta);
+	return &_media_spoken($r, 'fullscreen');
+}
+
+# ---- 169. the room's speakers ---------------------------------------------
+# "Play the music through the kitchen's speakers", "send the music to the
+# deck", "use the kitchen speaker". The place must resolve to exactly one
+# output the house already lists; no match, or two, is a decline.
+sub _media_output_place($low) {
+	my $place = '';
+	if ($low =~ /\b(?:through|to|on|in|into)\s+(?:the\s+|my\s+|our\s+)?([a-z0-9][a-z0-9 '\-]{0,40}?)(?:'s)?\s+(?:speakers?|sound|stereo|audio)\b/) {
+		$place = $1;
+	}
+	elsif ($low =~ /\buse\s+(?:the\s+|my\s+|our\s+)?([a-z0-9][a-z0-9 '\-]{0,40}?)(?:'s)?\s+speakers?\b/) {
+		$place = $1;
+	}
+	elsif ($low =~ /\b(?:send|play|route|pipe|stream|put)\s+(?:the\s+|this\s+|my\s+)?(?:music|sound|audio|song|track)\s+(?:to|through|on|into)\s+(?:the\s+|my\s+|our\s+)?(.+?)\s*[?.!]*$/) {
+		$place = $1;
+	}
+	$place = lc($place // '');
+	$place =~ s/\b(?:speakers?|sound|stereo|audio|system|room)\b//g;
+	$place =~ s/\s+/ /g;
+	$place =~ s/^\s+|\s+$//g;
+	return $place;
+}
+
+sub _media_output_match($place, $outputs) {
+	my $want = &_media_name_key($place);
+	return undef unless length $want;
+	my @match;
+	foreach my $out ( @{ $outputs || [] } ) {
+		next unless ref $out eq 'HASH' && length($out->{'key'} // '');
+		my $key = &_media_name_key($out->{'key'} // '');
+		my $label = &_media_name_key($out->{'label'} // '');
+		my $hit = ($key eq $want || $label eq $want
+			|| (length $label && index($label, $want) >= 0)
+			|| (length $key && index($key, $want) >= 0));
+		push @match, $out->{'key'} if $hit;
+	}
+	my %seen;
+	@match = grep { !$seen{$_}++ } @match;
+	return $match[0] if scalar @match == 1;
+	return undef;
+}
+
+sub _media_output($low, $meta) {
+	return undef unless $low =~ /\b(?:speakers?|sound|stereo|music|audio)\b/;
+	return undef unless $low =~ /\b(?:play|send|route|pipe|stream|put|use)\b/;
+	my $place = &_media_output_place($low);
+	return undef unless length $place;
+	# The list is the Music window's own Output picker, read through the same
+	# app-action bridge so the resolver names only outputs the house shows.
+	my $list = &_media_app_action('music', 'outputs', {}, $meta);
+	return undef unless $list && $list->{'ok'};
+	my $catalogue = ref $list->{'data'} eq 'HASH' ? $list->{'data'} : {};
+	return undef unless ref $catalogue->{'outputs'} eq 'ARRAY';
+	my $key = &_media_output_match($place, $catalogue->{'outputs'});
+	return undef unless defined $key && length $key;
+	my $r = &_media_app_action('music', 'output', { output => $key }, $meta);
+	return &_media_spoken($r, 'output');
+}
+
+# ---- 173. oldest photos first ---------------------------------------------
+# "Show my oldest photos first", "oldest first", "sort the gallery oldest to
+# newest". The gallery's own setting is written through POST
+# /manager/gallery/voice_sort. A question is left to the Guide.
+sub _media_gallery_sort($low, $meta) {
+	my $order = $low =~ /\boldest\b|\bearliest\b|\bascending\b|\bnewest\s+last\b/ ? 'asc'
+		: $low =~ /\bnewest\b|\blatest\b|\bdescending\b|\boldest\s+last\b/ ? 'desc'
+		: '';
+	return undef unless length $order;
+	return undef unless $low =~ /\b(?:photos?|pictures?|pics?|images?|gallery|albums?)\b/ || $low =~ /\b(?:oldest|newest)\s+first\b/;
+	return undef unless $low =~ /\b(?:show|sort|order|put|display|list)\b/ || $low =~ /\b(?:oldest|newest)\s+first\b/;
+	return undef if $low =~ /^(?:are|is|was|were|do|does|did|why|how\s+many|what|which)\b/;
+	my $r = &_media_app_action('gallery', 'sort', { sort => $order }, $meta);
+	return &_media_spoken($r, 'gallery_sort');
+}
+
+# ---- 174. the archive drive ------------------------------------------------
+# "Look for old photos on the archive drive", "include the archives", "check
+# the archive drive too". This is the gallery's archive switch, not a fetch.
+sub _media_gallery_archive($low, $meta) {
+	return undef unless $low =~ /\barchives?\b/;
+	return undef unless $low =~ /\b(?:photos?|pictures?|pics?|images?|gallery|drive)\b/ || $low =~ /\b(?:include|leave|exclude|without|check|look\s+(?:at|for|in))\s+the\s+archives?\b/;
+	return undef unless $low =~ /\b(?:look|check|include|use|show|search|find|add|exclude|leave|stop|turn)\b/;
+	return undef if $low =~ /^(?:are|is|was|were|do|does|did|why)\b/;
+	my $on = $low =~ /\b(?:without|exclude|don't|do\s+not|off|stop|hide|leave)\b/ ? 0 : 1;
+	my $r = &_media_app_action('gallery', 'archive', { status => ($on ? 'on' : 'off') }, $meta);
+	return &_media_spoken($r, 'gallery_archive');
+}
+
+# ---- 181. the last song ----------------------------------------------------
+# "Load my last song", "open the song I was working on", "bring back my last
+# song". The studio keeps the uuid in its `last_song` setting; the read route
+# names it. No saved song is a decline.
+sub _media_studio_last_song($low, $meta) {
+	return undef unless $low =~ /\b(?:last|previous)\s+(?:song|project|session)\b/
+		|| $low =~ /\bsong\s+i\s+was\s+working\s+on\b/;
+	return undef unless $low =~ /\b(?:load|open|bring\s+back|pull\s+up|get|restore|continue)\b/;
+	my $r = &_media_app_action('studio', 'last_song', {}, $meta);
+	return undef unless $r;
+	if ($r->{'ok'}) {
+		my $d = ref $r->{'data'} eq 'HASH' ? $r->{'data'} : {};
+		return undef unless length($d->{'uuid'} // '');
+	}
+	return &_media_spoken($r, 'studio_last_song');
+}
+
+# ---- 183. studio latency ---------------------------------------------------
+# "Measure the studio latency", "how much delay is there?", "check the round
+# trip". A music sync question is not this row, so it declines when the words
+# name a remote or a sync trim without naming the studio.
+sub _media_latency_backend($meta) {
+	my $backend = ref $meta eq 'HASH' ? ($meta->{'latency_backend'} // '') : '';
+	$backend = lc($backend // '');
+	return $backend if $backend =~ /^(?:alsa|pipewire|jack)$/;
+	my $status = eval { &subs::sound_status() } || {};
+	my $native = lc($status->{'backend'} // '');
+	return $native if $native =~ /^(?:alsa|pipewire|jack)$/;
+	return 'pipewire';
+}
+
+sub _media_latency($low, $meta) {
+	return undef unless $low =~ /\blatency\b|\bround\s*-?\s*trip\b/
+		|| $low =~ /\bhow\s+much\s+delay\b/;
+	return undef if $low =~ /\b(?:remote|sync|music|player)\b/ && $low !~ /\bstudio\b/;
+	return undef unless $low =~ /\b(?:measure|check|test|what(?:'s| is)|how\s+much|read)\b/;
+	my $backend = &_media_latency_backend($meta);
+	my $r = &_media_app_action('studio', 'latency', { backend => $backend }, $meta);
+	return &_media_spoken($r, 'latency');
 }
 
 1;

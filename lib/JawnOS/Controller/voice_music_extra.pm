@@ -1,10 +1,12 @@
 package Manager;
 
-# voice_music_extra: one route, added for voice's transport control. The Music
-# player's transport lives in the browser (musicTransportLocal in
-# public/js/music.js), so this action names the console command the websocket
-# router already knows and sends it to the music channel. It returns JSON so
-# the app-action bridge can speak the result.
+# voice_music_extra: the small JSON surface voice uses to drive Music. The
+# Music player's transport lives in the browser (musicTransportLocal in
+# public/js/music.js), so the transport actions name the console command the
+# websocket router already knows and send it to the music channel. The state
+# read, the queue read and the two setting writes call the same helpers the
+# Music window's own routes use, so the spoken answer is the window's answer.
+# Every action returns JSON so the app-action bridge can speak the result.
 use strict;
 use warnings;
 no warnings 'uninitialized';
@@ -20,6 +22,60 @@ sub action_99710 {
 	}
 	&Websocket::send('server', { console => &Websocket::console_command('musicTransportLocal', $action) });
 	$c->render(json => { ok => 1, action => $action });
+}
+
+# What the player is doing (GET /manager/music/transport_state).
+sub action_99720 {
+	my $c = shift;
+	$c->render(json => &music_transport_state());
+}
+
+# The current queue, around the playing row (GET /manager/music/remote_queue).
+sub action_99721 {
+	my $c = shift;
+	$c->render(json => &music_remote_queue());
+}
+
+# One playback setting (POST /manager/music/remote_setting): subtitle mode,
+# volume normalization, video or equalizer. The whitelist is the helper's.
+sub action_99722 {
+	my $c = shift;
+	my $setting = $c->param('setting') || '';
+	my $value = $c->param('value');
+	my %known = map { $_ => 1 } qw(normalize video equalizer subtitles library);
+	unless ($known{$setting}) {
+		$c->render(json => { ok => 0, error => 'That setting cannot be changed there.' });
+		return;
+	}
+	my $ok = &music_remote_setting_write($setting, $value);
+	$c->render(json => { ok => ($ok ? 1 : 0), setting => $setting });
+}
+
+# The output the player sends its sound to (POST /manager/music/remote_output).
+sub action_99723 {
+	my $c = shift;
+	my $output = $c->param('output') || '';
+	my $ok = &music_output_pick($output);
+	$c->render(json => { ok => ($ok ? 1 : 0), output => $output });
+}
+
+# The player's big picture (POST /manager/music/fullscreen): value 1 fills the
+# screen and 0 brings the picture back to its window.
+sub action_99724 {
+	my $c = shift;
+	my $value = $c->param('value');
+	$value = '1' unless defined $value && length $value;
+	my $ok = &music_transport_local('fullscreen', { value => $value });
+	$c->render(json => { ok => ($ok ? 1 : 0), action => 'fullscreen', value => $value });
+}
+
+# The speakers and rooms the player can send its sound to
+# (GET /manager/music/remote_outputs). This is the list the Music window's
+# Output picker draws; the spoken resolver matches a room's name against it
+# before it proposes one.
+sub action_99725 {
+	my $c = shift;
+	$c->render(json => &music_output_catalogue($c->param('source_signatorial') || ''));
 }
 
 1;

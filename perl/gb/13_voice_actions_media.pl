@@ -3,8 +3,215 @@ use strict;
 use warnings;
 no warnings 'once';
 
-# Wave 3 app actions: music/video transport, gallery and the studio. The wave-3
-# media task appends its declared actions here.
-push @gb::app_actions, ();
+# Wave 3 app actions: music/video transport, gallery and the studio. Same shape
+# as the entries in perl/gb/03_engines_and_tools.pl: an app whose help topic
+# names it, a "do" the model may pick, a real route that answers JSON, the exact
+# parameters that route reads, and a speech sub that reads only that JSON. A
+# write carries a confirm, because the bridge proposes it before anything runs.
+#
+# The spoken media resolver calls these actions through the same bridge, so a
+# read answers now and a write is held for the next "yes". Every route here
+# answers JSON: the gallery's sort and archive switches have voice_* JSON
+# twins beside their page routes, and the studio's last song has its own read.
+
+push @gb::app_actions, (
+
+	# ---- Music -----------------------------------------------------------
+	{
+		app => 'music', do => 'now_playing', kind => 'read',
+		method => 'get', route => '/manager/music/transport_state',
+		params => {},
+		desc => 'say what the music player is playing right now',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $title = $d->{'title'} // '';
+			if (!length $title && length($d->{'file'} // '')) {
+				$title = $d->{'file'};
+				$title =~ s{.*/}{};
+				$title =~ s/\.[^.]*\z//;
+				$title = &subs::format_name($title) if length $title;
+			}
+			return 'Nothing is playing right now.' unless length $title;
+			my $album = $d->{'album'} // '';
+			my $say = ($d->{'playing'} ? 'Playing ' : 'Paused on ') . $title;
+			$say .= ' from ' . $album if length $album;
+			return $say . '.';
+		},
+	},
+	{
+		app => 'music', do => 'queue_next', kind => 'read',
+		method => 'get', route => '/manager/music/remote_queue',
+		params => {},
+		desc => 'say what comes next in the music queue',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $songs = (ref $d->{'songs'} eq 'ARRAY') ? $d->{'songs'} : [];
+			return 'There is nothing queued.' unless @{$songs};
+			my ($at) = grep { ref $songs->[$_] eq 'HASH' && $songs->[$_]->{'current'} } 0 .. $#{$songs};
+			return 'I cannot tell which track is playing.' unless defined $at;
+			my $next = $songs->[$at + 1];
+			return 'Nothing is queued after this track.' unless ref $next eq 'HASH';
+			my $title = $next->{'title'} // '';
+			$title = $next->{'file'} // '' unless length $title;
+			return 'Nothing is queued after this track.' unless length $title;
+			my $artist = $next->{'artist'} // '';
+			my $say = 'Next in the queue is ' . $title;
+			$say .= ' by ' . $artist if length $artist;
+			return $say . '.';
+		},
+	},
+	{
+		app => 'music', do => 'subtitles', kind => 'write',
+		method => 'post', route => '/manager/music/remote_setting',
+		params => {
+			setting => 'subtitles (the playback setting to write)',
+			value => 'showing to show subtitles, hidden to hide them',
+		},
+		required => { setting => 'the setting to change', value => 'whether the subtitles show or hide' },
+		confirm => 'I can change the subtitles. Confirm it and I will.',
+		desc => 'turn the film subtitles on or off',
+		speech => sub {
+			my ($d, $p) = @_;
+			$p = (ref $p eq 'HASH') ? $p : {};
+			return (($p->{'value'} // '') eq 'showing')
+				? 'The subtitles are on.'
+				: 'The subtitles are off.';
+		},
+	},
+	{
+		app => 'music', do => 'normalize', kind => 'write',
+		method => 'post', route => '/manager/music/remote_setting',
+		params => {
+			setting => 'normalize (the playback setting to write)',
+			value => 'mild evens out quiet and loud tracks, off leaves them alone',
+		},
+		required => { setting => 'the setting to change', value => 'off, or a level such as mild' },
+		confirm => 'I can change the volume normalization. Confirm it and I will.',
+		desc => 'make quiet and loud tracks play at a similar level',
+		speech => sub {
+			my ($d, $p) = @_;
+			$p = (ref $p eq 'HASH') ? $p : {};
+			return (($p->{'value'} // '') ne 'off')
+				? 'I even out the loud and quiet songs now.'
+				: 'The tracks play at their own level again.';
+		},
+	},
+	{
+		app => 'music', do => 'fullscreen', kind => 'write',
+		method => 'post', route => '/manager/music/fullscreen',
+		params => { value => '1 to fill the screen, 0 to come back to the window' },
+		required => { value => 'whether fullscreen goes on or off' },
+		confirm => 'I can change the picture to fullscreen. Confirm it and I will.',
+		desc => 'fill the screen with the picture, or bring it back to its window',
+		speech => sub {
+			my ($d, $p) = @_;
+			$p = (ref $p eq 'HASH') ? $p : {};
+			return (($p->{'value'} // '') =~ /^(?:1|on|true)$/i)
+				? 'The picture fills the screen.'
+				: 'The picture is back in its window.';
+		},
+	},
+	{
+		app => 'music', do => 'output', kind => 'write',
+		method => 'post', route => '/manager/music/remote_output',
+		params => { output => 'the output key the Music output list names (a room, the server, or me)' },
+		required => { output => 'the speaker or room to play through' },
+		confirm => 'I can send the music to that speaker. Confirm it and I will.',
+		desc => 'play the music through a chosen speaker or room',
+		speech => sub {
+			my ($d, $p) = @_;
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $output = $p->{'output'} // '';
+			return length $output
+				? 'The music plays through ' . $output . ' now.'
+				: 'The music plays through the chosen output.';
+		},
+	},
+
+	# ---- Gallery ---------------------------------------------------------
+	{
+		app => 'gallery', do => 'sort', kind => 'write',
+		method => 'post', route => '/manager/gallery/voice_sort',
+		params => { sort => 'asc for oldest first, desc for newest first, timestamp optional' },
+		required => { sort => 'whether the photos are oldest or newest first' },
+		confirm => 'I can change the gallery order. Confirm it and I will.',
+		desc => 'show the gallery oldest first or newest first',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $sort = $d->{'sort'} // $p->{'sort'} // '';
+			return 'The gallery shows the oldest photos first.' if $sort eq 'asc';
+			return 'The gallery shows the newest photos first.';
+		},
+	},
+	{
+		app => 'gallery', do => 'archive', kind => 'write',
+		method => 'post', route => '/manager/gallery/voice_archive',
+		params => { status => 'on to look on the archive drive, off to leave it out, timestamp optional' },
+		required => { status => 'whether the archive drive is included' },
+		confirm => 'I can change whether the gallery looks on the archive drive. Confirm it and I will.',
+		desc => 'include the archive drive when a photo is not on this machine',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $status = $d->{'archive'} // $p->{'status'} // '';
+			return (($status // '') eq 'off')
+				? 'The gallery leaves the archive drive out.'
+				: 'The gallery looks on the archive drive too.';
+		},
+	},
+
+	# ---- Studio ----------------------------------------------------------
+	{
+		app => 'studio', do => 'last_song', kind => 'read',
+		method => 'get', route => '/manager/studio/last_song',
+		params => {},
+		desc => 'name the studio song that was open last',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $name = $d->{'name'} // '';
+			$name = $d->{'app'} // '' unless length $name;
+			return 'There is no last song yet.' unless length $name;
+			return 'Your last song is ' . $name . '.';
+		},
+	},
+	{
+		app => 'studio', do => 'latency', kind => 'write',
+		method => 'post', route => '/manager/studio/latency',
+		params => { backend => 'the audio backend to measure: alsa, pipewire or jack' },
+		required => { backend => 'the audio backend to measure' },
+		confirm => 'I can measure the studio latency. Confirm it and I will.',
+		desc => 'measure the studio round-trip latency on the audio engine',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			return 'The studio could not measure its latency.' unless $d->{'ok'};
+			my $ms = $d->{'ms'};
+			return 'The studio measured its latency.'
+				unless defined $ms && $ms =~ /^\d+(?:\.\d+)?$/;
+			my $backend = $d->{'backend'} // '';
+			my $say = 'The studio latency is ' . sprintf('%.1f', $ms) . ' milliseconds';
+			$say .= ' on ' . $backend if length $backend;
+			my $device = $d->{'device'} // '';
+			$say .= ' (' . $device . ')' if length $device;
+			return $say . '.';
+		},
+	},
+	{
+		app => 'music', do => 'outputs', kind => 'read',
+		method => 'get', route => '/manager/music/remote_outputs',
+		params => {},
+		desc => 'list the speakers and rooms the music can play through',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $outputs = (ref $d->{'outputs'} eq 'ARRAY') ? $d->{'outputs'} : [];
+			return 'There is nowhere to send the music yet.' unless @{$outputs};
+			my @on = map { $_->{'label'} // $_->{'key'} } grep { ref $_ eq 'HASH' } @{$outputs};
+			return 'The music can play through ' . join(', ', @on) . '.';
+		},
+	},
+
+);
 
 1;

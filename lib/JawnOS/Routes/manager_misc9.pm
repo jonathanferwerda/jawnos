@@ -19,6 +19,7 @@ sub routes {
 	[28458, 'post', '/manager/studio/input/node', 'action_28458'],
 	[28480, 'post', '/manager/studio/save', 'action_28480'],
 	[28546, 'get', '/manager/studio/load', 'action_28546'],
+	[28547, 'get', '/manager/studio/last_song', 'action_28547'],
 	[28573, 'post', '/manager/studio/delete', 'action_28573'],
 	[29083, 'get', '/manager/twirl', 'action_29083'],
 	[30779, 'get', '/manager/ide', 'action_30779'],
