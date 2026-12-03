@@ -1,0 +1,40 @@
+<% no warnings 'uninitialized'; %>
+<% if (scalar @{$errors || []}) { %>
+	<div class="budget_watch_error" style="color:#a33;">
+		<% foreach my $e ( @{$errors} ) { %><div><%= $e->{'machine'} %>: <%= $e->{'error'} %></div><% } %>
+	</div>
+<% } %>
+<% if (!scalar @{$files || []}) { %>
+	<div class="budget_watch_empty"><%= &subs::ui('No new recordings were found in the watched folders.') %></div>
+<% } else { %>
+	<% my $count = scalar @{$files}; %>
+	<div class="budget_watch_count"><%= $count %> <%= &subs::ui($count == 1 ? 'recording' : 'recordings') %></div>
+	<table class="budget_watch_table" style="width:100%;border:groove;border-collapse:collapse;margin-top:6px;">
+		<thead style="text-align:left;">
+			<th><%= &subs::ui('Machine') %></th>
+			<th><%= &subs::ui('Folder') %></th>
+			<th><%= &subs::ui('Recording') %></th>
+			<th><%= &subs::ui('Size') %></th>
+			<th><%= &subs::ui('Date') %></th>
+			<th></th>
+		</thead>
+		<tbody>
+			<% foreach my $f ( @{$files} ) { %>
+				<tr class="budget_watch_file"
+					machine="<%= $f->{'machine'} %>"
+					machine_uuid="<%= $f->{'machine_uuid'} %>"
+					root_id="<%= $f->{'root_id'} %>"
+					name="<%= $f->{'name'} %>"
+					size="<%= $f->{'size'} %>"
+					mtime="<%= $f->{'mtime'} %>">
+					<td><%= $f->{'machine_label'} %></td>
+					<td><%= $f->{'folder'} %></td>
+					<td style="word-break:break-all;"><%= $f->{'name'} %></td>
+					<td><%= sprintf('%.1f MB', ($f->{'size'} || 0) / 1048576) %></td>
+					<td><span class="time" timestamp="<%= $f->{'mtime'} %>"></span></td>
+					<td><button class="budget_watch_import" hint="<%= &subs::ui('Import this recording') %>"><%= &subs::ui('Import') %></button></td>
+				</tr>
+			<% } %>
+		</tbody>
+	</table>
+<% } %>

@@ -494,6 +494,238 @@ sub bank_video_read {
 	return ($lines, $balance, ($undated ? "$undated row(s) had no readable date and were left out." : undef), $statement_end);
 }
 
+# --- Watch folders ----------------------------------------------------------
+# The places a bank recording may land without being uploaded. The list is one
+# house setting so every machine watches the same names; each machine resolves
+# the name to the folders it actually has, so a desktop never looks for an
+# Android -sdcard path and a phone never looks for a laptop's home.
+sub budget_watch_folders {
+	my $raw = eval { &subs::setting_grabber({ app => 'budget', setting => 'reconcile_watch', device => 'all' }) };
+	my $stored = eval { decode_json $raw || '[]' } || [];
+	$stored = [] unless ref $stored eq 'ARRAY';
+	my %by_id = map { ($_->{'id'} || '') => $_ } grep { ref $_ eq 'HASH' } @{$stored};
+	my @folders = (
+		{ id => 'downloads', kind => 'downloads', label => &subs::ui('Downloads'), enabled => 1 },
+		{ id => 'screen_recordings', kind => 'screen_recordings', label => &subs::ui('Camera / screen recordings'), enabled => 1 },
+	);
+	foreach my $f ( @folders ) {
+		my $s = $by_id{ $f->{'id'} };
+		$f->{'enabled'} = ($s && exists $s->{'enabled'}) ? ($s->{'enabled'} ? 1 : 0) : 1;
+	}
+	return \@folders;
+}
+
+sub budget_watch_save {
+	my ($folders) = @_;
+	my @out;
+	foreach my $f ( @{$folders || []} ) {
+		next unless ref $f eq 'HASH' && defined $f->{'id'} && length $f->{'id'};
+		push @out, { id => $f->{'id'}, enabled => ($f->{'enabled'} ? 1 : 0) };
+	}
+	&subs::setting_setter({ app => 'budget', setting => 'reconcile_watch', device => 'all', source => 'panel', value => encode_json(\@out) });
+	return \@out;
+}
+
+sub budget_watch_kinds {
+	my ($folders) = @_;
+	$folders ||= &budget_watch_folders();
+	return [ map { $_->{'kind'} } grep { ref $_ eq 'HASH' && $_->{'enabled'} && $_->{'kind'} } @{$folders} ];
+}
+
+# The roots a kind means on this machine. `platform` exists for the tests: a
+# desktop scan must never look at an Android path, and a phone must not scan a
+# laptop's home. The dedicated screen-recording folder takes any video; the
+# shared Camera and Downloads folders only take a name that says it is one.
+sub budget_watch_roots {
+	my ($kind,$platform) = @_;
+	$platform = &subs::folder_host_is_android() ? 'android' : 'desktop' unless defined $platform && length $platform;
+	my $home = &subs::home('~');
+	my @roots;
+	if (($kind || '') eq 'downloads') {
+		push @roots, { id => 'download_android', label => &subs::ui('Downloads'), path => '/sdcard/Download' } if $platform eq 'android';
+		push @roots, { id => 'downloads_home', label => &subs::ui('Downloads'), path => $home . '/Downloads' };
+	}
+	elsif (($kind || '') eq 'screen_recordings') {
+		if ($platform eq 'android') {
+			push @roots, { id => 'dcim_screen', label => &subs::ui('Screen recordings'), path => '/sdcard/DCIM/Screen recordings' };
+			push @roots, { id => 'dcim_camera', label => &subs::ui('Camera'), path => '/sdcard/DCIM/Camera' };
+			push @roots, { id => 'movies_screen', label => &subs::ui('Screen recordings'), path => '/sdcard/Movies/Screen recordings' };
+			push @roots, { id => 'recordings', label => &subs::ui('Recordings'), path => '/sdcard/Recordings' };
+		}
+		# the Camera / screen recordings place is the phone's; a desktop has no
+		# such folder, and a copied recording lands in Downloads instead
+	}
+	return \@roots;
+}
+
+sub budget_watch_video_file {
+	my ($name,$root) = @_;
+	return 0 unless defined $name && $name =~ /\.(?:mp4|m4v|mov|webm|mkv|avi|3gp|3g2|ts)$/i;
+	my $path = lc(($root && $root->{'path'}) || '');
+	my $label = lc(($root && $root->{'label'}) || '');
+	return 1 if $path =~ /screen[ _-]?recordings?/i || $label =~ /screen recordings?/i;
+	return $name =~ /screen[ _-]?record|screenrecord|recording/i ? 1 : 0;
+}
+
+sub budget_watch_video_key {
+	my ($machine,$root_id,$name,$size,$mtime) = @_;
+	return join '|', ($machine // ''), ($root_id // ''), ($name // ''), ($size // 0), ($mtime // 0);
+}
+
+# A key for a file already imported (or not a bill), so the next scan does not
+# offer it again. The list is house-wide and bounded; it is a filter, not a
+# history.
+sub budget_watch_seen_keys {
+	my $raw = eval { &subs::setting_grabber({ app => 'budget', setting => 'reconcile_watch_seen', device => 'all' }) };
+	my $list = eval { decode_json $raw || '[]' } || [];
+	$list = [] unless ref $list eq 'ARRAY';
+	return { map { $_ => 1 } grep { defined $_ && !ref $_ && length $_ } @{$list} };
+}
+
+sub budget_watch_seen_add {
+	my @keys = grep { defined $_ && !ref $_ && length $_ } @_;
+	return 0 unless scalar @keys;
+	my $raw = eval { &subs::setting_grabber({ app => 'budget', setting => 'reconcile_watch_seen', device => 'all' }) };
+	my $list = eval { decode_json $raw || '[]' } || [];
+	$list = [] unless ref $list eq 'ARRAY';
+	my %have = map { $_ => 1 } @{$list};
+	my $changed = 0;
+	foreach my $k ( @keys ) {
+		next if $have{$k}++;
+		push @{$list}, $k;
+		$changed++;
+	}
+	splice @{$list}, 0, scalar(@{$list}) - 500 if scalar @{$list} > 500;
+	&subs::setting_setter({ app => 'budget', setting => 'reconcile_watch_seen', device => 'all', value => encode_json($list) }) if $changed;
+	return $changed;
+}
+
+# The files under one set of roots, newest first. No content is read: a scan is
+# a stat per candidate, so the press is cheap even when a folder holds a lot.
+sub budget_watch_scan_roots {
+	my ($machine,$roots,$seen) = @_;
+	$seen ||= &budget_watch_seen_keys();
+	my (@files,%seen_path);
+	foreach my $root ( @{$roots || []} ) {
+		next unless ref $root eq 'HASH' && defined $root->{'path'} && length $root->{'path'} && -d $root->{'path'};
+		opendir(my $dh, $root->{'path'}) or next;
+		my @names = grep { !/^\./ } readdir($dh);
+		closedir $dh;
+		my @found;
+		foreach my $name ( @names ) {
+			next unless &budget_watch_video_file($name,$root);
+			my $path = $root->{'path'} . '/' . $name;
+			next if $seen_path{$path}++;
+			# a link in a watched folder is not a recording this house made
+			next if -l $path;
+			my @st = stat($path);
+			next unless @st && -f _;
+			next if $st[7] > 300 * 1024 * 1024;
+			my $key = &budget_watch_video_key($machine,$root->{'id'},$name,$st[7],$st[9]);
+			next if $seen->{$key};
+			push @found, {
+				machine => $machine, root_id => $root->{'id'}, folder => $root->{'label'},
+				name => $name, size => $st[7], mtime => $st[9] * 1000, key => $key
+			};
+		}
+		@found = sort { $b->{'mtime'} <=> $a->{'mtime'} } @found;
+		splice @found, 20 if scalar @found > 20;
+		push @files, @found;
+	}
+	@files = sort { $b->{'mtime'} <=> $a->{'mtime'} } @files;
+	splice @files, 40 if scalar @files > 40;
+	return \@files;
+}
+
+sub budget_watch_scan_local {
+	my ($machine,$platform,$folders) = @_;
+	$folders ||= &budget_watch_folders();
+	my %done;
+	my @roots;
+	foreach my $kind ( @{ &budget_watch_kinds($folders) } ) {
+		next if $done{$kind}++;
+		push @roots, @{ &budget_watch_roots($kind,$platform) };
+	}
+	return &budget_watch_scan_roots($machine,\@roots);
+}
+
+# One file named by a scan, never a path from the browser. The root id chooses
+# the folder; the name may not climb out of it.
+sub budget_watch_path {
+	my ($root_id,$file,$roots) = @_;
+	return undef unless defined $root_id && length $root_id;
+	return undef unless defined $file && length $file;
+	return undef if $file =~ m{/|\\|\.\.};
+	return undef if $file =~ /[\x00-\x1f]/;
+	return undef unless $file =~ /\.(?:mp4|m4v|mov|webm|mkv|avi|3gp|3g2|ts)$/i;
+	unless ($roots) {
+		my %done;
+		$roots = [];
+		foreach my $kind (qw(downloads screen_recordings)) {
+			next if $done{$kind}++;
+			push @{$roots}, @{ &budget_watch_roots($kind) };
+		}
+	}
+	foreach my $root ( @{$roots} ) {
+		next unless ref $root eq 'HASH' && ($root->{'id'} || '') eq $root_id;
+		my $path = $root->{'path'} . '/' . $file;
+		next unless -f $path;
+		next unless &subs::path_is_within($path,$root->{'path'});
+		return $path;
+	}
+	return undef;
+}
+
+sub budget_watch_read {
+	my ($root_id,$file) = @_;
+	my $path = &budget_watch_path($root_id,$file);
+	return undef unless $path;
+	return read_file($path);
+}
+
+# Every machine's scan, plus this machine's own. The peer route answers only
+# for itself (its `remoted` flag), so this fan-out is the one place a House
+# scan happens. A peer that does not answer is named, not silently omitted.
+sub budget_watch_scan_house {
+	my ($machine,$platform) = @_;
+	my $self = (defined $machine && length $machine) ? $machine : &subs::signatorial_designer();
+	my @files = @{ &budget_watch_scan_local($self,$platform) };
+	foreach my $f ( @files ) {
+		$f->{'machine_uuid'} = 'self';
+		$f->{'machine_label'} = &subs::machine_name() unless defined $f->{'machine_label'} && length $f->{'machine_label'};
+		$f->{'key'} = &budget_watch_video_key($f->{'machine'}, $f->{'root_id'}, $f->{'name'}, $f->{'size'}, int(($f->{'mtime'} || 0) / 1000));
+	}
+	my @errors;
+	my $kinds = join ',', @{ &budget_watch_kinds() };
+	my $peers = eval { &subs::remote_machine_lister({ self => 'no' }) } || [];
+	foreach my $rm ( @{$peers} ) {
+		next unless ($rm->{'connection'} || '') eq 'active' && defined $rm->{'uuid'} && length $rm->{'uuid'};
+		next if ($rm->{'device'} || '') eq 'controller';
+		my $body = eval { &subs::relay_headless({ path => '/manager/budget/watch/scan', method => 'post', params => { local => 'yes', kinds => $kinds }, remote_uuid => $rm->{'uuid'} }) };
+		my $peer = eval { decode_json $body } || {};
+		unless (ref $peer eq 'HASH' && ref $peer->{'files'} eq 'ARRAY') {
+			my $label = $rm->{'hostname'} || $rm->{'fqdn'} || $rm->{'uuid'};
+			push @errors, { machine => $label, error => &subs::ui('That machine did not answer the scan.') };
+			next;
+		}
+		foreach my $f ( @{$peer->{'files'}} ) {
+			next unless ref $f eq 'HASH';
+			$f->{'machine'} = $rm->{'signatorial'} || $f->{'machine'} || '';
+			$f->{'machine_uuid'} = $rm->{'uuid'};
+			$f->{'machine_label'} = $rm->{'hostname'} || $rm->{'fqdn'} || $rm->{'uuid'};
+			$f->{'key'} = &budget_watch_video_key($f->{'machine'}, $f->{'root_id'}, $f->{'name'}, $f->{'size'}, int(($f->{'mtime'} || 0) / 1000));
+			push @files, $f;
+		}
+	}
+	# the peer's own seen list may not have synced yet; this machine's copy is
+	# the one the import just wrote
+	my $seen = &budget_watch_seen_keys();
+	@files = grep { !$seen->{ $_->{'key'} || '' } } @files;
+	@files = sort { $b->{'mtime'} <=> $a->{'mtime'} } @files;
+	splice @files, 60 if scalar @files > 60;
+	return { files => \@files, errors => \@errors };
+}
+
 # The money the ledger already holds for the account at the statement's end:
 # its last inventory anchor plus every transaction after it. Purchase rows are
 # breakdowns, not moves, so only type='transaction' is read.

@@ -592,6 +592,20 @@
 				<button id="budget_reconcile_import"><%= &subs::ui('Import') %></button>
 			</span>
 			<div style="opacity:.7;margin-top:4px;max-width:75%;"><%= &subs::ui('A statement is a CSV, QIF or OFX file. A screen recording of the bank\'s own Spend Activity list is read by the Vision model; keep the recording to that list. A long recording is sampled.') %></div>
+			<div id="budget_watch">
+				<h3><%= &subs::ui('Watch folders') %></h3>
+				<span>
+					<% foreach my $w ( @{$watch_folders || []} ) { %>
+						<label style="margin-right:12px;"><input type="checkbox" class="budget_watch_toggle" data-id="<%= $w->{'id'} %>" <% if ($w->{'enabled'}) { %>checked<% } %> hint="<%= &subs::ui('Watch this folder') %>"> <%= $w->{'label'} %></label>
+					<% } %>
+				</span>
+				<button id="budget_watch_scan"><%= &subs::ui('Scan watch folders') %></button>
+				<button id="budget_watch_forget" hint="<%= &subs::ui('Clear the list of recordings already imported') %>"><%= &subs::ui('Show imported recordings again') %></button>
+				<div style="opacity:.7;margin-top:4px;"><%= &subs::ui('Choose the account above, then import a found recording.') %></div>
+				<div id="budget_watch_message"></div>
+				<div id="budget_watch_results"></div>
+			</div>
+			<div style="margin:10px 0;border-top:1px solid rgba(0,0,0,.15);"></div>
 			<div id="budget_reconcile_message"></div>
 			<div id="budget_reconcile_area"></div>
 		</div>

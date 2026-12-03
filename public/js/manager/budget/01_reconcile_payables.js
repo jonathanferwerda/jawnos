@@ -72,6 +72,97 @@ $(document).on('click', '#budget_reconcile_import', function() {
 	});
 });
 
+// --- Watch folders ---------------------------------------------------------
+// The scan waits for the press; a found recording is imported with its own
+// press, so a page open never spends a model call.
+$(document).on('change', '.budget_watch_toggle', function() {
+	var box = $(this);
+	$.ajax({
+		url: '/manager/budget/watch/toggle',
+		type: 'POST',
+		data: { id: box.attr('data-id'), enabled: box.is(':checked') ? 1 : 0 },
+		success: function(response) {
+			if (response && response.error) { $('#budget_watch_message').text(response.error); }
+		}
+	});
+});
+
+$(document).on('click', '#budget_watch_scan', function() {
+	var button = $(this);
+	var message = $('#budget_watch_message');
+	message.text(jawnosT('Scanning the watch folders...'));
+	button.attr('disabled', 'disabled');
+	$.ajax({
+		url: '/manager/budget/watch/scan',
+		type: 'POST',
+		success: function(response) {
+			button.removeAttr('disabled');
+			if (response.error) { message.text(response.error); return; }
+			message.text('');
+			$('#budget_watch_results').html(response.html);
+			appointment_chron();
+		},
+		error: function() {
+			button.removeAttr('disabled');
+			message.text(jawnosT('The watch folders could not be scanned.'));
+		}
+	});
+});
+
+$(document).on('click', '#budget_watch_forget', function() {
+	var button = $(this);
+	var message = $('#budget_watch_message');
+	button.attr('disabled', 'disabled');
+	$.ajax({
+		url: '/manager/budget/watch/forget',
+		type: 'POST',
+		success: function(response) {
+			button.removeAttr('disabled');
+			if (response && response.error) { message.text(response.error); return; }
+			$('#budget_watch_scan').trigger('click');
+		},
+		error: function() {
+			button.removeAttr('disabled');
+			message.text(jawnosT('The imported list could not be cleared.'));
+		}
+	});
+});
+
+$(document).on('click', '.budget_watch_import', function() {
+	var button = $(this);
+	var row = button.closest('.budget_watch_file');
+	var message = $('#budget_watch_message');
+	var account = $('#budget_reconcile_account').val();
+	if (!account) { message.text(jawnosT('Choose an account first.')); return; }
+	message.text(jawnosT('Reading the recording. This can take a minute.'));
+	button.attr('disabled', 'disabled');
+	$.ajax({
+		url: '/manager/budget/watch/import',
+		type: 'POST',
+		data: {
+			account: account,
+			machine: row.attr('machine'),
+			machine_uuid: row.attr('machine_uuid'),
+			root_id: row.attr('root_id'),
+			file: row.attr('name'),
+			size: row.attr('size'),
+			mtime: row.attr('mtime')
+		},
+		success: function(response) {
+			button.removeAttr('disabled');
+			if (response.error) { message.text(response.error); return; }
+			message.text('');
+			$('#budget_reconcile_area').html(response.html);
+			row.remove();
+			appointment_chron();
+		},
+		error: function() {
+			button.removeAttr('disabled');
+			message.text(jawnosT('The recording could not be imported.'));
+		}
+	});
+});
+
 // the delta follows the balance the person types, so the statement figure they
 // read off the page is what the screen measures against
 $(document).on('input change', '#budget_reconcile_ending', function() {
@@ -93,6 +184,7 @@ $(document).on('click', '#budget_reconcile_apply', function() {
 	var button = $(this);
 	var account = button.attr('account');
 	var statement_end = button.attr('statement_end');
+	var watch_key = button.attr('watch_key') || '';
 	var ending = $('#budget_reconcile_ending').val();
 	var lines = [];
 	$('.budget_reconcile_line').each(function() {
@@ -121,7 +213,7 @@ $(document).on('click', '#budget_reconcile_apply', function() {
 	$.ajax({
 		url: '/manager/budget/reconcile',
 		type: 'POST',
-		data: { account: account, statement_end: statement_end, ending_balance: ending, lines: JSON.stringify(lines) },
+		data: { account: account, statement_end: statement_end, ending_balance: ending, watch_key: watch_key, lines: JSON.stringify(lines) },
 		success: function(response) {
 			button.removeAttr('disabled');
 			var message = jawnosT('Reconciled.') + ' ' + jawnosT('Balance') + ': ' + numeral(response.balance).format('$0.00');

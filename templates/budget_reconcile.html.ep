@@ -109,7 +109,7 @@
 	<% } %>
 	<div><%= &subs::ui('Delta') %>: <b id="budget_reconcile_delta" data-ledger="<%= $ledger_balance %>" data-currency="<%= $currency %>"><%= $delta_defined ? &subs::price_formatter($delta) : '' %></b></div>
 	<div style="margin-top:8px;">
-		<button id="budget_reconcile_apply" account="<%= $account %>" statement_end="<%= $statement_end %>"><%= &subs::ui('Reconcile') %></button>
+		<button id="budget_reconcile_apply" account="<%= $account %>" statement_end="<%= $statement_end %>" watch_key="<%= $watch_key || '' %>"><%= &subs::ui('Reconcile') %></button>
 	</div>
 	<p style="max-width:60%;"><%= &subs::ui('Reconciling writes the statement ending balance as an inventory balance for the account, so the Budget balance becomes the bank\'s. Lines left set to Record are added as transactions first; unticking a line leaves it alone.') %></p>
 </div>

@@ -475,6 +475,7 @@ sub action_21514 {
 	my $schedules = [];
 	my $notification_booked = [];
 	my $runway = {};
+	my $watch_folders = [];
 	my @payable_apps;
 	if ($display eq 'trial_balance') {
 		# the journal is derived; bring it up to date before reading it so the
@@ -502,6 +503,9 @@ sub action_21514 {
 			unit => $settings->{'runway_unit'} || 'month',
 			lookback => $settings->{'runway_lookback'} || 'month'
 		});
+	}
+	if ($display eq 'reconcile') {
+		$watch_folders = &budget_watch_folders();
 	}
 	my $period_span = $t2 - $bt;
 	my $period_start_label = POSIX::strftime('%b %e, %Y', localtime($bt / 1000));
@@ -545,6 +549,7 @@ sub action_21514 {
 		payable_apps => \@payable_apps,
 		schedules => $schedules,
 		notification_booked => $notification_booked,
+		watch_folders => $watch_folders,
 		period_start => $period_start_label,
 		period_end => $period_end_label,
 		prior_start => $prior_start_label,
@@ -653,6 +658,38 @@ sub action_22048 {
 	$c->render(json => $sd);
 }
 
+# The review screen both an uploaded recording and a watch-folder recording
+# land on. A file that yielded no lines says why; nothing is written here.
+sub _budget_reconcile_render {
+	my ($c,$account,$filename,$read,$seen_key) = @_;
+	if (ref $read eq 'HASH' && defined $read->{'error'} && length $read->{'error'}) {
+		$c->render(json => { error => $read->{'error'} });
+		return 0;
+	}
+	my $lines = (ref $read eq 'HASH' && ref $read->{'lines'} eq 'ARRAY') ? $read->{'lines'} : [];
+	unless (scalar @{$lines}) {
+		my $error = (ref $read eq 'HASH' && $read->{'parse_error'})
+			|| &subs::ui('No dated lines with an amount were found in this recording.');
+		$c->render(json => { error => $error });
+		return 0;
+	}
+	my $result = &bank_reconcile_result($account, $lines, $filename, $read->{'file_balance'}, $read->{'parse_error'}, $read->{'statement_end'});
+	$result->{'watch_key'} = $seen_key if defined $seen_key && length $seen_key;
+	my $html = $c->render_to_string(template => 'budget_reconcile', %{$result});
+	$c->render(json => {
+		html => $html,
+		account => $account,
+		lines => scalar @{$lines},
+		matched => $result->{'matched_count'},
+		unmatched => $result->{'unmatched_count'},
+		ledger_balance => $result->{'ledger_balance'},
+		statement_balance => $result->{'statement_balance'},
+		delta => $result->{'delta'},
+		filename => $filename
+	});
+	return 1;
+}
+
 # POST /manager/budget/import
 # A statement file is parsed here; a screen recording is read by the Vision
 # model. Both answer with the same review screen and the same JSON shape, so
@@ -681,26 +718,7 @@ sub action_22060 {
 			};
 		}, sub {
 			my ($c,$read) = @_;
-			my $lines = (ref $read eq 'HASH' && ref $read->{'lines'} eq 'ARRAY') ? $read->{'lines'} : [];
-			unless (scalar @{$lines}) {
-				my $error = (ref $read eq 'HASH' && $read->{'parse_error'})
-					|| &subs::ui('No dated lines with an amount were found in this recording.');
-				$c->render(json => { error => $error });
-				return;
-			}
-			my $result = &bank_reconcile_result($account, $lines, $filename, $read->{'file_balance'}, $read->{'parse_error'}, $read->{'statement_end'});
-			my $html = $c->render_to_string(template => 'budget_reconcile', %{$result});
-			$c->render(json => {
-				html => $html,
-				account => $account,
-				lines => scalar @{$lines},
-				matched => $result->{'matched_count'},
-				unmatched => $result->{'unmatched_count'},
-				ledger_balance => $result->{'ledger_balance'},
-				statement_balance => $result->{'statement_balance'},
-				delta => $result->{'delta'},
-				filename => $filename
-			});
+			&_budget_reconcile_render($c,$account,$filename,$read);
 		});
 		return;
 	}
@@ -731,8 +749,10 @@ sub action_22088 {
 	my $account = &subs::unformat_name($c->param('account'));
 	my $statement_end = $c->param('statement_end');
 	my $ending = $c->param('ending_balance');
+	my $watch_key = $c->param('watch_key') || '';
 	my $lines = eval { decode_json $c->param('lines') } || [];
 	my $result = &budget_reconcile_apply($account, $statement_end, $ending, $lines);
+	&budget_watch_seen_add($watch_key) if length $watch_key;
 	$c->render(json => $result);
 }
 
@@ -743,6 +763,139 @@ sub action_22099 {
 	my $c = shift;
 	my $result = &subs::accounting_journal_rebuild();
 	$c->render(json => $result);
+}
+
+# POST /manager/budget/watch/scan
+# The page's press scans this machine and every active peer. A peer answers
+# only for itself (`remoted`), so the fan-out happens once, here; a peer that
+# does not answer is named on the results rather than left out silently.
+sub action_22120 {
+	my $c = shift;
+	if ($c->param('remote_uuid') && $c->param('remoted') ne 'yes') {
+		my $result = &Manager::remote_relay_request($c);
+		if (length $result) {
+			$c->res->headers->content_type('application/json');
+			$c->render(text => $result);
+			return;
+		}
+	}
+	if (($c->param('remoted') || '') eq 'yes') {
+		my @kinds = grep { $_ eq 'downloads' || $_ eq 'screen_recordings' } split /,/, ($c->param('kinds') || '');
+		my $folders = scalar @kinds ? [ map { { id => $_, kind => $_, enabled => 1 } } @kinds ] : undef;
+		my $files = &budget_watch_scan_local(&subs::signatorial_designer(), undef, $folders);
+		return $c->render(json => { ok => 1, files => $files });
+	}
+	my $kinds = &budget_watch_kinds();
+	unless (scalar @{$kinds}) {
+		my $html = $c->render_to_string(template => 'budget_watch', files => [], errors => []);
+		return $c->render(json => { ok => 1, html => $html, count => 0 });
+	}
+	&subs::render_in_subprocess($c, sub {
+		return &budget_watch_scan_house(&subs::signatorial_designer());
+	}, sub {
+		my ($c,$house) = @_;
+		my $files = ($house && ref $house->{'files'} eq 'ARRAY') ? $house->{'files'} : [];
+		my $errors = ($house && ref $house->{'errors'} eq 'ARRAY') ? $house->{'errors'} : [];
+		my $html = $c->render_to_string(template => 'budget_watch', files => $files, errors => $errors);
+		$c->render(json => { ok => 1, html => $html, count => scalar @{$files} });
+	});
+	return;
+}
+
+# POST /manager/budget/watch/import
+# A found recording is read on the machine showing the page: a local file is
+# read here, a peer's file is fetched through its watch read route. The model
+# runs in a child, and the scan's key rides to the review and is remembered only
+# when Reconcile writes the decisions.
+sub action_22121 {
+	my $c = shift;
+	my $account = &subs::unformat_name($c->param('account'));
+	my $machine = $c->param('machine') || 'self';
+	my $machine_uuid = $c->param('machine_uuid') || '';
+	my $root_id = $c->param('root_id') || '';
+	my $file = $c->param('file') || '';
+	my $size = $c->param('size') || 0;
+	my $mtime = $c->param('mtime') || 0;
+	unless ($account) { return $c->render(json => { error => &subs::ui('Choose an account first.') }); }
+	unless ($file =~ /\.(?:mp4|m4v|mov|webm|mkv|avi|3gp|3g2|ts)$/i) {
+		return $c->render(json => { error => &subs::ui('That file is not a recording.') });
+	}
+	# the scan's key uses seconds; the browser carries the display time in ms
+	my $seen_key = join '|', $machine, $root_id, $file, ($size + 0), int($mtime / 1000);
+	&subs::render_in_subprocess($c, sub {
+		my $bytes;
+		if (defined $machine_uuid && length $machine_uuid && $machine_uuid ne 'self') {
+			$bytes = &subs::relay_headless({
+				path => '/manager/budget/watch/read', method => 'post',
+				params => { root_id => $root_id, file => $file },
+				remote_uuid => $machine_uuid
+			});
+		}
+		else {
+			$bytes = &budget_watch_read($root_id,$file);
+		}
+		unless (defined $bytes && length $bytes) {
+			return { error => &subs::ui('The recording could not be read from that machine.') };
+		}
+		# a refused peer read answers JSON, not a video
+		if ($bytes =~ /^\s*\{\s*"/) {
+			my $o = eval { decode_json $bytes } || {};
+			return { error => ($o->{'error'} || &subs::ui('The recording could not be read from that machine.')) };
+		}
+		my ($lines,$file_balance,$parse_error,$statement_end) = &bank_video_read($bytes,$file);
+		return {
+			lines => $lines, file_balance => $file_balance,
+			parse_error => $parse_error, statement_end => $statement_end
+		};
+	}, sub {
+		my ($c,$read) = @_;
+		&_budget_reconcile_render($c,$account,$file,$read,$seen_key);
+	});
+	return;
+}
+
+# POST /manager/budget/watch/read
+# The machine that owns a watched folder hands one file to the importing
+# machine. The root id and the name are resolved against this machine's own
+# watch roots; a path from the caller is never opened.
+sub action_22122 {
+	my $c = shift;
+	my $root_id = $c->param('root_id') || '';
+	my $file = $c->param('file') || '';
+	my $bytes = &budget_watch_read($root_id,$file);
+	unless (defined $bytes && length $bytes) {
+		return $c->render(json => { error => &subs::ui('That recording is not in a watched folder.') });
+	}
+	$c->res->headers->content_type('application/octet-stream');
+	$c->res->headers->cache_control('no-store');
+	$c->render(data => $bytes);
+}
+
+# POST /manager/budget/watch/toggle
+sub action_22123 {
+	my $c = shift;
+	my $id = $c->param('id') || '';
+	my $enabled = $c->param('enabled') ? 1 : 0;
+	my $folders = &budget_watch_folders();
+	my $found = 0;
+	foreach my $f ( @{$folders} ) {
+		next unless ($f->{'id'} || '') eq $id;
+		$f->{'enabled'} = $enabled;
+		$found = 1;
+	}
+	unless ($found) { return $c->render(json => { error => &subs::ui('That watch folder was not found.') }); }
+	&budget_watch_save($folders);
+	$c->render(json => { ok => 1, folders => $folders });
+}
+
+
+# POST /manager/budget/watch/forget
+# Let a person see an already imported recording again. The seen list is only
+# the filter that keeps finished files out of a scan, not a history.
+sub action_22124 {
+	my $c = shift;
+	&subs::setting_setter({ app => 'budget', setting => 'reconcile_watch_seen', device => 'all', value => '[]' });
+	$c->render(json => { ok => 1 });
 }
 
 1;
