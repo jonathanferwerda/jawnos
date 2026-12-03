@@ -593,6 +593,61 @@ push @gb::app_actions, (
 		},
 	},
 
+	# ---- Relational ------------------------------------------------------
+	{
+		app => 'relational', do => 'tree', kind => 'read',
+		method => 'get', route => '/manager/relational/tree',
+		params => {
+			uuid => 'the construct\'s uuid, from the page (required)',
+		},
+		required => { uuid => 'the construct to read' },
+		desc => 'read a construct and the things it is linked to',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $settings = (ref $d->{'settings'} eq 'HASH') ? $d->{'settings'} : {};
+			my $name = $settings->{'formatted_name'} // $settings->{'app'} // '';
+			$name = 'That construct' unless length $name;
+			my $rels = (ref $d->{'relationships'} eq 'HASH') ? $d->{'relationships'} : {};
+			my @named;
+			my $n = 0;
+			foreach my $kind ( sort keys %{$rels} ) {
+				next unless ref $rels->{$kind} eq 'ARRAY';
+				foreach my $r ( @{ $rels->{$kind} } ) {
+					next unless ref $r eq 'HASH';
+					$n++;
+					my $linked = $r->{'formatted_name'} // $r->{'app'} // '';
+					push @named, $linked if length $linked && @named < 3;
+				}
+			}
+			return $name . ' has no saved links.' unless $n;
+			my $said = $name . ' is linked to ' . $n . ' other' . ($n == 1 ? '' : 's');
+			$said .= ': ' . join(', ', @named) if @named;
+			return $said . '.';
+		},
+	},
+
+	# ---- Folders ---------------------------------------------------------
+	{
+		app => 'folders', do => 'job', kind => 'read',
+		method => 'get', route => '/manager/folders/job',
+		params => {
+			id => 'the copy or archive job\'s id, from the Folders page (required)',
+		},
+		required => { id => 'the job to read' },
+		desc => 'read a copy, archive or cloud job\'s state and progress',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $err = $d->{'error'} // '';
+			return ucfirst($err) . '.' if length $err;
+			my $state = $d->{'state'} // '';
+			my $said = length $state ? 'The job is ' . $state : 'The job has no state';
+			my $progress = $d->{'progress'} // '';
+			$said .= '; ' . $progress if !ref $progress && length $progress;
+			$said .= ' and can be resumed' if $d->{'resumable'};
+			return ucfirst($said) . '.';
+		},
+	},
+
 	# ---- Games -----------------------------------------------------------
 	{
 		app => 'games', do => 'library', kind => 'read',

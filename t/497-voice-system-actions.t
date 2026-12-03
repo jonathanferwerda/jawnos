@@ -1,11 +1,12 @@
-# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/05_abilities_and_studio.pl perl/gb/11_voice_actions_system.pl lib/JawnOS/Routes.pm lib/JawnOS/Routes/manager_misc9.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Manager/Part35.pm lib/JawnOS/Domain/Games.pm perl/help/topics_apps.pl perl/help/topics_configure.pl perl/help/topics_features.pl perl/help/topics_mail.pl perl/help/topics_people.pl perl/help/topics_web.pl
+# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/05_abilities_and_studio.pl perl/gb/11_voice_actions_system.pl lib/JawnOS/Routes.pm lib/JawnOS/Routes/manager_misc9.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Routes/manager_relational.pm lib/JawnOS/Controller/manager_relational.pm lib/JawnOS/Routes/manager_folders.pm lib/JawnOS/Controller/manager_folders.pm lib/JawnOS/Manager/Part35.pm lib/JawnOS/Domain/Games.pm perl/help/topics_apps.pl perl/help/topics_configure.pl perl/help/topics_features.pl perl/help/topics_mail.pl perl/help/topics_people.pl perl/help/topics_web.pl
 # covers:    The system/app actions voice was missing: power, notifications,
 #           packages, network, security, handbook, scan, studio, the marker's
-#           saved drawings, the games shelf and launch, notes, search, IDE, the
-#           process monitor, the device fleet (including a device's room count)
-#           and the house volume. Every entry names a route the server
-#           dispatches, a kind and method that agree, an app-scoped help topic,
-#           and a speech sub; the key reads and writes name the routes they do.
+#           saved drawings, a relational construct's links, a folders job, the
+#           games shelf and launch, notes, search, IDE, the process monitor, the
+#           device fleet (including a device's room count) and the house
+#           volume. Every entry names a route the server dispatches, a kind and
+#           method that agree, an app-scoped help topic, and a speech sub; the
+#           key reads and writes name the routes they do.
 
 use strict;
 use warnings;
@@ -23,7 +24,7 @@ require './perl/gb/05_abilities_and_studio.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read embedded/battery embedded/ota embedded/now_me embedded/rooms sound/volume sound/set_volume games/library games/launch marker/sessions);
+my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read embedded/battery embedded/ota embedded/now_me embedded/rooms sound/volume sound/set_volume games/library games/launch marker/sessions relational/tree folders/job);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the system actions file declares entries');
 
@@ -185,6 +186,25 @@ like($marker->{'speech'}->({ sessions => [ { name => 'Roof plan' }, { name => 'G
 	qr/2 saved drawings.*Roof plan.*Garden/, 'marker sessions speaks the saved drawings');
 like($marker->{'speech'}->({ sessions => [ {} ] }),
 	qr/1 saved drawing.*untitled/, 'marker sessions names an untitled drawing');
+
+like($marker->{'speech'}->({ sessions => [ {} ] }),
+	qr/1 saved drawing.*untitled/, 'marker sessions names an untitled drawing');
+
+# Relational: one construct and its links.
+my $rc = entry_is('relational/tree', 'read', 'get', '/manager/relational/tree', 'relational tree');
+ok($rc->{'required'}->{'uuid'}, 'relational tree requires the construct');
+like($rc->{'speech'}->({
+	settings => { formatted_name => 'The Smiths' },
+	relationships => { member => [ { formatted_name => 'Alice' }, { formatted_name => 'Bob' } ] },
+}), qr/The Smiths is linked to 2 others.*Alice.*Bob/, 'relational tree speaks the links');
+
+# Folders: a copy or archive job.
+my $job = entry_is('folders/job', 'read', 'get', '/manager/folders/job', 'folders job');
+ok($job->{'required'}->{'id'}, 'folders job requires the job id');
+like($job->{'speech'}->({ status => 'ok', state => 'active', progress => '42 percent' }),
+	qr/The job is active; 42 percent/, 'folders job speaks the progress');
+like($job->{'speech'}->({ status => 'error', error => 'no such job' }),
+	qr/No such job/, 'folders job speaks a missing job');
 
 # Games: the shelf and starting one.
 my $shelf = entry_is('games/library', 'read', 'get', '/manager/games/library', 'games library');
