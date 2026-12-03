@@ -497,7 +497,10 @@ sub guide_verb_execute($c, $action) {
 		my %params = (display => 'runway');
 		if ($mode eq 'balance') {
 			$do = 'account_balance';
-			# A named account reads just that one; without it every account.
+			# A named account reads just that one; without it every account. The
+			# timestamp is now, not the app's saved scope/time_when: the balance is
+			# the latest inventory anchor plus every later movement up to this
+			# instant, and a stale window ends before the anchor and reads 0.00.
 			my $accounts = '["all"]';
 			if (defined $action->{'account'} && $action->{'account'} =~ /\S/) {
 				my $name = $action->{'account'};
@@ -507,11 +510,14 @@ sub guide_verb_execute($c, $action) {
 				$name = &subs::unformat_name($name) if length $name;
 				$accounts = encode_json([ $name ]);
 			}
-			%params = (display => 'account_activity', accounts => $accounts);
+			%params = (display => 'account_activity', accounts => $accounts,
+				timestamp => &subs::rightNow());
 		}
 		elsif ($mode eq 'net_worth') {
 			$do = 'balance_sheet';
-			%params = (display => 'balance_sheet', accounts => '["all"]');
+			# Equity at this instant, for the same reason as the balance read.
+			%params = (display => 'balance_sheet', accounts => '["all"]',
+				timestamp => &subs::rightNow());
 		}
 		elsif ($mode eq 'spend') {
 			$do = 'spend_summary';

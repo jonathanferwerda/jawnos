@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Manager/Part29.pm perl/gb/03_engines_and_tools.pl perl/help.pl
+# tests-for: lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Manager/Part18.pm perl/gb/03_engines_and_tools.pl perl/help.pl
 # covers:    The Guide's label-free money rule and pure-Perl perceptron. The rule
 #           answers a clear available/cash or balance question with no ledger and
 #           no labels, names one account after "balance of", and refuses a
@@ -150,18 +150,39 @@ local *Manager::app_action_execute = sub {
 
 for my $pair ( [ 'cash', 'cash' ], [ 'koho', 'koho' ], [ 'libro chequing', 'libro_chequing' ] ) {
 	my ($spoken, $key) = @$pair;
+	my $before = subs::rightNow();
 	Manager::guide_verb_execute(GuidePerceptronMoneyController->new,
 		{ action => 'money', mode => 'balance', account => $spoken });
+	my $after = subs::rightNow();
 	is($calls[-1]{'app'}, 'budget', "$spoken reads the budget app");
 	is($calls[-1]{'do'}, 'account_balance', "$spoken goes through account_balance");
+	is($calls[-1]{'params'}{'display'}, 'account_activity', "$spoken keeps the activity display");
 	is_deeply(decode_json($calls[-1]{'params'}{'accounts'}), [ $key ],
 		"$spoken normalizes to the app key $key");
+	ok(defined $calls[-1]{'params'}{'timestamp'}, "$spoken carries a timestamp");
+	cmp_ok($calls[-1]{'params'}{'timestamp'}, '>=', $before, "$spoken reads from now, not a stale scope");
+	cmp_ok($calls[-1]{'params'}{'timestamp'}, '<=', $after, "$spoken reads at the request instant");
 }
 
 Manager::guide_verb_execute(GuidePerceptronMoneyController->new,
 	{ action => 'money', mode => 'balance' });
+is($calls[-1]{'params'}{'display'}, 'account_activity', 'a plain balance keeps the activity display');
 is_deeply(decode_json($calls[-1]{'params'}{'accounts'}), [ 'all' ],
 	'no account reads every account');
+ok(defined $calls[-1]{'params'}{'timestamp'}, 'a plain balance also reads at now');
+
+my $nw_before = subs::rightNow();
+Manager::guide_verb_execute(GuidePerceptronMoneyController->new,
+	{ action => 'money', mode => 'net_worth' });
+my $nw_after = subs::rightNow();
+is($calls[-1]{'app'}, 'budget', 'net worth reads the budget app');
+is($calls[-1]{'do'}, 'balance_sheet', 'net worth goes through balance_sheet');
+is($calls[-1]{'params'}{'display'}, 'balance_sheet', 'net worth keeps the balance sheet display');
+is_deeply(decode_json($calls[-1]{'params'}{'accounts'}), [ 'all' ],
+	'net worth reads every account');
+ok(defined $calls[-1]{'params'}{'timestamp'}, 'net worth carries a timestamp');
+cmp_ok($calls[-1]{'params'}{'timestamp'}, '>=', $nw_before, 'net worth equity is read at now');
+cmp_ok($calls[-1]{'params'}{'timestamp'}, '<=', $nw_after, 'net worth reads at the request instant');
 
 my ($tool) = grep { ($_->{'name'} // '') eq 'money' } @gb::guide_tools;
 ok($tool && exists $tool->{'args'}{'account'}, 'the money tool declares the account arg');
@@ -172,6 +193,30 @@ like($cap->{'speech'}->({ reports => { activity => [ { app => 'cash', closing =>
 	qr/Cash/, 'the real cash balance speech names the Cash account');
 like($cap->{'speech'}->({ reports => { activity => [ { app => 'koho', closing => 50 } ] } }, {}),
 	qr/Koho/, 'the real koho balance speech names Koho');
+
+# The balance is the latest inventory anchor plus every later movement. A stale
+# budget window that ends before the anchor is what reported 0.00; asking at
+# rightNow() makes the window reach the anchor. This fixture pins both.
+require 'JawnOS/Manager/Part18.pm';
+{
+	subs::db_query('delete from warehouse');
+	subs::db_query("delete from appointments where account = 'fixture cash'");
+	my $anchor = 1790000000000;
+	subs::db_insert('appointments', {
+		app => 'fixture cash', account => 'fixture cash', type => 'transaction',
+		movement => 'inventory', amount => '100.00', timestamp => "$anchor",
+		uuid => 'fixture-cash-anchor',
+	});
+	subs::db_insert('warehouse', {
+		kind => 'money', type => 'transaction', movement => 'transaction',
+		account => 'fixture cash', total => '5.63', timestamp => ($anchor + 86400000),
+		item => 'fixture', uuid => 'fixture-cash-move',
+	});
+	is(sprintf('%.2f', Manager::bank_ledger_balance('fixture cash', $anchor + 2 * 86400000)),
+		'105.63', 'the balance is the anchor plus the later movement');
+	is(sprintf('%.2f', Manager::bank_ledger_balance('fixture cash', $anchor - 1000)),
+		'0.00', 'a stale window ending before the anchor reads 0.00');
+}
 
 # ------------------------------------------------------------ the act controller
 require(root() . '/lib/JawnOS/Controller/manager_help.pm');

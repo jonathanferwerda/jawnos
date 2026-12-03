@@ -60,6 +60,15 @@ much money is in the koho account" read that one account. It runs in
 labelled turns), refuses a write-intent or a different money figure, and answers
 in one `say` turn.
 
+A money `balance` reads the budget's account activity at `rightNow()`
+(`lib/JawnOS/Manager/Part29.pm:498`). The figure is the latest inventory anchor
+plus every later movement up to that instant, the same sum as
+`Manager::bank_ledger_balance`. Without the timestamp the route falls back to
+the app's saved scope and `time_when`, which can be stale on the laptop and end
+before the anchor, so the window reports 0.00; the 0.00 was the stale period,
+not the anchor or the ledger. `net worth` passes the same instant so the
+balance sheet's equity is read at now.
+
 ## Why not PDL yet
 
 PDL is a numerical array library, not a neural-network framework, and it is not
