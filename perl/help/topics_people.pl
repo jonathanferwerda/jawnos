@@ -117,12 +117,13 @@ $topic{'measures'} = {
 		title => 'Measures', category => 'apps', app => 'measures',
 		templates => [ 'templates/measures/measures.html.ep', 'templates/measures/edit.html.ep' ],
 		controls => [ 'The unit this row is kept in', 'Ranges, multiple-selects and free values', 'Attach this row to an app measure' ],
-		verified => '2026-11-15',
+		verified => '2026-12-02',
 		summary => 'Track a value over time.',
 		body => [
 			'Measures records a number against a time — weight, a reading, a score — and charts it. Ranges, multiple-selects and free values are all available, and the evaluation app can read what it finds.',
 			'Each row in the window is a unit the house knows. Attach one to a measure an app records, and the PV column shows that app\'s latest value. Currency and coin rows take their PV from the live rate snapshot the Crypto panel reads: one unit valued in the house\'s reporting currency, with the coins the Crypto panel offers getting a row of their own. The column fills when the snapshot refreshes and whenever this window opens, so a price is readable here without visiting the panel.',
-			'The keyboard\'s calculator uses the same units: type a quantity such as 32.33L or 5jpy and every other unit of that kind is offered beside it.'
+			'The keyboard\'s calculator uses the same units: type a quantity such as 32.33L or 5jpy and every other unit of that kind is offered beside it.',
+			'Voice answers the measures without a model. "When did I last weigh myself" gives the last reading and its date, "what\'s my weight trend" gives the recent pace, "how many steps did I take today" (or this week) sums the step readings, and "am I on track for my step goal" reads the budget against them. "What did I measure today" lists the day\'s readings, "what\'s my latest reading for weight" names that measure\'s newest value, and "how much did I sleep last night" answers when a sleep measure is recorded.'
 		],
 		steps => [
 			'Open Measures and pick the kind of value: a range, a multiple-select, or a free number.',

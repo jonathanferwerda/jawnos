@@ -14,6 +14,10 @@
 #           without a model, honouring deletion and app visibility and stating
 #           the open/due rules they use. The agenda resolver reads a day or week
 #           of appointments, groups a week by local day, and names the next one.
+#           The measure resolver reads the person's own readings: the last
+#           weigh-in, the weight trend, steps in a day or week, the step goal,
+#           what was measured today, a named measure's latest value and last
+#           night's sleep, leaving a shape with no reading to the Guide.
 
 use strict;
 use warnings;
@@ -659,6 +663,129 @@ my $agenda_now = timelocal(0, 0, 15, 2, 11, 2026) * 1000; # Wednesday, December 
 	local *subs::voice_funnel_history_answer = sub { die 'history ran after agenda claimed the turn' };
 	my $fast_agenda = &subs::voice_funnel_fast("what's on today");
 	is($fast_agenda->{'kind'}, 'agenda', 'the fast path tries agenda before history');
+}
+
+# ------------------------------------------------------------ measure fast path
+# The measure resolver answers the wrist from the person's own readings: the
+# last weigh-in and its date, the weight trend, the steps taken in a day or
+# week, the step goal, what was measured today, a named measure's latest
+# reading, and last night's sleep. A shape another resolver owns, or one with no
+# reading, is left to the Guide.
+require "$FindBin::Bin/../lib/JawnOS/Manager/Part28.pm";
+{
+	my $now = &subs::rightNow();
+	my ($today_begin) = &subs::period_bounds('day', $now);
+	my ($week_begin)  = &subs::period_bounds('week', $now);
+	my ($yday_begin)  = &subs::period_bounds('day', $now - 86400000);
+	my @mrows = (
+		{ uuid => 'mw1',  timestamp => $yday_begin + 3600000,  measures => encode_json([ { weight => 172.4, ts => $yday_begin + 3600000 } ]) },
+		{ uuid => 'mw2',  timestamp => $today_begin + 4000000, measures => encode_json([ { weight => 171.8, ts => $today_begin + 4000000 } ]) },
+		{ uuid => 'mst1', timestamp => $today_begin + 5000000, measures => encode_json([ { steps => 1200, timestamp => $today_begin + 5000000 } ]) },
+		{ uuid => 'mst2', timestamp => $today_begin + 6000000, measures => encode_json([ { steps => 3400, timestamp => $today_begin + 6000000 } ]) },
+		{ uuid => 'msl1', timestamp => $today_begin + 2000000, measures => encode_json([ { sleep => 7.5, ts => $today_begin + 2000000 } ]) },
+	);
+	push @mrows, { uuid => 'mst0', timestamp => $week_begin + 1000, measures => encode_json([ { steps => 900, timestamp => $week_begin + 1000 } ]) }
+		if $week_begin < $today_begin;
+	local *subs::db_query = sub {
+		my ($sql, @args) = @_;
+		return bless { rows => [] }, 'FakeQuery' unless $sql =~ /from appointments/;
+		my $from = $args[2];
+		my $to   = $args[3];
+		my @rows = grep {
+			(!defined $from || $_->{'timestamp'} >= $from) && (!defined $to || $_->{'timestamp'} < $to)
+		} @mrows;
+		return bless { rows => \@rows }, 'FakeQuery';
+	};
+	local *subs::setting_grabber = sub {
+		my ($q) = @_;
+		my $setting = $q->{'setting'} // '';
+		return '8000steps/day' if $setting eq 'budget';
+		return '{"weight":{"unit":"lb"},"steps":{"unit":"steps"},"sleep":{"unit":"hours"}}' if $setting eq 'app_measures';
+		return '';
+	};
+	local *subs::settings_grabber = sub { return {} };
+	local *subs::budget_calculator = sub {
+		return { budgeted => '8000', value => 4600, scope_name => 'day', on_track => 'no', measure_readings => 2, measures_read => 1, no_data => 0 };
+	};
+	my $num = sub {
+		my $s = sprintf('%.0f', $_[0]);
+		$s =~ s/(\d)(?=(\d{3})+$)/$1,/g;
+		return $s;
+	};
+
+	my $last = &subs::voice_funnel_measure_answer('when did i last weigh myself');
+	ok($last && $last->{'handled'}, 'the last weigh-in is answered without a model');
+	is($last->{'kind'}, 'measure', 'the measure answer is kind measure');
+	like($last->{'speech'}, qr/171\.8 lb/, 'the latest weight is spoken');
+	like($last->{'speech'}, qr/weighed yourself on/, 'the date is spoken');
+
+	my $trend = &subs::voice_funnel_measure_answer("what's my weight trend this month");
+	ok($trend && $trend->{'handled'}, 'the weight trend is answered');
+	like($trend->{'speech'}, qr/171\.8 lb/, 'the trend speaks the latest weight');
+
+	my $steps = &subs::voice_funnel_measure_answer('how many steps did i take today');
+	ok($steps && $steps->{'handled'}, 'the steps taken today are answered');
+	like($steps->{'speech'}, qr/4,600 steps today/, 'the day sum is spoken');
+
+	my $week_steps = 4600 + ($week_begin < $today_begin ? 900 : 0);
+	my $week_label = $num->($week_steps);
+	my $week = &subs::voice_funnel_measure_answer('how many steps did i take this week');
+	ok($week && $week->{'handled'}, 'the steps taken this week are answered');
+	like($week->{'speech'}, qr/steps this week/, 'the week period is spoken');
+	like($week->{'speech'}, qr/\Q$week_label\E/, 'the week sum is spoken');
+
+	my $goal = &subs::voice_funnel_measure_answer('am i on track for my step goal');
+	ok($goal && $goal->{'handled'}, 'the step goal is answered');
+	like($goal->{'speech'}, qr/8,000 a day/, 'the step goal target is spoken');
+	like($goal->{'speech'}, qr/4,600 today/, 'the actual steps are spoken');
+	like($goal->{'speech'}, qr/behind/, 'the standing is spoken');
+
+	my $today = &subs::voice_funnel_measure_answer('what did i measure today');
+	ok($today && $today->{'handled'}, 'the day\'s measurements are answered');
+	like($today->{'speech'}, qr/Weight 171\.8 lb/, 'the weight reading is named');
+	like($today->{'speech'}, qr/Steps 4,600/, 'the steps are summed');
+	like($today->{'speech'}, qr/Sleep 7\.5 hours/, 'the sleep reading is named');
+
+	my $reading = &subs::voice_funnel_measure_answer("what's my latest reading for weight");
+	ok($reading && $reading->{'handled'}, 'the latest reading of a named measure is answered');
+	like($reading->{'speech'}, qr/171\.8 lb/, 'the latest named reading is spoken');
+
+	my $reading2 = &subs::voice_funnel_measure_answer("what's my latest weight reading");
+	ok($reading2 && $reading2->{'handled'}, 'a measure named before "reading" is answered too');
+
+	my $sleep = &subs::voice_funnel_measure_answer('how much did i sleep last night');
+	ok($sleep && $sleep->{'handled'}, 'last night\'s sleep is answered when it is recorded');
+	like($sleep->{'speech'}, qr/You slept 7\.5 hours last night/, 'the sleep is spoken');
+}
+
+# No reading is not an answer: the Guide keeps the turn.
+{
+	local *subs::db_query = sub { return bless { rows => [] }, 'FakeQuery' };
+	local *subs::setting_grabber = sub { return '' };
+	local *subs::settings_grabber = sub { return {} };
+	ok(!&subs::voice_funnel_measure_answer('when did i last weigh myself'), 'no weight reading leaves the turn');
+	ok(!&subs::voice_funnel_measure_answer('what did i measure today'), 'no reading today leaves the turn');
+	ok(!&subs::voice_funnel_measure_answer('how much did i sleep last night'), 'no sleep reading leaves the turn');
+	ok(!&subs::voice_funnel_measure_answer("what's my latest reading for weight"), 'a named measure with no readings leaves the turn');
+	ok(!&subs::voice_funnel_measure_answer('how many steps did i take today'), 'no step reading leaves the turn');
+}
+
+# Shapes another resolver owns, and a plain weigh-in, are not claimed here.
+{
+	ok(!&subs::voice_funnel_measure_answer("what's the weather tomorrow"), 'weather is not a measure question');
+	ok(!&subs::voice_funnel_measure_answer('add milk to the shopping list'), 'a shopping request is not a measure');
+	ok(!&subs::voice_funnel_measure_answer('when did i last see jordan blake'), 'history keeps its when-did-i-see turn');
+	ok(!&subs::voice_funnel_measure_answer('what do i weigh'), 'a plain weigh-in question is left to the Guide');
+}
+
+# The fast path reaches the measure resolver before history.
+{
+	local *subs::voice_funnel_note_answer = sub { return undef };
+	local *subs::voice_funnel_task_answer = sub { return undef };
+	local *subs::voice_funnel_measure_answer = sub { return { handled => 1, kind => 'measure', speech => 'Measure.' } };
+	local *subs::voice_funnel_history_answer = sub { die 'history ran after measure claimed the turn' };
+	my $fast_measure = &subs::voice_funnel_fast('how many steps did i take today');
+	is($fast_measure->{'kind'}, 'measure', 'the fast path tries measure before history');
 }
 
 # ------------------------------------------------------------ measure identity fallback

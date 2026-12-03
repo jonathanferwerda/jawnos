@@ -1,6 +1,6 @@
 # Voice command audit
 
-**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4334 · **Scope:** watch, T-Deck,
+**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4345 · **Scope:** watch, T-Deck,
 Guide window, Guide associate · **Status:** inventory, refreshed against the voice funnel and the
 app-action bridge.
 
@@ -38,8 +38,8 @@ data work first. "Runs" means at least one surface can do it today.
   Everything else addressed to the house goes to the Guide (`Ai.pm:1330-1720`).
 - **Fast resolvers answer before the model.** `voice_funnel_fast` (`lib/JawnOS/Domain/VoiceFunnel.pm`)
   handles weather, person (who/contact/relationship/birthday), place (where am I / where did I go /
-  most visited), note/task reads, agenda and history/visit deterministically, and the spoken brain
-  has `find`/`stop`/`remind` branches. These never call an LLM.
+  most visited), note/task reads, agenda, measures and history/visit deterministically, and the spoken
+  brain has `find`/`stop`/`remind` branches. These never call an LLM.
 - **The spoken Guide brain is topic-scoped.** `voice_funnel_verbs`
   (`lib/JawnOS/Domain/VoiceFunnel.pm:249`) offers the common core plus only the verbs the matched help
   topic can act on; when no topic matches, the fallback set is
@@ -184,15 +184,15 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | # | Say | App | Status | Evidence / note |
 |---|---|---|---|---|
 | 51 | "What do I weigh?" | Measures | Runs | `measure weight` is spoken; the self-app fallback fixed the old `me`/`my_name` break (`Manager::help_measure`). |
-| 52 | "When did I last weigh myself?" | Measures | Wire | Latest `weight` key in `appointments.measures`; `measure` answers the value, not the date. |
-| 53 | "What's my weight trend this month?" | Measures | Wire | `help_weight_projection` `Part28:183`; target comes from the `budget` setting. |
-| 54 | "How many steps did I take today?" | Measures | Wire | `measures` carries `{"steps":N}`; spoken `measure` only walks/weights. |
-| 55 | "Am I on track for my step goal?" | Budget | New | `budget_calculator` `lib/JawnOS/Domain/Budget.pm:22-80`. |
-| 56 | "What did I measure today?" | Measures | New | Day list from `measures`; guard malformed JSON. |
-| 57 | "What's my latest credit score?" | Measures | New | `app_measures` + latest `measures`; needs a measure-name mapping. |
-| 58 | "How much did I sleep last night?" | Measures | New | Only if a sleep measure is recorded. |
+| 52 | "When did I last weigh myself?" | Measures | Runs | `measure` with `when:last`; the reading's own `ts` supplies the date and clock. |
+| 53 | "What's my weight trend this month?" | Measures | Runs | `measure` with `when:trend`; `help_weight_projection` reads the recent pace and the latest value. |
+| 54 | "How many steps did I take today?" | Measures | Runs | `measure steps` sums the `steps` readings in a day or week. |
+| 55 | "Am I on track for my step goal?" | Budget | Runs | `measure steps` with `when:goal` reads `budget_calculator` against the day's readings. |
+| 56 | "What did I measure today?" | Measures | Runs | `measure today`; one line per key, steps summed and the rest at their newest value. |
+| 57 | "What's my latest credit score?" | Measures | Runs | Say "what's my latest reading for credit score": `measure` with `reading` maps the spoken name through `app_measures` and reads its newest value. |
+| 58 | "How much did I sleep last night?" | Measures | Runs | `measure sleep`; answers only when a sleep reading exists in the last day. |
 | 59 | "How much did I walk this week?" | Measures | Runs | `measure walk` is spoken. |
-| 60 | "What's my latest reading for <measure>?" | Measures | New | Generic reader over `app_measures` + `measures`. |
+| 60 | "What's my latest reading for <measure>?" | Measures | Runs | `measure` with `reading`; `_voice_funnel_measure_key` maps the spoken name to the key. |
 
 ### 7. Money and business (61-70)
 
@@ -330,7 +330,7 @@ These are real, but they either duplicate a neighbour or need a gap closed first
 | 5 | `place` | **Done** for where am I / where did I go / most visited; distance and nearest remain open. |
 | 6 | `note` / `task` | **Done** - note add/read/search and task list/add/tick; open and due rules documented. |
 | 7 | `remind` | **Done** - stages a start appointment and its Clock alarm. |
-| 8 | `measure` | **Done** for walk/weight; steps and arbitrary measures open. |
+| 8 | `measure` | **Done** - walk, weight (last/trend), steps and goal, sleep, today, and a named reading. |
 | 9 | `money` | **Done** - spend, balance, runway, bills, pay, biggest expense, crypto rate and holdings. |
 | 10 | `stock` | **Done** - on-hand, stock-in, low sweep, moves, ring-up and sale. |
 | 11 | `mail` | **Done** - count, search, send, read, who-called, missed calls and voicemail; sealed bodies remain gated. |
@@ -354,7 +354,7 @@ Adding 120 verbs to the Guide prompt would bloat every turn and invite wrong pic
 | `note` | `do` (read/search), `text`, `when` | 41-44 | built (fast) |
 | `task` | `mode` (open/due), `app` | 45-48 | built (fast + app) |
 | `remind` | `text`, `when`, `app` | 49 | built (action; server-decided same-day alarm) |
-| `measure` | `name`, `period`, `target` | 51-60 | partly |
+| `measure` | `name`, `period`, `target`, `when` (last/trend/goal/last night), `reading` | 51-60 | built (fast) |
 | `money` | `mode` (spend/balance/runway/bills/pay/biggest/crypto), `vendor`, `period` | 61-70 | built (app) |
 | `stock` | `mode` (list/add/on_hand/low/moves/sell), `item` | 71-80 | built (app) |
 | `media` | `mode` (gallery/play/scan/draw/generate), `query` | 81-90 | partly (app) |
@@ -375,6 +375,7 @@ voice layer before the model, not by adding tools.
 | Prompt is generated from the registry | `perl/help.pl:795` |
 | Server allow-list for the Guide | `perl/help.pl:723`; enforced at `lib/JawnOS/Controller/manager_help.pm` (the tools pass) |
 | Person route | `GET /manager/help/person` -> `action_37705` (`lib/JawnOS/Routes/manager_help.pm:42`, `lib/JawnOS/Controller/manager_help.pm:854`) |
+| Measure route | `GET /manager/help/measure` -> `action_35508` (`lib/JawnOS/Routes/manager_help.pm:20`, `lib/JawnOS/Controller/manager_help.pm:569`) |
 | Place route | `GET /manager/help/whereabout` -> `action_37706` (`lib/JawnOS/Routes/manager_help.pm:43`, `lib/JawnOS/Controller/manager_help.pm:878`) |
 | Note/task routes | `GET /manager/help/note` -> `action_37707`, `GET /manager/help/task` -> `action_37708` (`lib/JawnOS/Routes/manager_help.pm:44-45`) |
 | Remind tool and branch | `perl/gb/03_engines_and_tools.pl:139`; spoken branch `lib/JawnOS/Domain/Ai.pm:1553` |

@@ -1151,6 +1151,195 @@ sub voice_funnel_task_answer($text, $meta = {}) {
 	return { handled => 1, kind => 'task', speech => $speech };
 }
 
+# ---- measures --------------------------------------------------------------
+# A measure is recorded on the person's own app: each measure appointment
+# carries an array in `measures`, and one element of that array is one reading
+# ("weight":172.4, "steps":812, ...). The reading's own timestamp is the moment
+# it was taken; the appointment's is the fallback. The keys a reading carries
+# for the machinery are not measures.
+my %VF_MEASURE_META = map { $_ => 1 } qw(ts timestamp uuid location place app server_time);
+
+sub _voice_funnel_measure_key_ok($key) {
+	return 0 unless defined $key && $key =~ /^[a-z][a-z0-9_]*$/;
+	return $VF_MEASURE_META{$key} ? 0 : 1;
+}
+
+# A reading said the way a person reads it: a whole number keeps its thousands
+# commas, a fraction keeps the digits it needs and no trailing zeroes.
+sub _voice_funnel_measure_number($value) {
+	return '' unless defined $value;
+	my $s = "$value";
+	return $s unless $s =~ /^-?[0-9]+(?:\.[0-9]+)?$/;
+	if ($s =~ /\./) {
+		$s = sprintf('%.2f', $value);
+		$s =~ s/0+$//;
+		$s =~ s/\.$//;
+	}
+	my ($sign, $int, $frac) = $s =~ /^(-?)(\d+)(?:\.(\d+))?$/;
+	return "$value" unless defined $int;
+	$int =~ s/(\d)(?=(\d{3})+$)/$1,/g;
+	return $sign . $int . (defined $frac ? '.' . $frac : '');
+}
+
+# Every reading the person recorded in a window, one entry per measure key.
+sub _voice_funnel_measure_entries($app, $from = undef, $to = undef) {
+	return [] unless defined $app && length $app;
+	my $sql = 'select uuid, timestamp, measures from appointments where app = ? and measures like ?';
+	my @params = ($app, '%{%');
+	if (defined $from) { $sql .= ' and cast(timestamp as integer) >= ?'; push @params, $from; }
+	if (defined $to) { $sql .= ' and cast(timestamp as integer) < ?'; push @params, $to; }
+	$sql .= ' order by cast(timestamp as integer) asc';
+	my $rows = eval { &subs::db_query($sql, @params)->hashes } || [];
+	my @out;
+	foreach my $row ( @{$rows} ) {
+		my $arr = eval { decode_json($row->{'measures'}) } || [];
+		next unless ref $arr eq 'ARRAY';
+		foreach my $m ( @{$arr} ) {
+			next unless ref $m eq 'HASH';
+			foreach my $key ( keys %{$m} ) {
+				next unless &_voice_funnel_measure_key_ok($key);
+				my $v = $m->{$key};
+				next if !defined $v || ref $v || !length "$v";
+				my $ts = $m->{'ts'} // $m->{'timestamp'} // $row->{'timestamp'};
+				next unless defined $ts && $ts =~ /^\d+$/;
+				push @out, { key => $key, value => "$v", ts => 0 + $ts, uuid => ($m->{'uuid'} // $row->{'uuid'}) };
+			}
+		}
+	}
+	return \@out;
+}
+
+# The numeric readings of one measure in a window, oldest first.
+sub _voice_funnel_measure_readings($app, $measure, $from = undef, $to = undef) {
+	return [] unless defined $measure && length $measure;
+	my @out;
+	foreach my $e ( @{ &_voice_funnel_measure_entries($app, $from, $to) } ) {
+		next unless $e->{'key'} eq $measure;
+		next unless $e->{'value'} =~ /^-?[0-9]+(?:\.[0-9]+)?$/;
+		push @out, { ts => $e->{'ts'}, value => 0 + $e->{'value'}, uuid => $e->{'uuid'} };
+	}
+	return \@out;
+}
+
+# The measure names the house has recorded lately, so a spoken name can be
+# resolved to the key the readings are filed under.
+sub _voice_funnel_measure_keys($app) {
+	return [] unless defined $app && length $app;
+	my $rows = eval { &subs::db_query('select measures from appointments where app = ? and measures like ? order by cast(timestamp as integer) desc limit 200', $app, '%{%')->hashes } || [];
+	my (%seen, @keys);
+	foreach my $row ( @{$rows} ) {
+		my $arr = eval { decode_json($row->{'measures'}) } || [];
+		next unless ref $arr eq 'ARRAY';
+		foreach my $m ( @{$arr} ) {
+			next unless ref $m eq 'HASH';
+			foreach my $key ( keys %{$m} ) {
+				next unless &_voice_funnel_measure_key_ok($key);
+				next if $seen{$key}++;
+				push @keys, $key;
+			}
+		}
+	}
+	return \@keys;
+}
+
+# A spoken measure name to its recorded key: the exact slug first, then the
+# singular, then the one key that carries every word. Nothing guessed when more
+# than one key fits.
+sub _voice_funnel_measure_key($app, $words) {
+	my $want = lc(defined $words ? $words : '');
+	$want =~ s/[^a-z0-9]+/ /g;
+	$want =~ s/^\s+|\s+$//g;
+	$want =~ s/\s+/ /g;
+	return '' unless length $want;
+	my $slug = $want;
+	$slug =~ s/ /_/g;
+	my $keys = &_voice_funnel_measure_keys($app);
+	my %has = map { $_ => 1 } @{$keys};
+	return $slug if $has{$slug};
+	my $sing = $slug;
+	$sing =~ s/s$//;
+	return $sing if $has{$sing};
+	my @want = split / /, $want;
+	my @hit = grep {
+		my $key = $_;
+		$key =~ s/_/ /g;
+		my $ok = 1;
+		foreach my $w ( @want ) { $ok = 0 if index($key, $w) < 0; }
+		$ok;
+	} @{$keys};
+	return scalar(@hit) == 1 ? $hit[0] : '';
+}
+
+# The unit a measure is kept in, from the app's own measure definitions.
+sub _voice_funnel_measure_unit($app, $measure) {
+	my $raw = eval { &subs::setting_grabber({ app => $app, setting => 'app_measures' }) } || '';
+	my $defs = eval { decode_json($raw) } || {};
+	my $def = ref $defs eq 'HASH' ? $defs->{$measure} : undef;
+	return (ref $def eq 'HASH' && defined $def->{'unit'}) ? $def->{'unit'} : '';
+}
+
+# The measure questions a wrist can ask: the last weigh-in and its date, the
+# weight trend, the steps taken in a day or week, the step goal, what was
+# measured today, a named measure's latest reading, and last night's sleep.
+# Each becomes the same arguments the Guide's measure route takes, so the screen
+# and the wrist read one answer. A shape another resolver owns, or one the house
+# has no reading for, returns undef so the Guide keeps the turn.
+sub voice_funnel_measure_answer($text, $meta = {}) {
+	$meta ||= {};
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	my ($measure, $period, $when, $reading);
+
+	if ($low =~ /\bweigh(?:ed|ing|s)?\b/ && $low =~ /\b(?:when|what\s+day|how\s+long\s+ago)\b/
+		&& $low =~ /\b(?:last|latest|most\s+recent)\b/) {
+		($measure, $when) = ('weight', 'last');
+	}
+	elsif ($low =~ /\bweigh(?:t|ts)?\b/ && $low =~ /\b(?:trend|trending|gaining|losing|lost|gained|direction|progress|going)\b/) {
+		($measure, $when) = ('weight', 'trend');
+	}
+	elsif ($low =~ /\bwhat\s+(?:did|have|was)\s+(?:i|we)\s+(?:measure|measured|record|recorded|log|logged)\b/
+		&& $low =~ /\btoday\b/) {
+		($measure, $when) = ('today', '');
+	}
+	elsif ($low =~ /\bstep(?:s)?\b/ && $low =~ /\b(?:goal|target|budget)\b/
+		&& $low =~ /\b(?:on\s+track|on\s+target|am\s+i|how\s+am\s+i|doing|reach|reached|meet|hit)\b/) {
+		($measure, $when) = ('steps', 'goal');
+	}
+	elsif ($low =~ /\bstep(?:s)?\b/
+		&& ($low =~ /\b(?:how\s+many|take|took|walked|count|number)\b/ || $low =~ /\b(?:today|this\s+week)\b/)) {
+		($measure, $period) = ('steps', $low =~ /\bthis\s+week\b|\bweek\b/ ? 'week' : 'day');
+	}
+	elsif ($low =~ /\b(?:how\s+much|how\s+long)\b.*\bsleep\b|\bsleep\b.*\blast\s+night\b|\bhow\s+did\s+i\s+sleep\b/) {
+		($measure, $when) = ('sleep', 'last night');
+	}
+	elsif ($low =~ /\b(?:latest|last|most\s+recent)\b.*\bread(?:ing)?\b/ || $low =~ /\bread(?:ing)?\s+(?:for|of)\b/) {
+		my $name;
+		if ($low =~ /\bread(?:ing)?\s+(?:for|of)\s+(.+?)\s*[?.!]*$/) { $name = $1; }
+		elsif ($low =~ /\bwhat(?:'s|s| is)\s+my\s+(?:latest\s+|last\s+|most\s+recent\s+)?(.+?)\s+read(?:ing)?\b/) { $name = $1; }
+		elsif ($low =~ /\b(?:latest|last|most\s+recent)\s+(.+?)\s+read(?:ing)?\b/) { $name = $1; }
+		return undef unless defined $name;
+		$name =~ s/^\s*(?:the|my|our)\s+//;
+		$name =~ s/\s+$//;
+		return undef unless length $name;
+		($measure, $reading) = ('reading', $name);
+	}
+	else {
+		return undef;
+	}
+
+	my $answer = eval { &Manager::help_measure($measure, $period // 'month', undef, $when, $reading) };
+	return undef unless ref $answer eq 'HASH' && defined $answer->{'text'} && !$answer->{'error'};
+	# A resolver that says "no readings" is not an answer: the Guide keeps the
+	# turn rather than the wrist claiming the house has measured nothing.
+	return undef if defined $answer->{'count'} && !$answer->{'count'};
+	return undef if defined $answer->{'readings'} && !$answer->{'readings'};
+	return {
+		%$answer,
+		handled => 1, kind => 'measure', speech => $answer->{'text'},
+	};
+}
+
 # An appointment entry as a person hears it: the note is the title, and an entry
 # with no note is named by its app. A clipped title is cut at a word boundary so
 # the spoken line stays short.
@@ -1326,6 +1515,10 @@ sub voice_funnel_fast($text, $meta = {}) {
 	return $note if $note;
 	my $task = &voice_funnel_task_answer($text, $meta);
 	return $task if $task;
+	# The measure answers read the person's own readings before history can read
+	# "when did I last weigh myself" as a visit.
+	my $measure = &voice_funnel_measure_answer($text, $meta);
+	return $measure if $measure;
 	# "weather station" is an app, not the forecast; leave that to the app grammar.
 	return undef if $low =~ /\bstation\b/;
 	# A weather question is answered from the forecast or the archive before the

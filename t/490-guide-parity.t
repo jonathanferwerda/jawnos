@@ -35,6 +35,7 @@ ok($live->{'place'}, 'and the place tool');
 ok($live->{'note'}, 'and the note tool');
 ok($live->{'task'}, 'and the task tool');
 ok($live->{'agenda'}, 'and the agenda tool');
+ok($live->{'measure'}, 'and the measure tool');
 
 my $prompt = &help::actions_prompt(undef, 0, '');
 like($prompt, qr/"action":"app"/, 'the Guide prompt offers app');
@@ -45,6 +46,12 @@ like($prompt, qr/"action":"place"/, 'the Guide prompt offers place');
 like($prompt, qr/"action":"note"/, 'the Guide prompt offers note');
 like($prompt, qr/"action":"task"/, 'the Guide prompt offers task');
 like($prompt, qr/"action":"agenda"/, 'the Guide prompt offers agenda');
+like($prompt, qr/"action":"measure"/, 'the Guide prompt offers measure');
+my ($measure_tool) = grep { ($_->{'name'} // '') eq 'measure' } @gb::guide_tools;
+ok($measure_tool, 'the measure tool is declared');
+ok($measure_tool && $measure_tool->{'args'}->{'when'}, 'the measure tool takes a when');
+ok($measure_tool && $measure_tool->{'args'}->{'reading'}, 'the measure tool takes a reading');
+like(($measure_tool->{'desc'} // ''), qr/steps/, 'the measure tool names steps');
 like(&help::app_action_lines('market'), qr/"add_item"/,
 	'a Market turn carries its declared app actions');
 
@@ -62,6 +69,7 @@ is($route{'get /manager/help/whereabout'}, 'action_37706', 'the place route name
 is($route{'get /manager/help/note'}, 'action_37707', 'the note route names its action');
 is($route{'get /manager/help/task'}, 'action_37708', 'the task route names its action');
 is($route{'get /manager/help/agenda'}, 'action_37709', 'the agenda route names its action');
+is($route{'get /manager/help/measure'}, 'action_35508', 'the measure route names its action');
 ok(defined &main::Manager::action_37703, 'the weather action exists');
 ok(defined &main::Manager::action_37704, 'the history action exists');
 ok(defined &main::Manager::action_37705, 'the person action exists');
@@ -69,6 +77,7 @@ ok(defined &main::Manager::action_37706, 'the place action exists');
 ok(defined &main::Manager::action_37707, 'the note action exists');
 ok(defined &main::Manager::action_37708, 'the task action exists');
 ok(defined &main::Manager::action_37709, 'the agenda action exists');
+ok(defined &main::Manager::action_35508, 'the measure action exists');
 
 my $app = Mojolicious->new(quiet => 1);
 my @keep_tx;
@@ -226,6 +235,21 @@ my $bare_ag = $c->res->json;
 ok($bare_ag && !$bare_ag->{'ok'}, 'a no-argument agenda call is an error');
 like($bare_ag->{'error'}, qr/on/i, 'and says what to ask');
 
+# ------------------------------------------------------------ measure
+{
+	local *Manager::help_measure = sub {
+		my @args = @_;
+		return { measure => 'weight', text => 'Measure ' . join('|', map { defined $_ ? $_ : '' } @args) };
+	};
+	$c = $controller->('/manager/help/measure');
+	$c->req->url->query({ measure => 'weight', period => 'month', target => '180', when => 'last', reading => 'weight' });
+	&main::Manager::action_35508($c);
+	my $m = $c->res->json;
+	ok($m && $m->{'text'}, 'the measure route answers');
+	like($m->{'text'}, qr/last/, 'when reaches help_measure');
+	like($m->{'text'}, qr/last\|weight$/, 'reading reaches help_measure');
+}
+
 # ------------------------------------------------------------ the screen's executor
 my $js = read_file('public/js/manager/help.js');
 like($js, qr{/manager/help/weather}, 'the Associate asks for the weather');
@@ -235,6 +259,9 @@ like($js, qr{/manager/help/whereabout}, 'the Associate asks for a place');
 like($js, qr{/manager/help/note}, 'the Associate asks for a note answer');
 like($js, qr{/manager/help/task}, 'the Associate asks for a task answer');
 like($js, qr{/manager/help/agenda}, 'the Associate asks for the agenda');
+like($js, qr{/manager/help/measure}, 'the Associate asks for a measure');
+like($js, qr/when:\s*a\.when/, 'the Associate passes when');
+like($js, qr/reading:\s*a\.reading/, 'the Associate passes the reading');
 like($js, qr/could not read the forecast/i, 'and has a failure line for weather');
 like($js, qr/could not look that person up/i, 'and has a failure line for a person');
 like($js, qr/a\.action === 'place'/, 'and has a place branch');
@@ -247,6 +274,8 @@ my $ctl = read_file('lib/JawnOS/Controller/manager_help.pm');
 like($ctl, qr/app_action_lines/, 'the Guide prompt carries the app action list');
 like($ctl, qr/confirmed.*1/, 'and tells the model to confirm a write');
 like($ctl, qr/voice_funnel_scope/, 'a general Guide turn can find the app by its words');
+like($ctl, qr/\$c->param\('when'\)/, 'the measure route reads when');
+like($ctl, qr/\$c->param\('reading'\)/, 'the measure route reads reading');
 
 
 # ------------------------------------------------------------ lookup

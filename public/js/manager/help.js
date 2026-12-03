@@ -658,7 +658,7 @@ function helpDoAction(a, cb) {
 		return;
 	}
 	if (a.action === 'measure') {
-		$.get('/manager/help/measure', { measure: a.measure || '', period: a.period || 'month', target: a.target || '' }, function (r) {
+		$.get('/manager/help/measure', { measure: a.measure || '', period: a.period || 'month', target: a.target || '', when: a.when || '', reading: a.reading || '' }, function (r) {
 			if (!r || r.error) { cb((r && r.error) || 'I could not measure that.'); return; }
 			cb(r.text || 'I measured nothing.', r.text || '');
 		}).fail(function () { cb('I could not measure that.'); });

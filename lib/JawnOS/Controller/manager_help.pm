@@ -566,7 +566,7 @@ sub action_35412 {
 # GET /manager/help/measure
 sub action_35508 {
 	my $c = shift;
-	$c->render(json => help_measure($c->param('measure'), $c->param('period'), $c->param('target')));
+	$c->render(json => help_measure($c->param('measure'), $c->param('period'), $c->param('target'), $c->param('when'), $c->param('reading')));
 }
 
 # GET /manager/help/music

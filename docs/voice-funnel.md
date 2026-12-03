@@ -44,12 +44,13 @@ Some questions are better answered without a model:
 - **Place** — `voice_funnel_place_answer` answers where you are (the nearest measured place), where you went today/yesterday/this or last week (the `continent` fixes collapsed by `travel_collapse_places`), and which place you visit most (past `stop` rows). Distance and a standalone nearest query are not built.
 - **Note / task** — `voice_funnel_note_answer` searches `notes.text`, skips tombstones and gates each app; `voice_funnel_task_answer` reads open and due-today tasks from the per-app `tasks` settings, using the Tasks app's own rule for open and due. Both run before weather and history, so "what did I note about the weather" is a note.
 - **Agenda** — `voice_funnel_agenda_answer` reads the visible appointments in a period (today, tomorrow, this week) or the next future row, groups a week by local day, and speaks each entry; hidden and private rows are skipped. It reads the synced `__president/agenda_types` setting, defaulting to `start`, `stop`, `record` and `command`; media, invoice, measure and note rows are not events.
+- **Measure** — `voice_funnel_measure_answer` reads the person's own readings from the `measures` array the measuring app writes on their appointments: the last weigh-in and its date, the weight trend, the steps taken in a day or week, the step goal through `budget_calculator`, what was measured today, a named measure's newest value, and last night's sleep. A spoken name is matched to its recorded key through `app_measures` (`_voice_funnel_measure_key`); a question with no reading returns undef, so the Guide keeps the turn. It builds the same `help_measure` arguments the screen passes.
 - **Find / stop** — the spoken Guide now has a `find` branch (`Manager::help_search`) and a `stop` branch (`voice_command_apply`). These were already server-side; the funnel exposes them to the wrist.
 
 The Guide window and its associate call the same answers through
 `GET /manager/help/weather`, `/history`, `/person`, `/whereabout`, `/note`,
-`/task` and `/agenda`, so a typed or spoken request on a screen gets the same
-answer as the wrist.
+`/task`, `/agenda` and `/measure`, so a typed or spoken request on a screen gets
+the same answer as the wrist.
 
 A fast resolver returns `{ handled => 1, speech => '...' }`; `voice_brain` speaks it and never calls the model. Add the next one when a question has a reliable, cheap answer.
 
@@ -401,7 +402,8 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
 - `lib/JawnOS/Domain/Web.pm` — `contact_for_name`, the name-to-number/address
   resolver the phone, SMS and email routes share.
 - `perl/help.pl` — `app_actions`, `app_action_find`, `app_action_lines`.
-- `lib/JawnOS/Manager/Part28.pm` — self-app fallback for `measure`.
+- `lib/JawnOS/Manager/Part28.pm` — the measure answers (last/trend, steps and
+  goal, today, a named reading, sleep) and the self-app fallback.
 - `perl/help/topics_features.pl`, `perl/help/topics_business.pl`,
   `perl/help/topics_functions.pl`, `perl/help/topics_devices.pl` — the Voice,
   Store, Appointments and Help topics name the new answers and the card.
