@@ -40,7 +40,9 @@ like($text, qr/\bApprove\b/, 'it names Approve');
 like($text, qr/\bReject\b/, 'it names Reject');
 like($text, qr/\bMerge\b/, 'it names Merge');
 like($text, qr/\bDisable\b/, 'it names Disable');
-like($text, qr/device/i, 'it names the device choice at merge');
+like($text, qr/device|machine/i, 'it names the machine choice at merge');
+like($text, qr/chosen machine|machine chosen|that machine/i,
+	'it names the chosen machine as the builder');
 like($text, qr/nothing runs until/i,
 	'it says nothing runs until a person approves and merges');
 like($text, qr/approve\b.*\bmerge/is,

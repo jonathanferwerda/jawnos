@@ -7,6 +7,9 @@
 <%
 	my $at_machines = &subs::qa_target_machines();
 	my $at_self = &subs::signatorial_designer();
+	my $at_default = &subs::qa_nightly_device();
+	$at_default = $at_self
+		if !defined $at_default || !length $at_default || $at_default eq 'none';
 	my $at_name = sub {
 		my ($rm) = @_;
 		return $rm->{'hostname'} || $rm->{'fqdn'} || $rm->{'signatorial'} || '';
@@ -37,20 +40,20 @@
 		</div>
 	</div>
 	<p class="cfg-note" style="margin:6px 0 8px;">
-		<%= &subs::ui('The Guide may propose a capability it does not have, and the Coding agent builds and tests it in a sandbox. Nothing changes until you approve it, and a patch is merged on the machine you choose below. A binding only binds words to an action the house already has.') %>
+		<%= &subs::ui('The Guide may propose a capability it does not have, and the Coding agent builds and tests it on the machine you choose below. Nothing changes until you approve it, and a patch is merged on that same machine, so this machine needs no worktree or clean tree. A binding only binds words to an action the house already has.') %>
 	</p>
 	<div class="cfg-row">
-		<label for="agent_tools_merge_device"><%= &subs::ui('Merge patches on') %></label>
+		<label for="agent_tools_merge_device"><%= &subs::ui('Build and merge on') %></label>
 		<select id="agent_tools_merge_device" class="agent_tools_merge_device">
-			<option value="<%= $at_self %>" selected><%= &subs::ui('This machine') %></option>
+			<option value="<%= $at_self %>" <%= $at_default eq $at_self ? 'selected' : '' %>><%= &subs::ui('This machine') %></option>
 			<% foreach my $at_rm ( @{$at_machines} ) { %>
-				<option value="<%= $at_rm->{'signatorial'} %>"><%= $at_name->($at_rm) %> (<%= $at_rm->{'device'} %>)</option>
+				<option value="<%= $at_rm->{'signatorial'} %>" <%= $at_default eq $at_rm->{'signatorial'} ? 'selected' : '' %>><%= $at_name->($at_rm) %> (<%= $at_rm->{'device'} %>)</option>
 			<% } %>
 		</select>
 	</div>
 	<span id="agent_tools_status" class="cfg-note" style="display:block;margin:6px 0;white-space:pre-wrap;"></span>
 	<div id="agent_tools_rows" class="agent_tools_rows"><%= &subs::ui('Loading…') %></div>
 	<p class="cfg-note" style="margin:8px 0 0;">
-		<%= &subs::ui('In this version a patch is merged only on the machine that serves this panel; the picker names the target and records it. A build needs the Coding model and the day\'s purse, and the panel shows file names and test output rather than a rendered diff.') %>
+		<%= &subs::ui('A patch is built and merged on the chosen machine; this row updates here on the next sync. A build needs the Coding model and the day\'s purse on that machine, and the panel shows file names and test output rather than a rendered diff.') %>
 	</p>
 </div>

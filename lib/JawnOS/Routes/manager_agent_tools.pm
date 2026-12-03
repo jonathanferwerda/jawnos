@@ -17,6 +17,7 @@ sub routes {
 		[86204, 'post', '/manager/agent_tools/reject',  'action_86204'],
 		[86205, 'post', '/manager/agent_tools/merge',   'action_86205'],
 		[86206, 'post', '/manager/agent_tools/disable', 'action_86206'],
+		[86207, 'post', '/manager/agent_tools/relay',   'action_86207'],
 	);
 }
 

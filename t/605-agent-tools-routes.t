@@ -13,11 +13,11 @@ use Test::More;
 use File::Slurp qw(read_file);
 use Probe;
 
-# The agent-tools panel is a person surface: one list, then a request and the
-# five moves. The rows are plain data, so this test reads the whole route table
-# without a model or a database, then checks the controller carries a body for
-# each action and that none of the seven is a second body for an index or path
-# that already exists.
+# The agent-tools panel is a person surface: one list, then a request, the five
+# moves, and the peer relay. The rows are plain data, so this test reads the
+# whole route table without a model or a database, then checks the controller
+# carries a body for each action and that none of the eight is a second body for
+# an index or path that already exists.
 
 my $repo   = "$FindBin::Bin/..";
 my $routes = Probe::routes($repo);
@@ -30,6 +30,7 @@ my @expected = (
 	[86204, 'post', '/manager/agent_tools/reject',  'action_86204'],
 	[86205, 'post', '/manager/agent_tools/merge',   'action_86205'],
 	[86206, 'post', '/manager/agent_tools/disable', 'action_86206'],
+	[86207, 'post', '/manager/agent_tools/relay',   'action_86207'],
 );
 
 my %by_index;

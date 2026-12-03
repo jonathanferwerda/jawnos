@@ -32,6 +32,8 @@ like $partial, qr/&subs::ui\('The Guide may propose a capability/, 'the card exp
 like $partial, qr/id="agent_tools_filter"/, 'the card has a status filter';
 like $partial, qr/id="agent_tools_rows"/, 'the card has the rows container';
 like $partial, qr/id="agent_tools_merge_device"/, 'the card has a merge device picker';
+like $partial, qr/&subs::ui\('Build and merge on'\)/, 'the picker names the build and merge machine';
+like $partial, qr/qa_nightly_device/, 'the picker defaults to the QA machine when one is chosen';
 like $partial, qr/qa_target_machines/, 'the picker is built from the QA target machines';
 like $partial, qr/&subs::ui\('This machine'\)/, 'the picker offers this machine';
 like $partial, qr/&subs::ui\(/, 'its words are translatable on demand';
@@ -56,6 +58,8 @@ foreach my $label (qw(Build Approve Reject Merge Disable)) {
 }
 like $js, qr/window\.confirm/, 'every action confirms first';
 like $js, qr/Building…/, 'the JS shows the building state';
+like $js, qr/action === 'merge' \|\| action === 'build'/, 'the build sends the chosen device';
+like $js, qr/res\.builder/, 'the JS names the machine a relayed build was sent to';
 like $js, qr/setTimeout/, 'the JS polls while a tool is building';
 like $js, qr/\.text\(/, 'tool data is written as text, not HTML';
 

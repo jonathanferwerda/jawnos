@@ -36,9 +36,8 @@ sub action_86200 {
 	$c->render(json => { tools => $tools, devices => &agent_tools_devices() });
 }
 
-# The device picker's choices. A patch merge is local in v1, but the picker
-# names the machine the person chose and the domain records it (and refuses a
-# machine that is not this one until the signed relay lands).
+# The device picker's choices: the machine that builds a proposal and merges a
+# patch. The QA machine is the panel's default when one is chosen.
 sub agent_tools_devices {
 	my @devices;
 
@@ -115,12 +114,120 @@ sub action_86201 {
 	$c->render(json => &agent_tools_answer($result, $@, 'the request could not be saved'));
 }
 
+# The local machine's signatorial and hostname, and whether a panel choice is
+# this machine. The panel sends the signatorial the roster shows, so a peer and
+# the local build agree on the name.
+sub agent_tools_self {
+	my $sign = eval { &subs::signatorial_designer() } || '';
+	my $host = eval { &subs::machine_hostname() } || '';
+	return ($sign, $host);
+}
+
+sub agent_tools_is_self {
+	my ($device) = @_;
+	return 1 unless defined $device && length $device;
+	return 1 if $device eq 'local';
+	my ($sign, $host) = &agent_tools_self();
+	return 1 if length $sign && $device eq $sign;
+	return 1 if length $host && $device eq $host;
+	return 0;
+}
+
+# Move a patch into `building`, accepting a row a relay already claimed. A
+# retry after a quarantine is the same move.
+sub agent_tools_claim_build {
+	my ($uuid, $note) = @_;
+	my $moved = eval { &subs::agent_tool_transition($uuid, 'building', 'coding', { note => $note }) };
+	return $moved if ref $moved eq 'HASH' && $moved->{'ok'};
+	my $row = eval { &subs::agent_tool_get($uuid) } || {};
+	return { ok => 1, status => 'building' } if (($row->{'status'} // '') eq 'building');
+	return ref $moved eq 'HASH' ? $moved : { ok => 0, error => 'the tool could not be started' };
+}
+
+# Relay one build/merge to the machine the person named, over the signed rail.
+# The peer route proves the caller, proves the name is its own, and runs the
+# work against its own repo. A machine that is not in the roster, or is not
+# connected, is refused here rather than guessed at.
+sub agent_tools_relay {
+	my ($c, $action, $uuid, $device) = @_;
+	return { ok => 0, error => 'no machine named' } unless defined $device && length $device;
+	my $rm = eval { &subs::db_select('remote_machines', undef, { signatorial => $device })->hashes->[0] };
+	return { ok => 0, error => 'that machine is not in the house roster' } unless $rm;
+	return { ok => 0, error => 'that machine is not connected' }
+		unless (($rm->{'connection'} // '') eq 'active');
+	my $body = eval {
+		&subs::remote_relay_request($c, {
+			override => 'manual',
+			url => '/manager/agent_tools/relay',
+			params => {
+				action => $action, uuid => $uuid, device => $device,
+				source_signatorial => (eval { &subs::signatorial_designer() } || ''),
+			},
+			type => 'post',
+			remote_uuid => $rm->{'uuid'},
+		});
+	};
+	my $why = $@;
+	my $answer = eval { decode_json($body // '') };
+	return { ok => 0, error => 'the relay failed: ' . ($why || 'that machine answered nothing') }
+		unless ref $answer eq 'HASH';
+	return $answer;
+}
+
+# A peer's relayed build/merge. Only a trusted, signed peer whose name is the
+# machine the request was sent to may run it. The row must have synced here.
+sub action_86207 {
+	my $c = shift;
+	my $signatorial = $c->param('source_signatorial') || $c->param('signatorial') || '';
+	my $rm = $signatorial
+		? eval { &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0] }
+		: undef;
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) {
+		$c->rendered(403);
+		return;
+	}
+	my $uuid = &agent_tools_uuid($c);
+	my $action = lc($c->param('action') // '');
+	my $device = $c->param('device') // '';
+	my ($self_sign, $self_host) = &agent_tools_self();
+	unless (($self_sign && $device eq $self_sign) || ($self_host && $device eq $self_host)) {
+		$c->render(json => { ok => 0, error => 'this is not the machine the request named' });
+		return;
+	}
+	my $row = eval { &subs::agent_tool_get($uuid) };
+	unless ($row) {
+		$c->render(json => { ok => 0, error => 'that tool has not synced here yet; try again' });
+		return;
+	}
+	if ($action eq 'build') {
+		unless (($row->{'kind'} // '') eq 'patch') {
+			$c->render(json => { ok => 0, error => 'only a patch is built' });
+			return;
+		}
+		my $claimed = &agent_tools_claim_build($uuid, 'building on ' . ($self_sign || $self_host));
+		unless ($claimed->{'ok'}) {
+			$c->render(json => &agent_tools_answer($claimed, $@, 'the tool could not be started'));
+			return;
+		}
+		&subs::subprocessor(sub {
+			Mojo::IOLoop->reset;
+			eval { &subs::agent_tool_build($uuid) };
+		}, { name => 'agent tool build', warranty => '20m' });
+		$c->render(json => { ok => 1, status => 'building', builder => ($self_sign || $self_host) });
+		return;
+	}
+	if ($action eq 'merge') {
+		my $result = eval { &subs::agent_tool_merge($uuid, { device => $device, actor => 'person' }) };
+		$c->render(json => &agent_tools_answer($result, $@, 'the tool could not be merged'));
+		return;
+	}
+	$c->render(json => { ok => 0, error => 'choose build or merge' });
+}
+
 # POST /manager/agent_tools/build - a person asks the Coding agent to build a
-# proposal. The row moves to building now, so the panel shows the work in
-# flight, and the build itself runs in a subprocessor: the Coding model can take
-# minutes and a request must not hold it. The transition asserts the coding
-# actor because that is who does the work the person asked for; the person
-# cannot build a row by any other path.
+# proposal. The chosen machine runs the Coding model and its own repo; this
+# machine only asks over the signed rail. A local build moves the row to
+# building now so the panel shows the work in flight.
 sub action_86202 {
 	my $c = shift;
 	my $uuid = &agent_tools_uuid($c);
@@ -129,9 +236,21 @@ sub action_86202 {
 		return;
 	}
 
-	my $moved = eval { &subs::agent_tool_transition($uuid, 'building', 'coding', {}) };
-	unless (ref $moved eq 'HASH' && $moved->{'ok'}) {
-		$c->render(json => &agent_tools_answer($moved, $@, 'the tool could not be started'));
+	my $device = $c->param('device') // '';
+	my $claimed = &agent_tools_claim_build($uuid, 'building' . (length $device ? ' on ' . $device : ''));
+	unless ($claimed->{'ok'}) {
+		$c->render(json => &agent_tools_answer($claimed, $@, 'the tool could not be started'));
+		return;
+	}
+
+	unless (&agent_tools_is_self($device)) {
+		my $relayed = &agent_tools_relay($c, 'build', $uuid, $device);
+		unless ($relayed->{'ok'}) {
+			eval { &subs::agent_tool_transition($uuid, 'quarantined', 'coding', {
+				note => 'relay failed: ' . ($relayed->{'error'} // 'no answer'),
+			}) };
+		}
+		$c->render(json => $relayed);
 		return;
 	}
 
@@ -167,10 +286,9 @@ sub action_86204 {
 	$c->render(json => &agent_tools_answer($result, $@, 'the tool could not be rejected'));
 }
 
-# POST /manager/agent_tools/merge - a person merges an approved row on the
-# machine they name. A binding is appended to the house's synced binding list; a
-# patch is applied through staged_fixes on this machine (v1) and the answer
-# names the device it was asked for.
+# POST /manager/agent_tools/merge - a person merges an approved row. A binding
+# is data and is appended here; a patch runs its verified apply on the machine
+# the person named, which is this machine or a trusted peer over the relay.
 sub action_86205 {
 	my $c = shift;
 	my $uuid = &agent_tools_uuid($c);
@@ -178,8 +296,15 @@ sub action_86205 {
 		$c->render(json => { ok => 0, error => 'a tool id is required' });
 		return;
 	}
+	my $device = $c->param('device') // '';
+	my $row = eval { &subs::agent_tool_get($uuid) } || {};
+	if (($row->{'kind'} // '') eq 'patch' && !&agent_tools_is_self($device)) {
+		my $relayed = &agent_tools_relay($c, 'merge', $uuid, $device);
+		$c->render(json => $relayed);
+		return;
+	}
 	my $result = eval {
-		&subs::agent_tool_merge($uuid, { device => $c->param('device') })
+		&subs::agent_tool_merge($uuid, { device => $device })
 	};
 	$c->render(json => &agent_tools_answer($result, $@, 'the tool could not be merged'));
 }

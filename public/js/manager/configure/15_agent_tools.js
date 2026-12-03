@@ -92,11 +92,13 @@ function agentToolsRow(row) {
 
 	var actions = $('<div>').addClass('cfg-actions').css('margin', '0');
 	actions.append(agentToolsButton(agentToolsT('Details'), 'agent_tools_toggle'));
-	if (row.status === 'proposed') {
-		// A binding is data: a person reviews the canonical spec and may merge it
-		// directly. A patch needs the Coding agent first.
+	if (row.status === 'proposed' || row.status === 'quarantined') {
+		// A binding is data: a person reviews the canonical spec and approves it.
+		// A patch is built by the Coding agent on the chosen machine.
 		if (row.kind === 'binding') {
-			actions.append(agentToolsButton(agentToolsT('Approve'), 'agent_tools_approve'));
+			if (row.status === 'proposed') {
+				actions.append(agentToolsButton(agentToolsT('Approve'), 'agent_tools_approve'));
+			}
 		}
 		else {
 			actions.append(agentToolsButton(agentToolsT('Build'), 'agent_tools_build'));
@@ -209,7 +211,7 @@ function agentToolsFind(uuid) {
 function agentToolsAsk(action, name, device) {
 	switch (action) {
 		case 'build':
-			return agentToolsT('Ask the Coding agent to build this tool?') + ' ' + name;
+			return agentToolsT('Ask the Coding agent on the chosen machine to build this tool?') + ' ' + name + ' — ' + device;
 		case 'approve':
 			return agentToolsT('Approve this tool? A patch has passed its test; a binding is the spec the Guide will run. It still waits for Merge.') + ' ' + name;
 		case 'reject':
@@ -228,19 +230,19 @@ function agentToolsAct(action, uuid) {
 	var device = $('#agent_tools_merge_device').val() || '';
 	if (!window.confirm(agentToolsAsk(action, name, device))) { return; }
 	var data = { uuid: uuid };
-	if (action === 'merge') { data.device = device; }
+	if (action === 'merge' || action === 'build') { data.device = device; }
 	agentToolsSay(agentToolsT('Working…'));
 	$.post(agentToolsRoutes[action], data, function(res) {
 		if (res && res.ok === 0) {
-			if (res.error === 'merge_on_device') {
-				agentToolsSay(agentToolsT('A patch is merged only on the machine it names; this panel serves a different machine.'));
-			}
-			else {
-				agentToolsSay((res && res.error) || agentToolsT('The action was refused.'));
-			}
+			agentToolsSay((res && res.error) || agentToolsT('The action was refused.'));
 			return;
 		}
-		agentToolsSay('');
+		if (action === 'build' && res && res.builder) {
+			agentToolsSay(agentToolsT('Sent to') + ' ' + res.builder + ' ' + agentToolsT('to build; this row updates when it finishes.'));
+		}
+		else {
+			agentToolsSay('');
+		}
 		agentToolsRefresh();
 	}).fail(function() {
 		agentToolsSay(agentToolsT('The action could not be sent.'));

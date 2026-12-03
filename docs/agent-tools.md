@@ -159,9 +159,13 @@ the volume test must be allowed to declare its action there.
   `__president/agent_bindings` setting (`device => 'all'`), set
   `status=merged`, `merged_at`, `merged_device`, `merged_version`; no restart.
   `agent_tool_active_bindings` reads that setting and the guide prompt lists it.
-- **Patch**: only on the machine the person names. If `$opts->{device}` is not
-  this machine, return `{ ok => 0, error => 'merge_on_device', device => ... }`
-  (v1; the signed relay is the next step). Locally, insert a `staged_fixes` row
+- **Patch**: on the machine the person names. `POST /manager/agent_tools/build`
+  and `/merge` relay to that peer's `/manager/agent_tools/relay` over the signed
+  rail when it is not this machine. The peer proves the caller (`peer_verify`
+  plus `peer_allows trusted`), proves the name is its own, and only then runs the
+  Coding agent or the verified apply against its own repo. A relay that fails
+  puts the row in quarantine (build) or leaves it approved (merge), so a person
+  can retry. Locally, insert a `staged_fixes` row
   (`source=agent_tool`, `signature="tool:$uuid"`, `files`, `summary`) and call
   `subs::staged_fix_apply($staged_uuid)`. That existing path runs
   `scripts/verify_change.pl`, restores every file on failure, bumps, commits
@@ -170,7 +174,8 @@ the volume test must be allowed to declare its action there.
 
 ### Build
 
-`agent_tool_build` reuses the Coding agent's existing propose loop. Insert a
+On the chosen machine, `agent_tool_build` reuses the Coding agent's existing
+propose loop; the panel's machine only sends the request over the relay. Insert a
 `staged_fixes` row with `source=agent_tool`, a signature keyed to the tool uuid,
 and `sample` = the request in words + the app + the expected effect + the
 `words` the person used. Call `subs::coding_propose_fix($row)`; read back
@@ -197,6 +202,7 @@ duplicate indexes, and that every action is routed. Use indexes `86200..86209`.
 | POST | `/manager/agent_tools/reject` | 86204 | person |
 | POST | `/manager/agent_tools/merge` | 86205 | person |
 | POST | `/manager/agent_tools/disable` | 86206 | person |
+| POST | `/manager/agent_tools/relay` | 86207 | a trusted peer (build/merge) |
 
 Controller actions live in `lib/JawnOS/Controller/manager_agent_tools.pm`
 (package `Manager`). Every action renders JSON. The routes never accept an
@@ -211,9 +217,9 @@ directly with their own actor.
   comment list at the top of `public/js/manager/configure.js`.
 - The card lists name, kind, status, device, words, created and the test state.
   A details toggle shows the canonical spec (binding) or the file list and test
-  log (patch). Buttons: Build (proposed), Approve (tested), Reject, Merge
-  (approved; a device picker defaulting to this machine), Disable (merged
-  binding). Every button confirms first.
+  log (patch). Buttons: Build (proposed or quarantined), Approve (tested),
+  Reject, Merge (approved; the build-and-merge picker defaults to the QA
+  machine), Disable (merged binding). Every button confirms first.
 - Text is `subs::ui()`; a new string is not a new core label.
 
 ## Guide integration
@@ -246,13 +252,16 @@ directly with their own actor.
 8. `verify_change.pl`, the scoped picker, then the full suite at merge.
 9. Kill switch (`agent_tools_off`), per-tool disable, rate cap, audit rows.
 10. Rollback: disable a binding; `git revert` + restart a patch.
+11. The relay is peer-signed and trusted; only the machine the request names
+    runs the build or merge.
 
 ## v1 limits (say so in the panel and the doc)
 
-- Patch merge is local to the machine serving the panel. The device picker names
-  the target and records it; a signed relay is the next change.
-- A build requires the Coding model and the day's purse; without them the row
-  stays `proposed` with a note.
+- The chosen machine does the build and the merge; the panel's machine only
+  sends the request. The relay needs the peer to be connected and trusted, and
+  the tool row to have synced there; a row that has not synced is refused with a
+  retry message.
+- A build requires the Coding model and the day's purse on the chosen machine.
 - The panel shows file names and test output, not a rendered diff, in v1.
 
 ## Tests
@@ -261,6 +270,8 @@ directly with their own actor.
   path guard, create/list, binding activation, patch merge against a stubbed
   apply.
 - `t/605-agent-tools-routes.t` - route rows, controller actions, JSON.
+- `t/611-agent-tools-relay.t` - the build/merge relay, the peer's trusted gate,
+  and the local-versus-relayed choice.
 - `t/606-agent-tools-guide.t` - `request_tool` in the tool list, resolver creates
   a proposed row, prompt carries the ask rule, active bindings are listed.
 - `t/607-agent-tools-panel.t` - the partial and JS are claimed and include the
