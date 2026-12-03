@@ -4,6 +4,8 @@
 Guide window, Guide associate · **Status:** inventory, refreshed against the voice funnel and the
 app-action bridge.
 
+> **Next catalogue:** 120 further candidates are in `docs/voice-command-audit-2.md` (rows 121-240).
+
 This is a candidate catalogue, not a promise that every phrase runs today. It separates what the house
 can already answer from what needs a new resolver. The two motivating examples are worked through
 first, then the full list follows.
