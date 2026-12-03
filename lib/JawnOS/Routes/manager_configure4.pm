@@ -23,6 +23,7 @@ sub routes {
 	[19355, 'post', '/manager/configure/utility_batch_group/save', 'action_19355'],
 	[19387, 'get', '/manager/configure/restore_list', 'action_19387'],
 	[19400, 'post', '/manager/configure/where_audit/run', 'action_19400'],
+	[19401, 'post', '/manager/configure/guide_audit/run', 'action_19401'],
 	[19422, 'post', '/manager/configure/utility_controller/peer', 'action_19422'],
 	[19440, 'post', '/manager/configure/ollama_cloud', 'action_19440'],
 	[60001, 'post', '/manager/vacation/start', 'action_60001'],

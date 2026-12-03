@@ -1,0 +1,28 @@
+// The Guide audit: run it now, and persist the cadence like any other house
+// setting. A run reloads the Sys panel, so the report on screen is the server's
+// own render of the synced report rather than a second copy built here.
+$(document).on('click', '.guide_audit_run', function() {
+	var b = $(this);
+	var text = b.text();
+	b.prop('disabled', true).text('... ' + text);
+	$.post('/manager/configure/guide_audit/run', function() {
+		b.prop('disabled', false).text(text);
+		// the Sys tab's own handler reloads the panel when the tab is already open
+		$('#system_setting_lister').trigger('click');
+	}).fail(function() {
+		b.prop('disabled', false).text(text);
+	});
+});
+
+$(document).on('change', '.guide_audit_cadence', function() {
+	var pick = $(this);
+	settingSetter({ app: '__president', setting: 'guide_audit_cadence', value: pick.val() });
+});
+
+// The butler's master switch. Off pauses the scheduled audit without losing
+// the cadence; the Run-now button and the turn ledger are untouched.
+$(document).on('change', '.guide_audit_enabled', function() {
+	var box = $(this);
+	settingSetter({ app: '__president', setting: 'guide_audit_enabled', value: box.is(':checked') ? 'on' : 'off' });
+	$('#system_setting_lister').trigger('click');
+});

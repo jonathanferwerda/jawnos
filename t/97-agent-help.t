@@ -42,7 +42,7 @@ require "$root/scripts/agent_help.pl";
 	# section adds its derived rows - and, for an app with no declared actions,
 	# the five cross-cutting policy rows - so the ceiling carries that too.
 	cmp_ok(length $text, '<', 11_000, 'the default brief stays small');
-	like($text, qr/^routes \(138\)$/m, 'it counts every route');
+	like($text, qr/^routes \(139\)$/m, 'it counts every route');
 	like($text, qr/brace form: .*means/, 'and explains the shorthand');
 	like($text, qr{^  get\s+/manager/configure$}m, 'a parent route is printed whole');
 	like($text, qr{^  get\s+/manager\{/configure/\{}m,

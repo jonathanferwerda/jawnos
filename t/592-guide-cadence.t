@@ -1,0 +1,247 @@
+# tests-for: lib/JawnOS/Domain/GuideAudit.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Routes/manager_configure4.pm templates/configure/system_setting_list.html.ep perl/jobs.pl perl/help/topics_configure.pl public/js/manager/configure.js public/js/manager/configure/14_guide_audit.js
+# covers:    The Guide audit's schedule, mirroring the locator audit: enabled and
+#           cadence defaults, the interval and report window, next/due from a
+#           banked report, the read/write round-trip of the report setting, the
+#           run's failure when the script is missing and its success path, the
+#           Configure route's JSON answer, and the template, jobs, help and JS
+#           wiring.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Path qw(make_path);
+use File::Slurp qw(read_file write_file);
+use File::Temp qw(tempdir);
+use JSON::PP ();
+use JawnOSTest;
+
+my $root = root();
+
+# The real definitions exist before the local globs below replace them.
+require "$root/lib/JawnOS/Domain/GuideAudit.pm";
+
+# ---- defaults and the interval ---------------------------------------------
+{
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { undef };
+	is(&subs::guide_audit_enabled(), 1, 'the butler is on by default');
+	is(&subs::guide_audit_cadence(), 'off', 'an unset cadence reads as off');
+	is(&subs::guide_audit_interval('off'), 0, 'off has no interval');
+	is(&subs::guide_audit_interval('hourly'), 3600 * 1000, 'hourly is an hour');
+	is(&subs::guide_audit_interval('daily'), 86400 * 1000, 'daily is a day');
+	is(&subs::guide_audit_interval('weekly'), 7 * 86400000, 'weekly is seven days');
+	is(&subs::guide_audit_interval('monthly'), 30 * 86400000, 'monthly is thirty days');
+	is(&subs::guide_audit_interval('yearly'), 365 * 86400000, 'yearly is a year');
+	is(&subs::guide_audit_days('off'), 7, 'the button reads the script default window');
+	is(&subs::guide_audit_days('monthly'), 30, 'a monthly cadence reads thirty days');
+	is(&subs::guide_audit_days('yearly'), 365, 'and a yearly one a year');
+}
+{
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { 'off' };
+	is(&subs::guide_audit_enabled(), 0, 'off turns the butler off');
+	local *subs::setting_grabber = sub { 'no' };
+	is(&subs::guide_audit_enabled(), 0, 'no turns the butler off');
+	local *subs::setting_grabber = sub { 'on' };
+	is(&subs::guide_audit_enabled(), 1, 'on turns it back on');
+}
+{
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { 'hourly' };
+	is(&subs::guide_audit_cadence(), 'hourly', 'a known cadence is read from the settings');
+	local *subs::setting_grabber = sub { 'nonsense' };
+	is(&subs::guide_audit_cadence(), 'off', 'an unknown cadence reads as off');
+}
+
+# ---- next and due from a banked report -------------------------------------
+{
+	no warnings 'redefine';
+	my $now = 1_000_000_000_000;
+	local *subs::rightNow = sub { $now };
+	local *subs::setting_grabber = sub { 'hourly' };
+	local *subs::guide_audit_report = sub { {} };
+	is(&subs::guide_audit_due(), 1, 'with no report yet the audit is due');
+	is(&subs::guide_audit_next(), 0, 'and there is no next run to show');
+
+	local *subs::guide_audit_report = sub { { at => $now - 30 * 60 * 1000, ok => 1 } };
+	is(&subs::guide_audit_due(), 0, 'a run half an hour ago is not due');
+	is(&subs::guide_audit_next(), $now + 30 * 60 * 1000, 'the next run is an hour after the last');
+
+	local *subs::guide_audit_report = sub { { at => $now - 2 * 3600 * 1000, ok => 1 } };
+	is(&subs::guide_audit_due(), 1, 'a run two hours ago is due');
+
+	local *subs::guide_audit_report = sub { { at => $now - 2 * 3600 * 1000, attempt => $now - 60 * 1000, ok => 0 } };
+	is(&subs::guide_audit_due(), 0, 'a failure backs off for five minutes');
+}
+{
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { 'off' };
+	local *subs::guide_audit_report = sub { {} };
+	local *subs::rightNow = sub { 1_000_000_000_000 };
+	is(&subs::guide_audit_due(), 0, 'a paused butler is never due');
+	is(&subs::guide_audit_next(), 0, 'and has no next run');
+}
+
+# ---- the report round-trips through this machine's setting ------------------
+{
+	no warnings 'redefine';
+	my (%store, %saved);
+	local *subs::ai_house_me = sub { 'machine-a' };
+	local *subs::setting_setter = sub {
+		my ($h) = @_;
+		$saved{ $h->{'setting'} } = { %{$h} };
+		$store{ $h->{'setting'} } = $h->{'value'};
+		return { app => $h->{'app'} };
+	};
+	local *subs::setting_grabber = sub { my ($h) = @_; return $store{ $h->{'setting'} } };
+
+	is_deeply(&subs::guide_audit_report(), {}, 'an unset report reads as empty');
+	ok(&subs::guide_audit_bank({ at => 1234, ok => 1, total => 9, speed => { fast_share => 80 } }),
+		'a report banks');
+	is($saved{'guide_audit_report'}{'device'}, 'machine-a', 'under this machine\'s own device');
+	is($saved{'guide_audit_report'}{'app'}, '__president', 'in the house settings app');
+
+	my $report = &subs::guide_audit_report();
+	is($report->{'total'}, 9, 'and reads back its turns');
+	is($report->{'speed'}{'fast_share'}, 80, 'and its speed');
+	is($report->{'machine'}, 'machine-a', 'naming the machine that made it');
+}
+
+# ---- a run fails cleanly when the checkout has no script -------------------
+{
+	no warnings 'redefine';
+	my $dir = tempdir(CLEANUP => 1);
+	my (%store, %settings);
+	{
+		package FakeMinion;
+		sub lock   { 1 }
+		sub unlock { 1 }
+	}
+	package main;
+	local *subs::home = sub { $dir };
+	local *subs::ai_house_me = sub { 'machine-a' };
+	local *subs::minion_grabber = sub { bless {}, 'FakeMinion' };
+	local *subs::rightNow = sub { 1_000_000_000_000 };
+	local *subs::setting_setter = sub {
+		my ($h) = @_;
+		$settings{ $h->{'setting'} } = $h;
+		$store{ $h->{'setting'} } = $h->{'value'};
+		return {};
+	};
+	local *subs::setting_grabber = sub { my ($h) = @_; return $store{ $h->{'setting'} } };
+
+	is(&subs::guide_audit_run({ reason => 'test' }), 0, 'a missing script fails the run');
+	my $report = &subs::guide_audit_report();
+	is($report->{'ok'}, 0, 'the failure is recorded');
+	is($report->{'attempt'}, 1_000_000_000_000, 'with its attempt time');
+	like($report->{'error'}, qr/no scripts\/guide_audit\.pl/, 'and what went wrong');
+	is($settings{'guide_audit_report'}{'device'}, 'machine-a', 'the failure is banked on this machine');
+}
+
+# ---- a run banks the script's JSON report ----------------------------------
+{
+	no warnings 'redefine';
+	my $dir = tempdir(CLEANUP => 1);
+	make_path("$dir/scripts");
+	write_file("$dir/scripts/guide_audit.pl", <<'FAKE');
+print '{"days":7,"total":4,"speed":{"fast_share":75,"p50":10,"p95":20},"misses":{"total":1,"semantic_pressure":{"text":"one miss over four turns"}}}';
+FAKE
+	my (%store, %settings);
+	{
+		package FakeMinion;
+		sub lock   { 1 }
+		sub unlock { 1 }
+	}
+	package main;
+	local *subs::home = sub { $dir };
+	local *subs::ai_house_me = sub { 'machine-a' };
+	local *subs::minion_grabber = sub { bless {}, 'FakeMinion' };
+	local *subs::rightNow = sub { 1_000_000_000_000 };
+	local *subs::setting_setter = sub {
+		my ($h) = @_;
+		$settings{ $h->{'setting'} } = $h;
+		$store{ $h->{'setting'} } = $h->{'value'};
+		return {};
+	};
+	local *subs::setting_grabber = sub { my ($h) = @_; return $store{ $h->{'setting'} } };
+
+	ok(&subs::guide_audit_run({ reason => 'test' }), 'a run banks the report');
+	my $report = &subs::guide_audit_report();
+	is($report->{'ok'}, 1, 'the report is marked ok');
+	is($report->{'total'}, 4, 'and carries what the script found');
+	is($report->{'reason'}, 'test', 'with the reason it ran');
+	is($report->{'at'}, 1_000_000_000_000, 'stamped when it finished');
+	is($settings{'guide_audit_report'}{'device'}, 'machine-a', 'the report names this machine');
+}
+
+# ---- the Configure button answers with the report's key fields -------------
+require "$root/lib/JawnOS/Controller/manager_configure4.pm";
+{
+	package FakeCtx;
+	sub new    { return bless { json => undef }, shift }
+	sub render { my ($self, %args) = @_; $self->{'json'} = $args{'json'}; return 1 }
+}
+package main;
+{
+	no warnings 'redefine';
+	local *subs::guide_audit_run = sub { 1 };
+	local *subs::guide_audit_report = sub {
+		return {
+			at    => 77,
+			ok    => 1,
+			total => 5,
+			speed => { fast_share => 60, p50 => 12, p95 => 40 },
+			misses => {
+				total => 2,
+				semantic_pressure => { text => 'two misses over five turns' },
+			},
+		};
+	};
+	my $c = FakeCtx->new;
+	Manager::action_19401($c);
+	my $json = $c->{'json'} || {};
+	is($json->{'ok'}, 1, 'the route answers ok');
+	is($json->{'at'}, 77, 'with the report time');
+	is($json->{'turns'}, 5, 'and the turn count');
+	is($json->{'fast_share'}, 60, 'the fast share');
+	is($json->{'p50'}, 12, 'p50');
+	is($json->{'p95'}, 40, 'and p95');
+	is($json->{'misses'}, 2, 'the misses');
+	like($json->{'semantic'}, qr/two misses/, 'and the semantic-pressure line');
+	is($json->{'error'}, '', 'with no error on a good run');
+}
+
+# ---- the wiring: route, template, jobs, help and JS ------------------------
+my $routes = read_file("$root/lib/JawnOS/Routes/manager_configure4.pm");
+like($routes, qr#\[19401, 'post', '/manager/configure/guide_audit/run', 'action_19401'\]#,
+	'the route reaches the new action');
+
+my $tpl = read_file("$root/templates/configure/system_setting_list.html.ep");
+like($tpl, qr/data-acc="sys-guide-audit"/, 'the Sys panel has the Guide audit block');
+like($tpl, qr/class="guide_audit_enabled"/, 'with the butler switch');
+like($tpl, qr/class="guide_audit_cadence"/, 'the cadence');
+like($tpl, qr/class="button guide_audit_run"/, 'and the run-now button');
+like($tpl, qr/semantic_pressure/, 'showing the semantic-pressure line');
+
+like(read_file("$root/perl/jobs.pl"), qr/guide_audit_tick/,
+	'the master ticks the Guide audit');
+like(read_file("$root/perl/help/topics_configure.pl"), qr/Guide audit/,
+	'the Configure help topic names the block');
+like(read_file("$root/perl/help/topics_configure.pl"), qr/turn ledger/,
+	'and says what it reads');
+
+my $js = read_file("$root/public/js/manager/configure/14_guide_audit.js");
+like($js, qr#/manager/configure/guide_audit/run#, 'the script posts the run route');
+like($js, qr/guide_audit_cadence/, 'the cadence handler writes the setting');
+like($js, qr/guide_audit_enabled/, 'and the butler switch writes its setting');
+like(read_file("$root/public/js/manager/configure.js"), qr/14_guide_audit\.js/,
+	'the split manifest names the new part');
+
+like(read_file("$root/lib/JawnOS/Domain/Loader.pm"), qr/JawnOS::Domain::GuideAudit/,
+	'the loader maps the new module');
+ok(subs::provides('guide_audit_run'), 'and the run helper is reachable by name');
+
+done_testing();

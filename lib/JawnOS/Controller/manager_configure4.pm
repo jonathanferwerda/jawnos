@@ -483,6 +483,10 @@ sub action_19179 {
 		where_audit_enabled => &subs::where_audit_enabled(),
 		where_audit_cadence => &subs::where_audit_cadence(),
 		where_audit_next => &subs::where_audit_next(),
+		guide_audit => &subs::guide_audit_report(),
+		guide_audit_enabled => &subs::guide_audit_enabled(),
+		guide_audit_cadence => &subs::guide_audit_cadence(),
+		guide_audit_next => &subs::guide_audit_next(),
 		settings => $settings,
 		last_restart => $last_restart,
 		device => $device
@@ -786,6 +790,27 @@ sub action_19400 {
 		summary  => $report->{'summary'} || {},
 		findings => $report->{'findings'} || 0,
 		error    => $report->{'error'} || '',
+	});
+}
+
+# POST /manager/configure/guide_audit/run
+sub action_19401 {
+	my $c = shift;
+	my $ok = &subs::guide_audit_run({ reason => 'button' });
+	my $report = &subs::guide_audit_report();
+	my $speed = $report->{'speed'} || {};
+	my $misses = $report->{'misses'} || {};
+	my $pressure = $misses->{'semantic_pressure'} || {};
+	return $c->render(json => {
+		ok         => $ok ? 1 : 0,
+		at         => $report->{'at'} || 0,
+		turns      => $report->{'total'} || 0,
+		fast_share => $speed->{'fast_share'} || 0,
+		p50        => $speed->{'p50'},
+		p95        => $speed->{'p95'},
+		misses     => $misses->{'total'} || 0,
+		semantic   => $pressure->{'text'} || '',
+		error      => $report->{'error'} || '',
 	});
 }
 

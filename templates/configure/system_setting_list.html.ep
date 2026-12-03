@@ -133,6 +133,53 @@
 		</div>
 	</details>
 
+	<%# The Guide audit: what the turn ledger actually carried - volume, speed,
+	   misses - on the same Butler/cadence pattern as the locator audit. It is
+	   strictly read-only; a run banks only its own report setting. %>
+	<details class="cfg-acc" data-acc="sys-guide-audit">
+		<summary><%= &subs::ui('Guide audit') %></summary>
+		<div class="cfg-card">
+			<p class="cfg-note">
+			<%= &subs::ui('Reads the Guide\'s turn ledger and reports how many turns it answered, how many stayed on the fast path, how fast, and where the answer missed.') %>
+			<%= &subs::ui('The report is kept with the house, so every machine shows the latest run.') %>
+			</p>
+			<p class="cfg-note">
+			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled audit; Run audit now still works, and the turn ledger keeps recording.') %>"><input type="checkbox" class="guide_audit_enabled"<% if ($guide_audit_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
+			<label><%= &subs::ui('Run on its own') %>
+				<select class="guide_audit_cadence" hint="<%= &subs::ui('How often the Guide audit runs on its own. Off leaves it to the button.') %>">
+				<% foreach my $c (qw/off hourly daily weekly monthly yearly/) { %>
+					<option value="<%= $c %>"<% if ((($guide_audit_cadence || 'off') eq $c)) { %> selected<% } %>><%= &subs::format_name($c) %></option>
+				<% } %>
+				</select>
+			</label>
+			<button type="button" class="button guide_audit_run"><%= &subs::ui('Run audit now') %></button>
+			<% if ($guide_audit_enabled && $guide_audit_next) { %>
+				<span class="cfg-note"><%= &subs::ui('Next run') %> <span class="time" timestamp="<%= $guide_audit_next %>"></span></span>
+			<% } %>
+			</p>
+			<% my $ga = $guide_audit || {}; %>
+			<% if ($ga->{'at'}) { %>
+				<p class="cfg-note">
+				<%= &subs::ui('Last run') %> <span class="time" timestamp="<%= $ga->{'at'} %>"></span>
+				<% if ($ga->{'machine'}) { %><% my $machine_label = $machine_name{$ga->{'machine'}} || $ga->{'machine'}; %><% my $run_line = &subs::ui('Run on {0}.'); %><% $run_line =~ s/\{0\}/$machine_label/; %> &middot; <%= $run_line %><% } %>
+				<% if (!$ga->{'ok'}) { %> &middot; <%= &subs::ui('failed') %>: <%= $ga->{'error'} || '' %><% } %>
+				</p>
+				<% my $speed = $ga->{'speed'} || {}; %>
+				<% my $misses = $ga->{'misses'} || {}; %>
+				<p class="cfg-note">
+				<%= &subs::ui('turns') %> <%= $ga->{'total'} || 0 %> &middot;
+				<%= &subs::ui('fast path') %> <%= $speed->{'fast_share'} || 0 %>% &middot;
+				<%= &subs::ui('p50') %> <%= defined $speed->{'p50'} ? $speed->{'p50'} : '—' %> ms &middot;
+				<%= &subs::ui('p95') %> <%= defined $speed->{'p95'} ? $speed->{'p95'} : '—' %> ms &middot;
+				<%= &subs::ui('misses') %> <%= $misses->{'total'} || 0 %>
+				</p>
+				<% my $pressure = $misses->{'semantic_pressure'} || {}; %>
+				<% if ($pressure->{'text'}) { %><p class="cfg-note"><%= &subs::ui($pressure->{'text'}) %></p><% } %>
+			<% } else { %>
+				<p class="cfg-note"><%= &subs::ui('No audit has run yet.') %></p>
+			<% } %>
+		</div>
+	</details>
 
 <details class="cfg-acc" data-acc="sys-pph">
 	<summary><%= &subs::ui('PPH comparator') %></summary>

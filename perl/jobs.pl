@@ -578,6 +578,7 @@ sub job_evaluation_dispatch {
 		&subs::subprocessor_heartbeat();
 		eval { &subs::evaluation_dispatch_tick(); };
 		eval { &subs::where_audit_tick(); };
+		eval { &subs::guide_audit_tick(); };
 		sleep 60;
 	}
 }
