@@ -40,6 +40,8 @@ require "./perl/gb/03_engines_and_tools.pl";
 require "./perl/gb/09_voice_actions_house.pl";
 require "./perl/gb/10_voice_actions_comms.pl";
 require "./perl/gb/11_voice_actions_system.pl";
+require "./perl/gb/12_voice_actions_errand.pl";
+require "./perl/gb/13_voice_actions_media.pl";
 require "./perl/gb/04_budget_and_calendar.pl";
 require "./perl/gb/05_abilities_and_studio.pl";
 require "./perl/gb/06_movements_and_inputs.pl";

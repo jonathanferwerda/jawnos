@@ -1559,6 +1559,16 @@ sub voice_funnel_fast($text, $meta = {}) {
 	return $media if $media;
 	my $daily = &voice_daily_answer($text, $meta);
 	return $daily if $daily;
+	# Wave 3 family resolvers. Each returns undef when it is not sure, so the
+	# natural-language Guide keeps the turn.
+	my $life = &voice_life_answer($text, $meta);
+	return $life if $life;
+	my $errand = &voice_errand_answer($text, $meta);
+	return $errand if $errand;
+	my $machine = &voice_machine_answer($text, $meta);
+	return $machine if $machine;
+	my $world = &voice_world_answer($text, $meta);
+	return $world if $world;
 	# "weather station" is an app, not the forecast; leave that to the app grammar.
 	return undef if $low =~ /\bstation\b/;
 	# A weather question is answered from the forecast or the archive before the

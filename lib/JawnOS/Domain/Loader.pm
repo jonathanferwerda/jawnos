@@ -128,6 +128,10 @@ our %DOMAIN_MODULE;
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::MediaVoice' for qw(voice_media_answer), qw(_media_count_answer _media_next_answer _media_drawing_answer _media_rows _media_rows_files _media_files _media_file_kind _media_row_visible _media_scope_word _media_album_label _media_album_match _media_name_match _media_name_key _media_title _media_noun _media_number);
 
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::DailyVoice' for qw(voice_daily_answer _daily_flat _daily_app_action _daily_spoken _daily_world_clock _daily_friend _daily_pay _daily_purchases _daily_window _daily_phone _daily_phone_like _daily_phone_named _daily_phone_kind _daily_phones _daily_phone_heard);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::LifeVoice' for qw(voice_life_answer);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::ErrandVoice' for qw(voice_errand_answer);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::MachineVoice' for qw(voice_machine_answer);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::WorldVoice' for qw(voice_world_answer);
 
 	# Till shifts: the drawer a register is worked out of, opened with a float,
 	# counted at End of day.
