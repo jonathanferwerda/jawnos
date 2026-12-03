@@ -159,6 +159,8 @@ my $balance = entry_is('budget/account_balance', 'read', 'get', '/manager/budget
 is_deeply([ sort keys %{ $balance->{'params'} } ], [ 'accounts', 'display', 'timestamp' ], 'money account_balance reads the account view');
 ok($balance->{'required'}->{'display'}, 'money account_balance requires the display');
 ok($balance->{'required'}->{'accounts'}, 'money account_balance requires the accounts');
+like($balance->{'speech'}->({ reports => { activity => [ { app => 'libro_chequing', closing => 0 } ] } }),
+	qr/Libro Chequing at 0\.00/, 'money account_balance names the account in display form');
 
 # Budget: a payable write and the runway read.
 my $payable = entry_is('budget/record_payable', 'write', 'post', '/manager/budget/payable/add', 'budget record_payable');
@@ -286,7 +288,7 @@ like($spend->{'speech'}->({ error => 'no account' }, {}), qr/could not record th
 like($balance->{'speech'}->({ reports => { activity => [
 	{ app => 'cash', closing => 120.5 },
 	{ app => 'bank', closing => 300 },
-] } }, {}), qr/cash at 120\.50, bank at 300\.00/,
+] } }, {}), qr/Cash at 120\.50, Bank at 300\.00/,
 	'the balance names each account and its closing figure');
 like($balance->{'speech'}->({ reports => { activity => [] } }, {}), qr/could not read the balance/,
 	'an empty account view says it could not read');

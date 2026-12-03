@@ -497,7 +497,17 @@ sub guide_verb_execute($c, $action) {
 		my %params = (display => 'runway');
 		if ($mode eq 'balance') {
 			$do = 'account_balance';
-			%params = (display => 'account_activity', accounts => '["all"]');
+			# A named account reads just that one; without it every account.
+			my $accounts = '["all"]';
+			if (defined $action->{'account'} && $action->{'account'} =~ /\S/) {
+				my $name = $action->{'account'};
+				$name =~ s/^\s+|\s+$//g;
+				# The ledger keys an account by its app slug; the rule carries the
+				# person's words ("libro chequing"), so normalize at this boundary.
+				$name = &subs::unformat_name($name) if length $name;
+				$accounts = encode_json([ $name ]);
+			}
+			%params = (display => 'account_activity', accounts => $accounts);
 		}
 		elsif ($mode eq 'net_worth') {
 			$do = 'balance_sheet';

@@ -421,7 +421,7 @@ push @gb::app_actions, (
 			foreach my $a ( @{$activity} ) {
 				last if @bits >= 4;
 				next unless ref $a eq 'HASH';
-				my $name = ($a->{'app'} // '') ne '' ? $a->{'app'} : 'the account';
+				my $name = ($a->{'app'} // '') ne '' ? &subs::format_name($a->{'app'}) : 'the account';
 				next unless defined $a->{'closing'};
 				push @bits, $name . ' at ' . sprintf('%.2f', $a->{'closing'} + 0);
 			}

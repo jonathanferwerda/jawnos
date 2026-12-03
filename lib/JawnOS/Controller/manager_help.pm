@@ -315,12 +315,16 @@ sub action_34818 {
 	# default are eligible, a write-intent word cancels it, and the row is
 	# written as path 'fast' so the ledger shows what learned. A write is never
 	# fast-pathed.
+	# The clear-intent money rule is a safe read that needs no ledger or labels,
+	# so it answers "how much cash do I have" even while the ledger has none. It
+	# runs before the learned fast path, which still needs labelled successes.
 	if (length $question) {
-		my $fast = &subs::guide_turn_action_fast({
-			question => $question,
-			topic => $topic,
-			window_app => $window_app,
-		});
+		my $fast = &subs::guide_turn_action_rule({ question => $question })
+			|| &subs::guide_turn_action_fast({
+				question => $question,
+				topic => $topic,
+				window_app => $window_app,
+			});
 		if ($fast && $allowed->{ $fast->{'action'} }) {
 			my $verb = $fast->{'action'};
 			my ($answer, $reply) = ('', { action => $verb, %{ $fast->{'params'} } });

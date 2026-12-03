@@ -1172,14 +1172,14 @@ my %GUIDE_RULE_STOP = map { $_ => 1 } qw(
 # or action_args. Returns { action, score, margin } or undef when no successful
 # action turn is close enough.
 sub _guide_turn_action_score {
-	my ($opts) = @_;
+	my ($opts, $rows) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $question = defined $opts->{'question'} ? "$opts->{'question'}" : '';
 	my $flat = lc $question;
 	$flat =~ s/[^a-z0-9\s]//g;
 	my @new = grep { length($_) > 1 && !$GUIDE_RULE_STOP{$_} } split /\s+/, $flat;
 	return undef unless @new;
-	my $rows = &guide_turn_recent({ successful => 1, limit => 200 });
+	$rows = &guide_turn_recent({ successful => 1, limit => 200 }) unless defined $rows;
 	my %score;
 	my $topic = lc(defined $opts->{'topic'} ? "$opts->{'topic'}" : '');
 	my $app = lc(defined $opts->{'window_app'} ? "$opts->{'window_app'}" : '');
@@ -1206,12 +1206,149 @@ sub _guide_turn_action_score {
 	return { action => $top, score => $score{$top}, margin => $margin };
 }
 
+# ---------------------------------------------------------------- perceptron
+# The benchmark's hashed multi-class perceptron, moved in so the prompt hint can
+# use it once the ledger has enough labelled turns. Pure Perl: a stable FNV-1a
+# hash, 4096 buckets, eight epochs and a fixed-seed LCG, so the same rows always
+# train the same model. Training reads only a successful turn's question, topic
+# and window app - never its answer, an error or action_args.
+
+# One stable integer per feature, independent of Perl's per-process hash seed.
+sub _guide_learn_hash {
+	my ($s) = @_;
+	my $h = 2166136261;
+	for my $c (unpack('C*', "$s")) {
+		$h ^= $c;
+		$h = ($h * 16777619) & 0xFFFFFFFF;
+	}
+	return $h;
+}
+
+sub _guide_learn_tokens {
+	my ($text) = @_;
+	my $s = lc(defined $text ? "$text" : '');
+	$s =~ s/[^a-z0-9\s]//g;
+	return [ grep { length($_) > 1 && !$GUIDE_RULE_STOP{$_} } split /\s+/, $s ];
+}
+
+# The features a row contributes: its word bag plus the topic and the window
+# app as single categorical features. An empty topic/app contributes nothing.
+sub _guide_learn_features {
+	my ($row) = @_;
+	$row = {} unless ref $row eq 'HASH';
+	my @f = map { 'w:' . $_ } @{ &_guide_learn_tokens($row->{'question'}) };
+	my $topic = lc(defined $row->{'topic'} ? "$row->{'topic'}" : '');
+	$topic =~ s/[^a-z0-9]+//g;
+	push @f, 'topic:' . $topic if length $topic;
+	my $app = lc(defined $row->{'window_app'} ? "$row->{'window_app'}" : '');
+	$app =~ s/[^a-z0-9]+//g;
+	push @f, 'app:' . $app if length $app;
+	return \@f;
+}
+
+sub _guide_learn_feature_indices {
+	my ($row, $dim) = @_;
+	return [ map { &_guide_learn_hash($_) % $dim } @{ &_guide_learn_features($row) } ];
+}
+
+# Deterministic Fisher-Yates; no reliance on Perl's process-random hash order.
+sub _guide_learn_shuffle {
+	my ($arr, $seed) = @_;
+	my $state = $seed & 0x7FFFFFFF;
+	$state = 1 unless $state;
+	for (my $i = $#{$arr}; $i > 0; $i--) {
+		$state = (1103515245 * $state + 12345) & 0x7FFFFFFF;
+		my $j = $state % ($i + 1);
+		@{$arr}[$i, $j] = @{$arr}[$j, $i];
+	}
+	return $arr;
+}
+
+sub _guide_learn_classes {
+	my ($rows) = @_;
+	my %seen;
+	$seen{$_->{'action'}} = 1 foreach @{ $rows || [] };
+	return [ sort keys %seen ];
+}
+
+# Train a multi-class linear perceptron over hashed features. Each row is a
+# labelled example; every mistake moves +1 on the true class and -1 on the
+# predicted class for each active feature.
+sub _guide_learn_train_perceptron {
+	my ($rows, %opt) = @_;
+	my $dim = (defined $opt{'dim'} && $opt{'dim'} > 0) ? int($opt{'dim'}) : 4096;
+	my $epochs = (defined $opt{'epochs'} && $opt{'epochs'} > 0) ? int($opt{'epochs'}) : 8;
+	my $seed = defined $opt{'seed'} ? int($opt{'seed'}) : 12345;
+	my $classes = &_guide_learn_classes($rows);
+	my %class_ix;
+	@class_ix{ @{$classes} } = 0 .. $#{$classes};
+	my @weights = map { {} } @{$classes};
+	my @feat = map { &_guide_learn_feature_indices($_, $dim) } @{$rows};
+	my $order = [ 0 .. $#{$rows} ];
+	for my $epoch (1 .. $epochs) {
+		&_guide_learn_shuffle($order, $seed + $epoch);
+		foreach my $i ( @{$order} ) {
+			my $row = $rows->[$i];
+			next unless defined $row && defined $row->{'action'};
+			my ( $best, $best_c ) = (-1e300, 0);
+			for my $c (0 .. $#{$classes}) {
+				my $s = 0;
+				$s += $weights[$c]{$_} // 0 foreach @{ $feat[$i] };
+				if ($s > $best) { $best = $s; $best_c = $c }
+			}
+			my $true = $class_ix{ $row->{'action'} };
+			next if $true == $best_c;
+			foreach my $f ( @{ $feat[$i] } ) {
+				$weights[$true]{$f} = ($weights[$true]{$f} // 0) + 1;
+				$weights[$best_c]{$f} = ($weights[$best_c]{$f} // 0) - 1;
+			}
+		}
+	}
+	return {
+		kind => 'perceptron',
+		classes => $classes,
+		class_ix => \%class_ix,
+		dim => $dim,
+		weights => \@weights,
+	};
+}
+
+sub _guide_learn_predict_perceptron {
+	my ($model, $row) = @_;
+	my $feat = &_guide_learn_feature_indices($row, $model->{'dim'});
+	my ($best, $best_c) = (-1e300, 0);
+	for my $c (0 .. $#{$model->{'classes'}}) {
+		my $s = 0;
+		$s += $model->{'weights'}[$c]{$_} // 0 foreach @{$feat};
+		if ($s > $best) { $best = $s; $best_c = $c }
+	}
+	return $model->{'classes'}[$best_c];
+}
+
 # The prompt form of that memory: one short sentence the prompt can carry, or
 # '' when no successful action turn is close enough. It never carries the
 # earlier answer or any action_args, so a hint cannot leak a private value.
+# With eight or more labelled acting turns over at least two actions the
+# perceptron predicts; below that the bounded weighted memory is the fallback.
 sub guide_turn_action_hint {
 	my ($opts) = @_;
-	my $ranked = &_guide_turn_action_score($opts);
+	$opts = {} unless ref $opts eq 'HASH';
+	return '' unless @{ &_guide_learn_tokens($opts->{'question'}) };
+	my $rows = &guide_turn_recent({ successful => 1, limit => 200 });
+	my @acting = grep { ref $_ eq 'HASH' && length($_->{'action'} // '') } @{ $rows || [] };
+	my %class = map { $_->{'action'} => 1 } @acting;
+	if (@acting >= 8 && scalar(keys %class) >= 2) {
+		my $model = &_guide_learn_train_perceptron(\@acting, dim => 4096, epochs => 8);
+		my $action = &_guide_learn_predict_perceptron($model, {
+			question => $opts->{'question'},
+			topic => $opts->{'topic'},
+			window_app => $opts->{'window_app'},
+		});
+		return '' unless defined $action && length $action;
+		return 'A similar request that worked used the action "' . $action
+			. '"; prefer it when it fits.';
+	}
+	my $ranked = &_guide_turn_action_score($opts, $rows);
 	return '' unless $ranked;
 	return '' if $ranked->{'score'} < 0.40 || $ranked->{'margin'} < 0.05;
 	return 'A similar request that worked used the action "' . $ranked->{'action'}
@@ -1251,6 +1388,45 @@ sub _guide_write_intent {
 		}
 	}
 	return 0;
+}
+
+# The account named after "balance of/in/for/on", kept as the person said it.
+# A question with no such phrase names no account and reads every account.
+sub _guide_money_account {
+	my ($flat) = @_;
+	return $1 =~ s/\s+$//r
+		if $flat =~ /\bbalance\s+(?:of|in|for|on)\s+(?:my\s+|the\s+|our\s+)?([a-z0-9][a-z0-9 ]*)$/;
+	return undef;
+}
+
+# The clear-intent money rule: no ledger, no labels. A question that plainly
+# asks for available cash or a balance is a safe read, so the Guide answers it
+# in one turn even when the ledger has no labelled successes. A named account
+# ("the balance of libro chequing") rides as "account" and the money executor
+# reads just that account. A write-intent or a different money figure never
+# qualifies.
+sub guide_turn_action_rule {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $question = defined $opts->{'question'} ? "$opts->{'question'}" : '';
+	return undef unless length $question;
+	return undef if &_guide_write_intent($question);
+	my $flat = lc $question;
+	$flat =~ s/[^a-z0-9\s]//g;
+	$flat =~ s/^\s+|\s+$//g;
+	my %has = map { $_ => 1 } split /\s+/, $flat;
+	foreach my $word (qw(spend spending spent paid pay paying payment payments bill bills owe owed owes worth net runway biggest crypto coin coins holdings)) {
+		return undef if $has{$word};
+	}
+	if ($has{'balance'}) {
+		my $account = &_guide_money_account($flat);
+		my %params = (mode => 'balance');
+		$params{'account'} = $account if defined $account && length $account;
+		return { action => 'money', params => \%params };
+	}
+	return { action => 'money', params => { mode => 'available' } }
+		if $has{'available'} || $has{'cash'};
+	return undef;
 }
 
 # Each defaulted read answers only the intent it was built for. A question

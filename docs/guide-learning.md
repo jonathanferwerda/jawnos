@@ -26,13 +26,13 @@ Three reads of the ledger are already wired into the Guide prompt:
 - `guide_turn_lessons` (`Guide.pm:1100`) appends a bounded block of earlier
   **answers that worked** for a similar question. It never reads a thumbs-down,
   a failed/undone turn, an error or `action_args`.
-- `guide_turn_action_hint` (added beside it) compares the words of the new
-  question with the words of each successful **acting** turn, adds a bonus for a
-  matching topic or window app, and names the action that won:
-  `A similar request that worked used the action "money"; prefer it when it fits.`
-  It is a bounded weighted memory (200 turns), not a prompt of every past answer,
-  and it carries no earlier answer, error or argument.
-- `guide_rule_candidates` (`Guide.pm:1327`) groups repeated question shapes with
+- `guide_turn_action_hint` (`Guide.pm:1333`) names the action that won for a
+  similar question. With eight or more successful acting turns over at least
+  two actions it trains the pure-Perl hashed perceptron (4096 buckets, eight
+  epochs, deterministic LCG) and predicts; below that it falls back to a bounded
+  weighted word-overlap memory (200 turns). Either way it emits the same one
+  sentence and carries no earlier answer, error or argument.
+- `guide_rule_candidates` (`Guide.pm:1503`) groups repeated question shapes with
   at least two good or two bad turns and suggests a rule; `guide_rule_remember`
   stores one only when the person or the Guide accepts it.
 
@@ -51,13 +51,22 @@ guessing between `find`, `app` and a tool. A question such as "how much money do
 I have available" should start on `money`, which answers from the Accounting
 ledger in one step.
 
+The clear-intent rule (`guide_turn_action_rule`, `Guide.pm:1408`) is what fixes
+the money questions now, with no labels: "how much cash do I have" reads
+`money` available, "what's my balance" reads the closing balances, and "the
+balance of libro chequing" reads that one account. It runs in
+`/manager/help/act` before the learned fast path (which still needs eight
+labelled turns), refuses a write-intent or a different money figure, and answers
+in one `say` turn.
+
 ## Why not PDL yet
 
 PDL is a numerical array library, not a neural-network framework, and it is not
 installed here (`perl -MPDL` fails) nor in the QA/installer package set. Adding
 it would put a large C/Fortran build on every machine for a ledger that is still
-small. The current layer is pure Perl, bounded and testable; the same interface
-can grow a perceptron or an embedding index when the volume justifies it.
+small. The current layer is pure Perl, bounded and testable, and it now carries
+a hashed perceptron; the same interface can grow an embedding index when the
+volume justifies it.
 
 `scripts/guide_audit.pl` already names the threshold: when misses accumulate or
 the fast/funnel share is low, "consider semantic retrieval (embeddings/PDL)".
@@ -78,7 +87,7 @@ train on. The gate is labelled turns, not the toolchain.
 ## Next
 
 1. **A confident fast path - built.** `guide_turn_action_fast`
-   (`Guide.pm:1305`) reuses the hint's score and returns `{ action, params,
+   (`Guide.pm:1481`) reuses the hint's score and returns `{ action, params,
    score, margin }` only when the top action is a defaultable read (`money`
    available, `weather` now, `agenda` today, `brief`), the score is at least
    0.75 and the margin at least 0.25, and the question has no write-intent word
@@ -92,10 +101,17 @@ train on. The gate is labelled turns, not the toolchain.
    read needs no selected model: `money` runs `Manager::guide_verb_execute`
    server-side and replies with the speech, the other reads go to the browser,
    and one `surface 'act'` / `path 'fast'` turn (`model 'learned'`) carries the
-   thumbs. A write or an ambiguous intent is never fast-pathed.
-2. **A perceptron or an embedding index** over the same ledger when the rows and
-   the misses justify matrix math; a PDL backend is the natural experiment at
-   that point.
+   thumbs. A write or an ambiguous intent is never fast-pathed. The label-free
+   `guide_turn_action_rule` (`Guide.pm:1408`) runs before it and answers a clear
+   money read now; the learned predicate stays dormant while the live ledger has
+   zero labelled successes.
+2. **A perceptron - built and dormant.** The benchmark's hashed perceptron is
+   now `_guide_learn_*` in `Guide.pm`; the hint uses it once there are eight
+   successful acting turns over two actions. The live ledger still has zero
+   labelled successes, so the weighted memory and the clear-intent rule carry the
+   work until the person rates turns. An embedding index is the next experiment
+   when the rows and the misses justify matrix math; PDL is the natural backend
+   at that point.
 3. **Show the lesson.** If the person wants to see why the Guide chose a verb,
    the turn row already carries the action and the rating; a small disclosure
    under the answer is enough.
