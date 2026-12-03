@@ -385,6 +385,7 @@ pub async fn run(
     let mut viewer: Option<String> = None;
     let mut contract_started = false;
     let mut live: Option<Live> = None;
+    let mut channel_open = false;
     let mut channel_hello_sent = false;
     let mut welcomed = false;
     let mut streaming: Option<LiveCapture> = None;
@@ -402,12 +403,20 @@ pub async fn run(
     };
 
     if hello.data {
-        let (width, height) = screen_size();
-        let contract = contract_hello(&machine_name(), width, height);
-        let text =
-            serde_json::to_string(&contract).map_err(|error| format!("hello JSON: {error}"))?;
-        send_data_text(&mut socket, None, &text).await?;
-        eprintln!("remote-agent: contract hello sent over the room's data relay");
+        if contract_hello_ready(help_mode, allowed, channel_hello_sent) {
+            let (width, height) = screen_size();
+            let contract = contract_hello(&machine_name(), width, height);
+            let text =
+                serde_json::to_string(&contract).map_err(|error| format!("hello JSON: {error}"))?;
+            send_data_text(&mut socket, None, &text).await?;
+            channel_hello_sent = true;
+            eprintln!("remote-agent: contract hello sent over the room's data relay");
+        } else {
+            eprintln!(
+                "remote-agent: the room's data relay is up; holding the contract hello until \
+                 the customer allows"
+            );
+        }
         if jpeg.is_none() {
             eprintln!(
                 "remote-agent: the room's data relay caps a frame at 32 KiB and hex doubles it, \
@@ -522,12 +531,37 @@ pub async fn run(
                             .commands
                             .send(WebRtcCommand::SendJson(br#"{"type":"stop"}"#.to_vec()))
                             .await;
+                    } else if hello.data {
+                        let _ = send_data_text(&mut socket, None, r#"{"type":"stop"}"#).await;
                     }
                     break "denied by the customer";
                 }
                 allowed = true;
-                // The Allow is the consent: the indicator, capture and input
-                // all start here, never before.
+                // The Allow is the consent. The held contract `hello` goes out
+                // now, so the House viewer only goes Live (and only starts its
+                // `test` desktop row) after the customer said yes. Capture and
+                // input still wait for the viewer's `welcome`.
+                if contract_hello_ready(help_mode, allowed, channel_hello_sent) {
+                    if let Some(session) = live.as_ref() {
+                        if channel_open {
+                            send_channel_hello(session, &mut channel_hello_sent).await?;
+                            eprintln!(
+                                "remote-agent: contract hello sent over the data channel after Allow"
+                            );
+                        }
+                    } else if hello.data {
+                        let (width, height) = screen_size();
+                        let contract = contract_hello(&machine_name(), width, height);
+                        let text = serde_json::to_string(&contract)
+                            .map_err(|error| format!("hello JSON: {error}"))?;
+                        send_data_text(&mut socket, None, &text).await?;
+                        channel_hello_sent = true;
+                        eprintln!(
+                            "remote-agent: contract hello sent over the data relay after Allow"
+                        );
+                    }
+                }
+                // The indicator, capture and input all start here, never before.
                 let allowed_name = consent::session_name(&url, None, None, house.as_deref());
                 match LocalSession::indicator(ConsentMode::Prompt, &allowed_name) {
                     Ok(indicator) => local = indicator,
@@ -864,19 +898,20 @@ pub async fn run(
                 };
                 match event {
                     WebRtcEvent::ChannelOpen => {
-                        if !channel_hello_sent {
-                            channel_hello_sent = true;
-                            let (width, height) = screen_size();
-                            let contract = contract_hello(&machine_name(), width, height);
-                            let bytes = serde_json::to_vec(&contract)
-                                .map_err(|error| format!("hello JSON: {error}"))?;
-                            session
-                                .commands
-                                .send(WebRtcCommand::SendJson(bytes))
-                                .await
-                                .map_err(|_| "the WebRTC task stopped".to_string())?;
+                        channel_open = true;
+                        if contract_hello_ready(help_mode, allowed, channel_hello_sent) {
+                            send_channel_hello(session, &mut channel_hello_sent).await?;
                             eprintln!(
                                 "remote-agent: `{}` open; contract hello sent over the data channel",
+                                webrtc::CHANNEL_LABEL
+                            );
+                        } else if help_mode && !allowed {
+                            // The customer has not answered Allow yet. Keep the
+                            // channel open and responsive, but send nothing: the
+                            // House viewer waits for `hello` before it goes Live
+                            // or starts its desktop row.
+                            eprintln!(
+                                "remote-agent: `{}` open; holding the contract hello until the customer allows",
                                 webrtc::CHANNEL_LABEL
                             );
                         }
@@ -1341,6 +1376,28 @@ fn parse_object(text: &str) -> Option<Value> {
     value.is_object().then_some(value)
 }
 
+/// Whether the contract `hello` may go out now. An ordinary room sends it as
+/// soon as its data channel opens; a customer-initiated help session holds it
+/// until the customer answers Allow, so the House viewer does not go Live (or
+/// start its `test` desktop row) before consent.
+fn contract_hello_ready(help_mode: bool, allowed: bool, already_sent: bool) -> bool {
+    !already_sent && (!help_mode || allowed)
+}
+
+/// Send the contract `hello` over the open WebRTC data channel exactly once.
+async fn send_channel_hello(session: &Live, sent: &mut bool) -> Result<(), String> {
+    let (width, height) = screen_size();
+    let contract = contract_hello(&machine_name(), width, height);
+    let bytes = serde_json::to_vec(&contract).map_err(|error| format!("hello JSON: {error}"))?;
+    session
+        .commands
+        .send(WebRtcCommand::SendJson(bytes))
+        .await
+        .map_err(|_| "the WebRTC task stopped".to_string())?;
+    *sent = true;
+    Ok(())
+}
+
 fn contract_hello(name: &str, width: u32, height: u32) -> Hello {
     Hello::platform(
         AgentInfo {
@@ -1415,6 +1472,18 @@ mod tests {
         );
         let future = now + Duration::from_secs(7);
         assert_eq!(keepalive_wait(future, now), Duration::from_secs(7));
+    }
+
+    #[test]
+    fn the_contract_hello_waits_for_allow_in_help_mode() {
+        // An ordinary room sends hello as soon as the data channel opens.
+        assert!(contract_hello_ready(false, true, false));
+        assert!(contract_hello_ready(false, false, false));
+        // A help session holds it until Allow, then sends it once.
+        assert!(!contract_hello_ready(true, false, false));
+        assert!(contract_hello_ready(true, true, false));
+        assert!(!contract_hello_ready(true, true, true));
+        assert!(!contract_hello_ready(false, true, true));
     }
 
     #[test]

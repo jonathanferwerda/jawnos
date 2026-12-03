@@ -237,13 +237,18 @@ Close codes: `1000` normal, `1008` auth/version/policy, `1011` internal.
   <House name>?** when the House joins, with a literal **Allow remote control**
   button and **Deny**; the name comes from the switch room `join`/`hello` frame
   (`name`, then `subject`/`handle`). Capture and input MUST NOT start before
-  Allow: a `welcome` that arrives first only records the requested capture
-  configuration, and an `input` batch is ignored. Allow starts capture/input
-  and the indicator with Stop; Deny, Stop, Cancel or a closed code window sends
-  `{"type":"stop"}` where a channel exists, then `bye`, and exits sharing
-  nothing. The code and the agent grant are one-use and live five minutes; a
-  room socket that drops before the data channel is reported as "open the app
-  again", never retried. Nothing is persisted between launches. See §11.4.
+  Allow, and the agent MUST NOT send the contract `hello` before Allow either:
+  the House viewer goes **Live** and starts its `test` desktop row on that
+  `hello`, so it waits for consent. Opening the data channel first is fine — it
+  stays responsive and carries no contract bytes. A `welcome` that arrives
+  first only records the requested capture configuration, and an `input` batch
+  is ignored. Allow sends the held `hello`, then the viewer's `welcome` starts
+  capture/input and the indicator with Stop; Deny, Stop, Cancel or a closed
+  code window sends `{"type":"stop"}` where a channel exists, then `bye`, and
+  exits sharing nothing. The code and the agent grant are one-use and live five
+  minutes; a room socket that drops before the data channel is reported as
+  "open the app again", never retried. Nothing is persisted between launches.
+  See §11.4.
 - The agent SHOULD stop injecting while the local person is using the pointer
   or keyboard, as the house's `local_input_at` rule already does; that is agent
   policy, not something the wire can enforce. The Windows agent does this: it
@@ -571,10 +576,15 @@ Content-Type: application/json
   the switch's `join`/`hello` frame carries the House `name`. The app asks
   **Allow remote control from <House name>?** with a literal **Allow remote
   control** button and **Deny**.
-- **Nothing is captured or injected before Allow.** A `welcome` that arrives
-  first stores the capture configuration (or waits to send a `--jpeg`
-  picture); an `input` batch is dropped. Allow starts the capture, the input
-  path and the visible Stop indicator.
+- **Nothing is captured, injected or announced before Allow.** The agent opens
+  the data channel and answers signaling, but it does not send the contract
+  `hello` until the customer answers Allow. The House viewer goes Live and
+  starts its `test` desktop row only on that `hello`, so a viewer that opens
+  the channel early waits at its consent/Live boundary. A `welcome` that
+  arrives first (only possible from a misbehaving viewer) stores the capture
+  configuration (or waits to send a `--jpeg` picture); an `input` batch is
+  dropped. Allow sends the held `hello`; the viewer's `welcome` then starts the
+  capture, the input path and the visible Stop indicator.
 - Deny, Stop, Cancel or closing either window sends `stop` (when a data path
   exists), closes with `bye` and normal close `1000`, and exits. Nothing is
   persisted; each launch mints a new code.

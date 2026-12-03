@@ -301,6 +301,31 @@ like( $agent_room2, qr/LocalSession::indicator\(ConsentMode::Prompt/,
 like( $agent_room2, qr/ONE_USE_MESSAGE/,
 	'a socket lost before the data channel reports the one-use code' );
 
+# The House viewer goes Live on the contract `hello`. In a help session that
+# `hello` is held until the customer answers Allow, so Live and the `test`
+# desktop row cannot start before consent.
+like( $agent_room2, qr/fn contract_hello_ready/,
+	'the contract hello gate is a named, testable rule' );
+like( $agent_room2, qr/!already_sent && \(!help_mode \|\| allowed\)/,
+	'an ordinary room sends hello at once; a help room only after Allow' );
+like(
+	$agent_room2,
+	qr/WebRtcEvent::ChannelOpen[\s\S]{0,400}?contract_hello_ready/,
+	'opening the data channel does not send hello before Allow'
+);
+like( $agent_room2, qr/holding the contract hello until the customer allows/,
+	'the hold is named in the log rather than silent' );
+like(
+	$agent_room2,
+	qr/allowed = true;[\s\S]{0,900}?send_channel_hello/,
+	'Allow sends the held contract hello over the data channel'
+);
+like(
+	$agent_room2,
+	qr/AllowWindowHandle::open\(house\.as_deref\(\)\)/,
+	'the Allow window is asked with the House name from the room frame'
+);
+
 my $agent_session2 = do {
 	open my $fh, '<', "$root/remote/agent/src/session.rs" or die "read agent session: $!\n";
 	local $/;
