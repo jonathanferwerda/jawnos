@@ -152,6 +152,11 @@ sub action_34687 {
 		$system .= ' (appointment: ' . $context->{'appointment'} . ')' if $context->{'appointment'};
 		$system .= ".\n";
 	}
+	# The learning loop: earlier answers that worked for this topic or question are
+	# appended last and bounded, so they teach style and facts without crowding out
+	# the topic material above them.
+	my $lessons = &subs::guide_turn_lessons({ topic => $topic, keywords => $question, limit => 3 });
+	$system .= "\n" . $lessons . "\n" if defined $lessons && length $lessons;
 	$system .= "\nAnswer in plain text. Keep it under about 180 words unless they ask for more.";
 	# The model can take a minute. Run it in a child so this worker keeps
 	# answering the rest of the UI while it waits; the answer is the same JSON.
@@ -1223,6 +1228,23 @@ sub action_37712 {
 	}
 	$out{'play'} = [ @{ $r->{'play'} } ] if ref $r->{'play'} eq 'ARRAY' && @{ $r->{'play'} };
 	$c->render(json => \%out);
+}
+
+# What the Guide has learned so far, as a read: the bounded lessons block the ask
+# and act prompts carry, plus the rule candidates the ledger suggests. Read-only -
+# nothing here writes a rule; the person accepts one later through
+# guide_rule_remember. Optionally scoped by topic and/or keywords.
+# GET /manager/help/lessons
+sub action_37716 {
+	my $c = shift;
+	my $topic = $c->param('topic');
+	my $keywords = $c->param('keywords');
+	my $lessons = &subs::guide_turn_lessons({ topic => $topic, keywords => $keywords, limit => 3 });
+	$c->render(json => {
+		ok => 1,
+		lessons => (defined $lessons ? $lessons : ''),
+		candidates => &subs::guide_rule_candidates(),
+	});
 }
 
 1;

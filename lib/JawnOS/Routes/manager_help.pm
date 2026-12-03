@@ -48,6 +48,7 @@ sub routes {
 	[37711, 'get', '/manager/help/travel', 'action_37711'],
 	[37712, 'get', '/manager/help/media', 'action_37712'],
 	[37715, 'post', '/manager/help/outcome', 'action_37715'],
+	[37716, 'get', '/manager/help/lessons', 'action_37716'],
 	);
 }
 

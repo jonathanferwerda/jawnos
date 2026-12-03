@@ -812,6 +812,10 @@ sub guide_resolve_when($when) {
 
 my $GUIDE_TURN_RECENT_MAX = 200;
 my $GUIDE_TURN_PRUNE_BATCH = 5000;
+my $GUIDE_LESSONS_MAX = 5;
+my $GUIDE_LESSONS_CHARS = 1200;
+my $GUIDE_LESSONS_Q = 200;
+my $GUIDE_LESSONS_A = 400;
 
 # Insert one completed turn and return its uuid. `action_args` is stored with
 # every value that could be a private payload removed: a page fill or a lookup
@@ -935,10 +939,13 @@ sub guide_turn_result {
 	return ($res && $res->rows) ? 1 : 0;
 }
 
-# Recent turns for retrieval, newest first. opts: topic, keywords, verdict,
-# outcome, limit. A topic or verdict/outcome is an exact filter; keywords are a
-# bounded LIKE over the question, answer and topic. The limit is capped, so a
-# caller can never ask the ledger for the whole house.
+# Recent turns for retrieval, newest first. opts: topic, window_app,
+# conversation, keywords, verdict, outcome, successful, limit. A topic, window
+# app or conversation is an exact filter; verdict/outcome are exact; keywords are
+# a bounded LIKE over the question, answer and topic. `successful` keeps only a
+# turn that worked: verdict 1 or outcome confirmed, never verdict 0 and never a
+# failed/undone outcome. The limit is capped, so a caller can never ask the
+# ledger for the whole house.
 sub guide_turn_recent {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -949,6 +956,25 @@ sub guide_turn_recent {
 	if (defined $opts->{'topic'} && length $opts->{'topic'}) {
 		push @where, 'topic = ?';
 		push @bind, "$opts->{'topic'}";
+	}
+	if (defined $opts->{'window_app'} && length $opts->{'window_app'}) {
+		push @where, 'window_app = ?';
+		push @bind, "$opts->{'window_app'}";
+	}
+	if (defined $opts->{'conversation'} && length $opts->{'conversation'}) {
+		push @where, 'conversation = ?';
+		push @bind, "$opts->{'conversation'}";
+	}
+	if ($opts->{'successful'}) {
+		# A good verdict or a confirmed write is a success. A thumbs-down or a
+		# failed/undone outcome always wins over a good one, so a turn cannot be
+		# taught from when its own result says it did not land.
+		push @where, "(verdict = ? or outcome = ?)";
+		push @bind, ('1', 'confirmed');
+		push @where, "(verdict is null or verdict <> ?)";
+		push @bind, '0';
+		push @where, "(outcome is null or outcome not in (?, ?))";
+		push @bind, ('failed', 'undone');
 	}
 	if (defined $opts->{'verdict'} && "$opts->{'verdict'}" ne '') {
 		push @where, 'verdict = ?';
@@ -975,6 +1001,130 @@ sub guide_turn_recent {
 		. ' order by timestamp desc limit ' . $limit;
 	my $rows = eval { &subs::db_query($sql, @bind) };
 	return $rows ? $rows->hashes : [];
+}
+
+# The prompt block the Guide reads before answering: the earlier answers that
+# actually worked, so it can match the person's style and facts instead of
+# starting cold. Only question and answer are ever read - never action_args, an
+# error or a failed turn - and both sides are clipped, collapsed and bounded so
+# the block can never crowd out the material it sits after.
+sub guide_turn_lessons {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	# A one-word turn ("yes", "ok") is not a topic: without a topic to scope it,
+	# require at least two words before looking for a related answer.
+	if (!(defined $opts->{'topic'} && length $opts->{'topic'})
+		&& !(defined $opts->{'window_app'} && length $opts->{'window_app'})
+		&& !(defined $opts->{'conversation'} && length $opts->{'conversation'})) {
+		my @kw = grep { length } split /\s+/, (defined $opts->{'keywords'} ? "$opts->{'keywords'}" : '');
+		return '' if @kw < 2;
+	}
+	my $limit = defined $opts->{'limit'} ? int($opts->{'limit'}) : 3;
+	$limit = 1 if $limit < 1;
+	$limit = $GUIDE_LESSONS_MAX if $limit > $GUIDE_LESSONS_MAX;
+	# Ask for a little more than we show: a success may carry an empty answer and
+	# be skipped below, and the read is still bounded to a few dozen rows.
+	my $fetch = $limit * 4 + 4;
+	$fetch = 40 if $fetch > 40;
+	my $rows = &guide_turn_recent({
+		topic => $opts->{'topic'},
+		keywords => $opts->{'keywords'},
+		window_app => $opts->{'window_app'},
+		conversation => $opts->{'conversation'},
+		successful => 1,
+		limit => $fetch,
+	});
+	my $clean = sub {
+		my ($text, $cap) = @_;
+		return '' unless defined $text && length $text;
+		my $s = "$text";
+		$s =~ s/[\x00-\x1f\x7f]+/ /g;
+		$s =~ s/\s+/ /g;
+		$s =~ s/^\s+|\s+$//g;
+		$s = substr($s, 0, $cap) if length($s) > $cap;
+		return $s;
+	};
+	my $header = 'Earlier answers that worked for this person (use them for style and facts; never repeat private data):';
+	my @lines;
+	my $chars = length($header) + 1;
+	foreach my $row ( @{ $rows || [] } ) {
+		last if scalar(@lines) >= $limit;
+		my $a = $clean->($row->{'answer'}, $GUIDE_LESSONS_A);
+		next unless length $a;
+		my $q = $clean->($row->{'question'}, $GUIDE_LESSONS_Q);
+		my $line = '- Q: ' . $q . ' A: ' . $a . "\n";
+		last if $chars + length($line) > $GUIDE_LESSONS_CHARS;
+		push @lines, $line;
+		$chars += length $line;
+	}
+	return '' unless @lines;
+	return $header . "\n" . join('', @lines);
+}
+
+# Repeated shapes in the ledger the person could turn into a rule. A group is a
+# topic plus a normalized question signature; a group with at least two good or
+# two bad turns is a candidate. Nothing is written here: the person or the Guide
+# accepts one later with guide_rule_remember, so this stays a read.
+my %GUIDE_RULE_STOP = map { $_ => 1 } qw(
+	the a an and or but if then than that this these those is are was were be been
+	being am do does did doing have has had having i me my we our you your he she
+	it its they them their to of in on at for with from by about into over after
+	before under above as so such not no yes can could would should will shall may
+	might must how what when where why who whom which please tell show give get
+	want need like help
+);
+
+sub guide_rule_candidates {
+	my $rows = &guide_turn_recent({ limit => 500 });
+	my %groups;
+	my @order;
+	foreach my $row ( @{ $rows || [] } ) {
+		my $q = defined $row->{'question'} ? lc "$row->{'question'}" : '';
+		$q =~ s/[^a-z0-9\s]//g;
+		my @words = grep { length($_) > 1 && !$GUIDE_RULE_STOP{$_} } split /\s+/, $q;
+		next unless @words;
+		@words = @words[0 .. 7] if @words > 8;
+		my $topic = defined $row->{'topic'} ? "$row->{'topic'}" : '';
+		my $key = $topic . "\x1f" . join(' ', @words);
+		if (!exists $groups{$key}) {
+			$groups{$key} = { topic => $topic, words => \@words, good => 0, bad => 0 };
+			push @order, $key;
+		}
+		my $g = $groups{$key};
+		my $verdict = defined $row->{'verdict'} ? "$row->{'verdict'}" : '';
+		my $outcome = defined $row->{'outcome'} ? "$row->{'outcome'}" : '';
+		my $good = ($verdict eq '1' || $outcome eq 'confirmed')
+			&& $verdict ne '0'
+			&& $outcome ne 'failed' && $outcome ne 'undone';
+		my $bad = ($verdict eq '0' || $outcome eq 'failed' || $outcome eq 'undone');
+		if ($good) { $g->{'good'}++ }
+		elsif ($bad) { $g->{'bad'}++ }
+	}
+	my @cand;
+	foreach my $key ( @order ) {
+		my $g = $groups{$key};
+		my ($good, $bad) = ($g->{'good'}, $g->{'bad'});
+		next unless $good >= 2 || $bad >= 2;
+		my $what = join(' ', @{ $g->{'words'} });
+		my $rule = ($good >= 2 && ($good >= $bad))
+			? "when they ask about $what, answer with the steps that worked"
+			: "when they ask about $what, avoid the answer that failed";
+		push @cand, {
+			match => [ @{ $g->{'words'} } ],
+			rule => $rule,
+			app => $g->{'topic'},
+			good => $good,
+			bad => $bad,
+			evidence => $good + $bad,
+		};
+	}
+	@cand = sort {
+		$b->{'evidence'} <=> $a->{'evidence'}
+			|| $b->{'good'} <=> $a->{'good'}
+			|| $a->{'rule'} cmp $b->{'rule'}
+	} @cand;
+	@cand = @cand[0 .. 9] if @cand > 10;
+	return \@cand;
 }
 
 # Drop turns older than guide_ledger_days (default 90), at most one batch per

@@ -1104,7 +1104,16 @@ $update_rule
   (one short sentence). To stop following one, use forget_rule with its words
   or its position. You see only the rules whose words match this turn.
 TXT
-	return $header . $lines . "\n" . $rules . &prompt_rules($match_text);
+	my $prompt = $header . $lines . "\n" . $rules . &prompt_rules($match_text);
+	# The learning loop: when this turn has words to match on, append the earlier
+	# answers that worked. Bounded inside guide_turn_lessons, and last so it never
+	# crowds the rules or actions above it. A caller with no words keeps the prompt
+	# it had (the remote channel hands none and never got the local lessons).
+	if (defined $match_text && length $match_text) {
+		my $lessons = &subs::guide_turn_lessons({ keywords => $match_text, limit => 3 });
+		$prompt .= "\n" . $lessons if defined $lessons && length $lessons;
+	}
+	return $prompt;
 }
 
 # The Coding agent's prompt: the JawnOS Guide's self-healing half. It reads and
