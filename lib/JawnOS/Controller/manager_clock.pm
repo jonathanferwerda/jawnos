@@ -257,7 +257,35 @@ sub action_22744 {
 	}
 	elsif ($action eq 'dismiss' || $action eq 'snooze') {
 		my $uuid = $c->param('uuid') || '';
-		my ($alarm) = grep { ($_->{'uuid'} || '') eq $uuid } @{$alarms};
+		# A spoken "snooze the alarm" names no uuid. The alarm that is ringing is
+		# the only safe target: an armed future alarm is never picked, because
+		# snoozing one that is not sounding would silence tomorrow's ring. With
+		# more than one ringing at once, the one whose snooze window or ring start
+		# is nearest now is the one.
+		if (!length $uuid) {
+			my @ringing = grep { $_->{'ringing'} } @{$alarms};
+			if (scalar @ringing == 1) {
+				$uuid = $ringing[0]->{'uuid'} || '';
+			}
+			elsif (scalar @ringing > 1) {
+				my ($pick) = sort {
+					my $av = $a->{'snooze_until'} || $a->{'ring_started'} || $now;
+					my $bv = $b->{'snooze_until'} || $b->{'ring_started'} || $now;
+					abs($av - $now) <=> abs($bv - $now)
+						|| ($b->{'ring_started'} || 0) <=> ($a->{'ring_started'} || 0)
+				} @ringing;
+				$uuid = $pick->{'uuid'} || '' if $pick;
+			}
+			# The rest of this action reads the uuid from the request: carry the
+			# resolved target so the sound stop, the relay and the device dismiss
+			# all name the same alarm.
+			if (length $uuid) {
+				$c->param('uuid' => $uuid);
+				$relay_uuid = $uuid;
+			}
+		}
+		my $alarm;
+		($alarm) = grep { ($_->{'uuid'} || '') eq $uuid } @{$alarms} if length $uuid;
 		if (!$alarm) {
 			$error = 'missing';
 		}

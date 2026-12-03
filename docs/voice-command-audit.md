@@ -117,7 +117,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 7 | "Set a timer for ten minutes." | Clock | Runs | `clock`/`timer` app action -> `POST /manager/clock/timer`. |
 | 8 | "What timers are running?" | Clock | Runs | `clock`/`timers` read action -> `GET /manager/clock/state`. |
 | 9 | "Wake me at seven." | Clock | Runs | `clock`/`alarm` app action -> `POST /manager/clock/alarm`. |
-| 10 | "Snooze the alarm." | Clock | Wire | `clock`/`alarm` -> `POST /manager/clock/alarm` `action=snooze` (`lib/JawnOS/Controller/manager_clock.pm:258-278`) speaks "I snoozed the alarm." The route matches the ringing alarm by `uuid` (from a clock-state read), so the bare phrase needs that uuid; with no uuid it answers `missing`. |
+| 10 | "Snooze the alarm." | Clock | Runs | `clock`/`alarm` -> `POST /manager/clock/alarm` `action=snooze`; with no uuid the route snoozes the alarm that is ringing (`lib/JawnOS/Controller/manager_clock.pm:258-300`) and speaks "I snoozed the alarm." When nothing rings it answers `missing`, and an armed future alarm is never snoozed. |
 
 ### 2. Calendar and appointment history (11-20)
 

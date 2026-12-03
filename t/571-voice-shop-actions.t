@@ -1,11 +1,14 @@
-# tests-for: perl/gb/09_voice_actions_house.pl lib/JawnOS/Routes/manager_market.pm lib/JawnOS/Controller/manager_market.pm lib/JawnOS/Routes/manager_store.pm lib/JawnOS/Controller/manager_store.pm perl/help/topics_business.pl
+# tests-for: perl/gb/09_voice_actions_house.pl lib/JawnOS/Routes/manager_market.pm lib/JawnOS/Controller/manager_market.pm lib/JawnOS/Routes/manager_store.pm lib/JawnOS/Controller/manager_store.pm lib/JawnOS/Controller/manager_clock.pm perl/help/topics_business.pl perl/help/topics_apps.pl
 # covers:    The shop-side actions voice was missing: the shopping list read, a
 #           removal from that list (a write, so it asks first), the till's sales
 #           total for today and who is working a till today. Every entry names a
 #           route the server dispatches, a kind and method that agree, an
 #           app-scoped help topic and a speech sub; the two writes and reads
 #           speak their JSON answer, and the bridge refuses an unknown action and
-#           a write missing its required parameter rather than guessing.
+#           a write missing its required parameter rather than guessing. Also
+#           pins the clock route's bare snooze: with no uuid it snoozes the
+#           alarm that is ringing, leaves an armed future alarm alone, and
+#           refuses cleanly with missing when nothing rings.
 
 use strict;
 use warnings;
@@ -145,5 +148,119 @@ require 'JawnOS/Domain/VoiceFunnel.pm';
 }
 
 ok(!JawnOS::Routes->lookup('get', '/manager/market/not_a_route'), 'a route the server does not have is absent');
+
+# ------------------------------------------------------------ the clock's bare snooze
+# A spoken "snooze the alarm" carries no uuid. The route must find the alarm that
+# is ringing, never an armed future one, and answer missing when nothing rings.
+require 'JawnOS/Controller/manager_clock.pm';
+
+{
+	no warnings 'once';
+	package ClockAlarmProbe;
+	sub new {
+		my ($class, %p) = @_;
+		return bless {
+			params => $p{'params'} || {},
+			session => $p{'session'} || { authentication => 'approved', privilege => 'citizen', source => '' },
+			answer => undef,
+		}, $class;
+	}
+	sub param {
+		my ($s, $k, $v) = @_;
+		if (@_ >= 3) { $s->{'params'}->{$k} = $v; return $v; }
+		return $s->{'params'}->{$k};
+	}
+	sub session { my ($s, $k) = @_; return $s->{'session'}->{$k} }
+	sub render { my ($s, %o) = @_; $s->{'answer'} = $o{'json'}; return $s }
+	sub rendered { my ($s, $code) = @_; $s->{'status'} = $code; return $s }
+	package main;
+}
+
+my $clock_now = 1_700_000_000_000;
+my ($written, @stopped, @dismissed, @relayed);
+my $run_alarm = sub {
+	my ($alarms, $params) = @_;
+	($written, @stopped, @dismissed, @relayed) = (undef);
+	no warnings 'redefine';
+	no warnings 'once';
+	local *subs::rightNow = sub { $clock_now };
+	local *subs::guest_browser_session = sub { 0 };
+	local *subs::clock_lock_take = sub { {} };
+	local *subs::clock_lock_drop = sub { 1 };
+	local *subs::clock_alarms_read = sub { $alarms };
+	local *subs::clock_alarms_write = sub { 1 };
+	local *subs::clock_write_device_alarm = sub { my ($a) = @_; $written = $a; 1 };
+	local *subs::clock_alarm_stop_sound = sub { push @stopped, $_[0]; 1 };
+	local *subs::clock_poke = sub { 1 };
+	local *subs::clock_send_console = sub { 1 };
+	local *subs::clock_device_dismissed = sub { push @dismissed, $_[0]; 1 };
+	local *subs::clock_relay = sub { push @relayed, [ @_ ]; 1 };
+	local *subs::clock_state = sub { { ok => 1, alarms => $alarms } };
+	local *subs::clock_machines = sub { [] };
+	local *subs::subprocessor = sub { 1 };
+	my $probe = ClockAlarmProbe->new(params => $params);
+	Manager::action_22744($probe);
+	return $probe->{'answer'};
+};
+
+# One ringing alarm beside an armed future one: the bare snooze picks the ringing
+# one, applies its own default Snooze length, and never touches the future row.
+my $alarms = [
+	{
+		uuid => 'ring-uuid', ringing => 1, ring_started => $clock_now - 30000,
+		snooze_until => 0, snooze => 5, enabled => 1, machines => [ 'machine-a' ],
+	},
+	{
+		uuid => 'future-uuid', ringing => 0, ring_started => 0,
+		snooze_until => 0, snooze => 5, enabled => 1,
+		hour => 7, minute => 0, days => [], machines => [ 'machine-b' ],
+	},
+];
+my $snoozed = $run_alarm->($alarms, { action => 'snooze' });
+ok($snoozed->{'ok'}, 'a bare snooze with a ringing alarm runs');
+is($snoozed->{'error'}, '', 'and answers no error');
+is($alarms->[0]->{'ringing'}, 0, 'the ringing alarm stops ringing');
+is($alarms->[0]->{'snooze_until'}, $clock_now + 5 * 60000, 'and sleeps for its own Snooze length');
+ok(!$alarms->[1]->{'snooze_until'}, 'the armed future alarm is never snoozed');
+is($alarms->[1]->{'ringing'}, 0, 'and is left exactly as it was');
+is_deeply(\@stopped, [ 'ring-uuid' ], 'the sound stop names the ringing alarm');
+is_deeply(\@dismissed, [ 'ring-uuid' ], 'the device dismiss names the ringing alarm');
+is($relayed[0]->[1], 'ring-uuid', 'the relay names the ringing alarm');
+is($written, $alarms, 'the change is written back');
+
+# Two ringing at once: the one whose snooze window is nearest now is chosen.
+my $two = [
+	{
+		uuid => 'ring-far', ringing => 1, ring_started => $clock_now - 1000,
+		snooze_until => $clock_now + 600000, snooze => 5, enabled => 1, machines => [ 'machine-a' ],
+	},
+	{
+		uuid => 'ring-near', ringing => 1, ring_started => $clock_now - 2000,
+		snooze_until => $clock_now + 120000, snooze => 5, enabled => 1, machines => [ 'machine-a' ],
+	},
+];
+my $picked = $run_alarm->($two, { action => 'snooze' });
+ok($picked->{'ok'}, 'a bare snooze with two ringing alarms runs');
+is($two->[1]->{'uuid'}, 'ring-near', 'and applies to the nearer ring');
+is($two->[1]->{'snooze_until'}, $clock_now + 5 * 60000, 'which is rescheduled');
+ok(!$two->[0]->{'snooze_until'} || $two->[0]->{'snooze_until'} == $clock_now + 600000, 'while the farther ring keeps its own snooze');
+
+# Nothing ringing: a clean refusal, and nothing is written.
+my $quiet = [ { uuid => 'armed-uuid', ringing => 0, snooze_until => 0, snooze => 5, enabled => 1 } ];
+my $refused = $run_alarm->($quiet, { action => 'snooze' });
+ok(!$refused->{'ok'}, 'a bare snooze with nothing ringing does not run');
+is($refused->{'error'}, 'missing', 'and answers missing cleanly');
+ok(!$quiet->[0]->{'snooze_until'}, 'the armed alarm is not snoozed');
+is($written, undef, 'nothing is written when nothing is ringing');
+
+# A uuid still works exactly as before, and the bare fallback does not run for it.
+my $explicit = [
+	{ uuid => 'a-uuid', ringing => 1, ring_started => $clock_now - 1000, snooze_until => 0, snooze => 5, enabled => 1 },
+	{ uuid => 'b-uuid', ringing => 1, ring_started => $clock_now - 2000, snooze_until => 0, snooze => 5, enabled => 1 },
+];
+my $by_uuid = $run_alarm->($explicit, { action => 'snooze', uuid => 'b-uuid' });
+ok($by_uuid->{'ok'}, 'an explicit uuid still snoozes');
+is($explicit->[1]->{'snooze_until'}, $clock_now + 5 * 60000, 'the named alarm is the one rescheduled');
+ok(!$explicit->[0]->{'snooze_until'}, 'the other ringing alarm is left alone');
 
 done_testing();
