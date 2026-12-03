@@ -280,6 +280,7 @@ sub bank_statement_parse_ofx;
 sub bank_statement_parse;
 sub bank_ledger_balance;
 sub bank_reconcile_match;
+sub bank_line_transfer_like;
 sub bank_merchant_tokens;
 sub bank_merchant_memory;
 sub bank_merchant_lookup;

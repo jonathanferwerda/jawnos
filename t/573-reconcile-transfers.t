@@ -1,0 +1,166 @@
+# tests-for: lib/JawnOS/Manager/Part18.pm templates/budget_reconcile.html.ep public/js/manager/budget/01_reconcile_payables.js
+# covers:    A bank line the file itself calls a transfer (a Type column, Libro's
+#            "E-TRANSFER", an OFX XFER) starts on Transfer rather than the
+#            movement select's first option (Expense), even before a counterpart
+#            is found. Recording a new transfer writes both ends, one out of the
+#            reconciled account and one into the account the person names, so the
+#            two balances move together; a transfer whose other end is already in
+#            the ledger writes only the missing end.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use JawnOSTest;
+use File::Temp qw(tempfile);
+use Mojo::SQLite;
+
+# A throwaway database, never the live one. The reconcile reads and writes the
+# real tables, so the test drives the real functions against a copy.
+my ($fh, $dbfile) = tempfile('jawnos-reconcile-XXXXXX', TMPDIR => 1, UNLINK => 1);
+close $fh;
+my $sql = Mojo::SQLite->new('sqlite:' . $dbfile);
+my $db  = $sql->db;
+$db->query('create table appointments (uuid text, app text, app_uuid text, account text, '
+	. 'movement text, type text, amount real, total real, timestamp text, server_time text, '
+	. 'ost text, source text, source_uuid text, item text, vendor text, currency text)');
+$db->query('create table warehouse (uuid text, kind text, type text, movement text, account text, '
+	. 'app text, project text, item text, model text, quantity real, unit text, amount real, '
+	. 'tax real, aux real, total real, duration text, vendor text, manufacturer text, '
+	. 'currency text, notes text, state text, warranty text, place text, data text, '
+	. 'app_uuid text, source_uuid text, timestamp text, server_time text, ost text)');
+$db->query('create table settings (uuid text, app text, device text, setting text, value text, ' . 'subsetting text, server_time text, ost text, browser_tab_id text, seed text)');
+$db->query('create table cache (app text, device text, context text, subcontext text, data text, uuid text, warranty text)');
+my @st = stat($dbfile);
+$gb::database_holder = {
+	server_time => &subs::rightNow(),
+	database    => $dbfile,
+	db          => $db,
+	dbh         => $db->dbh,
+	sql         => $sql,
+	pid         => $$,
+	dev         => $st[0],
+	ino         => $st[1],
+};
+$subs::say_quiet = 1;
+
+require JawnOS::Manager::Part18;
+
+my $day = 24 * 3600 * 1000;
+my $t   = &subs::rightNow() - 5 * $day;
+
+sub reset_db {
+	$db->query('delete from warehouse');
+	$db->query('delete from appointments');
+	$db->query('delete from settings');
+}
+sub add_warehouse {
+	my (%r) = @_;
+	$db->query('insert into warehouse (uuid,kind,type,movement,account,app,total,amount,timestamp,item,vendor,source_uuid) '
+		. 'values (?,?,?,?,?,?,?,?,?,?,?,?)',
+		$r{'uuid'} || ('w-' . rand()), 'money', 'transaction', $r{'movement'} || 'expense',
+		$r{'account'}, $r{'app'} || '', $r{'total'}, $r{'total'}, $r{'timestamp'} . '',
+		$r{'item'} || '', $r{'vendor'} || '', $r{'source_uuid'} || '');
+}
+sub line {
+	my (%r) = @_;
+	return { timestamp => $r{'timestamp'}, amount => $r{'amount'},
+		description => $r{'description'}, type => ($r{'type'} || '') };
+}
+# Pre-seed the construct id so the appointment write does not reach for the
+# settings writer on this throwaway database.
+sub seed_app {
+	my ($app) = @_;
+	$db->query("insert into settings (uuid,app,device,setting,value,server_time) values (?,?,'all','construct_uuid',?,?)",
+		's-' . $app, $app, 'cu-' . $app, time * 1000);
+}
+sub seed_accounts {
+	seed_app($_) for qw/libro_chequing koho e-transfer coffee/;
+	$db->query("insert into settings (uuid,app,device,setting,value,server_time) values ('pos-koho','koho','all','pos','account',?)", time * 1000);
+}
+
+# --- the file's own word for a transfer ------------------------------------
+my $csv = "Date,Description,Type,Amount\n"
+	. "01/10/2026,E-TRANSFER TO KOHO,Transfer,-100.00\n"
+	. "02/10/2026,COFFEE SHOP,Purchase,-5.00\n";
+my ($lines) = Manager::bank_statement_parse_csv($csv, 'dmy');
+is(scalar @{$lines}, 2, 'both csv rows parse');
+is($lines->[0]->{'type'}, 'Transfer', 'the type column is carried on the line');
+ok(Manager::bank_line_transfer_like($lines->[0]), 'a Transfer line is transfer-like');
+ok(!Manager::bank_line_transfer_like($lines->[1]), 'a Purchase line is not');
+ok(Manager::bank_line_transfer_like({ description => 'E-TRANSFER TO MOM' }),
+	'Libro\'s e-transfer description is transfer-like');
+ok(Manager::bank_line_transfer_like({ description => 'INTERAC E TRANSFER' }),
+	'an interac e transfer is transfer-like');
+ok(!Manager::bank_line_transfer_like({ description => 'TRANSFERWISE PAYMENT' }),
+	'transferwise is a payment, not a transfer');
+ok(Manager::bank_line_transfer_like({ type => 'XFER' }), 'an OFX XFER type is transfer-like');
+
+# --- classification: counterpart, file type, plain expense ----------------
+reset_db();
+add_warehouse(uuid => 'k-1', account => 'koho', movement => 'transfer', app => 'e-transfer', total => 100, timestamp => $t);
+
+my $with_counterpart = Manager::bank_reconcile_result('libro_chequing',
+	[ line(timestamp => $t, amount => -100, description => 'E-TRANSFER FROM KOHO') ],
+	'libro.csv', undef, undef, undef);
+my ($cp) = @{$with_counterpart->{'lines'}};
+is($cp->{'movement'}, 'transfer', 'an opposite leg on another account makes the line a transfer');
+is($cp->{'counterpart'}->{'account'}, 'koho', 'and names the account it came from');
+
+my $typed = Manager::bank_reconcile_result('libro_chequing',
+	[ line(timestamp => $t, amount => -50, description => 'SAVINGS MOVE', type => 'Transfer') ],
+	'libro.csv', undef, undef, undef);
+is($typed->{'lines'}->[0]->{'movement'}, 'transfer', 'a file type of Transfer is not turned into an expense');
+is($typed->{'lines'}->[0]->{'app_default'}, 'e-transfer', 'and takes the label the house files transfers under');
+
+my $plain = Manager::bank_reconcile_result('libro_chequing',
+	[ line(timestamp => $t, amount => -5, description => 'COFFEE SHOP') ],
+	'libro.csv', undef, undef, undef);
+is($plain->{'lines'}->[0]->{'movement'}, 'expense', 'a plain purchase is still an expense');
+
+# --- recording a new transfer writes both ends -----------------------------
+reset_db();
+seed_accounts();
+my $result = Manager::budget_reconcile_apply('libro_chequing', undef, undef, [
+	{ action => 'record', amount => -75, timestamp => $t, movement => 'transfer',
+	  app => 'e-transfer', to_account => 'koho', description => 'E-TRANSFER TO KOHO' }
+]);
+my $legs = $db->query("select account, movement, total, source_uuid, uuid from warehouse where kind='money' order by account")->hashes;
+is(scalar @{$legs}, 2, 'a new transfer writes two ledger legs');
+my ($libro) = grep { $_->{'account'} eq 'libro_chequing' } @{$legs};
+my ($koho)  = grep { $_->{'account'} eq 'koho' } @{$legs};
+is($libro->{'total'}, -75, 'the reconciled account loses the money');
+is($koho->{'total'}, 75, 'and the named account gains it');
+is($libro->{'movement'}, 'transfer', 'both legs are transfers');
+is($koho->{'movement'}, 'transfer', 'including the far end');
+is($libro->{'source_uuid'}, $koho->{'uuid'}, 'the legs point at one another');
+is($koho->{'source_uuid'}, $libro->{'uuid'}, 'in both directions');
+
+# --- a transfer already recorded on the other end is not doubled -----------
+reset_db();
+seed_accounts();
+add_warehouse(uuid => 'k-2', account => 'koho', movement => 'transfer', app => 'e-transfer', total => 60, timestamp => $t);
+Manager::budget_reconcile_apply('libro_chequing', undef, undef, [
+	{ action => 'record', amount => -60, timestamp => $t, movement => 'transfer',
+	  app => 'e-transfer', to_account => 'koho', description => 'E-TRANSFER FROM KOHO' }
+]);
+my $after = $db->query("select account, total, source_uuid from warehouse where kind='money' order by account")->hashes;
+is(scalar @{$after}, 2, 'the missing end is added and the existing end is left alone');
+my ($new_libro) = grep { $_->{'account'} eq 'libro_chequing' } @{$after};
+is($new_libro->{'total'}, -60, 'the missing leg carries the statement amount');
+
+# --- an expense still writes one leg --------------------------------------
+reset_db();
+seed_accounts();
+Manager::budget_reconcile_apply('libro_chequing', undef, undef, [
+	{ action => 'record', amount => -12, timestamp => $t, movement => 'expense',
+	  app => 'coffee', description => 'COFFEE SHOP' }
+]);
+my $expenses = $db->query("select account, movement, total from warehouse where kind='money'")->hashes;
+is(scalar @{$expenses}, 1, 'an expense is one move');
+is($expenses->[0]->{'movement'}, 'expense', 'and stays an expense');
+is($expenses->[0]->{'total'}, -12, 'with its amount');
+
+done_testing();

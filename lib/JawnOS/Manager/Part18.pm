@@ -167,6 +167,10 @@ sub bank_csv_column_map {
 		$map{'credit'} = $i if !defined $map{'credit'} && $h =~ /credit|deposit|money in|paid in/;
 		$map{'amount'} = $i if !defined $map{'amount'} && $h =~ /amount|value/;
 		$map{'balance'} = $i if !defined $map{'balance'} && $h =~ /balance/;
+		# some exports state the movement in its own column; Libro writes
+		# e-transfers with a type of their own, and that word is better than a
+		# guess from the sign
+		$map{'type'} = $i if !defined $map{'type'} && $h =~ /type|category|kind/;
 	}
 	return \%map;
 }
@@ -220,7 +224,9 @@ sub bank_statement_parse_csv {
 			my $b = &bank_amount_value($row->[$map->{'balance'}]);
 			push @balances, [ $ts, $b, $amount ] if defined $b;
 		}
-		push @{$lines}, { timestamp => $ts, amount => $amount, description => $description };
+		my $line_type = defined $map->{'type'} ? ($row->[$map->{'type'}] // '') : '';
+		$line_type =~ s/^\s+|\s+$//g;
+		push @{$lines}, { timestamp => $ts, amount => $amount, description => $description, type => $line_type };
 	}
 	# The balance column runs after each row's transaction, so the closing
 	# balance is the one at the newest end of a file we do not know the
@@ -281,11 +287,12 @@ sub bank_statement_parse_ofx {
 		my ($a) = $body =~ m{<TRNAMT>\s*([-0-9.,]+)}i;
 		my ($n) = $body =~ m{<NAME>\s*([^<\r\n]*)}i;
 		my ($m) = $body =~ m{<MEMO>\s*([^<\r\n]*)}i;
+		my ($t) = $body =~ m{<TRNTYPE>\s*([^<\r\n]*)}i;
 		my $ts = &bank_date_ms($d, $date_order);
 		my $amount = &bank_amount_value($a);
 		next unless defined $ts && defined $amount && $amount != 0;
 		my $description = join ' ', grep { defined && length } ($n, $m);
-		push @{$lines}, { timestamp => $ts, amount => $amount, description => $description };
+		push @{$lines}, { timestamp => $ts, amount => $amount, description => $description, type => ($t // '') };
 	}
 	my ($file_balance);
 	if ($text =~ m{<LEDGERBAL>(.*?)(?:</LEDGERBAL>|$)}is) {
@@ -327,6 +334,21 @@ sub bank_ledger_balance {
 	my $sum = &subs::db_query("select coalesce(sum(cast(total as real)),0) as s from warehouse where kind='money' and type='transaction' and movement != 'inventory' and account=? and cast(timestamp as integer) >= cast(? as integer) and cast(timestamp as integer) <= cast(? as integer)", $account, $since, $end)->hashes->[0];
 	$balance += ($sum->{'s'} || 0) + 0;
 	return $balance;
+}
+
+# A statement line names a transfer in its own words - Libro writes "E-TRANSFER
+# ..." and other exports carry a Type column of "Transfer" - or it is the
+# other end of a leg the ledger already holds. Either way the money has two
+# ends; it is not an expense, so the line starts on Transfer instead of letting
+# the browser's first option decide.
+sub bank_line_transfer_like {
+	my $line = shift;
+	my $type = lc(($line && $line->{'type'}) || '');
+	return 1 if $type =~ /\b(?:e[\s_-]?transfer|etransfer|email\s+transfer|interac|xfer|transfer)\b/;
+	my $text = lc(($line && $line->{'description'}) || '');
+	return 1 if $text =~ /\b(?:e[\s_-]?transfer|etransfer|email\s+transfer|interac|xfer)\b/;
+	return 1 if $text =~ /\btransfer\b/;
+	return 0;
 }
 
 # Pair each bank line with at most one ledger row of the same amount within three
@@ -486,6 +508,17 @@ sub bank_reconcile_result {
 	# lost) is the counterpart of this line: recording the line as a transfer
 	# supplies the missing leg and leaves the other account's balance alone.
 	my $counterparts = &subs::db_query("select * from warehouse where kind='money' and type='transaction' and movement='transfer' and account != ? and cast(timestamp as integer) >= cast(? as integer) and cast(timestamp as integer) <= cast(? as integer) order by timestamp", $account, $start - 3 * 86400000, $end + 3 * 86400000)->hashes;
+	# The label the house files its own transfers under (Libro's lines say
+	# e-transfer). A transfer line with no leg yet takes that label, so the new
+	# leg is filed the same way as the ones already in the ledger.
+	my $transfer_app = &subs::db_query("select app, count(*) as n from warehouse where kind='money' and type='transaction' and movement='transfer' and app is not null and app != '' group by app order by n desc, app limit 1")->hashes->[0];
+	$transfer_app = $transfer_app ? $transfer_app->{'app'} : '';
+	# The accounts a transfer can arrive in. A brand-new transfer needs both
+	# ends, and the person names the other one here.
+	my @accounts = map { $_->{'app'} } @{ &subs::db_query('select distinct(app) from settings where (setting=? or setting=?) and value=? order by app', 'pos', 'mab', 'account')->hashes || [] };
+	push @accounts, map { $_->{'account'} } @{$counterparts};
+	my %account_seen;
+	@accounts = grep { defined $_ && length $_ && $_ ne $account && !$account_seen{$_}++ } @accounts;
 	my %app_seen;
 	my @app_choices;
 	foreach my $l ( @{$lines} ) {
@@ -497,8 +530,13 @@ sub bank_reconcile_result {
 			&& abs((($_->{'timestamp'} || 0) + 0) - $l->{'timestamp'}) <= 3 * 86400000
 		} @{$counterparts};
 		$l->{'counterpart'} = $near[0] if scalar @near;
-		$l->{'movement'} = $l->{'counterpart'} ? 'transfer' : ($amount < 0 ? 'expense' : 'income');
-		$l->{'app_default'} = $l->{'counterpart'} ? $l->{'counterpart'}->{'account'} : $account;
+		# a line the file calls a transfer, or one whose other leg is already
+		# in the ledger, is a transfer even before the person chooses; only a
+		# plain line takes its direction from the sign
+		my $transfer_like = !$l->{'counterpart'} && &bank_line_transfer_like($l);
+		$l->{'movement'} = ($l->{'counterpart'} || $transfer_like) ? 'transfer' : ($amount < 0 ? 'expense' : 'income');
+		$l->{'app_default'} = $l->{'counterpart'} ? $l->{'counterpart'}->{'account'}
+			: ($transfer_like && length $transfer_app ? $transfer_app : $account);
 	}
 	# a merchant the house has paid before supplies a default app; the line is
 	# still shown with Record/Ignore so the person confirms it
@@ -513,7 +551,7 @@ sub bank_reconcile_result {
 		$l->{'suggested_count'} = $suggestion->{'n'};
 		$l->{'app_default'} = $suggestion->{'app'} if $suggestion->{'app'} && length $suggestion->{'app'};
 	}
-	foreach my $choice ( $account, map { $_->{'account'} } @{$counterparts} ) {
+	foreach my $choice ( $account, $transfer_app, map { $_->{'account'} } @{$counterparts} ) {
 		next unless defined $choice && length $choice && !$app_seen{$choice}++;
 		push @app_choices, $choice;
 	}
@@ -542,6 +580,8 @@ sub bank_reconcile_result {
 		lines => $lines,
 		outstanding => \@inside,
 		app_choices => \@app_choices,
+		accounts => \@accounts,
+		transfer_app => $transfer_app,
 		statement_end => $end,
 		statement_start => $start,
 		ledger_balance => $ledger_balance,
@@ -572,6 +612,31 @@ sub budget_reconcile_apply {
 	$currency = &subs::setting_grabber({ app => 'misc', setting => 'currency', benign => 1 }) unless defined $currency && length $currency;
 	my $server_time = &subs::rightNow();
 	my $recorded = 0;
+	# One money move: the appointment and the ledger row the Budget reads.
+	my $write_leg = sub {
+		my ($line, $movement, $leg) = @_;
+		my $row = {
+			app => $leg->{'app'},
+			timestamp => $line->{'timestamp'},
+			type => 'transaction',
+			movement => $movement,
+			account => $leg->{'account'},
+			amount => $leg->{'amount'},
+			total => $leg->{'amount'},
+			item => $leg->{'item'},
+			vendor => $leg->{'vendor'},
+			uuid => $leg->{'uuid'},
+			source_uuid => $leg->{'source_uuid'},
+			server_time => $server_time,
+			currency => $currency
+		};
+		&subs::db_insert('appointments', $row);
+		&subs::warehouse_money_mirror($row);
+		$recorded++;
+	};
+	my @setting_accounts = map { $_->{'app'} } @{ &subs::db_query('select distinct(app) from settings where (setting=? or setting=?) and value=?', 'pos', 'mab', 'account')->hashes || [] };
+	my @warehouse_accounts = map { $_->{'account'} } @{ &subs::db_query("select distinct account from warehouse where kind='money' and account is not null and account != ''")->hashes || [] };
+	my %known_account = map { $_ => 1 } ( @setting_accounts, @warehouse_accounts );
 	foreach my $line ( @{$lines} ) {
 		next unless (($line->{'action'} || '') eq 'record');
 		my $amount = (defined $line->{'record_amount'} && $line->{'record_amount'} ne '') ? &bank_amount_value($line->{'record_amount'}) : &bank_amount_value($line->{'amount'});
@@ -581,25 +646,33 @@ sub budget_reconcile_apply {
 		my $app = &subs::unformat_name($line->{'app'} || $account);
 		$app = $account unless length $app;
 		my $item = (defined $line->{'item'} && length $line->{'item'}) ? $line->{'item'} : ($line->{'description'} || 'imported');
-		my $vendor = $line->{'vendor'} || '';
-		my $uuid = &subs::random_string_creator(40);
-		my $row = {
-			app => $app,
-			timestamp => $line->{'timestamp'},
-			type => 'transaction',
-			movement => $movement,
-			account => $account,
-			amount => $amount,
-			total => $amount,
-			item => &subs::unformat_name($item),
-			vendor => &subs::unformat_name($vendor),
-			uuid => $uuid,
-			server_time => $server_time,
-			currency => $currency
-		};
-		&subs::db_insert('appointments', $row);
-		&subs::warehouse_money_mirror($row);
-		$recorded++;
+		my $base = { app => $app, item => &subs::unformat_name($item), vendor => &subs::unformat_name($line->{'vendor'} || '') };
+		if ($movement eq 'transfer') {
+			# A transfer recorded on the other account alone is the missing end:
+			# write just this leg and link it, so the pair the form would have
+			# written is whole and the other account keeps its balance.
+			my $other = &subs::db_query("select uuid, account from warehouse where kind='money' and type='transaction' and movement='transfer' and account != ? and abs(cast(total as real) + ?) < 0.005 and abs(cast(timestamp as integer) - cast(? as integer)) <= 3 * 86400000 order by timestamp limit 1", $account, $amount, $line->{'timestamp'})->hashes->[0];
+			my $dest = &subs::unformat_name($line->{'to_account'} || '');
+			if ($other) {
+				$write_leg->($line, $movement, { %{$base}, account => $account, amount => $amount, uuid => &subs::random_string_creator(40), source_uuid => $other->{'uuid'} });
+			}
+			elsif ($dest ne '' && $dest ne $account && $known_account{$dest}) {
+				# A brand-new transfer: both ends, one out and one in, exactly as
+				# the transaction form records a transfer. One leg alone is what
+				# leaves the other account a hundred dollars out.
+				my $out_uuid = &subs::random_string_creator(40);
+				my $in_uuid = &subs::random_string_creator(40);
+				$write_leg->($line, $movement, { %{$base}, account => $account, amount => $amount, uuid => $out_uuid, source_uuid => $in_uuid });
+				$write_leg->($line, $movement, { %{$base}, account => $dest, amount => $amount * -1, uuid => $in_uuid, source_uuid => $out_uuid });
+			}
+			else {
+				# No other end is known or named; keep the end the statement proves.
+				$write_leg->($line, $movement, { %{$base}, account => $account, amount => $amount, uuid => &subs::random_string_creator(40) });
+			}
+		}
+		else {
+			$write_leg->($line, $movement, { %{$base}, account => $account, amount => $amount, uuid => &subs::random_string_creator(40) });
+		}
 	}
 	my $anchored = 0;
 	my $balance = &bank_amount_value($ending);

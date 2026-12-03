@@ -77,6 +77,7 @@ our %SUB = (
 	'bank_csv_rows'                          => 'JawnOS/Manager/Part18.pm',
 	'bank_date_ms'                           => 'JawnOS/Manager/Part18.pm',
 	'bank_ledger_balance'                    => 'JawnOS/Manager/Part18.pm',
+	'bank_line_transfer_like'                => 'JawnOS/Manager/Part18.pm',
 	'bank_merchant_lookup'                   => 'JawnOS/Manager/Part18.pm',
 	'bank_merchant_memory'                   => 'JawnOS/Manager/Part18.pm',
 	'bank_merchant_tokens'                   => 'JawnOS/Manager/Part18.pm',

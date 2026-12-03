@@ -77,6 +77,13 @@ $(document).on('input change', '#budget_reconcile_ending', function() {
 	delta.text(numeral(parseFloat(value) - ledger).format('$0.00'));
 });
 
+// A transfer needs its other end: the destination picker appears with the type
+// and hides again for an expense or income line.
+$(document).on('change', '.budget_reconcile_movement', function() {
+	var row = $(this).closest('.budget_reconcile_line');
+	row.find('.budget_reconcile_to_wrap').toggle($(this).val() === 'transfer');
+});
+
 $(document).on('click', '#budget_reconcile_apply', function() {
 	var button = $(this);
 	var account = button.attr('account');
@@ -99,6 +106,7 @@ $(document).on('click', '#budget_reconcile_apply', function() {
 			action: action,
 			app: row.find('.budget_reconcile_app').val() || '',
 			movement: row.find('.budget_reconcile_movement').val() || '',
+			to_account: row.find('.budget_reconcile_to').val() || row.attr('counterpart_account') || '',
 			vendor: row.attr('vendor') || '',
 			item: row.attr('item') || '',
 			match_uuid: row.attr('match_uuid') || ''

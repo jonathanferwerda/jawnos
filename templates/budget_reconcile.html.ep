@@ -19,7 +19,7 @@
 				<% my $covered = $l->{'covered'}; %>
 				<% my $record_amount = defined $l->{'record_amount'} ? $l->{'record_amount'} : $l->{'amount'}; %>
 				<% my $parts_total = 0; $parts_total += (($_->{'total'} || 0) + 0) for @{$l->{'parts'} || []}; %>
-				<tr class="budget_reconcile_line" timestamp="<%= $l->{'timestamp'} %>" amount="<%= $l->{'amount'} %>" record_amount="<%= $record_amount %>" description="<%= $l->{'description'} %>" vendor="<%= $l->{'suggested_vendor'} %>" item="<%= $l->{'suggested_item'} %>" matched="<%= $settled ? 'yes' : 'no' %>" covered="<%= $covered ? 'yes' : 'no' %>" match_uuid="<%= $l->{'match'} ? $l->{'match'}->{'uuid'} : '' %>">
+				<tr class="budget_reconcile_line" timestamp="<%= $l->{'timestamp'} %>" amount="<%= $l->{'amount'} %>" record_amount="<%= $record_amount %>" description="<%= $l->{'description'} %>" vendor="<%= $l->{'suggested_vendor'} %>" item="<%= $l->{'suggested_item'} %>" matched="<%= $settled ? 'yes' : 'no' %>" covered="<%= $covered ? 'yes' : 'no' %>" match_uuid="<%= $l->{'match'} ? $l->{'match'}->{'uuid'} : '' %>" counterpart_account="<%= $l->{'counterpart'} ? $l->{'counterpart'}->{'account'} : '' %>">
 					<td><% if ($settled || $covered) { %>&#10003;<% } else { %><input type="checkbox" class="budget_reconcile_take" checked><% } %></td>
 					<td><span class="time" timestamp="<%= $l->{'timestamp'} %>"></span></td>
 					<td><%= $l->{'description'} %></td>
@@ -42,6 +42,13 @@
 								<option value="transfer" <% if (($l->{'movement'} || '') eq 'transfer') { %>selected<% } %>><%= &subs::ui('Transfer') %></option>
 							</select>
 							<input class="budget_reconcile_app" list="budget_reconcile_apps" value="<%= $l->{'app_default'} || $account %>" style="width:110px;" placeholder="<%= &subs::ui('App') %>" hint="<%= &subs::ui('App') %>">
+														<span class="budget_reconcile_to_wrap"<% if (($l->{'movement'} || '') ne 'transfer') { %> style="display:none;"<% } %>>
+															<select class="budget_reconcile_to" hint="<%= &subs::ui('To account') %>">
+																<% foreach my $acct ( @{$accounts || []} ) { %>
+																	<option value="<%= $acct %>" <% if ((($l->{'counterpart'} ? $l->{'counterpart'}->{'account'} : '') eq $acct)) { %>selected<% } %>><%= &subs::format_name($acct) %></option>
+																<% } %>
+															</select>
+														</span>
 							<% if ($l->{'counterpart'}) { %>
 								<div><%= &subs::ui('Counterpart') %>: <%= &subs::format_name($l->{'counterpart'}->{'account'}) %> <%= &subs::price_formatter($l->{'counterpart'}->{'total'}) %> <span class="time" timestamp="<%= $l->{'counterpart'}->{'timestamp'} %>"></span></div>
 							<% } %>
