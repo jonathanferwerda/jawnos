@@ -693,9 +693,15 @@ sub guide_verb_execute($c, $action) {
 		my $app = delete $ap{'app'} // '';
 		my $do  = delete $ap{'do'} // '';
 		return 'no app action named' unless length $app && length $do;
+		# A binding is a write when the app action is; carry the person's
+		# confirmation through so the fallback route can stage it and run it on
+		# the next yes, exactly as the built-in app tool does.
 		my $r = &app_action_execute($c, {
 			action => 'app', app => $app, do => $do, params => \%ap,
+			(defined $action->{'confirmed'} ? (confirmed => $action->{'confirmed'}) : ()),
 		}, {});
+		return $r if ref $r eq 'HASH'
+			&& (($r->{'confirm'} // 0) || defined $r->{'staged'});
 		return $r->{'speech'} || 'That action did not run.';
 	}
 	return 'unknown primitive: ' . $prim;

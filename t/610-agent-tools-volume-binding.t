@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Manager/Part29.pm perl/gb/13_voice_actions_media.pl perl/help/topics_apps.pl lib/JawnOS/Domain/VoiceFunnel.pm perl/help.pl lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Manager/Part29.pm perl/gb/13_voice_actions_media.pl perl/help/topics_apps.pl lib/JawnOS/Domain/VoiceFunnel.pm perl/help.pl lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm
 # covers:    The first agent_tools binding row. "turn the volume down" is created
 #           by the Guide as a proposed binding for the sound/set_target action, a
 #           person approves and merges it, and the canonical spec lands in the
@@ -183,6 +183,10 @@ sub fake_rows {
 	my ($listed) = grep { ($_->{'name'} // '') eq 'volume_down' } @{$active};
 	ok($listed, 'the active bindings list the merged volume binding');
 
+	my $allow = help::binding_verb_names();
+	ok( scalar(grep { ($_->{'name'} // '') eq 'volume_down' } @{$allow}),
+		'the binding name is on the local allow-list' );
+
 	my $raw = $SETTINGS{"__president\0agent_bindings\0all"} // '';
 	my $stored = eval { decode_json($raw) };
 	is(ref $stored, 'ARRAY', '__president/agent_bindings carries a list');
@@ -217,6 +221,36 @@ sub fake_rows {
 	is_deeply($call->{'params'}, { delta => '-10' }, 'and only the declared delta as params');
 	ok(!exists $call->{'params'}{'app'} && !exists $call->{'params'}{'do'},
 		'app/do are not passed inside params');
+
+	# ---- a write binding carries its confirmation back ------------------
+	{
+		local *Manager::app_action_execute = sub {
+			return {
+				ok => 0, confirm => 1, app => 'sound',
+				staged => 'stage-1',
+				speech => 'I can change the volume. Confirm it and I will.',
+			};
+		};
+		my $held = Manager::guide_verb_execute(FakeGuideController->new, {
+			action => 'volume_down', delta => '-10',
+		});
+		ok(ref $held eq 'HASH' && $held->{'confirm'}, 'a write binding returns the confirmation');
+		is($held->{'staged'}, 'stage-1', 'and the staged id');
+		is($held->{'speech'}, 'I can change the volume. Confirm it and I will.', 'and the question');
+	}
+	{
+		my $seen;
+		local *Manager::app_action_execute = sub {
+			my ($c, $action, $opts) = @_;
+			$seen = $action;
+			return { ok => 1, speech => 'Set to 5 percent.' };
+		};
+		my $done = Manager::guide_verb_execute(FakeGuideController->new, {
+			action => 'volume_down', delta => '-10', confirmed => 1,
+		});
+		is($done, 'Set to 5 percent.', 'the confirmed binding runs');
+		is($seen->{'confirmed'}, 1, 'the confirmation reaches the bridge');
+	}
 
 	# ---- the funnel still scopes the words to sound ----------------------
 	my $scope = subs::voice_funnel_scope('turn down the volume');

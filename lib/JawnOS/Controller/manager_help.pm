@@ -309,6 +309,10 @@ sub action_34818 {
 	# runtime (learned) verbs; the page verb is only offered on a turn that
 	# actually carries a page.
 	my $allowed = &help::live_verb_names();
+	# An approved agent-tools binding is a closed spec, not code; offer its
+	# name to the local Guide exactly as a learned verb is offered. The remote
+	# channel keeps its own smaller list.
+	$allowed->{ $_->{'name'} } = 1 for @{ &help::binding_verb_names() };
 	delete $allowed->{'page'} unless $page_on;
 	# The learned fast path: when a question has clearly matched one read that
 	# worked before, answer it without the model. Only four reads with a safe
@@ -928,9 +932,22 @@ sub action_36856 {
 		$app = $r->{'app'} if !length $app && defined $r->{'app'};
 	}
 	else {
-		$observation = &Manager::guide_verb_execute($c, $action);
-		$ok = ($observation =~ /^(?:no such command|no app named)/i || $observation eq 'That action did not run.') ? 0 : 1;
-		$outcome = $ok ? 'ran' : 'failed';
+		my $r = &Manager::guide_verb_execute($c, $action);
+		if (ref $r eq 'HASH' && (($r->{'confirm'} // 0) || defined $r->{'staged'})) {
+			# A binding that names a write is held for the next yes, like the
+			# built-in app tool: a proposal is a success, not a failure.
+			$ok = 1;
+			$outcome = 'staged';
+			$result_uuid = $r->{'staged'};
+			$observation = $r->{'speech'} || 'Waiting for confirmation.';
+			$app = $r->{'app'} if !length $app && defined $r->{'app'};
+		}
+		else {
+			$observation = ref $r eq 'HASH' ? ($r->{'speech'} // '') : $r;
+			$ok = ($observation =~ /^(?:no such command|no app named)/i || $observation eq 'That action did not run.') ? 0 : 1;
+			$outcome = $ok ? 'ran' : 'failed';
+			$result_uuid = $r->{'uuid'} if ref $r eq 'HASH' && defined $r->{'uuid'};
+		}
 	}
 	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome)
 		if defined $turn && length $turn;

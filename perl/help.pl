@@ -677,6 +677,8 @@ sub learned_verbs {
 # the house built and a person approved is listed beside them: it is a binding
 # (a closed primitive, or an app action), exactly the shape a learned verb has.
 sub learned_tool_lines {
+	my ($with_bindings) = @_;
+	$with_bindings = 1 unless defined $with_bindings;
 	my $lines = '';
 	foreach my $v ( @{ &learned_verbs() } ) {
 		my @args = sort keys %{ $v->{'args'} || {} };
@@ -684,15 +686,17 @@ sub learned_tool_lines {
 		my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
 		$lines .= '  ' . $ex . $gap . ($v->{'desc'} // 'a learned command you may run') . "\n";
 	}
-	my $active = eval { &subs::agent_tool_active_bindings() };
-	$active = [] unless ref $active eq 'ARRAY';
-	foreach my $v ( @{$active} ) {
-		next unless ref $v eq 'HASH';
-		next unless ($v->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/;
-		my @args = sort keys %{ $v->{'args'} || {} };
-		my $ex = '{"action":"' . $v->{'name'} . '"' . join('', map { ',"' . $_ . '":"..."' } @args) . '}';
-		my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
-		$lines .= '  ' . $ex . $gap . ($v->{'desc'} // 'an ability built for you, ready to run') . "\n";
+	if ($with_bindings) {
+		my $active = eval { &subs::agent_tool_active_bindings() };
+		$active = [] unless ref $active eq 'ARRAY';
+		foreach my $v ( @{$active} ) {
+			next unless ref $v eq 'HASH';
+			next unless ($v->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/;
+			my @args = sort keys %{ $v->{'args'} || {} };
+			my $ex = '{"action":"' . $v->{'name'} . '"' . join('', map { ',"' . $_ . '":"..."' } @args) . '}';
+			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
+			$lines .= '  ' . $ex . $gap . ($v->{'desc'} // 'an ability built for you, ready to run') . "\n";
+		}
 	}
 	return $lines;
 }
@@ -930,6 +934,17 @@ sub live_verb_names {
 	return \%names;
 }
 
+# The approved agent-tools bindings the LOCAL Guide may run. They are closed,
+# synced data, never code; the local allow-list merges them by name. The remote
+# channel keeps its own smaller list, so this is separate from live_verb_names.
+sub binding_verb_names {
+	my $rows = eval { &subs::agent_tool_active_bindings() } || [];
+	$rows = [] unless ref $rows eq 'ARRAY';
+	return [ grep {
+		ref $_ eq 'HASH' && ($_->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/
+	} @{$rows} ];
+}
+
 # The person's own behavioural rules live in one synced setting (see
 # Guide.pm: guide_rule_remember). The prompt carries only the rules whose match
 # words are in this turn's question or the window the person has open, newest
@@ -1033,7 +1048,7 @@ sub actions_prompt {
 	}
 	# runtime verbs are added on every invocation: they are the person's own
 	# commands (and the Coding agent's), understood on every machine
-	$lines .= &learned_tool_lines();
+	$lines .= &learned_tool_lines($only ? 0 : 1);
 	my $create_rule = $auto_save
 		? "- To make an appointment, use create - the Confirmation Requirement is off, so it is saved the moment it is made. Do not ask the person to confirm and do not call promote; say briefly that it is saved."
 		: "- To make an appointment, use create - it only stages a proposal. Tell the person what you staged and ask them to confirm; call promote only once they agree, and never say it is saved before promote returns. Use discard if they decline.";
