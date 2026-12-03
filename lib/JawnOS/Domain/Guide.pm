@@ -1390,21 +1390,42 @@ sub _guide_write_intent {
 	return 0;
 }
 
-# The account named after "balance of/in/for/on", kept as the person said it.
-# A question with no such phrase names no account and reads every account.
+# The account named by a balance question, in the person's words, with a
+# trailing "account" and leading question filler removed. Shapes: "balance of
+# <name>", "how much ... in the <name> account", "what's in <name>", and
+# "<name> balance". A question with no such phrase names no account.
 sub _guide_money_account {
 	my ($flat) = @_;
-	return $1 =~ s/\s+$//r
-		if $flat =~ /\bbalance\s+(?:of|in|for|on)\s+(?:my\s+|the\s+|our\s+)?([a-z0-9][a-z0-9 ]*)$/;
-	return undef;
+	my $name;
+	if ($flat =~ /\bbalance\s+(?:of|in|for|on)\s+(?:my\s+|the\s+|our\s+)?([a-z0-9][a-z0-9 ]*)$/) {
+		$name = $1;
+	}
+	elsif ($flat =~ /\bhow\s+much\b.*?\bin\s+(?:my\s+|the\s+|our\s+)?([a-z0-9][a-z0-9 ]*?)(?:\s+account)?$/) {
+		$name = $1;
+	}
+	elsif ($flat =~ /\bwhat(?:s| is)?\s+in\s+(?:my\s+|the\s+|our\s+)?([a-z0-9][a-z0-9 ]*?)(?:\s+account)?$/) {
+		$name = $1;
+	}
+	elsif ($flat =~ /^(.+?)\s+balance$/) {
+		$name = $1;
+	}
+	return undef unless defined $name;
+	$name =~ s/^\s+|\s+$//g;
+	$name =~ s/\s+account$//;
+	while ($name =~ s/^(?:what\s+is|whats|what|how\s+much|how|much|is|are|the|my|our|please|do|does|i|have)\b\s*//) { }
+	$name =~ s/\s+$//;
+	return undef unless length $name;
+	return undef if $name =~ /^(?:money|balance|account|total)$/;
+	return $name;
 }
 
 # The clear-intent money rule: no ledger, no labels. A question that plainly
 # asks for available cash or a balance is a safe read, so the Guide answers it
 # in one turn even when the ledger has no labelled successes. A named account
-# ("the balance of libro chequing") rides as "account" and the money executor
-# reads just that account. A write-intent or a different money figure never
-# qualifies.
+# ("the balance of libro chequing", "how much is in the koho account") rides as
+# "account" and the money executor reads just that account. "Cash" is the cash
+# account's balance, not the runway's available figure. A write-intent or a
+# different money figure never qualifies.
 sub guide_turn_action_rule {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -1418,14 +1439,17 @@ sub guide_turn_action_rule {
 	foreach my $word (qw(spend spending spent paid pay paying payment payments bill bills owe owed owes worth net runway biggest crypto coin coins holdings)) {
 		return undef if $has{$word};
 	}
-	if ($has{'balance'}) {
-		my $account = &_guide_money_account($flat);
-		my %params = (mode => 'balance');
-		$params{'account'} = $account if defined $account && length $account;
-		return { action => 'money', params => \%params };
-	}
+	my $account = &_guide_money_account($flat);
+	return { action => 'money', params => { mode => 'balance', account => $account } }
+		if defined $account && length $account;
+	return { action => 'money', params => { mode => 'balance' } }
+		if $has{'balance'};
 	return { action => 'money', params => { mode => 'available' } }
-		if $has{'available'} || $has{'cash'};
+		if $has{'available'};
+	return { action => 'money', params => { mode => 'balance', account => 'cash' } }
+		if $has{'cash'};
+	return { action => 'money', params => { mode => 'available' } }
+		if $flat =~ /\bhow\s+much\s+money\b/;
 	return undef;
 }
 
@@ -1464,8 +1488,12 @@ sub _guide_fast_params {
 		return undef if $has{$word};
 	}
 	if ($action eq 'money') {
+		my $account = &_guide_money_account($flat);
+		return { mode => 'balance', account => $account }
+			if defined $account && length $account;
+		return { mode => 'available' } if $has{'available'};
+		return { mode => 'balance', account => 'cash' } if $has{'cash'};
 		return { mode => 'balance' } if $has{'balance'};
-		return { mode => 'available' } if $has{'available'} || $has{'cash'};
 		return undef;
 	}
 	foreach my $word ( @{ $rule->{'any'} || [] } ) {

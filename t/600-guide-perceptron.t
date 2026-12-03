@@ -26,7 +26,7 @@ require './perl/gb/03_engines_and_tools.pl';
 
 subs::preload($_) for qw(
 	guide_turn_open guide_turn_recent guide_turn_action_hint guide_turn_action_rule
-	_guide_learn_train_perceptron _guide_learn_predict_perceptron
+	_guide_learn_train_perceptron _guide_learn_predict_perceptron _guide_fast_params
 	update_database
 );
 subs::setting_setter({ app => '__president', setting => 'schema_version', value => 'guide-perceptron-test' });
@@ -47,29 +47,57 @@ sub turn_by_uuid {
 
 # ------------------------------------------------------------ the clear-intent rule
 reset_turns();
-is_deeply(subs::guide_turn_action_rule({ question => 'how much cash do i have' }),
-	{ action => 'money', params => { mode => 'available' } },
-	'a cash question is an available read with no ledger');
-is_deeply(subs::guide_turn_action_rule({ question => "what's my balance" }),
-	{ action => 'money', params => { mode => 'balance' } },
-	'a balance question reads the closing balances');
-is_deeply(subs::guide_turn_action_rule({ question => "what's the balance of libro chequing" }),
-	{ action => 'money', params => { mode => 'balance', account => 'libro chequing' } },
-	'a named account rides with the balance read');
-is_deeply(subs::guide_turn_action_rule({ question => 'the balance of my libro chequing' }),
-	{ action => 'money', params => { mode => 'balance', account => 'libro chequing' } },
-	'possessive wording still names the account');
+my @clear = (
+	[ 'how much cash do i have?',                { mode => 'balance', account => 'cash' } ],
+	[ 'what is my cash balance?',                { mode => 'balance', account => 'cash' } ],
+	[ 'how much money is in the koho account?',  { mode => 'balance', account => 'koho' } ],
+	[ 'how much is in koho',                     { mode => 'balance', account => 'koho' } ],
+	[ "what's in the koho account",              { mode => 'balance', account => 'koho' } ],
+	[ 'koho account balance',                    { mode => 'balance', account => 'koho' } ],
+	[ "what's the balance of libro chequing?",   { mode => 'balance', account => 'libro chequing' } ],
+	[ 'libro chequing balance',                  { mode => 'balance', account => 'libro chequing' } ],
+	[ 'the balance of my libro chequing',        { mode => 'balance', account => 'libro chequing' } ],
+	[ 'how much money do i have available?',     { mode => 'available' } ],
+	[ 'available cash',                          { mode => 'available' } ],
+	[ 'how much money do i have?',               { mode => 'available' } ],
+	[ "what's my balance?",                      { mode => 'balance' } ],
+);
+for my $case (@clear) {
+	my ($q, $want) = @$case;
+	is_deeply(subs::guide_turn_action_rule({ question => $q }),
+		{ action => 'money', params => $want }, "$q is a clear money read");
+}
 
-is(subs::guide_turn_action_rule({ question => 'what did i spend on groceries' }), undef,
-	'a spend question is not a clear-intent read');
-is(subs::guide_turn_action_rule({ question => 'what did i pay last month' }), undef,
-	'a paid question is not a clear-intent read');
-is(subs::guide_turn_action_rule({ question => 'what is my net worth' }), undef,
-	'a net worth question is not a clear-intent read');
-is(subs::guide_turn_action_rule({ question => 'add cash' }), undef,
-	'a write-intent question never takes the rule');
-is(subs::guide_turn_action_rule({ question => 'pay my bills' }), undef,
-	'a write-intent money question never takes the rule');
+for my $q (
+	'what did i spend on groceries',
+	'what did i pay last month',
+	'when is my payment due',
+	'what bills do i owe',
+	'what is my net worth',
+	'how long is my runway',
+	'what was my biggest expense',
+	'what is my crypto worth',
+	'show my holdings',
+	'add cash',
+	'pay my bills',
+) {
+	is(subs::guide_turn_action_rule({ question => $q }), undef,
+		"$q never takes the clear-intent rule");
+}
+
+# The learned fast path agrees on the money default and stays conservative.
+is_deeply(subs::_guide_fast_params('money', 'how much cash do i have?'),
+	{ mode => 'balance', account => 'cash' }, 'the fast path maps cash to the cash account');
+is_deeply(subs::_guide_fast_params('money', 'available cash'),
+	{ mode => 'available' }, 'available wins over cash in the fast path');
+is_deeply(subs::_guide_fast_params('money', 'how much money is in the koho account'),
+	{ mode => 'balance', account => 'koho' }, 'the fast path carries a named account');
+is_deeply(subs::_guide_fast_params('money', "what's my balance"),
+	{ mode => 'balance' }, 'a plain balance is every account');
+is(subs::_guide_fast_params('money', 'what did i spend'), undef,
+	'a wrong figure never takes the learned default');
+is(subs::_guide_fast_params('money', 'how much money do i have'), undef,
+	'the bare money question is left to the rule, not the learned default');
 
 # ------------------------------------------------------------ the perceptron, directly
 my @rows;
@@ -120,12 +148,15 @@ local *Manager::app_action_execute = sub {
 	return { ok => 1, speech => 'SPEECH' };
 };
 
-Manager::guide_verb_execute(GuidePerceptronMoneyController->new,
-	{ action => 'money', mode => 'balance', account => 'libro chequing' });
-is($calls[-1]{'app'}, 'budget', 'a balance reads the budget app');
-is($calls[-1]{'do'}, 'account_balance', 'through account_balance');
-is_deeply(decode_json($calls[-1]{'params'}{'accounts'}), [ 'libro_chequing' ],
-	'a named account becomes a one-item accounts list, normalized to the app key');
+for my $pair ( [ 'cash', 'cash' ], [ 'koho', 'koho' ], [ 'libro chequing', 'libro_chequing' ] ) {
+	my ($spoken, $key) = @$pair;
+	Manager::guide_verb_execute(GuidePerceptronMoneyController->new,
+		{ action => 'money', mode => 'balance', account => $spoken });
+	is($calls[-1]{'app'}, 'budget', "$spoken reads the budget app");
+	is($calls[-1]{'do'}, 'account_balance', "$spoken goes through account_balance");
+	is_deeply(decode_json($calls[-1]{'params'}{'accounts'}), [ $key ],
+		"$spoken normalizes to the app key $key");
+}
 
 Manager::guide_verb_execute(GuidePerceptronMoneyController->new,
 	{ action => 'money', mode => 'balance' });
@@ -137,6 +168,10 @@ ok($tool && exists $tool->{'args'}{'account'}, 'the money tool declares the acco
 my ($cap) = grep { ($_->{'app'} // '') eq 'budget' && ($_->{'do'} // '') eq 'account_balance' } @gb::app_actions;
 ok($cap && exists $cap->{'params'}{'accounts'},
 	'budget/account_balance accepts the accounts list');
+like($cap->{'speech'}->({ reports => { activity => [ { app => 'cash', closing => 102.37 } ] } }, {}),
+	qr/Cash/, 'the real cash balance speech names the Cash account');
+like($cap->{'speech'}->({ reports => { activity => [ { app => 'koho', closing => 50 } ] } }, {}),
+	qr/Koho/, 'the real koho balance speech names Koho');
 
 # ------------------------------------------------------------ the act controller
 require(root() . '/lib/JawnOS/Controller/manager_help.pm');
@@ -163,47 +198,54 @@ sub act_controller {
 	});
 }
 
-# Zero labelled turns: the rule answers a cash question without a model.
-reset_turns();
-my (@exec, $c);
-{
-	local *Manager::guide_verb_execute = sub {
-		my ($ctl, $action) = @_;
-		push @exec, { %{ $action || {} } };
-		return 'You have 42.00 on hand.';
-	};
-	$c = act_controller('how much cash do i have');
-	Manager::action_34818($c);
+# Zero labelled turns: the rule answers every clear money phrase without a model.
+my @acts = (
+	[ 'how much cash do i have?',                { mode => 'balance', account => 'cash' } ],
+	[ 'what is my cash balance?',                { mode => 'balance', account => 'cash' } ],
+	[ 'how much money is in the koho account?',  { mode => 'balance', account => 'koho' } ],
+	[ 'how much is in koho',                     { mode => 'balance', account => 'koho' } ],
+	[ "what's in the koho account",              { mode => 'balance', account => 'koho' } ],
+	[ 'koho account balance',                    { mode => 'balance', account => 'koho' } ],
+	[ "what's the balance of libro chequing?",   { mode => 'balance', account => 'libro chequing' } ],
+	[ 'libro chequing balance',                  { mode => 'balance', account => 'libro chequing' } ],
+	[ 'how much money do i have available?',     { mode => 'available' } ],
+	[ 'available cash',                          { mode => 'available' } ],
+	[ 'how much money do i have?',               { mode => 'available' } ],
+	[ "what's my balance?",                      { mode => 'balance' } ],
+);
+for my $case (@acts) {
+	my ($q, $want) = @$case;
+	reset_turns();
+	my (@seen, $got);
+	{
+		local *Manager::guide_verb_execute = sub {
+			my ($ctl, $action) = @_;
+			push @seen, { %{ $action || {} } };
+			if (($action->{'mode'} // '') eq 'balance') {
+				my $app = (defined $action->{'account'} && length $action->{'account'})
+					? &subs::unformat_name($action->{'account'}) : 'all';
+				return $cap->{'speech'}->({ reports => { activity => [ { app => $app, closing => 102.37 } ] } }, {});
+			}
+			return 'You have 102.37 available.';
+		};
+		my $c = act_controller($q);
+		Manager::action_34818($c);
+		$got = $c->{'rendered'};
+	}
+	is($got->{'action'}{'action'}, 'say', "$q answers in one say turn with no model");
+	is($got->{'learned'}, 1, "$q is marked learned");
+	is($seen[0]{'mode'}, $want->{'mode'}, "$q uses mode $want->{'mode'}");
+	is($seen[0]{'account'}, $want->{'account'}, "$q names the right account");
+	my $row = turn_by_uuid($got->{'turn'});
+	is($row->{'path'}, 'fast', "$q writes path fast");
+	is($row->{'action_ok'}, '1', "$q is recorded ok");
+	my $args = decode_json($row->{'action_args'});
+	is($args->{'mode'}, $want->{'mode'}, "$q stores its mode");
+	is($args->{'account'}, $want->{'account'}, "$q stores its account");
+	if ($want->{'account'}) {
+		my $label = &subs::format_name(&subs::unformat_name($want->{'account'}));
+		like($got->{'action'}{'text'}, qr/\Q$label\E/, "$q names $label in its speech");
+	}
 }
-my $r = $c->{'rendered'};
-is($r->{'action'}{'action'}, 'say', 'a clear cash question answers in words with no model');
-is($r->{'action'}{'text'}, 'You have 42.00 on hand.', 'the speech is the answer');
-is($r->{'learned'}, 1, 'the rule turn is marked learned on the wire');
-is($exec[0]{'action'}, 'money', 'the rule runs money server-side');
-is($exec[0]{'mode'}, 'available', 'with the available mode');
-my $row = turn_by_uuid($r->{'turn'});
-is($row->{'path'}, 'fast', 'the rule writes a path fast turn');
-is($row->{'action'}, 'money', 'the rule turn records money');
-is($row->{'action_ok'}, '1', 'the read is recorded ok');
-is(decode_json($row->{'action_args'})->{'mode'}, 'available', 'the mode rides as action_args');
-
-# A named-account balance answers in one turn with zero labels.
-reset_turns();
-{
-	local *Manager::guide_verb_execute = sub {
-		my ($ctl, $action) = @_;
-		push @exec, { %{ $action || {} } };
-		return 'Libro chequing holds 10.00.';
-	};
-	$c = act_controller("what's the balance of libro chequing");
-	Manager::action_34818($c);
-}
-$r = $c->{'rendered'};
-is($r->{'action'}{'action'}, 'say', 'a named balance answers in words');
-is($exec[-1]{'mode'}, 'balance', 'with the balance mode');
-is($exec[-1]{'account'}, 'libro chequing', 'and the named account');
-$row = turn_by_uuid($r->{'turn'});
-is(decode_json($row->{'action_args'})->{'account'}, 'libro chequing',
-	'the account rides as action_args');
 
 done_testing();

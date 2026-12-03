@@ -32,7 +32,7 @@ Three reads of the ledger are already wired into the Guide prompt:
   epochs, deterministic LCG) and predicts; below that it falls back to a bounded
   weighted word-overlap memory (200 turns). Either way it emits the same one
   sentence and carries no earlier answer, error or argument.
-- `guide_rule_candidates` (`Guide.pm:1503`) groups repeated question shapes with
+- `guide_rule_candidates` (`Guide.pm:1531`) groups repeated question shapes with
   at least two good or two bad turns and suggests a rule; `guide_rule_remember`
   stores one only when the person or the Guide accepts it.
 
@@ -51,10 +51,11 @@ guessing between `find`, `app` and a tool. A question such as "how much money do
 I have available" should start on `money`, which answers from the Accounting
 ledger in one step.
 
-The clear-intent rule (`guide_turn_action_rule`, `Guide.pm:1408`) is what fixes
-the money questions now, with no labels: "how much cash do I have" reads
-`money` available, "what's my balance" reads the closing balances, and "the
-balance of libro chequing" reads that one account. It runs in
+The clear-intent rule (`guide_turn_action_rule`, `Guide.pm:1429`) is what fixes
+the money questions now, with no labels: "how much cash do I have" reads the
+**cash account's** closing balance (not the runway's available figure), "what's
+my balance" reads every account, and "the balance of libro chequing" or "how
+much money is in the koho account" read that one account. It runs in
 `/manager/help/act` before the learned fast path (which still needs eight
 labelled turns), refuses a write-intent or a different money figure, and answers
 in one `say` turn.
@@ -87,24 +88,24 @@ train on. The gate is labelled turns, not the toolchain.
 ## Next
 
 1. **A confident fast path - built.** `guide_turn_action_fast`
-   (`Guide.pm:1481`) reuses the hint's score and returns `{ action, params,
+   (`Guide.pm:1509`) reuses the hint's score and returns `{ action, params,
    score, margin }` only when the top action is a defaultable read (`money`
    available, `weather` now, `agenda` today, `brief`), the score is at least
    0.75 and the margin at least 0.25, and the question has no write-intent word
    (add, create, set, delete, remove, pay, send, remind, open, play, stop,
    update, undo, buy, sell, confirm). The question must also ask for that
-   default: available cash or balance for `money` (a balance question selects
-   `mode=balance`, available/cash selects `mode=available`), now or current for
-   `weather`, today for `agenda`; a spend/paid/net-worth, tomorrow/past or
-   week question falls through to the model instead of taking the coarse
-   default. `/manager/help/act` answers it before the model guard, so a learned
-   read needs no selected model: `money` runs `Manager::guide_verb_execute`
-   server-side and replies with the speech, the other reads go to the browser,
-   and one `surface 'act'` / `path 'fast'` turn (`model 'learned'`) carries the
-   thumbs. A write or an ambiguous intent is never fast-pathed. The label-free
-   `guide_turn_action_rule` (`Guide.pm:1408`) runs before it and answers a clear
-   money read now; the learned predicate stays dormant while the live ledger has
-   zero labelled successes.
+   default: for `money`, `available` reads the available figure, `cash` reads the
+   cash account's balance, a named account reads that account's balance, and
+   `balance` reads every account; now or current for `weather`, today for
+   `agenda`; a spend/paid/net-worth, tomorrow/past or week question falls through
+   to the model instead of taking the coarse default. `/manager/help/act` answers
+   it before the model guard, so a learned read needs no selected model: `money`
+   runs `Manager::guide_verb_execute` server-side and replies with the speech, the
+   other reads go to the browser, and one `surface 'act'` / `path 'fast'` turn
+   (`model 'learned'`) carries the thumbs. A write or an ambiguous intent is never
+   fast-pathed. The label-free `guide_turn_action_rule` (`Guide.pm:1429`) runs
+   before it and answers a clear money read now; the learned predicate stays
+   dormant while the live ledger has zero labelled successes.
 2. **A perceptron - built and dormant.** The benchmark's hashed perceptron is
    now `_guide_learn_*` in `Guide.pm`; the hint uses it once there are eight
    successful acting turns over two actions. The live ledger still has zero

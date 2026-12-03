@@ -154,7 +154,7 @@ is_deeply(subs::guide_turn_action_fast({ question => 'how much money is availabl
 reset_turns();
 add_turn(question => 'how much cash do i have', action => 'money', verdict => 1);
 is_deeply(subs::guide_turn_action_fast({ question => 'how much cash do i have' })->{'params'},
-	{ mode => 'available' }, 'a cash question selects the available figure');
+	{ mode => 'balance', account => 'cash' }, 'a cash question selects the cash account balance');
 
 reset_turns();
 add_turn(question => 'weather current', action => 'weather', verdict => 1);
