@@ -37,6 +37,11 @@ my $thu_2pm   = timelocal(0, 0, 14, 4, 11, 125) * 1000;
 my $thu_330   = timelocal(0, 0, 15, 4, 11, 125) * 1000 + 30 * 60000;
 
 local *subs::rightNow = sub { return $now };
+# These fixtures are pinned to UTC; the house-zone day boundary is covered by
+# t/601-day-boundary-zone.t. Load Clock first so its own definition cannot
+# replace this stub when the loader reaches it.
+require 'JawnOS/Domain/Clock.pm';
+local *subs::clock_zone_house = sub { 'UTC' };
 local *subs::format_name = sub {
 	my $s = shift // '';
 	$s =~ s/_/ /g;

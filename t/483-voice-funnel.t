@@ -64,6 +64,11 @@ $gb::database_holder = {
 };
 $subs::say_quiet = 1;
 $subs::sync_table_cache = undef;
+# These fixtures are pinned to UTC; the house-zone day boundary is covered by
+# t/601-day-boundary-zone.t. Load Clock first so its own definition cannot
+# replace this stub when the loader reaches it.
+require 'JawnOS/Domain/Clock.pm';
+local *subs::clock_zone_house = sub { 'UTC' };
 
 # ------------------------------------------------------------ the matcher
 my @weather = &subs::voice_funnel_match("what's the weather tomorrow");

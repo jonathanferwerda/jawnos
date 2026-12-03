@@ -887,7 +887,12 @@ sub guide_resolve_when($when) {
 		return $now + $n * $mult;
 	}
 	return $now if $s eq 'now';
+	# "today 3pm", "tomorrow" and a written date are the person's calendar, not
+	# the box's UTC: parse them in the configured house zone, as the clock and the
+	# day-bounds helper do.
+	my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
 	my $t = eval { str2time($when) };
+	$restore_zone->() if ref $restore_zone eq 'CODE';
 	return $t ? $t * 1000 : $now;
 }
 

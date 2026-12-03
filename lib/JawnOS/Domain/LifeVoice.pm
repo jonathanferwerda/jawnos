@@ -988,8 +988,11 @@ sub _life_next_birthday($date_text, $today, $now) {
 
 # ---- clock and day arithmetic ----------------------------------------------
 sub _life_day_start($ms) {
+	# The day starts on the person's clock, not the box's UTC (see period_bounds).
+	my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
 	my @lt = localtime(int(($ms // &rightNow()) / 1000));
 	my $start = eval { timelocal(0, 0, 0, $lt[3], $lt[4], $lt[5]) };
+	$restore_zone->() if ref $restore_zone eq 'CODE';
 	return defined $start ? $start * 1000 : int(($ms // &rightNow()) / 86400000) * 86400000;
 }
 

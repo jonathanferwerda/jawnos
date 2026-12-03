@@ -39,24 +39,21 @@ sub voice_recall_answer($text, $meta = {}) {
 	return undef unless length $low;
 	my $device = $meta->{'chip_id'} // '';
 	my $now = &subs::rightNow();
-
-	my $answer = &_recall_doing($low, $device, $now);
-	return $answer if $answer;
-	$answer = &_recall_longest($low, $device, $now);
-	return $answer if $answer;
-	$answer = &_recall_time_spent($low, $device, $now);
-	return $answer if $answer;
-	$answer = &_recall_friends($low, $device, $now);
-	return $answer if $answer;
-	$answer = &_recall_seen($low, $device, $now);
-	return $answer if $answer;
-	$answer = &_recall_unseen($low, $device, $now);
-	return $answer if $answer;
-	$answer = &_recall_last_talk($low, $device, $now);
-	return $answer if $answer;
-	$answer = &_recall_most_time($low, $device, $now);
-	return $answer if $answer;
-	return undef;
+	# "today", "yesterday" and a named clock time are the person's calendar, not
+	# the box's UTC. Adopt the configured house zone for the whole answer, as the
+	# clock and the day-bounds helper do, then put the worker's zone back.
+	my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+	my $answer;
+	foreach my $finder (
+		\&_recall_doing, \&_recall_longest, \&_recall_time_spent,
+		\&_recall_friends, \&_recall_seen, \&_recall_unseen,
+		\&_recall_last_talk, \&_recall_most_time,
+	) {
+		$answer = $finder->($low, $device, $now);
+		last if $answer;
+	}
+	$restore_zone->() if ref $restore_zone eq 'CODE';
+	return $answer;
 }
 
 # The Guide tool's structured arguments turned into the question the resolver
@@ -588,30 +585,32 @@ sub _recall_period_word($low) {
 }
 
 # The start and end of a named period, on the same calendar the agenda and the
-# budget read: a week begins on Sunday, a month is however many days it holds.
+# budget read: a week begins on Sunday, a month is however many days it holds,
+# and every boundary is in the configured house zone. Yesterday and last week
+# are the period before today's own start, not "now minus 24 hours": on the
+# clock-change day that subtraction lands on the wrong date.
 sub _recall_period_bounds($period, $now) {
 	my ($begin, $end);
 	if ($period eq 'today') {
 		($begin, $end) = &subs::period_bounds('day', $now);
 	}
 	elsif ($period eq 'yesterday') {
-		($begin, $end) = &subs::period_bounds('day', $now - 86400000);
+		my ($today) = &subs::period_bounds('day', $now);
+		($begin, $end) = &subs::period_bounds('day', $today - 1);
 	}
 	elsif ($period eq 'this week') {
 		($begin, $end) = &subs::period_bounds('week', $now);
 	}
 	elsif ($period eq 'last week') {
-		($begin, $end) = &subs::period_bounds('week', $now - 7 * 86400000);
+		my ($this) = &subs::period_bounds('week', $now);
+		($begin, $end) = &subs::period_bounds('week', $this - 1);
 	}
 	elsif ($period eq 'this month') {
 		($begin, $end) = &subs::period_bounds('month', $now);
 	}
 	elsif ($period eq 'last month') {
-		my @lt = localtime($now / 1000);
-		my $this = ($lt[5] + 1900) * 12 + $lt[4];
-		my $last = $this - 1;
-		$begin = timelocal(0, 0, 0, 1, $last % 12, int($last / 12)) * 1000;
-		$end = timelocal(0, 0, 0, 1, $this % 12, int($this / 12)) * 1000;
+		my ($this) = &subs::period_bounds('month', $now);
+		($begin, $end) = &subs::period_bounds('month', $this - 1);
 	}
 	return unless defined $begin && defined $end;
 	return ($begin, $end);

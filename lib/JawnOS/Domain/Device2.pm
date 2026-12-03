@@ -398,6 +398,12 @@ sub period_bounds {
 	my ($unit, $now, $week_start) = @_;
 	$now = &rightNow() unless defined $now;
 	$week_start = 0 unless defined $week_start;
+	# Every boundary here is on the person's calendar, not the box's. The house
+	# keeps its operating-system clock on UTC on purpose, so a bare localtime
+	# would start the day at midnight UTC. Adopt the configured house zone (the
+	# same one the clock, the reports and the Guide's prompt read) for the
+	# calculation, and put the worker's zone back afterwards.
+	my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
 	my $at = localtime($now / 1000);
 	# The minute/hour windows come off the instant, not timelocal(): the local
 	# minute and second are the same in both occurrences of the hour the clocks
@@ -433,6 +439,7 @@ sub period_bounds {
 	my $fraction = ($end > $begin) ? ($now - $begin) / ($end - $begin) : 1;
 	$fraction = 0 if $fraction < 0;
 	$fraction = 1 if $fraction > 1;
+	$restore_zone->() if ref $restore_zone eq 'CODE';
 	return ($begin, $end, $fraction);
 }
 

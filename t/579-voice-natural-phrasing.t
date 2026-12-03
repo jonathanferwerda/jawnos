@@ -49,6 +49,11 @@ sub Manager::help_distance_km {
 
 # ---- shared stubs ----------------------------------------------------------
 local *subs::rightNow = sub { $now };
+# These phrase fixtures are pinned to UTC; the house-zone day boundary is
+# covered by t/601-day-boundary-zone.t. Load Clock first so its own definition
+# cannot replace this stub when the loader reaches it.
+require 'JawnOS/Domain/Clock.pm';
+local *subs::clock_zone_house = sub { 'UTC' };
 local *Manager::help_app_visible = sub {
 	my $app = $_[0] // '';
 	return $app eq 'hidden_app' || $app eq 'hidden_place' || $app eq 'hidden_album' ? 0 : 1;

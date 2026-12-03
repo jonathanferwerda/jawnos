@@ -135,7 +135,14 @@ sub help_weight_projection($app, $target) {
 sub help_where($when) {
 	my $target;
 	if (defined $when && $when =~ /^\d{10,}$/) { $target = $when + 0; }
-	else { my $t = eval { str2time($when // '') }; $target = $t ? $t * 1000 : undef; }
+	else {
+		# A written moment ("yesterday at 3pm") is on the person's clock, not the
+		# box's UTC; parse it in the configured house zone.
+		my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+		my $t = eval { str2time($when // '') };
+		$restore_zone->() if ref $restore_zone eq 'CODE';
+		$target = $t ? $t * 1000 : undef;
+	}
 	return { error => "I could not read the time '" . ($when // '') . "'." } unless $target;
 	my $now = &subs::rightNow();
 	$target = $now if $target > $now;

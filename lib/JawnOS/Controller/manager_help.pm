@@ -362,8 +362,12 @@ sub action_34818 {
 	}
 	my $system = &help::actions_prompt(undef, $page_on, $rule_text) . "\n\n";
 	# the guide is given the wall clock so it can turn "last year", "yesterday" and
-	# "next Friday" into the absolute dates where_when and create need
-	$system .= 'Right now it is ' . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . ".\n";
+	# "next Friday" into the absolute dates where_when and create need. The clock
+	# is the house's own zone, not the box's: the box runs on UTC on purpose, and a
+	# bare localtime here told an Eastern person the wrong hour and day.
+	my $house_zone = &subs::clock_zone_house();
+	$system .= 'Right now it is ' . &subs::clock_zone_text(&subs::rightNow(), $house_zone, '%A, %B %d %Y, %I:%M%P %Z')
+		. ' in ' . $house_zone . ". A day starts at midnight in that zone; read 'today', 'yesterday' and 'tomorrow' on it.\n";
 	$system .= 'Their birthday is ' . $config->{'birthday'} . ".\n" if $config->{'birthday'};
 	$system .= 'The reader opened help for: ' . ($t ? $t->{'title'} : 'the Help index') . ".\n";
 	$system .= &help::briefing($topic) . "\n" if $topic;
