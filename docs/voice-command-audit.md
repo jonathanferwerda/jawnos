@@ -364,7 +364,7 @@ Adding 120 verbs to the Guide prompt would bloat every turn and invite wrong pic
 | `travel` | `mode` (where/drive/leave/nearest/distance), `when`, `period`, `place` | 32, 34-36, 38 | built (fast) |
 | `media` | `mode` (count/next/drawing), `query` | 82, 84, 88 | built (fast; next reads the stored player and plays the remainder) |
 | `daily` | `mode` (clock/friend/pay/purchases/repeat), `city`, `person`, `vendor`, `period` | 6, 30, 67, 70, 98 | built (fast) |
-| `money` | `mode` (available/balance/net_worth/spend/paid/runway/bills/biggest/crypto), `vendor`, `period`, `coin` | 61-70 | built (tool + app) |
+| `money` | `mode` (available/balance/net_worth/spend/paid/runway/bills/biggest/crypto), `vendor`, `app`, `period`, `coin` | 61-70 | built (tool + app) |
 | `stock` | `mode` (list/add/on_hand/low/moves/sell), `item` | 71-80 | built (app) |
 | `media` | `mode` (gallery/play/scan/draw/generate), `query` | 81-90 | partly (app) |
 | `mail` | `mode` (count/search/read/send/call/voicemail), `query`, `to` | 91-97 | built (app) |

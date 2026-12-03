@@ -543,9 +543,10 @@ push @gb::app_actions, (
 		params => {
 			period => 'day, week, month or year, the window to total, optional (month by default)',
 			vendor => 'the vendor to narrow the total to, optional',
+			app => 'the app whose category carries the spend, e.g. groceries, optional',
 			timestamp => 'the moment to read it at, optional',
 		},
-		desc => 'read how much was spent over a period, at one vendor or all',
+		desc => 'read how much was spent over a period, at one vendor or in one app',
 		speech => sub {
 			my ($d, $p) = @_;
 			$d = {} unless ref $d eq 'HASH';
@@ -557,8 +558,10 @@ push @gb::app_actions, (
 			);
 			my $total = ($d->{'total'} // 0) + 0;
 			my $vendor = $d->{'vendor'} // $p->{'vendor'} // '';
+			my $app = $d->{'app'} // $p->{'app'} // '';
 			my $say = 'You spent ' . sprintf('%.2f', $total);
 			$say .= ' at ' . $vendor if length $vendor;
+			$say .= ' on ' . $app if !length $vendor && length $app;
 			return $say . ' ' . ($when{$period} || 'this month') . '.';
 		},
 	},

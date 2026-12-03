@@ -25,6 +25,7 @@ ok($tool, 'the money tool is declared');
 like($tool->{'desc'}, qr/available/i, 'it names the available figure');
 like($tool->{'desc'}, qr/net worth/i, 'and the net worth figure');
 like($tool->{'desc'}, qr/paid for what was paid/i, 'and the paid-out figure');
+like($tool->{'desc'}, qr/carries the category/i, 'and the app/category filter');
 like($tool->{'desc'}, qr/never use find/i, 'and steers away from find');
 
 ok(help::live_verb_names()->{'money'}, 'the server allow-list offers money');
@@ -70,6 +71,11 @@ sub run_money {
 	is($call->{'do'}, 'spend_summary', 'spend chooses the summary');
 	is($call->{'params'}{'period'}, 'week', 'spend carries the period');
 	is($call->{'params'}{'vendor'}, 'Store', 'and the vendor');
+}
+{
+	my ($out, $call) = run_money(mode => 'spend', period => 'month', app => 'groceries');
+	is($call->{'do'}, 'spend_summary', 'spend with an app chooses the summary');
+	is($call->{'params'}{'app'}, 'groceries', 'and carries the app');
 }
 {
 	my ($out, $call) = run_money(mode => 'paid', period => 'month', vendor => 'Hydro');

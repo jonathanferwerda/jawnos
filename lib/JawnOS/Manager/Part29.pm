@@ -510,6 +510,8 @@ sub guide_verb_execute($c, $action) {
 				if defined $action->{'period'} && $action->{'period'} =~ /\S/;
 			$params{'vendor'} = $action->{'vendor'}
 				if defined $action->{'vendor'} && $action->{'vendor'} =~ /\S/;
+			$params{'app'} = $action->{'app'}
+				if defined $action->{'app'} && $action->{'app'} =~ /\S/;
 		}
 		elsif ($mode eq 'paid') {
 			$do = 'payments';

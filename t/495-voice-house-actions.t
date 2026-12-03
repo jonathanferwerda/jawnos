@@ -172,11 +172,13 @@ ok($runway->{'params'}->{'display'}, 'budget runway declares the display');
 ok($runway->{'required'}->{'display'}, 'budget runway requires the display');
 
 # The two read answers the money voice was missing: a spend total for a period
-# (optionally one vendor) and the open bills.
+# (optionally one vendor or one app) and the open bills.
 my $spendsum = entry_is('budget/spend_summary', 'read', 'get', '/manager/budget/spend_summary', 'budget spend_summary');
-for my $p ( qw(period vendor timestamp) ) {
+for my $p ( qw(period vendor app timestamp) ) {
 	ok($spendsum->{'params'}->{$p}, 'budget spend_summary declares ' . $p);
 }
+like($spendsum->{'speech'}->({ ok => 1, period => 'month', total => 88.5, app => 'groceries' }),
+	qr/You spent 88\.50 on groceries this month\./, 'budget spend_summary speaks the app total');
 my $payments = entry_is('budget/payments', 'read', 'get', '/manager/budget/payments', 'budget payments');
 for my $p ( qw(period vendor timestamp) ) {
 	ok($payments->{'params'}->{$p}, 'budget payments declares ' . $p);

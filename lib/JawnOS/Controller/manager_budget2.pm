@@ -297,8 +297,9 @@ sub action_22542 {
 
 # GET /manager/budget/spend_summary
 # The spend voice was missing: a total over one period, optionally at one
-# vendor. It reads the same money ledger the spend route writes and the budget
-# statements read, so an expense recorded on the screen is counted here.
+# vendor or in one app. It reads the same money ledger the spend route writes
+# and the budget statements read, so an expense recorded on the screen is
+# counted here.
 sub action_22561 {
 	my $c = shift;
 	my $period = lc($c->param('period') // 'month');
@@ -306,6 +307,9 @@ sub action_22561 {
 	my $now = $c->param('timestamp') || &subs::rightNow();
 	my ($start, $end) = &subs::father_time({ scope => $period, ts => 'this', timestamp => $now });
 	my $vendor = $c->param('vendor') // '';
+	# The ledger files each money row under the app that carries its category, so
+	# "groceries" is an app filter, not a vendor one.
+	my $app = &subs::unformat_name($c->param('app') // '');
 	# A vendor is stored in its key form, so "Walmart" and "wal-mart" are one
 	# shop: compare the letters and numbers only.
 	my $vendor_key = lc $vendor;
@@ -316,6 +320,10 @@ sub action_22561 {
 		$sql .= " and replace(replace(replace(lower(vendor),'-',''),'_',''),' ','') = ?";
 		push @binds, $vendor_key;
 	}
+	if (length $app) {
+		$sql .= " and lower(app) = lower(?)";
+		push @binds, $app;
+	}
 	my $row = &subs::db_query($sql, @binds)->hashes->[0] || {};
 	$c->render(json => {
 		ok => 1,
@@ -323,6 +331,7 @@ sub action_22561 {
 		start => $start,
 		end => $end,
 		vendor => $vendor,
+		app => $app,
 		total => ($row->{'total'} || 0) + 0,
 		count => ($row->{'count'} || 0) + 0,
 	});
