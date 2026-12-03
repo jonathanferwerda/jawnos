@@ -1,8 +1,9 @@
-# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl lib/JawnOS/Routes/manager_clock.pm lib/JawnOS/Routes/manager_misc6.pm lib/JawnOS/Routes/manager_transaction2.pm lib/JawnOS/Routes/manager_budget.pm lib/JawnOS/Routes/manager_budget2.pm lib/JawnOS/Routes/manager_crypto.pm lib/JawnOS/Routes/manager_misc.pm lib/JawnOS/Routes/manager_misc5.pm lib/JawnOS/Routes/manager_store.pm lib/JawnOS/Controller/manager_store.pm lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Routes/manager_weather.pm lib/JawnOS/Controller/manager_weather.pm lib/JawnOS/Domain/Weather.pm perl/help/topics_business.pl
+# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl lib/JawnOS/Routes/manager_clock.pm lib/JawnOS/Routes/manager_misc6.pm lib/JawnOS/Routes/manager_transaction2.pm lib/JawnOS/Routes/manager_budget.pm lib/JawnOS/Routes/manager_budget2.pm lib/JawnOS/Routes/manager_crypto.pm lib/JawnOS/Routes/manager_misc.pm lib/JawnOS/Routes/manager_misc5.pm lib/JawnOS/Routes/manager_store.pm lib/JawnOS/Controller/manager_store.pm lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Routes/manager_weather.pm lib/JawnOS/Controller/manager_weather.pm lib/JawnOS/Domain/Weather.pm lib/JawnOS/Routes/manager_health_app.pm lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Routes/manager_box_office.pm lib/JawnOS/Controller/manager_box_office.pm perl/help/topics_business.pl
 # covers:    The house-side actions voice was missing: the clock's alarm and
 #           timer, the tasks list/add/tick, a recorded spend and an account
 #           balance, a bill and the runway, the warehouse shelf and an app's
-#           inventory, and the Weather app's current card. Every entry names a
+#           inventory, the Weather app's current card, the Self app's record
+#           search and the box office's approve/decline. Every entry names a
 #           route the server dispatches, a kind and method that agree, an
 #           app-scoped help topic, a speech sub and a parameter map whose
 #           required fields are declared. The money reads also answer the
@@ -26,7 +27,7 @@ require './perl/gb/09_voice_actions_house.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due budget/biggest_expense crypto/rate crypto/holdings store/sell store/sale warehouse/on_hand warehouse/moves warehouse/stock_in warehouse/low inventory/usage weather/now);
+my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due budget/biggest_expense crypto/rate crypto/holdings store/sell store/sale warehouse/on_hand warehouse/moves warehouse/stock_in warehouse/low inventory/usage weather/now health/search box_office/approve box_office/decline);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the house actions file declares entries');
 
@@ -94,6 +95,25 @@ like($weather->{'speech'}->({
 	'weather now speaks the current card');
 like($weather->{'speech'}->({ error => 'No recent GPS fix for this device.' }),
 	qr/No recent GPS fix/, 'weather now speaks the route error');
+
+# Health (Self): the record search, with the private grant.
+my $health = entry_is('health/search', 'read', 'get', '/manager/wellness/search', 'health search');
+ok($health->{'required'}->{'q'}, 'health search requires the words');
+like($health->{'speech'}->({ ok => 1, results => [ { title => 'Blood pressure' }, { notes => 'Walked the trail' } ] }),
+	qr/2 matching records.*Blood pressure.*Walked the trail/, 'health search speaks the matches');
+like($health->{'speech'}->({ ok => 0, error => 'locked' }),
+	qr/records are locked/, 'health search says when the grant is closed');
+
+# Box office: the desk's two decisions.
+my $approve = entry_is('box_office/approve', 'write', 'post', '/manager/box_office/approve', 'box office approve');
+ok($approve->{'required'}->{'ticket'}, 'box office approve requires the request');
+like($approve->{'speech'}->({ ticket => 'abc', url => '/box_office/abc' }),
+	qr/ticket is ready/, 'box office approve speaks the ticket');
+like($approve->{'speech'}->({ error => 'denied' }), qr/Denied/, 'box office approve speaks a refusal');
+my $decline = entry_is('box_office/decline', 'write', 'post', '/manager/box_office/decline', 'box office decline');
+ok($decline->{'required'}->{'ticket'}, 'box office decline requires the request');
+like($decline->{'speech'}->({ declined => 'abc' }),
+	qr/request was declined/, 'box office decline speaks the decision');
 
 # Tasks: one list, one add, one tick, all on the same two-verb route.
 my $tlist = entry_is('tasks/list', 'read', 'get', '/manager/tasks', 'tasks list');

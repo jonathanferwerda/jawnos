@@ -233,6 +233,80 @@ push @gb::app_actions, (
 		},
 	},
 
+	# ---- Health (the Self app) -------------------------------------------
+	{
+		app => 'health', do => 'search', kind => 'read',
+		method => 'get', route => '/manager/wellness/search',
+		params => {
+			q => 'the words to look for in the house\'s records (required)',
+		},
+		required => { q => 'what to look for' },
+		desc => 'search the house\'s records, with the private ones only while the health grant is open',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $err = $d->{'error'} // '';
+			return 'The health records are locked.' if $err eq 'locked';
+			return ucfirst($err) if length $err;
+			my $results = (ref $d->{'results'} eq 'ARRAY') ? $d->{'results'} : [];
+			my $n = scalar @{$results};
+			return 'I found no matching records.' unless $n;
+			my @named;
+			foreach my $r (@{$results}) {
+				next unless ref $r eq 'HASH';
+				my $name = $r->{'title'} // '';
+				$name = $r->{'notes'} // '' unless length $name;
+				$name = &subs::format_name($r->{'app'} // '') unless length $name;
+				push @named, $name if length $name;
+				last if @named >= 3;
+			}
+			my $said = 'I found ' . $n . ' matching record' . ($n == 1 ? '' : 's');
+			$said .= ': ' . join(', ', @named) if @named;
+			return $said . '.';
+		},
+	},
+
+	# ---- Box office (the ticket desk) ------------------------------------
+	{
+		app => 'box_office', do => 'approve', kind => 'write',
+		method => 'post', route => '/manager/box_office/approve',
+		params => {
+			ticket => 'the pending request\'s uuid from the desk (required)',
+			privilege => 'the chair the person is admitted as, guest by default, optional',
+			roles => 'the role keys to grant, comma separated, optional',
+			warranty => 'how long the ticket lasts, optional',
+		},
+		required => { ticket => 'the request to approve' },
+		confirm => 'I can approve that request. Confirm it and I will.',
+		desc => 'approve a pending ticket request at the door',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $err = $d->{'error'} // '';
+			return ucfirst($err) . '.' if length $err;
+			return 'The request was approved and the ticket is ready.' if $d->{'ticket'};
+			return 'The request could not be approved.';
+		},
+	},
+	{
+		app => 'box_office', do => 'decline', kind => 'write',
+		method => 'post', route => '/manager/box_office/decline',
+		params => {
+			ticket => 'the pending request\'s uuid from the desk (required)',
+		},
+		required => { ticket => 'the request to decline' },
+		confirm => 'I can decline that request. Confirm it and I will.',
+		desc => 'decline a pending ticket request at the door',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $err = $d->{'error'} // '';
+			return ucfirst($err) . '.' if length $err;
+			return 'The request was declined.' if $d->{'declined'};
+			return 'The request could not be declined.';
+		},
+	},
+
 	# ---- People ----------------------------------------------------------
 	{
 		app => 'people', do => 'friend', kind => 'write',
