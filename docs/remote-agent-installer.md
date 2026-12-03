@@ -220,22 +220,27 @@ fetch its session. The installer is the separate file a customer runs when they
 want the Start-menu help entry. A published file is the exact signed build:
 re-signing changes its bytes and invalidates the SHA-256.
 
-### Published build (artifact v0.1.4325)
+### Published build (artifact v0.1.4348)
 
-Built from the v0.1.4325 trunk and published 2026-12-02. All three public URLs
+Built from the v0.1.4348 trunk and published 2026-12-03. All three public URLs
 serve these exact bytes; the two agent URLs are the same file.
 
 | URL | size (bytes) | SHA-256 |
 | --- | ---: | --- |
-| `/downloads/JawnOS-Remote-Agent.exe` | 4,847,104 | `72f169014c4d9364b578e9fe4de92ac84da1cabfba99b7332d2df285f4479675` |
-| `/downloads/JawnOS-Remote-Agent-Setup.exe` | 4,847,104 | `72f169014c4d9364b578e9fe4de92ac84da1cabfba99b7332d2df285f4479675` |
-| `/downloads/JawnOS-Remote-Agent-Installer.exe` | 3,717,536 | `b95783fe885594f41a90cb102555a527634156602dee69ca2bf961ddcbbee1aa` |
+| `/downloads/JawnOS-Remote-Agent.exe` | 4,848,640 | `68cde609b76921595dd8d0c40e112c68528ab7cb21726379b5b0b797b4afb544` |
+| `/downloads/JawnOS-Remote-Agent-Setup.exe` | 4,848,640 | `68cde609b76921595dd8d0c40e112c68528ab7cb21726379b5b0b797b4afb544` |
+| `/downloads/JawnOS-Remote-Agent-Installer.exe` | 3,719,048 | `8848627289834c4b4140ea25e15a2f50672249bea8d502e14ff847bda2f88029` |
 
 The agent and launcher were cross-built on Linux for
 `x86_64-pc-windows-gnu` (`remote/agent/.cargo/config.toml`), then the installer
 was compiled on VM200 with Inno Setup 6.7.4 and the **JawnOS Remote Help**
 Start-menu shortcut. The bundled launcher is 440,832 bytes, SHA-256
-`917badc9bb674da8cf9c77b549b904f65b9903e425ecced9c231c4da845d37e5`.
+`b891aed7378ecbd9ac0c4d4724f84527c13a5b147b2a81cebb38488991762d48`.
+
+The v0.1.4348 agent sends `{"type":"consent","state":"pending"}` when its
+data channel opens and holds the contract `hello` until Allow (v0.1.4347), so
+the House viewer shows *Waiting for the customer to allow…* instead of opening
+Live early. The installer and Start-menu names are unchanged.
 
 The installer carries the `CN=JawnOS Test Signing` signature (SHA-256,
 DigiCert-timestamped), so Windows still reports an untrusted publisher: the
