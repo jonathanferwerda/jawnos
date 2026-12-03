@@ -90,7 +90,7 @@ my %EXPECT = (
 	'embedded/flashlight'     => [ 'write', 'post', '/manager/device/flashlight' ],
 	'folders/queue'           => [ 'read',  'get',  '/manager/folders/archive' ],
 	'folders/space'           => [ 'read',  'get',  '/manager/folders/cloud/peer_space' ],
-	'configure/backup_verify' => [ 'read',  'post', '/manager/configure/backup_verify' ],
+	'configure/backup_verify' => [ 'write', 'post', '/manager/configure/backup_verify' ],
 	'embedded/presence'       => [ 'read',  'get',  '/manager/embedded/presence' ],
 	'help/shortcuts'          => [ 'read',  'get',  '/manager/device/keyboard_shortcuts' ],
 	'security/lock_state'     => [ 'read',  'get',  '/manager/security/lock_state' ],
@@ -98,9 +98,9 @@ my %EXPECT = (
 	'configure/qa_report'     => [ 'read',  'get',  '/manager/configure/qa_report_latest' ],
 	'configure/database'      => [ 'read',  'get',  '/manager/configure/database_doctor' ],
 	'security/restart'        => [ 'write', 'post', '/manager/president/restart' ],
-	'embedded/nfc'            => [ 'read',  'post', '/manager/device/nfc_scan' ],
+	'embedded/nfc'            => [ 'write', 'post', '/manager/device/nfc_scan' ],
 	'embedded/ota_wifi'       => [ 'write', 'post', '/manager/embedded/ota_uploader_wifi' ],
-	'notes/dictate'           => [ 'read',  'post', '/manager/device/dictate' ],
+	'notes/dictate'           => [ 'write', 'post', '/manager/device/dictate' ],
 );
 
 for my $key ( sort keys %EXPECT ) {
@@ -133,9 +133,9 @@ my @CASES = (
 	[ 'free space on the laptop', 'disk_room', qr/Laptop has 120 GB free/i, undef ],
 	[ 'how much disk space is left on the server', 'disk_room', qr/Laptop has 120 GB free/i, undef ],
 	# 189 backup sound
-	[ 'is my backup sound', 'backup', qr/backups are sound; 3 snapshots verified/i, undef ],
-	[ 'are the backups healthy', 'backup', qr/backups are sound/i, undef ],
-	[ 'did the backup pass', 'backup', qr/backups are sound/i, undef ],
+	[ 'is my backup sound', 'backup', qr/confirm/i, undef ],
+	[ 'are the backups healthy', 'backup', qr/confirm/i, undef ],
+	[ 'did the backup pass', 'backup', qr/confirm/i, undef ],
 	# 192 board presence
 	[ 'is the deck online', 'presence', qr/Deck is online/i, undef ],
 	[ 'is the watch connected', 'presence', qr/Deck is online/i, undef ],
@@ -168,17 +168,17 @@ my @CASES = (
 	[ 'reboot jawnos', 'restart', qr/restart the house/i, undef ],
 	[ 'restart the server', 'restart', qr/restart the house/i, undef ],
 	# 178 gap: NFC
-	[ 'scan this nfc tag', 'nfc', qr/started the nfc reader/i, undef ],
-	[ 'read this tag', 'nfc', qr/tap the tag now/i, undef ],
-	[ 'tap an nfc tag', 'nfc', qr/nfc reader/i, undef ],
+	[ 'scan this nfc tag', 'nfc', qr/confirm/i, undef ],
+	[ 'read this tag', 'nfc', qr/confirm/i, undef ],
+	[ 'tap an nfc tag', 'nfc', qr/confirm/i, undef ],
 	# 193 gap: wifi firmware
 	[ 'update the watch over wifi', 'firmware', qr/wifi/i, sub { ok($_[0]->{'staged'}, 'the firmware push waits for a confirm') } ],
 	[ 'send the firmware to the deck wirelessly', 'firmware', qr/wifi/i, undef ],
 	[ 'push the firmware to the pico over wifi', 'firmware', qr/wifi/i, undef ],
 	# 200 gap: dictation
-	[ 'start dictating into the note', 'dictate', qr/dictating into the note/i, undef ],
-	[ 'dictate a note', 'dictate', qr/dictating into the note/i, undef ],
-	[ 'transcribe into the note', 'dictate', qr/dictating into the note/i, undef ],
+	[ 'start dictating into the note', 'dictate', qr/confirm/i, undef ],
+	[ 'dictate a note', 'dictate', qr/confirm/i, undef ],
+	[ 'transcribe into the note', 'dictate', qr/confirm/i, undef ],
 );
 
 for my $case ( @CASES ) {
@@ -214,7 +214,7 @@ for my $text ( @DECLINES ) {
 
 # ============================================================ the three gap fills
 # 178: the route names the console verb and the page has a handler for it.
-is($ROUTE{'post /manager/device/nfc_scan'}{'action'} // '', 'action_99722', 'NFC has a json route');
+is($ROUTE{'post /manager/device/nfc_scan'}{'action'} // '', 'action_99752', 'NFC has a json route');
 my $router = read_file("$root/public/js/manager/websocket/00_console_router.js");
 like($router, qr/^\s*nfcListen\s*:\s*function/m, 'the page has an NFC console handler');
 like($router, qr/nfcListener\(\)/, 'the handler starts the Web NFC reader');
@@ -229,7 +229,7 @@ is($wf->{'speech'}->({ success => 1, version => 'v9' }, { device => 'watch' }),
 	'I sent the firmware to watch, version v9.', 'the wifi push speaks what it sent');
 
 # 200: dictation asks the page to start, and has a handler for it.
-is($ROUTE{'post /manager/device/dictate'}{'action'} // '', 'action_99723', 'dictation has a json route');
+is($ROUTE{'post /manager/device/dictate'}{'action'} // '', 'action_99753', 'dictation has a json route');
 like($router, qr/^\s*dictateNote\s*:\s*function/m, 'the page has a dictation console handler');
 like($router, qr/#notes_edit_view \.text_editor/, 'the handler aims at the note editor');
 my ($dict) = grep { ($_->{'app'} // '') eq 'notes' && ($_->{'do'} // '') eq 'dictate' } @gb::app_actions;

@@ -1906,7 +1906,7 @@ sub action_45412 {
 # Whether this machine can reach outside the house. A TCP connect to a public
 # resolver, tried twice over a short timeout, is enough to tell "the internet is
 # up" from "the house network is up but the world is not". It changes nothing.
-sub action_99727 {
+sub action_99757 {
 	my $c = shift;
 	require IO::Socket::INET;
 	my $online = 0;

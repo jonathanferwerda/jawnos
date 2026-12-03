@@ -33,7 +33,7 @@ sub routes {
 	[50006, 'post', '/manager/configure/qa_run', 'action_50006'],
 	[50007, 'post', '/manager/configure/coding_push_repo', 'action_50007'],
 	[50008, 'get', '/manager/configure/qa_reports', 'action_50008'],
-	[99728, 'get', '/manager/configure/qa_report_latest', 'action_99728'],
+	[99758, 'get', '/manager/configure/qa_report_latest', 'action_99758'],
 	[50009, 'get', '/manager/configure/deps_pending', 'action_50009'],
 	[50010, 'post', '/manager/configure/deps_install', 'action_50010'],
 	[50011, 'get', '/manager/configure/release_schedule', 'action_50011'],

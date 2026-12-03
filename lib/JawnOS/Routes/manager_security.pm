@@ -35,7 +35,7 @@ sub routes {
 	[39640, 'post', '/manager/security/padlock_phone_show', 'action_39640'],
 	[39674, 'post', '/manager/security/padlock_request_cancel', 'action_39674'],
 	[39683, 'post', '/manager/security/media_lock', 'action_39683'],
-	[99726, 'get', '/manager/security/lock_state', 'action_99726'],
+	[99756, 'get', '/manager/security/lock_state', 'action_99756'],
 	);
 }
 
