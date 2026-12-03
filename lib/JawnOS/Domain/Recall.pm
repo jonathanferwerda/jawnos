@@ -187,17 +187,32 @@ sub _recall_longest($low, $device, $now) {
 }
 
 # "How much time did I spend on <app> this week?" - the sum of the app's
-# durations in one period.
+# durations in one period. The same answer serves the shapes the person
+# actually says: "how much programming have I done this week", "how many
+# hours have I spent programming this week", "how long have I spent drinking
+# water this week" and "how much time have I spent vaping this week". The
+# entity is whatever sits between the question word and the period; only an
+# app that resolves to exactly one visible app is answered.
 sub _recall_time_spent($low, $device, $now) {
+	my $spent = $low =~ /\bspen[dt]\b|\bspending\b|\bspend\b/ ? 1 : 0;
+	my $done = $low =~ /\bhow\s+much\b.*\bhave\s+(?:i|we)\s+done\b/ ? 1 : 0;
+	return undef unless $spent || $done;
 	return undef unless $low =~ /\bhow\s+much\s+time\b/
-		&& $low =~ /\bspen[dt]\b|\bspending\b|\bspend\b/;
+		|| $low =~ /\bhow\s+many\s+(?:hours?|minutes?)\b/
+		|| $low =~ /\bhow\s+long\b/
+		|| $done;
 	my $period = &_recall_period_word($low);
 	return undef unless length $period;
 	my $entity;
-	if ($low =~ /\bspen[dt]\s+(?:doing\s+)?(?:on|with|in)\s+(.+?)\s*$/s) { $entity = $1; }
-	elsif ($low =~ /\bspen[dt]\s+(.+?)\s*$/s) { $entity = $1; }
-	elsif ($low =~ /\bspending\s+(?:on|with|in)\s+(.+?)\s*$/s) { $entity = $1; }
-	elsif ($low =~ /\bspending\s+(.+?)\s*$/s) { $entity = $1; }
+	if ($done) {
+		if ($low =~ /\bhow\s+much\s+(.+?)\s+have\s+(?:i|we)\s+done\b/s) { $entity = $1; }
+	}
+	else {
+		if ($low =~ /\bspen[dt]\s+(?:doing\s+)?(?:on|with|in)\s+(.+?)\s*$/s) { $entity = $1; }
+		elsif ($low =~ /\bspen[dt]\s+(.+?)\s*$/s) { $entity = $1; }
+		elsif ($low =~ /\bspending\s+(?:on|with|in)\s+(.+?)\s*$/s) { $entity = $1; }
+		elsif ($low =~ /\bspending\s+(.+?)\s*$/s) { $entity = $1; }
+	}
 	return undef unless defined $entity && length $entity;
 	$entity =~ s/\s+(?:this|last)\s+(?:week|month|year)\s*$//;
 	$entity =~ s/\s+(?:today|yesterday)\s*$//;
@@ -396,23 +411,72 @@ sub _recall_most_time($low, $device, $now) {
 
 # An app by the words the person used. guide_resolve_target is model-free and
 # handles aliases and the display name; an ambiguous name returns '' so the
-# Guide keeps the turn. The record search is the same fallback history uses.
+# Guide keeps the turn. The whole phrase is tried first, then the last word of
+# a multi-word phrase ("drinking water" -> "water"), then a small stem fallback
+# for the trailing -ing/-ed/-s ("vaping" -> "vape"). Exactly one visible app
+# must resolve; anything else is left to the Guide. The record search is the
+# same fallback history uses.
 sub _recall_resolve_app($name, $device) {
 	$name = defined $name ? $name : '';
 	$name =~ s/^\s+|\s+$//g;
 	return '' unless length $name;
-	my $r = eval { &subs::guide_resolve_target($name, kind => 'app') } || {};
-	if (ref $r eq 'HASH' && $r->{'ok'} && ref $r->{'target'} eq 'HASH') {
-		my $app = $r->{'target'}->{'app'} // '';
-		return length $app && &_recall_app_visible($app, $device) ? $app : '';
+	my @phrase = ($name);
+	if ($name =~ /\s/) {
+		my ($last) = $name =~ /(\S+)\s*$/;
+		push @phrase, $last if defined $last && length $last && $last ne $name;
 	}
-	return '' if ref $r eq 'HASH' && (($r->{'reason'} // '') eq 'ambiguous');
+	my (%resolved, %seen);
+	my $ambiguous = 0;
+	foreach my $base ( @phrase ) {
+		foreach my $word ( $base, &_recall_app_stems($base) ) {
+			next unless defined $word && length $word;
+			next if $seen{$word}++;
+			my $r = eval { &subs::guide_resolve_target($word, kind => 'app') } || {};
+			if (ref $r eq 'HASH' && $r->{'ok'} && ref $r->{'target'} eq 'HASH') {
+				my $app = $r->{'target'}->{'app'} // '';
+				$resolved{$app} = 1 if length $app && &_recall_app_visible($app, $device);
+			}
+			elsif (ref $r eq 'HASH' && (($r->{'reason'} // '') eq 'ambiguous')) {
+				$ambiguous = 1;
+			}
+		}
+	}
+	return '' if $ambiguous;
+	my @apps = keys %resolved;
+	return @apps == 1 ? $apps[0] : '' if @apps;
 	my $found = eval { &Manager::help_search($name, $device) };
 	return '' unless ref $found eq 'HASH' && ref $found->{'apps'} eq 'ARRAY' && @{ $found->{'apps'} };
-	my @apps = @{ $found->{'apps'} };
-	return '' if @apps > 1 && ($apps[0]->{'count'} // 0) == ($apps[1]->{'count'} // 0);
-	my $app = $apps[0]->{'app'} // '';
+	my @found = @{ $found->{'apps'} };
+	return '' if @found > 1 && ($found[0]->{'count'} // 0) == ($found[1]->{'count'} // 0);
+	my $app = $found[0]->{'app'} // '';
 	return length $app && &_recall_app_visible($app, $device) ? $app : '';
+}
+
+# The stem forms a spoken name may carry: the trailing -ing/-ed/-s is dropped,
+# and the usual silent e or doubled consonant is offered beside it. This is a
+# handful of candidates, not a general stemmer: an app named `vape` is reached
+# from "vaping", an app named `program` from "programmed", and a plural reaches
+# its singular. Nothing here decides by itself - _recall_resolve_app accepts a
+# candidate only when it resolves to exactly one visible app.
+sub _recall_app_stems($name) {
+	my $word = lc(defined $name ? $name : '');
+	my @stem;
+	if ($word =~ /^(.{3,})ing$/) {
+		my $base = $1;
+		push @stem, $base;
+		push @stem, $base . 'e';
+		push @stem, substr($base, 0, -1) if $base =~ /(.)\1$/;
+	}
+	if ($word =~ /^(.{3,})ed$/) {
+		my $base = $1;
+		push @stem, $base;
+		push @stem, $base . 'e';
+		push @stem, substr($base, 0, -1) if $base =~ /(.)\1$/;
+	}
+	if ($word =~ /^(.{3,})s$/ && $word !~ /ss$/) {
+		push @stem, $1;
+	}
+	return @stem;
 }
 
 sub _recall_resolve_person($name, $device) {

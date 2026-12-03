@@ -65,7 +65,7 @@ local *subs::guide_resolve_target = sub {
 	my ($text, %opts) = @_;
 	my $key = lc($text // '');
 	$key =~ s/^\s+|\s+$//g;
-	my %app = (programming => 'programming');
+	my %app = (programming => 'programming', water => 'water', vape => 'vape');
 	my %person = (brian => 'brian_blake', 'brian blake' => 'brian_blake');
 	my %map = (($opts{'kind'} // '') eq 'person') ? %person : %app;
 	return { ok => 1, target => { app => $map{$key}, name => ucfirst($key) } } if $map{$key};
@@ -153,6 +153,30 @@ sub answer {
 		'the speech sums the durations in the period');
 	like($sql[-1]->{'sql'}, qr/cast\(timestamp as integer\) >= \?/, 'the query bounds the period');
 	ok(!defined answer('how much time did i spend on programming'), 'a question with no period is ambiguous');
+
+	@appts = ( { app => 'programming', type => 'stop', timestamp => $now - 60000, duration => '-5400000' } );
+	$r = answer('how much programming have i done this week');
+	ok($r && $r->{'handled'}, 'the "how much have I done" phrasing answers');
+	is($r->{'speech'}, 'You spent 1 hour 30 minutes on Programming this week.', 'and sums the same app');
+
+	@appts = ( { app => 'water', type => 'stop', timestamp => $now - 60000, duration => '-1800000' } );
+	$r = answer('how much time have i spent drinking water this week');
+	ok($r && $r->{'handled'}, 'a multi-word phrase reaches its last word');
+	is($r->{'speech'}, 'You spent 30 minutes on Water this week.', 'and sums the water app');
+
+	@appts = ( { app => 'vape', type => 'stop', timestamp => $now - 60000, duration => '-600000' } );
+	$r = answer('how much time have i spent vaping this week');
+	ok($r && $r->{'handled'}, 'the -ing stem reaches the app');
+	is($r->{'speech'}, 'You spent 10 minutes on Vape this week.', 'and sums the vape app');
+
+	@appts = ( { app => 'programming', type => 'stop', timestamp => $now - 60000, duration => '-5400000' } );
+	$r = answer('how many hours have i spent programming this week');
+	ok($r && $r->{'handled'}, 'the "how many hours" phrasing answers');
+	is($r->{'speech'}, 'You spent 1 hour 30 minutes on Programming this week.', 'and reads the same total');
+
+	$r = answer('how long have i spent programming this week');
+	ok($r && $r->{'handled'}, 'the "how long" phrasing answers');
+	is($r->{'speech'}, 'You spent 1 hour 30 minutes on Programming this week.', 'and reads the same total');
 }
 
 # ------------------------------------------------------------ friends

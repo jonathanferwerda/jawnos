@@ -726,6 +726,20 @@ function helpDoAction(a, cb) {
 		}).fail(function () { cb('I could not find that in your records.'); });
 		return;
 	}
+	if (a.action === 'records') {
+		$.get('/manager/help/records', { kind: a.kind || '', app: a.app || '', person: a.person || '', place: a.place || '', from: a.from || '', to: a.to || '', text: a.text || '', aggregate: a.aggregate || '', sort: a.sort || '', limit: a.limit || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read those records.'); return; }
+			cb(r.speech || '', r.speech || '');
+		}).fail(function () { cb('I could not read those records.'); });
+		return;
+	}
+	if (a.action === 'brief') {
+		$.get('/manager/help/brief', {}, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not put a briefing together.'); return; }
+			cb(r.speech || '', r.speech || '');
+		}).fail(function () { cb('I could not put a briefing together.'); });
+		return;
+	}
 	if (a.action === 'travel') {
 		// the travel answers share the watch's resolver: a named moment, a drive,
 		// the last departure from home, the nearest place, or place-to-place distance
