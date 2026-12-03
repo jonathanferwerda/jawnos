@@ -6,6 +6,7 @@ use warnings;
 sub routes {
 	return (
 	[14039, 'get', '/manager/box_office', 'action_14039'],
+	[14359, 'get', '/manager/box_office/requests', 'action_14359'],
 	[14274, 'post', '/manager/box_office/approve', 'action_14274'],
 	[14300, 'post', '/manager/box_office/decline', 'action_14300'],
 	[14316, 'post', '/manager/box_office/blacklist', 'action_14316'],

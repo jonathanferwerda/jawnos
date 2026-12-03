@@ -268,6 +268,31 @@ push @gb::app_actions, (
 
 	# ---- Box office (the ticket desk) ------------------------------------
 	{
+		app => 'box_office', do => 'requests', kind => 'read',
+		method => 'get', route => '/manager/box_office/requests',
+		params => {},
+		desc => 'read the pending requests waiting at the door',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $err = $d->{'error'} // '';
+			return ucfirst($err) . '.' if length $err;
+			my $list = (ref $d->{'requests'} eq 'ARRAY') ? $d->{'requests'} : [];
+			my $n = scalar @{$list};
+			return 'No one is waiting at the door.' unless $n;
+			my @named;
+			foreach my $r ( @{$list} ) {
+				next unless ref $r eq 'HASH';
+				my $name = $r->{'name'} // '';
+				push @named, $name if length $name;
+				last if @named >= 3;
+			}
+			my $said = ($n == 1 ? 'One person is' : $n . ' people are') . ' waiting at the door';
+			$said .= ': ' . join(', ', @named) if @named;
+			return $said . '.';
+		},
+	},
+	{
 		app => 'box_office', do => 'approve', kind => 'write',
 		method => 'post', route => '/manager/box_office/approve',
 		params => {

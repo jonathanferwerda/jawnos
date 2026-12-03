@@ -157,6 +157,32 @@ sub action_14039 {
 	$c->render('text' => $content);
 }
 
+# GET /manager/box_office/requests
+# The desk's queue as a read: the same pending rows the page builds, with only
+# the fields a spoken answer needs. The one-use links and contact lines stay on
+# the page; a request that is not pending is never named.
+sub action_14359 {
+	my $c = shift;
+	unless (&ticket_desk_allowed($c)) {
+		$c->render(json => { error => 'denied' });
+		return;
+	}
+	my $ticks = &subs::db_query('select * from tickets');
+	my @requests;
+	foreach my $r ( grep { ($_->{'status'} || '') eq 'request' } @{ $ticks->hashes } ) {
+		my $info = eval { return decode_json($r->{'information'} || '') } || {};
+		$info = {} unless ref $info eq 'HASH';
+		my $known = &ticket_request_known($info) || [];
+		push @requests, {
+			uuid => $r->{'uuid'} // '',
+			name => $r->{'name'} // ($info->{'name'} // ''),
+			known => [ @{$known} ],
+			timestamp => $r->{'timestamp'} // '',
+		};
+	}
+	$c->render(json => { requests => \@requests, count => scalar @requests });
+}
+
 # The desk's decisions, all citizen acts: approve mints the ticket the request
 # asked for (and keeps its information and requesting tab), decline forgets
 # the request, blacklist remembers the identifiers so the door refuses them

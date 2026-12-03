@@ -3,10 +3,10 @@
 #           timer, the tasks list/add/tick, a recorded spend and an account
 #           balance, a bill and the runway, the warehouse shelf and an app's
 #           inventory, the Weather app's current card, the Self app's record
-#           search and the box office's approve/decline. Every entry names a
-#           route the server dispatches, a kind and method that agree, an
-#           app-scoped help topic, a speech sub and a parameter map whose
-#           required fields are declared. The money reads also answer the
+#           search, and the box office's door queue and approve/decline. Every
+#           entry names a route the server dispatches, a kind and method that
+#           agree, an app-scoped help topic, a speech sub and a parameter map
+#           whose required fields are declared. The money reads also answer the
 #           biggest expense of a period and a coin's rate and the wallets'
 #           holdings.
 
@@ -27,7 +27,7 @@ require './perl/gb/09_voice_actions_house.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due budget/biggest_expense crypto/rate crypto/holdings store/sell store/sale warehouse/on_hand warehouse/moves warehouse/stock_in warehouse/low inventory/usage weather/now health/search box_office/approve box_office/decline);
+my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due budget/biggest_expense crypto/rate crypto/holdings store/sell store/sale warehouse/on_hand warehouse/moves warehouse/stock_in warehouse/low inventory/usage weather/now health/search box_office/requests box_office/approve box_office/decline);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the house actions file declares entries');
 
@@ -104,7 +104,13 @@ like($health->{'speech'}->({ ok => 1, results => [ { title => 'Blood pressure' }
 like($health->{'speech'}->({ ok => 0, error => 'locked' }),
 	qr/records are locked/, 'health search says when the grant is closed');
 
-# Box office: the desk's two decisions.
+# Box office: the door queue and the desk's two decisions.
+my $queue = entry_is('box_office/requests', 'read', 'get', '/manager/box_office/requests', 'box office requests');
+like($queue->{'speech'}->({ requests => [ { name => 'Alice' }, { name => 'Bob' } ] }),
+	qr/2 people are waiting at the door.*Alice.*Bob/, 'box office requests speaks the queue');
+like($queue->{'speech'}->({ requests => [] }),
+	qr/No one is waiting at the door/, 'box office requests says the door is clear');
+like($queue->{'speech'}->({ error => 'denied' }), qr/Denied/, 'box office requests speaks a refusal');
 my $approve = entry_is('box_office/approve', 'write', 'post', '/manager/box_office/approve', 'box office approve');
 ok($approve->{'required'}->{'ticket'}, 'box office approve requires the request');
 like($approve->{'speech'}->({ ticket => 'abc', url => '/box_office/abc' }),

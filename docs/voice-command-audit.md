@@ -318,7 +318,7 @@ These are real, but they either duplicate a neighbour or need a gap closed first
 - "Back up now." / "When was the last backup?" - `backup_now` `lib/JawnOS/Domain/Backup.pm:755`; confirm.
 - "What's the crew doing?" - `perl/crew.pl:67`.
 - "Have the coding agent fix the login error." - `public/js/manager/help.js:188`.
-- "Who's here?" - box office requests/tickets (`Controller/manager_box_office.pm:86`).
+- "Who's here?" - answered by the box office's pending-request read (`GET /manager/box_office/requests`, `action_14359`) and the `box_office`/`requests` app action.
 - "Is the laptop connected?" - mesh status (`topics_functions.pl:232-247`).
 - "What's the weather alert?" / "What's the space weather?" - weather routes `Routes/manager_weather.pm:21-22`.
 
