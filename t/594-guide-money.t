@@ -1,0 +1,96 @@
+# tests-for: perl/gb/03_engines_and_tools.pl lib/JawnOS/Manager/Part29.pm perl/help.pl public/js/manager/help.js
+# covers:    The Guide's money tool: a scoped-independent read of the Accounting
+#           ledger. available and runway map to budget/runway, balance to
+#           account_activity over every account, spend, bills and biggest to their
+#           own routes, and crypto to the wallets or a named coin. The prompt
+#           offers the tool and tells the model never to use find for money, so a
+#           question such as "how much money do I have available" answers from the
+#           ledger instead of falling to the record search.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use JawnOSTest;
+
+require './perl/gb/03_engines_and_tools.pl';
+require './perl/help.pl';
+require 'JawnOS/Manager/Part29.pm';
+
+my ($tool) = grep { ($_->{'name'} // '') eq 'money' } @gb::guide_tools;
+ok($tool, 'the money tool is declared');
+like($tool->{'desc'}, qr/available/i, 'it names the available figure');
+like($tool->{'desc'}, qr/never use find/i, 'and steers away from find');
+
+ok(help::live_verb_names()->{'money'}, 'the server allow-list offers money');
+like(help::actions_prompt(undef, 0, ''), qr/"action":"money"/, 'the full Guide prompt names it');
+like(help::actions_prompt(undef, 0, ''), qr/Never use find for money/i,
+	'the rules keep money questions out of find');
+
+package FakeMoneyController;
+sub new { bless {}, shift }
+
+package main;
+
+my @calls;
+local *Manager::app_action_execute = sub {
+	my ($c, $action, $opts) = @_;
+	push @calls, { %{ $action || {} } };
+	return { ok => 1, speech => 'SPEECH ' . (($action && $action->{'do'}) // '') };
+};
+
+sub run_money {
+	my (%a) = @_;
+	@calls = ();
+	my $out = Manager::guide_verb_execute(FakeMoneyController->new, { action => 'money', %a });
+	return ($out, $calls[-1]);
+}
+
+{
+	my ($out, $call) = run_money(mode => 'available');
+	is($out, 'SPEECH runway', 'available reads the runway');
+	is($call->{'app'}, 'budget', 'available is a budget action');
+	is($call->{'do'}, 'runway', 'available chooses runway');
+	is($call->{'params'}{'display'}, 'runway', 'and asks for the runway view');
+}
+{
+	my ($out, $call) = run_money(mode => 'balance');
+	is($out, 'SPEECH account_balance', 'balance reads the account activity');
+	is($call->{'do'}, 'account_balance', 'balance chooses account_balance');
+	is($call->{'params'}{'display'}, 'account_activity', 'and the activity view');
+	is($call->{'params'}{'accounts'}, '["all"]', 'and every account');
+}
+{
+	my ($out, $call) = run_money(mode => 'spend', period => 'week', vendor => 'Store');
+	is($call->{'do'}, 'spend_summary', 'spend chooses the summary');
+	is($call->{'params'}{'period'}, 'week', 'spend carries the period');
+	is($call->{'params'}{'vendor'}, 'Store', 'and the vendor');
+}
+{
+	my ($out, $call) = run_money(mode => 'bills');
+	is($call->{'do'}, 'bills_due', 'bills reads what is owed');
+}
+{
+	my ($out, $call) = run_money(mode => 'biggest', period => 'year');
+	is($call->{'do'}, 'biggest_expense', 'biggest reads the largest expense');
+	is($call->{'params'}{'period'}, 'year', 'and carries its period');
+}
+{
+	my ($out, $call) = run_money(mode => 'crypto');
+	is($call->{'app'}, 'crypto', 'crypto switches to the crypto app');
+	is($call->{'do'}, 'holdings', 'crypto reads the wallets');
+}
+{
+	my ($out, $call) = run_money(mode => 'crypto', coin => 'BTC');
+	is($call->{'do'}, 'rate', 'a named coin reads its rate');
+	is($call->{'params'}{'coin'}, 'BTC', 'and carries the coin');
+}
+{
+	my ($out, $call) = run_money(mode => 'nonsense');
+	is($call->{'do'}, 'runway', 'an unknown mode falls back to available');
+}
+
+done_testing();

@@ -483,6 +483,52 @@ sub guide_verb_execute($c, $action) {
 		return 'no app named' unless ($action->{'app'} // '') ne '';
 		return &remote_command_execute($c, $action);
 	}
+	# Money is a built-in read over the Accounting ledger, independent of the app
+	# the person has attached. It maps each mode onto the action the Budget app
+	# already declares, so the spoken answer is the route's own speech and the
+	# scoped bridge is not needed for "how much do I have available".
+	if ($name eq 'money') {
+		my $mode = lc($action->{'mode'} // 'available');
+		$mode = 'available'
+			unless $mode =~ /^(?:available|balance|spend|runway|bills|biggest|crypto)$/;
+		my ($app, $do) = ('budget', 'runway');
+		my %params = (display => 'runway');
+		if ($mode eq 'balance') {
+			$do = 'account_balance';
+			%params = (display => 'account_activity', accounts => '["all"]');
+		}
+		elsif ($mode eq 'spend') {
+			$do = 'spend_summary';
+			%params = ();
+			$params{'period'} = $action->{'period'}
+				if defined $action->{'period'} && $action->{'period'} =~ /\S/;
+			$params{'vendor'} = $action->{'vendor'}
+				if defined $action->{'vendor'} && $action->{'vendor'} =~ /\S/;
+		}
+		elsif ($mode eq 'bills') {
+			$do = 'bills_due';
+			%params = ();
+		}
+		elsif ($mode eq 'biggest') {
+			$do = 'biggest_expense';
+			%params = ();
+			$params{'period'} = $action->{'period'}
+				if defined $action->{'period'} && $action->{'period'} =~ /\S/;
+		}
+		elsif ($mode eq 'crypto') {
+			$app = 'crypto';
+			$do = 'holdings';
+			%params = ();
+			if (defined $action->{'coin'} && $action->{'coin'} =~ /\S/) {
+				$do = 'rate';
+				$params{'coin'} = $action->{'coin'};
+			}
+		}
+		my $r = &app_action_execute($c, {
+			action => 'app', app => $app, do => $do, params => \%params,
+		}, {});
+		return $r->{'speech'} || 'I could not read the accounts.';
+	}
 	my ($verb) = grep { $_->{'name'} eq $name } @{ &help::learned_verbs() };
 	return 'no such command: ' . $name unless $verb;
 	my $prim = $verb->{'primitive'};

@@ -1037,6 +1037,9 @@ Rules:
 - When the person names a photo, a record or an app to show them, use find first,
   then open what the result points at. If find returns an app, pass that exact app
   name to open_gallery - do not hand open_gallery a free-text name instead.
+- For a money question - how much is available, an account balance, spending, bills
+  or how long it lasts - use money. Never use find for money: it searches names and
+  records, not the ledger.
 - The moment an OBSERVATION shows the thing they asked to see or do is now on
   screen, STOP and reply with done - for example
   {"action":"done","text":"Here are the photos."}. Do not follow a success with a

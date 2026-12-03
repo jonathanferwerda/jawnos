@@ -323,6 +323,7 @@ function helpActionLabel(a) {
 	if (a.action === 'show_place') { return 'Finding ' + (a.place || 'the place') + ' on the map…'; }
 	if (a.action === 'where_when') { return 'Looking up where you were…'; }
 	if (a.action === 'measure') { return 'Measuring…'; }
+	if (a.action === 'money') { return 'Checking your accounts…'; }
 	if (a.action === 'weather') { return 'Checking the weather…'; }
 	if (a.action === 'history') { return 'Looking up that history…'; }
 	if (a.action === 'person') { return 'Looking up ' + (a.query || 'that person') + '…'; }

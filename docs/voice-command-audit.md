@@ -55,7 +55,7 @@ data work first. "Runs" means at least one surface can do it today.
   apps** in `@gb::app_actions` (`perl/gb/03_engines_and_tools.pl:165`, plus
   `09_voice_actions_house.pl`, `10_voice_actions_comms.pl`, `11_voice_actions_system.pl`). A write is
   held for the next yes unless the Confirmation Requirement is off (`lib/JawnOS/Manager/Part29.pm:756`).
-- **The Guide window and associate** execute the full 31-tool registry
+- **The Guide window and associate** execute the full 32-tool registry
   (`perl/gb/03_engines_and_tools.pl:86`) in the browser (`public/js/manager/help.js:362`); the
   associate can speak the answer. The associate is the floating Guide attached to a window; it shares
   the Guide's tools and the held-write strip.
@@ -364,7 +364,7 @@ Adding 120 verbs to the Guide prompt would bloat every turn and invite wrong pic
 | `travel` | `mode` (where/drive/leave/nearest/distance), `when`, `period`, `place` | 32, 34-36, 38 | built (fast) |
 | `media` | `mode` (count/next/drawing), `query` | 82, 84, 88 | built (fast; next reads the stored player and plays the remainder) |
 | `daily` | `mode` (clock/friend/pay/purchases/repeat), `city`, `person`, `vendor`, `period` | 6, 30, 67, 70, 98 | built (fast) |
-| `money` | `mode` (spend/balance/runway/bills/pay/biggest/crypto), `vendor`, `period` | 61-70 | built (app) |
+| `money` | `mode` (available/balance/spend/runway/bills/biggest/crypto), `vendor`, `period`, `coin` | 61-70 | built (tool + app) |
 | `stock` | `mode` (list/add/on_hand/low/moves/sell), `item` | 71-80 | built (app) |
 | `media` | `mode` (gallery/play/scan/draw/generate), `query` | 81-90 | partly (app) |
 | `mail` | `mode` (count/search/read/send/call/voicemail), `query`, `to` | 91-97 | built (app) |
@@ -389,6 +389,7 @@ voice layer before the model, not by adding tools.
 | Place route | `GET /manager/help/whereabout` -> `action_37706` (`lib/JawnOS/Routes/manager_help.pm:43`, `lib/JawnOS/Controller/manager_help.pm:878`) |
 | Note/task routes | `GET /manager/help/note` -> `action_37707`, `GET /manager/help/task` -> `action_37708` (`lib/JawnOS/Routes/manager_help.pm:44-45`) |
 | Remind tool and branch | `perl/gb/03_engines_and_tools.pl:139`; spoken branch `lib/JawnOS/Domain/Ai.pm:1553` |
+| Money | `money` tool -> `budget`/`runway`, `account_balance`, `spend_summary`, `bills_due`, `biggest_expense`, `crypto`/`holdings`; the app actions stay for a Budget-scoped turn. The prompt steers money away from `find` |
 | Money actions | `perl/gb/09_voice_actions_house.pl:314,339`; JSON routes `/manager/budget/spend_summary` and `/manager/budget/bills_due` |
 | Agenda route | `GET /manager/help/agenda` -> `action_37709` (`lib/JawnOS/Routes/manager_help.pm:46`) |
 | Agenda types | setting `__president/agenda_types`; default `start stop record command`; both agenda queries bind it |
