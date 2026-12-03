@@ -457,6 +457,7 @@ my $agenda_now = timelocal(0, 0, 15, 2, 11, 2026) * 1000; # Wednesday, December 
 		{ uuid => 's1', app => 'email_test', type => 'stop', timestamp => $today_begin + 13 * 3600000, notes => 'Session stop' },
 		{ uuid => 'f1', app => 'email_test', type => 'invoice', timestamp => $today_begin + 12 * 3600000, notes => 'Invoice 1042' },
 		{ uuid => 'f2', app => 'email_test', type => 'image', timestamp => $today_begin + 14 * 3600000, notes => 'Roof photo' },
+		{ uuid => 'u1', app => 'email_test', type => 'usual', timestamp => $today_begin + 16 * 3600000, notes => 'Usual check-in' },
 	);
 	my @tomorrow_rows = (
 		{ uuid => 'h2', app => 'hidden_app', type => 'start', timestamp => $tomorrow_begin + 3600000, notes => 'Hidden future' },
@@ -481,9 +482,10 @@ my $agenda_now = timelocal(0, 0, 15, 2, 11, 2026) * 1000; # Wednesday, December 
 			my @all;
 			if (@bounds >= 2) { @all = @{ $window{"$bounds[0]:$bounds[1]"} || [] }; }
 			else { @all = map { @{$_} } values %window; }
-			# The same closed event set the resolver binds: a start, stop, record
-			# or command is a calendar event; an invoice or a picture is not.
-			my %event = map { $_ => 1 } qw(start stop record command);
+			# The types the resolver bound: a start, stop, record or command by
+			# default, or whatever set the house chose. A bill or a picture is
+			# only ever read when it is bound.
+			my %event = map { $_ => 1 } grep { defined $_ && $_ !~ /^\d+$/ } @args;
 			my @visible_type = grep { $event{$_->{'type'} // ''} } @all;
 			if (@bounds >= 2) {
 				$rows = [ sort { $a->{'timestamp'} <=> $b->{'timestamp'} } @visible_type ];
@@ -549,7 +551,7 @@ my $agenda_now = timelocal(0, 0, 15, 2, 11, 2026) * 1000; # Wednesday, December 
 		my @calls;
 		local *subs::db_query = sub {
 			my ($sql, @args) = @_;
-			push @calls, \@args;
+			push @calls, \@args if $sql =~ /from appointments/;
 			return bless { rows => [] }, 'FakeQuery';
 		};
 		&subs::voice_funnel_agenda_answer("what's on today", { chip_id => 'watch-test' });
@@ -557,6 +559,45 @@ my $agenda_now = timelocal(0, 0, 15, 2, 11, 2026) * 1000; # Wednesday, December 
 		my @types = grep { defined $_ && $_ !~ /^\d+$/ } map { @{$_} } @calls;
 		is_deeply(\@types, [ qw(start stop record command start stop record command) ],
 			'both agenda queries bind only the calendar event types');
+	}
+
+	# The house may choose which appointment types count as events: the setting
+	# replaces the default set for both the list and the next appointment.
+	{
+		local *subs::setting_grabber = sub {
+			my ($s) = @_;
+			return 'Usual, start' if ($s->{'setting'} // '') eq 'agenda_types';
+			return '';
+		};
+		my $custom = &subs::voice_funnel_agenda_answer("what's on today", { chip_id => 'watch-test' });
+		like($custom->{'speech'}, qr/Today you have 3 appointments/, 'the custom set is used for the day list');
+		like($custom->{'speech'}, qr/Usual check-in at 4pm/, 'a type the house added is spoken');
+		unlike($custom->{'speech'}, qr/Session stop/, 'a type the house left out is not spoken');
+		my $custom_next = &subs::voice_funnel_agenda_answer("what's my next appointment", { chip_id => 'watch-test' });
+		like($custom_next->{'speech'}, qr/Usual check-in/, 'the next appointment reads the same custom set');
+
+		my @calls;
+		local *subs::db_query = sub {
+			my ($sql, @args) = @_;
+			push @calls, \@args if $sql =~ /from appointments/;
+			return bless { rows => [] }, 'FakeQuery';
+		};
+		&subs::voice_funnel_agenda_answer("what's on today", { chip_id => 'watch-test' });
+		&subs::voice_funnel_agenda_answer("what's my next appointment", { chip_id => 'watch-test' });
+		my @custom_types = grep { defined $_ && $_ !~ /^\d+$/ } map { @{$_} } @calls;
+		is_deeply(\@custom_types, [ qw(usual start usual start) ],
+			'both agenda queries bind the custom set');
+	}
+
+	# An empty or unusable value keeps the shipped set, so a typo never hides the day.
+	{
+		local *subs::setting_grabber = sub { return '   ' };
+		my $blank = &subs::voice_funnel_agenda_answer("what's on today", { chip_id => 'watch-test' });
+		like($blank->{'speech'}, qr/Dentist visit at 9am/, 'an empty setting falls back to the default types');
+
+		local *subs::setting_grabber = sub { return '123 !!!' };
+		my $junk = &subs::voice_funnel_agenda_answer("what's on today", { chip_id => 'watch-test' });
+		like($junk->{'speech'}, qr/Dentist visit at 9am/, 'an unusable setting falls back to the default types');
 	}
 
 	ok(!&subs::voice_funnel_agenda_answer('what are my open tasks'), 'a task question is not an agenda question');

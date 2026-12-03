@@ -1185,11 +1185,12 @@ sub _voice_funnel_agenda_clock($ts) {
 	return $clock;
 }
 
-# The appointment types that are events on the calendar: a session's start and
-# stop, a record and a command run. Every other type an appointment can carry -
-# a measurement, a note, a picture, an invoice, a quote or a transaction - is a
-# record of the day, not an event on it. The agenda names only these, so a photo
-# or a bill is never spoken as the next appointment.
+# The appointment types that are events on the calendar by default: a session's
+# start and stop, a record and a command run. Every other type an appointment
+# can carry - a measurement, a note, a picture, an invoice, a quote or a
+# transaction - is a record of the day, not an event on it. A house may name its
+# own set with the synced agenda_types setting; an unset, empty or unusable
+# value keeps this default, so a typo never hides the whole day.
 my @VF_AGENDA_EVENT_TYPES = qw(start stop record command);
 
 # Answer "what's on today/tomorrow/this week" and "what's my next appointment"
@@ -1231,14 +1232,24 @@ sub voice_funnel_agenda_answer($text, $meta = {}) {
 		return 1;
 	};
 	my $now = &subs::rightNow();
-	# The same closed event-type set narrows both shapes: a day or week list and
+	# The event-type set is a house choice: one synced setting names the types
+	# the agenda reads. Unset, empty or unusable keeps the calendar's own four.
+	my $configured = eval { &subs::setting_grabber({ app => '__president', setting => 'agenda_types', device => 'all' }) };
+	my @event_types;
+	if (defined $configured && length $configured) {
+		my %seen;
+		@event_types = grep { /^[a-z][a-z0-9_]*$/ && !$seen{$_}++ }
+			map { lc } split /[\s,]+/, $configured;
+	}
+	@event_types = @VF_AGENDA_EVENT_TYPES unless @event_types;
+	# The same resolved event-type set narrows both shapes: a day or week list and
 	# the next appointment read only the rows the calendar draws as events.
-	my $event_sql = join ',', map { '?' } @VF_AGENDA_EVENT_TYPES;
+	my $event_sql = join ',', map { '?' } @event_types;
 	if (defined $which && $which eq 'next') {
 		my $rows = eval {
 			&subs::db_query(
 				"select uuid, app, type, timestamp, notes from appointments where cast(timestamp as integer) >= ? and type in ($event_sql) order by cast(timestamp as integer) asc limit 100",
-				$now, @VF_AGENDA_EVENT_TYPES)->hashes;
+				$now, @event_types)->hashes;
 		} || [];
 		foreach my $row ( @{$rows} ) {
 			my $ts = $row->{'timestamp'};
@@ -1263,7 +1274,7 @@ sub voice_funnel_agenda_answer($text, $meta = {}) {
 	my $rows = eval {
 		&subs::db_query(
 			"select uuid, app, type, timestamp, notes from appointments where cast(timestamp as integer) >= ? and cast(timestamp as integer) < ? and type in ($event_sql) order by cast(timestamp as integer) asc",
-			$begin, $end, @VF_AGENDA_EVENT_TYPES)->hashes;
+			$begin, $end, @event_types)->hashes;
 	} || [];
 	my @entry;
 	foreach my $row ( @{$rows} ) {
