@@ -360,6 +360,42 @@ sub action_53037 {
 	$c->render(json => $answer);
 }
 
+# GET /manager/sound/targets - every level the Guide can name: the machine's
+# default output, the house channels, the apps, the live streams and the other
+# sinks and sources. `device` is local by default.
+sub action_53038 {
+	my $c = shift;
+	my $result = eval { &subs::sound_targets({ device => $c->param('device') }) };
+	$result = { ok => 0, supported => 0, error => 'the sound targets could not be read', targets => [], devices => [] }
+		unless ref $result eq 'HASH';
+	$c->render(json => $result);
+}
+
+# POST /manager/sound/target - one target change from the Guide. A successful
+# answer carries a fresh targets list, the same way /manager/sound/app carries
+# the Apps reading, so the caller updates from one response. Always JSON.
+sub action_53039 {
+	my $c = shift;
+	my $result = eval {
+		&subs::sound_target_set({
+			device  => $c->param('device'),
+			channel => $c->param('channel'),
+			kind    => $c->param('kind'),
+			id      => $c->param('id'),
+			volume  => $c->param('volume'),
+			delta   => $c->param('delta'),
+			muted   => $c->param('muted'),
+			level   => $c->param('level'),
+		});
+	};
+	$result = { ok => 0, error => 'the sound could not be set' } unless ref $result eq 'HASH';
+	if ($result->{'ok'}) {
+		my $targets = eval { &subs::sound_targets({ device => $c->param('device') }) };
+		$result = { %{$targets}, %{$result} } if ref $targets eq 'HASH';
+	}
+	$c->render(json => $result);
+}
+
 # A `channels` field as a list of device inputs: `0,1` or `[0,1]`. The engine
 # refuses an input the device does not have; this only refuses a shape that
 # could never be a channel list, and a duplicate that would monitor one input

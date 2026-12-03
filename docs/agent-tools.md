@@ -22,9 +22,11 @@ scoped picker green over 285 tests.
 Validated: `t/604`-`t/608`, `t/58`, `t/91`, `t/11`, `t/96`, `t/99`, `t/235`
 and `t/309`; the scoped picker selected 285 tests.
 
-The first test case is still the volume slice: a Guide request for "turn down
-the volume", built as a patch that adds a Sound volume action and its test.
-That is the next change, not part of this one.
+The first row is the volume binding: `volume_down`, the words "turn the volume
+down", bound to the `sound` / `set_target` action. It is created, approved and
+merged in `t/610-agent-tools-volume-binding.t`; the action, its routes and its
+tests are `t/609-sound-volume-targets.t`. The live house records its own row
+when the Guide asks on a device running this code.
 
 ## The two kinds
 

@@ -128,6 +128,45 @@ push @gb::app_actions, (
 		},
 	},
 
+	# ---- Sound -----------------------------------------------------------
+	{
+		app => 'sound', do => 'set_target', kind => 'write',
+		method => 'post', route => '/manager/sound/target',
+		params => {
+			device  => 'this machine, or the phone when the Guide runs there (optional)',
+			channel => 'master, music, phone or alarm (optional; default master)',
+			kind    => 'master, channel, app, playback, recording, sink or source (optional)',
+			id      => 'the app name, stream number or device name (optional)',
+			volume  => 'the level to set, 0 to 100 (optional)',
+			delta   => 'how far to turn it, for example -10 (optional)',
+			muted   => '1 to mute, 0 to unmute (optional)',
+			level   => 'for an app: passive, sound, quiet, mute or silence (optional)',
+		},
+		required => {},
+		confirm => 'I can change the volume. Confirm it and I will.',
+		desc => 'turn the volume down or up, set a level, or mute, on this machine or a named channel, app or stream',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			return 'I could not change the volume.' unless $d->{'ok'};
+			my $changed = (ref $d->{'changed'} eq 'HASH') ? $d->{'changed'} : {};
+			my $target = $changed->{'label'} // $changed->{'channel'} // $changed->{'id'} // '';
+			$target = '' unless defined $target;
+			my $what = length $target ? ('The ' . $target) : 'The volume';
+			if (defined $changed->{'muted'} && $changed->{'muted'} ne '') {
+				my $muted = $changed->{'muted'};
+				$muted = 0 if $muted =~ /^(?:0|false|off|no)$/i;
+				return $what . ($muted ? ' is muted.' : ' is not muted.');
+			}
+			if (defined $changed->{'level'} && $changed->{'level'} ne '') {
+				return $what . ' level is ' . $changed->{'level'} . '.';
+			}
+			if (defined $changed->{'volume'} && $changed->{'volume'} ne '') {
+				return $what . ' volume is ' . $changed->{'volume'} . ' percent.';
+			}
+			return 'The volume is set.';
+		},
+	},
+
 	# ---- Gallery ---------------------------------------------------------
 	{
 		app => 'gallery', do => 'sort', kind => 'write',

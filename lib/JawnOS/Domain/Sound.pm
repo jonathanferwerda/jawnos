@@ -667,6 +667,364 @@ sub sound_apps_set {
 	return { ok => 0, error => 'unknown sound target' };
 }
 
+# ---- the Guide's volume targets --------------------------------------------
+# One list answers every way the Guide can name a level: the machine's default
+# output, the three house channels, an app's profile, a live playback or
+# recording stream, and the other sinks and sources. A row has the same shape at
+# every depth, so a write resolves once and dispatches without guessing.
+
+# The volume a profile level names: the nearest stop the Apps pill draws.
+sub sound_app_level_volume {
+	my ($level) = @_;
+	$level = lc(&sound_option($level) || '');
+	return undef unless length $level;
+	foreach my $stop ( @sound_app_level_stops ) {
+		return $stop->[0] if $stop->[1] eq $level;
+	}
+	return undef;
+}
+
+# The machine this call runs on, and the ones it cannot reach yet. The phone's
+# audio bridge is loopback-only, and another machine needs the signed relay that
+# is a later change, so both are listed and marked rather than dropped.
+sub sound_target_devices {
+	my $mobile = &sound_mobile();
+	my @devices = ({
+		device    => 'local',
+		name      => 'local',
+		label     => 'This machine',
+		here      => 1,
+		reachable => 1,
+		kind      => $mobile ? 'phone' : 'computer',
+	});
+	my $phone = {
+		device    => 'phone',
+		name      => 'phone',
+		label     => $mobile ? 'This phone' : 'Phone',
+		here      => $mobile ? 1 : 0,
+		reachable => $mobile ? 1 : 0,
+		kind      => 'phone',
+	};
+	$phone->{'reason'} = 'the phone bridge is only reachable from the phone itself'
+		unless $mobile;
+	push @devices, $phone;
+
+	my $rows = eval { &subs::db_select('remote_machines')->hashes } || [];
+	my %seen = ( local => 1, phone => 1 );
+	foreach my $row ( @{ ref $rows eq 'ARRAY' ? $rows : [] } ) {
+		next unless ref $row eq 'HASH';
+		my $name = &sound_option($row->{'hostname'}) || &sound_option($row->{'signatorial'})
+			|| &sound_option($row->{'fqdn'}) || &sound_option($row->{'uuid'});
+		next unless defined $name && length $name;
+		next if $seen{$name}++;
+		push @devices, {
+			device    => $name,
+			name      => $name,
+			label     => $name,
+			here      => 0,
+			reachable => 0,
+			kind      => $row->{'device'} || 'computer',
+			reason    => 'another machine is reached by asking its own Guide in this version',
+		};
+	}
+	return \@devices;
+}
+
+sub sound_targets {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $want = &sound_option($opts->{'device'}) || 'local';
+	my $devices = &sound_target_devices();
+	my $local_name = &sound_mobile() ? 'phone' : 'local';
+	my $is_local = ($want eq 'local' || $want eq $local_name) ? 1 : 0;
+
+	my $status = eval { &sound_devices() };
+	$status = { ok => 0, backend => 'none', error => 'no sound backend' }
+		unless ref $status eq 'HASH';
+	my $backend = $status->{'backend'} || 'none';
+
+	my $refuse = sub {
+		my ($error) = @_;
+		return {
+			ok        => 0,
+			supported => 0,
+			device    => $want,
+			backend   => $backend,
+			error    => $error,
+			targets   => [],
+			devices   => $devices,
+		};
+	};
+
+	return $refuse->($status->{'error'} || 'no sound backend')
+		if $backend eq 'none' || !$status->{'ok'};
+	return $refuse->("$want is not reachable from this machine") unless $is_local;
+
+	my @targets;
+	my $add = sub {
+		my ($row) = @_;
+		$row->{'device'} = $want;
+		$row->{'volume_supported'} = 1 unless exists $row->{'volume_supported'};
+		$row->{'mute_supported'} = 1 unless exists $row->{'mute_supported'};
+		$row->{'default'} = 0 unless exists $row->{'default'};
+		push @targets, $row;
+	};
+
+	my $output = $status->{'output'};
+	my $output_mute = $status->{'output_mute'} ? 1 : 0;
+	if (ref $output eq 'HASH' && defined $output->{'id'} && length $output->{'id'}) {
+		$add->({
+			channel      => 'master',
+			kind         => 'master',
+			id           => $output->{'id'},
+			label        => $output->{'name'} || $output->{'id'},
+			volume       => ($output->{'volume'} || 0) + 0,
+			muted        => $output->{'muted'} ? 1 : 0,
+			mute_supported => $output_mute,
+			default      => 1,
+		});
+	}
+
+	my $channels = eval { &sound_channels() } || {};
+	foreach my $name ( sort keys %{$channels} ) {
+		my $channel = $channels->{$name};
+		next unless ref $channel eq 'HASH';
+		$add->({
+			channel => $name,
+			kind    => 'channel',
+			id      => $name,
+			label   => (eval { &subs::format_name($name) } || ucfirst $name),
+			volume  => ($channel->{'volume'} || 0) + 0,
+			muted   => $channel->{'muted'} ? 1 : 0,
+		});
+	}
+
+	my $apps = eval { &sound_apps_list() } || [];
+	foreach my $app ( @{ ref $apps eq 'ARRAY' ? $apps : [] } ) {
+		next unless ref $app eq 'HASH';
+		my $name = &sound_option($app->{'name'});
+		next unless defined $name && length $name;
+		my $level = &sound_option($app->{'level'}) || 'passive';
+		my $volume = &sound_app_level_volume($level);
+		$volume = 0 unless defined $volume;
+		$add->({
+			channel        => 'master',
+			kind           => 'app',
+			id             => $name,
+			label          => $name,
+			level          => $level,
+			volume         => $volume,
+			muted          => ($level eq 'mute' || $level eq 'silence') ? 1 : 0,
+			mute_supported => 0,
+			continuous     => 0,
+		});
+	}
+
+	foreach my $kind ( 'playback', 'recording' ) {
+		my $streams = eval { &sound_streams($kind) } || [];
+		foreach my $stream ( @{ ref $streams eq 'ARRAY' ? $streams : [] } ) {
+			next unless ref $stream eq 'HASH';
+			my $id = $stream->{'id'};
+			next unless defined $id;
+			my $app = &sound_stream_text($stream->{'app'});
+			my $media = &sound_stream_text($stream->{'media'});
+			my $label = length $app ? $app : $media;
+			$label = "$id" unless length $label;
+			$add->({
+				channel => 'master',
+				kind    => $kind,
+				id      => $id,
+				label   => $label,
+				app     => $app,
+				media   => $media,
+				binary  => &sound_stream_text($stream->{'binary'}),
+				volume  => ($stream->{'volume'} || 0) + 0,
+				muted   => $stream->{'mute'} ? 1 : 0,
+			});
+		}
+	}
+
+	my $default_output = $output ? $output->{'id'} : undef;
+	foreach my $device ( @{ $status->{'outputs'} || [] } ) {
+		next unless ref $device eq 'HASH';
+		next if defined $default_output && defined $device->{'id'} && $device->{'id'} eq $default_output;
+		$add->({
+			channel        => 'master',
+			kind           => 'sink',
+			id             => $device->{'id'},
+			label          => $device->{'name'} || $device->{'id'},
+			volume         => ($device->{'volume'} || 0) + 0,
+			muted          => $device->{'muted'} ? 1 : 0,
+			mute_supported => $output_mute,
+		});
+	}
+	my $default_input = ref $status->{'input'} eq 'HASH' ? $status->{'input'}{'id'} : undef;
+	foreach my $device ( @{ $status->{'inputs'} || [] } ) {
+		next unless ref $device eq 'HASH';
+		next if defined $default_input && defined $device->{'id'} && $device->{'id'} eq $default_input;
+		$add->({
+			channel        => 'master',
+			kind           => 'source',
+			id             => $device->{'id'},
+			label          => $device->{'name'} || $device->{'id'},
+			volume         => ($device->{'volume'} || 0) + 0,
+			muted          => $device->{'muted'} ? 1 : 0,
+			mute_supported => $status->{'input_mute'} ? 1 : 0,
+		});
+	}
+
+	return {
+		ok       => 1,
+		device   => $want,
+		backend  => $backend,
+		defaults => { device => $want, channel => 'master', kind => 'master' },
+		targets  => \@targets,
+		devices  => $devices,
+	};
+}
+
+# The one write behind a Guide's volume action. The target is resolved from the
+# live list, exactly one of volume/delta/muted/level changes it, and the answer
+# names what moved. A delta is signed and clamped; the master never drops below
+# 5 so a spoken "turn it down" cannot silence the machine by accident.
+sub sound_target_set {
+	my ($req) = @_;
+	$req = {} unless ref $req eq 'HASH';
+	my $device = &sound_option($req->{'device'}) || 'local';
+
+	my @present = grep {
+		defined $req->{$_} && !ref $req->{$_} && length $req->{$_}
+	} qw(volume delta muted level);
+	return { ok => 0, supported => 1, error => 'choose one change: volume, delta, muted or level' }
+		unless @present == 1;
+	my $field = $present[0];
+
+	my $listing = eval { &sound_targets({ device => $device }) };
+	$listing = { ok => 0, supported => 0, error => 'the sound targets could not be read', targets => [] }
+		unless ref $listing eq 'HASH';
+	return {
+		ok        => 0,
+		supported => ($listing->{'supported'} ? 1 : 0),
+		error     => $listing->{'error'} || 'the sound targets could not be read',
+	} unless $listing->{'ok'};
+
+	my ($want_channel, $want_kind, $want_id) = map { &sound_option($req->{$_}) } qw(channel kind id);
+	my @targets = grep { ref $_ eq 'HASH' } @{ $listing->{'targets'} || [] };
+	my ($target);
+	if (defined $want_kind && defined $want_channel && defined $want_id) {
+		($target) = grep {
+			($_->{'kind'} || '') eq $want_kind
+				&& ($_->{'channel'} || '') eq $want_channel
+				&& "$_->{'id'}" eq "$want_id"
+		} @targets;
+	}
+	if (!$target && defined $want_channel) {
+		($target) = grep {
+			($_->{'kind'} || '') eq 'channel' && ($_->{'channel'} || '') eq $want_channel
+		} @targets;
+	}
+	if (!$target && defined $want_id) {
+		($target) = grep {
+			($_->{'kind'} || '') =~ /^(?:app|playback|recording|sink|source)$/
+				&& "$_->{'id'}" eq "$want_id"
+		} @targets;
+	}
+	$target ||= ( grep { $_->{'default'} } @targets )[0];
+	return { ok => 0, supported => 1, error => 'no sound target matches that request' }
+		unless $target;
+
+	my $kind = $target->{'kind'} || 'master';
+	my $channel = $target->{'channel'} || 'master';
+	my $id = $target->{'id'};
+
+	my ($volume, $muted, $level);
+	if ($field eq 'level') {
+		return { ok => 0, supported => 1, error => 'a level is only for an app' }
+			unless $kind eq 'app';
+		$level = lc(&sound_option($req->{'level'}) || '');
+		$level =~ s/^\s+|\s+$//g;
+		return { ok => 0, supported => 1, error => 'unknown app level' }
+			unless grep { $_ eq $level } @sound_app_levels;
+	}
+	elsif ($field eq 'muted') {
+		$muted = &sound_mute_value($req->{'muted'});
+		return { ok => 0, supported => 1, error => 'mute must be on or off' }
+			unless defined $muted;
+	}
+	elsif ($field eq 'volume') {
+		return { ok => 0, supported => 1, error => 'volume must be between 0 and 100' }
+			unless &sound_volume_valid($req->{'volume'});
+		$volume = int($req->{'volume'});
+	}
+	else {
+		return { ok => 0, supported => 1, error => 'delta must be a whole number' }
+			unless defined $req->{'delta'} && $req->{'delta'} =~ /^[+-]?\d+$/;
+		my $current = defined $target->{'volume'} ? $target->{'volume'} + 0 : 0;
+		$volume = $current + int($req->{'delta'});
+		$volume = 0 if $volume < 0;
+		$volume = 100 if $volume > 100;
+		$volume = 5 if $volume < 5 && $kind eq 'master';
+	}
+
+	my $answer;
+	if ($kind eq 'channel') {
+		$answer = eval { &sound_channel_set($channel, $volume, $muted) };
+	}
+	elsif ($kind eq 'app') {
+		$answer = eval { &sound_apps_set('app', $id, undef, $volume, $muted, $level) };
+	}
+	elsif ($kind eq 'playback' || $kind eq 'recording') {
+		$answer = eval { &sound_apps_set($kind, undef, $id, $volume, $muted, undef) };
+	}
+	elsif ($kind eq 'source') {
+		$answer = defined $volume
+			? eval { &sound_set('input', $id, $volume) }
+			: eval { &sound_mute('input', $id, $muted) };
+	}
+	else {
+		$answer = defined $volume
+			? eval { &sound_set('output', $id, $volume) }
+			: eval { &sound_mute('output', $id, $muted) };
+	}
+	$answer = { ok => 0, error => 'the sound could not be set' } unless ref $answer eq 'HASH';
+	return {
+		ok        => 0,
+		supported => (defined $answer->{'supported'} ? $answer->{'supported'} : 1),
+		error     => $answer->{'error'} || 'the sound could not be set',
+	} unless $answer->{'ok'};
+
+	my ($changed_volume, $changed_muted, $changed_level);
+	$changed_volume = $volume if defined $volume;
+	$changed_muted = $muted if defined $muted;
+	$changed_level = $level if defined $level;
+	if (ref $answer->{'changed'} eq 'HASH') {
+		$changed_volume = $answer->{'changed'}{'volume'} if exists $answer->{'changed'}{'volume'};
+		$changed_muted = $answer->{'changed'}{'muted'} if exists $answer->{'changed'}{'muted'};
+		$changed_level = $answer->{'changed'}{'level'} if exists $answer->{'changed'}{'level'};
+	}
+	# An app's volume is the stop its level names, not the raw slider value.
+	if (defined $changed_level) {
+		my $stop = &sound_app_level_volume($changed_level);
+		$changed_volume = $stop if defined $stop;
+		$changed_muted = ($changed_level eq 'mute' || $changed_level eq 'silence') ? 1 : 0;
+	}
+	$changed_volume = defined $target->{'volume'} ? $target->{'volume'} : 0
+		unless defined $changed_volume;
+	$changed_muted = $target->{'muted'} ? 1 : 0 unless defined $changed_muted;
+
+	my $changed = {
+		device  => $device,
+		channel => $channel,
+		kind    => $kind,
+		id      => $id,
+		volume  => $changed_volume + 0,
+		muted   => $changed_muted ? 1 : 0,
+	};
+	$changed->{'level'} = $changed_level if defined $changed_level;
+
+	return { ok => 1, changed => $changed };
+}
+
 # A player multiplies its own level by this, so a muted channel is silence and
 # an unknown channel cannot make a stream loud by accident.
 sub sound_channel_gain {
