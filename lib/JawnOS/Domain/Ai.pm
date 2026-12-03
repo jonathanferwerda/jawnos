@@ -1439,6 +1439,88 @@ sub voice_brain {
 			return { handled => 1, action => 'funnel', kind => ($fast_answer->{'kind'} // 'fast'), said => $speech };
 		}
 	}
+	# "What can I say?" is a command list, not a question for the Guide. It is
+	# built from the help registry and this turn's own scope, so it answers even
+	# when no model is configured and never calls one. The phrase map is the
+	# spoken vocabulary, not the internal tool names.
+	my $can_say = sub {
+		my %phrase = (
+			weather => 'ask about the weather',
+			agenda => "ask what's on your calendar",
+			measure => 'ask about your weight, steps or sleep',
+			where_when => 'ask where you were at a time',
+			find => 'search your records by name',
+			person => 'ask about a person you know',
+			place => 'ask where you have been',
+			note => 'read your notes',
+			task => 'read your tasks',
+			create => 'make an appointment',
+			remind => 'set a reminder',
+			update => 'move an appointment',
+			delete => 'cancel an appointment',
+			undo => 'undo a change',
+			play_music => 'play music or video',
+			open_app => 'open an app',
+			close_app => 'close a window',
+			remote => 'tell another machine what to do',
+			generate => 'make an image, a sound or a video',
+			show_place => 'show a place on the map',
+			open_gallery => 'show your photos',
+			translate => 'translate words into another language',
+			translate_languages => 'list the languages I can translate',
+			lookup => 'read a value from your records',
+		);
+		my $sc = eval { &subs::voice_funnel_scope($text) };
+		my $verbs;
+		if ($sc && $sc->{'ok'} && ref $sc->{'verbs'} eq 'HASH') {
+			$verbs = $sc->{'verbs'};
+		} else {
+			my $live = eval { &help::live_verb_names() } || {};
+			$verbs = { %{$live}, map { $_ => 1 } keys %phrase };
+		}
+		my @order = qw/
+			weather agenda task note measure where_when find place person
+			create remind update delete undo play_music open_app
+			show_place open_gallery translate translate_languages lookup
+			remote generate close_app
+		/;
+		my @say = map { $phrase{$_} } grep { $verbs->{$_} && $phrase{$_} } @order;
+		return 'Ask me about your records, the weather, your calendar, your notes and tasks, or tell me to open an app, play something, show a place on the map, or translate words.' unless @say;
+		my $cap = ($sc && $sc->{'ok'}) ? 5 : 7;
+		@say = @say[0 .. ($#say > $cap - 1 ? $cap - 1 : $#say)] if @say > $cap;
+		my $intro = ($sc && $sc->{'ok'} && ($sc->{'title'} // '') ne '')
+			? ('For ' . $sc->{'title'} . ', try: ')
+			: 'Try: ';
+		return $intro . join('; ', @say) . '.';
+	};
+	my $voice_flat = lc $text;
+	$voice_flat =~ s/\x{2018}|\x{2019}/'/g;
+	$voice_flat =~ s/[^\p{L}\p{N}'\s]+/ /g;
+	$voice_flat =~ s/\s+/ /g;
+	$voice_flat =~ s/^\s+|\s+$//g;
+	if ($voice_flat =~ /\bwhat can (?:i|you) (?:say|ask|do)\b/
+		|| $voice_flat =~ /\bwhat (?:commands|can i ask)\b/
+		|| $voice_flat =~ /\b(?:list|show) (?:the |your )?commands\b/
+		|| $voice_flat =~ /\bwhat are (?:the|my) (?:voice )?commands\b/) {
+		my $speech = $can_say->();
+		$reply->($speech);
+		$log->info('voice: brain what-can-i-say "' . $speech . '"');
+		return { handled => 1, action => 'help', said => $speech };
+	}
+	# The home address is one saved setting, not a record search. Answer it here
+	# from that setting so the common question never depends on a model choosing
+	# the lookup verb from an unscoped turn.
+	if ($voice_flat =~ /\b(?:my|home)\s+(?:home\s+)?address\b/
+		|| $voice_flat =~ /\bwhere\s+(?:do|does)\s+i\s+live\b/) {
+		my $obs = eval { &Manager::remote_command_execute(&subs::controller_builder(), {
+			action => 'lookup', query => 'address',
+		}) };
+		if (defined $obs && length $obs) {
+			$reply->($obs);
+			$log->info('voice: brain address "' . $obs . '"');
+			return { handled => 1, action => 'lookup', observation => $obs };
+		}
+	}
 	# The guide's own model (Configure -> Plat); without one the caller keeps the
 	# note fallback. A voice turn has to answer in seconds, and the guide's chat
 	# model can be a large cloud one (gemma4:cloud measured 147 s for one turn),
@@ -1465,7 +1547,7 @@ sub voice_brain {
 	}
 	my $verbs = ($scope && $scope->{'ok'} && ref $scope->{'verbs'} eq 'HASH')
 		? $scope->{'verbs'}
-		: { map { $_ => 1 } qw/say ask done measure where_when create remind generate play_music agenda open_app close_app remote alias unalias/ };
+		: { map { $_ => 1 } qw/say ask done measure where_when create remind generate play_music agenda open_app close_app remote alias unalias show_place open_gallery translate translate_languages lookup help/ };
 	my $system = &help::actions_prompt($verbs, 0, $text) . "\n\n";
 	$system .= "Only the actions listed above exist on this turn; ignore any rule that names an action not listed.\n";
 	$system .= "This came in as a spoken command to the person's watch, transcribed on-device: "
@@ -1719,6 +1801,14 @@ sub voice_brain {
 		$log->info('voice: brain generated a ' . $made . ' "' . $speech . '"');
 		return { handled => 1, action => 'generate', media => $r, said => $speech };
 	}
+	# "What can I say" chosen as a verb (the deterministic phrase branch above
+	# catches the usual wording, but a model may also return it as an action).
+	if ($a eq 'help') {
+		my $speech = $can_say->();
+		$reply->($speech);
+		$log->info('voice: brain help "' . $speech . '"');
+		return { handled => 1, action => 'help', said => $speech };
+	}
 	# speaking verbs: answer out loud, nothing else to run
 	if ($a eq 'say' || $a eq 'ask' || $a eq 'done') {
 		my $speech = $action->{'text'} || '';
@@ -1808,8 +1898,15 @@ sub voice_brain {
 		return { handled => 1, action => 'remote', said => $speech, remote => $r };
 	}
 	# the acting verbs the server can run itself: measure/where read our own
-	# records, play_music/open_app/close_app reach the open JawnOS tabs over the socket
-	if ($a eq 'measure' || $a eq 'where_when' || $a eq 'play_music' || $a eq 'open_app' || $a eq 'close_app') {
+	# records, play_music/open_app/close_app reach the open JawnOS tabs over the
+	# socket, and the newer tool verbs (show a place, open the gallery, translate)
+	# run in the same server executor. A page turn has no attached window here,
+	# so its executor answer is empty and the turn is left for the note fallback.
+	if ($a eq 'measure' || $a eq 'where_when' || $a eq 'play_music'
+		|| $a eq 'open_app' || $a eq 'close_app'
+		|| $a eq 'show_place' || $a eq 'open_gallery'
+		|| $a eq 'translate' || $a eq 'translate_languages'
+		|| $a eq 'lookup' || $a eq 'page') {
 		my $obs = eval { &Manager::remote_command_execute(&subs::controller_builder(), $action) };
 		return undef unless defined $obs && length $obs;
 		$reply->($obs);

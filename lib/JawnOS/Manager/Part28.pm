@@ -656,6 +656,167 @@ sub remote_command_execute($c, $action) {
 		return 'I have no place fix for ' . ($action->{'when'} // 'then') . '.' unless $r->{'found'};
 		return 'The nearest fix before then was at ' . $r->{'at'} . ($r->{'place'} ? (', by ' . $r->{'place'}) : '') . '.';
 	}
+	# "Show me <place> on the map": resolve the name to a measured place the same
+	# way the help route does, write that ground into Travel's saved view and open
+	# the window. The browser paints the map from that view.
+	if ($a eq 'show_place') {
+		my $q = $action->{'place'} // $action->{'query'} // '';
+		$q =~ s/^\s+|\s+$//g;
+		return 'No place was named.' unless length $q;
+		my $like = '%' . join('%', split /\s+/, $q) . '%';
+		my @pts;
+		my $rows = eval { &subs::db_query("select app, value from settings where setting = 'home_plate' and app like ? limit 300", $like)->hashes } || [];
+		foreach my $r ( @{$rows} ) {
+			my $hp = eval { decode_json $r->{'value'} } || {};
+			next unless $hp->{'latitude'} && $hp->{'longitude'};
+			push @pts, { app => $r->{'app'}, lat => $hp->{'latitude'} + 0, lon => $hp->{'longitude'} + 0 };
+		}
+		if (!@pts) {
+			# a place that only exists as a tracked fix
+			my $crows = eval { &subs::db_query("select app, latitude, longitude from continent where app like ? and latitude is not null and latitude != '' limit 300", $like)->hashes } || [];
+			foreach my $r ( @{$crows} ) {
+				next unless ($r->{'latitude'} // '') =~ /^-?[0-9.]+$/ && ($r->{'longitude'} // '') =~ /^-?[0-9.]+$/;
+				push @pts, { app => $r->{'app'}, lat => $r->{'latitude'} + 0, lon => $r->{'longitude'} + 0 };
+			}
+		}
+		return 'I have no measured place called ' . $q . '.' unless @pts;
+		my $exact = &subs::unformat_name($q);
+		my ($sel) = grep { $_->{'app'} eq $exact } @pts;
+		my ($lat, $lon, $label);
+		my $count = scalar @pts;
+		if ($sel) {
+			($lat, $lon) = ($sel->{'lat'}, $sel->{'lon'});
+			$label = &subs::format_name($exact);
+		}
+		else {
+			my ($sx, $sy) = (0, 0);
+			foreach my $p ( @pts ) { $sx += $p->{'lat'}; $sy += $p->{'lon'}; }
+			$lat = $sx / $count;
+			$lon = $sy / $count;
+			$label = &subs::format_name($exact);
+		}
+		&subs::setting_setter({ app => 'travel', setting => 'map_view', value => encode_json({ lat => $lat + 0, lon => $lon + 0, z => 16 }) });
+		&Websocket::send('server', { console => &Websocket::console_command('appWindowOpener', 'travel') });
+		my $extra = $count > 1 ? (' (the middle of ' . $count . ' places named for it)') : '';
+		return 'Opened Travel on ' . $label . $extra . '.';
+	}
+	# "Show me photos from <album>": resolve the album from the recorded names,
+	# set Gallery's album or search, and open the window. The same two settings the
+	# browser's own guide writes.
+	if ($a eq 'open_gallery') {
+		my $device = &media_unlock_device($c);
+		my @apps;
+		my $search = '';
+		my $one = &subs::unformat_name($action->{'app'} // '');
+		if (length $one) {
+			return 'That album is hidden here, so I left it shut.' unless help_app_visible($one, $device);
+			push @apps, $one;
+		}
+		elsif (ref $action->{'names'} eq 'ARRAY' && @{ $action->{'names'} }) {
+			my @names = map { ref $_ eq 'HASH' ? ($_->{'name'} // $_->{'app'} // '') : $_ } @{ $action->{'names'} };
+			@names = grep { defined && length } @names;
+			foreach my $n ( @names ) {
+				my $r = eval { &help_search($n, $device) } || {};
+				my $app = ($r->{'apps'} && @{ $r->{'apps'} }) ? $r->{'apps'}->[0]->{'app'} : '';
+				push @apps, $app if length $app;
+			}
+			$search = join(' ', @names) unless @apps;
+		}
+		elsif (defined $action->{'search'} && length $action->{'search'}) {
+			$search = $action->{'search'};
+			my $r = eval { &help_search($search, $device) } || {};
+			push @apps, grep { length($_->{'app'} // '') } map { $_->{'app'} } @{ $r->{'apps'} || [] };
+			$search = '' if @apps;
+		}
+		my %seen;
+		@apps = grep { length && !$seen{$_}++ } @apps;
+		if (@apps) {
+			&subs::setting_setter({ app => 'gallery', setting => 'apps', value => encode_json(\@apps) });
+			&subs::setting_setter({ app => 'gallery', setting => 'search', value => '' });
+		}
+		elsif (length $search) {
+			&subs::setting_setter({ app => 'gallery', setting => 'search', value => $search });
+		}
+		&Websocket::send('server', { console => &Websocket::console_command('appWindowOpener', 'gallery') });
+		my $what = @apps ? ('the ' . join(' and ', @apps) . ' photos')
+			: length $search ? ('what I found for ' . $search)
+			: 'the Gallery';
+		return 'Opened Gallery to ' . $what . '.';
+	}
+	# "Translate ... into ...": the translation engine the Translation page uses.
+	# A voice turn has no screen text, so the words must be in the request.
+	if ($a eq 'translate') {
+		my $t = $action->{'text'} // '';
+		$t =~ s/^\s+|\s+$//g;
+		return 'I did not catch what to translate.' unless length $t;
+		my $r = eval { &subs::translate_engine({
+			to => ($action->{'to'} // ''),
+			from => ($action->{'from'} // ''),
+			text => $t,
+			model => ($action->{'model'} // ''),
+		}) } || {};
+		return $r->{'error'} || 'I could not translate that.' unless $r->{'ok'};
+		my $out = $r->{'translation'} // '';
+		return 'I could not translate that.' unless length $out;
+		my $lang = (ref $r->{'to'} eq 'HASH')
+			? ($r->{'to'}->{'native'} || $r->{'to'}->{'name'} || '')
+			: '';
+		return length $lang ? ('In ' . $lang . ': ' . $out) : ('Translation: ' . $out);
+	}
+	# "What languages can you translate?" reads the engine's own list.
+	if ($a eq 'translate_languages') {
+		my $list = eval { &subs::translation_languages() } || [];
+		$list = [] unless ref $list eq 'ARRAY';
+		my @names = grep { defined && length } map { $_->{'native'} || $_->{'name'} || $_->{'code'} } @{$list};
+		return 'I cannot list the languages right now.' unless @names;
+		my $n = scalar @names;
+		my @sample = @names[0 .. ($n > 8 ? 7 : $n - 1)];
+		return 'I can translate into ' . $n . ' languages, including '
+			. join(', ', @sample) . ($n > scalar(@sample) ? ', and more.' : '.');
+	}
+	# "What's my home address?" and any other saved value: the person's own
+	# settings first, then the records and contact lines the help route reads.
+	if ($a eq 'lookup') {
+		my $q = $action->{'query'} // '';
+		$q =~ s/^\s+|\s+$//g;
+		return 'Give me a word to look up.' unless length($q) >= 2;
+		my $flat = lc $q;
+		$flat =~ s/[^\p{L}\p{N}\s]+/ /g;
+		$flat =~ s/^\s+|\s+$//g;
+		if ($flat =~ /\baddress\b/ && $flat !~ /\b(?:email|e mail|ip|web|url|site|host|machine|network)\b/) {
+			my $row = eval { &subs::db_query("select value from settings where app = 'home' and setting = 'address' order by cast(server_time as integer) desc limit 1")->hash };
+			my $addr = $row ? ($row->{'value'} // '') : '';
+			return length $addr ? ('Your home address is ' . $addr . '.') : 'I do not have a home address saved.';
+		}
+		my $device = &media_unlock_device($c);
+		my $found = eval { &help_search($q, $device) } || {};
+		my @bits;
+		my @apps = map { $_->{'app'} } grep { length($_->{'app'} // '') } @{ $found->{'apps'} || [] };
+		push @bits, 'apps: ' . join(', ', @apps) if @apps;
+		my $summary = eval { &help_search_summary($found) } || '';
+		$summary =~ s/^apps: [^;]*;?\s*//;
+		push @bits, $summary if length $summary && $summary ne 'nothing found';
+		# The contact lines the search named, read through the house's own reader.
+		my %contact_app = map { $_ => 1 } @apps;
+		my @lines;
+		foreach my $app ( sort keys %contact_app ) {
+			foreach my $kind ( qw(phone email) ) {
+				my $lines = eval { &subs::contact_lines($kind) } || {};
+				my $list = $lines->{$app};
+				next unless ref $list eq 'ARRAY' && @{$list};
+				my $value = $list->[0]->{'value'} // '';
+				push @lines, $kind . ' ' . $value if length $value;
+			}
+		}
+		push @bits, 'contacts: ' . join('; ', @lines) if @lines;
+		return @bits ? (join('; ', @bits) . '.') : ('I found nothing in your records for ' . $q . '.');
+	}
+	# A page read needs the attached window's form, which arrives on a browser turn
+	# (the `page` request parameter), never on a voice clip. The server has no
+	# screen to read, so it leaves the turn rather than claiming it.
+	if ($a eq 'page') {
+		return undef;
+	}
 	return $action->{'text'} || ('did ' . ($a // 'nothing'));
 }
 

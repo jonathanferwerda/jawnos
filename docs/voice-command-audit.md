@@ -161,8 +161,8 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 36 | "What's the nearest place I've measured?" | Travel | New | `help_place` `Controller/manager_help.pm:486`; the resolver names the nearest place for "where am I" but has no standalone nearest query. |
 | 37 | "Which place do I visit most?" | Travel | Runs | Place resolver `_voice_funnel_place_most` counts past `stop` rows with the history resolver's visibility and private gates; a tie returns undef. |
 | 38 | "How far is the White Pine Trail from home?" | Travel | New | Two plate anchors + geodesic distance; distance is the open half of the place resolver. |
-| 39 | "Show me the White Pine Trail on the map." | Travel | Wire | `show_place` exists (`gb/03:107`) but is not in the spoken set. |
-| 40 | "What's my home address?" | Settings | Wire | `lookup` now reads contacts for matching apps, but not the `address` setting; that remains the next step. |
+| 39 | "Show me the White Pine Trail on the map." | Travel | Runs | Spoken `show_place` for the travel topic: the server resolves the measured place (`home_plate`, then tracked fixes), writes Travel's `map_view`, and opens Travel on it. |
+| 40 | "What's my home address?" | Settings | Runs | A spoken address turn answers without a model: `lookup` reads the `home`/`address` setting (falling back to the record/contact search for other words). |
 
 ### 5. Notes, tasks, and reminders (41-50)
 
@@ -228,7 +228,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 
 | # | Say | App | Status | Evidence / note |
 |---|---|---|---|---|
-| 81 | "Show me photos from the cottage." | Gallery | Wire | `open_gallery` `gb/03:91`; typed guide only. |
+| 81 | "Show me photos from the cottage." | Gallery | Runs | Spoken `open_gallery` for gallery/media: the server resolves an album or search, writes Gallery's `apps`/`search`, and opens the window. |
 | 82 | "How many photos do I have?" | Gallery | New | Total is inline in `Controller/manager_gallery.pm:280-291`. |
 | 83 | "Play some The Test Band." | Music | Runs | `play_music` is spoken; album/track queue is in `Manager::help_music_file`. |
 | 84 | "Play the next episode of <show>." | Music/Video | Wire | `play_music` starts a list; no queue control beyond transport. |
@@ -251,8 +251,8 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 96 | "Who called?" | Phone | Runs | `phone`/`recent` -> `GET /manager/phone/recent`; `missed=yes` filters missed calls, and `phone`/`voicemail` reads the latest transcript. |
 | 97 | "Send this to the table." | Guide/remote | Runs | `remote` is spoken; the peer runs nine verbs. |
 | 98 | "Read that again." | Voice | New | No last-reply store. |
-| 99 | "Translate this into French." | Translation | Wire | `translate` `gb/03:111`; typed guide only. |
-| 100 | "What languages can you translate?" | Translation | Wire | `translate_languages` `gb/03:115`; typed guide only. |
+| 99 | "Translate this into French." | Translation | Runs | Spoken `translate` for translation/assistant: the server calls the same `translate_engine` as the page. The words must be in the request - a bare "translate this" has no screen text to read. |
+| 100 | "What languages can you translate?" | Translation | Runs | Spoken `translate_languages`: the server reads `translation_languages()` and speaks the count and a sample. |
 
 ### 11. Device, watch, and system (101-110)
 
@@ -280,9 +280,9 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 115 | "Open the mail window." | Guide/windows | Runs | `open_app` is spoken; the wrist's `open` grammar still prefers appointment-start. |
 | 116 | "Close the mail window." | Guide/windows | Runs | `close_app` is spoken; it presses the window's own close path. |
 | 117 | "Bring the calendar to the front." | Guide/windows | New | `topWindow` `public/js/manager/windows/03_stack.js:530`; no console verb. |
-| 118 | "What's on my screen?" | Guide/page | Wire | `page read` `gb/03:117`; works only when attached to a window. |
+| 118 | "What's on my screen?" | Guide/page | Wire | `page read` still needs the PAGE ON SCREEN block the browser sends with a request. A voice clip carries no window, so the server has no screen to read and leaves the turn; `remote_command_execute` returns nothing for `page`. |
 | 119 | "Search the web for X." | Search | Runs | `search`/`web` app action. |
-| 120 | "What can I say?" | Help | New | No deterministic command list; topics exist in `perl/help/topics_features.pl:35`. |
+| 120 | "What can I say?" | Help | Runs | `voice_brain` builds a deterministic list from the help registry and the turn's own scope (`live_verb_names`), so it answers without a model. |
 
 ---
 

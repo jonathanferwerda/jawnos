@@ -255,6 +255,23 @@ sub voice_funnel_verbs($t, $id = undef) {
 	my $app = lc(($t->{'app'} // '') . ' ' . ($id // $t->{'id'} // ''));
 	$v{'measure'} = 1 if $app =~ /measure|budget|health|weight/;
 	$v{'where_when'} = 1 if $app =~ /travel|place|weather|navigation/;
+	# The map tools the Travel page already owns. show_place is deliberately not
+	# offered to the weather topic: its scoped set stays small (t/483) and a
+	# forecast turn has no map to centre.
+	$v{'show_place'} = 1 if $app =~ /travel|place|navigation|map/;
+	# Opening the photo browser is the Gallery/Video/Camera family's job; the
+	# server sets the album or search and opens the window.
+	$v{'open_gallery'} = 1 if $app =~ /gallery|media|image|photo|video|camera/;
+	# On-demand translation belongs to the Translation topic and the Assistant
+	# surface (where a bare "translate this" is routed).
+	$v{'translate'} = 1 if $app =~ /translation|assistant|language/;
+	$v{'translate_languages'} = 1 if $app =~ /translation|assistant|language/;
+	# "What can I say" is answered from the registry, not the model; the verb is
+	# offered so the help and assistant topics can claim that turn.
+	$v{'help'} = 1 if $app =~ /help|assistant|voice/;
+	# A saved value such as the home address is a read of the person's own
+	# settings. The Settings topic (Configure) is where that request routes.
+	$v{'lookup'} = 1 if $app =~ /configure|setting|home|address|assistant|help/;
 	$v{'agenda'} = 1 if $app =~ /appointment|calendar|clock/;
 	$v{'create'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;
 	$v{'remind'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;
