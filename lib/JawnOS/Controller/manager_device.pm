@@ -871,6 +871,67 @@ sub action_38591 {
 	$c->render(json => { ok => 1, tls => $tls });
 }
 
+# POST /manager/device/flashlight
+# The handset's torch. The old GET /manager/torch answered plain text and only
+# on a mobile build; voice needs JSON, so this route names the state it wants
+# and answers whether the bridge took it. A desktop has no torch, and says so.
+sub action_99720 {
+	my $c = shift;
+	my $state = lc($c->param('state') // '');
+	unless ($state eq 'on' || $state eq 'off') {
+		$c->render(json => { ok => 0, error => 'state must be on or off' });
+		return;
+	}
+	my $device = &subs::device_setter();
+	unless ($device eq 'mobile') {
+		$c->render(json => { ok => 0, error => 'this machine has no flashlight' });
+		return;
+	}
+	my $on = $state eq 'on' ? 1 : 0;
+	my $result = &subs::device_call('hardware.torch', { on => $on });
+	unless (defined $result) {
+		$c->render(json => { ok => 0, error => 'the phone did not answer its flashlight' });
+		return;
+	}
+	$c->render(json => { ok => 1, state => $state });
+}
+
+# GET /manager/device/keyboard_shortcuts
+# The sheet the Help topic already builds, in JSON, so a spoken "what's the
+# shortcut for closing a window" reads the same words the page shows.
+sub action_99721 {
+	my $c = shift;
+	my @groups = &help::shortcut_sheet();
+	my @out = map {
+		{
+			id    => $_->{'id'},
+			title => $_->{'title'},
+			rows  => [ map { [ $_->[0], $_->[1] ] } @{ $_->{'rows'} || [] } ],
+		}
+	} @groups;
+	$c->render(json => { ok => 1, groups => \@out });
+}
+
+# POST /manager/device/nfc_scan
+# Ask the phone's own page to start Web NFC for one pending read. The browser
+# handler already posts what it reads to /manager/nfc/read; this route only
+# arms it and answers JSON so the app-action bridge can speak.
+sub action_99722 {
+	my $c = shift;
+	&Websocket::send('server', { console => &Websocket::console_command('nfcListen') });
+	$c->render(json => { ok => 1, started => 1 });
+}
+
+# POST /manager/device/dictate
+# Ask the page to start dictation into the note. The console handler finds the
+# open Notes editor (or opens Notes) and starts the keyboard's own dictation;
+# the transcript joins the note through the path the microphone already uses.
+sub action_99723 {
+	my $c = shift;
+	&Websocket::send('server', { console => &Websocket::console_command('dictateNote') });
+	$c->render(json => { ok => 1, started => 1 });
+}
+
 sub _join_pem {
 	my ($path) = @_;
 	return '' unless defined $path && -f $path;

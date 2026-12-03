@@ -305,11 +305,22 @@ sub action_46078 {
 # POST /manager/president/restart
 sub action_46090 {
 	my $c = shift;
+	my $json = $c->param('json') ? 1 : 0;
+	# A restart is deliberate and must come from a screen this house has opened,
+	# or from the voice bridge's own local, request-less controller. A stranger
+	# on the network does not get to reboot the house.
+	my $remote = $c->tx ? ($c->tx->remote_address || '') : '';
+	my $approved = (($c->session('authentication') || '') eq 'approved');
+	unless ($approved || $remote eq '' || $remote =~ /^(?:127\.0\.0\.1|::1)$/) {
+		return $c->render(json => { ok => 0, error => 'not signed in' }, status => 403) if $json;
+		return $c->rendered(403);
+	}
 	# Name the caller: a restart request is deliberate, and this route used to
 	# leave no trace at all, so a tree that rebooted on its own was impossible to
 	# attribute (the syncs it interrupted looked like a broken scheduler).
-	$log->info('president restart requested from ' . ($c->tx->remote_address || '?')) if $log;
+	$log->info('president restart requested from ' . ($remote || 'local')) if $log;
 	&president_restarter();
+	return $c->render(json => { ok => 1, status => 'restarting' }) if $json;
 	$c->render(text => 'restarting');
 }
 

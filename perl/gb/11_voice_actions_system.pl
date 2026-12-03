@@ -582,5 +582,232 @@ push @gb::app_actions, (
 			return ucfirst($say) . '.';
 		},
 	},
+	# ---- Wave 3: the machine ---------------------------------------------
+	# Devices, the archive queue, peer room, backups, embedded presence, the
+	# keyboard sheet, the house lock, internet, the last test report, the
+	# database, a restart, NFC, a wifi firmware push and dictation. Each route
+	# answers JSON; a write carries a confirm because the bridge proposes it
+	# before anything runs.
+	{
+		app => 'embedded', do => 'flashlight', kind => 'write',
+		method => 'post', route => '/manager/device/flashlight',
+		params => { state => 'on or off' },
+		required => { state => 'on or off' },
+		confirm => 'I can turn the flashlight. Confirm it and I will.',
+		desc => 'turn the phone\'s flashlight on or off',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $state = ($d->{'state'} // '') ne '' ? $d->{'state'} : ($p->{'state'} // '');
+			return $state eq 'off' ? 'The flashlight is off.' : 'The flashlight is on.';
+		},
+	},
+	{
+		app => 'folders', do => 'queue', kind => 'read',
+		method => 'get', route => '/manager/folders/archive',
+		params => {},
+		desc => 'read what is waiting in the archive queue',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $jobs = (ref $d->{'jobs'} eq 'ARRAY') ? $d->{'jobs'} : undef;
+			return 'I could not read the archive queue.' unless $jobs;
+			my $waiting = scalar grep {
+				ref $_ eq 'HASH' && (($_->{'state'} // '') eq 'inactive' || ($_->{'state'} // '') eq 'active')
+			} @{$jobs};
+			return 'The archive queue is empty.' unless $waiting;
+			return 'There ' . ($waiting == 1 ? 'is 1 job' : 'are ' . $waiting . ' jobs')
+				. ' waiting in the archive queue.';
+		},
+	},
+	{
+		app => 'folders', do => 'space', kind => 'read',
+		method => 'get', route => '/manager/folders/cloud/peer_space',
+		params => { host => 'the machine to measure, by name' },
+		required => { host => 'the machine to measure' },
+		desc => 'read the free space a peer has for a sync',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $host = ($d->{'host'} // '') ne '' ? $d->{'host'} : 'That machine';
+			my $free = $d->{'free_human'} // '';
+			return ucfirst($host) . ' has ' . $free . ' free.' if length $free;
+			return ucfirst($host) . ' did not say how much room it has.';
+		},
+	},
+	{
+		app => 'configure', do => 'backup_verify', kind => 'read',
+		method => 'post', route => '/manager/configure/backup_verify',
+		params => {},
+		desc => 'verify the retained backups decrypt and pass the Doctor',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $checked = 0 + ($d->{'checked'} // 0);
+			if ($d->{'ok'}) {
+				return 'Your backups are sound'
+					. ($checked ? '; ' . $checked . ' snapshot' . ($checked == 1 ? '' : 's') . ' verified' : '')
+					. '.';
+			}
+			my $why = ($d->{'note'} // '') =~ s/\s+/ /gr;
+			$why =~ s/\s*\-\s*[^\-]*$//;
+			return 'The backup check did not pass' . (length $why ? ': ' . $why : '') . '.';
+		},
+	},
+	{
+		app => 'embedded', do => 'presence', kind => 'read',
+		method => 'get', route => '/manager/embedded/presence',
+		params => { name => 'the watch, deck or board to look for' },
+		required => { name => 'the device to look for' },
+		desc => 'read whether an embedded board is online',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $name = ($d->{'name'} // '') ne '' ? $d->{'name'} : 'That device';
+			return ucfirst($name) . ' is ' . ($d->{'online'} ? 'online' : 'offline') . '.';
+		},
+	},
+	{
+		app => 'help', do => 'shortcuts', kind => 'read',
+		method => 'get', route => '/manager/device/keyboard_shortcuts',
+		params => { what => 'the action to find keys for, such as close' },
+		desc => 'read the keyboard shortcut for an action',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $what = lc($p->{'what'} // '');
+			my $groups = (ref $d->{'groups'} eq 'ARRAY') ? $d->{'groups'} : [];
+			my $want = $what eq 'close' ? qr/\bclos/i
+				: $what eq 'minimise' ? qr/\bminimi[sz]/i
+				: $what eq 'maximise' ? qr/\bmaximi[sz]/i
+				: $what eq 'start menu' ? qr/\bstart menu\b/i
+				: $what eq 'help' ? qr/\bhelp\b/i
+				: qr/./;
+			foreach my $g ( @{$groups} ) {
+				next unless ref $g eq 'HASH' && ref $g->{'rows'} eq 'ARRAY';
+				foreach my $row ( @{ $g->{'rows'} } ) {
+					next unless ref $row eq 'ARRAY' && scalar @{$row} >= 2;
+					next unless (($row->[1] // '') =~ $want);
+					next if $what =~ /^(?:close|minimise|maximise)$/ && ($row->[1] // '') !~ /\bwindow\b/i;
+					return 'Press ' . $row->[0] . ' to ' . lcfirst($row->[1]) . '.';
+				}
+			}
+			return 'The keyboard shortcuts are in Help.';
+		},
+	},
+	{
+		app => 'security', do => 'lock_state', kind => 'read',
+		method => 'get', route => '/manager/security/lock_state',
+		params => {},
+		desc => 'read whether the house is locked',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			return 'The house is in lockdown.' if $d->{'lockdown'};
+			return $d->{'locked'} ? 'The house is locked.' : 'The house is not locked.';
+		},
+	},
+	{
+		app => 'network', do => 'internet', kind => 'read',
+		method => 'get', route => '/manager/network/internet',
+		params => {},
+		desc => 'read whether the internet is reachable',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			return $d->{'online'} ? 'The internet is up.' : 'The internet is down.';
+		},
+	},
+	{
+		app => 'configure', do => 'qa_report', kind => 'read',
+		method => 'get', route => '/manager/configure/qa_report_latest',
+		params => {},
+		desc => 'read the newest QA test report',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $reports = (ref $d->{'reports'} eq 'ARRAY') ? $d->{'reports'} : [];
+			my $r = $reports->[0];
+			return 'There is no test report yet.' unless ref $r eq 'HASH';
+			my $status = lc($r->{'status'} // '');
+			my $word = $status eq 'ok' ? 'passed'
+				: $status eq 'failed' ? 'failed'
+				: ($status ne '' ? $status : 'has no status');
+			my $kind = ($r->{'kind'} // '') ne '' ? ' ' . $r->{'kind'} . ' run' : '';
+			return 'The last test report,' . $kind . ', ' . $word . '.';
+		},
+	},
+	{
+		app => 'configure', do => 'database', kind => 'read',
+		method => 'get', route => '/manager/configure/database_doctor',
+		params => {},
+		desc => 'run the database integrity check',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $integrity = (ref $d->{'integrity'} eq 'ARRAY') ? $d->{'integrity'} : [];
+			if (!$d->{'data_damage'} && !scalar @{$integrity}) {
+				return 'The database passes its integrity check.';
+			}
+			my $why = scalar @{$integrity} ? ' ' . $integrity->[0] : '';
+			return 'The database reported a problem.' . $why;
+		},
+	},
+	{
+		app => 'security', do => 'restart', kind => 'write',
+		method => 'post', route => '/manager/president/restart',
+		params => { json => '1 to answer with JSON instead of plain text' },
+		required => { json => '1 to answer with JSON' },
+		confirm => 'I can restart the house. Confirm it and I will.',
+		desc => 'restart the house',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			return 'The house is restarting.' if ($d->{'status'} // '') eq 'restarting';
+			return 'I asked the house to restart.';
+		},
+	},
+	{
+		app => 'embedded', do => 'nfc', kind => 'read',
+		method => 'post', route => '/manager/device/nfc_scan',
+		params => {},
+		desc => 'start the phone\'s Web NFC reader for one tag',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			return 'I started the NFC reader. Tap the tag now.' if $d->{'started'};
+			return 'I could not start the NFC reader.';
+		},
+	},
+	{
+		app => 'embedded', do => 'ota_wifi', kind => 'write',
+		method => 'post', route => '/manager/embedded/ota_uploader_wifi',
+		params => {
+			edt => 'the device purpose: watch, teletype or microcontroller',
+			device => 'the name the person said, for the reply',
+			chip_id => 'the device chip, optional',
+			ip => 'the board address, optional - looked up when absent',
+			force => '1 to send an image the house would otherwise refuse',
+		},
+		required => { edt => 'the device purpose' },
+		confirm => 'I can send the stored firmware to that board over wifi. Confirm it and I will.',
+		desc => 'send the staged firmware to a board over wifi',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $name = ($p->{'device'} // '') ne '' ? $p->{'device'} : 'the board';
+			if ($d->{'success'}) {
+				my $v = $d->{'version'};
+				return 'I sent the firmware to ' . $name
+					. (defined $v && length $v ? ', version ' . $v : '') . '.';
+			}
+			my $why = ($d->{'result'} // '') ne '' ? $d->{'result'} : 'the board did not answer';
+			return 'I could not send the firmware to ' . $name . ': ' . $why . '.';
+		},
+	},
+	{
+		app => 'notes', do => 'dictate', kind => 'read',
+		method => 'post', route => '/manager/device/dictate',
+		params => {},
+		desc => 'start dictating into the note',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			return 'I started dictating into the note. Press Stop when you are done.' if $d->{'started'};
+			return 'I could not start dictation.';
+		},
+	},
 
 );
