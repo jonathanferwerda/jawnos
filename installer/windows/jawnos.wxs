@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  JawnOS - WiX 3 source for the per-user MSI.
+
+  This packages the same portable payload build-portable.ps1 stages for the
+  Inno Setup wrapper, and runs the same install.ps1/uninstall.ps1. The MSI owns
+  the files, the shortcuts and the uninstall; install.ps1 seeds config.json and
+  the database and mints the desktop ticket; uninstall.ps1 stops the house.
+
+  Build on Windows with installer/windows/build-msi.ps1 (WiX 3.14 binaries are
+  enough; no .NET SDK or Visual Studio is needed).
+
+  Per-user, under %LOCALAPPDATA%\JawnOS, for the same reason the Inno install
+  is: the app writes its config, database and log beside itself. A machine-wide
+  install would put them somewhere the user cannot write. Deploy it per user
+  (or with ALLUSERS=2 MSIINSTALLPERUSER=1), not as SYSTEM.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <?define ProductName = "JawnOS" ?>
+  <?define UpgradeCode = "{6E1B6C7A-5B7D-4C2E-9F3A-1D4B8C2E7A90}" ?>
+
+  <Product Id="*"
+           Name="$(var.ProductName)"
+           Language="1033"
+           Version="$(var.AppVersion)"
+           Manufacturer="JawnOS"
+           UpgradeCode="$(var.UpgradeCode)">
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perUser"
+             Platform="x64" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of $(var.ProductName) is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="mszip" />
+
+    <Property Id="ARPPRODUCTICON" Value="jawnosIco" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <!-- Set RUNINSTALL=0 to install the files without seeding the house. -->
+    <Property Id="RUNINSTALL" Value="1" />
+    <Icon Id="jawnosIco" SourceFile="$(var.PayloadDir)\jawnos.ico" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLDIR" Name="JawnOS" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="JawnOSPrograms" Name="JawnOS" />
+      </Directory>
+      <Directory Id="DesktopFolder" />
+      <Directory Id="StartupFolder" />
+    </Directory>
+
+    <DirectoryRef Id="JawnOSPrograms">
+      <Component Id="StartMenuShortcut" Guid="*">
+        <Shortcut Id="StartMenuShortcut"
+                  Name="JawnOS"
+                  Description="JawnOS"
+                  Target="[SystemFolder]wscript.exe"
+                  Arguments="&quot;[INSTALLDIR]launch.vbs&quot;"
+                  WorkingDirectory="INSTALLDIR"
+                  Icon="jawnosIco" />
+        <RegistryValue Root="HKCU" Key="Software\JawnOS" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- Stop an older install before its locked perl.exe/JawnOSShell.exe is
+         replaced. A fresh install has no script yet, so the condition skips it. -->
+    <CustomAction Id="RunStop"
+                  Directory="INSTALLDIR"
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="ignore"
+                  ExeCommand="[WindowsFolder]System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]uninstall.ps1&quot; -InstallDir &quot;[INSTALLDIR].&quot; -KeepFolder -SkipShortcuts -SkipFirewall" />
+
+    <!-- Seed config.json and the database and mint the desktop ticket. No
+         browser and no window: a managed install is not a person's first click.
+         The Start menu shortcut is the interactive entry. -->
+    <CustomAction Id="RunInstall"
+                  Directory="INSTALLDIR"
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="check"
+                  ExeCommand="[WindowsFolder]System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]install.ps1&quot; -InstallDir &quot;[INSTALLDIR].&quot; -SkipShortcuts -SkipFirewall -NoLaunch -NoBrowser -Quiet" />
+
+    <!-- Stop the house on uninstall. The MSI removes its own files; the
+         cleanup step below removes the generated database/config/launchers. -->
+    <CustomAction Id="RunUninstall"
+                  Directory="INSTALLDIR"
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="ignore"
+                  ExeCommand="[WindowsFolder]System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]uninstall.ps1&quot; -InstallDir &quot;[INSTALLDIR].&quot; -KeepFolder -SkipShortcuts -SkipFirewall" />
+
+    <CustomAction Id="RunCleanup"
+                  Directory="INSTALLDIR"
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="ignore"
+                  ExeCommand="[WindowsFolder]System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -Command &quot;Remove-Item -LiteralPath '[INSTALLDIR]app','[INSTALLDIR]runtime' -Recurse -Force -ErrorAction SilentlyContinue&quot;" />
+
+    <InstallExecuteSequence>
+      <Custom Action="RunStop" Before="InstallFiles">Installed OR UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="RunInstall" After="InstallFiles">NOT REMOVE AND RUNINSTALL&lt;&gt;0</Custom>
+      <Custom Action="RunUninstall" Before="RemoveFiles">REMOVE=&quot;ALL&quot;</Custom>
+      <Custom Action="RunCleanup" After="RemoveFiles">REMOVE=&quot;ALL&quot;</Custom>
+    </InstallExecuteSequence>
+
+    <Feature Id="Main" Title="JawnOS" Level="1">
+      <ComponentGroupRef Id="Payload" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Product>
+</Wix>

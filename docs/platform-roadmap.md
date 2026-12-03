@@ -7,7 +7,7 @@ Windows runner, no-fork servers and named jobs, the `Process` backend, cold-star
 and a trivially easy clean install have landed and been exercised on VM200; restart from the app
 and the CLI is verified (four consecutive restarts, v0.1.2676), and the Windows installer bundle is
 built and verified on VM200 (v0.1.2695). P3 remains in progress for the single signed Setup.exe
-(an MSI is built and under bug-test; see P3), the reproducible runtime build, the Qt shell/tray and
+(an MSI is built and file-install verified; see P3), the reproducible runtime build, the Qt shell/tray and
 the remaining platform bodies. P2 (macOS) is deferred until a Mac or a macOS CI runner exists.
 Runbook and acceptance checklist: `docs/platform-p0.md`.
 **Related:** `desktop/README.md` (the Qt shell and today's supervisor), `docs/docker.md` (the
@@ -44,7 +44,7 @@ Accepted 2026-11-08, unless marked otherwise.
 | D1 | Windows and macOS are **full house machines** (`device=computer`) | **accepted** | Feature parity with the Linux desktop, not a remote client. |
 | D2 | The server is **local** to the shell, on the same loopback | **accepted** | No remote server and no container/VM boundary in the desktop build. |
 | D3 | macOS is **native**: a notarized `.app` with a bundled relocatable Perl 5.40 | **accepted** | POSIX means `fork`, threads, signals, PTY and UNIX sockets keep working. |
-| D4 | Windows is **pure native**: a signed per-user `Setup.exe` (Inno Setup 6) over a bundled Perl runtime | **accepted 2026-11-11** | No WSL and no Docker dependency. Direct distribution (D9) does not need MSI. An MSI is built and under bug-test: the owner reports it installs and mints a ticket, but it is not the published artifact and was not found in the build tree on 2026-12-02. `Setup.exe` stays the release path until the MSI passes; a signed MSI then remains a P4/P5 option for managed deployment. MSIX is rejected because package identity fights the in-tree update and the LAN/firewall model. This is the largest risk; see §6.1 and §10. |
+| D4 | Windows is **pure native**: a signed per-user `Setup.exe` (Inno Setup 6) over a bundled Perl runtime | **accepted 2026-11-11** | No WSL and no Docker dependency. Direct distribution (D9) does not need MSI. An MSI is built from the same payload (`installer/windows/jawnos.wxs`, `build-msi.ps1`; v0.1.4187, 448 MB): administrative extraction and a file-only install/uninstall match the payload, and the live seed/ticket action is the remaining acceptance step. `Setup.exe` stays the release path until it passes; a signed MSI then remains a P4/P5 option for managed deployment. MSIX is rejected because package identity fights the in-tree update and the LAN/firewall model. This is the largest risk; see §6.1 and §10. |
 | D5 | Ports are a **bounded range**: fixed base plus offsets, plus a configured tunnel range | **accepted** | Replaces the random `50000–65000` tunnel pool. |
 | D6 | Docker remains the **headless server** deployment only | **accepted** | `docs/docker.md`; not the desktop. |
 | D7 | Qt WebEngine stays the only UI engine | **accepted** | Already true; no GTK/WebKitGTK fallback. |
@@ -249,7 +249,7 @@ container. Keep them:
 
 | Capability | Linux today | macOS target | Windows target | Priority |
 |---|---|---|---|---|
-| Qt app shell, tray/menu bar, autostart | yes | native `.app` | native `Setup.exe` (MSI later) | Must |
+| Qt app shell, tray/menu bar, autostart | yes | native `.app` | native `Setup.exe` (MSI recipe exists) | Must |
 | Web UI, app-key bridge, peer windows, Browse | yes | Qt | Qt | Must |
 | BLE bridge (watches/boards) | BlueZ | CoreBluetooth | WinRT | Must |
 | Watch/teletype HTTP+WS | yes | direct | direct | Must |
@@ -462,11 +462,12 @@ shell is still to do.
 
 **Next:**
 
-- **MSI bug-test (owner-reported).** The owner reports an MSI on VM200 that installs and mints a
-  ticket; it is still being bug-tested. The 2026-12-02 check did not find a `jawnos*.msi` under
-  `C:\winxfer` or on `C:\Users\jawn\Desktop`, so it is not the published artifact and `Setup.exe`
-  stays the release path until the MSI passes. The newest local Setup build is 0.1.4187
-  (`C:\winxfer\inno\dist`), ahead of the newest public GitHub asset (0.1.2788).
+- **MSI acceptance.** The per-user MSI is built at 0.1.4187
+  (`installer/windows/jawnos.wxs`, WiX 3.14); administrative extraction and a
+  file-only install/uninstall matched the payload (35,031 files,
+  1,253,916,491 bytes). The live `install.ps1` seed/ticket action is the
+  remaining check. The 0.1.4187 MSI is 448,316,396 bytes; `Setup.exe` stays the
+  release path until that passes.
 - The restart verdict is written **before** the tree swap, so control is briefly unavailable during
   the restart itself (up to ~2 minutes on the first, cold guard; later ones are ~4 s). Seed
   `verify-manifest` at install time so a fresh install's first restart does not pay the full
@@ -487,7 +488,7 @@ shell is still to do.
   is the one rule and elevates itself for the optional LAN step. `[UninstallDelete]` removes the
   config, database, certificates and generated launchers that Inno did not install. Compile and
   exercise it on VM200 (install, upgrade over a running house, uninstall, reinstall), then sign it
-  (Authenticode). A signed MSI is the P4/P5 managed-deployment option; MSIX is out of scope (D4).
+  (Authenticode). The built MSI (0.1.4187) is the P4/P5 managed-deployment option after its live acceptance; MSIX is out of scope (D4).
   Also make the runtime build reproducible (download the portable Strawberry and `cpanm` the pinned
   set from `.github/workflows/platform-p0.yml`) instead of trusting a prepared runtime, and seed
   `verify-manifest` at install time.
@@ -507,7 +508,7 @@ shell is still to do.
 
 - Reception, hardware wallet, tailnet controls, sleep/wake, crash recovery, backup/restore,
   migrations, performance/memory, and a security review of every loopback/TCP control surface.
-- The signed MSI, if its bug-test passes (owner-reported install and ticket mint today); until then
+- The signed MSI, after its live acceptance (built at 0.1.4187; file install/uninstall verified); until then
   `Setup.exe` is the release artifact.
 - Auto-update, signing renewal, clean uninstall, and data-directory migration.
 

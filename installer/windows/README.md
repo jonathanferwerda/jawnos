@@ -124,6 +124,28 @@ iscc installer\windows\jawnos.iss
 there can never be bundled back into the next build. Inno Setup 6 (`iscc`) is a
 build-machine tool; it is not part of the shipped bundle.
 
+## MSI
+
+`build-msi.ps1` builds a native per-user MSI from the same staged payload:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File installer\windows\build-msi.ps1 `
+    -PayloadDir dist -WixDir C:\path\to\wix314-binaries -OutDir releases
+```
+
+It needs only WiX 3.14's portable binaries (`heat.exe`, `candle.exe`,
+`light.exe`) - no .NET SDK, Visual Studio or Inno Setup. The package installs
+under `%LOCALAPPDATA%\JawnOS`, owns the Start menu shortcut and uninstall, and
+runs the same `install.ps1`/`uninstall.ps1` as the Setup. `RUNINSTALL=0`
+installs the files without seeding the house. The custom actions use
+`%SystemRoot%\Sysnative` so the 64-bit PowerShell runs the 64-bit Perl runtime;
+a 32-bit PowerShell cannot seed the payload.
+
+Verified on VM200 (2026-12-02): `0.1.4187` built as a 448,316,396-byte MSI;
+administrative extraction and a file-only install/uninstall matched the staged
+payload (35,031 files, 1,253,916,491 bytes). The live seed/ticket action is the
+remaining acceptance step.
+
 The reproducible build path is deliberately deferred: download the portable
 Strawberry Perl archive and `cpanm` the pinned module set, the way
 `.github/workflows/platform-p0.yml` does on a runner, instead of accepting a

@@ -336,4 +336,22 @@ like($build, qr/jawnos\.ico/, 'build-portable.ps1 stages the icon');
 unlike($jawn, qr/`\s*touch\s+\$logfile\s*`/, 'jawn does not run the Unix touch command');
 like($jawn, qr/open\(my \$log_fh,\s*'>>',\s*\$logfile\)/, 'jawn creates manager.log portably');
 
+
+# --- the MSI ---------------------------------------------------------------
+my $wxs = read_source('installer/windows/jawnos.wxs');
+my $msi_build = read_source('installer/windows/build-msi.ps1');
+
+like($wxs, qr/InstallScope="perUser"/, 'the MSI is per-user, like the Setup');
+like($wxs, qr/ComponentGroupRef Id="Payload"/, 'the MSI installs the harvested payload');
+like($wxs, qr/MajorUpgrade/, 'the MSI upgrades in place');
+like($wxs, qr/CustomAction Id="RunInstall"[\s\S]{0,700}install\.ps1/, 'the MSI runs install.ps1');
+like($wxs, qr/CustomAction Id="RunUninstall"[\s\S]{0,700}uninstall\.ps1/, 'and uninstall.ps1');
+like($wxs, qr/\[WindowsFolder\]System32\\WindowsPowerShell/, 'the MSI uses 64-bit PowerShell');
+like($wxs, qr/\[INSTALLDIR\]\./, 'the MSI passes a path without a trailing backslash');
+like($wxs, qr/Property Id="RUNINSTALL"/, 'RUNINSTALL=0 installs files without seeding');
+like($msi_build, qr/heat\.exe/, 'build-msi.ps1 harvests with heat');
+like($msi_build, qr/candle\.exe/, 'and compiles with candle');
+like($msi_build, qr/light\.exe/, 'and links with light');
+like($msi_build, qr/-var var\.PayloadDir/, 'the harvested sources stay relocatable');
+
 done_testing();
