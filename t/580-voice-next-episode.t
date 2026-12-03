@@ -19,6 +19,7 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use Mojo::Collection;
 use JawnOSTest;
 use File::Slurp qw(read_file);
 use Mojolicious;
@@ -28,7 +29,7 @@ require 'JawnOS/Domain/MediaVoice.pm';
 require 'JawnOS/Domain/Loader.pm';
 require 'JawnOS/Domain/Ai.pm';
 
-{ package FakeQuery; sub hashes { return $_[0]->{'rows'} } }
+{ package FakeQuery; sub hashes { return Mojo::Collection->new(@{ $_[0]->{'rows'} || [] }) } }
 { package TestLog; sub info { } sub warn { } sub error { } }
 
 # The count path is never the subject here, but voice_media_answer tries it

@@ -22,6 +22,7 @@ use feature 'signatures';
 no warnings 'experimental::signatures';
 
 use Mojo::JSON qw(decode_json);
+use Scalar::Util qw(blessed);
 
 my %MEDIA_IMAGE_EXT = map { $_ => 1 } qw(jpg jpeg png gif webp avif bmp tif tiff heic heif);
 my %MEDIA_VIDEO_EXT = map { $_ => 1 } qw(mp4 m4v mkv webm mov wmv avi mpg mpeg ogv 3gp 3g2 ts m2ts mts);
@@ -223,6 +224,9 @@ sub _media_rows($media) {
 	};
 	return [] unless $q && $q->can('hashes');
 	my $rows = eval { $q->hashes } || [];
+	# Mojo::SQLite::Results->hashes answers a Mojo::Collection: it dereferences
+	# as an array, but ref() names the class. Turn it into one before the test.
+	$rows = $rows->to_array if blessed($rows) && $rows->can('to_array');
 	return ref $rows eq 'ARRAY' ? $rows : [];
 }
 

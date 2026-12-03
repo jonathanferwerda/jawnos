@@ -18,6 +18,7 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use Mojo::Collection;
 use JawnOSTest;
 use Mojo::JSON qw(decode_json);
 
@@ -38,7 +39,7 @@ require "$FindBin::Bin/../lib/JawnOS/Manager/Part28.pm";
 /;
 
 package FakeQuery;
-sub hashes { return $_[0]->{'rows'} || [] }
+sub hashes { return Mojo::Collection->new(@{ $_[0]->{'rows'} || [] }) }
 sub hash   { return $_[0]->{'row'} }
 package TestLog;
 sub info { }

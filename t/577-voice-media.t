@@ -19,6 +19,7 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use Mojo::Collection;
 use JawnOSTest;
 use File::Slurp qw(read_file);
 use Mojolicious;
@@ -28,7 +29,7 @@ use Mojo::JSON qw(encode_json);
 require 'JawnOS/Domain/MediaVoice.pm';
 require 'JawnOS/Domain/Loader.pm';
 
-{ package FakeQuery; sub hashes { return $_[0]->{'rows'} } }
+{ package FakeQuery; sub hashes { return Mojo::Collection->new(@{ $_[0]->{'rows'} || [] }) } }
 
 sub photo_file {
 	my @paths = @_;

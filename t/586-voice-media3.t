@@ -18,13 +18,14 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use Mojo::Collection;
 
 require './perl/gb/13_voice_actions_media.pl';
 require './perl/help.pl';
 require 'JawnOS/Domain/MediaVoice.pm';
 require 'JawnOS/Routes.pm';
 
-{ package FakeQuery; sub hashes { return $_[0]->{'rows'} } }
+{ package FakeQuery; sub hashes { return Mojo::Collection->new(@{ $_[0]->{'rows'} || [] }) } }
 { package FakeController; }
 
 # ---- shared stubs ----------------------------------------------------------

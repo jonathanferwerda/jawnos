@@ -20,6 +20,7 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use Mojo::Collection;
 use JawnOSTest;
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(encode_json);
@@ -31,7 +32,7 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
 require 'JawnOS/Domain/TravelVoice.pm';
 require 'JawnOS/Domain/VoiceFunnel.pm';
 
-{ package FakeQuery; sub hashes { return $_[0]->{'rows'} } }
+{ package FakeQuery; sub hashes { return Mojo::Collection->new(@{ $_[0]->{'rows'} || [] }) } }
 
 # The real geodesic the Manager helper wraps, without booting Part27. The
 # production call is Manager::help_distance_km -> subs::geodesic_offset.

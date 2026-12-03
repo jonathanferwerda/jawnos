@@ -21,6 +21,7 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use Mojo::Collection;
 use JawnOSTest;
 use Time::Local qw(timelocal);
 use Mojo::JSON qw(encode_json);
@@ -33,7 +34,7 @@ require 'JawnOS/Domain/WorldVoice.pm';
 require 'JawnOS/Controller/manager_phone.pm';
 
 { package FakeQuery;
-	sub hashes { return $_[0]->{'rows'} }
+	sub hashes { return Mojo::Collection->new(@{ $_[0]->{'rows'} || [] }) }
 	sub hash   { return $_[0]->{'rows'}->[0] }
 }
 

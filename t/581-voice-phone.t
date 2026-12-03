@@ -19,13 +19,14 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use Mojo::Collection;
 use JawnOSTest;
 use Time::Local qw(timelocal);
 
 require 'JawnOS/Domain/DailyVoice.pm';
 
 { package FakeQuery;
-	sub hashes { return $_[0]->{'rows'} }
+	sub hashes { return Mojo::Collection->new(@{ $_[0]->{'rows'} || [] }) }
 	sub hash   { return $_[0]->{'rows'}->[0] }
 }
 

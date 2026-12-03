@@ -20,6 +20,7 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use Mojo::Collection;
 use JawnOSTest;
 use Time::Local qw(timelocal);
 use Mojo::JSON qw(encode_json);
@@ -32,7 +33,7 @@ require 'JawnOS/Domain/MediaVoice.pm';
 require 'JawnOS/Domain/DailyVoice.pm';
 require 'JawnOS/Domain/Ai.pm';
 
-{ package FakeQuery; sub hashes { return $_[0]->{'rows'} } }
+{ package FakeQuery; sub hashes { return Mojo::Collection->new(@{ $_[0]->{'rows'} || [] }) } }
 
 # A fixed clock: Tuesday, December 2 2025 at 15:00 UTC. The suite pins TZ=UTC.
 my $now      = timelocal(0, 0, 15, 2, 11, 125) * 1000;
