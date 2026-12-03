@@ -61,7 +61,13 @@ sub voice_travel_answer($text, $meta = {}) {
 # before it. A question with no day or no clock time is ambiguous and stays
 # with the Guide.
 sub _travel_where_answer($low, $device, $now) {
-	return undef unless $low =~ /\bwhere\b/ && $low =~ /\b(?:was|were)\b/ && $low =~ /\b(?:i|we)\b/;
+	# "where did I end up yesterday afternoon" is the same question as "where
+	# was I"; the day-and-clock rule below still applies, so a bare "where did
+	# I end up yesterday" (no clock) stays undef and the place resolver keeps its
+	# whole-day "where did I go" turn.
+	return undef unless $low =~ /\bwhere\b/ && $low =~ /\b(?:i|we)\b/
+		&& ($low =~ /\b(?:was|were)\b/
+			|| $low =~ /\b(?:did|do)\s+(?:i|we)\s+(?:end|wind)\s+up\b/);
 	my $target = &_travel_when_moment($low, $now);
 	return undef unless defined $target;
 	my $r = eval { &Manager::help_where($target) } || {};
@@ -222,7 +228,12 @@ sub _travel_track_km($app, $start, $end, $max_speed, $max_gap) {
 # inside-to-outside crossing of the home plate in the last thirty days. No home
 # plate, no fixes, or fixes that never show an inside read as no answer.
 sub _travel_leave_answer($low, $now) {
-	return undef unless $low =~ /\bwhen\b/ && $low =~ /\bleav(?:e|es|ing|t)\b/ && $low =~ /\b(?:home|house)\b/;
+	# "left" is the same departure as "leave" ("when was the last time I left
+	# home"); the when-plus-home rule below is unchanged, so a bare "when did I
+	# last see ..." has no home word and stays with the history resolver.
+	return undef unless $low =~ /\bwhen\b/
+		&& ($low =~ /\bleav(?:e|es|ing|t)\b/ || $low =~ /\bleft\b/)
+		&& $low =~ /\b(?:home|house)\b/;
 	my $plate = &_travel_home_plate();
 	return undef unless $plate;
 	my $rows = eval {

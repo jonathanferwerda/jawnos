@@ -152,7 +152,10 @@ sub _media_next_answer($low, $meta) {
 # working autosave is not a session and the helper already skips it. With no
 # saved session the answer is undef, so the Guide keeps the turn.
 sub _media_drawing_answer($low, $meta) {
-	return undef unless $low =~ /\b(?:drawing|sketch|painting)\b/;
+	# "the last thing I drew" names a drawing by its verb. The word boundary keeps
+	# "drawer" and "withdraw" out, and the last+open rule below still has to hold,
+	# so "open my last photo" stays undef.
+	return undef unless $low =~ /\b(?:drawings?|drew|drawn|sketch(?:es)?|paintings?)\b/;
 	return undef unless $low =~ /\b(?:last|latest|newest|most recent|recent)\b/;
 	return undef unless $low =~ /\b(?:open|show|load|bring up|display)\b/;
 	my $sessions = eval { &Manager::marker_sessions('marker') };
