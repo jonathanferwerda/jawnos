@@ -208,7 +208,7 @@ sub matrix {
 	ok($r && $r->{'handled'}, 'a weekly reminder is proposed');
 	is($r->{'kind'}, 'reminder', 'the reminder names its kind');
 	like($r->{'speech'}, qr/every Sunday at 9am/, 'the day and hour are spoken');
-	is($calls[-1]->{'app'}, 'reminders', 'the reminder app action is used');
+	is($calls[-1]->{'app'}, 'clock', 'the reminder app action is used');
 	is($calls[-1]->{'do'}, 'repeat', 'the repeating action is named');
 	is($calls[-1]->{'params'}->{'schedule'}, 'every sunday', 'the recurrence reaches the action');
 	is($calls[-1]->{'params'}->{'text'}, 'water the plants', 'the reminder words reach the action');
@@ -394,11 +394,11 @@ sub matrix {
 	like($acts, qr/route => '\/manager\/notes_delete'/, 'the note delete route is named');
 	like($acts, qr/app => 'notes', do => 'category', kind => 'read'/, 'the notes-by-category read is declared');
 	like($acts, qr/app => 'notes', do => 'categories', kind => 'read'/, 'the category list read is declared');
-	like($acts, qr/app => 'reminders', do => 'repeat', kind => 'write'/, 'the repeating reminder write is declared');
+	like($acts, qr/app => 'clock', do => 'repeat', kind => 'write'/, 'the repeating reminder write is declared');
 	like($acts, qr/app => 'measures', do => 'answer', kind => 'read'/, 'the measure read is declared');
 	like($acts, qr/app => 'budget', do => 'remaining', kind => 'read'/, 'the budget remainder is declared');
 	like($acts, qr/app => 'budget', do => 'rent_due', kind => 'read'/, 'the rent due read is declared');
-	like($acts, qr/app => 'appointments', do => 'freebusy', kind => 'read'/, 'the free/busy read is declared');
+	like($acts, qr/app => 'clock', do => 'freebusy', kind => 'read'/, 'the free/busy read is declared');
 	like($acts, qr/app => 'people', do => 'birthdays', kind => 'read'/, 'the birthday read is declared');
 
 	my $routes = read_file('lib/JawnOS/Routes/manager_misc6.pm')

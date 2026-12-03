@@ -416,7 +416,7 @@ sub _life_reminder_answer($low, $meta) {
 	}
 	return undef unless defined $start;
 
-	my $r = &_life_app_action('reminders', 'repeat', {
+	my $r = &_life_app_action('clock', 'repeat', {
 		text => $text, schedule => $schedule, start => $start,
 		hour => $hour, minute => $minute, app => 'reminders',
 	}, $meta);

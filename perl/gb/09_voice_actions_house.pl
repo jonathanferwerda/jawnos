@@ -911,7 +911,7 @@ push @gb::app_actions, (
 
 	# ---- Reminders -------------------------------------------------------
 	{
-		app => 'reminders', do => 'repeat', kind => 'write',
+		app => 'clock', do => 'repeat', kind => 'write',
 		method => 'post', route => '/manager/appointment/reminder_repeat',
 		params => {
 			text => 'what to remind the person about (required)',
@@ -998,7 +998,7 @@ push @gb::app_actions, (
 
 	# ---- Appointments ----------------------------------------------------
 	{
-		app => 'appointments', do => 'freebusy', kind => 'read',
+		app => 'clock', do => 'freebusy', kind => 'read',
 		method => 'get', route => '/manager/appointment/freebusy',
 		params => {
 			start => 'the window start in epoch milliseconds (required)',
