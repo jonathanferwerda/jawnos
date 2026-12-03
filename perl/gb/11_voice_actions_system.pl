@@ -509,6 +509,27 @@ push @gb::app_actions, (
 			return 'I could not pair that device.';
 		},
 	},
+	{
+		app => 'embedded', do => 'rooms', kind => 'write',
+		method => 'post', route => '/manager/embedded/room_count',
+		params => {
+			edt => 'the device type',
+			chip_id => 'the device chip',
+			room_count => 'how many rooms to show, from 0 to 100',
+		},
+		required => { edt => 'the device type', chip_id => 'the device chip', room_count => 'the room count' },
+		confirm => 'I can set how many rooms that device shows. Confirm it and I will.',
+		desc => 'set how many rooms a watch or deck shows',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $name = ($d->{'name'} // '') ne '' ? $d->{'name'} : 'That device';
+			return 'I could not set the rooms on ' . $name . '.' unless $d->{'ok'};
+			my $n = defined $d->{'room_count'} ? $d->{'room_count'} : 0;
+			my $word = (ref $gb::numerics eq 'HASH' && defined $gb::numerics->{$n})
+				? $gb::numerics->{$n} : $n;
+			return ucfirst($name) . ' now shows ' . $word . ($n == 1 ? ' room.' : ' rooms.');
+		},
+	},
 
 	# ---- Sound -----------------------------------------------------------
 	{

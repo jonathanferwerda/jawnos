@@ -842,4 +842,47 @@ sub action_44634 {
 	}));
 }
 
+# POST /manager/embedded/room_count
+# Set how many rooms a watch or deck draws and push it with Now Me. The panel
+# saves room_count and lets the device collect it on its next poll; a spoken
+# request should land at once, so this is the save and the push in one call.
+sub action_99711 {
+	my $c = shift;
+	my $edt = $c->param('edt');
+	my $chip_id = $c->param('chip_id');
+	my $room_count = $c->param('room_count');
+	my $timestamp = $c->param('timestamp') || &subs::rightNow();
+	# Only a watch or a deck draws a room grid; the panel hides the setting on a
+	# microcontroller, and a board has no rooms to show. Refuse it in words a
+	# person hears rather than saving a count nothing will read.
+	if (($edt // '') eq '' || $edt eq 'microcontroller') {
+		return $c->render(json => { error => 'That board has no rooms to show' });
+	}
+	unless (defined $room_count && $room_count =~ /^\d+$/ && $room_count <= 100) {
+		return $c->render(json => { error => 'Tell me how many rooms, from 0 to 100' });
+	}
+	my $watch = &subs::embedded_device($timestamp, $edt, $chip_id);
+	unless ($watch->{'chip_id'}) {
+		return $c->render(json => { error => 'I could not find that device' });
+	}
+	# Save the count on the device's own operator door before Now Me reads it, so
+	# the push carries the new count rather than the one it had before.
+	my $od = &subs::setting_grabber({ app => $edt, setting => 'operator_door', subsetting => $chip_id });
+	my $op_d = eval { decode_json $od } || {};
+	$op_d->{'__specs'}->{'room_count'} = $room_count + 0;
+	&subs::setting_setter({ app => $edt, setting => 'operator_door', subsetting => $chip_id, value => encode_json $op_d, timestamp => $timestamp });
+	my $res = &now_me({ c => $c, timestamp => $timestamp, edt => $edt, chip_id => $chip_id, force_home => 1 });
+	my $result = ref $res ? (eval { $res->body } // '') : (defined $res ? "$res" : '');
+	return $c->render(json => { error => 'I could not find that device' })
+		if $result eq 'device not listed';
+	return $c->render(json => { error => 'That device is paired to another machine' })
+		if $result eq 'hosted elsewhere';
+	$c->render(json => {
+		ok => 1,
+		result => $result,
+		room_count => $room_count + 0,
+		name => $watch->{'name'} || $edt,
+	});
+}
+
 1;

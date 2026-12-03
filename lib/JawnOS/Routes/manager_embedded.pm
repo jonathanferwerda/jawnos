@@ -31,6 +31,7 @@ sub routes {
 	[44632, 'post', '/manager/embedded/remote_save', 'action_44632'],
 	[44633, 'post', '/manager/embedded/remote_send', 'action_44633'],
 	[44634, 'post', '/manager/embedded/remote_delete', 'action_44634'],
+	[99711, 'post', '/manager/embedded/room_count', 'action_99711'],
 	);
 }
 

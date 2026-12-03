@@ -1,7 +1,8 @@
-# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/11_voice_actions_system.pl lib/JawnOS/Routes.pm perl/help/topics_apps.pl perl/help/topics_configure.pl perl/help/topics_features.pl perl/help/topics_mail.pl perl/help/topics_people.pl perl/help/topics_web.pl
+# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/05_abilities_and_studio.pl perl/gb/11_voice_actions_system.pl lib/JawnOS/Routes.pm perl/help/topics_apps.pl perl/help/topics_configure.pl perl/help/topics_features.pl perl/help/topics_mail.pl perl/help/topics_people.pl perl/help/topics_web.pl
 # covers:    The system/app actions voice was missing: power, notifications,
 #           packages, network, security, handbook, scan, studio, notes, search,
-#           IDE, the process monitor, the device fleet and the house volume.
+#           IDE, the process monitor, the device fleet (including a device's
+#           room count) and the house volume.
 #           Every entry names a route the server dispatches, a kind and method
 #           that agree, an app-scoped help topic, and a speech sub; the key
 #           reads and writes name the routes they do.
@@ -18,10 +19,11 @@ use JawnOSTest;
 require './perl/gb/03_engines_and_tools.pl';
 my $base = scalar @gb::app_actions;
 require './perl/gb/11_voice_actions_system.pl';
+require './perl/gb/05_abilities_and_studio.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read embedded/battery embedded/ota embedded/now_me sound/volume sound/set_volume);
+my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read embedded/battery embedded/ota embedded/now_me embedded/rooms sound/volume sound/set_volume);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the system actions file declares entries');
 
@@ -99,10 +101,11 @@ entry_is('process_monitor/read', 'read', 'get', '/manager/process_monitor/data',
 entry_is('search/web',       'read',  'get',  '/manager/search/web',       'search web');
 entry_is('studio/transport', 'write', 'post', '/manager/studio/transport', 'studio transport');
 
-# Embedded: the device's battery, its firmware and its pairing.
+# Embedded: the device's battery, its firmware, its pairing and its room count.
 entry_is('embedded/battery', 'read',  'get',  '/manager/embedded/device_query', 'embedded battery');
 entry_is('embedded/ota',     'write', 'post', '/manager/embedded/ota_uploader', 'embedded OTA');
 entry_is('embedded/now_me',  'write', 'post', '/manager/embedded/now_me',       'embedded Now Me');
+entry_is('embedded/rooms',   'write', 'post', '/manager/embedded/room_count',   'embedded rooms');
 
 # Sound: the house volume relay, read and set.
 entry_is('sound/volume',     'read',  'get',  '/manager/volume',     'sound volume');
@@ -158,6 +161,13 @@ like($by{'embedded/now_me'}->{'speech'}->({ ok => 1, result => 'pushed over blue
 	qr/pairing over Bluetooth/, 'Now Me names the Bluetooth push');
 like($by{'embedded/now_me'}->{'speech'}->({ ok => 0, result => 'hosted elsewhere' }),
 	qr/paired to another machine/, 'Now Me says the device belongs elsewhere');
+
+like($by{'embedded/rooms'}->{'speech'}->({ ok => 1, room_count => 4, name => 'the deck' }),
+	qr/The deck now shows four rooms\./, 'rooms tells the deck how many it shows');
+like($by{'embedded/rooms'}->{'speech'}->({ ok => 1, room_count => 1, name => 'the deck' }),
+	qr/The deck now shows one room\./, 'rooms says one room in the singular');
+like($by{'embedded/rooms'}->{'speech'}->({}),
+	qr/could not set the rooms/, 'rooms says when it could not set the count');
 
 like($by{'sound/volume'}->{'speech'}->({ ok => 1, volume => 42 }),
 	qr/42 percent/, 'sound volume reads the level');

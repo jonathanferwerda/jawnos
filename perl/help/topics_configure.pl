@@ -214,7 +214,7 @@ $topic{'embedded'} = {
 		title => 'Embedded', category => 'apps', app => 'embedded',
 		templates => [ 'templates/embedded/embedded.html.ep', 'templates/embedded/component.html.ep', 'templates/embedded/body.html.ep' ],
 		controls => [ 'A name for this pin on the device', 'Add this pin', 'Bad', 'Choose a watch, deck or board', 'Choose the device to control', 'Close', 'Delay', 'Good', 'Home', 'Read the board\'s learned remotes again', 'Save', 'The machine this device is paired to', 'This pin is wired', 'What a press does', 'Which machine runs this' ],
-		verified => '2026-11-23',
+		verified => '2026-12-02',
 		summary => 'The device fleet, from the desktop.',
 		body => [
 			'Embedded is the fleet view: it lists the JawnOS devices on your network, their purposes and models, and lets you query one, send a room to a watch, deck or board, and set how a device behaves.',
@@ -228,12 +228,13 @@ $topic{'embedded'} = {
 			'IR remotes have their own panel under the GPIO list. Set the Receiver pin and the Learn window (ms), press Learn and press a button on the remote: the board times the burst and posts it back as a pending capture. Every remote is listed with its pin and how many transitions it holds; a pending capture also carries a box to name it, and Save keeps it under that name. Press Send to replay a learned remote, or Delete to forget it. Press Refresh to read the list again.',
 			'A pin can record instead of running a command: choose Video or Audio under Movement, then pick the source - Camera (rear), Camera (front), Microphone or System audio - and the machine that records. The first press starts the recording on that machine; the next press stops it. This machine records on the computer, phone or server that serves the board.',
 			'Every device reports the build it is running, and the Firmware line beside the OTA button shows both that build and the one this machine holds. Press OTA and the stored image goes to the board; if this machine is holding an image built from older firmware, the press is refused and says so, so a board is never quietly rolled back. Tick Auto OTA and the house sends the stored image by itself whenever the device reports an older build.',
-			'The Guide answers for a device by name: ask how much battery a watch, deck or board has left, ask it to send the stored firmware (OTA), or ask it to pair the device with this machine (Now Me). A battery answer reads the device\'s own report, or the last reading the house kept while the device was off its network; a firmware send and a pairing are spoken back as a proposal and wait for a yes.'
+			'The Guide answers for a device by name: ask how much battery a watch, deck or board has left, ask it to send the stored firmware (OTA), ask it to pair the device with this machine (Now Me), or ask it to show a number of rooms on a watch or deck. A battery answer reads the device\'s own report, or the last reading the house kept while the device was off its network; a firmware send and a pairing are spoken back as a proposal and wait for a yes. A rooms request saves the count and pushes it with Now Me, and is answered "The deck now shows four rooms." A board with no rooms is refused and says so.'
 		],
 		steps => [
 			'Open Embedded to list the devices on your network.',
 			'Choose a device from the chip list, then press Query to ask a board what it is.',
 			'Set the room\'s buttons, then press Now Me to send that room to a watch or deck.',
+			'Ask the Guide to show a number of rooms on a watch or deck, for example "show four rooms on the deck".',
 			'On a watch or t-deck row, set the Voice select to choose what it listens for, then press Now Me to push the change.',
 			'On a device row, type the WiFi name or press Scan to pick a nearby network.',
 			'On an input pin, choose Video or Audio under Movement, pick the camera or microphone kind and the machine that records, then press the pin once to start and again to stop.',
