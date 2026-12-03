@@ -570,6 +570,7 @@ sub house_advertise_command {
 }
 
 sub house_advertise_supervise {
+	my ($heartbeat) = @_;
 	# Keep the publisher up for as long as this tree lives. A nested fork/exec is
 	# used rather than a shell background job so the avahi child dies with the
 	# supervisor (and the supervisor with President).
@@ -592,8 +593,23 @@ sub house_advertise_supervise {
 		if (!defined $pid) { sleep 10; next; }
 		if (!$pid) { exec @cmd; exit 1; }
 		local $SIG{TERM} = sub { kill 'TERM', $pid; exit 0; };
-		waitpid($pid, 0);
+		&house_advertise_wait($pid, $heartbeat);
 		sleep 15;
+	}
+}
+
+# Wait for the publisher without outliving the job's heartbeat lease. The
+# publisher runs for the life of the tree, so a blocking waitpid() here would
+# never return; the reaper would see the 5m lease go quiet, TERM a healthy
+# advertise and "recover the tree" - a restart with no fault behind it. Poll,
+# and let the job beat while its child is alive.
+sub house_advertise_wait {
+	my ($pid, $heartbeat) = @_;
+	while (1) {
+		my $got = waitpid($pid, POSIX::WNOHANG());
+		return $got if $got == $pid || $got == -1;
+		eval { $heartbeat->() } if ref $heartbeat eq 'CODE';
+		select(undef, undef, undef, 0.25);
 	}
 }
 

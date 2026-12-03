@@ -115,6 +115,29 @@ SKIP: {
 	is($built, 1, 'a known parent enters the loop');
 }
 
+# The publisher is long-lived, so the supervisor must not block in waitpid:
+# a blocking wait outlives the job's 5m heartbeat lease, the reaper TERMs a
+# healthy advertise, and the tree restarts with no fault behind it. The wait
+# beats while the child is alive and still reaps it.
+SKIP: {
+	skip 'Network.pm did not load', 2 unless $network_loaded;
+	my $beats = 0;
+	my $pid = fork();
+	if (!defined $pid) {
+		fail('fork for the heartbeat wait');
+		fail('the heartbeat runs while the publisher is alive');
+	}
+	elsif (!$pid) {
+		sleep 0.3;
+		POSIX::_exit(0);
+	}
+	else {
+		my $reaped = subs::house_advertise_wait($pid, sub { $beats++ });
+		is($reaped, $pid, 'the wait reaps its child');
+		ok($beats >= 1, 'the heartbeat runs while the publisher is alive');
+	}
+}
+
 my $tmp = tempdir(CLEANUP => 1);
 
 # The master hands the killer its own root on every stop, and places a pid in

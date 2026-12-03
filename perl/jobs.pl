@@ -218,7 +218,9 @@ sub job_house_advertise {
 	sleep 5;
 	while (1) {
 		&subs::subprocessor_heartbeat();
-		eval { &subs::house_advertise_supervise(); };
+		# The publisher lives as long as its child; beat while supervising, or
+		# the 5m lease expires and the reaper restarts a healthy tree.
+		eval { &subs::house_advertise_supervise(sub { &subs::subprocessor_heartbeat() }); };
 		sleep 30;
 	}
 }
