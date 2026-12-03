@@ -594,9 +594,16 @@ sub setting_setter {
 	}
 
 	if ($setting eq 'uuid') {
-		my $s_old = &db_select('settings', undef, { app => $app, setting => $setting, device => $dev })->hashes->[0];
-		if ($s_old->{'value'}) {
-			return { app => $app, timestamp => $timestamp, setting => $setting, value => $s_old->{'value'}, device => $dev, browser_tab_id => $browser_tab_id };
+		# db_select answers nothing when it cannot reach the database at all (a
+		# worker that has just started, a store being replaced). That is not a
+		# row: read it defensively so a settings write never turns a missing
+		# handle into a die, and say so rather than writing a silent replacement.
+		my $s_old = eval { &db_select('settings', undef, { app => $app, setting => $setting, device => $dev }) };
+		&subs::log_writer('setting_setter: uuid read found no database (app=' . (defined $app ? $app : 'undef') . ')')
+			unless $s_old;
+		my $old = $s_old ? eval { $s_old->hashes->[0] } : undef;
+		if (ref $old eq 'HASH' && $old->{'value'}) {
+			return { app => $app, timestamp => $timestamp, setting => $setting, value => $old->{'value'}, device => $dev, browser_tab_id => $browser_tab_id };
 		}
 	}
 

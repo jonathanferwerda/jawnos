@@ -303,4 +303,20 @@ is(scalar @{ &subs::db_query("select * from continent where app = 'weather'")->h
 is(scalar @{ setting_rows('weather', 'locations') }, 1,
 	'while the app settings the new UI uses stay');
 
+# A settings uuid read that cannot reach the database is not a row. A worker
+# that had just started once died here (Name.pm line 597) on a voice turn; the
+# read must fall through, not dereference nothing and turn the answer into an
+# exception the person sees.
+{
+	no warnings 'redefine';
+	local *subs::db_select = sub { undef };
+	my $ok = eval {
+		&subs::setting_setter({ app => 'guard_probe', setting => 'uuid', value => 'guard-uuid', device => $device });
+		1;
+	};
+	ok($ok, 'a uuid read with no database does not die');
+	is($@, '', 'and leaves no error behind');
+}
+
+
 done_testing();

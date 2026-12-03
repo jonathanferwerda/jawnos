@@ -20,6 +20,7 @@ use feature 'signatures';
 no warnings 'experimental::signatures';
 
 use Mojo::JSON qw(decode_json encode_json);
+use Scalar::Util qw(blessed);
 
 our $log;
 
@@ -236,6 +237,11 @@ sub _records_rows($sql, @args) {
 	my $q = eval { &subs::db_query($sql, @args) };
 	return [] unless $q && $q->can('hashes');
 	my $rows = eval { $q->hashes } || [];
+	# Mojo::SQLite::Results->hashes answers a Mojo::Collection, not a plain
+	# arrayref. It dereferences as one, but ref() names the class, so the old
+	# ref-ARRAY test threw every row away in the live app while the arrayref
+	# test double kept passing.
+	$rows = $rows->to_array if blessed($rows) && $rows->can('to_array');
 	return ref $rows eq 'ARRAY' ? $rows : [];
 }
 

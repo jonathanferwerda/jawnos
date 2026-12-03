@@ -24,6 +24,7 @@ use Test::More;
 use JawnOSTest;
 use File::Slurp qw(read_file);
 use Mojolicious;
+use Mojo::Collection;
 use Mojo::Transaction::HTTP;
 use Time::Local qw(timelocal timegm);
 
@@ -31,7 +32,11 @@ require './perl/help.pl';
 require 'JawnOS/Domain/VoiceFunnel.pm';
 require 'JawnOS/Domain/Recall.pm';
 
-{ package FakeQuery; sub hashes { return $_[0]->{'rows'} } }
+# The live db_query's ->hashes is a Mojo::Collection. The double returns the
+# same shape, so a ref-ARRAY test in the row helper cannot pass here while the
+# app throws every row away.
+{ package FakeQuery; sub hashes { return Mojo::Collection->new(@{ $_[0]->{'rows'} }) } }
+
 
 # A fixed clock: Tuesday, December 2 2025 at 15:00 local. The period helpers are
 # stubbed below so every test reads the same calendar the resolver does.
