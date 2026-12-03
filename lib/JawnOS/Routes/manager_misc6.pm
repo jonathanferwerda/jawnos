@@ -34,6 +34,8 @@ sub routes {
 	[53027, 'post', '/manager/note_header', 'action_53027'],
 	[53040, 'post', '/manager/notes_categories', 'action_53040'],
 	[92004, 'post', '/manager/notes_delete', 'action_92004'],
+	[58310, 'get', '/manager/notes/list', 'action_58310'],
+	[58311, 'get', '/manager/notes/categories', 'action_58311'],
 	);
 }
 

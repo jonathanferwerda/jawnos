@@ -31,6 +31,9 @@ sub routes {
 	[7071, 'get', '/manager/editor', 'action_7071'],
 	[18101, 'get', '/manager/app_section', 'action_18101'],
 	[7077, 'get', '/manager/magazine/neighbour_publish', 'action_7077'],
+	[58312, 'get', '/manager/measures/answer', 'action_58312'],
+	[58313, 'get', '/manager/appointment/freebusy', 'action_58313'],
+	[58314, 'post', '/manager/appointment/reminder_repeat', 'action_58314'],
 	);
 }
 

@@ -847,4 +847,120 @@ sub action_7077 {
 	}
 }
 
+
+# GET /manager/measures/answer
+#
+# One measure question answered as JSON: the newest reading of a named measure,
+# the readings totalled over a period, or the step goal read at a named day. The
+# spoken life resolver calls the same helpers, so the answer a watch hears and
+# the answer this route returns cannot drift.
+sub action_58312 {
+	my $c = shift;
+	$c->render(json => &subs::life_measure_answer(
+		$c->param('mode') // 'reading',
+		$c->param('measure') // '',
+		$c->param('period') // 'week',
+		$c->param('date'),
+	));
+}
+
+# GET /manager/appointments/freebusy
+#
+# Whether a window holds a calendar event: start and end in epoch milliseconds,
+# the same appointment types the agenda draws. A session that runs into the
+# window counts by the time it actually overlaps.
+sub action_58313 {
+	my $c = shift;
+	$c->render(json => &subs::life_free_busy(
+		$c->param('start'),
+		$c->param('end'),
+		{ chip_id => &subs::device_setter() },
+	));
+}
+
+# POST /manager/reminders/repeat
+#
+# A repeating reminder. The words to remember, the recurrence ("every sunday")
+# and the first moment are already parsed by the caller; this writes the first
+# appointment and its repeats through the same writer every press uses, then
+# arms the Clock alarm that makes it fire. A weekly or daily recurrence rides one
+# repeating alarm; any other recurrence arms the first occurrence.
+sub action_58314 {
+	my $c = shift;
+	my $app = &subs::unformat_name($c->param('app') || 'reminders');
+	$app = 'reminders' unless length $app;
+	my $text = $c->param('text') // '';
+	$text =~ s/^\s+|\s+$//g;
+	my $schedule = $c->param('schedule') // '';
+	$schedule =~ s/^\s+|\s+$//g;
+	return $c->render(json => { ok => 0, error => 'I need what to remind you about.' })
+		unless length $text;
+	return $c->render(json => { ok => 0, error => 'I need how often to remind you.' })
+		unless length $schedule;
+	my $start = $c->param('start');
+	$start = &subs::rightNow() unless defined $start && $start =~ /^\d+$/ && $start > 0;
+	$start += 0;
+	my $plan = eval { &subs::schedule_from_text($schedule, $start, app => $app, type => 'start', max => 26) } || {};
+	return $c->render(json => { ok => 0, error => ($plan->{'ask'} || 'I could not read that recurrence.') })
+		if $plan->{'ask'};
+	my @dates = ($start);
+	my %seen = ($start => 1);
+	foreach my $ts ( @{ ref $plan->{'dates'} eq 'ARRAY' ? $plan->{'dates'} : [] } ) {
+		next unless defined $ts && "$ts" =~ /^\d+$/ && $ts > $start;
+		next if $seen{$ts}++;
+		push @dates, $ts;
+		last if @dates >= 26;
+	}
+	my @written;
+	foreach my $ts ( @dates ) {
+		my $uuid = &subs::random_string_creator(40);
+		my $ok = eval {
+			&appointment_writer($c, {
+				uuid => $uuid, app => $app, type => 'start', timestamp => $ts,
+				notes => $text, source => 'guide', server_time => &subs::rightNow(),
+			});
+			1;
+		};
+		push @written, $ts if $ok;
+	}
+	my @lt = localtime(int($start / 1000));
+	my $hour = $lt[2];
+	my $minute = $lt[1];
+	my %weekday;
+	foreach my $ts ( @written ) { $weekday{ (localtime(int($ts / 1000)))[6] } = 1; }
+	my @sorted = sort { $a <=> $b } @written;
+	my $regular = scalar(@sorted) > 1 ? 1 : 0;
+	for my $i ( 1 .. $#sorted ) {
+		my $gap = int(($sorted[$i] - $sorted[$i - 1]) / 86400000);
+		$regular = 0 unless $gap == 1 || $gap == 7;
+	}
+	my $alarm_added = 0;
+	my @alarms = eval { @{ &subs::clock_alarms_read() } } || ();
+	if (@alarms < 10) {
+		my $now = &subs::rightNow();
+		my %alarm = (
+			uuid => &subs::random_string_creator(24), hour => $hour, minute => $minute,
+			enabled => 1, label => $text, machines => [ &subs::signatorial_designer() || '' ],
+			updated => $now, created => $now,
+		);
+		if ($regular) {
+			$alarm{'days'} = [ sort { $a <=> $b } keys %weekday ];
+		}
+		else {
+			$alarm{'days'} = [];
+			$alarm{'at'} = $start;
+			$alarm{'date'} = localtime(int($start / 1000))->strftime('%Y-%m-%d');
+		}
+		my $normal = eval { &subs::clock_normalize_alarm(\%alarm) };
+		if (ref $normal eq 'HASH') {
+			push @alarms, $normal;
+			$alarm_added = eval { &subs::clock_alarms_write(\@alarms); 1 } ? 1 : 0;
+		}
+	}
+	$c->render(json => {
+		ok => 1, app => $app, count => scalar @written, first => $start,
+		schedule => $schedule, alarm => $alarm_added,
+	});
+}
+
 1;

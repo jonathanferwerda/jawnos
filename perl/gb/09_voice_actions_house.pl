@@ -858,6 +858,187 @@ push @gb::app_actions, (
 			return ucfirst($app) . ' has ' . $n . ' record' . ($n == 1 ? '' : 's') . $when . '.';
 		},
 	},
+
+	# ---- Notes (the wave-3 life reads and writes) ------------------------
+	{
+		app => 'notes', do => 'delete', kind => 'write',
+		method => 'post', route => '/manager/notes_delete',
+		params => {
+			uuids => 'a JSON list of the note uuids to delete, e.g. ["abc123"] (required)',
+		},
+		required => { uuids => 'the note to delete' },
+		confirm => 'I can delete that note. Confirm it and I will.',
+		desc => 'delete a note, or several at once',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $err = $d->{'error'} // '';
+			return 'I could not delete that note: ' . $err if length $err;
+			my $deleted = ref $d->{'deleted'} eq 'ARRAY' ? scalar @{ $d->{'deleted'} } : 0;
+			return 'I deleted that note.' if $deleted == 1;
+			return 'I deleted ' . $deleted . ' notes.' if $deleted > 1;
+			return 'I could not find that note to delete.';
+		},
+	},
+	{
+		app => 'notes', do => 'category', kind => 'read',
+		method => 'get', route => '/manager/notes/list',
+		params => {
+			category => 'the note category to read, in the house\'s own words (required)',
+		},
+		required => { category => 'the note category' },
+		desc => 'read the notes filed under one category',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			return ($d->{'text'} // '') if $d->{'ok'} && length($d->{'text'} // '');
+			my $err = $d->{'error'} // '';
+			return length $err ? ucfirst($err) : 'I could not read that category.';
+		},
+	},
+	{
+		app => 'notes', do => 'categories', kind => 'read',
+		method => 'get', route => '/manager/notes/categories',
+		params => {},
+		desc => 'list the house\'s note categories',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			return ($d->{'text'} // '') if $d->{'ok'} && length($d->{'text'} // '');
+			return 'I could not read the note categories.';
+		},
+	},
+
+	# ---- Reminders -------------------------------------------------------
+	{
+		app => 'reminders', do => 'repeat', kind => 'write',
+		method => 'post', route => '/manager/appointment/reminder_repeat',
+		params => {
+			text => 'what to remind the person about (required)',
+			schedule => 'how often, in words such as every Sunday or every week (required)',
+			start => 'the first occurrence in epoch milliseconds, optional',
+			hour => 'the hour of the day, 0 to 23, for the Clock alarm, optional',
+			minute => 'the minute, 0 to 59, for the Clock alarm, optional',
+			app => 'the app the reminder belongs to, reminders unless named, optional',
+		},
+		required => {
+			text => 'what to remember',
+			schedule => 'how often to remind',
+		},
+		confirm => 'I can set that repeating reminder. Confirm it and I will.',
+		desc => 'set a reminder that repeats',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $err = $d->{'error'} // '';
+			return 'I could not set that reminder: ' . $err if length $err;
+			my $text = $p->{'text'} // '';
+			my $count = defined $d->{'count'} ? $d->{'count'} + 0 : 0;
+			my $say = length $text ? 'I will remind you to ' . $text : 'I will remind you';
+			$say .= ', starting ' . scalar(localtime(int(($d->{'first'} // 0) / 1000)));
+			$say =~ s/\s+\d{2}:\d{2}:\d{2} \d{4}$//;
+			$say .= ($count > 1 ? ' and ' . ($count - 1) . ' more times' : '');
+			return $say . '.';
+		},
+	},
+
+	# ---- Measures --------------------------------------------------------
+	{
+		app => 'measures', do => 'answer', kind => 'read',
+		method => 'get', route => '/manager/measures/answer',
+		params => {
+			mode => 'reading for the newest value, period for a total, goal for the step goal (reading by default)',
+			measure => 'the measure in words: blood pressure, sleep, steps or weight (required)',
+			period => 'day, week, month or year, for a period total, optional (week by default)',
+			date => 'today, yesterday or the moment to read, optional',
+		},
+		required => { measure => 'the measure to read' },
+		desc => 'read a measure\'s newest value, a period total or the step goal',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			return ($d->{'text'} // '') if $d->{'ok'} && length($d->{'text'} // '');
+			my $err = $d->{'error'} // '';
+			return length $err ? ucfirst($err) : 'I could not read that measure.';
+		},
+	},
+
+	# ---- Budget ----------------------------------------------------------
+	{
+		app => 'budget', do => 'remaining', kind => 'read',
+		method => 'get', route => '/manager/budget/remaining',
+		params => {
+			budget => 'the app whose budget to read, in the person\'s words, e.g. grocery (required)',
+			timestamp => 'the moment to read it at, optional',
+		},
+		required => { budget => 'which budget' },
+		desc => 'read how much is left in one app\'s budget',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			return ($d->{'text'} // '') if $d->{'ok'} && length($d->{'text'} // '');
+			my $err = $d->{'error'} // '';
+			return length $err ? ucfirst($err) : 'I could not read that budget.';
+		},
+	},
+	{
+		app => 'budget', do => 'rent_due', kind => 'read',
+		method => 'get', route => '/manager/budget/rent_due',
+		params => {},
+		desc => 'read when the next rent bill is due',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			return ($d->{'text'} // '') if $d->{'ok'} && length($d->{'text'} // '');
+			my $err = $d->{'error'} // '';
+			return length $err ? ucfirst($err) : 'I could not read the rent schedule.';
+		},
+	},
+
+	# ---- Appointments ----------------------------------------------------
+	{
+		app => 'appointments', do => 'freebusy', kind => 'read',
+		method => 'get', route => '/manager/appointment/freebusy',
+		params => {
+			start => 'the window start in epoch milliseconds (required)',
+			end => 'the window end in epoch milliseconds (required)',
+		},
+		required => {
+			start => 'the window start',
+			end => 'the window end',
+		},
+		desc => 'read whether a window holds a calendar event',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			return 'I could not read the calendar.' unless $d->{'ok'};
+			my $rows = ref $d->{'rows'} eq 'ARRAY' ? $d->{'rows'} : [];
+			my $count = defined $d->{'count'} ? $d->{'count'} + 0 : scalar @{$rows};
+			return 'You are free then.' unless $count;
+			my $first = ref $rows->[0] eq 'HASH' ? ($rows->[0]->{'label'} // '') : '';
+			my $say = $count == 1 ? 'You have one appointment then' : 'You have ' . $count . ' appointments then';
+			$say .= ': ' . $first if length $first;
+			return $say . '.';
+		},
+	},
+
+	# ---- People ----------------------------------------------------------
+	{
+		app => 'people', do => 'birthdays', kind => 'read',
+		method => 'get', route => '/manager/people/birthdays',
+		params => {
+			days => 'how many days ahead to read, optional (30 by default)',
+		},
+		desc => 'read the birthdays coming up in a window',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			return ($d->{'text'} // '') if $d->{'ok'} && length($d->{'text'} // '');
+			my $err = $d->{'error'} // '';
+			return length $err ? ucfirst($err) : 'I could not read the birthdays.';
+		},
+	},
 );
 
 1;

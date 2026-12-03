@@ -369,4 +369,24 @@ sub action_22579 {
 	});
 }
 
+
+# GET /manager/budget/remaining
+#
+# What is left of one named budget. The word is the app whose budget setting is
+# read; the figure is the target less what the budget calculator says is spent,
+# the same reading the app's own budget light shows.
+sub action_58315 {
+	my $c = shift;
+	$c->render(json => &subs::life_budget_remaining($c->param('budget')));
+}
+
+# GET /manager/budget/rent_due
+#
+# The next rent bill: the payable schedule whose vendor or item names rent, and
+# the due date the schedule run has already worked out.
+sub action_58316 {
+	my $c = shift;
+	$c->render(json => &subs::life_rent_due());
+}
+
 1;

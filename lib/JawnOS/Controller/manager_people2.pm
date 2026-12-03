@@ -161,4 +161,16 @@ sub action_24564 {
 }
 
 
+
+# GET /manager/people/birthdays
+#
+# The saved birthdays inside a window, soonest first. The window is days, 30 by
+# default; a birthday with no year reads as its next anniversary.
+sub action_58317 {
+	my $c = shift;
+	my $days = $c->param('days');
+	$days = 30 unless defined $days && $days =~ /^\d+$/;
+	$c->render(json => &subs::life_birthdays($days));
+}
+
 1;

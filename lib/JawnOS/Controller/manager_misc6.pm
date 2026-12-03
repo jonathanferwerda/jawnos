@@ -991,4 +991,25 @@ sub action_25425 {
 	);
 }
 
+
+# GET /manager/notes/list
+#
+# The spoken and JSON read of one note category: the rows the Notes app lists,
+# filtered to the category the caller names, with the newest first. It is the
+# same rows and the same labels the window draws, so "what notes are in errands"
+# answers from what the person would see.
+sub action_58310 {
+	my $c = shift;
+	$c->render(json => &subs::life_notes_category($c->param('category')));
+}
+
+# GET /manager/notes/categories
+#
+# The house's note categories, in chip order, with their resolved labels. This is
+# the Notes window's own list handed to voice and to any caller that needs it.
+sub action_58311 {
+	my $c = shift;
+	$c->render(json => &subs::life_note_categories());
+}
+
 1;
