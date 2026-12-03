@@ -131,6 +131,33 @@ like($js, qr/t: 'move', x:/, 'pointer moves are normalized fractions');
 like($js, qr/t: 'wheel', dy:/, 'the wheel is sent');
 like($js, qr/t: 'release'/, 'release is sent before the session ends');
 
+# ------------------------------------------------------ consent before hello
+# The agent sends a pending consent before its contract hello; the viewer must
+# accept it, show the wait and start nothing, still waiting for the real hello.
+like($js, qr/type !== 'hello' && type !== 'consent'/, 'the data channel accepts consent before the hello');
+like($js, qr/if \(type === 'hello'\) \{ W\.welcomed = true; \}/, 'only the real hello marks the channel welcomed');
+like($js, qr/case 'consent':/, 'the viewer handles the consent message');
+like($js, qr/msg\.state === 'pending'/, 'a pending consent is the state the viewer shows');
+like($js, qr/Waiting for the customer to allow/, 'the waiting status uses the on-screen words');
+
+my ($consent) = $js =~ /case 'consent':(.*?)case 'join':/s;
+ok($consent, 'the consent branch is followed by the join branch');
+unlike($consent, qr/startDeskAppointment/, 'a consent starts no desktop row');
+my ($hello) = $js =~ /function onHello\(hello\) \{(.*?)\n\t\}/s;
+ok($hello, 'the viewer has an onHello');
+like($hello, qr/startDeskAppointment\(\)/, 'the desktop row starts on hello, after Allow');
+
+# ----------------------------------------------------- stale status recovery
+# rxAt only moves on the room socket, so data-channel frames must refresh it and
+# restore the Live status the ping timer replaced with a warning.
+like($js, qr/function markRx\(\)/, 'the viewer has a markRx');
+like($js, qr/R\.stale && R\.live/, 'markRx only restores a live session');
+like($js, qr/function onMessage\(data\) \{\s*markRx\(\);/, 'onMessage refreshes rx at the top');
+like($js, qr/function drawFrame\(buf\) \{\s*markRx\(\);/, 'drawFrame refreshes rx at the top');
+like($js, qr/R\.liveStatus = T\('Live'\)[\s\S]{0,90}R\.stale = false;/, 'onHello stores the live status and clears stale');
+like($js, qr/R\.stale = true;\s*setStatus\(T\('The agent stopped answering\.'\)\)/s,
+	'the ping timer arms the stale flag before the warning');
+
 # syntax, when node is available
 my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;

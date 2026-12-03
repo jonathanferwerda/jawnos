@@ -26,6 +26,8 @@
 		lastAckSeq: -1,
 		lastAckAt: 0,
 		rxAt: 0,
+		stale: false,
+		liveStatus: '',
 		queue: [],
 		flushTimer: null,
 		flushDelay: null,
@@ -118,8 +120,18 @@
 
 	// ------------------------------------------------------------ transport
 
+	function markRx() {
+		R.rxAt = Date.now();
+		if (R.stale && R.live) {
+			R.stale = false;
+			setStatus(R.liveStatus || T('Live'));
+		}
+	}
+
 	function connect(url, mode) {
 		tearDown(false);
+		R.stale = false;
+		R.liveStatus = '';
 		if (!url) { setStatus(T('There is no address to connect to.')); return; }
 		R.mode = mode || 'direct';
 		setStatus(T('Connecting…'));
@@ -133,7 +145,7 @@
 			setStatus(T('Connected. Waiting for the agent.'));
 		};
 		ws.onmessage = function (event) {
-			R.rxAt = Date.now();
+			markRx();
 			onMessage(event.data);
 		};
 		ws.onerror = function () {
@@ -181,6 +193,8 @@
 		}
 		R.on = false;
 		R.live = false;
+		R.stale = false;
+		R.liveStatus = '';
 		R.queue = [];
 		if (R.flushTimer) { clearTimeout(R.flushTimer); R.flushTimer = null; }
 		R.flushDelay = null;
@@ -212,6 +226,7 @@
 			if (!R.ws && !R.webrtc) { return; }
 			sendJSON({ type: 'ping', at: Date.now() });
 			if (R.rxAt && Date.now() - R.rxAt > 30000) {
+				R.stale = true;
 				setStatus(T('The agent stopped answering.'));
 			}
 		}, 10000);
@@ -223,6 +238,7 @@
 	// ------------------------------------------------------------- messages
 
 	function onMessage(data) {
+		markRx();
 		if (typeof data !== 'string') { drawFrame(data); return; }
 		var msg;
 		try { msg = JSON.parse(data); } catch (e) { return; }
@@ -241,6 +257,12 @@
 				// The switch's room hello names this socket. It is not the agent's
 				// protocol hello, so it must never be answered with welcome.
 				if (msg.jti) { R.selfJti = msg.jti; note(T('In the room') + ' · ' + msg.jti); }
+				return;
+			case 'consent':
+				if (msg.state === 'pending') {
+					setStatus(T('Waiting for the customer to allow…'));
+					note(T('Waiting for the customer to allow'));
+				}
 				return;
 			case 'join':
 				if (msg.from_jti && msg.from_jti !== R.selfJti) {
@@ -318,7 +340,9 @@
 		editableInput(byId('remote_stop'), true);
 		var name = R.agent.name || T('the agent');
 		var size = R.screen.w + '×' + R.screen.h;
-		setStatus(T('Live') + ' · ' + name + ' · ' + size);
+		R.liveStatus = T('Live') + ' · ' + name + ' · ' + size;
+		R.stale = false;
+		setStatus(R.liveStatus);
 		note(T('Session') + ' ' + R.session + ' · ' + (R.agent.os || '') + ' ' + (R.agent.arch || ''));
 		var ph = byId('remote_placeholder');
 		if (ph) { ph.hidden = true; }
@@ -340,6 +364,7 @@
 	// ---------------------------------------------------------------- picture
 
 	function drawFrame(buf) {
+		markRx();
 		if (!buf) { return; }
 		if (typeof buf !== 'object' || (typeof buf.byteLength !== 'number')) {
 			if (buf && typeof buf.arrayBuffer === 'function') { buf.arrayBuffer().then(drawFrame); }
@@ -843,6 +868,8 @@
 	function transportClosed() {
 		R.on = false;
 		R.live = false;
+		R.stale = false;
+		R.liveStatus = '';
 		stopDeskAppointment();
 		stopTimers();
 		clipboardReady(false);

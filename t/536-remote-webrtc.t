@@ -70,6 +70,11 @@ like($js, qr/isOpen\(W\.dc\)/, 'a leave after the channel opens keeps the sessio
 like($js, qr/ws\.close\(1000, 'room done'\)/, 'the room socket closes without the peer');
 like($js, qr/switch's room hello, not the agent's protocol hello/, 'the switch hello and the agent hello stay separate');
 
+# The agent's pending consent may arrive before its contract hello; accepting it
+# must not mark the channel welcomed, which still waits for the real hello.
+like($js, qr/!W\.welcomed && type !== 'hello' && type !== 'consent'/, 'a pending consent is accepted before the hello');
+like($js, qr/if \(type === 'hello'\) \{ W\.welcomed = true; \}/, 'the channel is welcomed only on the real hello');
+
 # --------------------------------------------------------- the codec under node
 my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;

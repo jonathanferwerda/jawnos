@@ -399,9 +399,10 @@
 			}
 			var text = utf8Decode(done.bytes);
 			var type = messageType(text);
-			// The agent's contract hello is the first logical message; the viewer
-			// answers welcome, and nothing else is accepted before that.
-			if (!W.welcomed && type !== 'hello') {
+			// The agent asks the customer to allow before it sends its contract
+			// hello, so a `consent` message may arrive first. Pass it to the viewer
+			// to show the wait; `welcomed` stays false until the real hello.
+			if (!W.welcomed && type !== 'hello' && type !== 'consent') {
 				note(T('Ignored a message before the agent said hello.'));
 				return;
 			}
