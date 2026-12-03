@@ -84,12 +84,20 @@ Settings without an adb grant.
 Still to do:
 - **Lock-screen capture from the real device** — we have mock geometry only;
   take a real capture.
-- **MMS on a real handset** — the app reads inbound `content://mms` (`mms.list`)
-  and the house files the text and each media part into Chat; outbound already
-  rides the klinkerapps transaction. A group row now names its people (`cc`)
-  under a stable `mms:<thread>` key. Still to observe: a carrier WAP push
-  download, the sent row, and a group MMS; a true group thread (Chat selecting
-  by that key and replying to everyone) remains.
+- **MMS on a real handset** — observed 2026-12-02 on the SM-S721W (build
+  1377 / 0.118.379). **Outbound passes:** the `smsMms` bridge wrote a sent
+  row (`content://mms` `_id=216`, thread 3) with its `image/jpeg` and
+  `text/plain` parts, and the carrier looped it back. **Inbound is blocked
+  by the manifest, not the flow:** the APK registers
+  `com.jawnos/.JawnMmsPush` and `.JawnMmsReceiver`, but those classes live
+  in `com.jawnos.app`, so a WAP push throws
+  `ClassNotFoundException: com.jawnos.JawnMmsPush`, kills the app process,
+  and the message never downloads (logcat 2026-12-02 19:29:26). Fix
+  `app/src/main/AndroidManifest.xml` to `.app.JawnMmsPush` and
+  `.app.JawnMmsReceiver`, rebuild and publish, then observe the push
+  download and the inbox row in Chat. A group MMS still needs a second
+  sanctioned test number; the group thread itself is built (`mms:<thread>`,
+  `mailws_group_addresses`), so that clause is no longer open.
 - **Native halves are in** — photo/video/audio (`JawnCamera`, `DeviceService`),
   contacts (`JawnContactsBridge`) and the call log (`telephony.call_log`) come
   from the app, and the phone/camera JS drives those bridges directly. Verify the
