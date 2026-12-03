@@ -69,6 +69,17 @@ $topic{'ble_bridge'} = {
 		],
 		related => [ 'watch', 'tdeck', 'pico' ]
 	};
+$topic{'find_phone'} = {
+		title => 'Find your phone', category => 'devices',
+		summary => 'Ask where the house last heard from your handset.',
+		body => [
+			'The house knows your phone by the lines you gave it under Phone, and by the handset itself once it is on the mesh. Ask "where\'s my phone" (or "find my phone", "have you seen my phone", "locate my phone") and JawnOS reads the newest place the phone itself reported, names the measured place it was near, and says when it was there.',
+			'With no place fix it answers presence only - "I last heard from your phone <when>; it has not reported a place" - from the handset\'s last contact. It does not guess a location it does not know.',
+			'If the house carries more than one handset, name the one you mean ("where is my Pixel phone") so the answer is not ambiguous. A question about the battery, the number or the signal is not a location question and goes to the Guide.',
+		],
+		verified => '2026-12-02',
+		related => [ 'phone', 'watch', 'ble_bridge' ]
+	};
 $topic{'help_app'} = {
 		title => 'This Help app', category => 'features', app => 'help',
 		templates => [ 'templates/apps/help.html.ep', 'public/js/manager/help.js', 'public/js/manager/help/03_pending.js', 'public/js/manager/page_agent.js' ],

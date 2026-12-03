@@ -267,7 +267,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 104 | "Update the watch's firmware." | Embedded | Runs/Confirm | `embedded`/`ota` -> `POST /manager/embedded/ota_uploader`. |
 | 105 | "Pair the watch here." | Embedded | Runs/Confirm | `embedded`/`now_me` -> `POST /manager/embedded/now_me`. |
 | 106 | "Show four rooms on the deck." | Embedded | Runs/Confirm | `embedded`/`rooms` -> `POST /manager/embedded/room_count`; a board with no rooms is refused. |
-| 107 | "Where's my phone?" | Devices | Gap | There is no phone position to answer with. `remote_machines` holds connection and last-contact only; the `continent` fixes are not attributed to the house phone, and `own_phone` is a line's number, not a place. Left as a gap rather than answering a location the house does not know. |
+| 107 | "Where's my phone?" | Devices | Runs | `DailyVoice.pm` answers "where's my phone", "where is my phone", "find my phone", "have you seen my phone" and "locate my phone". The handset is the host named by an `own_phone` setting plus any `remote_machines` row whose `device` is mobile (or whose `hostname` is a handset). The place is the newest `continent` fix filed under that machine's `signatorial`, named by `Manager::help_nearest_place` and timed with `subs::_voice_funnel_when`; with no fix it answers presence from `remote_machines.server_time` / `paired_devices.last_seen` and does not guess. Several handsets decline unless one is named. |
 | 108 | "Lock the screen." | Security | Runs | `security`/`lock` app action. |
 | 109 | "Are there updates?" | Packages | Runs | `packages`/`outdated`. |
 | 110 | "What's my IP?" | Network | Runs | `network`/`status`. |
@@ -516,5 +516,6 @@ voice layer before the model, not by adding tools.
   episode declines) and daily (world clock, friend, pay, purchases, repeat) accept several phrasings
   and leave ambiguous shapes to the Guide.
 - The recall, built-tool and shop changes landed as v0.1.4353-v0.1.4355; the travel/media/daily wave
-  landed as v0.1.4358-v0.1.4362. This file is their doc sync. Rows 84, 107 and 118 remain Wire/Gap
-  for the data reasons in their rows.
+  landed as v0.1.4358-v0.1.4362. This file is their doc sync. Rows 84 and 118 remain Wire/Gap for the
+  data reasons in their rows; row 107 is now Runs (a phone answers from its `signatorial` fixes, with
+  an honest presence fallback).

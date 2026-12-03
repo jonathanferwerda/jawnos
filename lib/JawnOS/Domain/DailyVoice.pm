@@ -271,6 +271,209 @@ sub _daily_window($text, $meta) {
 	return { handled => 1, kind => 'window', speech => 'I brought ' . $name . ' to the front.' };
 }
 
+# ---- 107. where is my phone ------------------------------------------------
+# "Where's my phone?", "find my phone", "have you seen my phone?" and "locate my
+# phone" all name the house's own handset, not an app. A question about its
+# battery, number or signal is not a location question, so it is left to the
+# Guide.
+#
+# The handset is found from the house's own rows, not guessed: an own_phone
+# setting names each line and the host that carries it, and a remote_machines
+# row names a handset by its device class or its host. The place is the newest
+# fix that machine itself reported (continent.signatorial), named by the nearest
+# measured place. With no fix the answer is presence only, from the machine's
+# last server_time or its paired_devices.last_seen - an honest "I have not heard
+# from it" is better than a location the house does not know.
+
+# Words that make the question about one part of the phone rather than where it
+# is. "Where's my phone battery" and "what's my phone number" belong to the Guide.
+my %DAILY_PHONE_NOT_LOCATION = map { $_ => 1 } qw(
+	battery batteries charge charger charging power signal number numbers
+	model warranty carrier provider plan bill screen case cover
+);
+
+# A host label or device class that names a handset rather than a server. The
+# remote_machines.device column is the device class (mobile/computer/server); a
+# hostname can carry 'phone', 'pixel' or 'ipad'. The words are matched as whole
+# tokens so a server called 'phonebook' does not read as a handset.
+my %DAILY_PHONE_GENERIC = map { $_ => 1 } qw(
+	phone mobile tablet handheld cell cellphone iphone ipad android the my our
+	jawnos local localhost home server device app
+);
+
+sub _daily_phone_like($rm) {
+	my $device = lc($rm->{'device'} // '');
+	my $host   = lc($rm->{'hostname'} // '');
+	return 1 if $device =~ /\b(?:mobile|phone|tablet|handheld|cell|android)\b/;
+	return 1 if $host =~ /\b(?:phone|tablet|iphone|ipad|pixel|galaxy|android|handheld)\b/;
+	return 0;
+}
+
+# Does this utterance name this handset by a distinctive part of its host or
+# label? Generic words ('phone', 'mobile', 'jawnos') name the whole class, not
+# one handset, so they never pick a phone out of several.
+sub _daily_phone_named($low, $phone) {
+	my $host = lc($phone->{'host'} // '');
+	foreach my $token ( split /[^a-z0-9]+/, $host ) {
+		next unless length($token) >= 3;
+		next if $DAILY_PHONE_GENERIC{$token};
+		return 1 if $low =~ /\b\Q$token\E\b/;
+	}
+	my $label = lc($phone->{'label'} // '');
+	return 1 if length($label) && $label !~ /^sim\d*$/ && $low =~ /\b\Q$label\E\b/;
+	return 0;
+}
+
+# A handset is a phone or a tablet. The distinction comes from the host name
+# first (a machine called 'Tablet' is not the phone), then the device class. The
+# word a person uses picks the one they mean, so 'where is my phone' does not
+# decline merely because the house also carries a tablet.
+sub _daily_phone_kind($phone) {
+	my $host   = lc($phone->{'host'} // '');
+	my $device = lc(($phone->{'rm'} && $phone->{'rm'}->{'device'}) // '');
+	return 'tablet' if $host =~ /\b(?:tablet|ipad)\b/;
+	return 'phone'  if $host =~ /\b(?:phone|iphone|cellphone|handset)\b/;
+	return 'tablet' if $device =~ /\btablet\b/;
+	return 'phone'  if $device =~ /\b(?:mobile|phone|handset|cell)\b/;
+	return 'unknown';
+}
+
+# Every handset the house can attribute a place to: the hosts named by own_phone
+# settings plus any remote machine that is itself a phone or tablet. Each entry
+# carries the signatorial its fixes are filed under, and the remote_machines row
+# when there is one (presence lives there).
+sub _daily_phones() {
+	my $machines = eval {
+		&subs::db_query('select signatorial, hostname, device, status, connected, server_time from remote_machines')->hashes;
+	} || [];
+	my (%by_sig, %by_host);
+	foreach my $rm ( @{$machines} ) {
+		$by_sig{ $rm->{'signatorial'} } = $rm
+			if defined $rm->{'signatorial'} && length $rm->{'signatorial'};
+		$by_host{ lc $rm->{'hostname'} } = $rm
+			if defined $rm->{'hostname'} && length $rm->{'hostname'};
+	}
+	my $own = eval {
+		&subs::db_query("select app, value, device from settings where setting = 'own_phone' and value is not null and value != ''")->hashes;
+	} || [];
+	my ($self_host, $self_sig) = ('', '');
+	eval {
+		$self_host = lc(&subs::machine_hostname() // '');
+		$self_sig  = &subs::signatorial_designer() // '';
+	};
+	my (@phones, %seen);
+	foreach my $row ( @{$own} ) {
+		my $device = $row->{'device'} // '';
+		next unless length $device;
+		my $rm  = $by_sig{$device} || $by_host{ lc $device };
+		my $self = ($self_host ne '' && lc($device) eq $self_host);
+		# An own_phone row can carry a bare device class ('computer') or a stale
+		# host that names no machine. That is a line, not a place we can attribute,
+		# so it does not become a phantom handset; the remote rows find real ones.
+		next unless $rm || $self || $device =~ /^[0-9a-f]{16,64}$/i;
+		my $sig = ($rm && length($rm->{'signatorial'} // '')) ? $rm->{'signatorial'}
+			: ($device =~ /^[0-9a-f]{16,64}$/i) ? lc $device
+			: $self_sig;
+		my $host = ($rm && length($rm->{'hostname'} // '')) ? $rm->{'hostname'} : $device;
+		my $key = length $sig ? 'sig:' . $sig : 'host:' . lc $host;
+		next if $seen{$key}++;
+		push @phones, { signatorial => $sig, host => $host, label => ($row->{'app'} // ''), rm => $rm };
+	}
+	foreach my $rm ( @{$machines} ) {
+		next unless _daily_phone_like($rm);
+		my $sig  = $rm->{'signatorial'} // '';
+		my $host = $rm->{'hostname'} // '';
+		my $key = length $sig ? 'sig:' . $sig : 'host:' . lc $host;
+		next if $seen{$key}++;
+		push @phones, { signatorial => $sig, host => $host, label => '', rm => $rm };
+	}
+	return \@phones;
+}
+
+# When the house last heard from this handset, as a millisecond stamp: the
+# machine's own server_time, else the paired device's last_seen (matched by the
+# host, so a second handset's time is never read as this one's).
+sub _daily_phone_heard($phone) {
+	my $rm = $phone->{'rm'};
+	if ($rm && defined $rm->{'server_time'} && $rm->{'server_time'} =~ /^\d{10,}$/) {
+		return $rm->{'server_time'};
+	}
+	my $host = $phone->{'host'} // '';
+	my $since;
+	eval {
+		my $row = &subs::db_query(
+			"select last_seen from paired_devices where name = ? and last_seen is not null and last_seen != '' order by cast(last_seen as integer) desc limit 1",
+			$host)->hashes->[0];
+		$since = $row->{'last_seen'} if $row;
+	};
+	return (defined $since && $since =~ /^\d{10,}$/) ? $since : '';
+}
+
+sub _daily_phone($text, $meta) {
+	my $low = _daily_flat($text);
+	return undef unless length $low;
+	# A handset word is what makes this a phone question at all; the cheap check
+	# keeps every other turn off the database.
+	return undef unless $low =~ /\b(?:phone|cellphone|cell|mobile|tablet|iphone|ipad|handset)\b/;
+	return undef if grep { $DAILY_PHONE_NOT_LOCATION{$_} } split /\s+/, $low;
+	my $asks_location =
+		   $low =~ /\bwhere(?:'s|s| is| has| did| have)?\b/
+		|| $low =~ /\bfind\b/
+		|| $low =~ /\blocate\b/
+		|| $low =~ /\bseen\b/
+		|| $low =~ /\btrack\b/;
+	return undef unless $asks_location;
+	my $phones = _daily_phones();
+	return undef unless ref $phones eq 'ARRAY' && scalar @{$phones};
+	# A phone question means the phone, not the tablet, when the house carries
+	# both. 'Mobile' names neither one exactly, and picks out no set.
+	my $wants = $low =~ /\b(?:tablet|ipad)\b/ ? 'tablet'
+		: $low =~ /\b(?:phone|iphone|cellphone|cell|handset)\b/ ? 'phone'
+		: 'any';
+	my @candidates = $wants eq 'any' ? @{$phones}
+		: grep { my $kind = _daily_phone_kind($_); $kind eq $wants || $kind eq 'unknown' } @{$phones};
+	return undef unless scalar @candidates;
+	my $phone;
+	if (scalar @candidates == 1) {
+		$phone = $candidates[0];
+	}
+	else {
+		my @named = grep { _daily_phone_named($low, $_) } @candidates;
+		return undef unless scalar @named == 1;
+		$phone = $named[0];
+	}
+	my $sig = $phone->{'signatorial'} // '';
+	if (length $sig) {
+		my $fix = eval {
+			&subs::db_query(
+				"select latitude, longitude, timestamp from continent where signatorial = ? and latitude is not null and latitude != '' order by cast(timestamp as integer) desc limit 1",
+				$sig)->hashes->[0];
+		};
+		if ($fix
+			&& defined $fix->{'latitude'}  && $fix->{'latitude'}  =~ /^-?[0-9.]+$/
+			&& defined $fix->{'longitude'} && $fix->{'longitude'} =~ /^-?[0-9.]+$/
+			&& defined $fix->{'timestamp'} && $fix->{'timestamp'} =~ /^\d{10,}$/) {
+			my $when = &subs::_voice_funnel_when($fix->{'timestamp'});
+			my $near = eval { &Manager::help_nearest_place($fix->{'latitude'}, $fix->{'longitude'}) };
+			if (ref $near eq 'HASH' && defined $near->{'app'} && length $near->{'app'}) {
+				my $place = eval { &subs::format_name($near->{'app'}) } || $near->{'app'};
+				return { handled => 1, kind => 'phone',
+					speech => 'I last saw your phone at ' . $place . ' on ' . $when . '.' };
+			}
+			return { handled => 1, kind => 'phone',
+				speech => 'I last saw your phone report a place on ' . $when . ', but not one I can name.' };
+		}
+	}
+	my $heard = _daily_phone_heard($phone);
+	if (length $heard) {
+		my $at = &subs::_voice_funnel_when($heard);
+		return { handled => 1, kind => 'phone',
+			speech => 'I last heard from your phone ' . $at . '; it has not reported a place.' };
+	}
+	return { handled => 1, kind => 'phone',
+		speech => 'I know your phone, but it has not checked in.' };
+}
+
 sub voice_daily_answer($text, $meta = {}) {
 	return undef unless defined $text && length $text;
 	$meta = {} unless ref $meta eq 'HASH';
@@ -284,6 +487,8 @@ sub voice_daily_answer($text, $meta = {}) {
 	$r = _daily_purchases($text, $meta);
 	return $r if $r;
 	$r = _daily_window($text, $meta);
+	return $r if $r;
+	$r = _daily_phone($text, $meta);
 	return $r if $r;
 	return undef;
 }
