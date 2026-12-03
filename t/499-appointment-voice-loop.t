@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Manager/Part29.pm perl/gb/03_engines_and_tools.pl
+# tests-for: lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/VoiceFunnel.pm lib/JawnOS/Manager/Part28.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm public/js/manager/help.js perl/help/topics_features.pl perl/gb/03_engines_and_tools.pl
 # covers:    The spoken appointment loop end to end on the wrist: create stages and
 #           holds its id for the next "yes"; a held staged appointment is promoted
 #           on yes and discarded on no (and on an unrelated answer); update and
@@ -15,10 +15,12 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use File::Slurp qw(read_file);
 use JawnOSTest;
 
 require './perl/help.pl';
 require './perl/gb/03_engines_and_tools.pl';
+require 'JawnOS/Manager/Part28.pm';
 require 'JawnOS/Manager/Part29.pm';
 require 'JawnOS/Domain/Ai.pm';
 require 'JawnOS/Domain/VoiceFunnel.pm';
@@ -32,6 +34,9 @@ sub info { }
 sub warn { }
 sub error { }
 package main;
+
+# the real stage helper, kept before the harness replaces it for the brain tests
+my $real_stage = \&Manager::guide_stage_appointment;
 
 # ------------------------------------------------------------ the harness
 my (@replied, @promoted, @staged, @stage_calls, @alarms);
@@ -83,8 +88,10 @@ local *Manager::guide_stage_appointment = sub {
 	push @stage_calls, $params;
 	my $title = $params->{'title'} // '';
 	$title = 'Dentist' unless length $title;
+	my $same_day = (&subs::clock_zone_text($stage_ts, undef, '%Y-%m-%d')
+		eq &subs::clock_zone_text(&subs::rightNow(), undef, '%Y-%m-%d')) ? 1 : 0;
 	return { staged => 'u-new', title => $title, app => ($params->{'app'} // 'dentist'),
-		timestamp => $stage_ts };
+		timestamp => $stage_ts, same_day => $same_day };
 };
 local *Manager::app_action_execute = sub {
 	my ($c, $action, $opts) = @_;
@@ -112,6 +119,31 @@ sub turn {
 	my ($text, $chip) = @_;
 	@replied = ();
 	return subs::voice_brain($text, { chip_id => ($chip // 'watch-loop'), ts => &subs::rightNow() });
+}
+
+# ------------------------------------------------------------ the stage decision
+# The stage route's helper decides, in the house zone, whether the reminder is
+# today and returns it, so the screen does not recompute the day.
+{
+	no warnings 'redefine';
+	local *Manager::guide_stage_appointment = $real_stage;
+	local *Manager::guide_when_ms = sub { return $_[0] };
+	local *Manager::guide_duration_ms = sub { return undef };
+	local *subs::random_string_creator = sub { return 'u-real' };
+	local *subs::device_setter = sub { return 'computer' };
+	local *subs::unformat_name = sub { return $_[0] };
+	local *subs::db_insert = sub { return 1 };
+	my $today = &Manager::guide_stage_appointment(undef, {
+		app => 'reminders', type => 'start', timestamp => $now, title => 'call Jordan Blake',
+	});
+	is($today->{'staged'}, 'u-real', 'the real stage helper answers');
+	is($today->{'same_day'}, 1, 'the stage response carries same_day for a reminder today');
+	$stage_day = '2027-01-16';
+	my $later = &Manager::guide_stage_appointment(undef, {
+		app => 'reminders', type => 'start', timestamp => $stage_ts, title => 'call Jordan Blake',
+	});
+	is($later->{'same_day'}, 0, 'and carries same_day 0 for a reminder tomorrow');
+	$stage_day = '2027-01-15';
 }
 
 # ------------------------------------------------------------ create
@@ -265,6 +297,19 @@ is(scalar @alarms, 0, 'and no clock alarm is set');
 ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'the hold is gone');
 $stage_ts = $now + 14_340_000;
 $stage_day = '2027-01-15';
+
+# ------------------------------------------------------------ the screen
+# The screen reads the server's same-day answer; it no longer recomputes the
+# day from the browser clock.
+my $help_js = read_file('public/js/manager/help.js');
+like($help_js, qr/var same_day = !!\(r && r\.same_day\)/,
+	'the reminder reads the server same_day field');
+like($help_js, qr/if \(!same_day\)/,
+	'and posts the Clock alarm only when it is set');
+unlike($help_js, qr/helpReminderSameDay/,
+	'the screen no longer recomputes the day itself');
+unlike($help_js, qr/toLocaleDateString\('en-CA', \{ timeZone/,
+	'and applies no browser time zone to the reminder');
 
 # The Guide offers the verb, and the funnel offers it to the clock family only.
 my ($remind_tool) = grep { ($_->{'name'} // '') eq 'remind' } @gb::guide_tools;

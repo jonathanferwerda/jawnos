@@ -1615,9 +1615,10 @@ sub voice_brain {
 		# and the time as the hour and minute that route takes. The route carries
 		# no date, so the alarm is only set for a reminder that falls later today:
 		# a later day relies on the appointment's own alarm, which fires at the
-		# right moment and keeps the correct date.
+		# right moment and keeps the correct date. The stage helper made that
+		# house-zone decision, the same field the screen reads.
 		my @lt = localtime(int(($staged->{'timestamp'} // 0) / 1000));
-		my $alarm = $same_day->($staged->{'timestamp'}) ? {
+		my $alarm = $staged->{'same_day'} ? {
 			action => 'add', hour => $lt[2], minute => $lt[3],
 			label => $what, app => $staged->{'app'}, enabled => 1,
 		} : undef;

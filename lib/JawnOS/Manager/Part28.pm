@@ -1490,6 +1490,13 @@ sub guide_stage_appointment($c, $params) {
 	my $type = $params->{'type'} || 'stop';
 	$type = 'stop' if $type eq 'usual';
 	my $timestamp = &guide_when_ms($params->{'timestamp'});
+	# A reminder's standalone Clock alarm carries no date, so it is only set for
+	# a reminder that falls later today; a later day relies on the appointment's
+	# own alarm. Decide that here, in the house zone, so the screen and the wrist
+	# read the same answer instead of recomputing the day from their own clock.
+	my $today = &subs::clock_zone_text($now, undef, '%Y-%m-%d');
+	my $day = &subs::clock_zone_text($timestamp, undef, '%Y-%m-%d');
+	my $same_day = ($day ne '' && $day eq $today) ? 1 : 0;
 	my $title = $params->{'title'} || '';
 	my $notes = $params->{'notes'} || '';
 	my $data = $params->{'data'} || '';
@@ -1502,7 +1509,7 @@ sub guide_stage_appointment($c, $params) {
 		notes => $notes, data => $data, duration => (defined $duration ? $duration : ''),
 		device => ($params->{'device'} || &subs::device_setter()), status => 'pending'
 	});
-	return { staged => $uuid, app => $app, type => $type, timestamp => $timestamp, title => $title, duration => $duration };
+	return { staged => $uuid, app => $app, type => $type, timestamp => $timestamp, title => $title, duration => $duration, same_day => $same_day };
 }
 
 sub guide_promote_staged($c, $uuid) {
