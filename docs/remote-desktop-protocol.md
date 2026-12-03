@@ -1,11 +1,15 @@
 # Remote desktop wire protocol, v1
 
-**Status:** v1, 2026-12-01 (Windows). The endpoint is `remote/` (Rust, Windows
+**Status:** v1, 2026-12-03 (Windows). The endpoint is `remote/` (Rust, Windows
 first); the viewer is the house's Network panel. This is the contract both sides
 implement. The one outstanding v1 validation is live `?transport=tcp` and
 `turns:` against the switch's coturn and a symmetric-NAT agent (§10.1); the wire
-contract itself is implemented. It deliberately reuses the picture format and
-the input vocabulary the house already speaks, so the viewer's decoder and the
+contract itself is implemented. The customer-initiated help flow (§11.4) is
+implemented (v0.1.4310; consent/hello ordering v0.1.4343/4347) and verified in a
+real Qt WebEngine Browse window on 2026-12-03; the main `jawnos-desktop` shell
+re-run is pending, and the switch's 120 s idle room close remains a known limit
+for long help sessions. It deliberately reuses the picture format and the input
+vocabulary the house already speaks, so the viewer's decoder and the
 controller's queue do not fork.
 
 **Non-goals for v1:** audio, file transfer, remote shell, unattended access,
@@ -553,7 +557,7 @@ the three routes are in `lib/JawnOS/Controller/manager_misc2.pm`.
 - The agent then joins the room exactly as before (§10.1).
 - Its eight unit tests live in `remote/agent/src/session.rs`.
 
-### 11.4 Customer-initiated help (v0.1.4310)
+### 11.4 Customer-initiated help (v0.1.4310; consent ordering v0.1.4343/4347)
 
 A customer with no House of their own asks the **switch** for help, without a
 House address and without a per-token download:
@@ -587,10 +591,14 @@ Content-Type: application/json
   dial, retries 404 (and a transient network failure) every two seconds until
   the mint's expiry, keeps Cancel responsive during the wait, and treats 410 as
   final. A `bye`/close is sent if Cancel lands after the socket opened. (The
-  live switch's help join currently answers 404 on every attempt; see
-  `docs/remote-agent-installer.md`.)
-- The operator redeems the code in JawnOS; the House joins as the viewer and
-  the switch's `join`/`hello` frame carries the House `name`. The app asks
+  live switch's help join was fixed on 2026-12-03; the two-second retry remains
+  for a transient 404 or network failure.)
+- The operator enters the code in the `test` appointment's **Connect →
+  Remote access → Connect to a customer** (or the Remote screen's field); the
+  House signs `POST /v1/remote/help/redeem` (`POST /manager/remote/help` on the
+  House) and joins as the viewer. The switch's `join`/`hello` frame carries the
+  House `name`, so a customer can compare it with the person they called. The
+  app asks
   **Allow remote control from <House name>?** with a literal **Allow remote
   control** button and **Deny**.
 - **Nothing is captured, injected or announced before Allow.** The agent opens
@@ -615,3 +623,15 @@ Content-Type: application/json
   launch of a plain (untokened) `remote-agent.exe` defaults to help, which is
   what the Start-menu shortcut starts. The per-token build keeps its filename
   and its `--session`/filename fetch from §11.3.
+- **Known limit (2026-12-03):** the switch closes an idle room socket after
+  120 s. The data channel can outlive the signaling socket, but the e2e saw one
+  help run end at that boundary, and the viewer's keepalive did not prevent it
+  in one run. Long help sessions need the room/keepalive fix.
+- **Verification (2026-12-03):** the flow passed in a real Qt WebEngine Browse
+  window (PySide6 6.11.2): before Allow the viewer showed *Waiting for the
+  customer to allow…* with no picture and no `test` start row; Allow produced
+  Live/frames/input, and the `test` row started only after Allow; the stale
+  *The agent stopped answering.* cleared on resume; Stop closed the row; a
+  second launch used a new code and the spent code returned `not_found`. The
+  main `jawnos-desktop` shell was not navigated (it restarted when pointed at
+  the dev House), so a main-shell re-run remains.

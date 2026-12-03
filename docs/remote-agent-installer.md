@@ -10,7 +10,7 @@ The transport itself (the switch room, the WebRTC data channel, the DIVM frame)
 is described in `docs/remote-desktop-protocol.md` and `remote/agent/TRANSPORT.md`.
 This page is only the front door.
 
-## Customer-initiated remote help (v0.1.4310)
+## Customer-initiated remote help (v0.1.4310; consent ordering v0.1.4343/4347)
 
 The installed app has its own front door for a customer who is calling for
 help. It never asks for a House address. The **JawnOS Remote Help** Start-menu
@@ -24,11 +24,13 @@ entry runs `remote-agent.exe --help`:
    *Read this code to the person helping you. Only give it to someone you
    called.*
 3. It joins the waiting room as the agent with that pass, using the exact
-   `agent_ws` the switch returned. While the room is not joinable the switch
-   can answer 404, so the app keeps the code window up and retries every two
-   seconds while the code lives; a 410 means the code is gone. Cancel works
-   during that wait.
-4. The operator enters the code in JawnOS and the House joins as the viewer.
+   `agent_ws` the switch returned. A transient 404 or network failure keeps the
+   code window up and retries every two seconds while the code lives; a 410
+   means the code is gone. Cancel works during that wait. The switch's help join
+   was fixed on 2026-12-03, so a valid room now joins.
+4. The operator enters the code in the `test` appointment's **Connect →
+   Remote access → Connect to a customer** (or the Remote screen's field); the
+   House signs the redeem and joins as the viewer.
    The switch's room `join`/`hello` frame carries the House `name`; the app
    uses it (falling back to the House handle) in the question.
 5. The customer sees **Allow remote control from <House name>?** with the
@@ -48,12 +50,11 @@ entry runs `remote-agent.exe --help`:
    the code can only be used once and exits, and the customer opens the app
    again for a new code.
 
-> **Live-switch note (2026-12-02).** The switch mints the room, but its help
-> join currently answers 404 on every attempt: `Help.consume_agent` looks up
-> the room slug while the grant carries `handle/room`
-> (`lib/junderground/help.ex:118,172`, `lib/junderground/router.ex:1343`). The
-> app retries and keeps the code window up; the join succeeds once the switch's
-> lookup is corrected. This is a switch-side fix, not an agent change.
+> **Live switch (2026-12-03).** The switch's help join was fixed:
+> `Help.consume_agent` now normalizes the grant's `handle/room` to the stored
+> slug, and the live WebSocket join returns the room hello. The app's
+> two-second retry remains for a transient 404 or network failure. This was a
+> switch-side fix; the agent retry is the fallback.
 
 `--help` is the help mode. `--usage` (or `-h`) prints the flag list. A plain
 `remote-agent.exe` launched with no arguments on Windows and without a session
@@ -61,6 +62,22 @@ token in its filename also opens help, so the Start-menu entry can name the exe
 directly. The per-token `JawnOS-Remote-Agent-<token>.exe` still fetches its own
 session (`GET /v1/remote/session?t=…`) and the launcher/invite path below is
 unchanged. The app calls only the switch: no House address, no house API.
+
+### Known limits and verification (2026-12-03)
+
+- The switch closes an idle room socket after 120 s. The data channel can
+  outlive it, but the 2026-12-03 e2e saw one help run end at that boundary and
+  the viewer's keepalive did not prevent it in one run. Long help sessions need
+  the room/keepalive fix.
+- Verified in a real Qt WebEngine Browse window (PySide6 6.11.2): before Allow
+  the viewer showed *Waiting for the customer to allow…* with no picture and no
+  `test` start row; Allow produced Live/frames/input and the `test` row started
+  only after Allow; the stale *The agent stopped answering.* cleared on resume;
+  Stop closed the row; a second launch used a new code and the spent code
+  returned `not_found`. The main `jawnos-desktop` shell was not navigated (it
+  restarted when pointed at the dev House), so a main-shell re-run remains.
+- The Allow prompt shows the House display name. Set a friendly House name for
+  customers (the dev House currently shows `Dev`).
 
 ## The short story
 

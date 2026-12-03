@@ -714,8 +714,10 @@ light and dark cuts, seventeen selectable icon sets, hover and long-press hints 
 interface, and an in-app guide that explains every topic. Development is continuous and the tree
 changes daily, so expect rough edges, particularly in the newest apps.
 
-Recent work has gone into the **remote screen** (customer invites, an operator panel, and a
-TURN-capable agent); into **Music's video engine** (the Rust engine, hardware encode, 4K/8K
+Recent work has gone into the **remote screen** (customer invites, an operator panel, a
+TURN-capable agent, and a customer-initiated **JawnOS Remote Help** app where the customer
+reads a one-use code and must click **Allow remote control**); into **Music's video engine**
+(the Rust engine, hardware encode, 4K/8K
 quality tiers and the shared pedalboard in Studio); into **Accounting's** transactions (refunds,
 receipt and tax correction, and reconciliation); into **LoRa/LoRaWAN** messaging and the mesh
 broadcaster; into the **clothesline** and the desk; into the **Windows installer** and the
