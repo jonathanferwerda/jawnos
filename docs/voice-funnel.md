@@ -43,12 +43,13 @@ Some questions are better answered without a model:
 - **Person** — `voice_funnel_person_answer` answers who someone is, their phone or email, how you know them, and their birthday. It resolves the name with `guide_resolve_target`, reads the primary line from `contact_lines`, the relationship from the person app, and the birthday from `saved_birthday_ms`; an ambiguous name returns undef so the Guide asks.
 - **Place** — `voice_funnel_place_answer` answers where you are (the nearest measured place), where you went today/yesterday/this or last week (the `continent` fixes collapsed by `travel_collapse_places`), and which place you visit most (past `stop` rows). Distance and a standalone nearest query are not built.
 - **Note / task** — `voice_funnel_note_answer` searches `notes.text`, skips tombstones and gates each app; `voice_funnel_task_answer` reads open and due-today tasks from the per-app `tasks` settings, using the Tasks app's own rule for open and due. Both run before weather and history, so "what did I note about the weather" is a note.
+- **Agenda** — `voice_funnel_agenda_answer` reads the visible appointments in a period (today, tomorrow, this week) or the next future row, groups a week by local day, and speaks each entry; hidden and private rows are skipped.
 - **Find / stop** — the spoken Guide now has a `find` branch (`Manager::help_search`) and a `stop` branch (`voice_command_apply`). These were already server-side; the funnel exposes them to the wrist.
 
 The Guide window and its associate call the same answers through
-`GET /manager/help/weather`, `/history`, `/person`, `/whereabout`, `/note` and
-`/task`, so a typed or spoken request on a screen gets the same answer as the
-wrist.
+`GET /manager/help/weather`, `/history`, `/person`, `/whereabout`, `/note`,
+`/task` and `/agenda`, so a typed or spoken request on a screen gets the same
+answer as the wrist.
 
 A fast resolver returns `{ handled => 1, speech => '...' }`; `voice_brain` speaks it and never calls the model. Add the next one when a question has a reliable, cheap answer.
 
@@ -155,6 +156,16 @@ summary. The registry is `@gb::app_actions` in
   spend over a period, optionally at one vendor.
 - `budget` / `bills_due` (read) — `GET /manager/budget/bills_due`: the open
   payables and when they are due.
+- `warehouse` / `low` (read) — `GET /manager/warehouse/low`: every item the
+  low-stock sweep finds.
+- `email` / `read` (read) — `GET /manager/mail/email/read_text`: one letter's
+  subject, sender and body (a sealed body is named, not read).
+- `embedded` / `battery` (read) — `GET /manager/embedded/device_query`: a
+  device's battery and charging state.
+- `embedded` / `ota` and `now_me` (write) — the existing firmware upload and
+  Now Me routes.
+- `sound` / `volume` (read) and `set_volume` (write) — `GET /manager/volume`
+  and `POST /manager/volume/set`; the set defaults to every active machine.
 
 The gates are in code, not only in the prompt:
 
@@ -252,8 +263,10 @@ hour. The task, money, warehouse and inventory actions live in `09_`.
 `remind` is the appointment loop plus a Clock alarm. It stages a start
 appointment through the same held-write path as `create`, and on yes saves the
 appointment and sets the Clock alarm for its hour and minute. The alarm route
-carries no date, so a reminder for a later day can ring at the next matching
-clock time; the appointment keeps the correct date.
+carries no date, so the extra alarm is set only when the reminder falls today;
+a later day relies on the appointment's own alarm. The screen applies the same
+house-zone rule; a browser clock skewed across midnight can briefly disagree
+with the wrist.
 
 ### The Guide makes media
 
@@ -329,9 +342,10 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
 ## Files
 
 - `lib/JawnOS/Domain/VoiceFunnel.pm` — catalogue, matcher, router, identity,
-  weather, history/visit, person, place, note/task, and app action lines.
+  weather, history/visit, person, place, note/task, agenda, and app action
+  lines.
 - `lib/JawnOS/Domain/Ai.pm` — fast path, scoped prompt, `find`/`stop`/`app`/
-  `remind`/`open_app`/`close_app`/`remote` branches, and
+  `remind`/`agenda`/`open_app`/`close_app`/`remote` branches, and
   `voice_confirmation_kind` for the held write's yes/no.
 - `lib/JawnOS/Manager/Part29.pm` — `app_action_execute`: the registry gate,
   visibility, confirmation, route lookup and JSON dispatch; the held-write
@@ -343,7 +357,15 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
   the bridge share.
 - `lib/JawnOS/Controller/manager_help.pm`, `lib/JawnOS/Routes/manager_help.pm` —
   the held-write list, confirm and cancel routes, and the weather/history/
-  person/place/note/task routes the Guide uses.
+  person/place/note/task/agenda routes the Guide uses.
+- `lib/JawnOS/Routes/manager_misc.pm`, `Controller/manager_misc.pm` —
+  `/manager/warehouse/low`, the low-stock sweep's JSON route.
+- `lib/JawnOS/Routes/manager_mail.pm`, `Controller/manager_mail.pm` —
+  `/manager/mail/email/read_text`, the plain-text letter the voice reads.
+- `lib/JawnOS/Routes/manager_misc2.pm`, `Controller/manager_misc2.pm` —
+  `/manager/volume` and `/manager/volume/set`.
+- `lib/JawnOS/Routes/manager_embedded.pm`, `Controller/manager_embedded.pm` —
+  the battery, OTA and Now Me routes the device actions call.
 - `lib/JawnOS/Controller/manager_misc6.pm`, `lib/JawnOS/Routes/manager_misc6.pm` —
   the camera photo/video routes.
 - `public/js/manager/camera.js`, `public/js/manager/windows/03_stack.js`,
@@ -375,6 +397,7 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
   `t/501-voice-contact-names.t`, `t/583-birthday-app-name.t`,
   `t/491-camera-window-voice.t`, `t/493-remote-voice.t` — matcher, scope,
   router contract, identity, weather, history/visit, person, place, note/task,
-  the action gates, the held write, the reminder, the Store family, the card,
-  the Guide parity, the camera press, the window close and the remote machine
+  agenda, the action gates, the held write, the reminder, the Store family,
+  the low-stock sweep, mail read, device battery/volume/OTA, the card, the
+  Guide parity, the camera press, the window close and the remote machine
   relay; `t/494-activity-card.t` covers the activity stamp and the voice card.
