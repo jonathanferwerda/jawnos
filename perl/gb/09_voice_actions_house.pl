@@ -21,6 +21,17 @@ no warnings 'once';
 # deliberately absent; the runway and account views below read the same main
 # route, which answers JSON.
 
+# A spoken temperature: a whole number reads plainly and a fractional reading
+# keeps one decimal. The Weather app draws a bare degree sign, so the sentence
+# says "degrees" rather than inventing a unit the provider did not name.
+sub _gb_weather_degrees {
+	my ($v) = @_;
+	return '' unless defined $v && "$v" =~ /^\s*-?\d+(?:\.\d+)?\s*$/;
+	my $n = 0 + $v;
+	my $text = ($n == int($n)) ? int($n) : sprintf('%.1f', $n);
+	return $text . ' degrees';
+}
+
 push @gb::app_actions, (
 
 	# ---- Clock -----------------------------------------------------------
@@ -186,6 +197,39 @@ push @gb::app_actions, (
 			return 'I ticked that task off.' if $value eq 'on';
 			return 'I opened that task again.' if $value eq 'off';
 			return 'I updated the task.';
+		},
+	},
+
+	# ---- Weather ---------------------------------------------------------
+	{
+		app => 'weather', do => 'now', kind => 'read',
+		method => 'get', route => '/manager/weather/data',
+		params => {
+			device => 'me, a machine\'s signatorial, or loc:<uuid> from the weather picker; defaults to me',
+			force => '1 to ask the provider again instead of using the ten-minute cache, optional',
+		},
+		desc => 'read the current weather, with today\'s high and low, for this device or another machine',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $err = $d->{'error'} // '';
+			return ucfirst($err) if length $err;
+			my $cur = (ref $d->{'current'} eq 'HASH') ? $d->{'current'} : {};
+			my @bits;
+			my $temp = &_gb_weather_degrees($cur->{'temperature'});
+			push @bits, 'it is ' . $temp if length $temp;
+			my $cond = $cur->{'condition'} // '';
+			push @bits, lc($cond) if length $cond;
+			my $said = @bits ? ucfirst(join(' and ', @bits)) : 'The weather is available';
+			my $place = $d->{'location_name'} // $d->{'source'} // '';
+			$said .= ' in ' . $place if length $place;
+			my $high = &_gb_weather_degrees($cur->{'high'});
+			my $low = &_gb_weather_degrees($cur->{'low'});
+			my @extra;
+			push @extra, 'the high is ' . $high if length $high;
+			push @extra, 'the low is ' . $low if length $low;
+			$said .= '; ' . join(' and ', @extra) if @extra;
+			return $said . '.';
 		},
 	},
 

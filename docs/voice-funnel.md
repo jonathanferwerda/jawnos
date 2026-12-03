@@ -122,19 +122,24 @@ A new **app action** (the bridge): add one entry to `@gb::app_actions` naming th
 app, the `do`, the read/write kind, the method and the app's own literal route,
 its parameter names, and a `speech` sub that turns the JSON result into a
 sentence. No new route is needed if the app already answers JSON. The array is
-declared in five files, all required by `perl/gb.pl`; put a new entry in the one
-that matches the app's area (or in `03_engines_and_tools.pl` for a lone action):
+declared across the files `perl/gb.pl` requires; put a new entry in the one that
+matches the app's area (or in `03_engines_and_tools.pl` for a lone action):
 
 - `perl/gb/03_engines_and_tools.pl` — the first actions (clock read, mail count,
   market, store, camera).
 - `perl/gb/09_voice_actions_house.pl` — clock alarms and timers, tasks, money,
-  warehouse and inventory.
+  warehouse, inventory, weather and the life reads.
 - `perl/gb/10_voice_actions_comms.pl` — email send/search, SMS, phone, music.
 - `perl/gb/11_voice_actions_system.pl` — power, notifications, packages, network,
-  security, handbook, scan, studio, notes, search, ide, process monitor.
+  security, handbook, scan, studio, games, notes, search, ide, process monitor.
+- `perl/gb/12_voice_actions_errand.pl` — market needs/wants, call screening, the
+  clothesline and the house state.
+- `perl/gb/13_voice_actions_media.pl` — music transport/queue/output, gallery
+  sort/archive and the studio.
 
 `t/484-app-action-bridge.t` reads the whole array; the family tests
-(`t/495`, `t/496`, `t/497`) read only the keys their file declares.
+(`t/495`, `t/496`, `t/497`, `t/585`, `t/586`) read only the keys their file
+declares, and `t/587` derives the tier-3 contract from the whole array.
 
 ## The app-action bridge (first slice)
 

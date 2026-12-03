@@ -566,6 +566,75 @@ push @gb::app_actions, (
 		},
 	},
 
+	# ---- Marker ----------------------------------------------------------
+	{
+		app => 'marker', do => 'sessions', kind => 'read',
+		method => 'get', route => '/manager/marker/session/list',
+		params => {
+			app => 'the app whose saved drawings to list; empty lists them all, optional',
+		},
+		desc => 'read the saved drawing sessions',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $sessions = (ref $d->{'sessions'} eq 'ARRAY') ? $d->{'sessions'} : [];
+			my $n = scalar @{$sessions};
+			return 'There are no saved drawings.' unless $n;
+			my @named;
+			foreach my $s ( @{$sessions} ) {
+				next unless ref $s eq 'HASH';
+				my $name = $s->{'name'} // '';
+				$name = 'an untitled drawing' unless length $name;
+				push @named, $name;
+				last if @named >= 3;
+			}
+			my $said = 'There ' . ($n == 1 ? 'is 1 saved drawing' : "are $n saved drawings");
+			$said .= ': ' . join(', ', @named) if @named;
+			return $said . '.';
+		},
+	},
+
+	# ---- Games -----------------------------------------------------------
+	{
+		app => 'games', do => 'library', kind => 'read',
+		method => 'get', route => '/manager/games/library',
+		params => {},
+		desc => 'read the games on the shelf',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $games = (ref $d->{'games'} eq 'ARRAY') ? $d->{'games'} : [];
+			my $n = scalar @{$games};
+			return 'The games shelf is empty.' unless $n;
+			my @named;
+			foreach my $g ( @{$games} ) {
+				next unless ref $g eq 'HASH';
+				my $title = $g->{'title'} // '';
+				push @named, $title if length $title;
+				last if @named >= 3;
+			}
+			my $said = 'There ' . ($n == 1 ? 'is 1 game' : "are $n games");
+			$said .= ' on the shelf: ' . join(', ', @named) if @named;
+			return $said . '.';
+		},
+	},
+	{
+		app => 'games', do => 'launch', kind => 'write',
+		method => 'post', route => '/manager/games/launch',
+		params => {
+			id => 'the game\'s id from the shelf (required)',
+		},
+		required => { id => 'the game to start' },
+		confirm => 'I can start that game. Confirm it and I will.',
+		desc => 'start a game from the shelf',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $title = $d->{'title'} // '';
+			return 'Started ' . $title . '.' if $d->{'ok'} && length $title;
+			my $err = $d->{'error'} // '';
+			return ucfirst($err) if length $err;
+			return 'The game could not start.';
+		},
+	},
+
 	# ---- Process Monitor -------------------------------------------------
 	{
 		app => 'process_monitor', do => 'read', kind => 'read',

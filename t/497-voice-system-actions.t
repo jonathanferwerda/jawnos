@@ -1,11 +1,11 @@
-# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/05_abilities_and_studio.pl perl/gb/11_voice_actions_system.pl lib/JawnOS/Routes.pm perl/help/topics_apps.pl perl/help/topics_configure.pl perl/help/topics_features.pl perl/help/topics_mail.pl perl/help/topics_people.pl perl/help/topics_web.pl
+# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/05_abilities_and_studio.pl perl/gb/11_voice_actions_system.pl lib/JawnOS/Routes.pm lib/JawnOS/Routes/manager_misc9.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Manager/Part35.pm lib/JawnOS/Domain/Games.pm perl/help/topics_apps.pl perl/help/topics_configure.pl perl/help/topics_features.pl perl/help/topics_mail.pl perl/help/topics_people.pl perl/help/topics_web.pl
 # covers:    The system/app actions voice was missing: power, notifications,
-#           packages, network, security, handbook, scan, studio, notes, search,
-#           IDE, the process monitor, the device fleet (including a device's
-#           room count) and the house volume.
-#           Every entry names a route the server dispatches, a kind and method
-#           that agree, an app-scoped help topic, and a speech sub; the key
-#           reads and writes name the routes they do.
+#           packages, network, security, handbook, scan, studio, the marker's
+#           saved drawings, the games shelf and launch, notes, search, IDE, the
+#           process monitor, the device fleet (including a device's room count)
+#           and the house volume. Every entry names a route the server
+#           dispatches, a kind and method that agree, an app-scoped help topic,
+#           and a speech sub; the key reads and writes name the routes they do.
 
 use strict;
 use warnings;
@@ -23,7 +23,7 @@ require './perl/gb/05_abilities_and_studio.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read embedded/battery embedded/ota embedded/now_me embedded/rooms sound/volume sound/set_volume);
+my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read embedded/battery embedded/ota embedded/now_me embedded/rooms sound/volume sound/set_volume games/library games/launch marker/sessions);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the system actions file declares entries');
 
@@ -63,6 +63,7 @@ sub entry_is {
 	is($a->{'kind'}, $kind, $name . ' is a ' . $kind);
 	is(lc($a->{'method'}), $method, $name . ' uses ' . uc($method));
 	is($a->{'route'}, $path, $name . ' names ' . $path);
+	return $a;
 }
 
 # Power: status, plan, charge ceiling, sleep.
@@ -177,5 +178,22 @@ like($by{'sound/set_volume'}->{'speech'}->({ ok => 1, volume => 55 }, { target =
 	qr/house volume is now 55 percent/, 'set volume reads the new house level');
 like($by{'sound/set_volume'}->{'speech'}->({ ok => 0 }, { target => 'self' }),
 	qr/could not change the volume on this machine/, 'set volume says when it could not move this machine');
+
+# Marker: the saved drawing sessions.
+my $marker = entry_is('marker/sessions', 'read', 'get', '/manager/marker/session/list', 'marker sessions');
+like($marker->{'speech'}->({ sessions => [ { name => 'Roof plan' }, { name => 'Garden' } ] }),
+	qr/2 saved drawings.*Roof plan.*Garden/, 'marker sessions speaks the saved drawings');
+like($marker->{'speech'}->({ sessions => [ {} ] }),
+	qr/1 saved drawing.*untitled/, 'marker sessions names an untitled drawing');
+
+# Games: the shelf and starting one.
+my $shelf = entry_is('games/library', 'read', 'get', '/manager/games/library', 'games library');
+like($shelf->{'speech'}->({ ok => 1, games => [ { title => 'Solar Jetman' }, { title => 'Tetris' } ] }),
+	qr/2 games.*Solar Jetman.*Tetris/, 'games library speaks the shelf');
+my $launch = entry_is('games/launch', 'write', 'post', '/manager/games/launch', 'games launch');
+ok($launch->{'required'}->{'id'}, 'games launch requires the game id');
+like($launch->{'speech'}->({ ok => 1, title => 'Tetris' }), qr/Started Tetris/, 'games launch speaks the title');
+like($launch->{'speech'}->({ ok => 0, error => 'Install the emulators first.' }),
+	qr/Install the emulators first/, 'games launch speaks the refusal');
 
 done_testing();

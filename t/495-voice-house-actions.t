@@ -1,12 +1,13 @@
-# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl lib/JawnOS/Routes/manager_clock.pm lib/JawnOS/Routes/manager_misc6.pm lib/JawnOS/Routes/manager_transaction2.pm lib/JawnOS/Routes/manager_budget.pm lib/JawnOS/Routes/manager_budget2.pm lib/JawnOS/Routes/manager_crypto.pm lib/JawnOS/Routes/manager_misc.pm lib/JawnOS/Routes/manager_misc5.pm lib/JawnOS/Routes/manager_store.pm lib/JawnOS/Controller/manager_store.pm lib/JawnOS/Domain/Warehouse.pm perl/help/topics_business.pl
+# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl lib/JawnOS/Routes/manager_clock.pm lib/JawnOS/Routes/manager_misc6.pm lib/JawnOS/Routes/manager_transaction2.pm lib/JawnOS/Routes/manager_budget.pm lib/JawnOS/Routes/manager_budget2.pm lib/JawnOS/Routes/manager_crypto.pm lib/JawnOS/Routes/manager_misc.pm lib/JawnOS/Routes/manager_misc5.pm lib/JawnOS/Routes/manager_store.pm lib/JawnOS/Controller/manager_store.pm lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Routes/manager_weather.pm lib/JawnOS/Controller/manager_weather.pm lib/JawnOS/Domain/Weather.pm perl/help/topics_business.pl
 # covers:    The house-side actions voice was missing: the clock's alarm and
 #           timer, the tasks list/add/tick, a recorded spend and an account
 #           balance, a bill and the runway, the warehouse shelf and an app's
-#           inventory. Every entry names a route the server dispatches, a kind
-#           and method that agree, an app-scoped help topic, a speech sub and a
-#           parameter map whose required fields are declared. The money reads
-#           also answer the biggest expense of a period and a coin's rate and
-#           the wallets' holdings.
+#           inventory, and the Weather app's current card. Every entry names a
+#           route the server dispatches, a kind and method that agree, an
+#           app-scoped help topic, a speech sub and a parameter map whose
+#           required fields are declared. The money reads also answer the
+#           biggest expense of a period and a coin's rate and the wallets'
+#           holdings.
 
 use strict;
 use warnings;
@@ -25,7 +26,7 @@ require './perl/gb/09_voice_actions_house.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due budget/biggest_expense crypto/rate crypto/holdings store/sell store/sale warehouse/on_hand warehouse/moves warehouse/stock_in warehouse/low inventory/usage);
+my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due budget/biggest_expense crypto/rate crypto/holdings store/sell store/sale warehouse/on_hand warehouse/moves warehouse/stock_in warehouse/low inventory/usage weather/now);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the house actions file declares entries');
 
@@ -82,6 +83,17 @@ my $timer = entry_is('clock/timer', 'write', 'post', '/manager/clock/timer', 'cl
 for my $p ( qw(action hours minutes seconds label uuid) ) {
 	ok($timer->{'params'}->{$p}, 'clock timer declares ' . $p);
 }
+
+# Weather: the current card, read for this device or another machine.
+my $weather = entry_is('weather/now', 'read', 'get', '/manager/weather/data', 'weather now');
+ok($weather->{'params'}->{'device'}, 'weather now can name the device or place');
+like($weather->{'speech'}->({
+	current => { temperature => 12, condition => 'Cloudy', high => 15, low => 7 },
+	source => 'This device',
+}), qr/12 degrees.*cloudy.*high is 15 degrees.*low is 7 degrees/,
+	'weather now speaks the current card');
+like($weather->{'speech'}->({ error => 'No recent GPS fix for this device.' }),
+	qr/No recent GPS fix/, 'weather now speaks the route error');
 
 # Tasks: one list, one add, one tick, all on the same two-verb route.
 my $tlist = entry_is('tasks/list', 'read', 'get', '/manager/tasks', 'tasks list');
