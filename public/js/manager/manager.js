@@ -627,6 +627,32 @@ function assistantAsk(panel) {
 	assistantGuideStep(panel, 0);
 }
 
+// Does this turn ask what is on the page in front of the person? These are the
+// page questions the attached Guide answers from the DOM, without its model.
+function assistantAsksThePage(text) {
+	var said = String(text == null ? '' : text).toLowerCase().replace(/\u2019/g, "'");
+	var phrases = [
+		"what's on my screen", "what is on my screen",
+		"what's on this page", "what is on this page",
+		"what am i looking at", "what can i fill in",
+		"read the page"
+	];
+	for (var i = 0; i < phrases.length; i++) {
+		if (said.indexOf(phrases[i]) >= 0) { return true; }
+	}
+	return false;
+}
+
+// The panel's own latest user line, so a page question is read from the turn
+// that asked it rather than an older one.
+function assistantLastUserLine(panel) {
+	var thread = assistantThread(panel);
+	for (var i = thread.length - 1; i >= 0; i--) {
+		if ((thread[i] || {}).role === 'user') { return String(thread[i].content || ''); }
+	}
+	return '';
+}
+
 function assistantGuideStep(panel, n) {
 	if (n >= 6) {
 		assistantChatAdd(panel, 'step', 'Stopping after several steps.');
@@ -644,6 +670,21 @@ function assistantGuideStep(panel, n) {
 	// read a value and fill the field in one turn
 	if (typeof pageAgentMode === 'function' && pageAgentMode(panel)) {
 		data.page = JSON.stringify(pageAgentSnapshot(panel));
+	}
+	// "What's on my screen?" is answered from the attached window itself, not
+	// the model. A question that is not about the page, or a panel with no page
+	// mode, falls through to the Guide below.
+	if (typeof pageAgentMode === 'function' && pageAgentMode(panel)
+		&& typeof pageAgentScreenSummary === 'function'
+		&& assistantAsksThePage(assistantLastUserLine(panel))) {
+		var summary = pageAgentScreenSummary(panel);
+		if (summary) {
+			assistantRemember(panel, 'assistant', summary);
+			assistantChatAdd(panel, 'guide', summary);
+			var said = assistantSpeak(summary);
+			if (assistantTalking(panel)) { assistantConversationListen(panel, said); }
+			return;
+		}
 	}
 	$.ajax({
 		url: '/manager/help/act',

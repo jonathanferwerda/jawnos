@@ -283,7 +283,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 115 | "Open the mail window." | Guide/windows | Runs | `open_app` is spoken; the wrist's `open` grammar still prefers appointment-start. |
 | 116 | "Close the mail window." | Guide/windows | Runs | `close_app` is spoken; it presses the window's own close path. |
 | 117 | "Bring the calendar to the front." | Guide/windows | Runs | `DailyVoice.pm` maps the words to an app through `guide_resolve_target` and sends the existing `openApp` console verb, which reopens the app's one window at the front; an unknown window falls through. |
-| 118 | "What's on my screen?" | Guide/page | Wire | `page read` still needs the PAGE ON SCREEN block the browser sends with a request. A voice clip carries no window, so the server has no screen to read and leaves the turn; `remote_command_execute` returns nothing for `page`. |
+| 118 | "What's on my screen?" | Guide/page | Runs | When the Guide/associate is attached to a window, `pageAgentScreenSummary` (`public/js/manager/page_agent.js`) reads the window's title, visible fields and buttons from the same `pageAgentSnapshot` a page turn sends, and `assistantGuideStep` (`public/js/manager/manager.js`, page mode) answers with that summary without the model. A secret field is named, never read. The scope is that attachment: a watch clip carries no page. |
 | 119 | "Search the web for X." | Search | Runs | `search`/`web` app action. |
 | 120 | "What can I say?" | Help | Runs | `voice_brain` builds a deterministic list from the help registry and the turn's own scope (`live_verb_names`), so it answers without a model. |
 
@@ -516,6 +516,6 @@ voice layer before the model, not by adding tools.
   episode declines) and daily (world clock, friend, pay, purchases, repeat) accept several phrasings
   and leave ambiguous shapes to the Guide.
 - The recall, built-tool and shop changes landed as v0.1.4353-v0.1.4355; the travel/media/daily wave
-  landed as v0.1.4358-v0.1.4362. This file is their doc sync. Rows 84 and 118 remain Wire/Gap for the
-  data reasons in their rows; row 107 is now Runs (a phone answers from its `signatorial` fixes, with
-  an honest presence fallback).
+  landed as v0.1.4358-v0.1.4362. This file is their doc sync. The three remaining gaps are now
+  closed: row 84 plays the next episode from the stored player, row 107 answers from the phone's
+  signatorial fixes with a presence fallback, and row 118 answers from the attached window.

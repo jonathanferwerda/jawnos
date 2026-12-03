@@ -184,6 +184,44 @@ function pageAgentSnapshot(panel) {
 	};
 }
 
+// A short spoken answer to "what's on my screen?": the window, its fields with
+// the values a person can see, and its buttons. A secret field is named but its
+// value is never spoken, and the whole answer stays to a couple of sentences.
+function pageAgentScreenSummary(panel) {
+	var snap = pageAgentSnapshot(panel);
+	var title = $.trim(String(snap.title || '')) || 'this window';
+	var fields = snap.fields || [];
+	var buttons = snap.buttons || [];
+	var named = [];
+	fields.forEach(function (f) {
+		if (named.length >= 6) { return; }
+		var label = $.trim(String(f.label || '')) || f.field || 'a field';
+		// a password is named, never read
+		if (f.secret) { named.push(label + ' (hidden)'); return; }
+		var value = $.trim(String(f.value == null ? '' : f.value)).slice(0, 60);
+		named.push(value ? (label + ' is ' + value) : label);
+	});
+	var lead = 'You are on ' + title + '.';
+	var body;
+	if (fields.length) {
+		var more = fields.length > named.length ? (' and ' + (fields.length - named.length) + ' more') : '';
+		body = 'It has ' + fields.length + ' field' + (fields.length === 1 ? '' : 's') + ': ' + named.join(', ') + more + '.';
+	}
+	else {
+		body = 'It has no fields to fill in.';
+	}
+	if (buttons.length) {
+		var names = [];
+		buttons.forEach(function (b) {
+			if (names.length >= 6) { return; }
+			names.push(($.trim(String(b.label || b.hint || '')) || 'a button').slice(0, 40));
+		});
+		var bmore = buttons.length > names.length ? (' and ' + (buttons.length - names.length) + ' more') : '';
+		body += ' Buttons: ' + names.join(', ') + bmore + '.';
+	}
+	return $.trim(lead + ' ' + body);
+}
+
 function pageAgentEsc(name) {
 	return String(name || '').replace(/["\\]/g, '\\$&');
 }
