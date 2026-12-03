@@ -5,7 +5,7 @@
     "appointments", "warehouse", "mailbox", "notes", "model", "option",
     "subcategory", "magazine", "credentials", "devices", "settings", "cache",
     "tickets", "remote_machines", "people", "journal", "staged_appointments",
-    "staged_records", "sync_log", "sync_snapshots"
+    "staged_records", "sync_log", "sync_snapshots", "guide_turn"
   ],
   "queries": [
     {

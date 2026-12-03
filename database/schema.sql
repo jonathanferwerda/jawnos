@@ -606,3 +606,41 @@ CREATE TABLE IF NOT EXISTS ai_balance_reading (
 	server_time VARCHAR(255),
 	ost VARCHAR(255)
 );
+-- One row per Guide turn: the question, the answer (or the error), the model
+-- that produced it, how long it took, and - for an acting turn - the verb it
+-- chose and what came back. The thumbs attach to this row's uuid, so a verdict
+-- names the turn it is about instead of a snapshot of words. Rows sync like
+-- every other table, so the phone and the laptop learn from the same run.
+CREATE TABLE IF NOT EXISTS guide_turn (
+	uuid VARCHAR(255) unique,
+	timestamp VARCHAR(25),
+	ost VARCHAR(25),
+	server_time VARCHAR(25),
+	device VARCHAR(255),
+	conversation VARCHAR(255),
+	surface VARCHAR(25),
+	topic VARCHAR(255),
+	window_app VARCHAR(255),
+	question LONGTEXT,
+	answer LONGTEXT,
+	action VARCHAR(50),
+	action_args LONGTEXT,
+	action_ok VARCHAR(5),
+	action_app VARCHAR(255),
+	action_result_uuid VARCHAR(255),
+	verdict VARCHAR(5),
+	verdict_at VARCHAR(25),
+	outcome VARCHAR(25),
+	outcome_at VARCHAR(25),
+	model VARCHAR(255),
+	fallback VARCHAR(255),
+	latency_ms VARCHAR(25),
+	path VARCHAR(25),
+	cache_hit VARCHAR(5),
+	error LONGTEXT
+);
+CREATE INDEX IF NOT EXISTS idx1_guide_turn ON guide_turn (timestamp);
+CREATE INDEX IF NOT EXISTS idx2_guide_turn ON guide_turn (device, timestamp);
+CREATE INDEX IF NOT EXISTS idx3_guide_turn ON guide_turn (topic, timestamp);
+CREATE INDEX IF NOT EXISTS idx4_guide_turn ON guide_turn (verdict, timestamp);
+CREATE INDEX IF NOT EXISTS idx5_guide_turn ON guide_turn (conversation, timestamp);

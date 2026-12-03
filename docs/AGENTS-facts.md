@@ -4,7 +4,7 @@ Read this when a question is about the data model, the journal, maps or chat.
 
 **Data model.** `appointments` is the big table; satellites: `warehouse`, `mailbox`, `notes`,
 `model`/`option`/`subcategory`, `continent`, `magazine`, `credentials`, `devices`. Sync: `sync_log`,
-`sync_cursors`, `sync_jobs`, `sync_snapshots`, `staged_appointments`. Every synced table carries `ost`
+`sync_cursors`, `sync_jobs`, `sync_snapshots`, `staged_appointments`. Guide turns: `guide_turn` (one row per answer, house-wide, with verdict and outcome). Every synced table carries `ost`
 and `server_time` or the rail skips it. Schema: `database/schema.sql`; deep notes: `docs/AGENTS-notes.md`.
 
 **Peers have two TLS listeners.** The main port keeps the public wildcard (a browser by name

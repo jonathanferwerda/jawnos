@@ -263,7 +263,7 @@ function helpAgentStep(n) {
 			if (a.action === 'say' || a.action === 'ask' || a.action === 'done') {
 				var text = a.text || '';
 				jawnos_help_chat.push({ role: 'assistant', content: text });
-				helpGuideAnswer(text);
+				helpGuideAnswer(text, r && r.turn);
 				return;
 			}
 			helpChatAdd('step', helpActionLabel(a));
@@ -273,7 +273,7 @@ function helpAgentStep(n) {
 				jawnos_help_chat.push({ role: 'tool', content: obs });
 				if (friendly) {
 					jawnos_help_chat.push({ role: 'assistant', content: friendly });
-					helpGuideAnswer(friendly);
+					helpGuideAnswer(friendly, r && r.turn);
 					return;
 				}
 				helpAgentStep(n + 1);

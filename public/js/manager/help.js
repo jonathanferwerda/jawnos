@@ -281,8 +281,8 @@ function helpFirstRunCheck() {
 
 // A guide answer, with a small good/or-not pair under it: the person's verdict
 // on the reply is the one bit of feedback we keep. It names the question it is
-// answering so the record reads on its own.
-function helpGuideAnswer(text) {
+// answering and the server's turn uuid, so the thumbs attach to the exact turn.
+function helpGuideAnswer(text, turn) {
 	helpChatAdd('guide', text);
 	var log = helpChatLog();
 	if (!log.length) { return; }
@@ -295,7 +295,7 @@ function helpGuideAnswer(text) {
 		+ '<span class="hover" style="cursor:var(--jawnos-cursor-pointer, pointer);opacity:.55;font-size:13px;" hint="This answer was not good">👎</span></div>');
 	bar.find('span').first().attr('verdict', 'good');
 	bar.find('span').last().attr('verdict', 'bad');
-	bar.attr('data-q', q).attr('data-a', text);
+	bar.attr('data-q', q).attr('data-a', text).attr('data-turn', turn || '');
 	log.append(bar);
 	log.scrollTop(log[0].scrollHeight);
 	// in a conversation the guide listens again the moment it has answered
@@ -306,7 +306,7 @@ $(document).on('click', '.help_chat_log span[verdict]', function () {
 	var v = ($(this).attr('verdict') === 'good') ? 1 : 0;
 	var bar = $(this).parent();
 	$.post('/manager/help/feedback', {
-		good: v, question: bar.attr('data-q') || '', answer: bar.attr('data-a') || '', topic: jawnos_help_topic_current || ''
+		good: v, turn: bar.attr('data-turn') || '', question: bar.attr('data-q') || '', answer: bar.attr('data-a') || '', topic: jawnos_help_topic_current || ''
 	});
 	bar.html('<span style="font-size:12px;opacity:.6;">Thanks — noted.</span>');
 });

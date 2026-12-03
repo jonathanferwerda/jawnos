@@ -962,7 +962,43 @@ sub update_database($data) {
 		# the next allocation returns, so minting subtracts one from the advanced
 		# value (and a block subtracts its size).
 		"insert or ignore into numbering (uuid, series, next_number, block_size, timestamp, server_time, ost) values ('numbering:invoice', 'invoice', 1001, 100, " . &rightNow() . ", " . &rightNow() . ", " . &rightNow() . ")",
-		"insert or ignore into numbering (uuid, series, next_number, block_size, timestamp, server_time, ost) values ('numbering:quote', 'quote', 1001, 100, " . &rightNow() . ", " . &rightNow() . ", " . &rightNow() . ")"
+		"insert or ignore into numbering (uuid, series, next_number, block_size, timestamp, server_time, ost) values ('numbering:quote', 'quote', 1001, 100, " . &rightNow() . ", " . &rightNow() . ", " . &rightNow() . ")",
+		# The Guide's turn ledger: one row per answer, so a verdict names the exact
+		# turn it is about and retrieval can learn from earlier turns. The old
+		# write-only guide_feedback ring is migrated into it below.
+		'CREATE TABLE IF NOT EXISTS guide_turn (
+			uuid VARCHAR(255) unique,
+			timestamp VARCHAR(25),
+			ost VARCHAR(25),
+			server_time VARCHAR(25),
+			device VARCHAR(255),
+			conversation VARCHAR(255),
+			surface VARCHAR(25),
+			topic VARCHAR(255),
+			window_app VARCHAR(255),
+			question LONGTEXT,
+			answer LONGTEXT,
+			action VARCHAR(50),
+			action_args LONGTEXT,
+			action_ok VARCHAR(5),
+			action_app VARCHAR(255),
+			action_result_uuid VARCHAR(255),
+			verdict VARCHAR(5),
+			verdict_at VARCHAR(25),
+			outcome VARCHAR(25),
+			outcome_at VARCHAR(25),
+			model VARCHAR(255),
+			fallback VARCHAR(255),
+			latency_ms VARCHAR(25),
+			path VARCHAR(25),
+			cache_hit VARCHAR(5),
+			error LONGTEXT
+		)',
+		'CREATE INDEX IF NOT EXISTS idx1_guide_turn ON guide_turn (timestamp)',
+		'CREATE INDEX IF NOT EXISTS idx2_guide_turn ON guide_turn (device, timestamp)',
+		'CREATE INDEX IF NOT EXISTS idx3_guide_turn ON guide_turn (topic, timestamp)',
+		'CREATE INDEX IF NOT EXISTS idx4_guide_turn ON guide_turn (verdict, timestamp)',
+		'CREATE INDEX IF NOT EXISTS idx5_guide_turn ON guide_turn (conversation, timestamp)'
 	];
 	foreach my $t ( qw/model option option_category subcategory/) {
 		foreach my $h ( qw/month day hour wday/ ) {
@@ -1010,6 +1046,10 @@ sub update_database($data) {
 		# data backfills ride the schema migration: any machine that receives the
 		# new code runs the ones it has not recorded, at its next login / merge.
 		&subs::run_backfills();
+		# The Guide's write-only feedback ring moves into guide_turn once. It has
+		# its own guard, so a machine with no ring just records that it is done.
+		# A failed command pass is retried before the ring is touched.
+		&subs::guide_turn_migrate() unless $failed;
 		# Only a clean pass records the version: a command that failed (a locked
 		# database, say) has to be retried on the next call, never skipped because
 		# the version moved on. A peer's command list is not ours to record from.

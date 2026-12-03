@@ -802,4 +802,201 @@ sub guide_resolve_when($when) {
 	return $t ? $t * 1000 : $now;
 }
 
+# ---- the Guide's turn ledger -------------------------------------------------
+# One row per answer: the question, the answer (or the error), the model and how
+# long it took, and - for an acting turn - the verb it chose and what came back.
+# The thumbs attach to this row's uuid, so a verdict names the exact turn it is
+# about instead of a snapshot of words. The rows sync like every other table, so
+# the phone and the laptop learn from the same run. Everything here is bounded:
+# a read caps its limit and a prune removes at most one batch.
+
+my $GUIDE_TURN_RECENT_MAX = 200;
+my $GUIDE_TURN_PRUNE_BATCH = 5000;
+
+# Insert one completed turn and return its uuid. `action_args` is stored with
+# every value that could be a private payload removed: a page fill or a lookup
+# query keeps only its keys, and a value under a key that names a credential is
+# replaced. The row is stamped with a timestamp so prune and recent can order it
+# without relying on the insert's own clock.
+sub guide_turn_open {
+	my ($turn) = @_;
+	$turn = {} unless ref $turn eq 'HASH';
+	my $uuid = (defined $turn->{'uuid'} && length $turn->{'uuid'})
+		? $turn->{'uuid'} : &subs::random_string_creator(15);
+	my $now = &subs::rightNow();
+	my $verb = lc($turn->{'action'} // '');
+	my $args_json;
+	my $args = $turn->{'action_args'};
+	if (defined $args && length $args) {
+		my $decoded = ref $args ? $args : eval { decode_json $args };
+		if (ref $decoded eq 'HASH') {
+			my %clean;
+			foreach my $key ( sort keys %{$decoded} ) {
+				my $value = $decoded->{$key};
+				if ($verb eq 'page' || $verb eq 'lookup' || $key =~ /password|credential|token|secret/i) {
+					$clean{$key} = '[redacted]';
+				}
+				elsif (ref $value) {
+					# a nested argument is still a payload; keep its key, not its shape
+					$clean{$key} = '[structured]';
+				}
+				else {
+					$clean{$key} = defined $value ? "$value" : '';
+				}
+			}
+			$args_json = encode_json \%clean;
+		}
+		else {
+			# an argument list we cannot read is a payload we cannot redact
+			$args_json = encode_json { value => '[redacted]' };
+		}
+	}
+	my %row = (
+		uuid => $uuid,
+		timestamp => (defined $turn->{'timestamp'} && length $turn->{'timestamp'}) ? $turn->{'timestamp'} : $now,
+		device => defined $turn->{'device'} ? $turn->{'device'} : &subs::device_setter(),
+		conversation => defined $turn->{'conversation'} ? substr("$turn->{'conversation'}", 0, 255) : undef,
+		surface => defined $turn->{'surface'} ? substr("$turn->{'surface'}", 0, 25) : undef,
+		topic => defined $turn->{'topic'} ? substr("$turn->{'topic'}", 0, 255) : undef,
+		window_app => defined $turn->{'window_app'} ? substr("$turn->{'window_app'}", 0, 255) : undef,
+		question => $turn->{'question'},
+		answer => $turn->{'answer'},
+		action => defined $turn->{'action'} ? substr("$turn->{'action'}", 0, 50) : undef,
+		action_args => $args_json,
+		action_ok => defined $turn->{'action_ok'} ? ($turn->{'action_ok'} ? '1' : '0') : undef,
+		action_app => defined $turn->{'action_app'} ? substr("$turn->{'action_app'}", 0, 255) : undef,
+		action_result_uuid => defined $turn->{'action_result_uuid'} ? substr("$turn->{'action_result_uuid'}", 0, 255) : undef,
+		verdict => defined $turn->{'verdict'} ? ($turn->{'verdict'} ? '1' : '0') : undef,
+		verdict_at => $turn->{'verdict_at'},
+		outcome => defined $turn->{'outcome'} ? substr("$turn->{'outcome'}", 0, 25) : undef,
+		outcome_at => $turn->{'outcome_at'},
+		model => defined $turn->{'model'} ? substr("$turn->{'model'}", 0, 255) : undef,
+		fallback => defined $turn->{'fallback'} ? substr("$turn->{'fallback'}", 0, 255) : undef,
+		latency_ms => defined $turn->{'latency_ms'} ? "$turn->{'latency_ms'}" : undef,
+		path => defined $turn->{'path'} ? substr("$turn->{'path'}", 0, 25) : undef,
+		cache_hit => defined $turn->{'cache_hit'} ? ($turn->{'cache_hit'} ? '1' : '0') : undef,
+		error => $turn->{'error'},
+	);
+	my $inserted = &subs::db_insert('guide_turn', \%row);
+	return $inserted ? $uuid : undef;
+}
+
+# The person's thumbs on one turn: 1 is good, anything false is bad. The row's
+# uuid is the key, so a late click still finds the turn it was about.
+sub guide_turn_verdict {
+	my ($uuid, $verdict) = @_;
+	return 0 unless defined $uuid && length $uuid;
+	my $res = &subs::db_update('guide_turn', {
+		verdict => $verdict ? 1 : 0,
+		verdict_at => &subs::rightNow(),
+	}, { uuid => $uuid });
+	return ($res && $res->rows) ? 1 : 0;
+}
+
+# What happened after the answer - a follow-up question, a changed setting, a
+# closed window. Kept separate from the verdict: the thumbs say whether the
+# answer was good, the outcome says whether it worked.
+sub guide_turn_outcome {
+	my ($uuid, $outcome) = @_;
+	return 0 unless defined $uuid && length $uuid;
+	return 0 unless defined $outcome && length $outcome;
+	my $res = &subs::db_update('guide_turn', {
+		outcome => substr("$outcome", 0, 25),
+		outcome_at => &subs::rightNow(),
+	}, { uuid => $uuid });
+	return ($res && $res->rows) ? 1 : 0;
+}
+
+# Recent turns for retrieval, newest first. opts: topic, keywords, verdict,
+# outcome, limit. A topic or verdict/outcome is an exact filter; keywords are a
+# bounded LIKE over the question, answer and topic. The limit is capped, so a
+# caller can never ask the ledger for the whole house.
+sub guide_turn_recent {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $limit = defined $opts->{'limit'} ? int($opts->{'limit'}) : 20;
+	$limit = 1 if $limit < 1;
+	$limit = $GUIDE_TURN_RECENT_MAX if $limit > $GUIDE_TURN_RECENT_MAX;
+	my (@where, @bind);
+	if (defined $opts->{'topic'} && length $opts->{'topic'}) {
+		push @where, 'topic = ?';
+		push @bind, "$opts->{'topic'}";
+	}
+	if (defined $opts->{'verdict'} && "$opts->{'verdict'}" ne '') {
+		push @where, 'verdict = ?';
+		push @bind, ($opts->{'verdict'} ? '1' : '0');
+	}
+	if (defined $opts->{'outcome'} && length $opts->{'outcome'}) {
+		push @where, 'outcome = ?';
+		push @bind, "$opts->{'outcome'}";
+	}
+	if (defined $opts->{'keywords'} && length $opts->{'keywords'}) {
+		my @words = grep { length } split /\s+/, "$opts->{'keywords'}";
+		@words = @words[0 .. 3] if @words > 4;
+		my @like;
+		foreach my $word (@words) {
+			$word =~ s/[%_]//g;
+			next unless length $word;
+			push @like, '(question like ? or answer like ? or topic like ?)';
+			push @bind, ('%' . $word . '%') x 3;
+		}
+		push @where, '(' . join(' or ', @like) . ')' if @like;
+	}
+	my $sql = 'select * from guide_turn'
+		. (@where ? ' where ' . join(' and ', @where) : '')
+		. ' order by timestamp desc limit ' . $limit;
+	my $rows = eval { &subs::db_query($sql, @bind) };
+	return $rows ? $rows->hashes : [];
+}
+
+# Drop turns older than guide_ledger_days (default 90), at most one batch per
+# call. The caller runs this opportunistically on a write; it is never a timer.
+sub guide_turn_prune {
+	my ($days) = @_;
+	if (!defined $days || "$days" !~ /^\d+$/ || $days < 1) {
+		my $setting = &subs::setting_grabber({ app => '__president', setting => 'guide_ledger_days' });
+		$days = (defined $setting && $setting =~ /^\d+$/) ? $setting : 90;
+	}
+	$days = 1 if $days < 1;
+	my $cutoff = '' . (&subs::rightNow() - $days * 86400000);
+	my $res = eval {
+		&subs::db_query('delete from guide_turn where rowid in (select rowid from guide_turn where timestamp < ? order by timestamp limit ?)', $cutoff, $GUIDE_TURN_PRUNE_BATCH);
+	};
+	return ($res && $res->rows) ? $res->rows : 0;
+}
+
+# One-time move of the old write-only `guide_feedback` ring into the ledger.
+# Each ring row becomes a surface='legacy' turn with verdict = good ? 1 : 0. A
+# machine with no ring just records that it is done, and a second call is a
+# no-op. If any insert fails the ring is left in place so the next pass retries.
+sub guide_turn_migrate {
+	return 0 if &subs::setting_grabber({ app => '__president', setting => 'guide_ledger_migrated' });
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'guide_feedback' }) };
+	my $ring = (defined $raw && length $raw) ? eval { decode_json $raw } : [];
+	$ring = [] unless ref $ring eq 'ARRAY';
+	my ($attempted, $inserted) = (0, 0);
+	foreach my $row ( @{$ring} ) {
+		next unless ref $row eq 'HASH';
+		$attempted++;
+		my $uuid = &guide_turn_open({
+			timestamp => $row->{'ts'},
+			surface => 'legacy',
+			path => 'legacy',
+			device => $row->{'device'},
+			topic => $row->{'topic'},
+			question => $row->{'question'},
+			answer => $row->{'answer'},
+			verdict => $row->{'good'} ? 1 : 0,
+			verdict_at => $row->{'ts'},
+		});
+		$inserted++ if $uuid;
+	}
+	# A partial move is not a move: keep the ring and the not-yet-done flag so the
+	# next schema pass tries again rather than silently dropping the remainder.
+	return $inserted if $attempted && $inserted < $attempted;
+	&subs::setting_deleter({ app => '__president', setting => 'guide_feedback' });
+	&subs::setting_setter({ app => '__president', setting => 'guide_ledger_migrated', value => &subs::rightNow() });
+	return $inserted;
+}
+
 1;

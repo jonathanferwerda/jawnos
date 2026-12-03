@@ -73,7 +73,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 
 ## tables
 
-45 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
+46 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
 - ai_balance_reading (5): uuid, data, timestamp, server_time, ost
 - appointments (59): app, timestamp, data, type, account, amount, unit, duration, status, notes, start_notes, end_notes, vendor, tax, quantity, total, item, server_time, file, device, project, pos, club, warranty, source, formulas, position, toggle, uuid, ticket_uuid, browser_tab_id, seen, model, option, movement, aux, aux_description, state, has_tax, has_totes, ost, balance, measures, manufacturer, encryption_standard, options, source_uuid, currency, stop_seen, stop_timestamp, duties, next_duty, subtype, app_uuid, autostop, taxes, tax_exemption, refund_of, refund_direction
 - backups (12): timestamp, server_time, signatorial, destination, size, reason, warranty, uuid, recipient, recipient, ost, enc_file
@@ -84,6 +84,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - crypto_address (12): uuid, server_time, ost, app, asset, network, address, derivation, addr_index, path, invoice_uuid, issued_at
 - device_requests (11): uuid, name, pubkey, agent, code, status, device_uuid, remote_address, timestamp, server_time, ost
 - devices (17): protocol, timestamp, hostname, port, uname, address, mac, name, ws, server_time, president, manager_password, uuid, domain, room, ost, chip_ids
+- guide_turn (26): uuid, timestamp, ost, server_time, device, conversation, surface, topic, window_app, question, answer, action, action_args, action_ok, action_app, action_result_uuid, verdict, verdict_at, outcome, outcome_at, model, fallback, latency_ms, path, cache_hit, error
 - house_key_share_releases (9): uuid, request_uuid, set_id, share_index, holder_device, wrapped, created, server_time, ost
 - house_key_share_requests (11): uuid, code, asker_pubkey, name, need, available, set_id, status, created, server_time, ost
 - house_key_shares (11): uuid, set_id, share_index, holder_person, holder_device, alg, wrapped, status, created, server_time, ost
@@ -130,7 +131,7 @@ One route: `perl scripts/where.pl /manager/pen`.
 ## helpers
 
 705 Manager helpers across 37 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-3249 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+3255 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware

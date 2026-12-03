@@ -131,6 +131,9 @@ sub action_34687 {
 		return;
 	}
 	my $t = $topic ? &help::get($topic) : undef;
+	my $window_app = defined $context->{'app'} ? $context->{'app'} : ($t ? ($t->{'app'} // '') : '');
+	my $device = &subs::device_setter();
+	my $started = &subs::rightNow();
 	my $system = "You are the built-in guide inside JawnOS, a self-hosted personal desktop environment. "
 		. "You are helping the person who uses it. Be warm, concrete and brief. When they ask how to do something, "
 		. "answer with numbered, click-by-click steps, naming the buttons and panels as they appear. "
@@ -160,11 +163,27 @@ sub action_34687 {
 	}, sub {
 		my ($c, $r) = @_;
 		$r ||= {};
+		my $turn = &subs::guide_turn_open({
+			surface => 'ask',
+			path => 'model',
+			device => $device,
+			conversation => $c->param('conversation'),
+			topic => $topic,
+			window_app => $window_app,
+			question => $question,
+			answer => $r->{'text'},
+			error => $r->{'err'},
+			model => $model,
+			fallback => $fallback,
+			latency_ms => &subs::rightNow() - $started,
+		});
+		# Opportunistic and bounded: a write is a cheap place to cull the ledger.
+		&subs::guide_turn_prune() if int(rand(25)) == 0;
 		if ($r->{'err'} || !$r->{'text'}) {
-			$c->render(json => { error => $r->{'err'} || 'the guide returned nothing readable' });
+			$c->render(json => { error => $r->{'err'} || 'the guide returned nothing readable', turn => $turn });
 			return;
 		}
-		$c->render(json => { answer => $r->{'text'} });
+		$c->render(json => { answer => $r->{'text'}, turn => $turn });
 	});
 }
 
@@ -194,25 +213,31 @@ sub action_34775 {
 	});
 }
 
-# The verdict on a guide answer - the person's "was that good?" signal. Kept in
-# one setting as a bounded ring so a machine can read the recent run back without
-# a table of its own.
+# The verdict on a guide answer - the person's "was that good?" signal. A turn
+# uuid names the exact row the thumbs belong to; an older client that sends no
+# turn keeps its old shape as one legacy surface row, so it still works.
 # POST /manager/help/feedback
 sub action_34799 {
 	my $c = shift;
-	my $rows = eval { decode_json &subs::setting_grabber({ app => '__president', setting => 'guide_feedback' }) } || [];
-	$rows = [] unless ref $rows eq 'ARRAY';
-	push @{$rows}, {
-		ts => &subs::rightNow(),
-		topic => substr($c->param('topic') || '', 0, 200),
-		question => substr($c->param('question') || '', 0, 500),
-		answer => substr($c->param('answer') || '', 0, 1000),
-		good => ($c->param('good') ? 1 : 0),
-		device => &subs::device_setter()
-	};
-	splice @{$rows}, 0, scalar(@{$rows}) - 200 if scalar @{$rows} > 200;
-	&subs::setting_setter({ app => '__president', setting => 'guide_feedback', value => encode_json $rows });
-	$c->render(json => { ok => 1 });
+	my $good = $c->param('good') ? 1 : 0;
+	my $turn = $c->param('turn');
+	if (defined $turn && length $turn) {
+		my $ok = &subs::guide_turn_verdict($turn, $good);
+		&subs::guide_turn_prune() if int(rand(25)) == 0;
+		$c->render(json => { ok => $ok ? 1 : 0, turn => $turn });
+		return;
+	}
+	my $uuid = &subs::guide_turn_open({
+		surface => 'legacy',
+		device => &subs::device_setter(),
+		topic => $c->param('topic'),
+		question => $c->param('question'),
+		answer => $c->param('answer'),
+		verdict => $good,
+		verdict_at => &subs::rightNow(),
+	});
+	&subs::guide_turn_prune() if int(rand(25)) == 0;
+	$c->render(json => { ok => 1, turn => $uuid });
 }
 
 # One turn of the acting guide: the model picks the next action, the browser runs
@@ -238,6 +263,10 @@ sub action_34818 {
 		return;
 	}
 	my $t = $topic ? &help::get($topic) : undef;
+	my $window_app = defined $context->{'app'} ? $context->{'app'} : ($t ? ($t->{'app'} // '') : '');
+	my $device = &subs::device_setter();
+	my $started = &subs::rightNow();
+	my $conversation = $c->param('conversation') || $c->param('conversation_uuid') || $c->param('thread') || '';
 	# The page agent: a window the person attached the Guide to. Its visible form
 	# is described below, keyed the way page_agent.js wrote it onto the elements, so
 	# the model names a real field rather than guessing a selector. The page verb is
@@ -251,10 +280,12 @@ sub action_34818 {
 	# topic in front of the person. help::actions_prompt uses them to pick out only
 	# the person's own rules that match, so the prompt never carries the whole list.
 	my $rule_text = '';
+	my $question = '';
 	foreach my $m ( reverse @{ $transcript } ) {
 		next unless ref $m eq 'HASH';
 		next unless (($m->{'role'} // '') eq 'user');
 		$rule_text = defined $m->{'content'} ? "$m->{'content'}" : '';
+		$question = $rule_text;
 		last;
 	}
 	$rule_text .= ' ' . join(' ', grep { defined && length } map { $context->{$_} } qw/title view appointment/);
@@ -371,7 +402,22 @@ sub action_34818 {
 		$r ||= {};
 		my ($text, $err) = ($r->{'text'}, $r->{'err'});
 		if ($err || !$text) {
-			$c->render(json => { error => $err || 'the guide returned nothing readable' });
+			my $message = $err || 'the guide returned nothing readable';
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'model',
+				device => $device,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				error => $message,
+				model => $model,
+				fallback => $fallback,
+				latency_ms => &subs::rightNow() - $started,
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => { error => $message, turn => $turn });
 			return;
 		}
 		my $action = &subs::json_from_model($text);
@@ -408,15 +454,46 @@ sub action_34818 {
 			}
 		}
 		my $reason = $r->{'thinking'} // '';
+		# One row per acting turn. The executor runs in the browser, so `action_ok`,
+		# `action_app` and `action_result_uuid` are filled only when the model's
+		# action already carries them; otherwise they stay null for an outcome later.
+		my $verb = ($action && ref $action eq 'HASH' && $action->{'action'}) ? $action->{'action'} : 'say';
+		my %action_args;
+		if ($action && ref $action eq 'HASH') {
+			%action_args = %{$action};
+			delete $action_args{'action'};
+			delete $action_args{'model'};
+		}
+		my $answer = ($verb =~ /^(?:say|ask|done)$/ && $action && ref $action eq 'HASH')
+			? ($action->{'text'} // $text) : '';
+		my $turn = &subs::guide_turn_open({
+			surface => 'act',
+			path => 'model',
+			device => $device,
+			conversation => $conversation,
+			topic => $topic,
+			window_app => $window_app,
+			question => $question,
+			answer => $answer,
+			model => $model,
+			fallback => $fallback,
+			latency_ms => &subs::rightNow() - $started,
+			action => $verb,
+			action_args => \%action_args,
+			action_ok => ($action && ref $action eq 'HASH') ? $action->{'ok'} : undef,
+			action_app => ($action && ref $action eq 'HASH') ? $action->{'app'} : undef,
+			action_result_uuid => ($action && ref $action eq 'HASH') ? ($action->{'uuid'} // $action->{'result_uuid'}) : undef,
+		});
+		&subs::guide_turn_prune() if int(rand(25)) == 0;
 		if ($action && $action->{'action'} && $allowed->{ $action->{'action'} }) {
 			# translation tools run through the same model the Guide is using this turn
 			$action->{'model'} = $model if ($action->{'action'} // '') =~ /^translate/;
-			my $out = { action => $action, raw => $text };
+			my $out = { action => $action, raw => $text, turn => $turn };
 			$out->{'thinking'} = $reason if length $reason;
 			$c->render(json => $out);
 		}
 		else {
-			my $out = { action => { action => 'say', text => $text } };
+			my $out = { action => { action => 'say', text => $text }, turn => $turn };
 			$out->{'thinking'} = $reason if length $reason;
 			$c->render(json => $out);
 		}
