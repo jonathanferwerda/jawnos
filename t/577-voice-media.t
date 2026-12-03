@@ -177,8 +177,8 @@ sub answer { return &subs::voice_media_answer($_[0], $_[1] || {}) }
 	require 'JawnOS/Controller/manager_help.pm';
 
 	my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };
-	is($route{'get /manager/help/media'}, 'action_37711', 'the media route names its action');
-	ok(defined &main::Manager::action_37711, 'the media action exists');
+	is($route{'get /manager/help/media'}, 'action_37712', 'the media route names its action');
+	ok(defined &main::Manager::action_37712, 'the media action exists');
 
 	my $app = Mojolicious->new(quiet => 1);
 	my @keep_tx;
@@ -203,7 +203,7 @@ sub answer { return &subs::voice_media_answer($_[0], $_[1] || {}) }
 
 	my $c = $controller->('/manager/help/media');
 	$c->req->url->query({ mode => 'count', query => 'cottage' });
-	&main::Manager::action_37711($c);
+	&main::Manager::action_37712($c);
 	my $r = $c->res->json;
 	ok($r && $r->{'ok'}, 'the media count route answers');
 	is($r->{'mode'}, 'count', 'the route reports the mode');
@@ -212,20 +212,20 @@ sub answer { return &subs::voice_media_answer($_[0], $_[1] || {}) }
 
 	$c = $controller->('/manager/help/media');
 	$c->req->url->query({ mode => 'drawing' });
-	&main::Manager::action_37711($c);
+	&main::Manager::action_37712($c);
 	$r = $c->res->json;
 	ok($r && $r->{'ok'}, 'the drawing route answers');
 	is($r->{'session_uuid'}, 'session-new', 'it returns the session the screen can load');
 
 	$c = $controller->('/manager/help/media');
 	$c->req->url->query({ mode => 'next', query => 'the test show' });
-	&main::Manager::action_37711($c);
+	&main::Manager::action_37712($c);
 	$r = $c->res->json;
 	ok($r && !$r->{'ok'}, 'the next-episode route is an error with no current track');
 	like($r->{'error'}, qr/episode/i, 'and says what it cannot tell');
 
 	$c = $controller->('/manager/help/media');
-	&main::Manager::action_37711($c);
+	&main::Manager::action_37712($c);
 	$r = $c->res->json;
 	ok($r && !$r->{'ok'}, 'a no-mode media call is an error');
 	like($r->{'error'}, qr/photos|media/i, 'and says what to ask');
