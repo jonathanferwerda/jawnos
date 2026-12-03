@@ -16,6 +16,7 @@ sub routes {
 	[37185, 'post', '/manager/work_claim/release', 'action_37185'],
 	[37193, 'get', '/manager/agents/list', 'action_37193'],
 	[37211, 'get', '/manager/agents/thread', 'action_37211'],
+	[37212, 'get', '/manager/agents/resume', 'action_37212'],
 	[37223, 'post', '/manager/agents/save', 'action_37223'],
 	[37256, 'post', '/manager/agents/delete', 'action_37256'],
 	[37270, 'post', '/manager/assistant/say', 'action_37270'],
@@ -48,6 +49,7 @@ sub routes {
 	[40591, 'get', '/manager/telephony', 'action_40591'],
 	[40666, 'post', '/manager/sms/device', 'action_40666'],
 	[40678, 'post', '/manager/sms/result', 'action_40678'],
+	[40679, 'post', '/manager/sms/read_aloud', 'action_40679'],
 	[40709, 'post', '/manager/sms/mms', 'action_40709'],
 	[41040, 'get', '/manager/lorawan/settings', 'action_41040'],
 	);

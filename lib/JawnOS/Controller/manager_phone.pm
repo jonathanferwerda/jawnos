@@ -243,26 +243,29 @@ sub action_23203 {
 # POST /manager/phone/dial
 sub action_24603 {
 	my $c = shift;
-	my $number = $c->param('number') || '';
-	my $person = $c->param('person') || '';
+	$c->render(json => &phone_dial_result($c, $c->param('number') || '', $c->param('person') || ''));
+}
+
+# Place a call and return the route's answer. A bare number or a person's name
+# is dialled on this phone when it is one, else on a reachable mobile peer.
+sub phone_dial_result($c, $number, $person) {
+	$number = '' unless defined $number;
+	$person = '' unless defined $person;
 	if (!length $number && length $person) {
 		$number = &subs::contact_for_name($person, 'phone');
-		unless (length $number) {
-			$c->render(json => { ok => 0, error => 'I do not have a phone number for ' . $person . '.' });
-			return;
-		}
+		return { ok => 0, error => 'I do not have a phone number for ' . $person . '.' }
+			unless length $number;
 	}
 	$number =~ s/[^\d+#*]//g;
-	unless ($number) { $c->render(json => { ok => 0, error => 'No number.' }); return; }
+	return { ok => 0, error => 'No number.' } unless $number;
 	if (&subs::device_setter() eq 'mobile') {
 		# The caller reports a dial only when the app really placed it: a wifi
 		# tablet answers this same route, so a caller can fall through to the next
 		# mobile peer.
 		my $dial = &subs::device_call('telephony.dial', { number => $number });
 		my $ok = ($dial && $dial->{'dialed'}) ? 1 : 0;
-		my $out = $ok ? 'dialed (bridge)' : 'the app could not place the call';
-		$c->render(json => { ok => $ok, number => $number, out => $out });
-		return;
+		return { ok => $ok, number => $number,
+			out => ($ok ? 'dialed (bridge)' : 'the app could not place the call') };
 	}
 	# Not a phone: hand the call to one through remote_machines, the way an SMS is
 	# handed over, so the pad dials for real from the laptop. The phone's own copy
@@ -276,11 +279,31 @@ sub action_24603 {
 		my $body = eval { decode_json $res->body } || {};
 		$dialled = $rm if $body->{'ok'};
 	}
-	if ($dialled) {
-		$c->render(json => { ok => 1, number => $number, via => ($dialled->{'hostname'} || $dialled->{'name'} || $dialled->{'ip'}) });
+	return { ok => 1, number => $number, via => ($dialled->{'hostname'} || $dialled->{'name'} || $dialled->{'ip'}) }
+		if $dialled;
+	return { ok => 0, error => 'No phone is reachable to dial from.' };
+}
+
+# POST /manager/phone/callback
+# Return the newest missed call: the same cancelled row the Recent route reads
+# at missed=yes, dialled through the same path as the pad. Nothing missed is an
+# error, never a guess.
+sub action_54033 {
+	my $c = shift;
+	my $calls = &_phone_recent_calls();
+	my ($missed) = grep { ($_->{'type'} // '') eq 'cancel' } @{$calls};
+	unless ($missed) {
+		$c->render(json => { ok => 0, found => 0, error => 'There is no missed call to return.' });
 		return;
 	}
-	$c->render(json => { ok => 0, error => 'No phone is reachable to dial from.' });
+	my $number = $missed->{'account'} || '';
+	my $name = ($missed->{'app'} // '') ne '' && ($missed->{'app'} // '') ne 'phone'
+		? &subs::format_name($missed->{'app'}) : '';
+	my $result = &phone_dial_result($c, $number, '');
+	$result->{'found'} = 1;
+	$result->{'name'} = $name;
+	$result->{'when'} = 0 + ($missed->{'timestamp'} || 0);
+	$c->render(json => $result);
 }
 
 # POST /manager/phone/call

@@ -275,6 +275,205 @@ push @gb::app_actions, (
 			return ($word{$a} || 'Sent that to the player') . '.';
 		},
 	},
+
+	# ---- Wave 3: the world beyond the house -------------------------------
+	# The last missed call is the Phone app's own newest cancelled row; the
+	# route re-reads it at dial time, so a call that arrived a moment ago is the
+	# one that is returned. A write, because it places a call.
+	{
+		app => 'phone', do => 'callback_missed', kind => 'write',
+		method => 'post', route => '/manager/phone/callback',
+		params => {},
+		confirm => 'I can call back the last missed call. Confirm it and I will.',
+		desc => 'call back the newest missed call',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $who = ($d->{'name'} // '') ne '' ? $d->{'name'}
+				: (($d->{'number'} // '') ne '' ? $d->{'number'} : 'the last missed caller');
+			return 'Calling ' . $who . ' back.';
+		},
+	},
+	# A branch lookup is the Travel app's slow Overpass call. It is read-only, so
+	# it is a GET; the brand and the ground are the only arguments it needs.
+	{
+		app => 'travel', do => 'branches', kind => 'read',
+		method => 'get', route => '/manager/travel/branches',
+		params => {
+			brand => 'the chain to look for (required)',
+			lat => 'the latitude to search around (required)',
+			lon => 'the longitude to search around (required)',
+			radius => 'the search radius in metres, optional',
+		},
+		required => { brand => 'a brand', lat => 'a place', lon => 'a place' },
+		desc => 'find a chain\'s branches near a place, nearest first',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $b = ref $d->{'branches'} eq 'ARRAY' ? $d->{'branches'} : [];
+			return 'I could not reach the branch lookup.' unless @{$b};
+			my $name = ref $b->[0] eq 'HASH' ? ($b->[0]->{'name'} // 'the nearest branch') : 'the nearest branch';
+			return 'I found ' . scalar(@{$b}) . ' branches. The nearest is ' . $name . '.';
+		},
+	},
+	# A home-plate duty names the app and what it does when the person leaves or
+	# arrives. The plate route writes it beside the app's own ground.
+	{
+		app => 'travel', do => 'leave_duty', kind => 'write',
+		method => 'post', route => '/manager/travel/plate',
+		params => {
+			app => 'the app the duty triggers (required)',
+			action => 'start, stop or record (required)',
+			placement => 'outside to act on leaving, within to act on arriving',
+			latitude => 'the plate\'s latitude',
+			longitude => 'the plate\'s longitude',
+			radius => 'the plate radius in metres',
+		},
+		required => { app => 'an app', action => 'what to do' },
+		confirm => 'I can set that rule on the home plate. Confirm it and I will.',
+		desc => 'set a home-plate duty that runs when the person leaves or arrives',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $p = ref $_[1] eq 'HASH' ? $_[1] : {};
+			my $name = ($p->{'app'} // 'it');
+			$name =~ s/_/ /g;
+			my $where = (($p->{'placement'} // '') eq 'outside') ? 'leave home' : 'arrive home';
+			return 'When you ' . $where . ', I will ' . ($p->{'action'} // 'change') . ' ' . $name . '.';
+		},
+	},
+	# Translation is the Guide's own model call. Text is a read; translating a
+	# window is a POST batch and so is proposed first.
+	{
+		app => 'help', do => 'translate_text', kind => 'read',
+		method => 'get', route => '/manager/translate/text',
+		params => {
+			text => 'the words to translate (required)',
+			to => 'the language to translate into (required)',
+			from => 'the source language, optional',
+		},
+		required => { text => 'the words', to => 'a language' },
+		desc => 'translate words or a phrase into another language',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			return 'I could not translate that.' unless $d->{'ok'};
+			my $to = ref $d->{'to'} eq 'HASH' ? ($d->{'to'}->{'native'} // $d->{'to'}->{'name'} // '') : ($d->{'to'} // '');
+			return 'Translated into ' . $to . ': ' . ($d->{'translation'} // '') . '.';
+		},
+	},
+	{
+		app => 'help', do => 'translate_page', kind => 'write',
+		method => 'post', route => '/manager/translate',
+		params => {
+			to => 'the language to translate the window into (required)',
+			strings => 'a JSON list of the visible strings to translate',
+		},
+		required => { to => 'a language' },
+		confirm => 'I can translate this window. Confirm it and I will.',
+		desc => 'translate the visible interface into a language on demand',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			return 'I could not translate this window.' unless $d->{'ok'};
+			my $to = ref $d->{'to'} eq 'HASH' ? ($d->{'to'}->{'native'} // $d->{'to'}->{'name'} // '') : ($d->{'to'} // '');
+			return 'Translated the visible interface into ' . $to . '.';
+		},
+	},
+	# The writes the Guide is holding for a yes, and the Guide thread to resume.
+	{
+		app => 'help', do => 'pending', kind => 'read',
+		method => 'get', route => '/manager/help/pending',
+		params => {},
+		desc => 'list the writes the Guide is holding for a yes',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $a = ref $d->{'actions'} eq 'ARRAY' ? $d->{'actions'} : [];
+			return 'I am not holding anything.' unless @{$a};
+			my @l = map { ($_->{'label'} // $_->{'desc'} // 'a change') } grep { ref $_ eq 'HASH' } @{$a};
+			my $n = scalar @l;
+			return $n == 1 ? 'I am holding one change: ' . $l[0] . '.'
+				: 'I am holding ' . $n . ' changes: ' . join('; ', @l) . '.';
+		},
+	},
+	{
+		app => 'help', do => 'resume', kind => 'read',
+		method => 'get', route => '/manager/agents/resume',
+		params => {},
+		desc => 'resume the newest Guide conversation',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			return 'There is no conversation to resume.' unless $d->{'ok'};
+			my $title = ($d->{'title'} // '') ne '' ? $d->{'title'} : (($d->{'name'} // '') ne '' ? $d->{'name'} : 'your last conversation');
+			return 'Picking up where we left off: ' . $title . '.';
+		},
+	},
+	# The Weather app's saved rules, and the Coding agent's own run snapshot.
+	{
+		app => 'help', do => 'weather_rules', kind => 'read',
+		method => 'get', route => '/manager/weather/automations',
+		params => {},
+		desc => 'list the saved weather rules and automations',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $m = ref $d->{'measure_rules'} eq 'ARRAY' ? scalar @{ $d->{'measure_rules'} } : 0;
+			my $r = ref $d->{'rules'} eq 'ARRAY' ? scalar @{ $d->{'rules'} } : 0;
+			my $n = $m + $r;
+			return 'You have no weather rules.' unless $n;
+			return 'You have ' . $n . ' weather rule' . ($n == 1 ? '' : 's') . '.';
+		},
+	},
+	{
+		app => 'help', do => 'coding_status', kind => 'read',
+		method => 'get', route => '/manager/coding/run',
+		params => {
+			conversation => 'the conversation name, optional (coding by default)',
+		},
+		desc => 'read what the coding agent is working on',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $state = $d->{'state'} // 'none';
+			return 'The coding agent is not working on anything.' if $state eq 'none';
+			my $task = ($d->{'task'} // '') ne '' ? $d->{'task'} : 'a task';
+			return 'The coding agent is ' . ($state eq 'active' ? 'working on ' : $state . ' on ') . $task . '.';
+		},
+	},
+	# Pen writes on request; the poem lands in the conversation and is spoken.
+	{
+		app => 'pen', do => 'ask', kind => 'write',
+		method => 'post', route => '/manager/pen/ask',
+		params => {
+			prompt => 'what to ask Pen (required)',
+		},
+		required => { prompt => 'what to ask Pen' },
+		confirm => 'I can ask Pen that. Confirm it and I will.',
+		desc => 'ask Pen to write, explain or make something',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			return 'Pen did not answer.' unless $d->{'ok'};
+			my $answer = $d->{'answer'} // '';
+			$answer =~ s/\s+/ /g;
+			$answer =~ s/^\s+|\s+$//g;
+			my $long = length($answer) > 400;
+			$answer = substr($answer, 0, 400);
+			return 'Pen says: ' . $answer . ($long ? '...' : '');
+		},
+	},
+	# The incoming-text rule: a named person's texts are read aloud as they land.
+	{
+		app => 'chat', do => 'read_aloud_rule', kind => 'write',
+		method => 'post', route => '/manager/sms/read_aloud',
+		params => {
+			person => 'the person whose texts should be read aloud (required)',
+			on => 'on to set the rule, off to clear it',
+		},
+		required => { person => 'a person' },
+		confirm => 'I can read their texts out loud when they arrive. Confirm it and I will.',
+		desc => 'read a named person\'s incoming texts aloud',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $p = ref $_[1] eq 'HASH' ? $_[1] : {};
+			return 'I will not read texts aloud.' if (($d->{'on'} // 1) + 0) == 0;
+			my $who = ($d->{'name'} // '') ne '' ? $d->{'name'} : (($p->{'person'} // '') ne '' ? $p->{'person'} : 'them');
+			return 'I will read ' . $who . '\'s texts out loud when they arrive.';
+		},
+	},
+
 );
 
 1;

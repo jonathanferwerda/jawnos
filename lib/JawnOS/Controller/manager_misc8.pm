@@ -824,4 +824,38 @@ sub action_27643 {
 	$c->render(json => { ok => 1, uuid => $uuid, name => $name });
 }
 
+# POST /manager/pen/ask
+# One request to the Pen, answered here rather than filed as a conversation
+# turn: the same chatbot role and system the Pen uses, called synchronously so a
+# voice turn can read the answer. No model set answers an error rather than an
+# empty poem.
+sub action_27644 {
+	my $c = shift;
+	my $prompt = $c->param('prompt') // '';
+	$prompt =~ s/^\s+|\s+$//g;
+	return $c->render(json => { ok => 0, error => 'Tell me what to ask Pen.' })
+		unless length $prompt;
+	my $model = &subs::setting_grabber({ app => 'mail', setting => 'chatbot_model' })
+		|| &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' });
+	unless (defined $model && length $model) {
+		$c->render(json => { ok => 0, error => 'No Pen model is set (Configure -> Plat).' });
+		return;
+	}
+	my $fallback = &subs::setting_grabber({ app => 'mail', setting => 'chatbot_model_fallback' })
+		|| &subs::setting_grabber({ app => 'mail', setting => 'help_assistant_fallback' });
+	my $system = 'You are Pen, the house\'s general chat inside JawnOS. Answer the request directly in plain text. '
+		. 'No preamble and no markdown.';
+	my $messages = [
+		{ role => 'system', content => $system },
+		{ role => 'user', content => $prompt },
+	];
+	my $thinking = &subs::ai_role_thinking_effective('chatbot_model');
+	my ($text, $err) = &subs::ai_chat_with_fallback($model, $fallback, $messages, $thinking, 'chatbot_model');
+	unless (defined $text && length $text) {
+		$c->render(json => { ok => 0, error => ($err || 'Pen did not answer.') });
+		return;
+	}
+	$c->render(json => { ok => 1, answer => $text, model => $model });
+}
+
 1;

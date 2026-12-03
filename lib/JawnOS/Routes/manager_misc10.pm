@@ -33,6 +33,7 @@ sub routes {
 	[34560, 'post', '/manager/handbook/device', 'action_34560'],
 	[34739, 'post', '/manager/dictate', 'action_34739'],
 	[34966, 'post', '/manager/translate', 'action_34966'],
+	[34998, 'get', '/manager/translate/text', 'action_34998'],
 	[34997, 'get', '/manager/translate/languages', 'action_34997'],
 	[35584, 'get', '/manager/resolve', 'action_35584'],
 	[35592, 'post', '/manager/resolve/alias', 'action_35592'],

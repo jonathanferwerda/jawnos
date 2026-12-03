@@ -933,4 +933,78 @@ sub action_41040 {
 	$c->render(json => { ok => 1, %{$s} });
 }
 
+# GET /manager/agents/resume
+# The newest Guide conversation, as the panel re-opens it: its name, title and
+# last two turns. No Guide thread answers ok=0 rather than inventing one.
+sub action_37212 {
+	my $c = shift;
+	&agent_registry_adopt();
+	my @guide = grep { ($_->{'kind'} // '') ne 'coding' } @{ &agent_registry() };
+	unless (@guide) {
+		$c->render(json => { ok => 0, error => 'There is no conversation to resume.' });
+		return;
+	}
+	my ($row) = sort { ($b->{'updated'} || 0) <=> ($a->{'updated'} || 0) } @guide;
+	my $name = $row->{'name'} // '';
+	unless (length $name) {
+		$c->render(json => { ok => 0, error => 'There is no conversation to resume.' });
+		return;
+	}
+	my $turns = &guide_conversation_load($name);
+	my ($last_user, $last_assistant);
+	foreach my $t ( reverse @{$turns} ) {
+		next unless ref $t eq 'HASH';
+		my $role = $t->{'role'} // '';
+		my $content = $t->{'content'} // '';
+		$content =~ s/\s+/ /g;
+		$content =~ s/^\s+|\s+$//g;
+		next unless length $content;
+		if ($role eq 'assistant' && !defined $last_assistant) { $last_assistant = $content; }
+		elsif ($role eq 'user' && !defined $last_user) { $last_user = $content; }
+	}
+	$c->render(json => {
+		ok => 1,
+		kind => 'guide',
+		name => $name,
+		title => ($row->{'title'} // $name),
+		preview => ($row->{'preview'} // ''),
+		turns => scalar @{$turns},
+		last_user => ($last_user // ''),
+		last_assistant => ($last_assistant // ''),
+	});
+}
+
+# POST /manager/sms/read_aloud
+# Set (or clear) the rule that reads a named person's incoming texts aloud. The
+# name resolves to the person's app, the same target the Chat thread files
+# under. The SMS import (subs::sms_list_check) reads this setting for each
+# delivered text and never speaks a private or hidden app.
+sub action_40679 {
+	my $c = shift;
+	my $person = $c->param('person') // '';
+	$person =~ s/^\s+|\s+$//g;
+	my $on = lc($c->param('on') // 'on');
+	$on = 'off' if $on =~ /^(?:0|no|false|off)$/;
+	if ($on eq 'off') {
+		&subs::setting_setter({ app => '__president', setting => 'sms_read_aloud', value => '' });
+		$c->render(json => { ok => 1, on => 0, name => '', app => '' });
+		return;
+	}
+	return $c->render(json => { ok => 0, error => 'Name a person to read texts from.' })
+		unless length $person;
+	my $res = eval { &subs::guide_resolve_target($person, kind => 'person') } || {};
+	unless (ref $res eq 'HASH' && $res->{'ok'} && ref $res->{'target'} eq 'HASH') {
+		$c->render(json => { ok => 0, error => 'I do not know ' . $person . '.' });
+		return;
+	}
+	my $app = $res->{'target'}->{'app'} // '';
+	my $name = $res->{'target'}->{'name'} // $person;
+	unless (length $app) {
+		$c->render(json => { ok => 0, error => 'I do not know ' . $person . '.' });
+		return;
+	}
+	&subs::setting_setter({ app => '__president', setting => 'sms_read_aloud', value => $app });
+	$c->render(json => { ok => 1, on => 1, person => $app, name => $name });
+}
+
 1;

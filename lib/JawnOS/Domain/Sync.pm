@@ -1006,6 +1006,10 @@ my $returner = '';
 						body => $l->{'body'},
 						status => $status
 					});
+					# A saved read-aloud rule names the sender; the helper
+					# checks it, refuses a private or hidden app, and speaks
+					# the delivered words. It never breaks the import.
+					eval { &subs::voice_sms_read_aloud({ app => $app, phone => $phone, body => $l->{'body'} }) };
 				}
 			}
 

@@ -824,4 +824,28 @@ sub action_92031 {
 	$c->render(json => { ok => $at ? 1 : 0, at => $at });
 }
 
+# GET /manager/translate/text
+# The read half of the translation engine: words and a target language in the
+# query, so a spoken "translate good morning into French" runs as a read. The
+# POST /manager/translate route above still takes a batch of interface strings.
+# No words and no language answer before any model call.
+sub action_34998 {
+	my $c = shift;
+	my $text = $c->param('text') // '';
+	$text =~ s/^\s+|\s+$//g;
+	return $c->render(json => { ok => 0, error => 'nothing to translate' })
+		unless length $text;
+	my $to = $c->param('to') // '';
+	return $c->render(json => { ok => 0, error => 'name a language to translate into' })
+		unless length $to;
+	my $res = eval {
+		&subs::translate_engine({
+			to => $to,
+			from => ($c->param('from') // ''),
+			text => $text,
+		});
+	} || { ok => 0, error => 'the translator did not answer' };
+	$c->render(json => $res);
+}
+
 1;

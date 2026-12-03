@@ -17,6 +17,7 @@ sub routes {
 	[34301, 'get', '/manager/travel/world', 'action_34301'],
 	[34302, 'post', '/manager/travel/libs_install', 'action_34302'],
 	[54031, 'post', '/manager/travel/branches', 'action_54031'],
+	[54032, 'get', '/manager/travel/branches', 'action_54032'],
 	);
 }
 

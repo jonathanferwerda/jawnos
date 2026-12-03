@@ -9,6 +9,7 @@ sub routes {
 	[23202, 'get', '/manager/phone/recent', 'action_23202'],
 	[23203, 'get', '/manager/phone/voicemail', 'action_23203'],
 	[24603, 'post', '/manager/phone/dial', 'action_24603'],
+	[54033, 'post', '/manager/phone/callback', 'action_54033'],
 	[24636, 'post', '/manager/phone/call', 'action_24636'],
 	[24755, 'get', '/manager/phone/sync', 'action_24755'],
 	[24760, 'post', '/manager/phone/ivr', 'action_24760'],

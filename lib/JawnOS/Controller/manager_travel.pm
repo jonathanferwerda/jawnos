@@ -146,10 +146,18 @@ sub action_32878 {
 	my $lat = 0 + ($c->param('latitude') || 0);
 	my $lon = 0 + ($c->param('longitude') || 0);
 	my $metres = 0 + ($c->param('radius') || 200);
+	my $placement = ($c->param('placement') || '') eq 'outside' ? 'outside' : 'within';
 	my $action = $c->param('action') || 'start';
 	my %allowed = map { $_ => 1 } qw(none start record stop command kill);
 	$action = 'start' unless $allowed{$action};
 	return $c->render(json => { error => 'an app is needed' }) unless length $app;
+	# A duty that names no ground uses the app's own home plate, so a spoken
+	# rule ("stop the music when I leave") needs only the app and the action.
+	if (!$lat && !$lon) {
+		my $base = eval { decode_json &subs::setting_grabber({ app => $app, setting => 'home_plate' }) } || {};
+		$lat = 0 + ($base->{latitude} || 0);
+		$lon = 0 + ($base->{longitude} || 0);
+	}
 	return $c->render(json => { error => 'that place is not valid' }) unless $lat || $lon;
 	return $c->render(json => { error => 'that app is hidden' }) if &subs::app_hidden_now($app);
 	$metres = 10 if $metres < 10;
@@ -158,7 +166,7 @@ sub action_32878 {
 	my $plate = {
 		uuid => &subs::random_string_creator(22),
 		timestamp => &subs::rightNow(),
-		placement => 'within',
+		placement => $placement,
 		distance => sprintf('%.3f', $metres / 1000),
 		action => $action,
 		self => 'on',
@@ -845,6 +853,15 @@ sub travel_libs_output_tail {
 	my @lines = grep { /\S/ } split /\n/, ( $text // '' );
 	splice( @lines, 0, @lines - 6 ) if @lines > 6;
 	return join( "\n", @lines );
+}
+
+# GET /manager/travel/branches
+# The read half of the branch search: the Guide's voice action is a GET, while
+# the map's Find branches button keeps its POST. Both run the same lookup, and
+# a request with no brand answers before any network call.
+sub action_54032 {
+	my $c = shift;
+	return &action_54031($c);
 }
 
 1;
