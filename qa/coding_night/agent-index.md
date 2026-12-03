@@ -128,6 +128,11 @@ By controller: Root_misc (3), apps_misc (3), box_office_misc (2), crest_misc (1)
 By first path segment: / (1), /apps (3), /box_office (2), /crest (1), /device (1), /download_program (1), /embedded (1), /file_open (1), /gate (1), /house (1), /i18n (1), /invite (1), /js (3), /mail (3), /manager (1093), /manifest.json (1), /mugshot (1), /observer (1), /passkey (3), /pay (4), /privacy (1), /public_view (1), /sesh_check (1), /store (13), /teletype (1), /watch (1), /ws (1).
 One route: `perl scripts/where.pl /manager/pen`.
 
+## capabilities
+
+73 app actions across 28 app(s), plus 5 cross-cutting (page, remote_control, web_measure).
+One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
+
 ## helpers
 
 705 Manager helpers across 37 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.

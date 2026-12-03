@@ -2,19 +2,23 @@
 
 # Tier 2 help: the technical brief for one app or topic, derived from the tree.
 #
-# JawnOS has two tiers of help and they answer different questions:
+# JawnOS has three tiers of help and they answer different questions:
 #
 #   tier 1  perl/help/topics_*.pl - hand-written prose for a person navigating
 #           the program. Translated on demand, audited by t/11 and help_audit.pl.
 #   tier 2  this script - facts about the code: which routes reach an app, which
 #           tables and settings it touches, which tests claim its files, and what
 #           its own header comments say. Read by agents, never translated.
+#   tier 3  the operator contract - help::capability_contract() derives what the
+#           Guide may actually do for this app (route, params, returns, scope,
+#           cost, confirmation) from @gb::app_actions, plus the cross-cutting
+#           page, remote-control and web-measure policy. Also never hand-written.
 #
-# Tier 2 is generated, not written. A fact you can derive from the tree must not
-# be maintained by hand, or it becomes a lie with a date on it; the rationale -
-# why a thing is the way it is - stays where it belongs, in the source comments
-# and docs/AGENTS-notes.md, and this brief surfaces the comments instead of
-# restating them.
+# Tier 2 and tier 3 are generated, not written. A fact you can derive from the
+# tree must not be maintained by hand, or it becomes a lie with a date on it;
+# the rationale - why a thing is the way it is - stays where it belongs, in the
+# source comments and docs/AGENTS-notes.md, and this brief surfaces the comments
+# instead of restating them.
 #
 #   perl scripts/agent_help.pl budget              # the brief for one app/topic
 #   perl scripts/agent_help.pl templates/apps/gallery.html.ep
@@ -55,6 +59,13 @@ sub load {
 	my $root = root();
 	chdir $root or die "agent_help: cannot enter $root: $!\n";
 	require './perl/help.pl';
+	# The tier-3 contract derives from the app-action registry, which lives in
+	# the gb parts. They are pure data, so loading them here keeps this script
+	# standalone; inside the app, gb.pl has already required the same files.
+	require './perl/gb/03_engines_and_tools.pl';
+	require './perl/gb/09_voice_actions_house.pl';
+	require './perl/gb/10_voice_actions_comms.pl';
+	require './perl/gb/11_voice_actions_system.pl';
 	%TOPIC = %help::topic;
 	%APP_PAGE = map { (my $b = $_) =~ s{.*/}{}; $b =~ s{\.html\.ep$}{}; $b => 1 }
 		grep { -f } glob('templates/apps/*.html.ep');
@@ -482,8 +493,8 @@ sub brief {
 	push @out, "$entry->{'name'} - $title";
 	push @out, $topic
 		? "tier 1: help topic '$entry->{'topic'}' (vetted "
-			. ( $topic->{'verified'} || $help::verified_default || 'never' ) . '); tier 2: generated below'
-		: 'tier 1: none - this page has no help topic yet; tier 2: generated below';
+			. ( $topic->{'verified'} || $help::verified_default || 'never' ) . '); tiers 2-3: generated below'
+		: 'tier 1: none - this page has no help topic yet; tiers 2-3: generated below';
 	push @out, '';
 
 	push @out, 'sources';
@@ -516,6 +527,36 @@ sub brief {
 		}
 	} else {
 		push @out, '  (none - no route path names this app)';
+	}
+	push @out, '';
+
+	# Tier 3: what the Guide can actually do for this app, derived from the same
+	# registry the executor accepts. The policy rows (page, remote control, web
+	# measure) are cross-cutting and appear for every app.
+	my $contract = eval { help::capability_contract($entry->{'page'} || $entry->{'name'}) }
+		|| { capabilities => [] };
+	my @caps = @{ $contract->{'capabilities'} || [] };
+	push @out, 'capabilities (' . scalar(@caps) . ')';
+	if (@caps) {
+		foreach my $cap ( @caps ) {
+			my @tags = (
+				($cap->{'kind'} // 'read'),
+				'scope ' . ($cap->{'scope'} // 'local'),
+				'cost ' . ($cap->{'cost'} // 'fast'),
+			);
+			push @tags, 'confirm' if $cap->{'confirm'};
+			push @tags, 'permission ' . $cap->{'permission'} if defined $cap->{'permission'};
+			my $via = defined $cap->{'route'}
+				? uc($cap->{'method'} // '') . ' ' . $cap->{'route'}
+				: 'function ' . ($cap->{'function'} // $cap->{'tool'} // '');
+			my @p = sort keys %{ $cap->{'params'} || {} };
+			my $name = $cap->{'do'} // $cap->{'name'} // $cap->{'function'} // $cap->{'source'} // '?';
+			push @out, '  ' . $name . ' [' . join('; ', @tags) . '] ' . $via
+				. (@p ? '  params: ' . join(', ', @p) : '')
+				. '  - ' . ($cap->{'desc'} // '');
+		}
+	} else {
+		push @out, '  (none declared)';
 	}
 	push @out, '';
 
@@ -683,6 +724,16 @@ sub index_text {
 	push @out, 'By first path segment: '
 		. join(', ', map { "/$_ ($prefix{$_})" } sort keys %prefix) . '.';
 	push @out, 'One route: `perl scripts/where.pl /manager/pen`.';
+	push @out, '';
+
+	push @out, '## capabilities';
+	push @out, '';
+	my %cap_app;
+	$cap_app{ $_->{'app'} } = 1 for grep { ($_->{'app'} // '') ne '' } @gb::app_actions;
+	my @policy = eval { help::capability_policy() };
+	push @out, scalar(@gb::app_actions) . ' app actions across ' . scalar(keys %cap_app)
+		. ' app(s), plus ' . scalar(@policy) . ' cross-cutting (page, remote_control, web_measure).';
+	push @out, 'One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.';
 	push @out, '';
 
 	push @out, '## helpers';

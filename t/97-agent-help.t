@@ -38,8 +38,10 @@ require "$root/scripts/agent_help.pl";
 	ok(defined $text, 'a large app has a brief');
 	# The budget is a guard against a dump, not a target: every test that claims
 	# the app adds its own name to the end of the list. The keep-list and
-	# held-notice tests are two more names under Configure.
-	cmp_ok(length $text, '<', 9_200, 'the default brief stays small');
+	# held-notice tests are two more names under Configure. The tier-3 capability
+	# section adds its derived rows - and, for an app with no declared actions,
+	# the five cross-cutting policy rows - so the ceiling carries that too.
+	cmp_ok(length $text, '<', 11_000, 'the default brief stays small');
 	like($text, qr/^routes \(138\)$/m, 'it counts every route');
 	like($text, qr/brace form: .*means/, 'and explains the shorthand');
 	like($text, qr{^  get\s+/manager/configure$}m, 'a parent route is printed whole');

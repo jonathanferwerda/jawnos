@@ -13,7 +13,7 @@
 #   prompt   - optional: extra steering handed to the Help agent for this topic,
 #              on top of the entry itself
 #
-# Help has two tiers, and only this one is written by hand:
+# Help has three tiers, and only tier 1 is written by hand:
 #
 #   tier 1  this registry - prose for a person navigating the program. Translated
 #           on demand; audited by t/11-help.t and scripts/help_audit.pl.
@@ -23,6 +23,13 @@
 #           tier-2 fact and never translate it: anything derivable from code is
 #           derived, or it becomes a lie with a date on it. The rationale (why a
 #           thing is this way) stays in the comments and docs/AGENTS-notes.md.
+#   tier 3  the operator contract - capability_contract() derives each app
+#           action from @gb::app_actions (the table the executor already
+#           accepts) and capability_lines() renders it for the scoped prompt.
+#           Only the cross-cutting policy (page, remote control, web measure)
+#           is written here. Never hand-write a tier-3 derived fact: declare a
+#           new action once and it appears in the contract, the brief and the
+#           index. t/587 pins the derivation.
 #
 # The registry is deliberately data, not code: adding a topic is adding a key.
 # Topics are matched case-insensitively and tolerate spaces or hyphens where the
@@ -714,6 +721,192 @@ sub app_action_lines {
 			. ($a->{'desc'} // '') . $params;
 	}
 	push @lines, 'A read runs at once. A write is only proposed until the person confirms it; never say it is done before the result says so.';
+	return join("\n", @lines) . "\n";
+}
+
+# ---- tier 3: the operator contract -----------------------------------------
+# A capability is one thing the Guide may do, with the facts needed to choose
+# it: the route or function, the parameters, what it returns, the words a
+# person might use, and the scope/cost/confirmation/permission it carries. The
+# app-action rows are derived from @gb::app_actions, the same table the executor
+# accepts, so declaring an action once is enough. The rows below are the
+# cross-cutting capabilities that are not an app's own route: the page/screen
+# tool, the remote-control rail and the website measurement functions. Their
+# policy is hand-written; every route, function and parameter they name is
+# pinned by t/587.
+#
+# The order is deliberate: the app's own actions first, then the general
+# operator capabilities. `capability_lines` is scoped to one app; it never
+# mixes in another app's actions.
+our @CAPABILITY_POLICY_ORDER = qw/
+	page remote_control web_measure_extract web_measure_suggest web_measure_candidates
+/;
+
+# App actions whose verb asks a model rather than reading locally. The default is
+# `fast` for a read and `fast` for a write; an action that spends a model call is
+# named here, in the change that declares it.
+our %CAPABILITY_MODEL = ( 'handbook/plant' => 1 );
+
+our %CAPABILITY_POLICY = (
+	page => {
+		source => 'page', name => 'page', kind => 'write',
+		function => 'page', tool => 'page',
+		params => {
+			do => 'read a field, or fill and press (fill and press change the screen)',
+			fields => 'for fill: a list of { field => "key", value => "text" } from PAGE ON SCREEN',
+			target => 'for press: the button key from PAGE ON SCREEN',
+		},
+		returns => 'the named field values for read, or the acknowledgement of the fields set or the button pressed',
+		answers => [ 'fill in this form for me', 'press the save button', 'what is in the name field?' ],
+		scope => 'local', cost => 'fast', confirm => 1,
+		desc => 'work with the window the person attached you to: read a field, fill fields, or press a button; fill and press wait for confirmation, read does not',
+	},
+	remote_control => {
+		source => 'remote_control', name => 'remote_control', kind => 'write',
+		route => '/manager/remote_command/send', method => 'post',
+		function => 'remote_command_send',
+		params => {
+			remote_uuid => 'the peer machine uuid',
+			machine => 'the peer in the person\'s words ("the table", "the phone") when the uuid is unknown',
+			text => 'the request in the person\'s words',
+			verb => 'a structured Guide verb instead of text',
+			args => 'the verb\'s JSON arguments',
+		},
+		returns => 'the peer\'s JSON result; that machine\'s own guide ran the request there',
+		answers => [ 'tell the table to play the album', 'lock the phone', 'on the tablet, open the calendar' ],
+		scope => 'peer', cost => 'fast', confirm => 1, permission => 'Trusted',
+		desc => 'send a command to another of the person\'s machines, which runs it with its own guide; the peer must grant the Trusted rung',
+	},
+	web_measure_extract => {
+		source => 'web_measure', name => 'web_measure_extract', kind => 'read',
+		function => 'web_measure_extract',
+		params => {
+			spec => 'the measure spec (path, selector, row/match/within/count, attribute, number)',
+			ctx => 'the fetched page: { format, json, dom, raw }',
+		},
+		returns => 'one value read from the page, with used and error',
+		answers => [ 'what is the price on this page?', 'read the total from this site' ],
+		scope => 'local', cost => 'batch', confirm => 0,
+		desc => 'extract one value from a page this machine has fetched',
+	},
+	web_measure_suggest => {
+		source => 'web_measure', name => 'web_measure_suggest', kind => 'read',
+		function => 'web_measure_suggest',
+		params => {
+			ctx => 'the fetched page: { format, json, dom, raw }',
+			label => 'the label to look for on the page',
+		},
+		returns => 'candidate specs for the label, each with the value it reads',
+		answers => [ 'measure the value next to this label', 'suggest a measure for the total' ],
+		scope => 'local', cost => 'batch', confirm => 0,
+		desc => 'suggest working measure specs for a label on a page this machine has fetched',
+	},
+	web_measure_candidates => {
+		source => 'web_measure', name => 'web_measure_candidates', kind => 'read',
+		route => '/manager/web/measure/set', method => 'post',
+		function => 'web_measure_candidates',
+		params => {
+			dom => 'the parsed page',
+			json => 'the decoded JSON document when the page is JSON',
+			selector => 'the clicked element\'s CSS selector',
+			index => 'which match of the selector was clicked',
+		},
+		returns => 'candidate specs with the value each one reads, each tested against the page',
+		answers => [ 'measure the value I clicked', 'set up a measure for this page' ],
+		scope => 'local', cost => 'batch', confirm => 0,
+		desc => 'offer the measure specs that really read the clicked value on this page',
+	},
+);
+
+# The hand-written policy rows, in order. A copy, so a caller cannot edit the
+# table through the returned structure.
+sub capability_policy {
+	return map { { %{ $CAPABILITY_POLICY{$_} } } } @CAPABILITY_POLICY_ORDER;
+}
+
+# Two example questions in the person's words, derived from the action's own
+# description. A policy row supplies its own, because it is policy, not derived.
+sub _capability_answers {
+	my ($desc) = @_;
+	my $d = defined $desc && length $desc ? $desc : 'do that';
+	$d =~ s/\.$//;
+	return (
+		'can you ' . $d . '?',
+		'please ' . $d,
+	);
+}
+
+# The contract for one app: its declared actions plus the cross-cutting policy.
+# A capability hash carries source, name, kind, route/function, params, returns,
+# answers, scope, cost, confirm, and permission only when it needs a peer rung.
+sub capability_contract {
+	my ($app) = @_;
+	my @caps;
+	if (defined $app && length $app) {
+		foreach my $a ( @{ &app_actions($app) } ) {
+			my $kind = (($a->{'kind'} // 'read') eq 'write') ? 'write' : 'read';
+			my $do = $a->{'do'} // '';
+			my $desc = (defined $a->{'desc'} && length $a->{'desc'}) ? $a->{'desc'} : $do;
+			my $cap = {
+				source => 'app',
+				name => $app . '/' . $do,
+				do => $do,
+				kind => $kind,
+				route => $a->{'route'},
+				method => lc($a->{'method'} // ($kind eq 'read' ? 'get' : 'post')),
+				params => { %{ $a->{'params'} || {} } },
+				returns => $kind eq 'read'
+					? 'the route\'s JSON answer, spoken as a sentence'
+					: 'the route\'s JSON result after it runs; never say the write happened before it does',
+				answers => [ &_capability_answers($desc) ],
+				scope => 'local',
+				cost => $kind eq 'read' ? 'fast'
+					: ( $CAPABILITY_MODEL{ $app . '/' . $do } ? 'model' : 'fast' ),
+				confirm => $kind eq 'write' ? 1 : 0,
+				desc => $desc,
+			};
+			$cap->{'permission'} = 'Trusted' if $a->{'permission'};
+			push @caps, $cap;
+		}
+	}
+	push @caps, &capability_policy();
+	return { app => ($app // ''), capabilities => \@caps };
+}
+
+# The contract as prompt text for one app. Empty when no app is named, so a
+# scoped turn without a window never grows the general Guide prompt; the
+# cross-cutting rows are listed for every app that does name one.
+sub capability_lines {
+	my ($app) = @_;
+	return '' unless defined $app && length $app;
+	my @caps = @{ &capability_contract($app)->{'capabilities'} || [] };
+	return '' unless @caps;
+	my @lines;
+	push @lines, 'TIER 3 - OPERATOR CONTRACT for ' . $app
+		. ' (what each capability does, its cost and when to ask):';
+	foreach my $cap ( @caps ) {
+		my @tag = (
+			($cap->{'kind'} // 'read'),
+			'scope ' . ($cap->{'scope'} // 'local'),
+			'cost ' . ($cap->{'cost'} // 'fast'),
+		);
+		push @tag, 'confirm' if $cap->{'confirm'};
+		push @tag, 'permission ' . $cap->{'permission'} if defined $cap->{'permission'};
+		my $via = defined $cap->{'route'}
+			? uc($cap->{'method'} // '') . ' ' . $cap->{'route'}
+			: 'function ' . ($cap->{'function'} // $cap->{'tool'} // '');
+		my @p = sort keys %{ $cap->{'params'} || {} };
+		# Names only: the full parameter descriptions already ride in
+		# app_action_lines, and a clock alarm has sixteen of them. The
+		# structured contract keeps the descriptions; the prompt stays lean.
+		my $params = @p ? join(', ', @p) : 'none';
+		my $ask = join('", "', @{ $cap->{'answers'} || [] });
+		my $name = $cap->{'do'} // $cap->{'name'} // $cap->{'function'} // $cap->{'source'} // '?';
+		push @lines, '  - "' . $name . '" [' . join('; ', @tag) . ']: ' . ($cap->{'desc'} // '');
+		push @lines, '      ' . $via . '; params: ' . $params
+			. '; returns: ' . ($cap->{'returns'} // '') . '; ask: "' . $ask . '"';
+	}
+	push @lines, 'A read runs at once. A capability marked confirm is only proposed until the person confirms it; never say it is done before the result says so.';
 	return join("\n", @lines) . "\n";
 }
 

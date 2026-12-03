@@ -304,6 +304,11 @@ sub voice_funnel_prompt_block($scope) {
 	# the actions of the app the person actually asked about.
 	my $acts = eval { &help::app_action_lines($scope->{'app'} // '') } || '';
 	push @lines, $acts if length $acts;
+	# Tier 3: the same actions as an operator contract - what each one costs, its
+	# scope and whether it needs confirmation - plus the cross-cutting page,
+	# remote-control and web-measure capabilities. Still one app only.
+	my $contract = eval { &help::capability_lines($scope->{'app'} // '') } || '';
+	push @lines, $contract if length $contract;
 	push @lines, 'Use this help as the source of truth for this app. If the request belongs to a different app, say so instead of guessing.';
 	return join("\n", @lines) . "\n" . $identity;
 }

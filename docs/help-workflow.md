@@ -8,7 +8,7 @@ The in-app guide lives in `help.pl` (a `%topic` registry) and is served by the `
 (`templates/apps/help.html.ep`, `public/js/manager/help.js`, routes `/manager/help`, `/manager/help/body`,
 `/manager/help/ask`). The guide agent answers through `subs::evaluation_model_call`.
 
-**Help has two tiers, and only tier 1 is written by hand.**
+**Help has three tiers, and only tier 1 is written by hand.**
 
 - **Tier 1 — the user.** `perl/help/topics_*.pl`: plain-language prose for navigating the program.
   Translated on demand, audited by `t/11-help.t` and `scripts/help_audit.pl`.
@@ -20,6 +20,26 @@ The in-app guide lives in `help.pl` (a `%topic` registry) and is served by the `
   hand-write a tier-2 fact and never translate it** — anything derivable from code is derived, or it
   becomes a lie with a date on it. Rationale (“why it is this way”) stays in the source comments and
   `docs/AGENTS-notes.md`, which the brief surfaces rather than restates.
+- **Tier 3 — the operator.** `help::capability_contract($app)` and `help::capability_lines($app)`
+  derive what the Guide may actually do for one app. Every entry in `@gb::app_actions` becomes a
+  capability: `kind`, `route`/`method`, `params`, `returns`, two example questions in the person's
+  words, `scope`, `cost`, `confirm` and, only when a peer rung is needed, `permission`. A small
+  hand-written policy adds the cross-cutting capabilities no app route declares: the `page` screen
+  tool (`public/js/manager/page_agent.js`), `remote_control` (`/manager/remote_command/send`, the
+  Trusted peer rung) and `web_measure_extract` / `web_measure_suggest` / `web_measure_candidates`.
+  The scoped prompt appends `capability_lines($scope->{app})` beside the app actions, and
+  `perl scripts/agent_help.pl <app>` prints the same rows under `capabilities`; the index carries
+  the counts. **Never hand-write a tier-3 derived fact and never translate it** — declare an action
+  once and it appears in the contract, the brief and the index. `t/587-capability-contract.t` pins
+  the derivation.
+
+**Authoring rule: an agent that writes a help topic also declares the app's actions.** Add the entry
+  to `perl/gb/03_engines_and_tools.pl` (or a `09`/`10`/`11` voice part) in the same change that adds
+  the route: a `do`, `kind`, `method`, `route`, `params`, `desc` and a `speech` sub. The contract marks a `kind => 'write' action as needing confirmation. A declaration that names no real route fails `t/587`, and a policy row that names no
+  real route or function fails too. An action whose verb calls a model is named in
+  `help::%CAPABILITY_MODEL`, so its `cost` is `model` rather than `fast`. The reverse check — every
+  eligible route action must have a declaration — is only meaningful per app and is not enforced
+  repo-wide; when you add a voice-facing route, declare it.
 
 **When you change an app's UI, update its topic in the same commit.** Then:
 
