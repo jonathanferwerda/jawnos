@@ -593,6 +593,25 @@ push @gb::app_actions, (
 		},
 	},
 
+	# ---- Remote ----------------------------------------------------------
+	{
+		app => 'remote', do => 'start', kind => 'write',
+		method => 'post', route => '/manager/remote/start',
+		params => {},
+		confirm => 'I can start a remote session. Confirm it and I will.',
+		desc => 'start a remote screen session and read back its invite code',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $err = $d->{'error'} // '';
+			return ucfirst($err) . '.' if length $err && !$d->{'ok'};
+			return 'The remote session could not start.' unless $d->{'ok'};
+			my $said = 'The remote room is open';
+			$said .= '; the invite code is ' . $d->{'invite_code'}
+				if defined $d->{'invite_code'} && length $d->{'invite_code'};
+			return $said . '.';
+		},
+	},
+
 	# ---- Relational ------------------------------------------------------
 	{
 		app => 'relational', do => 'tree', kind => 'read',

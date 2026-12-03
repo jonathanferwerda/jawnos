@@ -19,9 +19,9 @@ These are 120 **new** candidates, checked against the first 120 in `docs/voice-c
 | Section | Rows | Runs | Runs/Confirm | Wire | New | Gap | Confirm |
 |---|---|---|---|---|---|---|---|
 | Home and life (121-160) | 40 | 21 | 5 | 0 | 14 | 0 | 0 |
-| Media, devices and the machine (161-200) | 40 | 8 | 13 | 0 | 6 | 0 | 12 |
+| Media, devices and the machine (161-200) | 40 | 8 | 14 | 0 | 6 | 0 | 11 |
 | Communication, travel and the Guide (201-240) | 40 | 17 | 6 | 0 | 5 | 0 | 12 |
-| **All** | **120** | **46** | **24** | **0** | **25** | **0** | **24** |
+| **All** | **120** | **46** | **25** | **0** | **25** | **0** | **23** |
 
 
 **Implementation wave (v0.1.4378–v0.1.4387):** all 44 Wire rows, the ten strongest and all seven gaps are implemented. The Gap rows now name the state store or client handler that fills them; the status counts above reflect the landed code.
@@ -132,7 +132,7 @@ These were considered and dropped because rows 1-120 already answer them, often 
 | 187 | "How much room does the laptop have for the sync?" | Folders | Runs | Also "Will it fit on the tablet?" and "Check the space for the cloud copy." `POST /manager/folders/cloud/space` asks a peer how much room its copy would have (`lib/JawnOS/Routes/manager_folders2.pm:24`; comment `lib/JawnOS/Controller/manager_folders2.pm:969`). |
 | 188 | "Show the receipts folder on my desk." | Folders | Confirm | Also "Put my receipts folder on the desktop." and "Make the desk show receipts." `POST /manager/folders/desk/folder` writes the `desktop_folder` setting (`lib/JawnOS/Routes/manager_folders.pm:12`; `lib/JawnOS/Controller/manager_folders.pm:238`). |
 | 189 | "Is my backup sound?" | Backup | Runs/Confirm | Also "Check the last backup." and "Will my backup restore?" `POST /manager/configure/backup_verify` decrypts the newest and oldest local snapshots plus the newest card copy and runs the Doctor's integrity check (`lib/JawnOS/Routes/manager_configure5.pm:17`; `lib/JawnOS/Controller/manager_configure5.pm:559`). |
-| 190 | "Start a remote session with the tablet." | Remote | Confirm | Also "Share my screen with the tablet." and "Let the laptop see my screen." `POST /manager/remote/start` registers a room, mints a one-use pass and joins as the House (`lib/JawnOS/Routes/manager_misc2.pm:55`; `lib/JawnOS/Controller/manager_misc2.pm:1185`). |
+| 190 | "Start a remote session with the tablet." | Remote | Runs/Confirm | Also "Share my screen with the tablet." and "Let the laptop see my screen." `POST /manager/remote/start` registers a room, mints a one-use pass and joins as the House (`lib/JawnOS/Routes/manager_misc2.pm:55`; `lib/JawnOS/Controller/manager_misc2.pm:1185`). Declared as `remote`/`start` in `perl/gb/11_voice_actions_system.pl`; the bridge holds it for a yes and speaks back the invite code. |
 | 191 | "Is anyone watching my screen?" | Remote | New | Also "Who's connected to my screen?" and "Is the remote viewer still open?" Session passes live in `cache remote_revoke` (`lib/JawnOS/Controller/manager_misc2.pm:1266`) and sockets in `websockets`, but there is no read route; `/manager/remote/revoke` only spends a pass (`:1334`). |
 | 192 | "Is the deck online?" | Embedded | Runs | Also "Is the watch connected?" and "Can the deck reach us?" `GET /manager/embedded/device_query` returns `online` and `link` beside the battery (`lib/JawnOS/Controller/manager_embedded.pm:132`; fallback fields at `:168`). Row 101 reads the battery from the same route; this reads presence. |
 | 193 | "Update the watch over wifi." | Embedded | Runs/Confirm | Also "Flash the deck over the air." and "Send the new firmware by wifi." `POST /manager/embedded/ota_uploader_wifi` requires a `firmware` file upload plus the board IP (`lib/JawnOS/Controller/manager_embedded.pm:400`); a voice turn cannot attach the `.bin`. Row 104 is the wired `ota_uploader`, which takes a staged build server-side. Filled: the staged firmware pushes over wifi with the board's IP. |

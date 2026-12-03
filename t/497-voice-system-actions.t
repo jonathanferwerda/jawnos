@@ -1,12 +1,12 @@
-# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/05_abilities_and_studio.pl perl/gb/11_voice_actions_system.pl lib/JawnOS/Routes.pm lib/JawnOS/Routes/manager_misc9.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Routes/manager_relational.pm lib/JawnOS/Controller/manager_relational.pm lib/JawnOS/Routes/manager_folders.pm lib/JawnOS/Controller/manager_folders.pm lib/JawnOS/Manager/Part35.pm lib/JawnOS/Domain/Games.pm perl/help/topics_apps.pl perl/help/topics_configure.pl perl/help/topics_features.pl perl/help/topics_mail.pl perl/help/topics_people.pl perl/help/topics_web.pl
+# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/05_abilities_and_studio.pl perl/gb/11_voice_actions_system.pl lib/JawnOS/Routes.pm lib/JawnOS/Routes/manager_misc2.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc9.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Routes/manager_relational.pm lib/JawnOS/Controller/manager_relational.pm lib/JawnOS/Routes/manager_folders.pm lib/JawnOS/Controller/manager_folders.pm lib/JawnOS/Manager/Part35.pm lib/JawnOS/Domain/Games.pm perl/help/topics_apps.pl perl/help/topics_configure.pl perl/help/topics_features.pl perl/help/topics_mail.pl perl/help/topics_people.pl perl/help/topics_web.pl
 # covers:    The system/app actions voice was missing: power, notifications,
 #           packages, network, security, handbook, scan, studio, the marker's
-#           saved drawings, a relational construct's links, a folders job, the
-#           games shelf and launch, notes, search, IDE, the process monitor, the
-#           device fleet (including a device's room count) and the house
-#           volume. Every entry names a route the server dispatches, a kind and
-#           method that agree, an app-scoped help topic, and a speech sub; the
-#           key reads and writes name the routes they do.
+#           saved drawings, a remote session, a relational construct's links, a
+#           folders job, the games shelf and launch, notes, search, IDE, the
+#           process monitor, the device fleet (including a device's room count)
+#           and the house volume. Every entry names a route the server
+#           dispatches, a kind and method that agree, an app-scoped help topic,
+#           and a speech sub; the key reads and writes name the routes they do.
 
 use strict;
 use warnings;
@@ -24,7 +24,7 @@ require './perl/gb/05_abilities_and_studio.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read embedded/battery embedded/ota embedded/now_me embedded/rooms sound/volume sound/set_volume games/library games/launch marker/sessions relational/tree folders/job);
+my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read embedded/battery embedded/ota embedded/now_me embedded/rooms sound/volume sound/set_volume games/library games/launch marker/sessions relational/tree folders/job remote/start);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the system actions file declares entries');
 
@@ -187,8 +187,11 @@ like($marker->{'speech'}->({ sessions => [ { name => 'Roof plan' }, { name => 'G
 like($marker->{'speech'}->({ sessions => [ {} ] }),
 	qr/1 saved drawing.*untitled/, 'marker sessions names an untitled drawing');
 
-like($marker->{'speech'}->({ sessions => [ {} ] }),
-	qr/1 saved drawing.*untitled/, 'marker sessions names an untitled drawing');
+# Remote: start a session and read back its invite code.
+my $remote = entry_is('remote/start', 'write', 'post', '/manager/remote/start', 'remote start');
+like($remote->{'speech'}->({ ok => 1, mode => 'switch', room => 'remote-abc', invite_code => '123456' }),
+	qr/remote room is open.*invite code is 123456/, 'remote start speaks the invite code');
+like($remote->{'speech'}->({ ok => 0, error => 'denied' }), qr/Denied/, 'remote start speaks a refusal');
 
 # Relational: one construct and its links.
 my $rc = entry_is('relational/tree', 'read', 'get', '/manager/relational/tree', 'relational tree');
