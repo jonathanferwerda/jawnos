@@ -9,6 +9,7 @@ symbol or route, `perl scripts/where.pl <name>` prints its file:line.
 Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, setting and test behind one line here.
 
 - app_measures (no topic): 1 file(s), 1 route(s)
+- appointments (topic appointments): 3 file(s), 3 route(s)
 - box_office (topic box_office): 18 file(s), 11 route(s)
 - budget (topic budget): 6 file(s), 20 route(s)
 - camera (topic camera): 2 file(s), 3 route(s)
@@ -53,6 +54,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - power (topic power): 5 file(s), 11 route(s)
 - process_monitor (topic process_monitor): 2 file(s), 2 route(s)
 - relational (topic relational): 2 file(s), 9 route(s)
+- reminders (topic reminders): 0 file(s)
 - remote (topic remote): 4 file(s), 6 route(s)
 - scan (topic scan): 2 file(s), 19 route(s)
 - search (topic search): 2 file(s), 17 route(s)

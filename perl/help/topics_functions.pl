@@ -6,7 +6,7 @@ use strict;
 our %topic;
 
 $topic{'appointments'} = {
-		'title' => 'Appointments', category => 'functions',
+		'title' => 'Appointments', category => 'functions', app => 'appointments',
 		templates => [ 'templates/appointment_wrapper.html.ep', 'templates/apps/edit_app.html.ep', 'templates/apps/app_file.html.ep' ],
 		verified => '2026-11-28',
 		summary => 'The one record everything else hangs from.',
@@ -22,7 +22,7 @@ $topic{'appointments'} = {
 		related => [ 'appointment_windows', 'clothesline', 'tasks', 'reminders' ]
 	};
 $topic{'reminders'} = {
-		title => 'Reminders and alarms', category => 'functions',
+		title => 'Reminders and alarms', category => 'functions', app => 'reminders',
 		summary => 'Let an appointment come back and find you.',
 		body => [
 			'An appointment can be given an alarm, a reminder and a recurrence, so it announces itself when its time comes and returns on schedule.',
