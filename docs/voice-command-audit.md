@@ -1,6 +1,6 @@
 # Voice command audit
 
-**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4345 · **Scope:** watch, T-Deck,
+**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4362 · **Scope:** watch, T-Deck,
 Guide window, Guide associate · **Status:** inventory, refreshed against the voice funnel and the
 app-action bridge.
 
@@ -38,9 +38,11 @@ data work first. "Runs" means at least one surface can do it today.
   Everything else addressed to the house goes to the Guide (`Ai.pm:1330-1720`).
 - **Fast resolvers answer before the model.** `voice_funnel_fast` (`lib/JawnOS/Domain/VoiceFunnel.pm`)
   handles weather, person (who/contact/relationship/birthday), place (where am I / where did I go /
-  most visited), note/task reads, agenda, measures, recall (appointment and people analytics) and
-  history/visit deterministically, and the spoken
-  brain has `find`/`stop`/`remind` and the built-tool verbs. These never call an LLM.
+  most visited), note/task reads, agenda, measures, recall (appointment and people analytics),
+  travel (distance, nearest place, named moment, leaving home), media (photo count, last drawing),
+  daily (world clock, friend, bill, purchase, repeat) and history/visit deterministically. The
+  spoken brain has `find`/`stop`/`remind`, the built-tool verbs and the last-reply repeat. These
+  never call an LLM.
 - **The spoken Guide brain is topic-scoped.** `voice_funnel_verbs`
   (`lib/JawnOS/Domain/VoiceFunnel.pm:249`) offers the common core plus only the verbs the matched help
   topic can act on; when no topic matches, the fallback set is
@@ -328,7 +330,7 @@ These are real, but they either duplicate a neighbour or need a gap closed first
 | 2 | `visit` | **Done** - history/visit resolver. |
 | 3 | `history` | **Done** - first/last/next/count/duration. |
 | 4 | `person` | **Done** - who/contact/relationship/birthday; last-seen is the history resolver. |
-| 5 | `place` | **Done** for where am I / where did I go / most visited; distance and nearest remain open. |
+| 5 | `place` | **Done** for where am I / where did I go / most visited, plus the travel resolver's distance, nearest place, named moment and last departure from home. |
 | 6 | `note` / `task` | **Done** - note add/read/search and task list/add/tick; open and due rules documented. |
 | 7 | `remind` | **Done** - stages a start appointment and its Clock alarm. |
 | 8 | `measure` | **Done** - walk, weight (last/trend), steps and goal, sleep, today, and a named reading. |
@@ -339,7 +341,7 @@ These are real, but they either duplicate a neighbour or need a gap closed first
 
 ---
 
-## Implementation shape: 17 resolvers, not 120 verbs
+## Implementation shape: 20 resolvers, not 120 verbs
 
 Adding 120 verbs to the Guide prompt would bloat every turn and invite wrong picks. The list is an
 **utterance inventory**; map it onto a small set of parameterized tools:
@@ -357,6 +359,9 @@ Adding 120 verbs to the Guide prompt would bloat every turn and invite wrong pic
 | `remind` | `text`, `when`, `app` | 49 | built (action; server-decided same-day alarm) |
 | `measure` | `name`, `period`, `target`, `when` (last/trend/goal/last night), `reading` | 51-60 | built (fast) |
 | `recall` | `mode` (doing/longest/time/friends/people/unseen/last_talk/most_time), `when`, `period`, `app`, `person` | 18-20, 24-29 | built (fast) |
+| `travel` | `mode` (where/drive/leave/nearest/distance), `when`, `period`, `place` | 32, 34-36, 38 | built (fast) |
+| `media` | `mode` (count/next/drawing), `query` | 82, 84, 88 | partly (count/drawing; next needs the player's position) |
+| `daily` | `mode` (clock/friend/pay/purchases/repeat), `city`, `person`, `vendor`, `period` | 6, 30, 67, 70, 98 | built (fast) |
 | `money` | `mode` (spend/balance/runway/bills/pay/biggest/crypto), `vendor`, `period` | 61-70 | built (app) |
 | `stock` | `mode` (list/add/on_hand/low/moves/sell), `item` | 71-80 | built (app) |
 | `media` | `mode` (gallery/play/scan/draw/generate), `query` | 81-90 | partly (app) |
@@ -480,8 +485,8 @@ voice layer before the model, not by adding tools.
 ## Verification (2026-12-02)
 
 - `perl scripts/where.pl --outline lib/JawnOS/Domain/VoiceFunnel.pm` - the fast resolvers are weather,
-  person, place, note/task, agenda and history/visit.
-- `grep` of `@gb::app_actions` in `perl/gb/0*.pl` and `10/11` - 66 declared actions across about 30
+  person, place, note/task, agenda, measures, recall, travel, media, daily and history/visit.
+- `grep` of `@gb::app_actions` in `perl/gb/0*.pl` and `10/11` - 70 declared actions across 27
   apps.
 - `perl scripts/agent_help.pl --schema=appointments` - no `phone` or `email` column; the fixed query
   selects `app, notes, timestamp`, and `t/490-guide-parity.t` proves the note and contact rows.
@@ -506,4 +511,10 @@ voice layer before the model, not by adding tools.
 - `perl scripts/run_tests.pl t/570-voice-tool-speech.t t/571-voice-shop-actions.t` - the built tools
   (map, gallery, translation, address, what-can-I-say) and the shop/till/shift/snooze actions run
   through their real routes and speak their JSON.
-- The recall, built-tool and shop changes landed as v0.1.4353-v0.1.4355; this file is their doc sync.
+- `perl scripts/run_tests.pl t/576-voice-travel.t t/577-voice-media.t t/578-voice-daily.t` - travel
+  (named moment, drive, departure, nearest, plate distance), media (count and last drawing; next
+  episode declines) and daily (world clock, friend, pay, purchases, repeat) accept several phrasings
+  and leave ambiguous shapes to the Guide.
+- The recall, built-tool and shop changes landed as v0.1.4353-v0.1.4355; the travel/media/daily wave
+  landed as v0.1.4358-v0.1.4362. This file is their doc sync. Rows 84, 107 and 118 remain Wire/Gap
+  for the data reasons in their rows.
