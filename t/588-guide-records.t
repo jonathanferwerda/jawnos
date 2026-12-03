@@ -200,7 +200,13 @@ local *subs::period_bounds = sub {
 	is(scalar @{ $r->{'rows'} }, 100, 'the list is capped at 100');
 	is($sql[-1]->{'args'}->[-1], 100, 'and the cap is the bound parameter');
 
-	# The aggregate is the rollup shape: grouped by app, time as abs(duration).
+	# A named sum is read row by row through the visibility gate Recall uses;
+	# a whole-house sum keeps the grouped rollup shape.
+	@appts = (
+		{ app => 'programming', type => 'stop', timestamp => $now - 1000, duration => '-3600000', notes => 'a' },
+		{ app => 'programming', type => 'stop', timestamp => $now - 2000, duration => '-1800000', notes => 'b' },
+		{ app => 'hidden_app',  type => 'stop', timestamp => $now - 3000, duration => '-600000',  notes => 'secret' },
+	);
 	@app_groups = (
 		{ app => 'programming', count => 2, duration => 5400000 },
 		{ app => 'hidden_app',  count => 1, duration => 600000 },
@@ -209,16 +215,20 @@ local *subs::period_bounds = sub {
 	ok($r && $r->{'ok'}, 'a named sum answers');
 	is($r->{'rows'}->[0]->{'seconds'}, 5400, 'the sum is read in seconds');
 	is($r->{'speech'}, 'You spent 1 hour 30 minutes on Programming.', 'and spoken as a duration');
-	like($sql[-1]->{'sql'}, qr/sum\(abs\(cast\(duration as integer\)\)\)/, 'time is abs(duration) in SQL');
-	like($sql[-1]->{'sql'}, qr/group by app/, 'from the same grouped shape the rollup builds');
+	like($sql[-1]->{'sql'}, qr/from appointments/, 'the named sum reads the rows');
+	like($sql[-1]->{'sql'}, qr/app = \?/, 'bounded by the app column');
+	like($sql[-1]->{'sql'}, qr/order by cast\(timestamp as integer\) asc/, 'and walks the rows in time order');
+	unlike($sql[-1]->{'sql'}, qr/group by app/, 'not the grouped shape, so the row gate applies');
 
 	$r = &subs::records_query({ kind => 'appointment', aggregate => 'sum_duration' }, { chip_id => 'device123' });
 	ok($r && $r->{'ok'}, 'the whole-house sum answers');
 	is(scalar @{ $r->{'rows'} }, 1, 'and a hidden app is not named');
 	is($r->{'rows'}->[0]->{'app'}, 'programming', 'only the visible app is kept');
+	like($sql[-1]->{'sql'}, qr/sum\(abs\(cast\(duration as integer\)\)\)/, 'time is abs(duration) in SQL');
+	like($sql[-1]->{'sql'}, qr/group by app/, 'from the same grouped shape the rollup builds');
 
 	$r = &subs::records_query({ kind => 'appointment', app => 'programming', aggregate => 'count' }, { chip_id => 'device123' });
-	is($r->{'rows'}->[0]->{'count'}, 2, 'a count reads the grouped count');
+	is($r->{'rows'}->[0]->{'count'}, 2, 'a named count reads the visible rows');
 	like($r->{'speech'}, qr/2 records for Programming/, 'and says how many');
 
 	@notes = (

@@ -314,23 +314,46 @@ sub _records_appointment_for_app($app, $filters, $device, $aggregate, $sort, $li
 		return _records_reply(1, $speech, \@out);
 	}
 
-	# count and sum_duration read the same grouped shape appointment_rollup
-	# builds, so the arithmetic is one definition, not a second one here.
-	my $order = $aggregate eq 'count' ? 'count desc' : 'duration desc';
-	my $rows = _records_rows(
-		"select app, count(*) as count, sum(abs(cast(duration as integer))) as duration"
-			. " from appointments$where group by app order by $order limit ?",
-		@args, $limit);
 	my @out;
-	foreach my $row ( @{$rows} ) {
-		my $group_app = $row->{'app'} // '';
-		next unless length $group_app;
-		next unless eval { &Manager::help_app_visible($group_app, $device) };
+	# A named app is read row by row, the same gate Recall's time-spent answer
+	# uses: a visible app can still hold a private row, and a grouped sum would
+	# count it. A whole-house aggregate keeps the grouped shape and the app-level
+	# visibility gate; name an app when the sum must be strict.
+	if (length $app) {
+		my $rows = _records_rows(
+			"select app, type, subtype, timestamp, duration, notes from appointments$where"
+				. " order by cast(timestamp as integer) asc",
+			@args);
+		my $open = &subs::_recall_private_open($device);
+		my ($count, $total) = (0, 0);
+		foreach my $row ( @{$rows} ) {
+			next unless &subs::_recall_row_visible($row, $device, $open);
+			$count++;
+			my $d = &subs::_recall_duration_ms($row);
+			$total += $d if defined $d;
+		}
 		push @out, {
-			app => $group_app,
-			count => 0 + ($row->{'count'} // 0),
-			seconds => int((($row->{'duration'} // 0) + 0) / 1000),
+			app => $app,
+			count => $count,
+			seconds => int($total / 1000),
 		};
+	}
+	else {
+		my $order = $aggregate eq 'count' ? 'count desc' : 'duration desc';
+		my $rows = _records_rows(
+			"select app, count(*) as count, sum(abs(cast(duration as integer))) as duration"
+				. " from appointments$where group by app order by $order limit ?",
+			@args, $limit);
+		foreach my $row ( @{$rows} ) {
+			my $group_app = $row->{'app'} // '';
+			next unless length $group_app;
+			next unless eval { &Manager::help_app_visible($group_app, $device) };
+			push @out, {
+				app => $group_app,
+				count => 0 + ($row->{'count'} // 0),
+				seconds => int((($row->{'duration'} // 0) + 0) / 1000),
+			};
+		}
 	}
 	my $speech;
 	if ($aggregate eq 'count') {
