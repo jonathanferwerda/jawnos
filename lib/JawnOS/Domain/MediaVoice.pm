@@ -10,9 +10,11 @@ package subs;
 # answer is left to the Guide rather than guessed. The count reads the same
 # `appointments` rows the Gallery reads (an image appointment's `file` list), and
 # the drawing reads the same marker session rows `GET /manager/marker/session/list`
-# serves. "Next episode" needs a current track and a remembered queue; the house
-# stores the queue but not the player's position, so without a caller-supplied
-# current track it declines rather than guessing.
+# serves. "Next episode" needs a current track and a remembered queue: the
+# queue is cached by the Music window and the current track is read from the
+# player cache the browser writes (app=music, context=player). A caller may name
+# the current track itself; when neither knows it, the resolver declines rather
+# than guessing.
 use strict;
 use warnings;
 use utf8;
@@ -102,17 +104,19 @@ sub _media_count_answer($low, $meta) {
 }
 
 # ---- the next episode ------------------------------------------------------
-# "Play the next episode", "next episode of <show>". The Music window remembers
-# its ordered queue, but the house does not store which entry is playing: that
-# lives in the browser player. A caller that supplies the current track can be
-# answered from the queue; the watch does not, so it declines and the Guide keeps
-# the turn. This is why row 84 stays Wire.
+# "Play the next episode", "next episode of <show>", "what's after this episode".
+# The Music window remembers its ordered queue and writes the current track to
+# the player cache (`file`, plus its `key`); a caller may name the current track
+# itself for a test. A current track that is not in the queue is a decline, never
+# a guess. The answer carries the ordered remainder in `play`, so the caller can
+# act as well as speak.
 sub _media_next_answer($low, $meta) {
 	return undef unless $low =~ /\bnext\s+(?:episode|track|song|video|one)\b/
-		|| $low =~ /\b(?:play|start)\s+the\s+next\b/;
+		|| $low =~ /\b(?:play|start)\s+the\s+next\b/
+		|| $low =~ /\bafter\s+this\s+(?:episode|track|song|video|one)\b/;
 	my $show = '';
 	$show = $1 if $low =~ /\bnext\s+(?:episode|track|song|video|one)\s+of\s+(?:the\s+)?(.+?)\s*[?.!]*$/;
-	$show = $1 if !length $show && $low =~ /\bnext\s+(?:episode|track|song|video)\s+(?:from|in|at)\s+(?:the\s+)?(.+?)\s*[?.!]*$/;
+	$show = $1 if !length $show && $low =~ /\bnext\s+(?:episode|track|song|video|one)\s+(?:from|in|at)\s+(?:the\s+)?(.+?)\s*[?.!]*$/;
 	$show =~ s/^\s*(?:the|my|our)\s+//;
 	$show =~ s/\s+$//;
 
@@ -122,12 +126,27 @@ sub _media_next_answer($low, $meta) {
 		$queue = $remembered->{'files'} if ref $remembered eq 'HASH' && ref $remembered->{'files'} eq 'ARRAY';
 	}
 	return undef unless ref $queue eq 'ARRAY' && @{$queue};
+	my @files = grep { defined $_ && length $_ } @{$queue};
+	return undef unless @files;
+
 	my $current = $meta->{'now_playing'} // '';
 	$current = $current->{'file'} if ref $current eq 'HASH';
 	$current = '' unless defined $current;
+	if (!length $current) {
+		my $player = eval { &subs::cache_get({ app => 'music', context => 'player' }) } || {};
+		if (ref $player eq 'HASH') {
+			$current = $player->{'file'} // '';
+			$current = '' unless defined $current;
+			if (!length $current) {
+				# `key` is the player's own row identity; trust it only when it
+				# names a file the recorded queue actually holds.
+				my $key = $player->{'key'} // '';
+				$current = $key if length $key && grep { $_ eq $key } @files;
+			}
+		}
+	}
 	return undef unless length $current;
 
-	my @files = grep { defined $_ && length $_ } @{$queue};
 	my @scoped = length $show ? grep { &_media_name_match($show, $_) } @files : @files;
 	return undef unless @scoped;
 	my ($at) = grep { $scoped[$_] eq $current } 0 .. $#scoped;
@@ -142,7 +161,8 @@ sub _media_next_answer($low, $meta) {
 	my $about = length $show ? ' of ' . &_media_title($show) : '';
 	return {
 		handled => 1, kind => 'media', mode => 'next', media => 'video',
-		track => $next, speech => 'Playing the next episode' . $about . ': ' . $name . '.',
+		track => $next, play => [ @scoped[ $at + 1 .. $#scoped ] ],
+		speech => 'Playing the next episode' . $about . ': ' . $name . '.',
 	};
 }
 

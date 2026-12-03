@@ -740,6 +740,8 @@ function helpDoAction(a, cb) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read that from your media.'); return; }
 			// When Marker is already loaded, the drawing can be opened as well as named.
 			if (r.session_uuid && typeof markerSessionOpen === 'function') { markerSessionOpen(r.session_uuid); }
+			// A next-episode answer carries the ordered remainder; start it, then speak.
+			if (r.play && r.play.length && typeof musicToggle === 'function') { musicToggle(r.play, 1); }
 			cb(r.speech || '', r.speech || '');
 		}).fail(function () { cb('I could not read that from your media.'); });
 		return;

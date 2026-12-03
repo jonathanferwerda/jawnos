@@ -1053,8 +1053,10 @@ sub action_37711 {
 # associate. "mode" picks the shape - count (how many photos, optionally from an
 # album), next (the next episode after the current track) or drawing (the newest
 # marker session). No mode is not a media question, so the QA route pass reads
-# nothing. An ambiguous count, a queue with no current track, or no saved drawing
-# is an error here, never a guess.
+# nothing. An ambiguous count, a queue with no current track (neither a stored
+# player nor the browser's), or no saved drawing is an error here, never a guess.
+# A next answer also carries `play`, the ordered remainder, so the associate can
+# start it as well as say it.
 # GET /manager/help/media
 sub action_37712 {
 	my $c = shift;
@@ -1082,6 +1084,7 @@ sub action_37712 {
 	foreach my $field (qw(media count album app name session_uuid track)) {
 		$out{$field} = $r->{$field} if defined $r->{$field};
 	}
+	$out{'play'} = [ @{ $r->{'play'} } ] if ref $r->{'play'} eq 'ARRAY' && @{ $r->{'play'} };
 	$c->render(json => \%out);
 }
 

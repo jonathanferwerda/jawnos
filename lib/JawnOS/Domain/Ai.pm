@@ -1503,6 +1503,17 @@ sub voice_brain {
 	my $funnel_on = &subs::voice_funnel_enabled();
 	my $fast_answer = $funnel_on ? eval { &subs::voice_funnel_fast($text, $meta) } : undef;
 	if ($fast_answer && $fast_answer->{'handled'}) {
+		# A fast answer may carry an ordered list to play as well as words to
+		# say (the next episode). The Music window owns the queue; hand it over
+		# before speaking, and a failed push must not swallow the reply.
+		my $play = $fast_answer->{'play'};
+		if (ref $play eq 'ARRAY' && @{$play}) {
+			eval {
+				&Websocket::send('server', {
+					console => &Websocket::console_command('musicToggle', $play, 1),
+				});
+			};
+		}
 		my $speech = $fast_answer->{'speech'} || '';
 		if (length $speech) {
 			$reply->($speech);
