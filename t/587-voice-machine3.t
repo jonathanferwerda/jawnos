@@ -16,7 +16,7 @@ use utf8;
 no warnings 'once';
 
 use FindBin;
-use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib", "$FindBin::Bin/../qa/lib";
+use lib "$FindBin::Bin/lib", "t/lib", "qa/lib", "lib", "$FindBin::Bin/../lib", "$FindBin::Bin/../qa/lib";
 use Test::More;
 use File::Slurp qw(read_file);
 use JawnOSTest;
