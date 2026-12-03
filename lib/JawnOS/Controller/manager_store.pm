@@ -701,6 +701,48 @@ sub action_50205 {
 	$c->render(json => &store_register_payload($order));
 }
 
+# GET /manager/store/sales/today
+# What the till sold today, for the voice answer. Completed sales are stored as
+# type=sale appointments and each one carries its own numbers hash, so the total
+# is read from the sale itself rather than re-worked from the catalogue. Today
+# is the house's local day, the same bounds the Handbook reads.
+sub action_50206 {
+	my $c = shift;
+	my $bounds = &handbook_day_bounds(undef, &subs::rightNow());
+	my $rows = &subs::db_query(
+		'select uuid, timestamp, data from appointments where type = ?'
+			. ' and cast(timestamp as integer) >= ? and cast(timestamp as integer) < ?'
+			. ' order by cast(timestamp as integer)',
+		'sale', $bounds->{'start'}, $bounds->{'end'}
+	)->hashes;
+	my ($count, $total, $items) = (0, 0, 0);
+	my @sales;
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $data = eval { decode_json($row->{'data'} || '') } || {};
+		my $numbers = (ref $data->{'numbers'} eq 'HASH') ? $data->{'numbers'} : {};
+		my $register = (ref $data->{'register'} eq 'HASH') ? $data->{'register'} : {};
+		my $amount = ($numbers->{'total'} || 0) + 0;
+		my $lines = (ref $register->{'items'} eq 'ARRAY') ? scalar @{$register->{'items'}} : 0;
+		$count++;
+		$total += $amount;
+		$items += $lines;
+		push @sales, {
+			uuid => $row->{'uuid'} || '',
+			timestamp => $row->{'timestamp'} || '',
+			total => 0 + sprintf('%.2f', $amount),
+			items => $lines,
+		} if scalar @sales < 50;
+	}
+	$c->render(json => {
+		ok => 1,
+		count => $count,
+		total => 0 + sprintf('%.2f', $total),
+		items => $items,
+		sales => \@sales,
+	});
+}
+
 # GET /manager/store/register/receipt
 sub action_6420 {
 	my $c = shift;
@@ -857,6 +899,44 @@ sub action_6982 {
 		method => $method,
 		person => $checked->{'person'},
 		expires => $unlock->{'expires'},
+	});
+}
+
+# GET /manager/store/shift/today
+# Who is working a till today: every shift opened today, plus any shift still
+# open from before midnight. A shift carries the associate whose drawer it is;
+# the drawer's figures are not read here, only who is at it.
+sub action_6983 {
+	my $c = shift;
+	my $now = &subs::rightNow();
+	my $bounds = &handbook_day_bounds(undef, $now);
+	my $rows = &subs::db_query(
+		'select uuid, associate, associate_uuid, opened_at, closed_at, status from store_shift'
+			. ' where (cast(opened_at as integer) >= ? and cast(opened_at as integer) < ?) or status = ?'
+			. ' order by cast(opened_at as integer)',
+		$bounds->{'start'}, $bounds->{'end'}, 'open'
+	)->hashes;
+	my (@people, %seen);
+	my $open = 0;
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		$open++ if (($row->{'status'} // '') eq 'open');
+		my $name = $row->{'associate'} // '';
+		$name = 'Someone' unless length $name;
+		my $uuid = $row->{'associate_uuid'} // '';
+		my $key = length $uuid ? $uuid : lc $name;
+		next if $seen{$key}++;
+		push @people, {
+			name => $name,
+			uuid => $uuid,
+			open => (($row->{'status'} // '') eq 'open' ? 1 : 0),
+		};
+	}
+	$c->render(json => {
+		ok => 1,
+		count => scalar @people,
+		open => $open,
+		people => \@people,
 	});
 }
 

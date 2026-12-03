@@ -458,6 +458,53 @@ push @gb::app_actions, (
 		},
 	},
 
+	# ---- Market ----------------------------------------------------------
+	{
+		app => 'market', do => 'list', kind => 'read',
+		method => 'get', route => '/manager/market/list',
+		params => {},
+		desc => 'read the shopping list',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $rows = (ref $d->{'items'} eq 'ARRAY') ? $d->{'items'} : [];
+			my $count = defined $d->{'count'} ? $d->{'count'} + 0 : scalar @{$rows};
+			return 'Your shopping list is empty.' unless $count;
+			my @names;
+			foreach my $it ( @{$rows} ) {
+				last if @names >= 4;
+				next unless ref $it eq 'HASH';
+				my $text = $it->{'text'} // '';
+				push @names, $text if length $text;
+			}
+			my $say = 'You have ' . $count . ' item' . ($count == 1 ? '' : 's') . ' on the shopping list';
+			$say .= ': ' . join(', ', @names) if @names;
+			$say .= ', and ' . ($count - scalar @names) . ' more' if $count > scalar @names;
+			return ucfirst($say) . '.';
+		},
+	},
+	{
+		app => 'market', do => 'remove_item', kind => 'write',
+		method => 'post', route => '/manager/market/item_delete',
+		params => {
+			text => 'the item to remove, in its own words (required)',
+			uuid => 'the item\'s uuid, when it is already known, optional',
+		},
+		required => { text => 'the item to remove' },
+		confirm => 'I can remove that from the shopping list. Confirm it and I will.',
+		desc => 'remove an item from the shopping list',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $text = ($p->{'text'} // '');
+			my $say = length $text ? $text : 'the item';
+			my $deleted = defined $d->{'deleted'} ? $d->{'deleted'} + 0 : (($d->{'uuid'} // '') ne '' ? 1 : 0);
+			return 'I could not find ' . $say . ' on the shopping list.' unless $deleted;
+			return 'I removed ' . $say . ' from the shopping list.';
+		},
+	},
+
 	# ---- Store -----------------------------------------------------------
 	{
 		app => 'store', do => 'sell', kind => 'write',
@@ -513,6 +560,51 @@ push @gb::app_actions, (
 			$say .= ' of ' . $items . ' item' . ($items == 1 ? '' : 's') if $items;
 			$say .= ' for ' . sprintf('%.2f', $total + 0)
 				if defined $total && $total =~ /^-?\d+(?:\.\d+)?$/;
+			return $say . '.';
+		},
+	},
+
+	{
+		app => 'store', do => 'sales_today', kind => 'read',
+		method => 'get', route => '/manager/store/sales/today',
+		params => {},
+		desc => 'read what the till sold today and the total',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $count = defined $d->{'count'} ? $d->{'count'} + 0 : 0;
+			my $total = defined $d->{'total'} ? $d->{'total'} + 0 : 0;
+			return 'You have not sold anything today.' unless $count;
+			my $items = defined $d->{'items'} ? $d->{'items'} + 0 : 0;
+			my $say = 'You made ' . $count . ' sale' . ($count == 1 ? '' : 's')
+				. ' today for ' . sprintf('%.2f', $total);
+			$say .= ', across ' . $items . ' item' . ($items == 1 ? '' : 's') if $items;
+			return $say . '.';
+		},
+	},
+	{
+		app => 'store', do => 'shifts_today', kind => 'read',
+		method => 'get', route => '/manager/store/shift/today',
+		params => {},
+		desc => 'read who is working a till today',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $rows = (ref $d->{'people'} eq 'ARRAY') ? $d->{'people'} : [];
+			my $count = defined $d->{'count'} ? $d->{'count'} + 0 : scalar @{$rows};
+			return 'No one has opened a till today.' unless $count;
+			my @names;
+			foreach my $p ( @{$rows} ) {
+				last if @names >= 4;
+				next unless ref $p eq 'HASH';
+				my $name = $p->{'name'} // '';
+				push @names, $name if length $name;
+			}
+			my $say = $count == 1 ? 'One person is working today' : $count . ' people are working today';
+			if (@names) {
+				$say .= ': ' . join(', ', @names);
+				$say .= ', and ' . ($count - scalar @names) . ' more' if $count > scalar @names;
+			}
 			return $say . '.';
 		},
 	},

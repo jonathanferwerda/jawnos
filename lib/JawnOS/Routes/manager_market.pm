@@ -25,6 +25,7 @@ sub routes {
 	[4317, 'post', '/manager/market/scan', 'action_4317'],
 	[4355, 'post', '/manager/market/need', 'action_4355'],
 	[4362, 'post', '/manager/market/refresh', 'action_4362'],
+	[4363, 'get', '/manager/market/list', 'action_4363'],
 	);
 }
 

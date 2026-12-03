@@ -27,11 +27,11 @@ foreach my $a ( @gb::app_actions ) {
 	next unless (($a->{'app'} // '') eq 'store');
 	$by_do{ $a->{'do'} } = $a;
 }
-is_deeply([ sort keys %by_do ], [ 'find', 'orders', 'sale', 'sell' ], 'the Store declares its reads and the two register writes');
+is_deeply([ sort keys %by_do ], [ 'find', 'orders', 'sale', 'sales_today', 'sell', 'shifts_today' ], 'the Store declares its reads and the two register writes');
 
 foreach my $do ( sort keys %by_do ) {
 	my $a = $by_do{$do};
-	my $kind = ($do eq 'find' || $do eq 'orders') ? 'read' : 'write';
+	my $kind = ($do eq 'find' || $do eq 'orders' || $do eq 'sales_today' || $do eq 'shifts_today') ? 'read' : 'write';
 	is($a->{'kind'}, $kind, "store $do is a $kind");
 	is(lc($a->{'method'}), $kind eq 'read' ? 'get' : 'post', "store $do uses " . uc($kind eq 'read' ? 'get' : 'post'));
 	my $r = JawnOS::Routes->lookup($a->{'method'}, $a->{'route'});

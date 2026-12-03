@@ -117,7 +117,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 7 | "Set a timer for ten minutes." | Clock | Runs | `clock`/`timer` app action -> `POST /manager/clock/timer`. |
 | 8 | "What timers are running?" | Clock | Runs | `clock`/`timers` read action -> `GET /manager/clock/state`. |
 | 9 | "Wake me at seven." | Clock | Runs | `clock`/`alarm` app action -> `POST /manager/clock/alarm`. |
-| 10 | "Snooze the alarm." | Clock | Gap | No snooze action or route. |
+| 10 | "Snooze the alarm." | Clock | Wire | `clock`/`alarm` -> `POST /manager/clock/alarm` `action=snooze` (`lib/JawnOS/Controller/manager_clock.pm:258-278`) speaks "I snoozed the alarm." The route matches the ringing alarm by `uuid` (from a clock-state read), so the bare phrase needs that uuid; with no uuid it answers `missing`. |
 
 ### 2. Calendar and appointment history (11-20)
 
@@ -213,16 +213,16 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 
 | # | Say | App | Status | Evidence / note |
 |---|---|---|---|---|
-| 71 | "What's on my shopping list?" | Market | Wire | `market_list` `lib/JawnOS/Manager/Part05.pm:785`; only `add_item` is an app action. |
+| 71 | "What's on my shopping list?" | Market | Runs | `market`/`list` read action -> `GET /manager/market/list`; speaks the count and up to four item names from `market_list` (`lib/JawnOS/Manager/Part05.pm:851`). |
 | 72 | "Add milk to the shopping list." | Market | Runs | `market`/`add_item`. |
-| 73 | "Remove milk from the shopping list." | Market | Wire | `POST /manager/market/item_delete`; no app action. |
+| 73 | "Remove milk from the shopping list." | Market | Runs | `market`/`remove_item` write action -> `POST /manager/market/item_delete`; matches the row by its words when no uuid is given, and asks for confirmation before removing. |
 | 74 | "How much coffee is left?" | Warehouse | Runs | `warehouse`/`on_hand`. |
 | 75 | "What's running low?" | Warehouse | Runs | `warehouse`/`low` sweeps every item through `warehouse_low_stock` (draw in the last 30 days, low/urgent state). |
 | 76 | "Where did the coffee go?" | Warehouse | Runs | `warehouse`/`moves` -> `GET /manager/warehouse/moves`; the newest signed changes and when. |
 | 77 | "How many <item> do I have?" | Warehouse | Runs | `warehouse`/`on_hand`. |
-| 78 | "What did I sell today?" | Store | Wire | `store`/`orders` reads open register orders; sale totals are inline in the controller. |
+| 78 | "What did I sell today?" | Store | Runs | `store`/`sales_today` read action -> `GET /manager/store/sales/today`; totals the type=sale appointments since local midnight and speaks the count and amount. |
 | 79 | "Ring up a coffee." | Store | Runs/Confirm | `store`/`sell` -> `POST /manager/store/register/item`; `store`/`sale` completes it. One open order is required. |
-| 80 | "Who's working today?" | Store | New | `store_shift` table; no voice route. |
+| 80 | "Who's working today?" | Store | Runs | `store`/`shifts_today` read action -> `GET /manager/store/shift/today`; names the associates of shifts opened today or still open from `store_shift`. |
 
 ### 9. Media, camera, and documents (81-90)
 
@@ -264,7 +264,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 104 | "Update the watch's firmware." | Embedded | Runs/Confirm | `embedded`/`ota` -> `POST /manager/embedded/ota_uploader`. |
 | 105 | "Pair the watch here." | Embedded | Runs/Confirm | `embedded`/`now_me` -> `POST /manager/embedded/now_me`. |
 | 106 | "Show four rooms on the deck." | Embedded | Runs/Confirm | `embedded`/`rooms` -> `POST /manager/embedded/room_count`; a board with no rooms is refused. |
-| 107 | "Where's my phone?" | Devices | Wire | `Device.pm:497`; mesh/presence data, not GPS. |
+| 107 | "Where's my phone?" | Devices | Gap | There is no phone position to answer with. `remote_machines` holds connection and last-contact only; the `continent` fixes are not attributed to the house phone, and `own_phone` is a line's number, not a place. Left as a gap rather than answering a location the house does not know. |
 | 108 | "Lock the screen." | Security | Runs | `security`/`lock` app action. |
 | 109 | "Are there updates?" | Packages | Runs | `packages`/`outdated`. |
 | 110 | "What's my IP?" | Network | Runs | `network`/`status`. |

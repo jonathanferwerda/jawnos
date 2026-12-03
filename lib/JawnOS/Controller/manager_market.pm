@@ -71,6 +71,28 @@ sub action_3422 {
 	$c->render(json => { window => $window, html => $contents });
 }
 
+# GET /manager/market/list
+# The shopping list itself, as JSON, so the Guide can read it aloud. Rows in the
+# cart are still on the list until Checkout, so they are included and marked.
+sub action_4363 {
+	my $c = shift;
+	my $list = &market_list();
+	my @items;
+	foreach my $it ( @{$list} ) {
+		next unless ref $it eq 'HASH';
+		push @items, {
+			uuid => $it->{'uuid'} || '',
+			text => $it->{'text'} || '',
+			kind => $it->{'kind'} || '',
+			vendor => $it->{'vendor'} || '',
+			list => $it->{'list'} || '',
+			cart => $it->{'cart'} ? 1 : 0,
+			picked => $it->{'picked'} ? 1 : 0,
+		};
+	}
+	$c->render(json => { ok => 1, count => scalar @items, items => \@items });
+}
+
 # POST /manager/market/item_add
 sub action_3429 {
 	my $c = shift;
@@ -110,13 +132,35 @@ sub action_3451 {
 }
 
 # POST /manager/market/item_delete
+# Remove an item by its uuid, or by its own words when the voice path has no
+# uuid: "remove milk" names the text, and every row whose text matches is
+# removed. A caller that names neither is refused rather than emptying the list.
 sub action_3463 {
 	my $c = shift;
-	my $uuid = $c->param('uuid');
+	my $uuid = $c->param('uuid') || '';
+	my $text = $c->param('text') || '';
+	$text =~ s/^\s+|\s+$//g;
 	my $list = &market_list();
-	my @kept = grep { ($_->{'uuid'} || '') ne $uuid } @{$list};
-	&market_save_list(\@kept);
-	$c->render(json => { uuid => $uuid });
+	my @kept;
+	my $deleted = 0;
+	if (length $uuid) {
+		@kept = grep { ($_->{'uuid'} || '') ne $uuid } @{$list};
+		$deleted = scalar(@{$list}) - scalar(@kept);
+	}
+	elsif (length $text) {
+		my $key = lc $text;
+		my $want = &subs::unformat_name($text);
+		@kept = grep {
+			my $row_text = $_->{'text'} || '';
+			!(lc($row_text) eq $key || &subs::unformat_name($row_text) eq $want);
+		} @{$list};
+		$deleted = scalar(@{$list}) - scalar(@kept);
+	}
+	else {
+		return $c->render(json => { ok => 0, error => 'name the item or its uuid' });
+	}
+	&market_save_list(\@kept) if $deleted;
+	$c->render(json => { ok => 1, uuid => $uuid, text => $text, deleted => $deleted });
 }
 
 # Tick an item off (pick) or drop it in the cart. Checkout turns the cart into
