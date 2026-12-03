@@ -63,8 +63,8 @@ like($mgr, qr/pageAgentScreenSummary[\s\S]*?return;[\s\S]*?\$\.ajax\(\{\s*url: '
 	'the page answer returns before the model call');
 like($mgr, qr/url: '\/manager\/help\/act'/,
 	'every other question still reaches the Guide');
-like($mgr, qr/assistantChatAdd\(panel, 'guide', summary\)/,
-	'the summary lands in a guide bubble');
+like($mgr, qr/assistantGuideAnswer\(panel, summary, '', assistantLastUserLine\(panel\)\)/,
+	'the summary lands in a guide bubble with a verdict bar');
 like($mgr, qr/assistantSpeak\(summary\)/,
 	'and goes through the same voice');
 like($mgr, qr/if \(assistantTalking\(panel\)\) \{ assistantConversationListen\(panel, said\); \}/,

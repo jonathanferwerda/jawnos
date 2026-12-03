@@ -443,6 +443,40 @@ function assistantChatAdd(panel, role, text) {
 	return log.children().last();
 }
 
+// A guide answer in the associate, with the same good/or-not pair the Help
+// window keeps under its replies. The bar carries the question, the answer and
+// the server's turn uuid, so a thumbs press names the exact guide_turn row; a
+// page answer with no server turn still sends the question and answer, which
+// the feedback route records as a legacy row.
+function assistantGuideAnswer(panel, text, turn, question) {
+	assistantChatAdd(panel, 'guide', text);
+	var log = assistantLog(panel);
+	if (!log.length) { return; }
+	var q = (question == null) ? '' : String(question);
+	var bar = $('<div class="assistant_thumbs" style="display:flex;gap:8px;justify-content:flex-start;margin:-2px 0 8px 4px;">'
+		+ '<span class="hover" style="cursor:var(--jawnos-cursor-pointer, pointer);opacity:.55;font-size:13px;" hint="This answer was good">👍</span>'
+		+ '<span class="hover" style="cursor:var(--jawnos-cursor-pointer, pointer);opacity:.55;font-size:13px;" hint="This answer was not good">👎</span></div>');
+	bar.find('span').first().attr('verdict', 'good');
+	bar.find('span').last().attr('verdict', 'bad');
+	bar.attr('data-turn', turn || '').attr('data-question', q).attr('data-answer', (text == null) ? '' : String(text));
+	log.append(bar);
+	log.scrollTop(log[0].scrollHeight);
+}
+
+$(document).on('click', '.assistant_chat_log span[verdict]', function () {
+	var span = $(this);
+	var bar = span.parent();
+	var good = (span.attr('verdict') === 'good') ? 1 : 0;
+	$.post('/manager/help/feedback', {
+		good: good, turn: bar.attr('data-turn') || '', question: bar.attr('data-question') || '', answer: bar.attr('data-answer') || ''
+	});
+	// the bar stays in view: the person can change their mind, and the answer
+	// keeps the verdict they gave rather than vanishing under a thanks line
+	bar.attr('data-verdict', span.attr('verdict'));
+	span.css('opacity', '1');
+	bar.find('span[verdict]').not(span).css('opacity', '.3');
+});
+
 // An assistant bubble whose inner .assistant_content the server streams into.
 function assistantAnswerBubble(panel) {
 	var log = assistantLog(panel);
@@ -680,7 +714,7 @@ function assistantGuideStep(panel, n) {
 		var summary = pageAgentScreenSummary(panel);
 		if (summary) {
 			assistantRemember(panel, 'assistant', summary);
-			assistantChatAdd(panel, 'guide', summary);
+			assistantGuideAnswer(panel, summary, '', assistantLastUserLine(panel));
 			var said = assistantSpeak(summary);
 			if (assistantTalking(panel)) { assistantConversationListen(panel, said); }
 			return;
@@ -696,7 +730,7 @@ function assistantGuideStep(panel, n) {
 			var a = (r && r.action) || {};
 			if (a.action === 'say' || a.action === 'ask' || a.action === 'done') {
 				assistantRemember(panel, 'assistant', a.text || '');
-				assistantChatAdd(panel, 'guide', a.text || '');
+				assistantGuideAnswer(panel, a.text || '', r.turn, assistantLastUserLine(panel));
 				var spoke = assistantSpeak(a.text);
 				if (assistantTalking(panel)) { assistantConversationListen(panel, spoke); }
 				return;
@@ -709,7 +743,7 @@ function assistantGuideStep(panel, n) {
 				assistantRemember(panel, 'tool', obs);
 				if (friendly) {
 					assistantRemember(panel, 'assistant', friendly);
-					assistantChatAdd(panel, 'guide', friendly);
+					assistantGuideAnswer(panel, friendly, r.turn, assistantLastUserLine(panel));
 					var spoke = assistantSpeak(friendly);
 					if (assistantTalking(panel)) { assistantConversationListen(panel, spoke); }
 					return;
