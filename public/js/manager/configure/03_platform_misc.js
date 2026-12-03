@@ -207,6 +207,7 @@ $(document).on('change','.misc_setting', function() {
 	var setting = set.attr('setting');
 	var object = set.attr('object');
 	var dev = set.attr('device');
+	var app = set.attr('app') || 'misc';
 	var value = set.val();
 	if (set.attr('type') == 'checkbox') {
 		if (set.prop('checked') == true) {
@@ -232,6 +233,15 @@ $(document).on('change','.misc_setting', function() {
 		setTimeout(function() {
 			anchor.prop('checked', true);
 		},1000);
+	}
+	if (app !== 'misc') {
+		// a house setting dressed as a Misc row but read from another app's own
+		// row (agenda_types lives on __president) writes through the plain setter,
+		// so every machine reads the same value rather than a Misc-only copy.
+		if (typeof settingSetter === 'function') {
+			settingSetter({ app: app, setting: setting, device: dev, value: value });
+		}
+		return;
 	}
 	$.ajax({
 		url: '/manager/configure/misc_setting',

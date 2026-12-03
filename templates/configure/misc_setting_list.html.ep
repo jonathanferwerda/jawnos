@@ -60,6 +60,21 @@
 	</details>
 </div>
 </details>
+<%# the types the Guide's spoken agenda counts as events. VoiceFunnel reads
+    __president/agenda_types on the all row, so this is one list for the house;
+    an unset or empty value keeps its own default of the calendar's four. %>
+<% my $agenda_types = &subs::setting_grabber({ app => '__president', setting => 'agenda_types', device => 'all' }) || 'start stop record command'; %>
+<details class="cfg-acc" data-acc="misc-agenda">
+	<summary><%= &subs::ui('Spoken agenda') %></summary>
+<div class="misc_section cfg-card">
+	<div class="cfg-row">
+		<label><b><%= &subs::ui('Agenda event types') %></b></label>
+		<input type="text" id="agenda_types" class="misc_setting" setting="agenda_types" device="all" app="__president"
+			value="<%= $agenda_types %>" placeholder="start stop record command" spellcheck="false" style="flex:1;min-width:14em;">
+	</div>
+	<p class="cfg-note"><%= &subs::ui('The appointment types the Guide counts when it answers "what\'s on today" or "what\'s my next appointment". Type the types separated by spaces or commas: start, stop, record, command, usual, cancel, pause, resume and delay. The default is start stop record command; an empty or unreadable value keeps it. The list is one for the whole house.') %></p>
+</div>
+</details>
 <% my @fonts = (
 	'system-ui, sans-serif',
 	'Arial, sans-serif',

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Ai.pm templates/configure/misc_setting_list.html.ep public/js/manager/configure/03_platform_misc.js templates/configure/plat_setting_list.html.ep templates/configure/qa_panel.html.ep
+# tests-for: lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Ai.pm templates/configure/misc_setting_list.html.ep public/js/manager/configure/03_platform_misc.js templates/configure/plat_setting_list.html.ep templates/configure/qa_panel.html.ep perl/help/topics_configure.pl
 # covers:    the per-device thinking off switch - ai_role_thinking_allowed and
 #           ai_role_thinking_effective, the `thinking_off` setting they read, the
 #           role call that drops the level, and the Misc panel and JS that write it.
@@ -361,5 +361,29 @@ is( subs::ai_model_thinks('gemma4:cloud'), 0, 'a non-reasoning model stays off' 
 is( subs::ai_model_thinks('llama-3.3'), 0, 'llama is not a reasoning family' );
 is( subs::ai_model_thinks('deepseek-flash'), 1, 'the platform id still matches' );
 is( subs::ai_model_thinks('deepseek-v4-pro'), 1, 'the pro id still matches' );
+
+# The spoken agenda's event types are a house setting, read by VoiceFunnel from
+# __president/agenda_types on the all row. Misc offers it as a text field that
+# saves through the plain setter, not the Misc-only route.
+{
+	my $misc = read_file("$root/templates/configure/misc_setting_list.html.ep");
+	like( $misc, qr/setting="agenda_types"/, 'Misc offers the agenda_types setting' );
+	like( $misc, qr/setting="agenda_types"[^>]*\bdevice="all"/, 'and it is one row for the whole house' );
+	like( $misc, qr/setting="agenda_types"[^>]*\bapp="__president"/, 'read from the app VoiceFunnel asks' );
+	like( $misc, qr/placeholder="start stop record command"/, 'the field shows the default types' );
+	like( $misc, qr/\|\| 'start stop record command'/, 'and an unset row reads as the same default' );
+
+	my $js = read_file("$root/public/js/manager/configure/03_platform_misc.js");
+	like( $js, qr/set\.attr\('app'\) \|\| 'misc'/, 'the Misc handler reads an app attribute' );
+	like( $js, qr/app !== 'misc'/, 'and leaves the Misc route for another app\'s row' );
+	like( $js, qr/settingSetter\(\{ app: app, setting: setting, device: dev, value: value \}\)/, 'posting it through the plain setter' );
+	my $universal = read_file("$root/public/js/universal/02_settings_ajax_hidden.js");
+	like( $universal, qr#url: '/manager/setting_setter'#, 'which writes /manager/setting_setter' );
+
+	my $help = read_file("$root/perl/help/topics_configure.pl");
+	like( $help, qr/Misc -> Spoken agenda/, 'the Configure help names the control' );
+	like( $help, qr/Start, Stop, Record and Command are the default/, 'and the default it keeps' );
+	unlike( $help, qr/There is no switch for it on this screen yet/, 'and no longer says there is no control' );
+}
 
 done_testing();
