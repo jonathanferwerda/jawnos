@@ -65,6 +65,9 @@ That is the point to add a numerical backend, not before. If PDL is added then,
 it belongs behind `guide_turn_action_hint` (or a `guide_learn_*` module) so the
 prompt and the tests do not change.
 
+The measured answer - fixture accuracy, the live ledger's labelled-turn count and
+a timed PDL install attempt - is in `docs/guide-learn-bench.md`.
+
 ## Next
 
 1. **A confident fast path - built.** `guide_turn_action_fast`
