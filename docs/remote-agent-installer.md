@@ -218,6 +218,31 @@ fetch its session. The installer is the separate file a customer runs when they
 want the Start-menu help entry. A published file is the exact signed build:
 re-signing changes its bytes and invalidates the SHA-256.
 
+### Published build (artifact v0.1.4325)
+
+Built from the v0.1.4325 trunk and published 2026-12-02. All three public URLs
+serve these exact bytes; the two agent URLs are the same file.
+
+| URL | size (bytes) | SHA-256 |
+| --- | ---: | --- |
+| `/downloads/JawnOS-Remote-Agent.exe` | 4,847,104 | `72f169014c4d9364b578e9fe4de92ac84da1cabfba99b7332d2df285f4479675` |
+| `/downloads/JawnOS-Remote-Agent-Setup.exe` | 4,847,104 | `72f169014c4d9364b578e9fe4de92ac84da1cabfba99b7332d2df285f4479675` |
+| `/downloads/JawnOS-Remote-Agent-Installer.exe` | 3,717,536 | `b95783fe885594f41a90cb102555a527634156602dee69ca2bf961ddcbbee1aa` |
+
+The agent and launcher were cross-built on Linux for
+`x86_64-pc-windows-gnu` (`remote/agent/.cargo/config.toml`), then the installer
+was compiled on VM200 with Inno Setup 6.7.4 and the **JawnOS Remote Help**
+Start-menu shortcut. The bundled launcher is 440,832 bytes, SHA-256
+`917badc9bb674da8cf9c77b549b904f65b9903e425ecced9c231c4da845d37e5`.
+
+The installer carries the `CN=JawnOS Test Signing` signature (SHA-256,
+DigiCert-timestamped), so Windows still reports an untrusted publisher: the
+chain ends at a certificate nobody trusts, exactly as described under
+[Signing](#signing). `signtool` was not on VM200 for this build, so `iscc`
+produced the installer unsigned and `Set-AuthenticodeSignature` signed the
+finished `Setup.exe` with the test certificate; the SHA-256 above is of the
+signed bytes, taken after signing and before publishing.
+
 Build and sign:
 
 ```powershell
