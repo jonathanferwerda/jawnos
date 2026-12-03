@@ -973,5 +973,34 @@ sub action_37709 {
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
 
+# The analytics answer the watch's fast resolver gives, for the Guide window and
+# its associate. "mode" picks the shape (doing, longest, time, friends, people,
+# unseen, last_talk, most_time); when, period, app and person supply the rest.
+# No recognisable mode is not a recall question, so the QA route pass reads
+# nothing. An ambiguous person or period is an error here, never a guess.
+# GET /manager/help/recall
+sub action_37710 {
+	my $c = shift;
+	my $mode = lc($c->param('mode') || '');
+	$mode = 'people' if $mode eq 'seen' || $mode eq 'saw';
+	my %known = map { $_ => 1 } qw(doing longest time friends people unseen last_talk most_time);
+	unless ($known{$mode}) {
+		return $c->render(json => { ok => 0, error => 'Ask a recall question first.' });
+	}
+	my $device = eval { &media_unlock_device($c) } || '';
+	my $r = eval {
+		&subs::voice_recall_action({
+			mode => $mode,
+			when => $c->param('when') || '',
+			period => lc($c->param('period') || ''),
+			app => $c->param('app') || '',
+			person => $c->param('person') || '',
+		}, { chip_id => $device });
+	} || {};
+	return $c->render(json => { ok => 0, error => 'I could not find that in your records.' })
+		unless $r->{'handled'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
 
 1;

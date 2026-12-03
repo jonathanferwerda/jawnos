@@ -1536,6 +1536,12 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# "when did I last weigh myself" as a visit.
 	my $measure = &voice_funnel_measure_answer($text, $meta);
 	return $measure if $measure;
+	# The recall analytics (doing at a moment, longest, time spent, friends,
+	# seen/unseen, last talk, most time) read the same appointments before the
+	# weather/person/place/agenda/history resolvers can read the words as one of
+	# their own shapes. An ambiguous person or period stays undef here.
+	my $recall = &voice_recall_answer($text, $meta);
+	return $recall if $recall;
 	# "weather station" is an app, not the forecast; leave that to the app grammar.
 	return undef if $low =~ /\bstation\b/;
 	# A weather question is answered from the forecast or the archive before the

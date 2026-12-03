@@ -1606,6 +1606,18 @@ sub voice_brain {
 		$log->info('voice: brain agenda "' . $speech . '"');
 		return { handled => 1, action => 'agenda', kind => ($r->{'kind'} // 'agenda'), said => $speech };
 	}
+	# A recall question reads the appointment analytics the fast path answers:
+	# what was being done at a moment, the longest or total time on an app,
+	# friends, who was seen or not seen, the last talk, and who got the most time.
+	# The model only chooses the shape; the resolver reads the rows and the words.
+	if ($a eq 'recall') {
+		my $r = eval { &subs::voice_recall_action($action, $meta) };
+		return undef unless ref $r eq 'HASH' && $r->{'handled'} && length($r->{'speech'} // '');
+		my $speech = $r->{'speech'};
+		$reply->($speech);
+		$log->info('voice: brain recall "' . $speech . '"');
+		return { handled => 1, action => 'recall', kind => ($r->{'kind'} // 'recall'), said => $speech };
+	}
 	# A make/create is the Guide's write path: stage a proposal, and the
 	# Confirmation Requirement decides whether the same breath saves it (the
 	# Confirm tick in the Guide's associate; off = save without asking).

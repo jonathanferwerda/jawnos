@@ -328,6 +328,7 @@ function helpActionLabel(a) {
 	if (a.action === 'note') { return 'Reading your notes…'; }
 	if (a.action === 'task') { return (String(a.mode || '').toLowerCase() === 'due') ? 'Checking what is due…' : 'Reading your tasks…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
+	if (a.action === 'recall') { return 'Looking back through your records…'; }
 	if (a.action === 'app') { return 'Working with ' + (a.app || 'the app') + '…'; }
 	if (a.action === 'remote') { return 'Telling ' + (a.machine || 'the machine') + '…'; }
 	if (a.action === 'update') { return 'Changing “' + (a.app || a.title || 'the appointment') + '”…'; }
@@ -711,6 +712,13 @@ function helpDoAction(a, cb) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your calendar.'); return; }
 			cb(r.speech || '', r.speech || '');
 		}).fail(function () { cb('I could not read your calendar.'); });
+		return;
+	}
+	if (a.action === 'recall') {
+		$.get('/manager/help/recall', { mode: a.mode || '', when: a.when || '', period: a.period || '', app: a.app || '', person: a.person || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that in your records.'); return; }
+			cb(r.speech || '', r.speech || '');
+		}).fail(function () { cb('I could not find that in your records.'); });
 		return;
 	}
 	if (a.action === 'translate') {

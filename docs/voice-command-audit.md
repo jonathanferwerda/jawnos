@@ -130,9 +130,9 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 15 | "When was I last at the White Pine Trail?" | Appointments | Runs | Visit resolver over `type='stop'` + `continent`. |
 | 16 | "How long was I at the White Pine Trail?" | Appointments | Runs | History resolver, `which=duration`. |
 | 17 | "How many times did I go to the White Pine Trail this month?" | Appointments | Runs | History resolver, `which=count` + period. |
-| 18 | "What was I doing at 3pm yesterday?" | Appointments | New | Interval overlap on `timestamp` + `duration`. |
-| 19 | "What's the longest I've spent programming?" | Appointments | New | Max `abs(duration)` with a type filter. |
-| 20 | "How much time did I spend on <app> this week?" | Appointments | New | Sum durations in a period; no resolver. |
+| 18 | "What was I doing at 3pm yesterday?" | Appointments | Runs | Recall resolver `voice_recall_answer` (`doing`): interval overlap on `timestamp` + `abs(duration)`. |
+| 19 | "What's the longest I've spent programming?" | Appointments | Runs | Recall resolver `longest`: max `abs(duration)` for one app. |
+| 20 | "How much time did I spend on <app> this week?" | Appointments | Runs | Recall resolver `time`: sums `abs(duration)` over the period for one app. |
 
 ### 3. People and relationships (21-30)
 
@@ -141,12 +141,12 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 21 | "Who is Jordan Blake?" | People | Runs | Person resolver (`voice_funnel_person_answer`): relationship, contact lines and birthday. |
 | 22 | "What's Jordan Blake's phone number?" | People | Runs | Person resolver reads the primary line through `contact_lines()`; typed Guide and wrist share the answer. |
 | 23 | "How do I know Jordan Blake?" | Relational | Runs | Person resolver, `person_relationship_value` plus `relationship_label`. |
-| 24 | "Who are my friends?" | People | New | `settings relationship=friend`; no resolver. |
-| 25 | "Who did I see last week?" | People | New | Join person apps to `appointments` by date. |
-| 26 | "Who haven't I seen in a month?" | People | New | `max(timestamp)` per person app. |
+| 24 | "Who are my friends?" | People | Runs | Recall resolver `friends`: `settings relationship=friend` through `person_relationships`. |
+| 25 | "Who did I see last week?" | People | Runs | Recall resolver `seen`: person apps joined to `appointments` in the period. |
+| 26 | "Who haven't I seen in a month?" | People | Runs | Recall resolver `unseen`: newest presence row per person app against the span. |
 | 27 | "When is Brian's birthday?" | People | Runs | Person resolver, `saved_birthday_ms($app)`; app-key/display-name matching is fixed (v0.1.4299). |
-| 28 | "When did I last talk to Brian?" | People/Phone | New | Call and SMS rows under the person key. |
-| 29 | "Who did I spend the most time with this month?" | People | New | Sum durations per person app. |
+| 28 | "When did I last talk to Brian?" | People/Phone | Runs | Recall resolver `last_talk`: newest `sms` or `subtype='phone'` row under the person app. |
+| 29 | "Who did I spend the most time with this month?" | People | Runs | Recall resolver `most_time`: summed `abs(duration)` per person app. |
 | 30 | "Add Brian as a friend." | People | New/Confirm | Relationship write on `settings`; confirm first. |
 
 ### 4. Places and travel (31-40)
