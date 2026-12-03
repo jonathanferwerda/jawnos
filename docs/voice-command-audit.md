@@ -38,16 +38,17 @@ data work first. "Runs" means at least one surface can do it today.
   Everything else addressed to the house goes to the Guide (`Ai.pm:1330-1720`).
 - **Fast resolvers answer before the model.** `voice_funnel_fast` (`lib/JawnOS/Domain/VoiceFunnel.pm`)
   handles weather, person (who/contact/relationship/birthday), place (where am I / where did I go /
-  most visited), note/task reads, agenda, measures and history/visit deterministically, and the spoken
-  brain has `find`/`stop`/`remind` branches. These never call an LLM.
+  most visited), note/task reads, agenda, measures, recall (appointment and people analytics) and
+  history/visit deterministically, and the spoken
+  brain has `find`/`stop`/`remind` and the built-tool verbs. These never call an LLM.
 - **The spoken Guide brain is topic-scoped.** `voice_funnel_verbs`
   (`lib/JawnOS/Domain/VoiceFunnel.pm:249`) offers the common core plus only the verbs the matched help
   topic can act on; when no topic matches, the fallback set is
   `say ask done measure where_when create remind generate play_music open_app close_app remote alias unalias`
   (`Ai.pm:1461`). The branches the brain actually runs are in `Ai.pm:1493-1710`.
 - **The app-action bridge adds one more verb, `app`.** It runs one declared action of the app the turn
-  was scoped to, through the app's own route, and speaks the result. There are **66 actions across
-  about 30 apps** in `@gb::app_actions` (`perl/gb/03_engines_and_tools.pl:165`, plus
+  was scoped to, through the app's own route, and speaks the result. There are **70 actions across 27
+  apps** in `@gb::app_actions` (`perl/gb/03_engines_and_tools.pl:165`, plus
   `09_voice_actions_house.pl`, `10_voice_actions_comms.pl`, `11_voice_actions_system.pl`). A write is
   held for the next yes unless the Confirmation Requirement is off (`lib/JawnOS/Manager/Part29.pm:756`).
 - **The Guide window and associate** execute the full 31-tool registry
@@ -377,6 +378,7 @@ voice layer before the model, not by adding tools.
 | Server allow-list for the Guide | `perl/help.pl:723`; enforced at `lib/JawnOS/Controller/manager_help.pm` (the tools pass) |
 | Person route | `GET /manager/help/person` -> `action_37705` (`lib/JawnOS/Routes/manager_help.pm:42`, `lib/JawnOS/Controller/manager_help.pm:854`) |
 | Measure route | `GET /manager/help/measure` -> `action_35508` (`lib/JawnOS/Routes/manager_help.pm:20`, `lib/JawnOS/Controller/manager_help.pm:569`) |
+| Recall route | `GET /manager/help/recall` -> `action_37710` (`lib/JawnOS/Routes/manager_help.pm`, `lib/JawnOS/Controller/manager_help.pm`) |
 | Place route | `GET /manager/help/whereabout` -> `action_37706` (`lib/JawnOS/Routes/manager_help.pm:43`, `lib/JawnOS/Controller/manager_help.pm:878`) |
 | Note/task routes | `GET /manager/help/note` -> `action_37707`, `GET /manager/help/task` -> `action_37708` (`lib/JawnOS/Routes/manager_help.pm:44-45`) |
 | Remind tool and branch | `perl/gb/03_engines_and_tools.pl:139`; spoken branch `lib/JawnOS/Domain/Ai.pm:1553` |
@@ -400,7 +402,7 @@ voice layer before the model, not by adding tools.
 | New Manager helper | `lib/JawnOS/Manager/Index.pm:11` + `Declarations.pm` (`t/54`) |
 | Help topic | `perl/help/topics_*.pl` (`t/11`) |
 | Runtime verb with no code | setting `__president/guide_verbs`; `perl/help.pl:651`; executor `lib/JawnOS/Manager/Part29.pm:756` |
-| Voice tests | `t/483-voice-funnel.t`, `t/484-app-action-bridge.t`, `t/490-guide-parity.t`, `t/499-appointment-voice-loop.t`, `t/493-remote-voice.t`, `t/491-camera-window-voice.t` |
+| Voice tests | `t/483-voice-funnel.t`, `t/484-app-action-bridge.t`, `t/490-guide-parity.t`, `t/499-appointment-voice-loop.t`, `t/493-remote-voice.t`, `t/491-camera-window-voice.t`, `t/570-voice-tool-speech.t`, `t/571-voice-shop-actions.t`, `t/572-voice-recall.t` |
 
 ---
 
@@ -498,5 +500,10 @@ voice layer before the model, not by adding tools.
   the saved birthday.
 - `perl scripts/run_tests.pl t/488-history-visit.t` - `find`'s `last` is the newest past-or-present
   row and `next` is the future row; the 80-row cap remains.
-- The person, place, birthday, remind, money, note/task, agenda, stock, mail, device and `find`
-  changes landed as v0.1.4295-v0.1.4334; this file is their doc sync.
+- `perl scripts/run_tests.pl t/572-voice-recall.t` - the recall resolver answers doing/longest/time,
+  friends, seen/unseen, last talk and most time from fixture rows, drops a tie or a hidden app, and
+  leaves the turn to history; the route and Associate carry the same args.
+- `perl scripts/run_tests.pl t/570-voice-tool-speech.t t/571-voice-shop-actions.t` - the built tools
+  (map, gallery, translation, address, what-can-I-say) and the shop/till/shift/snooze actions run
+  through their real routes and speak their JSON.
+- The recall, built-tool and shop changes landed as v0.1.4353-v0.1.4355; this file is their doc sync.
