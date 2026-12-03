@@ -10,12 +10,13 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Temp qw(tempdir);
 use File::Slurp qw(read_file write_file);
+use Cwd qw(getcwd);
 use JawnOSTest;
 
 my $have_git = `git --version 2>/dev/null`;
 plan skip_all => 'git is not installed' unless $have_git;
 
-subs::preload($_) for qw(git_repo_update git_origin_has_tree sync_update_branch_get);
+subs::preload($_) for qw(git_repo_update git_origin_has_tree sync_update_branch_get git_watcher_check git_peer_update_best);
 
 # --- the setting -------------------------------------------------------------
 # A machine's branch is a setting like its cadence: main is the released code
@@ -101,6 +102,48 @@ is(subs::git_origin_has_tree($dev2, $working_tree, 'working'), 1,
 	'the working tree is known upstream when the branch is named');
 is(subs::git_origin_has_tree($dev2, $working_tree, 'main'), 0,
 	'and not on main');
+
+# --- a failed peer is named --------------------------------------------------
+# The watcher can only report a peer it is handed; best must return the row it
+# last tried, not undef.
+{
+	package FakeRows;
+	sub new { bless { rows => $_[1] }, $_[0] }
+	sub hashes { $_[0]->{'rows'} }
+	package main;
+
+	local *subs::db_select = sub { FakeRows->new([ { hostname => 'Laptop', ip => '10.0.0.3', version => '0.1.2' } ]) };
+	local *subs::jawn_version = sub { '0.1.1' };
+	local *subs::version_newer = sub { 1 };
+	local *subs::version_cmp = sub { 0 };
+	local *subs::git_peer_update = sub { ('peer-error', 'http=404') };
+	my ($st, $out, $rm) = subs::git_peer_update_best({ repo => '.' });
+	is($st, 'peer-error', 'the failed status is returned');
+	is($rm && $rm->{'hostname'}, 'Laptop', 'and the peer row it tried is named');
+}
+
+# --- the blocked line names the peer ---------------------------------------
+# "peer-error, left alone" alone looked like a watcher that was not running.
+{
+	my $cwd = getcwd();
+	chdir($dev) or die "chdir $dev: $!\n";
+	local $subs::logfile = "$tmp/watcher.log";
+	write_file($subs::logfile, '');
+	local $subs::git_watcher_blocked_note = 0;
+	local *subs::git_repo_update = sub { ('error', 'no route') };
+	local *subs::git_peer_update_best = sub {
+		('peer-error', 'manager=https://peer.invalid:45545 http=404',
+			{ hostname => 'Laptop', ip => '10.0.0.3' });
+	};
+	local *subs::sync_update_method_get = sub { 'any' };
+	local *subs::sync_update_branch_get = sub { 'main' };
+	subs::git_watcher_check();
+	chdir($cwd) or die "chdir back: $!\n";
+	my $line = read_file("$tmp/watcher.log");
+	like($line, qr/git watcher: peer-error, left alone peer=Laptop/,
+		'the blocked line names the peer');
+	like($line, qr/http=404/, 'and its HTTP verdict');
+}
 
 # --- the control -------------------------------------------------------------
 # The choice lives in the Dev panel beside Check every, is per machine, and the

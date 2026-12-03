@@ -401,7 +401,13 @@ sub git_peer_update {
 	return ('no-peer', '') unless $ua;
 	my $url = $p->{'manager'} . '/manager/code_bundle?signatorial=' . &subs::signatorial_designer() . '&base=' . ($head || '');
 	my $res = eval { $ua->inactivity_timeout(60)->get($url)->result };
-	return ('peer-error', '') unless $res && $res->is_success && length($res->body || '');
+	# Carry the route and the HTTP verdict out: a bare "peer-error" cannot tell
+	# an unreachable manager from a rejected signature, and the watcher can only
+	# name what it is handed.
+	unless ($res && $res->is_success && length($res->body || '')) {
+		return ('peer-error', 'manager=' . ($p->{'manager'} || '?')
+			. ' http=' . ($res ? $res->code : 'no-response'));
+	}
 	require File::Temp;
 	my ($fh, $path) = File::Temp::tempfile(SUFFIX => '.bundle', UNLINK => 1);
 	binmode $fh;

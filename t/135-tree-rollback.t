@@ -226,4 +226,29 @@ my $v6 = do {
 	}
 }
 
+# ---- a peer that answers non-2xx names the route and status ---------------
+# A bare "peer-error" cannot tell an unreachable manager from a rejected
+# signature; the watcher logs only the detail this returns.
+{
+	package FakeFailResponse;
+	sub new { bless { code => $_[1] }, $_[0] }
+	sub result { $_[0] }
+	sub is_success { 0 }
+	sub code { $_[0]->{'code'} }
+	sub body { '' }
+	package FakeFailUA;
+	sub new { bless { response => $_[1] }, $_[0] }
+	sub inactivity_timeout { $_[0] }
+	sub get { $_[0]->{'response'} }
+	package main;
+
+	my $ua = FakeFailUA->new(FakeFailResponse->new(404));
+	local *subs::peer_useragent = sub { ($ua, { manager => 'https://peer.invalid:45545' }) };
+	local *subs::signatorial_designer = sub { 'test-signatorial' };
+	my ($status, $out) = &subs::git_peer_update({ repo => $dev, rm => { signatorial => 'x' }, force => 1 });
+	is($status, 'peer-error', 'a peer that answers non-2xx is a peer-error');
+	like($out, qr/manager=https:\/\/peer\.invalid:45545/, 'the detail names the manager it dialled');
+	like($out, qr/http=404/, 'and carries the HTTP status');
+}
+
 done_testing();

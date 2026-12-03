@@ -807,14 +807,17 @@ sub git_peer_update_best {
 	my @peers = sort { &subs::version_cmp($b->{'version'}, $a->{'version'}) }
 		grep { $_->{'version'} && &subs::version_newer($_->{'version'}, $mine) } @{$rms};
 	@peers = @peers[0 .. 2] if scalar @peers > 3;
-	my ($last_status, $last_out) = ('none', '');
+	my ($last_status, $last_out, $last_rm) = ('none', '', undef);
 	foreach my $rm ( @peers ) {
 		my ($st, $o) = &subs::git_peer_update({ repo => $repo, rm => $rm, ff_only => 1, force => $opts->{'force'} });
 		return ($st, $o, $rm) if $st eq 'updated' || $st eq 'reset' || $st eq 'dirty';
 		$last_status = $st;
 		$last_out = $o;
+		$last_rm = $rm;
 	}
-	return ($last_status, $last_out, undef);
+	# Name the peer that failed last, so the watcher's blocked line can say
+	# which row went unanswered instead of a bare "peer-error".
+	return ($last_status, $last_out, $last_rm);
 }
 
 # A tree seeded from the image has no .git, so git_repo_update can only answer

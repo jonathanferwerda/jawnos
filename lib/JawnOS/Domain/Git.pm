@@ -88,12 +88,13 @@ sub git_watcher_check {
 	# history, or with work the whole house should ride, pushes to GitHub and the
 	# authority carries it everywhere.
 	my ($status, $out) = ('none', '');
+	my $peer;
 	($status, $out) = &subs::git_repo_update({ repo => '.', force => 0, branch => $branch }) unless $method eq 'peers';
 	unless ($status eq 'dirty' || $status eq 'updated' || $status eq 'reset' || $status eq 'current') {
 		return unless $method eq 'peers' || $method eq 'any';
-		my ($pst, $pout) = &subs::git_peer_update_best({ repo => '.' });
+		my ($pst, $pout, $prm) = &subs::git_peer_update_best({ repo => '.' });
 		if ($pst eq 'updated') { $status = 'peer/updated'; $out = $pout; }
-		elsif ($pst ne 'none') { $status = $pst; $out = $pout; }
+		elsif ($pst ne 'none') { $status = $pst; $out = $pout; $peer = $prm; }
 	}
 	return if $status eq 'current';
 	unless ($status eq 'updated' || $status eq 'reset' || $status eq 'peer/updated') {
@@ -112,8 +113,19 @@ sub git_watcher_check {
 				$detail = ' commits: ' . $detail if $detail;
 			}
 			my $label = ($status eq 'dirty') ? 'tree is dirty' : ($status eq 'none' ? 'no newer peer' : $status);
+			# Name the peer the fallback gave up on, and carry its HTTP verdict:
+			# "peer-error" alone looked like a watcher that was not running.
+			my $peer_note = '';
+			if ($peer) {
+				my $name = $peer->{'hostname'} || $peer->{'ip'} || $peer->{'signatorial'} || '?';
+				$peer_note = ' peer=' . $name;
+				my $why = ($status =~ m{^peer}) ? ($out || '') : '';
+				$why =~ s/\s+/ /g;
+				$why =~ s/^\s+|\s+$//g;
+				$peer_note .= ' (' . substr($why, 0, 160) . ')' if $why ne '';
+			}
 			open(my $fh, '>>', $subs::logfile);
-			print $fh $now . " git watcher: $label, left alone$detail\n";
+			print $fh $now . " git watcher: $label, left alone$peer_note$detail\n";
 			close $fh;
 		}
 		return;
