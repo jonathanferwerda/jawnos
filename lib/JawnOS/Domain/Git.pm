@@ -411,7 +411,9 @@ sub ollama_models_sync {
 		next unless $rsig && $rsig ne $me;
 		my ($ua, $p) = &subs::peer_useragent($rm);
 		next unless $ua;
-		my $res = eval { $ua->inactivity_timeout(15)->get($p->{'manager'} . '/manager/ollama_models?signatorial=' . $me)->result };
+		# Strip a panel address (.../manager) so the route is not asked for twice,
+		# the same guard the pull routes use (peer_manager_base).
+		my $res = eval { $ua->inactivity_timeout(15)->get(&subs::peer_manager_base($p->{'manager'}) . '/manager/ollama_models?signatorial=' . $me)->result };
 		next unless $res && $res->is_success;
 		my $body = eval { decode_json $res->body };
 		next unless $body && ref $body eq 'HASH';

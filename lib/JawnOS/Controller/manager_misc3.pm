@@ -327,13 +327,27 @@ sub action_10378 {
 	$ua->post_p('http://localhost:11434/api/chat' => json => $payload)->then(sub {
 		my $res = shift;
 		unless ($res && $res->is_success) {
-			$c->render(json => { error => 'the local Ollama did not answer' });
+			# Name the daemon's own reason instead of a bare "did not answer": the
+			# caller shows this to the person, and a 404 (a model that is not pulled)
+			# and a 401 (a cloud model not signed in) need different fixes. A bare
+			# error made every one of them read as the caller's "returned nothing".
+			my $raw = $res ? ($res->body // '') : '';
+			my $parsed = eval { decode_json($raw) };
+			my $why = (ref $parsed eq 'HASH' && defined $parsed->{'error'} && !ref $parsed->{'error'}) ? "$parsed->{'error'}" : '';
+			if (!length $why) { $why = $raw; $why =~ s/\s+/ /g; $why =~ s/^\s+|\s+$//g; $why = substr($why, 0, 200); }
+			my @detail = ($res ? 'HTTP ' . $res->code : 'no answer');
+			push @detail, $payload->{'model'} if ref $payload eq 'HASH' && defined $payload->{'model'} && length $payload->{'model'};
+			my $msg = 'the local Ollama did not answer (' . join(', ', @detail) . ')';
+			$msg .= ': ' . $why if length $why;
+			$c->render(json => { error => $msg });
 			return;
 		}
 		$c->res->headers->content_type('application/json');
 		$c->render(data => $res->body);
 	})->catch(sub {
-		$c->render(json => { error => 'the local Ollama did not answer' });
+		my $err = shift;
+		$err = "$err" if defined $err && ref $err;
+		$c->render(json => { error => 'the local Ollama did not answer' . (defined $err && length $err ? ': ' . $err : '') });
 	});
 }
 

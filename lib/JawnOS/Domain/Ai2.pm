@@ -813,6 +813,37 @@ sub ai_ollama_num_ctx {
 	return 32768;
 }
 
+# What a peer's answer to a model call means, in one sentence. A peer relays the
+# call through its manager, so an answer that is not the model's own JSON is the
+# Gate or app-required page (a 200 with HTML), and a JSON answer carrying `error`
+# is the peer's Ollama refusing the call. Both used to read as "the remote Ollama
+# returned nothing", which named neither the machine nor the reason (the phone,
+# 2026-12-03).
+sub ai_peer_reply_error {
+	my ($device, $status, $raw, $body) = @_;
+	$device = 'the peer' unless defined $device && length $device;
+	$status = '' unless defined $status;
+	$raw = '' unless defined $raw;
+	my $why = '';
+	$why = "$body->{'error'}" if ref $body eq 'HASH' && defined $body->{'error'} && !ref $body->{'error'};
+	my $snippet = sub {
+		my $s = $raw;
+		$s =~ s/\s+/ /g;
+		$s =~ s/^\s+|\s+$//g;
+		return substr($s, 0, 160);
+	};
+	if (length $status && $status !~ /^2/) {
+		my $detail = length $why ? $why : $snippet->();
+		return $device . ' refused the model call (HTTP ' . $status . ')' . (length $detail ? ': ' . $detail : '');
+	}
+	if (ref $body ne 'HASH') {
+		my $what = ($raw =~ /^\s*<(?:!doctype|html)/i) ? 'a web page (the Gate or app-required page)' : 'no JSON';
+		return $device . ' answered with ' . $what . ' instead of a model reply (HTTP ' . (length $status ? $status : '?') . ', ' . length($raw) . ' bytes)';
+	}
+	return $device . ': ' . $why if length $why;
+	return $device . ' sent a reply with no words in it';
+}
+
 sub ai_chat_raw {
 	my ($model, $messages, $thinking, $role, $opt) = @_;
 	my @key_settings = &subs::ai_key_settings();
@@ -859,10 +890,18 @@ sub ai_chat_raw {
 		if (open(my $fh, "-|", "nproc")) { $nproc = <$fh>; chomp($nproc); close($fh); }
 		my $rp = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0, options => { num_thread => $nproc - 2, num_ctx => &ai_ollama_num_ctx($real) } };
 		$rp->{'think'} = ($level eq 'max' ? 'high' : $level) if length $level && &ai_model_thinks($real);
-		my $rres = eval { $pua->inactivity_timeout(600)->post($p->{'manager'} . '/manager/ollama_chat?signatorial=' . $me => json => $rp)->result };
-		return (undef, 'could not reach ' . $device . ': ' . ($@ || 'no answer')) unless $rres && $rres->is_success;
-		my $rbody = eval { $rres->json } || {};
-		if ($rbody->{'message'} || $rbody->{'response'}) {
+		# The row may store the address the panel shows (.../manager); appending our
+		# own /manager/... to it asks for /manager/manager/..., which the peer answers
+		# with the Gate page at 200. Strip it first, the same way the pull routes do.
+		my $base = &subs::peer_manager_base($p->{'manager'});
+		my $rres = eval { $pua->inactivity_timeout(600)->post($base . '/manager/ollama_chat?signatorial=' . $me => json => $rp)->result };
+		return (undef, 'could not reach ' . $device . ': ' . ($@ || 'no answer')) unless $rres;
+		my $raw = defined $rres->body ? $rres->body : '';
+		my $rbody = eval { $rres->json };
+		unless ($rres->is_success) {
+			return (undef, &ai_peer_reply_error($device, $rres->code, $raw, $rbody));
+		}
+		if (ref $rbody eq 'HASH' && ($rbody->{'message'} || $rbody->{'response'})) {
 			# The peer's Ollama answers in its own shape: prompt_eval_count and
 			# eval_count, not a usage object. Bank it here, where the role is known,
 			# or the traffic that a shared model serves would have no token count
@@ -873,7 +912,7 @@ sub ai_chat_raw {
 			eval { &subs::ai_spend_note('ollama_remote', $in, $out, $model, $role, $opt) };
 			return ($rbody, undef);
 		}
-		return (undef, 'the remote Ollama returned nothing');
+		return (undef, &ai_peer_reply_error($device, $rres->code, $raw, $rbody));
 	}
 
 	my $ua = Mojo::UserAgent->new(connect_timeout => 10, inactivity_timeout => 300, request_timeout => 600);
