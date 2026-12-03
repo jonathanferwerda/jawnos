@@ -1,15 +1,17 @@
 # Video engine — a native picture path for Studio, Music and the house
 
-> **Status:** Phase 0 measured and Phase 1 implemented, 2026-11-30. The engine
-> (`engine/crates/jawn-video`) now decodes through ffmpeg or optional GStreamer,
-> applies one ordered effect, geometry and timeline chain, composites an overlay,
-> records the program to a file, and streams a preview and program over loopback
-> and the signed peer rail. The browser remains the fallback: it still owns the
-> camera/screen take and now approximates the colour and geometry rows with CSS
-> when the engine is unavailable. Phase 2 has started: the Music MSE path is
-> implemented (engine fMP4 sink, manager relay, browser overlay) but its gate is
-> not yet measured. Phase 0's numbers and backend decision are in
-> `docs/video-engine-phase0.md`.
+> **Status:** Phase 0 measured, Phase 1 implemented, Phase 2 implemented, and
+> Phase 3 broadcast v1 implemented. The engine (`engine/crates/jawn-video`)
+> decodes through ffmpeg or optional GStreamer, applies one ordered effect,
+> geometry and timeline chain, composites an overlay, records the program to a
+> file, and streams a preview and program over loopback and the signed peer
+> rail. The browser remains the fallback: it still owns the camera/screen take
+> and approximates the colour and geometry rows with CSS when the engine is
+> unavailable. Phase 2's live gate was re-measured on 2026-12-02: 720p30 held
+> 5.15 Mbit/s and p95 A/V drift 38 ms over 5 minutes, but seek resumed in
+> 1.35-2.27 s against the 500 ms target, and the 30-minute drift run was aborted
+> by manager restarts. Phase 3's four-peer gate is not measured. Phase 0's
+> numbers and backend decision are in `docs/video-engine-phase0.md`.
 >
 > **2026-12-01:** a live `replan` applies an effect-rack change without restarting
 > the decoder or encoder (only an output-size change rebuilds the run), the live
@@ -26,6 +28,14 @@
 > pause when Cartoonify is on. Music also asks the decoder for a `max_height`
 > (720) so effects and the RGBA pipe run at the stream size instead of the source
 > size, and `status` now reports the hardware encoder. See §8.
+>
+> **2026-12-02, live gate:** the live Music gate was re-run on this tree. At 720p30 the
+> fMP4 stream held 5.15 Mbit/s and A/V drift held at p50 -30 ms and p95
+> |drift| 38 ms (99.4% within ±40 ms, max 65 ms) over 5 minutes. Seek is still
+> the miss: control-to-first-fragment was 1.35-2.27 s and click-to-playable
+> 1.45-2.55 s against the 500 ms gate. A 30-minute drift run was started twice
+> and both were aborted by a manager restart from the git watcher, so that
+> gate stays open, as does Phase 3's four-peer gate. See §8.
 >
 > **Entry point:** this document is the design and the measurement plan. The
 > audio engine it must follow is `docs/studio-audio-roadmap.md`; the effect
@@ -943,8 +953,9 @@ H.264 baseline fMP4 and VP9/WebM both play in the house's Qt WebEngine 6.8 MSE
 (`MediaSource.isTypeSupported` true; a chunked baseline fMP4 reached
 `readyState=4`), so H.264 remains the live codec per Phase 0. This slice caps
 the stream at 720p, runs one Music stream at a time, and leaves pause/resume
-browser-local and rate/enhancement mapping for the next slice. Its gate (A/V
-drift, seek latency, bitrate) is measurable now but not yet measured.
+browser-local and rate/enhancement mapping for the next slice. Its gate was
+first measured on 2026-11-30; the entries below and the 2026-12-02 live re-run
+record the result.
 
 - Gate: A/V drift under 40 ms over 30 minutes; seek resumes in under 500 ms;
   720p30 under 6 Mbit/s; the browser path still works with the engine stopped.
@@ -954,16 +965,20 @@ browser cannot decode but whose container and audio it can. The server probes th
 `MediaSource.isTypeSupported(video_mime)` and `canPlayType`; a browser-decodable file (`video_ok`) stays on `#video`
 with its picture and its sound, and only `!video_ok && container_ok && audio_ok` starts the engine for a muted
 picture while `#video` keeps the sound. Measured: an HEVC MP4 decodes audio-only in Qt WebEngine (`readyState 4`,
-`videoWidth 0`, AAC audio, no error), so the engine draws it. AVI, general MKV and MPG wait for the engine audio
-path (slice 2). The gate, the exact H.264 profile/level capability check, and the measurements are in
+`videoWidth 0`, AAC audio, no error), so the engine draws it. AVI, general MKV and MPG take the engine-audio
+path (slice 2), described below. The gate, the exact H.264 profile/level capability check, and the measurements are in
 `docs/music-video-engine-source.md`.
 
-**Slice 2 local source plan.** Slice 2 gives the engine the sound as well as the picture, so the local MSE overlay
-becomes the primary element for the engine-audio containers (AVI/general MKV/MPG): it is unmuted and routed through
-the Music volume/equalizer graph, `#video` is parked, and the transport (seek bar, play/pause, rate, currentTime)
-drives the overlay. A demuxable container the browser can still play (HEVC) keeps its browser audio and the muted
-overlay. The client and library plan — overlay-primary, clock, remote, subtitles, the library re-add and the Local
-Video Engine selector, and the gates — is `docs/music-video-engine-source.md` §10.
+**Slice 2 local source (landed).** The engine gives the sound as well as the picture: `StreamAudio`
+(`engine/crates/jawn-video/src/sink.rs:1167-1180`) muxes the source's first audio stream beside the pictures (AAC in
+fMP4, Opus in WebM), and the route announces the matching `mp4a.40.2` codec in its `stream` reply
+(`perl/Music/04_music_websockets.pl:456-489`). The local MSE overlay is therefore the primary element for the
+engine-audio containers (AVI/general MKV/MPG): it is unmuted and routed through the Music volume/equalizer graph,
+`#video` is parked, and the transport (seek bar, play/pause, rate, currentTime) drives the overlay. A demuxable
+container the browser can still play (HEVC) keeps its browser audio and the muted overlay. The library lists the
+engine-only suffixes only where `music_video_engine_ready` is true (`perl/Music.pl:54-84`). The client and library
+plan is `docs/music-video-engine-source.md` §10; the remaining engine work there is sealed `.enc` and the wall-clock
+seek flag.
 
 **Remote picture choice (2026-11-30).** Music's Audio drawer now has a Remote
 picture selector, stored as `remote_engine` in the `music` `video` setting.
@@ -1210,7 +1225,44 @@ The remaining CPU levers are hardware decode (per-machine) and a lighter
 - **Music's quality and frame rate reach the plan.** The hello's `quality` and
   `fps` set `max_height` and `max_fps`; both only lower the source.
 
+### Phase 2 — gate re-measured (2026-12-02, live)
+
+The live Music MSE path on this tree, through Qt WebEngine under Xvfb on the
+house box: a 1280×720 H.264/AAC 6-minute fixture, the engine on the wall clock,
+and the same controlled page as the earlier gate runs (its client logic is
+v0.1.4162's, with the current probe/start handshake and muxed MIME brought
+forward). It sampled A/V drift for 300 s and then sought to 30, 45 and 60 s.
+
+- **Bitrate met.** 5.15 Mbit/s over the 60 s window (gate: under 6).
+- **Drift nearly met.** 1,192 samples over 299.4 s: p50 -30.0 ms, p95 |drift|
+  38.0 ms, max 65.0 ms, mean |drift| 24.6 ms, 99.4% within ±40 ms. The p95
+  passes the 40 ms gate; the max and the 0.6% outside it do not, and the signed
+  median is a steady 30 ms lag rather than two-element jitter alone.
+- **Seek still misses.** From the control send to the first new fragment:
+  1,345 ms at 30 s, 2,272 ms at 45 s and 1,354 ms at 60 s; click-to-playable was
+  1,469 / 2,550 / 1,446 ms (gate: under 500). The route's `stream` reply arrived
+  in 39-60 ms, so the time is in the engine seek, the encoder respawn and the
+  first fragment, not in the route. Every seek landed on its target, advanced,
+  and had no stale chunks, media errors or append errors.
+- **Start misses too.** A separate clean 8 s start on the same fixture put the
+  start control at 297 ms to the route's `stream` and 2,344 ms to the first
+  anchored picture, so the 500 ms first-frame target is also not met on this
+  harness. The initial fragment's own timestamp was not recorded separately.
+- **The run was clean otherwise.** One engine port, one daemon pid, 9,365
+  engine frames with no regressions, and no restart across the run.
+- **The 30-minute gate is still open.** Two attempts with the 31-minute fixture
+  were aborted by a manager restart from the git watcher (one at startup, one
+  at ~3 minutes), so there is no 30-minute drift number. Phase 3's four-peer
+  gate also remains unmeasured; it needs other machines.
+
+The raw run is `.shots/phase3-raw/phase2-2026-12-02.json` (gitignored). The
+controlled page is a harness, not the live `musicVideoMseStart` path; a run
+through the current client is the stronger check before calling the 40 ms gate
+closed.
+
 ### Phase 3 — remote broadcast to `remote_machines`
+
+**Implemented in the tree (v1); the four-peer gate below is not measured.**
 
 - One encode, many signed sinks. The engine reuses `remote_machines`,
   `peer_verify`, `peer_secure_url`, `ws_port`, and the existing per-peer delay
@@ -1329,5 +1381,6 @@ cd engine
 cargo test -p jawn-video
 ```
 
-The default `jawn-audio` build is unchanged. The next step is Phase 0's
-measurement, not a decoder dependency.
+The default `jawn-audio` build is unchanged. Phase 0's measurement is complete
+(`docs/video-engine-phase0.md`); the live gate and the remaining work are in §8
+and §9.
