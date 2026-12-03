@@ -147,6 +147,12 @@ is_deeply([ sort keys %{ $read->{'params'} } ], [ 'folder', 'search', 'uuid', 'w
 			return bless { param => \%arg, session => ($session || {}) }, $class;
 		}
 		sub param { return $_[0]->{'param'}->{$_[1]} }
+		sub stash {
+			my ($self, $key, $value) = @_;
+			return $self->{'stash'}{$key} unless @_ > 2;
+			$self->{'stash'}{$key} = $value;
+			return $value;
+		}
 		sub session {
 			my ($self, $key, $value) = @_;
 			return $self->{'session'}{$key} unless @_ > 2;
@@ -228,6 +234,15 @@ is_deeply([ sort keys %{ $read->{'params'} } ], [ 'folder', 'search', 'uuid', 'w
 	my $c8 = MailReadTestController->new(uuid => $read_uuid);
 	main::Manager::action_31513($c8);
 	is($c8->{'rendered'}->{'html'}, 'RENDERED:1', 'the reader renders the thread for a session with the key');
+	is($c8->{'stash'}->{'suds'}, 'mail-read-fixture-key', 'the reader passes the resolved session key to the template');
+	# The template decrypts under the key the reader resolved; it never reaches
+	# for the house key itself.
+	my $template = do {
+		open my $fh, '<', 'templates/mail/email.html.ep' or die $!;
+		local $/; <$fh>;
+	};
+	unlike($template, qr/suds_grabber/, 'the email template does not call suds_grabber itself');
+	like($template, qr/note_decrypter\(\s*\$suds/, 'the email template decrypts under the stashed key');
 	my $c9 = MailReadTestController->new(uuid => $read_uuid, session => { bootstrap => '1' });
 	main::Manager::action_31513($c9);
 	is($c9->{'rendered'}->{'result'}, 'sealed', 'the reader answers sealed without the key');

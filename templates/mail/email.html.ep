@@ -1,7 +1,6 @@
 <% 
 	use Mojo::JSON qw/decode_json encode_json/;
 	my $es = eval { return decode_json &subs::setting_grabber({ app => 'mailbox', setting => 'email_config' }) } || [];
-	my $suds = &subs::suds_grabber();
 	my @messages = @{ $messages || [] };
 %>
 <div class="mail_thread">

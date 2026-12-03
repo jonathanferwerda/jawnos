@@ -441,8 +441,9 @@ sub action_31513 {
 
 	# A session that has not resolved the data key cannot open a letter: answer
 	# sealed before the thread is rendered, rather than reaching the house key.
+	my $suds = &subs::session_suds($c);
 	return $c->render(json => { result => 'sealed', sealed => 1, html => '' })
-		unless &subs::session_suds($c);
+		unless $suds;
 
 	# the whole conversation: every letter sharing the thread key, oldest first. The
 	# key is a header chain, set when each letter was written or received; a row
@@ -463,6 +464,9 @@ sub action_31513 {
 		}
 	}
 
+	# the template decrypts under this session's key; it never reaches for the
+	# house key itself.
+	$c->stash(suds => $suds);
 	my $html = $c->render_to_string(
 		template => 'mail/email',
 		messages => $messages
