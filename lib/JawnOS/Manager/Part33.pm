@@ -414,16 +414,23 @@ sub authentication_passer($c) {
 	my $gate_reason = '';
 	my $vault_unreadable_kept = 0;
 
-	# A cookie that is present but yields no session did not fail one of the
-	# checks below: it could not be read at all (a different signing key, or a
-	# corrupt cookie). That failure is invisible to the reasons below, and it is
-	# exactly what a machine whose pinned key drifted looks like, so name it on
-	# the two requests that matter - the page load and an XHR - rather than on
-	# every asset that also carries the cookie.
+	# A cookie that is present but yields no session did not necessarily fail
+	# one of the checks below: an anonymous browser the Gate has already answered
+	# has an empty session too. Only a cookie that will not decrypt names the
+	# "different signing key, or corrupt cookie" fault, and asking Mojo's own
+	# decryptor (the one load uses) is what tells the two apart. A false positive
+	# here sent a laptop diagnosis down the wrong path (2026-12), so name it on
+	# the page load and an XHR, not on every asset that carries the cookie.
 	my $cookie_name = eval { $c->app->sessions->cookie_name } // '';
 	my $present_cookie = length $cookie_name ? $c->cookie($cookie_name) : undef;
+	my $cookie_readable = 0;
+	if (defined $present_cookie && length $present_cookie) {
+		my $method = eval { $c->app->sessions->encrypted } ? 'encrypted_cookie' : 'signed_cookie';
+		my $value = eval { $c->$method($cookie_name) };
+		$cookie_readable = (defined $value && length $value) ? 1 : 0;
+	}
 	if (!$session_was_approved && !defined $c->session('authentication')
-		&& defined $present_cookie && length $present_cookie) {
+		&& defined $present_cookie && length $present_cookie && !$cookie_readable) {
 		my $xhr = (($c->req->headers->header('X-Requested-With') // '') =~ /XMLHttpRequest/i) ? 1 : 0;
 		if ($xhr || $app_path eq '/manager') {
 			$log->info('session gate: cookie-unreadable '

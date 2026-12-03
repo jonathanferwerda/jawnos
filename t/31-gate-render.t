@@ -52,6 +52,9 @@ foreach my $reason (qw(
 }
 like($text, qr/'ticket-' \. \(\$ticket->\{'status'\} \|\| 'missing'\)/, 'a refused ticket names its status');
 like($text, qr/session gate: cookie-unreadable/, 'a cookie that cannot be read is named too');
+like($text, qr/!\$cookie_readable[\s\S]{0,400}session gate: cookie-unreadable/,
+	'only a cookie that fails to decrypt is logged as unreadable, not an anonymous session');
+like($text, qr/encrypted_cookie/, 'the readability test asks the decryptor the session load uses');
 like($text, qr/\$vault_unreadable_kept = 1/, 'an unreadable vault keeps a session that has a fingerprint');
 like($text, qr/'vault-changed'/, 'but a vault that reads and differs still revokes');
 like($text, qr/session gate: vault-unreadable \(kept\)/, 'and the kept session is recorded without a reload');
