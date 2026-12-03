@@ -32,7 +32,7 @@ Three reads of the ledger are already wired into the Guide prompt:
   `A similar request that worked used the action "money"; prefer it when it fits.`
   It is a bounded weighted memory (200 turns), not a prompt of every past answer,
   and it carries no earlier answer, error or argument.
-- `guide_rule_candidates` (`Guide.pm:1166`) groups repeated question shapes with
+- `guide_rule_candidates` (`Guide.pm:1327`) groups repeated question shapes with
   at least two good or two bad turns and suggests a rule; `guide_rule_remember`
   stores one only when the person or the Guide accepts it.
 
@@ -67,10 +67,22 @@ prompt and the tests do not change.
 
 ## Next
 
-1. **A confident fast path.** When the hint's score and margin are high and the
-   action is a read with safe defaults (`money` available, `weather` now,
-   `agenda` today), return it without calling the model. That is the quick
-   response the feedback is meant to buy.
+1. **A confident fast path - built.** `guide_turn_action_fast`
+   (`Guide.pm:1305`) reuses the hint's score and returns `{ action, params,
+   score, margin }` only when the top action is a defaultable read (`money`
+   available, `weather` now, `agenda` today, `brief`), the score is at least
+   0.75 and the margin at least 0.25, and the question has no write-intent word
+   (add, create, set, delete, remove, pay, send, remind, open, play, stop,
+   update, undo, buy, sell, confirm). The question must also ask for that
+   default: available cash or balance for `money` (a balance question selects
+   `mode=balance`, available/cash selects `mode=available`), now or current for
+   `weather`, today for `agenda`; a spend/paid/net-worth, tomorrow/past or
+   week question falls through to the model instead of taking the coarse
+   default. `/manager/help/act` answers it before the model guard, so a learned
+   read needs no selected model: `money` runs `Manager::guide_verb_execute`
+   server-side and replies with the speech, the other reads go to the browser,
+   and one `surface 'act'` / `path 'fast'` turn (`model 'learned'`) carries the
+   thumbs. A write or an ambiguous intent is never fast-pathed.
 2. **A perceptron or an embedding index** over the same ledger when the rows and
    the misses justify matrix math; a PDL backend is the natural experiment at
    that point.

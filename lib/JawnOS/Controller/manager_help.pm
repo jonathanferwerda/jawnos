@@ -277,10 +277,6 @@ sub action_34818 {
 	my $transcript_json = $c->param('transcript') // '';
 	utf8::encode($transcript_json) if utf8::is_utf8($transcript_json);
 	my $transcript = eval { decode_json $transcript_json } || [];
-	if (!$model) {
-		$c->render(json => { error => 'No model is selected for the guide.' });
-		return;
-	}
 	my $t = $topic ? &help::get($topic) : undef;
 	my $window_app = defined $context->{'app'} ? $context->{'app'} : ($t ? ($t->{'app'} // '') : '');
 	my $device = &subs::device_setter();
@@ -309,6 +305,57 @@ sub action_34818 {
 	}
 	$rule_text .= ' ' . join(' ', grep { defined && length } map { $context->{$_} } qw/title view appointment/);
 	$rule_text .= ' ' . ($t->{'title'} // '') if $t;
+	# The allow-list is the same registry the prompt is built from, plus the
+	# runtime (learned) verbs; the page verb is only offered on a turn that
+	# actually carries a page.
+	my $allowed = &help::live_verb_names();
+	delete $allowed->{'page'} unless $page_on;
+	# The learned fast path: when a question has clearly matched one read that
+	# worked before, answer it without the model. Only four reads with a safe
+	# default are eligible, a write-intent word cancels it, and the row is
+	# written as path 'fast' so the ledger shows what learned. A write is never
+	# fast-pathed.
+	if (length $question) {
+		my $fast = &subs::guide_turn_action_fast({
+			question => $question,
+			topic => $topic,
+			window_app => $window_app,
+		});
+		if ($fast && $allowed->{ $fast->{'action'} }) {
+			my $verb = $fast->{'action'};
+			my ($answer, $reply) = ('', { action => $verb, %{ $fast->{'params'} } });
+			if ($verb eq 'money') {
+				# money is a server-side read over the Accounting ledger; the speech
+				# is the answer, so the browser ends the loop after one turn.
+				my $speech = &Manager::guide_verb_execute($c, { action => 'money', %{ $fast->{'params'} } });
+				$answer = defined $speech ? "$speech" : '';
+				$reply = { action => 'say', text => $answer };
+			}
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'fast',
+				device => $device,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => $answer,
+				model => 'learned',
+				latency_ms => &subs::rightNow() - $started,
+				action => $verb,
+				action_args => $fast->{'params'},
+				action_ok => 1,
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => { action => $reply, turn => $turn, learned => 1 });
+			return;
+		}
+	}
+	# Only the model path needs a model; a learned read above answers without one.
+	if (!$model) {
+		$c->render(json => { error => 'No model is selected for the guide.' });
+		return;
+	}
 	my $system = &help::actions_prompt(undef, $page_on, $rule_text) . "\n\n";
 	# the guide is given the wall clock so it can turn "last year", "yesterday" and
 	# "next Friday" into the absolute dates where_when and create need
@@ -440,10 +487,6 @@ sub action_34818 {
 			return;
 		}
 		my $action = &subs::json_from_model($text);
-		# the allow-list is the same registry the prompt is built from, plus the
-		# runtime (learned) verbs, so the guide may pick either
-		my $allowed = &help::live_verb_names();
-		delete $allowed->{'page'} unless $page_on;
 		if ($action && ref $action eq 'HASH') {
 			# Teaching a word for a thing is a write on this machine, not a client
 			# action: store it and answer in words.

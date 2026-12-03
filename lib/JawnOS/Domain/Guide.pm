@@ -1163,22 +1163,22 @@ my %GUIDE_RULE_STOP = map { $_ => 1 } qw(
 	want need like help
 );
 
-# The learned connection: from the turns the person rated good (or that worked),
-# which action did the Guide take for a similar question? This is a bounded
-# weighted memory, not a prompt of every past answer: the words of the new
-# question are compared with the words of each successful acting turn, and the
-# action with the strongest overlap wins. It returns one short sentence the
-# prompt can carry, or '' when no successful action turn is close enough. It
-# never carries the earlier answer or any action_args, so a hint cannot leak a
-# private value.
-sub guide_turn_action_hint {
+# The learned connection, scored: from the turns the person rated good (or that
+# worked), compare the words of the new question with the words of each
+# successful acting turn and add a bonus for a matching topic or window app.
+# The action with the strongest summed overlap wins. This is a bounded weighted
+# memory (200 turns), not a prompt of every past answer, and it reads only a
+# successful turn's question, topic and window app - never its answer, an error
+# or action_args. Returns { action, score, margin } or undef when no successful
+# action turn is close enough.
+sub _guide_turn_action_score {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $question = defined $opts->{'question'} ? "$opts->{'question'}" : '';
 	my $flat = lc $question;
 	$flat =~ s/[^a-z0-9\s]//g;
 	my @new = grep { length($_) > 1 && !$GUIDE_RULE_STOP{$_} } split /\s+/, $flat;
-	return '' unless @new;
+	return undef unless @new;
 	my $rows = &guide_turn_recent({ successful => 1, limit => 200 });
 	my %score;
 	my $topic = lc(defined $opts->{'topic'} ? "$opts->{'topic'}" : '');
@@ -1199,13 +1199,129 @@ sub guide_turn_action_hint {
 		$sim += 0.20 if length($app) && lc($row->{'window_app'} // '') eq $app;
 		$score{$action} += $sim;
 	}
-	return '' unless %score;
+	return undef unless %score;
 	my @rank = sort { $score{$b} <=> $score{$a} || $a cmp $b } keys %score;
 	my $top = $rank[0];
 	my $margin = $score{$top} - (defined $rank[1] ? $score{$rank[1]} : 0);
-	return '' if $score{$top} < 0.40 || $margin < 0.05;
-	return 'A similar request that worked used the action "' . $top
+	return { action => $top, score => $score{$top}, margin => $margin };
+}
+
+# The prompt form of that memory: one short sentence the prompt can carry, or
+# '' when no successful action turn is close enough. It never carries the
+# earlier answer or any action_args, so a hint cannot leak a private value.
+sub guide_turn_action_hint {
+	my ($opts) = @_;
+	my $ranked = &_guide_turn_action_score($opts);
+	return '' unless $ranked;
+	return '' if $ranked->{'score'} < 0.40 || $ranked->{'margin'} < 0.05;
+	return 'A similar request that worked used the action "' . $ranked->{'action'}
 		. '"; prefer it when it fits.';
+}
+
+# The confident fast path: an action with a safe default that the ledger has
+# already proved for a similar question. Only a read runs this way, and only
+# when the score and the margin over the runner-up are both high. A question
+# with a write-intent word never takes it, so "add milk" is left to the model.
+my %GUIDE_FAST_PARAMS = (
+	money   => { mode => 'available' },
+	weather => { when => 'now' },
+	agenda  => { period => 'today' },
+	brief   => {},
+);
+my $GUIDE_FAST_SCORE = 0.75;
+my $GUIDE_FAST_MARGIN = 0.25;
+
+sub _guide_write_intent {
+	my ($text) = @_;
+	my %write = map { $_ => 1 } qw(
+		add create set delete remove pay send remind open play stop update undo buy sell confirm
+	);
+	my $flat = lc(defined $text ? "$text" : '');
+	$flat =~ s/[^a-z0-9\s]//g;
+	foreach my $word ( split /\s+/, $flat ) {
+		return 1 if $write{$word};
+		# a simple inflection: -s, -es, -ed, -d or -ing, with a dropped e
+		# ("removing") or a doubled consonant ("stopping")
+		foreach my $suffix (qw(ing ed es s)) {
+			next unless $word =~ /\Q$suffix\E$/;
+			my $base = substr($word, 0, length($word) - length($suffix));
+			return 1 if $write{$base} || $write{$base . 'e'};
+			return 1 if $base =~ s/(.)\1$/$1/ && $write{$base};
+			last;
+		}
+	}
+	return 0;
+}
+
+# Each defaulted read answers only the intent it was built for. A question
+# that names a different money figure, weather time or agenda period is left
+# to the model, so a coarse default can never answer the wrong question.
+my %GUIDE_FAST_INTENT = (
+	money => {
+		any  => [ qw(available cash balance) ],
+		none => [ qw(spend spending spent paid pay paying payment payments bill bills owe owed owes worth net runway biggest crypto coin coins holdings) ],
+	},
+	weather => {
+		any  => [ qw(now current currently) ],
+		none => [ qw(tomorrow yesterday tonight past forecast week weekend month year last next highlow) ],
+	},
+	agenda => {
+		any  => [ qw(today) ],
+		none => [ qw(tomorrow yesterday week weekend month year last next later) ],
+	},
+	brief => {},
+);
+
+# The params the default is safe for, or undef when the question does not ask
+# for it. money separates a balance question (mode=balance, the account closing
+# balances) from available cash (mode=available, the runway's available
+# figure); the other reads have one default each.
+sub _guide_fast_params {
+	my ($action, $text) = @_;
+	my $rule = $GUIDE_FAST_INTENT{$action};
+	return undef unless $rule;
+	return {} unless %{$rule};   # brief takes no arguments and asks for a digest
+	my $flat = lc(defined $text ? "$text" : '');
+	$flat =~ s/[^a-z0-9\s]//g;
+	my %has = map { $_ => 1 } split /\s+/, $flat;
+	foreach my $word ( @{ $rule->{'none'} || [] } ) {
+		return undef if $has{$word};
+	}
+	if ($action eq 'money') {
+		return { mode => 'balance' } if $has{'balance'};
+		return { mode => 'available' } if $has{'available'} || $has{'cash'};
+		return undef;
+	}
+	foreach my $word ( @{ $rule->{'any'} || [] } ) {
+		return { %{ $GUIDE_FAST_PARAMS{$action} } } if $has{$word};
+	}
+	return undef;
+}
+
+# { action, params, score, margin } when one defaultable read is confidently
+# the action that worked for this question and the question asks for that
+# read's default; undef otherwise. It never carries an earlier answer, an error
+# or action_args - only the action and the safe defaults the executor needs.
+sub guide_turn_action_fast {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $question = defined $opts->{'question'} ? "$opts->{'question'}" : '';
+	return undef unless length $question;
+	my $ranked = &_guide_turn_action_score($opts);
+	return undef unless $ranked;
+	my $action = $ranked->{'action'};
+	return undef unless exists $GUIDE_FAST_PARAMS{$action};
+	return undef if $ranked->{'score'} < $GUIDE_FAST_SCORE;
+	return undef if $ranked->{'margin'} < $GUIDE_FAST_MARGIN;
+	return undef if &_guide_write_intent($question);
+	my $params = &_guide_fast_params($action, $question);
+	return undef unless $params;
+	return {
+		action => $action,
+		params => $params,
+		score  => 0 + sprintf('%.3f', $ranked->{'score'}),
+		margin => 0 + sprintf('%.3f', $ranked->{'margin'}),
+	};
 }
 
 sub guide_rule_candidates {

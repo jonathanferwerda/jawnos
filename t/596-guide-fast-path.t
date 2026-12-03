@@ -1,0 +1,281 @@
+# tests-for: lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Manager/Part29.pm perl/help.pl
+# covers:    The confident learned fast path for the Guide. guide_turn_action_fast
+#           takes the action that won guide_turn_action_hint and returns it only
+#           when it is a defaultable read (money available, weather now, agenda
+#           today, brief), the score is at least 0.75 and the margin at least
+#           0.25, and the question has no write-intent word. It never carries an
+#           earlier answer, error or action_args. A thumbs-down, a failed/undone
+#           outcome, a low-confidence match or a non-whitelisted action is
+#           refused. The act controller answers a fast money question with the
+#           server-side speech and returns any other fast read to the browser,
+#           writing one surface act / path fast turn whose thumbs attach to it.
+
+use strict;
+use warnings;
+use utf8;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use Mojo::JSON qw(decode_json encode_json);
+use JawnOSTest;
+
+require './perl/help.pl';
+
+subs::preload($_) for qw(
+	guide_turn_open guide_turn_recent guide_turn_action_hint guide_turn_action_fast
+	update_database
+);
+subs::setting_setter({ app => '__president', setting => 'schema_version', value => 'guide-fast-path-test' });
+subs::update_database({});
+
+sub reset_turns { subs::db_query('delete from guide_turn') }
+sub add_turn {
+	my (%over) = @_;
+	return subs::guide_turn_open({
+		surface => 'act', path => 'model', timestamp => 1800000000000,
+		%over,
+	});
+}
+sub turn_by_uuid {
+	my ($uuid) = @_;
+	return subs::db_query('select * from guide_turn where uuid = ?', $uuid)->hashes->[0];
+}
+
+# ------------------------------------------------------------ the domain predicate
+reset_turns();
+add_turn(
+	question => 'money available',
+	answer => 'You hold 100.00 in the ledger.',
+	action => 'money', verdict => 1,
+);
+my $fast = subs::guide_turn_action_fast({ question => 'money available', topic => 'budget' });
+ok($fast, 'a successful money turn makes a money question fast');
+is($fast->{'action'}, 'money', 'the top action is money');
+is_deeply($fast->{'params'}, { mode => 'available' }, 'money carries the available default');
+cmp_ok($fast->{'score'}, '>=', 0.75, 'the score clears the fast threshold');
+cmp_ok($fast->{'margin'}, '>=', 0.25, 'the margin clears the fast threshold');
+is_deeply([ sort keys %{$fast} ], [ qw(action margin params score) ],
+	'the predicate carries only action, params, score and margin - never an answer');
+
+# Low confidence: one overlap in a long earlier question scores far below 0.75.
+reset_turns();
+add_turn(
+	question => 'how much money do i have available in my chequing account for the car repair',
+	action => 'money', verdict => 1,
+);
+is(subs::guide_turn_action_fast({ question => 'money' }), undef,
+	'a thin match is not confident enough');
+
+# A write-intent word cancels the fast path, inflections included.
+reset_turns();
+add_turn(question => 'money available', action => 'money', verdict => 1);
+ok(subs::guide_turn_action_fast({ question => 'money available' }),
+	'the same read question is fast on its own');
+is(subs::guide_turn_action_fast({ question => 'add money available' }), undef,
+	'a write-intent question is never fast-pathed');
+is(subs::guide_turn_action_fast({ question => 'adding money available' }), undef,
+	'an inflected write word also cancels it');
+
+# Only a defaultable read is eligible; a successful find still hints, not fast.
+reset_turns();
+add_turn(question => 'find my car keys', action => 'find', verdict => 1);
+is(subs::guide_turn_action_fast({ question => 'find my car keys' }), undef,
+	'a non-whitelisted action is not fast-pathed');
+like(subs::guide_turn_action_hint({ question => 'find my car keys' }), qr/find/,
+	'but the prompt hint still names it');
+
+# The other whitelisted reads carry their safe defaults.
+reset_turns();
+add_turn(question => 'weather now', action => 'weather', verdict => 1);
+is_deeply(subs::guide_turn_action_fast({ question => 'weather now' })->{'params'},
+	{ when => 'now' }, 'weather carries when now');
+
+reset_turns();
+add_turn(question => 'agenda today', action => 'agenda', verdict => 1);
+is_deeply(subs::guide_turn_action_fast({ question => 'agenda today' })->{'params'},
+	{ period => 'today' }, 'agenda carries today');
+
+reset_turns();
+add_turn(question => 'briefing', action => 'brief', verdict => 1);
+is_deeply(subs::guide_turn_action_fast({ question => 'briefing' })->{'params'},
+	{}, 'brief carries no arguments');
+
+# The default answers only its own intent: a different mode, time or period
+# falls through to the model instead of receiving the wrong coarse default.
+reset_turns();
+add_turn(question => 'money spend groceries', action => 'money', verdict => 1);
+is(subs::guide_turn_action_fast({ question => 'money spend groceries' }), undef,
+	'a spend question does not take the available default');
+
+reset_turns();
+add_turn(question => 'money paid last month', action => 'money', verdict => 1);
+is(subs::guide_turn_action_fast({ question => 'money paid last month' }), undef,
+	'a paid question does not take the available default');
+
+reset_turns();
+add_turn(question => 'money net worth', action => 'money', verdict => 1);
+is(subs::guide_turn_action_fast({ question => 'money net worth' }), undef,
+	'a net worth question does not take the available default');
+
+reset_turns();
+add_turn(question => 'weather tomorrow', action => 'weather', verdict => 1);
+is(subs::guide_turn_action_fast({ question => 'weather tomorrow' }), undef,
+	'a tomorrow question is not answered with weather now');
+
+reset_turns();
+add_turn(question => 'weather last year', action => 'weather', verdict => 1);
+is(subs::guide_turn_action_fast({ question => 'weather last year' }), undef,
+	'a past weather question is not answered with weather now');
+
+reset_turns();
+add_turn(question => 'agenda tomorrow', action => 'agenda', verdict => 1);
+is(subs::guide_turn_action_fast({ question => 'agenda tomorrow' }), undef,
+	'an agenda tomorrow question is not answered with today');
+
+# The accepted intents still take their defaults; money picks the mode from
+# the words, so a balance question never receives the available figure.
+reset_turns();
+add_turn(question => 'money balance', action => 'money', verdict => 1);
+is_deeply(subs::guide_turn_action_fast({ question => 'money balance' })->{'params'},
+	{ mode => 'balance' }, 'a balance question selects the closing balances');
+
+reset_turns();
+add_turn(question => "what's my balance", action => 'money', verdict => 1);
+is_deeply(subs::guide_turn_action_fast({ question => "what's my balance" })->{'params'},
+	{ mode => 'balance' }, '"what\'s my balance" selects the closing balances');
+
+reset_turns();
+add_turn(question => 'how much money is available', action => 'money', verdict => 1);
+is_deeply(subs::guide_turn_action_fast({ question => 'how much money is available' })->{'params'},
+	{ mode => 'available' }, 'available money selects the available figure');
+
+reset_turns();
+add_turn(question => 'how much cash do i have', action => 'money', verdict => 1);
+is_deeply(subs::guide_turn_action_fast({ question => 'how much cash do i have' })->{'params'},
+	{ mode => 'available' }, 'a cash question selects the available figure');
+
+reset_turns();
+add_turn(question => 'weather current', action => 'weather', verdict => 1);
+ok(subs::guide_turn_action_fast({ question => 'weather current' }),
+	'a current weather question takes the now default');
+
+# A bad verdict or a failed/undone outcome never teaches the fast path.
+reset_turns();
+add_turn(question => 'money available', action => 'money', verdict => 0);
+is(subs::guide_turn_action_fast({ question => 'money available' }), undef,
+	'a thumbs-down turn is ignored');
+
+reset_turns();
+add_turn(question => 'money available', action => 'money', verdict => 1, outcome => 'failed');
+is(subs::guide_turn_action_fast({ question => 'money available' }), undef,
+	'a failed outcome is ignored');
+
+reset_turns();
+add_turn(question => 'money available', action => 'money', verdict => 1, outcome => 'undone');
+is(subs::guide_turn_action_fast({ question => 'money available' }), undef,
+	'an undone outcome is ignored');
+
+reset_turns();
+add_turn(question => 'money available', action => 'money', verdict => 1, outcome => 'confirmed');
+ok(subs::guide_turn_action_fast({ question => 'money available' }),
+	'a confirmed outcome still teaches the fast path');
+
+# ------------------------------------------------------------ the act controller
+require(root() . '/lib/JawnOS/Controller/manager_help.pm');
+
+{
+	package GuideFastPathController;
+	sub new { my ($class, %args) = @_; return bless { %args, rendered => undef }, $class }
+	sub param { return $_[0]->{'param'}->{ $_[1] } }
+	sub render {
+		my ($self, %args) = @_;
+		$self->{'rendered'} = $args{'json'};
+		return 1;
+	}
+}
+
+sub act_controller {
+	my ($question) = @_;
+	return GuideFastPathController->new(param => {
+		model => 'test-model',
+		topic => '',
+		context => '{}',
+		page => '',
+		transcript => encode_json([ { role => 'user', content => $question } ]),
+	});
+}
+
+# money runs server-side: the speech is the answer and the turn is path fast.
+reset_turns();
+add_turn(question => 'money available', action => 'money', verdict => 1);
+my (@exec, $c);
+{
+	local *Manager::guide_verb_execute = sub {
+		my ($ctl, $action) = @_;
+		push @exec, { %{ $action || {} } };
+		return 'You have 42.00 available.';
+	};
+	$c = act_controller('money available');
+	Manager::action_34818($c);
+}
+my $r = $c->{'rendered'};
+is($r->{'action'}{'action'}, 'say', 'a fast money turn answers in words');
+is($r->{'action'}{'text'}, 'You have 42.00 available.', 'the speech is the answer');
+is($r->{'learned'}, 1, 'the reply is marked learned');
+ok($r->{'turn'}, 'the reply names its turn');
+is(scalar @exec, 1, 'the money executor runs once');
+is($exec[0]->{'action'}, 'money', 'the executor runs money');
+is($exec[0]->{'mode'}, 'available', 'with the available default');
+my $row = turn_by_uuid($r->{'turn'});
+is($row->{'surface'}, 'act', 'the fast turn is an act turn');
+is($row->{'path'}, 'fast', 'the fast turn names path fast');
+is($row->{'action'}, 'money', 'the fast turn records money');
+is($row->{'model'}, 'learned', 'the fast turn records the learned model');
+is($row->{'action_ok'}, '1', 'the read is recorded ok');
+is($row->{'answer'}, 'You have 42.00 available.', 'the answer is the speech');
+is($row->{'question'}, 'money available', 'the question is kept');
+is(decode_json($row->{'action_args'})->{'mode'}, 'available', 'the params ride as action_args');
+
+# A non-money read goes back to the browser and runs no server-side verb.
+reset_turns();
+add_turn(question => 'agenda today', action => 'agenda', verdict => 1);
+my $ran = 0;
+{
+	local *Manager::guide_verb_execute = sub { $ran++; return 'should not run' };
+	$c = act_controller('agenda today');
+	Manager::action_34818($c);
+}
+$r = $c->{'rendered'};
+is($r->{'action'}{'action'}, 'agenda', 'a fast agenda turn returns the action');
+is($r->{'action'}{'period'}, 'today', 'with today as its period');
+is($r->{'learned'}, 1, 'the agenda reply is marked learned');
+is($ran, 0, 'the browser-run read does not run server-side');
+$row = turn_by_uuid($r->{'turn'});
+is($row->{'path'}, 'fast', 'the agenda turn is path fast');
+is($row->{'action'}, 'agenda', 'the agenda turn records its action');
+is($row->{'answer'}, '', 'a browser-run read has no server answer yet');
+is(decode_json($row->{'action_args'})->{'period'}, 'today', 'the period rides as action_args');
+
+# A learned read answers without a model selected: the fast branch runs before
+# the model guard, which only the model path reaches.
+reset_turns();
+add_turn(question => 'money available', action => 'money', verdict => 1);
+{
+	local *Manager::guide_verb_execute = sub { return 'No model needed.' };
+	$c = GuideFastPathController->new(param => {
+		model => '',
+		topic => '',
+		context => '{}',
+		page => '',
+		transcript => encode_json([ { role => 'user', content => 'money available' } ]),
+	});
+	Manager::action_34818($c);
+}
+$r = $c->{'rendered'};
+is($r->{'action'}{'action'}, 'say', 'a learned read answers with no model selected');
+is($r->{'learned'}, 1, 'and is still marked learned');
+is(turn_by_uuid($r->{'turn'})->{'path'}, 'fast', 'and writes a path fast turn');
+
+done_testing();
