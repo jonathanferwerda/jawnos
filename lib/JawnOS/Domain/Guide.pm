@@ -707,6 +707,95 @@ sub guide_rules_write {
 	return 1;
 }
 
+# The stable name of a rule's trigger words: trimmed, lowercased, deduplicated
+# and sorted, so "Music, play" and "play music" are the same rule. It is the
+# key the ledger uses to decide that a suggestion has already been accepted or
+# dismissed.
+sub guide_rule_signature {
+	my ($match) = @_;
+	my @match;
+	if (ref $match eq 'ARRAY') {
+		@match = @{$match};
+	}
+	elsif (defined $match && length "$match") {
+		(my $s = "$match") =~ s/^\s+|\s+$//g;
+		@match = split /[,\s]+/, $s;
+	}
+	my (%seen, @words);
+	foreach my $w ( @match ) {
+		next unless defined $w;
+		$w = "$w";
+		$w =~ s/^\s+|\s+$//g;
+		next unless length $w;
+		$w = lc substr($w, 0, 60);
+		next if $seen{$w}++;
+		push @words, $w;
+	}
+	return join('|', sort @words);
+}
+
+# The suggestions a person has turned down. An array of normalized match
+# signatures under __president/guide_rule_dismissed, read whole and capped, so a
+# candidate that was dismissed stops appearing on the next fetch.
+sub guide_rule_dismissed_read {
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'guide_rule_dismissed', device => 'all' }) } || '';
+	my $rows = eval { decode_json($raw) } || [];
+	$rows = [] unless ref $rows eq 'ARRAY';
+	my (%seen, @out);
+	foreach my $s ( @{$rows} ) {
+		next unless defined $s && length "$s";
+		$s = "$s";
+		$s =~ s/^\s+|\s+$//g;
+		next unless length $s;
+		$s = substr($s, 0, 400);
+		next if $seen{$s}++;
+		push @out, $s;
+	}
+	@out = sort @out;
+	@out = @out[ @out - 200 .. $#out ] if @out > 200;
+	return \@out;
+}
+
+sub guide_rule_dismissed_write {
+	my ($rows) = @_;
+	return 0 unless ref $rows eq 'ARRAY';
+	my (%seen, @out);
+	foreach my $s ( @{$rows} ) {
+		next unless defined $s && length "$s";
+		$s = "$s";
+		$s =~ s/^\s+|\s+$//g;
+		next unless length $s;
+		$s = substr($s, 0, 400);
+		next if $seen{$s}++;
+		push @out, $s;
+	}
+	@out = sort @out;
+	@out = @out[ @out - 200 .. $#out ] if @out > 200;
+	&subs::setting_setter({ app => '__president', setting => 'guide_rule_dismissed', device => 'all', value => encode_json(\@out) });
+	return 1;
+}
+
+# Turn down one suggestion. `what` is the candidate's signature (`a|b|c`), its
+# match array, or a comma/space list of words. The signature is what is kept.
+sub guide_rule_dismiss {
+	my ($what) = @_;
+	my $sig;
+	if (ref $what eq 'ARRAY') {
+		$sig = &guide_rule_signature($what);
+	}
+	elsif (defined $what && length "$what") {
+		(my $s = "$what") =~ s/^\s+|\s+$//g;
+		my @parts = split /\|/, $s;
+		$sig = @parts > 1 ? &guide_rule_signature(\@parts) : &guide_rule_signature($s);
+	}
+	return { ok => 0, text => 'Tell me which suggestion to dismiss.' } unless defined $sig && length $sig;
+	my $rows = &guide_rule_dismissed_read();
+	my %seen = map { $_ => 1 } @{$rows};
+	push @{$rows}, $sig unless $seen{$sig}++;
+	&guide_rule_dismissed_write($rows);
+	return { ok => 1, text => 'Dismissed.' };
+}
+
 # Remember one rule. `match` is the words that call it up (an array or a
 # comma-separated string); `rule` is one short sentence. A rule with the same
 # set of trigger words replaces the old one, so saying it twice does not stack.
@@ -737,8 +826,8 @@ sub guide_rule_remember {
 	$note =~ s/\s+/ /g;
 	$note =~ s/^\s+|\s+$//g;
 	my $rows = &guide_rules_read();
-	my $sig = join('|', map { lc } sort @match);
-	my @keep = grep { join('|', map { lc } sort @{ $_->{'match'} }) ne $sig } @{ $rows };
+	my $sig = &guide_rule_signature(\@match);
+	my @keep = grep { &guide_rule_signature($_->{'match'}) ne $sig } @{ $rows };
 	my $entry = { match => \@match, rule => $r };
 	$entry->{'app'} = substr($scope_app, 0, 120) if length $scope_app;
 	$entry->{'when'} = substr($note, 0, 120) if length $note;
@@ -1101,16 +1190,24 @@ sub guide_rule_candidates {
 		elsif ($bad) { $g->{'bad'}++ }
 	}
 	my @cand;
+	my %settled = map { $_ => 1 } @{ &guide_rule_dismissed_read() };
+	foreach my $r ( @{ &guide_rules_read() } ) {
+		my $sig = &guide_rule_signature($r->{'match'});
+		$settled{$sig} = 1 if length $sig;
+	}
 	foreach my $key ( @order ) {
 		my $g = $groups{$key};
 		my ($good, $bad) = ($g->{'good'}, $g->{'bad'});
 		next unless $good >= 2 || $bad >= 2;
+		my $sig = &guide_rule_signature($g->{'words'});
+		next if $settled{$sig};
 		my $what = join(' ', @{ $g->{'words'} });
 		my $rule = ($good >= 2 && ($good >= $bad))
 			? "when they ask about $what, answer with the steps that worked"
 			: "when they ask about $what, avoid the answer that failed";
 		push @cand, {
 			match => [ @{ $g->{'words'} } ],
+			signature => $sig,
 			rule => $rule,
 			app => $g->{'topic'},
 			good => $good,

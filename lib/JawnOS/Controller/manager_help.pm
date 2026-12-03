@@ -1247,5 +1247,59 @@ sub action_37716 {
 	});
 }
 
+# The words a candidate is called up by: a JSON array from the window (which
+# sends candidate.match back unchanged), or a comma/space list from a spoken or
+# hand-written caller. Empty when the parameter carries nothing usable.
+sub _help_lesson_match {
+	my ($raw) = @_;
+	return () unless defined $raw && length "$raw";
+	$raw = "$raw";
+	if ($raw =~ /^\s*\[/) {
+		my $decoded = eval { decode_json($raw) };
+		return () unless ref $decoded eq 'ARRAY';
+		return @{$decoded};
+	}
+	return grep { length } map { my $w = defined $_ ? "$_" : ''; $w =~ s/^\s+|\s+$//g; $w } split /[,\s]+/, $raw;
+}
+
+# Accept one learned rule from the Help window. The window sends the candidate's
+# own match (a JSON array), the rule as edited in the row, and the candidate's
+# app (if any). guide_rule_remember does the validation and the write; this only
+# shapes the answer the row needs.
+# POST /manager/help/lesson/accept
+sub action_37717 {
+	my $c = shift;
+	my @match = _help_lesson_match($c->param('match'));
+	my $rule = defined $c->param('rule') ? "" . $c->param('rule') : '';
+	$rule =~ s/\s+/ /g;
+	$rule =~ s/^\s+|\s+$//g;
+	return $c->render(json => { ok => 0, error => 'Tell me the words that should call up the rule.' })
+		unless @match;
+	return $c->render(json => { ok => 0, error => 'Tell me the rule in one short sentence.' })
+		unless length $rule;
+	$rule = substr($rule, 0, 300);
+	my $app = defined $c->param('app') ? "" . $c->param('app') : '';
+	my $when = defined $c->param('when') ? "" . $c->param('when') : '';
+	my $r = &subs::guide_rule_remember(\@match, $rule, $app, $when);
+	return $c->render(json => { ok => 0, error => ($r->{'text'} || 'I could not remember that.') })
+		unless $r->{'ok'};
+	$c->render(json => { ok => 1, rule => $rule, text => ($r->{'text'} || '') });
+}
+
+# Dismiss one candidate so it stops appearing. The window sends the candidate's
+# `signature`; a caller with only the words may send them as `match`. The domain
+# helper normalizes either shape and keeps the signature in the synced setting.
+# POST /manager/help/lesson/dismiss
+sub action_37718 {
+	my $c = shift;
+	my $sig = defined $c->param('signature') ? "" . $c->param('signature') : '';
+	my @match = _help_lesson_match($c->param('match'));
+	my $what = length $sig ? $sig : \@match;
+	my $r = &subs::guide_rule_dismiss($what);
+	return $c->render(json => { ok => 0, error => ($r->{'text'} || 'I could not dismiss that.') })
+		unless $r->{'ok'};
+	$c->render(json => { ok => 1 });
+}
+
 1;
 

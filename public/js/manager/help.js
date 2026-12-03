@@ -3,6 +3,7 @@
      01_music_speech.js - play music, chat ingest, ask and the speech recorder
      02_converse_coding_wiring.js - echo check, conversation mode, coding agent and wiring
      03_pending.js - the held-write card: list, confirm and cancel
+     04_lessons.js - what I have learned: accept or dismiss a rule candidate
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 // The Help app. A window that explains JawnOS in plain language, and a Guide
@@ -118,6 +119,7 @@ function helpShowChat(on) {
 	var win = $('.wind[app="help"]');
 	win.find('.help_shell').toggle(!on);
 	win.find('.help_chat_log').toggle(!!on);
+	win.find('.help_lessons_panel').hide();
 	win.find('#help_topics_back').toggle(!!on);
 	win.find('#help_ask').text(on ? 'Send' : 'Guide me');
 }
