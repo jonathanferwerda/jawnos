@@ -923,13 +923,6 @@ sub route_report {
 		connection  => 'active',
 		status      => 'connected',
 	);
-	# The transport this report arrived on is an observation, not the peer's
-	# address. Move `ip` only through the stable policy: the stored address must
-	# fail several probes before a candidate replaces it.
-	my $stable = &subs::peer_stable_ip($subject_row, { seen => $ip, probe => \&subs::peer_address_answers });
-	my $stable_ip = length $stable->{'ip'} ? $stable->{'ip'} : ($subject_row->{'ip'} // '');
-	$update{'ip'} = $stable_ip
-		if $stable->{'changed'} && length $stable_ip && $stable_ip ne ($subject_row->{'ip'} // '');
 	$update{'port'} = $port if defined $port && length $port;
 	$update{'ws_port'} = $ws_port if defined $ws_port && length $ws_port;
 	$update{'hostname'} = $source->{'hostname'} if defined $source->{'hostname'} && length $source->{'hostname'};
@@ -941,48 +934,85 @@ sub route_report {
 		$update{'network'} = encode_json(_merge_network($subject_row->{'network'}, $network));
 	}
 
-	# The cloud's advertised name is what peers reach it by even when a beacon
-	# arrives over a LAN-looking source. Keep it; only fill in a missing manager.
-	# The same caution applies to a peer's domain or tunnel manager: only a raw
-	# ip-literal manager is rewritten, because a name follows the machine and a
-	# hub tunnel belongs to the hub (this is lan_presence_accept's rule too).
-	# A rewrite follows a real move of the stable address, not an observation.
-	if (defined $stable_ip && length $stable_ip && defined $port && length $port) {
-		my $existing = $subject_row->{'manager'} // '';
-		my ($host) = $existing =~ m{^https?://([^/:]+)};
-		my $host_is_ip = (defined $host && $host =~ /^\d{1,3}(?:\.\d{1,3}){3}$/);
-		if (!length $existing) {
-			$update{'manager'} = 'https://' . $stable_ip . ':' . $port;
-		}
-		elsif ($stable->{'changed'}
-			&& ($subject_row->{'device'} // '') ne 'server'
-			&& $host_is_ip && $host !~ /^127\./) {
-			$update{'manager'} = 'https://' . $stable_ip . ':' . $port;
-		}
-	}
-
+	# The stable-address policy and the manager rewrite are network work (a probe
+	# can spend seconds on a candidate), so they run in the child below. The
+	# facts above are local and land before the reply.
 	eval { &subs::db_update('remote_machines', \%update, { signatorial => $subject_sig }) };
 
 	my $generation = _generation(0);
 	my $directory = directory_records();
-
-	if (_is_server_here()) {
-		$generation = _generation(1);
-		eval { &push($directory) };
-	}
-	else {
-		eval { _forward_report($notice, $reason) } if ref $notice eq 'HASH' && %{$notice};
-		$generation = _generation(0);
-	}
+	my $is_server = _is_server_here();
+	$generation = _generation(1) if $is_server;
 
 	&subs::log_writer('address directory: report from ' . $caller_sig . ' about ' . $subject_sig
 		. ((ref $notice eq 'HASH' && %{$notice}) ? ' (relayed)' : ''));
 
-	return $c->render(json => {
+	my $rendered = $c->render(json => {
 		ok         => 1,
 		generation => $generation,
 		directory  => $directory,
 	});
+
+	# The stable-address probe and the house fan-out are network work: the probe
+	# can spend seconds on a candidate, and push tries up to eight peers at 1s
+	# connect / 2s inactivity. This route is posted by every window and boot, so
+	# doing it inline held the request worker for 10-30 seconds and every other
+	# click queued behind it (2026-12-03). The reply above already carries the
+	# merged directory, so the caller waits for nothing; the child refreshes the
+	# rest of the house and settles `ip` through the same stable policy.
+	# Reports for one subject in the same few seconds share one fan-out.
+	unless (_recently('address_report', 'fanout', $subject_sig, 3)) {
+		_stamp('address_report', 'fanout', $subject_sig, 3);
+		my %job = (
+			subject_sig => $subject_sig,
+			subject     => { %{ $subject_row || {} } },
+			seen        => $ip,
+			port        => $port,
+			notice      => (ref $notice eq 'HASH' ? { %{$notice} } : undef),
+			reason      => $reason,
+			directory   => $directory,
+			is_server   => $is_server,
+		);
+		&subs::subprocessor(sub {
+			my $row = $job{'subject'};
+			my $stable = &subs::peer_stable_ip($row, {
+				seen  => $job{'seen'},
+				probe => \&subs::peer_address_answers,
+			});
+			my $stable_ip = length $stable->{'ip'} ? $stable->{'ip'} : ($row->{'ip'} // '');
+			my %fix;
+			$fix{'ip'} = $stable_ip
+				if $stable->{'changed'} && length $stable_ip && $stable_ip ne ($row->{'ip'} // '');
+			my $port = $job{'port'};
+			# The cloud's advertised name is what peers reach it by even when a
+			# beacon arrives over a LAN-looking source. Keep it; only fill in a
+			# missing manager. A name follows the machine and a hub tunnel belongs
+			# to the hub, so only a raw ip-literal manager is rewritten.
+			if (defined $stable_ip && length $stable_ip && defined $port && length $port) {
+				my $existing = $row->{'manager'} // '';
+				my ($host) = $existing =~ m{^https?://([^/:]+)};
+				my $host_is_ip = (defined $host && $host =~ /^\d{1,3}(?:\.\d{1,3}){3}$/);
+				if (!length $existing) {
+					$fix{'manager'} = 'https://' . $stable_ip . ':' . $port;
+				}
+				elsif ($stable->{'changed'}
+					&& ($row->{'device'} // '') ne 'server'
+					&& $host_is_ip && $host !~ /^127\./) {
+					$fix{'manager'} = 'https://' . $stable_ip . ':' . $port;
+				}
+			}
+			eval { &subs::db_update('remote_machines', \%fix, { signatorial => $job{'subject_sig'} }) }
+				if %fix;
+			if ($job{'is_server'}) {
+				eval { &push($job{'directory'}) };
+			}
+			elsif (ref $job{'notice'} eq 'HASH' && %{$job{'notice'}}) {
+				eval { _forward_report($job{'notice'}, $job{'reason'}) };
+			}
+		}, { name => 'address report fan-out', fork => 1 });
+	}
+
+	return $rendered;
 }
 
 # POST /manager/address_directory
