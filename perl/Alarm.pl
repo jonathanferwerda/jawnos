@@ -800,6 +800,13 @@ if ($ENV{PURPOSE} eq "alarm") {
 		eval { &market_cart_watcher(); };
 		$log->error('market cart watcher: ' . $@) if $@;
 	});
+	# The phone's notification shade is the bank's own record of a payment, and a
+	# notice the person swipes away is gone. Read it while it is still there; the
+	# watcher books a matching payment through the same path Payables uses.
+	Mojo::IOLoop->recurring(60 => sub {
+		eval { &Manager::notification_watcher(); };
+		$log->error('notification watcher: ' . $@) if $@;
+	});
 
 	app->start;
 

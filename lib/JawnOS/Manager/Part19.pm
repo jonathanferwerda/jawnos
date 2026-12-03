@@ -209,10 +209,33 @@ sub payable_schedule_run {
 # been paid. Match it, suggest the app the house has used for that merchant, and
 # offer one OK. The bill's uuid is derived from the notification's own key, so a
 # notification stored twice (the phone and the mirror) is still one bill.
+# The bridge names the package outright; a termux-shaped key carries it between
+# the first two bars. Both must land on the same account name, or a notification
+# the app delivered is never attributed to the bank it came from.
+sub notification_bridge_key {
+	my $n = shift || {};
+	my $key = $n->{'key'};
+	return $key if defined $key && length $key;
+	my $package = $n->{'package'} || '';
+	my $id = defined $n->{'id'} ? $n->{'id'} : '';
+	my $tag = defined $n->{'tag'} ? $n->{'tag'} : '';
+	my $when = defined $n->{'when'} ? $n->{'when'} : '';
+	return undef unless length $package || length $id;
+	# the shape termux-notification-list used, plus the posting time: Android
+	# reuses a notification id, and a new notice under the same id must not be
+	# mistaken for the old one
+	my @parts = ('0', $package, $id, $tag);
+	push @parts, $when if length $when;
+	return join '|', @parts;
+}
+
 sub notification_account {
 	my $n = shift;
-	my $key = $n->{'key'} || '';
-	my ($package) = $key =~ /\|([A-Za-z0-9_.]+)\|/;
+	my $package = $n->{'package'} || '';
+	unless (length $package) {
+		my $key = $n->{'key'} || '';
+		($package) = $key =~ /\|([A-Za-z0-9_.]+)\|/;
+	}
 	my %known = ( 'ca.koho' => 'koho', 'com.koho' => 'koho' );
 	my $account = $known{lc($package || '')};
 	if (!$account && ($n->{'message'} || '') =~ /spendable/i) { $account = 'koho'; }

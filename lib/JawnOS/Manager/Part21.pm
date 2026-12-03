@@ -381,6 +381,7 @@ sub notification_grabber($data) {
 	my ($db,$database,$sql) = &subs::database_grabber();
 	my $q = &subs::db_query('select * from notifications order by timestamp DESC LIMIT 100');
 	my $more_notifications = $q->hashes;
+	my ($fresh_count,$booked) = (0,0);
 	if ($device eq 'mobile') {
 		# The listener answers only after the person grants notification access;
 		# without the grant there is nothing to read, so the list stays empty.
@@ -390,25 +391,38 @@ sub notification_grabber($data) {
 			: [];
 		my @fresh;
 		foreach my $n ( @{$notifications} ) {
-			if ($n->{'title'} && !grep { $_->{'id'} eq $n->{'id'} } @{$more_notifications}) {
-				my $ts = &subs::ago_calc($n->{'when'},$timestamp);
-				&subs::db_insert('notifications', {
-					id => $n->{'id'},
-					app => &subs::unformat_name($n->{'title'}),
-					timestamp => $ts,
-					tag => $n->{'tag'},
-					message => $n->{'content'},
-					title => $n->{'title'},
-					key => $n->{'key'},
-					image => "/images/make believe/face.png",
-					uuid => &subs::random_string_creator(20)
-				});
-				push @fresh, { key => $n->{'key'}, message => $n->{'content'}, title => $n->{'title'}, timestamp => $ts };
-			}
+			next unless $n->{'title'};
+			# The app bridge returns the package, not a termux key. Synthesize the
+			# key once, before the row is stored, so attribution, the bill's uuid and
+			# the "already booked" check all see the same bank.
+			my $key = &notification_bridge_key($n);
+			my $seen = (defined $key && length $key)
+				? grep { (($_->{'key'} || '') eq $key) } @{$more_notifications}
+				: grep { defined $n->{'id'} && defined $_->{'id'} && $_->{'id'} eq $n->{'id'} } @{$more_notifications};
+			next if $seen;
+			my $ts = &subs::ago_calc($n->{'when'},$timestamp);
+			&subs::db_insert('notifications', {
+				id => $n->{'id'},
+				app => &subs::unformat_name($n->{'title'}),
+				timestamp => $ts,
+				tag => $n->{'tag'},
+				message => $n->{'content'},
+				title => $n->{'title'},
+				key => $key,
+				image => "/images/make believe/face.png",
+				uuid => &subs::random_string_creator(20)
+			});
+			push @fresh, { key => $key, message => $n->{'content'}, title => $n->{'title'}, timestamp => $ts };
+			$fresh_count++;
 		}
 		# a payment the phone has announced is booked as it lands, not when a
 		# screen is opened later
-		&notification_payable_autobook(\@fresh) if scalar @fresh;
+		$booked = &notification_payable_autobook(\@fresh) if scalar @fresh;
+	}
+	# The Alarm watcher only wants the ingestion and the booking; skip the list
+	# markup and the second query it would never read.
+	if ($data->{'ingest'}) {
+		return { fresh => $fresh_count, booked => $booked };
 	}
 
 	$q = &subs::db_query('select * from notifications order by timestamp DESC');
@@ -443,7 +457,19 @@ sub notification_grabber($data) {
 		);
 	}
 	$notifications->{'list'} = $more_notifications;
+	$notifications->{'fresh'} = $fresh_count;
+	$notifications->{'booked'} = $booked;
 	return $notifications;
+}
+
+# The phone's notification shade is the bank's own record of a payment. A notice
+# the person swipes away is gone, so a lazy read at the next screen open is not
+# enough: the Alarm server asks once a minute while this machine is the phone.
+sub notification_watcher {
+	return 0 unless ($device || '') eq 'mobile';
+	my $result = &notification_grabber({ ingest => 1 });
+	return 0 unless ref $result eq 'HASH';
+	return ($result->{'fresh'} || 0) + 0;
 }
 
 sub travel_speed_calculator($data) {

@@ -32,6 +32,7 @@ use Data::Dumper;
 use Mojo::Util qw/md5_sum html_unescape xml_escape term_escape quote unquote secure_compare url_escape url_unescape network_contains punycode_decode punycode_encode b64_decode b64_encode/;
 use File::Find;
 use File::Slurp;
+use File::Temp qw(tempdir);
 use File::Type;
 use File::Copy;
 use POSIX ();
@@ -321,6 +322,176 @@ sub bank_statement_parse {
 	return &bank_statement_parse_qif($text,$date_order) if $ext eq 'qif' || $text =~ /^!Type:/im;
 	return &bank_statement_parse_ofx($text,$date_order) if $ext eq 'ofx' || $ext eq 'qfx' || $ext eq 'qbo' || $text =~ /<OFX>/i;
 	return &bank_statement_parse_csv($text,$date_order);
+}
+
+# --- A screen recording of the bank's own activity list ---------------------
+# A recording is not a statement file: there is no text to parse. Its frames
+# are read by the Vision model into the same dated, signed lines a CSV import
+# produces, so matching, review and apply below are the ordinary reconcile.
+# A recording is sampled, not watched frame by frame: the list scrolls and each
+# frame still holds several rows, so overlapping samples keep the rows whole.
+sub bank_video_extension {
+	my $filename = shift || '';
+	my $ext = lc $filename;
+	$ext =~ s/.*\.//;
+	return $ext =~ /^(?:mp4|m4v|mov|webm|mkv|avi|3gp|3g2|ts)$/ ? $ext : '';
+}
+
+# Two frames a second is enough for a list that scrolls a few rows a second.
+# A longer recording is sampled more thinly rather than read as thousands of
+# images; the cap bounds the model calls, not the length of the video.
+sub bank_video_frame_plan {
+	my ($duration,$limit) = @_;
+	$limit = 60 unless defined $limit && $limit > 0;
+	$duration =~ s/^\s+|\s+$//g if defined $duration;
+	my $seconds = (defined $duration && $duration =~ /^[0-9]+(?:\.[0-9]+)?$/) ? $duration + 0 : 0;
+	my $fps = 2;
+	$fps = $limit / $seconds if $seconds > 0 && $seconds * $fps > $limit;
+	$fps = 0.1 if $fps < 0.1;
+	my $expect = $seconds > 0 ? int($seconds * $fps) + 1 : 0;
+	$expect = $limit if $expect > $limit;
+	return { fps => $fps, expect => $expect };
+}
+
+# The frames of one recording, in order. A held screen repeats exactly, so the
+# same bytes are sent once; the temp directory removes itself when the child
+# exits, and the recording is never kept beside the ledger.
+sub bank_video_frame_files {
+	my ($video,$directory) = @_;
+	my $quoted = &subs::shell_quote($video);
+	my $duration = `ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 $quoted 2>/dev/null`;
+	my $plan = &bank_video_frame_plan($duration, 60);
+	my $fps = sprintf('%.4f', $plan->{'fps'});
+	my $out = $directory . '/frame_%04d.jpg';
+	# A list frame is read for text, not for a poster: 720 px is legible and
+	# keeps a minute of sampling inside one call's image budget.
+	system('ffmpeg','-nostdin','-loglevel','error','-i',$video,
+		'-vf',"fps=$fps,scale=720:-2",'-q:v','4',$out);
+	return [] unless $? == 0;
+	my @files = sort glob($directory . '/frame_*.jpg');
+	my %seen;
+	@files = grep {
+		my $bytes = read_file($_);
+		defined $bytes && !$seen{ &subs::md5_sum($bytes) }++;
+	} @files;
+	return \@files;
+}
+
+sub bank_video_prompt {
+	return 'These images are frames of ONE screen recording of a bank account\'s activity list, in time order. Each frame is a different scroll position of the same list. Return every distinct transaction visible in these frames exactly once. '
+		. 'The row carries the merchant, the time and category under it, and the amount at the right. A date heading above a group of rows applies to every row below it until the next heading; carry it down. '
+		. 'Money out is printed in black and is negative; money in is green, usually with a plus sign, and is positive; a refund is money in; "Pay Later" is still money out. '
+		. 'Set direction to "out" or "in" for every row, and make amount agree with it. '
+		. 'Copy the merchant exactly as printed, without the amount, time or category. Do not invent a row, a date or an amount. Leave out a row whose amount you cannot read. '
+		. 'Return ONLY JSON, no prose: {"lines":[{"date":"YYYY-MM-DD","description":"the merchant as printed","direction":"out or in","amount":-12.34,"category":"the small category line, or empty","time":"the printed time such as 8:11 am, or empty"}],"balance":the account balance if one is printed, else null}.';
+}
+
+# The model's rows, normalised to the line shape bank_reconcile_match reads.
+# The same purchase sits in two overlapping frames, so the date, the amount,
+# the merchant and (when printed) the time are what make it one row. A row with
+# no readable date is left out rather than guessed; the caller says how many.
+sub bank_video_lines_from_model {
+	my ($out) = @_;
+	my @lines;
+	my %seen;
+	my $undated = 0;
+	my $rows = (ref $out eq 'HASH' && ref $out->{'lines'} eq 'ARRAY') ? $out->{'lines'} : [];
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $date = $row->{'date'} || '';
+		my $ts = &bank_date_ms($date, 'mdy');
+		unless (defined $ts) { $undated++; next; }
+		my $raw = $row->{'amount'};
+		my $amount = &bank_amount_value($raw);
+		next unless defined $amount && $amount != 0;
+		my $direction = lc($row->{'direction'} || '');
+		if ($direction eq 'out' || $direction eq 'expense' || $direction eq 'debit') { $amount = -abs($amount); }
+		elsif ($direction eq 'in' || $direction eq 'income' || $direction eq 'credit') { $amount = abs($amount); }
+		elsif (defined $raw && $raw =~ /^\s*\+/) { $amount = abs($amount); }
+		my $description = $row->{'description'} || $row->{'merchant'} || '';
+		$description =~ s/^\s+|\s+$//g;
+		next unless length $description;
+		my $time = $row->{'time'} || '';
+		$time =~ s/^\s+|\s+$//g;
+		my $category = $row->{'category'} || '';
+		$category =~ s/^\s+|\s+$//g;
+		my $merchant_key = lc $description;
+		$merchant_key =~ s/[^a-z0-9]+/ /g;
+		$merchant_key =~ s/^\s+|\s+$//g;
+		my $time_key = lc $time;
+		$time_key =~ s/\s+//g;
+		my $key = join '|', $date, sprintf('%.2f',$amount), $merchant_key, $time_key;
+		next if $seen{$key}++;
+		push @lines, {
+			timestamp => $ts, amount => $amount, description => $description,
+			category => $category, time => $time
+		};
+	}
+	@lines = sort { $a->{'timestamp'} <=> $b->{'timestamp'} || $a->{'time'} cmp $b->{'time'} } @lines;
+	return (\@lines, $undated);
+}
+
+# Read one recording into statement lines. The model call is the slow part and
+# the caller runs this in a child (render_in_subprocess), so the worker stays
+# free while the frames are read. A batch repeats the previous batch's last
+# frame so a date heading is not lost at the boundary.
+sub bank_video_read {
+	my ($bytes,$filename) = @_;
+	my $ext = &bank_video_extension($filename) || 'mp4';
+	return (undef, undef, 'That file is not a video this machine can read.', undef) unless length $ext;
+	my $model = &subs::setting_grabber({ app => 'mail', setting => 'visual_assistant' }) || &subs::setting_grabber({ app => '__president', setting => 'visual_assistant' });
+	return (undef, undef, 'No vision model is set (Configure, Plat, Vision).', undef) unless $model;
+	my $ffmpeg = `command -v ffmpeg 2>/dev/null`;
+	return (undef, undef, 'This machine cannot read video: ffmpeg is missing.', undef) unless $ffmpeg =~ /\S/;
+	my $ffprobe = `command -v ffprobe 2>/dev/null`;
+	return (undef, undef, 'This machine cannot read video: ffprobe is missing.', undef) unless $ffprobe =~ /\S/;
+	if (defined $bytes && length($bytes) > 300 * 1024 * 1024) {
+		return (undef, undef, 'That recording is larger than 300 MB. Keep it to the activity list.', undef);
+	}
+	my $dir = tempdir('jawnos_reconcile_XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	my $video = $dir . '/recording.' . $ext;
+	write_file($video, $bytes);
+	my $files = &bank_video_frame_files($video,$dir);
+	unless ($files && scalar @{$files}) {
+		return (undef, undef, 'No frames could be read from the recording.', undef);
+	}
+	my $ask = &bank_video_prompt();
+	my $thinking = &subs::ai_role_thinking_effective('visual_assistant');
+	my (@rows, $balance, $error);
+	my $batch = 8;
+	for (my $i = 0; $i < scalar @{$files}; $i += $batch) {
+		my $last = $i + $batch - 1;
+		$last = $#{$files} if $last > $#{$files};
+		my @slice = @{$files}[$i .. $last];
+		unshift @slice, $files->[$i - 1] if $i > 0;
+		my @images = map { encode_base64(read_file($_), '') } grep { -e $_ } @slice;
+		next unless scalar @images;
+		my ($text,$err) = &subs::ai_chat_role('visual_assistant', [
+			{ role => 'system', content => 'You read a bank activity list from screen frames and answer with strict JSON only, no prose.' },
+			{ role => 'user', content => $ask, images => \@images },
+		], $thinking);
+		unless (defined $text && length $text) {
+			$error = $err || 'the vision model returned nothing';
+			next;
+		}
+		my ($json) = $text =~ /(\{.*\})/s;
+		my $out = eval { decode_json $json } || {};
+		next unless ref $out eq 'HASH';
+		push @rows, @{$out->{'lines'}} if ref $out->{'lines'} eq 'ARRAY';
+		$balance = &bank_amount_value($out->{'balance'}) if !defined $balance && defined $out->{'balance'};
+	}
+	unless (scalar @rows) {
+		return (undef, undef, $error || 'The vision model read no transactions from the recording.', undef);
+	}
+	my ($lines,$undated) = &bank_video_lines_from_model({ lines => \@rows });
+	unless ($lines && scalar @{$lines}) {
+		return (undef, undef, 'The recording had rows, but none carried a readable date and amount.', undef);
+	}
+	my $statement_end;
+	foreach my $l ( @{$lines} ) {
+		$statement_end = $l->{'timestamp'} if !defined $statement_end || $l->{'timestamp'} > $statement_end;
+	}
+	return ($lines, $balance, ($undated ? "$undated row(s) had no readable date and were left out." : undef), $statement_end);
 }
 
 # The money the ledger already holds for the account at the statement's end:

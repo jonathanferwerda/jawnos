@@ -577,7 +577,7 @@
 		</table>
 	<% } elsif ($display eq 'reconcile') { %>
 		<div id="budget_reconcile">
-			<h3><%= &subs::ui('Import a bank statement') %></h3>
+			<h3><%= &subs::ui('Import a bank statement or a screen recording') %></h3>
 			<span>
 				<select id="budget_reconcile_account" hint="<%= &subs::ui('Account') %>">
 					<% foreach my $ac ( grep { $_->{'app'} ne 'all' && $_->{'app'} ne 'gallery' } @{$all_accounts} ) { %>
@@ -588,9 +588,10 @@
 					<option value="mdy"><%= &subs::ui('Month / Day / Year') %></option>
 					<option value="dmy"><%= &subs::ui('Day / Month / Year') %></option>
 				</select>
-				<input type="file" id="budget_reconcile_file" accept=".csv,.qif,.ofx,.txt">
+				<input type="file" id="budget_reconcile_file" accept=".csv,.qif,.ofx,.txt,.mp4,.m4v,.mov,.webm,.mkv">
 				<button id="budget_reconcile_import"><%= &subs::ui('Import') %></button>
 			</span>
+			<div style="opacity:.7;margin-top:4px;max-width:75%;"><%= &subs::ui('A statement is a CSV, QIF or OFX file. A screen recording of the bank\'s own Spend Activity list is read by the Vision model; keep the recording to that list. A long recording is sampled.') %></div>
 			<div id="budget_reconcile_message"></div>
 			<div id="budget_reconcile_area"></div>
 		</div>

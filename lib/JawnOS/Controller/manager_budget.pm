@@ -654,6 +654,9 @@ sub action_22048 {
 }
 
 # POST /manager/budget/import
+# A statement file is parsed here; a screen recording is read by the Vision
+# model. Both answer with the same review screen and the same JSON shape, so
+# the browser does not need to know which kind of file it chose.
 sub action_22060 {
 	my $c = shift;
 	my $account = &subs::unformat_name($c->param('account'));
@@ -662,6 +665,45 @@ sub action_22060 {
 	unless ($account) { return $c->render(json => { error => &subs::ui('Choose an account first.') }); }
 	unless ($upload) { return $c->render(json => { error => &subs::ui('Choose a file to import.') }); }
 	my $filename = $upload->filename || 'statement';
+	if (&bank_video_extension($filename) ne '') {
+		my $bytes = $upload->slurp;
+		unless (defined $bytes && length $bytes) {
+			return $c->render(json => { error => &subs::ui('The recording could not be read.') });
+		}
+		# Reading frames and asking the vision model takes seconds to a minute;
+		# the worker is free while the child does it, exactly as the receipt read
+		# and the model test do.
+		&subs::render_in_subprocess($c, sub {
+			my ($lines,$file_balance,$parse_error,$statement_end) = &bank_video_read($bytes,$filename);
+			return {
+				lines => $lines, file_balance => $file_balance,
+				parse_error => $parse_error, statement_end => $statement_end
+			};
+		}, sub {
+			my ($c,$read) = @_;
+			my $lines = (ref $read eq 'HASH' && ref $read->{'lines'} eq 'ARRAY') ? $read->{'lines'} : [];
+			unless (scalar @{$lines}) {
+				my $error = (ref $read eq 'HASH' && $read->{'parse_error'})
+					|| &subs::ui('No dated lines with an amount were found in this recording.');
+				$c->render(json => { error => $error });
+				return;
+			}
+			my $result = &bank_reconcile_result($account, $lines, $filename, $read->{'file_balance'}, $read->{'parse_error'}, $read->{'statement_end'});
+			my $html = $c->render_to_string(template => 'budget_reconcile', %{$result});
+			$c->render(json => {
+				html => $html,
+				account => $account,
+				lines => scalar @{$lines},
+				matched => $result->{'matched_count'},
+				unmatched => $result->{'unmatched_count'},
+				ledger_balance => $result->{'ledger_balance'},
+				statement_balance => $result->{'statement_balance'},
+				delta => $result->{'delta'},
+				filename => $filename
+			});
+		});
+		return;
+	}
 	my $text = $upload->slurp;
 	utf8::decode($text);
 	my ($lines,$file_balance,$parse_error,$statement_end) = &bank_statement_parse($filename, $text, $date_order);

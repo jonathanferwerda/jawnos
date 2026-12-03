@@ -35,6 +35,8 @@ $(document).on('click', '#budget_display_delete', function() {
 });
 
 // --- Bank statement import and reconciliation ------------------------------
+// A screen recording is read by the server's Vision model; the review screen is
+// the same one a CSV import uses.
 $(document).on('click', '#budget_reconcile_import', function() {
 	var button = $(this);
 	var account = $('#budget_reconcile_account').val();
@@ -43,6 +45,8 @@ $(document).on('click', '#budget_reconcile_import', function() {
 	message.text('');
 	if (!account) { message.text(jawnosT('Choose an account first.')); return; }
 	if (!file) { message.text(jawnosT('Choose a file to import.')); return; }
+	var is_video = /\.(?:mp4|m4v|mov|webm|mkv|avi|3gp|3g2|ts)$/i.test(file.name || '');
+	if (is_video) { message.text(jawnosT('Reading the recording. This can take a minute.')); }
 	var fd = new FormData();
 	fd.append('account', account);
 	fd.append('date_order', $('#budget_reconcile_date_order').val());
@@ -57,6 +61,7 @@ $(document).on('click', '#budget_reconcile_import', function() {
 		success: function(response) {
 			button.removeAttr('disabled');
 			if (response.error) { message.text(response.error); return; }
+			message.text('');
 			$('#budget_reconcile_area').html(response.html);
 			appointment_chron();
 		},
