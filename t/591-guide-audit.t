@@ -1,0 +1,235 @@
+# tests-for: scripts/guide_audit.pl
+# covers:    The Guide's read-only turn-ledger audit. guide_audit_report() takes
+#           fixture guide_turn rows (no database) and computes volume by surface
+#           and path, the cache-hit rate, latency count/avg/p50/p95 and the
+#           average by path, the fast/funnel vs model/remote share, verdict,
+#           outcome and action_ok counts, top topics and verbs with failures,
+#           repeated question signatures, the miss list with short excerpts and
+#           the semantic-pressure verdict, and passes guide_rule_candidates()
+#           through. The JSON shape carries the same report, and --help exits 0
+#           without opening a database.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use Mojo::JSON qw(decode_json encode_json);
+
+my $root = "$FindBin::Bin/..";
+require "$root/scripts/guide_audit.pl";
+
+# --------------------------------------------------------------- fixtures
+# Every timestamp is inside the seven-day window except $old, which must be
+# dropped. The rows cover ask/act/voice/legacy/remote, fast/funnel/model/remote/
+# legacy paths, numeric and missing latency, cache hits, good/bad verdicts, and
+# the confirmed/ran/failed/undone/repeated outcomes.
+my $now = 2_000_000_000_000;
+my $at = sub { return $now - $_[0] * 1000 };
+my $old = $now - 8 * 86400 * 1000 - 1000;
+
+my @rows = (
+	{   # 1 - a fast cached ask, good, and the first "play music" repeat
+		timestamp => $at->(1), surface => 'ask', path => 'fast',
+		topic => 'music', question => 'How do I play music?',
+		latency_ms => 100, cache_hit => '1', verdict => '1', outcome => 'confirmed',
+		answer => 'SECRETANSWER', action_args => '{"password":"SECRETARGS"}',
+	},
+	{   # 2 - the same question, uncached, unrated
+		timestamp => $at->(2), surface => 'ask', path => 'fast',
+		topic => 'music', question => 'how do I play music',
+		latency_ms => 200, cache_hit => '0',
+	},
+	{   # 3 - an acting turn on the funnel that ran
+		timestamp => $at->(3), surface => 'act', path => 'funnel',
+		topic => 'music', question => 'start the jazz playlist',
+		latency_ms => 300, verdict => '1', action => 'start',
+		action_ok => '1', outcome => 'ran',
+	},
+	{   # 4 - a voice ask with a bad verdict and a "weather today" repeat
+		timestamp => $at->(4), surface => 'voice', path => 'fast',
+		topic => 'weather', question => 'what is the weather today?',
+		latency_ms => 400, cache_hit => '0', verdict => '0',
+	},
+	{   # 5 - a model action that failed
+		timestamp => $at->(5), surface => 'act', path => 'model',
+		topic => 'mail', question => 'send a message to testing',
+		latency_ms => 500, action => 'message', action_ok => '0', outcome => 'failed',
+	},
+	{   # 6 - a model ask with a bad verdict and an undone outcome
+		timestamp => $at->(6), surface => 'ask', path => 'model',
+		topic => 'music', question => 'Why is music broken??',
+		latency_ms => 600, verdict => '0', outcome => 'undone',
+	},
+	{   # 7 - a legacy row with no usable latency
+		timestamp => $at->(7), surface => 'legacy', path => 'legacy',
+		topic => 'mail', question => 'How do I send mail?',
+		latency_ms => '', verdict => '1',
+	},
+	{   # 8 - a remote turn with a repeated outcome and a "weather today" repeat
+		timestamp => $at->(8), surface => 'remote', path => 'remote',
+		topic => 'weather', question => 'what is the weather today',
+		latency_ms => 700, cache_hit => '1', outcome => 'repeated',
+	},
+	{   # 9 - outside the window, so it must not be counted
+		timestamp => $old, surface => 'ask', path => 'fast',
+		topic => 'music', question => 'an old question', latency_ms => 999, verdict => '0',
+	},
+);
+
+my $candidates = [
+	{ match => [qw(play music)], rule => 'when they ask about play music, answer with the steps that worked',
+		app => 'music', good => 2, bad => 0, evidence => 2 },
+	{ match => [qw(send mail)], rule => 'when they ask about send mail, avoid the answer that failed',
+		app => 'mail', good => 0, bad => 2, evidence => 2 },
+];
+
+my $report = guide_audit_report(\@rows, $now,
+	days => 7, limit => 10, candidates => $candidates, database => '/tmp/jawnos.db');
+
+# --------------------------------------------------------------- volume
+is($report->{'total'}, 8, 'the window holds eight turns and drops the old one');
+is($report->{'volume'}{'surfaces'}{'ask'}, 3, 'three ask turns');
+is($report->{'volume'}{'surfaces'}{'act'}, 2, 'two act turns');
+is($report->{'volume'}{'surfaces'}{'voice'}, 1, 'one voice turn');
+is($report->{'volume'}{'surfaces'}{'legacy'}, 1, 'one legacy turn');
+is($report->{'volume'}{'surfaces'}{'remote'}, 1, 'one remote turn');
+is($report->{'volume'}{'paths'}{'fast'}, 3, 'three fast turns');
+is($report->{'volume'}{'paths'}{'funnel'}, 1, 'one funnel turn');
+is($report->{'volume'}{'paths'}{'model'}, 2, 'two model turns');
+is($report->{'volume'}{'paths'}{'remote'}, 1, 'one remote turn');
+is($report->{'volume'}{'paths'}{'legacy'}, 1, 'one legacy turn');
+is($report->{'volume'}{'cache_hit'}{'hits'}, 2, 'two cache hits');
+is($report->{'volume'}{'cache_hit'}{'known'}, 4, 'four turns say whether they hit');
+is($report->{'volume'}{'cache_hit'}{'rate'}, 50, 'the cache-hit rate is 50 percent');
+
+# --------------------------------------------------------------- speed
+is($report->{'speed'}{'count'}, 7, 'seven turns carry a numeric latency');
+is($report->{'speed'}{'avg'}, 400, 'the average latency is 400 ms');
+is($report->{'speed'}{'p50'}, 400, 'p50 is 400 ms');
+is($report->{'speed'}{'p95'}, 700, 'p95 is 700 ms');
+is($report->{'speed'}{'by_path'}{'fast'}{'count'}, 3, 'fast has three timed turns');
+is($report->{'speed'}{'by_path'}{'fast'}{'avg'}, 233, 'the fast average is 233 ms');
+is($report->{'speed'}{'by_path'}{'model'}{'avg'}, 550, 'the model average is 550 ms');
+is($report->{'speed'}{'by_path'}{'remote'}{'avg'}, 700, 'the remote average is 700 ms');
+ok(!exists $report->{'speed'}{'by_path'}{'legacy'}, 'a legacy turn with no latency has no path average');
+is($report->{'speed'}{'fast_share'}, 50, 'half the turns are on fast/funnel');
+is($report->{'speed'}{'model_share'}, 38, '37.5 percent rounds to 38 on model/remote');
+
+# --------------------------------------------------------------- quality
+is($report->{'quality'}{'verdict'}{'good'}, 3, 'three good verdicts');
+is($report->{'quality'}{'verdict'}{'bad'}, 2, 'two bad verdicts');
+is($report->{'quality'}{'verdict'}{'unrated'}, 3, 'three unrated turns');
+is($report->{'quality'}{'outcome'}{'confirmed'}, 1, 'one confirmed outcome');
+is($report->{'quality'}{'outcome'}{'ran'}, 1, 'one ran outcome');
+is($report->{'quality'}{'outcome'}{'failed'}, 1, 'one failed outcome');
+is($report->{'quality'}{'outcome'}{'undone'}, 1, 'one undone outcome');
+is($report->{'quality'}{'outcome'}{'repeated'}, 1, 'one repeated outcome');
+is($report->{'quality'}{'outcome'}{'staged'}, 0, 'an unset outcome label is still reported as zero');
+is($report->{'quality'}{'action_ok'}{'ok'}, 1, 'one action worked');
+is($report->{'quality'}{'action_ok'}{'failed'}, 1, 'one action failed');
+is($report->{'quality'}{'action_ok'}{'unknown'}, 6, 'six turns have no action result');
+
+# --------------------------------------------------------------- what people ask
+my @topics = @{ $report->{'asks'}{'topics'} };
+is(scalar @topics, 3, 'three topics are named');
+is($topics[0]{'topic'}, 'music', 'music is the top topic');
+is($topics[0]{'n'}, 4, 'music was asked four times');
+is($topics[1]{'topic'}, 'mail', 'mail sorts before weather on the tie');
+is($topics[2]{'topic'}, 'weather', 'weather is the third topic');
+
+my %verbs = map { $_->{'verb'} => $_ } @{ $report->{'asks'}{'verbs'} };
+is($verbs{'start'}{'n'}, 1, 'start was attempted once');
+is($verbs{'start'}{'failed'}, 0, 'the start action did not fail');
+is($verbs{'message'}{'n'}, 1, 'message was attempted once');
+is($verbs{'message'}{'failed'}, 1, 'the message action failed');
+
+my %repeats = map { $_->{'signature'} => $_ } @{ $report->{'asks'}{'repeats'} };
+is(scalar keys %repeats, 2, 'two question signatures repeat');
+is($repeats{'play music'}{'count'}, 2, '"play music" was asked twice');
+is($repeats{'weather today'}{'count'}, 2, '"weather today" was asked twice');
+is($repeats{'play music'}{'question'}, 'How do I play music?',
+	'a repeat shows the newest turn in the person\'s own words');
+
+# --------------------------------------------------------------- misses
+my $misses = $report->{'misses'};
+is($misses->{'total'}, 6, 'six rows miss');
+is($misses->{'verdict_bad'}, 2, 'two rows carry a bad verdict');
+is($misses->{'outcome_bad'}, 2, 'two rows carry a failed or undone outcome');
+is($misses->{'repeated'}, 4, 'four rows belong to a repeated question');
+is($misses->{'repeated_signatures'}, 2, 'in two repeated signatures');
+is(scalar @{ $misses->{'items'} }, 6, 'every miss fits under the default limit');
+is_deeply($misses->{'items'}[0]{'kinds'}, ['verdict', 'repeat'],
+	'a bad verdict leads the miss list, with its repeat noted');
+my ($failed_item) = grep { ($_->{'question'} // '') =~ /send a message/ } @{ $misses->{'items'} };
+ok($failed_item, 'the failed action is listed');
+is_deeply($failed_item->{'kinds'}, ['outcome'], 'and is marked as an outcome miss');
+is($failed_item->{'topic'}, 'mail', 'with its topic');
+is($misses->{'semantic_pressure'}{'sufficient'}, 0,
+	'misses mean the lexical/fast path is not called sufficient');
+like($misses->{'semantic_pressure'}{'text'}, qr/6 miss\(es\)/,
+	'the pressure verdict names the number of misses');
+like($misses->{'semantic_pressure'}{'text'}, qr/semantic retrieval/,
+	'and suggests semantic retrieval');
+
+# --------------------------------------------------------------- learned signal
+is(scalar @{ $report->{'candidates'} }, 2, 'both rule candidates pass through');
+is($report->{'candidates'}[0]{'rule'}, $candidates->[0]{'rule'},
+	'the candidate rule is unchanged');
+is($report->{'candidates'}[1]{'bad'}, 2, 'the bad candidate keeps its evidence');
+
+# --------------------------------------------------------------- limits and excerpts
+my $capped = guide_audit_report(\@rows, $now, days => 7, limit => 1);
+is(scalar @{ $capped->{'asks'}{'topics'} }, 1, 'the limit caps the topic list');
+is(scalar @{ $capped->{'asks'}{'repeats'} }, 1, 'the limit caps the repeat list');
+is(scalar @{ $capped->{'misses'}{'items'} }, 1, 'the limit caps the miss list');
+
+my $long_question = 'tell me about the very long thing ' . ('x' x 300);
+my @long_rows = map {
+	{ timestamp => $now - $_ * 1000, surface => 'ask', path => 'fast',
+		question => $long_question }
+} (1, 2);
+my $long = guide_audit_report(\@long_rows, $now, days => 7);
+cmp_ok(length($long->{'asks'}{'repeats'}[0]{'question'}), '<=', 123,
+	'a repeated question is clipped to about 120 characters');
+cmp_ok(length($long->{'misses'}{'items'}[0]{'question'}), '<=', 123,
+	'a miss excerpt is clipped too');
+
+my $empty = guide_audit_report([], $now, days => 7);
+is($empty->{'total'}, 0, 'an empty window has no turns');
+is($empty->{'speed'}{'count'}, 0, 'and no latency sample');
+like($empty->{'misses'}{'semantic_pressure'}{'text'}, qr/not enough to judge/,
+	'an empty window does not recommend semantic retrieval');
+
+# --------------------------------------------------------------- JSON shape
+my $json = encode_json($report);
+my $decoded = decode_json($json);
+is(ref $decoded, 'HASH', '--json prints one object');
+is($decoded->{'database'}, '/tmp/jawnos.db', 'the database path is in the object');
+is(ref $decoded->{'volume'}{'paths'}, 'HASH', 'volume carries the paths hash');
+is(ref $decoded->{'speed'}, 'HASH', 'speed is a block');
+is(ref $decoded->{'quality'}{'outcome'}, 'HASH', 'quality carries the outcome counts');
+is(ref $decoded->{'asks'}{'repeats'}, 'ARRAY', 'asks carries the repeat list');
+is(ref $decoded->{'misses'}{'semantic_pressure'}, 'HASH', 'misses carries the pressure verdict');
+is(ref $decoded->{'candidates'}, 'ARRAY', 'the learned signal passes through JSON');
+is($decoded->{'speed'}{'p95'}, 700, 'the percentiles survive the JSON round trip');
+is($decoded->{'volume'}{'cache_hit'}{'rate'}, 50, 'the cache rate survives the JSON round trip');
+unlike($json, qr/SECRETANSWER/, 'an answer never reaches the report');
+unlike($json, qr/SECRETARGS/, 'action_args never reach the report');
+
+# --------------------------------------------------------------- --help
+my $help = '';
+{
+	open(my $fh, '-|', $^X, "$root/scripts/guide_audit.pl", '--help')
+		or die "cannot run --help: $!";
+	local $/;
+	$help = <$fh> || '';
+	close $fh;
+}
+is($?, 0, '--help exits 0');
+like($help, qr/guide_audit\.pl/, 'the help names the script');
+like($help, qr/--days N/, 'the help lists the window option');
+like($help, qr/--json/, 'the help lists the JSON option');
+
+done_testing();

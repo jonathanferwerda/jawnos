@@ -1,0 +1,526 @@
+#!/usr/bin/perl
+# guide_audit.pl - the Guide's turn ledger, measured over the last N days.
+#
+#   perl scripts/guide_audit.pl [--days N] [--limit N] [--json] [--help]
+#
+# Prints what the Guide has actually done: how many turns, on which surface and
+# path, how fast, how the person rated them, what they asked, and where the
+# answer missed. The last block is the learned signal - the repeated shapes
+# guide_rule_candidates is ready to teach. The report exists so the person can
+# decide whether the lexical/fast path is enough or semantic retrieval (an
+# embedding index, PDL) is warranted at the volume they actually have.
+#
+# Strictly read-only: it reads guide_turn, prints, and writes nothing to the
+# database, a setting or a file. The maths lives in guide_audit_report() so a
+# test can drive it with fixture rows and no database; main() is the CLI.
+use strict;
+use warnings;
+use FindBin;
+require Mojo::JSON;
+
+# Short words that carry no topic. Mirrors the stop list in
+# lib/JawnOS/Domain/Guide.pm (guide_rule_candidates) so a "repeat" here means
+# the same thing the ledger's rule finder means. Kept local because this is a
+# report over the ledger, not another writer to the domain.
+my %STOP = map { $_ => 1 } qw(
+	the a an and or but if then than that this these those is are was were be been
+	being am do does did doing have has had having i me my we our you your he she
+	it its they them their to of in on at for with from by about into over after
+	before under above as so such not no yes can could would should will shall may
+	might must how what when where why who whom which please tell show give get
+	want need like help
+);
+
+# A question signature: lowercase, punctuation gone, short stopwords dropped,
+# first eight words kept. Two turns with the same signature are the same question
+# asked twice, which is what the report calls a repeat.
+sub _guide_audit_signature {
+	my ($question) = @_;
+	return '' unless defined $question && length $question;
+	my $q = lc "$question";
+	$q =~ s/[^a-z0-9\s]//g;
+	my @words = grep { length($_) > 1 && !$STOP{$_} } split /\s+/, $q;
+	return '' unless @words;
+	@words = @words[0 .. 7] if @words > 8;
+	return join(' ', @words);
+}
+
+# A one-line excerpt. The report never shows an answer, and a question is clipped
+# so a long spoken sentence cannot push the blocks apart.
+sub _guide_audit_excerpt {
+	my ($text, $cap) = @_;
+	$cap = 120 unless defined $cap && $cap > 0;
+	return '' unless defined $text && length $text;
+	my $s = "$text";
+	$s =~ s/[\x00-\x1f\x7f]+/ /g;
+	$s =~ s/\s+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	$s = substr($s, 0, $cap) . '...' if length($s) > $cap;
+	return $s;
+}
+
+sub _guide_audit_pct {
+	my ($part, $whole) = @_;
+	return 0 unless $whole;
+	return int($part / $whole * 100 + 0.5);
+}
+
+# Nearest-rank percentile: ceil(p/100 * n), clamped to the list. A small,
+# deliberate sample is what makes p50/p95 reproducible in a fixture.
+sub _guide_audit_percentile {
+	my ($sorted, $p) = @_;
+	my $n = scalar @{$sorted};
+	return undef unless $n;
+	my $rank = int(($p / 100) * $n);
+	$rank++ if (($p / 100) * $n) > $rank;
+	$rank = 1 if $rank < 1;
+	$rank = $n if $rank > $n;
+	return $sorted->[$rank - 1];
+}
+
+sub _guide_audit_avg {
+	my ($values) = @_;
+	return undef unless ref $values eq 'ARRAY' && @{$values};
+	my $sum = 0;
+	$sum += $_ for @{$values};
+	return int($sum / scalar(@{$values}) + 0.5);
+}
+
+# The whole report, from rows already in memory. No database, no settings, no
+# writes - which is what lets t/591 pass fixture turns straight in. opts:
+#   days       window length (default 7)
+#   limit      cap on each top list and the miss list (default 10)
+#   candidates guide_rule_candidates() output passed through (optional)
+#   database   the path the CLI read, echoed into the report (optional)
+sub guide_audit_report {
+	my ($rows, $now, %opts) = @_;
+	$rows = [] unless ref $rows eq 'ARRAY';
+	$now = time() * 1000 unless defined $now && $now =~ /^\d+$/;
+	my $days = (defined $opts{'days'} && $opts{'days'} =~ /^\d+$/ && $opts{'days'} > 0)
+		? int($opts{'days'}) : 7;
+	my $limit = (defined $opts{'limit'} && $opts{'limit'} =~ /^\d+$/ && $opts{'limit'} > 0)
+		? int($opts{'limit'}) : 10;
+	my $window_start = $now - $days * 86400 * 1000;
+
+	my %by_surface = map { $_ => 0 } qw(ask act voice legacy remote other);
+	my %by_path = map { $_ => 0 } qw(fast funnel model remote legacy other);
+	my %known_surface = map { $_ => 1 } qw(ask act voice legacy remote other);
+	my %known_path = map { $_ => 1 } qw(fast funnel model remote legacy other);
+	my (%outcome, %topics, %verbs);
+	$outcome{$_} = 0 for qw(confirmed undone failed repeated ignored staged ran worked);
+	my ($total, $cache_hits, $cache_known) = (0, 0, 0);
+	my (@latency, %latency_by_path);
+	my ($verdict_good, $verdict_bad, $verdict_unrated) = (0, 0, 0);
+	my ($action_yes, $action_no, $action_unknown) = (0, 0, 0);
+	my (%sig_count, %sig_question, %sig_ts);
+	my @items;
+
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $ts = $row->{'timestamp'};
+		next unless defined $ts && "$ts" =~ /^\d+$/;
+		next if $ts < $window_start || $ts > $now;
+		$total++;
+
+		my $surface = lc($row->{'surface'} // '');
+		$surface = 'other' unless length $surface && $known_surface{$surface};
+		$by_surface{$surface}++;
+
+		my $path = lc($row->{'path'} // '');
+		$path = 'other' unless length $path && $known_path{$path};
+		$by_path{$path}++;
+
+		my $cache = $row->{'cache_hit'};
+		if (defined $cache && length "$cache") {
+			$cache_known++;
+			$cache_hits++ if "$cache" eq '1';
+		}
+
+		my $lat = $row->{'latency_ms'};
+		if (defined $lat && "$lat" =~ /^\d+(?:\.\d+)?$/) {
+			my $ms = 0 + $lat;
+			push @latency, $ms;
+			push @{ $latency_by_path{$path} }, $ms;
+		}
+
+		my $verdict = defined $row->{'verdict'} ? "$row->{'verdict'}" : '';
+		if ($verdict eq '1') { $verdict_good++ }
+		elsif ($verdict eq '0') { $verdict_bad++ }
+		else { $verdict_unrated++ }
+
+		my $outcome = defined $row->{'outcome'} ? lc "$row->{'outcome'}" : '';
+		$outcome{$outcome}++ if length $outcome;
+
+		my $action_ok = defined $row->{'action_ok'} ? "$row->{'action_ok'}" : '';
+		if ($action_ok eq '1') { $action_yes++ }
+		elsif ($action_ok eq '0') { $action_no++ }
+		else { $action_unknown++ }
+
+		my $topic = defined $row->{'topic'} ? "$row->{'topic'}" : '';
+		$topics{$topic}++ if length $topic;
+
+		my $verb = defined $row->{'action'} ? "$row->{'action'}" : '';
+		if (length $verb) {
+			my $entry = ($verbs{$verb} ||= { n => 0, failed => 0 });
+			$entry->{'n'}++;
+			$entry->{'failed'}++ if $outcome eq 'failed' || $outcome eq 'undone' || $action_ok eq '0';
+		}
+
+		my $sig = _guide_audit_signature($row->{'question'});
+		if (length $sig) {
+			$sig_count{$sig}++;
+			if (!exists $sig_ts{$sig} || $ts > $sig_ts{$sig}) {
+				$sig_ts{$sig} = $ts;
+				$sig_question{$sig} = defined $row->{'question'} ? "$row->{'question'}" : '';
+			}
+		}
+
+		push @items, {
+			ts => $ts,
+			surface => $surface,
+			path => $path,
+			verdict => $verdict,
+			outcome => $outcome,
+			action_ok => $action_ok,
+			topic => $topic,
+			sig => $sig,
+			question => defined $row->{'question'} ? "$row->{'question'}" : '',
+		};
+	}
+
+	# Speed. The average and the percentiles share one numeric sample; a turn
+	# with no latency is counted nowhere here rather than as zero.
+	my @sorted = sort { $a <=> $b } @latency;
+	my $avg = _guide_audit_avg(\@latency);
+	my $p50 = _guide_audit_percentile(\@sorted, 50);
+	my $p95 = _guide_audit_percentile(\@sorted, 95);
+	my %by_path_speed;
+	foreach my $path ( keys %latency_by_path ) {
+		$by_path_speed{$path} = {
+			count => scalar @{ $latency_by_path{$path} },
+			avg => _guide_audit_avg($latency_by_path{$path}),
+		};
+	}
+	my $fast_count = ($by_path{'fast'} || 0) + ($by_path{'funnel'} || 0);
+	my $model_count = ($by_path{'model'} || 0) + ($by_path{'remote'} || 0);
+	my $fast_share = _guide_audit_pct($fast_count, $total);
+	my $model_share = _guide_audit_pct($model_count, $total);
+
+	# What people ask. Topics and verbs are counted over the window; a repeat is a
+	# signature seen at least twice, with the newest turn's own wording shown.
+	my @top_topics = map { { topic => $_, n => $topics{$_} } }
+		sort { $topics{$b} <=> $topics{$a} || $a cmp $b } keys %topics;
+	@top_topics = @top_topics[0 .. $limit - 1] if @top_topics > $limit;
+
+	my @top_verbs = map { { verb => $_, n => $verbs{$_}{'n'}, failed => $verbs{$_}{'failed'} } }
+		sort {
+			$verbs{$b}{'n'} <=> $verbs{$a}{'n'}
+				|| $verbs{$b}{'failed'} <=> $verbs{$a}{'failed'}
+				|| $a cmp $b
+		} keys %verbs;
+	@top_verbs = @top_verbs[0 .. $limit - 1] if @top_verbs > $limit;
+
+	my @repeats = map { { signature => $_, count => $sig_count{$_}, question => _guide_audit_excerpt($sig_question{$_}) } }
+		sort { $sig_count{$b} <=> $sig_count{$a} || $a cmp $b }
+		grep { $sig_count{$_} >= 2 } keys %sig_count;
+	@repeats = @repeats[0 .. $limit - 1] if @repeats > $limit;
+
+	# Misses: a bad verdict, a failed/undone outcome, or a repeated question. A row
+	# is one miss even when it carries more than one kind; the counts on the left
+	# say how many rows each kind touched, so the overlap is explicit.
+	my ($miss_verdict, $miss_outcome, $miss_repeated) = (0, 0, 0);
+	my @miss;
+	foreach my $it ( @items ) {
+		my @kinds;
+		push @kinds, 'verdict' if $it->{'verdict'} eq '0';
+		push @kinds, 'outcome' if $it->{'outcome'} eq 'failed' || $it->{'outcome'} eq 'undone';
+		push @kinds, 'repeat' if length $it->{'sig'} && $sig_count{ $it->{'sig'} } >= 2;
+		$miss_verdict++ if $it->{'verdict'} eq '0';
+		$miss_outcome++ if $it->{'outcome'} eq 'failed' || $it->{'outcome'} eq 'undone';
+		$miss_repeated++ if length $it->{'sig'} && $sig_count{ $it->{'sig'} } >= 2;
+		next unless @kinds;
+		my $priority = (grep { $_ eq 'verdict' } @kinds) ? 0
+			: (grep { $_ eq 'outcome' } @kinds) ? 1 : 2;
+		push @miss, {
+			kinds => \@kinds,
+			topic => $it->{'topic'},
+			path => $it->{'path'},
+			question => _guide_audit_excerpt($it->{'question'}),
+			priority => $priority,
+			ts => $it->{'ts'},
+		};
+	}
+	@miss = sort { $a->{'priority'} <=> $b->{'priority'} || $b->{'ts'} <=> $a->{'ts'} } @miss;
+	my $miss_total = scalar @miss;
+	my @miss_shown = @miss;
+	@miss_shown = @miss_shown[0 .. $limit - 1] if @miss_shown > $limit;
+	my @miss_out = map {
+		{ kinds => $_->{'kinds'}, topic => $_->{'topic'}, path => $_->{'path'}, question => $_->{'question'} }
+	} @miss_shown;
+
+	my $sufficient = (!$miss_total && $fast_share >= 50) ? 1 : 0;
+	my $pressure_text;
+	if (!$total) {
+		$pressure_text = 'no turns in this window; not enough to judge the lexical/fast path';
+	}
+	elsif ($sufficient) {
+		$pressure_text = sprintf(
+			'%d turn(s), no misses; the lexical/fast path looks sufficient at this volume (%d%% on fast/funnel)',
+			$total, $fast_share);
+	}
+	elsif (!$miss_total) {
+		$pressure_text = sprintf(
+			'%d turn(s), no misses, but only %d%% on fast/funnel; consider semantic retrieval (embeddings/PDL) to carry more of the load',
+			$total, $fast_share);
+	}
+	else {
+		$pressure_text = sprintf(
+			'%d miss(es) over %d turn(s); consider semantic retrieval (embeddings/PDL) for the questions the lexical and fast paths drop',
+			$miss_total, $total);
+	}
+
+	my @candidates = ref $opts{'candidates'} eq 'ARRAY' ? @{ $opts{'candidates'} } : ();
+	@candidates = @candidates[0 .. $limit - 1] if @candidates > $limit;
+
+	my $report = {
+		generated_at => $now,
+		days => $days,
+		window_start => $window_start,
+		total => $total,
+		volume => {
+			surfaces => \%by_surface,
+			paths => \%by_path,
+			cache_hit => {
+				hits => $cache_hits,
+				known => $cache_known,
+				rate => _guide_audit_pct($cache_hits, $cache_known),
+			},
+		},
+		speed => {
+			count => scalar @latency,
+			avg => $avg,
+			p50 => $p50,
+			p95 => $p95,
+			by_path => \%by_path_speed,
+			fast_share => $fast_share,
+			model_share => $model_share,
+		},
+		quality => {
+			verdict => {
+				good => $verdict_good,
+				bad => $verdict_bad,
+				unrated => $verdict_unrated,
+			},
+			outcome => \%outcome,
+			action_ok => {
+				ok => $action_yes,
+				failed => $action_no,
+				unknown => $action_unknown,
+			},
+		},
+		asks => {
+			topics => \@top_topics,
+			verbs => \@top_verbs,
+			repeats => \@repeats,
+		},
+		misses => {
+			total => $miss_total,
+			verdict_bad => $miss_verdict,
+			outcome_bad => $miss_outcome,
+			repeated => $miss_repeated,
+			repeated_signatures => scalar(grep { $sig_count{$_} >= 2 } keys %sig_count),
+			items => \@miss_out,
+			semantic_pressure => {
+				sufficient => $sufficient,
+				misses => $miss_total,
+				fast_share => $fast_share,
+				text => $pressure_text,
+			},
+		},
+		candidates => \@candidates,
+	};
+	$report->{'database'} = "$opts{'database'}" if defined $opts{'database'} && length $opts{'database'};
+	return $report;
+}
+
+sub guide_audit_print {
+	my ($r) = @_;
+	printf "guide audit - last %d day(s)\n", $r->{'days'};
+	printf "database: %s\n",
+		(defined $r->{'database'} && length $r->{'database'}) ? $r->{'database'} : '(unknown path)';
+	printf "turns in window: %d\n", $r->{'total'};
+
+	my $v = $r->{'volume'};
+	my @surfaces = map { "$_ $v->{'surfaces'}{$_}" }
+		grep { $v->{'surfaces'}{$_} } qw(ask act voice legacy remote other);
+	my @paths = map { "$_ $v->{'paths'}{$_}" }
+		grep { $v->{'paths'}{$_} } qw(fast funnel model remote legacy other);
+	print "\n== VOLUME\n";
+	print 'surfaces: ', (@surfaces ? join(', ', @surfaces) : '(none)'), "\n";
+	print 'paths:    ', (@paths ? join(', ', @paths) : '(none)'), "\n";
+	printf "cache hit: %d/%d (%d%%)\n",
+		$v->{'cache_hit'}{'hits'}, $v->{'cache_hit'}{'known'}, $v->{'cache_hit'}{'rate'};
+
+	my $sp = $r->{'speed'};
+	print "\n== SPEED\n";
+	if ($sp->{'count'}) {
+		printf "latency: %d timed turn(s), avg %d ms, p50 %d ms, p95 %d ms\n",
+			$sp->{'count'}, $sp->{'avg'}, $sp->{'p50'}, $sp->{'p95'};
+		my @by_path = map {
+			"$_ $sp->{'by_path'}{$_}{'avg'} ms ($sp->{'by_path'}{$_}{'count'})"
+		} grep { exists $sp->{'by_path'}{$_} } qw(fast funnel model remote legacy other);
+		print 'by path: ', (@by_path ? join(', ', @by_path) : '(none)'), "\n";
+	}
+	else {
+		print "latency: no timed turns\n";
+	}
+	printf "fast/funnel %d%% of turns; model/remote %d%%\n",
+		$sp->{'fast_share'}, $sp->{'model_share'};
+
+	my $q = $r->{'quality'};
+	print "\n== QUALITY\n";
+	printf "verdict: good %d, bad %d, unrated %d\n",
+		$q->{'verdict'}{'good'}, $q->{'verdict'}{'bad'}, $q->{'verdict'}{'unrated'};
+	my %known_outcome = map { $_ => 1 } qw(confirmed undone failed repeated ignored staged ran worked);
+	my @outcomes = map { "$_ $q->{'outcome'}{$_}" }
+		grep { $q->{'outcome'}{$_} } qw(confirmed undone failed repeated ignored staged ran worked);
+	my @extra = map { "$_ $q->{'outcome'}{$_}" }
+		grep { !$known_outcome{$_} && $q->{'outcome'}{$_} } sort keys %{ $q->{'outcome'} };
+	print 'outcome: ', (@outcomes || @extra ? join(', ', @outcomes, @extra) : '(none)'), "\n";
+	printf "action_ok: ok %d, failed %d, unknown %d\n",
+		$q->{'action_ok'}{'ok'}, $q->{'action_ok'}{'failed'}, $q->{'action_ok'}{'unknown'};
+
+	my $a = $r->{'asks'};
+	print "\n== WHAT PEOPLE ASK\n";
+	my @topics = map { "$_->{'topic'} $_->{'n'}" } @{ $a->{'topics'} };
+	print 'topics: ', (@topics ? join(', ', @topics) : '(none)'), "\n";
+	my @verbs = map { "$_->{'verb'} $_->{'n'} ($_->{'failed'} failed)" } @{ $a->{'verbs'} };
+	print 'verbs: ', (@verbs ? join(', ', @verbs) : '(none)'), "\n";
+	if (@{ $a->{'repeats'} }) {
+		print "repeated questions:\n";
+		foreach my $rr ( @{ $a->{'repeats'} } ) {
+			printf "  %dx %s - \"%s\"\n", $rr->{'count'}, $rr->{'signature'}, $rr->{'question'};
+		}
+	}
+	else {
+		print "repeated questions: none\n";
+	}
+
+	my $m = $r->{'misses'};
+	print "\n== MISSES\n";
+	if (!$m->{'total'}) {
+		print "no misses in this window\n";
+	}
+	else {
+		printf "verdict 0: %d, outcome failed/undone: %d, repeated questions: %d (%d signature(s))\n",
+			$m->{'verdict_bad'}, $m->{'outcome_bad'}, $m->{'repeated'}, $m->{'repeated_signatures'};
+		foreach my $it ( @{ $m->{'items'} } ) {
+			printf "  [%s] %s%s - %s\n",
+				join('+', @{ $it->{'kinds'} }),
+				(defined $it->{'topic'} && length $it->{'topic'}) ? $it->{'topic'} : '-',
+				(defined $it->{'path'} && length $it->{'path'}) ? "/$it->{'path'}" : '',
+				$it->{'question'};
+		}
+	}
+	print 'semantic pressure: ', $m->{'semantic_pressure'}{'text'}, "\n";
+
+	print "\n== LEARNED SIGNAL\n";
+	if (@{ $r->{'candidates'} }) {
+		foreach my $c ( @{ $r->{'candidates'} } ) {
+			printf "  %s (%s, good %d, bad %d)\n",
+				$c->{'rule'},
+				(defined $c->{'app'} && length $c->{'app'}) ? $c->{'app'} : '-',
+				$c->{'good'} // 0, $c->{'bad'} // 0;
+		}
+	}
+	else {
+		print "  no repeated shape ready to teach yet\n";
+	}
+	print "\ndone - nothing written.\n";
+}
+
+sub main {
+	my (@argv) = @_;
+	my ($days, $limit, $json, $help) = (7, 10, 0, 0);
+	for (my $i = 0; $i < @argv; $i++) {
+		my $arg = $argv[$i];
+		if ($arg eq '--days' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) {
+			$days = $argv[$i + 1];
+		}
+		elsif ($arg eq '--limit' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) {
+			$limit = $argv[$i + 1];
+		}
+		elsif ($arg eq '--json') { $json = 1 }
+		elsif ($arg eq '--help' || $arg eq '-h') { $help = 1 }
+	}
+	$days = 7 unless $days > 0;
+	$limit = 10 unless $limit > 0;
+
+	# Help answers before the script looks at a tree, a database or a module
+	# beyond Mojo::JSON - so `--help` is safe on a machine with no house.
+	if ($help) {
+		print <<'USAGE';
+guide_audit.pl - the Guide's turn ledger, measured over the last N days (read-only)
+
+  perl scripts/guide_audit.pl [--days N] [--limit N] [--json]
+
+  --days N    how many calendar days back to report (default 7)
+  --limit N   how many rows each top list shows (default 10)
+  --json      print the same report as one JSON object
+  --help      this text
+
+Reads guide_turn and prints volume (surface, path, cache), speed (avg/p50/p95,
+by path, fast share), quality (verdict, outcome, action_ok), what people ask
+(topics, verbs, repeated questions), the misses, a semantic-pressure verdict,
+and the rule candidates the ledger is ready to teach. Writes nothing.
+USAGE
+		return 0;
+	}
+
+	chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
+	require './perl/subroutines.pl';
+
+	my $now = &subs::rightNow();
+	my $db_path = (defined &subs::database_path) ? eval { &subs::database_path() } : '';
+	$db_path = '' unless defined $db_path;
+	unless (length $db_path && -e $db_path) {
+		print STDERR 'guide audit: no database at ' . ($db_path || '(unknown path)')
+			. " - run this from the house's own tree\n";
+		return 2;
+	}
+
+	my $since = $now - $days * 86400 * 1000;
+	my $rows = eval {
+		&subs::db_query(
+			q{select * from guide_turn where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer) desc},
+			$since, $now)->hashes->to_array;
+	};
+	unless (defined $rows) {
+		print STDERR "guide audit: the turn ledger could not be read\n";
+		return 2;
+	}
+
+	# guide_rule_candidates is a read. A failure to compute it is an empty block,
+	# never a reason to fail the report over the turns themselves.
+	my $candidates = eval { &subs::guide_rule_candidates() };
+	$candidates = [] unless ref $candidates eq 'ARRAY';
+
+	my $report = guide_audit_report($rows, $now,
+		days => $days,
+		limit => $limit,
+		candidates => $candidates,
+		database => $db_path,
+	);
+
+	if ($json) {
+		print Mojo::JSON::encode_json($report), "\n";
+		return 0;
+	}
+
+	guide_audit_print($report);
+	return 0;
+}
+
+exit(main(@ARGV)) unless caller;
+
+1;

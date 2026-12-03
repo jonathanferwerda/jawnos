@@ -41,7 +41,9 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
 
 - **Guide** — `help.pl`, `POST /manager/help/ask`, `subs::evaluation_model_call`. Teaches the program
   and acts: opens apps, starts music, answers what happened, is happening, or will happen. Its memory
-  is the Handbook: goals, plans and journals are records like everything else.
+  is the Handbook: goals, plans and journals are records like everything else. The read-only speed and
+  quality report over its turn ledger is `perl scripts/guide_audit.pl --days 7` (`--json` for the
+  machine form); it says whether the lexical/fast path looks sufficient or semantic retrieval is due.
 - **Coding** — `public/js/manager/coding.js`, `templates/apps/coding_chat.html.ep`. Edits the repo,
   compiles, bumps/commits/pushes, restarts. Doubles as the **error watch** (Configure → Plat →
   Self-healing): reads `~/pty.log`, `manager.log` and browser fatals, stages a proposed fix, and only
