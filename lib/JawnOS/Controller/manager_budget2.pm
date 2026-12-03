@@ -328,6 +328,39 @@ sub action_22561 {
 	});
 }
 
+# GET /manager/budget/payments
+# What was paid out in a period, optionally to one vendor. A settled bill writes
+# a warehouse row with movement='payment'; the spend summary reads the expense
+# side, so this is the same ledger with the other movement.
+sub action_22610 {
+	my $c = shift;
+	my $period = lc($c->param('period') // 'month');
+	$period = 'month' unless $period =~ /^(?:day|week|month|year)$/;
+	my $now = $c->param('timestamp') || &subs::rightNow();
+	my ($start, $end) = &subs::father_time({ scope => $period, ts => 'this', timestamp => $now });
+	my $vendor = $c->param('vendor') // '';
+	# The payable's vendor is copied onto its payments, so the same key form the
+	# spend summary uses matches "Walmart" to "wal-mart" here too.
+	my $vendor_key = lc $vendor;
+	$vendor_key =~ s/[^[:alnum:]]//g;
+	my $sql = "select coalesce(sum(abs(cast(total as real))),0) as total, count(*) as count from warehouse where kind='money' and type='transaction' and movement='payment' and cast(timestamp as integer) >= cast(? as integer) and cast(timestamp as integer) <= cast(? as integer)";
+	my @binds = ($start, $end);
+	if (length $vendor_key) {
+		$sql .= " and replace(replace(replace(lower(vendor),'-',''),'_',''),' ','') = ?";
+		push @binds, $vendor_key;
+	}
+	my $row = &subs::db_query($sql, @binds)->hashes->[0] || {};
+	$c->render(json => {
+		ok => 1,
+		period => $period,
+		start => $start,
+		end => $end,
+		vendor => $vendor,
+		total => ($row->{'total'} || 0) + 0,
+		count => ($row->{'count'} || 0) + 0,
+	});
+}
+
 # GET /manager/budget/biggest_expense
 # The largest single expense of a period, read from the same money ledger the
 # spend summary totals. The amount is the ledger's signed total made positive,

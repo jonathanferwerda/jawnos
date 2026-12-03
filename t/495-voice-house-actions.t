@@ -27,7 +27,7 @@ require './perl/gb/09_voice_actions_house.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/balance_sheet budget/record_payable budget/runway budget/spend_summary budget/bills_due budget/biggest_expense crypto/rate crypto/holdings store/sell store/sale warehouse/on_hand warehouse/moves warehouse/stock_in warehouse/low inventory/usage weather/now health/search box_office/requests box_office/approve box_office/decline);
+my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/balance_sheet budget/record_payable budget/runway budget/spend_summary budget/payments budget/bills_due budget/biggest_expense crypto/rate crypto/holdings store/sell store/sale warehouse/on_hand warehouse/moves warehouse/stock_in warehouse/low inventory/usage weather/now health/search box_office/requests box_office/approve box_office/decline);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the house actions file declares entries');
 
@@ -177,6 +177,14 @@ my $spendsum = entry_is('budget/spend_summary', 'read', 'get', '/manager/budget/
 for my $p ( qw(period vendor timestamp) ) {
 	ok($spendsum->{'params'}->{$p}, 'budget spend_summary declares ' . $p);
 }
+my $payments = entry_is('budget/payments', 'read', 'get', '/manager/budget/payments', 'budget payments');
+for my $p ( qw(period vendor timestamp) ) {
+	ok($payments->{'params'}->{$p}, 'budget payments declares ' . $p);
+}
+like($payments->{'speech'}->({ ok => 1, period => 'month', total => 120, count => 2, vendor => 'hydro' }),
+	qr/You paid 120\.00 to hydro this month\./, 'budget payments speaks the total');
+like($payments->{'speech'}->({ ok => 1, period => 'month', total => 0, count => 0, vendor => 'hydro' }),
+	qr/You have not paid hydro this month\./, 'budget payments says when nothing was paid');
 my $bills = entry_is('budget/bills_due', 'read', 'get', '/manager/budget/bills_due', 'budget bills_due');
 ok($bills->{'params'}->{'timestamp'}, 'budget bills_due declares the timestamp');
 my $biggest = entry_is('budget/biggest_expense', 'read', 'get', '/manager/budget/biggest_expense', 'budget biggest_expense');

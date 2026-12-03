@@ -24,6 +24,7 @@ my ($tool) = grep { ($_->{'name'} // '') eq 'money' } @gb::guide_tools;
 ok($tool, 'the money tool is declared');
 like($tool->{'desc'}, qr/available/i, 'it names the available figure');
 like($tool->{'desc'}, qr/net worth/i, 'and the net worth figure');
+like($tool->{'desc'}, qr/paid for what was paid/i, 'and the paid-out figure');
 like($tool->{'desc'}, qr/never use find/i, 'and steers away from find');
 
 ok(help::live_verb_names()->{'money'}, 'the server allow-list offers money');
@@ -69,6 +70,12 @@ sub run_money {
 	is($call->{'do'}, 'spend_summary', 'spend chooses the summary');
 	is($call->{'params'}{'period'}, 'week', 'spend carries the period');
 	is($call->{'params'}{'vendor'}, 'Store', 'and the vendor');
+}
+{
+	my ($out, $call) = run_money(mode => 'paid', period => 'month', vendor => 'Hydro');
+	is($call->{'do'}, 'payments', 'paid chooses the payments route');
+	is($call->{'params'}{'period'}, 'month', 'paid carries the period');
+	is($call->{'params'}{'vendor'}, 'Hydro', 'and the vendor');
 }
 {
 	my ($out, $call) = run_money(mode => 'bills');

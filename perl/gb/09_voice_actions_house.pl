@@ -563,6 +563,37 @@ push @gb::app_actions, (
 		},
 	},
 	{
+		app => 'budget', do => 'payments', kind => 'read',
+		method => 'get', route => '/manager/budget/payments',
+		params => {
+			period => 'day, week, month or year, the window to total, optional (month by default)',
+			vendor => 'the vendor to narrow the payments to, optional',
+			timestamp => 'the moment to read it at, optional',
+		},
+		desc => 'read what was paid out over a period, at one vendor or all',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $period = lc($d->{'period'} // $p->{'period'} // 'month');
+			my %when = (
+				day => 'today', week => 'this week',
+				month => 'this month', year => 'this year',
+			);
+			my $when = $when{$period} || 'this month';
+			my $total = ($d->{'total'} // 0) + 0;
+			my $count = ($d->{'count'} // 0) + 0;
+			my $vendor = $d->{'vendor'} // $p->{'vendor'} // '';
+			unless ($count && $total > 0) {
+				return 'You have not paid ' . $vendor . ' ' . $when . '.' if length $vendor;
+				return 'You have not paid anything ' . $when . '.';
+			}
+			my $say = 'You paid ' . sprintf('%.2f', $total);
+			$say .= ' to ' . $vendor if length $vendor;
+			return $say . ' ' . $when . '.';
+		},
+	},
+	{
 		app => 'budget', do => 'bills_due', kind => 'read',
 		method => 'get', route => '/manager/budget/bills_due',
 		params => {

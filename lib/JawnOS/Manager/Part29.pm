@@ -492,7 +492,7 @@ sub guide_verb_execute($c, $action) {
 		$mode =~ s/[\s-]+/_/g;
 		$mode =~ s/^_+|_+$//g;
 		$mode = 'available'
-			unless $mode =~ /^(?:available|balance|net_worth|spend|runway|bills|biggest|crypto)$/;
+			unless $mode =~ /^(?:available|balance|net_worth|spend|paid|runway|bills|biggest|crypto)$/;
 		my ($app, $do) = ('budget', 'runway');
 		my %params = (display => 'runway');
 		if ($mode eq 'balance') {
@@ -505,6 +505,14 @@ sub guide_verb_execute($c, $action) {
 		}
 		elsif ($mode eq 'spend') {
 			$do = 'spend_summary';
+			%params = ();
+			$params{'period'} = $action->{'period'}
+				if defined $action->{'period'} && $action->{'period'} =~ /\S/;
+			$params{'vendor'} = $action->{'vendor'}
+				if defined $action->{'vendor'} && $action->{'vendor'} =~ /\S/;
+		}
+		elsif ($mode eq 'paid') {
+			$do = 'payments';
 			%params = ();
 			$params{'period'} = $action->{'period'}
 				if defined $action->{'period'} && $action->{'period'} =~ /\S/;
