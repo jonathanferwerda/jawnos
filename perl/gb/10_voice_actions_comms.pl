@@ -14,6 +14,17 @@ use warnings;
 # transport route lives in lib/JawnOS/Routes/voice_music_extra.pm, listed in
 # JawnOS::Routes' @NAMES.
 
+# The house's clock reading for speech: the same "YYYY-MM-DD at h:mm am" shape
+# the spoken email uses, so a call and a letter are named the same way.
+sub _phone_call_when {
+	my ($ms) = @_;
+	return '' unless defined $ms && "$ms" =~ /^\d+$/ && $ms > 0;
+	my @lt = localtime(int($ms / 1000));
+	return sprintf('%d-%02d-%02d at %d:%02d %s',
+		$lt[5] + 1900, $lt[4] + 1, $lt[3],
+		($lt[2] % 12) || 12, $lt[1], $lt[2] >= 12 ? 'pm' : 'am');
+}
+
 push @gb::app_actions, (
 
 	# ---- Email ------------------------------------------------------------
@@ -162,6 +173,77 @@ push @gb::app_actions, (
 			my $num = ($d->{'number'} // '') ne '' ? $d->{'number'} : 'that number';
 			my $who = ($p->{'person'} // '') ne '' ? $p->{'person'} : $num;
 			return 'Calling ' . $who . '.';
+		},
+	},
+	# Recent is the same list the Phone app's pane shows; missed keeps only the
+	# calls nobody answered, which the app files as a cancelled appointment.
+	{
+		app => 'phone', do => 'recent', kind => 'read',
+		method => 'get', route => '/manager/phone/recent',
+		params => {
+			missed => 'yes to keep only the calls nobody answered, optional',
+		},
+		desc => 'read the latest calls, or the ones nobody answered',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $missed = (($d->{'missed'} // 0) || ($p->{'missed'} // 0)) ? 1 : 0;
+			my $calls = ref $d->{'calls'} eq 'ARRAY' ? $d->{'calls'} : [];
+			my $n = scalar @{$calls};
+			return $missed ? 'You have no missed calls.' : 'There are no recent calls.' unless $n;
+			my $last = $n > 3 ? 2 : $n - 1;
+			my @said;
+			foreach my $call ( @{$calls}[0 .. $last] ) {
+				next unless ref $call eq 'HASH';
+				my $who = ($call->{'name'} // '') ne '' ? $call->{'name'}
+					: (($call->{'number'} // '') ne '' ? $call->{'number'} : 'someone');
+				my $when = &_phone_call_when($call->{'when'});
+				push @said, length $when ? $who . ' at ' . $when : $who;
+			}
+			return $missed ? 'You have no missed calls.' : 'There are no recent calls.' unless @said;
+			if ($missed) {
+				my $lead = $n == 1 ? 'You have one missed call' : 'You have ' . $n . ' missed calls';
+				return $lead . '. The latest was from ' . $said[0] . '.';
+			}
+			return 'Your latest call was from ' . $said[0] . '.' if $n == 1;
+			return 'Your latest calls were from ' . join(', ', @said) . '.';
+		},
+	},
+	# A voicemail is the recording the reception kept, filed on the call's own
+	# appointment with the Chat note that holds the words. Nothing filed answers
+	# none rather than inventing a message.
+	{
+		app => 'phone', do => 'voicemail', kind => 'read',
+		method => 'get', route => '/manager/phone/voicemail',
+		params => {},
+		desc => 'read the latest voicemail and its transcript',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			return 'There is no voicemail.'
+				if (($d->{'result'} // '') eq 'none' || (0 + ($d->{'count'} // 0)) < 1);
+			my $who = ($d->{'name'} // '') ne '' ? $d->{'name'}
+				: (($d->{'number'} // '') ne '' ? $d->{'number'} : 'someone');
+			my $when = &_phone_call_when($d->{'when'});
+			my $said = 'The latest voicemail is from ' . $who;
+			$said .= ', left ' . $when if length $when;
+			$said .= '.';
+			my $text = $d->{'transcript'} // '';
+			$text =~ s/\s+/ /g;
+			$text =~ s/^\s+|\s+$//g;
+			if (length $text) {
+				my $long = length($text) > 300;
+				$text = substr($text, 0, 300);
+				if ($long) {
+					$text =~ s/\S+$//;
+					$text =~ s/\s+$//;
+				}
+				$said .= ' It says: ' . $text . ($long ? '...' : '');
+			}
+			elsif ($d->{'sealed'}) {
+				$said .= ' Its transcript is sealed and I cannot read it.';
+			}
+			return $said;
 		},
 	},
 

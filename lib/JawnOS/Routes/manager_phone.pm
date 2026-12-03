@@ -6,6 +6,8 @@ use warnings;
 sub routes {
 	return (
 	[23201, 'get', '/manager/phone', 'action_23201'],
+	[23202, 'get', '/manager/phone/recent', 'action_23202'],
+	[23203, 'get', '/manager/phone/voicemail', 'action_23203'],
 	[24603, 'post', '/manager/phone/dial', 'action_24603'],
 	[24636, 'post', '/manager/phone/call', 'action_24636'],
 	[24755, 'get', '/manager/phone/sync', 'action_24755'],

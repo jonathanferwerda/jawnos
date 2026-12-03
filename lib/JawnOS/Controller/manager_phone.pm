@@ -62,6 +62,44 @@ use IPC::Open2 qw(open2);
 
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
 
+# The latest phone appointments, newest first: the query the Phone app's Recent
+# pane and the spoken "who called" answer share.
+sub _phone_recent_rows {
+	return &subs::db_query('select app,uuid,timestamp,type,duration,account from appointments where subtype=? order by timestamp desc limit 60', 'phone')->hashes;
+}
+
+# The same list with the desk's blacklist left out. A blocked number never rang,
+# so its cancelled call is not a call to read.
+sub _phone_recent_calls {
+	my ($blocked) = @_;
+	$blocked = &phone_blocked() unless ref $blocked eq 'ARRAY';
+	return &phone_recent_unblocked(
+		&_phone_recent_rows(),
+		[ map { $_->{'number'} } @{$blocked} ],
+	);
+}
+
+# The newest voicemail the house filed: a kept recording is added to the phone
+# appointment's file list as an audio entry, carrying the Chat note that holds
+# the call's words. The appointment's own time is when the call came.
+sub _latest_voicemail {
+	my $rows = &subs::db_query(
+		'select app,uuid,timestamp,account,file from appointments where subtype=? and file is not null and file != ? order by timestamp desc limit 40',
+		'phone', '',
+	)->hashes;
+	foreach my $row ( @{$rows} ) {
+		my $files = eval { decode_json($row->{'file'}) };
+		next unless ref $files eq 'ARRAY' || ref $files eq 'HASH';
+		$files = [$files] if ref $files eq 'HASH';
+		foreach my $entry ( reverse @{$files} ) {
+			next unless ref $entry eq 'HASH';
+			next unless (($entry->{'type'} // '') eq 'audio' || ($entry->{'note_uuid'} // '') ne '');
+			return { row => $row, entry => $entry };
+		}
+	}
+	return undef;
+}
+
 # GET /manager/phone
 sub action_23201 {
 	my $c = shift;
@@ -76,7 +114,7 @@ sub action_23201 {
 	# appointment so the house keeps the record, but the pane is for calls to
 	# read, and a number the desk blocks is not one of them.
 	my $calls = &phone_recent_unblocked(
-		&subs::db_query('select app,uuid,timestamp,type,duration,account from appointments where subtype=? order by timestamp desc limit 60', 'phone')->hashes,
+		&_phone_recent_rows(),
 		[ map { $_->{'number'} } @{$blocked} ],
 	);
 	# a row carries its own route (the number's own, or '' for the person's
@@ -129,6 +167,77 @@ sub action_23201 {
 	);
 	my $contents = &window_maker({ user_agent => $c->param('user_agent'), app => 'phone', title => 'Phone', contents => $content }, $c->param('timestamp'));
 	$c->render(text => $contents);
+}
+
+# GET /manager/phone/recent
+#
+# The spoken "who called" and "missed calls" answers. The same rows the Recent
+# pane shows, bare: who, which number, when, and whether the call was answered.
+# `missed=yes` keeps only the calls nobody answered, which the app files as a
+# cancelled phone appointment.
+sub action_23202 {
+	my $c = shift;
+	my $missed = $c->param('missed') ? 1 : 0;
+	my $calls = &_phone_recent_calls();
+	$calls = [ grep { ($_->{'type'} // '') eq 'cancel' } @{$calls} ] if $missed;
+	my $count = scalar @{$calls};
+	my @rows;
+	if ($count) {
+		my $last = $count > 10 ? 9 : $count - 1;
+		foreach my $call ( @{$calls}[0 .. $last] ) {
+			push @rows, {
+				uuid => $call->{'uuid'} || '',
+				app => $call->{'app'} || 'phone',
+				name => &subs::format_name($call->{'app'} || 'phone'),
+				number => $call->{'account'} || '',
+				when => 0 + ($call->{'timestamp'} || 0),
+				type => $call->{'type'} || '',
+				missed => (($call->{'type'} // '') eq 'cancel') ? 1 : 0,
+				duration => 0 + ($call->{'duration'} || 0),
+			};
+		}
+	}
+	$c->render(json => { result => 'ok', missed => $missed, count => $count, calls => \@rows });
+}
+
+# GET /manager/phone/voicemail
+#
+# The spoken "voicemail" answer: the newest message the house filed, and its
+# words when the Chat note beside the recording opens under this house's key. A
+# body that will not open is reported sealed and never spoken; nothing filed
+# answers none rather than inventing a message.
+sub action_23203 {
+	my $c = shift;
+	my $found = &_latest_voicemail();
+	unless ($found) {
+		$c->render(json => { result => 'none', count => 0 });
+		return;
+	}
+	my ($row, $entry) = @{$found}{qw(row entry)};
+	my $note_uuid = $entry->{'note_uuid'} || '';
+	my $transcript = '';
+	my $sealed = 0;
+	if (length $note_uuid) {
+		my $read = &phone_voicemail_transcript($note_uuid);
+		if (ref $read eq 'HASH' && $read->{'ok'}) {
+			$transcript = $read->{'text'} // '';
+			$sealed = 1 unless length $transcript;
+		}
+		else {
+			$sealed = 1;
+		}
+	}
+	$c->render(json => {
+		result => 'ok',
+		count => 1,
+		app => $row->{'app'} || 'phone',
+		name => &subs::format_name($row->{'app'} || 'phone'),
+		number => $row->{'account'} || '',
+		when => 0 + ($row->{'timestamp'} || 0),
+		note_uuid => $note_uuid,
+		transcript => $transcript,
+		sealed => $sealed ? 1 : 0,
+	});
 }
 
 # POST /manager/phone/dial

@@ -1,11 +1,13 @@
-# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/10_voice_actions_comms.pl lib/JawnOS/Routes/voice_music_extra.pm lib/JawnOS/Controller/voice_music_extra.pm lib/JawnOS/Controller/manager_mail.pm lib/JawnOS/Routes/manager_mail.pm
+# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/10_voice_actions_comms.pl lib/JawnOS/Routes/voice_music_extra.pm lib/JawnOS/Controller/voice_music_extra.pm lib/JawnOS/Controller/manager_mail.pm lib/JawnOS/Routes/manager_mail.pm lib/JawnOS/Controller/manager_phone.pm lib/JawnOS/Routes/manager_phone.pm lib/JawnOS/Manager/Part12.pm
 # covers:    The communications actions voice was missing: mail send, search and a
-#           spoken read of a letter, chat/sms send_text, the phone dial and the
+#           spoken read of a letter, chat/sms send_text, the phone dial, the
+#           spoken "who called" / missed calls and voicemail reads, and the
 #           Music transport. Every entry names a route the server dispatches (or
 #           the new music route module), a kind and method that agree, an
 #           app-scoped help topic and a speech sub; the key actions carry the
 #           exact parameters their controllers read. The mail read speaks a
-#           fixture letter and refuses a body sealed to another key.
+#           fixture letter and refuses a body sealed to another key; the phone
+#           reads speak fixture calls and one filed voicemail, never a real log.
 
 use strict;
 use warnings;
@@ -16,6 +18,7 @@ use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use JawnOSTest;
 use Mojo::SQLite;
+use Mojo::JSON qw(encode_json);
 
 require './perl/gb/03_engines_and_tools.pl';
 my $base = scalar @gb::app_actions;
@@ -23,9 +26,11 @@ require './perl/gb/10_voice_actions_comms.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 require 'JawnOS/Controller/manager_mail.pm';
+require 'JawnOS/Controller/manager_phone.pm';
+require 'JawnOS/Manager/Part12.pm';
 require 'JawnOS/Routes/voice_music_extra.pm';
 
-my %mine_key = map { $_ => 1 } qw(email/send email/search email/read chat/send_text phone/dial music/transport);
+my %mine_key = map { $_ => 1 } qw(email/send email/search email/read chat/send_text phone/dial phone/recent phone/voicemail music/transport);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the communications actions file declares entries');
 
@@ -194,6 +199,16 @@ is_deeply([ sort keys %{ $dial->{'params'} } ], [ 'number', 'person' ], 'phone d
 ok(!($dial->{'required'}->{'number'}), 'phone dial does not require a number when a person is named');
 like(($dial->{'params'}->{'person'} // ''), qr/person/i, 'phone dial offers a person name');
 
+# Who called, and the calls nobody answered. The same rows the Phone app's
+# Recent pane reads, bare; missed keeps only the cancelled appointments.
+my $recent = entry_is('phone/recent', 'read', 'get', '/manager/phone/recent', 'phone recent');
+is_deeply([ sort keys %{ $recent->{'params'} } ], [ 'missed' ], 'phone recent declares missed');
+ok(!$recent->{'required'}->{'missed'}, 'phone recent does not require missed');
+
+# The latest message the reception kept, with the Chat note beside it.
+my $voicemail = entry_is('phone/voicemail', 'read', 'get', '/manager/phone/voicemail', 'phone voicemail');
+is_deeply([ sort keys %{ $voicemail->{'params'} } ], [], 'phone voicemail takes no parameters');
+
 # Music transport reaches the new route module.
 my $music = entry_is('music/transport', 'write', 'post', '/manager/music/transport', 'music transport');
 is_deeply([ sort keys %{ $music->{'params'} } ], [ 'action' ], 'music transport declares action');
@@ -221,6 +236,130 @@ like($text->{'speech'}->('none', { digits => '5551234' }), qr/could not send/,
 
 like($dial->{'speech'}->({ ok => 1, number => '5551234' }), qr/Calling 5551234/,
 	'phone dial names the number');
+
+# A throwaway database holds only the fixture calls and one filed voicemail, so
+# no real call log is read. The fixture caller is the sanctioned test number.
+{
+	my $dbfile = "$JawnOSTest::SANDBOX/phone-comms-unit.sqlite";
+	unlink $dbfile if -e $dbfile;
+	my $sql = Mojo::SQLite->new('sqlite:' . $dbfile);
+	my $db = $sql->db;
+	$db->query('create table appointments (app text, uuid text unique, timestamp integer, type text, subtype text, duration integer, account text, file text, data text, stop_seen text, stop_timestamp text, server_time text, ost text, app_uuid text, source text)');
+	$db->query('create table mailbox (uuid text, timestamp integer, server_time integer, ost text, body text, status text, email text, phone text, from_email text, subject text, cc text, bcc text, seen text, starred text, thread text)');
+	$db->query('create table settings (setting text, value text, timestamp text, id integer primary key, app text, server_time text, device text, browser_tab_id text, uuid text unique, ost text, subsetting text, seed text)');
+	$db->query('create table security (level text, credential text, server_time text, timestamp text, database text, uuid text unique, ost text)');
+	my @st = stat($dbfile);
+	$gb::database_holder = {
+		server_time => &subs::rightNow(), database => $dbfile,
+		db => $db, dbh => $db->dbh, sql => $sql, pid => $$, dev => $st[0], ino => $st[1],
+	};
+	subs::preload('suds_grabber');
+	local *subs::suds_grabber = sub { return 'phone-comms-fixture-key' };
+	local *Manager::phone_blocked = sub { return [] };
+
+	my $now = &subs::rightNow();
+	my $caller = '5199188319';
+	&subs::db_insert('appointments', {
+		app => 'email_test', uuid => 'test-call-answered',
+		timestamp => $now - 3600000, type => 'stop', subtype => 'phone',
+		duration => 60000, account => $caller,
+	});
+	&subs::db_insert('appointments', {
+		app => 'email_test', uuid => 'test-call-missed',
+		timestamp => $now - 60000, type => 'cancel', subtype => 'phone',
+		duration => 0, account => $caller,
+	});
+	my $note_uuid = 'test-voicemail-note';
+	&subs::db_insert('mailbox', {
+		uuid => $note_uuid, timestamp => $now - 120000, server_time => $now,
+		body => &subs::note_encrypter('phone-comms-fixture-key', 'The roof quote is ready. Please call before noon.'),
+		status => 'inbox', phone => $caller,
+	});
+	&subs::db_insert('appointments', {
+		app => 'email_test', uuid => 'test-voicemail-call',
+		timestamp => $now - 120000, type => 'stop', subtype => 'phone',
+		duration => 30000, account => $caller,
+		file => encode_json([{
+			f => '/tmp/test-voicemail.wav', uuid => 'test-vm-file', type => 'audio',
+			note_uuid => $note_uuid, server_time => $now,
+		}]),
+	});
+
+	{
+		package PhoneCommsTestController;
+		sub new { my ($class, %param) = @_; return bless { param => \%param }, $class }
+		sub param { return $_[0]->{'param'}->{$_[1]} }
+		sub render { my ($self, %args) = @_; $self->{'rendered'} = $args{'json'}; return 1 }
+	}
+
+	my $c1 = PhoneCommsTestController->new();
+	main::Manager::action_23202($c1);
+	my $all = $c1->{'rendered'};
+	is($all->{'result'}, 'ok', 'the recent route answers calls');
+	is($all->{'count'}, 3, 'the recent route lists every unblocked call');
+	is($all->{'calls'}[0]{'uuid'}, 'test-call-missed', 'the recent route is newest first');
+	is($all->{'calls'}[0]{'missed'}, 1, 'a cancelled call reads as missed');
+	is($all->{'calls'}[0]{'name'}, 'Email Test', 'the recent route names the caller');
+	is($all->{'calls'}[0]{'number'}, $caller, 'the recent route carries the number');
+
+	my $c2 = PhoneCommsTestController->new(missed => 'yes');
+	main::Manager::action_23202($c2);
+	my $missed = $c2->{'rendered'};
+	is($missed->{'count'}, 1, 'missed keeps only the calls nobody answered');
+	is($missed->{'calls'}[0]{'uuid'}, 'test-call-missed', 'the missed call is the cancelled one');
+
+	my $recent_speech = $recent->{'speech'}->($all, {});
+	like($recent_speech, qr/Email Test/, 'the recent speech names the fixture caller');
+	like($recent_speech, qr/at \d{4}-\d{2}-\d{2} at \d{1,2}:\d{2} (?:am|pm)/,
+		'the recent speech says when the call came');
+	like($recent->{'speech'}->($missed, { missed => 'yes' }), qr/one missed call/i,
+		'the missed speech counts the missed call');
+	like($recent->{'speech'}->({ result => 'ok', count => 0, calls => [] }, {}), qr/no recent calls/,
+		'the recent speech says when there is nothing');
+
+	my $c3 = PhoneCommsTestController->new();
+	main::Manager::action_23203($c3);
+	my $vm = $c3->{'rendered'};
+	is($vm->{'result'}, 'ok', 'the voicemail route answers a filed message');
+	is($vm->{'name'}, 'Email Test', 'the voicemail route names the caller');
+	is($vm->{'number'}, $caller, 'the voicemail route carries the number');
+	like($vm->{'transcript'}, qr/roof quote is ready/i, 'the voicemail route returns the transcript');
+	my $vm_speech = $voicemail->{'speech'}->($vm, {});
+	like($vm_speech, qr/Email Test/, 'the voicemail speech names the caller');
+	like($vm_speech, qr/It says:.*roof quote is ready/i, 'the voicemail speech reads the transcript');
+
+	# A transcript sealed to another key is reported, never spoken.
+	&subs::db_query('delete from appointments where uuid = ?', 'test-voicemail-call');
+	&subs::db_insert('mailbox', {
+		uuid => 'test-voicemail-sealed', timestamp => $now - 300000, server_time => $now,
+		body => &subs::note_encrypter('another-house-key', 'this must not be spoken'),
+		status => 'inbox', phone => $caller,
+	});
+	&subs::db_insert('appointments', {
+		app => 'email_test', uuid => 'test-voicemail-sealed-call',
+		timestamp => $now - 300000, type => 'stop', subtype => 'phone',
+		duration => 15000, account => $caller,
+		file => encode_json([{
+			f => '/tmp/test-voicemail-sealed.wav', uuid => 'test-vm-sealed-file', type => 'audio',
+			note_uuid => 'test-voicemail-sealed', server_time => $now,
+		}]),
+	});
+	my $c4 = PhoneCommsTestController->new();
+	main::Manager::action_23203($c4);
+	my $sealed = $c4->{'rendered'};
+	is($sealed->{'sealed'}, 1, 'a body sealed to another key is reported sealed');
+	is($sealed->{'transcript'}, '', 'the sealed body is not handed over');
+	my $sealed_speech = $voicemail->{'speech'}->($sealed, {});
+	like($sealed_speech, qr/sealed and I cannot read/, 'the voicemail speech refuses the sealed body');
+	unlike($sealed_speech, qr/this must not be spoken/, 'the sealed body is never spoken');
+
+	&subs::db_query('delete from appointments where uuid = ?', 'test-voicemail-sealed-call');
+	my $c5 = PhoneCommsTestController->new();
+	main::Manager::action_23203($c5);
+	is($c5->{'rendered'}{'result'}, 'none', 'nothing filed answers none');
+	like($voicemail->{'speech'}->($c5->{'rendered'}, {}), qr/no voicemail/,
+		'the voicemail speech says there is none');
+}
 
 like($music->{'speech'}->({ action => 'pause' }), qr/Paused/, 'music transport speaks pause');
 like($music->{'speech'}->({ action => 'prev' }), qr/back a track/, 'music transport speaks previous');
