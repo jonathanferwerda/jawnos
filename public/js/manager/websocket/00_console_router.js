@@ -354,6 +354,12 @@ var jawnosConsoleCommands = {
 	},
 	smsMms: function (a) {
 		var d = String(a[0]), t = String(a[1]), p = a[2] || [], u = String(a[3] || '');
+		// The server's command carries the parts as a JSON string (json_chars);
+		// the bridge wants the array, so decode it here. A caller that already
+		// sends an array (the page's own mailAttachments) passes through.
+		if (typeof p === 'string') {
+			try { p = JSON.parse(p); } catch (e) { p = []; }
+		}
 		var r = (typeof jawnSmsMms === 'function') ? jawnSmsMms(d, t, p, u) : 'no bridge';
 		if (typeof window.__jawnSmsResult === 'function') {
 			window.__jawnSmsResult({ ok: (r === 'ok' ? 1 : 0), via: 'mms_command', error: (r === 'ok' ? '' : r) });

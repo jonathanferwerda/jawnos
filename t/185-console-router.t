@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/websocket/00_console_router.js public/js/manager/websocket/01_message_handler.js public/js/manager/websocket.js perl/Websocket.pl lib/JawnOS/Manager/Part31.pm lib/JawnOS/Domain/Render.pm
+# tests-for: public/js/manager/websocket/00_console_router.js public/js/manager/websocket/01_message_handler.js public/js/manager/websocket.js perl/Websocket.pl lib/JawnOS/Manager/Part31.pm lib/JawnOS/Domain/Render.pm t/lib/console_router_matrix.js
 # covers:    The console channel routes named commands and never evals a frame.
 
 use strict;
@@ -90,6 +90,32 @@ SKIP: {
 	my $file = "$root/public/js/manager/websocket/00_console_router.js";
 	my $out = `$node $matrix $file 2>&1`;
 	is($? >> 8, 0, 'the command matrix passes') or diag($out);
+}
+
+# The server's smsMms command carries the parts as a JSON string (json_chars);
+# the router must decode it before jawnSmsMms, which stringifies the array.
+SKIP: {
+	skip 'node is not installed', 1 unless $node;
+	my $file = "$root/public/js/manager/websocket/00_console_router.js";
+	my $js = <<'JS';
+const fs=require('fs'), vm=require('vm'), assert=require('assert');
+const code=fs.readFileSync(process.argv[1],'utf8');
+const ctx={console:{warn(){},error(){},log(){}},JSON,window:{},document:{hidden:false},
+  location:{reload(){}},$:()=>({}),Math};
+vm.createContext(ctx); vm.runInContext(code,ctx);
+let seen=null;
+ctx.jawnSmsMms=(d,t,p,u)=>{ seen=p; return 'ok'; };
+ctx.window.__jawnSmsResult=()=>{};
+ctx.jawnosConsoleRun({cmd:'smsMms',args:['555','hi','[{"path":"/x","mime":"image/png"}]','u1']});
+assert(Array.isArray(seen) && seen[0].path === '/x', 'string parts parsed');
+seen=null;
+ctx.jawnosConsoleRun({cmd:'smsMms',args:['555','hi',[{path:'/y',mime:'image/png'}],'u1']});
+assert(Array.isArray(seen) && seen[0].path === '/y', 'array parts passed');
+console.log('smsMms-ok');
+JS
+	my $out = '';
+	if (open(my $fh, '-|', $node, '-e', $js, $file)) { local $/; $out = <$fh> // ''; close $fh; }
+	is($? >> 8, 0, 'the smsMms command decodes its parts') or diag($out);
 }
 
 done_testing();
