@@ -1348,18 +1348,8 @@ sub voice_brain {
 			&subs::say_it($speech);
 		}
 	};
-	# A reminder's standalone Clock alarm carries no date, so it is only set for a
-	# reminder that falls later today; a later day relies on the appointment's own
-	# alarm, which fires at the right moment and keeps the correct date. Compare
-	# the house's calendar days, not the worker's: the box keeps UTC while the
-	# person reads the house zone.
-	my $same_day = sub {
-		my ($ms) = @_;
-		return 0 unless defined $ms && $ms =~ /^\s*\d+\s*$/;
-		my $day = &subs::clock_zone_text($ms, undef, '%Y-%m-%d');
-		my $today = &subs::clock_zone_text(&subs::rightNow(), undef, '%Y-%m-%d');
-		return ($day ne '' && $day eq $today) ? 1 : 0;
-	};
+	# A reminder's standalone Clock alarm now carries the moment it is for, so a
+	# later day sets it too; nothing here recomputes the day.
 	# A write proposed on an earlier turn rides on the next utterance from the
 	# watch that heard it - and only that watch. A spoken "yes" runs it now; "no"
 	# drops it; anything else drops it too, so an unrelated answer cannot confirm
@@ -1375,12 +1365,11 @@ sub voice_brain {
 			if (($pending->{'kind'} // '') eq 'promote') {
 				if ($answer eq 'yes') {
 					my $r = eval { &Manager::guide_promote_staged(&subs::controller_builder(), $pending->{'uuid'}) } || {};
-					# A reminder's held row also carries the Clock alarm, but only for
-					# one that falls later today. It is set only once the appointment it
-					# belongs to is saved, and never for a later day, whose appointment
-					# carries the reminder itself.
-					my $alarm = (!$r->{'error'} && ref $pending->{'alarm'} eq 'HASH'
-						&& $same_day->($pending->{'timestamp'})) ? $pending->{'alarm'} : undef;
+					# A reminder's held row also carries the Clock alarm, now with the
+					# moment it is for, so it is set for any day once the appointment it
+					# belongs to is saved.
+					my $alarm = (!$r->{'error'} && ref $pending->{'alarm'} eq 'HASH')
+						? $pending->{'alarm'} : undef;
 					if ($alarm) {
 						eval { &Manager::app_action_execute(&subs::controller_builder(), {
 							action => 'app', app => 'clock', do => 'alarm',
@@ -1611,20 +1600,20 @@ sub voice_brain {
 		my $delta = ($staged->{'timestamp'} // 0) - &subs::rightNow();
 		my $ahead = $delta > 60000 ? (', in ' . &Manager::guide_length_words($delta)) : '';
 		my $detail = $what . ' at ' . $clock . $ahead;
-		# The Clock app already owns the alarm; the reminder supplies its words
-		# and the time as the hour and minute that route takes. The stage helper
-		# read that hour and minute in the house zone and handed them back, so the
-		# wrist no longer reads the worker's own clock. The route carries no date,
-		# so the alarm is only set for a reminder that falls later today: a later
-		# day relies on the appointment's own alarm, which fires at the right moment
-		# and keeps the correct date.
+		# The Clock app already owns the alarm; the reminder supplies its words,
+		# the time as the hour and minute that route takes, and the one-off moment
+		# it fires at. The stage helper read the day, hour and minute in the house
+		# zone and handed them back, so the wrist no longer reads the worker's own
+		# clock, and a later day sets a dated alarm rather than relying on the
+		# appointment alone.
 		my $staged_alarm = ref $staged->{'alarm'} eq 'HASH' ? $staged->{'alarm'} : {};
-		my $alarm = ($staged->{'same_day'}
-			&& defined $staged_alarm->{'hour'} && defined $staged_alarm->{'minute'}) ? {
+		my $alarm = (defined $staged_alarm->{'hour'} && defined $staged_alarm->{'minute'}) ? {
 			action => 'add', hour => $staged_alarm->{'hour'},
 			minute => $staged_alarm->{'minute'},
 			label => ($staged_alarm->{'label'} // $what),
 			app => $staged->{'app'}, enabled => 1,
+			date => ($staged_alarm->{'date'} // ''),
+			at => (defined $staged_alarm->{'at'} ? $staged_alarm->{'at'} : $staged->{'timestamp'}),
 		} : undef;
 		my $carry = $alarm ? '' : ' The appointment will remind you then.';
 		my $confirm = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });
@@ -1644,8 +1633,8 @@ sub voice_brain {
 				return $out;
 			}
 		}
-		# The held row carries its timestamp so a later "yes" can re-check the day
-		# before the standalone alarm runs; a later day stores no alarm at all.
+		# The held row carries its timestamp so a later "yes" still has the moment
+		# the reminder is for; the alarm alongside it is already dated.
 		my $held = { kind => 'promote', uuid => $staged->{'staged'},
 			label => ('the reminder to ' . $detail), timestamp => $staged->{'timestamp'} };
 		$held->{'alarm'} = $alarm if $alarm;

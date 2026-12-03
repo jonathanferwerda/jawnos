@@ -1490,10 +1490,10 @@ sub guide_stage_appointment($c, $params) {
 	my $type = $params->{'type'} || 'stop';
 	$type = 'stop' if $type eq 'usual';
 	my $timestamp = &guide_when_ms($params->{'timestamp'});
-	# A reminder's standalone Clock alarm carries no date, so it is only set for
-	# a reminder that falls later today; a later day relies on the appointment's
-	# own alarm. Decide that here, in the house zone, so the screen and the wrist
-	# read the same answer instead of recomputing the day from their own clock.
+	# A reminder's standalone Clock alarm now carries the moment it is for, so it
+	# can fire on any day; the house-zone day is still handed back so a caller can
+	# say which day it is, but it no longer decides whether an alarm is set. Decide
+	# it here, in the house zone, so the screen and the wrist read the same answer.
 	my $today = &subs::clock_zone_text($now, undef, '%Y-%m-%d');
 	my $day = &subs::clock_zone_text($timestamp, undef, '%Y-%m-%d');
 	my $same_day = ($day ne '' && $day eq $today) ? 1 : 0;
@@ -1503,11 +1503,10 @@ sub guide_stage_appointment($c, $params) {
 	# resolved to the tree's own sign now (a start accrues negative), so the staged
 	# row shows the length the person will get
 	my $duration = &guide_duration_ms($params->{'duration'}, $type);
-	# The standalone Clock alarm a reminder sets takes an hour and a minute, not a
-	# date. Read them here, in the house zone, so the screen and the wrist post the
-	# same wall time instead of each reading its own clock. The date rides along for
-	# the record; a later day sets no standalone alarm, because that route cannot
-	# carry the date, and the appointment's own alarm rings then.
+	# The standalone Clock alarm a reminder sets takes the moment it is for as an
+	# exact epoch millisecond, so a later day rings there too. The hour and minute
+	# are read here, in the house zone, for the row's face and for a caller that
+	# can only carry a clock time; the date names the house-zone day the same way.
 	my $alarm_hour = &subs::clock_zone_text($timestamp, undef, '%H');
 	my $alarm_minute = &subs::clock_zone_text($timestamp, undef, '%M');
 	my $alarm = {

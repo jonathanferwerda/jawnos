@@ -366,11 +366,10 @@ function helpResolveWhen(when) {
 	return isNaN(d) ? Date.now() : d;
 }
 
-// A reminder's standalone Clock alarm carries no date, so it is only set for a
-// reminder later today; a later day relies on the appointment's own alarm. The
-// server makes that house-zone decision when it stages the appointment, so the
-// screen reads its same_day field instead of recomputing the day from the
-// browser clock.
+// A reminder's standalone Clock alarm carries the moment it is for, so it is set
+// for a later day as well. The server makes the house-zone decision when it
+// stages the appointment and hands back the dated alarm, which the screen posts
+// as it is rather than recomputing anything from the browser clock.
 function helpDoAction(a, cb) {
 	a = a || {};
 	if (a.action === 'open_app') {
@@ -488,13 +487,12 @@ function helpDoAction(a, cb) {
 			if (r && r.ask) { cb(r.ask, r.ask); return; }
 			if (!r || !r.staged) { cb('I could not stage that reminder.'); return; }
 			var at = new Date(parseInt(r.timestamp, 10));
-			// the server already decided, in the house zone, whether the reminder
-			// is today and the alarm's hour and minute; the screen posts that object
-			// as it is rather than read its own clock
-			var same_day = !!(r && r.same_day);
+			// the server already worked out, in the house zone, the alarm's hour,
+			// minute, date and exact moment; the screen posts that object as it is
+			// rather than read its own clock
 			var alarm = (r && r.alarm) || null;
 			var set_alarm = function () {
-				if (!same_day) {
+				if (!alarm) {
 					cb('Reminder set: ' + text + ' at ' + at.toLocaleString() + '. The appointment will remind you then.',
 						'Done - I will remind you then.');
 					return;
@@ -513,8 +511,8 @@ function helpDoAction(a, cb) {
 				return;
 			}
 			jawnos_help_last_staged = r.staged;
-			jawnos_help_last_alarm = same_day ? alarm : null;
-			cb(same_day
+			jawnos_help_last_alarm = alarm;
+			cb(alarm
 				? ('Staged a reminder to "' + text + '" for ' + at.toLocaleString() + '. It is NOT saved yet.')
 				: ('Staged a reminder to "' + text + '" for ' + at.toLocaleString() + '. The appointment will remind you then. It is NOT saved yet.'),
 				'I have staged it - say yes and I will save it.');

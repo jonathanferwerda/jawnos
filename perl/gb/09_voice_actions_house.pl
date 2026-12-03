@@ -33,6 +33,8 @@ push @gb::app_actions, (
 			hour => 'the hour of the day, 0 to 23 (save)',
 			minute => 'the minute, 0 to 59 (save)',
 			days => 'the days it repeats, comma separated (save)',
+			date => 'the one-off day the alarm fires, YYYY-MM-DD in the house zone (add, save)',
+			at => 'the exact moment a one-off alarm fires, in epoch milliseconds (add, save)',
 			label => 'the alarm\'s name (save)',
 			enabled => '1 to arm it, 0 to leave it off (save)',
 			sound => 'the ring sound (save)',

@@ -266,6 +266,8 @@ is($alarms[0]{'action'}{'params'}{'action'}, 'add', 'the alarm is added');
 is($alarms[0]{'action'}{'params'}{'label'}, 'call Jordan Blake', 'the alarm carries the reminder words');
 is($alarms[0]{'action'}{'params'}{'hour'}, $stage_hour, 'the alarm carries the house-zone reminder hour');
 is($alarms[0]{'action'}{'params'}{'minute'}, $stage_minute, 'and its house-zone minute');
+is($alarms[0]{'action'}{'params'}{'date'}, '2027-01-15', 'and the one-off house-zone date');
+is($alarms[0]{'action'}{'params'}{'at'}, $stage_ts, 'and the exact moment it fires');
 like($replied[0] // '', qr/^Saved the reminder to call Jordan Blake at 5pm, in 3h 59m\.$/,
 	'and speaks the saved reminder');
 ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'the hold is gone');
@@ -295,8 +297,8 @@ is(scalar @alarms, 1, 'and its clock alarm is set');
 ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'nothing is held');
 $confirm_setting = 'on';
 
-# A reminder for a later day skips the standalone Clock alarm: the appointment
-# keeps the correct date and carries the reminder itself.
+# A reminder for a later day now sets a dated one-off Clock alarm as well as the
+# appointment, so a later reminder rings like a real alarm on its own day.
 $stage_ts = $now + 86_400_000;
 $stage_day = '2027-01-16';
 $next_action = '{"action":"remind","text":"call Jordan Blake","when":"tomorrow at 3","app":"people"}';
@@ -306,32 +308,40 @@ $next_action = '{"action":"remind","text":"call Jordan Blake","when":"tomorrow a
 $v = turn('remind me to call Jordan Blake tomorrow at three');
 ok($v && $v->{'handled'}, 'a later-day remind is claimed');
 is($v->{'staged'}, 'u-new', 'the later-day reminder is still staged');
-ok(!exists $v->{'alarm'}, 'the later-day reminder carries no clock alarm');
+ok(ref $v->{'alarm'} eq 'HASH', 'the later-day reminder carries a dated clock alarm');
+is($v->{'alarm'}{'date'}, '2027-01-16', 'the alarm carries the later house-zone date');
+is($v->{'alarm'}{'at'}, $stage_ts, 'and the exact later moment');
 is($stage_calls[0]{'type'}, 'start', 'and is staged as a start appointment');
-like($replied[0] // '', qr/appointment will remind you then/, 'and says the appointment carries it');
+like($replied[0] // '', qr/Say yes to save it\.$/, 'the later-day remind still asks for a yes');
 ok(Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'the later-day reminder is held for yes');
-is(scalar @alarms, 0, 'no clock alarm is set for a later day');
+is(scalar @alarms, 0, 'no clock alarm is set before the yes');
 
-# yes still saves the appointment, without the standalone alarm
+# yes saves the appointment and sets the dated alarm
 $v = turn('yes');
 ok($v && $v->{'handled'} && $v->{'saved'}, 'a yes saves the later-day reminder');
 is_deeply(\@promoted, ['u-new'], 'the held later-day reminder is promoted');
-ok(!exists $v->{'alarm'}, 'the save carries no clock alarm');
-is(scalar @alarms, 0, 'and no clock alarm is set');
+ok(ref $v->{'alarm'} eq 'HASH', 'the save carries the dated clock alarm');
+is(scalar @alarms, 1, 'and sets it');
+is($alarms[0]{'action'}{'params'}{'date'}, '2027-01-16', 'the alarm names the later day');
+is($alarms[0]{'action'}{'params'}{'at'}, $stage_ts, 'and the exact moment it fires');
 ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'the hold is gone');
 $stage_ts = $now + 14_340_000;
 $stage_day = '2027-01-15';
 
 # ------------------------------------------------------------ the screen
-# The screen reads the server's same-day answer; it no longer recomputes the
-# day from the browser clock.
+# The screen posts the dated alarm the server staged; it no longer gates the
+# alarm on the browser's own day.
 my $help_js = read_file('public/js/manager/help.js');
-like($help_js, qr/var same_day = !!\(r && r\.same_day\)/,
-	'the reminder reads the server same_day field');
 like($help_js, qr/var alarm = \(r && r\.alarm\)/,
 	'and takes the alarm object the server returned');
-like($help_js, qr/if \(!same_day\)/,
-	'and posts the Clock alarm only when it is set');
+like($help_js, qr/if \(!alarm\)/,
+	'the reminder falls back only when the server returns no alarm');
+like($help_js, qr/jawnos_help_last_alarm = alarm;/,
+	'and holds the same object for the promote');
+unlike($help_js, qr/var same_day = !!\(r && r\.same_day\)/,
+	'the screen no longer reads a same-day verdict');
+unlike($help_js, qr/if \(!same_day\)/,
+	'and no longer gates the Clock alarm on the day');
 unlike($help_js, qr/at\.getHours\(\)/, 'the screen never takes the alarm hour from its own clock');
 unlike($help_js, qr/at\.getMinutes\(\)/, 'nor the alarm minute');
 unlike($help_js, qr/helpReminderSameDay/,

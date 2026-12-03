@@ -47,6 +47,34 @@ ok(subs::clock_alarm_skip_covers($later, ts(2026, 11, 14, 10, 0, 0)),
 ok(!subs::clock_alarm_skip_covers($later, ts(2026, 11, 15, 10, 0, 0)),
 	'and tomorrow at the edited time rings');
 
+# --- a dated alarm fires once, on its own local day ---------------------------
+my $morning = ts(2026, 11, 14, 8, 0, 0);
+my $dated = { hour => 9, minute => 25, date => '2026-11-14', enabled => 1, uuid => 'dated-test' };
+is(subs::clock_alarm_next_ms($dated, $morning), ts(2026, 11, 14, 9, 25, 0),
+	'a dated alarm fires at its own time today');
+ok(!defined subs::clock_alarm_next_ms($dated, ts(2026, 11, 14, 9, 26, 0)),
+	'and not again once its moment has passed');
+ok(!defined subs::clock_alarm_next_ms($dated, ts(2026, 11, 15, 0, 0, 0)),
+	'nor on a later day');
+ok(!defined subs::clock_alarm_next_ms({ %$dated, date => '2026-11-13' }, $morning),
+	'and a date already past does not fire');
+
+# The exact moment a reminder stages wins over hour and minute and carries any day.
+my $moment = ts(2026, 11, 16, 7, 30, 0);
+my $exact = { hour => 7, minute => 30, at => $moment, enabled => 1 };
+is(subs::clock_alarm_next_ms($exact, $morning), $moment, 'an exact one-off moment fires there');
+ok(!defined subs::clock_alarm_next_ms($exact, $moment), 'strictly after, never a second time');
+
+# A dated alarm is one-off: the date (or the exact moment) replaces weekly days,
+# which is what lets the firing loop turn it off after its one ring.
+my $normal = subs::clock_normalize_alarm({ hour => 9, minute => 25, days => [1, 2], date => '2026-11-14' });
+is_deeply($normal->{'days'}, [], 'a dated alarm drops its weekly days');
+is($normal->{'date'}, '2026-11-14', 'and keeps its date');
+is($normal->{'at'}, 0, 'with no exact moment');
+my $from_at = subs::clock_normalize_alarm({ hour => 7, minute => 30, days => [3], at => $moment });
+is_deeply($from_at->{'days'}, [], 'an exact one-off also drops its weekly days');
+is($from_at->{'at'}, $moment, 'and keeps its moment');
+
 # --- a skip named for a later day resumes after it ---------------------------
 my $friday = ts(2026, 11, 13, 12, 0, 0);
 my $monday = ts(2026, 11, 16, 9, 25, 0);
@@ -88,6 +116,8 @@ unlike($tick, qr/\$fire_at <= \$alarm->\{'skip_fire'\}/,
 	'the old "everything before this moment" test is gone');
 like($route, qr/clock_alarm_skip_target\(\$alarm, 0, \$now\)/,
 	'the browser skip names a real occurrence');
+like($route, qr/date => \$c->param\('date'\)/, 'the alarm route takes a one-off date');
+like($route, qr/at => \$c->param\('at'\)/, 'and an exact moment');
 unlike($route, qr/\$next = \$now;/, 'the route no longer stores "now" as a skip');
 
 # --- skip requests are queued, not overwritten ------------------------------

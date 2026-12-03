@@ -217,6 +217,10 @@ sub action_22744 {
 				hour => $hour,
 				minute => $minute,
 				days => \@days,
+				# A one-off alarm from a reminder names its own day; the exact
+				# moment is what fires, and the date keeps the row readable.
+				date => $c->param('date'),
+				at => $c->param('at'),
 				enabled => 1,
 				label => (defined $label && length $label ? $label : &subs::lang('alarm')),
 				sound => 'notifications/ring.mp3',
@@ -336,6 +340,8 @@ sub action_22744 {
 		else {
 			$alarm->{'hour'} = $c->param('hour') if defined $c->param('hour') && $c->param('hour') =~ /^\d+$/;
 			$alarm->{'minute'} = $c->param('minute') if defined $c->param('minute') && $c->param('minute') =~ /^\d+$/;
+			$alarm->{'date'} = $c->param('date') if defined $c->param('date');
+			$alarm->{'at'} = $c->param('at') if defined $c->param('at');
 			$alarm->{'label'} = $c->param('label') if defined $c->param('label');
 			if (defined $c->param('days')) {
 				$alarm->{'days'} = [ split /,/, $c->param('days') ];

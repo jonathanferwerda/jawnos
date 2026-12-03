@@ -228,6 +228,14 @@ sub clock_normalize_alarm {
 	my $nfc = ($in->{'nfc'} && $in->{'nfc'} ne '0' && $in->{'nfc'} ne 'off') ? 1 : 0;
 	my $nfc_action = (($in->{'nfc_action'} // '') eq 'dismiss') ? 'dismiss' : 'snooze';
 	my $enabled = defined $in->{'enabled'} ? (($in->{'enabled'} && $in->{'enabled'} ne '0' && $in->{'enabled'} ne 'off') ? 1 : 0) : 1;
+	# A one-off alarm names the day it fires: the exact moment when the row
+	# carries one, otherwise a calendar date with the alarm's own time. Either
+	# makes it a single firing, so a dated alarm never keeps weekly days.
+	my $date = defined $in->{'date'} ? "$in->{'date'}" : '';
+	$date =~ s/^\s+|\s+$//g;
+	$date = '' unless $date =~ /^\d{4}-\d{2}-\d{2}$/;
+	my $at = (defined $in->{'at'} && "$in->{'at'}" =~ /^\d+$/) ? int($in->{'at'}) : 0;
+	@days = () if $date ne '' || $at > 0;
 	my $self = &signatorial_designer() || '';
 	my @raw_machines = ref $in->{'machines'} eq 'ARRAY' ? @{ $in->{'machines'} } : split /,/, ($in->{'machines'} // '');
 	my (@machines, %seen_machine);
@@ -255,6 +263,8 @@ sub clock_normalize_alarm {
 		nfc => $nfc,
 		nfc_action => $nfc_action,
 		machines => \@machines,
+		date => $date,
+		at => $at,
 		# An alarm written from a future appointment points back at it, so the next
 		# appointment replaces the same Clock row instead of adding another one.
 		appt_uuid => ($in->{'appt_uuid'} // ''),
@@ -360,15 +370,26 @@ sub clock_timers_write {
 	return $timers;
 }
 
-# The next moment an alarm is due, strictly after $from. A day list of none is a
-# one-shot: the next such time, whatever day it lands on. The caller decides what
-# to do with a moment that has just gone by (the firing loop allows two minutes).
+# The next moment an alarm is due, strictly after $from. A dated alarm is one
+# shot at its own day and time (or its exact moment); a day list of none is a
+# one-shot at the next such time, whatever day it lands on. The caller decides
+# what to do with a moment that has just gone by (the firing loop allows two
+# minutes).
 sub clock_alarm_next_ms {
 	my ($alarm, $from) = @_;
 	my $hour = int($alarm->{'hour'} || 0);
 	my $minute = int($alarm->{'minute'} || 0);
-	my @days = @{ $alarm->{'days'} || [] };
 	$from = &rightNow() unless defined $from;
+	# An exact moment is the most faithful one: it does not depend on the day the
+	# worker reads its own clock in. A date alone uses the alarm's time that day.
+	my $at = int($alarm->{'at'} || 0);
+	return $at > $from ? $at : undef if $at > 0;
+	my $date = ($alarm->{'date'} // '');
+	if ($date =~ /^(\d{4})-(\d{2})-(\d{2})$/) {
+		my $candidate = POSIX::mktime(0, $minute, $hour, $3, $2 - 1, $1 - 1900) * 1000;
+		return $candidate > $from ? $candidate : undef;
+	}
+	my @days = @{ $alarm->{'days'} || [] };
 	my @lt = localtime(int($from / 1000));
 	my ($mday, $mon, $year) = @lt[3, 4, 5];
 	for my $offset (0 .. 8) {
