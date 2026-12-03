@@ -151,6 +151,49 @@ sub action_22114 {
 	$c->render(json => $response);
 }
 
+# POST /manager/budget/payable/settle
+# Settle the open bill owed to a named vendor - the voice's "pay the hydro
+# bill", which names no uuid and no amount. It reads the same open payables the
+# Payables table draws, takes the oldest open bill for that vendor, and writes
+# the same payment row the Pay button writes. An amount may narrow the payment;
+# without one the whole open balance is paid.
+sub action_22115 {
+	my $c = shift;
+	my $vendor = &subs::unformat_name($c->param('vendor'));
+	return $c->render(json => { error => &subs::ui('Which bill should I pay?') }) unless length $vendor;
+	my $payables = &accounting_payables(&subs::rightNow());
+	my @match;
+	foreach my $row ( @{ $payables->{'rows'} || [] } ) {
+		next unless ref $row eq 'HASH';
+		my $rv = lc($row->{'vendor'} // '');
+		next unless length $rv;
+		push @match, $row if $rv eq $vendor || index($rv, $vendor) >= 0 || index($vendor, $rv) >= 0;
+	}
+	return $c->render(json => { error => &subs::ui('I could not find an open ' . &subs::format_name($vendor) . ' bill.') })
+		unless @match;
+	my $bill = $match[0];
+	my $account = &subs::unformat_name($c->param('account'));
+	unless (length $account) {
+		my $row = &subs::db_query("select distinct(app) from settings where setting in ('pos','mab') and value = 'account' order by app limit 1")->hashes->[0];
+		$account = $row->{'app'} if $row && defined $row->{'app'};
+	}
+	return $c->render(json => { error => &subs::ui('Choose an account to pay from.') }) unless length $account;
+	my $amount = &payable_amount($c->param('amount'));
+	$amount = $bill->{'balance'} if $amount <= 0;
+	$amount = $bill->{'balance'} if $amount > $bill->{'balance'};
+	return $c->render(json => { error => &subs::ui('That bill is already paid.') }) unless $amount > 0.004;
+	&subs::db_insert('warehouse', {
+		kind => 'money', type => 'transaction', movement => 'payment',
+		account => $account, app => ($bill->{'app'} || 'unknown'),
+		vendor => ($bill->{'vendor'} || ''), item => ($bill->{'item'} || ''),
+		amount => $amount * -1, total => $amount * -1,
+		currency => ($bill->{'currency'} || &subs::setting_grabber({ app => $account, setting => 'currency' })),
+		source_uuid => $bill->{'uuid'}, uuid => &subs::random_string_creator(40),
+		timestamp => &subs::rightNow(), server_time => &subs::rightNow(),
+	});
+	$c->render(json => { ok => 1, uuid => $bill->{'uuid'}, vendor => $bill->{'vendor'}, item => $bill->{'item'}, amount => $amount, account => $account });
+}
+
 # POST /manager/budget/payable/pay
 sub action_22201 {
 	my $c = shift;

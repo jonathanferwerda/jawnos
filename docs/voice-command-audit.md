@@ -114,7 +114,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 3 | "Will it rain this afternoon?" | Weather | Runs | `what=precip` in the same resolver. |
 | 4 | "What's the high today?" | Weather | Runs | `what=highlow`. |
 | 5 | "What time is it?" | Clock | Runs | Local time is in the prompt (`Ai.pm:1455`). |
-| 6 | "What time is it in Tokyo?" | Clock | Gap | The world clock is per-browser (`perl/help/topics_apps.pl:57`); no server timezone math. |
+| 6 | "What time is it in Tokyo?" | Clock | Runs | `DailyVoice.pm` maps a few common cities to IANA zones and reads the house clock helper `clock_zone_text` (`Clock.pm:948`, backed by `/usr/share/zoneinfo`); no `DateTime` module is needed. An unknown city falls through. |
 | 7 | "Set a timer for ten minutes." | Clock | Runs | `clock`/`timer` app action -> `POST /manager/clock/timer`. |
 | 8 | "What timers are running?" | Clock | Runs | `clock`/`timers` read action -> `GET /manager/clock/state`. |
 | 9 | "Wake me at seven." | Clock | Runs | `clock`/`alarm` app action -> `POST /manager/clock/alarm`. |
@@ -148,7 +148,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 27 | "When is Brian's birthday?" | People | Runs | Person resolver, `saved_birthday_ms($app)`; app-key/display-name matching is fixed (v0.1.4299). |
 | 28 | "When did I last talk to Brian?" | People/Phone | Runs | Recall resolver `last_talk`: newest `sms` or `subtype='phone'` row under the person app. |
 | 29 | "Who did I spend the most time with this month?" | People | Runs | Recall resolver `most_time`: summed `abs(duration)` per person app. |
-| 30 | "Add Brian as a friend." | People | New/Confirm | Relationship write on `settings`; confirm first. |
+| 30 | "Add Brian as a friend." | People | Runs/Confirm | `DailyVoice.pm` resolves the person by name, then the `people`/`friend` app action writes the relationship setting through `POST /manager/people/relationship` (`manager_people.pm:action_24706`); a voice turn stages it and the next yes runs it. |
 
 ### 4. Places and travel (31-40)
 
@@ -205,10 +205,10 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 64 | "What's my balance?" | Accounting | Runs | `budget`/`account_balance`. |
 | 65 | "How long will my money last?" | Accounting | Runs | `budget`/`runway`. |
 | 66 | "What bills are due?" | Accounting | Runs | `budget`/`bills_due` reads `accounting_payables`; an empty set speaks "Nothing is due." |
-| 67 | "Pay the hydro bill." | Pay | Wire/Confirm | `budget`/`record_payable` (write, confirm); strongest confirmation. |
+| 67 | "Pay the hydro bill." | Pay | Runs/Confirm | `DailyVoice.pm` finds the open bill by vendor; the `budget`/`pay_bill` app action writes the payment through `POST /manager/budget/payable/settle` (`manager_budget2.pm:action_22115`); a voice turn stages it and the next yes runs it. `record_payable` remains the way to add a bill, not to settle one. |
 | 68 | "What's Bitcoin worth?" | Crypto | Runs | `crypto`/`rate` -> `GET /manager/crypto/rate`; says "no rates yet" on an empty snapshot. |
 | 69 | "What's my crypto worth?" | Crypto | Runs | `crypto`/`holdings` -> `GET /manager/crypto/holdings`; an unpriced wallet says "no rate for it yet". |
-| 70 | "What did I buy at Costco last month?" | Warehouse | New | `vendor`/`total` are solid; `item` is often blank. |
+| 70 | "What did I buy at Costco last month?" | Warehouse | Runs | `warehouse`/`purchases` -> `GET /manager/warehouse/purchases` reads expense rows for the vendor and period. Items are named only when the row has one; a blank item leaves the vendor/period total. No rows falls through. |
 
 ### 8. Inventory, shopping, and store (71-80)
 
@@ -251,7 +251,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 95 | "Call Mom." | Phone | Runs/Confirm | `phone`/`dial`. |
 | 96 | "Who called?" | Phone | Runs | `phone`/`recent` -> `GET /manager/phone/recent`; `missed=yes` filters missed calls, and `phone`/`voicemail` reads the latest transcript. |
 | 97 | "Send this to the table." | Guide/remote | Runs | `remote` is spoken; the peer runs nine verbs. |
-| 98 | "Read that again." | Voice | New | No last-reply store. |
+| 98 | "Read that again." | Voice | Runs | `Ai.pm` keeps the last spoken reply per chip/device under `~/.president/voice-last`; "read/say/repeat that again" and "what did you say" repeat the words before the model, so a write is never re-run. |
 | 99 | "Translate this into French." | Translation | Runs | Spoken `translate` for translation/assistant: the server calls the same `translate_engine` as the page. The words must be in the request - a bare "translate this" has no screen text to read. |
 | 100 | "What languages can you translate?" | Translation | Runs | Spoken `translate_languages`: the server reads `translation_languages()` and speaks the count and a sample. |
 
@@ -280,7 +280,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 114 | "Undo that." | Guide | Runs | `undo` is spoken. |
 | 115 | "Open the mail window." | Guide/windows | Runs | `open_app` is spoken; the wrist's `open` grammar still prefers appointment-start. |
 | 116 | "Close the mail window." | Guide/windows | Runs | `close_app` is spoken; it presses the window's own close path. |
-| 117 | "Bring the calendar to the front." | Guide/windows | New | `topWindow` `public/js/manager/windows/03_stack.js:530`; no console verb. |
+| 117 | "Bring the calendar to the front." | Guide/windows | Runs | `DailyVoice.pm` maps the words to an app through `guide_resolve_target` and sends the existing `openApp` console verb, which reopens the app's one window at the front; an unknown window falls through. |
 | 118 | "What's on my screen?" | Guide/page | Wire | `page read` still needs the PAGE ON SCREEN block the browser sends with a request. A voice clip carries no window, so the server has no screen to read and leaves the turn; `remote_command_execute` returns nothing for `page`. |
 | 119 | "Search the web for X." | Search | Runs | `search`/`web` app action. |
 | 120 | "What can I say?" | Help | Runs | `voice_brain` builds a deterministic list from the help registry and the turn's own scope (`live_verb_names`), so it answers without a model. |

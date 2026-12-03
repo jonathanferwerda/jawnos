@@ -1314,6 +1314,64 @@ sub voice_confirmation_kind {
 	return '';
 }
 
+# ---- the last spoken reply ------------------------------------------------
+# A voice turn is a run of clips with no screen to scroll back, so "read that
+# again" has to repeat the words the house just spoke. The store is keyed by the
+# speaker (the watch's chip, or this machine's device when there is none), lives
+# machine-locally under ~/.president/voice-last, and is written by every spoken
+# reply. Repeating is read-only: it never reaches the app actions, so a write is
+# never run twice.
+sub _voice_reply_key($meta) {
+	my $chip = (defined $meta && ref $meta eq 'HASH') ? ($meta->{'chip_id'} // '') : '';
+	my $key = length $chip ? 'chip_' . $chip : '';
+	unless (length $key) {
+		my $dev = $subs::request_device_uuid // $subs::device // '';
+		$key = length $dev ? 'dev_' . $dev : 'local';
+	}
+	$key =~ s/[^A-Za-z0-9_.-]+/_/g;
+	return substr($key, 0, 80);
+}
+
+sub _voice_reply_file($meta) {
+	my $dir = &subs::home('~/.president/voice-last');
+	mkdir $dir unless -d $dir;
+	return $dir . '/' . _voice_reply_key($meta);
+}
+
+sub voice_last_reply_store($meta, $speech) {
+	return 0 unless defined $speech && length $speech;
+	my $file = eval { _voice_reply_file($meta) } or return 0;
+	my $tmp = $file . '.tmp.' . $$;
+	open(my $fh, '>', $tmp) or return 0;
+	print $fh $speech;
+	close $fh;
+	unless (rename $tmp, $file) { unlink $tmp; return 0; }
+	return 1;
+}
+
+sub voice_last_reply_take($meta) {
+	my $file = eval { _voice_reply_file($meta) } or return '';
+	return '' unless -e $file;
+	open(my $fh, '<', $file) or return '';
+	local $/;
+	my $speech = <$fh>;
+	close $fh;
+	return defined $speech ? $speech : '';
+}
+
+sub voice_repeat_requested($text) {
+	my $s = lc(defined $text ? $text : '');
+	$s =~ s/\x{2018}|\x{2019}/'/g;
+	$s =~ s/[^\p{L}\p{N}'\s]+/ /g;
+	$s =~ s/\s+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	return 1 if $s =~ /\b(?:read|say|repeat|tell)\s+(?:that|it)\s+again\b/;
+	return 1 if $s =~ /\brepeat\s+(?:that|it)\b/;
+	return 1 if $s =~ /\bwhat\s+did\s+you\s+say\b/;
+	return 1 if $s =~ /\bwhat\s+was\s+that\b/;
+	return 0;
+}
+
 sub voice_brain {
 	# The voice assistant's brain: an utterance addressed to us that is not a
 	# plain start/stop command goes to the guide's action vocabulary, so a spoken
@@ -1338,6 +1396,9 @@ sub voice_brain {
 	my $reply = sub {
 		my ($speech) = @_;
 		return unless defined $speech && length $speech;
+		# Keep the words for "read that again", keyed to the speaker. A failed
+		# store must never stop the reply.
+		eval { &subs::voice_last_reply_store($meta, $speech) };
 		# The question and the answer also land on the screen the person last
 		# touched; a display failure must never stop the spoken reply.
 		eval { &subs::voice_card_show($text, $speech) };
@@ -1348,6 +1409,16 @@ sub voice_brain {
 			&subs::say_it($speech);
 		}
 	};
+	# "Read that again" repeats the last reply for this speaker. It is read-only
+	# and sits before the pending write and the model, so it can never re-run a
+	# write. With no stored reply the Guide keeps the turn.
+	if (voice_repeat_requested($text)) {
+		my $speech = &subs::voice_last_reply_take($meta);
+		return undef unless length $speech;
+		$reply->($speech);
+		$log->info('voice: brain repeated the last reply');
+		return { handled => 1, action => 'repeat', said => $speech };
+	}
 	# A reminder's standalone Clock alarm now carries the moment it is for, so a
 	# later day sets it too; nothing here recomputes the day.
 	# A write proposed on an earlier turn rides on the next utterance from the
@@ -2086,6 +2157,7 @@ sub voice_ingest {
 				? &subs::format_name($app) . ($state eq 'on' ? ' on.' : ' off.')
 				: 'I could not ' . ($cmd->{'want'} eq 'on' ? 'start ' : 'stop ') . &subs::format_name($app) . '.';
 			my $who = $meta->{'chip_id'} // '';
+			eval { &subs::voice_last_reply_store($meta, $speech) };
 			if (length $who) { &subs::watch_reply($meta, $speech); }
 			else { &subs::say_it($speech); }
 			# The command consumed the clip: tell the watch to drop its copy. The

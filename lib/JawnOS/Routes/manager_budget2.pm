@@ -6,6 +6,7 @@ use warnings;
 sub routes {
 	return (
 	[22114, 'post', '/manager/budget/payable/add', 'action_22114'],
+	[22115, 'post', '/manager/budget/payable/settle', 'action_22115'],
 	[22201, 'post', '/manager/budget/payable/pay', 'action_22201'],
 	[22236, 'post', '/manager/budget/payable/delete', 'action_22236'],
 	[22249, 'post', '/manager/budget/payable/schedule/delete', 'action_22249'],

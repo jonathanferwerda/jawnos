@@ -27,6 +27,7 @@ sub routes {
 	[24703, 'post', '/manager/people/person/roles', 'action_24703'],
 	[24704, 'post', '/manager/people/till/pin', 'action_24704'],
 	[24705, 'post', '/manager/people/till/tag', 'action_24705'],
+	[24706, 'post', '/manager/people/relationship', 'action_24706'],
 	);
 }
 

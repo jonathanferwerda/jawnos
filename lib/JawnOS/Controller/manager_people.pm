@@ -834,5 +834,26 @@ sub action_24705 {
 	$c->render(json => { ok => 1, token => $minted->{'token'}, person => $minted->{'person'} });
 }
 
+# POST /manager/people/relationship
+# The relationship a person has to this house, written through the same setting
+# the People card changes. The voice bridge has no browser session - a watch
+# clip is authenticated at the watch route - so this is the one people write it
+# can reach. It refuses an app the house does not already know as a person and
+# any value outside friend/stranger/enemy, so it can neither create a person nor
+# change a setting the card does not expose.
+sub action_24706 {
+	my $c = shift;
+	my $app = &subs::unformat_name($c->param('app'));
+	my $value = &subs::relationship_normalize($c->param('value'));
+	return $c->render(json => { ok => 0, error => 'no person named' }) unless length $app;
+	return $c->render(json => { ok => 0, error => 'that is not a relationship' })
+		unless $value =~ /^(?:friend|stranger|enemy)$/;
+	my $person = &subs::db_query("select 1 from people where app = ? limit 1", $app)->hashes->[0];
+	$person ||= &subs::db_query("select 1 from settings where app = ? and setting in ('pos','mab') and value = 'person' limit 1", $app)->hashes->[0];
+	return $c->render(json => { ok => 0, error => 'no such person' }) unless $person;
+	&subs::setting_setter({ app => $app, setting => 'relationship', value => $value, device => 'all', source => 'people' });
+	$c->render(json => { ok => 1, app => $app, relationship => $value });
+}
+
 
 1;

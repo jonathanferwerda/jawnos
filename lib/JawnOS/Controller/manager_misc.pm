@@ -705,6 +705,65 @@ sub action_5504 {
 	$c->render(json => { ok => 1, item => $item, count => scalar @moves, moves => \@moves });
 }
 
+# GET /manager/warehouse/purchases
+# What was bought at one vendor in a period, read from the money ledger the
+# warehouse already keeps (kind='money', type='transaction', movement='expense').
+# The item is often blank on an imported receipt, so items are listed only when
+# a row has one; the total and count always speak.
+sub action_5505 {
+	my $c = shift;
+	my $vendor = &subs::unformat_name($c->param('vendor'));
+	return $c->render(json => { ok => 0, error => 'vendor', count => 0, total => 0, items => [] })
+		unless length $vendor;
+	my $period = $c->param('period') || 'month';
+	my $now = &subs::rightNow();
+	my ($from, $to, $label);
+	if ($period eq 'last_month') {
+		my ($this) = &subs::period_bounds('month', $now);
+		($from, $to) = &subs::period_bounds('month', $this - 1000);
+		$label = 'last month';
+	}
+	elsif ($period eq 'last_week') {
+		my ($this) = &subs::period_bounds('week', $now);
+		($from, $to) = &subs::period_bounds('week', $this - 1000);
+		$label = 'last week';
+	}
+	elsif ($period eq 'last_year') {
+		my ($this) = &subs::period_bounds('year', $now);
+		($from, $to) = &subs::period_bounds('year', $this - 1000);
+		$label = 'last year';
+	}
+	elsif ($period eq 'yesterday') {
+		($from, $to) = &subs::period_bounds('day', $now - 86400000);
+		$label = 'yesterday';
+	}
+	else {
+		my %unit = (day => 'day', week => 'week', month => 'month', year => 'year');
+		my $u = $unit{$period} || 'month';
+		($from, $to) = &subs::period_bounds($u, $now);
+		$label = $u eq 'day' ? 'today' : 'this ' . $u;
+	}
+	my $like = '%' . join('%', split /\s+/, $vendor) . '%';
+	my $rows = &subs::db_query(
+		"select vendor, item, total, timestamp from warehouse where kind='money' and type='transaction' and movement='expense' and cast(timestamp as integer) >= cast(? as integer) and cast(timestamp as integer) < cast(? as integer) and lower(vendor) like ? order by cast(timestamp as integer) desc",
+		$from, $to, $like
+	)->hashes || [];
+	my ($count, $total) = (0, 0);
+	my (%seen, @items);
+	foreach my $r ( @{$rows} ) {
+		next unless ref $r eq 'HASH';
+		$count++;
+		$total += abs(($r->{'total'} || 0) + 0);
+		my $item = $r->{'item'} // '';
+		$item =~ s/^\s+|\s+$//g;
+		push @items, $item if length $item && !$seen{lc $item}++ && @items < 8;
+	}
+	$c->render(json => {
+		ok => 1, vendor => &subs::format_name($vendor), period => $label,
+		count => $count, total => $total, items => \@items,
+	});
+}
+
 # GET /manager/editor
 sub action_7071 {
 	my $c = shift;

@@ -28,6 +28,6 @@ like($vf, qr/&voice_daily_answer\(\$text, \$meta\)/, 'the fast path calls daily'
 my $loader = do { local (@ARGV, $/) = ('lib/JawnOS/Domain/Loader.pm'); <> };
 like($loader, qr/JawnOS::Domain::TravelVoice' for qw\(voice_travel_answer\)/, 'Loader indexes travel');
 like($loader, qr/JawnOS::Domain::MediaVoice' for qw\(voice_media_answer\)/, 'Loader indexes media');
-like($loader, qr/JawnOS::Domain::DailyVoice' for qw\(voice_daily_answer\)/, 'Loader indexes daily');
+like($loader, qr/JawnOS::Domain::DailyVoice' for qw\([^)]*\bvoice_daily_answer\b/, 'Loader indexes daily');
 
 done_testing;

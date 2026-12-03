@@ -27,6 +27,7 @@ sub routes {
 	[5502, 'get', '/manager/warehouse/on_hand', 'action_5502'],
 	[5503, 'get', '/manager/warehouse/low', 'action_5503'],
 	[5504, 'get', '/manager/warehouse/moves', 'action_5504'],
+	[5505, 'get', '/manager/warehouse/purchases', 'action_5505'],
 	[7071, 'get', '/manager/editor', 'action_7071'],
 	[18101, 'get', '/manager/app_section', 'action_18101'],
 	[7077, 'get', '/manager/magazine/neighbour_publish', 'action_7077'],

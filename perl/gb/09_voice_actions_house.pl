@@ -189,6 +189,36 @@ push @gb::app_actions, (
 		},
 	},
 
+	# ---- People ----------------------------------------------------------
+	{
+		app => 'people', do => 'friend', kind => 'write',
+		method => 'post', route => '/manager/people/relationship',
+		params => {
+			app => 'the person\'s app name, as the house knows them (required)',
+			value => 'friend, or stranger or enemy (required; friend here)',
+			source => 'people, so the route answers the panel shape, optional',
+		},
+		required => {
+			app => 'the person',
+			value => 'the relationship',
+		},
+		confirm => 'I can make that person a friend. Confirm it and I will.',
+		desc => 'set a person\'s relationship to this house',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $err = $d->{'error'} // '';
+			return 'I could not set that relationship: ' . $err if length $err;
+			my $app = $d->{'app'} // $p->{'app'} // '';
+			my $name = length $app ? &subs::format_name($app) : '';
+			if (($d->{'relationship'} // '') eq 'friend') {
+				return length $name ? ($name . ' is a friend now.') : 'They are a friend now.';
+			}
+			return 'I set their relationship.';
+		},
+	},
+
 	# ---- Money (the budget topic owns the accounting routes) -------------
 	{
 		app => 'budget', do => 'record_spend', kind => 'write',
@@ -287,6 +317,32 @@ push @gb::app_actions, (
 			my $vendor = ($p->{'vendor'} // '');
 			return 'I recorded the bill for ' . $vendor . '.' if length $vendor;
 			return 'I recorded the bill.';
+		},
+	},
+	{
+		app => 'budget', do => 'pay_bill', kind => 'write',
+		method => 'post', route => '/manager/budget/payable/settle',
+		params => {
+			vendor => 'who is owed, in their own words (required)',
+			account => 'the account the money leaves, optional (the first bank account)',
+			amount => 'a partial amount, optional (the whole open balance)',
+		},
+		required => { vendor => 'who is owed' },
+		confirm => 'I can pay that bill. Confirm it and I will.',
+		desc => 'pay the open bill owed to a vendor',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $err = $d->{'error'} // '';
+			return 'I could not pay that bill: ' . $err if length $err;
+			my $vendor = $d->{'vendor'} // $p->{'vendor'} // '';
+			my $name = length $vendor ? &subs::format_name($vendor) : '';
+			my $say = length $name ? ('I paid the ' . $name . ' bill') : 'I paid that bill';
+			$say .= ' of ' . sprintf('%.2f', $d->{'amount'} + 0) if defined $d->{'amount'};
+			my $account = $d->{'account'} // '';
+			$say .= ' from ' . &subs::format_name($account) if length $account;
+			return $say . '.';
 		},
 	},
 	{
@@ -669,6 +725,31 @@ push @gb::app_actions, (
 			my $count = defined $d->{'count'} ? $d->{'count'} + 0 : scalar @{$moves};
 			my $say = $item . ': ' . join('; ', @bits);
 			$say .= '; and ' . ($count - scalar @bits) . ' more' if $count > scalar @bits;
+			return $say . '.';
+		},
+	},
+	{
+		app => 'warehouse', do => 'purchases', kind => 'read',
+		method => 'get', route => '/manager/warehouse/purchases',
+		params => {
+			vendor => 'the shop to read (required)',
+			period => 'day, week, month, year, yesterday, last_week, last_month or last_year, optional (month)',
+		},
+		required => { vendor => 'the shop to read' },
+		desc => 'read what was bought at a shop in a period',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $vendor = $d->{'vendor'} // $p->{'vendor'} // 'that shop';
+			my $label = $d->{'period'} // 'this month';
+			my $count = ($d->{'count'} // 0) + 0;
+			my $total = ($d->{'total'} // 0) + 0;
+			return 'I have no purchases at ' . $vendor . ' ' . $label . '.' unless $count;
+			my @items = ref $d->{'items'} eq 'ARRAY' ? @{$d->{'items'}} : ();
+			my $say = 'You spent ' . sprintf('%.2f', $total) . ' at ' . $vendor . ' ' . $label;
+			if (@items) { $say .= ': ' . join(', ', @items); }
+			else { $say .= ' across ' . $count . ' purchase' . ($count == 1 ? '' : 's'); }
 			return $say . '.';
 		},
 	},

@@ -128,7 +128,7 @@ our %DOMAIN_MODULE;
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::TravelVoice' for qw(_travel_where_answer _travel_when_moment _travel_clock _travel_drive_answer _travel_track_km _travel_leave_answer _travel_in_plate _travel_home_plate _travel_nearest_answer _travel_nearest_plate _travel_place_distance_answer _travel_current_anchor _travel_place_anchor _travel_pick_place _travel_place_name _travel_name_key _travel_distance_words);
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::MediaVoice' for qw(voice_media_answer), qw(_media_count_answer _media_next_answer _media_drawing_answer _media_rows _media_rows_files _media_files _media_file_kind _media_row_visible _media_scope_word _media_album_label _media_album_match _media_name_match _media_name_key _media_title _media_noun _media_number);
 
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::DailyVoice' for qw(voice_daily_answer);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::DailyVoice' for qw(voice_daily_answer _daily_flat _daily_app_action _daily_spoken _daily_world_clock _daily_friend _daily_pay _daily_purchases _daily_window);
 
 	# Till shifts: the drawer a register is worked out of, opened with a float,
 	# counted at End of day.
