@@ -284,7 +284,13 @@ sub action_14382 {
 	if (($genuine && $suds) && $ticket->{'privilege'} && $ticket->{'status'} eq 'active') {
 		&update_database($c);
 		my $d = { app => 'customs', role => 'citizen', title => 'Your Majesty', message => &subs::format_name($ticket->{'privilege'}) . ': ' . &subs::format_name($ticket->{'name'}), image => "/images/make believe/crown.png" };
-		unless ($c->req->url->base->port eq 3000) {
+		# The app's own stored pass (the desktop shell, the phone) signs itself back
+		# in whenever its session lapses. That is the same device returning, not a
+		# person at the door, so it must not announce - especially on the manager
+		# port, where an auto-relogin used to greet the house with a crown every
+		# few minutes. A pass someone presents still announces, and the public
+		# door (3000) stays quiet as before.
+		unless (($ticket->{'project'} || '') eq 'app-ticket' || $c->req->url->base->port eq 3000) {
 			&subs::say_it($ticket->{'name'});
 			&notification_sender($d,$database);
 		}
