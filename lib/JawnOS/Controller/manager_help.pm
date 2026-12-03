@@ -1049,5 +1049,41 @@ sub action_37711 {
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
 
+# The media answer the watch's fast resolver gives, for the Guide window and its
+# associate. "mode" picks the shape - count (how many photos, optionally from an
+# album), next (the next episode after the current track) or drawing (the newest
+# marker session). No mode is not a media question, so the QA route pass reads
+# nothing. An ambiguous count, a queue with no current track, or no saved drawing
+# is an error here, never a guess.
+# GET /manager/help/media
+sub action_37712 {
+	my $c = shift;
+	my $mode = lc($c->param('mode') || '');
+	my %known = map { $_ => 1 } qw(count next drawing);
+	unless ($known{$mode}) {
+		return $c->render(json => { ok => 0, error => 'Ask about your photos, the next episode or your last drawing first.' });
+	}
+	my $query = $c->param('query') || '';
+	$query =~ s/^\s+|\s+$//g;
+	my $text = $mode eq 'count' ? ('how many photos' . (length $query ? ' from ' . $query : ''))
+		: $mode eq 'next' ? ('play the next episode' . (length $query ? ' of ' . $query : ''))
+		: 'open my last drawing';
+	my $device = eval { &media_unlock_device($c) } || '';
+	my $r = eval { &subs::voice_media_answer($text, { chip_id => $device }) } || {};
+	unless ($r->{'handled'}) {
+		my $error = $mode eq 'count' ? 'I could not count those photos.'
+			: $mode eq 'next' ? 'I cannot tell which episode is next.'
+			: 'I could not find a drawing.';
+		return $c->render(json => { ok => 0, error => $error });
+	}
+	my %out = (
+		ok => 1, speech => ($r->{'speech'} // ''), mode => ($r->{'mode'} // $mode),
+	);
+	foreach my $field (qw(media count album app name session_uuid track)) {
+		$out{$field} = $r->{$field} if defined $r->{$field};
+	}
+	$c->render(json => \%out);
+}
 
 1;
+

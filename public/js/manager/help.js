@@ -329,6 +329,11 @@ function helpActionLabel(a) {
 	if (a.action === 'task') { return (String(a.mode || '').toLowerCase() === 'due') ? 'Checking what is due…' : 'Reading your tasks…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'recall') { return 'Looking back through your records…'; }
+	if (a.action === 'media') {
+		if (String(a.mode || '').toLowerCase() === 'drawing') { return 'Finding your last drawing…'; }
+		if (String(a.mode || '').toLowerCase() === 'next') { return 'Finding the next episode…'; }
+		return 'Counting your photos…';
+	}
 	if (a.action === 'app') { return 'Working with ' + (a.app || 'the app') + '…'; }
 	if (a.action === 'remote') { return 'Telling ' + (a.machine || 'the machine') + '…'; }
 	if (a.action === 'update') { return 'Changing “' + (a.app || a.title || 'the appointment') + '”…'; }
@@ -728,6 +733,15 @@ function helpDoAction(a, cb) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not work that journey out.'); return; }
 			cb(r.speech || '', r.speech || '');
 		}).fail(function () { cb('I could not work that journey out.'); });
+		return;
+	}
+	if (a.action === 'media') {
+		$.get('/manager/help/media', { mode: a.mode || 'count', query: a.query || a.album || a.show || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read that from your media.'); return; }
+			// When Marker is already loaded, the drawing can be opened as well as named.
+			if (r.session_uuid && typeof markerSessionOpen === 'function') { markerSessionOpen(r.session_uuid); }
+			cb(r.speech || '', r.speech || '');
+		}).fail(function () { cb('I could not read that from your media.'); });
 		return;
 	}
 	if (a.action === 'translate') {

@@ -104,10 +104,11 @@ $topic{'gallery'} = {
 		'title' => 'Gallery', category => 'apps', app => 'gallery',
 		templates => [ 'templates/apps/gallery.html.ep', 'public/js/images.js' ],
 		controls => [ 'Albums', 'All photos', 'Search', 'Configure', 'Order', 'Archives', 'Lock', 'Unlock', 'Previous', 'Next', 'Close', 'Full screen', 'File information', 'Set as main image', 'Fetch home', 'Delete' ],
-		verified => '2026-11-15',
+		verified => '2026-12-02',
 		summary => 'Browse your photos and videos by album, in a grid, or one at a time.',
 		body => [
 			'Gallery is the photo browser. It opens on **Albums**: one cover per app that has photos or videos, with the number of items in each. Tap an album to see its photos in a grid, or tap **All photos** to see everything. In the grid, resting the pointer on a video\'s cover plays a short clip of it in place.',
+			'Ask the Guide "how many photos do I have?" for the total, or "how many photos from the cottage?" for one album. The answer is read from the same album counts this window shows.',
 			'Tap any photo to open the viewer: the photo or video fills the window, Previous and Next (or a swipe, a trackpad\'s sideways swipe, or the arrow keys) move through the set, and Close returns to the grid. The bar under the photo offers File information, Set as main image (the cover the app uses), Fetch home and Delete. Fetch home appears only for a photo that lives on another machine: it brings that photo back to this one.',
 			'A picture opened from Folders arrives in the viewer straight away, with the rest of that folder\'s pictures as the grid behind it - Close leaves you on the folder, not the album list. A picture opened from Travel\'s Nearby strip is the same: the whole mapped ground\'s pictures are the set behind it, so pressing the Nearby count and then one picture keeps the rest of that view a swipe away.',
 			'Which photos appear is decided by the apps whose visibility shows them: a private album is hidden everywhere, even at home, and never appears on the timeline. It can only be found in a private place with no Enemy present, and even then it waits for the gallery lock. The search box finds photos by app or file name. The gear opens the Gallery configuration: Order chooses newest or oldest first, and Archives includes photos kept on the house\'s archive drive when their local copy is gone - on any machine, including the machine holding it. Both choices are remembered on this machine, so a reopened gallery keeps them.',
@@ -118,6 +119,7 @@ $topic{'gallery'} = {
 			'Open Gallery from the start menu (the photo icon). It lands on Albums, one cover per app.',
 			'Tap an album to see its photos, or All photos for every app; the grid loads more as you scroll.',
 			'Use the search box to find photos by app or file name, or the gear to choose the order and whether archived photos are included.',
+			'Ask the Guide for a count when you do not want to count tiles: "how many pictures are there?" covers every album.',
 			'Tap a photo to open it full-screen. Swipe or use Previous and Next; Close returns to the grid. The square button beside Close gives the gallery the whole screen, over the taskbar, and takes it back again.',
 			'The viewer bar gives File information, Set as main image, Fetch home and Delete.',
 			'Press Lock to unlock the album the visibility rule hides; the albums it shows never need it.'
@@ -128,7 +130,7 @@ $topic{'gallery'} = {
 $topic{'marker'} = {
 	title => 'Marker', category => 'apps', app => 'marker',
 	controls => [ '11 by 17 inches', '3.5 by 2 inches', '8.5 by 11 inches', '8.5 by 14 inches', 'A CD jewel case cover', 'A DVD case cover', 'A5, 5.8 by 8.3 inches', 'Add a colour', 'Black level', 'Blur', 'Brightness', 'Bring to front', 'Choose the size of a new drawing', 'Contrast', 'Copy the selected pixels', 'Crop', 'Cursor position in document pixels', 'Cut the selected pixels', 'Delete layer', 'Document pixels', 'Drop the selection', 'Erase the selected pixels', 'Erase with the current brush', 'Fit the drawing (0 key)', 'Gallery', 'Hide the portfolio', 'Hide the toolbox', 'How far across and down the drawing the cursor is', 'Lower layer', 'Milliseconds between frames', 'Move the selected pixels', 'New drawing', 'New layer', 'Paste the copied pixels', 'Pause', 'Play', 'Point the keyboard cursor at the drawing', 'Raise layer', 'Record', 'Redo', 'Remove this colour', 'Rotate', 'Sample a colour from the drawing', 'Save this drawing as a session', 'Save this drawing as an app\'s icon', 'Save this drawing into the portfolio', 'Save this drawing onto an appointment', 'Select a freehand area of the drawing', 'Select a rectangle of the drawing', 'Select the whole layer', 'Sharpen', 'Show the portfolio', 'Show the toolbox', 'Start', 'Step back through the portfolio', 'Step forward through the portfolio', 'Stylus (palm protection)', 'Target', 'The board you have now, no paper edge', 'The layer you are drawing on', 'The size of the drawing', 'Undo', 'Zoom' ],
-	verified => '2026-11-19',
+	verified => '2026-12-02',
 	summary => 'A layered paint board for drawing and annotation.',
 	body => [
 		'Marker is a layered paint board with pencil, paintbrush, spray, blur and fill tools, an erase toggle for the drawing brushes, plus undo and redo, zoom and pan.',
@@ -147,7 +149,7 @@ $topic{'marker'} = {
 		'To change part of a drawing, pick Select or Lasso and drag the area, then Move it, Copy it, Cut it, or press an effect button. Paste drops a copy you can drag into place before you click again.',
 		'Save puts the drawing in the portfolio beside you; Ctrl+S saves the same way, asking for the app name first when Marker was opened over no app. Save to appointment asks which appointment takes it; Save session keeps every layer so you can reopen it later.',
 		'Save as app icon asks which app takes the drawing, fits it into a square icon and gives that app the picture everywhere it appears.',
-		'Your work autosaves; reopen the drawing later from the sessions fold.'
+		'Your work autosaves; reopen the drawing later from the sessions fold. The Guide can name the newest one for you: ask "open my last drawing" and it answers with the latest saved session, loading it when Marker is already open.'
 	],
 	related => [ 'gallery', 'studio' ]
 	};

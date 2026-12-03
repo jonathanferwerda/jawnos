@@ -230,13 +230,13 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | # | Say | App | Status | Evidence / note |
 |---|---|---|---|---|
 | 81 | "Show me photos from the cottage." | Gallery | Runs | Spoken `open_gallery` for gallery/media: the server resolves an album or search, writes Gallery's `apps`/`search`, and opens the window. |
-| 82 | "How many photos do I have?" | Gallery | New | Total is inline in `Controller/manager_gallery.pm:280-291`. |
+| 82 | "How many photos do I have?" | Gallery | Runs | Fast resolver `voice_media_answer` counts the visible image records behind the Gallery's tiles; the Guide window calls `GET /manager/help/media` (`mode=count`). A named album narrows it; an ambiguous album declines. No media Guide tool exists yet (`perl/gb/03_engines_and_tools.pl` is another wave-2 owner), so the typed Guide does not route here yet. |
 | 83 | "Play some The Test Band." | Music | Runs | `play_music` is spoken; album/track queue is in `Manager::help_music_file`. |
-| 84 | "Play the next episode of <show>." | Music/Video | Wire | `play_music` starts a list; no queue control beyond transport. |
+| 84 | "Play the next episode of <show>." | Music/Video | Wire | `play_music` starts a list and `POST /manager/music/transport` advances it. The remembered queue has no current index (the player's position is browser-side), so `voice_media_answer` declines rather than guesses; a caller that supplies the current track can answer. |
 | 85 | "Pause / resume / skip." | Music | Runs | `music`/`transport` app action -> `POST /manager/music/transport`. |
 | 86 | "Take a photo." | Camera | Runs/Confirm | `camera`/`photo` app action presses the open Camera window's button. |
 | 87 | "Scan this document." | Scan | Runs | `scan`/`capture` app action -> `POST /manager/scan/capture`. |
-| 88 | "Open my last drawing." | Marker | New | `GET /manager/marker/session/list`; no action. |
+| 88 | "Open my last drawing." | Marker | Runs | `voice_media_answer` reads the newest marker session that `GET /manager/marker/session/list` serves; the Guide window calls `GET /manager/help/media` (`mode=drawing`) and loads it when Marker is open. No saved session declines. |
 | 89 | "Generate an image of a red barn." | Studio | Runs | `generate` is spoken; it is expensive, so confirm. |
 | 90 | "Make a sound effect of rain." | Studio | Runs | Same `generate` tool with `kind=audio`. |
 
