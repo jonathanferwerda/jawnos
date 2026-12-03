@@ -74,9 +74,8 @@ Copy-Item "dist\JawnOS-$version.zip" releases\
 
 The MSI is a separate artifact for managed deployment. Build it from the same
 staged payload with `installer\windows\build-msi.ps1` and WiX 3.14's portable
-binaries; see `installer/windows/README.md`. It is not part of the
-`windows_release.json` feed yet; publish it beside the Setup.exe only after the
-live seed/ticket acceptance passes.
+binaries; see `installer/windows/README.md`. The live seed/ticket acceptance passed on VM200 (2026-12-02), so it can be
+published beside the Setup.exe when the release process chooses.
 
 ## Integrity
 

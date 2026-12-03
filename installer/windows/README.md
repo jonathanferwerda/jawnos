@@ -138,13 +138,14 @@ It needs only WiX 3.14's portable binaries (`heat.exe`, `candle.exe`,
 under `%LOCALAPPDATA%\JawnOS`, owns the Start menu shortcut and uninstall, and
 runs the same `install.ps1`/`uninstall.ps1` as the Setup. `RUNINSTALL=0`
 installs the files without seeding the house. The custom actions use
-`%SystemRoot%\Sysnative` so the 64-bit PowerShell runs the 64-bit Perl runtime;
+`%SystemRoot%\System32` so the 64-bit PowerShell runs the 64-bit Perl runtime;
 a 32-bit PowerShell cannot seed the payload.
 
 Verified on VM200 (2026-12-02): `0.1.4187` built as a 448,316,396-byte MSI;
 administrative extraction and a file-only install/uninstall matched the staged
-payload (35,031 files, 1,253,916,491 bytes). The live seed/ticket action is the
-remaining acceptance step.
+payload (35,031 files, 1,253,916,491 bytes). The live seed/ticket action passed
+on VM200 (2026-12-02): the MSI seeded config.json and the database and minted
+the desktop ticket, and started no house.
 
 The reproducible build path is deliberately deferred: download the portable
 Strawberry Perl archive and `cpanm` the pinned module set, the way

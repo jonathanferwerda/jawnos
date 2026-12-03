@@ -470,7 +470,8 @@ perl scripts/jawnos_deps.pl --desktop # also check/install the desktop's Qt WebE
   CA-issued certificate is still to come.
 - **MSI.** `installer/windows/build-msi.ps1` builds a native per-user MSI
   from the same payload with WiX 3.14. A 0.1.4187 MSI has been built and
-  file-install verified; it is not a published download yet.
+  live-install verified (seed and desktop ticket); it is not a published
+  download yet.
 
 ### Docker (a server)
 
