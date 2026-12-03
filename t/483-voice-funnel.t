@@ -454,34 +454,44 @@ my $agenda_now = timelocal(0, 0, 15, 2, 11, 2026) * 1000; # Wednesday, December 
 		{ uuid => 'a2', app => 'hidden_app', type => 'start', timestamp => $today_begin + 10 * 3600000, notes => 'Hidden event' },
 		{ uuid => 'p1', app => 'email_test', type => 'start', timestamp => $today_begin + 11 * 3600000, notes => 'Private event' },
 		{ uuid => 'a3', app => 'demo_team', type => 'start', timestamp => $today_begin + 15 * 3600000, notes => '' },
+		{ uuid => 's1', app => 'email_test', type => 'stop', timestamp => $today_begin + 13 * 3600000, notes => 'Session stop' },
+		{ uuid => 'f1', app => 'email_test', type => 'invoice', timestamp => $today_begin + 12 * 3600000, notes => 'Invoice 1042' },
+		{ uuid => 'f2', app => 'email_test', type => 'image', timestamp => $today_begin + 14 * 3600000, notes => 'Roof photo' },
 	);
 	my @tomorrow_rows = (
 		{ uuid => 'h2', app => 'hidden_app', type => 'start', timestamp => $tomorrow_begin + 3600000, notes => 'Hidden future' },
 		{ uuid => 'p2', app => 'email_test', type => 'start', timestamp => $tomorrow_begin + 13 * 3600000, notes => 'Private future' },
 		{ uuid => 'a4', app => 'demo_team', type => 'start', timestamp => $tomorrow_begin + 14 * 3600000, notes => 'Team sync' },
 		{ uuid => 'm1', app => 'measures', type => 'measure', timestamp => $tomorrow_begin + 17 * 3600000, notes => 'Weight' },
+		{ uuid => 'f3', app => 'email_test', type => 'invoice', timestamp => $tomorrow_begin + 2 * 3600000, notes => 'Invoice 1043' },
+		{ uuid => 'f4', app => 'email_test', type => 'image', timestamp => $tomorrow_begin + 3 * 3600000, notes => 'Roof photo future' },
 	);
 	my $week_opener = { uuid => 'w1', app => 'week_app', type => 'start', timestamp => $week_begin + 3600000, notes => 'Week opener' };
 	my $week_second = { uuid => 'w2', app => 'week_app', type => 'start', timestamp => $week_begin + 25 * 3600000, notes => 'Week second' };
 	my %window = (
 		"$today_begin:$today_end" => \@today_rows,
 		"$tomorrow_begin:$tomorrow_end" => \@tomorrow_rows,
-		"$week_begin:$week_end" => [ $today_rows[0], $today_rows[3], $tomorrow_rows[2], $week_opener, $week_second ],
+		"$week_begin:$week_end" => [ $today_rows[0], $today_rows[3], $tomorrow_rows[2], $week_opener, $week_second, $today_rows[5], $today_rows[6] ],
 	);
 	local *subs::db_query = sub {
 		my ($sql, @args) = @_;
 		my $rows = [];
 		if ($sql =~ /from appointments/) {
+			my @bounds = grep { defined $_ && $_ =~ /^\d+$/ } @args;
 			my @all;
-			if (@args >= 2) { @all = @{ $window{"$args[0]:$args[1]"} || [] }; }
+			if (@bounds >= 2) { @all = @{ $window{"$bounds[0]:$bounds[1]"} || [] }; }
 			else { @all = map { @{$_} } values %window; }
-			my @visible_type = grep { ($_->{'type'} // '') ne 'measure' } @all;
-			if (@args >= 2) {
+			# The same closed event set the resolver binds: a start, stop, record
+			# or command is a calendar event; an invoice or a picture is not.
+			my %event = map { $_ => 1 } qw(start stop record command);
+			my @visible_type = grep { $event{$_->{'type'} // ''} } @all;
+			if (@bounds >= 2) {
 				$rows = [ sort { $a->{'timestamp'} <=> $b->{'timestamp'} } @visible_type ];
 			}
 			else {
+				my $after = $bounds[0] // 0;
 				$rows = [ sort { $a->{'timestamp'} <=> $b->{'timestamp'} }
-					grep { $_->{'timestamp'} >= $args[0] } @visible_type ];
+					grep { $_->{'timestamp'} >= $after } @visible_type ];
 			}
 		}
 		return bless { rows => $rows }, 'FakeQuery';
@@ -499,20 +509,23 @@ my $agenda_now = timelocal(0, 0, 15, 2, 11, 2026) * 1000; # Wednesday, December 
 	my $today = &subs::voice_funnel_agenda_answer("what's on today", { chip_id => 'watch-test' });
 	ok($today && $today->{'handled'}, 'what is on today is answered without a model');
 	is($today->{'kind'}, 'agenda', 'the agenda answer is kind agenda');
-	like($today->{'speech'}, qr/Today you have 2 appointments/, 'the day count is spoken');
+	like($today->{'speech'}, qr/Today you have 3 appointments/, 'the day count is spoken');
 	like($today->{'speech'}, qr/Dentist visit at 9am/, 'the named entry and its clock time are spoken');
+	like($today->{'speech'}, qr/Session stop at 1pm/, 'a stop event is included');
 	like($today->{'speech'}, qr/Demo Team at 3pm/, 'an entry with no note is named by its app');
+	unlike($today->{'speech'}, qr/Invoice 1042|Roof photo/, 'an invoice and a picture are not events');
 	unlike($today->{'speech'}, qr/Hidden event/, 'a hidden app\'s appointment is not named');
 	unlike($today->{'speech'}, qr/Private event/, 'a private appointment is not named');
 
 	my $tomorrow = &subs::voice_funnel_agenda_answer("what's on tomorrow", { chip_id => 'watch-test' });
 	ok($tomorrow && $tomorrow->{'handled'}, 'what is on tomorrow is answered');
 	like($tomorrow->{'speech'}, qr/Tomorrow you have one appointment: Team sync at 2pm/, 'tomorrow\'s one visible entry is spoken');
-	unlike($tomorrow->{'speech'}, qr/Hidden future|Private future|Weight/, 'hidden, private and measurement rows are left out');
+	unlike($tomorrow->{'speech'}, qr/Hidden future|Private future|Weight|Invoice 1043|Roof photo future/, 'hidden, private, measurement, invoice and picture rows are left out');
 
 	my $week = &subs::voice_funnel_agenda_answer("what's on this week", { chip_id => 'watch-test' });
 	ok($week && $week->{'handled'}, 'what is on this week is answered');
 	like($week->{'speech'}, qr/This week you have 5 appointments/, 'the week count is spoken');
+	unlike($week->{'speech'}, qr/Invoice 1042|Roof photo/, 'the week list leaves out a bill and a picture');
 	my $sun = localtime(($week_begin + 3600000) / 1000)->strftime('%A');
 	my $mon = localtime(($week_begin + 25 * 3600000) / 1000)->strftime('%A');
 	my $wed = localtime($agenda_now / 1000)->strftime('%A');
@@ -525,9 +538,26 @@ my $agenda_now = timelocal(0, 0, 15, 2, 11, 2026) * 1000; # Wednesday, December 
 	ok($next && $next->{'handled'}, 'the next appointment is answered');
 	is($next->{'which'}, 'next', 'the answer records the next shape');
 	my $tom = localtime(($tomorrow_begin + 14 * 3600000) / 1000)->strftime('%A');
-	like($next->{'speech'}, qr/Your next appointment is Team sync at 2pm on /, 'the earliest visible future row is spoken');
+	like($next->{'speech'}, qr/Your next appointment is Team sync at 2pm on /, 'the earliest visible future event is spoken');
 	like($next->{'speech'}, qr/\Q$tom\E/, 'and carries its local day');
+	unlike($next->{'speech'}, qr/Invoice 1043|Roof photo future/, 'next skips a bill and a picture');
 	unlike($next->{'speech'}, qr/Private future|Hidden future/, 'a hidden or private future row does not answer');
+
+	# The rule is bound on the query itself, not only simulated by the fake above:
+	# both shapes carry the closed event set.
+	{
+		my @calls;
+		local *subs::db_query = sub {
+			my ($sql, @args) = @_;
+			push @calls, \@args;
+			return bless { rows => [] }, 'FakeQuery';
+		};
+		&subs::voice_funnel_agenda_answer("what's on today", { chip_id => 'watch-test' });
+		&subs::voice_funnel_agenda_answer("what's my next appointment", { chip_id => 'watch-test' });
+		my @types = grep { defined $_ && $_ !~ /^\d+$/ } map { @{$_} } @calls;
+		is_deeply(\@types, [ qw(start stop record command start stop record command) ],
+			'both agenda queries bind only the calendar event types');
+	}
 
 	ok(!&subs::voice_funnel_agenda_answer('what are my open tasks'), 'a task question is not an agenda question');
 	ok(!&subs::voice_funnel_agenda_answer("what's due today"), 'a task due today is not an agenda question');

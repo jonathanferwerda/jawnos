@@ -1185,12 +1185,20 @@ sub _voice_funnel_agenda_clock($ts) {
 	return $clock;
 }
 
+# The appointment types that are events on the calendar: a session's start and
+# stop, a record and a command run. Every other type an appointment can carry -
+# a measurement, a note, a picture, an invoice, a quote or a transaction - is a
+# record of the day, not an event on it. The agenda names only these, so a photo
+# or a bill is never spoken as the next appointment.
+my @VF_AGENDA_EVENT_TYPES = qw(start stop record command);
+
 # Answer "what's on today/tomorrow/this week" and "what's my next appointment"
-# from the same appointments the Guide's history reads, without a model. Each
-# row is gated by the app's visibility and the private lock, and the period's
-# rows are grouped by local day. It claims only those shapes; an unresolved
-# period or a next appointment with no future row returns undef so the Guide
-# keeps its turn.
+# from the same appointments the Guide's history reads, without a model. Only
+# the calendar's event types are read, a daily measurement and a photo or bill
+# are left out, each row is gated by the app's visibility and the private lock,
+# and the period's rows are grouped by local day. It claims only those shapes;
+# an unresolved period or a next appointment with no future row returns undef so
+# the Guide keeps its turn.
 sub voice_funnel_agenda_answer($text, $meta = {}) {
 	$meta ||= {};
 	my $low = lc(defined $text ? $text : '');
@@ -1223,11 +1231,14 @@ sub voice_funnel_agenda_answer($text, $meta = {}) {
 		return 1;
 	};
 	my $now = &subs::rightNow();
+	# The same closed event-type set narrows both shapes: a day or week list and
+	# the next appointment read only the rows the calendar draws as events.
+	my $event_sql = join ',', map { '?' } @VF_AGENDA_EVENT_TYPES;
 	if (defined $which && $which eq 'next') {
 		my $rows = eval {
 			&subs::db_query(
-				"select uuid, app, type, timestamp, notes from appointments where cast(timestamp as integer) >= ? and coalesce(type, '') <> 'measure' order by cast(timestamp as integer) asc limit 100",
-				$now)->hashes;
+				"select uuid, app, type, timestamp, notes from appointments where cast(timestamp as integer) >= ? and type in ($event_sql) order by cast(timestamp as integer) asc limit 100",
+				$now, @VF_AGENDA_EVENT_TYPES)->hashes;
 		} || [];
 		foreach my $row ( @{$rows} ) {
 			my $ts = $row->{'timestamp'};
@@ -1251,8 +1262,8 @@ sub voice_funnel_agenda_answer($text, $meta = {}) {
 	return undef unless defined $begin && defined $end;
 	my $rows = eval {
 		&subs::db_query(
-			"select uuid, app, type, timestamp, notes from appointments where cast(timestamp as integer) >= ? and cast(timestamp as integer) < ? and coalesce(type, '') <> 'measure' order by cast(timestamp as integer) asc",
-			$begin, $end)->hashes;
+			"select uuid, app, type, timestamp, notes from appointments where cast(timestamp as integer) >= ? and cast(timestamp as integer) < ? and type in ($event_sql) order by cast(timestamp as integer) asc",
+			$begin, $end, @VF_AGENDA_EVENT_TYPES)->hashes;
 	} || [];
 	my @entry;
 	foreach my $row ( @{$rows} ) {
