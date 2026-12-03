@@ -12,7 +12,8 @@
 #           and which place I visit most from the fixes and measured places. The
 #           note and task resolvers read the Notes rows and the task lists
 #           without a model, honouring deletion and app visibility and stating
-#           the open/due rules they use.
+#           the open/due rules they use. The agenda resolver reads a day or week
+#           of appointments, groups a week by local day, and names the next one.
 
 use strict;
 use warnings;
@@ -26,6 +27,8 @@ use Test::More;
 use JawnOSTest;
 use Mojo::SQLite;
 use Mojo::JSON qw(encode_json);
+use Time::Piece;
+use Time::Local qw(timelocal);
 
 binmode Test::More->builder->output,         ':encoding(UTF-8)';
 binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
@@ -83,7 +86,13 @@ is($scope->{'id'}, 'weather', 'the scope names the weather topic');
 like($scope->{'briefing'}, qr/Title: Weather/, 'the scoped prompt carries the weather help');
 ok($scope->{'verbs'}->{'where_when'}, 'the weather scope may read a place');
 ok(!($scope->{'verbs'}->{'create'}), 'the weather scope is not offered the appointment verbs');
+ok(!($scope->{'verbs'}->{'agenda'}), 'the weather scope is not offered the agenda verb');
 cmp_ok(scalar(keys %{ $scope->{'verbs'} }), '<=', 10, 'the scoped verb set stays small');
+
+my $appt_verbs = &subs::voice_funnel_verbs({ app => 'appointments' }, 'appointments');
+ok($appt_verbs->{'agenda'}, 'the appointment topic may choose agenda');
+my $clock_verbs = &subs::voice_funnel_verbs({ app => 'clock' }, 'clock');
+ok($clock_verbs->{'agenda'}, 'the clock topic may choose agenda');
 
 my $market_scope = &subs::voice_funnel_scope('add milk to the shopping list');
 ok($market_scope->{'ok'}, 'the shopping list gets a scope');
@@ -430,6 +439,121 @@ foreach my $app (sort keys %task_json) {
 		'a note question is not a task question');
 }
 
+# ------------------------------------------------------------ agenda fast path
+# The agenda reads the appointments in a day or week, or the next one, and
+# groups a week by local day. A hidden app and a private appointment are not
+# named; the private rows appear only while the private grant is open.
+my $agenda_now = timelocal(0, 0, 15, 2, 11, 2026) * 1000; # Wednesday, December 2 2026, 3pm
+{
+	local *subs::rightNow = sub { return $agenda_now };
+	my ($today_begin, $today_end) = &subs::period_bounds('day', $agenda_now);
+	my ($tomorrow_begin, $tomorrow_end) = &subs::period_bounds('day', $agenda_now + 86400000);
+	my ($week_begin, $week_end) = &subs::period_bounds('week', $agenda_now);
+	my @today_rows = (
+		{ uuid => 'a1', app => 'email_test', type => 'start', timestamp => $today_begin + 9 * 3600000, notes => 'Dentist visit' },
+		{ uuid => 'a2', app => 'hidden_app', type => 'start', timestamp => $today_begin + 10 * 3600000, notes => 'Hidden event' },
+		{ uuid => 'p1', app => 'email_test', type => 'start', timestamp => $today_begin + 11 * 3600000, notes => 'Private event' },
+		{ uuid => 'a3', app => 'demo_team', type => 'start', timestamp => $today_begin + 15 * 3600000, notes => '' },
+	);
+	my @tomorrow_rows = (
+		{ uuid => 'h2', app => 'hidden_app', type => 'start', timestamp => $tomorrow_begin + 3600000, notes => 'Hidden future' },
+		{ uuid => 'p2', app => 'email_test', type => 'start', timestamp => $tomorrow_begin + 13 * 3600000, notes => 'Private future' },
+		{ uuid => 'a4', app => 'demo_team', type => 'start', timestamp => $tomorrow_begin + 14 * 3600000, notes => 'Team sync' },
+		{ uuid => 'm1', app => 'measures', type => 'measure', timestamp => $tomorrow_begin + 17 * 3600000, notes => 'Weight' },
+	);
+	my $week_opener = { uuid => 'w1', app => 'week_app', type => 'start', timestamp => $week_begin + 3600000, notes => 'Week opener' };
+	my $week_second = { uuid => 'w2', app => 'week_app', type => 'start', timestamp => $week_begin + 25 * 3600000, notes => 'Week second' };
+	my %window = (
+		"$today_begin:$today_end" => \@today_rows,
+		"$tomorrow_begin:$tomorrow_end" => \@tomorrow_rows,
+		"$week_begin:$week_end" => [ $today_rows[0], $today_rows[3], $tomorrow_rows[2], $week_opener, $week_second ],
+	);
+	local *subs::db_query = sub {
+		my ($sql, @args) = @_;
+		my $rows = [];
+		if ($sql =~ /from appointments/) {
+			my @all;
+			if (@args >= 2) { @all = @{ $window{"$args[0]:$args[1]"} || [] }; }
+			else { @all = map { @{$_} } values %window; }
+			my @visible_type = grep { ($_->{'type'} // '') ne 'measure' } @all;
+			if (@args >= 2) {
+				$rows = [ sort { $a->{'timestamp'} <=> $b->{'timestamp'} } @visible_type ];
+			}
+			else {
+				$rows = [ sort { $a->{'timestamp'} <=> $b->{'timestamp'} }
+					grep { $_->{'timestamp'} >= $args[0] } @visible_type ];
+			}
+		}
+		return bless { rows => $rows }, 'FakeQuery';
+	};
+	local *Manager::help_app_visible = sub { return ($_[0] // '') ne 'hidden_app' };
+	local *subs::appointment_private_now = sub { return (($_[0]->{'uuid'} // '') =~ /^p/) ? 1 : 0 };
+	local *subs::private_reachable_now = sub { return 0 };
+	local *subs::private_revealed = sub { return 0 };
+	local *subs::format_name = sub {
+		my $app = $_[0] // '';
+		$app =~ s/_/ /g;
+		return join ' ', map { ucfirst } split / /, $app;
+	};
+
+	my $today = &subs::voice_funnel_agenda_answer("what's on today", { chip_id => 'watch-test' });
+	ok($today && $today->{'handled'}, 'what is on today is answered without a model');
+	is($today->{'kind'}, 'agenda', 'the agenda answer is kind agenda');
+	like($today->{'speech'}, qr/Today you have 2 appointments/, 'the day count is spoken');
+	like($today->{'speech'}, qr/Dentist visit at 9am/, 'the named entry and its clock time are spoken');
+	like($today->{'speech'}, qr/Demo Team at 3pm/, 'an entry with no note is named by its app');
+	unlike($today->{'speech'}, qr/Hidden event/, 'a hidden app\'s appointment is not named');
+	unlike($today->{'speech'}, qr/Private event/, 'a private appointment is not named');
+
+	my $tomorrow = &subs::voice_funnel_agenda_answer("what's on tomorrow", { chip_id => 'watch-test' });
+	ok($tomorrow && $tomorrow->{'handled'}, 'what is on tomorrow is answered');
+	like($tomorrow->{'speech'}, qr/Tomorrow you have one appointment: Team sync at 2pm/, 'tomorrow\'s one visible entry is spoken');
+	unlike($tomorrow->{'speech'}, qr/Hidden future|Private future|Weight/, 'hidden, private and measurement rows are left out');
+
+	my $week = &subs::voice_funnel_agenda_answer("what's on this week", { chip_id => 'watch-test' });
+	ok($week && $week->{'handled'}, 'what is on this week is answered');
+	like($week->{'speech'}, qr/This week you have 5 appointments/, 'the week count is spoken');
+	my $sun = localtime(($week_begin + 3600000) / 1000)->strftime('%A');
+	my $mon = localtime(($week_begin + 25 * 3600000) / 1000)->strftime('%A');
+	my $wed = localtime($agenda_now / 1000)->strftime('%A');
+	like($week->{'speech'}, qr/\Q$sun\E, Week opener at 1am/, 'a week entry is grouped under its local day');
+	like($week->{'speech'}, qr/\Q$mon\E, Week second at 1am/, 'the next local day gets its own group');
+	like($week->{'speech'}, qr/\Q$wed\E, Dentist visit at 9am and Demo Team at 3pm/, 'a day with two entries lists both');
+	cmp_ok(index($week->{'speech'}, $sun), '<', index($week->{'speech'}, $wed), 'the days are spoken in order');
+
+	my $next = &subs::voice_funnel_agenda_answer("what's my next appointment", { chip_id => 'watch-test' });
+	ok($next && $next->{'handled'}, 'the next appointment is answered');
+	is($next->{'which'}, 'next', 'the answer records the next shape');
+	my $tom = localtime(($tomorrow_begin + 14 * 3600000) / 1000)->strftime('%A');
+	like($next->{'speech'}, qr/Your next appointment is Team sync at 2pm on /, 'the earliest visible future row is spoken');
+	like($next->{'speech'}, qr/\Q$tom\E/, 'and carries its local day');
+	unlike($next->{'speech'}, qr/Private future|Hidden future/, 'a hidden or private future row does not answer');
+
+	ok(!&subs::voice_funnel_agenda_answer('what are my open tasks'), 'a task question is not an agenda question');
+	ok(!&subs::voice_funnel_agenda_answer("what's due today"), 'a task due today is not an agenda question');
+	ok(!&subs::voice_funnel_agenda_answer('when did i last see jordan blake'), 'history keeps its when-did-i-see turn');
+	ok(!&subs::voice_funnel_agenda_answer("what's the weather tomorrow"), 'weather is not an agenda question');
+	ok(!&subs::voice_funnel_agenda_answer('where did i go today'), 'a place question is not an agenda question');
+	ok(!&subs::voice_funnel_agenda_answer('what time is it'), 'a clock question is not an agenda question');
+	ok(!&subs::voice_funnel_agenda_answer('what did i note about the roof'), 'a note question is not an agenda question');
+
+	{
+		local *subs::private_reachable_now = sub { return 1 };
+		local *subs::private_revealed = sub { return 1 };
+		my $open = &subs::voice_funnel_agenda_answer("what's on today", { chip_id => 'watch-test' });
+		like($open->{'speech'}, qr/Private event at 11am/, 'the private grant reveals the private appointment');
+	}
+
+	{
+		local *subs::db_query = sub { return bless { rows => [] }, 'FakeQuery' };
+		my $none = &subs::voice_funnel_agenda_answer("what's on tomorrow", { chip_id => 'watch-test' });
+		ok($none && $none->{'handled'}, 'an empty period is still answered');
+		is($none->{'speech'}, 'Nothing on tomorrow.', 'and says nothing is on');
+		ok(!&subs::voice_funnel_agenda_answer("what's my next appointment", { chip_id => 'watch-test' }),
+			'no future row leaves the next appointment to the Guide');
+	}
+}
+
 # The fast path reaches the note and task resolvers before history.
 {
 	local *subs::voice_funnel_note_answer = sub { return { handled => 1, kind => 'note', speech => 'Note.' } };
@@ -453,6 +577,17 @@ foreach my $app (sort keys %task_json) {
 	local *subs::voice_funnel_history_answer = sub { die 'history ran after task claimed the turn' };
 	my $fast_task = &subs::voice_funnel_fast('what are my open tasks');
 	is($fast_task->{'kind'}, 'task', 'the fast path tries task before history');
+}
+
+{
+	local *subs::voice_funnel_person_answer = sub { return undef };
+	local *subs::voice_funnel_place_answer = sub { return undef };
+	local *subs::voice_funnel_note_answer = sub { return undef };
+	local *subs::voice_funnel_task_answer = sub { return undef };
+	local *subs::voice_funnel_agenda_answer = sub { return { handled => 1, kind => 'agenda', speech => 'Agenda.' } };
+	local *subs::voice_funnel_history_answer = sub { die 'history ran after agenda claimed the turn' };
+	my $fast_agenda = &subs::voice_funnel_fast("what's on today");
+	is($fast_agenda->{'kind'}, 'agenda', 'the fast path tries agenda before history');
 }
 
 # ------------------------------------------------------------ measure identity fallback
@@ -532,6 +667,38 @@ is($fast_replied[0] // '', 'It is 4 degrees.', 'the fast answer is spoken direct
 	ok($off && $off->{'handled'}, 'voice still answers with the funnel off');
 	unlike($captured[0] // '', qr/MATCHED HELP TOPIC/,
 		'the off path keeps the old unscoped prompt');
+}
+
+# The unscoped fallback still offers the agenda verb, and a model that chooses
+# it runs the same resolver the fast path uses.
+{
+	@captured = ();
+	local *subs::voice_funnel_fast = sub { return undef };
+	local *subs::voice_funnel_scope = sub { return { ok => 0 } };
+	local *subs::voice_funnel_router = sub { return undef };
+	local *subs::evaluation_model_call_role = sub {
+		my ($role, $system, $user) = @_;
+		push @captured, $system;
+		return ('{"action":"say","text":"ok"}', undef);
+	};
+	my $plain = &subs::voice_brain("what's on today", { chip_id => 'watch-test', ts => &subs::rightNow() });
+	ok($plain && $plain->{'handled'}, 'an unscoped turn still answers');
+	like($captured[0] // '', qr/"action":"agenda"/, 'the unscoped fallback offers agenda');
+}
+{
+	my @said;
+	local *subs::voice_funnel_fast = sub { return undef };
+	local *subs::voice_funnel_scope = sub { return { ok => 0 } };
+	local *subs::voice_funnel_router = sub { return undef };
+	local *subs::voice_funnel_agenda_answer = sub {
+		my ($text, $meta) = @_;
+		return { handled => 1, kind => 'agenda', speech => 'Asked: ' . $text };
+	};
+	local *subs::evaluation_model_call_role = sub { return ('{"action":"agenda","period":"tomorrow"}', undef) };
+	local *subs::watch_reply = sub { push @said, $_[1]; return 1 };
+	my $out = &subs::voice_brain("what's on tomorrow", { chip_id => 'watch-test', ts => &subs::rightNow() });
+	ok($out && $out->{'action'} eq 'agenda', 'the model-chosen agenda is run by voice_brain');
+	is($said[0] // '', "Asked: what's on tomorrow", 'the resolver reads the model\'s period');
 }
 
 done_testing();

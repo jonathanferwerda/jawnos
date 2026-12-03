@@ -946,5 +946,32 @@ sub action_37708 {
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
 }
 
+# The agenda answer the watch's fast resolver gives, for the Guide window and its
+# associate. "period" picks today, tomorrow or this week; "which" next names the
+# next appointment. No args is not an agenda question, so the QA route pass cannot
+# read the calendar.
+# GET /manager/help/agenda
+sub action_37709 {
+	my $c = shift;
+	my $period = lc($c->param('period') || '');
+	$period = 'this week' if $period eq 'week';
+	$period = '' unless $period =~ /^(?:today|tomorrow|this week)$/;
+	my $which = lc($c->param('which') || '');
+	$which = 'next' if $which eq 'next';
+	$which = '' unless $which eq 'next';
+	unless (length($period) || length($which)) {
+		return $c->render(json => { ok => 0, error => 'Ask what is on first.' });
+	}
+	my $text = $which eq 'next' ? 'what is my next appointment'
+		: $period eq 'this week' ? "what's on this week"
+		: $period eq 'tomorrow' ? "what's on tomorrow"
+		: "what's on today";
+	my $device = eval { &media_unlock_device($c) } || '';
+	my $r = eval { &subs::voice_funnel_agenda_answer($text, { chip_id => $device }) } || {};
+	return $c->render(json => { ok => 0, error => 'I could not read your calendar.' })
+		unless $r->{'handled'};
+	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
+}
+
 
 1;

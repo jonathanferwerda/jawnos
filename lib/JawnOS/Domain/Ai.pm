@@ -1476,7 +1476,7 @@ sub voice_brain {
 	}
 	my $verbs = ($scope && $scope->{'ok'} && ref $scope->{'verbs'} eq 'HASH')
 		? $scope->{'verbs'}
-		: { map { $_ => 1 } qw/say ask done measure where_when create remind generate play_music open_app close_app remote alias unalias/ };
+		: { map { $_ => 1 } qw/say ask done measure where_when create remind generate play_music agenda open_app close_app remote alias unalias/ };
 	my $system = &help::actions_prompt($verbs, 0, $text) . "\n\n";
 	$system .= "Only the actions listed above exist on this turn; ignore any rule that names an action not listed.\n";
 	$system .= "This came in as a spoken command to the person's watch, transcribed on-device: "
@@ -1515,6 +1515,25 @@ sub voice_brain {
 	if ($scope && $scope->{'ok'} && ref $scope->{'verbs'} eq 'HASH' && !$scope->{'verbs'}->{$a}) {
 		$log->info('voice: funnel refused action ' . $a . ' (not in scoped verbs)');
 		return undef;
+	}
+	# An agenda question reads the appointments in a period, or the next one, from
+	# the same resolver the fast path uses. The model only chooses the shape; the
+	# row gating and the words stay in the resolver.
+	if ($a eq 'agenda') {
+		my $period = lc($action->{'period'} // '');
+		my $which = lc($action->{'which'} // '');
+		my $text = $which =~ /^next$/ ? 'what is my next appointment'
+			: $period =~ /week/ ? "what's on this week"
+			: $period =~ /tomorrow/ ? "what's on tomorrow"
+			: $period =~ /today/ ? "what's on today"
+			: '';
+		return undef unless length $text;
+		my $r = eval { &subs::voice_funnel_agenda_answer($text, $meta) };
+		return undef unless ref $r eq 'HASH' && $r->{'handled'} && length($r->{'speech'} // '');
+		my $speech = $r->{'speech'};
+		$reply->($speech);
+		$log->info('voice: brain agenda "' . $speech . '"');
+		return { handled => 1, action => 'agenda', kind => ($r->{'kind'} // 'agenda'), said => $speech };
 	}
 	# A make/create is the Guide's write path: stage a proposal, and the
 	# Confirmation Requirement decides whether the same breath saves it (the

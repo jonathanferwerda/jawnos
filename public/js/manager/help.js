@@ -327,6 +327,7 @@ function helpActionLabel(a) {
 	if (a.action === 'place') { return 'Looking up that place…'; }
 	if (a.action === 'note') { return 'Reading your notes…'; }
 	if (a.action === 'task') { return (String(a.mode || '').toLowerCase() === 'due') ? 'Checking what is due…' : 'Reading your tasks…'; }
+	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'app') { return 'Working with ' + (a.app || 'the app') + '…'; }
 	if (a.action === 'remote') { return 'Telling ' + (a.machine || 'the machine') + '…'; }
 	if (a.action === 'update') { return 'Changing “' + (a.app || a.title || 'the appointment') + '”…'; }
@@ -713,6 +714,13 @@ function helpDoAction(a, cb) {
 			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your tasks.'); return; }
 			cb(r.speech || '', r.speech || '');
 		}).fail(function () { cb('I could not read your tasks.'); });
+		return;
+	}
+	if (a.action === 'agenda') {
+		$.get('/manager/help/agenda', { period: a.period || '', which: a.which || '' }, function (r) {
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your calendar.'); return; }
+			cb(r.speech || '', r.speech || '');
+		}).fail(function () { cb('I could not read your calendar.'); });
 		return;
 	}
 	if (a.action === 'translate') {

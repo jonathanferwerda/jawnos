@@ -1,10 +1,10 @@
 # tests-for: perl/gb/03_engines_and_tools.pl perl/help.pl lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm public/js/manager/help.js lib/JawnOS/Domain/VoiceFunnel.pm
 # covers:    The Guide window and its associate have the watch's answers: the app
 #           tool is no longer voice-only, the full Guide prompt offers app,
-#           weather, history, person, place, note and task, the
-#           weather/history/person/place/note/task routes read the same resolvers
-#           the wrist uses, and the Associate executes them in the browser. A
-#           no-argument route call is an error, not a forecast fetch.
+#           weather, history, person, place, note, task and agenda, the
+#           weather/history/person/place/note/task/agenda routes read the same
+#           resolvers the wrist uses, and the Associate executes them in the browser.
+#           A no-argument route call is an error, not a forecast fetch.
 
 use strict;
 use warnings;
@@ -34,6 +34,7 @@ ok($live->{'person'}, 'and the person tool');
 ok($live->{'place'}, 'and the place tool');
 ok($live->{'note'}, 'and the note tool');
 ok($live->{'task'}, 'and the task tool');
+ok($live->{'agenda'}, 'and the agenda tool');
 
 my $prompt = &help::actions_prompt(undef, 0, '');
 like($prompt, qr/"action":"app"/, 'the Guide prompt offers app');
@@ -43,6 +44,7 @@ like($prompt, qr/"action":"person"/, 'the Guide prompt offers person');
 like($prompt, qr/"action":"place"/, 'the Guide prompt offers place');
 like($prompt, qr/"action":"note"/, 'the Guide prompt offers note');
 like($prompt, qr/"action":"task"/, 'the Guide prompt offers task');
+like($prompt, qr/"action":"agenda"/, 'the Guide prompt offers agenda');
 like(&help::app_action_lines('market'), qr/"add_item"/,
 	'a Market turn carries its declared app actions');
 
@@ -59,12 +61,14 @@ is($route{'get /manager/help/person'}, 'action_37705', 'the person route names i
 is($route{'get /manager/help/whereabout'}, 'action_37706', 'the place route names its action');
 is($route{'get /manager/help/note'}, 'action_37707', 'the note route names its action');
 is($route{'get /manager/help/task'}, 'action_37708', 'the task route names its action');
+is($route{'get /manager/help/agenda'}, 'action_37709', 'the agenda route names its action');
 ok(defined &main::Manager::action_37703, 'the weather action exists');
 ok(defined &main::Manager::action_37704, 'the history action exists');
 ok(defined &main::Manager::action_37705, 'the person action exists');
 ok(defined &main::Manager::action_37706, 'the place action exists');
 ok(defined &main::Manager::action_37707, 'the note action exists');
 ok(defined &main::Manager::action_37708, 'the task action exists');
+ok(defined &main::Manager::action_37709, 'the agenda action exists');
 
 my $app = Mojolicious->new(quiet => 1);
 my @keep_tx;
@@ -197,6 +201,31 @@ $c = $controller->('/manager/help/task');
 my $bare_t = $c->res->json;
 ok($bare_t && !$bare_t->{'ok'}, 'a no-argument task call is an error');
 
+# ------------------------------------------------------------ agenda
+local *subs::voice_funnel_agenda_answer = sub {
+	my ($text, $meta) = @_;
+	return { handled => 1, speech => 'Asked: ' . $text };
+};
+$c = $controller->('/manager/help/agenda');
+$c->req->url->query({ period => 'tomorrow' });
+&main::Manager::action_37709($c);
+my $ag = $c->res->json;
+ok($ag && $ag->{'ok'}, 'the agenda route answers');
+like($ag->{'speech'}, qr/what's on tomorrow/, 'the period shapes the resolver question');
+
+$c = $controller->('/manager/help/agenda');
+$c->req->url->query({ which => 'next' });
+&main::Manager::action_37709($c);
+my $ag_next = $c->res->json;
+ok($ag_next && $ag_next->{'ok'}, 'the agenda route answers the next shape');
+like($ag_next->{'speech'}, qr/what is my next appointment/, 'the which field shapes the resolver question');
+
+$c = $controller->('/manager/help/agenda');
+&main::Manager::action_37709($c);
+my $bare_ag = $c->res->json;
+ok($bare_ag && !$bare_ag->{'ok'}, 'a no-argument agenda call is an error');
+like($bare_ag->{'error'}, qr/on/i, 'and says what to ask');
+
 # ------------------------------------------------------------ the screen's executor
 my $js = read_file('public/js/manager/help.js');
 like($js, qr{/manager/help/weather}, 'the Associate asks for the weather');
@@ -205,11 +234,14 @@ like($js, qr{/manager/help/person}, 'the Associate asks for a person');
 like($js, qr{/manager/help/whereabout}, 'the Associate asks for a place');
 like($js, qr{/manager/help/note}, 'the Associate asks for a note answer');
 like($js, qr{/manager/help/task}, 'the Associate asks for a task answer');
+like($js, qr{/manager/help/agenda}, 'the Associate asks for the agenda');
 like($js, qr/could not read the forecast/i, 'and has a failure line for weather');
 like($js, qr/could not look that person up/i, 'and has a failure line for a person');
 like($js, qr/a\.action === 'place'/, 'and has a place branch');
 like($js, qr/a\.action === 'note'/, 'and has a note branch');
 like($js, qr/a\.action === 'task'/, 'and has a task branch');
+like($js, qr/a\.action === 'agenda'/, 'and has an agenda branch');
+like($js, qr/could not read your calendar/i, 'and has a failure line for the agenda');
 
 my $ctl = read_file('lib/JawnOS/Controller/manager_help.pm');
 like($ctl, qr/app_action_lines/, 'the Guide prompt carries the app action list');

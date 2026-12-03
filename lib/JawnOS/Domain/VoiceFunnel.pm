@@ -255,6 +255,7 @@ sub voice_funnel_verbs($t, $id = undef) {
 	my $app = lc(($t->{'app'} // '') . ' ' . ($id // $t->{'id'} // ''));
 	$v{'measure'} = 1 if $app =~ /measure|budget|health|weight/;
 	$v{'where_when'} = 1 if $app =~ /travel|place|weather|navigation/;
+	$v{'agenda'} = 1 if $app =~ /appointment|calendar|clock/;
 	$v{'create'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;
 	$v{'remind'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;
 	$v{'stop'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;
@@ -1150,6 +1151,150 @@ sub voice_funnel_task_answer($text, $meta = {}) {
 	return { handled => 1, kind => 'task', speech => $speech };
 }
 
+# An appointment entry as a person hears it: the note is the title, and an entry
+# with no note is named by its app. A clipped title is cut at a word boundary so
+# the spoken line stays short.
+sub _voice_funnel_agenda_label($row) {
+	my $title = &_voice_funnel_note_text($row->{'notes'});
+	$title =~ s/\s+/ /g;
+	if (length $title) {
+		if (length($title) > 80) {
+			my (@kept, $chars);
+			foreach my $word ( split / /, $title ) {
+				my $add = @kept ? 1 + length($word) : length($word);
+				last if ($chars // 0) + $add > 80;
+				push @kept, $word;
+				$chars += $add;
+			}
+			$title = join ' ', @kept;
+			$title =~ s/\s+$//g;
+		}
+		return $title;
+	}
+	my $app = $row->{'app'} // '';
+	my $label = eval { &subs::format_name($app) } || $app;
+	return length $label ? $label : 'appointment';
+}
+
+# The clock time a spoken entry carries: "9am", "3:30pm".
+sub _voice_funnel_agenda_clock($ts) {
+	my $clock = localtime(int($ts / 1000))->strftime('%I:%M%p');
+	$clock =~ s/^0//;
+	$clock = lc $clock;
+	$clock =~ s/:00(?=[ap]m\z)//;
+	return $clock;
+}
+
+# Answer "what's on today/tomorrow/this week" and "what's my next appointment"
+# from the same appointments the Guide's history reads, without a model. Each
+# row is gated by the app's visibility and the private lock, and the period's
+# rows are grouped by local day. It claims only those shapes; an unresolved
+# period or a next appointment with no future row returns undef so the Guide
+# keeps its turn.
+sub voice_funnel_agenda_answer($text, $meta = {}) {
+	$meta ||= {};
+	my $low = lc(defined $text ? $text : '');
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/\s+/ /g;
+	my ($period, $which);
+	if ($low =~ /\bnext\s+(?:appointment|event|meeting)\b/
+		&& $low =~ /\b(?:my|our|calendar|agenda|schedule)\b/) {
+		$which = 'next';
+	}
+	else {
+		my $ask = $low =~ /\bwhat(?:'s|s| is)?\s+(?:on|happening)\b/
+			|| $low =~ /\bwhat(?:'s|s| is)?\s+(?:my|our)\s+(?:calendar|agenda|schedule)\b/
+			|| $low =~ /\bwhat\s+(?:do|have)\s+(?:i|we)\s+(?:have|got)\b/;
+		return undef unless $ask;
+		$period = $low =~ /\bthis\s+week\b/ ? 'this week'
+			: $low =~ /\btomorrow\b/ ? 'tomorrow'
+			: $low =~ /\btoday\b/ ? 'today'
+			: '';
+		return undef unless length $period;
+	}
+	my $device = $meta->{'chip_id'};
+	my $private_open = eval { (&subs::private_reachable_now() && &subs::private_revealed($device)) ? 1 : 0 } || 0;
+	my $gate = sub {
+		my ($row) = @_;
+		my $app = $row->{'app'} // '';
+		return 0 unless length $app;
+		return 0 unless eval { &Manager::help_app_visible($app, $device) } || 0;
+		return 0 if (eval { &subs::appointment_private_now($row) } || 0) && !$private_open;
+		return 1;
+	};
+	my $now = &subs::rightNow();
+	if (defined $which && $which eq 'next') {
+		my $rows = eval {
+			&subs::db_query(
+				"select uuid, app, type, timestamp, notes from appointments where cast(timestamp as integer) >= ? and coalesce(type, '') <> 'measure' order by cast(timestamp as integer) asc limit 100",
+				$now)->hashes;
+		} || [];
+		foreach my $row ( @{$rows} ) {
+			my $ts = $row->{'timestamp'};
+			next unless defined $ts && $ts =~ /^\d+$/;
+			next unless $ts > $now;
+			next unless $gate->($row);
+			my $label = &_voice_funnel_agenda_label($row);
+			my $clock = &_voice_funnel_agenda_clock($ts);
+			my $day = localtime(int($ts / 1000))->strftime('%A, %B %d');
+			return {
+				handled => 1, kind => 'agenda', which => 'next',
+				app => $row->{'app'}, title => $label, timestamp => 0 + $ts,
+				speech => 'Your next appointment is ' . $label . ' at ' . $clock . ' on ' . $day . '.',
+			};
+		}
+		return undef;
+	}
+	my $unit = $period eq 'this week' ? 'week' : 'day';
+	my $anchor = $period eq 'tomorrow' ? $now + 86400000 : $now;
+	my ($begin, $end) = &subs::period_bounds($unit, $anchor);
+	return undef unless defined $begin && defined $end;
+	my $rows = eval {
+		&subs::db_query(
+			"select uuid, app, type, timestamp, notes from appointments where cast(timestamp as integer) >= ? and cast(timestamp as integer) < ? and coalesce(type, '') <> 'measure' order by cast(timestamp as integer) asc",
+			$begin, $end)->hashes;
+	} || [];
+	my @entry;
+	foreach my $row ( @{$rows} ) {
+		my $ts = $row->{'timestamp'};
+		next unless defined $ts && $ts =~ /^\d+$/;
+		next unless $gate->($row);
+		push @entry, {
+			ts => 0 + $ts,
+			label => &_voice_funnel_agenda_label($row),
+			clock => &_voice_funnel_agenda_clock($ts),
+			day => localtime(int($ts / 1000))->strftime('%Y-%m-%d'),
+			day_name => localtime(int($ts / 1000))->strftime('%A'),
+		};
+	}
+	my $count = scalar @entry;
+	return {
+		handled => 1, kind => 'agenda', period => $period, count => 0,
+		speech => 'Nothing on ' . $period . '.',
+	} unless $count;
+	my @shown = $count > 8 ? @entry[0 .. 7] : @entry;
+	my $more = $count > 8 ? ' and ' . ($count - 8) . ' more' : '';
+	my $speech;
+	if ($period eq 'this week') {
+		my (@group, $cur);
+		foreach my $e ( @shown ) {
+			if (!$cur || $cur->{'key'} ne $e->{'day'}) {
+				$cur = { key => $e->{'day'}, name => $e->{'day_name'}, items => [] };
+				push @group, $cur;
+			}
+			push @{$cur->{'items'}}, $e->{'label'} . ' at ' . $e->{'clock'};
+		}
+		my @span = map { $_->{'name'} . ', ' . &_voice_funnel_list(@{$_->{'items'}}) } @group;
+		$speech = 'This week you have ' . ($count == 1 ? 'one appointment' : $count . ' appointments')
+			. ': ' . join('; ', @span) . $more . '.';
+	}
+	else {
+		$speech = ucfirst($period) . ' you have ' . ($count == 1 ? 'one appointment' : $count . ' appointments')
+			. ': ' . &_voice_funnel_list(map { $_->{'label'} . ' at ' . $_->{'clock'} } @shown) . $more . '.';
+	}
+	return { handled => 1, kind => 'agenda', period => $period, count => $count, speech => $speech };
+}
+
 sub voice_funnel_fast($text, $meta = {}) {
 	my $low = lc(defined $text ? $text : '');
 	# Notes and tasks claim their own shapes before any other resolver: a note
@@ -1180,6 +1325,10 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# fixes and plates before history can read the same words as a visit.
 	my $place = &voice_funnel_place_answer($text, $meta);
 	return $place if $place;
+	# The agenda reads the appointments in a day or week, or the next one, before
+	# history can mistake an unnamed "next appointment" for a named visit.
+	my $agenda = &voice_funnel_agenda_answer($text, $meta);
+	return $agenda if $agenda;
 	# History/visit questions read the person's own appointments. The resolver
 	# returns undef when the entity or the question does not resolve, so the
 	# router and the model keep their turns.

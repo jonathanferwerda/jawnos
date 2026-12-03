@@ -43,6 +43,7 @@ sub routes {
 	[37706, 'get', '/manager/help/whereabout', 'action_37706'],
 	[37707, 'get', '/manager/help/note', 'action_37707'],
 	[37708, 'get', '/manager/help/task', 'action_37708'],
+	[37709, 'get', '/manager/help/agenda', 'action_37709'],
 	);
 }
 
