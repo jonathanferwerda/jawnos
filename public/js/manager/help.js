@@ -372,11 +372,23 @@ function helpResolveWhen(when) {
 	return isNaN(d) ? Date.now() : d;
 }
 
+// The server writes a turn row before the browser runs the action. A write has
+// its result reported back here, fire-and-forget, so the row learns whether it
+// worked and what it produced. A read needs no report.
+function helpTurnOutcome(turn, payload) {
+	if (!turn) { return; }
+	payload = payload || {};
+	$.post('/manager/help/outcome', {
+		turn: turn, ok: payload.ok ? 1 : 0, app: payload.app || '',
+		result_uuid: payload.result_uuid || '', outcome: payload.outcome || (payload.ok ? 'ran' : 'failed')
+	});
+}
+
 // A reminder's standalone Clock alarm carries the moment it is for, so it is set
 // for a later day as well. The server makes the house-zone decision when it
 // stages the appointment and hands back the dated alarm, which the screen posts
 // as it is rather than recomputing anything from the browser clock.
-function helpDoAction(a, cb) {
+function helpDoAction(a, cb, turn) {
 	a = a || {};
 	if (a.action === 'open_app') {
 		var open = function () {
@@ -464,23 +476,25 @@ function helpDoAction(a, cb) {
 		// phrases and the guide's own fallback - so the raw words go across, not a
 		// client-side guess
 		$.post('/manager/help/stage', { app: a.app || '', app_uuid: a.app_uuid || '', title: a.title || '', notes: a.notes || '', timestamp: a.when || '', type: a.type || '', duration: a.duration || '' }, function (r) {
-			if (r && r.ask) { cb(r.ask, r.ask); return; }
-			if (!r || !r.staged) { cb('I could not stage that.'); return; }
+			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask); return; }
+			if (!r || !r.staged) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that.'); return; }
+			helpTurnOutcome(turn, { ok: 1, app: a.app, result_uuid: r.staged, outcome: 'staged' });
 			var when_text = r.timestamp ? (' for ' + new Date(parseInt(r.timestamp, 10)).toLocaleString()) : '';
 			var who = a.title || a.app || '';
 			// The Confirmation Requirement tick: off means the proposal is saved
 			// the moment it is made, so promote it here instead of asking
 			if (typeof assistantConfirmRequired === 'function' && !assistantConfirmRequired()) {
 				$.post('/manager/help/promote', { uuid: r.staged }, function (p) {
-					if (p && p.error) { cb('I could not save that: ' + p.error); return; }
+					if (p && p.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not save that: ' + p.error); return; }
+					helpTurnOutcome(turn, { ok: 1, result_uuid: p.uuid, outcome: 'confirmed' });
 					cb('Saved a "' + who + '" appointment' + when_text + '.', 'Done - it is saved.');
-				}).fail(function () { cb('I staged it but could not save it.'); });
+				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged it but could not save it.'); });
 				return;
 			}
 			jawnos_help_last_staged = r.staged;
 			cb('Staged a "' + who + '" appointment' + when_text + '. It is NOT saved yet.',
 				'I have staged it - say yes and I will save it.');
-		}).fail(function () { cb('I could not stage that.'); });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that.'); });
 		return;
 	}
 	if (a.action === 'remind') {
@@ -488,10 +502,11 @@ function helpDoAction(a, cb) {
 		// fire: stage it through create's route, then set the alarm only once the
 		// proposal is saved
 		var text = a.text || a.title || '';
-		if (!text) { cb('I did not catch what to remind you about.'); return; }
+		if (!text) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I did not catch what to remind you about.'); return; }
 		$.post('/manager/help/stage', { app: a.app || '', title: text, notes: a.notes || '', timestamp: a.when || '', type: 'start' }, function (r) {
-			if (r && r.ask) { cb(r.ask, r.ask); return; }
-			if (!r || !r.staged) { cb('I could not stage that reminder.'); return; }
+			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask); return; }
+			if (!r || !r.staged) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that reminder.'); return; }
+			helpTurnOutcome(turn, { ok: 1, app: a.app, result_uuid: r.staged, outcome: 'staged' });
 			var at = new Date(parseInt(r.timestamp, 10));
 			// the server already worked out, in the house zone, the alarm's hour,
 			// minute, date and exact moment; the screen posts that object as it is
@@ -511,9 +526,10 @@ function helpDoAction(a, cb) {
 			};
 			if (typeof assistantConfirmRequired === 'function' && !assistantConfirmRequired()) {
 				$.post('/manager/help/promote', { uuid: r.staged }, function (p) {
-					if (p && p.error) { cb('I could not save that: ' + p.error); return; }
+					if (p && p.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not save that: ' + p.error); return; }
+					helpTurnOutcome(turn, { ok: 1, result_uuid: (p.uuid || r.staged), outcome: 'confirmed' });
 					set_alarm();
-				}).fail(function () { cb('I staged it but could not save it.'); });
+				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged it but could not save it.'); });
 				return;
 			}
 			jawnos_help_last_staged = r.staged;
@@ -522,106 +538,116 @@ function helpDoAction(a, cb) {
 				? ('Staged a reminder to "' + text + '" for ' + at.toLocaleString() + '. It is NOT saved yet.')
 				: ('Staged a reminder to "' + text + '" for ' + at.toLocaleString() + '. The appointment will remind you then. It is NOT saved yet.'),
 				'I have staged it - say yes and I will save it.');
-		}).fail(function () { cb('I could not stage that reminder.'); });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that reminder.'); });
 		return;
 	}
 	if (a.action === 'promote') {
-		if (!jawnos_help_last_staged) { cb('There is nothing staged to save.'); return; }
+		if (!jawnos_help_last_staged) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('There is nothing staged to save.'); return; }
 		var id = jawnos_help_last_staged;
 		var alarm = jawnos_help_last_alarm;
 		jawnos_help_last_alarm = null;
 		$.post('/manager/help/promote', { uuid: id }, function (r) {
 			jawnos_help_last_staged = null;
-			if (r && r.error) { cb('I could not save that: ' + r.error); return; }
+			if (r && r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not save that: ' + r.error); return; }
+			helpTurnOutcome(turn, { ok: 1, app: a.app, result_uuid: (r.uuid || id), outcome: 'confirmed' });
 			if (r && r.kind === 'update') {
 				cb('Done - ' + (r.summary || 'I made the change') + '. Say "undo that" to put it back.', 'Done - ' + (r.summary || 'I made the change') + '.');
 				return;
 			}
 			if (alarm) { $.post('/manager/clock/alarm', alarm, function () { }); }
 			cb('Saved it as a real appointment.', 'Done - it is saved.');
-		}).fail(function () { cb('I could not save that.'); });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not save that.'); });
 		return;
 	}
 	if (a.action === 'discard') {
-		if (!jawnos_help_last_staged) { cb('There is nothing staged to drop.'); return; }
+		if (!jawnos_help_last_staged) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('There is nothing staged to drop.'); return; }
 		var drop = jawnos_help_last_staged;
 		$.post('/manager/help/discard', { uuid: drop }, function () {
 			jawnos_help_last_staged = null;
 			jawnos_help_last_alarm = null;
+			helpTurnOutcome(turn, { ok: 1, result_uuid: drop, outcome: 'discarded' });
 			cb('Dropped the staged appointment.', 'Done - I threw it away.');
-		}).fail(function () { cb('I could not drop that.'); });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not drop that.'); });
 		return;
 	}
 	if (a.action === 'schedule') {
 		// a schedule the Guide could not read on the first pass: the appointment or
 		// bill is already made and the token names it, so this only writes repeats
 		$.post('/manager/help/schedule', { token: a.token || '', text: a.text || '' }, function (r) {
-			if (!r || r.error) { cb((r && r.error) || 'I could not apply that schedule.', 'I could not apply that schedule.'); return; }
-			if (r.ask) { cb(r.ask, r.ask); return; }
+			if (!r || r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || 'I could not apply that schedule.', 'I could not apply that schedule.'); return; }
+			if (r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask); return; }
+			helpTurnOutcome(turn, { ok: 1, app: a.app, result_uuid: (r.uuid || r.staged || r.promoted) });
 			var summary = r.summary || ('scheduled ' + (r.count || 0) + ' more');
 			cb(summary + '.', 'Done - ' + summary + '.');
-		}).fail(function () { cb('I could not apply that schedule.'); });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not apply that schedule.'); });
 		return;
 	}
 	if (a.action === 'update') {
 		// a change to an appointment that already exists: the server resolves the
 		// appointment and the fields, and stages the change as a proposal
 		$.post('/manager/help/update', { app: a.app || '', app_uuid: a.app_uuid || '', title: a.title || '', delay: a.delay || '', when: a.when || '', duration: a.duration || '', notes: a.notes || '' }, function (r) {
-			if (r && r.ask) { cb(r.ask, r.ask); return; }
-			if (!r || r.error) { cb('I could not change that: ' + ((r && r.error) || 'no such appointment') + '.', 'I could not make that change.'); return; }
+			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask); return; }
+			if (!r || r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not change that: ' + ((r && r.error) || 'no such appointment') + '.', 'I could not make that change.'); return; }
+			helpTurnOutcome(turn, { ok: 1, result_uuid: r.staged, outcome: 'staged' });
 			var what = r.summary || ('change ' + (r.app || a.app || 'the appointment'));
 			if (typeof assistantConfirmRequired === 'function' && !assistantConfirmRequired()) {
 				$.post('/manager/help/promote', { uuid: r.staged }, function (p) {
-					if (p && p.error) { cb('I could not change that: ' + p.error); return; }
+					if (p && p.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not change that: ' + p.error); return; }
+					helpTurnOutcome(turn, { ok: 1, result_uuid: (p.uuid || r.staged), outcome: 'confirmed' });
 					cb('Done - ' + what + '. Say "undo that" to put it back.', 'Done - ' + what + '.');
-				}).fail(function () { cb('I staged the change but could not save it.'); });
+				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged the change but could not save it.'); });
 				return;
 			}
 			jawnos_help_last_staged = r.staged;
 			cb('I will ' + what + '. It is NOT changed yet.', 'I have staged it - say yes and I will change it.');
-		}).fail(function () { cb('I could not change that.'); });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not change that.'); });
 		return;
 	}
 	if (a.action === 'undo') {
 		$.post('/manager/help/undo', {}, function (r) {
-			if (!r || !r.ok) { cb((r && r.error) || 'There is nothing to undo.', 'There is nothing to undo.'); return; }
+			if (!r || !r.ok) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || 'There is nothing to undo.', 'There is nothing to undo.'); return; }
+			helpTurnOutcome(turn, { ok: 1, outcome: 'undone' });
 			cb('Put it back - ' + (r.summary || 'the last change was undone') + '.', 'Done - I put it back.');
-		}).fail(function () { cb('I could not undo that.'); });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not undo that.'); });
 		return;
 	}
 	if (a.action === 'stop') {
 		// a stop acts at once (not staged): the server stops what the app has running
 		$.post('/manager/help/stop', { app: a.app || '', app_uuid: a.app_uuid || '', when: a.when || '', title: a.title || '' }, function (r) {
-			if (r && r.ask) { cb(r.ask, r.ask); return; }
-			if (!r || !r.ok) { cb((r && r.error) || 'There was nothing running to stop.', 'There is nothing running to stop.'); return; }
+			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask); return; }
+			if (!r || !r.ok) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || 'There was nothing running to stop.', 'There is nothing running to stop.'); return; }
+			helpTurnOutcome(turn, { ok: 1, app: a.app, result_uuid: (r.uuid || r.staged || r.promoted) });
 			cb('Done - ' + (r.summary || 'stopped it') + '. Say "undo that" to put it back.', 'Done - ' + (r.summary || 'stopped it') + '.');
-		}).fail(function () { cb('I could not stop that.'); });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stop that.'); });
 		return;
 	}
 	if (a.action === 'delete') {
 		$.post('/manager/help/delete', { app: a.app || '', app_uuid: a.app_uuid || '', title: a.title || '', when: a.when || '', which: a.which || '' }, function (r) {
-			if (r && r.ask) { cb(r.ask, r.ask); return; }
-			if (!r || r.error) { cb('I could not find that appointment: ' + ((r && r.error) || 'not found') + '.', 'I could not find that one.'); return; }
+			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask); return; }
+			if (!r || r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not find that appointment: ' + ((r && r.error) || 'not found') + '.', 'I could not find that one.'); return; }
+			helpTurnOutcome(turn, { ok: 1, result_uuid: r.staged, outcome: 'staged' });
 			var what = r.summary || ('delete the ' + (r.app || a.app || '') + ' appointment');
 			if (typeof assistantConfirmDeleteRequired === 'function' ? !assistantConfirmDeleteRequired() : (typeof assistantConfirmRequired === 'function' && !assistantConfirmRequired())) {
 				$.post('/manager/help/promote', { uuid: r.staged }, function (p) {
-					if (p && p.error) { cb('I could not delete that: ' + p.error); return; }
+					if (p && p.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not delete that: ' + p.error); return; }
+					helpTurnOutcome(turn, { ok: 1, result_uuid: (p.uuid || r.staged), outcome: 'confirmed' });
 					cb('Done - ' + what + '.', 'Done - ' + what + '.');
-				}).fail(function () { cb('I staged the delete but could not carry it out.'); });
+				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged the delete but could not carry it out.'); });
 				return;
 			}
 			jawnos_help_last_staged = r.staged;
 			cb('I will ' + what + '. It is NOT deleted yet.', 'I have staged it - say yes and I will delete it.');
-		}).fail(function () { cb('I could not do that.'); });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not do that.'); });
 		return;
 	}
 	if (a.action === 'generate') {
 		var kind = (a.kind === 'audio' || a.kind === 'video') ? a.kind : 'image';
 		$.post('/manager/help/generate', { kind: kind, prompt: a.prompt || '', app: a.app || '' }, function (r) {
-			if (!r || !r.ok) { cb((r && r.error) || 'I could not make that.', 'I could not make that.'); return; }
+			if (!r || !r.ok) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || 'I could not make that.', 'I could not make that.'); return; }
+			helpTurnOutcome(turn, { ok: 1, app: (r.app || a.app), result_uuid: (r.uuid || r.staged || r.promoted) });
 			var where = r.unclaimed ? '; it waits in the Camera pool to be filed' : (' onto “' + (r.app || 'the appointment') + '”');
 			cb('Made ' + kind + ' with ' + (r.model || 'the agent') + where + '.', 'Done - I made it.');
-		}).fail(function () { cb('I could not make that.', 'I could not make that.'); });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not make that.', 'I could not make that.'); });
 		return;
 	}
 	if (a.action === 'show_place') {
@@ -795,25 +821,29 @@ function helpDoAction(a, cb) {
 		return;
 	}
 	if (a.action === 'page') {
-		if (typeof pageAgentDo !== 'function') { cb('The page agent is not loaded in this window.'); return; }
-		pageAgentDo(a, cb);
+		if (typeof pageAgentDo !== 'function') { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('The page agent is not loaded in this window.'); return; }
+		pageAgentDo(a, function (obs, friendly) {
+			helpTurnOutcome(turn, { ok: 1, app: a.app, outcome: 'ran' });
+			cb(obs, friendly);
+		});
 		return;
 	}
 	if (a.action === 'remote') {
 		// the model sometimes labels the instruction "command" rather than "text"
 		var machine = a.machine || a.target || '';
 		var what = a.text || a.command || '';
-		if (!machine || !what) { cb('I need both a machine and what to do there.'); return; }
+		if (!machine || !what) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I need both a machine and what to do there.'); return; }
 		$.post('/manager/remote_command/send', { machine: machine, text: what }, function (r) {
 			// a login page (or any non-JSON body) means the machine answered nothing
-			if (!r || typeof r !== 'object' || r.ok === 0 || r.error) { cb((r && r.error) || ('I could not reach ' + machine + '.')); return; }
+			if (!r || typeof r !== 'object' || r.ok === 0 || r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || ('I could not reach ' + machine + '.')); return; }
+			helpTurnOutcome(turn, { ok: 1, app: (a.app || machine), outcome: 'ran' });
 			cb('On ' + machine + ': ' + (r.observation || 'done') + '.', 'On ' + machine + ' — ' + (r.observation || 'done') + '.');
-		}).fail(function () { cb('I could not reach ' + machine + '.'); });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not reach ' + machine + '.'); });
 		return;
 	}
 	// a runtime (learned) verb, or anything the browser has no local effect for:
 	// the server runs it through its primitive executor and reports back
-	$.post('/manager/help/verb', { action: JSON.stringify(a) }, function (r) {
+	$.post('/manager/help/verb', { action: JSON.stringify(a), turn: turn, app: a.app || '' }, function (r) {
 		if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'That command did not run.'); return; }
 		cb(r.observation || 'done');
 	}).fail(function () { cb('That command did not run.'); });

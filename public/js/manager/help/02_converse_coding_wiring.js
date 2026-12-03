@@ -277,7 +277,7 @@ function helpAgentStep(n) {
 					return;
 				}
 				helpAgentStep(n + 1);
-			});
+			}, r && r.turn);
 		},
 		error: function () { helpChatAdd('step', 'The guide could not be reached.'); }
 	});

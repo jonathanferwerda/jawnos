@@ -240,6 +240,20 @@ sub action_34799 {
 	$c->render(json => { ok => 1, turn => $uuid });
 }
 
+# What the browser executor made of a write the Guide chose: it ran the action
+# client-side, so it is the only caller that knows whether it worked, which app
+# it touched and what it made. The turn uuid names the exact row.
+# POST /manager/help/outcome
+sub action_37715 {
+	my $c = shift;
+	my $turn = $c->param('turn');
+	my $ok = $c->param('ok') ? 1 : 0;
+	my $updated = &subs::guide_turn_result(
+		$turn, $ok, $c->param('app'), $c->param('result_uuid'), $c->param('outcome')
+	);
+	$c->render(json => $updated ? { ok => 1, turn => $turn } : { ok => 0 });
+}
+
 # One turn of the acting guide: the model picks the next action, the browser runs
 # it. The vocabulary is closed - anything the model returns outside it becomes a
 # plain reply, so a model can never reach past the client's fixed verbs.
@@ -454,10 +468,23 @@ sub action_34818 {
 			}
 		}
 		my $reason = $r->{'thinking'} // '';
-		# One row per acting turn. The executor runs in the browser, so `action_ok`,
-		# `action_app` and `action_result_uuid` are filled only when the model's
-		# action already carries them; otherwise they stay null for an outcome later.
 		my $verb = ($action && ref $action eq 'HASH' && $action->{'action'}) ? $action->{'action'} : 'say';
+		# A read verb is run by the browser and has no result to record, so the turn
+		# is marked ok here and the browser needs to tell us nothing more. A write is
+		# staged or applied by the browser, so its ok, app and result uuid stay null
+		# here; the executor posts them to /manager/help/outcome when it is done.
+		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
+			records brief recall agenda note task measure history person place travel
+			weather media translate translate_page translate_languages find lookup
+			play_music show_place where_when
+		);
+		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
+			create update delete promote discard stop app page remote remind schedule
+			generate undo
+		);
+		my $verb_kind = $GUIDE_READ_VERB{$verb} ? 'read' : $GUIDE_WRITE_VERB{$verb} ? 'write' : undef;
+		# One row per acting turn. A read is finished once the browser has it; a write
+		# stays open until the executor reports its result.
 		my %action_args;
 		if ($action && ref $action eq 'HASH') {
 			%action_args = %{$action};
@@ -480,9 +507,9 @@ sub action_34818 {
 			latency_ms => &subs::rightNow() - $started,
 			action => $verb,
 			action_args => \%action_args,
-			action_ok => ($action && ref $action eq 'HASH') ? $action->{'ok'} : undef,
-			action_app => ($action && ref $action eq 'HASH') ? $action->{'app'} : undef,
-			action_result_uuid => ($action && ref $action eq 'HASH') ? ($action->{'uuid'} // $action->{'result_uuid'}) : undef,
+			action_ok => (defined $verb_kind && $verb_kind eq 'read') ? 1 : undef,
+			action_app => undef,
+			action_result_uuid => undef,
 		});
 		&subs::guide_turn_prune() if int(rand(25)) == 0;
 		if ($action && $action->{'action'} && $allowed->{ $action->{'action'} }) {
@@ -789,7 +816,40 @@ sub action_36856 {
 	my $c = shift;
 	my $action = eval { decode_json($c->param('action') // '') } || {};
 	unless (ref $action eq 'HASH' && ($action->{'action'} // '')) { $c->render(json => { ok => 0, error => 'no command given' }); return; }
-	$c->render(json => { ok => 1, observation => guide_verb_execute($c, $action) });
+	# The browser runs no local effect for this verb, so it sends the turn it is
+	# acting for; the result is recorded here, where the executor actually ran.
+	my $turn = $c->param('turn');
+	my $app = $c->param('app');
+	$app = $action->{'app'} if !defined $app || !length $app;
+	my ($ok, $observation, $result_uuid, $outcome);
+	if (($action->{'action'} // '') eq 'app') {
+		my $r = &Manager::app_action_execute($c, $action, {});
+		if (($r->{'confirm'} // 0) && !$r->{'ok'}) {
+			# A write held for confirmation is a successful proposal, not a
+			# failure: the app action has not run yet, and its staged id names the
+			# proposal the person is being asked about.
+			$ok = 1;
+			$outcome = 'staged';
+			$result_uuid = $r->{'staged'};
+			$observation = $r->{'speech'} || 'Waiting for confirmation.';
+		}
+		else {
+			$ok = $r->{'ok'} ? 1 : 0;
+			$outcome = $ok ? 'ran' : 'failed';
+			$result_uuid = $r->{'uuid'};
+			$result_uuid = $r->{'data'}->{'uuid'} if !defined $result_uuid && ref $r->{'data'} eq 'HASH';
+			$observation = $r->{'speech'} || $r->{'error'} || ($ok ? 'done' : 'That action did not run.');
+		}
+		$app = $r->{'app'} if !length $app && defined $r->{'app'};
+	}
+	else {
+		$observation = &Manager::guide_verb_execute($c, $action);
+		$ok = ($observation =~ /^(?:no such command|no app named)/i || $observation eq 'That action did not run.') ? 0 : 1;
+		$outcome = $ok ? 'ran' : 'failed';
+	}
+	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome)
+		if defined $turn && length $turn;
+	$c->render(json => $ok ? { ok => 1, observation => $observation } : { ok => 0, error => $observation });
 }
 
 # ---- the guide looks an appointment over when it opens --------------------

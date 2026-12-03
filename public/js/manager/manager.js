@@ -705,7 +705,7 @@ function assistantGuideStep(panel, n) {
 			assistantRemember(panel, 'assistant', JSON.stringify(a));
 			if (typeof helpDoAction !== 'function') { assistantChatAdd(panel, 'step', 'The guide is not available.'); return; }
 			jawnos_page_agent_panel = panel;
-			helpDoAction(a, function (obs, friendly) {
+		helpDoAction(a, function (obs, friendly) {
 				assistantRemember(panel, 'tool', obs);
 				if (friendly) {
 					assistantRemember(panel, 'assistant', friendly);
@@ -715,7 +715,7 @@ function assistantGuideStep(panel, n) {
 					return;
 				}
 				assistantGuideStep(panel, n + 1);
-			});
+			}, r && r.turn);
 		},
 		error: function () { assistantChatAdd(panel, 'step', 'The guide could not be reached.'); }
 	});

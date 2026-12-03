@@ -1,0 +1,279 @@
+# tests-for: lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm lib/JawnOS/Routes.pm public/js/manager/help.js public/js/manager/help/02_converse_coding_wiring.js public/js/manager/manager.js
+# covers:    The browser executor reports a write back onto the Guide's turn
+#           ledger. guide_turn_result sets action_ok/app/result_uuid and the
+#           outcome (default worked/failed, an empty outcome refused); the
+#           POST /manager/help/outcome route updates the named turn and answers
+#           ok:0 for an unknown one. The act controller marks a read verb ok at
+#           insert time and leaves a write verb null for the executor to fill.
+#           helpDoAction takes the turn and its create/promote/undo branches post
+#           the turn and result uuid to the outcome route. The verb fallback sends
+#           its turn to /manager/help/verb, which records an app action's result
+#           (or a learned verb's ran/failed) on that turn, and the assistant chat
+#           threads the same turn into helpDoAction.
+
+use strict;
+use warnings;
+use utf8;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use Mojo::JSON qw(decode_json encode_json);
+use JawnOSTest;
+
+require './perl/help.pl';
+
+# The domain layer is lazy: load the real definitions before anything stubs or
+# calls them. The controller is a package Manager file like t/586's subject.
+subs::preload($_) for qw(
+	guide_turn_open guide_turn_result guide_turn_outcome update_database
+);
+require(root() . '/lib/JawnOS/Controller/manager_help.pm');
+
+# The sandbox database is a snapshot, so force one schema pass: this both proves
+# the commands are idempotent and guarantees guide_turn exists.
+subs::setting_setter({ app => '__president', setting => 'schema_version', value => 'guide-outcome-test' });
+subs::update_database({});
+subs::db_query('delete from guide_turn');
+
+sub turn_by_uuid {
+	my ($uuid) = @_;
+	return subs::db_query('select * from guide_turn where uuid = ?', $uuid)->hashes->[0];
+}
+
+sub open_write_turn {
+	my (%over) = @_;
+	return subs::guide_turn_open({
+		surface => 'act',
+		path => 'model',
+		action => 'create',
+		question => 'add milk',
+		%over,
+	});
+}
+
+# ------------------------------------------------------------ guide_turn_result
+my $uuid = open_write_turn();
+my $row = turn_by_uuid($uuid);
+	ok(!defined $row->{'action_ok'}, 'a write verb starts with a null action_ok');
+
+is(subs::guide_turn_result($uuid, 1, 'market', 'result-7', 'confirmed'), 1,
+	'a result updates the turn');
+$row = turn_by_uuid($uuid);
+is($row->{'action_ok'}, '1', 'a successful result stores action_ok 1');
+is($row->{'action_app'}, 'market', 'the acted app is stored');
+is($row->{'action_result_uuid'}, 'result-7', 'the result uuid is stored');
+is($row->{'outcome'}, 'confirmed', 'the given outcome is stored');
+ok(length($row->{'outcome_at'} // ''), 'the outcome time is stamped');
+
+my $default_uuid = open_write_turn();
+is(subs::guide_turn_result($default_uuid, 1, '', '', undef), 1,
+	'an omitted outcome still updates the turn');
+$row = turn_by_uuid($default_uuid);
+is($row->{'outcome'}, 'worked', 'an ok result defaults to worked');
+ok(!defined $row->{'action_app'}, 'an empty app leaves action_app null');
+ok(!defined $row->{'action_result_uuid'}, 'an empty result uuid leaves the column null');
+
+my $fail_uuid = open_write_turn();
+is(subs::guide_turn_result($fail_uuid, 0, undef, undef, undef), 1,
+	'a failed result updates the turn');
+$row = turn_by_uuid($fail_uuid);
+is($row->{'action_ok'}, '0', 'a failed result stores action_ok 0');
+is($row->{'outcome'}, 'failed', 'a failed result defaults to failed');
+
+is(subs::guide_turn_result('', 1, 'market', 'x', 'ran'), 0,
+	'an empty turn uuid is refused');
+is(subs::guide_turn_result($fail_uuid, 1, '', '', ''), 0,
+	'an empty outcome is refused as guide_turn_outcome refuses one');
+is(subs::guide_turn_result('no-such-turn', 1, '', '', 'ran'), 0,
+	'an unknown turn updates nothing');
+
+my $loader = read_file(root() . '/lib/JawnOS/Domain/Loader.pm');
+like($loader, qr/\bguide_turn_result\b/, 'the domain loader exposes guide_turn_result');
+
+# ------------------------------------------------------------ the outcome route
+{
+	package GuideOutcomeTestController;
+	sub new { my ($class, %args) = @_; return bless { %args, rendered => undef }, $class }
+	sub param { return $_[0]->{'param'}->{ $_[1] } }
+	sub render {
+		my ($self, %args) = @_;
+		$self->{'rendered'} = $args{'json'};
+		return 1;
+	}
+}
+
+my $route_uuid = open_write_turn();
+my $c = GuideOutcomeTestController->new(param => {
+	turn => $route_uuid, ok => 1, app => 'market', result_uuid => 'r-9', outcome => 'confirmed',
+});
+Manager::action_37715($c);
+is($c->{'rendered'}->{'ok'}, 1, 'the outcome route answers ok for a known turn');
+is($c->{'rendered'}->{'turn'}, $route_uuid, 'and echoes the turn');
+$row = turn_by_uuid($route_uuid);
+is($row->{'action_ok'}, '1', 'the route stores the result');
+is($row->{'action_app'}, 'market', 'the route stores the app');
+is($row->{'action_result_uuid'}, 'r-9', 'the route stores the result uuid');
+is($row->{'outcome'}, 'confirmed', 'the route stores the outcome');
+
+my $unknown = GuideOutcomeTestController->new(param => {
+	turn => 'unknown-turn', ok => 1, outcome => 'ran',
+});
+Manager::action_37715($unknown);
+is($unknown->{'rendered'}->{'ok'}, 0, 'an unknown turn answers ok:0');
+ok(!exists $unknown->{'rendered'}->{'turn'}, 'and names no turn');
+
+my $no_outcome = GuideOutcomeTestController->new(param => {
+	turn => $route_uuid, ok => 0, outcome => '',
+});
+Manager::action_37715($no_outcome);
+is($no_outcome->{'rendered'}->{'ok'}, 0, 'an empty outcome is refused by the route');
+
+{
+	require 'JawnOS/Routes.pm';
+	my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };
+	is($route{'post /manager/help/outcome'}, 'action_37715', 'the outcome route names its action');
+	ok(defined &Manager::action_37715, 'the outcome action exists');
+}
+
+# ------------------------------------------------------------ the act controller
+# A read verb is finished when the browser has it; a write stays open for the
+# executor's report. The model's own response carries neither.
+{
+	local *subs::rightNow = sub { 1800000000000 };
+	local *subs::device_setter = sub { 'computer' };
+	local *subs::setting_grabber = sub { undef };
+	local *subs::ai_role_thinking_effective = sub { 0 };
+	local *subs::voice_funnel_scope = sub { { ok => 0 } };
+	local *subs::guide_turn_prune = sub { 0 };
+	local *help::actions_prompt = sub { '' };
+	local *help::live_verb_names = sub { { records => 1, create => 1 } };
+	local *Manager::guide_resolve_action = sub { $_[0] };
+	my $model_text = '';
+	local *subs::render_in_subprocess = sub {
+		my ($cc, $job, $cb) = @_;
+		$cb->($cc, { text => $model_text, thinking => '' });
+	};
+
+	my $act = sub {
+		my ($text) = @_;
+		$model_text = $text;
+		my $ctrl = GuideOutcomeTestController->new(param => {
+			model => 'qwen3:8b',
+			context => '{}',
+			transcript => encode_json([ { role => 'user', content => 'do it' } ]),
+			page => '',
+		});
+		Manager::action_34818($ctrl);
+		return ($ctrl->{'rendered'}, $ctrl->{'rendered'}->{'turn'});
+	};
+
+	my ($read_out, $read_turn) = $act->(encode_json({ action => 'records', kind => 'appointment' }));
+	is($read_out->{'action'}->{'action'}, 'records', 'the read action is returned');
+	$row = turn_by_uuid($read_turn);
+	is($row->{'action'}, 'records', 'the read verb is on the turn');
+	is($row->{'action_ok'}, '1', 'a read verb is marked ok at insert time');
+	ok(!defined $row->{'action_app'}, 'a read needs no app');
+	ok(!defined $row->{'action_result_uuid'}, 'a read needs no result uuid');
+
+	my ($write_out, $write_turn) = $act->(encode_json({ action => 'create', app => 'market', title => 'milk' }));
+	is($write_out->{'action'}->{'action'}, 'create', 'the write action is returned');
+	$row = turn_by_uuid($write_turn);
+	is($row->{'action'}, 'create', 'the write verb is on the turn');
+	ok(!defined $row->{'action_ok'}, 'a write verb stays null for the executor');
+	ok(!defined $row->{'action_app'}, 'a write verb records no app yet');
+	ok(!defined $row->{'action_result_uuid'}, 'a write verb records no result yet');
+}
+
+# ------------------------------------------------------------ the verb fallback
+# The browser has no local branch for an app action or a learned verb, so it
+# posts the turn to /manager/help/verb and the route records what ran.
+{
+	my $app_turn = open_write_turn({ action => 'app' });
+	local *Manager::app_action_execute = sub {
+		return { ok => 1, speech => 'Added it to Market.', app => 'market', data => { uuid => 'appt-42' } };
+	};
+	my $vc = GuideOutcomeTestController->new(param => {
+		action => encode_json({ action => 'app', app => 'market', do => 'add' }),
+		turn => $app_turn, app => 'market',
+	});
+	Manager::action_36856($vc);
+	is($vc->{'rendered'}->{'ok'}, 1, 'the app action answers ok');
+	is($vc->{'rendered'}->{'observation'}, 'Added it to Market.', 'and carries the speech');
+	$row = turn_by_uuid($app_turn);
+	is($row->{'action_ok'}, '1', 'the app action is recorded as run');
+	is($row->{'action_app'}, 'market', 'the app action records its app');
+	is($row->{'action_result_uuid'}, 'appt-42', 'the result uuid is taken from the route data');
+	is($row->{'outcome'}, 'ran', 'the app action outcome is ran');
+
+	my $proposal_turn = open_write_turn({ action => 'app' });
+	local *Manager::app_action_execute = sub {
+		return { ok => 0, confirm => 1, speech => 'Confirm adding it.', staged => 'stage-9', app => 'market' };
+	};
+	$vc = GuideOutcomeTestController->new(param => {
+		action => encode_json({ action => 'app', app => 'market', do => 'add' }),
+		turn => $proposal_turn, app => 'market',
+	});
+	Manager::action_36856($vc);
+	is($vc->{'rendered'}->{'ok'}, 1, 'a confirm proposal answers ok');
+	is($vc->{'rendered'}->{'observation'}, 'Confirm adding it.', 'and carries the question');
+	$row = turn_by_uuid($proposal_turn);
+	is($row->{'action_ok'}, '1', 'a confirm proposal is recorded as ok');
+	is($row->{'outcome'}, 'staged', 'with the staged outcome');
+	is($row->{'action_result_uuid'}, 'stage-9', 'and keeps the staged id');
+
+	my $learned_turn = open_write_turn({ action => 'learned_thing' });
+	local *Manager::guide_verb_execute = sub { return 'no such command: learned_thing' };
+	$vc = GuideOutcomeTestController->new(param => {
+		action => encode_json({ action => 'learned_thing' }),
+		turn => $learned_turn,
+	});
+	Manager::action_36856($vc);
+	is($vc->{'rendered'}->{'ok'}, 0, 'an unknown learned verb answers ok:0');
+	$row = turn_by_uuid($learned_turn);
+	is($row->{'action_ok'}, '0', 'an unknown learned verb is recorded as failed');
+	ok(!defined $row->{'action_result_uuid'}, 'with no result uuid');
+	is($row->{'outcome'}, 'failed', 'and the failed outcome');
+
+	my $ran_turn = open_write_turn({ action => 'learned_ok' });
+	local *Manager::guide_verb_execute = sub { return 'ran the thing' };
+	$vc = GuideOutcomeTestController->new(param => {
+		action => encode_json({ action => 'learned_ok' }),
+		turn => $ran_turn, app => 'market',
+	});
+	Manager::action_36856($vc);
+	is($vc->{'rendered'}->{'ok'}, 1, 'a learned verb answers ok');
+	$row = turn_by_uuid($ran_turn);
+	is($row->{'action_ok'}, '1', 'a learned verb is recorded as run');
+	is($row->{'action_app'}, 'market', 'the learned verb records the app it names');
+	is($row->{'outcome'}, 'ran', 'and the ran outcome');
+}
+
+# ------------------------------------------------------------ the browser wiring
+{
+	my $js = read_file(root() . '/public/js/manager/help.js');
+	like($js, qr/function helpDoAction\(a, cb, turn\)/, 'helpDoAction accepts the turn');
+	like($js, qr/function helpTurnOutcome\(turn, payload\)/, 'the outcome helper takes the turn');
+	like($js, qr{\$\.post\('/manager/help/outcome'}, 'the helper posts the outcome route');
+	like($js, qr{/manager/help/verb', \{ action: JSON\.stringify\(a\), turn: turn, app: a\.app \|\| ''}, 'the verb fallback sends the turn and app');
+	like($js, qr/turn: turn, ok: payload\.ok \? 1 : 0/, 'the helper passes the turn and ok');
+	like($js, qr/result_uuid: r\.staged, outcome: 'staged'/, 'create reports the staged uuid');
+	like($js, qr/result_uuid: p\.uuid, outcome: 'confirmed'/, 'create reports the promoted uuid');
+	like($js, qr/result_uuid: \(r\.uuid \|\| id\), outcome: 'confirmed'/, 'promote reports the real appointment');
+	like($js, qr/helpTurnOutcome\(turn, \{ ok: 1, outcome: 'undone' \}\)/, 'undo reports the undone outcome');
+	like($js, qr/helpTurnOutcome\(turn, \{ ok: 1, result_uuid: drop, outcome: 'discarded' \}\)/, 'discard reports the discarded outcome');
+	my $part = read_file(root() . '/public/js/manager/help/02_converse_coding_wiring.js');
+	like($part, qr/\}, r && r\.turn\);/, 'the browser passes the turn to the executor');
+	my $manager = read_file(root() . '/public/js/manager/manager.js');
+	like($manager, qr/\}, r && r\.turn\);/, 'the assistant chat passes the turn to helpDoAction');
+	my $controller = read_file(root() . '/lib/JawnOS/Controller/manager_help.pm');
+	like($controller, qr/my %GUIDE_READ_VERB = map \{ \$_ => 1 \} qw\(/, 'the read verbs live in one place');
+	like($controller, qr/my %GUIDE_WRITE_VERB = map \{ \$_ => 1 \} qw\(/, 'the write verbs live beside them');
+	like($controller, qr/action_ok => \(defined \$verb_kind && \$verb_kind eq 'read'\) \? 1 : undef/,
+		'only a read verb is marked ok at insert time');
+	unlike($controller, qr/action_result_uuid => \(\$action && ref \$action/, 'the model no longer supplies the result');
+}
+
+done_testing();

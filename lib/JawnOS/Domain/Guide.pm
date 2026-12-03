@@ -907,6 +907,34 @@ sub guide_turn_outcome {
 	return ($res && $res->rows) ? 1 : 0;
 }
 
+# The browser executor's report on the write it ran: whether it worked, which app
+# it touched and the uuid of the thing it made. The outcome rides on the same row
+# as the thumbs, so a turn knows both how good the answer was and whether the
+# change landed. An omitted outcome defaults to worked/failed; a supplied empty
+# one is refused, as guide_turn_outcome refuses one.
+sub guide_turn_result {
+	my ($uuid, $ok, $app, $result_uuid, $outcome) = @_;
+	return 0 unless defined $uuid && length $uuid;
+	if (defined $outcome && length $outcome) {
+		$outcome = substr("$outcome", 0, 25);
+	}
+	elsif (defined $outcome) {
+		return 0;
+	}
+	else {
+		$outcome = $ok ? 'worked' : 'failed';
+	}
+	my %set = (
+		action_ok => $ok ? 1 : 0,
+		outcome => $outcome,
+		outcome_at => &subs::rightNow(),
+	);
+	$set{'action_app'} = substr("$app", 0, 255) if defined $app && length $app;
+	$set{'action_result_uuid'} = substr("$result_uuid", 0, 255) if defined $result_uuid && length $result_uuid;
+	my $res = &subs::db_update('guide_turn', \%set, { uuid => $uuid });
+	return ($res && $res->rows) ? 1 : 0;
+}
+
 # Recent turns for retrieval, newest first. opts: topic, keywords, verdict,
 # outcome, limit. A topic or verdict/outcome is an exact filter; keywords are a
 # bounded LIKE over the question, answer and topic. The limit is capped, so a
