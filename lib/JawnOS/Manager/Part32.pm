@@ -232,6 +232,7 @@ sub delete_app($app,$uuid,$server_time,$reason,$silent = 0,$forget = 0) {
 			# balance anchor, and the stock and usage it recorded (each is keyed to the
 			# source uuid, so nothing else is touched)
 			&subs::db_query('delete from warehouse where kind = ? and uuid = ?', 'money', $app->{'uuid'});
+				&subs::db_query("delete from warehouse where kind = 'money' and app_uuid = ?", $app->{'uuid'});
 			&subs::db_query("delete from warehouse where kind = 'inventory' and app_uuid = ?", $app->{'uuid'});
 			&subs::db_query("delete from warehouse where kind = 'stock' and app_uuid = ?", $app->{'uuid'});
 			&subs::db_query("delete from warehouse where kind = 'usage' and app_uuid = ?", $app->{'uuid'});

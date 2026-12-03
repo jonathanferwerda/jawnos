@@ -17,6 +17,7 @@ sub routes {
 	[22122, 'post', '/manager/budget/watch/read', 'action_22122'],
 	[22123, 'post', '/manager/budget/watch/toggle', 'action_22123'],
 	[22124, 'post', '/manager/budget/watch/forget', 'action_22124'],
+	[22125, 'post', '/manager/budget/watch/mark', 'action_22125'],
 	);
 }
 

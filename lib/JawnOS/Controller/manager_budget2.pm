@@ -199,7 +199,7 @@ sub action_22201 {
 	my $c = shift;
 	my $uuid = $c->param('uuid');
 	my $account = $c->param('account');
-	my $bill = &subs::db_query("select * from warehouse where kind='money' and movement='payable' and uuid=? limit 1", $uuid)->hashes->[0];
+	my $bill = &subs::db_query("select * from warehouse where kind='money' and movement in ('payable','advance') and uuid=? limit 1", $uuid)->hashes->[0];
 	return $c->render(json => { error => &subs::ui('That bill was not found.') }) unless $bill;
 	return $c->render(json => { error => &subs::ui('Choose an account to pay from.') }) unless $account && length $account;
 	my $paid = &subs::db_query("select coalesce(sum(abs(cast(total as real))),0) as s from warehouse where kind='money' and movement='payment' and source_uuid=?", $uuid)->hashes->[0];
@@ -236,7 +236,13 @@ sub action_22236 {
 	my $c = shift;
 	my $uuid = $c->param('uuid');
 	return $c->render(json => { error => &subs::ui('That bill was not found.') }) unless $uuid && length $uuid;
-	my $bill = &subs::db_query("select * from warehouse where kind='money' and movement='payable' and uuid=? limit 1", $uuid)->hashes->[0];
+	my $bill = &subs::db_query("select * from warehouse where kind='money' and movement in ('payable','advance') and uuid=? limit 1", $uuid)->hashes->[0];
+	if ($bill && ($bill->{'movement'} // '') eq 'advance') {
+		&subs::db_query("delete from warehouse where kind='money' and movement='payment' and source_uuid=?", $uuid);
+		&delete_app($bill->{'app'}, $uuid, $bill->{'server_time'}, 'advance deleted');
+		$c->render(json => { ok => 1, payables => &accounting_payables(&subs::rightNow()) });
+		return;
+	}
 	# undoing a bill a notification made is also a decision that the notification
 	# was not a bill, or the next read would book it again
 	&payable_dismiss_add($bill->{'source_uuid'}) if $bill && substr($uuid,0,5) eq 'note-';

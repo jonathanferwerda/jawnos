@@ -73,6 +73,7 @@ our $transaction_types = {
 	transfer => {},
 	inventory => {},
 	refund => {},
+	advance => {},
 };
 
 our @all_device_types = sort qw/hmmm printer watch teletype computer router mobile server client controller microcontroller/;

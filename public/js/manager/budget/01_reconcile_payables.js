@@ -163,14 +163,45 @@ $(document).on('click', '.budget_watch_import', function() {
 	});
 });
 
-// the delta follows the balance the person types, so the statement figure they
-// read off the page is what the screen measures against
-$(document).on('input change', '#budget_reconcile_ending', function() {
+// The delta follows the figure the person types, so the number they read off
+// the bank is what the screen measures against. Koho shows an available amount
+// instead of a balance; the available input wins when it is filled.
+function budgetReconcileEndingValue() {
+	var available = $('#budget_reconcile_available').val();
+	if (typeof available !== 'undefined' && available !== '') { return available; }
+	return $('#budget_reconcile_ending').val();
+}
+function budgetReconcileDeltaPaint() {
 	var delta = $('#budget_reconcile_delta');
-	var value = $(this).val().replace(/[^0-9.\-]/g, '');
+	var value = budgetReconcileEndingValue().replace(/[^0-9.\-]/g, '');
 	var ledger = parseFloat(delta.attr('data-ledger')) || 0;
 	if (value === '' || isNaN(parseFloat(value))) { delta.text(''); return; }
 	delta.text(numeral(parseFloat(value) - ledger).format('$0.00'));
+}
+$(document).on('input change', '#budget_reconcile_ending, #budget_reconcile_available', budgetReconcileDeltaPaint);
+
+// A clean review with nothing to write can still say it was read.
+$(document).on('click', '#budget_reconcile_mark', function() {
+	var button = $(this);
+	var message = $('#budget_watch_message');
+	var watch_key = button.attr('watch_key') || '';
+	if (!watch_key) { return; }
+	button.attr('disabled', 'disabled');
+	$.ajax({
+		url: '/manager/budget/watch/mark',
+		type: 'POST',
+		data: { watch_key: watch_key },
+		success: function(response) {
+			button.removeAttr('disabled');
+			if (response && response.error) { message.text(response.error); return; }
+			$('#budget_reconcile_area').empty();
+			message.text(jawnosT('Marked reviewed.'));
+		},
+		error: function() {
+			button.removeAttr('disabled');
+			message.text(jawnosT('The recording could not be marked reviewed.'));
+		}
+	});
 });
 
 // A transfer needs its other end: the destination picker appears with the type
@@ -185,7 +216,7 @@ $(document).on('click', '#budget_reconcile_apply', function() {
 	var account = button.attr('account');
 	var statement_end = button.attr('statement_end');
 	var watch_key = button.attr('watch_key') || '';
-	var ending = $('#budget_reconcile_ending').val();
+	var ending = budgetReconcileEndingValue();
 	var lines = [];
 	$('.budget_reconcile_line').each(function() {
 		var row = $(this);

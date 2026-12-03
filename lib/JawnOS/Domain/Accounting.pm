@@ -219,6 +219,15 @@ sub accounting_journal_rebuild {
 				my $paid = abs($total);
 				@lines = ([$ap,$paid,0],[$code,0,$paid]);
 			}
+			elsif ($movement eq 'advance') {
+				# A Pay Later advance is a loan, not income: the bank receives the
+				# cash and Accounts Payable carries what is owed. A negative advance
+				# is a repayment or a correction.
+				my $owed = abs($total);
+				@lines = $total >= 0
+					? ([$code,$total,0],[$ap,0,$total])
+					: ([$ap,$owed,0],[$code,0,$owed]);
+			}
 			else { next; }
 			$lines += &accounting_journal_add($entry, $ts, \@lines, {
 				memo => ($row->{'item'} || $row->{'app'} || ''),

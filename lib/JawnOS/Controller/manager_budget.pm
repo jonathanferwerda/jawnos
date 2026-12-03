@@ -765,6 +765,16 @@ sub action_22099 {
 	$c->render(json => $result);
 }
 
+# POST /manager/budget/watch/mark
+# A clean review with nothing to write still needs a way to say it was read.
+sub action_22125 {
+	my $c = shift;
+	my $watch_key = $c->param('watch_key') || '';
+	unless (length $watch_key) { return $c->render(json => { error => &subs::ui('That recording is not known.') }); }
+	&budget_watch_seen_add($watch_key);
+	$c->render(json => { ok => 1 });
+}
+
 # POST /manager/budget/watch/scan
 # The page's press scans this machine and every active peer. A peer answers
 # only for itself (`remoted`), so the fan-out happens once, here; a peer that

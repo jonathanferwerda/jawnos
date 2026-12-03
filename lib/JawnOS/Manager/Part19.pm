@@ -70,7 +70,7 @@ sub accounting_payables {
 	# a payment notification becomes a bill and its payment with no prompt
 	&notification_payable_autobook();
 	my $returner = { rows => [], total => 0, count => 0, paid_count => 0, buckets => { current => 0, '31_60' => 0, '61_90' => 0, over_90 => 0 } };
-	my $bills = &subs::db_query("select * from warehouse where kind='money' and type='transaction' and movement='payable' and cast(timestamp as integer) <= cast(? as integer) order by timestamp", $to)->hashes || [];
+	my $bills = &subs::db_query("select * from warehouse where kind='money' and type='transaction' and movement in ('payable','advance') and cast(timestamp as integer) <= cast(? as integer) order by timestamp", $to)->hashes || [];
 	my $payments = &subs::db_query("select * from warehouse where kind='money' and type='transaction' and movement='payment' and cast(timestamp as integer) <= cast(? as integer)", $to)->hashes || [];
 	my %settled;
 	foreach my $p ( @{$payments} ) {
@@ -95,6 +95,7 @@ sub accounting_payables {
 			app => $bill->{'app'},
 			vendor => $bill->{'vendor'},
 			item => $bill->{'item'},
+			movement => $bill->{'movement'},
 			timestamp => $issued,
 			age => $age,
 			bucket => $bucket,
@@ -533,6 +534,7 @@ sub accounting_reports {
 			if (($t->{'movement'} || '') eq 'income') { $in += $total; }
 			elsif (($t->{'movement'} || '') eq 'expense') { $out += -$total; }
 			elsif (($t->{'movement'} || '') eq 'payment') { $out += -$total; }
+			elsif (($t->{'movement'} || '') eq 'advance') { if ($total >= 0) { $in += $total; } else { $out += -$total; } }
 			elsif (($t->{'movement'} || '') eq 'refund') { if ($total >= 0) { $in += $total; } else { $out += -$total; } }
 			elsif (($t->{'movement'} || '') eq 'transfer') { $transfer += $total; }
 		}
@@ -549,6 +551,7 @@ sub accounting_reports {
 		if (($t->{'movement'} || '') eq 'income') { $op_in += $total; }
 		elsif (($t->{'movement'} || '') eq 'expense') { $op_out += -$total; }
 		elsif (($t->{'movement'} || '') eq 'payment') { $op_out += -$total; }
+		elsif (($t->{'movement'} || '') eq 'advance') { if ($total >= 0) { $op_in += $total; } else { $op_out += -$total; } }
 		elsif (($t->{'movement'} || '') eq 'refund') { if ($total >= 0) { $op_in += $total; } else { $op_out += -$total; } }
 		elsif (($t->{'movement'} || '') eq 'transfer') { $transfers += $total; }
 	}
@@ -558,6 +561,7 @@ sub accounting_reports {
 		if (($t->{'movement'} || '') eq 'income') { $prior_in += $total; }
 		elsif (($t->{'movement'} || '') eq 'expense') { $prior_out += -$total; }
 		elsif (($t->{'movement'} || '') eq 'payment') { $prior_out += -$total; }
+		elsif (($t->{'movement'} || '') eq 'advance') { if ($total >= 0) { $prior_in += $total; } else { $prior_out += -$total; } }
 		elsif (($t->{'movement'} || '') eq 'refund') { if ($total >= 0) { $prior_in += $total; } else { $prior_out += -$total; } }
 		elsif (($t->{'movement'} || '') eq 'transfer') { $prior_transfers += $total; }
 	}
@@ -1142,8 +1146,8 @@ sub accounting_runway_bills {
 sub accounting_open_payables {
 	my $to = shift;
 	$to = &subs::rightNow() unless defined $to;
-	my $billed = &subs::db_query("select coalesce(sum(abs(cast(total as real))),0) as s from warehouse where kind='money' and type='transaction' and movement='payable' and cast(timestamp as integer) <= cast(? as integer)", $to)->hashes->[0] || {};
-	my $paid = &subs::db_query("select coalesce(sum(abs(cast(p.total as real))),0) as s from warehouse p where p.kind='money' and p.type='transaction' and p.movement='payment' and p.source_uuid in (select w.uuid from warehouse w where w.kind='money' and w.movement='payable')")->hashes->[0] || {};
+	my $billed = &subs::db_query("select coalesce(sum(abs(cast(total as real))),0) as s from warehouse where kind='money' and type='transaction' and movement in ('payable','advance') and cast(timestamp as integer) <= cast(? as integer)", $to)->hashes->[0] || {};
+	my $paid = &subs::db_query("select coalesce(sum(abs(cast(p.total as real))),0) as s from warehouse p where p.kind='money' and p.type='transaction' and p.movement='payment' and p.source_uuid in (select w.uuid from warehouse w where w.kind='money' and w.movement in ('payable','advance'))")->hashes->[0] || {};
 	my $owed = (($billed->{'s'} || 0) - ($paid->{'s'} || 0)) + 0;
 	return $owed > 0 ? $owed : 0;
 }
@@ -1169,7 +1173,7 @@ sub accounting_runway {
 	if ($lookback eq 'all' && scalar @{$accounts}) {
 		my $marks = join ',', ('?') x scalar(@{$accounts});
 		my $row = &subs::db_query(
-			"select min(cast(timestamp as integer)) as first from warehouse where kind='money' and type='transaction' and movement in ('income','expense','payment','transfer') and account in ($marks)",
+			"select min(cast(timestamp as integer)) as first from warehouse where kind='money' and type='transaction' and movement in ('income','expense','payment','transfer','advance') and account in ($marks)",
 			@{$accounts})->hashes->[0] || {};
 		$earliest = ($row->{'first'} || 0) + 0;
 	}
@@ -1190,7 +1194,7 @@ sub accounting_runway {
 	# inventory movement is an anchor the running balance reads instead
 	my @moves = grep {
 		my $m = $_->{'movement'} || '';
-		$m eq 'income' || $m eq 'expense' || $m eq 'payment' || $m eq 'transfer'
+		$m eq 'income' || $m eq 'expense' || $m eq 'payment' || $m eq 'transfer' || $m eq 'advance'
 	} @{ &accounting_moves($accounts, $fetch_from, $last) || [] };
 
 	my @anchors;
