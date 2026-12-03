@@ -14,12 +14,12 @@ use warnings;
 sub routes {
 	return (
 	[99710, 'post', '/manager/music/transport', 'action_99710'],
-	[99720, 'get', '/manager/music/transport_state', 'action_99720'],
-	[99721, 'get', '/manager/music/remote_queue', 'action_99721'],
-	[99722, 'post', '/manager/music/remote_setting', 'action_99722'],
-	[99723, 'post', '/manager/music/remote_output', 'action_99723'],
-	[99724, 'post', '/manager/music/fullscreen', 'action_99724'],
-	[99725, 'get', '/manager/music/remote_outputs', 'action_99725'],
+	[99740, 'get', '/manager/music/transport_state', 'action_99740'],
+	[99741, 'get', '/manager/music/remote_queue', 'action_99741'],
+	[99742, 'post', '/manager/music/remote_setting', 'action_99742'],
+	[99743, 'post', '/manager/music/remote_output', 'action_99743'],
+	[99744, 'post', '/manager/music/fullscreen', 'action_99744'],
+	[99745, 'get', '/manager/music/remote_outputs', 'action_99745'],
 	);
 }
 

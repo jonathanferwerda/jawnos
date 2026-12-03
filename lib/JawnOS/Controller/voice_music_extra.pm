@@ -25,20 +25,20 @@ sub action_99710 {
 }
 
 # What the player is doing (GET /manager/music/transport_state).
-sub action_99720 {
+sub action_99740 {
 	my $c = shift;
 	$c->render(json => &music_transport_state());
 }
 
 # The current queue, around the playing row (GET /manager/music/remote_queue).
-sub action_99721 {
+sub action_99741 {
 	my $c = shift;
 	$c->render(json => &music_remote_queue());
 }
 
 # One playback setting (POST /manager/music/remote_setting): subtitle mode,
 # volume normalization, video or equalizer. The whitelist is the helper's.
-sub action_99722 {
+sub action_99742 {
 	my $c = shift;
 	my $setting = $c->param('setting') || '';
 	my $value = $c->param('value');
@@ -52,7 +52,7 @@ sub action_99722 {
 }
 
 # The output the player sends its sound to (POST /manager/music/remote_output).
-sub action_99723 {
+sub action_99743 {
 	my $c = shift;
 	my $output = $c->param('output') || '';
 	my $ok = &music_output_pick($output);
@@ -61,7 +61,7 @@ sub action_99723 {
 
 # The player's big picture (POST /manager/music/fullscreen): value 1 fills the
 # screen and 0 brings the picture back to its window.
-sub action_99724 {
+sub action_99744 {
 	my $c = shift;
 	my $value = $c->param('value');
 	$value = '1' unless defined $value && length $value;
@@ -73,7 +73,7 @@ sub action_99724 {
 # (GET /manager/music/remote_outputs). This is the list the Music window's
 # Output picker draws; the spoken resolver matches a room's name against it
 # before it proposes one.
-sub action_99725 {
+sub action_99745 {
 	my $c = shift;
 	$c->render(json => &music_output_catalogue($c->param('source_signatorial') || ''));
 }
