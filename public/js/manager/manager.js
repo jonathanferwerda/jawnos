@@ -144,9 +144,15 @@ $(document).on('mousedown pointerdown touchstart', '.assistant_header .assistant
 $(document).on('click', '.assistant_close', function() {
 	var panel = $(this).closest('.assistant_view');
 	panel.find('.assistant_config_menu').hide();
+	// closing detaches a page agent, so the conversation does not come back
+	// attached after a reload
+	if (typeof pageAgentForget === 'function') { pageAgentForget(panel); }
 	// a spawned associate was made on a whim: closing it takes it away, while the
 	// one the taskbar button owns stays put to be called back
-	if (panel.attr('spawned')) { panel.remove(); }
+	if (panel.attr('spawned')) {
+		if (jawnos_assistant_last && jawnos_assistant_last[0] === panel[0]) { jawnos_assistant_last = $('.assistant_view').first(); }
+		panel.remove();
+	}
 	else {
 		panel.hide();
 		// a closed panel is not one a reload should bring back
@@ -369,10 +375,12 @@ var jawnos_assistant_top = 990000;
 var jawnos_assistant_click_timer = null;
 
 // Which panel a bubble, a drop or the taskbar button aims at: the one it was
-// asked from, the last one touched, or the first (the taskbar's own).
+// asked from, the last one touched, or the first (the taskbar's own). A spawned
+// panel is removed when it closes, so a last reference to it is detached: skip
+// that and fall back to the panel the layout still owns.
 function assistantPanel(el) {
 	if (el && $(el).closest('.assistant_view').length) { return $(el).closest('.assistant_view'); }
-	if (jawnos_assistant_last && jawnos_assistant_last.length) { return jawnos_assistant_last; }
+	if (jawnos_assistant_last && jawnos_assistant_last.length && document.documentElement.contains(jawnos_assistant_last[0])) { return jawnos_assistant_last; }
 	return $('.assistant_view').first();
 }
 function assistantConversation(panel) { return panel.attr('conversation') || 'assistant'; }
@@ -614,6 +622,13 @@ function assistantOpenPanel(panel) {
 	// conversation back, wherever it was opened from (the taskbar, a window's
 	// question mark, a spawned panel). Closing it forgets it again.
 	if (typeof jawnosAgentOpenRemember === 'function') { jawnosAgentOpenRemember('guide:' + (panel.attr('conversation') || 'assistant')); }
+	// A page agent that was attached when the page was left comes back attached;
+	// its app and window are renewed to the window in front, which may be a window
+	// opened since the last turn.
+	if (typeof pageAgentRemembered == 'function' && pageAgentRemembered(panel) && typeof pageAgentEnable == 'function') {
+		pageAgentEnable(panel, '', true);
+		if (typeof pageAgentRenew == 'function') { pageAgentRenew(panel); }
+	}
 	jawnos_assistant_last = panel;
 	return panel;
 }
@@ -646,14 +661,35 @@ function assistantAskFresh(app, question) {
 	return assistantAppOpen(app, question);
 }
 
-// The window this associate is about: the app it was opened for, or the page it
-// is attached to. A scoped panel reports its own window rather than whatever is
-// in front, so two associates cannot share one focused-window context.
+// The window this associate is about: the app it was opened for, or the window
+// its page mode follows. A page agent renews to the window in front before the
+// turn is described, so a window opened since the last turn is the one on screen
+// now. A scoped panel without page mode reports its own app, so it does not
+// silently become another associate's focused window. The tab's recent window
+// history rides along, so the Guide knows what was opened and closed.
 function assistantContext(panel) {
+	if (typeof pageAgentMode === 'function' && pageAgentMode(panel) && typeof pageAgentRenew === 'function') { pageAgentRenew(panel); }
 	var app = panel.data('page_app') || assistantTopicFor(assistantConversation(panel)) || panel.data('topic') || '';
-	if (app && typeof helpSourceFrom === 'function') { return helpSourceFrom(app) || { app: app }; }
-	if (app) { return { app: app }; }
-	return (typeof helpContextNow === 'function') ? helpContextNow() : {};
+	var ctx;
+	if (app && typeof helpSourceFrom === 'function') { ctx = helpSourceFrom(app) || { app: app }; }
+	else if (app) { ctx = { app: app }; }
+	else { ctx = (typeof helpContextNow === 'function') ? helpContextNow() : {}; }
+	// The window in front is the screen the person is on. A scoped panel keeps
+	// its own topic, but the Guide is told when another window is in front, so a
+	// window opened since the last turn is not invisible to it.
+	var top = (typeof topWindow == 'function') ? topWindow() : null;
+	if (top && top !== 'help' && typeof helpSourceFrom == 'function') {
+		var front = helpSourceFrom(top) || { app: top };
+		if (front && front.title && front.title !== ctx.title) {
+			ctx = $.extend({}, ctx);
+			ctx.front = front;
+		}
+	}
+	if (typeof jawnosWindowHistoryRecent === 'function') {
+		var recent = jawnosWindowHistoryRecent(12);
+		if (recent.length) { ctx = $.extend({}, ctx); ctx.windows = recent; }
+	}
+	return ctx;
 }
 
 function assistantModel(panel) {

@@ -467,6 +467,44 @@ function windowEventSend(event, app, window_id) {
 	} catch (e) {}
 }
 
+// ---- the tab's window history -------------------------------------------------
+// What has been opened and closed in this tab, newest last, kept in session
+// storage so it survives a reload with the panels that came back. It carries a
+// title, an app and a window id only - no page data - and the Guide reads it as
+// context so a window opened since its last turn is not invisible to it.
+var JAWNOS_WINDOW_HISTORY_KEY = 'jawnos_window_history';
+var JAWNOS_WINDOW_HISTORY_MAX = 24;
+
+function jawnosWindowHistoryList() {
+	var list = [];
+	try {
+		var parsed = JSON.parse(sessionStorage.getItem(JAWNOS_WINDOW_HISTORY_KEY) || '[]');
+		if (Array.isArray(parsed)) { list = parsed; }
+	} catch (e) { list = []; }
+	return list;
+}
+
+function jawnosWindowHistoryRecord(event, app, id, title) {
+	if (!event) { return; }
+	var list = jawnosWindowHistoryList();
+	list.push({
+		event: String(event),
+		app: String(app || ''),
+		id: String(id || ''),
+		title: String(title || '').replace(/\s+/g, ' ').slice(0, 80),
+		at: Date.now()
+	});
+	if (list.length > JAWNOS_WINDOW_HISTORY_MAX) { list = list.slice(list.length - JAWNOS_WINDOW_HISTORY_MAX); }
+	try { sessionStorage.setItem(JAWNOS_WINDOW_HISTORY_KEY, JSON.stringify(list)); } catch (e) {}
+}
+
+function jawnosWindowHistoryRecent(limit) {
+	var list = jawnosWindowHistoryList();
+	limit = parseInt(limit, 10);
+	if (!(limit > 0)) { limit = 12; }
+	return list.slice(-limit);
+}
+
 function windowMaker(response, fragment) {
 	if (response == '') { return; }
 	fragment = fragment || windowResponseFragment(response);
@@ -581,6 +619,10 @@ function windowMaker(response, fragment) {
 			// only a window that was really appended is an open: a re-render or a
 			// restore of a window already on the desk matched above and is not one
 			windowEventSend('open', app, window_id);
+			// the Guide's window history: a title and app, so a later turn knows what
+			// came on screen even when the panel predates the window
+			var made_window = window_id ? document.getElementById(window_id) : null;
+			jawnosWindowHistoryRecord('open', app, window_id, made_window ? $(made_window).find('.name_text').first().text() : '');
 			// The desk the window belongs to, and its pile, are set before the
 			// reorganizer lays it into a slot.
 			if (typeof jawnosWorkspaceWindowNew == 'function') { jawnosWorkspaceWindowNew($('#' + window_id)); }

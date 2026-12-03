@@ -1080,6 +1080,10 @@ $update_rule
   person named in "to". To translate what is on screen, use translate_page. If they
   ask which languages are offered, use translate_languages; never invent a language
   that is not in its list.
+- When a WINDOW HISTORY block is given, it lists the windows opened and closed in
+  this tab, newest first. It tells you what has been on screen; the window in
+  front now is the one named above or in the PAGE ON SCREEN block. Act only on the
+  newest USER line.
 - When a PAGE ON SCREEN block is given, you are attached to that window and may use
   page to read it and fill it. Use the exact field keys (f1, f2) and button keys (b1)
   from that block. Read what you need first (a page read, or find, lookup, measure

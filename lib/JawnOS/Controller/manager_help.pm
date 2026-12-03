@@ -394,6 +394,35 @@ sub action_34818 {
 			. ($context->{'view'} ? ' (view: ' . $context->{'view'} . ')' : '')
 			. ($context->{'appointment'} ? ' (appointment: ' . $context->{'appointment'} . ')' : '') . ".\n";
 	}
+	# The window in front may not be the one this conversation was opened for.
+	# Say it plainly, so a window opened since the last turn is not invisible.
+	if (ref $context->{'front'} eq 'HASH' && length($context->{'front'}{'title'} // '')) {
+		$system .= 'The window in front now is \'' . $context->{'front'}{'title'} . '\''
+			. ($context->{'front'}{'view'} ? ' (view: ' . $context->{'front'}{'view'} . ')' : '')
+			. ($context->{'front'}{'appointment'} ? ' (appointment: ' . $context->{'front'}{'appointment'} . ')' : '') . ".\n";
+	}
+	# The tab's window history: the Guide hears what was opened and closed since
+	# it last spoke, so a window that arrived after the panel did is not invisible
+	# to it. The page agent itself renews to the window in front; this is context.
+	my $history = $context->{'windows'};
+	if (ref $history eq 'ARRAY' && @{$history}) {
+		my $hist_clean = sub {
+			my $v = defined $_[0] ? "$_[0]" : '';
+			$v =~ s/[\r\n\t]+/ /g;
+			$v =~ s/"/'/g;
+			return substr($v, 0, 80);
+		};
+		my @recent;
+		foreach my $w ( reverse @{$history} ) {
+			last if @recent >= 10;
+			next unless ref $w eq 'HASH';
+			my $event = ($w->{'event'} // '') eq 'close' ? 'closed' : 'opened';
+			my $app = $hist_clean->( $w->{'app'} );
+			my $title = $hist_clean->( $w->{'title'} ) || $app || 'a window';
+			push @recent, $event . ' ' . $title . (length($app) && $app ne $title ? ' (' . $app . ')' : '');
+		}
+		$system .= 'WINDOW HISTORY - newest first: ' . join('; ', @recent) . ".\n" if @recent;
+	}
 	# The page agent: a window the person attached the Guide to. Its visible form
 	# is described here, keyed the way page_agent.js wrote it onto the elements, so
 	# the model names a real field rather than guessing a selector.

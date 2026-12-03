@@ -261,6 +261,7 @@ function jawnosAgentsTakeAway(kind, name) {
 	if (kind === 'guide') {
 		$('.assistant_view').filter(function () { return ($(this).attr('conversation') || 'assistant') === name; }).each(function () {
 			var panel = $(this);
+			if (typeof pageAgentForget == 'function') { pageAgentForget(panel); }
 			if (panel.attr('spawned')) { panel.remove(); return; }
 			panel.find('.assistant_chat_log').empty();
 			panel.data('thread', []);

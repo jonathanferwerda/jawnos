@@ -230,6 +230,8 @@ function windowCloseTearDown(timestamp, win, done) {
 	// pile does; a pinned window has no step to close
 	var was_full = win.hasClass('full_app_window');
 	if (typeof windowTiledGapClose === 'function') { windowTiledGapClose(win); }
+	// the tab's history keeps what left the screen, with the title the window wore
+	if (typeof jawnosWindowHistoryRecord == 'function') { jawnosWindowHistoryRecord('close', app, win.attr('id'), win.find('.name_text').first().text()); }
 	$('#window_' + timestamp ).remove();
 	// The app's own cleanup runs after its DOM is gone: a Terminal view prunes
 	// by checking that its root left the page, and the Studio and Marker

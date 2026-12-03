@@ -1,13 +1,15 @@
-// The page agent: the Guide attached to the Internet window's form.
+// The page agent: the Guide attached to a window's form.
 //
 // The Internet window's title bar carries the button (it replaces the question
 // mark there); pressing it opens an associate scoped to that window and switches
 // page mode on. While it is on, every turn carries a snapshot of the window's
 // visible fields and buttons to /manager/help/act, and the guide may answer with
 // a `page` action - fill, read or press - which is executed here against the real
-// DOM. Values the guide is told to enter can come from the conversation itself,
-// from the person's records (find, lookup, measure, where_when) or from a value it
-// read out of the form first.
+// DOM. Page mode rides the window in front: a window opened after the panel
+// renews the attachment to it, and the tab's window history (windows.js) tells
+// the Guide what has been opened and closed. Values the guide is told to enter
+// can come from the conversation itself, from the person's records (find,
+// lookup, measure, where_when) or from a value it read out of the form first.
 //
 // The model never gets a selector, an eval or an event to run: it gets field
 // and button keys (f1, f2, b1) that this file wrote onto the elements when it
@@ -16,14 +18,102 @@
 // The panel whose turn is running, so helpDoAction can find the right window.
 var jawnos_page_agent_panel = null;
 
+// Page attachment is kept in the browser with the open panels: a conversation
+// that was attached to a window comes back attached after a reload, and is
+// forgotten when its panel is closed (closing detaches it).
+var JAWNOS_PAGE_AGENTS_KEY = 'jawnos_page_agents';
+
+function pageAgentConversation(panel) {
+	return (panel && panel.length) ? (panel.attr('conversation') || 'assistant') : 'assistant';
+}
+
+function pageAgentAttachedList() {
+	var list = [];
+	try {
+		var parsed = window.localStorage ? JSON.parse(localStorage.getItem(JAWNOS_PAGE_AGENTS_KEY) || '[]') : [];
+		if (Array.isArray(parsed)) {
+			for (var i = 0; i < parsed.length; i++) {
+				if (typeof parsed[i] === 'string' && parsed[i] && list.indexOf(parsed[i]) < 0) { list.push(parsed[i]); }
+			}
+		}
+	} catch (e) { list = []; }
+	return list;
+}
+
+function pageAgentAttachedWrite(list) {
+	try {
+		if (window.localStorage) { localStorage.setItem(JAWNOS_PAGE_AGENTS_KEY, JSON.stringify(list || [])); }
+	} catch (e) { /* private mode or a full quota: a convenience, not a promise */ }
+}
+
+function pageAgentRemember(panel) {
+	if (!panel || !panel.length) { return; }
+	var name = pageAgentConversation(panel);
+	var list = pageAgentAttachedList();
+	if (list.indexOf(name) >= 0) { return; }
+	list.push(name);
+	pageAgentAttachedWrite(list);
+}
+
+function pageAgentForget(panel) {
+	if (!panel || !panel.length) { return; }
+	panel.data('page_on', false);
+	panel.find('.assistant_page_badge').hide();
+	var name = pageAgentConversation(panel);
+	var list = pageAgentAttachedList();
+	var at = list.indexOf(name);
+	if (at < 0) { return; }
+	list.splice(at, 1);
+	pageAgentAttachedWrite(list);
+}
+
+function pageAgentRemembered(panel) {
+	if (!panel || !panel.length) { return false; }
+	return pageAgentAttachedList().indexOf(pageAgentConversation(panel)) >= 0;
+}
+
 function pageAgentApp(panel) {
 	var app = (panel && panel.data) ? (panel.data('page_app') || '') : '';
 	if (!app && typeof topWindow === 'function') { app = topWindow() || ''; }
 	return app;
 }
 
-// The window the agent is attached to: the panel's own app when it has one,
-// otherwise whatever window is in front.
+// The window in front, as an element. topWindow() names its app; an app may
+// have several windows (Terminal, Folders), so the highest z-index among that
+// app's on-screen windows is the one the person can see.
+function pageAgentTopWindow() {
+	var app = (typeof topWindow === 'function') ? topWindow() : null;
+	if (!app) { return null; }
+	var best = null, best_z = -1;
+	$('.wind').each(function () {
+		if ($(this).attr('app') !== app) { return; }
+		if (typeof jawnosWindowOnScreen === 'function' && !jawnosWindowOnScreen(this)) { return; }
+		if (typeof jawnosWindowEffectLeaving === 'function' && jawnosWindowEffectLeaving(this)) { return; }
+		var z = parseFloat($(this).css('z-index')) || 0;
+		if (z >= best_z) { best_z = z; best = this; }
+	});
+	return best;
+}
+
+// Page mode rides the window in front. The attachment starts from the button
+// the person pressed, but the screen changes under it: a window opens, another
+// closes. Renewing before a snapshot keeps the fields and buttons the Guide
+// works on the ones on screen now, and records the app and window id so a later
+// turn (or a reload) starts from the same place.
+function pageAgentRenew(panel) {
+	if (!panel || !panel.length || !pageAgentMode(panel)) { return null; }
+	var front = pageAgentTopWindow();
+	if (!front) { return null; }
+	panel.data('page_app', $(front).attr('app') || '');
+	panel.data('page_window', front.id || '');
+	return front;
+}
+
+// The window the agent works on: the exact window chosen at the start of the
+// turn while it is still open, then the app's own window, then the front window,
+// then the page body. The target is renewed once at the start of a turn, not
+// again inside it, so a window that raises while the Guide is working cannot
+// move the form under it.
 function pageAgentRoot(panel) {
 	// the exact window the person pressed the button in, when it is still open
 	var stamp = (panel && panel.data) ? (panel.data('page_window') || '') : '';
@@ -50,18 +140,23 @@ function pageAgentMode(panel) {
 	return !!(panel && panel.length && panel.data('page_on'));
 }
 
-// Switch page mode on or off for a panel. The app is kept with the panel, so a
-// turn taken after the person has moved to another window still fills the one
-// the agent was added to.
+// Switch page mode on or off for a panel. The app is kept with the panel; a
+// renewal before each turn moves it to the window in front, so a new window is
+// read and filled rather than the one that happened to be there first. Turning
+// it on remembers the conversation, and turning it off (or closing the panel)
+// forgets it, so a reload brings back only an attachment still on.
 function pageAgentEnable(panel, app, on) {
 	if (!panel || !panel.length) { return; }
 	if (app) { panel.data('page_app', app); }
 	panel.data('page_on', !!on);
 	panel.find('.assistant_page_badge').toggle(!!on);
+	if (on) { pageAgentRemember(panel); }
+	else { pageAgentForget(panel); }
 }
 
-// The Internet window's button: add the Guide to that page. The timestamp is
-// the window's own id, so two Internet windows keep their own form.
+// The Internet window's button: add the Guide to that page. The timestamp names
+// the window the press came from; the next turn renews to whichever window is in
+// front, so two Internet windows follow the one the person is actually using.
 function pageAgentOpen(app, timestamp) {
 	if (typeof assistantAppOpen !== 'function') { return; }
 	var panel = assistantAppOpen(app || '');
