@@ -547,15 +547,30 @@ sub bank_reconcile_match {
 		$line->{'match'} = $match;
 	}
 	# a line made of more than one recorded move: take same-signed rows nearest
-	# the line until it is covered; anything still short is what Record writes
-	foreach my $line ( grep { !$_->{'match'} } sort { $a->{'timestamp'} <=> $b->{'timestamp'} } @{$lines} ) {
+	# the line until it is covered; anything still short is what Record writes.
+	# A fee is reserved for the line it sits nearest, or an earlier e-transfer
+	# takes the next one's service charge and leaves that line a second transfer.
+	my @todo = grep { !$_->{'match'} } @{$lines};
+	foreach my $line ( sort { $a->{'timestamp'} <=> $b->{'timestamp'} } @todo ) {
+		# only an e-transfer is held as a transfer plus its fee; a plain service
+		# fee line is one move and must not consume another line's charge
+		next unless &bank_line_transfer_like($line);
 		my $sign = $line->{'amount'} < 0 ? -1 : 1;
 		my $remaining = $line->{'amount'} + 0;
 		my @parts;
 		my @near = sort { abs((($a->{'timestamp'} || 0) + 0) - $line->{'timestamp'}) <=> abs((($b->{'timestamp'} || 0) + 0) - $line->{'timestamp'}) }
 			grep {
-				my $a = (($_->{'total'} || 0) + 0);
-				$a != 0 && (($a < 0 ? -1 : 1) == $sign) && abs($a) <= abs($remaining) + 0.005
+				my $candidate = $_;
+				my $a = (($candidate->{'total'} || 0) + 0);
+				my $dist = abs((($candidate->{'timestamp'} || 0) + 0) - $line->{'timestamp'});
+				my $reserved = grep {
+					$_ != $line
+						&& abs((($candidate->{'timestamp'} || 0) + 0) - $_->{'timestamp'}) < $dist
+						&& ((($candidate->{'total'} || 0) + 0) < 0 ? -1 : 1) == ($_->{'amount'} < 0 ? -1 : 1)
+						&& abs($a) <= abs($_->{'amount'}) + 0.005
+				} @todo;
+				!$reserved
+					&& $a != 0 && (($a < 0 ? -1 : 1) == $sign) && abs($a) <= abs($remaining) + 0.005
 			} &{$near}($line);
 		foreach my $candidate ( @near ) {
 			my $a = (($candidate->{'total'} || 0) + 0);
@@ -705,9 +720,17 @@ sub bank_reconcile_result {
 		# in the ledger, is a transfer even before the person chooses; only a
 		# plain line takes its direction from the sign
 		my $transfer_like = !$l->{'counterpart'} && &bank_line_transfer_like($l);
-		$l->{'movement'} = ($l->{'counterpart'} || $transfer_like) ? 'transfer' : ($amount < 0 ? 'expense' : 'income');
+		# A small remainder after a transfer end already in the ledger is the
+		# service charge, not a second transfer: Libro writes the e-transfer and
+		# its fee as one line, and the fee is the piece still missing.
+		my $fee_remainder = $l->{'parts'}
+			&& abs($amount) <= 5
+			&& grep { ($_->{'movement'} || '') eq 'transfer' } @{$l->{'parts'}};
+		$l->{'movement'} = $l->{'counterpart'} ? 'transfer'
+			: ($transfer_like && !$fee_remainder) ? 'transfer'
+			: ($amount < 0 ? 'expense' : 'income');
 		$l->{'app_default'} = $l->{'counterpart'} ? $l->{'counterpart'}->{'account'}
-			: ($transfer_like && length $transfer_app ? $transfer_app : $account);
+			: ($transfer_like && !$fee_remainder && length $transfer_app ? $transfer_app : $account);
 	}
 	# a merchant the house has paid before supplies a default app; the line is
 	# still shown with Record/Ignore so the person confirms it
