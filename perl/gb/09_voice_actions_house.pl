@@ -429,6 +429,32 @@ push @gb::app_actions, (
 			return 'The balance is ' . join(', ', @bits) . '.';
 		},
 	},
+	{
+		app        => 'budget', do => 'balance_sheet', kind => 'read',
+		method     => 'get', route => '/manager/budget',
+		params     => {
+			display  => 'balance_sheet (required)',
+			accounts => 'a JSON list of account names, or ["all"], optional',
+			timestamp => 'the moment to read it at, optional',
+		},
+		required => { display => 'the balance sheet view' },
+		desc     => 'read the balance sheet: assets, liabilities and equity',
+		speech   => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $reports = (ref $d->{'reports'} eq 'HASH') ? $d->{'reports'} : {};
+			return 'I could not read the balance sheet.' unless defined $reports->{'equity'};
+			my $money = sub {
+				my $n = shift;
+				my $formatted = eval { &subs::price_formatter($n) };
+				return (defined $formatted && length $formatted) ? $formatted : sprintf('%.2f', $n);
+			};
+			my $say = 'Your net worth is ' . $money->($reports->{'equity'} + 0);
+			$say .= ': assets of ' . $money->(($reports->{'assets_total'} // 0) + 0)
+				. ' and liabilities of ' . $money->(($reports->{'liabilities_total'} // 0) + 0);
+			return $say . '.';
+		},
+	},
 
 	# ---- Budget ----------------------------------------------------------
 	{

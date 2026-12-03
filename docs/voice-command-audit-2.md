@@ -18,10 +18,10 @@ These are 120 **new** candidates, checked against the first 120 in `docs/voice-c
 
 | Section | Rows | Runs | Runs/Confirm | Wire | New | Gap | Confirm |
 |---|---|---|---|---|---|---|---|
-| Home and life (121-160) | 40 | 21 | 5 | 0 | 14 | 0 | 0 |
+| Home and life (121-160) | 40 | 22 | 5 | 0 | 13 | 0 | 0 |
 | Media, devices and the machine (161-200) | 40 | 8 | 14 | 0 | 6 | 0 | 11 |
 | Communication, travel and the Guide (201-240) | 40 | 17 | 6 | 0 | 5 | 0 | 12 |
-| **All** | **120** | **46** | **25** | **0** | **25** | **0** | **23** |
+| **All** | **120** | **47** | **25** | **0** | **24** | **0** | **23** |
 
 
 **Implementation wave (v0.1.4378–v0.1.4387):** all 44 Wire rows, the ten strongest and all seven gaps are implemented. The Gap rows now name the state store or client handler that fills them; the status counts above reflect the landed code.
@@ -57,7 +57,7 @@ These are 120 **new** candidates, checked against the first 120 in `docs/voice-c
 | 145 | "How much is left in my grocery budget?" | Money | Runs | Also: "Am I over my grocery budget?"; "What's left of my grocery budget?"; "How much grocery budget do I have left?" `budget_calculator` returns `budgeted`, `value` and `on_track` for an app's budget (`lib/JawnOS/Domain/Budget.pm:22`); no voice action exposes the remaining amount. |
 | 146 | "When is rent due?" | Money | Runs | Also: "When does rent come out?"; "How long until rent is due?"; "What's my next rent bill?" Recurring bills live in `payable_schedules` (`Part19.pm:114`) with `payable_next_date` (`:125`); `bills_due` lists only bills already at or past their date (`Part19.pm:66`, `manager_budget2.pm:360`). |
 | 147 | "Did I pay the hydro bill?" | Money | New | Also: "Is the hydro bill paid?"; "Has the hydro bill been settled?"; "Do I still owe hydro?" Bills and payments are both `warehouse` rows, payments linked by `source_uuid` (`Part19.pm:73-80`); `accounting_payables` returns only unpaid rows and a `paid_count`, so no per-vendor paid answer exists. |
-| 148 | "What's my net worth?" | Money | New | Also: "How much am I worth?"; "What are my assets and debts?"; "What's my total balance?" `accounting_reports` returns each account's opening/closing and cash flow (`Part19.pm:479`), and `bank_ledger_balance` gives a balance (`Part18.pm:322`); payables and receivables are separate (`accounting_payables`, `accounting_receivables`), with no helper netting them. |
+| 148 | "What's my net worth?" | Money | Runs | Also: "How much am I worth?"; "What are my assets and debts?"; "What's my total balance?" `accounting_reports` returns each account's opening/closing and cash flow (`Part19.pm:479`), and `bank_ledger_balance` gives a balance (`Part18.pm:322`); payables and receivables are separate (`accounting_payables`, `accounting_receivables`), with no helper netting them. Declared as `budget`/`balance_sheet` and `money` mode net_worth; the report's `equity` is assets less liabilities. |
 | 149 | "Is the front door locked?" | Household | Runs | Also: "Lock the front door."; "Is the back door shut?"; "Did I lock up?" `security`/`lock` locks this screen or the whole house (`perl/gb/11_voice_actions_system.pl:287-295`, `/manager/lock_session`), and the `security` table is persons and key shares, not door hardware. No lock/door route or state exists. Filled with the door-state store (`/manager/home/door`). |
 | 150 | "How much does coffee cost?" | Store | Runs | Also: "What's the price of coffee?"; "How much is coffee in the store?"; "What do we charge for coffee?" `store`/`find` reads `GET /manager/store/register/items` (`perl/gb/03_engines_and_tools.pl:234-258`, `lib/JawnOS/Routes/manager_store.pm:18`) and speaks the item name and price. |
 | 151 | "What do I need from the store?" | Market | Runs | Also: "What do I need to buy?"; "What's on my needs list?"; "What should I pick up?" `market_list` rows carry `kind` need/want (`lib/JawnOS/Controller/manager_market.pm:86`, set at `:109`), and the list route returns it; the `market`/`list` speech counts every item (`perl/gb/09_voice_actions_house.pl:519`). |

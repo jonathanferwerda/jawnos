@@ -7,8 +7,8 @@
 #           entry names a route the server dispatches, a kind and method that
 #           agree, an app-scoped help topic, a speech sub and a parameter map
 #           whose required fields are declared. The money reads also answer the
-#           biggest expense of a period and a coin's rate and the wallets'
-#           holdings.
+#           biggest expense of a period, the balance sheet's net worth, and a
+#           coin's rate and the wallets' holdings.
 
 use strict;
 use warnings;
@@ -27,7 +27,7 @@ require './perl/gb/09_voice_actions_house.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due budget/biggest_expense crypto/rate crypto/holdings store/sell store/sale warehouse/on_hand warehouse/moves warehouse/stock_in warehouse/low inventory/usage weather/now health/search box_office/requests box_office/approve box_office/decline);
+my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/balance_sheet budget/record_payable budget/runway budget/spend_summary budget/bills_due budget/biggest_expense crypto/rate crypto/holdings store/sell store/sale warehouse/on_hand warehouse/moves warehouse/stock_in warehouse/low inventory/usage weather/now health/search box_office/requests box_office/approve box_office/decline);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the house actions file declares entries');
 
@@ -120,6 +120,15 @@ my $decline = entry_is('box_office/decline', 'write', 'post', '/manager/box_offi
 ok($decline->{'required'}->{'ticket'}, 'box office decline requires the request');
 like($decline->{'speech'}->({ declined => 'abc' }),
 	qr/request was declined/, 'box office decline speaks the decision');
+
+# Budget: the balance sheet's net worth.
+my $sheet = entry_is('budget/balance_sheet', 'read', 'get', '/manager/budget', 'budget balance_sheet');
+ok($sheet->{'required'}->{'display'}, 'budget balance_sheet requires the display');
+like($sheet->{'speech'}->({ reports => { equity => 1234.5, assets_total => 2000, liabilities_total => 765.5 } }),
+	qr/Your net worth is \$1234\.50: assets of \$2000\.00 and liabilities of \$765\.50/,
+	'budget balance_sheet speaks the equity');
+like($sheet->{'speech'}->({ reports => {} }), qr/could not read the balance sheet/,
+	'budget balance_sheet says when it cannot read it');
 
 # Tasks: one list, one add, one tick, all on the same two-verb route.
 my $tlist = entry_is('tasks/list', 'read', 'get', '/manager/tasks', 'tasks list');

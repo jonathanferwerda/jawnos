@@ -489,13 +489,19 @@ sub guide_verb_execute($c, $action) {
 	# scoped bridge is not needed for "how much do I have available".
 	if ($name eq 'money') {
 		my $mode = lc($action->{'mode'} // 'available');
+		$mode =~ s/[\s-]+/_/g;
+		$mode =~ s/^_+|_+$//g;
 		$mode = 'available'
-			unless $mode =~ /^(?:available|balance|spend|runway|bills|biggest|crypto)$/;
+			unless $mode =~ /^(?:available|balance|net_worth|spend|runway|bills|biggest|crypto)$/;
 		my ($app, $do) = ('budget', 'runway');
 		my %params = (display => 'runway');
 		if ($mode eq 'balance') {
 			$do = 'account_balance';
 			%params = (display => 'account_activity', accounts => '["all"]');
+		}
+		elsif ($mode eq 'net_worth') {
+			$do = 'balance_sheet';
+			%params = (display => 'balance_sheet', accounts => '["all"]');
 		}
 		elsif ($mode eq 'spend') {
 			$do = 'spend_summary';

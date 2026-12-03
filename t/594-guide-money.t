@@ -23,6 +23,7 @@ require 'JawnOS/Manager/Part29.pm';
 my ($tool) = grep { ($_->{'name'} // '') eq 'money' } @gb::guide_tools;
 ok($tool, 'the money tool is declared');
 like($tool->{'desc'}, qr/available/i, 'it names the available figure');
+like($tool->{'desc'}, qr/net worth/i, 'and the net worth figure');
 like($tool->{'desc'}, qr/never use find/i, 'and steers away from find');
 
 ok(help::live_verb_names()->{'money'}, 'the server allow-list offers money');
@@ -77,6 +78,16 @@ sub run_money {
 	my ($out, $call) = run_money(mode => 'biggest', period => 'year');
 	is($call->{'do'}, 'biggest_expense', 'biggest reads the largest expense');
 	is($call->{'params'}{'period'}, 'year', 'and carries its period');
+}
+{
+	my ($out, $call) = run_money(mode => 'net_worth');
+	is($call->{'do'}, 'balance_sheet', 'net worth reads the balance sheet');
+	is($call->{'params'}{'display'}, 'balance_sheet', 'and the balance sheet view');
+	is($call->{'params'}{'accounts'}, '["all"]', 'over every account');
+}
+{
+	my ($out, $call) = run_money(mode => 'net worth');
+	is($call->{'do'}, 'balance_sheet', 'a spaced net worth reads the balance sheet too');
 }
 {
 	my ($out, $call) = run_money(mode => 'crypto');
