@@ -673,7 +673,9 @@ sub learned_verbs {
 	return \@out;
 }
 
-# The learned verbs as prompt lines, shaped like the built-in ones.
+# The learned verbs as prompt lines, shaped like the built-in ones. An ability
+# the house built and a person approved is listed beside them: it is a binding
+# (a closed primitive, or an app action), exactly the shape a learned verb has.
 sub learned_tool_lines {
 	my $lines = '';
 	foreach my $v ( @{ &learned_verbs() } ) {
@@ -681,6 +683,16 @@ sub learned_tool_lines {
 		my $ex = '{"action":"' . $v->{'name'} . '"' . join('', map { ',"' . $_ . '":"..."' } @args) . '}';
 		my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
 		$lines .= '  ' . $ex . $gap . ($v->{'desc'} // 'a learned command you may run') . "\n";
+	}
+	my $active = eval { &subs::agent_tool_active_bindings() };
+	$active = [] unless ref $active eq 'ARRAY';
+	foreach my $v ( @{$active} ) {
+		next unless ref $v eq 'HASH';
+		next unless ($v->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/;
+		my @args = sort keys %{ $v->{'args'} || {} };
+		my $ex = '{"action":"' . $v->{'name'} . '"' . join('', map { ',"' . $_ . '":"..."' } @args) . '}';
+		my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
+		$lines .= '  ' . $ex . $gap . ($v->{'desc'} // 'an ability built for you, ready to run') . "\n";
 	}
 	return $lines;
 }
@@ -1108,6 +1120,11 @@ $update_rule
   appointment, or the room holds more than one, ask which before you generate;
   with no "app" the media waits in the Camera pool to be filed. It is slow, so
   say what you are making rather than making several at once.
+- When the person asks for an ability none of the actions above can do, say plainly
+  that you cannot do it yet and offer to have the Coding agent build it. Only after
+  they agree, use request_tool with the words they used, the app, the effect, any
+  params and why. It only creates a proposal that is tested and shown to them before
+  anything changes - never claim the ability exists or that it is done.
 - Keep every text field short and in plain, everyday words.
 - To follow a presentation or behaviour rule the person states ("present
   coordinates with three decimal places", "always answer in metric"), use

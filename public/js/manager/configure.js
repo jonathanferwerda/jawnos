@@ -14,6 +14,7 @@
      12_vacation_keep.js    - the Away card keep list: budgets, routines and notices
      13_weather.js         - Plat's Weather pill: radar archive and model forecast
      14_guide_audit.js     - the Guide audit: run now and its cadence
+     15_agent_tools.js     - the Guide's tool proposals: build, approve, merge, disable
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 var global_constraints = { 'video': false, 'audio': false };

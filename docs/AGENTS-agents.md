@@ -61,6 +61,8 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   mailbox's assistant section as an app of its own: `pen.js` fetches `# GET /manager/pen`
   (`Controller/manager_misc10.pm`), which renders the mailbox scoped to the pen section.
 
+**A tool the Guide needs.** The Guide may *request* a tool; the Coding agent builds it and a person reviews it in Configure → Plat → QA. A proposal lives in the synced `agent_tools` table; a patch is applied through `staged_fixes` (`source=agent_tool`) after a person approves and merges it. The domain is `lib/JawnOS/Domain/AgentTools.pm`, the routes `lib/JawnOS/Routes/manager_agent_tools.pm` and `lib/JawnOS/Controller/manager_agent_tools.pm`, the panel `templates/configure/agent_tools.html.ep` and `public/js/manager/configure/15_agent_tools.js`, and the contract with its guards and v1 limits is `docs/agent-tools.md`.
+
 **Creative apps.** Studio (`public/js/manager/studio.js`, `templates/studio`) is multitrack,
 multi-input recording. Marker (`public/js/manager/marker.js`) is multilayer paint with snapshots and
 playback, exports image/video, and can be dragged over a video or image as an overlay. Music

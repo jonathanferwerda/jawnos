@@ -565,7 +565,7 @@ sub action_34818 {
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
-			generate undo
+			generate undo request_tool
 		);
 		my $verb_kind = $GUIDE_READ_VERB{$verb} ? 'read' : $GUIDE_WRITE_VERB{$verb} ? 'write' : undef;
 		# One row per acting turn. A read is finished once the browser has it; a write

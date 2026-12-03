@@ -1,0 +1,271 @@
+# Agent tools: the holding table, the guards, and the volume test
+
+Status: **build contract, v1**. This file is the shared interface for the
+`agent/agent-tools` worktree. Keep it current when the code lands.
+
+## Implemented
+
+Landed in the shared `agent/agent-tools` worktree on 2026-12-03, with the
+scoped picker green over 285 tests.
+
+| Piece | File | State |
+|---|---|---|
+| Table + migration | `database/schema.sql`, `Migrations.pm` | present; factory seed rebuilt with `scripts/factory_seed.pl` |
+| Domain API | `lib/JawnOS/Domain/AgentTools.pm`, `Domain/Loader.pm` | present |
+| Routes | `lib/JawnOS/Routes/manager_agent_tools.pm`, `Routes.pm` | present; `/manager/agent_tools` is core (`Domain/Access.pm`) |
+| Controller | `lib/JawnOS/Controller/manager_agent_tools.pm` | present |
+| QA panel | `templates/configure/agent_tools.html.ep`, `qa_panel.html.ep`, `public/js/manager/configure/15_agent_tools.js` | present |
+| Guide `request_tool` | `perl/gb/03_engines_and_tools.pl`, `Manager/Part29.pm`, `perl/help.pl`, `Controller/manager_help.pm` | present |
+| Tests | `t/604` to `t/608` | present |
+| Help paragraph | `perl/help/topics_configure.pl` | present |
+
+Validated: `t/604`-`t/608`, `t/58`, `t/91`, `t/11`, `t/96`, `t/99`, `t/235`
+and `t/309`; the scoped picker selected 285 tests.
+
+The first test case is still the volume slice: a Guide request for "turn down
+the volume", built as a patch that adds a Sound volume action and its test.
+That is the next change, not part of this one.
+
+## The two kinds
+
+| Kind | Stored as | Runs when | Scope |
+|---|---|---|---|
+| `binding` | closed JSON: one allowed primitive, or `app` + `do`, with declared args | a person approves; synced | house, or one device |
+| `patch` | whole files + a test, like `staged_fixes.files` | a person merges on a repo machine | trunk, then every device pulls |
+
+A binding is data the executor interprets. A patch is inert text until merged.
+**Never `eval` or `do` a file, string or setting from this table.**
+
+## Table `agent_tools` (synced; not in `$gb::forbidden`)
+
+Add to `database/schema.sql` and to the `Migrations.pm` SQL list:
+
+```
+uuid VARCHAR(255) unique,
+created_at VARCHAR(25), updated_at VARCHAR(25),
+server_time VARCHAR(255), ost VARCHAR(25),
+name VARCHAR(100) unique,
+words VARCHAR(500), desc LONGTEXT,
+kind VARCHAR(25), status VARCHAR(25),
+scope VARCHAR(25), device VARCHAR(255),
+app VARCHAR(100),
+spec LONGTEXT,           -- binding: canonical JSON
+files LONGTEXT,          -- patch: { relative path => whole file content }
+test_path VARCHAR(500),  -- patch: the test file inside files
+test_status VARCHAR(25), test_log LONGTEXT,
+base_version VARCHAR(25), base_commit VARCHAR(255), spec_hash VARCHAR(255),
+requested_by VARCHAR(25), requested_turn VARCHAR(255), model VARCHAR(255),
+reviewed_by VARCHAR(25), reviewed_at VARCHAR(25),
+merged_at VARCHAR(25), merged_device VARCHAR(255), merged_version VARCHAR(25),
+note LONGTEXT
+```
+
+Indexes: `(status, created_at)`, `(kind, status)`, `(name)`.
+
+## Status machine (actor is checked, never trusted from a route param)
+
+```
+proposed     -> building      coding
+proposed     -> rejected      person
+building     -> built         coding
+building     -> quarantined   coding
+built        -> tested        coding
+built        -> quarantined   coding
+tested       -> approved      person
+tested       -> rejected      person
+approved     -> merged        person
+approved     -> rejected      person
+quarantined  -> building      coding
+merged       -> terminal
+rejected     -> terminal
+```
+
+- **Guide**: may only create a `proposed` row. It cannot move any row.
+- **Coding**: may move `proposed -> building -> built -> tested/quarantined` and
+  retry a quarantine. It may never approve, reject or merge.
+- **Person** (a `/manager` route with the screen's session): may reject a
+  proposal, approve a tested row, merge an approved row, disable a merged
+  binding. The panel is the only caller of these routes.
+- A merged row is immutable (except a person's disable flag for bindings).
+- A binding has no build or test step, but it still takes two presses: a person
+  approves it from `proposed`, then merges it. A patch must reach `approved`
+  through built and tested first.
+
+## Domain API (`lib/JawnOS/Domain/AgentTools.pm`, package `subs`)
+
+Every name must be added to `%DOMAIN_MODULE` in `lib/JawnOS/Domain/Loader.pm`
+(`t/91` checks both directions).
+
+- `agent_tool_kinds()` -> `binding patch`
+- `agent_tool_statuses()` -> the list above
+- `agent_tool_binding_validate($spec)` -> `{ ok, error, spec, hash }`
+- `agent_tool_path_ok($rel)` -> boolean; the repo-relative path a patch may write
+- `agent_tool_create($req)` -> `{ ok, error, uuid }`
+- `agent_tool_transition($uuid, $to, $actor, $extra)` -> `{ ok, error }`
+- `agent_tool_get($uuid)` -> row hashref (spec/files decoded)
+- `agent_tool_list($opts)` -> arrayref of rows (bounded, newest first)
+- `agent_tool_active_bindings()` -> arrayref of merged/approved binding specs
+- `agent_tool_build($uuid)` -> `{ ok, error, status }`; coding actor only
+- `agent_tool_merge($uuid, $opts)` -> `{ ok, error, version, commit, push, device }`
+- `agent_tool_disable($uuid)` -> `{ ok, error }`; person actor only
+- `agent_tool_hash($data)` -> lowercase hex SHA-256 of canonical JSON
+
+`agent_tool_create` requires `requested_by` in `guide|person`. A binding is
+validated before it is stored. A patch may be proposed with no files yet — the
+Coding agent fills them at build — or arrive pre-built with 1..10 whole files
+and a `test_path` inside them; each path passes `agent_tool_path_ok`; each file
+is <= 200 KB and the total <= 500 KB. A build requires a test file and a passing
+verify; a merge refuses a patch without both.
+
+### Binding vocabulary
+
+`spec = { name, words, desc, primitive, params, args, speech }`
+
+- `primitive` in `say open_app find play_music app`. Refused:
+  `run_command`, `set_setting`, `stage`, `toggle`, and anything else.
+- `app` requires `params.app` and `params.do`, and
+  `help::app_action_find($app, $do)` must return a row. `args` keys must be a
+  subset of that action's declared `params`. `unlock` is never allowed.
+- `say` needs `params.text`; `open_app` needs `params.app`; `find` needs
+  `params.query` or `args.query`; `play_music` needs `params.query` or
+  `args.query`.
+- `name` is `^[a-z][a-z0-9_]{1,40}$` and unique.
+- `words` <= 200, `desc`/`speech` <= 300, each param value one printable line
+  <= 500. No control characters.
+- The hash is canonical JSON: sorted keys, no whitespace.
+
+### Patch guard
+
+`agent_tool_path_ok` first asks `subs::error_watch_path`; on top of that it
+refuses the guard and approval surface:
+
+- `lib/JawnOS/Domain/AgentTools.pm`
+- `lib/JawnOS/Controller/manager_agent_tools.pm`
+- `lib/JawnOS/Routes/manager_agent_tools.pm`
+- `perl/gb/01_state_and_defaults.pl`
+- `scripts/verify_change.pl`, `scripts/tests_for.pl`, `scripts/run_tests.pl`,
+  `scripts/land_enqueue.pl`, `scripts/agent_land.pl`
+- `.git`, `.secrets`, `.president`, `database/`, `config.json`, `releases/`,
+  `voices/` (also covered by `error_watch_path`, repeated here for clarity)
+
+Do not protect `perl/gb/13_voice_actions_media.pl` or `perl/gb/03_engines_and_tools.pl`:
+the volume test must be allowed to declare its action there.
+
+### Merge
+
+- **Binding**: append the canonical spec to the synced
+  `__president/agent_bindings` setting (`device => 'all'`), set
+  `status=merged`, `merged_at`, `merged_device`, `merged_version`; no restart.
+  `agent_tool_active_bindings` reads that setting and the guide prompt lists it.
+- **Patch**: only on the machine the person names. If `$opts->{device}` is not
+  this machine, return `{ ok => 0, error => 'merge_on_device', device => ... }`
+  (v1; the signed relay is the next step). Locally, insert a `staged_fixes` row
+  (`source=agent_tool`, `signature="tool:$uuid"`, `files`, `summary`) and call
+  `subs::staged_fix_apply($staged_uuid)`. That existing path runs
+  `scripts/verify_change.pl`, restores every file on failure, bumps, commits
+  only what it wrote, and pushes. Mark the tool merged only when it returns ok.
+- Refuse if `spec_hash` or `base_commit` no longer matches what was reviewed.
+
+### Build
+
+`agent_tool_build` reuses the Coding agent's existing propose loop. Insert a
+`staged_fixes` row with `source=agent_tool`, a signature keyed to the tool uuid,
+and `sample` = the request in words + the app + the expected effect + the
+`words` the person used. Call `subs::coding_propose_fix($row)`; read back
+`files`, `steps`, `summary`, `status`; copy `files` into the tool row, set
+`test_path` from the test file the Coding agent wrote, run
+`coding_verify_text` on each file, and move the tool to `built` or `quarantined`.
+`coding_propose_fix` needs a new `source eq 'agent_tool'` branch in its prompt:
+"a Guide tool request; propose one small capability and its test; the test file
+carries a `# tests-for:` header". One model run, the existing step cap and
+purse. No new shell.
+
+## Routes (`lib/JawnOS/Routes/manager_agent_tools.pm`)
+
+Add the module to `@JawnOS::Routes::NAMES` in `lib/JawnOS/Routes.pm`. Every row is
+`[index, method, path, action_<index>]`; `t/58` checks the action names, no
+duplicate indexes, and that every action is routed. Use indexes `86200..86209`.
+
+| Method | Path | Action | Actor |
+|---|---|---|---|
+| GET | `/manager/agent_tools` | 86200 | person (list) |
+| POST | `/manager/agent_tools/request` | 86201 | person (create) |
+| POST | `/manager/agent_tools/build` | 86202 | person (ask the Coding agent) |
+| POST | `/manager/agent_tools/approve` | 86203 | person |
+| POST | `/manager/agent_tools/reject` | 86204 | person |
+| POST | `/manager/agent_tools/merge` | 86205 | person |
+| POST | `/manager/agent_tools/disable` | 86206 | person |
+
+Controller actions live in `lib/JawnOS/Controller/manager_agent_tools.pm`
+(package `Manager`). Every action renders JSON. The routes never accept an
+`actor` param: they pass `person`. The Guide and Coding call the domain
+directly with their own actor.
+
+## QA panel
+
+- New partial `templates/configure/agent_tools.html.ep`, included from
+  `templates/configure/qa_panel.html.ep`.
+- New part `public/js/manager/configure/15_agent_tools.js`; add it to the
+  comment list at the top of `public/js/manager/configure.js`.
+- The card lists name, kind, status, device, words, created and the test state.
+  A details toggle shows the canonical spec (binding) or the file list and test
+  log (patch). Buttons: Build (proposed), Approve (tested), Reject, Merge
+  (approved; a device picker defaulting to this machine), Disable (merged
+  binding). Every button confirms first.
+- Text is `subs::ui()`; a new string is not a new core label.
+
+## Guide integration
+
+- Add a `request_tool` tool to `@gb::guide_tools` (`perl/gb/03_engines_and_tools.pl`)
+  with args `words`, `app`, `effect`, `params`, `why`. It is a write.
+- Resolve it in `Manager::guide_verb_execute` (`lib/JawnOS/Manager/Part29.pm`):
+  call `subs::agent_tool_create({ requested_by => 'guide', ... })`; answer
+  "I asked the Coding agent to build that; it will be tested and shown to you
+  before anything changes." Never claim the ability exists.
+- Add `request_tool` to the write-verb map in
+  `lib/JawnOS/Controller/manager_help.pm` and a rule in `help::actions_prompt`
+  (`perl/help.pl`): when a request names an ability the Guide does not have, ask
+  first, then use `request_tool` only after the person agrees.
+- `help::learned_tool_lines` (or the prompt builder) also lists
+  `subs::agent_tool_active_bindings()` in the same shape as learned verbs, and
+  `guide_verb_execute` executes an active binding through the same closed path
+  (for an `app` binding, `app_action_execute`).
+
+## Guards, restated
+
+1. No `eval`/`do` of DB content.
+2. Binding vocabulary is closed; declared params only; no `unlock`.
+3. Actor-checked transitions; the Guide and Coding can never approve or merge.
+4. Build runs in a worktree, with a fixture/test DB, no network, no live
+   `database/jawnos.db`, no secrets, time/output caps.
+5. Protected paths and a diff/file cap.
+6. Two human presses: approve the plan, then merge the diff.
+7. Hash + base-commit pinning; refuse on drift.
+8. `verify_change.pl`, the scoped picker, then the full suite at merge.
+9. Kill switch (`agent_tools_off`), per-tool disable, rate cap, audit rows.
+10. Rollback: disable a binding; `git revert` + restart a patch.
+
+## v1 limits (say so in the panel and the doc)
+
+- Patch merge is local to the machine serving the panel. The device picker names
+  the target and records it; a signed relay is the next change.
+- A build requires the Coding model and the day's purse; without them the row
+  stays `proposed` with a note.
+- The panel shows file names and test output, not a rendered diff, in v1.
+
+## Tests
+
+- `t/604-agent-tools.t` - domain: status matrix, validator refusals, hashes,
+  path guard, create/list, binding activation, patch merge against a stubbed
+  apply.
+- `t/605-agent-tools-routes.t` - route rows, controller actions, JSON.
+- `t/606-agent-tools-guide.t` - `request_tool` in the tool list, resolver creates
+  a proposed row, prompt carries the ask rule, active bindings are listed.
+- `t/607-agent-tools-panel.t` - the partial and JS are claimed and include the
+  card and the button handlers.
+- `t/608-agent-tools-help.t` - the Configure help topic names the panel.
+- `t/58`, `t/91`, `t/11`, `t/99` must stay green.
+
+Run only your own test while iterating, then the scoped picker:
+`perl scripts/tests_for.pl --run` from the worktree root. No commits, no
+restarts, no writes outside the worktree.

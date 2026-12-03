@@ -563,7 +563,9 @@ sub coding_propose_fix {
 	my $protocols = &coding_protocols_text();
 	$system .= "\n\nCodebase protocols (follow these):\n" . $protocols . "\n" if length $protocols;
 	$system .= "\nRight now it is " . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . '.';
-	my $where = (($row->{'source'} || '') eq 'js')
+	my $where = (($row->{'source'} || '') eq 'agent_tool')
+		? 'A GUIDE TOOL REQUEST: the person asked the Guide for an ability it does not have. Propose one small capability and its test; include a test file with a # tests-for: header:'
+		: (($row->{'source'} || '') eq 'js')
 		? 'A FATAL JAVASCRIPT ERROR WAS REPORTED BY A BROWSER IN THE JAWNOS INTERFACE:'
 		: (($row->{'source'} || '') eq 'guide')
 		? "A GUIDE CONVERSATION DID NOT ACCOMPLISH WHAT THE PERSON ASKED. The transcript follows; adjust the Guide's training so this would land next time. Its rules live in help.pl (actions_prompt), its verbs and their descriptions in gb.pl (guide_tools), and the acting loop's resolvers in Manager.pl and public/js/manager/help.js. A rule or a verb's words usually beats code - change the code only when words cannot reach:"

@@ -170,6 +170,8 @@ our @guide_tools = (
 	  desc => 'stop what the app has running. With no "when" it stops now; give "when" as a length from now ("in 10 minutes") or a clock time ("at 5pm") to stop it then. It stops at once, not staged - say briefly what you stopped' },
 	{ name => 'delete', args => { app => 'email test', title => '', when => 'yesterday at 3:30pm', which => 'upcoming' }, example => '{"action":"delete","app":"email test","which":"upcoming"}',
 	  desc => 'delete one of the app\'s appointments. Choose it with "which" - "upcoming" (the next one) or "last" (the most recent past one) - or give "when" as a named moment ("yesterday around 3:30pm", "a week from now") to pick the closest one. Add "title" to match the note. It is staged as a proposal for the person to confirm, never deleted straight away' },
+	{ name => 'request_tool', args => { words => 'turn down the volume', app => 'sound', effect => 'set the volume lower', params => {}, why => 'they asked and I cannot' }, example => '{"action":"request_tool","words":"turn down the volume","app":"sound","effect":"set the volume lower","params":{},"why":"they asked and I cannot"}',
+	  desc => 'ask the Coding agent to build a missing ability. Use this ONLY after the person agrees: first say you cannot do it yet and offer to have the Coding agent build it. It creates a proposal - a patch, or a binding of words to an already-declared action - that is tested and shown before anything changes; it never grants the ability itself and nothing runs from it. Give "words" as the person said it, "app" when it belongs to one, "effect" as what it should do, "params" for any declared arguments, and "why" to explain the gap' },
 );
 
 # Every appointment type the Guide's create may stage, so the model is told the

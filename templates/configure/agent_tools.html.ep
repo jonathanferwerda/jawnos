@@ -1,0 +1,56 @@
+<%# Configure -> Plat -> QA. Agent tools: the Guide may name a capability it
+    does not have. It only proposes; the Coding agent builds and tests the
+    change, and nothing happens until a person approves it here. A binding
+    binds words to an action the house already has; a patch is new code merged
+    on one machine. Nothing on this card renders a tool's data as HTML. %>
+<% no warnings 'uninitialized'; %>
+<%
+	my $at_machines = &subs::qa_target_machines();
+	my $at_self = &subs::signatorial_designer();
+	my $at_name = sub {
+		my ($rm) = @_;
+		return $rm->{'hostname'} || $rm->{'fqdn'} || $rm->{'signatorial'} || '';
+	};
+	my @at_statuses = (
+		[ ''          => 'All' ],
+		[ proposed    => 'Proposed' ],
+		[ building    => 'Building' ],
+		[ built       => 'Built' ],
+		[ tested      => 'Tested' ],
+		[ approved    => 'Approved' ],
+		[ quarantined => 'Quarantined' ],
+		[ merged      => 'Merged' ],
+		[ rejected    => 'Rejected' ],
+	);
+%>
+<div class="cfg-card" id="agent_tools_card">
+	<div class="cfg-row" style="justify-content:space-between;">
+		<h3 style="margin:0;"><%= &subs::ui('Agent tools') %></h3>
+		<div class="cfg-actions" style="margin:0;">
+			<label for="agent_tools_filter" style="font-weight:normal;"><%= &subs::ui('Show') %></label>
+			<select id="agent_tools_filter" class="agent_tools_filter">
+				<% foreach my $at_row ( @at_statuses ) { %>
+					<option value="<%= $at_row->[0] %>"><%= &subs::ui($at_row->[1]) %></option>
+				<% } %>
+			</select>
+			<button type="button" id="agent_tools_refresh" class="button"><%= &subs::ui('Refresh') %></button>
+		</div>
+	</div>
+	<p class="cfg-note" style="margin:6px 0 8px;">
+		<%= &subs::ui('The Guide may propose a capability it does not have, and the Coding agent builds and tests it in a sandbox. Nothing changes until you approve it, and a patch is merged on the machine you choose below. A binding only binds words to an action the house already has.') %>
+	</p>
+	<div class="cfg-row">
+		<label for="agent_tools_merge_device"><%= &subs::ui('Merge patches on') %></label>
+		<select id="agent_tools_merge_device" class="agent_tools_merge_device">
+			<option value="<%= $at_self %>" selected><%= &subs::ui('This machine') %></option>
+			<% foreach my $at_rm ( @{$at_machines} ) { %>
+				<option value="<%= $at_rm->{'signatorial'} %>"><%= $at_name->($at_rm) %> (<%= $at_rm->{'device'} %>)</option>
+			<% } %>
+		</select>
+	</div>
+	<span id="agent_tools_status" class="cfg-note" style="display:block;margin:6px 0;white-space:pre-wrap;"></span>
+	<div id="agent_tools_rows" class="agent_tools_rows"><%= &subs::ui('Loading…') %></div>
+	<p class="cfg-note" style="margin:8px 0 0;">
+		<%= &subs::ui('In this version a patch is merged only on the machine that serves this panel; the picker names the target and records it. A build needs the Coding model and the day\'s purse, and the panel shows file names and test output rather than a rendered diff.') %>
+	</p>
+</div>

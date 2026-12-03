@@ -644,3 +644,31 @@ CREATE INDEX IF NOT EXISTS idx2_guide_turn ON guide_turn (device, timestamp);
 CREATE INDEX IF NOT EXISTS idx3_guide_turn ON guide_turn (topic, timestamp);
 CREATE INDEX IF NOT EXISTS idx4_guide_turn ON guide_turn (verdict, timestamp);
 CREATE INDEX IF NOT EXISTS idx5_guide_turn ON guide_turn (conversation, timestamp);
+-- The Guide may name an ability it does not have; the holding table records the
+-- request. A `binding` is one closed JSON spec that maps words to an already
+-- declared action and is activated by a person; a `patch` is whole files plus a
+-- test, built by the Coding agent, reviewed, and merged on a repo machine. The
+-- table syncs (it is not in $gb::forbidden); its rows are inert data and are
+-- never eval'd or do'd. spec_hash and base_commit pin what a person reviewed.
+CREATE TABLE IF NOT EXISTS agent_tools (
+	uuid VARCHAR(255) unique,
+	created_at VARCHAR(25), updated_at VARCHAR(25),
+	server_time VARCHAR(255), ost VARCHAR(25),
+	name VARCHAR(100) unique,
+	words VARCHAR(500), desc LONGTEXT,
+	kind VARCHAR(25), status VARCHAR(25),
+	scope VARCHAR(25), device VARCHAR(255),
+	app VARCHAR(100),
+	spec LONGTEXT,
+	files LONGTEXT,
+	test_path VARCHAR(500),
+	test_status VARCHAR(25), test_log LONGTEXT,
+	base_version VARCHAR(25), base_commit VARCHAR(255), spec_hash VARCHAR(255),
+	requested_by VARCHAR(25), requested_turn VARCHAR(255), model VARCHAR(255),
+	reviewed_by VARCHAR(25), reviewed_at VARCHAR(25),
+	merged_at VARCHAR(25), merged_device VARCHAR(255), merged_version VARCHAR(25),
+	note LONGTEXT
+);
+CREATE INDEX IF NOT EXISTS idx1_agent_tools ON agent_tools (status, created_at);
+CREATE INDEX IF NOT EXISTS idx2_agent_tools ON agent_tools (kind, status);
+CREATE INDEX IF NOT EXISTS idx3_agent_tools ON agent_tools (name);

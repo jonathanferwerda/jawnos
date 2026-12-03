@@ -69,6 +69,34 @@ before the anchor, so the window reports 0.00; the 0.00 was the stale period,
 not the anchor or the ledger. `net worth` passes the same instant so the
 balance sheet's equity is read at now.
 
+## When the Guide needs a tool
+
+The tool-request loop is not a learning loop; it is a request a person approves.
+Learning here reads the turn ledger and changes the prompt; a request that needs
+**code** cannot be taught, so it goes through the repo instead, and the Guide
+only starts it:
+
+- **The Guide asks.** Asked for an ability it does not have, the Guide files a
+  **proposal** - the words the person used, the app, the expected effect, the
+  parameters and why - and says it has asked the Coding agent. It never claims
+  the ability exists and never runs the request itself.
+- **The Coding agent builds.** A person presses Build; the Coding agent writes
+  the change and its test in a sandbox - a worktree, a fixture database, no live
+  `database/jawnos.db`, no network and no secrets - under the existing step and
+  purse caps. The row comes back *built*, or *quarantined* with the reason.
+- **QA reviews.** Configure -> Plat -> QA shows the proposal with its test
+  state, the file list and the test log. The person presses Approve or Reject.
+- **Merge.** A person presses Merge on an approved row and names the device. In
+  this version a patch merges on the machine serving the panel and every device
+  pulls it on the next sync; a binding - only words tied to an action the house
+  already declares - is saved as house data with no restart.
+
+Nothing runs before both presses. The Guide and the Coding agent can take a
+proposal only as far as *tested*; neither can approve or merge. Code is never run
+from the table: a binding is read through a closed vocabulary, and a patch is
+inert text until the normal verified apply writes it. The contract and the guards
+are `docs/agent-tools.md`.
+
 ## Why not PDL yet
 
 PDL is a numerical array library, not a neural-network framework, and it is not

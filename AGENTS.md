@@ -281,3 +281,5 @@ Data model, journal, maps, chat: `docs/AGENTS-facts.md`. Schema: `database/schem
 
 Ask for the hunk, keep the prefix stable, ask the locator: `docs/AGENTS-agent-work.md`. The four local
 agents (Guide, Coding, Evaluation, Pen) and adding an app: `docs/AGENTS-agents.md`.
+
+A Guide tool request (propose, build, QA, merge): `docs/agent-tools.md`.

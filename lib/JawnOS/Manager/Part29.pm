@@ -561,8 +561,55 @@ sub guide_verb_execute($c, $action) {
 		}, {});
 		return $r->{'speech'} || 'I could not read the accounts.';
 	}
+	# Asking for an ability the Guide does not have is a proposal to the Coding
+	# agent, never a grant: the row is created as `proposed` and a person must
+	# approve it (binding) or merge it (patch) before it can run. The Guide can
+	# only create; it can never move the row or claim the ability works.
+	if ($name eq 'request_tool') {
+		my $kind = $action->{'params'} && ref $action->{'params'} eq 'HASH' && $action->{'params'}->{'kind'}
+			? $action->{'params'}->{'kind'}
+			: ($action->{'kind'} // '') =~ /\S/ ? $action->{'kind'} : 'patch';
+		my $name_for_row = $action->{'name'} // '';
+		unless ($name_for_row =~ /^[a-z][a-z0-9_]{1,40}$/) {
+			$name_for_row = lc($action->{'effect'} // $action->{'words'} // 'guide_tool');
+			$name_for_row =~ s/[^a-z0-9]+/_/g;
+			$name_for_row =~ s/^_+|_+$//g;
+			$name_for_row = substr($name_for_row, 0, 40);
+			$name_for_row = 'guide_' . $name_for_row unless $name_for_row =~ /^[a-z]/;
+			$name_for_row = 'guide_tool' if length($name_for_row) < 2;
+		}
+		my %req = ( requested_by => 'guide', kind => $kind, name => $name_for_row );
+		$req{'words'} = $action->{'words'} if defined $action->{'words'};
+		$req{'app'} = $action->{'app'} if defined $action->{'app'} && $action->{'app'} =~ /\S/;
+		$req{'desc'} = $action->{'desc'} // $action->{'effect'} if defined($action->{'desc'} // $action->{'effect'});
+		$req{'effect'} = $action->{'effect'} if defined $action->{'effect'};
+		$req{'why'} = $action->{'why'} if defined $action->{'why'};
+		$req{'spec'} = $action->{'spec'} if defined $action->{'spec'};
+		$req{'params'} = $action->{'params'} if ref $action->{'params'} eq 'HASH';
+		my $r = eval { &subs::agent_tool_create(\%req) };
+		return 'I could not file that request; nothing has changed.'
+			unless ref $r eq 'HASH' && $r->{'ok'};
+		return 'I asked the Coding agent to build that; nothing has changed yet - it will be tested and shown to you before anything does.';
+	}
+	my $is_binding = 0;
 	my ($verb) = grep { $_->{'name'} eq $name } @{ &help::learned_verbs() };
+	unless ($verb) {
+		# An ability the house built and a person approved is a closed binding,
+		# stored in a synced setting. It is data the executor interprets, never a
+		# file or a string it runs, and it reaches only the primitives below.
+		my $active = eval { &subs::agent_tool_active_bindings() };
+		$active = [] unless ref $active eq 'ARRAY';
+		($verb) = grep { ($_->{'name'} // '') eq $name } @{$active};
+		$is_binding = 1 if $verb;
+	}
 	return 'no such command: ' . $name unless $verb;
+	# The binding vocabulary is closed: a learned verb may still name the admin
+	# primitives, but an approved binding may only say, open, find, play or call a
+	# declared app action. A row that tried otherwise is refused here as well as
+	# when it was stored.
+	if ($is_binding && ($verb->{'primitive'} // '') !~ /^(?:say|open_app|find|play_music|app)$/) {
+		return 'no such command: ' . $name;
+	}
 	my $prim = $verb->{'primitive'};
 	my %p;
 	foreach my $k ( keys %{ $verb->{'params'} || {} } ) {
@@ -637,6 +684,19 @@ sub guide_verb_execute($c, $action) {
 		my $js = &Websocket::console_command('musicToggle', $list, ($r->{'same_order'} ? 1 : 0));
 		&Websocket::send('server', { console => $js });
 		return scalar(@{$list}) > 1 ? ('now playing ' . scalar(@{$list}) . ' matches') : ('now playing ' . $r->{'title'});
+	}
+	# An approved binding may name an app action. The action is the app's own
+	# declared route, reached through the same closed registry and confirmation
+	# gate as the built-in app tool - a binding cannot invent a route or a do.
+	if ($prim eq 'app') {
+		my %ap = %p;
+		my $app = delete $ap{'app'} // '';
+		my $do  = delete $ap{'do'} // '';
+		return 'no app action named' unless length $app && length $do;
+		my $r = &app_action_execute($c, {
+			action => 'app', app => $app, do => $do, params => \%ap,
+		}, {});
+		return $r->{'speech'} || 'That action did not run.';
 	}
 	return 'unknown primitive: ' . $prim;
 }

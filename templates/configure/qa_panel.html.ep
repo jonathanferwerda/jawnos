@@ -151,3 +151,4 @@
 	<div id="qa_readiness" style="margin-top:8px;opacity:.85;font-size:13px;"><%= &subs::lang('configure.qa_checking') %></div>
 	<div id="qa_install_status" class="cfg-note" style="margin-top:8px;white-space:pre-wrap;"></div>
 </div>
+<%= include 'configure/agent_tools' %>

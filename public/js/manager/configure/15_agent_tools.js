@@ -1,0 +1,290 @@
+// ---- agent tools (Configure -> Plat -> QA) ---------------------------------
+// The Guide may name a capability it does not have; it only proposes. The
+// Coding agent builds and tests a patch in a sandbox, and a person reviews it
+// here: Build a proposal, Approve a tested row, Reject it, Merge an approved
+// patch on the chosen machine, or Disable a merged binding. The list is
+// JSON; every field from a row is written with .text(), never as markup,
+// because a tool's name, spec, file list and test log are data.
+function agentToolsT(text) {
+	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
+}
+
+var agentToolsCache = [];
+
+// The five person actions and the list, named here so the panel and the route
+// table cannot drift apart unseen.
+var agentToolsRoutes = {
+	list: '/manager/agent_tools',
+	build: '/manager/agent_tools/build',
+	approve: '/manager/agent_tools/approve',
+	reject: '/manager/agent_tools/reject',
+	merge: '/manager/agent_tools/merge',
+	disable: '/manager/agent_tools/disable'
+};
+
+function agentToolsRows(r) {
+	if (!r) { return []; }
+	if (Array.isArray(r)) { return r; }
+	return r.tools || r.rows || r.items || [];
+}
+
+function agentToolsStatusWord(status) {
+	var word = {
+		proposed: 'Proposed', building: 'Building…', built: 'Built',
+		tested: 'Tested', approved: 'Approved', quarantined: 'Quarantined',
+		merged: 'Merged', rejected: 'Rejected'
+	};
+	return agentToolsT(word[status] || status || '');
+}
+
+function agentToolsKindWord(kind) {
+	if (kind === 'binding') { return agentToolsT('Binding'); }
+	if (kind === 'patch') { return agentToolsT('Patch'); }
+	return kind || '';
+}
+
+// The canonical spec is stored as text; pretty-print it when it parses, and
+// fall back to the text itself when it does not. Never eval it.
+function agentToolsSpecText(spec) {
+	if (spec === null || spec === undefined) { return ''; }
+	if (typeof spec === 'string') {
+		if (!spec.length) { return ''; }
+		try { return JSON.stringify(JSON.parse(spec), null, 2); } catch (e) { return spec; }
+	}
+	try { return JSON.stringify(spec, null, 2); } catch (e) { return String(spec); }
+}
+
+// v1 shows the file names, not a rendered diff.
+function agentToolsFilesText(files) {
+	if (typeof files === 'string') {
+		try { files = JSON.parse(files); } catch (e) { return files; }
+	}
+	if (!files || typeof files !== 'object') { return ''; }
+	return Object.keys(files).sort().join('\n');
+}
+
+function agentToolsButton(label, cls) {
+	return $('<button>').attr('type', 'button').addClass('button ' + cls).text(label);
+}
+
+function agentToolsRow(row) {
+	var uuid = row.uuid || '';
+	var box = $('<div>').addClass('agent_tools_row').attr('data-uuid', uuid)
+		.css({ borderBottom: '1px solid rgba(128,128,128,.25)', padding: '8px 0' });
+
+	var head = $('<div>').addClass('cfg-row')
+		.css({ 'align-items': 'flex-start', 'justify-content': 'space-between' });
+	var left = $('<div>');
+	$('<strong>').text(row.name || '').appendTo(left);
+
+	var meta = [];
+	meta.push(agentToolsKindWord(row.kind));
+	meta.push(agentToolsStatusWord(row.status));
+	if (row.device) { meta.push(row.device); }
+	if (row.words) { meta.push('"' + row.words + '"'); }
+	if (row.created_at) { meta.push(row.created_at); }
+	if (row.kind === 'patch' && row.test_status) {
+		meta.push(agentToolsT('Test') + ': ' + row.test_status);
+	}
+	$('<div>').addClass('cfg-note').css('margin', '2px 0 0')
+		.text(meta.filter(function(part) { return part !== ''; }).join(' · ')).appendTo(left);
+	head.append(left);
+
+	var actions = $('<div>').addClass('cfg-actions').css('margin', '0');
+	actions.append(agentToolsButton(agentToolsT('Details'), 'agent_tools_toggle'));
+	if (row.status === 'proposed') {
+		// A binding is data: a person reviews the canonical spec and may merge it
+		// directly. A patch needs the Coding agent first.
+		if (row.kind === 'binding') {
+			actions.append(agentToolsButton(agentToolsT('Approve'), 'agent_tools_approve'));
+		}
+		else {
+			actions.append(agentToolsButton(agentToolsT('Build'), 'agent_tools_build'));
+		}
+	}
+	if (row.status === 'tested') {
+		actions.append(agentToolsButton(agentToolsT('Approve'), 'agent_tools_approve'));
+	}
+	if (row.status === 'proposed' || row.status === 'tested' || row.status === 'approved') {
+		actions.append(agentToolsButton(agentToolsT('Reject'), 'agent_tools_reject'));
+	}
+	if (row.status === 'approved') {
+		actions.append(agentToolsButton(agentToolsT('Merge'), 'agent_tools_merge'));
+	}
+	if (row.status === 'merged' && row.kind === 'binding') {
+		actions.append(agentToolsButton(agentToolsT('Disable'), 'agent_tools_disable'));
+	}
+	head.append(actions);
+	box.append(head);
+
+	var details = $('<div>').addClass('agent_tools_details')
+		.css({ display: 'none', marginTop: '6px' });
+	if (row.kind === 'binding') {
+		$('<pre>').addClass('agent_tools_spec')
+			.css({ 'white-space': 'pre-wrap', margin: 0 })
+			.text(agentToolsSpecText(row.spec)).appendTo(details);
+	}
+	else {
+		$('<div>').addClass('cfg-note').css('margin', '0 0 4px').text(agentToolsT('Files')).appendTo(details);
+		$('<pre>').addClass('agent_tools_files')
+			.css({ 'white-space': 'pre-wrap', margin: '0 0 6px' })
+			.text(agentToolsFilesText(row.files)).appendTo(details);
+		$('<div>').addClass('cfg-note').css('margin', '0 0 4px').text(agentToolsT('Test log')).appendTo(details);
+		$('<pre>').addClass('agent_tools_testlog')
+			.css({ 'white-space': 'pre-wrap', margin: 0 })
+			.text(row.test_log || '').appendTo(details);
+	}
+	box.append(details);
+
+	if (row.status === 'building') {
+		$('<div>').addClass('cfg-note').css('margin', '4px 0 0')
+			.text(agentToolsT('Building…')).appendTo(box);
+	}
+	return box;
+}
+
+function agentToolsPaint(rows) {
+	var box = $('#agent_tools_rows');
+	if (!box.length) { return; }
+	var filter = $('#agent_tools_filter').val() || '';
+	var shown = filter ? rows.filter(function(row) { return row.status === filter; }) : rows;
+
+	// A build is in flight whenever any row is building, even when the filter
+	// hides it, so the poll keeps running until the Coding agent finishes.
+	var building = rows.some(function(row) { return row.status === 'building'; });
+	if (building) { agentToolsPollSoon(); }
+
+	if (!shown.length) {
+		box.text(filter
+			? agentToolsT('No tools with that status.')
+			: agentToolsT('No tools yet. The Guide proposes one when it needs an ability it does not have.'));
+		return;
+	}
+	box.empty();
+	shown.forEach(function(row) { box.append(agentToolsRow(row)); });
+}
+
+function agentToolsRender(r) {
+	var box = $('#agent_tools_rows');
+	if (!box.length) { return; }
+	if (r && r.ok === 0) {
+		agentToolsSay(r.error || agentToolsT('The tools could not be read.'));
+		box.text(r.error || agentToolsT('The tools could not be read.'));
+		return;
+	}
+	agentToolsCache = agentToolsRows(r);
+	agentToolsPaint(agentToolsCache);
+}
+
+function agentToolsSay(text) {
+	$('#agent_tools_status').text(text || '');
+}
+
+function agentToolsRefresh() {
+	var box = $('#agent_tools_rows');
+	if (!box.length) { return; }
+	$.getJSON(agentToolsRoutes.list)
+		.done(agentToolsRender)
+		.fail(function() { agentToolsRender({ ok: 0, error: agentToolsT('No answer from the house.') }); });
+}
+
+// Poll while the Coding agent builds. The list answers with the row's status,
+// so the poll stops as soon as nothing is building.
+var agentToolsPollTimer = null;
+function agentToolsPollSoon() {
+	if (agentToolsPollTimer) { return; }
+	agentToolsPollTimer = setTimeout(function() {
+		agentToolsPollTimer = null;
+		agentToolsRefresh();
+	}, 3000);
+}
+
+function agentToolsFind(uuid) {
+	for (var i = 0; i < agentToolsCache.length; i++) {
+		if ((agentToolsCache[i].uuid || '') === uuid) { return agentToolsCache[i]; }
+	}
+	return null;
+}
+
+function agentToolsAsk(action, name, device) {
+	switch (action) {
+		case 'build':
+			return agentToolsT('Ask the Coding agent to build this tool?') + ' ' + name;
+		case 'approve':
+			return agentToolsT('Approve this tool? A patch has passed its test; a binding is the spec the Guide will run. It still waits for Merge.') + ' ' + name;
+		case 'reject':
+			return agentToolsT('Reject this tool? It will not be built or merged.') + ' ' + name;
+		case 'merge':
+			return agentToolsT('Merge this tool on the chosen device?') + ' ' + name + ' — ' + device;
+		case 'disable':
+			return agentToolsT('Disable this binding? The Guide will stop using it.') + ' ' + name;
+	}
+	return agentToolsT('Do this?') + ' ' + name;
+}
+
+function agentToolsAct(action, uuid) {
+	var row = agentToolsFind(uuid) || {};
+	var name = row.name || uuid || '';
+	var device = $('#agent_tools_merge_device').val() || '';
+	if (!window.confirm(agentToolsAsk(action, name, device))) { return; }
+	var data = { uuid: uuid };
+	if (action === 'merge') { data.device = device; }
+	agentToolsSay(agentToolsT('Working…'));
+	$.post(agentToolsRoutes[action], data, function(res) {
+		if (res && res.ok === 0) {
+			if (res.error === 'merge_on_device') {
+				agentToolsSay(agentToolsT('A patch is merged only on the machine it names; this panel serves a different machine.'));
+			}
+			else {
+				agentToolsSay((res && res.error) || agentToolsT('The action was refused.'));
+			}
+			return;
+		}
+		agentToolsSay('');
+		agentToolsRefresh();
+	}).fail(function() {
+		agentToolsSay(agentToolsT('The action could not be sent.'));
+	});
+}
+
+$(document).on('click', '#agent_tools_refresh', function() {
+	agentToolsSay('');
+	agentToolsRefresh();
+});
+
+$(document).on('change', '#agent_tools_filter', function() {
+	agentToolsPaint(agentToolsCache);
+});
+
+$(document).on('click', '.agent_tools_toggle', function() {
+	$(this).closest('.agent_tools_row').find('.agent_tools_details').toggle();
+});
+
+$(document).on('click', '.agent_tools_build', function() {
+	agentToolsAct('build', $(this).closest('.agent_tools_row').attr('data-uuid'));
+});
+
+$(document).on('click', '.agent_tools_approve', function() {
+	agentToolsAct('approve', $(this).closest('.agent_tools_row').attr('data-uuid'));
+});
+
+$(document).on('click', '.agent_tools_reject', function() {
+	agentToolsAct('reject', $(this).closest('.agent_tools_row').attr('data-uuid'));
+});
+
+$(document).on('click', '.agent_tools_merge', function() {
+	agentToolsAct('merge', $(this).closest('.agent_tools_row').attr('data-uuid'));
+});
+
+$(document).on('click', '.agent_tools_disable', function() {
+	agentToolsAct('disable', $(this).closest('.agent_tools_row').attr('data-uuid'));
+});
+
+// Opening the QA tab asks the list fresh; returning to a Plat window left on
+// it does too, rather than showing a row that moved while it was closed.
+$(document).on('click', '#plat_setting_list .cfg_tab_toggle[tab="plat_qa"]', function() {
+	agentToolsRefresh();
+});
+$(function() {
+	if ($('#agent_tools_rows').length && $('#agent_tools_rows').is(':visible')) { agentToolsRefresh(); }
+});

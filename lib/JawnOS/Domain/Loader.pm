@@ -141,6 +141,9 @@ our %DOMAIN_MODULE;
 	# Till shifts: the drawer a register is worked out of, opened with a float,
 	# counted at End of day.
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Shifts' for qw(shift_open shift_current shift_sales shift_expected shift_close shift_report store_shift_required till_pin_valid till_person_find till_pin_set till_pin_fail_count till_pin_check till_token_mint till_token_check till_unlock_store till_unlock_current);
+	# The Guide's tool requests: a binding (closed JSON for a declared action) or a
+	# patch (whole files and a test), plus the guards and the merge path.
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::AgentTools' for qw(agent_tool_kinds agent_tool_statuses agent_tool_binding_validate agent_tool_path_ok agent_tool_create agent_tool_transition agent_tool_get agent_tool_list agent_tool_active_bindings agent_tool_build agent_tool_merge agent_tool_disable agent_tool_hash _agent_tool_repo _agent_tool_rows _agent_tool_name_taken _agent_tool_line_ok _agent_tool_request_note _agent_tool_head _agent_tool_local_name _agent_tool_is_this_machine);
 
 # True for a domain function this loader can provide. Tests use it instead of
 # `defined &subs::name`, which would be false until the module is loaded.

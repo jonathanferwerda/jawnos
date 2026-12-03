@@ -998,7 +998,33 @@ sub update_database($data) {
 		'CREATE INDEX IF NOT EXISTS idx2_guide_turn ON guide_turn (device, timestamp)',
 		'CREATE INDEX IF NOT EXISTS idx3_guide_turn ON guide_turn (topic, timestamp)',
 		'CREATE INDEX IF NOT EXISTS idx4_guide_turn ON guide_turn (verdict, timestamp)',
-		'CREATE INDEX IF NOT EXISTS idx5_guide_turn ON guide_turn (conversation, timestamp)'
+		'CREATE INDEX IF NOT EXISTS idx5_guide_turn ON guide_turn (conversation, timestamp)',
+		# The Guide's tool holding table: a requested binding (closed JSON that maps
+		# words to a declared action) or a patch (whole files and a test, built by
+		# the Coding agent and merged on a repo machine). It syncs like every other
+		# non-forbidden table; the rows are inert data, never eval'd.
+		'create table if not exists agent_tools (
+			uuid VARCHAR(255) unique,
+			created_at VARCHAR(25), updated_at VARCHAR(25),
+			server_time VARCHAR(255), ost VARCHAR(25),
+			name VARCHAR(100) unique,
+			words VARCHAR(500), desc LONGTEXT,
+			kind VARCHAR(25), status VARCHAR(25),
+			scope VARCHAR(25), device VARCHAR(255),
+			app VARCHAR(100),
+			spec LONGTEXT,
+			files LONGTEXT,
+			test_path VARCHAR(500),
+			test_status VARCHAR(25), test_log LONGTEXT,
+			base_version VARCHAR(25), base_commit VARCHAR(255), spec_hash VARCHAR(255),
+			requested_by VARCHAR(25), requested_turn VARCHAR(255), model VARCHAR(255),
+			reviewed_by VARCHAR(25), reviewed_at VARCHAR(25),
+			merged_at VARCHAR(25), merged_device VARCHAR(255), merged_version VARCHAR(25),
+			note LONGTEXT
+		)',
+		'create index if not exists idx1_agent_tools on agent_tools (status, created_at)',
+		'create index if not exists idx2_agent_tools on agent_tools (kind, status)',
+		'create index if not exists idx3_agent_tools on agent_tools (name)'
 	];
 	foreach my $t ( qw/model option option_category subcategory/) {
 		foreach my $h ( qw/month day hour wday/ ) {
