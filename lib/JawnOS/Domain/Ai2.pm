@@ -1349,13 +1349,26 @@ sub ai_model_test {
 		text_to_image_assistant => 'image',
 		text_to_audio_assistant => 'audio',
 		text_to_video_assistant => 'video',
+		image_edit_assistant    => 'image-edit',
 	);
 	if (my $kind = $gen{$role}) {
 		my %ask = (
-			image => 'A single small red square on a white background.',
-			audio => 'Say the word OK.',
-			video => 'A red square for one second.',
+			image       => 'A single small red square on a white background.',
+			'image-edit' => 'Make the square blue.',
+			audio       => 'Say the word OK.',
+			video       => 'A red square for one second.',
 		);
+		if ($kind eq 'image-edit') {
+			my ($png) = &subs::ai_vision_test_image();
+			my ($bytes, $mime, $err) = &subs::ai_image_edit({
+				prompt => $ask{'image-edit'},
+				image  => encode_base64($png, ''),
+				mime   => 'image/png',
+				model  => $model,
+			});
+			return (0, $err || 'the model returned no image') unless defined $bytes && length $bytes;
+			return (1, 'the model returned an image (' . &subs::data_size(length $bytes) . ')');
+		}
 		my ($bytes, $mime, $err) = $kind eq 'image'
 			? &subs::ai_text_to_image({ prompt => $ask{$kind}, model => $model })
 			: &subs::ai_text_to_media($kind, { prompt => $ask{$kind}, model => $model });

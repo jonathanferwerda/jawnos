@@ -50,8 +50,8 @@ like($marker_page, qr/<canvas id="marker_selection_overlay"/, 'selections have t
 # the folds the left rail promises
 my ($left_rail) = $marker_page =~ /(<div id="marker_toolbox".*?)<div id="marker_stage">/s;
 my @groups = ($left_rail =~ /class="marker_group_head" group="([a-z]+)"/g);
-is_deeply(\@groups, [qw/tools selection animation brush document layers/],
-	'the left rail folds the tools, the selection, the animation, the brush, the document and the layers');
+is_deeply(\@groups, [qw/tools selection animation brush document layers ai/],
+	'the left rail folds the tools, the selection, the animation, the brush, the document, the layers and the AI');
 my ($right_rail) = $marker_page =~ /(<div id="marker_toolbox_right".*?)<button class="button" id="marker_toolbox_show"/s;
 my @right_groups = ($right_rail =~ /class="marker_group_head" group="([a-z]+)"/g);
 is_deeply(\@right_groups, [qw/file portfolio sessions/],
@@ -189,6 +189,7 @@ for my $name (qw(
 	marker_undo marker_redo marker_zoom_in marker_zoom_out marker_zoom_fit marker_new_board
 	marker_colour marker_colour_add marker_colour_remove marker_stylus_toggle
 	marker_toolbox_hide marker_toolbox_show marker_toolbox_right_hide marker_toolbox_right_show
+	marker_ai_edit
 a)) {
 	my $id = $name eq 'marker_paper' ? 'paper' : $name;
 	like($all_js, qr/\.on\('[^']*',\s*'[^']*\Q$id\E/,

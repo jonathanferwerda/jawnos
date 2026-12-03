@@ -673,3 +673,91 @@ $(document).on('click', '#marker_gallery', function() {
 		}
 	});
 });
+
+// ---- AI editing ---------------------------------------------------------
+// The AI fold sends the active layer, or the crop around the selection, to the
+// image-editing model and paints the answer onto a new layer, so the original
+// stays and undo can take the new layer away again.
+
+function markerAiStatus(text, failed) {
+	$('#marker_ai_status').text(text).css('color', failed ? '#e5484d' : '');
+}
+
+$(document).on('click', '.marker_ai_edit', function() {
+	var prompt = $('#marker_ai_prompt').val() || '';
+	prompt = prompt.replace(/^\s+|\s+$/g, '');
+	if (!prompt) {
+		markerAiStatus(jawnosT('Describe how the AI should change the drawing.'), true);
+		return;
+	}
+	var layer = markerActiveLayer();
+	if (!layer) { return; }
+	var rect;
+	if (typeof markerSelection !== 'undefined' && markerSelection.active && markerSelection.mask) {
+		if (typeof markerSelectionAnchor === 'function' && markerSelection.floating) { markerSelectionAnchor(); }
+		rect = markerSelectionClipRect(layer);
+	}
+	else {
+		rect = { x: 0, y: 0, w: layer.canvas.width, h: layer.canvas.height };
+	}
+	if (!rect) { return; }
+	var crop = document.createElement('canvas');
+	crop.width = rect.w;
+	crop.height = rect.h;
+	crop.getContext('2d').drawImage(layer.canvas, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
+	var data = crop.toDataURL('image/png');
+	var value = parseInt($('#marker_ai_strength').val(), 10);
+	var button = $(this);
+	button.prop('disabled', true);
+	markerAiStatus(jawnosT('The AI is working…'), false);
+	$.ajax({
+		url: '/manager/marker/ai/edit',
+		type: 'POST',
+		dataType: 'json',
+		data: {
+			prompt: prompt,
+			image: data,
+			strength: (value || 65) / 100,
+			width: rect.w,
+			height: rect.h,
+			app: markerApp()
+		},
+		success: function(r) {
+			if (!r || !r.ok || !r.image) {
+				markerAiStatus('\u2717 ' + ((r && r.error) || jawnosT('The AI did not answer.')), true);
+				button.prop('disabled', false);
+				return;
+			}
+			var img = new Image();
+			img.onload = function() {
+				var target = rect;
+				var doc = markerDocSize();
+				if (typeof markerSelection !== 'undefined' && markerSelection && markerSelection.active && typeof markerSelectionNone === 'function') { markerSelectionNone(); }
+				markerHistoryPush(markerStructureRecord());
+				var nl = markerNewLayer('AI: ' + prompt.substring(0, 40));
+				nl.canvas.width = doc.w;
+				nl.canvas.height = doc.h;
+				nl.ctx = nl.canvas.getContext('2d');
+				nl.ctx.drawImage(img, target.x, target.y, target.w, target.h);
+				nl.sessionDirty = true;
+				markerLayers.push(nl);
+				markerLayerActive = markerLayers.length - 1;
+				markerLayerList();
+				if (typeof markerStatusRefresh === 'function') { markerStatusRefresh(); }
+				markerCompose();
+				markerAutosaveSoon();
+				markerAiStatus(jawnosT('The AI changed the drawing on a new layer.'), false);
+				button.prop('disabled', false);
+			};
+			img.onerror = function() {
+				markerAiStatus('\u2717 ' + jawnosT('The AI did not answer.'), true);
+				button.prop('disabled', false);
+			};
+			img.src = r.image;
+		},
+		error: function() {
+			markerAiStatus('\u2717 ' + jawnosT('The AI did not answer.'), true);
+			button.prop('disabled', false);
+		}
+	});
+});

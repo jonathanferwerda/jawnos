@@ -555,6 +555,86 @@ sub action_44881 {
 	$c->render(json => { success => 1, sessions => &marker_sessions($app) });
 }
 
+# POST /manager/marker/ai/edit
+# One AI edit of the drawing the browser sent. The picture travels as a data URL
+# (or bare base64), so the model receives only the pixels and the prompt; the
+# bytes come back base64-encoded in the same shape the page reads. The last
+# model error is the answer when every candidate fails.
+sub action_44850 {
+	my $c = shift;
+	my $prompt = $c->param('prompt');
+	$prompt = '' unless defined $prompt;
+	$prompt =~ s/\A\s+//;
+	$prompt =~ s/\s+\z//;
+	if (!length $prompt) {
+		$c->render(json => { ok => 0, error => 'Tell me how the AI should change the drawing.' });
+		return;
+	}
+
+	my $mime = $c->param('mime') || 'image/png';
+	my $image = $c->param('image');
+	if (defined $image && $image =~ /\Adata:([^;,]+)?;base64,(.*)\z/s) {
+		$mime = $1 || $mime;
+		$image = $2;
+	}
+	$image =~ s/\s+//g if defined $image;
+	if (!defined $image || !length $image || $image !~ /\A[A-Za-z0-9+\/=]+\z/) {
+		$c->render(json => { ok => 0, error => 'Send the picture to edit.' });
+		return;
+	}
+	if (length($image) > 16_000_000) {
+		$c->render(json => { ok => 0, error => 'That picture is too large to edit.' });
+		return;
+	}
+
+	my $strength = $c->param('strength');
+	if (defined $strength && length $strength && $strength =~ /\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)\z/) {
+		$strength = 0.05 if $strength < 0.05;
+		$strength = 0.95 if $strength > 0.95;
+	}
+	else {
+		$strength = 0.65;
+	}
+	my $width = $c->param('width');
+	my $height = $c->param('height');
+
+	my %seen;
+	my @candidates = grep { defined $_ && length $_ && !$seen{$_}++ }
+		( $c->param('model'), &subs::ai_role_models('image_edit_assistant') );
+	if (!scalar @candidates) {
+		$c->render(json => { ok => 0, error => 'No image editing model is set (Configure, Plat, Image editing).' });
+		return;
+	}
+
+	my $last_err;
+	foreach my $candidate (@candidates) {
+		my ($bytes,$rmime,$err) = &subs::ai_image_edit({
+			prompt => $prompt,
+			image => $image,
+			mime => $mime,
+			strength => $strength,
+			width => $width,
+			height => $height,
+			model => $candidate
+		});
+		if (defined $bytes && length $bytes) {
+			my $out_mime = $rmime || $mime;
+			$log->info('Marker AI edit: ' . $candidate . ' answered ' . length($bytes) . ' bytes') if $log;
+			$c->render(json => {
+				ok => 1,
+				image => 'data:' . $out_mime . ';base64,' . b64_encode($bytes),
+				mime => $out_mime,
+				model => $candidate
+			});
+			return;
+		}
+		$last_err = $err;
+	}
+
+	$log->info('Marker AI edit: every candidate failed') if $log;
+	$c->render(json => { ok => 0, error => ($last_err || 'The image model did not answer.') });
+}
+
 # POST /manager/room_namer
 sub action_44889 {
 	my $c = shift;

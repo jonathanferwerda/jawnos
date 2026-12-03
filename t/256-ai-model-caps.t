@@ -58,4 +58,15 @@ is( caps_of('ollama', 'mystery-model', {}),
 is( caps_of('deepseek', 'deepseek-v4-pro', undef),
 	'chat', 'a provider list without metadata still guesses by name' );
 
+# Image editing is its own capability, so the Plat Image-editing role is offered
+# models that take a picture in and answer with one, never a text-to-image model.
+is( caps('gpt-image-1'), 'image+image-edit', 'gpt-image edits and generates' );
+is( caps('gemini-2.5-flash-image'), 'image+image-edit', 'Gemini 2.5 Flash Image edits and generates' );
+is( caps('flux-kontext'), 'image-edit', 'a Kontext model is an editor, not a generator' );
+is( caps('stable-diffusion-xl-img2img'), 'image-edit', 'an img2img name is an editor' );
+is( caps('stable-diffusion-xl-base-1.0'), 'image', 'a plain SDXL model only generates' );
+is( caps('dall-e-3'), 'image', 'DALL-E still generates' );
+is( join('+', subs::ai_model_caps_by_task('Text-to-Image')), 'image', 'the generation task is image' );
+is( join('+', subs::ai_model_caps_by_task('Image-to-Image')), 'image-edit', 'the edit task is image-edit' );
+
 done_testing();

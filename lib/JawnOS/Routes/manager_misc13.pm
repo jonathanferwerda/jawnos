@@ -19,6 +19,7 @@ sub routes {
 	[44767, 'post', '/manager/marker/delete', 'action_44767'],
 	[44779, 'get', '/manager/marker/gallery', 'action_44779'],
 	[44844, 'post', '/manager/marker/session/save', 'action_44844'],
+	[44850, 'post', '/manager/marker/ai/edit', 'action_44850'],
 	[44868, 'get', '/manager/marker/session/list', 'action_44868'],
 	[44874, 'get', '/manager/marker/session/load', 'action_44874'],
 	[44881, 'post', '/manager/marker/session/delete', 'action_44881'],

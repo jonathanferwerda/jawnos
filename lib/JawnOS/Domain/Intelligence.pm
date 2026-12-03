@@ -33,6 +33,7 @@ my $ROLE_GROUP = {
 	visual_assistant        => 'Guide & associates',
 	transcription_assistant => 'Guide & associates',
 	text_to_image_assistant => 'Guide & associates',
+	image_edit_assistant   => 'Guide & associates',
 	text_to_audio_assistant => 'Guide & associates',
 	text_to_video_assistant => 'Guide & associates',
 	text_to_image           => 'Guide & associates',

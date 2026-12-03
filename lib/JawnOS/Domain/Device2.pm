@@ -780,11 +780,11 @@ sub ai_providers {
 		{ id => 'ollama',     label => 'Ollama (local)',        keys => [ [ 'ollama_key', 'API key (optional)' ] ] },
 		{ id => 'cloudflare', label => 'Cloudflare Workers AI', keys => [ [ 'cloudflare_account', 'Account ID' ], [ 'cloudflare_token', 'API token' ] ] },
 		{ id => 'openai',     label => 'OpenAI',                keys => [ [ 'openai_key', 'API key' ] ],
-			models => [ qw/gpt-4o gpt-4o-mini gpt-4.1 gpt-4.1-mini o3-mini o1/ ] },
+			models => [ qw/gpt-4o gpt-4o-mini gpt-4.1 gpt-4.1-mini o3-mini o1 gpt-image-1/ ] },
 		{ id => 'anthropic',  label => 'Anthropic (Claude)',    keys => [ [ 'anthropic_key', 'API key' ] ],
 			models => [ qw/claude-sonnet-4-20250514 claude-opus-4-20250514 claude-3-7-sonnet-latest claude-3-5-sonnet-latest claude-3-5-haiku-latest/ ] },
 		{ id => 'google',     label => 'Google (Gemini)',       keys => [ [ 'google_key', 'API key' ] ],
-			models => [ qw/gemini-2.5-pro gemini-2.5-flash gemini-2.0-flash veo-3.0-generate-preview veo-3.1-generate-preview/ ] },
+			models => [ qw/gemini-2.5-pro gemini-2.5-flash gemini-2.0-flash gemini-2.5-flash-image gemini-2.5-flash-image-preview veo-3.0-generate-preview veo-3.1-generate-preview/ ] },
 		{ id => 'xai',        label => 'xAI (Grok)',            keys => [ [ 'xai_key', 'API key' ] ],
 			models => [ qw/grok-3 grok-3-mini grok-2-1212/ ] },
 		{ id => 'deepseek',   label => 'DeepSeek',              keys => [ [ 'deepseek_key', 'API key' ] ],
@@ -884,7 +884,11 @@ sub ai_provider_registered {
 sub ai_model_caps_by_name {
 	my ($name) = @_;
 	my $n = lc($name || '');
-	return ('image') if $n =~ /(dall-e|gpt-image|stable-?diffusion|sdxl|sd3|flux|imagen|playground-v2|kandinsky|dreamshaper|lucid|phoenix|text-to-image|text2image)/;
+	# Edit-capable names are recognised before the plain image family so a
+	# model that takes a picture in is not swallowed by the text-to-image regex.
+	return ('image','image-edit') if $n =~ /(gpt-image|gemini-[0-9.]+-(?:flash|pro)-image|nano-banana|image-edit|image_edit)/i;
+	return ('image-edit') if $n =~ /(img2img|image-to-image|inpaint|kontext|qwen-image-edit)/i;
+	return ('image') if $n =~ /(dall-e|stable-?diffusion|sdxl|sd3|flux|imagen|playground-v2|kandinsky|dreamshaper|lucid|phoenix|text-to-image|text2image)/;
 	return ('video-gen') if $n =~ /(veo|runway|sora|video-?gen|text-?to-?video|image-?to-?video|stable-?video|kling|luma|mochi|pika|wan-?video|haiper|flux-?video)/;
 	return ('audio-gen') if $n =~ /(musicgen|audio-?gen|music-?gen|audio-?lm|suno|riffusion|stable-?audio|bark|elevenlabs|melod|melotts|aura-|\btts\b|speech-?synth)/;
 	return ('audio') if $n =~ /(whisper|asr|transcri|speech-to-text|\bstt\b|deepgram|nova-?2|parakeet)/;
@@ -897,7 +901,8 @@ sub ai_model_caps_by_name {
 sub ai_model_caps_by_task {
 	my ($task) = @_;
 	my $t = lc($task || '');
-	return ('image') if $t =~ /text-to-image|image generation|image-to-image|inpaint|image editing/;
+	return ('image-edit') if $t =~ /image-to-image|img2img|inpaint|image editing|image edit/;
+	return ('image') if $t =~ /text-to-image|image generation/;
 	return ('video-gen') if $t =~ /text-to-video|video generation|image-to-video/;
 	return ('audio-gen') if $t =~ /audio generation|text-to-audio|music/;
 	return ('vision') if $t =~ /image-to-text|visual question|image classification|object detection|vision/;
@@ -927,7 +932,13 @@ sub ai_model_caps {
 		$task = '' if ref $task;
 	}
 	if ($provider eq 'cloudflare' && $task) {
-		return &ai_model_caps_by_task($task);
+		my @caps = &ai_model_caps_by_task($task);
+		# An edit-capable model is offered to the Image-editing role even when
+		# Cloudflare files it under a generation task, so its name still adds it.
+		push @caps, 'image-edit'
+			if $name =~ qr/img2img|image-to-image|inpaint|kontext|image-edit/i
+			&& !grep { $_ eq 'image-edit' } @caps;
+		return @caps;
 	}
 	my $family = (ref $meta eq 'HASH' && ref $meta->{'details'} eq 'HASH') ? ($meta->{'details'}->{'family'} || '') : '';
 	return &ai_model_caps_by_name($family ? ($name . ' ' . $family) : $name);

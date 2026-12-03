@@ -756,6 +756,163 @@ sub ai_text_to_image {
 	return (undef, undef, 'the model answered without an image');
 }
 
+# Image to image: the chosen editing model is handed a picture and a request and
+# answers with the edited picture. OpenAI's gpt-image models take a multipart
+# edit at /images/edits, Google's image models take an inline_data turn at
+# generateContent, Cloudflare's @cf models run at run/{model}, and every other
+# model goes through the chat layer and its image parts. Returns
+# ($bytes, $mime, $error), the same shape as ai_text_to_image.
+sub ai_image_edit {
+	my ($data) = @_;
+	$data ||= {};
+	my $prompt = $data->{'prompt'} || '';
+	return (undef, undef, 'no prompt') unless length $prompt;
+	$prompt .= ' Keep the composition and every part of the picture the request does not mention unchanged.';
+	my $image = defined $data->{'image'} ? $data->{'image'} : '';
+	my $mime = $data->{'mime'} || 'image/png';
+	if ($image =~ /^data:([^;,]+)?;base64,(.*)$/s) {
+		my ($dm, $payload) = ($1, $2);
+		$mime = $dm if defined $dm && length $dm;
+		$image = $payload;
+	}
+	$image =~ s/\s+//g;
+	return (undef, undef, 'no image') unless length $image;
+	my $model = $data->{'model'} || &subs::setting_grabber({ app => 'mail', setting => 'image_edit_assistant' });
+	return (undef, undef, 'no image editing model is set (Configure, Plat, Image editing)') unless $model;
+	my @key_settings = &subs::ai_key_settings();
+	my $settings = eval { &subs::settings_grabber({ app => 'mail', settings => [ 'cloudflare_account', 'cloudflare_token', @key_settings ] }) } || {};
+	my $secret = sub {
+		my $v = shift;
+		return '' unless defined $v && length $v;
+		my $d = eval { &subs::note_decrypter(&subs::suds_grabber(), $v) };
+		return ($d && length $d) ? $d : $v;
+	};
+	my $ua = Mojo::UserAgent->new(connect_timeout => 10, inactivity_timeout => 300, request_timeout => 600);
+	my $provider = &subs::ai_model_provider($model);
+	my ($real) = $model =~ /^[a-z_]+:(.+)$/ ? ($1) : ($model);
+
+	# OpenAI's edit endpoint takes the picture as a multipart file, never base64.
+	if ($provider eq 'openai' && $real =~ /gpt-image/i) {
+		my $key = $secret->($settings->{'openai_key'});
+		return (undef, undef, 'no OpenAI key is set (Configure, Plat, Provider access)') unless length $key;
+		my $w = ($data->{'width'} || 0) + 0;
+		my $h = ($data->{'height'} || 0) + 0;
+		my $aspect = ($w > 0 && $h > 0) ? $w / $h : 1;
+		my $size = $aspect > 1.15 ? '1536x1024' : $aspect < 0.87 ? '1024x1536' : '1024x1024';
+		my $image_bytes = MIME::Base64::decode_base64($image);
+		return (undef, undef, 'no image') unless defined $image_bytes && length $image_bytes;
+		my $tx = $ua->post('https://api.openai.com/v1/images/edits' => {
+			'Authorization' => 'Bearer ' . $key,
+		} => form => {
+			model          => $real,
+			prompt         => $prompt,
+			image          => { content => $image_bytes, filename => 'image.png', 'Content-Type' => $mime },
+			size           => $size,
+			n              => 1,
+			input_fidelity => 'high',
+		});
+		return (undef, undef, 'could not reach OpenAI: ' . $tx->error->{'message'}) if $tx->error;
+		my $res = $tx->res;
+		return (undef, undef, 'the image model answered ' . $res->code . ': ' . substr(($res->body || ''), 0, 200))
+			unless $res->is_success;
+		my $body = eval { $res->json } || {};
+		my $item = (ref $body->{'data'} eq 'ARRAY') ? $body->{'data'}->[0] : undef;
+		if (ref $item eq 'HASH' && defined $item->{'b64_json'} && length $item->{'b64_json'}) {
+			my $out = MIME::Base64::decode_base64($item->{'b64_json'});
+			return ($out, 'image/png', undef) if defined $out && length $out;
+		}
+		if (ref $item eq 'HASH' && $item->{'url'} && $ai_media_url_ok->($item->{'url'})) {
+			my $old_redirects = $ua->max_redirects;
+			$ua->max_redirects(0);
+			my $fetch = $ua->get($item->{'url'});
+			$ua->max_redirects($old_redirects);
+			my $bytes = $fetch->res ? $fetch->res->body : undef;
+			my $type = $fetch->res ? $fetch->res->headers->content_type : undef;
+			return ($bytes, $type || 'image/png', undef) if defined $bytes && length $bytes;
+		}
+		return (undef, undef, 'the model answered without an image');
+	}
+
+	# Gemini's image models answer a generateContent turn with inline_data.
+	if ($provider eq 'google' && $real =~ /image/i) {
+		my $key = $secret->($settings->{'google_key'});
+		return (undef, undef, 'no Google key is set (Configure, Plat, Provider access)') unless length $key;
+		my $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . $real . ':generateContent?key=' . url_escape($key);
+		my $payload = {
+			contents => [ { role => 'user', parts => [ { text => $prompt }, { inline_data => { mime_type => $mime, data => $image } } ] } ],
+			generationConfig => { responseModalities => [ 'TEXT', 'IMAGE' ] },
+		};
+		my $tx = $ua->post($url => { 'Content-Type' => 'application/json' } => json => $payload);
+		return (undef, undef, 'could not reach Google: ' . $tx->error->{'message'}) if $tx->error;
+		my $res = $tx->res;
+		return (undef, undef, 'the image model answered ' . $res->code . ': ' . substr(($res->body || ''), 0, 200))
+			unless $res->is_success;
+		my $body = eval { $res->json } || {};
+		my $parts = $body->{'candidates'}->[0]->{'content'}->{'parts'};
+		foreach my $part ( @{ ref $parts eq 'ARRAY' ? $parts : [] } ) {
+			my $inline = $part->{'inline_data'} || $part->{'inlineData'};
+			next unless ref $inline eq 'HASH' && defined $inline->{'data'};
+			my $out = MIME::Base64::decode_base64($inline->{'data'});
+			return ($out, $inline->{'mime_type'} || $inline->{'mimeType'} || 'image/png', undef)
+				if defined $out && length $out;
+		}
+		return (undef, undef, 'the model answered without an image');
+	}
+
+	# Cloudflare's run/{model} takes prompt, image and strength. Its img2img input
+	# shape is model-specific (the image is base64 for some, an array for others),
+	# so it is passed in the common shape and a provider's refusal is reported
+	# rather than guessed at.
+	if ($provider eq 'cloudflare') {
+		my $account = $settings->{'cloudflare_account'};
+		my $token = $secret->($settings->{'cloudflare_token'});
+		return (undef, undef, 'no Cloudflare account is set (Configure, Plat, Provider access)') unless $account;
+		return (undef, undef, 'no Cloudflare token is set (Configure, Plat, Provider access)') unless length $token;
+		my $strength = defined $data->{'strength'} ? $data->{'strength'} : 0.5;
+		$strength = 0.05 if $strength < 0.05;
+		$strength = 0.95 if $strength > 0.95;
+		my $url = 'https://api.cloudflare.com/client/v4/accounts/' . $account . '/ai/run/' . $model;
+		my $tx = $ua->post($url => {
+			'Authorization' => 'Bearer ' . $token,
+			'Content-Type'  => 'application/json',
+		} => json => { prompt => $prompt, image => $image, strength => $strength });
+		return (undef, undef, 'could not reach Cloudflare: ' . $tx->error->{'message'}) if $tx->error;
+		my $res = $tx->res;
+		return (undef, undef, 'the image model answered ' . $res->code . ': ' . substr(($res->body || ''), 0, 200))
+			unless $res->is_success;
+		my $binary = $res->body;
+		return (undef, undef, 'the image model returned nothing') unless defined $binary && length $binary;
+		return ($binary, 'image/png', undef);
+	}
+
+	# Any other model: whatever the chat layer hands back as an image part.
+	my ($parts, $err) = &subs::ai_chat_parts(
+		$model,
+		[ { role => 'user', content => $prompt, images => [ { data => $image, mime => $mime } ] } ],
+		undef,
+		'image_edit_assistant',
+	);
+	return (undef, undef, $err || 'the model returned nothing readable') if $err;
+	foreach my $part ( @{$parts || []} ) {
+		next unless ($part->{'type'} || '') eq 'image';
+		if ($part->{'data'}) {
+			my $out = MIME::Base64::decode_base64($part->{'data'});
+			return ($out, $part->{'mime'} || 'image/png', undef) if $out && length $out;
+		}
+		elsif ($part->{'url'}) {
+			next unless $ai_media_url_ok->($part->{'url'});
+			my $old_redirects = $ua->max_redirects;
+			$ua->max_redirects(0);
+			my $fetch = $ua->get($part->{'url'});
+			$ua->max_redirects($old_redirects);
+			my $bytes = $fetch->res ? $fetch->res->body : undef;
+			my $type = $fetch->res ? $fetch->res->headers->content_type : undef;
+			return ($bytes, $type || 'image/png', undef) if $bytes && length $bytes;
+		}
+	}
+	return (undef, undef, 'the model answered without an image');
+}
+
 # The audio/video twin of ai_text_to_image's generic path: the chosen generation
 # model is asked for the media and the first part of the right kind it returns is
 # the answer. Pen uses this so a described audio/video prompt is filed by the

@@ -127,7 +127,8 @@ our %live_token = (
 	models => sub {
 		my @roles = qw/help_assistant eval_assistant visual_assistant
 			text_to_image_assistant text_to_audio_assistant
-			text_to_video_assistant coding_assistant transcription_assistant/;
+			text_to_video_assistant coding_assistant transcription_assistant
+			image_edit_assistant/;
 		my $n = eval {
 			my $s = &subs::settings_grabber({ app => 'mail', settings => [ @roles ] }) || {};
 			scalar grep { defined $s->{$_} && $s->{$_} =~ /\S/ } @roles;

@@ -7,6 +7,7 @@
 		[ 'eval_assistant',          'Evaluation',           'chat' ],
 		[ 'visual_assistant',        'Vision (reads images)', 'vision' ],
 		[ 'text_to_image_assistant', 'Image generation',     'image' ],
+		[ 'image_edit_assistant',    'Image editing',        'image-edit' ],
 		[ 'text_to_audio_assistant', 'Audio generation',     'audio-gen' ],
 		[ 'text_to_video_assistant', 'Video generation',     'video-gen' ],
 		[ 'chatbot_model',           'Pen chat (default)',   'chat' ],
@@ -109,7 +110,7 @@
 
 	<details class="cfg-acc" data-acc="plat-ai" open>
 		<summary><%= &subs::lang('configure.agent_models') %></summary>
-	<p class="cfg-note">Which model each assistant uses. Each list offers only models that fit the role, and marks whether a model is free or paid. The language agents — the Help guide, Evaluation, Vision, the Pen and Coding — each carry a Thinking choice beside their model: none lets it answer as it always has, and low/high/max ask it to reason longer first; a model that ignores the hint simply answers as before. Image generation has no such knob.</p>
+	<p class="cfg-note">Which model each assistant uses. Each list offers only models that fit the role, and marks whether a model is free or paid. The language agents — the Help guide, Evaluation, Vision, the Pen and Coding — each carry a Thinking choice beside their model: none lets it answer as it always has, and low/high/max ask it to reason longer first; a model that ignores the hint simply answers as before. Image generation and image editing have no such knob.</p>
 	<% if (@down) { %>
 		<p class="cfg-note">Out of credit just now, so their paid models are hidden:
 			<% foreach my $b ( @down ) { %><span style="white-space:nowrap;"><b><%= $b %></b> <button class="ai_avail_clear" bucket="<%= $b %>" style="font-size:11px;">Clear</button></span> <% } %>
@@ -141,6 +142,7 @@
 				: $cap eq 'video-gen' ? 'Generate a short test video; this can take a while'
 				: $cap eq 'audio'     ? 'Check the transcription model can answer'
 				: $cap eq 'vision'    ? 'Send a small test image and show what the model saw'
+				: $cap eq 'image-edit' ? 'Edit a tiny test image'
 				:                       'Run the intelligence test on this model and show its score';
 			my $qualify = $cap eq 'chat' ? $qualify_of->($setting, $current) : undef;
 			my $thinks = ($thinking_cap && $current && $thinks_of->($current)) ? 1 : 0;
