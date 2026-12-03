@@ -336,7 +336,7 @@ like($help_js, qr/var alarm = \(r && r\.alarm\)/,
 	'and takes the alarm object the server returned');
 like($help_js, qr/if \(!alarm\)/,
 	'the reminder falls back only when the server returns no alarm');
-like($help_js, qr/jawnos_help_last_alarm = alarm;/,
+like($help_js, qr/helpStagedAlarmSet\(panel, alarm\);/,
 	'and holds the same object for the promote');
 unlike($help_js, qr/var same_day = !!\(r && r\.same_day\)/,
 	'the screen no longer reads a same-day verdict');

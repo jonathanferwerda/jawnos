@@ -613,9 +613,19 @@ function assistantOpen() { return assistantOpenPanel(assistantPanel()); }
 // Open a fresh Guide associate scoped to one app: its conversation is kept under
 // the app's own name (app_<name>), so the thread comes back next time the ? is
 // pressed in that window, and each turn expires on the app's warranty.
+// The app name is encoded in the conversation, so assistantTopicFor can restore
+// the topic on a reopen from the agents list.
 function assistantAppOpen(app, question) {
 	var name = 'app_' + (app || 'window');
 	return assistantOpenConversation(name, (app || 'Window'), question);
+}
+
+// The app a conversation is scoped to when it was opened for one (app_<name>).
+// The topic belongs to the thread, not the focused window: a restored app
+// associate picks its topic back up from its own conversation name.
+function assistantTopicFor(name) {
+	name = String(name || '');
+	return /^app_/.test(name) ? name.slice(4) : '';
 }
 
 // Open an associate with a question already asked. Used when a schedule needs
@@ -624,6 +634,16 @@ function assistantAppOpen(app, question) {
 function assistantAskFresh(app, question) {
 	if (typeof assistantAppOpen !== 'function') { return null; }
 	return assistantAppOpen(app, question);
+}
+
+// The window this associate is about: the app it was opened for, or the page it
+// is attached to. A scoped panel reports its own window rather than whatever is
+// in front, so two associates cannot share one focused-window context.
+function assistantContext(panel) {
+	var app = panel.data('page_app') || assistantTopicFor(assistantConversation(panel)) || panel.data('topic') || '';
+	if (app && typeof helpSourceFrom === 'function') { return helpSourceFrom(app) || { app: app }; }
+	if (app) { return { app: app }; }
+	return (typeof helpContextNow === 'function') ? helpContextNow() : {};
 }
 
 function assistantModel(panel) {
@@ -654,7 +674,9 @@ function assistantAsk(panel) {
 	}
 	input.val('');
 	assistantButtonLabel(panel);
-	panel.data('topic', '');
+	// an associate scoped to an app keeps that app's topic for every turn; a plain
+	// associate drops a topic it picked up from a drop on the next question
+	if (!assistantTopicFor(assistantConversation(panel))) { panel.data('topic', ''); }
 	assistantOpenPanel(panel);
 	assistantChatAdd(panel, 'user', q);
 	assistantRemember(panel, 'user', q);
@@ -693,11 +715,12 @@ function assistantGuideStep(panel, n) {
 		assistantChatAdd(panel, 'guide', 'I did not finish that in a few steps — try naming the app, or ask me about it.');
 		return;
 	}
-	var ctx = (typeof helpContextNow === 'function') ? helpContextNow() : {};
+	var ctx = assistantContext(panel);
 	var data = {
 		transcript: JSON.stringify(assistantThread(panel)),
 		context: JSON.stringify(ctx),
 		topic: panel.data('topic') || '',
+		conversation: assistantConversation(panel),
 		model: assistantModel(panel)
 	};
 	// page mode: hand the guide the visible form it was attached to, so it can
@@ -738,8 +761,7 @@ function assistantGuideStep(panel, n) {
 			assistantChatAdd(panel, 'step', (typeof helpActionLabel === 'function') ? helpActionLabel(a) : 'Working…');
 			assistantRemember(panel, 'assistant', JSON.stringify(a));
 			if (typeof helpDoAction !== 'function') { assistantChatAdd(panel, 'step', 'The guide is not available.'); return; }
-			jawnos_page_agent_panel = panel;
-		helpDoAction(a, function (obs, friendly) {
+			helpDoAction(a, function (obs, friendly) {
 				assistantRemember(panel, 'tool', obs);
 				if (friendly) {
 					assistantRemember(panel, 'assistant', friendly);
@@ -749,7 +771,7 @@ function assistantGuideStep(panel, n) {
 					return;
 				}
 				assistantGuideStep(panel, n + 1);
-			}, r && r.turn);
+			}, r && r.turn, panel);
 		},
 		error: function () { assistantChatAdd(panel, 'step', 'The guide could not be reached.'); }
 	});

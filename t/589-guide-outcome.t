@@ -254,7 +254,7 @@ is($no_outcome->{'rendered'}->{'ok'}, 0, 'an empty outcome is refused by the rou
 # ------------------------------------------------------------ the browser wiring
 {
 	my $js = read_file(root() . '/public/js/manager/help.js');
-	like($js, qr/function helpDoAction\(a, cb, turn\)/, 'helpDoAction accepts the turn');
+	like($js, qr/function helpDoAction\(a, cb, turn, panel\)/, 'helpDoAction takes the turn and the page panel');
 	like($js, qr/function helpTurnOutcome\(turn, payload\)/, 'the outcome helper takes the turn');
 	like($js, qr{\$\.post\('/manager/help/outcome'}, 'the helper posts the outcome route');
 	like($js, qr{/manager/help/verb', \{ action: JSON\.stringify\(a\), turn: turn, app: a\.app \|\| ''}, 'the verb fallback sends the turn and app');
@@ -265,9 +265,9 @@ is($no_outcome->{'rendered'}->{'ok'}, 0, 'an empty outcome is refused by the rou
 	like($js, qr/helpTurnOutcome\(turn, \{ ok: 1, outcome: 'undone' \}\)/, 'undo reports the undone outcome');
 	like($js, qr/helpTurnOutcome\(turn, \{ ok: 1, result_uuid: drop, outcome: 'discarded' \}\)/, 'discard reports the discarded outcome');
 	my $part = read_file(root() . '/public/js/manager/help/02_converse_coding_wiring.js');
-	like($part, qr/\}, r && r\.turn\);/, 'the browser passes the turn to the executor');
+	like($part, qr/\}, r && r\.turn, null\);/, 'the browser passes the turn and names no page panel');
 	my $manager = read_file(root() . '/public/js/manager/manager.js');
-	like($manager, qr/\}, r && r\.turn\);/, 'the assistant chat passes the turn to helpDoAction');
+	like($manager, qr/\}, r && r\.turn, panel\);/, 'the assistant chat passes the turn and its own panel to helpDoAction');
 	my $controller = read_file(root() . '/lib/JawnOS/Controller/manager_help.pm');
 	like($controller, qr/my %GUIDE_READ_VERB = map \{ \$_ => 1 \} qw\(/, 'the read verbs live in one place');
 	like($controller, qr/my %GUIDE_WRITE_VERB = map \{ \$_ => 1 \} qw\(/, 'the write verbs live beside them');

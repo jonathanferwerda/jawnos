@@ -305,6 +305,7 @@ function assistantSpawn(source, reopened) {
 	var clone = source.clone();
 	clone.attr('id', '').attr('conversation', name).attr('spawned', '1');
 	clone.data('thread', []).data('greeted', 0).data('title', '');
+	clone.removeData('topic');
 	clone.removeData('page_app');
 	clone.removeData('page_window');
 	clone.removeData('page_on');
@@ -332,9 +333,11 @@ function assistantSpawn(source, reopened) {
 // Re-open a conversation from the agents list (or start its panel if none is
 // open): the remembered turns are fetched and replayed into the log.
 function assistantOpenConversation(name, title, question) {
+	var topic = (typeof assistantTopicFor === 'function') ? assistantTopicFor(name) : '';
 	var existing = $('.assistant_view[conversation="' + name + '"]');
 	if (existing.length) {
 		var open = assistantOpenPanel(existing.first());
+		if (topic) { open.data('topic', topic); }
 		if (question) {
 			open.find('.assistant_question').val(question);
 			if (typeof assistantAsk === 'function') { assistantAsk(open); }
@@ -344,6 +347,7 @@ function assistantOpenConversation(name, title, question) {
 	var panel = assistantSpawn($('.assistant_view').first(), 1);
 	if (!panel.length) { return panel; }
 	panel.attr('conversation', name).data('title', title || '').data('greeted', 1);
+	panel.data('topic', topic);
 	panel.find('.assistant_chat_log').empty();
 	panel.data('thread', []);
 	assistantTitleShow(panel);

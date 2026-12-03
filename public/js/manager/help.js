@@ -387,11 +387,32 @@ function helpTurnOutcome(turn, payload) {
 	});
 }
 
+// The proposal a "yes" will save. It lives with the surface that staged it: an
+// associate keeps its own pointer on its panel, while the Help window keeps the
+// shared one, so one associate's stage never becomes another's save.
+function helpStagedPanel(panel) { return (panel && panel.data) ? panel : null; }
+function helpStagedGet(panel) {
+	var p = helpStagedPanel(panel);
+	return p ? (p.data('staged') || null) : jawnos_help_last_staged;
+}
+function helpStagedSet(panel, uuid) {
+	var p = helpStagedPanel(panel);
+	if (p) { p.data('staged', uuid || null); } else { jawnos_help_last_staged = uuid || null; }
+}
+function helpStagedAlarmGet(panel) {
+	var p = helpStagedPanel(panel);
+	return p ? (p.data('staged_alarm') || null) : jawnos_help_last_alarm;
+}
+function helpStagedAlarmSet(panel, alarm) {
+	var p = helpStagedPanel(panel);
+	if (p) { p.data('staged_alarm', alarm || null); } else { jawnos_help_last_alarm = alarm || null; }
+}
+
 // A reminder's standalone Clock alarm carries the moment it is for, so it is set
 // for a later day as well. The server makes the house-zone decision when it
 // stages the appointment and hands back the dated alarm, which the screen posts
 // as it is rather than recomputing anything from the browser clock.
-function helpDoAction(a, cb, turn) {
+function helpDoAction(a, cb, turn, panel) {
 	a = a || {};
 	if (a.action === 'open_app') {
 		var open = function () {
@@ -494,7 +515,7 @@ function helpDoAction(a, cb, turn) {
 				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged it but could not save it.'); });
 				return;
 			}
-			jawnos_help_last_staged = r.staged;
+			helpStagedSet(panel, r.staged);
 			cb('Staged a "' + who + '" appointment' + when_text + '. It is NOT saved yet.',
 				'I have staged it - say yes and I will save it.');
 		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that.'); });
@@ -535,8 +556,8 @@ function helpDoAction(a, cb, turn) {
 				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged it but could not save it.'); });
 				return;
 			}
-			jawnos_help_last_staged = r.staged;
-			jawnos_help_last_alarm = alarm;
+			helpStagedSet(panel, r.staged);
+			helpStagedAlarmSet(panel, alarm);
 			cb(alarm
 				? ('Staged a reminder to "' + text + '" for ' + at.toLocaleString() + '. It is NOT saved yet.')
 				: ('Staged a reminder to "' + text + '" for ' + at.toLocaleString() + '. The appointment will remind you then. It is NOT saved yet.'),
@@ -545,12 +566,12 @@ function helpDoAction(a, cb, turn) {
 		return;
 	}
 	if (a.action === 'promote') {
-		if (!jawnos_help_last_staged) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('There is nothing staged to save.'); return; }
-		var id = jawnos_help_last_staged;
-		var alarm = jawnos_help_last_alarm;
-		jawnos_help_last_alarm = null;
+		if (!helpStagedGet(panel)) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('There is nothing staged to save.'); return; }
+		var id = helpStagedGet(panel);
+		var alarm = helpStagedAlarmGet(panel);
+		helpStagedAlarmSet(panel, null);
 		$.post('/manager/help/promote', { uuid: id }, function (r) {
-			jawnos_help_last_staged = null;
+			helpStagedSet(panel, null);
 			if (r && r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not save that: ' + r.error); return; }
 			helpTurnOutcome(turn, { ok: 1, app: a.app, result_uuid: (r.uuid || id), outcome: 'confirmed' });
 			if (r && r.kind === 'update') {
@@ -563,11 +584,11 @@ function helpDoAction(a, cb, turn) {
 		return;
 	}
 	if (a.action === 'discard') {
-		if (!jawnos_help_last_staged) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('There is nothing staged to drop.'); return; }
-		var drop = jawnos_help_last_staged;
+		if (!helpStagedGet(panel)) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('There is nothing staged to drop.'); return; }
+		var drop = helpStagedGet(panel);
 		$.post('/manager/help/discard', { uuid: drop }, function () {
-			jawnos_help_last_staged = null;
-			jawnos_help_last_alarm = null;
+			helpStagedSet(panel, null);
+			helpStagedAlarmSet(panel, null);
 			helpTurnOutcome(turn, { ok: 1, result_uuid: drop, outcome: 'discarded' });
 			cb('Dropped the staged appointment.', 'Done - I threw it away.');
 		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not drop that.'); });
@@ -601,7 +622,7 @@ function helpDoAction(a, cb, turn) {
 				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged the change but could not save it.'); });
 				return;
 			}
-			jawnos_help_last_staged = r.staged;
+			helpStagedSet(panel, r.staged);
 			cb('I will ' + what + '. It is NOT changed yet.', 'I have staged it - say yes and I will change it.');
 		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not change that.'); });
 		return;
@@ -638,7 +659,7 @@ function helpDoAction(a, cb, turn) {
 				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged the delete but could not carry it out.'); });
 				return;
 			}
-			jawnos_help_last_staged = r.staged;
+			helpStagedSet(panel, r.staged);
 			cb('I will ' + what + '. It is NOT deleted yet.', 'I have staged it - say yes and I will delete it.');
 		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not do that.'); });
 		return;
@@ -828,7 +849,7 @@ function helpDoAction(a, cb, turn) {
 		pageAgentDo(a, function (obs, friendly) {
 			helpTurnOutcome(turn, { ok: 1, app: a.app, outcome: 'ran' });
 			cb(obs, friendly);
-		});
+		}, panel);
 		return;
 	}
 	if (a.action === 'remote') {

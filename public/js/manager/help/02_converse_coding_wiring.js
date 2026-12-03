@@ -268,7 +268,9 @@ function helpAgentStep(n) {
 			}
 			helpChatAdd('step', helpActionLabel(a));
 			jawnos_help_chat.push({ role: 'assistant', content: JSON.stringify(a) });
-			if (typeof jawnos_page_agent_panel !== 'undefined') { jawnos_page_agent_panel = null; }
+			// the Help window is not attached to a page, so its page actions act on
+			// the window in front; null says that explicitly rather than leaving a
+			// global to name whichever associate ran last
 			helpDoAction(a, function (obs, friendly) {
 				jawnos_help_chat.push({ role: 'tool', content: obs });
 				if (friendly) {
@@ -277,7 +279,7 @@ function helpAgentStep(n) {
 					return;
 				}
 				helpAgentStep(n + 1);
-			}, r && r.turn);
+			}, r && r.turn, null);
 		},
 		error: function () { helpChatAdd('step', 'The guide could not be reached.'); }
 	});

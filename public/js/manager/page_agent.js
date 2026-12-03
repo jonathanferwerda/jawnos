@@ -339,9 +339,11 @@ function pageAgentFindButton(root, name) {
 // Execute one page action and report back through cb(observation, friendly).
 // friendly is left out so the guide gets the observation and chooses its next
 // step: it can read, then fill, then press Save, in that order.
-function pageAgentDo(a, cb) {
+// The caller names the panel its turn belongs to; only an old caller that passes
+// nothing falls back to the last panel that ran a turn.
+function pageAgentDo(a, cb, panelArg) {
 	a = a || {};
-	var panel = jawnos_page_agent_panel;
+	var panel = (typeof panelArg === 'undefined') ? jawnos_page_agent_panel : panelArg;
 	var root = pageAgentRoot(panel);
 	var op = String(a.do || a.operation || 'read').toLowerCase();
 	if (op === 'describe' || op === 'list') {
