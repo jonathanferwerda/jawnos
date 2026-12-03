@@ -91,7 +91,15 @@ sub action_43099 {
 	my $chip_id = $c->param('chip_id');
 	my $name = &subs::format_name($c->param('name'));
 	my $res = &now_me({ c => $c, timestamp => $timestamp, edt => $edt, ip => $ip, name => $name, chip_id => $chip_id, browser_tab_id => $c->param('browser_tab_id'), force_home => 1 });
-	$c->render('text' => $res);
+	# The voice bridge reads only a JSON answer, and the panel's own Now Me
+	# ignores the body, so keep the status string as the result and answer JSON.
+	my $result = ref $res ? (eval { $res->body } // '') : (defined $res ? "$res" : '');
+	$result = '' unless defined $result;
+	$c->render(json => {
+		ok => ($result ne '' && $result ne '{}'
+			&& $result ne 'device not listed' && $result ne 'hosted elsewhere') ? 1 : 0,
+		result => $result,
+	});
 }
 
 # POST /manager/embedded/bt_now_me
@@ -126,8 +134,56 @@ sub action_43287 {
 	my $timestamp = $c->param('timestamp') || &subs::rightNow();
 	my $edt = $c->param('edt');
 	my $chip_id = $c->param('chip_id');
+	my $name = &subs::format_name($c->param('name') || '');
+	my $cached;
+	# The panel sends the type and chip it is showing; a spoken request names
+	# the device instead. Resolve that name (or a missing type) through the
+	# levels snapshot the panel already keeps, and keep its reading as the
+	# fallback for a device that is off its network and cannot answer here.
+	if ($name ne '' || !$chip_id || !$edt) {
+		my $snap = eval { &subs::levels_snapshot() } || {};
+		my $devices = ref $snap->{'devices'} eq 'ARRAY' ? $snap->{'devices'} : [];
+		my $want = lc $name;
+		foreach my $d ( @{$devices} ) {
+			next unless ref $d eq 'HASH';
+			next if $chip_id && ($d->{'chip_id'} || '') ne $chip_id;
+			next if $edt && ($d->{'purpose'} || '') ne $edt;
+			if ($want ne '') {
+				my $n = lc(&subs::format_name($d->{'name'} || ''));
+				my $m = lc($d->{'model'} || '');
+				next unless $n eq $want || $m eq $want
+					|| ($n ne '' && index($n, $want) >= 0)
+					|| ($want ne '' && index($want, $n) >= 0);
+			}
+			$cached = $d;
+			$chip_id = $d->{'chip_id'} || $chip_id;
+			$edt = $d->{'purpose'} || $edt;
+			last;
+		}
+	}
 	my $embedded = &subs::embedded_device($timestamp,$edt,$chip_id);
 	my $query = &embedded_device_query($embedded);
+	unless (ref $query eq 'HASH' && scalar keys %{$query}) {
+		$query = {
+			chip_id => $cached->{'chip_id'},
+			name => $cached->{'name'},
+			purpose => $cached->{'purpose'},
+			battery => $cached->{'battery'},
+			battery_mv => $cached->{'battery_mv'},
+			battery_status => $cached->{'status'},
+			online => $cached->{'online'},
+			link => $cached->{'link'},
+		} if $cached;
+	}
+	if ($cached && ref $query eq 'HASH') {
+		# An older board may answer its query without a pack reading; keep the
+		# house's last one rather than saying it has no battery.
+		$query->{'battery'} = $cached->{'battery'}
+			if !defined $query->{'battery'} && defined $cached->{'battery'};
+		$query->{'battery_status'} //= $cached->{'status'};
+		$query->{'name'} //= $cached->{'name'};
+	}
+	$query ||= {};
 	my $od = &subs::setting_grabber({ app => $edt, setting => 'operator_door', subsetting => $chip_id } );
 	my $op_d = eval { return decode_json $od } || {};
 	my $html = $c->render_to_string(
@@ -332,7 +388,7 @@ sub action_43561 {
 		});
 	}
 	else {
-		$c->render(text => 'no');
+		$c->render(json => { success => 0, result => 'no firmware for this device' });
 	}
 
 

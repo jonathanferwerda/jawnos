@@ -1,9 +1,10 @@
 # tests-for: perl/gb/03_engines_and_tools.pl perl/gb/11_voice_actions_system.pl lib/JawnOS/Routes.pm perl/help/topics_apps.pl perl/help/topics_configure.pl perl/help/topics_features.pl perl/help/topics_mail.pl perl/help/topics_people.pl perl/help/topics_web.pl
 # covers:    The system/app actions voice was missing: power, notifications,
 #           packages, network, security, handbook, scan, studio, notes, search,
-#           IDE and the process monitor. Every entry names a route the server
-#           dispatches, a kind and method that agree, an app-scoped help topic,
-#           and a speech sub; the key reads and writes name the routes they do.
+#           IDE, the process monitor, the device fleet and the house volume.
+#           Every entry names a route the server dispatches, a kind and method
+#           that agree, an app-scoped help topic, and a speech sub; the key
+#           reads and writes name the routes they do.
 
 use strict;
 use warnings;
@@ -20,7 +21,7 @@ require './perl/gb/11_voice_actions_system.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read);
+my %mine_key = map { $_ => 1 } qw(power/status power/plan power/charge power/sleep notifications/list notifications/clear notifications/seen packages/outdated packages/upgrade packages/install network/status network/wifi_scan network/wifi_connect network/radio network/vpn security/lock handbook/journal handbook/plant scan/capture studio/transport notes/save search/web ide/save process_monitor/read embedded/battery embedded/ota embedded/now_me sound/volume sound/set_volume);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the system actions file declares entries');
 
@@ -98,6 +99,15 @@ entry_is('process_monitor/read', 'read', 'get', '/manager/process_monitor/data',
 entry_is('search/web',       'read',  'get',  '/manager/search/web',       'search web');
 entry_is('studio/transport', 'write', 'post', '/manager/studio/transport', 'studio transport');
 
+# Embedded: the device's battery, its firmware and its pairing.
+entry_is('embedded/battery', 'read',  'get',  '/manager/embedded/device_query', 'embedded battery');
+entry_is('embedded/ota',     'write', 'post', '/manager/embedded/ota_uploader', 'embedded OTA');
+entry_is('embedded/now_me',  'write', 'post', '/manager/embedded/now_me',       'embedded Now Me');
+
+# Sound: the house volume relay, read and set.
+entry_is('sound/volume',     'read',  'get',  '/manager/volume',     'sound volume');
+entry_is('sound/set_volume', 'write', 'post', '/manager/volume/set', 'sound set volume');
+
 # ------------------------------------------------------------ speech shapes
 my $power = $by{'power/status'};
 like($power->{'speech'}->({ battery => { present => 1, percentage => 82, status => 'discharging' } }),
@@ -132,5 +142,30 @@ like($by{'security/lock'}->{'speech'}->({ target => 'abc' }), qr/screen is locke
 like($by{'search/web'}->{'speech'}->({ engines => [
 	{ results => [ { title => 'First hit' }, { title => 'Second hit' } ] },
 ] }, { q => 'perl' }), qr/2 web results.*First hit/, 'search web counts and names a first hit');
+
+like($by{'embedded/battery'}->{'speech'}->({ query => {
+	name => 'the deck', battery => 72, battery_status => 'discharging',
+} }), qr/The deck is at 72 percent, discharging/, 'embedded battery reads the named device');
+like($by{'embedded/battery'}->{'speech'}->({ query => { name => 'the deck' } }),
+	qr/no battery reading/, 'embedded battery says when the device has no reading');
+
+like($by{'embedded/ota'}->{'speech'}->({ success => 1, version => '1.2.3' }),
+	qr/sent the firmware.*1\.2\.3/, 'embedded OTA names the version it sent');
+like($by{'embedded/ota'}->{'speech'}->({ success => 0, result => 'older image' }),
+	qr/could not send the firmware: older image/, 'embedded OTA reads a refusal');
+
+like($by{'embedded/now_me'}->{'speech'}->({ ok => 1, result => 'pushed over bluetooth' }),
+	qr/pairing over Bluetooth/, 'Now Me names the Bluetooth push');
+like($by{'embedded/now_me'}->{'speech'}->({ ok => 0, result => 'hosted elsewhere' }),
+	qr/paired to another machine/, 'Now Me says the device belongs elsewhere');
+
+like($by{'sound/volume'}->{'speech'}->({ ok => 1, volume => 42 }),
+	qr/42 percent/, 'sound volume reads the level');
+like($by{'sound/volume'}->{'speech'}->({ ok => 0 }),
+	qr/no mixer/, 'sound volume says a machine without a mixer has none');
+like($by{'sound/set_volume'}->{'speech'}->({ ok => 1, volume => 55 }, { target => 'all' }),
+	qr/house volume is now 55 percent/, 'set volume reads the new house level');
+like($by{'sound/set_volume'}->{'speech'}->({ ok => 0 }, { target => 'self' }),
+	qr/could not change the volume on this machine/, 'set volume says when it could not move this machine');
 
 done_testing();

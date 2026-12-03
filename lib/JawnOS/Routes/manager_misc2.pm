@@ -68,6 +68,10 @@ sub routes {
 	# room and one-use pass. It sits outside /manager because the customer has no
 	# JawnOS session; the code is the credential and it is spent once.
 	[9305, 'get', '/invite/:code', 'action_9305'],
+	# The house volume relay's read and set, for the voice bridge: the same
+	# output level a watch or deck tap moves (see Domain::Pay2 volume_relay).
+	[45411, 'get', '/manager/volume', 'action_45411'],
+	[45412, 'post', '/manager/volume/set', 'action_45412'],
 	);
 }
 

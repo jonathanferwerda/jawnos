@@ -440,6 +440,111 @@ push @gb::app_actions, (
 		},
 	},
 
+	# ---- Embedded --------------------------------------------------------
+	{
+		app => 'embedded', do => 'battery', kind => 'read',
+		method => 'get', route => '/manager/embedded/device_query',
+		params => {
+			name => 'the device name, optional',
+			edt => 'watch, teletype or microcontroller, optional',
+			chip_id => 'the device chip, optional',
+		},
+		desc => 'read the battery of a watch, deck or board',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $q = (ref $d->{'query'} eq 'HASH') ? $d->{'query'} : {};
+			my $name = ($q->{'name'} // '') ne '' ? $q->{'name'}
+				: (($q->{'purpose'} // '') ne '' ? $q->{'purpose'} : 'That device');
+			unless (defined $q->{'battery'}) {
+				return ucfirst($name) . ' has no battery reading.';
+			}
+			my $say = $name . ' is at ' . int($q->{'battery'}) . ' percent';
+			my $status = lc($q->{'battery_status'} // '');
+			$say .= ', ' . $status if length $status;
+			return ucfirst($say) . '.';
+		},
+	},
+	{
+		app => 'embedded', do => 'ota', kind => 'write',
+		method => 'post', route => '/manager/embedded/ota_uploader',
+		params => {
+			edt => 'the device type',
+			chip_id => 'the device chip',
+			force => '1 to send an image the house would otherwise refuse',
+		},
+		required => { edt => 'the device type', chip_id => 'the device chip' },
+		confirm => 'I can send the stored firmware to that board. Confirm it and I will.',
+		desc => 'send the stored firmware image to a board',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			if ($d->{'success'}) {
+				my $v = $d->{'version'};
+				return 'I sent the firmware to the board'
+					. (defined $v && length $v ? ', version ' . $v : '') . '.';
+			}
+			my $why = ($d->{'result'} // '') ne '' ? $d->{'result'} : 'the board did not answer';
+			return 'I could not send the firmware: ' . $why . '.';
+		},
+	},
+	{
+		app => 'embedded', do => 'now_me', kind => 'write',
+		method => 'post', route => '/manager/embedded/now_me',
+		params => {
+			edt => 'the device type',
+			chip_id => 'the device chip',
+			name => 'the device name, optional',
+			ip => 'the device address, optional',
+			timestamp => 'the request time, optional',
+		},
+		required => { edt => 'the device type', chip_id => 'the device chip' },
+		confirm => 'I can pair that device with this machine. Confirm it and I will.',
+		desc => 'send a device its settings and pair it here',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $r = $d->{'result'} // '';
+			return 'That device is paired to another machine.' if $r eq 'hosted elsewhere';
+			return 'I could not find that device.' if $r eq 'device not listed';
+			return 'I sent the pairing over Bluetooth.' if $r eq 'pushed over bluetooth';
+			return 'I sent the device its settings.' if $d->{'ok'};
+			return 'I could not pair that device.';
+		},
+	},
+
+	# ---- Sound -----------------------------------------------------------
+	{
+		app => 'sound', do => 'volume', kind => 'read',
+		method => 'get', route => '/manager/volume',
+		params => {},
+		desc => 'read the house volume',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			return 'This machine has no mixer to read the volume from.' unless $d->{'ok'};
+			return 'The volume is at ' . int($d->{'volume'}) . ' percent.'
+				if defined $d->{'volume'};
+			return 'I could not read the volume.';
+		},
+	},
+	{
+		app => 'sound', do => 'set_volume', kind => 'write',
+		method => 'post', route => '/manager/volume/set',
+		params => {
+			volume => 'the level to set, 5 to 100 percent',
+			delta => 'how far to turn it, for example 10 or -10',
+			target => 'all for the whole house, or self for this machine',
+		},
+		confirm => 'I can set the house volume. Confirm it and I will.',
+		desc => 'set the house volume or turn it up or down',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $where = (($p->{'target'} // '') eq 'self') ? 'this machine' : 'the house';
+			return ucfirst($where) . ' volume is now ' . int($d->{'volume'}) . ' percent.'
+				if defined $d->{'volume'};
+			return 'I could not change the volume on ' . $where . '.';
+		},
+	},
+
 	# ---- Process Monitor -------------------------------------------------
 	{
 		app => 'process_monitor', do => 'read', kind => 'read',

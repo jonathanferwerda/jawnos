@@ -1867,6 +1867,39 @@ sub action_9305 {
 	$c->res->code($r->{'status'} || 200);
 	$c->render(json => $r->{'json'});
 }
+# GET /manager/volume
+# The house volume relay's reading: the same output level a watch or deck tap
+# moves, read from this machine's own mixer. The voice bridge asks for it.
+sub action_45411 {
+	my $c = shift;
+	my $level = &subs::clock_system_volume_get();
+	unless (defined $level) {
+		return $c->render(json => { ok => 0, error => 'this machine has no mixer' });
+	}
+	$c->render(json => { ok => 1, volume => int($level) });
+}
+
+# POST /manager/volume/set
+# Apply a level, or a step from the level the room is on now, through the same
+# relay a Pico tap uses, so a spoken change reaches the house and not only one
+# machine's sink.
+sub action_45412 {
+	my $c = shift;
+	my $volume = $c->param('volume');
+	my $delta = $c->param('delta');
+	my $target = $c->param('target') || 'all';
+	$target = 'self' unless $target =~ /^(?:all|self)$/;
+	my $have_volume = defined $volume && $volume =~ /^\d+$/;
+	my $have_delta = defined $delta && $delta =~ /^-?\d+$/;
+	unless ($have_volume || $have_delta) {
+		return $c->render(json => { ok => 0, error => 'I need a level or a change' });
+	}
+	my $result = &subs::volume_relay({
+		to => $target,
+		data => $have_volume ? { volume => $volume } : { delta => $delta },
+	});
+	$c->render(json => $result || { ok => 0, error => 'the volume could not be set' });
+}
 
 
 1;
