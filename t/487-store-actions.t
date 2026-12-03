@@ -1,10 +1,12 @@
-# tests-for: perl/gb/03_engines_and_tools.pl perl/help/topics_business.pl lib/JawnOS/Routes.pm
+# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl perl/help/topics_business.pl lib/JawnOS/Routes.pm
 # covers:    The Store's app-action family: `find` and `orders` are read-only
-#           GETs that name routes the server actually dispatches, the store
-#           help topic belongs to the store app, and each speech reads only the
-#           JSON answer it is given - the count, up to three item prices, the
-#           open order count and their total - without dying on a missing or
-#           malformed field.
+#           GETs, `sell` and `sale` are writes that ring an item onto the open
+#           order and complete it, every entry names a route the server actually
+#           dispatches, the store help topic belongs to the store app, and each
+#           speech reads only the JSON answer it is given - the count, up to
+#           three item prices, the open order count and their total, the order
+#           total after a line, and the completed sale - without dying on a
+#           missing or malformed field.
 
 use strict;
 use warnings;
@@ -25,12 +27,13 @@ foreach my $a ( @gb::app_actions ) {
 	next unless (($a->{'app'} // '') eq 'store');
 	$by_do{ $a->{'do'} } = $a;
 }
-is_deeply([ sort keys %by_do ], [ 'find', 'orders' ], 'the Store declares find and orders');
+is_deeply([ sort keys %by_do ], [ 'find', 'orders', 'sale', 'sell' ], 'the Store declares its reads and the two register writes');
 
 foreach my $do ( sort keys %by_do ) {
 	my $a = $by_do{$do};
-	is($a->{'kind'}, 'read', "store $do is a read");
-	is(lc($a->{'method'}), 'get', "store $do uses GET");
+	my $kind = ($do eq 'find' || $do eq 'orders') ? 'read' : 'write';
+	is($a->{'kind'}, $kind, "store $do is a $kind");
+	is(lc($a->{'method'}), $kind eq 'read' ? 'get' : 'post', "store $do uses " . uc($kind eq 'read' ? 'get' : 'post'));
 	my $r = JawnOS::Routes->lookup($a->{'method'}, $a->{'route'});
 	ok($r, "store $do names a route the server dispatches");
 	like(($r->{'action'} // ''), qr/^action_\d+$/, "store $do resolves to a controller action") if $r;
@@ -80,5 +83,18 @@ unlike($said, qr/total/i, 'and is not given a made-up total');
 
 $said = $orders->{'speech'}->();
 ok(defined $said && length $said, 'orders survives a missing answer');
+
+# ------------------------------------------------------------ the register writes
+my $sell = $by_do{'sell'} or BAIL_OUT('no store sell entry');
+$said = $sell->{'speech'}->({ order => { totals => { total => 4.5 } } }, { name => 'coffee', id => 'o1' });
+like($said, qr/I rang up Coffee on the open order, which now totals 4\.50/, 'sell speaks the line and the order total');
+$said = $sell->{'speech'}->({}, {});
+ok(defined $said && length $said, 'sell survives a missing answer');
+
+my $sale = $by_do{'sale'} or BAIL_OUT('no store sale entry');
+$said = $sale->{'speech'}->({ sale => { total => 9, items => [ {}, {} ] } }, {});
+like($said, qr/I completed the sale of 2 items for 9\.00/, 'sale speaks the count and the total');
+$said = $sale->{'speech'}->({}, {});
+ok(defined $said && length $said, 'sale survives a missing answer');
 
 done_testing();

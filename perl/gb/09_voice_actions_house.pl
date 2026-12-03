@@ -456,6 +456,65 @@ push @gb::app_actions, (
 		},
 	},
 
+	# ---- Store -----------------------------------------------------------
+	{
+		app => 'store', do => 'sell', kind => 'write',
+		method => 'post', route => '/manager/store/register/item',
+		params => {
+			id => 'the open order to ring onto, from the register state, optional (the one open order is used)',
+			order => 'the same open order id, optional',
+			item => 'the item\'s app name, optional',
+			name => 'the words to show on the line, like coffee (required)',
+			price => 'the unit price, optional',
+			quantity => 'how many, optional (one by default)',
+			tax_codes => 'the item\'s tax codes, optional',
+		},
+		required => { name => 'the item to ring up' },
+		confirm => 'I can ring that item onto the open order. Confirm it and I will.',
+		desc => 'ring an item onto the open register order',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $name = ($p->{'name'} // $p->{'item'} // '');
+			$name = &subs::format_name($name) if length $name;
+			my $order = (ref $d->{'order'} eq 'HASH') ? $d->{'order'} : {};
+			my $total = (ref $order->{'totals'} eq 'HASH') ? $order->{'totals'}->{'total'} : undef;
+			my $say = length $name ? 'I rang up ' . $name : 'I rang up the item';
+			$say .= ' on the open order';
+			$say .= sprintf(', which now totals %.2f', $total + 0)
+				if defined $total && $total =~ /^-?\d+(?:\.\d+)?$/;
+			return $say . '.';
+		},
+	},
+	{
+		app => 'store', do => 'sale', kind => 'write',
+		method => 'post', route => '/manager/store/register/sale',
+		params => {
+			id => 'the open order to complete, from the register state, optional (the one open order is used)',
+			order => 'the same open order id, optional',
+			payment => 'cash, credit, interac, bitcoin or cheque, optional (cash)',
+			received => 'the cash handed over, for a cash sale, optional',
+			tax_exempt => 'on to exempt this sale from tax, optional',
+			tax_exemption => 'the exemption id, optional',
+		},
+		required => {},
+		confirm => 'I can complete the open sale. Confirm it and I will.',
+		desc => 'complete the open register sale',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $sale = (ref $d->{'sale'} eq 'HASH') ? $d->{'sale'} : {};
+			my $items = (ref $sale->{'items'} eq 'ARRAY') ? scalar @{$sale->{'items'}} : 0;
+			my $total = $sale->{'total'};
+			my $say = 'I completed the sale';
+			$say .= ' of ' . $items . ' item' . ($items == 1 ? '' : 's') if $items;
+			$say .= ' for ' . sprintf('%.2f', $total + 0)
+				if defined $total && $total =~ /^-?\d+(?:\.\d+)?$/;
+			return $say . '.';
+		},
+	},
+
 	# ---- Warehouse -------------------------------------------------------
 	{
 		app => 'warehouse', do => 'on_hand', kind => 'read',
@@ -482,6 +541,41 @@ push @gb::app_actions, (
 			}
 			return 'There is no ' . $item . ' on hand.' unless @bits;
 			return ucfirst($item) . ': ' . join(', ', @bits) . ' on hand.';
+		},
+	},
+	{
+		app => 'warehouse', do => 'moves', kind => 'read',
+		method => 'get', route => '/manager/warehouse/moves',
+		params => {
+			item => 'the item whose movement history to read (required)',
+			limit => 'how many of the newest moves to read, optional',
+		},
+		required => { item => 'the item to read' },
+		desc => 'read where an item went: its newest stock moves and when',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $raw = ($d->{'item'} // $p->{'item'} // '');
+			my $item = length $raw ? &subs::format_name($raw) : 'that item';
+			my $moves = (ref $d->{'moves'} eq 'ARRAY') ? $d->{'moves'} : [];
+			my @bits;
+			foreach my $m ( @{$moves} ) {
+				last if @bits >= 3;
+				next unless ref $m eq 'HASH';
+				my $q = ($m->{'quantity'} // 0) + 0;
+				next unless $q;
+				my $unit = $m->{'unit'} // '';
+				my $change = ($q > 0 ? '+' : '') . &subs::numeric_formatter($q);
+				$change .= ' ' . $unit if length $unit;
+				my $when = $m->{'when'} // '';
+				push @bits, $change . (length $when ? ' on ' . $when : '');
+			}
+			return 'There are no moves for ' . $item . '.' unless @bits;
+			my $count = defined $d->{'count'} ? $d->{'count'} + 0 : scalar @{$moves};
+			my $say = $item . ': ' . join('; ', @bits);
+			$say .= '; and ' . ($count - scalar @bits) . ' more' if $count > scalar @bits;
+			return $say . '.';
 		},
 	},
 	{

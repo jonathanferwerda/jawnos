@@ -681,6 +681,30 @@ sub action_5503 {
 	$c->render(json => &subs::warehouse_low_stock($timestamp));
 }
 
+# GET /manager/warehouse/moves
+# One item's movement history as JSON, so a spoken "where did the coffee go?"
+# can say what changed and when without reading the journal's HTML. It reads
+# the same signed moves ledger the warehouse window draws.
+sub action_5504 {
+	my $c = shift;
+	my $item = &subs::unformat_name($c->param('item'));
+	return $c->render(json => { ok => 0, error => 'item', item => '' }) unless length $item;
+	my $limit = $c->param('limit');
+	$limit = 20 unless defined $limit && $limit =~ /^\d+$/ && $limit > 0;
+	$limit = 100 if $limit > 100;
+	my $ledger = &warehouse_moves({ search => $item, limit => $limit }) || [];
+	my @moves;
+	foreach my $m ( @{$ledger} ) {
+		next unless ref $m eq 'HASH' && ($m->{'item'} // '') eq $item;
+		push @moves, {
+			%{$m},
+			when => eval { &subs::clock_zone_text($m->{'timestamp'}, undef, '%a %b %d %Y, %I:%M%P') } || '',
+		};
+		last if scalar @moves >= $limit;
+	}
+	$c->render(json => { ok => 1, item => $item, count => scalar @moves, moves => \@moves });
+}
+
 # GET /manager/editor
 sub action_7071 {
 	my $c = shift;

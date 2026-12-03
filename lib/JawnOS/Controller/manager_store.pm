@@ -414,10 +414,25 @@ sub action_6414 {
 	$c->render(json => { ok => 1, items => \@out });
 }
 
+# The order a register write lands on. The till always names its own order; a
+# spoken "ring up a coffee" may not know one, so with a single order at the
+# counter that order is used. None, or several, is refused rather than guessed.
+sub store_register_order_id {
+	my $c = shift;
+	my $id = $c->param('id');
+	$id = $c->param('order') unless defined $id && length $id;
+	return ($id, '') if defined $id && length $id;
+	my $open = eval { &subs::store_register_orders() } || [];
+	return ('', 'no open order') unless scalar @{$open};
+	return ('', 'more than one order is open') unless scalar @{$open} == 1;
+	return ($open->[0]->{'id'} // '', 'no open order');
+}
+
 # POST /manager/store/register/item
 sub action_6415 {
 	my $c = shift;
-	my $id = $c->param('id');
+	my ($id, $id_error) = &store_register_order_id($c);
+	return $c->render(json => { ok => 0, error => $id_error }) if length $id_error;
 	my $order = &subs::store_register_order($id);
 	return $c->render(json => { ok => 0, error => 'no open order' }) unless $order;
 	$order = &subs::store_register_order_add($id, {
@@ -464,7 +479,8 @@ sub action_6418 {
 # POST /manager/store/register/sale
 sub action_6419 {
 	my $c = shift;
-	my $id = $c->param('id');
+	my ($id, $id_error) = &store_register_order_id($c);
+	return $c->render(json => { ok => 0, error => $id_error }) if length $id_error;
 	my $order = &subs::store_register_order($id);
 	return $c->render(json => { ok => 0, error => 'no open order' }) unless $order;
 	return $c->render(json => { ok => 0, error => 'the order is empty' }) unless scalar @{$order->{'items'}};

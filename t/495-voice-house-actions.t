@@ -1,4 +1,4 @@
-# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl lib/JawnOS/Routes/manager_clock.pm lib/JawnOS/Routes/manager_misc6.pm lib/JawnOS/Routes/manager_transaction2.pm lib/JawnOS/Routes/manager_budget.pm lib/JawnOS/Routes/manager_budget2.pm lib/JawnOS/Routes/manager_crypto.pm lib/JawnOS/Routes/manager_misc.pm lib/JawnOS/Routes/manager_misc5.pm lib/JawnOS/Domain/Warehouse.pm
+# tests-for: perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl lib/JawnOS/Routes/manager_clock.pm lib/JawnOS/Routes/manager_misc6.pm lib/JawnOS/Routes/manager_transaction2.pm lib/JawnOS/Routes/manager_budget.pm lib/JawnOS/Routes/manager_budget2.pm lib/JawnOS/Routes/manager_crypto.pm lib/JawnOS/Routes/manager_misc.pm lib/JawnOS/Routes/manager_misc5.pm lib/JawnOS/Routes/manager_store.pm lib/JawnOS/Controller/manager_store.pm lib/JawnOS/Domain/Warehouse.pm perl/help/topics_business.pl
 # covers:    The house-side actions voice was missing: the clock's alarm and
 #           timer, the tasks list/add/tick, a recorded spend and an account
 #           balance, a bill and the runway, the warehouse shelf and an app's
@@ -25,7 +25,7 @@ require './perl/gb/09_voice_actions_house.pl';
 require './perl/help.pl';
 require 'JawnOS/Routes.pm';
 
-my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due budget/biggest_expense crypto/rate crypto/holdings warehouse/on_hand warehouse/stock_in warehouse/low inventory/usage);
+my %mine_key = map { $_ => 1 } qw(clock/alarm clock/timer tasks/list tasks/add tasks/tick budget/record_spend budget/account_balance budget/record_payable budget/runway budget/spend_summary budget/bills_due budget/biggest_expense crypto/rate crypto/holdings store/sell store/sale warehouse/on_hand warehouse/moves warehouse/stock_in warehouse/low inventory/usage);
 my @mine = grep { $mine_key{ ($_->{'app'} // '') . '/' . ($_->{'do'} // '') } } @gb::app_actions;
 ok(scalar @mine, 'the house actions file declares entries');
 
@@ -147,6 +147,20 @@ my $chold = entry_is('crypto/holdings', 'read', 'get', '/manager/crypto/holdings
 is_deeply([ sort keys %{ $chold->{'params'} } ], [], 'crypto holdings takes no parameter');
 ok(help::get('crypto'), 'crypto rate and holdings name the crypto help topic');
 
+# Store: ring an item onto the open order, then complete the sale.
+my $sell = entry_is('store/sell', 'write', 'post', '/manager/store/register/item', 'store sell');
+for my $p ( qw(id order item name price quantity tax_codes) ) {
+	ok($sell->{'params'}->{$p}, 'store sell declares ' . $p);
+}
+ok($sell->{'required'}->{'name'}, 'store sell requires the item to ring up');
+my $sale = entry_is('store/sale', 'write', 'post', '/manager/store/register/sale', 'store sale');
+for my $p ( qw(id order payment received tax_exempt tax_exemption) ) {
+	ok($sale->{'params'}->{$p}, 'store sale declares ' . $p);
+}
+my $store_help = help::get('store') || {};
+like(join(' ', @{ $store_help->{'body'} || [] }), qr/ring an item onto the open order/,
+	'the store help names the spoken sale write');
+
 # Warehouse: on hand and stock in.
 my $onhand = entry_is('warehouse/on_hand', 'read', 'get', '/manager/warehouse/on_hand', 'warehouse on_hand');
 ok($onhand->{'params'}->{'item'}, 'warehouse on_hand declares the item');
@@ -160,9 +174,16 @@ for my $p ( qw(item place quantity) ) {
 }
 my $low = entry_is('warehouse/low', 'read', 'get', '/manager/warehouse/low', 'warehouse low');
 is_deeply([ sort keys %{ $low->{'params'} } ], [], 'warehouse low takes no parameter');
+my $moves = entry_is('warehouse/moves', 'read', 'get', '/manager/warehouse/moves', 'warehouse moves');
+for my $p ( qw(item limit) ) {
+	ok($moves->{'params'}->{$p}, 'warehouse moves declares ' . $p);
+}
+ok($moves->{'required'}->{'item'}, 'warehouse moves requires the item');
 my $warehouse_help = help::get('warehouse') || {};
 like(join(' ', @{ $warehouse_help->{'body'} || [] }), qr/Low stock days/,
 	'the warehouse help states the Low stock days rule the sweep uses');
+like(join(' ', @{ $warehouse_help->{'body'} || [] }), qr/newest moves from the journal/,
+	'the warehouse help names the spoken moves answer');
 
 # Inventory: the app's details route.
 my $usage = entry_is('inventory/usage', 'read', 'get', '/manager/inventory/details', 'inventory usage');
@@ -253,6 +274,15 @@ like($chold->{'speech'}->({ base => 'CAD', count => 1, wallets => [
 ] }, {}), qr/no rate for it yet/,
 	'a wallet valued without a snapshot is not given a market figure');
 
+like($sell->{'speech'}->({ ok => 1, order => { totals => { total => 4.5 } } }, { name => 'coffee', price => '4.50', id => 'o1' }),
+	qr/^I rang up Coffee on the open order, which now totals 4\.50\.$/, 'a sale names the item and the order total');
+like($sell->{'speech'}->({}, {}), qr/rang up the item on the open order/,
+	'an empty sell answer still speaks');
+like($sale->{'speech'}->({ sale => { total => 9, items => [ {}, {} ] } }, {}),
+	qr/^I completed the sale of 2 items for 9\.00\.$/, 'the completed sale names the count and total');
+like($sale->{'speech'}->({}, {}), qr/completed the sale\./,
+	'an empty sale answer still speaks');
+
 like($onhand->{'speech'}->({ item => 'milk', on_hand => { each => 12 } }, { item => 'milk' }),
 	qr/Milk: 12 each on hand/, 'on hand names the item and its units');
 like($onhand->{'speech'}->({ item => 'milk', on_hand => {} }, { item => 'milk' }),
@@ -267,6 +297,18 @@ like($low->{'speech'}->({ count => 4, items => [ map { { item => $_ } } qw(email
 	'a long sweep names three and counts the rest');
 is($low->{'speech'}->({}, {}), 'I could not read the shelves.',
 	'a missing answer says it could not read');
+
+is($moves->{'speech'}->({}, {}), 'There are no moves for that item.',
+	'a missing move history is an honest answer');
+like($moves->{'speech'}->({ item => 'email_test', count => 2, moves => [
+	{ quantity => -1, unit => 'each', when => 'Tue Dec 01 2026, 09:00am' },
+	{ quantity => 12, unit => 'each', when => 'Sun Nov 30 2026, 05:00pm' },
+] }, { item => 'email_test' }),
+	qr/^Email Test: -1 each on Tue Dec 01 2026, 09:00am; \+12 each on Sun Nov 30 2026, 05:00pm\.$/,
+	'the moves answer names the item, each change and when');
+like($moves->{'speech'}->({ item => 'email_test', count => 4, moves => [
+	map { { quantity => 1, unit => 'each', when => 'Dec 01 2026' } } 1 .. 4,
+] }, {}), qr/and 1 more/, 'a long history names three and counts the rest');
 
 like($stockin->{'speech'}->({ ok => 1, item => 'milk', quantity => 12, unit => 'each' }, {}),
 	qr/added 12 each of milk to the shelf/, 'stock in names the amount and item');

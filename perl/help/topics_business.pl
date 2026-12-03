@@ -6,7 +6,7 @@ our %topic;
 
 $topic{'store'} = {
 		title => 'Store', category => 'apps', app => 'store',
-		verified => '2026-11-29',
+		verified => '2026-12-02',
 		templates => [ 'templates/store/store.html.ep', 'templates/store/category.html.ep', 'templates/store/item.html.ep', 'templates/store/item_selection.html.ep', 'templates/store/list.html.ep', 'templates/store/register.html.ep', 'templates/store/floor.html.ep', 'templates/store/journal.html.ep', 'templates/store/correspondence.html.ep', 'templates/store/customer.html.ep', 'templates/ribbons.html.ep', 'templates/store/printer/header.html.ep', 'templates/store/printer/receipt.html.ep', 'public/css/store.css', 'public/js/store.js', 'public/js/store/cart.js', 'public/js/store/floor.js', 'public/js/store/register.js' ],
 		controls => [ 'Crypto payment', 'Name this customer', 'Floor' ],
 		summary => 'Items, models, options, quotes, invoices and a cash register.',
@@ -26,7 +26,7 @@ $topic{'store'} = {
 			'The movement dropdown uses the house\'s own words: Selling (an income movement) is what this house has available, and Buying (an expense movement) is a purchase the house makes. The stored movement values are unchanged, so existing quotes, invoices and reports keep working.',
 			'Recording a payment against a document updates its balance and closes it when the balance reaches zero. Every payment also writes a receipt of its own: it prints the invoice as it stood after that payment, so the revised balance is on it, together with the payment just made and the message the house sets under Receipt message in Configure - Store. The invoice paper and the receipt paper are filed together on the receipt, invoice first; the receipt is kept on the app named by Payment paper app in Configure - Store, or on the income transaction\'s own app when that is blank. A document row also carries a wallet icon when the house has a crypto wallet: it opens the crypto payment panel, which shows the coin, the amount for the balance, the invoice\'s own receiving address and a QR (see Crypto wallets and rates).',
 			'A visitor who asks for a ticket sees the privacy notice before the form and must acknowledge it; the acknowledgement is stored with the request. The standalone storefront and the public homepage both link to the full privacy policy at the foot of the page; a Store opened in a desk window does not repeat it. The policy names the controller, the data processed, the legal basis, retention, the cookies and local storage used, and how to exercise a data right.',
-			'You can ask the Guide by voice to look up an item\'s price or to read the open register orders, and it answers from the Store\'s own search and register.'
+			'You can ask the Guide by voice to look up an item\'s price or to read the open register orders, and it answers from the Store\'s own search and register. It can also ring an item onto the open order and complete the sale; both are writes, so it proposes one and waits for your yes, and with no order open it says so instead of inventing one.'
 		],
 		steps => [
 			'Open Store and add the items you sell, each with its models and options and their prices.',
@@ -115,7 +115,7 @@ $topic{'warehouse'} = {
 		title => 'Warehouse', category => 'apps', app => 'warehouse',
 		templates => [ 'templates/warehouse/warehouse.html.ep', 'templates/warehouse/listing.html.ep', 'templates/warehouse/moves.html.ep' ],
 		controls => [ 'Name the item that arrived', 'Amount as a count or a measure, like 12 or 355mL', 'The place the stock arrives in', 'Why it arrived: a gift, something found, or a transfer in', 'Show stock levels or the moves ledger', 'Show stock from the places you keep' ],
-		verified => '2026-11-15',
+		verified => '2026-12-02',
 		summary => 'Money and goods tracked per place.',
 		body => [
 			'Warehouse tracks stock per place: what is where and how much of it. Packaging carries real quantities (a carton of twelve, a box of nails by weight), and shelf life means expired stock is swept up on its own.',
@@ -123,7 +123,7 @@ $topic{'warehouse'} = {
 			'An app can move stock from its own quantity field. Set Stock Movement to Consume or Produce in the app\'s Configure, and set Stock Item if the warehouse name differs from the app\'s name. A Record moves at once; a Start/Stop session moves when it stops, using the amount typed at the start, so a cancelled session never touches the shelf. Only a real measure moves stock - a volume, a mass, a length or a count; hours and money are not stock.',
 			'Consume takes only what is on the shelf at that place. Anything beyond it is recorded as Usage: the drink that came from outside the warehouse is counted in the moves ledger and the item\'s journal, but it does not make the shelf negative. When a pack is bought later, the purchase fills the shelf and the next consumption comes out of it; when that runs out, consumption goes back to Usage. That is how a daily Coke bought for you and a 12-pack you bought yourself live in one account.',
 			'Every stock movement is journalled with its reason, and a moves ledger folds stock and money into one signed list.',
-			'An item is running low when its Days left - the draw of the last thirty days against what is on hand - is inside its Low stock days (seven unless the item sets them), and the house has drawn from it in that window; a shelf with no pace to read is not running low. The voice answers "what is running low?" with every such item, or says nothing is.'
+			'An item is running low when its Days left - the draw of the last thirty days against what is on hand - is inside its Low stock days (seven unless the item sets them), and the house has drawn from it in that window; a shelf with no pace to read is not running low. The voice answers "what is running low?" with every such item, or says nothing is. Ask where an item went and it reads that item\'s newest moves from the journal, speaking what changed and when.'
 		],
 		steps => [
 			'Open Warehouse and set up the places you keep stock in.',
