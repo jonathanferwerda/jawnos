@@ -10,7 +10,7 @@ The transport itself (the switch room, the WebRTC data channel, the DIVM frame)
 is described in `docs/remote-desktop-protocol.md` and `remote/agent/TRANSPORT.md`.
 This page is only the front door.
 
-## Customer-initiated remote help (v0.1.4304)
+## Customer-initiated remote help (v0.1.4310)
 
 The installed app has its own front door for a customer who is calling for
 help. It never asks for a House address. The **JawnOS Remote Help** Start-menu
@@ -24,10 +24,10 @@ entry runs `remote-agent.exe --help`:
    *Read this code to the person helping you. Only give it to someone you
    called.*
 3. It joins the waiting room as the agent with that pass, using the exact
-   `agent_ws` the switch returned. The switch answers 404 until the waiting
-   room is created (when the House redeems the code), so the app keeps the
-   code window up and retries every two seconds while the code lives; a 410
-   means the code is gone. Cancel works during that wait.
+   `agent_ws` the switch returned. While the room is not joinable the switch
+   can answer 404, so the app keeps the code window up and retries every two
+   seconds while the code lives; a 410 means the code is gone. Cancel works
+   during that wait.
 4. The operator enters the code in JawnOS and the House joins as the viewer.
    The switch's room `join`/`hello` frame carries the House `name`; the app
    uses it (falling back to the House handle) in the question.
@@ -41,6 +41,13 @@ entry runs `remote-agent.exe --help`:
    socket drops before the data channel, the agent grant is spent: the app says
    the code can only be used once and exits, and the customer opens the app
    again for a new code.
+
+> **Live-switch note (2026-12-02).** The switch mints the room, but its help
+> join currently answers 404 on every attempt: `Help.consume_agent` looks up
+> the room slug while the grant carries `handle/room`
+> (`lib/junderground/help.ex:118,172`, `lib/junderground/router.ex:1343`). The
+> app retries and keeps the code window up; the join succeeds once the switch's
+> lookup is corrected. This is a switch-side fix, not an agent change.
 
 `--help` is the help mode. `--usage` (or `-h`) prints the flag list. A plain
 `remote-agent.exe` launched with no arguments on Windows and without a session
