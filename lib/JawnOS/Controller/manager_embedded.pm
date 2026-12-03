@@ -870,7 +870,7 @@ sub action_99711 {
 	my $od = &subs::setting_grabber({ app => $edt, setting => 'operator_door', subsetting => $chip_id });
 	my $op_d = eval { decode_json $od } || {};
 	$op_d->{'__specs'}->{'room_count'} = $room_count + 0;
-	&subs::setting_setter({ app => $edt, setting => 'operator_door', subsetting => $chip_id, value => encode_json $op_d, timestamp => $timestamp });
+	&subs::setting_setter({ app => $edt, setting => 'operator_door', subsetting => $chip_id, value => encode_json($op_d), timestamp => $timestamp });
 	my $res = &now_me({ c => $c, timestamp => $timestamp, edt => $edt, chip_id => $chip_id, force_home => 1 });
 	my $result = ref $res ? (eval { $res->body } // '') : (defined $res ? "$res" : '');
 	return $c->render(json => { error => 'I could not find that device' })

@@ -71,22 +71,10 @@ recipe is the human owner's. Never push or restart by hand. Doc: `docs/AGENTS-co
 
 ## Crash-resilient agent work
 
-The Zed panel keeps every byte it is shown; zram + earlyoom only slow the crash. Protect the work, not the chat.
-
-- **One thread = one task**; fresh thread when the task changes or an approach fails. Keep output small
-  (`grep`/`sed -n`, `--quiet`, `cmd > /tmp/x.log 2>&1; tail -40`).
-- **A `413 payload too large` is the request, not the tool.** Never retry it unchanged; read by range or
-  log tail. Downscale images before context; write `.shots` captures as **WebP**
-  (`magick in.png -resize 1024x1024\> -quality 82 /tmp/small.webp`).
-- **Delegate** builds, suites, `logcat` and repo-wide searches to a sub-agent returning finding +
-  `file:line` + reproduce command, no raw logs.
-- **A task with several independent parts may run as sub-agents in parallel** — one per part, disjoint
-  write sets, full context, returning `file:line` and verification; the main thread owns the plan,
-  review and commit. Sub-agent writes still go through the task's worktree.
-- **Checkpoint** each step in `.shots/AGENT-CHECKPOINT.md` and commit it. It may be shared: identify
-  yourself, re-read, replace only your own entry.
-- **Ask for the hunk** (`where.pl --outline`, `--body`), not the file; keep the prefix stable. Full
-  rules: `docs/AGENTS-agent-work.md`.
+Protect the work, not the chat. One thread = one task; keep output small; a `413` is the request, not
+the tool, so never retry it unchanged; delegate builds, suites and repo-wide searches; and checkpoint
+each step in `.shots/AGENT-CHECKPOINT.md` (it may be shared — re-read and replace only your own entry).
+Full rules: `docs/AGENTS-agent-work.md`.
 
 
 ## Rules

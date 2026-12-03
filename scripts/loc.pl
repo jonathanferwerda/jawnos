@@ -139,7 +139,7 @@ my %NONCODE = (
 	conf => 'config', service => 'config', timer => 'config',
 	toml => 'config', lock => 'config',
 	network => 'config', preset => 'config', in => 'config',
-	desktop => 'config', xml => 'config', gitignore => 'config',
+	desktop => 'config', xml => 'config', wxs => 'config', gitignore => 'config',
 	dockerignore => 'config', example => 'config', env => 'config',
 	net => 'config', sysusers => 'config', tmpfiles => 'config',
 	install => 'config', bash_profile => 'config',
