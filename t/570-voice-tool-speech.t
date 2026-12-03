@@ -133,7 +133,7 @@ local *subs::db_query = sub {
 	if ($sql =~ /from continent/) {
 		return bless { rows => [] }, 'FakeQuery';
 	}
-	if ($sql =~ /from settings where app = 'home' and setting = 'address'/) {
+	if ($sql =~ /from settings where app = 'me' and setting = 'address'/) {
 		return bless { row => { value => '1 Test Street' } }, 'FakeQuery';
 	}
 	return bless { rows => [], row => undef }, 'FakeQuery';

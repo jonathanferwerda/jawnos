@@ -162,7 +162,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 37 | "Which place do I visit most?" | Travel | Runs | Place resolver `_voice_funnel_place_most` counts past `stop` rows with the history resolver's visibility and private gates; a tie returns undef. |
 | 38 | "How far is the White Pine Trail from home?" | Travel | New | Two plate anchors + geodesic distance; distance is the open half of the place resolver. |
 | 39 | "Show me the White Pine Trail on the map." | Travel | Runs | Spoken `show_place` for the travel topic: the server resolves the measured place (`home_plate`, then tracked fixes), writes Travel's `map_view`, and opens Travel on it. |
-| 40 | "What's my home address?" | Settings | Runs | A spoken address turn answers without a model: `lookup` reads the `home`/`address` setting (falling back to the record/contact search for other words). |
+| 40 | "What's my home address?" | Settings | Runs | A spoken address turn answers without a model: `lookup` reads the `me`/`address` setting (falling back to the record/contact search for other words). |
 
 ### 5. Notes, tasks, and reminders (41-50)
 

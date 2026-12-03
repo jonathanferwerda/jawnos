@@ -784,7 +784,7 @@ sub remote_command_execute($c, $action) {
 		$flat =~ s/[^\p{L}\p{N}\s]+/ /g;
 		$flat =~ s/^\s+|\s+$//g;
 		if ($flat =~ /\baddress\b/ && $flat !~ /\b(?:email|e mail|ip|web|url|site|host|machine|network)\b/) {
-			my $row = eval { &subs::db_query("select value from settings where app = 'home' and setting = 'address' order by cast(server_time as integer) desc limit 1")->hash };
+			my $row = eval { &subs::db_query("select value from settings where app = 'me' and setting = 'address' and value != '' order by cast(server_time as integer) desc limit 1")->hash };
 			my $addr = $row ? ($row->{'value'} // '') : '';
 			return length $addr ? ('Your home address is ' . $addr . '.') : 'I do not have a home address saved.';
 		}
