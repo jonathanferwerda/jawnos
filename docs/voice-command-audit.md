@@ -338,7 +338,7 @@ These are real, but they either duplicate a neighbour or need a gap closed first
 
 ---
 
-## Implementation shape: 16 resolvers, not 120 verbs
+## Implementation shape: 17 resolvers, not 120 verbs
 
 Adding 120 verbs to the Guide prompt would bloat every turn and invite wrong picks. The list is an
 **utterance inventory**; map it onto a small set of parameterized tools:
@@ -355,6 +355,7 @@ Adding 120 verbs to the Guide prompt would bloat every turn and invite wrong pic
 | `task` | `mode` (open/due), `app` | 45-48 | built (fast + app) |
 | `remind` | `text`, `when`, `app` | 49 | built (action; server-decided same-day alarm) |
 | `measure` | `name`, `period`, `target`, `when` (last/trend/goal/last night), `reading` | 51-60 | built (fast) |
+| `recall` | `mode` (doing/longest/time/friends/people/unseen/last_talk/most_time), `when`, `period`, `app`, `person` | 18-20, 24-29 | built (fast) |
 | `money` | `mode` (spend/balance/runway/bills/pay/biggest/crypto), `vendor`, `period` | 61-70 | built (app) |
 | `stock` | `mode` (list/add/on_hand/low/moves/sell), `item` | 71-80 | built (app) |
 | `media` | `mode` (gallery/play/scan/draw/generate), `query` | 81-90 | partly (app) |

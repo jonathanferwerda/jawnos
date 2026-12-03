@@ -273,6 +273,9 @@ sub voice_funnel_verbs($t, $id = undef) {
 	# settings. The Settings topic (Configure) is where that request routes.
 	$v{'lookup'} = 1 if $app =~ /configure|setting|home|address|assistant|help/;
 	$v{'agenda'} = 1 if $app =~ /appointment|calendar|clock/;
+	# The analytics read the appointments and people the People, Appointments and
+	# communication topics describe, so those scoped turns offer the verb too.
+	$v{'recall'} = 1 if $app =~ /people|relational|relationship|appointment|calendar|clock|phone|chat|email|message|assistant/;
 	$v{'create'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;
 	$v{'remind'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;
 	$v{'stop'} = 1 if $app =~ /appointment|clock|calendar|reminder|task/;

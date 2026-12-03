@@ -45,12 +45,13 @@ Some questions are better answered without a model:
 - **Note / task** — `voice_funnel_note_answer` searches `notes.text`, skips tombstones and gates each app; `voice_funnel_task_answer` reads open and due-today tasks from the per-app `tasks` settings, using the Tasks app's own rule for open and due. Both run before weather and history, so "what did I note about the weather" is a note.
 - **Agenda** — `voice_funnel_agenda_answer` reads the visible appointments in a period (today, tomorrow, this week) or the next future row, groups a week by local day, and speaks each entry; hidden and private rows are skipped. It reads the synced `__president/agenda_types` setting, defaulting to `start`, `stop`, `record` and `command`; media, invoice, measure and note rows are not events.
 - **Measure** — `voice_funnel_measure_answer` reads the person's own readings from the `measures` array the measuring app writes on their appointments: the last weigh-in and its date, the weight trend, the steps taken in a day or week, the step goal through `budget_calculator`, what was measured today, a named measure's newest value, and last night's sleep. A spoken name is matched to its recorded key through `app_measures` (`_voice_funnel_measure_key`); a question with no reading returns undef, so the Guide keeps the turn. It builds the same `help_measure` arguments the screen passes.
+- **Recall** — `voice_recall_answer` (`lib/JawnOS/Domain/Recall.pm`) reads the appointment log and the people the house knows: what was being done at a moment, the longest or total time on an app, the friends a relationship setting names, who was seen in a period, who has not been seen, the last call or text, and who got the most time. It gates hidden apps and private rows, reads duration by size, and returns undef on a tie or an unresolved person/period, so the Guide keeps the turn.
 - **Find / stop** — the spoken Guide now has a `find` branch (`Manager::help_search`) and a `stop` branch (`voice_command_apply`). These were already server-side; the funnel exposes them to the wrist.
 
 The Guide window and its associate call the same answers through
 `GET /manager/help/weather`, `/history`, `/person`, `/whereabout`, `/note`,
-`/task`, `/agenda` and `/measure`, so a typed or spoken request on a screen gets
-the same answer as the wrist.
+`/task`, `/agenda`, `/measure` and `/recall`, so a typed or spoken request on a
+screen gets the same answer as the wrist.
 
 A fast resolver returns `{ handled => 1, speech => '...' }`; `voice_brain` speaks it and never calls the model. Add the next one when a question has a reliable, cheap answer.
 
@@ -404,11 +405,14 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
 - `perl/help.pl` — `app_actions`, `app_action_find`, `app_action_lines`.
 - `lib/JawnOS/Manager/Part28.pm` — the measure answers (last/trend, steps and
   goal, today, a named reading, sleep) and the self-app fallback.
+- `lib/JawnOS/Domain/Recall.pm` — the appointment and people analytics
+  (`voice_recall_answer`); `lib/JawnOS/Controller/manager_help.pm` and
+  `Routes/manager_help.pm` serve `/manager/help/recall` to the Guide.
 - `perl/help/topics_features.pl`, `perl/help/topics_business.pl`,
   `perl/help/topics_functions.pl`, `perl/help/topics_devices.pl` — the Voice,
   Store, Appointments and Help topics name the new answers and the card.
 - `t/483-voice-funnel.t`, `t/484-app-action-bridge.t`, `t/487-store-actions.t`,
-  `t/488-history-visit.t`, `t/489-pending-card.t`, `t/490-guide-parity.t`,
+  `t/572-voice-recall.t`, `t/488-history-visit.t`, `t/489-pending-card.t`, `t/490-guide-parity.t`,
   `t/495-voice-house-actions.t`, `t/496-voice-comms-actions.t`,
   `t/497-voice-system-actions.t`, `t/498-music-album-queue.t`,
   `t/499-appointment-voice-loop.t`, `t/500-guide-undo-appointment.t`,

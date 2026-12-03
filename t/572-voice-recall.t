@@ -244,6 +244,10 @@ sub answer {
 	ok($tool && $tool->{'args'}->{'app'}, 'and an app');
 	ok($tool && $tool->{'args'}->{'person'}, 'and a person');
 	ok(help::live_verb_names()->{'recall'}, 'the Guide vocabulary carries recall');
+	my $people_verbs = &subs::voice_funnel_verbs({ app => 'people' }, 'people');
+	ok($people_verbs->{'recall'}, 'a scoped People turn offers recall');
+	my $weather_verbs = &subs::voice_funnel_verbs({ app => 'weather' }, 'weather');
+	ok(!$weather_verbs->{'recall'}, 'a scoped Weather turn does not offer recall');
 
 	@appts = ( { app => 'programming', type => 'stop', timestamp => $now - 60000, duration => '-5400000' } );
 	my $r = &subs::voice_recall_action({ mode => 'time', app => 'programming', period => 'this week' }, { chip_id => 'device123' });
