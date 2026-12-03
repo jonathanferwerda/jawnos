@@ -190,6 +190,19 @@ local *subs::period_bounds = sub {
 	is($sql[-1]->{'args'}->[0], 'programming', 'the app is a bound parameter');
 	ok((grep { defined $_ && $_ eq $from } @{ $sql[-1]->{'args'} }), 'the from bound is a parameter');
 
+	# A model can hand the period over in Unix seconds or microseconds; the log
+	# stores milliseconds, so a strict compare would exclude every row and read
+	# as "no time recorded". Both units land on the same window.
+	$r = &subs::records_query({ kind => 'appointment', app => 'programming', from => int($from / 1000), to => int($to / 1000) }, { chip_id => 'device123' });
+	is($sql[-1]->{'args'}->[1], $from, 'a from bound in Unix seconds is read as milliseconds');
+	is($sql[-1]->{'args'}->[2], $to, 'and so is the to bound');
+	$r = &subs::records_query({ kind => 'appointment', app => 'programming', from => $from * 1000, to => $to * 1000 }, { chip_id => 'device123' });
+	is($sql[-1]->{'args'}->[1], $from, 'a from bound in microseconds is read as milliseconds');
+	$r = &subs::records_query({ kind => 'appointment', app => 'programming', from => $to, to => $from }, { chip_id => 'device123' });
+	is($sql[-1]->{'args'}->[1], $from, 'a reversed pair is put back in order');
+	$r = &subs::records_query({ kind => 'appointment', app => 'programming', from => 'yesterday', to => 'today' }, { chip_id => 'device123' });
+	unlike($sql[-1]->{'sql'}, qr/cast\(timestamp as integer\) >= \?/, 'a bound that is not a number is no bound at all');
+
 	$r = &subs::records_query({ kind => 'appointment', app => 'programming', text => 'roof' }, { chip_id => 'device123' });
 	ok($r && $r->{'ok'}, 'a text filter answers');
 	is(scalar @{ $r->{'rows'} }, 1, 'and matches only the note text');

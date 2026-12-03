@@ -130,6 +130,10 @@ my $stored;
 	$used += length($_) + 1 for ( $bl =~ /^(- [^\n]*)$/mg );
 	cmp_ok($used, '<=', 800, 'the injected rule lines stay within 800 characters');
 	ok(scalar(() = $bl =~ /^- /mg) >= 1, 'at least one rule still makes it in');
+
+	# A time-spent question is a recall, not a hand-summed records read.
+	like(help::actions_prompt(undef, 0, 'how much time have i been programming this week'),
+		qr/use recall\s+with mode time/, 'the prompt sends a time-spent question to recall');
 }
 
 # --- the Rules editor, in Intelligence --------------------------------------

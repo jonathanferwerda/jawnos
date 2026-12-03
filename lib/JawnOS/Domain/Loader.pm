@@ -126,7 +126,7 @@ our %DOMAIN_MODULE;
 	# Query: the Guide's general read layer - bounded, whitelisted reads across
 	# the house's own rows (appointments, notes, people, places, measures and the
 	# evaluation's predictions) plus the briefing digest.
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Query' for qw(records_query records_brief _records_reply _records_limit _records_bounds _records_text _records_rows _records_clip _records_appointment _records_appointment_for_app _records_appointment_row _records_note _records_person _records_place _records_measure _records_measure_key _records_measure_match _records_evaluation _records_open_tasks);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Query' for qw(records_query records_brief _records_reply _records_limit _records_bound _records_bounds _records_text _records_rows _records_clip _records_appointment _records_appointment_for_app _records_appointment_row _records_note _records_person _records_place _records_measure _records_measure_key _records_measure_match _records_evaluation _records_open_tasks);
 	# Wave 2: one fast resolver per family, so each task fills its own module.
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::TravelVoice' for qw(voice_travel_answer);
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::TravelVoice' for qw(_travel_where_answer _travel_when_moment _travel_clock _travel_drive_answer _travel_track_km _travel_leave_answer _travel_in_plate _travel_home_plate _travel_nearest_answer _travel_nearest_plate _travel_place_distance_answer _travel_current_anchor _travel_place_anchor _travel_pick_place _travel_place_name _travel_name_key _travel_distance_words);

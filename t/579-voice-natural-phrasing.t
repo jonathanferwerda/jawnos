@@ -146,6 +146,12 @@ local *subs::db_query = sub {
 		[ 'how much time did i spend programming this week', 'time', qr/1 hour 30 minutes/ ],
 		[ 'how much time did i spend on programming this week', 'time', qr/1 hour 30 minutes/ ],
 		[ 'how much time have i spent programming this week', 'time', qr/1 hour 30 minutes/ ],
+		[ 'how much time have i been programming this week', 'time', qr/1 hour 30 minutes/ ],
+		[ 'how many hours have i been programming this week', 'time', qr/1 hour 30 minutes/ ],
+		[ 'how long have i been programming this week', 'time', qr/1 hour 30 minutes/ ],
+		[ 'how much programming have i been doing this week', 'time', qr/1 hour 30 minutes/ ],
+		[ 'how much time have i been knitting this week', undef ],
+		[ 'how much time have i been', undef ],
 		[ 'how much time did i spend programming', undef ],
 	]);
 }

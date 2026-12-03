@@ -190,21 +190,31 @@ sub _recall_longest($low, $device, $now) {
 # durations in one period. The same answer serves the shapes the person
 # actually says: "how much programming have I done this week", "how many
 # hours have I spent programming this week", "how long have I spent drinking
-# water this week" and "how much time have I spent vaping this week". The
-# entity is whatever sits between the question word and the period; only an
-# app that resolves to exactly one visible app is answered.
+# water this week", "how much time have I spent vaping this week" and "how
+# much time have I been programming this week". The continuous form ("have I
+# been ...") is as common as the perfect one and names the app after the
+# auxiliaries, so it carries its own reading. The entity is whatever sits
+# between the question word and the period; only an app that resolves to
+# exactly one visible app is answered.
 sub _recall_time_spent($low, $device, $now) {
 	my $spent = $low =~ /\bspen[dt]\b|\bspending\b|\bspend\b/ ? 1 : 0;
 	my $done = $low =~ /\bhow\s+much\b.*\bhave\s+(?:i|we)\s+done\b/ ? 1 : 0;
-	return undef unless $spent || $done;
+	my $been = $low =~ /\bhow\s+(?:much|many|long)\b.*\bhave\s+(?:i|we|you)\s+been\b/ ? 1 : 0;
+	return undef unless $spent || $done || $been;
 	return undef unless $low =~ /\bhow\s+much\s+time\b/
 		|| $low =~ /\bhow\s+many\s+(?:hours?|minutes?)\b/
 		|| $low =~ /\bhow\s+long\b/
-		|| $done;
+		|| $done || $been;
 	my $period = &_recall_period_word($low);
 	return undef unless length $period;
 	my $entity;
-	if ($done) {
+	if ($been) {
+		# "how much programming have I been doing" puts the app before the
+		# auxiliaries; "how much time have I been programming" puts it after.
+		if ($low =~ /\bhow\s+much\s+(.+?)\s+have\s+(?:i|we|you)\s+been\s+(?:doing|spending)\b/s) { $entity = $1; }
+		elsif ($low =~ /\bhow\s+(?:much\s+time|many\s+(?:hours?|minutes?)|long)\s+have\s+(?:i|we|you)\s+been\s+(.+?)\s*$/s) { $entity = $1; }
+	}
+	elsif ($done) {
 		if ($low =~ /\bhow\s+much\s+(.+?)\s+have\s+(?:i|we)\s+done\b/s) { $entity = $1; }
 	}
 	else {
@@ -216,7 +226,7 @@ sub _recall_time_spent($low, $device, $now) {
 	return undef unless defined $entity && length $entity;
 	$entity =~ s/\s+(?:this|last)\s+(?:week|month|year)\s*$//;
 	$entity =~ s/\s+(?:today|yesterday)\s*$//;
-	$entity =~ s/^\s*(?:the|my|our|time|doing)\s+//;
+	$entity =~ s/^\s*(?:the|my|our|time|doing|spending|working\s+on)\s+//;
 	$entity =~ s/\s+$//;
 	return undef unless length $entity;
 	my $app = &_recall_resolve_app($entity, $device);

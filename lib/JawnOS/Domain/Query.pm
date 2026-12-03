@@ -203,9 +203,25 @@ sub _records_limit($value) {
 	return $n;
 }
 
+# A records bound is an epoch millisecond, the unit the appointment log stores.
+# The Guide (or a model behind it) can hand over a period in Unix seconds or
+# microseconds instead - a ten- or sixteen-digit figure - and a strict compare
+# then excludes every row and reads as "no time recorded". Normalise the
+# plausible units to milliseconds; anything non-numeric is no bound at all, so
+# a bad bound can only widen a read, never empty the window.
+sub _records_bound($value) {
+	return undef unless defined $value && $value =~ /^\d+$/;
+	my $n = $value + 0;
+	return 0 unless $n > 0;
+	$n *= 1000 if $n >= 1_000_000_000 && $n < 10_000_000_000;
+	$n = int($n / 1000) if $n >= 100_000_000_000_000;
+	return $n;
+}
+
 sub _records_bounds($filters) {
-	my $from = (defined $filters->{'from'} && $filters->{'from'} =~ /^\d+$/) ? $filters->{'from'} + 0 : undef;
-	my $to = (defined $filters->{'to'} && $filters->{'to'} =~ /^\d+$/) ? $filters->{'to'} + 0 : undef;
+	my $from = _records_bound($filters->{'from'});
+	my $to = _records_bound($filters->{'to'});
+	($from, $to) = ($to, $from) if defined $from && defined $to && $from > $to;
 	return ($from, $to);
 }
 
