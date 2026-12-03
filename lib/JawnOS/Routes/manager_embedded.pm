@@ -32,6 +32,7 @@ sub routes {
 	[44633, 'post', '/manager/embedded/remote_send', 'action_44633'],
 	[44634, 'post', '/manager/embedded/remote_delete', 'action_44634'],
 	[99711, 'post', '/manager/embedded/room_count', 'action_99711'],
+	[99725, 'get', '/manager/embedded/presence', 'action_99725'],
 	);
 }
 

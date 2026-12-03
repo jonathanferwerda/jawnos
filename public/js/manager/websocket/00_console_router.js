@@ -58,6 +58,30 @@ var jawnosConsoleCommands = {
 		if (typeof jawnosOpenApp === 'function') { return jawnosOpenApp(a[0]); }
 		return 'no opener';
 	},
+	// Voice: start Web NFC for one pending read. The reader's own handler posts
+	// what it sees to /manager/nfc/read, so this only arms it.
+	nfcListen: function (a) {
+		if (typeof nfcListener === 'function') { nfcListener(); return 'listening'; }
+		return 'no reader';
+	},
+	// Voice: start dictation into the note. The Notes editor is used when it is
+	// open; otherwise Notes is opened and the reader starts as soon as its editor
+	// exists. Each phrase joins the note through the keyboard's own path.
+	dictateNote: function (a) {
+		var start = function () {
+			var box = document.querySelector('#notes_edit_view .text_editor');
+			if (box && typeof softKbDictateField === 'function') { softKbDictateField(box); return true; }
+			return false;
+		};
+		if (start()) { return 'dictating'; }
+		if (typeof jawnosOpenApp === 'function') { jawnosOpenApp('notes'); }
+		var tries = 0;
+		var t = setInterval(function () {
+			tries++;
+			if (start() || tries > 40) { clearInterval(t); }
+		}, 250);
+		return 'note opened';
+	},
 	musicToggle: function (a) {
 		if (typeof musicToggle === 'function') { musicToggle(a[0], a[1] ? 1 : 0); }
 	},

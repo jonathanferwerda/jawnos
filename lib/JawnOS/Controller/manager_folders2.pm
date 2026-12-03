@@ -1415,4 +1415,68 @@ sub action_30717 {
 }
 
 
+# GET /manager/folders/cloud/peer_space
+# How much room one named machine has for a sync. The Folders CloudSync dialog
+# already reads every peer this way; voice names one machine instead. A name
+# that matches no row, or more than one, is refused rather than guessed.
+sub action_99724 {
+	my $c = shift;
+	my $want = lc(&subs::unformat_name($c->param('host') // ''));
+	$want =~ s/^\s+|\s+$//g;
+	unless (length $want) {
+		$c->render(json => { ok => 0, error => 'name a machine to measure' });
+		return;
+	}
+	my $key = sub {
+		my $s = lc(defined $_[0] ? $_[0] : '');
+		$s =~ s/[^\p{L}\p{N}]+//g;
+		return $s;
+	};
+	my $wkey = $key->($want);
+	my $base = &subs::cloud_sync_base_for(&subs::home('~'));
+	$base = &subs::home('~') unless defined $base && length $base;
+	# This machine answers for itself without a peer hop.
+	my @self_names = grep { defined && length } (&subs::machine_name(), &subs::machine_hostname());
+	if (grep { $key->($_) eq $wkey } @self_names) {
+		my $space = &subs::cloud_sync_free_space($base);
+		if (($space->{'status'} // '') ne 'ok') {
+			$c->render(json => { ok => 0, error => ($space->{'error'} || 'the free space could not be read') });
+			return;
+		}
+		$c->render(json => {
+			ok => 1, host => (&subs::machine_name() || 'this machine'),
+			free_bytes => $space->{'free_bytes'}, free_human => &subs::data_size($space->{'free_bytes'}),
+			total_bytes => $space->{'total_bytes'}, enough => 1,
+		});
+		return;
+	}
+	my $rows = &subs::cloud_sync_space_rows($base, 0) || [];
+	my @match = grep {
+		ref $_ eq 'HASH' && (
+			$key->($_->{'hostname'}) eq $wkey
+			|| index($key->($_->{'hostname'}), $wkey) >= 0
+			|| index($wkey, $key->($_->{'hostname'})) >= 0
+		)
+	} @{$rows};
+	@match = grep { defined $_->{'hostname'} && length $_->{'hostname'} } @match;
+	unless (scalar @match) {
+		$c->render(json => { ok => 0, error => 'I do not know a machine called ' . $want });
+		return;
+	}
+	if (scalar @match > 1) {
+		$c->render(json => { ok => 0, error => 'that name matches more than one machine' });
+		return;
+	}
+	my $row = $match[0];
+	unless (defined $row->{'free_bytes'}) {
+		$c->render(json => { ok => 0, error => ($row->{'error'} || ($row->{'hostname'} . ' did not answer')) });
+		return;
+	}
+	$c->render(json => {
+		ok => 1, host => $row->{'hostname'},
+		free_bytes => $row->{'free_bytes'}, free_human => $row->{'free_human'},
+		needed => $row->{'needed'}, enough => $row->{'enough'},
+	});
+}
+
 1;

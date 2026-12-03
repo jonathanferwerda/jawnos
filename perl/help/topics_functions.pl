@@ -215,7 +215,8 @@ $topic{'backup'} = {
 			'When an archive folder is set, the sealed files are also copied to a Backups folder on that card. The controller\'s Storage section sets Backup space, the percentage of the card those copies may use; the local snapshots stay in database/backups. A card that is unmounted simply receives no new copies, and a failed copy never fails the local backup.',
 			'Enc sets how many daily, weekly, monthly and yearly snapshots to keep. 0 turns a tier off, and the newest snapshot is always kept. A second-copy folder copies the newest sealed file to another host or removable disk; leaving it blank turns that copy off.',
 			'Enc also shows how much space the local snapshots use and how much of the archive card the copies occupy against the Backup space quota, and says when the card is over its cap.',
-			'Once a month, and whenever Verify now is pressed, the house decrypts the newest and oldest local snapshots and the newest card copy and runs the Doctor\'s integrity check. The result appears in Enc and is logged; a failure also raises a notification.'
+			'Once a month, and whenever Verify now is pressed, the house decrypts the newest and oldest local snapshots and the newest card copy and runs the Doctor\'s integrity check. The result appears in Enc and is logged; a failure also raises a notification.',
+			'Ask "is my backup sound?" and the same verification runs for the spoken answer, naming how many snapshots it checked. A backup that cannot open is reported as a failure, never as a clean one.',
 		],
 		related => [ 'devices_and_mesh', 'folders' ]
 	};
@@ -249,9 +250,20 @@ $topic{'devices_and_mesh'} = {
 			'A message a peer hands over is accepted only from a signed key this house has already pinned. A visitor may reply to a thread the house already holds; starting a new conversation needs a resident grant. A name in a query string is not enough.',
 			'A peer that logs in proves the name it claims with its key; a first contact is pinned from the key it offers, and a session that carries no proved name is not trusted for a lease.',
 			'A proved peer is rate-limited per house: 30 messages a minute and 120 actions an hour. The counters live on this machine and are not synced; a house that hits the cap is refused until its window slides.',
-			'The yellow dot in the corner is the sync notice. While a machine pulls or serves a snapshot, a ring around the dot fills with the overall progress, and the panel it opens stacks a bar for each step — the export, the download, and each table as it merges. A finished sync shows a green check and a failed one a red cross; clicking the dot pins the panel until you click it again, after which the notice resumes its ordinary short life. The size beside a completed sync is the encrypted snapshot that actually moved, not the whole database, so a change-only pull is usually far smaller than the full copy. While the on-screen keyboard is up the dots step out of the way and return as soon as it closes.'
+			'The yellow dot in the corner is the sync notice. While a machine pulls or serves a snapshot, a ring around the dot fills with the overall progress, and the panel it opens stacks a bar for each step — the export, the download, and each table as it merges. A finished sync shows a green check and a failed one a red cross; clicking the dot pins the panel until you click it again, after which the notice resumes its ordinary short life. The size beside a completed sync is the encrypted snapshot that actually moved, not the whole database, so a change-only pull is usually far smaller than the full copy. While the on-screen keyboard is up the dots step out of the way and return as soon as it closes.',
+			'You can ask a peer\'s room for a sync by name: "how much room does the laptop have for the sync?" asks that machine for the free space on the volume its copy would land on. A name that matches no machine, or more than one, is declined rather than guessed.',
 		],
 		verified => '2026-10-25',
 		related => [ 'backup', 'ble_bridge', 'tickets', 'network' ]
+	};
+$topic{'house_status'} = {
+		title => 'House status by voice', category => 'functions',
+		summary => 'Ask whether the house is locked, online, sound or busy.',
+		body => [
+			'The Guide answers a few house-wide questions without opening a window: "is the house locked?", "is the internet up?", "check the database" and "show me the last test report". Each reads the same state its app shows - the padlock answer for the lock, a short outside connection for the internet, the Doctor scan for the database, and the newest nightly report for the tests.',
+			'The answers decline rather than guess when the house holds no reading: no test report yet, or no machine by that name, leaves the turn with the Guide. "Restart the house" is the one command that asks first; it is staged until you say yes.',
+			'"What\'s waiting in the archive queue?" reads the same job list the Folders panel shows, counting the queued and running copies.',
+		],
+		related => [ 'security', 'backup', 'devices_and_mesh' ]
 	};
 1;

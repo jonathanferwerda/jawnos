@@ -769,4 +769,14 @@ sub action_39683 {
 	$c->render(json => { ok => 1, app => $app, device => $device });
 }
 
+# GET /manager/security/lock_state
+# Is the house locked? The same padlock answer the locked screen uses, plus
+# whether a lockdown is in force. It reads state only and changes nothing.
+sub action_99726 {
+	my $c = shift;
+	my $locked = eval { &padlock_locked_now($c) } ? 1 : 0;
+	my $lockdown = eval { &subs::lockdown_active() } ? 1 : 0;
+	$c->render(json => { ok => 1, locked => $locked, lockdown => $lockdown });
+}
+
 1;

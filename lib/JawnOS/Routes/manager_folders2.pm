@@ -28,6 +28,7 @@ sub routes {
 	[30715, 'post', '/manager/folders/cloud/register', 'action_30715'],
 	[30716, 'post', '/manager/folders/cloud/unregister', 'action_30716'],
 	[30717, 'post', '/manager/folders/cloud/delete', 'action_30717'],
+	[99724, 'get', '/manager/folders/cloud/peer_space', 'action_99724'],
 	);
 }
 

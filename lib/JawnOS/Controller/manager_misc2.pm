@@ -1902,4 +1902,27 @@ sub action_45412 {
 }
 
 
+# GET /manager/network/internet
+# Whether this machine can reach outside the house. A TCP connect to a public
+# resolver, tried twice over a short timeout, is enough to tell "the internet is
+# up" from "the house network is up but the world is not". It changes nothing.
+sub action_99727 {
+	my $c = shift;
+	require IO::Socket::INET;
+	my $online = 0;
+	foreach my $target ([ '1.1.1.1', 53 ], [ '8.8.8.8', 53 ]) {
+		my $sock = IO::Socket::INET->new(
+			PeerAddr => $target->[0],
+			PeerPort => $target->[1],
+			Proto    => 'tcp',
+			Timeout  => 2,
+		);
+		next unless $sock;
+		close $sock;
+		$online = 1;
+		last;
+	}
+	$c->render(json => { ok => 1, online => $online });
+}
+
 1;

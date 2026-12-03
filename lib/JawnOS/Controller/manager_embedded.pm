@@ -406,8 +406,25 @@ sub action_43620 {
 	my $chip_id = $c->param('chip_id') || '';
 	my $firmware = $c->req->upload('firmware');
 
-	if (!$ip || !$firmware) {
-		return $c->render(json => { success => 0, result => 'needs a board ip and a .bin' });
+	if (!$ip && !$firmware) {
+		return $c->render(json => { success => 0, result => 'needs a board ip or a staged image' });
+	}
+
+	# No browser file: send the image this machine already staged for the purpose
+	# (scripts/stage_firmware.pl), resolving the board's address when it was not
+	# given. This is the voice path: a person says "update the watch over wifi"
+	# and the house pushes its own current image, never a stale browser upload.
+	if (!$firmware) {
+		my $chip = $chip_id;
+		unless (length $chip) {
+			my $dev = &subs::embedded_device(&subs::rightNow(), $edt, '');
+			$chip = ref $dev eq 'HASH' ? ($dev->{'chip_id'} // '') : '';
+		}
+		my $pushed = &subs::firmware_push({
+			edt => $edt, chip_id => $chip, ip => $ip,
+			force => ($c->param('force') ? 1 : 0),
+		});
+		return $c->render(json => $pushed);
 	}
 
 	# The token rides this request, so only a house address may be dialled.
@@ -882,6 +899,64 @@ sub action_99711 {
 		result => $result,
 		room_count => $room_count + 0,
 		name => $watch->{'name'} || $edt,
+	});
+}
+
+# GET /manager/embedded/presence
+# Is a named watch, deck or board online? The System card's levels snapshot
+# already holds each board's last reading; this reads it (no fresh network
+# probe) and refuses a name that matches nothing or several boards.
+sub action_99725 {
+	my $c = shift;
+	my $want = lc($c->param('name') // '');
+	$want =~ s/^\s+|\s+$//g;
+	$want =~ s/^the\s+//;
+	unless (length $want) {
+		return $c->render(json => { ok => 0, error => 'name a watch, deck or board' });
+	}
+	my $key = sub {
+		my $s = lc(defined $_[0] ? $_[0] : '');
+		$s =~ s/[^\p{L}\p{N}]+//g;
+		return $s;
+	};
+	my $wkey = $key->($want);
+	my %purpose = (
+		watch => 'watch', deck => 'teletype', 't-deck' => 'teletype',
+		teletype => 'teletype', pico => 'microcontroller', board => 'microcontroller',
+		microcontroller => 'microcontroller', alarmclock => 'microcontroller',
+	);
+	my $snap = eval { &subs::levels_snapshot() } || {};
+	my $devices = (ref $snap->{'devices'} eq 'ARRAY') ? $snap->{'devices'} : [];
+	my %seen;
+	my @match;
+	foreach my $d ( @{$devices} ) {
+		next unless ref $d eq 'HASH';
+		next if $d->{'chip_id'} && $seen{ $d->{'chip_id'} }++;
+		my $nkey = $key->($d->{'name'});
+		my $mkey = $key->($d->{'model'});
+		my $pkey = $key->($d->{'purpose'});
+		my $hit = ($nkey ne '' && $nkey eq $wkey)
+			|| ($mkey ne '' && $mkey eq $wkey)
+			|| ($pkey ne '' && $pkey eq $wkey)
+			|| (($purpose{$want} // '') ne '' && ($d->{'purpose'} // '') eq $purpose{$want});
+		$hit ||= ($nkey ne '' && index($nkey, $wkey) >= 0);
+		$hit ||= ($mkey ne '' && index($mkey, $wkey) >= 0);
+		push @match, $d if $hit;
+	}
+	unless (scalar @match) {
+		return $c->render(json => { ok => 0, error => 'I do not know a device called ' . $want });
+	}
+	if (scalar @match > 1) {
+		return $c->render(json => { ok => 0, error => 'that name matches more than one device' });
+	}
+	my $d = $match[0];
+	$c->render(json => {
+		ok => 1,
+		name => (($d->{'name'} // '') ne '' ? $d->{'name'} : $want),
+		purpose => $d->{'purpose'},
+		online => ($d->{'online'} ? 1 : 0),
+		seen => $d->{'seen'},
+		link => $d->{'link'},
 	});
 }
 

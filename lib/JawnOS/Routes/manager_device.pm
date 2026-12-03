@@ -20,6 +20,10 @@ sub routes {
 	[38584, 'post', '/manager/device/request_status', 'action_38584'],
 	[38590, 'post', '/manager/device/join', 'action_38590'],
 	[38591, 'post', '/manager/device/leaf', 'action_38591'],
+	[99720, 'post', '/manager/device/flashlight', 'action_99720'],
+	[99721, 'get', '/manager/device/keyboard_shortcuts', 'action_99721'],
+	[99722, 'post', '/manager/device/nfc_scan', 'action_99722'],
+	[99723, 'post', '/manager/device/dictate', 'action_99723'],
 	);
 }
 

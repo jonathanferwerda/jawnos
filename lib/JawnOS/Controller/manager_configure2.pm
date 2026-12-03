@@ -1364,4 +1364,19 @@ sub action_50007 {
 	$c->render(json => $saved);
 }
 
+# GET /manager/configure/qa_report_latest
+# The newest report on this machine, for the voice answer. It reads the report
+# tree the nightly job writes; it does not run a test and does not hop to a
+# peer. No report yet is a refusal, so a spoken "last test report" declines
+# rather than inventing one.
+sub action_99728 {
+	my $c = shift;
+	my $reports = eval { &subs::qa_reports_list({ limit => 1 }) };
+	unless (ref $reports eq 'ARRAY' && scalar @{$reports}) {
+		$c->render(json => { ok => 0, error => 'there is no test report yet' });
+		return;
+	}
+	$c->render(json => { ok => 1, latest => $reports->[0], reports => $reports });
+}
+
 1;
