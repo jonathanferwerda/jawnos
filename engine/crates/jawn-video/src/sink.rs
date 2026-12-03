@@ -1145,10 +1145,12 @@ const STREAM_GOP_MILLIS: u128 = 250;
 /// joins just after one waits a whole `STREAM_GOP_MILLIS` for its first
 /// fragment. `-frag_duration` bounds that wait without touching the 250 ms
 /// keyframe cadence: measured standalone at 720p30 the first `moof` arrives
-/// 275 ms after spawn at the GOP alone, 209 ms with 200 ms and 177 ms with
-/// 150 ms, while the capped bitrate stays 5.76 Mbit/s. The shorter bound is
-/// therefore pinned; it only adds fragment headers to the same keyframes.
-const STREAM_FRAGMENT_MILLIS: u128 = 150;
+/// 275 ms after spawn at the GOP alone, 209 ms with 200 ms, and 177 ms with
+/// 150 ms; a later encoder bench with the muxed audio measured ~155 ms at
+/// 50 ms, and a 20 s engine-only read held 5.34 Mbit/s (gate: under 6). The
+/// shorter bound is therefore pinned; it trades a few more fragment headers for
+/// the shortest first fragment a seek or a late join can get.
+const STREAM_FRAGMENT_MILLIS: u128 = 50;
 
 /// The whole-number frame rate used by `-r`, and the GOP used by `-g` and
 /// `-keyint_min`: the frame count nearest `STREAM_GOP_MILLIS`, at least one.
@@ -3018,8 +3020,8 @@ mod tests {
             .expect("a fragment duration flag");
         assert_eq!(
             fmp4[fragment + 1],
-            "150000",
-            "the first fragment waits at most 150 ms (microseconds)"
+            "50000",
+            "the first fragment waits at most 50 ms (microseconds)"
         );
         assert_eq!(fmp4[fmp4.len() - 1], "pipe:1");
         // No audio source: the pictures-only contract is unchanged.

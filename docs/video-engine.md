@@ -1105,19 +1105,20 @@ still takes the full stop/plan/seek/start rebuild.
 bytes while `awaiting`, and the reply parks the pair on `buffered.start(0)`
 before re-anchoring.
 - *First fragment.* `frag_keyframe` alone waits for the next keyframe, a whole
-250 ms GOP. `-frag_duration 150000` bounds a fragment to 150 ms without
-weakening the keyframe cadence. Measured standalone on this box, spawn to the
-first `moof` at 720p30: 275 ms (GOP alone), 209 ms (200 ms bound), 177 ms
-(150 ms bound); the capped bitrate was unchanged at 5.75-5.76 Mbit/s (gate:
-under 6).
+250 ms GOP. `-frag_duration` bounds a fragment without weakening the keyframe
+cadence; the bound was lowered from 150 ms to 50 ms on 2026-12-02. The original
+standalone run measured 275 ms (GOP alone), 209 ms (200 ms bound) and 177 ms
+(150 ms bound). A later encoder bench with the muxed audio measured ~155 ms to
+the first `moof` at 50 ms against ~284 ms at 150 ms, and the capped bitrate
+stayed under 6 Mbit/s.
 - *Tests.* The Rust sink tests are a state table (`a_discontinuity_keeps_…`,
 `a_shape_change_…`, `a_slow_stream_client_…`, `an_encoder_fault_…`,
 `a_discontinuity_leaves_an_mjpeg_broadcast_untouched`); t/535 keeps the same
 socket and re-anchors on the buffered start at each seek target; t/537 pins the
-route's announce-before-seek and the absent-relay fallback. Live re-measurement
-is still owed: the parts above imply roughly 287 ms engine seek + 177 ms first
-fragment ≈ 465 ms before IPC and relay, so the 500 ms gate is plausible but not
-proven here.
+route's announce-before-seek and the absent-relay fallback. The live result is
+in the 2026-12-02 gate below; on the engine alone the decoder seek was 319 ms
+and the fMP4 stream reached `ftyp`/`moof` in ~344/439 ms at the old 150 ms
+bound.
 
 ### Phase 2 — smoothness, seek and hardware (2026-12-01)
 
@@ -1244,6 +1245,18 @@ forward). It sampled A/V drift for 300 s and then sought to 30, 45 and 60 s.
   in 39-60 ms, so the time is in the engine seek, the encoder respawn and the
   first fragment, not in the route. Every seek landed on its target, advanced,
   and had no stale chunks, media errors or append errors.
+- **The engine alone is much closer.** A separate engine-only run on the same
+  fixture measured the decoder seek at 319 ms to the first new frame, and the
+  fMP4 stream reached `ftyp`/`moof` in ~344/439 ms at the old 150 ms bound. The
+  live path's extra 1-2 s is browser and manager load; the harness also plays
+  the original `<video>`, so the box decodes the picture twice.
+- **The encoder's first fragment is shorter now.** The sink's fragment bound is
+  50 ms instead of 150 ms. A controlled encoder bench (one raw frame, the same
+  muxed audio input, 720p30) measured the first `moof` at ~155 ms against ~284 ms
+  at 150 ms, and a 20 s engine-only read held 5.34 Mbit/s (gate: under 6). The
+  live A/B on this loaded box was inconclusive — three alternating
+  runs gave a 150 ms median of 538 ms and a 50 ms median of 651 ms — so this is
+  an engine-level improvement, not a live-gate claim.
 - **Start misses too.** A separate clean 8 s start on the same fixture put the
   start control at 297 ms to the route's `stream` and 2,344 ms to the first
   anchored picture, so the 500 ms first-frame target is also not met on this
