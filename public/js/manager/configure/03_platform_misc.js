@@ -1372,4 +1372,24 @@ $(document).on('click', '.ollama_cloud_uninstall', function() {
 		}
 	});
 });
+$(document).on('click', '#ollama_cloud_share', function() {
+	var btn = $(this);
+	btn.prop('disabled', true);
+	$('#ollama_cloud_install_note').text(jawnosT('Adding the cloud models this house already has...'));
+	$.ajax({
+		url: '/manager/configure/ollama_cloud',
+		type: 'POST',
+		dataType: 'json',
+		data: { share: 1, timestamp: Date.now() },
+		success: function(r) {
+			btn.prop('disabled', false);
+			ollamaCloudRender(r || {});
+			$('#ollama_cloud_install_note').text(jawnosT('Added every cloud model this house already has.'));
+		},
+		error: function() {
+			btn.prop('disabled', false);
+			$('#ollama_cloud_install_note').text(jawnosT('Could not reach the manager.'));
+		}
+	});
+});
 $(function() { if ($('#ollama_cloud_available').length) { ollamaCloudLoad(); } });

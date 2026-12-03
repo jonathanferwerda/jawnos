@@ -873,6 +873,19 @@ sub action_19440 {
 	unless (($c->session('privilege') || '') eq 'citizen') {
 		return $c->render(status => 403, json => { ok => 0, error => 'citizen only' });
 	}
+	# Add every cloud model this house already holds - the local daemon's list and
+	# each peer's cached advert - to the shared list. This is how a phone with no
+	# Ollama of its own gets the laptop's cloud models: the direct transport needs
+	# only the key, so there is nothing to pull on the phone.
+	if ($c->param('share')) {
+		my $installed = &subs::ai_ollama_cloud_share_installed();
+		return $c->render(json => {
+			ok        => 1,
+			ready     => (&subs::ai_provider_ready('ollama_cloud') ? 1 : 0),
+			available => &subs::ai_ollama_cloud_catalogue(),
+			installed => $installed,
+		});
+	}
 	my $model = $c->param('model') // '';
 	if (length $model) {
 		my $names = &subs::ai_ollama_cloud_names([ $model ]);

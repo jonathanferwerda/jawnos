@@ -273,9 +273,16 @@ sub ai_ollama_cloud_alias {
 }
 
 # One list for the whole house, on the `all` settings row: a model enabled on
-# the laptop is enabled on every device, exactly like the key it calls with.
+# the laptop is enabled on every device, exactly like the key it calls with. A
+# list saved before it was house-wide can sit on one device (the phone's was on
+# `mobile`), so the house row answers first and the device row only when the
+# house row is absent. An empty house row is a deliberate "none", so it is not
+# overridden by an old device row.
 sub ai_ollama_cloud_models {
 	my $raw = eval { &subs::setting_grabber({ app => 'mail', setting => 'ollama_cloud_models', device => 'all' }) };
+	unless (defined $raw && length $raw) {
+		$raw = eval { &subs::setting_grabber({ app => 'mail', setting => 'ollama_cloud_models' }) };
+	}
 	return &ai_ollama_cloud_names($raw);
 }
 
@@ -295,6 +302,60 @@ sub ai_ollama_cloud_set {
 	eval { &subs::cache_delete({ app => 'mail', context => 'help_models_' . $sig }) };
 	eval { &subs::cache_delete({ app => 'search', context => 'ai_models_' . $sig }) };
 	return $names;
+}
+
+# The upstream catalogue id for one model row from Ollama's /api/tags. A cloud
+# model carries `remote_model`, the id ollama.com serves; a daemon that omits it
+# names the local alias (`gpt-oss:20b-cloud`, `gemma4:cloud`), which strips back
+# to the id. A local model answers '' and is not a cloud model.
+sub ai_ollama_cloud_upstream {
+	my ($m) = @_;
+	return '' unless ref $m eq 'HASH';
+	my $name = $m->{'model'};
+	$name = $m->{'name'} unless defined $name && !ref $name && length $name;
+	return '' unless defined $name && !ref $name && length $name;
+	my $remote = $m->{'remote_model'};
+	return $remote if defined $remote && !ref $remote && length $remote;
+	return '' unless $name =~ /(?::[\w.-]*cloud|-cloud)\b/i;
+	my $upstream = $name;
+	$upstream =~ s/:cloud\b//i;
+	$upstream =~ s/-cloud\b//i;
+	return $upstream;
+}
+
+# Every cloud model this house already holds, as the upstream ids the direct
+# transport calls. The local daemon speaks for itself; each peer's cached advert
+# covers the machines that pulled a model. A machine with no daemon (the phone)
+# still gets the laptop's models this way, with nothing to install.
+sub ai_ollama_cloud_installed {
+	my @rows;
+	my $ua = Mojo::UserAgent->new(connect_timeout => 2, inactivity_timeout => 3, request_timeout => 4);
+	my $tx = eval { $ua->get('http://localhost:11434/api/tags') };
+	if ($tx && !$tx->error && $tx->res->is_success) {
+		my $doc = eval { decode_json($tx->res->body) };
+		push @rows, @{ $doc->{'models'} } if ref $doc eq 'HASH' && ref $doc->{'models'} eq 'ARRAY';
+	}
+	foreach my $rm ( @{ &subs::db_select('remote_machines')->hashes || [] } ) {
+		my $cached = eval { decode_json($rm->{'ollama_models'} || '') };
+		push @rows, @{$cached} if ref $cached eq 'ARRAY';
+	}
+	my @names;
+	foreach my $m ( @rows ) {
+		my $upstream = &ai_ollama_cloud_upstream($m);
+		push @names, $upstream if length $upstream;
+	}
+	return &ai_ollama_cloud_names(\@names);
+}
+
+# Add every cloud model the house already holds to the shared list, so a machine
+# that cannot pull one (a phone with no Ollama) can still call it directly.
+sub ai_ollama_cloud_share_installed {
+	my @list = @{ &ai_ollama_cloud_models() };
+	my %seen = map { $_ => 1 } @list;
+	foreach my $name ( @{ &ai_ollama_cloud_installed() } ) {
+		push @list, $name unless $seen{$name}++;
+	}
+	return &ai_ollama_cloud_set(\@list);
 }
 
 # Pass a capability (chat, vision, image, audio) to keep only models that serve it.

@@ -476,7 +476,10 @@
 				<div id="ollama_cloud_install_note" class="cfg-note" style="margin:0 0 8px;"></div>
 				<div class="cfg-row">
 					<label><%= &subs::ui('Installed for the house') %></label>
-					<span id="ollama_cloud_installed_n" class="cfg-note" style="margin:0;"></span>
+					<span class="cfg-inline">
+						<span id="ollama_cloud_installed_n" class="cfg-note" style="margin:0;"></span>
+						<button type="button" class="button" id="ollama_cloud_share" hint="<%= &subs::ui('Add every cloud model this house already holds, so a phone with no Ollama can use them too') %>"><%= &subs::ui('Add all installed') %></button>
+					</span>
 				</div>
 				<div id="ollama_cloud_installed" style="max-height:160px;overflow:auto;"></div>
 			</div>
