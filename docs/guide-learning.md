@@ -68,6 +68,13 @@ prompt and the tests do not change.
 The measured answer - fixture accuracy, the live ledger's labelled-turn count and
 a timed PDL install attempt - is in `docs/guide-learn-bench.md`.
 
+The same 60-turn fixture was also run through sqlite-vec (TF-IDF/LSA and MiniLM
+vectors) and a set of standard Python models: `docs/guide-learn-sqlite-vec.md`
+and `docs/guide-learn-python.md`. Neither beat the pure-Perl perceptron under
+leave-one-out by more than a turn or two, neither is worth a Python/PyTorch
+sidecar at this label volume, and the live ledger still has zero successes to
+train on. The gate is labelled turns, not the toolchain.
+
 ## Next
 
 1. **A confident fast path - built.** `guide_turn_action_fast`
