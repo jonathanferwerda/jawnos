@@ -85,9 +85,15 @@ Still to do:
 - **Lock-screen capture from the real device** — we have mock geometry only;
   take a real capture.
 - **MMS on a real handset** — observed 2026-12-02 on the SM-S721W (build
-  1377 / 0.118.379). **Outbound passes:** the `smsMms` bridge wrote a sent
-  row (`content://mms` `_id=216`, thread 3) with its `image/jpeg` and
-  `text/plain` parts, and the carrier looped it back. **Inbound is blocked
+  1377 / 0.118.379). **Bridge send passes:** a hand-run console command
+  with a real parts array wrote a sent row (`content://mms` `_id=216`,
+  thread 3) with its `image/jpeg` and `text/plain` parts, and the carrier
+  looped it back. **The relay's parts handoff is the next check:**
+  `sms_mms_command` (`lib/JawnOS/Manager/Part31.pm`) JSON-encodes `$parts`
+  with `json_chars`, and `jawnSmsMms` (`public/js/mailbox.js`) stringifies
+  it again, so `JawnSms.mms`'s `new JSONArray` would receive a quoted
+  string. Have the router `JSON.parse` a string part (or pass the array
+  unencoded), then exercise the real composer and add a test. **Inbound is blocked
   by the manifest, not the flow:** the APK registers
   `com.jawnos/.JawnMmsPush` and `.JawnMmsReceiver`, but those classes live
   in `com.jawnos.app`, so a WAP push throws
