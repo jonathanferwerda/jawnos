@@ -635,7 +635,8 @@ push @gb::app_actions, (
 		},
 	},
 	{
-		app => 'configure', do => 'backup_verify', kind => 'read',
+		app => 'configure', do => 'backup_verify', kind => 'write',
+		confirm => 'I can verify the backups. Confirm it and I will.',
 		method => 'post', route => '/manager/configure/backup_verify',
 		params => {},
 		desc => 'verify the retained backups decrypt and pass the Doctor',
@@ -761,7 +762,8 @@ push @gb::app_actions, (
 		},
 	},
 	{
-		app => 'embedded', do => 'nfc', kind => 'read',
+		app => 'embedded', do => 'nfc', kind => 'write',
+		confirm => 'I can start the NFC reader. Confirm it and I will.',
 		method => 'post', route => '/manager/device/nfc_scan',
 		params => {},
 		desc => 'start the phone\'s Web NFC reader for one tag',
@@ -799,7 +801,8 @@ push @gb::app_actions, (
 		},
 	},
 	{
-		app => 'notes', do => 'dictate', kind => 'read',
+		app => 'notes', do => 'dictate', kind => 'write',
+		confirm => 'I can start dictating into the note. Confirm it and I will.',
 		method => 'post', route => '/manager/device/dictate',
 		params => {},
 		desc => 'start dictating into the note',

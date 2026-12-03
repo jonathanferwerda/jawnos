@@ -906,7 +906,7 @@ sub action_99711 {
 # Is a named watch, deck or board online? The System card's levels snapshot
 # already holds each board's last reading; this reads it (no fresh network
 # probe) and refuses a name that matches nothing or several boards.
-sub action_99725 {
+sub action_99755 {
 	my $c = shift;
 	my $want = lc($c->param('name') // '');
 	$want =~ s/^\s+|\s+$//g;

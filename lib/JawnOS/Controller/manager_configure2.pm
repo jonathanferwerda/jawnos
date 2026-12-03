@@ -1369,7 +1369,7 @@ sub action_50007 {
 # tree the nightly job writes; it does not run a test and does not hop to a
 # peer. No report yet is a refusal, so a spoken "last test report" declines
 # rather than inventing one.
-sub action_99728 {
+sub action_99758 {
 	my $c = shift;
 	my $reports = eval { &subs::qa_reports_list({ limit => 1 }) };
 	unless (ref $reports eq 'ARRAY' && scalar @{$reports}) {

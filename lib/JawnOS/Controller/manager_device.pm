@@ -875,7 +875,7 @@ sub action_38591 {
 # The handset's torch. The old GET /manager/torch answered plain text and only
 # on a mobile build; voice needs JSON, so this route names the state it wants
 # and answers whether the bridge took it. A desktop has no torch, and says so.
-sub action_99720 {
+sub action_99750 {
 	my $c = shift;
 	my $state = lc($c->param('state') // '');
 	unless ($state eq 'on' || $state eq 'off') {
@@ -899,7 +899,7 @@ sub action_99720 {
 # GET /manager/device/keyboard_shortcuts
 # The sheet the Help topic already builds, in JSON, so a spoken "what's the
 # shortcut for closing a window" reads the same words the page shows.
-sub action_99721 {
+sub action_99751 {
 	my $c = shift;
 	my @groups = &help::shortcut_sheet();
 	my @out = map {
@@ -916,7 +916,7 @@ sub action_99721 {
 # Ask the phone's own page to start Web NFC for one pending read. The browser
 # handler already posts what it reads to /manager/nfc/read; this route only
 # arms it and answers JSON so the app-action bridge can speak.
-sub action_99722 {
+sub action_99752 {
 	my $c = shift;
 	&Websocket::send('server', { console => &Websocket::console_command('nfcListen') });
 	$c->render(json => { ok => 1, started => 1 });
@@ -926,7 +926,7 @@ sub action_99722 {
 # Ask the page to start dictation into the note. The console handler finds the
 # open Notes editor (or opens Notes) and starts the keyboard's own dictation;
 # the transcript joins the note through the path the microphone already uses.
-sub action_99723 {
+sub action_99753 {
 	my $c = shift;
 	&Websocket::send('server', { console => &Websocket::console_command('dictateNote') });
 	$c->render(json => { ok => 1, started => 1 });

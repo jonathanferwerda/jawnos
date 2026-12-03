@@ -1419,7 +1419,7 @@ sub action_30717 {
 # How much room one named machine has for a sync. The Folders CloudSync dialog
 # already reads every peer this way; voice names one machine instead. A name
 # that matches no row, or more than one, is refused rather than guessed.
-sub action_99724 {
+sub action_99754 {
 	my $c = shift;
 	my $want = lc(&subs::unformat_name($c->param('host') // ''));
 	$want =~ s/^\s+|\s+$//g;
