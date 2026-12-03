@@ -1545,6 +1545,15 @@ sub voice_funnel_fast($text, $meta = {}) {
 	# their own shapes. An ambiguous person or period stays undef here.
 	my $recall = &voice_recall_answer($text, $meta);
 	return $recall if $recall;
+	# Wave 2's family resolvers: travel distance/nearest/named moment, media
+	# counts/next episode, and the daily shapes. Each returns undef when it is not
+	# sure, so the natural-language Guide keeps the turn.
+	my $travel = &voice_travel_answer($text, $meta);
+	return $travel if $travel;
+	my $media = &voice_media_answer($text, $meta);
+	return $media if $media;
+	my $daily = &voice_daily_answer($text, $meta);
+	return $daily if $daily;
 	# "weather station" is an app, not the forecast; leave that to the app grammar.
 	return undef if $low =~ /\bstation\b/;
 	# A weather question is answered from the forecast or the archive before the
