@@ -156,9 +156,10 @@ $topic{'phone'} = {
 		title => 'Phone', category => 'apps', app => 'phone',
 		templates => [ 'templates/apps/phone.html.ep', 'public/js/manager/phone.js', 'public/js/manager/screening.js' ],
 		controls => [ 'Known', 'Recent', 'Blocked', 'All', 'IVR', 'Dial', 'Ringtone', 'Lines', 'Add', 'Remove', 'Call', 'Call routing', 'Caller ID', 'Phone app', 'Block', 'Unblock', 'Save', 'Follow the person', 'Ring through', 'Receptionist', 'Voicemail', 'Reject', 'Arm the gateway', 'Hold music', 'Voicemail length', 'Record greeting', 'Stop', 'Play greeting', 'Remove greeting', 'Transcript', 'Transcription', 'Add flow', 'Edit flow', 'Rename flow', 'Delete flow', 'After', 'Hide', 'Add step', 'Remove step', 'Drag to reorder', 'Step type' ],
-		verified => '2026-12-02',
+		verified => '2026-12-03',
 		summary => 'Calls, the house\'s known contacts, and a dial pad.',
 		body => [
+			'Ask the Guide and it can work the reception: "screen my calls" arms the gateway for the next call, "what\'s the caller saying" reads the live transcript, and "let me talk to them" connects you to the screened call, asking before it arms or connects.',
 			'Phone shows the calls the house has logged - every call is an appointment with the subtype phone, on the caller\'s own app - and the numbers the house knows. The app remembers the tab you were last on, so opening it again lands on that pane - IVR, for one - rather than always starting at Known. Known is the people it knows; Recent lists the latest calls, and a row opens that person\'s thread; All adds the numbers that are only numbers, the ones a caller left behind that no name has claimed yet, which is where you go to find an unknown caller and name them.',
 			'Saying "who called" speaks the newest calls - each by the name the house knows, or the number when it has none, and when the call came. "Missed calls" keeps only the calls nobody answered. "Voicemail" speaks the latest message: who left it, when, and the words when the house can read its transcript; a message with no readable transcript is named as sealed, and with nothing filed it says there is no voicemail rather than inventing one.',
 			'A person can keep more than one line (a home number, a work number, a second mobile - set under Configure, in the app\'s Phones configuration, where the main line is the first row and every other line sits under it). They are listed together on one row, the plain phone number first and the rest with their type; tapping any one fills the dial pad with that number, and a call or text from any of them still reaches the person.',
@@ -224,6 +225,18 @@ $topic{'remote'} = {
 			'To test without the switch, press Start a local test relay, point the agent at the address it returns, and use the pass it shows as the agent\'s grant.'
 		],
 		related => [ 'network', 'appointment_windows' ]
+	};
+
+$topic{'house'} = {
+		title => 'The house state', category => 'apps', app => 'house',
+		'verified' => '2026-12-03',
+		summary => 'The laundry, room temperatures and the doors: what a sensor or a person last reported.',
+		body => [
+			'The house keeps a small state store for the readings no app owns: whether the laundry is dry, each room\'s temperature, and whether a door is locked. It is not a model of an appliance and it never invents one: it holds only what a sensor or a person has written, and an unset reading says so rather than guessing.',
+			'A sensor or a person writes one reading through POST /manager/home/laundry (state dry, wet or damp), POST /manager/home/room_climate (room, temperature and optional unit C or F) or POST /manager/home/door (door, locked 1 or 0). The matching GET reads it back as JSON. Each room and door keeps its own key, so a second room does not replace the first.',
+			'Ask the Guide "is the laundry dry", "what\'s the temperature in the living room" or "is the front door locked". With no reading the laundry says there is no state yet and the door says it does not know; a room with no reading is left to the Guide rather than answered with a temperature the house does not have. The security padlock reports this screen\'s own lock, not the front door, so it is not used as a door reading.'
+		],
+		related => [ 'phone', 'clothesline', 'market' ]
 	};
 
 1;

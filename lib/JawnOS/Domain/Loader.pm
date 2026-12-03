@@ -133,7 +133,7 @@ our %DOMAIN_MODULE;
 
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::DailyVoice' for qw(voice_daily_answer _daily_flat _daily_app_action _daily_spoken _daily_world_clock _daily_friend _daily_pay _daily_purchases _daily_window _daily_phone _daily_phone_like _daily_phone_named _daily_phone_kind _daily_phones _daily_phone_heard);
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::LifeVoice' for qw(voice_life_answer _life_flat _life_list _life_cut _life_number _life_person_app _life_app_action _life_spoken _life_word_key _life_note_delete _life_note_category_answer _life_note_categories_answer life_note_categories life_notes_category _life_reminder_answer _life_measure_sleep_answer _life_measure_goal_answer _life_measure_last_answer life_measure_answer life_step_goal _life_period_words _life_budget_answer life_budget_remaining _life_budget_app _life_budget_entry _life_rent_answer life_rent_due _life_freebusy_answer _life_freebusy_start life_free_busy _life_birthday_answer life_birthdays _life_next_birthday _life_day_start _life_date_ms _life_next_weekday_ms _life_next_clock_ms _life_next_month_ms _life_clock _life_parse_time _life_day_label);
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::ErrandVoice' for qw(voice_errand_answer);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::ErrandVoice' for qw(voice_errand_answer _errand_flat _errand_app_action _errand_spoken _errand_market_answer _errand_market_move_answer _errand_reception_answer _errand_clothesline_answer _errand_state_read _errand_state_write _errand_key _errand_door_key _errand_laundry_answer _errand_climate_answer _errand_door_answer);
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::MachineVoice' for qw(voice_machine_answer);
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::WorldVoice' for qw(voice_world_answer);
 

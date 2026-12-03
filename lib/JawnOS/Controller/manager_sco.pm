@@ -281,4 +281,19 @@ sub action_52006 {
 	}));
 }
 
+
+# POST /manager/sco/talk
+#
+# The spoken "let me talk to them": the same Connect me bridge the panel uses,
+# with the start action already chosen. The signalling hops still go through
+# /manager/sco/rtc; this is only the first one.
+sub action_99723 {
+	my $c = shift;
+	$c->render(json => &sco_client($c->param('machine'))->call({
+		cmd => 'rtc',
+		action => 'start',
+		message => {},
+	}));
+}
+
 1;

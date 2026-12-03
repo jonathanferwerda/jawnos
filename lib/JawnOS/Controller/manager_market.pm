@@ -118,17 +118,41 @@ sub action_3429 {
 }
 
 # POST /manager/market/item_kind
+# Move one row between the needs and the wishes. The screen names the row by its
+# uuid; the voice path names it by its own words, because a spoken "move batteries
+# to my wish list" has no uuid. A value that is neither need nor want is refused
+# rather than quietly read as a want, and a name that matches nothing says so
+# instead of moving an unrelated row.
 sub action_3451 {
 	my $c = shift;
-	my $uuid = $c->param('uuid');
-	my $kind = ($c->param('kind') || '') eq 'need' ? 'need' : 'want';
+	my $uuid = $c->param('uuid') || '';
+	my $text = $c->param('text') || '';
+	$text =~ s/^\s+|\s+$//g;
+	my $kind = lc($c->param('kind') || '');
+	return $c->render(json => { ok => 0, error => 'kind' })
+		unless $kind eq 'need' || $kind eq 'want';
+	return $c->render(json => { ok => 0, error => 'name the item or its uuid' })
+		unless length $uuid || length $text;
+	my $key = lc $text;
+	my $want = length $text ? (&subs::unformat_name($text) // '') : '';
 	my $list = &market_list();
-	my $found;
+	my $found = 0;
+	my $matched = '';
 	foreach my $it ( @{$list} ) {
-		if (($it->{'uuid'} || '') eq $uuid) { $it->{'kind'} = $kind; $found = 1; }
+		my $row_text = $it->{'text'} || '';
+		my $match = length $uuid
+			? (($it->{'uuid'} || '') eq $uuid ? 1 : 0)
+			: ((lc($row_text) eq $key || (length $want && (&subs::unformat_name($row_text) // '') eq $want)) ? 1 : 0);
+		next unless $match;
+		$it->{'kind'} = $kind;
+		$found++;
+		$matched = $row_text unless length $matched;
 	}
 	&market_save_list($list) if $found;
-	$c->render(json => { uuid => $uuid, kind => $kind });
+	$c->render(json => {
+		ok => 1, uuid => $uuid, text => (length $text ? $text : $matched),
+		kind => $kind, found => $found,
+	});
 }
 
 # POST /manager/market/item_delete
@@ -793,6 +817,52 @@ sub action_4362 {
 	my $contents = &market_maker($c);
 	my $window = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => 'market', contents => $contents }, $timestamp);
 	$c->render(json => { window => $window, html => $contents });
+}
+
+
+# GET /manager/market/needs
+# The needs half of the same list, for the Guide's spoken answer. The Shopping
+# tab's Needs filter and this read the one list; only the kind differs.
+sub action_99721 {
+	my $c = shift;
+	my $list = &market_list();
+	my @items;
+	foreach my $it ( @{$list} ) {
+		next unless ref $it eq 'HASH';
+		next unless lc($it->{'kind'} || '') eq 'need';
+		push @items, {
+			uuid => $it->{'uuid'} || '',
+			text => $it->{'text'} || '',
+			kind => 'need',
+			vendor => $it->{'vendor'} || '',
+			list => $it->{'list'} || '',
+			cart => $it->{'cart'} ? 1 : 0,
+			picked => $it->{'picked'} ? 1 : 0,
+		};
+	}
+	$c->render(json => { ok => 1, kind => 'need', count => scalar @items, items => \@items });
+}
+
+# GET /manager/market/wants
+# The wish list: the same rows as the needs read, with kind want.
+sub action_99722 {
+	my $c = shift;
+	my $list = &market_list();
+	my @items;
+	foreach my $it ( @{$list} ) {
+		next unless ref $it eq 'HASH';
+		next unless lc($it->{'kind'} || '') eq 'want';
+		push @items, {
+			uuid => $it->{'uuid'} || '',
+			text => $it->{'text'} || '',
+			kind => 'want',
+			vendor => $it->{'vendor'} || '',
+			list => $it->{'list'} || '',
+			cart => $it->{'cart'} ? 1 : 0,
+			picked => $it->{'picked'} ? 1 : 0,
+		};
+	}
+	$c->render(json => { ok => 1, kind => 'want', count => scalar @items, items => \@items });
 }
 
 1;

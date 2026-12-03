@@ -805,4 +805,38 @@ sub action_42101 {
 }
 
 
+
+# GET /manager/clothesline/next
+#
+# The learned line's next steps, for the Guide's spoken answer. The rail hangs
+# the whole line from the same two reads; this returns only the head, so a
+# spoken "what's next" costs one sequence walk and no window render.
+sub action_99725 {
+	my $c = shift;
+	my $daily = eval { &subs::clothesline_daily_hours() };
+	unless (ref $daily eq 'HASH') {
+		return $c->render(json => {
+			ok => 0, error => 'unavailable', count => 0, next => '', items => [],
+		});
+	}
+	my $now = &subs::rightNow();
+	my $anticipation = eval { &subs::clothesline_sequence_anticipate($daily, $now, limit => 5) } || {};
+	my $head = ref $anticipation->{'list'} eq 'ARRAY' ? $anticipation->{'list'} : [];
+	my @items;
+	foreach my $row ( @{$head} ) {
+		next unless ref $row eq 'HASH';
+		my $app = $row->{'app'} // '';
+		next unless length $app;
+		my $name = eval { &subs::format_name($app) } || $app;
+		push @items, { app => $app, name => $name, wave => ($row->{'wave'} // 0) };
+	}
+	$c->render(json => {
+		ok => 1,
+		count => scalar @items,
+		next => (@items ? $items[0]->{'name'} : ''),
+		items => \@items,
+		current_wave => ($anticipation->{'current_wave'} // 0),
+	});
+}
+
 1;

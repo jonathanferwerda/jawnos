@@ -138,11 +138,12 @@ $topic{'warehouse'} = {
 	};
 $topic{'market'} = {
 		title => 'Market', category => 'apps', app => 'market',
-		'verified' => '2026-11-15',
+		'verified' => '2026-12-03',
 		templates => [ 'templates/market/market.html.ep', 'public/js/manager/market.js', 'public/js/manager/market/01_tabs_and_receipts.js' ],
 		controls => [ 'The kind of list to shop from', 'Scope both tabs to one shop', 'Type an item and press Enter to add it', 'Read a barcode with a phone or this machine', 'Scan a whole receipt after the shop', 'Retire the cart and open the expense' ],
 		summary => 'The shopping list and the shopping run.',
 		body => [
+			'Ask the Guide and it reads the list: "what do I need from the store" speaks the needs, "what\'s on my wish list" speaks the wants, and "move batteries to my wish list" moves an item between them, asking first.',
 			'Market is where what you need to buy gathers. A Lists dropdown groups what to buy by kind, prepopulated with the house\'s categories (Clothes, Food, Household, Tech, and the rest) and opening the list you were last on; a Vendors dropdown scopes to a shop. The Shopping List tab holds what to buy, each row carrying a need/want dial, and Enter adds an item; the Shopping tab reads the same list through a Needs, Wants or All filter.',
 			'An item the warehouse says is due - one whose own quantity budget (keep 6 on hand) sits below its target, or whose Days left on the shelf is inside its Low stock days - is upgraded to a need on its own, so the shopping run already knows what is short. The row says which rule it was: how many days the shelf has left, or that it is below its keep level; the need badge on the Shopping tab carries the same note.',
 			'While you shop, tick an item off and drop it in the cart; Checkout retires the cart from the list and opens the transaction\'s category - the list\'s own, or the one chosen on the receipt - with an expense transaction filled line by line from the cart - quantity, unit and amounts are all editable there, and pressing Save is what records the purchases (each on the item\'s own app, and its stock move). The + beside Unit names a new packaging on the spot (a loaf, a bag of six) and offers it here and next time. Cancel just empties the cart back onto the list.',
