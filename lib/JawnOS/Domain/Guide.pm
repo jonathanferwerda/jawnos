@@ -1163,6 +1163,51 @@ my %GUIDE_RULE_STOP = map { $_ => 1 } qw(
 	want need like help
 );
 
+# The learned connection: from the turns the person rated good (or that worked),
+# which action did the Guide take for a similar question? This is a bounded
+# weighted memory, not a prompt of every past answer: the words of the new
+# question are compared with the words of each successful acting turn, and the
+# action with the strongest overlap wins. It returns one short sentence the
+# prompt can carry, or '' when no successful action turn is close enough. It
+# never carries the earlier answer or any action_args, so a hint cannot leak a
+# private value.
+sub guide_turn_action_hint {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $question = defined $opts->{'question'} ? "$opts->{'question'}" : '';
+	my $flat = lc $question;
+	$flat =~ s/[^a-z0-9\s]//g;
+	my @new = grep { length($_) > 1 && !$GUIDE_RULE_STOP{$_} } split /\s+/, $flat;
+	return '' unless @new;
+	my $rows = &guide_turn_recent({ successful => 1, limit => 200 });
+	my %score;
+	my $topic = lc(defined $opts->{'topic'} ? "$opts->{'topic'}" : '');
+	my $app = lc(defined $opts->{'window_app'} ? "$opts->{'window_app'}" : '');
+	foreach my $row ( @{ $rows || [] } ) {
+		next unless ref $row eq 'HASH';
+		my $action = $row->{'action'} // '';
+		next unless length $action;
+		my $old = lc($row->{'question'} // '');
+		$old =~ s/[^a-z0-9\s]//g;
+		my @old = grep { length($_) > 1 && !$GUIDE_RULE_STOP{$_} } split /\s+/, $old;
+		next unless @old;
+		my %old = map { $_ => 1 } @old;
+		my $overlap = grep { $old{$_} } @new;
+		next unless $overlap;
+		my $sim = $overlap / sqrt(scalar(@new) * scalar(@old));
+		$sim += 0.35 if length($topic) && lc($row->{'topic'} // '') eq $topic;
+		$sim += 0.20 if length($app) && lc($row->{'window_app'} // '') eq $app;
+		$score{$action} += $sim;
+	}
+	return '' unless %score;
+	my @rank = sort { $score{$b} <=> $score{$a} || $a cmp $b } keys %score;
+	my $top = $rank[0];
+	my $margin = $score{$top} - (defined $rank[1] ? $score{$rank[1]} : 0);
+	return '' if $score{$top} < 0.40 || $margin < 0.05;
+	return 'A similar request that worked used the action "' . $top
+		. '"; prefer it when it fits.';
+}
+
 sub guide_rule_candidates {
 	my $rows = &guide_turn_recent({ limit => 500 });
 	my %groups;

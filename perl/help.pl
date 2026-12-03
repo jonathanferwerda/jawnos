@@ -1112,11 +1112,14 @@ $update_rule
   or its position. You see only the rules whose words match this turn.
 TXT
 	my $prompt = $header . $lines . "\n" . $rules . &prompt_rules($match_text);
-	# The learning loop: when this turn has words to match on, append the earlier
-	# answers that worked. Bounded inside guide_turn_lessons, and last so it never
-	# crowds the rules or actions above it. A caller with no words keeps the prompt
-	# it had (the remote channel hands none and never got the local lessons).
+	# The learning loop: when this turn has words to match on, name the action
+	# that worked for a similar rated request, then append the earlier answers that
+	# worked. Both are bounded inside the domain, and last so they never crowd the
+	# rules or actions above. A caller with no words keeps the prompt it had (the
+	# remote channel hands none and never got the local lessons).
 	if (defined $match_text && length $match_text) {
+		my $hint = &subs::guide_turn_action_hint({ question => $match_text });
+		$prompt .= "\n" . $hint if defined $hint && length $hint;
 		my $lessons = &subs::guide_turn_lessons({ keywords => $match_text, limit => 3 });
 		$prompt .= "\n" . $lessons if defined $lessons && length $lessons;
 	}

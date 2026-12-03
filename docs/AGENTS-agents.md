@@ -44,6 +44,9 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   is the Handbook: goals, plans and journals are records like everything else. The read-only speed and
   quality report over its turn ledger is `perl scripts/guide_audit.pl --days 7` (`--json` for the
   machine form); it says whether the lexical/fast path looks sufficient or semantic retrieval is due.
+  The thumbs feed `guide_turn.verdict`; `guide_turn_action_hint` names the action that worked for a
+  similar rated question, and `guide_turn_lessons` appends the successful answers. `docs/guide-learning.md`
+  records the loop, the six-step cap and the PDL decision.
 - **Coding** — `public/js/manager/coding.js`, `templates/apps/coding_chat.html.ep`. Edits the repo,
   compiles, bumps/commits/pushes, restarts. Doubles as the **error watch** (Configure → Plat →
   Self-healing): reads `~/pty.log`, `manager.log` and browser fatals, stages a proposed fix, and only
