@@ -14,6 +14,9 @@ use Mojo::Template;
 use JawnOSTest;
 use RepoSource;
 
+# These fixtures are built in UTC; the house-zone day boundary is covered by t/601.
+local *subs::clock_zone_house = sub { 'UTC' };
+
 # The appointment wrapper closes with one row of headers: Evaluation (the report
 # it already showed), Inv (the item's shelf), Time, Count, $ and Meas. Each
 # period reading counts a row at its start, but time is the portion spent inside
@@ -49,6 +52,8 @@ $subs::say_quiet = 1;
 
 my $device = &subs::device_setter();
 my $now    = ts(2026, 11, 7, 12, 0, 0);   # a Saturday, so the week began Sunday November 1
+$db->query('insert into settings (setting, value, app, device, uuid, server_time) values (?,?,?,?,?,?)',
+	'clock_timezone', 'UTC', 'misc', $device, 'set-clock-zone', $now);
 my $row_id = 0;
 
 sub appt {
