@@ -55,6 +55,7 @@ local *subs::db_query = sub {
 	return bless { rows => $rows }, 'FakeQuery';
 };
 local *Manager::help_app_visible = sub { my $app = $_[0] // ''; return $app eq 'hidden_app' ? 0 : 1; };
+local *Manager::help_search = sub { return { apps => [] } };
 local *subs::appointment_private_now = sub { 0 };
 local *subs::private_reachable_now = sub { 0 };
 local *subs::private_revealed = sub { 0 };
@@ -75,7 +76,7 @@ local *subs::guide_resolve_target = sub {
 	my ($text, %opts) = @_;
 	my $key = lc($text // '');
 	$key =~ s/^\s+|\s+$//g;
-	my %app = (programming => 'programming', water => 'water', vape => 'vape');
+	my %app = (programming => 'programming', water => 'water', vape => 'vape', home => 'home', warwick => 'warwick');
 	my %person = (brian => 'brian_blake', 'brian blake' => 'brian_blake');
 	my %map = (($opts{'kind'} // '') eq 'person') ? %person : %app;
 	return { ok => 1, target => { app => $map{$key}, name => ucfirst($key) } } if $map{$key};
@@ -161,7 +162,8 @@ sub answer {
 	is($r->{'mode'}, 'time', 'the answer names the time mode');
 	is($r->{'speech'}, 'You spent 1 hour 30 minutes on Programming this week.',
 		'the speech sums the durations in the period');
-	like($sql[-1]->{'sql'}, qr/cast\(timestamp as integer\) >= \?/, 'the query bounds the period');
+	like($sql[-1]->{'sql'}, qr/cast\(timestamp as integer\) < \?/, 'the query bounds the period end');
+	like($sql[-1]->{'sql'}, qr/cast\(stop_timestamp as integer\) > \?/, 'and lets a session that began earlier reach into it');
 	ok(!defined answer('how much time did i spend on programming'), 'a question with no period is ambiguous');
 
 	@appts = ( { app => 'programming', type => 'stop', timestamp => $now - 60000, duration => '-5400000' } );
@@ -187,6 +189,45 @@ sub answer {
 	$r = answer('how long have i spent programming this week');
 	ok($r && $r->{'handled'}, 'the "how long" phrasing answers');
 	is($r->{'speech'}, 'You spent 1 hour 30 minutes on Programming this week.', 'and reads the same total');
+}
+
+# ------------------------------------------------------------ period overlap and all time
+{
+	# $now is Tuesday Dec 2 2025 15:00 UTC; the month began Dec 1 00:00 UTC.
+	my ($month_begin) = &subs::period_bounds('month', $now);
+	@appts = (
+		# opened in November, closed 2h into December
+		{ app => 'warwick', type => 'stop', timestamp => $month_begin - 10 * 3600000,
+		  stop_timestamp => $month_begin + 2 * 3600000, duration => -12 * 3600000 },
+		# a session wholly inside December
+		{ app => 'warwick', type => 'stop', timestamp => $month_begin + 5 * 3600000,
+		  stop_timestamp => $month_begin + 6 * 3600000, duration => -3600000 },
+		# still running: Dec 1 07:00 (after the stop) to now (32h)
+		{ app => 'warwick', type => 'start', timestamp => $month_begin + 7 * 3600000, duration => -1 },
+		# a note with a duration is not time spent
+		{ app => 'warwick', type => 'note', timestamp => $month_begin + 4 * 3600000, duration => 600000 },
+	);
+	my $r = answer('how much time did i spend on warwick this month');
+	ok($r && $r->{'handled'}, 'the month time answers across a session that began in November');
+	is($r->{'speech'}, 'You spent 35 hours on Warwick this month.',
+		'December gets the 2h tail of November plus the 1h session and the running 32h; the note is not counted');
+}
+{
+	@appts = (
+		{ app => 'home', type => 'stop', timestamp => $now - 12 * 3600000,
+		  stop_timestamp => $now - 11 * 3600000, duration => -3600000 },
+		{ app => 'home', type => 'start', timestamp => $now - 10 * 3600000, duration => -1 },
+		{ app => 'warwick', type => 'stop', timestamp => $now - 20 * 3600000,
+		  stop_timestamp => $now - 19 * 3600000, duration => -3600000 },
+		{ app => 'warwick', type => 'note', timestamp => $now - 18 * 3600000, duration => 600000 },
+	);
+	my $r = subs::voice_recall_action(
+		{ mode => 'time', app => 'home and warwick', period => 'all time' },
+		{ chip_id => 'device123' },
+	);
+	ok($r && $r->{'handled'}, 'a two-app total for all time answers');
+	is($r->{'speech'}, 'You spent 12 hours on Home and Warwick in total.',
+		'home 1h + 10h running and warwick 1h; the note is not counted');
 }
 
 # ------------------------------------------------------------ friends

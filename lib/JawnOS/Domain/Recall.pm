@@ -13,8 +13,11 @@ package subs;
 # start to stop, so a completed session is a `stop` whose duration is the
 # measured span. A row still open is a `start`, and the duration it carries is
 # the length the session was planned for, not the time it has run: the reads
-# below go through _recall_session_totals, which ignores a start's stored
-# duration and counts a running start from its timestamp to now instead.
+# the reads below go through _recall_session_totals, which ignores a start's stored
+# duration and counts a running start from its timestamp to the period's edge.
+# A session that crosses the period (started in November and stopped in
+# December) contributes only the part inside the period, so "this month" is
+# every minute actually lived in it.
 use strict;
 use warnings;
 use utf8;
@@ -77,6 +80,7 @@ sub _recall_ask_text($action) {
 	$period = 'this week' if $period eq 'week';
 	$period = 'this month' if $period eq 'month';
 	$period = 'today' if $period eq 'day';
+	$period = 'all time' if $period eq 'all' || $period eq 'alltime' || $period eq 'total' || $period eq 'ever';
 	my $app = $action->{'app'} // '';
 	my $person = $action->{'person'} // '';
 	$app =~ s/^\s+|\s+$//g;
@@ -231,35 +235,64 @@ sub _recall_time_spent($low, $device, $now) {
 	return undef unless defined $entity && length $entity;
 	$entity =~ s/\s+(?:this|last)\s+(?:week|month|year)\s*$//;
 	$entity =~ s/\s+(?:today|yesterday)\s*$//;
+	$entity =~ s/\s+(?:all[\s-]*time|in\s+total|ever|all)\s*$//;
 	$entity =~ s/^\s*(?:the|my|our|time|doing|spending|working\s+on)\s+//;
 	$entity =~ s/\s+$//;
 	return undef unless length $entity;
-	my $app = &_recall_resolve_app($entity, $device);
-	return undef unless length $app;
+	# One app, or several joined by "and"/"," for a combined total. The whole
+	# phrase is tried first, so an app whose own name carries "and" (Warwick Gas
+	# and Variety) is not split.
+	my @parts = grep { length } map { my $p = $_; $p =~ s/^\s+|\s+$//g; $p }
+		split /\s+and\s+|\s*,\s*|\s*\+\s*/i, $entity;
+	my @apps;
+	if (scalar @parts > 1) {
+		my @resolved = map { &_recall_resolve_app($_, $device) } @parts;
+		if (!grep { !length } @resolved) {
+			my %distinct;
+			@resolved = grep { !$distinct{$_}++ } @resolved;
+			@apps = @resolved if scalar @resolved > 1;
+		}
+	}
+	unless (@apps) {
+		my $whole = &_recall_resolve_app($entity, $device);
+		return undef unless length $whole;
+		@apps = ($whole);
+	}
+	my %seen_app;
+	@apps = grep { !$seen_app{$_}++ } @apps;
 	my ($begin, $end) = &_recall_period_bounds($period, $now);
 	return undef unless defined $begin && defined $end;
-	my $rows = &_recall_rows(
-		"select app, type, subtype, timestamp, duration, notes from appointments where app = ? and cast(timestamp as integer) >= ? and cast(timestamp as integer) < ? order by cast(timestamp as integer) asc",
-		$app, $begin, $end);
 	my $open = &_recall_private_open($device);
 	my @visible;
-	foreach my $row ( @{$rows} ) {
-		next unless &_recall_row_visible($row, $device, $open);
-		my $ts = $row->{'timestamp'};
-		next unless defined $ts && $ts =~ /^\d+$/;
-		next unless $ts + 0 >= $begin && $ts + 0 < $end;
-		push @visible, $row;
+	foreach my $app ( @apps ) {
+		# Every session that can touch the period: a stop that began before it,
+		# or a start still running. A row wholly before the start or after the end
+		# is left out.
+		my $rows = &_recall_rows(
+			"select app, type, subtype, timestamp, stop_timestamp, duration, notes from appointments where app = ? and cast(timestamp as integer) < ? and (stop_timestamp is null or stop_timestamp = '' or cast(stop_timestamp as integer) > ?) order by cast(timestamp as integer) asc",
+			$app, $end, $begin);
+		foreach my $row ( @{$rows} ) {
+			next unless &_recall_row_visible($row, $device, $open);
+			next unless ($row->{'app'} // '') eq $app;
+			next unless &_recall_presence($row);
+			push @visible, $row;
+		}
 	}
-	# A running start reaches only to the period's edge, not past it.
+	# A session that crosses a boundary contributes only the part inside it: a
+	# running start reaches to the period's edge, and a stop that began before
+	# the period is clipped at its start. This is why a November session's
+	# December portion is counted in December.
 	my $asof = (defined $now && defined $end && $now > $end) ? $end : $now;
 	my $total = 0;
-	foreach my $part ( @{ &_recall_session_totals(\@visible, $asof) } ) {
+	foreach my $part ( @{ &_recall_session_totals(\@visible, $asof, $begin, $end) } ) {
 		$total += $part->{'ms'} if defined $part->{'ms'};
 	}
 	return undef unless $total > 0;
-	my $label = &_recall_app_name($app);
-	my $speech = 'You spent ' . &_recall_duration_words($total) . ' on ' . $label . ' ' . $period . '.';
-	return { handled => 1, kind => 'recall', mode => 'time', app => $app, seconds => int($total / 1000), speech => $speech };
+	my @labels = map { &_recall_app_name($_) } @apps;
+	my $label = @labels == 1 ? $labels[0] : &_recall_list(@labels);
+	my $when = $period eq 'all' ? 'in total' : $period;
+	my $speech = 'You spent ' . &_recall_duration_words($total) . ' on ' . $label . ' ' . $when . '.';
+	return { handled => 1, kind => 'recall', mode => 'time', app => join(',', @apps), seconds => int($total / 1000), speech => $speech };
 }
 
 # "Who are my friends?" - the person apps whose relationship setting is friend.
@@ -309,7 +342,7 @@ sub _recall_seen($low, $device, $now) {
 	return undef unless @names;
 	my @shown = @names > 8 ? @names[0 .. 7] : @names;
 	my $more = @names > 8 ? ' and ' . (scalar(@names) - 8) . ' more' : '';
-	my $speech = ucfirst($period) . ' you saw ' . &_recall_list(@shown) . $more . '.';
+	my $speech = ($period eq 'all' ? 'In total' : ucfirst($period)) . ' you saw ' . &_recall_list(@shown) . $more . '.';
 	return { handled => 1, kind => 'recall', mode => 'seen', period => $period, count => scalar @names, speech => $speech };
 }
 
@@ -408,15 +441,13 @@ sub _recall_most_time($low, $device, $now) {
 	my @visible;
 	foreach my $row ( @{$rows} ) {
 		next unless &_recall_row_visible($row, $device, $open);
-		my $ts = $row->{'timestamp'};
-		next unless defined $ts && $ts =~ /^\d+$/;
-		next unless $ts + 0 >= $begin && $ts + 0 < $end;
+		next unless &_recall_presence($row);
 		push @visible, $row;
 	}
-	# A running start reaches only to the period's edge, not past it.
+	# A session that crosses the period contributes only its part inside it.
 	my $asof = (defined $now && defined $end && $now > $end) ? $end : $now;
 	my %total;
-	foreach my $part ( @{ &_recall_session_totals(\@visible, $asof) } ) {
+	foreach my $part ( @{ &_recall_session_totals(\@visible, $asof, $begin, $end) } ) {
 		next unless defined $part->{'ms'};
 		my $app = $part->{'row'}->{'app'} // '';
 		$total{$app} += $part->{'ms'} if length $app;
@@ -428,7 +459,7 @@ sub _recall_most_time($low, $device, $now) {
 	my $app = $ranked[0];
 	my $label = &_recall_app_name($app);
 	return undef unless length $label;
-	my $speech = 'You spent the most time with ' . $label . ' ' . $period . ', '
+	my $speech = 'You spent the most time with ' . $label . ' ' . ($period eq 'all' ? 'in total' : $period) . ', '
 		. &_recall_duration_words($total{$app}) . '.';
 	return { handled => 1, kind => 'recall', mode => 'most_time', app => $app, period => $period, seconds => int($total{$app} / 1000), speech => $speech };
 }
@@ -578,24 +609,39 @@ sub _recall_duration_ms($row) {
 
 # The length each row actually contributes, with sessions read the way the log
 # stores them. A `stop`, a `record` or a plain row carries the measured span in
-# `duration`, so it counts by size. A `start` row is different: its duration is
-# the length the session was *planned* for, not the time it has run, so it is
-# never read. A start that a later stop completes is covered by that stop's
-# measured span and adds nothing; a start with no following stop is still
-# running and counts from its timestamp to `$now` (never negative). The rows are
-# walked in time order, so a start can only pair with a stop that follows it.
-sub _recall_session_totals($rows, $now) {
+# `duration` (and, for a finished stop, its own start and stop timestamps). A
+# `start` row is different: its duration is the length the session was *planned*
+# for, not the time it has run, so it is never read. A start that a later stop
+# completes is covered by that stop's measured span and adds nothing; a start
+# with no following stop is still running and counts from its timestamp to the
+# period's edge. The rows are walked in time order, so a start can only pair with
+# a stop that follows it. The contribution is clipped to [begin,end], so a
+# session that opened in November and closed in December gives December only its
+# December part. With no bounds the whole span counts (the longest-session read).
+sub _recall_session_totals($rows, $now, $begin = undef, $end = undef) {
 	my @sorted = sort {
 		(0 + ($a->{'timestamp'} // 0)) <=> (0 + ($b->{'timestamp'} // 0))
 	} @{ ref $rows eq 'ARRAY' ? $rows : [] };
+	my $asof = defined $now ? int($now + 0) : 0;
+	$asof = $end if defined $end && $end < $asof;
+	my $period_begin = defined $begin ? int($begin + 0) : 0;
+	my $period_end = defined $end ? int($end + 0) : $asof + 1;
+	my $overlap = sub {
+		my ($from, $to) = @_;
+		$from = $period_begin if $from < $period_begin;
+		$to = $period_end if $to > $period_end;
+		return $to > $from ? $to - $from : 0;
+	};
 	my %open;
 	my @out;
 	foreach my $row ( @sorted ) {
 		my $type = lc($row->{'type'} // '');
 		my $app = $row->{'app'} // '';
+		my $ts = $row->{'timestamp'};
+		next unless defined $ts && $ts =~ /^\d+$/;
+		$ts += 0;
 		if ($type eq 'start') {
-			my $ts = $row->{'timestamp'};
-			push @{$open{$app}}, $row if defined $ts && $ts =~ /^\d+$/;
+			push @{$open{$app}}, $row;
 			next;
 		}
 		if ($type eq 'stop' && @{$open{$app} || []}) {
@@ -603,15 +649,22 @@ sub _recall_session_totals($rows, $now) {
 			# the start's planned duration is not counted a second time.
 			pop @{$open{$app}};
 		}
-		my $ms = &_recall_duration_ms($row);
-		push @out, { row => $row, ms => $ms } if defined $ms;
+		my $stop = $row->{'stop_timestamp'};
+		my $finish;
+		if (defined $stop && $stop =~ /^\d+$/ && $stop + 0 > $ts) {
+			$finish = $stop + 0;
+		}
+		else {
+			my $ms = &_recall_duration_ms($row);
+			$finish = defined $ms ? $ts + $ms : $ts;
+		}
+		my $ms = $overlap->($ts, $finish);
+		push @out, { row => $row, ms => $ms } if $ms > 0;
 	}
-	my $asof = defined $now ? int($now + 0) : 0;
 	foreach my $app ( keys %open ) {
 		foreach my $row ( @{$open{$app}} ) {
-			my $elapsed = $asof - (0 + $row->{'timestamp'});
-			$elapsed = 0 if $elapsed < 0;
-			push @out, { row => $row, ms => int($elapsed) };
+			my $ms = $overlap->(0 + $row->{'timestamp'}, $asof);
+			push @out, { row => $row, ms => $ms } if $ms > 0;
 		}
 	}
 	return \@out;
@@ -640,6 +693,8 @@ sub _recall_period_word($low) {
 	return 'this week' if $low =~ /\bthis\s+week\b/;
 	return 'yesterday' if $low =~ /\byesterday\b/;
 	return 'today' if $low =~ /\btoday\b/;
+	return 'all' if $low =~ /\ball[\s-]*time\b/ || $low =~ /\bin\s+total\b/
+		|| $low =~ /\bever\b/ || $low =~ /\bentire\s+history\b/ || $low =~ /\ball\b/;
 	return '';
 }
 
@@ -650,6 +705,10 @@ sub _recall_period_word($low) {
 # clock-change day that subtraction lands on the wrong date.
 sub _recall_period_bounds($period, $now) {
 	my ($begin, $end);
+	if ($period eq 'all') {
+		my $at = defined $now ? $now : &subs::rightNow();
+		return (0, $at + 1);
+	}
 	if ($period eq 'today') {
 		($begin, $end) = &subs::period_bounds('day', $now);
 	}
