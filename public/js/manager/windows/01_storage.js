@@ -256,6 +256,20 @@ function appWindowOpener(i,timestamp,v) {
 	appWindowOpenerNow(i, timestamp, v);
 }
 
+// Open an app's own window, never the appointment record that shares its name.
+// The home search falls back to appointmentGrabber; this is the start menu's
+// app path, exposed to an agent through the `openApp` console command. A
+// window already showing the appointment would just be focused, so drop that
+// shell first and let the opener render the app's page.
+function jawnosOpenApp(i) {
+	i = String(i || '');
+	if (!i || typeof appWindowOpener !== 'function') { return false; }
+	var existing = $('.wind').filter(function () { return $(this).attr('app') === i; });
+	if (existing.length) { existing.remove(); }
+	appWindowOpener(i, jawnosWindowTimestamp(), { visible: 'yes' });
+	return true;
+}
+
 function appWindowOpenerNow(i,timestamp,v) {
 	if (!i) {
 		return;

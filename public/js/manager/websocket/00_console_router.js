@@ -54,6 +54,10 @@ var jawnosConsoleCommands = {
 	appWindowOpener: function (a) {
 		if (typeof appWindowOpener === 'function') { appWindowOpener(a[0], a[1] || Date.now(), a[2] || {}); }
 	},
+	openApp: function (a) {
+		if (typeof jawnosOpenApp === 'function') { return jawnosOpenApp(a[0]); }
+		return 'no opener';
+	},
 	musicToggle: function (a) {
 		if (typeof musicToggle === 'function') { musicToggle(a[0], a[1] ? 1 : 0); }
 	},

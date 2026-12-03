@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/websocket/00_console_router.js public/js/manager/websocket/01_message_handler.js public/js/manager/websocket.js perl/Websocket.pl lib/JawnOS/Manager/Part31.pm lib/JawnOS/Domain/Render.pm t/lib/console_router_matrix.js
+# tests-for: public/js/manager/websocket/00_console_router.js public/js/manager/websocket/01_message_handler.js public/js/manager/websocket.js perl/Websocket.pl lib/JawnOS/Manager/Part31.pm lib/JawnOS/Domain/Render.pm t/lib/console_router_matrix.js public/js/manager/windows/01_storage.js scripts/open_app.pl
 # covers:    The console channel routes named commands and never evals a frame.
 
 use strict;
@@ -48,6 +48,13 @@ like($websocket, qr/sub console_command\s*\{/, 'the server builds command object
 my $part31 = source('lib/JawnOS/Manager/Part31.pm');
 like($part31, qr/cmd => 'smsSend'/, 'sms send is a command object');
 like($part31, qr/cmd => 'smsMms'/, 'sms mms is a command object');
+
+my $storage = source('public/js/manager/windows/01_storage.js');
+like($storage, qr/function jawnosOpenApp\(/, 'the app opener is a named function');
+like($storage, qr/existing\.remove\(\);.*appWindowOpener\(i, jawnosWindowTimestamp\(\)/s,
+	'the opener drops the appointment shell before rendering the app window');
+like($router, qr/openApp:\s*function/, 'the app opener is a console command');
+like(source('scripts/open_app.pl'), qr/cmd => 'openApp'/, 'the helper sends the openApp command');
 
 my $render = source('lib/JawnOS/Domain/Render.pm');
 like($render, qr/console_command\('terminalJs', \$command, 'terminal'\)/, 'the terminal is the named JS command, with its marker');
@@ -106,6 +113,10 @@ vm.createContext(ctx); vm.runInContext(code,ctx);
 let seen=null;
 ctx.jawnSmsMms=(d,t,p,u)=>{ seen=p; return 'ok'; };
 ctx.window.__jawnSmsResult=()=>{};
+let seenApp=null;
+ctx.jawnosOpenApp=(app)=>{ seenApp=app; return true; };
+ctx.jawnosConsoleRun({cmd:'openApp',args:['chat']});
+assert(seenApp === 'chat', 'openApp dispatched');
 ctx.jawnosConsoleRun({cmd:'smsMms',args:['555','hi','[{"path":"/x","mime":"image/png"}]','u1']});
 assert(Array.isArray(seen) && seen[0].path === '/x', 'string parts parsed');
 seen=null;
