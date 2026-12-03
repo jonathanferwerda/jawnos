@@ -74,8 +74,8 @@ Copy-Item "dist\JawnOS-$version.zip" releases\
 
 The MSI is a separate artifact for managed deployment. Build it from the same
 staged payload with `installer\windows\build-msi.ps1` and WiX 3.14's portable
-binaries; see `installer/windows/README.md`. The live seed/ticket acceptance passed on VM200 (2026-12-02), so it can be
-published beside the Setup.exe when the release process chooses.
+binaries; see `installer/windows/README.md`. The live seed/ticket acceptance passed on VM200 (2026-12-02), and the MSI is
+published in the v0.1.4187 release and the fixed releases feed.
 
 ## Integrity
 
@@ -120,7 +120,13 @@ Windows product's own counter; it is not compared with the Android app's
   "url": "https://github.com/jonathanferwerda/jawnos/releases/download/releases/JawnOS-0.1.2724-Setup.exe",
   "notes": "JawnOS 0.1.2724 for Windows x64.",
   "min_os": "10.0.22000",
-  "signed": false
+  "signed": false,
+  "msi": {
+    "filename": "JawnOS-0.1.2724.msi",
+    "sha256": "<64 lowercase hex characters>",
+    "size": 0,
+    "url": "https://github.com/jonathanferwerda/jawnos/releases/download/releases/JawnOS-0.1.2724.msi"
+  }
 }
 ```
 
@@ -162,6 +168,10 @@ Field notes:
   signature does **not** make it `true`: Windows still reports an untrusted
   publisher. This field is what lets a future updater refuse an unsigned file.
 
+- `msi` is optional. When the version has an MSI, it names the fixed-feed
+  asset and its hash, size and URL; a reader that does not know the field
+  ignores it.
+
 ### The fixed feed
 
 The manifest always lives at:
@@ -183,13 +193,17 @@ never change.
 ```powershell
 gh release create "v$version" `
     "releases\JawnOS-$version-Setup.exe" `
+    "releases\JawnOS-$version.msi" `
     "releases\JawnOS-$version.zip" `
     "releases\SHA256SUMS" `
     --repo jonathanferwerda/jawnos `
     --title "JawnOS $version (Windows)" `
     --draft `
-    --notes "Windows x64 per-user installer and portable zip. Verify with SHA256SUMS."
+    --notes "Windows x64 per-user installer, MSI and portable zip. Verify with SHA256SUMS."
 ```
+
+Include the MSI when the version has one. The 0.1.4187 release carries the
+Setup, MSI and `SHA256SUMS`; its portable zip was not built.
 
 Review the draft on GitHub, then publish it:
 
@@ -208,6 +222,7 @@ manifest naming an asset that is not there yet:
 
 ```powershell
 gh release upload releases "releases\JawnOS-$version-Setup.exe" `
+    "releases\JawnOS-$version.msi" `
     --clobber --repo jonathanferwerda/jawnos
 gh release upload releases "releases\windows_release.json" `
     --clobber --repo jonathanferwerda/jawnos
@@ -238,9 +253,11 @@ gh release delete-asset releases "JawnOS-<previous-version>-Setup.exe" `
 | Asset | Lives on | Purpose |
 | --- | --- | --- |
 | `JawnOS-<version>-Setup.exe` | `v<version>` | permanent download, winget URL, archived release |
+| `JawnOS-<version>.msi` | `v<version>` | per-user managed deployment; same payload as the Setup |
 | `JawnOS-<version>.zip` | `v<version>` | portable/Scoop path; unpack and run `Install.bat` |
-| `SHA256SUMS` | `v<version>` | human verification of both files |
+| `SHA256SUMS` | `v<version>` | human verification of the files it lists |
 | `JawnOS-<version>-Setup.exe` | `releases` feed | current stable bytes for the site and updater |
+| `JawnOS-<version>.msi` | `releases` feed | current MSI for managed deployment |
 | `windows_release.json` | `releases` feed | current version/hash/size at a fixed URL |
 | app assets | `releases` feed | Android; untouched by a Windows release |
 

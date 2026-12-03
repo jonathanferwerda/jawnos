@@ -146,6 +146,7 @@ administrative extraction and a file-only install/uninstall matched the staged
 payload (35,031 files, 1,253,916,491 bytes). The live seed/ticket action passed
 on VM200 (2026-12-02): the MSI seeded config.json and the database and minted
 the desktop ticket, and started no house.
+It is published in the `v0.1.4187` release and the fixed `releases` feed.
 
 The reproducible build path is deliberately deferred: download the portable
 Strawberry Perl archive and `cpanm` the pinned module set, the way

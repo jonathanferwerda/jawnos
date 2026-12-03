@@ -469,9 +469,8 @@ perl scripts/jawnos_deps.pl --desktop # also check/install the desktop's Qt WebE
   (`CN=JawnOS Test Signing`), so Windows reports an untrusted publisher; a
   CA-issued certificate is still to come.
 - **MSI.** `installer/windows/build-msi.ps1` builds a native per-user MSI
-  from the same payload with WiX 3.14. A 0.1.4187 MSI has been built and
-  live-install verified (seed and desktop ticket); it is not a published
-  download yet.
+  from the same payload with WiX 3.14. A 0.1.4187 MSI has been built, live-install verified (seed and desktop
+  ticket), and published in the Windows release and the fixed `releases` feed.
 
 ### Docker (a server)
 
