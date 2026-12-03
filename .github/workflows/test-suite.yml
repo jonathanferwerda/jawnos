@@ -3,8 +3,13 @@ name: test-suite
 # The repository's own gate on GitHub's Linux runner:
 #
 #   pull_request          the scoped picker over the changed files
-#   push to main/working  the full suite
+#   push to main          the full suite
 #   workflow_dispatch     the full suite (a manual probe of this file)
+#
+# `working` is landed many times an hour and the landing gate already runs the
+# suite on the dev box, so a cloud run per push only produced superseded,
+# cancelled runs. `main` is the stable branch and moves rarely, so its push is
+# the one worth a second environment.
 #
 # `perl scripts/run_tests.pl` is the runner, never bare `prove -l t`: it boots
 # the app once and forks a child per test file. `perl scripts/tests_for.pl
@@ -38,7 +43,6 @@ on:
   push:
     branches:
       - main
-      - working
   workflow_dispatch:
 
 permissions:
@@ -46,8 +50,8 @@ permissions:
 
 concurrency:
   group: tests-${{ github.workflow }}-${{ github.ref }}
-  # A newer PR supersedes its own earlier run; a push to main/working is the
-  # landing's full-suite evidence, so it is allowed to finish even if another
+  # A newer PR supersedes its own earlier run; a push to main is the stable
+  # post-promotion check, so it is allowed to finish even if another
   # push arrives behind it.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
