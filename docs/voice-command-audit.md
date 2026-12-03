@@ -1,6 +1,6 @@
 # Voice command audit
 
-**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4314 · **Scope:** watch, T-Deck,
+**Date:** 2026-11-27 · **Refreshed:** 2026-12-02 on the tree at v0.1.4327 · **Scope:** watch, T-Deck,
 Guide window, Guide associate · **Status:** inventory, refreshed against the voice funnel and the
 app-action bridge.
 
@@ -46,7 +46,7 @@ data work first. "Runs" means at least one surface can do it today.
   `say ask done measure where_when create remind generate play_music open_app close_app remote alias unalias`
   (`Ai.pm:1461`). The branches the brain actually runs are in `Ai.pm:1493-1710`.
 - **The app-action bridge adds one more verb, `app`.** It runs one declared action of the app the turn
-  was scoped to, through the app's own route, and speaks the result. There are **57 actions across
+  was scoped to, through the app's own route, and speaks the result. There are **66 actions across
   about 30 apps** in `@gb::app_actions` (`perl/gb/03_engines_and_tools.pl:165`, plus
   `09_voice_actions_house.pl`, `10_voice_actions_comms.pl`, `11_voice_actions_system.pl`). A write is
   held for the next yes unless the Confirmation Requirement is off (`lib/JawnOS/Manager/Part29.pm:756`).
@@ -176,7 +176,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 46 | "What's due today?" | Tasks | Runs | Task resolver; "due today" is a task's renewal anchor + frequency inside today. Payables are `budget`/`bills_due`. |
 | 47 | "Mark 'take out the garbage' done." | Tasks | Runs/Confirm | `tasks`/`tick` app action. |
 | 48 | "Add 'buy milk' to my tasks." | Tasks | Runs/Confirm | `tasks`/`add` app action. |
-| 49 | "Remind me to call Brian tomorrow at nine." | Clock | Runs | `remind` stages a start appointment plus the Clock alarm; the next yes saves it. |
+| 49 | "Remind me to call Brian tomorrow at nine." | Clock | Runs | `remind` stages a start appointment plus a same-day Clock alarm; the server decides the day and the next yes saves it. |
 | 50 | "What did I miss?" | Notifications | Runs | `notifications`/`list` app action. |
 
 ### 6. Health and measures (51-60)
@@ -200,13 +200,13 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 |---|---|---|---|---|
 | 61 | "How much did I spend this month?" | Accounting | Runs | `budget`/`spend_summary`; "month" is the budget app's rolling 30 days, not the calendar month. |
 | 62 | "How much did I spend at Walmart?" | Accounting | Runs | `budget`/`spend_summary` with a vendor; punctuation is stripped so "Walmart" matches `wal-mart`. |
-| 63 | "What was my biggest expense this month?" | Accounting | New | Top vendor/expense, not a text search. |
+| 63 | "What was my biggest expense this month?" | Accounting | Runs | `budget`/`biggest_expense` -> `GET /manager/budget/biggest_expense`; names the amount, vendor and period. |
 | 64 | "What's my balance?" | Accounting | Runs | `budget`/`account_balance`. |
 | 65 | "How long will my money last?" | Accounting | Runs | `budget`/`runway`. |
 | 66 | "What bills are due?" | Accounting | Runs | `budget`/`bills_due` reads `accounting_payables`; an empty set speaks "Nothing is due." |
 | 67 | "Pay the hydro bill." | Pay | Wire/Confirm | `budget`/`record_payable` (write, confirm); strongest confirmation. |
-| 68 | "What's Bitcoin worth?" | Crypto | New | `crypto_rate` `lib/JawnOS/Domain/Crypto.pm:182`; no action. |
-| 69 | "What's my crypto worth?" | Crypto | New | `crypto_wallets_report` `Crypto.pm:305`; no action. |
+| 68 | "What's Bitcoin worth?" | Crypto | Runs | `crypto`/`rate` -> `GET /manager/crypto/rate`; says "no rates yet" on an empty snapshot. |
+| 69 | "What's my crypto worth?" | Crypto | Runs | `crypto`/`holdings` -> `GET /manager/crypto/holdings`; an unpriced wallet says "no rate for it yet". |
 | 70 | "What did I buy at Costco last month?" | Warehouse | New | `vendor`/`total` are solid; `item` is often blank. |
 
 ### 8. Inventory, shopping, and store (71-80)
@@ -218,10 +218,10 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 73 | "Remove milk from the shopping list." | Market | Wire | `POST /manager/market/item_delete`; no app action. |
 | 74 | "How much coffee is left?" | Warehouse | Runs | `warehouse`/`on_hand`. |
 | 75 | "What's running low?" | Warehouse | Runs | `warehouse`/`low` sweeps every item through `warehouse_low_stock` (draw in the last 30 days, low/urgent state). |
-| 76 | "Where did the coffee go?" | Warehouse | Wire | `warehouse_moves` `lib/JawnOS/Manager/Part07.pm:69`; no app action. |
+| 76 | "Where did the coffee go?" | Warehouse | Runs | `warehouse`/`moves` -> `GET /manager/warehouse/moves`; the newest signed changes and when. |
 | 77 | "How many <item> do I have?" | Warehouse | Runs | `warehouse`/`on_hand`. |
 | 78 | "What did I sell today?" | Store | Wire | `store`/`orders` reads open register orders; sale totals are inline in the controller. |
-| 79 | "Ring up a coffee." | Store | New/Confirm | `POST /manager/store/register/item`; no app action. |
+| 79 | "Ring up a coffee." | Store | Runs/Confirm | `store`/`sell` -> `POST /manager/store/register/item`; `store`/`sale` completes it. One open order is required. |
 | 80 | "Who's working today?" | Store | New | `store_shift` table; no voice route. |
 
 ### 9. Media, camera, and documents (81-90)
@@ -248,7 +248,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 93 | "Read my latest email." | Email | Runs | `email`/`read` -> `GET /manager/mail/email/read_text`; a sealed body is named but not spoken. |
 | 94 | "Message Mom that I'm running late." | Chat/SMS | Runs/Confirm | `chat`/`send_text` and `email`/`send`; names resolve through `contact_for_name`. |
 | 95 | "Call Mom." | Phone | Runs/Confirm | `phone`/`dial`. |
-| 96 | "Who called?" | Phone | Wire | `phone_recent_unblocked` `lib/JawnOS/Manager/Part12.pm:426`; no app action. |
+| 96 | "Who called?" | Phone | Runs | `phone`/`recent` -> `GET /manager/phone/recent`; `missed=yes` filters missed calls, and `phone`/`voicemail` reads the latest transcript. |
 | 97 | "Send this to the table." | Guide/remote | Runs | `remote` is spoken; the peer runs nine verbs. |
 | 98 | "Read that again." | Voice | New | No last-reply store. |
 | 99 | "Translate this into French." | Translation | Wire | `translate` `gb/03:111`; typed guide only. |
@@ -263,7 +263,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 103 | "Mute." | Sound | Runs | `sound`/`set_volume` with `volume => 0`. |
 | 104 | "Update the watch's firmware." | Embedded | Runs/Confirm | `embedded`/`ota` -> `POST /manager/embedded/ota_uploader`. |
 | 105 | "Pair the watch here." | Embedded | Runs/Confirm | `embedded`/`now_me` -> `POST /manager/embedded/now_me`. |
-| 106 | "Show four rooms on the deck." | Embedded | Wire | Now Me pushes the room count; the dedicated room-count action is not built. |
+| 106 | "Show four rooms on the deck." | Embedded | Runs/Confirm | `embedded`/`rooms` -> `POST /manager/embedded/room_count`; a board with no rooms is refused. |
 | 107 | "Where's my phone?" | Devices | Wire | `Device.pm:497`; mesh/presence data, not GPS. |
 | 108 | "Lock the screen." | Security | Runs | `security`/`lock` app action. |
 | 109 | "Are there updates?" | Packages | Runs | `packages`/`outdated`. |
@@ -331,10 +331,10 @@ These are real, but they either duplicate a neighbour or need a gap closed first
 | 6 | `note` / `task` | **Done** - note add/read/search and task list/add/tick; open and due rules documented. |
 | 7 | `remind` | **Done** - stages a start appointment and its Clock alarm. |
 | 8 | `measure` | **Done** for walk/weight; steps and arbitrary measures open. |
-| 9 | `money` | **Done** for spend/balance/runway/bills/pay; biggest expense and crypto remain open. |
-| 10 | `stock` | **Done** for on-hand/stock-in/low sweep; moves and sell remain open. |
-| 11 | `mail` | **Done** for count/search/send/read; call/voicemail and sealed bodies remain gated. |
-| 12 | `device` | **Done** for battery/volume/OTA/Now Me/lock/updates/IP; room count remains open. |
+| 9 | `money` | **Done** - spend, balance, runway, bills, pay, biggest expense, crypto rate and holdings. |
+| 10 | `stock` | **Done** - on-hand, stock-in, low sweep, moves, ring-up and sale. |
+| 11 | `mail` | **Done** - count, search, send, read, who-called, missed calls and voicemail; sealed bodies remain gated. |
+| 12 | `device` | **Done** - battery, volume, OTA, Now Me, rooms, lock, updates and IP. |
 
 ---
 
@@ -353,13 +353,13 @@ Adding 120 verbs to the Guide prompt would bloat every turn and invite wrong pic
 | `place` | `mode` (where/day/most), `place` | 31, 33, 37 | built (fast) |
 | `note` | `do` (read/search), `text`, `when` | 41-44 | built (fast) |
 | `task` | `mode` (open/due), `app` | 45-48 | built (fast + app) |
-| `remind` | `text`, `when`, `app` | 49 | built (action) |
+| `remind` | `text`, `when`, `app` | 49 | built (action; server-decided same-day alarm) |
 | `measure` | `name`, `period`, `target` | 51-60 | partly |
-| `money` | `mode` (spend/balance/runway/bills/pay), `vendor`, `period` | 61-70 | built (app) for 61-66 |
-| `stock` | `mode` (list/add/on_hand/low/moves/sell), `item` | 71-80 | built (app) for on_hand/low/stock_in |
+| `money` | `mode` (spend/balance/runway/bills/pay/biggest/crypto), `vendor`, `period` | 61-70 | built (app) |
+| `stock` | `mode` (list/add/on_hand/low/moves/sell), `item` | 71-80 | built (app) |
 | `media` | `mode` (gallery/play/scan/draw/generate), `query` | 81-90 | partly (app) |
-| `mail` | `mode` (count/search/read/send/call), `query`, `to` | 91-97 | built (app) for count/search/read/send |
-| `device` | `mode` (battery/volume/ota/now_me/updates/ip/lock), `device` | 101-110 | built (app) for battery/volume/ota/now_me/lock/updates/ip |
+| `mail` | `mode` (count/search/read/send/call/voicemail), `query`, `to` | 91-97 | built (app) |
+| `device` | `mode` (battery/volume/ota/now_me/rooms/updates/ip/lock), `device` | 101-110 | built (app) |
 | `window` | `mode` (open/close/focus/minimise/theme), `app` | 115-117 | partly (open/close) |
 
 Meta commands ("what can I say", "repeat that", "stop talking", "never mind") should be handled by the
@@ -382,7 +382,10 @@ voice layer before the model, not by adding tools.
 | Agenda route | `GET /manager/help/agenda` -> `action_37709` (`lib/JawnOS/Routes/manager_help.pm:46`) |
 | Low-stock route | `GET /manager/warehouse/low` -> `action_5503` (`lib/JawnOS/Routes/manager_misc.pm:28`) |
 | Mail read route | `GET /manager/mail/email/read_text` -> `action_31763` (`lib/JawnOS/Routes/manager_mail.pm:36`) |
-| Device routes | `GET /manager/volume` / `POST /manager/volume/set` (`action_45411`/`45412`); `device_query` (43287), `ota_uploader` (43561), `now_me` (43099) |
+| Device routes | `GET /manager/volume` / `POST /manager/volume/set` (`action_45411`/`45412`); `device_query` (43287), `ota_uploader` (43561), `now_me` (43099), `room_count` (99711) |
+| Phone reads | `GET /manager/phone/recent` -> `action_23202`, `GET /manager/phone/voicemail` -> `action_23203` |
+| Money reads | `GET /manager/budget/biggest_expense` -> `action_22592`; `GET /manager/crypto/rate` -> `action_8780`, `/manager/crypto/holdings` -> `action_8782` |
+| Stock reads/writes | `GET /manager/warehouse/moves` -> `action_5504`; `POST /manager/store/register/item` (6415) and `/sale` (6419) |
 | Spoken watch/deck verbs (topic-scoped) | `lib/JawnOS/Domain/VoiceFunnel.pm:249`; fallback set `lib/JawnOS/Domain/Ai.pm:1461` |
 | Peer-hop allow-list and executor | `lib/JawnOS/Manager/Part28.pm:454` and `:469` |
 | Browser executor and label | `public/js/manager/help.js:362` and `:314` |
@@ -421,19 +424,29 @@ voice layer before the model, not by adding tools.
 - **A place name round-trips through the app key.** "Where am I" maps `help_where`'s display name
   back to an app with `unformat_name` for the visibility gate; a name that does not round-trip leaves
   the wrist unanswered rather than naming a hidden place.
-- **A reminder's extra Clock alarm is same-day only.** The alarm route has no date, so `remind` sets
-  the extra alarm only when the reminder falls today; a later day relies on the appointment's own
-  alarm. The screen applies the same house-zone rule, so a browser clock skewed across midnight can
-  briefly disagree with the wrist.
+- **A reminder's same-day alarm is decided on the server.** The stage response carries the house-zone
+  verdict, and the wrist and screen both read it. The alarm's hour and minute still come from the
+  browser's own clock, so a browser in another time zone can set the right day at the wrong wall-clock
+  time.
+- **A spoken sale needs one open order.** With no explicit `id`, `store`/`sell` uses the sole open
+  register order; two open tabs make it refuse rather than guess, so the model should read
+  `store`/`orders` first and pass the id.
+- **The room-count push can re-home a device.** `embedded`/`rooms` calls Now Me with `force_home`, the
+  same path the panel's per-setting push uses; a watch whose homebase is another machine can move to
+  whichever machine served the turn.
 - **The low-stock sweep needs a draw.** It reports an item only when it has been drawn in the last 30
   days and reads low/urgent, matching Market; an already-empty item the house never consumes is not
   reported.
 - **Mail read uses the house vault key.** The body is decrypted with `suds_grabber` like the reader and
   search, not a per-request key; a sealed body is named but never spoken. A manager session that can
-  reach the route can read any body sealed to the house key, exactly as the reader can.
-- **The agenda lists appointment rows, not only calendar events.** It excludes `type='measure'` but
-  can include a photo, invoice or similar row for the day; a narrower event-type filter is the
-  follow-up if that proves noisy.
+  reach the route can read any body sealed to the house key, exactly as the reader can. A voicemail
+  recording the gateway has kept but `Reception.pl` has not filed into an appointment is invisible
+  until the next filing pass.
+- **Crypto reads the live snapshot.** `crypto`/`rate` and `crypto`/`holdings` say "no rates yet" when
+  the snapshot is empty, and an unpriced wallet says "no rate for it yet" rather than zero.
+- **The agenda is a closed event set.** It reads only `start`, `stop`, `record` and `command` rows;
+  `measure`, media, invoice and note records are not events. A custom or `usual`/`cancel` row that
+  should appear on the calendar would be silent until the set is widened.
 - **"Turn it up" defaults to every active machine.** `sound`/`set_volume` defaults to `target => all`;
   the model must choose `self` to move only the speaker's output. A freshly booted machine may also
   answer "no battery reading" until the first levels pass fills the cache.
@@ -461,23 +474,22 @@ voice layer before the model, not by adding tools.
 
 - `perl scripts/where.pl --outline lib/JawnOS/Domain/VoiceFunnel.pm` - the fast resolvers are weather,
   person, place, note/task, agenda and history/visit.
-- `grep` of `@gb::app_actions` in `perl/gb/0*.pl` and `10/11` - 57 declared actions across about 30
+- `grep` of `@gb::app_actions` in `perl/gb/0*.pl` and `10/11` - 66 declared actions across about 30
   apps.
 - `perl scripts/agent_help.pl --schema=appointments` - no `phone` or `email` column; the fixed query
   selects `app, notes, timestamp`, and `t/490-guide-parity.t` proves the note and contact rows.
 - `perl scripts/run_tests.pl t/483-voice-funnel.t` - the person, place, note, task and agenda
-  resolvers claim their shapes and leave weather/history alone.
+  resolvers claim their shapes; the agenda excludes media/invoice rows.
 - `perl scripts/run_tests.pl t/499-appointment-voice-loop.t` - a reminder stages, holds for yes, and
   saves with its Clock alarm.
-- `perl scripts/run_tests.pl t/495-voice-house-actions.t` - the spend, bills-due and low-stock actions
-  name real JSON routes and speak their answers.
-- `perl scripts/run_tests.pl t/496-voice-comms-actions.t` - the mail read action speaks a fixture
-  body and refuses a sealed one.
-- `perl scripts/run_tests.pl t/497-voice-system-actions.t` - the battery, volume, OTA and Now Me
-  actions name real routes and speak their answers.
+- `perl scripts/run_tests.pl t/495-voice-house-actions.t` - the spend, bills-due, low-stock, biggest-expense, crypto, moves and store actions name real routes and speak their answers.
+- `perl scripts/run_tests.pl t/496-voice-comms-actions.t` - mail read, who-called, missed calls and
+  voicemail speak fixtures and refuse sealed bodies.
+- `perl scripts/run_tests.pl t/497-voice-system-actions.t` - battery, volume, OTA, Now Me and rooms
+  name real routes and speak their answers.
 - `perl scripts/run_tests.pl t/583-birthday-app-name.t` - an app key and a display name both find
   the saved birthday.
 - `perl scripts/run_tests.pl t/488-history-visit.t` - `find`'s `last` is the newest past-or-present
   row and `next` is the future row; the 80-row cap remains.
 - The person, place, birthday, remind, money, note/task, agenda, stock, mail, device and `find`
-  changes landed as v0.1.4295-v0.1.4314; this file is their doc sync.
+  changes landed as v0.1.4295-v0.1.4327; this file is their doc sync.

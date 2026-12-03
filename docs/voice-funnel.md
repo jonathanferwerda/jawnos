@@ -43,7 +43,7 @@ Some questions are better answered without a model:
 - **Person** — `voice_funnel_person_answer` answers who someone is, their phone or email, how you know them, and their birthday. It resolves the name with `guide_resolve_target`, reads the primary line from `contact_lines`, the relationship from the person app, and the birthday from `saved_birthday_ms`; an ambiguous name returns undef so the Guide asks.
 - **Place** — `voice_funnel_place_answer` answers where you are (the nearest measured place), where you went today/yesterday/this or last week (the `continent` fixes collapsed by `travel_collapse_places`), and which place you visit most (past `stop` rows). Distance and a standalone nearest query are not built.
 - **Note / task** — `voice_funnel_note_answer` searches `notes.text`, skips tombstones and gates each app; `voice_funnel_task_answer` reads open and due-today tasks from the per-app `tasks` settings, using the Tasks app's own rule for open and due. Both run before weather and history, so "what did I note about the weather" is a note.
-- **Agenda** — `voice_funnel_agenda_answer` reads the visible appointments in a period (today, tomorrow, this week) or the next future row, groups a week by local day, and speaks each entry; hidden and private rows are skipped.
+- **Agenda** — `voice_funnel_agenda_answer` reads the visible appointments in a period (today, tomorrow, this week) or the next future row, groups a week by local day, and speaks each entry; hidden and private rows are skipped. It reads only the event types `start`, `stop`, `record` and `command`; media, invoice, measure and note rows are not events.
 - **Find / stop** — the spoken Guide now has a `find` branch (`Manager::help_search`) and a `stop` branch (`voice_command_apply`). These were already server-side; the funnel exposes them to the wrist.
 
 The Guide window and its associate call the same answers through
@@ -166,6 +166,15 @@ summary. The registry is `@gb::app_actions` in
   Now Me routes.
 - `sound` / `volume` (read) and `set_volume` (write) — `GET /manager/volume`
   and `POST /manager/volume/set`; the set defaults to every active machine.
+- `budget` / `biggest_expense` (read) — `GET /manager/budget/biggest_expense`.
+- `crypto` / `rate` and `holdings` (read) — the live snapshot and the wallet
+  report.
+- `warehouse` / `moves` (read) — `GET /manager/warehouse/moves`.
+- `store` / `sell` and `sale` (write) — the register item and the completed
+  sale.
+- `phone` / `recent` and `voicemail` (read) — the call log and the latest
+  filed voicemail.
+- `embedded` / `rooms` (write) — `POST /manager/embedded/room_count`.
 
 The gates are in code, not only in the prompt:
 
@@ -264,9 +273,9 @@ hour. The task, money, warehouse and inventory actions live in `09_`.
 appointment through the same held-write path as `create`, and on yes saves the
 appointment and sets the Clock alarm for its hour and minute. The alarm route
 carries no date, so the extra alarm is set only when the reminder falls today;
-a later day relies on the appointment's own alarm. The screen applies the same
-house-zone rule; a browser clock skewed across midnight can briefly disagree
-with the wrist.
+the stage response carries the server's house-zone verdict, and the wrist and
+screen both read it. A later day relies on the appointment's own alarm. The
+alarm's hour and minute still come from the local clock.
 
 ### The Guide makes media
 
@@ -359,13 +368,19 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
   the held-write list, confirm and cancel routes, and the weather/history/
   person/place/note/task/agenda routes the Guide uses.
 - `lib/JawnOS/Routes/manager_misc.pm`, `Controller/manager_misc.pm` —
-  `/manager/warehouse/low`, the low-stock sweep's JSON route.
+  `/manager/warehouse/low` and `/manager/warehouse/moves`.
 - `lib/JawnOS/Routes/manager_mail.pm`, `Controller/manager_mail.pm` —
   `/manager/mail/email/read_text`, the plain-text letter the voice reads.
 - `lib/JawnOS/Routes/manager_misc2.pm`, `Controller/manager_misc2.pm` —
   `/manager/volume` and `/manager/volume/set`.
 - `lib/JawnOS/Routes/manager_embedded.pm`, `Controller/manager_embedded.pm` —
-  the battery, OTA and Now Me routes the device actions call.
+  the battery, OTA, Now Me and room-count routes the device actions call.
+- `lib/JawnOS/Routes/manager_phone.pm`, `Controller/manager_phone.pm` —
+  `/manager/phone/recent` and `/manager/phone/voicemail`.
+- `lib/JawnOS/Routes/manager_crypto.pm`, `Controller/manager_crypto.pm` —
+  `/manager/crypto/rate` and `/manager/crypto/holdings`.
+- `lib/JawnOS/Routes/manager_store.pm`, `Controller/manager_store.pm` — the
+  register item and sale routes the store actions call.
 - `lib/JawnOS/Controller/manager_misc6.pm`, `lib/JawnOS/Routes/manager_misc6.pm` —
   the camera photo/video routes.
 - `public/js/manager/camera.js`, `public/js/manager/windows/03_stack.js`,
@@ -398,6 +413,7 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
   `t/491-camera-window-voice.t`, `t/493-remote-voice.t` — matcher, scope,
   router contract, identity, weather, history/visit, person, place, note/task,
   agenda, the action gates, the held write, the reminder, the Store family,
-  the low-stock sweep, mail read, device battery/volume/OTA, the card, the
-  Guide parity, the camera press, the window close and the remote machine
-  relay; `t/494-activity-card.t` covers the activity stamp and the voice card.
+  the low-stock sweep, moves and sale, mail read/calls/voicemail, device
+  battery/volume/OTA/rooms, the card, the Guide parity, the camera press, the
+  window close and the remote machine relay; `t/494-activity-card.t` covers
+  the activity stamp and the voice card.
