@@ -66,6 +66,8 @@ sub load {
 	require './perl/gb/09_voice_actions_house.pl';
 	require './perl/gb/10_voice_actions_comms.pl';
 	require './perl/gb/11_voice_actions_system.pl';
+	require './perl/gb/12_voice_actions_errand.pl';
+	require './perl/gb/13_voice_actions_media.pl';
 	%TOPIC = %help::topic;
 	%APP_PAGE = map { (my $b = $_) =~ s{.*/}{}; $b =~ s{\.html\.ep$}{}; $b => 1 }
 		grep { -f } glob('templates/apps/*.html.ep');
