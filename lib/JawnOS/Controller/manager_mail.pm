@@ -439,6 +439,11 @@ sub action_31513 {
 	my $m = &subs::db_select('mailbox', undef, { uuid => $uuid })->hashes->[0];
 	return $c->render(json => { html => '' }) unless $m;
 
+	# A session that has not resolved the data key cannot open a letter: answer
+	# sealed before the thread is rendered, rather than reaching the house key.
+	return $c->render(json => { result => 'sealed', sealed => 1, html => '' })
+		unless &subs::session_suds($c);
+
 	# the whole conversation: every letter sharing the thread key, oldest first. The
 	# key is a header chain, set when each letter was written or received; a row
 	# from before the column has none, so it stands alone rather than guessing at a
@@ -474,7 +479,10 @@ sub action_31513 {
 # than handed over empty.
 sub action_31763 {
 	my $c = shift;
-	my $suds = &subs::suds_grabber();
+	# The caller's key, never the house vault's: a session that has not resolved
+	# the data key (a password bootstrap) gets no body, even for a letter the
+	# house key would open.
+	my $suds = &subs::session_suds($c);
 	my $folder = $c->param('folder');
 	my $uuid = $c->param('uuid') || '';
 	my $search = $c->param('search') || '';
@@ -489,8 +497,8 @@ sub action_31763 {
 			: @{ &subs::db_query("select * from mailbox where status != 'trash' and coalesce(status, '') != 'ignored'")->hashes };
 		my @matched = grep {
 			my $hay = lc join ' ',
-				&subs::note_decrypter($suds, $_->{'subject'} || ''),
-				&subs::note_decrypter($suds, $_->{'body'} || ''),
+				($suds ? &subs::note_decrypter($suds, $_->{'subject'} || '') : ''),
+				($suds ? &subs::note_decrypter($suds, $_->{'body'} || '') : ''),
 				($_->{'email'} || ''), ($_->{'cc'} || ''), ($_->{'bcc'} || ''),
 				($_->{'from_email'} || '');
 			index($hay, $needle) >= 0;
@@ -504,10 +512,10 @@ sub action_31763 {
 	}
 	return $c->render(json => { result => 'none' }) unless $row;
 
-	my $subject = &subs::note_decrypter($suds, $row->{'subject'} || '');
+	my $subject = $suds ? &subs::note_decrypter($suds, $row->{'subject'} || '') : '';
 	my $cipher = $row->{'body'} || '';
-	my $body = &subs::note_decrypter($suds, $cipher);
-	my $sealed = (length $cipher && !length $body) ? 1 : 0;
+	my $body = $suds ? &subs::note_decrypter($suds, $cipher) : '';
+	my $sealed = (!$suds || (length $cipher && !length $body)) ? 1 : 0;
 
 	# who it is from: an inbox row carries the sender in `email`; a sent, outbox
 	# or draft row carries the recipient there and our own account in from_email.

@@ -115,6 +115,9 @@ is_deeply([ sort keys %{ $read->{'params'} } ], [ 'folder', 'search', 'uuid', 'w
 	};
 	subs::preload('suds_grabber');
 	local *subs::suds_grabber = sub { return 'mail-read-fixture-key' };
+	# session_suds prefers the worker's cached key; start clean so it resolves
+	# through the fixture grabber above.
+	local $gb::suds = undef;
 
 	my $read_uuid = 'test-mail-read-fixture';
 	&subs::db_insert('mailbox', {
@@ -138,9 +141,24 @@ is_deeply([ sort keys %{ $read->{'params'} } ], [ 'folder', 'search', 'uuid', 'w
 
 	{
 		package MailReadTestController;
-		sub new { my ($class, %param) = @_; return bless { param => \%param }, $class }
+		sub new {
+			my ($class, %arg) = @_;
+			my $session = delete $arg{'session'};
+			return bless { param => \%arg, session => ($session || {}) }, $class;
+		}
 		sub param { return $_[0]->{'param'}->{$_[1]} }
+		sub session {
+			my ($self, $key, $value) = @_;
+			return $self->{'session'}{$key} unless @_ > 2;
+			$self->{'session'}{$key} = $value;
+			return $value;
+		}
 		sub render { my ($self, %args) = @_; $self->{'rendered'} = $args{'json'}; return 1 }
+		sub render_to_string {
+			my ($self, %args) = @_;
+			$self->{'rendered_count'}++;
+			return 'RENDERED:' . ($args{'messages'} ? scalar @{ $args{'messages'} } : 0);
+		}
 	}
 
 	my $c1 = MailReadTestController->new(uuid => $read_uuid);
@@ -185,6 +203,36 @@ is_deeply([ sort keys %{ $read->{'params'} } ], [ 'folder', 'search', 'uuid', 'w
 	main::Manager::action_31763($c5);
 	is($c5->{'rendered'}->{'result'}, 'none', 'a missing letter answers none');
 	like($read->{'speech'}->($c5->{'rendered'}, {}), qr/could not find/, 'the read speech says it could not find the letter');
+
+	# A session that never resolved the data key (a password bootstrap) may not
+	# read a letter the house key would open: the route reads under the caller's
+	# key, not suds_grabber().
+	my $c6 = MailReadTestController->new(uuid => $read_uuid, session => { bootstrap => '1' });
+	main::Manager::action_31763($c6);
+	my $keyless = $c6->{'rendered'};
+	is($keyless->{'result'}, 'sealed', 'a session without the key reports the letter sealed');
+	ok($keyless->{'sealed'}, 'a session without the key sets the sealed flag');
+	is($keyless->{'body'}, '', 'a session without the key gets no body');
+	unlike($keyless->{'body'}, qr/roof quote is ready/i, 'the readable fixture body is not handed to a keyless session');
+	my $keyless_speech = $read->{'speech'}->($keyless, { uuid => $read_uuid });
+	like($keyless_speech, qr/sealed and I cannot read/, 'the read speech refuses it for a keyless session');
+	unlike($keyless_speech, qr/roof quote is ready/i, 'the keyless speech never leaks the fixture body');
+	unlike($keyless_speech, qr/Roof quote for email_test/, 'the keyless speech does not name the sealed subject');
+
+	my $c7 = MailReadTestController->new(search => 'roof quote', session => { bootstrap => '1' });
+	main::Manager::action_31763($c7);
+	is($c7->{'rendered'}->{'result'}, 'none', 'a keyless search does not match a sealed body');
+
+	# The on-screen reader is gated the same way: the thread renders for a session
+	# holding the key, and a keyless session is answered sealed before it renders.
+	my $c8 = MailReadTestController->new(uuid => $read_uuid);
+	main::Manager::action_31513($c8);
+	is($c8->{'rendered'}->{'html'}, 'RENDERED:1', 'the reader renders the thread for a session with the key');
+	my $c9 = MailReadTestController->new(uuid => $read_uuid, session => { bootstrap => '1' });
+	main::Manager::action_31513($c9);
+	is($c9->{'rendered'}->{'result'}, 'sealed', 'the reader answers sealed without the key');
+	is($c9->{'rendered'}->{'html'}, '', 'the reader hands over no thread without the key');
+	ok(!$c9->{'rendered_count'}, 'the reader does not render a thread without the key');
 }
 
 # Chat owns the SMS road.
