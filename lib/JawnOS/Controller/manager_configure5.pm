@@ -809,6 +809,13 @@ sub action_41150 {
 	$c->render(text => $returner);
 }
 
+# GET /manager/configure/mms_list_check
+sub action_41999 {
+	my $c = shift;
+	my $returner = &subs::mms_list_check();
+	$c->render(text => $returner);
+}
+
 # GET /manager/configure/adopt_app
 sub action_41659 {
 	my $c = shift;

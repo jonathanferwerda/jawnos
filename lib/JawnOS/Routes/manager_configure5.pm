@@ -25,6 +25,7 @@ sub routes {
 	[54102, 'post', '/manager/configure/home_plate/shape', 'action_54102'],
 	[26620, 'post', '/manager/configure/environment/qr', 'action_26620'],
 	[41150, 'get', '/manager/configure/sms_list_check', 'action_41150'],
+	[41999, 'get', '/manager/configure/mms_list_check', 'action_41999'],
 	[41659, 'get', '/manager/configure/adopt_app', 'action_41659'],
 	[41704, 'post', '/manager/configure/adopt_app_confirm', 'action_41704'],
 	[42942, 'post', '/manager/configure/password_update', 'action_42942'],
