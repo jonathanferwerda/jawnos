@@ -8,14 +8,18 @@ contract itself is implemented. The customer-initiated help flow (§11.4) is
 implemented (v0.1.4310; consent/hello ordering v0.1.4343/4347) and verified in a
 real Qt WebEngine Browse window on 2026-12-03; the main `jawnos-desktop` shell
 re-run is pending, and the switch's 120 s idle room close remains a known limit
-for long help sessions. It deliberately reuses the picture format and the input
-vocabulary the house already speaks, so the viewer's decoder and the
-controller's queue do not fork.
+for long help sessions. The v1 additions of 2026-12-03 add optional House
+branding in `welcome` (§2.1), two-way audio (§4.2) and webcams (§4.3) behind
+caps, and the viewer's full-screen/maximize picture. It deliberately reuses the
+picture format and the input vocabulary the house already speaks, so the
+viewer's decoder and the controller's queue do not fork.
 
-**Non-goals for v1:** audio, file transfer, remote shell, unattended access,
-multi-monitor, and H.264. They are named so an implementation does not invent
-them. The checkpoint carries Motion JPEG over a WebSocket; production carries
-the same messages over a WebRTC data channel, bound by section 10, with the
+**Non-goals for v1:** file transfer, remote shell, unattended access,
+multi-monitor, H.264, and audio/video m-lines. They are named so an
+implementation does not invent them. Sound and webcams travel as data-channel
+messages (§4.2, §4.3), not as WebRTC tracks; the switch still carries no media.
+The checkpoint carries Motion JPEG over a WebSocket; production carries the
+same messages over a WebRTC data channel, bound by section 10, with the
 switch as the rendezvous only.
 
 ## 1. Roles and transport
@@ -79,6 +83,35 @@ precede the `hello`. A token/invite session never sends `consent`.
 - `caps` is advisory; unknown caps are ignored.
 - `fps` is a ceiling, not a promise. `quality` is the JPEG quality, 1–95.
 - A version mismatch is `{"type":"error","code":"version",…}` then close 1008.
+
+### 2.1 Branding and media flags in welcome
+
+The viewer may send the House's mark and the Manager's active theme so the
+customer-facing panel wears the House it is sharing with. Every field is
+optional; an older viewer omits `brand` and the agent keeps its neutral panel.
+
+```json
+{"type":"welcome","version":1,"session":"s-…","fps":15,"quality":75,
+ "clipboard":true,"audio":true,"camera":true,
+ "brand":{"name":"The House",
+  "logo":{"w":64,"h":48,"rgba":"<base64 RGBA>"},
+  "theme":{"ink":"#111417","panel":"#ffffff","line":"#d7d9de",
+           "accent":"#3b7ddd","corner":12}}}
+```
+
+- `logo.rgba` is tightly packed, top-down RGBA of `w * h * 4` bytes, already
+  scaled by the viewer (the House sends at most 96 px on the long edge). The
+  agent draws it directly; it needs no image decoder.
+- `theme` is the computed Manager theme as plain colours, plus `corner` in px.
+  An empty or unknown colour means "keep the default".
+- `audio` and `camera` are what the viewer can service: it plays agent
+  microphone audio and shows agent camera pictures. The agent MUST NOT start a
+  microphone or camera the viewer did not name. The agent's own `caps` names
+  `audio` and `camera` only when the host really has the device.
+- The customer's indicator shows the mark, the House name and the theme. It has
+  a **Hide** control that minimizes the panel without ending the session (the
+  taskbar restores it); Stop and the title-bar close remain the local stop of
+  §7.
 
 ## 3. Picture
 
@@ -165,6 +198,61 @@ respects the target layout and accents, and `key`/combinations to
 controller pressed. `release` releases only the session's held keys and
 buttons, never the local user's.
 
+### 4.2 Audio
+
+Audio is optional and gated by the `audio` cap on both sides. It rides the same
+reliable, ordered data channel as input and pictures; the switch never sees it.
+The format is **16 kHz mono signed-16-bit little-endian PCM**, sent as base64 in
+JSON. One chunk is at most 50 ms (1 600 bytes of PCM).
+
+| direction | message |
+| --- | --- |
+| either starts a direction | `{"type":"audio","channel":"to-agent"\|"from-agent","action":"start"}` |
+| either stops it | `{"type":"audio","channel":…,"action":"stop"}` |
+| a chunk | `{"type":"audio","channel":…,"rate":16000,"channels":1,"format":"s16le","pcm":"<base64>"}` |
+
+- `to-agent` is the viewer's microphone played on the agent's speaker;
+  `from-agent` is the agent's microphone played on the viewer. They are
+  independent.
+- The agent MUST NOT open a microphone or speaker before Allow (§7), and MUST
+  answer `unsupported` when the viewer asked for a direction the host lacks.
+- The agent validates the base64, the length (even, non-empty, at most one
+  chunk) and the format before playing. A malformed chunk is dropped, not fatal.
+- Playback is best-effort: a full queue drops a chunk rather than delaying the
+  screen or the input backlog.
+
+### 4.3 Webcams
+
+A camera picture is one logical `JRC1` message of **kind 2** (§10.3). Its payload
+is a 13-byte header then one independent JPEG:
+
+| offset | size | type | field |
+| --- | --- | --- | --- |
+| 0 | 4 | bytes | magic ASCII `JCAM` (`4A 43 41 4D`) |
+| 4 | 1 | u8 | source: `0` agent camera, `1` viewer camera |
+| 5 | 4 | u32 LE | `seq`, increasing per source and direction |
+| 9 | 2 | u16 LE | width |
+| 11 | 2 | u16 LE | height |
+| 13 | n | bytes | a complete JPEG (starts `FF D8 FF`) |
+
+Control is JSON, gated by the `camera` cap:
+
+```json
+{"type":"camera","channel":"from-agent","action":"start"}
+{"type":"camera","channel":"to-agent","action":"start"}
+```
+
+- `from-agent` asks the agent to run its webcam and send kind-2 source `0`
+  pictures; `to-agent` tells the agent the viewer is sending its own camera as
+  source `1`, which the customer's indicator previews. `stop` ends each.
+- The agent selects the default camera, prefers a JPEG output, and falls back to
+  RGB32 and JPEG encoding. At most two frames wait; a full queue drops the
+  newest rather than delaying input.
+- The customer's panel shows the viewer camera only while `to-agent` is on, and
+  clears it on stop or session end.
+- A missing camera answers `unsupported`; the viewer keeps the button off and
+  says so.
+
 ## 5. Clipboard
 
 Explicit events only; there is no automatic sync. An agent that does not
@@ -226,7 +314,9 @@ Close codes: `1000` normal, `1008` auth/version/policy, `1011` internal.
 - The agent validates every field and ignores unknown message types and event
   types. It rejects an oversized batch, an out-of-range key spec, or an image
   over the cap rather than guessing.
-- v1 has no file transfer, no shell, no audio, and no unattended access.
+- v1 has no file transfer, no shell, and no unattended access. Sound and
+  webcams are capability-gated data-channel media (§4.2, §4.3), not new
+  transports; a host without either still gives a complete screen session.
 - The agent MUST show a visible local indicator while a session is live and
   MUST have a local stop that works without the viewer. Consent (who accepted,
   and the House's accept/decline) is the session flow outside this wire
@@ -272,7 +362,10 @@ Close codes: `1000` normal, `1008` auth/version/policy, `1011` internal.
   or keyboard, as the house's `local_input_at` rule already does; that is agent
   policy, not something the wire can enforce. The Windows agent does this: it
   reads `GetLastInputInfo` (polled at most every 250 ms) and treats local input
-  newer than 500 ms as active. While active it skips `move`, `move_rel`,
+  newer than 500 ms as active. It records the tick of its own injected batch
+  and ignores that tick: `SendInput` updates the same clock, so without this the
+  agent would mistake its own keystroke for the customer typing and drop the
+  next half second of a fast word. A genuinely later local event still yields. While active it skips `move`, `move_rel`,
   `button`, `wheel`, `key` and `type`, and skips the Ctrl+V half of `paste`; it
   still applies `release`, still reads/writes the clipboard (`clipboard_get`,
   `clipboard_set`, and the write half of `paste` are not injection), and the
@@ -444,7 +537,7 @@ one or more binary chunks carrying at most 16 384 bytes of payload.
 | offset | size | type | field |
 | --- | --- | --- | --- |
 | 0 | 4 | bytes | magic ASCII `JRC1` (`4A 52 43 31`) |
-| 4 | 1 | u8 | `kind`: `0` JSON text, `1` picture frame |
+| 4 | 1 | u8 | `kind`: `0` JSON text, `1` picture frame, `2` webcam frame |
 | 5 | 4 | u32 LE | `msg`: per sender, strictly increasing, wraps at 2^32 |
 | 9 | 2 | u16 LE | `part`: 0-based index |
 | 11 | 2 | u16 LE | `parts`: total, `1..1024` |
@@ -461,8 +554,9 @@ one or more binary chunks carrying at most 16 384 bytes of payload.
   16 384 bytes, or a gap at the end. A newer `msg` of the same kind abandons an
   incomplete older one.
 - A completed `kind 1` message is exactly one §3 frame (its 16-byte header and
-  the JPEG), possibly split across chunks. A completed `kind 0` message is UTF-8
-  JSON, one §2–§6 message, at most 6 MiB (the image-paste batch).
+  the JPEG), possibly split across chunks. A completed `kind 2` message is one
+  §4.3 `JCAM` message (13-byte header and JPEG). A completed `kind 0` message is
+  UTF-8 JSON, one §2–§6 message, at most 6 MiB (the image-paste batch).
 - v1 sends no bare text data-channel messages: a chunked JSON message is the
   only form. The `--serve` WebSocket transport keeps its plain text and binary
   frames.

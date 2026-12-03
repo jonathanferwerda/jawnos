@@ -76,7 +76,7 @@ async fn chunked_json_and_picture_cross_the_data_channel() {
             match event {
                 SessionEvent::ChannelOpen => agent_open = true,
                 SessionEvent::Closed(reason) => panic!("the agent session closed: {reason}"),
-                SessionEvent::Candidate(_) | SessionEvent::Json(_) => {}
+                SessionEvent::Candidate(_) | SessionEvent::Json(_) | SessionEvent::Camera(_) => {}
             }
         }
 
@@ -104,6 +104,7 @@ async fn chunked_json_and_picture_cross_the_data_channel() {
                             match message.kind {
                                 Kind::Json => got_json = Some(message.payload),
                                 Kind::Picture => got_picture = Some(message.payload),
+                                Kind::Camera => {}
                             }
                         }
                     }

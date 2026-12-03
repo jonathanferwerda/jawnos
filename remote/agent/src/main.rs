@@ -24,6 +24,7 @@ use remote_agent::capture::{self, CaptureConfig, CapturedFrame};
 use remote_agent::clipboard::{self, ClipboardBackend, ThreadSleeper};
 use remote_agent::consent::{self, ConsentMode, LOCAL_STOP_REASON, LocalSession};
 use remote_agent::local_input::{self, YIELD_THRESHOLD};
+use remote_agent::media::{self, Media, MediaOut};
 use remote_agent::protocol::{
     AgentInfo, FRAME_MAGIC, Hello, MAX_PICTURE_BYTES, Screen, Welcome, build_frame,
     frame_header_hex, looks_like_jpeg, parse_batch,
@@ -77,6 +78,8 @@ enum ServeInput {
     Ws(WsNext),
     Frame(Option<CapturedFrame>),
     Stats,
+    /// An audio or webcam chunk is ready to send.
+    Media,
     /// The customer pressed Stop on this machine.
     LocalStop,
 }
@@ -604,7 +607,7 @@ fn hello_for(name: &str, w: u32, h: u32) -> Hello {
 /// The hello this host can service: on Windows that includes the text
 /// clipboard; the non-Windows harness omits it (it has no clipboard).
 fn hello_for_platform(name: &str, w: u32, h: u32) -> Hello {
-    Hello::platform(
+    let mut hello = Hello::platform(
         AgentInfo {
             id: agent_id(name),
             name: name.to_string(),
@@ -613,7 +616,14 @@ fn hello_for_platform(name: &str, w: u32, h: u32) -> Hello {
         },
         Screen::new(w, h),
         15,
-    )
+    );
+    if remote_agent::media::audio_available() {
+        hello.add_cap("audio");
+    }
+    if remote_agent::media::camera_available() {
+        hello.add_cap("camera");
+    }
+    hello
 }
 
 /// A stable-looking agent id without storing state: the same machine name maps
@@ -680,7 +690,7 @@ async fn serve(
     let welcome = wait_welcome(&mut socket).await?;
 
     // The visible indicator and local Stop, up for the whole session.
-    let mut local = LocalSession::indicator(consent_mode, &viewer_name)?;
+    let mut local = LocalSession::indicator(consent_mode, &viewer_name, welcome.brand.clone())?;
     local.set_connected(true);
 
     eprintln!(
@@ -691,6 +701,9 @@ async fn serve(
     let mut injector = Injector::new();
     let mut clipboard = clipboard::platform();
     let mut local_input = local_input::LocalInput::new(local_input::platform());
+    let mut media = Media::new();
+    let viewer_audio = welcome.audio;
+    let viewer_camera = welcome.camera;
     let seq = 1u32;
     let has_jpeg = jpeg.is_some();
 
@@ -736,6 +749,7 @@ async fn serve(
         .map(|_| Pacer::new(welcome.fps, welcome.quality, Instant::now()));
     let mut last_viewer = Instant::now();
     let mut next_stats = Instant::now() + STATS_INTERVAL;
+    let media_tick = Duration::from_millis(20);
 
     let stop_reason = loop {
         let now = Instant::now();
@@ -750,10 +764,12 @@ async fn serve(
                 ws = tokio::time::timeout(idle_remaining, socket.next()) => ServeInput::Ws(ws),
                 frame = remote_agent::capture::newest_frame(handle.frames()) => ServeInput::Frame(frame),
                 _ = tokio::time::sleep(stats_wait) => ServeInput::Stats,
+                _ = tokio::time::sleep(media_tick), if media.active() => ServeInput::Media,
                 _ = local.wait_stop() => ServeInput::LocalStop,
             },
             None => tokio::select! {
                 ws = tokio::time::timeout(idle_remaining, socket.next()) => ServeInput::Ws(ws),
+                _ = tokio::time::sleep(media_tick), if media.active() => ServeInput::Media,
                 _ = local.wait_stop() => ServeInput::LocalStop,
             },
         };
@@ -785,7 +801,10 @@ async fn serve(
                                     clipboard.as_mut(),
                                     yield_local,
                                 )
-                                .await?
+                                .await?;
+                                if !yield_local {
+                                    local_input.note_injection();
+                                }
                             }
                             "ping" => {
                                 let at = value.get("at").cloned().unwrap_or(Value::Null);
@@ -827,6 +846,18 @@ async fn serve(
                                     .unwrap_or("viewer error");
                                 return Err(format!("viewer: {message}"));
                             }
+                            "audio" | "camera" => {
+                                for response in
+                                    media.command(&value, true, viewer_audio, viewer_camera)
+                                {
+                                    if let MediaOut::Json(response) = response {
+                                        send_json(&mut socket, response).await?;
+                                    }
+                                }
+                                if !media.wants_preview() {
+                                    local.clear_camera_frame();
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -836,8 +867,28 @@ async fn serve(
                             .await
                             .map_err(|error| format!("pong: {error}"))?;
                     }
+                    Message::Binary(bytes) => {
+                        // The viewer's camera rides the same socket in a local
+                        // test; the customer's panel previews it.
+                        if media.wants_preview() {
+                            if let Some((rgba, w, h)) = media::camera_preview(&bytes) {
+                                local.set_camera_frame(&rgba, w, h);
+                            }
+                        }
+                    }
                     Message::Close(_) => break "viewer closed",
                     _ => {}
+                }
+            }
+            ServeInput::Media => {
+                for response in media.tick() {
+                    match response {
+                        MediaOut::Json(value) => send_json(&mut socket, value).await?,
+                        MediaOut::Camera(frame) => socket
+                            .send(Message::binary(frame))
+                            .await
+                            .map_err(|error| format!("send camera: {error}"))?,
+                    }
                 }
             }
             ServeInput::Frame(frame) => {
@@ -880,6 +931,8 @@ async fn serve(
     };
 
     injector.release();
+    media.stop();
+    local.clear_camera_frame();
     // Dropping the capture handle stops WGC and joins the encoder.
     drop(capture.take());
     local.close();

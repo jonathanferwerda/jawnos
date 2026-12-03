@@ -455,4 +455,138 @@ like( $agent_transport2, qr{if url\.contains\("grant="\)},
 like( $agent_main2, qr{mint\.agent_ws\.contains\("/v1/rooms/"\)},
 	'the help flow dials the exact room URL from the switch' );
 
+# --- v1 additions: a hideable branded panel, two-way audio, and webcams ---
+#
+# The customer's panel must be hideable (minimize, not Stop) and wear the House
+# mark and Manager theme the viewer sends in `welcome.brand`.
+like( $agent_ui, qr/w!\("Hide"\)/, 'the customer panel has a Hide button' );
+like( $agent_ui, qr/SW_MINIMIZE/, 'Hide minimizes the panel without ending the session' );
+like( $agent_ui, qr/fn set_camera_frame/, 'the panel shows the House viewer\'s camera' );
+like( $agent_ui, qr/fn clear_camera_frame/, 'and can drop that preview' );
+like( $agent_ui, qr/StretchDIBits/, 'the House logo is drawn into the panel' );
+like( $agent_ui, qr/parse_colour/, 'the Manager theme colours are parsed' );
+
+# The injected-input fix: the agent's own SendInput must not look like the local
+# person typing, or a fast word loses characters to the 500 ms yield.
+my $agent_local = do {
+	open my $fh, '<', "$root/remote/agent/src/local_input.rs" or die "read agent local_input: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_local, qr/fn note_injection/, 'an injected batch is noted' );
+like( $agent_local, qr/INJECTION_TOLERANCE/, 'own injection is filtered from local activity' );
+like( $agent_local, qr/fn is_own_injection/, 'the filter is a named, testable rule' );
+like( $agent_room2, qr/note_injection\(\)/, 'the room loop notes what it injected' );
+like( $agent_main, qr/note_injection\(\)/, 'the --serve loop notes it too' );
+
+# Media modules: audio and camera are real platform backends with a Linux stub.
+my $agent_audio = do {
+	open my $fh, '<', "$root/remote/agent/src/audio.rs" or die "read agent audio: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_audio, qr/pub const SAMPLE_RATE: u32 = 16_000/, 'audio is 16 kHz' );
+like( $agent_audio, qr/pub struct Player/, 'the agent can play viewer audio' );
+like( $agent_audio, qr/pub struct Recorder/, 'and capture its own microphone' );
+like( $agent_audio, qr/waveOutOpen/, 'Windows playback uses waveOut' );
+like( $agent_audio, qr/waveInOpen/, 'Windows capture uses waveIn' );
+like( $agent_audio, qr/audio needs Windows/, 'another host says so rather than pretending' );
+
+my $agent_camera = do {
+	open my $fh, '<', "$root/remote/agent/src/camera.rs" or die "read agent camera: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_camera, qr/pub struct CameraHandle/, 'the agent can run its webcam' );
+like( $agent_camera, qr/MFStartup|MFCreateSourceReaderFromMediaSource/, 'Windows capture uses Media Foundation' );
+like( $agent_camera, qr/MFVideoFormat_MJPG/, 'a camera JPEG is taken directly when offered' );
+like( $agent_camera, qr/camera capture needs Windows/, 'another host says so rather than pretending' );
+
+like( $agent_lib, qr/pub mod audio/, 'audio is a testable module' );
+like( $agent_lib, qr/pub mod camera/, 'camera is a testable module' );
+like( $agent_lib, qr/pub mod media/, 'and the session policy is one too' );
+
+my $agent_media = do {
+	open my $fh, '<', "$root/remote/agent/src/media.rs" or die "read agent media: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_media, qr/fn audio_message/, 'audio chunks are contract JSON' );
+like( $agent_media, qr/fn audio_pcm/, 'an incoming chunk is validated before playback' );
+like( $agent_media, qr/fn camera_preview/, 'the viewer\'s camera is decoded for the panel' );
+like( $agent_media, qr/MediaOut::Camera/, 'camera pictures are a distinct outgoing message' );
+like( $agent_room2, qr/Media::new\(\)/, 'the room loop owns a media session' );
+like( $agent_main2, qr/Media::new\(\)/, 'and --serve owns one too' );
+
+# Wire additions: branding in welcome, JCAM camera kind 2, and audio JSON.
+like( $agent_protocol, qr/pub struct Brand/, 'welcome can carry House branding' );
+like( $agent_protocol, qr/pub struct BrandLogo/, 'the mark arrives as raw RGBA' );
+like( $agent_protocol, qr/pub struct BrandTheme/, 'and the theme as plain colours' );
+like( $agent_protocol, qr/pub brand: Option<Brand>/, 'welcome parses it' );
+like( $agent_protocol, qr/pub audio: bool/, 'welcome says the viewer plays audio' );
+like( $agent_protocol, qr/pub camera: bool/, 'and shows camera pictures' );
+like( $agent_protocol, qr/CAMERA_MAGIC/, 'the webcam message has its own JCAM magic' );
+like( $agent_protocol, qr/fn build_camera/, 'with a builder' );
+like( $agent_protocol, qr/fn decode_camera/, 'and a parser' );
+like( $agent_protocol, qr/fn add_cap/, 'the hello adds the caps this host services' );
+like( $agent_protocol, qr/"audio".to_string\(\)/, 'including audio' );
+like( $agent_protocol, qr/"camera".to_string\(\)/, 'and camera' );
+
+my $agent_chunk = do {
+	open my $fh, '<', "$root/remote/agent/src/chunk.rs" or die "read agent chunk: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $agent_chunk, qr/Camera = 2/, 'JRC1 kind 2 carries a webcam frame' );
+like( $agent_chunk, qr/2 => Some\(Self::Camera\)/, 'and is reassembled' );
+like( $agent_webrtc, qr/Command::SendCamera/, 'the WebRTC task sends camera pictures' );
+like( $agent_webrtc, qr/SessionEvent::Camera/, 'and delivers the viewer\'s' );
+
+# The viewer: full-screen/maximize with no crop, the media controls, and the
+# House branding it hands to the panel.
+my $viewer = do {
+	open my $fh, '<', "$root/public/js/manager/remote/01_viewer_iife.js" or die "read viewer: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $viewer, qr/function fitCanvas/, 'the screen is fitted, not clipped' );
+like( $viewer, qr/function toggleFullscreen/, 'the viewer can go full screen' );
+like( $viewer, qr/function toggleMaximize/, 'and maximize inside the window' );
+like( $viewer, qr/requestFullscreen/, 'using the browser full-screen API' );
+like( $viewer, qr/loadBranding/, 'the House mark and Manager theme are read' );
+like( $viewer, qr/audio: true/, 'welcome says the viewer can play audio' );
+like( $viewer, qr/camera: true/, 'and show camera pictures' );
+like( $viewer, qr/function playPcm/, 'agent audio is played here' );
+like( $viewer, qr/createScriptProcessor|onaudioprocess/, 'this microphone is captured' );
+like( $viewer, qr/function sendCameraFrame/, 'this camera is sent as JCAM' );
+like( $viewer, qr/function drawCamera/, 'the agent camera is drawn' );
+
+my $web = do {
+	open my $fh, '<', "$root/public/js/manager/remote/02_webrtc.js" or die "read webrtc part: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $web, qr/KIND_CAMERA = 2/, 'the chunk kind 2 is named' );
+like( $web, qr/bad kind/, 'and accepted by the codec' );
+like( $web, qr/function sendCamera/, 'the viewer can send a camera message' );
+like( $web, qr/done\.kind === KIND_CAMERA/, 'and routes an incoming one' );
+
+my $remote_template = do {
+	open my $fh, '<', "$root/templates/apps/remote.html.ep" or die "read remote template: $!\n";
+	local $/;
+	<$fh>;
+};
+like( $remote_template, qr/id="remote_fullscreen"/, 'the page has a Full screen button' );
+like( $remote_template, qr/id="remote_maximize"/, 'and a Maximize button' );
+like( $remote_template, qr/id="remote_mic"/, 'and microphone, speaker' );
+like( $remote_template, qr/id="remote_agent_cam"/, 'and both camera toggles' );
+like( $remote_template, qr/id="remote_agent_cam_view"/, 'with a place to show each camera' );
+unlike( $remote_template, qr/max-height:70vh/, 'the old 70vh crop is gone' );
+
+# The protocol document must describe the additions it now promises.
+like( $protocol_doc, qr/\.brand|brand/, 'the wire doc names the branding field' );
+like( $protocol_doc, qr/JCAM/, 'and the camera envelope' );
+like( $protocol_doc, qr/16 kHz|16_000/, 'and the audio format' );
+
+
 done_testing();

@@ -14,8 +14,11 @@
 	.remote_viewer_box { border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .55); background:var(--panel); padding:8px 10px; display:flex; flex-direction:column; gap:7px; }
 	.remote_viewer_box[hidden] { display:none !important; }
 	.remote_viewer_label { font-size:11px; opacity:.7; text-transform:uppercase; letter-spacing:.04em; }
-	.remote_viewer_stage { position:relative; display:flex; justify-content:center; align-items:center; min-height:220px; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .55); background:#111; overflow:hidden; }
-	.remote_viewer_canvas { display:block; max-width:100%; max-height:70vh; width:auto; height:auto; outline:none; background:#000; touch-action:none; }
+	.remote_viewer_stage { position:relative; display:flex; justify-content:center; align-items:center; flex:1 1 auto; min-height:220px; min-width:0; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .55); background:#111; overflow:hidden; }
+	.remote_viewer_stage.maximized { position:fixed; inset:0; z-index:100000; flex:none; border-radius:0; border:0; background:#000; }
+	.remote_viewer_stage:fullscreen { background:#000; border:0; border-radius:0; }
+	.remote_viewer_stage:fullscreen .remote_viewer_canvas { max-width:100vw; max-height:100vh; }
+	.remote_viewer_canvas { display:block; max-width:100%; max-height:100%; width:auto; height:auto; outline:none; background:#000; touch-action:none; }
 	.remote_viewer_canvas:focus { box-shadow:0 0 0 2px var(--accent, #6a8); }
 	.remote_viewer_placeholder { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; text-align:center; padding:20px; color:#ddd; font-size:13px; pointer-events:none; }
 	.remote_viewer_placeholder[hidden] { display:none !important; }
@@ -24,8 +27,13 @@
 	.remote_viewer_clip textarea { font:inherit; font-size:12px; flex:1 1 100%; min-height:54px; padding:5px 7px; color:inherit; border:1px solid var(--line); border-radius:6px; background:var(--panel); resize:vertical; }
 	.remote_viewer_note { font-size:11px; opacity:.7; line-height:1.45; }
 	.remote_viewer_log { font-family:var(--mono-font, monospace); font-size:11px; opacity:.7; white-space:pre-wrap; max-height:90px; overflow-y:auto; }
+		.remote_viewer_media_grid { display:flex; gap:10px; flex-wrap:wrap; }
+		.remote_viewer_media_grid figure { margin:0; display:flex; flex-direction:column; gap:4px; flex:1 1 220px; min-width:0; }
+		.remote_viewer_media_grid figcaption { font-size:11px; opacity:.7; }
+		.remote_viewer_media_grid canvas, .remote_viewer_media_grid video { display:block; width:100%; aspect-ratio:16 / 9; background:#000; border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .4); object-fit:contain; }
+		.remote_viewer_button.active { background:var(--accent-soft, #e6effb); border-color:var(--accent-line, var(--line)); }
 </style>
-<div id="remote_viewer_app" class="remote_viewer_app" data-remote-ws="<%= $remote_ws || '' %>" data-remote-grant="<%= $remote_grant || '' %>" data-remote-revoke="<%= $remote_revoke_id || '' %>" data-remote-appt="<%= $remote_appt_app || 'remote' %>">
+<div id="remote_viewer_app" class="remote_viewer_app" data-remote-ws="<%= $remote_ws || '' %>" data-remote-grant="<%= $remote_grant || '' %>" data-remote-revoke="<%= $remote_revoke_id || '' %>" data-remote-appt="<%= $remote_appt_app || 'remote' %>" data-remote-brand="<%= &subs::setting_grabber({ app => 'me', setting => 'store_name' }) || '' %>">
 	<div class="remote_viewer_bar">
 		<div class="remote_viewer_title"><%= &subs::ui('Remote screen') %></div>
 		<div class="remote_viewer_field">
@@ -40,6 +48,8 @@
 		<button type="button" id="remote_start_switch" class="remote_viewer_button" hint="<%= &subs::ui('Mint a switch room and a one-use pass, then join as this House') %>"><%= &subs::ui('Start on the switch') %></button>
 		<button type="button" id="remote_start_local" class="remote_viewer_button" hint="<%= &subs::ui('Open a House-local relay for a loopback test') %>"><%= &subs::ui('Start a local test relay') %></button>
 		<button type="button" id="remote_stop" class="remote_viewer_button" disabled hint="<%= &subs::ui('End the session') %>"><%= &subs::ui('Stop') %></button>
+		<button type="button" id="remote_fullscreen" class="remote_viewer_button" disabled hint="<%= &subs::ui('Show the remote screen full screen; Escape leaves it') %>"><%= &subs::ui('Full screen') %></button>
+		<button type="button" id="remote_maximize" class="remote_viewer_button" disabled hint="<%= &subs::ui('Fill this window with the remote screen; Escape leaves it') %>"><%= &subs::ui('Maximize') %></button>
 	</div>
 	<div id="remote_status" class="remote_viewer_status" role="status" aria-live="polite"></div>
 
@@ -92,6 +102,27 @@
 		</div>
 	</div>
 	<div id="remote_meta" class="remote_viewer_meta"></div>
+
+	<div id="remote_media_box" class="remote_viewer_box">
+		<div class="remote_viewer_bar">
+			<span class="remote_viewer_label"><%= &subs::ui('Sound and cameras') %></span>
+			<button type="button" id="remote_mic" class="remote_viewer_button" disabled hint="<%= &subs::ui('Send this device\'s microphone to the other machine') %>"><%= &subs::ui('Microphone') %></button>
+			<button type="button" id="remote_speaker" class="remote_viewer_button" disabled hint="<%= &subs::ui('Play the other machine\'s microphone here') %>"><%= &subs::ui('Hear that machine') %></button>
+			<button type="button" id="remote_agent_cam" class="remote_viewer_button" disabled hint="<%= &subs::ui('Show the other machine\'s camera here') %>"><%= &subs::ui('Their camera') %></button>
+			<button type="button" id="remote_self_cam" class="remote_viewer_button" disabled hint="<%= &subs::ui('Send this device\'s camera to the other machine') %>"><%= &subs::ui('My camera') %></button>
+		</div>
+		<div class="remote_viewer_media_grid">
+			<figure>
+				<canvas id="remote_agent_cam_view" width="320" height="180" aria-label="<%= &subs::ui('The other machine\'s camera') %>"></canvas>
+				<figcaption><%= &subs::ui('Their camera') %></figcaption>
+			</figure>
+			<figure>
+				<video id="remote_self_cam_view" muted playsinline aria-label="<%= &subs::ui('This device\'s camera') %>"></video>
+				<figcaption><%= &subs::ui('My camera') %></figcaption>
+			</figure>
+		</div>
+		<div id="remote_media_status" class="remote_viewer_note" role="status" aria-live="polite"></div>
+	</div>
 
 	<div class="remote_viewer_clip">
 		<button type="button" id="remote_clip_get" class="remote_viewer_button" disabled hint="<%= &subs::ui('Ask the agent for its clipboard') %>"><%= &subs::ui('Get clipboard') %></button>

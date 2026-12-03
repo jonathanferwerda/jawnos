@@ -24,6 +24,13 @@ pub mod transport;
 pub mod turn;
 pub mod webrtc;
 
+/// Two-way audio (Windows speaker and microphone).
+pub mod audio;
+/// Webcam capture (Windows Media Foundation).
+pub mod camera;
+/// Two-way audio and webcam session policy.
+pub mod media;
+
 #[cfg(windows)]
 pub mod windows;
 

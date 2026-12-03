@@ -27,6 +27,8 @@ pub enum Kind {
     Json = 0,
     /// Exactly one §3 Motion JPEG frame.
     Picture = 1,
+    /// One webcam frame: a `JCAM` header followed by an independent JPEG.
+    Camera = 2,
 }
 
 impl Kind {
@@ -38,6 +40,7 @@ impl Kind {
         match value {
             0 => Some(Self::Json),
             1 => Some(Self::Picture),
+            2 => Some(Self::Camera),
             _ => None,
         }
     }
@@ -183,10 +186,10 @@ struct Pending {
 /// Receiver-side reassembly keyed by (`kind`, `msg`).
 #[derive(Debug, Default)]
 pub struct Reassembler {
-    pending: [Option<Pending>; 2],
-    newest: [Option<u32>; 2],
+    pending: [Option<Pending>; 3],
+    newest: [Option<u32>; 3],
     /// A message id whose chunks are ignored after a framing rule failed.
-    poisoned: [Option<u32>; 2],
+    poisoned: [Option<u32>; 3],
 }
 
 impl Reassembler {
@@ -474,10 +477,10 @@ mod tests {
         );
 
         let mut unknown = chunk.clone();
-        unknown[4] = 2;
+        unknown[4] = 3;
         assert_eq!(
             Reassembler::new().push(&unknown),
-            Err(ChunkError::UnknownKind(2))
+            Err(ChunkError::UnknownKind(3))
         );
 
         let mut empty = chunk.clone();

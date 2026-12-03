@@ -23,6 +23,7 @@
 	var MAX_PARTS = 1024;
 	var KIND_JSON = 0;
 	var KIND_FRAME = 1;
+	var KIND_CAMERA = 2;
 
 	var DEFAULT_ICE = [{ urls: 'stun:stun.l.google.com:19302' }];
 	var CHANNEL_LABEL = 'jawnos-remote';
@@ -77,7 +78,7 @@
 	// else the payload is split in part order. An empty payload is not a chunk.
 	function encode(kind, msg, bytes) {
 		var data = toBytes(bytes);
-		if (kind !== KIND_JSON && kind !== KIND_FRAME) { throw new Error('JRC1: bad kind'); }
+		if (kind !== KIND_JSON && kind !== KIND_FRAME && kind !== KIND_CAMERA) { throw new Error('JRC1: bad kind'); }
 		if (!data.length) { throw new Error('JRC1: empty payload'); }
 		var parts = Math.ceil(data.length / MAX_PAYLOAD);
 		if (parts > MAX_PARTS) { throw new Error('JRC1: too many parts'); }
@@ -117,7 +118,7 @@
 		if (u8.length < HEADER + 1) { return null; } // too short or 0-byte payload
 		if (u8[0] !== MAGIC[0] || u8[1] !== MAGIC[1] || u8[2] !== MAGIC[2] || u8[3] !== MAGIC[3]) { return null; }
 		var kind = u8[4];
-		if (kind !== KIND_JSON && kind !== KIND_FRAME) { return null; }
+		if (kind !== KIND_JSON && kind !== KIND_FRAME && kind !== KIND_CAMERA) { return null; }
 		var msg = ((u8[5] | (u8[6] << 8) | (u8[7] << 16) | (u8[8] << 24)) >>> 0);
 		var part = u8[9] | (u8[10] << 8);
 		var parts = u8[11] | (u8[12] << 8);
@@ -169,6 +170,7 @@
 		MAX_PAYLOAD: MAX_PAYLOAD,
 		KIND_JSON: KIND_JSON,
 		KIND_FRAME: KIND_FRAME,
+		KIND_CAMERA: KIND_CAMERA,
 		encode: encode,
 		encodeText: encodeText,
 		Reassembler: Reassembler,
@@ -397,6 +399,10 @@
 				W.api.drawFrame(exactBuffer(done.bytes));
 				return;
 			}
+			if (done.kind === KIND_CAMERA) {
+				if (W.api.camera) { W.api.camera(exactBuffer(done.bytes)); }
+				return;
+			}
 			var text = utf8Decode(done.bytes);
 			var type = messageType(text);
 			// The agent asks the customer to allow before it sends its contract
@@ -583,8 +589,25 @@
 		}
 	}
 
+	// sendCamera sends one complete JCAM message (kind 2) to the agent.
+	function sendCamera(frame) {
+		var dc = W.dc;
+		if (!isOpen(dc)) { return false; }
+		W.sendMsg = (W.sendMsg + 1) >>> 0;
+		var chunks;
+		try { chunks = encode(KIND_CAMERA, W.sendMsg, frame); }
+		catch (e) { return false; }
+		try {
+			for (var i = 0; i < chunks.length; i++) { dc.send(chunks[i]); }
+			return true;
+		} catch (e) {
+			return false;
+		}
+	}
+
 	var transport = {
 		send: sendObject,
+		sendCamera: sendCamera,
 		close: function () { stop(); }
 	};
 

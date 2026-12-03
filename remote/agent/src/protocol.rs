@@ -25,6 +25,20 @@ pub const MAX_INPUT_FRAME_BYTES: usize = 64 * 1024;
 pub const MAX_PICTURE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 
+/// The webcam binary message: ASCII `JCAM`, the source (`0` agent, `1` viewer),
+/// a sequence, the dimensions, then one independent JPEG.
+pub const CAMERA_MAGIC: u32 = 0x4D41_434A;
+pub const CAMERA_HEADER_LEN: usize = 13;
+pub const CAMERA_SOURCE_AGENT: u8 = 0;
+pub const CAMERA_SOURCE_VIEWER: u8 = 1;
+
+/// The audio contract: 16 kHz mono signed-16-bit little-endian PCM, carried as
+/// base64 in JSON. One chunk is at most `AUDIO_CHUNK_BYTES` (50 ms).
+pub const AUDIO_RATE: u32 = 16_000;
+pub const AUDIO_CHANNELS: u16 = 1;
+pub const AUDIO_FORMAT: &str = "s16le";
+pub const AUDIO_CHUNK_BYTES: usize = 1_600;
+
 // ---------------------------------------------------------------- handshake
 
 fn hello_type() -> String {
@@ -80,9 +94,21 @@ pub struct Hello {
 /// the Win32 clipboard; the non-Windows harness omits it rather than promising
 /// an error for something the viewer could not use.
 pub fn caps(clipboard: bool) -> Vec<String> {
+    caps_for(clipboard, false, false)
+}
+
+/// The caps a real build advertises: the clipboard, two-way audio and a webcam,
+/// each only when the host can service it.
+pub fn caps_for(clipboard: bool, audio: bool, camera: bool) -> Vec<String> {
     let mut caps = vec!["jpeg".to_string(), "input".to_string()];
     if clipboard {
         caps.push("clipboard".to_string());
+    }
+    if audio {
+        caps.push("audio".to_string());
+    }
+    if camera {
+        caps.push("camera".to_string());
     }
     caps
 }
@@ -111,6 +137,54 @@ impl Hello {
             fps,
         }
     }
+
+    /// Add a cap the host really services (audio, camera).
+    pub fn add_cap(&mut self, cap: &str) {
+        if !self.caps.iter().any(|have| have == cap) {
+            self.caps.push(cap.to_string());
+        }
+    }
+}
+
+// ---------------------------------------------------------------- branding
+
+/// The House mark the viewer sends so the customer-facing panel wears the house
+/// it is sharing with, not a generic JawnOS window. `rgba` is base64 of tightly
+/// packed, top-down RGBA (width * height * 4), already scaled by the viewer to a
+/// sensible panel size, so the agent needs no image decoder for it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrandLogo {
+    pub w: u32,
+    pub h: u32,
+    pub rgba: String,
+}
+
+/// The Manager's active theme, resolved to plain colours by the viewer. An empty
+/// field means "keep the default".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrandTheme {
+    #[serde(default)]
+    pub ink: String,
+    #[serde(default)]
+    pub panel: String,
+    #[serde(default)]
+    pub line: String,
+    #[serde(default)]
+    pub accent: String,
+    #[serde(default)]
+    pub corner: u32,
+}
+
+/// Optional `welcome.brand`. An older viewer omits it and the agent keeps its
+/// own neutral panel.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Brand {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub logo: Option<BrandLogo>,
+    #[serde(default)]
+    pub theme: Option<BrandTheme>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -126,6 +200,15 @@ pub struct Welcome {
     pub quality: u32,
     #[serde(default)]
     pub clipboard: bool,
+    /// Optional House branding for the customer-facing panel.
+    #[serde(default)]
+    pub brand: Option<Brand>,
+    /// The viewer can play agent microphone audio.
+    #[serde(default)]
+    pub audio: bool,
+    /// The viewer can show agent camera frames.
+    #[serde(default)]
+    pub camera: bool,
 }
 
 // -------------------------------------------------------------------- frame
@@ -181,6 +264,56 @@ pub fn build_frame(media_seconds: f64, seq: u32, jpeg: &[u8]) -> Vec<u8> {
 
 pub fn looks_like_jpeg(bytes: &[u8]) -> bool {
     bytes.len() >= 3 && bytes[0..3] == [0xFF, 0xD8, 0xFF]
+}
+
+/// One webcam message split into its header and JPEG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CameraMessage<'a> {
+    pub source: u8,
+    pub seq: u32,
+    pub width: u16,
+    pub height: u16,
+    pub jpeg: &'a [u8],
+}
+
+/// LE u32 `JCAM`, u8 source, LE u32 seq, LE u16 width, LE u16 height.
+pub fn encode_camera_header(
+    source: u8,
+    seq: u32,
+    width: u16,
+    height: u16,
+) -> [u8; CAMERA_HEADER_LEN] {
+    let mut header = [0u8; CAMERA_HEADER_LEN];
+    header[0..4].copy_from_slice(&CAMERA_MAGIC.to_le_bytes());
+    header[4] = source;
+    header[5..9].copy_from_slice(&seq.to_le_bytes());
+    header[9..11].copy_from_slice(&width.to_le_bytes());
+    header[11..13].copy_from_slice(&height.to_le_bytes());
+    header
+}
+
+pub fn build_camera(source: u8, seq: u32, width: u16, height: u16, jpeg: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(CAMERA_HEADER_LEN + jpeg.len());
+    out.extend_from_slice(&encode_camera_header(source, seq, width, height));
+    out.extend_from_slice(jpeg);
+    out
+}
+
+pub fn decode_camera(buf: &[u8]) -> Result<CameraMessage<'_>, FrameError> {
+    if buf.len() < CAMERA_HEADER_LEN {
+        return Err(FrameError::TooShort);
+    }
+    let magic = u32::from_le_bytes(buf[0..4].try_into().expect("4 bytes"));
+    if magic != CAMERA_MAGIC {
+        return Err(FrameError::BadMagic(magic));
+    }
+    Ok(CameraMessage {
+        source: buf[4],
+        seq: u32::from_le_bytes(buf[5..9].try_into().expect("4 bytes")),
+        width: u16::from_le_bytes(buf[9..11].try_into().expect("2 bytes")),
+        height: u16::from_le_bytes(buf[11..13].try_into().expect("2 bytes")),
+        jpeg: &buf[CAMERA_HEADER_LEN..],
+    })
 }
 
 /// Uppercase, space-separated hex. The contract's conformance vector is written

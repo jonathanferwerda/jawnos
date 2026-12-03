@@ -55,6 +55,8 @@ pub enum Command {
     SendJson(Vec<u8>),
     /// One complete §3 frame, already carrying the 16-byte header.
     SendPicture(Vec<u8>),
+    /// One complete webcam frame (the `JCAM` header and a JPEG).
+    SendCamera(Vec<u8>),
     /// One trickled candidate object from the viewer.
     RemoteCandidate(Value),
     /// Leave the peer connection.
@@ -68,6 +70,8 @@ pub enum SessionEvent {
     ChannelOpen,
     /// One completed `kind 0` logical message.
     Json(Vec<u8>),
+    /// One completed `kind 2` webcam message.
+    Camera(Vec<u8>),
     /// A locally discovered candidate to trickle to the viewer.
     Candidate(Value),
     /// The session ended (the room should stop).
@@ -440,6 +444,13 @@ impl Session {
                     .map_err(|error| format!("chunk picture: {error}"))?;
                 self.outgoing.extend(chunks);
             }
+            Command::SendCamera(frame) => {
+                let (_, chunks) = self
+                    .encoder
+                    .message(Kind::Camera, &frame)
+                    .map_err(|error| format!("chunk camera: {error}"))?;
+                self.outgoing.extend(chunks);
+            }
             Command::RemoteCandidate(value) => {
                 let text = value["candidate"].as_str().unwrap_or("");
                 if text.is_empty() {
@@ -581,11 +592,11 @@ impl Session {
                     return Ok(());
                 }
                 match self.reassembler.push(&data.data) {
-                    Ok(Some(message)) => {
-                        if message.kind == Kind::Json {
-                            send(events, SessionEvent::Json(message.payload)).await?;
-                        }
-                    }
+                    Ok(Some(message)) => match message.kind {
+                        Kind::Json => send(events, SessionEvent::Json(message.payload)).await?,
+                        Kind::Camera => send(events, SessionEvent::Camera(message.payload)).await?,
+                        Kind::Picture => {}
+                    },
                     Ok(None) => {}
                     Err(error) => eprintln!("remote-agent: dropped data-channel chunk: {error}"),
                 }

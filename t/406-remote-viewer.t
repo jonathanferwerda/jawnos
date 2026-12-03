@@ -214,4 +214,41 @@ like($body, qr/asks the customer\'s permission/, 'the help names the agent\'s co
 unlike($body, qr/cannot carry this page|local test relay is the working picture path/,
 	'the help no longer claims the switch cannot carry the desktop');
 
+# ----------------------------------------------------------- screen and media
+# A 16:9 desktop in a short manager window used to lose its top and bottom: the
+# canvas had a fixed 70vh cap inside an overflow-hidden stage. The viewer now
+# sizes the picture to the largest in-aspect box, and can go full screen or
+# maximize. Sound and both cameras are controls over the same data channel.
+like($template, qr/id="remote_fullscreen"/, 'the page offers full screen');
+like($template, qr/id="remote_maximize"/, 'the page offers maximize');
+like($template, qr/id="remote_mic"/, 'the page offers the microphone');
+like($template, qr/id="remote_speaker"/, 'and the other machine\'s sound');
+like($template, qr/id="remote_agent_cam"/, 'and the other machine\'s camera');
+like($template, qr/id="remote_self_cam"/, 'and this device\'s camera');
+like($template, qr/id="remote_agent_cam_view"/, 'with a place to draw it');
+like($template, qr/id="remote_self_cam_view"/, 'and a local preview');
+like($template, qr/class="remote_viewer_stage"/, 'the picture has a named stage');
+unlike($template, qr/max-height:70vh/, 'the old 70vh cap is gone');
+like($template, qr/\.remote_viewer_stage\.maximized/, 'the stage has a maximized form');
+like($template, qr/:fullscreen/, 'and a full-screen form');
+
+like($js, qr/function fitCanvas/, 'the viewer fits the whole screen inside the stage');
+like($js, qr/scale = Math\.min\(w \/ sw, h \/ sh\)/, 'preserving the screen aspect ratio');
+like($js, qr/function toggleFullscreen/, 'full screen is a viewer action');
+like($js, qr/function toggleMaximize/, 'so is maximize');
+like($js, qr/requestFullscreen/, 'using the browser API');
+like($js, qr/function loadBranding/, 'the House mark and theme are gathered');
+like($js, qr/logo: \{ w: w, h: h, rgba:/, 'the mark is sent as raw RGBA');
+like($js, qr/audio: true/, 'welcome says the viewer can play audio');
+like($js, qr/camera: true/, 'and show camera pictures');
+like($js, qr/function playPcm/, 'the agent microphone is played here');
+like($js, qr/function sendCameraFrame/, 'this camera is sent as JCAM');
+like($js, qr/function drawCamera/, 'and the agent camera is drawn');
+like($js, qr/CAMERA_MAGIC/, 'the JCAM magic is named');
+
+my $web = read_file("$root/public/js/manager/remote/02_webrtc.js");
+like($web, qr/KIND_CAMERA = 2/, 'chunk kind 2 is a camera frame');
+like($web, qr/function sendCamera/, 'the data channel can send one');
+like($web, qr/done\.kind === KIND_CAMERA/, 'and routes an incoming one to the viewer');
+
 done_testing();

@@ -251,7 +251,12 @@ impl LocalSession {
 
     /// Put up the visible indicator and the Stop channel. Called once the room
     /// is joined, so its name can carry the switch's verified `subject`.
-    pub fn indicator(mode: ConsentMode, name: &SessionName) -> Result<Self, String> {
+    pub fn indicator(
+        mode: ConsentMode,
+        name: &SessionName,
+        brand: Option<crate::protocol::Brand>,
+    ) -> Result<Self, String> {
+        let _ = &brand;
         if !mode.needs_prompt() {
             return Ok(Self::headless());
         }
@@ -264,6 +269,7 @@ impl LocalSession {
                 &indicator_line(name, false),
                 &indicator_line(name, true),
                 stop,
+                brand,
             )?;
             Ok(Self {
                 stop: Some(stop_rx),
@@ -273,6 +279,7 @@ impl LocalSession {
 
         #[cfg(not(windows))]
         {
+            let _ = brand;
             // `ask` already refused a prompt on this host; a headless session
             // is the only reachable case.
             let _ = name;
@@ -323,6 +330,27 @@ impl LocalSession {
         }
         #[cfg(not(windows))]
         let _ = connected;
+    }
+
+    /// Show the House viewer's webcam in the customer's indicator, when the
+    /// session lets them share one. RGBA, top-down, `w * h * 4`.
+    pub fn set_camera_frame(&self, rgba: &[u8], w: u32, h: u32) {
+        #[cfg(windows)]
+        if let Some(indicator) = self.indicator.as_ref() {
+            indicator.set_camera_frame(rgba, w, h);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (rgba, w, h);
+        }
+    }
+
+    /// Drop the viewer's webcam preview.
+    pub fn clear_camera_frame(&self) {
+        #[cfg(windows)]
+        if let Some(indicator) = self.indicator.as_ref() {
+            indicator.clear_camera_frame();
+        }
     }
 
     /// Remove the indicator when the session ends.

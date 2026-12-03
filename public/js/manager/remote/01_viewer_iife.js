@@ -35,12 +35,22 @@
 		pingTimer: null,
 		ackTimer: null,
 		apptApp: 'remote',
-		apptUuid: ''
+		apptUuid: '',
+		media: { mic: false, speaker: false, agentCam: false, selfCam: false },
+		maximized: false,
+		brand: null,
+		brandPromise: null,
+		welcomeSent: false
 	};
 
 	var canvas = null;
 	var ctx = null;
 	var logCount = 0;
+	var micStream = null, micNode = null, micSource = null, micGain = null, audioCtx = null;
+	var playCtx = null, playAt = 0;
+	var selfStream = null, selfTimer = null, selfCanvas = null;
+	var cameraSeq = 0;
+	var CAMERA_MAGIC = 0x4D41434A; // JCAM
 
 	function T(text) { return (typeof jawnosT === 'function') ? jawnosT(text) : text; }
 	function byId(id) { return document.getElementById(id); }
@@ -74,6 +84,364 @@
 
 	function editableInput(el, on) {
 		if (el) { el.disabled = !on; }
+	}
+
+	// ---------------------------------------------------------------- stage
+
+	// The picture must show every edge of the remote desktop. The stage can be
+	// any shape, so size the canvas to the largest box with the screen's aspect
+	// inside it; the surrounding stage stays black. Without this the canvas's
+	// old max-height clipped the top and bottom of a 16:9 screen in a short
+	// manager window. The pointer fractions use the canvas rect, so this also
+	// keeps clicks aligned.
+	function fitCanvas() {
+		var stage = document.querySelector('.remote_viewer_stage');
+		if (!stage || !canvas) { return; }
+		var w = stage.clientWidth;
+		var h = stage.clientHeight;
+		if (!w || !h) { return; }
+		var sw = canvas.width || 16;
+		var sh = canvas.height || 9;
+		var scale = Math.min(w / sw, h / sh);
+		var cw = Math.max(1, Math.floor(sw * scale));
+		var ch = Math.max(1, Math.floor(sh * scale));
+		canvas.style.width = cw + 'px';
+		canvas.style.height = ch + 'px';
+	}
+
+	function toggleMaximize() {
+		var stage = document.querySelector('.remote_viewer_stage');
+		if (!stage) { return; }
+		R.maximized = !R.maximized;
+		stage.classList.toggle('maximized', R.maximized);
+		var button = byId('remote_maximize');
+		if (button) { button.classList.toggle('active', R.maximized); }
+		setTimeout(fitCanvas, 0);
+	}
+
+	function toggleFullscreen() {
+		var stage = document.querySelector('.remote_viewer_stage');
+		if (!stage) { return; }
+		if (document.fullscreenElement) {
+			document.exitFullscreen().catch(function () {});
+			return;
+		}
+		if (stage.requestFullscreen) {
+			stage.requestFullscreen().catch(function () {
+				note(T('This browser would not open the picture full screen.'));
+			});
+		}
+	}
+
+	// -------------------------------------------------------------- branding
+
+	function bytesToBase64(bytes) {
+		var text = '';
+		for (var i = 0; i < bytes.length; i += 0x8000) {
+			text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+		}
+		return btoa(text);
+	}
+
+	function base64ToBytes(text) {
+		var binary = atob(text);
+		var bytes = new Uint8Array(binary.length);
+		for (var i = 0; i < binary.length; i++) { bytes[i] = binary.charCodeAt(i); }
+		return bytes;
+	}
+
+	function cssColour(style, name, fallback) {
+		var value = (style.getPropertyValue(name) || '').trim();
+		return value || fallback;
+	}
+
+	// The House mark and the active Manager theme, sent in `welcome` so the
+	// customer's panel wears the House it is sharing with. The logo is scaled
+	// here and sent as raw RGBA, which the agent can draw without an image
+	// decoder. The promise resolves quickly from a page-load prefetch; a slow
+	// fetch must not hold the handshake, so there is a short fallback.
+	function loadBranding() {
+		if (R.brandPromise) { return R.brandPromise; }
+		var app = byId('remote_viewer_app');
+		var name = (app && app.getAttribute('data-remote-brand')) || document.title || '';
+		var style = window.getComputedStyle(document.body);
+		var theme = {
+			ink: cssColour(style, '--ink', '#111417'),
+			panel: cssColour(style, '--panel', '#ffffff'),
+			line: cssColour(style, '--line', '#d7d9de'),
+			accent: cssColour(style, '--accent', '#3b7ddd'),
+			corner: parseInt(cssColour(style, '--jawnos-corner', '12'), 10) || 12
+		};
+		R.brandPromise = new Promise(function (resolve) {
+			var settled = false;
+			function finish(brand) {
+				if (settled) { return; }
+				settled = true;
+				R.brand = brand;
+				resolve(brand);
+			}
+			setTimeout(function () { finish({ name: name, theme: theme }); }, 900);
+			var img = new Image();
+			img.onload = function () {
+				try {
+					var max = 96;
+					var ratio = img.naturalWidth / Math.max(1, img.naturalHeight);
+					var w = ratio >= 1 ? max : Math.max(1, Math.round(max * ratio));
+					var h = ratio >= 1 ? Math.max(1, Math.round(max / ratio)) : max;
+					var tile = document.createElement('canvas');
+					tile.width = w; tile.height = h;
+					var tileCtx = tile.getContext('2d');
+					tileCtx.drawImage(img, 0, 0, w, h);
+					var rgba = tileCtx.getImageData(0, 0, w, h).data;
+					finish({
+						name: name,
+						logo: { w: w, h: h, rgba: bytesToBase64(new Uint8Array(rgba.buffer)) },
+						theme: theme
+					});
+				} catch (e) {
+					finish({ name: name, theme: theme });
+				}
+			};
+			img.onerror = function () { finish({ name: name, theme: theme }); };
+			img.src = '/house/logo.png?brand=' + Date.now();
+		});
+		return R.brandPromise;
+	}
+
+	// ----------------------------------------------------------------- media
+
+	function mediaStatus(text) {
+		var el = byId('remote_media_status');
+		if (el) { el.textContent = text || ''; }
+	}
+
+	function updateMediaButtons() {
+		function mark(id, on) {
+			var el = byId(id);
+			if (el) { el.classList.toggle('active', !!on); }
+		}
+		mark('remote_mic', R.media.mic);
+		mark('remote_speaker', R.media.speaker);
+		mark('remote_agent_cam', R.media.agentCam);
+		mark('remote_self_cam', R.media.selfCam);
+	}
+
+	function setMediaButtons() {
+		var audio = R.on && hasCap('audio');
+		var camera = R.on && hasCap('camera');
+		editableInput(byId('remote_mic'), audio);
+		editableInput(byId('remote_speaker'), audio);
+		editableInput(byId('remote_agent_cam'), camera);
+		editableInput(byId('remote_self_cam'), camera);
+		updateMediaButtons();
+	}
+
+	function startMic() {
+		if (!hasCap('audio')) { note(T('This agent does not offer sound.')); return; }
+		if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+			note(T('This browser will not open the microphone.'));
+			return;
+		}
+		navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
+			.then(function (stream) {
+				micStream = stream;
+				var Ctx = window.AudioContext || window.webkitAudioContext;
+				audioCtx = audioCtx || new Ctx();
+				var rate = audioCtx.sampleRate || 48000;
+				var ratio = rate / 16000;
+				micSource = audioCtx.createMediaStreamSource(stream);
+				micNode = audioCtx.createScriptProcessor(1024, 1, 1);
+				micGain = audioCtx.createGain();
+				micGain.gain.value = 0;
+				micNode.onaudioprocess = function (event) {
+					if (!R.media.mic || !R.on) { return; }
+					var input = event.inputBuffer.getChannelData(0);
+					var out = new Int16Array(Math.max(1, Math.floor(input.length / ratio)));
+					for (var i = 0; i < out.length; i++) {
+						var sample = input[Math.floor(i * ratio)] || 0;
+						sample = Math.max(-1, Math.min(1, sample));
+						out[i] = sample < 0 ? sample * 0x8000 : sample * 0x7FFF;
+					}
+					sendJSON({
+						type: 'audio', channel: 'to-agent', rate: 16000, channels: 1, format: 's16le',
+						pcm: bytesToBase64(new Uint8Array(out.buffer))
+					});
+				};
+				micSource.connect(micNode);
+				micNode.connect(micGain);
+				micGain.connect(audioCtx.destination);
+				R.media.mic = true;
+				sendJSON({ type: 'audio', channel: 'to-agent', action: 'start' });
+				mediaStatus(T('Sending this device\'s microphone.'));
+				updateMediaButtons();
+			})
+			.catch(function () { note(T('This browser would not open the microphone.')); });
+	}
+
+	function stopMic() {
+		R.media.mic = false;
+		sendJSON({ type: 'audio', channel: 'to-agent', action: 'stop' });
+		if (micNode) { try { micNode.disconnect(); } catch (e) {} micNode = null; }
+		if (micGain) { try { micGain.disconnect(); } catch (e) {} micGain = null; }
+		if (micSource) { try { micSource.disconnect(); } catch (e) {} micSource = null; }
+		if (micStream) { micStream.getTracks().forEach(function (track) { track.stop(); }); micStream = null; }
+		mediaStatus(T('Microphone off.'));
+		updateMediaButtons();
+	}
+
+	function toggleMic() { if (R.media.mic) { stopMic(); } else { startMic(); } }
+
+	function startSpeaker() {
+		if (!hasCap('audio')) { note(T('This agent does not offer sound.')); return; }
+		var Ctx = window.AudioContext || window.webkitAudioContext;
+		playCtx = playCtx || new Ctx();
+		R.media.speaker = true;
+		playAt = 0;
+		sendJSON({ type: 'audio', channel: 'from-agent', action: 'start' });
+		mediaStatus(T('Playing the other machine\'s microphone.'));
+		updateMediaButtons();
+	}
+
+	function stopSpeaker() {
+		R.media.speaker = false;
+		sendJSON({ type: 'audio', channel: 'from-agent', action: 'stop' });
+		mediaStatus(T('That machine\'s microphone is off.'));
+		updateMediaButtons();
+	}
+
+	function toggleSpeaker() { if (R.media.speaker) { stopSpeaker(); } else { startSpeaker(); } }
+
+	function playPcm(text) {
+		if (!R.media.speaker || !playCtx) { return; }
+		var bytes = base64ToBytes(text);
+		var pcm = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length >> 1);
+		var floats = new Float32Array(pcm.length);
+		for (var i = 0; i < pcm.length; i++) { floats[i] = pcm[i] / 32768; }
+		var buffer = playCtx.createBuffer(1, floats.length, 16000);
+		buffer.copyToChannel(floats, 0);
+		var source = playCtx.createBufferSource();
+		source.buffer = buffer;
+		source.connect(playCtx.destination);
+		var now = playCtx.currentTime;
+		if (playAt < now + 0.05) { playAt = now + 0.05; }
+		source.start(playAt);
+		playAt += buffer.duration;
+	}
+
+	function startAgentCamera() {
+		if (!hasCap('camera')) { note(T('This agent does not offer a camera.')); return; }
+		R.media.agentCam = true;
+		sendJSON({ type: 'camera', channel: 'from-agent', action: 'start' });
+		mediaStatus(T('Showing the other machine\'s camera.'));
+		updateMediaButtons();
+	}
+
+	function stopAgentCamera() {
+		R.media.agentCam = false;
+		sendJSON({ type: 'camera', channel: 'from-agent', action: 'stop' });
+		mediaStatus(T('That machine\'s camera is off.'));
+		updateMediaButtons();
+	}
+
+	function toggleAgentCamera() { if (R.media.agentCam) { stopAgentCamera(); } else { startAgentCamera(); } }
+
+	function startSelfCamera() {
+		if (!hasCap('camera')) { note(T('This agent does not offer a camera.')); return; }
+		if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+			note(T('This browser will not open the camera.'));
+			return;
+		}
+		navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 } }, audio: false })
+			.then(function (stream) {
+				selfStream = stream;
+				var video = byId('remote_self_cam_view');
+				if (video) { video.srcObject = stream; if (video.play) { video.play().catch(function () {}); } }
+				selfCanvas = selfCanvas || document.createElement('canvas');
+				var shot = selfCanvas.getContext('2d');
+				selfTimer = setInterval(function () {
+					if (!R.media.selfCam || !R.on || !video || !video.videoWidth) { return; }
+					var w = Math.min(640, video.videoWidth);
+					var h = Math.max(1, Math.round(w * video.videoHeight / video.videoWidth));
+					selfCanvas.width = w;
+					selfCanvas.height = h;
+					shot.drawImage(video, 0, 0, w, h);
+					selfCanvas.toBlob(function (blob) {
+						if (!blob) { return; }
+						blob.arrayBuffer().then(function (buf) {
+							sendCameraFrame(new Uint8Array(buf), w, h);
+						}).catch(function () {});
+					}, 'image/jpeg', 0.7);
+				}, 125);
+				R.media.selfCam = true;
+				sendJSON({ type: 'camera', channel: 'to-agent', action: 'start' });
+				mediaStatus(T('Sending this device\'s camera.'));
+				updateMediaButtons();
+			})
+			.catch(function () { note(T('This browser would not open the camera.')); });
+	}
+
+	function stopSelfCamera() {
+		R.media.selfCam = false;
+		sendJSON({ type: 'camera', channel: 'to-agent', action: 'stop' });
+		if (selfTimer) { clearInterval(selfTimer); selfTimer = null; }
+		if (selfStream) { selfStream.getTracks().forEach(function (track) { track.stop(); }); selfStream = null; }
+		var video = byId('remote_self_cam_view');
+		if (video) { video.srcObject = null; }
+		mediaStatus(T('This device\'s camera is off.'));
+		updateMediaButtons();
+	}
+
+	function toggleSelfCamera() { if (R.media.selfCam) { stopSelfCamera(); } else { startSelfCamera(); } }
+
+	// One `JCAM` message: magic, source (0 agent, 1 viewer), sequence, width,
+	// height, then one independent JPEG.
+	function sendCameraFrame(jpeg, width, height) {
+		if (!jpeg || !jpeg.length) { return; }
+		var frame = new Uint8Array(13 + jpeg.length);
+		frame[0] = 0x4A; frame[1] = 0x43; frame[2] = 0x41; frame[3] = 0x4D;
+		frame[4] = 1;
+		var seq = (cameraSeq = (cameraSeq + 1) >>> 0);
+		frame[5] = seq & 0xFF; frame[6] = (seq >>> 8) & 0xFF;
+		frame[7] = (seq >>> 16) & 0xFF; frame[8] = (seq >>> 24) & 0xFF;
+		frame[9] = width & 0xFF; frame[10] = (width >>> 8) & 0xFF;
+		frame[11] = height & 0xFF; frame[12] = (height >>> 8) & 0xFF;
+		frame.set(jpeg, 13);
+		if (R.webrtc && R.webrtc.sendCamera) { R.webrtc.sendCamera(frame); return; }
+		if (R.ws && R.ws.readyState === 1) { try { R.ws.send(frame); } catch (e) {} }
+	}
+
+	function drawCamera(buf) {
+		if (!buf || typeof buf.byteLength !== 'number' || buf.byteLength < 16) { return; }
+		var view = new DataView(buf);
+		if (view.getUint32(0, true) !== CAMERA_MAGIC) { return; }
+		if (view.getUint8(4) !== 0) { return; } // only the agent's camera is shown here
+		if (!R.media.agentCam) { return; }
+		var jpeg = new Uint8Array(buf, 13);
+		if (jpeg.length < 3 || jpeg[0] !== 0xFF || jpeg[1] !== 0xD8 || jpeg[2] !== 0xFF) { return; }
+		var url = URL.createObjectURL(new Blob([ jpeg ], { type: 'image/jpeg' }));
+		var img = new Image();
+		img.onload = function () {
+			var target = byId('remote_agent_cam_view');
+			if (target) {
+				if (target.width !== img.naturalWidth || target.height !== img.naturalHeight) {
+					target.width = img.naturalWidth;
+					target.height = img.naturalHeight;
+				}
+				var targetCtx = target.getContext('2d');
+				if (targetCtx) { targetCtx.drawImage(img, 0, 0); }
+			}
+			URL.revokeObjectURL(url);
+		};
+		img.onerror = function () { URL.revokeObjectURL(url); };
+		img.src = url;
+	}
+
+	function stopMedia() {
+		if (R.media.mic) { stopMic(); }
+		if (R.media.speaker) { stopSpeaker(); }
+		if (R.media.agentCam) { R.media.agentCam = false; }
+		if (R.media.selfCam) { stopSelfCamera(); }
+		updateMediaButtons();
 	}
 
 	// ------------------------------------------------------ desktop appointment
@@ -171,7 +539,7 @@
 			try { return R.webrtc.send(msg); } catch (e) { return false; }
 		}
 		if (!R.ws || R.ws.readyState !== 1) { return false; }
-		var direct = { input: 1, welcome: 1, ack: 1, stop: 1, ping: 1, pong: 1, clipboard: 1, error: 1 };
+		var direct = { input: 1, welcome: 1, ack: 1, stop: 1, ping: 1, pong: 1, clipboard: 1, error: 1, audio: 1, camera: 1 };
 		if (R.agentJti && direct[msg.type] && msg.to === undefined) { msg.to = R.agentJti; }
 		try { R.ws.send(JSON.stringify(msg)); return true; }
 		catch (e) { return false; }
@@ -209,9 +577,19 @@
 			try { R.ws.close(1000, 'stop'); } catch (e) {}
 			R.ws = null;
 		}
+		stopMedia();
 		stopTimers();
 		clipboardReady(false);
 		editableInput(byId('remote_stop'), false);
+		editableInput(byId('remote_fullscreen'), false);
+		editableInput(byId('remote_maximize'), false);
+		setMediaButtons();
+		R.welcomeSent = false;
+		if (R.maximized) {
+			R.maximized = false;
+			var stage = document.querySelector('.remote_viewer_stage');
+			if (stage) { stage.classList.remove('maximized'); }
+		}
 		setStatus(T('Stopped.'));
 	}
 
@@ -239,7 +617,15 @@
 
 	function onMessage(data) {
 		markRx();
-		if (typeof data !== 'string') { drawFrame(data); return; }
+		if (typeof data !== 'string') {
+			if (data && typeof data.byteLength === 'number' && data.byteLength >= 4 &&
+				new DataView(data).getUint32(0, true) === CAMERA_MAGIC) {
+				drawCamera(data);
+			} else {
+				drawFrame(data);
+			}
+			return;
+		}
 		var msg;
 		try { msg = JSON.parse(data); } catch (e) { return; }
 		if (!msg || !msg.type) { return; }
@@ -296,6 +682,14 @@
 			case 'clipboard':
 				onClipboard(msg);
 				return;
+			case 'audio':
+				if (msg.channel === 'from-agent' && typeof msg.pcm === 'string') { playPcm(msg.pcm); }
+				return;
+			case 'camera':
+				// Camera pictures travel as binary JCAM messages; a JSON camera
+				// message is only a start/stop reply the picture path needs no
+				// handling for.
+				return;
 			case 'geometry':
 				if (msg.screen) { applyScreen(msg.screen); note(T('Screen size') + ' ' + msg.screen.w + '×' + msg.screen.h); }
 				return;
@@ -319,14 +713,26 @@
 		R.caps = Array.isArray(hello.caps) ? hello.caps : [];
 		R.session = 'h-' + Date.now().toString(36);
 		if (hello.screen) { applyScreen(hello.screen); }
-		sendJSON({
-			type: 'welcome',
-			version: 1,
-			session: R.session,
-			fps: hello.fps || 15,
-			quality: 75,
-			clipboard: hasCap('clipboard')
-		});
+		// Send the House's mark and theme with the welcome, but never let a slow
+		// logo fetch hold the handshake for long.
+		function sendWelcome(brand) {
+			if (R.welcomeSent) { return; }
+			R.welcomeSent = true;
+			var welcome = {
+				type: 'welcome',
+				version: 1,
+				session: R.session,
+				fps: hello.fps || 15,
+				quality: 75,
+				clipboard: hasCap('clipboard'),
+				audio: true,
+				camera: true
+			};
+			if (brand && (brand.logo || brand.theme || brand.name)) { welcome.brand = brand; }
+			sendJSON(welcome);
+		}
+		setTimeout(function () { sendWelcome(R.brand); }, 900);
+		loadBranding().then(sendWelcome);
 		R.on = true;
 		R.live = true;
 		startDeskAppointment();
@@ -338,6 +744,9 @@
 		startTimers();
 		clipboardReady(hasCap('clipboard'));
 		editableInput(byId('remote_stop'), true);
+		editableInput(byId('remote_fullscreen'), true);
+		editableInput(byId('remote_maximize'), true);
+		setMediaButtons();
 		var name = R.agent.name || T('the agent');
 		var size = R.screen.w + '×' + R.screen.h;
 		R.liveStatus = T('Live') + ' · ' + name + ' · ' + size;
@@ -348,6 +757,8 @@
 		if (ph) { ph.hidden = true; }
 		setMeta(name + ' · ' + size + ' · ' + R.caps.join(', '));
 		if (!hasCap('clipboard')) { note(T('This agent does not offer the clipboard.')); }
+		if (!hasCap('audio')) { note(T('This agent does not offer sound.')); }
+		if (!hasCap('camera')) { note(T('This agent does not offer a camera.')); }
 	}
 
 	function hasCap(name) { return R.caps.indexOf(name) !== -1; }
@@ -359,6 +770,7 @@
 			canvas.width = screen.w;
 			canvas.height = screen.h;
 		}
+		fitCanvas();
 	}
 
 	// ---------------------------------------------------------------- picture
@@ -391,6 +803,7 @@
 			}
 			ctx.drawImage(img, 0, 0);
 			URL.revokeObjectURL(url);
+			fitCanvas();
 			var ph = byId('remote_placeholder');
 			if (ph) { ph.hidden = true; }
 			ack(seq);
@@ -836,6 +1249,19 @@
 			});
 		});
 
+		var micButton = byId('remote_mic');
+		if (micButton) { micButton.addEventListener('click', toggleMic); }
+		var speakerButton = byId('remote_speaker');
+		if (speakerButton) { speakerButton.addEventListener('click', toggleSpeaker); }
+		var agentCamButton = byId('remote_agent_cam');
+		if (agentCamButton) { agentCamButton.addEventListener('click', toggleAgentCamera); }
+		var selfCamButton = byId('remote_self_cam');
+		if (selfCamButton) { selfCamButton.addEventListener('click', toggleSelfCamera); }
+		var fullButton = byId('remote_fullscreen');
+		if (fullButton) { fullButton.addEventListener('click', toggleFullscreen); }
+		var maxButton = byId('remote_maximize');
+		if (maxButton) { maxButton.addEventListener('click', toggleMaximize); }
+
 		canvas.addEventListener('pointerdown', function (e) {
 			canvas.focus();
 			pointerButton(e, true);
@@ -860,7 +1286,23 @@
 		document.addEventListener('visibilitychange', function () {
 			if (document.hidden) { releaseHeld(); }
 		});
+		window.addEventListener('resize', fitCanvas);
+		document.addEventListener('fullscreenchange', function () { setTimeout(fitCanvas, 0); });
+		document.addEventListener('keydown', function (e) {
+			if (e.key === 'Escape' && (R.maximized || document.fullscreenElement)) {
+				e.preventDefault();
+				e.stopPropagation();
+				if (document.fullscreenElement) {
+					document.exitFullscreen().catch(function () {});
+				} else {
+					toggleMaximize();
+				}
+			}
+		}, true);
 		window.addEventListener('beforeunload', function () { tearDown(true); });
+		// Warm the House mark and theme before a session starts.
+		loadBranding();
+		setTimeout(fitCanvas, 0);
 	}
 
 	// A transport closes on its own (ICE failure, bye, the 15 s limit). Clean
@@ -871,9 +1313,14 @@
 		R.stale = false;
 		R.liveStatus = '';
 		stopDeskAppointment();
+		stopMedia();
 		stopTimers();
 		clipboardReady(false);
 		editableInput(byId('remote_stop'), false);
+		editableInput(byId('remote_fullscreen'), false);
+		editableInput(byId('remote_maximize'), false);
+		setMediaButtons();
+		R.welcomeSent = false;
 	}
 
 	// The seam the WebRTC part (02_webrtc.js) uses: the viewer keeps its own
@@ -882,6 +1329,7 @@
 	var viewerApi = {
 		deliver: function (text) { onMessage(text); },
 		drawFrame: function (buf) { drawFrame(buf); },
+		camera: function (buf) { drawCamera(buf); },
 		state: R,
 		status: setStatus,
 		note: note,

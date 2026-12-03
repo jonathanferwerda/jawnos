@@ -30,6 +30,10 @@ like($js, qr/MAX_PAYLOAD = 16384/, 'one chunk payload is capped at 16 KiB');
 like($js, qr/MAGIC\[0\]/, 'the decoder checks the magic before reading a field');
 like($js, qr/KIND_JSON = 0/, 'kind 0 is JSON text');
 like($js, qr/KIND_FRAME = 1/, 'kind 1 is a picture frame');
+like($js, qr/KIND_CAMERA = 2/, 'kind 2 is a webcam frame');
+like($js, qr/function sendCamera/, 'the viewer can send a camera message');
+like($js, qr/W\.api\.camera/, 'and the camera path reaches the viewer');
+like($js, qr/done\.kind === KIND_CAMERA/, 'an incoming camera message is routed');
 like($js, qr/newer\(msg, latest\)/, 'a newer msg abandons an incomplete older one');
 like($js, qr/entry\.parts !== parts/, 'a parts disagreement drops the message');
 
@@ -128,6 +132,20 @@ assert(picDone, 'part 1 completes the picture');
 assert.strictEqual(picDone.kind, codec.KIND_FRAME, 'the picture is kind 1');
 assert.strictEqual(hex(picDone.bytes.subarray(0, 4)), '44 49 56 4D', 'the frame keeps DIVM');
 assert.strictEqual(picDone.bytes.length, frame.length, 'the frame length survives');
+
+// A JCAM webcam message is kind 2 and keeps its source byte.
+var cam = new Uint8Array(64);
+cam.set([0x4A, 0x43, 0x41, 0x4D], 0);
+cam[4] = 1;
+cam.set([0xFF, 0xD8, 0xFF], 13);
+var camChunks = codec.encode(codec.KIND_CAMERA, 10, cam);
+assert.strictEqual(camChunks.length, 1, 'a small camera frame is one chunk');
+var rxCam = new codec.Reassembler();
+var camDone = rxCam.accept(camChunks[0]);
+assert(camDone, 'the camera frame reassembles');
+assert.strictEqual(camDone.kind, codec.KIND_CAMERA, 'the camera frame is kind 2');
+assert.strictEqual(hex(camDone.bytes.subarray(0, 4)), '4A 43 41 4D', 'the camera frame keeps JCAM');
+assert.strictEqual(camDone.bytes[4], 1, 'the camera source survives');
 
 // A >16 KiB message survives the same split and rejoin.
 var big = new Uint8Array(40000);

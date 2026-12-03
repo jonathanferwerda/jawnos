@@ -5,6 +5,12 @@
 //! input and a threshold — so the boundary cases are testable on any host; the
 //! Windows source is `GetLastInputInfo`, and off Windows there is nothing to
 //! observe, so the stub never yields.
+//!
+//! `SendInput` advances the same clock as `GetLastInputInfo`, so the agent's own
+//! typing would otherwise look exactly like the person at the machine and pause
+//! remote input for the whole threshold after every batch. The caller therefore
+//! calls [`LocalInput::note_injection`] after dispatching a batch, and a
+//! reported timestamp that matches that note is treated as our own input.
 
 use std::time::{Duration, Instant};
 
@@ -13,6 +19,11 @@ pub const YIELD_THRESHOLD: Duration = Duration::from_millis(500);
 
 /// Polling `GetLastInputInfo` more often than this buys nothing.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// How near a reported last-input tick may sit to our own injection note and
+/// still count as ours: the gap between the last `SendInput` in a batch and the
+/// [`LocalInput::note_injection`] call, plus the clock's 1 ms rounding.
+pub const INJECTION_TOLERANCE: Duration = Duration::from_millis(10);
 
 /// The last local input and the yield decision. Pure: no OS call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +55,7 @@ pub struct LocalInput<S: LocalInputSource> {
     source: S,
     polled_at: Option<Instant>,
     activity: Option<LocalActivity>,
+    last_injection: Option<Instant>,
 }
 
 impl<S: LocalInputSource> LocalInput<S> {
@@ -52,7 +64,34 @@ impl<S: LocalInputSource> LocalInput<S> {
             source,
             polled_at: None,
             activity: None,
+            last_injection: None,
         }
+    }
+
+    /// Record that the caller has just injected an input batch, so the platform
+    /// clock tick that `SendInput` produced is not mistaken for local activity.
+    ///
+    /// Call this immediately after dispatching the batch and only when something
+    /// was actually injected: the note covers a small window around this instant
+    /// ([`INJECTION_TOLERANCE`]). A genuine local event after the batch changes
+    /// the clock to a later tick and still yields.
+    pub fn note_injection(&mut self) {
+        self.note_injection_at(Instant::now());
+    }
+
+    /// The clock-injectable form of [`Self::note_injection`], so tests can pin
+    /// the instant instead of racing `Instant::now`.
+    fn note_injection_at(&mut self, at: Instant) {
+        self.last_injection = Some(at);
+    }
+
+    /// True when `last` is the tick our own injected batch produced rather than
+    /// a person's pointer or keyboard. Symmetric within the tolerance so clock
+    /// rounding on either side is covered.
+    fn is_own_injection(&self, last: Instant) -> bool {
+        self.last_injection.is_some_and(|injected| {
+            last <= injected + INJECTION_TOLERANCE && injected <= last + INJECTION_TOLERANCE
+        })
     }
 
     /// Whether to yield at `now`. Cheap: the source is not asked again inside
@@ -63,7 +102,11 @@ impl<S: LocalInputSource> LocalInput<S> {
         });
         if stale {
             self.polled_at = Some(now);
-            self.activity = self.source.last_local_input().map(LocalActivity::new);
+            self.activity = self
+                .source
+                .last_local_input()
+                .filter(|last| !self.is_own_injection(*last))
+                .map(LocalActivity::new);
         }
         self.activity
             .is_some_and(|activity| activity.should_yield(now, threshold))
@@ -169,6 +212,17 @@ mod tests {
         }
     }
 
+    /// A source whose reading the test can change between polls.
+    struct SharedSource {
+        last: Rc<Cell<Option<Instant>>>,
+    }
+
+    impl LocalInputSource for SharedSource {
+        fn last_local_input(&mut self) -> Option<Instant> {
+            self.last.get()
+        }
+    }
+
     #[test]
     fn the_source_is_polled_at_most_once_per_interval() {
         let now = Instant::now();
@@ -196,10 +250,60 @@ mod tests {
         assert!(!local.should_yield(now, YIELD_THRESHOLD));
     }
 
+    #[test]
+    fn our_own_injection_is_not_local_activity() {
+        let base = Instant::now();
+        let last = Rc::new(Cell::new(Some(base)));
+        let mut local = LocalInput::new(SharedSource { last: last.clone() });
+
+        // The batch's last `SendInput` landed at `base`; the caller notes it a
+        // couple of milliseconds later, once the dispatch returned.
+        local.note_injection_at(at(base, 2));
+
+        // The source now reports our own tick: ignore it instead of yielding.
+        assert!(!local.should_yield(at(base, 10), YIELD_THRESHOLD));
+        // It stays ignored on later polls while no real event arrives.
+        assert!(!local.should_yield(at(base, 260), YIELD_THRESHOLD));
+
+        // A genuine local key 150 ms after the injection is the newest tick and
+        // is still inside the yield window: the person is here, so yield.
+        last.set(Some(at(base, 150)));
+        assert!(local.should_yield(at(base, 520), YIELD_THRESHOLD));
+    }
+
+    #[test]
+    fn a_local_event_past_the_tolerance_still_yields() {
+        let base = Instant::now();
+
+        // Exactly at the tolerance the tick is still ours.
+        let last = Rc::new(Cell::new(Some(base + INJECTION_TOLERANCE)));
+        let mut local = LocalInput::new(SharedSource { last });
+        local.note_injection_at(base);
+        assert!(!local.should_yield(at(base, 10), YIELD_THRESHOLD));
+
+        // One millisecond later it is a person, not our injection.
+        let last = Rc::new(Cell::new(Some(
+            base + INJECTION_TOLERANCE + Duration::from_millis(1),
+        )));
+        let mut local = LocalInput::new(SharedSource { last });
+        local.note_injection_at(base);
+        assert!(local.should_yield(at(base, 20), YIELD_THRESHOLD));
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn off_windows_nothing_yields() {
         let mut local = LocalInput::new(platform());
         assert!(!local.should_yield(Instant::now(), YIELD_THRESHOLD));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn off_windows_nothing_yields_even_after_a_note() {
+        let mut local = LocalInput::new(platform());
+        local.note_injection();
+        let now = Instant::now();
+        assert!(!local.should_yield(now, YIELD_THRESHOLD));
+        assert!(!local.should_yield(at(now, 300), YIELD_THRESHOLD));
     }
 }

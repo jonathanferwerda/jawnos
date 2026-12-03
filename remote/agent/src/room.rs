@@ -38,7 +38,10 @@ use crate::clipboard::{self, ClipboardBackend, ThreadSleeper};
 use crate::consent::{self, ConsentMode, LOCAL_STOP_REASON, LocalSession};
 use crate::help;
 use crate::local_input::{self, YIELD_THRESHOLD};
-use crate::protocol::{AgentInfo, Hello, MAX_PICTURE_BYTES, Screen, build_frame, looks_like_jpeg};
+use crate::media::{self, Media, MediaOut};
+use crate::protocol::{
+    AgentInfo, Brand, Hello, MAX_PICTURE_BYTES, Screen, build_frame, looks_like_jpeg,
+};
 use crate::stream::{Decision, Pacer, STATS_INTERVAL};
 use crate::transport::{encode_hex, require_tls_for_remote, with_grant};
 use crate::webrtc::{self, Command as WebRtcCommand, SessionEvent as WebRtcEvent};
@@ -155,6 +158,8 @@ enum Incoming {
     HelpCancel,
     /// The customer answered the Allow window: `true` is Allow.
     HelpDecision(bool),
+    /// An audio or webcam chunk is ready to send.
+    Media,
 }
 
 /// What a customer-initiated help session carries into the room loop: the
@@ -256,8 +261,7 @@ pub async fn run(
                 tokio_tungstenite::connect_async(target.as_str()),
             ) => attempt,
         };
-        match attempt
-        {
+        match attempt {
             Ok(Ok(socket)) => break socket,
             Ok(Err(error)) => {
                 if help_mode
@@ -373,6 +377,9 @@ pub async fn run(
     let mut pending_picture = false;
     let mut help_denied = false;
     let mut help_cancelled = false;
+    // The House's optional branding from `welcome`, kept for the indicator the
+    // help flow opens only after Allow.
+    let mut brand: Option<Brand> = None;
 
     // The indicator is up as soon as the room is joined, and its name now
     // carries the switch's verified subject when the hello has one. In help
@@ -381,13 +388,16 @@ pub async fn run(
     let mut local = if help_mode {
         LocalSession::headless()
     } else {
-        LocalSession::indicator(consent_mode, &name)?
+        LocalSession::indicator(consent_mode, &name, None)?
     };
 
     let ice_servers = webrtc::ice_servers(&hello.ice_servers, stun);
     let mut injector = Injector::new();
     let mut clipboard = clipboard::platform();
     let mut local_input = local_input::LocalInput::new(local_input::platform());
+    let mut media = Media::new();
+    let mut viewer_audio = false;
+    let mut viewer_camera = false;
     let mut viewer: Option<String> = None;
     let mut contract_started = false;
     let mut live: Option<Live> = None;
@@ -397,6 +407,8 @@ pub async fn run(
     let mut welcomed = false;
     let mut streaming: Option<LiveCapture> = None;
     let mut next_stats = Instant::now() + STATS_INTERVAL;
+    // Media polling is cheap but must not spin: 20 ms is one audio chunk.
+    let media_tick = std::time::Duration::from_millis(20);
     let mut last_ws = Instant::now();
     let mut room_closed = false;
     let mut next_keepalive = keepalive_deadline(Instant::now());
@@ -489,6 +501,7 @@ pub async fn run(
                         frame = capture::newest_frame(stream.capture.frames()) => Incoming::Frame(frame),
                         _ = tokio::time::sleep(keepalive_wait(next_keepalive, Instant::now())) => Incoming::Keepalive,
                         _ = tokio::time::sleep(stats_wait) => Incoming::Stats,
+                        _ = tokio::time::sleep(media_tick), if media.active() => Incoming::Media,
                         _ = tokio::time::sleep(wait), if room_closed => Incoming::Idle,
                         _ = local.wait_stop() => Incoming::LocalStop,
                         _ = recv_cancel(&mut code_cancel), if code_cancel.is_some() => Incoming::HelpCancel,
@@ -504,6 +517,7 @@ pub async fn run(
                     }
                     event = live.events.recv() => Incoming::Session(event),
                     _ = tokio::time::sleep(keepalive_wait(next_keepalive, Instant::now())) => Incoming::Keepalive,
+                    _ = tokio::time::sleep(media_tick), if media.active() => Incoming::Media,
                     _ = tokio::time::sleep(wait), if room_closed => Incoming::Idle,
                     _ = local.wait_stop() => Incoming::LocalStop,
                     _ = recv_cancel(&mut code_cancel), if code_cancel.is_some() => Incoming::HelpCancel,
@@ -580,7 +594,7 @@ pub async fn run(
                 }
                 // The indicator, capture and input all start here, never before.
                 let allowed_name = consent::session_name(&url, None, None, house.as_deref());
-                match LocalSession::indicator(ConsentMode::Prompt, &allowed_name) {
+                match LocalSession::indicator(ConsentMode::Prompt, &allowed_name, brand.clone()) {
                     Ok(indicator) => local = indicator,
                     Err(error) => {
                         eprintln!("remote-agent: the session indicator could not open: {error}");
@@ -805,6 +819,12 @@ pub async fn run(
                                     viewer = Some(from.clone());
                                     if !contract_started {
                                         contract_started = true;
+                                        viewer_audio = contract["audio"].as_bool().unwrap_or(false);
+                                        viewer_camera =
+                                            contract["camera"].as_bool().unwrap_or(false);
+                                        brand = contract.get("brand").cloned().and_then(|value| {
+                                            serde_json::from_value::<Brand>(value).ok()
+                                        });
                                         eprintln!(
                                             "remote-agent: session {} — viewer quality {}, fps {}",
                                             contract["session"].as_str().unwrap_or("?"),
@@ -855,6 +875,34 @@ pub async fn run(
                                         yield_local,
                                     )
                                     .await?;
+                                    if !yield_local {
+                                        local_input.note_injection();
+                                    };
+                                }
+                                "audio" | "camera" => {
+                                    if !allowed {
+                                        continue;
+                                    }
+                                    for response in media.command(
+                                        &contract,
+                                        allowed,
+                                        viewer_audio,
+                                        viewer_camera,
+                                    ) {
+                                        // The data relay carries text only; a camera
+                                        // frame needs the WebRTC channel.
+                                        if let MediaOut::Json(value) = response {
+                                            let _ = send_data_text(
+                                                &mut socket,
+                                                Some(&from),
+                                                &value.to_string(),
+                                            )
+                                            .await;
+                                        }
+                                    }
+                                    if !media.wants_preview() {
+                                        local.clear_camera_frame();
+                                    }
                                 }
                                 "stop" => {
                                     let _ = send_data_text(
@@ -962,6 +1010,11 @@ pub async fn run(
                             "welcome" => {
                                 if !welcomed {
                                     welcomed = true;
+                                    viewer_audio = contract["audio"].as_bool().unwrap_or(false);
+                                    viewer_camera = contract["camera"].as_bool().unwrap_or(false);
+                                    brand = contract.get("brand").cloned().and_then(|value| {
+                                        serde_json::from_value::<Brand>(value).ok()
+                                    });
                                     local.set_connected(true);
                                     eprintln!(
                                         "remote-agent: session {} — viewer quality {}, fps {}",
@@ -1044,6 +1097,35 @@ pub async fn run(
                                         .await
                                         .map_err(|_| "the WebRTC task stopped".to_string())?;
                                 }
+                                if !yield_local {
+                                    local_input.note_injection();
+                                }
+                            }
+                            "audio" | "camera" => {
+                                if !welcomed || !allowed {
+                                    continue;
+                                }
+                                let responses =
+                                    media.command(&contract, allowed, viewer_audio, viewer_camera);
+                                for response in responses {
+                                    match response {
+                                        MediaOut::Json(value) => session
+                                            .commands
+                                            .send(WebRtcCommand::SendJson(
+                                                value.to_string().into_bytes(),
+                                            ))
+                                            .await
+                                            .map_err(|_| "the WebRTC task stopped".to_string())?,
+                                        MediaOut::Camera(frame) => session
+                                            .commands
+                                            .send(WebRtcCommand::SendCamera(frame))
+                                            .await
+                                            .map_err(|_| "the WebRTC task stopped".to_string())?,
+                                    }
+                                }
+                                if !media.wants_preview() {
+                                    local.clear_camera_frame();
+                                }
                             }
                             "stop" => {
                                 let _ = session
@@ -1100,6 +1182,13 @@ pub async fn run(
                             .await
                             .map_err(|error| format!("send ice: {error}"))?;
                     }
+                    WebRtcEvent::Camera(payload) => {
+                        if media.wants_preview() {
+                            if let Some((rgba, w, h)) = media::camera_preview(&payload) {
+                                local.set_camera_frame(&rgba, w, h);
+                            }
+                        }
+                    }
                     WebRtcEvent::Closed(reason) => {
                         eprintln!("remote-agent: {reason}");
                         break "WebRTC session closed";
@@ -1140,6 +1229,25 @@ pub async fn run(
                     }
                 }
             }
+            Incoming::Media => {
+                let Some(session) = live.as_ref() else {
+                    continue;
+                };
+                for response in media.tick() {
+                    match response {
+                        MediaOut::Json(value) => session
+                            .commands
+                            .send(WebRtcCommand::SendJson(value.to_string().into_bytes()))
+                            .await
+                            .map_err(|_| "the WebRTC task stopped".to_string())?,
+                        MediaOut::Camera(frame) => session
+                            .commands
+                            .send(WebRtcCommand::SendCamera(frame))
+                            .await
+                            .map_err(|_| "the WebRTC task stopped".to_string())?,
+                    }
+                }
+            }
             Incoming::Stats => {
                 let (Some(stream), Some(session)) = (streaming.as_mut(), live.as_mut()) else {
                     continue;
@@ -1160,6 +1268,9 @@ pub async fn run(
     };
 
     injector.release();
+    // Stop the camera, microphone and speaker before the windows close.
+    media.stop();
+    local.clear_camera_frame();
     // Dropping the capture handle stops WGC and joins the encoder.
     drop(streaming.take());
     local.close();
@@ -1445,7 +1556,7 @@ async fn send_channel_hello(session: &Live, sent: &mut bool) -> Result<(), Strin
 }
 
 fn contract_hello(name: &str, width: u32, height: u32) -> Hello {
-    Hello::platform(
+    let mut hello = Hello::platform(
         AgentInfo {
             id: agent_id(name),
             name: name.to_string(),
@@ -1454,7 +1565,14 @@ fn contract_hello(name: &str, width: u32, height: u32) -> Hello {
         },
         Screen::new(width, height),
         15,
-    )
+    );
+    if media::audio_available() {
+        hello.add_cap("audio");
+    }
+    if media::camera_available() {
+        hello.add_cap("camera");
+    }
+    hello
 }
 
 fn agent_id(seed: &str) -> String {

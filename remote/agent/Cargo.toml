@@ -9,6 +9,14 @@ publish = false
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# Media payloads (audio PCM, camera preview pixels) are base64 in the JSON
+# contract; the chunk envelope carries camera JPEG frames as binary.
+base64 = "0.22"
+# The agent decodes the viewer's camera frames for its local preview window.
+jpeg-decoder = "0.3"
+# JPEG encode is used by screen capture and webcam capture on Windows, but it is
+# a plain Rust crate, so tests on any host can build a fixture JPEG.
+jpeg-encoder = "0.7.1"
 sha1 = "0.11.0"
 # TURN TLS certificate pinning hashes the leaf certificate DER (§10.1).
 sha2 = "0.10"
@@ -28,6 +36,12 @@ tokio-native-tls = "0.3.1"
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_System_Threading",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
@@ -40,7 +54,6 @@ windows = { version = "0.62.2", features = [
 # Live capture (Windows Graphics Capture) and the JPEG the wire carries.
 # Target-gated so a Linux host builds and tests the pure half without them.
 windows-capture = "2.0.1"
-jpeg-encoder = "0.7.1"
 
 [dev-dependencies]
 # A throwaway CA and leaf for the TLS TURN integration test. `rcgen` is
