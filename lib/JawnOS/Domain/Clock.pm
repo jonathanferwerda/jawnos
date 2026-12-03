@@ -878,6 +878,14 @@ sub clock_alarm_sound {
 # reported to the caller rather than hidden, because a page that says "saved"
 # while the box stayed on UTC is the bug this helper exists to stop.
 
+# The zones the picker always offers, and the ones a machine that keeps its
+# zone database in one tzdata file (Android) can still resolve by name.
+my @CLOCK_ZONE_FALLBACK = qw(
+	America/New_York America/Chicago America/Denver America/Los_Angeles
+	America/Anchorage Pacific/Honolulu America/Toronto America/Phoenix
+	Europe/London Europe/Paris Europe/Berlin Asia/Tokyo Australia/Sydney UTC
+);
+
 # Every zone this machine's tz database names, for a picker. zone.tab is the
 # canonical list; a machine without it gets the house's usual choices.
 sub clock_zone_list {
@@ -891,23 +899,31 @@ sub clock_zone_list {
 		close $fh;
 	}
 	unless (scalar @zones) {
-		@zones = qw(
-			America/New_York America/Chicago America/Denver America/Los_Angeles
-			America/Anchorage Pacific/Honolulu America/Toronto America/Phoenix
-			Europe/London Europe/Paris Europe/Berlin Asia/Tokyo Australia/Sydney UTC
-		);
+		@zones = @CLOCK_ZONE_FALLBACK;
 	}
 	push @zones, 'UTC' unless grep { $_ eq 'UTC' } @zones;
 	my %seen;
 	return [ sort { lc $a cmp lc $b } grep { !$seen{$_}++ } @zones ];
 }
 
-# A zone is a name in the tz database, not a path: no dots, no traversal, and
-# it must really exist on this machine.
-sub clock_zone_valid {
+# A standard zone name the house picker offers. It is valid even on a machine
+# whose zoneinfo lives in one tzdata file (Android) rather than one file per
+# zone: the C library still resolves the name, and clock_zone_adopt uses it.
+sub clock_zone_known {
 	my ($zone) = @_;
 	return 0 unless defined $zone && length $zone;
 	return 1 if $zone eq 'UTC';
+	return 0 unless $zone =~ m{^[A-Za-z0-9_+\-/]+$} && $zone !~ m{\.\.};
+	return (grep { $_ eq $zone } @CLOCK_ZONE_FALLBACK) ? 1 : 0;
+}
+
+# A zone is a name in the tz database, not a path: no dots, no traversal. A
+# standard name is accepted without its file (Android's tzdata); anything else
+# must really exist on this machine.
+sub clock_zone_valid {
+	my ($zone) = @_;
+	return 0 unless defined $zone && length $zone;
+	return 1 if &clock_zone_known($zone);
 	return 0 unless $zone =~ m{^[A-Za-z0-9_+\-/]+$} && $zone !~ m{\.\.};
 	return -e "/usr/share/zoneinfo/$zone" ? 1 : 0;
 }
@@ -990,13 +1006,20 @@ sub clock_zone_apply {
 		POSIX::tzset() unless exists $ENV{'TZ'} && length $ENV{'TZ'};
 		return { ok => 1, zone => $zone, system => $current, applied => 'already' };
 	}
+	# A machine that keeps its zones in one tzdata file (Android) has no per-zone
+	# file to link. The app still uses the name (clock_zone_adopt resolves it),
+	# but the system clock is left alone; say so rather than linking nothing.
+	my $zoneinfo = "/usr/share/zoneinfo/$zone";
+	unless (-e $zoneinfo) {
+		return { ok => 0, zone => $zone, system => $current,
+			error => 'this machine keeps its time zone database in one file; the app will use ' . $zone . ' and the system clock was left alone' };
+	}
 	my @attempts;
 	my $timedatectl = `command -v timedatectl 2>/dev/null`;
 	chomp $timedatectl;
 	push @attempts, [ $timedatectl, 'set-timezone', $zone ] if length $timedatectl;
 	# The files are the floor every Linux has: a link and a line. They also cover
 	# a box where timedatectl exists but systemd is not running it.
-	my $zoneinfo = "/usr/share/zoneinfo/$zone";
 	push @attempts, [ 'sh', '-c', 'ln -sfn "$0" /etc/localtime && printf "%s\n" "$1" > /etc/timezone', $zoneinfo, $zone ];
 	if ($ENV{'JAWNOS_TIMEZONE_DRY_RUN'}) {
 		return { ok => 1, dry_run => 1, zone => $zone, system => $current, command => $attempts[0] };

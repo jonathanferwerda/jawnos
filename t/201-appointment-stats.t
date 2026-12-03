@@ -49,6 +49,11 @@ $gb::database_holder = {
 	ino         => $st[1],
 };
 $subs::say_quiet = 1;
+# These fixtures are pinned to UTC; the house-zone day boundary is covered by
+# t/601-day-boundary-zone.t. Load Clock first so its definition cannot replace
+# the stub when the loader reaches it.
+require 'JawnOS/Domain/Clock.pm';
+local *subs::clock_zone_house = sub { 'UTC' };
 
 my $device = &subs::device_setter();
 my $now    = ts(2026, 11, 7, 12, 0, 0);   # a Saturday, so the week began Sunday November 1
