@@ -222,7 +222,9 @@ like(help::app_action_lines('market'), qr/"add_item" \(write\)/,
 	'the block names the declared write');
 ok(subs::voice_funnel_verbs({ app => 'market', id => 'market' })->{'app'},
 	'a market scope is offered the app verb');
-ok(!subs::voice_funnel_verbs({ app => 'weather', id => 'weather' })->{'app'},
+# Terminal declares no actions; weather gained one in v0.1.4390, so it is no
+# longer the example of an app the bridge is withheld from.
+ok(!subs::voice_funnel_verbs({ app => 'terminal', id => 'terminal' })->{'app'},
 	'an app with no declared actions is not');
 
 my $block = subs::voice_funnel_prompt_block({

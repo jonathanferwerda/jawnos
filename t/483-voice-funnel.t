@@ -91,7 +91,9 @@ like($scope->{'briefing'}, qr/Title: Weather/, 'the scoped prompt carries the we
 ok($scope->{'verbs'}->{'where_when'}, 'the weather scope may read a place');
 ok(!($scope->{'verbs'}->{'create'}), 'the weather scope is not offered the appointment verbs');
 ok(!($scope->{'verbs'}->{'agenda'}), 'the weather scope is not offered the agenda verb');
-cmp_ok(scalar(keys %{ $scope->{'verbs'} }), '<=', 10, 'the scoped verb set stays small');
+	# Eleven is the core nine plus where_when and weather's own now action
+	# (v0.1.4390). The guard is against a scope ballooning, not at exactly ten.
+	cmp_ok(scalar(keys %{ $scope->{'verbs'} }), '<=', 11, 'the scoped verb set stays small');
 
 my $appt_verbs = &subs::voice_funnel_verbs({ app => 'appointments' }, 'appointments');
 ok($appt_verbs->{'agenda'}, 'the appointment topic may choose agenda');
