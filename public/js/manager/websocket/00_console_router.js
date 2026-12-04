@@ -52,7 +52,10 @@ var jawnosConsoleCommands = {
 		if (typeof configurationReloader === 'function') { configurationReloader(a[0]); }
 	},
 	appWindowOpener: function (a) {
-		if (typeof appWindowOpener === 'function') { appWindowOpener(a[0], a[1] || Date.now(), a[2] || {}); }
+		// A server-sent open is always meant to be seen: with no carried state it
+		// asks for a visible window, not the empty object the opener reads as
+		// "restore hidden". A caller that sends an explicit state keeps it.
+		if (typeof appWindowOpener === 'function') { appWindowOpener(a[0], a[1] || Date.now(), a[2] || { visible: 'yes' }); }
 	},
 	openApp: function (a) {
 		if (typeof jawnosOpenApp === 'function') { return jawnosOpenApp(a[0]); }

@@ -323,7 +323,7 @@ $(document).on('click', '.help_topic_link', function () {
 
 $(document).on('click', '.help_open_app', function () {
 	var app = $(this).attr('app');
-	if (app && typeof appWindowOpener === 'function') { appWindowOpener(app, Date.now(), {}); }
+	if (app && typeof appWindowOpener === 'function') { appWindowOpener(app, Date.now(), { visible: 'yes' }); }
 });
 
 // A live doc's runnable example: open Configure and press the tab the example
@@ -343,7 +343,7 @@ $(document).on('click', '.help_example_configure', function () {
 	// Opening (or re-raising) the window and then pressing the real tab keeps
 	// this on the same path a person uses; the tab is not there until the
 	// window's own load lands, so wait for it.
-	appWindowOpener('configure', Date.now(), {});
+	appWindowOpener('configure', Date.now(), { visible: 'yes' });
 	var tries = 0;
 	var wait = setInterval(function () {
 		tries++;

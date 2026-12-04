@@ -1155,8 +1155,11 @@ $update_rule
   yourself with records.
 - To play or watch anything (a song, an artist, an album, a show or its
   episodes), use play_music with the person's own words; it plays every match as
-  a list. Set "shuffle":1 when they ask for a shuffle or a surprise. Do not
-  reach for find or open_gallery when the thing is to be watched or listened to.
+  a list. A track already in the queue is jumped to; otherwise its album is
+  queued behind it, so the next track follows. Set "shuffle":1 when they ask
+  for a shuffle or a surprise. When they say to add a track to the playlist or
+  queue, set "add":1 so the list already playing is kept. Do not reach for find
+  or open_gallery when the thing is to be watched or listened to.
 - To make an image, a sound or a video, use generate with "kind" (image, audio
   or video) and a full, self-contained "prompt". Set "app" to the appointment it
   is for only when you are sure of it - if the person did not say which

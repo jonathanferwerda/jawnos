@@ -2476,6 +2476,18 @@ $(document).on('click', '#music_toggle', function() {
 	musicToggle();
 });
 
+// Bring this machine's Music window to the front without rebuilding it. A play
+// the Guide sends must be seen as well as heard, even when the player was open
+// on a hidden desk or behind another window.
+function musicWindowRaise() {
+	var music_window = $('#music').closest('.wind').attr('id');
+	if (!music_window) { return false; }
+	$('#' + music_window).show();
+	$('.little_window[app="music"]').hide();
+	if (typeof topLevelNow === 'function') { topLevelNow($('#' + music_window)); }
+	return true;
+}
+
 function musicToggle(files, same_order, start_key, remote_uuid) {
 	var url = '/manager/music';
 	var timestamp = Date.now();
@@ -2506,10 +2518,7 @@ function musicToggle(files, same_order, start_key, remote_uuid) {
 		});
 	}
 	else {
-		var music_window = $('#music').closest('.wind').attr('id');
-		$('#' + music_window).show();
-		$('.little_window[app="music"]').hide()
-		topLevelNow($('#' + music_window));
+		musicWindowRaise();
 		musicInit();
 	}
 }
@@ -3330,6 +3339,7 @@ function musicPlayTrack(file, files, same_order, remote_uuid) {
 		music_play_track_origin = '';
 		thisTrack(file);
 		mediaMaker();
+		musicWindowRaise();
 		return true;
 	}
 	music_play_track_pending = file;
@@ -3361,6 +3371,7 @@ function musicPlayTrackFlush() {
 	music_play_track_origin = '';
 	thisTrack(file);
 	mediaMaker();
+	musicWindowRaise();
 }
 // A setting pushed onto this machine by the controller. It runs in this
 // machine's own player, exactly as the panel would have done it here.

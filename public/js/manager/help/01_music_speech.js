@@ -2,14 +2,23 @@
 // app's own search) for every match, then open the music app on the list - a
 // show plays through as a queue of episodes. The music app does the playing;
 // the guide only has to name the thing.
-function helpPlayMusic(query, cb, shuffle) {
+function helpPlayMusic(query, cb, shuffle, add) {
 	var q = $.trim(query || '');
 	if (!q) { cb('I did not catch what to play.'); return; }
-	$.get('/manager/help/music', { q: q, shuffle: shuffle ? 1 : 0 }, function (r) {
+	$.get('/manager/help/music', { q: q, shuffle: shuffle ? 1 : 0, add: add ? 1 : 0 }, function (r) {
 		if (!r || !r.found) { cb('I searched the library for “' + q + '” but found nothing to play.'); return; }
-		if (typeof musicToggle !== 'function') { cb('The music app is not available here.'); return; }
 		// every match rides along, so a show plays as a list of its episodes
 		var list = (r.files && r.files.length) ? r.files : [r.file];
+		var start = r.start || r.file;
+		if (r.kind === 'track' && typeof musicPlayTrack === 'function') {
+			// a track already in the queue is jumped to; otherwise this list (its
+			// album, or the playlist plus the track) opens at it and carries on
+			musicPlayTrack(start, list, r.same_order ? 1 : 0);
+			var line = (r.add ? 'Added ' + r.title + ' to the playlist.' : 'Playing ' + r.title + '.');
+			cb(line, line);
+			return;
+		}
+		if (typeof musicToggle !== 'function') { cb('The music app is not available here.'); return; }
 		musicToggle(list, r.same_order ? 1 : 0);
 		if (list.length > 1) {
 			cb('Playing ' + list.length + ' matches.', 'Now playing ' + list.length + ' matches.');

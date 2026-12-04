@@ -780,7 +780,7 @@ sub action_35573 {
 	my $c = shift;
 	my $q = $c->param('q') // '';
 	if (!length $q) { $c->render(json => { error => 'no music named' }); return; }
-	$c->render(json => help_music_file($c, $q, $c->param('shuffle')));
+	$c->render(json => help_music_file($c, $q, $c->param('shuffle'), $c->param('add')));
 }
 
 # GET /manager/help/permitted

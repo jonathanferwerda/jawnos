@@ -320,12 +320,19 @@ bring one (it used to insert NULL).
 `Manager::help_music_file` normalises case, `&` and punctuation, then groups the
 library by folder (an album) under its parent (the artist). An artist alone is
 every track of theirs. An album, in either word order or as a unique bare album
-name, is that album in order (`same_order=1`). A unique track plays that track
-and then the rest of its album, so "Play The Test Band First Album"
-picks the album rather than the whole artist, and a song does not stop after one
-track. An ambiguous match falls back to the old word search rather than guessing.
-Transport (play, pause, next, previous, stop) is `POST /manager/music/transport`
-(`voice_music_extra`), which sends the browser's own `musicTransportLocal`.
+name, is that album in order (`same_order=1`). A unique track is the album
+started at that track, so "Play The Test Band First Album" picks the album
+rather than the whole artist, and a song does not stop after one track. The
+browser's `musicPlayTrack` jumps to that row when the queue already holds it and
+otherwise opens on the album at it, so a track is never queued alone. "Add
+<song> to the playlist" (or the queue) instead puts the named track after the
+row the player last reported in the remembered queue and starts it there, so the
+rest of that list follows; it never replaces the playlist with a single track.
+An ambiguous match falls back to the old word search rather than guessing, and a
+lone word-search hit inside a folder is widened to that folder so it too has a
+next track. Transport (play, pause, next, previous, stop) is
+`POST /manager/music/transport` (`voice_music_extra`), which sends the browser's
+own `musicTransportLocal`.
 
 ### Remote machines
 

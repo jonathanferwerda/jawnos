@@ -330,11 +330,27 @@ sub help_measure($measure, $period, $target, $when = undef, $reading = undef) {
 # word search (all the words in the path, best match first) run. Hands back the
 # ordered list to play. Shared by the guide's route and the remote command
 # channel.
-sub help_music_file($c, $q, $shuffle) {
+sub help_music_file($c, $q, $shuffle, $add = 0) {
 	$q = '' unless defined $q;
+	$q =~ s/^\s+//; $q =~ s/\s+$//;
+	$add = $add ? 1 : 0;
+	# "add <x> to the playlist" (or the queue) is a different request from
+	# "play <x>": the named track goes into the list already playing instead of
+	# replacing it, so the rest of that list follows. Strip the wrapper here so
+	# the same resolver names the track.
+	if ($q =~ /^\s*(?:please\s+)?(?:add|put|append)\s+(.+?)\s+(?:to|in|into)\s+(?:the\s+|my\s+|our\s+)?(?:playlist|queue|list)\s*$/i) {
+		$q = $1; $add = 1;
+	}
+	elsif ($q =~ /^\s*(?:please\s+)?queue\s+(?:up\s+)?(.+?)\s*$/i) {
+		$q = $1; $add = 1;
+	}
+	# the model may pass the person's words with the verb still on them
+	$q =~ s/^\s*(?:please\s+)?(?:play|start|listen\s+to|put\s+on)\s+//i;
+	$q =~ s/\s+(?:for\s+me|please)\s*$//i;
 	$q =~ s/^\s+//; $q =~ s/\s+$//;
 	return { q => $q, found => 0 } unless length $q;
 	$shuffle = $shuffle ? 1 : 0;
+	my $unlocked = &help_media_revealed(&media_unlock_device($c)) ? 1 : 0;
 	my $settings = &subs::settings_grabber({ app => 'music' });
 	# The guide searches the whole library, not the music window's browsing pick:
 	# music_search reads a selected artist or album as *the folder set to walk*,
@@ -346,7 +362,7 @@ sub help_music_file($c, $q, $shuffle) {
 	my $misc = &misc_setting_list();
 	my @every = sort grep { /_location$/ } keys %{ &music_machine_settings($misc) };
 	my $port = $c->req->url->base->port;
-	my $res = &music_search({ settings => $settings, c => $c, now_playing => {}, port => $port, misc_settings => $misc, return_files => 1, folders => \@every, permissive => (&help_media_revealed(&media_unlock_device($c)) ? 1 : 0) });
+	my $res = &music_search({ settings => $settings, c => $c, now_playing => {}, port => $port, misc_settings => $misc, return_files => 1, folders => \@every, permissive => $unlocked });
 	my @files = @{ $res->{'files'} || [] };
 
 	# One spelling to compare in: lowercase, "&" said the way the person says it,
@@ -407,21 +423,25 @@ sub help_music_file($c, $q, $shuffle) {
 	}
 	my $artist_only = (!@album_strong && $artist_named{$q_n}) ? 1 : 0;
 
-	my @resolved;
+	my (@resolved, $kind, $start_file);
 	if (!$artist_only && scalar @album_strong == 1) {
 		@resolved = @{ $album_at{$album_strong[0]}->{'files'} };
+		$kind = 'album';
 	}
 	elsif (!$artist_only && scalar @album_strong > 1) {
 		# one artist and album in two libraries: both albums, as a list
 		@resolved = map { @{ $album_at{$_}->{'files'} } } @album_strong;
+		$kind = 'album';
 	}
 	elsif (!$artist_only && scalar @album_weak == 1) {
 		@resolved = @{ $album_at{$album_weak[0]}->{'files'} };
+		$kind = 'album';
 	}
 	elsif (!$artist_only && !@album_strong && !@album_weak) {
-		# A track name: start at that track and carry on through its album rather
-		# than stopping after the one song. A title repeated across albums is not
-		# guessed at; neither is a lone file in a folder (it is not an album).
+		# A track name: load its album and start at that track, so the next track
+		# follows instead of silence after the one song. A title repeated across
+		# albums is not guessed at; neither is a lone file in a folder (it is not
+		# an album).
 		my @track_hits;
 		foreach my $dir ( @album_order ) {
 			my $a = $album_at{$dir};
@@ -443,7 +463,13 @@ sub help_music_file($c, $q, $shuffle) {
 		if (scalar @track_hits == 1) {
 			my $hit = $track_hits[0];
 			my $in = $album_at{$hit->{'dir'}}->{'files'};
-			@resolved = @{$in}[ $hit->{'index'} .. $#{$in} ] if scalar @{$in} > 1;
+			if (scalar @{$in}) {
+				# The album is the playlist: load all of it and start at the named
+				# track, so the next track follows instead of silence after one song.
+				@resolved = @{$in};
+				$start_file = $in->[$hit->{'index'}];
+				$kind = 'track';
+			}
 		}
 	}
 
@@ -478,8 +504,31 @@ sub help_music_file($c, $q, $shuffle) {
 		return { q => $q, found => 0 } unless @hits;
 		$found = scalar @hits;
 		my @ranked = sort { $a->{'last'} <=> $b->{'last'} || length($a->{'file'}) <=> length($b->{'file'}) } @hits;
-		@all = map { $_->{'file'} } @ranked;
+		my @ranked_files = map { $_->{'file'} } @ranked;
 		$same_order = 0;
+		$kind = $artist_only ? 'artist' : 'search';
+		# A lone match inside a folder is a track on an album: queue the folder
+		# from that track, so a word the naming map did not settle still does not
+		# stop after one song.
+		if (scalar @ranked_files == 1) {
+			my $hit = $ranked_files[0];
+			my $dir_of = sub {
+				my $p = $_[0] // '';
+				$p =~ s{\\}{/}g;
+				$p =~ s{/[^/]*$}{};
+				return $p;
+			};
+			my $hdir = $dir_of->($hit);
+			my @folder = grep { $dir_of->($_) eq $hdir } @files;
+			if (scalar @folder > 1) {
+				@all = @folder;
+				$start_file = $hit;
+				$same_order = 1;
+				$kind = 'track';
+			}
+			else { @all = @ranked_files; }
+		}
+		else { @all = @ranked_files; }
 	}
 
 	# Every match rides along, so "watch friends" plays the whole show rather
@@ -488,16 +537,51 @@ sub help_music_file($c, $q, $shuffle) {
 	# here, and same_order keeps the player from re-sorting it away.
 	my $max = &subs::setting_grabber({ app => 'misc', setting => 'max_files' }) || 30;
 	@all = @all[0 .. $max - 1] if scalar @all > $max;
+	# a named track must still be in the list it starts from
+	if (defined $start_file && !grep { defined $_ && $_ eq $start_file } @all) {
+		unshift @all, $start_file;
+		pop @all if scalar @all > $max;
+	}
 	if ($shuffle && scalar @all > 1) {
 		@all = shuffle(@all);
 		$same_order = 1;
 	}
 	return { q => $q, found => 0 } unless @all;
-	my $file = $all[0];
+
+	# "add <x> to the playlist": put the named track into the list already
+	# playing, after the row the player last reported, instead of replacing it.
+	# With no remembered queue there is nothing to add to, so the album above is
+	# the new list. The track starts now and the rest of the playlist follows.
+	if ($add) {
+		my $remembered = eval { &music_queue_recall($settings, $unlocked) } || {};
+		my @queue = @{ (ref $remembered->{'files'} eq 'ARRAY') ? $remembered->{'files'} : [] };
+		if (@queue) {
+			my %in = map { $_ => 1 } @queue;
+			my @wanted = ($kind eq 'track' && defined $start_file) ? ($start_file) : @all;
+			my @added = grep { defined $_ && length $_ && !$in{$_} } @wanted;
+			my $player = eval { &subs::cache_get({ app => 'music', context => 'player' }) } || {};
+			my $now = $player->{'file'} // '';
+			my $at = -1;
+			for my $i ( 0 .. $#queue ) { if (($queue[$i] // '') eq $now) { $at = $i; last; } }
+			# after the playing row; with nothing playing, at the end
+			splice @queue, ($at >= 0 ? $at + 1 : scalar @queue), 0, @added if @added;
+			@all = @queue;
+			$start_file = (defined $start_file && $in{$start_file}) ? $start_file
+				: (@added ? $added[0] : $all[0]);
+			$same_order = 1;
+			$kind = 'track';
+			$found = scalar @all;
+		}
+	}
+
+	my $file = (defined $start_file) ? $start_file : $all[0];
+	$file = $all[0] unless grep { defined $_ && $_ eq $file } @all;
 	my $title = $file;
 	$title =~ s{.*/}{};
 	$title =~ s/\.[a-z0-9]+$//i;
-	return { q => $q, found => $found, file => $file, title => $title, files => \@all, same_order => $same_order };
+	return { q => $q, found => $found, kind => ($kind || 'search'), start => $file,
+		file => $file, title => $title, files => \@all, same_order => $same_order,
+		add => ($add ? 1 : 0) };
 }
 
 # A name a write route was handed by our own client or by the model. An id wins
@@ -646,9 +730,18 @@ sub remote_command_execute($c, $action) {
 		return 'closed the ' . $app . ' window';
 	}
 	if ($a eq 'play_music' && $action->{'query'}) {
-		my $r = help_music_file($c, $action->{'query'}, $action->{'shuffle'});
+		my $r = help_music_file($c, $action->{'query'}, $action->{'shuffle'}, $action->{'add'});
 		return 'found nothing to play for "' . $action->{'query'} . '"' unless $r->{'found'};
 		my $list = ($r->{'files'} && scalar @{$r->{'files'}}) ? $r->{'files'} : [ $r->{'file'} ];
+		# A named track starts inside the queue the player already has when it
+		# holds that row, and otherwise opens on this list at the row. An album,
+		# an artist or a show replaces the list and starts at its head.
+		my $start = $r->{'start'} || $r->{'file'};
+		if (($r->{'kind'} // '') eq 'track') {
+			my $js = &Websocket::console_command('musicPlayTrack', $start, $list, ($r->{'same_order'} ? 1 : 0), '');
+			&Websocket::send('server', { console => $js });
+			return $r->{'add'} ? ('added ' . $r->{'title'} . ' to the playlist') : ('now playing ' . $r->{'title'});
+		}
 		my $js = &Websocket::console_command('musicToggle', $list, ($r->{'same_order'} ? 1 : 0));
 		&Websocket::send('server', { console => $js });
 		return scalar(@{$list}) > 1 ? ('now playing ' . scalar(@{$list}) . ' matches') : ('now playing ' . $r->{'title'});

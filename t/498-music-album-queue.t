@@ -87,16 +87,50 @@ $r = play('THE TEST BAND - FIRST ALBUM!', @all);
 is_deeply($r->{'files'}, \@album_one,
 	'case and punctuation do not hide the album');
 
-# --- a song starts its album at that track ---------------------------------
+# --- a song queues its album, starting at that track ----------------------
 $r = play('The Test Band Track Eight', @all);
-is_deeply($r->{'files'}, [ $album_two[2] ],
-	'a distinctive title inside the artist resolves to its track');
+is_deeply($r->{'files'}, \@album_two,
+	'a distinctive title inside the artist queues its whole album');
 is($r->{'file'}, $album_two[2], 'and names the song as the file to start');
+is($r->{'start'}, $album_two[2], 'the start row is the named song');
+is($r->{'kind'}, 'track', 'the answer says it is a track');
 is($r->{'same_order'}, 1, 'with the order preserved');
 
 $r = play('track four', @all);
-is_deeply($r->{'files'}, [ $album_one[3], $album_one[4] ],
-	'a bare, unique song title also starts at that song and continues');
+is_deeply($r->{'files'}, \@album_one,
+	'a bare, unique song title queues the album it belongs to');
+is($r->{'start'}, $album_one[3], 'and starts at that song');
+is($r->{'kind'}, 'track', 'also a track on a list');
+
+$r = play('play track four', @all);
+is_deeply($r->{'files'}, \@album_one, 'the spoken verb is stripped before the name is matched');
+is($r->{'start'}, $album_one[3], 'and the song still starts');
+
+# --- a lone word-search hit in a folder widens to the folder --------------
+my @mixed = (
+	"$root/Mixed Folder/01 Alpha Song.mp3",
+	"$root/Mixed Folder/02 Beta.mp3",
+);
+$r = play('alpha', @mixed);
+is_deeply($r->{'files'}, \@mixed,
+	'a word-search hit inside a folder queues the folder, not one file');
+is($r->{'start'}, $mixed[0], 'and starts at the matched file');
+is($r->{'kind'}, 'track', 'so it plays as a track on a list');
+
+# --- "add <song> to the playlist" keeps the queue playing ------------------
+{
+	no warnings 'redefine';
+	local *Manager::music_queue_recall = sub { return { files => [ @album_two ] } };
+	local *subs::cache_get = sub { return { file => $album_two[0] } };
+	$r = play('add track four to the playlist', @all);
+	is_deeply($r->{'files'},
+		[ $album_two[0], $album_one[3], $album_two[1], $album_two[2] ],
+		'the added song sits after the playing row, so the rest of the list follows');
+	is($r->{'start'}, $album_one[3], 'and starts at the added song');
+	is($r->{'kind'}, 'track', 'the player opens on that row');
+	is($r->{'add'}, 1, 'the answer says it was added');
+	is($r->{'same_order'}, 1, 'keeping the queue order');
+}
 
 # --- a lone file is not an album: the old single-file answer stays ---------
 my @loose = ("$root/Loose/Only Song.mp3");

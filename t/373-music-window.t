@@ -622,6 +622,14 @@ like($play // '', qr/\@all = \@all\[0 \.\. \$max - 1\] if scalar \@all > \$max;/
 	'and hands over only that many files');
 like($help_js, qr/var list = \(r\.files && r\.files\.length\) \? r\.files : \[r\.file\];/,
 	'the client opens that bounded list as the queue');
+like($part28, qr/console_command\(\s*'musicPlayTrack'/,
+	'a named track starts through the queue-aware opener');
+like($part28, qr/console_command\(\s*'musicToggle'/,
+	'an album or a show still replaces the queue');
+like($help_js, qr/r\.kind === 'track'/,
+	'the associate tells a track answer from a list');
+like($help_js, qr/musicPlayTrack\(start, list/,
+	'and opens that track inside its list');
 {
 	my @every = map { sprintf('Music/Friends/Season 1/Episode %03d.mp4', $_) } (1 .. 120);
 	my $r = do {

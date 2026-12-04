@@ -122,11 +122,17 @@ assert(Array.isArray(seen) && seen[0].path === '/x', 'string parts parsed');
 seen=null;
 ctx.jawnosConsoleRun({cmd:'smsMms',args:['555','hi',[{path:'/y',mime:'image/png'}],'u1']});
 assert(Array.isArray(seen) && seen[0].path === '/y', 'array parts passed');
+let seenOpen=null;
+ctx.appWindowOpener=(...a)=>{ seenOpen=a; };
+ctx.jawnosConsoleRun({cmd:'appWindowOpener',args:['music']});
+assert(seenOpen && seenOpen[2] && seenOpen[2].visible === 'yes', 'a bare open asks for a visible window');
+ctx.jawnosConsoleRun({cmd:'appWindowOpener',args:['music', 123, {}]});
+assert(seenOpen && seenOpen[2] && Object.keys(seenOpen[2]).length === 0, 'an explicit state is kept');
 console.log('smsMms-ok');
 JS
 	my $out = '';
 	if (open(my $fh, '-|', $node, '-e', $js, $file)) { local $/; $out = <$fh> // ''; close $fh; }
-	is($? >> 8, 0, 'the smsMms command decodes its parts') or diag($out);
+	is($? >> 8, 0, 'the smsMms command decodes its parts and a bare open is visible') or diag($out);
 }
 
 done_testing();

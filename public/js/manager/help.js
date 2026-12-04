@@ -418,7 +418,7 @@ function helpDoAction(a, cb, turn, panel) {
 	a = a || {};
 	if (a.action === 'open_app') {
 		var open = function () {
-			if (a.app && typeof appWindowOpener === 'function') { appWindowOpener(a.app, Date.now(), {}); }
+			if (a.app && typeof appWindowOpener === 'function') { appWindowOpener(a.app, Date.now(), { visible: 'yes' }); }
 			cb('Opened the ' + (a.app || '') + ' window.', 'Done — I opened ' + (a.app || 'the app') + '.');
 		};
 		if (!a.app) { open(); return; }
@@ -443,7 +443,7 @@ function helpDoAction(a, cb, turn, panel) {
 				waits.push(settingSetter({ app: 'gallery', setting: 'search', value: search_term }));
 			}
 			$.when.apply($, waits).always(function () {
-				if (typeof appWindowOpener === 'function') { appWindowOpener('gallery', Date.now(), {}); }
+				if (typeof appWindowOpener === 'function') { appWindowOpener('gallery', Date.now(), { visible: 'yes' }); }
 				var what = (apps && apps.length) ? ('the “' + apps.join('” and “') + '” photos') : (search_term ? ('what I found for “' + search_term + '”') : 'the Gallery');
 				cb('Opened Gallery to ' + what + '. The person can see them now.', 'Done — here are ' + what + '.');
 			});
@@ -680,7 +680,7 @@ function helpDoAction(a, cb, turn, panel) {
 		$.get('/manager/help/place', { q: a.place || '' }, function (r) {
 			if (!r || r.error || !r.latitude) { cb((r && r.error) || ('I have no place called “' + (a.place || '') + '” measured yet.')); return; }
 			var lat = parseFloat(r.latitude), lon = parseFloat(r.longitude);
-			if (!$('#travel_campus').length && typeof appWindowOpener === 'function') { appWindowOpener('travel', Date.now(), {}); }
+			if (!$('#travel_campus').length && typeof appWindowOpener === 'function') { appWindowOpener('travel', Date.now(), { visible: 'yes' }); }
 			var tries = 0;
 			var centre = function () {
 				var engine = (typeof travelMapEngine === 'function') ? travelMapEngine() : null;
@@ -843,7 +843,7 @@ function helpDoAction(a, cb, turn, panel) {
 		return;
 	}
 	if (a.action === 'play_music') {
-		helpPlayMusic(a.query || '', cb, a.shuffle);
+		helpPlayMusic(a.query || '', cb, a.shuffle, a.add);
 		return;
 	}
 	if (a.action === 'page') {

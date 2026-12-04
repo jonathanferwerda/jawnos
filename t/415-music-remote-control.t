@@ -233,6 +233,8 @@ like($remote, qr/console_command\(\s*'musicPlayTrack',\s*\$file,\s*\$files/s, 't
 like($router, qr/musicPlayTrack\(String\(a\[0\] \|\| ''\), a\[1\] \|\| \[\], a\[2\] \? 1 : 0, String\(a\[3\] \|\| ''\)\)/, 'the router carries the queue, order and origin');
 like($music, qr/function musicPlayTrack\(/, 'the host can start a named row');
 like($music, qr/function musicPlayTrackFlush/, 'and waits for a window that is opening');
+like($music, qr/function musicWindowRaise\(/, 'a play raises the player without rebuilding it');
+like($music, qr/musicWindowRaise\(\);/, 'and brings it to the front when it starts the row');
 like($router, qr/musicPlayTrack: function/, 'the browser router whitelists the row');
 like($remote, qr/console_command\(\s*'musicPlayTrack'/, 'the row crosses as a named instruction');
 like($remote, qr/\$action eq 'play_track'/, 'the transport action exists');

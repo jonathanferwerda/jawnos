@@ -872,9 +872,18 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		return &help_search_summary(&help_search($q, &media_unlock_device($c)));
 	}
 	if ($prim eq 'play_music') {
-		my $r = help_music_file($c, $p{'query'}, $p{'shuffle'});
+		my $r = help_music_file($c, $p{'query'}, $p{'shuffle'}, $p{'add'});
 		return 'found nothing to play' unless $r->{'found'};
 		my $list = ($r->{'files'} && scalar @{$r->{'files'}}) ? $r->{'files'} : [ $r->{'file'} ];
+		# A named track starts inside the queue the player already has when it
+		# holds that row, and otherwise opens on this list at the row. An album,
+		# an artist or a show replaces the list and starts at its head.
+		my $start = $r->{'start'} || $r->{'file'};
+		if (($r->{'kind'} // '') eq 'track') {
+			my $js = &Websocket::console_command('musicPlayTrack', $start, $list, ($r->{'same_order'} ? 1 : 0), '');
+			&Websocket::send('server', { console => $js });
+			return $r->{'add'} ? ('added ' . $r->{'title'} . ' to the playlist') : ('now playing ' . $r->{'title'});
+		}
 		my $js = &Websocket::console_command('musicToggle', $list, ($r->{'same_order'} ? 1 : 0));
 		&Websocket::send('server', { console => $js });
 		return scalar(@{$list}) > 1 ? ('now playing ' . scalar(@{$list}) . ' matches') : ('now playing ' . $r->{'title'});
