@@ -228,24 +228,25 @@ function agentToolsAct(action, uuid) {
 	var row = agentToolsFind(uuid) || {};
 	var name = row.name || uuid || '';
 	var device = $('#agent_tools_merge_device').val() || '';
-	if (!window.confirm(agentToolsAsk(action, name, device))) { return; }
-	var data = { uuid: uuid };
-	if (action === 'merge' || action === 'build') { data.device = device; }
-	agentToolsSay(agentToolsT('Working…'));
-	$.post(agentToolsRoutes[action], data, function(res) {
-		if (res && res.ok === 0) {
-			agentToolsSay((res && res.error) || agentToolsT('The action was refused.'));
-			return;
-		}
-		if (action === 'build' && res && res.builder) {
-			agentToolsSay(agentToolsT('Sent to') + ' ' + res.builder + ' ' + agentToolsT('to build; this row updates when it finishes.'));
-		}
-		else {
-			agentToolsSay('');
-		}
-		agentToolsRefresh();
-	}).fail(function() {
-		agentToolsSay(agentToolsT('The action could not be sent.'));
+	jawnosConfirm(agentToolsAsk(action, name, device), function() {
+		var data = { uuid: uuid };
+		if (action === 'merge' || action === 'build') { data.device = device; }
+		agentToolsSay(agentToolsT('Working…'));
+		$.post(agentToolsRoutes[action], data, function(res) {
+			if (res && res.ok === 0) {
+				agentToolsSay((res && res.error) || agentToolsT('The action was refused.'));
+				return;
+			}
+			if (action === 'build' && res && res.builder) {
+				agentToolsSay(agentToolsT('Sent to') + ' ' + res.builder + ' ' + agentToolsT('to build; this row updates when it finishes.'));
+			}
+			else {
+				agentToolsSay('');
+			}
+			agentToolsRefresh();
+		}).fail(function() {
+			agentToolsSay(agentToolsT('The action could not be sent.'));
+		});
 	});
 }
 

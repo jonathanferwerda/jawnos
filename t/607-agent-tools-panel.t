@@ -56,7 +56,7 @@ like $js, qr/agent_tools_rows/, 'the JS fills the rows container';
 foreach my $label (qw(Build Approve Reject Merge Disable)) {
 	like $js, qr/agentToolsT\('\Q$label\E'\)/, "the $label button label is translated on demand";
 }
-like $js, qr/window\.confirm/, 'every action confirms first';
+like $js, qr/jawnosConfirm\(/, 'every action confirms first in the house dialog';
 like $js, qr/Building…/, 'the JS shows the building state';
 like $js, qr/action === 'merge' \|\| action === 'build'/, 'the build sends the chosen device';
 like $js, qr/res\.builder/, 'the JS names the machine a relayed build was sent to';
