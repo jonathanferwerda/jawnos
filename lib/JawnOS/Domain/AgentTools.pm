@@ -397,12 +397,28 @@ sub agent_tool_list {
 }
 
 # The bindings a person has activated: the canonical specs in the synced
-# __president/agent_bindings setting.
+# __president/agent_bindings setting. That setting can lag a machine behind (a
+# peer's settings pull may be held, as the laptop's was), so the merged row is
+# also read: it is the record the setting is derived from, and it arrives with
+# the agent_tools table. A disabled binding keeps its row and a note; it stays
+# out of both.
 sub agent_tool_active_bindings {
 	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_bindings', device => 'all' }) };
 	my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
-	return [] unless ref $list eq 'ARRAY';
-	return [ grep { ref $_ eq 'HASH' } @{$list} ];
+	$list = [] unless ref $list eq 'ARRAY';
+	my @rows = grep { ref $_ eq 'HASH' } @{$list};
+	my %have = map { ($_->{'name'} // '') => 1 } @rows;
+	foreach my $row ( @{ &_agent_tool_rows('agent_tools', { kind => 'binding', status => 'merged' }) } ) {
+		my $name = $row->{'name'} // '';
+		next unless $name =~ /^[a-z][a-z0-9_]{1,40}$/;
+		next if $have{$name};
+		next if ($row->{'note'} // '') =~ /(?:^|\n)disabled\s+\d/;
+		my $spec = eval { decode_json($row->{'spec'} // '') };
+		next unless ref $spec eq 'HASH';
+		push @rows, $spec;
+		$have{$name} = 1;
+	}
+	return \@rows;
 }
 
 # Build a patch with the Coding agent's existing propose loop. One model run, the

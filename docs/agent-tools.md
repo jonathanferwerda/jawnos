@@ -158,7 +158,7 @@ the volume test must be allowed to declare its action there.
 - **Binding**: append the canonical spec to the synced
   `__president/agent_bindings` setting (`device => 'all'`), set
   `status=merged`, `merged_at`, `merged_device`, `merged_version`; no restart.
-  `agent_tool_active_bindings` reads that setting and the guide prompt lists it.
+  `agent_tool_active_bindings` reads that setting and, when a machine's settings pull has not carried it yet, the merged `agent_tools` rows (a disabled row is excluded); the guide prompt lists them.
 - **Patch**: on the machine the person names. `POST /manager/agent_tools/build`
   and `/merge` relay to that peer's `/manager/agent_tools/relay` over the signed
   rail when it is not this machine. The peer proves the caller (`peer_verify`

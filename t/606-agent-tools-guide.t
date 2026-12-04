@@ -148,6 +148,9 @@ local *subs::agent_tool_active_bindings = sub { return [ $binding ] };
 my $bound_prompt = help::actions_prompt(undef, 0, '');
 like($bound_prompt, qr/"action":"volume_down"/, 'the prompt lists the active binding by name');
 like($bound_prompt, qr/lower the volume/, 'and its description');
+like($bound_prompt, qr/LIVE ABILITIES/, 'the live abilities are named before the tool list');
+like($bound_prompt, qr/stale: do not repeat/, 'and an earlier refusal is called stale');
+like($bound_prompt, qr/volume_down - /, 'and the binding is named with its words');
 
 # ------------------------------------------------------------ it runs through the closed path
 my @calls;

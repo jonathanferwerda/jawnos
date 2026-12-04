@@ -935,6 +935,25 @@ sub live_verb_names {
 	return \%names;
 }
 
+# An approved binding is house data the executor can already run. A thread's
+# earlier refusal is not evidence about this turn, so the live abilities are
+# named before the tool list and the model is told not to repeat that story.
+sub live_ability_lines {
+	my $rows = &binding_verb_names();
+	return '' unless ref $rows eq 'ARRAY' && @{$rows};
+	my @lines = ('LIVE ABILITIES - approved and ready now:');
+	foreach my $v ( @{$rows} ) {
+		my $name = $v->{'name'} // '';
+		next unless length $name;
+		my $words = $v->{'words'} // $v->{'desc'} // '';
+		$words =~ s/\s+/ /g;
+		$words =~ s/^\s+|\s+$//g;
+		push @lines, '  ' . $name . (length $words ? ' - ' . substr($words, 0, 160) : '');
+	}
+	push @lines, 'Use one when the newest USER line asks for it. An earlier answer that said you could not, or that the Coding agent was building it, is stale: do not repeat it, and never claim an ability is missing while it is listed here.';
+	return join("\n", @lines) . "\n\n";
+}
+
 # The approved agent-tools bindings the LOCAL Guide may run. They are closed,
 # synced data, never code; the local allow-list merges them by name. The remote
 # channel keeps its own smaller list, so this is separate from live_verb_names.
@@ -1029,6 +1048,9 @@ sub actions_prompt {
 	my $confirm_setting = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });
 	my $auto_save = (defined $confirm_setting && $confirm_setting eq 'off');
 	my $header = "You are the JawnOS Guide. You can explain things, and you can operate the screen\nfor the person. Reply with EXACTLY ONE JSON object and nothing else - no prose\naround it. Choose one action:\n\n";
+	# An approved binding is live house data; an earlier refusal in this thread
+	# is not evidence about the newest line. Put it ahead of the tool list.
+	$header .= &live_ability_lines() unless $only && ref $only eq 'HASH';
 	my $lines = '';
 	foreach my $t ( @gb::guide_tools ) {
 		next if $t->{'planned'};

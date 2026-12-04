@@ -197,6 +197,13 @@ sub fake_rows {
 	is($stored->[0]{'params'}{'do'}, 'set_target', 'the canonical spec keeps the do');
 	is($stored->[0]{'args'}{'delta'}, '-10', 'the canonical spec keeps the declared delta');
 
+	# A machine can hold the merged row before the synced setting arrives (the
+	# laptop did). The row is the record, so the binding stays active there.
+	delete $SETTINGS{"__president\0agent_bindings\0all"};
+	my $from_row = subs::agent_tool_active_bindings();
+	ok( scalar(grep { ($_->{'name'} // '') eq 'volume_down' } @{$from_row}),
+		'a merged row is active without the synced setting' );
+
 	# ---- the Guide executes the binding through the bridge --------------
 	package FakeGuideController;
 	sub new { bless {}, shift }
