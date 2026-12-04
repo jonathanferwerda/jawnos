@@ -26,6 +26,13 @@ use IO::Socket::INET;
 use IO::Select;
 use Mojo::JSON qw(decode_json encode_json);
 
+# A gateway that is not there costs a dial, and a host that drops the packet
+# costs the whole connect timeout. The status route is polled every second or
+# two, so a dead gateway would hold a worker on every poll. A polling caller
+# (cache_ttl) remembers a failed dial for a few seconds here; a command never
+# does, so a repaired gateway is tried by the next click.
+our %UNREACHABLE;
+
 # One value for the house. sco_port and sco_token belong to the gateway, not to
 # the device reading them, so a phone must read the device => 'all' row; a
 # per-device misc_setting would miss it and answer with the defaults forever.
@@ -74,11 +81,17 @@ sub new {
 	my $self = bless {
 		path => $path || '',
 		timeout => $args{'timeout'} || 6,
+		# Give up on the dial sooner than on the reply: a reachable daemon that
+		# is slow to answer still gets the whole read window, while a dead host
+		# that drops the packet no longer holds the worker for six seconds.
+		connect_timeout => $args{'connect_timeout'} || 1,
 		host => $args{'host'} || '',
 		port => $args{'port'} || 0,
 		token => $args{'token'} || '',
 		# A machine the app chose for this call; '' keeps the house default.
 		requested_machine => $args{'machine'} || '',
+		# 0 keeps every call dialing; a polling caller asks for a short window.
+		cache_ttl => (defined $args{'cache_ttl'} ? $args{'cache_ttl'} : 0),
 	}, $class;
 	# A gateway on another machine is a setting, not an argument: every caller
 	# (the routes, Reception.pl) asks for "the gateway" and gets whichever one
@@ -169,14 +182,40 @@ sub where {
 	return $self->{'path'};
 }
 
+# The address a failed dial is remembered by. A token or the machine chosen
+# for this call does not change whether the address answers.
+sub _endpoint_key {
+	my ($self) = @_;
+	return $self->remote()
+		? 'tcp:' . $self->{'host'} . ':' . $self->{'port'}
+		: 'unix:' . $self->{'path'};
+}
+
 sub call {
 	my ($self, $request) = @_;
 	# An explicit machine that the roster cannot place must not quietly use the
 	# local gateway; say which machine was asked for instead.
 	return { ok => 0, error => $self->{'note'} }
 		if $self->{'unresolved'} && length($self->{'note'} || '');
+	my $key = $self->_endpoint_key();
+	if ($self->{'cache_ttl'} > 0) {
+		my $remembered = $UNREACHABLE{$key};
+		if ($remembered && $remembered->{'until'} > time) {
+			return { %{ $remembered->{'error'} } };
+		}
+		delete $UNREACHABLE{$key} if $remembered;
+	}
 	my ($sock, $error) = $self->remote() ? $self->_dial_tcp() : $self->_dial_unix();
-	return $error if $error;
+	if ($error) {
+		if ($self->{'cache_ttl'} > 0 && ref $error eq 'HASH') {
+			$UNREACHABLE{$key} = {
+				until => time + $self->{'cache_ttl'},
+				error => { %{$error} },
+			};
+		}
+		return $error;
+	}
+	delete $UNREACHABLE{$key};
 	$sock->autoflush(1);
 	my $sel = IO::Select->new($sock);
 	my %line = ref $request eq 'HASH' ? %{$request} : ();
@@ -223,7 +262,7 @@ sub _dial_tcp {
 		PeerHost => $self->{'host'},
 		PeerPort => $self->{'port'},
 		Proto => 'tcp',
-		Timeout => $self->{'timeout'},
+		Timeout => $self->{'connect_timeout'},
 	);
 	return (undef, { ok => 0, error => 'gateway unreachable at ' . $self->where() }) unless $sock;
 	return ($sock);

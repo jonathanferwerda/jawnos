@@ -110,7 +110,7 @@ function jawnScreenRtcPushed(data) {
 
 // ---- the floating panel ---------------------------------------------------
 
-var jawnScreen = { call: '', timer: null, drawn: [], hidden: false, top: 0, last: null, wanted: false };
+var jawnScreen = { call: '', timer: null, interval: 0, drawn: [], hidden: false, top: 0, last: null, wanted: false };
 
 function jawnScreenPanelOpen() {
 	if ($('#jawn_screening').length) { return; }
@@ -306,6 +306,15 @@ function jawnScreenCallerNumber() {
 	return '';
 }
 
+// A gateway that is not answering is asked less often: a poll that waits out
+// the dial timeout would otherwise hold a browser connection on every tick.
+function jawnScreenPollEvery(ms) {
+	if (jawnScreen.timer && jawnScreen.interval === ms) { return; }
+	if (jawnScreen.timer) { clearInterval(jawnScreen.timer); }
+	jawnScreen.interval = ms;
+	jawnScreen.timer = setInterval(jawnScreenPoll, ms);
+}
+
 function jawnScreenPoll() {
 	$.ajax({
 		url: '/manager/sco/status',
@@ -333,7 +342,7 @@ function jawnScreenPoll() {
 			if (!live && !$('#jawn_screening').length && !$('#jawn_screening_pill').length
 				&& !(down && jawnScreen.wanted)) { return; }
 			jawnScreen.last = res;
-			if (!jawnScreen.timer) { jawnScreen.timer = setInterval(jawnScreenPoll, 1500); }
+			jawnScreenPollEvery(down ? 15000 : 1500);
 			// A window opened, reloaded or woken while the line is up never saw the
 			// start push; the poll is what puts the panel there. A hidden panel
 			// stays hidden until the person takes it back from the pill.
@@ -354,6 +363,8 @@ function jawnScreenStart() {
 
 function jawnScreenEnd() {
 	if (jawnScreen.timer) { clearInterval(jawnScreen.timer); }
+	jawnScreen.timer = null;
+	jawnScreen.interval = 0;
 	if (jawnScreenRtc.pc) { jawnScreenRtcStop(); }
 	jawnScreenPanelClose();
 }

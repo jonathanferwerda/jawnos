@@ -1808,13 +1808,25 @@ function jawnPhoneRtcConnect() { jawnScreenRtcConnect(jawnPhoneTranscriptCall); 
 function jawnPhoneRtcStop(notify) { jawnScreenRtcStop(notify); }
 
 var jawnPhoneGatewayTimer = null;
+var jawnPhoneGatewayEvery = 2000;
 
 function jawnPhoneGatewayPoll(on) {
 	if (jawnPhoneGatewayTimer) {
 		clearInterval(jawnPhoneGatewayTimer);
 		jawnPhoneGatewayTimer = null;
 	}
-	if (on) { jawnPhoneGatewayTimer = setInterval(jawnPhoneGatewayState, 2000); }
+	jawnPhoneGatewayEvery = 2000;
+	if (on) { jawnPhoneGatewayTimer = setInterval(jawnPhoneGatewayState, jawnPhoneGatewayEvery); }
+}
+
+// A gateway that is not answering is asked less often, so a dead one cannot
+// hold a browser connection on every poll.
+function jawnPhoneGatewayEveryMs(state) {
+	var want = (state === 'unreachable') ? 15000 : 2000;
+	if (!jawnPhoneGatewayTimer || jawnPhoneGatewayEvery === want) { return; }
+	clearInterval(jawnPhoneGatewayTimer);
+	jawnPhoneGatewayEvery = want;
+	jawnPhoneGatewayTimer = setInterval(jawnPhoneGatewayState, want);
 }
 
 function jawnPhoneGatewayState() {
@@ -1825,6 +1837,7 @@ function jawnPhoneGatewayState() {
 		data: { timestamp: Date.now(), number: jawnPhoneAppNumber() },
 		success: function (res) {
 			var state = (res && res.state) || 'unavailable';
+			jawnPhoneGatewayEveryMs(state);
 			var label = 'Gateway: ' + state;
 			if (res && res.helper === 0) { label = 'Gateway: the helper is not built on this machine'; }
 			else if (state === 'in_call') { label = 'Gateway: a call is up'; }
@@ -1845,7 +1858,10 @@ function jawnPhoneGatewayState() {
 				jawnPhoneRtcConnect();
 			}
 		},
-		error: function () { $('#phone_app #phone_ivr_gateway_state').text('Gateway: not answering'); }
+		error: function () {
+			$('#phone_app #phone_ivr_gateway_state').text('Gateway: not answering');
+			jawnPhoneGatewayEveryMs('unreachable');
+		}
 	});
 }
 

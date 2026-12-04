@@ -1,4 +1,4 @@
-# tests-for: perl/Sco.pl lib/JawnOS/Sco/ scripts/build_sco.pl perl/sco/ lib/JawnOS/Routes/manager_sco.pm lib/JawnOS/Controller/manager_sco.pm perl/President.pl perl/Reception.pl public/js/manager/phone.js
+# tests-for: perl/Sco.pl lib/JawnOS/Sco/ scripts/build_sco.pl perl/sco/ lib/JawnOS/Routes/manager_sco.pm lib/JawnOS/Controller/manager_sco.pm perl/President.pl perl/Reception.pl public/js/manager/phone.js public/js/manager/screening.js
 # covers:    The SCO gateway's socket client, prompt cache, one-call plan and
 #            the routes that arm it; the helper's loopback mode when built.
 use strict;
@@ -208,6 +208,52 @@ my $unreachable = JawnOS::Sco::Client->new(
 	host => '127.0.0.1', port => 1, timeout => 2)->call({ cmd => 'status' });
 is($unreachable->{'ok'}, 0, 'a puck that is not there is an ordinary answer');
 like($unreachable->{'error'}, qr/unreachable/, 'and the error names the address');
+
+# ------------------------------------ a polling caller remembers a dead puck
+# The status route is polled every second or two. A dial to a host that drops
+# the packet runs the whole connect timeout, so a poll that failed must answer
+# from memory for a few seconds; a command must still dial, so a repaired
+# gateway is tried by the next click.
+my $poll_port = do {
+	my $probe = IO::Socket::INET->new(
+		LocalAddr => '127.0.0.1', LocalPort => 0, Proto => 'tcp',
+		Listen => 1, ReuseAddr => 1);
+	my $port = $probe ? $probe->sockport : 0;
+	close $probe if $probe;
+	$port;
+};
+ok($poll_port, 'a dead gateway address was picked');
+my $first = JawnOS::Sco::Client->new(
+	host => '127.0.0.1', port => $poll_port, timeout => 2, connect_timeout => 2,
+	cache_ttl => 30)->call({ cmd => 'status' });
+is($first->{'ok'}, 0, 'a dead gateway is an ordinary answer');
+like($first->{'error'}, qr/unreachable/, 'and the first poll names it');
+# a healthy gateway appears on the same address, but the remembered failure
+# still answers the next poll without dialling
+my $revived = IO::Socket::INET->new(
+	LocalAddr => '127.0.0.1', LocalPort => $poll_port, Proto => 'tcp',
+	Listen => 1, ReuseAddr => 1);
+ok($revived, 'the gateway came back on the same address');
+my $remembered = JawnOS::Sco::Client->new(
+	host => '127.0.0.1', port => $poll_port, timeout => 1, connect_timeout => 1,
+	cache_ttl => 30)->call({ cmd => 'status' });
+is($remembered->{'ok'}, 0, 'a poll reuses the remembered failure');
+like($remembered->{'error'}, qr/unreachable at/, 'instead of dialling again');
+my $command = JawnOS::Sco::Client->new(
+	host => '127.0.0.1', port => $poll_port, timeout => 1, connect_timeout => 1,
+	cache_ttl => 0)->call({ cmd => 'arm' });
+is($command->{'ok'}, 0, 'a command still dials');
+like($command->{'error'}, qr/did not answer/,
+	'and waits on the revived gateway rather than the memory');
+close $revived;
+like(read_file("$repo/lib/JawnOS/Sco/Client.pm"), qr/connect_timeout/,
+	'the dial gives up before the read timeout');
+like(read_file("$repo/lib/JawnOS/Controller/manager_sco.pm"), qr/cache_ttl\s*=>\s*15/,
+	'the status poll remembers a dead gateway for a moment');
+like(read_file("$repo/public/js/manager/screening.js"), qr/jawnScreenPollEvery\(down \? 15000 : 1500\)/,
+	'a screening slows its poll while the gateway is away');
+like(read_file("$repo/public/js/manager/phone.js"), qr/jawnPhoneGatewayEveryMs\(state\)/,
+	'the IVR pane slows its poll while the gateway is away');
 
 # ------------------------------------- which gateway the house points at
 # A phone has no helper and no socket: it reads the IVR pane's machine, finds

@@ -15,9 +15,9 @@ use warnings;
 # its own, without lib/ on @INC, and a controller that uses a lib module has to
 # survive that (the app itself has lib/ loaded long before a route runs).
 sub sco_client {
-	my ($machine) = @_;
+	my ($machine, %opts) = @_;
 	require JawnOS::Sco::Client;
-	return JawnOS::Sco::Client->new(machine => ($machine || ''));
+	return JawnOS::Sco::Client->new(machine => ($machine || ''), %opts);
 }
 
 sub sco_render {
@@ -39,7 +39,9 @@ sub action_52001 {
 	my %request = (cmd => 'status');
 	my $number = $c->param('number') || '';
 	$request{'number'} = $number if length $number;
-	my $client = &sco_client($c->param('machine'));
+	# A poll of a gateway that is not there must not hold a worker on the dial
+	# timeout every second or two; remember the failure briefly.
+	my $client = &sco_client($c->param('machine'), cache_ttl => 15);
 	my $status = $client->call(\%request);
 	unless (ref $status eq 'HASH' && defined $status->{'state'}) {
 		my $why = ref $status eq 'HASH' ? ($status->{'error'} || '') : '';
@@ -186,7 +188,7 @@ sub action_52003 {
 # with the name it was filed under.
 sub action_52004 {
 	my $c = shift;
-	my $status = &sco_client($c->param('machine'))->call({ cmd => 'status' });
+	my $status = &sco_client($c->param('machine'), cache_ttl => 15)->call({ cmd => 'status' });
 	my ($latest) = @{ $status->{'recordings'} || [] };
 	$c->render(json => {
 		%{$status},
