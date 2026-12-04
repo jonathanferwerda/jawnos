@@ -251,6 +251,22 @@ push @gb::app_actions, (
 		},
 	},
 
+	# ---- Marker ----------------------------------------------------------
+	{
+		app => 'marker', do => 'ai_edit', kind => 'write',
+		method => 'post', route => '/manager/marker/ai/ask',
+		params => {
+			prompt => 'the words for the change, for example make it sunny or add a beard',
+			strength => 'how much to change, 5 to 95 (optional; default 65)',
+		},
+		required => { prompt => 'the change to ask the AI for' },
+		confirm => 'I can ask Marker to change the open drawing with AI. Confirm it and I will.',
+		desc => 'change the open drawing with the image AI, using the worded request',
+		speech => sub {
+			return 'I asked Marker to change the drawing.';
+		},
+	},
+
 );
 
 1;

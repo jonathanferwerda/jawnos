@@ -323,6 +323,20 @@ var jawnosConsoleCommands = {
 			else if (++tries > 20) { clearInterval(timer); }
 		}, 150);
 	},
+	markerAction: function (a) {
+		// The Marker app's script loads with its window; wait for it rather
+		// than dropping an ask that arrived while the window was opening.
+		var tries = 0;
+		var run = function () {
+			if (typeof jawnMarkerCommand !== 'function') { return 0; }
+			jawnMarkerCommand(String(a[0]), String(a[1]), a[2]);
+			return 1;
+		};
+		if (run()) { return; }
+		var timer = setInterval(function () {
+			if (run() || ++tries > 20) { clearInterval(timer); }
+		}, 150);
+	},
 	show: function (a) {
 		var id = String(a[0] || '');
 		if (/^[A-Za-z0-9_-]+$/.test(id)) { $('#' + id).show(); }

@@ -4,6 +4,7 @@
      02_input_panel.js  - mouse/pointer input, canvas init, layer panel and undo/redo/session actions
      03_selection.js  - the select and move tools, the clipboard and effects on a selection
      04_stage.js  - paper sizes, rulers, the status bar, the brush cursor and the dialogs
+     05_ai_console.js  - the socket ask that starts an AI edit in the open window
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 var marker = {

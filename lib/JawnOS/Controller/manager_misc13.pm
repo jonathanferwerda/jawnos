@@ -635,6 +635,41 @@ sub action_44850 {
 	$c->render(json => { ok => 0, error => ($last_err || 'The image model did not answer.') });
 }
 
+# POST /manager/marker/ai/ask
+# Ask the open Marker window to change the drawing. The server cannot read the
+# canvas, so it names the change and lets the page run its own edit: the page
+# posts the pixels it is showing to /manager/marker/ai/edit. Only a tab showing
+# Marker acts; the channel is the app's own, and the handler ignores a hidden
+# tab. The strength may arrive as a fraction (0.05 to 0.95) or as the slider's
+# own integer (5 to 95); both normalize to the slider's 5 to 95.
+sub action_44851 {
+	my $c = shift;
+	my $prompt = $c->param('prompt');
+	$prompt = '' unless defined $prompt;
+	$prompt =~ s/\A\s+//;
+	$prompt =~ s/\s+\z//;
+	if (!length $prompt) {
+		$c->render(json => { ok => 0, error => 'Tell me how the AI should change the drawing.' });
+		return;
+	}
+	$prompt = substr($prompt, 0, 1000) if length($prompt) > 1000;
+
+	my $strength = 65;
+	my $raw = $c->param('strength');
+	if (defined $raw && length $raw && $raw =~ /\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)\z/) {
+		$raw += 0;
+		$raw = $raw * 100 if $raw <= 1;
+		$raw = int($raw + 0.5);
+		$raw = 5 if $raw < 5;
+		$raw = 95 if $raw > 95;
+		$strength = $raw;
+	}
+
+	my $js = &Websocket::console_command('markerAction', 'ai_edit', $prompt, $strength);
+	&Websocket::send('marker', { console => $js });
+	$c->render(json => { ok => 1, action => 'ai_edit', prompt => $prompt, strength => $strength });
+}
+
 # POST /manager/room_namer
 sub action_44889 {
 	my $c = shift;
