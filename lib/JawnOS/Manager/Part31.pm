@@ -718,7 +718,22 @@ sub attachment_plain_path($att) {
 	my $plain = $dir . '/' . &subs::random_string_creator(8) . '-' . $name;
 	$standard ||= &subs::setting_grabber({ app => 'misc', setting => 'encryption_standard' }) || 'aes-256-ctr';
 	my $secret = &subs::suds_grabber();
-	&subs::openssl_file_crypt('d', $standard, $secret, $f, $plain, 0, 1);
+	# The current key first: a file it opens needs no retired key. Only when it
+	# does not is the history tried, and a candidate is accepted only when its
+	# bytes pass the plaintext verdict - openssl exiting 0 proves nothing about a
+	# wrong key.
+	my $inspect = sub { return &subs::plaintext_verdict($_[0]); };
+	my $opened;
+	if (defined $secret && length $secret) {
+		$opened = &subs::sealed_file_open($f, [ $secret ], [ $standard ], 0, $inspect);
+	}
+	unless ($opened) {
+		my @secrets = ($secret);
+		push @secrets, @{ &subs::note_legacy_candidates($secret) };
+		$opened = &subs::sealed_file_open($f, \@secrets, [ $standard ], 0, $inspect);
+	}
+	return undef unless $opened && defined $opened->{'data'} && length $opened->{'data'};
+	write_file($plain, $opened->{'data'});
 	return (-e $plain) ? $plain : undef;
 }
 

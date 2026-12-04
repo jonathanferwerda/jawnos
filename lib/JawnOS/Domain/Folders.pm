@@ -664,6 +664,8 @@ sub folders_reseal_job {
 	my $before = $data->{'before'} || 0;
 	my $budget = $data->{'budget'} || 600;
 	my $after = defined $data->{'after'} ? $data->{'after'} : '';
+	my $rotation = $data->{'rotation'} ? 1 : 0;
+	my $rotation_counts = $rotation ? &rotation_counts_read() : {};
 	my $roots = (ref $data->{'roots'} && scalar @{$data->{'roots'}}) ? $data->{'roots'} : &folders_reseal_roots();
 	my $references = &file_reference_read();
 	my $started = time();
@@ -671,9 +673,24 @@ sub folders_reseal_job {
 	my ($resealed, $current, $unopened, $skipped, $backups, $passed, $count) = (0, 0, 0, 0, 0, 0, 0);
 	my (@errors, $out_of_time, $cancelled);
 	my $last = $after;
+	# A rotation-tagged walk is the screen's live view: the cursor and the counts
+	# go into the one progress row each screen polls, and the last slice clears
+	# the marker. The sweep's totals come from the progress row or the marker, so
+	# a file job that started before the sweep finished picks them up later.
+	my $rotation_progress = sub {
+		return unless $rotation;
+		$rotation_counts = &rotation_counts_read() unless scalar keys %{$rotation_counts || {}};
+		&rotation_progress_write({
+			phase => 'files', cursor => $last, resealed => $resealed, files => scalar(@files),
+			%{$rotation_counts || {}},
+		});
+	};
 	foreach my $file ( @files ) {
 		$count++;
-		$job->note(progress => "re-sealed $resealed, current $current of " . scalar(@files) . " sealed files") if $count % 10 == 0;
+		if ($count % 10 == 0) {
+			$job->note(progress => "re-sealed $resealed, current $current of " . scalar(@files) . " sealed files");
+			$rotation_progress->();
+		}
 		# a run that ran out of time left its cursor: everything at or before it
 		# is already walked (the list is sorted, so this stays stable)
 		if (length $after && $file le $after) { $passed++; next; }
@@ -756,15 +773,52 @@ sub folders_reseal_job {
 		$resealed++;
 	}
 	my $result = { resealed => $resealed, current => $current, unopened => $unopened, skipped => $skipped, backups => $backups, passed => $passed, cursor => $last, files => scalar @files };
+	$rotation_progress->() if $rotation;
 	if (scalar @errors) { $result->{'errors'} = \@errors; $job->fail($result); return; }
 	$result->{'cancelled'} = 1 if $cancelled;
 	$job->note(progress => "re-sealed $resealed, current $current, unopened $unopened of " . scalar(@files));
 	$job->finish($result);
 	# out of time, not out of files: hand the next stretch to a fresh job (a
-	# driver that carries the cursor itself passes nofollow)
+	# driver that carries the cursor itself passes nofollow). A rotation's
+	# follow-up stays tagged and names itself in the marker, so the screens keep
+	# following the same walk.
 	if ($out_of_time && length $last && !$data->{'nofollow'}) {
 		my $run = ($data->{'run'} || 1) + 1;
-		eval { &minion_grabber()->enqueue('folders_reseal' => [ { before => $before, budget => $budget, run => $run, roots => $data->{'roots'}, after => $last } ] => { attempts => 2 }) } if $run <= 20;
+		if ($run <= 20) {
+			my %next = ( before => $before, budget => $budget, run => $run, roots => $data->{'roots'}, after => $last );
+			$next{'rotation'} = 1 if $rotation;
+			my $id = eval { &minion_grabber()->enqueue('folders_reseal' => [ \%next ] => { attempts => 2 }) };
+			&rotation_marker_update({ phase => 'files', files_job => $id }) if $rotation && $id;
+		}
+	}
+	# The rotation is finished when this tagged walk has its last slice and no
+	# follow-up will run. A pull can start the walk beside the database sweep; if
+	# that sweep is still in flight, leave the marker for it - the sweep job will
+	# name this walk (or start a fresh one) once its counts are in. A controller
+	# loop passes nofollow: it finalizes after its push instead.
+	my $key_running = 0;
+	if ($rotation && !$out_of_time && !$cancelled && !$data->{'nofollow'}) {
+		my $marker = &rotation_marker_read() || {};
+		my $key_id = $marker->{'key_job'};
+		if (defined $key_id && length $key_id) {
+			my $minion = eval { &minion_grabber() };
+			my $key_job = $minion ? eval { $minion->job($key_id) } : undef;
+			if ($key_job) {
+				my $state = eval { ($key_job->info || {})->{'state'} } // '';
+				$key_running = 1 if $state =~ /^(?:active|inactive)$/;
+			}
+		}
+	}
+	if ($rotation && !$out_of_time && !$cancelled && !$data->{'nofollow'} && !$key_running) {
+		my $final_counts = &rotation_counts_read();
+		&rotation_last_write({
+			at => &rightNow(),
+			settings => $final_counts->{'settings'},
+			security => $final_counts->{'security'},
+			links => $final_counts->{'links'},
+			files => scalar(@files),
+		});
+		&db_delete('settings', { app => '__president', setting => 'rotation_pending', device => 'all' });
 	}
 	return;
 }

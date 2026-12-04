@@ -647,7 +647,15 @@ sub note_security_rows {
 		$note_security_memo = { at => $now, rows => ($q ? $q->hashes : []) };
 	}
 	my @rows = @{ $note_security_memo->{'rows'} };
-	@rows = grep { ($_->{'ost'} || 0) <= $timestamp } @rows if $timestamp;
+	if ($timestamp) {
+		# The retired key (level 'oldkey') is the key a note written before the
+		# rotation was sealed under. Its row is stamped when the rotation
+		# happened, which is later than that note's timestamp, so a plain ost
+		# filter drops it and the note can never recover the key it was sealed
+		# with. Always keep the retired key; every other credential still answers
+		# only for the time it was current.
+		@rows = grep { ($_->{'level'} // '') eq 'oldkey' || ($_->{'ost'} || 0) <= $timestamp } @rows;
+	}
 	return \@rows;
 }
 

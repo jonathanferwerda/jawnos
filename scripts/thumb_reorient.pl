@@ -46,7 +46,9 @@ foreach my $appt ( @{$rows} ) {
 		last PHOTO if $limit && $checked >= $limit;
 		$checked++;
 		my $stamp = $f->{'server_time'} || $appt->{'server_time'};
-		my $passwords = &subs::db_query('select * from security where level != ? and level != ? and timestamp <= ? order by timestamp DESC', 'padlock', 'door', $stamp);
+		# A pre-rotation file is under the retired key; its 'oldkey' row is stamped
+		# at the rotation, so keep it whatever the photo timestamp.
+		my $passwords = &subs::db_query('select * from security where level != ? and level != ? and (level = ? or timestamp <= ?) order by timestamp DESC', 'padlock', 'door', 'oldkey', $stamp);
 		my @secrets;
 		push @secrets, $suds if defined $suds && length $suds;
 		foreach my $p ( @{ $passwords->hashes } ) {

@@ -413,7 +413,13 @@ sub action_33680 {
 	if ($map->{'f'} =~ /\.enc$/) {
 		my $secret = &subs::suds_grabber();
 		my $standard = &subs::setting_grabber({ app => 'misc', setting => 'encryption_standard' }) || 'aes-256-ctr';
-		$data = &subs::openssl_file_read($standard, $secret, $map->{'f'}, 0, 1);
+		# A map picture sealed before a rotation is under the retired key, whose
+		# oldkey row note_legacy_candidates keeps; try the current key and then it.
+		my @secrets = ($secret);
+		push @secrets, @{ &subs::note_legacy_candidates($secret) };
+		my $opened = &subs::sealed_file_open($map->{'f'}, \@secrets, [ $standard ], 0,
+			sub { return &subs::plaintext_verdict($_[0]); });
+		$data = $opened ? $opened->{'data'} : undef;
 	}
 	else {
 		$data = eval { read_file($map->{'f'}) };

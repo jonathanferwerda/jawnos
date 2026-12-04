@@ -23,6 +23,7 @@ no warnings 'once';
 
 use File::Slurp qw(read_file write_file);
 use Mojo::IOLoop;
+use Mojo::JSON qw(decode_json);
 
 our %JOB;
 our %UNIX_ONLY = (
@@ -459,6 +460,7 @@ sub job_minion_worker {
 	# the launcher clears the queue at startup and the nightly evaluation
 	# wishes live in the settings: put their schedules back
 	&subs::nightly_evaluation_reconcile();
+	&subs::rotation_resume_check();
 	# The CloudSync sweep is NOT armed here. Minion::Worker::run resets the event
 	# loop as its first act, which drops a timer armed before it - so the sweep
 	# never fired and a change made while nobody pressed Sync waited for ever.
@@ -466,6 +468,160 @@ sub job_minion_worker {
 	my $worker = $minion->worker;
 	$worker->status->{jobs} = 1;
 	$worker->run;
+}
+
+# A controller runs no Minion worker, so a rotation's queued re-seal jobs would
+# never run there. This is the small part of Minion::Job the three job bodies
+# use - note progress, read the notes (the cancel flag), finish with a result,
+# fail with a reason - so the same code runs without the queue.
+package jobs::RotationShim;
+
+sub new {
+	my ($class, $name) = @_;
+	return bless { name => $name, notes => {}, finished => undef, failed => undef }, $class;
+}
+
+sub note {
+	my ($self, %note) = @_;
+	foreach my $key ( keys %note ) { $self->{'notes'}{$key} = $note{$key} }
+	return 1;
+}
+
+sub info {
+	my ($self) = @_;
+	return { notes => $self->{'notes'} || {} };
+}
+
+sub reset {
+	my ($self) = @_;
+	$self->{'finished'} = undef;
+	$self->{'failed'} = undef;
+	$self->{'notes'} = {};
+	return 1;
+}
+
+sub finish {
+	my ($self, $result) = @_;
+	$self->{'finished'} = $result;
+	return 1;
+}
+
+sub fail {
+	my ($self, $error) = @_;
+	$self->{'failed'} = $error;
+	return 0;
+}
+
+package jobs;
+
+# The controller's rotation worker. A rotation leaves a rotation_pending marker
+# (see subs::rotate_house_key and subs::vault_pull_from_peer); this loop is its
+# driver where no Minion worker exists. It sweeps the database, walks the sealed
+# files a budgeted stretch at a time, pushes the new key when the marker says
+# so, and only then clears the marker. A crash at any point leaves the marker,
+# so the next start finishes the same work. It sleeps between passes and while
+# there is no marker: a controller may sit for days between rotations.
+sub job_rotation_reseal {
+	my ($args) = @_;
+	my $shim = jobs::RotationShim->new('rotation reseal');
+	while (1) {
+		&subs::subprocessor_heartbeat();
+		my $rows = &subs::db_select('settings', ['rowid','value'], { app => '__president', setting => 'rotation_pending', device => 'all' });
+		my $row = $rows ? $rows->hashes->[0] : undef;
+		unless ($row && defined $row->{'value'} && length $row->{'value'}) {
+			sleep 15;
+			next;
+		}
+		my $marker = eval { decode_json($row->{'value'}) };
+		unless (ref $marker eq 'HASH') {
+			eval { &subs::log_writer('rotation reseal: the pending marker is not readable; leaving it') };
+			sleep 60;
+			next;
+		}
+		my $before = defined $marker->{'before'} ? $marker->{'before'} : 0;
+		# An older marker has only `before`; its push (if any) was queued for the
+		# Minion worker, so a missing flag means this loop does not push.
+		my $push = $marker->{'push'} ? 1 : 0;
+		eval { &subs::log_writer('rotation reseal: finishing rotation started before ' . $before . ' (push ' . ($push ? 'yes' : 'no') . ')') };
+		# What the Security and Folders screens read while this runs. One row,
+		# updated in place at each stage, so a poll is a single settings read.
+		&subs::rotation_progress_write({ phase => 'sweeping' });
+
+		# 1. the database sweep. keep_marker leaves the marker for the file walk
+		# and the push below; the loop finalizes after both.
+		$shim->reset;
+		&subs::rotation_sweep_job($shim, { before => $before, keep_marker => 1 });
+		if ($shim->{'failed'}) {
+			my $why = $shim->{'failed'};
+			$why = 'the database sweep failed' if ref $why;
+			eval { &subs::log_writer('rotation reseal: ' . $why . '; keeping the marker') };
+			sleep 30;
+			next;
+		}
+		my $counts = $shim->{'finished'} || {};
+
+		# 2. the sealed files, one budgeted stretch at a time. nofollow keeps the
+		# cursor in this loop instead of letting the job enqueue its own follow-up.
+		my $after = '';
+		my $pass = 0;
+		my $walk_ok = 1;
+		my $files_total = 0;
+		my $resealed_total = 0;
+		while (1) {
+			$pass++;
+			$shim->reset;
+			&subs::folders_reseal_job($shim, { before => $before, budget => 300, nofollow => 1, after => $after, rotation => 1 });
+			if ($shim->{'failed'}) {
+				my $why = $shim->{'failed'};
+				$why = 'the file walk failed' if ref $why;
+				eval { &subs::log_writer('rotation reseal: file pass ' . $pass . ': ' . $why . '; keeping the marker') };
+				$walk_ok = 0;
+				last;
+			}
+			my $result = $shim->{'finished'} || {};
+			my $cursor = defined $result->{'cursor'} ? $result->{'cursor'} : '';
+			$files_total = $result->{'files'} || $files_total;
+			$resealed_total += $result->{'resealed'} || 0;
+			&subs::rotation_progress_write({ phase => 'files', cursor => $cursor, resealed => $resealed_total, files => $files_total, settings => $counts->{'settings'}, security => $counts->{'security'}, links => $counts->{'links'} });
+			eval { &subs::log_writer('rotation reseal: file pass ' . $pass . ' re-sealed ' . ($result->{'resealed'} || 0) . ', current ' . ($result->{'current'} || 0) . ' of ' . ($result->{'files'} || 0) . ' sealed files') };
+			# no cursor, or the cursor did not move: the walk has no more work
+			last unless length $cursor;
+			last if $cursor eq $after;
+			$after = $cursor;
+			sleep 1;
+		}
+		unless ($walk_ok) { sleep 30; next; }
+
+		# 3. the push, once, after the local house is whole. A crash before the
+		# marker is cleared repeats it; a machine still on the old key answers
+		# 'already', so the repeat is harmless.
+		if ($push) {
+			$shim->reset;
+			&subs::rotation_progress_write({ phase => 'pushing', resealed => $resealed_total, files => $files_total, settings => $counts->{'settings'}, security => $counts->{'security'}, links => $counts->{'links'} });
+			&subs::key_push_job($shim, { rotation => 1 });
+			if ($shim->{'failed'}) {
+				my $why = $shim->{'failed'};
+				$why = 'the key push failed' if ref $why;
+				eval { &subs::log_writer('rotation reseal: ' . $why . '; keeping the marker') };
+				sleep 30;
+				next;
+			}
+			eval { &subs::log_writer('rotation reseal: key pushed to the linked machines') };
+		}
+
+		# Only now - database swept, every sealed file walked, any push done - is
+		# the marker removed and the rotation recorded as the last completed one.
+		&subs::rotation_last_write({
+			at => &subs::rightNow(),
+			settings => $counts->{'settings'} || 0,
+			security => $counts->{'security'} || 0,
+			links => $counts->{'links'} || 0,
+			files => $files_total,
+		});
+		&subs::db_delete('settings', { app => '__president', setting => 'rotation_pending', device => 'all' });
+		eval { &subs::log_writer('rotation reseal: rotation finished after ' . ($counts->{'settings'} || 0) . ' settings, ' . ($counts->{'security'} || 0) . ' security and ' . ($counts->{'links'} || 0) . ' links re-sealed') };
+		sleep 5;
+	}
 }
 
 # CloudSync folders are watched by a machine, not a browser tab: a change made
@@ -667,6 +823,7 @@ sub job_video_supervisor {
 	'voice sync' => \&job_voice_sync,
 	'whisper server' => \&job_whisper_server,
 	'Minion Worker' => \&job_minion_worker,
+	'rotation reseal' => \&job_rotation_reseal,
 	'cloud sync sweep' => \&job_cloud_sync_sweep,
 	'archive watch' => \&job_archive_watch,
 	'evaluation schedules' => \&job_evaluation_schedules,

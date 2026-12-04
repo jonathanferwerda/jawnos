@@ -298,8 +298,14 @@ sub crest_data_uri_bytes {
 sub crest_image_data_uri {
 	my ($file, $suds, $standard, $max) = @_;
 	return undef unless $file && -e $file && defined $suds && length $suds;
-	my $bytes = &openssl_file_read($standard, $suds, $file, 0, 1);
-	return undef unless defined $bytes && length $bytes;
+	# A crest image sealed before a rotation is under the retired key, whose
+	# oldkey row note_legacy_candidates keeps; try the current key and then it.
+	my @secrets = ($suds);
+	push @secrets, @{ &note_legacy_candidates($suds) };
+	my $opened = &sealed_file_open($file, \@secrets, [ $standard ], 0,
+		sub { return &plaintext_verdict($_[0]); });
+	return undef unless $opened && defined $opened->{'data'} && length $opened->{'data'};
+	my $bytes = $opened->{'data'};
 	require File::Temp;
 	my ($fh, $tmp) = File::Temp::tempfile('jawnos-crest-card-XXXXXX', TMPDIR => 1, UNLINK => 0);
 	return undef unless $fh && $tmp;

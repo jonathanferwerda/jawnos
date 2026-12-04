@@ -74,6 +74,7 @@ our %WARRANTY = (
 	'TTY WS Server'                  => 'forever',
 	'utility functions'              => 'forever',
 	'Minion Worker'                  => 'forever',
+	'rotation reseal'                => 'forever',
 	'cloud sync sweep'               => 'forever',
 	'archive watch'                  => 'forever',
 	'whisper server'                 => 'forever',

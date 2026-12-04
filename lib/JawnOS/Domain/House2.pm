@@ -850,7 +850,8 @@ sub vault_pull_from_peer {
 	my $now = &rightNow();
 	return if $gb::vault_pull_last && $now - $gb::vault_pull_last < 300000;
 	$gb::vault_pull_last = $now;
-	my ($db) = &database_grabber();
+	my $controller = (defined $device && $device eq 'controller') ? 1 : 0;
+	my ($db, $database) = &database_grabber();
 	return unless $db;
 	# a driver may name the peers it wants, so a probe never pulls a key from a
 	# real machine (or counts a real machine's answer as the fixture's)
@@ -866,7 +867,68 @@ sub vault_pull_from_peer {
 	my $seal = &code_chars_make(40);
 	foreach my $rm ( @peers ) {
 		my $suds = eval { &vault_pull_one($rm, $seal) };
-		return $suds if $suds;
+		next unless $suds;
+		# A driver that named its peers is a probe: hand the key back for its own
+		# check, but leave the live house untouched - no oldkey row, no marker, no
+		# re-seal work. Only a real pull adopts the new key and keeps the old one.
+		return $suds if scalar keys %only;
+		# The machine was offline during the rotation: its vault still holds the
+		# key that was replaced. Keep that key as an oldkey row (wrapped under the
+		# new key) so content sealed before the rotation still opens; dedupe so a
+		# repeated pull never stacks rows.
+		my ($Kold) = &vault_read();
+		if (defined $Kold && length $Kold && $Kold ne $suds) {
+			my $q = &db_select('security', ['credential'], { level => 'oldkey' });
+			my $seen = 0;
+			foreach my $row ( @{ ($q ? $q->hashes : []) } ) {
+				next unless $row && $row->{'credential'};
+				my $wrapped = &crypt_simple_unwrap($suds, $row->{'credential'});
+				if (defined $wrapped && $wrapped eq $Kold) { $seen = 1; last; }
+			}
+			unless ($seen) {
+				&db_insert('security', { level => 'oldkey', credential => &encrypter($suds, $Kold), database => $database, timestamp => $now, server_time => $now });
+			}
+		}
+		# Mark the rotation pending and finish the re-seal; the marker lets the
+		# resident loop on a controller (or rotation_resume_check on a worker)
+		# finish what a crash interrupted. A pull never pushes: the machine that
+		# rotated fans the key out, and a machine catching up only has its own
+		# house to re-seal. A refresh replaces an existing marker rather than
+		# adding a second. The oldkey row above is written first, so a crash
+		# leaves the prior key reachable.
+		my $mark = &encode_json({ before => $now, push => 0, phase => 'sweeping' });
+		my $mq = &db_select('settings', ['uuid'], { app => '__president', setting => 'rotation_pending', device => 'all' });
+		my $mrow = $mq ? $mq->hash : undef;
+		if ($mrow && $mrow->{'uuid'}) {
+			&db_update('settings', { value => $mark, server_time => $now }, { uuid => $mrow->{'uuid'} });
+		}
+		else {
+			&db_insert('settings', { app => '__president', setting => 'rotation_pending', device => 'all', value => $mark, timestamp => $now, server_time => $now });
+		}
+		if ($controller) {
+			# No Minion worker runs here: sweep the database in place, after the
+			# marker and the oldkey row. Name the files phase and its totals, and
+			# leave the marker for the resident rotation reseal loop, which walks
+			# the sealed files and clears it when the walk and the push finish.
+			my $counts = eval { &rotation_sweep($suds, $now, {}) } || {};
+			my $counts_hash = {
+				settings => $counts->{'settings'} || 0,
+				security => $counts->{'security'} || 0,
+				links => $counts->{'links'} || 0,
+			};
+			&rotation_marker_update({ phase => 'files', counts => $counts_hash });
+			&rotation_progress_write({ phase => 'files', resealed => 0, files => 0, %{$counts_hash} });
+		}
+		else {
+			# The key job's id lands in the marker before the file job is queued: a
+			# fast file walk must see that the database sweep is still coming and
+			# leave the marker to it rather than finalize a half-merged record.
+			my $key_job = eval { &minion_grabber()->enqueue('key_reseal' => [ { before => $now, rotation => 1 } ] => { retries => 2 }) };
+			&rotation_marker_update({ key_job => $key_job }) if $key_job;
+			my $files_job = eval { &minion_grabber()->enqueue('folders_reseal' => [ { before => $now, budget => 600, rotation => 1 } ] => { attempts => 2 }) };
+			&rotation_marker_update({ files_job => $files_job }) if $files_job;
+		}
+		return $suds;
 	}
 	return;
 }

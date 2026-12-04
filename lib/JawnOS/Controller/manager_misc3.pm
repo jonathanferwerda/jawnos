@@ -144,7 +144,11 @@ sub action_9920 {
 	if ($Knew eq $K) { $c->render(json => { ok => 1, already => 1 }); return; }
 	my $result = &subs::rotate_house_key($Knew);
 	if ($result->{'ok'}) {
-		eval { &subs::minion_grabber()->enqueue('folders_reseal' => [ { before => $result->{'at'}, budget => 600 } ] => { attempts => 2 }) };
+		# This machine adopted the peer's new key; its own sealed files are the
+		# only work left. Tag it so the walk owns the marker's lifetime and the
+		# screens keep following the local tail.
+		my $files_job = eval { &subs::minion_grabber()->enqueue('folders_reseal' => [ { before => $result->{'at'}, budget => 600, rotation => 1 } ] => { attempts => 2 }) };
+		&subs::rotation_marker_update({ phase => 'files', files_job => $files_job }) if $files_job;
 	}
 	$c->render(json => { ok => $result->{'ok'} ? 1 : 0, error => $result->{'error'}, summary => { settings => $result->{'settings'}, security => $result->{'security'}, links => $result->{'links'} } });
 }

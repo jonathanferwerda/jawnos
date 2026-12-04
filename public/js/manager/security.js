@@ -34,6 +34,7 @@ $(document).on('click', '#security_toggle', function() {
 		data: { window_maker: 'yes', timestamp: timestamp },
 		success: function(response) {
 			windowMaker(response.html)
+			rotationStatusStart();
 		}, error: function (response) { 
 		}
 	});
@@ -172,6 +173,7 @@ $(document).on('click', '.security_view_select', function() {
 		success: function(response) {
 			$('#security').replaceWith(response.html);
 			appointment_chron();
+			rotationStatusStart();
 		}, error: function (response) { 
 		}
 	});
@@ -432,6 +434,7 @@ $(document).on('click', '#rotate_key', function() {
 			$('#security').replaceWith(response.html);
 			appointment_chron();
 			$('#rotate_key_note').text('Rotated. Write down a new recovery code. Sealed files re-seal in the background, and linked machines are handed the new key.');
+			rotationStatusStart();
 		},
 		error: function() {
 			button.prop('disabled', false);
@@ -481,3 +484,91 @@ $(document).on('click', '.signatorial_selection', function() {
 
 
 });
+
+// ---- rotation progress -----------------------------------------------------
+// A rotation leaves its work in the queue (or in the controller's own loop). The
+// Recovery view shows the stage and counts, and polls only while one is
+// pending: a finished rotation stops the timer, so a screen left open asks
+// nothing.
+var rotation_status_interval = undefined;
+
+function rotationStatusText(text) {
+	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
+}
+
+function rotationStatusTime(at) {
+	if (!at) { return ''; }
+	var d = new Date(Number(at));
+	return isNaN(d.getTime()) ? '' : d.toLocaleString();
+}
+
+function rotationStatusPhaseWord(phase) {
+	var words = {
+		queued: 'Queued',
+		sweeping: 'Re-sealing the database',
+		files: 'Re-sealing the sealed files',
+		pushing: 'Handing the new key to linked machines',
+		unknown: 'Working'
+	};
+	return rotationStatusText(words[phase] || 'Working');
+}
+
+function rotationStatusRender(s) {
+	if (!s || !s.ok) { return; }
+	var pending = !!s.pending;
+	$('#rotation_status_phase').text(pending
+		? rotationStatusText('Rotation in progress') + ' — ' + rotationStatusPhaseWord(s.phase)
+		: rotationStatusText('Rotation: idle'));
+	$('#rotation_status_progress').text(pending && s.progress ? rotationStatusText(s.progress) : '');
+	var c = s.counts || {};
+	var bits = [];
+	if (typeof c.settings === 'number' || typeof c.security === 'number' || typeof c.links === 'number') {
+		bits.push(rotationStatusText('Database') + ': '
+			+ (c.settings || 0) + ' ' + rotationStatusText('settings') + ', '
+			+ (c.security || 0) + ' ' + rotationStatusText('security') + ', '
+			+ (c.links || 0) + ' ' + rotationStatusText('links'));
+	}
+	if (typeof c.files === 'number' && c.files > 0) {
+		var line = (c.resealed || 0) + ' ' + rotationStatusText('of') + ' ' + c.files + ' ' + rotationStatusText('files re-sealed');
+		if (typeof c.current === 'number') { line += ', ' + c.current + ' ' + rotationStatusText('already current'); }
+		if (typeof c.unopened === 'number') { line += ', ' + c.unopened + ' ' + rotationStatusText('not opened'); }
+		bits.push(line);
+	}
+	$('#rotation_status_counts').text(bits.join(' · '));
+	var last = s.last;
+	if (last && last.at) {
+		$('#rotation_status_last').text(rotationStatusText('Last rotation') + ': ' + rotationStatusTime(last.at)
+			+ ' (' + (last.settings || 0) + ' ' + rotationStatusText('settings') + ', '
+			+ (last.security || 0) + ' ' + rotationStatusText('security') + ', '
+			+ (last.links || 0) + ' ' + rotationStatusText('links') + ', '
+			+ (last.files || 0) + ' ' + rotationStatusText('files') + ')');
+	}
+	else { $('#rotation_status_last').text(''); }
+}
+
+function rotationStatusStop() {
+	if (rotation_status_interval) { clearInterval(rotation_status_interval); rotation_status_interval = undefined; }
+}
+
+function rotationStatusFetch() {
+	$.ajax({
+		url: '/manager/security/rotation_status',
+		type: 'GET',
+		dataType: 'json',
+		success: function(s) {
+			if (!$('#rotation_status_card').length) { rotationStatusStop(); return; }
+			rotationStatusRender(s);
+			if (!s || !s.pending) { rotationStatusStop(); }
+		},
+		error: function() { rotationStatusStop(); }
+	});
+}
+
+function rotationStatusStart() {
+	if (!$('#rotation_status_card').length) { return; }
+	rotationStatusFetch();
+	if (rotation_status_interval) { return; }
+	rotation_status_interval = setInterval(rotationStatusFetch, 2000);
+}
+
+setTimeout(rotationStatusStart, 0);

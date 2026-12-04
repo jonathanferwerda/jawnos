@@ -409,7 +409,10 @@ sub rock_and_roll($c) {
 				}
 			}
 			my $suds = &subs::suds_grabber();
-			my $passwords = &subs::db_query('select * from security where level != ? and level != ? and timestamp <= ? order by timestamp DESC','padlock','door',$appt_server_time);
+			# A file sealed before a rotation is under the retired key, whose
+			# 'oldkey' row is stamped at the rotation; keep that row whatever the
+			# appointment's timestamp, so a pre-rotation file still opens.
+			my $passwords = &subs::db_query('select * from security where level != ? and level != ? and (level = ? or timestamp <= ?) order by timestamp DESC','padlock','door','oldkey',$appt_server_time);
 			# Decrypt each stored credential once, then let sealed_file_open try them
 			# against a 16 KB prefix instead of the whole file.
 			my @secrets;

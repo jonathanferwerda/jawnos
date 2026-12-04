@@ -524,7 +524,9 @@ sub thumbs_bundle_one {
 		$$suds_ref = &subs::suds_grabber() || '' unless defined $$suds_ref;
 		my @list;
 		push @list, $$suds_ref if length $$suds_ref;
-		my $passwords = &subs::db_query('select * from security where level != ? and level != ? and timestamp <= ? order by timestamp DESC', 'padlock', 'door', $timestamp)->hashes;
+		# A pre-rotation file is under the retired key; its 'oldkey' row is stamped
+		# at the rotation, so keep it whatever the batch timestamp.
+		my $passwords = &subs::db_query('select * from security where level != ? and level != ? and (level = ? or timestamp <= ?) order by timestamp DESC', 'padlock', 'door', 'oldkey', $timestamp)->hashes;
 		foreach my $p ( @{$passwords} ) {
 			my $secret = &subs::decrypter($$suds_ref, $p->{'credential'}, $timestamp);
 			push @list, $secret if defined $secret && length $secret;

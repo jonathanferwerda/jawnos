@@ -90,8 +90,14 @@ sub key_push_one {
 # instead, the next time their database syncs the new canary in.
 sub key_push_job {
 	my ($job, $data) = @_;
+	my $rotation = $data->{'rotation'} ? 1 : 0;
 	my $env = &key_push_envelope();
 	unless ($env) { $job->fail('nothing to push: no wrapped old key on this machine'); return }
+	# The push is the last stage a screen names, never the completion: the tagged
+	# file walk writes the last record and clears the marker after its last slice.
+	# Publish the phase only while that marker still exists, so a push that starts
+	# after the files finished leaves no stray progress row behind.
+	&rotation_progress_write({ phase => 'pushing' }) if $rotation && &rotation_marker_read();
 	my $me = &signatorial_designer();
 	# the route pushes to everyone; a driver may name the peers it wants (so a
 	# probe never hands a probe key to the real machines)
@@ -112,6 +118,14 @@ sub key_push_job {
 	}
 	$job->note(progress => 'key pushed: ' . $summary->{ok} . ' took it, ' . $summary->{refused} . ' on another key, ' . $summary->{unreachable} . ' not answering');
 	$job->finish($summary);
+	# The file walk may have finished (and cleared the marker) while the push was
+	# still going; its last record already retired the progress row. Do not leave
+	# a stray pushing row behind for the next rotation to overwrite.
+	if ($rotation) {
+		my $rows = &db_select('settings', ['rowid'], { app => '__president', setting => 'rotation_pending', device => 'all' });
+		my $r = ($rows && $rows->hashes) || [];
+		&db_delete('settings', { app => '__president', setting => 'rotation_progress', device => 'all' }) unless $r->[0];
+	}
 }
 
 # Every job the queue can run, in one place. The worker and the code that
@@ -128,6 +142,7 @@ sub minion_task_list {
 		folders_reseal => \&folders_reseal_job,
 		cloud_sync => \&cloud_sync_job,
 		key_push => \&key_push_job,
+		key_reseal => \&rotation_sweep_job,
 		appointment_evaluation => \&appointment_evaluation_job
 	};
 }

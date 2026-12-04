@@ -461,9 +461,12 @@ sub action_38414 {
 	if ($result->{'ok'}) {
 		# the sweep re-sealed the database; the sealed files on disk go to the
 		# queue, which walks them resumably and re-seals each one in place, and
-		# the push hands the new key to every linked machine the same sweep
-		eval { &subs::minion_grabber()->enqueue('folders_reseal' => [ { before => $result->{'at'}, budget => 600 } ] => { attempts => 2 }) };
-		eval { &subs::minion_grabber()->enqueue('key_push' => [ {} ] => { attempts => 3 }) };
+		# the push hands the new key to every linked machine the same sweep. Both
+		# are tagged so the file walk owns the marker's lifetime and the push only
+		# records its phase; the file job clears the marker after its last slice.
+		my $files_job = eval { &subs::minion_grabber()->enqueue('folders_reseal' => [ { before => $result->{'at'}, budget => 600, rotation => 1 } ] => { attempts => 2 }) };
+		eval { &subs::minion_grabber()->enqueue('key_push' => [ { rotation => 1 } ] => { attempts => 3 }) };
+		&subs::rotation_marker_update({ phase => 'files', files_job => $files_job }) if $files_job;
 	}
 	my $sec = &security_initializer($c);
 	$c->render(json => {
@@ -777,6 +780,20 @@ sub action_99756 {
 	my $locked = eval { &padlock_locked_now($c) } ? 1 : 0;
 	my $lockdown = eval { &subs::lockdown_active() } ? 1 : 0;
 	$c->render(json => { ok => 1, locked => $locked, lockdown => $lockdown });
+}
+
+# GET /manager/security/rotation_status
+# The rotation as the Security and Folders screens show it: whether one is
+# pending, its stage and counts, and the last completed one. Read-only; the
+# rotation_status helper walks no files and reads only the marker, the
+# controller's progress row and the queue's notes.
+sub action_99759 {
+	my $c = shift;
+	unless ($c->session('authentication') eq 'approved' && $c->session('privilege') eq 'citizen') {
+		return $c->render(json => { ok => 0, error => 'citizen only' });
+	}
+	my $status = eval { &subs::rotation_status() } || {};
+	$c->render(json => { ok => 1, %{$status} });
 }
 
 1;

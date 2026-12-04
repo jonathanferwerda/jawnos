@@ -81,7 +81,13 @@ my $picture_bytes = sub {
 		$standard ||= &subs::setting_grabber({ app => 'misc', setting => 'encryption_standard' }) || 'aes-256-ctr';
 		$secret ||= &subs::suds_grabber();
 		return undef unless defined $secret && length $secret;
-		return &subs::openssl_file_read($standard, $secret, $path, 0, 1);
+		# The current key plus the retired keys the security rows still carry: a
+		# picture sealed before a rotation is under the oldkey row's key.
+		my @secrets = ($secret);
+		push @secrets, @{ &subs::note_legacy_candidates($secret) };
+		my $opened = &subs::sealed_file_open($path, \@secrets, [ $standard ], 0,
+			sub { return &subs::plaintext_verdict($_[0]); });
+		return $opened ? $opened->{'data'} : undef;
 	}
 	open(my $fh, '<', $path) or return undef;
 	binmode $fh;

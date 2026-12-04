@@ -150,7 +150,13 @@ sub action_24564 {
 	my $suds = &subs::session_suds($c);
 	unless ($suds) { $c->rendered(403); return; }
 	my $standard = &subs::setting_grabber({ app => 'misc', setting => 'encryption_standard', device => $device }) || 'aes-256-ctr';
-	my $data = &subs::openssl_file_read($standard, $suds, $file, 0, 1);
+	# A crest image sealed before a rotation is under the retired key, whose
+	# oldkey row note_legacy_candidates keeps; try the current key and then it.
+	my @secrets = ($suds);
+	push @secrets, @{ &subs::note_legacy_candidates($suds) };
+	my $opened = &subs::sealed_file_open($file, \@secrets, [ $standard ], 0,
+		sub { return &subs::plaintext_verdict($_[0]); });
+	my $data = $opened ? $opened->{'data'} : undef;
 	unless (defined $data && length $data) { $c->rendered(404); return; }
 	my $type = $data =~ /^\x89PNG/ ? 'image/png'
 		: $data =~ /^\xFF\xD8\xFF/ ? 'image/jpeg'

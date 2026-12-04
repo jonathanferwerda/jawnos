@@ -1012,6 +1012,14 @@ sub manager_starter() {
 		&subs::subprocessor(\&jobs::job_archive_watch, { name => 'archive watch', fork => 1 });
 	}
 
+	# A controller runs no Minion worker, so the key re-seal jobs a rotation
+	# queues would never run there. It keeps one resident loop instead: it reads
+	# the rotation_pending marker, sweeps the database, walks the sealed files and
+	# pushes the new key. It is a real child like the other resident loops.
+	if ($device eq 'controller') {
+		&subs::subprocessor(\&jobs::job_rotation_reseal, { name => 'rotation reseal', fork => 1 });
+	}
+
 	# The evaluation schedules live in this machine's queue, but the cadence that
 	# asks for them is a shared setting. Re-read the wishes every few minutes so a
 	# machine that stays up learns of a cadence changed on a peer, and so every

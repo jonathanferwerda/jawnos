@@ -43,6 +43,9 @@ our $database;
 our $device;
 our $gb;
 our %m;
+# Note.pm's three-second security snapshot; rotation_sweep drops it so the
+# 'oldkey' row it just wrote is in the candidate list.
+our $note_security_memo;
 
 # --- rotation -----------------------------------------------------------------
 # Replace the house key with a fresh random one. Everything the database seals is
@@ -67,13 +70,18 @@ our %m;
 # encrypter sealed under the empty passphrase are upgraded too - that key is
 # public knowledge, so leaving them is leaving them readable to anyone holding a
 # copy of the database.
+# Unwrap a stored value's outer layer under exactly one secret. A value this
+# build seals starts with JS1 (AES-GCM); a value from an older build is
+# Crypt::Simple. decrypter_strict opens either under $secret and refuses the
+# empty-key fallback, so a caller can still tell "sealed under this key" from
+# "sealed under the public empty key" with a second call. This used to import
+# Crypt::Simple only, which returned undef for every JS1 blob - so the rotation
+# sweep, key_push_envelope and the /manager/key_push receiver could not unwrap
+# anything this build had sealed.
 sub crypt_simple_unwrap {
 	my ($secret, $v) = @_;
-	local *encrypt;
-	local *decrypt;
-	Crypt::Simple->import(passphrase => $secret);
-	my $plain = eval { decrypt($v) };
-	return $plain;
+	return undef unless defined $v && length $v;
+	return &decrypter_strict($secret, $v);
 }
 
 sub rotation_reseal_value {
@@ -131,50 +139,53 @@ sub rotate_house_key {
 	my ($db,$database) = &database_grabber();
 	return { ok => 0, error => 'no database' } unless $db;
 	my $now = &rightNow();
-	my $counts = { settings => 0, security => 0, links => 0 };
+	# A controller runs no Minion worker, so the jobs this rotation queues would
+	# never run there. Its resident rotation reseal loop reads the marker below:
+	# the marker carries the push, and it stays until that loop has walked the
+	# files too. On every other device the queue takes the files and the push, and
+	# the tagged file job clears the marker when its last slice finishes.
+	my $controller = (defined $device && $device eq 'controller') ? 1 : 0;
 
-	# The key material moves first, and remote_duty with it: every worker
+	# The old key is wrapped under the new one before anything moves, so a kill
+	# in the window between the vault flip and the sweep leaves every
+	# pre-rotation value reachable from the new key instead of orphaning the
+	# ones sealed under the old one.
+	&db_insert('security', { level => 'oldkey', credential => $wrapped, database => $database, timestamp => $now, server_time => $now });
+	# The key material moves next, and remote_duty with it: every worker
 	# re-resolves on its next settings write, so a write during the sweep below
-	# seals under the new key instead of landing in the old one. The old key is
-	# wrapped under the new one before anything is swept, so even a sweep cut
-	# short leaves every pre-rotation value one way or another reachable.
+	# seals under the new key instead of landing in the old one.
 	&vault_seed($Knew, 1);
 	&db_query('update security set credential = ? where level = 1', $canary);
-	&db_insert('security', { level => 'oldkey', credential => $wrapped, database => $database, timestamp => $now, server_time => $now });
 	$gb::suds = $Knew;
 	&setting_setter({ app => '__president', setting => 'remote_duty', value => $now });
 
-	# settings: every value that proves its seal is re-sealed (see
-	# rotation_reseal_value); a handful of API keys and blobs usually pass, but
-	# the sweep must find them all
-	my $settings = &db_select('settings', ['rowid','setting','value'], {})->hashes;
-	foreach my $row ( @{$settings} ) {
-		my $re = &rotation_reseal_value($row->{'value'}, $K, $Knew);
-		next unless defined $re;
-		&db_update('settings', { value => $re }, { rowid => $row->{'rowid'} });
-		$counts->{settings}++;
+	# The sweep below re-seals every stored value; a kill in the middle leaves
+	# some under the old key. The marker names the rotation's start so a worker
+	# starting later can finish the sweep from the queue
+	# (rotation_resume_check), and on a controller it also says whether the push
+	# is that loop's to do. A prior marker is replaced, never duplicated.
+	my $marker = encode_json({ before => $now, push => $controller ? 1 : 0 });
+	my $pending = &db_select('settings', ['rowid'], { app => '__president', setting => 'rotation_pending', device => 'all' });
+	my $pending_row = $pending ? $pending->hashes->[0] : undef;
+	if ($pending_row) {
+		&db_update('settings', { value => $marker, timestamp => $now, server_time => $now }, { rowid => $pending_row->{'rowid'} });
 	}
-
-	# security: apart from the canary and the door, every credential that
-	# proves its seal is re-sealed; the history keeps each layer one decrypt
-	# away from the live key. Padlock and door hold no key material.
-	my $secs = &db_select('security', ['rowid','level','credential'], {})->hashes;
-	foreach my $row ( @{$secs} ) {
-		next if $row->{'level'} eq 'padlock' || $row->{'level'} eq 'door' || $row->{'level'} eq '1';
-		my $re = &rotation_reseal_value($row->{'credential'}, $K, $Knew);
-		next unless defined $re;
-		&db_update('security', { credential => $re }, { rowid => $row->{'rowid'} });
-		$counts->{security}++;
+	else {
+		&db_insert('settings', { app => '__president', setting => 'rotation_pending', device => 'all', value => $marker, timestamp => $now, server_time => $now });
 	}
-
-	# neighbour-link credentials (the mesh's stored secrets)
-	my $links = &db_select('neighbour_link', ['rowid','credential'], {})->hashes;
-	foreach my $row ( @{$links} ) {
-		my $re = &rotation_reseal_value($row->{'credential'}, $K, $Knew);
-		next unless defined $re;
-		&db_update('neighbour_link', { credential => $re }, { rowid => $row->{'rowid'} });
-		$counts->{links}++;
-	}
+	my $counts = &rotation_sweep($Knew, $now, {});
+	# The marker outlives the database sweep on every device: the file walk and
+	# the push are still ahead. Name the phase and keep the sweep's totals in the
+	# marker and the progress row, so a screen can follow the work and the file
+	# job can merge those totals into the last record. The job that finishes the
+	# walk clears the marker; this function never does.
+	my $counts_hash = {
+		settings => $counts->{'settings'} || 0,
+		security => $counts->{'security'} || 0,
+		links => $counts->{'links'} || 0,
+	};
+	&rotation_marker_update({ phase => 'files', counts => $counts_hash });
+	&rotation_progress_write({ phase => 'files', resealed => 0, files => 0, %{$counts_hash} });
 
 	# the recovery code sealed the old key; it is set aside with the note to
 	# write down a new one
@@ -188,6 +199,426 @@ sub rotate_house_key {
 	# one that still names it. Paper shares are not here to clear.
 	&house_key_share_clear();
 	return { ok => 1, at => $now, key_id => &suds_id($Knew), old_key_id => &suds_id($K), settings => $counts->{settings}, security => $counts->{security}, links => $counts->{links} };
+}
+
+# The re-seal half of a rotation, split out so a rotation cut short can finish
+# from the queue. A value may still be sealed under the key just retired (the
+# 'oldkey' security row, written before the vault moved) or under the empty
+# passphrase of an older build, so every value is tried against each candidate
+# note_legacy_candidates can prove; the first that unwraps exactly wins.
+# Running it again is safe: a value already under $Knew simply re-seals under
+# $Knew.
+sub rotation_sweep {
+	my ($Knew, $before, $opts) = @_;
+	my $counts = { settings => 0, security => 0, links => 0 };
+	return $counts unless defined $Knew && length $Knew;
+	# note_security_rows memoises a three-second snapshot; drop it so the
+	# 'oldkey' row written just before this sweep is in the candidate list.
+	$subs::note_security_memo = undef;
+	my $candidates = &note_legacy_candidates($Knew);
+	$candidates = [] unless ref $candidates eq 'ARRAY';
+	push @{$candidates}, $Knew unless grep { defined $_ && $_ eq $Knew } @{$candidates};
+	my $reseal = sub {
+		my ($v) = @_;
+		return unless defined $v && length $v;
+		foreach my $cand ( @{$candidates} ) {
+			next unless defined $cand && length $cand;
+			my $re = &rotation_reseal_value($v, $cand, $Knew);
+			return $re if defined $re;
+		}
+		return;
+	};
+
+	# Write one re-sealed value, but only if the row still holds what was read.
+	# The sweep can run as a background job while the house is live; an
+	# unconditional update would overwrite a value another worker wrote between
+	# the read and the write. On a lost race, re-read and re-seal the new bytes
+	# (which may already be under the new key - re-sealing them is harmless and
+	# idempotent).
+	my $write = sub {
+		my ($table, $id, $value_col, $value) = @_;
+		for my $attempt (1 .. 3) {
+			return 0 unless defined $value && length $value;
+			my $re = $reseal->($value);
+			return 0 unless defined $re;
+			my $res = &db_update($table, { $value_col => $re }, { rowid => $id, $value_col => $value });
+			return 1 if $res && $res->rows;
+			my $fresh = &db_select($table, ['rowid', $value_col], { rowid => $id })->hashes->[0];
+			return 0 unless $fresh;
+			$value = $fresh->{$value_col};
+		}
+		return 0;
+	};
+
+	# settings: every value that proves its seal is re-sealed (see
+	# rotation_reseal_value); a handful of API keys and blobs usually pass, but
+	# the sweep must find them all
+	my $settings = &db_select('settings', ['rowid','setting','value'], {})->hashes;
+	foreach my $row ( @{$settings} ) {
+		$counts->{settings}++ if $write->('settings', $row->{'rowid'}, 'value', $row->{'value'});
+	}
+
+	# security: apart from the canary and the door, every credential that
+	# proves its seal is re-sealed; the history keeps each layer one decrypt
+	# away from the live key. Padlock and door hold no key material.
+	my $secs = &db_select('security', ['rowid','level','credential'], {})->hashes;
+	foreach my $row ( @{$secs} ) {
+		next if $row->{'level'} eq 'padlock' || $row->{'level'} eq 'door' || $row->{'level'} eq '1';
+		$counts->{security}++ if $write->('security', $row->{'rowid'}, 'credential', $row->{'credential'});
+	}
+
+	# neighbour-link credentials (the mesh's stored secrets)
+	my $links = &db_select('neighbour_link', ['rowid','credential'], {})->hashes;
+	foreach my $row ( @{$links} ) {
+		$counts->{links}++ if $write->('neighbour_link', $row->{'rowid'}, 'credential', $row->{'credential'});
+	}
+	return $counts;
+}
+
+# The queue's half of rotation_resume_check: finish the sweep a killed rotation
+# left behind, then put the file walk on the queue. The marker outlives both; the
+# tagged file job clears it when its last slice finishes. Running this with no
+# marker is a harmless second sweep.
+sub rotation_sweep_job {
+	my ($job, $data) = @_;
+	my $Knew = &suds_grabber();
+	unless ($Knew) { $job->fail('there is no key on this machine'); return }
+	my $before = (ref $data eq 'HASH' && defined $data->{'before'}) ? $data->{'before'} : 0;
+	my $keep_marker = (ref $data eq 'HASH' && $data->{'keep_marker'}) ? 1 : 0;
+	my $counts = &rotation_sweep($Knew, $before, {});
+	if ($keep_marker) {
+		# The controller's resident loop drives the file walk and the push, and
+		# finalizes after both. It wants only the sweep's result.
+		$job->finish($counts);
+		return;
+	}
+	# The queue's one-shot finishes the database half; the files and the push are
+	# still ahead. Name the phase, carry the totals into the marker and the
+	# progress row, and hand the file walk to the queue. The marker stays until
+	# that job's last slice finishes.
+	my $counts_hash = {
+		settings => $counts->{'settings'} || 0,
+		security => $counts->{'security'} || 0,
+		links => $counts->{'links'} || 0,
+	};
+	&rotation_marker_update({ before => $before, phase => 'files', counts => $counts_hash });
+	&rotation_progress_write({ phase => 'files', resealed => 0, files => 0, %{$counts_hash} });
+	&rotation_files_job_ensure($before);
+	$job->finish($counts);
+}
+
+# A killed rotation leaves its marker behind. Look at the phase before putting
+# work back on the queue: a marker already walking files must not be swept again,
+# and a marker already pushing must not start a second sweep.
+sub rotation_resume_check {
+	my $marker = &rotation_marker_read();
+	return 0 unless $marker;
+	my $before = defined $marker->{'before'} ? $marker->{'before'} : 0;
+	my $phase = defined $marker->{'phase'} ? $marker->{'phase'} : '';
+	if ($phase eq 'files') {
+		my $id = &rotation_files_job_ensure($before);
+		return $id ? 1 : 0;
+	}
+	return 0 if $phase eq 'pushing';
+	my $id = eval { &minion_grabber()->enqueue('key_reseal' => [ { before => $before, rotation => 1 } ] => { retries => 2 }) };
+	&rotation_marker_update({ key_job => $id }) if $id;
+	return $id ? 1 : 0;
+}
+
+# The pending marker as a hash, or undef when there is none (or it is not the
+# JSON this build writes). One read, one decode: callers share it rather than
+# draining the row twice.
+sub rotation_marker_read {
+	my $rows = &db_select('settings', ['value'], { app => '__president', setting => 'rotation_pending', device => 'all' });
+	my $r = ($rows && $rows->hashes) || [];
+	return undef unless $r->[0] && defined $r->[0]{'value'} && length $r->[0]{'value'};
+	my $marker = eval { decode_json($r->[0]{'value'}) };
+	return ref $marker eq 'HASH' ? $marker : undef;
+}
+
+# Merge fields into the pending marker in place. This is how the phase, the
+# sweep's totals and a job id reach the screens. It never creates a marker: a
+# rotation that has already finished (its file job cleared the marker) must not
+# be resurrected by a late job-id write.
+sub rotation_marker_update {
+	my ($fields) = @_;
+	return unless ref $fields eq 'HASH';
+	my $now = &rightNow();
+	my $rows = &db_select('settings', ['rowid','value'], { app => '__president', setting => 'rotation_pending', device => 'all' });
+	my $r = ($rows && $rows->hashes) || [];
+	my $row = $r->[0];
+	return undef unless $row;
+	my $marker = {};
+	if (defined $row->{'value'} && length $row->{'value'}) {
+		my $got = eval { decode_json($row->{'value'}) };
+		$marker = $got if ref $got eq 'HASH';
+	}
+	$marker->{$_} = $fields->{$_} for keys %{$fields};
+	my $value = encode_json($marker);
+	&db_update('settings', { value => $value, timestamp => $now, server_time => $now }, { rowid => $row->{'rowid'} });
+	return $marker;
+}
+
+# The database half of a rotation's counts. The marker is the source while it
+# exists: a file job can start before the database sweep has written its totals
+# (the pull path), and an all-zero progress row must not be mistaken for the
+# answer. Only when the marker is already gone does the progress row serve as
+# the last resort.
+sub rotation_counts_read {
+	my $marker = &rotation_marker_read();
+	if ($marker) {
+		my %counts;
+		if (ref $marker->{'counts'} eq 'HASH') {
+			$counts{$_} = $marker->{'counts'}{$_} for grep { defined $marker->{'counts'}{$_} } qw(settings security links);
+		}
+		return \%counts;
+	}
+	my %counts;
+	my $prow = &db_select('settings', ['value'], { app => '__president', setting => 'rotation_progress', device => 'all' });
+	my $p = ($prow && $prow->hashes) || [];
+	if ($p->[0] && defined $p->[0]{'value'}) {
+		my $d = eval { decode_json($p->[0]{'value'}) };
+		$counts{$_} = $d->{$_} for grep { ref $d eq 'HASH' && defined $d->{$_} } qw(settings security links);
+	}
+	return \%counts;
+}
+
+# Make sure one tagged folder walk is on the queue and name it in the marker.
+# A job already active or waiting is reused; a finished walk is replaced. The
+# controller loop does not call this (it drives the job itself).
+sub rotation_files_job_ensure {
+	my ($before) = @_;
+	$before = 0 unless defined $before;
+	my $minion = eval { &minion_grabber() };
+	my $marker = &rotation_marker_read() || {};
+	my $files_id = (defined $marker->{'files_job'} && length $marker->{'files_job'}) ? $marker->{'files_job'} : undef;
+	if ($minion && defined $files_id) {
+		my $job = eval { $minion->job($files_id) };
+		if ($job) {
+			my $state = eval { ($job->info || {})->{'state'} } // '';
+			return $files_id if $state =~ /^(?:active|inactive)$/;
+		}
+	}
+	if ($minion) {
+		my $jobs = eval { $minion->backend->list_jobs(0, 100, { tasks => [ 'folders_reseal' ], states => [ 'active', 'inactive' ] })->{'jobs'} } || [];
+		foreach my $job ( @{$jobs} ) {
+			next unless ref $job eq 'HASH' && defined $job->{'id'} && length $job->{'id'};
+			&rotation_marker_update({ phase => 'files', files_job => $job->{'id'} });
+			return $job->{'id'};
+		}
+	}
+	my $id = eval { &minion_grabber()->enqueue('folders_reseal' => [ { before => $before, budget => 600, rotation => 1 } ] => { attempts => 2 }) };
+	&rotation_marker_update({ phase => 'files', files_job => $id }) if $id;
+	return $id;
+}
+
+# The one row a screen reads while a rotation runs: the phase, the file walk's
+# cursor and the counts so far. Updated in place, so the marker and the last
+# row stay the only two pieces of rotation state a restart has to reconcile.
+sub rotation_progress_write {
+	my ($fields) = @_;
+	return unless ref $fields eq 'HASH';
+	my $now = &rightNow();
+	my $rows = &db_select('settings', ['rowid','value'], { app => '__president', setting => 'rotation_progress', device => 'all' });
+	my $r = ($rows && $rows->hashes) || [];
+	my $row = $r->[0];
+	my $prev = {};
+	if ($row && defined $row->{'value'} && length $row->{'value'}) {
+		my $got = eval { decode_json($row->{'value'}) };
+		$prev = $got if ref $got eq 'HASH';
+	}
+	# A caller may name only the field it changed (the push says 'pushing'); the
+	# sweep's totals and the file count then survive from the row before it.
+	my $pick = sub {
+		my ($key, $default) = @_;
+		return $fields->{$key} if defined $fields->{$key};
+		return $prev->{$key} if defined $prev->{$key};
+		return $default;
+	};
+	my $value = encode_json({
+		phase => $pick->('phase', 'unknown'),
+		cursor => $pick->('cursor', ''),
+		resealed => $pick->('resealed', 0),
+		files => $pick->('files', 0),
+		settings => $pick->('settings', 0),
+		security => $pick->('security', 0),
+		links => $pick->('links', 0),
+		at => $fields->{'at'} || $now,
+	});
+	if ($row) {
+		&db_update('settings', { value => $value, timestamp => $now, server_time => $now }, { rowid => $row->{'rowid'} });
+	}
+	else {
+		&db_insert('settings', { app => '__president', setting => 'rotation_progress', device => 'all', value => $value, timestamp => $now, server_time => $now });
+	}
+	return $value;
+}
+
+# The record a screen shows under "last completed". Writing it also retires the
+# progress row: a finished rotation leaves nothing to poll.
+sub rotation_last_write {
+	my ($fields) = @_;
+	$fields = {} unless ref $fields eq 'HASH';
+	my $now = &rightNow();
+	my $value = encode_json({
+		at => $fields->{'at'} || $now,
+		settings => $fields->{'settings'} || 0,
+		security => $fields->{'security'} || 0,
+		links => $fields->{'links'} || 0,
+		files => $fields->{'files'} || 0,
+	});
+	my $rows = &db_select('settings', ['rowid'], { app => '__president', setting => 'rotation_last', device => 'all' });
+	my $row = $rows ? $rows->hashes->[0] : undef;
+	if ($row) {
+		&db_update('settings', { value => $value, timestamp => $now, server_time => $now }, { rowid => $row->{'rowid'} });
+	}
+	else {
+		&db_insert('settings', { app => '__president', setting => 'rotation_last', device => 'all', value => $value, timestamp => $now, server_time => $now });
+	}
+	&db_delete('settings', { app => '__president', setting => 'rotation_progress', device => 'all' });
+	return $value;
+}
+
+# The rotation as a screen reads it: one cheap pass over the marker, the
+# controller's progress row and the queue's own notes. It never walks files.
+# A marker written by an older build carries no job ids and no push flag; both
+# are optional here, so it still answers.
+sub rotation_status {
+	my $controller = (defined $device && length $device) ? ($device eq 'controller' ? 1 : 0)
+		: ((eval { &device_setter() } // '') eq 'controller' ? 1 : 0);
+	my $status = {
+		pending => 0, before => undef, push => 0, phase => 'unknown',
+		controller => $controller ? 1 : 0,
+		key_reseal => undef, folders_reseal => undef,
+		progress => undef, counts => {}, last => undef,
+	};
+	my ($key_id, $files_id);
+	my $marker_doc;
+	my $rows = &db_select('settings', ['value'], { app => '__president', setting => 'rotation_pending', device => 'all' });
+	my $row = $rows ? $rows->hashes->[0] : undef;
+	if ($row && defined $row->{'value'} && length $row->{'value'}) {
+		$status->{'pending'} = 1;
+		my $marker = eval { decode_json($row->{'value'}) };
+		if (ref $marker eq 'HASH') {
+			$marker_doc = $marker;
+			$status->{'before'} = $marker->{'before'} if defined $marker->{'before'};
+			$status->{'push'} = $marker->{'push'} ? 1 : 0;
+			$key_id = $marker->{'key_job'} if defined $marker->{'key_job'} && length $marker->{'key_job'};
+			$files_id = $marker->{'files_job'} if defined $marker->{'files_job'} && length $marker->{'files_job'};
+			my $named = defined $marker->{'phase'} ? $marker->{'phase'} : '';
+			$status->{'phase'} = $named =~ /^(?:queued|sweeping|files|pushing|done|unknown)$/ ? $named : 'queued';
+		}
+	}
+	# the controller's own progress row
+	my $prow = &db_select('settings', ['value'], { app => '__president', setting => 'rotation_progress', device => 'all' });
+	my $ph = ($prow && $prow->hashes) || [];
+	my $progress = ($ph->[0] && defined $ph->[0]{'value'}) ? eval { decode_json($ph->[0]{'value'}) } : undef;
+	$progress = undef unless ref $progress eq 'HASH';
+
+	# the queue's jobs, by the ids the marker carries or, for an older marker,
+	# by task name
+	my $minion = eval { &minion_grabber() };
+	my $job_state = sub {
+		my ($id) = @_;
+		return undef unless $minion && defined $id && length $id;
+		my $job = eval { $minion->job($id) };
+		return undef unless $job;
+		my $info = eval { $job->info } || {};
+		my $notes = ref $info->{'notes'} eq 'HASH' ? $info->{'notes'} : {};
+		return {
+			id => "$id",
+			state => $info->{'state'},
+			progress => $notes->{'progress'},
+			cursor => $notes->{'cursor'},
+			result => ref $info->{'result'} eq 'HASH' ? $info->{'result'} : {},
+		};
+	};
+	$status->{'key_reseal'} = $job_state->($key_id) if $key_id;
+	$status->{'folders_reseal'} = $job_state->($files_id) if $files_id;
+	if ($status->{'pending'} && !$key_id && !$files_id && $minion) {
+		my $list = eval { $minion->backend->list_jobs(0, 50, { tasks => [ 'key_reseal', 'folders_reseal', 'key_push' ] })->{'jobs'} } || [];
+		foreach my $job ( @{$list} ) {
+			next unless ref $job eq 'HASH';
+			my $notes = ref $job->{'notes'} eq 'HASH' ? $job->{'notes'} : {};
+			my $entry = {
+				id => $job->{'id'},
+				state => $job->{'state'},
+				progress => $notes->{'progress'},
+				cursor => $notes->{'cursor'},
+				result => ref $job->{'result'} eq 'HASH' ? $job->{'result'} : {},
+			};
+			my $task = $job->{'task'} || '';
+			if ($task eq 'key_reseal' && !$status->{'key_reseal'}) { $status->{'key_reseal'} = $entry; }
+			elsif ($task eq 'folders_reseal' && !$status->{'folders_reseal'}) { $status->{'folders_reseal'} = $entry; }
+		}
+	}
+
+	# counts: the database sweep's totals and how far the file walk has got
+	my $counts = {};
+	if (ref $status->{'key_reseal'} eq 'HASH' && ref $status->{'key_reseal'}{'result'} eq 'HASH') {
+		my $r = $status->{'key_reseal'}{'result'};
+		$counts->{$_} = $r->{$_} for grep { defined $r->{$_} } qw(settings security links);
+	}
+	if (ref $status->{'folders_reseal'} eq 'HASH' && ref $status->{'folders_reseal'}{'result'} eq 'HASH') {
+		my $r = $status->{'folders_reseal'}{'result'};
+		$counts->{$_} = $r->{$_} for grep { defined $r->{$_} } qw(resealed current unopened files);
+	}
+	if ($progress) {
+		for my $k (qw(resealed files settings security links)) {
+			$counts->{$k} = $progress->{$k} if !defined $counts->{$k} && defined $progress->{$k};
+		}
+	}
+	if ($marker_doc && ref $marker_doc->{'counts'} eq 'HASH') {
+		for my $k (qw(settings security links)) {
+			$counts->{$k} = $marker_doc->{'counts'}{$k} if !defined $counts->{$k} && defined $marker_doc->{'counts'}{$k};
+		}
+	}
+	$status->{'counts'} = $counts;
+
+	# phase: the progress row speaks for a controller; the queue's task states
+	# for everyone else. A marker with no visible work is simply queued.
+	if ($status->{'pending'}) {
+		if ($progress && defined $progress->{'phase'} && length $progress->{'phase'}) {
+			$status->{'phase'} = $progress->{'phase'};
+		}
+		elsif (ref $status->{'key_reseal'} eq 'HASH' && ($status->{'key_reseal'}{'state'} // '') =~ /^(?:active|inactive)$/) {
+			$status->{'phase'} = 'sweeping';
+		}
+		elsif (ref $status->{'folders_reseal'} eq 'HASH' && ($status->{'folders_reseal'}{'state'} // '') =~ /^(?:active|inactive)$/) {
+			$status->{'phase'} = 'files';
+		}
+		elsif ($status->{'push'}) {
+			$status->{'phase'} = 'pushing';
+		}
+	}
+
+	# the sentence the screen shows
+	if (ref $status->{'folders_reseal'} eq 'HASH' && defined $status->{'folders_reseal'}{'progress'} && length $status->{'folders_reseal'}{'progress'}) {
+		$status->{'progress'} = $status->{'folders_reseal'}{'progress'};
+	}
+	elsif ($progress && ($progress->{'phase'} // '') eq 'files') {
+		$status->{'progress'} = 're-sealing ' . ($progress->{'resealed'} || 0) . ' of ' . ($progress->{'files'} || 0) . ' files';
+	}
+	elsif (ref $status->{'key_reseal'} eq 'HASH' && defined $status->{'key_reseal'}{'progress'} && length $status->{'key_reseal'}{'progress'}) {
+		$status->{'progress'} = $status->{'key_reseal'}{'progress'};
+	}
+	elsif ($progress && ($progress->{'phase'} // '') eq 'sweeping') {
+		$status->{'progress'} = 're-sealing the database';
+	}
+	elsif ($progress && ($progress->{'phase'} // '') eq 'pushing') {
+		$status->{'progress'} = 'handing the new key to the linked machines';
+	}
+
+	# the last completed rotation
+	my $lrow = &db_select('settings', ['value'], { app => '__president', setting => 'rotation_last', device => 'all' });
+	my $lh = ($lrow && $lrow->hashes) || [];
+	my $lvalue = $lh->[0] ? $lh->[0]{'value'} : undef;
+	if (defined $lvalue && length $lvalue) {
+		my $last = eval { decode_json($lvalue) };
+		$status->{'last'} = $last if ref $last eq 'HASH';
+	}
+	$status->{'phase'} = 'done' if !$status->{'pending'} && $status->{'last'};
+	return $status;
 }
 
 # --- legacy seals -------------------------------------------------------------

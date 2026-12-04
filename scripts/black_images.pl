@@ -62,7 +62,9 @@ sub open_plain {
 	my ($path, $stamp) = @_;
 	return undef unless length $path && -e $path;
 	if ($path !~ /\.enc$/i) { return $path; }
-	my $passwords = &subs::db_query('select * from security where level != ? and level != ? and timestamp <= ? order by timestamp DESC', 'padlock', 'door', $stamp);
+	# A pre-rotation file is under the retired key; its 'oldkey' row is stamped
+	# at the rotation, so keep it whatever the file timestamp.
+	my $passwords = &subs::db_query('select * from security where level != ? and level != ? and (level = ? or timestamp <= ?) order by timestamp DESC', 'padlock', 'door', 'oldkey', $stamp);
 	my @secrets;
 	push @secrets, $suds if defined $suds && length $suds;
 	foreach my $p ( @{ $passwords->hashes } ) {

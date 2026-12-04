@@ -1,5 +1,5 @@
 # tests-for: lib/JawnOS/Domain/House2.pm lib/JawnOS/Domain/Crypt.pm lib/JawnOS/Domain/Loader.pm
-# covers:    a live image whose vault was never seeded resolves its key from ~/UNLOCK-CODE.txt, judges it against the level-1 canary, and seeds the vault; a wrong code is refused and seeds nothing.
+# covers:    a live image whose vault was never seeded resolves its key from ~/UNLOCK-CODE.txt, judges it against the level-1 canary, and seeds the vault; a wrong code is refused and seeds nothing. A seal opens under exactly the key that made it; a rotation writes the oldkey row before the vault moves and re-seals a value under the new key; the queued key_reseal job and rotation_resume_check finish a rotation cut short; and an offline peer's catch-up pull records the prior key, marks the rotation pending and queues the re-seal.
 
 use strict;
 use warnings;
@@ -116,5 +116,96 @@ $gb::duty_time = undef;
 $gb::database_holder = {};
 is(subs::local_code_suds(), undef, 'no code file is left');
 is(subs::suds_grabber(), $code, 'the seeded vault still resolves the key');
+
+# --- the seal opens under exactly the key that made it ----------------------
+# A JS1 blob names its format; decrypter_strict opens it under one secret and
+# refuses the empty-key fallback. A value from the empty-passphrase era still
+# opens under the empty secret, but a real key must not accept it.
+subtest 'a stored value opens under exactly one secret' => sub {
+	require JawnOS::Domain::Sync;
+	require JawnOS::Domain::Crypt;
+
+	my $K    = 'rotation-seal-key-one';
+	my $Knew = 'rotation-seal-key-two';
+
+	my $v = subs::encrypter($K, 'payload');
+	like($v, qr/^JS1:/, 'encrypter writes a JS1 blob');
+	is(subs::crypt_simple_unwrap($K, $v), 'payload', 'the sealing key unwraps it');
+	is(subs::crypt_simple_unwrap($Knew, $v), undef, 'a different key does not');
+
+	my $empty = subs::encrypter('', 'payload');
+	is(subs::crypt_simple_unwrap('', $empty), 'payload',
+		'a value sealed under the empty secret opens with it');
+	is(subs::crypt_simple_unwrap($K, $empty), undef,
+		'but a real key refuses it instead of falling back');
+};
+
+# --- a rotation moves a value to the new key --------------------------------
+# The sweep's first step is one value from one house key to another; the result
+# is a fresh JS1 blob the new key opens.
+subtest 'a rotation re-seals a value under the new key' => sub {
+	require JawnOS::Domain::Sync;
+	require JawnOS::Domain::Crypt;
+
+	my $K    = 'rotation-seal-key-one';
+	my $Knew = 'rotation-seal-key-two';
+	my $v    = subs::encrypter($K, 'payload');
+
+	my $re = subs::rotation_reseal_value($v, $K, $Knew);
+	ok(defined $re, 'a rotation re-seals the value');
+	like($re // '', qr/^JS1:/, 'under the new key, as a JS1 blob');
+	is(subs::decrypter($Knew, $re), 'payload', 'and the new key opens it');
+};
+
+# --- a rotation writes the oldkey row before anything moves -----------------
+# A kill between the vault flip and the sweep must leave the old key reachable
+# from the new one, so the wrap lands first.
+sub slurp_source {
+	my ($rel) = @_;
+	open(my $fh, '<', "$root/$rel") or die "open $rel: $!";
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return defined $text ? $text : '';
+}
+
+sub sub_body {
+	my ($rel, $name) = @_;
+	my $text = slurp_source($rel);
+	return $1 if $text =~ /^sub\s+\Q$name\E[^\n]*\n(.*?)^\}/ms;
+	return '';
+}
+
+my $rotate    = sub_body('lib/JawnOS/Domain/Crypt.pm', 'rotate_house_key');
+my $oldkey_at = index($rotate, "level => 'oldkey'");
+my $seed_at   = index($rotate, 'vault_seed($Knew');
+my $canary_at = index($rotate, 'update security set credential');
+cmp_ok($oldkey_at, '>=', 0, 'the rotation writes an oldkey row');
+cmp_ok($seed_at, '>', $oldkey_at, 'before the vault moves to the new key');
+cmp_ok($canary_at, '>', $oldkey_at, 'and before the level-1 canary is rewritten');
+
+# --- the queue finishes a rotation cut short --------------------------------
+like(sub_body('lib/JawnOS/Domain/Key.pm', 'minion_task_list'),
+	qr/key_reseal\s*=>\s*\\&rotation_sweep_job/,
+	'the queue runs key_reseal through rotation_sweep_job');
+like(sub_body('lib/JawnOS/Domain/Crypt.pm', 'rotation_resume_check'),
+	qr/enqueue\(\s*'key_reseal'/,
+	'a pending marker enqueues the finishing sweep');
+
+# --- an offline peer's catch-up pull keeps the key it left -----------------
+# A machine that was offline during a rotation still holds the replaced key.
+# A named-peer probe returns before it touches the live house; a real pull
+# records the prior key, marks the rotation pending, then queues both re-seals.
+my $pull     = sub_body('lib/JawnOS/Domain/House2.pm', 'vault_pull_from_peer');
+my $probe_at = index($pull, 'return $suds if scalar keys %only;');
+my $pold_at  = index($pull, "level => 'oldkey'");
+my $pmark_at = index($pull, "setting => 'rotation_pending'");
+my $pkey_at  = index($pull, "enqueue('key_reseal'");
+my $pfold_at = index($pull, "enqueue('folders_reseal'");
+cmp_ok($probe_at, '>=', 0, 'a named-peer probe returns before writing anything');
+cmp_ok($probe_at, '<', $pold_at, 'the probe guard precedes the oldkey row');
+cmp_ok($pold_at, '<', $pmark_at, 'the oldkey row precedes the pending marker');
+cmp_ok($pmark_at, '<', $pkey_at, 'the marker precedes the key re-seal');
+cmp_ok($pkey_at, '<', $pfold_at, 'and the key re-seal precedes the folder re-seal');
 
 done_testing();

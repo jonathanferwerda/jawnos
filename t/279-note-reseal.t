@@ -18,6 +18,7 @@ use MIME::Base64;
 use Mojo::JSON ();
 use Mojo::Util qw(url_escape url_unescape);
 use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
 use JawnOSTest;
 
 subs::preload('note_reseal note_reseal_value note_decrypter note_decrypter_strict note_encrypter note_seal_container encrypter encrypter_legacy decrypter_strict shorthand_name note_legacy_candidates legacy_keys_mesh login_picture_secret');
@@ -206,7 +207,9 @@ my $old_appt = { rowid => 13, notes => $old_note, start_notes => undef, end_note
 		local *subs::suds_grabber = sub { return $K };
 		local *subs::db_query = sub {
 			my ($sql) = @_;
-			return FakeRows->new([{ level => 'oldkey', credential => $wrapped_late, ost => 9999999999999 }]) if $sql =~ /from security/;
+			# A plain credential row, not the rotation's 'oldkey' row (which the
+			# reader now always keeps), imported with a later ost.
+			return FakeRows->new([{ level => 1, credential => $wrapped_late, ost => 9999999999999 }]) if $sql =~ /from security/;
 			return FakeRows->new([{ rowid => 14, notes => $late_note, start_notes => undef, end_notes => '', file => undef, ost => 3000, server_time => 3002 }]) if $sql =~ /from appointments/;
 			return FakeRows->new([]);
 		};
@@ -228,6 +231,53 @@ my $old_appt = { rowid => 13, notes => $old_note, start_notes => undef, end_note
 		like($late_updates[0]->[1]->{'notes'}, qr/\AJS1:/, 'the stored value is JS1');
 		is(subs::note_decrypter_strict($K, $late_updates[0]->[1]->{'notes'}), $late_plain,
 			'and reads back to the original words');
+	}
+
+	# --- a pre-rotation note and file open through the retired key -------------
+	# A rotation writes the old key as an 'oldkey' row wrapped under the new key,
+	# stamped at the moment of the rotation. A note written before then carries an
+	# older timestamp, so a plain timestamp filter used to drop the row and orphan
+	# the note. The retired key must stay a candidate whatever the timestamp.
+	my $Knew = 'the-key-in-use-now';
+	my $Kold = 'the-key-before-the-rotation';
+	my $old_ts = 1000;
+	my $pre_rot_plain = 'a note written before the house key rotated';
+	my $pre_rot_note = subs::note_encrypter($Kold, $pre_rot_plain);
+	{
+		my $security_rows = [];
+		no warnings 'redefine';
+		local *subs::db_query = sub {
+			my ($sql) = @_;
+			return FakeRows->new($security_rows) if $sql =~ /from security/;
+			return FakeRows->new([]);
+		};
+		$subs::note_security_memo = undef;
+		is(subs::note_decrypter($Knew, $pre_rot_note, $old_ts), '',
+			'without the retired key a pre-rotation note does not open');
+		$security_rows = [ { level => 'oldkey', credential => subs::encrypter($Knew, $Kold), ost => 9999999999999, timestamp => 9999999999999 } ];
+		$subs::note_security_memo = undef;
+		is(subs::note_decrypter($Knew, $pre_rot_note, $old_ts), $pre_rot_plain,
+			'the retired key opens a pre-rotation note at its old timestamp');
+	}
+
+	# The same row makes a sealed file open: the current key alone cannot read a
+	# file sealed under the retired key, and the pair can.
+	{
+		my $png = "\x89PNG\r\n\x1a\n" . 'sealed picture bytes for the rotation test';
+		my $container = subs::note_seal_container($png, $Kold, 'aes-256-ctr');
+		my ($fh, $path) = tempfile(SUFFIX => '.enc', TMPDIR => 1);
+		binmode $fh;
+		print $fh $container;
+		close $fh;
+		my $inspect = sub { return substr($_[0], 0, 8) eq "\x89PNG\r\n\x1a\n" ? 'image/png' : undef };
+		%subs::sealed_file_memo = ();
+		ok(!subs::sealed_file_open($path, [$Knew], ['aes-256-ctr'], 0, $inspect),
+			'the current key alone cannot open a file sealed before the rotation');
+		%subs::sealed_file_memo = ();
+		my $opened = subs::sealed_file_open($path, [$Knew, $Kold], ['aes-256-ctr'], 0, $inspect);
+		ok($opened && defined $opened->{'data'} && $opened->{'data'} eq $png,
+			'and the retired key beside it opens it');
+		unlink $path;
 	}
 
 	# --- the pre-vault picture-plus-numerics login ------------------------------

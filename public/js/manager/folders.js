@@ -460,6 +460,7 @@ function foldersOpener(data) {
 			foldersTabsRender(inst);
 			foldersSidebarApply(scoped_root);
 			foldersObserveRoot(scoped_root);
+			if (typeof foldersRotationStart === 'function') { foldersRotationStart(scoped_root); }
 			if (typeof appointment_chron == 'function') { appointment_chron(); }
 			if (is_active) {
 				if (same_folder) { scoped_root.find('.folders_contents').scrollTop(previous_scroll); }

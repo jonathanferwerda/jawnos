@@ -157,6 +157,63 @@ function foldersRefreshAll() {
 }
 function foldersRefresh() { foldersRefreshAll(); }
 
+// ---- rotation progress ------------------------------------------------------
+// The same endpoint the Security app polls. It reads one settings row (and the
+// queue's notes) and walks nothing, so a Folders window asks every two seconds
+// only while a rotation runs, then stops.
+var folders_rotation_interval;
+
+function foldersRotationWords(s) {
+	var phase = (s && s.phase) || 'unknown';
+	var words = {
+		queued: 'Queued',
+		sweeping: 'Re-sealing the database',
+		files: 'Re-sealing the sealed files',
+		pushing: 'Handing the new key to linked machines',
+		unknown: 'Working'
+	};
+	return foldersArchiveT(words[phase] || 'Working');
+}
+
+function foldersRotationRender(s) {
+	var rows = $('.folders_rotation_status');
+	if (!rows.length) { return; }
+	if (!s || !s.ok) { rows.hide().text(''); return; }
+	var pending = !!s.pending;
+	var bits = [ foldersArchiveT('Rotation') + ': ' + (pending ? foldersRotationWords(s) : foldersArchiveT('idle')) ];
+	if (pending && s.progress) { bits.push(foldersArchiveT(s.progress)); }
+	if (s.last && s.last.at) { bits.push(foldersArchiveT('Last rotation') + ' ' + new Date(Number(s.last.at)).toLocaleString()); }
+	rows.text(bits.join(' · ')).show();
+}
+
+function foldersRotationStop() {
+	if (folders_rotation_interval) { clearInterval(folders_rotation_interval); folders_rotation_interval = undefined; }
+}
+
+function foldersRotationFetch() {
+	$.ajax({
+		url: '/manager/security/rotation_status',
+		type: 'GET',
+		dataType: 'json',
+		success: function(s) {
+			if (!$('.folders_rotation_status').length) { foldersRotationStop(); return; }
+			foldersRotationRender(s);
+			if (!s || !s.pending) { foldersRotationStop(); }
+		},
+		error: function() { foldersRotationStop(); }
+	});
+}
+
+function foldersRotationStart(root) {
+	var rows = (root && root.length ? root : $('.folders_app')).find('.folders_rotation_status');
+	if (!rows.length) { return; }
+	foldersRotationFetch();
+	if (folders_rotation_interval) { return; }
+	folders_rotation_interval = setInterval(foldersRotationFetch, 2000);
+}
+
+setTimeout(function () { if (typeof foldersRotationStart === 'function') { foldersRotationStart(); } }, 0);
+
 // A job's progress lives in the dialog box that started it: the box carries
 // the job's id and asks after it once a second until the job is finished or
 // failed, when the box keeps the last word and the folder is read again. The
