@@ -44,6 +44,7 @@ like($prompt, qr/cannot do it yet/s, 'the rules tell the Guide to say it cannot 
 like($prompt, qr/offer to have the Coding agent build it/s, 'and to offer the Coding agent');
 like($prompt, qr/Only after\n\s+they agree, use request_tool/s, 'and to use request_tool only after a yes');
 like($prompt, qr/never claim the ability exists/s, 'and never claim the ability exists');
+like($prompt, qr/ask for a\s+binding rather than a patch/i, 'the rules prefer a binding for a declared action');
 
 # ------------------------------------------------------------ the write map
 my $ctl = do { local $/; open my $fh, '<', 'lib/JawnOS/Controller/manager_help.pm' or die $!; <$fh> };
@@ -88,6 +89,31 @@ local *subs::agent_tool_create = sub {
 	like($out, qr/nothing has changed/i, 'and that nothing has changed');
 	unlike($out, qr/it is done|now works|has been added|is live/i,
 		'and never claims the ability exists');
+}
+
+# A declared app action is the smallest change: the Guide asks for a binding,
+# not a patch, and names the action's own do and its declared argument.
+{
+	@created = ();
+	my $out = Manager::guide_verb_execute(FakeGuideController->new, {
+		action => 'request_tool',
+		words  => 'turn up the volume to 25%',
+		app    => 'sound',
+		effect => 'set the volume to 25 percent',
+		params => { do => 'set_target', volume => '25' },
+		why    => 'they asked and I cannot',
+	});
+	is(scalar(@created), 1, 'a declared action is still one request');
+	my $req = $created[0] || {};
+	is($req->{'kind'}, 'binding', 'the Guide asks for a binding, not a patch');
+	my $spec = $req->{'spec'} || {};
+	is($spec->{'primitive'}, 'app', 'the binding names the app bridge');
+	is($spec->{'params'}{'app'}, 'sound', 'with the app');
+	is($spec->{'params'}{'do'}, 'set_target', 'and its declared do');
+	is($spec->{'args'}{'volume'}, '25', 'the declared argument rides in args');
+	ok(!exists $spec->{'args'}{'do'}, 'do is not repeated as an argument');
+	is($req->{'name'}, 'sound_set_target', 'the row is named for the action');
+	like($out, qr/nothing has changed/i, 'and nothing has changed yet');
 }
 
 {

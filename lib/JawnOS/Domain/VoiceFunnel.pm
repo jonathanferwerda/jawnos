@@ -128,6 +128,9 @@ sub voice_funnel_match($text) {
 		mail => 'email', emails => 'email', calendar => 'appointments',
 		visit => 'travel', visited => 'travel', trip => 'travel',
 		bike => 'bicycle', shop => 'market', shopping => 'market',
+		# "turn up the volume" names Sound's own subject without saying "sound";
+		# the topic's title is what the match scores highest.
+		volume => 'sound', louder => 'sound', quieter => 'sound',
 	);
 	foreach my $w (keys %$words) { $words->{ $synonym{$w} } = 1 if $synonym{$w}; }
 	my $flat = lc(defined $text ? $text : '');

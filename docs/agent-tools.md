@@ -234,6 +234,13 @@ directly with their own actor.
   `lib/JawnOS/Controller/manager_help.pm` and a rule in `help::actions_prompt`
   (`perl/help.pl`): when a request names an ability the Guide does not have, ask
   first, then use `request_tool` only after the person agrees.
+
+- `request_tool` prefers a binding. When `app` + `params.do` name an action in
+  `@gb::app_actions`, the resolver stores a binding (`primitive=app`,
+  `params={app,do}`, the remaining params as `args`) instead of a patch. A patch
+  is only requested when the Guide says `kind=patch` or no declared action
+  matches. A binding needs no build and no connected machine; a person still
+  approves and merges it.
 - `help::learned_tool_lines` (or the prompt builder) also lists
   `subs::agent_tool_active_bindings()` in the same shape as learned verbs, and
   `guide_verb_execute` executes an active binding through the same closed path

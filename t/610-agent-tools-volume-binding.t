@@ -259,4 +259,17 @@ sub fake_rows {
 	cmp_ok($scope->{'score'} // 0, '>=', 12, 'the match meets the funnel threshold');
 }
 
+	# The words that failed in the field: "volume" names Sound's own subject
+	# without saying "sound", so the synonym must carry them past the threshold.
+	for my $words (
+		'turn up the volume to 25%',
+		'can you adjust volume a little higher?',
+		'can you turn down the volume now?',
+	) {
+		my $scoped = subs::voice_funnel_scope($words);
+		ok($scoped->{'ok'}, "the funnel scopes \"$words\"");
+		is($scoped->{'app'}, 'sound', '... to Sound');
+		cmp_ok($scoped->{'score'} // 0, '>=', 12, '... at the threshold');
+	}
+
 done_testing();

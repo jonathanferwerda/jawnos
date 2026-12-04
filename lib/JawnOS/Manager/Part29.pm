@@ -561,17 +561,33 @@ sub guide_verb_execute($c, $action) {
 		}, {});
 		return $r->{'speech'} || 'I could not read the accounts.';
 	}
-	# Asking for an ability the Guide does not have is a proposal to the Coding
-	# agent, never a grant: the row is created as `proposed` and a person must
-	# approve it (binding) or merge it (patch) before it can run. The Guide can
-	# only create; it can never move the row or claim the ability works.
+	# Asking for an ability the Guide does not have is a proposal, never a grant:
+	# the row is created as `proposed` and a person must approve it (binding) or
+	# merge it (patch) before it can run. The Guide can only create; it can never
+	# move the row or claim the ability works.
+	#
+	# Prefer the smallest change. When the house already declares the action the
+	# person described, a binding ties their words to it as house data: no code,
+	# no build, and no machine that has to be online. A patch is only for what no
+	# declared action can do.
 	if ($name eq 'request_tool') {
-		my $kind = $action->{'params'} && ref $action->{'params'} eq 'HASH' && $action->{'params'}->{'kind'}
-			? $action->{'params'}->{'kind'}
-			: ($action->{'kind'} // '') =~ /\S/ ? $action->{'kind'} : 'patch';
+		my $params = ref $action->{'params'} eq 'HASH' ? { %{ $action->{'params'} } } : {};
+		my $app = $action->{'app'} // $params->{'app'} // '';
+		$app = '' if ref $app;
+		my $do = $params->{'do'} // $action->{'do'} // '';
+		$do = '' if ref $do;
+		my $kind = $action->{'kind'} // $params->{'kind'} // '';
+		$kind = '' if ref $kind;
+		my $declared = (length $app && length $do)
+			? eval { &help::app_action_find($app, $do) }
+			: undef;
+		$kind = 'binding' if $declared && $kind ne 'patch';
+		$kind = 'patch' unless length $kind;
 		my $name_for_row = $action->{'name'} // '';
 		unless ($name_for_row =~ /^[a-z][a-z0-9_]{1,40}$/) {
-			$name_for_row = lc($action->{'effect'} // $action->{'words'} // 'guide_tool');
+			$name_for_row = $declared
+				? lc($app . '_' . $do)
+				: lc($action->{'effect'} // $action->{'words'} // 'guide_tool');
 			$name_for_row =~ s/[^a-z0-9]+/_/g;
 			$name_for_row =~ s/^_+|_+$//g;
 			$name_for_row = substr($name_for_row, 0, 40);
@@ -580,15 +596,36 @@ sub guide_verb_execute($c, $action) {
 		}
 		my %req = ( requested_by => 'guide', kind => $kind, name => $name_for_row );
 		$req{'words'} = $action->{'words'} if defined $action->{'words'};
-		$req{'app'} = $action->{'app'} if defined $action->{'app'} && $action->{'app'} =~ /\S/;
+		$req{'app'} = $app if length $app;
 		$req{'desc'} = $action->{'desc'} // $action->{'effect'} if defined($action->{'desc'} // $action->{'effect'});
 		$req{'effect'} = $action->{'effect'} if defined $action->{'effect'};
 		$req{'why'} = $action->{'why'} if defined $action->{'why'};
-		$req{'spec'} = $action->{'spec'} if defined $action->{'spec'};
-		$req{'params'} = $action->{'params'} if ref $action->{'params'} eq 'HASH';
+		$req{'params'} = $params if keys %{$params};
+		if ($kind eq 'binding' && $declared) {
+			# The declared action's own parameters become the binding's literal
+			# params (app/do) and its model-fillable args; an undeclared name is
+			# refused by agent_tool_binding_validate rather than dropped here.
+			my %args = map { $_ => $params->{$_} }
+				grep { $_ ne 'app' && $_ ne 'do' && $_ ne 'kind' } keys %{$params};
+			my %spec = (
+				name => $name_for_row,
+				primitive => 'app',
+				params => { app => $app, do => $do },
+				(keys %args ? (args => \%args) : ()),
+			);
+			$spec{'words'} = $action->{'words'} if defined $action->{'words'} && length $action->{'words'};
+			$spec{'desc'} = $action->{'desc'} // $action->{'effect'} if defined($action->{'desc'} // $action->{'effect'});
+			$spec{'speech'} = $action->{'speech'} if defined $action->{'speech'} && length $action->{'speech'};
+			$req{'spec'} = \%spec;
+		}
+		elsif (defined $action->{'spec'}) {
+			$req{'spec'} = $action->{'spec'};
+		}
 		my $r = eval { &subs::agent_tool_create(\%req) };
 		return 'I could not file that request; nothing has changed.'
 			unless ref $r eq 'HASH' && $r->{'ok'};
+		return 'I filed that as a binding for you to approve; nothing has changed yet - it waits for your approval in Configure.'
+			if $kind eq 'binding';
 		return 'I asked the Coding agent to build that; nothing has changed yet - it will be tested and shown to you before anything does.';
 	}
 	my $is_binding = 0;
