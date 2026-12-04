@@ -1041,7 +1041,11 @@ sub actions_prompt {
 	# rest - a model told it could "find" when nothing can run a find simply did
 	# nothing at all. $with_page offers the page verb; it is given only on a turn
 	# that carries the attached window's form, so no other associate sees it.
-	my ($only, $with_page, $match_text) = @_;
+	# $with_bindings lists the approved bindings (and the LIVE ABILITIES block) even
+	# when $only narrows the tools: the voice now shares the local Guide's executor,
+	# so it can run a binding. The remote channel passes no flag and keeps its
+	# smaller list.
+	my ($only, $with_page, $match_text, $with_bindings) = @_;
 	# The Confirmation Requirement (the Confirm tick in the Guide's associate
 	# panel, stored as a setting so it is the same on every machine): off means
 	# a proposed appointment is saved as it is made, so promote and discard are
@@ -1051,7 +1055,7 @@ sub actions_prompt {
 	my $header = "You are the JawnOS Guide. You can explain things, and you can operate the screen\nfor the person. Reply with EXACTLY ONE JSON object and nothing else - no prose\naround it. Choose one action:\n\n";
 	# An approved binding is live house data; an earlier refusal in this thread
 	# is not evidence about the newest line. Put it ahead of the tool list.
-	$header .= &live_ability_lines() unless $only && ref $only eq 'HASH';
+	$header .= &live_ability_lines() unless $only && ref $only eq 'HASH' && !$with_bindings;
 	my $lines = '';
 	foreach my $t ( @gb::guide_tools ) {
 		next if $t->{'planned'};
@@ -1072,7 +1076,7 @@ sub actions_prompt {
 	}
 	# runtime verbs are added on every invocation: they are the person's own
 	# commands (and the Coding agent's), understood on every machine
-	$lines .= &learned_tool_lines($only ? 0 : 1);
+	$lines .= &learned_tool_lines(($only && ref $only eq 'HASH' && !$with_bindings) ? 0 : 1);
 	my $create_rule = $auto_save
 		? "- To make an appointment, use create - the Confirmation Requirement is off, so it is saved the moment it is made. Do not ask the person to confirm and do not call promote; say briefly that it is saved."
 		: "- To make an appointment, use create - it only stages a proposal. Tell the person what you staged and ask them to confirm; call promote only once they agree, and never say it is saved before promote returns. Use discard if they decline.";
@@ -1159,6 +1163,10 @@ $update_rule
   appointment, or the room holds more than one, ask which before you generate;
   with no "app" the media waits in the Camera pool to be filed. It is slow, so
   say what you are making rather than making several at once.
+- Before you say you cannot do something, use capabilities with the person's own
+  words. If it lists an action, run it with app (that app and its "do"); if it
+  lists a binding, call that binding by name. Never claim an ability is missing
+  until capabilities has been asked and comes back with nothing.
 - When the person asks for an ability none of the actions above can do, say plainly
   that you cannot do it yet and offer to have the Coding agent build it. Only after
   they agree, use request_tool with the words they used, the app, the effect, any

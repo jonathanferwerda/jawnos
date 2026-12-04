@@ -546,6 +546,7 @@ sub guide_promote_update;
 sub guide_promote_delete;
 sub guide_apply_schedule;
 sub _guide_fill;
+sub _guide_read_route;
 sub guide_verb_execute;
 sub app_action_execute;
 sub app_action_pending_peek;

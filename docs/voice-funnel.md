@@ -91,7 +91,7 @@ The router never executes anything. It only chooses the topic the final Guide tu
 - `voice_funnel_verbs(topic)` — seven common verbs plus only the app family's verbs;
 - `voice_funnel_identity_prompt()` — who “me” is.
 
-`voice_brain` passes that block to `help::actions_prompt($verbs, 0, $text)`. The prompt says the scoped list is the whole list, so a rule naming another action cannot lure the model into a verb the voice path has nowhere to run. The executor also refuses an action outside the scoped set.
+`voice_brain` passes that block to `help::actions_prompt($verbs, 0, $text, 1)`. The topic's `voice_funnel_verbs` is only a hint: the prompt also carries every `help::live_verb_names()` verb and every `help::binding_verb_names()` binding, and the executor refuses only an action outside that shared registry. A live verb or an approved binding therefore cannot be hidden by a topic that happens not to list it; the topic still decides which verbs are named first for its own question.
 
 ## Identity
 

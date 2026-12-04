@@ -13,6 +13,7 @@ our %SUB = (
 	'_app_action_pending_speaker'            => 'JawnOS/Manager/Part29.pm',
 	'_app_action_pending_reload'             => 'JawnOS/Manager/Part29.pm',
 	'_guide_fill'                            => 'JawnOS/Manager/Part29.pm',
+	'_guide_read_route'                      => 'JawnOS/Manager/Part29.pm',
 	'accounting_journal_report'              => 'JawnOS/Manager/Part19.pm',
 	'accounting_moves'                       => 'JawnOS/Manager/Part18.pm',
 	'accounting_open_payables'               => 'JawnOS/Manager/Part19.pm',

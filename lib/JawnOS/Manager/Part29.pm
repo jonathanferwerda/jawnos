@@ -468,14 +468,50 @@ sub _guide_fill {
 }
 
 # ---- runtime (learned) verbs: the executor --------------------------------
+# ---- one server-side read route ------------------------------------------
+# The local Guide's screen reads run as routes in the browser. A spoken turn has
+# no browser, so guide_verb_execute calls the same route here: one answer for the
+# screen and the voice. Only a JSON `{ ok, speech }` (or `{ ok:0, error }`) is
+# accepted; anything else leaves the caller to decide. It is read-only by
+# construction - the callers are the GET read verbs.
+sub _guide_read_route($c, $method, $path, $params) {
+	$params ||= {};
+	require JawnOS::Routes;
+	my $route = eval { JawnOS::Routes->lookup($method, $path) };
+	return undef unless $route;
+	my $handler = 'main::Manager::' . $route->{'action'};
+	return undef unless defined &{$handler};
+	my $code = do { no strict 'refs'; \&{$handler} };
+	require Mojo::Transaction::HTTP;
+	my $app_obj = eval { ($c && $c->app) || app() } or return undef;
+	my $tx = Mojo::Transaction::HTTP->new;
+	my $req = $tx->req;
+	$req->method(uc $method);
+	$req->url->path($path);
+	$req->url->query({ %{$params} });
+	my $cookie = eval { $c->req->headers->cookie } || '';
+	$req->headers->cookie($cookie) if length $cookie;
+	my $sub_c = $app_obj->build_controller($tx);
+	my $ran = eval { $code->($sub_c); 1 };
+	return undef unless $ran;
+	my $res = $sub_c->res;
+	my $data = eval { $res->json };
+	return undef unless ref $data eq 'HASH';
+	return ($data->{'speech'} // '') if $data->{'ok'} && length($data->{'speech'} // '');
+	return ($data->{'error'} // '') if length($data->{'error'} // '');
+	return ($data->{'speech'} // '') if length($data->{'speech'} // '');
+	return undef;
+}
+
 # Run one learned verb. Its row (help::learned_verbs) names a closed primitive
 # and the parameters; the model's own args may fill {placeholders} or override a
 # declared argument. It can never reach anything the primitive list does not name.
-sub guide_verb_execute($c, $action) {
+sub guide_verb_execute($c, $action, $opts = undef) {
 	my $name = $action->{'action'} // '';
+	$opts = {} unless ref $opts eq 'HASH';
 	# The app-action bridge is a built-in verb, not a learned one: it has its own
 	# closed registry and its own gate (see app_action_execute below).
-	return (app_action_execute($c, $action, {})->{'speech'} || 'That action did not run.')
+	return (app_action_execute($c, $action, $opts)->{'speech'} || 'That action did not run.')
 		if $name eq 'app';
 	# Closing a window is the twin of open_app: the browser's own close press,
 	# sent the same way, so the window's save, relock and encryption still run.
@@ -558,8 +594,129 @@ sub guide_verb_execute($c, $action) {
 		}
 		my $r = &app_action_execute($c, {
 			action => 'app', app => $app, do => $do, params => \%params,
-		}, {});
+		}, $opts);
 		return $r->{'speech'} || 'I could not read the accounts.';
+	}
+	# Discovering what the house can do is a read over the same registries the
+	# executor itself accepts: the declared app actions, the approved bindings and
+	# the learned verbs. It never runs or writes anything. The Guide asks this
+	# before telling a person an ability is missing, so a binding that is already
+	# live cannot be denied by a stale answer from an earlier turn.
+	if ($name eq 'capabilities') {
+		my $q = $action->{'query'} // $action->{'words'} // '';
+		$q = '' if ref $q;
+		my $want_app = &subs::unformat_name($action->{'app'} // '');
+		my $flat = lc $q;
+		$flat =~ s/[^\p{L}\p{N}]+/ /g;
+		$flat =~ s/^\s+|\s+$//g;
+		# Common words carry no meaning here; "turn down the volume" must be
+		# about volume, not every description that says "the".
+		my %stop = map { $_ => 1 } qw(
+			the a an and or of to for in on at by with my your our me i you it is
+			are was were be been do does did can could would should will shall may
+			might must have has had not no yes this that these those from as if then
+			than so but what which who whom how when where why all any some more most
+			very just about over under into out off again also only own same too
+		);
+		my @terms = grep { length($_) > 1 && !$stop{$_} } split /\s+/, $flat;
+		return 'Tell me what you want to do, or name an app, and I will look it up.'
+			unless @terms || length $want_app;
+		# A match is scored by how many of the person's words it carries, so the
+		# exact action ranks above one that merely shares a word.
+		my $score = sub {
+			my ($text) = @_;
+			$text = lc(defined $text ? $text : '');
+			return 0 unless length $text;
+			my $s = 0;
+			$s += 2 if length($want_app) && index($text, $want_app) >= 0;
+			foreach my $t (@terms) { $s++ if index($text, $t) >= 0; }
+			$s = 1 if !@terms && length($want_app);   # list the app's actions
+			return $s;
+		};
+		my (@hits, %seen);
+		my $add = sub {
+			my ($line, $say, $rank) = @_;
+			return if $seen{$line}++;
+			push @hits, { line => $line, say => $say, score => $rank };
+		};
+		foreach my $a ( @gb::app_actions ) {
+			my $app = $a->{'app'} // '';
+			my $do = $a->{'do'} // '';
+			next unless length $app && length $do;
+			next if length($want_app) && $app ne $want_app;
+			my @p = sort keys %{ $a->{'params'} || {} };
+			my $blob = join(' ', $app, $do, $a->{'desc'} // '', @p, $a->{'confirm'} // '');
+			my $rank = &$score($blob);
+			next unless $rank;
+			my $params = @p ? ' (' . join(', ', @p) . ')' : '';
+			$add->('  ' . $app . ' ' . $do . $params . ' - ' . ($a->{'desc'} // ''), $app . ' ' . $do, $rank);
+		}
+		foreach my $b ( @{ (eval { &subs::agent_tool_active_bindings() } || []) } ) {
+			next unless ref $b eq 'HASH';
+			my $bname = $b->{'name'} // '';
+			next unless $bname =~ /^[a-z][a-z0-9_]{1,40}$/;
+			my $bparams = ref $b->{'params'} eq 'HASH' ? $b->{'params'} : {};
+			my $bapp = $bparams->{'app'} // '';
+			next if length($want_app) && $bapp ne $want_app;
+			my $blob = join(' ', $bname, $b->{'desc'} // '', $b->{'words'} // '', $bapp, $bparams->{'do'} // '',
+				(ref $b->{'args'} eq 'HASH' ? keys %{ $b->{'args'} } : ()));
+			my $rank = &$score($blob);
+			next unless $rank;
+			my $words = $b->{'words'} // $b->{'desc'} // '';
+			$words =~ s/\s+/ /g;
+			$words =~ s/^\s+|\s+$//g;
+			$add->('  ' . $bname . (length $words ? ' - ' . substr($words, 0, 160) : ''), $bname, $rank);
+		}
+		foreach my $v ( @{ &help::learned_verbs() } ) {
+			next unless ref $v eq 'HASH';
+			my $vname = $v->{'name'} // '';
+			next unless $vname =~ /^[a-z][a-z0-9_]{1,40}$/;
+			my $vparams = ref $v->{'params'} eq 'HASH' ? $v->{'params'} : {};
+			next if length($want_app) && ($vparams->{'app'} // '') ne $want_app;
+			my $blob = join(' ', $vname, $v->{'desc'} // '', $v->{'primitive'} // '', $vparams->{'app'} // '',
+				(ref $v->{'args'} eq 'HASH' ? keys %{ $v->{'args'} } : ()));
+			my $rank = &$score($blob);
+			next unless $rank;
+			$add->('  ' . $vname . ' - ' . ($v->{'desc'} // 'a learned command'), $vname, $rank);
+		}
+		@hits = sort { $b->{'score'} <=> $a->{'score'} || $a->{'line'} cmp $b->{'line'} } @hits;
+		my @spoken = map { $_->{'say'} } grep { length($_->{'say'} // '') } @hits;
+		my $summary = @spoken
+			? ('I can do that: ' . join('; ', @spoken[0 .. ($#spoken > 7 ? 7 : $#spoken)]) . (@spoken > 8 ? '; and more' : '') . '.')
+			: 'I found no action for that. I can ask the Coding agent to build it.';
+		my @lines = map { $_->{'line'} } @hits;
+		@lines = @lines[0 .. 11] if @lines > 12;
+		return join("\n", @lines) . "\n\n" . $summary if @lines;
+		return $summary;
+	}
+	# The local Guide's screen reads (weather, history, person, place, media, note,
+	# task, travel, records, brief, and the appointment analytics) run as GET routes
+	# in the browser. A voice turn has no browser, so the same route answers here:
+	# one read path for the screen and the watch.
+	my %read_route = (
+		weather => { path => '/manager/help/weather',   keys => [qw(when where what)] },
+		history => { path => '/manager/help/history',   keys => [qw(query which kind)] },
+		person  => { path => '/manager/help/person',    keys => [qw(query field)] },
+		place   => { path => '/manager/help/whereabout', keys => [qw(mode period)] },
+		media   => { path => '/manager/help/media',     keys => [qw(mode query)] },
+		note    => { path => '/manager/help/note',      keys => [qw(query last period)] },
+		task    => { path => '/manager/help/task',      keys => [qw(mode app)] },
+		travel  => { path => '/manager/help/travel',    keys => [qw(mode when place)] },
+		records => { path => '/manager/help/records',   keys => [qw(kind app person place from to text aggregate sort limit)] },
+		brief   => { path => '/manager/help/brief',     keys => [] },
+		agenda  => { path => '/manager/help/agenda',    keys => [qw(period which)] },
+		recall  => { path => '/manager/help/recall',    keys => [qw(mode when period app person)] },
+	);
+	if ($read_route{$name}) {
+		my $spec = $read_route{$name};
+		my %params;
+		foreach my $k ( @{ $spec->{'keys'} } ) {
+			my $v = $action->{$k};
+			next unless defined $v && !ref $v && length $v;
+			$params{$k} = $v;
+		}
+		my $speech = &_guide_read_route($c, 'get', $spec->{'path'}, \%params);
+		return defined $speech && length $speech ? $speech : 'I could not read that.';
 	}
 	# Asking for an ability the Guide does not have is a proposal, never a grant:
 	# the row is created as `proposed` and a person must approve it (binding) or
@@ -736,7 +893,7 @@ sub guide_verb_execute($c, $action) {
 		my $r = &app_action_execute($c, {
 			action => 'app', app => $app, do => $do, params => \%ap,
 			(defined $action->{'confirmed'} ? (confirmed => $action->{'confirmed'}) : ()),
-		}, {});
+		}, $opts);
 		return $r if ref $r eq 'HASH'
 			&& (($r->{'confirm'} // 0) || defined $r->{'staged'});
 		return $r->{'speech'} || 'That action did not run.';

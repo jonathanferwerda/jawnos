@@ -50,18 +50,26 @@ The fast lane (`start`/`stop <app>`) never reaches here.
   (`evaluation_model_call_with_fallback`, else
   `evaluation_model_call_role`). Without a guide model it returns `undef` and the
   transcript stays a note.
-- **A closed action vocabulary** — `help::actions_prompt(\%voice_verbs)` over
-  the funnel's scoped set (the common core is
-  `say ask done find open_app close_app alias unalias`, with the app family's
-  verbs added).
-  The verbs are deliberately narrower than the Guide's full set: there is no
-  screen and no follow-up turn.
+- **One action registry** — `help::actions_prompt($verbs, 0, $text, 1)` over the
+  union of the funnel topic's hint set, `help::live_verb_names()` (every live Guide
+  verb) and `help::binding_verb_names()` (every approved binding). The topic's
+  `voice_funnel_verbs` is a prompt hint, never a ceiling: it cannot hide a live
+  verb or a binding. There is still no screen, so `page` leaves the turn when no
+  window is attached.
 - **Name resolution** — `subs::guide_resolve_action` rewrites a clear app name to
   its canonical key; a tie becomes a spoken `ask`, never a guess.
 - **Writes** — `create` stages a proposal through
   `Manager::guide_stage_appointment` (the `staged_appointments` table) and, when
   `guide_confirm` is `off`, promotes it in the same turn. It never calls
   `appointment_writer` directly.
+- **The Guide's executor** — after its own cases, `voice_brain` calls
+  `Manager::guide_verb_execute($c, $action, { voice => 1, ... })` for any live verb
+  or binding it does not special-case. A string is spoken; a hash carrying
+  `confirm`/`staged` was already held through `Manager::app_action_pending_store`,
+  so the wrist's next "yes" runs it exactly as a spoken app write is resumed.
+- **The server reads** — `weather`, `history`, `person`, `place`, `media`, `note`,
+  `task`, `travel`, `records` and `brief` call the same GET routes the browser uses
+  (`Manager::_guide_read_route`), so the screen and the watch answer one way.
 - **Speech** — `subs::watch_reply` when `chip_id` is present, otherwise
   `subs::say_it`. `measure`/`where_when`/`play_music`/`open_app` run through
   `Manager::remote_command_execute`, so they reach the open tabs over the socket.

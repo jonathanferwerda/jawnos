@@ -1,0 +1,225 @@
+# tests-for: perl/gb/03_engines_and_tools.pl lib/JawnOS/Manager/Part29.pm perl/help.pl lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/VoiceFunnel.pm
+# covers:    One capability registry for the local Guide, its associate and the
+#           voice. The read-only `capabilities` tool searches the declared app
+#           actions, the approved bindings and the learned verbs and answers with
+#           the matches; the prompt tells the Guide to ask it before refusing. The
+#           voice offers the same live registry plus every binding even when a
+#           topic's scoped set is smaller, and falls back to the Guide's executor
+#           for a live verb or binding it does not special-case (speaking a string,
+#           holding a confirm/staged hash for the next yes).
+
+use strict;
+use warnings;
+use utf8;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use JawnOSTest;
+use JSON::PP ();
+use Mojo::JSON qw(decode_json encode_json);
+
+binmode Test::More->builder->output,         ':encoding(UTF-8)';
+binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
+
+require JawnOS::Domain::Loader;
+
+my $root = JawnOSTest::root();
+require "$root/perl/gb.pl";
+require "$root/perl/help.pl";
+require 'JawnOS/Manager/Part29.pm';
+
+subs::preload($_) for qw(
+	unformat_name format_name setting_grabber setting_setter
+	agent_tool_active_bindings rightNow controller_builder
+	voice_brain ai_role_models ai_role_thinking_effective
+	evaluation_model_call_role json_from_model guide_resolve_action
+	voice_card_show voice_last_reply_store say_it watch_reply
+	voice_funnel_enabled voice_funnel_scope voice_funnel_fast voice_funnel_router
+);
+
+# ---------------------------------------------------------------- the registry
+my $live = help::live_verb_names();
+ok($live->{'capabilities'}, 'capabilities is a live Guide verb');
+ok($live->{'money'}, 'money is live');
+ok($live->{'weather'}, 'weather is live');
+ok($live->{'travel'}, 'travel is live');
+ok($live->{'request_tool'}, 'request_tool is live');
+
+# ---------------------------------------------------------------- the prompt
+{
+	local *subs::setting_grabber = sub { return '' };
+	local *subs::agent_tool_active_bindings = sub { return [] };
+	my $prompt = help::actions_prompt(undef, 0, '');
+	like($prompt, qr/"action":"capabilities"/, 'the prompt offers capabilities');
+	like($prompt, qr/Before you say you cannot do something, use capabilities/,
+		'the prompt says to ask capabilities before refusing');
+
+	my $binding = { name => 'volume_down', desc => 'lower the volume',
+		words => 'turn the volume down', params => { app => 'sound', do => 'set_target' },
+		args => { delta => '-10' } };
+	local *subs::agent_tool_active_bindings = sub { return [ $binding ] };
+	my $voice = help::actions_prompt({ say => 1, ask => 1 }, 0, '', 1);
+	like($voice, qr/"action":"volume_down"/, 'a scoped voice prompt lists an active binding');
+	like($voice, qr/LIVE ABILITIES/, 'and its live-abilities block');
+	my $remote = help::actions_prompt({ say => 1, ask => 1 }, 0, '');
+	unlike($remote, qr/"action":"volume_down"/, 'the remote channel keeps its smaller list');
+	unlike($remote, qr/LIVE ABILITIES/, 'and is not handed the bindings');
+}
+
+# ---------------------------------------------------------------- capabilities
+{
+	my $learned = encode_json([
+		{ name => 'flip_lights', primitive => 'toggle', desc => 'flip the house lights',
+		  params => { app => 'house' }, args => { state => 'on' } },
+	]);
+	my $binding = { name => 'volume_down', desc => 'lower the volume',
+		words => 'turn the volume down', params => { app => 'sound', do => 'set_target' },
+		args => { delta => '-10' } };
+	local *subs::setting_grabber = sub {
+		my ($s) = @_;
+		return $learned if ($s->{'setting'} // '') eq 'guide_verbs';
+		return '';
+	};
+	my $other = { name => 'market_milk', desc => 'add milk to the market list',
+		words => 'add milk to the shopping list', params => { app => 'market', do => 'add_item' } };
+	local *subs::agent_tool_active_bindings = sub { return [ $binding, $other ] };
+	local *subs::unformat_name = sub {
+		my $s = lc($_[0] // '');
+		$s =~ s/[^a-z0-9]+/_/g;
+		$s =~ s/^_+|_+$//g;
+		return $s;
+	};
+
+	my $c = bless {}, 'FakeCapController';
+	my $out = Manager::guide_verb_execute($c, { action => 'capabilities', query => 'turn down the volume' });
+	like($out, qr/sound set_target \([^)]*delta[^)]*\) - turn the volume/, 'the declared sound action is listed with its params');
+	like($out, qr/volume_down - turn the volume down/, 'the approved binding is listed');
+	like($out, qr/I can do that:.*sound set_target/s, 'and a short spoken summary names it');
+	unlike($out, qr/flip_lights/, 'an unrelated learned verb is not listed');
+
+	my $lights = Manager::guide_verb_execute($c, { action => 'capabilities', query => 'flip the lights' });
+	like($lights, qr/flip_lights - flip the house lights/, 'the learned verb is found by its description');
+
+	my $app = Manager::guide_verb_execute($c, { action => 'capabilities', app => 'sound' });
+	like($app, qr/sound set_target/, 'naming the app lists its actions');
+	unlike($app, qr/market_milk/, 'but not a binding that belongs to another app');
+
+	my $none = Manager::guide_verb_execute($c, { action => 'capabilities', query => 'zibble the florp' });
+	like($none, qr/I found no action for that/, 'a miss says so instead of guessing');
+}
+
+# The read verbs the browser runs as GET routes answer a voice turn the same way.
+{
+	my $seen;
+	local *Manager::_guide_read_route = sub {
+		my ($controller, $method, $path, $params) = @_;
+		$seen = { method => $method, path => $path, params => $params };
+		return 'It will be cold and clear.';
+	};
+	my $out = Manager::guide_verb_execute(bless({}, 'FakeCapController'),
+		{ action => 'weather', when => 'tomorrow', what => 'highlow' });
+	is($out, 'It will be cold and clear.', 'the weather read is spoken');
+	is($seen->{'method'}, 'get', 'as a GET');
+	is($seen->{'path'}, '/manager/help/weather', 'to the same route the browser uses');
+	is_deeply($seen->{'params'}, { when => 'tomorrow', what => 'highlow' },
+		'with the declared arguments');
+}
+
+# ---------------------------------------------------------------- voice parity
+package TestLog;
+sub info { }
+sub warn { }
+sub error { }
+package main;
+
+local $subs::log = bless {}, 'TestLog';
+local *Manager::app_action_pending_take = sub { return undef };
+local *Manager::app_action_pending_peek = sub { return 0 };
+local *subs::controller_builder = sub { return bless {}, 'FakeCapController' };
+local *subs::rightNow = sub { return 1766000000000 };
+local *subs::ai_role_models = sub { return ('test-model', '') };
+local *subs::ai_role_thinking_effective = sub { return 'off' };
+local *subs::setting_grabber = sub { return '' };
+local *subs::voice_funnel_enabled = sub { return 1 };
+local *subs::voice_funnel_fast = sub { return undef };
+local *subs::voice_funnel_router = sub { return undef };
+local *subs::voice_card_show = sub { return 1 };
+local *subs::voice_last_reply_store = sub { return 1 };
+local *subs::say_it = sub { return 1 };
+
+my $binding = { name => 'volume_down', desc => 'lower the volume',
+	words => 'turn the volume down', params => { app => 'sound', do => 'set_target' },
+	args => { delta => '-10' } };
+
+{
+	my (@captured, @replied);
+	local *subs::agent_tool_active_bindings = sub { return [ $binding ] };
+	local *subs::watch_reply = sub { push @replied, $_[1]; return 1 };
+	# A topic's scoped set is deliberately small; the live registry and the binding
+	# must still be offered.
+	local *subs::voice_funnel_scope = sub {
+		return { ok => 1, id => 'weather', app => 'weather', title => 'Weather',
+			briefing => 'Title: Weather', score => 90,
+			verbs => { map { $_ => 1 } qw/say ask done where_when/ } };
+	};
+	local *subs::evaluation_model_call_role = sub {
+		my ($role, $system, $user) = @_;
+		push @captured, $system;
+		return ('{"action":"say","text":"ok"}', undef);
+	};
+	local *Manager::guide_verb_execute = sub { return 'not reached' };
+	my $out = subs::voice_brain("what's the weather", { chip_id => 'watch-test', ts => 1766000000000 });
+	ok($out && $out->{'handled'}, 'the scoped turn still answers');
+	like($captured[0] // '', qr/"action":"money"/, 'the voice prompt offers a live verb the topic did not list');
+	like($captured[0] // '', qr/"action":"travel"/, 'and another live read');
+	like($captured[0] // '', qr/"action":"volume_down"/, 'and the approved binding by name');
+}
+
+{
+	my @replied;
+	local *subs::agent_tool_active_bindings = sub { return [ $binding ] };
+	local *subs::watch_reply = sub { push @replied, $_[1]; return 1 };
+	local *subs::voice_funnel_scope = sub {
+		return { ok => 1, app => 'test', title => 'Test',
+			verbs => { map { $_ => 1 } qw/say ask done/ } };
+	};
+	local *Manager::guide_verb_execute = sub {
+		my ($c, $action, $opts) = @_;
+		return 'You have 42 dollars available.'
+			if ($action->{'action'} // '') eq 'money';
+		return 'Turned it down.' if ($action->{'action'} // '') eq 'volume_down';
+		return 'no such command: ' . ($action->{'action'} // '');
+	};
+	no warnings 'redefine';
+	local *subs::evaluation_model_call_role = sub { return ('{"action":"money","mode":"available"}', undef) };
+	my $out = subs::voice_brain('how much money do I have', { chip_id => 'watch-test', ts => 1766000000000 });
+	ok($out && $out->{'handled'}, 'a money turn the topic did not list is handled');
+	is($replied[0] // '', 'You have 42 dollars available.', 'the server read is spoken');
+
+	@replied = ();
+	local *subs::evaluation_model_call_role = sub { return ('{"action":"volume_down","delta":"-10"}', undef) };
+	my $bound = subs::voice_brain('turn the volume down', { chip_id => 'watch-test', ts => 1766000000000 });
+	ok($bound && $bound->{'handled'}, 'a binding is allowed even when the topic never listed it');
+	is($replied[0] // '', 'Turned it down.', 'and its answer is spoken');
+
+	@replied = ();
+	local *Manager::guide_verb_execute = sub {
+		return { confirm => 1, staged => 'held-1', speech => 'I can change the volume. Say yes.' };
+	};
+	local *subs::evaluation_model_call_role = sub { return ('{"action":"volume_down","delta":"-10"}', undef) };
+	my $held = subs::voice_brain('turn the volume down', { chip_id => 'watch-test', ts => 1766000000000 });
+	ok($held && $held->{'handled'}, 'a write binding is held for the next yes');
+	is($held->{'staged'} // '', 'held-1', 'the held id rides on the result');
+	is($replied[0] // '', 'I can change the volume. Say yes.', 'and the confirmation is spoken');
+
+	@replied = ();
+	local *Manager::guide_verb_execute = sub { return 'not reached' };
+	local *subs::evaluation_model_call_role = sub { return ('{"action":"made_up_verb"}', undef) };
+	my $unknown = subs::voice_brain('do something unknown', { chip_id => 'watch-test', ts => 1766000000000 });
+	ok(!defined $unknown, 'an unknown verb is still refused');
+	is(scalar @replied, 0, 'and says nothing');
+}
+
+done_testing();

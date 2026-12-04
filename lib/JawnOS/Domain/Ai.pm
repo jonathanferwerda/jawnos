@@ -1627,10 +1627,23 @@ sub voice_brain {
 	else {
 		$log->info('voice: funnel no scope');
 	}
+	# The topic's scoped set is a prompt hint, never a ceiling: the voice shares the
+	# local Guide's registry and executor, so a live verb or an approved binding is
+	# always allowed even when this turn matched an app whose topic does not list
+	# it. Without the union a spoken money/weather/records turn or a binding the
+	# house approved could not run at all.
+	my $live = eval { &help::live_verb_names() } || {};
+	$live = {} unless ref $live eq 'HASH';
+	my $bindings = eval { &help::binding_verb_names() } || [];
+	$bindings = [] unless ref $bindings eq 'ARRAY';
+	my %binding_name = map { ($_->{'name'} // '') => 1 }
+		grep { ref $_ eq 'HASH' && ($_->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/ } @{$bindings};
 	my $verbs = ($scope && $scope->{'ok'} && ref $scope->{'verbs'} eq 'HASH')
-		? $scope->{'verbs'}
+		? { %{ $scope->{'verbs'} } }
 		: { map { $_ => 1 } qw/say ask done measure where_when create remind generate play_music agenda open_app close_app remote alias unalias show_place open_gallery translate translate_languages lookup help/ };
-	my $system = &help::actions_prompt($verbs, 0, $text) . "\n\n";
+	$verbs->{$_} = 1 for keys %{$live};
+	$verbs->{$_} = 1 for keys %binding_name;
+	my $system = &help::actions_prompt($verbs, 0, $text, 1) . "\n\n";
 	$system .= "Only the actions listed above exist on this turn; ignore any rule that names an action not listed.\n";
 	$system .= "This came in as a spoken command to the person's watch, transcribed on-device: "
 		. "words may be misheard, and there is no follow-up turn - when the intent is clear, act "
@@ -1662,11 +1675,12 @@ sub voice_brain {
 		return { handled => 1, action => 'ask', said => $speech };
 	}
 	$a = $action->{'action'};
-	# A scoped turn may only use the verbs its scope offered. Without this, a
-	# model that read the help page could still invent a verb the voice path has
-	# nowhere to run.
-	if ($scope && $scope->{'ok'} && ref $scope->{'verbs'} eq 'HASH' && !$scope->{'verbs'}->{$a}) {
-		$log->info('voice: funnel refused action ' . $a . ' (not in scoped verbs)');
+	# A turn may only use a verb the shared registry offered. The union above is
+	# that registry: a binding the house approved is always allowed, whatever the
+	# matched topic happened to list. Without this a model that read the help page
+	# could still invent a verb the voice path has nowhere to run.
+	if (ref $verbs eq 'HASH' && !$verbs->{$a}) {
+		$log->info('voice: funnel refused action ' . $a . ' (not in the shared registry)');
 		return undef;
 	}
 	# An agenda question reads the appointments in a period, or the next one, from
@@ -2006,6 +2020,35 @@ sub voice_brain {
 		$reply->($obs);
 		$log->info('voice: brain ' . $a . ' (' . $obs . ')');
 		return { handled => 1, action => $a, observation => $obs };
+	}
+	# The rest of the local Guide's vocabulary: the declared reads that run as GET
+	# routes in the browser (weather, history, person, place, media, note, task,
+	# travel, records, brief), the server-side reads (money, capabilities,
+	# request_tool) and an approved binding. One executor serves the screen and the
+	# voice. A string is the answer to speak; a hash with confirm/staged is a write
+	# already held for the next "yes" through the same app_action_pending_store row
+	# the app tool uses, so the wrist cannot certify a write in the same breath.
+	if ($live->{$a} || $binding_name{$a}) {
+		my $r = eval { &Manager::guide_verb_execute(&subs::controller_builder(), $action, {
+			voice => 1,
+			chip_id => ($meta->{'chip_id'} // ''),
+			scope_app => ($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '',
+		}) };
+		if (ref $r eq 'HASH') {
+			my $speech = $r->{'speech'} || $r->{'error'} || '';
+			return undef unless length $speech;
+			$reply->($speech);
+			$log->info('voice: brain ' . $a . (defined $r->{'staged'} ? ' held' : ' ran') . ' "' . $speech . '"');
+			my $out = { handled => 1, action => $a, said => $speech };
+			$out->{'staged'} = $r->{'staged'} if defined $r->{'staged'};
+			$out->{'app_action'} = $r if $r->{'confirm'} || defined $r->{'staged'};
+			return $out;
+		}
+		if (defined $r && length $r && $r !~ /^no such command:/) {
+			$reply->($r);
+			$log->info('voice: brain ' . $a . ' (' . $r . ')');
+			return { handled => 1, action => $a, observation => $r };
+		}
 	}
 	# anything else: undef lets the note fallback keep the transcript
 	return undef;

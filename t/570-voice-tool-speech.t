@@ -270,8 +270,8 @@ local *subs::voice_funnel_router = sub { return undef };
 	like($replied[0] // '', qr/1 Test Street/, 'and the address is spoken');
 }
 
-# An unsupported shape leaves the turn: a page read is not in the scoped verbs
-# and has no window to read.
+# A page read is a live verb in the shared registry, but a voice turn has no
+# attached window: the executor leaves it and the turn files as a note.
 {
 	my @replied;
 	my @executed;
@@ -285,12 +285,12 @@ local *subs::voice_funnel_router = sub { return undef };
 	local *Manager::remote_command_execute = sub {
 		my ($controller, $action) = @_;
 		push @executed, $action->{'action'};
-		return 'should not run';
+		return undef;   # no attached window to read
 	};
 	my $out = &subs::voice_brain('read the page', { chip_id => 'watch-test', ts => 1766000000000 });
-	ok(!defined $out, 'an unsupported page action leaves the turn');
+	ok(!defined $out, 'a page read with no window leaves the turn');
 	is(scalar @replied, 0, 'and says nothing');
-	is(scalar @executed, 0, 'and never reaches the executor');
+	is_deeply(\@executed, [ 'page' ], 'the shared registry reaches the executor, which leaves it');
 }
 
 done_testing();

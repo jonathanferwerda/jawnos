@@ -242,9 +242,18 @@ directly with their own actor.
   matches. A binding needs no build and no connected machine; a person still
   approves and merges it.
 - `help::learned_tool_lines` (or the prompt builder) also lists
-  `subs::agent_tool_active_bindings()` in the same shape as learned verbs, and
-  `guide_verb_execute` executes an active binding through the same closed path
-  (for an `app` binding, `app_action_execute`).
+  `help::binding_verb_names()` (from `subs::agent_tool_active_bindings()`) in the
+  same shape as learned verbs, and `guide_verb_execute` executes an active binding
+  through the same closed path (for an `app` binding, `app_action_execute`).
+- The local Guide, its associate and the voice share that registry: `actions_prompt`
+  takes a fourth flag that lists the bindings even when a topic narrows the tool
+  list, and `voice_brain` falls back to `guide_verb_execute` for any live verb or
+  binding it does not special-case (holding a `confirm`/`staged` write for the next
+  "yes"). The remote command channel passes no flag and keeps its smaller list.
+- `capabilities` is the read-only discovery verb: it searches `@gb::app_actions`,
+  the active bindings and `help::learned_verbs()` for the person's words or app and
+  lists the matches. `actions_prompt` tells the Guide to ask it before saying an
+  ability is missing.
 
 ## Guards, restated
 
