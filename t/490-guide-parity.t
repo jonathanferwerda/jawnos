@@ -273,7 +273,8 @@ like($js, qr/could not read your calendar/i, 'and has a failure line for the age
 my $ctl = read_file('lib/JawnOS/Controller/manager_help.pm');
 like($ctl, qr/app_action_lines/, 'the Guide prompt carries the app action list');
 like($ctl, qr/confirmed.*1/, 'and tells the model to confirm a write');
-like($ctl, qr/voice_funnel_scope/, 'a general Guide turn can find the app by its words');
+like($ctl, qr/voice_funnel_resolve/, 'a general Guide turn uses the shared funnel resolver');
+like($ctl, qr/capability_lines/, 'and carries the same tier-3 contract the voice funnel appends');
 like($ctl, qr/\$c->param\('when'\)/, 'the measure route reads when');
 like($ctl, qr/\$c->param\('reading'\)/, 'the measure route reads reading');
 

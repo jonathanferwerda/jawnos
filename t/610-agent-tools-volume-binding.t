@@ -271,5 +271,48 @@ sub fake_rows {
 		is($scoped->{'app'}, 'sound', '... to Sound');
 		cmp_ok($scoped->{'score'} // 0, '>=', 12, '... at the threshold');
 	}
+# ---- one resolver for typing and speaking --------------------------------
+# The local Guide and the wrist share this entry point; the setting read is
+# stubbed here so the test never touches the live database.
+{
+	local *subs::setting_grabber = sub { return undef };
+	my $typed = subs::voice_funnel_resolve('turn up the volume to 25%', 'test-model', '');
+	ok($typed && $typed->{'ok'}, 'the typed path scopes without the router');
+	is($typed->{'app'}, 'sound', 'and lands on Sound');
+	ok(index(help::app_action_lines('sound'), 'set_target') >= 0,
+		'and is offered the Sound actions');
+	ok(index(help::capability_lines('sound'), 'TIER 3') >= 0,
+		'and the same tier-3 contract the voice gets');
+}
+{
+	local *subs::setting_grabber = sub { return undef };
+	my $asked;
+	local *subs::voice_funnel_router = sub {
+		my ($text, $primary, $fallback) = @_;
+		$asked = $text;
+		return { ok => 1, id => 'sound', app => 'sound', verbs => { app => 1 } };
+	};
+	my $routed = subs::voice_funnel_resolve('zibble the florp', 'test-model', '');
+	ok($routed && $routed->{'ok'}, 'a weak phrase is routed');
+	is($routed->{'app'}, 'sound', 'and keeps the router topic');
+	is($asked, 'zibble the florp', 'the router saw the words');
+}
+{
+	local *subs::setting_grabber = sub { return undef };
+	my $called = 0;
+	local *subs::voice_funnel_router = sub { $called = 1; return { ok => 1, app => 'sound' } };
+	subs::voice_funnel_resolve('zibble the florp', 'test-model', '', { no_router => 1 });
+	is($called, 0, 'no_router skips the model');
+}
+
+# The local Guide composes the same blocks the voice does.
+my $ctl = do {
+	local $/;
+	open my $cfh, '<', "$root/lib/JawnOS/Controller/manager_help.pm" or die $!;
+	<$cfh>;
+};
+like($ctl, qr/voice_funnel_resolve/, 'the local Guide uses the shared resolver');
+like($ctl, qr/capability_lines/, 'and appends the tier-3 contract');
+
 
 done_testing();

@@ -246,6 +246,25 @@ sub voice_funnel_scope($text) {
 	});
 }
 
+# One scope for every surface that talks to the Guide. A clear word match is
+# deterministic; a weak or tied match asks the same small router the wrist uses.
+# Typing to the Guide or the assistant panel therefore lands on the same topic,
+# the same app actions and the same tier-3 contract as a spoken turn.
+sub voice_funnel_resolve($text, $primary = '', $fallback = '', $opts = {}) {
+	$opts ||= {};
+	return undef unless &_voice_funnel_help();
+	return undef unless &voice_funnel_enabled();
+	my $scope = eval { &voice_funnel_scope($text) };
+	return $scope if $scope && $scope->{'ok'};
+	return $scope if $opts->{'no_router'};
+	return $scope unless defined $primary && length $primary;
+	# A weak match is exactly what the router is for. If it cannot choose,
+	# the deterministic result (possibly empty) is returned rather than a guess.
+	my $routed = eval { &voice_funnel_router($text, $primary, $fallback) };
+	return $routed if $routed && $routed->{'ok'};
+	return $scope;
+}
+
 # The verbs a voice turn can actually run. Keep this list honest: a verb named
 # here must have a branch in voice_brain, or the model can pick something that
 # has nowhere to go.

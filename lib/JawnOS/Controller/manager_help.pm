@@ -379,17 +379,30 @@ sub action_34818 {
 	# The app-action bridge: the same list a scoped voice turn carries, so a
 	# window opened from Market (or a Help topic for an app) can use its actions.
 	my $app_actions_for = ($t && ($t->{'app'} // '') ne '') ? $t->{'app'} : ($context->{'app'} // '');
-	# A general Guide turn has no topic or window to name the app; the same
-	# deterministic matcher the wrist uses can still find it from the words, so
-	# "add milk" in a plain chat is offered Market's actions.
+	# A general Guide turn has no topic or window to name the app. Use the same
+	# resolver as the wrist: a clear word match is deterministic, a weak or tied
+	# one asks the small router, so typing and speaking scope alike.
 	unless (length $app_actions_for) {
-		my $scope = eval { &subs::voice_funnel_scope($rule_text) };
-		$app_actions_for = ($scope->{'app'} // '') if $scope && $scope->{'ok'};
+		my $scope = eval { &subs::voice_funnel_resolve($rule_text, $model, '') };
+		if ($scope && $scope->{'ok'}) {
+			$app_actions_for = ($scope->{'app'} // '');
+			# A scope found from the words carries the same briefing and
+			# inventory a scoped voice turn gets. A topic already open above
+			# supplied them, so this only fills the plain-chat case.
+			if (!$topic && length($scope->{'briefing'} // '')) {
+				$system .= $scope->{'briefing'} . "\n";
+				$system .= 'Use this help as the source of truth for this app. If the request belongs to a different app, say so instead of guessing.' . "\n";
+			}
+		}
 	}
 	if (length $app_actions_for) {
 		my $acts = &help::app_action_lines($app_actions_for);
 		if (length $acts) {
 			$system .= $acts;
+			# The same tier-3 contract the voice funnel appends: what each
+			# action costs, its scope, and whether it needs a confirmation.
+			my $contract = &help::capability_lines($app_actions_for);
+			$system .= $contract if length $contract;
 			$system .= "When an APP ACTIONS block is present, use only a listed \"do\" and its parameter names in \"params\". A read runs at once; a write is proposed first - call app again with \"confirmed\":1 only after the person agrees, and never say it is done before the result says so.\n";
 		}
 	}
