@@ -36,6 +36,13 @@ our $SILENCE_APP_BOX = 'silence';
 our $SOUND_PROFILE_SETTING = 'sound_profile';
 our $SOUND_HOUSE_SETTING = 'sound_level';
 our @SOUND_LEVELS = qw( passive sound quiet mute silence );
+# How close two starts must be to be the same press. A replayed start carries
+# its original timestamp, so a twin sits within this window of the session that
+# was really stopped; a second, genuinely concurrent session of the same app
+# starts at its own moment and is further away. The stop paths already treat a
+# start this close to a stop as a twin (session_open_near, session_twin_rows),
+# so the reconciler uses the same number rather than a broader overlap test.
+our $SOUND_TWIN_MS = 2000;
 our $SILENCE_LOCAL_FILE;
 our $SILENCE_RELEASED_FILE;
 our $silence_tick_at = 0;
@@ -236,11 +243,11 @@ sub sound_profile_rows_level {
 # no stop and a start in the past, but a merge can leave a stale copy of a start
 # whose session has already ended: another machine pressed stop, that stop closed
 # its own row, and this machine kept the unmatched start. A closed session of the
-# same app whose span covers the open row's start is proof the open row is that
-# leftover, not a session still running, so it must not hold the house silent or
-# keep the app's profile running. The stop paths already use the same span idea
-# to tell a twin from a fresh session (session_twin_rows); this is that rule for
-# a copy that arrived by sync and was never near the press.
+# same app whose start is the same press (within $SOUND_TWIN_MS) and whose stop
+# is at or after that start is proof the open row is that leftover, not a session
+# still running. A genuinely concurrent session of the same app starts at its own
+# moment, so it is left live - the house may run more than one appointment with a
+# profile, and only the leftover twin may be dropped.
 sub sound_live_sessions {
 	my $now = eval { &subs::rightNow() } || (time * 1000);
 	my $open = eval {
@@ -264,7 +271,7 @@ sub sound_live_sessions {
 			$earliest
 		)->hashes;
 	} || [];
-	my %spans;
+	my %closed_session;
 	foreach my $row ( @{$closed} ) {
 		next unless ref $row eq 'HASH';
 		my $app = $row->{'app'} // '';
@@ -272,16 +279,18 @@ sub sound_live_sessions {
 		my $start = 0 + ($row->{'timestamp'} // 0);
 		my $stop = 0 + ($row->{'stop_timestamp'} // 0);
 		next unless $stop > 0;
-		push @{ $spans{$app} }, [ $start, $stop ];
+		push @{ $closed_session{$app} }, [ $start, $stop ];
 	}
 	my @live;
 	foreach my $row ( @{$open} ) {
 		next unless ref $row eq 'HASH';
 		my $app = $row->{'app'} // '';
-		if (length $app && $spans{$app} && defined $row->{'timestamp'} && length $row->{'timestamp'}) {
+		if (length $app && $closed_session{$app} && defined $row->{'timestamp'} && length $row->{'timestamp'}) {
 			my $start = 0 + $row->{'timestamp'};
-			my $covered = grep { $_->[0] <= $start && $_->[1] >= $start } @{ $spans{$app} };
-			next if $covered;
+			my $twin = grep {
+				abs($_->[0] - $start) <= $SOUND_TWIN_MS && $_->[1] >= $start
+			} @{ $closed_session{$app} };
+			next if $twin;
 		}
 		push @live, $row;
 	}

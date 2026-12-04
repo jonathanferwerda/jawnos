@@ -732,6 +732,44 @@ subs::silence_tick();
 is(state_hash()->{active}, 1, 'a live email_test session still quiets the house');
 is_deeply(state_hash()->{owners}, ['email-test-live'], 'and it is the owner');
 
+# Two appointments of one app can overlap: the model closes the oldest on stop,
+# and a later start that began at its own moment is a session of its own, not the
+# twin of the closed one. It must keep the house even though a closed span
+# covers its start.
+reset_all();
+@QUERY_SETTINGS = ({ app => 'email_test', setting => 'sound_profile', value => 'silence' });
+my $first_start = subs::rightNow() - 600000;
+my $second_start = $first_start + 120000;   # two minutes later, beyond the twin window
+@QUERY_APPOINTMENTS = (
+	{ uuid => 'email-test-newer', app => 'email_test', type => 'start', stop_seen => undef,
+		timestamp => $second_start, server_time => subs::rightNow() },
+	{ uuid => 'email-test-older', app => 'email_test', type => 'stop', stop_seen => 'yes',
+		timestamp => $first_start, stop_timestamp => $second_start + 60000, server_time => subs::rightNow() - 1000 },
+);
+$subs::silence_tick_at = 0;
+subs::silence_tick();
+is(state_hash()->{active}, 1, 'a genuinely overlapping session of the same app still owns silence');
+is_deeply(state_hash()->{owners}, ['email-test-newer'], 'and it is the owner');
+
+# Different apps can both ask for Silence at once. Each owns the house, and a
+# release of one leaves the other held.
+reset_all();
+@QUERY_SETTINGS = (
+	{ app => 'email_test', setting => 'sound_profile', value => 'silence' },
+	{ app => 'concert', setting => 'sound_profile', value => 'silence' },
+);
+@QUERY_APPOINTMENTS = (
+	{ uuid => 'email-live', app => 'email_test', type => 'start', stop_seen => undef, timestamp => subs::rightNow() - 2000 },
+	{ uuid => 'concert-live', app => 'concert', type => 'start', stop_seen => undef, timestamp => subs::rightNow() - 1000 },
+);
+$subs::silence_tick_at = 0;
+subs::silence_tick();
+is(state_hash()->{active}, 1, 'two apps at Silence both quiet the house');
+is_deeply([ sort @{ state_hash()->{owners} } ], ['concert-live', 'email-live'], 'and both are owners');
+subs::silence_release('concert-live', 'concert');
+is(state_hash()->{active}, 1, 'releasing one silenced app leaves the other held');
+is_deeply(state_hash()->{owners}, ['email-live'], 'with only the remaining owner');
+
 # Now behave as a peer that received the state but not the appointment: it did
 # not watch any of these owners, so a young state is held for the sync window.
 reset_all();
