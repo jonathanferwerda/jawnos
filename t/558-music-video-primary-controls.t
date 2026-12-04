@@ -5,7 +5,10 @@
 #            drive the overlay clock, and the preview falls back to the server's
 #            ffmpeg frame for a container the browser cannot decode; the
 #            overlay's sound is routed through the shared Web Audio chain
-#            (equalizer/normalization/Me level); and the Studio-style video FX
+#            (equalizer/normalization/Me level) and its picture lag drives the
+#            Me delay; a track change runs the same playing handler #video owns;
+#            the top readout uses the probe's length instead of a live stream's
+#            Infinity; and the Studio-style video FX
 #            plan (geometry/timeline) rides the MSE hello and start from the
 #            Music `video` setting's `fx` rack. Static checks; the MSE wire
 #            itself is exercised in t/535 and the route merge in t/534.
@@ -65,6 +68,18 @@ like($script, qr/typeof musicVideoDuration == 'function' && musicVideoDuration\(
 like($script, qr/var bar_dur = \(typeof musicVideoDuration/, 'the player tick uses the duration helper');
 like($js, qr/\.\(\?:avi\|mpg\|mpeg\|ts\|m2ts\|mts\|flv\|asf\|wmv\|ogv\|m2v\|vob\)\$/,
 	'the new engine-only containers are blanked off #video before the probe');
+
+# --- a track change reaches the title and the clock -------------------------
+like($js, qr/oh\.play = function\(\)[\s\S]*?tree\.sound\.onplaying\(\)/,
+	'an engine-primary start runs the per-track playing handler #video cannot fire');
+like($js, qr/function musicPictureElement\(\)/, 'the picture watcher names the element on screen');
+like($js, qr/var v = musicPictureElement\(\);/, 'the lag measurement follows the element on screen');
+like($js, qr/musicVisual\.overlaySource && musicVisual\.overlayEl === el/,
+	'a captured overlay is the local graph source for the Me delay');
+like($js, qr/\$\('#total_progress'\)\.text\(numeral\(display_duration\)/,
+	'the top readout paints the probe duration');
+unlike($js, qr/\$\('#total_progress'\)\.text\(numeral\(clock\.duration\)/,
+	'and never formats a live MSE stream duration');
 
 # --- the hover preview falls back to the server frame -----------------------
 like($script, qr/main\.preview_src \|\| main\.currentSrc/,

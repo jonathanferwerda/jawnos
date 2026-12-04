@@ -1265,9 +1265,20 @@ function musicGraphLatency() {
 	try { l = Math.max(l, ctx.outputLatency || 0, ctx.baseLatency || 0); } catch (e) {}
 	return (isFinite(l) && l > 0) ? l : 0;
 }
+// The element whose picture is on screen and whose sound is in the graph: the
+// engine-primary overlay when it is the media, otherwise #video. Capturing the
+// element into Web Audio takes its sound away from the browser's own A/V sync,
+// so the Me delay must follow the same element the picture does.
+function musicPictureElement() {
+	var el = (typeof musicVideoClockEl == 'function') ? musicVideoClockEl() : null;
+	return el || ((tree && tree.sound) ? tree.sound : null);
+}
 function musicGraphCarriesLocal() {
-	if (!musicVisual || !musicVisual.source || !musicVisual.el) { return false; }
-	return !!(tree && tree.sound && musicVisual.el === tree.sound);
+	if (!musicVisual) { return false; }
+	var el = musicPictureElement();
+	if (!el) { return false; }
+	if (musicVisual.source && musicVisual.el === el) { return true; }
+	return !!(musicVisual.overlaySource && musicVisual.overlayEl === el);
 }
 
 // Measure how far the element's clock is ahead of the picture on screen. The
@@ -1276,7 +1287,7 @@ function musicGraphCarriesLocal() {
 // two frames in a row agree - because one frame reading a second off used to
 // throw the lead (and the Me delay) a second forward and straight back.
 function musicPictureWatch() {
-	var v = tree && tree.sound;
+	var v = musicPictureElement();
 	if (!v || !v.requestVideoFrameCallback) { return; }
 	if (musicPicture.queued) {
 		// a callback can be lost when the page is hidden; do not let that stop
@@ -1290,7 +1301,7 @@ function musicPictureWatch() {
 	try {
 		v.requestVideoFrameCallback(function(now, meta) {
 			musicPicture.queued = false;
-			if (!tree || tree.sound !== v || v.paused || v.ended) { return; }
+			if (!tree || musicPictureElement() !== v || v.paused || v.ended) { return; }
 			var mt = (meta && typeof meta.mediaTime == 'number') ? meta.mediaTime : NaN;
 			if (isFinite(mt) && mt >= 0) {
 				var lag = (v.currentTime || 0) - mt;
@@ -4812,10 +4823,9 @@ function mediaMaker(data) {
 				// small seek here was not enough.
 				if (musicGraphWanted()) { musicAudioGraph(); }
 				musicBaselineStart();
-				var total = tree.sound.duration;
+				var total = (typeof musicVideoDuration == 'function' && musicVideoDuration()) || 0;
 				$('#progress_bar').attr('max', total);
-					var endsong = tree.sound.duration;
-					$('#total').text(endsong);
+					$('#total').text(total);
 
 
 					
@@ -4898,9 +4908,14 @@ function mediaMaker(data) {
 							}
 						}
 						$('#progress_bar').attr('value', cursor);
-						if (isFinite(clock.duration) && clock.duration) { $('#progress_bar').attr('max', clock.duration); }
+						// A live MSE stream's own duration is Infinity until it ends, so the
+						// engine-primary overlay must use the probe's length, not clock.duration;
+						// formatting Infinity produced the "Infinity:NaN:NaN" readout.
+						var display_duration = (typeof musicVideoDuration == 'function') ? musicVideoDuration() : 0;
+						if (!display_duration) { display_duration = (isFinite(clock.duration) && clock.duration) ? clock.duration : 0; }
+						if (display_duration > 0) { $('#progress_bar').attr('max', display_duration); }
 						$('#cursor').text(cursor);
-						$('#total_progress').text(numeral(clock.duration).format('00:00:00'));
+						$('#total_progress').text(numeral(display_duration).format('00:00:00'));
 						// A drag owns the readout: the seek handler paints the position the
 						// thumb is on, and the element's currentTime is still the old one
 						// until the release commits.
@@ -8581,6 +8596,15 @@ function musicVideoMseListen() {
 			if (tree && tree.sound) { tree.sound.state = 1; }
 			musicVideoPlayGlyph(true);
 			if (typeof musicVideoGraphAttach == 'function') { try { musicVideoGraphAttach(); } catch (e) {} }
+			// #video is parked with no source in this path, so it never fires the
+			// 'playing' event its handler owns. That handler is where the track's
+			// title, its seek readout interval and its chapters are set; without
+			// it the previous track's title and clock stayed on screen when an
+			// engine-only file (AVI/MPG) took over. Run it from the element that
+			// actually plays.
+			if (tree && tree.sound && typeof tree.sound.onplaying == 'function') {
+				try { tree.sound.onplaying(); } catch (e) {}
+			}
 		};
 		oh.pause = function() {
 			if (!musicVideoPrimary()) { return; }

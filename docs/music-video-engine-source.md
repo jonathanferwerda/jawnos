@@ -349,6 +349,14 @@ comparing the overlay's presented frame PTS with its audio clock over 30 minutes
 receiver's lead); one element makes the two-element drift vanish by construction. The `master_sample` clear (`:533`,
 `:575`) still matters for the picture-only browser-audio case, whose master is `#video`.
 
+One element shares the timeline but not necessarily the *output path*: the overlay's sound is captured into the
+Web Audio chain (equalizer, normalization, Me level), while its picture is still rendered by the element's own
+compositor. The capture therefore decouples the two, and the picture-lag watcher follows whichever element is on
+screen (`musicPictureElement`) instead of the parked `#video`. The Me delay is the presented-frame lag less the
+graph's output buffer, exactly as for the browser element; without it an engine-only track played a little ahead of
+its picture. The overlay's own clock still owns the timeline, so this is a small presentation trim, not drift
+correction. A manual Me delay remains the person's trim.
+
 ### 10.3 Remote
 
 With the overlay primary, the audio tap for `musicStream`/`musicAhead` (`:134-138`, `:1364`) reads the overlay (or
@@ -356,7 +364,8 @@ the audio engine), not `tree.sound`; the remote picture (`musicVideoOpen`, `:790
 starts only when enabled outputs exist, and `#video` stays parked. The left/right output split and a manual Me delay
 are the exceptions that force the main element into the graph (`musicNativeVideoWanted`, `:238-246`); with the
 overlay primary those read the overlay. The WebKit main-element capture penalty does not apply to the overlay, whose
-clock the engine owns.
+clock the engine owns; the ordinary picture-lag trim above still applies, because capturing the sound into the
+graph is what separates it from the element's picture presentation.
 
 ### 10.4 Subtitles and chapters
 
@@ -391,6 +400,13 @@ audio PTS and seek. This slice proves AVI/MKV/MPG with sound, overlay-primary an
 (slice 3) stays open — it needs the plaintext endpoint (§4) before it can play at all.
 
 ## 11. Follow-ups landed after the primary slice
+
+- **A track change keeps the title and the clock right.** In the engine-primary path `#video` is parked with no
+  source, so its `playing` event never fires — and that handler was what moved the playing row (the player bar's
+  title), restarted the seek readout and filled the chapters. Advancing from a browser-played film to an AVI/MPG left
+  the previous title on the bar and its clock on screen. The overlay's own `play` now runs the same per-track handler
+  (`oh.play` → `tree.sound.onplaying`). The bar's total also reads `musicVideoDuration` (the probe's length) instead of
+  the live stream's `duration`, which MSE reports as `Infinity` — formatting that produced `Infinity:NaN:NaN`.
 
 - **More containers.** `%playable_suffix` now also lists common audio (`ogg oga opus aac aiff aif m4b wma mp2 mka
   spx`) and, only on a machine with the engine, `ts m2ts mts 3gp 3g2 ogv flv asf qt m2v vob`; `playable_name`
