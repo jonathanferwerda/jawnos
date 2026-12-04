@@ -142,6 +142,9 @@ function markerInit(whiteboard) {
 	// last: a restored session's layer sizes become the document, and its
 	// callback in marker.js refreshes the stage again once they have
 	markerSessionRestoreLast();
+	// fill the AI fold's model picker with what the house can reach; an empty list
+	// is not fatal, the edit still goes with the role's configured model
+	markerAiModelsLoad();
 }
 
 $(document).on('click', '.marker_stylus_toggle', function() {
@@ -683,6 +686,61 @@ $(document).on('click', '#marker_gallery', function() {
 
 var markerAiRequest = null;
 
+// Fill the AI fold's model picker: one optgroup per provider the house lists, an
+// option per image-editing model. A provider without a key is shown disabled and
+// says so, and a paid model says so, so the person can see what Configure would
+// unlock before choosing. The configured model is selected when it is offered,
+// else the first reachable one; with nothing reachable the picker stays empty and
+// the edit falls back to the role's configured model on the server.
+function markerAiModelsFill(data) {
+	var select = $('#marker_ai_model');
+	if (!select.length) { return; }
+	select.empty();
+	var groups = (data && data.groups) || [];
+	var firstReady = '';
+	for (var i = 0; i < groups.length; i++) {
+		var group = groups[i] || {};
+		var models = group.models || [];
+		if (!models.length) { continue; }
+		var optgroup = $('<optgroup>').attr('label', group.label || group.id || '');
+		for (var j = 0; j < models.length; j++) {
+			var m = models[j] || {};
+			if (!m.value) { continue; }
+			var label = m.name || m.value;
+			if (m.paid) { label += ' ' + jawnosT('(paid)'); }
+			if (!m.ready) { label += ' ' + jawnosT('(key needed)'); }
+			var option = $('<option>').val(m.value).text(label);
+			if (!m.ready) { option.prop('disabled', true); }
+			else if (!firstReady) { firstReady = m.value; }
+			optgroup.append(option);
+		}
+		if (optgroup.children().length) { select.append(optgroup); }
+	}
+	var configured = (data && data.configured) || '';
+	if (configured && select.find('option').filter(function() { return this.value === configured; }).length) {
+		select.val(configured);
+	}
+	else if (firstReady) {
+		select.val(firstReady);
+	}
+	else {
+		select.val('');
+	}
+}
+
+function markerAiModelsLoad() {
+	var select = $('#marker_ai_model');
+	if (!select.length) { return; }
+	$.ajax({
+		url: '/manager/marker/ai/models',
+		type: 'GET',
+		dataType: 'json',
+		success: function(data) {
+			if (data && data.ok) { markerAiModelsFill(data); }
+		}
+	});
+}
+
 function markerAiStatus(text, failed) {
 	$('#marker_ai_status').text(text).css('color', failed ? '#e5484d' : '');
 }
@@ -738,6 +796,7 @@ $(document).on('click', '.marker_ai_edit', function() {
 	crop.getContext('2d').drawImage(layer.canvas, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
 	var data = crop.toDataURL('image/png');
 	var value = parseInt($('#marker_ai_strength').val(), 10);
+	var model = $('#marker_ai_model').val() || '';
 	markerAiBusy(true);
 	markerAiStatus(jawnosT('The AI is working…'), false);
 	var request = $.ajax({
@@ -750,7 +809,8 @@ $(document).on('click', '.marker_ai_edit', function() {
 			strength: (value || 65) / 100,
 			width: rect.w,
 			height: rect.h,
-			app: markerApp()
+			app: markerApp(),
+			model: model
 		},
 		success: function(r) {
 			markerAiRequest = null;

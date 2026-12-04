@@ -155,6 +155,8 @@
 		<section class="marker_group" data-open="no">
 			<button class="marker_group_head" group="ai"><span class="marker_group_caret">&#9662;</span> <%= &subs::ui('AI') %></button>
 			<div class="marker_group_body">
+				<label class="marker_slider_label" for="marker_ai_model"><%= &subs::ui('Model') %></label>
+				<select id="marker_ai_model" class="marker_ai_model" hint="<%= &subs::ui('Choose the model that edits the drawing') %>" style="width:100%"></select>
 				<label class="marker_slider_label" for="marker_ai_prompt"><%= &subs::ui('Describe the change') %></label>
 				<input type="text" id="marker_ai_prompt" class="marker_ai_prompt" hint="Describe how the AI should change the drawing" placeholder="<%= &subs::ui('Make it sunny, or add a beard') %>">
 				<label class="marker_slider_label" for="marker_ai_strength"><%= &subs::ui('How much to change') %></label>

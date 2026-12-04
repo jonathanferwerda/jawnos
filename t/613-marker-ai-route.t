@@ -39,6 +39,25 @@ for my $file (glob "$FindBin::Bin/../lib/JawnOS/Routes/*.pm") {
 }
 is($index_rows, 1, 'no other route row uses index 44850');
 
+like($routes,
+	qr/\[\s*44852\s*,\s*'get'\s*,\s*'\/manager\/marker\/ai\/models'\s*,\s*'action_44852'\s*\]/,
+	'the route row GETs /manager/marker/ai/models to action_44852');
+like($controller, qr/^\s*sub\s+action_44852\b/m,
+	'the controller defines action_44852');
+like($controller, qr/\bai_model_catalogue\b/,
+	'the model list comes from the shared catalogue');
+like($controller, qr/\bai_catalogue_available\b/,
+	'and marks which groups the house can reach');
+like($controller, qr/\bimage_edit_assistant\b/,
+	'and reads the image editing role for the configured model');
+
+my $models_rows = 0;
+for my $file (glob "$FindBin::Bin/../lib/JawnOS/Routes/*.pm") {
+	my $src = read_file($file);
+	$models_rows += () = $src =~ /\[\s*44852\s*,\s*'[^'\n]*'\s*,\s*'[^'\n]*'\s*,\s*'action_\d+'\s*\]/g;
+}
+is($models_rows, 1, 'no other route row uses index 44852');
+
 # --- drive the action with a stand-in controller ------------------------------
 # A route action is a sub in the Manager package; the controller is not part of
 # the harness's core, so load it here and hand it the parameters a browser would
@@ -61,6 +80,13 @@ my $run = sub {
 	my (%param) = @_;
 	my $c = RouteTestController->new(param => \%param);
 	Manager::action_44850($c);
+	return $c->{'rendered'};
+};
+
+my $run_models = sub {
+	my (%param) = @_;
+	my $c = RouteTestController->new(param => \%param);
+	Manager::action_44852($c);
 	return $c->{'rendered'};
 };
 
@@ -145,6 +171,108 @@ my $run = sub {
 	is($got->{'ok'}, 0, 'with no model configured the edit is refused');
 	like($got->{'error'}, qr/Image editing/,
 		'and the error points at the Image editing setting');
+}
+
+# --- the model picker's list --------------------------------------------------
+sub catalogue_sample {
+	return [
+		{ id => 'openai', label => 'OpenAI', models => [
+			{ value => 'openai:gpt-image-1', name => 'gpt-image-1', caps => ['image-edit'], paid => 1 },
+			{ value => 'openai:dall-e', name => 'dall-e', caps => ['image-edit'], paid => 1 },
+		] },
+		{ id => 'google', label => 'Google', models => [
+			{ value => 'google:gemini-image', name => 'gemini-image', caps => ['image-edit'], paid => 0 },
+		] },
+	];
+}
+
+{
+	no warnings 'redefine';
+	local *subs::ai_role_models = sub { return ('openai:gpt-image-1', '') };
+	local *subs::ai_model_catalogue = sub { return catalogue_sample() };
+	# only OpenAI has a key entered
+	local *subs::ai_catalogue_available = sub {
+		my ($cat) = @_;
+		return [ grep { $_->{'id'} eq 'openai' } @{$cat} ];
+	};
+	local *subs::ui = sub { return $_[0] };
+
+	my $got = $run_models->();
+	is($got->{'ok'}, 1, 'the model list answers ok');
+	is($got->{'configured'}, 'openai:gpt-image-1', 'and names the configured model');
+	my @groups = @{ $got->{'groups'} || [] };
+	is(scalar @groups, 2, 'one group per provider in the catalogue');
+	is($groups[0]->{'id'}, 'openai', 'the reachable provider comes first');
+	is($groups[0]->{'ready'}, 1, 'and is marked ready');
+	is($groups[1]->{'id'}, 'google', 'the provider with no key is still listed');
+	is($groups[1]->{'ready'}, 0, 'but marked not ready');
+	my ($first) = @{ $groups[0]->{'models'} };
+	is($first->{'value'}, 'openai:gpt-image-1', 'the configured model is offered');
+	is($first->{'ready'}, 1, 'and marked ready');
+	is($first->{'configured'}, 1, 'and marked configured');
+	is($first->{'paid'}, 1, 'and marked paid');
+	my ($second) = @{ $groups[0]->{'models'} }[1];
+	is($second->{'configured'}, 0, 'another model of the same provider is not configured');
+	my ($unready) = @{ $groups[1]->{'models'} };
+	is($unready->{'ready'}, 0, 'a model under a keyless provider is not ready');
+	is($unready->{'paid'}, 0, 'and a free model is not paid');
+	unlike($got->{'groups'}->[0]->{'models'}->[0]->{'value'}, qr/key|secret/i,
+		'only model values travel, never a key');
+}
+
+# A configured model the catalogue does not carry stays visible as its own group.
+{
+	no warnings 'redefine';
+	local *subs::ai_role_models = sub { return ('custom:my-model', '') };
+	local *subs::ai_model_catalogue = sub { return catalogue_sample() };
+	local *subs::ai_catalogue_available = sub {
+		my ($cat) = @_;
+		return [ grep { $_->{'id'} eq 'openai' } @{$cat} ];
+	};
+	local *subs::ui = sub { return $_[0] };
+
+	my $got = $run_models->();
+	is($got->{'ok'}, 1, 'a custom configured model still answers ok');
+	my @groups = @{ $got->{'groups'} || [] };
+	is($groups[0]->{'id'}, 'configured', 'the custom model gets its own group first');
+	my ($only) = @{ $groups[0]->{'models'} };
+	is($only->{'value'}, 'custom:my-model', 'and is offered by its value');
+	is($only->{'configured'}, 1, 'marked configured');
+	is($only->{'ready'}, 1, 'and ready, since the current setting is what the role uses');
+}
+
+# A catalogue that cannot be read answers an empty list, never a 500.
+{
+	no warnings 'redefine';
+	local *subs::ai_role_models = sub { return ('openai:gpt-image-1', '') };
+	local *subs::ai_model_catalogue = sub { die "catalogue exploded\n" };
+	local *subs::ai_catalogue_available = sub { die "availability exploded\n" };
+	local *subs::ui = sub { return $_[0] };
+
+	my $got = $run_models->();
+	is($got->{'ok'}, 1, 'a catalogue failure still answers ok');
+	is($got->{'configured'}, 'openai:gpt-image-1', 'and keeps the configured model');
+	my @groups = @{ $got->{'groups'} || [] };
+	is(scalar @groups, 1, 'only the configured model group is left');
+	is($groups[0]->{'id'}, 'configured', 'which is the configured group');
+	is($groups[0]->{'models'}->[0]->{'value'}, 'openai:gpt-image-1', 'naming the configured model');
+}
+
+# With nothing configured, no configured group is invented.
+{
+	no warnings 'redefine';
+	local *subs::ai_role_models = sub { return ('', '') };
+	local *subs::ai_model_catalogue = sub { return catalogue_sample() };
+	local *subs::ai_catalogue_available = sub { return [] };
+	local *subs::ui = sub { return $_[0] };
+
+	my $got = $run_models->();
+	is($got->{'ok'}, 1, 'with no configured model the list answers ok');
+	is($got->{'configured'}, '', 'and names no configured model');
+	my @ids = map { $_->{'id'} } @{ $got->{'groups'} || [] };
+	is_deeply(\@ids, [qw/openai google/], 'every catalogue group is listed, none invented');
+	is(scalar(grep { $_->{'ready'} } @{ $got->{'groups'} || [] }), 0,
+		'and with nothing reachable every group is not ready');
 }
 
 done_testing();

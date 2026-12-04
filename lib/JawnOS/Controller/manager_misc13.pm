@@ -668,6 +668,80 @@ sub action_44851 {
 	$c->render(json => { ok => 1, action => 'ai_edit', prompt => $prompt, strength => $strength });
 }
 
+# GET /manager/marker/ai/models
+# The image-editing models the house lists, grouped the way Marker's picker shows
+# them. Read-only, and model names and provider labels only: it never carries a
+# key. A provider whose key is not entered is still listed, marked not ready, so
+# the person can see what Configure would unlock rather than an empty fold. The
+# model configured for the role is offered even when the catalogue does not carry
+# it (a custom value), as its own small group, so the current setting stays
+# visible. A catalogue that cannot be read answers an empty list, never a 500.
+sub action_44852 {
+	my $c = shift;
+	my ($configured) = &subs::ai_role_models('image_edit_assistant');
+	$configured = '' unless defined $configured;
+
+	my $catalogue = eval { &subs::ai_model_catalogue('image-edit') };
+	$catalogue = [] unless ref $catalogue eq 'ARRAY';
+
+	# Which groups this house can actually reach: a key entered, or the local
+	# Ollama and its peers. The catalogue is the full list; this marks the rows
+	# the picker must disable.
+	my %ready;
+	my $available = eval { &subs::ai_catalogue_available($catalogue) };
+	if (ref $available eq 'ARRAY') {
+		%ready = map { (($_->{'id'} || '') => 1) } grep { ref $_ eq 'HASH' } @{$available};
+	}
+
+	my @groups;
+	my %carries;
+	foreach my $group ( @{$catalogue} ) {
+		next unless ref $group eq 'HASH';
+		my $gid = $group->{'id'} || '';
+		my @models;
+		foreach my $m ( @{ ref $group->{'models'} eq 'ARRAY' ? $group->{'models'} : [] } ) {
+			next unless ref $m eq 'HASH';
+			my $value = $m->{'value'};
+			next unless defined $value && !ref $value && length $value;
+			my $name = (defined $m->{'name'} && !ref $m->{'name'} && length $m->{'name'}) ? $m->{'name'} : $value;
+			$carries{$value} = 1;
+			push @models, {
+				value      => $value,
+				name       => $name,
+				ready      => $ready{$gid} ? 1 : 0,
+				configured => ($configured ne '' && $value eq $configured) ? 1 : 0,
+				paid       => $m->{'paid'} ? 1 : 0,
+			};
+		}
+		next unless @models;
+		push @groups, {
+			id     => $gid,
+			label  => $group->{'label'} || $gid,
+			ready  => $ready{$gid} ? 1 : 0,
+			models => \@models,
+		};
+	}
+
+	# A configured model the catalogue does not carry is still offered, so the
+	# current setting is visible and chosen even before Configure is opened.
+	if ($configured ne '' && !$carries{$configured}) {
+		unshift @groups, {
+			id     => 'configured',
+			label  => &subs::ui('Configured model'),
+			ready  => 1,
+			models => [ {
+				value      => $configured,
+				name       => $configured,
+				ready      => 1,
+				configured => 1,
+				paid       => 0,
+			} ],
+		};
+	}
+
+	$c->render(json => { ok => 1, configured => $configured, groups => \@groups });
+}
+
 # POST /manager/room_namer
 sub action_44889 {
 	my $c = shift;

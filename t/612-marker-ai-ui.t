@@ -17,6 +17,11 @@ my $marker_panel = read_file("$root/public/js/manager/marker/02_input_panel.js")
 my $help = read_file("$root/perl/help/topics_apps.pl");
 
 # --- the controls the AI fold shows -------------------------------------------
+like($marker_page, qr/id="marker_ai_model"/, 'the fold has a model picker');
+like($marker_page, qr/hint="<%= &subs::ui\('Choose the model that edits the drawing'\) %>"/,
+	'and a hint naming what it chooses');
+unlike($marker_page, qr/<select id="marker_ai_model"[^\n]*<option/,
+	'the picker starts empty, so the script fills it');
 like($marker_page, qr/id="marker_ai_prompt"/, 'the fold has a prompt box');
 like($marker_page, qr/id="marker_ai_strength"/, 'the fold has a strength slider');
 like($marker_page, qr/class="button marker_ai_edit hover"/, 'the fold has an Edit with AI button');
@@ -28,10 +33,29 @@ like($marker_page, qr/id="marker_ai_cancel"[^>]*style="display:none;"/,
 # --- the button posts the crop and paints the answer on a new layer -----------
 like($marker_panel, qr{\Q'/manager/marker/ai/edit'\E},
 	'the button posts to the image-editing route');
+like($marker_panel, qr{\Q'/manager/marker/ai/models'\E},
+	'the panel fetches the model list from the house');
+like($marker_panel, qr/markerAiModelsLoad\(\)/,
+	'a loader fills the picker');
+like($marker_panel, qr/\$\('<optgroup>'\)/, 'the picker groups models by provider');
+like($marker_panel, qr/\.prop\('disabled', true\)/,
+	'a model that is not reachable is disabled');
+like($marker_panel, qr/jawnosT\('\(key needed\)'\)/,
+	'and says a key is needed');
+like($marker_panel, qr/jawnosT\('\(paid\)'\)/,
+	'a paid model says so');
+like($marker_panel, qr/select\.val\(configured\)/,
+	'the configured model is selected when offered');
+like($marker_panel, qr/firstReady/,
+	'else the first reachable model is selected');
 like($marker_panel, qr/markerNewLayer\(/, 'the answer is put on a new layer');
 like($marker_panel, qr/markerHistoryPush\(markerStructureRecord\(\)\)/,
 	'the new layer can be undone');
 like($marker_panel, qr/toDataURL\('image\/png'\)/, 'the crop is sent as a PNG');
+like($marker_panel, qr/\$\('#marker_ai_model'\)\.val\(\)/,
+	'the edit reads the chosen model');
+like($marker_panel, qr/model\s*:\s*model/,
+	'and sends it as the model field with the edit');
 
 # --- the answer is masked to the selection's own shape -----------------------
 # A lasso's crop is its bounding box, so the returned image has to be cut down
@@ -80,11 +104,14 @@ ok($marker_topic, 'the marker help topic is present');
 for my $control ('Describe how the AI should change the drawing',
 	'How much the AI changes the drawing',
 	'Edit the selected area, or the whole layer, with AI',
+	'Choose the model that edits the drawing',
 	'Cancel',
 	'Stop the AI edit') {
 	like($marker_topic, qr/\Q$control\E/, "the help topic lists '$control'");
 }
 like($marker_topic, qr/new layer/, 'the help topic says the answer lands on a new layer');
+like($marker_topic, qr/every image-editing model/, 'the help topic says the fold lists every image-editing model');
+like($marker_topic, qr/shown disabled/, 'and that a model without a key is shown disabled');
 like($marker_topic, qr/Cancel stops/, 'the help topic explains Cancel');
 like($marker_topic, qr/names the model that answered/, 'the help topic says the model is named');
 
