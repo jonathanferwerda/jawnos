@@ -161,6 +161,7 @@
 				<input type="range" id="marker_ai_strength" class="slider_bar" hint="How much the AI changes the drawing" min="5" max="95" step="5" value="65" style="width:89%">
 				<div class="marker_button_row">
 					<button class="button marker_ai_edit hover" hint="Edit the selected area, or the whole layer, with AI"><%= &subs::ui('Edit with AI') %></button>
+					<button class="button marker_ai_cancel hover" id="marker_ai_cancel" hint="Stop the AI edit" style="display:none;"><%= &subs::ui('Cancel') %></button>
 				</div>
 				<div class="marker_hint_line" id="marker_ai_status"><%= &subs::ui('Edits land on a new layer, so the original stays.') %></div>
 			</div>

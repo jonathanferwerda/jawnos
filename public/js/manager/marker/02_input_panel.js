@@ -677,11 +677,31 @@ $(document).on('click', '#marker_gallery', function() {
 // ---- AI editing ---------------------------------------------------------
 // The AI fold sends the active layer, or the crop around the selection, to the
 // image-editing model and paints the answer onto a new layer, so the original
-// stays and undo can take the new layer away again.
+// stays and undo can take the new layer away again. A request can run for
+// minutes, so the fold keeps its handle: Cancel stops it, and the status line
+// names the model that answered when it lands.
+
+var markerAiRequest = null;
 
 function markerAiStatus(text, failed) {
 	$('#marker_ai_status').text(text).css('color', failed ? '#e5484d' : '');
 }
+
+// the fold's in-flight state: Edit is unavailable until the answer lands (or
+// the person cancels), and Cancel is only there while a request is open
+function markerAiBusy(busy) {
+	$('.marker_ai_edit').prop('disabled', !!busy);
+	$('#marker_ai_cancel').toggle(!!busy);
+}
+
+$(document).on('click', '.marker_ai_cancel', function() {
+	var request = markerAiRequest;
+	if (!request) { return; }
+	markerAiRequest = null;
+	request.abort();
+	markerAiBusy(false);
+	markerAiStatus(jawnosT('The AI edit was cancelled.'), false);
+});
 
 $(document).on('click', '.marker_ai_edit', function() {
 	var prompt = $('#marker_ai_prompt').val() || '';
@@ -693,9 +713,20 @@ $(document).on('click', '.marker_ai_edit', function() {
 	var layer = markerActiveLayer();
 	if (!layer) { return; }
 	var rect;
+	// snapshot the mask while the selection is still live: a selection cleared
+	// or redrawn during the request must not change the shape the answer is
+	// cut to. A no-selection edit leaves the snapshot undefined, so a stale
+	// mask can never clip a whole-layer answer.
+	var maskSnapshot;
 	if (typeof markerSelection !== 'undefined' && markerSelection.active && markerSelection.mask) {
 		if (typeof markerSelectionAnchor === 'function' && markerSelection.floating) { markerSelectionAnchor(); }
 		rect = markerSelectionClipRect(layer);
+		if (rect && markerSelection.mask) {
+			maskSnapshot = document.createElement('canvas');
+			maskSnapshot.width = rect.w;
+			maskSnapshot.height = rect.h;
+			maskSnapshot.getContext('2d').drawImage(markerSelection.mask, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
+		}
 	}
 	else {
 		rect = { x: 0, y: 0, w: layer.canvas.width, h: layer.canvas.height };
@@ -707,10 +738,9 @@ $(document).on('click', '.marker_ai_edit', function() {
 	crop.getContext('2d').drawImage(layer.canvas, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
 	var data = crop.toDataURL('image/png');
 	var value = parseInt($('#marker_ai_strength').val(), 10);
-	var button = $(this);
-	button.prop('disabled', true);
+	markerAiBusy(true);
 	markerAiStatus(jawnosT('The AI is working…'), false);
-	$.ajax({
+	var request = $.ajax({
 		url: '/manager/marker/ai/edit',
 		type: 'POST',
 		dataType: 'json',
@@ -723,22 +753,38 @@ $(document).on('click', '.marker_ai_edit', function() {
 			app: markerApp()
 		},
 		success: function(r) {
+			markerAiRequest = null;
+			markerAiBusy(false);
 			if (!r || !r.ok || !r.image) {
 				markerAiStatus('\u2717 ' + ((r && r.error) || jawnosT('The AI did not answer.')), true);
-				button.prop('disabled', false);
 				return;
 			}
 			var img = new Image();
 			img.onload = function() {
 				var target = rect;
 				var doc = markerDocSize();
+				// cut the answer to the mask snapshotted when the request went
+				// out, not the selection as it stands now: a lasso changes only
+				// inside the lasso, while a rectangle is unchanged because its
+				// mask is opaque across the whole crop.
+				var masked = img;
+				if (maskSnapshot) {
+					masked = document.createElement('canvas');
+					masked.width = target.w;
+					masked.height = target.h;
+					var mctx = masked.getContext('2d');
+					mctx.drawImage(img, 0, 0, target.w, target.h);
+					mctx.globalCompositeOperation = 'destination-in';
+					mctx.drawImage(maskSnapshot, 0, 0);
+					mctx.globalCompositeOperation = 'source-over';
+				}
 				if (typeof markerSelection !== 'undefined' && markerSelection && markerSelection.active && typeof markerSelectionNone === 'function') { markerSelectionNone(); }
 				markerHistoryPush(markerStructureRecord());
 				var nl = markerNewLayer('AI: ' + prompt.substring(0, 40));
 				nl.canvas.width = doc.w;
 				nl.canvas.height = doc.h;
 				nl.ctx = nl.canvas.getContext('2d');
-				nl.ctx.drawImage(img, target.x, target.y, target.w, target.h);
+				nl.ctx.drawImage(masked, target.x, target.y, target.w, target.h);
 				nl.sessionDirty = true;
 				markerLayers.push(nl);
 				markerLayerActive = markerLayers.length - 1;
@@ -746,18 +792,26 @@ $(document).on('click', '.marker_ai_edit', function() {
 				if (typeof markerStatusRefresh === 'function') { markerStatusRefresh(); }
 				markerCompose();
 				markerAutosaveSoon();
-				markerAiStatus(jawnosT('The AI changed the drawing on a new layer.'), false);
-				button.prop('disabled', false);
+				if (r.model) {
+					markerAiStatus(jawnosT('The AI changed the drawing on a new layer. {0} answered.', r.model), false);
+				}
+				else {
+					markerAiStatus(jawnosT('The AI changed the drawing on a new layer.'), false);
+				}
 			};
 			img.onerror = function() {
 				markerAiStatus('\u2717 ' + jawnosT('The AI did not answer.'), true);
-				button.prop('disabled', false);
 			};
 			img.src = r.image;
 		},
-		error: function() {
+		error: function(xhr, textStatus) {
+			// a cancel aborts the request, and its own handler has already put
+			// the fold back and said so; the abort must not overwrite that
+			if (textStatus == 'abort') { return; }
+			markerAiRequest = null;
+			markerAiBusy(false);
 			markerAiStatus('\u2717 ' + jawnosT('The AI did not answer.'), true);
-			button.prop('disabled', false);
 		}
 	});
+	markerAiRequest = request;
 });
