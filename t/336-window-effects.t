@@ -92,8 +92,8 @@ like($fit, qr/function windowRestorer.*?jawnosWindowMinimizeOut\(win\)/s, 'and b
 like($fit, qr/jawnosWindowWobbleStart\(win, dragGroup\)/, 'a drag starts the lean, and the pile below it leans too');
 like($fit, qr/jawnosWindowWobbleMove\(win, p\.pageX, p\.pageY\)/, 'each drag event feeds the spring');
 like($fit, qr/jawnosWindowWobbleStop\(win\)/, 'and the drop lets it settle');
-like($fit, qr/else if \(d\.y < windowTopLimit\(\) \+ 10\).*?var was = parseFloat\(pd\.css\('top'\)\);.*?pd\.css\(\{ 'top': ok \}\);.*?if \(Math\.abs\(was - ok\) > 0\.5 && typeof jawnosWindowEffect == 'function'\) \{\s*jawnosWindowEffect\(pd, 'snap'\);\s*\}/s,
-	'a drop above the clothesline settles only when the top actually snapped');
+like($fit, qr/else if \(d\.y < windowTopLimit\(\) \+ 10\).*?var was = parseFloat\(pd\.css\('top'\)\);.*?pd\.css\(\{ 'top': ok \}\);.*?if \(Math\.abs\(was - ok\) > 0\.5 && typeof jawnosWindowEffect == 'function'\) \{.*?var block = \(typeof windowTiledBlockEls == 'function'\)\s*\? windowTiledBlockEls\(pd, dragGroup\)\s*: \[pd\[0\]\];\s*\$\.each\(block, function\(i, el\) \{ jawnosWindowEffect\(\$\(el\), 'snap'\); \}\);\s*\}/s,
+	'a drop above the clothesline snaps every card the drag carried');
 like($effects, qr/jawnos_effect_snap/, 'the top snap is cleaned up with the other one-shots');
 like($fit, qr/jawnosWindowEffect\(win, 'lock'\)/, 'the pin gives the window a kick');
 like($index, qr/jawnosWindowRestoreIn\(tw\)/, 'a named window shown from the bar bounces in');

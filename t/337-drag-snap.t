@@ -46,6 +46,16 @@ like($fit, qr/if \(half_box\) \{ top_limit = half_box\.top; \}/,
 unlike($windows, qr/if \(at\.x < \(ww \/ 10\) \|\| at\.x > \(ww - \(ww \/ 10\)\)\) \{ box\.hide\(\); return; \}/,
 	'the edge branch no longer hides the outline');
 
+# --- a pile let go above the line snaps every card, not just the held one ---
+# The windows below the held one are lifted with it and land with it; one snap
+# for the hand's card left the rest of the pile jumping into place.
+like($fit, qr/windowTiledBlockEls\(pd, dragGroup\)/,
+	'the snap takes the whole block the drag carried');
+like($fit, qr/\$\.each\(block, function\(i, el\) \{ jawnosWindowEffect\(\$\(el\), 'snap'\); \}\);/,
+	'every card in that block receives the snap');
+unlike($fit, qr/if \(Math\.abs\(was - ok\) > 0\.5 && typeof jawnosWindowEffect == 'function'\) \{\s*jawnosWindowEffect\(pd, 'snap'\);\s*\}/s,
+	'the held window is no longer the only one animated');
+
 # --- the restored window is re-anchored on the pointer ----------------------
 like($fit, qr/var home_left = parseFloat\(win\.css\('left'\)\) \|\| 0;/, 'the old left is read before the resize');
 like($fit, qr/var inst = win\.data\('ui-draggable'\);/, 'the live draggable is in reach');

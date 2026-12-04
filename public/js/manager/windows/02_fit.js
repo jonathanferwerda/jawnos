@@ -531,7 +531,13 @@ function windowDraggable(win) {
 					// only a drop that really moved up to the line snaps: a click on the
 					// title bar, or a release already at the limit, has nothing to land
 					if (Math.abs(was - ok) > 0.5 && typeof jawnosWindowEffect == 'function') {
-						jawnosWindowEffect(pd, 'snap');
+						// the windows below the held one were lifted with it, so they land
+						// with it: the whole block the drag carried snaps, not just the
+						// card in the hand
+						var block = (typeof windowTiledBlockEls == 'function')
+							? windowTiledBlockEls(pd, dragGroup)
+							: [pd[0]];
+						$.each(block, function(i, el) { jawnosWindowEffect($(el), 'snap'); });
 					}
 				}
 				else if (now - windows[p.target.id] < 250) {
