@@ -398,7 +398,7 @@ var jawnSoftSuggestDefs = {
 	warranty: {
 		label: 'Warranty',
 		units: ['m', 'h', 'd', 'w', 'M', 'y'],
-		items: ['-1d', '-1w', '-1M', '-3M', '-6M', '-1y', '-2y', '-5y', '-10y']
+		items: ['1d', '1w', '1M', '3M', '6M', '1y', '2y', '5y', '10y']
 	},
 	schedule: {
 		label: 'Repeat',
@@ -422,8 +422,8 @@ function softKbSuggestUnits(def) {
 }
 
 // A number already typed steers the row: 5 in a time field offers 5s, 5m, 5h,
-// 5d, 5w, 5M and 5y, in a duration 5m through 5y, and a warranty takes them
-// negative. The fixed chips follow, without repeats.
+// 5d, 5w, 5M and 5y, in a duration 5m through 5y, and a warranty takes the same
+// lengths forward. The fixed chips follow, without repeats.
 function softKbSuggestItems(def) {
 	var items = [];
 	var found = String(softKbSuggestText() || '').match(/\d+(?:\.\d+)?/g);
@@ -431,9 +431,7 @@ function softKbSuggestItems(def) {
 	if (n) {
 		var units = softKbSuggestUnits(def);
 		for (var i = 0; i < units.length; i++) {
-			var v = n + units[i];
-			if (jawnSoftContext == 'warranty') { v = '-' + v; }
-			items.push(v);
+			items.push(n + units[i]);
 		}
 	}
 	for (var j = 0; j < def.items.length; j++) {

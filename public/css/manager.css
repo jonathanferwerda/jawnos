@@ -5906,3 +5906,18 @@ select.jawnos_model_select.model_picker_native { display:none !important; }
 .model_picker_item { display:block; box-sizing:border-box; width:100%; padding:6px 9px; color:inherit; background:none; border:0; border-radius:6px; font:inherit; font-size:13px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:var(--jawnos-cursor-pointer, pointer); }
 .model_picker_item:hover { background:var(--panel-2); }
 .model_picker_item.selected { color:var(--panel); background:var(--ink, #333); }
+
+/* ---- a Configure input answers its save ---------------------------------
+   A value the server took wears a light-green edge for five seconds; one it
+   refused (a warranty that is not ahead of its record) wears red, as does the
+   appointment's own warranty field while its reading is behind the record. */
+.configure_input { transition: border-color .15s ease, box-shadow .15s ease; }
+.configure_input.configure_saved {
+	border-color: #9adf9a !important;
+	box-shadow: 0 0 0 2px rgba(154, 223, 154, .45);
+}
+.configure_input.configure_bad,
+.appointment .warranty.main_input.warranty_not_ahead {
+	border-color: #c0392b !important;
+	box-shadow: 0 0 0 2px rgba(192, 57, 43, .22);
+}

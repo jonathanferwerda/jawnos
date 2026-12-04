@@ -845,6 +845,37 @@ sub warranty_renewal_ok {
 	return ($warranty + 0) > (($now || &rightNow()) + 0) ? 1 : 0;
 }
 
+# The value a warranty setting is stored as, from the words a person typed.
+# A warranty is a moment ahead of every record it covers, so a length is kept
+# in the app's own offset spelling - negative, because ago_calc subtracts it:
+# "10y" and "-10y" both mean ten years ahead and are stored as "-10y". A
+# written calendar date is kept as written when it is ahead, and is refused
+# (undef) when it is behind, because a past date would expire every record.
+# The caller writes the answer and the panel re-renders the canonical spelling.
+sub warranty_setting_normalize {
+	my ($spec, $now) = @_;
+	return undef unless defined $spec;
+	my $t = $spec;
+	$t =~ s/^\s+|\s+$//g;
+	return undef unless length $t;
+	$now = &rightNow() unless $now;
+	# a written date ("Nov 12 2032", "2032-11-12") is read whole
+	my $when = &resolve_when($t, $now);
+	if (defined $when) {
+		return undef if $when <= $now;
+		return $t;
+	}
+	# a relative length: either sign is ahead, and the stored form keeps the
+	# compact spelling the person used with the house's minus sign
+	my $digits = &subs::number_words_to_digits($t);
+	my $ms = &subs::time_abbrev_translator($digits, $now);
+	return undef unless defined $ms && $ms =~ /^-?[0-9.]+$/ && $ms != 0;
+	my $body = $digits;
+	$body =~ s/^[+-]\s*//;
+	$body =~ s/^in\s+//i;
+	return '-' . $body;
+}
+
 # A login session's warranty is a deadline, but a session in use must not lapse
 # under the person. Given the deadline, the span it was minted with, and now,
 # return the deadline a fresh request earns. An already-expired warranty is

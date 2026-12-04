@@ -277,6 +277,16 @@ function configurationGrabber(data) {
 					}
 				}
 			}
+			// a save the caller asked to confirm: the redraw replaced the input,
+			// so put the light-green edge on the one the panel just drew
+			if (data['flash']) {
+				var flash_ok = data['flash'] === 'saved';
+				$.each(setting.length ? setting : [''], function(i, v) {
+					$('.configure_input[app="' + app + '"][setting="' + v + '"]').each(function() {
+						jawnosConfigureFlash($(this), flash_ok);
+					});
+				});
+			}
 		}
 	});
 }

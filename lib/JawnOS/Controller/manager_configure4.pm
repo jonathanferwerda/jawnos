@@ -312,6 +312,19 @@ sub action_19033 {
 	my $value = $c->param('value');
 	my $timestamp = $c->param('timestamp');
 	my $source = $c->param('source');
+	# A warranty is always ahead of the records it covers. The field accepts
+	# either sign ("10y", "-10y") and a written date; store the canonical
+	# negative offset so every reader of the setting agrees it is in the
+	# future, and refuse a date that has already passed so it cannot expire the
+	# app's history the moment it is saved.
+	if ($setting eq 'warranty') {
+		my $canonical = &subs::warranty_setting_normalize($value, &subs::rightNow());
+		if (!defined $canonical) {
+			$c->render(json => { ok => 0, error => 'warranty_not_ahead' });
+			return;
+		}
+		$value = $canonical;
+	}
 	# a destructive rename plans its history drops before the rows are relabelled,
 	# then tombstones them under the unified name once the rename has run
 	my $history_plan;
@@ -429,6 +442,13 @@ sub action_19033 {
 	}
 
 	&Websocket::send($app, { console => &Websocket::console_command('setAppointmentAttr', $app, $setting, $value)});
+	# A warranty answers as JSON with the canonical value the server stored, so
+	# the panel can show "-10y" for "10y" in place (and keep the light-green
+	# edge on the field) instead of redrawing the card around it.
+	if ($setting eq 'warranty') {
+		$c->render(json => { ok => 1, app => $app, setting => $setting, value => $value });
+		return;
+	}
 	if ($source eq 'panel') {
 
 		my $window = &centre_view_grabber({ c => $c, app => $c->param('app'), timestamp => $timestamp, cached => 'no' });

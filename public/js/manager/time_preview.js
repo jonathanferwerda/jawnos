@@ -38,6 +38,15 @@ function jawnosTimePreviewPaint(appointment, response) {
 	put('.schedule_preview', response.schedule);
 	put('.warranty_preview', response.warranty);
 	put('.quantity_preview', response.quantity);
+	// A warranty behind its own record cannot be saved, so the field wears the
+	// red border while the line under it keeps showing the moment that was read.
+	// An older server sends no `ahead`, and then the field is left as it was.
+	var warranty = response.warranty || {};
+	var warranty_field = appointment.find('.warranty');
+	var not_ahead = warranty.timestamp !== undefined && warranty.timestamp !== null && warranty.ahead === 0;
+	warranty_field.toggleClass('warranty_not_ahead', !!not_ahead);
+	if (not_ahead) { warranty_field.attr('aria-invalid', 'true'); }
+	else { warranty_field.removeAttr('aria-invalid'); }
 }
 
 function jawnosTimePreviewRequest(appointment, deep) {

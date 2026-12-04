@@ -523,6 +523,21 @@ $(document).on('change', '.movement_device_input', function() {
 	});
 });
 
+// A Configure input reports its save on its own edge: light green for five
+// seconds when the server took the value, red when it refused one (a warranty
+// that is not ahead). The timer lives on the element, so a re-rendered input
+// carries its own flash without clearing another's.
+function jawnosConfigureFlash(input, ok) {
+	var el = $(input);
+	if (!el.length) { return; }
+	clearTimeout(el.data('configure_flash_timer'));
+	el.removeClass('configure_saved configure_bad');
+	el.addClass(ok ? 'configure_saved' : 'configure_bad');
+	el.data('configure_flash_timer', setTimeout(function() {
+		el.removeClass('configure_saved configure_bad');
+	}, 5000));
+}
+
 $(document).on('change', '.configure_input', function(e) {
 	var e = $(this);
 	url = '/manager/configure';
@@ -551,6 +566,19 @@ $(document).on('change', '.configure_input', function(e) {
 		type: 'POST',
 		data: data,
 		success: function(response) {
+			// A value the server refused (a warranty behind the record) is not
+			// written; outline the field red instead of pretending it saved.
+			if (response && response.ok === 0) { jawnosConfigureFlash(e, false); return; }
+			// A warranty comes back as JSON carrying the canonical spelling, so
+			// "10y" is shown as "-10y" without a redraw that would drop the field.
+			if (response && response.ok === 1 && response.setting === 'warranty') {
+				e.val(response.value);
+				if (button.length) {
+					button.find('.ability_label').html('<b>' + button.attr('formatted_setting') + ':</b> ' + String(response.value).slice(0,20));
+				}
+				jawnosConfigureFlash(e, true);
+				return;
+			}
 			// a rename into a name the house already knows answers with a conflict,
 			// not with a display: the panel asks which value keeps the name. This is
 			// also the only path a phone takes - its keyboard has no Enter, just a
@@ -566,7 +594,12 @@ $(document).on('change', '.configure_input', function(e) {
 				button.find('.ability_label').html('<b>' + button.attr('formatted_setting') + ':</b> ' + value.slice(0,20));
 			}
 			if (e.closest('#configuration_container').length) {
-				configurationGrabber({ app: app, setting: [setting] });
+				// the panel redraws the ability, so ask it to put the flash on the
+				// input it draws rather than the one this reply replaces
+				configurationGrabber({ app: app, setting: [setting], flash: 'saved' });
+			}
+			else {
+				jawnosConfigureFlash(e, true);
 			}
 		}
 	});

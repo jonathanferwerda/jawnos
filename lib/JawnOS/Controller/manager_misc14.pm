@@ -93,6 +93,11 @@ sub action_45297 {
 	}
 	my $warranty_ms = &warranty_resolve($warranty_spec,
 		$is_transaction ? $ago_ms : ($ago_ms > $now ? $ago_ms : $now), $deep);
+	# A warranty is a moment ahead of its record. The line's own moment is the
+	# anchor, so a backdated record may carry a warranty that is already behind
+	# now and still be right; the reader marks only those behind their anchor.
+	my $warranty_anchor = $is_transaction ? $ago_ms : ($ago_ms > $now ? $ago_ms : $now);
+	my $warranty_ahead = (defined $warranty_ms && $warranty_ms > $warranty_anchor) ? 1 : 0;
 
 	my $duration_spec = $c->param('duration') // '';
 	my $duration_default = 0;
@@ -160,6 +165,7 @@ sub action_45297 {
 				: ($deep ? &subs::ui('Could not read a warranty') : &subs::ui('Reading the words...')),
 			timestamp => $warranty_ms,
 			default => $warranty_default,
+			ahead => $warranty_ahead,
 			read => (defined $warranty_ms ? 1 : 0),
 		},
 		duration => {

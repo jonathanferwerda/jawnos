@@ -250,10 +250,20 @@ sub manager_reset($c) {
 	my $warranty_holder = $timestamp;
 	$warranty_holder = $server_time if $server_time > $timestamp;
 	my $warranty_spec = $c->param('warranty');
+	my $warranty_typed = (defined $warranty_spec && $warranty_spec =~ /\S/) ? 1 : 0;
 	$warranty_spec = &subs::setting_grabber({ app => $app, setting => 'warranty' }) unless defined $warranty_spec && $warranty_spec =~ /\S/;
 	$warranty_spec = '-10y' unless defined $warranty_spec && $warranty_spec =~ /\S/;
 	my $warranty = &warranty_resolve($warranty_spec, $warranty_holder, 1);
 	$warranty = &subs::ago_calc($warranty_spec, $warranty_holder) unless defined $warranty;
+	# A warranty typed behind its own record would expire the row on the next
+	# haircut. Keep the app's default instead, so the press still writes a
+	# usable record; the field's own reading marks the refused value.
+	if ($warranty_typed && (!defined $warranty || $warranty <= $warranty_holder)) {
+		my $fallback = &subs::setting_grabber({ app => $app, setting => 'warranty' }) || '-10y';
+		my $resolved = &warranty_resolve($fallback, $warranty_holder, 1);
+		$resolved = &subs::ago_calc($fallback, $warranty_holder) unless defined $resolved;
+		$warranty = $resolved if defined $resolved && $resolved > $warranty_holder;
+	}
 	$returner->{'warranty'} = $warranty;
 	my $usual_schedule = &subs::setting_grabber({ app => $app, setting => 'schedule' });
 	# Not expanded here. A usual schedule can name hundreds of future repeats, and
