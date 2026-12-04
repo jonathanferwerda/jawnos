@@ -767,7 +767,23 @@ sub ai_image_edit {
 	$data ||= {};
 	my $prompt = $data->{'prompt'} || '';
 	return (undef, undef, 'no prompt') unless length $prompt;
-	$prompt .= ' Keep the composition and every part of the picture the request does not mention unchanged.';
+	# "How much to change" is only a native field on Cloudflare; the other
+	# providers read the request text alone. Compose one instruction here so
+	# the slider means the same thing everywhere, and derive the percentage
+	# from the same 0.05..0.95 range Cloudflare is sent, so the two cannot
+	# disagree.
+	my $strength_pct = sub {
+		my $v = shift;
+		return undef unless defined $v && $v =~ /\A\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*\z/;
+		my $pct = int(( $v + 0 ) * 100 + 0.5);
+		$pct = 5 if $pct < 5;
+		$pct = 95 if $pct > 95;
+		return $pct;
+	};
+	my $change = $strength_pct->($data->{'strength'});
+	my $ask = $prompt;
+	$ask .= " Change about $change% of the picture." if defined $change;
+	$ask .= ' Keep the composition and every part of the picture the request does not mention unchanged.';
 	my $image = defined $data->{'image'} ? $data->{'image'} : '';
 	my $mime = $data->{'mime'} || 'image/png';
 	if ($image =~ /^data:([^;,]+)?;base64,(.*)$/s) {
@@ -805,7 +821,7 @@ sub ai_image_edit {
 			'Authorization' => 'Bearer ' . $key,
 		} => form => {
 			model          => $real,
-			prompt         => $prompt,
+			prompt         => $ask,
 			image          => { content => $image_bytes, filename => 'image.png', 'Content-Type' => $mime },
 			size           => $size,
 			n              => 1,
@@ -839,7 +855,7 @@ sub ai_image_edit {
 		return (undef, undef, 'no Google key is set (Configure, Plat, Provider access)') unless length $key;
 		my $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . $real . ':generateContent?key=' . url_escape($key);
 		my $payload = {
-			contents => [ { role => 'user', parts => [ { text => $prompt }, { inline_data => { mime_type => $mime, data => $image } } ] } ],
+			contents => [ { role => 'user', parts => [ { text => $ask }, { inline_data => { mime_type => $mime, data => $image } } ] } ],
 			generationConfig => { responseModalities => [ 'TEXT', 'IMAGE' ] },
 		};
 		my $tx = $ua->post($url => { 'Content-Type' => 'application/json' } => json => $payload);
@@ -875,7 +891,7 @@ sub ai_image_edit {
 		my $tx = $ua->post($url => {
 			'Authorization' => 'Bearer ' . $token,
 			'Content-Type'  => 'application/json',
-		} => json => { prompt => $prompt, image => $image, strength => $strength });
+		} => json => { prompt => $ask, image => $image, strength => $strength });
 		return (undef, undef, 'could not reach Cloudflare: ' . $tx->error->{'message'}) if $tx->error;
 		my $res = $tx->res;
 		return (undef, undef, 'the image model answered ' . $res->code . ': ' . substr(($res->body || ''), 0, 200))
@@ -888,7 +904,7 @@ sub ai_image_edit {
 	# Any other model: whatever the chat layer hands back as an image part.
 	my ($parts, $err) = &subs::ai_chat_parts(
 		$model,
-		[ { role => 'user', content => $prompt, images => [ { data => $image, mime => $mime } ] } ],
+		[ { role => 'user', content => $ask, images => [ { data => $image, mime => $mime } ] } ],
 		undef,
 		'image_edit_assistant',
 	);
