@@ -627,10 +627,95 @@ sub action_5455 {
 }
 
 # GET /manager/warehouse/journal
+# One item's or one source document's journal, and - with a period (or from/to) -
+# the day's arrivals instead: every positive movement in the window, so "what did
+# I stock in today" reads the same table the shelf already keeps.
 sub action_5474 {
 	my $c = shift;
-	my $item = &subs::unformat_name($c->param('item'));
+	my $item = &subs::unformat_name($c->param('item') // '');
 	my $source_uuid = $c->param('source_uuid');
+	my $period = lc($c->param('period') // '');
+	$period =~ s/^\s+|\s+$//g;
+	if (length $period || defined $c->param('from') || defined $c->param('to')) {
+		my $now = &subs::rightNow();
+		my ($start, $end, $label);
+		if ($period eq '' || $period eq 'today' || $period eq 'day') {
+			($start, $end) = &subs::period_bounds('day', $now);
+			$label = 'today';
+		}
+		elsif ($period eq 'yesterday') {
+			($start, $end) = &subs::period_bounds('day', $now - 86400000);
+			$label = 'yesterday';
+		}
+		elsif ($period =~ /^(?:this[\s_]?week|week)$/) {
+			($start, $end) = &subs::period_bounds('week', $now);
+			$label = 'this week';
+		}
+		elsif ($period =~ /^last[\s_]?week$/) {
+			my ($this) = &subs::period_bounds('week', $now);
+			($start, $end) = &subs::period_bounds('week', $this - 1000);
+			$label = 'last week';
+		}
+		elsif ($period =~ /^(?:this[\s_]?month|month)$/) {
+			($start, $end) = &subs::period_bounds('month', $now);
+			$label = 'this month';
+		}
+		elsif ($period =~ /^last[\s_]?month$/) {
+			my ($this) = &subs::period_bounds('month', $now);
+			($start, $end) = &subs::period_bounds('month', $this - 1000);
+			$label = 'last month';
+		}
+		elsif ($period =~ /^(?:this[\s_]?year|year)$/) {
+			($start, $end) = &subs::period_bounds('year', $now);
+			$label = 'this year';
+		}
+		elsif ($period =~ /^last[\s_]?year$/) {
+			my ($this) = &subs::period_bounds('year', $now);
+			($start, $end) = &subs::period_bounds('year', $this - 1000);
+			$label = 'last year';
+		}
+		else {
+			my $read = sub {
+				my ($value, $day_end) = @_;
+				return undef unless defined $value && length $value;
+				return $value + 0 if $value =~ /^\d+$/;
+				my $epoch = eval { str2time($value) };
+				return undef unless $epoch;
+				return $epoch * 1000 + ($day_end ? 86400000 : 0);
+			};
+			$start = $read->($c->param('from'), 0);
+			$end = $read->($c->param('to'), 1);
+			$label = 'in that period';
+		}
+		return $c->render(json => { ok => 0, error => 'period', period => $period, count => 0, arrivals => [], rows => [] })
+			unless defined $start && defined $end && $end > $start;
+		my $q = &subs::db_query(
+			'select item, quantity, unit, place, type, timestamp, data from warehouse'
+				. ' where cast(timestamp as integer) >= ? and cast(timestamp as integer) < ?'
+				. ' and cast(quantity as real) > 0 order by cast(timestamp as integer) asc limit 500',
+			$start, $end
+		);
+		my @rows = $q ? @{ $q->hashes } : ();
+		my @arrivals;
+		foreach my $r ( @rows ) {
+			next unless ref $r eq 'HASH';
+			my $data = eval { decode_json($r->{'data'} || '') } || {};
+			push @arrivals, {
+				item => $r->{'item'} // '',
+				quantity => 0 + ($r->{'quantity'} // 0),
+				unit => $r->{'unit'} // '',
+				place => $r->{'place'} // '',
+				type => $r->{'type'} // '',
+				reason => $data->{'reason'} // '',
+				timestamp => $r->{'timestamp'} // '',
+				when => eval { &subs::clock_zone_text($r->{'timestamp'}, undef, '%a %b %d %Y, %I:%M%P') } || '',
+			};
+		}
+		return $c->render(json => {
+			ok => 1, period => $label, from => $start, to => $end,
+			item => '', count => scalar @arrivals, arrivals => \@arrivals, rows => \@rows,
+		});
+	}
 	my ($q,$rows);
 	if ($source_uuid) {
 		# movements caused by a particular document (transaction/invoice)

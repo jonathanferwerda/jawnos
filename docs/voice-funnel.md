@@ -57,6 +57,7 @@ The Guide window and its associate call the same answers through
 spoken request on a screen gets the same answer as the wrist.
 
 A fast resolver returns `{ handled => 1, speech => '...' }`; `voice_brain` speaks it and never calls the model. Add the next one when a question has a reliable, cheap answer.
+The read path now also answers a person's age from the saved birthday, an average weight over a period, expired tasks and the next task renewal, and the day's sunrise and sunset. The warehouse journal and the store's sales read take a period, so what did I stock in today and how much did the store make this week are app actions over the same tables.
 
 The funnel is on unless `__president/voice_funnel` is set to `off`; that is the escape hatch back to the old unscoped prompt.
 

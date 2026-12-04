@@ -208,18 +208,58 @@ sub action_52015 {
 	$c->render(json => $state || { error => &subs::ui('Automations are unavailable.') });
 }
 
+# The saved condition rule a person names ("the rain rule"). The rule's match is
+# the condition the engine compares, so this matches the spoken name against
+# that and the app it wakes. One match is the rule; none or several is refused.
+sub _weather_automation_named {
+	my ($want, $scope) = @_;
+	my $needle = &subs::unformat_name($want // '');
+	return (undef, 'Say which weather rule.') unless length $needle;
+	my $state = eval { &subs::weather_automation_state($scope || {}) } || {};
+	my $rules = ref $state->{'rules'} eq 'ARRAY' ? $state->{'rules'} : [];
+	my @match;
+	foreach my $rule ( @{$rules} ) {
+		next unless ref $rule eq 'HASH';
+		my $shape = &subs::unformat_name($rule->{'match'} // '');
+		next unless length $shape;
+		push @match, $rule
+			if $shape eq $needle || index($shape, $needle) >= 0 || index($needle, $shape) >= 0;
+	}
+	return (undef, 'I could not find a weather rule for ' . $want . '.') unless @match;
+	return (undef, 'More than one weather rule matches ' . $want . '; say which one.') if @match > 1;
+	return ($match[0], '');
+}
+
 # POST /manager/weather/automation
 sub action_52016 {
 	my $c = shift;
+	my $scope = $automation_scope->($c);
+	my $uuid = $c->param('uuid') || '';
+	my $name = $c->param('name') || '';
+	my $remove = ($c->param('remove') ? 1 : 0);
+	my $removed;
+	# A spoken turn names the rule by its condition; the saved row holds the
+	# uuid the writer removes, so the model never invents one.
+	if ($remove && !length $uuid && length $name) {
+		my $why = '';
+		($removed, $why) = &_weather_automation_named($name, $scope);
+		unless ($removed) {
+			$c->render(json => { error => $why || 'I could not find that weather rule.' });
+			return;
+		}
+		$uuid = $removed->{'uuid'} // '';
+	}
 	my $result = eval { &subs::weather_automation_save({
-		uuid => $c->param('uuid') || '',
+		uuid => $uuid,
 		match => $c->param('match') || '',
 		app => $c->param('app') || '',
 		action => $c->param('action') || 'start',
 		location => $c->param('location') || '',
-		remove => ($c->param('remove') ? 1 : 0),
-	}, $automation_scope->($c)) };
-	$c->render(json => $result || { error => &subs::ui('The automation was not saved.') });
+		remove => $remove,
+	}, $scope) };
+	$result ||= { error => &subs::ui('The automation was not saved.') };
+	$result->{'removed'} = $removed if $removed && ref $result eq 'HASH';
+	$c->render(json => $result);
 }
 
 # POST /manager/weather/observe

@@ -8,6 +8,7 @@ symbol or route, `perl scripts/where.pl <name>` prints its file:line.
 
 Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, setting and test behind one line here.
 
+- agents (topic agents): 3 file(s), 5 route(s)
 - app_measures (no topic): 1 file(s), 1 route(s)
 - appointments (topic appointments): 3 file(s), 3 route(s)
 - box_office (topic box_office): 18 file(s), 12 route(s)
@@ -134,13 +135,13 @@ One route: `perl scripts/where.pl /manager/pen`.
 
 ## capabilities
 
-146 app actions across 44 app(s), plus 5 cross-cutting (page, remote_control, web_measure).
+156 app actions across 45 app(s), plus 5 cross-cutting (page, remote_control, web_measure).
 One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 
 ## helpers
 
 728 Manager helpers across 37 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-3464 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+3468 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware

@@ -593,8 +593,19 @@ sub action_24764 {
 sub action_24761 {
 	my $c = shift;
 	my $number = $c->param('number') || '';
+	my $person = $c->param('person') || '';
+	# A spoken turn names the caller; the house's own contact lines hold the
+	# number, so the person never has to say - and the house never stores - one.
+	if (!length $number && length $person) {
+		$number = &subs::contact_for_name($person, 'phone');
+		unless (length $number) {
+			$c->render(json => { ok => 0, error => 'I do not have a phone number for ' . $person . '.' });
+			return;
+		}
+	}
 	my $saved = &phone_route_set($number, $c->param('flow'));
 	$saved->{'resolved'} = &phone_route_for($number) if $saved->{'ok'};
+	$saved->{'person'} = $person if length $person;
 	# a number's route decides what the phone does before it rings, so it has to
 	# reach the phone now rather than at the next sync
 	unless (($c->param('remoted') || '') eq 'yes') {

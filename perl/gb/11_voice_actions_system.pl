@@ -263,6 +263,58 @@ push @gb::app_actions, (
 			return 'The Wi-Fi radio is now ' . $state . '.';
 		},
 	},
+	# Bluetooth is a radio of its own: the Wi-Fi radio action above cannot touch
+	# it, so the power request goes to the Bluetooth route. The action and state
+	# are fixed by the spoken sentence, but the bridge forwards only declared
+	# parameters, so both are named here and required.
+	{
+		app => 'network', do => 'bluetooth_off', kind => 'write',
+		method => 'post', route => '/manager/network/bluetooth/action',
+		params => {
+			action => 'power, the Bluetooth action that switches the adapter',
+			state => 'off',
+		},
+		required => { action => 'the Bluetooth power action', state => 'off' },
+		confirm => 'I can turn Bluetooth off. Confirm it and I will.',
+		desc => 'turn the Bluetooth radio off',
+		speech => sub {
+			my ($d) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			my $err = $d->{'error'} // '';
+			return 'I could not turn Bluetooth off: ' . $err . '.' if length $err;
+			return 'Bluetooth is off.' if $d->{'ok'} && defined $d->{'powered'} && !$d->{'powered'};
+			return 'I sent the Bluetooth power request.';
+		},
+	},
+	# A saved profile is keyed by kind and network, so the person can name the
+	# office network without saying (or the house storing) its passphrase. The
+	# controller resolves the name; the model never invents a key.
+	{
+		app => 'network', do => 'join_saved_wifi', kind => 'write',
+		method => 'post', route => '/manager/network/apply',
+		params => {
+			name => 'the saved network profile to join, such as office wifi',
+			kind => 'wifi or ethernet, when the profile name is not given',
+			key => 'the saved profile key, when the profile name is not given',
+		},
+		required => { name => 'the saved network name' },
+		confirm => 'I can join that saved network. Confirm it and I will.',
+		desc => 'join a saved Wi-Fi or wired network by its name',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $err = $d->{'error'} // '';
+			return 'I could not join that network: ' . $err . '.' if length $err;
+			my $ssid = ($d->{'ssid'} // '') ne '' ? $d->{'ssid'}
+				: (($d->{'key'} // '') =~ /^wifi:(.*)$/s ? $1 : '');
+			my $name = $ssid ne '' ? $ssid
+				: (($p->{'name'} // '') ne '' ? $p->{'name'} : 'the saved network');
+			return 'I joined ' . $name . '.'
+				if $d->{'ok'} || ($d->{'key'} // '') ne '' || ($d->{'ssid'} // '') ne '';
+			return 'I sent the network request.';
+		},
+	},
 	{
 		app => 'network', do => 'vpn', kind => 'write',
 		method => 'post', route => '/manager/network/vpn',
@@ -297,6 +349,56 @@ push @gb::app_actions, (
 			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
 			return 'The house is locked.' if ($d->{'target'} // '') eq '';
 			return 'This screen is locked.';
+		},
+	},
+	# Approving a waiting device and revoking a paired one both need the security
+	# action open, so the confirmation carries the fingerprint warning. The
+	# controller resolves the device's own name to a row; a voice turn never has
+	# to invent a uuid.
+	{
+		app => 'security', do => 'approve_device', kind => 'write',
+		method => 'post', route => '/manager/security/device_request_decide',
+		params => {
+			name => 'the pending device to approve, when more than one is waiting',
+			uuid => 'the pending request\'s uuid, when it is known',
+			decision => 'approve',
+		},
+		required => { decision => 'approve' },
+		confirm => 'I can approve that device. Confirm it and I will; it may ask for your fingerprint.',
+		desc => 'approve a device waiting to join the house',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $err = $d->{'error'} // '';
+			return 'I could not approve that device: ' . $err . '.' if length $err;
+			my $name = ($d->{'name'} // '') ne '' ? $d->{'name'}
+				: (($p->{'name'} // '') ne '' ? $p->{'name'} : 'the device');
+			return 'I approved ' . $name . '.' if $d->{'ok'};
+			return 'I could not approve that device.';
+		},
+	},
+	{
+		app => 'security', do => 'revoke_device', kind => 'write',
+		method => 'post', route => '/manager/security/device_revoke',
+		params => {
+			person => 'the person whose device to revoke, such as Brian',
+			device => 'the device name, such as old phone',
+			uuid => 'the paired device\'s uuid, when it is known',
+		},
+		required => {},
+		confirm => 'I can revoke that device. Confirm it and I will; it may ask for your fingerprint.',
+		desc => 'revoke a paired device and its house-key share',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $err = $d->{'error'} // '';
+			return 'I could not revoke that device: ' . $err . '.' if length $err;
+			my $name = ($d->{'name'} // '') ne '' ? $d->{'name'}
+				: (($p->{'device'} // '') ne '' ? $p->{'device'} : 'that device');
+			return 'I revoked ' . $name . '.' if $d->{'ok'} || ($d->{'uuid'} // '') ne '';
+			return 'I could not revoke that device.';
 		},
 	},
 

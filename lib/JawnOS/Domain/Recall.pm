@@ -53,7 +53,7 @@ sub voice_recall_answer($text, $meta = {}) {
 	my $answer;
 	foreach my $finder (
 		\&_recall_doing, \&_recall_longest, \&_recall_time_spent,
-		\&_recall_friends, \&_recall_seen, \&_recall_unseen,
+		\&_recall_friends, \&_recall_count, \&_recall_seen, \&_recall_unseen,
 		\&_recall_last_talk, \&_recall_most_time,
 	) {
 		$answer = $finder->($low, $device, $now);
@@ -313,6 +313,25 @@ sub _recall_friends($low, $device, $now) {
 		: 'Your friends are ' . &_recall_list(@names[0 .. ($#names > 11 ? 11 : $#names)])
 			. ($#names > 11 ? ' and ' . ($#names - 11) . ' more' : '') . '.';
 	return { handled => 1, kind => 'recall', mode => 'friends', count => scalar @names, speech => $speech };
+}
+
+# "How many people do I know?" - the active person apps the house holds. A
+# hidden person is not counted, and a house with no people leaves the turn.
+sub _recall_count($low, $device, $now) {
+	return undef unless $low =~ /\bhow\s+many\s+(?:people|contacts|persons?)\b/;
+	# "know" and "have records" are the count's own shapes; a bare "have"
+	# would also claim "how many people have I seen", which is a history read.
+	return undef unless $low =~ /\bknow\b/
+		|| $low =~ /\bhow\s+many\s+(?:people|contacts|persons?)\s+do\s+(?:i|we)\s+have\b/
+		|| $low =~ /\bhow\s+many\s+(?:people|contacts|persons?)\s+does\s+the\s+house\s+have\b/
+		|| $low =~ /\brecords?\b/;
+	my $apps = &_recall_person_apps();
+	return undef unless @{$apps};
+	my @visible = grep { &_recall_app_visible($_, $device) } @{$apps};
+	return undef unless @visible;
+	my $n = scalar @visible;
+	my $speech = $n == 1 ? 'You know one person.' : 'You know ' . $n . ' people.';
+	return { handled => 1, kind => 'recall', mode => 'count', count => $n, speech => $speech };
 }
 
 # "Who did I see last week?" - the person apps with a presence row in a period.

@@ -130,6 +130,28 @@ push @gb::app_actions, (
 		},
 	},
 
+	# Marking a folder read is the inbox's own bulk action; the route answers how
+	# many letters it changed, so the speech can say whether anything moved.
+	{
+		app => 'email', do => 'mark_all_read', kind => 'write',
+		method => 'post', route => '/manager/mail/email/mark_read',
+		params => {
+			folder => 'the folder to mark read, inbox unless given',
+		},
+		required => {},
+		confirm => 'I can mark all my mail read. Confirm it and I will.',
+		desc => 'mark every letter in a folder read',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $n = 0 + ($d->{'count'} // 0);
+			my $folder = ($p->{'folder'} // '') ne '' ? $p->{'folder'} : 'inbox';
+			return 'Every letter in ' . $folder . ' was already read.' unless $n;
+			return 'I marked ' . $n . ' letter' . ($n == 1 ? '' : 's') . ' read in ' . $folder . '.';
+		},
+	},
+
 	# ---- Chat / SMS -------------------------------------------------------
 	# The SMS road belongs to the Chat app's help topic (app => 'chat').
 	{
@@ -173,6 +195,54 @@ push @gb::app_actions, (
 			my $num = ($d->{'number'} // '') ne '' ? $d->{'number'} : 'that number';
 			my $who = ($p->{'person'} // '') ne '' ? $p->{'person'} : $num;
 			return 'Calling ' . $who . '.';
+		},
+	},
+	# One number's own route sends its calls straight to voicemail. The controller
+	# resolves a person's name to the number the house has for them, so the voice
+	# turn can name the person and still say which number it routed.
+	{
+		app => 'phone', do => 'route_voicemail', kind => 'write',
+		method => 'post', route => '/manager/phone/route',
+		params => {
+			person => 'the person whose calls should go to voicemail, when the house knows their number',
+			number => 'the number whose calls should go to voicemail, when no person is named',
+			flow => 'voicemail',
+		},
+		required => { flow => 'the route to save' },
+		confirm => 'I can send their calls straight to voicemail. Confirm it and I will.',
+		desc => 'send one caller\'s calls straight to voicemail',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $err = $d->{'error'} // '';
+			return 'I could not change that caller\'s route: ' . $err . '.' if length $err;
+			return 'I could not change that caller\'s route.' unless $d->{'ok'};
+			my $who = ($p->{'person'} // '') ne '' ? $p->{'person'}
+				: (($d->{'number'} // '') ne '' ? $d->{'number'} : 'that caller');
+			my $at = ($p->{'person'} // '') ne '' && ($d->{'number'} // '') ne ''
+				? ' at ' . $d->{'number'} : '';
+			return 'Calls from ' . $who . $at . ' now go straight to voicemail.';
+		},
+	},
+	# The phone IVR settings, distinct from the receptionist's arm action: this is
+	# the saved "screen every call" switch the Phone app's own pane writes.
+	{
+		app => 'phone', do => 'start_screening', kind => 'write',
+		method => 'post', route => '/manager/phone/ivr',
+		params => { enabled => '1 to start screening every call, 0 to stop' },
+		required => { enabled => 'on or off' },
+		confirm => 'I can start screening my calls. Confirm it and I will.',
+		desc => 'turn call screening on or off',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $raw = (ref $d->{'ivr'} eq 'HASH' && exists $d->{'ivr'}{'enabled'})
+				? $d->{'ivr'}{'enabled'} : ($p->{'enabled'} // '');
+			return 'I changed call screening.' unless defined $raw && length $raw;
+			return $raw =~ /^(?:yes|1|on)$/i
+				? 'I turned on call screening.' : 'I turned off call screening.';
 		},
 	},
 	# Recent is the same list the Phone app's pane shows; missed keeps only the
@@ -431,6 +501,50 @@ push @gb::app_actions, (
 			return 'The coding agent is not working on anything.' if $state eq 'none';
 			my $task = ($d->{'task'} // '') ne '' ? $d->{'task'} : 'a task';
 			return 'The coding agent is ' . ($state eq 'active' ? 'working on ' : $state . ' on ') . $task . '.';
+		},
+	},
+	# A saved weather rule names the condition it watches and the app it wakes.
+	# The controller matches the spoken name against that condition, so "the rain
+	# rule" removes the row without the model knowing its uuid.
+	{
+		app => 'weather', do => 'remove_rule', kind => 'write',
+		method => 'post', route => '/manager/weather/automation',
+		params => {
+			name => 'the rule to turn off, by its condition, such as rain',
+			uuid => 'the rule\'s uuid, when it is known',
+			remove => '1 to turn the rule off',
+		},
+		required => { remove => 'the removal switch' },
+		confirm => 'I can turn that weather rule off. Confirm it and I will.',
+		desc => 'turn off a saved weather automation rule',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $err = $d->{'error'} // '';
+			return 'I could not turn off that rule: ' . $err . '.' if length $err;
+			my $removed = ref $d->{'removed'} eq 'HASH' ? $d->{'removed'} : {};
+			my $match = ($removed->{'match'} // '') ne '' ? $removed->{'match'}
+				: (($p->{'name'} // '') ne '' ? $p->{'name'} : 'that rule');
+			my $app = ($removed->{'app_label'} // '') ne '' ? ' to ' . $removed->{'app_label'} : '';
+			my $label = $match =~ /^(?:the|my|our|this|that)\b/i ? $match : 'the ' . $match . ' rule';
+			return 'I turned off ' . $label . $app . '.';
+		},
+	},
+	# Stopping the coding agent is the run's own cancel; it stops after the step
+	# it is on and rolls nothing back, which the confirmation says.
+	{
+		app => 'agents', do => 'stop_coding', kind => 'write',
+		method => 'post', route => '/manager/coding/cancel',
+		params => { conversation => 'the coding conversation, coding unless given' },
+		required => {},
+		confirm => 'I can stop the coding agent after its current step. Confirm it and I will.',
+		desc => 'stop the coding agent after its current step',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			return 'The coding agent is stopping after this step.' if $d->{'ok'};
+			my $err = ($d->{'error'} // '') ne '' ? $d->{'error'} : 'there is no run to stop';
+			return 'I could not stop the coding agent: ' . $err . '.';
 		},
 	},
 	# Pen writes on request; the poem lands in the conversation and is spoken.

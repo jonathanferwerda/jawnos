@@ -627,16 +627,79 @@ sub voice_funnel_history_answer($text, $meta = {}) {
 	return $result->('You last saw ' . $label . ' on ' . $when . '.');
 }
 
+# The raw birthday a person's own panel or the house's birthday list keeps, so
+# "how old" can tell a date with a year from one without. saved_birthday_ms
+# resolves either shape to a moment, filling in the current year when none was
+# recorded; the raw text is what says whether an age may be calculated.
+sub _voice_funnel_birthday_text($app, $label) {
+	my $own = eval { &subs::setting_grabber({ app => &subs::unformat_name($app), setting => 'birthday' }) };
+	return $own if defined $own && $own =~ /\S/;
+	my $all = eval { &subs::saved_birthdays() } || {};
+	return '' unless ref $all eq 'HASH' && scalar keys %{$all};
+	my @want;
+	foreach my $name ( $app, $label ) {
+		next unless defined $name && length $name;
+		my $k = lc $name;
+		$k =~ s/['\x{2019}]//g;
+		$k =~ s/_/ /g;
+		$k =~ s/\s+/ /g;
+		$k =~ s/^\s+|\s+$//g;
+		push @want, $k if length $k;
+	}
+	foreach my $k ( @want ) {
+		return $all->{$k} if defined $all->{$k};
+	}
+	# A name whose words all sit inside the other's, as saved_birthday_ms does:
+	# "Lincoln" finds "Abraham Lincoln".
+	foreach my $k ( @want ) {
+		my %q = map { $_ => 1 } split ' ', $k;
+		foreach my $key ( sort keys %{$all} ) {
+			my %kw = map { $_ => 1 } split ' ', $key;
+			my ($all_in, $all_out) = (1, 1);
+			$all_in = 0 foreach grep { !$kw{$_} } keys %q;
+			$all_out = 0 foreach grep { !$q{$_} } keys %kw;
+			return $all->{$key} if $all_in || $all_out;
+		}
+	}
+	return '';
+}
+
+# The year a written birthday names, or undef when it names only a month and
+# day. A lone four-figure number is a year; so is a slash date's trailing year.
+sub _voice_funnel_birthday_year($text) {
+	return undef unless defined $text && length $text;
+	if ($text =~ /(?:^|[^\d-])(-?\d{1,4})-(\d{1,2})-(\d{1,2})(?![\d-])/) { return $1 + 0; }
+	if ($text =~ /\b\d{1,2}\/\d{1,2}\/(\d{2,4})\b/) {
+		my $y = $1 + 0;
+		return $y < 100 ? ($y < 69 ? 2000 + $y : 1900 + $y) : $y;
+	}
+	if ($text =~ /\b(\d{4})\b/) { return $1 + 0; }
+	return undef;
+}
+
 # Answer a "who is <name>", "what's <name>'s phone/email", "how do I know
-# <name>" or "when is <name>'s birthday" question from the person's own
-# records, without a model. It claims only those shapes: "when did I last see
-# <name>" belongs to voice_funnel_history_answer, and an ambiguous or tied name
-# returns undef so the Guide can ask which person was meant.
+# <name>", "how old is <name>" or "when is <name>'s birthday" question from
+# the person's own records, without a model. It claims only those shapes:
+# "when did I last see <name>" belongs to voice_funnel_history_answer, and an
+# ambiguous or tied name returns undef so the Guide can ask which person was
+# meant.
 sub voice_funnel_person_answer($text, $meta = {}) {
 	$meta ||= {};
 	my $low = lc(defined $text ? $text : '');
 	my ($name, $field);
-	if ($low =~ /\bwhen(?:['\x{2019}]s|s|\s+is|\s+was)\s+(.+?)[\x27\x{2019}]s\s+birthday\b/) {
+	if ($low =~ /\bhow\s+old\s+(?:is|was|are)\s+(.+?)\s*[?.!]*$/) {
+		($name, $field) = ($1, 'age');
+	}
+	elsif ($low =~ /\bwhat\s+age\s+(?:is|was)\s+(.+?)\s*[?.!]*$/) {
+		($name, $field) = ($1, 'age');
+	}
+	elsif ($low =~ /\bwhat(?:['\x{2019}]s|s|\s+is)\s+(.+?)[\x27\x{2019}]s\s+age\b/) {
+		($name, $field) = ($1, 'age');
+	}
+	elsif ($low =~ /\bwhen\s+(?:was|were)\s+(.+?)\s+born\b/) {
+		($name, $field) = ($1, 'born');
+	}
+	elsif ($low =~ /\bwhen(?:['\x{2019}]s|s|\s+is|\s+was)\s+(.+?)[\x27\x{2019}]s\s+birthday\b/) {
 		($name, $field) = ($1, 'birthday');
 	}
 	elsif ($low =~ /\bhow\s+do\s+(?:i|we|you)\s+know\s+(.+?)\s*[?.!]*$/) {
@@ -656,6 +719,7 @@ sub voice_funnel_person_answer($text, $meta = {}) {
 		return undef;
 	}
 	$name =~ s/^\s+|\s+$//g;
+	$name =~ s/\s+(?:now|today)\s*$//;
 	return undef unless length $name;
 	my $resolved = eval { &subs::guide_resolve_target($name, kind => 'person') } || {};
 	return undef unless ref $resolved eq 'HASH' && $resolved->{'ok'}
@@ -702,6 +766,36 @@ sub voice_funnel_person_answer($text, $meta = {}) {
 		my $when = localtime($birth / 1000)->strftime('%B %d');
 		$when =~ s/\b0(\d)/$1/;
 		return $result->($label . "'s birthday is " . $when . '.');
+	}
+	if ($field eq 'age' || $field eq 'born') {
+		my $birth = eval { &subs::saved_birthday_ms($app) };
+		return undef unless defined $birth && $birth =~ /^-?\d+$/;
+		my $raw = &_voice_funnel_birthday_text($app, $label);
+		my $year = &_voice_funnel_birthday_year($raw);
+		# Whole years are counted on the person's calendar, the same house zone
+		# the day bounds use, then the worker's zone is put back.
+		my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+		my $t = localtime(int($birth / 1000));
+		my $date = $t->strftime('%B %d');
+		$date =~ s/\b0(\d)/$1/;
+		my $full = $t->strftime('%B %d, %Y');
+		my $age;
+		if (defined $year) {
+			my $now = localtime(int(&subs::rightNow() / 1000));
+			$age = $now->year - $t->year;
+			$age-- if $now->mon < $t->mon || ($now->mon == $t->mon && $now->mday < $t->mday);
+		}
+		$restore_zone->() if ref $restore_zone eq 'CODE';
+		if (!defined $year) {
+			return $result->($label . ($field eq 'born'
+				? ' was born on ' . $date . ', but the year is not recorded.'
+				: "'s birthday is " . $date . ', but the year is not recorded.'));
+		}
+		return undef unless $age >= 0 && $age <= 150;
+		my $years = $age . ($age == 1 ? ' year' : ' years');
+		return $result->($label . ($field eq 'born'
+			? ' was born on ' . $full . ' and is ' . $years . ' old.'
+			: ' is ' . $years . ' old.'));
 	}
 	# "who is <name>" gives what the house holds at a glance: the relationship,
 	# then the saved contact lines and birthday. Nothing known is left to the Guide.
@@ -1125,7 +1219,15 @@ sub voice_funnel_task_answer($text, $meta = {}) {
 	my $low = lc(defined $text ? $text : '');
 	$low =~ s/[\x{2018}\x{2019}]/'/g;
 	my ($mode, $app_words);
-	if ($low =~ /\bwhat(?:'s|s|\s+is)\s+due\b/
+	if ($low =~ /\bexpired\s+tasks?\b/
+		|| $low =~ /\btasks?\b.*\b(?:expired|let\s+slide|stopped\s+doing)\b/
+		|| $low =~ /\blet\s+slide\b|\b(?:what|which)\s+have\s+(?:i|we)\s+stopped\s+doing\b/) {
+		$mode = 'expired';
+	}
+	elsif ($low =~ /\bnext\s+task\b|\bnext\s+thing\s+on\s+my\s+list\b|\btask\b.*\bdue\s+next\b/) {
+		$mode = 'next';
+	}
+	elsif ($low =~ /\bwhat(?:'s|s|\s+is)\s+due\b/
 		|| $low =~ /\b(?:what|which)\s+tasks?\s+are\s+due\b/) {
 		return undef if $low =~ /\b(?:tomorrow|next\s+week|next\s+month|this\s+month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/;
 		$mode = 'due';
@@ -1137,7 +1239,9 @@ sub voice_funnel_task_answer($text, $meta = {}) {
 	else {
 		return undef;
 	}
-	$app_words = $1 if $low =~ /\b(?:for|in|on)\s+(.+?)\s*[?.!]*$/;
+	# "the next thing on my list" names no app; a list named after one still
+	# scopes the open, due and expired reads.
+	$app_words = $1 if $mode ne 'next' && $low =~ /\b(?:for|in|on)\s+(.+?)\s*[?.!]*$/;
 	my $device = $meta->{'chip_id'};
 	my $app;
 	if (defined $app_words && length $app_words) {
@@ -1149,15 +1253,42 @@ sub voice_funnel_task_answer($text, $meta = {}) {
 	# Every list is hidden: the house has an answer, but this turn may not read
 	# it, so the Guide keeps the turn rather than saying "no tasks" wrongly.
 	return undef if @apps && !@visible;
+	# With no task list at all the house has nothing to read; leave the turn
+	# rather than claim its routine is empty.
+	return undef if $mode eq 'expired' && !@apps;
 	my $now = &subs::rightNow();
 	my ($begin, $end) = &subs::period_bounds('day', $now);
 	return undef unless defined $begin && defined $end;
-	my @name;
+	my (@name, @due);
 	foreach my $list_app (@visible) {
 		my $list = &_voice_funnel_task_list($list_app);
 		foreach my $t ( @{$list} ) {
 			if ($mode eq 'open') {
 				next unless &_voice_funnel_task_open($t, $now);
+			}
+			elsif ($mode eq 'expired') {
+				my $completed = lc($t->{'completed'} // '');
+				next unless $t->{'expired'} || $completed eq 'expired';
+			}
+			elsif ($mode eq 'next') {
+				# The next renewal is a date whether or not the task's own Open rule
+				# has fired yet; an expired or switched-off task has none.
+				next if $t->{'expired'};
+				my $state = lc($t->{'completed'} // '');
+				next if $state eq 'expired' || $state eq 'off';
+				my $renew = ($t->{'renew_freq'} // 0) + 0;
+				my $last = ($t->{'last_completed'} // 0) + 0;
+				next unless $renew > 0 && $last > 0;
+				# A renewal already behind us is not the next one: step by whole
+				# intervals to the first renewal still ahead, so an overdue task
+				# keeps its next date instead of vanishing from the answer.
+				my $due = &subs::task_renewal_anchor($last, $now) + $renew;
+				$due += (int(($now - $due) / $renew) + 1) * $renew if $due < $now;
+				next unless $due >= $now;
+				my $name = eval { &subs::format_name($t->{'task'}) } // '';
+				$name = $t->{'task'} unless length $name;
+				push @due, { name => $name, due => $due } if length $name;
+				next;
 			}
 			else {
 				next unless &_voice_funnel_task_due_today($t, $now, $begin, $end);
@@ -1167,12 +1298,33 @@ sub voice_funnel_task_answer($text, $meta = {}) {
 			push @name, $name if length $name;
 		}
 	}
+	# "what's my next task due" is the earliest renewal still ahead, and
+	# nothing ahead is a decline rather than an invented date.
+	if ($mode eq 'next') {
+		return undef unless @due;
+		my ($pick) = sort { $a->{'due'} <=> $b->{'due'} } @due;
+		my $day = localtime(int($pick->{'due'} / 1000))->strftime('%A, %B %d');
+		return {
+			handled => 1, kind => 'task',
+			speech => 'Your next task is ' . $pick->{'name'} . ', due ' . $day . '.',
+		};
+	}
 	my $label = defined $app ? (eval { &subs::format_name($app) } // '') : '';
 	my $n = scalar @name;
 	my @shown = $n > 6 ? @name[0 .. 5] : @name;
 	my $more = $n > 6 ? ' and ' . ($n - 6) . ' more' : '';
 	my $speech;
-	if ($mode eq 'due') {
+	if ($mode eq 'expired') {
+		unless ($n) {
+			$speech = length $label ? $label . ' has no expired tasks.' : 'You have no expired tasks.';
+		}
+		else {
+			$speech = 'You have ' . ($n == 1 ? 'one expired task' : $n . ' expired tasks')
+				. (length $label ? ' for ' . $label : '') . ': '
+				. &_voice_funnel_list(@shown) . $more . '.';
+		}
+	}
+	elsif ($mode eq 'due') {
 		unless ($n) {
 			$speech = length $label ? $label . ' has nothing due today.' : 'Nothing is due today.';
 		}
@@ -1336,9 +1488,13 @@ sub voice_funnel_measure_answer($text, $meta = {}) {
 	my $low = lc(defined $text ? $text : '');
 	$low =~ s/[\x{2018}\x{2019}]/'/g;
 	$low =~ s/\s+/ /g;
-	my ($measure, $period, $when, $reading);
+	my ($measure, $period, $when, $reading, $average);
 
-	if ($low =~ /\bweigh(?:ed|ing|s)?\b/ && $low =~ /\b(?:when|what\s+day|how\s+long\s+ago)\b/
+	if (($low =~ /\b(?:average|mean|averaged|averaging)\b/)
+		&& $low =~ /\bweigh(?:t|ts|ed|ing|s)?\b/) {
+		($measure, $average) = ('weight', 1);
+	}
+	elsif ($low =~ /\bweigh(?:ed|ing|s)?\b/ && $low =~ /\b(?:when|what\s+day|how\s+long\s+ago)\b/
 		&& $low =~ /\b(?:last|latest|most\s+recent)\b/) {
 		($measure, $when) = ('weight', 'last');
 	}
@@ -1373,6 +1529,62 @@ sub voice_funnel_measure_answer($text, $meta = {}) {
 	}
 	else {
 		return undef;
+	}
+
+	# "what's my average weight this month" is a mean over the readings in the
+	# period, not the latest value or the trend. The house zone bounds it, and a
+	# period with no readings leaves the turn.
+	if ($average) {
+		my $app = eval { &subs::voice_funnel_self_app() } || '';
+		return undef unless length $app;
+		my $now = &subs::rightNow();
+		my ($from, $to, $label);
+		if ($low =~ /\b(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sep|sept|october|oct|november|nov|december|dec)\b/) {
+			my $anchor = eval { &subs::resolve_when($1, $now) };
+			return undef unless defined $anchor;
+			($from, $to) = &subs::period_bounds('month', $anchor);
+			$label = 'in ' . ucfirst(lc($1));
+		}
+		elsif ($low =~ /\blast\s+week\b/) {
+			my ($this) = &subs::period_bounds('week', $now);
+			($from, $to) = &subs::period_bounds('week', $this - 1000);
+			$label = 'last week';
+		}
+		elsif ($low =~ /\bthis\s+week\b|\bweek\b/) {
+			($from, $to) = &subs::period_bounds('week', $now);
+			$label = 'this week';
+		}
+		elsif ($low =~ /\blast\s+month\b/) {
+			my ($this) = &subs::period_bounds('month', $now);
+			($from, $to) = &subs::period_bounds('month', $this - 1000);
+			$label = 'last month';
+		}
+		elsif ($low =~ /\blast\s+year\b/) {
+			my ($this) = &subs::period_bounds('year', $now);
+			($from, $to) = &subs::period_bounds('year', $this - 1000);
+			$label = 'last year';
+		}
+		elsif ($low =~ /\bthis\s+year\b|\byear\b/) {
+			($from, $to) = &subs::period_bounds('year', $now);
+			$label = 'this year';
+		}
+		else {
+			($from, $to) = &subs::period_bounds('month', $now);
+			$label = 'this month';
+		}
+		return undef unless defined $from && defined $to;
+		my $readings = &_voice_funnel_measure_readings($app, 'weight', $from, $to);
+		return undef unless ref $readings eq 'ARRAY' && @{$readings};
+		my $sum = 0;
+		$sum += $_->{'value'} for @{$readings};
+		my $n = scalar @{$readings};
+		my $mean = $sum / $n;
+		my $unit = &_voice_funnel_measure_unit($app, 'weight');
+		$unit = '' if lc($unit) eq 'weight';
+		my $speech = 'Your average weight ' . $label . ' was '
+			. &_voice_funnel_measure_number($mean) . (length $unit ? ' ' . $unit : '')
+			. ', across ' . $n . ($n == 1 ? ' reading.' : ' readings.');
+		return { handled => 1, kind => 'measure', measure => 'weight', count => $n, speech => $speech };
 	}
 
 	my $answer = eval { &Manager::help_measure($measure, $period // 'month', undef, $when, $reading) };
@@ -1484,7 +1696,7 @@ sub voice_funnel_agenda_answer($text, $meta = {}) {
 	if (defined $which && $which eq 'next') {
 		my $rows = eval {
 			&subs::db_query(
-				"select uuid, app, type, timestamp, notes from appointments where cast(timestamp as integer) >= ? and type in ($event_sql) order by cast(timestamp as integer) asc limit 100",
+				"select uuid, app, type, timestamp, duration, notes from appointments where cast(timestamp as integer) >= ? and type in ($event_sql) order by cast(timestamp as integer) asc limit 100",
 				$now, @event_types)->hashes;
 		} || [];
 		foreach my $row ( @{$rows} ) {
@@ -1495,10 +1707,33 @@ sub voice_funnel_agenda_answer($text, $meta = {}) {
 			my $label = &_voice_funnel_agenda_label($row);
 			my $clock = &_voice_funnel_agenda_clock($ts);
 			my $day = localtime(int($ts / 1000))->strftime('%A, %B %d');
+			my $dur_ms = (defined $row->{'duration'} && $row->{'duration'} =~ /^-?\d+$/)
+				? abs($row->{'duration'} + 0) : 0;
+			my $duration = $dur_ms ? &_voice_funnel_duration($dur_ms) : '';
+			my $base = 'Your next appointment is ' . $label . ' at ' . $clock . ' on ' . $day;
+			my $speech;
+			# The same next row answers three shapes: how long it lasts, when it
+			# ends, and how long until it starts. Each reads the duration it has.
+			if ($low =~ /\bhow\s+(?:much\s+)?time\b.*\bbefore\b|\bhow\s+long\s+(?:until|before)\b|\bhow\s+soon\b/) {
+				my $gap = eval { &subs::duration_sayer(($ts - $now) / 1000) } // '';
+				$speech = length $gap
+					? 'Your next appointment is in ' . $gap . ': ' . $label . '.'
+					: $base . '.';
+			}
+			elsif ($low =~ /\b(?:when|what\s+time)\b.*\bends?\b/ && $dur_ms) {
+				my $end_ts = $ts + $dur_ms;
+				my $end_clock = &_voice_funnel_agenda_clock($end_ts);
+				my $end_day = localtime(int($end_ts / 1000))->strftime('%A, %B %d');
+				$speech = 'Your next appointment, ' . $label . ', ends at ' . $end_clock . ' on ' . $end_day . '.';
+			}
+			else {
+				$speech = $base . (length $duration ? ', for ' . $duration : '') . '.';
+			}
 			return {
 				handled => 1, kind => 'agenda', which => 'next',
 				app => $row->{'app'}, title => $label, timestamp => 0 + $ts,
-				speech => 'Your next appointment is ' . $label . ' at ' . $clock . ' on ' . $day . '.',
+				duration => $dur_ms,
+				speech => $speech,
 			};
 		}
 		return undef;
@@ -1595,12 +1830,17 @@ sub voice_funnel_fast($text, $meta = {}) {
 	return undef if $low =~ /\bstation\b/;
 	# A weather question is answered from the forecast or the archive before the
 	# history resolver can mistake the words for a visit. The time words are the
-	# same set the target reader understands.
-	if ($low =~ /\bweather\b|\bforecast\b|\brain\b|\bsnow\b|\btemperature\b/
-		&& $low =~ /\b(?:what|how|will|was|were|did|is|forecast|tomorrow|today|yesterday|rain|snow|temperature|outside|high|low|wind|warmer|colder|compare)\b/) {
+	# same set the target reader understands. Sunrise, sunset and "gets dark"
+	# are the sun's own shapes and need no other weather word.
+	my $sun_words = ($low =~ /\bsunrise\b|\bsunset\b/ ? 1
+		: $low =~ /\b(?:get(?:s|ting)?|go(?:es|ing)?)\s+dark\b/ ? 1
+		: $low =~ /\bsun\s+(?:comes?\s+up|go(?:es)?\s+down)\b/ ? 1 : 0);
+	if (($low =~ /\bweather\b|\bforecast\b|\brain\b|\bsnow\b|\btemperature\b/ || $sun_words)
+		&& ($sun_words || $low =~ /\b(?:what|how|when|will|was|were|did|does|is|forecast|tomorrow|today|yesterday|rain|snow|temperature|outside|high|low|wind|warmer|colder|compare)\b/)) {
 		my $what = $low =~ /\brain\b|\bsnow\b|shower|precip/ ? 'precip'
 			: $low =~ /\bhigh\b|\blow\b/ ? 'highlow'
 			: $low =~ /\bwind\b/ ? 'wind'
+			: $sun_words ? 'sun'
 			: 'now';
 		return &voice_funnel_weather_answer('', $what, $low);
 	}
@@ -2115,12 +2355,60 @@ sub _voice_funnel_weather_compare_speech($days, $cdays, $clabel, $what) {
 	return $speech . ').';
 }
 
+# A sun time as a person reads it: "5:45 PM". The forecast carries an ISO
+# timestamp whose clock part is the local time at the place.
+sub _voice_funnel_sun_clock($iso) {
+	my ($h, $m);
+	if (($iso // '') =~ /T(\d{1,2}):(\d{2})/) { ($h, $m) = ($1 + 0, $2); }
+	elsif (($iso // '') =~ /^(\d{1,2}):(\d{2})/) { ($h, $m) = ($1 + 0, $2); }
+	else { return ''; }
+	my $ap = $h >= 12 ? 'PM' : 'AM';
+	$h %= 12;
+	$h = 12 if $h == 0;
+	return $h . ':' . sprintf('%02d', $m) . ' ' . $ap;
+}
+
 sub voice_funnel_weather_answer($when, $what, $text = '') {
 	my ($lat, $lon, $location_label) = &_voice_funnel_weather_location($text);
 	unless (defined $lat && defined $lon) {
 		return { handled => 1, kind => 'weather', speech => 'I do not have a recent location for the weather.' };
 	}
 	my $target = &_voice_funnel_weather_target($when, $text);
+	# Sunrise and sunset are one day of the forecast, not a weather range. A day
+	# outside it, or a day whose record has no sun time, leaves the turn.
+	if (($what // '') eq 'sun') {
+		my $today = &subs::weather_day_key(&subs::rightNow());
+		my ($from, $label) = ($today, 'today');
+		if ($target && defined $target->{'from'} && length $target->{'from'}) {
+			return undef if defined $target->{'to'} && length $target->{'to'} && $target->{'to'} ne $target->{'from'};
+			$from = $target->{'from'};
+			$label = $target->{'label'} // ('on ' . $from);
+		}
+		my $ask = lc(join(' ', defined($when) ? $when : '', defined($text) ? $text : ''));
+		my $want_rise = $ask =~ /\bsunrise\b|\bdawn\b|\bsun\s+(?:comes?\s+up|rises?)\b/ ? 1 : 0;
+		my $want_set = $ask =~ /\bsunset\b|\bdusk\b|\b(?:get(?:s|ting)?|go(?:es|ing)?)\s+dark\b|\bsun\s+go(?:es)?\s+down\b/ ? 1 : 0;
+		my $w = eval { &subs::weather_fetch($lat, $lon, { provider => 'openmeteo' }) };
+		return undef unless $w && ref $w eq 'HASH' && !$w->{'error'};
+		my ($day) = grep { ($_->{'date'} // '') eq $from } @{ $w->{'daily'} || [] };
+		return undef unless $day;
+		my $rise = &_voice_funnel_sun_clock($day->{'sunrise'});
+		my $set = &_voice_funnel_sun_clock($day->{'sunset'});
+		my $place = (length($location_label // '') && $location_label ne 'here') ? ' in ' . $location_label : '';
+		my $speech;
+		if ($want_rise && !$want_set) {
+			return undef unless length $rise;
+			$speech = 'The sun rises ' . $label . ' at ' . $rise . $place . '.';
+		}
+		elsif ($want_set && !$want_rise) {
+			return undef unless length $set;
+			$speech = 'The sun sets ' . $label . ' at ' . $set . $place . '.';
+		}
+		else {
+			return undef unless length $rise && length $set;
+			$speech = ucfirst($label) . ' the sun rises at ' . $rise . ' and sets at ' . $set . $place . '.';
+		}
+		return { handled => 1, kind => 'weather', what => 'sun', speech => $speech };
+	}
 	if ($target && length($target->{'from'} // '')) {
 		my $place = (length($location_label // '') && $location_label ne 'here') ? ' in ' . $location_label : '';
 		my $days = &_voice_funnel_weather_range_days($lat, $lon, $target->{'from'}, $target->{'to'});

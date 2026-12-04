@@ -826,17 +826,22 @@ push @gb::app_actions, (
 	{
 		app => 'store', do => 'sales_today', kind => 'read',
 		method => 'get', route => '/manager/store/sales/today',
-		params => {},
-		desc => 'read what the till sold today and the total',
+		params => {
+			period => 'day, week, month, year, yesterday, last_week, last_month or last_year, optional (today)',
+		},
+		desc => 'read what the till sold today or in a period and the total',
 		speech => sub {
 			my ($d) = @_;
 			$d = {} unless ref $d eq 'HASH';
+			return 'I could not read the store sales for that period.' if exists $d->{'ok'} && !$d->{'ok'};
+			my $period = lc($d->{'period'} // 'today');
+			$period = 'today' unless length $period;
 			my $count = defined $d->{'count'} ? $d->{'count'} + 0 : 0;
 			my $total = defined $d->{'total'} ? $d->{'total'} + 0 : 0;
-			return 'You have not sold anything today.' unless $count;
+			return 'You have not sold anything ' . $period . '.' unless $count;
 			my $items = defined $d->{'items'} ? $d->{'items'} + 0 : 0;
 			my $say = 'You made ' . $count . ' sale' . ($count == 1 ? '' : 's')
-				. ' today for ' . sprintf('%.2f', $total);
+				. ' ' . $period . ' for ' . sprintf('%.2f', $total);
 			$say .= ', across ' . $items . ' item' . ($items == 1 ? '' : 's') if $items;
 			return $say . '.';
 		},
@@ -953,6 +958,43 @@ push @gb::app_actions, (
 			my $say = 'You spent ' . sprintf('%.2f', $total) . ' at ' . $vendor . ' ' . $label;
 			if (@items) { $say .= ': ' . join(', ', @items); }
 			else { $say .= ' across ' . $count . ' purchase' . ($count == 1 ? '' : 's'); }
+			return $say . '.';
+		},
+	},
+	{
+		app => 'warehouse', do => 'journal', kind => 'read',
+		method => 'get', route => '/manager/warehouse/journal',
+		params => {
+			period => 'day, week, month, year, yesterday, last_week, last_month or last_year, optional (today)',
+			from => 'the start of a custom window in epoch milliseconds or YYYY-MM-DD, optional',
+			to => 'the end of a custom window in epoch milliseconds or YYYY-MM-DD, optional',
+			item => 'one item\'s journal instead of a period, optional',
+		},
+		desc => 'read what arrived in the warehouse in a day or other period',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			return 'I could not read the warehouse journal.' if exists $d->{'ok'} && !$d->{'ok'};
+			my $period = lc($d->{'period'} // 'today');
+			$period = 'today' unless length $period;
+			my $arrivals = (ref $d->{'arrivals'} eq 'ARRAY') ? $d->{'arrivals'} : [];
+			my $count = defined $d->{'count'} ? $d->{'count'} + 0 : scalar @{$arrivals};
+			return 'Nothing came into the warehouse ' . $period . '.' unless $count;
+			my @bits;
+			foreach my $a ( @{$arrivals} ) {
+				last if @bits >= 5;
+				next unless ref $a eq 'HASH';
+				my $item = $a->{'item'} // '';
+				next unless length $item;
+				$item = &subs::format_name($item);
+				my $qty = defined $a->{'quantity'} ? $a->{'quantity'} + 0 : 0;
+				my $unit = $a->{'unit'} // '';
+				push @bits, $item . ($qty ? ' (' . &subs::numeric_formatter($qty) . (length $unit ? ' ' . $unit : '') . ')' : '');
+			}
+			my $say = $count == 1 ? 'One thing came into the warehouse ' : $count . ' things came into the warehouse ';
+			$say .= $period;
+			$say .= ': ' . join(', ', @bits) if @bits;
+			$say .= ' and ' . ($count - scalar @bits) . ' more' if $count > scalar @bits;
 			return $say . '.';
 		},
 	},

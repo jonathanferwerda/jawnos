@@ -704,16 +704,79 @@ sub action_50205 {
 # GET /manager/store/sales/today
 # What the till sold today, for the voice answer. Completed sales are stored as
 # type=sale appointments and each one carries its own numbers hash, so the total
-# is read from the sale itself rather than re-worked from the catalogue. Today
-# is the house's local day, the same bounds the Handbook reads.
+# is read from the sale itself rather than re-worked from the catalogue. Today is
+# the default and stays the house's local day, the same bounds the Handbook reads;
+# an optional period (or from/to) reads the same sales over a week, month or year.
 sub action_50206 {
 	my $c = shift;
-	my $bounds = &handbook_day_bounds(undef, &subs::rightNow());
+	my $now = &subs::rightNow();
+	my $period = lc($c->param('period') // '');
+	$period =~ s/^\s+|\s+$//g;
+	my ($start, $end, $label);
+	if ($period eq '' || $period eq 'today' || $period eq 'day') {
+		my $bounds = &handbook_day_bounds(undef, $now);
+		($start, $end, $label) = ($bounds->{'start'}, $bounds->{'end'}, 'today');
+	}
+	elsif ($period eq 'yesterday') {
+		($start, $end) = &subs::period_bounds('day', $now - 86400000);
+		$label = 'yesterday';
+	}
+	elsif ($period =~ /^(?:this[\s_]?week|week)$/) {
+		($start, $end) = &subs::period_bounds('week', $now);
+		$label = 'this week';
+	}
+	elsif ($period =~ /^last[\s_]?week$/) {
+		my ($this) = &subs::period_bounds('week', $now);
+		($start, $end) = &subs::period_bounds('week', $this - 1000);
+		$label = 'last week';
+	}
+	elsif ($period =~ /^(?:this[\s_]?month|month)$/) {
+		($start, $end) = &subs::period_bounds('month', $now);
+		$label = 'this month';
+	}
+	elsif ($period =~ /^last[\s_]?month$/) {
+		my ($this) = &subs::period_bounds('month', $now);
+		($start, $end) = &subs::period_bounds('month', $this - 1000);
+		$label = 'last month';
+	}
+	elsif ($period =~ /^(?:this[\s_]?year|year)$/) {
+		($start, $end) = &subs::period_bounds('year', $now);
+		$label = 'this year';
+	}
+	elsif ($period =~ /^last[\s_]?year$/) {
+		my ($this) = &subs::period_bounds('year', $now);
+		($start, $end) = &subs::period_bounds('year', $this - 1000);
+		$label = 'last year';
+	}
+	elsif (defined $c->param('from') || defined $c->param('to')) {
+		# A custom window is epoch milliseconds, or a date whose day is included.
+		my $read = sub {
+			my ($value, $day_end) = @_;
+			return undef unless defined $value && length $value;
+			return $value + 0 if $value =~ /^\d+$/;
+			my $epoch = eval { str2time($value) };
+			return undef unless $epoch;
+			return $epoch * 1000 + ($day_end ? 86400000 : 0);
+		};
+		$start = $read->($c->param('from'), 0);
+		$end = $read->($c->param('to'), 1);
+		$label = 'in that period';
+	}
+	else {
+		return $c->render(json => {
+			ok => 0, error => 'period', period => $period,
+			count => 0, total => 0, items => 0, sales => [],
+		});
+	}
+	return $c->render(json => {
+		ok => 0, error => 'period', period => $period,
+		count => 0, total => 0, items => 0, sales => [],
+	}) unless defined $start && defined $end && $end > $start;
 	my $rows = &subs::db_query(
 		'select uuid, timestamp, data from appointments where type = ?'
 			. ' and cast(timestamp as integer) >= ? and cast(timestamp as integer) < ?'
 			. ' order by cast(timestamp as integer)',
-		'sale', $bounds->{'start'}, $bounds->{'end'}
+		'sale', $start, $end
 	)->hashes;
 	my ($count, $total, $items) = (0, 0, 0);
 	my @sales;
@@ -736,6 +799,9 @@ sub action_50206 {
 	}
 	$c->render(json => {
 		ok => 1,
+		period => $label,
+		from => $start,
+		to => $end,
 		count => $count,
 		total => 0 + sprintf('%.2f', $total),
 		items => $items,

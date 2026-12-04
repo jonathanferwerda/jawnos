@@ -53,10 +53,10 @@ foreach my $key ( @mine ) {
 	ok(defined $said && length $said, "$key speaks a sentence from an empty answer");
 }
 
-# The two reads are GETs with no parameters; the removal is a POST that names
+# The reads are GETs; sales today takes an optional period, the removal is a POST that names
 # the item and carries a confirmation because it changes the list.
 is_deeply([ sort keys %{ $by{'market/list'}->{'params'} } ], [], 'market list takes no parameters');
-is_deeply([ sort keys %{ $by{'store/sales_today'}->{'params'} } ], [], 'sales today takes no parameters');
+is_deeply([ sort keys %{ $by{'store/sales_today'}->{'params'} } ], ['period'], 'sales today takes an optional period');
 is_deeply([ sort keys %{ $by{'store/shifts_today'}->{'params'} } ], [], 'shifts today takes no parameters');
 
 my $remove = $by{'market/remove_item'} or BAIL_OUT('no market removal entry');

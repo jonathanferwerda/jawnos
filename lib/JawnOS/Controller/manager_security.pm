@@ -145,6 +145,35 @@ sub action_37842 {
 	$c->render(text => &security_initializer($c));
 }
 
+# Resolve "Brian's old phone" to one active paired device. A person name narrows
+# the roster by that person's uuid; the device words narrow it by the device's
+# own name. No match, or more than one, is refused rather than guessed.
+sub _paired_device_named($person, $device) {
+	my $person_uuid = '';
+	my $pwant = &subs::unformat_name($person // '');
+	if (length $pwant) {
+		my @people = grep {
+			my $shape = &subs::unformat_name($_->{'name'} // '');
+			length $shape && ($shape eq $pwant || index($shape, $pwant) >= 0);
+		} @{ &subs::db_select('people', undef, {})->hashes || [] };
+		return (undef, 'I know more than one person called ' . $person . '; say the device name too.') if @people > 1;
+		return (undef, 'I do not know anyone called ' . $person . '.') unless @people;
+		$person_uuid = $people[0]->{'uuid'} // '';
+	}
+	my $dwant = &subs::unformat_name($device // '');
+	my @rows = @{ &subs::db_select('paired_devices', undef, { status => 'active' })->hashes || [] };
+	@rows = grep { ($_->{'person_uuid'} // '') eq $person_uuid } @rows if length $person_uuid;
+	if (length $dwant) {
+		@rows = grep {
+			my $shape = &subs::unformat_name($_->{'name'} // '');
+			length $shape && ($shape eq $dwant || index($shape, $dwant) >= 0);
+		} @rows;
+	}
+	return (undef, 'I could not find that paired device.') unless @rows;
+	return (undef, 'That matches more than one device; say which one.') if @rows > 1;
+	return ($rows[0], '');
+}
+
 # POST /manager/security/device_revoke
 sub action_38137 {
 	my $c = shift;
@@ -156,12 +185,37 @@ sub action_38137 {
 		$c->render(json => { ok => 0, error => 'confirm with your fingerprint first', need_biometric => 1 });
 		return;
 	}
-	my $uuid = $c->param('uuid');
-	&subs::db_delete('paired_devices', { uuid => $uuid }) if $uuid;
-	&subs::house_key_share_revoke_device($uuid) if $uuid;
-	&subs::db_delete('security', { level => 'padlock_device', uuid => $uuid }) if $uuid;
-	&subs::db_query('delete from settings where app = ? and setting = ? and device = ?', '__president', 'padlock_device_time', $uuid) if $uuid;
-	$c->render(json => &security_initializer($c));
+	my $uuid = $c->param('uuid') || '';
+	my $row;
+	if (!length $uuid) {
+		my $person = $c->param('person') || '';
+		my $device = $c->param('device') || '';
+		if (length $person || length $device) {
+			my $why = '';
+			($row, $why) = &_paired_device_named($person, $device);
+			unless ($row) {
+				$c->render(json => { ok => 0, error => $why || 'I could not find that device.' });
+				return;
+			}
+			$uuid = $row->{'uuid'} // '';
+		}
+	}
+	unless (length $uuid) {
+		$c->render(json => { ok => 0, error => 'Which device should I revoke?' });
+		return;
+	}
+	$row ||= &subs::db_select('paired_devices', undef, { uuid => $uuid })->hashes->[0];
+	&subs::db_delete('paired_devices', { uuid => $uuid });
+	&subs::house_key_share_revoke_device($uuid);
+	&subs::db_delete('security', { level => 'padlock_device', uuid => $uuid });
+	&subs::db_query('delete from settings where app = ? and setting = ? and device = ?', '__president', 'padlock_device_time', $uuid);
+	my $sec = &security_initializer($c);
+	$c->render(json => {
+		%{ $sec || {} },
+		ok => 1, uuid => $uuid,
+		name => ($row ? ($row->{'name'} // '') : ''),
+		person => ($row ? ($row->{'person_uuid'} // '') : ''),
+	});
 }
 
 # POST /manager/security/person_assign
@@ -492,6 +546,31 @@ sub action_38439 {
 	$c->render(json => { ok => $local->{'ok'} ? 1 : 0, local => $local, mesh => $mesh });
 }
 
+# The pending request a person names, or the only one waiting. The request's
+# own name is the device name it asked to join as. A missing name accepts a
+# single pending row; none or several is refused rather than guessed.
+sub _pending_device_request_named($want) {
+	my $now = &subs::rightNow();
+	my $rows = &subs::db_select('device_requests', undef, { status => 'pending' })->hashes || [];
+	@{$rows} = grep { ($_->{'server_time'} // 0) > $now - 3600000 } @{$rows};
+	my $needle = &subs::unformat_name($want // '');
+	my @match;
+	if (length $needle) {
+		@match = grep {
+			my $shape = &subs::unformat_name($_->{'name'} // '');
+			length $shape && ($shape eq $needle || index($shape, $needle) >= 0);
+		} @{$rows};
+	}
+	else {
+		@match = @{$rows};
+	}
+	return (undef, length $want
+		? 'I could not find a pending device named ' . $want . '.'
+		: 'There is no device waiting to be approved.') unless @match;
+	return (undef, 'More than one device is waiting; say which one.') if @match > 1;
+	return ($match[0], '');
+}
+
 # POST /manager/security/device_request_decide
 sub action_38610 {
 	my $c = shift;
@@ -502,6 +581,17 @@ sub action_38610 {
 	my $uuid = $c->param('uuid') || '';
 	my $decision = ($c->param('decision') || '') eq 'approve' ? 'approve' : 'deny';
 	my $now = &subs::rightNow();
+	# A spoken turn names the waiting device, or leaves it out when only one is
+	# waiting. The request's own name is what the person said.
+	if (!length $uuid) {
+		my $name = $c->param('name') || '';
+		my ($pending, $why) = &_pending_device_request_named($name);
+		unless ($pending) {
+			$c->render(json => { ok => 0, error => $why || 'There is no device waiting to be approved.' });
+			return;
+		}
+		$uuid = $pending->{'uuid'} // '';
+	}
 	my $row = ($uuid && &subs::db_select('device_requests', undef, { uuid => $uuid, status => 'pending' })->hashes->[0]);
 	if ($row && $row->{'server_time'} > $now - 3600000) {
 		# A synced copy may reach an approving machine before the new columns do:
@@ -536,7 +626,15 @@ sub action_38610 {
 			&subs::db_update('device_requests', { status => 'denied', server_time => $now }, { uuid => $uuid });
 		}	}
 	my $sec = &security_initializer($c);
-	$c->render(json => { ok => 1, html => $sec->{'html'} });
+	my $fresh = ($row && ($row->{'server_time'} // 0) > $now - 3600000) ? 1 : 0;
+	my %out = (%{ $sec || {} }, uuid => $uuid,
+		name => ($row ? ($row->{'name'} // '') : ''), decision => $decision);
+	if ($fresh) { $out{'ok'} = 1; }
+	else {
+		$out{'ok'} = 0;
+		$out{'error'} = 'That device request has expired.';
+	}
+	$c->render(json => \%out);
 }
 
 # POST /manager/security/neighbour_link_delete

@@ -381,6 +381,54 @@ sub action_7869 {
 	$c->render(json => $result || { ok => 0, error => 'The profile could not be removed.' });
 }
 
+# Resolve a spoken network name ("office wifi") to the saved profile's kind and
+# key. The profile map is keyed by kind:SSID (or kind:interface), so compare the
+# words against the key, the SSID and the interface, ignoring case and
+# punctuation. An exact name wins over a substring; nothing else is guessed.
+sub _network_profile_named($want) {
+	my $needle = &subs::unformat_name($want // '');
+	return ('', '') unless length $needle;
+	# A person says "office wifi"; the saved profile is named "office". Drop the
+	# words that name the kind of network rather than the place.
+	my %generic = map { $_ => 1 } qw(wifi wi_fi wireless network saved the my our this that);
+	my @tokens = grep { length && !$generic{$_} } split /_+/, $needle;
+	@tokens = ($needle) unless @tokens;
+	my $config = eval { &subs::network_config() } || {};
+	my $profiles = ref $config->{'profiles'} eq 'HASH' ? $config->{'profiles'} : {};
+	my @matches;
+	foreach my $profile_key ( sort keys %{$profiles} ) {
+		my $stored = $profiles->{$profile_key};
+		next unless ref $stored eq 'HASH';
+		my $key = $stored->{'key'} // '';
+		my $ssid = $stored->{'ssid'} // ($key =~ /^wifi:(.*)$/s ? $1 : '');
+		my $interface = $stored->{'interface'} // ($key =~ /^ethernet:(.*)$/ ? $1 : '');
+		my @names = grep { length } ($key, $ssid, $interface,
+			($key =~ /^[a-z]+:(.*)$/s ? $1 : ''));
+		my $hit = 0;
+		foreach my $candidate ( @names ) {
+			my $shape = &subs::unformat_name($candidate);
+			next unless length $shape;
+			if ($shape eq $needle) { $hit = 1; last; }
+			my $all = 1;
+			foreach my $token ( @tokens ) {
+				$all = 0 unless index($shape, $token) >= 0;
+			}
+			if ($all) { $hit = 1; last; }
+		}
+		push @matches, $stored if $hit;
+	}
+	return ('', '') unless @matches;
+	my ($exact) = grep {
+		my $k = $_->{'key'} // '';
+		my $s = $_->{'ssid'} // ($k =~ /^wifi:(.*)$/s ? $1 : '');
+		&subs::unformat_name($k) eq $needle || &subs::unformat_name($s) eq $needle;
+	} @matches;
+	my $pick = $exact || $matches[0];
+	my $kind = $pick->{'kind'} // '';
+	$kind = $1 if !length $kind && ($pick->{'key'} // '') =~ /^([a-z]+):/;
+	return ($kind, $pick->{'key'} // '');
+}
+
 # POST /manager/network/apply
 #
 # "Apply now" applies the live network's effective profile. A kind and key
@@ -390,6 +438,18 @@ sub action_7871 {
 	my $c = shift;
 	my $kind = $c->param('kind') // '';
 	my $key = $c->param('key') // '';
+	my $name = $c->param('name') // '';
+	# A spoken turn names the saved network; the profile holds its kind and key,
+	# so the controller supplies them and the person never says a passphrase.
+	if (!length $kind && !length $key && length $name) {
+		my ($found_kind, $found_key) = &_network_profile_named($name);
+		unless (length $found_key) {
+			$c->render(json => { ok => 0, error => 'I could not find a saved network named ' . $name . '.' });
+			return;
+		}
+		$kind = $found_kind;
+		$key = $found_key;
+	}
 	my $result = eval {
 		length($kind)
 			? &subs::network_apply_saved($kind, $key)
