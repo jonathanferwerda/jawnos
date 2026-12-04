@@ -13,6 +13,7 @@ sub routes {
 	[10157, 'get', '/manager/configure/migrate/status', 'action_10157'],
 	[10205, 'post', '/manager/configure/deploy_neighbours', 'action_10205'],
 	[10222, 'post', '/manager/configure/update_now', 'action_10222'],
+	[52024, 'post', '/manager/configure/sync_kick', 'action_52024'],
 	[11684, 'post', '/manager/configure/remote_device_disconnect', 'action_11684'],
 	[11695, 'get', '/manager/configure/remote_device_connect', 'action_11695'],
 	[12141, 'post', '/manager/configure/remote_machine_input', 'action_12141'],

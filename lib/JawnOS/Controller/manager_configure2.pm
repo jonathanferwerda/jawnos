@@ -472,6 +472,28 @@ sub action_10222 {
 	$c->render(json => $result);
 }
 
+# The Dev panel's Kick sync button. The scheduled sync_kick watchdog only acts
+# on a rail it can name as stalled; this press is the person's unconditional
+# kick, the same call scripts/sync_kick.pl makes. It clears a dead pull marker,
+# an orphaned pull and a short peer brake, drops an inactive saved hub, then
+# nudges the ordinary pass. It answers with the stall it found first, so the
+# panel can say why the rail looked asleep instead of only that it was kicked.
+# POST /manager/configure/sync_kick
+sub action_52024 {
+	my $c = shift;
+	my $before = &subs::sync_stalled();
+	my $note = &subs::sync_kick();
+	my $up = &subs::remote_upgrade_lock_state();
+	$c->render(json => {
+		ok      => 1,
+		stalled => ($before // ''),
+		note    => ($note // ''),
+		marker  => ($up->{'value'} // ''),
+		busy    => ($up->{'busy'} ? 1 : 0),
+		hub     => (&subs::setting_grabber({ app => '__president', setting => 'sync_hub' }) || ''),
+	});
+}
+
 # A code update that needs a system package leaves this request when sudo asks
 # for a password. The manager reads it on start (and the Dev panel asks again),
 # lists the packages that would be installed, and takes the password there.

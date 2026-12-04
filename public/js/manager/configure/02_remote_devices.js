@@ -289,6 +289,36 @@ $(document).on('click', '.remote_rsync', function() {
 	});
 });
 
+// The person's own sync kick, beside the mesh switch. The scheduled kick only
+// acts on a stall it can name, so this press runs the same subs::sync_kick the
+// CLI does and shows the reason it found before clearing it. The ordinary pass
+// runs on the next utility tick, so the panel says what was holding it rather
+// than pretending a pull has already finished.
+$(document).on('click', '#sync_kick_button', function() {
+	var button = $(this);
+	var status = $('#sync_kick_status');
+	var t = function(s) { return (typeof jawnosT === 'function') ? jawnosT(s) : s; };
+	if (button.attr('disabled') == 'disabled') { return; }
+	button.attr('disabled', 'disabled');
+	status.text(t('kicking…'));
+	$.ajax({
+		url: '/manager/configure/sync_kick',
+		type: 'POST',
+		dataType: 'json',
+		data: { timestamp: Date.now() },
+		success: function(r) {
+			button.removeAttr('disabled');
+			var why = (r && r.stalled) ? r.stalled : t('no stall found');
+			var did = (r && r.note) ? r.note : t('nothing was holding it');
+			status.text(why + ' — ' + did);
+		},
+		error: function() {
+			button.removeAttr('disabled');
+			status.text(t('could not kick the sync'));
+		}
+	});
+});
+
 $(document).on('click', '.remote_upgrade_clear', function() {
 	settingSetter({ 'app': '__president', 'setting': 'remote_upgrade', 'value': 'inactive' });
 });

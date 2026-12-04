@@ -26,6 +26,19 @@
 				<span id="sync_topology_status" class="device_when"></span>
 			</div>
 		</div>
+		<%# The person's own kick for a rail that looks asleep. The scheduled kick
+		    only acts on a stall it can name; this press always runs the same
+		    subs::sync_kick the CLI does, then says what it found and cleared. %>
+		<div class="device_card" id="sync_kick_card">
+			<div class="device_head">
+				<span class="network_cidr"><%= &subs::ui('Sync') %></span>
+				<span class="device_when"><%= &subs::ui('this machine · clears a stuck pull and starts a pass now') %></span>
+			</div>
+			<div class="device_nic" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+				<button id="sync_kick_button" class="hover" type="button"><%= &subs::ui('Kick sync') %></button>
+				<span id="sync_kick_status" class="device_when"></span>
+			</div>
+		</div>
 		<%# Where code updates come from. Also house-wide: the watcher reads it on
 		    every pass, so None leaves the machine on the version it has until a
 		    person deploys by hand. %>

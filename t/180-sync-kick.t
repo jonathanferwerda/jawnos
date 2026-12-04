@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Lan.pm lib/JawnOS/Domain/File.pm lib/JawnOS/Domain/Render.pm lib/JawnOS/Manager/Part35.pm lib/JawnOS/Domain/Loader.pm perl/gb/01_state_and_defaults.pl perl/utility_jobs.pl perl/help/topics_features.pl scripts/sync_kick.pl
+# tests-for: lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Lan.pm lib/JawnOS/Domain/File.pm lib/JawnOS/Domain/Render.pm lib/JawnOS/Manager/Part35.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_configure2.pm lib/JawnOS/Routes/manager_configure2.pm templates/configure/device_lister/body.html.ep public/js/manager/configure/02_remote_devices.js perl/gb/01_state_and_defaults.pl perl/utility_jobs.pl perl/help/topics_features.pl perl/help/topics_configure.pl scripts/sync_kick.pl
 # covers:    the sync kick job clears the things that stall a rail and nudges the ordinary pass; a pull in flight neither hides another peer's failure nor gets its job reaped; a dead hub is not chosen; a controller holds its automatic sync until its card is mounted
 
 use strict;
@@ -326,5 +326,31 @@ like($help, qr/Sync kick is the sync rail/, 'the utility controller help names t
 like($help, qr/looks first and only acts when the rail looks blocked/, 'the help says the scheduled job checks before it kicks');
 like($help, qr/deliberate hold/, 'the help says a deliberate brake survives a kick');
 like($help, qr/sync_kick\.pl --force/, 'and how to lift it');
+
+# --- the Dev panel's Kick sync button is the same kick -----------------------
+# A person asked for a way to kick the rail from Configure -> Dev without a
+# shell. The button must reach the one implementation, not a second copy: the
+# route, the controller action, the card and its handler all name the same
+# subs::sync_kick (and sync_stalled, so the panel can say why it was held).
+{
+	my $route = read_file("$root/lib/JawnOS/Routes/manager_configure2.pm");
+	like($route, qr{\[52024,\s*'post',\s*'/manager/configure/sync_kick',\s*'action_52024'\]},
+		'the Dev panel posts a sync kick to action_52024');
+
+	my $controller = read_file("$root/lib/JawnOS/Controller/manager_configure2.pm");
+	like($controller, qr/^\s*sub action_52024\b/m, 'the controller defines the action');
+	like($controller, qr/&subs::sync_stalled\b/, 'it reports the stall it found first');
+	like($controller, qr/&subs::sync_kick\b/, 'and runs the same kick the scheduled job does');
+
+	my $panel = read_file("$root/templates/configure/device_lister/body.html.ep");
+	like($panel, qr/id="sync_kick_button"/, 'the Dev panel draws the Kick sync button');
+
+	my $js = read_file("$root/public/js/manager/configure/02_remote_devices.js");
+	like($js, qr{/manager/configure/sync_kick}, 'and the handler posts to the kick route');
+	like($js, qr/\Q#sync_kick_button\E/, 'answering that button');
+
+	my $configure_help = read_file("$root/perl/help/topics_configure.pl");
+	like($configure_help, qr/Kick sync/, 'the Configure help names the button');
+}
 
 done_testing();
