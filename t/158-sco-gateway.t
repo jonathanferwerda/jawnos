@@ -254,6 +254,14 @@ like(read_file("$repo/public/js/manager/screening.js"), qr/jawnScreenPollEvery\(
 	'a screening slows its poll while the gateway is away');
 like(read_file("$repo/public/js/manager/phone.js"), qr/jawnPhoneGatewayEveryMs\(state\)/,
 	'the IVR pane slows its poll while the gateway is away');
+like(read_file("$repo/public/js/manager/screening.js"), qr/jawnScreenPollBusy/,
+	'a screening keeps one status request in flight');
+like(read_file("$repo/public/js/manager/screening.js"), qr/complete: function \(\) \{ jawnScreenPollBusy = false; \}/,
+	'and clears the guard when the answer lands');
+like(read_file("$repo/public/js/manager/phone.js"), qr/jawnPhoneGatewayBusy/,
+	'the IVR pane keeps one status request in flight');
+like(read_file("$repo/public/js/manager/phone.js"), qr/complete: function \(\) \{ jawnPhoneGatewayBusy = false; \}/,
+	'and clears the guard when the answer lands');
 
 # ------------------------------------- which gateway the house points at
 # A phone has no helper and no socket: it reads the IVR pane's machine, finds

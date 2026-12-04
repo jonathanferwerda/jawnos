@@ -306,6 +306,12 @@ function jawnScreenCallerNumber() {
 	return '';
 }
 
+// One poll at a time: a push, a wake and the timer can all ask while a slow
+// answer is still out, and stacking them is what fills the browser's sockets.
+// A trigger that arrives during one is covered by the answer on its way or the
+// next tick.
+var jawnScreenPollBusy = false;
+
 // A gateway that is not answering is asked less often: a poll that waits out
 // the dial timeout would otherwise hold a browser connection on every tick.
 function jawnScreenPollEvery(ms) {
@@ -316,6 +322,8 @@ function jawnScreenPollEvery(ms) {
 }
 
 function jawnScreenPoll() {
+	if (jawnScreenPollBusy) { return; }
+	jawnScreenPollBusy = true;
 	$.ajax({
 		url: '/manager/sco/status',
 		type: 'GET',
@@ -353,7 +361,8 @@ function jawnScreenPoll() {
 			}
 			if (jawnScreen.hidden) { jawnScreenPillPaint(); }
 			jawnScreenPanelPaint(res);
-		}
+		},
+		complete: function () { jawnScreenPollBusy = false; }
 	});
 }
 

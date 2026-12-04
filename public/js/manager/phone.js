@@ -1809,6 +1809,9 @@ function jawnPhoneRtcStop(notify) { jawnScreenRtcStop(notify); }
 
 var jawnPhoneGatewayTimer = null;
 var jawnPhoneGatewayEvery = 2000;
+// One poll at a time: the tab, the timer, a push and an arm's answer can all
+// ask at once, and stacked requests are what holds every browser socket.
+var jawnPhoneGatewayBusy = false;
 
 function jawnPhoneGatewayPoll(on) {
 	if (jawnPhoneGatewayTimer) {
@@ -1830,6 +1833,8 @@ function jawnPhoneGatewayEveryMs(state) {
 }
 
 function jawnPhoneGatewayState() {
+	if (jawnPhoneGatewayBusy) { return; }
+	jawnPhoneGatewayBusy = true;
 	$.ajax({
 		url: '/manager/sco/status',
 		type: 'GET',
@@ -1861,7 +1866,8 @@ function jawnPhoneGatewayState() {
 		error: function () {
 			$('#phone_app #phone_ivr_gateway_state').text('Gateway: not answering');
 			jawnPhoneGatewayEveryMs('unreachable');
-		}
+		},
+		complete: function () { jawnPhoneGatewayBusy = false; }
 	});
 }
 

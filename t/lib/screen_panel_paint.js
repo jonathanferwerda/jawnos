@@ -157,7 +157,33 @@ function $(arg) {
 	if (arg instanceof El) { return new J([arg]); }
 	return new J([]);
 }
-$.ajax = function (opts) { pending.push(opts); };
+$.ajax = function (opts) {
+	// Real jQuery calls success/error and then complete; the pollers' one-at-a-
+	// time guard depends on that, so the stand-in does the same.
+	let done = false;
+	const finish = function () {
+		if (done) { return; }
+		done = true;
+		if (typeof opts.complete === 'function') { opts.complete(); }
+	};
+	const ok = opts.success, bad = opts.error;
+	if (typeof ok === 'function') {
+		opts.success = function () { try { return ok.apply(this, arguments); } finally { finish(); } };
+	}
+	if (typeof bad === 'function') {
+		opts.error = function () { try { return bad.apply(this, arguments); } finally { finish(); } };
+	}
+	pending.push(opts);
+};
+
+// A request a case throws away is an abort: jQuery still fires complete, so the
+// poller's one-at-a-time guard is released.
+const dropPending = function () {
+	while (pending.length) {
+		const opts = pending.shift();
+		if (typeof opts.complete === 'function') { opts.complete(); }
+	}
+};
 
 const sandbox = {
 	$, jQuery: $,
@@ -275,7 +301,7 @@ sandbox.jawnScreen = { call: '', timer: null, drawn: [], hidden: false, top: 0, 
 sandbox.jawnScreenPushed({ state: 'started' });
 check(sandbox.jawnScreen.wanted === true,
 	'a screening push marks the panel as wanted, so an unreachable status still shows');
-pending.length = 0;
+dropPending();
 
 sandbox.jawnScreenPoll();
 check(pending.length === 1, 'the poll asks the status route');
@@ -288,13 +314,13 @@ check(note() === 'The gateway did not answer: bad token', 'and the panel carries
 closePanel();
 sandbox.jawnScreen.hidden = false;
 sandbox.jawnScreen.wanted = false;
-pending.length = 0;
+dropPending();
 sandbox.jawnScreenPoll();
 pending.shift().success({ state: 'unreachable', transcript: [], transcript_note: 'nope' });
 check($('#jawn_screening').length === 0,
 	'a house with no gateway is not given a panel it never asked for');
 
-pending.length = 0;
+dropPending();
 sandbox.jawnScreenPoll();
 pending.shift().success({
 	state: 'in_call', call_id: 'call-c',
