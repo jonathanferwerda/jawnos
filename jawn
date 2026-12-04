@@ -233,9 +233,16 @@ eval {
 # take the permanent wake lock back and lose the batched-wake markers and the
 # navigation pace until the next beat.
 my %handshake = map { $_ => 1 } qw(wake_ready wake_lock_released utility_idle music_stream_wake gps_pace location.json verify-manifest restart.json restart.log restart.log.1 pending_restart coding.pid coding-queue.db coding-queue.db-wal coding-queue.db-shm coding-queue.db-journal sco.sock sco.json sco transport_token transport_base);
+# The built JavaScript and its sidecars are a cache keyed by the sources' own
+# signature, not run state: the core bundle, the lazy app chunks, the gzip
+# sidecars, the WebP mirror and their manifest. A pull builds them just before
+# its restart, so deleting them here threw that work away and made the first
+# page load rebuild a two-megabyte bundle on a handful of workers. A source
+# change invalidates them by itself, so the wipe can leave them alone.
+my $built_assets = qr/^(?:manager_bundle(?:\..*)?|manager_app_.+|asset_gz|asset_webp|asset_version)$/;
 if (-e $dump_dir && opendir(my $dump, $dump_dir)) {
 	while (my $entry = readdir($dump)) {
-		next if $entry eq '.' || $entry eq '..' || $handshake{$entry};
+		next if $entry eq '.' || $entry eq '..' || $handshake{$entry} || $entry =~ $built_assets;
 		remove_tree("$dump_dir/$entry");
 	}
 	closedir $dump;

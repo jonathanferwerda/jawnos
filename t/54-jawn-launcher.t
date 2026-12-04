@@ -81,4 +81,16 @@ like($out, qr/INT/, 'an explicit INT reaches the pty child (the shutdown path)')
 is($exit, 7, 'the child exit status reaches the master');
 is($sig, 0, 'and it is an exit, not a signal');
 
+# A pull builds the JavaScript and the compressed/WebP mirrors before its
+# restart. The ~/.president wipe used to delete them, so the first page load
+# rebuilt a two-megabyte bundle on a few workers. Each is keyed by its source
+# (signature or mtime), so the wipe can keep them.
+like($src, qr{my \$built_assets = qr/}, 'the wipe names a built-asset keep pattern');
+like($src, qr/\$entry =~ \$built_assets/, 'and spares those entries');
+like($src, qr/manager_bundle/, 'the core bundle is kept');
+like($src, qr/manager_app_/, 'and the lazy app chunks');
+like($src, qr/asset_gz/, 'and the compressed-asset sidecars');
+like($src, qr/asset_webp/, 'and the WebP mirror');
+like($src, qr/asset_version/, 'and their manifest');
+
 done_testing();
