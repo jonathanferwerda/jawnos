@@ -302,6 +302,22 @@ function musicGraphWanted() {
 		|| musicEqualizerDirty() || music_local_delay > 0);
 }
 
+// Whether the engine-primary overlay must be taken into the Web Audio graph.
+// Capturing an element's sound decouples it from the element's own A/V sync, so
+// the default local picture is left native (perfect sync); the graph is built
+// only for something that needs the sound: the equalizer, normalization, a
+// one-sided Me output, the Me trim, or a remote output that taps the graph.
+// Unlike musicGraphWanted this does not stand down for a WebKit main element:
+// the penalty is the main element's, not the engine overlay's.
+function musicOverlayCaptureWanted() {
+	if (typeof musicStreamOutputs == 'function' && musicStreamOutputs().length) { return true; }
+	var side = musicOutputChannel(mao['me']);
+	if (side == 'left' || side == 'right') { return true; }
+	if (music_normalize && music_normalize != 'off') { return true; }
+	if (music_local_delay > 0) { return true; }
+	return typeof musicEqualizerDirty == 'function' && musicEqualizerDirty();
+}
+
 // Which side each remote output should play. A remote that only receives one
 // channel still gets the full stereo stream; its own player silences the side
 // it was not given.
@@ -959,6 +975,9 @@ function musicStreamStart(file, seek) {
 		return false;
 	}
 	if (!musicStreamOutputs().length) { return false; }
+	// A remote output taps the shared graph, so an engine-primary overlay left
+	// native must join it before the tap is built.
+	if (typeof musicVideoGraphAttach == 'function') { try { musicVideoGraphAttach(); } catch (e) {} }
 	var opus = (music_stream_codec == 'opus');
 	if (!opus && !window.AudioWorkletNode) { opus = true; }
 	if (opus && !window.MediaRecorder) { opus = false; }
@@ -2067,6 +2086,9 @@ function musicEqualizerChanged(preset) {
 	}
 	musicEqualizerApply();
 	musicAheadApply();
+	// A video run left native must join the graph now, or the curve would be
+	// applied to the parked element instead of the sound that plays.
+	if (typeof musicVideoGraphAttach == 'function') { try { musicVideoGraphAttach(); } catch (e) {} }
 	musicEqualizerSave();
 }
 function musicEqualizerBand(band, value) {
@@ -6939,6 +6961,11 @@ function musicLocalDelayApply() {
 			catch (e) { try { musicVisual.localDelay.delayTime.value = want; } catch (e2) {} }
 		}
 	}
+	// A Me trim is one of the reasons to capture the engine overlay; joining the
+	// graph here is what makes a trim set mid-track take effect.
+	if (musicOverlayCaptureWanted() && typeof musicVideoGraphAttach == 'function') {
+		try { musicVideoGraphAttach(); } catch (e) {}
+	}
 }
 $(document).on('input', '#music_local_delay', function() {
 	var v = parseFloat(this.value);
@@ -10574,9 +10601,15 @@ function musicVideoGraphAttach() {
 	var o = (typeof music_video_mse != 'undefined' && music_video_mse) ? music_video_mse.overlay : null;
 	if (!o) { return; }
 	if (musicVisual.overlayEl === o && musicVisual.overlaySource) { return; }
+	// Nothing needs the graph: leave the element's sound native, so its picture
+	// and sound keep the A/V sync the muxed stream gave them.
+	if (!musicOverlayCaptureWanted()) { return; }
+	if (musicVideoAttaching) { return; }
 	if (typeof musicAudioGraph != 'function') { return; }
+	musicVideoAttaching = true;
 	var g = null;
 	try { g = musicAudioGraph(); } catch (e) { g = null; }
+	musicVideoAttaching = false;
 	if (!g || !g.ctx || !g.compressor) { return; }
 	musicVideoGraphDetach();
 	try {
@@ -10592,6 +10625,10 @@ function musicVideoGraphAttach() {
 	try { o.muted = false; o.volume = 1; } catch (e) {}
 	try { musicVolumeApply(); } catch (e) {}
 }
+
+// Guards the attach against re-entering through musicAudioGraph's own
+// normalize/equalizer apply, which ask for the overlay too.
+var musicVideoAttaching = false;
 
 function musicVideoGraphDetach() {
 	if (typeof musicVisual === 'undefined' || !musicVisual) { return; }
@@ -10848,6 +10885,9 @@ function musicNormalizeApply() {
 		musicNormalizeParams();
 	}
 	musicAheadApply();
+	// Normalization builds the graph; an engine-primary run that was left native
+	// joins it here so the leveller hears the overlay.
+	if (typeof musicVideoGraphAttach == 'function') { try { musicVideoGraphAttach(); } catch (e) {} }
 }
 // A page restored with normalisation on has no user gesture yet, and a browser
 // only starts an AudioContext inside (or after) one. The first touch or key that

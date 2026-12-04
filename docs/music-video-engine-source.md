@@ -349,13 +349,15 @@ comparing the overlay's presented frame PTS with its audio clock over 30 minutes
 receiver's lead); one element makes the two-element drift vanish by construction. The `master_sample` clear (`:533`,
 `:575`) still matters for the picture-only browser-audio case, whose master is `#video`.
 
-One element shares the timeline but not necessarily the *output path*: the overlay's sound is captured into the
-Web Audio chain (equalizer, normalization, Me level), while its picture is still rendered by the element's own
-compositor. The capture therefore decouples the two, and the picture-lag watcher follows whichever element is on
-screen (`musicPictureElement`) instead of the parked `#video`. The Me delay is the presented-frame lag less the
-graph's output buffer, exactly as for the browser element; without it an engine-only track played a little ahead of
-its picture. The overlay's own clock still owns the timeline, so this is a small presentation trim, not drift
-correction. A manual Me delay remains the person's trim.
+One element already has sample-accurate A/V sync, so the default local picture is **not** captured: the overlay
+keeps the element's own sound and picture together. Taking its sound into Web Audio is exactly what decouples the
+two, so the graph is built only when something needs it — the equalizer, normalization, a one-sided Me output, the
+Me trim, or a remote output that taps it (`musicOverlayCaptureWanted`). Turning one of those on mid-track captures
+the overlay then. Once captured, the picture-lag watcher follows whichever element is on screen
+(`musicPictureElement`) instead of the parked `#video`, and the Me delay is the presented-frame lag less the
+graph's output buffer, as for the browser element. The trim depends on `requestVideoFrameCallback`; Qt WebEngine
+can expose it without ever firing it, so the manual Me delay remains the person's trim when no frame callback
+arrives. The overlay's own clock still owns the timeline, so this is presentation trim, not drift correction.
 
 ### 10.3 Remote
 
@@ -364,8 +366,8 @@ the audio engine), not `tree.sound`; the remote picture (`musicVideoOpen`, `:790
 starts only when enabled outputs exist, and `#video` stays parked. The left/right output split and a manual Me delay
 are the exceptions that force the main element into the graph (`musicNativeVideoWanted`, `:238-246`); with the
 overlay primary those read the overlay. The WebKit main-element capture penalty does not apply to the overlay, whose
-clock the engine owns; the ordinary picture-lag trim above still applies, because capturing the sound into the
-graph is what separates it from the element's picture presentation.
+clock the engine owns; when the overlay is captured for an effect, the ordinary picture-lag trim above applies,
+because capturing the sound into the graph is what separates it from the element's picture presentation.
 
 ### 10.4 Subtitles and chapters
 
@@ -400,6 +402,12 @@ audio PTS and seek. This slice proves AVI/MKV/MPG with sound, overlay-primary an
 (slice 3) stays open — it needs the plaintext endpoint (§4) before it can play at all.
 
 ## 11. Follow-ups landed after the primary slice
+
+- **The default local picture keeps native A/V sync.** The overlay used to be captured into Web Audio on every
+  engine-primary run, which decouples its sound from the element's picture timing even when nothing asked for
+  effects. It now joins the graph only for the equalizer, normalization, a one-sided Me output, the Me trim or a
+  remote output (`musicOverlayCaptureWanted`), and a settings change mid-track captures it then. The common local
+  case is one muxed element playing picture and sound together, so there is no offset to trim.
 
 - **A track change keeps the title and the clock right.** In the engine-primary path `#video` is parked with no
   source, so its `playing` event never fires — and that handler was what moved the playing row (the player bar's

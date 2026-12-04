@@ -5,10 +5,12 @@
 #            drive the overlay clock, and the preview falls back to the server's
 #            ffmpeg frame for a container the browser cannot decode; the
 #            overlay's sound is routed through the shared Web Audio chain
-#            (equalizer/normalization/Me level) and its picture lag drives the
-#            Me delay; a track change runs the same playing handler #video owns;
-#            the top readout uses the probe's length instead of a live stream's
-#            Infinity; and the Studio-style video FX
+#            (equalizer/normalization/Me level) only when that graph is needed,
+#            so the default local picture keeps the element's native A/V sync;
+#            its picture lag drives the Me delay; a track change runs the same
+#            playing handler #video owns; the top readout uses the probe's
+#            length instead of a live stream's Infinity; and the Studio-style
+#            video FX
 #            plan (geometry/timeline) rides the MSE hello and start from the
 #            Music `video` setting's `fx` rack. Static checks; the MSE wire
 #            itself is exercised in t/535 and the route merge in t/534.
@@ -93,6 +95,16 @@ like($script, qr/typeof musicVideoPrimary == 'function' && musicVideoPrimary\(\)
 
 # --- the overlay through the shared Web Audio chain -------------------------
 like($js, qr/function musicVideoGraphAttach\(\)/, 'the overlay attach helper is defined');
+like($js, qr/function musicOverlayCaptureWanted\(\)/, 'the overlay is captured only when the graph is needed');
+like($js, qr/if \(!musicOverlayCaptureWanted\(\)\) \{ return; \}/,
+	'an idle engine picture keeps the element\'s native A/V sync');
+like($js, qr/var musicVideoAttaching = false;/, 'the attach has a re-entry guard');
+like($js, qr/musicEqualizerChanged[\s\S]{0,1400}?musicVideoGraphAttach/,
+	'an equalizer change joins the overlay to the graph');
+like($js, qr/function musicNormalizeApply[\s\S]{0,1400}?musicVideoGraphAttach/,
+	'normalization joins the overlay to the graph');
+like($js, qr/function musicStreamStart[\s\S]{0,1400}?musicVideoGraphAttach/,
+	'a remote output joins the overlay to the graph');
 like($js, qr/createMediaElementSource\(o\)/, 'the overlay is captured as its own source');
 like($js, qr/overlaySource\.connect\(g\.compressor\)/, 'the overlay joins the shared chain');
 like($js, qr/function musicVideoGraphDetach\(\)/, 'the overlay source has a release helper');
