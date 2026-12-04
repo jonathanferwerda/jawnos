@@ -174,6 +174,13 @@ my $run_models = sub {
 }
 
 # --- the model picker's list --------------------------------------------------
+# The picker catalogue is cached for hours; these tests must not read or write
+# the live cache. Individual blocks below override the key/read/write behaviour.
+{
+	local *subs::cache_get = sub { return undef };
+	local *subs::cache_set = sub { return 1 };
+	local *subs::ai_catalogue_signature = sub { return 'test-sig' };
+
 sub catalogue_sample {
 	return [
 		{ id => 'openai', label => 'OpenAI', models => [
@@ -273,6 +280,75 @@ sub catalogue_sample {
 	is_deeply(\@ids, [qw/openai google/], 'every catalogue group is listed, none invented');
 	is(scalar(grep { $_->{'ready'} } @{ $got->{'groups'} || [] }), 0,
 		'and with nothing reachable every group is not ready');
+}
+
+
+# A fresh cached catalogue is used without probing; readiness and the configured
+# pick are worked out fresh, so a new key or role change takes effect at once.
+{
+	no warnings 'redefine';
+	my $now = &subs::rightNow();
+	my ($seen_key, $written);
+	local *subs::ai_role_models = sub { return ('openai:gpt-image-1', '') };
+	local *subs::ai_catalogue_signature = sub { return 'sig-cached' };
+	local *subs::ai_model_catalogue = sub { die 'a fresh cache must not probe the catalogue' };
+	local *subs::ai_catalogue_available = sub {
+		my ($cat) = @_;
+		return [ grep { $_->{'id'} eq 'openai' } @{$cat} ];
+	};
+	local *subs::cache_get = sub {
+		my ($p) = @_;
+		$seen_key = $p->{'subcontext'};
+		return {
+			at => $now,
+			ttl => 6 * 60 * 60 * 1000,
+			groups => [
+				{ id => 'openai', label => 'OpenAI', models => [ { value => 'openai:gpt-image-1', name => 'gpt-image-1', paid => 1 } ] },
+				{ id => 'google', label => 'Google', models => [ { value => 'google:gemini-image', name => 'gemini-image', paid => 0 } ] },
+			],
+		};
+	};
+	local *subs::cache_set = sub { $written = 1; return 1 };
+	local *subs::ui = sub { return $_[0] };
+
+	my $got = $run_models->();
+	is($seen_key, 'v1|sig-cached', 'the cached row is keyed by the catalogue signature');
+	is($got->{'ok'}, 1, 'a cached list answers ok');
+	is($got->{'configured'}, 'openai:gpt-image-1', 'the configured model is fresh');
+	my @groups = @{ $got->{'groups'} || [] };
+	is(scalar @groups, 2, 'both cached groups are returned');
+	is($groups[0]->{'ready'}, 1, 'readiness is worked out fresh (OpenAI has a key)');
+	is($groups[1]->{'ready'}, 0, 'and the keyless provider stays disabled');
+	is($groups[0]->{'models'}->[0]->{'configured'}, 1, 'the configured flag is set fresh');
+	ok(!$written, 'a fresh cache is not rewritten');
+}
+
+# A miss probes once and caches the groups for six hours, without readiness.
+{
+	no warnings 'redefine';
+	my ($written_key, $written_warranty, $written_data);
+	local *subs::ai_role_models = sub { return ('', '') };
+	local *subs::ai_catalogue_signature = sub { return 'sig-miss' };
+	local *subs::ai_model_catalogue = sub { return catalogue_sample() };
+	local *subs::ai_catalogue_available = sub { return [] };
+	local *subs::cache_get = sub { return undef };
+	local *subs::cache_set = sub {
+		my ($p, $d) = @_;
+		$written_key = $p->{'subcontext'};
+		$written_warranty = $p->{'warranty'};
+		$written_data = $d;
+		return 1;
+	};
+	local *subs::ui = sub { return $_[0] };
+
+	my $got = $run_models->();
+	is($written_key, 'v1|sig-miss', 'a miss writes under the catalogue signature');
+	is($written_warranty, '-6h', 'a non-empty catalogue is kept for six hours');
+	is($written_data->{'ttl'}, 6 * 60 * 60 * 1000, 'with a six-hour payload TTL');
+	is(scalar @{ $written_data->{'groups'} }, 2, 'both provider groups are cached');
+	ok(!exists $written_data->{'groups'}->[0]->{'models'}->[0]->{'ready'},
+		'readiness is not cached');
+}
 }
 
 done_testing();

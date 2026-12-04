@@ -681,21 +681,80 @@ sub action_44852 {
 	my ($configured) = &subs::ai_role_models('image_edit_assistant');
 	$configured = '' unless defined $configured;
 
-	my $catalogue = eval { &subs::ai_model_catalogue('image-edit') };
-	$catalogue = [] unless ref $catalogue eq 'ARRAY';
+	# The catalogue probes every provider's model list, which is slow and not
+	# worth repeating on every Marker open. Cache the model groups, not the
+	# readiness or the configured pick: a key entered or a role changed takes
+	# effect on the next request, while the expensive lists live for six hours.
+	# A failed or empty catalogue is kept for five minutes only, so a provider
+	# that was briefly unreachable does not hide its models for the afternoon.
+	my $now = &subs::rightNow();
+	my $signature = eval { &subs::ai_catalogue_signature() } || '';
+	my $cache_key = 'v1|' . $signature;
+	my $full_ttl = 6 * 60 * 60 * 1000;
+	my $empty_ttl = 5 * 60 * 1000;
+	my $cached = eval {
+		&subs::cache_get({
+			app        => 'mail',
+			context    => 'marker_ai_models',
+			subcontext => $cache_key,
+		});
+	};
+	my @groups;
+	my $fresh = 0;
+	if (ref $cached eq 'HASH' && ref $cached->{'groups'} eq 'ARRAY' && defined $cached->{'at'}) {
+		my $age = $now - $cached->{'at'};
+		my $ttl = defined $cached->{'ttl'} ? $cached->{'ttl'} : $full_ttl;
+		$fresh = 1 if $age >= 0 && $age < $ttl;
+		@groups = @{ $cached->{'groups'} } if $fresh;
+	}
+	if (!$fresh) {
+		my $catalogue = eval { &subs::ai_model_catalogue('image-edit') };
+		$catalogue = [] unless ref $catalogue eq 'ARRAY';
+		foreach my $group ( @{$catalogue} ) {
+			next unless ref $group eq 'HASH';
+			my $gid = $group->{'id'} || '';
+			my @models;
+			foreach my $m ( @{ ref $group->{'models'} eq 'ARRAY' ? $group->{'models'} : [] } ) {
+				next unless ref $m eq 'HASH';
+				my $value = $m->{'value'};
+				next unless defined $value && !ref $value && length $value;
+				my $name = (defined $m->{'name'} && !ref $m->{'name'} && length $m->{'name'}) ? $m->{'name'} : $value;
+				push @models, {
+					value => $value,
+					name  => $name,
+					paid  => $m->{'paid'} ? 1 : 0,
+				};
+			}
+			next unless @models;
+			push @groups, {
+				id     => $gid,
+				label  => $group->{'label'} || $gid,
+				models => \@models,
+			};
+		}
+		my $ttl = @groups ? $full_ttl : $empty_ttl;
+		eval {
+			&subs::cache_set({
+				app        => 'mail',
+				context    => 'marker_ai_models',
+				subcontext => $cache_key,
+				warranty   => (@groups ? '-6h' : '-5m'),
+			}, { at => $now, ttl => $ttl, groups => \@groups });
+		};
+	}
 
 	# Which groups this house can actually reach: a key entered, or the local
-	# Ollama and its peers. The catalogue is the full list; this marks the rows
-	# the picker must disable.
+	# Ollama and its peers. Readiness is cheap, so it is worked out fresh on every
+	# request rather than cached: adding a provider key lights the picker at once.
 	my %ready;
-	my $available = eval { &subs::ai_catalogue_available($catalogue) };
+	my $available = eval { &subs::ai_catalogue_available(\@groups) };
 	if (ref $available eq 'ARRAY') {
 		%ready = map { (($_->{'id'} || '') => 1) } grep { ref $_ eq 'HASH' } @{$available};
 	}
 
-	my @groups;
+	my @out;
 	my %carries;
-	foreach my $group ( @{$catalogue} ) {
+	foreach my $group ( @groups ) {
 		next unless ref $group eq 'HASH';
 		my $gid = $group->{'id'} || '';
 		my @models;
@@ -703,18 +762,17 @@ sub action_44852 {
 			next unless ref $m eq 'HASH';
 			my $value = $m->{'value'};
 			next unless defined $value && !ref $value && length $value;
-			my $name = (defined $m->{'name'} && !ref $m->{'name'} && length $m->{'name'}) ? $m->{'name'} : $value;
 			$carries{$value} = 1;
 			push @models, {
 				value      => $value,
-				name       => $name,
+				name       => (defined $m->{'name'} && !ref $m->{'name'} && length $m->{'name'}) ? $m->{'name'} : $value,
 				ready      => $ready{$gid} ? 1 : 0,
 				configured => ($configured ne '' && $value eq $configured) ? 1 : 0,
 				paid       => $m->{'paid'} ? 1 : 0,
 			};
 		}
 		next unless @models;
-		push @groups, {
+		push @out, {
 			id     => $gid,
 			label  => $group->{'label'} || $gid,
 			ready  => $ready{$gid} ? 1 : 0,
@@ -725,7 +783,7 @@ sub action_44852 {
 	# A configured model the catalogue does not carry is still offered, so the
 	# current setting is visible and chosen even before Configure is opened.
 	if ($configured ne '' && !$carries{$configured}) {
-		unshift @groups, {
+		unshift @out, {
 			id     => 'configured',
 			label  => &subs::ui('Configured model'),
 			ready  => 1,
@@ -739,7 +797,7 @@ sub action_44852 {
 		};
 	}
 
-	$c->render(json => { ok => 1, configured => $configured, groups => \@groups });
+	$c->render(json => { ok => 1, configured => $configured, groups => \@out });
 }
 
 # POST /manager/room_namer
