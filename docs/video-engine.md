@@ -821,6 +821,10 @@ absent on the house box. The remaining unmeasured items are listed there.
   control plane: one JSON command per Unix-socket connection, and a supervisor
   that adopts, locks, backs off and is started by President when the staged
   binary is present. A missing binary is the ordinary optional-engine answer.
+  Adoption checks that the process on the socket still runs the staged file
+  (`/proc/net/unix` maps the socket to its owner; a replaced or deleted
+  executable is stopped and the staged one started), so a pull's rebuilt engine
+  is not held back by an old process surviving across restarts.
 - `/manager/studio/video` in `perl/Music/04_music_websockets.pl` — the browser
   WebSocket: control JSON in, the engine's reply out as text, and each preview
   frame (the 32-byte `JVID` header plus RGBA) as one binary message. The

@@ -21,7 +21,11 @@
 #            is adopted instead of starting a second one. The status file then
 #            names no child pid and says adopted true, and the socket is polled.
 #            The supervisor spawns its own engine only once the adopted one stops
-#            answering.
+#            answering. Adoption is refused when the process on the socket is
+#            running a replaced binary: a pull restages perl/video/jawn-video
+#            while the old process lives on, and adopting it would keep the old
+#            engine across every restart. The stale process is stopped (TERM,
+#            then KILL) and the staged binary is started in its place.
 #   lock     an flock on ~/.president/video.lock. A second supervisor says one
 #            sentence and exits 1 instead of starting a second engine on the
 #            same socket. flock is held by the kernel for the life of the open
@@ -454,15 +458,106 @@ sub ensure_video_fresh {
 
 # --- adopt a live engine on start ---------------------------------------------
 
+# Which process owns the socket? Only a jawn-video process is one we may judge
+# stale; a test stand-in (perl running a script) is adopted as it always was.
+# The cmdline filter keeps this cheap: we read one file per process, not its fd
+# table, until one names the engine.
+sub socket_owner_pid {
+	my ($path) = @_;
+	return undef unless $^O eq 'linux';
+	# A Unix socket file's filesystem inode is not the socket inode; /proc/net/unix
+	# is the map from the bound path to the inode /proc/<pid>/fd names.
+	my $inode;
+	if (open(my $unix, '<', '/proc/net/unix')) {
+		while (my $line = <$unix>) {
+			my @field = split ' ', $line;
+			next unless @field >= 8;
+			my $name = join(' ', @field[7 .. $#field]);
+			if ($name eq $path) { $inode = $field[6]; last; }
+		}
+		close $unix;
+	}
+	return undef unless defined $inode && length $inode;
+	my $needle = 'socket:[' . $inode . ']';
+	opendir(my $proc, '/proc') or return undef;
+	my @pids = grep { /\A[0-9]+\z/ } readdir($proc);
+	closedir($proc);
+	for my $pid (@pids) {
+		my $cmdline = '';
+		if (open(my $fh, '<', "/proc/$pid/cmdline")) {
+			local $/;
+			$cmdline = <$fh> // '';
+			close $fh;
+		}
+		next unless $cmdline =~ /jawn-video/;
+		opendir(my $fds, "/proc/$pid/fd") or next;
+		my @fds = readdir($fds);
+		closedir($fds);
+		for my $fd (@fds) {
+			next if $fd eq '.' || $fd eq '..';
+			my $target = readlink("/proc/$pid/fd/$fd");
+			return $pid if defined $target && $target eq $needle;
+		}
+	}
+	return undef;
+}
+
+# True when the engine process is not running the staged file: its executable
+# link reads as "<path> (deleted)" after a restage, or resolves to another
+# inode. A machine with no staged binary keeps the running engine rather than
+# kill the only one it has.
+sub adopted_engine_is_stale {
+	my ($pid, $engine_binary) = @_;
+	return 0 unless defined $pid && $pid =~ /\A[0-9]+\z/;
+	my $staged = abs_path($engine_binary);
+	return 0 unless defined $staged && -e $staged;
+	my $exe = readlink("/proc/$pid/exe");
+	return 1 unless defined $exe && length $exe;
+	return 1 if $exe =~ / \(deleted\)\z/;
+	my @running = stat($exe);
+	my @disk    = stat($staged);
+	return 1 unless @running && @disk;
+	return ($running[0] == $disk[0] && $running[1] == $disk[1]) ? 0 : 1;
+}
+
+# Stop an engine this supervisor did not start, because its file is gone. The
+# protocol has no quit command, so TERM then KILL, the same order a child gets.
+sub stop_stale_engine {
+	my ($pid) = @_;
+	return 0 unless defined $pid && $pid =~ /\A[0-9]+\z/ && pid_alive($pid);
+	print "video supervisor: the engine on $socket runs a replaced binary;"
+		. " stopping it and starting the staged one\n";
+	kill 'TERM', $pid;
+	my $deadline = time + $STOP_GRACE;
+	while (time < $deadline) {
+		return 1 unless pid_alive($pid);
+		sleep 0.1;
+	}
+	kill 'KILL', $pid if pid_alive($pid);
+	$deadline = time + $STOP_GRACE;
+	while (time < $deadline) {
+		return 1 unless pid_alive($pid);
+		sleep 0.1;
+	}
+	return 0;
+}
+
 # Run before the signal handlers are installed: a TERM during this first probe
 # must not be mistaken for a dead engine. A socket with nothing behind it is
 # left alone; the engine removes a stale file itself before binding.
 if (video_answers()) {
-	$adopted       = 1;
-	$adopted_since = time;
-	$next_probe    = time + $ADOPT_POLL;
-	print "video supervisor: adopting the engine already serving $socket"
-		. " instead of starting a second one\n";
+	my $owner = socket_owner_pid($socket);
+	if (defined $owner && adopted_engine_is_stale($owner, $binary)) {
+		stop_stale_engine($owner);
+		# Fall through: the loop starts the staged binary.
+	}
+	else {
+		$adopted       = 1;
+		$adopted_since = time;
+		$next_probe    = time + $ADOPT_POLL;
+		print "video supervisor: adopting the engine already serving $socket"
+			. " instead of starting a second one\n";
+	}
 }
 
 # --- feed the audio master clock ---------------------------------------------

@@ -3,7 +3,9 @@
 #            lock refusing a second supervisor, a missing binary reported once
 #            while the supervisor waits rather than spinning, a spawned child
 #            reaped on TERM with no detached engine, and a live engine found on
-#            the socket at start adopted instead of started twice.
+#            the socket at start adopted instead of started twice. An adopted
+#            engine running a binary that was replaced on disk is stopped and the
+#            staged binary started in its place.
 
 use strict;
 use warnings;
@@ -158,6 +160,56 @@ sub start_fake_engine {
 		close $listener;
 		unlink $path;
 		POSIX::_exit(0);
+	}
+	push @children, $pid;
+	return $pid;
+}
+
+# The body of an engine stand-in that binds the socket and answers status.
+# Written to its own file so a test can run it from a copied executable and
+# then replace that executable out from under the running process.
+sub write_engine_script {
+	my ($path) = @_;
+	open(my $fh, '>', $path) or die "$path: $!";
+	print {$fh} <<'ENGINE';
+use strict;
+use warnings;
+use IO::Socket::UNIX;
+use Socket qw(SOCK_STREAM);
+use POSIX ();
+my $listener = IO::Socket::UNIX->new(
+    Local => $ENV{'VIDEO_TEST_SOCKET'}, Type => SOCK_STREAM, Listen => 5,
+) or POSIX::_exit(1);
+open(my $ready, '>', $ENV{'VIDEO_TEST_READY'}) or POSIX::_exit(1);
+print {$ready} "$$\n";
+close $ready;
+$SIG{'TERM'} = sub { close $listener; unlink $ENV{'VIDEO_TEST_SOCKET'}; POSIX::_exit(0); };
+while (my $client = $listener->accept) {
+    $client->autoflush(1);
+    my $line = <$client>;
+    if (defined $line) {
+        open(my $log, '>>', $ENV{'VIDEO_TEST_LOG'}) or POSIX::_exit(1);
+        print {$log} $line;
+        close $log;
+    }
+    print {$client} '{"ok":1,"running":false,"frames":0,"source":null,"sinks":[],"inserts":[],"controls":[],"last_error":null}' . "\n";
+    close $client;
+}
+close $listener;
+unlink $ENV{'VIDEO_TEST_SOCKET'};
+POSIX::_exit(0);
+ENGINE
+	close $fh;
+	chmod 0755, $path or die "chmod $path: $!";
+	return $path;
+}
+
+sub start_engine_from {
+	my ($exe, $script) = @_;
+	my $pid = fork();
+	die "fork: $!" unless defined $pid;
+	if (!$pid) {
+		exec $exe, $script, '--serve' or POSIX::_exit(127);
 	}
 	push @children, $pid;
 	return $pid;
@@ -340,6 +392,60 @@ ENGINE
 	kill 'KILL', $engine;
 	waitpid($engine, 0);
 	$children[-1] = undef if @children && $children[-1] == $engine;
+}
+
+# --- an engine running a replaced binary is replaced, not adopted -----------
+{
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}                = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET} = "$dir/video.sock";
+	my $engine_bin    = "$dir/jawn-video";
+	my $engine_script = "$dir/engine.pl";
+
+	# The running engine executes a copy of perl under the name jawn-video, so
+	# its /proc exe is a file this test can replace out from under it.
+	copy(abs_path($^X), $engine_bin) or die "copy perl: $!";
+	chmod 0755, $engine_bin or die "chmod $engine_bin: $!";
+	write_engine_script($engine_script);
+	local $ENV{VIDEO_TEST_SOCKET} = "$dir/video.sock";
+	local $ENV{VIDEO_TEST_READY}  = "$dir/engine.ready";
+	local $ENV{VIDEO_TEST_LOG}    = "$dir/engine.log";
+	my $stale = start_engine_from($engine_bin, $engine_script);
+	ok(wait_for(sub { -s "$dir/engine.ready" }, 5), 'the stand-in engine listens');
+
+	# Replace the file it was launched from: /proc/<pid>/exe now reads
+	# "(deleted)", exactly what a restaged engine looks like.
+	unlink $engine_bin or die "unlink $engine_bin: $!";
+	local $ENV{VIDEO_TEST_CHILD} = "$dir/child.pid";
+	write_script($engine_bin, <<'ENGINE');
+open(my $fh, '>', $ENV{'VIDEO_TEST_CHILD'}) or exit 9;
+print {$fh} "$$\n";
+close $fh;
+sleep 600;
+ENGINE
+
+	local $ENV{JAWNOS_VIDEO_BINARY} = $engine_bin;
+	my $log = "$dir/supervisor.log";
+	my $sup = start_supervisor(args => [], log => $log, status => $status);
+
+	my $data = wait_for(sub {
+		my $got = read_status($status);
+		return 0 unless $got && $got->{'pid'} && !$got->{'adopted'};
+		return $got;
+	}, 15);
+	ok($data, 'the supervisor replaces the stale engine instead of adopting it');
+
+	my $reaped = wait_for(sub {
+		return waitpid($stale, POSIX::WNOHANG()) == $stale ? 1 : 0;
+	}, 15);
+	ok($reaped, 'the engine running the replaced binary is stopped');
+	$children[-1] = undef if @children && $children[-1] == $stale;
+
+	ok(wait_for(sub { -s "$dir/child.pid" }, 10), 'and the staged binary is started');
+	like(read_text($log), qr/runs a replaced binary/, 'the log says why');
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'the supervisor stops cleanly after replacing the engine');
 }
 
 # --- a fresh machine builds the engine before the first spawn ----------------
