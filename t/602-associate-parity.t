@@ -75,4 +75,11 @@ like( $mgr, qr/function assistantGuideAnswer\(panel, text, turn, question\)/, 't
 like( $mgr, qr/assistantLog\(panel\)/, 'the verdict bar lives in the panel log' );
 like( $mgr, qr{\$\.post\('/manager/help/feedback'}, 'a thumbs press still posts the feedback route' );
 
+# ------------------------------------------------ a binding is not Gallery
+unlike( $help, qr/Opening Gallery/, 'an unknown action is never labelled Gallery' );
+like( $help, qr/Changing the volume/, 'the volume binding has a truthful label' );
+like( $help, qr/return 'Working…'/, 'any other binding gets a plain working label' );
+like( $help, qr/r\.outcome === 'staged'/, 'the verb fallback stops on a held write' );
+like( $help, qr/helpTurnOutcome\(turn, { ok: 1, outcome: 'staged'/, 'and records the staged outcome' );
+
 done_testing();

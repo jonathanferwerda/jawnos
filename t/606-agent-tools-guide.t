@@ -151,6 +151,7 @@ like($bound_prompt, qr/lower the volume/, 'and its description');
 like($bound_prompt, qr/LIVE ABILITIES/, 'the live abilities are named before the tool list');
 like($bound_prompt, qr/stale: do not repeat/, 'and an earlier refusal is called stale');
 like($bound_prompt, qr/volume_down - /, 'and the binding is named with its words');
+like($bound_prompt, qr/confirmed":1/, 'a write binding says how to confirm it');
 
 # ------------------------------------------------------------ it runs through the closed path
 my @calls;

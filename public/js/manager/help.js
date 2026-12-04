@@ -350,10 +350,12 @@ function helpActionLabel(a) {
 	if (a.action === 'undo') { return 'Putting the last change back…'; }
 	if (a.action === 'stop') { return 'Stopping ' + (a.app || 'the appointment') + '…'; }
 	if (a.action === 'delete') { return 'Finding the ' + (a.app || 'appointment') + ' to delete…'; }
-	var bits = [];
-	if (a.app) { bits.push(a.app); }
-	if (a.search) { bits.push('“' + a.search + '”'); }
-	return 'Opening Gallery' + (bits.length ? ' — ' + bits.join(' ') : '') + '…';
+	// A binding is a person-approved ability with its own name (volume, ...).
+	// An action this switch does not name is that binding, not Gallery: the old
+	// Gallery default was a lie for every binding, and it sent the person looking
+	// in the wrong app.
+	if (a.action === 'volume') { return 'Changing the volume…'; }
+	return 'Working…';
 }
 
 // Execute one whitelisted action. Only ever calls known client functions; a
@@ -869,6 +871,16 @@ function helpDoAction(a, cb, turn, panel) {
 	// the server runs it through its primitive executor and reports back
 	$.post('/manager/help/verb', { action: JSON.stringify(a), turn: turn, app: a.app || '' }, function (r) {
 		if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'That command did not run.'); return; }
+		// A write - an app action or a binding - is held for the person's yes.
+		// Stop the step loop and show the question; the next turn carries the
+		// confirmation. Without this the model was asked the same question again
+		// and again until the six-step cap.
+		if (r.outcome === 'staged' || r.staged || r.confirm) {
+			var said = r.observation || 'Waiting for confirmation.';
+			helpTurnOutcome(turn, { ok: 1, outcome: 'staged', result_uuid: (r.result_uuid || r.staged) });
+			cb(said, said);
+			return;
+		}
 		cb(r.observation || 'done');
 	}).fail(function () { cb('That command did not run.'); });
 }

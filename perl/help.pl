@@ -951,6 +951,7 @@ sub live_ability_lines {
 		push @lines, '  ' . $name . (length $words ? ' - ' . substr($words, 0, 160) : '');
 	}
 	push @lines, 'Use one when the newest USER line asks for it. An earlier answer that said you could not, or that the Coding agent was building it, is stale: do not repeat it, and never claim an ability is missing while it is listed here.';
+	push @lines, 'A write binding is proposed first; when the person says yes, call the same action again with "confirmed":1.';
 	return join("\n", @lines) . "\n\n";
 }
 
