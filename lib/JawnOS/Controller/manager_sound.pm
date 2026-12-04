@@ -21,12 +21,24 @@ use utf8;
 use Mojo::JSON qw(decode_json);
 
 # The device reading plus the levels the house resolves from it. One shape, so
-# the widget's poll and the window's render never disagree.
+# the widget's poll and the window's render never disagree. `level` is the house
+# setting itself; `house_level` is where the house actually is, and `override`
+# names the running app whose profile is holding it there when the two differ, so
+# the level control can show the real mode instead of the setting it would write.
 sub sound_reading {
 	my $status = eval { &subs::sound_status() } || { ok => 0, outputs => [], inputs => [] };
 	$status->{'level'} = eval { &subs::sound_house_setting_level() } || 'sound';
 	$status->{'house_level'} = eval { &subs::sound_house_level() } || $status->{'level'};
 	$status->{'profiles'} = eval { &subs::sound_profiles_list() } || [];
+	my $running = eval { &subs::sound_running_levels() } || { levels => {}, order => [] };
+	my $override;
+	foreach my $app ( @{ $running->{'order'} || [] } ) {
+		my $level = $running->{'levels'}->{$app} // 'passive';
+		next if $level eq 'passive';
+		$override = { app => $app, level => $level };
+		last;
+	}
+	$status->{'override'} = $override;
 	return $status;
 }
 

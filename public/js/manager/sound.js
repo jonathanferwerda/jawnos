@@ -199,12 +199,27 @@ function jawnosSoundLevelLabel(level) {
 	return jawnosT(keys[level] || 'sound');
 }
 
+// The level control shows where the house actually is, not only the setting it
+// would write: an app's profile can hold the house at Silence while the base is
+// Sound, and a dropdown reading "Sound" then would hide the reason the machine
+// is quiet. The base and the app holding the level are named beside it.
 function soundLevelRender(status) {
 	var level = (status && status.level) || 'sound';
 	var house = (status && status.house_level) || level;
+	var override = (status && status.override) || null;
 	var select = $('#sound_level');
-	if (select.length && !select.is(':focus')) { select.val(level); }
+	if (select.length && !select.is(':focus')) { select.val(house); }
 	$('#sound_house_level').text(jawnosSoundLevelLabel(house));
+	var by = $('#sound_level_override');
+	if (by.length) {
+		by.toggle(!!override);
+		$('#sound_level_override_app').text(override && override.app ? override.app : '');
+	}
+	var base = $('#sound_level_base');
+	if (base.length) {
+		base.toggle(level !== house);
+		$('#sound_house_setting').text(jawnosSoundLevelLabel(level));
+	}
 }
 
 function soundProfilesRender(status) {

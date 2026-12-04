@@ -227,10 +227,18 @@ function jawnosSoundTaskbarLevelSection(status) {
 	$.each(['sound', 'quiet', 'mute', 'silence'], function(i, level) {
 		select.append($('<option></option>').attr('value', level).text(jawnosSoundTaskbarLevelLabel(level)));
 	});
-	select.val((status && status.level) || 'sound');
+	// The select shows where the house actually is; choosing a level writes the
+	// base setting. When an app's profile is holding the house elsewhere, name it
+	// and the base, so the widget never claims the base is the live mode.
+	var actual = (status && status.house_level) || (status && status.level) || 'sound';
+	var base = (status && status.level) || actual;
+	select.val(actual);
 	row.append(select);
-	if (status && status.house_level && status.house_level != status.level) {
-		row.append($('<span class="taskbar_panel_value"></span>').text(jawnosSoundTaskbarLevelLabel(status.house_level)));
+	if (status && status.override && status.override.app) {
+		row.append($('<span class="taskbar_panel_value"></span>').text(status.override.app));
+	}
+	if (base != actual) {
+		row.append($('<span class="taskbar_panel_value"></span>').text(jawnosSoundTaskbarLevelLabel(base)));
 	}
 	section.append(row);
 	return section;

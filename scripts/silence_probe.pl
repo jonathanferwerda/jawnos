@@ -58,16 +58,12 @@ my $house_level = eval { &subs::sound_house_setting_level() } || '?';
 my $house_silence = ($house_level eq 'silence') ? 1 : 0;
 my $now = eval { &subs::rightNow() } || (time * 1000);
 
-# The open sessions, and the level the alarm pass reads for each (the bulk
+# The live open sessions, and the level the alarm pass reads for each (the bulk
 # answer, not the per-app one). A row of type start/record with no stop_seen is
-# an owner candidate; only a Silence level makes it an owner.
-my $open = eval {
-	&subs::db_query(
-		"select uuid, app, type, timestamp, stop_seen from appointments "
-		. "where stop_seen is null and type in ('start','record') and timestamp <= ?",
-		$now
-	)->hashes;
-} || [];
+# an owner candidate; only a Silence level makes it an owner. sound_live_sessions
+# drops a stale copy a closed stop of the same app already covers, so the probe
+# names the same owners the reconciler would.
+my $open = eval { &subs::sound_live_sessions() } || [];
 my $rows = eval { &subs::sound_profile_rows() } || { profile => {}, legacy => {} };
 my (@open, %by_app);
 foreach my $row ( @{$open} ) {
@@ -77,7 +73,7 @@ foreach my $row ( @{$open} ) {
 	my $entry = {
 		uuid => $row->{'uuid'} // '',
 		app => $name,
-		type => $row->{'type'} // '',
+		type => $row->{'type'} // 'start',
 		timestamp => $row->{'timestamp'},
 		bulk_level => $level,
 		owns => ($level eq 'silence') ? 1 : 0,

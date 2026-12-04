@@ -98,6 +98,7 @@
 	</div>
 % my $level = (ref($status) eq 'HASH' && $status->{'level'}) ? $status->{'level'} : 'sound';
 % my $house_level = (ref($status) eq 'HASH' && $status->{'house_level'}) ? $status->{'house_level'} : $level;
+% my $override = (ref($status) eq 'HASH' && ref($status->{'override'}) eq 'HASH') ? $status->{'override'} : undef;
 % my $app_choices = (ref($status) eq 'HASH' && ref($status->{'apps'}) eq 'ARRAY') ? $status->{'apps'} : [];
 	<section id="sound_section_patchbay" class="sound_section sound_patchbay_section is-active" data-section="patchbay" role="tabpanel">
 		<div class="sound_section_head"><h3><%= &subs::ui('Patchbay') %></h3></div>
@@ -230,12 +231,15 @@
 			<div class="sound_subsection sound_level_section">
 				<h4><%= &subs::lang('sound_level') %></h4>
 				<div class="sound_level_row">
-					<select id="sound_level" hint="<%= &subs::ui('Set the house level: Sound, Quiet, Mute or Silence') %>">
+					<select id="sound_level" hint="<%= &subs::ui('The list shows where the house is now. Choosing a level sets the house level for when no app is holding it.') %>">
 % foreach my $opt ( grep { $_ ne 'passive' } @subs::SOUND_LEVELS ) {
-						<option value="<%= $opt %>"<% if ($level eq $opt) { %> selected="selected"<% } %>><%= &subs::sound_level_label($opt) %></option>
+						<option value="<%= $opt %>"<% if ($house_level eq $opt) { %> selected="selected"<% } %>><%= &subs::sound_level_label($opt) %></option>
 % }
 					</select>
-					<span class="sound_level_now"><%= &subs::ui('The house is at') %> <b id="sound_house_level"><%= &subs::sound_level_label($house_level) %></b></span>
+					<span class="sound_level_now"><%= &subs::ui('The house is at') %> <b id="sound_house_level"><%= &subs::sound_level_label($house_level) %></b>
+						<span id="sound_level_override" class="sound_level_override"<% unless ($override) { %> hidden<% } %>><%= &subs::ui('held by') %> <b id="sound_level_override_app"><%= $override ? $override->{'app'} : '' %></b></span>
+						<span id="sound_level_base" class="sound_level_base"<% unless ($level ne $house_level) { %> hidden<% } %>><%= &subs::ui('set to') %> <b id="sound_house_setting"><%= &subs::sound_level_label($level) %></b></span>
+					</span>
 				</div>
 				<p class="sound_level_hint"><%= &subs::ui('Sound is normal. Quiet softens the non-essential sounds. Mute silences media, speech and notifications but leaves alarms and a ringing call. Silence takes everything, alarms included, and sends every call to the receptionist.') %></p>
 			</div>

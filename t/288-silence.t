@@ -139,13 +139,25 @@ $main::SCRATCH = $scratch;
 				ref $_ eq 'HASH' && (!defined $_->{'timestamp'} || $_->{'timestamp'} <= $now)
 			} @rows;
 		}
+		# The live-session scan reads two shapes: the open sessions, and the closed
+		# sessions of the same apps that can cover a stale start. Serve each shape
+		# exactly, instead of layering generic filters that can leak between them.
+		if ($sql =~ /type in \(\'stop\',\'cancel\'\)/) {
+			@rows = grep {
+				ref $_ eq 'HASH'
+					&& (($_->{'type'} // '') eq 'stop' || ($_->{'type'} // '') eq 'cancel')
+					&& defined $_->{'stop_seen'} && length $_->{'stop_seen'}
+					&& defined $_->{'stop_timestamp'} && length $_->{'stop_timestamp'}
+			} @rows;
+			return FakeRows->new(\@rows);
+		}
 		# Honour the open-session clauses the reconciler binds, so a closed row
 		# is not read as an owner again. A fixture with no type is kept: older
 		# cases wrote only uuid/app.
 		if ($sql =~ /stop_seen is null/) {
 			@rows = grep { ref $_ eq 'HASH' && !(defined $_->{'stop_seen'} && length $_->{'stop_seen'}) } @rows;
 		}
-		if ($sql =~ /type in \('start','record'\)/) {
+		if ($sql =~ /type in \(\'start\',\'record\'\)/) {
 			@rows = grep {
 				ref $_ eq 'HASH'
 					&& (!defined $_->{'type'} || $_->{'type'} eq 'start' || $_->{'type'} eq 'record')
@@ -666,6 +678,59 @@ is(state_hash()->{active}, 0, 'its own session closing releases at once');
 my $own_off = grep { ($_->{'extra'}->{'url'} // '') eq '/manager/silence/peer'
 	&& !$_->{'extra'}->{'params'}->{'active'} } @RELAY;
 ok($own_off, 'and relays the stop to the peers');
+
+# email_test carries Silence. A machine that was asleep through the session can
+# wake with a stale open copy of its start: the stop was pressed on another
+# machine, that stop closed its own row, and this machine kept the unmatched
+# start. The closed span covers the open start, so it is a leftover twin, not a
+# running session; the alarm pass must not quiet the house from it.
+reset_all();
+@QUERY_SETTINGS = ({ app => 'email_test', setting => 'sound_profile', value => 'silence' });
+my $twin_start = subs::rightNow() - 600000;
+@QUERY_APPOINTMENTS = (
+	{ uuid => 'email-test-twin', app => 'email_test', type => 'start', stop_seen => undef,
+		timestamp => $twin_start, server_time => subs::rightNow() },
+	{ uuid => 'email-test-real', app => 'email_test', type => 'stop', stop_seen => 'yes',
+		timestamp => $twin_start, stop_timestamp => subs::rightNow() - 1000, server_time => subs::rightNow() - 1000 },
+);
+$subs::silence_tick_at = 0;
+subs::silence_tick();
+my $twin_state = state_hash() || {};
+is(($twin_state->{active} || 0), 0, 'a stale open twin of a stopped email_test session does not quiet the house');
+is_deeply($twin_state->{owners} || [], [], 'and it is not an owner');
+is_deeply(subs::sound_running_levels()->{order}, [], 'and the Sound widget does not call it running');
+is(subs::sound_house_level(), 'sound', 'so the resolved level is the house setting, not the twin\'s Silence');
+
+# The same stale twin already held as an owner releases at once, rather than
+# waiting out the sync window as if its row were still on the way.
+reset_all();
+@QUERY_SETTINGS = ({ app => 'email_test', setting => 'sound_profile', value => 'silence' });
+@QUERY_APPOINTMENTS = (
+	{ uuid => 'email-test-twin', app => 'email_test', type => 'start', stop_seen => undef,
+		timestamp => $twin_start, server_time => subs::rightNow() },
+	{ uuid => 'email-test-real', app => 'email_test', type => 'stop', stop_seen => 'yes',
+		timestamp => $twin_start, stop_timestamp => subs::rightNow() - 1000, server_time => subs::rightNow() - 1000 },
+);
+$STORE{'__president|silence_state|all'} = encode_json({
+	active => 1, owners => ['email-test-twin'], apps => { 'email-test-twin' => 'email_test' },
+	since => subs::rightNow() - 1000,
+});
+$subs::silence_tick_at = 0;
+subs::silence_tick();
+is(state_hash()->{active}, 0, 'a held stale twin owner releases without waiting out the sync window');
+
+# A live open email_test session is still an owner: the span rule must not
+# silence a session that has not been stopped.
+reset_all();
+@QUERY_SETTINGS = ({ app => 'email_test', setting => 'sound_profile', value => 'silence' });
+@QUERY_APPOINTMENTS = (
+	{ uuid => 'email-test-live', app => 'email_test', type => 'start', stop_seen => undef,
+		timestamp => subs::rightNow() - 1000, server_time => subs::rightNow() },
+);
+$subs::silence_tick_at = 0;
+subs::silence_tick();
+is(state_hash()->{active}, 1, 'a live email_test session still quiets the house');
+is_deeply(state_hash()->{owners}, ['email-test-live'], 'and it is the owner');
 
 # Now behave as a peer that received the state but not the appointment: it did
 # not watch any of these owners, so a young state is held for the sync window.

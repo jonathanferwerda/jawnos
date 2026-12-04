@@ -232,17 +232,65 @@ sub sound_profile_rows_level {
 	return 'passive';
 }
 
-# Every app with a running appointment, and the level its profile asks for.
-sub sound_running_levels {
+# The open sessions that can still own a sound level. Most are simply rows with
+# no stop and a start in the past, but a merge can leave a stale copy of a start
+# whose session has already ended: another machine pressed stop, that stop closed
+# its own row, and this machine kept the unmatched start. A closed session of the
+# same app whose span covers the open row's start is proof the open row is that
+# leftover, not a session still running, so it must not hold the house silent or
+# keep the app's profile running. The stop paths already use the same span idea
+# to tell a twin from a fresh session (session_twin_rows); this is that rule for
+# a copy that arrived by sync and was never near the press.
+sub sound_live_sessions {
 	my $now = eval { &subs::rightNow() } || (time * 1000);
 	my $open = eval {
 		&subs::db_query(
-			"select app, timestamp from appointments where stop_seen is null "
+			"select uuid, app, timestamp, server_time from appointments where stop_seen is null "
 			. "and type in ('start','record') and timestamp <= ? "
 			. "order by timestamp desc",
 			$now
 		)->hashes;
 	} || [];
+	return [] unless scalar @{$open};
+	my @starts = map { 0 + ($_->{'timestamp'} // 0) } grep { ref $_ eq 'HASH' } @{$open};
+	my $earliest = @starts ? (sort { $a <=> $b } @starts)[0] : $now;
+	my $closed = eval {
+		&subs::db_query(
+			"select app, timestamp, stop_timestamp from appointments "
+			. "where type in ('stop','cancel') and stop_seen is not null "
+			. "and stop_timestamp is not null "
+			. "and cast(stop_timestamp as integer) >= ? "
+			. "order by cast(stop_timestamp as integer) desc",
+			$earliest
+		)->hashes;
+	} || [];
+	my %spans;
+	foreach my $row ( @{$closed} ) {
+		next unless ref $row eq 'HASH';
+		my $app = $row->{'app'} // '';
+		next unless length $app;
+		my $start = 0 + ($row->{'timestamp'} // 0);
+		my $stop = 0 + ($row->{'stop_timestamp'} // 0);
+		next unless $stop > 0;
+		push @{ $spans{$app} }, [ $start, $stop ];
+	}
+	my @live;
+	foreach my $row ( @{$open} ) {
+		next unless ref $row eq 'HASH';
+		my $app = $row->{'app'} // '';
+		if (length $app && $spans{$app} && defined $row->{'timestamp'} && length $row->{'timestamp'}) {
+			my $start = 0 + $row->{'timestamp'};
+			my $covered = grep { $_->[0] <= $start && $_->[1] >= $start } @{ $spans{$app} };
+			next if $covered;
+		}
+		push @live, $row;
+	}
+	return \@live;
+}
+
+# Every app with a running appointment, and the level its profile asks for.
+sub sound_running_levels {
+	my $open = &sound_live_sessions();
 	my $rows = &sound_profile_rows();
 	my (%level, @order);
 	foreach my $row ( @{$open} ) {
@@ -887,11 +935,13 @@ sub silence_release_all {
 	return $state;
 }
 
-# Every one of these owners has a row here, and none of them is open: the
-# session ended. A row not received at all is the opposite - the sync window
-# exists for exactly that - so it keeps the state held.
+# Every one of these owners has a row here, and none of them is a live open
+# session: the session ended. A row not received at all is the opposite - the sync
+# window exists for exactly that - so it keeps the state held. An open row that
+# sound_live_sessions already dropped is a stale twin a closed stop of the same
+# app covers; it is finished even though its own type still reads start.
 sub silence_tick_owners_closed {
-	my ($owners) = @_;
+	my ($owners, $live) = @_;
 	return 0 unless ref $owners eq 'ARRAY' && scalar @{$owners};
 	my %want = map { $_ => 1 } grep { defined $_ && length $_ } @{$owners};
 	return 0 unless scalar keys %want == scalar @{$owners};
@@ -902,7 +952,7 @@ sub silence_tick_owners_closed {
 			@{ $owners }
 		)->hashes;
 	} || [];
-	my %closed;
+	my %present;
 	foreach my $row ( @{$rows} ) {
 		next unless ref $row eq 'HASH';
 		my $uuid = $row->{'uuid'} // '';
@@ -910,12 +960,23 @@ sub silence_tick_owners_closed {
 		# A row with no type is not enough evidence to call the session over.
 		my $type = lc($row->{'type'} // '');
 		return 0 unless length $type;
+		$present{$uuid} = $row;
+	}
+	foreach my $owner ( keys %want ) {
+		my $row = $present{$owner};
+		return 0 unless $row;
+		if ($live) {
+			# A row the live scan kept is still an open session; a row it dropped
+			# was closed or covered by a closed stop of the same app.
+			return 0 if $live->{$owner};
+			next;
+		}
+		my $type = lc($row->{'type'} // '');
 		my $open = ($type eq 'start' || $type eq 'record')
 			&& !(defined $row->{'stop_seen'} && length $row->{'stop_seen'});
 		return 0 if $open;
-		$closed{$uuid} = 1;
 	}
-	return (scalar keys %closed == scalar @{$owners}) ? 1 : 0;
+	return 1;
 }
 
 # The alarm worker's reconciliation. The open silent appointment is the
@@ -927,14 +988,9 @@ sub silence_tick {
 	my $now = eval { &subs::rightNow() } || (time * 1000);
 	return 0 if $silence_tick_at && $now - $silence_tick_at < 2000;
 	$silence_tick_at = $now;
-	my $open = eval {
-		&subs::db_query(
-			"select uuid, app from appointments where stop_seen is null "
-			. "and type in ('start','record') and timestamp <= ?",
-			$now
-		)->hashes;
-	} || [];
+	my $open = &sound_live_sessions();
 	my (@owners, %apps, %seen, %level);
+	my %live_owner = map { ($_->{'uuid'} // '') => 1 } grep { ref $_ eq 'HASH' } @{$open};
 	my $level_rows = &sound_profile_rows();
 	my $released_notes = &silence_released_read();
 	my %open_all;
@@ -1018,7 +1074,7 @@ sub silence_tick {
 		my $closed = 0;
 		if (!$informed && !$state->{'house'}) {
 			my $held = $state->{'owners'} || [];
-			$closed = &silence_tick_owners_closed($held) if scalar @{$held};
+			$closed = &silence_tick_owners_closed($held, \%live_owner) if scalar @{$held};
 		}
 		if (!$informed && !$closed && $since && ($now - $since) < 900000) {
 			return 0;
