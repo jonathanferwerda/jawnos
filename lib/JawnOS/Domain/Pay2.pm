@@ -804,8 +804,9 @@ sub clock_alarm_volume_raise {
 	}
 	my $current = &clock_system_volume_get();
 	return 0 unless defined $current;
-	my $wanted = int($alarm->{'volume'} || 70);
-	$wanted = 5 if $wanted < 5;
+	my $wanted = defined $alarm->{'volume'} ? int($alarm->{'volume'}) : 70;
+	# Zero is the mute step the sink can still take; one notch is not silence.
+	$wanted = 0 if $wanted < 0;
 	$wanted = 100 if $wanted > 100;
 	# Write the restore point first, so a failed set cannot leave a raised level
 	# with nothing to put back.
@@ -892,7 +893,7 @@ sub clock_preview_play {
 	my ($sound, $volume) = @_;
 	$sound = &clock_valid_alarm_sound($sound) || 'notifications/ring.mp3';
 	$volume = 70 unless defined $volume && "$volume" =~ /^\d+$/;
-	$volume = 5 if $volume < 5;
+	$volume = 0 if $volume < 0;
 	$volume = 100 if $volume > 100;
 	&clock_preview_stop();
 	if (&device_setter() eq 'mobile') {

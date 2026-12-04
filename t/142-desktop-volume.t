@@ -105,6 +105,30 @@ is($timer->{'volume'}, 70, 'a timer without one uses the old 70%');
 	is($sent->{'volume'}, 35, 'the timer ring carries its own Volume to the phone');
 }
 
+# --- zero Volume is a mute, not a missing value -------------------------------
+my $muted = subs::clock_normalize_alarm({ volume => 0 });
+is($muted->{'volume'}, 0, 'an alarm may be set to 0% (muted)');
+$muted = subs::clock_normalize_alarm({});
+is($muted->{'volume'}, 70, 'a missing Volume still defaults to 70%');
+is(subs::clock_alarm_volume_at({ volume => 0, ramp => 0 }, 0, 0), '0.00',
+	'a muted chime plays at silence, not the quiet floor');
+is(subs::clock_alarm_volume_at({ volume => 0, ramp => 60 }, 0, 0), '0.00',
+	'and stays silent through its ramp');
+
+{
+	no warnings 'redefine';
+	my $sent;
+	local *subs::clock_device_broadcast = sub {
+		my ($action, %args) = @_;
+		$sent = { action => $action, %args };
+		return 1;
+	};
+	local *subs::silence_active = sub { 0 };
+	subs::clock_device_ring({ uuid => 'mute-test', label => 'Mute',
+		sound => 'notifications/ring.mp3', volume => 0 });
+	is($sent->{'volume'}, 0, 'the phone ring carries 0% instead of falling back to 70');
+}
+
 # --- the wiring that makes those helpers reach the ring and the creator ------
 my $root = root();
 my $clock = read_file("$root/lib/JawnOS/Domain/Clock.pm");

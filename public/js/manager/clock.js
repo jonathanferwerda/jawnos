@@ -558,7 +558,7 @@ function jawnosClockAlarmHtml(alarm, state) {
 		html += '<option value="' + jawnosClockEsc(value) + '"' + (alarm.sound == value ? ' selected' : '') + '>' + jawnosClockEsc(label) + '</option>';
 	});
 	html += '</select><button type="button" class="clock_alarm_preview" hint="' + jawnosClockEsc(jawnosT('preview')) + '">' + jawnosClockEsc(jawnosT('preview')) + '</button></div></label>';
-	html += '<label class="clock_field"><span>' + jawnosClockEsc(jawnosT('volume')) + ' · ' + (alarm.volume || 70) + '%</span><input type="range" min="5" max="100" step="5" class="clock_alarm_volume" inputmode="none" data-soft_keyboard="off" aria-label="' + jawnosClockEsc(jawnosT('volume')) + '" value="' + (alarm.volume || 70) + '"></label>';
+	html += '<label class="clock_field"><span>' + jawnosClockEsc(jawnosT('volume')) + ' · ' + (alarm.volume == null ? 70 : alarm.volume) + '%</span><input type="range" min="0" max="100" step="5" class="clock_alarm_volume" inputmode="none" data-soft_keyboard="off" aria-label="' + jawnosClockEsc(jawnosT('volume')) + '" value="' + (alarm.volume == null ? 70 : alarm.volume) + '"></label>';
 	html += '<label class="clock_field"><span>' + jawnosClockEsc(jawnosT('ramp')) + ' · ' + (alarm.ramp || 0) + 's</span><input type="number" inputmode="numeric" min="0" max="600" step="5" class="clock_alarm_ramp" value="' + (alarm.ramp || 0) + '"></label>';
 	html += '<label class="clock_field"><span>' + jawnosClockEsc(jawnosT('snooze_length')) + '</span><input type="number" inputmode="numeric" min="1" max="60" step="1" class="clock_alarm_snooze" value="' + jawnosClockSnoozeValue(alarm.snooze) + '" aria-label="' + jawnosClockEsc(jawnosT('snooze')) + '"></label>';
 	html += '</div></div></div>';

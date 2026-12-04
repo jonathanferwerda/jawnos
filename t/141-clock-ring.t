@@ -91,6 +91,14 @@ like($route, qr/&subs::clock_alarm_cmd\(\$alarm, \$at, \$now\);/,
 like($route, qr/my \$everywhere = \(\$action eq 'stop_all' \|\| \$action eq 'dismiss' \|\| \$action eq 'snooze'\);/,
 	'dismiss and snooze reach every machine showing the card, not only the ringers');
 
+# --- a zero Volume is a mute, and the slider can reach it ---------------------
+like($body, qr/<input type="range" min="0"[^>]*class="clock_alarm_volume"/,
+	'the alarm Volume slider can reach mute');
+like($clock, qr/<input type="range" min="0"[^>]*class="clock_alarm_volume"/,
+	'the opened alarm draws the same zero step');
+like($clock, qr/alarm\.volume == null \? 70 : alarm\.volume/,
+	'a 0% Volume is kept instead of replaced by the 70% default');
+
 # --- the phone's broadcasts name the user they run as ---------------------------
 # `am` started by an app UID defaults to user -2 (USER_ALL), which Android
 # refuses without INTERACT_ACROSS_USERS: the ring, sync and dismiss broadcasts

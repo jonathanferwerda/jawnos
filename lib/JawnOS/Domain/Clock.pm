@@ -80,7 +80,7 @@ sub clock_write_device_alarm {
 			# sound and its ramp ride along so a reboot or an exact wake has
 			# them without another broadcast.
 			file => 'public/sounds/' . $sound,
-			volume => int($next_alarm->{'volume'} || 70),
+			volume => (defined $next_alarm->{'volume'} ? int($next_alarm->{'volume'}) : 70),
 			ramp => int($next_alarm->{'ramp'} || 0),
 			# Every alarm sound repeats now: a long recording loops at the alarm's
 			# volume, a chime loops on the alarm channel. Dismiss, Snooze or the
@@ -120,7 +120,7 @@ sub clock_device_ring {
 		app => ($alarm->{'app'} || ''),
 		at => ($fire_at || &rightNow()),
 		file => 'public/sounds/' . $sound,
-		volume => int($alarm->{'volume'} || 70),
+		volume => (defined $alarm->{'volume'} ? int($alarm->{'volume'}) : 70),
 		ramp => int($alarm->{'ramp'} || 0),
 		loop => 1,
 		snooze => int($alarm->{'snooze'} || 5),
@@ -200,7 +200,9 @@ sub clock_normalize_alarm {
 	$hour = 23 if $hour > 23;
 	$minute = 59 if $minute > 59;
 	my $volume = (defined $in->{'volume'} && "$in->{'volume'}" =~ /^\d+$/) ? int($in->{'volume'}) : 70;
-	$volume = 5 if $volume < 5;
+	# Zero is a mute, not a missing value: an alarm may be set silent and still
+	# repeat, buzz, and wake the linked appointment.
+	$volume = 0 if $volume < 0;
 	$volume = 100 if $volume > 100;
 	my $ramp = (defined $in->{'ramp'} && "$in->{'ramp'}" =~ /^\d+$/) ? int($in->{'ramp'}) : 60;
 	$ramp = 0 if $ramp < 0;
@@ -789,12 +791,13 @@ sub clock_send_console {
 
 # How loud the OS alarm is at a moment in its ring: a little above silence at
 # the start, then the alarm's own volume by the end of its ramp. The browser
-# draws the ring card, but the sound belongs to the machine.
+# draws the ring card, but the sound belongs to the machine. A Volume of zero
+# is a mute, so the ring's first step is silence too.
 sub clock_alarm_volume_at {
 	my ($alarm, $elapsed, $system_set) = @_;
 	# When the machine's sink already carries the chosen level, the player only
 	# adds the ramp; scaling by the percentage again would square it.
-	my $target = $system_set ? 1 : (($alarm->{'volume'} || 70) / 100);
+	my $target = $system_set ? 1 : ((defined $alarm->{'volume'} ? $alarm->{'volume'} : 70) / 100);
 	my $ramp = ($alarm->{'ramp'} || 0) * 1000;
 	my $progress = 1;
 	if ($ramp > 0) {
@@ -804,7 +807,9 @@ sub clock_alarm_volume_at {
 		$progress = 0.15 + (0.85 * $progress);
 	}
 	my $level = $target * $progress;
-	$level = 0.02 if $level < 0.02;
+	# A quiet alarm still starts a hair above silence; a muted one (target 0)
+	# stays silent from the first moment.
+	$level = 0.02 if $target > 0 && $level < 0.02;
 	# The launcher's alarm channel scales every alarm the house plays. A machine
 	# with no setting row keeps the default (1), so today's level is unchanged;
 	# a muted channel is silence.
@@ -833,7 +838,7 @@ sub clock_alarm_play_command {
 	my $sound = &clock_valid_alarm_sound($alarm->{'sound'}) || 'notifications/ring.mp3';
 	my $file = &clock_sound_file($sound);
 	if (&clock_sound_is_long($sound)) {
-		my $target = $system_set ? 1 : (($alarm->{'volume'} || 70) / 100);
+		my $target = $system_set ? 1 : ((defined $alarm->{'volume'} ? $alarm->{'volume'} : 70) / 100);
 		# the launcher's alarm channel scales the track as it does the chime
 		$target *= eval { &subs::sound_channel_gain('alarm') } // 1;
 		$target = sprintf('%.2f', $target);
