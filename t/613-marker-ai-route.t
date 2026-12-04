@@ -1,8 +1,9 @@
 # tests-for: lib/JawnOS/Controller/manager_misc13.pm lib/JawnOS/Routes/manager_misc13.pm
 # covers:    Marker's AI edit route: the row and action are wired, the action
 #            trims the prompt, accepts a data URL or bare base64, clamps the
-#            strength, asks each configured image editing model in turn, and
-#            answers either a data-URL image or a sentence the page can show.
+#            strength, asks exactly one image editing model (the named one,
+#            else the first configured) without cascading, and answers either
+#            a data-URL image or a sentence the page can show.
 
 use strict;
 use warnings;
@@ -96,6 +97,43 @@ my $run = sub {
 	is($seen{'image'}, 'QUJD', 'the data URL prefix is stripped before the call');
 	is($seen{'mime'}, 'image/png', 'the data URL mime replaces the default');
 	is($seen{'strength'}, 0.65, 'the default strength is 0.65');
+}
+
+{
+	no warnings 'redefine';
+	my @calls;
+	local *subs::ai_role_models = sub { return ('primary-model', 'backup-model') };
+	local *subs::ai_image_edit  = sub {
+		my ($opt) = @_;
+		push @calls, $opt->{'model'};
+		return (undef, undef, 'primary-model is down');
+	};
+
+	my $got = $run->(prompt => 'make it blue', image => 'QUJD');
+	is_deeply(\@calls, ['primary-model'],
+		'the first configured model is tried exactly once');
+	is(scalar(grep { $_ eq 'backup-model' } @calls), 0,
+		'the backup model is never called');
+	is($got->{'ok'}, 0, 'a failing primary model fails the edit');
+	is($got->{'error'}, 'primary-model is down',
+		'and the model error is the answer');
+}
+
+{
+	no warnings 'redefine';
+	my @calls;
+	local *subs::ai_role_models = sub { return ('primary-model', 'backup-model') };
+	local *subs::ai_image_edit  = sub {
+		my ($opt) = @_;
+		push @calls, $opt->{'model'};
+		return ('PNG', 'image/png', undef);
+	};
+
+	my $got = $run->(prompt => 'make it blue', image => 'QUJD', model => 'chosen-model');
+	is_deeply(\@calls, ['chosen-model'],
+		'an explicit model is the only one tried, not the role models');
+	is($got->{'ok'}, 1, 'the explicit model answers');
+	is($got->{'model'}, 'chosen-model', 'and it is named in the response');
 }
 
 {

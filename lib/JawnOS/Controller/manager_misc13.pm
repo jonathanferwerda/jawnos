@@ -558,8 +558,9 @@ sub action_44881 {
 # POST /manager/marker/ai/edit
 # One AI edit of the drawing the browser sent. The picture travels as a data URL
 # (or bare base64), so the model receives only the pixels and the prompt; the
-# bytes come back base64-encoded in the same shape the page reads. The last
-# model error is the answer when every candidate fails.
+# bytes come back base64-encoded in the same shape the page reads. Exactly one
+# model is asked: the named one, else the first configured one. The model's
+# error is the answer when it fails.
 sub action_44850 {
 	my $c = shift;
 	my $prompt = $c->param('prompt');
@@ -598,41 +599,38 @@ sub action_44850 {
 	my $width = $c->param('width');
 	my $height = $c->param('height');
 
-	my %seen;
-	my @candidates = grep { defined $_ && length $_ && !$seen{$_}++ }
-		( $c->param('model'), &subs::ai_role_models('image_edit_assistant') );
-	if (!scalar @candidates) {
+	# One click bills one provider: use the model the request names, else the
+	# first configured one, and never cascade to a backup after a failure.
+	my $model = $c->param('model');
+	($model) = &subs::ai_role_models('image_edit_assistant') unless defined $model && length $model;
+	if (!defined $model || !length $model) {
 		$c->render(json => { ok => 0, error => 'No image editing model is set (Configure, Plat, Image editing).' });
 		return;
 	}
 
-	my $last_err;
-	foreach my $candidate (@candidates) {
-		my ($bytes,$rmime,$err) = &subs::ai_image_edit({
-			prompt => $prompt,
-			image => $image,
-			mime => $mime,
-			strength => $strength,
-			width => $width,
-			height => $height,
-			model => $candidate
+	my ($bytes,$rmime,$err) = &subs::ai_image_edit({
+		prompt => $prompt,
+		image => $image,
+		mime => $mime,
+		strength => $strength,
+		width => $width,
+		height => $height,
+		model => $model
+	});
+	if (defined $bytes && length $bytes) {
+		my $out_mime = $rmime || $mime;
+		$log->info('Marker AI edit: ' . $model . ' answered ' . length($bytes) . ' bytes') if $log;
+		$c->render(json => {
+			ok => 1,
+			image => 'data:' . $out_mime . ';base64,' . b64_encode($bytes),
+			mime => $out_mime,
+			model => $model
 		});
-		if (defined $bytes && length $bytes) {
-			my $out_mime = $rmime || $mime;
-			$log->info('Marker AI edit: ' . $candidate . ' answered ' . length($bytes) . ' bytes') if $log;
-			$c->render(json => {
-				ok => 1,
-				image => 'data:' . $out_mime . ';base64,' . b64_encode($bytes),
-				mime => $out_mime,
-				model => $candidate
-			});
-			return;
-		}
-		$last_err = $err;
+		return;
 	}
 
-	$log->info('Marker AI edit: every candidate failed') if $log;
-	$c->render(json => { ok => 0, error => ($last_err || 'The image model did not answer.') });
+	$log->info('Marker AI edit: ' . $model . ' failed') if $log;
+	$c->render(json => { ok => 0, error => ($err || 'The image model did not answer.') });
 }
 
 # POST /manager/marker/ai/ask
