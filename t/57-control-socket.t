@@ -174,12 +174,19 @@ like($next->{'reason'}, qr/started fresh.*after/, 'and names the record it repla
 # A stand-in master: accept once, read one line, answer with a canned reply.
 sub fake_master {
 	my ($path, $reply, %opt) = @_;
+	# bind() creates the socket's path before listen() makes it accepting, so
+	# the path existing is not readiness: a connect in that window is refused
+	# and reads as "no-master". Announce readiness only after new() returns.
+	my $ready = "$path.ready";
+	unlink $ready;
 	my $pid = fork();
 	die "fork: $!" unless defined $pid;
 	if (!$pid) {
 		require IO::Socket::UNIX;
 		require IO::Select;
 		my $server = IO::Socket::UNIX->new(Local => $path, Listen => 5) or exit 1;
+		open(my $rf, '>', $ready) or exit 1;
+		close $rf;
 		# accept() has no timeout of its own. A parent that never connects would
 		# leave this child listening forever and its waitpid would wait with it -
 		# that pair hung a loaded 8-job run for minutes, with nothing failed and
@@ -205,13 +212,13 @@ sub fake_master {
 		close $server;
 		exit 0;
 	}
-	# wait for the child to bind before connecting, or the parent loses the race
-	# and connects to a socket that is not there yet. The bound is generous: a
-	# fork plus a bind under a loaded 8-job run is not instant, and a 5s bound
-	# produced a rare "no-master" here that had nothing to do with the client.
+	# wait for the child to be accepting before connecting, or the parent loses
+	# the race and gets ECONNREFUSED from a bound-but-not-yet-listening socket -
+	# a "no-master" that had nothing to do with the client. The bound is
+	# generous: a fork plus a bind under a loaded 8-job run is not instant.
 	my $bound_by = time + 20;
-	sleep 0.01 until -S $path || time > $bound_by;
-	ok(-S $path, 'the stand-in master bound its socket') or die "no socket at $path\n";
+	sleep 0.01 until -f $ready || time > $bound_by;
+	ok(-f $ready, 'the stand-in master is accepting') or die "no listener at $path\n";
 	return $pid;
 }
 
@@ -420,12 +427,17 @@ ok(!&control::handle('{"cmd":"status"}', $ctx)->{'ack'}, 'status is answered dir
 # nothing at all.
 sub fake_master_frames {
 	my ($path, $lines, %opt) = @_;
+	# Same readiness gate as fake_master: the socket path exists before listen().
+	my $ready = "$path.ready";
+	unlink $ready;
 	my $pid = fork();
 	die "fork: $!" unless defined $pid;
 	if (!$pid) {
 		require IO::Socket::UNIX;
 		require IO::Select;
 		my $server = IO::Socket::UNIX->new(Local => $path, Listen => 5) or exit 1;
+		open(my $rf, '>', $ready) or exit 1;
+		close $rf;
 		my $select = IO::Select->new($server);
 		my $client = $select->can_read(15) ? $server->accept : undef;
 		exit 2 unless $client;
@@ -439,8 +451,8 @@ sub fake_master_frames {
 		exit 0;
 	}
 	my $bound_by = time + 20;
-	sleep 0.01 until -S $path || time > $bound_by;
-	ok(-S $path, 'the stand-in master bound its socket') or die "no socket at $path\n";
+	sleep 0.01 until -f $ready || time > $bound_by;
+	ok(-f $ready, 'the stand-in master is accepting') or die "no listener at $path\n";
 	return $pid;
 }
 
