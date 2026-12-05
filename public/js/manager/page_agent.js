@@ -986,6 +986,50 @@ function pageAgentReport(cb, observation, friendly, result) {
 	});
 }
 
+// Run a gesture's steps in order through pageAgentDo, one every 250 ms. A step
+// with no app of its own runs on the gesture's app. The run stops at the first
+// failed or ambiguous step, so a half-done gesture cannot spill into a window it
+// never reached, and reports every observation it gathered.
+function pageAgentRunSteps(a, cb, panel) {
+	var steps = (a && $.isArray(a.steps)) ? a.steps : [];
+	var observations = [];
+	var ok = true;
+	var changed = false;
+	var at = 0;
+	var app = (a && a.app) ? a.app : '';
+
+	function report() {
+		pageAgentReport(cb, observations.length ? observations.join(' ') : 'I did not have a step to run.', '', {
+			ok: ok,
+			changed: changed ? true : undefined
+		});
+	}
+
+	function next() {
+		if (at >= steps.length) { report(); return; }
+		var step = steps[at++];
+		if (!step || typeof step !== 'object') { next(); return; }
+		var one = $.extend({}, step);
+		// a step carrying its own steps is not a nested gesture: this run owns the
+		// sequence, so its steps are dropped rather than replayed recursively
+		delete one.steps;
+		if (!one.app && app) { one.app = app; }
+		pageAgentDo(one, function (observation, friendly, result) {
+			if (observation) { observations.push(String(observation)); }
+			var r = result || {};
+			if (r.changed) { changed = true; }
+			if (!r.ok || r.ambiguous) {
+				ok = false;
+				report();
+				return;
+			}
+			setTimeout(next, 250);
+		}, panel);
+	}
+
+	next();
+}
+
 // Execute one page action and report back through cb(observation, friendly,
 // result). The result is { ok, changed, ambiguous, candidates }: friendly is set
 // only for a direct read answer, and changed is left undefined when the action
@@ -994,6 +1038,9 @@ function pageAgentReport(cb, observation, friendly, result) {
 // panel that ran a turn.
 function pageAgentDo(a, cb, panelArg) {
 	a = a || {};
+	// A multi-step gesture is a sequence, not one action: replay it and return
+	// before any single-action branch reads it.
+	if ($.isArray(a.steps)) { pageAgentRunSteps(a, cb, panelArg); return; }
 	var panel = (typeof panelArg === 'undefined') ? jawnos_page_agent_panel : panelArg;
 	var root = pageAgentRoot(panel);
 	// A console-run gesture names its own app, so target that app's window even
@@ -1316,9 +1363,288 @@ function pageAgentDo(a, cb, panelArg) {
 	pageAgentReport(cb, 'I do not know how to "' + op + '" on this page. I can describe, read, press, key, fill, select, focus, hover or scroll.', '', { ok: false });
 }
 
+// ---- training: watch the person do a task once ----------------------------
+// Press Watch me: a yellow border frames the screen, the person does the task
+// once, then presses Done. The presses, keys and field changes are collected in
+// order and posted to /manager/help/train as a multi-step gesture the person
+// approves in QA. A password, a card field or anything named like a secret is
+// never recorded.
+var jawnos_page_agent_training = null;
+
+var PAGE_AGENT_TRAIN_SECRET = /password|passwd|secret|token|credential|pin/i;
+
+// A field's stable name for replay: its id, then its name, hint, label or first
+// class token. pageAgentFindField understands all but the class, which is the
+// last readable thing a bare field offers.
+function pageAgentTrainAnchor(el) {
+	var $e = $(el);
+	var anchor = '';
+	var id = String($e.attr('id') || '');
+	var name = String($e.attr('name') || '');
+	var hint = pageAgentControlHint(el);
+	var label = pageAgentLabel(el);
+	var cls = pageAgentControlClasses(el)[0] || '';
+	if (id) { anchor = id; }
+	else if (name) { anchor = name; }
+	else if (hint) { anchor = hint; }
+	else if (label) { anchor = label; }
+	else { anchor = cls; }
+	// The stored gesture names an anchor, never a selector. A hint or label with
+	// selector punctuation is not learned rather than stored and refused later.
+	if (!anchor) { return ''; }
+	if (/^[#.\[>]/.test(anchor) || /[{}()*~^$|=<>]/.test(anchor)) { return ''; }
+	return anchor;
+}
+
+function pageAgentTrainSensitive(el) {
+	var $e = $(el);
+	if (String(el.type || '').toLowerCase() === 'password') { return true; }
+	if (/^cc-/i.test(String($e.attr('autocomplete') || ''))) { return true; }
+	var hay = [String($e.attr('id') || ''), String($e.attr('name') || ''), pageAgentControlHint(el), pageAgentLabel(el)].join(' ');
+	return PAGE_AGENT_TRAIN_SECRET.test(hay);
+}
+
+// Show a short message after the recording ends. A toast, not a chat line, so
+// the same words reach the associate and the Help window alike.
+function pageAgentTrainSay(text) {
+	var msg = String(text == null ? '' : text);
+	if (!msg) { return; }
+	$('#jawnos_training_note').remove();
+	$('<div id="jawnos_training_note"></div>').text(msg).css({
+		position: 'fixed',
+		top: '10px',
+		left: '50%',
+		transform: 'translateX(-50%)',
+		zIndex: 2147483647,
+		maxWidth: 'calc(100vw - 20px)',
+		padding: '8px 12px',
+		border: '2px solid #ffd400',
+		borderRadius: '8px',
+		background: 'var(--panel, #222)',
+		color: 'var(--ink, #fff)',
+		boxShadow: '0 4px 16px rgba(0,0,0,.35)',
+		fontFamily: 'inherit',
+		fontSize: '13px',
+		boxSizing: 'border-box',
+		pointerEvents: 'none'
+	}).appendTo(document.body);
+	setTimeout(function () { $('#jawnos_training_note').remove(); }, 6000);
+}
+
+function pageAgentTrainStart(panel) {
+	// Starting twice must not stack listeners: end the first recording first.
+	if (jawnos_page_agent_training) { pageAgentTrainStop(false); }
+	var app = pageAgentApp(panel) || ((typeof topWindow === 'function') ? (topWindow() || '') : '') || '';
+
+	var words = '';
+	try {
+		if (panel && panel.length && typeof assistantLastUserLine === 'function') { words = assistantLastUserLine(panel) || ''; }
+		if (!words && typeof helpLastWords === 'function') { words = helpLastWords() || ''; }
+	} catch (e) { words = ''; }
+
+	var border = $('<div id="jawnos_training_border"></div>').css({
+		position: 'fixed',
+		inset: '0',
+		border: '4px solid #ffd400',
+		boxShadow: 'inset 0 0 0 2px rgba(255,212,0,.35)',
+		pointerEvents: 'none',
+		zIndex: 2147483647,
+		boxSizing: 'border-box'
+	});
+
+	var input = $('<input type="text" id="jawnos_training_words" placeholder="Name this task…">').val(words).css({
+		flex: '1',
+		minWidth: '140px',
+		boxSizing: 'border-box',
+		padding: '5px 8px',
+		borderRadius: '6px',
+		border: '1px solid var(--line, #666)',
+		background: 'var(--panel, #222)',
+		color: 'var(--ink, #fff)',
+		fontFamily: 'inherit',
+		fontSize: '13px'
+	});
+	var done = $('<button type="button" id="jawnos_training_done" class="button">Done</button>').css({
+		padding: '5px 12px',
+		borderRadius: '6px',
+		border: '2px solid var(--line, #666)',
+		cursor: 'var(--jawnos-cursor-pointer, pointer)',
+		fontWeight: 'bold',
+		fontFamily: 'inherit'
+	});
+	var cancel = $('<button type="button" id="jawnos_training_cancel" class="button">Cancel</button>').css({
+		padding: '5px 10px',
+		borderRadius: '6px',
+		border: '2px solid var(--line, #666)',
+		cursor: 'var(--jawnos-cursor-pointer, pointer)',
+		fontFamily: 'inherit'
+	});
+	var bar = $('<div id="jawnos_training_bar"></div>').css({
+		position: 'fixed',
+		top: '10px',
+		left: '50%',
+		transform: 'translateX(-50%)',
+		zIndex: 2147483647,
+		display: 'flex',
+		gap: '6px',
+		alignItems: 'center',
+		maxWidth: 'calc(100vw - 20px)',
+		padding: '8px 10px',
+		boxSizing: 'border-box',
+		border: '2px solid #ffd400',
+		borderRadius: '8px',
+		background: 'var(--panel, #222)',
+		color: 'var(--ink, #fff)',
+		boxShadow: '0 4px 16px rgba(0,0,0,.35)',
+		fontFamily: 'inherit',
+		fontSize: '13px'
+	});
+	bar.append($('<span></span>').text('Watching — do the task, then press Done.'), input, done, cancel);
+
+	var steps = [];
+	function record(step) {
+		var prev = steps.length ? steps[steps.length - 1] : null;
+		// a run of edits on one field is the value it finished with, not every
+		// change event that produced it
+		if (prev && step.target && prev.target === step.target && prev.do === step.do
+			&& (step.do === 'fill' || step.do === 'select')) {
+			prev.value = step.value;
+			return;
+		}
+		steps.push(step);
+	}
+
+	function onClick(e) {
+		var el = e.target;
+		if (!el || el.nodeType !== 1) { return; }
+		if ($(el).closest('#jawnos_training_bar, #jawnos_training_border, .assistant_view, .top_navbar').length) { return; }
+		var tag = String(el.tagName || '').toLowerCase();
+		// a field's change event records its value, so its click is not a step
+		if (tag === 'input' || tag === 'select' || tag === 'textarea') { return; }
+		var info = pageAgentControlInfo(el);
+		var anchor = info.id || info.hint || info.label || info['class'];
+		if (!anchor) { return; }
+		record({ do: 'press', target: anchor });
+	}
+
+	function onKeyDown(e) {
+		var el = e.target;
+		if (el && el.nodeType === 1 && $(el).closest('#jawnos_training_bar, #jawnos_training_border').length) { return; }
+		var key = String(e.key || '');
+		if (!key) { return; }
+		if (/^(Shift|Control|Alt|AltGraph|Meta|CapsLock|Fn|FnLock|Hyper|Super|OS|Symbol|SymbolLock)$/.test(key)) { return; }
+		if (key === 'Tab') { return; }
+		var is_text = false;
+		if (el && el.nodeType === 1) {
+			if (el.isContentEditable) { is_text = true; }
+			else if (el.tagName === 'TEXTAREA') { is_text = true; }
+			else if (el.tagName === 'INPUT') {
+				var type = String(el.type || 'text').toLowerCase();
+				is_text = (type === 'text' || type === 'search' || type === 'email' || type === 'url'
+					|| type === 'tel' || type === 'password' || type === 'number');
+			}
+		}
+		// a printable key is text the change event captures as the field's value
+		if (is_text && key.length === 1) { return; }
+		var mods = [];
+		if (e.ctrlKey) { mods.push('ctrl'); }
+		if (e.altKey) { mods.push('alt'); }
+		if (e.shiftKey) { mods.push('shift'); }
+		if (e.metaKey) { mods.push('meta'); }
+		record({ do: 'key', key: key, mods: mods, scope: 'window' });
+	}
+
+	function onChange(e) {
+		var el = e.target;
+		if (!el || el.nodeType !== 1) { return; }
+		if ($(el).closest('#jawnos_training_bar, #jawnos_training_border').length) { return; }
+		if (pageAgentTrainSensitive(el)) { return; }
+		var type = String(el.type || '').toLowerCase();
+		var target = pageAgentTrainAnchor(el);
+		if (!target) { return; }
+		if (el.tagName === 'SELECT') {
+			record({ do: 'select', target: target, value: String($(el).val() == null ? '' : $(el).val()) });
+			return;
+		}
+		if (el.isContentEditable) {
+			record({ do: 'fill', target: target, value: String(el.textContent == null ? '' : el.textContent) });
+			return;
+		}
+		if (type === 'checkbox' || type === 'radio') {
+			record({ do: 'fill', target: target, value: el.checked ? 'checked' : '' });
+			return;
+		}
+		var fillable = (el.tagName === 'TEXTAREA')
+			|| (el.tagName === 'INPUT' && (type === 'text' || type === 'search' || type === 'email'
+				|| type === 'url' || type === 'tel' || type === 'number' || type === 'date'
+				|| type === 'time' || type === 'datetime-local' || type === 'month' || type === 'week'
+				|| type === 'range' || type === 'color'));
+		if (!fillable) { return; }
+		record({ do: 'fill', target: target, value: String($(el).val() == null ? '' : $(el).val()) });
+	}
+
+	jawnos_page_agent_training = {
+		panel: panel,
+		app: app,
+		steps: steps,
+		border: border,
+		bar: bar,
+		handlers: { click: onClick, keydown: onKeyDown, change: onChange }
+	};
+	$('body').append(border, bar);
+	document.addEventListener('click', onClick, true);
+	document.addEventListener('keydown', onKeyDown, true);
+	document.addEventListener('change', onChange, true);
+}
+
+// End a recording. send=true is Done: post the collected steps as a gesture;
+// send=false is Cancel (or a restart): drop everything and leave the page alone.
+function pageAgentTrainStop(send) {
+	var t = jawnos_page_agent_training;
+	if (!t) { return; }
+	var words = t.bar ? String(t.bar.find('#jawnos_training_words').val() || '') : '';
+	var steps = (t.steps || []).slice();
+	var app = t.app || '';
+	jawnos_page_agent_training = null;
+	if (t.handlers) {
+		document.removeEventListener('click', t.handlers.click, true);
+		document.removeEventListener('keydown', t.handlers.keydown, true);
+		document.removeEventListener('change', t.handlers.change, true);
+	}
+	if (t.border) { $(t.border).remove(); }
+	if (t.bar) { $(t.bar).remove(); }
+	if (!send) { return; }
+	if (!steps.length) {
+		pageAgentTrainSay('I did not see a step to learn. Press Watch me again and do the task once.');
+		return;
+	}
+	$.ajax({
+		url: '/manager/help/train',
+		type: 'POST',
+		dataType: 'json',
+		data: { app: app, steps: JSON.stringify(steps), words: words },
+		success: function (r) {
+			if (r && r.ok) { pageAgentTrainSay('Noted — approve it in Configure → Plat → QA.'); }
+			else { pageAgentTrainSay((r && r.error) || 'I could not save that task.'); }
+		},
+		error: function () { pageAgentTrainSay('I could not save that task.'); }
+	});
+}
+
 // ---- wiring ---------------------------------------------------------------
 
 $(document).on('click', '.page_agent_button', function (e) {
 	e.stopPropagation();
 	pageAgentOpen($(this).attr('app') || '', $(this).attr('timestamp') || '');
+});
+
+// The recording bar's two buttons: Done posts the task, Cancel drops it. Bound
+// once, delegated by id, so a second Watch me never doubles them.
+$(document).on('click', '#jawnos_training_done', function (e) {
+	e.preventDefault();
+	pageAgentTrainStop(true);
+});
+$(document).on('click', '#jawnos_training_cancel', function (e) {
+	e.preventDefault();
+	pageAgentTrainStop(false);
 });

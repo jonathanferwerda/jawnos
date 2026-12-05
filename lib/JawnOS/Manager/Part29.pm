@@ -900,7 +900,6 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			unless $visible;
 		# A parameterised gesture substitutes the model's args into its page
 		# action. Build copies so the stored gesture is never mutated.
-		my $page_action = { %{ $g->{'action'} } };
 		my $slot_value = sub {
 			my ($slot) = @_;
 			my $v = defined $slot ? $action->{$slot} : undef;
@@ -908,22 +907,45 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 				unless defined $v && !ref $v;
 			return ($v, undef);
 		};
-		if (ref $page_action->{'value'} eq 'HASH' && defined $page_action->{'value'}->{'slot'}) {
-			my ($v, $err) = $slot_value->($page_action->{'value'}->{'slot'});
-			return { ok => 0, error => $err } if defined $err;
-			$page_action->{'value'} = $v;
-		}
-		if (ref $page_action->{'expect'} eq 'HASH') {
-			my %expect = %{ $page_action->{'expect'} };
-			foreach my $k (qw(value equals)) {
-				next unless ref $expect{$k} eq 'HASH' && defined $expect{$k}->{'slot'};
-				my ($v, $err) = $slot_value->($expect{$k}->{'slot'});
-				return { ok => 0, error => $err } if defined $err;
-				$expect{$k} = $v;
+		# Fill one page action's value and expect slots, in place on a copy.
+		my $fill = sub {
+			my ($page_action) = @_;
+			if (ref $page_action->{'value'} eq 'HASH' && defined $page_action->{'value'}->{'slot'}) {
+				my ($v, $err) = $slot_value->($page_action->{'value'}->{'slot'});
+				return (undef, $err) if defined $err;
+				$page_action->{'value'} = $v;
 			}
-			$page_action->{'expect'} = \%expect;
+			if (ref $page_action->{'expect'} eq 'HASH') {
+				my %expect = %{ $page_action->{'expect'} };
+				foreach my $k (qw(value equals)) {
+					next unless ref $expect{$k} eq 'HASH' && defined $expect{$k}->{'slot'};
+					my ($v, $err) = $slot_value->($expect{$k}->{'slot'});
+					return (undef, $err) if defined $err;
+					$expect{$k} = $v;
+				}
+				$page_action->{'expect'} = \%expect;
+			}
+			return ($page_action, undef);
+		};
+		# A gesture is either one page action or a recorded list of them. Both
+		# run as the same page request; each step is copied before its slots are
+		# filled so the stored gesture is never mutated.
+		my $page;
+		if (ref $g->{'steps'} eq 'ARRAY') {
+			my @filled;
+			foreach my $st (@{ $g->{'steps'} }) {
+				next unless ref $st eq 'HASH';
+				my ($step, $err) = $fill->({ %$st });
+				return { ok => 0, error => $err } if defined $err;
+				push @filled, $step;
+			}
+			$page = { action => 'page', steps => \@filled, app => $g->{'app'}, gesture => $name };
 		}
-		my $page = { %{$page_action}, action => 'page', app => $g->{'app'}, gesture => $name };
+		else {
+			my ($page_action, $err) = $fill->({ %{ $g->{'action'} } });
+			return { ok => 0, error => $err } if defined $err;
+			$page = { %{$page_action}, action => 'page', app => $g->{'app'}, gesture => $name };
+		}
 		if ($opts->{voice}) {
 			my $target = eval { &subs::activity_most_recent('') } || '';
 			$page->{device_uuid} = $target if length $target;

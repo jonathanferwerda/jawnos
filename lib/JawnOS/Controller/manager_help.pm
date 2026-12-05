@@ -1508,5 +1508,30 @@ sub action_37718 {
 	$c->render(json => { ok => 1 });
 }
 
+# Record a page gesture the person just performed: the window sends the app, the
+# words that call it up and the steps it saw. The domain validates them and
+# files a proposed gesture; nothing runs here. The person approves it later,
+# exactly as a single page action.
+# POST /manager/help/train
+sub action_37719 {
+	my $c = shift;
+	my $app = defined $c->param('app') ? "" . $c->param('app') : '';
+	my $steps_json = $c->param('steps') // '';
+	utf8::encode($steps_json) if utf8::is_utf8($steps_json);
+	my $steps = eval { decode_json($steps_json) };
+	return $c->render(json => { ok => 0, error => 'no steps were recorded' })
+		unless ref $steps eq 'ARRAY';
+	my $r = &subs::agent_tool_gesture_train({
+		requested_by => 'guide',
+		app => $app,
+		question => ($c->param('words') // $c->param('question') // ''),
+		steps => $steps,
+	});
+	$r = {} unless ref $r eq 'HASH';
+	return $c->render(json => { ok => 0, error => ($r->{'error'} // 'I could not record that gesture.') })
+		unless $r->{'ok'};
+	$c->render(json => { ok => 1, name => ($r->{'name'} // ''), uuid => ($r->{'uuid'} // '') });
+}
+
 1;
 

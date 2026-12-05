@@ -191,8 +191,135 @@ sub agent_tool_binding_validate {
 	return { ok => 1, spec => \%clean, hash => $hash };
 }
 
+# The per-action rules shared by a single-action gesture and each step of a
+# multi-step one: a closed page verb and its anchor, key, value and expect. It
+# returns the cleaned action or the same error the single-action path always used,
+# so the two paths cannot drift. A slot reference is checked against the caller's
+# declarations.
+sub _agent_tool_gesture_action {
+	my ($action, $slot_specs) = @_;
+	$slot_specs = {} unless ref $slot_specs eq 'HASH';
+	return { ok => 0, error => 'action_not_object' } unless ref $action eq 'HASH';
+	my $do = $action->{'do'} // '';
+	$do = '' if ref $do;
+	my %do_allowed = map { $_ => 1 }
+		qw(press click key fill type select focus hover scroll);
+	return { ok => 0, error => 'bad_do' } unless $do_allowed{$do};
+
+	my $target = defined $action->{'target'} && !ref $action->{'target'}
+		? $action->{'target'} : '';
+	$target =~ s/^\s+|\s+$//g;
+	if (length $target) {
+		return { ok => 0, error => 'bad_target' } unless &_agent_tool_line_ok($target, 200);
+		# An anchor, never a selector: refuse the selector prefixes and the
+		# characters that would make the value one.
+		return { ok => 0, error => 'bad_target' }
+			if $target =~ /^[#.\[>]/ || $target =~ /[{}()*~^$|=<>]/;
+	}
+
+	my $key = defined $action->{'key'} && !ref $action->{'key'}
+		? $action->{'key'} : '';
+	$key =~ s/^\s+|\s+$//g;
+	if ($do eq 'key') {
+		return { ok => 0, error => 'key_needs_key' }
+			unless length $key && &_agent_tool_line_ok($key, 100);
+	}
+
+	my @mods;
+	if (defined $action->{'mods'}) {
+		return { ok => 0, error => 'bad_mods' } unless ref $action->{'mods'} eq 'ARRAY';
+		my %seen;
+		foreach my $mod ( @{ $action->{'mods'} } ) {
+			return { ok => 0, error => 'bad_mods' }
+				unless defined $mod && !ref $mod && $mod =~ /^(?:shift|ctrl|alt|meta)$/;
+			return { ok => 0, error => 'bad_mods' } if $seen{$mod}++;
+			push @mods, $mod;
+		}
+	}
+
+	my $scope = $action->{'scope'};
+	if (defined $scope) {
+		return { ok => 0, error => 'bad_scope' } if ref $scope;
+		if (length $scope) {
+			return { ok => 0, error => 'bad_scope' }
+				unless $scope eq 'window' || $scope eq 'document';
+		}
+		else {
+			$scope = undef;
+		}
+	}
+	else {
+		$scope = undef;
+	}
+
+	my $value = $action->{'value'};
+	if ($do =~ /^(?:fill|type|select)$/) {
+		return { ok => 0, error => 'value_needed' } unless defined $value;
+		if (ref $value eq 'HASH') {
+			my @keys = keys %{$value};
+			return { ok => 0, error => 'bad_value' }
+				unless scalar(@keys) == 1 && $keys[0] eq 'slot';
+			my $slot = $value->{'slot'};
+			return { ok => 0, error => 'bad_slot' }
+				unless defined $slot && !ref $slot && $slot_specs->{$slot};
+			$value = { slot => $slot };
+		}
+		elsif (ref $value) {
+			return { ok => 0, error => 'bad_value' };
+		}
+		else {
+			return { ok => 0, error => 'bad_value' } unless &_agent_tool_line_ok($value, 500);
+		}
+	}
+	else {
+		$value = undef;
+	}
+
+	if ($do =~ /^(?:press|click|focus|hover|scroll)$/) {
+		return { ok => 0, error => 'target_needed' } unless length $target;
+	}
+
+	my $expect = $action->{'expect'};
+	$expect = {} unless defined $expect;
+	return { ok => 0, error => 'bad_expect' } unless ref $expect eq 'HASH';
+	return { ok => 0, error => 'bad_expect' } if scalar(keys %{$expect}) > 10;
+	my %expect_allowed = map { $_ => 1 }
+		qw(target attr equals not_equals text contains class exists value);
+	my %clean_expect;
+	foreach my $ekey (sort keys %{$expect}) {
+		return { ok => 0, error => 'bad_expect' } unless $expect_allowed{$ekey};
+		my $eval = $expect->{$ekey};
+		# A range is checked against a slot too: `value` and `equals` may name a
+		# declared slot. Every other expectation key stays scalar.
+		if (($ekey eq 'value' || $ekey eq 'equals') && ref $eval eq 'HASH') {
+			my @keys = keys %{$eval};
+			return { ok => 0, error => 'bad_expect' }
+				unless scalar(@keys) == 1 && $keys[0] eq 'slot';
+			my $slot = $eval->{'slot'};
+			return { ok => 0, error => 'bad_slot' }
+				unless defined $slot && !ref $slot && $slot_specs->{$slot};
+			$clean_expect{$ekey} = { slot => $slot };
+			next;
+		}
+		return { ok => 0, error => 'bad_expect' } unless defined $eval && !ref $eval;
+		$clean_expect{$ekey} = $eval;
+	}
+
+	my %clean_action = (do => $do);
+	$clean_action{'target'} = $target if length $target;
+	if ($do eq 'key') {
+		$clean_action{'key'} = $key;
+		$clean_action{'mods'} = [@mods] if @mods;
+		$clean_action{'scope'} = $scope if defined $scope;
+	}
+	$clean_action{'value'} = $value if defined $value;
+	$clean_action{'expect'} = \%clean_expect if keys %clean_expect;
+	return { ok => 1, action => \%clean_action };
+}
+
 # A gesture is one screen control the Guide learned to operate: a closed action
-# (`press`, `key`, `select`, ...) against an anchor in an app's window. It is data,
+# (`press`, `key`, `select`, ...) against an anchor in an app's window. It may also
+# be a multi-step task (`steps`), a short sequence replayed in order. It is data,
 # never code, and it is only stored here until a person approves and merges it
 # into the synced __president/agent_gestures setting.
 sub agent_tool_gesture_validate {
@@ -265,111 +392,31 @@ sub agent_tool_gesture_validate {
 		}
 	}
 
-	my $action = $spec->{'action'};
-	return { ok => 0, error => 'action_not_object' } unless ref $action eq 'HASH';
-	my $do = $action->{'do'} // '';
-	$do = '' if ref $do;
-	my %do_allowed = map { $_ => 1 }
-		qw(press click key fill type select focus hover scroll);
-	return { ok => 0, error => 'bad_do' } unless $do_allowed{$do};
+	# Exactly one of a single action or a multi-step task. Both, or neither, is
+	# refused: a gesture is either one screen control or a short sequence of them.
+	my $has_action = defined $spec->{'action'};
+	my $has_steps = defined $spec->{'steps'};
+	return { ok => 0, error => 'bad_steps' } if $has_action && $has_steps;
+	return { ok => 0, error => 'bad_steps' } unless $has_action || $has_steps;
 
-	my $target = defined $action->{'target'} && !ref $action->{'target'}
-		? $action->{'target'} : '';
-	$target =~ s/^\s+|\s+$//g;
-	if (length $target) {
-		return { ok => 0, error => 'bad_target' } unless &_agent_tool_line_ok($target, 200);
-		# An anchor, never a selector: refuse the selector prefixes and the
-		# characters that would make the value one.
-		return { ok => 0, error => 'bad_target' }
-			if $target =~ /^[#.\[>]/ || $target =~ /[{}()*~^$|=<>]/;
-	}
-
-	my $key = defined $action->{'key'} && !ref $action->{'key'}
-		? $action->{'key'} : '';
-	$key =~ s/^\s+|\s+$//g;
-	if ($do eq 'key') {
-		return { ok => 0, error => 'key_needs_key' }
-			unless length $key && &_agent_tool_line_ok($key, 100);
-	}
-
-	my @mods;
-	if (defined $action->{'mods'}) {
-		return { ok => 0, error => 'bad_mods' } unless ref $action->{'mods'} eq 'ARRAY';
-		my %seen;
-		foreach my $mod ( @{ $action->{'mods'} } ) {
-			return { ok => 0, error => 'bad_mods' }
-				unless defined $mod && !ref $mod && $mod =~ /^(?:shift|ctrl|alt|meta)$/;
-			return { ok => 0, error => 'bad_mods' } if $seen{$mod}++;
-			push @mods, $mod;
+	my ($clean_action, $clean_steps);
+	if ($has_steps) {
+		my $steps = $spec->{'steps'};
+		return { ok => 0, error => 'bad_steps' } unless ref $steps eq 'ARRAY';
+		return { ok => 0, error => 'bad_steps' }
+			unless @{$steps} >= 1 && @{$steps} <= 20;
+		my @cleaned;
+		foreach my $step ( @{$steps} ) {
+			my $check = &_agent_tool_gesture_action($step, \%slot_specs);
+			return { ok => 0, error => $check->{'error'} } unless $check->{'ok'};
+			push @cleaned, $check->{'action'};
 		}
-	}
-
-	my $scope = $action->{'scope'};
-	if (defined $scope) {
-		return { ok => 0, error => 'bad_scope' } if ref $scope;
-		if (length $scope) {
-			return { ok => 0, error => 'bad_scope' }
-				unless $scope eq 'window' || $scope eq 'document';
-		}
-		else {
-			$scope = undef;
-		}
+		$clean_steps = \@cleaned;
 	}
 	else {
-		$scope = undef;
-	}
-
-	my $value = $action->{'value'};
-	if ($do =~ /^(?:fill|type|select)$/) {
-		return { ok => 0, error => 'value_needed' } unless defined $value;
-		if (ref $value eq 'HASH') {
-			my @keys = keys %{$value};
-			return { ok => 0, error => 'bad_value' }
-				unless scalar(@keys) == 1 && $keys[0] eq 'slot';
-			my $slot = $value->{'slot'};
-			return { ok => 0, error => 'bad_slot' }
-				unless defined $slot && !ref $slot && $slot_specs{$slot};
-			$value = { slot => $slot };
-		}
-		elsif (ref $value) {
-			return { ok => 0, error => 'bad_value' };
-		}
-		else {
-			return { ok => 0, error => 'bad_value' } unless &_agent_tool_line_ok($value, 500);
-		}
-	}
-	else {
-		$value = undef;
-	}
-
-	if ($do =~ /^(?:press|click|focus|hover|scroll)$/) {
-		return { ok => 0, error => 'target_needed' } unless length $target;
-	}
-
-	my $expect = $action->{'expect'};
-	$expect = {} unless defined $expect;
-	return { ok => 0, error => 'bad_expect' } unless ref $expect eq 'HASH';
-	return { ok => 0, error => 'bad_expect' } if scalar(keys %{$expect}) > 10;
-	my %expect_allowed = map { $_ => 1 }
-		qw(target attr equals not_equals text contains class exists value);
-	my %clean_expect;
-	foreach my $ekey (sort keys %{$expect}) {
-		return { ok => 0, error => 'bad_expect' } unless $expect_allowed{$ekey};
-		my $eval = $expect->{$ekey};
-		# A range is checked against a slot too: `value` and `equals` may name a
-		# declared slot. Every other expectation key stays scalar.
-		if (($ekey eq 'value' || $ekey eq 'equals') && ref $eval eq 'HASH') {
-			my @keys = keys %{$eval};
-			return { ok => 0, error => 'bad_expect' }
-				unless scalar(@keys) == 1 && $keys[0] eq 'slot';
-			my $slot = $eval->{'slot'};
-			return { ok => 0, error => 'bad_slot' }
-				unless defined $slot && !ref $slot && $slot_specs{$slot};
-			$clean_expect{$ekey} = { slot => $slot };
-			next;
-		}
-		return { ok => 0, error => 'bad_expect' } unless defined $eval && !ref $eval;
-		$clean_expect{$ekey} = $eval;
+		my $check = &_agent_tool_gesture_action($spec->{'action'}, \%slot_specs);
+		return { ok => 0, error => $check->{'error'} } unless $check->{'ok'};
+		$clean_action = $check->{'action'};
 	}
 
 	my @surfaces;
@@ -404,20 +451,10 @@ sub agent_tool_gesture_validate {
 	$speech = '' if ref $speech;
 	return { ok => 0, error => 'bad_speech' } unless &_agent_tool_line_ok($speech, 300);
 
-	my %clean_action = (do => $do);
-	$clean_action{'target'} = $target if length $target;
-	if ($do eq 'key') {
-		$clean_action{'key'} = $key;
-		$clean_action{'mods'} = [@mods] if @mods;
-		$clean_action{'scope'} = $scope if defined $scope;
-	}
-	$clean_action{'value'} = $value if defined $value;
-	$clean_action{'expect'} = \%clean_expect if keys %clean_expect;
-
 	my %clean = (
 		name => $name,
 		app => $app,
-		action => \%clean_action,
+		($has_steps ? (steps => $clean_steps) : (action => $clean_action)),
 		words => $words,
 		desc => $desc,
 		surfaces => \@surfaces,
@@ -427,6 +464,80 @@ sub agent_tool_gesture_validate {
 	$clean{'slots'} = { %slot_specs } if $has_slots;
 	my $hash = &agent_tool_hash(\%clean);
 	return { ok => 1, spec => \%clean, hash => $hash };
+}
+
+# The shared naming rule for a learned gesture: the app plus the meaningful words
+# of the question, at most four, or the action's verb and anchor when the question
+# is all stop words. Sanitized to a valid name stem. Used by the one-action
+# proposal and the multi-step training task so their names cannot drift.
+sub _agent_tool_gesture_name_base {
+	my ($app, $question, $action) = @_;
+	$action = {} unless ref $action eq 'HASH';
+	my %stop = map { $_ => 1 } qw(
+		the a an and or of to for in on at by with my your our me i you it is
+		are was were be been do does did can could would should will shall may
+		might must have has had not no yes this that these those from as if then
+		than so but what which who whom how when where why all any some more most
+		very just about over under into out off again also only own same too
+		please go
+	);
+	my $norm = lc $question;
+	$norm =~ s/[^a-z0-9]+/ /g;
+	my @tokens = grep { length $_ && !$stop{$_} } split ' ', $norm;
+	@tokens = @tokens[0 .. 3] if @tokens > 4;
+	unless (@tokens) {
+		my $do = $action->{'do'} // '';
+		$do = '' if ref $do;
+		push @tokens, lc $do;
+		my $target = defined $action->{'target'} && !ref $action->{'target'}
+			? $action->{'target'} : '';
+		$target =~ s/^\s+|\s+$//g;
+		my $key = defined $action->{'key'} && !ref $action->{'key'}
+			? $action->{'key'} : '';
+		$key =~ s/^\s+|\s+$//g;
+		my $anchor = lc(length $target ? $target : $key);
+		$anchor =~ s/[^a-z0-9]+/ /g;
+		push @tokens, grep { length $_ } split ' ', $anchor;
+		splice @tokens, 4 if @tokens > 4;
+	}
+	my $base = join('_', lc($app), @tokens);
+	$base =~ s/[^a-z0-9]+/_/g;
+	$base =~ s/^_+|_+$//g;
+	$base = 'gesture' unless length $base;
+	$base = 'g_' . $base unless $base =~ /^[a-z]/;
+	$base = substr($base, 0, 40);
+	$base =~ s/_+$//g;
+	$base = 'gesture' if length($base) < 2;
+	return $base;
+}
+
+# Pick a free gesture name: the base, or base_2 .. base_9 when it is taken. A name
+# is taken when agent_tool_list carries it or the validator refuses the candidate
+# for name_taken. Returns undef when all are taken. The base spec is probed with
+# each candidate so the validator decides, not a second copy of its rules.
+sub _agent_tool_gesture_pick_name {
+	my ($base, $base_spec) = @_;
+	$base_spec = {} unless ref $base_spec eq 'HASH';
+	my $taken = sub {
+		my ($candidate) = @_;
+		my $probe = &agent_tool_gesture_validate({ %{$base_spec}, name => $candidate });
+		return 1 if ($probe->{'error'} // '') eq 'name_taken';
+		foreach my $row ( @{ &agent_tool_list({ kind => 'gesture', limit => 200 }) } ) {
+			return 1 if ($row->{'name'} // '') eq $candidate;
+		}
+		return 0;
+	};
+	return $base unless $taken->($base);
+	for my $n (2 .. 9) {
+		my $suffix = '_' . $n;
+		my $stem = length($base) + length($suffix) > 40
+			? substr($base, 0, 40 - length($suffix)) : $base;
+		$stem =~ s/_+$//g;
+		$stem = 'g' unless length $stem;
+		my $candidate = $stem . $suffix;
+		return $candidate unless $taken->($candidate);
+	}
+	return undef;
 }
 
 # A browser thumbs-up on a Guide turn whose action was a page press/key/select/
@@ -478,35 +589,7 @@ sub agent_tool_gesture_propose {
 	$raw_question = '' if ref $raw_question;
 	my $question = &_agent_tool_clip($raw_question, 200);
 
-	# A name from the app plus the meaningful words of the question. A question
-	# that is all stop words falls back to the action itself.
-	my %stop = map { $_ => 1 } qw(
-		the a an and or of to for in on at by with my your our me i you it is
-		are was were be been do does did can could would should will shall may
-		might must have has had not no yes this that these those from as if then
-		than so but what which who whom how when where why all any some more most
-		very just about over under into out off again also only own same too
-		please go
-	);
-	my $norm = lc $question;
-	$norm =~ s/[^a-z0-9]+/ /g;
-	my @tokens = grep { length $_ && !$stop{$_} } split ' ', $norm;
-	@tokens = @tokens[0 .. 3] if @tokens > 4;
-	unless (@tokens) {
-		push @tokens, $do;
-		my $anchor = lc(length $target ? $target : $key);
-		$anchor =~ s/[^a-z0-9]+/ /g;
-		push @tokens, grep { length $_ } split ' ', $anchor;
-		splice @tokens, 4 if @tokens > 4;
-	}
-	my $base = join('_', lc($app), @tokens);
-	$base =~ s/[^a-z0-9]+/_/g;
-	$base =~ s/^_+|_+$//g;
-	$base = 'gesture' unless length $base;
-	$base = 'g_' . $base unless $base =~ /^[a-z]/;
-	$base = substr($base, 0, 40);
-	$base =~ s/_+$//g;
-	$base = 'gesture' if length($base) < 2;
+	my $base = &_agent_tool_gesture_name_base($app, $question, $action);
 
 	my $desc = length $raw_question
 		? &_agent_tool_clip($raw_question, 300)
@@ -521,33 +604,7 @@ sub agent_tool_gesture_propose {
 		risk => 'low',
 	);
 
-	# A name is taken when agent_tool_list already carries it or the validator
-	# refuses the candidate for name_taken. Try name_2 .. name_9 after the base.
-	my $taken = sub {
-		my ($candidate) = @_;
-		my $probe = &agent_tool_gesture_validate({ %base_spec, name => $candidate });
-		return 1 if ($probe->{'error'} // '') eq 'name_taken';
-		foreach my $row ( @{ &agent_tool_list({ kind => 'gesture', limit => 200 }) } ) {
-			return 1 if ($row->{'name'} // '') eq $candidate;
-		}
-		return 0;
-	};
-	my $name = $base;
-	if ($taken->($base)) {
-		$name = undef;
-		for my $n (2 .. 9) {
-			my $suffix = '_' . $n;
-			my $stem = length($base) + length($suffix) > 40
-				? substr($base, 0, 40 - length($suffix)) : $base;
-			$stem =~ s/_+$//g;
-			$stem = 'g' unless length $stem;
-			my $candidate = $stem . $suffix;
-			if (!$taken->($candidate)) {
-				$name = $candidate;
-				last;
-			}
-		}
-	}
+	my $name = &_agent_tool_gesture_pick_name($base, \%base_spec);
 	return { ok => 0, error => 'name_taken' } unless defined $name;
 
 	my %spec = (%base_spec, name => $name);
@@ -567,6 +624,84 @@ sub agent_tool_gesture_propose {
 		next unless ($stored->{'app'} // '') eq $clean_app;
 		next unless ref $stored->{'action'} eq 'HASH';
 		next unless &agent_tool_hash($stored->{'action'}) eq $action_hash;
+		return {
+			ok => 0,
+			error => 'already_noted',
+			existing => ($row->{'name'} // ''),
+		};
+	}
+
+	my $created = &agent_tool_create({
+		requested_by => ($req->{'requested_by'} // 'guide'),
+		kind => 'gesture',
+		spec => $clean_spec,
+		name => $name,
+	});
+	return { ok => 0, error => $created->{'error'} } unless $created->{'ok'};
+	return { ok => 1, name => $name, uuid => $created->{'uuid'} };
+}
+
+# A person teaching a task: a named sequence of page actions the browser replays
+# in order. It is a gesture with `steps` instead of one `action`, and it is stored
+# inert until a person approves and merges it. The name follows the same rule as
+# the one-action proposal, with the first step as the fallback when the question is
+# all stop words. The same steps in the same app are not noted twice.
+sub agent_tool_gesture_train {
+	my ($req) = @_;
+	$req = {} unless ref $req eq 'HASH';
+
+	my $app = $req->{'app'};
+	$app = '' if ref $app;
+	$app =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'bad_app' } unless length $app;
+
+	my $steps = $req->{'steps'};
+	return { ok => 0, error => 'bad_steps' } unless ref $steps eq 'ARRAY';
+	return { ok => 0, error => 'bad_steps' }
+		unless @{$steps} >= 1 && @{$steps} <= 20;
+	my @raw_steps = @{$steps};
+	foreach my $step (@raw_steps) {
+		return { ok => 0, error => 'bad_steps' } unless ref $step eq 'HASH';
+	}
+
+	my $raw_question = $req->{'question'};
+	$raw_question = '' if ref $raw_question;
+	my $question = &_agent_tool_clip($raw_question, 200);
+
+	my $desc = length $raw_question
+		? &_agent_tool_clip($raw_question, 300)
+		: "a task in $app";
+	my %base_spec = (
+		app => $app,
+		steps => [ @raw_steps ],
+		words => $question,
+		desc => $desc,
+		speech => 'Done.',
+		surfaces => [qw(guide associate voice)],
+		risk => 'low',
+	);
+
+	my $base = &_agent_tool_gesture_name_base($app, $question, $raw_steps[0]);
+	my $name = &_agent_tool_gesture_pick_name($base, \%base_spec);
+	return { ok => 0, error => 'name_taken' } unless defined $name;
+
+	my %spec = (%base_spec, name => $name);
+	my $valid = &agent_tool_gesture_validate(\%spec);
+	return { ok => 0, error => $valid->{'error'} } unless $valid->{'ok'};
+	my $clean_spec = $valid->{'spec'};
+
+	# The same steps in the same app, already proposed/approved/merged, is not
+	# noted again; the person sees the existing task's name instead.
+	my $clean_app = $clean_spec->{'app'} // '';
+	my $steps_hash = &agent_tool_hash($clean_spec->{'steps'});
+	foreach my $row ( @{ &agent_tool_list({ kind => 'gesture', limit => 200 }) } ) {
+		my $status = $row->{'status'} // '';
+		next unless $status =~ /^(?:proposed|merged|approved)$/;
+		my $stored = $row->{'spec'};
+		next unless ref $stored eq 'HASH';
+		next unless ($stored->{'app'} // '') eq $clean_app;
+		next unless ref $stored->{'steps'} eq 'ARRAY';
+		next unless &agent_tool_hash($stored->{'steps'}) eq $steps_hash;
 		return {
 			ok => 0,
 			error => 'already_noted',
@@ -1141,37 +1276,60 @@ sub agent_tool_active_definitions {
 	return \@rows;
 }
 
-# A stored gesture entry, or undef when it is not one: a valid name and an
-# action hash whose shape the page agent can run. Used for both the synced
-# setting and a merged row whose pull has not arrived.
+# A stored gesture entry, or undef when it is not one: a valid name and either an
+# action hash (one control) or a steps array (a multi-step task) whose shape the
+# page agent can run. Used for both the synced setting and a merged row whose pull
+# has not arrived.
 sub _agent_tool_gesture_record {
 	my ($entry) = @_;
 	return undef unless ref $entry eq 'HASH';
 	my $name = $entry->{'name'} // '';
 	return undef if ref $name || $name !~ /^[a-z][a-z0-9_]{1,40}$/;
+	my $check_action = sub {
+		my ($action) = @_;
+		return 0 unless ref $action eq 'HASH';
+		my $do = $action->{'do'} // '';
+		$do = '' if ref $do;
+		return 0 unless $do =~ /^(?:press|click|key|fill|type|select|focus|hover|scroll)$/;
+		if ($do eq 'key') {
+			my $key = $action->{'key'};
+			return 0 unless defined $key && !ref $key && length $key;
+		}
+		elsif ($do =~ /^(?:fill|type|select)$/) {
+			my $value = $action->{'value'};
+			return 0 unless defined $value;
+			if (ref $value eq 'HASH') {
+				return 0 unless defined $value->{'slot'} && !ref $value->{'slot'};
+			}
+			elsif (ref $value) {
+				return 0;
+			}
+		}
+		else {
+			my $target = $action->{'target'};
+			return 0 unless defined $target && !ref $target && length $target;
+		}
+		return 1;
+	};
+
 	my $action = $entry->{'action'};
-	return undef unless ref $action eq 'HASH';
-	my $do = $action->{'do'} // '';
-	$do = '' if ref $do;
-	return undef unless $do =~ /^(?:press|click|key|fill|type|select|focus|hover|scroll)$/;
-	if ($do eq 'key') {
-		my $key = $action->{'key'};
-		return undef unless defined $key && !ref $key && length $key;
+	my $steps = $entry->{'steps'};
+	my @carry;
+	if (ref $steps eq 'ARRAY') {
+		return undef unless @{$steps} >= 1 && @{$steps} <= 20;
+		foreach my $step ( @{$steps} ) {
+			return undef unless $check_action->($step);
+		}
+		@carry = (steps => $steps);
 	}
-	elsif ($do =~ /^(?:fill|type|select)$/) {
-		my $value = $action->{'value'};
-		return undef unless defined $value;
-		if (ref $value eq 'HASH') {
-			return undef unless defined $value->{'slot'} && !ref $value->{'slot'};
-		}
-		elsif (ref $value) {
-			return undef;
-		}
+	elsif (ref $action eq 'HASH') {
+		return undef unless $check_action->($action);
+		@carry = (action => $action);
 	}
 	else {
-		my $target = $action->{'target'};
-		return undef unless defined $target && !ref $target && length $target;
+		return undef;
 	}
+
 	my $app = $entry->{'app'} // '';
 	$app = '' if ref $app;
 	my @surfaces;
@@ -1194,7 +1352,7 @@ sub _agent_tool_gesture_record {
 	my %record = (
 		name => $name,
 		app => $app,
-		action => $action,
+		@carry,
 		words => $text->($entry->{'words'}),
 		desc => $text->($entry->{'desc'}),
 		speech => $text->($entry->{'speech'}),
@@ -1442,7 +1600,9 @@ sub agent_tool_merge {
 		return { ok => 0, error => 'spec_missing' }
 			unless defined $name && !ref $name && $name =~ /^[a-z][a-z0-9_]{1,40}$/;
 		my $action = $spec->{'action'};
-		return { ok => 0, error => 'spec_missing' } unless ref $action eq 'HASH';
+		my $steps = $spec->{'steps'};
+		return { ok => 0, error => 'spec_missing' }
+			unless ref $action eq 'HASH' || ref $steps eq 'ARRAY';
 		my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_gestures', device => 'all' }) };
 		my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
 		$list = [] unless ref $list eq 'ARRAY';
@@ -1450,7 +1610,8 @@ sub agent_tool_merge {
 		push @keep, {
 			name => $name,
 			app => $spec->{'app'} // '',
-			action => $action,
+			(ref $action eq 'HASH' ? (action => $action) : ()),
+			(ref $steps eq 'ARRAY' ? (steps => $steps) : ()),
 			(ref $spec->{'slots'} eq 'HASH' ? (slots => { %{ $spec->{'slots'} } }) : ()),
 			words => $spec->{'words'} // '',
 			desc => $spec->{'desc'} // '',

@@ -51,6 +51,7 @@ sub routes {
 	[37716, 'get', '/manager/help/lessons', 'action_37716'],
 	[37717, 'post', '/manager/help/lesson/accept', 'action_37717'],
 	[37718, 'post', '/manager/help/lesson/dismiss', 'action_37718'],
+	[37719, 'post', '/manager/help/train', 'action_37719'],
 	);
 }
 

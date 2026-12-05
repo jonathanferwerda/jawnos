@@ -112,6 +112,7 @@
 			    when it names android:oem. Text only: no audio clip is kept. %>
 			<textarea class="assistant_question" rows="1" placeholder="Ask the guide…" data-transcribe-service="<%= &subs::transcription_service_for('guide') %>" style="flex:1;box-sizing:border-box;height:32px;min-height:32px;max-height:32px;resize:none;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:6px 8px;font-family:inherit;"></textarea>
 			<button class="assistant_send button" hint="Ask, or ask it to do it" style="padding:6px 12px;border-radius:8px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);font-weight:bold;">Ask</button>
+			<button class="assistant_train button" hint="Watch me do a task: a yellow border appears; do the task, then press Done and the Guide learns it">Watch me</button>
 		</div>
 		<div class="assistant_staged_panel" style="position:absolute;top:38px;bottom:0;left:0;right:0;display:none;flex-direction:column;box-sizing:border-box;background:var(--panel);">
 			<div style="display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line);box-sizing:border-box;">

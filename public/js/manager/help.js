@@ -934,3 +934,17 @@ function helpDoAction(a, cb, turn, panel) {
 	}).fail(function () { cb('That command did not run.'); });
 }
 
+// ---- watch me -------------------------------------------------------------
+// Press Watch me beside the composer: the page agent records one pass through
+// the task and proposes it as a gesture. The associate passes its own panel; the
+// Help window has none, so the agent reads the app in front instead.
+$(document).on('click', '.assistant_train, #help_train', function (e) {
+	e.preventDefault();
+	var panel = $(this).closest('.assistant_view');
+	if (!panel.length) { panel = null; }
+	if (typeof pageAgentTrainStart === 'function') { pageAgentTrainStart(panel); return; }
+	var msg = "I'm watching — do the task, then press Done.";
+	if (panel && typeof assistantChatAdd === 'function') { assistantChatAdd(panel, 'guide', msg); }
+	else if (typeof helpChatAdd === 'function') { helpChatAdd('guide', msg); }
+});
+

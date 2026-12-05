@@ -123,10 +123,10 @@ A gesture needs no build, but it takes the same two presses as a binding: a
 person approves it from `proposed`, then merges it, and merge appends it to the
 synced `__president/agent_gestures` setting. From then on the Guide's prompt
 lists it by name. When the person names it to the voice, the turn sends the same
-action to the last active screen as the `pageAgentRun` console command, and
-`page_agent.js` performs it and checks that the state on screen matches what the
-gesture expected; an ambiguous target, a destructive control or a high-risk
-action is guarded rather than run blind. Nothing on the page changes until the
+action, or the same steps, to the last active screen as the `pageAgentRun`
+console command, and `page_agent.js` performs it and checks that the state on
+screen matches what the gesture expected; an ambiguous target, a destructive
+control or a high-risk action is guarded rather than run blind. Nothing on the page changes until the
 person approved and merged it, and the Guide can never merge its own gesture.
 
 Two things narrow and widen that list. When the turn is scoped to an app - the
@@ -135,6 +135,21 @@ offered on a Budget turn. A gesture may also carry `slots`: at most eight typed
 values, each a string or a number. A page action's value can be `{slot:"percent"}`
 instead of a literal, so one learned seek control takes a percentage; the Guide
 lists the slot names, and a missing value is refused rather than guessed.
+
+## Training mode: show it once
+
+Use training when the Guide cannot do the task but the person can show it once.
+Press **Watch me** in the Guide associate or the Help window: a yellow border
+appears around the screen and a bar says "Watching — do the task, then press
+Done." The page agent records the presses, keys and field changes - never a
+password or a secret field - as one multi-step gesture. Done posts them to
+`POST /manager/help/train` (`agent_tool_gesture_train`), which names the gesture
+from the task words and files it as **proposed** with 1..20 steps.
+
+Nothing runs at that point: a person still approves it, then merges it in
+Configure -> Plat -> QA, exactly like the one-control gesture above. A merged
+step gesture replays in order on the screen it names, and a voice turn sends the
+same steps to the last active screen.
 
 ## Why not PDL yet
 

@@ -36,13 +36,14 @@ when the Guide asks on a device running this code.
 |---|---|---|---|
 | `binding` | closed JSON: one allowed primitive, or `app` + `do`, with declared args | a person approves; synced | house, or one device |
 | `definition` | the jawncode source plus its canonical compiled bundle and hash | a person approves and merges; synced as data, not run yet | house |
-| `gesture` | closed JSON: one page action (`press`, `click`, `key`, `fill`, `type`, `select`, `focus`, `hover`, `scroll`) with its target, key/mods, scope, value, optional `slots` and expected state | a person approves, then merges; synced | house; runs on the screen it names, and a scoped turn lists only that app's gestures |
+| `gesture` | closed JSON: one page action (`press`, `click`, `key`, `fill`, `type`, `select`, `focus`, `hover`, `scroll`), or an ordered `steps` list of 1..20 of them, with target, key/mods, scope, value, optional `slots` and expected state | a person approves, then merges; synced | house; runs on the screen it names, and a scoped turn lists only that app's gestures |
 | `patch` | whole files + a test, like `staged_fixes.files` | a person merges on a repo machine | trunk, then every device pulls |
 
 A binding, a definition and a gesture are data the executor interprets (a
 definition only once the executor follow-up below lands). A gesture is the Guide
-remembering one control it operated, not new code: it runs in the browser and
-over the voice bridge. A patch is inert text until merged.
+remembering one control it operated, or a task the person showed it once, not new
+code: it runs in the browser and over the voice bridge. A patch is inert text
+until merged.
 **Never `eval` or `do` a file, string or setting from this table.**
 
 ## Table `agent_tools` (synced; not in `$gb::forbidden`)
@@ -116,6 +117,7 @@ Every name must be added to `%DOMAIN_MODULE` in `lib/JawnOS/Domain/Loader.pm`
 - `agent_tool_definition_source($req)` -> a candidate jawncode source, or `''`
 - `agent_tool_path_ok($rel)` -> boolean; the repo-relative path a patch may write
 - `agent_tool_create($req)` -> `{ ok, error, uuid }`
+- `agent_tool_gesture_train($req)` -> `{ ok, error, uuid }`; files a proposed step gesture from a recorded training run
 - `agent_tool_transition($uuid, $to, $actor, $extra)` -> `{ ok, error }`
 - `agent_tool_get($uuid)` -> row hashref (spec/files decoded)
 - `agent_tool_list($opts)` -> arrayref of rows (bounded, newest first)
@@ -175,13 +177,18 @@ verify; a merge refuses a patch without both.
 
 ### Gesture
 
-`spec = { name, app, action, words, desc, speech?, surfaces, risk, slots? }`
+`spec = { name, app, action|steps, words, desc, speech?, surfaces, risk, slots? }`
 
-- `action` is one page action: `do` is `press`, `click`, `key`, `fill`, `type`,
-  `select`, `focus`, `hover` or `scroll`. `target` names the control (a selector
-  or the words on it); `key` and `mods` belong to `key`; `scope` narrows where
-  the page agent looks; `value` belongs to `fill`, `type` and `select`; `expect`
-  is the state the page agent checks after it runs.
+- Exactly one of `action` or `steps` is present. `action` is one page action:
+  `do` is `press`, `click`, `key`, `fill`, `type`, `select`, `focus`, `hover` or
+  `scroll`. `target` names the control (a selector or the words on it); `key` and
+  `mods` belong to `key`; `scope` narrows where the page agent looks; `value`
+  belongs to `fill`, `type` and `select`; `expect` is the state the page agent
+  checks after it runs.
+- `steps` is the multi-step form: an ordered list of 1..20 page actions, each
+  with the same shape and closed vocabulary as `action`. The page agent replays
+  them in order and checks each step's `expect` before moving on. A step gesture
+  is how a task the Guide cannot do is recorded: see **Training (Watch me)**.
 - `slots` is optional: at most eight named values the gesture takes, each
   `{ type => 'string' }` or `{ type => 'number' }`. A page action's `value` may
   be `{ slot => 'percent' }` in place of a literal, so one learned seek control
@@ -197,10 +204,24 @@ verify; a merge refuses a patch without both.
   held for a person's confirmation in the browser.
 - `name`, `words`, `desc` and `speech` are validated and hashed like a binding.
 - The action vocabulary is closed: an unknown `do`, or a field that does not
-  belong to that `do`, is refused.
+  belong to that `do`, is refused in `action` and in every `steps` entry.
 - A thumbs-up on a Guide turn whose action was a page `press`, `click`, `key`,
   `select`, `focus`, `hover` or `scroll` proposes that same control as a gesture
   (through `agent_tool_gesture_propose`); a `fill` or `type` action is excluded.
+
+### Training (Watch me)
+
+When the Guide cannot do a task but the person can show it once, they press
+**Watch me** in the Guide associate or the Help window. A yellow border appears
+around the screen and a bar says "Watching — do the task, then press Done." The
+page agent records the presses, keys and field changes as the person works. It
+never records a password or a secret field. Done posts the recorded steps to
+`POST /manager/help/train`, which calls `agent_tool_gesture_train`: the steps
+must be 1..20 valid page actions, are named from the task words, and become a
+**proposed** gesture carrying the usual `app`, `surfaces` and `risk` (and,
+optionally, `slots`).
+Nothing runs and nothing changes on the page until a person approves it, then
+merges it in Configure → Plat → QA, exactly like any other gesture.
 
 ### Patch guard
 
@@ -303,13 +324,13 @@ definition with no compiled surfaces is listed nowhere.
 A merged gesture is one control the Guide learned to operate, run on the page
 it names:
 
-- **Browser**: `page_agent.js` runs the stored `action` on the open page. It
-  resolves `target` and refuses an ambiguous match; a destructive target or a
-  `high` risk is held for the person before it runs.
-- **Voice bridge**: a voice turn sends the same action to the last active screen
-  as the `pageAgentRun` console command. The page agent performs it and verifies
-  the state on screen against `expect`; a failed check is reported, not claimed
-  as done.
+- **Browser**: `page_agent.js` runs the stored `action`, or each `steps` entry in
+  order, on the open page. It resolves `target` and refuses an ambiguous match; a
+  destructive target or a `high` risk is held for the person before it runs.
+- **Voice bridge**: a voice turn sends the same action, or the same ordered
+  steps, to the last active screen as the `pageAgentRun` console command. The
+  page agent performs it and verifies the state on screen against `expect`; a
+  failed check is reported, not claimed as done.
 - The Guide's prompt lists active gestures by name, filtered by the caller's
   surface; one whose `surfaces` does not include the caller is never offered.
   When the turn is scoped to an app, the list is narrowed further to gestures
@@ -353,6 +374,10 @@ Controller actions live in `lib/JawnOS/Controller/manager_agent_tools.pm`
 (package `Manager`). Every action renders JSON. The routes never accept an
 `actor` param: they pass `person`. The Guide and Coding call the domain
 directly with their own actor.
+
+Training posts to `/manager/help/train` (`lib/JawnOS/Controller/manager_help.pm`),
+not to this module: it calls `agent_tool_gesture_train` and files the same
+proposed gesture row a `request_tool` gesture would.
 
 ## QA panel
 
