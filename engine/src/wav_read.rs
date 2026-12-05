@@ -21,6 +21,9 @@ use std::path::{Path, PathBuf};
 pub const BITS_PER_SAMPLE: u16 = 16;
 /// WAVE format tag 1: uncompressed PCM.
 pub const FORMAT_PCM: u16 = 1;
+/// WAVE format tag 0xFFFE: WAVE_FORMAT_EXTENSIBLE, whose SubFormat GUID names
+/// the real format. ffmpeg writes this header for many ordinary PCM files.
+pub const FORMAT_EXTENSIBLE: u16 = 0xFFFE;
 
 /// One decoded WAV: its shape and its interleaved samples.
 #[derive(Debug, Clone, PartialEq)]
@@ -219,6 +222,31 @@ fn parse_format(
     let block_align = u16_at(bytes, body + 12) as usize;
     let bits = u16_at(bytes, body + 14);
 
+    // An extensible header wraps the same PCM samples behind a SubFormat GUID;
+    // ffmpeg writes it for many ordinary files. Accept it only when the GUID is
+    // the PCM one, so a float or compressed subformat is still refused by name.
+    let tag = if tag == FORMAT_EXTENSIBLE {
+        if size < 40 {
+            return Err(refused(format!(
+                "its extensible `fmt ` chunk is {size} bytes, smaller than the 40-byte header"
+            )));
+        }
+        const PCM_GUID: [u8; 16] = [
+            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38,
+            0x9B, 0x71,
+        ];
+        let subformat = &bytes[body + 24..body + 40];
+        if subformat != PCM_GUID {
+            return Err(refused(
+                "it uses WAVE_FORMAT_EXTENSIBLE with a subformat that is not 16-bit PCM"
+                    .to_string(),
+            ));
+        }
+        FORMAT_PCM
+    } else {
+        tag
+    };
+
     if tag != FORMAT_PCM {
         // Name the common compressed/float tags a caller is likely to have
         // produced, so the sentence says what was found rather than a number.
@@ -321,6 +349,44 @@ mod tests {
         let mono = audio.mono();
         assert_eq!(mono.len(), 4);
         assert!((mono[2] - 1000.0 / 32_768.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_extensible_pcm_header_reads_as_pcm() {
+        let temp = TempWav::new("extensible");
+        let samples: Vec<i16> = vec![100, -100, 200, -200];
+        let data_len = (samples.len() * 2) as u32;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(60 + data_len).to_le_bytes());
+        bytes.extend_from_slice(b"WAVE");
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&40u32.to_le_bytes());
+        bytes.extend_from_slice(&FORMAT_EXTENSIBLE.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
+        bytes.extend_from_slice(&48_000u32.to_le_bytes());
+        bytes.extend_from_slice(&96_000u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes()); // frame size
+        bytes.extend_from_slice(&BITS_PER_SAMPLE.to_le_bytes());
+        bytes.extend_from_slice(&22u16.to_le_bytes()); // cbSize
+        bytes.extend_from_slice(&BITS_PER_SAMPLE.to_le_bytes()); // valid bits
+        bytes.extend_from_slice(&4u32.to_le_bytes()); // channel mask
+        bytes.extend_from_slice(&[
+            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38,
+            0x9B, 0x71,
+        ]);
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+        for sample in &samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        fs::write(&temp.path, &bytes).expect("write");
+
+        let audio = read_wav(&temp.path).expect("read");
+        assert_eq!(audio.rate, 48_000);
+        assert_eq!(audio.channels, 1);
+        assert_eq!(audio.frames, 4);
+        assert_eq!(audio.samples, samples);
     }
 
     #[test]
