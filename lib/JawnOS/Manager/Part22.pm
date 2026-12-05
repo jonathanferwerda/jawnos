@@ -324,6 +324,86 @@ sub search_wiki_suggest($q) {
 	return \@titles;
 }
 
+# Fetch one public page for the Search window's reader. The address is judged by
+# the same public-http guard the Web app uses, and every redirect is judged
+# again before it is followed, so a result cannot lead the reader to loopback or
+# the LAN. The markup passes the same article allowlist, and relative links and
+# images are resolved against the page before it is cleaned, so what the window
+# draws is both readable and safe. A short cache keeps a re-read from asking the
+# site twice.
+sub search_read_page($url) {
+	$url = '' unless defined $url;
+	$url =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => &subs::ui('Give me an http(s) address.') }
+		unless $url =~ m{^https?://}i;
+	my $key = 'read_' . md5_sum($url);
+	my $cached = &subs::cache_get({ app => 'search', context => $key });
+	return $cached if ref $cached eq 'HASH' && ($cached->{'ok'} // 0);
+	my $ua = Mojo::UserAgent->new(
+		connect_timeout => 4,
+		inactivity_timeout => 6,
+		request_timeout => 9,
+		max_redirects => 0
+	);
+	$ua->transactor->name($user_agent);
+	my $current = $url;
+	my ($res, $error);
+	for ( 1 .. 6 ) {
+		unless ( &subs::url_public_http_ok($current) ) {
+			$error = &subs::ui('That address is not a public page.');
+			last;
+		}
+		$res = eval { $ua->get($current)->result };
+		unless ($res) { $error = &subs::ui('The page did not answer.'); last; }
+		last unless $res->is_redirect;
+		my $loc = $res->headers->location // '';
+		my $next = eval { Mojo::URL->new($loc)->to_abs(Mojo::URL->new($current))->to_string };
+		unless ( defined $next && $next =~ m{^https?://}i ) {
+			$error = &subs::ui('The page redirected somewhere unreadable.');
+			last;
+		}
+		$current = $next;
+		$res = undef;
+	}
+	unless ( $res && $res->is_success ) {
+		return { ok => 0, error => ($error || &subs::ui('The page did not answer.')) };
+	}
+	my $type = lc($res->headers->content_type // '');
+	unless ( $type =~ m{^(?:text/html|text/plain|application/xhtml\+xml)} ) {
+		return { ok => 0, error => &subs::ui('That page is not readable text.') };
+	}
+	my $body = $res->body // '';
+	if ( length($body) > 2_000_000 ) {
+		return { ok => 0, error => &subs::ui('The page is too large to read.') };
+	}
+	my ( $title, $html ) = ( '', '' );
+	if ( $type =~ m{text/plain} ) {
+		$html = '<pre class="search_app_reader_pre">' . &subs::html_text($body) . '</pre>';
+	}
+	else {
+		my $dom = eval { Mojo::DOM->new($body) } || Mojo::DOM->new('');
+		$title = eval { $dom->at('title')->text } || '';
+		$title =~ s/\s+/ /g;
+		$title =~ s/^\s+|\s+$//g;
+		my $base = Mojo::URL->new($current);
+		foreach my $node ( $dom->find('a[href], img[src], source[src]')->each ) {
+			my $attr = $node->tag eq 'a' ? 'href' : 'src';
+			my $raw = $node->attr($attr) // '';
+			my $abs = eval { Mojo::URL->new($raw)->to_abs($base)->to_string };
+			if ( defined $abs && $abs =~ m{^https?://}i ) { $node->attr($attr, $abs); }
+			else { $node->attr($attr, undef); }
+		}
+		$html = &subs::article_html_clean($dom->to_string);
+		$html =~ s/^\s+|\s+$//g;
+	}
+	unless ( length $html ) {
+		return { ok => 0, error => &subs::ui('The page had no readable text.') };
+	}
+	my $page = { ok => 1, url => $current, title => $title, html => $html };
+	&subs::cache_set({ app => 'search', context => $key, warranty => '-10m' }, $page);
+	return $page;
+}
+
 sub search_engine_grabber($c) {
 
 	my $search_engines;

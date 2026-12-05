@@ -619,6 +619,7 @@ our %SUB = (
 	'search_web_matches'                     => 'JawnOS/Manager/Part22.pm',
 	'search_wiki_summary'                    => 'JawnOS/Manager/Part22.pm',
 	'search_wiki_suggest'                    => 'JawnOS/Manager/Part22.pm',
+	'search_read_page'                       => 'JawnOS/Manager/Part22.pm',
 	'security_action_open'                   => 'JawnOS/Manager/Part31.pm',
 	'security_initializer'                   => 'JawnOS/Manager/Part30.pm',
 	'send_telephone'                         => 'JawnOS/Manager/Part34.pm',

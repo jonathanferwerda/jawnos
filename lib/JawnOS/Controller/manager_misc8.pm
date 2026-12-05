@@ -172,6 +172,14 @@ sub action_26590 {
 	});
 }
 
+# GET /manager/search/read
+# The Search window's inline reader: fetch one result page, clean it, and hand
+# it back as HTML. The window never renders the site's own markup.
+sub action_27645 {
+	my $c = shift;
+	$c->render(json => &search_read_page($c->param('url')));
+}
+
 # The AI tab: a conversation with the model chosen in the tab's picker, or the
 # Guide's model when none is chosen. It is asked on Enter, not on every letter,
 # so a search does not spend a call per keystroke. The earlier turns ride along

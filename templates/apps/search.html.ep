@@ -89,6 +89,16 @@
 #search_app .search_app_wiki_extract { font-size:13px; line-height:1.5; }
 #search_app .search_app_wiki_card .search_app_row { padding:0; }
 #search_app .search_app_wiki_link .search_app_url { word-break:break-all; }
+#search_app .search_app_read { margin-left:auto; flex:0 0 auto; padding:5px 9px; font-size:12px; line-height:1; border:1px solid var(--line); border-radius:7px; background:var(--panel-2); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
+#search_app .search_app_read:hover { border-color:var(--ink-muted, #888); }
+#search_app .search_app_reader { padding:6px 2px 16px; }
+#search_app .search_app_reader_bar { display:flex; align-items:center; gap:8px; padding:6px 0 10px; border-bottom:1px solid var(--line); }
+#search_app .search_app_reader_bar button, #search_app .search_app_reader_open { padding:6px 10px; font-size:12px; line-height:1; border:1px solid var(--line); border-radius:7px; background:var(--panel-2); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); text-decoration:none; }
+#search_app .search_app_reader_title { font-size:17px; font-weight:600; margin:12px 0 8px; }
+#search_app .search_app_reader_body { font-size:14px; line-height:1.6; overflow-wrap:anywhere; }
+#search_app .search_app_reader_body img, #search_app .search_app_reader_body video { max-width:100%; height:auto; border-radius:8px; }
+#search_app .search_app_reader_body pre, #search_app .search_app_reader_pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+#search_app .search_app_reader_body a { color:inherit; }
 </style>
 <div id="search_app">
 	<div id="search_app_tabs">

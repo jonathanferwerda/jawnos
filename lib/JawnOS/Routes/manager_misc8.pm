@@ -7,6 +7,7 @@ sub routes {
 	return (
 	[26376, 'post', '/manager/search/engine/probe', 'action_26376'],
 	[26590, 'get', '/manager/search/web', 'action_26590'],
+	[27645, 'get', '/manager/search/read', 'action_27645'],
 	[26602, 'post', '/manager/search/ai', 'action_26602'],
 	[27643, 'post', '/manager/search/ai/pen', 'action_27643'],
 	[27644, 'post', '/manager/pen/ask', 'action_27644'],

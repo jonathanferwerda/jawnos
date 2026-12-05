@@ -14,7 +14,7 @@
 	var TAB_KEY = 'jawnos_search_tab';
 	var AI_MODEL_KEY = 'jawnos_search_ai_model';
 	var RECENT_KEY = 'jawnos_search_recent';
-	var state = { tab: 'all', seq: 0, timer: null, suggestTimer: null, engines: null, enginesFilter: '', messages: [] };
+	var state = { tab: 'all', seq: 0, timer: null, suggestTimer: null, engines: null, enginesFilter: '', messages: [], readerBack: null };
 
 	function storedTab() {
 		var tab = '';
@@ -286,6 +286,8 @@
 				.append($('<div class="search_app_text"></div>')
 					.append($('<div class="search_app_title"></div>').text(T('Open on Wikipedia')))
 					.append($('<div class="search_app_url"></div>').text(url))));
+			card.append($('<button type="button" class="search_app_read"></button>')
+				.attr('data-url', url).text(T('Read here')));
 		}
 		return card;
 	}
@@ -308,6 +310,10 @@
 					text.append($('<div class="search_app_snippet"></div>').text(item.snippet));
 				}
 				row.append(text);
+				if (typeof item.url === 'string' && /^https?:\/\//i.test(item.url)) {
+					row.append($('<button type="button" class="search_app_read"></button>')
+						.attr('data-url', item.url).text(T('Read here')));
+				}
 				box.append(row);
 			});
 		});
@@ -318,6 +324,47 @@
 	// The All tab is the house's own answer with the web underneath. The engines
 	// are asked only when the person loads the web, so the first answer is cheap;
 	// web is { engines, wiki } or null while it is still on its way.
+	// Fetch one result into the window. The page is cleaned on the server before
+	// it comes back, so the reader draws safe HTML; Back restores the list it
+	// came from. A reply that is no longer the newest click is dropped.
+	function readerError(text, url) {
+		var box = $('<div>');
+		box.append($('<div class="search_app_note"></div>').text(text));
+		if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+			box.append($('<div class="search_app_row search_app_web"></div>')
+				.attr('href', url)
+				.append($('<div class="search_app_text"></div>')
+					.append($('<div class="search_app_title"></div>').text(T('Open in Browser')))
+					.append($('<div class="search_app_url"></div>').text(url))));
+		}
+		results().empty().append(box);
+	}
+
+	function openReader(url) {
+		if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) { return; }
+		var seq = ++state.seq;
+		state.readerBack = results().html();
+		busy(T('Fetching the page...'));
+		$.getJSON('/manager/search/read', { url: url }, function (data) {
+			if (seq !== state.seq) { return; }
+			if (!data || !data.ok) {
+				readerError((data && data.error) || T('The page did not answer.'), url);
+				return;
+			}
+			var box = $('<div class="search_app_reader"></div>');
+			var bar = $('<div class="search_app_reader_bar"></div>');
+			bar.append($('<button type="button" id="search_app_reader_back"></button>').text(T('Back')));
+			bar.append($('<a class="search_app_reader_open search_app_web"></a>')
+				.attr('href', data.url || url).text(T('Open in Browser')));
+			box.append(bar);
+			if (data.title) { box.append($('<div class="search_app_reader_title"></div>').text(data.title)); }
+			box.append($('<div class="search_app_reader_body"></div>').html(data.html || ''));
+			results().empty().append(box);
+		}).fail(function () {
+			if (seq === state.seq) { readerError(T('The page did not answer.'), url); }
+		});
+	}
+
 	function renderAll(apps, records, web) {
 		var box = $('<div>');
 		box.append(appsSection(apps, records));
@@ -393,6 +440,7 @@
 
 	function run(full) {
 		full = !!full;
+		state.readerBack = null;
 		var q = query();
 		var tab = state.tab;
 		var seq = ++state.seq;
@@ -702,10 +750,37 @@
 
 	$(document).on('click', '.search_app_web', function (e) {
 		e.preventDefault();
+		if ($(e.target).closest('.search_app_read').length) { return; }
 		var url = $(this).attr('href');
 		if (!url) { return; }
 		if (typeof internetLaunch === 'function') { internetLaunch(url, 'browse', '', ''); }
 		else { window.open(url, '_blank'); }
+	});
+
+	// Read here fetches the page into the window; the row itself still opens the
+	// Browser, so the two routes stay distinct.
+	$(document).on('click', '.search_app_read', function (e) {
+		e.preventDefault();
+		e.stopPropagation();
+		openReader($(this).attr('data-url') || '');
+	});
+
+	$(document).on('click', '#search_app_reader_back', function (e) {
+		e.preventDefault();
+		if (state.readerBack != null) {
+			results().html(state.readerBack);
+			state.readerBack = null;
+		}
+		else { run(false); }
+	});
+
+	// A link inside a fetched page goes to the Browser, never navigating the
+	// manager's own window.
+	$(document).on('click', '.search_app_reader_body a[href]', function (e) {
+		e.preventDefault();
+		var href = $(this).attr('href');
+		if (href && typeof internetLaunch === 'function') { internetLaunch(href, 'browse', '', ''); }
+		else if (href) { window.open(href, '_blank'); }
 	});
 
 	$(document).on('change', '#search_app_ai_model', function () {
