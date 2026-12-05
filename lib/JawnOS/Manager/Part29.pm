@@ -867,27 +867,26 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		return defined $speech && length $speech ? $speech : 'I could not read that.';
 	}
 	# Asking for an ability the Guide does not have is a proposal, never a grant:
-	# the row is created as `proposed` and a person must approve it (binding) or
-	# merge it (patch) before it can run. The Guide can only create; it can never
-	# move the row or claim the ability works.
+	# the row is created as `proposed` and a person must approve it (binding or
+	# definition) or merge it (patch) before it can run. The Guide can only create;
+	# it can never move the row or claim the ability works.
 	#
 	# Prefer the smallest change. When the house already declares the action the
 	# person described, a binding ties their words to it as house data: no code,
-	# no build, and no machine that has to be online. A patch is only for what no
-	# declared action can do.
+	# no build, and no machine that has to be online. Otherwise the compiler decides:
+	# a request expressible with closed primitives is a definition proposal; one that
+	# needs a new primitive or executor is a patch, unchanged.
 	if ($name eq 'request_tool') {
 		my $params = ref $action->{'params'} eq 'HASH' ? { %{ $action->{'params'} } } : {};
 		my $app = $action->{'app'} // $params->{'app'} // '';
 		$app = '' if ref $app;
 		my $do = $params->{'do'} // $action->{'do'} // '';
 		$do = '' if ref $do;
-		my $kind = $action->{'kind'} // $params->{'kind'} // '';
-		$kind = '' if ref $kind;
+		my $kind_given = $action->{'kind'} // $params->{'kind'} // '';
+		$kind_given = '' if ref $kind_given;
 		my $declared = (length $app && length $do)
 			? eval { &help::app_action_find($app, $do) }
 			: undef;
-		$kind = 'binding' if $declared && $kind ne 'patch';
-		$kind = 'patch' unless length $kind;
 		my $name_for_row = $action->{'name'} // '';
 		unless ($name_for_row =~ /^[a-z][a-z0-9_]{1,40}$/) {
 			$name_for_row = $declared
@@ -899,6 +898,45 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			$name_for_row = 'guide_' . $name_for_row unless $name_for_row =~ /^[a-z]/;
 			$name_for_row = 'guide_tool' if length($name_for_row) < 2;
 		}
+		my $kind;
+		my $definition;
+		if ($kind_given eq 'patch') {
+			$kind = 'patch';
+		}
+		elsif ($kind_given eq 'binding') {
+			$kind = 'binding';
+		}
+		elsif ($declared) {
+			$kind = 'binding';
+		}
+		else {
+			# No declared app action: ask the compiler whether the request can be
+			# expressed as one closed capability. A definition is data until a person
+			# approves and merges it; nothing here runs it.
+			my $source = eval {
+				&subs::agent_tool_definition_source({
+					source => $action->{'source'} // $params->{'source'},
+					definition => $action->{'definition'} // $params->{'definition'},
+					name => $name_for_row,
+					words => $action->{'words'},
+					desc => $action->{'desc'} // $action->{'effect'},
+					app => $app,
+					do => $do,
+					params => $params,
+				});
+			} // '';
+			my $valid = length $source
+				? eval { &subs::agent_tool_definition_validate($source) }
+				: undef;
+			if (ref $valid eq 'HASH' && $valid->{'ok'}) {
+				$kind = 'definition';
+				$definition = $valid;
+				$name_for_row = $valid->{'name'} if length($valid->{'name'} // '');
+			}
+			else {
+				$kind = 'patch';
+			}
+		}
 		my %req = ( requested_by => 'guide', kind => $kind, name => $name_for_row );
 		$req{'words'} = $action->{'words'} if defined $action->{'words'};
 		$req{'app'} = $app if length $app;
@@ -906,7 +944,10 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		$req{'effect'} = $action->{'effect'} if defined $action->{'effect'};
 		$req{'why'} = $action->{'why'} if defined $action->{'why'};
 		$req{'params'} = $params if keys %{$params};
-		if ($kind eq 'binding' && $declared) {
+		if ($kind eq 'definition' && $definition) {
+			$req{'source'} = $definition->{'source'};
+		}
+		elsif ($kind eq 'binding' && $declared) {
 			# The declared action's own parameters become the binding's literal
 			# params (app/do) and its model-fillable args; an undeclared name is
 			# refused by agent_tool_binding_validate rather than dropped here.
@@ -929,6 +970,8 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		my $r = eval { &subs::agent_tool_create(\%req) };
 		return 'I could not file that request; nothing has changed.'
 			unless ref $r eq 'HASH' && $r->{'ok'};
+		return 'I wrote that as a capability definition for you to approve; nothing has changed yet - it waits for your approval in Configure.'
+			if $kind eq 'definition';
 		return 'I filed that as a binding for you to approve; nothing has changed yet - it waits for your approval in Configure.'
 			if $kind eq 'binding';
 		return 'I asked the Coding agent to build that; nothing has changed yet - it will be tested and shown to you before anything does.';

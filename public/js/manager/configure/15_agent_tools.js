@@ -39,6 +39,7 @@ function agentToolsStatusWord(status) {
 
 function agentToolsKindWord(kind) {
 	if (kind === 'binding') { return agentToolsT('Binding'); }
+	if (kind === 'definition') { return agentToolsT('Definition'); }
 	if (kind === 'patch') { return agentToolsT('Patch'); }
 	return kind || '';
 }
@@ -52,6 +53,16 @@ function agentToolsSpecText(spec) {
 		try { return JSON.stringify(JSON.parse(spec), null, 2); } catch (e) { return spec; }
 	}
 	try { return JSON.stringify(spec, null, 2); } catch (e) { return String(spec); }
+}
+
+// A definition stores its jawncode source beside the compiled bundle. The
+// source is the part a person reviews, printed as text and never parsed here.
+function agentToolsDefinitionSource(spec) {
+	if (typeof spec === 'string') {
+		try { spec = JSON.parse(spec); } catch (e) { return spec; }
+	}
+	if (!spec || typeof spec !== 'object') { return ''; }
+	return (typeof spec.source === 'string') ? spec.source : '';
 }
 
 // v1 shows the file names, not a rendered diff.
@@ -94,8 +105,9 @@ function agentToolsRow(row) {
 	actions.append(agentToolsButton(agentToolsT('Details'), 'agent_tools_toggle'));
 	if (row.status === 'proposed' || row.status === 'quarantined') {
 		// A binding is data: a person reviews the canonical spec and approves it.
-		// A patch is built by the Coding agent on the chosen machine.
-		if (row.kind === 'binding') {
+		// A definition is compiled data too: a person reviews its source and
+		// approves it. A patch is built by the Coding agent on the chosen machine.
+		if (row.kind === 'binding' || row.kind === 'definition') {
 			if (row.status === 'proposed') {
 				actions.append(agentToolsButton(agentToolsT('Approve'), 'agent_tools_approve'));
 			}
@@ -113,7 +125,7 @@ function agentToolsRow(row) {
 	if (row.status === 'approved') {
 		actions.append(agentToolsButton(agentToolsT('Merge'), 'agent_tools_merge'));
 	}
-	if (row.status === 'merged' && row.kind === 'binding') {
+	if (row.status === 'merged' && (row.kind === 'binding' || row.kind === 'definition')) {
 		actions.append(agentToolsButton(agentToolsT('Disable'), 'agent_tools_disable'));
 	}
 	head.append(actions);
@@ -125,6 +137,13 @@ function agentToolsRow(row) {
 		$('<pre>').addClass('agent_tools_spec')
 			.css({ 'white-space': 'pre-wrap', margin: 0 })
 			.text(agentToolsSpecText(row.spec)).appendTo(details);
+	}
+	else if (row.kind === 'definition') {
+		$('<div>').addClass('cfg-note').css('margin', '0 0 4px')
+			.text(agentToolsT('Definition source')).appendTo(details);
+		$('<pre>').addClass('agent_tools_definition')
+			.css({ 'white-space': 'pre-wrap', margin: 0 })
+			.text(agentToolsDefinitionSource(row.spec)).appendTo(details);
 	}
 	else {
 		$('<div>').addClass('cfg-note').css('margin', '0 0 4px').text(agentToolsT('Files')).appendTo(details);
@@ -213,7 +232,7 @@ function agentToolsAsk(action, name, device) {
 		case 'build':
 			return agentToolsT('Ask the Coding agent on the chosen machine to build this tool?') + ' ' + name + ' — ' + device;
 		case 'approve':
-			return agentToolsT('Approve this tool? A patch has passed its test; a binding is the spec the Guide will run. It still waits for Merge.') + ' ' + name;
+			return agentToolsT('Approve this tool? A patch has passed its test; a binding or definition is the spec the Guide will run. It still waits for Merge.') + ' ' + name;
 		case 'reject':
 			return agentToolsT('Reject this tool? It will not be built or merged.') + ' ' + name;
 		case 'merge':

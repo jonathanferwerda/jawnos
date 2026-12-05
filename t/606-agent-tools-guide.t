@@ -23,6 +23,14 @@ require './perl/gb/03_engines_and_tools.pl';
 require './perl/help.pl';
 require 'JawnOS/Manager/Part29.pm';
 require 'JawnOS/Controller/manager_help.pm';
+require JawnOS::Domain::Loader;
+
+# The resolver now asks the domain to build and compile a candidate definition
+# before create. Preload those modules so a later local *agent_tool_create stub
+# is not overwritten when AgentTools.pm loads.
+subs::preload($_) for qw(
+	agent_tool_create agent_tool_definition_source agent_tool_definition_validate
+);
 
 # ------------------------------------------------------------ the declaration
 my ($tool) = grep { ($_->{'name'} // '') eq 'request_tool' } @gb::guide_tools;

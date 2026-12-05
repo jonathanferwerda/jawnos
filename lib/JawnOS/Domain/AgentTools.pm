@@ -4,13 +4,17 @@ package subs;
 # may name an ability it does not have; it may not create one. A `binding` is a
 # closed JSON spec that maps words to an action the executor already declares, and
 # a person activates it by appending it to the synced __president/agent_bindings
-# setting. A `patch` is whole files plus a test, built by the Coding agent in a
-# sandbox and reviewed by a person. Rows here are inert data: nothing is eval'd.
+# setting. A `definition` is a jawncode source that compiles to a closed
+# capability record; its source and canonical compiled bundle are stored as data
+# and a person approves and merges it into __president/agent_definitions. A
+# `patch` is whole files plus a test, built by the Coding agent in a sandbox and
+# reviewed by a person. Rows here are inert data: nothing is eval'd.
 #
 # Status moves are actor-checked. The actor is an argument, never a route param.
 # The panel passes 'person'; the Guide and the Coding agent pass their own names.
 use strict;
 use warnings;
+no warnings 'once';
 use utf8;
 
 use Cwd ();
@@ -102,9 +106,9 @@ sub _agent_tool_is_this_machine {
 	return 0;
 }
 
-# The two kinds of request the holding table accepts.
+# The kinds of request the holding table accepts.
 sub agent_tool_kinds {
-	return qw(binding patch);
+	return qw(binding definition patch);
 }
 
 # The statuses a row may hold. `terminal` is the absence of a move, not a status.
@@ -187,6 +191,233 @@ sub agent_tool_binding_validate {
 	return { ok => 1, spec => \%clean, hash => $hash };
 }
 
+# help.pl owns the app-action registry and the learned verbs. Load it before a
+# definition asks it a question, the same way the binding validator does.
+sub _agent_tool_ensure_help {
+	return if defined &help::app_action_find;
+	my $repo = &_agent_tool_repo();
+	eval { require "$repo/perl/help.pl"; 1 };
+}
+
+# A built-in Guide tool: the registry gb/03 declares. This is the cheap check the
+# source builder uses, so it never reads settings or the database.
+sub _agent_tool_builtin_tool {
+	my ($name) = @_;
+	return 0 unless defined $name && length $name;
+	foreach my $t (@gb::guide_tools) {
+		return 1 if ref $t eq 'HASH' && ($t->{'name'} // '') eq $name;
+	}
+	return 0;
+}
+
+# A live Guide verb: a built-in tool, a learned verb, or an approved binding.
+# The `tool` primitive in a definition may call only one of these.
+sub _agent_tool_guide_tool_live {
+	my ($name) = @_;
+	return 0 unless defined $name && length $name;
+	return 1 if &_agent_tool_builtin_tool($name);
+	&_agent_tool_ensure_help();
+	foreach my $v ( @{ (eval { &help::learned_verbs() } || []) } ) {
+		return 1 if ref $v eq 'HASH' && ($v->{'name'} // '') eq $name;
+	}
+	foreach my $b ( @{ (eval { &subs::agent_tool_active_bindings() } || []) } ) {
+		return 1 if ref $b eq 'HASH' && ($b->{'name'} // '') eq $name;
+	}
+	return 0;
+}
+
+# The compiler's tool_kind callback. A name that is not live returns undef, which
+# is how the definition validator refuses it; a live tool is a read when the
+# Guide's own read-verb set names it and a write otherwise.
+sub _agent_tool_guide_tool_kind {
+	my ($name) = @_;
+	return undef unless &_agent_tool_guide_tool_live($name);
+	eval { require JawnOS::Domain::Ai; 1 };
+	return $subs::VOICE_READ_VERB{$name} ? 'read' : 'write';
+}
+
+# The name a compiled bundle carries at its top: the program, or the single
+# capability.
+sub _agent_tool_definition_name {
+	my ($compiled) = @_;
+	return '' unless ref $compiled eq 'HASH';
+	my $rec = ($compiled->{'kind'} // '') eq 'program'
+		? $compiled->{'program'}
+		: $compiled->{'capability'};
+	return ref $rec eq 'HASH' ? ($rec->{'name'} // '') : '';
+}
+
+# The app a definition drives, when one of its bodies calls an app action.
+sub _agent_tool_definition_app {
+	my ($compiled) = @_;
+	return '' unless ref $compiled eq 'HASH';
+	my @caps = ($compiled->{'kind'} // '') eq 'program'
+		? @{ $compiled->{'capabilities'} || [] }
+		: ($compiled->{'capability'});
+	foreach my $cap (@caps) {
+		next unless ref $cap eq 'HASH';
+		foreach my $p ( @{ $cap->{'body'} || [] } ) {
+			return $p->{'app'}
+				if ref $p eq 'HASH' && ($p->{'prim'} // '') eq 'app' && length($p->{'app'} // '');
+		}
+	}
+	return '';
+}
+
+# One printable line, bounded. Used for the words/desc columns, not the source.
+sub _agent_tool_clip {
+	my ($text, $max) = @_;
+	$text = '' unless defined $text && !ref $text;
+	$text =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]//g;
+	$text =~ s/\s+/ /g;
+	$text =~ s/^\s+|\s+$//g;
+	$text = substr($text, 0, $max) if defined $max && length($text) > $max;
+	return $text;
+}
+
+# Build the jawncode source a Guide request asks the compiler to judge. An
+# explicit source is taken verbatim (the Guide's authoring form). Otherwise an
+# app + do becomes one `app` term, and a lone app or do that names a built-in
+# Guide tool becomes one `tool` term. The source is only a candidate: it is not
+# trusted until agent_tool_definition_validate compiles it.
+sub agent_tool_definition_source {
+	my ($req) = @_;
+	$req = {} unless ref $req eq 'HASH';
+	my $given = $req->{'source'} // $req->{'definition'} // '';
+	return $given if defined $given && !ref $given && length $given;
+	my $app = $req->{'app'} // '';
+	my $do = $req->{'do'} // '';
+	$app = '' if ref $app;
+	$do = '' if ref $do;
+	my $params = ref $req->{'params'} eq 'HASH' ? $req->{'params'} : {};
+	my $sym = &subs::_cap_lang_sym($req->{'name'} // '');
+	unless ($sym =~ /^[a-z][a-z0-9_]{1,40}$/) {
+		my $base = (length $app && length $do) ? $app . '_' . $do
+			: length($app) ? $app : $do;
+		$sym = length $base ? &subs::_cap_lang_sym($base) : '';
+	}
+	return '' unless $sym =~ /^[a-z][a-z0-9_]{1,40}$/;
+	my @args;
+	foreach my $k (sort keys %{$params}) {
+		next unless defined $k && length $k;
+		next if $k =~ /^(?:app|do|kind|source|definition|steps|name|words|desc|effect|why)$/;
+		my $v = $params->{$k};
+		next if ref $v || !defined $v;
+		next if $v =~ /[\x00-\x1f\x7f]/;
+		push @args, '(' . &subs::_cap_lang_sym($k) . ' "' . &subs::_cap_lang_quote($v) . '")';
+	}
+	my $words = $req->{'words'} // '';
+	$words = $req->{'effect'} // '' unless defined $words && !ref $words && length $words;
+	$words = $req->{'desc'} // '' unless defined $words && !ref $words && length $words;
+	$words = $sym unless defined $words && !ref $words && length $words;
+	$words = '' if ref $words;
+	my $desc = $req->{'desc'} // $req->{'effect'} // $words;
+	$desc = $words if ref $desc;
+	my $body;
+	if (length $app && length $do) {
+		$body = '(app "' . &subs::_cap_lang_quote($app) . '" "' . &subs::_cap_lang_quote($do) . '"'
+			. (@args ? ' ' . join(' ', @args) : '') . ')';
+	}
+	elsif (&_agent_tool_builtin_tool($app)) {
+		$body = '(tool "' . &subs::_cap_lang_quote($app) . '"'
+			. (@args ? ' ' . join(' ', @args) : '') . ')';
+	}
+	elsif (&_agent_tool_builtin_tool($do)) {
+		$body = '(tool "' . &subs::_cap_lang_quote($do) . '"'
+			. (@args ? ' ' . join(' ', @args) : '') . ')';
+	}
+	else {
+		return '';
+	}
+	return '(define-capability (' . $sym . ")\n"
+		. '  (words "' . &subs::_cap_lang_quote($words) . "\")\n"
+		. '  (desc "' . &subs::_cap_lang_quote($desc) . "\")\n"
+		. "  (surfaces :voice :guide :associate :script)\n"
+		. '  (does ' . $body . "))\n";
+}
+
+# Compile and judge a definition. The compiler expands the source; this refuses
+# anything the executor could not run: an app action the house does not declare,
+# a tool that is not live, a primitive outside a declared surface, a source that
+# is not exactly one capability (or one program with its supporting
+# capabilities), and compute/run-command unless the fingerprint path is chosen.
+# The stored hash is capability_lang_hash of the compiled bundle, so a reviewer's
+# pin and the source compare as strings.
+sub agent_tool_definition_validate {
+	my ($source, %opts) = @_;
+	return { ok => 0, error => 'source_required' }
+		unless defined $source && !ref $source && length $source;
+	return { ok => 0, error => 'source_too_large' } if length($source) > 20 * 1024;
+	return { ok => 0, error => 'bad_source' } if $source =~ /\x00/;
+	&_agent_tool_ensure_help();
+	my $action_kind = ref $opts{'action_kind'} eq 'CODE' ? $opts{'action_kind'} : sub {
+		my ($app, $do) = @_;
+		my $r = eval { &help::app_action_find($app, $do) };
+		return undef unless $r;
+		return (($r->{'kind'} // 'read') eq 'write') ? 'write' : 'read';
+	};
+	my $tool_kind = ref $opts{'tool_kind'} eq 'CODE' ? $opts{'tool_kind'} : sub {
+		return &_agent_tool_guide_tool_kind($_[0]);
+	};
+	my $compiled = eval {
+		&subs::capability_lang_compile($source,
+			action_kind => $action_kind, tool_kind => $tool_kind);
+	};
+	return { ok => 0, error => 'compile_failed', errors => [ $@ || 'compile_failed' ] }
+		unless ref $compiled eq 'HASH';
+	my @errors = @{ $compiled->{'errors'} || [] };
+	my $caps = ref $compiled->{'capabilities'} eq 'ARRAY' ? $compiled->{'capabilities'} : [];
+	my $programs = ref $compiled->{'programs'} eq 'ARRAY' ? $compiled->{'programs'} : [];
+	my $bundle;
+	if (@{$programs} == 1) {
+		$bundle = { kind => 'program', program => $programs->[0], capabilities => $caps };
+	}
+	elsif (@{$programs} == 0 && @{$caps} == 1) {
+		$bundle = { kind => 'capability', capability => $caps->[0] };
+	}
+	else {
+		push @errors, 'definition_not_single';
+	}
+	if ($bundle) {
+		my @check = ($bundle->{'kind'} // '') eq 'program'
+			? @{ $bundle->{'capabilities'} || [] }
+			: ($bundle->{'capability'});
+		foreach my $cap (@check) {
+			next unless ref $cap eq 'HASH';
+			my $surfaces = ref $cap->{'surfaces'} eq 'ARRAY' ? $cap->{'surfaces'} : [];
+			push @errors, 'guide_surface_required' unless grep { $_ eq 'guide' } @{$surfaces};
+			foreach my $p ( @{ $cap->{'body'} || [] } ) {
+				next unless ref $p eq 'HASH';
+				my $prim = $p->{'prim'} // '';
+				if ($prim eq 'app') {
+					my $r = eval { &help::app_action_find($p->{'app'} // '', $p->{'do'} // '') };
+					push @errors, 'unknown_action:' . ($p->{'app'} // '') . '/' . ($p->{'do'} // '')
+						unless $r;
+				}
+				elsif ($prim eq 'tool') {
+					my $kind = eval { $tool_kind->($p->{'tool'} // '') };
+					push @errors, 'unknown_tool:' . ($p->{'tool'} // '') unless defined $kind;
+				}
+				elsif ($prim =~ /^(?:compute|run_command)$/) {
+					push @errors, 'fingerprint_required' unless $opts{'fingerprint'};
+				}
+			}
+			push @errors, 'fingerprint_required'
+				if $cap->{'fingerprint'} && !$opts{'fingerprint'};
+		}
+	}
+	my %seen;
+	@errors = grep { !$seen{$_}++ } @errors;
+	return { ok => 0, error => $errors[0], errors => \@errors } if @errors;
+	my $effect = ($bundle->{'kind'} // '') eq 'program'
+		? ($bundle->{'program'}{'effect'} // 'read')
+		: ($bundle->{'capability'}{'effect'} // 'read');
+	my $name = &_agent_tool_definition_name($bundle);
+	return { ok => 1, name => $name, source => $source, compiled => $bundle,
+		hash => &subs::capability_lang_hash($bundle),
+		effect => $effect, app => &_agent_tool_definition_app($bundle) };
+}
+
 # The repo-relative path a patch may write. subs::error_watch_path already refuses
 # the secrets, the database files and the control characters; the guard and
 # approval surface is refused on top. The volume test must be allowed to declare
@@ -259,6 +490,40 @@ sub agent_tool_create {
 		$row{'spec_hash'} = $valid->{'hash'};
 		$row{'app'} = $clean->{'params'}->{'app'}
 			if ref $clean->{'params'} eq 'HASH' && defined $clean->{'params'}->{'app'};
+		$row{'scope'} = $req->{'scope'} // 'house';
+		$row{'device'} = $req->{'device'} // 'all';
+	}
+	elsif ($kind eq 'definition') {
+		my $source = $req->{'source'} // $req->{'definition'} // '';
+		my $valid = &agent_tool_definition_validate($source,
+			fingerprint => ($req->{'fingerprint'} ? 1 : 0));
+		return { ok => 0, error => $valid->{'error'} // 'bad_definition' }
+			unless $valid->{'ok'};
+		my $name = $valid->{'name'} // '';
+		return { ok => 0, error => 'bad_name' } unless $name =~ /^[a-z][a-z0-9_]{1,40}$/;
+		my $asked = $req->{'name'} // '';
+		return { ok => 0, error => 'name_mismatch' }
+			if length($asked) && $asked ne $name;
+		return { ok => 0, error => 'name_taken' } if &_agent_tool_name_taken($name);
+		$row{'name'} = $name;
+		my $rec = ($valid->{'compiled'}{'kind'} // '') eq 'program'
+			? $valid->{'compiled'}{'program'}
+			: $valid->{'compiled'}{'capability'};
+		my @rec_words = ref $rec->{'words'} eq 'ARRAY' ? @{ $rec->{'words'} } : ();
+		my $words = &_agent_tool_clip($req->{'words'} // '', 500);
+		$words = &_agent_tool_clip(join(' ', @rec_words), 500) unless length $words;
+		$row{'words'} = $words;
+		my $desc = &_agent_tool_clip($req->{'desc'} // $req->{'effect'} // '', 2000);
+		$desc = &_agent_tool_clip($rec->{'desc'} // '', 2000) unless length $desc;
+		$row{'desc'} = $desc;
+		my %spec = (
+			source => $valid->{'source'},
+			compiled => $valid->{'compiled'},
+		);
+		$spec{'fingerprint'} = 1 if $req->{'fingerprint'};
+		$row{'spec'} = JSON::PP->new->canonical->encode(\%spec);
+		$row{'spec_hash'} = $valid->{'hash'};
+		$row{'app'} = $valid->{'app'} if length($valid->{'app'} // '');
 		$row{'scope'} = $req->{'scope'} // 'house';
 		$row{'device'} = $req->{'device'} // 'all';
 	}
@@ -336,10 +601,11 @@ sub agent_tool_transition {
 	);
 	my $need;
 	if ($from eq 'proposed' && $to eq 'approved') {
-		# A binding is data, not code: a person may approve it from proposed.
-		# A patch still has to be built and tested first.
+		# A binding and a definition are data, not code: a person may approve one
+		# from proposed. A patch still has to be built and tested first.
+		my $kind = $row->{'kind'} // '';
 		return { ok => 0, error => 'unknown_transition' }
-			unless ($row->{'kind'} // '') eq 'binding';
+			unless $kind eq 'binding' || $kind eq 'definition';
 		$need = 'person';
 	}
 	else {
@@ -416,6 +682,36 @@ sub agent_tool_active_bindings {
 		my $spec = eval { decode_json($row->{'spec'} // '') };
 		next unless ref $spec eq 'HASH';
 		push @rows, $spec;
+		$have{$name} = 1;
+	}
+	return \@rows;
+}
+
+# The definitions a person has activated: the compiled bundles in the synced
+# __president/agent_definitions setting, plus any merged row whose setting pull
+# has not arrived. This is a separate setting from agent_bindings on purpose: a
+# definition is not a binding and the current executor must not try to run one
+# as a closed primitive row. Nothing here runs; it is the list and activation
+# record for the executor follow-up.
+sub agent_tool_active_definitions {
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_definitions', device => 'all' }) };
+	my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
+	$list = [] unless ref $list eq 'ARRAY';
+	my @rows = grep { ref $_ eq 'HASH' } @{$list};
+	my %have = map { ($_->{'name'} // '') => 1 } @rows;
+	foreach my $row ( @{ &_agent_tool_rows('agent_tools', { kind => 'definition', status => 'merged' }) } ) {
+		next if ($row->{'note'} // '') =~ /(?:^|\n)disabled\s+\d/;
+		my $spec = $row->{'spec'};
+		$spec = eval { decode_json($spec) } if defined $spec && !ref $spec && length $spec;
+		next unless ref $spec eq 'HASH' && ref $spec->{'compiled'} eq 'HASH';
+		my $name = &_agent_tool_definition_name($spec->{'compiled'});
+		next unless length $name && !$have{$name};
+		push @rows, {
+			name      => $name,
+			source    => $spec->{'source'} // '',
+			compiled  => $spec->{'compiled'},
+			spec_hash => $row->{'spec_hash'} // '',
+		};
 		$have{$name} = 1;
 	}
 	return \@rows;
@@ -524,9 +820,10 @@ sub agent_tool_build {
 		: { ok => 0, error => 'test_failed', status => 'quarantined' };
 }
 
-# Merge a reviewed row. A binding is appended to the synced setting; a patch is
-# applied locally by staged_fix_apply on the machine the person names. Refuses on
-# spec drift, a moved base commit, or a patch merge aimed at another machine.
+# Merge a reviewed row. A binding is appended to the synced setting; a definition
+# is appended to its own synced setting; a patch is applied locally by
+# staged_fix_apply on the machine the person names. Refuses on spec drift, a moved
+# base commit, or a patch merge aimed at another machine.
 sub agent_tool_merge {
 	my ($uuid, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -554,6 +851,51 @@ sub agent_tool_merge {
 		&subs::setting_setter({
 			app => '__president',
 			setting => 'agent_bindings',
+			device => 'all',
+			value => JSON::PP->new->canonical->encode(\@keep),
+		});
+		&subs::db_update('agent_tools', {
+			status => 'merged',
+			updated_at => $now,
+			merged_at => $now,
+			merged_device => 'all',
+			merged_version => $version,
+		}, { uuid => $uuid });
+		return { ok => 1, version => $version, device => 'all' };
+	}
+	if ($kind eq 'definition') {
+		# Like a binding, a definition is data and takes two presses. It is
+		# appended to its own setting so the current executor never mistakes it
+		# for a binding; a future executor reads agent_definitions.
+		return { ok => 0, error => 'bad_status' } unless $status eq 'approved';
+		my $spec = $row->{'spec'};
+		return { ok => 0, error => 'spec_missing' }
+			unless ref $spec eq 'HASH' && ref $spec->{'compiled'} eq 'HASH';
+		my $hash = &subs::capability_lang_hash($spec->{'compiled'});
+		return { ok => 0, error => 'spec_drift' }
+			if defined $row->{'spec_hash'} && length $row->{'spec_hash'} && $hash ne $row->{'spec_hash'};
+		# Recompile the source: a primitive or a declared action that changed since
+		# the review moves the hash and refuses the merge rather than storing a
+		# body the compiler no longer accepts.
+		my $re = &agent_tool_definition_validate($spec->{'source'} // '',
+			fingerprint => ($spec->{'fingerprint'} ? 1 : 0));
+		return { ok => 0, error => 'spec_drift' }
+			unless $re->{'ok'} && $re->{'hash'} eq $hash;
+		my $name = &_agent_tool_definition_name($spec->{'compiled'});
+		return { ok => 0, error => 'spec_missing' } unless length $name;
+		my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_definitions', device => 'all' }) };
+		my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
+		$list = [] unless ref $list eq 'ARRAY';
+		my @keep = grep { ref $_ eq 'HASH' && ($_->{'name'} // '') ne $name } @{$list};
+		push @keep, {
+			name      => $name,
+			source    => $spec->{'source'} // '',
+			compiled  => $spec->{'compiled'},
+			spec_hash => $hash,
+		};
+		&subs::setting_setter({
+			app => '__president',
+			setting => 'agent_definitions',
 			device => 'all',
 			value => JSON::PP->new->canonical->encode(\@keep),
 		});
@@ -611,24 +953,32 @@ sub agent_tool_merge {
 	};
 }
 
-# Disable a merged binding by a person's press. The name leaves the synced setting
-# so the executor stops offering it; the row keeps its history and a disabled flag
-# in note (no new column). A patch is disabled by a revert, not here.
+# Disable a merged binding or definition by a person's press. The name leaves the
+# synced setting so the executor stops offering it; the row keeps its history and
+# a disabled flag in note (no new column). A patch is disabled by a revert, not
+# here.
 sub agent_tool_disable {
 	my ($uuid, $actor) = @_;
 	$actor = 'person' unless defined $actor && length $actor;
 	return { ok => 0, error => 'actor_not_allowed' } unless $actor eq 'person';
 	my $row = &agent_tool_get($uuid);
 	return { ok => 0, error => 'not_found' } unless $row;
-	return { ok => 0, error => 'not_a_binding' } unless ($row->{'kind'} // '') eq 'binding';
+	my $kind = $row->{'kind'} // '';
+	return { ok => 0, error => 'not_a_binding' }
+		unless $kind eq 'binding' || $kind eq 'definition';
 	return { ok => 0, error => 'bad_status' } unless ($row->{'status'} // '') eq 'merged';
 	my $spec = $row->{'spec'};
-	my $name = ref $spec eq 'HASH' ? ($spec->{'name'} // '') : '';
+	my $name = $kind eq 'definition'
+		? &_agent_tool_definition_name(ref $spec eq 'HASH' ? $spec->{'compiled'} : undef)
+		: (ref $spec eq 'HASH' ? ($spec->{'name'} // '') : '');
 	return { ok => 0, error => 'spec_missing' } unless length $name;
-	my @keep = grep { ($_->{'name'} // '') ne $name } @{ &agent_tool_active_bindings() };
+	my ($setting, $active) = $kind eq 'definition'
+		? ('agent_definitions', &agent_tool_active_definitions())
+		: ('agent_bindings', &agent_tool_active_bindings());
+	my @keep = grep { ($_->{'name'} // '') ne $name } @{$active};
 	&subs::setting_setter({
 		app => '__president',
-		setting => 'agent_bindings',
+		setting => $setting,
 		device => 'all',
 		value => JSON::PP->new->canonical->encode(\@keep),
 	});

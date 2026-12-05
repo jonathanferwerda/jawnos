@@ -62,6 +62,11 @@ like $js, qr/action === 'merge' \|\| action === 'build'/, 'the build sends the c
 like $js, qr/res\.builder/, 'the JS names the machine a relayed build was sent to';
 like $js, qr/setTimeout/, 'the JS polls while a tool is building';
 like $js, qr/\.text\(/, 'tool data is written as text, not HTML';
+like $js, qr/'definition'/, 'the JS knows the definition kind';
+like $js, qr/agentToolsDefinitionSource/, 'and has a helper that reads a definition source';
+like $js, qr/Definition source/, 'the definition source is labelled for review';
+like $partial, qr/definition/i, 'the card explains a definition';
+like $partial, qr/compiled/i, 'and says it is compiled and checked before approval';
 
 # The part list in the index names the new part without renumbering the rest.
 my $configure_js = slurp(root() . '/public/js/manager/configure.js');

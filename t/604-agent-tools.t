@@ -155,7 +155,7 @@ sub fake_rows {
 	};
 
 	# ---- kinds, statuses, hashes ------------------------------------------
-	is_deeply( [ subs::agent_tool_kinds() ], [ 'binding', 'patch' ], 'the two kinds' );
+	is_deeply( [ subs::agent_tool_kinds() ], [ 'binding', 'definition', 'patch' ], 'the three kinds' );
 	ok( scalar( grep { $_ eq 'quarantined' } subs::agent_tool_statuses() ), 'statuses include quarantined' );
 
 	my $h1 = subs::agent_tool_hash({ b => 'two', a => 'one' });

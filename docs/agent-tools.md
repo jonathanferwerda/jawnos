@@ -16,7 +16,8 @@ scoped picker green over 285 tests.
 | Controller | `lib/JawnOS/Controller/manager_agent_tools.pm` | present |
 | QA panel | `templates/configure/agent_tools.html.ep`, `qa_panel.html.ep`, `public/js/manager/configure/15_agent_tools.js` | present |
 | Guide `request_tool` | `perl/gb/03_engines_and_tools.pl`, `Manager/Part29.pm`, `perl/help.pl`, `Controller/manager_help.pm` | present |
-| Tests | `t/604` to `t/608` | present |
+| Tests | `t/604` to `t/608`, `t/631` | present |
+| Definition kind | `AgentTools.pm`, `Part29.pm`, the panel | present: classification, storage, validation, approve/merge; execution is the named follow-up |
 | Help paragraph | `perl/help/topics_configure.pl` | present |
 
 Validated: `t/604`-`t/608`, `t/58`, `t/91`, `t/11`, `t/96`, `t/99`, `t/235`
@@ -28,14 +29,16 @@ merged in `t/610-agent-tools-volume-binding.t`; the action, its routes and its
 tests are `t/609-sound-volume-targets.t`. The live house records its own row
 when the Guide asks on a device running this code.
 
-## The two kinds
+## The three kinds
 
 | Kind | Stored as | Runs when | Scope |
 |---|---|---|---|
 | `binding` | closed JSON: one allowed primitive, or `app` + `do`, with declared args | a person approves; synced | house, or one device |
+| `definition` | the jawncode source plus its canonical compiled bundle and hash | a person approves and merges; synced as data, not run yet | house |
 | `patch` | whole files + a test, like `staged_fixes.files` | a person merges on a repo machine | trunk, then every device pulls |
 
-A binding is data the executor interprets. A patch is inert text until merged.
+A binding and a definition are data the executor interprets (a definition only
+once the executor follow-up below lands). A patch is inert text until merged.
 **Never `eval` or `do` a file, string or setting from this table.**
 
 ## Table `agent_tools` (synced; not in `$gb::forbidden`)
@@ -51,7 +54,7 @@ words VARCHAR(500), desc LONGTEXT,
 kind VARCHAR(25), status VARCHAR(25),
 scope VARCHAR(25), device VARCHAR(255),
 app VARCHAR(100),
-spec LONGTEXT,           -- binding: canonical JSON
+spec LONGTEXT,           -- binding: canonical JSON; definition: { source, compiled }
 files LONGTEXT,          -- patch: { relative path => whole file content }
 test_path VARCHAR(500),  -- patch: the test file inside files
 test_status VARCHAR(25), test_log LONGTEXT,
@@ -68,6 +71,7 @@ Indexes: `(status, created_at)`, `(kind, status)`, `(name)`.
 
 ```
 proposed     -> building      coding
+proposed     -> approved      person (binding or definition only)
 proposed     -> rejected      person
 building     -> built         coding
 building     -> quarantined   coding
@@ -86,34 +90,40 @@ rejected     -> terminal
 - **Coding**: may move `proposed -> building -> built -> tested/quarantined` and
   retry a quarantine. It may never approve, reject or merge.
 - **Person** (a `/manager` route with the screen's session): may reject a
-  proposal, approve a tested row, merge an approved row, disable a merged
-  binding. The panel is the only caller of these routes.
-- A merged row is immutable (except a person's disable flag for bindings).
-- A binding has no build or test step, but it still takes two presses: a person
-  approves it from `proposed`, then merges it. A patch must reach `approved`
-  through built and tested first.
+  proposal, approve a tested row (or a proposed binding/definition), merge an
+  approved row, disable a merged binding or definition. The panel is the only
+  caller of these routes.
+- A merged row is immutable (except a person's disable flag for bindings and
+  definitions).
+- A binding or definition has no build or test step, but it still takes two
+  presses: a person approves it from `proposed`, then merges it. A patch must
+  reach `approved` through built and tested first.
 
 ## Domain API (`lib/JawnOS/Domain/AgentTools.pm`, package `subs`)
 
 Every name must be added to `%DOMAIN_MODULE` in `lib/JawnOS/Domain/Loader.pm`
 (`t/91` checks both directions).
 
-- `agent_tool_kinds()` -> `binding patch`
+- `agent_tool_kinds()` -> `binding definition patch`
 - `agent_tool_statuses()` -> the list above
 - `agent_tool_binding_validate($spec)` -> `{ ok, error, spec, hash }`
+- `agent_tool_definition_validate($source, %opts)` -> `{ ok, error, errors, name, source, compiled, hash, effect, app }`
+- `agent_tool_definition_source($req)` -> a candidate jawncode source, or `''`
 - `agent_tool_path_ok($rel)` -> boolean; the repo-relative path a patch may write
 - `agent_tool_create($req)` -> `{ ok, error, uuid }`
 - `agent_tool_transition($uuid, $to, $actor, $extra)` -> `{ ok, error }`
 - `agent_tool_get($uuid)` -> row hashref (spec/files decoded)
 - `agent_tool_list($opts)` -> arrayref of rows (bounded, newest first)
 - `agent_tool_active_bindings()` -> arrayref of merged/approved binding specs
+- `agent_tool_active_definitions()` -> arrayref of merged/approved definition bundles
 - `agent_tool_build($uuid)` -> `{ ok, error, status }`; coding actor only
 - `agent_tool_merge($uuid, $opts)` -> `{ ok, error, version, commit, push, device }`
-- `agent_tool_disable($uuid)` -> `{ ok, error }`; person actor only
+- `agent_tool_disable($uuid)` -> `{ ok, error }`; person actor only (binding or definition)
 - `agent_tool_hash($data)` -> lowercase hex SHA-256 of canonical JSON
 
 `agent_tool_create` requires `requested_by` in `guide|person`. A binding is
-validated before it is stored. A patch may be proposed with no files yet — the
+validated before it is stored. A definition's source is compiled and validated
+before it is stored. A patch may be proposed with no files yet — the
 Coding agent fills them at build — or arrive pre-built with 1..10 whole files
 and a `test_path` inside them; each path passes `agent_tool_path_ok`; each file
 is <= 200 KB and the total <= 500 KB. A build requires a test file and a passing
@@ -135,6 +145,26 @@ verify; a merge refuses a patch without both.
 - `words` <= 200, `desc`/`speech` <= 300, each param value one printable line
   <= 500. No control characters.
 - The hash is canonical JSON: sorted keys, no whitespace.
+
+### Definition
+
+`spec = { source, compiled, fingerprint? }`
+
+- `source` is the jawncode text exactly as proposed; `compiled` is the bundle
+  `capability_lang_hash` pins: `{ kind => 'capability', capability => {...} }`
+  for one `define-capability`, or `{ kind => 'program', program => {...},
+  capabilities => [...] }` when a program carries its supporting capabilities.
+  `spec_hash` is `capability_lang_hash(compiled)`.
+- The source is compiled with `capability_lang_compile`, using `action_kind =>
+  help::app_action_find` and a `tool_kind` callback over the live Guide verbs
+  (`@gb::guide_tools`, `help::learned_verbs`, and active bindings). A `read`
+  tool infers a read; anything else is a write.
+- Refused: an `app` term whose `app`/`do` is not a declared action; a `tool`
+  term that is not a live Guide verb; a primitive outside a declared surface; a
+  source without the `guide` surface; more than one top-level record; and
+  `compute`/`run-command` unless `fingerprint => 1` is explicitly passed (the
+  existing fingerprint unlock path).
+- Nothing is ever `eval`'d: the compiled bundle is JSON data.
 
 ### Patch guard
 
@@ -159,6 +189,14 @@ the volume test must be allowed to declare its action there.
   `__president/agent_bindings` setting (`device => 'all'`), set
   `status=merged`, `merged_at`, `merged_device`, `merged_version`; no restart.
   `agent_tool_active_bindings` reads that setting and, when a machine's settings pull has not carried it yet, the merged `agent_tools` rows (a disabled row is excluded); the guide prompt lists them.
+- **Definition**: append `{ name, source, compiled, spec_hash }` to the synced
+  `__president/agent_definitions` setting (`device => 'all'`), set
+  `status=merged`, `merged_at`, `merged_device`, `merged_version`; no restart.
+  It is deliberately not `agent_bindings`, so the current executor never treats
+  a definition as a closed binding. `agent_tool_active_definitions` reads that
+  setting and, when a machine's pull has not carried it yet, the merged
+  `agent_tools` rows; a disabled row is excluded. Merge recompiles the source and
+  refuses on `spec_drift`.
 - **Patch**: on the machine the person names. `POST /manager/agent_tools/build`
   and `/merge` relay to that peer's `/manager/agent_tools/relay` over the signed
   rail when it is not this machine. The peer proves the caller (`peer_verify`
@@ -216,10 +254,12 @@ directly with their own actor.
 - New part `public/js/manager/configure/15_agent_tools.js`; add it to the
   comment list at the top of `public/js/manager/configure.js`.
 - The card lists name, kind, status, device, words, created and the test state.
-  A details toggle shows the canonical spec (binding) or the file list and test
-  log (patch). Buttons: Build (proposed or quarantined), Approve (tested),
-  Reject, Merge (approved; the build-and-merge picker defaults to the QA
-  machine), Disable (merged binding). Every button confirms first.
+  A details toggle shows the canonical spec (binding), the jawncode source
+  (definition), or the file list and test log (patch). Buttons: Build (patch,
+  proposed or quarantined), Approve (tested patch; proposed binding or
+  definition), Reject, Merge (approved; the build-and-merge picker defaults to
+  the QA machine), Disable (merged binding or definition). Every button confirms
+  first.
 - Text is `subs::ui()`; a new string is not a new core label.
 
 ## Guide integration
@@ -237,10 +277,17 @@ directly with their own actor.
 
 - `request_tool` prefers a binding. When `app` + `params.do` name an action in
   `@gb::app_actions`, the resolver stores a binding (`primitive=app`,
-  `params={app,do}`, the remaining params as `args`) instead of a patch. A patch
-  is only requested when the Guide says `kind=patch` or no declared action
-  matches. A binding needs no build and no connected machine; a person still
-  approves and merges it.
+  `params={app,do}`, the remaining params as `args`) instead of a patch. Otherwise
+  it asks the compiler: `agent_tool_definition_source` builds a candidate form
+  (an explicit `source`, an `app`/`do` term, or a live-tool term) and
+  `agent_tool_definition_validate` compiles it. A compiled candidate is a
+  **definition** proposal; one that does not compile falls back to the patch path
+  unchanged. A patch is also requested when the Guide says `kind=patch`. A
+  binding or definition needs no build and no connected machine; a person still
+  approves and merges it, and the answer never claims the ability exists.
+  The `request_tool` tool description does not yet declare a `source`/`definition`
+  argument, so a multi-term form authored by the Guide is a wording follow-up;
+  the app/do and live-tool forms are built from the declared arguments.
 - `help::learned_tool_lines` (or the prompt builder) also lists
   `help::binding_verb_names()` (from `subs::agent_tool_active_bindings()`) in the
   same shape as learned verbs, and `guide_verb_execute` executes an active binding
@@ -312,6 +359,15 @@ worked example of a Guide/controller write over shared app data.
   retry message.
 - A build requires the Coding model and the day's purse on the chosen machine.
 - The panel shows file names and test output, not a rendered diff, in v1.
+- A merged definition is classified, validated, stored and listed, but **not
+  executed yet**. `guide_verb_execute` and `_guide_program_execute` do not read
+  `__president/agent_definitions` and have no mapping from a compiled body or
+  program to action objects. Running one needs: a prompt listing from
+  `agent_tool_active_definitions`; mapping a single primitive to its action
+  object (`say`/`find`/`open_app`/`play_music`/`app`/`tool`) and a multi-term
+  body or program to `{ action => 'program', steps => [...] }`; slot binding from
+  the model's args; and the same device/fingerprint gate. Until then a merged
+  definition is data, and the panel shows the source for review.
 
 ## Tests
 
@@ -326,6 +382,9 @@ worked example of a Guide/controller write over shared app data.
 - `t/607-agent-tools-panel.t` - the partial and JS are claimed and include the
   card and the button handlers.
 - `t/608-agent-tools-help.t` - the Configure help topic names the panel.
+- `t/632-agent-tools-definition.t` - the definition kind: compile success and
+  refusals, source storage and hash, approve/merge into its own setting, disable,
+  and `request_tool` choosing binding vs definition vs patch.
 - `t/58`, `t/91`, `t/11`, `t/99` must stay green.
 
 Run only your own test while iterating, then the scoped picker:

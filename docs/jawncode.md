@@ -289,12 +289,19 @@ that decides `binding` vs `patch`:
 
 1. The Guide proposes a `define-capability` form (or a `program`).
 2. The compiler expands it. If every term is an allowed primitive for the
-   declared surface, the compiled record is a **binding-class** proposal: a
-   person approves it, no Coding agent, no repo.
+   declared surface, the compiled record is a **definition-class** proposal (a
+   single declared action is the special `binding` case): a person approves it,
+   no Coding agent, no repo.
 3. If it needs a primitive the executor does not have, it is a **patch-class**
    proposal: today's `request_tool` path.
 
 `spec_hash` / `base_commit` pinning slots onto `capability_lang_hash`.
+
+The `definition` kind now carries steps 1-2: `request_tool` builds a candidate
+source, `agent_tool_definition_validate` compiles and checks it, and a person
+approves and merges it into `__president/agent_definitions`. A merged definition
+is not executed yet: `guide_verb_execute` has no mapping from a compiled bundle
+to its action objects, and that executor is the remaining follow-up.
 
 ## Staged path
 
