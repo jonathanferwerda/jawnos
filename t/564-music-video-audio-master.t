@@ -95,4 +95,20 @@ like($serve, qr/if mux_audio \{\s*source_spec\.audio_path\(\)\s*\} else \{\s*Non
 # --- the help topic names the new choice ------------------------------------
 like($help, qr/Local audio path choice/, 'the Music help explains the audio path');
 
+# --- the audio-effects rack in the Audio drawer ------------------------------
+like($js, qr/function musicAudioFxValue\(/, 'the rack maps a slider to the engine unit');
+like($js, qr/function musicAudioFxState\(/, 'the rack becomes insert controls');
+like($js, qr/function musicAudioFxPaint\(/, 'the rack is drawn in the drawer');
+like($js, qr/musicAudioFxIndices\[key\]/, 'dropdown controls travel as whole indexes');
+like($js, qr/#music_audio_fx_rack/, 'the rack writes to its own container');
+like($route, qr/sub music_video_audio_fx_inserts/, 'the route builds the insert list');
+like($route, qr/sub music_video_audio_fx_controls/, 'and the natural-unit knobs');
+like($route, qr/channel => 1/, 'the clips sit on a Studio channel the knobs can address');
+like($route, qr/target => 'transport'/, 'a live knob goes to the running transport');
+like($route, qr/transport\('update', \{\s*clips/, 'a rack change replaces the clips in place');
+like($drawer, qr/id="music_audio_fx_add"/, 'the drawer offers the effect list');
+like($drawer, qr/id="music_audio_fx_rack"/, 'and the rack');
+like($music, qr/jawnos_music_audio_effects/, 'the Music window ships the shared effect contract');
+like($help, qr/Audio effects rack below the equalizer/, 'the Music help explains the rack');
+
 done_testing();

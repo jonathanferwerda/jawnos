@@ -493,14 +493,56 @@ sub music_video_audio_master_values {
 	return (\@master, \@values);
 }
 
+# The audio-effects rack the Audio drawer sends: the native insert names with
+# their footswitches, and the natural-unit controls the engine's param command
+# takes. The browser-only Stereo Widener is omitted (the engine's mono insert
+# chain has no L/R pair) rather than refusing the whole rack.
+sub music_video_audio_fx_inserts {
+	my ($rack) = @_;
+	my @out;
+	for my $insert (@{ ref $rack eq 'ARRAY' ? $rack : [] }) {
+		next unless ref $insert eq 'HASH';
+		my $name = $insert->{'name'};
+		next unless defined $name && !ref $name && $name =~ /\A[a-z_0-9]+\z/;
+		next if $name eq 'stereowidener';
+		push @out, { name => $name, bypass => ($insert->{'bypass'} ? 1 : 0) };
+		last if @out >= 16;
+	}
+	return \@out;
+}
+
+sub music_video_audio_fx_controls {
+	my ($rack) = @_;
+	my @out;
+	for my $insert (@{ ref $rack eq 'ARRAY' ? $rack : [] }) {
+		next unless ref $insert eq 'HASH';
+		my $name = $insert->{'name'};
+		next unless defined $name && !ref $name && $name =~ /\A[a-z_0-9]+\z/;
+		next if $name eq 'stereowidener';
+		my $controls = $insert->{'controls'};
+		next unless ref $controls eq 'HASH';
+		for my $control (sort keys %$controls) {
+			next unless $control =~ /\A[a-z_0-9]+\z/;
+			my $value = $controls->{$control};
+			next unless defined $value && !ref $value && $value =~ /\A-?\d+(?:\.\d+)?\z/;
+			push @out, { name => "$name.$control", value => 0 + $value };
+		}
+	}
+	return \@out;
+}
+
 # The two clips share the source timeline: `start` 0 and `offset` 0, with the
 # transport position naming the playhead. Seeking the transport then seeks the
-# sound, and the video worker follows the same position.
+# sound, and the video worker follows the same position. Both clips carry the
+# audio rack and Studio channel 1, which is what lets a live knob reach them
+# through the transport's param command.
 sub music_video_audio_master_clips {
-	my ($left, $right) = @_;
+	my ($left, $right, $rack) = @_;
+	my $inserts = music_video_audio_fx_inserts($rack);
+	my @channel = @$inserts ? (channel => 1) : ();
 	return [
-		{ file => $left,  start => 0, offset => 0, duration => 0, gain => 1, pan => -1, inserts => [] },
-		{ file => $right, start => 0, offset => 0, duration => 0, gain => 1, pan =>  1, inserts => [] },
+		{ file => $left,  start => 0, offset => 0, duration => 0, gain => 1, pan => -1, inserts => $inserts, @channel },
+		{ file => $right, start => 0, offset => 0, duration => 0, gain => 1, pan =>  1, inserts => $inserts, @channel },
 	];
 }
 
@@ -611,13 +653,30 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
 	};
 
+	# Send the rack's knob positions. The inserts themselves arrived with the
+	# clips; this is the live half (and the values a fresh start applies).
+	my $audio_apply_fx = sub {
+		return unless $st->{'audio_started'};
+		for my $control (@{ music_video_audio_fx_controls($st->{'audio_fx'}) }) {
+			eval {
+				&JawnOS::Audio::Engine::audio_engine_command({
+					cmd   => 'param',
+					target => 'transport',
+					track => 0,
+					name  => $control->{'name'},
+					value => $control->{'value'},
+				}, 5);
+			};
+		}
+	};
+
 	# Start the transport for two extracted halves. Music's equalizer and
 	# normalization ride the engine's master rack, armed with the transport.
 	my $audio_start = sub {
 		my ($left, $right, $time) = @_;
 		return 0 unless $st->{'audio_engine'};
 		$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
-		$st->{'audio_clips'} ||= music_video_audio_master_clips($left, $right);
+		$st->{'audio_clips'} ||= music_video_audio_master_clips($left, $right, $st->{'audio_fx'});
 		my ($master, $values) = music_video_audio_master_values($st->{'audio_eq'}, $st->{'audio_normalize'});
 		my $request = {
 			position => 0 + $time,
@@ -636,6 +695,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		}
 		$st->{'audio_started'} = 1;
 		$st->{'audio_time'} = 0 + $time;
+		$audio_apply_fx->();
 		return 1;
 	};
 
@@ -726,15 +786,38 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	};
 
 	# A live effect change from the Audio drawer. Music's equalizer and
-	# normalization move the engine's master rack in place; the pedal rack is
-	# stored for the clips (the Music audio-effects panel sends it here too).
+	# normalization move the engine's master rack in place; a change to the
+	# pedal rack replaces the clips (the same files, the new inserts) and then
+	# sends every knob. The rack is stored either way for the next start.
 	my $audio_fx = sub {
 		my ($d) = @_;
 		$st->{'audio_eq'} = $d->{'eq'} if ref $d->{'eq'} eq 'HASH';
 		$st->{'audio_normalize'} = $d->{'normalize'}
 			if defined $d->{'normalize'} && !ref $d->{'normalize'};
-		$st->{'audio_fx'} = $d->{'fx'} if ref $d->{'fx'} eq 'ARRAY';
+		my $rack_changed = 0;
+		if (ref $d->{'fx'} eq 'ARRAY') {
+			my $shape = sub {
+				join('|', map { (($_->{'name'} // '') . ':' . ($_->{'bypass'} ? 1 : 0)) }
+					grep { ref $_ eq 'HASH' } @{ $_[0] });
+			};
+			$rack_changed = $shape->($st->{'audio_fx'} || []) ne $shape->($d->{'fx'});
+			$st->{'audio_fx'} = $d->{'fx'};
+		}
+		$st->{'audio_clips'} = undef if $rack_changed;
 		return unless $st->{'audio_started'};
+		if ($rack_changed) {
+			my $spec = $st->{'spec'} || {};
+			my ($left, $right, $why) = music_video_audio_master_cached($spec->{'path'});
+			if (!defined $why) {
+				$st->{'audio_clips'} = music_video_audio_master_clips($left, $right, $st->{'audio_fx'});
+				eval {
+					&JawnOS::Audio::Engine::audio_engine_transport('update', {
+						clips => $st->{'audio_clips'},
+					}, 60);
+				};
+			}
+		}
+		$audio_apply_fx->();
 		my ($master, $values) = music_video_audio_master_values($st->{'audio_eq'}, $st->{'audio_normalize'});
 		eval {
 			&JawnOS::Audio::Engine::audio_engine_transport('update', {

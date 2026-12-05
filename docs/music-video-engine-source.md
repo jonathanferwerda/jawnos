@@ -410,13 +410,18 @@ is the master clock the video supervisor already feeds to the worker (`perl/Vide
 `lib/JawnOS/Video/Clock.pm`), so the picture is paced to the sound and audio effects can live in the engine without
 decoupling the two.
 
-The audio engine reads 16-bit WAV, so the route extracts the source's first audio stream once into a left and a
-right mono file (`channelsplit`) and caches them by path, size and mtime under `~/.president/music_audio`. The two
-clips are placed at the same timeline start and panned hard left/right, which reconstructs the stereo pair from the
-engine's mono strips. `start` carries the playhead, `seek` follows the picture, `pause`/`stop` silence the
-transport, and the player's level is the transport gain. A Studio transport that is already playing is never taken
-over, and an engine staged without `mux_audio` falls back to the muxed stream. The browser equalizer and
-normalization do not apply in this mode; the audio engine's own inserts and master chain do.
+The audio engine reads 16-bit WAV, so the route extracts the source's first audio stream into a left and a
+right mono file (`channelsplit`) and caches them by path, size and mtime under `~/.president/music_audio`. The
+extraction runs in a background child (temp files renamed on success): the picture starts video-only and the
+transport joins at the second the picture has reached when the cache is ready, so the worker is never blocked. The
+two clips share the timeline and are panned hard left/right, which reconstructs the stereo pair from the engine's
+mono strips. `start` carries the playhead, `seek` follows the picture, `pause`/`stop` silence the transport, and
+the player's level is the transport gain. Music's equalizer and normalization become the engine's master rack
+(`master_eq`'s ten bands, plus a bass shelf on 64 Hz, and `master_maximizer`), and the Audio drawer's
+**Audio effects** rack offers every Studio audio pedal: the route arms the clips with those inserts on Studio
+channel 1 and sets every control through the transport's `param` command, and a rack change replaces the clips
+in place. A Studio transport that is already playing is never taken over, and an engine staged without `mux_audio`
+falls back to the muxed stream.
 
 ## 11. Follow-ups landed after the primary slice
 

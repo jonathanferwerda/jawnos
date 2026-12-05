@@ -397,5 +397,22 @@
 		</div>
 	</div>
 	<div id="music_equalizer_data" style="display:none;" bands="<%= join(',', @eq_bands) %>" bass="<%= $eq_bass %>" preset="<%= $eq->{'preset'} || 'flat' %>"></div>
+	<%# The audio-engine rack: every Studio audio effect, applied to the track's
+	    sound when Engine mode plays it. The catalogue is the shared contract. %>
+	<div id="music_audio_fx_section">
+		<style>
+			#music_audio_fx_rack { display:flex; flex-wrap:wrap; gap:8px; }
+			.music_audio_fx_card { border:1px solid rgba(128,128,128,0.5); border-radius:6px; padding:6px; min-width:190px; }
+			.music_audio_fx_head { display:flex; justify-content:space-between; align-items:center; gap:6px; font-weight:bold; }
+			.music_audio_fx_control { display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:12px; }
+			.music_audio_fx_control input[type=range] { flex:1; min-width:70px; }
+		</style>
+		<h4 class="music_cfg_heading" hint="<%= &subs::ui('Audio effects the engine applies to a video\'s sound') %>"><%= &subs::ui('Audio effects') %></h4>
+		<div class="music_cfg_field music_cfg_field_wide">
+			<select id="music_audio_fx_add" hint="<%= &subs::ui('Choose an effect to add to the audio engine') %>"></select>
+			<button type="button" id="music_audio_fx_add_go" hint="<%= &subs::ui('Add the chosen effect') %>"><%= &subs::ui('Add') %></button>
+		</div>
+		<div id="music_audio_fx_rack" class="music_audio_fx_rack"></div>
+	</div>
 </div>
 </div>

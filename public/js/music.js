@@ -196,6 +196,10 @@ var musicVideoStats = { waits: 0, stalled_ms: 0, black_runs: 0, black_ms: 0, bla
 // one too; the audio stream follows the picture to the same machines while a
 // video plays. One setting, like the equalizer.
 var music_video = { preset: 'off', sharpen: 0, quality: '720p', fps: 24, remote_engine: 0, local_engine: 'compat', local_audio: 'browser', me: 1, mvo: {}, quality_state: null, fx: null };
+// The audio-engine pedal rack (the Audio drawer): [{ name, bypass, values }].
+// The native insert names and the 0..100 sliders are the shared Studio effect
+// contract; musicAudioFxState() maps them to the engine's natural units.
+var music_audio_fx = [];
 // What the person asked for on the current video: 1 playing, 0 paused. In the
 // engine-primary path #video never fires `playing` (it has no metadata), so the
 // overlay's own resume state comes from this intent, not tree.sound.state.
@@ -7801,6 +7805,7 @@ function musicVideoLoad() {
 	});
 	musicVideoPaint();
 	musicVideoEnhanceApply();
+	musicAudioFxLoad();
 }
 
 function musicVideoPaint() {
@@ -7963,6 +7968,187 @@ function musicVideoSave() {
 		});
 	}, 250);
 }
+
+// ---- the audio-effects rack (the Audio drawer) ----------------------------
+//
+// Every pedal in the Studio audio contract is offered here, and the rack is
+// sent to the route with the transport. The sliders are the contract's 0..100
+// values (a dropdown's value is a whole index); musicAudioFxValue maps each to
+// the natural unit the engine's param command takes.
+var musicAudioFxIndices = {
+	'reverb.model': 4,
+	'amp.cabinet': 3,
+	'autotune.key': 11,
+	'autotune.scale': 3,
+	'tremolo.shape': 2,
+	'stereo_panner.shape': 2,
+	'harmonizer.key': 11,
+	'harmonizer.scale': 3,
+	'harmonizer.degree': 6
+};
+
+function musicAudioFxValue(kind, control, value) {
+	var key = String(kind || '') + '.' + String(control || '');
+	var n = parseFloat(value);
+	if (!isFinite(n)) { n = 0; }
+	if (musicAudioFxIndices[key] !== undefined) {
+		return Math.round(Math.max(0, Math.min(musicAudioFxIndices[key], n)));
+	}
+	var a = Math.max(0, Math.min(100, n)) / 100;
+	switch (key) {
+		case 'equalizer.low': case 'equalizer.mid': case 'equalizer.high':
+		case 'amp.bass': case 'amp.mid': case 'amp.treble':
+		case 'tone.bass': case 'tone.mid': case 'tone.treble':
+			return -12 + a * 24;
+		case 'limiter.ceiling': case 'maximizer.ceiling':
+			return -24 + a * 24;
+		case 'limiter.release': return 10 + a * 490;
+		case 'compressor.thresh': return -60 + a * 60;
+		case 'compressor.attack': return 1 + a * 199;
+		case 'compressor.ratio': return 1 + a * 19;
+		case 'compressor.release': return 50 + a * 950;
+		case 'compressor.knee': return a * 24;
+		case 'flanger.rate': case 'phaser.rate': return 0.05 + a * 4.95;
+		case 'tremolo.rate': case 'stereo_panner.rate': return 0.1 + a * 19.9;
+		case 'flanger.feedback': case 'phaser.feedback': case 'delay.feedback': return a * 0.9;
+		case 'delay.time': return a * 1.5;
+		case 'tone.gain': return a * 2;
+		case 'de_esser.thresh': case 'gate.thresh': return -60 + a * 60;
+		case 'gate.range': return -80 + a * 80;
+		case 'de_esser.freq': return 4000 + a * 8000;
+		case 'modulator.rate': case 'slider.rate': case 'wah.rate': case 'vibrato.rate':
+			return 0.1 + a * 19.9;
+		case 'chorus.rate': return 0.05 + a * 4.95;
+		case 'pitch_shift.semitones': return Math.round(-24 + a * 48);
+		case 'gate.attack': return 0.1 + a * 49.9;
+		case 'gate.hold': return a * 500;
+		case 'gate.release': return 20 + a * 980;
+		case 'slider.duty': return 0.05 + a * 0.9;
+		default: return a;
+	}
+}
+
+// The rack in the engine's units, one entry per insert. The browser-only Stereo
+// Widener is dropped (the engine's mono chain has no L/R pair).
+function musicAudioFxState() {
+	if (typeof music_audio_fx == 'undefined' || !Array.isArray(music_audio_fx)) { return []; }
+	var out = [];
+	for (var i = 0; i < music_audio_fx.length && out.length < 16; i++) {
+		var insert = music_audio_fx[i];
+		if (!insert || typeof insert.name != 'string' || insert.name == 'stereowidener') { continue; }
+		var controls = {};
+		var values = insert.values || {};
+		for (var c in values) {
+			if (!Object.prototype.hasOwnProperty.call(values, c)) { continue; }
+			controls[c] = musicAudioFxValue(insert.name, c, values[c]);
+		}
+		out.push({ name: insert.name, bypass: insert.bypass ? 1 : 0, controls: controls });
+	}
+	return out;
+}
+
+var music_audio_fx_save_timer = 0;
+function musicAudioFxSave() {
+	clearTimeout(music_audio_fx_save_timer);
+	music_audio_fx_save_timer = setTimeout(function() {
+		musicSettingSave({ app: 'music', setting: 'audio_fx', value: JSON.stringify(music_audio_fx) });
+	}, 250);
+}
+
+function musicAudioFxLoad() {
+	var el = document.getElementById('music_video_data');
+	var raw = el ? el.getAttribute('audio_fx') : '';
+	var list = [];
+	if (raw) { try { list = JSON.parse(raw); } catch (e) { list = []; } }
+	music_audio_fx = Array.isArray(list) ? list.filter(function(x) { return x && typeof x.name == 'string'; }) : [];
+	musicAudioFxPaint();
+}
+
+function musicAudioFxPaint() {
+	var rack = $('#music_audio_fx_rack');
+	if (!rack.length) { return; }
+	var cat = window.jawnos_music_audio_effects || {};
+	var add = $('#music_audio_fx_add');
+	if (add.length && !add.attr('data-filled')) {
+		var palette = window.jawnos_music_audio_palette || Object.keys(cat);
+		$.each(palette, function(i, name) {
+			if (name == 'stereowidener') { return; }
+			var def = cat[name] || {};
+			add.append($('<option></option>').attr('value', name).text(def.label || name));
+		});
+		add.attr('data-filled', 1);
+	}
+	rack.empty();
+	$.each(music_audio_fx, function(i, insert) {
+		var def = cat[insert.name] || {};
+		var card = $('<div class="music_audio_fx_card"></div>').attr('data-fx-index', i);
+		var head = $('<div class="music_audio_fx_head"></div>');
+		var on = $('<label></label>');
+		on.append($('<input type="checkbox">').attr('data-fx-bypass', i).prop('checked', !insert.bypass));
+		on.append(' ' + (def.label || insert.name));
+		head.append(on);
+		head.append($('<button type="button" class="music_audio_fx_remove" data-fx-remove="' + i + '">&times;</button>'));
+		card.append(head);
+		var values = insert.values || {};
+		$.each(def.controls || [], function(j, control) {
+			var name = control.control;
+			var value = values[name];
+			if (value === undefined || value === null) { value = control.options ? 0 : 50; }
+			var row = $('<div class="music_audio_fx_control"></div>');
+			row.append($('<span></span>').text(control.label || name));
+			if (control.options) {
+				var sel = $('<select></select>').attr('data-fx-control', name).attr('data-fx-index', i);
+				$.each(control.options, function(k, opt) {
+					sel.append($('<option></option>').attr('value', k).text(opt));
+				});
+				sel.val(String(value));
+				row.append(sel);
+			}
+			else {
+				row.append($('<input type="range" min="0" max="100" step="1">')
+					.attr('data-fx-control', name).attr('data-fx-index', i).val(value));
+			}
+			card.append(row);
+		});
+		rack.append(card);
+	});
+}
+
+$(document).on('click', '#music_audio_fx_add_go', function() {
+	var name = $('#music_audio_fx_add').val();
+	if (!name) { return; }
+	music_audio_fx.push({ name: name, bypass: 0, values: {} });
+	musicAudioFxSave();
+	musicAudioFxPaint();
+	try { musicVideoMseAudioFx(); } catch (e) {}
+});
+
+$(document).on('change', '#music_audio_fx_rack input[data-fx-bypass]', function() {
+	var i = parseInt($(this).attr('data-fx-bypass'), 10);
+	if (music_audio_fx[i]) { music_audio_fx[i].bypass = this.checked ? 0 : 1; }
+	musicAudioFxSave();
+	try { musicVideoMseAudioFx(); } catch (e) {}
+});
+
+$(document).on('input change', '#music_audio_fx_rack input[data-fx-control], #music_audio_fx_rack select[data-fx-control]', function() {
+	var i = parseInt($(this).attr('data-fx-index'), 10);
+	var control = $(this).attr('data-fx-control');
+	var insert = music_audio_fx[i];
+	if (!insert || !control) { return; }
+	insert.values = insert.values || {};
+	insert.values[control] = parseFloat(this.value);
+	musicAudioFxSave();
+	try { musicVideoMseAudioFx(); } catch (e) {}
+});
+
+$(document).on('click', '.music_audio_fx_remove', function() {
+	var i = parseInt($(this).attr('data-fx-remove'), 10);
+	if (isNaN(i)) { return; }
+	music_audio_fx.splice(i, 1);
+	musicAudioFxSave();
+	musicAudioFxPaint();
+	try { musicVideoMseAudioFx(); } catch (e) {}
+});
 
 function musicVideoFilterEnsure() {
 	if (document.getElementById('music_video_filter_svg')) { return; }
@@ -8909,10 +9095,11 @@ function musicAudioEqState() {
 	return { bands: bands, bass: (typeof eq.bass == 'number') ? eq.bass : 0 };
 }
 
-// The audio-effects rack from the Audio drawer (Part B fills it from the saved
-// setting); absent means no inserts.
-function musicAudioFxState() {
-	return (typeof music_audio_fx != 'undefined' && Array.isArray(music_audio_fx)) ? music_audio_fx : [];
+// The audio-effects rack from the Audio drawer. The full rack (with the
+// natural-unit mapping) lives outside the MSE block; the harness that extracts
+// the block has no rack, so this guard returns none there.
+function musicVideoAudioFxState() {
+	return (typeof musicAudioFxState == 'function') ? musicAudioFxState() : [];
 }
 
 // A change to the equalizer, normalization or the audio rack goes to the route,
@@ -8925,7 +9112,7 @@ function musicVideoMseAudioFx(now) {
 		musicVideoMseControl('audio_fx', {
 			eq: musicAudioEqState(),
 			normalize: (typeof music_normalize != 'undefined') ? music_normalize : 'off',
-			fx: musicAudioFxState()
+			fx: musicVideoAudioFxState()
 		});
 		return;
 	}
@@ -8970,7 +9157,7 @@ function musicVideoMseStartRun() {
 		level: musicVideoAudioLevel(),
 		eq: musicAudioEqState(),
 		normalize: (typeof music_normalize != 'undefined') ? music_normalize : 'off',
-		fx: musicAudioFxState()
+		fx: musicVideoAudioFxState()
 	};
 	if (fx) { for (var fk in fx) { if (Object.prototype.hasOwnProperty.call(fx, fk)) { start[fk] = fx[fk]; } } }
 	musicVideoMseControl('start', start);
@@ -9349,7 +9536,7 @@ function musicVideoMseConnect() {
 				level: musicVideoAudioLevel(),
 				eq: musicAudioEqState(),
 				normalize: (typeof music_normalize != 'undefined') ? music_normalize : 'off',
-				fx: musicAudioFxState(),
+				fx: musicVideoAudioFxState(),
 				enhance: musicVideoEnhanceValues()
 			};
 			// The video pedalboard rides the hello too, so a reconnect re-applies the
@@ -10124,6 +10311,7 @@ function musicAudioPanelLoad(show) {
 			if (r.video) { musicVideoSet(r.video); }
 			musicVideoPaint();
 			musicVideoEnhanceApply();
+			musicAudioFxPaint();
 			if (musicEqualizerDirty() && musicGraphWanted() && !(musicVisual && musicVisual.limiter)) {
 				try { musicAudioGraph(); } catch (e) {}
 			}
