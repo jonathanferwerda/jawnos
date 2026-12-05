@@ -204,21 +204,80 @@ Pure functions; the caller supplies the context. No clock, no database, no
   override), `weekday` (0 Sunday .. 6 Saturday, optional), `date` (optional local
   `YYYY-MM-DD`), `place`, and `app_state` (a hash keyed `"app/setting"`, or
   `app => { setting => ... }`).
-- `jawncode_vm_schedule_next($schedule, $now)` -> the next instant strictly after
-  `$now` (epoch ms), or `undef` for a completed one-off. A daily/weekday time
-  rolls forward; an interval advances from its epoch-anchored boundary.
+- `jawncode_vm_schedule_next($schedule, $now[, $context])` -> the next instant
+  strictly after `$now` (epoch ms), or `undef` for a completed one-off. A
+  daily/weekday time rolls forward; an interval advances from its epoch-anchored
+  boundary. A context `schedule_offset` (seconds local minus UTC) makes a
+  daily/weekday `at` a local wall time.
 - `jawncode_vm_due($ir, $context)` -> the condition holds, the record has a
   `schedule`, its current occurrence has arrived, and that occurrence has not
   already run (`context->{last_run}`, optional). A daily schedule is due from its
   time until the day ends; a weekday schedule only on a weekday; an interval at
   every boundary; a one-off once. A record without a schedule is not due; a
-  record without a `when` is unconditionally eligible.
+  record without a `when` is unconditionally eligible. `context->{schedule_offset}`
+  shifts a daily/weekday `at` into the house's zone.
 - `jawncode_vm_plan($irs, $context)` -> the due names, ordered by latest
   occurrence (newest first), then number of condition predicates (most specific
   first), then schedule kind (one-off, day/weekday, interval), then name.
 
-All calendar arithmetic is UTC. A caller that wants the house's zone supplies
-`minute`, `weekday` and `date` for conditions; schedules are UTC instants.
+All calendar arithmetic is UTC unless the context supplies `schedule_offset`.
+A caller that wants the house's zone supplies `minute`, `weekday` and `date` for
+conditions and `schedule_offset` for a daily/weekday `at`; the scheduler tick
+below does this from `subs::clock_zone_house()`.
+
+## The scheduler tick (`lib/JawnOS/Domain/JawncodeTick.pm`)
+
+`jawncode_vm_tick(%opts)` is the one impure step around the VM. It reads the
+active definitions (`subs::agent_tool_active_definitions`), takes the
+`when`/`schedule` from each definition's compiled record (the program, or its
+single capability), and asks `jawncode_vm_due` for each. Options:
+
+- `now` - epoch ms; default `subs::rightNow()`.
+- `place`, `app_state` - the condition context.
+- `zone` - the wall clock's zone; default `subs::clock_zone_house()`.
+- `c` - a controller the caller already has; default
+  `subs::controller_builder()`.
+
+The tick derives the local `minute`/`weekday`/`date` and the zone's
+`schedule_offset` (seconds local minus UTC) from the house zone, so a daily
+`09:00` is 09:00 at the house, not 09:00 UTC. It returns
+`{ ok, now, zone, fired, skipped, errors }`: `fired` holds each item it
+attempted (`ok` says whether it ran), `skipped` holds each item it did not
+attempt (`no_schedule`, `not_due`, `bad_schedule`, `missing_slot:<names>`,
+`claim_failed`), and `errors` names the items that need attention. `ok` is
+false when `errors` is non-empty.
+
+An item's occurrence is claimed by writing `now` into the synced
+`__president/jawncode_last_run` setting (JSON name -> epoch ms) before it
+executes. A second tick on the same machine reads the claim and skips it. Two
+machines can still race: a peer's write arrives only after the settings sync,
+so both may fire the same occurrence; a definition's steps should be
+idempotent. A claim is released when nothing ran (a fingerprint or surface
+refusal, a missing slot, or the first step failing), so a corrected item can
+run on the next tick. Once any step has completed, the claim is kept: a partial
+list is not applied twice.
+
+Missed occurrences are not replayed. The VM's current occurrence is today's
+time (or the latest interval boundary); after a machine has been off since
+yesterday, today's item fires once and yesterday's is gone. An item whose
+compiled record has a malformed schedule is skipped and reported, never fired.
+
+The executor is the definition executor: `Manager::guide_verb_execute($c, {
+action => $name }, { resume => 1 })`. `resume` is what makes an approved write
+list run without a second confirmation; the per-step gates and the
+`compute`/`run-command` fingerprint rule still apply, and a failed step stops
+the list.
+
+### The script
+
+`perl scripts/jawncode_tick.pl [--now EPOCH_MS|YYYY-MM-DDTHH:MM:SSZ] [--json]`
+runs one tick. It loads the house app (`perl/Manager.pl`), calls the tick, and
+exits 0 when `ok` is true and 1 otherwise (2 is a usage error). `--json` prints
+the structure. It is a one-shot: no timer or background loop is started, and
+none is installed by this change. A cron or systemd timer (or a future
+supervisor) is the caller still to be wired. The script supplies no `place` or
+`app_state`, so a place- or setting-gated item waits for a caller that has that
+context.
 
 ## Macros
 
@@ -429,7 +488,7 @@ only on the surfaces it declares.
 | Voice/Guide emits a program; the executor runs the steps in order, holds writes once, stops at the first failure | **landed** (`t/629`) |
 | Generate one registry (`@gb::app_actions`) from jawncode, keeping `t/587`/`t/628` as the pin | **landed**: generator + fixture pin (`scripts/jawncode_emit_registry.pl`, `t/fixtures/jawncode-app-actions.json`, `t/630`) |
 | Runtime reads the registry from jawncode (the flip), keeping the emitted forms identical | **landed**: generated module + loader (`perl/gb/app_actions_generated.pl`, `perl/gb/14_app_actions_registry.pl`), equivalence and count pinned by `t/631`; the hand-written rows remain the fallback and the emitter's source |
-| Closed term VM for conditions and schedules (automation and control-surface bindings) | **landed**: `when`/`every` compile to declarative IR, the pure VM is `lib/JawnOS/Domain/JawncodeVm.pm`, pinned by `t/634`; not yet wired to a clock or a scheduler |
+| Closed term VM for conditions and schedules (automation and control-surface bindings) | **landed**: `when`/`every` compile to declarative IR, the pure VM is `lib/JawnOS/Domain/JawncodeVm.pm`, pinned by `t/634`; the scheduler entry point (`jawncode_vm_tick`, local clock, `last_run` claim, `scripts/jawncode_tick.pl`) is `lib/JawnOS/Domain/JawncodeTick.pm`, pinned by `t/636`; no daemon or timer is installed yet |
 | `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | **partly landed**: `request_tool` takes a jawncode `source` and the compiler chooses `definition` vs `patch` (`t/633`); macro instantiation is still planned |
 | A merged definition executes by name: slots bind, terms map to actions, gates/confirmation/stop are the program's, fingerprint gates compute/run-command | **landed** (`t/633`) |
 | `compute` is real: a closed expression evaluator behind the fingerprint gate, listed only on its declared surfaces | **landed** (`t/635`) |
@@ -474,5 +533,11 @@ only on the surfaces it declares.
   identifier/call and type refusals, the input cap, the fingerprint gate around
   a compute definition, and surface-filtered definition listing (a guide-only
   definition is not offered to the voice; a peer definition needs `:peer`).
+- `t/636-jawncode-tick.t` — the scheduler tick on a fixed house clock: a daily
+  09:00 is local (not UTC), a due item fires once and the claim skips the next
+  tick, a not-due item is skipped, a write runs with `resume`, a compute item
+  needs the fingerprint, a failed step stops the list, a required slot with no
+  argument is reported, a malformed schedule is never fired, and a program's
+  schedule is read from the program record.
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.

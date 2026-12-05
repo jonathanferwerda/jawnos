@@ -4,7 +4,8 @@ package subs;
 # here is pure: it reads a compiled IR and a caller-supplied context, never a
 # clock, the database, a setting or the source, and never eval's. Time is
 # milliseconds since the Unix epoch; calendar arithmetic is UTC. A caller that
-# wants the house's zone passes `minute`, `weekday` and `date` for conditions.
+# wants the house's zone passes `minute`, `weekday` and `date` for conditions,
+# and `schedule_offset` (seconds local minus UTC) for a daily/weekday `at`.
 #
 # The compiler (CapabilityLang.pm) refuses an unknown or malformed condition or
 # schedule before it can reach this file, so the VM only ever sees the closed
@@ -110,16 +111,20 @@ sub jawncode_vm_condition_ok {
 }
 
 # The next instant strictly after $now (epoch ms), or undef for a completed
-# one-off. An interval is anchored at the Unix epoch, so it is stateless.
+# one-off. An interval is anchored at the Unix epoch, so it is stateless. A
+# context `schedule_offset` (seconds local minus UTC) makes a daily/weekday `at`
+# a local wall time; without it the arithmetic stays UTC.
 sub jawncode_vm_schedule_next {
-	my ($schedule, $now) = @_;
+	my ($schedule, $now, $context) = @_;
 	$now = &_vm_num($now);
 	return undef unless defined $now && ref $schedule eq 'HASH';
+	my $off = ref $context eq 'HASH' ? &_vm_num($context->{schedule_offset}) : undef;
+	$off = 0 unless defined $off;
 	my $kind = $schedule->{kind} // '';
 	if ($kind eq 'daily' || $kind eq 'weekday') {
 		my $at = &_vm_num($schedule->{at});
 		return undef unless defined $at && $at >= 0 && $at < 1440;
-		my $today = int(int($now / 1000) / 86400);
+		my $today = int((int($now / 1000) + $off) / 86400);
 		my $span = $kind eq 'weekday' ? 7 : 1;
 		for my $i (0 .. $span) {
 			my $day = $today + $i;
@@ -127,7 +132,7 @@ sub jawncode_vm_schedule_next {
 				my $wd = (gmtime($day * 86400))[6];
 				next if $wd == 0 || $wd == 6;
 			}
-			my $cand = ($day * 86400 + $at * 60) * 1000;
+			my $cand = ($day * 86400 + $at * 60 - $off) * 1000;
 			return $cand if $cand > $now;
 		}
 		return undef;
@@ -148,18 +153,20 @@ sub jawncode_vm_schedule_next {
 # schedule has no occurrence on a weekend, so it is not due then; the next one is
 # Monday. An interval's latest boundary and a one-off's instant are absolute.
 sub _vm_latest {
-	my ($schedule, $now) = @_;
+	my ($schedule, $now, $context) = @_;
 	return undef unless ref $schedule eq 'HASH';
+	my $off = ref $context eq 'HASH' ? &_vm_num($context->{schedule_offset}) : undef;
+	$off = 0 unless defined $off;
 	my $kind = $schedule->{kind} // '';
 	if ($kind eq 'daily' || $kind eq 'weekday') {
 		my $at = &_vm_num($schedule->{at});
 		return undef unless defined $at && $at >= 0 && $at < 1440;
-		my $today = int(int($now / 1000) / 86400);
+		my $today = int((int($now / 1000) + $off) / 86400);
 		if ($kind eq 'weekday') {
 			my $wd = (gmtime($today * 86400))[6];
 			return undef if $wd == 0 || $wd == 6;
 		}
-		my $cand = ($today * 86400 + $at * 60) * 1000;
+		my $cand = ($today * 86400 + $at * 60 - $off) * 1000;
 		return $cand <= $now ? $cand : undef;
 	}
 	if ($kind eq 'interval') {
@@ -187,7 +194,7 @@ sub jawncode_vm_due {
 	return 0 unless &jawncode_vm_condition_ok($ir->{when}, $context);
 	my $now = &_vm_num($context->{now});
 	return 0 unless defined $now;
-	my $latest = &_vm_latest($ir->{schedule}, $now);
+	my $latest = &_vm_latest($ir->{schedule}, $now, $context);
 	return 0 unless defined $latest;
 	my $last = &_vm_num($context->{last_run});
 	return 0 if defined $last && $last >= $latest;
@@ -217,7 +224,7 @@ sub jawncode_vm_plan {
 		my $name = $ir->{name} // '';
 		next unless length $name;
 		next unless &jawncode_vm_due($ir, $context);
-		my $latest = &_vm_latest($ir->{schedule}, &_vm_num($context->{now}));
+		my $latest = &_vm_latest($ir->{schedule}, &_vm_num($context->{now}), $context);
 		my $conds = ref $ir->{when} eq 'HASH' && ref $ir->{when}{all} eq 'ARRAY'
 			? scalar @{ $ir->{when}{all} } : 0;
 		push @rows, {
