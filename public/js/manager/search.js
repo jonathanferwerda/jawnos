@@ -176,6 +176,7 @@
 		if (records.named && records.named.length) { return true; }
 		if (records.files && records.files.length) { return true; }
 		if (records.measures && records.measures.length) { return true; }
+		if (records.private_locked) { return true; }
 		return !!(records.first || records.last || records.next);
 	}
 
@@ -212,6 +213,19 @@
 					.text(hit.when + ' (' + (hit.app || '') + ')'));
 			}
 		});
+		// Private records are the same lock the media apps use: a print on the
+		// paired phone opens them for a few minutes. Outside a private place a
+		// print cannot help, so the window says where they can be read instead.
+		if (records.private_locked) {
+			if (records.private_reachable) {
+				section.append($('<button type="button" class="search_app_unlock"></button>')
+					.text(T('Unlock private records')));
+			}
+			else {
+				section.append($('<div class="search_app_private_note"></div>')
+					.text(T('Private records are only shown in a private place.')));
+			}
+		}
 		return section;
 	}
 
@@ -637,6 +651,12 @@
 		});
 	};
 
+	// The private grant opens and closes on the server; the universal padlock
+	// code calls this so an open Search redraws with (or without) the private rows.
+	window.jawnosSearchRefresh = function () {
+		if ($('#search_app').length) { run(false); }
+	};
+
 	$(document).on('click', '#search_app_tabs .search_app_tab', function () {
 		var tab = $(this).attr('data-tab') || 'all';
 		saveTab(tab);
@@ -763,6 +783,18 @@
 		e.preventDefault();
 		e.stopPropagation();
 		openReader($(this).attr('data-url') || '');
+	});
+
+	// Unlock private asks the paired phone for a print, the same door Gallery,
+	// Music and Folders use; the grant is device-wide, so the window re-runs
+	// when jawnosPrivateRefresh fires.
+	$(document).on('click', '.search_app_unlock', function (e) {
+		e.preventDefault();
+		if (typeof padlockAskPhone === 'function') {
+			var button = $(this);
+			padlockAskPhone('private', (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '');
+			button.text(T('Waiting for the phone...')).prop('disabled', true);
+		}
 	});
 
 	$(document).on('click', '#search_app_reader_back', function (e) {

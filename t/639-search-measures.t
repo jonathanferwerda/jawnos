@@ -18,7 +18,7 @@ my $idx  = read_file("$root/lib/JawnOS/Manager/Index.pm");
 my $decl = read_file("$root/lib/JawnOS/Manager/Declarations.pm");
 
 # --- the helper -------------------------------------------------------------
-like($part, qr/sub search_measure_matches\(\$q\)/, 'Part01 defines search_measure_matches');
+like($part, qr/sub search_measure_matches\(\$q, \$device = undef\)/, 'Part01 defines search_measure_matches');
 like($part, qr/from appointments/, 'it reads the appointments rows');
 like($part, qr/measures is not null/, 'it reads the measures column');
 like($part, qr/order by cast\(timestamp as integer\) desc/, 'newest readings come first');
@@ -33,7 +33,8 @@ like($part, qr/ts\s+=>\s+0 \+ \$ts/, 'and the numeric time');
 like($part, qr/app\s+=>\s+\$row->\{'app'\}/, 'and the app it belongs to');
 
 # --- help_search carries them ----------------------------------------------
-like($help, qr/measures => &search_measure_matches\(\$q\)/, 'help_search returns the measure matches');
+like($help, qr/search_measure_matches\(\$q, \$device\)/, 'the measure search is told the screen');
+like($help, qr/measures => \$measure_matches/, 'help_search returns the measure matches');
 like($help, qr/apps => \\\@apps, files => \\\@all, named => \\\@named, measures =>/, 'the existing keys are kept');
 
 # --- the AI grounding -------------------------------------------------------

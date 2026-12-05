@@ -1,0 +1,50 @@
+# tests-for: lib/JawnOS/Manager/Part01.pm public/js/manager/search.js public/js/universal/03_unlock_requests_media_locks.js templates/apps/search.html.ep perl/help/topics_features.pl
+# covers: a search does not name rows filed under a hidden or private app; it
+#         counts the private ones and offers the same fingerprint Unlock the
+#         media apps use, then redraws when the grant opens or closes.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use RepoSource;
+
+my $root = repo_root();
+my $part = read_file("$root/lib/JawnOS/Manager/Part01.pm");
+my $js   = read_file("$root/public/js/manager/search.js");
+my $uni  = read_file("$root/public/js/universal/03_unlock_requests_media_locks.js");
+my $tpl  = read_file("$root/templates/apps/search.html.ep");
+my $help = read_file("$root/perl/help/topics_features.pl");
+
+# --- the content tables carry their app -------------------------------------
+like($part, qr/%help_search_table_app/, 'the content tables name their app column');
+like($part, qr/notes\s+=> 'app'/, 'notes is filtered by its app');
+like($part, qr/mailbox\s+=> 'app'/, 'so is mail');
+like($part, qr/help_app_visible\(\$row->\{'app'\}, \$device\)/, 'a measure under a hidden app is skipped');
+like($part, qr/help_app_visible\(\$a, \$device\)/, 'a content row under a hidden app is skipped');
+
+# --- private rows are counted, not named ------------------------------------
+like($part, qr/private_locked/, 'the private rows are counted');
+like($part, qr/private_reachable/, 'and the window is told whether a print can help');
+like($part, qr/app_private_now/, 'the count is private only, not every hidden row');
+like($part, qr/private_locked => \$private_locked/, 'the counts ride with the result');
+like($part, qr/sub search_measure_matches\(\$q, \$device = undef\)/, 'measures are filtered by screen too');
+
+# --- the window offers the media lock ---------------------------------------
+like($js, qr/search_app_unlock/, 'the records section offers Unlock');
+like($js, qr/padlockAskPhone\('private'/, 'which asks for the private fingerprint');
+like($js, qr/window\.jawnosSearchRefresh/, 'the window can re-run when the grant changes');
+like($js, qr/records\.private_locked/, 'it reads the locked count');
+like($js, qr/Private records are only shown in a private place/, 'and explains when a print cannot help');
+like($uni, qr/jawnosSearchRefresh/, 'the padlock refresh redraws Search');
+like($tpl, qr/\.search_app_unlock \{/, 'the unlock style is in the template');
+like($tpl, qr/\.search_app_private_note/, 'and the private-place note style');
+
+# --- the help topic says it ------------------------------------------------
+like($help, qr/records section offers Unlock/, 'the help topic names the Unlock');
+like($help, qr/fingerprint reveals it/, 'and the fingerprint reveal');
+
+done_testing();

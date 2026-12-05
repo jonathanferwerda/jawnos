@@ -448,6 +448,18 @@ sub help_search_summary {
 # or notes), the files they carry, the first, newest past-or-present and next such
 # moments, and any named thing in the content tables. This is the read behind the
 # guide's find action and the time machine's own fallback.
+# The content tables that name an owning app. A row filed under an app the
+# person cannot see is not named by the find; the magazine has no app column,
+# so its titles stay whole-house.
+my %help_search_table_app = (
+	notes           => 'app',
+	mailbox         => 'app',
+	model           => 'app',
+	option          => 'app',
+	subcategory     => 'app',
+	option_category => 'app',
+);
+
 sub help_search($q, $device = undef) {
 	$q = '' unless defined $q;
 	my $like = '%' . join('%', split /\s+/, $q) . '%';
@@ -455,14 +467,25 @@ sub help_search($q, $device = undef) {
 	my (%apps, %files, %named, $first, $last, $next);
 	my $visible_count = 0;
 	my $fpat = join('.*', map { quotemeta } split /\s+/, lc $q);
+	# A private app's rows are hidden until this screen's fingerprint grant is
+	# live. The count lets the window offer the same Unlock the media apps do;
+	# private_reachable says whether a print could help here at all.
+	my $private_reachable = &subs::private_reachable_now() ? 1 : 0;
+	my $private_open = $private_reachable && &subs::private_revealed($device) ? 1 : 0;
+	my $private_locked = 0;
 	if (length $q) {
 		my $rows = &subs::db_query('select app, uuid, file, notes, timestamp, project, club, account, vendor from appointments where (app like ? or file like ? or notes like ?) limit 80', $like, $like, $like)->hashes;
-		my $private_open = &subs::private_reachable_now() && &subs::private_revealed($device);
 		foreach my $r ( @{$rows} ) {
-			next unless help_app_visible($r->{'app'}, $device);
+			unless (help_app_visible($r->{'app'}, $device)) {
+				$private_locked++ if !$private_open && $r->{'app'} && eval { &subs::app_private_now($r->{'app'}) };
+				next;
+			}
 			# A record filed under a private construct is not named by the Guide
 			# outside a private place, or without this screen's fingerprint grant.
-			next if &subs::appointment_private_now($r) && !$private_open;
+			if (&subs::appointment_private_now($r) && !$private_open) {
+				$private_locked++;
+				next;
+			}
 			$visible_count++;
 			$apps{ $r->{'app'} }++ if $r->{'app'};
 			my $fl = eval { decode_json $r->{'file'} } || [];
@@ -486,10 +509,26 @@ sub help_search($q, $device = undef) {
 		}
 		foreach my $table ( sort keys %help_search_tables ) {
 			my @cols = @{ $help_search_tables{$table} };
+			my $appcol = $help_search_table_app{$table} || '';
+			my @select = @cols;
+			push @select, $appcol if length $appcol && !grep { $_ eq $appcol } @cols;
 			my $where = join(' or ', map { "$_ like ?" } @cols);
-			my $rs = eval { &subs::db_query("select " . join(', ', @cols) . " from $table where $where limit 20", (map { $like } @cols)) };
+			my $rs = eval { &subs::db_query("select " . join(', ', @select) . " from $table where $where limit 20", (map { $like } @cols)) };
 			next unless $rs;
 			foreach my $r ( @{ $rs->hashes } ) {
+				if (length $appcol) {
+					my @row_apps = grep { length } split /\s*[,;]\s*/, ($r->{$appcol} // '');
+					if (@row_apps) {
+						my $shown = 0;
+						foreach my $a ( @row_apps ) {
+							if (help_app_visible($a, $device)) { $shown = 1; last; }
+						}
+						unless ($shown) {
+							$private_locked++ if !$private_open && grep { eval { &subs::app_private_now($_) } } @row_apps;
+							next;
+						}
+					}
+				}
 				foreach my $col ( @cols ) {
 					next unless defined $r->{$col} && $r->{$col} =~ /\S/ && $r->{$col} !~ /^\d+$/;
 					$named{ $r->{$col} } = 1;
@@ -502,7 +541,9 @@ sub help_search($q, $device = undef) {
 	@all = @all[0 .. 7] if @all > 8;
 	my @named = sort keys %named;
 	@named = @named[0 .. 15] if @named > 16;
-	return { query => $q, count => $visible_count, apps => \@apps, files => \@all, named => \@named, measures => &search_measure_matches($q), first => $first, last => $last, next => $next };
+	my ($measure_matches, $measure_locked) = &search_measure_matches($q, $device);
+	$private_locked += $measure_locked || 0;
+	return { query => $q, count => $visible_count, apps => \@apps, files => \@all, named => \@named, measures => $measure_matches, first => $first, last => $last, next => $next, private_locked => $private_locked, private_reachable => $private_reachable };
 }
 
 # The measured readings a person logged. app_measures names each reading's
@@ -511,9 +552,9 @@ sub help_search($q, $device = undef) {
 # a weigh-in means the recent one, not a decade of history, and the result is
 # bounded; each match is the shape the screen draws and the AI grounds on:
 #   { key, label, value, unit, when, ts, app }
-sub search_measure_matches($q) {
+sub search_measure_matches($q, $device = undef) {
 	$q = &subs::unformat_name($q || '');
-	return [] unless length $q >= 2;
+	return ([], 0) unless length $q >= 2;
 	my $needle = lc $q;
 	# unformat_name gave spaces as underscores; the labels and values a person
 	# reads are spaced, so match on the spaced form too.
@@ -528,8 +569,15 @@ sub search_measure_matches($q) {
 	my $rows = eval {
 		&subs::db_query("select app, timestamp, measures from appointments where measures is not null and measures != '' and (measures like ? or measures like ?) order by cast(timestamp as integer) desc limit 400", $like_key, $like_space)->hashes;
 	} || [];
+	my $private_reachable = eval { &subs::private_reachable_now() } || 0;
+	my $private_open = ($private_reachable && eval { &subs::private_revealed($device) }) ? 1 : 0;
+	my $private_locked = 0;
 	my (%seen, @out);
 	ROW: foreach my $row ( @{$rows} ) {
+		unless (help_app_visible($row->{'app'}, $device)) {
+			$private_locked++ if !$private_open && $row->{'app'} && eval { &subs::app_private_now($row->{'app'}) };
+			next ROW;
+		}
 		my $list = eval { decode_json($row->{'measures'}) } || [];
 		next unless ref $list eq 'ARRAY';
 		foreach my $entry ( @{$list} ) {
@@ -562,7 +610,7 @@ sub search_measure_matches($q) {
 			}
 		}
 	}
-	return \@out;
+	return (\@out, $private_locked);
 }
 
 
