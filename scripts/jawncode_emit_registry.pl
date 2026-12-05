@@ -24,6 +24,7 @@ no warnings 'once';
 use utf8;
 
 use Cwd qw(abs_path);
+use B ();
 use FindBin ();
 use Getopt::Long qw(GetOptions);
 use JSON::PP ();
@@ -33,11 +34,20 @@ use lib "$FindBin::Bin/../lib";
 my $ROOT = abs_path("$FindBin::Bin/..");
 my $FIXTURE = "$ROOT/t/fixtures/jawncode-app-actions.json";
 my $MODULE = "$ROOT/perl/gb/app_actions_generated.pl";
+my $TOOLS_SOURCE = "$ROOT/perl/gb/guide_tools.jawncode";
+my $TOOLS_MODULE = "$ROOT/perl/gb/guide_tools_generated.pl";
+my $POLICY_SOURCE = "$ROOT/perl/gb/capability_policy.jawncode";
+my $POLICY_MODULE = "$ROOT/perl/gb/capability_policy_generated.pl";
 
 my %opt;
 GetOptions(
 	\%opt,
-	'out=s', 'check', 'fixture=s', 'module-out:s', 'module-check', 'module=s', 'help|h',
+	'out=s', 'check', 'fixture=s', 'module-out:s', 'module-check', 'module=s',
+	'tools-out:s', 'tools-check', 'tools=s',
+	'tools-module-out:s', 'tools-module-check', 'tools-module=s',
+	'policy-out:s', 'policy-check', 'policy=s',
+	'policy-module-out:s', 'policy-module-check', 'policy-module=s',
+	'help|h',
 ) or usage(2);
 usage(0) if $opt{help};
 usage(2) if @ARGV;
@@ -45,6 +55,14 @@ usage(2) if $opt{check} && defined $opt{out};
 usage(2) if $opt{fixture} && !$opt{check};
 usage(2) if $opt{module} && !$opt{'module-check'};
 usage(2) if defined $opt{'module-out'} && $opt{'module-check'};
+usage(2) if $opt{'tools-check'} && defined $opt{'tools-out'};
+usage(2) if $opt{tools} && !$opt{'tools-check'};
+usage(2) if $opt{'tools-module'} && !$opt{'tools-module-check'};
+usage(2) if defined $opt{'tools-module-out'} && $opt{'tools-module-check'};
+usage(2) if $opt{'policy-check'} && defined $opt{'policy-out'};
+usage(2) if $opt{policy} && !$opt{'policy-check'};
+usage(2) if $opt{'policy-module'} && !$opt{'policy-module-check'};
+usage(2) if defined $opt{'policy-module-out'} && $opt{'policy-module-check'};
 
 chdir $ROOT or die "jawncode_emit_registry: cannot enter $ROOT: $!\n";
 
@@ -139,6 +157,84 @@ if (!$compiled->{ok}) {
 	exit 1;
 }
 
+# ---- guide tools -----------------------------------------------------------
+# One define-capability form per @gb::guide_tools row, in declaration order,
+# carrying the real voice group. The rows themselves are the emitter's source;
+# the runtime array is loaded from the data module built below.
+my @tool_rows = grep { ref $_ eq 'HASH' } @gb::guide_tools_fallback;
+my (@tool_records, $tools_source_all);
+my %seen_tool;
+foreach my $tool (@tool_rows) {
+	my $name = $tool->{name} // '';
+	if (!length $name) {
+		print STDERR "jawncode_emit_registry: guide tool without a name\n";
+		exit 1;
+	}
+	if ($seen_tool{$name}++) {
+		print STDERR "jawncode_emit_registry: duplicate guide tool $name\n";
+		exit 1;
+	}
+	my $source = subs::capability_lang_emit_guide_tool(
+		$tool, group => subs::voice_verb_group($name),
+	);
+	if (!length $source) {
+		print STDERR "jawncode_emit_registry: guide tool $name emitted nothing\n";
+		exit 1;
+	}
+	push @tool_records, { name => $name, source => $source };
+	$tools_source_all .= $source;
+}
+if (!@tool_records) {
+	print STDERR "jawncode_emit_registry: the guide-tool registry is empty\n";
+	exit 1;
+}
+my $tools_compiled = subs::capability_lang_compile($tools_source_all);
+if (!$tools_compiled->{ok}) {
+	print STDERR "jawncode_emit_registry: emitted guide tools do not compile:\n";
+	print STDERR "  - $_\n" for @{ $tools_compiled->{errors} || [] };
+	exit 1;
+}
+
+# ---- capability policy -----------------------------------------------------
+# The five cross-cutting rows, in @CAPABILITY_POLICY_ORDER, emitted as atomic
+# route/function capabilities. The runtime rows come from the data module built
+# below; %CAPABILITY_POLICY stays the hand-written fallback and the source here.
+my (@policy_records, $policy_source_all);
+my %seen_policy;
+foreach my $key (@help::CAPABILITY_POLICY_ORDER) {
+	my $row = $help::CAPABILITY_POLICY{$key};
+	if (ref $row ne 'HASH') {
+		print STDERR "jawncode_emit_registry: policy row $key is missing\n";
+		exit 1;
+	}
+	my $name = $row->{name} // $row->{function} // '';
+	if (!length $name) {
+		print STDERR "jawncode_emit_registry: policy row $key has no name\n";
+		exit 1;
+	}
+	if ($seen_policy{$name}++) {
+		print STDERR "jawncode_emit_registry: duplicate policy capability $name\n";
+		exit 1;
+	}
+	my $source = subs::capability_lang_emit_policy($row);
+	if (!length $source) {
+		print STDERR "jawncode_emit_registry: policy row $key emitted nothing\n";
+		exit 1;
+	}
+	push @policy_records, { name => $name, source => $source };
+	$policy_source_all .= $source;
+}
+if (!@policy_records) {
+	print STDERR "jawncode_emit_registry: the capability policy is empty\n";
+	exit 1;
+}
+my $policy_compiled = subs::capability_lang_compile($policy_source_all);
+if (!$policy_compiled->{ok}) {
+	print STDERR "jawncode_emit_registry: emitted policy rows do not compile:\n";
+	print STDERR "  - $_\n" for @{ $policy_compiled->{errors} || [] };
+	exit 1;
+}
+
 # Stable order: by capability name (unique), then app/do as a tie-break.
 @records = sort { $a->{name} cmp $b->{name} || $a->{app} cmp $b->{app} || $a->{do} cmp $b->{do} } @records;
 
@@ -207,6 +303,51 @@ if (defined $opt{'module-out'} && !$opt{'module-check'}) {
 		or die "jawncode_emit_registry: cannot close $module: $!\n";
 }
 
+# ---- guide-tool source and data module -------------------------------------
+my $tools_source_document = _tools_source_document($tools_source_all);
+my $tools_module_document = _guide_tools_module_document(\@tool_rows);
+
+if ($opt{'tools-check'}) {
+	my $path = (defined $opt{tools} && length $opt{tools}) ? $opt{tools} : $TOOLS_SOURCE;
+	push @failures, 1 if _compare_file($path, $tools_source_document, 'guide-tool source');
+}
+if ($opt{'tools-module-check'}) {
+	my $path = (defined $opt{'tools-module'} && length $opt{'tools-module'})
+		? $opt{'tools-module'} : $TOOLS_MODULE;
+	push @failures, 1 if _compare_file($path, $tools_module_document, 'guide-tool module');
+}
+if (defined $opt{'tools-out'} && !$opt{'tools-check'}) {
+	my $path = length $opt{'tools-out'} ? $opt{'tools-out'} : $TOOLS_SOURCE;
+	_write_file($path, $tools_source_document, 'guide-tool source');
+}
+if (defined $opt{'tools-module-out'} && !$opt{'tools-module-check'}) {
+	my $path = length $opt{'tools-module-out'} ? $opt{'tools-module-out'} : $TOOLS_MODULE;
+	_write_file($path, $tools_module_document, 'guide-tool module');
+}
+
+# ---- policy source and data module -----------------------------------------
+my $policy_source_document = _policy_source_document($policy_source_all);
+my @policy_order_rows = map { $help::CAPABILITY_POLICY{$_} } @help::CAPABILITY_POLICY_ORDER;
+my $policy_module_document = _policy_module_document(\@policy_order_rows);
+
+if ($opt{'policy-check'}) {
+	my $path = (defined $opt{policy} && length $opt{policy}) ? $opt{policy} : $POLICY_SOURCE;
+	push @failures, 1 if _compare_file($path, $policy_source_document, 'policy source');
+}
+if ($opt{'policy-module-check'}) {
+	my $path = (defined $opt{'policy-module'} && length $opt{'policy-module'})
+		? $opt{'policy-module'} : $POLICY_MODULE;
+	push @failures, 1 if _compare_file($path, $policy_module_document, 'policy module');
+}
+if (defined $opt{'policy-out'} && !$opt{'policy-check'}) {
+	my $path = length $opt{'policy-out'} ? $opt{'policy-out'} : $POLICY_SOURCE;
+	_write_file($path, $policy_source_document, 'policy source');
+}
+if (defined $opt{'policy-module-out'} && !$opt{'policy-module-check'}) {
+	my $path = length $opt{'policy-module-out'} ? $opt{'policy-module-out'} : $POLICY_MODULE;
+	_write_file($path, $policy_module_document, 'policy module');
+}
+
 if (defined $opt{out} && length $opt{out}) {
 	open(my $fh, '>:raw', $opt{out})
 		or die "jawncode_emit_registry: cannot write $opt{out}: $!\n";
@@ -215,7 +356,11 @@ if (defined $opt{out} && length $opt{out}) {
 	close $fh
 		or die "jawncode_emit_registry: cannot close $opt{out}: $!\n";
 }
-elsif (!$opt{check} && !$opt{'module-check'} && !defined $opt{'module-out'}) {
+elsif (!$opt{check} && !$opt{'module-check'} && !defined $opt{'module-out'}
+	&& !$opt{'tools-check'} && !defined $opt{'tools-out'}
+	&& !$opt{'tools-module-check'} && !defined $opt{'tools-module-out'}
+	&& !$opt{'policy-check'} && !defined $opt{'policy-out'}
+	&& !$opt{'policy-module-check'} && !defined $opt{'policy-module-out'}) {
 	binmode STDOUT, ':raw';
 	print $document;
 }
@@ -297,6 +442,175 @@ HEAD
 	return $out;
 }
 
+# A general Perl literal for the nested structures the newer modules carry: a
+# guide tool's args hold lists and hashes, a policy row holds a params map and an
+# answers list. A scalar keeps its own type (a number literal stays a number, a
+# string that merely looks numeric stays a string); everything else is quoted.
+sub _perl_value {
+	my ($value, $indent) = @_;
+	$indent = '' unless defined $indent;
+	return 'undef' unless defined $value;
+	if (ref $value eq 'HASH') {
+		my @keys = sort keys %{$value};
+		return '{}' unless @keys;
+		my $pad = $indent . "\t";
+		my $out = "{\n";
+		foreach my $key (@keys) {
+			$out .= $pad . _perl_quote($key) . ' => '
+				. _perl_value($value->{$key}, $pad) . ",\n";
+		}
+		$out .= $indent . '}';
+		return $out;
+	}
+	if (ref $value eq 'ARRAY') {
+		return '[]' unless @{$value};
+		my $pad = $indent . "\t";
+		my $out = "[\n";
+		foreach my $item (@{$value}) {
+			$out .= $pad . _perl_value($item, $pad) . ",\n";
+		}
+		$out .= $indent . ']';
+		return $out;
+	}
+	return "$value" if _scalar_is_number($value);
+	return _perl_quote($value);
+}
+
+# Whether a scalar is stored as a number (IV/NV) rather than a string (PV). A
+# string literal such as '180' is POK only, so it is quoted back as a string.
+sub _scalar_is_number {
+	my ($value) = @_;
+	return 0 if !defined $value || ref $value;
+	my $flags = B::svref_2object(\$value)->FLAGS;
+	return ($flags & (B::SVf_IOK() | B::SVf_NOK())) ? 1 : 0;
+}
+
+# One guide-tool row: the fields the runtime reads. The voice group stays derived
+# from the name, so it is not stored.
+sub _guide_tool_module_row {
+	my ($tool) = @_;
+	my $out = "\t{\n";
+	foreach my $field (qw(name desc example)) {
+		$out .= "\t\t$field => " . _perl_quote($tool->{$field}) . ",\n";
+	}
+	$out .= "\t\targs => " . _perl_value($tool->{'args'} || {}, "\t\t") . ",\n";
+	$out .= "\t\tplanned => 1,\n" if $tool->{'planned'};
+	$out .= "\t},\n";
+	return $out;
+}
+
+# The guide-tool data module, in the fallback's own order so @guide_tools keeps
+# the same count and order.
+sub _guide_tools_module_document {
+	my ($rows) = @_;
+	my $out = <<'HEAD';
+package gb;
+use strict;
+use warnings;
+no warnings 'once';
+
+# GENERATED FILE - do not edit by hand. Written by
+# scripts/jawncode_emit_registry.pl from @gb::guide_tools_fallback. Data only:
+# name, desc, example and args (and planned when a resolver is still missing).
+# The voice group stays derived from the name. Loaded by perl/gb/03 at boot.
+# Regenerate and verify with:
+#   perl scripts/jawncode_emit_registry.pl --tools-module-out perl/gb/guide_tools_generated.pl
+#   perl scripts/jawncode_emit_registry.pl --tools-module-check
+our @guide_tools_generated = (
+HEAD
+	$out .= _guide_tool_module_row($_) for @{$rows};
+	$out .= ");\n\n1;\n";
+	return $out;
+}
+
+# One policy row, all fields kept (the emitted source carries the contract facts,
+# not the parameter prose).
+sub _policy_module_row {
+	my ($row) = @_;
+	my $out = "\t{\n";
+	foreach my $key (sort keys %{$row}) {
+		$out .= "\t\t" . _perl_quote($key) . ' => '
+			. _perl_value($row->{$key}, "\t\t") . ",\n";
+	}
+	$out .= "\t},\n";
+	return $out;
+}
+
+# The policy data module, in @CAPABILITY_POLICY_ORDER.
+sub _policy_module_document {
+	my ($rows) = @_;
+	my $out = <<'HEAD';
+package help;
+use strict;
+use warnings;
+no warnings 'once';
+
+# GENERATED FILE - do not edit by hand. Written by
+# scripts/jawncode_emit_registry.pl from %help::CAPABILITY_POLICY. Data only:
+# the cross-cutting policy rows, in @CAPABILITY_POLICY_ORDER, read by
+# help::capability_policy. Regenerate and verify with:
+#   perl scripts/jawncode_emit_registry.pl --policy-module-out perl/gb/capability_policy_generated.pl
+#   perl scripts/jawncode_emit_registry.pl --policy-module-check
+our @CAPABILITY_POLICY_GENERATED = (
+HEAD
+	$out .= _policy_module_row($_) for @{$rows};
+	$out .= ");\n\n1;\n";
+	return $out;
+}
+
+sub _tools_source_document {
+	my ($source) = @_;
+	my $header = <<'HEAD';
+; Guide tools as jawncode: one define-capability form per @gb::guide_tools row,
+; in declaration order, each with its real voice group.
+; GENERATED FILE - do not edit by hand. Written by scripts/jawncode_emit_registry.pl
+; from @gb::guide_tools_fallback; checked by --tools-check, loaded at boot from
+; perl/gb/guide_tools_generated.pl.
+
+HEAD
+	return $header . $source;
+}
+
+sub _policy_source_document {
+	my ($source) = @_;
+	my $header = <<'HEAD';
+; Capability policy as jawncode: the cross-cutting rows, in
+; @help::CAPABILITY_POLICY_ORDER, each an atomic route/function capability.
+; GENERATED FILE - do not edit by hand. Written by scripts/jawncode_emit_registry.pl
+; from %help::CAPABILITY_POLICY; checked by --policy-check, read at runtime from
+; perl/gb/capability_policy_generated.pl.
+
+HEAD
+	return $header . $source;
+}
+
+sub _compare_file {
+	my ($path, $want, $label) = @_;
+	if (!-f $path) {
+		print STDERR "jawncode_emit_registry: $label not found: $path\n";
+		return 1;
+	}
+	open(my $fh, '<:raw', $path)
+		or die "jawncode_emit_registry: cannot read $path: $!\n";
+	my $bytes = do { local $/; <$fh> };
+	close $fh;
+	return 0 if $bytes eq $want;
+	print STDERR "jawncode_emit_registry: drift from $path\n";
+	print STDERR _first_difference($want, $bytes);
+	return 1;
+}
+
+sub _write_file {
+	my ($path, $bytes, $label) = @_;
+	open(my $fh, '>:raw', $path)
+		or die "jawncode_emit_registry: cannot write $path: $!\n";
+	print {$fh} $bytes
+		or die "jawncode_emit_registry: cannot write $path: $!\n";
+	close $fh
+		or die "jawncode_emit_registry: cannot close $path: $!\n";
+	return 0;
+}
+
 sub _first_difference {
 	my ($want, $got) = @_;
 	my @want = split /\n/, $want, -1;
@@ -319,12 +633,28 @@ sub usage {
 	my $msg = <<'USAGE';
 usage: jawncode_emit_registry.pl [--out PATH | --check [--fixture PATH]]
                                 [--module-out [PATH] | --module-check [--module PATH]]
-  --out PATH      write the canonical JSON document (default stdout)
-  --check         compare the emitted document to the pinned fixture
-  --fixture PATH  compare against PATH instead of t/fixtures/jawncode-app-actions.json
-  --module-out    write the static data module (default perl/gb/app_actions_generated.pl)
-  --module-check  compare the emitted module to the checked-in one
-  --module PATH   compare against PATH instead of perl/gb/app_actions_generated.pl
+                                [--tools-out [PATH] | --tools-check [--tools PATH]]
+                                [--tools-module-out [PATH] | --tools-module-check [--tools-module PATH]]
+                                [--policy-out [PATH] | --policy-check [--policy PATH]]
+                                [--policy-module-out [PATH] | --policy-module-check [--policy-module PATH]]
+  --out PATH            write the canonical app-action JSON document (default stdout)
+  --check               compare the app-action document to the pinned fixture
+  --fixture PATH        compare against PATH instead of t/fixtures/jawncode-app-actions.json
+  --module-out          write the app-action data module (default perl/gb/app_actions_generated.pl)
+  --module-check        compare the app-action module to the checked-in one
+  --module PATH         compare against PATH instead of perl/gb/app_actions_generated.pl
+  --tools-out           write the guide-tool jawncode source (default perl/gb/guide_tools.jawncode)
+  --tools-check         compare the guide-tool source to the checked-in one
+  --tools PATH          compare against PATH instead of perl/gb/guide_tools.jawncode
+  --tools-module-out    write the guide-tool data module (default perl/gb/guide_tools_generated.pl)
+  --tools-module-check  compare the guide-tool module to the checked-in one
+  --tools-module PATH   compare against PATH instead of perl/gb/guide_tools_generated.pl
+  --policy-out          write the policy jawncode source (default perl/gb/capability_policy.jawncode)
+  --policy-check        compare the policy source to the checked-in one
+  --policy PATH         compare against PATH instead of perl/gb/capability_policy.jawncode
+  --policy-module-out   write the policy data module (default perl/gb/capability_policy_generated.pl)
+  --policy-module-check compare the policy module to the checked-in one
+  --policy-module PATH  compare against PATH instead of perl/gb/capability_policy_generated.pl
   -h, --help
 USAGE
 	print { $code ? *STDERR : *STDOUT } $msg;

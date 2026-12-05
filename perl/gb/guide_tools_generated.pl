@@ -1,0 +1,464 @@
+package gb;
+use strict;
+use warnings;
+no warnings 'once';
+
+# GENERATED FILE - do not edit by hand. Written by
+# scripts/jawncode_emit_registry.pl from @gb::guide_tools_fallback. Data only:
+# name, desc, example and args (and planned when a resolver is still missing).
+# The voice group stays derived from the name. Loaded by perl/gb/03 at boot.
+# Regenerate and verify with:
+#   perl scripts/jawncode_emit_registry.pl --tools-module-out perl/gb/guide_tools_generated.pl
+#   perl scripts/jawncode_emit_registry.pl --tools-module-check
+our @guide_tools_generated = (
+	{
+		name => 'find',
+		desc => 'search their records by name; returns matching apps and files, the named things in the other tables, and first, last and next (the dates of the oldest, newest and next such matches - use these to answer "when did I last/first ...")',
+		example => '{"action":"find","query":"a name"}',
+		args => {
+			'query' => 'a name',
+		},
+	},
+	{
+		name => 'lookup',
+		desc => 'read the person\'s own value for a field you are about to fill: searches the appointments log, notes and mail for the words and returns the matching rows\' own phone, email, note, subject and body text. Use it to take a value from this house (never a password or a credential), then fill the page with it',
+		example => '{"action":"lookup","query":"my address"}',
+		args => {
+			'query' => 'a name or word',
+		},
+	},
+	{
+		name => 'open_gallery',
+		desc => 'open the photo browser to one or more named things, each resolved to the app that holds it ("app":"x" scopes to one; "search":"x" filters by text)',
+		example => '{"action":"open_gallery","names":["a","b"]}',
+		args => {
+			'app' => 'x',
+			'names' => [
+				'a',
+				'b',
+			],
+			'search' => 'x',
+		},
+	},
+	{
+		name => 'open_app',
+		desc => 'open one app\'s window',
+		example => '{"action":"open_app","app":"gallery"}',
+		args => {
+			'app' => 'gallery',
+		},
+	},
+	{
+		name => 'close_app',
+		desc => 'close one app\'s window',
+		example => '{"action":"close_app","app":"camera"}',
+		args => {
+			'app' => 'camera',
+		},
+	},
+	{
+		name => 'say',
+		desc => 'answer in words, then stop',
+		example => '{"action":"say","text":"..."}',
+		args => {
+			'text' => '...',
+		},
+	},
+	{
+		name => 'ask',
+		desc => 'ask the person a question, then stop',
+		example => '{"action":"ask","text":"..."}',
+		args => {
+			'text' => '...',
+		},
+	},
+	{
+		name => 'done',
+		desc => 'you have finished; say briefly what you did',
+		example => '{"action":"done","text":"..."}',
+		args => {
+			'text' => '...',
+		},
+	},
+	{
+		name => 'program',
+		desc => 'run several actions from one request, in order. Set "steps" to the ordered list of action objects, each exactly as you would reply on its own (app, play_music, create, remind, say, ...). Use it when one sentence asks for more than one thing, in the person\'s order. A program with a write is proposed once for the whole list; after the person\'s yes every step runs in order and it stops at the first step that fails. Never nest a program inside a program.',
+		example => '{"action":"program","steps":[{"action":"play_music","query":"star trek voyager"},{"action":"say","text":"Enjoy."}]}',
+		args => {
+			'steps' => [
+				{
+					'action' => 'play_music',
+					'query' => '...',
+				},
+			],
+		},
+	},
+	{
+		name => 'play_music',
+		desc => 'search the music and video library for what the person named - a show, an artist, an album, a track - and play every match as a list of episodes or songs. A track already in the queue is jumped to; otherwise its album is queued so the next track follows. Set "shuffle" to 1 when they ask for a shuffle. Set "add" to 1 only when they say to add that track to the playlist or queue, which keeps the list already playing',
+		example => '{"action":"play_music","query":"friends"}',
+		args => {
+			'add' => 0,
+			'query' => 'artist, track, show or episode',
+			'shuffle' => 0,
+		},
+	},
+	{
+		name => 'remote',
+		desc => 'send a command to one of the person\'s other machines, named in their words ("the table", "the phone"); that machine\'s own guide reads it, so it runs there',
+		example => '{"action":"remote","machine":"the table","text":"play ..."}',
+		args => {
+			'machine' => 'the table',
+			'text' => 'play The Test Band Mess',
+		},
+	},
+	{
+		name => 'show_place',
+		desc => 'open the travel map and centre it on a place, deduced from the home plates of the things named for it (offline; no geocoder)',
+		example => '{"action":"show_place","place":"Demo City"}',
+		args => {
+			'place' => 'a place name',
+		},
+	},
+	{
+		name => 'where_when',
+		desc => 'say where the person was at a time, read from the recorded place fixes; give when as an absolute date (YYYY-MM-DD) or a timestamp, never a relative phrase',
+		example => '{"action":"where_when","when":"2025-09-18"}',
+		args => {
+			'when' => 'a date or time',
+		},
+	},
+	{
+		name => 'travel',
+		desc => 'answer a travel question from the recorded fixes, the home plates and the person\'s own rows. Set "mode" to where for where they were at "when" (a named moment such as "last tuesday at 3pm" or "yesterday afternoon"), drive for how far they drove in "when" (today, yesterday, this week, last week, this month), leave for when they last left the house, nearest for the nearest measured place, or distance for how far "place" is from home. Never guess a place or a distance',
+		example => '{"action":"travel","mode":"distance","place":"the White Pine Trail"}',
+		args => {
+			'mode' => 'where, drive, leave, nearest or distance',
+			'place' => 'the White Pine Trail',
+			'when' => 'last tuesday at 3pm',
+		},
+	},
+	{
+		name => 'measure',
+		desc => 'answer a measured question: "walk" sums the distance walked over the period (day, week, month, year); "weight" reads the person\'s latest weight and projects when the target (their set budget) is reached - add "when":"last" for the last weigh-in and its date, or "when":"trend" for the recent pace; "steps" sums the steps over the period, or with "when":"goal" reads the step budget against the count; "sleep" reads last night; "today" lists what was measured today; "reading" with "reading":"a measure name" reads that measure\'s latest value',
+		example => '{"action":"measure","measure":"weight","when":"last"}',
+		args => {
+			'measure' => 'walk, weight, steps, sleep, today or reading',
+			'period' => 'month',
+			'reading' => 'a measure name',
+			'target' => '180',
+			'when' => 'last, trend, goal or last night',
+		},
+	},
+	{
+		name => 'money',
+		desc => 'answer a money question from the Accounting ledger and payables. Set "mode" to available for how much cash is available now, balance for each account\'s closing balance, net worth for assets less liabilities, spend for what was spent in "period" (day, week, month or year; narrow with "vendor" or the "app" that carries the category), paid for what was paid out in the same period (narrow with "vendor"), runway for how long the money lasts, bills for what is owed, biggest for the largest expense in "period", or crypto for the wallets\' holdings (add "coin" for its rate). With balance, set "account" to the one account to read ("the balance of libro chequing"); leave it out for every account. It reads the same ledger and payables the Accounting app shows, and says when it has no records rather than guessing. Never use find for a money question',
+		example => '{"action":"money","mode":"available"}',
+		args => {
+			'account' => 'libro chequing',
+			'app' => 'groceries',
+			'coin' => 'Bitcoin',
+			'mode' => 'available, balance, net worth, spend, paid, runway, bills, biggest or crypto',
+			'period' => 'month',
+			'vendor' => 'a shop',
+		},
+	},
+	{
+		name => 'translate',
+		desc => 'translate words or a phrase into a language the translation engine offers; give "to" as the person named it (French, 日本語, pt-BR). Use for "translate this" and "how do you say ... in ..."',
+		example => '{"action":"translate","text":"Good morning","to":"French"}',
+		args => {
+			'text' => '...',
+			'to' => 'French',
+		},
+	},
+	{
+		name => 'translate_page',
+		desc => 'translate the visible interface of the current window (labels, buttons, help text) into the named language on demand, without changing the saved interface language',
+		example => '{"action":"translate_page","to":"French"}',
+		args => {
+			'to' => 'French',
+		},
+	},
+	{
+		name => 'translate_languages',
+		desc => 'list every language the translation engine offers; use when the person asks what languages you can translate',
+		example => '{"action":"translate_languages"}',
+		args => {},
+	},
+	{
+		name => 'page',
+		desc => 'work with the window the person attached you to: "do":"fill" sets every field in "fields" (a list of {"field":"f1","value":"..."}), "do":"read" returns the named field or all of them, and "do":"press" presses the button named by "target". Use only the field and button keys from the PAGE ON SCREEN block, and prefer this to telling the person where to click',
+		example => '{"action":"page","do":"fill","fields":[{"field":"f1","value":"..."}]}',
+		args => {
+			'do' => 'fill',
+			'fields' => [
+				{
+					'field' => 'f1',
+					'value' => '...',
+				},
+			],
+			'target' => 'b1',
+		},
+	},
+	{
+		name => 'app',
+		desc => 'run one action the app\'s help topic lists under APP ACTIONS. Use only a listed "do" and only its parameter names, with the values in "params". A read runs at once; a write is proposed first, so never say it is done until the result says so',
+		example => '{"action":"app","app":"market","do":"add_item","params":{"text":"milk"}}',
+		args => {
+			'app' => 'market',
+			'do' => 'add_item',
+			'params' => {
+				'text' => 'milk',
+			},
+		},
+	},
+	{
+		name => 'weather',
+		desc => 'read the weather for a time and place: set "when" to now, tomorrow, a weekday or date in the fourteen-day forecast, or a past day or period ("March 5", "3 months ago", "last summer", "last year"); set "what" to now, precip, highlow or wind. For a comparison put "compare to last year" (or last month/week) in "when" with the period. Past dates read Open-Meteo\'s gridded archive. Use it for "what is the weather", "will it rain", "the high tomorrow", "what was the weather in March", "was it warmer last year"',
+		example => '{"action":"weather","when":"last year","where":"Demo City"}',
+		args => {
+			'what' => 'now',
+			'when' => 'now',
+			'where' => 'Demo City',
+		},
+	},
+	{
+		name => 'history',
+		desc => 'answer when the person last, first or next saw or visited the named person or place, how many times, or how long the last visit lasted. Set "which" to last, first, next, count or duration, and "kind" to person or visit. The name is the person or place in their words',
+		example => '{"action":"history","query":"Jordan Blake","which":"last","kind":"person"}',
+		args => {
+			'kind' => 'person',
+			'query' => 'Jordan Blake',
+			'which' => 'last',
+		},
+	},
+	{
+		name => 'person',
+		desc => 'answer what the house knows about a named person: set "field" to who for their relationship and saved contact at a glance, phone or email for that saved line, relationship for how the person knows them, or birthday for the saved birthday. The name is the person in their words',
+		example => '{"action":"person","query":"Jordan Blake","field":"phone"}',
+		args => {
+			'field' => 'who',
+			'query' => 'Jordan Blake',
+		},
+	},
+	{
+		name => 'place',
+		desc => 'answer a place question from the recorded place fixes and the measured places (home plates): set "mode" to where for "where am I" now - the nearest measured place and the distance, day for "where did I go" with "period" today, yesterday, this week or last week, or most for "which place do I visit most". Never guess a place',
+		example => '{"action":"place","mode":"day","period":"yesterday"}',
+		args => {
+			'mode' => 'where',
+			'period' => 'today',
+		},
+	},
+	{
+		name => 'media',
+		desc => 'answer a media question from the house\'s own records: set "mode" to count for how many photos or videos it holds (with "query" naming an album), next for the episode after the one playing in Music (with "query" naming the show), or drawing for the newest Marker session. It reads the remembered queue and the stored player; when the current track is unknown or not in the queue it declines rather than guessing',
+		example => '{"action":"media","mode":"next","query":"the test show"}',
+		args => {
+			'mode' => 'count, next or drawing',
+			'query' => 'the show or album',
+		},
+	},
+	{
+		name => 'note',
+		desc => 'answer what the person noted about a topic, or read their newest note. Set "query" to the topic in their words; for "read my last note" set "last" to 1; set "period" to today, yesterday or this week to narrow it. It reads the person\'s own Notes rows, newest first, and never a deleted note',
+		example => '{"action":"note","query":"the roof"}',
+		args => {
+			'last' => 1,
+			'period' => 'yesterday',
+			'query' => 'the roof',
+		},
+	},
+	{
+		name => 'task',
+		desc => 'answer the task checklists: set "mode" to open for the tasks its Open filter shows (an expired task is not open) or due for the tasks whose own renewal falls today. Set "app" to one app when the person names it, or leave it out to read every list they can see. Never guess a task',
+		example => '{"action":"task","mode":"open"}',
+		args => {
+			'app' => 'email test',
+			'mode' => 'open',
+		},
+	},
+	{
+		name => 'agenda',
+		desc => 'answer what is on the person\'s calendar: set "period" to today, tomorrow or this week to list that period\'s appointments, or set "which" to next for their next appointment. It reads only the appointments they can see, grouped by day; never guess an appointment',
+		example => '{"action":"agenda","period":"today"}',
+		args => {
+			'period' => 'today',
+			'which' => 'next',
+		},
+	},
+	{
+		name => 'recall',
+		desc => 'answer an analytics question from the person\'s own appointments and people: set "mode" to doing for what they were doing at "when" (a clock time on a day, like "3pm yesterday"), longest for the longest time spent on "app", time for the total time the app\'s sessions spent inside "period" (set "period" to today, yesterday, this week, last week, this month, last month or all time, and name two apps joined by "and" to sum both, as in "how much time at home and in Warwick in total"; examples: "how much programming have I done this week", "how much time have I spent drinking water this week", "how much time have I been programming this week", "how many hours have I spent vaping this week"), friends for who their relationship setting calls a friend, people for who they saw in "period", unseen for who they have not seen in a span (set "period" to "a month", "two weeks" or "a year"), last_talk for when they last called or texted "person", or most_time for who they spent the most time with in "period". It never guesses a person or a period',
+		example => '{"action":"recall","mode":"time","app":"programming","period":"this week"}',
+		args => {
+			'app' => 'programming or home and warwick',
+			'mode' => 'doing, longest, time, friends, people, unseen, last_talk or most_time',
+			'period' => 'this week, or all time',
+			'person' => 'Brian',
+			'when' => '3pm yesterday',
+		},
+	},
+	{
+		name => 'records',
+		desc => 'read the house\'s own rows as a structured answer. Set "kind" to appointment for the appointment log, note for the Notes rows, person for a named person\'s records (resolve the name from "person"), place for the recorded place fixes, measure for the measurement readings, or evaluation for the Evaluation\'s own answer (always labelled a prediction, never a recorded fact). "app", "person" and "place" name what to read; "from" and "to" bound it, and are Unix epoch milliseconds (a thirteen-digit figure; a ten-digit Unix-second figure is read as such too); "text" matches a note or a measure name; "aggregate" is sum_duration (the time spent), count or list; "sort" and "limit" bound the list. For how much time one app — or two named together — took in a period, use recall with mode time instead of summing this log yourself. It never guesses an app, a person or a place',
+		example => '{"action":"records","kind":"appointment","app":"programming","aggregate":"sum_duration","from":"1743465600000","to":"1744070400000"}',
+		args => {
+			'aggregate' => 'sum_duration, count or list',
+			'app' => 'programming',
+			'from' => 'a start time in milliseconds',
+			'kind' => 'appointment, note, person, place, measure or evaluation',
+			'limit' => '20',
+			'person' => 'Brian',
+			'place' => 'the park',
+			'sort' => 'newest, oldest or longest',
+			'text' => 'a word to match',
+			'to' => 'an end time in milliseconds',
+		},
+	},
+	{
+		name => 'brief',
+		desc => 'put together a short briefing of anything going on with the person: the current place, today\'s appointments and the next one, the open tasks, the newest notes, the latest measures and the Evaluation headline (labelled a prediction). Use it when they ask "anything going on with me" or open the Guide with no particular question; it is a bounded read, not a full history',
+		example => '{"action":"brief"}',
+		args => {},
+	},
+	{
+		name => 'generate',
+		desc => 'make an image, a sound or a video for the person through the matching agent (set "kind" to image, audio or video, and write "prompt" as a full, self-contained description). Set "app" to the appointment it belongs to when you know it; leave "app" out and the media waits in the Camera pool to be filed',
+		example => '{"action":"generate","kind":"image","prompt":"a red barn at dawn","app":"kitchen renovation"}',
+		args => {
+			'app' => 'the appointment it is for',
+			'kind' => 'image',
+			'prompt' => 'a full description',
+		},
+	},
+	{
+		name => 'create',
+		desc => 'propose a new appointment; it is staged for the person to promote, never written straight in. Set "type" to "start", "record" or "command" for something the alarm will fire at that time (a future start begins the activity; record starts a recording; command runs the app\'s configured command), or leave it "stop" for a plain one-off log entry. Set "duration" to how long it lasts ("20 minutes", "1h") only when they say - give a plain positive length; time is an accrual, so the tree stores it as a negative offset itself',
+		example => '{"action":"create","app":"meditate","title":"evening sit","when":"in 3 hours","type":"start","duration":"20 minutes"}',
+		args => {
+			'app' => 'lunch',
+			'duration' => '20 minutes',
+			'title' => 'lunch with Mom',
+			'type' => 'start',
+			'when' => 'in 3 hours',
+		},
+	},
+	{
+		name => 'remind',
+		desc => 'make a reminder: stage a start appointment to "text" at "when" and set the clock alarm for that moment, held for the person to confirm. Set "app" to the person or app the reminder belongs to when it is known',
+		example => '{"action":"remind","text":"call Jordan","when":"tomorrow at nine"}',
+		args => {
+			'app' => 'people',
+			'text' => 'call Jordan',
+			'when' => 'tomorrow at nine',
+		},
+	},
+	{
+		name => 'schedule',
+		desc => 'finish a schedule that could not be read yet: pass the token from the question and the person\'s clarified words. It writes the repeat appointments or bills and says how many. Use it after asking what was unclear; the token names the appointment or bill already waiting.',
+		example => '{"action":"schedule","token":"abc123","text":"every third Saturday of the month for a year"}',
+		args => {
+			'text' => 'the clarified schedule',
+			'token' => 'the token from the question',
+		},
+	},
+	{
+		name => 'promote',
+		desc => 'save the appointment you just staged, after the person says yes',
+		example => '{"action":"promote"}',
+		args => {},
+	},
+	{
+		name => 'discard',
+		desc => 'throw away the appointment you just staged, if the person declines',
+		example => '{"action":"discard"}',
+		args => {},
+	},
+	{
+		name => 'update',
+		desc => 'change an appointment that already exists, named by "app" (add "title" when you know it). "delay" pushes it later by the length the person said ("5 minutes", "1 hour"); "when" moves it to a named moment instead; "duration" sets how long it lasts; "notes" replaces the note. Give only the fields that change. It is staged as a proposal for the person to confirm, never written straight in',
+		example => '{"action":"update","app":"email test","delay":"5 minutes"}',
+		args => {
+			'app' => 'email test',
+			'delay' => '5 minutes',
+			'duration' => '10 minutes',
+			'notes' => '',
+			'title' => '',
+			'when' => '',
+		},
+	},
+	{
+		name => 'undo',
+		desc => 'undo the change you last made to an appointment, putting it back the way it was',
+		example => '{"action":"undo"}',
+		args => {},
+	},
+	{
+		name => 'alias',
+		desc => 'remember a word the person uses for a thing - "aka", "call it", "zzz means sleep". Give the alias as they said it and the target in their words; the target is resolved like any other name, and an ambiguous target is asked about, never guessed',
+		example => '{"action":"alias","alias":"zzz","target":"sleep"}',
+		args => {
+			'alias' => 'zzz',
+			'target' => 'sleep',
+		},
+	},
+	{
+		name => 'unalias',
+		desc => 'forget a word the person taught you',
+		example => '{"action":"unalias","alias":"zzz"}',
+		args => {
+			'alias' => 'zzz',
+		},
+	},
+	{
+		name => 'stop',
+		desc => 'stop what the app has running. With no "when" it stops now; give "when" as a length from now ("in 10 minutes") or a clock time ("at 5pm") to stop it then. It stops at once, not staged - say briefly what you stopped',
+		example => '{"action":"stop","app":"email test"}',
+		args => {
+			'app' => 'email test',
+			'title' => '',
+			'when' => 'in 10 minutes',
+		},
+	},
+	{
+		name => 'delete',
+		desc => 'delete one of the app\'s appointments. Choose it with "which" - "upcoming" (the next one) or "last" (the most recent past one) - or give "when" as a named moment ("yesterday around 3:30pm", "a week from now") to pick the closest one. Add "title" to match the note. It is staged as a proposal for the person to confirm, never deleted straight away',
+		example => '{"action":"delete","app":"email test","which":"upcoming"}',
+		args => {
+			'app' => 'email test',
+			'title' => '',
+			'when' => 'yesterday at 3:30pm',
+			'which' => 'upcoming',
+		},
+	},
+	{
+		name => 'capabilities',
+		desc => 'look up what this house can actually do before saying you cannot: search the declared app actions, the approved bindings and the learned verbs for the person\'s words or the app they named, and list each match as "app action (params) - description" or "binding - description". Read-only - it never runs or changes anything. When it lists an action, run it with app (that app and "do"); when it lists a binding, call that binding by name',
+		example => '{"action":"capabilities","query":"turn down the volume"}',
+		args => {
+			'app' => 'sound',
+			'query' => 'the words the person used',
+		},
+	},
+	{
+		name => 'request_tool',
+		desc => 'ask for a missing ability. Use this ONLY after the person agrees: first say you cannot do it yet and offer to fix it. When an APP ACTIONS block lists an action that does what they asked, ask for a binding instead of a patch - give that app, its do, and the declared argument names in params; a person approves it and it runs as house data with no code and no build. If you can write the ability in the jawncode language, give the form in "source" instead of app/do: the compiler decides whether it is a definition or a patch, and a source is never reclassified as a binding. Leave kind patch only when no action or source can make the change, and then the Coding agent builds and tests it. Either way it creates a proposal that is shown before anything changes; it never grants the ability itself and nothing runs from it. Give "words" as the person said it, "effect" as what it should do, and "why" to explain the gap',
+		example => '{"action":"request_tool","words":"turn up the volume to 25%","app":"sound","do":"set_target","effect":"set the volume to 25 percent","params":{"volume":"25"},"kind":"binding","why":"they asked and I cannot"}',
+		args => {
+			'app' => 'sound',
+			'do' => 'set_target',
+			'effect' => 'set the volume lower',
+			'kind' => 'binding',
+			'params' => {
+				'delta' => '-10',
+			},
+			'source' => '(define-capability (sound_nudge) ...)',
+			'why' => 'they asked and I cannot',
+			'words' => 'turn down the volume',
+		},
+	},
+);
+
+1;

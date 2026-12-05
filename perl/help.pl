@@ -930,10 +930,28 @@ our %CAPABILITY_POLICY = (
 	},
 );
 
-# The hand-written policy rows, in order. A copy, so a caller cannot edit the
-# table through the returned structure.
+# The hand-written policy rows, in order. These are the fallback and the
+# emitter's source. scripts/jawncode_emit_registry.pl writes
+# perl/gb/capability_policy_generated.pl from them; when that module is present
+# capability_policy() reads it, and t/640 compares the two field by field in
+# order. A copy is returned, so a caller cannot edit the table through the
+# returned structure.
+our @CAPABILITY_POLICY_GENERATED;
+our $capability_policy_source = 'fallback';
+
+{
+	my $generated_file = "$help_parts_dir/gb/capability_policy_generated.pl";
+	if (-f $generated_file) {
+		require $generated_file;
+	}
+	$capability_policy_source = 'generated' if @CAPABILITY_POLICY_GENERATED;
+}
+
 sub capability_policy {
-	return map { { %{ $CAPABILITY_POLICY{$_} } } } @CAPABILITY_POLICY_ORDER;
+	my @rows = @CAPABILITY_POLICY_GENERATED
+		? @CAPABILITY_POLICY_GENERATED
+		: map { $CAPABILITY_POLICY{$_} } @CAPABILITY_POLICY_ORDER;
+	return map { { %{ $_ } } } @rows;
 }
 
 # Two example questions in the person's words, derived from the action's own

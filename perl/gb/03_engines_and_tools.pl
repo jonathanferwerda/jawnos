@@ -83,7 +83,13 @@ our @search_engines = (
 #
 # `planned` marks a tool whose resolver is not built yet: it is declared so the
 # shape is settled, and is only offered to the model once its resolver lands.
-our @guide_tools = (
+#
+# These rows are the hand-written fallback and the emitter's source.
+# @guide_tools is built from perl/gb/guide_tools_generated.pl, the static data
+# scripts/jawncode_emit_registry.pl produces from these rows; the block after the
+# array loads it. t/639 compares the loaded array to these rows in count, order
+# and every field, and pins the generated file.
+our @guide_tools_fallback = (
 	{ name => 'find', args => { query => 'a name' }, example => '{"action":"find","query":"a name"}',
 	  desc => 'search their records by name; returns matching apps and files, the named things in the other tables, and first, last and next (the dates of the oldest, newest and next such matches - use these to answer "when did I last/first ...")' },
 	{ name => 'lookup', args => { query => 'a name or word' }, example => '{"action":"lookup","query":"my address"}',
@@ -178,6 +184,29 @@ our @guide_tools = (
 	{ name => 'request_tool', args => { words => 'turn down the volume', app => 'sound', do => 'set_target', effect => 'set the volume lower', params => { delta => '-10' }, kind => 'binding', source => '(define-capability (sound_nudge) ...)', why => 'they asked and I cannot' }, example => '{"action":"request_tool","words":"turn up the volume to 25%","app":"sound","do":"set_target","effect":"set the volume to 25 percent","params":{"volume":"25"},"kind":"binding","why":"they asked and I cannot"}',
 	  desc => 'ask for a missing ability. Use this ONLY after the person agrees: first say you cannot do it yet and offer to fix it. When an APP ACTIONS block lists an action that does what they asked, ask for a binding instead of a patch - give that app, its do, and the declared argument names in params; a person approves it and it runs as house data with no code and no build. If you can write the ability in the jawncode language, give the form in "source" instead of app/do: the compiler decides whether it is a definition or a patch, and a source is never reclassified as a binding. Leave kind patch only when no action or source can make the change, and then the Coding agent builds and tests it. Either way it creates a proposal that is shown before anything changes; it never grants the ability itself and nothing runs from it. Give "words" as the person said it, "effect" as what it should do, and "why" to explain the gap' },
 );
+
+# Build @guide_tools from the generated data module when it is present, keeping
+# the hand-written rows as the fallback so a checkout that has not run the
+# emitter still boots. Data only: a row is name, desc, example and args (and
+# `planned` when a resolver is still missing). The voice group stays derived
+# from the name (subs::voice_verb_group), so it is not stored here.
+our @guide_tools_generated;
+our @guide_tools;
+our $guide_tools_source = 'fallback';
+
+{
+	my $generated_file = './perl/gb/guide_tools_generated.pl';
+	if (-f $generated_file) {
+		require $generated_file;
+	}
+	if (@guide_tools_generated) {
+		@guide_tools = @guide_tools_generated;
+		$guide_tools_source = 'generated';
+	}
+	else {
+		@guide_tools = @guide_tools_fallback;
+	}
+}
 
 # Every appointment type the Guide's create may stage, so the model is told the
 # closed set rather than inventing one. The alarm clock treats start/record/
