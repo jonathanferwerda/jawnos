@@ -1,5 +1,5 @@
 # tests-for: lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Controller/manager_misc3.pm lib/JawnOS/Domain/Git.pm
-# covers:    A peer-Ollama call that fails says which machine and why. A 200
+# covers:    A peer-Ollama call that fails says which machine and why; what it says about thinking (the level, an explicit no, or nothing) and that a daemon refusing that field still answers. A 200
 #            from a peer that is the Gate page (the peer did not accept this
 #            machine's key), a JSON `error` from the peer's own Ollama, and an
 #            empty answer each used to collapse to "the remote Ollama returned
@@ -9,6 +9,7 @@
 
 use strict;
 use warnings;
+no warnings 'once';   # the peer subs are stubbed through a glob, once each
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
@@ -76,5 +77,81 @@ like($ai2,
 like($git,
 	qr/peer_manager_base\(\$p->\{'manager'\}\) \. '\/manager\/ollama_models\?signatorial='/,
 	'the model-list sync strips it too');
+
+# --- what a call says about thinking -----------------------------------------
+# One rule for a local daemon and a peer's: the level when one is set, an
+# explicit no when none is and the model thinks, and nothing for a model that
+# does not think. No level leaves the daemon's own default, and a reasoning
+# model's default is to think.
+subs::preload('ai_ollama_think');
+ok(subs::provides('ai_ollama_think'), 'the thinking rule is in the domain map');
+
+is( subs::ai_ollama_think('llama3.2', ''),        undef, 'a model that does not think is told nothing' );
+is( subs::ai_ollama_think('gpt-oss:20b', ''),         0, 'a thinking model with no level is told no' );
+is( subs::ai_ollama_think('gpt-oss:20b', 'max'),   'high', 'max is asked for as high' );
+is( subs::ai_ollama_think('gpt-oss:20b', 'low'),    'low', 'low is handed through' );
+is( subs::ai_ollama_think('deepseek-v4.1-flash:cloud', undef), 0, 'a cloud reasoning model with no level is told no' );
+is( subs::ai_ollama_think('llama3.2', 'high'),     'high', 'a set level is honoured even on an id that does not advertise thinking' );
+is( subs::ai_ollama_think(undef, undef),          undef, 'nothing to go on says nothing' );
+
+# --- the peer call carries the rule, and survives a daemon that is not ------
+# The peer's own route answers 200 with its daemon's refusal in `error`, so the
+# retry has to read the body, not only a 400 status.
+our (@SENT, @REPLY);
+{
+	package FakePeerUA;
+	sub new { bless {}, shift }
+	sub inactivity_timeout { $_[0] }
+	sub post {
+		my ($self, $url, $type, $params) = @_;
+		push @main::SENT, { url => $url, params => $params };
+		my $r = shift @main::REPLY;
+		$r ||= [ 200, '{"message":{"content":"ok"}}', { message => { content => 'ok' } } ];
+		return FakePeerTX->new($r);
+	}
+	package FakePeerTX;
+	sub new { my ($class, $r) = @_; bless { r => $r }, $class }
+	sub result { return FakePeerRes->new($_[0]->{r}) }
+	package FakePeerRes;
+	sub new { my ($class, $r) = @_; bless { code => $r->[0], body => $r->[1], json => $r->[2] }, $class }
+	sub code { $_[0]->{code} }
+	sub body { $_[0]->{body} }
+	sub json { $_[0]->{json} }
+	sub is_success { ($_[0]->{code} || 0) >= 200 && ($_[0]->{code} || 0) < 300 }
+	package FakePeerRows;
+	sub new { my ($class, $rows) = @_; bless { rows => $rows }, $class }
+	sub hashes { return $_[0]->{rows} }
+}
+
+subs::preload($_) for qw(ai_chat_raw ai_model_device ai_wire_message ai_thinking_level ai_model_thinks);
+local *subs::signatorial_designer = sub { 'me-sig' };
+local *subs::db_select            = sub { FakePeerRows->new([ { hostname => 'Table', signatorial => 'table-sig' } ]) };
+local *subs::peer_useragent       = sub { (FakePeerUA->new, { manager => 'https://table.example/manager' }) };
+local *subs::peer_manager_base    = sub { $_[0] };
+local *subs::ai_spend_note        = sub { 1 };
+local *subs::ai_key_settings      = sub { () };
+local *subs::settings_grabber     = sub { {} };
+local *subs::suds_grabber         = sub { '' };
+
+my @msgs = ( { role => 'user', content => 'hi' } );
+my ($pbody, $perr) = subs::ai_chat_raw('@Table/gpt-oss:20b', \@msgs, '', 'help_assistant', {});
+ok(!defined $perr, 'the peer call answered');
+is($pbody->{'message'}{'content'}, 'ok', 'with the peer model\'s words');
+is(scalar @SENT, 1, 'one call went out');
+ok(exists $SENT[0]{'params'}{'think'} && !$SENT[0]{'params'}{'think'},
+	'a thinking model with no level is told no');
+
+@SENT = ();
+@REPLY = (
+	[ 200,
+		'{"error":"the local Ollama did not answer (HTTP 400, gpt-oss:20b): does not support thinking"}',
+		{ error => 'the local Ollama did not answer (HTTP 400, gpt-oss:20b): does not support thinking' } ],
+	[ 200, '{"message":{"content":"ok without it"}}', { message => { content => 'ok without it' } } ],
+);
+($pbody, $perr) = subs::ai_chat_raw('@Table/gpt-oss:20b', \@msgs, '', 'help_assistant', {});
+ok(!defined $perr, 'a peer daemon that refuses the knob still answers');
+is(scalar @SENT, 2, 'the call is retried once');
+ok(!exists $SENT[1]{'params'}{'think'}, 'the retry leaves the field out');
+is($pbody->{'message'}{'content'}, 'ok without it', 'and the retry\'s words are the answer');
 
 done_testing();

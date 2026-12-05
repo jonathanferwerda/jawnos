@@ -916,6 +916,17 @@ sub ai_ollama_options {
 	return { num_thread => &ai_ollama_threads($nproc), num_ctx => &ai_ollama_num_ctx($model, $avail) };
 }
 
+# What an Ollama call is told about thinking: the level when one is set, an
+# explicit no when none is and the model thinks, and nothing at all for a model
+# that does not think. Undefined means say nothing; 0 means say no.
+sub ai_ollama_think {
+	my ($model, $thinking) = @_;
+	my $level = &ai_thinking_level($thinking);
+	return undef unless length $level || &ai_model_thinks($model);
+	return 0 unless length $level;
+	return ($level eq 'max' ? 'high' : $level);
+}
+
 # What a peer's answer to a model call means, in one sentence. A peer relays the
 # call through its manager, so an answer that is not the model's own JSON is the
 # Gate or app-required page (a 200 with HTML), and a JSON answer carrying `error`
@@ -988,12 +999,17 @@ sub ai_chat_raw {
 		return (undef, 'no machine is known for ' . $model) unless $rm;
 		my ($pua, $p) = &subs::peer_useragent($rm);
 		return (undef, 'could not reach ' . $device) unless $pua;
-		my $level = &ai_thinking_level($thinking);
 		# The peer sizes its own window: this machine cannot know what the peer has
 		# free, and num_thread is that machine's fact, not ours. Sending ours ran
 		# the peer's daemon on this box's core count.
 		my $rp = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0, options => { num_ctx => &ai_ollama_num_ctx($real) } };
-		$rp->{'think'} = ($level eq 'max' ? 'high' : $level) if length $level && &ai_model_thinks($real);
+		# The same thinking rule as a local daemon, so a peer's reasoning model is
+		# not left to its own default either. The plain body is kept for the retry:
+		# an Ollama too old to know the field refuses it.
+		my $think = &ai_ollama_think($real, $thinking);
+		$rp->{'think'} = ($think ? $think : Mojo::JSON::false()) if defined $think;
+		my $rp_plain = { %{$rp} };
+		delete $rp_plain->{'think'};
 		# The row may store the address the panel shows (.../manager); appending our
 		# own /manager/... to it asks for /manager/manager/..., which the peer answers
 		# with the Gate page at 200. Strip it first, the same way the pull routes do.
@@ -1002,6 +1018,22 @@ sub ai_chat_raw {
 		return (undef, 'could not reach ' . $device . ': ' . ($@ || 'no answer')) unless $rres;
 		my $raw = defined $rres->body ? $rres->body : '';
 		my $rbody = eval { $rres->json };
+		# A daemon too old to know the field must not cost the turn. The peer's own
+		# route answers 200 with the daemon's refusal in `error`, so the knob is
+		# named there; a bare 400 from a peer that relays it directly is caught too.
+		if (defined $think) {
+			my $why = (ref $rbody eq 'HASH' && defined $rbody->{'error'} && !ref $rbody->{'error'}) ? "$rbody->{'error'}" : $raw;
+			my $refused = (!$rres->is_success && ($rres->code || 0) == 400)
+				|| (ref $rbody eq 'HASH' && defined $rbody->{'error'});
+			if ($refused && (defined $why ? $why : '') =~ /reason|think|unknown|unrecognized|unsupported|invalid/i) {
+				my $rretry = eval { $pua->inactivity_timeout(600)->post($base . '/manager/ollama_chat?signatorial=' . $me => json => $rp_plain)->result };
+				if ($rretry) {
+					$rres = $rretry;
+					$raw = defined $rres->body ? $rres->body : '';
+					$rbody = eval { $rres->json };
+				}
+			}
+		}
 		unless ($rres->is_success) {
 			return (undef, &ai_peer_reply_error($device, $rres->code, $raw, $rbody));
 		}
@@ -1113,9 +1145,6 @@ sub ai_chat_raw {
 		elsif ($provider eq 'google') {
 			$payload->{'generationConfig'} = { thinkingConfig => { thinkingBudget => ($level eq 'low' ? 1024 : $level eq 'high' ? 8192 : 24576) } };
 		}
-		elsif ($provider eq 'ollama' || $provider eq 'ollama_cloud') {
-			$payload->{'think'} = ($level eq 'max' ? 'high' : $level);
-		}
 		elsif ($provider eq 'openrouter') {
 			$payload->{'reasoning'} = { effort => ($level eq 'max' ? 'high' : $level) };
 		}
@@ -1130,12 +1159,14 @@ sub ai_chat_raw {
 			$payload->{'reasoning_effort'} = ($level eq 'max' ? 'high' : $level);
 		}
 	}
-	elsif (($provider eq 'ollama' || $provider eq 'ollama_cloud') && &ai_model_thinks($real)) {
-		# No level leaves the daemon's own default, and a reasoning model's default
-		# is to think: a Guide turn then spends its answer tokens on reasoning
-		# before the JSON action. Say no explicitly. A daemon too old to know the
-		# field answers 400, and the retry above carries the call without it.
-		$payload->{'think'} = Mojo::JSON::false();
+	# Ollama takes one rule, local or cloud, set level or none. No level leaves the
+	# daemon's own default, and a reasoning model's default is to think: a Guide
+	# turn then spends its answer tokens on reasoning before its JSON action. Say
+	# no explicitly. A daemon too old to know the field answers 400, and the retry
+	# below carries the call without it.
+	if ($provider eq 'ollama' || $provider eq 'ollama_cloud') {
+		my $think = &ai_ollama_think($real, $thinking);
+		$payload->{'think'} = ($think ? $think : Mojo::JSON::false()) if defined $think;
 	}
 
 	my $tx = $ua->build_tx(POST => $url => $headers => json => $payload);
@@ -1203,7 +1234,8 @@ sub ai_chat_raw {
 	# A model that does not understand the thinking knob (an older local model, a
 	# provider that never adopted the field) must not cost the call: put the same
 	# request on the wire again without it and carry on.
-	if (length $level && !$res->is_success && $res->code == 400 && ($res->body || '') =~ /reason|think|unknown|unrecognized|unsupported|invalid/i) {
+	my $carried_think = (length $level || exists $payload->{'think'}) ? 1 : 0;
+	if ($carried_think && !$res->is_success && $res->code == 400 && ($res->body || '') =~ /reason|think|unknown|unrecognized|unsupported|invalid/i) {
 		my $tx2 = $ua->build_tx(POST => $url => $headers => json => $payload_plain);
 		$ua->start($tx2);
 		# The retry is a fresh plain reply; forget whatever the first attempt fed,
@@ -1211,7 +1243,7 @@ sub ai_chat_raw {
 		($streamed, $stream_sse, $stream_raw, $stream_text, $stream_reasoning, $stream_buffer) = (0, 0, '', '', '', '');
 		($stream_in, $stream_out) = (undef, undef);
 		$res = $tx2->res unless $tx2->error;
-		$log->info('AI: ' . $model . ' answered 400 to the thinking knob (' . $level . '); the call was retried without it') if defined $log;
+		$log->info('AI: ' . $model . ' answered 400 to the thinking knob (' . (length $level ? $level : 'off') . '); the call was retried without it') if defined $log;
 	}
 	unless ($res->is_success) {
 		my $body = substr($res->body || $stream_raw, 0, 500);
