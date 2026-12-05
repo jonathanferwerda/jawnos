@@ -630,24 +630,34 @@ sub guide_request_app {
 #
 # The rest of the peer surface is compiled and needs no change here:
 # $remote_peer_verbs adds every approved definition whose compiled
-# capabilities all declare `peer` (help::definition_verb_names) and every
-# learned verb, exactly as the Guide and voice allow-lists read them. The
-# compiler cannot yet put a guide tool on `peer`: capability_lang_emit_guide_tool
-# writes the generic `tool` primitive and %CAP_PRIM_SURFACE keeps `tool` off the
-# peer surface. So this declared set is the peer projection of @gb::guide_tools
-# until the registry carries a peer surface of its own; t/641 pins it.
+# capabilities all declare `peer` (help::definition_verb_names), every
+# approved binding (help::binding_verb_names), and every learned verb, exactly
+# as the Guide and voice allow-lists read them. A binding is a closed primitive
+# the peer executor can run through guide_verb_execute, so it belongs here too:
+# the prompt already offers it, and without this hash the gate refused the same
+# name. The compiler cannot yet put a guide tool on `peer`:
+# capability_lang_emit_guide_tool writes the generic `tool` primitive and
+# %CAP_PRIM_SURFACE keeps `tool` off the peer surface. So this declared set is
+# the peer projection of @gb::guide_tools until the registry carries a peer
+# surface of its own; t/641 and t/643 pin it.
 our @REMOTE_PEER_GUIDE_VERBS = qw/open_app close_app play_music measure where_when say ask done/;
 
 # The peer allow-list at runtime, from the same records the other surfaces read:
-# the declared built-ins, the compiled definitions that declare `peer`, and the
-# learned verbs this executor runs. Both the prompt and the gate take this hash,
-# so neither can offer a verb the other refuses.
+# the declared built-ins, the compiled definitions that declare `peer`, the
+# approved bindings, and the learned verbs this executor runs. Both the prompt
+# and the gate take this hash, so neither can offer a verb the other refuses.
 my $remote_peer_verbs = sub {
 	my %verbs = map { $_ => 1 } @REMOTE_PEER_GUIDE_VERBS;
 	my @defs = @{ (eval { &help::definition_verb_names('peer') }) || [] };
 	foreach my $d ( @defs ) {
 		next unless ref $d eq 'HASH';
 		my $name = $d->{'name'} // '';
+		$verbs{$name} = 1 if $name =~ /^[a-z][a-z0-9_]{1,40}$/;
+	}
+	my @bindings = @{ (eval { &help::binding_verb_names() }) || [] };
+	foreach my $b ( @bindings ) {
+		next unless ref $b eq 'HASH';
+		my $name = $b->{'name'} // '';
 		$verbs{$name} = 1 if $name =~ /^[a-z][a-z0-9_]{1,40}$/;
 	}
 	my @learned = @{ (eval { &help::learned_verbs() }) || [] };
@@ -762,6 +772,17 @@ sub remote_command_execute($c, $action) {
 	}
 	# a runtime (learned) verb runs through the same primitive executor
 	return guide_verb_execute($c, $action) if grep { $_->{'name'} eq ($a // '') } @{ &help::learned_verbs() };
+	# An approved binding is offered in the peer prompt beside a learned verb, so
+	# it must run here too. It is neither a definition nor a learned verb; hand it
+	# to the shared executor, which re-reads the active set and keeps a binding to
+	# its closed primitives (say, open_app, find, play_music, app). A disabled or
+	# unapproved binding is absent from help::binding_verb_names, so it never
+	# reaches this branch and the verb gate refuses the name above.
+	my $bound = eval { &help::binding_verb_names() } || [];
+	if (grep { ($_->{'name'} // '') eq ($a // '') } @{$bound}) {
+		my $r = guide_verb_execute($c, $action, { surface => 'peer' });
+		return ref $r eq 'HASH' ? ($r->{'speech'} || $r->{'error'} || '') : (defined $r ? "$r" : '');
+	}
 	if ($a eq 'open_app' && $action->{'app'}) {
 		my $js = &Websocket::console_command('appWindowOpener', $action->{'app'});
 		&Websocket::send('server', { console => $js });

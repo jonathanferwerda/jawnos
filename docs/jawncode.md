@@ -407,12 +407,20 @@ helper builds one hash from:
 - `@REMOTE_PEER_GUIDE_VERBS`, the eight guide tools `remote_command_execute`
 runs directly (`open_app close_app play_music measure where_when say ask done`);
 - every approved definition whose compiled capabilities all declare `peer`
-(`help::definition_verb_names('peer')`); and
+(`help::definition_verb_names('peer')`);
+- every approved binding (`help::binding_verb_names()`), the same active set the
+Guide and voice read: a closed primitive `remote_command_execute` runs through
+`guide_verb_execute`, which keeps it to `say`, `open_app`, `find`, `play_music`
+or `app`; and
 - every learned verb (`help::learned_verbs()`).
 
 The **same hash** is passed to `help::actions_prompt(..., 'peer')` and used by
 the verb gate, so the prompt cannot offer a verb the rail refuses and the rail
-cannot accept one the prompt never offered. A direct verb outside the set is
+cannot accept one the prompt never offered. A binding is offered by the prompt
+already (`with_bindings`), so the gate must accept it too; the executor resolves
+it by name from `help::binding_verb_names` and runs its primitive through the
+shared executor, and a disabled or unapproved binding is absent from that list,
+so it is neither offered nor accepted. A direct verb outside the set is
 refused (`unknown verb`); `qa_install`/`qa_retime`/`qa_run_now` and
 `release_probe`/`release_now` stay beside it as machine actions that are never
 offered to the model.
@@ -636,6 +644,7 @@ only on the surfaces it declares.
 | A merged definition executes by name: slots bind, terms map to actions, gates/confirmation/stop are the program's, fingerprint gates compute/run-command | **landed** (`t/633`) |
 | `compute` is real: a closed expression evaluator behind the fingerprint gate, listed only on its declared surfaces | **landed** (`t/635`) |
 | Peer allow-list derives from the compiled `peer` surface; the eight built-in guide tools are one declared projection until the registry carries a peer surface of its own | **landed** (`t/641`) |
+| The peer rail runs an approved binding by name through the same closed executor as the Guide, so the prompt's binding list and the verb gate agree | **landed** (`t/643`) |
 
 ## Tests
 
@@ -708,5 +717,11 @@ only on the surfaces it declares.
   `peer` surface (the reason the projection remains). It also pins
   `voice_command_parse` as a free-target on/off fast lane and checks the voice
   allow-list keeps no second literal.
+- `t/643-peer-binding.t` — an approved binding is part of the peer surface: the
+  prompt offers it, the gate accepts it, and the peer runs its closed primitive
+  (a merged `app` binding reaches the app bridge, a `say` binding speaks). A
+  binding outside the active set is neither offered nor accepted. A compiled
+  peer definition and a learned verb still run, and the prompt's offered set
+  equals the gate's accepted set.
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.
