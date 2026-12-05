@@ -447,7 +447,7 @@ sub coding_verify_text {
 # The propose mode's tool loop: the same verbs' shape, but write only stages the
 # whole file, so the agent can change nothing here.
 sub coding_propose_execute {
-	my ($action, $staged) = @_;
+	my ($action, $staged, $consult) = @_;
 	my $a = $action->{'action'} // '';
 	if ($a eq 'list') {
 		my $abs = &error_watch_path($action->{'path'});
@@ -470,6 +470,7 @@ sub coding_propose_execute {
 		return length($text) ? $text : '(empty file)';
 	}
 	if ($a eq 'write') {
+		return 'refused: a consultation does not write' if $consult;
 		my $abs = &error_watch_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;
 		my $rel = &error_watch_rel($action->{'path'});
@@ -501,6 +502,68 @@ sub coding_propose_execute {
 		return $action->{'text'} // '';
 	}
 	return 'unknown action: ' . $a;
+}
+
+# One bounded consultation: the Guide asks the Coding agent how the house does
+# something. The agent may list and read files and run the read-only checks, but
+# it can never write or propose a file. Returns the answer, the steps it took and
+# the model it used.
+sub coding_consult {
+	my ($question, %opts) = @_;
+	$question = defined $question ? "$question" : '';
+	my $model = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant' })
+		|| &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' });
+	return { ok => 0, error => 'No Coding model is set (Configure -> Plat).' } unless $model;
+	my $thinking = &subs::ai_role_thinking_effective('coding_assistant');
+	my $ai_start = { calls => $ai_tokens->{'calls'}, in => $ai_tokens->{'in'}, out => $ai_tokens->{'out'} };
+	# a fallback model's stand-down notice must not speak from this fork
+	local $say_quiet = 1;
+	my $system = "You are the JawnOS Coding agent. The Guide asks how the house does something. "
+		. "Answer concretely: name the file/route/function/control and the steps. "
+		. "You may list/read files and run the read-only checks. Never write or propose files. "
+		. "Reply with one JSON action at a time; finish with done and a short answer.";
+	my $protocols = &coding_protocols_text();
+	$system .= "\n\nCodebase protocols (follow these):\n" . $protocols . "\n" if length $protocols;
+	my @lines = ('THE GUIDE ASKS:', $question);
+	my $app = $opts{'app'} // '';
+	push @lines, 'APP: ' . $app if defined $app && !ref $app && length $app;
+	my $context = $opts{'context'} // '';
+	push @lines, 'CONTEXT: ' . $context if defined $context && !ref $context && length $context;
+	push @lines, 'Reply with the single next JSON action.';
+	my %staged;
+	my @steps;
+	my $final = '';
+	my $tries = 0;
+	while ($tries++ < 6) {
+		my ($text, $err) = &subs::evaluation_model_call_with_fallback($model,
+			&subs::setting_grabber({ app => 'mail', setting => 'coding_assistant_fallback' }),
+			$system, join("\n", @lines), $thinking, 'coding_assistant');
+		if ($err || !$text) {
+			return { ok => 0, error => 'the model could not be reached: ' . ($err || 'no answer') };
+		}
+		my $action = eval { decode_json $text };
+		unless ($action && $action->{'action'}) {
+			if ($text =~ /(\{.*\})/s) { $action = eval { decode_json $1 }; }
+		}
+		unless ($action && $action->{'action'}) { $final = $text; last; }
+		my $obs = &coding_propose_execute($action, \%staged, 1);
+		push @steps, { action => $action, observation => $obs };
+		push @lines, 'ACTION: ' . encode_json($action);
+		push @lines, 'OBSERVATION: ' . $obs;
+		if ($action->{'action'} eq 'done' || $action->{'action'} eq 'say') {
+			$final = $action->{'text'} // '';
+			last;
+		}
+		if (($ai_tokens->{'in'} + $ai_tokens->{'out'}) - ($ai_start->{'in'} + $ai_start->{'out'}) > 40000) {
+			$final = "stopped: this run's token cap";
+			last;
+		}
+	}
+	my $run_in = $ai_tokens->{'in'} - $ai_start->{'in'};
+	my $run_out = $ai_tokens->{'out'} - $ai_start->{'out'};
+	&watch_tokens_add($run_in + $run_out);
+	$final = 'I could not find an answer.' unless defined $final && length $final;
+	return { ok => 1, text => $final, steps => \@steps, model => $model };
 }
 
 # The tracked protocol text the manager-side agent also follows (baked from the

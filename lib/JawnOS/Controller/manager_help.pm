@@ -404,7 +404,11 @@ sub action_34818 {
 		$c->render(json => { error => 'No model is selected for the guide.' });
 		return;
 	}
-	my $system = &help::actions_prompt(undef, $page_available, $rule_text, undef, $surface) . "\n\n";
+	my $prompt_app = ($t && defined $t->{'app'} && length $t->{'app'})
+		? $t->{'app'}
+		: (defined $context->{'app'} && length $context->{'app'} ? $context->{'app'} : $window_app);
+	$prompt_app = '' unless defined $prompt_app;
+	my $system = &help::actions_prompt(undef, $page_available, $rule_text, undef, $surface, $prompt_app) . "\n\n";
 	# the guide is given the wall clock so it can turn "last year", "yesterday" and
 	# "next Friday" into the absolute dates where_when and create need. The clock
 	# is the house's own zone, not the box's: the box runs on UTC on purpose, and a
@@ -1027,7 +1031,7 @@ sub action_36856 {
 		$app = $r->{'app'} if !length $app && defined $r->{'app'};
 	}
 	else {
-		my $r = &Manager::guide_verb_execute($c, $action);
+		my $r = &Manager::guide_verb_execute($c, $action, { scope_app => $app });
 		# A learned gesture is a page action the browser runs. Hand it back with
 		# the speech so the client can press it on the screen, rather than
 		# flattening it to a plain observation.
@@ -1048,7 +1052,9 @@ sub action_36856 {
 		}
 		else {
 			$observation = ref $r eq 'HASH' ? ($r->{'speech'} // '') : $r;
-			$ok = ($observation =~ /^(?:no such command|no app named)/i || $observation eq 'That action did not run.') ? 0 : 1;
+			$ok = (ref $r eq 'HASH' && defined $r->{'ok'})
+				? ($r->{'ok'} ? 1 : 0)
+				: (($observation =~ /^(?:no such command|no app named)/i || $observation eq 'That action did not run.') ? 0 : 1);
 			$outcome = $ok ? 'ran' : 'failed';
 			$result_uuid = $r->{'uuid'} if ref $r eq 'HASH' && defined $r->{'uuid'};
 		}

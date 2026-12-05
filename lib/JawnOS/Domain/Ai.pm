@@ -2017,7 +2017,8 @@ sub _voice_brain_turn {
 	if (ref $controls eq 'HASH') {
 		$verbs = { map { $_ => 1 } grep { !$voice_unhandled{$_} && &subs::voice_verb_allowed($controls, $_) } keys %{$verbs} };
 	}
-	my $system = &help::actions_prompt($verbs, 0, $text, 1, 'voice') . "\n\n";
+	my $system = &help::actions_prompt($verbs, 0, $text, 1, 'voice',
+		($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '') . "\n\n";
 	$system .= "Only the actions listed above exist on this turn; ignore any rule that names an action not listed.\n";
 	$system .= "This is a spoken conversation to the person's watch or deck, transcribed on-device: "
 		. "words may be misheard. Use the conversation so far to resolve a follow-up or an answer "

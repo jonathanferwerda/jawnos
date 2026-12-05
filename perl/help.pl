@@ -771,13 +771,15 @@ sub gesture_visible_on {
 }
 
 sub gesture_verb_names {
-	my ($surface) = @_;
+	my ($surface, $app) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
+	$app = '' unless defined $app;
 	my $rows = eval { &subs::agent_tool_active_gestures() } || [];
 	$rows = [] unless ref $rows eq 'ARRAY';
 	return [ grep {
 		ref $_ eq 'HASH' && ($_->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/
 			&& &gesture_visible_on($_, $surface)
+			&& (!length $app || (($_->{'app'} // '') eq $app))
 	} @{$rows} ];
 }
 
@@ -790,7 +792,13 @@ sub gesture_prompt_facts {
 	$line = '' if ref $line;
 	$line =~ s/\s+/ /g;
 	$line =~ s/^\s+|\s+$//g;
-	return length $line ? $line : 'a learned control';
+	$line = 'a learned control' unless length $line;
+	# A parameterised gesture names its slots after the description, so the
+	# model knows which values it may pass ("switch the seek, percent").
+	if (ref $g eq 'HASH' && ref $g->{'slots'} eq 'HASH' && keys %{ $g->{'slots'} }) {
+		$line .= ', ' . join(', ', sort keys %{ $g->{'slots'} });
+	}
+	return $line;
 }
 
 # The learned verbs as prompt lines, shaped like the built-in ones. An ability
@@ -798,7 +806,7 @@ sub gesture_prompt_facts {
 # (a closed primitive, or an app action), or a definition whose body runs in
 # order; both are exactly the shape a learned verb has.
 sub learned_tool_lines {
-	my ($with_bindings, $surface) = @_;
+	my ($with_bindings, $surface, $app) = @_;
 	$with_bindings = 1 unless defined $with_bindings;
 	$surface = 'guide' unless defined $surface && length $surface;
 	my $lines = '';
@@ -825,8 +833,10 @@ sub learned_tool_lines {
 			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
 			$lines .= '  ' . $ex . $gap . $desc . "\n";
 		}
-		foreach my $g ( @{ &gesture_verb_names($surface) } ) {
-			my $ex = '{"action":"' . $g->{'name'} . '"}';
+		foreach my $g ( @{ &gesture_verb_names($surface, $app) } ) {
+			my @slots = ref $g->{'slots'} eq 'HASH' ? sort keys %{ $g->{'slots'} } : ();
+			my $ex = '{"action":"' . $g->{'name'} . '"'
+				. join('', map { ',"' . $_ . '":"..."' } @slots) . '}';
 			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
 			$lines .= '  ' . $ex . $gap . &gesture_prompt_facts($g) . "\n";
 		}
@@ -1101,11 +1111,11 @@ sub live_verb_names {
 # abilities are named before the tool list and the model is told not to repeat
 # that story.
 sub live_ability_lines {
-	my ($surface) = @_;
+	my ($surface, $app) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
 	my $rows = &binding_verb_names();
 	my $defs = &definition_verb_names($surface);
-	my $gestures = &gesture_verb_names($surface);
+	my $gestures = &gesture_verb_names($surface, $app);
 	return '' unless (@{$rows} || @{$defs} || @{$gestures});
 	my @lines;
 	if (@{$rows}) {
@@ -1232,8 +1242,9 @@ sub actions_prompt {
 	# smaller list. $surface (guide by default) picks the definitions a caller may
 	# run: a voice turn never sees a guide-only definition, and the peer rail never
 	# sees one that does not declare `peer`.
-	my ($only, $with_page, $match_text, $with_bindings, $surface) = @_;
+	my ($only, $with_page, $match_text, $with_bindings, $surface, $app) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
+	$app = '' unless defined $app;
 	# The Confirmation Requirement (the Confirm tick in the Guide's associate
 	# panel, stored as a setting so it is the same on every machine): off means
 	# a proposed appointment is saved as it is made, so promote and discard are
@@ -1243,11 +1254,12 @@ sub actions_prompt {
 	my $header = "You are the JawnOS Guide. You can explain things, and you can operate the screen\nfor the person. Reply with EXACTLY ONE JSON object and nothing else - no prose\naround it. Choose one action, or one program when the person asks for several\nthings in one breath:\n\n";
 	# An approved binding is live house data; an earlier refusal in this thread
 	# is not evidence about the newest line. Put it ahead of the tool list.
-	$header .= &live_ability_lines($surface) unless $only && ref $only eq 'HASH' && !$with_bindings;
+	$header .= &live_ability_lines($surface, $app) unless $only && ref $only eq 'HASH' && !$with_bindings;
 	my $lines = '';
 	foreach my $t ( @gb::guide_tools ) {
 		next if $t->{'planned'};
 		next if $t->{'name'} eq 'page' && !$with_page;
+		next if $t->{'name'} eq 'consult_coding' && $surface eq 'voice';
 		next if $only && ref $only eq 'HASH' && !$only->{ $t->{'name'} };
 		next if $auto_save && ($t->{'name'} eq 'promote' || $t->{'name'} eq 'discard');
 		my $desc = $t->{'desc'};
@@ -1264,7 +1276,7 @@ sub actions_prompt {
 	}
 	# runtime verbs are added on every invocation: they are the person's own
 	# commands (and the Coding agent's), understood on every machine
-	$lines .= &learned_tool_lines(($only && ref $only eq 'HASH' && !$with_bindings) ? 0 : 1, $surface);
+	$lines .= &learned_tool_lines(($only && ref $only eq 'HASH' && !$with_bindings) ? 0 : 1, $surface, $app);
 	my $program_rule = ($only && ref $only eq 'HASH' && !$only->{'program'})
 		? ''
 		: "- When one sentence asks for several things (a light, an appointment, music, a reminder), reply with one program: {\"action\":\"program\",\"steps\":[ ... ]}. Each step is an action object exactly as you would reply on its own, in the person's order. A program with a write is proposed once for the whole list; after the person's yes every step runs in order and the program stops at the first step that fails. Never nest a program inside a program. Keep the person's order and keep each step's own app and words.";
@@ -1274,6 +1286,12 @@ sub actions_prompt {
 	my $update_rule = $auto_save
 		? "- To change an appointment that already exists (\"delay email test by 5 minutes\", \"make it last 10 minutes\", \"move it to tomorrow at 3pm\"), use update and name it by app. The Confirmation Requirement is off, so the change is saved the moment it is made - do not ask and do not call promote; say briefly what changed."
 		: "- To change an appointment that already exists (\"delay email test by 5 minutes\", \"make it last 10 minutes\", \"move it to tomorrow at 3pm\"), use update and name it by app. It only stages the change - tell the person what will change and call promote only once they agree; call discard if they decline. Never say it is changed before promote returns.";
+	my $consult_rule = $surface eq 'voice' ? '' : <<'CR';
+- Before you say you cannot, use capabilities. If capabilities has nothing, use
+  consult_coding to ask the Coding agent how the house does it. Use a control or
+  anchor it names with page or request_tool kind=gesture; use a code location to
+  request_tool kind=patch. A consult never changes anything.
+CR
 	my $rules = <<"TXT";
 Rules:
 - Navigate, search, make media and change appointments (update). Never delete, send or
@@ -1375,6 +1393,7 @@ $update_rule
   words. If it lists an action, run it with app (that app and its "do"); if it
   lists a binding, call that binding by name. Never claim an ability is missing
   until capabilities has been asked and comes back with nothing.
+$consult_rule
 - When the person asks for an ability none of the actions above can do, say plainly
   that you cannot do it yet and offer to have the Coding agent build it. Only after
   they agree, use request_tool with the words they used, the app, the effect, any

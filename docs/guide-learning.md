@@ -76,6 +76,13 @@ Learning here reads the turn ledger and changes the prompt; a request that needs
 **code** cannot be taught, so it goes through the repo instead, and the Guide
 only starts it:
 
+- **The Guide asks how first.** `consult_coding` is the fallback before a patch:
+  when the Guide does not know how the house does something, it asks the Coding
+  agent, which reads files, routes and functions and answers with the
+  control/anchor or the code location. It writes nothing and files no row. The
+  Guide then uses a control on the screen (a page action or a gesture) or, only
+  when the answer shows the code must change, files a patch. It is offered on
+  the screen, not the watch.
 - **The Guide asks.** Asked for an ability it does not have, the Guide files a
   **proposal** - the words the person used, the app, the expected effect, the
   parameters and why - and says it has asked the Coding agent. It never claims
@@ -121,6 +128,13 @@ action to the last active screen as the `pageAgentRun` console command, and
 gesture expected; an ambiguous target, a destructive control or a high-risk
 action is guarded rather than run blind. Nothing on the page changes until the
 person approved and merged it, and the Guide can never merge its own gesture.
+
+Two things narrow and widen that list. When the turn is scoped to an app - the
+window in front - only that app's gestures are listed, so a Music gesture is not
+offered on a Budget turn. A gesture may also carry `slots`: at most eight typed
+values, each a string or a number. A page action's value can be `{slot:"percent"}`
+instead of a literal, so one learned seek control takes a percentage; the Guide
+lists the slot names, and a missing value is refused rather than guessed.
 
 ## Why not PDL yet
 

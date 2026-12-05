@@ -217,6 +217,54 @@ sub agent_tool_gesture_validate {
 	$app = &subs::unformat_name($app) if defined &subs::unformat_name;
 	return { ok => 0, error => 'bad_app' } unless &_agent_tool_line_ok($app, 100) && length $app;
 
+	# A gesture may take named values so one learned control can be reused with a
+	# number or text. A slot is a type plus, for a number, an optional range; the
+	# action or expectation substitutes it by name. Keep the cleaned declarations
+	# so a slot reference can be checked against them below.
+	my $has_slots = defined $spec->{'slots'};
+	my %slot_specs;
+	if ($has_slots) {
+		my $slots = $spec->{'slots'};
+		return { ok => 0, error => 'bad_slots' } unless ref $slots eq 'HASH';
+		return { ok => 0, error => 'bad_slots' } if scalar(keys %{$slots}) > 8;
+		foreach my $slot_name (sort keys %{$slots}) {
+			return { ok => 0, error => 'bad_slots' }
+				unless $slot_name =~ /^[a-z][a-z0-9_]{1,30}$/;
+			my $def = $slots->{$slot_name};
+			my $type = 'string';
+			my %clean_slot;
+			if (ref $def eq 'HASH') {
+				foreach my $dk (keys %{$def}) {
+					return { ok => 0, error => 'bad_slots' }
+						unless $dk eq 'type' || $dk eq 'min' || $dk eq 'max';
+				}
+				if (defined $def->{'type'}) {
+					return { ok => 0, error => 'bad_slots' } if ref $def->{'type'};
+					$type = $def->{'type'};
+				}
+				$clean_slot{'type'} = $type;
+				foreach my $bound (qw(min max)) {
+					next unless exists $def->{$bound};
+					my $edge = $def->{$bound};
+					return { ok => 0, error => 'bad_slots' }
+						unless $type eq 'number' && defined $edge && !ref $edge
+							&& $edge =~ /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
+					$clean_slot{$bound} = 0 + $edge;
+				}
+			}
+			elsif (defined $def && !ref $def) {
+				$type = $def;
+				$clean_slot{'type'} = $type;
+			}
+			else {
+				return { ok => 0, error => 'bad_slots' };
+			}
+			return { ok => 0, error => 'bad_slots' }
+				unless $type eq 'string' || $type eq 'number';
+			$slot_specs{$slot_name} = \%clean_slot;
+		}
+	}
+
 	my $action = $spec->{'action'};
 	return { ok => 0, error => 'action_not_object' } unless ref $action eq 'HASH';
 	my $do = $action->{'do'} // '';
@@ -273,8 +321,22 @@ sub agent_tool_gesture_validate {
 
 	my $value = $action->{'value'};
 	if ($do =~ /^(?:fill|type|select)$/) {
-		return { ok => 0, error => 'value_needed' } unless defined $value && !ref $value;
-		return { ok => 0, error => 'bad_value' } unless &_agent_tool_line_ok($value, 500);
+		return { ok => 0, error => 'value_needed' } unless defined $value;
+		if (ref $value eq 'HASH') {
+			my @keys = keys %{$value};
+			return { ok => 0, error => 'bad_value' }
+				unless scalar(@keys) == 1 && $keys[0] eq 'slot';
+			my $slot = $value->{'slot'};
+			return { ok => 0, error => 'bad_slot' }
+				unless defined $slot && !ref $slot && $slot_specs{$slot};
+			$value = { slot => $slot };
+		}
+		elsif (ref $value) {
+			return { ok => 0, error => 'bad_value' };
+		}
+		else {
+			return { ok => 0, error => 'bad_value' } unless &_agent_tool_line_ok($value, 500);
+		}
 	}
 	else {
 		$value = undef;
@@ -294,6 +356,18 @@ sub agent_tool_gesture_validate {
 	foreach my $ekey (sort keys %{$expect}) {
 		return { ok => 0, error => 'bad_expect' } unless $expect_allowed{$ekey};
 		my $eval = $expect->{$ekey};
+		# A range is checked against a slot too: `value` and `equals` may name a
+		# declared slot. Every other expectation key stays scalar.
+		if (($ekey eq 'value' || $ekey eq 'equals') && ref $eval eq 'HASH') {
+			my @keys = keys %{$eval};
+			return { ok => 0, error => 'bad_expect' }
+				unless scalar(@keys) == 1 && $keys[0] eq 'slot';
+			my $slot = $eval->{'slot'};
+			return { ok => 0, error => 'bad_slot' }
+				unless defined $slot && !ref $slot && $slot_specs{$slot};
+			$clean_expect{$ekey} = { slot => $slot };
+			next;
+		}
 		return { ok => 0, error => 'bad_expect' } unless defined $eval && !ref $eval;
 		$clean_expect{$ekey} = $eval;
 	}
@@ -350,6 +424,7 @@ sub agent_tool_gesture_validate {
 		risk => $risk,
 	);
 	$clean{'speech'} = $speech if length $speech;
+	$clean{'slots'} = { %slot_specs } if $has_slots;
 	my $hash = &agent_tool_hash(\%clean);
 	return { ok => 1, spec => \%clean, hash => $hash };
 }
@@ -1084,7 +1159,14 @@ sub _agent_tool_gesture_record {
 		return undef unless defined $key && !ref $key && length $key;
 	}
 	elsif ($do =~ /^(?:fill|type|select)$/) {
-		return undef unless defined $action->{'value'} && !ref $action->{'value'};
+		my $value = $action->{'value'};
+		return undef unless defined $value;
+		if (ref $value eq 'HASH') {
+			return undef unless defined $value->{'slot'} && !ref $value->{'slot'};
+		}
+		elsif (ref $value) {
+			return undef;
+		}
 	}
 	else {
 		my $target = $action->{'target'};
@@ -1109,7 +1191,7 @@ sub _agent_tool_gesture_record {
 		my ($value) = @_;
 		return (defined $value && !ref $value) ? $value : '';
 	};
-	return {
+	my %record = (
 		name => $name,
 		app => $app,
 		action => $action,
@@ -1119,7 +1201,9 @@ sub _agent_tool_gesture_record {
 		surfaces => \@surfaces,
 		risk => $risk,
 		spec_hash => $text->($entry->{'spec_hash'}),
-	};
+	);
+	$record{'slots'} = { %{ $entry->{'slots'} } } if ref $entry->{'slots'} eq 'HASH';
+	return \%record;
 }
 
 # The gestures a person has activated: the synced __president/agent_gestures
@@ -1367,6 +1451,7 @@ sub agent_tool_merge {
 			name => $name,
 			app => $spec->{'app'} // '',
 			action => $action,
+			(ref $spec->{'slots'} eq 'HASH' ? (slots => { %{ $spec->{'slots'} } }) : ()),
 			words => $spec->{'words'} // '',
 			desc => $spec->{'desc'} // '',
 			speech => $spec->{'speech'} // '',

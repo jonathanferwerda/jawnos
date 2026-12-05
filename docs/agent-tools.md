@@ -36,7 +36,7 @@ when the Guide asks on a device running this code.
 |---|---|---|---|
 | `binding` | closed JSON: one allowed primitive, or `app` + `do`, with declared args | a person approves; synced | house, or one device |
 | `definition` | the jawncode source plus its canonical compiled bundle and hash | a person approves and merges; synced as data, not run yet | house |
-| `gesture` | closed JSON: one page action (`press`, `click`, `key`, `fill`, `type`, `select`, `focus`, `hover`, `scroll`) with its target, key/mods, scope, value and expected state | a person approves, then merges; synced | house; runs on the screen it names |
+| `gesture` | closed JSON: one page action (`press`, `click`, `key`, `fill`, `type`, `select`, `focus`, `hover`, `scroll`) with its target, key/mods, scope, value, optional `slots` and expected state | a person approves, then merges; synced | house; runs on the screen it names, and a scoped turn lists only that app's gestures |
 | `patch` | whole files + a test, like `staged_fixes.files` | a person merges on a repo machine | trunk, then every device pulls |
 
 A binding, a definition and a gesture are data the executor interprets (a
@@ -175,13 +175,21 @@ verify; a merge refuses a patch without both.
 
 ### Gesture
 
-`spec = { name, app, action, words, desc, speech?, surfaces, risk }`
+`spec = { name, app, action, words, desc, speech?, surfaces, risk, slots? }`
 
 - `action` is one page action: `do` is `press`, `click`, `key`, `fill`, `type`,
   `select`, `focus`, `hover` or `scroll`. `target` names the control (a selector
   or the words on it); `key` and `mods` belong to `key`; `scope` narrows where
   the page agent looks; `value` belongs to `fill`, `type` and `select`; `expect`
   is the state the page agent checks after it runs.
+- `slots` is optional: at most eight named values the gesture takes, each
+  `{ type => 'string' }` or `{ type => 'number' }`. A page action's `value` may
+  be `{ slot => 'percent' }` in place of a literal, so one learned seek control
+  takes a percentage. The Guide lists the slot names in its prompt, and a call
+  that omits a required slot is refused.
+- On a turn scoped to an app (the window in front), the Guide lists only the
+  gestures whose `app` is that app; a gesture for Music is not offered on a
+  Budget turn.
 - `surfaces` is a non-empty subset of `guide`, `associate`, `voice`, `peer` and
   `script`; an omitted list defaults to `guide`, `associate` and `voice`. The
   Guide lists a gesture only on those surfaces.
@@ -304,6 +312,10 @@ it names:
   as done.
 - The Guide's prompt lists active gestures by name, filtered by the caller's
   surface; one whose `surfaces` does not include the caller is never offered.
+  When the turn is scoped to an app, the list is narrowed further to gestures
+  whose `app` matches the window in front, so a Music gesture is not offered on
+  a Budget turn. A parameterised gesture names its `slots`; the call fills them,
+  and a missing value is refused rather than pressed.
 
 ### Build
 
@@ -359,6 +371,14 @@ directly with their own actor.
 
 ## Guide integration
 
+- `consult_coding` is the Guide's fallback before a patch. When it does not know
+  how the house does something - the words, the route or the control that would
+  carry it - it asks the Coding agent, which reads files, routes and functions
+  and answers with the control/anchor or the code location. It is read-only: it
+  writes no file, files no `agent_tools` row and stages nothing. The Guide then
+  uses a control on the screen (a page action or a gesture), or files a patch
+  only when the answer shows the code must change. It is offered on the screen
+  (`guide` and `associate`), not the watch.
 - Add a `request_tool` tool to `@gb::guide_tools` (`perl/gb/03_engines_and_tools.pl`)
   with args `words`, `app`, `effect`, `params`, `why`. It is a write.
 - Resolve it in `Manager::guide_verb_execute` (`lib/JawnOS/Manager/Part29.pm`):

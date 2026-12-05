@@ -257,7 +257,7 @@ is($no_outcome->{'rendered'}->{'ok'}, 0, 'an empty outcome is refused by the rou
 	like($js, qr/function helpDoAction\(a, cb, turn, panel\)/, 'helpDoAction takes the turn and the page panel');
 	like($js, qr/function helpTurnOutcome\(turn, payload\)/, 'the outcome helper takes the turn');
 	like($js, qr{\$\.post\('/manager/help/outcome'}, 'the helper posts the outcome route');
-	like($js, qr{/manager/help/verb', \{ action: JSON\.stringify\(a\), turn: turn, app: a\.app \|\| ''}, 'the verb fallback sends the turn and app');
+	like($js, qr{/manager/help/verb', \{ action: JSON\.stringify\(a\), turn: turn, app: a\.app \|\| \(typeof pageAgentApp === 'function' \? pageAgentApp\(panel\) : ''\)}, 'the verb fallback sends the turn and the window app');
 	like($js, qr/turn: turn, ok: payload\.ok \? 1 : 0/, 'the helper passes the turn and ok');
 	like($js, qr/result_uuid: r\.staged, outcome: 'staged'/, 'create reports the staged uuid');
 	like($js, qr/result_uuid: p\.uuid, outcome: 'confirmed'/, 'create reports the promoted uuid');

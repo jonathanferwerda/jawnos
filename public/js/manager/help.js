@@ -905,7 +905,7 @@ function helpDoAction(a, cb, turn, panel) {
 	}
 	// a runtime (learned) verb, or anything the browser has no local effect for:
 	// the server runs it through its primitive executor and reports back
-	$.post('/manager/help/verb', { action: JSON.stringify(a), turn: turn, app: a.app || '' }, function (r) {
+	$.post('/manager/help/verb', { action: JSON.stringify(a), turn: turn, app: a.app || (typeof pageAgentApp === 'function' ? pageAgentApp(panel) : '') }, function (r) {
 		if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'That command did not run.'); return; }
 		// A write - an app action or a binding - is held for the person's yes.
 		// Stop the step loop and show the question; the next turn carries the

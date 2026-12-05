@@ -865,11 +865,30 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		return join("\n", @lines) . "\n\n" . $summary if @lines;
 		return $summary;
 	}
+	# Asking the Coding agent how the house does something is a read-only
+	# consultation: it reads code and answers, and can never write.
+	if ($name eq 'consult_coding') {
+		my $question = $action->{'question'} // $action->{'text'} // $action->{'query'} // '';
+		$question = '' if ref $question;
+		my $app = $action->{'app'} // '';
+		$app = '' if ref $app;
+		my $context = $action->{'context'} // '';
+		$context = '' if ref $context;
+		my $r = &subs::coding_consult($question, app => $app, context => $context);
+		return { ok => $r->{'ok'},
+			speech => ($r->{'text'} || $r->{'error'} || 'I could not consult the Coding agent.') };
+	}
 	# A learned gesture is an approved page action with a name. It is a write, so
 	# the model runs it only when the newest line asks; the browser then presses it
 	# on the screen named by the surface, and a voice turn sends it there.
 	my $g = _guide_gesture_lookup($name);
 	if ($g) {
+		# A scoped turn may only run a gesture that belongs to its app. An
+		# unscoped gesture is not a match once a scope is named.
+		if (length($opts->{'scope_app'} // '')
+			&& length($g->{'app'} // '') && $g->{'app'} ne $opts->{'scope_app'}) {
+			return { ok => 0, error => 'That ability belongs to a different app.' };
+		}
 		# A screen turn may arrive from the Help window or an associate; the
 		# browser does not send which, so accept either screen surface. A voice
 		# turn names `voice` explicitly.
@@ -879,7 +898,32 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			: (&help::gesture_visible_on($g, 'guide') || &help::gesture_visible_on($g, 'associate'));
 		return { ok => 0, error => 'That ability is not available here.' }
 			unless $visible;
-		my $page = { %{ $g->{'action'} }, action => 'page', app => $g->{'app'}, gesture => $name };
+		# A parameterised gesture substitutes the model's args into its page
+		# action. Build copies so the stored gesture is never mutated.
+		my $page_action = { %{ $g->{'action'} } };
+		my $slot_value = sub {
+			my ($slot) = @_;
+			my $v = defined $slot ? $action->{$slot} : undef;
+			return (undef, 'I need the "' . ($slot // '') . '" value.')
+				unless defined $v && !ref $v;
+			return ($v, undef);
+		};
+		if (ref $page_action->{'value'} eq 'HASH' && defined $page_action->{'value'}->{'slot'}) {
+			my ($v, $err) = $slot_value->($page_action->{'value'}->{'slot'});
+			return { ok => 0, error => $err } if defined $err;
+			$page_action->{'value'} = $v;
+		}
+		if (ref $page_action->{'expect'} eq 'HASH') {
+			my %expect = %{ $page_action->{'expect'} };
+			foreach my $k (qw(value equals)) {
+				next unless ref $expect{$k} eq 'HASH' && defined $expect{$k}->{'slot'};
+				my ($v, $err) = $slot_value->($expect{$k}->{'slot'});
+				return { ok => 0, error => $err } if defined $err;
+				$expect{$k} = $v;
+			}
+			$page_action->{'expect'} = \%expect;
+		}
+		my $page = { %{$page_action}, action => 'page', app => $g->{'app'}, gesture => $name };
 		if ($opts->{voice}) {
 			my $target = eval { &subs::activity_most_recent('') } || '';
 			$page->{device_uuid} = $target if length $target;
