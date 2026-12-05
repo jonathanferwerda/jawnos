@@ -345,7 +345,7 @@ sub now_me($data) {
 			# 'all' is the house-wide key: every machine reads this row by chip,
 			# so a phone and a desktop never keep two copies that disagree.
 			&subs::setting_setter({
-				app => $edt, setting => 'wifi', value => encode_json($wifi_push),
+				app => $edt, setting => 'wifi', value => encode_json(&subs::embedded_wifi_seal($wifi_push)),
 				subsetting => $chip_id, device => 'all', server_time => $row_time,
 			});
 		}

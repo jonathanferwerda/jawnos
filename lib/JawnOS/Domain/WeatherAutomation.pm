@@ -1280,7 +1280,7 @@ sub weather_sources_save($opts = {}) {
 	if (defined $opts->{'api_key'}) {
 		my $api = $opts->{'api_key'};
 		$api =~ s/^\s+|\s+$//g;
-		&subs::setting_setter({ app => 'weather', setting => 'pws_api_key', value => $api });
+		&subs::setting_setter({ app => 'weather', setting => 'pws_api_key', value => &subs::secret_seal($api) });
 	}
 	return &weather_sources_state({
 		location => $key,

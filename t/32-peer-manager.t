@@ -138,7 +138,7 @@ like($source, qr/sub peer_useragent \{.*?peer_live_manager/s,
 	'peer_useragent resolves the live manager before it is used');
 unlike($source, qr/return \(undef, \$rm\) unless \$rm && \$rm->\{'cookie'\}/,
 	'a peer with no stored cookie is not skipped before the request');
-like($source, qr/decode_json\(\$rm->\{'cookie'\} \|\| ''\)/,
-	'peer_useragent accepts an empty cookie jar');
+like($source, qr/decode_json\(&subs::secret_open\(\$rm->\{'cookie'\} \|\| ''\)\)/,
+	'peer_useragent opens the stored cookie jar before using it');
 
 done_testing();

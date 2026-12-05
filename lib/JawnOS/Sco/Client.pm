@@ -39,10 +39,12 @@ our %UNREACHABLE;
 sub _house_setting {
 	my ($setting) = @_;
 	my $value = eval { &subs::setting_grabber({ app => 'misc', setting => $setting, device => 'all', benign => 1 }) };
+	$value = &subs::secret_open($value) if defined $value && length $value;
 	return $value if defined $value && length $value;
 	# an older build stored these per device; keep reading that row until the
 	# house one exists
 	my $legacy = eval { &subs::misc_setting($setting) };
+	$legacy = &subs::secret_open($legacy) if defined $legacy && length $legacy;
 	return (defined $legacy && length $legacy) ? $legacy : '';
 }
 

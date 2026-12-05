@@ -841,6 +841,40 @@ sub suds_grabber {
 	return $gb::suds;
 }
 
+# ---- a sealed value ---------------------------------------------------------
+#
+# A credential kept in `settings` or on a row is not a note: it is one short
+# value a caller wants back as plaintext. These wrap it in the same JS1 envelope
+# the note path uses, so a copy of the database without the vault gives nothing
+# away. A value written before this build - plain, or sealed by an older path -
+# still reads as it did. A machine with no key keeps the value as it is rather
+# than losing it; the backfill seals it once the key is available.
+sub secret_seal {
+	my ($plain) = @_;
+	return $plain unless defined $plain && length $plain;
+	return $plain if index($plain, 'JS1:') == 0;
+	my $key = eval { &suds_grabber() } || '';
+	return $plain unless length $key;
+	my $sealed = eval { &note_encrypter($key, $plain) };
+	return (defined $sealed && length $sealed) ? $sealed : $plain;
+}
+
+sub secret_open {
+	my ($value) = @_;
+	return $value unless defined $value && length $value;
+	return $value unless index($value, 'JS1:') == 0;
+	my $key = eval { &suds_grabber() } || '';
+	return $value unless length $key;
+	my $plain = eval { &note_decrypter($key, $value) };
+	return (defined $plain && length $plain) ? $plain : $value;
+}
+
+sub secret_setting_read {
+	my ($app, $setting) = @_;
+	return '' unless defined $app && defined $setting;
+	return &secret_open(&setting_grabber({ app => $app, setting => $setting }));
+}
+
 # --- peer keys ---------------------------------------------------------------
 # Every machine gets an Ed25519 keypair at first use (~/.peer.key, 0600, never
 # in the database or a code sync). Requests between machines carry a timestamp,

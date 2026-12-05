@@ -135,7 +135,7 @@ sub action_43050 {
 	my $chip_id = $c->param('chip_id');
 	my ($wifi) = &subs::embedded_wifi_row($edt, $chip_id);
 	$wifi->{$field} = $value;
-	my $json_wifi = encode_json $wifi;
+	my $json_wifi = encode_json &subs::embedded_wifi_seal($wifi);
 
 	my $returner = &subs::setting_setter({ app => $edt, setting => 'wifi', value => $json_wifi, subsetting => $chip_id, device => 'all' });
 	my $teletype = &subs::device_lister($timestamp, $edt);

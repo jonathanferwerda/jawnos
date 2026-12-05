@@ -127,7 +127,7 @@ sub remote_agent_for {
 	# failing with the app-required page instead of reaching the archive route.
 	$ua->on(start => sub { my ($ua, $tx) = @_; &peer_sign_request($tx->req); });
 	if ($rm->{'cookie'}) {
-		my $cookies = eval { return decode_json $rm->{'cookie'} } || [];
+		my $cookies = eval { return decode_json &subs::secret_open($rm->{'cookie'}) } || [];
 		foreach my $cookie ( @{$cookies} ) {
 			$ua->cookie_jar->add(
 				Mojo::Cookie::Response->new(

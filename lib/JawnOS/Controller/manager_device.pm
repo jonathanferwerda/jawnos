@@ -773,7 +773,7 @@ sub _controller_leaf_from_house {
 			# accepts. A roster key can rotate or a mirror row can be stale, while
 			# the session this machine already syncs under still names it; send
 			# both, over the verified connection only.
-			my $jar = eval { decode_json($rm->{'cookie'} // '') };
+			my $jar = eval { decode_json(&subs::secret_open($rm->{'cookie'} // '')) };
 			if (ref $jar eq 'ARRAY') {
 				require Mojo::Cookie::Response;
 				foreach my $c ( @{$jar} ) {

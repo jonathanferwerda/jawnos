@@ -895,15 +895,17 @@ sub manager_starter() {
 		my $sco_port = eval { &subs::setting_grabber({ app => 'misc', setting => 'sco_port', device => 'all', benign => 1 }) } || '';
 		$sco_port = 45700 unless $sco_port =~ /^\d{1,5}$/ && $sco_port > 0 && $sco_port < 65536;
 		my $sco_token = eval { &subs::setting_grabber({ app => 'misc', setting => 'sco_token', device => 'all', benign => 1 }) } || '';
+		$sco_token = &subs::secret_open($sco_token);
 		unless (length $sco_token || !$is_gateway) {
 			$sco_token = eval {
 				require Crypt::PRNG;
 				Crypt::PRNG::random_bytes_hex(16);
 			} || &subs::random_string_creator(32);
-			eval { &subs::setting_setter({ app => 'misc', setting => 'sco_token', value => $sco_token, device => 'all' }) };
+			eval { &subs::setting_setter({ app => 'misc', setting => 'sco_token', value => &subs::secret_seal($sco_token), device => 'all' }) };
 		}
 		# A token no device can read would expose a face nobody can use.
 		my $stored_token = eval { &subs::setting_grabber({ app => 'misc', setting => 'sco_token', device => 'all', benign => 1 }) } || '';
+		$stored_token = &subs::secret_open($stored_token);
 		my @sco_face = ($is_gateway && length($sco_token) && $stored_token eq $sco_token)
 			? ('--listen', '0.0.0.0:' . $sco_port, '--token', $sco_token)
 			: ();

@@ -115,7 +115,7 @@ sub action_25444 {
 	foreach my $mkr ( @{$map_key_rows} ) {
 		my $provider = $mkr->{'setting'};
 		$provider =~ s/^map_key_//;
-		push @{$map_keys}, { provider => $provider, value => $mkr->{'value'} };
+		push @{$map_keys}, { provider => $provider, value => &subs::secret_open($mkr->{'value'}) };
 	}
 	# Each app remembers its own appointment-details layout: the Dist view and
 	# whether the Dist, Measures and Duties sections were left open. The answer is

@@ -250,6 +250,53 @@ sub embedded_wifi_usable {
 	return 1;
 }
 
+# The two secrets in a device's `wifi` row. The rest of the row - its network
+# name, its access-point name and band - stays plain so a panel can list it
+# without the vault; the network key and the board's own AP password are sealed
+# with the house key. A machine that reads the row opens them again, so the
+# device still receives the passphrase it joins with.
+sub embedded_wifi_secret_fields {
+	return qw(password ap_password);
+}
+
+sub embedded_wifi_seal {
+	# Return a copy of the row with its two passwords sealed. Without a vault the
+	# values are handed back untouched rather than lost: the row stays readable,
+	# and the next save seals them. A value already sealed is left alone so a
+	# caller that reads, edits and writes the row cannot double-wrap it.
+	my ($wifi) = @_;
+	return $wifi unless ref $wifi eq 'HASH';
+	my $sealed = { %{$wifi} };
+	my $key = eval { &subs::suds_grabber() } || '';
+	return $sealed unless length $key;
+	foreach my $field ( &embedded_wifi_secret_fields() ) {
+		my $value = $sealed->{$field};
+		next unless defined $value && length $value;
+		next if index($value, 'JS1:') == 0;
+		my $cipher = eval { &subs::note_encrypter($key, $value) };
+		$sealed->{$field} = $cipher if defined $cipher && length $cipher;
+	}
+	return $sealed;
+}
+
+sub embedded_wifi_open {
+	# The inverse, in place. A row written by an older build carries plain values;
+	# a blob whose key is not on this machine is left exactly as it was, so a
+	# locked vault never loses the row.
+	my ($wifi) = @_;
+	return $wifi unless ref $wifi eq 'HASH';
+	my @sealed = grep { defined $wifi->{$_} && index($wifi->{$_}, 'JS1:') == 0 }
+		&embedded_wifi_secret_fields();
+	return $wifi unless @sealed;
+	my $key = eval { &subs::suds_grabber() } || '';
+	return $wifi unless length $key;
+	foreach my $field (@sealed) {
+		my $plain = eval { &subs::note_decrypter($key, $wifi->{$field}) };
+		$wifi->{$field} = $plain if defined $plain && length $plain;
+	}
+	return $wifi;
+}
+
 # ---- multi-link bridge state (protocol v2) --------------------------------
 # A desktop or phone bridge can hold several radios at once. Every link event
 # names its MAC; keep the same map here so a send, a yield and a sighting can
@@ -364,11 +411,14 @@ sub embedded_operator_door {
 }
 
 sub embedded_wifi_row {
-	# The newest `wifi` row a device owns, with the raw JSON beside it. Any
-	# machine may have written it (the panel, a Now Me, a USB provision), and an
-	# older build wrote under its own device class, so read by the device's chip
-	# key rather than by this machine's class - the same rule as
-	# embedded_operator_door. Returns ({}, '{}') when nothing is stored.
+	# The newest `wifi` row a device owns, with its JSON beside it. Any machine
+	# may have written it (the panel, a Now Me, a USB provision), and an older
+	# build wrote under its own device class, so read by the device's chip key
+	# rather than by this machine's class - the same rule as
+	# embedded_operator_door. The passwords are opened here, so a caller gets the
+	# plaintext it has always had; the JSON beside it is re-encoded only when a
+	# sealed field had to be opened, which keeps the stored bytes unchanged for
+	# a legacy plain row. Returns ({}, '{}') when nothing is stored.
 	my ($edt, $chip_id) = @_;
 	return ({}, '{}') unless $edt && $chip_id;
 	my $row = &subs::db_query(
@@ -377,7 +427,14 @@ sub embedded_wifi_row {
 	)->hashes->[0];
 	my $json = ($row && defined $row->{'value'}) ? $row->{'value'} : '';
 	my $decoded = eval { decode_json $json } || {};
-	return ((ref $decoded eq 'HASH' ? $decoded : {}), ($json ne '' ? $json : '{}'));
+	my $wifi = ref $decoded eq 'HASH' ? $decoded : {};
+	my @sealed = grep { defined $wifi->{$_} && index($wifi->{$_}, 'JS1:') == 0 }
+		&embedded_wifi_secret_fields();
+	if (@sealed) {
+		&embedded_wifi_open($wifi);
+		$json = encode_json($wifi);
+	}
+	return ($wifi, ($json ne '' ? $json : '{}'));
 }
 
 # The embedded devices' one authentication check: a watch, deck or alarmclock

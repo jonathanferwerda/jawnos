@@ -30,10 +30,14 @@ my ($known_src) = $network =~ /(sub ble_homebase_known \{.*?\n\})/s;
 my ($alive_src) = $network =~ /(sub ble_homebase_alive \{.*?\n\})/s;
 my ($wifi_src)  = $network =~ /(sub embedded_wifi_current \{.*?\n\})/s;
 my ($row_src)   = $network =~ /(sub embedded_wifi_row \{.*?\n\})/s;
+my ($fields_src) = $network =~ /(sub embedded_wifi_secret_fields \{.*?\n\})/s;
+my ($seal_src)   = $network =~ /(sub embedded_wifi_seal \{.*?\n\})/s;
+my ($open_src)   = $network =~ /(sub embedded_wifi_open \{.*?\n\})/s;
 my ($home_src)  = $network =~ /(sub embedded_homebase_ip \{.*?\n\})/s;
 my ($usable_src) = $network =~ /(sub embedded_wifi_usable \{.*?\n\})/s;
 ok($match_src && $known_src && $alive_src && $wifi_src && $row_src && $home_src && $usable_src,
 	'the seven helpers are still one function each');
+ok($fields_src && $seal_src && $open_src, 'the Wi-Fi sealing helpers are one function each');
 
 {
 	no warnings 'redefine';
@@ -42,6 +46,9 @@ ok($match_src && $known_src && $alive_src && $wifi_src && $row_src && $home_src 
 	eval $alive_src; is($@, '', 'ble_homebase_alive compiles');
 	eval $wifi_src;  is($@, '', 'embedded_wifi_current compiles');
 	eval $row_src;   is($@, '', 'embedded_wifi_row compiles');
+	eval $fields_src; is($@, '', 'embedded_wifi_secret_fields compiles');
+	eval $seal_src;  is($@, '', 'embedded_wifi_seal compiles');
+	eval $open_src;  is($@, '', 'embedded_wifi_open compiles');
 	eval $home_src;  is($@, '', 'embedded_homebase_ip compiles');
 	eval $usable_src; is($@, '', 'embedded_wifi_usable compiles');
 }
@@ -62,6 +69,21 @@ sub ble_fallback_grace { return 900_000 }
 sub ble_fallback_stop_grace { return 180_000 }
 sub subs::rightNow { return $NOW }
 sub decode_json { return JSON::PP::decode_json($_[0]) }
+sub encode_json { return JSON::PP::encode_json($_[0]) }
+# The house key and the two sealing primitives, in a form a test can reverse.
+our $SEAL_KEY = 'house-key';
+sub subs::suds_grabber { return $SEAL_KEY }
+sub subs::note_encrypter {
+	my ($key, $value) = @_;
+	return undef unless defined $key && length $key;
+	return 'JS1:' . $value;
+}
+sub subs::note_decrypter {
+	my ($key, $value) = @_;
+	return undef unless defined $key && length $key;
+	return undef unless defined $value && index($value, 'JS1:') == 0;
+	return substr($value, 4);
+}
 sub Manager::network_helper { return $NETWORK_ANSWER }
 sub lan_address_ok {
 	my ($ip) = @_;
@@ -154,6 +176,31 @@ is($stored_json, '{"ssid":"jawn","password":"new","ap_ssid":"Pico"}',
 is_deeply((embedded_wifi_row('watch', '4929592'))[0], {}, 'no row is an empty hash');
 is((embedded_wifi_row('watch', '4929592'))[1], '{}', 'and a JSON empty object');
 
+# --- the row's passwords are sealed at rest ------------------------------
+my $sealed_out = embedded_wifi_seal({ ssid => 'jawn', password => 'F1r3w00d',
+	ap_ssid => 'Pico', ap_password => 'boardpass', band => '2.4ghz' });
+is($sealed_out->{'password'}, 'JS1:F1r3w00d', 'the network key is sealed');
+is($sealed_out->{'ap_password'}, 'JS1:boardpass', 'the board password is sealed');
+is($sealed_out->{'ssid'}, 'jawn', 'the network name stays plain so a panel can list it');
+is(embedded_wifi_seal($sealed_out)->{'password'}, 'JS1:F1r3w00d',
+	'a second seal does not double-wrap a stored value');
+my $opened_out = embedded_wifi_open({ %{$sealed_out} });
+is($opened_out->{'password'}, 'F1r3w00d', 'opening restores the network key');
+is($opened_out->{'ap_password'}, 'boardpass', 'and the board password');
+is(embedded_wifi_open({ password => 'plain' })->{'password'}, 'plain',
+	'a legacy plain value is left alone');
+$SEAL_KEY = '';
+is(embedded_wifi_seal({ password => 'plain' })->{'password'}, 'plain',
+	'with no vault the value is kept rather than lost');
+$SEAL_KEY = 'house-key';
+@WIFI_ROWS = ({ value => '{"ssid":"jawn","password":"JS1:F1r3w00d","ap_ssid":"Pico","ap_password":"JS1:boardpass"}' });
+my ($sealed_row, $sealed_json) = embedded_wifi_row('watch', '4929592');
+is($sealed_row->{'password'}, 'F1r3w00d', 'a stored sealed row opens for its readers');
+is($sealed_row->{'ap_password'}, 'boardpass', 'including the board password');
+is(decode_json($sealed_json)->{'password'}, 'F1r3w00d',
+	'and the JSON handed to the device is plaintext');
+@WIFI_ROWS = ();
+
 ok(embedded_wifi_usable({ ssid => 'Digby Digs', band => '2.4ghz' }),
 	'a stored 2.4 GHz row is usable');
 ok(!embedded_wifi_usable({ ssid => 'Digby Digs 5Ghz', band => '5ghz' }),
@@ -200,8 +247,8 @@ like($part35, qr/band => \$wifi_now->\{'band'\}/,
 	'the pushed row records its band');
 like($part35, qr/my \$wifi_push;.*?unless \(\$keep_pairing\).*?&subs::embedded_wifi_current\(\)/s,
 	'Now Me reads this machine\'s Wi-Fi only for an explicit pairing');
-like($part35, qr/setting => 'wifi', value => encode_json\(\$wifi_push\),\s*subsetting => \$chip_id/s,
-	'it stores the network on the device\'s keyed wifi row');
+like($part35, qr/setting => 'wifi', value => encode_json\(&subs::embedded_wifi_seal\(\$wifi_push\)\),\s*subsetting => \$chip_id/s,
+	'it stores the network on the device\'s keyed wifi row, sealed');
 like($part35, qr/message => \{ type => 'wifi', data => \{/,
 	'and carries it over the Bluetooth link beside Now Me');
 
@@ -219,6 +266,9 @@ like(read_file("$root/lib/JawnOS/Controller/manager_misc13.pm"),
 	qr/setting => 'wifi', value => \$json_wifi, subsetting => \$chip_id, device => 'all'/,
 	'the panel stores wifi under the house-wide key');
 like(read_file("$root/lib/JawnOS/Controller/manager_misc13.pm"),
+	qr/my \$json_wifi = encode_json &subs::embedded_wifi_seal\(\$wifi\)/,
+	'the panel seals the passwords before it stores the row');
+like(read_file("$root/lib/JawnOS/Controller/manager_misc13.pm"),
 	qr/&subs::embedded_wifi_usable\(\$wifi\)/,
 	'the panel refuses a 5 GHz row');
 like(read_file("$root/lib/JawnOS/Controller/manager_embedded.pm"),
@@ -235,5 +285,9 @@ like($loader, qr/'JawnOS::Domain::Network' for qw\([^)]*\bembedded_homebase_ip\b
 	'Loader.pm maps embedded_homebase_ip to Network.pm');
 like($loader, qr/'JawnOS::Domain::Network' for qw\([^)]*\bembedded_wifi_usable\b/,
 	'Loader.pm maps embedded_wifi_usable to Network.pm');
+like($loader, qr/'JawnOS::Domain::Network' for qw\([^)]*\bembedded_wifi_seal\b/,
+	'Loader.pm maps embedded_wifi_seal to Network.pm');
+like($loader, qr/'JawnOS::Domain::Network' for qw\([^)]*\bembedded_wifi_open\b/,
+	'Loader.pm maps embedded_wifi_open to Network.pm');
 
 done_testing();

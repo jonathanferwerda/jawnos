@@ -204,7 +204,7 @@ sub action_33472 {
 	my $hidden_maps = eval { return decode_json $settings->{'hidden_maps'} } || [];
 	my %hidden = map { $_ => 1 } @{$hidden_maps};
 	$maps = [ grep { $_->{'guessed'} || !$hidden{ $_->{'uuid'} } } @{$maps} ];
-	my %map_keys = map { $_ => (&subs::setting_grabber({ app => '__president', setting => 'map_key_' . $_ }) || '') } qw(maptiler mapbox stadia thunderforest carto);
+	my %map_keys = map { $_ => &subs::secret_setting_read('__president', 'map_key_' . $_) } qw(maptiler mapbox stadia thunderforest carto);
 	$c->render(json => {
 		maps => $maps,
 		points => $points,

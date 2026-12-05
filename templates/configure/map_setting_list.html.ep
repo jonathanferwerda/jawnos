@@ -18,7 +18,7 @@
 	<h3 style="margin-top:0;">Tile service keys</h3>
 	<% foreach my $service ( @services ) {
 		my ($id, $name, $url) = @{$service};
-		my $value = &subs::setting_grabber({ app => '__president', setting => 'map_key_' . $id });
+		my $value = &subs::secret_setting_read('__president', 'map_key_' . $id);
 	%>
 		<div class="cfg-row">
 			<label><%= $name %></label>

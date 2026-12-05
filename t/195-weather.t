@@ -23,6 +23,7 @@ require "$root/lib/JawnOS/Domain/Weather.pm";
 require "$root/lib/JawnOS/Domain/WeatherHistory.pm";
 require "$root/lib/JawnOS/Domain/Format.pm";
 require "$root/lib/JawnOS/Domain/WeatherAutomation.pm";
+require "$root/lib/JawnOS/Domain/Crypt.pm";
 require "$root/lib/JawnOS/Domain/Device2.pm";
 require "$root/lib/JawnOS/Manager/Part15.pm";
 
@@ -2750,6 +2751,7 @@ like($loader, qr/weather_observe_leader/, 'and the household leader');
 		return 1;
 	};
 	local *subs::weather_pws_api_key = sub { return 'test-key' };
+	local *subs::suds_grabber = sub { return '' };
 	local *subs::weather_pws_pick = sub { return { error => 'none' } };
 	my $saved = subs::weather_sources_save({ location => 'loc:home', mode => 'closest', api_key => 'abc123' });
 	is($saved->{'source'}{'mode'}, 'closest', 'Closest saves for the place');

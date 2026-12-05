@@ -519,6 +519,7 @@ sub action_19216 {
 	my $timestamp = $c->param('timestamp');
 	my $setting = &subs::unformat_name($c->param('setting'));
 	my $value = $c->param('value');
+	$value = &subs::secret_seal($value) if $setting =~ /^map_key_/;
 	my $device = &subs::unformat_name($c->param('device'));
 	# A worker range is two settings that must stay ordered. Let the domain
 	# helper clamp the count and move the other side when it has to, instead of

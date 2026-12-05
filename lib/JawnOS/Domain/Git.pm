@@ -297,7 +297,7 @@ sub peer_useragent {
 	# rail, and the levels health probe is a peer_verify route, not a browser
 	# one. Requiring a cookie here skipped every cookie-less peer before a
 	# request was made (the controller was absent from the levels, 2026-11-25).
-	my $jar = eval { decode_json($rm->{'cookie'} || '') };
+	my $jar = eval { decode_json(&subs::secret_open($rm->{'cookie'} || '')) };
 	$jar = [] unless $jar && ref $jar eq 'ARRAY';
 	require Mojo::Cookie::Response;
 	my $ua = Mojo::UserAgent->new;

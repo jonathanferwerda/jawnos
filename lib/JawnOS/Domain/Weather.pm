@@ -874,7 +874,7 @@ sub weather_http_get($url, $ua) {
 # one the page uses, so Closest works before anyone signs up for a key. A saved
 # key always wins, and the dialog names which one is in use.
 sub weather_pws_api_key() {
-	my $key = eval { &setting_grabber({ app => 'weather', setting => 'pws_api_key' }) };
+	my $key = eval { &secret_setting_read('weather', 'pws_api_key') };
 	$key = '' unless defined $key;
 	$key =~ s/^\s+|\s+$//g;
 	return $key if length $key;
@@ -895,7 +895,7 @@ sub weather_pws_api_key() {
 }
 
 sub weather_pws_key_source() {
-	my $saved = eval { &setting_grabber({ app => 'weather', setting => 'pws_api_key' }) };
+	my $saved = eval { &secret_setting_read('weather', 'pws_api_key') };
 	$saved = '' unless defined $saved;
 	$saved =~ s/^\s+|\s+$//g;
 	return 'setting' if length $saved;

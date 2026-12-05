@@ -468,6 +468,82 @@ sub purchase_source_uuid_parent {
 			&db_query('delete from settings where app = ? and setting = ?', '__president', 'password_share');
 			return 1;
 		},
+		'wifi_settings_sealed_v1' => sub {
+			# A device's `wifi` row carried its network key and access-point
+			# password as plain JSON (the Embedded panel, a Now Me and a USB
+			# provision all wrote it). Seal those two fields under the house key;
+			# the rest of the row stays plain so a panel can list it. A vault that
+			# cannot be opened, or a value the cipher refuses, leaves the pass for
+			# the next login rather than recording a job it did not do.
+			my $key = eval { &subs::suds_grabber() } || '';
+			return 0 unless length $key;
+			my $rows = &db_query("select rowid as row_id, value from settings where setting = 'wifi' and length(value) > 0")->hashes || [];
+			my ($sealed_n, $failed) = (0, 0);
+			foreach my $row ( @{$rows} ) {
+				my $wifi = eval { decode_json($row->{'value'}) };
+				next unless ref $wifi eq 'HASH';
+				my @plain = grep { defined $wifi->{$_} && length $wifi->{$_} && index($wifi->{$_}, 'JS1:') != 0 }
+					&subs::embedded_wifi_secret_fields();
+				next unless @plain;
+				my $sealed_wifi = &subs::embedded_wifi_seal($wifi);
+				if ( grep { index($sealed_wifi->{$_} // '', 'JS1:') != 0 } @plain ) { $failed++; next; }
+				my $new = encode_json($sealed_wifi);
+				next if $new eq $row->{'value'};
+				&db_update('settings', { value => $new, server_time => &rightNow() },
+					{ rowid => $row->{'row_id'}, value => $row->{'value'} });
+				$sealed_n++;
+			}
+			&say_it('backfill wifi_settings_sealed_v1: sealed ' . $sealed_n . ' wifi row(s)');
+			return $failed ? 0 : 1;
+		},
+		'secret_settings_sealed_v1' => sub {
+			# The remaining credentials kept as plain settings: the weather
+			# station key, the screened-call gateway token, the LoRaWAN AppKey and
+			# webhook token, and the Travel basemap keys. Seal each in place; a value
+			# that is already sealed is left alone, and a vault that cannot be
+			# opened leaves the pass for a later login.
+			my $key = eval { &subs::suds_grabber() } || '';
+			return 0 unless length $key;
+			my $rows = &db_query(
+				"select rowid as row_id, value from settings where length(value) > 0 and ("
+				. "(app = 'weather' and setting = 'pws_api_key')"
+				. " or (app = 'misc' and setting = 'sco_token')"
+				. " or (app = 'mail' and setting in ('lorawan_app_key','lorawan_webhook_token'))"
+				. " or (app = '__president' and setting like 'map_key_%')"
+				. ")"
+			)->hashes || [];
+			my ($sealed_n, $failed) = (0, 0);
+			foreach my $row ( @{$rows} ) {
+				next if index($row->{'value'}, 'JS1:') == 0;
+				my $sealed = &subs::secret_seal($row->{'value'});
+				if (index($sealed // '', 'JS1:') != 0) { $failed++; next; }
+				next if $sealed eq $row->{'value'};
+				&db_update('settings', { value => $sealed, server_time => &rightNow() },
+					{ rowid => $row->{'row_id'}, value => $row->{'value'} });
+				$sealed_n++;
+			}
+			&say_it('backfill secret_settings_sealed_v1: sealed ' . $sealed_n . ' setting(s)');
+			return $failed ? 0 : 1;
+		},
+		'remote_cookie_sealed_v1' => sub {
+			# A peer's resident session cookie is a bearer login. It was stored as
+			# the raw JSON jar; seal the whole value under the house key, and every
+			# reader opens it before it builds a cookie jar.
+			my $key = eval { &subs::suds_grabber() } || '';
+			return 0 unless length $key;
+			my $rows = &db_query("select rowid as row_id, cookie from remote_machines where cookie is not null and length(cookie) > 0")->hashes || [];
+			my ($sealed_n, $failed) = (0, 0);
+			foreach my $row ( @{$rows} ) {
+				next if index($row->{'cookie'}, 'JS1:') == 0;
+				my $sealed = &subs::secret_seal($row->{'cookie'});
+				if (index($sealed // '', 'JS1:') != 0) { $failed++; next; }
+				next if $sealed eq $row->{'cookie'};
+				&db_update('remote_machines', { cookie => $sealed }, { rowid => $row->{'row_id'}, cookie => $row->{'cookie'} });
+				$sealed_n++;
+			}
+			&say_it('backfill remote_cookie_sealed_v1: sealed ' . $sealed_n . ' peer cookie(s)');
+			return $failed ? 0 : 1;
+		},
 		'evaluation_days_all' => sub {
 			# The days list read as blank when every night was meant, so an app
 			# already running on its own looked as if no day had been chosen.

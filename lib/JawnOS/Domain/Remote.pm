@@ -786,7 +786,7 @@ sub remote_useragent_maker($data) {
 	# must not call insecure(1) on this agent - that override downgrades a peer
 	# this function already proved.
 	if ($rm->{'cookie'}) {
-		my $cookie_jar = decode_json $rm->{'cookie'};
+		my $cookie_jar = decode_json &subs::secret_open($rm->{'cookie'});
 		# The cookie was stored with the address the peer was reached on (often a
 		# LAN ip), but the manager url is usually its fqdn: a cookie scoped to the
 		# ip is never sent to the fqdn host. Scope it to whatever host we are about

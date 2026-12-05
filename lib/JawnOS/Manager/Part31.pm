@@ -834,7 +834,7 @@ sub lorawan_settings {
 	my %s;
 	foreach my $k (qw/enabled band subband join_eui dev_eui app_key fport confirmed webhook_token/) {
 		my $v = &subs::setting_grabber({ app => 'mail', setting => 'lorawan_' . $k, device => 'all' });
-		$s{$k} = defined $v ? $v : '';
+		$s{$k} = defined $v ? &subs::secret_open($v) : '';
 	}
 	$s{'band'} = 'EU433' unless length $s{'band'};
 	$s{'subband'} = 1 unless $s{'subband'} =~ /^\d+$/ && $s{'subband'} >= 1 && $s{'subband'} <= 8;
@@ -843,7 +843,7 @@ sub lorawan_settings {
 	$s{'confirmed'} = 'off' unless $s{'confirmed'} eq 'on';
 	unless (length $s{'webhook_token'}) {
 		$s{'webhook_token'} = &subs::random_string_creator(40);
-		&subs::setting_setter({ app => 'mail', setting => 'lorawan_webhook_token', value => $s{'webhook_token'}, device => 'all' });
+		&subs::setting_setter({ app => 'mail', setting => 'lorawan_webhook_token', value => &subs::secret_seal($s{'webhook_token'}), device => 'all' });
 	}
 	return \%s;
 }

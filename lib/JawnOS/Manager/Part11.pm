@@ -316,7 +316,7 @@ sub remote_device_connect($rdata) {
 					buttons => $returner->{'button'},
 					data => $remote_data,
 					signatorial => $returner->{'body'}->{'signatorial'},
-					cookie => $cookies,
+					cookie => &subs::secret_seal($cookies),
 					connection => 'active',
 					uuid => $uuid,
 					nic => $nic,

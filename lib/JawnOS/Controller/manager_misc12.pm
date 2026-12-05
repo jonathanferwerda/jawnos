@@ -99,7 +99,7 @@ sub action_41046 {
 	);
 	$set{'app_key'} = $key if length $key;
 	foreach my $k ( keys %set ) {
-		&subs::setting_setter({ app => 'mail', setting => 'lorawan_' . $k, value => $set{$k}, device => 'all' });
+		&subs::setting_setter({ app => 'mail', setting => 'lorawan_' . $k, value => ($k eq 'app_key' ? &subs::secret_seal($set{$k}) : $set{$k}), device => 'all' });
 	}
 	my $push = &lorawan_push_config($c);
 	$c->render(json => { ok => 1, push => $push, settings => &lorawan_public_settings($c) });
