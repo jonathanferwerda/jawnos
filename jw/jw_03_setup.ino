@@ -91,8 +91,13 @@ static lv_obj_t *boot_overlay = NULL;
 static lv_obj_t *boot_bar = NULL;
 
 static void boot_show_overlay() {
-  boot_overlay = lv_obj_create(lv_scr_act());
+  // The top layer, not the screen: configRestore() draws the room with
+  // lv_obj_clean(lv_scr_act()), which would delete a screen child and leave
+  // boot_bar dangling. The top layer survives the room rebuilds, like the
+  // capture ring in jw_09.
+  boot_overlay = lv_obj_create(lv_layer_top());
   lv_obj_remove_flag(boot_overlay, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_remove_flag(boot_overlay, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_pos(boot_overlay, 0, 0);
   lv_obj_set_size(boot_overlay, lv_pct(100), lv_pct(100));
   lv_obj_set_style_bg_color(boot_overlay, lv_color_hex(0x000000), LV_PART_MAIN);
@@ -122,7 +127,7 @@ static void boot_show_overlay() {
 }
 
 static void boot_progress(int pct) {
-  if (boot_bar) {
+  if (boot_bar && lv_obj_is_valid(boot_bar)) {
     lv_bar_set_value(boot_bar, pct, LV_ANIM_OFF);
   }
   lv_task_handler();
@@ -623,7 +628,7 @@ void jawn_setup() {
   }
   boot_progress(90);
   // the boot screen is temporary: drop it so the room drawn underneath shows
-  if (boot_overlay) {
+  if (boot_overlay && lv_obj_is_valid(boot_overlay)) {
     lv_obj_delete(boot_overlay);
     boot_overlay = NULL;
     boot_bar = NULL;
