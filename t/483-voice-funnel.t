@@ -684,12 +684,19 @@ require "$FindBin::Bin/../lib/JawnOS/Manager/Part28.pm";
 	my ($today_begin) = &subs::period_bounds('day', $now);
 	my ($week_begin)  = &subs::period_bounds('week', $now);
 	my ($yday_begin)  = &subs::period_bounds('day', $now - 86400000);
+	# The sleep reading must be both today and already past for "last night":
+	# a fixture an hour after midnight was in the future when the suite ran just
+	# after midnight, so the 24-hour window excluded it. Keep it one minute after
+	# the day starts, or a minute ago when the day has only just started.
+	my $sleep_ts = $today_begin + 60000;
+	$sleep_ts = $now - 60000 if $sleep_ts >= $now;
+	$sleep_ts = $today_begin + 1 if $sleep_ts < $today_begin;
 	my @mrows = (
 		{ uuid => 'mw1',  timestamp => $yday_begin + 3600000,  measures => encode_json([ { weight => 172.4, ts => $yday_begin + 3600000 } ]) },
 		{ uuid => 'mw2',  timestamp => $today_begin + 4000000, measures => encode_json([ { weight => 171.8, ts => $today_begin + 4000000 } ]) },
 		{ uuid => 'mst1', timestamp => $today_begin + 5000000, measures => encode_json([ { steps => 1200, timestamp => $today_begin + 5000000 } ]) },
 		{ uuid => 'mst2', timestamp => $today_begin + 6000000, measures => encode_json([ { steps => 3400, timestamp => $today_begin + 6000000 } ]) },
-		{ uuid => 'msl1', timestamp => $today_begin + 2000000, measures => encode_json([ { sleep => 7.5, ts => $today_begin + 2000000 } ]) },
+		{ uuid => 'msl1', timestamp => $sleep_ts, measures => encode_json([ { sleep => 7.5, ts => $sleep_ts } ]) },
 	);
 	push @mrows, { uuid => 'mst0', timestamp => $week_begin + 1000, measures => encode_json([ { steps => 900, timestamp => $week_begin + 1000 } ]) }
 		if $week_begin < $today_begin;
