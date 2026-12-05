@@ -197,8 +197,9 @@ the volume test must be allowed to declare its action there.
   setting and, when a machine's pull has not carried it yet, the merged
   `agent_tools` rows; a disabled row is excluded. Merge recompiles the source and
   refuses on `spec_drift`. The local Guide's prompt and the voice list active
-  definitions by name with their description and declared slots, and
-  `guide_verb_execute` runs one through `_guide_program_execute` (see below).
+  definitions by name with their description and declared slots, only on the
+  surfaces the definition declares, and `guide_verb_execute` runs one through
+  `_guide_program_execute` (see below).
 - **Patch**: on the machine the person names. `POST /manager/agent_tools/build`
   and `/merge` relay to that peer's `/manager/agent_tools/relay` over the signed
   rail when it is not this machine. The peer proves the caller (`peer_verify`
@@ -217,7 +218,10 @@ the volume test must be allowed to declare its action there.
 A merged definition is a named bundle, not a closed binding. The local Guide's
 prompt and the voice list `agent_tool_active_definitions` by name with their
 words/desc/slots (`help::definition_verb_names`, `help::definition_prompt_facts`,
-`help::learned_tool_lines`, `help::live_ability_lines`).
+`help::learned_tool_lines`, `help::live_ability_lines`), filtered by the caller's
+surface (`guide`, `voice`, `associate` or `peer`): a guide-only definition is
+never offered to the voice, and a peer definition must declare `:peer`. A
+definition with no compiled surfaces is listed nowhere.
 
 `guide_verb_execute` resolves the name (`_guide_definition_lookup`) and runs it
 (`_guide_definition_execute`):
@@ -234,7 +238,8 @@ words/desc/slots (`help::definition_verb_names`, `help::definition_prompt_facts`
   `app`/`tool`/`play_music` parameter is replaced with the value.
 - **Terms**: each compiled body term becomes one action object
   (`say`→`say`, `find`→`find`, `open_app`→`open_app`,
-  `play_music`→`play_music`, `app`→`app`, `tool`→the named live tool) and
+  `play_music`→`play_music`, `app`→`app`, `tool`→the named live tool,
+  `compute`→`compute`) and
   `set_setting`/`toggle`/`stage`/`run_command` reuse the learned-verb primitive
   handler. A program definition maps each `call` step the same way.
 - **Order and confirmation**: the action objects run through
@@ -245,8 +250,10 @@ words/desc/slots (`help::definition_verb_names`, `help::definition_prompt_facts`
   runs the primitive steps.
 - **Fingerprint**: `compute` and `run-command` are refused until
   `subs::private_reachable_now()` and `subs::private_revealed($device)` are both
-  true. `compute` has no executor and is refused even then. A `run-command` term
-  names only its command, so the executor labels the run as the Guide's own.
+  true. Once unlocked, `compute` evaluates its expression through
+  `subs::compute_eval` (a closed evaluator, no `eval`) and returns the value as
+  speech; `run-command` runs the term's command. A `run-command` term names only
+  its command, so the executor labels the run as the Guide's own.
 
 ### Build
 
@@ -421,9 +428,12 @@ worked example of a Guide/controller write over shared app data.
 - `t/633-agent-tools-definition-execute.t` - a merged definition is listed with
   its slots, runs its terms in order by name, binds slots, refuses a missing or
   unknown arg, applies the surface and voice gates, holds a write list once,
-  needs the fingerprint for compute/run-command (and refuses compute), refuses a
-  drifted or broken source, and `request_tool` with a source creates a
-  definition rather than a binding.
+  needs the fingerprint for compute/run-command (and evaluates compute once
+  unlocked), refuses a drifted or broken source, and `request_tool` with a source
+  creates a definition rather than a binding.
+- `t/635-jawncode-compute.t` - the closed `compute_eval` grammar and refusals,
+  the fingerprint gate around a compute definition, and surface-filtered
+  definition listing.
 - `t/58`, `t/91`, `t/11`, `t/99` must stay green.
 
 Run only your own test while iterating, then the scoped picker:

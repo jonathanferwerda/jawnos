@@ -630,7 +630,7 @@ sub remote_command_run($c, $data) {
 	$args = {} unless ref $args eq 'HASH';
 	my $action;
 	if ($verb) {
-		my $live = &help::live_verb_names();
+		my $live = &help::live_verb_names('peer');
 		# qa_install is a machine action, not a Guide verb: the Configure panel
 		# sends it over this same signed rail to prepare the target's QA
 		# environment. qa_retime and qa_run_now are the same kind of action -
@@ -654,7 +654,7 @@ sub remote_command_run($c, $data) {
 		# Only the verbs this executor actually runs are offered, so the peer's guide
 		# cannot pick an action whose effect has nowhere to go.
 		my %remote_verbs = map { $_ => 1 } qw/open_app close_app play_music measure where_when say ask done/;
-		my $system = &help::actions_prompt(\%remote_verbs) . "\n\nRight now it is " . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . ".\n";
+		my $system = &help::actions_prompt(\%remote_verbs, undef, '', 1, 'peer') . "\n\nRight now it is " . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . ".\n";
 		my ($out) = &subs::evaluation_model_call_role('help_assistant', $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'));
 		$action = $out ? &subs::json_from_model($out) : undef;
 		return { ok => 0, error => 'the guide returned nothing readable' } unless $action && $action->{'action'};

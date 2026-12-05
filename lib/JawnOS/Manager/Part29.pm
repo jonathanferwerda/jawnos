@@ -517,7 +517,7 @@ my %guide_program_read_verb = map { $_ => 1 } qw(
 	say ask done find lookup weather history person place note task measure
 	agenda recall travel media money records brief capabilities translate
 	translate_languages play_music open_app close_app open_gallery show_place
-	where_when help
+	where_when help compute
 );
 
 sub _guide_program_step_writes($step) {
@@ -660,9 +660,10 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 	# A definition's body terms become ordinary action objects. These names are
 	# those steps; they are accepted only inside a definition (the program
 	# executor sets opts->{definition}), never as a top-level model action, so a
-	# model cannot reach run_command or a setting write by naming the primitive.
+	# model cannot reach run_command, compute or a setting write by naming the
+	# primitive.
 	if ($opts->{'definition'}) {
-		my %step_prim = map { $_ => 1 } qw(say find open_app play_music set_setting toggle stage run_command);
+		my %step_prim = map { $_ => 1 } qw(say find open_app play_music set_setting toggle stage run_command compute);
 		if ($step_prim{$name}) {
 			my %p = %$action;
 			delete $p{'action'};
@@ -1189,6 +1190,25 @@ sub _guide_primitive_execute($c, $prim, $p, $action, $opts) {
 			&& (($r->{'confirm'} // 0) || defined $r->{'staged'});
 		return $r->{'speech'} || 'That action did not run.';
 	}
+	if ($prim eq 'compute') {
+		# The fingerprint gate is the same one the hidden apps use: a live grant
+		# on this screen, in a private place with no lockdown. The definition
+		# executor checks it too; checking here as well means no other caller
+		# can reach the evaluator by naming the primitive.
+		my $device = eval { &media_unlock_device($c) } || $subs::request_device_uuid || '';
+		my $unlocked = eval { &subs::private_reachable_now() } ? 1 : 0;
+		$unlocked = 0 unless eval { &subs::private_revealed($device) };
+		return { ok => 0, error => 'That ability needs the fingerprint unlock.' } unless $unlocked;
+		my $expr = defined $p->{'expr'} ? $p->{'expr'} : $action->{'expr'};
+		return { ok => 0, error => 'That ability has no expression.' }
+			unless defined $expr && !ref $expr && length $expr;
+		my $r = eval { &subs::compute_eval($expr) };
+		return { ok => 0, error => 'That computation could not run.' }
+			unless ref $r eq 'HASH';
+		return { ok => 0, error => 'That computation failed: ' . ($r->{'error'} // 'unknown error') }
+			unless $r->{'ok'};
+		return defined $r->{'speech'} ? $r->{'speech'} : $r->{'value'};
+	}
 	return 'unknown primitive: ' . $prim;
 }
 
@@ -1212,9 +1232,9 @@ sub _guide_definition_lookup($name) {
 # _guide_program_execute, so the per-step device gates, the one whole-list
 # confirmation and the first-failure stop are exactly a program's. A
 # {slot=>name} reference is filled from the model's argument of that name; a
-# missing required slot or an unknown argument is refused. compute has no
-# executor and is always refused; compute and run-command need the fingerprint
-# unlock first.
+# missing required slot or an unknown argument is refused. compute and
+# run-command need the fingerprint unlock first; a compute term then evaluates
+# through Domain::Compute and returns its value as speech.
 sub _guide_definition_execute($c, $definition, $action, $opts) {
 	$opts = {} unless ref $opts eq 'HASH';
 	$action = {} unless ref $action eq 'HASH';
@@ -1242,7 +1262,7 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 	}
 	# A compute or run-command term is the fingerprint path. The unlock is the
 	# same one the hidden apps use: a live grant on this screen, in a private
-	# place with no lockdown. compute is refused even then - it has no executor.
+	# place with no lockdown.
 	my ($has_compute, $has_run) = (0, 0);
 	foreach my $cap (@caps) {
 		foreach my $p (@{ $cap->{'body'} || [] }) {
@@ -1257,7 +1277,6 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 		$unlocked = 0 unless eval { &subs::private_revealed($device) };
 		return { ok => 0, error => 'That ability needs the fingerprint unlock.' } unless $unlocked;
 	}
-	return { ok => 0, error => 'That ability uses compute, which has no executor.' } if $has_compute;
 	# Recompile the source. A source that no longer compiles, or a bundle whose
 	# hash has moved since the person approved it, is refused rather than run.
 	my $stored_fp = $kind eq 'program'
@@ -1381,8 +1400,7 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 					command => $p->{'command'} // '' };
 			}
 			elsif ($prim eq 'compute') {
-				$$err = 'That ability uses compute, which has no executor.';
-				return ();
+				push @out, { action => 'compute', expr => $p->{'expr'} // '' };
 			}
 			else {
 				$$err = 'That ability names an unknown primitive.';

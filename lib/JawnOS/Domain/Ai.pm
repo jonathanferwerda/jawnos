@@ -1892,7 +1892,7 @@ sub _voice_brain_turn {
 		if ($sc && $sc->{'ok'} && ref $sc->{'verbs'} eq 'HASH') {
 			$verbs = $sc->{'verbs'};
 		} else {
-			my $live = eval { &help::live_verb_names() } || {};
+			my $live = eval { &help::live_verb_names('voice') } || {};
 			$verbs = { %{$live}, map { $_ => 1 } keys %phrase };
 		}
 		$verbs = { map { $_ => 1 } grep { &subs::voice_verb_allowed($controls, $_) } keys %{$verbs} }
@@ -1976,7 +1976,7 @@ sub _voice_brain_turn {
 	# always allowed even when this turn matched an app whose topic does not list
 	# it. Without the union a spoken money/weather/records turn or a binding the
 	# house approved could not run at all.
-	my $live = eval { &help::live_verb_names() } || {};
+	my $live = eval { &help::live_verb_names('voice') } || {};
 	$live = {} unless ref $live eq 'HASH';
 	my $bindings = eval { &help::binding_verb_names() } || [];
 	$bindings = [] unless ref $bindings eq 'ARRAY';
@@ -1996,7 +1996,7 @@ sub _voice_brain_turn {
 	if (ref $controls eq 'HASH') {
 		$verbs = { map { $_ => 1 } grep { !$voice_unhandled{$_} && &subs::voice_verb_allowed($controls, $_) } keys %{$verbs} };
 	}
-	my $system = &help::actions_prompt($verbs, 0, $text, 1) . "\n\n";
+	my $system = &help::actions_prompt($verbs, 0, $text, 1, 'voice') . "\n\n";
 	$system .= "Only the actions listed above exist on this turn; ignore any rule that names an action not listed.\n";
 	$system .= "This is a spoken conversation to the person's watch or deck, transcribed on-device: "
 		. "words may be misheard. Use the conversation so far to resolve a follow-up or an answer "

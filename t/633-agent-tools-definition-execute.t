@@ -4,7 +4,7 @@
 #            the model's args, a missing or unknown arg is refused, the surface
 #            and voice gates apply per step, a write is held once as a whole
 #            program, a compute or run-command definition needs the fingerprint
-#            (and compute has no executor), a drifted source is refused, and a
+#            (and compute evaluates once unlocked), a drifted source is refused, and a
 #            jawncode source on request_tool creates a definition rather than a
 #            binding.
 
@@ -29,7 +29,7 @@ subs::preload($_) for qw(
 	capability_lang_hash
 	setting_grabber setting_setter
 	private_reachable_now private_revealed
-	run_command rightNow unformat_name
+	run_command rightNow unformat_name compute_eval
 	db_insert device_setter random_string_creator
 );
 
@@ -228,8 +228,10 @@ my $clock     = 1000;
 	$reachable = 1;
 	$revealed = 1;
 	my $with_fp = Manager::guide_verb_execute($c, { action => 'do_math' });
-	like(ref $with_fp eq 'HASH' ? ($with_fp->{'error'} // '') : "$with_fp",
-		qr/compute/, 'compute is still refused: it has no executor');
+	ok(ref $with_fp eq 'HASH' && $with_fp->{'ok'},
+		'compute runs with the fingerprint unlock');
+	is(ref $with_fp eq 'HASH' ? $with_fp->{'speech'} : $with_fp, '2',
+		'and the computed value is spoken');
 
 	my $run_def = make_def('(define-capability (run_it)'
 		. ' (words "run it") (desc "run it") (surfaces :guide)'

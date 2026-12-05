@@ -674,16 +674,42 @@ sub learned_verbs {
 	return \@out;
 }
 
+# A definition is listed only on the surfaces its compiled bundle declares. A
+# bundle is one capability or a program over several; every capability it runs
+# must carry the surface, or the executor would refuse it there. No compiled
+# surfaces at all is listed nowhere: a listing the executor immediately refuses
+# is worse than no listing.
+sub definition_visible_on {
+	my ($d, $surface) = @_;
+	return 0 unless defined $surface && length $surface;
+	return 0 unless ref $d eq 'HASH' && ref $d->{'compiled'} eq 'HASH';
+	my $compiled = $d->{'compiled'};
+	my @caps = (($compiled->{'kind'} // '') eq 'program')
+		? grep { ref $_ eq 'HASH' } @{ $compiled->{'capabilities'} || [] }
+		: grep { ref $_ eq 'HASH' } ($compiled->{'capability'});
+	return 0 unless @caps;
+	foreach my $cap (@caps) {
+		my $surfaces = ref $cap->{'surfaces'} eq 'ARRAY' ? $cap->{'surfaces'} : [];
+		return 0 unless grep { $_ eq $surface } @$surfaces;
+	}
+	return 1;
+}
+
 # The merged definitions a person approved: a compiled jawncode bundle stored in
 # the synced __president/agent_definitions setting. They are not bindings (a
 # binding is one closed primitive); the executor runs a definition's body terms
-# in order, so it is listed only where the caller can run one (the local Guide
-# and the voice), never on the remote channel's smaller list.
+# in order, so it is listed only on a surface that can run one. The compiler
+# already requires `guide`; `voice`, `associate` and `peer` are declared by the
+# source, and a definition that declares none of the caller's surface is left
+# out here rather than offered and then refused at execution.
 sub definition_verb_names {
+	my ($surface) = @_;
+	$surface = 'guide' unless defined $surface && length $surface;
 	my $rows = eval { &subs::agent_tool_active_definitions() } || [];
 	$rows = [] unless ref $rows eq 'ARRAY';
 	return [ grep {
 		ref $_ eq 'HASH' && ($_->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/
+			&& &definition_visible_on($_, $surface)
 	} @{$rows} ];
 }
 
@@ -692,8 +718,10 @@ sub definition_verb_names {
 # arguments. A program binds its required slots at compile time, so only a slot
 # a step left unbound is offered to the model.
 sub definition_prompt_facts {
-	my ($d) = @_;
+	my ($d, $surface) = @_;
 	return ([], '') unless ref $d eq 'HASH';
+	return ([], '') if defined $surface && length $surface
+		&& !&definition_visible_on($d, $surface);
 	my $compiled = $d->{'compiled'};
 	return ([], '') unless ref $compiled eq 'HASH';
 	my (@args, $desc, $words);
@@ -737,8 +765,9 @@ sub definition_prompt_facts {
 # (a closed primitive, or an app action), or a definition whose body runs in
 # order; both are exactly the shape a learned verb has.
 sub learned_tool_lines {
-	my ($with_bindings) = @_;
+	my ($with_bindings, $surface) = @_;
 	$with_bindings = 1 unless defined $with_bindings;
+	$surface = 'guide' unless defined $surface && length $surface;
 	my $lines = '';
 	foreach my $v ( @{ &learned_verbs() } ) {
 		my @args = sort keys %{ $v->{'args'} || {} };
@@ -757,8 +786,8 @@ sub learned_tool_lines {
 			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
 			$lines .= '  ' . $ex . $gap . ($v->{'desc'} // 'an ability built for you, ready to run') . "\n";
 		}
-		foreach my $d ( @{ &definition_verb_names() } ) {
-			my ($args, $desc) = &definition_prompt_facts($d);
+		foreach my $d ( @{ &definition_verb_names($surface) } ) {
+			my ($args, $desc) = &definition_prompt_facts($d, $surface);
 			my $ex = '{"action":"' . $d->{'name'} . '"' . join('', map { ',"' . $_ . '":"..."' } @{$args}) . '}';
 			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
 			$lines .= '  ' . $ex . $gap . $desc . "\n";
@@ -997,9 +1026,11 @@ sub capability_lines {
 # Every verb the guide may pick: the built-in ones plus the learned ones. Used
 # for the allow-list here and by the remote channel, so both understand alike.
 sub live_verb_names {
+	my ($surface) = @_;
+	$surface = 'guide' unless defined $surface && length $surface;
 	my %names = map { $_->{'name'} => 1 } grep { !$_->{'planned'} } @gb::guide_tools;
 	$names{ $_->{'name'} } = 1 for @{ &learned_verbs() };
-	$names{ $_->{'name'} } = 1 for @{ &definition_verb_names() };
+	$names{ $_->{'name'} } = 1 for @{ &definition_verb_names($surface) };
 	return \%names;
 }
 
@@ -1008,8 +1039,10 @@ sub live_verb_names {
 # abilities are named before the tool list and the model is told not to repeat
 # that story.
 sub live_ability_lines {
+	my ($surface) = @_;
+	$surface = 'guide' unless defined $surface && length $surface;
 	my $rows = &binding_verb_names();
-	my $defs = &definition_verb_names();
+	my $defs = &definition_verb_names($surface);
 	return '' unless (@{$rows} || @{$defs});
 	my @lines;
 	if (@{$rows}) {
@@ -1026,7 +1059,7 @@ sub live_ability_lines {
 	if (@{$defs}) {
 		push @lines, 'READY CAPABILITIES - approved definitions; call one by name:';
 		foreach my $d ( @{$defs} ) {
-			my (undef, $desc) = &definition_prompt_facts($d);
+			my (undef, $desc) = &definition_prompt_facts($d, $surface);
 			push @lines, '  ' . $d->{'name'} . (length $desc ? ' - ' . substr($desc, 0, 160) : '');
 		}
 	}
@@ -1125,8 +1158,11 @@ sub actions_prompt {
 	# $with_bindings lists the approved bindings (and the LIVE ABILITIES block) even
 	# when $only narrows the tools: the voice now shares the local Guide's executor,
 	# so it can run a binding. The remote channel passes no flag and keeps its
-	# smaller list.
-	my ($only, $with_page, $match_text, $with_bindings) = @_;
+	# smaller list. $surface (guide by default) picks the definitions a caller may
+	# run: a voice turn never sees a guide-only definition, and the peer rail never
+	# sees one that does not declare `peer`.
+	my ($only, $with_page, $match_text, $with_bindings, $surface) = @_;
+	$surface = 'guide' unless defined $surface && length $surface;
 	# The Confirmation Requirement (the Confirm tick in the Guide's associate
 	# panel, stored as a setting so it is the same on every machine): off means
 	# a proposed appointment is saved as it is made, so promote and discard are
@@ -1136,7 +1172,7 @@ sub actions_prompt {
 	my $header = "You are the JawnOS Guide. You can explain things, and you can operate the screen\nfor the person. Reply with EXACTLY ONE JSON object and nothing else - no prose\naround it. Choose one action, or one program when the person asks for several\nthings in one breath:\n\n";
 	# An approved binding is live house data; an earlier refusal in this thread
 	# is not evidence about the newest line. Put it ahead of the tool list.
-	$header .= &live_ability_lines() unless $only && ref $only eq 'HASH' && !$with_bindings;
+	$header .= &live_ability_lines($surface) unless $only && ref $only eq 'HASH' && !$with_bindings;
 	my $lines = '';
 	foreach my $t ( @gb::guide_tools ) {
 		next if $t->{'planned'};
@@ -1157,7 +1193,7 @@ sub actions_prompt {
 	}
 	# runtime verbs are added on every invocation: they are the person's own
 	# commands (and the Coding agent's), understood on every machine
-	$lines .= &learned_tool_lines(($only && ref $only eq 'HASH' && !$with_bindings) ? 0 : 1);
+	$lines .= &learned_tool_lines(($only && ref $only eq 'HASH' && !$with_bindings) ? 0 : 1, $surface);
 	my $program_rule = ($only && ref $only eq 'HASH' && !$only->{'program'})
 		? ''
 		: "- When one sentence asks for several things (a light, an appointment, music, a reminder), reply with one program: {\"action\":\"program\",\"steps\":[ ... ]}. Each step is an action object exactly as you would reply on its own, in the person's order. A program with a write is proposed once for the whole list; after the person's yes every step runs in order and the program stops at the first step that fails. Never nest a program inside a program. Keep the person's order and keep each step's own app and words.";

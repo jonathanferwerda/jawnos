@@ -264,6 +264,33 @@ and `capability_lang_validate` refuses `compute` on a surface that does not
 carry it. This is a property of the record, not of the author's honesty: the
 compiler computes it from the expanded tree.
 
+## The `compute` primitive
+
+`(compute "…")` is real. The executor passes its expression to
+`subs::compute_eval` (`lib/JawnOS/Domain/Compute.pm`), a hand-written
+recursive-descent evaluator over a fixed grammar:
+
+```
+number, "string"          int or decimal; double-quoted with \" \\ \n \t \r
+( expr )
++ - * / %                 + also concatenates two strings
+== != < <= > >=           numbers numerically, strings lexically
+and or not                over the booleans a comparison produces
+```
+
+There are no identifiers, calls, IO, regexes or macros, and the source is
+capped at `$COMPUTE_MAX_LEN` (256). An identifier, a call, a stray character,
+a mixed-type arithmetic/comparison, or division/modulo by zero makes the
+result `ok => 0` with a named error; nothing is `eval`ed. A computed boolean is
+spoken as `true`/`false`.
+
+Definitions are **listed only on the surfaces they declare**: `help.pl`'s
+`definition_verb_names` / `definition_prompt_facts` / `learned_tool_lines` /
+`live_ability_lines` / `live_verb_names` take a surface (default `guide`) and
+skip a definition whose compiled capabilities do not all carry it. A definition
+with no compiled surfaces is listed nowhere. The Guide window passes `guide`, an
+app's associate `associate`, the voice `voice`, and the peer rail `peer`.
+
 ## Two sources, one compiler
 
 - A **file** is the base surface: reviewed like code, versioned with the tree.
@@ -380,13 +407,15 @@ that decides `binding` vs `patch`:
 The `definition` kind now carries steps 1-2: `request_tool` builds a candidate
 source (or takes the Guide's own `source` argument), `agent_tool_definition_validate`
 compiles and checks it, and a person approves and merges it into
-`__president/agent_definitions`. A merged definition is listed to the Guide and
-the voice, and its executor is landed: `guide_verb_execute` recompiles the
-source, refuses drift, binds the model's args to the definition's slots, maps the
-compiled terms to action objects, and runs them through `_guide_program_execute`
-(ordered steps, per-step gates, one whole-list confirmation, first-failure stop).
-`compute` has no executor and is refused; `compute` and `run-command` need the
-fingerprint unlock; a definition is offered only on the surfaces it declares.
+`__president/agent_definitions`. A merged definition is listed only on the
+surfaces it declares, and its executor is landed: `guide_verb_execute`
+recompiles the source, refuses drift, binds the model's args to the definition's
+slots, maps the compiled terms to action objects, and runs them through
+`_guide_program_execute` (ordered steps, per-step gates, one whole-list
+confirmation, first-failure stop). `compute` runs through the closed
+expression evaluator in `lib/JawnOS/Domain/Compute.pm` (`compute_eval`);
+`compute` and `run-command` need the fingerprint unlock; a definition is offered
+only on the surfaces it declares.
 
 ## Staged path
 
@@ -403,6 +432,7 @@ fingerprint unlock; a definition is offered only on the surfaces it declares.
 | Closed term VM for conditions and schedules (automation and control-surface bindings) | **landed**: `when`/`every` compile to declarative IR, the pure VM is `lib/JawnOS/Domain/JawncodeVm.pm`, pinned by `t/634`; not yet wired to a clock or a scheduler |
 | `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | **partly landed**: `request_tool` takes a jawncode `source` and the compiler chooses `definition` vs `patch` (`t/633`); macro instantiation is still planned |
 | A merged definition executes by name: slots bind, terms map to actions, gates/confirmation/stop are the program's, fingerprint gates compute/run-command | **landed** (`t/633`) |
+| `compute` is real: a closed expression evaluator behind the fingerprint gate, listed only on its declared surfaces | **landed** (`t/635`) |
 
 ## Tests
 
@@ -431,13 +461,18 @@ fingerprint unlock; a definition is offered only on the surfaces it declares.
 - `t/633-agent-tools-definition-execute.t` — a merged definition is listed with
   its slots, runs by name in order, binds slots, refuses a missing/unknown arg,
   applies the surface and voice gates, holds a write list once, needs the
-  fingerprint for compute/run-command (and refuses compute), refuses drift, and
-  `request_tool` with a source creates a definition.
+  fingerprint for compute/run-command (and evaluates compute once unlocked),
+  refuses drift, and `request_tool` with a source creates a definition.
 - `t/634-jawncode-vm.t` — `when`/`every` compile to declarative IR (including a
   program's clauses); a fixed clock checks every condition; every-day,
   every-weekday, interval and one-off next instants (including a Friday-to-Monday
   rollover); due with and without `last_run`; the plan's newest/most-specific
   order; and the compile-time refusal of malformed or unknown conditions and
   schedules.
+- `t/635-jawncode-compute.t` — `compute_eval` arithmetic and precedence,
+  comparisons and booleans, string concatenation, division/modulo by zero,
+  identifier/call and type refusals, the input cap, the fingerprint gate around
+  a compute definition, and surface-filtered definition listing (a guide-only
+  definition is not offered to the voice; a peer definition needs `:peer`).
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.

@@ -307,8 +307,14 @@ sub action_34818 {
 	$rule_text .= ' ' . ($t->{'title'} // '') if $t;
 	# The allow-list is the same registry the prompt is built from, plus the
 	# runtime (learned) verbs; the page verb is only offered on a turn that
-	# actually carries a page.
-	my $allowed = &help::live_verb_names();
+	# actually carries a page. The Help window itself is the `guide`; a `?` button
+	# in an app's title bar attaches it to that window and is the `associate`, so
+	# the surface follows the context the browser sent.
+	my $surface = (ref $context eq 'HASH'
+		&& ((defined $context->{'app'} && length $context->{'app'})
+			|| (defined $context->{'title'} && length $context->{'title'})))
+		? 'associate' : 'guide';
+	my $allowed = &help::live_verb_names($surface);
 	# An approved agent-tools binding is a closed spec, not code; offer its
 	# name to the local Guide exactly as a learned verb is offered. The remote
 	# channel keeps its own smaller list.
@@ -364,7 +370,7 @@ sub action_34818 {
 		$c->render(json => { error => 'No model is selected for the guide.' });
 		return;
 	}
-	my $system = &help::actions_prompt(undef, $page_on, $rule_text) . "\n\n";
+	my $system = &help::actions_prompt(undef, $page_on, $rule_text, undef, $surface) . "\n\n";
 	# the guide is given the wall clock so it can turn "last year", "yesterday" and
 	# "next Friday" into the absolute dates where_when and create need. The clock
 	# is the house's own zone, not the box's: the box runs on UTC on purpose, and a
