@@ -11,6 +11,12 @@
 
 	function T(text) { return (typeof jawnosT === 'function') ? jawnosT(text) : text; }
 
+	// The screen the private grant belongs to. The server falls back to the
+	// session, but naming it makes the same grant answer on every manager page.
+	function deviceUuid() {
+		return (typeof jawnDeviceUuid === 'function') ? (jawnDeviceUuid() || '') : '';
+	}
+
 	var TAB_KEY = 'jawnos_search_tab';
 	var AI_MODEL_KEY = 'jawnos_search_ai_model';
 	var RECENT_KEY = 'jawnos_search_recent';
@@ -489,7 +495,7 @@
 				}
 				results().empty().append(appsSection(appsList, records));
 			};
-			$.getJSON('/manager/search/apps', { search: q }, function (data) {
+			$.getJSON('/manager/search/apps', { search: q, device_uuid: deviceUuid() }, function (data) {
 				appsDone = true;
 				appsList = (data && data.apps) || [];
 				draw();
@@ -499,7 +505,7 @@
 				appsList = [];
 				draw();
 			});
-			$.getJSON('/manager/help/find', { q: q }, function (data) {
+			$.getJSON('/manager/help/find', { q: q, device_uuid: deviceUuid() }, function (data) {
 				recordsDone = true;
 				records = data || null;
 				draw();
@@ -541,7 +547,7 @@
 				}
 				results().empty().append(box);
 			};
-			$.getJSON('/manager/search/apps', { search: q }, function (data) {
+			$.getJSON('/manager/search/apps', { search: q, device_uuid: deviceUuid() }, function (data) {
 				allAppsDone = true;
 				allApps = (data && data.apps) || [];
 				drawAll();
@@ -551,7 +557,7 @@
 				allApps = [];
 				drawAll();
 			});
-			$.getJSON('/manager/help/find', { q: q }, function (data) {
+			$.getJSON('/manager/help/find', { q: q, device_uuid: deviceUuid() }, function (data) {
 				allRecordsDone = true;
 				allRecords = data || null;
 				drawAll();
@@ -601,7 +607,7 @@
 		results().find('.search_app_thread').append(pending);
 		var box = results();
 		if (box.length) { box.scrollTop(box[0].scrollHeight); }
-		$.post('/manager/search/ai', { q: q, model: model, messages: JSON.stringify(prior) }, function (data) {
+		$.post('/manager/search/ai', { q: q, model: model, messages: JSON.stringify(prior), device_uuid: deviceUuid() }, function (data) {
 			if (seq !== state.seq) { return; }
 			pending.remove();
 			if (!data || !data.ok || !data.answer) {

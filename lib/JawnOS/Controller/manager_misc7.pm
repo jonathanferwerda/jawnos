@@ -695,7 +695,7 @@ sub action_26178 {
 # GET /manager/search/apps
 sub action_26236 {
 	my $c = shift;
-	my $apps = &search_app_matches($c->param('search'));
+	my $apps = &search_app_matches($c->param('search'), &media_unlock_device($c));
 	$c->render(json => { apps => $apps });
 }
 

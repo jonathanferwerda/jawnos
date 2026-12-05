@@ -110,6 +110,19 @@ is_deeply(\@apps, [ 'zzz_snooze', 'sleep' ],
 ok(!(grep { $_ eq 'secret' } @apps),
 	'a hidden app does not leak through an aka in the Search app either');
 
+# Once the screen's private Unlock is live, the app is offered again. The
+# visibility rule is the one the rest of the house uses; stub it here.
+{
+	no warnings 'redefine';
+	local *Manager::help_app_visible = sub {
+		my ($app, $device) = @_;
+		return ($app eq 'secret' && defined $device && $device eq 'revealed1234') ? 1 : 0;
+	};
+	my @revealed = map { $_->{'app'} } @{ Manager::search_app_matches('hideout', 'revealed1234') };
+	ok((grep { $_ eq 'secret' } @revealed),
+		'a private app is offered once the screen is revealed');
+}
+
 # The browser side of the dock.
 my $js = read_file("$root/public/js/manager/manager/04_search.js");
 like($js, qr/if \(app\.aka && app\.aka\.length\)/,

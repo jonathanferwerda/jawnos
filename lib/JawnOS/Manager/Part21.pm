@@ -639,7 +639,7 @@ sub search_index_icon($data) {
 # carries the words, or when one of the akas the house was taught for it does,
 # and it is one the house knows: an appointment record, a visible app, or a
 # built-in the menu opens.
-sub search_app_matches($search) {
+sub search_app_matches($search, $device = undef) {
 	$search = &subs::unformat_name($search || '');
 	return [] unless length $search;
 	my $like = '%' . $search . '%';
@@ -653,7 +653,11 @@ sub search_app_matches($search) {
 		return unless defined $app && length $app;
 		return if $app =~ /^__/;
 		return if $seen{$app}++;
-		return if &help_app_hidden($app);
+		# A hidden app stays out until this screen's own reveal says otherwise;
+		# the private Unlock mints exactly that grant, so the app comes back
+		# once it is live and leaves again when it closes.
+		return if &help_app_hidden($app)
+			&& !(defined $device && length $device && &help_app_visible($app, $device));
 		push @apps, $app;
 	};
 	foreach my $row ( @{ &subs::db_query('select distinct app from appointments where app is not null and app != ? and app like ?', '', $like)->hashes || [] } ) {
