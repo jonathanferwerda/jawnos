@@ -25,8 +25,12 @@ snapshot remains the **full-migration / deep-gimme / v2 / archive** path.
   secret the snapshot container uses). The peer rail is TLS with `insecure(1)`, so
   transport TLS alone is not trusted for rows.
 - The consumer runs the shared `merge_table_rows` / `merge_finish`, then writes its
-  local `backups` watermark and `sync_seen`. If a pull is short, the watermark does
-  not move and the next tick retries.
+  local `backups` watermark and `sync_seen`. A short band read is soft: the peer's
+  map and a band's rows cannot be read atomically, and a live peer edits past rows
+  too, so fewer rows than the map counted is the peer moving under the read. It is
+  logged, the remaining tables still merge, and the pull still finishes; the local
+  digest then differs, so the next pull's rebuilt map reconciles. A batch that will
+  not decrypt, or a row the merge refuses, still fails the pull.
 - Settings ride with an appointment pull and merge first, so an appointment window
   never opens against an app with no configuration. A machine with no settings at
   all gets the whole table once.
@@ -49,6 +53,19 @@ not protected, so the settings merge carries it). Values: `auto`, `mesh`, `hub`.
 - The hub always walks the whole roster.
 - `sync_hub` (local `__president`) remembers the chosen server signatorial.
 - On mobile data there are no LAN peers, so `auto` is effectively hub-only.
+
+## Peers and jobs
+
+- `sync_jobs.peer` is an identity, not a route: the peer's 8-char signatorial, with
+  the address actually dialled in `sync_jobs.note` (`pulling via …`). A caller with
+  only an address falls back to it. `sync_stalled` groups failures by this identity,
+  so a failure against an address a peer has since left cannot latch the watchdog
+  as a different machine.
+- A verified LAN beacon reconciles a peer's top-level `ip` / `manager` / `port` to
+  the address it arrived on when the stored manager is a different literal IPv4.
+  The address book therefore follows the live beacon after a DHCP move. A tunnel
+  row, a hostname manager and the USB gadget keep their own route; the `network`
+  map keeps every NIC's own truth.
 
 ## Measuring
 
