@@ -393,6 +393,12 @@ sub remote_machine_reconnector($c) {
 									$plan = $capped;
 								}
 							}
+							# Label the job by the peer's identity, not the address it happens to
+							# dial: sync_stalled groups failures by `peer`, so an address (and
+							# a DHCP move) would look like a different peer. The address rides
+							# in the note so the panel still says where this attempt dialled.
+							my $peer_sig = $rj->{'signatorial'} || $rm->{'signatorial'} || '';
+							my $peer_addr = $rm->{'ip'} || $rm->{'hostname'} || $rj->{'fqdn'} || '';
 							my $params = {
 								timestamp => $rj->{'now'},
 								ip => $rm->{'ip'},
@@ -400,7 +406,9 @@ sub remote_machine_reconnector($c) {
 								database => $rm->{'data'}->{'database'},
 								remote_signatorial => $rj->{'signatorial'},
 								remote_device => $rm->{'data'}->{'device'},
-								peer => ($rm->{'ip'} || $rm->{'hostname'} || $rj->{'fqdn'} || ''),
+								peer => (length $peer_sig ? substr($peer_sig, 0, 8) : $peer_addr),
+								peer_signatorial => $peer_sig,
+								peer_address => $peer_addr,
 								# The address that just answered the probe: remote_upgrade
 								# re-reads the row and would otherwise call the stored
 								# (possibly dead) manager again.

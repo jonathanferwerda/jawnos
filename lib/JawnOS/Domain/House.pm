@@ -1402,10 +1402,14 @@ sub lan_presence_accept {
 	$net = {} unless ref $net eq 'HASH';
 	my $port = $msg->{'port'} || $rm->{'port'} || 45545;
 	my $mac = '';
+	my $advertised = 0;
 	foreach my $nic ( split /;/, ($msg->{'nics'} // '') ) {
 		my ($n, $ip, $m) = split /\|/, $nic, 3;
 		next unless $ip && $ip eq $peer_ip;
 		$mac = $m if $m;
+		# The source address is not signed; the nics list is. Only trust it as
+		# the peer's live address when the signed payload names it too.
+		$advertised = 1;
 	}
 	# The address this beacon arrived on is an observation, not a move. The
 	# stable ip only changes after the stored one has failed enough probes; a
@@ -1462,8 +1466,8 @@ sub lan_presence_accept {
 	# A peer that advertises a bare address - Termux has no hostname to give -
 	# has to keep that address current. After DHCP moved it, the stored manager
 	# still pointed at the old subnet, so every pull and health call timed out
-	# while its beacons kept arriving. Only a real move of the stable address
-	# rewrites it: an observation on another interface does not.
+	# while its beacons kept arriving. A move of the stable address rewrites it,
+	# and so does a verified beacon that names a different literal (below).
 	my ($row_host) = (($rm->{'manager'} || '') =~ m{^https?://([^/:]+)});
 	if ($stable->{'changed'}
 		&& ($rm->{'tunnel'} // '') ne 'yes'
@@ -1488,6 +1492,28 @@ sub lan_presence_accept {
 			$update->{'port'} = $port;
 			$changed = 1;
 		}
+	}
+	# A verified beacon is proof of the address it arrived on: the peer answered
+	# there just now, and its signed nics list names that address. When the
+	# stored top-level manager names a different literal, that literal is stale
+	# (or another machine's), and the hub - which dials `manager` and, being a
+	# server, has no peer_lan_address fallback - keeps calling a dead host. A
+	# live beacon outranks a stored literal. A name is left alone (it can follow
+	# the machine off this network), a tunnel row keeps its own route, the USB
+	# cable is a route rather than the house address, and the `network` map above
+	# keeps every NIC's own truth.
+	elsif ($advertised
+		&& ($rm->{'tunnel'} // '') ne 'yes'
+		&& !&peer_stable_gadget($peer_ip)
+		&& defined $row_host && $row_host =~ /^\d{1,3}(?:\.\d{1,3}){3}$/
+		&& $row_host !~ /^127\./
+		&& $row_host ne $peer_ip
+		&& $port =~ /^\d+$/) {
+		my $scheme = (($rm->{'manager'} || '') =~ m{^http:}) ? 'http' : 'https';
+		$update->{'ip'} = $peer_ip;
+		$update->{'manager'} = $scheme . '://' . $peer_ip . ':' . $port;
+		$update->{'port'} = $port + 0;
+		$changed = 1;
 	}
 	# Heal a row still wearing a placeholder name. A device that reported
 	# 'localhost' (Android has no hostname of its own) kept it forever, because

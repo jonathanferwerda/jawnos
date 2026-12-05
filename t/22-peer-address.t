@@ -395,8 +395,14 @@ subs::preload(qw(signature_verify signatorial_designer lan_presence_reply lan_pr
 	my $map = eval { decode_json($row->{'network'} // '') } || {};
 	is($map->{'lan'}->{'ip'}, $peer_ip,
 		'the accepted beacon still stores the peer LAN map');
-	is($row->{'ip'}, '192.168.1.99',
-		'an observation on another address does not rewrite the stable ip');
+	# Fix A: the stored top-level manager was a literal (192.168.1.99) that no
+	# longer matches the address the verified beacon arrived on, and the peer did
+	# not answer at the stored address. A live beacon outranks that stale literal,
+	# so the top-level ip/manager follow it (the network map keeps both facts).
+	is($row->{'ip'}, $peer_ip,
+		'a beacon from a new LAN address reconciles a stale literal top-level ip');
+	is($row->{'manager'}, "https://$peer_ip:45545",
+		'and the top-level manager follows the live address');
 }
 
 # The same trap sat in the device refresh: the address JSON swallowed

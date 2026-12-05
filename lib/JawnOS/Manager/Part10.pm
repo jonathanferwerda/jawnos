@@ -143,14 +143,23 @@ sub remote_upgrade_plan($c,$params) {
 	# One job row drives the yellow dot: its ring is the overall percent and its
 	# steps are the bars across the top of the panel. The guard below still stops
 	# two pulls at once; the job is what makes the wait legible.
+	my $peer_sig = $params->{'peer_signatorial'} || $params->{'remote_signatorial'} || '';
+	# The address this pull dials, for the note: the proven manager first, then
+	# whatever the caller passed. It is a route, not an identity.
+	my ($peer_host) = (($params->{'manager'} || '') =~ m{^https?://([^/:]+)});
+	my $peer_addr = $peer_host || $params->{'peer_address'} || $params->{'ip'} || '';
 	my $job = &subs::sync_job_start({
 		direction => 'pull',
-		peer => ($params->{'peer'} || $params->{'ip'} || ''),
+		# sync_stalled groups by `peer`, so label it with the signatorial (the
+		# banded path's eight-char convention) when the caller knows one; the
+		# address stays in the note. A caller that only knows an ip keeps it.
+		peer => (length $peer_sig ? substr($peer_sig, 0, 8) : ($params->{'peer'} || $params->{'ip'} || '')),
+		signatorial => $peer_sig,
 		phase => 'export',
 		# The path is chosen below. A snapshot-flavoured note here made every
 		# v3 pull look like it was waiting on an export until it finished, which
 		# is exactly the wrong thing to read while watching the mesh.
-		note => 'pulling'
+		note => (length $peer_sig && length $peer_addr ? ('pulling via ' . $peer_addr) : 'pulling')
 	});
 	my $sync = Jawn::SyncJob->new($job);
 	my $timestamp = $params->{'timestamp'};

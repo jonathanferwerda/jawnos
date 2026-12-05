@@ -97,4 +97,47 @@ my $remote_source = do {
 like($remote_source, qr/\$data->\{'pass'\} && \$rm->\{'ua'\}/, 'remote_useragent_maker has a pass mode');
 like($remote_source, qr/inactivity_timeout\(15\)/, 'that shortens the pass inactivity bound');
 
+# Fix B: one peer, one label. sync_stalled groups failures by `peer`, so a job
+# must be labeled with the peer's identity (the eight-char signatorial), not the
+# address it dialled - otherwise a DHCP move looks like a new peer and latches
+# the watchdog. The address stays in the note so the panel still says where the
+# pull dialled. Part09's trace already uses the same eight-char convention.
+my $sync_source = do {
+	open(my $fh, '<', repo_root() . '/lib/JawnOS/Domain/Sync.pm') or die $!;
+	local $/;
+	<$fh>;
+};
+like($manager, qr/peer_signatorial\s*=>/, 'the reconnector hands the job the peer signatorial');
+like($manager, qr/peer_address\s*=>/, 'and the address for the note');
+like($manager, qr/substr\(\s*\$peer_sig,\s*0,\s*8\s*\)/, 'the pull labels its job with an eight-char signatorial');
+like($manager, qr/pulling via /, 'the note keeps the address the pull dialled');
+like($sync_source, qr/\$peer = substr\(\$data->\{'signatorial'\}, 0, 8\)/,
+	'sync_job_start treats the signatorial, not the address, as the peer identity');
+like($sync_source, qr/group by peer/, 'sync_stalled still groups by that peer identity');
+
+# And the identity rule itself: a caller that knows the signatorial stores the
+# eight-char prefix and keeps the address in the note; one that knows only an
+# address keeps the address as today.
+{
+	my @queries;
+	local *subs::db_query = sub { push @queries, [@_]; return };
+	subs::sync_job_start({
+		direction   => 'pull',
+		peer        => '192.168.1.108',
+		signatorial => 'abcdef1234567890',
+		note        => 'pulling via 192.168.1.108',
+	});
+	my ($insert) = grep { ($_->[0] || '') =~ /insert or replace into sync_jobs/ } @queries;
+	ok($insert, 'the job start writes a sync_jobs row');
+	is($insert->[3], 'abcdef12', 'a known signatorial becomes the eight-char peer label');
+	is($insert->[8], 'pulling via 192.168.1.108', 'the address stays in the note');
+}
+{
+	my @queries;
+	local *subs::db_query = sub { push @queries, [@_]; return };
+	subs::sync_job_start({ direction => 'pull', peer => '192.168.1.77', note => 'pulling' });
+	my ($insert) = grep { ($_->[0] || '') =~ /insert or replace into sync_jobs/ } @queries;
+	is($insert->[3], '192.168.1.77', 'no signatorial falls back to the address');
+}
+
 done_testing();

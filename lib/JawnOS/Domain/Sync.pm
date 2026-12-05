@@ -259,9 +259,18 @@ sub sync_job_start {
 	$data ||= {};
 	my $uuid = $data->{'uuid'} || &random_string_creator(24);
 	my $now = &rightNow();
+	# `peer` is an identity, not a route. Labeling a job with the address it
+	# dialled splits one machine into a new peer whenever DHCP moves it, and
+	# sync_stalled (which groups by `peer`) then treats a retired address's
+	# failure as a different peer's. A caller that knows the signatorial labels
+	# the job with its eight-char prefix (the banded path's convention); the
+	# address rides in the note. A caller with no signatorial (a manual pull by
+	# ip) keeps the address as the label.
+	my $peer = $data->{'peer'} || '';
+	$peer = substr($data->{'signatorial'}, 0, 8) if length($data->{'signatorial'} || '');
 	&db_query('delete from sync_jobs where cast(updated as integer) < ?', $now - 86400000);
 	&db_query('insert or replace into sync_jobs (uuid,direction,peer,phase,current,total,state,note,steps,started,updated) values (?,?,?,?,?,?,?,?,?,?,?)',
-		$uuid, ($data->{'direction'} || ''), ($data->{'peer'} || ''), ($data->{'phase'} || 'starting'),
+		$uuid, ($data->{'direction'} || ''), $peer, ($data->{'phase'} || 'starting'),
 		($data->{'current'} || 0), ($data->{'total'} || 0), ($data->{'state'} || 'running'),
 		($data->{'note'} || ''), '[]', $now, $now);
 	return $uuid;
@@ -778,7 +787,10 @@ sub sync_stalled {
 	# after it, and is not a stall. Judge each peer on its own pair: a house-wide
 	# newest-done test let one healthy machine hide a peer that kept failing, so
 	# the scheduled kick never fired while that peer's rows never moved
-	# (2026-11-16). Keep the failure window bounded too, but at twice the kick
+	# (2026-11-16). `peer` is the eight-char signatorial when the job knew one
+	# (sync_job_start), so a DHCP move does not split a peer into two groups;
+	# older rows and a caller with only an address still group by that address.
+	# Keep the failure window bounded too, but at twice the kick
 	# interval so the next slot cannot miss a failure the previous one stepped
 	# over: a failure from an hour ago on a machine that has been quiet since is
 	# still history, not a live block.
