@@ -22,6 +22,7 @@ use utf8;
 
 use Digest::SHA qw(sha256_hex);
 use JSON::PP ();
+use Time::Local qw(timegm);
 
 # Effect lattice, smallest to largest. A capability's effect is the least upper
 # bound of the effects of its expanded terms, never lower than an author's
@@ -252,6 +253,207 @@ sub _cap_lang_value {
 	}
 	return $n->{v} if $k eq 'str' || $k eq 'num' || $k eq 'kw' || $k eq 'bool';
 	return undef;
+}
+
+# ---- conditions and schedules ---------------------------------------------
+
+# A condition or a schedule is a closed literal: a plain atom, never a slot
+# reference and never another list. Keyword, symbol, string, number and boolean
+# all read as their scalar value.
+sub _cap_lang_atom {
+	my ($n) = @_;
+	return undef unless ref $n eq 'HASH';
+	my $k = $n->{k} // '';
+	return undef if $k eq 'list' || $k eq 'err';
+	my $v = $n->{v};
+	return undef if !defined $v || ref $v;
+	return $v;
+}
+
+# A clock time as minutes since midnight.
+sub _cap_lang_minutes {
+	my ($n) = @_;
+	my $v = &_cap_lang_atom($n);
+	return undef unless defined $v && !ref $v;
+	return undef unless $v =~ /^(\d{1,2}):([0-5]\d)$/;
+	return undef if $1 > 23;
+	return $1 * 60 + $2;
+}
+
+# A calendar date as epoch milliseconds at UTC midnight, or undef. The round
+# trip refuses a date the calendar does not have (2026-02-30).
+sub _cap_lang_date_ms {
+	my ($v) = @_;
+	return undef unless defined $v && !ref $v;
+	return undef unless $v =~ /^(\d{4})-(\d{2})-(\d{2})$/;
+	my ($y, $mo, $d) = ($1, $2, $3);
+	my $t = eval { timegm(0, 0, 0, $d, $mo - 1, $y - 1900) };
+	return undef unless defined $t;
+	my @b = gmtime($t);
+	return undef unless $b[5] + 1900 == $y && $b[4] + 1 == $mo && $b[3] == $d;
+	return $t * 1000;
+}
+
+# A one-off instant as epoch milliseconds: an ISO-8601 UTC string or a number.
+sub _cap_lang_instant_ms {
+	my ($n) = @_;
+	my $v = &_cap_lang_atom($n);
+	return undef unless defined $v && !ref $v;
+	return 0 + $v if $v =~ /^\d{10,}$/;
+	return undef unless $v =~ /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?Z?$/;
+	my ($y, $mo, $d, $h, $mi, $s) = ($1, $2, $3, $4, $5, $6 // 0);
+	return undef if $h > 23 || $mi > 59 || $s > 59;
+	my $t = eval { timegm($s, $mi, $h, $d, $mo - 1, $y - 1900) };
+	return undef unless defined $t;
+	my @b = gmtime($t);
+	return undef unless $b[5] + 1900 == $y && $b[4] + 1 == $mo && $b[3] == $d
+		&& $b[2] == $h && $b[1] == $mi && $b[0] == $s;
+	return $t * 1000;
+}
+
+my %CAP_WEEKDAYS = (sun => 0, mon => 1, tue => 2, wed => 3, thu => 4, fri => 5, sat => 6);
+
+# One condition term -> a small declarative hash. The vocabulary is closed; an
+# unknown head is refused here, before a record can hold it.
+sub _cap_lang_condition {
+	my ($node) = @_;
+	return { ok => 0, error => 'bad_condition' } unless &_cap_lang_is_list($node);
+	my $h = &_cap_lang_head($node);
+	my @a = @{ $node->{v} }[ 1 .. $#{$node->{v}} ];
+	if ($h eq 'time') {
+		return { ok => 0, error => 'time_needs_two' } unless @a == 2;
+		my $from = &_cap_lang_minutes($a[0]);
+		my $to = &_cap_lang_minutes($a[1]);
+		return { ok => 0, error => 'bad_time' } unless defined $from && defined $to;
+		return { ok => 0, error => 'empty_time_window' } if $from == $to;
+		return { ok => 1, condition => { kind => 'time', from => $from, to => $to } };
+	}
+	if ($h eq 'days') {
+		return { ok => 0, error => 'days_needs_one' } unless @a;
+		my @days;
+		foreach my $n (@a) {
+			my $name = &_cap_lang_atom($n);
+			my $d = defined $name && !ref $name ? $CAP_WEEKDAYS{ lc $name } : undef;
+			return { ok => 0, error => 'bad_weekday' } unless defined $d;
+			push @days, $d;
+		}
+		my %seen;
+		@days = sort { $a <=> $b } grep { !$seen{$_}++ } @days;
+		return { ok => 1, condition => { kind => 'days', days => \@days } };
+	}
+	if ($h eq 'date') {
+		return { ok => 0, error => 'date_needs_one' } unless @a == 1;
+		my $v = &_cap_lang_atom($a[0]);
+		my $ms = &_cap_lang_date_ms($v);
+		return { ok => 0, error => 'bad_date' } unless defined $ms;
+		return { ok => 1, condition => { kind => 'date', date => $v } };
+	}
+	if ($h eq 'place') {
+		return { ok => 0, error => 'place_needs_one' } unless @a == 1;
+		my $v = &_cap_lang_atom($a[0]);
+		$v = defined $v && !ref $v ? lc $v : '';
+		return { ok => 0, error => 'bad_place' } unless $v eq 'home' || $v eq 'away';
+		return { ok => 1, condition => { kind => 'place', place => $v } };
+	}
+	if ($h eq 'setting') {
+		return { ok => 0, error => 'setting_needs_three' } unless @a == 3;
+		my ($app, $name, $state) = map { &_cap_lang_atom($_) } @a;
+		return { ok => 0, error => 'bad_setting' }
+			unless defined $app && !ref $app && length $app
+			&& defined $name && !ref $name && length $name;
+		$state = defined $state && !ref $state ? lc $state : '';
+		return { ok => 0, error => 'bad_setting_state' }
+			unless $state =~ /^(?:on|off|true|false|1|0)$/;
+		my $on = $state eq 'on' || $state eq 'true' || $state eq '1' ? 1 : 0;
+		return { ok => 1, condition => { kind => 'setting', app => $app, setting => $name, on => $on } };
+	}
+	return { ok => 0, error => 'unknown_condition:' . $h };
+}
+
+# One schedule term -> a small declarative hash. Intervals carry milliseconds,
+# anchored at the Unix epoch; a one-off carries its instant.
+sub _cap_lang_schedule {
+	my ($node) = @_;
+	return { ok => 0, error => 'bad_schedule' } unless &_cap_lang_is_list($node);
+	my $h = &_cap_lang_head($node);
+	my @a = @{ $node->{v} }[ 1 .. $#{$node->{v}} ];
+	if ($h eq 'day' || $h eq 'weekday') {
+		return { ok => 0, error => 'schedule_needs_time' } unless @a == 1;
+		my $at = &_cap_lang_minutes($a[0]);
+		return { ok => 0, error => 'bad_time' } unless defined $at;
+		return { ok => 1, schedule => { kind => ($h eq 'day' ? 'daily' : 'weekday'), at => $at } };
+	}
+	if ($h eq 'minutes' || $h eq 'hours') {
+		return { ok => 0, error => 'interval_needs_count' } unless @a == 1;
+		my $n = &_cap_lang_atom($a[0]);
+		return { ok => 0, error => 'bad_interval' }
+			unless defined $n && !ref $n && $n =~ /^\d+$/ && $n > 0;
+		my $ms = $h eq 'minutes' ? $n * 60000 : $n * 3600000;
+		return { ok => 1, schedule => { kind => 'interval', ms => $ms } };
+	}
+	if ($h eq 'at') {
+		return { ok => 0, error => 'at_needs_instant' } unless @a == 1;
+		my $ms = &_cap_lang_instant_ms($a[0]);
+		return { ok => 0, error => 'bad_instant' } unless defined $ms;
+		return { ok => 1, schedule => { kind => 'once', at => $ms } };
+	}
+	return { ok => 0, error => 'unknown_schedule:' . $h };
+}
+
+# A compiled `when` hash, re-checked by capability_lang_validate.
+sub _cap_lang_when_ok {
+	my ($when) = @_;
+	return 0 unless ref $when eq 'HASH' && ref $when->{all} eq 'ARRAY';
+	foreach my $c (@{ $when->{all} }) {
+		return 0 unless ref $c eq 'HASH';
+		my $k = $c->{kind} // '';
+		if ($k eq 'time') {
+			return 0 unless defined $c->{from} && defined $c->{to}
+				&& $c->{from} =~ /^\d+$/ && $c->{to} =~ /^\d+$/
+				&& $c->{from} < 1440 && $c->{to} < 1440 && $c->{from} != $c->{to};
+		}
+		elsif ($k eq 'days') {
+			return 0 unless ref $c->{days} eq 'ARRAY' && @{ $c->{days} };
+			foreach my $d (@{ $c->{days} }) {
+				return 0 unless defined $d && $d =~ /^\d+$/ && $d < 7;
+			}
+		}
+		elsif ($k eq 'date') {
+			my $d = $c->{date};
+			my $ms = &_cap_lang_date_ms($d);
+			return 0 unless defined $ms;
+		}
+		elsif ($k eq 'place') {
+			return 0 unless ($c->{place} // '') =~ /^(?:home|away)$/;
+		}
+		elsif ($k eq 'setting') {
+			return 0 unless defined $c->{app} && !ref $c->{app} && length $c->{app}
+				&& defined $c->{setting} && !ref $c->{setting} && length $c->{setting}
+				&& defined $c->{on} && ($c->{on} eq '0' || $c->{on} eq '1');
+		}
+		else { return 0; }
+	}
+	return 1;
+}
+
+# A compiled schedule hash, re-checked by capability_lang_validate.
+sub _cap_lang_schedule_ok {
+	my ($s) = @_;
+	return 0 unless ref $s eq 'HASH';
+	my $k = $s->{kind} // '';
+	if ($k eq 'daily' || $k eq 'weekday') {
+		return 0 unless defined $s->{at} && $s->{at} =~ /^\d+$/ && $s->{at} < 1440;
+		return 1;
+	}
+	if ($k eq 'interval') {
+		return 0 unless defined $s->{ms} && $s->{ms} =~ /^\d+$/ && $s->{ms} > 0;
+		return 1;
+	}
+	if ($k eq 'once') {
+		return 0 unless defined $s->{at} && $s->{at} =~ /^\d+$/ && $s->{at} > 0;
+		return 1;
+	}
+	return 0;
 }
 
 # ---- macros ---------------------------------------------------------------
@@ -636,6 +838,28 @@ sub _cap_lang_compile_one {
 				push @{ $ir{body} }, $prim;
 			}
 		}
+		elsif ($h eq 'when') {
+			push @errors, 'duplicate_when' if exists $ir{when};
+			push @errors, 'empty_when' unless @a;
+			my @conds;
+			foreach my $c (@a) {
+				my $r = &_cap_lang_condition($c);
+				if ($r->{ok}) { push @conds, $r->{condition}; }
+				else { push @errors, $r->{error}; }
+			}
+			$ir{when} = { all => \@conds } if @conds;
+		}
+		elsif ($h eq 'every') {
+			push @errors, 'duplicate_schedule' if exists $ir{schedule};
+			if (@a != 1) {
+				push @errors, 'every_needs_schedule';
+			}
+			else {
+				my $r = &_cap_lang_schedule($a[0]);
+				if ($r->{ok}) { $ir{schedule} = $r->{schedule}; }
+				else { push @errors, $r->{error}; }
+			}
+		}
 		else {
 			push @errors, 'unknown_clause:' . $h;
 		}
@@ -665,8 +889,35 @@ sub _cap_lang_compile_program {
 		unless $raw_name =~ /^[a-z][a-z0-9_-]{1,40}$/;
 	(my $name = $raw_name) =~ tr/-/_/;
 	my (@steps, @errors);
+	my ($when, $schedule);
 	foreach my $s (@{ $form->{v} }[ 2 .. $#{$form->{v}} ]) {
 		my $head = &_cap_lang_head($s);
+		if ($head eq 'when') {
+			my @a = @{ $s->{v} }[ 1 .. $#{$s->{v}} ];
+			push @errors, 'duplicate_when' if defined $when;
+			push @errors, 'empty_when' unless @a;
+			my @conds;
+			foreach my $c (@a) {
+				my $r = &_cap_lang_condition($c);
+				if ($r->{ok}) { push @conds, $r->{condition}; }
+				else { push @errors, $r->{error}; }
+			}
+			$when = { all => \@conds } if @conds;
+			next;
+		}
+		if ($head eq 'every') {
+			my @a = @{ $s->{v} }[ 1 .. $#{$s->{v}} ];
+			push @errors, 'duplicate_schedule' if defined $schedule;
+			if (@a != 1) {
+				push @errors, 'every_needs_schedule';
+			}
+			else {
+				my $r = &_cap_lang_schedule($a[0]);
+				if ($r->{ok}) { $schedule = $r->{schedule}; }
+				else { push @errors, $r->{error}; }
+			}
+			next;
+		}
 		if ($head ne 'call') { push @errors, 'unknown_program_step:' . $head; next; }
 		my @a = @{ $s->{v} }[ 1 .. $#{$s->{v}} ];
 		my $raw_cap = @a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '';
@@ -716,6 +967,8 @@ sub _cap_lang_compile_program {
 		fingerprint => $fingerprint,
 		source      => 'jawncode',
 	};
+	$program->{when} = $when if defined $when;
+	$program->{schedule} = $schedule if defined $schedule;
 	return { ok => @errors ? 0 : 1, program => $program, errors => \@errors };
 }
 
@@ -797,6 +1050,8 @@ sub capability_lang_validate {
 	}
 	my $group = $ir->{group} // 'records';
 	push @errors, 'bad_group' unless $CAP_GROUPS{$group};
+	push @errors, 'bad_when' if exists $ir->{when} && !&_cap_lang_when_ok($ir->{when});
+	push @errors, 'bad_schedule' if exists $ir->{schedule} && !&_cap_lang_schedule_ok($ir->{schedule});
 	my $body = ref $ir->{body} eq 'ARRAY' ? $ir->{body} : [];
 	push @errors, 'no_body'
 		unless @$body || length($ir->{route} // '') || length($ir->{function} // '');

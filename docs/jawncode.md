@@ -1,11 +1,13 @@
 # Jawncode — the capability language
 
-**Status:** the compiler, the IR, the **golden compile**, **programs** and the
-**runtime flip** have landed. All 158 `@gb::app_actions` rows, all 46
-`@gb::guide_tools` entries and the five hand-written policy rows are emitted as
-jawncode, compiled, and compared with the live contract
-(`t/628-jawncode-golden.t`). The Guide and the voice now emit a `program`, and
-the executor runs its steps in order (`t/629`). The runtime
+**Status:** the compiler, the IR, the **golden compile**, **programs**, the
+**runtime flip** and the **condition/schedule VM** have landed. All 158
+`@gb::app_actions` rows, all 46 `@gb::guide_tools` entries and the five
+hand-written policy rows are emitted as jawncode, compiled, and compared with
+the live contract (`t/628-jawncode-golden.t`). The Guide and the voice now emit a
+`program`, and the executor runs its steps in order (`t/629`). A capability or
+program may also carry a declarative `when`/`every`; the closed term VM that
+reads them is landed but not yet driven by a scheduler (`t/634`). The runtime
 `@gb::app_actions` is now built from the generated static data
 (`perl/gb/app_actions_generated.pl`), merged with the speech coderefs that stay
 in the hand-written rows (`perl/gb/14_app_actions_registry.pl`, `t/631`).
@@ -139,6 +141,84 @@ The prompt offers it beside the single actions. The voice and the Guide window
 both dispatch it through `Manager::guide_verb_execute`; a held program is a
 `kind => 'program'` row in the same pending store, so the next "yes" (voice) or
 the Guide's Confirm card (screen) resumes it.
+
+## Conditions and schedules
+
+A capability or a program may say *when* it should run. The two clauses are
+declarative data on the IR; they are never evaluated as code and the compiler
+does not carry a clock.
+
+```lisp
+(define-capability (morning-light)
+  (words "morning light")
+  (when (time "07:00" "10:00")
+        (days :mon :tue :wed :thu :fri)
+        (place :home))
+  (every (day "09:00"))
+  (does (say "Good morning.")))
+```
+
+`when` holds one or more conditions, all of which must hold. The vocabulary is
+closed:
+
+| Condition | Meaning |
+|---|---|
+| `(time "HH:MM" "HH:MM")` | minute-of-day window, half-open `[from, to)`; wraps midnight when `from > to` |
+| `(days :mon :tue ...)` | weekday set, `sun`..`sat` (`0` Sunday .. `6` Saturday) |
+| `(date "YYYY-MM-DD")` | one calendar date (UTC unless the context supplies `date`) |
+| `(place :home)` / `(place :away)` | the context's `place` |
+| `(setting "app" "name" :on)` | a named app setting is on or off (`app_state`) |
+
+`every` holds exactly one schedule:
+
+| Schedule | Meaning |
+|---|---|
+| `(day "09:00")` | every day at that time |
+| `(weekday "09:00")` | every Monday-Friday at that time |
+| `(minutes 30)` / `(hours 2)` | a fixed interval, anchored at the Unix epoch |
+| `(at "2026-12-05T09:00:00Z")` | one instant (epoch milliseconds also accepted) |
+
+The IR carries `when => { all => [ ... ] }` and `schedule => { kind => ... }`
+with small hashes, never a cron string. Each predicate is a hash such as
+`{ kind => 'time', from => 480, to => 600 }` or
+`{ kind => 'setting', app => 'music', setting => 'enabled', on => 1 }`; a
+schedule is `{ kind => 'daily', at => 540 }`, `{ kind => 'interval', ms => ... }`
+or `{ kind => 'once', at => ... }`. The fields are absent when the clauses are
+absent, so an existing compiled record keeps its hash.
+
+A malformed or unknown condition or schedule - `(when)`, `(every)`,
+`(time "25:00" ...)`, `(days :funday)`, `(every (fortnight 2))` - is refused at
+compile time, and `capability_lang_validate` re-checks a hand-built record
+(`bad_when`, `bad_schedule`). There is no `(after <delay>)`: a delay has no
+stable anchor in a declarative record, so a one-off `(at ...)` is the closed
+form. A scheduler that wants "in five minutes" turns that into an instant
+before compiling.
+
+## The condition/schedule VM (`lib/JawnOS/Domain/JawncodeVm.pm`)
+
+Pure functions; the caller supplies the context. No clock, no database, no
+`eval`.
+
+- `jawncode_vm_condition_ok($when, $context)` -> true when every predicate
+  holds. The context carries `now` (epoch ms), `minute` (0-1439, optional local
+  override), `weekday` (0 Sunday .. 6 Saturday, optional), `date` (optional local
+  `YYYY-MM-DD`), `place`, and `app_state` (a hash keyed `"app/setting"`, or
+  `app => { setting => ... }`).
+- `jawncode_vm_schedule_next($schedule, $now)` -> the next instant strictly after
+  `$now` (epoch ms), or `undef` for a completed one-off. A daily/weekday time
+  rolls forward; an interval advances from its epoch-anchored boundary.
+- `jawncode_vm_due($ir, $context)` -> the condition holds, the record has a
+  `schedule`, its current occurrence has arrived, and that occurrence has not
+  already run (`context->{last_run}`, optional). A daily schedule is due from its
+  time until the day ends; a weekday schedule only on a weekday; an interval at
+  every boundary; a one-off once. A record without a schedule is not due; a
+  record without a `when` is unconditionally eligible.
+- `jawncode_vm_plan($irs, $context)` -> the due names, ordered by latest
+  occurrence (newest first), then number of condition predicates (most specific
+  first), then schedule kind (one-off, day/weekday, interval), then name.
+
+All calendar arithmetic is UTC. A caller that wants the house's zone supplies
+`minute`, `weekday` and `date` for conditions; schedules are UTC instants.
 
 ## Macros
 
@@ -320,7 +400,7 @@ fingerprint unlock; a definition is offered only on the surfaces it declares.
 | Voice/Guide emits a program; the executor runs the steps in order, holds writes once, stops at the first failure | **landed** (`t/629`) |
 | Generate one registry (`@gb::app_actions`) from jawncode, keeping `t/587`/`t/628` as the pin | **landed**: generator + fixture pin (`scripts/jawncode_emit_registry.pl`, `t/fixtures/jawncode-app-actions.json`, `t/630`) |
 | Runtime reads the registry from jawncode (the flip), keeping the emitted forms identical | **landed**: generated module + loader (`perl/gb/app_actions_generated.pl`, `perl/gb/14_app_actions_registry.pl`), equivalence and count pinned by `t/631`; the hand-written rows remain the fallback and the emitter's source |
-| Closed term VM for conditions and schedules (automation and control-surface bindings) | planned |
+| Closed term VM for conditions and schedules (automation and control-surface bindings) | **landed**: `when`/`every` compile to declarative IR, the pure VM is `lib/JawnOS/Domain/JawncodeVm.pm`, pinned by `t/634`; not yet wired to a clock or a scheduler |
 | `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | **partly landed**: `request_tool` takes a jawncode `source` and the compiler chooses `definition` vs `patch` (`t/633`); macro instantiation is still planned |
 | A merged definition executes by name: slots bind, terms map to actions, gates/confirmation/stop are the program's, fingerprint gates compute/run-command | **landed** (`t/633`) |
 
@@ -353,5 +433,11 @@ fingerprint unlock; a definition is offered only on the surfaces it declares.
   applies the surface and voice gates, holds a write list once, needs the
   fingerprint for compute/run-command (and refuses compute), refuses drift, and
   `request_tool` with a source creates a definition.
+- `t/634-jawncode-vm.t` — `when`/`every` compile to declarative IR (including a
+  program's clauses); a fixed clock checks every condition; every-day,
+  every-weekday, interval and one-off next instants (including a Friday-to-Monday
+  rollover); due with and without `last_run`; the plan's newest/most-specific
+  order; and the compile-time refusal of malformed or unknown conditions and
+  schedules.
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.
