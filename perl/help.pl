@@ -864,14 +864,19 @@ our %CAPABILITY_POLICY = (
 		source => 'page', name => 'page', kind => 'write',
 		function => 'page', tool => 'page',
 		params => {
-			do => 'read a field, or fill and press (fill and press change the screen)',
-			fields => 'for fill: a list of { field => "key", value => "text" } from PAGE ON SCREEN',
-			target => 'for press: the button key from PAGE ON SCREEN',
+			do => 'read/describe, press/click, key, fill/type, select, focus, hover or scroll (press, key, fill, type, select and scroll change the screen)',
+			fields => 'for fill/type: a list of { field => "key", value => "text" } from PAGE ON SCREEN',
+			target => 'for press/click, select, focus, hover or read: the control key or id from PAGE ON SCREEN or CONTROLS ON SCREEN',
+			key => 'for key: the key to send, for the app\'s own shortcut',
+			mods => 'for key: modifier keys, such as ctrl, alt, meta or shift',
+			scope => 'for key: where the shortcut applies, such as app',
+			expect => 'after an action: the state you expect to change, checked against the observation',
+			attr => 'for read: the attribute to read from "target" to verify a state',
 		},
-		returns => 'the named field values for read, or the acknowledgement of the fields set or the button pressed',
-		answers => [ 'fill in this form for me', 'press the save button', 'what is in the name field?' ],
+		returns => 'the named field values or attribute for read, or the acknowledgement of what was pressed, keyed, set or scrolled',
+		answers => [ 'fill in this form for me', 'press the save button', 'what is in the name field?', 'press space to play', 'open the menu' ],
 		scope => 'local', cost => 'fast', confirm => 1,
-		desc => 'work with the window the person attached you to: read a field, fill fields, or press a button; fill and press wait for confirmation, read does not',
+		desc => 'work with the window the person attached you to or scoped you to: read/describe, press/click, key, fill/type, select, focus, hover or scroll; check the state with expect. Destructive controls are refused; a ctrl/alt/meta key needs confirmation; fill/type/select need page mode',
 	},
 	remote_control => {
 		source => 'remote_control', name => 'remote_control', kind => 'write',
@@ -1284,6 +1289,14 @@ $update_rule
   the person's own records or the page itself - never invent one. Leave a password
   field alone, and never press a send, pay or delete button. After a fill, say what
   you filled and stop unless the person asked for the form to be sent.
+- When a CONTROLS ON SCREEN block is given, you may use page press/key without
+  attaching to the form; prefer a listed control that plainly serves the request
+  over capabilities/request_tool. Use the exact key or id. After an action, read the
+  OBSERVATION's changed note; if the state did not change, read the controls and try
+  a different anchor, and never repeat the same unchanged action. For keyboard input
+  use the app's own shortcut and give key; a key with ctrl, alt or meta needs the
+  person's confirmation first. Never press a control whose label or hint says send,
+  pay, buy, delete, remove, unlock, log out or reboot.
 - If the person asks you to fill in a form but no PAGE ON SCREEN block is given, say
   they can add you to that window with the small assistant button in its title bar,
   beside the question mark.

@@ -345,6 +345,12 @@ function helpActionLabel(a) {
 		var op = String(a.do || a.operation || 'read').toLowerCase();
 		if (op === 'fill') { return 'Filling in the page…'; }
 		if (op === 'press' || op === 'click') { return 'Pressing “' + (a.target || a.field || 'the button') + '”…'; }
+		if (op === 'key') { return 'Pressing “' + (a.key || 'the key') + '”…'; }
+		if (op === 'select') { return 'Choosing …'; }
+		if (op === 'focus') { return 'Focusing …'; }
+		if (op === 'hover') { return 'Pointing at …'; }
+		if (op === 'scroll') { return 'Scrolling to …'; }
+		if (op === 'describe' || op === 'list') { return 'Reading the controls on the page…'; }
 		return 'Reading the page…';
 	}
 	if (a.action === 'undo') { return 'Putting the last change back…'; }
@@ -848,8 +854,11 @@ function helpDoAction(a, cb, turn, panel) {
 	}
 	if (a.action === 'page') {
 		if (typeof pageAgentDo !== 'function') { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('The page agent is not loaded in this window.'); return; }
-		pageAgentDo(a, function (obs, friendly) {
-			helpTurnOutcome(turn, { ok: 1, app: a.app, outcome: 'ran' });
+		pageAgentDo(a, function (obs, friendly, result) {
+			var ok = (result && result.ok) ? 1 : 0;
+			var outcome = (result && result.ambiguous) ? 'ambiguous'
+				: ((result && result.changed === false) ? 'unchanged' : (ok ? 'ran' : 'failed'));
+			helpTurnOutcome(turn, { ok: ok, app: a.app, outcome: outcome });
 			cb(obs, friendly);
 		}, panel);
 		return;

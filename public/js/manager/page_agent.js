@@ -1,19 +1,27 @@
-// The page agent: the Guide attached to a window's form.
+// The page agent: the Guide attached to a window's controls.
 //
 // The Internet window's title bar carries the button (it replaces the question
 // mark there); pressing it opens an associate scoped to that window and switches
 // page mode on. While it is on, every turn carries a snapshot of the window's
-// visible fields and buttons to /manager/help/act, and the guide may answer with
-// a `page` action - fill, read or press - which is executed here against the real
-// DOM. Page mode rides the window in front: a window opened after the panel
-// renews the attachment to it, and the tab's window history (windows.js) tells
-// the Guide what has been opened and closed. Values the guide is told to enter
-// can come from the conversation itself, from the person's records (find,
+// visible fields and controls to /manager/help/act, and the guide may answer
+// with a `page` action. The vocabulary is wider than a form: describe/list,
+// read/get (including one element attribute), press/click, key (a shortcut),
+// fill/type, select, focus, hover and scroll. After a press, key, select or
+// fill, the agent verifies the result - either against the guide's explicit
+// `expect` or by comparing the control's own before/after state - so an answer
+// can say the theatre mode actually turned on rather than only that a click was
+// dispatched. Page mode rides the window in front: a window opened after the
+// panel renews the attachment to it, and the tab's window history (windows.js)
+// tells the Guide what has been opened and closed. Values the guide is told to
+// enter can come from the conversation itself, from the person's records (find,
 // lookup, measure, where_when) or from a value it read out of the form first.
 //
-// The model never gets a selector, an eval or an event to run: it gets field
-// and button keys (f1, f2, b1) that this file wrote onto the elements when it
-// took the snapshot, and only a key (or a real id, name or label) can match.
+// The model never gets a selector, an eval or an event to run. It names a
+// control by a key this file wrote onto it (f1, b1) or by a real id, name, hint,
+// label or class token; resolution is a closed anchor, never a query. A name
+// that fits more than one control is refused and the candidates are shown, so
+// the agent cannot pick the first of two "Play" buttons. Destructive labels and
+// modifier shortcuts are refused in code, not only in the prompt.
 
 // The panel whose turn is running, so helpDoAction can find the right window.
 var jawnos_page_agent_panel = null;
@@ -74,6 +82,12 @@ function pageAgentRemembered(panel) {
 
 function pageAgentApp(panel) {
 	var app = (panel && panel.data) ? (panel.data('page_app') || '') : '';
+	// An associate opened for an app keeps that app as its topic even when the
+	// window in front has moved on. Prefer it to the front window, so a controls
+	// catalogue is never read from the wrong app.
+	if (!app && typeof assistantTopicFor === 'function' && typeof assistantConversation === 'function') {
+		app = assistantTopicFor(assistantConversation(panel)) || '';
+	}
 	if (!app && typeof topWindow === 'function') { app = topWindow() || ''; }
 	return app;
 }
@@ -210,6 +224,154 @@ function pageAgentLabel(el) {
 	return text.slice(0, 80);
 }
 
+// Lowercase, trim, collapse whitespace and shed surrounding quotes and
+// punctuation. Every label, hint and text comparison goes through this so a
+// hint of 'Theatre mode' matches ' theatre mode. ' but not two different words.
+function pageAgentNorm(text) {
+	var s = String(text == null ? '' : text).toLowerCase();
+	s = s.replace(/\s+/g, ' ');
+	var edges = /^[\s"'`\u2018\u2019\u201c\u201d.,;:!?()\[\]{}<>\/\\+\-\u2013\u2014*#@&]+|[\s"'`\u2018\u2019\u201c\u201d.,;:!?()\[\]{}<>\/\\+\-\u2013\u2014*#@&]+$/g;
+	var previous;
+	do {
+		previous = s;
+		s = s.replace(edges, '');
+	} while (s !== previous);
+	return s;
+}
+
+// The closed catalogue of elements this file can act on. The model never names
+// a selector: these are the only shapes considered, and every match below is a
+// real element already in the window.
+var PAGE_AGENT_CONTROL_SELECTOR = 'button, input[type="button"], input[type="submit"], [role="button"], span.button, span.internet_tab, img[hint], span[hint], div[hint], a[hint], [onclick]';
+
+function pageAgentControlLabel(el) {
+	var $e = $(el);
+	var text = '';
+	if ($e.is('input, textarea, select')) { text = String($e.val() == null ? '' : $e.val()); }
+	if (!text) { text = $e.text(); }
+	if (!text) { text = $e.attr('alt') || ''; }
+	text = $.trim(String(text || '')).replace(/\s+/g, ' ');
+	return text.slice(0, 80);
+}
+
+function pageAgentControlHint(el) {
+	var $e = $(el);
+	var hint = $e.attr('hint') || $e.attr('title') || $e.attr('aria-label') || '';
+	return $.trim(String(hint)).replace(/\s+/g, ' ').slice(0, 80);
+}
+
+function pageAgentControlClasses(el) {
+	var raw = (typeof el.className === 'string') ? el.className : '';
+	var classes = [];
+	$.trim(raw).split(/\s+/).forEach(function (c) {
+		if (!c || c === 'hover' || c.indexOf('ui-') === 0) { return; }
+		if (classes.indexOf(c) < 0) { classes.push(c); }
+	});
+	return classes;
+}
+
+function pageAgentControlClass(el) {
+	return pageAgentControlClasses(el).slice(0, 2).join(' ');
+}
+
+// One readable fact about a control, in the order the page states it. Music's
+// <img enabled="on|off"> lands on the last branch; a button that says nothing
+// returns ''.
+function pageAgentControlState(el) {
+	var $e = $(el);
+	var v = $e.attr('aria-pressed');
+	if (v != null && v !== '') { return 'aria-pressed=' + v; }
+	v = $e.attr('aria-expanded');
+	if (v != null && v !== '') { return 'aria-expanded=' + v; }
+	if (el && el.checked === true) { return 'checked'; }
+	if (el && el.selected === true) { return 'selected'; }
+	if (el && el.disabled) { return 'disabled'; }
+	v = $e.attr('enabled');
+	if (v != null && v !== '') { return 'enabled=' + v; }
+	return '';
+}
+
+function pageAgentControlInfo(el) {
+	var $e = $(el);
+	return {
+		el: el,
+		key: String($e.attr('data-page-agent-button') || ''),
+		label: pageAgentControlLabel(el),
+		hint: pageAgentControlHint(el),
+		id: String($e.attr('id') || ''),
+		name: String($e.attr('name') || ''),
+		'class': pageAgentControlClass(el),
+		tokens: pageAgentControlClasses(el),
+		state: pageAgentControlState(el)
+	};
+}
+
+// Visible controls under one window, skipping the chrome and the Guide itself.
+// Both the snapshot and the resolver walk this same set.
+function pageAgentControlElements(root, limit) {
+	var elements = [];
+	if (!root) { return elements; }
+	$(root).find(PAGE_AGENT_CONTROL_SELECTOR).each(function () {
+		if (limit && elements.length >= limit) { return false; }
+		var el = this;
+		if (!$(el).is(':visible')) { return; }
+		if ($(el).closest('.top_navbar').length) { return; }
+		if ($(el).closest('.assistant_view').length) { return; }
+		elements.push(el);
+	});
+	return elements;
+}
+
+// The controls under one root, with a fresh key written onto each element. This
+// is the part that never needs an app guard: a snapshot and a describe of an
+// attached window must see its buttons even when the panel's app and the exact
+// window are not the same object.
+function pageAgentCatalogue(root) {
+	var controls = [];
+	if (!root) { return { title: '', controls: controls }; }
+	$(root).find('[data-page-agent-button]').removeAttr('data-page-agent-button');
+	pageAgentControlElements(root, 60).forEach(function (el) {
+		var info = pageAgentControlInfo(el);
+		info.key = 'b' + (controls.length + 1);
+		$(el).attr('data-page-agent-button', info.key);
+		controls.push({
+			key: info.key,
+			tag: String(el.tagName || '').toLowerCase(),
+			label: info.label,
+			hint: info.hint,
+			id: info.id,
+			name: info.name,
+			'class': info['class'],
+			state: info.state
+		});
+	});
+	return {
+		title: $.trim($(root).find('.name_text').first().text()) || '',
+		controls: controls
+	};
+}
+
+// The catalogue the Guide reads for an app-scoped associate: the app and window
+// title, then the controls it may name. It stays empty unless the root is that
+// app's own visible .wind - never the page body - so an automatic payload cannot
+// enumerate the whole manager. Page mode and describe use pageAgentCatalogue on
+// the window they already resolved.
+function pageAgentControls(panel) {
+	var empty = { app: '', title: '', controls: [] };
+	var app = pageAgentApp(panel);
+	if (!app) { return empty; }
+	var root = pageAgentRoot(panel);
+	if (!root || root === document.body) { return empty; }
+	if (!$(root).hasClass('wind') || !$(root).is(':visible')) { return empty; }
+	if (String($(root).attr('app') || '') !== String(app)) { return empty; }
+	var catalogue = pageAgentCatalogue(root);
+	return {
+		app: app,
+		title: catalogue.title || app,
+		controls: catalogue.controls
+	};
+}
+
 // Take a snapshot of what the person can see and touch, and write a stable key
 // on each control so the guide can name it. Values are capped, and a password
 // field never carries one.
@@ -258,18 +420,19 @@ function pageAgentSnapshot(panel) {
 		if (el.readOnly) { f.readonly = 1; }
 		fields.push(f);
 	});
-	$(root).find('button, input[type="button"], input[type="submit"], [role="button"], span.button, span.internet_tab').each(function () {
-		if (buttons.length >= 30) { return false; }
-		var el = this;
-		if (!$(el).is(':visible') || el.disabled) { return; }
-		if ($(el).closest('.top_navbar').length) { return; }
-		if ($(el).closest('.assistant_view').length) { return; }
-		var label = $.trim($(el).is('input') ? ($(el).val() || '') : $(el).text()).replace(/\s+/g, ' ');
-		var hint = $(el).attr('hint') || $(el).attr('title') || $(el).attr('aria-label') || '';
-		if (!label && !hint) { return; }
-		var key = 'b' + (buttons.length + 1);
-		$(el).attr('data-page-agent-button', key);
-		buttons.push({ target: key, label: label.slice(0, 60), hint: $.trim(hint).slice(0, 80) });
+	var catalogue = pageAgentCatalogue(root);
+	(catalogue.controls || []).forEach(function (c) {
+		if (buttons.length >= 60) { return; }
+		buttons.push({
+			target: c.key,
+			key: c.key,
+			label: String(c.label || '').slice(0, 60),
+			hint: String(c.hint || '').slice(0, 80),
+			id: String(c.id || ''),
+			name: String(c.name || ''),
+			'class': String(c['class'] || ''),
+			state: String(c.state || '')
+		});
 	});
 	return {
 		app: pageAgentApp(panel),
@@ -329,8 +492,10 @@ function pageAgentFindField(root, name) {
 	// a key from an earlier snapshot (or a hand-written id/name): try the DOM's
 	// own names before giving up
 	if (/^[A-Za-z][\w:.-]*$/.test(name)) {
-		hit = $(root).find('#' + name).filter('input, textarea, select, [contenteditable]').first();
-		if (hit.length) { return hit; }
+		// the id is handed to getElementById, not pasted into a selector: a real
+		// id is an anchor, a selector would be a query the model could shape
+		var by_id = document.getElementById(name);
+		if (by_id && (root === by_id || $.contains(root, by_id)) && $(by_id).is('input, textarea, select, [contenteditable]')) { return $(by_id); }
 		hit = $(root).find('[name="' + pageAgentEsc(name) + '"]').first();
 		if (hit.length) { return hit; }
 	}
@@ -413,106 +578,721 @@ function pageAgentSet(el, value) {
 	return true;
 }
 
-function pageAgentFindButton(root, name) {
-	name = $.trim(String(name == null ? '' : name));
-	if (!name) { return $(); }
-	var hit = $(root).find('[data-page-agent-button="' + pageAgentEsc(name) + '"]').first();
-	if (hit.length) { return hit; }
-	var want = name.toLowerCase();
-	var found = $();
-	$(root).find('button, input[type="button"], input[type="submit"], [role="button"], span.button, span.internet_tab').each(function () {
-		if (found.length || !$(this).is(':visible') || this.disabled) { return; }
-		if ($(this).closest('.top_navbar').length) { return; }
-		if ($(this).closest('.assistant_view').length) { return; }
-		var label = $.trim($(this).is('input') ? ($(this).val() || '') : $(this).text()).replace(/\s+/g, ' ');
-		var hint = $(this).attr('hint') || $(this).attr('title') || '';
-		if (label.toLowerCase() === want || hint.toLowerCase() === want) { found = $(this); }
-	});
-	return found;
+// Resolve a model-supplied name against the closed control set. Match order is
+// exact key, id, name, normalized hint/aria/title, normalized label/text, exact
+// class token, and finally a unique normalized substring. A tier that yields
+// any matches ends the search; a substring that fits two controls is no match.
+function pageAgentFindControls(root, spec) {
+	var infos = [];
+	pageAgentControlElements(root, 60).forEach(function (el) { infos.push(pageAgentControlInfo(el)); });
+	var is_obj = !!(spec && typeof spec === 'object');
+	var raw = is_obj ? '' : String(spec == null ? '' : spec);
+	var want_key = is_obj ? (spec.key != null ? String(spec.key) : '') : raw;
+	var want_id = is_obj ? (spec.id != null ? String(spec.id) : '') : raw;
+	var want_name = is_obj ? (spec.name != null ? String(spec.name) : '') : raw;
+	var want_hint = is_obj ? (spec.hint != null ? String(spec.hint) : '') : raw;
+	var want_label = is_obj ? (spec.label != null ? String(spec.label) : (spec.text != null ? String(spec.text) : '')) : raw;
+	var want_class = is_obj ? (spec['class'] != null ? String(spec['class']) : '') : raw;
+	var want_any = is_obj ? String(spec.text || spec.label || spec.hint || spec.id || spec.name || spec.key || spec['class'] || '') : raw;
+
+	function out(list, match) {
+		return list.map(function (i) {
+			return {
+				el: i.el,
+				key: i.key,
+				label: i.label,
+				hint: i.hint,
+				id: i.id,
+				name: i.name,
+				'class': i['class'],
+				match: match
+			};
+		});
+	}
+
+	var hits;
+	if (want_key) {
+		hits = infos.filter(function (i) { return i.key && i.key === want_key; });
+		if (hits.length) { return out(hits, 'key'); }
+	}
+	if (want_id) {
+		hits = infos.filter(function (i) { return i.id && i.id === want_id; });
+		if (hits.length) { return out(hits, 'id'); }
+	}
+	if (want_name) {
+		hits = infos.filter(function (i) { return i.name && i.name === want_name; });
+		if (hits.length) { return out(hits, 'name'); }
+	}
+	if (want_hint) {
+		var wanted_hint = pageAgentNorm(want_hint);
+		hits = infos.filter(function (i) { return pageAgentNorm(i.hint) === wanted_hint; });
+		if (hits.length) { return out(hits, 'hint'); }
+	}
+	if (want_label) {
+		var wanted_label = pageAgentNorm(want_label);
+		hits = infos.filter(function (i) { return pageAgentNorm(i.label) === wanted_label; });
+		if (hits.length) { return out(hits, 'label'); }
+	}
+	if (want_class) {
+		hits = infos.filter(function (i) { return i.tokens.indexOf(want_class) >= 0; });
+		if (hits.length) { return out(hits, 'class'); }
+	}
+	var needle = pageAgentNorm(want_any);
+	if (needle) {
+		hits = infos.filter(function (i) {
+			var haystack = pageAgentNorm([i.key, i.id, i.name, i.hint, i.label, i['class']].join(' '));
+			return haystack.indexOf(needle) >= 0;
+		});
+		// a substring is only a match when it names exactly one control
+		if (hits.length === 1) { return out(hits, 'text'); }
+	}
+	return [];
 }
 
-// Execute one page action and report back through cb(observation, friendly).
-// friendly is left out so the guide gets the observation and chooses its next
-// step: it can read, then fill, then press Save, in that order.
-// The caller names the panel its turn belongs to; only an old caller that passes
-// nothing falls back to the last panel that ran a turn.
+// Resolve one control and say whether the name was ambiguous. An exact key, id
+// or name settles even a duplicate; a label/hint/class/substring that fits more
+// than one does not, and el is left null so no caller can press the first one.
+function pageAgentResolve(root, spec) {
+	var matches = pageAgentFindControls(root, spec);
+	var exact = matches.length > 0 && (matches[0].match === 'key' || matches[0].match === 'id' || matches[0].match === 'name');
+	return {
+		el: (matches.length && !(matches.length > 1 && !exact)) ? matches[0].el : null,
+		match: matches.length ? matches[0].match : '',
+		matches: matches,
+		ambiguous: matches.length > 1 && !exact
+	};
+}
+
+// Compatibility wrapper for old callers: a single jQuery element, or $() when
+// the name is missing, unknown or ambiguous.
+function pageAgentFindButton(root, name) {
+	var hit = pageAgentResolve(root, name);
+	return (hit && hit.el && !hit.ambiguous) ? $(hit.el) : $();
+}
+
+// What an element says about itself as one string, for equals/not_equals and
+// for a read with no attribute. A form control gives its value; a control gives
+// its own enabled/aria state; anything else gives its text.
+function pageAgentReadable(el) {
+	if (!el) { return ''; }
+	var $e = $(el);
+	var kind = pageAgentKind(el);
+	if (kind === 'checkbox' || kind === 'radio') { return el.checked ? 'checked' : ''; }
+	if ($e.is('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) {
+		return String($e.val() == null ? '' : $e.val());
+	}
+	var v = $e.attr('enabled');
+	if (v != null && v !== '') { return String(v); }
+	v = $e.attr('aria-pressed');
+	if (v != null && v !== '') { return String(v); }
+	v = $e.attr('aria-expanded');
+	if (v != null && v !== '') { return String(v); }
+	var state = pageAgentControlState(el);
+	if (state) { return state; }
+	return $.trim($e.text());
+}
+
+function pageAgentFieldValue(el) {
+	if (!el) { return ''; }
+	var kind = pageAgentKind(el);
+	if (kind === 'checkbox' || kind === 'radio') { return el.checked ? 'checked' : ''; }
+	if ($(el).is('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) {
+		return String($(el).val() == null ? '' : $(el).val());
+	}
+	return '';
+}
+
+// Check only the facts the guide named. `target` may be another element in the
+// same window (Music's theatre mode lives on #video while the button is
+// #music_list_view); `attr` reads that element's attribute, and every other key
+// is compared against it. changed is left undefined when nothing was checked.
+function pageAgentExpect(root, spec, el) {
+	spec = (spec && typeof spec === 'object') ? spec : {};
+	var target = el || null;
+	if (spec.target != null && spec.target !== '') {
+		var target_name = (typeof spec.target === 'string') ? spec.target : pageAgentSpecName(spec.target);
+		var field_target = pageAgentFindField(root, target_name);
+		if (field_target.length) { target = field_target[0]; }
+		else {
+			var by_id = pageAgentFindById(root, target_name);
+			if (by_id) { target = by_id; }
+			else {
+				var found = pageAgentResolve(root, spec.target);
+				target = (found && found.el) ? found.el : null;
+			}
+		}
+	}
+	var has_attr = (spec.attr != null && spec.attr !== '');
+	var actual = '';
+	if (target) {
+		if (has_attr) {
+			var attr = $(target).attr(String(spec.attr));
+			actual = (attr == null) ? '' : String(attr);
+		}
+		else { actual = pageAgentReadable(target); }
+	}
+	var ok = true, checked = false;
+	if (spec.exists !== undefined) {
+		checked = true;
+		if (!!spec.exists !== !!target) { ok = false; }
+	}
+	if (spec.equals !== undefined) {
+		checked = true;
+		if (actual !== String(spec.equals)) { ok = false; }
+	}
+	if (spec.not_equals !== undefined) {
+		checked = true;
+		if (actual === String(spec.not_equals)) { ok = false; }
+	}
+	if (spec.value !== undefined) {
+		checked = true;
+		if (pageAgentFieldValue(target) !== String(spec.value)) { ok = false; }
+	}
+	var text_value = target ? (has_attr ? actual : $.trim($(target).text())) : '';
+	if (spec.text !== undefined) {
+		checked = true;
+		if (pageAgentNorm(text_value) !== pageAgentNorm(spec.text)) { ok = false; }
+	}
+	if (spec.contains !== undefined) {
+		checked = true;
+		if (pageAgentNorm(text_value).indexOf(pageAgentNorm(spec.contains)) < 0) { ok = false; }
+	}
+	if (spec['class'] !== undefined) {
+		checked = true;
+		if (!target || !$(target).hasClass(String(spec['class']))) { ok = false; }
+	}
+	return { ok: checked ? ok : true, changed: checked ? ok : undefined, actual: actual };
+}
+
+// The small before/after signature used when the guide gave no explicit
+// expectation. A click that changes none of these leaves changed undefined.
+function pageAgentSignature(el) {
+	if (!el) { return ''; }
+	var $e = $(el);
+	return [
+		pageAgentControlClass(el),
+		(el && el.disabled) ? 'disabled' : '',
+		(el && typeof el.checked === 'boolean' && el.checked) ? 'checked' : '',
+		pageAgentReadable(el),
+		$.trim($e.text()),
+		String($e.attr('aria-pressed') || ''),
+		String($e.attr('aria-expanded') || '')
+	].join('|');
+}
+
+function pageAgentExpectDescribe(spec, actual) {
+	spec = spec || {};
+	if (spec.attr != null && spec.attr !== '') { return String(spec.attr) + '=' + actual; }
+	if (spec.value !== undefined) { return 'value=' + actual; }
+	if (spec['class'] !== undefined) { return 'class ' + spec['class']; }
+	if (spec.exists !== undefined) { return spec.exists ? 'now present' : 'now absent'; }
+	if (spec.text !== undefined) { return 'text "' + actual + '"'; }
+	if (spec.contains !== undefined) { return 'contains "' + spec.contains + '"'; }
+	if (spec.equals !== undefined) { return String(actual); }
+	if (spec.not_equals !== undefined) { return 'not "' + spec.not_equals + '"'; }
+	return String(actual);
+}
+
+function pageAgentExpectMiss(spec, actual) {
+	spec = spec || {};
+	if (spec.attr != null && spec.attr !== '') { return String(spec.attr) + ' is still ' + (actual === '' ? 'empty' : actual); }
+	if (spec.value !== undefined) { return 'the value is still "' + actual + '"'; }
+	if (spec['class'] !== undefined) { return 'it does not have class ' + spec['class']; }
+	if (spec.exists !== undefined) { return spec.exists ? 'it is still missing' : 'it is still there'; }
+	if (spec.text !== undefined) { return 'its text is still "' + actual + '"'; }
+	if (spec.contains !== undefined) { return 'it does not contain "' + spec.contains + '"'; }
+	if (spec.equals !== undefined) { return 'it is still "' + actual + '", not "' + spec.equals + '"'; }
+	if (spec.not_equals !== undefined) { return 'it is still "' + actual + '"'; }
+	return 'it did not change';
+}
+
+function pageAgentControlName(info) {
+	return String((info && (info.label || info.hint || info.id || info.name || info.key)) || 'a control');
+}
+
+function pageAgentCandidateBrief(match) {
+	return (match.key ? (match.key + ' ') : '') + '"' + pageAgentControlName(match) + '"';
+}
+
+function pageAgentCandidateList(matches) {
+	return (matches || []).map(pageAgentCandidateBrief).join(', ');
+}
+
+function pageAgentSpecName(spec) {
+	if (spec && typeof spec === 'object') {
+		return String(spec.label || spec.text || spec.hint || spec.id || spec.name || spec.key || spec['class'] || '');
+	}
+	return String(spec == null ? '' : spec);
+}
+
+function pageAgentAmbiguousText(spec, matches) {
+	return 'Found ' + matches.length + ' control' + (matches.length === 1 ? '' : 's')
+		+ ' called "' + pageAgentSpecName(spec) + '": ' + pageAgentCandidateList(matches) + '. Which one?';
+}
+
+// The name a mutating action was given, as a spec the resolver understands.
+// `target` and `field` are the old strings; a key, id, name, hint, label, text
+// or class token is the wider form.
+function pageAgentActionSpec(a) {
+	a = a || {};
+	if (a.target && typeof a.target === 'object') { return a.target; }
+	if (a.target != null && a.target !== '') { return String(a.target); }
+	if (a.field != null && a.field !== '') { return String(a.field); }
+	if (a.label != null && a.label !== '') { return { label: String(a.label), text: a.text }; }
+	if (a.text != null && a.text !== '') { return { text: String(a.text) }; }
+	if (a.hint != null && a.hint !== '') { return { hint: String(a.hint) }; }
+	if (a.id != null && a.id !== '') { return { id: String(a.id) }; }
+	if (a.name != null && a.name !== '') { return { name: String(a.name) }; }
+	if (a.key != null && a.key !== '') { return { key: String(a.key) }; }
+	if (a['class'] != null && a['class'] !== '') { return { 'class': String(a['class']) }; }
+	return '';
+}
+
+// A real id is an anchor, not a selector: getElementById, then a containment
+// check against the window the Guide is working on. It lets read and expect
+// reach an element that is not itself a control (Music's #video).
+function pageAgentFindById(root, name) {
+	name = $.trim(String(name == null ? '' : name));
+	if (!name || !/^[A-Za-z][\w:.-]*$/.test(name)) { return null; }
+	var el = document.getElementById(name);
+	if (!el) { return null; }
+	if (root && root !== document && el !== root && !$.contains(root, el)) { return null; }
+	return el;
+}
+
+// A field first, then a real id, then a control: read and select may address
+// either a field or a control, and read may name an element that is neither.
+function pageAgentFindAny(root, a) {
+	var spec = pageAgentActionSpec(a);
+	var name = (typeof spec === 'string') ? spec : pageAgentSpecName(spec);
+	var field = pageAgentFindField(root, name);
+	if (field.length) { return field[0]; }
+	var by_id = pageAgentFindById(root, name);
+	if (by_id) { return by_id; }
+	var hit = pageAgentResolve(root, spec || '');
+	return (hit && hit.el) ? hit.el : null;
+}
+
+function pageAgentModSet(mods) {
+	var set = {};
+	(mods || []).forEach(function (m) { set[String(m).toLowerCase()] = true; });
+	return set;
+}
+
+function pageAgentKeyInfo(key) {
+	var name = String(key == null ? '' : key);
+	var lower = name.toLowerCase();
+	if (lower === 'space' || lower === ' ') { return { key: ' ', code: 'Space', keyCode: 32 }; }
+	if (lower === 'enter' || lower === 'return') { return { key: 'Enter', code: 'Enter', keyCode: 13 }; }
+	if (lower === 'escape' || lower === 'esc') { return { key: 'Escape', code: 'Escape', keyCode: 27 }; }
+	if (lower === 'tab') { return { key: 'Tab', code: 'Tab', keyCode: 9 }; }
+	if (lower === 'backspace') { return { key: 'Backspace', code: 'Backspace', keyCode: 8 }; }
+	if (lower === 'delete' || lower === 'del') { return { key: 'Delete', code: 'Delete', keyCode: 46 }; }
+	if (lower === 'arrowleft' || lower === 'left') { return { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37 }; }
+	if (lower === 'arrowup' || lower === 'up') { return { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 }; }
+	if (lower === 'arrowright' || lower === 'right') { return { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39 }; }
+	if (lower === 'arrowdown' || lower === 'down') { return { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 }; }
+	if (lower === 'home') { return { key: 'Home', code: 'Home', keyCode: 36 }; }
+	if (lower === 'end') { return { key: 'End', code: 'End', keyCode: 35 }; }
+	if (lower === 'pageup') { return { key: 'PageUp', code: 'PageUp', keyCode: 33 }; }
+	if (lower === 'pagedown') { return { key: 'PageDown', code: 'PageDown', keyCode: 34 }; }
+	if (name.length === 1) {
+		var code = /^[a-z]$/i.test(name) ? ('Key' + name.toUpperCase())
+			: (/^[0-9]$/.test(name) ? ('Digit' + name) : '');
+		return { key: name, code: code, keyCode: name.toUpperCase().charCodeAt(0) };
+	}
+	return { key: name, code: name, keyCode: 0 };
+}
+
+function pageAgentDispatchKey(destination, keyName, mods) {
+	var info = pageAgentKeyInfo(keyName);
+	var mod = pageAgentModSet(mods);
+	var options = {
+		key: info.key,
+		code: info.code,
+		keyCode: info.keyCode,
+		which: info.keyCode,
+		bubbles: true,
+		cancelable: true,
+		shiftKey: !!mod.shift,
+		ctrlKey: !!(mod.ctrl || mod.control),
+		altKey: !!mod.alt,
+		metaKey: !!(mod.meta || mod.cmd || mod.command)
+	};
+	['keydown', 'keypress', 'keyup'].forEach(function (type) {
+		var event;
+		try { event = new KeyboardEvent(type, options); }
+		catch (e) {
+			event = document.createEvent('KeyboardEvent');
+			event.initKeyboardEvent(type, true, true, window, info.key, 0, options.ctrlKey, options.altKey, options.shiftKey, options.metaKey);
+		}
+		// keyCode and which are legacy read-only fields; define them so apps that
+		// still switch on them see the key Qt/Chromium would have sent
+		try { Object.defineProperty(event, 'keyCode', { get: function () { return info.keyCode; } }); } catch (e2) { /* fixed by the browser */ }
+		try { Object.defineProperty(event, 'which', { get: function () { return info.keyCode; } }); } catch (e3) { /* fixed by the browser */ }
+		destination.dispatchEvent(event);
+	});
+}
+
+function pageAgentKeyDestination(root, scope) {
+	var active = document.activeElement;
+	if (active && active !== document.body && root
+		&& (root === active || $.contains(root, active))) { return active; }
+	if (String(scope || '').toLowerCase() === 'document') { return document; }
+	return root || document;
+}
+
+function pageAgentSubmitControl(el) {
+	if (!el) { return false; }
+	var tag = String(el.tagName || '').toUpperCase();
+	if (tag === 'INPUT' || tag === 'BUTTON') { return String(el.type || '').toLowerCase() === 'submit'; }
+	return false;
+}
+
+var PAGE_AGENT_DESTRUCTIVE = /\b(send|pay|buy|purchase|checkout|transfer|withdraw|donate|subscribe|delete|remove|wipe|format|shutdown|reboot|unlock|log out|logout|sign out)\b/i;
+
+function pageAgentDestructive(el, info) {
+	if (!info) { info = pageAgentControlInfo(el); }
+	return PAGE_AGENT_DESTRUCTIVE.test([info.label, info.hint, info.id, info.name].join(' '));
+}
+
+function pageAgentDestructiveText(name) {
+	return 'I will not press "' + name + '" - sending, paying, deleting and the rest of that list are not mine to do. I can fill the form, or press its save button instead.';
+}
+
+function pageAgentReport(cb, observation, friendly, result) {
+	if (typeof cb !== 'function') { return; }
+	var r = result || {};
+	cb(observation, friendly || '', {
+		ok: !!r.ok,
+		changed: r.changed,
+		ambiguous: !!r.ambiguous,
+		candidates: r.candidates || []
+	});
+}
+
+// Execute one page action and report back through cb(observation, friendly,
+// result). The result is { ok, changed, ambiguous, candidates }: friendly is set
+// only for a direct read answer, and changed is left undefined when the action
+// could not be observed to alter anything. The caller names the panel its turn
+// belongs to; only an old caller that passes nothing falls back to the last
+// panel that ran a turn.
 function pageAgentDo(a, cb, panelArg) {
 	a = a || {};
 	var panel = (typeof panelArg === 'undefined') ? jawnos_page_agent_panel : panelArg;
 	var root = pageAgentRoot(panel);
 	var op = String(a.do || a.operation || 'read').toLowerCase();
+
+	// describe / list: the controls, and the fields too when page mode is on
 	if (op === 'describe' || op === 'list') {
-		var snap = pageAgentSnapshot(panel);
-		var bits = [];
-		(snap.fields || []).forEach(function (f) {
-			bits.push(f.field + ' "' + f.label + '"' + (f.value ? (' = "' + f.value + '"') : ''));
+		var catalogue = pageAgentCatalogue(root);
+		var controls = (catalogue.controls || []).map(function (c) {
+			return c.key + ' "' + pageAgentControlName(c) + '"' + (c.state ? (' [' + c.state + ']') : '');
 		});
-		cb(bits.length ? ('Fields: ' + bits.join('; ') + '.') : 'There are no fields on this page.');
+		var desc = controls.length ? ('Controls: ' + controls.join('; ') + '.') : 'There are no controls on this window.';
+		if (pageAgentMode(panel)) {
+			var snap = pageAgentSnapshot(panel);
+			var fields = (snap.fields || []).map(function (f) {
+				return f.field + ' "' + f.label + '"' + (f.value ? (' = "' + f.value + '"') : '');
+			});
+			if (fields.length) { desc += ' Fields: ' + fields.join('; ') + '.'; }
+		}
+		pageAgentReport(cb, desc, '', { ok: true });
 		return;
 	}
+
+	// press / click: resolve once, refuse ambiguity, destructive names and
+	// disabled controls, then verify the page really changed
 	if (op === 'press' || op === 'click') {
-		var target = a.target || a.field || a.label || '';
-		var button = pageAgentFindButton(root, target);
-		if (!button.length) { cb('I could not find a button called "' + target + '" on this page.'); return; }
-		var press_label = $.trim(button.text() || button.val() || target).slice(0, 60);
-		var press_hint = button.attr('hint') || button.attr('title') || '';
-		// A page button acts at once, so the page cannot stage a send, a payment
-		// or a delete the way the Guide's own verbs do. Refuse those in code, not
-		// only in the prompt.
-		if (/\b(send|pay|buy|purchase|checkout|transfer|withdraw|donate|subscribe|delete|remove)\b/i.test(press_label + ' ' + press_hint)) {
-			cb('I will not press "' + press_label + '" - sending, paying and deleting are not mine to do. I can fill the form, or press its save button instead.');
+		var spec = pageAgentActionSpec(a);
+		if (!spec) {
+			pageAgentReport(cb, 'I need a control to press on this window.', '', { ok: false });
 			return;
 		}
-		button.trigger('click');
-		setTimeout(function () { cb('Pressed "' + press_label + '".'); }, 250);
+		var hit = pageAgentResolve(root, spec);
+		if (hit.ambiguous) {
+			pageAgentReport(cb, pageAgentAmbiguousText(spec, hit.matches), '', {
+				ok: false, ambiguous: true, candidates: hit.matches
+			});
+			return;
+		}
+		if (!hit.el) {
+			pageAgentReport(cb, 'I could not find a control called "' + pageAgentSpecName(spec) + '" on this window.', '', { ok: false });
+			return;
+		}
+		var el = hit.el;
+		var info = pageAgentControlInfo(el);
+		var name = pageAgentControlName(info);
+		if (el.disabled || pageAgentControlState(el) === 'disabled') {
+			pageAgentReport(cb, '"' + name + '" is disabled, so I will not press it.', '', { ok: false });
+			return;
+		}
+		if (pageAgentDestructive(el, info)) {
+			pageAgentReport(cb, pageAgentDestructiveText(name), '', { ok: false });
+			return;
+		}
+		var before = pageAgentSignature(el);
+		try { $(el).trigger('click'); }
+		catch (e) {
+			pageAgentReport(cb, 'I found "' + name + '" but it would not take a press.', '', { ok: false });
+			return;
+		}
+		setTimeout(function () {
+			var suffix = info.id ? (' (#' + info.id + ')') : '';
+			if (a.expect && typeof a.expect === 'object') {
+				var done = pageAgentExpect(root, a.expect, el);
+				var line = done.ok
+					? ('Pressed "' + name + '"' + suffix + '. Changed: ' + pageAgentExpectDescribe(a.expect, done.actual) + '.')
+					: ('Pressed "' + name + '" but ' + pageAgentExpectMiss(a.expect, done.actual) + '.');
+				pageAgentReport(cb, line, '', { ok: !!done.ok, changed: done.ok });
+			}
+			else {
+				var changed = pageAgentSignature(el) !== before;
+				pageAgentReport(cb, 'Pressed "' + name + '"' + suffix + '.' + (changed ? ' Changed.' : ''), '', { ok: true, changed: changed ? true : undefined });
+			}
+		}, 250);
 		return;
 	}
-	// read: one field (target) or every field
+
+	// key: a keyboard shortcut, sent to the resolved control, the active element
+	// inside the window, or the window/document itself
+	if (op === 'key') {
+		var key_name = String(a.key || a.name || '');
+		if (!key_name) {
+			pageAgentReport(cb, 'I need a key to press.', '', { ok: false });
+			return;
+		}
+		var mods = $.isArray(a.mods) ? a.mods : [];
+		var mod_set = pageAgentModSet(mods);
+		if ((mod_set.ctrl || mod_set.control || mod_set.alt || mod_set.meta || mod_set.cmd || mod_set.command) && !a.confirmed) {
+			pageAgentReport(cb, 'Pressing "' + key_name + '" with ctrl, alt or meta changes the machine rather than the page; I need a confirmation before I send it.', '', { ok: false });
+			return;
+		}
+		if (/^(delete|del|backspace)$/i.test(key_name) && !a.confirmed) {
+			pageAgentReport(cb, 'Deleting with "' + key_name + '" needs a confirmation before I send it.', '', { ok: false });
+			return;
+		}
+		var key_target = null;
+		if (a.target != null && a.target !== '') {
+			var key_hit = pageAgentResolve(root, a.target);
+			if (key_hit.ambiguous) {
+				pageAgentReport(cb, pageAgentAmbiguousText(a.target, key_hit.matches), '', { ok: false, ambiguous: true, candidates: key_hit.matches });
+				return;
+			}
+			key_target = key_hit.el || null;
+			if (!key_target) {
+				pageAgentReport(cb, 'I could not find a control called "' + pageAgentSpecName(a.target) + '" to send "' + key_name + '" to.', '', { ok: false });
+				return;
+			}
+		}
+		if (/^enter$/i.test(key_name) && key_target && pageAgentSubmitControl(key_target) && pageAgentDestructive(key_target)) {
+			pageAgentReport(cb, pageAgentDestructiveText(pageAgentControlName(pageAgentControlInfo(key_target))), '', { ok: false });
+			return;
+		}
+		var destination = key_target || pageAgentKeyDestination(root, a.scope);
+		var acted = key_target || ((destination && destination.nodeType === 1) ? destination : root);
+		var before_key = pageAgentSignature(acted);
+		try { pageAgentDispatchKey(destination, key_name, mods); }
+		catch (e2) {
+			pageAgentReport(cb, 'I could not send "' + key_name + '" to this window.', '', { ok: false });
+			return;
+		}
+		setTimeout(function () {
+			if (a.expect && typeof a.expect === 'object') {
+				var done_key = pageAgentExpect(root, a.expect, acted);
+				var key_line = done_key.ok
+					? ('Pressed the "' + key_name + '" key. Changed: ' + pageAgentExpectDescribe(a.expect, done_key.actual) + '.')
+					: ('Pressed the "' + key_name + '" key but ' + pageAgentExpectMiss(a.expect, done_key.actual) + '.');
+				pageAgentReport(cb, key_line, '', { ok: !!done_key.ok, changed: done_key.ok });
+			}
+			else {
+				var changed_key = pageAgentSignature(acted) !== before_key;
+				pageAgentReport(cb, 'Pressed the "' + key_name + '" key.' + (changed_key ? ' Changed.' : ''), '', { ok: true, changed: changed_key ? true : undefined });
+			}
+		}, 150);
+		return;
+	}
+
+	// read / get: one element (an attribute or its state) or every field
 	if (op === 'read' || op === 'get') {
-		if (a.target || a.field) {
-			var one = pageAgentFindField(root, a.target || a.field);
-			if (!one.length) { cb('I could not find that field on this page.'); return; }
-			var kind = pageAgentKind(one[0]);
-			var v = kind === 'checkbox' ? (one.prop('checked') ? 'checked' : '')
-				: (kind === 'select' ? $.trim(one.find('option:selected').text())
-				: String(one.val() == null ? '' : one.val()));
-			cb('"' + pageAgentLabel(one[0]) + '" is "' + v + '".', '"' + pageAgentLabel(one[0]) + '" is "' + v + '".');
+		var want = a.target || a.field || a.label || '';
+		if (want) {
+			var el_read = pageAgentFindAny(root, a);
+			if (!el_read) { pageAgentReport(cb, 'I could not find that on this window.', '', { ok: false }); return; }
+			var read_info = pageAgentControlInfo(el_read);
+			if (a.attr) {
+				var attr_val = $(el_read).attr(String(a.attr));
+				attr_val = (attr_val == null) ? '' : String(attr_val);
+				var line_read = '"' + pageAgentControlName(read_info) + '" ' + a.attr + ' is "' + attr_val + '".';
+				pageAgentReport(cb, line_read, line_read, { ok: true });
+				return;
+			}
+			var read_kind = pageAgentKind(el_read);
+			var v = read_kind === 'select' ? $.trim($(el_read).find('option:selected').text()) : pageAgentReadable(el_read);
+			var label_read = pageAgentLabel(el_read) || pageAgentControlName(read_info);
+			var read_line = '"' + label_read + '" is "' + v + '".';
+			pageAgentReport(cb, read_line, read_line, { ok: true });
 			return;
 		}
 		var snap2 = pageAgentSnapshot(panel);
-		var lines = (snap2.fields || []).map(function (f) { return f.label + ' (' + f.field + ') = "' + f.value + '"'; });
-		cb(lines.length ? ('The page has: ' + lines.join('; ') + '.') : 'There are no fields on this page.');
+		var field_lines = (snap2.fields || []).map(function (f) { return f.label + ' (' + f.field + ') = "' + f.value + '"'; });
+		var no_fields = field_lines.length ? ('The page has: ' + field_lines.join('; ') + '.') : 'There are no fields on this page.';
+		pageAgentReport(cb, no_fields, no_fields, { ok: true });
 		return;
 	}
-	// fill
-	var list = a.fields;
-	if (list && typeof list === 'object' && !$.isArray(list)) {
-		var map = [];
-		Object.keys(list).forEach(function (k) { map.push({ field: k, value: list[k] }); });
-		list = map;
-	}
-	if (!$.isArray(list)) {
-		list = [];
-		if (a.field != null) { list.push({ field: a.field, value: a.value }); }
-	}
-	var filled = [], missed = [];
-	list.forEach(function (row) {
-		if (!row || typeof row !== 'object') { return; }
-		var name = row.field || row.target || row.label || row.name || '';
-		var el = pageAgentFindField(root, name);
-		if (!el.length) { missed.push(name); return; }
-		if (el[0].readOnly) { missed.push(name + ' (read only)'); return; }
-		if (pageAgentSet(el[0], row.value)) {
-			pageAgentFlash(el[0]);
-			filled.push(pageAgentLabel(el[0]) || name);
+
+	// fill / type: unchanged form behaviour, plus verification
+	if (op === 'fill' || op === 'type') {
+		var list = a.fields;
+		if (list && typeof list === 'object' && !$.isArray(list)) {
+			var map = [];
+			Object.keys(list).forEach(function (k) { map.push({ field: k, value: list[k] }); });
+			list = map;
 		}
-		else { missed.push(name); }
-	});
-	var obs = '';
-	if (filled.length) { obs += 'Filled ' + filled.length + ' field' + (filled.length === 1 ? '' : 's') + ': ' + filled.join(', ') + '.'; }
-	if (missed.length) { obs += (obs ? ' ' : '') + 'I could not fill: ' + missed.join(', ') + '.'; }
-	if (!obs) { obs = 'I did not have a field to fill there.'; }
-	cb(obs);
+		if (!$.isArray(list)) {
+			list = [];
+			if (a.field != null || a.target != null) { list.push({ field: a.field || a.target, value: a.value }); }
+		}
+		var filled = [], missed = [];
+		var last_el = null, last_before = '';
+		list.forEach(function (row) {
+			if (!row || typeof row !== 'object') { return; }
+			var name = row.field || row.target || row.label || row.name || '';
+			var el = pageAgentFindField(root, name);
+			if (!el.length) { missed.push(name); return; }
+			if (el[0].readOnly) { missed.push(name + ' (read only)'); return; }
+			var before_fill = pageAgentSignature(el[0]);
+			if (pageAgentSet(el[0], row.value)) {
+				pageAgentFlash(el[0]);
+				filled.push(pageAgentLabel(el[0]) || name);
+				last_el = el[0];
+				last_before = before_fill;
+			}
+			else { missed.push(name); }
+		});
+		var obs = '';
+		if (filled.length) { obs += 'Filled ' + filled.length + ' field' + (filled.length === 1 ? '' : 's') + ': ' + filled.join(', ') + '.'; }
+		if (missed.length) { obs += (obs ? ' ' : '') + 'I could not fill: ' + missed.join(', ') + '.'; }
+		if (!obs) { obs = 'I did not have a field to fill there.'; }
+		var fill_ok = filled.length > 0;
+		var fill_changed;
+		if (a.expect && typeof a.expect === 'object') {
+			var done_fill = pageAgentExpect(root, a.expect, last_el);
+			fill_changed = done_fill.ok;
+			fill_ok = fill_ok && done_fill.ok;
+			obs += done_fill.ok
+				? (' Changed: ' + pageAgentExpectDescribe(a.expect, done_fill.actual) + '.')
+				: (' But ' + pageAgentExpectMiss(a.expect, done_fill.actual) + '.');
+		}
+		else if (last_el) {
+			fill_changed = (pageAgentSignature(last_el) !== last_before) ? true : undefined;
+		}
+		pageAgentReport(cb, obs, '', { ok: fill_ok, changed: fill_changed });
+		return;
+	}
+
+	// select: a field or control gets a value the way a person sets it
+	if (op === 'select') {
+		var sel_el = pageAgentFindAny(root, a);
+		if (!sel_el) {
+			pageAgentReport(cb, 'I could not find that control or field on this window.', '', { ok: false });
+			return;
+		}
+		var sel_name = pageAgentLabel(sel_el) || pageAgentControlName(pageAgentControlInfo(sel_el));
+		var value = (a.value == null) ? '' : String(a.value);
+		var sel_before = pageAgentSignature(sel_el);
+		if (!pageAgentSet(sel_el, value)) {
+			pageAgentReport(cb, 'I could not select "' + value + '" in "' + sel_name + '".', '', { ok: false });
+			return;
+		}
+		pageAgentFlash(sel_el);
+		var sel_obs = 'Selected "' + value + '" in "' + sel_name + '".';
+		var sel_ok = true, sel_changed;
+		if (a.expect && typeof a.expect === 'object') {
+			var done_sel = pageAgentExpect(root, a.expect, sel_el);
+			sel_ok = done_sel.ok;
+			sel_changed = done_sel.ok;
+			sel_obs = done_sel.ok
+				? (sel_obs + ' Changed: ' + pageAgentExpectDescribe(a.expect, done_sel.actual) + '.')
+				: ('Selected "' + value + '" in "' + sel_name + '" but ' + pageAgentExpectMiss(a.expect, done_sel.actual) + '.');
+		}
+		else {
+			var sel_diff = pageAgentSignature(sel_el) !== sel_before;
+			sel_changed = sel_diff ? true : undefined;
+			if (sel_diff) { sel_obs += ' Changed.'; }
+		}
+		pageAgentReport(cb, sel_obs, '', { ok: sel_ok, changed: sel_changed });
+		return;
+	}
+
+	// focus
+	if (op === 'focus') {
+		var focus_spec = pageAgentActionSpec(a);
+		var focus_hit = pageAgentResolve(root, focus_spec || '');
+		if (focus_hit.ambiguous) {
+			pageAgentReport(cb, pageAgentAmbiguousText(focus_spec, focus_hit.matches), '', { ok: false, ambiguous: true, candidates: focus_hit.matches });
+			return;
+		}
+		if (!focus_hit.el) {
+			pageAgentReport(cb, 'I could not find a control to focus on this window.', '', { ok: false });
+			return;
+		}
+		try { focus_hit.el.focus(); }
+		catch (e3) {
+			pageAgentReport(cb, 'I found it but it would not take focus.', '', { ok: false });
+			return;
+		}
+		pageAgentReport(cb, 'Focused "' + pageAgentControlName(pageAgentControlInfo(focus_hit.el)) + '".', '', { ok: true });
+		return;
+	}
+
+	// hover
+	if (op === 'hover') {
+		var hover_spec = pageAgentActionSpec(a);
+		var hover_hit = pageAgentResolve(root, hover_spec || '');
+		if (hover_hit.ambiguous) {
+			pageAgentReport(cb, pageAgentAmbiguousText(hover_spec, hover_hit.matches), '', { ok: false, ambiguous: true, candidates: hover_hit.matches });
+			return;
+		}
+		if (!hover_hit.el) {
+			pageAgentReport(cb, 'I could not find a control to hover on this window.', '', { ok: false });
+			return;
+		}
+		var hover_el = hover_hit.el;
+		try { hover_el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, view: window })); }
+		catch (e4) { $(hover_el).trigger('mouseover'); }
+		try { hover_el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, cancelable: true, view: window })); }
+		catch (e5) { $(hover_el).trigger('mouseenter'); }
+		pageAgentReport(cb, 'Hovered "' + pageAgentControlName(pageAgentControlInfo(hover_el)) + '".', '', { ok: true });
+		return;
+	}
+
+	// scroll: a named control, or the window itself
+	if (op === 'scroll') {
+		var scroll_el = root;
+		var scroll_spec = pageAgentActionSpec(a);
+		if (scroll_spec) {
+			var scroll_hit = pageAgentResolve(root, scroll_spec);
+			if (scroll_hit.ambiguous) {
+				pageAgentReport(cb, pageAgentAmbiguousText(scroll_spec, scroll_hit.matches), '', { ok: false, ambiguous: true, candidates: scroll_hit.matches });
+				return;
+			}
+			if (!scroll_hit.el) {
+				pageAgentReport(cb, 'I could not find a control to scroll to on this window.', '', { ok: false });
+				return;
+			}
+			scroll_el = scroll_hit.el;
+		}
+		if (scroll_el) {
+			try { scroll_el.scrollIntoView({ block: 'center' }); }
+			catch (e6) { try { scroll_el.scrollIntoView(); } catch (e7) { /* nothing to scroll */ } }
+		}
+		pageAgentReport(cb, scroll_spec ? ('Scrolled to "' + pageAgentControlName(pageAgentControlInfo(scroll_el)) + '".') : 'Scrolled this window.', '', { ok: true });
+		return;
+	}
+
+	// an action word outside the vocabulary is refused, not passed to the page
+	pageAgentReport(cb, 'I do not know how to "' + op + '" on this page. I can describe, read, press, key, fill, select, focus, hover or scroll.', '', { ok: false });
 }
 
 // ---- wiring ---------------------------------------------------------------

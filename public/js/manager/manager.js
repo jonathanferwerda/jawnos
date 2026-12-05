@@ -773,6 +773,13 @@ function assistantGuideStep(panel, n) {
 	// read a value and fill the field in one turn
 	if (typeof pageAgentMode === 'function' && pageAgentMode(panel)) {
 		data.page = JSON.stringify(pageAgentSnapshot(panel));
+	} else if (typeof pageAgentControls === 'function') {
+		// not in form mode: hand the guide the controls of the app window it is
+		// attached to, so it can press one without being handed the whole form
+		var controls = pageAgentControls(panel);
+		if (controls && controls.controls && controls.controls.length) {
+			data.controls = JSON.stringify(controls);
+		}
 	}
 	// "What's on my screen?" is answered from the attached window itself, not
 	// the model. A question that is not about the page, or a panel with no page

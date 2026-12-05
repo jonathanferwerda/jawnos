@@ -188,16 +188,21 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'page',
-		desc => 'work with the window the person attached you to: "do":"fill" sets every field in "fields" (a list of {"field":"f1","value":"..."}), "do":"read" returns the named field or all of them, and "do":"press" presses the button named by "target". Use only the field and button keys from the PAGE ON SCREEN block, and prefer this to telling the person where to click',
+		desc => 'work with the window the person attached you to or scoped you to. do is read, describe, press, click, key, fill, type, select, focus, hover or scroll; target is the key or id from the block, and key/mods send a shortcut. Carry expect to check the state changed; prefer a control on screen to telling the person where to click',
 		example => '{"action":"page","do":"fill","fields":[{"field":"f1","value":"..."}]}',
 		args => {
+			'attr' => 'theatre_mode',
 			'do' => 'fill',
+			'expect' => '{"attr":"theatre_mode","equals":"on"}',
 			'fields' => [
 				{
 					'field' => 'f1',
 					'value' => '...',
 				},
 			],
+			'key' => 'f',
+			'mods' => 'shift',
+			'scope' => 'window',
 			'target' => 'b1',
 		},
 	},

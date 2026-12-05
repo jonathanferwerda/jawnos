@@ -291,6 +291,18 @@ sub action_34818 {
 	utf8::encode($page_json) if utf8::is_utf8($page_json);
 	my $page = eval { decode_json $page_json } || {};
 	my $page_on = (ref $page eq 'HASH' && length($page->{'title'} // $page->{'app'} // '')) ? 1 : 0;
+	# The controls agent: the panel is scoped to an app window but the person has
+	# not attached the Guide to its form. Its control list lets page press/key/read
+	# name a real control by its key or id. The block is used only when no page is
+	# attached, so a full form is never replaced by the button list.
+	my $controls_json = $c->param('controls') // '';
+	utf8::encode($controls_json) if utf8::is_utf8($controls_json);
+	my $controls = eval { decode_json $controls_json } || {};
+	my $controls_on = (ref $controls eq 'HASH'
+		&& length($controls->{'app'} // $controls->{'title'} // '')
+		&& ref $controls->{'controls'} eq 'ARRAY'
+		&& @{ $controls->{'controls'} }) ? 1 : 0;
+	my $page_available = $page_on || $controls_on;
 	# The words this turn is about: the newest USER line plus the window and help
 	# topic in front of the person. help::actions_prompt uses them to pick out only
 	# the person's own rules that match, so the prompt never carries the whole list.
@@ -319,7 +331,7 @@ sub action_34818 {
 	# name to the local Guide exactly as a learned verb is offered. The remote
 	# channel keeps its own smaller list.
 	$allowed->{ $_->{'name'} } = 1 for @{ &help::binding_verb_names() };
-	delete $allowed->{'page'} unless $page_on;
+	delete $allowed->{'page'} unless $page_available;
 	# The learned fast path: when a question has clearly matched one read that
 	# worked before, answer it without the model. Only four reads with a safe
 	# default are eligible, a write-intent word cancels it, and the row is
@@ -370,7 +382,7 @@ sub action_34818 {
 		$c->render(json => { error => 'No model is selected for the guide.' });
 		return;
 	}
-	my $system = &help::actions_prompt(undef, $page_on, $rule_text, undef, $surface) . "\n\n";
+	my $system = &help::actions_prompt(undef, $page_available, $rule_text, undef, $surface) . "\n\n";
 	# the guide is given the wall clock so it can turn "last year", "yesterday" and
 	# "next Friday" into the absolute dates where_when and create need. The clock
 	# is the house's own zone, not the box's: the box runs on UTC on purpose, and a
@@ -479,10 +491,44 @@ sub action_34818 {
 			next unless ref $b eq 'HASH';
 			my $label = $clean->($b->{'label'}, 50);
 			my $hint = $clean->($b->{'hint'}, 60);
-			push @page_buttons, $clean->($b->{'target'}, 20) . (length $label ? ' "' . $label . '"' : '') . (length $hint ? ' (' . $hint . ')' : '');
+			my $entry = $clean->($b->{'target'}, 20) . (length $label ? ' "' . $label . '"' : '') . (length $hint ? ' (' . $hint . ')' : '');
+			$entry .= ', id ' . $clean->($b->{'id'}, 60) if length($b->{'id'} // '');
+			$entry .= ', class ' . $clean->($b->{'class'}, 60) if length($b->{'class'} // '');
+			$entry .= ', state ' . $clean->($b->{'state'}, 40) if length($b->{'state'} // '');
+			push @page_buttons, $entry;
 		}
 		$system .= 'Buttons (use these exact keys in "target"): ' . join('; ', @page_buttons) . "\n" if @page_buttons;
 		$system .= "Fill only from the person's words, this conversation or their records - never invent a value. Never fill a password, and never press a send, pay or delete button. After a fill, say what changed and stop unless they asked for it to be sent.\n";
+	}
+	# The controls on screen: the panel is scoped to an app window but the person
+	# has not attached the Guide to its form. Keyed the way the browser wrote each
+	# control, so the page verb names a real key or id instead of guessing one.
+	if ($controls_on && !$page_on) {
+		my $clean = sub {
+			my ($v, $max) = @_;
+			$v = '' unless defined $v;
+			$v = "$v";
+			$v =~ s/[\r\n\t]+/ /g;
+			$v =~ s/"/'/g;
+			return substr($v, 0, $max || 120);
+		};
+		$system .= "\nCONTROLS ON SCREEN - the person scoped you to the window '" . $clean->($controls->{'title'} || $controls->{'app'}, 80) . "'. You may work with its controls using the page action.\n";
+		my $seen = 0;
+		foreach my $ctl ( @{ $controls->{'controls'} || [] } ) {
+			last if ++$seen > 60;
+			next unless ref $ctl eq 'HASH';
+			my $label = $clean->($ctl->{'label'}, 60);
+			my $hint = $clean->($ctl->{'hint'}, 80);
+			my $line = '- ' . $clean->($ctl->{'key'}, 20) . ' [' . $clean->($ctl->{'tag'}, 20) . ']';
+			$line .= ' "' . $label . '"' if length $label;
+			$line .= ' (' . $hint . ')' if length $hint;
+			$line .= ', id ' . $clean->($ctl->{'id'}, 60) if length($ctl->{'id'} // '');
+			$line .= ', class ' . $clean->($ctl->{'class'}, 80) if length($ctl->{'class'} // '');
+			$line .= ', state ' . $clean->($ctl->{'state'}, 40) if length($ctl->{'state'} // '');
+			$system .= $line . "\n";
+		}
+		$system .= "(no controls are visible on this page)\n" if !$seen;
+		$system .= "Use \"page\" with \"do\":\"press\" and \"target\" = the key or id; \"do\":\"key\" with key/mods/scope for the app's own shortcut; \"do\":\"read\" with target and attr to verify a state. Field values are not available unless the person attaches you to the form.\n";
 	}
 	my @lines;
 	foreach my $m ( @{$transcript} ) {

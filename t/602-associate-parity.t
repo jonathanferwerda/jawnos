@@ -50,7 +50,7 @@ like( $mgr, qr/data\.page = JSON\.stringify\(pageAgentSnapshot\(panel\)\);/,
 like( $mgr, qr/\}, r && r\.turn, panel\);/, 'the associate hands its own panel to helpDoAction' );
 unlike( $mgr, qr/jawnos_page_agent_panel\s*=\s*panel/, 'the associate no longer writes the shared page-panel global' );
 like( $help, qr/function helpDoAction\(a, cb, turn, panel\)/, 'helpDoAction takes the page panel as an optional fourth' );
-like( $help, qr/pageAgentDo\(a, function \(obs, friendly\) \{[\s\S]*?\}, panel\);/, 'the page verb runs against the caller panel' );
+like( $help, qr/pageAgentDo\(a, function \(obs, friendly, result\) \{[\s\S]*?\}, panel\);/, 'the page verb runs against the caller panel and gets the truthful result' );
 like( $page, qr/function pageAgentDo\(a, cb, panelArg\)/, 'pageAgentDo takes the caller panel' );
 like( $page, qr/var panel = \(typeof panelArg === 'undefined'\) \? jawnos_page_agent_panel : panelArg;/,
 	'only an old caller falls back to the shared page-panel global' );
