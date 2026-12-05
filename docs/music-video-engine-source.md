@@ -410,21 +410,25 @@ is the master clock the video supervisor already feeds to the worker (`perl/Vide
 `lib/JawnOS/Video/Clock.pm`), so the picture is paced to the sound and audio effects can live in the engine without
 decoupling the two.
 
-The audio engine reads 16-bit WAV, so the route extracts the source's first audio stream into a left and a
-right mono file (`channelsplit`) and caches them by path, size and mtime under `~/.president/music_audio`. The
-extraction runs in a background child (temp files renamed on success): the picture starts video-only and the
-transport joins at the second the picture has reached when the cache is ready, so the worker is never blocked. The
-two clips share the timeline and are panned hard left/right, which reconstructs the stereo pair from the engine's
-mono strips. `start` carries the playhead, `seek` follows the picture, `pause`/`stop` silence the transport. The
-engine's transport `gain` is the metronome (click) trim, not the music level, so the transport always starts with
-`gain` 0 and the player's level moves the clips' Studio channel 1 through the transport's `param` command — the
-same route a live volume or mute change takes, so Music is click-free at any level. Music's equalizer and
-normalization become the engine's master rack
-(`master_eq`'s ten bands, plus a bass shelf on 64 Hz, and `master_maximizer`), and the Audio drawer's
-**Audio effects** rack offers every Studio audio pedal: the route arms the clips with those inserts on Studio
-channel 1 and sets every control through the transport's `param` command, and a rack change replaces the clips
-in place. A Studio transport that is already playing is never taken over, and an engine staged without `mux_audio`
-falls back to the muxed stream.
+The route streams the source's first audio stream through an engine-spawned `ffmpeg` rather than extracting a WAV.
+A stream clip (`engine/src/stream_clip.rs`) carries `{stream: {file, start, channel}}`: the engine runs one decoder
+per side at the requested second, reads `s16le` at the device rate into a bounded ring, and the render thread pops
+a block per period. A 45-minute film therefore costs a two-second ring, not a gigabyte, and there is no extraction
+to wait for. The two clips are panned hard left/right, which reconstructs the stereo pair from the engine's mono
+strips. A stream clip is **live**, not placed on the timeline: its samples are "now", in order, and the transport
+position stays the master clock. `start` carries the playhead; a `seek` restarts both decoders at the new second
+(the transport restarts at the same position, so the clock follows); `pause`/`stop` silence the transport and a
+resume starts a fresh decoder. A rack change restarts the stream at the current second so the picture and the new
+decoders stay together. If the engine has no `ffmpeg`, or cannot decode the file, it refuses the stream and the route
+falls back to the older extracted-WAV path (the source is split into a left and right mono WAV with `channelsplit`
+and cached by path, size and mtime under `~/.president/music_audio`), which is kept only as that fallback. The
+engine's transport `gain` is the metronome (click) trim, not the music level, so the transport always starts with `gain` 0 and the player's
+level moves the clips' Studio channel 1 through the transport's `param` command — the same route a live volume or
+mute change takes, so Music is click-free at any level. Music's equalizer and normalization become the engine's
+master rack (`master_eq`'s ten bands, plus a bass shelf on 64 Hz, and `master_maximizer`), and the Audio drawer's
+**Audio effects** rack offers every Studio audio pedal: the route arms the clips (streamed or extracted) with those
+inserts on Studio channel 1 and sets every control through the transport's `param` command. A Studio transport that
+is already playing is never taken over, and an engine staged without `mux_audio` falls back to the muxed stream.
 
 ## 11. Follow-ups landed after the primary slice
 

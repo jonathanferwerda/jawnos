@@ -548,6 +548,26 @@ sub music_video_audio_master_clips {
 	];
 }
 
+# The streaming clips: one decoder per side, reading the source media from
+# `start` seconds. The engine spawns ffmpeg for each and plays its PCM as a live
+# clip, so a long film costs a small ring, not a gigabyte, and there is no
+# extraction to wait for. The clip is live rather than placed on the timeline:
+# a seek restarts both decoders at the new second (see `$audio_seek`), and the
+# transport position stays the master clock. Both clips still sit on Studio
+# channel 1, so the audio rack and the player's fader work exactly as they do on
+# the extracted clips.
+sub music_video_audio_stream_clips {
+	my ($path, $start, $rack) = @_;
+	my $inserts = music_video_audio_fx_inserts($rack);
+	my $at = (defined $start && !ref $start && $start =~ /\A\d+(?:\.\d+)?\z/) ? 0 + $start : 0;
+	return [
+		{ stream => { file => $path, start => $at, channel => 'left' },
+			gain => 1, pan => -1, inserts => $inserts, channel => 1 },
+		{ stream => { file => $path, start => $at, channel => 'right' },
+			gain => 1, pan =>  1, inserts => $inserts, channel => 1 },
+	];
+}
+
 # ---- Music video: the engine's fMP4 stream to the browser's MSE player ------
 #
 # The ordinary <video> element remains the audio and the fallback. A hello
@@ -586,6 +606,12 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		audio_clips   => undef,
 		audio_time    => 0,
 		audio_level   => 1,
+		# The engine path streams the source through ffmpeg (no extraction).
+		# `audio_stream_used` says the running transport is a stream; `audio_stream_off`
+		# disables it for this route after the engine refuses one (no ffmpeg), so the
+		# extracted-WAV path takes over for the rest of the session.
+		audio_stream_used => 0,
+		audio_stream_off  => 0,
 		# This route's identity for the singleton engine; only the route whose
 		# token is the owner may stop a run it started.
 		token   => &subs::random_string_creator(20),
@@ -685,6 +711,54 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		};
 	};
 
+	# The transport's current position in seconds, for a restart that must not
+	# jump the sound (a rack change while streaming). Falls back to the last
+	# start second when the engine will not answer.
+	my $audio_position = sub {
+		my $status = eval { &JawnOS::Audio::Engine::audio_engine_transport('status', undef, 5) };
+		my $pos = (ref $status eq 'HASH' && ref $status->{'transport'} eq 'HASH')
+			? $status->{'transport'}{'position'} : undef;
+		return (defined $pos && !ref $pos && $pos =~ /\A\d+(?:\.\d+)?\z/)
+			? 0 + $pos : ($st->{'audio_time'} // 0);
+	};
+
+	# Start the transport on two streaming clips. The engine spawns an ffmpeg per
+	# side and plays its PCM live, so nothing is extracted and no whole file is
+	# loaded. A refusal (the engine has no ffmpeg, or cannot decode the file)
+	# sets `audio_stream_off`, and the next attempt uses the extracted WAVs.
+	my $audio_stream_start = sub {
+		my ($time) = @_;
+		return 0 unless $st->{'audio_engine'} && !$st->{'audio_stream_off'};
+		my $spec = $st->{'spec'} || {};
+		my $path = $spec->{'path'};
+		return 0 unless defined $path && !ref $path && length $path && -f $path;
+		$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
+		my $clips = music_video_audio_stream_clips($path, $time, $st->{'audio_fx'});
+		my ($master, $values) = music_video_audio_master_values($st->{'audio_eq'}, $st->{'audio_normalize'});
+		my $request = {
+			position => 0 + $time,
+			# A silent click, exactly as the extracted path starts.
+			gain     => 0,
+			clips    => $clips,
+		};
+		$request->{'master'} = $master if @$master;
+		$request->{'master_values'} = $values if @$values;
+		my $reply = eval {
+			&JawnOS::Audio::Engine::audio_engine_transport('start', $request, 180);
+		};
+		unless (ref $reply eq 'HASH' && $reply->{'ok'}) {
+			$st->{'audio_stream_off'} = 1;
+			return 0;
+		}
+		$st->{'audio_started'} = 1;
+		$st->{'audio_stream_used'} = 1;
+		$st->{'audio_clips'} = $clips;
+		$st->{'audio_time'} = 0 + $time;
+		$audio_apply_fx->();
+		$audio_apply_level->();
+		return 1;
+	};
+
 	# Start the transport for two extracted halves. Music's equalizer and
 	# normalization ride the engine's master rack, armed with the transport.
 	my $audio_start = sub {
@@ -711,28 +785,24 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			return 0;
 		}
 		$st->{'audio_started'} = 1;
+		$st->{'audio_stream_used'} = 0;
 		$st->{'audio_time'} = 0 + $time;
 		$audio_apply_fx->();
 		$audio_apply_level->();
 		return 1;
 	};
 
-	my $audio_start_cached = sub {
-		my ($time) = @_;
-		my $spec = $st->{'spec'} || {};
-		my ($left, $right, $why) = music_video_audio_master_cached($spec->{'path'});
-		return 0 if defined $why;
-		return $audio_start->($left, $right, $time);
-	};
-
-	# Kick off the extraction if needed and start the sound when it is ready.
-	# A cached extraction starts before the picture; a fresh one runs while the
-	# picture plays video-only, then joins at the second it has reached. A failed
-	# extraction restarts the picture with its muxed sound.
+	# Choose the source and start the sound. The stream is tried first: it needs
+	# no extraction and joins the picture at once. A stream the engine refuses
+	# falls through to the extracted WAVs. A cached extraction starts before the
+	# picture; a fresh one runs while the picture plays video-only, then joins at
+	# the second it has reached. A failed extraction restarts the picture with its
+	# muxed sound.
 	my $audio_begin = sub {
 		my ($time) = @_;
 		return unless $st->{'audio_engine'};
 		$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
+		return if $audio_stream_start->($time);
 		my $spec = $st->{'spec'} || {};
 		my ($left, $right, $why, $pid) = music_video_audio_master_extract($spec->{'path'});
 		if (defined $why) {
@@ -767,18 +837,26 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		Mojo::IOLoop->timer(0.25 => $poll);
 	};
 
-	# A pause stops the transport but keeps the clips and the playhead, so a
-	# resume starts at the same second. A seek while stopped only records it.
+	# A pause stops the transport but keeps the playhead, so a resume starts at
+	# the same second. A seek while stopped only records it.
 	my $audio_pause = sub {
 		return unless $st->{'audio_started'};
 		eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
 	};
 
+	# A seek moves the sound with the picture. A placed WAV is seeked in place. A
+	# stream is live, not placed: it has to restart its decoders at the new second,
+	# which also resets the transport position (the master clock) to that second.
 	my $audio_seek = sub {
 		my ($time) = @_;
 		return unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
 		$st->{'audio_time'} = 0 + $time;
 		return unless $st->{'audio_started'};
+		if ($st->{'audio_stream_used'}) {
+			$audio_stop->();
+			$audio_begin->($time);
+			return;
+		}
 		eval { &JawnOS::Audio::Engine::audio_engine_transport('seek', { position => 0 + $time }, 10); };
 	};
 
@@ -817,14 +895,23 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		return unless $st->{'audio_started'};
 		if ($rack_changed) {
 			my $spec = $st->{'spec'} || {};
-			my ($left, $right, $why) = music_video_audio_master_cached($spec->{'path'});
-			if (!defined $why) {
-				$st->{'audio_clips'} = music_video_audio_master_clips($left, $right, $st->{'audio_fx'});
-				eval {
-					&JawnOS::Audio::Engine::audio_engine_transport('update', {
-						clips => $st->{'audio_clips'},
-					}, 60);
-				};
+			if ($st->{'audio_stream_used'}) {
+				# The stream's clips are already the inserts; a changed rack means
+				# fresh decoders with the new chain. Restarting at the current
+				# second also resets the transport to it, so the picture and the
+				# new decoder cannot drift apart. The clock is clear for the short
+				# restart, then re-locks at the same position.
+				$audio_seek->($audio_position->());
+			} else {
+				my ($left, $right, $why) = music_video_audio_master_cached($spec->{'path'});
+				if (!defined $why) {
+					$st->{'audio_clips'} = music_video_audio_master_clips($left, $right, $st->{'audio_fx'});
+					eval {
+						&JawnOS::Audio::Engine::audio_engine_transport('update', {
+							clips => $st->{'audio_clips'},
+						}, 60);
+					};
+				}
 			}
 		}
 		$audio_apply_fx->();
@@ -1129,6 +1216,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		# A new hello is a new track: this route's previous audio run, if any,
 		# is stopped before the path is chosen again.
 		$audio_stop->();
+		# A new track retries the streaming path: a previous track may have failed
+		# for a reason this one will not, and a refused spawn is cheap to re-ask.
+		delete $st->{'audio_stream_off'};
+		$st->{'audio_stream_used'} = 0;
 		my $want_audio = $d->{'audio_engine'} ? 1 : 0;
 		my $level = $d->{'level'};
 		$st->{'audio_level'} = (defined $level && !ref $level && $level =~ /\A(?:0|1|0?\.\d+)\z/)
@@ -1225,7 +1316,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			}
 			else {
 				eval { &JawnOS::Video::Engine::video_engine_resume(); };
-				$audio_start_cached->($st->{'paused_at'} // $st->{'audio_time'} // 0)
+				$audio_begin->($st->{'paused_at'} // $st->{'audio_time'} // 0)
 					if $st->{'audio_engine'};
 			}
 			return;

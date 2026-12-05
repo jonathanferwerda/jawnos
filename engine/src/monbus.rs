@@ -106,6 +106,15 @@ impl Producer {
         self.inner.drops.load(Ordering::Relaxed)
     }
 
+    /// Whole frames that would fit without dropping any. A stream source reads
+    /// only while there is room, so a decoder that runs ahead back-pressures on
+    /// the pipe instead of losing the newest audio.
+    pub fn free(&self) -> usize {
+        let write = self.inner.write.load(Ordering::Relaxed);
+        let read = self.inner.read.load(Ordering::Acquire);
+        (self.inner.mask + 1).saturating_sub(write.wrapping_sub(read))
+    }
+
     /// A cloneable handle to the same counter, for a status read that does not
     /// own the producer (the capture thread does).
     pub fn dropped_handle(&self) -> Arc<AtomicU64> {
@@ -121,6 +130,14 @@ pub struct Consumer {
 }
 
 impl Consumer {
+    /// Whole frames waiting to be read. A start waits for a small cushion so
+    /// the first block is sound rather than the decoder's startup gap.
+    pub fn available(&self) -> usize {
+        let read = self.inner.read.load(Ordering::Relaxed);
+        let write = self.inner.write.load(Ordering::Acquire);
+        write.wrapping_sub(read)
+    }
+
     /// Pop up to `out.len() / 2` whole stereo frames into `out`, zero-filling
     /// the remainder. Returns the number of frames actually read.
     pub fn pop(&self, out: &mut [f32]) -> usize {

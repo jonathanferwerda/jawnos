@@ -1,12 +1,15 @@
-# tests-for: perl/Music/04_music_websockets.pl lib/JawnOS/Audio/Engine.pm public/js/music.js templates/apps/music/audio.html.ep templates/apps/music/music.html.ep engine/crates/jawn-video/src/serve.rs perl/help/topics_apps.pl
+# tests-for: perl/Music/04_music_websockets.pl lib/JawnOS/Audio/Engine.pm public/js/music.js templates/apps/music/audio.html.ep templates/apps/music/music.html.ep engine/crates/jawn-video/src/serve.rs engine/src/stream_clip.rs engine/src/playback.rs engine/src/monbus.rs engine/src/socket.rs engine/src/lib.rs perl/help/topics_apps.pl
 # covers:    The Music video Local audio path: Browser keeps the element's
 #            native A/V sync; Audio engine plays the track in jawnos-audio,
 #            whose transport is the master clock, with the stream carrying
 #            pictures only. The route extracts the source audio once as two
 #            mono WAVs (left and right, panned hard), starts/seeks/stops the
 #            audio transport with the player, and follows the volume through
-#            the clips' channel fader (never the transport's click trim). Static
-#            checks; the video engine's mux_audio plan flag is a Rust unit test.
+#            the clips' channel fader (never the transport's click trim). The
+#            engine path streams the media through engine-spawned ffmpeg (no
+#            whole-file extraction), and falls back to extracted WAVs when the
+#            engine refuses a stream. Static checks; the video engine's
+#            mux_audio plan flag and the stream reader are Rust unit tests.
 
 use strict;
 use warnings;
@@ -25,6 +28,9 @@ my $drawer = read_file("$root/templates/apps/music/audio.html.ep");
 my $music  = read_file("$root/templates/apps/music/music.html.ep");
 my $serve  = read_file("$root/engine/crates/jawn-video/src/serve.rs");
 my $help   = read_file("$root/perl/help/topics_apps.pl");
+my $stream = read_file("$root/engine/src/stream_clip.rs");
+my $playback = read_file("$root/engine/src/playback.rs");
+my $lib    = read_file("$root/engine/src/lib.rs");
 
 # --- the audio engine client can wait for a long transport start -------------
 like($audio, qr/my \(\$action, \$fields, \$timeout\) = \@_;/,
@@ -123,5 +129,34 @@ like($drawer, qr/id="music_audio_fx_add"/, 'the drawer offers the effect list');
 like($drawer, qr/id="music_audio_fx_rack"/, 'and the rack');
 like($music, qr/jawnos_music_audio_effects/, 'the Music window ships the shared effect contract');
 like($help, qr/Audio effects rack below the equalizer/, 'the Music help explains the rack');
+
+# --- the streaming path: ffmpeg decodes on demand, nothing is extracted -----
+like($route, qr/sub music_video_audio_stream_clips/, 'the route builds streaming clips');
+like($route, qr/stream => \{ file => \$path, start => \$at, channel => 'left' \}/,
+	'the left stream names the media and its start second');
+like($route, qr/stream => \{ file => \$path, start => \$at, channel => 'right' \}/,
+	'and the right stream names its side');
+like($route, qr/my \$audio_stream_start = sub/, 'the stream start is its own path');
+like($route, qr/return if \$audio_stream_start->\(\$time\);\s*\n\s*my \$spec/,
+	'the engine path tries streaming before any extraction');
+like($route, qr/\$st->\{'audio_stream_off'\} = 1/,
+	'a stream the engine refuses falls back to the extracted WAVs');
+like($route, qr/if \(\$st->\{'audio_stream_used'\}\) \{\s*\$audio_stop->\(\);\s*\$audio_begin->\(\$time\);/,
+	'a seek restarts the stream at the new second');
+like($route, qr/\$audio_begin->\(\$st->\{'paused_at'\}/,
+	'a resume restarts the stream at the pause');
+like($route, qr/\$audio_seek->\(\$audio_position->\(\)\)/,
+	'a rack change restarts the stream at the current second');
+
+# --- the engine streams a clip from an ffmpeg decoder, not a whole WAV -----
+like($stream, qr/Command::new\("ffmpeg"\)/, 'the engine spawns ffmpeg for a stream clip');
+like($stream, qr/"-ss",/, 'the decoder starts at the requested second');
+like($stream, qr/"s16le"/, 'and reads 16-bit PCM');
+like($stream, qr/fn read_pcm/, 'a reader thread fills the bounded ring');
+like($stream, qr/impl Drop for StreamSource/, 'and a drop kills the decoder');
+like($playback, qr/pub fn from_stream/, 'a TransportClip can be a live stream');
+like($playback, qr/pub fn fill_stream/, 'the render loop fills a stream clip per block');
+like($playback, qr/if clip.is_stream\(\) \{\s*continue;/, 'and skips it in the placement pass');
+like($lib, qr/pub mod stream_clip;/, 'the stream module is compiled');
 
 done_testing();

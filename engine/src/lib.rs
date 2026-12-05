@@ -43,6 +43,7 @@ pub mod roundtrip;
 pub mod sender;
 pub mod session;
 pub mod stream;
+pub mod stream_clip;
 pub mod uplink;
 pub mod usb_device;
 pub mod wav;

@@ -118,6 +118,7 @@ use jawn_audio::uplink::{Uplink, UplinkConfig, UplinkSourceSpec, UplinkStatus};
 
 use crate::patchbay::{PatchSummary, Patchbay};
 use jawn_audio::stream::{MonitorControl, MonitorTap};
+use jawn_audio::stream_clip::{StreamChannel, StreamSource};
 use jawn_audio::pipewire_guard::{PlaybackGuard, FEEDBACK_PREFIX};
 use jawn_audio::playback::{RenderSource, StandaloneClick};
 
@@ -6031,8 +6032,25 @@ fn transport_clip(value: &Value, rate: u32, cache: &mut TakeCache) -> Result<Tra
         Value::Obj(fields) => fields,
         _ => return Err("each transport clip must be an object".to_string()),
     };
+    // A clip is either a recorded WAV held in memory or, when it carries a
+    // `stream` object, a decoder reading a long media file one block at a time.
+    // The stream's own `file` is the media path; the top-level `file` is unused.
+    let stream_obj = match get(fields, "stream") {
+        None | Some(Value::Null) => None,
+        Some(Value::Obj(obj)) => Some(obj),
+        _ => return Err("a transport clip \"stream\" must be an object".to_string()),
+    };
     let path = match get(fields, "file").or_else(|| get(fields, "path")) {
         Some(Value::Str(path)) => path.clone(),
+        None if stream_obj.is_some() => match get(stream_obj.unwrap(), "file") {
+            Some(Value::Str(path)) => path.clone(),
+            _ => {
+                return Err(
+                    "a stream clip needs \"stream\" with a \"file\": an absolute media path"
+                        .to_string(),
+                )
+            }
+        },
         _ => {
             return Err("a transport clip needs \"file\": an absolute WAV path".to_string())
         }
@@ -6101,6 +6119,38 @@ fn transport_clip(value: &Value, rate: u32, cache: &mut TakeCache) -> Result<Tra
             )
         }
     };
+    if let Some(obj) = stream_obj {
+        // A live decoder: no file is read here, so no whole-track cost. The
+        // start is the second the decoder begins at (the route restarts the
+        // clip at the playhead on a seek).
+        let start = match get(obj, "start") {
+            None | Some(Value::Null) => 0.0,
+            Some(Value::Num(value)) if value.is_finite() && *value >= 0.0 => *value,
+            _ => {
+                return Err(
+                    "a stream clip \"start\" must be a non-negative number of seconds"
+                        .to_string(),
+                )
+            }
+        };
+        let word = match get(obj, "channel") {
+            None | Some(Value::Null) => "mono",
+            Some(Value::Str(word)) => word.as_str(),
+            _ => {
+                return Err(
+                    "a stream clip \"channel\" must be \"left\", \"right\" or \"mono\""
+                        .to_string(),
+                )
+            }
+        };
+        let side = StreamChannel::parse(word).ok_or_else(|| {
+            "a stream clip \"channel\" must be \"left\", \"right\" or \"mono\"".to_string()
+        })?;
+        let source = StreamSource::new(&path, start, side, rate)?;
+        let mut clip = TransportClip::from_stream(path, rate, source, gain, pan, inserts);
+        clip.channel = channel;
+        return Ok(clip);
+    }
     let take = cache.decode(&path)?;
     if take.rate != rate {
         return Err(format!(
@@ -11921,6 +11971,38 @@ break"}"#).is_err());
         assert_eq!(cache.len(), 0, "the emptied plan kept the decoded take");
 
         let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn a_stream_clip_is_a_decoder_not_a_wav_read() {
+        // A stream object names its own file and a side. The side is validated
+        // before any decoder starts, so a bad one is a clean refusal and the
+        // take cache is never touched: nothing is read as a whole WAV.
+        let mut cache = TakeCache::default();
+        let bad_channel =
+            parse_object(r#"{"clips":[{"stream":{"file":"/tmp/film.mp4","channel":"centre"}}]}"#)
+                .expect("parse");
+        let error = transport_clips(&bad_channel, 48_000, &mut cache)
+            .err()
+            .expect("a bad stream channel was accepted");
+        assert!(error.contains("channel"), "{error}");
+        assert_eq!(cache.reads, 0, "a stream clip was read as a WAV");
+    }
+
+    #[test]
+    fn a_stream_clip_needs_an_absolute_file_and_an_object() {
+        let mut cache = TakeCache::default();
+        let relative =
+            parse_object(r#"{"clips":[{"stream":{"file":"film.mp4"}}]}"#).expect("parse");
+        let error = transport_clips(&relative, 48_000, &mut cache)
+            .err()
+            .expect("a relative stream file was accepted");
+        assert!(error.contains("absolute"), "{error}");
+        let not_object = parse_object(r#"{"clips":[{"stream":7}]}"#).expect("parse");
+        let error = transport_clips(&not_object, 48_000, &mut cache)
+            .err()
+            .expect("a non-object stream was accepted");
+        assert!(error.contains("stream"), "{error}");
     }
 
     #[test]

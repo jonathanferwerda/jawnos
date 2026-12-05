@@ -51,6 +51,7 @@ use crate::graph::pan_coefficients;
 use crate::mixer::{send_order, Mixer, ParamQueue};
 use crate::plan::PlanInsert;
 use crate::monbus::Consumer;
+use crate::stream_clip::StreamSource;
 use crate::wav_read::{read_wav, WavAudio};
 
 /// One file and the strip it plays through.
@@ -517,8 +518,12 @@ pub struct TransportClip {
     /// not a strip output, so a stereo file is averaged rather than summed.
     ///
     /// The samples are shared, not copied: a placement-only plan update moves
-    /// the same megabytes rather than re-reading and re-decoding the file.
+    /// the same megabytes rather than re-reading and re-decoding the file. A
+    /// stream clip leaves this empty and reads `stream` instead.
     pub samples: Arc<[f32]>,
+    /// The decoder behind a stream clip, if this is one. Its samples are "now"
+    /// rather than placed on the timeline (see `crate::stream_clip`).
+    pub stream: Option<StreamSource>,
     /// Timeline frame where the clip begins (may be negative).
     pub start: i64,
     /// Source frame the clip begins at when the timeline reaches `start`.
@@ -601,6 +606,7 @@ impl TransportClip {
             path,
             rate,
             samples,
+            stream: None,
             start,
             offset,
             duration,
@@ -612,6 +618,57 @@ impl TransportClip {
             inserts,
             channel: None,
         })
+    }
+
+    /// A live stream clip: the decoder produces mono samples in order, and the
+    /// transport plays them as it advances. The clip has no timeline placement
+    /// to index, so `start`/`offset`/`duration`/fades are not used; a seek
+    /// replaces the clip with a fresh decoder begun at the requested second.
+    pub fn from_stream(
+        path: impl Into<String>,
+        rate: u32,
+        stream: StreamSource,
+        gain: f32,
+        pan: f32,
+        inserts: Vec<PlanInsert>,
+    ) -> Self {
+        TransportClip {
+            path: path.into(),
+            rate,
+            samples: Arc::from(Vec::new()),
+            stream: Some(stream),
+            start: 0,
+            offset: 0,
+            duration: 0,
+            gain,
+            pan,
+            looped: false,
+            fade_in: 0,
+            fade_out: 0,
+            inserts,
+            channel: None,
+        }
+    }
+
+    /// Whether this clip is fed by a decoder rather than by memory.
+    pub fn is_stream(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    /// Size the stream pop scratch for a prepared block. A no-op for a memory
+    /// clip. Called at prepare and at a strip rebuild, never per block.
+    pub fn prepare_stream(&mut self, frames: usize) {
+        if let Some(stream) = self.stream.as_mut() {
+            stream.prepare(frames);
+        }
+    }
+
+    /// Fill a whole block from the decoder. A no-op for a memory clip, which
+    /// the per-frame loop reads by timeline position instead.
+    pub fn fill_stream(&mut self, out: &mut [f32]) {
+        if let Some(stream) = self.stream.as_mut() {
+            stream.fill(out);
+        }
     }
 
     /// One source sample for a timeline position, or `None` when the clip is
@@ -2192,6 +2249,10 @@ impl TransportSource {
                 .all(|(new, old)| new.path == old.path && new.inserts == old.inserts);
         if placement_only {
             for (index, clip) in clips.into_iter().enumerate() {
+                // A replacement stream clip arrives with an empty pop buffer;
+                // size it here, at this block edge, not in the block loop.
+                let mut clip = clip;
+                clip.prepare_stream(self.period);
                 if let Some(track) = self.mixer.tracks_mut().get_mut(index) {
                     // `Channel::set` writes a smoothed target, so a fader or pan
                     // move is a ramp rather than a click and the inserts are
@@ -2504,6 +2565,11 @@ impl TransportSource {
         );
         self.mixer = mixer;
         self.voices = voices;
+        // Replacement stream clips (a rack change while playing) need their pop
+        // buffer before the next block; this is that edge's only allocation.
+        for clip in self.clips.iter_mut() {
+            clip.prepare_stream(self.period);
+        }
     }
 
     /// Recompute the output-cord destination strips from the current clips,
@@ -2738,6 +2804,11 @@ impl RenderSource for TransportSource {
         );
         self.mixer = mixer;
         self.voices = voices;
+        // A stream clip's pop buffer is sized here, so the audio thread never
+        // allocates it in the block loop.
+        for clip in self.clips.iter_mut() {
+            clip.prepare_stream(period);
+        }
         // Sized even without a live input, so an attach beside a running
         // transport is one assignment rather than an allocation on the audio
         // thread.
@@ -3014,9 +3085,21 @@ impl RenderSource for TransportSource {
                 ..
             } = self;
             if has_clips {
+                // A stream clip has no timeline position: its samples are "now",
+                // so it fills the whole block from its decoder ring before the
+                // per-frame placement pass. A memory clip is read by position in
+                // that pass and left untouched here.
+                for (index, clip) in clips.iter_mut().enumerate() {
+                    if clip.is_stream() {
+                        clip.fill_stream(&mut voices[index][..frames]);
+                    }
+                }
                 let mut position = *clip_position;
                 for frame in 0..frames {
                     for (index, clip) in clips.iter().enumerate() {
+                        if clip.is_stream() {
+                            continue;
+                        }
                         voices[index][frame] = match clip.source_at(position) {
                             Some(at) => clip.samples[at] * clip.edge_gain(position),
                             None => 0.0,
@@ -4223,6 +4306,7 @@ mod tests {
             path: "take.wav".to_string(),
             rate: 8_000,
             samples: Arc::from(samples),
+            stream: None,
             start,
             offset: 0,
             duration,
