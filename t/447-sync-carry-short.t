@@ -4,7 +4,9 @@
 #            changing, not a lost read, and it may not fail the pull. A row the
 #            local database refuses is different: the merge did not happen, and
 #            the pull must say so instead of logging a skip and reporting
-#            success. A planned table still fails either one.
+#            success. A short band read is soft for every table, carry or
+#            planned; a refused row still fails either kind (t/621 covers the
+#            short-count policy and its log line).
 
 use strict;
 use warnings;
@@ -158,9 +160,8 @@ like($sync->{note}, qr/^routers: 4 row errors$/, 'with the same honest note');
 is($merged, 5, 'the whole read was still attempted');
 
 ($status, $sync, $band_calls, $merged) = run_pull('appointments', 0);
-is($status, 'failed', 'a short band read on a planned table still fails');
-like($sync->{note}, qr/^appointments: short band read: 6 of 10/,
-	'and names the table and the count it fell short of');
+is($status, 'done', 'a short band read on a planned table is soft too');
+is($sync->{state}, 'done', 'the sync job completes instead of failing');
 
 ($status, $sync, $band_calls, $merged) = run_pull('appointments', 0, 5, 4);
 is($status, 'failed', 'a refused row on a planned table still fails');

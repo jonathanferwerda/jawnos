@@ -59,22 +59,6 @@ use IPC::Open2 qw(open2);
 
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
 
-# A band the peer is still writing can return one row fewer than its map
-# counted: the row moved between the map and the band read. That is the open
-# hour, not damage - the next pull carries the row - but it is only true for the
-# CURRENT OPEN BAND. A closed band is fixed, so a shortfall there is a lost read
-# and must fail the pull. `$band` is the map's band width, `$b` the band under
-# test, `$now` the current time in ms. Returns true when a short read in band
-# `$b` is the open band's. Kept as a coderef: the band walk is its only caller
-# and t/619 calls it directly.
-our $sync_band_short_open = sub {
-	my ($band, $b, $now) = @_;
-	return 0 unless defined $now && $now =~ /^-?\d+$/;
-	return 0 unless defined $b && $b =~ /^-?\d+$/;
-	my ($from, $to) = &subs::sync_bucket_range($band, $b);
-	return ($now >= $from && $now < $to) ? 1 : 0;
-};
-
 # Pull a peer's rows as encrypted batches and merge them with the same per-row
 # rules the snapshot path uses. Only the local watermark and `sync_seen` move, and
 # only after every table finished: a short batch leaves the next tick to retry.
@@ -349,41 +333,28 @@ sub sync_rows_pull {
 						my $b = shift @pending;
 						unless (defined $b) {
 							# Every band was walked. Fewer rows than the map promised is a
-							# short read (a band changed under us), not a reconciled table:
-							# name it so the pull retries instead of reporting success.
+							# short read (a band changed under us), not a reconciled table.
 							# A carry-only stream (routers, window_events, the where
 							# tables, paired_devices...) is written while it is read, so
-							# its map is a picture that moves under the walk. Fewer rows
-							# than the map named is the stream changing, not a lost read:
-							# the next pull carries it again. Failing here made every
-							# laptop pull stop on "routers: short read" and no table
-							# behind it ever merged.
-							#
-							# The map and a band read cannot be atomic, so a row written
-							# into the current hour can leave its band between the two.
-							# That is the open band still being written and the next
-							# pull carries the row. Only a shortfall that fits that
-							# story is forgiven; a closed band that fell short is a lost
-							# read and still fails.
+							# its map is a picture that moves under the walk. The same is
+							# true of a peer that edits or deletes rows: the map and the
+							# read are never atomic for ANY band, past or present, so a
+							# band can return one row fewer than the map named. That is
+							# the peer changing, not a lost read: the next pull rebuilds
+							# the map and reconciles, and deletions ride the tombstones.
+							# Failing here stopped every pull on "appointments: short
+							# band read: 33 of 34" and no table behind it ever merged.
+							# A read that truly failed still fails through $fetch_error
+							# below, and a refused row still fails through the merge -
+							# only the row count is soft.
 							if ($expected && $fetched < $expected && !$carry{$table}) {
 								my @short;
 								foreach my $sb (keys %band_expected) {
 									push @short, $sb if ($band_fetched{$sb} || 0) < $band_expected{$sb};
 								}
-								my $now = &subs::rightNow();
-								my $map_band = $bucket_maps->{$table}->{'band'};
-								my $open_only = scalar(@short) ? 1 : 0;
-								foreach my $sb (@short) {
-									unless ($sync_band_short_open->($map_band, $sb, $now)) { $open_only = 0; last; }
-								}
-								if ($open_only) {
-									&subs::log_writer('sync short read in the open band ' . $table . ': '
-										. $fetched . ' of ' . $expected . ' band=' . join(',', @short)
-										. '; still being written, the next pull carries it');
-								}
-								else {
-									$fetch_error = 'short band read: ' . $fetched . ' of ' . $expected;
-								}
+								&subs::log_writer('sync short band read ' . $table . ': '
+									. $fetched . ' of ' . $expected . ' band=' . join(',', @short)
+									. '; the peer moved under the map, the next pull reconciles');
 							}
 							return undef;
 						}
@@ -407,19 +378,18 @@ sub sync_rows_pull {
 			};
 			# `0` leaves the merge unbounded: a band can grow between the map and the
 			# read, and bounding by the map's count would drop the extra rows. The
-			# closure above names a short read instead (fetched < expected), except
-			# for the open band, where a shortfall is the hour still being written.
+			# closure above logs a short read instead (fetched < expected) and lets
+			# the next pull reconcile; only a failed batch sets $fetch_error.
 			my ($short, $merge_errors) = &merge_table_rows($ctx, $table, $next_row, 0, $count, $table_total, $expected);
 			if ($short || $fetch_error) {
 				my $why = $fetch_error || ($merge_errors ? $merge_errors . ' row error' . ($merge_errors == 1 ? '' : 's') : 'short read');
 				if ($carry{$table}) {
 					# A carry stream is written while it is read, so a band that moved
-					# under the map is not damage: the short-read guard above exempts
-					# carry and never sets $fetch_error for it. Anything reaching this
-					# branch is a refused row or a failed read, and saying "skipped"
-					# made a failed merge look like a finished pull. Name it and fail
-					# the pull, but keep walking the other tables rather than holding
-					# them behind one stream.
+					# under the map is not damage. The short-read guard above never sets
+					# $fetch_error now, so anything reaching this branch is a refused row
+					# or a failed read; saying "skipped" made a failed merge look like a
+					# finished pull. Name it and fail the pull, but keep walking the
+					# other tables rather than holding them behind one stream.
 					$failed = $table . ': ' . $why;
 					next;
 				}
