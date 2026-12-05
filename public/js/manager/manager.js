@@ -479,14 +479,24 @@ $(document).on('click', '.assistant_chat_log span[verdict]', function () {
 	var span = $(this);
 	var bar = span.parent();
 	var good = (span.attr('verdict') === 'good') ? 1 : 0;
+	var turn = bar.attr('data-turn') || '';
+	var act = (typeof jawnosGestureAction === 'function') ? jawnosGestureAction(turn) : null;
 	$.post('/manager/help/feedback', {
-		good: good, turn: bar.attr('data-turn') || '', question: bar.attr('data-question') || '', answer: bar.attr('data-answer') || ''
+		good: good, turn: bar.attr('data-turn') || '', question: bar.attr('data-question') || '', answer: bar.attr('data-answer') || '',
+		action: act ? JSON.stringify(act) : '', app: (act && act.app) ? act.app : ''
+	}, function (r) {
+		// a good turn that pressed a control is offered as a gesture to approve;
+		// the bar stays so the person can still change their mind
+		if (good && r && r.gesture) {
+			bar.append('<span style="font-size:11px;opacity:.45;margin-left:6px;">Noted as a gesture to approve.</span>');
+		}
 	});
 	// the bar stays in view: the person can change their mind, and the answer
 	// keeps the verdict they gave rather than vanishing under a thanks line
 	bar.attr('data-verdict', span.attr('verdict'));
 	span.css('opacity', '1');
 	bar.find('span[verdict]').not(span).css('opacity', '.3');
+	if (typeof jawnosGestureForget === 'function') { jawnosGestureForget(turn); }
 });
 
 // An assistant bubble whose inner .assistant_content the server streams into.

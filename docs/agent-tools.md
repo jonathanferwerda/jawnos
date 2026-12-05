@@ -190,6 +190,9 @@ verify; a merge refuses a patch without both.
 - `name`, `words`, `desc` and `speech` are validated and hashed like a binding.
 - The action vocabulary is closed: an unknown `do`, or a field that does not
   belong to that `do`, is refused.
+- A thumbs-up on a Guide turn whose action was a page `press`, `click`, `key`,
+  `select`, `focus`, `hover` or `scroll` proposes that same control as a gesture
+  (through `agent_tool_gesture_propose`); a `fill` or `type` action is excluded.
 
 ### Patch guard
 

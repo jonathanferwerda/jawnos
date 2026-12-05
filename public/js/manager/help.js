@@ -307,13 +307,36 @@ function helpGuideAnswer(text, turn) {
 $(document).on('click', '.help_chat_log span[verdict]', function () {
 	var v = ($(this).attr('verdict') === 'good') ? 1 : 0;
 	var bar = $(this).parent();
+	var turn = bar.attr('data-turn') || '';
+	var act = jawnosGestureAction(turn);
 	$.post('/manager/help/feedback', {
-		good: v, turn: bar.attr('data-turn') || '', question: bar.attr('data-q') || '', answer: bar.attr('data-a') || '', topic: jawnos_help_topic_current || ''
+		good: v, turn: turn, question: bar.attr('data-q') || '', answer: bar.attr('data-a') || '', topic: jawnos_help_topic_current || '',
+		action: act ? JSON.stringify(act) : '', app: (act && act.app) ? act.app : ''
+	}, function (r) {
+		bar.html(v && r && r.gesture
+			? '<span style="font-size:12px;opacity:.6;">Thanks — I noted that control as a gesture to approve.</span>'
+			: '<span style="font-size:12px;opacity:.6;">Thanks — noted.</span>');
+	}).fail(function () {
+		bar.html('<span style="font-size:12px;opacity:.6;">Thanks — noted.</span>');
 	});
-	bar.html('<span style="font-size:12px;opacity:.6;">Thanks — noted.</span>');
+	jawnosGestureForget(turn);
 });
 
 // ---- the guide that acts --------------------------------------------------
+
+// The page action a turn ran, keyed by turn uuid, so a thumbs on the answer can
+// offer that same control for approval without re-reading the conversation. A
+// fill/type action is never a gesture, so only a press/key/select/focus/hover/
+// scroll is kept.
+var jawnos_gesture_actions = {};
+function jawnosGestureRemember(turn, action) {
+	if (!turn || !action || action.action !== 'page') { return; }
+	var op = String(action.do || action.operation || '').toLowerCase();
+	if (!/^(?:press|click|key|select|focus|hover|scroll)$/.test(op)) { return; }
+	jawnos_gesture_actions[turn] = action;
+}
+function jawnosGestureAction(turn) { return turn ? (jawnos_gesture_actions[turn] || null) : null; }
+function jawnosGestureForget(turn) { if (turn) { delete jawnos_gesture_actions[turn]; } }
 
 function helpActionLabel(a) {
 	if (a.action === 'find') { return 'Searching for “' + (a.query || '') + '”…'; }
@@ -854,6 +877,10 @@ function helpDoAction(a, cb, turn, panel) {
 	}
 	if (a.action === 'page') {
 		if (typeof pageAgentDo !== 'function') { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('The page agent is not loaded in this window.'); return; }
+		// A page action often names no app; the window the agent resolved does.
+		// Record it so a thumbs-up can propose the control against its app.
+		if (!a.app && typeof pageAgentApp === 'function') { a.app = pageAgentApp(panel) || ''; }
+		jawnosGestureRemember(turn, a);
 		pageAgentDo(a, function (obs, friendly, result) {
 			var ok = (result && result.ok) ? 1 : 0;
 			var outcome = (result && result.ambiguous) ? 'ambiguous'

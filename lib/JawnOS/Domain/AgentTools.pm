@@ -354,6 +354,161 @@ sub agent_tool_gesture_validate {
 	return { ok => 1, spec => \%clean, hash => $hash };
 }
 
+# A browser thumbs-up on a Guide turn whose action was a page press/key/select/
+# focus/hover/scroll proposes the gesture without the person saying "remember".
+# Only a closed page action can qualify; a fill/type/read/describe is a one-off.
+# The gesture is proposed and inert until a person approves and merges it.
+sub agent_tool_gesture_propose {
+	my ($req) = @_;
+	$req = {} unless ref $req eq 'HASH';
+
+	my $action = $req->{'action'};
+	return { ok => 0, error => 'not_a_gesture' } unless ref $action eq 'HASH';
+	my $do = $action->{'do'} // '';
+	$do = '' if ref $do;
+	$do = lc $do;
+	my %do_allowed = map { $_ => 1 }
+		qw(press click key select focus hover scroll);
+	return { ok => 0, error => 'not_a_gesture' } unless $do_allowed{$do};
+
+	my $app = $req->{'app'};
+	$app = '' if ref $app;
+	$app =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'not_a_gesture' } unless length $app;
+
+	my $target = defined $action->{'target'} && !ref $action->{'target'}
+		? $action->{'target'} : '';
+	$target =~ s/^\s+|\s+$//g;
+	my $key = defined $action->{'key'} && !ref $action->{'key'}
+		? $action->{'key'} : '';
+	$key =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'not_a_gesture' }
+		unless length $target || length $key;
+
+	# Copy only the closed page-action keys. `app`, `gesture`, `device_uuid`,
+	# `confirmed` and anything else the browser sent stay out of the gesture.
+	my %clean_action = (do => $do);
+	$clean_action{'target'} = $target if length $target;
+	$clean_action{'key'} = $key if length $key;
+	$clean_action{'mods'} = [ @{ $action->{'mods'} } ]
+		if ref $action->{'mods'} eq 'ARRAY';
+	$clean_action{'scope'} = $action->{'scope'}
+		if defined $action->{'scope'} && !ref $action->{'scope'};
+	$clean_action{'value'} = $action->{'value'}
+		if defined $action->{'value'} && !ref $action->{'value'};
+	$clean_action{'expect'} = { %{ $action->{'expect'} } }
+		if ref $action->{'expect'} eq 'HASH';
+
+	my $raw_question = $req->{'question'};
+	$raw_question = '' if ref $raw_question;
+	my $question = &_agent_tool_clip($raw_question, 200);
+
+	# A name from the app plus the meaningful words of the question. A question
+	# that is all stop words falls back to the action itself.
+	my %stop = map { $_ => 1 } qw(
+		the a an and or of to for in on at by with my your our me i you it is
+		are was were be been do does did can could would should will shall may
+		might must have has had not no yes this that these those from as if then
+		than so but what which who whom how when where why all any some more most
+		very just about over under into out off again also only own same too
+		please go
+	);
+	my $norm = lc $question;
+	$norm =~ s/[^a-z0-9]+/ /g;
+	my @tokens = grep { length $_ && !$stop{$_} } split ' ', $norm;
+	@tokens = @tokens[0 .. 3] if @tokens > 4;
+	unless (@tokens) {
+		push @tokens, $do;
+		my $anchor = lc(length $target ? $target : $key);
+		$anchor =~ s/[^a-z0-9]+/ /g;
+		push @tokens, grep { length $_ } split ' ', $anchor;
+		splice @tokens, 4 if @tokens > 4;
+	}
+	my $base = join('_', lc($app), @tokens);
+	$base =~ s/[^a-z0-9]+/_/g;
+	$base =~ s/^_+|_+$//g;
+	$base = 'gesture' unless length $base;
+	$base = 'g_' . $base unless $base =~ /^[a-z]/;
+	$base = substr($base, 0, 40);
+	$base =~ s/_+$//g;
+	$base = 'gesture' if length($base) < 2;
+
+	my $desc = length $raw_question
+		? &_agent_tool_clip($raw_question, 300)
+		: "the $do control in $app";
+	my %base_spec = (
+		app => $app,
+		action => \%clean_action,
+		words => $question,
+		desc => $desc,
+		speech => 'Done.',
+		surfaces => [qw(guide associate voice)],
+		risk => 'low',
+	);
+
+	# A name is taken when agent_tool_list already carries it or the validator
+	# refuses the candidate for name_taken. Try name_2 .. name_9 after the base.
+	my $taken = sub {
+		my ($candidate) = @_;
+		my $probe = &agent_tool_gesture_validate({ %base_spec, name => $candidate });
+		return 1 if ($probe->{'error'} // '') eq 'name_taken';
+		foreach my $row ( @{ &agent_tool_list({ kind => 'gesture', limit => 200 }) } ) {
+			return 1 if ($row->{'name'} // '') eq $candidate;
+		}
+		return 0;
+	};
+	my $name = $base;
+	if ($taken->($base)) {
+		$name = undef;
+		for my $n (2 .. 9) {
+			my $suffix = '_' . $n;
+			my $stem = length($base) + length($suffix) > 40
+				? substr($base, 0, 40 - length($suffix)) : $base;
+			$stem =~ s/_+$//g;
+			$stem = 'g' unless length $stem;
+			my $candidate = $stem . $suffix;
+			if (!$taken->($candidate)) {
+				$name = $candidate;
+				last;
+			}
+		}
+	}
+	return { ok => 0, error => 'name_taken' } unless defined $name;
+
+	my %spec = (%base_spec, name => $name);
+	my $valid = &agent_tool_gesture_validate(\%spec);
+	return { ok => 0, error => $valid->{'error'} } unless $valid->{'ok'};
+	my $clean_spec = $valid->{'spec'};
+
+	# The same action in the same app, already proposed/approved/merged, is not
+	# proposed again; the person sees the existing gesture's name instead.
+	my $clean_app = $clean_spec->{'app'} // '';
+	my $action_hash = &agent_tool_hash($clean_spec->{'action'});
+	foreach my $row ( @{ &agent_tool_list({ kind => 'gesture', limit => 200 }) } ) {
+		my $status = $row->{'status'} // '';
+		next unless $status =~ /^(?:proposed|merged|approved)$/;
+		my $stored = $row->{'spec'};
+		next unless ref $stored eq 'HASH';
+		next unless ($stored->{'app'} // '') eq $clean_app;
+		next unless ref $stored->{'action'} eq 'HASH';
+		next unless &agent_tool_hash($stored->{'action'}) eq $action_hash;
+		return {
+			ok => 0,
+			error => 'already_noted',
+			existing => ($row->{'name'} // ''),
+		};
+	}
+
+	my $created = &agent_tool_create({
+		requested_by => ($req->{'requested_by'} // 'guide'),
+		kind => 'gesture',
+		spec => $clean_spec,
+		name => $name,
+	});
+	return { ok => 0, error => $created->{'error'} } unless $created->{'ok'};
+	return { ok => 1, name => $name, uuid => $created->{'uuid'} };
+}
+
 # help.pl owns the app-action registry and the learned verbs. Load it before a
 # definition asks it a question, the same way the binding validator does.
 sub _agent_tool_ensure_help {

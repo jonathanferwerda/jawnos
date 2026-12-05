@@ -106,6 +106,12 @@ Guide files a **gesture** proposal with `request_tool kind=gesture`: the app, th
 page action, the words, the surfaces and the risk. It does not propose a patch
 for a control that is already on screen.
 
+A thumbs-up does it without the ask: when a turn's action was a page press,
+click, key, select, focus, hover or scroll, the thumbs offers that same control
+as a gesture - the app and the action, `proposed` and waiting for approval. A
+`fill` or `type` action is never captured, because typing a value is not a
+control the Guide should press again.
+
 A gesture needs no build, but it takes the same two presses as a binding: a
 person approves it from `proposed`, then merges it, and merge appends it to the
 synced `__president/agent_gestures` setting. From then on the Guide's prompt

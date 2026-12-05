@@ -229,6 +229,28 @@ sub action_34799 {
 	if (defined $turn && length $turn) {
 		my $ok = &subs::guide_turn_verdict($turn, $good);
 		&subs::guide_turn_prune() if int(rand(25)) == 0;
+		# A thumbs-up on a turn whose page action pressed a control also offers
+		# that control as a gesture the person can approve. The browser sends the
+		# action it ran; a fill/type action is never a gesture and the domain
+		# refuses it, so only the name of a proposed row is handed back.
+		my $action_json = $c->param('action');
+		if ($good && defined $action_json && length $action_json) {
+			utf8::encode($action_json) if utf8::is_utf8($action_json);
+			my $page_action = eval { decode_json($action_json) };
+			if (ref $page_action eq 'HASH') {
+				my $r = eval { &subs::agent_tool_gesture_propose({
+					requested_by => 'guide',
+					app => $c->param('app') // $page_action->{'app'} // '',
+					question => $c->param('question') // '',
+					action => $page_action,
+				}) };
+				$c->render(json => {
+					ok => 1, turn => $turn,
+					(ref $r eq 'HASH' && $r->{'ok'} && defined $r->{'name'} ? (gesture => $r->{'name'}) : ()),
+				});
+				return;
+			}
+		}
 		$c->render(json => { ok => $ok ? 1 : 0, turn => $turn });
 		return;
 	}
