@@ -674,9 +674,68 @@ sub learned_verbs {
 	return \@out;
 }
 
+# The merged definitions a person approved: a compiled jawncode bundle stored in
+# the synced __president/agent_definitions setting. They are not bindings (a
+# binding is one closed primitive); the executor runs a definition's body terms
+# in order, so it is listed only where the caller can run one (the local Guide
+# and the voice), never on the remote channel's smaller list.
+sub definition_verb_names {
+	my $rows = eval { &subs::agent_tool_active_definitions() } || [];
+	$rows = [] unless ref $rows eq 'ARRAY';
+	return [ grep {
+		ref $_ eq 'HASH' && ($_->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/
+	} @{$rows} ];
+}
+
+# A definition's prompt facts: the arguments the model may pass (its declared
+# slots) and one line of words/desc. A capability's slots are the call's own
+# arguments. A program binds its required slots at compile time, so only a slot
+# a step left unbound is offered to the model.
+sub definition_prompt_facts {
+	my ($d) = @_;
+	return ([], '') unless ref $d eq 'HASH';
+	my $compiled = $d->{'compiled'};
+	return ([], '') unless ref $compiled eq 'HASH';
+	my (@args, $desc, $words);
+	if (($compiled->{'kind'} // '') eq 'program') {
+		my %caps = map { ($_->{'name'} // '') => $_ }
+			grep { ref $_ eq 'HASH' } @{ $compiled->{'capabilities'} || [] };
+		my %unbound;
+		my @bits;
+		foreach my $st (@{ $compiled->{'program'}{'steps'} || [] }) {
+			next unless ref $st eq 'HASH';
+			my $cap = $caps{ $st->{'capability'} // '' };
+			next unless $cap;
+			my $bound = ref $st->{'args'} eq 'HASH' ? $st->{'args'} : {};
+			my $slots = ref $cap->{'slots'} eq 'HASH' ? $cap->{'slots'} : {};
+			foreach my $k (keys %$slots) {
+				$unbound{$k} = 1 unless exists $bound->{$k};
+			}
+			push @bits, $cap->{'desc'} || $cap->{'name'} || '';
+		}
+		@args = sort keys %unbound;
+		$desc = 'run ' . join(', then ', grep { length } @bits);
+	}
+	else {
+		my $cap = $compiled->{'capability'};
+		if (ref $cap eq 'HASH') {
+			@args = sort keys %{ ref $cap->{'slots'} eq 'HASH' ? $cap->{'slots'} : {} };
+			$desc = $cap->{'desc'} // '';
+			$words = join(' ', @{ ref $cap->{'words'} eq 'ARRAY' ? $cap->{'words'} : [] });
+			$desc = $words unless length $desc;
+		}
+	}
+	$desc = '' unless defined $desc && !ref $desc;
+	$desc =~ s/\s+/ /g;
+	$desc =~ s/^\s+|\s+$//g;
+	$desc = 'an ability built for you, ready to run' unless length $desc;
+	return (\@args, $desc);
+}
+
 # The learned verbs as prompt lines, shaped like the built-in ones. An ability
 # the house built and a person approved is listed beside them: it is a binding
-# (a closed primitive, or an app action), exactly the shape a learned verb has.
+# (a closed primitive, or an app action), or a definition whose body runs in
+# order; both are exactly the shape a learned verb has.
 sub learned_tool_lines {
 	my ($with_bindings) = @_;
 	$with_bindings = 1 unless defined $with_bindings;
@@ -697,6 +756,12 @@ sub learned_tool_lines {
 			my $ex = '{"action":"' . $v->{'name'} . '"' . join('', map { ',"' . $_ . '":"..."' } @args) . '}';
 			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
 			$lines .= '  ' . $ex . $gap . ($v->{'desc'} // 'an ability built for you, ready to run') . "\n";
+		}
+		foreach my $d ( @{ &definition_verb_names() } ) {
+			my ($args, $desc) = &definition_prompt_facts($d);
+			my $ex = '{"action":"' . $d->{'name'} . '"' . join('', map { ',"' . $_ . '":"..."' } @{$args}) . '}';
+			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
+			$lines .= '  ' . $ex . $gap . $desc . "\n";
 		}
 	}
 	return $lines;
@@ -934,26 +999,40 @@ sub capability_lines {
 sub live_verb_names {
 	my %names = map { $_->{'name'} => 1 } grep { !$_->{'planned'} } @gb::guide_tools;
 	$names{ $_->{'name'} } = 1 for @{ &learned_verbs() };
+	$names{ $_->{'name'} } = 1 for @{ &definition_verb_names() };
 	return \%names;
 }
 
-# An approved binding is house data the executor can already run. A thread's
-# earlier refusal is not evidence about this turn, so the live abilities are
-# named before the tool list and the model is told not to repeat that story.
+# An approved binding or definition is house data the executor can already run.
+# A thread's earlier refusal is not evidence about this turn, so the live
+# abilities are named before the tool list and the model is told not to repeat
+# that story.
 sub live_ability_lines {
 	my $rows = &binding_verb_names();
-	return '' unless ref $rows eq 'ARRAY' && @{$rows};
-	my @lines = ('LIVE ABILITIES - approved and ready now:');
-	foreach my $v ( @{$rows} ) {
-		my $name = $v->{'name'} // '';
-		next unless length $name;
-		my $words = $v->{'words'} // $v->{'desc'} // '';
-		$words =~ s/\s+/ /g;
-		$words =~ s/^\s+|\s+$//g;
-		push @lines, '  ' . $name . (length $words ? ' - ' . substr($words, 0, 160) : '');
+	my $defs = &definition_verb_names();
+	return '' unless (@{$rows} || @{$defs});
+	my @lines;
+	if (@{$rows}) {
+		push @lines, 'LIVE ABILITIES - approved and ready now:';
+		foreach my $v ( @{$rows} ) {
+			my $name = $v->{'name'} // '';
+			next unless length $name;
+			my $words = $v->{'words'} // $v->{'desc'} // '';
+			$words =~ s/\s+/ /g;
+			$words =~ s/^\s+|\s+$//g;
+			push @lines, '  ' . $name . (length $words ? ' - ' . substr($words, 0, 160) : '');
+		}
+	}
+	if (@{$defs}) {
+		push @lines, 'READY CAPABILITIES - approved definitions; call one by name:';
+		foreach my $d ( @{$defs} ) {
+			my (undef, $desc) = &definition_prompt_facts($d);
+			push @lines, '  ' . $d->{'name'} . (length $desc ? ' - ' . substr($desc, 0, 160) : '');
+		}
 	}
 	push @lines, 'Use one when the newest USER line asks for it. An earlier answer that said you could not, or that the Coding agent was building it, is stale: do not repeat it, and never claim an ability is missing while it is listed here.';
-	push @lines, 'A write binding is proposed first; when the person says yes, call the same action again with "confirmed":1.';
+	push @lines, 'A write binding is proposed first; when the person says yes, call the same action again with "confirmed":1.' if @{$rows};
+	push @lines, 'A definition with a write is proposed once for the whole list; when the person confirms, its steps run in order.' if @{$defs};
 	return join("\n", @lines) . "\n\n";
 }
 

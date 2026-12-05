@@ -714,6 +714,15 @@ sub remote_command_execute($c, $action) {
 		}
 		return &subs::qa_run_now_local($action->{'run'} // '', { dry_run => ($action->{'dry_run'} ? 1 : 0) });
 	}
+	# An approved definition is a named bundle; a peer may ask for one only when
+	# its surfaces include `peer` (the compiler's default does not). The lookup
+	# is eval'd so a tree that loaded this part without the lazy Manager loader
+	# (a narrow test) keeps the old path when the executor is absent.
+	my $definition = eval { &_guide_definition_lookup($a) };
+	if ($definition) {
+		my $r = guide_verb_execute($c, $action, { surface => 'peer' });
+		return ref $r eq 'HASH' ? ($r->{'speech'} || $r->{'error'} || '') : (defined $r ? "$r" : '');
+	}
 	# a runtime (learned) verb runs through the same primitive executor
 	return guide_verb_execute($c, $action) if grep { $_->{'name'} eq ($a // '') } @{ &help::learned_verbs() };
 	if ($a eq 'open_app' && $action->{'app'}) {

@@ -192,11 +192,13 @@ the volume test must be allowed to declare its action there.
 - **Definition**: append `{ name, source, compiled, spec_hash }` to the synced
   `__president/agent_definitions` setting (`device => 'all'`), set
   `status=merged`, `merged_at`, `merged_device`, `merged_version`; no restart.
-  It is deliberately not `agent_bindings`, so the current executor never treats
-  a definition as a closed binding. `agent_tool_active_definitions` reads that
+  It is deliberately not `agent_bindings`, so the executor never treats a
+  definition as a closed binding. `agent_tool_active_definitions` reads that
   setting and, when a machine's pull has not carried it yet, the merged
   `agent_tools` rows; a disabled row is excluded. Merge recompiles the source and
-  refuses on `spec_drift`.
+  refuses on `spec_drift`. The local Guide's prompt and the voice list active
+  definitions by name with their description and declared slots, and
+  `guide_verb_execute` runs one through `_guide_program_execute` (see below).
 - **Patch**: on the machine the person names. `POST /manager/agent_tools/build`
   and `/merge` relay to that peer's `/manager/agent_tools/relay` over the signed
   rail when it is not this machine. The peer proves the caller (`peer_verify`
@@ -209,6 +211,42 @@ the volume test must be allowed to declare its action there.
   `scripts/verify_change.pl`, restores every file on failure, bumps, commits
   only what it wrote, and pushes. Mark the tool merged only when it returns ok.
 - Refuse if `spec_hash` or `base_commit` no longer matches what was reviewed.
+
+### Definition execution
+
+A merged definition is a named bundle, not a closed binding. The local Guide's
+prompt and the voice list `agent_tool_active_definitions` by name with their
+words/desc/slots (`help::definition_verb_names`, `help::definition_prompt_facts`,
+`help::learned_tool_lines`, `help::live_ability_lines`).
+
+`guide_verb_execute` resolves the name (`_guide_definition_lookup`) and runs it
+(`_guide_definition_execute`):
+
+- **Surfaces**: the current surface (`guide` on screen, `voice` on the wrist,
+  `associate`, or `peer` over the rail) must be in the compiled capability's
+  `surfaces`; the compiler already requires `guide`, and adds neither `voice` nor
+  `peer` unless the source declares them.
+- **Drift**: the stored source is recompiled with
+  `agent_tool_definition_validate`; a source that no longer compiles, or a hash
+  that differs from the approved `compiled`/`spec_hash`, is refused.
+- **Slots**: the model's args fill the definition's declared slots. A missing
+  required slot or an unknown argument is refused; every `{slot => name}` in an
+  `app`/`tool`/`play_music` parameter is replaced with the value.
+- **Terms**: each compiled body term becomes one action object
+  (`say`→`say`, `find`→`find`, `open_app`→`open_app`,
+  `play_music`→`play_music`, `app`→`app`, `tool`→the named live tool) and
+  `set_setting`/`toggle`/`stage`/`run_command` reuse the learned-verb primitive
+  handler. A program definition maps each `call` step the same way.
+- **Order and confirmation**: the action objects run through
+  `_guide_program_execute`, so the steps keep their order and per-step voice/app
+  gates, a write list is held once as a whole `program`, and execution stops at
+  the first failing step. The held payload carries a `definition` flag so a
+  confirmed resume (`app_action_pending_confirm`, or the voice's pending path)
+  runs the primitive steps.
+- **Fingerprint**: `compute` and `run-command` are refused until
+  `subs::private_reachable_now()` and `subs::private_revealed($device)` are both
+  true. `compute` has no executor and is refused even then. A `run-command` term
+  names only its command, so the executor labels the run as the Guide's own.
 
 ### Build
 
@@ -359,15 +397,10 @@ worked example of a Guide/controller write over shared app data.
   retry message.
 - A build requires the Coding model and the day's purse on the chosen machine.
 - The panel shows file names and test output, not a rendered diff, in v1.
-- A merged definition is classified, validated, stored and listed, but **not
-  executed yet**. `guide_verb_execute` and `_guide_program_execute` do not read
-  `__president/agent_definitions` and have no mapping from a compiled body or
-  program to action objects. Running one needs: a prompt listing from
-  `agent_tool_active_definitions`; mapping a single primitive to its action
-  object (`say`/`find`/`open_app`/`play_music`/`app`/`tool`) and a multi-term
-  body or program to `{ action => 'program', steps => [...] }`; slot binding from
-  the model's args; and the same device/fingerprint gate. Until then a merged
-  definition is data, and the panel shows the source for review.
+- A merged definition is listed and executed by name (see **Definition
+  execution**). `compute` is refused (no executor), `run-command` needs the
+  fingerprint unlock, and a definition is not offered over the peer rail unless
+  its source declares `:peer`.
 
 ## Tests
 
@@ -385,6 +418,12 @@ worked example of a Guide/controller write over shared app data.
 - `t/632-agent-tools-definition.t` - the definition kind: compile success and
   refusals, source storage and hash, approve/merge into its own setting, disable,
   and `request_tool` choosing binding vs definition vs patch.
+- `t/633-agent-tools-definition-execute.t` - a merged definition is listed with
+  its slots, runs its terms in order by name, binds slots, refuses a missing or
+  unknown arg, applies the surface and voice gates, holds a write list once,
+  needs the fingerprint for compute/run-command (and refuses compute), refuses a
+  drifted or broken source, and `request_tool` with a source creates a
+  definition rather than a binding.
 - `t/58`, `t/91`, `t/11`, `t/99` must stay green.
 
 Run only your own test while iterating, then the scoped picker:

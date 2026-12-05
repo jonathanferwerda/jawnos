@@ -290,18 +290,23 @@ that decides `binding` vs `patch`:
 1. The Guide proposes a `define-capability` form (or a `program`).
 2. The compiler expands it. If every term is an allowed primitive for the
    declared surface, the compiled record is a **definition-class** proposal (a
-   single declared action is the special `binding` case): a person approves it,
-   no Coding agent, no repo.
+   declared app action with no source is the special `binding` case): a person
+   approves it, no Coding agent, no repo.
 3. If it needs a primitive the executor does not have, it is a **patch-class**
    proposal: today's `request_tool` path.
 
 `spec_hash` / `base_commit` pinning slots onto `capability_lang_hash`.
 
 The `definition` kind now carries steps 1-2: `request_tool` builds a candidate
-source, `agent_tool_definition_validate` compiles and checks it, and a person
-approves and merges it into `__president/agent_definitions`. A merged definition
-is not executed yet: `guide_verb_execute` has no mapping from a compiled bundle
-to its action objects, and that executor is the remaining follow-up.
+source (or takes the Guide's own `source` argument), `agent_tool_definition_validate`
+compiles and checks it, and a person approves and merges it into
+`__president/agent_definitions`. A merged definition is listed to the Guide and
+the voice, and its executor is landed: `guide_verb_execute` recompiles the
+source, refuses drift, binds the model's args to the definition's slots, maps the
+compiled terms to action objects, and runs them through `_guide_program_execute`
+(ordered steps, per-step gates, one whole-list confirmation, first-failure stop).
+`compute` has no executor and is refused; `compute` and `run-command` need the
+fingerprint unlock; a definition is offered only on the surfaces it declares.
 
 ## Staged path
 
@@ -316,7 +321,8 @@ to its action objects, and that executor is the remaining follow-up.
 | Generate one registry (`@gb::app_actions`) from jawncode, keeping `t/587`/`t/628` as the pin | **landed**: generator + fixture pin (`scripts/jawncode_emit_registry.pl`, `t/fixtures/jawncode-app-actions.json`, `t/630`) |
 | Runtime reads the registry from jawncode (the flip), keeping the emitted forms identical | **landed**: generated module + loader (`perl/gb/app_actions_generated.pl`, `perl/gb/14_app_actions_registry.pl`), equivalence and count pinned by `t/631`; the hand-written rows remain the fallback and the emitter's source |
 | Closed term VM for conditions and schedules (automation and control-surface bindings) | planned |
-| `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | planned |
+| `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | **partly landed**: `request_tool` takes a jawncode `source` and the compiler chooses `definition` vs `patch` (`t/633`); macro instantiation is still planned |
+| A merged definition executes by name: slots bind, terms map to actions, gates/confirmation/stop are the program's, fingerprint gates compute/run-command | **landed** (`t/633`) |
 
 ## Tests
 
@@ -342,5 +348,10 @@ to its action objects, and that executor is the remaining follow-up.
   generated module, carries the hand-written speech coderefs, and is identical
   to the fallback in count (158), order and every field; `--module-check` passes
   on the checked-in module and refuses a mutated copy.
+- `t/633-agent-tools-definition-execute.t` — a merged definition is listed with
+  its slots, runs by name in order, binds slots, refuses a missing/unknown arg,
+  applies the surface and voice gates, holds a write list once, needs the
+  fingerprint for compute/run-command (and refuses compute), refuses drift, and
+  `request_tool` with a source creates a definition.
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.

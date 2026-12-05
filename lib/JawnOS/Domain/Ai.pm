@@ -1749,6 +1749,7 @@ sub _voice_brain_turn {
 					}, {
 						voice => 1, resume => 1, voice_controls => $controls,
 						chip_id => ($meta->{'chip_id'} // ''),
+						($pending->{'definition'} ? (definition => 1) : ()),
 					}) };
 					my $speech = ref $r eq 'HASH'
 						? ($r->{'speech'} || $r->{'error'} || '')

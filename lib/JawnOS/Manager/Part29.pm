@@ -593,6 +593,7 @@ sub _guide_program_execute($c, $action, $opts) {
 		$question =~ s/\s+/ /g;
 		my $staged = &app_action_pending_store($opts, {
 			kind => 'program', action => 'program', steps => $steps,
+			($opts->{'definition'} ? (definition => 1) : ()),
 		});
 		my $tail = $opts->{'voice'} ? ' Say yes to confirm.' : '';
 		return { ok => 0, confirm => 1, staged => $staged, speech => $question . $tail };
@@ -646,11 +647,26 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 	# controls). The prompt already omits disallowed verbs; this is the hard
 	# boundary, so a model that invents one still cannot run it. `app` has its
 	# own per-action gate below; an unknown name is a learned verb or an approved
-	# binding, and voice_verb_group treats it as a system action.
+	# binding, and voice_verb_group treats it as a system action. A definition's
+	# name carries no group of its own, so its own steps are gated below by the
+	# program executor; resolve one before refusing the name.
 	if ($opts->{'voice'} && ref $opts->{'voice_controls'} eq 'HASH') {
 		my $group = &subs::voice_verb_group($name);
-		if ($group ne 'always' && !&subs::voice_verb_allowed($opts->{'voice_controls'}, $name)) {
+		if ($group ne 'always' && !&subs::voice_verb_allowed($opts->{'voice_controls'}, $name)
+			&& !&_guide_definition_lookup($name)) {
 			return 'That control is turned off for this device\'s voice.';
+		}
+	}
+	# A definition's body terms become ordinary action objects. These names are
+	# those steps; they are accepted only inside a definition (the program
+	# executor sets opts->{definition}), never as a top-level model action, so a
+	# model cannot reach run_command or a setting write by naming the primitive.
+	if ($opts->{'definition'}) {
+		my %step_prim = map { $_ => 1 } qw(say find open_app play_music set_setting toggle stage run_command);
+		if ($step_prim{$name}) {
+			my %p = %$action;
+			delete $p{'action'};
+			return &_guide_primitive_execute($c, $name, \%p, $action, $opts);
 		}
 	}
 	# A program is one request carrying several actions. Each step goes back
@@ -884,6 +900,9 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		$do = '' if ref $do;
 		my $kind_given = $action->{'kind'} // $params->{'kind'} // '';
 		$kind_given = '' if ref $kind_given;
+		my $source_given = $action->{'source'} // $action->{'definition'}
+			// $params->{'source'} // $params->{'definition'} // '';
+		$source_given = '' if ref $source_given;
 		my $declared = (length $app && length $do)
 			? eval { &help::app_action_find($app, $do) }
 			: undef;
@@ -903,6 +922,20 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		if ($kind_given eq 'patch') {
 			$kind = 'patch';
 		}
+		elsif (length $source_given) {
+			# The Guide authored a jawncode source: compile it and let the
+			# compiler decide definition vs patch. A supplied source is never
+			# reclassified as a binding, even when its words name a declared action.
+			my $valid = eval { &subs::agent_tool_definition_validate($source_given) };
+			if (ref $valid eq 'HASH' && $valid->{'ok'}) {
+				$kind = 'definition';
+				$definition = $valid;
+				$name_for_row = $valid->{'name'} if length($valid->{'name'} // '');
+			}
+			else {
+				$kind = 'patch';
+			}
+		}
 		elsif ($kind_given eq 'binding') {
 			$kind = 'binding';
 		}
@@ -910,13 +943,11 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			$kind = 'binding';
 		}
 		else {
-			# No declared app action: ask the compiler whether the request can be
-			# expressed as one closed capability. A definition is data until a person
-			# approves and merges it; nothing here runs it.
+			# No declared app action and no source: ask the compiler whether the
+			# request can be synthesized as one closed capability. A definition is
+			# data until a person approves and merges it; nothing here runs it.
 			my $source = eval {
 				&subs::agent_tool_definition_source({
-					source => $action->{'source'} // $params->{'source'},
-					definition => $action->{'definition'} // $params->{'definition'},
 					name => $name_for_row,
 					words => $action->{'words'},
 					desc => $action->{'desc'} // $action->{'effect'},
@@ -952,7 +983,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			# params (app/do) and its model-fillable args; an undeclared name is
 			# refused by agent_tool_binding_validate rather than dropped here.
 			my %args = map { $_ => $params->{$_} }
-				grep { $_ ne 'app' && $_ ne 'do' && $_ ne 'kind' } keys %{$params};
+				grep { $_ ne 'app' && $_ ne 'do' && $_ ne 'kind' && $_ ne 'source' && $_ ne 'definition' } keys %{$params};
 			my %spec = (
 				name => $name_for_row,
 				primitive => 'app',
@@ -986,6 +1017,25 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		$active = [] unless ref $active eq 'ARRAY';
 		($verb) = grep { ($_->{'name'} // '') eq $name } @{$active};
 		$is_binding = 1 if $verb;
+	}
+	unless ($verb) {
+		# A definition's `tool` term may name a built-in guide tool the program
+		# executor has no primitive for (measure, where_when, translate, ...).
+		# Run it through the server executor the voice uses; only a definition
+		# step reaches this, never a top-level model action.
+		if ($opts->{'definition'}) {
+			my $builtin = grep { ($_->{'name'} // '') eq $name }
+				grep { !$_->{'planned'} } @gb::guide_tools;
+			if ($builtin) {
+				my $obs = eval { &remote_command_execute($c, $action) };
+				return defined $obs ? $obs : 'That action did not run.';
+			}
+		}
+		# A merged definition is a compiled bundle, not a closed binding. Its body
+		# becomes a program and reuses the program executor's gates and whole-list
+		# confirmation. The bundle is recompiled and its hash compared first.
+		my $definition = &_guide_definition_lookup($name);
+		return &_guide_definition_execute($c, $definition, $action, $opts) if $definition;
 	}
 	return 'no such command: ' . $name unless $verb;
 	# The binding vocabulary is closed: a learned verb may still name the admin
@@ -1039,60 +1089,72 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 				speech => $question . '. Say yes to confirm.' };
 		}
 	}
+	return &_guide_primitive_execute($c, $prim, \%p, $action, $opts);
+}
+
+# Run one closed primitive. A learned verb and an approved definition both map
+# their body onto this same table; nothing else may reach it. The caller has
+# already resolved placeholders, applied the model's arguments and held any
+# confirmation, so this only performs the primitive and answers in words (or a
+# confirm/staged hash for an app write, which the caller turns into a proposal).
+sub _guide_primitive_execute($c, $prim, $p, $action, $opts) {
+	$p = {} unless ref $p eq 'HASH';
+	$action = {} unless ref $action eq 'HASH';
+	$opts = {} unless ref $opts eq 'HASH';
 	if ($prim eq 'say') {
-		return $p{'text'} // $action->{'text'} // 'done';
+		return $p->{'text'} // $action->{'text'} // 'done';
 	}
 	if ($prim eq 'open_app') {
-		my $app = $p{'app'} // '';
+		my $app = $p->{'app'} // '';
 		return 'no app named' unless length $app;
 		my $js = &Websocket::console_command('appWindowOpener', $app);
 		&Websocket::send('server', { console => $js });
 		return 'opened the ' . $app . ' window';
 	}
 	if ($prim eq 'set_setting') {
-		my ($app, $setting, $value) = ($p{'app'}, $p{'setting'}, $p{'value'});
+		my ($app, $setting, $value) = ($p->{'app'}, $p->{'setting'}, $p->{'value'});
 		return 'no setting named' unless $app && $setting;
 		&subs::setting_setter({ app => $app, setting => $setting, value => $value });
 		return 'set ' . $app . ' ' . $setting . ' to ' . (defined $value && length $value ? $value : '(blank)');
 	}
 	if ($prim eq 'run_command') {
-		my $app = $p{'app'} // '';
-		my $command = $p{'command'};
+		my $app = $p->{'app'} // '';
+		my $command = $p->{'command'};
 		$command = &subs::setting_grabber({ app => $app, setting => 'command' }) if !defined $command || !length $command;
 		return 'no command configured' unless $app && defined $command && length $command;
 		&subs::run_command($app, $command, &subs::rightNow());
 		return 'ran the ' . $app . ' command';
 	}
 	if ($prim eq 'toggle') {
-		my $app = $p{'app'} // '';
+		my $app = $p->{'app'} // '';
 		return 'no app named' unless length $app;
-		my $on = (($p{'state'} // 'on') !~ /^(?:off|stop|no|0)$/i);
+		my $on = (($p->{'state'} // 'on') !~ /^(?:off|stop|no|0)$/i);
 		&Manager::appointment_writer($c, { app => &subs::unformat_name($app), type => ($on ? 'start' : 'stop'), timestamp => &subs::rightNow(), server_time => &subs::rightNow() });
 		return ($on ? 'started ' : 'stopped ') . $app;
 	}
 	if ($prim eq 'stage') {
-		my $app = &subs::unformat_name($p{'app'} || '');
+		my $app = &subs::unformat_name($p->{'app'} || '');
 		return 'no app named' unless length $app;
 		my $uuid = &subs::random_string_creator(40);
-		my $type = $p{'type'} || 'stop';
+		my $type = $p->{'type'} || 'stop';
 		$type = 'stop' if $type eq 'usual';
-		my $duration = &guide_duration_ms($p{'duration'}, $type);
+		my $duration = &guide_duration_ms($p->{'duration'}, $type);
 		&subs::db_insert('staged_appointments', {
 			uuid => $uuid, staged_time => &subs::rightNow(), source => 'guide',
-			app => $app, type => $type, timestamp => &guide_when_ms($p{'when'}),
-			title => ($p{'title'} || ''), notes => ($p{'notes'} || ''), data => '',
+			app => $app, type => $type, timestamp => &guide_when_ms($p->{'when'}),
+			title => ($p->{'title'} || ''), notes => ($p->{'notes'} || ''), data => '',
 			duration => (defined $duration ? $duration : ''),
 			device => &subs::device_setter(), status => 'pending'
 		});
-		return 'staged a "' . ($p{'title'} || $app) . '" appointment (not saved yet)';
+		return 'staged a "' . ($p->{'title'} || $app) . '" appointment (not saved yet)';
 	}
 	if ($prim eq 'find') {
-		my $q = $p{'query'} // '';
+		my $q = $p->{'query'} // '';
 		return 'no search given' unless length $q;
 		return &help_search_summary(&help_search($q, &media_unlock_device($c)));
 	}
 	if ($prim eq 'play_music') {
-		my $r = help_music_file($c, $p{'query'}, $p{'shuffle'}, $p{'add'});
+		my $r = help_music_file($c, $p->{'query'}, $p->{'shuffle'}, $p->{'add'});
 		return 'found nothing to play' unless $r->{'found'};
 		my $list = ($r->{'files'} && scalar @{$r->{'files'}}) ? $r->{'files'} : [ $r->{'file'} ];
 		# A named track starts inside the queue the player already has when it
@@ -1112,7 +1174,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 	# declared route, reached through the same closed registry and confirmation
 	# gate as the built-in app tool - a binding cannot invent a route or a do.
 	if ($prim eq 'app') {
-		my %ap = %p;
+		my %ap = %$p;
 		my $app = delete $ap{'app'} // '';
 		my $do  = delete $ap{'do'} // '';
 		return 'no app action named' unless length $app && length $do;
@@ -1128,6 +1190,259 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		return $r->{'speech'} || 'That action did not run.';
 	}
 	return 'unknown primitive: ' . $prim;
+}
+
+# The active definition with this name, or undef. A definition is merged data in
+# __president/agent_definitions; the executor recompiles its source before it
+# runs, so this is only the lookup.
+sub _guide_definition_lookup($name) {
+	return undef unless defined $name && $name =~ /^[a-z][a-z0-9_]{1,40}$/;
+	my $active = eval { &subs::agent_tool_active_definitions() };
+	$active = [] unless ref $active eq 'ARRAY';
+	foreach my $d (@$active) {
+		next unless ref $d eq 'HASH';
+		return $d if ($d->{'name'} // '') eq $name;
+	}
+	return undef;
+}
+
+# Run one approved definition. Its source is recompiled and its hash compared
+# with the approved bundle before anything runs; its body terms (or program
+# steps) become ordinary action objects in order and go through
+# _guide_program_execute, so the per-step device gates, the one whole-list
+# confirmation and the first-failure stop are exactly a program's. A
+# {slot=>name} reference is filled from the model's argument of that name; a
+# missing required slot or an unknown argument is refused. compute has no
+# executor and is always refused; compute and run-command need the fingerprint
+# unlock first.
+sub _guide_definition_execute($c, $definition, $action, $opts) {
+	$opts = {} unless ref $opts eq 'HASH';
+	$action = {} unless ref $action eq 'HASH';
+	my $source = $definition->{'source'} // '';
+	my $compiled = $definition->{'compiled'};
+	return { ok => 0, error => 'That ability has no stored source.' }
+		unless ref $compiled eq 'HASH' && defined $source && length $source;
+	my $kind = $compiled->{'kind'} // '';
+	return { ok => 0, error => 'That ability is not a single record.' }
+		unless $kind eq 'program' || $kind eq 'capability';
+	my @caps = $kind eq 'program'
+		? grep { ref $_ eq 'HASH' } @{ $compiled->{'capabilities'} || [] }
+		: grep { ref $_ eq 'HASH' } ($compiled->{'capability'});
+	return { ok => 0, error => 'That ability has no body.' } unless @caps;
+	# The surface is the caller's: a voice turn is the wrist, a screen turn is
+	# the Guide, and a caller may name another. The compiler already required
+	# `guide`; a definition is not offered here unless it carries this one too.
+	my $surface = defined $opts->{'surface'} && length $opts->{'surface'}
+		? $opts->{'surface'}
+		: ($opts->{'voice'} ? 'voice' : 'guide');
+	foreach my $cap (@caps) {
+		my $surfaces = ref $cap->{'surfaces'} eq 'ARRAY' ? $cap->{'surfaces'} : [];
+		return { ok => 0, error => 'That ability is not available here.' }
+			unless grep { $_ eq $surface } @$surfaces;
+	}
+	# A compute or run-command term is the fingerprint path. The unlock is the
+	# same one the hidden apps use: a live grant on this screen, in a private
+	# place with no lockdown. compute is refused even then - it has no executor.
+	my ($has_compute, $has_run) = (0, 0);
+	foreach my $cap (@caps) {
+		foreach my $p (@{ $cap->{'body'} || [] }) {
+			next unless ref $p eq 'HASH';
+			$has_compute = 1 if ($p->{'prim'} // '') eq 'compute';
+			$has_run = 1 if ($p->{'prim'} // '') eq 'run_command';
+		}
+	}
+	if ($has_compute || $has_run) {
+		my $device = eval { &media_unlock_device($c) } || $subs::request_device_uuid || '';
+		my $unlocked = eval { &subs::private_reachable_now() } ? 1 : 0;
+		$unlocked = 0 unless eval { &subs::private_revealed($device) };
+		return { ok => 0, error => 'That ability needs the fingerprint unlock.' } unless $unlocked;
+	}
+	return { ok => 0, error => 'That ability uses compute, which has no executor.' } if $has_compute;
+	# Recompile the source. A source that no longer compiles, or a bundle whose
+	# hash has moved since the person approved it, is refused rather than run.
+	my $stored_fp = $kind eq 'program'
+		? ($compiled->{'program'}{'fingerprint'} ? 1 : 0)
+		: ($compiled->{'capability'}{'fingerprint'} ? 1 : 0);
+	my $re = eval {
+		&subs::agent_tool_definition_validate($source,
+			fingerprint => ($stored_fp || $has_compute || $has_run) ? 1 : 0)
+	};
+	return { ok => 0, error => 'That ability no longer compiles; it is not run.' }
+		unless ref $re eq 'HASH' && $re->{'ok'};
+	my $stored_hash = &subs::capability_lang_hash($compiled);
+	return { ok => 0, error => 'That ability has changed since it was approved; it is not run.' }
+		if $re->{'hash'} ne $stored_hash;
+	return { ok => 0, error => 'That ability has changed since it was approved; it is not run.' }
+		if defined $definition->{'spec_hash'} && length $definition->{'spec_hash'}
+			&& $definition->{'spec_hash'} ne $stored_hash;
+	# The model's arguments are the definition's slots. `action` is the verb;
+	# the few fields the Guide's resolver may add are not arguments.
+	my %given;
+	foreach my $k (keys %$action) {
+		next if $k =~ /^(?:action|confirmed)$/;
+		my $v = $action->{$k};
+		next if ref $v;
+		$given{$k} = defined $v ? "$v" : '';
+	}
+	# A {slot=>name} reference becomes the argument's value. A reference to a
+	# slot the definition did not declare is a broken record, not a guess.
+	my $subst;
+	$subst = sub {
+		my ($v, $vals, $err) = @_;
+		if (ref $v eq 'HASH') {
+			if (exists $v->{'slot'}) {
+				my $slot = $v->{'slot'};
+				unless (exists $vals->{$slot}) {
+					$$err = 'I need the "' . $slot . '" argument.';
+					return undef;
+				}
+				return $vals->{$slot};
+			}
+			my %out;
+			foreach my $k (keys %$v) {
+				my $xv = $subst->($v->{$k}, $vals, $err);
+				return undef if length $$err;
+				$out{$k} = $xv;
+			}
+			return \%out;
+		}
+		if (ref $v eq 'ARRAY') {
+			my @out;
+			foreach my $e (@$v) {
+				my $xv = $subst->($e, $vals, $err);
+				return undef if length $$err;
+				push @out, $xv;
+			}
+			return \@out;
+		}
+		return $v;
+	};
+	# One compiled body term becomes one action object. The names are the
+	# executor's own: a definition never reaches a primitive the program
+	# executor would not accept.
+	my $steps_for = sub {
+		my ($cap, $vals, $err) = @_;
+		my @out;
+		foreach my $p (@{ $cap->{'body'} || [] }) {
+			next unless ref $p eq 'HASH';
+			my $prim = $p->{'prim'} // '';
+			if ($prim eq 'say') {
+				push @out, { action => 'say', text => $p->{'text'} // '' };
+			}
+			elsif ($prim eq 'find') {
+				push @out, { action => 'find', query => $p->{'query'} // '' };
+			}
+			elsif ($prim eq 'open_app') {
+				push @out, { action => 'open_app', app => $p->{'app'} // '' };
+			}
+			elsif ($prim eq 'play_music') {
+				my %a = (action => 'play_music');
+				foreach my $k (qw(query shuffle add)) {
+					next unless exists $p->{$k};
+					my $xv = $subst->($p->{$k}, $vals, $err);
+					return () if length $$err;
+					$a{$k} = $xv;
+				}
+				push @out, \%a;
+			}
+			elsif ($prim eq 'app') {
+				my $params = $subst->(ref $p->{'params'} eq 'HASH' ? $p->{'params'} : {}, $vals, $err);
+				return () if length $$err;
+				push @out, { action => 'app', app => $p->{'app'} // '', do => $p->{'do'} // '',
+					params => $params };
+			}
+			elsif ($prim eq 'tool') {
+				my $params = $subst->(ref $p->{'params'} eq 'HASH' ? $p->{'params'} : {}, $vals, $err);
+				return () if length $$err;
+				# The action is the term's own tool name. A parameter that happens
+				# to be called `action` must not replace it (and select a primitive).
+				my %a = %{ $params || {} };
+				delete $a{'action'};
+				$a{'action'} = $p->{'tool'} // '';
+				push @out, \%a;
+			}
+			elsif ($prim eq 'set_setting') {
+				push @out, { action => 'set_setting', app => $p->{'app'} // '',
+					setting => $p->{'setting'} // '', value => $p->{'value'} // '' };
+			}
+			elsif ($prim eq 'toggle') {
+				push @out, { action => 'toggle', app => $p->{'app'} // '',
+					state => $p->{'value'} // 'on' };
+			}
+			elsif ($prim eq 'stage') {
+				push @out, { action => 'stage', app => $p->{'app'} // '',
+					when => $p->{'when'} // '', title => $p->{'text'} // '' };
+			}
+			elsif ($prim eq 'run_command') {
+				# The jawncode term names only the command; the executor's
+				# primitive also records the app it ran for, so a definition
+				# labels it as the Guide's own command.
+				push @out, { action => 'run_command', app => 'guide',
+					command => $p->{'command'} // '' };
+			}
+			elsif ($prim eq 'compute') {
+				$$err = 'That ability uses compute, which has no executor.';
+				return ();
+			}
+			else {
+				$$err = 'That ability names an unknown primitive.';
+				return ();
+			}
+		}
+		return @out;
+	};
+	my @steps;
+	my $err = '';
+	if ($kind eq 'capability') {
+		my $cap = $compiled->{'capability'};
+		my $slots = ref $cap->{'slots'} eq 'HASH' ? $cap->{'slots'} : {};
+		foreach my $k (keys %given) {
+			return { ok => 0, error => 'I do not know the "' . $k . '" argument.' }
+				unless exists $slots->{$k};
+		}
+		my %vals;
+		foreach my $k (keys %$slots) {
+			my $spec = ref $slots->{$k} eq 'HASH' ? $slots->{$k} : {};
+			if (exists $given{$k} && length $given{$k}) { $vals{$k} = $given{$k}; }
+			elsif ($spec->{'required'}) { return { ok => 0, error => 'I need the "' . $k . '" argument.' }; }
+			else { $vals{$k} = ''; }
+		}
+		@steps = $steps_for->($cap, \%vals, \$err);
+		return { ok => 0, error => $err } if length $err;
+	}
+	elsif ($kind eq 'program') {
+		my %caps_by = map { ($_->{'name'} // '') => $_ } @caps;
+		my %all_slots;
+		foreach my $cap (@caps) {
+			$all_slots{$_} = 1 for keys %{ ref $cap->{'slots'} eq 'HASH' ? $cap->{'slots'} : {} };
+		}
+		foreach my $k (keys %given) {
+			return { ok => 0, error => 'I do not know the "' . $k . '" argument.' }
+				unless $all_slots{$k};
+		}
+		foreach my $st (@{ $compiled->{'program'}{'steps'} || [] }) {
+			next unless ref $st eq 'HASH';
+			my $cap = $caps_by{ $st->{'capability'} // '' };
+			return { ok => 0, error => 'That ability names a missing step.' } unless $cap;
+			my $slots = ref $cap->{'slots'} eq 'HASH' ? $cap->{'slots'} : {};
+			my %vals = %{ ref $st->{'args'} eq 'HASH' ? $st->{'args'} : {} };
+			foreach my $k (keys %$slots) {
+				next if exists $vals{$k};
+				if (exists $given{$k}) { $vals{$k} = $given{$k}; }
+				elsif ($slots->{$k}{'required'}) { return { ok => 0, error => 'I need the "' . $k . '" argument.' }; }
+				else { $vals{$k} = ''; }
+			}
+			push @steps, $steps_for->($cap, \%vals, \$err);
+			return { ok => 0, error => $err } if length $err;
+		}
+	}
+	return { ok => 0, error => 'That ability has no steps.' } unless @steps;
+	# The definition's steps are one program: its order, per-step gates, single
+	# whole-list confirmation and first-failure stop are the program's own. The
+	# `hold` makes an on-screen write propose the list once too. The flag rides
+	# in the held payload so a later confirm can resume the primitive steps.
+	return &_guide_program_execute($c, { action => 'program', steps => \@steps },
+		{ %$opts, definition => 1, hold => 1 });
 }
 
 # ---- a spoken write held for the next answer -------------------------------
@@ -1330,7 +1645,7 @@ sub app_action_pending_confirm($c, $id) {
 	if (($payload->{'kind'} // '') eq 'program') {
 		my $r = &guide_verb_execute($c, {
 			action => 'program', steps => $payload->{'steps'},
-		}, { resume => 1 });
+		}, { resume => 1, ($payload->{'definition'} ? (definition => 1) : ()) });
 		unless (ref $r eq 'HASH' && $r->{'ok'}) {
 			my $err = ref $r eq 'HASH'
 				? ($r->{'error'} // 'That did not work.')
