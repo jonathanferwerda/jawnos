@@ -1394,6 +1394,7 @@ our %VOICE_ACTION_GROUP = (
 
 our %VOICE_VERB_GROUP = (
 	say => 'always', ask => 'always', done => 'always', help => 'always', app => 'always',
+	program => 'always',
 	find => 'records', lookup => 'records', weather => 'records', history => 'records',
 	person => 'records', place => 'records', note => 'records', task => 'records',
 	measure => 'records', agenda => 'records', recall => 'records', travel => 'records',
@@ -1741,6 +1742,34 @@ sub _voice_brain_turn {
 				}
 				$log->info('voice: brain dropped the held learned verb (not an answer)');
 			}
+			elsif (($pending->{'kind'} // '') eq 'program') {
+				if ($answer eq 'yes') {
+					my $r = eval { &Manager::guide_verb_execute(&subs::controller_builder(), {
+						action => 'program', steps => $pending->{'steps'},
+					}, {
+						voice => 1, resume => 1, voice_controls => $controls,
+						chip_id => ($meta->{'chip_id'} // ''),
+					}) };
+					my $speech = ref $r eq 'HASH'
+						? ($r->{'speech'} || $r->{'error'} || '')
+						: (defined $r && !ref $r ? $r : '');
+					if (length $speech) {
+						$reply->($speech);
+						$log->info('voice: brain resumed the held program "' . $speech . '"');
+						my $ok = !(ref $r eq 'HASH' && !$r->{'ok'});
+						return { handled => 1, action => 'program', said => $speech,
+							($ok ? (resumed => 1) : (dropped => 1)) };
+					}
+					return undef;
+				}
+				if ($answer eq 'no') {
+					my $speech = 'Okay, I did not do it.';
+					$reply->($speech);
+					$log->info('voice: brain dropped the held program (no)');
+					return { handled => 1, action => 'program', said => $speech, dropped => 1 };
+				}
+				$log->info('voice: brain dropped the held program (not an answer)');
+			}
 			elsif ($answer eq 'yes' && ($pending->{'app'} // '') ne '') {
 				my $r = eval { &Manager::app_action_execute(&subs::controller_builder(), {
 					action => 'app', app => $pending->{'app'}, do => $pending->{'do'},
@@ -1954,7 +1983,7 @@ sub _voice_brain_turn {
 		grep { ref $_ eq 'HASH' && ($_->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/ } @{$bindings};
 	my $verbs = ($scope && $scope->{'ok'} && ref $scope->{'verbs'} eq 'HASH')
 		? { %{ $scope->{'verbs'} } }
-		: { map { $_ => 1 } qw/say ask done measure where_when create remind generate play_music agenda open_app close_app remote alias unalias show_place open_gallery translate translate_languages lookup help/ };
+		: { map { $_ => 1 } qw/say ask done program measure where_when create remind generate play_music agenda open_app close_app remote alias unalias show_place open_gallery translate translate_languages lookup help/ };
 	$verbs->{$_} = 1 for keys %{$live};
 	$verbs->{$_} = 1 for keys %binding_name;
 	# The device's controls are a ceiling, not just a prompt hint: drop every

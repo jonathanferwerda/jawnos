@@ -582,7 +582,7 @@ sub action_34818 {
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
-			generate undo request_tool
+			generate undo request_tool program
 		);
 		my $verb_kind = $GUIDE_READ_VERB{$verb} ? 'read' : $GUIDE_WRITE_VERB{$verb} ? 'write' : undef;
 		# One row per acting turn. A read is finished once the browser has it; a write
@@ -614,7 +614,15 @@ sub action_34818 {
 			action_result_uuid => undef,
 		});
 		&subs::guide_turn_prune() if int(rand(25)) == 0;
-		if ($action && $action->{'action'} && $allowed->{ $action->{'action'} }) {
+		if ($action && ($action->{'action'} // '') eq 'program') {
+			my $r = &Manager::guide_verb_execute($c, $action, { hold => 1 });
+			my $speech = ref $r eq 'HASH' ? ($r->{'speech'} || $r->{'error'} || '')
+				: (defined $r ? "$r" : '');
+			my $out = { action => { action => 'say', text => $speech }, raw => $text, turn => $turn };
+			$out->{'thinking'} = $reason if length $reason;
+			$c->render(json => $out);
+		}
+		elsif ($action && $action->{'action'} && $allowed->{ $action->{'action'} }) {
 			# translation tools run through the same model the Guide is using this turn
 			$action->{'model'} = $model if ($action->{'action'} // '') =~ /^translate/;
 			my $out = { action => $action, raw => $text, turn => $turn };

@@ -503,6 +503,139 @@ sub _guide_read_route($c, $method, $path, $params) {
 	return undef;
 }
 
+# ---- a program: one request, several actions in order ---------------------
+# The model may answer one utterance with several actions when the person asks
+# for several things in one breath. A program is one action object whose `steps`
+# are ordinary action objects; each step goes back through this executor, so it
+# keeps its own voice/app/visibility gate. A program with any write is held once
+# as a whole (one pending row), because the pending store holds one proposal per
+# speaker; the confirmation covers the list and the steps run in order on resume.
+# A step that fails stops the rest and is named; a nested program is refused.
+my $guide_program_max_steps = 12;
+
+my %guide_program_read_verb = map { $_ => 1 } qw(
+	say ask done find lookup weather history person place note task measure
+	agenda recall travel media money records brief capabilities translate
+	translate_languages play_music open_app close_app open_gallery show_place
+	where_when help
+);
+
+sub _guide_program_step_writes($step) {
+	my $act = ref $step eq 'HASH' ? ($step->{'action'} // '') : '';
+	return 0 if $act eq '' || $act eq 'say' || $act eq 'ask' || $act eq 'done';
+	if ($act eq 'app') {
+		my $entry = eval { &help::app_action_find($step->{'app'} // '', lc($step->{'do'} // '')) };
+		return 0 unless $entry;
+		return (($entry->{'kind'} // 'read') eq 'write') ? 1 : 0;
+	}
+	return 0 if $guide_program_read_verb{$act};
+	return 1;
+}
+
+sub _guide_program_label($step) {
+	my $act = ref $step eq 'HASH' ? ($step->{'action'} // '') : '';
+	return '' unless length $act;
+	if ($act eq 'app') {
+		my $entry = eval { &help::app_action_find($step->{'app'} // '', lc($step->{'do'} // '')) };
+		return $entry->{'desc'} if $entry && length($entry->{'desc'} // '');
+		return ($step->{'app'} // '') . ' ' . ($step->{'do'} // '');
+	}
+	return $step->{'text'} if $act eq 'say' && length($step->{'text'} // '');
+	return 'play ' . ($step->{'query'} // 'the music') if $act eq 'play_music';
+	return $act;
+}
+
+sub _guide_program_say($steps) {
+	my @bits = grep { length } map { &_guide_program_label($_) } @$steps;
+	return @bits ? join('; ', @bits) : 'that';
+}
+
+sub _guide_program_execute($c, $action, $opts) {
+	$opts = {} unless ref $opts eq 'HASH';
+	my $steps = $action->{'steps'};
+	return { ok => 0, error => 'A program needs a list of steps.' }
+		unless ref $steps eq 'ARRAY' && @$steps;
+	return { ok => 0, error => 'A program has too many steps.' }
+		if @$steps > $guide_program_max_steps;
+	my $i = 0;
+	foreach my $s (@$steps) {
+		$i++;
+		return { ok => 0, error => 'Step ' . $i . ' must be an action.' }
+			unless ref $s eq 'HASH' && length($s->{'action'} // '');
+		return { ok => 0, error => 'A program cannot contain another program.' }
+			if ($s->{'action'} // '') eq 'program';
+	}
+	# The device's controls gate each step, not the program as a whole. This is
+	# the same check the executor and the app bridge make; doing it here means a
+	# program is never proposed for a write the device may not use.
+	if (ref $opts->{'voice_controls'} eq 'HASH') {
+		$i = 0;
+		foreach my $s (@$steps) {
+			$i++;
+			my $act = $s->{'action'} // '';
+			my $allowed;
+			if ($act eq 'app') {
+				my $entry = eval { &help::app_action_find($s->{'app'} // '', lc($s->{'do'} // '')) };
+				$allowed = $entry && &subs::voice_action_allowed($opts->{'voice_controls'}, $entry);
+			}
+			else {
+				$allowed = &subs::voice_verb_allowed($opts->{'voice_controls'}, $act);
+			}
+			return { ok => 0, error => 'Step ' . $i . ' is turned off for this device\'s voice.',
+				failed_step => $i } unless $allowed;
+		}
+	}
+	my $writes = grep { &_guide_program_step_writes($_) } @$steps;
+	my $confirm = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });
+	my $auto = (defined $confirm && $confirm eq 'off');
+	if ($writes && ($opts->{'voice'} || $opts->{'hold'}) && !$opts->{'resume'} && !$auto) {
+		my $question = 'I can ' . &_guide_program_say($steps) . '. Confirm that and I will run them in order.';
+		$question =~ s/\s+/ /g;
+		my $staged = &app_action_pending_store($opts, {
+			kind => 'program', action => 'program', steps => $steps,
+		});
+		my $tail = $opts->{'voice'} ? ' Say yes to confirm.' : '';
+		return { ok => 0, confirm => 1, staged => $staged, speech => $question . $tail };
+	}
+	# Run in order. `resume` is set so a write step runs: the one confirmation was
+	# for the whole list. Each step still meets its own gate inside the executor.
+	my (@done, @results);
+	$i = 0;
+	foreach my $s (@$steps) {
+		$i++;
+		my %step = %$s;
+		my $opts_step = { %$opts, resume => 1, scope_app => '' };
+		my $r = eval {
+			($step{'action'} // '') eq 'app'
+				? &app_action_execute($c, \%step, $opts_step)
+				: &guide_verb_execute($c, \%step, $opts_step);
+		};
+		if (!defined $r) {
+			return { ok => 0, error => 'Step ' . $i . ' did not run.', failed_step => $i,
+				steps_done => \@done, results => \@results };
+		}
+		if (ref $r eq 'HASH') {
+			if (($r->{'confirm'} // 0) || defined $r->{'staged'}) {
+				return { ok => 0, error => 'Step ' . $i . ' still needs a confirmation.',
+					failed_step => $i, steps_done => \@done, results => \@results };
+			}
+			if (!$r->{'ok'}) {
+				return { ok => 0, error => 'Step ' . $i . ' did not run: ' . ($r->{'error'} // 'unknown error'),
+					failed_step => $i, steps_done => \@done, results => \@results };
+			}
+			my $say = $r->{'speech'} // '';
+			push @done, $say if length $say;
+			push @results, $r;
+			next;
+		}
+		my $say = defined $r ? "$r" : '';
+		push @done, $say if length $say;
+		push @results, { ok => 1, speech => $say };
+	}
+	my $speech = @done ? join(' ', @done) : 'Done.';
+	return { ok => 1, speech => $speech, steps => scalar @$steps, results => \@results };
+}
+
 # Run one learned verb. Its row (help::learned_verbs) names a closed primitive
 # and the parameters; the model's own args may fill {placeholders} or override a
 # declared argument. It can never reach anything the primitive list does not name.
@@ -520,6 +653,10 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			return 'That control is turned off for this device\'s voice.';
 		}
 	}
+	# A program is one request carrying several actions. Each step goes back
+	# through this executor, so every step keeps its own gate; a program with a
+	# write is held once as a whole and run in order on resume.
+	return &_guide_program_execute($c, $action, $opts) if $name eq 'program';
 	# The app-action bridge is a built-in verb, not a learned one: it has its own
 	# closed registry and its own gate (see app_action_execute below).
 	return (app_action_execute($c, $action, $opts)->{'speech'} || 'That action did not run.')
@@ -1064,6 +1201,21 @@ sub app_action_pending_list($c, $device) {
 			};
 			next;
 		}
+		if (($payload->{'kind'} // '') eq 'program') {
+			my @bits;
+			foreach my $s (@{ ref $payload->{'steps'} eq 'ARRAY' ? $payload->{'steps'} : [] }) {
+				next unless ref $s eq 'HASH';
+				my $act = $s->{'action'} // '';
+				push @bits, $act eq 'app'
+					? (($s->{'app'} // '') . ' ' . ($s->{'do'} // ''))
+					: ($act eq 'say' && length($s->{'text'} // '') ? $s->{'text'} : $act);
+			}
+			push @out, {
+				id => $id, app => '', do => 'program', params => {}, at => $at,
+				desc => 'a program', label => 'Program: ' . join(', ', @bits),
+			};
+			next;
+		}
 		my $entry = &help::app_action_find($payload->{'app'}, $payload->{'do'});
 		next unless $entry;
 		next unless &help_app_visible($entry->{'app'}, $device);
@@ -1131,6 +1283,18 @@ sub app_action_pending_confirm($c, $id) {
 		}
 		return { ok => 0, error => ($r->{'error'} // 'That did not work.') } unless $r->{'ok'};
 		return { ok => 1, observation => ($r->{'speech'} || $r->{'error'}), result => $r };
+	}
+	if (($payload->{'kind'} // '') eq 'program') {
+		my $r = &guide_verb_execute($c, {
+			action => 'program', steps => $payload->{'steps'},
+		}, { resume => 1 });
+		unless (ref $r eq 'HASH' && $r->{'ok'}) {
+			my $err = ref $r eq 'HASH'
+				? ($r->{'error'} // 'That did not work.')
+				: (defined $r && !ref $r ? "$r" : 'That did not work.');
+			return { ok => 0, error => $err };
+		}
+		return { ok => 1, observation => ($r->{'speech'} // ''), result => $r };
 	}
 	my $entry = &help::app_action_find($payload->{'app'}, $payload->{'do'});
 	return { ok => 0, error => 'That action is no longer available.' } unless $entry;

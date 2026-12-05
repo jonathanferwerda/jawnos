@@ -3,8 +3,9 @@
 **Status:** the compiler, the IR, the **golden compile** and **programs** have
 landed. All 158 `@gb::app_actions` rows and all 45 `@gb::guide_tools` entries are
 emitted as jawncode, compiled, and compared with the live contract
-(`t/628-jawncode-golden.t`). Not yet wired to replace the registries or to the
-Guide's prompt/executor; those are the staged steps at the end.
+(`t/628-jawncode-golden.t`). The Guide and the voice now emit a `program`, and
+the executor runs its steps in order (`t/629`). Not yet wired to replace the
+registries; that is the staged step at the end.
 
 ## Why a language
 
@@ -100,9 +101,23 @@ its own context. It is the form a stacked utterance compiles to:
 - The contexts are not merged: each step keeps the capability's own group,
   surfaces and slots, which is what lets one sentence mix a house action, an
   appointment, media and a reminder.
-- The executor contract (next slice): run the steps in order; a write still
-  stages/confirms; a refused step stops the rest and reports which step failed
-  rather than claiming the whole program ran.
+- The executor (landed): the steps run in order through `guide_verb_execute`,
+  so each keeps its own voice/app/visibility gate. A program with any write is
+  held once as a whole (one pending row) and its confirmation runs the list; a
+  read-only program runs at once. A step that fails stops the rest and is named;
+  a program cannot contain another program.
+
+At the model boundary a program is one action object:
+
+```json
+{"action":"program","steps":[{"action":"app","app":"...","do":"..."},
+                              {"action":"play_music","query":"..."}]}
+```
+
+The prompt offers it beside the single actions. The voice and the Guide window
+both dispatch it through `Manager::guide_verb_execute`; a held program is a
+`kind => 'program'` row in the same pending store, so the next "yes" (voice) or
+the Guide's Confirm card (screen) resumes it.
 
 ## Macros
 
@@ -233,8 +248,8 @@ that decides `binding` vs `patch`:
 | Reader, macro expander, IR, effect inference, fingerprint mark, validator, hash, file/data/setting source, projection, CLI, tests | **landed** |
 | Golden compile of `@guide_tools` + `@gb::app_actions` against the contract | **landed** (`t/628`) |
 | Carry `desc`/`route`/`method`/`returns`/`answers`/`cost`/`scope`/`permission`/`group`/`required` | **landed** |
-| Programs: one utterance, several ordered contexts | **landed** (compile); executor + prompt next |
-| Voice/Guide emits a program instead of one JSON object; the executor runs the steps and reports the failing one | next |
+| Programs: one utterance, several ordered contexts | **landed** |
+| Voice/Guide emits a program; the executor runs the steps in order, holds writes once, stops at the first failure | **landed** (`t/629`) |
 | Generate one registry (`@gb::app_actions`) from jawncode, keeping `t/587`/`t/628` as the pin | next |
 | Closed term VM for conditions and schedules (automation and control-surface bindings) | planned |
 | `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | planned |
@@ -248,5 +263,9 @@ that decides `binding` vs `patch`:
   four-step program with its missing-argument and unknown-capability refusals.
 - `t/628-jawncode-golden.t` — the golden compile of all 203 registry entries,
   including the carried contract fields and the real voice group.
+- `t/629-jawncode-program-execute.t` — a program is one request with ordered
+  steps; each step keeps its own gate; a write program is held once as a whole;
+  a resume runs it; a failed step stops the rest; a write step is refused at
+  `answers`; a nested program is refused; the prompt offers the verb.
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.

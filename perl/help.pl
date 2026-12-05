@@ -1054,7 +1054,7 @@ sub actions_prompt {
 	# not offered and create says it writes straight in.
 	my $confirm_setting = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });
 	my $auto_save = (defined $confirm_setting && $confirm_setting eq 'off');
-	my $header = "You are the JawnOS Guide. You can explain things, and you can operate the screen\nfor the person. Reply with EXACTLY ONE JSON object and nothing else - no prose\naround it. Choose one action:\n\n";
+	my $header = "You are the JawnOS Guide. You can explain things, and you can operate the screen\nfor the person. Reply with EXACTLY ONE JSON object and nothing else - no prose\naround it. Choose one action, or one program when the person asks for several\nthings in one breath:\n\n";
 	# An approved binding is live house data; an earlier refusal in this thread
 	# is not evidence about the newest line. Put it ahead of the tool list.
 	$header .= &live_ability_lines() unless $only && ref $only eq 'HASH' && !$with_bindings;
@@ -1079,6 +1079,9 @@ sub actions_prompt {
 	# runtime verbs are added on every invocation: they are the person's own
 	# commands (and the Coding agent's), understood on every machine
 	$lines .= &learned_tool_lines(($only && ref $only eq 'HASH' && !$with_bindings) ? 0 : 1);
+	my $program_rule = ($only && ref $only eq 'HASH' && !$only->{'program'})
+		? ''
+		: "- When one sentence asks for several things (a light, an appointment, music, a reminder), reply with one program: {\"action\":\"program\",\"steps\":[ ... ]}. Each step is an action object exactly as you would reply on its own, in the person's order. A program with a write is proposed once for the whole list; after the person's yes every step runs in order and the program stops at the first step that fails. Never nest a program inside a program. Keep the person's order and keep each step's own app and words.";
 	my $create_rule = $auto_save
 		? "- To make an appointment, use create - the Confirmation Requirement is off, so it is saved the moment it is made. Do not ask the person to confirm and do not call promote; say briefly that it is saved."
 		: "- To make an appointment, use create - it only stages a proposal. Tell the person what you staged and ask them to confirm; call promote only once they agree, and never say it is saved before promote returns. Use discard if they decline.";
@@ -1187,6 +1190,7 @@ $update_rule
   remember_rule with "match" (the words that should call it up) and "rule"
   (one short sentence). To stop following one, use forget_rule with its words
   or its position. You see only the rules whose words match this turn.
+$program_rule
 TXT
 	my $prompt = $header . $lines . "\n" . $rules . &prompt_rules($match_text);
 	# The learning loop: when this turn has words to match on, name the action
