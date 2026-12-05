@@ -722,6 +722,17 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			? 0 + $pos : ($st->{'audio_time'} // 0);
 	};
 
+	# True while this route's transport is already playing. A resume from the
+	# player is not a reason to start the sound again: the overlay sends one
+	# after its start and its seek anchor, and a second start while the stream
+	# plays is refused (which used to flip the whole run to the WAV/mux fallback).
+	my $audio_playing = sub {
+		return 0 unless $st->{'audio_started'};
+		my $status = eval { &JawnOS::Audio::Engine::audio_engine_transport('status', undef, 5) };
+		return (ref $status eq 'HASH' && ref $status->{'transport'} eq 'HASH'
+			&& ($status->{'transport'}{'state'} // '') eq 'playing') ? 1 : 0;
+	};
+
 	# Start the transport on two streaming clips. The engine spawns an ffmpeg per
 	# side and plays its PCM live, so nothing is extracted and no whole file is
 	# loaded. A refusal (the engine has no ffmpeg, or cannot decode the file)
@@ -748,6 +759,12 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		};
 		unless (ref $reply eq 'HASH' && $reply->{'ok'}) {
 			$st->{'audio_stream_off'} = 1;
+			# A refused start must not leave an older transport playing under a
+			# picture that is about to mux its own sound.
+			if ($st->{'audio_started'}) {
+				$st->{'audio_started'} = 0;
+				eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
+			}
 			return 0;
 		}
 		$st->{'audio_started'} = 1;
@@ -780,6 +797,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			&JawnOS::Audio::Engine::audio_engine_transport('start', $request, 180);
 		};
 		unless (ref $reply eq 'HASH' && $reply->{'ok'}) {
+			if ($st->{'audio_started'}) {
+				$st->{'audio_started'} = 0;
+				eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
+			}
 			$st->{'audio_engine'} = 0;
 			$st->{'audio_clips'} = undef;
 			return 0;
@@ -801,6 +822,9 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	my $audio_begin = sub {
 		my ($time) = @_;
 		return unless $st->{'audio_engine'};
+		# An extraction already running will start the sound when it finishes;
+		# a second begin (a resume, a seek) must not fork a second decoder.
+		return if $st->{'audio_extract_pid'};
 		$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
 		return if $audio_stream_start->($time);
 		my $spec = $st->{'spec'} || {};
@@ -1316,8 +1340,11 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			}
 			else {
 				eval { &JawnOS::Video::Engine::video_engine_resume(); };
-				$audio_begin->($st->{'paused_at'} // $st->{'audio_time'} // 0)
-					if $st->{'audio_engine'};
+				# A resume that arrives while the sound is already playing (the
+				# overlay's own start/anchor resume) must not start it again.
+				if ($st->{'audio_engine'} && !$audio_playing->()) {
+					$audio_begin->($st->{'paused_at'} // $st->{'audio_time'} // 0);
+				}
 			}
 			return;
 		}

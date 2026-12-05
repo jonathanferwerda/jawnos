@@ -159,4 +159,16 @@ like($playback, qr/pub fn fill_stream/, 'the render loop fills a stream clip per
 like($playback, qr/if clip.is_stream\(\) \{\s*continue;/, 'and skips it in the placement pass');
 like($lib, qr/pub mod stream_clip;/, 'the stream module is compiled');
 
+# --- a resume never restarts a playing stream -------------------------------
+like($route, qr/my \$audio_playing = sub/,
+	'the route knows when the sound is already playing');
+like($route, qr/if \(\$st->\{'audio_engine'\} && !\$audio_playing->\(\)\)/,
+	'a resume does not restart an already-playing transport');
+like($route, qr/return if \$st->\{'audio_extract_pid'\};/,
+	'a pending extraction is not started twice');
+like($route, qr/\$st->\{'audio_started'\} = 0;\s*\n\s*eval \{ &JawnOS::Audio::Engine::audio_engine_transport\('stop'/,
+	'a refused start stops an older transport');
+like($help, qr/It streams the track/,
+	'the help says the sound streams instead of being extracted');
+
 done_testing();
