@@ -1,3 +1,36 @@
+#include "boot_logo.h"
+
+// Boot screen: the glowing mark and a thin stage bar under it. The logo header
+// holds native little-endian RGB565, so it goes through the const uint16_t
+// pushImage() overload (pgm_read_word, no byte swap). The bar's coordinates are
+// fixed: a 240 px track centred at x=40, 10 px tall at y=208.
+#define BOOT_BAR_X      40
+#define BOOT_BAR_Y      208
+#define BOOT_BAR_W      240
+#define BOOT_BAR_H      10
+#define BOOT_BAR_TRACK  0x4208   // dark grey
+#define BOOT_BAR_FILL   0xFEC9   // the theme's gold, lv_color_make(252,218,72)
+
+// Redraw just the bar for a boot stage; the logo itself is painted once. The
+// room replaces this screen later, so the bar settles rather than animates.
+static void boot_progress(int pct)
+{
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  tft.fillRect(BOOT_BAR_X, BOOT_BAR_Y, BOOT_BAR_W, BOOT_BAR_H, BOOT_BAR_TRACK);
+  int fill = BOOT_BAR_W * pct / 100;
+  if (fill > 0) {
+    tft.fillRect(BOOT_BAR_X, BOOT_BAR_Y, fill, BOOT_BAR_H, BOOT_BAR_FILL);
+  }
+  // The logo is the mark; this only names it. Bottom-centre datum puts it just
+  // above the track; the default datum is restored for the callers below.
+  tft.setTextDatum(BC_DATUM);
+  tft.setTextFont(2);
+  tft.setTextColor(BOOT_BAR_FILL, TFT_BLACK);
+  tft.drawString("JawnOS", BOOT_BAR_X + BOOT_BAR_W / 2, BOOT_BAR_Y - 4);
+  tft.setTextDatum(TL_DATUM);
+}
+
 void jawn_setup() {
   const char *jawn_ota_headers[] = { "authorization" };
   server.collectHeaders(jawn_ota_headers, 1);
@@ -117,12 +150,11 @@ void jawn_setup() {
   // Serial.print("Init display id:");
 
   deckLog("[deck] painting the boot screen");
-  tft.fillScreen(TFT_YELLOW);
   tft.begin();
-
-  tft.setTextColor(TFT_BLACK, TFT_YELLOW);
-  tft.setTextFont(4);
-  tft.drawString("JTeletype", 110, 210);
+  tft.fillScreen(TFT_BLACK);
+  // Centred on the 320 px panel, near the top: (320 - 132) / 2 = 94, y = 8.
+  tft.pushImage((320 - BOOT_LOGO_W) / 2, 8, BOOT_LOGO_W, BOOT_LOGO_H, boot_logo);
+  boot_progress(10);
 
   //T-Deck control backlight chip has 16 levels of adjustment range
   for (int i = 0; i < 5; ++i) {
@@ -131,8 +163,6 @@ void jawn_setup() {
     delay(30);
   }
 
-  tft.fillCircle(80, 120, 20, TFT_RED);
-  tft.drawCircle(80, 120, 20, TFT_BLACK);
   // The GPS bring-up is deliberately NOT part of the boot. It talks UBX to a
   // module that may be absent, and anything that stalls in here used to hold up
   // the whole deck (screen, WiFi, keyboards). loop() retries it in the
@@ -160,8 +190,6 @@ void jawn_setup() {
   // use ScanDevices to get the existing I2C address
   scanDevices(&Wire);
   deckLog("[deck] i2c scan done, touch addr 0x%02x", touchAddress);
-  tft.fillCircle(160, 120, 20, TFT_GREEN);
-  tft.drawCircle(160, 120, 20, TFT_BLACK);
   touch = new TouchLib(Wire, BOARD_I2C_SDA, BOARD_I2C_SCL, touchAddress);
 
   touch->init();
@@ -170,9 +198,11 @@ void jawn_setup() {
   Wire.beginTransmission(touchAddress);
   touchDected = Wire.endTransmission() == 0;
   deckLog("[deck] touch present=%d", touchDected);
+  boot_progress(30);
 
   kbDected = checkKb();
   deckLog("[deck] keyboard present=%d", kbDected);
+  boot_progress(50);
 
   server.on("/notification", []() {
 
@@ -661,10 +691,10 @@ void jawn_setup() {
             (unsigned)(spent ? frames * 1000 / spent : 0), (unsigned)MIC_I2S_SAMPLE_RATE);
   }
   deckLog("[deck] mic i2s up");
-  tft.fillCircle(240, 120, 20, TFT_BLUE);
-  tft.drawCircle(240, 120, 20, TFT_BLACK);
+  boot_progress(70);
   setupLvgl();
   deckLog("[deck] lvgl up");
+  boot_progress(90);
 
   readFile(FFat, "/bootreport.txt");
   // restore whatever the flash holds, healthy report or not: configRestore

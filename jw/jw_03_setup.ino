@@ -71,6 +71,63 @@ static void voice_trigger_apply() {
   Serial.printf("[voice] mode=%s\n", voice_trigger.c_str());
 }
 
+// ---- boot overlay -------------------------------------------------------------
+// A temporary full-screen LVGL overlay over the room button_writer() builds: the
+// glowing Jawn logo and a progress bar advanced as the real boot stages finish.
+// The logo is native little-endian RGB565 (see boot_logo.h) - do not byte-swap it.
+#include "boot_logo.h"
+
+static lv_image_dsc_t boot_logo_dsc = {
+  // lv_image_header_t: magic, cf, flags, w, h, stride (bytes), reserved
+  { LV_IMAGE_HEADER_MAGIC, LV_COLOR_FORMAT_RGB565, 0,
+    BOOT_LOGO_W, BOOT_LOGO_H, BOOT_LOGO_W * 2, 0 },
+  BOOT_LOGO_W * BOOT_LOGO_H * 2,
+  (const uint8_t *)boot_logo,
+  NULL,
+  NULL,
+};
+
+static lv_obj_t *boot_overlay = NULL;
+static lv_obj_t *boot_bar = NULL;
+
+static void boot_show_overlay() {
+  boot_overlay = lv_obj_create(lv_scr_act());
+  lv_obj_remove_flag(boot_overlay, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_pos(boot_overlay, 0, 0);
+  lv_obj_set_size(boot_overlay, lv_pct(100), lv_pct(100));
+  lv_obj_set_style_bg_color(boot_overlay, lv_color_hex(0x000000), LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(boot_overlay, LV_OPA_COVER, LV_PART_MAIN);
+  lv_obj_set_style_border_width(boot_overlay, 0, LV_PART_MAIN);
+  lv_obj_set_style_radius(boot_overlay, 0, LV_PART_MAIN);
+  lv_obj_set_style_pad_all(boot_overlay, 0, LV_PART_MAIN);
+
+  lv_obj_t *logo = lv_image_create(boot_overlay);
+  lv_image_set_src(logo, &boot_logo_dsc);
+  lv_obj_align(logo, LV_ALIGN_TOP_MID, 0, 35);
+
+  boot_bar = lv_bar_create(boot_overlay);
+  lv_obj_set_size(boot_bar, 160, 6);
+  lv_obj_align(boot_bar, LV_ALIGN_BOTTOM_MID, 0, -30);
+  lv_bar_set_range(boot_bar, 0, 100);
+  lv_bar_set_value(boot_bar, 0, LV_ANIM_OFF);
+  // dark track, yellow/gold fill (the Clk button's colour)
+  lv_obj_set_style_bg_color(boot_bar, lv_color_hex(0x202020), LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(boot_bar, LV_OPA_COVER, LV_PART_MAIN);
+  lv_obj_set_style_radius(boot_bar, 3, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(boot_bar, lv_color_hex(0xffca38), LV_PART_INDICATOR);
+  lv_obj_set_style_bg_opa(boot_bar, LV_OPA_COVER, LV_PART_INDICATOR);
+  lv_obj_set_style_radius(boot_bar, 3, LV_PART_INDICATOR);
+
+  lv_task_handler();
+}
+
+static void boot_progress(int pct) {
+  if (boot_bar) {
+    lv_bar_set_value(boot_bar, pct, LV_ANIM_OFF);
+  }
+  lv_task_handler();
+}
+
 void jawn_setup() {
   const char *jawn_ota_headers[] = { "authorization" };
   server.collectHeaders(jawn_ota_headers, 1);
@@ -158,6 +215,10 @@ void jawn_setup() {
   // is what the sleep handler restores anyway, so start there
   setCpuFrequencyMhz(240);
   button_writer();
+
+  // temporary boot overlay on top of the room button_writer() just drew
+  boot_show_overlay();
+  boot_progress(20);
 
   settingPMU();
   server.on("/", []() {
@@ -539,6 +600,7 @@ void jawn_setup() {
     configRestoreBackup();
     configRestore();
   }
+  boot_progress(60);
   // bring the modem up on the channel configRestore() just loaded: loraApply()
   // owns begin(), power and current limit (begin() resets the last two)
   loraApply();
@@ -558,6 +620,13 @@ void jawn_setup() {
     if (boot_tm.tm_year + 1900 < 2024) {
       Serial.println("[rtc] the hardware clock is unset");
     }
+  }
+  boot_progress(90);
+  // the boot screen is temporary: drop it so the room drawn underneath shows
+  if (boot_overlay) {
+    lv_obj_delete(boot_overlay);
+    boot_overlay = NULL;
+    boot_bar = NULL;
   }
   lv_task_handler();
 
