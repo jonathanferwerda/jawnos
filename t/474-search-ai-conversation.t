@@ -78,6 +78,6 @@ like($help, qr/It is a conversation/, 'and the AI conversation');
 like($help, qr/New chat/, 'and the New chat control');
 like($help, qr/field moves to the bottom/, 'and the conversing layout');
 like($help, qr/Send to Pen/, 'and the Pen hand-off');
-like($help, qr/verified => '2026-11-28'/, 'the topic is re-vetted with the change');
+like($help, qr/verified => '2026-12-05'/, 'the topic is re-vetted with the change');
 
 done_testing();

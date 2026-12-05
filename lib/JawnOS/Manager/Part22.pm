@@ -224,6 +224,106 @@ sub search_web_matches($q) {
 	return \@engines;
 }
 
+# The Wikipedia the house searches, taken from its own engine catalogue so the
+# card and the suggestions stay on the same wiki the person configured. Falls
+# back to the English Wikipedia when no mediawiki engine names a host.
+my $wiki_host = sub {
+	my $host = 'en.wikipedia.org';
+	foreach my $e ( @gb::search_engines ) {
+		next unless ref $e eq 'HASH' && ($e->{'kind'} // '') eq 'mediawiki';
+		next unless ($e->{'id'} // '') eq 'wikipedia' || ($e->{'name'} // '') =~ /wikipedia/i;
+		my $h = eval { Mojo::URL->new($e->{'url'} || '')->host };
+		$host = $h if $h;
+		last;
+	}
+	return $host;
+};
+
+# One Wikipedia article as a small card for the Search page: the page's own
+# title, its summary as plain text, its lead image and the address. The best
+# title comes from the MediaWiki search API, then the REST summary endpoint
+# describes it. undef when either call fails or finds nothing; it never dies
+# and never holds a page past the timeouts below.
+sub search_wiki_summary($q) {
+	$q = '' unless defined $q;
+	$q =~ s/^\s+|\s+$//g;
+	return undef unless length $q;
+	my $host = $wiki_host->();
+	my $summary;
+	eval {
+		my $ua = Mojo::UserAgent->new(
+			connect_timeout => 4,
+			inactivity_timeout => 6,
+			request_timeout => 9,
+			max_redirects => 5
+		);
+		$ua->transactor->name($user_agent);
+		my $api = 'https://' . $host . '/w/api.php?action=query&list=search&format=json&srlimit=1&srsearch=' . url_escape($q);
+		my $res = $ua->get($api)->result;
+		my $title = '';
+		if ($res && $res->is_success) {
+			my $j = eval { $res->json } || {};
+			$title = $j->{'query'}{'search'}[0]{'title'} // '';
+		}
+		if (length $title) {
+			(my $path = $title) =~ s/ /_/g;
+			my $rest = $ua->get('https://' . $host . '/api/rest_v1/page/summary/' . url_escape($path))->result;
+			if ($rest && $rest->is_success) {
+				my $p = eval { $rest->json } || {};
+				my $extract = $p->{'extract'} // '';
+				$extract =~ s/<[^>]+>//g;
+				$extract =~ s/\s+/ /g;
+				$extract =~ s/^\s+|\s+$//g;
+				if (length $extract) {
+					my $thumb = '';
+					$thumb = $p->{'thumbnail'}{'source'} if ref $p->{'thumbnail'} eq 'HASH';
+					$summary = {
+						title => ($p->{'title'} // $title),
+						extract => $extract,
+						thumbnail => ($thumb // ''),
+						url => 'https://' . $host . '/wiki/' . url_escape($path)
+					};
+				}
+			}
+		}
+	};
+	return $summary;
+}
+
+# Wikipedia's own title suggestions for the words, up to six, so the field can
+# offer the article the person is reaching for before Enter. The opensearch API
+# answers [ query, [titles], [descriptions], [urls] ]; only the titles are kept.
+# An empty list on any failure; it never dies.
+sub search_wiki_suggest($q) {
+	$q = '' unless defined $q;
+	$q =~ s/^\s+|\s+$//g;
+	return [] unless length $q;
+	my $host = $wiki_host->();
+	my @titles;
+	eval {
+		my $ua = Mojo::UserAgent->new(
+			connect_timeout => 4,
+			inactivity_timeout => 6,
+			request_timeout => 9,
+			max_redirects => 5
+		);
+		$ua->transactor->name($user_agent);
+		my $api = 'https://' . $host . '/w/api.php?action=opensearch&format=json&search=' . url_escape($q) . '&limit=6';
+		my $res = $ua->get($api)->result;
+		if ($res && $res->is_success) {
+			my $j = eval { $res->json };
+			if (ref $j eq 'ARRAY' && ref $j->[1] eq 'ARRAY') {
+				foreach my $t ( @{ $j->[1] } ) {
+					next unless defined $t && length $t;
+					push @titles, $t;
+					last if scalar @titles >= 6;
+				}
+			}
+		}
+	};
+	return \@titles;
+}
+
 sub search_engine_grabber($c) {
 
 	my $search_engines;

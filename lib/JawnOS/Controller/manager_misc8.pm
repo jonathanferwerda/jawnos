@@ -145,15 +145,31 @@ sub action_26376 {
 }
 
 # GET /manager/search/web
+# Two modes, so the field can offer titles before the person presses Enter. A
+# `suggest` request asks only Wikipedia for titles, cheaply and without running
+# the engines; an ordinary request also asks every enabled engine for links and
+# carries the best article's summary card.
 sub action_26590 {
 	my $c = shift;
 	my $q = $c->param('q') // '';
+	my $suggest = $c->param('suggest') // '';
 	$q =~ s/^\s+|\s+$//g;
 	if (length($q) < 2) {
-		$c->render(json => { engines => [] });
+		$c->render(json => { engines => [], suggestions => [], wiki => undef });
 		return;
 	}
-	$c->render(json => { engines => &search_web_matches($q) });
+	# Wikipedia is only consulted while its own engine is switched on; the card
+	# and the titles are that engine's work, so turning it off turns both off.
+	my $wiki_on = grep { ($_->{'id'} // '') eq 'wikipedia' } @{ &search_enabled_engines() };
+	if ($suggest) {
+		$c->render(json => { suggestions => ($wiki_on ? &search_wiki_suggest($q) : []) });
+		return;
+	}
+	$c->render(json => {
+		engines => &search_web_matches($q),
+		suggestions => ($wiki_on ? &search_wiki_suggest($q) : []),
+		wiki => ($wiki_on ? &search_wiki_summary($q) : undef)
+	});
 }
 
 # The AI tab: a conversation with the model chosen in the tab's picker, or the
@@ -200,7 +216,51 @@ sub action_26602 {
 	my $system = 'You are the Search app\'s AI inside JawnOS, a personal, self-hosted operating environment. '
 		. 'This is a conversation: answer the latest question in a few short paragraphs of plain text, '
 		. 'using the earlier turns as context. '
+		. 'You are also this house\'s Guide and search assistant: when the material from this house below '
+		. 'answers the question, prefer it over general knowledge. '
 		. 'No headings, no bullet lists, no markdown and no preamble. If you are unsure, say so plainly.';
+	# Ground the answer in the house's own records. help_search already applies the
+	# visibility and private-construct rules and never returns settings or
+	# credentials; the block is bounded so one question cannot grow the call.
+	my $house = &help_search($q, &media_unlock_device($c));
+	my $block = '';
+	# A note, a mail subject or a file can match without an appointment, so the
+	# gate is any material at all, not the appointment count alone.
+	my $house_hit = $house && (
+		$house->{'count'}
+		|| ($house->{'named'} && @{ $house->{'named'} })
+		|| ($house->{'files'} && @{ $house->{'files'} })
+		|| $house->{'first'} || $house->{'last'} || $house->{'next'}
+	);
+	if ($house_hit) {
+		my @lines;
+		my @apps = @{ $house->{'apps'} || [] };
+		splice(@apps, 6) if @apps > 6;
+		push @lines, 'apps: ' . join(', ', map { ($_->{'app'} // '') . ' (' . ($_->{'count'} // 0) . ')' } @apps) if @apps;
+		my @named = @{ $house->{'named'} || [] };
+		splice(@named, 12) if @named > 12;
+		push @lines, 'named: ' . join(', ', @named) if @named;
+		my @files = @{ $house->{'files'} || [] };
+		splice(@files, 8) if @files > 8;
+		push @lines, 'files: ' . join(', ', @files) if @files;
+		foreach my $which (qw(first last next)) {
+			my $hit = $house->{$which};
+			next unless ref $hit eq 'HASH';
+			push @lines, $which . ': ' . ($hit->{'when'} // '') . ' (' . ($hit->{'app'} // '') . ')';
+		}
+		$block = join("\n", @lines);
+	}
+	if ($q =~ /weight|weigh|steps?|sleep|measure|goal|reading/i) {
+		my $m = &help_measure($q, 'month');
+		if ($m && defined $m->{'text'} && length $m->{'text'}) {
+			$block .= "\n" if length $block;
+			$block .= $m->{'text'};
+		}
+	}
+	$block = substr($block, 0, 4000) if length($block) > 4000;
+	if (length $block) {
+		$system .= "\n\nMaterial from this house (use it when it answers the question; never invent beyond it; if it does not answer, say so plainly):\n" . $block . "\n";
+	}
 	my @messages = ( { role => 'system', content => $system }, @history, { role => 'user', content => $q } );
 	my $thinking = &subs::ai_role_thinking_effective('help_assistant');
 	my $model = $c->param('model') // '';

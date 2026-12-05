@@ -12,7 +12,7 @@
 
 	var TAB_KEY = 'jawnos_search_tab';
 	var AI_MODEL_KEY = 'jawnos_search_ai_model';
-	var state = { tab: 'apps', seq: 0, timer: null, engines: null, enginesFilter: '', messages: [] };
+	var state = { tab: 'apps', seq: 0, timer: null, suggestTimer: null, engines: null, enginesFilter: '', messages: [] };
 
 	function storedTab() {
 		var tab = '';
@@ -109,24 +109,125 @@
 		if (box.length) { box.scrollTop(box[0].scrollHeight); }
 	}
 
-	function renderApps(list) {
-		if (!list.length) { note(T('No apps match.')); return; }
+	function appRow(entry) {
+		var row = $('<div class="search_app_row search_app_app"></div>').attr('app', entry.app);
+		if (entry.icon) {
+			row.append($('<img class="search_app_icon" alt="">').attr('src', entry.icon));
+		}
+		row.append($('<div class="search_app_text"></div>')
+			.append($('<div class="search_app_title"></div>').text(entry.name || entry.app)));
+		return row;
+	}
+
+	// The apps that match, then the house's own records drawn underneath them.
+	// The records are the guide's find (help_search): the names and files the
+	// query touched in the appointments, and the first, newest and next moments.
+	// They carry no icon - a record is a name, not an app to open - and they show
+	// even when no app matches, so a search for a file still answers.
+	// A record can match without an appointment: a note, a mail subject or a
+	// filed item lives in its own table, so the appointment count alone is not the
+	// gate. Any of them opens the records section.
+	function recordsPresent(records) {
+		if (!records) { return false; }
+		if (records.count) { return true; }
+		if (records.named && records.named.length) { return true; }
+		if (records.files && records.files.length) { return true; }
+		return !!(records.first || records.last || records.next);
+	}
+
+	function renderAppsRecords(list, records) {
 		var box = $('<div>');
-		$.each(list, function (i, entry) {
-			var row = $('<div class="search_app_row search_app_app"></div>').attr('app', entry.app);
-			if (entry.icon) {
-				row.append($('<img class="search_app_icon" alt="">').attr('src', entry.icon));
-			}
-			row.append($('<div class="search_app_text"></div>')
-				.append($('<div class="search_app_title"></div>').text(entry.name || entry.app)));
-			box.append(row);
-		});
+		var apps = list || [];
+		$.each(apps, function (i, entry) { box.append(appRow(entry)); });
+
+		var hasRecords = recordsPresent(records);
+		if (hasRecords) {
+			var section = $('<div>').append(
+				$('<div class="search_app_section"></div>').text(T('In your records')));
+			$.each(records.named || [], function (i, name) {
+				section.append($('<div class="search_app_record"></div>').text(name));
+			});
+			$.each(records.files || [], function (i, file) {
+				section.append($('<div class="search_app_record search_app_record_file"></div>').text(file));
+			});
+			$.each(['first', 'last', 'next'], function (i, key) {
+				var hit = records[key];
+				if (hit && hit.when) {
+					section.append($('<div class="search_app_record_dates"></div>')
+						.text(hit.when + ' (' + (hit.app || '') + ')'));
+				}
+			});
+			box.append(section);
+		}
+
+		if (!apps.length && !hasRecords) { note(T('No apps match.')); return; }
+		if (!apps.length) {
+			box.prepend($('<div class="search_app_note"></div>')
+				.text(T('No apps match, but your records do.')));
+		}
 		results().empty().append(box);
 	}
 
-	function renderWeb(engines) {
+	// Wikipedia title suggestions ride under the field while the person types.
+	function chipClear() {
+		var box = $('#search_app_suggest');
+		if (box.length) { box.empty(); }
+	}
+
+	function renderChips(list) {
+		var box = $('#search_app_suggest');
+		if (!box.length) { return; }
+		box.empty();
+		$.each(list || [], function (i, title) {
+			var text = (title == null) ? '' : String(title);
+			if (!text.length) { return; }
+			box.append($('<button type="button" class="search_app_chip"></button>')
+				.attr('data-title', text).text(text));
+		});
+	}
+
+	// A cheap title lookup while typing: the same route asked with suggest=1, so it
+	// answers titles (and a wiki card) without running the engines. The reply is
+	// drawn only if the field still holds the text that was sent, so a slow answer
+	// cannot replace a newer one or a query the person has already changed.
+	function suggest(q) {
+		$.getJSON('/manager/search/web', { q: q, suggest: 1 }, function (data) {
+			if (state.tab !== 'web' || query() !== q) { return; }
+			renderChips((data && data.suggestions) || []);
+		});
+	}
+
+	// The Wikipedia summary for the query, drawn above the engine results. The
+	// thumbnail is shown only when it is a real web address, and the link row
+	// carries .search_app_web so the existing click handler opens the Browser.
+	function wikiCard(wiki) {
+		if (!wiki || typeof wiki !== 'object') { return null; }
+		var title = (wiki.title == null) ? '' : String(wiki.title);
+		var extract = (wiki.extract == null) ? '' : String(wiki.extract);
+		if (!title.length && !extract.length) { return null; }
+		var card = $('<div class="search_app_wiki_card"></div>');
+		var thumb = wiki.thumbnail;
+		if (typeof thumb === 'string' && /^https?:\/\//i.test(thumb)) {
+			card.append($('<img class="search_app_wiki_thumb" alt="">').attr('src', thumb));
+		}
+		if (title.length) { card.append($('<div class="search_app_wiki_title"></div>').text(title)); }
+		if (extract.length) { card.append($('<div class="search_app_wiki_extract"></div>').text(extract)); }
+		var url = (wiki.url == null) ? '' : String(wiki.url);
+		if (/^https?:\/\//i.test(url)) {
+			card.append($('<div class="search_app_row search_app_web search_app_wiki_link"></div>')
+				.attr('href', url)
+				.append($('<div class="search_app_text"></div>')
+					.append($('<div class="search_app_title"></div>').text(T('Open on Wikipedia')))
+					.append($('<div class="search_app_url"></div>').text(url))));
+		}
+		return card;
+	}
+
+	function renderWeb(engines, wiki) {
 		var box = $('<div>');
-		var any = false;
+		var card = wikiCard(wiki);
+		if (card) { box.append(card); }
+		var any = !!card;
 		$.each(engines || [], function (i, engine) {
 			box.append($('<div class="search_app_engine"></div>')
 				.text(engine.name + (engine.error ? ' - ' + engine.error : '')));
@@ -213,6 +314,7 @@
 		var seq = ++state.seq;
 		clearTimeout(state.timer);
 		markTabs();
+		if (tab !== 'web') { chipClear(); }
 
 		if (!q.length) {
 			if (tab === 'apps') { note(T('Type a name to find an app.')); }
@@ -223,11 +325,38 @@
 
 		if (tab === 'apps') {
 			busy(T('Searching...'));
-			$.getJSON('/manager/search/apps', { search: q }, function (data) {
+			// Two reads, one drawing: the apps that match and the house's own
+			// records from the guide's find. Both carry the sequence guard and the
+			// box is drawn only once both have answered, so neither can overwrite
+			// the other or a newer search.
+			var appsDone = false, recordsDone = false, appsFailed = false, appsList = [], records = null;
+			var draw = function () {
+				if (!appsDone || !recordsDone) { return; }
 				if (seq !== state.seq) { return; }
-				renderApps((data && data.apps) || []);
+				if (appsFailed && !appsList.length && !recordsPresent(records)) {
+					note(T('The house did not answer.'));
+					return;
+				}
+				renderAppsRecords(appsList, records);
+			};
+			$.getJSON('/manager/search/apps', { search: q }, function (data) {
+				appsDone = true;
+				appsList = (data && data.apps) || [];
+				draw();
 			}).fail(function () {
-				if (seq === state.seq) { note(T('The house did not answer.')); }
+				appsDone = true;
+				appsFailed = true;
+				appsList = [];
+				draw();
+			});
+			$.getJSON('/manager/help/find', { q: q }, function (data) {
+				recordsDone = true;
+				records = data || null;
+				draw();
+			}).fail(function () {
+				recordsDone = true;
+				records = null;
+				draw();
 			});
 			return;
 		}
@@ -238,7 +367,8 @@
 			busy(T('Searching the web...'));
 			$.getJSON('/manager/search/web', { q: q }, function (data) {
 				if (seq !== state.seq) { return; }
-				renderWeb((data && data.engines) || []);
+				renderWeb((data && data.engines) || [], data && data.wiki);
+				renderChips((data && data.suggestions) || []);
 			}).fail(function () {
 				if (seq === state.seq) { note(T('The house did not answer.')); }
 			});
@@ -352,12 +482,32 @@
 
 	$(document).on('input', '#search_app_input', function () {
 		clearTimeout(state.timer);
+		clearTimeout(state.suggestTimer);
+		var q = query();
 		if (state.tab === 'ai') {
 			// the AI is asked on Enter, not on every letter, and typing must not
 			// wipe the conversation under it
+			chipClear();
 			return;
 		}
 		state.timer = setTimeout(run, 350);
+		if (state.tab !== 'web') { chipClear(); return; }
+		// Suggestions debounce on their own short timer so a title can appear
+		// before the engines are asked.
+		if (q.length >= 2) {
+			state.suggestTimer = setTimeout(function () { suggest(q); }, 250);
+		}
+		else {
+			chipClear();
+		}
+	});
+
+	$(document).on('click', '.search_app_chip', function (e) {
+		e.preventDefault();
+		var title = $(this).attr('data-title') || $(this).text();
+		$('#search_app_input').val(title);
+		chipClear();
+		run();
 	});
 
 	$(document).on('keydown', '#search_app_input', function (e) {

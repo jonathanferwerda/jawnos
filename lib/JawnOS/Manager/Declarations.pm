@@ -381,6 +381,8 @@ sub search_engine_url;
 sub search_enabled_engines;
 sub search_engine_add_custom;
 sub search_web_matches;
+sub search_wiki_summary;
+sub search_wiki_suggest;
 sub search_engine_grabber;
 sub usage_ms;
 sub internet_app_catalog;
