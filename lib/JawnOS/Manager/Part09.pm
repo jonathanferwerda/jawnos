@@ -59,6 +59,22 @@ use IPC::Open2 qw(open2);
 
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
 
+# A band the peer is still writing can return one row fewer than its map
+# counted: the row moved between the map and the band read. That is the open
+# hour, not damage - the next pull carries the row - but it is only true for the
+# CURRENT OPEN BAND. A closed band is fixed, so a shortfall there is a lost read
+# and must fail the pull. `$band` is the map's band width, `$b` the band under
+# test, `$now` the current time in ms. Returns true when a short read in band
+# `$b` is the open band's. Kept as a coderef: the band walk is its only caller
+# and t/619 calls it directly.
+our $sync_band_short_open = sub {
+	my ($band, $b, $now) = @_;
+	return 0 unless defined $now && $now =~ /^-?\d+$/;
+	return 0 unless defined $b && $b =~ /^-?\d+$/;
+	my ($from, $to) = &subs::sync_bucket_range($band, $b);
+	return ($now >= $from && $now < $to) ? 1 : 0;
+};
+
 # Pull a peer's rows as encrypted batches and merge them with the same per-row
 # rules the snapshot path uses. Only the local watermark and `sync_seen` move, and
 # only after every table finished: a short batch leaves the next tick to retry.
@@ -302,12 +318,18 @@ sub sync_rows_pull {
 			my $cursor = '';
 			my $batch_done = 0;
 			my $in_band = 0;
+			my $cur_band;
 			my $fetched = 0;
 			my $fetch_error;
 			my $expected = 0;
+			my %band_expected;
+			my %band_fetched;
 			foreach my $b (@pending) {
 				my $bn = $bucket_maps->{$table}->{'buckets'}->{$b};
-				$expected += ($bn->{'count'} || 0) if ref $bn eq 'HASH';
+				next unless ref $bn eq 'HASH';
+				my $c = $bn->{'count'} || 0;
+				$expected += $c;
+				$band_expected{$b} += $c;
 			}
 			$count++;
 			&subs::sync_job_step($job, 'merge:' . $table, { label => 'merge ' . $table, state => 'running', current => 0, total => $expected });
@@ -336,11 +358,37 @@ sub sync_rows_pull {
 							# the next pull carries it again. Failing here made every
 							# laptop pull stop on "routers: short read" and no table
 							# behind it ever merged.
-							$fetch_error = 'short band read: ' . $fetched . ' of ' . $expected
-								if $expected && $fetched < $expected && !$carry{$table};
+							#
+							# The map and a band read cannot be atomic, so a row written
+							# into the current hour can leave its band between the two.
+							# That is the open band still being written and the next
+							# pull carries the row. Only a shortfall that fits that
+							# story is forgiven; a closed band that fell short is a lost
+							# read and still fails.
+							if ($expected && $fetched < $expected && !$carry{$table}) {
+								my @short;
+								foreach my $sb (keys %band_expected) {
+									push @short, $sb if ($band_fetched{$sb} || 0) < $band_expected{$sb};
+								}
+								my $now = &subs::rightNow();
+								my $map_band = $bucket_maps->{$table}->{'band'};
+								my $open_only = scalar(@short) ? 1 : 0;
+								foreach my $sb (@short) {
+									unless ($sync_band_short_open->($map_band, $sb, $now)) { $open_only = 0; last; }
+								}
+								if ($open_only) {
+									&subs::log_writer('sync short read in the open band ' . $table . ': '
+										. $fetched . ' of ' . $expected . ' band=' . join(',', @short)
+										. '; still being written, the next pull carries it');
+								}
+								else {
+									$fetch_error = 'short band read: ' . $fetched . ' of ' . $expected;
+								}
+							}
 							return undef;
 						}
 						($cur_from, $cur_to) = &subs::sync_bucket_range($bucket_maps->{$table}->{'band'}, $b);
+						$cur_band = $b;
 						$in_band = 1;
 						$cursor = '';
 						$batch_done = 0;
@@ -353,12 +401,14 @@ sub sync_rows_pull {
 					$batch_done = (($batch->{'done'} || $cursor eq '') ? 1 : 0);
 					$wire += $batch->{'wire_bytes'} || 0;
 					$fetched += scalar @queue;
+					$band_fetched{$cur_band} += scalar @queue;
 					&subs::sync_job_step($job, 'merge:' . $table, { current => $fetched, total => ($expected || $fetched) });
 				}
 			};
 			# `0` leaves the merge unbounded: a band can grow between the map and the
 			# read, and bounding by the map's count would drop the extra rows. The
-			# closure below names a short read instead (fetched < expected).
+			# closure above names a short read instead (fetched < expected), except
+			# for the open band, where a shortfall is the hour still being written.
 			my ($short, $merge_errors) = &merge_table_rows($ctx, $table, $next_row, 0, $count, $table_total, $expected);
 			if ($short || $fetch_error) {
 				my $why = $fetch_error || ($merge_errors ? $merge_errors . ' row error' . ($merge_errors == 1 ? '' : 's') : 'short read');
