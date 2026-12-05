@@ -26,6 +26,14 @@ unlike($budget,
 	qr/from warehouse where kind = 'money' and account = \?/,
 	'and no longer takes every kind=money row');
 
+# --- only a transaction inventory row is a money anchor ---------------------
+like($budget,
+	qr/from appointments where account = \? and type = \? and movement = \? and timestamp >= \?/,
+	'the anchor query takes only transaction-type anchors');
+unlike($budget,
+	qr/from appointments where account = \? and type != \? and movement = \?/,
+	'and not every non-inventory row, such as a washroom stop');
+
 # --- the warehouse moves view matches it ------------------------------------
 like($moves,
 	qr/my \$mfilter = "where kind = 'money' and type = 'transaction'"/,

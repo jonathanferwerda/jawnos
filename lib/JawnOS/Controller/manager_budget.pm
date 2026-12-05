@@ -276,8 +276,11 @@ sub action_21514 {
 		# statement is unchanged while the money it tallies lives on the ledger
 		my $money_moves = &subs::db_query("select * from warehouse where kind = 'money' and type = 'transaction' and account = ? and timestamp >= ? and timestamp $t2_comp ? order by timestamp",
 			$accounting->{'app'},$last_inventory,$t2)->hashes;
-		my $money_anchors = &subs::db_query("select * from appointments where account = ? and type != ? and movement = ? and timestamp >= ? and timestamp $t2_comp ? order by timestamp",
-			$accounting->{'app'}, 'inventory', 'inventory', $last_inventory,$t2)->hashes;
+		# Only a transaction-type inventory row is a money anchor. A washroom
+		# stop (type 'stop', movement 'inventory') may carry the Koho account,
+		# but it has no amount and must not reset the running balance.
+		my $money_anchors = &subs::db_query("select * from appointments where account = ? and type = ? and movement = ? and timestamp >= ? and timestamp $t2_comp ? order by timestamp",
+			$accounting->{'app'}, 'transaction', 'inventory', $last_inventory,$t2)->hashes;
 		push @{$transactions}, sort { $a->{'timestamp'} <=> $b->{'timestamp'} } (@{$money_moves}, @{$money_anchors});
 		if (grep { $_ eq 'all' } @{$movement}) {
 
