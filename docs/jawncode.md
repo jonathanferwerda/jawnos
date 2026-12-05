@@ -245,6 +245,12 @@ It also spot-checks `power/plan`, `sound/set_target` and `market/add_item`
 against `help::capability_contract`, and checks the emitted source round-trips
 through the reader (one form per entry).
 
+The same emission is pinned without the runtime flip by
+`scripts/jawncode_emit_registry.pl`: it writes the canonical document
+(`app`, `do`, capability `name`, emitted `source`) and `--check` compares it to
+`t/fixtures/jawncode-app-actions.json`. The fixture is the reproducibility pin
+for the next slice; nothing reads it at runtime yet.
+
 The exercise found two real compiler bugs: `read` has effect rank `0`, and the
 declared-effect check used a truthiness test, so every explicit `:read` was
 rejected; and the bare `required` slot marker was only read as a list head, so
@@ -281,7 +287,8 @@ that decides `binding` vs `patch`:
 | Carry speech presence and the five policy rows as atomic `route`/`function` capabilities | **landed** (`t/628`) |
 | Programs: one utterance, several ordered contexts | **landed** |
 | Voice/Guide emits a program; the executor runs the steps in order, holds writes once, stops at the first failure | **landed** (`t/629`) |
-| Generate one registry (`@gb::app_actions`) from jawncode, keeping `t/587`/`t/628` as the pin | next |
+| Generate one registry (`@gb::app_actions`) from jawncode, keeping `t/587`/`t/628` as the pin | **landed**: generator + fixture pin (`scripts/jawncode_emit_registry.pl`, `t/fixtures/jawncode-app-actions.json`, `t/630`) |
+| Runtime reads the registry from jawncode (the flip), keeping the emitted forms identical | next |
 | Closed term VM for conditions and schedules (automation and control-surface bindings) | planned |
 | `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | planned |
 
@@ -301,5 +308,9 @@ that decides `binding` vs `patch`:
   steps; each step keeps its own gate; a write program is held once as a whole;
   a resume runs it; a failed step stops the rest; a write step is refused at
   `answers`; a nested program is refused; the prompt offers the verb.
+- `t/630-jawncode-emit.t` — the generator emits one record per
+  `@gb::app_actions` row, the canonical document is stable across two runs, the
+  pinned fixture matches (`--check` exits 0), and a mutated copy is refused
+  (`--check` exits 1).
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.
