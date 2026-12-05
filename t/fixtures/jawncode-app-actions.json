@@ -526,7 +526,7 @@
          "app" : "music",
          "do" : "transport",
          "name" : "music_transport",
-         "source" : "(define-capability (music_transport)\n  (words \"play, pause, skip or stop the music player\")\n  (desc \"play, pause, skip or stop the music player\")\n  (effect :write)\n  (group :media)\n  (route \"/manager/music/transport\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you play, pause, skip or stop the music player?\" \"please play, pause, skip or stop the music player\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can control the music. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (action string required)\n  )\n  (does (app \"music\" \"transport\" (action $action)))\n)\n"
+         "source" : "(define-capability (music_transport)\n  (words \"play, pause, skip, stop or seek within the current track\")\n  (desc \"play, pause, skip, stop or seek within the current track\")\n  (effect :write)\n  (group :media)\n  (route \"/manager/music/transport\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you play, pause, skip, stop or seek within the current track?\" \"please play, pause, skip, stop or seek within the current track\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can control the music. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (action string required)\n    (percent string)\n  )\n  (does (app \"music\" \"transport\" (action $action) (percent $percent)))\n)\n"
       },
       {
          "app" : "network",

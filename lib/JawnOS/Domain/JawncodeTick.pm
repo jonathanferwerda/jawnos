@@ -391,6 +391,58 @@ sub _jawncode_tick_mark_last {
 	return 1;
 }
 
+# The ground a cadence check is at, from the reader the clothesline already
+# uses: the last two days of fixes vote, and a fix within a kilometre of the
+# house plate is home; anything else is away. With no fix and no plate the place
+# is unknown, which is not home - a `(place :home)` item waits rather than firing
+# on a guess. The reader answers from the database, so it is only called when a
+# definition actually names `place`.
+sub _jawncode_tick_place {
+	my ($now) = @_;
+	$now = &subs::rightNow() unless defined $now;
+	my $place = eval { &subs::clothesline_current_place($now) };
+	return undef unless ref $place eq 'HASH';
+	return $place->{'home'} ? 'home' : 'away';
+}
+
+# What the active definitions ask the cadence for: `place` only when a compiled
+# `when` names it, and exactly the app settings a `setting` condition names,
+# keyed "app/setting" - the flat shape JawncodeVm::_vm_setting_on reads. A
+# definition that needs neither causes no database read at all.
+sub jawncode_tick_context {
+	my ($now, $defs) = @_;
+	$defs = eval { &subs::agent_tool_active_definitions() } unless ref $defs eq 'ARRAY';
+	$defs = [] unless ref $defs eq 'ARRAY';
+	my (%state, $want_place);
+	foreach my $def (@{$defs}) {
+		next unless ref $def eq 'HASH';
+		my $record = &_jawncode_tick_record($def->{'compiled'});
+		next unless ref $record eq 'HASH';
+		my $when = $record->{'when'};
+		next unless ref $when eq 'HASH' && ref $when->{'all'} eq 'ARRAY';
+		foreach my $c (@{ $when->{'all'} }) {
+			next unless ref $c eq 'HASH';
+			my $kind = $c->{'kind'} // '';
+			if ($kind eq 'place') {
+				$want_place = 1;
+				next;
+			}
+			next unless $kind eq 'setting';
+			my ($app, $setting) = ($c->{'app'}, $c->{'setting'});
+			next unless defined $app && !ref $app && length $app
+				&& defined $setting && !ref $setting && length $setting;
+			my $key = $app . '/' . $setting;
+			next if exists $state{$key};
+			my $v = eval { &subs::setting_grabber({ app => $app, setting => $setting }) };
+			$state{$key} = $v if defined $v && !ref $v;
+		}
+	}
+	return {
+		place     => $want_place ? &_jawncode_tick_place($now) : undef,
+		app_state => \%state,
+	};
+}
+
 # One cadence tick. The house dispatcher is the only machine that runs it, so a
 # mesh does not fire every item once per machine. The lock is a guard against a
 # hung tick, not a cooldown; it is released as soon as the run ends.
@@ -401,6 +453,11 @@ sub jawncode_tick_run {
 	return 0 unless &subs::ai_house_dispatcher() eq &subs::ai_house_me();
 	my $minion = eval { &subs::minion_grabber() };
 	return 0 unless $minion && $minion->lock('jawncode_tick_run', 120);
+	# The conditions get what the active definitions actually name; a caller may
+	# still supply either (a manual run with a known place, a test).
+	my $context = &jawncode_tick_context($opts{'now'});
+	$opts{'place'} = $context->{'place'} unless defined $opts{'place'};
+	$opts{'app_state'} = $context->{'app_state'} unless defined $opts{'app_state'};
 	my $result = eval { &jawncode_vm_tick(%opts) };
 	&_jawncode_tick_mark_last($result && ref $result eq 'HASH' ? $result->{'now'} : $opts{'now'});
 	eval { $minion->unlock('jawncode_tick_run') };

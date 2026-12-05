@@ -283,6 +283,17 @@ The lock and the dispatcher do not replace the per-item claim: the claim is the
 authority on whether an occurrence ran, the lock only keeps two checks apart.
 `scripts/jawncode_tick.pl` remains the manual/cron entry point.
 
+The cadence supplies the condition context the active definitions actually ask
+for. If a compiled `when` names `(place ...)`, it reads the ground from
+`subs::clothesline_current_place` - home inside a kilometre of the house plate,
+away anywhere else, and unknown when there is neither a recent fix nor a plate
+(an unknown place does not satisfy `home`). For each `(setting ...)` it fetches
+exactly that app setting and keys it `"app/setting"`, the flat shape
+`JawncodeVm::_vm_setting_on` reads. A definition with neither condition causes
+no extra read. `jawncode_tick_context($now[, $defs])` is the function that does
+this; `jawncode_tick_run` calls it after taking the lock, and a caller may still
+pass `place` or `app_state` explicitly to override it.
+
 ### The script
 
 `perl scripts/jawncode_tick.pl [--now EPOCH_MS|YYYY-MM-DDTHH:MM:SSZ] [--json]`

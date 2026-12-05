@@ -33,7 +33,7 @@ subs::preload($_) for qw(
 	capability_lang_compile capability_lang_hash
 	setting_grabber setting_setter controller_builder
 	private_reachable_now private_revealed compute_eval rightNow
-	clock_zone_house clock_zone_adopt
+	clock_zone_house clock_zone_adopt clothesline_current_place
 );
 
 package FakeController;
@@ -51,6 +51,9 @@ my (@DEFS, @calls, @setter, @writes);
 my $store = '';
 my $reachable = 0;
 my $revealed  = 0;
+my %setting_values;
+my $PLACE_HOME = 0;
+my $place_reads = 0;
 
 {
 	local *subs::agent_tool_active_definitions = sub { return [ @DEFS ] };
@@ -63,7 +66,12 @@ my $revealed  = 0;
 		return 'America/New_York' if $key eq 'misc/clock_timezone';
 		return $store if $key eq '__president/jawncode_last_run';
 		return 'on' if $key eq '__president/guide_confirm';
+		return $setting_values{$key} if exists $setting_values{$key};
 		return undef;
+	};
+	local *subs::clothesline_current_place = sub {
+		$place_reads++;
+		return { lat => 40, lon => -74, home => ($PLACE_HOME ? 1 : 0) };
 	};
 	local *subs::setting_setter = sub {
 		my ($s) = @_;
@@ -132,6 +140,10 @@ my $revealed  = 0;
 	my $place = make_def('(define-capability (tick_place)'
 		. ' (words "say at home") (desc "say at home") (surfaces :guide)'
 		. ' (when (place :home)) (every (day "09:00")) (does (say "home")))');
+
+	my $setting = make_def('(define-capability (tick_setting)'
+		. ' (words "say the switch") (desc "say the switch") (surfaces :guide)'
+		. ' (when (setting "music" "play" :on)) (every (day "09:00")) (does (say "on")))');
 
 	my $program = make_def('(define-capability (tick_one)'
 		. ' (words "one") (desc "one") (surfaces :guide) (does (say "one")))'
@@ -257,6 +269,47 @@ my $revealed  = 0;
 	is(scalar @{ $away->{'fired'} }, 0, 'a place:home item is not due away from home');
 	my $home = subs::jawncode_vm_tick(now => $LOCAL_0930, place => 'home', c => $c);
 	is(scalar @{ $home->{'fired'} }, 1, 'and is due at home');
+
+	# ---- the cadence gathers the place and only the settings named -------
+	# A place-gated definition fires at home and not away when the context comes
+	# from the same reader the cadence uses, not from an argument.
+	@DEFS = ($place);
+	$store = '';
+	$PLACE_HOME = 0;
+	$place_reads = 0;
+	my $ctx_away = subs::jawncode_tick_context($LOCAL_0930, \@DEFS);
+	is($ctx_away->{'place'}, 'away', 'the cadence context reads away from home');
+	is($place_reads, 1, 'the place reader runs for a place condition');
+	my $gathered_away = subs::jawncode_vm_tick(now => $LOCAL_0930, %{$ctx_away}, c => $c);
+	is(scalar @{ $gathered_away->{'fired'} }, 0, 'a place:home item gathered away does not fire');
+
+	$store = '';
+	$PLACE_HOME = 1;
+	my $ctx_home = subs::jawncode_tick_context($LOCAL_0930, \@DEFS);
+	is($ctx_home->{'place'}, 'home', 'the cadence context reads home at the house plate');
+	my $gathered_home = subs::jawncode_vm_tick(now => $LOCAL_0930, %{$ctx_home}, c => $c);
+	is(scalar @{ $gathered_home->{'fired'} }, 1, 'and the gathered context fires it at home');
+
+	# A setting-gated definition asks for exactly its named setting, and fires
+	# only while that setting is on.
+	@DEFS = ($setting);
+	$store = '';
+	$place_reads = 0;
+	$setting_values{'music/play'} = 'off';
+	my $ctx_off = subs::jawncode_tick_context($LOCAL_0930, \@DEFS);
+	is_deeply([ sort keys %{ $ctx_off->{'app_state'} } ], ['music/play'],
+		'the context fetches only the setting a condition names');
+	is($ctx_off->{'app_state'}{'music/play'}, 'off', 'and keeps the fetched value');
+	is($place_reads, 0, 'no place read when no definition names place');
+	my $setting_off = subs::jawncode_vm_tick(now => $LOCAL_0930, %{$ctx_off}, c => $c);
+	is(scalar @{ $setting_off->{'fired'} }, 0, 'a setting-gated item does not fire while it is off');
+
+	$store = '';
+	$setting_values{'music/play'} = 'on';
+	my $ctx_on = subs::jawncode_tick_context($LOCAL_0930, \@DEFS);
+	my $setting_on = subs::jawncode_vm_tick(now => $LOCAL_0930, %{$ctx_on}, c => $c);
+	is(scalar @{ $setting_on->{'fired'} }, 1, 'and fires once its setting is on');
+	is($setting_on->{'fired'}[0]{'name'}, 'tick_setting', 'the setting-gated item is the one that fired');
 
 	# ---- a program's schedule is read from the program record ------------
 	@DEFS = ($program);

@@ -1017,9 +1017,10 @@ our @app_actions_generated = (
 		kind => 'write',
 		method => 'post',
 		route => '/manager/music/transport',
-		desc => 'play, pause, skip or stop the music player',
+		desc => 'play, pause, skip, stop or seek within the current track',
 		params => {
-			'action' => 'play, pause, next, previous or stop (required)',
+			'action' => 'play, pause, next, previous, stop or seek_percent (required)',
+			'percent' => 'for seek_percent, the position in the current track, 0 to 100',
 		},
 		required => {
 			'action' => 'what the player should do',

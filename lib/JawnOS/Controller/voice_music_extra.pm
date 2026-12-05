@@ -15,9 +15,27 @@ sub action_99710 {
 	my $c = shift;
 	my $action = lc($c->param('action') // '');
 	$action = 'prev' if $action eq 'previous';
-	my %known = map { $_ => 1 } qw(play pause next prev stop);
+	my %known = map { $_ => 1 } qw(play pause next prev stop seek_percent);
 	unless ($known{$action}) {
-		$c->render(json => { ok => 0, error => 'Choose play, pause, next, previous or stop.' });
+		$c->render(json => { ok => 0, error => 'Choose play, pause, next, previous, stop or seek_percent.' });
+		return;
+	}
+	# A time-seek is a position in the current track, not a relative jump. There is
+	# no relative seek ("+30 seconds") yet: the browser's seek_percent is the only
+	# primitive, so a caller must name the target percentage. The route owns the
+	# range check and sends the player the number.
+	if ($action eq 'seek_percent') {
+		my $raw = $c->param('percent');
+		my $percent = (defined $raw && !ref $raw && $raw =~ /^-?\d+(?:\.\d+)?$/)
+			? 0 + $raw : undef;
+		unless (defined $percent && $percent >= 0 && $percent <= 100) {
+			$c->render(json => { ok => 0, error => 'Give a percent from 0 to 100.' });
+			return;
+		}
+		my $ok = &music_transport_local('seek_percent', { percent => $percent });
+		my %json = (ok => ($ok ? 1 : 0), action => 'seek_percent', percent => $percent);
+		$json{'error'} = 'The player did not accept that.' unless $ok;
+		$c->render(json => \%json);
 		return;
 	}
 	&Websocket::send('server', { console => &Websocket::console_command('musicTransportLocal', $action) });

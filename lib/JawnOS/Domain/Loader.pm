@@ -153,7 +153,7 @@ our %DOMAIN_MODULE;
 	# The closed term VM for conditions and schedules: pure functions over the
 	# compiled `when`/`schedule` hashes, reading only the caller's context.
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::JawncodeVm' for qw(jawncode_vm_condition_ok jawncode_vm_schedule_next jawncode_vm_due jawncode_vm_plan _vm_num _vm_clock _vm_setting_on _vm_condition _vm_latest _vm_kind_rank);
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::JawncodeTick' for qw(jawncode_vm_tick _jawncode_tick_number _jawncode_tick_clock _jawncode_tick_record _jawncode_tick_schedule_ok _jawncode_tick_missing_slots _jawncode_tick_last_run _jawncode_tick_save_last jawncode_tick_enabled jawncode_tick_cadence jawncode_tick_interval jawncode_tick_last jawncode_tick_next jawncode_tick_due jawncode_tick_run jawncode_tick_tick _jawncode_tick_mark_last);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::JawncodeTick' for qw(jawncode_vm_tick _jawncode_tick_number _jawncode_tick_clock _jawncode_tick_record _jawncode_tick_schedule_ok _jawncode_tick_missing_slots _jawncode_tick_last_run _jawncode_tick_save_last jawncode_tick_enabled jawncode_tick_cadence jawncode_tick_interval jawncode_tick_last jawncode_tick_next jawncode_tick_due jawncode_tick_context _jawncode_tick_place jawncode_tick_run jawncode_tick_tick _jawncode_tick_mark_last);
 
 # True for a domain function this loader can provide. Tests use it instead of
 # `defined &subs::name`, which would be false until the module is loaded.

@@ -324,11 +324,12 @@ push @gb::app_actions_fallback, (
 		app => 'music', do => 'transport', kind => 'write',
 		method => 'post', route => '/manager/music/transport',
 		params => {
-			action => 'play, pause, next, previous or stop (required)',
+			action => 'play, pause, next, previous, stop or seek_percent (required)',
+			percent => 'for seek_percent, the position in the current track, 0 to 100',
 		},
 		required => { action => 'what the player should do' },
 		confirm => 'I can control the music. Confirm it and I will.',
-		desc => 'play, pause, skip or stop the music player',
+		desc => 'play, pause, skip, stop or seek within the current track',
 		speech => sub {
 			my ($d, $p) = @_;
 			$p = {} unless ref $p eq 'HASH';
@@ -341,6 +342,7 @@ push @gb::app_actions_fallback, (
 				next => 'Skipping to the next track',
 				prev => 'Going back a track',
 				stop => 'Stopped',
+				seek_percent => 'Seeking within the track',
 			);
 			return ($word{$a} || 'Sent that to the player') . '.';
 		},
