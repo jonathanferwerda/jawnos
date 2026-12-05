@@ -32,8 +32,8 @@ like($audio, qr/audio_engine_command\(\$request, \$timeout\)/,
 	'and hands it to the command');
 
 # --- the route extracts, starts, seeks and stops the audio transport ---------
-like($route, qr/sub music_video_audio_master_files/,
-	'the source audio is extracted and cached');
+like($route, qr/sub music_video_audio_master_extract/,
+	'the source audio is extracted in a child and cached');
 like($route, qr/channelsplit=channel_layout=stereo/,
 	'left and right are split into two mono clips');
 like($route, qr/sub music_video_audio_master_clips/,
@@ -60,8 +60,17 @@ like($js, qr/music_video\.local_audio = \(la == 'engine'\) \? 'engine' : 'browse
 like($js, qr/function musicVideoMseLevel\(now\)/, 'the engine level has a helper');
 like($js, qr/musicVideoMseControl\('level', \{ value: musicVideoAudioLevel\(\) \}\)/,
 	'and sends the player level');
-like($js, qr/var start = \{ level: musicVideoAudioLevel\(\) \};/,
+like($js, qr/var start = \{[^}]*level: musicVideoAudioLevel\(\)/,
 	'the start carries the level too');
+like($js, qr/function musicAudioEqState\(\)/, 'the equalizer travels as the engine master rack');
+like($js, qr/function musicVideoMseAudioFx\(now\)/, 'a change is sent to the audio engine');
+like($js, qr/audio_fx', \{/, 'as an audio_fx control');
+like($route, qr/sub music_video_audio_master_values/, 'the route maps EQ and normalization to master values');
+like($route, qr/qw\(b32 b64 b125/,
+	'the ten bands use the engine master EQ');
+like($route, qr/master_maximizer/, 'normalization is the maximizer');
+like($route, qr/sub music_video_audio_master_extract/, 'extraction runs in a background child');
+like($route, qr/\$audio_begin->\(\$time\)/, 'the picture starts while the sound is extracted');
 like($js, qr/audio_engine: \(\(music_video\.local_audio \|\| 'browser'\) == 'engine'/,
 	'the hello asks for the audio-engine path');
 like($js, qr/m\.audio_master === audio_master/,

@@ -2099,6 +2099,7 @@ function musicEqualizerChanged(preset) {
 	// A video run left native must join the graph now, or the curve would be
 	// applied to the parked element instead of the sound that plays.
 	if (typeof musicVideoGraphAttach == 'function') { try { musicVideoGraphAttach(); } catch (e) {} }
+	try { musicVideoMseAudioFx(); } catch (e) {}
 	musicEqualizerSave();
 }
 function musicEqualizerBand(band, value) {
@@ -8898,6 +8899,42 @@ function musicVideoMseControl(action, extra) {
 function musicVideoAudioLevel() {
 	return (typeof musicLocalVolume == 'function') ? musicLocalVolume() : 1;
 }
+
+// The Music equalizer and normalization travel to the audio engine as its
+// master rack when Engine mode plays the sound; the bands are the same dB the
+// browser graph uses.
+function musicAudioEqState() {
+	var eq = (typeof music_equalizer != 'undefined' && music_equalizer) ? music_equalizer : {};
+	var bands = Array.isArray(eq.bands) ? eq.bands.slice(0, 10) : [];
+	return { bands: bands, bass: (typeof eq.bass == 'number') ? eq.bass : 0 };
+}
+
+// The audio-effects rack from the Audio drawer (Part B fills it from the saved
+// setting); absent means no inserts.
+function musicAudioFxState() {
+	return (typeof music_audio_fx != 'undefined' && Array.isArray(music_audio_fx)) ? music_audio_fx : [];
+}
+
+// A change to the equalizer, normalization or the audio rack goes to the route,
+// which moves the engine's master rack and pedal inserts in place. Debounced:
+// a slider drag sends one change per 300 ms.
+var music_video_audio_fx_timer = null;
+function musicVideoMseAudioFx(now) {
+	if (!musicVideoPrimary() || (music_video.local_audio || 'browser') != 'engine') { return; }
+	if (now) {
+		musicVideoMseControl('audio_fx', {
+			eq: musicAudioEqState(),
+			normalize: (typeof music_normalize != 'undefined') ? music_normalize : 'off',
+			fx: musicAudioFxState()
+		});
+		return;
+	}
+	if (music_video_audio_fx_timer) { clearTimeout(music_video_audio_fx_timer); }
+	music_video_audio_fx_timer = setTimeout(function() {
+		music_video_audio_fx_timer = null;
+		musicVideoMseAudioFx(true);
+	}, 300);
+}
 var music_video_level_timer = null;
 function musicVideoMseLevel(now) {
 	if (!musicVideoPrimary() || (music_video.local_audio || 'browser') != 'engine') { return; }
@@ -8929,7 +8966,12 @@ function musicVideoMseStartRun() {
 	// retries it after the hello, rather than dropping it silently.
 	if (!ws || ws.readyState != 1) { m.start_pending = true; return; }
 	var fx = (typeof musicVideoFxPlan == 'function') ? musicVideoFxPlan() : null;
-	var start = { level: musicVideoAudioLevel() };
+	var start = {
+		level: musicVideoAudioLevel(),
+		eq: musicAudioEqState(),
+		normalize: (typeof music_normalize != 'undefined') ? music_normalize : 'off',
+		fx: musicAudioFxState()
+	};
 	if (fx) { for (var fk in fx) { if (Object.prototype.hasOwnProperty.call(fx, fk)) { start[fk] = fx[fk]; } } }
 	musicVideoMseControl('start', start);
 	m.started = true;
@@ -9305,6 +9347,9 @@ function musicVideoMseConnect() {
 				audio_engine: ((music_video.local_audio || 'browser') == 'engine'
 					&& !(typeof musicStreamOutputs == 'function' && musicStreamOutputs().length)) ? 1 : 0,
 				level: musicVideoAudioLevel(),
+				eq: musicAudioEqState(),
+				normalize: (typeof music_normalize != 'undefined') ? music_normalize : 'off',
+				fx: musicAudioFxState(),
 				enhance: musicVideoEnhanceValues()
 			};
 			// The video pedalboard rides the hello too, so a reconnect re-applies the
@@ -10951,6 +10996,7 @@ function musicNormalizeApply() {
 	// Normalization builds the graph; an engine-primary run that was left native
 	// joins it here so the leveller hears the overlay.
 	if (typeof musicVideoGraphAttach == 'function') { try { musicVideoGraphAttach(); } catch (e) {} }
+	try { musicVideoMseAudioFx(); } catch (e) {}
 }
 // A page restored with normalisation on has no user gesture yet, and a browser
 // only starts an AudioContext inside (or after) one. The first touch or key that

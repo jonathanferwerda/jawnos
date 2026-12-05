@@ -380,7 +380,10 @@ sub music_video_plan_sinks {
 # by path, size and mtime.
 sub music_video_audio_master_rate { return 48_000 }
 
-sub music_video_audio_master_files {
+# The cache paths for a source's extracted audio, and whether both halves are
+# already there. Extraction itself is a background child (below) so a first
+# play does not block the worker.
+sub music_video_audio_master_paths {
 	my ($path) = @_;
 	return (undef, undef, 'the video source has no path')
 		unless defined $path && !ref $path && length $path && -f $path;
@@ -394,24 +397,100 @@ sub music_video_audio_master_files {
 	}
 	my $key = Digest::SHA::sha1_hex(join("\0", $path, $st[7] // 0, $st[9] // 0));
 	my $rate = music_video_audio_master_rate();
-	my $left = "$dir/$key-L-$rate.wav";
-	my $right = "$dir/$key-R-$rate.wav";
-	return ($left, $right, undef) if -s $left && -s $right;
-	my $tmp_l = "$left.$$";
-	my $tmp_r = "$right.$$";
-	unlink $tmp_l, $tmp_r;
-	my $ok = system('timeout', '300', 'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-		'-vn', '-i', $path,
-		'-filter_complex', '[0:a]aformat=channel_layouts=stereo,channelsplit=channel_layout=stereo[l][r]',
-		'-map', '[l]', '-c:a', 'pcm_s16le', '-ar', "$rate", '-f', 'wav', $tmp_l,
-		'-map', '[r]', '-c:a', 'pcm_s16le', '-ar', "$rate", '-f', 'wav', $tmp_r);
-	unless ($ok == 0 && -s $tmp_l && -s $tmp_r) {
-		unlink $tmp_l, $tmp_r;
-		return (undef, undef, 'the video source audio could not be extracted');
-	}
-	rename $tmp_l, $left;
-	rename $tmp_r, $right;
+	return ("$dir/$key-L-$rate.wav", "$dir/$key-R-$rate.wav", undef);
+}
+
+sub music_video_audio_master_cached {
+	my ($path) = @_;
+	my ($left, $right, $why) = music_video_audio_master_paths($path);
+	return (undef, undef, $why) if defined $why;
+	return (undef, undef, 'the source audio is not extracted yet')
+		unless -s $left && -s $right;
 	return ($left, $right, undef);
+}
+
+# Start the extraction in a child and return its pid. The child writes two temp
+# files and renames them, so a reader never sees half a WAV; the route polls the
+# pid and starts the transport only when the child exits 0. A cached extraction
+# returns no pid and the paths.
+sub music_video_audio_master_extract {
+	my ($path) = @_;
+	my ($left, $right, $why) = music_video_audio_master_paths($path);
+	return (undef, undef, $why, undef) if defined $why;
+	return ($left, $right, undef, undef) if -s $left && -s $right;
+	my $rate = music_video_audio_master_rate();
+	my $pid = fork();
+	return (undef, undef, 'the audio extraction could not be started', undef)
+		unless defined $pid;
+	if (!$pid) {
+		# The child's own pid names the temp files, so two extractions for one
+		# track (a quick seek during the first) cannot collide.
+		my $tmp_l = "$left.$$";
+		my $tmp_r = "$right.$$";
+		open(STDOUT, '>', '/dev/null');
+		open(STDERR, '>', '/dev/null');
+		unlink $tmp_l, $tmp_r;
+		my $ok = system('timeout', '300', 'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+			'-vn', '-i', $path,
+			'-filter_complex', '[0:a]aformat=channel_layouts=stereo,channelsplit=channel_layout=stereo[l][r]',
+			'-map', '[l]', '-c:a', 'pcm_s16le', '-ar', "$rate", '-f', 'wav', $tmp_l,
+			'-map', '[r]', '-c:a', 'pcm_s16le', '-ar', "$rate", '-f', 'wav', $tmp_r);
+		if ($ok == 0 && -s $tmp_l && -s $tmp_r) {
+			rename $tmp_l, $left;
+			rename $tmp_r, $right;
+			POSIX::_exit(0);
+		}
+		unlink $tmp_l, $tmp_r;
+		POSIX::_exit(1);
+	}
+	return ($left, $right, undef, $pid);
+}
+
+# The Music equalizer and normalization as the audio engine's master rack.
+# Music's ten bands are the engine's ten-band master_eq (32 Hz..16 kHz, -12..+12
+# dB); the Bass shelf rides on the 64 Hz band, nearest its 90 Hz corner.
+# Normalization is the maximizer's loudness drive, capped at -1 dBFS. Returns
+# (master names, master values); an empty list leaves the rack alone.
+sub music_video_audio_master_values {
+	my ($eq, $normalize) = @_;
+	my @master = ();
+	my @values = ();
+	my @keys = qw(b32 b64 b125 b250 b500 b1k b2k b4k b8k b16k);
+	my $bands = (ref $eq eq 'HASH' && ref $eq->{'bands'} eq 'ARRAY') ? $eq->{'bands'} : [];
+	my $dirty = 0;
+	my @db;
+	for my $i (0 .. $#keys) {
+		my $v = $bands->[$i];
+		$v = 0 unless defined $v && !ref $v && $v =~ /\A-?\d+(?:\.\d+)?\z/;
+		$v = 0 + $v;
+		$v = 12 if $v > 12;
+		$v = -12 if $v < -12;
+		$db[$i] = $v;
+		$dirty = 1 if abs($v) >= 0.05;
+	}
+	my $bass = (ref $eq eq 'HASH' && defined $eq->{'bass'} && !ref $eq->{'bass'}
+		&& $eq->{'bass'} =~ /\A-?\d+(?:\.\d+)?\z/) ? 0 + $eq->{'bass'} : 0;
+	if ($bass) {
+		$db[1] += $bass;
+		$db[1] = 12 if $db[1] > 12;
+		$db[1] = -12 if $db[1] < -12;
+		$dirty = 1;
+	}
+	if ($dirty) {
+		push @master, 'master_eq';
+		for my $i (0 .. $#keys) {
+			push @values, { name => "master_eq.$keys[$i]", value => $db[$i] };
+		}
+	}
+	my %loudness = (slight => 0.33, mild => 0.66, aggressive => 1);
+	my $loud = (defined $normalize && !ref $normalize && exists $loudness{$normalize})
+		? $loudness{$normalize} : 0;
+	if ($loud) {
+		push @master, 'master_maximizer';
+		push @values, { name => 'master_maximizer.loudness', value => $loud };
+		push @values, { name => 'master_maximizer.ceiling', value => -1 };
+	}
+	return (\@master, \@values);
 }
 
 # The two clips share the source timeline: `start` 0 and `offset` 0, with the
@@ -485,7 +564,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 
 	# The clock clears after an in-place seek are a short burst; they are defined
 	# below, after the relay helpers that use them.
-	my ($stop_clears, $schedule_clears);
+	my ($stop_clears, $schedule_clears, $open_stream, $poll_stream, $begin);
 
 	# One text frame out. Nothing is sent after a close, so a late timer or a
 	# loopback read cannot land on a socket the browser has left.
@@ -523,29 +602,32 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# `audio_started` is this route's own transport. Stopping only what we
 	# started is what keeps a Studio transport out of a Music viewer's reach.
 	my $audio_stop = sub {
+		if (my $pid = delete $st->{'audio_extract_pid'}) {
+			eval { kill 'TERM', $pid; };
+		}
 		return unless $st->{'audio_started'};
 		$st->{'audio_started'} = 0;
 		$st->{'audio_clips'} = undef;
 		eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
 	};
 
+	# Start the transport for two extracted halves. Music's equalizer and
+	# normalization ride the engine's master rack, armed with the transport.
 	my $audio_start = sub {
-		my ($time) = @_;
+		my ($left, $right, $time) = @_;
 		return 0 unless $st->{'audio_engine'};
 		$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
-		my $spec = $st->{'spec'} || {};
-		my ($left, $right, $why) = music_video_audio_master_files($spec->{'path'});
-		if (defined $why) {
-			$st->{'audio_engine'} = 0;
-			return 0;
-		}
 		$st->{'audio_clips'} ||= music_video_audio_master_clips($left, $right);
+		my ($master, $values) = music_video_audio_master_values($st->{'audio_eq'}, $st->{'audio_normalize'});
+		my $request = {
+			position => 0 + $time,
+			gain     => $st->{'audio_level'},
+			clips    => $st->{'audio_clips'},
+		};
+		$request->{'master'} = $master if @$master;
+		$request->{'master_values'} = $values if @$values;
 		my $reply = eval {
-			&JawnOS::Audio::Engine::audio_engine_transport('start', {
-				position => 0 + $time,
-				gain     => $st->{'audio_level'},
-				clips    => $st->{'audio_clips'},
-			}, 180);
+			&JawnOS::Audio::Engine::audio_engine_transport('start', $request, 180);
 		};
 		unless (ref $reply eq 'HASH' && $reply->{'ok'}) {
 			$st->{'audio_engine'} = 0;
@@ -555,6 +637,56 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$st->{'audio_started'} = 1;
 		$st->{'audio_time'} = 0 + $time;
 		return 1;
+	};
+
+	my $audio_start_cached = sub {
+		my ($time) = @_;
+		my $spec = $st->{'spec'} || {};
+		my ($left, $right, $why) = music_video_audio_master_cached($spec->{'path'});
+		return 0 if defined $why;
+		return $audio_start->($left, $right, $time);
+	};
+
+	# Kick off the extraction if needed and start the sound when it is ready.
+	# A cached extraction starts before the picture; a fresh one runs while the
+	# picture plays video-only, then joins at the second it has reached. A failed
+	# extraction restarts the picture with its muxed sound.
+	my $audio_begin = sub {
+		my ($time) = @_;
+		return unless $st->{'audio_engine'};
+		$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
+		my $spec = $st->{'spec'} || {};
+		my ($left, $right, $why, $pid) = music_video_audio_master_extract($spec->{'path'});
+		if (defined $why) {
+			$st->{'audio_engine'} = 0;
+			return;
+		}
+		if (!defined $pid) {
+			$audio_start->($left, $right, $time);
+			return;
+		}
+		my $gen = $st->{'gen'};
+		my $at = time;
+		$st->{'audio_extract_pid'} = $pid;
+		my $poll;
+		$poll = sub {
+			return if $st->{'closed'} || $gen != $st->{'gen'};
+			my $got = waitpid($pid, POSIX::WNOHANG());
+			if ($got == 0) {
+				Mojo::IOLoop->timer(0.25 => $poll);
+				return;
+			}
+			delete $st->{'audio_extract_pid'};
+			my $now = $time + (time - $at);
+			if ($got == $pid && $? == 0 && -s $left && -s $right) {
+				$begin->($now + 0.02) unless $audio_start->($left, $right, $now);
+				return;
+			}
+			# The extraction failed: give the picture its muxed sound back.
+			$st->{'audio_engine'} = 0;
+			$begin->($now + 0.02) if $begin;
+		};
+		Mojo::IOLoop->timer(0.25 => $poll);
 	};
 
 	# A pause stops the transport but keeps the clips and the playhead, so a
@@ -590,6 +722,25 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				position => 0 + $pos,
 				gain     => $level,
 			}, 180);
+		};
+	};
+
+	# A live effect change from the Audio drawer. Music's equalizer and
+	# normalization move the engine's master rack in place; the pedal rack is
+	# stored for the clips (the Music audio-effects panel sends it here too).
+	my $audio_fx = sub {
+		my ($d) = @_;
+		$st->{'audio_eq'} = $d->{'eq'} if ref $d->{'eq'} eq 'HASH';
+		$st->{'audio_normalize'} = $d->{'normalize'}
+			if defined $d->{'normalize'} && !ref $d->{'normalize'};
+		$st->{'audio_fx'} = $d->{'fx'} if ref $d->{'fx'} eq 'ARRAY';
+		return unless $st->{'audio_started'};
+		my ($master, $values) = music_video_audio_master_values($st->{'audio_eq'}, $st->{'audio_normalize'});
+		eval {
+			&JawnOS::Audio::Engine::audio_engine_transport('update', {
+				master => $master,
+				master_values => $values,
+			}, 10);
 		};
 	};
 
@@ -683,8 +834,6 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		};
 		$st->{'clear_timer'} = Mojo::IOLoop->timer(0.2 => $tick);
 	};
-
-	my ($open_stream, $poll_stream, $begin);
 
 	# One dial, one raw relay. The worker is single-threaded, so the loopback is
 	# event-driven and each read is handed on as it arrives, exact bytes and
@@ -833,7 +982,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		# Start the audio engine first: its transport position is the master
 		# clock the supervisor feeds the worker, and a failed start falls back
 		# to the muxed stream (the helper clears audio_engine).
-		$audio_start->($time) if $st->{'audio_engine'};
+		$audio_begin->($time) if $st->{'audio_engine'};
 		my $plan = $build_plan->();
 		my $planned = &JawnOS::Video::Engine::video_engine_plan($plan);
 		$fail->($planned->{'error'})
@@ -891,6 +1040,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		my $level = $d->{'level'};
 		$st->{'audio_level'} = (defined $level && !ref $level && $level =~ /\A(?:0|1|0?\.\d+)\z/)
 			? (0 + $level > 1 ? 1 : 0 + $level) : 1;
+		$audio_fx->($d);
 		$st->{'audio_engine'} = 0;
 		if ($want_audio) {
 			# The audio engine is a singleton too: a Studio session that is
@@ -946,6 +1096,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			# A changed rack or plan arrives with the start and applies here.
 			$take_fx->($d);
 			$audio_level->($d->{'level'}) if defined $d->{'level'};
+			$audio_fx->($d);
 			# The engine's own status decides whether it is free. A stale Music
 			# MSE run is this route's to replace; a Studio preview or broadcast
 			# is another program and is never killed.
@@ -981,7 +1132,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			}
 			else {
 				eval { &JawnOS::Video::Engine::video_engine_resume(); };
-				$audio_start->($st->{'paused_at'} // $st->{'audio_time'} // 0)
+				$audio_start_cached->($st->{'paused_at'} // $st->{'audio_time'} // 0)
 					if $st->{'audio_engine'};
 			}
 			return;
@@ -999,6 +1150,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		}
 		if ($action eq 'level') {
 			$audio_level->($d->{'value'});
+			return;
+		}
+		if ($action eq 'audio_fx') {
+			$audio_fx->($d);
 			return;
 		}
 		elsif ($action eq 'replan') {
