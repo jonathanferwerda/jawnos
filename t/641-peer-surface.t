@@ -1,0 +1,179 @@
+# tests-for: lib/JawnOS/Manager/Part28.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Domain/CapabilityLang.pm perl/help.pl perl/gb/03_engines_and_tools.pl
+# covers:    The peer rail has one control surface. Its allow-list is the
+#            declared built-in verbs plus every compiled definition whose
+#            capabilities declare `peer` plus the learned verbs; the same hash
+#            feeds the prompt and the verb gate, so neither offers a verb the
+#            other refuses. The wrist's voice_command_parse is pinned as a
+#            generic on/off fast lane with no app vocabulary, and the voice
+#            allow-list keeps no second literal.
+
+use strict;
+use warnings;
+use utf8;
+$| = 1;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use JawnOSTest;
+use File::Slurp qw(read_file);
+
+require './perl/gb/03_engines_and_tools.pl';
+require './perl/help.pl';
+require JawnOS::Domain::Loader;
+require 'JawnOS/Manager/Part28.pm';
+
+subs::preload($_) for qw(
+	voice_command_parse
+	agent_tool_active_definitions agent_tool_active_bindings
+	setting_grabber guide_rules_read rightNow
+	evaluation_model_call_role json_from_model ai_role_thinking_effective
+	capability_lang_emit_guide_tool capability_lang_compile
+);
+
+package TestController;
+sub new { return bless {}, shift }
+
+package main;
+
+# ------------------------------------------------------------ the wrist lane
+# voice_command_parse is a generic fast lane, not a command surface: the words
+# are on/off synonyms and the target is any app name, resolved later by that
+# app's own settings. There is no app vocabulary to compare against a registry.
+my $on = subs::voice_command_parse('hey jawn start zorblax machine', 0);
+is($on->{'status'}, 'ok', 'an on word after the wake phrase parses');
+is($on->{'want'}, 'on', 'and means on');
+is($on->{'target'}, 'zorblax machine', 'the target is any words, not a registry app');
+
+my $off = subs::voice_command_parse('hey jawn stop the flux capacitor', 0);
+is($off->{'status'}, 'ok', 'an off word parses');
+is($off->{'want'}, 'off', 'and means off');
+is($off->{'target'}, 'the flux capacitor', 'with the same free target');
+
+my $no = subs::voice_command_parse('hey jawn fly away', 0);
+is($no->{'status'}, 'no_verb', 'a word outside the on/off synonyms is not a command');
+
+my $wake = subs::voice_command_parse('begin zorblax', 1);
+is($wake->{'status'}, 'ok', 'a wake-word clip needs no spoken phrase');
+is($wake->{'target'}, 'zorblax', 'and still treats the rest as a free target');
+
+# ------------------------------------------------------------ the peer surface
+my %tool = map { ($_->{'name'} // '') => $_ } @gb::guide_tools;
+my @declared = @Manager::REMOTE_PEER_GUIDE_VERBS;
+ok(scalar @declared, 'the peer built-in surface is declared');
+foreach my $name (@declared) {
+	ok($tool{$name} && !$tool{$name}{'planned'}, "$name is a live guide tool");
+}
+
+# The reason the built-ins are still declared here: the compiler emits a guide
+# tool through the generic `tool` primitive, which the surface map keeps off
+# `peer`. If this ever changes, drop the declaration and let the compiled
+# records carry the whole peer surface.
+my $peerless = 0;
+foreach my $name (@declared) {
+	my $source = subs::capability_lang_emit_guide_tool($tool{$name});
+	my $compiled = subs::capability_lang_compile($source);
+	my ($cap) = @{ $compiled->{'capabilities'} || [] };
+	$peerless++ unless grep { $_ eq 'peer' } @{ $cap->{'surfaces'} || [] };
+}
+is($peerless, scalar @declared,
+	'guide tools still compile without a peer surface, so the projection is needed');
+
+# A compiled cap bundle: `definition_visible_on` reads the capability's own
+# surfaces, so these three exercise the real filter, not a stub of it.
+my $definition = sub {
+	my ($name, $surfaces, $desc) = @_;
+	return {
+		name => $name,
+		compiled => {
+			kind => 'capability',
+			capability => {
+				name => $name,
+				surfaces => $surfaces,
+				slots => {},
+				desc => $desc,
+				words => [$desc],
+			},
+		},
+	};
+};
+my @DEFS = (
+	$definition->('peer_note', [ 'peer', 'guide' ], 'peer note'),
+	$definition->('guide_only', ['guide'], 'guide only'),
+	$definition->('voice_note', [ 'voice', 'guide' ], 'voice note'),
+);
+my $LEARNED = { name => 'my_learned', primitive => 'say', params => { text => 'hi' }, desc => 'a learned verb' };
+
+my (@prompts, @ran);
+{
+	local *subs::agent_tool_active_definitions = sub { return [ @DEFS ] };
+	local *subs::agent_tool_active_bindings = sub { return [] };
+	local *subs::setting_grabber = sub { return '' };
+	local *subs::guide_rules_read = sub { return [] };
+	local *subs::rightNow = sub { return 1766000000000 };
+	local *help::learned_verbs = sub { return [$LEARNED] };
+	local *subs::ai_role_thinking_effective = sub { return 'off' };
+	local *subs::evaluation_model_call_role = sub {
+		my (undef, $system) = @_;
+		push @prompts, $system;
+		return ('{"action":"say","text":"ok"}', undef);
+	};
+	local *subs::json_from_model = sub { return { action => 'say', text => 'ok' } };
+	local *Manager::remote_command_execute = sub {
+		my (undef, $action) = @_;
+		push @ran, $action->{'action'} // '';
+		return 'ran ' . ($action->{'action'} // '');
+	};
+
+	my $c = TestController->new;
+
+	# ---- the allow-list: declared + compiled peer definitions + learned -----
+	# Probe the verb gate itself so the assertion is about what the rail
+	# accepts, not a copy of the helper's own logic.
+	my @probe = (@declared, 'peer_note', 'guide_only', 'voice_note', 'my_learned',
+		'find', 'create', 'money', 'weather');
+	my %accepted;
+	foreach my $verb (@probe) {
+		my $r = Manager::remote_command_run($c, { verb => $verb });
+		$accepted{$verb} = 1 if $r->{'ok'};
+	}
+	is_deeply(
+		[ sort keys %accepted ],
+		[ sort(@declared, 'peer_note', 'my_learned') ],
+		'the peer set is the compiled peer surface plus the declared built-ins',
+	);
+
+	foreach my $verb (qw(qa_install qa_retime qa_run_now release_probe release_now)) {
+		ok(Manager::remote_command_run($c, { verb => $verb })->{'ok'},
+			"$verb stays a machine action, not a Guide verb");
+	}
+
+	# ---- the prompt reads the same set -------------------------------------
+	@prompts = ();
+	my $turn = Manager::remote_command_run($c, { text => 'do the thing', model => 'test-model' });
+	ok($turn->{'ok'}, 'a text command is read by the peer guide');
+	my $prompt = $prompts[0] // '';
+	foreach my $verb (@declared) {
+		like($prompt, qr/\{"action":"\Q$verb\E"/, "the prompt offers $verb");
+	}
+	foreach my $verb (qw(find create money weather)) {
+		unlike($prompt, qr/\{"action":"\Q$verb\E"/, "the prompt does not offer $verb");
+	}
+	like($prompt, qr/\{"action":"peer_note"/, 'a compiled peer definition is offered');
+	unlike($prompt, qr/\{"action":"guide_only"/, 'a guide-only definition is not offered');
+	unlike($prompt, qr/\{"action":"voice_note"/, 'a voice-only definition is not offered');
+	like($prompt, qr/\{"action":"my_learned"/, 'a learned verb is offered');
+}
+
+
+# ------------------------------------------------------------ no second list
+# The peer prompt and gate now share one derived hash, and the voice reads the
+# compiled registry instead of a second literal in the brain.
+unlike(read_file('lib/JawnOS/Manager/Part28.pm'), qr/my\s+%remote_verbs\b/,
+	'the peer rail no longer builds a local verb hash');
+unlike(read_file('lib/JawnOS/Domain/Ai.pm'),
+	qr/qw\/say ask done program measure where_when create remind generate/,
+	'the voice allow-list is not a second hand-written vocabulary');
+
+done_testing();

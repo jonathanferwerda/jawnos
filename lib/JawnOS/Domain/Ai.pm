@@ -828,6 +828,15 @@ sub voice_command_parse {
 	# command that actually follows "hey jawn" counts, so a stray "start" in
 	# conversation does nothing.
 	#
+	# This is a generic fast lane, not a command surface. The on/off words below
+	# are English synonyms for the two toggle states; the target is whatever
+	# follows them, and voice_command_apply writes that app's own toggle and a
+	# start/stop appointment. There is deliberately no app vocabulary here and no
+	# registry verb table to derive: any app the house can name is startable, and
+	# an unknown target still writes a toggle row rather than being refused. The
+	# compiled registry (help::live_verb_names / help::actions_prompt) is the
+	# surface for everything else.
+	#
 	# $wake_optional is set for a clip that came from a wake-word capture: the
 	# phrase was already consumed by the on-device trigger, so the transcript IS
 	# the command and no "hey jawn" appears in it to match.
@@ -1978,15 +1987,27 @@ sub _voice_brain_turn {
 	# house approved could not run at all.
 	my $live = eval { &help::live_verb_names('voice') } || {};
 	$live = {} unless ref $live eq 'HASH';
+	# A narrow load without help.pl still reads the same registry rather than a
+	# second hand-written vocabulary.
+	unless (keys %{$live}) {
+		no warnings 'once';
+		$live = { map { $_->{'name'} => 1 } grep { !$_->{'planned'} } @gb::guide_tools };
+	}
 	my $bindings = eval { &help::binding_verb_names() } || [];
 	$bindings = [] unless ref $bindings eq 'ARRAY';
 	my %binding_name = map { ($_->{'name'} // '') => 1 }
 		grep { ref $_ eq 'HASH' && ($_->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/ } @{$bindings};
+	# The allow-list is the compiled registry, never a second vocabulary: a
+	# topic's scoped verbs are a hint, the live verbs and approved bindings are
+	# added, and `help` is the voice's own "what can I say" turn (handled above,
+	# not a Guide tool). A guide tool added to the registry reaches the wrist with
+	# no change here.
 	my $verbs = ($scope && $scope->{'ok'} && ref $scope->{'verbs'} eq 'HASH')
 		? { %{ $scope->{'verbs'} } }
-		: { map { $_ => 1 } qw/say ask done program measure where_when create remind generate play_music agenda open_app close_app remote alias unalias show_place open_gallery translate translate_languages lookup help/ };
+		: {};
 	$verbs->{$_} = 1 for keys %{$live};
 	$verbs->{$_} = 1 for keys %binding_name;
+	$verbs->{'help'} = 1;
 	# The device's controls are a ceiling, not just a prompt hint: drop every
 	# verb the device may not use before the model is told it exists. A few
 	# verbs have no voice branch at all (page and translate_page need an

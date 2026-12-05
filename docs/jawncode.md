@@ -22,7 +22,7 @@ The Guide's control surface is already a capability set, described in several
 places: `@guide_tools` (`perl/gb/03_engines_and_tools.pl`), `@gb::app_actions`
 (`perl/gb/09..13_voice_actions_*.pl`), the hand-written policy rows
 (`perl/help.pl`), learned verbs (`perl/help.pl`), approved bindings
-(`lib/JawnOS/Domain/AgentTools.pm`), the wrist's fast grammar
+(`lib/JawnOS/Domain/AgentTools.pm`), the wrist's generic start/stop fast lane
 (`lib/JawnOS/Domain/Ai.pm` `voice_command_parse`) and the peer allow-list
 (`lib/JawnOS/Manager/Part28.pm`). The same capability is written in up to six
 places, so the vocabularies drift (see `docs/voice-command-audit.md`,
@@ -326,7 +326,8 @@ for bindings ("never `eval` or `do` a file, string or setting from this table").
 
 | Primitive | Effect | Surfaces |
 |---|---|---|
-| `say`, `find` | read | voice, guide, associate, peer, script |
+| `say` | read | voice, guide, associate, peer, script |
+| `find` | read | voice, guide, associate, script |
 | `open-app`, `play-music` | effect | voice, guide, associate, peer, script |
 | `app` | read or write, by the action's declared kind | voice, guide, associate, script |
 | `tool` | read or write, by the tool-kind callback | voice, guide, associate, script |
@@ -335,7 +336,8 @@ for bindings ("never `eval` or `do` a file, string or setting from this table").
 
 `tool` names one of the Guide's live tools (`measure`, `money`, `find`, …) and
 carries its parameters as slots; it is the closed primitive the golden compile
-uses for `@gb::guide_tools`.
+uses for `@gb::guide_tools`. `%CAP_PRIM_SURFACE` is the one source for this
+table.
 
 The effect lattice is `read < effect < write < compute`; a body's effect is the
 least upper bound of its expanded terms. An `app` or `tool` whose kind the
@@ -383,6 +385,57 @@ Definitions are **listed only on the surfaces they declare**: `help.pl`'s
 skip a definition whose compiled capabilities do not all carry it. A definition
 with no compiled surfaces is listed nowhere. The Guide window passes `guide`, an
 app's associate `associate`, the voice `voice`, and the peer rail `peer`.
+
+## The peer surface and the wrist fast lane
+
+The peer rail and the wrist are often mistaken for a second control surface.
+They are not. Both read the same registry, and the one projection table each
+needs is named below.
+
+**The peer rail** (`lib/JawnOS/Manager/Part28.pm`). The `$remote_peer_verbs`
+helper builds one hash from:
+
+- `@REMOTE_PEER_GUIDE_VERBS`, the eight guide tools `remote_command_execute`
+runs directly (`open_app close_app play_music measure where_when say ask done`);
+- every approved definition whose compiled capabilities all declare `peer`
+(`help::definition_verb_names('peer')`); and
+- every learned verb (`help::learned_verbs()`).
+
+The **same hash** is passed to `help::actions_prompt(..., 'peer')` and used by
+the verb gate, so the prompt cannot offer a verb the rail refuses and the rail
+cannot accept one the prompt never offered. A direct verb outside the set is
+refused (`unknown verb`); `qa_install`/`qa_retime`/`qa_run_now` and
+`release_probe`/`release_now` stay beside it as machine actions that are never
+offered to the model.
+
+The eight remain declared because the compiler cannot yet put a guide tool on
+`peer`: `capability_lang_emit_guide_tool` writes the generic `tool` primitive and
+`%CAP_PRIM_SURFACE` keeps `tool` off the peer surface, so a compiled guide tool
+always carries `voice guide associate script` and never `peer`. `t/641` pins
+both facts; when the registry carries a peer surface per guide tool, delete the
+declaration and let the compiled records supply the whole set.
+
+**The wrist fast lane** (`lib/JawnOS/Domain/Ai.pm` `voice_command_parse`). This
+is a generic start/stop lane, not a surface. Its `on`/`off` words are English
+synonyms for the two toggle states, and the target is whatever follows them: any
+app name, with no app vocabulary to compare against a registry. A hit writes
+that app's own `toggle` setting and a start/stop appointment through
+`voice_command_apply`; an unknown target still writes a toggle row. Everything
+else a wrist clip can ask for goes through the voice brain and the compiled
+registry below.
+
+The voice allow-list is `help::live_verb_names('voice')` plus the approved
+bindings plus its own `help` turn; a narrow load without `help.pl` falls back to
+`@gb::guide_tools` directly rather than a second literal. The vocabulary that is
+still hand-written is short and precise:
+
+| Where | What it is | Why it is not compiled |
+|---|---|---|
+| `Part28.pm` `@REMOTE_PEER_GUIDE_VERBS` | the peer's built-in guide tools | the compiler keeps `tool` off `peer` (above) |
+| `Part28.pm` `remote_command_run` | the `qa_*` / `release_*` branches | machine actions, not Guide verbs; never offered |
+| `Ai.pm` `%voice_unhandled` | verbs the voice has no branch for (`page`, `translate_page`, `schedule`, `discard`, `learn`) | a presentation exclusion, not a vocabulary |
+| `Ai.pm` `%phrase` / `@order` | the "what can I say" suggestions | prose, filtered by the allow-list |
+| `Ai.pm` `%on` / `%off` | start/stop synonyms | the wrist's generic fast lane (above) |
 
 ## Two sources, one compiler
 
@@ -563,6 +616,7 @@ only on the surfaces it declares.
 | `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | **partly landed**: `request_tool` takes a jawncode `source` and the compiler chooses `definition` vs `patch` (`t/633`); macro instantiation is still planned |
 | A merged definition executes by name: slots bind, terms map to actions, gates/confirmation/stop are the program's, fingerprint gates compute/run-command | **landed** (`t/633`) |
 | `compute` is real: a closed expression evaluator behind the fingerprint gate, listed only on its declared surfaces | **landed** (`t/635`) |
+| Peer allow-list derives from the compiled `peer` surface; the eight built-in guide tools are one declared projection until the registry carries a peer surface of its own | **landed** (`t/641`) |
 
 ## Tests
 
@@ -627,5 +681,13 @@ only on the surfaces it declares.
 - `t/637-jawncode-tick-cadence.t` — the opt-in cadence: off by default, the
   interval/due/next logic, dispatcher-only, the minion lock, the slow-loop hook,
   the Configure switch/cadence and JS, and the help-topic line.
+- `t/641-peer-surface.t` — the peer allow-list is the declared built-in guide
+  verbs plus the compiled definitions that declare `peer` plus learned verbs;
+  the prompt offers exactly that set and the verb gate accepts exactly it (a
+  guide-only definition and an unlisted guide tool are refused); the declared
+  verbs are live guide tools, and the compiler still emits guide tools without a
+  `peer` surface (the reason the projection remains). It also pins
+  `voice_command_parse` as a free-target on/off fast lane and checks the voice
+  allow-list keeps no second literal.
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.

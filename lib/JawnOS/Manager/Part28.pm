@@ -622,6 +622,43 @@ sub guide_request_app {
 	return { ok => 1, app => $key, uuid => '' };
 }
 
+# The peer's built-in surface: the guide tools remote_command_execute runs
+# directly. One declaration feeds both the prompt and the verb gate, so a verb
+# cannot be offered without somewhere to run, and cannot be run without being
+# offered. A cross-machine guide tool is added here and given a branch in
+# remote_command_execute (docs/voice-funnel.md).
+#
+# The rest of the peer surface is compiled and needs no change here:
+# $remote_peer_verbs adds every approved definition whose compiled
+# capabilities all declare `peer` (help::definition_verb_names) and every
+# learned verb, exactly as the Guide and voice allow-lists read them. The
+# compiler cannot yet put a guide tool on `peer`: capability_lang_emit_guide_tool
+# writes the generic `tool` primitive and %CAP_PRIM_SURFACE keeps `tool` off the
+# peer surface. So this declared set is the peer projection of @gb::guide_tools
+# until the registry carries a peer surface of its own; t/641 pins it.
+our @REMOTE_PEER_GUIDE_VERBS = qw/open_app close_app play_music measure where_when say ask done/;
+
+# The peer allow-list at runtime, from the same records the other surfaces read:
+# the declared built-ins, the compiled definitions that declare `peer`, and the
+# learned verbs this executor runs. Both the prompt and the gate take this hash,
+# so neither can offer a verb the other refuses.
+my $remote_peer_verbs = sub {
+	my %verbs = map { $_ => 1 } @REMOTE_PEER_GUIDE_VERBS;
+	my @defs = @{ (eval { &help::definition_verb_names('peer') }) || [] };
+	foreach my $d ( @defs ) {
+		next unless ref $d eq 'HASH';
+		my $name = $d->{'name'} // '';
+		$verbs{$name} = 1 if $name =~ /^[a-z][a-z0-9_]{1,40}$/;
+	}
+	my @learned = @{ (eval { &help::learned_verbs() }) || [] };
+	foreach my $v ( @learned ) {
+		next unless ref $v eq 'HASH';
+		my $name = $v->{'name'} // '';
+		$verbs{$name} = 1 if $name =~ /^[a-z][a-z0-9_]{1,40}$/;
+	}
+	return \%verbs;
+};
+
 sub remote_command_run($c, $data) {
 	my $text = $data->{'text'} // '';
 	my $verb = $data->{'verb'} // '';
@@ -630,7 +667,7 @@ sub remote_command_run($c, $data) {
 	$args = {} unless ref $args eq 'HASH';
 	my $action;
 	if ($verb) {
-		my $live = &help::live_verb_names('peer');
+		my $live = $remote_peer_verbs->();
 		# qa_install is a machine action, not a Guide verb: the Configure panel
 		# sends it over this same signed rail to prepare the target's QA
 		# environment. qa_retime and qa_run_now are the same kind of action -
@@ -651,10 +688,10 @@ sub remote_command_run($c, $data) {
 		# the peer's own guide reads it, so the command stays on that machine
 		my $model = $data->{'model'} || &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' });
 		return { ok => 0, error => 'no agent on this machine to read that' } unless $model;
-		# Only the verbs this executor actually runs are offered, so the peer's guide
-		# cannot pick an action whose effect has nowhere to go.
-		my %remote_verbs = map { $_ => 1 } qw/open_app close_app play_music measure where_when say ask done/;
-		my $system = &help::actions_prompt(\%remote_verbs, undef, '', 1, 'peer') . "\n\nRight now it is " . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . ".\n";
+		# The same peer set the verb gate uses: the built-in verbs this executor
+		# runs, plus the compiled definitions that declare `peer` and the learned
+		# verbs. The prompt cannot name an action whose effect has nowhere to go.
+		my $system = &help::actions_prompt($remote_peer_verbs->(), undef, '', 1, 'peer') . "\n\nRight now it is " . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . ".\n";
 		my ($out) = &subs::evaluation_model_call_role('help_assistant', $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'));
 		$action = $out ? &subs::json_from_model($out) : undef;
 		return { ok => 0, error => 'the guide returned nothing readable' } unless $action && $action->{'action'};
