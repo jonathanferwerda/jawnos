@@ -386,6 +386,9 @@ struct SharedInner {
     sink_status: Vec<SinkStatus>,
     /// The audio engine's current master sample, or `None` for the wall clock.
     master_sample: Option<u64>,
+    /// When `master_sample` arrived, so the worker can advance it between the
+    /// supervisor's polls instead of releasing only one frame per poll.
+    master_at: Option<Instant>,
     /// Samples per second in `master_sample`.
     rate: u32,
     /// A switch the control thread queued for the worker.
@@ -475,6 +478,7 @@ impl Engine {
                     source_name: String::new(),
                     sink_status: Vec::new(),
                     master_sample: None,
+                    master_at: None,
                     rate: DEFAULT_MASTER_RATE,
                     switch_request: None,
                     seek_request: None,
@@ -1031,6 +1035,7 @@ fn clock_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
     {
         let mut inner = lock(&engine.shared);
         inner.master_sample = master_sample;
+        inner.master_at = master_sample.map(|_| Instant::now());
         inner.rate = rate;
     }
     json!({
@@ -1094,6 +1099,7 @@ fn seek_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
             rate,
         });
         inner.master_sample = Some(master_sample);
+        inner.master_at = Some(Instant::now());
         inner.rate = rate;
     }
     json!({
@@ -2756,6 +2762,15 @@ fn build_sinks(
 }
 
 /// The wall time one frame occupies at `fps`.
+/// The master's position now, from the last sample and the wall time since it
+/// arrived. The video supervisor publishes the audio engine's sample about five
+/// times a second; without this a frame would only be released on each update
+/// and a 30 fps picture would run at the poll rate.
+fn estimated_master(sample: u64, at: Instant, rate: u32, now: Instant) -> u64 {
+    let elapsed = now.saturating_duration_since(at);
+    sample.saturating_add((elapsed.as_secs_f64() * f64::from(rate)) as u64)
+}
+
 fn frame_duration(fps: &FrameRate) -> Duration {
     let numerator = u128::from(fps.numerator).max(1);
     let denominator = u128::from(fps.denominator);
@@ -3175,6 +3190,7 @@ fn run_worker(
                         let mut inner = lock(&shared);
                         inner.last_error = None;
                         inner.master_sample = Some(request.master_sample);
+                        inner.master_at = Some(Instant::now());
                         inner.rate = request.rate;
                     }
                     last_master = Some(request.master_sample);
@@ -3481,10 +3497,17 @@ fn run_worker(
         // effect on the next one without restarting the worker. A backward jump
         // (a seek in the audio) re-anchors the source instead of letting its
         // `pts` stay ahead of the master and hold the last frame forever.
-        let (master_sample, rate) = {
+        let (master_sample, rate, master_at) = {
             let inner = lock(&shared);
-            (inner.master_sample, inner.rate)
+            (inner.master_sample, inner.rate, inner.master_at)
         };
+        // The supervisor publishes the audio engine's sample about five times a
+        // second. Between updates the master keeps advancing with the wall
+        // clock, or a 30 fps picture would be released only at the poll rate.
+        let master_sample = master_sample.map(|sample| match master_at {
+            Some(at) => estimated_master(sample, at, rate, Instant::now()),
+            None => sample,
+        });
         if let Some(master) = master_sample {
             master_mode = true;
             let samples_per_frame = frame_samples(&program_info.fps, rate);
@@ -4984,6 +5007,16 @@ mod tests {
         assert_eq!(
             backward_seek(1_000_000, 1_000, rate, frame),
             Some(samples_to_pts_ns(1_000, rate))
+        );
+    }
+
+    #[test]
+    fn the_master_advances_between_clock_updates() {
+        let at = Instant::now();
+        assert_eq!(estimated_master(48_000, at, 48_000, at), 48_000);
+        assert_eq!(
+            estimated_master(48_000, at, 48_000, at + Duration::from_millis(500)),
+            72_000
         );
     }
 

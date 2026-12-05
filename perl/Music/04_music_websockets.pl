@@ -583,11 +583,12 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		my $pos = (ref $status eq 'HASH' && ref $status->{'transport'} eq 'HASH')
 			? $status->{'transport'}{'position'} : $st->{'audio_time'};
 		$pos = $st->{'audio_time'} unless defined $pos && $pos =~ /\A\d+(?:\.\d+)?\z/;
+		# A playing transport refuses a new clip set. A start with no clips
+		# retunes the gain and seeks to the same position, keeping the takes.
 		eval {
 			&JawnOS::Audio::Engine::audio_engine_transport('start', {
 				position => 0 + $pos,
 				gain     => $level,
-				clips    => $st->{'audio_clips'},
 			}, 180);
 		};
 	};
