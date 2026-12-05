@@ -240,6 +240,7 @@ $catalog{'hi'} = {
 		'common.save' => 'सहेजें',
 		'common.search' => 'खोजें',
 		'search.apps' => 'ऐप्स',
+		'search.all' => 'सभी',
 		'search.engines' => 'खोज इंजन',
 		'search.find_engine' => 'इंजन खोजें',
 		'search.refresh' => 'ताज़ा करें',

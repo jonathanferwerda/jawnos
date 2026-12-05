@@ -240,6 +240,7 @@ $catalog{'ru'} = {
 		'common.save' => 'Сохранить',
 		'common.search' => 'Поиск',
 		'search.apps' => 'Приложения',
+		'search.all' => 'Всё',
 		'search.engines' => 'Поисковые системы',
 		'search.find_engine' => 'Найти систему',
 		'search.refresh' => 'Обновить',

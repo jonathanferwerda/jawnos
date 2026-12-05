@@ -240,6 +240,7 @@ $catalog{'zh'} = {
 		'common.save' => '保存',
 		'common.search' => '搜索',
 		'search.apps' => '应用',
+		'search.all' => '全部',
 		'search.engines' => '搜索引擎',
 		'search.find_engine' => '查找搜索引擎',
 		'search.refresh' => '刷新',

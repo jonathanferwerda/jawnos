@@ -604,6 +604,7 @@ our %SUB = (
 	'sealed_file_to_path'                    => 'JawnOS/Manager/Part02.pm',
 	'sealed_thumb_prefix'                    => 'JawnOS/Manager/Part02.pm',
 	'search_app_matches'                     => 'JawnOS/Manager/Part21.pm',
+	'search_measure_matches'                 => 'JawnOS/Manager/Part01.pm',
 	'search_enabled_engines'                 => 'JawnOS/Manager/Part21.pm',
 	'search_engine_add_custom'               => 'JawnOS/Manager/Part22.pm',
 	'search_engine_all'                      => 'JawnOS/Manager/Part21.pm',

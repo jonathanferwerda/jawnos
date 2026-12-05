@@ -240,6 +240,7 @@ $catalog{'en'} = {
 		'common.save' => 'Save',
 		'common.search' => 'Search',
 		'search.apps' => 'Apps',
+		'search.all' => 'All',
 		'search.engines' => 'Search engines',
 		'search.find_engine' => 'Find an engine',
 		'search.refresh' => 'Refresh',

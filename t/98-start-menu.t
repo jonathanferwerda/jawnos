@@ -39,7 +39,7 @@ like($menu_js, qr/window\.jawnosSearchAppOpen\(search, 'apps'\)/,
 my $search_js = read_file(root() . '/public/js/manager/search.js');
 like($search_js, qr/window\.jawnosSearchAppOpen = function \(search, tab\)/,
 	'the Search opener accepts the tab to land on');
-like($search_js, qr/if \(tab === 'apps' \|\| tab === 'web' \|\| tab === 'ai'\) \{ saveTab\(tab\); \}/,
+like($search_js, qr/if \(tab === 'all' \|\| tab === 'apps' \|\| tab === 'web' \|\| tab === 'ai'\) \{ saveTab\(tab\); \}/,
 	'and saves it before the window initialises');
 my $taskbar_js = read_file(root() . '/public/js/manager/taskbar.js');
 my $help_features = read_file(root() . '/perl/help/topics_features.pl');

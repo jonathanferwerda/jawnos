@@ -373,6 +373,7 @@ sub search_index_setting;
 sub search_index_signature;
 sub search_index_icon;
 sub search_app_matches;
+sub search_measure_matches;
 sub search_engine_state;
 sub search_engine_all;
 sub search_engine_group;

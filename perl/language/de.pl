@@ -240,6 +240,7 @@ $catalog{'de'} = {
 		'common.save' => 'Speichern',
 		'common.search' => 'Suchen',
 		'search.apps' => 'Apps',
+		'search.all' => 'Alle',
 		'search.engines' => 'Suchmaschinen',
 		'search.find_engine' => 'Suchmaschine finden',
 		'search.refresh' => 'Aktualisieren',

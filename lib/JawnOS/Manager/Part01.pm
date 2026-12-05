@@ -502,8 +502,69 @@ sub help_search($q, $device = undef) {
 	@all = @all[0 .. 7] if @all > 8;
 	my @named = sort keys %named;
 	@named = @named[0 .. 15] if @named > 16;
-	return { query => $q, count => $visible_count, apps => \@apps, files => \@all, named => \@named, first => $first, last => $last, next => $next };
+	return { query => $q, count => $visible_count, apps => \@apps, files => \@all, named => \@named, measures => &search_measure_matches($q), first => $first, last => $last, next => $next };
 }
+
+# The measured readings a person logged. app_measures names each reading's
+# unit; the readings themselves live in the appointments.measures JSON array,
+# one hash per moment. The newest 400 rows are read first because a search for
+# a weigh-in means the recent one, not a decade of history, and the result is
+# bounded; each match is the shape the screen draws and the AI grounds on:
+#   { key, label, value, unit, when, ts, app }
+sub search_measure_matches($q) {
+	$q = &subs::unformat_name($q || '');
+	return [] unless length $q >= 2;
+	my $needle = lc $q;
+	# unformat_name gave spaces as underscores; the labels and values a person
+	# reads are spaced, so match on the spaced form too.
+	$needle =~ s/_/ /g;
+	# A cheap LIKE pre-filter keeps a keystroke from decoding the whole history.
+	# The measure key is in the JSON and a label is the key spaced, so both forms
+	# are tried; the keys and numeric values measures hold are ASCII, so this
+	# cannot hide a match the decode below would have found.
+	my $like_key = '%' . $q . '%';
+	(my $spaced = $q) =~ s/_/ /g;
+	my $like_space = '%' . $spaced . '%';
+	my $rows = eval {
+		&subs::db_query("select app, timestamp, measures from appointments where measures is not null and measures != '' and (measures like ? or measures like ?) order by cast(timestamp as integer) desc limit 400", $like_key, $like_space)->hashes;
+	} || [];
+	my (%seen, @out);
+	ROW: foreach my $row ( @{$rows} ) {
+		my $list = eval { decode_json($row->{'measures'}) } || [];
+		next unless ref $list eq 'ARRAY';
+		foreach my $entry ( @{$list} ) {
+			next unless ref $entry eq 'HASH';
+			foreach my $key ( sort keys %{$entry} ) {
+				next if $key eq 'uuid' || $key eq 'ts' || $key eq 'timestamp' || $key eq 'server_time';
+				my $value = $entry->{$key};
+				next unless defined $value && !ref $value && length "$value";
+				my $label = &subs::format_name($key);
+				my $plain = $key;
+				$plain =~ s/_/ /g;
+				next if index(lc($label . ' ' . $plain . ' ' . $value), $needle) < 0;
+				my $ts = $entry->{'ts'} || $entry->{'timestamp'} || $row->{'timestamp'};
+				next unless defined $ts && $ts =~ /^\d+$/;
+				my $unit = eval { &subs::_voice_funnel_measure_unit($row->{'app'}, $key) } || '';
+				$unit = '' if lc($unit) eq lc($key);
+				my $when = eval { localtime($ts / 1000)->strftime('%A %B %d, %Y') } || '';
+				my $id = join('|', $row->{'app'} // '', $key, $ts, "$value");
+				next if $seen{$id}++;
+				push @out, {
+					key   => $key,
+					label => $label,
+					value => "$value",
+					unit  => $unit,
+					when  => $when,
+					ts    => 0 + $ts,
+					app   => $row->{'app'} // '',
+				};
+				last ROW if scalar @out >= 10;
+			}
+		}
+	}
+	return \@out;
+}
+
 
 # A person's birthday. "<name>'s [next|last] [Nth] birthday" (and "when is/was
 # <name>'s birthday") names the annual occasion: the plain form is the next one to

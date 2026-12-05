@@ -240,6 +240,7 @@ $catalog{'ko'} = {
 		'common.save' => '저장',
 		'common.search' => '검색',
 		'search.apps' => '앱',
+		'search.all' => '전체',
 		'search.engines' => '검색 엔진',
 		'search.find_engine' => '엔진 찾기',
 		'search.refresh' => '새로 고침',

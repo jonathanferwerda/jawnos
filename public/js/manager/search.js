@@ -1,10 +1,11 @@
-// Search is one window with three contexts: Apps (the house's appointments and
-// apps), Web (the engines that are switched on), and AI (a conversation with the
-// model chosen in its own row). Only the active tab is asked, and the tab is
-// remembered, so a search never mixes the three. A web result opens the JawnOS
+// Search is one window with four contexts: All (the house's apps and records,
+// with the web loaded on request), Apps (the house's appointments and apps), Web
+// (the engines that are switched on), and AI (a conversation with the model
+// chosen in its own row). Only the active tab is asked, and the tab is
+// remembered, so a search never mixes the four. A web result opens the JawnOS
 // Browser - the Search window itself stays where it is. The gear on the tabs row
 // opens the engine settings (searchable, enabled engines first) and a Browser
-// button can add a site.
+// button can add a site. An empty field offers the searches last run.
 ( function () {
 	if (window.jawnosSearchAppOpen) { return; }
 
@@ -12,17 +13,59 @@
 
 	var TAB_KEY = 'jawnos_search_tab';
 	var AI_MODEL_KEY = 'jawnos_search_ai_model';
-	var state = { tab: 'apps', seq: 0, timer: null, suggestTimer: null, engines: null, enginesFilter: '', messages: [] };
+	var RECENT_KEY = 'jawnos_search_recent';
+	var state = { tab: 'all', seq: 0, timer: null, suggestTimer: null, engines: null, enginesFilter: '', messages: [] };
 
 	function storedTab() {
 		var tab = '';
 		try { tab = localStorage.getItem(TAB_KEY) || ''; } catch (e) { tab = ''; }
-		return (tab === 'web' || tab === 'ai') ? tab : 'apps';
+		return (tab === 'all' || tab === 'apps' || tab === 'web' || tab === 'ai') ? tab : 'all';
 	}
 
 	function saveTab(tab) {
 		state.tab = tab;
 		try { localStorage.setItem(TAB_KEY, tab); } catch (e) {}
+	}
+
+	function recentLoad() {
+		var list = null;
+		try { list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch (e) { list = []; }
+		if (!$.isArray(list)) { list = []; }
+		return list;
+	}
+
+	function recentStore(list) {
+		try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch (e) {}
+	}
+
+	// The last searches, newest first, deduped by the words and the tab they were
+	// run under. Only an explicit search (Enter, a tab, a chip) is kept, never a
+	// half-typed one, so the list is worth clicking.
+	function recentSave(q, tab) {
+		if (tab !== 'all' && tab !== 'apps' && tab !== 'web') { return; }
+		var out = [{ q: q, tab: tab }];
+		$.each(recentLoad(), function (i, entry) {
+			if (entry && entry.q && (entry.q !== q || entry.tab !== tab)) {
+				out.push({ q: entry.q, tab: entry.tab || '' });
+			}
+		});
+		if (out.length > 10) { out = out.slice(0, 10); }
+		recentStore(out);
+	}
+
+	function recentRender() {
+		var list = $.grep(recentLoad(), function (entry) { return entry && entry.q; });
+		if (!list.length) { return false; }
+		var box = $('<div>');
+		box.append($('<div class="search_app_section"></div>').text(T('Recent searches')));
+		$.each(list, function (i, entry) {
+			box.append($('<div class="search_app_recent"></div>')
+				.attr('data-q', entry.q).attr('data-tab', entry.tab || '').text(entry.q));
+		});
+		box.append($('<div class="search_app_recent_clear" id="search_app_recent_clear"></div>')
+			.text(T('Clear recent searches')));
+		results().empty().append(box);
+		return true;
 	}
 
 	function results() { return $('#search_app_results'); }
@@ -132,40 +175,64 @@
 		if (records.count) { return true; }
 		if (records.named && records.named.length) { return true; }
 		if (records.files && records.files.length) { return true; }
+		if (records.measures && records.measures.length) { return true; }
 		return !!(records.first || records.last || records.next);
 	}
 
-	function renderAppsRecords(list, records) {
+	function recordsSection(records) {
+		if (!recordsPresent(records)) { return null; }
+		var section = $('<div>').append(
+			$('<div class="search_app_section"></div>').text(T('In your records')));
+		$.each(records.named || [], function (i, name) {
+			section.append($('<div class="search_app_record"></div>').text(name));
+		});
+		$.each(records.files || [], function (i, file) {
+			section.append($('<div class="search_app_record search_app_record_file"></div>').text(file));
+		});
+		$.each(records.measures || [], function (i, m) {
+			if (!m) { return; }
+			var label = (m.label == null) ? '' : String(m.label);
+			var value = (m.value == null) ? '' : String(m.value);
+			var unit = (m.unit == null) ? '' : String(m.unit);
+			var row = $('<div class="search_app_record search_app_measure"></div>');
+			row.append($('<span class="search_app_measure_value"></span>')
+				.text(label + ' ' + value + (unit ? ' ' + unit : '')));
+			var meta = [];
+			if (m.when != null && String(m.when).length) { meta.push(String(m.when)); }
+			if (m.app != null && String(m.app).length) { meta.push(String(m.app)); }
+			if (meta.length) {
+				row.append($('<span class="search_app_measure_meta"></span>').text(' · ' + meta.join(' · ')));
+			}
+			section.append(row);
+		});
+		$.each(['first', 'last', 'next'], function (i, key) {
+			var hit = records[key];
+			if (hit && hit.when) {
+				section.append($('<div class="search_app_record_dates"></div>')
+					.text(hit.when + ' (' + (hit.app || '') + ')'));
+			}
+		});
+		return section;
+	}
+
+	// The apps that match, then the house's own records drawn underneath them.
+	// The records show even when no app matches, so a search for a file still
+	// answers. A record can match without an appointment (a note, a mail subject,
+	// a filed item), so the appointment count alone is not the gate.
+	function appsSection(list, records) {
 		var box = $('<div>');
 		var apps = list || [];
 		$.each(apps, function (i, entry) { box.append(appRow(entry)); });
-
-		var hasRecords = recordsPresent(records);
-		if (hasRecords) {
-			var section = $('<div>').append(
-				$('<div class="search_app_section"></div>').text(T('In your records')));
-			$.each(records.named || [], function (i, name) {
-				section.append($('<div class="search_app_record"></div>').text(name));
-			});
-			$.each(records.files || [], function (i, file) {
-				section.append($('<div class="search_app_record search_app_record_file"></div>').text(file));
-			});
-			$.each(['first', 'last', 'next'], function (i, key) {
-				var hit = records[key];
-				if (hit && hit.when) {
-					section.append($('<div class="search_app_record_dates"></div>')
-						.text(hit.when + ' (' + (hit.app || '') + ')'));
-				}
-			});
-			box.append(section);
+		var section = recordsSection(records);
+		if (section) { box.append(section); }
+		if (!apps.length && !section) {
+			box.append($('<div class="search_app_note"></div>').text(T('No apps match.')));
 		}
-
-		if (!apps.length && !hasRecords) { note(T('No apps match.')); return; }
-		if (!apps.length) {
+		else if (!apps.length) {
 			box.prepend($('<div class="search_app_note"></div>')
 				.text(T('No apps match, but your records do.')));
 		}
-		results().empty().append(box);
+		return box;
 	}
 
 	// Wikipedia title suggestions ride under the field while the person types.
@@ -192,7 +259,7 @@
 	// cannot replace a newer one or a query the person has already changed.
 	function suggest(q) {
 		$.getJSON('/manager/search/web', { q: q, suggest: 1 }, function (data) {
-			if (state.tab !== 'web' || query() !== q) { return; }
+			if ((state.tab !== 'web' && state.tab !== 'all') || query() !== q) { return; }
 			renderChips((data && data.suggestions) || []);
 		});
 	}
@@ -223,7 +290,7 @@
 		return card;
 	}
 
-	function renderWeb(engines, wiki) {
+	function webSection(engines, wiki) {
 		var box = $('<div>');
 		var card = wikiCard(wiki);
 		if (card) { box.append(card); }
@@ -244,16 +311,32 @@
 				box.append(row);
 			});
 		});
-		if (!any) { noEngines(); return; }
-		results().empty().append(box);
+		if (!any) { return null; }
+		return box;
+	}
+
+	// The All tab is the house's own answer with the web underneath. The engines
+	// are asked only when the person loads the web, so the first answer is cheap;
+	// web is { engines, wiki } or null while it is still on its way.
+	function renderAll(apps, records, web) {
+		var box = $('<div>');
+		box.append(appsSection(apps, records));
+		if (web) {
+			var section = webSection(web.engines, web.wiki);
+			if (section) { box.append(section); }
+		}
+		return box;
+	}
+
+	function noEnginesNote() {
+		return $('<div class="search_app_note"></div>')
+			.append($('<span></span>').text(T('No search engines are on.')))
+			.append($('<button type="button" class="search_app_open_settings"></button>')
+				.text(T('Choose search engines')));
 	}
 
 	function noEngines() {
-		var root = results().empty();
-		root.append($('<div class="search_app_note"></div>')
-			.append($('<span></span>').text(T('No search engines are on.')))
-			.append($('<button type="button" class="search_app_open_settings"></button>')
-				.text(T('Choose search engines'))));
+		results().empty().append(noEnginesNote());
 	}
 
 	function engineEnabled() {
@@ -308,7 +391,8 @@
 		if (next) { loadEngines(true); }
 	}
 
-	function run() {
+	function run(full) {
+		full = !!full;
 		var q = query();
 		var tab = state.tab;
 		var seq = ++state.seq;
@@ -316,10 +400,14 @@
 		markTabs();
 		if (tab !== 'web') { chipClear(); }
 
+		if (full && q.length >= 2) { recentSave(q, tab); }
+
 		if (!q.length) {
+			if (tab === 'ai') { renderThread(); return; }
+			if (recentRender()) { return; }
 			if (tab === 'apps') { note(T('Type a name to find an app.')); }
 			else if (tab === 'web') { note(T('Type a search and press Enter.')); }
-			else { renderThread(); }
+			else { note(T('Type a name to search.')); }
 			return;
 		}
 
@@ -337,7 +425,7 @@
 					note(T('The house did not answer.'));
 					return;
 				}
-				renderAppsRecords(appsList, records);
+				results().empty().append(appsSection(appsList, records));
 			};
 			$.getJSON('/manager/search/apps', { search: q }, function (data) {
 				appsDone = true;
@@ -361,13 +449,79 @@
 			return;
 		}
 
+		if (tab === 'all') {
+			busy(T('Searching...'));
+			// The All tab answers with the house's apps and records at once and
+			// asks the engines only when the person loads the web (a full run). It
+			// still asks for title chips cheaply so a Wikipedia title can be picked.
+			var wantWeb = full && q.length >= 2 && engineEnabled();
+			var allAppsDone = false, allRecordsDone = false, allAppsFailed = false;
+			var allApps = [], allRecords = null, web = null;
+			var drawAll = function () {
+				if (!allAppsDone || !allRecordsDone) { return; }
+				if (seq !== state.seq) { return; }
+				if (allAppsFailed && !allApps.length && !recordsPresent(allRecords) && !web) {
+					note(T('The house did not answer.'));
+					return;
+				}
+				var box = renderAll(allApps, allRecords, web);
+				if (!web) {
+					if (wantWeb) {
+						box.append($('<div class="search_app_note"></div>').text(T('Searching the web...')));
+					}
+					else if (q.length >= 2 && !engineEnabled()) {
+						box.append(noEnginesNote());
+					}
+					else if (q.length >= 2) {
+						box.append($('<button type="button" class="search_app_all_web"></button>')
+							.text(T('Search the web for') + ' “' + q + '”'));
+					}
+				}
+				results().empty().append(box);
+			};
+			$.getJSON('/manager/search/apps', { search: q }, function (data) {
+				allAppsDone = true;
+				allApps = (data && data.apps) || [];
+				drawAll();
+			}).fail(function () {
+				allAppsDone = true;
+				allAppsFailed = true;
+				allApps = [];
+				drawAll();
+			});
+			$.getJSON('/manager/help/find', { q: q }, function (data) {
+				allRecordsDone = true;
+				allRecords = data || null;
+				drawAll();
+			}).fail(function () {
+				allRecordsDone = true;
+				allRecords = null;
+				drawAll();
+			});
+			if (q.length >= 2) { suggest(q); }
+			if (wantWeb) {
+				$.getJSON('/manager/search/web', { q: q }, function (data) {
+					if (seq !== state.seq) { return; }
+					web = { engines: (data && data.engines) || [], wiki: data && data.wiki };
+					drawAll();
+				}).fail(function () {
+					if (seq !== state.seq) { return; }
+					web = { engines: [], wiki: null };
+					drawAll();
+				});
+			}
+			return;
+		}
+
 		if (tab === 'web') {
 			if (q.length < 2) { note(T('Type at least two letters.')); return; }
 			if (!engineEnabled()) { noEngines(); return; }
 			busy(T('Searching the web...'));
 			$.getJSON('/manager/search/web', { q: q }, function (data) {
 				if (seq !== state.seq) { return; }
-				renderWeb((data && data.engines) || [], data && data.wiki);
+				var section = webSection((data && data.engines) || [], data && data.wiki);
+				if (section) { results().empty().append(section); }
+				else { noEngines(); }
 				renderChips((data && data.suggestions) || []);
 			}).fail(function () {
 				if (seq === state.seq) { note(T('The house did not answer.')); }
@@ -420,7 +574,7 @@
 	// window last remembered (the start menu's Search icon).
 	window.jawnosSearchAppOpen = function (search, tab) {
 		var q = (search == null) ? '' : String(search);
-		if (tab === 'apps' || tab === 'web' || tab === 'ai') { saveTab(tab); }
+		if (tab === 'all' || tab === 'apps' || tab === 'web' || tab === 'ai') { saveTab(tab); }
 		$('#search_results').hide();
 		$('#start_menu').hide();
 		if (typeof pseudonymHomeHider === 'function') { pseudonymHomeHider(pseudonymHIntervals); }
@@ -436,9 +590,9 @@
 	};
 
 	$(document).on('click', '#search_app_tabs .search_app_tab', function () {
-		var tab = $(this).attr('data-tab') || 'apps';
+		var tab = $(this).attr('data-tab') || 'all';
 		saveTab(tab);
-		run();
+		run(true);
 	});
 
 	$(document).on('click', '#search_app_gear', function (e) {
@@ -490,7 +644,7 @@
 			chipClear();
 			return;
 		}
-		state.timer = setTimeout(run, 350);
+		state.timer = setTimeout(function () { run(false); }, 350);
 		if (state.tab !== 'web') { chipClear(); return; }
 		// Suggestions debounce on their own short timer so a title can appear
 		// before the engines are asked.
@@ -507,14 +661,37 @@
 		var title = $(this).attr('data-title') || $(this).text();
 		$('#search_app_input').val(title);
 		chipClear();
-		run();
+		run(true);
+	});
+
+	// The All tab loads the engines only when the person asks; this row is the ask.
+	$(document).on('click', '.search_app_all_web', function (e) {
+		e.preventDefault();
+		run(true);
+	});
+
+	// A recent search is one click away: it puts the words back in the field,
+	// restores the tab it was run under, and searches again.
+	$(document).on('click', '.search_app_recent', function (e) {
+		e.preventDefault();
+		var q = $(this).attr('data-q') || '';
+		var tab = $(this).attr('data-tab') || '';
+		if (tab === 'all' || tab === 'apps' || tab === 'web' || tab === 'ai') { saveTab(tab); }
+		$('#search_app_input').val(q);
+		run(true);
+	});
+
+	$(document).on('click', '#search_app_recent_clear', function (e) {
+		e.preventDefault();
+		recentStore([]);
+		run(false);
 	});
 
 	$(document).on('keydown', '#search_app_input', function (e) {
 		if (e.keyCode == 13) {
 			e.preventDefault();
 			clearTimeout(state.timer);
-			run();
+			run(true);
 		}
 	});
 

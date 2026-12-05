@@ -230,6 +230,7 @@ sub action_26602 {
 		$house->{'count'}
 		|| ($house->{'named'} && @{ $house->{'named'} })
 		|| ($house->{'files'} && @{ $house->{'files'} })
+		|| ($house->{'measures'} && @{ $house->{'measures'} })
 		|| $house->{'first'} || $house->{'last'} || $house->{'next'}
 	);
 	if ($house_hit) {
@@ -243,6 +244,15 @@ sub action_26602 {
 		my @files = @{ $house->{'files'} || [] };
 		splice(@files, 8) if @files > 8;
 		push @lines, 'files: ' . join(', ', @files) if @files;
+		my @measures = @{ $house->{'measures'} || [] };
+		splice(@measures, 8) if @measures > 8;
+		push @lines, 'measures: ' . join(', ', map {
+			my $m = $_;
+			my $one = ($m->{'label'} // $m->{'key'} // '') . ' ' . ($m->{'value'} // '');
+			$one .= ' ' . $m->{'unit'} if defined $m->{'unit'} && length $m->{'unit'};
+			$one .= ' (' . ($m->{'when'} // '') . ', ' . ($m->{'app'} // '') . ')';
+			$one;
+		} @measures) if @measures;
 		foreach my $which (qw(first last next)) {
 			my $hit = $house->{$which};
 			next unless ref $hit eq 'HASH';

@@ -75,6 +75,14 @@
 #search_app .search_app_record:hover { background:var(--panel-2); }
 #search_app .search_app_record_file { font-size:12px; color:var(--ink-muted, #888); }
 #search_app .search_app_record_dates { padding:6px 8px; font-size:11px; color:var(--ink-muted, #888); }
+#search_app .search_app_measure { font-size:13px; }
+#search_app .search_app_measure_meta { color:var(--ink-muted, #888); }
+#search_app .search_app_all_web { display:block; width:100%; box-sizing:border-box; margin:14px 0 4px; padding:10px 12px; font-size:13px; text-align:left; border:1px solid var(--line); border-radius:8px; background:var(--panel-2); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
+#search_app .search_app_all_web:hover { border-color:var(--ink-muted, #888); }
+#search_app .search_app_recent { padding:8px; border-radius:7px; cursor:var(--jawnos-cursor-pointer, pointer); }
+#search_app .search_app_recent:hover { background:var(--panel-2); }
+#search_app .search_app_recent_clear { margin-top:6px; padding:8px; font-size:12px; color:var(--ink-muted, #888); cursor:var(--jawnos-cursor-pointer, pointer); }
+#search_app .search_app_recent_clear:hover { color:inherit; }
 #search_app .search_app_wiki_card { display:flex; flex-direction:column; gap:8px; margin:12px 0 6px; padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2); }
 #search_app .search_app_wiki_thumb { width:100%; max-height:160px; object-fit:cover; border-radius:8px; }
 #search_app .search_app_wiki_title { font-weight:600; font-size:15px; }
@@ -84,6 +92,7 @@
 </style>
 <div id="search_app">
 	<div id="search_app_tabs">
+		<button type="button" class="search_app_tab" data-tab="all"><%= &subs::lang('search.all') %></button>
 		<button type="button" class="search_app_tab" data-tab="apps"><%= &subs::lang('search.apps') %></button>
 		<button type="button" class="search_app_tab" data-tab="web"><%= &subs::lang('search.web') %></button>
 		<button type="button" class="search_app_tab" data-tab="ai"><%= &subs::lang('search.ai') %></button>

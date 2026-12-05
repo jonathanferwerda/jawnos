@@ -240,6 +240,7 @@ $catalog{'ja'} = {
 		'common.save' => '保存',
 		'common.search' => '検索',
 		'search.apps' => 'アプリ',
+		'search.all' => 'すべて',
 		'search.engines' => '検索エンジン',
 		'search.find_engine' => 'エンジンを探す',
 		'search.refresh' => '更新',

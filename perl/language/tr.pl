@@ -240,6 +240,7 @@ $catalog{'tr'} = {
 		'common.save' => 'Kaydet',
 		'common.search' => 'Ara',
 		'search.apps' => 'Uygulamalar',
+		'search.all' => 'Tümü',
 		'search.engines' => 'Arama motorları',
 		'search.find_engine' => 'Motor bul',
 		'search.refresh' => 'Yenile',
