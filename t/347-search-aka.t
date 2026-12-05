@@ -87,6 +87,20 @@ ok(!$indexed{'secret'}, 'a hidden app stays out of the dock index');
 ok((grep { $_ eq 'secret' } @asked),
 	'and the hidden rule is asked about an app found only through its settings');
 
+# After the screen's private Unlock, the dock's own index offers the app too.
+{
+	no warnings 'redefine';
+	local *Manager::media_unlock_device = sub { return 'revealed1234'; };
+	local *Manager::help_app_visible = sub {
+		my ($app, $device) = @_;
+		return ($app eq 'secret' && defined $device && $device eq 'revealed1234') ? 1 : 0;
+	};
+	my $revealed = FakeSearchController->new;
+	Manager::action_26091($revealed);
+	my %revealed_index = map { $_->{'app'} => 1 } @{ $revealed->{out}{'apps'} || [] };
+	ok($revealed_index{'secret'}, 'a revealed private app returns to the dock index');
+}
+
 # An aka edit has to move the version the dock watches, or the browser keeps
 # the old list until a reload.
 my $version = Manager::search_index_signature();

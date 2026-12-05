@@ -36,10 +36,11 @@ like($part, qr/sub search_measure_matches\(\$q, \$device = undef\)/, 'measures a
 # --- the window offers the media lock ---------------------------------------
 like($js, qr/search_app_unlock/, 'the records section offers Unlock');
 like($js, qr/padlockAskPhone\('private'/, 'which asks for the private fingerprint');
-like($js, qr/window\.jawnosSearchRefresh/, 'the window can re-run when the grant changes');
+like($js, qr/window\.jawnosSearchWindowRefresh/, 'the window can re-run when the grant changes');
 like($js, qr/records\.private_locked/, 'it reads the locked count');
 like($js, qr/Private records are only shown in a private place/, 'and explains when a print cannot help');
-like($uni, qr/jawnosSearchRefresh/, 'the padlock refresh redraws Search');
+like($uni, qr/jawnosSearchWindowRefresh/, 'the padlock refresh redraws Search');
+like($uni, qr/jawnosSearchRefresh\(\)/, 'and the dock index');
 like($tpl, qr/\.search_app_unlock \{/, 'the unlock style is in the template');
 like($tpl, qr/\.search_app_private_note/, 'and the private-place note style');
 

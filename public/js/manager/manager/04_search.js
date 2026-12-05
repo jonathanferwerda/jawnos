@@ -55,13 +55,18 @@ var jawnosSearchChecking = false;
 var jawnosSearchSelected = -1;
 var jawnosSearchEnterConsumed = false;
 
+// The screen the private grant belongs to; the index is built for this screen.
+function dockDeviceUuid() {
+	return (typeof jawnDeviceUuid === 'function') ? (jawnDeviceUuid() || '') : '';
+}
+
 // The searchable app list. Every keystroke is filtered here, so the box never
 // waits on a request. A force fetch replaces the list; otherwise the copy the
 // page already has is good until the version check says it is not.
 function jawnosSearchIndex(force) {
 	if (jawnosSearchApps && !force) { return $.Deferred().resolve(jawnosSearchApps).promise(); }
 	if (jawnosSearchLoading) { return jawnosSearchLoading; }
-	jawnosSearchLoading = $.ajax({ url: '/manager/search_index', type: 'GET', dataType: 'json', cache: false, timeout: 20000 })
+	jawnosSearchLoading = $.ajax({ url: '/manager/search_index', type: 'GET', dataType: 'json', cache: false, timeout: 20000, data: { device_uuid: dockDeviceUuid() } })
 		.then(function (response) {
 			jawnosSearchApps = (response && response.apps) ? response.apps : [];
 			jawnosSearchVersion = (response && response.version) || '';
@@ -99,7 +104,7 @@ function jawnosSearchRefresh() {
 function jawnosSearchCheck() {
 	if (!jawnosSearchApps || jawnosSearchChecking) { return; }
 	jawnosSearchChecking = true;
-	var xhr = $.ajax({ url: '/manager/search_index', type: 'GET', dataType: 'json', cache: false, data: { check: 1 } });
+	var xhr = $.ajax({ url: '/manager/search_index', type: 'GET', dataType: 'json', cache: false, data: { check: 1, device_uuid: dockDeviceUuid() } });
 	xhr.done(function (response) {
 		if (response && response.version && response.version !== jawnosSearchVersion) {
 			jawnosSearchRefresh();

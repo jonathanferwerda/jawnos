@@ -292,7 +292,8 @@ function jawnosPrivateRefresh(opened) {
 	if (typeof foldersOpener === 'function' && $('#folders').length) { foldersOpener(); }
 	if (typeof searchMusic === 'function' && $('#music').length) { searchMusic(); }
 	if (typeof healthFetch === 'function' && $('#health').length) { healthFetch(); }
-	if (typeof window.jawnosSearchRefresh === 'function' && $('#search_app').length) { window.jawnosSearchRefresh(); }
+	if (typeof jawnosSearchRefresh === 'function') { jawnosSearchRefresh(); }
+	if (typeof window.jawnosSearchWindowRefresh === 'function' && $('#search_app').length) { window.jawnosSearchWindowRefresh(); }
 	// the start menu's markup is cached per tab, so a locked menu would keep
 	// naming a private app until the cache is dropped
 	if (typeof startMenuHtml !== 'undefined') { startMenuHtml = {}; }

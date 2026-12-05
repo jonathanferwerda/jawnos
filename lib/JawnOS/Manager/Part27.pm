@@ -548,10 +548,14 @@ sub media_unlock_clear {
 	return 0 unless defined $device && length $device;
 	if (defined $app && length $app) {
 		my $q = &subs::db_query('delete from cache where context = ? and app = ? and device = ?', 'media_unlock', $app, $device);
-		return $q ? $q->rows : 0;
+		my $rows = $q ? $q->rows : 0;
+		eval { &subs::visibility_cache_clear(); };
+		return $rows;
 	}
 	my $q = &subs::db_query('delete from cache where context = ? and device = ?', 'media_unlock', $device);
-	return $q ? $q->rows : 0;
+	my $rows = $q ? $q->rows : 0;
+	eval { &subs::visibility_cache_clear(); };
+	return $rows;
 }
 
 # Closing a private window, or five minutes without movement, relocks private.
@@ -615,6 +619,9 @@ sub media_unlock_store {
 		timestamp => $now,
 		server_time => $now,
 	});
+	# The grant just changed what this screen may see; drop the memo the
+	# visibility rule keeps so the next read is the new answer, not the old one.
+	eval { &subs::visibility_cache_clear(); };
 	return $token;
 }
 

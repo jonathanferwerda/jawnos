@@ -603,10 +603,17 @@ sub search_index_setting($set, $device) {
 # moves the count, so these two aggregates are the cheap watch. The icon set is
 # included because the row pictures follow it; manager_background_colour picks
 # the light or dark cut of that set.
-sub search_index_signature {
+sub search_index_signature($device = undef) {
 	my $s = &subs::db_query("select count(*) as n, max(cast(server_time as integer)) as t from settings where setting in ('pos','visible','main_image','aka','icon_set','manager_background_colour')")->hashes->[0] || {};
 	my $g = &subs::db_query('select count(*) as n, max(cast(server_time as integer)) as t from appointments where account = ?', 'gallery')->hashes->[0] || {};
-	return join ':', ($s->{'n'} // 0), ($s->{'t'} // 0), ($g->{'n'} // 0), ($g->{'t'} // 0);
+	# The private grant changes what the list may name without touching either
+	# table, so it is part of the version: a dock checking for change notices
+	# an unlock or a relock even when nothing was written.
+	my $private = '0';
+	if (defined $device && length $device) {
+		$private = eval { &subs::private_revealed($device) } ? '1' : '0';
+	}
+	return join ':', ($s->{'n'} // 0), ($s->{'t'} // 0), ($g->{'n'} // 0), ($g->{'t'} // 0), $private;
 }
 
 # The picture an app's search row wears: the same one its window does - the

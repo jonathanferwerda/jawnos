@@ -554,7 +554,8 @@ sub action_25928 {
 # GET /manager/search_index
 sub action_26091 {
 	my $c = shift;
-	my $version = &search_index_signature();
+	my $unlock_device = eval { &media_unlock_device($c) } || '';
+	my $version = &search_index_signature($unlock_device);
 	if ($c->param('check')) {
 		$c->render(json => { version => $version });
 		return;
@@ -574,7 +575,10 @@ sub action_26091 {
 	my (@apps, %indexed);
 	foreach my $app ( sort keys %settings_by_app ) {
 		my $s = $settings_by_app{$app};
-		next if &help_app_hidden($app);
+		# A hidden app stays out until this screen's own private Unlock is live,
+		# the same door the Search Apps tab and the media apps use.
+		next if &help_app_hidden($app)
+			&& !(length $unlock_device && &help_app_visible($app, $unlock_device));
 		# a quarantine key and an overlong key are the corrupt data that
 		# settings_orphans.pl renames, never an app the box should offer
 		next if $app =~ /^__/;
@@ -589,8 +593,8 @@ sub action_26091 {
 		# the same aka convention guide_aka_read follows: a comma-separated row
 		# on the app itself, so a word the person taught the house still finds
 		# the app from the dock. The akas are house-wide, so every device's row
-		# is read, not only this machine's. A hidden (private) app never gets
-		# here.
+		# is read, not only this machine's. A hidden (private) app only gets
+		# here when this screen's Unlock is live.
 		my (@aka, %aka_seen);
 		foreach my $aka_row ( values %{ $s->{'aka'} || {} } ) {
 			my $aka_value = ref $aka_row eq 'HASH' ? $aka_row->{'value'} : $aka_row;
@@ -613,7 +617,8 @@ sub action_26091 {
 	);
 	foreach my $app ( sort keys %builtin ) {
 		next if $indexed{$app};
-		next if &help_app_hidden($app);
+		next if &help_app_hidden($app)
+			&& !(length $unlock_device && &help_app_visible($app, $unlock_device));
 		# a built-in with no visible row is always an app; one the person has
 		# explicitly hidden stays hidden
 		next if $settings_by_app{$app} && $settings_by_app{$app}->{'visible'};
@@ -625,6 +630,7 @@ sub action_26091 {
 # GET /manager/keyup_search
 sub action_26142 {
 	my $c = shift;
+	my $unlock_device = eval { &media_unlock_device($c) } || '';
 	my $search = $c->param('search');
 	my $timestamp = $c->param('timestamp');
 	if ($search) {
@@ -643,7 +649,8 @@ sub action_26142 {
 		my $rows = &subs::db_query('select DISTINCT(app) from settings where device = ? and setting=? and app like ? and app not in (select distinct app from appointments where account = ? and app is not null) LIMIT 40', $device, 'visible', $search, 'gallery')->hashes;
 		my @apps;
 		foreach my $row ( @{$rows} ) {
-			next unless &help_app_hidden($row->{'app'}) == 0;
+			next if &help_app_hidden($row->{'app'})
+				&& !(length $unlock_device && &help_app_visible($row->{'app'}, $unlock_device));
 			push @apps, $row;
 			last if scalar @apps >= 7;
 		}

@@ -658,8 +658,10 @@
 	};
 
 	// The private grant opens and closes on the server; the universal padlock
-	// code calls this so an open Search redraws with (or without) the private rows.
-	window.jawnosSearchRefresh = function () {
+	// code calls this so an open Search redraws with (or without) the private
+	// rows. The name is its own: the dock's index refresh already owns
+	// jawnosSearchRefresh.
+	window.jawnosSearchWindowRefresh = function () {
 		if ($('#search_app').length) { run(false); }
 	};
 
