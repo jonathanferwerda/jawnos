@@ -193,7 +193,13 @@ our @guide_create_types = qw/stop start record command/;
 # kind "read" is a GET that never writes; kind "write" is a POST and waits for
 # the person's confirmation unless the Confirmation Requirement is off. The
 # route action must return JSON: the bridge speaks a summary, never HTML.
-our @app_actions = (
+#
+# These rows are the hand-written fallback. The runtime registry (@gb::app_actions)
+# is built from perl/gb/app_actions_generated.pl, the static data the emitter
+# produces from these rows, merged with the speech coderefs below; the loader in
+# perl/gb/14_app_actions_registry.pl does that. Keep these rows in step with the
+# generated file: t/631 compares them field by field and pins the count.
+our @app_actions_fallback = (
 	{
 		app => 'clock', do => 'timers', kind => 'read',
 		method => 'get', route => '/manager/clock/state',

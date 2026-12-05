@@ -32,7 +32,7 @@ sub _gb_weather_degrees {
 	return $text . ' degrees';
 }
 
-push @gb::app_actions, (
+push @gb::app_actions_fallback, (
 
 	# ---- Clock -----------------------------------------------------------
 	{

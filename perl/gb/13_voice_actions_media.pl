@@ -14,7 +14,7 @@ no warnings 'once';
 # answers JSON: the gallery's sort and archive switches have voice_* JSON
 # twins beside their page routes, and the studio's last song has its own read.
 
-push @gb::app_actions, (
+push @gb::app_actions_fallback, (
 
 	# ---- Music -----------------------------------------------------------
 	{
@@ -328,5 +328,10 @@ push @gb::app_actions, (
 	},
 
 );
+
+# This is the last app-action part, so the fallback rows are complete here. Build
+# the runtime registry: the loader reads the generated static data and merges the
+# speech coderefs, falling back to these rows when the generated file is absent.
+require './perl/gb/14_app_actions_registry.pl';
 
 1;

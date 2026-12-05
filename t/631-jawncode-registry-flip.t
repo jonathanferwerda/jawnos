@@ -1,0 +1,149 @@
+# tests-for: perl/gb/app_actions_generated.pl perl/gb/14_app_actions_registry.pl scripts/jawncode_emit_registry.pl perl/gb/03_engines_and_tools.pl perl/gb/09_voice_actions_house.pl perl/gb/10_voice_actions_comms.pl perl/gb/11_voice_actions_system.pl perl/gb/12_voice_actions_errand.pl perl/gb/13_voice_actions_media.pl
+# covers:    The runtime flip: @gb::app_actions is built from the generated
+#            static data (perl/gb/app_actions_generated.pl) merged with the
+#            hand-written speech coderefs, and is identical to the fallback rows
+#            in count, order and every field. The emitter's --module-check is
+#            current, and a mutated module is refused.
+
+use strict;
+use warnings;
+no warnings 'once';
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Temp qw(tempfile);
+use IPC::Open3 qw(open3);
+use JSON::PP ();
+use Symbol qw(gensym);
+use JawnOSTest;
+
+# JawnOSTest loads gb.pl, which requires perl/gb/14_app_actions_registry.pl after
+# the hand-written rows are complete. That loader reads the generated module and
+# merges the speech coderefs, so the registry under test is the flipped one.
+my $root   = root();
+my $script = "$root/scripts/jawncode_emit_registry.pl";
+my $module = "$root/perl/gb/app_actions_generated.pl";
+
+my @live     = @gb::app_actions;
+my @fallback = @gb::app_actions_fallback;
+my @generated = @gb::app_actions_generated;
+
+sub run_script {
+	my (@args) = @_;
+	my $err = gensym;
+	my $pid = open3(my $in, my $out, $err, $^X, $script, @args);
+	close $in;
+	my $stdout = do { local $/; <$out> };
+	my $stderr = do { local $/; <$err> };
+	waitpid($pid, 0);
+	my $rc = $? >> 8;
+	return ($rc, (defined $stdout ? $stdout : '') . (defined $stderr ? $stderr : ''));
+}
+
+sub slurp {
+	my ($path) = @_;
+	open(my $fh, '<:raw', $path) or die "cannot read $path: $!\n";
+	my $bytes = do { local $/; <$fh> };
+	close $fh;
+	return $bytes;
+}
+
+ok(-f $module, 'the generated data module is checked in') or BAIL_OUT("missing $module");
+ok(-f "$root/perl/gb/14_app_actions_registry.pl", 'the registry loader is present');
+
+is($gb::app_actions_source, 'generated', 'the runtime registry is built from the generated data');
+
+# ---- the pinned count -------------------------------------------------------
+is(scalar @live,      158, 'the runtime registry holds 158 rows');
+is(scalar @fallback,  158, 'the hand-written fallback holds 158 rows');
+is(scalar @generated, 158, 'the generated data holds 158 rows');
+
+# ---- the generated module is data only -------------------------------------
+ok(
+	!(grep { ref $_ eq 'HASH' && exists $_->{'speech'} } @generated),
+	'the generated module carries no speech coderef',
+);
+ok(
+	!(grep { ref $_ eq 'HASH' && !exists $_->{'speaks'} } @generated),
+	'every generated row marks whether it speaks',
+);
+ok(
+	!(grep { ref $_ eq 'HASH' && exists $_->{'speaks'} } @live),
+	'the runtime rows carry no `speaks` marker',
+);
+
+# ---- field-by-field equivalence, in order -----------------------------------
+my $JSON = JSON::PP->new->canonical;
+
+sub row_mismatch {
+	my ($old, $new, $label) = @_;
+	for my $field (qw(app do kind method route desc)) {
+		return "$label: $field differs"
+			if (($old->{$field} // '') ne ($new->{$field} // ''));
+	}
+	return "$label: params differs"
+		if $JSON->encode($old->{'params'} || {}) ne $JSON->encode($new->{'params'} || {});
+	for my $field (qw(required confirm)) {
+		my $in_old = exists $old->{$field};
+		my $in_new = exists $new->{$field};
+		return "$label: $field presence differs" if $in_old != $in_new;
+		next unless $in_old;
+		my $a = $field eq 'confirm' ? ($old->{$field} // '') : $JSON->encode($old->{$field} || {});
+		my $b = $field eq 'confirm' ? ($new->{$field} // '') : $JSON->encode($new->{$field} || {});
+		return "$label: $field differs" if $a ne $b;
+	}
+	return '';
+}
+
+my @mismatch;
+for my $i (0 .. $#fallback) {
+	my $label = ($fallback[$i]->{'app'} // '?') . '/' . ($fallback[$i]->{'do'} // '?');
+	push @mismatch, "row $i: the arrays are out of order"
+		if ($i <= $#live) && (($live[$i]->{'app'} // '') ne ($fallback[$i]->{'app'} // '')
+			|| ($live[$i]->{'do'} // '') ne ($fallback[$i]->{'do'} // ''));
+	last if $i > $#live;
+	my $why = row_mismatch($fallback[$i], $live[$i], $label);
+	push @mismatch, $why if length $why;
+}
+push @mismatch, 'the runtime registry is shorter than the fallback'
+	if @live < @fallback;
+push @mismatch, 'the runtime registry is longer than the fallback'
+	if @live > @fallback;
+
+is_deeply(\@mismatch, [], 'the generated registry reproduces every fallback field in order')
+	or diag join("\n", @mismatch[0 .. ($#mismatch > 9 ? 9 : $#mismatch)]);
+
+# ---- the speech coderefs survive the merge ---------------------------------
+is(
+	scalar(grep { ref $_->{'speech'} eq 'CODE' } @live),
+	scalar(@fallback),
+	'every runtime row keeps its speech coderef',
+);
+my $speech_mismatch = 0;
+for my $i (0 .. $#fallback) {
+	last if $i > $#live;
+	next unless ref $fallback[$i]->{'speech'} eq 'CODE';
+	$speech_mismatch++ unless ref $live[$i]->{'speech'} eq 'CODE'
+		&& $live[$i]->{'speech'} == $fallback[$i]->{'speech'};
+}
+is($speech_mismatch, 0, 'the merged speech coderefs are the hand-written ones');
+
+# ---- the checked-in module is current --------------------------------------
+{
+	my ($rc, $msg) = run_script('--module-check');
+	is($rc, 0, '--module-check matches the checked-in module') or diag $msg;
+}
+
+# A deliberately mutated module is refused, and the drift is reported.
+{
+	my ($fh, $mutated) = tempfile(SUFFIX => '.pl', UNLINK => 1);
+	print {$fh} slurp($module) . "\n# mutation\n";
+	close $fh;
+	my ($rc, $msg) = run_script('--module-check', '--module', $mutated);
+	is($rc, 1, '--module-check refuses a mutated module');
+	like($msg, qr/drift|first difference/, 'the drift is reported');
+}
+
+done_testing();

@@ -38,7 +38,7 @@ sub _errand_action_names {
 	return $said;
 }
 
-push @gb::app_actions, (
+push @gb::app_actions_fallback, (
 
 	# ---- Market ----------------------------------------------------------
 	{

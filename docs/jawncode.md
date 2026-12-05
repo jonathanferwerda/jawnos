@@ -1,11 +1,14 @@
 # Jawncode — the capability language
 
-**Status:** the compiler, the IR, the **golden compile** and **programs** have
-landed. All 158 `@gb::app_actions` rows, all 46 `@gb::guide_tools` entries and
-the five hand-written policy rows are emitted as jawncode, compiled, and
-compared with the live contract (`t/628-jawncode-golden.t`). The Guide and the
-voice now emit a `program`, and the executor runs its steps in order (`t/629`).
-Not yet wired to replace the registries; that is the staged step at the end.
+**Status:** the compiler, the IR, the **golden compile**, **programs** and the
+**runtime flip** have landed. All 158 `@gb::app_actions` rows, all 46
+`@gb::guide_tools` entries and the five hand-written policy rows are emitted as
+jawncode, compiled, and compared with the live contract
+(`t/628-jawncode-golden.t`). The Guide and the voice now emit a `program`, and
+the executor runs its steps in order (`t/629`). The runtime
+`@gb::app_actions` is now built from the generated static data
+(`perl/gb/app_actions_generated.pl`), merged with the speech coderefs that stay
+in the hand-written rows (`perl/gb/14_app_actions_registry.pl`, `t/631`).
 
 ## Why a language
 
@@ -245,11 +248,27 @@ It also spot-checks `power/plan`, `sound/set_target` and `market/add_item`
 against `help::capability_contract`, and checks the emitted source round-trips
 through the reader (one form per entry).
 
-The same emission is pinned without the runtime flip by
+The same emission is pinned separately by
 `scripts/jawncode_emit_registry.pl`: it writes the canonical document
 (`app`, `do`, capability `name`, emitted `source`) and `--check` compares it to
-`t/fixtures/jawncode-app-actions.json`. The fixture is the reproducibility pin
-for the next slice; nothing reads it at runtime yet.
+`t/fixtures/jawncode-app-actions.json`. The same run also writes the boot-
+loadable static data module (`--module-out perl/gb/app_actions_generated.pl`),
+and `--module-check` compares that module to the checked-in copy. Both are
+generated from the hand-written `@gb::app_actions_fallback` rows, never from the
+generated registry, so the pins describe the source a person edits.
+
+### The runtime flip
+
+`perl/gb/14_app_actions_registry.pl` runs after the last hand-written part. It
+reads `perl/gb/app_actions_generated.pl` (data only: `app`, `do`, `kind`,
+`method`, `route`, `params`, `required`, `confirm`, `desc`, and a `speaks`
+marker), merges the speech coderefs from `%gb::app_action_speech` by `app/do`,
+and assigns `@gb::app_actions`. Speech is code, so it is never serialized; the
+coderefs stay in `perl/gb/03` and `09..13`. The hand-written rows are the
+fallback when the generated file is absent, so a checkout that has not run the
+emitter still boots. `t/631-jawncode-registry-flip.t` compares the built registry
+to the fallback row by row, pins 158 rows, and refuses a stale or mutated
+module; a stale fixture or module fails `--check`/`--module-check`.
 
 The exercise found two real compiler bugs: `read` has effect rank `0`, and the
 declared-effect check used a truthiness test, so every explicit `:read` was
@@ -288,7 +307,7 @@ that decides `binding` vs `patch`:
 | Programs: one utterance, several ordered contexts | **landed** |
 | Voice/Guide emits a program; the executor runs the steps in order, holds writes once, stops at the first failure | **landed** (`t/629`) |
 | Generate one registry (`@gb::app_actions`) from jawncode, keeping `t/587`/`t/628` as the pin | **landed**: generator + fixture pin (`scripts/jawncode_emit_registry.pl`, `t/fixtures/jawncode-app-actions.json`, `t/630`) |
-| Runtime reads the registry from jawncode (the flip), keeping the emitted forms identical | next |
+| Runtime reads the registry from jawncode (the flip), keeping the emitted forms identical | **landed**: generated module + loader (`perl/gb/app_actions_generated.pl`, `perl/gb/14_app_actions_registry.pl`), equivalence and count pinned by `t/631`; the hand-written rows remain the fallback and the emitter's source |
 | Closed term VM for conditions and schedules (automation and control-surface bindings) | planned |
 | `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | planned |
 
@@ -312,5 +331,9 @@ that decides `binding` vs `patch`:
   `@gb::app_actions` row, the canonical document is stable across two runs, the
   pinned fixture matches (`--check` exits 0), and a mutated copy is refused
   (`--check` exits 1).
+- `t/631-jawncode-registry-flip.t` — `@gb::app_actions` is built from the
+  generated module, carries the hand-written speech coderefs, and is identical
+  to the fallback in count (158), order and every field; `--module-check` passes
+  on the checked-in module and refuses a mutated copy.
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.

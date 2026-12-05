@@ -12,7 +12,7 @@ no warnings 'once';
 # Every route here returns JSON today. An app whose route is HTML, or whose
 # help topic is not app-scoped, is deliberately absent.
 
-push @gb::app_actions, (
+push @gb::app_actions_fallback, (
 
 	# ---- Power -----------------------------------------------------------
 	{

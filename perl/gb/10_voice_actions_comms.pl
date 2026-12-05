@@ -25,7 +25,7 @@ sub _phone_call_when {
 		($lt[2] % 12) || 12, $lt[1], $lt[2] >= 12 ? 'pm' : 'am');
 }
 
-push @gb::app_actions, (
+push @gb::app_actions_fallback, (
 
 	# ---- Email ------------------------------------------------------------
 	{
