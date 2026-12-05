@@ -123,6 +123,21 @@ function pageAgentRenew(panel) {
 	return front;
 }
 
+// The visible window for one app, chosen by the highest z-index. A stored
+// gesture runs on its own app's window even when another window is in front.
+function pageAgentRootForApp(app) {
+	if (!app) { return null; }
+	var safe = String(app).replace(/["\\]/g, '\\$&');
+	var found = null;
+	var best = -Infinity;
+	$('.wind[app="' + safe + '"]').filter(':visible').each(function () {
+		var z = parseInt($(this).css('z-index'), 10);
+		if (isNaN(z)) { z = 0; }
+		if (!found || z >= best) { found = this; best = z; }
+	});
+	return found;
+}
+
 // The window the agent works on: the exact window chosen at the start of the
 // turn while it is still open, then the app's own window, then the front window,
 // then the page body. The target is renewed once at the start of a turn, not
@@ -981,6 +996,12 @@ function pageAgentDo(a, cb, panelArg) {
 	a = a || {};
 	var panel = (typeof panelArg === 'undefined') ? jawnos_page_agent_panel : panelArg;
 	var root = pageAgentRoot(panel);
+	// A console-run gesture names its own app, so target that app's window even
+	// when another window is in front.
+	if (a.app) {
+		var app_root = pageAgentRootForApp(a.app);
+		if (app_root) { root = app_root; }
+	}
 	var op = String(a.do || a.operation || 'read').toLowerCase();
 
 	// describe / list: the controls, and the fields too when page mode is on

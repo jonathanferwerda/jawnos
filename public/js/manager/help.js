@@ -890,6 +890,19 @@ function helpDoAction(a, cb, turn, panel) {
 			cb(said, said);
 			return;
 		}
+		// The server resolved a stored gesture to a ready page action. Run it in
+		// the page agent and report the truthful outcome, then stop here so the
+		// generic observation branch below does not also run.
+		if (r && r.gesture && typeof r.gesture === 'object' && typeof pageAgentDo === 'function') {
+			pageAgentDo(r.gesture, function (obs, friendly, result) {
+				var ok = result.ok ? 1 : 0;
+				var outcome = result.ambiguous ? 'ambiguous'
+					: (result.changed === false ? 'unchanged' : (ok ? 'ran' : 'failed'));
+				helpTurnOutcome(turn, { ok: ok, app: r.gesture.app || a.app, outcome: outcome });
+				cb(obs, friendly);
+			}, panel);
+			return;
+		}
 		cb(r.observation || 'done');
 	}).fail(function () { cb('That command did not run.'); });
 }

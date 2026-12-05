@@ -97,6 +97,25 @@ from the table: a binding is read through a closed vocabulary, and a patch is
 inert text until the normal verified apply writes it. The contract and the guards
 are `docs/agent-tools.md`.
 
+## Gestures: a control the Guide remembers
+
+A gesture is the other half of that loop, and it is still a request a person
+approves, not a training job. After the Guide operates a page control and the
+screen changes, and only when the person asks it to remember that control, the
+Guide files a **gesture** proposal with `request_tool kind=gesture`: the app, the
+page action, the words, the surfaces and the risk. It does not propose a patch
+for a control that is already on screen.
+
+A gesture needs no build, but it takes the same two presses as a binding: a
+person approves it from `proposed`, then merges it, and merge appends it to the
+synced `__president/agent_gestures` setting. From then on the Guide's prompt
+lists it by name. When the person names it to the voice, the turn sends the same
+action to the last active screen as the `pageAgentRun` console command, and
+`page_agent.js` performs it and checks that the state on screen matches what the
+gesture expected; an ambiguous target, a destructive control or a high-risk
+action is guarded rather than run blind. Nothing on the page changes until the
+person approved and merged it, and the Guide can never merge its own gesture.
+
 ## Why not PDL yet
 
 PDL is a numerical array library, not a neural-network framework, and it is not

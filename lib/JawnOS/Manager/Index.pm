@@ -250,6 +250,7 @@ our %SUB = (
 	'_guide_program_say'                     => 'JawnOS/Manager/Part29.pm',
 	'_guide_primitive_execute'               => 'JawnOS/Manager/Part29.pm',
 	'_guide_definition_lookup'               => 'JawnOS/Manager/Part29.pm',
+	'_guide_gesture_lookup'                  => 'JawnOS/Manager/Part29.pm',
 	'_guide_definition_execute'              => 'JawnOS/Manager/Part29.pm',
 	'guide_when_ms'                          => 'JawnOS/Manager/Part01.pm',
 	'handbook_day_bounds'                    => 'JawnOS/Manager/Part26.pm',

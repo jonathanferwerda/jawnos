@@ -449,17 +449,27 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'request_tool',
-		desc => 'ask for a missing ability. Use this ONLY after the person agrees: first say you cannot do it yet and offer to fix it. When an APP ACTIONS block lists an action that does what they asked, ask for a binding instead of a patch - give that app, its do, and the declared argument names in params; a person approves it and it runs as house data with no code and no build. If you can write the ability in the jawncode language, give the form in "source" instead of app/do: the compiler decides whether it is a definition or a patch, and a source is never reclassified as a binding. Leave kind patch only when no action or source can make the change, and then the Coding agent builds and tests it. Either way it creates a proposal that is shown before anything changes; it never grants the ability itself and nothing runs from it. Give "words" as the person said it, "effect" as what it should do, and "why" to explain the gap',
+		desc => 'ask for a missing ability. Use this ONLY after the person agrees: first say you cannot do it yet and offer to fix it. When an APP ACTIONS block lists an action that does what they asked, ask for a binding instead of a patch - give that app, its do, and the declared argument names in params; a person approves it and it runs as house data with no code and no build. If you can write the ability in the jawncode language, give the form in "source" instead of app/do: the compiler decides whether it is a definition or a patch, and a source is never reclassified as a binding. Leave kind patch only when no action or source can make the change, and then the Coding agent builds and tests it. For a control already on screen that changed the screen, set kind to gesture and give its app, a name, the words, and the same page action in gesture (plus surfaces and optional speech); a gesture is a write that presses on the screen and runs only when the person asks. Either way it creates a proposal that is shown before anything changes; it never grants the ability itself and nothing runs from it. Give "words" as the person said it, "effect" as what it should do, and "why" to explain the gap',
 		example => '{"action":"request_tool","words":"turn up the volume to 25%","app":"sound","do":"set_target","effect":"set the volume to 25 percent","params":{"volume":"25"},"kind":"binding","why":"they asked and I cannot"}',
 		args => {
 			'app' => 'sound',
 			'do' => 'set_target',
 			'effect' => 'set the volume lower',
+			'gesture' => {
+				'do' => 'press',
+				'target' => 'b1',
+			},
 			'kind' => 'binding',
+			'name' => 'press_confirm',
 			'params' => {
 				'delta' => '-10',
 			},
 			'source' => '(define-capability (sound_nudge) ...)',
+			'speech' => 'I pressed it',
+			'surfaces' => [
+				'guide',
+				'associate',
+			],
 			'why' => 'they asked and I cannot',
 			'words' => 'turn down the volume',
 		},

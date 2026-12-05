@@ -20,7 +20,7 @@ our @CAPABILITY_POLICY_GENERATED = (
 		],
 		'confirm' => 1,
 		'cost' => 'fast',
-		'desc' => 'work with the window the person attached you to or scoped you to: read/describe, press/click, key, fill/type, select, focus, hover or scroll; check the state with expect. Destructive controls are refused; a ctrl/alt/meta key needs confirmation; fill/type/select need page mode',
+		'desc' => 'work with the window the person attached or scoped you to: read/describe, press/click, key, fill/type, select, focus, hover, scroll; check the state with expect. Destructive controls refused; ctrl/alt/meta keys need confirmation; fill/type/select need page mode',
 		'function' => 'page',
 		'kind' => 'write',
 		'name' => 'page',

@@ -326,6 +326,19 @@ var jawnosConsoleCommands = {
 			else if (++tries > 20) { clearInterval(timer); }
 		}, 150);
 	},
+	pageAgentRun: function (a) {
+		if (typeof pageAgentDo !== 'function') { return 'no page agent'; }
+		var spec = a[0];
+		if (typeof spec === 'string') { try { spec = JSON.parse(spec); } catch (e) { return 'bad spec'; } }
+		if (!spec || typeof spec !== 'object') { return 'bad spec'; }
+		var target = String(spec.device_uuid || '');
+		var own = '';
+		try { own = (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''; } catch (e) { own = ''; }
+		if (target && target !== own) { return 'not this device'; }
+		if (document.visibilityState === 'hidden') { return 'hidden'; }
+		pageAgentDo(spec, function () {}, null);
+		return 'sent';
+	},
 	markerAction: function (a) {
 		// The Marker app's script loads with its window; wait for it rather
 		// than dropping an ask that arrived while the window was opening.

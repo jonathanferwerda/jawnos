@@ -108,7 +108,7 @@ sub _agent_tool_is_this_machine {
 
 # The kinds of request the holding table accepts.
 sub agent_tool_kinds {
-	return qw(binding definition patch);
+	return qw(binding definition gesture patch);
 }
 
 # The statuses a row may hold. `terminal` is the absence of a move, not a status.
@@ -187,6 +187,169 @@ sub agent_tool_binding_validate {
 	$clean{'speech'} = $speech if length $speech;
 	$clean{'params'} = { %{$params} } if keys %{$params};
 	$clean{'args'} = { %{$args} } if keys %{$args};
+	my $hash = &agent_tool_hash(\%clean);
+	return { ok => 1, spec => \%clean, hash => $hash };
+}
+
+# A gesture is one screen control the Guide learned to operate: a closed action
+# (`press`, `key`, `select`, ...) against an anchor in an app's window. It is data,
+# never code, and it is only stored here until a person approves and merges it
+# into the synced __president/agent_gestures setting.
+sub agent_tool_gesture_validate {
+	my ($spec) = @_;
+	return { ok => 0, error => 'spec_not_object' } unless ref $spec eq 'HASH';
+	my $name = $spec->{'name'} // '';
+	$name = '' if ref $name;
+	return { ok => 0, error => 'bad_name' } unless $name =~ /^[a-z][a-z0-9_]{1,40}$/;
+	return { ok => 0, error => 'name_taken' } if &_agent_tool_name_taken($name);
+
+	my $app = $spec->{'app'};
+	$app = '' if ref $app;
+	return { ok => 0, error => 'bad_app' }
+		unless &_agent_tool_line_ok($app, 100) && length $app;
+	$app =~ s/^\s+|\s+$//g;
+	# The page agent finds a gesture's window by its app key, so clean the text
+	# with format_name when it is loaded and keep the key's lowercase shape.
+	if (defined &subs::format_name) {
+		my $formatted = eval { &subs::format_name($app) };
+		$app = $formatted if defined $formatted && !ref $formatted && length $formatted;
+	}
+	$app = &subs::unformat_name($app) if defined &subs::unformat_name;
+	return { ok => 0, error => 'bad_app' } unless &_agent_tool_line_ok($app, 100) && length $app;
+
+	my $action = $spec->{'action'};
+	return { ok => 0, error => 'action_not_object' } unless ref $action eq 'HASH';
+	my $do = $action->{'do'} // '';
+	$do = '' if ref $do;
+	my %do_allowed = map { $_ => 1 }
+		qw(press click key fill type select focus hover scroll);
+	return { ok => 0, error => 'bad_do' } unless $do_allowed{$do};
+
+	my $target = defined $action->{'target'} && !ref $action->{'target'}
+		? $action->{'target'} : '';
+	$target =~ s/^\s+|\s+$//g;
+	if (length $target) {
+		return { ok => 0, error => 'bad_target' } unless &_agent_tool_line_ok($target, 200);
+		# An anchor, never a selector: refuse the selector prefixes and the
+		# characters that would make the value one.
+		return { ok => 0, error => 'bad_target' }
+			if $target =~ /^[#.\[>]/ || $target =~ /[{}()*~^$|=<>]/;
+	}
+
+	my $key = defined $action->{'key'} && !ref $action->{'key'}
+		? $action->{'key'} : '';
+	$key =~ s/^\s+|\s+$//g;
+	if ($do eq 'key') {
+		return { ok => 0, error => 'key_needs_key' }
+			unless length $key && &_agent_tool_line_ok($key, 100);
+	}
+
+	my @mods;
+	if (defined $action->{'mods'}) {
+		return { ok => 0, error => 'bad_mods' } unless ref $action->{'mods'} eq 'ARRAY';
+		my %seen;
+		foreach my $mod ( @{ $action->{'mods'} } ) {
+			return { ok => 0, error => 'bad_mods' }
+				unless defined $mod && !ref $mod && $mod =~ /^(?:shift|ctrl|alt|meta)$/;
+			return { ok => 0, error => 'bad_mods' } if $seen{$mod}++;
+			push @mods, $mod;
+		}
+	}
+
+	my $scope = $action->{'scope'};
+	if (defined $scope) {
+		return { ok => 0, error => 'bad_scope' } if ref $scope;
+		if (length $scope) {
+			return { ok => 0, error => 'bad_scope' }
+				unless $scope eq 'window' || $scope eq 'document';
+		}
+		else {
+			$scope = undef;
+		}
+	}
+	else {
+		$scope = undef;
+	}
+
+	my $value = $action->{'value'};
+	if ($do =~ /^(?:fill|type|select)$/) {
+		return { ok => 0, error => 'value_needed' } unless defined $value && !ref $value;
+		return { ok => 0, error => 'bad_value' } unless &_agent_tool_line_ok($value, 500);
+	}
+	else {
+		$value = undef;
+	}
+
+	if ($do =~ /^(?:press|click|focus|hover|scroll)$/) {
+		return { ok => 0, error => 'target_needed' } unless length $target;
+	}
+
+	my $expect = $action->{'expect'};
+	$expect = {} unless defined $expect;
+	return { ok => 0, error => 'bad_expect' } unless ref $expect eq 'HASH';
+	return { ok => 0, error => 'bad_expect' } if scalar(keys %{$expect}) > 10;
+	my %expect_allowed = map { $_ => 1 }
+		qw(target attr equals not_equals text contains class exists value);
+	my %clean_expect;
+	foreach my $ekey (sort keys %{$expect}) {
+		return { ok => 0, error => 'bad_expect' } unless $expect_allowed{$ekey};
+		my $eval = $expect->{$ekey};
+		return { ok => 0, error => 'bad_expect' } unless defined $eval && !ref $eval;
+		$clean_expect{$ekey} = $eval;
+	}
+
+	my @surfaces;
+	if (defined $spec->{'surfaces'}) {
+		return { ok => 0, error => 'bad_surfaces' } unless ref $spec->{'surfaces'} eq 'ARRAY';
+		my %saw;
+		foreach my $surface ( @{ $spec->{'surfaces'} } ) {
+			return { ok => 0, error => 'bad_surfaces' }
+				unless defined $surface && !ref $surface
+					&& $surface =~ /^(?:guide|associate|voice|peer|script)$/;
+			next if $saw{$surface}++;
+			push @surfaces, $surface;
+		}
+		return { ok => 0, error => 'bad_surfaces' } unless @surfaces;
+	}
+	else {
+		@surfaces = qw(guide associate voice);
+	}
+
+	my $risk = $spec->{'risk'};
+	$risk = 'low' unless defined $risk;
+	return { ok => 0, error => 'bad_risk' } if ref $risk;
+	return { ok => 0, error => 'bad_risk' } unless $risk eq 'low' || $risk eq 'high';
+
+	my $words = $spec->{'words'} // '';
+	$words = '' if ref $words;
+	return { ok => 0, error => 'bad_words' } unless &_agent_tool_line_ok($words, 200);
+	my $desc = $spec->{'desc'} // '';
+	$desc = '' if ref $desc;
+	return { ok => 0, error => 'bad_desc' } unless &_agent_tool_line_ok($desc, 300);
+	my $speech = $spec->{'speech'} // '';
+	$speech = '' if ref $speech;
+	return { ok => 0, error => 'bad_speech' } unless &_agent_tool_line_ok($speech, 300);
+
+	my %clean_action = (do => $do);
+	$clean_action{'target'} = $target if length $target;
+	if ($do eq 'key') {
+		$clean_action{'key'} = $key;
+		$clean_action{'mods'} = [@mods] if @mods;
+		$clean_action{'scope'} = $scope if defined $scope;
+	}
+	$clean_action{'value'} = $value if defined $value;
+	$clean_action{'expect'} = \%clean_expect if keys %clean_expect;
+
+	my %clean = (
+		name => $name,
+		app => $app,
+		action => \%clean_action,
+		words => $words,
+		desc => $desc,
+		surfaces => \@surfaces,
+		risk => $risk,
+	);
+	$clean{'speech'} = $speech if length $speech;
 	my $hash = &agent_tool_hash(\%clean);
 	return { ok => 1, spec => \%clean, hash => $hash };
 }
@@ -527,6 +690,37 @@ sub agent_tool_create {
 		$row{'scope'} = $req->{'scope'} // 'house';
 		$row{'device'} = $req->{'device'} // 'all';
 	}
+	elsif ($kind eq 'gesture') {
+		my $spec = $req->{'spec'};
+		if (ref $spec ne 'HASH') {
+			my $gesture = $req->{'gesture'};
+			return { ok => 0, error => 'spec_not_object' } unless ref $gesture eq 'HASH';
+			$spec = {
+				name => $req->{'name'},
+				app => $req->{'app'},
+				action => $gesture,
+				words => $req->{'words'},
+				desc => $req->{'desc'},
+				speech => $req->{'speech'},
+				surfaces => $req->{'surfaces'},
+				risk => $req->{'risk'},
+			};
+		}
+		elsif (!defined $spec->{'name'} && defined $req->{'name'}) {
+			$spec = { %{$spec}, name => $req->{'name'} };
+		}
+		my $valid = &agent_tool_gesture_validate($spec);
+		return { ok => 0, error => $valid->{'error'} // 'bad_gesture' } unless $valid->{'ok'};
+		my $clean = $valid->{'spec'};
+		$row{'name'} = $clean->{'name'};
+		$row{'words'} = $clean->{'words'} // '';
+		$row{'desc'} = $clean->{'desc'} // '';
+		$row{'app'} = $clean->{'app'} // '';
+		$row{'spec'} = JSON::PP->new->canonical->encode($clean);
+		$row{'spec_hash'} = $valid->{'hash'};
+		$row{'scope'} = 'house';
+		$row{'device'} = 'all';
+	}
 	elsif ($kind eq 'patch') {
 		my $name = $req->{'name'} // '';
 		return { ok => 0, error => 'bad_name' } unless $name =~ /^[a-z][a-z0-9_]{1,40}$/;
@@ -605,7 +799,7 @@ sub agent_tool_transition {
 		# from proposed. A patch still has to be built and tested first.
 		my $kind = $row->{'kind'} // '';
 		return { ok => 0, error => 'unknown_transition' }
-			unless $kind eq 'binding' || $kind eq 'definition';
+			unless $kind eq 'binding' || $kind eq 'definition' || $kind eq 'gesture';
 		$need = 'person';
 	}
 	else {
@@ -713,6 +907,94 @@ sub agent_tool_active_definitions {
 			spec_hash => $row->{'spec_hash'} // '',
 		};
 		$have{$name} = 1;
+	}
+	return \@rows;
+}
+
+# A stored gesture entry, or undef when it is not one: a valid name and an
+# action hash whose shape the page agent can run. Used for both the synced
+# setting and a merged row whose pull has not arrived.
+sub _agent_tool_gesture_record {
+	my ($entry) = @_;
+	return undef unless ref $entry eq 'HASH';
+	my $name = $entry->{'name'} // '';
+	return undef if ref $name || $name !~ /^[a-z][a-z0-9_]{1,40}$/;
+	my $action = $entry->{'action'};
+	return undef unless ref $action eq 'HASH';
+	my $do = $action->{'do'} // '';
+	$do = '' if ref $do;
+	return undef unless $do =~ /^(?:press|click|key|fill|type|select|focus|hover|scroll)$/;
+	if ($do eq 'key') {
+		my $key = $action->{'key'};
+		return undef unless defined $key && !ref $key && length $key;
+	}
+	elsif ($do =~ /^(?:fill|type|select)$/) {
+		return undef unless defined $action->{'value'} && !ref $action->{'value'};
+	}
+	else {
+		my $target = $action->{'target'};
+		return undef unless defined $target && !ref $target && length $target;
+	}
+	my $app = $entry->{'app'} // '';
+	$app = '' if ref $app;
+	my @surfaces;
+	if (ref $entry->{'surfaces'} eq 'ARRAY') {
+		my %seen;
+		foreach my $surface ( @{ $entry->{'surfaces'} } ) {
+			next unless defined $surface && !ref $surface
+				&& $surface =~ /^(?:guide|associate|voice|peer|script)$/;
+			next if $seen{$surface}++;
+			push @surfaces, $surface;
+		}
+	}
+	@surfaces = qw(guide associate) unless @surfaces;
+	my $risk = $entry->{'risk'} // 'low';
+	$risk = 'low' unless defined $risk && !ref $risk && $risk =~ /^(?:low|high)$/;
+	my $text = sub {
+		my ($value) = @_;
+		return (defined $value && !ref $value) ? $value : '';
+	};
+	return {
+		name => $name,
+		app => $app,
+		action => $action,
+		words => $text->($entry->{'words'}),
+		desc => $text->($entry->{'desc'}),
+		speech => $text->($entry->{'speech'}),
+		surfaces => \@surfaces,
+		risk => $risk,
+		spec_hash => $text->($entry->{'spec_hash'}),
+	};
+}
+
+# The gestures a person has activated: the synced __president/agent_gestures
+# setting, plus any merged gesture row whose setting pull has not arrived. A
+# disabled gesture keeps its row and a note; it stays out of both.
+sub agent_tool_active_gestures {
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_gestures', device => 'all' }) };
+	my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
+	$list = [] unless ref $list eq 'ARRAY';
+	my (@rows, %have);
+	foreach my $entry ( grep { ref $_ eq 'HASH' } @{$list} ) {
+		my $clean = &_agent_tool_gesture_record($entry);
+		next unless $clean;
+		next if $have{ $clean->{'name'} };
+		push @rows, $clean;
+		$have{ $clean->{'name'} } = 1;
+	}
+	foreach my $row ( @{ &_agent_tool_rows('agent_tools', { kind => 'gesture', status => 'merged' }) } ) {
+		next if ($row->{'note'} // '') =~ /(?:^|\n)disabled\s+\d/;
+		my $spec = $row->{'spec'};
+		$spec = eval { decode_json($spec) } if defined $spec && !ref $spec && length $spec;
+		next unless ref $spec eq 'HASH';
+		my $clean = &_agent_tool_gesture_record({
+			%{$spec},
+			spec_hash => ($row->{'spec_hash'} // $spec->{'spec_hash'} // ''),
+		});
+		next unless $clean;
+		next if $have{ $clean->{'name'} };
+		push @rows, $clean;
+		$have{ $clean->{'name'} } = 1;
 	}
 	return \@rows;
 }
@@ -908,6 +1190,50 @@ sub agent_tool_merge {
 		}, { uuid => $uuid });
 		return { ok => 1, version => $version, device => 'all' };
 	}
+	if ($kind eq 'gesture') {
+		# A gesture is data and takes the same two presses as a binding. It is
+		# appended to its own setting so the page agent (not the executor) runs it.
+		return { ok => 0, error => 'bad_status' } unless $status eq 'approved';
+		my $spec = $row->{'spec'};
+		return { ok => 0, error => 'spec_missing' } unless ref $spec eq 'HASH';
+		my $hash = &agent_tool_hash($spec);
+		return { ok => 0, error => 'spec_drift' }
+			if defined $row->{'spec_hash'} && length $row->{'spec_hash'} && $hash ne $row->{'spec_hash'};
+		my $name = $spec->{'name'} // '';
+		return { ok => 0, error => 'spec_missing' }
+			unless defined $name && !ref $name && $name =~ /^[a-z][a-z0-9_]{1,40}$/;
+		my $action = $spec->{'action'};
+		return { ok => 0, error => 'spec_missing' } unless ref $action eq 'HASH';
+		my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_gestures', device => 'all' }) };
+		my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
+		$list = [] unless ref $list eq 'ARRAY';
+		my @keep = grep { ref $_ eq 'HASH' && ($_->{'name'} // '') ne $name } @{$list};
+		push @keep, {
+			name => $name,
+			app => $spec->{'app'} // '',
+			action => $action,
+			words => $spec->{'words'} // '',
+			desc => $spec->{'desc'} // '',
+			speech => $spec->{'speech'} // '',
+			surfaces => ref $spec->{'surfaces'} eq 'ARRAY' ? $spec->{'surfaces'} : [],
+			risk => $spec->{'risk'} // 'low',
+			spec_hash => $hash,
+		};
+		&subs::setting_setter({
+			app => '__president',
+			setting => 'agent_gestures',
+			device => 'all',
+			value => JSON::PP->new->canonical->encode(\@keep),
+		});
+		&subs::db_update('agent_tools', {
+			status => 'merged',
+			updated_at => $now,
+			merged_at => $now,
+			merged_device => 'all',
+			merged_version => $version,
+		}, { uuid => $uuid });
+		return { ok => 1, version => $version, device => 'all' };
+	}
 	return { ok => 0, error => 'bad_kind' } unless $kind eq 'patch';
 	return { ok => 0, error => 'bad_status' } unless $status eq 'approved';
 	my $files = $row->{'files'};
@@ -965,7 +1291,7 @@ sub agent_tool_disable {
 	return { ok => 0, error => 'not_found' } unless $row;
 	my $kind = $row->{'kind'} // '';
 	return { ok => 0, error => 'not_a_binding' }
-		unless $kind eq 'binding' || $kind eq 'definition';
+		unless $kind eq 'binding' || $kind eq 'definition' || $kind eq 'gesture';
 	return { ok => 0, error => 'bad_status' } unless ($row->{'status'} // '') eq 'merged';
 	my $spec = $row->{'spec'};
 	my $name = $kind eq 'definition'
@@ -974,6 +1300,8 @@ sub agent_tool_disable {
 	return { ok => 0, error => 'spec_missing' } unless length $name;
 	my ($setting, $active) = $kind eq 'definition'
 		? ('agent_definitions', &agent_tool_active_definitions())
+		: $kind eq 'gesture'
+		? ('agent_gestures', &agent_tool_active_gestures())
 		: ('agent_bindings', &agent_tool_active_bindings());
 	my @keep = grep { ($_->{'name'} // '') ne $name } @{$active};
 	&subs::setting_setter({

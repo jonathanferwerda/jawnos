@@ -653,7 +653,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 	if ($opts->{'voice'} && ref $opts->{'voice_controls'} eq 'HASH') {
 		my $group = &subs::voice_verb_group($name);
 		if ($group ne 'always' && !&subs::voice_verb_allowed($opts->{'voice_controls'}, $name)
-			&& !&_guide_definition_lookup($name)) {
+			&& !&_guide_definition_lookup($name) && !&_guide_gesture_lookup($name)) {
 			return 'That control is turned off for this device\'s voice.';
 		}
 	}
@@ -844,6 +844,17 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			next unless $rank;
 			$add->('  ' . $vname . ' - ' . ($v->{'desc'} // 'a learned command'), $vname, $rank);
 		}
+		foreach my $g ( @{ (eval { &subs::agent_tool_active_gestures() } || []) } ) {
+			next unless ref $g eq 'HASH';
+			my $gname = $g->{'name'} // '';
+			next unless $gname =~ /^[a-z][a-z0-9_]{1,40}$/;
+			next if length($want_app) && ($g->{'app'} // '') ne $want_app;
+			my $blob = join(' ', $gname, $g->{'app'} // '', $g->{'words'} // '', $g->{'desc'} // '');
+			my $rank = &$score($blob);
+			next unless $rank;
+			my $desc = &help::gesture_prompt_facts($g);
+			$add->('  ' . $gname . (length $desc ? ' - ' . substr($desc, 0, 160) : ''), $gname, $rank);
+		}
 		@hits = sort { $b->{'score'} <=> $a->{'score'} || $a->{'line'} cmp $b->{'line'} } @hits;
 		my @spoken = map { $_->{'say'} } grep { length($_->{'say'} // '') } @hits;
 		my $summary = @spoken
@@ -853,6 +864,30 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		@lines = @lines[0 .. 11] if @lines > 12;
 		return join("\n", @lines) . "\n\n" . $summary if @lines;
 		return $summary;
+	}
+	# A learned gesture is an approved page action with a name. It is a write, so
+	# the model runs it only when the newest line asks; the browser then presses it
+	# on the screen named by the surface, and a voice turn sends it there.
+	my $g = _guide_gesture_lookup($name);
+	if ($g) {
+		# A screen turn may arrive from the Help window or an associate; the
+		# browser does not send which, so accept either screen surface. A voice
+		# turn names `voice` explicitly.
+		my $surface = $opts->{voice} ? 'voice' : ($opts->{'surface'} // '');
+		my $visible = length $surface
+			? &help::gesture_visible_on($g, $surface)
+			: (&help::gesture_visible_on($g, 'guide') || &help::gesture_visible_on($g, 'associate'));
+		return { ok => 0, error => 'That ability is not available here.' }
+			unless $visible;
+		my $page = { %{ $g->{'action'} }, action => 'page', app => $g->{'app'}, gesture => $name };
+		if ($opts->{voice}) {
+			my $target = eval { &subs::activity_most_recent('') } || '';
+			$page->{device_uuid} = $target if length $target;
+			eval { require Websocket; 1 };
+			eval { &Websocket::send('server', { console => &Websocket::console_command('pageAgentRun', $page) }) };
+			return { ok => 1, speech => ($g->{'speech'} || 'I sent that to the screen.') };
+		}
+		return { ok => 1, gesture => $page, speech => ($g->{'speech'} || '') };
 	}
 	# The local Guide's screen reads (weather, history, person, place, media, note,
 	# task, travel, records, brief, and the appointment analytics) run as GET routes
@@ -917,6 +952,30 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			$name_for_row = substr($name_for_row, 0, 40);
 			$name_for_row = 'guide_' . $name_for_row unless $name_for_row =~ /^[a-z]/;
 			$name_for_row = 'guide_tool' if length($name_for_row) < 2;
+		}
+		# A gesture is an approved page action, not a binding or a definition:
+		# handle it before either classification, because the page action is the
+		# whole request and the row is merged only after the person approves it.
+		if ($kind_given eq 'gesture') {
+			my $gesture_action = ref $action->{'gesture'} eq 'HASH' ? { %{ $action->{'gesture'} } } : {};
+			$gesture_action = { %{ $params->{'gesture'} } }
+				if !keys %{$gesture_action} && ref $params->{'gesture'} eq 'HASH';
+			return 'no app named for that gesture' unless length $app;
+			return 'no page action given' unless keys %{$gesture_action};
+			my %spec = (
+				name => $action->{'name'} // $name_for_row,
+				app => $app,
+				action => $gesture_action,
+				words => $action->{'words'},
+				desc => $action->{'desc'} // $action->{'effect'},
+				speech => $action->{'speech'},
+				surfaces => (ref $action->{'surfaces'} eq 'ARRAY' ? $action->{'surfaces'} : ['guide','associate','voice']),
+			);
+			my %req = (requested_by => 'guide', kind => 'gesture', spec => \%spec, name => $spec{name});
+			my $r = eval { &subs::agent_tool_create(\%req) };
+			return 'I could not file that request; nothing has changed.'
+				unless ref $r eq 'HASH' && $r->{'ok'};
+			return 'I noted that control as a gesture for you to approve; nothing has changed yet - it waits for your approval in Configure → Plat → QA.';
 		}
 		my $kind;
 		my $definition;
@@ -1222,6 +1281,19 @@ sub _guide_definition_lookup($name) {
 	foreach my $d (@$active) {
 		next unless ref $d eq 'HASH';
 		return $d if ($d->{'name'} // '') eq $name;
+	}
+	return undef;
+}
+
+# The active gesture with this name, or undef. A gesture is merged data in
+# __president/agent_gestures; the executor only reads the row's page action.
+sub _guide_gesture_lookup($name) {
+	return undef unless defined $name && $name =~ /^[a-z][a-z0-9_]{1,40}$/;
+	my $active = eval { &subs::agent_tool_active_gestures() };
+	$active = [] unless ref $active eq 'ARRAY';
+	foreach my $g (@$active) {
+		next unless ref $g eq 'HASH';
+		return $g if ($g->{'name'} // '') eq $name;
 	}
 	return undef;
 }

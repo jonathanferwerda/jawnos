@@ -760,6 +760,39 @@ sub definition_prompt_facts {
 	return (\@args, $desc);
 }
 
+# A gesture is listed only on the surfaces its row declares. No surfaces list is
+# listed nowhere; the default surface is the screen the Guide shares with the
+# person, so a caller that names none still gets a consistent answer.
+sub gesture_visible_on {
+	my ($g, $surface) = @_;
+	$surface = 'guide' unless defined $surface && length $surface;
+	return 0 unless ref $g eq 'HASH' && ref $g->{'surfaces'} eq 'ARRAY';
+	return (grep { $_ eq $surface } @{ $g->{'surfaces'} }) ? 1 : 0;
+}
+
+sub gesture_verb_names {
+	my ($surface) = @_;
+	$surface = 'guide' unless defined $surface && length $surface;
+	my $rows = eval { &subs::agent_tool_active_gestures() } || [];
+	$rows = [] unless ref $rows eq 'ARRAY';
+	return [ grep {
+		ref $_ eq 'HASH' && ($_->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/
+			&& &gesture_visible_on($_, $surface)
+	} @{$rows} ];
+}
+
+# A gesture's prompt facts: one cleaned line from its desc, else its words, else
+# the generic phrase, so every listed control reads as one line.
+sub gesture_prompt_facts {
+	my ($g) = @_;
+	my $line = ref $g eq 'HASH' ? ($g->{'desc'} // '') : '';
+	$line = ($g->{'words'} // '') if ref $g eq 'HASH' && !length $line;
+	$line = '' if ref $line;
+	$line =~ s/\s+/ /g;
+	$line =~ s/^\s+|\s+$//g;
+	return length $line ? $line : 'a learned control';
+}
+
 # The learned verbs as prompt lines, shaped like the built-in ones. An ability
 # the house built and a person approved is listed beside them: it is a binding
 # (a closed primitive, or an app action), or a definition whose body runs in
@@ -791,6 +824,11 @@ sub learned_tool_lines {
 			my $ex = '{"action":"' . $d->{'name'} . '"' . join('', map { ',"' . $_ . '":"..."' } @{$args}) . '}';
 			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
 			$lines .= '  ' . $ex . $gap . $desc . "\n";
+		}
+		foreach my $g ( @{ &gesture_verb_names($surface) } ) {
+			my $ex = '{"action":"' . $g->{'name'} . '"}';
+			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
+			$lines .= '  ' . $ex . $gap . &gesture_prompt_facts($g) . "\n";
 		}
 	}
 	return $lines;
@@ -876,7 +914,7 @@ our %CAPABILITY_POLICY = (
 		returns => 'the named field values or attribute for read, or the acknowledgement of what was pressed, keyed, set or scrolled',
 		answers => [ 'fill in this form for me', 'press the save button', 'what is in the name field?', 'press space to play', 'open the menu' ],
 		scope => 'local', cost => 'fast', confirm => 1,
-		desc => 'work with the window the person attached you to or scoped you to: read/describe, press/click, key, fill/type, select, focus, hover or scroll; check the state with expect. Destructive controls are refused; a ctrl/alt/meta key needs confirmation; fill/type/select need page mode',
+		desc => 'work with the window the person attached or scoped you to: read/describe, press/click, key, fill/type, select, focus, hover, scroll; check the state with expect. Destructive controls refused; ctrl/alt/meta keys need confirmation; fill/type/select need page mode',
 	},
 	remote_control => {
 		source => 'remote_control', name => 'remote_control', kind => 'write',
@@ -1054,6 +1092,7 @@ sub live_verb_names {
 	my %names = map { $_->{'name'} => 1 } grep { !$_->{'planned'} } @gb::guide_tools;
 	$names{ $_->{'name'} } = 1 for @{ &learned_verbs() };
 	$names{ $_->{'name'} } = 1 for @{ &definition_verb_names($surface) };
+	$names{ $_->{'name'} } = 1 for @{ &gesture_verb_names($surface) };
 	return \%names;
 }
 
@@ -1066,7 +1105,8 @@ sub live_ability_lines {
 	$surface = 'guide' unless defined $surface && length $surface;
 	my $rows = &binding_verb_names();
 	my $defs = &definition_verb_names($surface);
-	return '' unless (@{$rows} || @{$defs});
+	my $gestures = &gesture_verb_names($surface);
+	return '' unless (@{$rows} || @{$defs} || @{$gestures});
 	my @lines;
 	if (@{$rows}) {
 		push @lines, 'LIVE ABILITIES - approved and ready now:';
@@ -1086,9 +1126,17 @@ sub live_ability_lines {
 			push @lines, '  ' . $d->{'name'} . (length $desc ? ' - ' . substr($desc, 0, 160) : '');
 		}
 	}
+	if (@{$gestures}) {
+		push @lines, 'LEARNED GESTURES - approved controls; call one by name:';
+		foreach my $g ( @{$gestures} ) {
+			my $desc = &gesture_prompt_facts($g);
+			push @lines, '  ' . $g->{'name'} . (length $desc ? ' - ' . substr($desc, 0, 160) : '');
+		}
+	}
 	push @lines, 'Use one when the newest USER line asks for it. An earlier answer that said you could not, or that the Coding agent was building it, is stale: do not repeat it, and never claim an ability is missing while it is listed here.';
 	push @lines, 'A write binding is proposed first; when the person says yes, call the same action again with "confirmed":1.' if @{$rows};
 	push @lines, 'A definition with a write is proposed once for the whole list; when the person confirms, its steps run in order.' if @{$defs};
+	push @lines, 'A gesture is a write: it presses on the screen, so run one only when the person asks.' if @{$gestures};
 	return join("\n", @lines) . "\n\n";
 }
 
@@ -1297,6 +1345,12 @@ $update_rule
   use the app's own shortcut and give key; a key with ctrl, alt or meta needs the
   person's confirmation first. Never press a control whose label or hint says send,
   pay, buy, delete, remove, unlock, log out or reboot.
+- When a page press or key changed the screen, that control can become a house
+  ability. If the person asks you to remember it or says they will use it again,
+  use request_tool with "kind":"gesture", the "app", a "name", the "words", and
+  the same page action in "gesture" (plus "surfaces" and optional "speech").
+  Never propose a patch for a control already on screen. A gesture is a write:
+  run one only when asked, and say what it will press if they did not just ask.
 - If the person asks you to fill in a form but no PAGE ON SCREEN block is given, say
   they can add you to that window with the small assistant button in its title bar,
   beside the question mark.

@@ -1006,6 +1006,15 @@ sub action_36856 {
 	}
 	else {
 		my $r = &Manager::guide_verb_execute($c, $action);
+		# A learned gesture is a page action the browser runs. Hand it back with
+		# the speech so the client can press it on the screen, rather than
+		# flattening it to a plain observation.
+		if (ref $r eq 'HASH' && defined $r->{'gesture'}) {
+			&subs::guide_turn_result($turn, 1, $app, undef, 'ran')
+				if defined $turn && length $turn;
+			$c->render(json => { ok => 1, gesture => $r->{'gesture'}, observation => $r->{'speech'} });
+			return;
+		}
 		if (ref $r eq 'HASH' && (($r->{'confirm'} // 0) || defined $r->{'staged'})) {
 			# A binding that names a write is held for the next yes, like the
 			# built-in app tool: a proposal is a success, not a failure.

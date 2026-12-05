@@ -18,6 +18,7 @@ scoped picker green over 285 tests.
 | Guide `request_tool` | `perl/gb/03_engines_and_tools.pl`, `Manager/Part29.pm`, `perl/help.pl`, `Controller/manager_help.pm` | present |
 | Tests | `t/604` to `t/608`, `t/631` | present |
 | Definition kind | `AgentTools.pm`, `Part29.pm`, the panel | present: classification, storage, validation, approve/merge; execution is the named follow-up |
+| Gesture kind | `AgentTools.pm`, `page_agent.js`, the panel | present: validation, approve/merge into `__president/agent_gestures`, the browser executor and the `pageAgentRun` voice bridge |
 | Help paragraph | `perl/help/topics_configure.pl` | present |
 
 Validated: `t/604`-`t/608`, `t/58`, `t/91`, `t/11`, `t/96`, `t/99`, `t/235`
@@ -29,16 +30,19 @@ merged in `t/610-agent-tools-volume-binding.t`; the action, its routes and its
 tests are `t/609-sound-volume-targets.t`. The live house records its own row
 when the Guide asks on a device running this code.
 
-## The three kinds
+## The four kinds
 
 | Kind | Stored as | Runs when | Scope |
 |---|---|---|---|
 | `binding` | closed JSON: one allowed primitive, or `app` + `do`, with declared args | a person approves; synced | house, or one device |
 | `definition` | the jawncode source plus its canonical compiled bundle and hash | a person approves and merges; synced as data, not run yet | house |
+| `gesture` | closed JSON: one page action (`press`, `click`, `key`, `fill`, `type`, `select`, `focus`, `hover`, `scroll`) with its target, key/mods, scope, value and expected state | a person approves, then merges; synced | house; runs on the screen it names |
 | `patch` | whole files + a test, like `staged_fixes.files` | a person merges on a repo machine | trunk, then every device pulls |
 
-A binding and a definition are data the executor interprets (a definition only
-once the executor follow-up below lands). A patch is inert text until merged.
+A binding, a definition and a gesture are data the executor interprets (a
+definition only once the executor follow-up below lands). A gesture is the Guide
+remembering one control it operated, not new code: it runs in the browser and
+over the voice bridge. A patch is inert text until merged.
 **Never `eval` or `do` a file, string or setting from this table.**
 
 ## Table `agent_tools` (synced; not in `$gb::forbidden`)
@@ -71,7 +75,7 @@ Indexes: `(status, created_at)`, `(kind, status)`, `(name)`.
 
 ```
 proposed     -> building      coding
-proposed     -> approved      person (binding or definition only)
+proposed     -> approved      person (binding, definition or gesture)
 proposed     -> rejected      person
 building     -> built         coding
 building     -> quarantined   coding
@@ -90,23 +94,24 @@ rejected     -> terminal
 - **Coding**: may move `proposed -> building -> built -> tested/quarantined` and
   retry a quarantine. It may never approve, reject or merge.
 - **Person** (a `/manager` route with the screen's session): may reject a
-  proposal, approve a tested row (or a proposed binding/definition), merge an
-  approved row, disable a merged binding or definition. The panel is the only
-  caller of these routes.
-- A merged row is immutable (except a person's disable flag for bindings and
-  definitions).
-- A binding or definition has no build or test step, but it still takes two
-  presses: a person approves it from `proposed`, then merges it. A patch must
-  reach `approved` through built and tested first.
+  proposal, approve a tested row (or a proposed binding/definition/gesture),
+  merge an approved row, disable a merged binding, definition or gesture. The
+  panel is the only caller of these routes.
+- A merged row is immutable (except a person's disable flag for bindings,
+  definitions and gestures).
+- A binding, definition or gesture has no build or test step, but it still takes
+  two presses: a person approves it from `proposed`, then merges it. A patch
+  must reach `approved` through built and tested first.
 
 ## Domain API (`lib/JawnOS/Domain/AgentTools.pm`, package `subs`)
 
 Every name must be added to `%DOMAIN_MODULE` in `lib/JawnOS/Domain/Loader.pm`
 (`t/91` checks both directions).
 
-- `agent_tool_kinds()` -> `binding definition patch`
+- `agent_tool_kinds()` -> `binding definition gesture patch`
 - `agent_tool_statuses()` -> the list above
 - `agent_tool_binding_validate($spec)` -> `{ ok, error, spec, hash }`
+- `agent_tool_gesture_validate($spec)` -> `{ ok, error, spec, hash }`
 - `agent_tool_definition_validate($source, %opts)` -> `{ ok, error, errors, name, source, compiled, hash, effect, app }`
 - `agent_tool_definition_source($req)` -> a candidate jawncode source, or `''`
 - `agent_tool_path_ok($rel)` -> boolean; the repo-relative path a patch may write
@@ -116,15 +121,17 @@ Every name must be added to `%DOMAIN_MODULE` in `lib/JawnOS/Domain/Loader.pm`
 - `agent_tool_list($opts)` -> arrayref of rows (bounded, newest first)
 - `agent_tool_active_bindings()` -> arrayref of merged/approved binding specs
 - `agent_tool_active_definitions()` -> arrayref of merged/approved definition bundles
+- `agent_tool_active_gestures()` -> arrayref of merged/approved gesture specs
 - `agent_tool_build($uuid)` -> `{ ok, error, status }`; coding actor only
 - `agent_tool_merge($uuid, $opts)` -> `{ ok, error, version, commit, push, device }`
-- `agent_tool_disable($uuid)` -> `{ ok, error }`; person actor only (binding or definition)
+- `agent_tool_disable($uuid)` -> `{ ok, error }`; person actor only (binding, definition or gesture)
 - `agent_tool_hash($data)` -> lowercase hex SHA-256 of canonical JSON
 
 `agent_tool_create` requires `requested_by` in `guide|person`. A binding is
-validated before it is stored. A definition's source is compiled and validated
-before it is stored. A patch may be proposed with no files yet — the
-Coding agent fills them at build — or arrive pre-built with 1..10 whole files
+validated before it is stored. A gesture's action is validated before it is
+stored. A definition's source is compiled and validated before it is stored. A
+patch may be proposed with no files yet — the Coding agent fills them at
+build — or arrive pre-built with 1..10 whole files
 and a `test_path` inside them; each path passes `agent_tool_path_ok`; each file
 is <= 200 KB and the total <= 500 KB. A build requires a test file and a passing
 verify; a merge refuses a patch without both.
@@ -166,6 +173,24 @@ verify; a merge refuses a patch without both.
   existing fingerprint unlock path).
 - Nothing is ever `eval`'d: the compiled bundle is JSON data.
 
+### Gesture
+
+`spec = { name, app, action, words, desc, speech?, surfaces, risk }`
+
+- `action` is one page action: `do` is `press`, `click`, `key`, `fill`, `type`,
+  `select`, `focus`, `hover` or `scroll`. `target` names the control (a selector
+  or the words on it); `key` and `mods` belong to `key`; `scope` narrows where
+  the page agent looks; `value` belongs to `fill`, `type` and `select`; `expect`
+  is the state the page agent checks after it runs.
+- `surfaces` is a non-empty subset of `guide`, `associate`, `voice`, `peer` and
+  `script`; an omitted list defaults to `guide`, `associate` and `voice`. The
+  Guide lists a gesture only on those surfaces.
+- `risk` is `low` or `high`; a high-risk action, or a destructive target, is
+  held for a person's confirmation in the browser.
+- `name`, `words`, `desc` and `speech` are validated and hashed like a binding.
+- The action vocabulary is closed: an unknown `do`, or a field that does not
+  belong to that `do`, is refused.
+
 ### Patch guard
 
 `agent_tool_path_ok` first asks `subs::error_watch_path`; on top of that it
@@ -200,6 +225,13 @@ the volume test must be allowed to declare its action there.
   definitions by name with their description and declared slots, only on the
   surfaces the definition declares, and `guide_verb_execute` runs one through
   `_guide_program_execute` (see below).
+- **Gesture**: append the canonical spec to the synced
+  `__president/agent_gestures` setting (`device => 'all'`), set `status=merged`,
+  `merged_at`, `merged_device`, `merged_version`; no restart.
+  `agent_tool_active_gestures` reads that setting and, when a machine's pull has
+  not carried it yet, the merged `agent_tools` rows (a disabled row is excluded).
+  Every surface lists its gestures by name in the Guide prompt; the browser and
+  the voice bridge run one only on a screen it names.
 - **Patch**: on the machine the person names. `POST /manager/agent_tools/build`
   and `/merge` relay to that peer's `/manager/agent_tools/relay` over the signed
   rail when it is not this machine. The peer proves the caller (`peer_verify`
@@ -255,6 +287,21 @@ definition with no compiled surfaces is listed nowhere.
   speech; `run-command` runs the term's command. A `run-command` term names only
   its command, so the executor labels the run as the Guide's own.
 
+### Gesture execution
+
+A merged gesture is one control the Guide learned to operate, run on the page
+it names:
+
+- **Browser**: `page_agent.js` runs the stored `action` on the open page. It
+  resolves `target` and refuses an ambiguous match; a destructive target or a
+  `high` risk is held for the person before it runs.
+- **Voice bridge**: a voice turn sends the same action to the last active screen
+  as the `pageAgentRun` console command. The page agent performs it and verifies
+  the state on screen against `expect`; a failed check is reported, not claimed
+  as done.
+- The Guide's prompt lists active gestures by name, filtered by the caller's
+  surface; one whose `surfaces` does not include the caller is never offered.
+
 ### Build
 
 On the chosen machine, `agent_tool_build` reuses the Coding agent's existing
@@ -299,12 +346,12 @@ directly with their own actor.
 - New part `public/js/manager/configure/15_agent_tools.js`; add it to the
   comment list at the top of `public/js/manager/configure.js`.
 - The card lists name, kind, status, device, words, created and the test state.
-  A details toggle shows the canonical spec (binding), the jawncode source
-  (definition), or the file list and test log (patch). Buttons: Build (patch,
-  proposed or quarantined), Approve (tested patch; proposed binding or
-  definition), Reject, Merge (approved; the build-and-merge picker defaults to
-  the QA machine), Disable (merged binding or definition). Every button confirms
-  first.
+  A details toggle shows the canonical spec (binding or gesture), the jawncode
+  source (definition), or the file list and test log (patch). Buttons: Build
+  (patch, proposed or quarantined), Approve (tested patch; proposed binding,
+  definition or gesture), Reject, Merge (approved; the build-and-merge picker
+  defaults to the QA machine), Disable (merged binding, definition or gesture).
+  Every button confirms first.
 - Text is `subs::ui()`; a new string is not a new core label.
 
 ## Guide integration
@@ -333,6 +380,11 @@ directly with their own actor.
   The `request_tool` tool description does not yet declare a `source`/`definition`
   argument, so a multi-term form authored by the Guide is a wording follow-up;
   the app/do and live-tool forms are built from the declared arguments.
+- A gesture is a control the Guide already operated, not a missing ability:
+  after a page action that changed the screen, and only when the person asks to
+  remember it, the Guide proposes one with `request_tool kind=gesture` (the app,
+  the action, the words, the surfaces and the risk). It never proposes a patch
+  for a control already on screen.
 - `help::learned_tool_lines` (or the prompt builder) also lists
   `help::binding_verb_names()` (from `subs::agent_tool_active_bindings()`) in the
   same shape as learned verbs, and `guide_verb_execute` executes an active binding
@@ -383,7 +435,8 @@ worked example of a Guide/controller write over shared app data.
 ## Guards, restated
 
 1. No `eval`/`do` of DB content.
-2. Binding vocabulary is closed; declared params only; no `unlock`.
+2. Binding and gesture vocabularies are closed; declared params and page actions
+   only; no `unlock`.
 3. Actor-checked transitions; the Guide and Coding can never approve or merge.
 4. Build runs in a worktree, with a fixture/test DB, no network, no live
    `database/jawnos.db`, no secrets, time/output caps.

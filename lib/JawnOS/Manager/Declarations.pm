@@ -559,6 +559,7 @@ sub _guide_program_label;
 sub _guide_program_say;
 sub _guide_primitive_execute;
 sub _guide_definition_lookup;
+sub _guide_gesture_lookup;
 sub _guide_definition_execute;
 sub app_action_pending_peek;
 sub app_action_pending_store;
