@@ -1023,6 +1023,7 @@ sub bank_reconcile_result {
 		outstanding_total => $outstanding_total,
 		last_inventory_amount => $anchor ? ($anchor->{'amount'} || 0) + 0 : undef,
 		last_inventory_time => $anchor ? ($anchor->{'timestamp'} || 0) + 0 : undef,
+		minimum => ($settings->{'minimum'} || 0) + 0,
 		currency => $settings->{'currency'} || &subs::setting_grabber({ app => 'misc', setting => 'currency', benign => 1 }) || '[]'
 	};
 }

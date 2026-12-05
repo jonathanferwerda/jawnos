@@ -100,6 +100,12 @@ is(&Manager::accounting_open_payables($now), 256.49, 'and the runway owes the sa
 # UI and route wiring.
 like(source('templates/budget_reconcile.html.ep'), qr/id="budget_reconcile_available"/,
 	'the review offers an available figure');
+like(source('templates/budget_reconcile.html.ep'), qr/data-minimum=/,
+	'the available figure carries the account minimum');
+like(source('templates/budget_reconcile.html.ep'), qr/added to the account minimum/,
+	'and says it is added to the minimum');
+like(source('public/js/manager/budget/01_reconcile_payables.js'), qr/data-minimum/,
+	'the available figure is combined with the minimum');
 like(source('templates/budget_reconcile.html.ep'), qr/id="budget_reconcile_mark"/,
 	'and a Mark reviewed action');
 like(source('public/js/manager/budget/01_reconcile_payables.js'), qr{watch/mark},

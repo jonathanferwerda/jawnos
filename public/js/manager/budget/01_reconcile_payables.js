@@ -164,11 +164,16 @@ $(document).on('click', '.budget_watch_import', function() {
 });
 
 // The delta follows the figure the person types, so the number they read off
-// the bank is what the screen measures against. Koho shows an available amount
-// instead of a balance; the available input wins when it is filled.
+// the bank is what the screen measures against. An available figure belongs to
+// a credit-style account: the balance is the account's minimum plus it, so a
+// -$500 minimum with $20.70 available is a -$479.30 balance.
 function budgetReconcileEndingValue() {
 	var available = $('#budget_reconcile_available').val();
-	if (typeof available !== 'undefined' && available !== '') { return available; }
+	if (typeof available !== 'undefined' && available !== '') {
+		var minimum = parseFloat($('#budget_reconcile_delta').attr('data-minimum')) || 0;
+		var amount = parseFloat(String(available).replace(/[^0-9.\-]/g, ''));
+		if (!isNaN(amount)) { return String(Math.round((minimum + amount) * 100) / 100); }
+	}
 	return $('#budget_reconcile_ending').val();
 }
 function budgetReconcileDeltaPaint() {
