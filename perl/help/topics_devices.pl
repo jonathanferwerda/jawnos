@@ -43,8 +43,9 @@ $topic{'tdeck'} = {
 			'Sleep is the battery saver. The button is a toggle: when it is lit, the deck turns off WiFi, Bluetooth, LoRa receive and the microphone after the screen has gone dark, and spends the idle time in light sleep. A touch, a key or a move of the trackball wakes it and the screen comes back. A deck on USB keeps its radios up, since the cable is supplying the power.',
 			'Recordings, voice clips and the generated chimes are written to the SD card when one is mounted; without a card they fall back to the deck\'s internal storage. Config stays on internal storage either way.',
 			'Its room buttons behave like the watch\'s: a running toggle wears a yellow ring rather than a yellow fill, and a command reports its outcome on the button - green for two seconds when every machine took an every-machine command, red when one missed it or a command naming a machine could not be handed over.',
+			'The Pen page has a target dropdown at the top: Guide sends the typed line to the house\'s Guide, whose answer comes back in the room, while Pen keeps it in a Pen conversation. When the target is Pen, the second dropdown picks which conversation the line joins; with no conversations yet it shows the default one and the house\'s saved conversation takes the turn. Both choices are saved with the rest of the deck\'s config.',
 		],
-		verified => '2026-12-01',
+		verified => '2026-12-04',
 		related => [ 'watch', 'pico', 'ble_bridge', 'voice' ]
 	};
 $topic{'pico'} = {

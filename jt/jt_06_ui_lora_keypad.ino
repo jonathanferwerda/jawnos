@@ -476,13 +476,29 @@ static void keypad_read(lv_indev_t *indev_drv, lv_indev_data_t *data)
         if (authorization != "") {
           textarea_content = "";
 
-          String request = "https://" + homebaseIP + "/teletype/pen?message=" + message + "&username=" + urlEncode(computer_name);
-          Serial.println(request);
-          String information = https_request(request);
-          Serial.println(information);
-          JSONVar info = JSON.parse(information);
-          timestamp = rightNow();
-          chat_text_writer("Pen", info["message"], timestamp);
+          if (pen_target == "guide") {
+            String request = "https://" + homebaseIP + "/teletype/guide?message=" + message;
+            Serial.println(request);
+            String information = https_request(request);
+            Serial.println(information);
+            JSONVar info = JSON.parse(information);
+            String reply = (JSON.typeof(info["message"]) == "string")
+                             ? String((const char *)info["message"]) : String("I could not reach the Guide.");
+            chat_text_writer("Guide", reply, rightNow());
+          }
+          else {
+            String request = "https://" + homebaseIP + "/teletype/pen?message=" + message + "&username=" + urlEncode(computer_name);
+            if (pen_room_uuid.length()) {
+              request += "&conversation_uuid=" + urlEncode(pen_room_uuid);
+            }
+            Serial.println(request);
+            String information = https_request(request);
+            Serial.println(information);
+            JSONVar info = JSON.parse(information);
+            String reply = (JSON.typeof(info["message"]) == "string")
+                             ? String((const char *)info["message"]) : String("Pen did not answer.");
+            chat_text_writer("Pen", reply, rightNow());
+          }
         }
 
       }

@@ -672,7 +672,8 @@ any '/watch/chat_received' => sub ($c) {
 get '/teletype/pen' => sub($c) {
 	my $returner = {};
 	if (my $watch_settings = &embeddedAuthorizer($c)) {
-
+		my $conversation_uuid = $c->param('conversation_uuid')
+			|| &subs::setting_grabber({ app => 'mail', setting => 'chatbot_conversation' }) || '';
 		&subs::db_insert('mailbox', {
 			uuid => &subs::random_string_creator(25),
 			timestamp => &subs::rightNow(),
@@ -680,10 +681,39 @@ get '/teletype/pen' => sub($c) {
 			body => $c->param('message'),
 			manager_file => $c->param('username'),
 			status => 'public',
-			contact => 'pen'
+			contact => 'pen',
+			conversation_uuid => $conversation_uuid,
 		});
-		my $return_msg = &subs::pen_message({ 'msg' => $c->param('message') });
+		my $return_msg = &subs::pen_message({ msg => $c->param('message'), conversation_uuid => $conversation_uuid });
 		$returner = { message => $return_msg };
+	}
+	else {
+		$returner->{'message'} = "i don't know you";
+	}
+	$c->render(json => $returner);
+};
+
+get '/teletype/guide' => sub($c) {
+	my $returner = {};
+	if (my $watch_settings = &embeddedAuthorizer($c)) {
+		my $text = $c->param('message') // '';
+		$text =~ s/^\s+|\s+$//g;
+		my $reply = '';
+		# The typed turn is a Guide turn like a spoken one, but its words come
+		# back in this reply instead of being spoken on the device: reply_sink
+		# catches what the brain would have said. The sink also leaves the turn
+		# in guide_turn, as every handled voice turn is.
+		my %meta = (
+			edt => 'teletype',
+			chip_id => $c->param('chip_id') || '',
+			ts => &subs::rightNow(),
+			source => 'typed',
+			reply_sink => sub { $reply = $_[0] if defined $_[0] },
+		);
+		my $brain = eval { &subs::voice_brain($text, \%meta) };
+		$returner->{'message'} = $reply
+			|| (ref $brain eq 'HASH' ? ($brain->{'said'} // '') : '')
+			|| 'I did not catch that.';
 	}
 	else {
 		$returner->{'message'} = "i don't know you";

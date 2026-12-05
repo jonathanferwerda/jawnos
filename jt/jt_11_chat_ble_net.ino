@@ -205,10 +205,134 @@ static void touch_button5(lv_event_t *e) {
   pen_room();
 }
 
+// The UUID for each line of the Pen conversation dropdown, in the same order
+// as its names. The default option (no conversations yet) maps to empty.
+static String pen_room_option_uuids = "";
+
+static String pen_uuid_at(int index) {
+  int line = 0;
+  int start = 0;
+  for (int i = 0; i <= (int)pen_room_option_uuids.length(); i++) {
+    if (i == (int)pen_room_option_uuids.length() || pen_room_option_uuids.charAt(i) == '\n') {
+      if (line == index) {
+        return pen_room_option_uuids.substring(start, i);
+      }
+      line++;
+      start = i + 1;
+    }
+  }
+  return "";
+}
+
+static int pen_uuid_index(const String &uuid) {
+  if (uuid.length() == 0) {
+    return -1;
+  }
+  int line = 0;
+  int start = 0;
+  for (int i = 0; i <= (int)pen_room_option_uuids.length(); i++) {
+    if (i == (int)pen_room_option_uuids.length() || pen_room_option_uuids.charAt(i) == '\n') {
+      if (pen_room_option_uuids.substring(start, i) == uuid) {
+        return line;
+      }
+      line++;
+      start = i + 1;
+    }
+  }
+  return -1;
+}
+
+static void pen_target_select(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) {
+    return;
+  }
+  lv_obj_t * obj = lv_event_get_target_obj(e);
+  lv_obj_t * room_dd = (lv_obj_t *)lv_event_get_user_data(e);
+  char buf[16];
+  lv_dropdown_get_selected_str(obj, buf, sizeof(buf));
+  pen_target = (String(buf) == "Guide") ? "guide" : "pen";
+  if (room_dd) {
+    if (pen_target == "pen") {
+      lv_obj_remove_flag(room_dd, LV_OBJ_FLAG_HIDDEN);
+    }
+    else {
+      lv_obj_add_flag(room_dd, LV_OBJ_FLAG_HIDDEN);
+    }
+  }
+  configSave();
+}
+
+static void pen_room_select(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) {
+    return;
+  }
+  lv_obj_t * obj = lv_event_get_target_obj(e);
+  pen_room_uuid = pen_uuid_at((int)lv_dropdown_get_selected(obj));
+  configSave();
+}
+
 void pen_room() {
   jw_room = "pen";
   display_exit();
-  roomInputBuild("pen", 5, 148);
+
+  lv_obj_t *target_dd = lv_dropdown_create(lv_scr_act());
+  lv_dropdown_set_options(target_dd, "Guide\nPen\n");
+  lv_dropdown_set_selected(target_dd, pen_target == "guide" ? 0 : 1);
+  lv_obj_set_pos(target_dd, 5, 2);
+  lv_obj_set_size(target_dd, 98, 28);
+  lv_obj_set_style_bg_color(target_dd, lv_color_hex(0x58fdd4), LV_PART_MAIN);
+  lv_obj_set_style_text_color(target_dd, lv_color_black(), LV_PART_MAIN);
+
+  String names = "";
+  String uuids = "";
+  String default_uuid = "";
+  if (before_me != "") {
+    JSONVar pres = JSON.parse(before_me);
+    if (JSON.typeof(pres["__specs"]["pen"]) == "object") {
+      names = (const char *)pres["__specs"]["pen"]["room_names"];
+      uuids = (const char *)pres["__specs"]["pen"]["room_uuids"];
+      default_uuid = (const char *)pres["__specs"]["pen"]["default"];
+    }
+  }
+  if (names.length() == 0) {
+    // No conversations yet: the house's default conversation takes the turn.
+    pen_room_uuid = "";
+    names = "Default conversation\n";
+    uuids = "";
+  }
+  else if (uuids.length() == 0) {
+    // Names without their UUIDs cannot be addressed; keep the default.
+    pen_room_uuid = "";
+  }
+  pen_room_option_uuids = uuids;
+  int selected = 0;
+  if (names.length() > 0 && uuids.length() > 0) {
+    if (pen_room_uuid.length() == 0) {
+      pen_room_uuid = default_uuid;
+    }
+    selected = pen_uuid_index(pen_room_uuid);
+    if (selected < 0) {
+      selected = 0;
+      pen_room_uuid = pen_uuid_at(0);
+    }
+  }
+
+  lv_obj_t *room_dd = lv_dropdown_create(lv_scr_act());
+  lv_dropdown_set_options(room_dd, names.c_str());
+  lv_dropdown_set_selected(room_dd, selected);
+  lv_obj_add_event_cb(room_dd, pen_room_select, LV_EVENT_VALUE_CHANGED, NULL);
+  lv_obj_set_pos(room_dd, 107, 2);
+  lv_obj_set_size(room_dd, 208, 28);
+  lv_obj_set_style_bg_color(room_dd, lv_color_hex(0x58fdd4), LV_PART_MAIN);
+  lv_obj_set_style_text_color(room_dd, lv_color_black(), LV_PART_MAIN);
+  if (pen_target != "pen") {
+    lv_obj_add_flag(room_dd, LV_OBJ_FLAG_HIDDEN);
+  }
+
+  lv_obj_add_event_cb(target_dd, pen_target_select, LV_EVENT_VALUE_CHANGED, (void *)room_dd);
+
+  // The two selectors take the top strip; the log moves down to fit under them.
+  roomInputBuild("pen", 34, 120);
 }
 
 static void fontPicker(lv_event_t *e) {

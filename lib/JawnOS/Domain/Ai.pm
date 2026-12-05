@@ -1372,7 +1372,240 @@ sub voice_repeat_requested($text) {
 	return 0;
 }
 
+# ---- voice controls --------------------------------------------------------
+# What a spoken turn may do is a per-device decision, stored on the device's
+# operator_door row like its listening mode and audio replies. The level says
+# how far a turn may go; the type switches say which families of action it may
+# reach. Both are read on every turn, so a change in embedded takes effect at
+# once without a restart or a push to the device.
+#
+# A missing setting means the old behaviour - every type on and the full level -
+# so upgrading a house does not narrow an existing device on its own.
+our %VOICE_ACTION_GROUP = (
+	email => 'comms', chat => 'comms', phone => 'comms', pen => 'comms',
+	music => 'media', studio => 'media', marker => 'media', gallery => 'media',
+	camera => 'media', scan => 'media',
+	house => 'house', clothesline => 'house', sound => 'house', notifications => 'house',
+	embedded => 'system', power => 'system', network => 'system', security => 'system',
+	packages => 'system', configure => 'system', folders => 'system', ide => 'system',
+	process_monitor => 'system', agents => 'system', remote => 'system',
+	games => 'apps',
+);
+
+our %VOICE_VERB_GROUP = (
+	say => 'always', ask => 'always', done => 'always', help => 'always', app => 'always',
+	find => 'records', lookup => 'records', weather => 'records', history => 'records',
+	person => 'records', place => 'records', note => 'records', task => 'records',
+	measure => 'records', agenda => 'records', recall => 'records', travel => 'records',
+	media => 'records', money => 'records', records => 'records', brief => 'records',
+	capabilities => 'records', translate => 'records', translate_languages => 'records',
+	create => 'records', remind => 'records', update => 'records', delete => 'records',
+	undo => 'records', promote => 'records', discard => 'records', stop => 'records',
+	alias => 'records', unalias => 'records', schedule => 'records',
+	open_app => 'apps', close_app => 'apps', open_gallery => 'apps',
+	show_place => 'apps', page => 'apps', translate_page => 'apps',
+	play_music => 'media',
+	remote => 'remote', generate => 'generate',
+	request_tool => 'system', learn => 'system',
+);
+
+our %VOICE_READ_VERB = map { $_ => 1 } qw(
+	find lookup weather history person place note task measure agenda recall
+	travel media money records brief capabilities translate translate_languages
+);
+
+sub voice_type_allowed($controls, $type) {
+	return 1 unless ref $controls eq 'HASH';
+	my $types = $controls->{'types'};
+	return 1 unless ref $types eq 'HASH';
+	my $v = $types->{$type};
+	return (defined $v && !$v) ? 0 : 1;
+}
+
+sub voice_controls_for($edt, $chip_id) {
+	$edt = 'watch' unless defined $edt && length $edt;
+	$chip_id = '' unless defined $chip_id;
+	my $raw = eval { &subs::embedded_operator_door($edt, $chip_id) } || '';
+	my $od = eval { decode_json $raw } || {};
+	my $specs = ref $od->{'__specs'} eq 'HASH' ? $od->{'__specs'} : {};
+	my $level = lc($specs->{'voice_level'} // '');
+	$level = 'full' unless $level =~ /^(?:answers|act|full)$/;
+	my %types;
+	foreach my $type (qw(records apps media comms house system generate remote)) {
+		my $v = $specs->{'voice_type_' . $type};
+		$types{$type} = (defined $v && $v =~ /^(?:off|0|no|false)$/i) ? 0 : 1;
+	}
+	return { level => $level, types => \%types };
+}
+
+sub voice_action_group($entry) {
+	my $app = ref $entry eq 'HASH' ? ($entry->{'app'} // '') : '';
+	return $VOICE_ACTION_GROUP{$app} // 'records';
+}
+
+sub voice_action_allowed($controls, $entry) {
+	return 1 unless ref $controls eq 'HASH';
+	return 1 unless ref $entry eq 'HASH';
+	my $level = $controls->{'level'} // 'full';
+	my $group = &voice_action_group($entry);
+	my $kind = (($entry->{'kind'} // 'read') eq 'write') ? 'write' : 'read';
+	return 0 unless &voice_type_allowed($controls, $group);
+	return 0 if $level eq 'answers' && $kind eq 'write';
+	return 0 if $level eq 'act' && $kind eq 'write'
+		&& ($group eq 'system' || $group eq 'remote' || $group eq 'generate');
+	return 1;
+}
+
+sub voice_verb_group($name) {
+	return $VOICE_VERB_GROUP{$name} // 'system';
+}
+
+sub voice_verb_allowed($controls, $name) {
+	return 1 unless ref $controls eq 'HASH';
+	my $level = $controls->{'level'} // 'full';
+	my $group = &voice_verb_group($name);
+	return 1 if $group eq 'always';
+	return 0 unless &voice_type_allowed($controls, $group);
+	return 0 if ($group eq 'system' || $group eq 'remote' || $group eq 'generate') && $level ne 'full';
+	return 0 if $level eq 'answers' && !$VOICE_READ_VERB{$name};
+	return 1;
+}
+
+# ---- voice conversation memory ---------------------------------------------
+# A spoken turn used to be one-shot. The conversation is now a short window,
+# keyed to the speaker, so a follow-up can say "and tomorrow?" or answer the
+# Guide's own question. The row lives in the machine-local cache and is never
+# synced; the durable record of what was said is guide_turn, written by
+# voice_brain after the answer. Five minutes of quiet starts a new conversation.
+sub voice_conversation_for($meta, $opts = undef) {
+	$meta ||= {};
+	$opts ||= {};
+	my $given = $meta->{'conversation'} // '';
+	return $given if length $given && !$opts->{'force_new'};
+	my $speaker = ($meta->{'chip_id'} // '') ne ''
+		? ('chip:' . $meta->{'chip_id'})
+		: (($meta->{'edt'} // '') ne '' ? ('edt:' . $meta->{'edt'}) : 'voice');
+	my $key = substr(md5_sum('voice_conversation|' . $speaker), 0, 24);
+	my $now = &subs::rightNow();
+	my $ttl = 300000;
+	my $row = eval { &subs::cache_get({ app => '__president', context => 'voice_conversation', subcontext => $key }) };
+	my $conversation;
+	if (!$opts->{'force_new'} && ref $row eq 'HASH'
+		&& ($row->{'conversation'} // '') ne ''
+		&& $now - ($row->{'at'} // 0) < $ttl) {
+		$conversation = $row->{'conversation'};
+	}
+	else {
+		$conversation = &subs::random_string_creator(20);
+	}
+	eval {
+		&subs::cache_set({ app => '__president', context => 'voice_conversation', subcontext => $key, warranty => '-15m' },
+			{ conversation => $conversation, at => $now });
+	};
+	return $conversation;
+}
+
+sub _voice_conversation_clip($text, $cap) {
+	return '' unless defined $text && length $text;
+	my $s = "$text";
+	$s =~ s/[\x00-\x1f\x7f]+/ /g;
+	$s =~ s/\s+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	$s = substr($s, 0, $cap) if length($s) > $cap;
+	return $s;
+}
+
+sub voice_conversation_prompt($conversation, $text) {
+	return '' unless defined $conversation && length $conversation;
+	my $rows = eval { &subs::guide_turn_recent({ conversation => $conversation, limit => 6 }) } || [];
+	return '' unless ref $rows eq 'ARRAY' && @{$rows};
+	my @lines;
+	foreach my $row ( reverse @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $q = &_voice_conversation_clip($row->{'question'}, 200);
+		my $a = &_voice_conversation_clip($row->{'answer'}, 300);
+		push @lines, 'USER: ' . $q if length $q;
+		push @lines, 'ANSWERED: ' . $a if length $a;
+	}
+	return '' unless @lines;
+	return "\nCONVERSATION SO FAR (newest last; the newest USER line is the current request):\n"
+		. join("\n", @lines) . "\n";
+}
+
+sub voice_lessons_prompt($scope, $text) {
+	my $topic = ref $scope eq 'HASH' ? ($scope->{'id'} // '') : '';
+	my $app = ref $scope eq 'HASH' ? ($scope->{'app'} // '') : '';
+	my $lessons = eval { &subs::guide_turn_lessons({ topic => $topic, keywords => $text, limit => 3 }) } || '';
+	my $hint = eval { &subs::guide_turn_action_hint({ question => $text, topic => $topic, window_app => $app }) } || '';
+	my $out = '';
+	$out .= "\n" . $lessons if length $lessons;
+	$out .= "\n" . $hint if length $hint;
+	return $out;
+}
+
+our $VOICE_TURN_LEDGER_OK;
+sub _voice_turn_ledger_ok {
+	return 1 if $VOICE_TURN_LEDGER_OK;
+	# A test database without the guide_turn table must not turn a spoken answer
+	# into a failed insert (db_insert would log it, and the log itself writes a
+	# setting). A plain read is silent when the table is missing; a miss is not
+	# cached, so a database that is seeded later starts recording on its next turn.
+	$VOICE_TURN_LEDGER_OK = 1 if eval { &subs::db_query('select 1 from guide_turn limit 1') };
+	return $VOICE_TURN_LEDGER_OK ? 1 : 0;
+}
+
 sub voice_brain {
+	# The spoken turn is wrapped so every handled answer lands in the Guide's
+	# turn ledger (guide_turn): the conversation then carries history, the
+	# lessons loop learns from an action that worked, and the guide_audit sees
+	# voice beside the screen. The inner turn is the old voice_brain body.
+	my ($text, $meta) = @_;
+	$meta ||= {};
+	return undef unless defined $text && length $text;
+	my $started = &subs::rightNow();
+	$meta->{'conversation'} = &subs::voice_conversation_for($meta);
+	$meta->{'voice_controls'} = eval { &subs::voice_controls_for($meta->{'edt'} || 'watch', $meta->{'chip_id'} || '') }
+		|| { level => 'full', types => {} };
+	my $result = &_voice_brain_turn($text, $meta);
+	if (ref $result eq 'HASH' && $result->{'handled'} && &_voice_turn_ledger_ok()) {
+		my $answer = $result->{'said'} // $result->{'observation'} // '';
+		my $action = $result->{'action'} // '';
+		my $ok = 0;
+		$ok = 1 if ref $result->{'app_action'} eq 'HASH' && $result->{'app_action'}->{'ok'}
+			&& (($result->{'app_action'}->{'kind'} // 'read') eq 'write');
+		$ok = 1 if $result->{'saved'} || $result->{'resumed'};
+		$ok = 1 if $action eq 'undo' || $action eq 'stop';
+		# A plain read is recorded for the conversation and the audit, but it is
+		# not marked good automatically: a weather answer that worked today would
+		# otherwise be taught as a fact tomorrow. The lessons loop learns from
+		# actions that landed and from the thumbs a person gives on the screen.
+		my $app = ref $result->{'app_action'} eq 'HASH' ? ($result->{'app_action'}->{'app'} // '') : '';
+		eval {
+			&subs::guide_turn_open({
+				surface => 'voice',
+				path => 'voice_brain',
+				device => ($meta->{'chip_id'} || $meta->{'edt'} || 'voice'),
+				conversation => $meta->{'conversation'},
+				topic => $meta->{'topic'},
+				window_app => $meta->{'scope_app'},
+				question => $text,
+				answer => $answer,
+				action => $action,
+				action_app => $app,
+				action_ok => ($ok ? 1 : undef),
+				verdict => ($ok ? 1 : undef),
+				outcome => ($ok ? 'worked' : undef),
+				model => $meta->{'voice_model'},
+				latency_ms => &subs::rightNow() - $started,
+				error => $result->{'error'},
+			});
+		};
+		eval { &subs::guide_turn_prune() } if int(rand(25)) == 0;
+	}
+	return $result;
+}
+
+sub _voice_brain_turn {
 	# The voice assistant's brain: an utterance addressed to us that is not a
 	# plain start/stop command goes to the guide's action vocabulary, so a spoken
 	# request can act (make an appointment, play something), answer aloud, or ask
@@ -1391,6 +1624,10 @@ sub voice_brain {
 	my ($text, $meta) = @_;
 	$meta ||= {};
 	return undef unless defined $text && length $text;
+	# The device's voice controls (Embedded -> Voice controls). The wrapper sets
+	# this from the operator door; a direct caller with no policy keeps the old
+	# full behaviour.
+	my $controls = ref $meta->{'voice_controls'} eq 'HASH' ? $meta->{'voice_controls'} : { level => 'full', types => {} };
 	# A reply to a watch-addressed utterance lands on the watch (text on screen,
 	# the spoken answer over its speaker); any other utterance speaks locally.
 	my $reply = sub {
@@ -1402,6 +1639,14 @@ sub voice_brain {
 		# The question and the answer also land on the screen the person last
 		# touched; a display failure must never stop the spoken reply.
 		eval { &subs::voice_card_show($text, $speech) };
+		# A typed deck turn answers in its own HTTP reply, so the caller can put
+		# the words in the Pen room instead of speaking them on the device. The
+		# card and the repeat store above still happen, so the same answer is
+		# visible and can be asked for again.
+		if (ref $meta->{'reply_sink'} eq 'CODE') {
+			eval { $meta->{'reply_sink'}->($speech) };
+			return;
+		}
 		if (($meta->{'chip_id'} || '') ne '') {
 			&subs::watch_reply($meta, $speech);
 		}
@@ -1468,6 +1713,34 @@ sub voice_brain {
 				}
 				$log->info('voice: brain dropped a staged appointment (not an answer)');
 			}
+			elsif (($pending->{'kind'} // '') eq 'verb') {
+				if ($answer eq 'yes') {
+					my %act = %{ $pending->{'args'} || {} };
+					$act{'action'} = $pending->{'action'};
+					my $r = eval { &Manager::guide_verb_execute(&subs::controller_builder(), \%act, {
+						voice => 1, resume => 1, voice_controls => $controls,
+						chip_id => ($meta->{'chip_id'} // ''),
+					}) };
+					my $speech = ref $r eq 'HASH'
+						? ($r->{'speech'} || $r->{'error'} || '')
+						: (defined $r && !ref $r ? $r : '');
+					if (length $speech) {
+						$reply->($speech);
+						$log->info('voice: brain resumed the held learned verb "' . $speech . '"');
+						my $ok = !(ref $r eq 'HASH' && !$r->{'ok'}) && $speech !~ /^That control is turned off/;
+						return { handled => 1, action => ($pending->{'action'} // 'verb'), said => $speech,
+							($ok ? (resumed => 1) : (dropped => 1)) };
+					}
+					return undef;
+				}
+				if ($answer eq 'no') {
+					my $speech = 'Okay, I did not do it.';
+					$reply->($speech);
+					$log->info('voice: brain dropped the held learned verb (no)');
+					return { handled => 1, action => ($pending->{'action'} // 'verb'), said => $speech, dropped => 1 };
+				}
+				$log->info('voice: brain dropped the held learned verb (not an answer)');
+			}
 			elsif ($answer eq 'yes' && ($pending->{'app'} // '') ne '') {
 				my $r = eval { &Manager::app_action_execute(&subs::controller_builder(), {
 					action => 'app', app => $pending->{'app'}, do => $pending->{'do'},
@@ -1497,11 +1770,43 @@ sub voice_brain {
 			}
 		}
 	}
+	# A conversation can be ended on purpose. "new topic", "start over" and
+	# "forget that" rotate the speaker's conversation key; the turn itself is
+	# recorded under the new conversation, so the next thing said is a fresh
+	# start.
+	if ($text =~ /\b(?:new\s+(?:topic|conversation)|start\s+over|forget\s+(?:that|this|it))\b/i) {
+		$meta->{'conversation'} = &subs::voice_conversation_for($meta, { force_new => 1 });
+		my $speech = 'Okay, a fresh conversation.';
+		$reply->($speech);
+		$log->info('voice: brain started a fresh conversation');
+		return { handled => 1, action => 'new_conversation', said => $speech };
+	}
+	# What did I just ask is read from the same ledger the prompt uses, so it
+	# answers before any model is configured. "Read that again" is the answer;
+	# this is the question.
+	if ($text =~ /\b(?:what\s+did\s+i\s+(?:just\s+)?ask|what\s+was\s+my\s+last\s+question|repeat\s+(?:the|my)\s+question)\b/i) {
+		my $rows = eval { &subs::guide_turn_recent({ conversation => ($meta->{'conversation'} // ''), limit => 4 }) } || [];
+		my ($last) = grep { ref $_ eq 'HASH' && (($_->{'question'} // '') ne '') && (($_->{'question'} // '') !~ /what\s+did\s+i\s+(?:just\s+)?ask/i) } @{$rows};
+		my $speech;
+		if ($last) {
+			my $q = $last->{'question'} // '';
+			$q =~ s/\s+/ /g;
+			$q = substr($q, 0, 200) if length $q > 200;
+			$speech = 'You asked: ' . $q . '.';
+		}
+		else {
+			$speech = 'I do not have an earlier question in this conversation.';
+		}
+		$reply->($speech);
+		$log->info('voice: brain repeated the last question');
+		return { handled => 1, action => 'last_question', said => $speech };
+	}
 	# A few data questions need no model at all. Weather is the first: the
 	# answer is read from the same forecast the Weather app shows, so a spoken
 	# "what's the weather" is fast even before a Guide model is configured.
 	my $funnel_on = &subs::voice_funnel_enabled();
-	my $fast_answer = $funnel_on ? eval { &subs::voice_funnel_fast($text, $meta) } : undef;
+	my $fast_answer = ($funnel_on && &subs::voice_type_allowed($controls, 'records'))
+		? eval { &subs::voice_funnel_fast($text, $meta) } : undef;
 	if ($fast_answer && $fast_answer->{'handled'}) {
 		# A fast answer may carry an ordered list to play as well as words to
 		# say (the next episode). The Music window owns the queue; hand it over
@@ -1560,6 +1865,8 @@ sub voice_brain {
 			my $live = eval { &help::live_verb_names() } || {};
 			$verbs = { %{$live}, map { $_ => 1 } keys %phrase };
 		}
+		$verbs = { map { $_ => 1 } grep { &subs::voice_verb_allowed($controls, $_) } keys %{$verbs} }
+			if ref $controls eq 'HASH';
 		my @order = qw/
 			weather agenda task note measure where_when find place person
 			create remind update delete undo play_music open_app
@@ -1594,6 +1901,11 @@ sub voice_brain {
 	# the lookup verb from an unscoped turn.
 	if ($voice_flat =~ /\b(?:my|home)\s+(?:home\s+)?address\b/
 		|| $voice_flat =~ /\bwhere\s+(?:do|does)\s+i\s+live\b/) {
+		if (!&subs::voice_verb_allowed($controls, 'lookup')) {
+			my $speech = 'That control is turned off for this device\'s voice.';
+			$reply->($speech);
+			return { handled => 1, action => 'refused', said => $speech };
+		}
 		my $obs = eval { &Manager::remote_command_execute(&subs::controller_builder(), {
 			action => 'lookup', query => 'address',
 		}) };
@@ -1623,6 +1935,8 @@ sub voice_brain {
 	}
 	if ($scope && $scope->{'ok'}) {
 		$log->info('voice: funnel scope ' . $scope->{'id'} . ' by ' . $scope->{'why'} . ' (' . ($scope->{'score'} // 0) . ')');
+		$meta->{'topic'} = $scope->{'id'};
+		$meta->{'scope_app'} = $scope->{'app'};
 	}
 	else {
 		$log->info('voice: funnel no scope');
@@ -1643,13 +1957,26 @@ sub voice_brain {
 		: { map { $_ => 1 } qw/say ask done measure where_when create remind generate play_music agenda open_app close_app remote alias unalias show_place open_gallery translate translate_languages lookup help/ };
 	$verbs->{$_} = 1 for keys %{$live};
 	$verbs->{$_} = 1 for keys %binding_name;
+	# The device's controls are a ceiling, not just a prompt hint: drop every
+	# verb the device may not use before the model is told it exists. A few
+	# verbs have no voice branch at all (page and translate_page need an
+	# attached window; schedule, discard and learn are screen-only), so they are
+	# not offered either even when the live registry carries them.
+	my %voice_unhandled = map { $_ => 1 } qw(page translate_page schedule discard learn);
+	if (ref $controls eq 'HASH') {
+		$verbs = { map { $_ => 1 } grep { !$voice_unhandled{$_} && &subs::voice_verb_allowed($controls, $_) } keys %{$verbs} };
+	}
 	my $system = &help::actions_prompt($verbs, 0, $text, 1) . "\n\n";
 	$system .= "Only the actions listed above exist on this turn; ignore any rule that names an action not listed.\n";
-	$system .= "This came in as a spoken command to the person's watch, transcribed on-device: "
-		. "words may be misheard, and there is no follow-up turn - when the intent is clear, act "
-		. "or answer; do not reply with a question. Keep spoken answers to one or two short sentences.\n";
+	$system .= "This is a spoken conversation to the person's watch or deck, transcribed on-device: "
+		. "words may be misheard. Use the conversation so far to resolve a follow-up or an answer "
+		. "to your own question; when the intent is clear, act or answer. Keep spoken answers to one "
+		. "or two short sentences.\n";
 	$system .= 'Right now it is ' . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . ".\n";
-	$system .= &subs::voice_funnel_prompt_block($scope);
+	$system .= &subs::voice_funnel_prompt_block($scope, $controls);
+	$system .= &subs::voice_conversation_prompt($meta->{'conversation'}, $text);
+	$system .= &subs::voice_lessons_prompt($scope, $text);
+	$meta->{'voice_model'} = $fast || $model;
 	my $brain_started = &subs::rightNow();
 	my ($out) = $fast
 		? &subs::evaluation_model_call_with_fallback($fast, $model, $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'), 'help_assistant')
@@ -1675,6 +2002,15 @@ sub voice_brain {
 		return { handled => 1, action => 'ask', said => $speech };
 	}
 	$a = $action->{'action'};
+	# The device's controls are a hard boundary. The prompt already omits these,
+	# but a model that invents one anyway gets a spoken refusal rather than a
+	# silent drop or a run.
+	if (ref $controls eq 'HASH' && !&subs::voice_verb_allowed($controls, $a)) {
+		my $speech = 'That control is turned off for this device\'s voice.';
+		$reply->($speech);
+		$log->info('voice: brain refused ' . $a . ' (voice control off)');
+		return { handled => 1, action => 'refused', said => $speech };
+	}
 	# A turn may only use a verb the shared registry offered. The union above is
 	# that registry: a binding the house approved is always allowed, whatever the
 	# matched topic happened to list. Without this a model that read the help page
@@ -1943,6 +2279,7 @@ sub voice_brain {
 	if ($a eq 'app') {
 		my $r = eval { &Manager::app_action_execute(&subs::controller_builder(), $action, {
 			voice => 1,
+			voice_controls => $controls,
 			# The held write is keyed to the watch that heard the proposal, so the
 			# staging turn must name the same chip the next turn will present.
 			chip_id => ($meta->{'chip_id'} // ''),
@@ -2031,6 +2368,7 @@ sub voice_brain {
 	if ($live->{$a} || $binding_name{$a}) {
 		my $r = eval { &Manager::guide_verb_execute(&subs::controller_builder(), $action, {
 			voice => 1,
+			voice_controls => $controls,
 			chip_id => ($meta->{'chip_id'} // ''),
 			scope_app => ($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '',
 		}) };

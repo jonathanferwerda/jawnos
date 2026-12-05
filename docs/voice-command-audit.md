@@ -37,7 +37,7 @@ data work first. "Runs" means at least one surface can do it today.
 - **Watch and T-Deck** record a clip, transcribe it, and first try a very small grammar:
   `start/begin/open/launch/play/run/resume` or `stop/end/close/finish/pause/halt/quit` plus an app
   name. A hit writes a toggle and a start/stop appointment (`lib/JawnOS/Domain/Ai.pm:826` and `:871`).
-  Everything else addressed to the house goes to the Guide (`Ai.pm:1330-1720`).
+  Everything else addressed to the house goes to the Guide (`Ai.pm:1375-2197`).
 - **Fast resolvers answer before the model.** `voice_funnel_fast` (`lib/JawnOS/Domain/VoiceFunnel.pm`)
   handles weather, person (who/contact/relationship/birthday), place (where am I / where did I go /
   most visited), note/task reads, agenda, measures, recall (appointment and people analytics),
@@ -46,15 +46,18 @@ data work first. "Runs" means at least one surface can do it today.
   spoken brain has `find`/`stop`/`remind`, the built-tool verbs and the last-reply repeat. These
   never call an LLM.
 - **The spoken Guide brain is topic-scoped.** `voice_funnel_verbs`
-  (`lib/JawnOS/Domain/VoiceFunnel.pm:249`) offers the common core plus only the verbs the matched help
+  (`lib/JawnOS/Domain/VoiceFunnel.pm:272`) offers the common core plus only the verbs the matched help
   topic can act on; when no topic matches, the fallback set is
   `say ask done measure where_when create remind generate play_music open_app close_app remote alias unalias`
-  (`Ai.pm:1461`). The branches the brain actually runs are in `Ai.pm:1493-1710`.
+  (`Ai.pm:1924`). The branches the brain actually runs are in `Ai.pm` (`voice_brain` and
+  `_voice_brain_turn`). A turn is not one-shot:
+  `voice_brain` keeps a five-minute conversation per speaker and records each handled turn in
+  `guide_turn` (`surface` voice) so the lessons loop learns from it.
 - **The app-action bridge adds one more verb, `app`.** It runs one declared action of the app the turn
   was scoped to, through the app's own route, and speaks the result. There are **70 actions across 27
   apps** in `@gb::app_actions` (`perl/gb/03_engines_and_tools.pl:165`, plus
   `09_voice_actions_house.pl`, `10_voice_actions_comms.pl`, `11_voice_actions_system.pl`). A write is
-  held for the next yes unless the Confirmation Requirement is off (`lib/JawnOS/Manager/Part29.pm:756`).
+  held for the next yes unless the Confirmation Requirement is off (`lib/JawnOS/Manager/Part29.pm:1114`).
 - **The Guide window and associate** execute the full 32-tool registry
   (`perl/gb/03_engines_and_tools.pl:86`) in the browser (`public/js/manager/help.js:362`); the
   associate can speak the answer. The associate is the floating Guide attached to a window; it shares
@@ -64,7 +67,7 @@ data work first. "Runs" means at least one surface can do it today.
   (`lib/JawnOS/Manager/Part28.pm:454`).
 - **"Open" is still ambiguous in the wrist grammar.** It treats `open` as "start the appointment", so
   "open the mail window" can start an appointment instead of showing a window. The Guide's `open_app`
-  tool is the window path (`Ai.pm:861`, `:1534`).
+  tool is the window path (`Ai.pm:861`, `:2132`).
 
 ---
 
@@ -310,7 +313,8 @@ These are real, but they either duplicate a neighbour or need a gap closed first
 - "Missed calls?" - filter `phone_recent_unblocked`.
 - "Stop talking." - no TTS interrupt path.
 - "Speak slower." / "Speak faster." - Piper has no rate setting (`Say.pm:113-134`).
-- "Never mind." / "Cancel." - a voice turn is one-shot by design.
+- "Never mind." / "Cancel." - a held write already drops on "no"/"cancel", and "new topic", "start over"
+  or "forget that" rotates the conversation; a general cancel with no proposal still has no verb.
 - "Dim the watch screen." / "Wake the watch." - device-local, no BLE message.
 - "Fill in my name and email." / "Press Save." - `page` works only when attached.
 - "Zoom in." / "Use the dark theme." / "Minimise everything." - console/settings paths exist, no voice verb.
@@ -371,8 +375,9 @@ Adding 120 verbs to the Guide prompt would bloat every turn and invite wrong pic
 | `device` | `mode` (battery/volume/ota/now_me/rooms/updates/ip/lock), `device` | 101-110 | built (app) |
 | `window` | `mode` (open/close/focus/minimise/theme), `app` | 115-117 | partly (open/close) |
 
-Meta commands ("what can I say", "repeat that", "stop talking", "never mind") should be handled by the
-voice layer before the model, not by adding tools.
+Meta commands ("what can I say", "repeat that", "what did I just ask", "new topic", "stop talking",
+"never mind") should be handled by the voice layer before the model, not by adding tools. "What did I
+just ask" and the conversation reset are already handled.
 
 ---
 
@@ -381,14 +386,14 @@ voice layer before the model, not by adding tools.
 | Concern | File:line |
 |---|---|
 | Tool schema (name, args, example, description) | `perl/gb/03_engines_and_tools.pl:86` |
-| Prompt is generated from the registry | `perl/help.pl:795` |
-| Server allow-list for the Guide | `perl/help.pl:723`; enforced at `lib/JawnOS/Controller/manager_help.pm` (the tools pass) |
+| Prompt is generated from the registry | `perl/help.pl:1038` |
+| Server allow-list for the Guide | `perl/help.pl:714`; enforced at `lib/JawnOS/Controller/manager_help.pm` (the tools pass) |
 | Person route | `GET /manager/help/person` -> `action_37705` (`lib/JawnOS/Routes/manager_help.pm:42`, `lib/JawnOS/Controller/manager_help.pm:854`) |
 | Measure route | `GET /manager/help/measure` -> `action_35508` (`lib/JawnOS/Routes/manager_help.pm:20`, `lib/JawnOS/Controller/manager_help.pm:569`) |
 | Recall route | `GET /manager/help/recall` -> `action_37710` (`lib/JawnOS/Routes/manager_help.pm`, `lib/JawnOS/Controller/manager_help.pm`) |
 | Place route | `GET /manager/help/whereabout` -> `action_37706` (`lib/JawnOS/Routes/manager_help.pm:43`, `lib/JawnOS/Controller/manager_help.pm:878`) |
 | Note/task routes | `GET /manager/help/note` -> `action_37707`, `GET /manager/help/task` -> `action_37708` (`lib/JawnOS/Routes/manager_help.pm:44-45`) |
-| Remind tool and branch | `perl/gb/03_engines_and_tools.pl:139`; spoken branch `lib/JawnOS/Domain/Ai.pm:1553` |
+| Remind tool and branch | `perl/gb/03_engines_and_tools.pl:139`; spoken branch `lib/JawnOS/Domain/Ai.pm:1886` |
 | Money | `money` tool -> `budget`/`runway`, `account_balance`, `balance_sheet`, `spend_summary`, `payments`, `bills_due`, `biggest_expense`, `crypto`/`holdings`; the app actions stay for a Budget-scoped turn. The prompt steers money away from `find` |
 | Money actions | `perl/gb/09_voice_actions_house.pl:314,339`; JSON routes `/manager/budget/spend_summary` and `/manager/budget/bills_due` |
 | Agenda route | `GET /manager/help/agenda` -> `action_37709` (`lib/JawnOS/Routes/manager_help.pm:46`) |
@@ -399,18 +404,19 @@ voice layer before the model, not by adding tools.
 | Phone reads | `GET /manager/phone/recent` -> `action_23202`, `GET /manager/phone/voicemail` -> `action_23203` |
 | Money reads | `GET /manager/budget/biggest_expense` -> `action_22592`; `GET /manager/crypto/rate` -> `action_8780`, `/manager/crypto/holdings` -> `action_8782` |
 | Stock reads/writes | `GET /manager/warehouse/moves` -> `action_5504`; `POST /manager/store/register/item` (6415) and `/sale` (6419) |
-| Spoken watch/deck verbs (topic-scoped) | `lib/JawnOS/Domain/VoiceFunnel.pm:249`; fallback set `lib/JawnOS/Domain/Ai.pm:1461` |
+| Spoken watch/deck verbs (topic-scoped) | `lib/JawnOS/Domain/VoiceFunnel.pm:272`; fallback set `lib/JawnOS/Domain/Ai.pm:1924` |
 | Peer-hop allow-list and executor | `lib/JawnOS/Manager/Part28.pm:454` and `:469` |
 | Browser executor and label | `public/js/manager/help.js:362` and `:314` |
 | App-action registry | `perl/gb/03_engines_and_tools.pl:165`, `09_voice_actions_house.pl`, `10_voice_actions_comms.pl`, `11_voice_actions_system.pl` |
-| App-action gates, held write, confirm | `lib/JawnOS/Manager/Part29.pm:756` (execute), `:591-736` (held write) |
+| App-action gates, held write, confirm | `lib/JawnOS/Manager/Part29.pm:1114` (execute), `:949` (held write) |
+| Device voice controls | `voice_controls_for` (`lib/JawnOS/Domain/Ai.pm:1425`); enforced by `voice_brain`, `app_action_execute` and `guide_verb_execute` |
 | New console/client effect | `public/js/manager/websocket/00_console_router.js:30` |
 | New HTTP route/action | `lib/JawnOS/Routes/manager_*.pm` + `lib/JawnOS/Controller/manager_*.pm` (`t/58`) |
 | New domain sub | `lib/JawnOS/Domain/Loader.pm:80` (`t/91`) |
 | New Manager helper | `lib/JawnOS/Manager/Index.pm:11` + `Declarations.pm` (`t/54`) |
 | Help topic | `perl/help/topics_*.pl` (`t/11`) |
-| Runtime verb with no code | setting `__president/guide_verbs`; `perl/help.pl:651`; executor `lib/JawnOS/Manager/Part29.pm:756` |
-| Voice tests | `t/483-voice-funnel.t`, `t/484-app-action-bridge.t`, `t/490-guide-parity.t`, `t/499-appointment-voice-loop.t`, `t/493-remote-voice.t`, `t/491-camera-window-voice.t`, `t/570-voice-tool-speech.t`, `t/571-voice-shop-actions.t`, `t/572-voice-recall.t` |
+| Runtime verb with no code | setting `__president/guide_verbs`; `perl/help.pl:651`; executor `lib/JawnOS/Manager/Part29.pm:509` |
+| Voice tests | `t/483-voice-funnel.t`, `t/484-app-action-bridge.t`, `t/490-guide-parity.t`, `t/499-appointment-voice-loop.t`, `t/493-remote-voice.t`, `t/491-camera-window-voice.t`, `t/570-voice-tool-speech.t`, `t/571-voice-shop-actions.t`, `t/572-voice-recall.t`, `t/620-voice-controls.t`, `t/621-voice-conversation.t` |
 
 ---
 
@@ -418,10 +424,17 @@ voice layer before the model, not by adding tools.
 
 - **Privacy.** New resolvers must call `help_app_visible` and `appointment_private_now`; `find` already
   does (`Part01:464-466`). Do not read private constructs, contact values, or sealed SMS bodies aloud
-  without the same gates and a clear request.
-- **Three vocabularies.** The wrist is topic-scoped (`VoiceFunnel.pm:249`), the Guide window and
-  associate have the full registry (`help.pl:723`), and a peer offers nine verbs (`Part28:454`). A
-  command that works typed may still be impossible on the watch unless it is added deliberately.
+  without the same gates and a clear request. A spoken conversation keeps a five-minute window per
+  speaker in the machine-local cache, but every handled turn is written to the synced `guide_turn`
+  ledger (`surface` voice), so the rule that covers the screen now covers what voice says too.
+- **Three vocabularies, one device gate.** The wrist is topic-scoped (`VoiceFunnel.pm:272`), the Guide
+  window and associate have the full registry (`help.pl:714`), and a peer offers nine verbs
+  (`Part28:454`). A command that works typed may still be impossible on the watch unless it is added
+  deliberately. On top of the vocabulary, the speaking device's voice controls (`voice_level` and the
+  `voice_type_*` switches in Embedded) are a hard gate: the prompt is built only from allowed verbs and
+  app actions, and `voice_brain`, `app_action_execute` and `guide_verb_execute` refuse one the device may
+  not use. A read survives `answers`; `act` adds writes that still ask first plus media/window actions;
+  only `full` adds system actions, remote machines and generation.
 - **`open` collision.** `open/launch/run/play` are appointment-start verbs (`Ai.pm:861`). A window
   command needs a separate verb or a disambiguation step; the Guide's `open_app` is the window path.
 - **`find` is still a sample.** It scans at most 80 unordered rows (`Part01:459`), so a busy app can
@@ -469,9 +482,10 @@ voice layer before the model, not by adding tools.
   the spend summary keeps that definition on purpose.
 - **The note resolver reads the same notes the Notes app lists**, including appointment-note drafts
   when their app is visible; restrict it to `app = 'notes'` if voice should read only filed notes.
-- **Write actions need confirmation.** Paying a bill, sending mail/SMS, installing packages, OTA,
-  pairing/Now Me, ringing up a sale, and backup all change state. The spoken path is one-shot, so it
-  must be held for the next yes rather than staged silently.
+- **Write actions still need confirmation.** Paying a bill, sending mail/SMS, installing packages, OTA,
+  pairing/Now Me, ringing up a sale, and backup all change state. The spoken path is now multi-turn, but
+  a write still asks first: it is held for the next yes (or the screen's confirm) rather than staged
+  silently.
 - **Latency.** A weather cache miss can wait up to 15 s. A voice turn should answer from cache first
   and refresh in the background.
 - **Data gaps.** Birthdays are sparse; payables and recurring bills are empty live; sale rows and door

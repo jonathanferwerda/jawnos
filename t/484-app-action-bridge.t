@@ -119,6 +119,18 @@ is($calls, 0, 'the route is not called while the write waits');
 like($write->{'speech'}, qr/shopping list/, 'the proposal says what it would do');
 like($write->{'speech'}, qr/Say yes to confirm/, 'the proposal tells the person how to confirm');
 
+# The device's voice controls are the hard boundary: a write the device may not
+# make is refused before the confirmation step, so it is neither run nor held.
+my $answers_controls = { level => 'answers', types => { map { $_ => 1 } qw(records apps media comms house system generate remote) } };
+$calls = 0;
+my $blocked = Manager::app_action_execute($c,
+	{ action => 'app', app => 'market', do => 'add_item', params => { text => 'milk' } },
+	{ voice => 1, voice_controls => $answers_controls, chip_id => 'blocked-test', scope_app => 'market' });
+ok(!$blocked->{'ok'}, 'a voice write is refused at Answers only');
+like($blocked->{'error'}, qr/turned off/, 'and says the control is off');
+is($calls, 0, 'the route never runs');
+ok(!Manager::app_action_pending_peek({ chip_id => 'blocked-test' }), 'and nothing was held for a yes');
+
 my $held = Manager::app_action_pending_take({});
 ok($held && $held->{'do'} eq 'add_item', 'the held action can be taken');
 ok(!Manager::app_action_pending_take({}), 'and it is gone after the take');

@@ -723,8 +723,9 @@ sub app_action_find {
 # The scoped prompt's list. It names the same "do" values the executor accepts,
 # so a model cannot be told about an action the server would refuse.
 sub app_action_lines {
-	my ($app) = @_;
+	my ($app, $allow) = @_;
 	my $acts = &app_actions($app);
+	$acts = [ grep { !$allow || $allow->($_) } @{$acts} ] if ref $allow eq 'CODE';
 	return '' unless @{$acts};
 	my @lines;
 	push @lines, 'APP ACTIONS for ' . $app . ' - use {"action":"app","app":"' . $app
@@ -894,9 +895,10 @@ sub capability_contract {
 # scoped turn without a window never grows the general Guide prompt; the
 # cross-cutting rows are listed for every app that does name one.
 sub capability_lines {
-	my ($app) = @_;
+	my ($app, $allow) = @_;
 	return '' unless defined $app && length $app;
 	my @caps = @{ &capability_contract($app)->{'capabilities'} || [] };
+	@caps = grep { !$allow || $allow->($_) } @caps if ref $allow eq 'CODE';
 	return '' unless @caps;
 	my @lines;
 	push @lines, 'TIER 3 - OPERATOR CONTRACT for ' . $app

@@ -68,6 +68,8 @@ void configSave() {
   conf["mouse_move_relative"] = mouse_move_relative;
   conf["before_me"] = before_me;
   conf["jw_room"] = jw_room;
+  conf["pen_target"] = pen_target;
+  conf["pen_room_uuid"] = pen_room_uuid;
   conf["name"] = name;
   conf["authorization"] = authorization;
   conf["ssid"] = ssid;
@@ -148,6 +150,8 @@ void configSave() {
 void configDefaults() {
   before_me = "";
   jw_room = "gate";
+  pen_target = "pen";
+  pen_room_uuid = "";
   homebase = "";
   name = "LilyGo T-Deck Pro";
   homebaseIP = "";
@@ -411,6 +415,14 @@ void configRestore() {
   voice_trigger_apply();   // arm the listener for the restored voice setting
   call_the_president();
   jw_room = (const char *)conf["jw_room"];
+  // An older config has no target yet; the Pen conversation stays the default.
+  if (conf.hasOwnProperty("pen_target")) {
+    String pt = (const char *)conf["pen_target"];
+    pen_target = (pt == "guide") ? "guide" : "pen";
+  }
+  if (conf.hasOwnProperty("pen_room_uuid")) {
+    pen_room_uuid = (const char *)conf["pen_room_uuid"];
+  }
   troom = "home";
   if (jw_room == "room") {
     rb_count = 0;    

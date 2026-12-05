@@ -270,11 +270,26 @@ static void roomInputSend(lv_event_t *e) {
   else if (jw_room == "pen") {
     chat_text_writer("Me", text, timestamp);
     if (authorization != "") {
-      String request = "https://" + homebaseIP + "/teletype/pen?message=" + urlEncode(text)
-                       + "&username=" + urlEncode(computer_name);
-      String information = https_request(request);
-      JSONVar info = JSON.parse(information);
-      chat_text_writer("Pen", (const char *)info["message"], rightNow());
+      if (pen_target == "guide") {
+        String request = "https://" + homebaseIP + "/teletype/guide?message=" + urlEncode(text);
+        String information = https_request(request);
+        JSONVar info = JSON.parse(information);
+        String reply = (JSON.typeof(info["message"]) == "string")
+                         ? String((const char *)info["message"]) : String("I could not reach the Guide.");
+        chat_text_writer("Guide", reply, rightNow());
+      }
+      else {
+        String request = "https://" + homebaseIP + "/teletype/pen?message=" + urlEncode(text)
+                         + "&username=" + urlEncode(computer_name);
+        if (pen_room_uuid.length()) {
+          request += "&conversation_uuid=" + urlEncode(pen_room_uuid);
+        }
+        String information = https_request(request);
+        JSONVar info = JSON.parse(information);
+        String reply = (JSON.typeof(info["message"]) == "string")
+                         ? String((const char *)info["message"]) : String("Pen did not answer.");
+        chat_text_writer("Pen", reply, rightNow());
+      }
     }
   }
 }
@@ -420,9 +435,18 @@ String https_request(String url) {
   if ((int32_t)(millis() - homebase_down_until) < 0) {
     return "failure";
   }
+  // A Guide or Pen turn waits on a language model, which can take tens of
+  // seconds; the default HTTPClient deadline would cut the answer off. Every
+  // other request keeps the short default.
+  bool brain_turn = url.indexOf("/teletype/guide") >= 0 || url.indexOf("/teletype/pen") >= 0;
   url = url_maker(url);
+  // The authorization token rides the URL; never print it to the console. The
+  // request line is still useful for a stuck room, so show everything but it.
+  String shown = url;
+  int auth_at = shown.indexOf("&authorization=");
+  if (auth_at >= 0) { shown = shown.substring(0, auth_at) + "&authorization=***"; }
   Serial.println("In the https request");
-  Serial.println(url);
+  Serial.println(shown);
   // A stack client, not `new`: one leaked WiFiClientSecure per request (and
   // its TLS buffers) ground the heap down until a handshake could no longer
   // allocate -- every fetch then failed as "connection refused" with ~30 KB
@@ -433,6 +457,10 @@ String https_request(String url) {
   HTTPClient https;
   if (!https.begin(connexion, url)) {
     return "failure";
+  }
+  if (brain_turn) {
+    https.setTimeout(30000);
+    https.setConnectTimeout(12000);
   }
   int httpCode = https.GET();
   String answer = "failure";

@@ -3,9 +3,27 @@
 The watch is live (see `docs/voice-wake-words.md`). The **T-Deck is next**: it has
 fallen behind and must be brought to the watch's feature set before this file's other
 input sources matter — the checklist lives in `docs/voice-wake-words.md` under
-"T-Deck parity". This is the plan for the other places you'd speak from, captured so
-it is not lost between sessions. Nothing here is built yet; it is a design and the
-decision points still open.
+"T-Deck parity". The deck's typed **Pen page** now reaches both the Guide and Pen (see
+"T-Deck parity" below); the other sources here are still a design, and the decision
+points are still open.
+
+## T-Deck parity
+
+The deck's spoken checklist is kept in `docs/voice-wake-words.md` ("T-Deck parity").
+One piece of the deck's own page has landed ahead of the wake word: its **Pen page**
+now sends typed text to a chosen target.
+
+- **Target: Guide** — the text goes to `/teletype/guide` as a voice turn. The route
+  runs `voice_brain`, so a line inside the speaker's five-minute conversation window
+  continues it and a line outside starts a fresh one; the answer comes back in the
+  HTTP body (`reply_sink`) instead of only over BLE/WiFi.
+- **Target: Pen** — the text goes to `/teletype/pen` as an ordinary Pen conversation.
+  The room picker lists the Pen conversations from the `now_me`
+  `__specs.pen.room_names` / `room_uuids` payload and sends the chosen
+  `conversation_uuid`; with none, the house's default conversation takes the turn.
+
+The rest of the checklist — the microWakeWord listener, automatic capture, clip
+ship, acks and the serial tools — is still the deck's gap.
 
 ## Always-on listening on the desktop app and the Termux fork
 

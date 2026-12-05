@@ -1,4 +1,4 @@
-# tests-for: jt/jt_01_globals_ble_house.ino jt/jt_03_setup.ino jt/jt_04_gps_wifi_helpers.ino jt/jt_05_loop.ino jt/jt_07_lorawan_house_net.ino jt/jt_09_mb_buttons_config.ino jt/jt_10_remote_auth.ino jt/jt_12_sleep_brightness.ino jt/jt_13_config_files.ino jt/jt_14_voice_notes_clips.ino
+# tests-for: jt/jt_01_globals_ble_house.ino jt/jt_03_setup.ino jt/jt_04_gps_wifi_helpers.ino jt/jt_05_loop.ino jt/jt_06_ui_lora_keypad.ino jt/jt_07_lorawan_house_net.ino jt/jt_09_mb_buttons_config.ino jt/jt_10_remote_auth.ino jt/jt_11_chat_ble_net.ino jt/jt_12_sleep_brightness.ino jt/jt_13_config_files.ino jt/jt_14_voice_notes_clips.ino
 # covers:    The deck catches up with the watch on four points. A now_me that
 #            arrives late cannot walk the deck's clock back, on either the BLE
 #            or the HTTP path. A pushed network joins from cold (mode set, old
@@ -32,6 +32,8 @@ my $jt_auth    = read_file("$root/jt/jt_10_remote_auth.ino");
 my $jt_sleep   = read_file("$root/jt/jt_12_sleep_brightness.ino");
 my $jt_config  = read_file("$root/jt/jt_13_config_files.ino");
 my $jt_voice   = read_file("$root/jt/jt_14_voice_notes_clips.ino");
+my $jt_chat    = read_file("$root/jt/jt_11_chat_ble_net.ino");
+my $jt_keypad  = read_file("$root/jt/jt_06_ui_lora_keypad.ino");
 
 # --- 1. now_me may not walk the clock back (BLE and HTTP) --------------------
 for my $pair (
@@ -123,4 +125,23 @@ like($jt_conf_ui, qr/configure_button\("Diag", diag_toggle,/, 'the Set room has 
 like($jt_auth, qr/static void diag_toggle\(lv_event_t \*e\)/, 'the toggle flips and saves the mode');
 like($jt_loop, qr/hostLine\.startsWith\("JAWNDIAG"\)/, 'and the console can drive it');
 
-done_testing();
+# --- 6. the Pen page's target selector --------------------------------------
+like($jt_globals, qr/String pen_target = "pen";/, 'the Pen target defaults to Pen');
+like($jt_globals, qr/String pen_room_uuid = "";/, 'and its conversation defaults to empty');
+like($jt_config, qr/conf\["pen_target"\] = pen_target;/, 'configSave writes the target');
+like($jt_config, qr/conf\["pen_room_uuid"\] = pen_room_uuid;/, 'and the conversation');
+like($jt_config, qr/pen_target = "pen";/, 'configDefaults installs the Pen target');
+like($jt_config, qr/String pt = \(const char \*\)conf\["pen_target"\];/, 'configRestore reads the target');
+like($jt_config, qr/pen_room_uuid = \(const char \*\)conf\["pen_room_uuid"\];/, 'and the conversation');
+like($jt_chat, qr/lv_dropdown_set_options\(target_dd, "Guide\\nPen\\n"\);/, 'the Pen page has a Guide/Pen target dropdown');
+like($jt_chat, qr/pen_room_option_uuids = uuids;/, 'its conversation dropdown carries the UUID order');
+like($jt_chat, qr/roomInputBuild\("pen", 34, 120\);/, 'the log moves down to fit the selectors');
+like($jt_house, qr{/teletype/guide\?message=}, 'a Guide turn goes to /teletype/guide');
+like($jt_house, qr{/teletype/pen\?message=}, 'a Pen turn goes to /teletype/pen');
+like($jt_house, qr/&conversation_uuid=" \+ urlEncode\(pen_room_uuid\)/, 'and names the chosen conversation');
+like($jt_house, qr/chat_text_writer\("Guide"/, 'a Guide reply is labelled Guide');
+like($jt_house, qr/https\.setTimeout\(30000\);/, 'a model turn gets a longer read deadline');
+like($jt_house, qr/https\.setConnectTimeout\(12000\);/, 'and a connect deadline');
+like($jt_keypad, qr{/teletype/guide\?message=}, 'the legacy key path can reach the Guide too');
+
+ done_testing();

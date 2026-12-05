@@ -25,6 +25,7 @@ no warnings 'experimental::signatures';
 no warnings 'experimental::args_array_with_signatures';
 
 use Mojo::JSON qw(decode_json encode_json);
+use Mojo::Util qw(md5_sum);
 use Time::Piece;
 
 our $CATALOG;
@@ -315,7 +316,7 @@ sub voice_funnel_verbs($t, $id = undef) {
 	return \%v;
 }
 
-sub voice_funnel_prompt_block($scope) {
+sub voice_funnel_prompt_block($scope, $controls = undef) {
 	my $identity = &voice_funnel_identity_prompt();
 	return $identity unless $scope && $scope->{'ok'};
 	my @lines;
@@ -323,13 +324,38 @@ sub voice_funnel_prompt_block($scope) {
 	push @lines, $scope->{'briefing'} if length($scope->{'briefing'} // '');
 	# The app-action bridge: the closed list of routes this turn may call. It is
 	# appended here rather than to every Guide turn, so a prompt only ever carries
-	# the actions of the app the person actually asked about.
-	my $acts = eval { &help::app_action_lines($scope->{'app'} // '') } || '';
+	# the actions of the app the person actually asked about. When a voice-control
+	# policy is given, only the actions that policy allows are named; a model must
+	# not be told about an action the executor will refuse.
+	my $allow_action = ref $controls eq 'HASH'
+		? sub { &voice_action_allowed($controls, $_[0]) }
+		: undef;
+	my $acts = eval { &help::app_action_lines($scope->{'app'} // '', $allow_action) } || '';
 	push @lines, $acts if length $acts;
 	# Tier 3: the same actions as an operator contract - what each one costs, its
 	# scope and whether it needs confirmation - plus the cross-cutting page,
-	# remote-control and web-measure capabilities. Still one app only.
-	my $contract = eval { &help::capability_lines($scope->{'app'} // '') } || '';
+	# remote-control and web-measure capabilities. Still one app only. A voice
+	# turn has no attached window or web-measure executor, so those rows are left
+	# out of a voice prompt; remote-control is offered only when the device may
+	# command other machines.
+	my $allow_cap;
+	if (ref $controls eq 'HASH') {
+		$allow_cap = sub {
+			my ($cap) = @_;
+			my $src = $cap->{'source'} // '';
+			return 0 if $src eq 'page' || $src eq 'web_measure';
+			if ($src eq 'remote_control') {
+				return (($controls->{'level'} // 'full') eq 'full' && &voice_type_allowed($controls, 'remote')) ? 1 : 0;
+			}
+			if ($src eq 'app') {
+				return &voice_action_allowed($controls, {
+					app => ($scope->{'app'} // ''), do => ($cap->{'do'} // ''), kind => ($cap->{'kind'} // 'read'),
+				});
+			}
+			return 1;
+		};
+	}
+	my $contract = eval { &help::capability_lines($scope->{'app'} // '', $allow_cap) } || '';
 	push @lines, $contract if length $contract;
 	push @lines, 'Use this help as the source of truth for this app. If the request belongs to a different app, say so instead of guessing.';
 	return join("\n", @lines) . "\n" . $identity;

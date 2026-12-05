@@ -544,6 +544,11 @@ char *bufapIP = new char[40]();
 char *bufapgwIP = new char[40]();
 IPAddress apIP;
 String jw_room = "gate";
+// The Pen page's target: "guide" sends the typed line to the Guide (its answer
+// comes back in the HTTP reply), "pen" keeps it in a Pen conversation.
+// pen_room_uuid picks that conversation; empty means the house's default.
+String pen_target = "pen";
+String pen_room_uuid = "";
 String troom = "head";
 uint32_t buttonMillis = millis();
 uint32_t lastMillis;

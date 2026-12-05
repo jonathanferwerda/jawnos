@@ -296,6 +296,27 @@ sub now_me($data) {
 	foreach my $conmen ( @{$contacts} ) {
 		$op_d->{'__specs'}->{'chat'}->{'contacts'} .= $conmen->{'name'} . "\n";
 	}
+	# The deck's Pen page lists the house's conversations, so a pick sends the
+	# next turn to that conversation rather than the saved default. Names and
+	# UUIDs stay in the same order; an empty setting leaves both empty and the
+	# deck falls back to the default conversation.
+	my $pen_settings = &subs::settings_grabber({ app => 'mail', settings => [ 'chatbot_conversations', 'chatbot_conversation' ] }) || {};
+	my $pen_conversations = eval { decode_json($pen_settings->{'chatbot_conversations'}) } || {};
+	$op_d->{'__specs'}->{'pen'}->{'room_names'} = "";
+	$op_d->{'__specs'}->{'pen'}->{'room_uuids'} = "";
+	foreach my $pen_uuid ( sort {
+			my $an = ref $pen_conversations->{$a} eq 'HASH' ? ($pen_conversations->{$a}->{'chatbot_conversation_name'} // '') : '';
+			my $bn = ref $pen_conversations->{$b} eq 'HASH' ? ($pen_conversations->{$b}->{'chatbot_conversation_name'} // '') : '';
+			$an cmp $bn || $a cmp $b
+		} keys %{$pen_conversations} ) {
+		my $pen_row = $pen_conversations->{$pen_uuid};
+		next unless ref $pen_row eq 'HASH';
+		my $pen_name = $pen_row->{'chatbot_conversation_name'} // '';
+		next unless length $pen_name;
+		$op_d->{'__specs'}->{'pen'}->{'room_names'} .= &subs::format_name($pen_name) . "\n";
+		$op_d->{'__specs'}->{'pen'}->{'room_uuids'} .= $pen_uuid . "\n";
+	}
+	$op_d->{'__specs'}->{'pen'}->{'default'} = $pen_settings->{'chatbot_conversation'} // '';
 	$ip = $watch->{'ip'};
 	my $json_op = encode_json $op_d;
 

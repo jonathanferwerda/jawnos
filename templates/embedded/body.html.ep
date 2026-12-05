@@ -96,6 +96,45 @@
 				    default for both the watch and the t-deck. %>
 				<% my $audio_replies = $operator_door->{'__specs'}->{'audio_replies'} || 'on'; %>
 				<button class="hover audio_replies_toggle" setting="audio_replies" chip_id="<%= $chip_id %>" edt="<%= $edt %>" status="<%= $audio_replies %>">Audio replies: <%= ($audio_replies eq 'on') ? 'On' : 'Off' %></button>
+				<% if ($edt eq 'watch' || $edt eq 'teletype') { %>
+					<%# How far a spoken turn may go, and which families of action it may
+					    reach. Read on the machine that answers at voice time, so a change
+					    needs no push to the device; the defaults match the old behaviour. %>
+					<div class="embedded_voice_controls">
+						<b><%= &subs::ui('Voice controls') %></b><br>
+						<% my %voice_levels = (
+							answers => &subs::ui('Answers only (reads records, never changes anything)'),
+							act     => &subs::ui('Answers and app changes (writes still ask first)'),
+							full    => &subs::ui('Everything (windows, media, system actions, other machines, generation)'),
+						); %>
+						<select class="embedded_setting" setting="voice_level" chip_id="<%= $chip_id %>" edt="<%= $edt %>">
+							<% foreach my $vl ( qw/answers act full/ ) { %>
+								<option value="<%= $vl %>" <% if (($operator_door->{'__specs'}->{'voice_level'} || 'full') eq $vl) { %>selected<% } %>><%= $voice_levels{$vl} %></option>
+							<% } %>
+						</select><br>
+						<% my @voice_types = (
+							[ 'records',  &subs::ui('Records') ],
+							[ 'apps',     &subs::ui('Apps and windows') ],
+							[ 'media',    &subs::ui('Media') ],
+							[ 'comms',    &subs::ui('Messages and calls') ],
+							[ 'house',    &subs::ui('House controls') ],
+							[ 'system',   &subs::ui('System and devices') ],
+							[ 'generate', &subs::ui('Generate media') ],
+							[ 'remote',   &subs::ui('Other machines') ],
+						); %>
+						<%# the setting name is written out on each line so the eight switches
+						    can be read and checked by name, not only through the loop. %>
+						<label><input type="checkbox" class="embedded_setting" setting="voice_type_records" chip_id="<%= $chip_id %>" edt="<%= $edt %>" <% unless (($operator_door->{'__specs'}->{'voice_type_records'} // 'on') eq 'off') { %>checked<% } %>> <%= $voice_types[0][1] %></label>
+						<label><input type="checkbox" class="embedded_setting" setting="voice_type_apps" chip_id="<%= $chip_id %>" edt="<%= $edt %>" <% unless (($operator_door->{'__specs'}->{'voice_type_apps'} // 'on') eq 'off') { %>checked<% } %>> <%= $voice_types[1][1] %></label>
+						<label><input type="checkbox" class="embedded_setting" setting="voice_type_media" chip_id="<%= $chip_id %>" edt="<%= $edt %>" <% unless (($operator_door->{'__specs'}->{'voice_type_media'} // 'on') eq 'off') { %>checked<% } %>> <%= $voice_types[2][1] %></label>
+						<label><input type="checkbox" class="embedded_setting" setting="voice_type_comms" chip_id="<%= $chip_id %>" edt="<%= $edt %>" <% unless (($operator_door->{'__specs'}->{'voice_type_comms'} // 'on') eq 'off') { %>checked<% } %>> <%= $voice_types[3][1] %></label>
+						<label><input type="checkbox" class="embedded_setting" setting="voice_type_house" chip_id="<%= $chip_id %>" edt="<%= $edt %>" <% unless (($operator_door->{'__specs'}->{'voice_type_house'} // 'on') eq 'off') { %>checked<% } %>> <%= $voice_types[4][1] %></label>
+						<label><input type="checkbox" class="embedded_setting" setting="voice_type_system" chip_id="<%= $chip_id %>" edt="<%= $edt %>" <% unless (($operator_door->{'__specs'}->{'voice_type_system'} // 'on') eq 'off') { %>checked<% } %>> <%= $voice_types[5][1] %></label>
+						<label><input type="checkbox" class="embedded_setting" setting="voice_type_generate" chip_id="<%= $chip_id %>" edt="<%= $edt %>" <% unless (($operator_door->{'__specs'}->{'voice_type_generate'} // 'on') eq 'off') { %>checked<% } %>> <%= $voice_types[6][1] %></label>
+						<label><input type="checkbox" class="embedded_setting" setting="voice_type_remote" chip_id="<%= $chip_id %>" edt="<%= $edt %>" <% unless (($operator_door->{'__specs'}->{'voice_type_remote'} // 'on') eq 'off') { %>checked<% } %>> <%= $voice_types[7][1] %></label>
+						<div style="font-size:14px;"><%= &subs::ui('App changes still ask first; Answers only never changes anything.') %></div>
+					</div>
+				<% } %>
 				<% if ($edt eq 'teletype') { %>
 					<%# The GPS choices are the deck's own. Now Me carries them as raw
 					    tokens; the deck applies them locally. Every control asks for a

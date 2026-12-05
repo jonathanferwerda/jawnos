@@ -54,19 +54,23 @@ The fast lane (`start`/`stop <app>`) never reaches here.
   union of the funnel topic's hint set, `help::live_verb_names()` (every live Guide
   verb) and `help::binding_verb_names()` (every approved binding). The topic's
   `voice_funnel_verbs` is a prompt hint, never a ceiling: it cannot hide a live
-  verb or a binding. There is still no screen, so `page` leaves the turn when no
-  window is attached.
+  verb or a binding. The device's voice controls then filter that union with
+  `voice_verb_allowed`, and the app actions and capability rows with
+  `voice_action_allowed`. There is still no attached screen and no web-measure
+  executor, so `page` and `web_measure` leave every voice turn.
 - **Name resolution** — `subs::guide_resolve_action` rewrites a clear app name to
   its canonical key; a tie becomes a spoken `ask`, never a guess.
 - **Writes** — `create` stages a proposal through
   `Manager::guide_stage_appointment` (the `staged_appointments` table) and, when
   `guide_confirm` is `off`, promotes it in the same turn. It never calls
   `appointment_writer` directly.
-- **The Guide's executor** — after its own cases, `voice_brain` calls
-  `Manager::guide_verb_execute($c, $action, { voice => 1, ... })` for any live verb
-  or binding it does not special-case. A string is spoken; a hash carrying
-  `confirm`/`staged` was already held through `Manager::app_action_pending_store`,
-  so the wrist's next "yes" runs it exactly as a spoken app write is resumed.
+- **The Guide's executor** — after its own cases, `_voice_brain_turn` calls
+  `Manager::guide_verb_execute($c, $action, { voice => 1, voice_controls => $controls, ... })`
+  for any live verb or binding it does not special-case, and
+  `Manager::app_action_execute` for the `app` verb. Both re-check the device's
+  controls. A string is spoken; a hash carrying `confirm`/`staged` was already
+  held through `Manager::app_action_pending_store`, so the wrist's next "yes" runs
+  it exactly as a spoken app write is resumed.
 - **The server reads** — `weather`, `history`, `person`, `place`, `media`, `note`,
   `task`, `travel`, `records` and `brief` call the same GET routes the browser uses
   (`Manager::_guide_read_route`), so the screen and the watch answer one way.
@@ -75,6 +79,30 @@ The fast lane (`start`/`stop <app>`) never reaches here.
   `Manager::remote_command_execute`, so they reach the open tabs over the socket.
 
 The raw model reply and the chosen action are logged as `voice: brain ...`.
+
+## Conversation and the ledger
+
+`voice_brain` is now a wrapper around `_voice_brain_turn`. It resolves the
+speaker's conversation with `subs::voice_conversation_for` — a five-minute window
+in the machine-local cache, keyed by `chip_id` and otherwise by `edt` — and after
+the turn records it in `guide_turn` with `surface => 'voice'` and
+`path => 'voice_brain'`. The prompt gains the recent turns for that conversation
+(`voice_conversation_prompt`) plus the related lessons (`voice_lessons_prompt`),
+so a follow-up and an answer to the Guide's own question are in context.
+
+- **Reset and recall.** "new topic", "start over" and "forget that" rotate the
+  conversation key before the turn is recorded; "what did I just ask" answers
+  from the newest question in the ledger without calling a model.
+- **Learning.** An action that landed is written with `verdict => 1`, so
+  `guide_turn_lessons` and `guide_turn_action_hint` teach from voice as they do
+  from the screen. A plain read is recorded for the conversation and the audit
+  but is not marked good automatically, so a weather answer is not taught as a
+  fact tomorrow. A failed or undone turn is never used as a lesson. The ledger
+  syncs; the conversation cache is machine-local.
+- **A typed answer.** `_voice_brain_turn`'s reply closure honours
+  `$meta->{reply_sink}`: when set (the typed deck Guide route), the answer is
+  passed to that closure and returned in the HTTP body instead of only spoken
+  over BLE/WiFi. The card and repeat store still happen.
 
 ## Caveats
 
@@ -88,10 +116,14 @@ The raw model reply and the chosen action are logged as `voice: brain ...`.
   conversation.
 - Keep the watch facts (`ts`, `voice`) plumbed as-is; they are the two things the
   watch adds and the brain cannot recover on its own.
+- The conversation is a five-minute window per speaker, but every handled turn is
+  written to the synced `guide_turn` ledger (`surface` voice), so the privacy rule
+  that governs the screen governs voice too.
 
 ## Ownership
 
-Implemented in `lib/JawnOS/Domain/Ai.pm`; the watch-side facts (`voice` tag, `ts`
-at the utterance onset) are stable. If the interface needs to change — e.g. a
-richer return, or a separate queue — change `voice_brain`'s signature here and
-say so, so the two halves stay in step.
+Implemented in `lib/JawnOS/Domain/Ai.pm`; `voice_brain` is the wrapper that keeps
+the conversation and writes the ledger, and `_voice_brain_turn` is the turn body.
+The watch-side facts (`voice` tag, `ts` at the utterance onset) are stable. If the
+interface needs to change — e.g. a richer return, or a separate queue — change
+`voice_brain`'s signature here and say so, so the two halves stay in step.

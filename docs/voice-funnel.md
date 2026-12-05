@@ -22,10 +22,10 @@ watch / t-deck / Guide / associate
    4. router agent                (one small model call, topic id only)
               |
               v
-   scoped Guide prompt             (one topic's help + a small verb set)
-              |
+   scoped Guide prompt             (one topic's help, verbs and actions
+              |                      filtered by the device's voice controls)
               v
-   the existing action executor
+   the existing action executor   (the controls refuse what the prompt omits)
 ```
 
 The key point is that the Guide is not given a bigger catalogue as the house grows. It is given **one help topic** and the verbs that topic can actually use.
@@ -92,7 +92,77 @@ The router never executes anything. It only chooses the topic the final Guide tu
 - `voice_funnel_verbs(topic)` — seven common verbs plus only the app family's verbs;
 - `voice_funnel_identity_prompt()` — who “me” is.
 
-`voice_brain` passes that block to `help::actions_prompt($verbs, 0, $text, 1)`. The topic's `voice_funnel_verbs` is only a hint: the prompt also carries every `help::live_verb_names()` verb and every `help::binding_verb_names()` binding, and the executor refuses only an action outside that shared registry. A live verb or an approved binding therefore cannot be hidden by a topic that happens not to list it; the topic still decides which verbs are named first for its own question.
+`voice_brain` passes that block to `help::actions_prompt($verbs, 0, $text, 1)`. The topic's `voice_funnel_verbs` is only a hint: the prompt also carries every `help::live_verb_names()` verb and every `help::binding_verb_names()` binding. The device's voice controls are the ceiling on top: every verb `voice_verb_allowed` refuses is dropped before the prompt is built, and `voice_funnel_prompt_block($scope, $controls)` filters the app actions and capability rows. A live verb or an approved binding therefore cannot be hidden by a topic that happens not to list it, but the device can turn one off; the topic still decides which allowed verbs are named first for its own question.
+
+## The voice controls
+
+A device's spoken turn is bounded by its own controls, stored under
+`operator_door.__specs` in Embedded:
+
+- `voice_level` — `answers` (reads only), `act` (reads, writes that still ask
+  first, and media/window actions), or `full` (also system actions, remote
+  machines and generation). A missing value is `full`.
+- `voice_type_records`, `voice_type_apps`, `voice_type_media`,
+  `voice_type_comms`, `voice_type_house`, `voice_type_system`,
+  `voice_type_generate` and `voice_type_remote` — on/off per family. A missing
+  value is on, so an old house keeps its old behaviour.
+
+`subs::voice_controls_for($edt, $chip_id)` reads the row on every turn, so a
+change in Embedded takes effect without a restart or a device push. Reads stay
+open at every level. A learned verb and an approved binding are system actions,
+so either needs `full` and `voice_type_system`.
+
+The controls are enforced twice. The prompt is built from allowed verbs and app
+actions only, so the model is never told about something it cannot run; and a
+model that invents one is refused by `voice_brain`, `app_action_execute` and
+`guide_verb_execute` through `voice_verb_allowed` / `voice_action_allowed`. A
+voice turn still has no attached window and no web-measure executor, so `page`
+and the `web_measure` capability rows are left out of every voice prompt.
+
+## A spoken conversation
+
+A spoken turn is not one-shot. `subs::voice_conversation_for` keeps a five-minute
+conversation window per speaker in the machine-local cache, keyed by `chip_id`
+and otherwise by `edt`. `voice_brain` is a wrapper around `_voice_brain_turn`:
+it resolves the conversation, then appends the recent `guide_turn` rows for it to
+the prompt (`voice_conversation_prompt`), so a follow-up ("and tomorrow?") or an
+answer to the Guide's own question is read in context. The next utterance still
+has to be addressed to the house (the wake phrase, or the watch's Com button);
+only the Guide window's Converse mode keeps its own microphone open.
+
+"new topic", "start over" and "forget that" rotate the conversation key before
+the turn is recorded, so the next thing said starts fresh. "What did I just ask"
+reads the newest question from the same ledger and answers without a model.
+
+## The lessons loop
+
+`voice_brain` records every handled turn in `guide_turn` with `surface => 'voice'`
+and `path => 'voice_brain'`. An action that landed is marked `verdict => 1`, so
+`guide_turn_lessons` and `guide_turn_action_hint` teach from voice exactly as they
+teach from the screen: the next prompt carries the related earlier answers; once
+the ledger has enough successful acting turns, it also carries a hint naming the
+verb that worked (`voice_lessons_prompt`). A plain read is recorded for the
+conversation and the audit but is not marked good automatically, because a
+weather answer that worked today must not be taught as a fact tomorrow. The
+ledger syncs like the other tables; the conversation cache does not.
+
+## The typed deck path
+
+The T-Deck's Pen page offers a target:
+
+- **Guide** sends the text to `/teletype/guide` as a voice turn. The route runs
+  `voice_brain`, so a line inside the speaker's five-minute conversation window
+  continues it and a line outside starts a fresh one; the answer comes back in the
+  HTTP body.
+- **Pen** sends it to `/teletype/pen` as an ordinary Pen conversation. Its room
+  picker lists the Pen conversations from the `now_me`
+  `__specs.pen.room_names` / `room_uuids` payload and sends the chosen
+  `conversation_uuid`; with none, the house's default conversation takes the turn.
+
+A typed Guide turn passes `$meta->{reply_sink}`, so the answer returns in the
+HTTP body instead of only over BLE/WiFi. The card and the repeat store still
+happen, so the same answer is visible on the last-touched screen and can be asked
+for again.
 
 ## Identity
 
@@ -200,8 +270,11 @@ The gates are in code, not only in the prompt:
   action another app declares.
 - **Confirmation.** A read runs. A write is only proposed; it runs after the
   Confirmation Requirement is off, or after the screen confirms it. A voice turn
-  never honours its own `confirmed`: it has no follow-up turn, so it can only
-  propose.
+  never honours its own `confirmed`: it proposes, and the next utterance from
+  that device confirms it (see "A spoken write is held for the next answer").
+- **The device's voice controls.** A voice turn runs only what
+  `voice_action_allowed` permits for the speaking device; the prompt omits the
+  rest, and `app_action_execute` refuses an action the prompt did not name.
 - **JSON only.** The route must answer JSON; HTML is not an observation the
   bridge can speak.
 
@@ -370,15 +443,23 @@ family's speech), `t/488-history-visit.t` (a fast resolver) or
 ## Files
 
 - `lib/JawnOS/Domain/VoiceFunnel.pm` — catalogue, matcher, router, identity,
-  weather, history/visit, person, place, note/task, agenda, and app action
-  lines.
-- `lib/JawnOS/Domain/Ai.pm` — fast path, scoped prompt, `find`/`stop`/`app`/
-  `remind`/`agenda`/`open_app`/`close_app`/`remote` branches, and
+  weather, history/visit, person, place, note/task, agenda, app action lines,
+  `voice_controls_for` and its allow checks, and the conversation/lessons prompt
+  blocks.
+- `lib/JawnOS/Domain/Ai.pm` — fast path, scoped prompt, the `voice_brain`
+  wrapper around `_voice_brain_turn`, the `find`/`stop`/`app`/`remind`/`agenda`/
+  `open_app`/`close_app`/`remote` branches, `reply_sink` for a typed answer, and
   `voice_confirmation_kind` for the held write's yes/no.
-- `lib/JawnOS/Manager/Part29.pm` — `app_action_execute`: the registry gate,
+- `lib/JawnOS/Manager/Part29.pm` — `app_action_execute` and
+  `guide_verb_execute`: the registry gate, the device voice controls,
   visibility, confirmation, route lookup and JSON dispatch; the held-write
   `app_action_pending_store`/`take`/`peek` and the Guide's
   `app_action_pending_list`/`confirm`/`cancel`.
+- `lib/JawnOS/Domain/Guide.pm` — `guide_turn_open`, `guide_turn_recent`,
+  `guide_turn_lessons` and `guide_turn_action_hint`, the ledger voice now writes
+  and learns from.
+- `perl/watch.pl` — `/teletype/guide` (the typed voice turn) and
+  `/teletype/pen` (a Pen conversation).
 - `lib/JawnOS/Manager/Part28.pm` — `remote_command_send` and
   `remote_machine_by_words`, the peer rail and its one name resolver.
 - `lib/JawnOS/Routes.pm` — `table`/`lookup`, the one route table the server and

@@ -509,6 +509,17 @@ sub _guide_read_route($c, $method, $path, $params) {
 sub guide_verb_execute($c, $action, $opts = undef) {
 	my $name = $action->{'action'} // '';
 	$opts = {} unless ref $opts eq 'HASH';
+	# A voice turn is bounded by the device's own controls (Embedded -> Voice
+	# controls). The prompt already omits disallowed verbs; this is the hard
+	# boundary, so a model that invents one still cannot run it. `app` has its
+	# own per-action gate below; an unknown name is a learned verb or an approved
+	# binding, and voice_verb_group treats it as a system action.
+	if ($opts->{'voice'} && ref $opts->{'voice_controls'} eq 'HASH') {
+		my $group = &subs::voice_verb_group($name);
+		if ($group ne 'always' && !&subs::voice_verb_allowed($opts->{'voice_controls'}, $name)) {
+			return 'That control is turned off for this device\'s voice.';
+		}
+	}
 	# The app-action bridge is a built-in verb, not a learned one: it has its own
 	# closed registry and its own gate (see app_action_execute below).
 	return (app_action_execute($c, $action, $opts)->{'speech'} || 'That action did not run.')
@@ -819,6 +830,35 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		next if $prim eq 'set_setting' && ($k eq 'app' || $k eq 'setting');
 		$p{$k} = $action->{$k} if defined $action->{$k} && $action->{$k} ne '';
 	}
+	# A learned verb may reach an admin primitive (set_setting, run_command,
+	# toggle, stage). The screen's Guide and a spoken turn both go through this
+	# executor, but only a voice turn has the held-write loop that can say yes
+	# to a proposal. Hold a voice write for the next utterance unless the house
+	# has turned the Confirmation Requirement off, so a learned command can no
+	# longer run unasked just because the device is set to Everything.
+	my %voice_write_prim = map { $_ => 1 } qw(set_setting run_command toggle stage);
+	if ($opts->{'voice'} && !$opts->{'resume'} && !$is_binding && $voice_write_prim{$prim}) {
+		my $confirm = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });
+		unless (defined $confirm && $confirm eq 'off') {
+			my %args;
+			foreach my $k ( keys %{$action} ) {
+				next if $k eq 'action';
+				my $v = $action->{$k};
+				next if ref $v;
+				next unless defined $v && length $v;
+				$args{$k} = $v;
+			}
+			my $label = ($verb->{'desc'} // '') ne '' ? $verb->{'desc'} : $name;
+			my $staged = &app_action_pending_store($opts, {
+				kind => 'verb', action => $name, label => $label,
+				args => \%args, app => ($p{'app'} // ''),
+			});
+			my $question = 'I can ' . $label;
+			$question =~ s/[.!?]+$//;
+			return { ok => 0, confirm => 1, staged => $staged,
+				speech => $question . '. Say yes to confirm.' };
+		}
+	}
 	if ($prim eq 'say') {
 		return $p{'text'} // $action->{'text'} // 'done';
 	}
@@ -1011,6 +1051,19 @@ sub app_action_pending_list($c, $device) {
 		next unless ref $payload eq 'HASH';
 		my $at = defined $payload->{'at'} ? $payload->{'at'} : 0;
 		next if $now - $at > $app_action_pending_ttl;
+		# A learned verb is held for the same yes as an app write; its payload
+		# names the verb and its model-supplied arguments rather than an app/do.
+		if (($payload->{'kind'} // '') eq 'verb') {
+			my $app = $payload->{'app'} // '';
+			next if length $app && !&help_app_visible($app, $device);
+			my $label = ucfirst($payload->{'label'} // $payload->{'action'} // 'a learned command');
+			push @out, {
+				id => $id, app => $app, do => $payload->{'action'},
+				params => { %{ $payload->{'args'} || {} } }, at => $at,
+				desc => $payload->{'label'}, label => $label,
+			};
+			next;
+		}
 		my $entry = &help::app_action_find($payload->{'app'}, $payload->{'do'});
 		next unless $entry;
 		next unless &help_app_visible($entry->{'app'}, $device);
@@ -1061,6 +1114,24 @@ sub app_action_pending_confirm($c, $id) {
 		unless $claimed && ref $payload eq 'HASH';
 	return { ok => 0, error => 'That proposal has expired.' }
 		if &subs::rightNow() - ($payload->{'at'} // 0) > $app_action_pending_ttl;
+	# A held learned verb is run through the same executor on the screen's
+	# confirmation. It is not a voice turn and it is already a resume, so it
+	# executes rather than holding itself again.
+	if (($payload->{'kind'} // '') eq 'verb') {
+		my $device = eval { &media_unlock_device($c) } || '';
+		my $app = $payload->{'app'} // '';
+		return { ok => 0, error => 'That app is hidden here.' }
+			if length $app && !&help_app_visible($app, $device);
+		my %act = %{ $payload->{'args'} || {} };
+		$act{'action'} = $payload->{'action'};
+		my $r = &guide_verb_execute($c, \%act, { resume => 1 });
+		if (!ref $r) {
+			return { ok => 0, error => 'That did not work.' } unless defined $r && length $r;
+			return { ok => 1, observation => $r, result => { ok => 1, speech => $r } };
+		}
+		return { ok => 0, error => ($r->{'error'} // 'That did not work.') } unless $r->{'ok'};
+		return { ok => 1, observation => ($r->{'speech'} || $r->{'error'}), result => $r };
+	}
 	my $entry = &help::app_action_find($payload->{'app'}, $payload->{'do'});
 	return { ok => 0, error => 'That action is no longer available.' } unless $entry;
 	my $device = eval { &media_unlock_device($c) } || '';
@@ -1108,6 +1179,12 @@ sub app_action_execute($c, $action, $opts) {
 	my $entry = &help::app_action_find($app, $do);
 	return { ok => 0, error => 'I do not know that action for ' . ($app || 'that app') . '.' }
 		unless $entry;
+	# The device's own voice controls are the hard boundary: the prompt omits
+	# what is off, but a model that invents an action still meets this check.
+	if ($opts->{'voice'} && ref $opts->{'voice_controls'} eq 'HASH'
+		&& !&subs::voice_action_allowed($opts->{'voice_controls'}, $entry)) {
+		return { ok => 0, error => 'That control is turned off for this device\'s voice.' };
+	}
 	# The funnel scoped this turn to one app. An action another app declares is
 	# refused even when its name exists, so a misheard word cannot wander.
 	my $scope = defined $opts->{'scope_app'} ? $opts->{'scope_app'} : '';
@@ -1216,7 +1293,7 @@ sub app_action_execute($c, $action, $opts) {
 	$speech = eval { $entry->{'speech'}->($data, \%vals) } || ''
 		if ref $entry->{'speech'} eq 'CODE';
 	$speech = ($entry->{'desc'} || 'Done') . '.' unless length $speech;
-	return { ok => 1, speech => $speech, data => $data, app => $entry->{'app'}, do => $entry->{'do'} };
+	return { ok => 1, speech => $speech, data => $data, app => $entry->{'app'}, do => $entry->{'do'}, kind => ($entry->{'kind'} // 'read') };
 }
 
 # ---- the Coding agent: the Guide's self-healing half ---------------------

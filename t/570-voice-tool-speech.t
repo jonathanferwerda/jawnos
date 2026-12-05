@@ -271,7 +271,9 @@ local *subs::voice_funnel_router = sub { return undef };
 }
 
 # A page read is a live verb in the shared registry, but a voice turn has no
-# attached window: the executor leaves it and the turn files as a note.
+# attached window. The voice prompt now leaves it out (and the device gate
+# refuses it), so the turn does not reach the executor at all and files as a
+# note.
 {
 	my @replied;
 	my @executed;
@@ -290,7 +292,7 @@ local *subs::voice_funnel_router = sub { return undef };
 	my $out = &subs::voice_brain('read the page', { chip_id => 'watch-test', ts => 1766000000000 });
 	ok(!defined $out, 'a page read with no window leaves the turn');
 	is(scalar @replied, 0, 'and says nothing');
-	is_deeply(\@executed, [ 'page' ], 'the shared registry reaches the executor, which leaves it');
+	is(scalar @executed, 0, 'a page read is not offered to a voice turn');
 }
 
 done_testing();
