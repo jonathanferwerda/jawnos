@@ -788,6 +788,36 @@ void jawn_loop() {
                 configSave();
                 Serial.printf("JAWNBT %s\n", bt_enabled ? "on" : "off");
             }
+            else if (hostLine.startsWith("JAWNWIFI ")) {
+                // Provision over the USB console, the out-of-band path for a
+                // deck whose config was cleared or whose AP is unreachable:
+                // "JAWNWIFI <ssid>|<password>". The pipe keeps an SSID with
+                // spaces ("Digby Digs") as one argument. The join itself runs
+                // on the next loop pass through wifi_server(), which saves the
+                // credentials once association succeeds.
+                String args = hostLine.substring(9);
+                int bar = args.indexOf('|');
+                if (bar < 0) {
+                    Serial.println("JAWNWIFI ERR need ssid|password");
+                }
+                else {
+                    String new_ssid = args.substring(0, bar);
+                    String new_pass = args.substring(bar + 1);
+                    new_ssid.trim();
+                    if (!new_ssid.length()) {
+                        Serial.println("JAWNWIFI ERR empty ssid");
+                    }
+                    else {
+                        ssid = new_ssid;
+                        password = new_pass;
+                        wifi_enabled = true;
+                        wifi_ap_enabled = false;
+                        wifi_save_pending = true;
+                        wifi_join_requested = true;
+                        Serial.printf("JAWNWIFI %s (joining)\n", ssid.c_str());
+                    }
+                }
+            }
             else if (hostLine.startsWith("JAWNVOICE ")) {
                 // pick the voice model from the host, for tuning without the
                 // panel: "JAWNVOICE hey_jawn" / "JAWNVOICE vad" / "JAWNVOICE off"

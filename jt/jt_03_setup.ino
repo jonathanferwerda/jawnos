@@ -1,9 +1,9 @@
 #include "boot_logo.h"
 
 // Boot screen: the glowing mark and a thin stage bar under it. The logo header
-// holds native little-endian RGB565, so it goes through the const uint16_t
-// pushImage() overload (pgm_read_word, no byte swap). The bar's coordinates are
-// fixed: a 240 px track centred at x=40, 10 px tall at y=208.
+// holds native little-endian RGB565; TFT_eSPI sends the 16-bit words in panel
+// order, so the boot draw asks the library to swap bytes. The bar's coordinates
+// are fixed: a 240 px track centred at x=40, 10 px tall at y=208.
 #define BOOT_BAR_X      40
 #define BOOT_BAR_Y      208
 #define BOOT_BAR_W      240
@@ -153,7 +153,12 @@ void jawn_setup() {
   tft.begin();
   tft.fillScreen(TFT_BLACK);
   // Centred on the 320 px panel, near the top: (320 - 132) / 2 = 94, y = 8.
+  // The header is little-endian RGB565; the panel wants big-endian bytes, so
+  // setSwapBytes() corrects the logo draw. Reset it so fillRect/text colours
+  // keep their usual path.
+  tft.setSwapBytes(true);
   tft.pushImage((320 - BOOT_LOGO_W) / 2, 8, BOOT_LOGO_W, BOOT_LOGO_H, boot_logo);
+  tft.setSwapBytes(false);
   boot_progress(10);
 
   //T-Deck control backlight chip has 16 levels of adjustment range
