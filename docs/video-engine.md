@@ -952,6 +952,9 @@ and relays the loopback bytes unchanged. In the Music window a muted
 `SourceBuffer.timestampOffset` set to the route's `start`, and follows the
 original's clock (0.25 s drift correction). `#video` keeps the audio and stays
 the fallback; a refused or closed stream removes the overlay without a dialog.
+The plan's optional `mux_audio: false` keeps the source's audio out of the
+stream: Music's Local audio path then plays the sound in jawnos-audio and paces
+the pictures to that transport (`perl/Video.pl` `feed_clock`).
 
 H.264 baseline fMP4 and VP9/WebM both play in the house's Qt WebEngine 6.8 MSE
 (`MediaSource.isTypeSupported` true; a chunked baseline fMP4 reached

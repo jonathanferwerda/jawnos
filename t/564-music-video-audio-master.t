@@ -1,0 +1,89 @@
+# tests-for: perl/Music/04_music_websockets.pl lib/JawnOS/Audio/Engine.pm public/js/music.js templates/apps/music/audio.html.ep templates/apps/music/music.html.ep engine/crates/jawn-video/src/serve.rs perl/help/topics_apps.pl
+# covers:    The Music video Local audio path: Browser keeps the element's
+#            native A/V sync; Audio engine plays the track in jawnos-audio,
+#            whose transport is the master clock, with the stream carrying
+#            pictures only. The route extracts the source audio once as two
+#            mono WAVs (left and right, panned hard), starts/seeks/stops the
+#            audio transport with the player, and follows the volume. Static
+#            checks; the video engine's mux_audio plan flag is a Rust unit test.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+
+my $root   = "$FindBin::Bin/..";
+my $route  = read_file("$root/perl/Music/04_music_websockets.pl");
+my $audio  = read_file("$root/lib/JawnOS/Audio/Engine.pm");
+my $js     = read_file("$root/public/js/music.js");
+my $drawer = read_file("$root/templates/apps/music/audio.html.ep");
+my $music  = read_file("$root/templates/apps/music/music.html.ep");
+my $serve  = read_file("$root/engine/crates/jawn-video/src/serve.rs");
+my $help   = read_file("$root/perl/help/topics_apps.pl");
+
+# --- the audio engine client can wait for a long transport start -------------
+like($audio, qr/my \(\$action, \$fields, \$timeout\) = \@_;/,
+	'the transport call takes a timeout');
+like($audio, qr/audio_engine_command\(\$request, \$timeout\)/,
+	'and hands it to the command');
+
+# --- the route extracts, starts, seeks and stops the audio transport ---------
+like($route, qr/sub music_video_audio_master_files/,
+	'the source audio is extracted and cached');
+like($route, qr/channelsplit=channel_layout=stereo/,
+	'left and right are split into two mono clips');
+like($route, qr/sub music_video_audio_master_clips/,
+	'the clips are built once');
+like($route, qr/audio_engine_transport\('start'/,
+	'the transport starts at the playhead');
+like($route, qr/audio_engine_transport\('seek'/,
+	'a seek moves the sound with the picture');
+like($route, qr/audio_engine_transport\('stop'/,
+	'a pause or stop silences the transport');
+like($route, qr/\$plan->\{'mux_audio'\} = \$st->\{'audio_engine'\} \? 0 : 1;/,
+	'the stream is video-only when the engine plays the sound');
+like($route, qr/\$planned->\{'mux_audio'\}/,
+	'an engine that cannot leave the audio out falls back to the muxed stream');
+like($route, qr/if \(\$action eq 'level'\)/,
+	'the player volume reaches the transport');
+like($route, qr/\$st->\{'audio_engine'\} = 1 unless \$busy;/,
+	'a Studio transport is never hijacked');
+
+# --- the client asks for the path and follows the level ---------------------
+like($js, qr/local_audio: 'browser'/, 'the setting has a Browser default');
+like($js, qr/music_video\.local_audio = \(la == 'engine'\) \? 'engine' : 'browser';/,
+	'the saved value is read back');
+like($js, qr/function musicVideoMseLevel\(now\)/, 'the engine level has a helper');
+like($js, qr/musicVideoMseControl\('level', \{ value: musicVideoAudioLevel\(\) \}\)/,
+	'and sends the player level');
+like($js, qr/var start = \{ level: musicVideoAudioLevel\(\) \};/,
+	'the start carries the level too');
+like($js, qr/audio_engine: \(\(music_video\.local_audio \|\| 'browser'\) == 'engine'/,
+	'the hello asks for the audio-engine path');
+like($js, qr/m\.audio_master === audio_master/,
+	'changing the path restarts the stream');
+like($js, qr/\(music_video\.local_audio \|\| 'browser'\) == 'engine' && !remote/,
+	'the engine path keeps the overlay out of the Web Audio graph');
+
+# --- the drawer offers the choice -------------------------------------------
+like($drawer, qr/id="music_video_local_audio"/, 'the Audio drawer has the selector');
+like($drawer, qr/value="browser"[^\n]*Browser \(native sync\)/,
+	'with the native-sync choice');
+like($drawer, qr/value="engine"[^\n]*Audio engine \(effects, master clock\)/,
+	'and the audio-engine choice');
+like($music, qr/local_audio="<%=/, 'the Music window ships the choice to the client');
+
+# --- the video engine accepts the plan flag ---------------------------------
+like($serve, qr/let mux_audio = match plan\.get\("mux_audio"\)/,
+	'the plan parses mux_audio');
+like($serve, qr/if mux_audio \{\s*source_spec\.audio_path\(\)\s*\} else \{\s*None\s*\}/,
+	'and omits the stream audio when it is false');
+
+# --- the help topic names the new choice ------------------------------------
+like($help, qr/Local audio path choice/, 'the Music help explains the audio path');
+
+done_testing();

@@ -365,6 +365,9 @@ struct SharedInner {
     video_plan: VideoPlan,
     /// The sinks the worker builds, replaced when a new plan arrives.
     sinks: Vec<SinkSpec>,
+    /// Whether the stream sink muxes the source's audio. False when Music plays
+    /// the sound through the audio engine and paces the pictures to it.
+    mux_audio: bool,
     /// Bumped whenever the inserts change (`plan` or `param`).
     pipeline_generation: u64,
     /// Bumped only by `plan`, so a sink is not rebound for a `param`.
@@ -435,6 +438,8 @@ pub struct Engine {
     sinks: Vec<SinkSpec>,
     /// The plan's inserts, kept in step with the shared copy.
     inserts: VideoPlan,
+    /// Whether the stream sink muxes the source's audio (default true).
+    mux_audio: bool,
     /// The per-id loopback listeners for browser-published cameras.
     publish: Arc<PublishHub>,
     /// The state a worker publishes.
@@ -454,11 +459,13 @@ impl Engine {
             source: None,
             sinks: Vec::new(),
             inserts: VideoPlan::new(),
+            mux_audio: true,
             publish: Arc::new(PublishHub::new()),
             shared: Arc::new(Shared {
                 inner: Mutex::new(SharedInner {
                     video_plan: VideoPlan::new(),
                     sinks: Vec::new(),
+                    mux_audio: true,
                     pipeline_generation: 0,
                     sink_generation: 0,
                     frames: 0,
@@ -517,12 +524,19 @@ impl Engine {
     }
 
     /// Replace the stored plan and publish it to a live worker.
-    fn adopt_plan(&mut self, source: SourceSpec, sinks: Vec<SinkSpec>, inserts: VideoPlan) {
+    fn adopt_plan(
+        &mut self,
+        source: SourceSpec,
+        sinks: Vec<SinkSpec>,
+        inserts: VideoPlan,
+        mux_audio: bool,
+    ) {
         self.reap_if_finished();
         {
             let mut inner = lock(&self.shared);
             inner.video_plan = inserts.clone();
             inner.sinks = sinks.clone();
+            inner.mux_audio = mux_audio;
             inner.pipeline_generation += 1;
             inner.sink_generation += 1;
             // A new plan replaces the program intent, so a switch queued for
@@ -538,6 +552,7 @@ impl Engine {
         self.source = Some(source);
         self.sinks = sinks;
         self.inserts = inserts;
+        self.mux_audio = mux_audio;
     }
 }
 
@@ -666,6 +681,15 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Ok(sinks) => sinks,
         Err(message) => return error_line(message),
     };
+    // Music's audio-engine path sends a video-only stream: the sound is played
+    // by jawnos-audio, whose transport is the master clock the supervisor feeds
+    // back to this worker. Absent means the stream muxes the source's audio.
+    let mux_audio = match plan.get("mux_audio") {
+        None | Some(Value::Null) => true,
+        Some(Value::Bool(value)) => *value,
+        Some(Value::Number(value)) => value.as_f64().map(|v| v != 0.0).unwrap_or(false),
+        _ => return error_line("plan \"mux_audio\" must be true or false"),
+    };
 
     // Repair is the read gate from the design: an unknown effect is dropped and
     // a known control is clamped. What repair could not fix is a real problem.
@@ -687,7 +711,7 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Ok(ports) => ports,
         Err(message) => return error_line(message),
     };
-    engine.adopt_plan(source, sinks, inserts);
+    engine.adopt_plan(source, sinks, inserts, mux_audio);
 
     json!({
         "ok": 1,
@@ -703,6 +727,7 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "problems": problems_json(&problems),
         "repair": repair.to_string(),
         "running": engine.is_running(),
+        "mux_audio": mux_audio,
     })
     .to_string()
 }
@@ -897,6 +922,7 @@ fn start_command(engine: &mut Engine) -> String {
         let mut inner = lock(&engine.shared);
         inner.video_plan = inserts.clone();
         inner.sinks = sinks.clone();
+        inner.mux_audio = engine.mux_audio;
         inner.pipeline_generation += 1;
         inner.sink_generation += 1;
         inner.frames = 0;
@@ -1173,6 +1199,7 @@ fn status_command(engine: &Engine) -> String {
         "controls": inserts_json(&engine.inserts),
         "clock": clock,
         "overlay": overlay,
+        "mux_audio": inner.mux_audio,
         "recording": recording,
         "hwaccel": hwaccel,
         "max_height": max_height,
@@ -3050,10 +3077,18 @@ fn run_worker(
         )
     };
     let (sink_width, sink_height) = sink_dimensions(geometry.as_ref(), &mixer.program_info());
+    let mux_audio = {
+        let inner = lock(&shared);
+        inner.mux_audio
+    };
     let (mut sinks, mut sink_status) = match build_sinks(
         &initial_sinks,
         &mixer.program_info(),
-        source_spec.audio_path(),
+        if mux_audio {
+            source_spec.audio_path()
+        } else {
+            None
+        },
         (sink_width, sink_height),
         source_spec.max_height(),
     ) {
@@ -3290,10 +3325,18 @@ fn run_worker(
             drop(sinks);
             let (sink_width, sink_height) =
                 sink_dimensions(geometry.as_ref(), &mixer.program_info());
+            let mux_audio = {
+                let inner = lock(&shared);
+                inner.mux_audio
+            };
             match build_sinks(
                 &new_sinks,
                 &mixer.program_info(),
-                current_spec.as_ref().and_then(SourceSpec::audio_path),
+                if mux_audio {
+                    current_spec.as_ref().and_then(SourceSpec::audio_path)
+                } else {
+                    None
+                },
                 (sink_width, sink_height),
                 current_spec.as_ref().and_then(SourceSpec::max_height),
             ) {
@@ -6658,5 +6701,29 @@ mod tests {
         let replied = reply(&handle_line(&mut engine, &plan));
         assert_eq!(replied["ok"], 1, "{replied}");
         assert_eq!(replied["publish_ports"], json!({}));
+        assert_eq!(replied["mux_audio"], true);
+    }
+
+    #[test]
+    fn a_plan_can_leave_the_audio_out_of_the_stream() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 4, "height": 4, "frames": 1},
+                "sinks": [{"kind": "stream", "port": 0, "format": "fmp4"}],
+                "mux_audio": false
+            }
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(replied["ok"], 1, "{replied}");
+        assert_eq!(replied["mux_audio"], false);
+        let status = reply(&handle_line(
+            &mut engine,
+            &json!({"cmd": "video", "action": "status"}).to_string(),
+        ));
+        assert_eq!(status["mux_audio"], false);
     }
 }

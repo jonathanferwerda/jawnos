@@ -127,6 +127,9 @@ function musicVolumeApply() {
 		try { tree.sound.volume = 0; } catch (e) {}
 		try { tree.sound.muted = true; } catch (e) {}
 		try { if (typeof musicAhead != 'undefined' && musicAhead.chain) { musicAhead.chain.out.gain.value = musicRemoteVolume(); } } catch (e) {}
+		// The audio-engine path plays the sound in jawnos-audio, so its level is
+		// the transport's gain; follow the slider there too.
+		try { musicVideoMseLevel(); } catch (e) {}
 		return;
 	}
 	// Silence the local output with a gain, not with a 0 volume on the element:
@@ -192,7 +195,7 @@ var musicVideoStats = { waits: 0, stalled_ms: 0, black_runs: 0, black_ms: 0, bla
 // The Audio drawer's Video section. Each active peer has a TV box, and Me has
 // one too; the audio stream follows the picture to the same machines while a
 // video plays. One setting, like the equalizer.
-var music_video = { preset: 'off', sharpen: 0, quality: '720p', fps: 24, remote_engine: 0, local_engine: 'compat', me: 1, mvo: {}, quality_state: null, fx: null };
+var music_video = { preset: 'off', sharpen: 0, quality: '720p', fps: 24, remote_engine: 0, local_engine: 'compat', local_audio: 'browser', me: 1, mvo: {}, quality_state: null, fx: null };
 // What the person asked for on the current video: 1 playing, 0 paused. In the
 // engine-primary path #video never fires `playing` (it has no metadata), so the
 // overlay's own resume state comes from this intent, not tree.sound.state.
@@ -310,7 +313,14 @@ function musicGraphWanted() {
 // Unlike musicGraphWanted this does not stand down for a WebKit main element:
 // the penalty is the main element's, not the engine overlay's.
 function musicOverlayCaptureWanted() {
-	if (typeof musicStreamOutputs == 'function' && musicStreamOutputs().length) { return true; }
+	// The audio-engine path has no sound in the overlay, and jawnos-audio owns
+	// the effects; capturing a silent element would only fight it. A remote
+	// output still needs the graph tap, so it keeps the muxed, native path.
+	var remote = typeof musicStreamOutputs == 'function' && musicStreamOutputs().length;
+	if (typeof music_video != 'undefined' && (music_video.local_audio || 'browser') == 'engine' && !remote) {
+		return false;
+	}
+	if (remote) { return true; }
 	var side = musicOutputChannel(mao['me']);
 	if (side == 'left' || side == 'right') { return true; }
 	if (music_normalize && music_normalize != 'off') { return true; }
@@ -7002,6 +7012,11 @@ function musicVideoSet(v) {
 	// is the slice 1 gate (default), Engine always draws through the engine.
 	var le = v.local_engine;
 	music_video.local_engine = (le == 'browser' || le == 'engine') ? le : 'compat';
+	// This machine's own sound: Browser keeps the element's native A/V sync;
+	// Engine sends the track through jawnos-audio, which is also the master
+	// clock, so audio effects and perfect sync can coexist.
+	var la = v.local_audio;
+	music_video.local_audio = (la == 'engine') ? 'engine' : 'browser';
 	// The Studio-style video pedalboard applied to this machine's own picture.
 	if (v.fx !== undefined) {
 		var fx = v.fx;
@@ -7779,6 +7794,7 @@ function musicVideoLoad() {
 		fps: el.getAttribute('fps'),
 		remote_engine: el.getAttribute('remote_engine'),
 		local_engine: el.getAttribute('local_engine'),
+		local_audio: el.getAttribute('local_audio'),
 		me: el.getAttribute('me'),
 		fx: el.getAttribute('fx')
 	});
@@ -7796,6 +7812,7 @@ function musicVideoPaint() {
 	$('#music_video_fps').val(String(music_video.fps));
 	$('#music_video_remote_engine').val(music_video.remote_engine ? 'engine' : 'pump');
 	$('#music_video_local_engine').val(music_video.local_engine || 'compat');
+	$('#music_video_local_audio').val(music_video.local_audio || 'browser');
 	// the TV boxes: Me's own screen and every peer's
 	$('#music_audio_output .music_output_box').each(function() {
 		var key = $(this).attr('value');
@@ -7939,6 +7956,7 @@ function musicVideoSave() {
 				fps: music_video.fps,
 				remote_engine: music_video.remote_engine ? 1 : 0,
 				local_engine: music_video.local_engine || 'compat',
+				local_audio: music_video.local_audio || 'browser',
 				fx: music_video.fx || musicVideoFxClamp({})
 			})
 		});
@@ -8344,6 +8362,10 @@ var music_video_mse = {
 	// `mode` is the local engine choice this run was started under; a change
 	// restarts the picture even though the element and file are unchanged.
 	mode: '',
+	// The audio path this run started under (`browser` or `engine`); a change
+	// restarts the stream so the hello can ask for video-only and the audio
+	// engine can be started.
+	audio_master: '',
 	// The stream's own shape: `audio` is the audio codec the engine muxed in
 	// (empty when silent), `container` and `mime` are what addSourceBuffer needs.
 	// `primary` is true when the overlay (not #video) is the media element.
@@ -8868,6 +8890,25 @@ function musicVideoMseControl(action, extra) {
 	try { ws.send(JSON.stringify(d)); } catch (e) {}
 }
 
+// The audio-engine path plays the sound in jawnos-audio, so its level is the
+// transport's gain, not the overlay's volume. A slider drag sends one change
+// per 250 ms; the route restarts the transport at its current position with the
+// new gain. The level is read through a guard so the MSE block can also run
+// alone (the node harness extracts it; the store page serves the same file).
+function musicVideoAudioLevel() {
+	return (typeof musicLocalVolume == 'function') ? musicLocalVolume() : 1;
+}
+var music_video_level_timer = null;
+function musicVideoMseLevel(now) {
+	if (!musicVideoPrimary() || (music_video.local_audio || 'browser') != 'engine') { return; }
+	if (now) { musicVideoMseControl('level', { value: musicVideoAudioLevel() }); return; }
+	if (music_video_level_timer) { clearTimeout(music_video_level_timer); }
+	music_video_level_timer = setTimeout(function() {
+		music_video_level_timer = null;
+		musicVideoMseLevel(true);
+	}, 250);
+}
+
 // Idle the engine on a pause without tearing the run down: the stream, the
 // MediaSource and the last frame all stay, so the paused picture keeps showing
 // while the engine rests. Only a live, anchored, settled run takes it; the
@@ -8888,7 +8929,9 @@ function musicVideoMseStartRun() {
 	// retries it after the hello, rather than dropping it silently.
 	if (!ws || ws.readyState != 1) { m.start_pending = true; return; }
 	var fx = (typeof musicVideoFxPlan == 'function') ? musicVideoFxPlan() : null;
-	musicVideoMseControl('start', fx);
+	var start = { level: musicVideoAudioLevel() };
+	if (fx) { for (var fk in fx) { if (Object.prototype.hasOwnProperty.call(fx, fk)) { start[fk] = fx[fk]; } } }
+	musicVideoMseControl('start', start);
 	m.started = true;
 }
 
@@ -9259,6 +9302,9 @@ function musicVideoMseConnect() {
 				height: v.videoHeight || 0,
 				fps: music_video.fps,
 				quality: music_video.quality,
+				audio_engine: ((music_video.local_audio || 'browser') == 'engine'
+					&& !(typeof musicStreamOutputs == 'function' && musicStreamOutputs().length)) ? 1 : 0,
+				level: musicVideoAudioLevel(),
 				enhance: musicVideoEnhanceValues()
 			};
 			// The video pedalboard rides the hello too, so a reconnect re-applies the
@@ -9340,13 +9386,16 @@ function musicVideoMseStart() {
 	var v = musicVideoMseOriginal();
 	if (!v || !v.tagName || v.tagName.toLowerCase() != 'video') { return; }
 	var file = String(tree.songs[0].file || '');
+	var audio_master = ((music_video.local_audio || 'browser') == 'engine') ? 'engine' : 'browser';
 	// A local-engine change restarts the picture even for the same element and
-	// file; an unchanged mode only refreshes the layout.
-	if (m.active && m.original === v && m.file === file && m.mode === mode) { musicVideoMseLayout(); return; }
+	// file; an unchanged mode only refreshes the layout. The audio path is part
+	// of that identity: switching it changes what the stream carries.
+	if (m.active && m.original === v && m.file === file && m.mode === mode && m.audio_master === audio_master) { musicVideoMseLayout(); return; }
 	musicVideoMseStop();
 	m.active = true;
 	m.file = file;
 	m.mode = mode;
+	m.audio_master = audio_master;
 	m.original = v;
 	m.revealed = false;
 	m.reveal_requested = false;
@@ -9397,6 +9446,7 @@ function musicVideoMseStop() {
 	m.original = null;
 	m.file = '';
 	m.mode = '';
+	m.audio_master = '';
 	if (typeof musicVolumeApply == 'function') { try { musicVolumeApply(); } catch (e) {} }
 	m.codec = MUSIC_MSE_CODEC;
 	m.start = 0;
@@ -9931,6 +9981,19 @@ $(document).on('change', '#music_video_remote_engine', function() {
 $(document).on('change', '#music_video_local_engine', function() {
 	var v = $(this).val();
 	music_video.local_engine = (v == 'browser' || v == 'engine') ? v : 'compat';
+	musicVideoPaint();
+	musicVideoSave();
+	if (tree && tree.sound && tree.sound.state == 1 && tree.songs && tree.songs[0] && tree.songs[0].type == 'video') {
+		musicVideoStart(true);
+	}
+});
+
+// The audio path is this machine's own: Browser keeps the element's native
+// A/V sync; Engine plays the sound in jawnos-audio, which is also the master
+// clock, so audio effects and perfect sync can coexist. A change restarts the
+// local picture run (the audio path is part of its identity).
+$(document).on('change', '#music_video_local_audio', function() {
+	music_video.local_audio = ($(this).val() == 'engine') ? 'engine' : 'browser';
 	musicVideoPaint();
 	musicVideoSave();
 	if (tree && tree.sound && tree.sound.state == 1 && tree.songs && tree.songs[0] && tree.songs[0].type == 'video') {

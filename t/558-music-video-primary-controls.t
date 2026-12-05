@@ -124,8 +124,10 @@ like($js, qr/name: 'cartoon'/, 'cartoonify is a plan insert');
 unlike($js, qr/name: 'crossfade'|name: 'wipe'|name: 'freeze'/, 'the single-source-invalid timeline ops are gone');
 like($js, qr/var hello_fx = musicVideoFxPlan\(\);/,
 	'the MSE hello carries the FX plan');
-like($js, qr/musicVideoMseControl\('start', fx\)/,
-	'the MSE start control carries the FX plan');
+like($js, qr/var start = \{ level: musicVideoAudioLevel\(\) \};/,
+	'the MSE start carries the audio level');
+like($js, qr/musicVideoMseControl\('start', start\)/,
+	'and the FX plan');
 like($js, qr/fx: music_video\.fx \|\| musicVideoFxClamp\(\{\}\)/,
 	'the video setting saves the FX rack');
 like($js, qr/musicVideoFxClamp\(fx \|\| \{\}\)/, 'the saved rack is clamped on read');

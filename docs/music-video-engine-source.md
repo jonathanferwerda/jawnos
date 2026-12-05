@@ -401,6 +401,23 @@ the sink's audio mux and stream args. Live: the Qt WebEngine desktop view and Ch
 audio PTS and seek. This slice proves AVI/MKV/MPG with sound, overlay-primary and the selector; sealed `.enc`
 (slice 3) stays open — it needs the plaintext endpoint (§4) before it can play at all.
 
+### 10.8 The audio engine as the master clock
+
+The Music Audio drawer's **Local audio path** has two values. **Browser** (the default) muxes the source's audio
+into the stream: one element gives native, sample-accurate A/V sync. **Audio engine** asks the stream sink for a
+video-only program (`mux_audio` false in the plan) and plays the sound through jawnos-audio. Its transport position
+is the master clock the video supervisor already feeds to the worker (`perl/Video.pl` `feed_clock`,
+`lib/JawnOS/Video/Clock.pm`), so the picture is paced to the sound and audio effects can live in the engine without
+decoupling the two.
+
+The audio engine reads 16-bit WAV, so the route extracts the source's first audio stream once into a left and a
+right mono file (`channelsplit`) and caches them by path, size and mtime under `~/.president/music_audio`. The two
+clips are placed at the same timeline start and panned hard left/right, which reconstructs the stereo pair from the
+engine's mono strips. `start` carries the playhead, `seek` follows the picture, `pause`/`stop` silence the
+transport, and the player's level is the transport gain. A Studio transport that is already playing is never taken
+over, and an engine staged without `mux_audio` falls back to the muxed stream. The browser equalizer and
+normalization do not apply in this mode; the audio engine's own inserts and master chain do.
+
 ## 11. Follow-ups landed after the primary slice
 
 - **The default local picture keeps native A/V sync.** The overlay used to be captured into Web Audio on every

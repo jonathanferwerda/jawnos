@@ -418,7 +418,7 @@ our @audio_engine_transport_fields = qw(
 );
 
 sub audio_engine_transport {
-	my ($action, $fields) = @_;
+	my ($action, $fields, $timeout) = @_;
 	my $request = { cmd => 'transport', action => $action };
 	if (ref $fields eq 'HASH') {
 		for my $key (@audio_engine_transport_fields) {
@@ -426,7 +426,7 @@ sub audio_engine_transport {
 			$request->{$key} = $fields->{$key};
 		}
 	}
-	return audio_engine_command($request);
+	return audio_engine_command($request, $timeout);
 }
 
 # The engine's live voices, carried by the running transport: the Synth app

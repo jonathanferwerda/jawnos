@@ -28,8 +28,8 @@ my $music = read_file("$root/perl/Music.pl");
 my $help  = read_file("$root/perl/help/topics_apps.pl");
 
 # --- the route's stream reply ----------------------------------------------
-like($route, qr/my \$has_audio = \(\(\$probe->\{'audio_codec'\} \/\/ ''\) ne ''\)/,
-	'the route reads whether the probe found an audio stream');
+like($route, qr/my \$has_audio = !\$st->\{'audio_engine'\} && \(\(\$probe->\{'audio_codec'\} \/\/ ''\) ne ''\)/,
+	'the route reads whether the probe found an audio stream, unless the audio engine plays it');
 like($route, qr/my \$audio_codec = \$has_audio \? 'mp4a\.40\.2' : '';/,
 	'fMP4 carries the source audio as AAC, or nothing when silent');
 like($route, qr/audio_codec => \$audio_codec,/, 'the stream reply names the audio codec');

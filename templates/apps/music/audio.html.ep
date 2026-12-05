@@ -50,6 +50,8 @@
 	$video_fps = 24 unless grep { $_ == $video_fps } (15, 24, 30);
 	my $video_local_engine = $video->{'local_engine'} || 'compat';
 	$video_local_engine = 'compat' unless $video_local_engine =~ /^(browser|compat|engine)$/;
+	my $video_local_audio = $video->{'local_audio'} || 'browser';
+	$video_local_audio = 'browser' unless $video_local_audio =~ /^(browser|engine)$/;
 	my @video_machines = @{ $video_machines || [] };
 	my $mvo = $mvo || eval { decode_json($crate->{'settings'}->{'mvo'} // '') } || {};
 %>
@@ -215,6 +217,13 @@
 			<option value="browser" <%= $video_local_engine eq 'browser' ? 'selected' : '' %>><%= &subs::lang('music.video_local_browser') %></option>
 			<option value="compat" <%= $video_local_engine eq 'compat' ? 'selected' : '' %>><%= &subs::lang('music.video_local_compat') %></option>
 			<option value="engine" <%= $video_local_engine eq 'engine' ? 'selected' : '' %>><%= &subs::lang('music.video_local_always') %></option>
+		</select>
+	</div>
+	<div class="music_cfg_field music_cfg_field_wide">
+		<label class="music_cfg_label" for="music_video_local_audio" hint="<%= &subs::ui('Where a video\'s sound is played when the engine draws the picture') %>" title="<%= &subs::ui('Browser keeps the element\'s own picture and sound locked together, with no audio effects. Audio engine plays the sound in jawnos-audio, whose transport is also the master clock, so audio effects and perfect lip sync coexist; it costs a one-time extraction of the track\'s audio') %>"><%= &subs::ui('Local audio path') %></label>
+		<select id="music_video_local_audio" hint="<%= &subs::ui('Where a video\'s sound is played when the engine draws the picture') %>">
+			<option value="browser" <%= $video_local_audio eq 'browser' ? 'selected' : '' %>><%= &subs::ui('Browser (native sync)') %></option>
+			<option value="engine" <%= $video_local_audio eq 'engine' ? 'selected' : '' %>><%= &subs::ui('Audio engine (effects, master clock)') %></option>
 		</select>
 	</div>
 	<h4 class="music_cfg_heading" hint="<%= &subs::ui('Crop, scale and rotate the picture, and timeline effects the video engine draws') %>"><%= &subs::ui('Video pedalboard') %></h4>
