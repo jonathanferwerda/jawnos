@@ -1095,12 +1095,42 @@ sub tailnet_watch {
 	my $state = $status->{'state'} || '';
 	return { ok => 1, action => 'none', reason => 'state ' . ($state ne '' ? $state : 'unknown') }
 		unless $state eq 'connected';
+	# A tailnet address is only a live tunnel if it sits on a tun interface AND
+	# the tailnet stack accepts a connection there. A connected app can be left
+	# holding a stale TUN: the kernel drops the interface, the app still reports
+	# "connected" and its 100.64 address, so this machine can dial out while no
+	# peer can dial in (the tablet, 2026-12-04: tun0 stale, tun1 created only on a
+	# revive, status.json still "connected"). The address alone, the old test,
+	# missed exactly that shape. The self-connection goes through the app's engine,
+	# so a wedged engine refuses it and the app is asked to start the tunnel again.
 	my $net = eval { &network_interface_reporter() } || {};
+	my ($tail_ip, $tail_nic);
 	foreach my $nic ( sort keys %{$net} ) {
 		my $ip = ref $net->{$nic} eq 'HASH' ? ($net->{$nic}->{'ip'} // '') : '';
-		return { ok => 1, action => 'none', reason => 'tailnet address present' }
-			if $ip =~ /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
+		next unless $ip =~ /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
+		$tail_ip = $ip;
+		$tail_nic = $nic;
+		last;
 	}
+	my $on_tun = (defined $tail_nic && $tail_nic =~ /^tun/) ? 1 : 0;
+	my $reachable = 0;
+	if ($on_tun) {
+		my $probe = ref $opts->{'probe'} eq 'CODE' ? $opts->{'probe'} : sub {
+			my ($ip, $port) = @_;
+			require IO::Socket::INET;
+			my $sock = eval {
+				IO::Socket::INET->new(
+					PeerAddr => $ip, PeerPort => $port,
+					Proto => 'tcp', Timeout => 2,
+				);
+			};
+			return $sock ? 1 : 0;
+		};
+		my $port = (defined $ENV{'PORT_AHOY'} && $ENV{'PORT_AHOY'} =~ /^\d+$/) ? 0 + $ENV{'PORT_AHOY'} : 45545;
+		$reachable = $probe->($tail_ip, $port) ? 1 : 0;
+	}
+	return { ok => 1, action => 'none', reason => 'tailnet address present' }
+		if $on_tun && $reachable;
 	my $now = (defined $opts->{'now'} && $opts->{'now'} =~ /^\d+$/) ? 0 + $opts->{'now'} : &rightNow();
 	my $last = &cache_get({ app => '__president', context => 'tailnet_watch', subcontext => 'last' }) || 0;
 	$last = 0 unless $last =~ /^\d+$/;
@@ -1109,7 +1139,10 @@ sub tailnet_watch {
 	&cache_set({ app => '__president', context => 'tailnet_watch', subcontext => 'last', warranty => '+1d' }, $now);
 	my $notify = ref $opts->{'notify'} eq 'CODE' ? $opts->{'notify'} : \&tailnet_notify_app;
 	my $sent = $notify->(&app_action('JAWN_TAILNET')) ? 1 : 0;
-	return { ok => 1, action => 'revive', sent => $sent, reason => 'connected with no tailnet address' };
+	my $reason = !defined $tail_ip ? 'connected with no tailnet address'
+		: (!$on_tun ? 'tailnet address is not on a tun interface'
+		: 'connected but the tailnet address does not accept a connection');
+	return { ok => 1, action => 'revive', sent => $sent, reason => $reason };
 }
 
 # Ask the Android app to start its embedded tailnet. The receiver is the app's

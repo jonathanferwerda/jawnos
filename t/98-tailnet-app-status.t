@@ -196,9 +196,53 @@ write_file($status, $connected);
 	reset_memo();
 	local *subs::network_interface_reporter = sub { return { tun1 => { ip => '100.64.0.8' } } };
 	my @sent;
-	my $r = subs::tailnet_watch({ notify => sub { push @sent, $_[0]; return 1 }, now => 1750000200000 });
-	is $r->{'action'}, 'none', 'a tun address is not a lost tunnel';
+	my $r = subs::tailnet_watch({ notify => sub { push @sent, $_[0]; return 1 }, probe => sub { 1 }, now => 1750000200000 });
+	is $r->{'action'}, 'none', 'a tun address that answers is not a lost tunnel';
 	is scalar @sent, 0, 'and nothing is broadcast';
+}
+{
+	# The stale-TUN shape (the tablet, 2026-12-04): the address is still listed
+	# on tun0, but the engine no longer accepts a connection there, so peers
+	# cannot dial in while the device can still dial out.
+	local $ENV{'HOME'} = $home;
+	reset_memo();
+	local *subs::network_interface_reporter = sub { return { tun0 => { ip => '100.64.0.8' } } };
+	my %cache;
+	local *subs::cache_get = sub {
+		my ($k) = @_;
+		return $cache{($k->{'context'} || '') . '|' . ($k->{'subcontext'} || '')};
+	};
+	local *subs::cache_set = sub {
+		my ($k, $v) = @_;
+		$cache{($k->{'context'} || '') . '|' . ($k->{'subcontext'} || '')} = $v;
+		return 1;
+	};
+	my @sent;
+	my $r = subs::tailnet_watch({ notify => sub { push @sent, $_[0]; return 1 }, probe => sub { 0 }, now => 1750000250000 });
+	is $r->{'action'}, 'revive', 'a stale tun address that refuses a connection asks for a restart';
+	like($r->{'reason'}, qr/does not accept a connection/, 'and the reason names the stale tunnel');
+	is scalar @sent, 1, 'with one broadcast';
+}
+{
+	# An address that leaked onto the Wi-Fi NIC is not a tunnel either.
+	local $ENV{'HOME'} = $home;
+	reset_memo();
+	local *subs::network_interface_reporter = sub { return { wlan0 => { ip => '100.64.0.8' } } };
+	my %cache;
+	local *subs::cache_get = sub {
+		my ($k) = @_;
+		return $cache{($k->{'context'} || '') . '|' . ($k->{'subcontext'} || '')};
+	};
+	local *subs::cache_set = sub {
+		my ($k, $v) = @_;
+		$cache{($k->{'context'} || '') . '|' . ($k->{'subcontext'} || '')} = $v;
+		return 1;
+	};
+	my @sent;
+	my $r = subs::tailnet_watch({ notify => sub { push @sent, $_[0]; return 1 }, now => 1750000270000 });
+	is $r->{'action'}, 'revive', 'a tailnet address on a non-tun NIC asks for a restart';
+	like($r->{'reason'}, qr/not on a tun/, 'and the reason names the interface');
+	is scalar @sent, 1, 'with one broadcast';
 }
 write_file($status, '{"state":"needs_key","online":false,"has_key":false,"attempts":2,"at":1750000001000,"backend":"NeedsLogin"}');
 {
