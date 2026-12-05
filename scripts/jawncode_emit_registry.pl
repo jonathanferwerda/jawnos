@@ -34,6 +34,7 @@ use lib "$FindBin::Bin/../lib";
 my $ROOT = abs_path("$FindBin::Bin/..");
 my $FIXTURE = "$ROOT/t/fixtures/jawncode-app-actions.json";
 my $MODULE = "$ROOT/perl/gb/app_actions_generated.pl";
+my $SOURCE = "$ROOT/perl/gb/app_actions.jawncode";
 my $TOOLS_SOURCE = "$ROOT/perl/gb/guide_tools.jawncode";
 my $TOOLS_MODULE = "$ROOT/perl/gb/guide_tools_generated.pl";
 my $POLICY_SOURCE = "$ROOT/perl/gb/capability_policy.jawncode";
@@ -43,6 +44,7 @@ my %opt;
 GetOptions(
 	\%opt,
 	'out=s', 'check', 'fixture=s', 'module-out:s', 'module-check', 'module=s',
+	'source-out:s', 'source-check', 'source=s',
 	'tools-out:s', 'tools-check', 'tools=s',
 	'tools-module-out:s', 'tools-module-check', 'tools-module=s',
 	'policy-out:s', 'policy-check', 'policy=s',
@@ -55,6 +57,8 @@ usage(2) if $opt{check} && defined $opt{out};
 usage(2) if $opt{fixture} && !$opt{check};
 usage(2) if $opt{module} && !$opt{'module-check'};
 usage(2) if defined $opt{'module-out'} && $opt{'module-check'};
+usage(2) if $opt{'source-check'} && defined $opt{'source-out'};
+usage(2) if $opt{source} && !$opt{'source-check'};
 usage(2) if $opt{'tools-check'} && defined $opt{'tools-out'};
 usage(2) if $opt{tools} && !$opt{'tools-check'};
 usage(2) if $opt{'tools-module'} && !$opt{'tools-module-check'};
@@ -144,18 +148,34 @@ if (!@records) {
 	exit 1;
 }
 
-# Prove the emitted forms compile before they are pinned, matching the golden
-# compile's read/write callback.
+# The checked-in source is the authority for the data module when it exists;
+# a checkout without it falls back to the source just emitted from the fallback
+# rows. When --source-out is writing, the newly emitted source is compiled (the
+# checked-in file is about to change). The compile proves the checked-in source
+# still produces a capability per row.
+my $checked_in_source;
+if (-f $SOURCE) {
+	$checked_in_source = _slurp($SOURCE);
+}
+my $compile_source = (defined $checked_in_source
+	&& !(defined $opt{'source-out'} && !$opt{'source-check'}))
+	? $checked_in_source
+	: $source_all;
 my $action_kind = sub {
 	my ($app, $do) = @_;
 	return $kind_by{ $app . '/' . $do } // 'write';
 };
-my $compiled = subs::capability_lang_compile($source_all, action_kind => $action_kind);
+my $compiled = subs::capability_lang_compile($compile_source, action_kind => $action_kind);
 if (!$compiled->{ok}) {
-	print STDERR "jawncode_emit_registry: emitted source does not compile:\n";
+	print STDERR "jawncode_emit_registry: the app-action source does not compile:\n";
 	print STDERR "  - $_\n" for @{ $compiled->{errors} || [] };
 	exit 1;
 }
+# The data rows come from the compiled source, in the fallback's own order so
+# the runtime array keeps its count and position.
+my $module_document = _module_document(
+	_compiled_app_action_rows($compiled, \@source_rows),
+);
 
 # ---- guide tools -----------------------------------------------------------
 # One define-capability form per @gb::guide_tools row, in declaration order,
@@ -274,16 +294,12 @@ if ($opt{check}) {
 
 if ($opt{'module-check'}) {
 	my $module = (defined $opt{module} && length $opt{module}) ? $opt{module} : $MODULE;
-	my $module_document = _module_document(\@source_rows);
 	if (!-f $module) {
 		print STDERR "jawncode_emit_registry: module not found: $module\n";
 		push @failures, 1;
 	}
 	else {
-		open(my $fh, '<:raw', $module)
-			or die "jawncode_emit_registry: cannot read $module: $!\n";
-		my $bytes = do { local $/; <$fh> };
-		close $fh;
+		my $bytes = _slurp($module);
 		if ($bytes ne $module_document) {
 			print STDERR "jawncode_emit_registry: drift from $module\n";
 			print STDERR _first_difference($module_document, $bytes);
@@ -294,13 +310,20 @@ if ($opt{'module-check'}) {
 
 if (defined $opt{'module-out'} && !$opt{'module-check'}) {
 	my $module = length $opt{'module-out'} ? $opt{'module-out'} : $MODULE;
-	my $module_document = _module_document(\@source_rows);
-	open(my $fh, '>:raw', $module)
-		or die "jawncode_emit_registry: cannot write $module: $!\n";
-	print {$fh} $module_document
-		or die "jawncode_emit_registry: cannot write $module: $!\n";
-	close $fh
-		or die "jawncode_emit_registry: cannot close $module: $!\n";
+	_write_file($module, $module_document, 'app-action module');
+}
+
+# ---- app-action source -----------------------------------------------------
+# The checked-in jawncode the data module is compiled from. --source-out writes
+# it from the fallback rows; --source-check verifies it is current.
+my $source_document = _app_action_source_document($source_all);
+if ($opt{'source-check'}) {
+	my $path = (defined $opt{source} && length $opt{source}) ? $opt{source} : $SOURCE;
+	push @failures, 1 if _compare_file($path, $source_document, 'app-action source');
+}
+if (defined $opt{'source-out'} && !$opt{'source-check'}) {
+	my $path = length $opt{'source-out'} ? $opt{'source-out'} : $SOURCE;
+	_write_file($path, $source_document, 'app-action source');
 }
 
 # ---- guide-tool source and data module -------------------------------------
@@ -357,6 +380,7 @@ if (defined $opt{out} && length $opt{out}) {
 		or die "jawncode_emit_registry: cannot close $opt{out}: $!\n";
 }
 elsif (!$opt{check} && !$opt{'module-check'} && !defined $opt{'module-out'}
+	&& !$opt{'source-check'} && !defined $opt{'source-out'}
 	&& !$opt{'tools-check'} && !defined $opt{'tools-out'}
 	&& !$opt{'tools-module-check'} && !defined $opt{'tools-module-out'}
 	&& !$opt{'policy-check'} && !defined $opt{'policy-out'}
@@ -398,8 +422,49 @@ sub _perl_hash {
 	return $out;
 }
 
+# The data rows derived from the compiled source, kept in the fallback's own
+# order (t/631 compares position by position). The compiled capability supplies
+# every field. The hand-written row supplies only the presence of an explicitly
+# empty `required` map, which the language does not distinguish: a row with no
+# required slot and a row with `required => {}` carry the same contract.
+sub _compiled_app_action_rows {
+	my ($compiled, $fallback_rows) = @_;
+	my %by_key;
+	foreach my $cap (@{ $compiled->{capabilities} || [] }) {
+		next unless ref $cap eq 'HASH';
+		my ($body) = grep { ref $_ eq 'HASH' && ($_->{prim} // '') eq 'app' }
+			@{ $cap->{body} || [] };
+		next unless $body;
+		$by_key{ ($body->{app} // '') . '/' . ($body->{do} // '') } = $cap;
+	}
+	my @rows;
+	foreach my $fb (@$fallback_rows) {
+		next unless ref $fb eq 'HASH';
+		my $key = ($fb->{app} // '') . '/' . ($fb->{do} // '');
+		my $cap = $by_key{$key};
+		die "jawncode_emit_registry: the source has no capability for $key\n"
+			unless $cap;
+		my %row = (
+			app    => $fb->{app} // '',
+			do     => $fb->{do} // '',
+			kind   => (($cap->{effect} // 'read') eq 'write') ? 'write' : 'read',
+			method => $cap->{method} // '',
+			route  => $cap->{route} // '',
+			desc   => $cap->{desc} // '',
+			params => { %{ $cap->{params} || {} } },
+			speaks => length($cap->{speech} // '') ? 1 : 0,
+		);
+		$row{required} = { %{ $cap->{required} || {} } } if exists $fb->{required};
+		$row{confirm} = $cap->{confirm} // '' if length($cap->{confirm} // '');
+		push @rows, \%row;
+	}
+	return \@rows;
+}
+
 # One data row: the fields the runtime reads, plus a `speaks` marker for the
-# coderef. Speech itself never crosses into data.
+# coderef. Speech itself never crosses into data. A row that already carries
+# `speaks` (from the compiled source) keeps it; otherwise the marker is the
+# presence of a coderef in the hand-written row.
 sub _module_row {
 	my ($row) = @_;
 	my $out = "\t{\n";
@@ -413,7 +478,9 @@ sub _module_row {
 	if (exists $row->{'confirm'}) {
 		$out .= "\t\tconfirm => " . _perl_quote($row->{'confirm'}) . ",\n";
 	}
-	my $speaks = (ref $row->{'speech'} eq 'CODE') ? 1 : 0;
+	my $speaks = exists $row->{'speaks'}
+		? ($row->{'speaks'} ? 1 : 0)
+		: (ref $row->{'speech'} eq 'CODE' ? 1 : 0);
 	$out .= "\t\tspeaks => $speaks,\n";
 	$out .= "\t},\n";
 	return $out;
@@ -430,11 +497,11 @@ use warnings;
 no warnings 'once';
 
 # GENERATED FILE - do not edit by hand. Written by
-# scripts/jawncode_emit_registry.pl from @gb::app_actions_fallback. Data only:
-# the speech coderefs stay in perl/gb/03 and 09..13 and are merged by
+# scripts/jawncode_emit_registry.pl by compiling perl/gb/app_actions.jawncode
+# (the source emitted from @gb::app_actions_fallback). Data only: the speech
+# coderefs stay in perl/gb/03 and 09..13 and are merged by
 # perl/gb/14_app_actions_registry.pl. Regenerate and verify with:
-#   perl scripts/jawncode_emit_registry.pl --module-out perl/gb/app_actions_generated.pl
-#   perl scripts/jawncode_emit_registry.pl --module-check
+#   perl scripts/jawncode_emit_registry.pl --source-out --source-check --module-out --module-check
 our @app_actions_generated = (
 HEAD
 	$out .= _module_row($_) for @{$rows};
@@ -558,6 +625,22 @@ HEAD
 	return $out;
 }
 
+sub _app_action_source_document {
+	my ($source) = @_;
+	my $header = <<'HEAD';
+; App actions as jawncode: one define-capability form per @gb::app_actions
+; row, carrying the real contract row, the real voice group and each
+; parameter's prose (the string after the slot type) and each required field's
+; prose (the string after `required`). The speech coderef stays in code; the
+; form carries only its marker.
+; GENERATED FILE - do not edit by hand. Written by scripts/jawncode_emit_registry.pl
+; from @gb::app_actions_fallback; checked by --source-check and compiled to
+; perl/gb/app_actions_generated.pl.
+
+HEAD
+	return $header . $source;
+}
+
 sub _tools_source_document {
 	my ($source) = @_;
 	my $header = <<'HEAD';
@@ -584,16 +667,22 @@ HEAD
 	return $header . $source;
 }
 
+sub _slurp {
+	my ($path) = @_;
+	open(my $fh, '<:raw', $path)
+		or die "jawncode_emit_registry: cannot read $path: $!\n";
+	my $bytes = do { local $/; <$fh> };
+	close $fh;
+	return defined $bytes ? $bytes : '';
+}
+
 sub _compare_file {
 	my ($path, $want, $label) = @_;
 	if (!-f $path) {
 		print STDERR "jawncode_emit_registry: $label not found: $path\n";
 		return 1;
 	}
-	open(my $fh, '<:raw', $path)
-		or die "jawncode_emit_registry: cannot read $path: $!\n";
-	my $bytes = do { local $/; <$fh> };
-	close $fh;
+	my $bytes = _slurp($path);
 	return 0 if $bytes eq $want;
 	print STDERR "jawncode_emit_registry: drift from $path\n";
 	print STDERR _first_difference($want, $bytes);
@@ -633,6 +722,7 @@ sub usage {
 	my $msg = <<'USAGE';
 usage: jawncode_emit_registry.pl [--out PATH | --check [--fixture PATH]]
                                 [--module-out [PATH] | --module-check [--module PATH]]
+                                [--source-out [PATH] | --source-check [--source PATH]]
                                 [--tools-out [PATH] | --tools-check [--tools PATH]]
                                 [--tools-module-out [PATH] | --tools-module-check [--tools-module PATH]]
                                 [--policy-out [PATH] | --policy-check [--policy PATH]]
@@ -643,6 +733,9 @@ usage: jawncode_emit_registry.pl [--out PATH | --check [--fixture PATH]]
   --module-out          write the app-action data module (default perl/gb/app_actions_generated.pl)
   --module-check        compare the app-action module to the checked-in one
   --module PATH         compare against PATH instead of perl/gb/app_actions_generated.pl
+  --source-out          write the app-action jawncode source (default perl/gb/app_actions.jawncode)
+  --source-check        compare the app-action source to the checked-in one
+  --source PATH         compare against PATH instead of perl/gb/app_actions.jawncode
   --tools-out           write the guide-tool jawncode source (default perl/gb/guide_tools.jawncode)
   --tools-check         compare the guide-tool source to the checked-in one
   --tools PATH          compare against PATH instead of perl/gb/guide_tools.jawncode

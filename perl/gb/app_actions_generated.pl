@@ -4,11 +4,11 @@ use warnings;
 no warnings 'once';
 
 # GENERATED FILE - do not edit by hand. Written by
-# scripts/jawncode_emit_registry.pl from @gb::app_actions_fallback. Data only:
-# the speech coderefs stay in perl/gb/03 and 09..13 and are merged by
+# scripts/jawncode_emit_registry.pl by compiling perl/gb/app_actions.jawncode
+# (the source emitted from @gb::app_actions_fallback). Data only: the speech
+# coderefs stay in perl/gb/03 and 09..13 and are merged by
 # perl/gb/14_app_actions_registry.pl. Regenerate and verify with:
-#   perl scripts/jawncode_emit_registry.pl --module-out perl/gb/app_actions_generated.pl
-#   perl scripts/jawncode_emit_registry.pl --module-check
+#   perl scripts/jawncode_emit_registry.pl --source-out --source-check --module-out --module-check
 our @app_actions_generated = (
 	{
 		app => 'clock',

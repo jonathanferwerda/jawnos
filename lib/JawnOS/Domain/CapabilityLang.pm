@@ -554,7 +554,12 @@ sub _cap_lang_collect_macros {
 
 # ---- capability compilation ----------------------------------------------
 
-# Slots are declared as (name type [required] [(values a b c)]).
+# Slots are declared as
+#   (name type ["description"] [required ["required text"]] [(values a b c)])
+# A plain string after the type is the parameter's prose description; a plain
+# string right after the `required` marker is the prose for that required field.
+# Both are optional and are carried to the capability record as `params` and
+# `required` (slot symbol -> prose).
 sub _cap_lang_slots {
 	my ($nodes, $errors) = @_;
 	my %slots;
@@ -567,13 +572,26 @@ sub _cap_lang_slots {
 			? $rest[0]{v}
 			: 'string';
 		my $slot = { type => $type, required => 0 };
-		foreach my $r (@rest[ 1 .. $#rest ]) {
+		my @tail = @rest[ 1 .. $#rest ];
+		for (my $i = 0; $i < @tail; $i++) {
+			my $r = $tail[$i];
 			my $h = &_cap_lang_head($r);
 			$h = ($r->{v} // '')
 				if !length($h) && ref $r eq 'HASH' && ($r->{k} // '') eq 'sym';
-			if ($h eq 'required') { $slot->{required} = 1; }
+			if ($h eq 'required') {
+				$slot->{required} = 1;
+				# The string right after `required` is its prose, but only when
+				# it is a plain string (not the next clause).
+				if ($i + 1 <= $#tail && &_cap_lang_is_str($tail[$i + 1])) {
+					$slot->{required_desc} = $tail[$i + 1]{v};
+					$i++;
+				}
+			}
 			elsif ($h eq 'values' && &_cap_lang_is_list($r)) {
 				$slot->{values} = [ map { &_cap_lang_value($_) } @{ $r->{v} }[ 1 .. $#{$r->{v}} ] ];
+			}
+			elsif (&_cap_lang_is_str($r) && !defined $slot->{desc}) {
+				$slot->{desc} = $r->{v};
 			}
 		}
 		$slots{$name} = $slot;
@@ -749,6 +767,8 @@ sub _cap_lang_compile_one {
 		speech      => '',
 		surfaces    => [qw(guide associate script)],
 		slots       => {},
+		params      => {},
+		required    => {},
 		body        => [],
 		fingerprint => 0,
 		source      => 'jawncode',
@@ -864,6 +884,19 @@ sub _cap_lang_compile_one {
 			push @errors, 'unknown_clause:' . $h;
 		}
 	}
+	# The slot's prose is the contract's `params`/`required` data. Only slots
+	# that carry it are recorded, so a guide tool's bare args leave both empty.
+	my (%param_prose, %required_prose);
+	foreach my $sname (keys %{ $ir{slots} }) {
+		my $slot = $ir{slots}{$sname};
+		$param_prose{$sname} = $slot->{desc}
+			if defined $slot->{desc} && length $slot->{desc};
+		$required_prose{$sname} = $slot->{required_desc}
+			if $slot->{required} && defined $slot->{required_desc}
+			&& length $slot->{required_desc};
+	}
+	$ir{params} = \%param_prose;
+	$ir{required} = \%required_prose;
 	# An atomic capability names a route or a function instead of a composed
 	# `does` body; that is how the hand-written policy rows compile.
 	push @errors, 'no_body'
@@ -1226,7 +1259,15 @@ sub capability_lang_emit_app_action {
 		$src .= "  (slots\n";
 		foreach my $p (@params) {
 			my $sym = &_cap_lang_sym($p);
-			$src .= '    (' . $sym . ' string' . ($required->{$p} ? ' required' : '') . ")\n";
+			my $desc = $params->{$p} // '';
+			$src .= '    (' . $sym . ' string';
+			$src .= ' "' . &_cap_lang_quote($desc) . '"' if length $desc;
+			if (exists $required->{$p}) {
+				$src .= ' required';
+				my $req = $required->{$p} // '';
+				$src .= ' "' . &_cap_lang_quote($req) . '"' if length $req;
+			}
+			$src .= ")\n";
 		}
 		$src .= "  )\n";
 	}
@@ -1368,6 +1409,22 @@ sub capability_lang_golden_compile {
 		push @mismatch, "$name: required [" . join(',', sort keys %got_required) . "] != ["
 			. join(',', sort keys %want_required) . ']'
 			if join(',', sort keys %want_required) ne join(',', sort keys %got_required);
+		# The parameter prose and the required-field prose are carried by the
+		# slot form now, so a changed description is a golden mismatch.
+		my $want_params = ref $r->{params} eq 'HASH' ? $r->{params} : {};
+		my $got_params = ref $cap->{params} eq 'HASH' ? $cap->{params} : {};
+		foreach my $k (sort keys %$want_params) {
+			my $sym = &_cap_lang_sym($k);
+			push @mismatch, "$name: param $sym prose"
+				if !defined $got_params->{$sym} || $got_params->{$sym} ne $want_params->{$k};
+		}
+		my $want_req_prose = ref $r->{required} eq 'HASH' ? $r->{required} : {};
+		my $got_req_prose = ref $cap->{required} eq 'HASH' ? $cap->{required} : {};
+		foreach my $k (sort keys %$want_req_prose) {
+			my $sym = &_cap_lang_sym($k);
+			push @mismatch, "$name: required $sym prose"
+				if !defined $got_req_prose->{$sym} || $got_req_prose->{$sym} ne $want_req_prose->{$k};
+		}
 		push @mismatch, "$name: write without confirm"
 			if $kind eq 'write' && !length($cap->{confirm} // '');
 		my $want_speech = ref $r->{speech} eq 'CODE' ? 1 : 0;

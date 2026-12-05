@@ -14,7 +14,10 @@ in the hand-written rows (`perl/gb/14_app_actions_registry.pl`, `t/631`). The
 46 guide tools and the five policy rows are flipped the same way: the boot
 registry reads `perl/gb/guide_tools_generated.pl` (`t/639`) and
 `help::capability_policy` reads `perl/gb/capability_policy_generated.pl`
-(`t/640`), with their emitted jawncode checked in beside them.
+(`t/640`), with their emitted jawncode checked in beside them. The app-action
+data is now compiled from the checked-in `perl/gb/app_actions.jawncode`
+(`t/642`); the hand-written `@gb::app_actions_fallback` rows are the
+equivalence reference and the home of the speech coderefs.
 
 ## Why a language
 
@@ -80,10 +83,16 @@ Clauses:
   provenance.
 - `speech` — marks that the live registry carries a speech coderef. The IR stores
   only the marker (`(speech builtin)`); the code itself never crosses into data.
+  In `perl/gb/app_actions.jawncode` the marker is generated for every row whose
+  coderef stays in `perl/gb/03` and `09..13`.
 - `surfaces` — `:voice`, `:guide`, `:associate`, `:peer`, `:script`. Default
   `:guide :associate :script`.
-- `slots` — typed parameters: `(name type required)` or `(name type (values a
-  b))`. Types are the vocabulary the resolvers already use (`app`, `person`,
+- `slots` — typed parameters:
+  `(name type ["description"] [required ["required text"]] [(values a b)])`.
+  A plain string after the type is the parameter's prose description; a plain
+  string right after `required` is the prose for that required field. Both are
+  carried to the record as the `params` and `required` maps (slot name →
+  prose). Types are the vocabulary the resolvers already use (`app`, `person`,
   `place`, `period`, `instant`, `duration`, `money`, `measure`, `string`,
   `number`).
 - `does` — one or more terms.
@@ -481,7 +490,8 @@ the Guide's additions live in the mesh without a second compiler.
 and compares:
 
 - 158 `@gb::app_actions` rows — name, effect vs `kind`, slot names vs `params`,
-  **required** slots vs `required`, write-confirm, `desc`, `route`, `method`,
+  **required** slots vs `required`, the parameter and required prose
+  (`params`/`required` maps), write-confirm, `desc`, `route`, `method`,
   `returns`, `answers`, `cost`, `scope`, `permission`, the real voice
   `group` (`subs::voice_action_group`), and **speech presence**. The row's
   `speech` is a Perl coderef, so only presence is carried (one `(speech builtin)`
@@ -504,11 +514,17 @@ through the reader (one form per entry).
 The same emission is pinned separately by
 `scripts/jawncode_emit_registry.pl`: it writes the canonical document
 (`app`, `do`, capability `name`, emitted `source`) and `--check` compares it to
-`t/fixtures/jawncode-app-actions.json`. The same run also writes the boot-
-loadable static data module (`--module-out perl/gb/app_actions_generated.pl`),
-and `--module-check` compares that module to the checked-in copy. Both are
-generated from the hand-written `@gb::app_actions_fallback` rows, never from the
-generated registry, so the pins describe the source a person edits.
+`t/fixtures/jawncode-app-actions.json`. The same run also writes the
+boot-loadable static data module (`--module-out perl/gb/app_actions_generated.pl`)
+and the checked-in jawncode source (`--source-out perl/gb/app_actions.jawncode`);
+`--module-check` and `--source-check` compare those to the checked-in copies. The
+source is emitted from the hand-written `@gb::app_actions_fallback` rows, and the
+module is built by **compiling that source** (not by reading the fallback
+directly), so the checked-in source really does reproduce the data module. A
+checkout whose source is absent compiles the just-emitted forms instead, so the
+emitter still runs. `t/642-jawncode-app-source.t` pins the source-to-data chain:
+the source compiles to one capability per fallback row, the prose and group
+match, and the generated data module matches the fallback field for field.
 
 The same run emits the guide tools and the policy rows, each as a jawncode
 source plus a data module, all generated from the hand-written rows:
@@ -533,12 +549,14 @@ number.
 reads `perl/gb/app_actions_generated.pl` (data only: `app`, `do`, `kind`,
 `method`, `route`, `params`, `required`, `confirm`, `desc`, and a `speaks`
 marker), merges the speech coderefs from `%gb::app_action_speech` by `app/do`,
-and assigns `@gb::app_actions`. Speech is code, so it is never serialized; the
-coderefs stay in `perl/gb/03` and `09..13`. The hand-written rows are the
-fallback when the generated file is absent, so a checkout that has not run the
-emitter still boots. `t/631-jawncode-registry-flip.t` compares the built registry
-to the fallback row by row, pins 158 rows, and refuses a stale or mutated
-module; a stale fixture or module fails `--check`/`--module-check`.
+and assigns `@gb::app_actions`. That module is the compiled
+`perl/gb/app_actions.jawncode`; the hand-written rows are the equivalence
+reference and the fallback when the generated file is absent. Speech is code, so
+it is never serialized; the coderefs stay in `perl/gb/03` and `09..13`, so a
+checkout that has not run the emitter still boots.
+`t/631-jawncode-registry-flip.t` compares the built registry to the fallback row
+by row, pins 158 rows, and refuses a stale or mutated module; a stale fixture or
+module fails `--check`/`--module-check`.
 
 The guide tools and the policy use the same shape. `perl/gb/03` reads
 `perl/gb/guide_tools_generated.pl` and assigns `@gb::guide_tools`, keeping
@@ -550,12 +568,12 @@ reads `perl/gb/capability_policy_generated.pl` and keeps
 and every field, pin the counts (46 tools, five policy rows), and refuse a
 stale or mutated source or module.
 
-The remaining source step is `perl/gb/app_actions.jawncode`: the emitter pins
-the emitted forms to a JSON fixture but still reads
-`@gb::app_actions_fallback` as its input. A checked-in jawncode file cannot yet
-reproduce the data module on its own because the form carries slot names and
-`required`/`confirm` presence, not the `params` prose or the speech coderef;
-those stay in the fallback until the emitter can read them from the source.
+The app-action source step has landed: `perl/gb/app_actions.jawncode` carries all
+158 forms with the real contract row, the real voice group, the parameter prose
+and the required-field prose, and the data module is compiled from it.
+`--source-out` writes the source from the fallback rows and `--source-check`
+verifies it; the hand-written rows remain the equivalence reference and the home
+of the speech coderefs. `t/642` pins the source-to-data chain.
 
 The exercise found two real compiler bugs: `read` has effect rank `0`, and the
 declared-effect check used a truthiness test, so every explicit `:read` was
@@ -563,11 +581,12 @@ rejected; and the bare `required` slot marker was only read as a list head, so
 every required slot was silently optional. Both are fixed, with regressions in
 `t/627`.
 
-The whole registry now round-trips. A few fields cannot be carried whole, and
-the compare is explicit about it: `speech` is code, so the IR pins that a row
+The whole registry now round-trips. A few fields still cannot be carried whole,
+and the compare is explicit about it: `speech` is code, so the IR pins that a row
 speaks, not what it says; and a policy row's boolean `confirm` is not a sentence,
-while its parameter descriptions are prose, so the IR keeps confirm presence and
-the slot names only. Those are the exact remainder, not an unexamined gap.
+while its parameter descriptions are prose the atomic policy form does not carry,
+so that compare keeps confirm presence and the slot names only. Those are the
+exact remainder, not an unexamined gap.
 
 ## How it plugs into `agent_tools`
 
