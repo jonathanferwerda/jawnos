@@ -119,6 +119,32 @@ is($tool->{capabilities}[0]{effect}, 'read', 'the tool-kind callback sets the ef
 ok($tool->{ok}, 'a tool term compiles');
 is($tool->{capabilities}[0]{effect}, 'read', 'the tool-kind callback sets the effect');
 
+# ---- atomic route/function capabilities and the speech marker ---------------
+my $atomic = subs::capability_lang_compile(
+	'(define-capability (remote-send) (words "send it") (source "remote_control")'
+	. ' (function "remote_command_send") (route "/manager/remote_command/send")'
+	. ' (method "post") (effect :write) (scope :peer) (cost :fast) (confirm "1")'
+	. ' (slots (machine string)) (speech builtin))');
+ok($atomic->{ok}, 'an atomic route/function capability compiles without a body')
+	or diag explain $atomic->{errors};
+my $atom = $atomic->{capabilities}[0];
+is($atom->{source}, 'remote_control', 'the source clause overrides the provenance');
+is($atom->{function}, 'remote_command_send', 'the function is carried');
+is($atom->{route}, '/manager/remote_command/send', 'the route is carried');
+is($atom->{effect}, 'write', 'the declared effect survives an empty body');
+is($atom->{speech}, 'builtin', 'the speech marker is carried');
+is($atom->{confirm}, '1', 'a boolean confirm is carried as presence');
+
+my $bodyless = subs::capability_lang_compile(
+	'(define-capability (nothing) (words "nothing") (surfaces :guide))');
+ok(!$bodyless->{ok}, 'a capability with no body, route or function is refused');
+ok(grep { /^no_body$/ } @{ $bodyless->{errors} }, 'the refusal names the missing body');
+
+my $batch = subs::capability_lang_compile(
+	'(define-capability (measure-fn) (words "measure") (function "web_measure_extract") (effect :read) (cost :batch))');
+ok($batch->{ok}, 'the batch cost is accepted') or diag explain $batch->{errors};
+is($batch->{capabilities}[0]{cost}, 'batch', 'the batch cost is carried');
+
 # ---- stacked programs ------------------------------------------------------
 my $program_src = <<'LANG';
 (define-capability (house-light)

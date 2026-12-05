@@ -1,11 +1,11 @@
 # Jawncode — the capability language
 
 **Status:** the compiler, the IR, the **golden compile** and **programs** have
-landed. All 158 `@gb::app_actions` rows and all 45 `@gb::guide_tools` entries are
-emitted as jawncode, compiled, and compared with the live contract
-(`t/628-jawncode-golden.t`). The Guide and the voice now emit a `program`, and
-the executor runs its steps in order (`t/629`). Not yet wired to replace the
-registries; that is the staged step at the end.
+landed. All 158 `@gb::app_actions` rows, all 46 `@gb::guide_tools` entries and
+the five hand-written policy rows are emitted as jawncode, compiled, and
+compared with the live contract (`t/628-jawncode-golden.t`). The Guide and the
+voice now emit a `program`, and the executor runs its steps in order (`t/629`).
+Not yet wired to replace the registries; that is the staged step at the end.
 
 ## Why a language
 
@@ -29,9 +29,9 @@ for something the surface does not have yet.
 
 | Layer | What it is | Where it lives |
 |---|---|---|
-| Description | one record per capability: slots, effect, group, cost, confirm, permissions, surfaces, body | a `.jawncode` file or a synced setting, compiled by `CapabilityLang.pm` |
+| Description | one record per capability: slots, effect, group, cost, confirm, permissions, surfaces, and either a body or an atomic route/function | a `.jawncode` file or a synced setting, compiled by `CapabilityLang.pm` |
 | Projection | for a surface × device controls × fingerprint state, which capabilities are offered and how they render | `capability_lang_offer` (today); `help.pl`/`Ai.pm` gates (to consume it) |
-| Invocation | one concrete closed-primitive term an executor runs | the compiled `body`; dispatch stays in `guide_verb_execute` / `app_action_execute` |
+| Invocation | one concrete closed-primitive term an executor runs, or one route/function an atomic capability names | the compiled `body` or its `route`/`function`; dispatch stays in `guide_verb_execute` / `app_action_execute` |
 
 ## Source form
 
@@ -62,10 +62,15 @@ Clauses:
 - `group` — `:records`, `:apps`, `:media`, `:comms`, `:house`, `:system`,
   `:generate`, `:remote`. The same grouping `voice_action_group` uses.
 - `confirm` — the sentence a write is proposed with.
-- `desc`, `route`, `method`, `returns`, `answers`, `cost`, `scope`, `permission`
-  — the contract fields the Guide's prompt carries. `answers` is a list of
-  example questions; `cost` is `:fast` or `:model`; `scope` is `:local` or
-  `:peer`; `permission` is `:trusted` for a peer rung.
+- `desc`, `route`, `method`, `function`, `returns`, `answers`, `cost`, `scope`,
+  `permission` — the contract fields the Guide's prompt carries. `answers` is a
+  list of example questions; `cost` is `:fast`, `:model` or `:batch`; `scope` is
+  `:local` or `:peer`; `permission` is `:trusted` for a peer rung.
+- `source` — the contract's own source (`page`, `remote_control`, `web_measure`)
+  for an atomic policy capability. Without it the record keeps its `jawncode`
+  provenance.
+- `speech` — marks that the live registry carries a speech coderef. The IR stores
+  only the marker (`(speech builtin)`); the code itself never crosses into data.
 - `surfaces` — `:voice`, `:guide`, `:associate`, `:peer`, `:script`. Default
   `:guide :associate :script`.
 - `slots` — typed parameters: `(name type required)` or `(name type (values a
@@ -73,6 +78,10 @@ Clauses:
   `place`, `period`, `instant`, `duration`, `money`, `measure`, `string`,
   `number`).
 - `does` — one or more terms.
+
+A capability may also be **atomic**: a `(route ...)` or `(function ...)` with no
+`does` body. `no_body` fires only when neither a route nor a function is present.
+The hand-written policy rows compile this way (see the golden compile).
 
 A **slot reference** is a symbol that begins with `$`: `(app "power" "plan"
 (plan $plan))` compiles the parameter to `{ slot => "plan" }`. The validator
@@ -83,12 +92,12 @@ refuses a reference to a slot the declaration does not name.
 A `program` is an ordered plan over declared capabilities, each step carrying
 its own context. It is the form a stacked utterance compiles to:
 
-> "Turn on the light outside, start the living room appointment, then start
-> star trek voyager. I'm going to have chips in 5 minutes, remind me."
+> "Turn on the stereo on le tableau, start the living room appointment, then
+> start star trek voyager. I'm going to have chips in 5 minutes, remind me."
 
 ```lisp
 (program evening
-  (call "house-light"        (where "outside"))
+  (call "remote"             (machine "the table") (text "turn on the stereo"))
   (call "start-appointment"  (name "living room"))
   (call "play-music-now"     (query "star trek voyager"))
   (call "remind-me"          (text "chips") (when "5 minutes")))
@@ -106,6 +115,15 @@ its own context. It is the form a stacked utterance compiles to:
   held once as a whole (one pending row) and its confirmation runs the list; a
   read-only program runs at once. A step that fails stops the rest and is named;
   a program cannot contain another program.
+
+The first step is the real `remote` guide tool (`perl/gb/03_engines_and_tools.pl`,
+`{ name => 'remote', args => { machine => 'the table', text => '...' } }`, whose
+example is `{"action":"remote","machine":"the table","text":"play ..."}`).
+There is no "turn on the light outside" capability: a light outside is not in
+the house registry, and the stereo on "le tableau" is reached by telling that
+machine's own guide. The `remote_control` policy row names the route the tool
+dispatches (`/manager/remote_command/send`); the golden policy compare below
+pins it.
 
 At the model boundary a program is one action object:
 
@@ -189,10 +207,14 @@ the Guide's additions live in the mesh without a second compiler.
 - `capability_lang_source(%opts)`, `capability_lang_run(%opts)` → source
   resolution and compile.
 - `capability_lang_emit_app_action($row, %opts)`,
-  `capability_lang_emit_guide_tool($tool, %opts)` → one registry entry as
+  `capability_lang_emit_guide_tool($tool, %opts)`,
+  `capability_lang_emit_policy($row, %opts)` → one registry or policy entry as
   source; `%opts` carries the real `group` and the contract row.
 - `capability_lang_golden_compile($app_rows, $guide_tools, %opts)` → emit,
-  compile and diff the whole registry.
+  compile and diff the app-action and guide-tool registry.
+- `capability_lang_golden_policy($policy_rows, %opts)` → the same for the five
+  hand-written policy rows (a sibling, so the policy `page` does not collide with
+  the `page` guide tool).
 - `scripts/capability_compile.pl` → the developer CLI (`--file`, `--data`,
   `--setting`, `--surface`, `--level`, `--revealed`, `--json`; exit 0 compiled,
   1 error).
@@ -204,13 +226,20 @@ and compares:
 
 - 158 `@gb::app_actions` rows — name, effect vs `kind`, slot names vs `params`,
   **required** slots vs `required`, write-confirm, `desc`, `route`, `method`,
-  `returns`, `answers`, `cost`, `scope`, `permission`, and the real voice
-  `group` (`subs::voice_action_group`).
-- 45 `@gb::guide_tools` entries — name, slot names vs `args`, `desc`, the voice
+  `returns`, `answers`, `cost`, `scope`, `permission`, the real voice
+  `group` (`subs::voice_action_group`), and **speech presence**. The row's
+  `speech` is a Perl coderef, so only presence is carried (one `(speech builtin)`
+  marker), never the code.
+- 46 `@gb::guide_tools` entries — name, slot names vs `args`, `desc`, the voice
   group (`subs::voice_verb_group`, skipped when it is the gate-only `always`),
   and effect vs the controller's read/write maps
   (`lib/JawnOS/Controller/manager_help.pm`). A tool in neither map is
   terminal/meta and its kind is not compared.
+- the five policy rows from `help::capability_policy()`, through
+  `capability_lang_golden_policy` — source, name, kind, `route`/`method` or
+  `function`, parameter names, `returns`, `answers`, `scope`, `cost`, confirm
+  presence, `permission`, and `desc`. Each is an atomic route/function
+  capability with no `does` body.
 
 It also spot-checks `power/plan`, `sound/set_target` and `market/add_item`
 against `help::capability_contract`, and checks the emitted source round-trips
@@ -222,10 +251,11 @@ rejected; and the bare `required` slot marker was only read as a list head, so
 every required slot was silently optional. Both are fixed, with regressions in
 `t/627`.
 
-What the comparison does **not** cover yet: the `speech` coderef (it is code,
-not data) and the five hand-written policy rows (`page`, `remote_control`,
-`web_measure_*`). Those are the next slice: either carry them in the IR or prove
-they are derivable from the app/do the term names.
+The whole registry now round-trips. A few fields cannot be carried whole, and
+the compare is explicit about it: `speech` is code, so the IR pins that a row
+speaks, not what it says; and a policy row's boolean `confirm` is not a sentence,
+while its parameter descriptions are prose, so the IR keeps confirm presence and
+the slot names only. Those are the exact remainder, not an unexamined gap.
 
 ## How it plugs into `agent_tools`
 
@@ -248,6 +278,7 @@ that decides `binding` vs `patch`:
 | Reader, macro expander, IR, effect inference, fingerprint mark, validator, hash, file/data/setting source, projection, CLI, tests | **landed** |
 | Golden compile of `@guide_tools` + `@gb::app_actions` against the contract | **landed** (`t/628`) |
 | Carry `desc`/`route`/`method`/`returns`/`answers`/`cost`/`scope`/`permission`/`group`/`required` | **landed** |
+| Carry speech presence and the five policy rows as atomic `route`/`function` capabilities | **landed** (`t/628`) |
 | Programs: one utterance, several ordered contexts | **landed** |
 | Voice/Guide emits a program; the executor runs the steps in order, holds writes once, stops at the first failure | **landed** (`t/629`) |
 | Generate one registry (`@gb::app_actions`) from jawncode, keeping `t/587`/`t/628` as the pin | next |
@@ -258,11 +289,14 @@ that decides `binding` vs `patch`:
 
 - `t/627-capability-language.t` — the reader, expansion (including a macro
   declared after use and an explicit `:read`), slot references (including a
-  required slot), the `tool` primitive, effect inference, the fingerprint mark,
-  validation, hashing, both sources, projection, the CLI, and a stacked
-  four-step program with its missing-argument and unknown-capability refusals.
-- `t/628-jawncode-golden.t` — the golden compile of all 203 registry entries,
-  including the carried contract fields and the real voice group.
+  required slot), the `tool` primitive, atomic route/function capabilities
+  (with the `source`/`function`/`speech` clauses and the `batch` cost), effect
+  inference, the fingerprint mark, validation, hashing, both sources,
+  projection, the CLI, and a stacked four-step program with its
+  missing-argument and unknown-capability refusals.
+- `t/628-jawncode-golden.t` — the golden compile of all 204 registry entries,
+  including the carried contract fields, speech presence and the real voice
+  group, plus the golden policy compile of the five hand-written rows.
 - `t/629-jawncode-program-execute.t` — a program is one request with ordered
   steps; each step keeps its own gate; a write program is held once as a whole;
   a resume runs it; a failed step stops the rest; a write step is refused at

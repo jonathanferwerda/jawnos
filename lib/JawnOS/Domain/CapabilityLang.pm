@@ -538,11 +538,13 @@ sub _cap_lang_compile_one {
 		desc        => '',
 		route       => '',
 		method      => '',
+		function    => '',
 		returns     => '',
 		answers     => [],
 		cost        => '',
 		scope       => '',
 		permission  => '',
+		speech      => '',
 		surfaces    => [qw(guide associate script)],
 		slots       => {},
 		body        => [],
@@ -575,6 +577,22 @@ sub _cap_lang_compile_one {
 		elsif ($h eq 'method') {
 			$ir{method} = lc(@a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '');
 		}
+		elsif ($h eq 'function') {
+			$ir{function} = @a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '';
+		}
+		elsif ($h eq 'source') {
+			# The contract's own source (page, remote_control, web_measure) for
+			# an atomic policy capability. Without the clause the record keeps its
+			# jawncode provenance.
+			$ir{source} = $a[0]{v} if @a && &_cap_lang_is_str($a[0]);
+		}
+		elsif ($h eq 'speech') {
+			# The live registry's speech is a coderef, so the IR carries only the
+			# marker that one exists; the golden compare checks presence, never
+			# the code.
+			my $s = @a ? &_cap_lang_value($a[0]) : undef;
+			$ir{speech} = defined $s && !ref $s ? "$s" : '';
+		}
 		elsif ($h eq 'returns') {
 			$ir{returns} = @a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '';
 		}
@@ -583,7 +601,7 @@ sub _cap_lang_compile_one {
 		}
 		elsif ($h eq 'cost') {
 			my $v = @a && ref $a[0] eq 'HASH' && ($a[0]{k} // '') eq 'kw' ? $a[0]{v} : '';
-			push @errors, 'bad_cost' unless $v =~ /^(?:fast|model)$/;
+			push @errors, 'bad_cost' unless $v =~ /^(?:fast|model|batch)$/;
 			$ir{cost} = $v;
 		}
 		elsif ($h eq 'scope') {
@@ -622,7 +640,10 @@ sub _cap_lang_compile_one {
 			push @errors, 'unknown_clause:' . $h;
 		}
 	}
-	push @errors, 'no_body' unless @{ $ir{body} };
+	# An atomic capability names a route or a function instead of a composed
+	# `does` body; that is how the hand-written policy rows compile.
+	push @errors, 'no_body'
+		unless @{ $ir{body} } || length($ir{route} // '') || length($ir{function} // '');
 	my $inferred = &_cap_lang_effect($ir{body}, $opts);
 	$ir{effect} = &_cap_lang_max_effect($ir{effect}, $inferred);
 	$ir{fingerprint} = &_cap_lang_fingerprint_required($ir{body}) ? 1 : 0;
@@ -764,7 +785,7 @@ sub capability_lang_validate {
 		push @errors, 'bad_answer' unless defined $a && !ref $a && length $a;
 	}
 	push @errors, 'bad_cost'
-		if length($ir->{cost} // '') && ($ir->{cost} // '') !~ /^(?:fast|model)$/;
+		if length($ir->{cost} // '') && ($ir->{cost} // '') !~ /^(?:fast|model|batch)$/;
 	push @errors, 'bad_scope'
 		if length($ir->{scope} // '') && ($ir->{scope} // '') !~ /^(?:local|peer)$/;
 	my $surfaces = ref $ir->{surfaces} eq 'ARRAY' ? $ir->{surfaces} : [];
@@ -777,7 +798,8 @@ sub capability_lang_validate {
 	my $group = $ir->{group} // 'records';
 	push @errors, 'bad_group' unless $CAP_GROUPS{$group};
 	my $body = ref $ir->{body} eq 'ARRAY' ? $ir->{body} : [];
-	push @errors, 'no_body' unless @$body;
+	push @errors, 'no_body'
+		unless @$body || length($ir->{route} // '') || length($ir->{function} // '');
 	foreach my $p (@$body) {
 		my $prim = ref $p eq 'HASH' ? ($p->{prim} // '') : '';
 		push @errors, 'bad_primitive:' . $prim unless $CAP_PRIM_EFFECT{$prim};
@@ -943,6 +965,8 @@ sub capability_lang_emit_app_action {
 	if ($kind eq 'write' && defined $row->{confirm} && length $row->{confirm}) {
 		$src .= '  (confirm "' . &_cap_lang_quote($row->{confirm}) . "\")\n";
 	}
+	# The registry's speech is a coderef; the declaration marks its presence only.
+	$src .= "  (speech builtin)\n" if ref $row->{speech} eq 'CODE';
 	if (@params) {
 		$src .= "  (slots\n";
 		foreach my $p (@params) {
@@ -987,6 +1011,51 @@ sub capability_lang_emit_guide_tool {
 		$src .= ' (' . $sym . ' $' . $sym . ')';
 	}
 	$src .= "))\n)\n";
+	return $src;
+}
+
+# One hand-written policy row (page, remote_control, web_measure_*) as an
+# atomic define-capability form. A policy row names a route or a function, not a
+# composed `does` body, so the compiler accepts it without one. The contract's
+# boolean `confirm` has no sentence here; the marker "1" carries its presence
+# only, and the golden compare checks presence.
+sub capability_lang_emit_policy {
+	my ($row, %opts) = @_;
+	return '' unless ref $row eq 'HASH';
+	my $name = &_cap_lang_sym($row->{name} // $row->{function} // '');
+	return '' unless length $name;
+	my $kind = (($row->{kind} // 'read') eq 'write') ? 'write' : 'read';
+	my $source = $row->{source} // '';
+	my $desc = $row->{desc} // $name;
+	my $group = $opts{group} // 'records';
+	my $src = "(define-capability ($name)\n";
+	$src .= '  (source "' . &_cap_lang_quote($source) . "\")\n" if length $source;
+	$src .= '  (words "' . &_cap_lang_quote($desc) . "\")\n";
+	$src .= '  (desc "' . &_cap_lang_quote($row->{desc}) . "\")\n";
+	$src .= '  (effect :' . $kind . ")\n";
+	$src .= '  (group :' . $group . ")\n" if $CAP_GROUPS{$group};
+	$src .= '  (route "' . &_cap_lang_quote($row->{route}) . "\")\n" if length($row->{route} // '');
+	$src .= '  (method "' . lc($row->{method} // '') . "\")\n" if length($row->{method} // '');
+	$src .= '  (function "' . &_cap_lang_quote($row->{function}) . "\")\n" if length($row->{function} // '');
+	$src .= "  (surfaces :guide :associate :script)\n";
+	$src .= '  (returns "' . &_cap_lang_quote($row->{returns}) . "\")\n" if length($row->{returns} // '');
+	if (ref $row->{answers} eq 'ARRAY' && @{ $row->{answers} }) {
+		$src .= '  (answers' . join('', map { ' "' . &_cap_lang_quote($_) . '"' } @{ $row->{answers} }) . ")\n";
+	}
+	$src .= '  (cost :' . $row->{cost} . ")\n" if length($row->{cost} // '');
+	$src .= '  (scope :' . $row->{scope} . ")\n" if length($row->{scope} // '');
+	$src .= '  (permission :' . lc($row->{permission}) . ")\n" if length($row->{permission} // '');
+	# The policy's boolean confirm is not a sentence; carry its presence.
+	$src .= "  (confirm \"1\")\n" if $row->{confirm};
+	my $params = ref $row->{params} eq 'HASH' ? $row->{params} : {};
+	if (keys %$params) {
+		$src .= "  (slots\n";
+		foreach my $p (sort keys %$params) {
+			$src .= '    (' . &_cap_lang_sym($p) . " string)\n";
+		}
+		$src .= "  )\n";
+	}
+	$src .= ")\n";
 	return $src;
 }
 
@@ -1046,6 +1115,10 @@ sub capability_lang_golden_compile {
 			if join(',', sort keys %want_required) ne join(',', sort keys %got_required);
 		push @mismatch, "$name: write without confirm"
 			if $kind eq 'write' && !length($cap->{confirm} // '');
+		my $want_speech = ref $r->{speech} eq 'CODE' ? 1 : 0;
+		my $got_speech = length($cap->{speech} // '') ? 1 : 0;
+		push @mismatch, "$name: speech presence $got_speech != $want_speech"
+			unless $got_speech == $want_speech;
 		push @mismatch, "$name: desc" if ($cap->{desc} // '') ne ($r->{desc} // '');
 		push @mismatch, "$name: route" if ($cap->{route} // '') ne ($r->{route} // '');
 		push @mismatch, "$name: method" if ($cap->{method} // '') ne lc($r->{method} // '');
@@ -1088,6 +1161,65 @@ sub capability_lang_golden_compile {
 			push @mismatch, "$name: effect $cap->{effect} != $kind"
 				if defined $kind && ($cap->{effect} // '') ne $kind;
 		}
+	}
+	return {
+		ok           => @mismatch ? 0 : 1,
+		source       => $source,
+		capabilities => $compiled->{capabilities} || [],
+		errors       => $compiled->{errors} || [],
+		mismatches   => \@mismatch,
+	};
+}
+
+# Emit, compile and diff every hand-written policy row. The comparison covers
+# the fields the contract carries as data: source, name, kind, route/method or
+# function, parameter names, returns, answers, scope, cost, confirm presence,
+# permission and desc. The policy's parameter descriptions are not carried by
+# the IR (a slot holds its name, not its prose), and its boolean confirm is
+# carried as presence only; the compare checks the names and the presence.
+sub capability_lang_golden_policy {
+	my ($policy_rows, %opts) = @_;
+	$policy_rows = [] unless ref $policy_rows eq 'ARRAY';
+	my $source = '';
+	foreach my $r (@$policy_rows) {
+		next unless ref $r eq 'HASH';
+		$source .= &capability_lang_emit_policy($r, %opts);
+	}
+	my $compiled = &capability_lang_compile($source);
+	my @mismatch = @{ $compiled->{errors} || [] };
+	my %ir = map { $_->{name} => $_ } @{ $compiled->{capabilities} || [] };
+	foreach my $r (@$policy_rows) {
+		next unless ref $r eq 'HASH';
+		my $name = &_cap_lang_sym($r->{name} // $r->{function} // '');
+		next unless length $name;
+		my $cap = $ir{$name};
+		if (!$cap) { push @mismatch, "$name: missing"; next; }
+		push @mismatch, "$name: source " . ($cap->{source} // '') . ' != ' . ($r->{source} // '')
+			if ($cap->{source} // '') ne ($r->{source} // '');
+		my $kind = (($r->{kind} // 'read') eq 'write') ? 'write' : 'read';
+		push @mismatch, "$name: kind " . ($cap->{effect} // '') . " != $kind"
+			if ($cap->{effect} // '') ne $kind;
+		push @mismatch, "$name: route" if ($cap->{route} // '') ne ($r->{route} // '');
+		push @mismatch, "$name: method" if ($cap->{method} // '') ne lc($r->{method} // '');
+		push @mismatch, "$name: function" if ($cap->{function} // '') ne ($r->{function} // '');
+		my @want = sort map { &_cap_lang_sym($_) }
+			keys %{ ref $r->{params} eq 'HASH' ? $r->{params} : {} };
+		my @got = sort keys %{ $cap->{slots} || {} };
+		push @mismatch, "$name: params [@got] != [@want]" unless "@got" eq "@want";
+		push @mismatch, "$name: returns" if ($cap->{returns} // '') ne ($r->{returns} // '');
+		my @want_answers = @{ ref $r->{answers} eq 'ARRAY' ? $r->{answers} : [] };
+		my @got_answers = @{ ref $cap->{answers} eq 'ARRAY' ? $cap->{answers} : [] };
+		push @mismatch, "$name: answers [@got_answers] != [@want_answers]"
+			if "@got_answers" ne "@want_answers";
+		push @mismatch, "$name: scope" if ($cap->{scope} // '') ne ($r->{scope} // '');
+		push @mismatch, "$name: cost" if ($cap->{cost} // '') ne ($r->{cost} // '');
+		my $got_confirm = length($cap->{confirm} // '') ? 1 : 0;
+		my $want_confirm = $r->{confirm} ? 1 : 0;
+		push @mismatch, "$name: confirm presence $got_confirm != $want_confirm"
+			unless $got_confirm == $want_confirm;
+		push @mismatch, "$name: permission"
+			if ($cap->{permission} // '') ne lc($r->{permission} // '');
+		push @mismatch, "$name: desc" if ($cap->{desc} // '') ne ($r->{desc} // '');
 	}
 	return {
 		ok           => @mismatch ? 0 : 1,

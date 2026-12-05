@@ -124,6 +124,43 @@ is($plan->{scope}, 'local', 'the scope is carried');
 is($plan->{group}, subs::voice_action_group({ app => 'power' }), 'the voice group is carried');
 is($ir{'handbook_plant'}{cost}, 'model', 'a model-cost action is marked');
 
+# Every app-action row carries a speech coderef; the IR carries only its
+# presence, never the code. Guide tools have none.
+is(
+	scalar(grep { length($_->{speech} // '') } values %ir),
+	scalar(@apps),
+	'every app-action row marks its speech',
+);
+
+# The five hand-written policy rows are atomic route/function capabilities, not
+# composed bodies. The golden compare checks their contract fields.
+my @policy = help::capability_policy();
+ok(scalar @policy >= 5, 'the policy rows are loaded (' . scalar(@policy) . ')');
+my $pgolden = subs::capability_lang_golden_policy(\@policy);
+ok($pgolden->{ok}, 'every policy row compiles through jawncode')
+	or diag explain $pgolden->{mismatches};
+is(
+	scalar @{ $pgolden->{capabilities} || [] },
+	scalar(@policy),
+	'one compiled capability per policy row',
+);
+my %pir = map { $_->{name} => $_ } @{ $pgolden->{capabilities} || [] };
+my $remote_policy = $pir{'remote_control'};
+ok($remote_policy, 'the remote-control policy compiled');
+is($remote_policy->{source}, 'remote_control', 'the policy keeps its source');
+is($remote_policy->{function}, 'remote_command_send', 'the function is carried');
+is($remote_policy->{route}, '/manager/remote_command/send', 'the route is carried');
+is($remote_policy->{permission}, 'trusted', 'the Trusted rung is carried');
+is($remote_policy->{scope}, 'peer', 'the peer scope is carried');
+my $page_policy = $pir{'page'};
+ok($page_policy, 'the page policy compiled');
+is($page_policy->{function}, 'page', 'the page function is carried');
+is($page_policy->{confirm}, '1', 'the page confirm is carried as presence');
+my $extract_policy = $pir{'web_measure_extract'};
+ok($extract_policy, 'the web-measure extract policy compiled');
+is($extract_policy->{cost}, 'batch', 'the batch cost is carried');
+is($extract_policy->{effect}, 'read', 'the extract is a read');
+
 # The emitted source round-trips through the reader: the compiler saw exactly
 # one form per registry entry, not a concatenation accident.
 my $read_back = subs::capability_lang_read($golden->{source});
