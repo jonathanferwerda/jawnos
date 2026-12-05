@@ -250,6 +250,66 @@ push @gb::app_actions, (
 			return 'The music can play through ' . join(', ', @on) . '.';
 		},
 	},
+	{
+		app => 'music', do => 'effects', kind => 'read',
+		method => 'get', route => '/manager/music/remote_effects',
+		params => {},
+		desc => 'read the Music audio-effects rack: the effect catalogue and the effects already in the rack',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $rack = (ref $d->{'rack'} eq 'ARRAY') ? $d->{'rack'} : [];
+			my $palette = (ref $d->{'palette'} eq 'ARRAY') ? $d->{'palette'} : [];
+			my $effects = (ref $d->{'effects'} eq 'HASH') ? $d->{'effects'} : {};
+			unless (@{$rack}) {
+				return 'The audio-effects rack is empty.'
+					. (@{$palette} ? ' I can add ' . join(', ', @{$palette}) . '.' : '');
+			}
+			my @named;
+			foreach my $insert ( @{$rack} ) {
+				next unless ref $insert eq 'HASH';
+				my $name = $insert->{'name'} // 'an effect';
+				my $label = (ref $effects->{$name} eq 'HASH' && length($effects->{$name}{'label'} // ''))
+					? $effects->{$name}{'label'} : $name;
+				push @named, $label . ($insert->{'bypass'} ? ' (bypassed)' : '');
+			}
+			return 'The audio rack has ' . join(', ', @named) . '.';
+		},
+	},
+	{
+		app => 'music', do => 'effect', kind => 'write',
+		method => 'post', route => '/manager/music/remote_effect',
+		params => {
+			mode => 'add, set, bypass or remove',
+			name => 'the effect, by its label or wire name (or use index)',
+			index => 'the effect\'s 1-based position in the rack, instead of name',
+			control => 'for set: the control\'s label or wire name',
+			value => 'for set: 0 to 100 for a slider, or the dropdown option\'s index',
+			bypass => 'for bypass: 1 to bypass, 0 to play it again, empty to toggle',
+		},
+		required => { mode => 'what to do (add, set, bypass or remove)' },
+		confirm => 'I can change the Music audio-effects rack. Confirm it and I will.',
+		desc => 'change the Music audio-effects rack: add an effect, set one of its controls, bypass or un-bypass it, or remove it',
+		speech => sub {
+			my $d = (ref $_[0] eq 'HASH') ? $_[0] : {};
+			my $p = (ref $_[1] eq 'HASH') ? $_[1] : {};
+			return 'I could not change the audio effects.' unless $d->{'ok'};
+			my $mode = $d->{'mode'} // $p->{'mode'} // '';
+			my $name = $d->{'name'} // $p->{'name'} // $p->{'effect'} // 'that effect';
+			return 'I added ' . $name . ' to the audio effects.' if $mode eq 'add';
+			return 'I removed ' . $name . ' from the audio effects.' if $mode eq 'remove';
+			if ($mode eq 'bypass') {
+				return $d->{'bypass'}
+					? 'The ' . $name . ' is bypassed.'
+					: 'The ' . $name . ' plays again.';
+			}
+			if ($mode eq 'set') {
+				my $control = $d->{'control'} // $p->{'control'} // '';
+				my $value = $d->{'value'} // $p->{'value'} // '';
+				return 'I set ' . $name . (length $control ? ' ' . $control : '') . ' to ' . $value . '.';
+			}
+			return 'I changed the audio effects.';
+		},
+	},
 
 	# ---- Marker ----------------------------------------------------------
 	{

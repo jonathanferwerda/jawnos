@@ -78,4 +78,27 @@ sub action_99745 {
 	$c->render(json => &music_output_catalogue($c->param('source_signatorial') || ''));
 }
 
+# The audio-effects rack and its palette (GET /manager/music/remote_effects).
+# The Guide reads this before it adds or changes an effect.
+sub action_99746 {
+	my $c = shift;
+	$c->render(json => &music_audio_fx_read());
+}
+
+# Add an effect, set one of its controls, bypass/un-bypass it, or remove it
+# (POST /manager/music/remote_effect). The write is the `music` app's
+# `audio_fx` setting, applied to the open Music window through the same
+# musicSettingApply instruction the remote-setting route uses.
+sub action_99747 {
+	my $c = shift;
+	$c->render(json => &music_audio_fx_apply({
+		mode => $c->param('mode') // $c->param('do'),
+		name => $c->param('name') // $c->param('effect'),
+		index => $c->param('index'),
+		control => $c->param('control'),
+		value => $c->param('value'),
+		bypass => $c->param('bypass')
+	}));
+}
+
 1;

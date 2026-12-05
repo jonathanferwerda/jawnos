@@ -255,6 +255,39 @@ directly with their own actor.
   lists the matches. `actions_prompt` tells the Guide to ask it before saying an
   ability is missing.
 
+## Music audio-effects rack (Guide and controller)
+
+The Music window's audio-effects rack is an app action, not an `agent_tools`
+row: it needs no approval because it changes a setting, not code. It is the
+worked example of a Guide/controller write over shared app data.
+
+- **Setting** (`music.audio_fx`, the source of truth): a JSON array
+  `[{"name":"reverb","bypass":0,"values":{"mix":40,"model":2}}]`, at most
+  16 effects. Every value is the Studio contract's **0..100** slider or a
+  dropdown **option index**; the browser maps it to the engine's natural unit
+  with `musicAudioFxValue` and sends `musicAudioFxState`, so nothing on the
+  server stores decibels, hertz or milliseconds. The catalogue is
+  `$gb::studio->{'effects'}` / `->{'palette'}` (`perl/gb/05_abilities_and_studio.pl`,
+  `docs/studio-effects.md`); `stereowidener` is offered in the catalogue but
+  never added, because the engine's mono insert chain has no L/R pair.
+- **Guide**: two app actions in `perl/gb/13_voice_actions_media.pl`.
+  `music/effects` (`GET /manager/music/remote_effects`) reads the catalogue and
+  the current rack. `music/effect` (`POST /manager/music/remote_effect`) is a
+  write and waits for the usual confirmation: `mode` is `add`, `set`, `bypass`
+  or `remove`; `name` (label or wire name) or `index` (1-based) picks the card;
+  `control` and `value` set one control; `bypass` is `1`, `0` or empty (toggle).
+  The Guide reaches them with the `app` tool like any other app action, and
+  `capabilities` lists them.
+- **Controller**: `GET /music/remote_effects` and `POST /music/remote_effect`
+  in `perl/Music/09_remote_control.pl`, relayed to the target like the other
+  remote routes. They call the same helpers as the app-bridge twins in
+  `lib/JawnOS/Controller/voice_music_extra.pm` (`action_99746`, `action_99747`).
+- **Live apply**: the helper writes the setting with `subs::setting_setter` and
+  sends `musicSettingApply('audio_fx', json)` on the server console channel; the
+  open Music window's handler replaces `music_audio_fx`, repaints the cards and
+  re-sends the engine rack through `musicVideoMseAudioFx`. There is no second
+  command channel.
+
 ## Guards, restated
 
 1. No `eval`/`do` of DB content.

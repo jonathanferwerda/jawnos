@@ -3454,6 +3454,16 @@ function musicSettingApply(setting, value) {
 		musicEqualizerPaint();
 		return;
 	}
+	if (setting == 'audio_fx') {
+		// The rack pushed by a controller or the Guide: keep the window's own
+		// array, repaint the cards and let the engine-primary path take it now.
+		var fx = value;
+		if (typeof fx == 'string') { fx = isJson(fx) ? JSON.parse(fx) : []; }
+		music_audio_fx = Array.isArray(fx) ? fx.filter(function(x) { return x && typeof x.name == 'string'; }) : [];
+		musicAudioFxPaint();
+		try { musicVideoMseAudioFx(); } catch (e) {}
+		return;
+	}
 	if (setting == 'subtitles') {
 		try {
 			if (tree && tree.sound && tree.sound.textTracks && tree.sound.textTracks[0]) {
@@ -8084,10 +8094,10 @@ function musicAudioFxPaint() {
 		var card = $('<div class="music_audio_fx_card"></div>').attr('data-fx-index', i);
 		var head = $('<div class="music_audio_fx_head"></div>');
 		var on = $('<label></label>');
-		on.append($('<input type="checkbox">').attr('data-fx-bypass', i).prop('checked', !insert.bypass));
+		on.append($('<input type="checkbox">').attr('data-fx-bypass', i).attr('hint', jawnosT('Play or bypass this effect')).prop('checked', !insert.bypass));
 		on.append(' ' + (def.label || insert.name));
 		head.append(on);
-		head.append($('<button type="button" class="music_audio_fx_remove" data-fx-remove="' + i + '">&times;</button>'));
+		head.append($('<button type="button" class="music_audio_fx_remove" data-fx-remove="' + i + '" hint="' + jawnosT('Remove this effect from the rack') + '">&times;</button>'));
 		card.append(head);
 		var values = insert.values || {};
 		$.each(def.controls || [], function(j, control) {
@@ -8095,7 +8105,7 @@ function musicAudioFxPaint() {
 			var value = values[name];
 			if (value === undefined || value === null) { value = control.options ? 0 : 50; }
 			var row = $('<div class="music_audio_fx_control"></div>');
-			row.append($('<span></span>').text(control.label || name));
+			row.append($('<span></span>').attr('hint', jawnosT('Set this effect control')).text(control.label || name));
 			if (control.options) {
 				var sel = $('<select></select>').attr('data-fx-control', name).attr('data-fx-index', i);
 				$.each(control.options, function(k, opt) {

@@ -209,6 +209,205 @@ sub music_remote_setting_write($setting, $value) {
 	return 1;
 }
 
+# ---- the Music audio-effects rack ------------------------------------------
+#
+# The rack is the `music` app's `audio_fx` setting: a JSON array of
+# { name, bypass, values } where each value is the contract's 0..100 slider or
+# dropdown index. The browser maps those numbers to the engine's natural units
+# (musicAudioFxValue), so a controller, the Guide and the window all speak the
+# same numbers and the engine's own unit is never stored here. The catalogue is
+# the shared Studio audio-effect contract ($gb::studio->{'effects'}), the same
+# list the Music window ships as window.jawnos_music_audio_effects.
+sub music_audio_fx_catalogue {
+	my $studio = $gb::studio || {};
+	my $effects = (ref $studio->{'effects'} eq 'HASH') ? $studio->{'effects'} : {};
+	my $palette = (ref $studio->{'palette'} eq 'ARRAY') ? $studio->{'palette'} : [ sort keys %{$effects} ];
+	my (%out, @names);
+	foreach my $name ( @{$palette} ) {
+		next unless defined $name && length $name && $effects->{$name};
+		# The browser-only Stereo Widener needs the L/R pair the engine's mono
+		# insert chain does not hold, so the engine rack cannot take it.
+		next if $name eq 'stereowidener';
+		push @names, $name;
+		my $def = $effects->{$name};
+		my @controls;
+		foreach my $control ( @{ $def->{'controls'} || [] } ) {
+			next unless ref $control eq 'HASH' && defined $control->{'control'};
+			my %row = (
+				control => $control->{'control'},
+				label => ($control->{'label'} || $control->{'control'})
+			);
+			$row{'options'} = $control->{'options'} if ref $control->{'options'} eq 'ARRAY';
+			$row{'typed'} = 1 if $control->{'typed'};
+			$row{'hint'} = $control->{'hint'} if defined $control->{'hint'};
+			push @controls, \%row;
+		}
+		$out{$name} = { label => ($def->{'label'} || $name), controls => \@controls };
+	}
+	return { effects => \%out, palette => \@names };
+}
+
+# The current rack, cleaned to the shape the browser keeps. An effect the
+# contract no longer names is left out rather than handed to the engine.
+sub music_audio_fx_read {
+	my $raw = &subs::setting_grabber({ app => 'music', setting => 'audio_fx' });
+	my $list = eval { decode_json($raw || '') } || [];
+	$list = [] unless ref $list eq 'ARRAY';
+	my $effects = ($gb::studio && ref $gb::studio->{'effects'} eq 'HASH') ? $gb::studio->{'effects'} : {};
+	my @rack;
+	foreach my $insert ( @{$list} ) {
+		next unless ref $insert eq 'HASH' && defined $insert->{'name'} && length $insert->{'name'};
+		next unless $effects->{ $insert->{'name'} };
+		my %values;
+		my $stored = (ref $insert->{'values'} eq 'HASH') ? $insert->{'values'} : {};
+		foreach my $control ( keys %{$stored} ) {
+			my $value = $stored->{$control};
+			next unless defined $value && $value =~ /^-?\d+(?:\.\d+)?$/;
+			$values{$control} = 0 + $value;
+		}
+		push @rack, {
+			name => $insert->{'name'},
+			bypass => ($insert->{'bypass'} ? 1 : 0),
+			values => \%values
+		};
+	}
+	my $catalogue = &music_audio_fx_catalogue();
+	return {
+		ok => 1,
+		rack => \@rack,
+		effects => $catalogue->{'effects'},
+		palette => $catalogue->{'palette'}
+	};
+}
+
+# Resolve the card an operation names: a 1-based index as a person counts the
+# rack, or the effect's wire name or label. The first match wins.
+sub music_audio_fx_index($rack, $effect, $index) {
+	if (defined $index && length $index) {
+		return undef unless $index =~ /^\d+$/;
+		my $at = int($index) - 1;
+		return undef if $at < 0 || $at > $#{$rack};
+		return $at;
+	}
+	my $want = lc(defined $effect ? $effect : '');
+	$want =~ s/^\s+|\s+$//g;
+	return undef unless length $want;
+	my $catalogue = &music_audio_fx_catalogue();
+	foreach my $i ( 0 .. $#{$rack} ) {
+		my $name = $rack->[$i]->{'name'};
+		my $label = $catalogue->{'effects'}{$name}{'label'} // $name;
+		return $i if lc($name) eq $want || lc($label) eq $want;
+	}
+	return undef;
+}
+
+# Write the rack and ask the open Music window to apply it now. The setting is
+# the source of truth; the console instruction is the same one a remote setting
+# uses (musicSettingApply), so the browser repaints the cards and re-sends the
+# engine's own rack without a second channel.
+sub music_audio_fx_save($rack) {
+	my $json = encode_json($rack);
+	&subs::setting_setter({ app => 'music', setting => 'audio_fx', value => $json });
+	&Websocket::send('server', { console => &Websocket::console_command('musicSettingApply', 'audio_fx', $json) });
+	return $json;
+}
+
+# One rack operation: add, set a control, bypass/un-bypass, or remove. Every
+# value stays in the contract's 0..100 / dropdown-index space and is bounded
+# here, so a controller or a Guide cannot hand the engine a wild number.
+sub music_audio_fx_apply {
+	my ($op) = @_;
+	$op = {} unless ref $op eq 'HASH';
+	my $mode = lc(defined $op->{'mode'} ? $op->{'mode'} : (defined $op->{'do'} ? $op->{'do'} : ''));
+	$mode =~ s/^\s+|\s+$//g;
+	$mode = 'bypass' if $mode eq 'toggle';
+	my $read = &music_audio_fx_read();
+	my $rack = $read->{'rack'};
+	my $effects = $read->{'effects'} || {};
+	my %known = map { $_ => 1 } @{ $read->{'palette'} || [] };
+	my %by_label = map { lc($effects->{$_}{'label'} || $_) => $_ } keys %{$effects};
+	my $named = sub {
+		my ($value) = @_;
+		return '' unless defined $value;
+		my $name = lc($value);
+		$name =~ s/^\s+|\s+$//g;
+		$name = $by_label{$name} if length($name) && !$known{$name} && $by_label{$name};
+		return $name;
+	};
+	my $result = { ok => 1, mode => $mode };
+	if ($mode eq 'add') {
+		my $name = $named->(defined $op->{'name'} ? $op->{'name'} : $op->{'effect'});
+		return { ok => 0, error => 'Choose one of the audio effects.' } unless length($name) && $known{$name};
+		return { ok => 0, error => 'The rack already holds sixteen effects.' } if scalar(@{$rack}) >= 16;
+		push @{$rack}, { name => $name, bypass => 0, values => {} };
+		$result->{'name'} = $name;
+		$result->{'index'} = scalar(@{$rack});
+	}
+	elsif ($mode eq 'set') {
+		my $at = &music_audio_fx_index($rack, (defined $op->{'name'} ? $op->{'name'} : $op->{'effect'}), $op->{'index'});
+		return { ok => 0, error => 'Choose which effect to change.' } unless defined $at;
+		my $want = lc(defined $op->{'control'} ? $op->{'control'} : '');
+		$want =~ s/^\s+|\s+$//g;
+		return { ok => 0, error => 'Name the control to set.' } unless length $want;
+		my $def = $effects->{ $rack->[$at]->{'name'} } || {};
+		my ($control) = grep {
+			lc($_->{'control'} // '') eq $want || lc($_->{'label'} // '') eq $want
+		} @{ $def->{'controls'} || [] };
+		return { ok => 0, error => 'That effect has no such control.' } unless $control;
+		my $value = $op->{'value'};
+		return { ok => 0, error => 'Give that control a number from 0 to 100.' }
+			unless defined $value && $value =~ /^-?\d+(?:\.\d+)?$/;
+		$value += 0;
+		if (ref $control->{'options'} eq 'ARRAY' && @{ $control->{'options'} }) {
+			# A dropdown stores the option's index, not the label.
+			my $max = $#{ $control->{'options'} };
+			$value = int($value + 0.5);
+			$value = 0 if $value < 0;
+			$value = $max if $value > $max;
+		}
+		else {
+			$value = 0 if $value < 0;
+			$value = 100 if $value > 100;
+		}
+		$rack->[$at]->{'values'} = {} unless ref $rack->[$at]->{'values'} eq 'HASH';
+		$rack->[$at]->{'values'}{ $control->{'control'} } = $value;
+		$result->{'name'} = $rack->[$at]->{'name'};
+		$result->{'index'} = $at + 1;
+		$result->{'control'} = $control->{'control'};
+		$result->{'value'} = $value;
+	}
+	elsif ($mode eq 'bypass') {
+		my $at = &music_audio_fx_index($rack, (defined $op->{'name'} ? $op->{'name'} : $op->{'effect'}), $op->{'index'});
+		return { ok => 0, error => 'Choose which effect to bypass.' } unless defined $at;
+		my $bypass = $op->{'bypass'};
+		if (defined $bypass && length $bypass) {
+			$bypass = ($bypass =~ /^(?:1|on|yes|true)$/i) ? 1 : 0;
+		}
+		else {
+			$bypass = $rack->[$at]->{'bypass'} ? 0 : 1;
+		}
+		$rack->[$at]->{'bypass'} = $bypass;
+		$result->{'name'} = $rack->[$at]->{'name'};
+		$result->{'index'} = $at + 1;
+		$result->{'bypass'} = $bypass;
+	}
+	elsif ($mode eq 'remove') {
+		my $at = &music_audio_fx_index($rack, (defined $op->{'name'} ? $op->{'name'} : $op->{'effect'}), $op->{'index'});
+		return { ok => 0, error => 'Choose which effect to remove.' } unless defined $at;
+		$result->{'name'} = $rack->[$at]->{'name'};
+		$result->{'index'} = $at + 1;
+		splice @{$rack}, $at, 1;
+	}
+	else {
+		return { ok => 0, error => 'Choose add, set, bypass or remove.' };
+	}
+	$result->{'audio_fx'} = &music_audio_fx_save($rack);
+	$result->{'rack'} = $rack;
+	$result->{'effects'} = $effects;
+	$result->{'palette'} = $read->{'palette'};
+	return $result;
+}
+
 # A write handed to a peer. remote_relay_request signs the request with this
 # machine's key and returns the peer's body; a dead route is an answer of its
 # own, never this machine's result.
@@ -567,6 +766,53 @@ Manager::app->routes->post('/music/remote_setting' => sub ($c) {
 	}
 	my $ok = &music_remote_setting_write($setting, $value);
 	$c->render(json => { ok => $ok ? 1 : 0, setting => $setting });
+});
+
+# The controlled machine's audio-effects rack: the catalogue and the effects
+# already in it. A controller reads this before adding or changing one.
+Manager::app->routes->get('/music/remote_effects' => sub ($c) {
+	my $target = $c->param('target') || '';
+	my $remoted = (($c->param('remoted') // '') eq 'yes') ? 1 : 0;
+	if ($target && $target ne 'local' && !$remoted) {
+		my $rm = &music_remote_row($target);
+		unless ($rm) {
+			$c->render(json => { ok => 0, error => 'that machine is not reachable' });
+			return;
+		}
+		$c->param('remote_uuid' => $rm->{'uuid'});
+		$c->param('subprocess' => 'yes');
+		$c->render(json => &music_remote_relay($c));
+		return;
+	}
+	$c->render(json => &music_audio_fx_read());
+});
+
+# Add an effect, set one of its controls, bypass/un-bypass it, or remove it.
+# The write is the host's own `audio_fx` setting, so a controller never changes
+# this machine's rack.
+Manager::app->routes->post('/music/remote_effect' => sub ($c) {
+	my $target = $c->param('target') || '';
+	my $remoted = (($c->param('remoted') // '') eq 'yes') ? 1 : 0;
+	if ($target && $target ne 'local' && !$remoted) {
+		my $rm = &music_remote_row($target);
+		unless ($rm) {
+			$c->render(json => { ok => 0, error => 'that machine is not reachable' });
+			return;
+		}
+		$c->param('remote_uuid' => $rm->{'uuid'});
+		$c->param('subprocess' => 'yes');
+		$c->render(json => &music_remote_relay($c));
+		return;
+	}
+	my $result = &music_audio_fx_apply({
+		mode => $c->param('mode') // $c->param('do'),
+		name => $c->param('name') // $c->param('effect'),
+		index => $c->param('index'),
+		control => $c->param('control'),
+		value => $c->param('value'),
+		bypass => $c->param('bypass')
+	});
+	$c->render(json => $result);
 });
 
 # The controlled machine's playback settings, for the panel to show the values

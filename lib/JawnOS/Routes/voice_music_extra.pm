@@ -20,6 +20,8 @@ sub routes {
 	[99743, 'post', '/manager/music/remote_output', 'action_99743'],
 	[99744, 'post', '/manager/music/fullscreen', 'action_99744'],
 	[99745, 'get', '/manager/music/remote_outputs', 'action_99745'],
+	[99746, 'get', '/manager/music/remote_effects', 'action_99746'],
+	[99747, 'post', '/manager/music/remote_effect', 'action_99747'],
 	);
 }
 
