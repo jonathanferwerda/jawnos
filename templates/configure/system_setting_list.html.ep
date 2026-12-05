@@ -133,6 +133,28 @@
 		</div>
 	</details>
 
+	<details class="cfg-acc" data-acc="sys-jawncode">
+		<summary><%= &subs::ui('Jawncode scheduler') %></summary>
+		<div class="cfg-card">
+			<p class="cfg-note">
+			<%= &subs::ui('Runs the approved jawncode definitions whose own schedule is due. It is off until you turn it on; the house dispatcher runs it, and a lock keeps two ticks from overlapping. A missed occurrence is not replayed.') %>
+			</p>
+			<p class="cfg-note">
+			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduler; the definitions and their schedules are kept.') %>"><input type="checkbox" class="jawncode_tick_enabled"<% if ($jawncode_tick_enabled) { %> checked<% } %>> <%= &subs::ui('Scheduler on') %></label>
+			<label><%= &subs::ui('Run every') %>
+				<select class="jawncode_tick_cadence" hint="<%= &subs::ui('How often the scheduler checks for a due definition.') %>">
+				<% foreach my $c (qw/off 1m 5m 15m 30m 60m/) { %>
+					<option value="<%= $c %>"<% if ((($jawncode_tick_cadence || 'off') eq $c)) { %> selected<% } %>><%= &subs::format_name($c) %></option>
+				<% } %>
+				</select>
+			</label>
+			<% if ($jawncode_tick_enabled && $jawncode_tick_next) { %>
+				<span class="cfg-note"><%= &subs::ui('Next run') %> <span class="time" timestamp="<%= $jawncode_tick_next %>"></span></span>
+			<% } %>
+			</p>
+		</div>
+	</details>
+
 	<%# The Guide audit: what the turn ledger actually carried - volume, speed,
 	   misses - on the same Butler/cadence pattern as the locator audit. It is
 	   strictly read-only; a run banks only its own report setting. %>

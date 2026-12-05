@@ -5,7 +5,8 @@ package subs;
 # around it: it reads the active definitions, derives the house's wall clock,
 # claims the occurrence in a synced setting, and runs the definition through the
 # same executor a person's request uses. Nothing here starts a timer or a loop;
-# a caller asks for one tick.
+# a caller asks for one tick. The cadence wrapper at the end is what the slow
+# loop calls: opt-in, dispatcher-only, lock-guarded.
 #
 # The stored `last_run` is a synced setting (`__president/jawncode_last_run`,
 # JSON name -> epoch ms). A tick claims a due item by writing `now` before it
@@ -319,6 +320,96 @@ sub jawncode_vm_tick {
 
 	$result->{'ok'} = 0 if @{ $result->{'errors'} };
 	return $result;
+}
+
+# ---- the opt-in cadence ---------------------------------------------------
+# The tick above is one request. This wrapper is what the slow loop calls: it is
+# off by default, only the house dispatcher runs it, and a minion lock keeps two
+# slow loops (or a manual run) from overlapping. The per-item `last_run` claim
+# inside jawncode_vm_tick is what stops an occurrence firing twice; this last
+# marker only spaces the checks.
+my $TICK_APP     = '__president';
+my $TICK_ENABLED = 'jawncode_tick_enabled';
+my $TICK_CADENCE = 'jawncode_tick_cadence';
+my $TICK_LAST    = 'jawncode_tick_last';
+
+sub jawncode_tick_enabled {
+	my $v = &subs::setting_grabber({ app => $TICK_APP, setting => $TICK_ENABLED });
+	return 0 unless defined $v && length $v;
+	return 1 if $v =~ /^(?:1|on|yes|true|enabled)$/i;
+	return 0;
+}
+
+sub jawncode_tick_cadence {
+	my $c = &subs::setting_grabber({ app => $TICK_APP, setting => $TICK_CADENCE });
+	return $c if defined $c && grep { $_ eq $c } qw/1m 5m 15m 30m 60m/;
+	return 'off';
+}
+
+sub jawncode_tick_interval {
+	my ($cadence) = @_;
+	$cadence = '' unless defined $cadence;
+	return 60_000 if $cadence eq '1m';
+	return 5 * 60_000 if $cadence eq '5m';
+	return 15 * 60_000 if $cadence eq '15m';
+	return 30 * 60_000 if $cadence eq '30m';
+	return 60 * 60_000 if $cadence eq '60m';
+	return 0;
+}
+
+sub jawncode_tick_last {
+	my $raw = eval { &subs::setting_grabber({ app => $TICK_APP, setting => $TICK_LAST }) };
+	return &_jawncode_tick_number($raw) // 0;
+}
+
+sub jawncode_tick_next {
+	return 0 unless &jawncode_tick_enabled();
+	my $interval = &jawncode_tick_interval(&jawncode_tick_cadence());
+	return 0 unless $interval;
+	my $last = &jawncode_tick_last();
+	return $last ? $last + $interval : 0;
+}
+
+sub jawncode_tick_due {
+	return 0 unless &jawncode_tick_enabled();
+	my $interval = &jawncode_tick_interval(&jawncode_tick_cadence());
+	return 0 unless $interval;
+	my $last = &jawncode_tick_last();
+	return 1 unless $last;
+	return &subs::rightNow() >= $last + $interval ? 1 : 0;
+}
+
+sub _jawncode_tick_mark_last {
+	my ($now) = @_;
+	$now = &subs::rightNow() unless defined $now;
+	eval {
+		&subs::setting_setter({
+			app => $TICK_APP, setting => $TICK_LAST,
+			device => 'all', value => 0 + $now,
+		});
+	};
+	return 1;
+}
+
+# One cadence tick. The house dispatcher is the only machine that runs it, so a
+# mesh does not fire every item once per machine. The lock is a guard against a
+# hung tick, not a cooldown; it is released as soon as the run ends.
+sub jawncode_tick_run {
+	my (%opts) = @_;
+	$opts{'now'} = &subs::rightNow() unless defined $opts{'now'};
+	return 0 unless &jawncode_tick_due();
+	return 0 unless &subs::ai_house_dispatcher() eq &subs::ai_house_me();
+	my $minion = eval { &subs::minion_grabber() };
+	return 0 unless $minion && $minion->lock('jawncode_tick_run', 120);
+	my $result = eval { &jawncode_vm_tick(%opts) };
+	&_jawncode_tick_mark_last($result && ref $result eq 'HASH' ? $result->{'now'} : $opts{'now'});
+	eval { $minion->unlock('jawncode_tick_run') };
+	return $result && ref $result eq 'HASH' && $result->{'ok'} ? 1 : 0;
+}
+
+sub jawncode_tick_tick {
+	return 0 unless &jawncode_tick_due();
+	return &jawncode_tick_run();
 }
 
 1;

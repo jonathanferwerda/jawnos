@@ -735,6 +735,7 @@ sub job_evaluation_dispatch {
 		eval { &subs::evaluation_dispatch_tick(); };
 		eval { &subs::where_audit_tick(); };
 		eval { &subs::guide_audit_tick(); };
+		eval { &subs::jawncode_tick_tick(); };
 		sleep 60;
 	}
 }

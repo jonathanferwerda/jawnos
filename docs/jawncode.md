@@ -7,7 +7,7 @@ hand-written policy rows are emitted as jawncode, compiled, and compared with
 the live contract (`t/628-jawncode-golden.t`). The Guide and the voice now emit a
 `program`, and the executor runs its steps in order (`t/629`). A capability or
 program may also carry a declarative `when`/`every`; the closed term VM that
-reads them is landed but not yet driven by a scheduler (`t/634`). The runtime
+reads them is landed and driven by an opt-in scheduler (`t/634`, `t/636`, `t/637`). The runtime
 `@gb::app_actions` is now built from the generated static data
 (`perl/gb/app_actions_generated.pl`), merged with the speech coderefs that stay
 in the hand-written rows (`perl/gb/14_app_actions_registry.pl`, `t/631`).
@@ -268,6 +268,21 @@ list run without a second confirmation; the per-step gates and the
 `compute`/`run-command` fingerprint rule still apply, and a failed step stops
 the list.
 
+## The opt-in cadence
+
+The tick is not scheduled by itself. `jawncode_tick_tick` is the wrapper the
+slow loop (`perl/jobs.pl`, `job_evaluation_dispatch`) calls every minute. It is
+off by default; Configure -> System -> Jawncode scheduler turns it on and picks
+`1m`, `5m`, `15m`, `30m` or `60m`. Only the house dispatcher runs it, and a
+minion lock (`jawncode_tick_run`) keeps two slow loops or a manual run from
+overlapping. `__president/jawncode_tick_last` spaces the checks; the per-item
+`last_run` claim still decides whether an occurrence fires. `jawncode_tick_next`
+is the panel's next-run time.
+
+The lock and the dispatcher do not replace the per-item claim: the claim is the
+authority on whether an occurrence ran, the lock only keeps two checks apart.
+`scripts/jawncode_tick.pl` remains the manual/cron entry point.
+
 ### The script
 
 `perl scripts/jawncode_tick.pl [--now EPOCH_MS|YYYY-MM-DDTHH:MM:SSZ] [--json]`
@@ -492,7 +507,7 @@ only on the surfaces it declares.
 | Voice/Guide emits a program; the executor runs the steps in order, holds writes once, stops at the first failure | **landed** (`t/629`) |
 | Generate one registry (`@gb::app_actions`) from jawncode, keeping `t/587`/`t/628` as the pin | **landed**: generator + fixture pin (`scripts/jawncode_emit_registry.pl`, `t/fixtures/jawncode-app-actions.json`, `t/630`) |
 | Runtime reads the registry from jawncode (the flip), keeping the emitted forms identical | **landed**: generated module + loader (`perl/gb/app_actions_generated.pl`, `perl/gb/14_app_actions_registry.pl`), equivalence and count pinned by `t/631`; the hand-written rows remain the fallback and the emitter's source |
-| Closed term VM for conditions and schedules (automation and control-surface bindings) | **landed**: `when`/`every` compile to declarative IR, the pure VM is `lib/JawnOS/Domain/JawncodeVm.pm`, pinned by `t/634`; the scheduler entry point (`jawncode_vm_tick`, local clock, `last_run` claim, `scripts/jawncode_tick.pl`) is `lib/JawnOS/Domain/JawncodeTick.pm`, pinned by `t/636`; no daemon or timer is installed yet |
+| Closed term VM for conditions and schedules (automation and control-surface bindings) | **landed**: `when`/`every` compile to declarative IR, the pure VM is `lib/JawnOS/Domain/JawncodeVm.pm`, pinned by `t/634`; the scheduler entry point (`jawncode_vm_tick`, local clock, `last_run` claim, `scripts/jawncode_tick.pl`) is `lib/JawnOS/Domain/JawncodeTick.pm`, pinned by `t/636`; the opt-in cadence (`jawncode_tick_tick` on the slow loop, Configure -> System switch/cadence, dispatcher + minion lock) is pinned by `t/637` |
 | `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | **partly landed**: `request_tool` takes a jawncode `source` and the compiler chooses `definition` vs `patch` (`t/633`); macro instantiation is still planned |
 | A merged definition executes by name: slots bind, terms map to actions, gates/confirmation/stop are the program's, fingerprint gates compute/run-command | **landed** (`t/633`) |
 | `compute` is real: a closed expression evaluator behind the fingerprint gate, listed only on its declared surfaces | **landed** (`t/635`) |
@@ -545,5 +560,8 @@ only on the surfaces it declares.
   needs the fingerprint, a failed step stops the list, a required slot with no
   argument is reported, a malformed schedule is never fired, and a program's
   schedule is read from the program record.
+- `t/637-jawncode-tick-cadence.t` — the opt-in cadence: off by default, the
+  interval/due/next logic, dispatcher-only, the minion lock, the slow-loop hook,
+  the Configure switch/cadence and JS, and the help-topic line.
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.

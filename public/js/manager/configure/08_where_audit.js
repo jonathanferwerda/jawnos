@@ -26,3 +26,14 @@ $(document).on('change', '.where_audit_enabled', function() {
 	settingSetter({ app: '__president', setting: 'where_audit_enabled', value: box.is(':checked') ? 'on' : 'off' });
 	$('#system_setting_lister').trigger('click');
 });
+
+// The jawncode scheduler: the master switch and its cadence, like the audits
+// above. Off is the default; the slow loop reads the setting on every pass.
+$(document).on('change', '.jawncode_tick_cadence', function() {
+	settingSetter({ app: '__president', setting: 'jawncode_tick_cadence', value: $(this).val() });
+});
+
+$(document).on('change', '.jawncode_tick_enabled', function() {
+	settingSetter({ app: '__president', setting: 'jawncode_tick_enabled', value: $(this).is(':checked') ? 'on' : 'off' });
+	$('#system_setting_lister').trigger('click');
+});
