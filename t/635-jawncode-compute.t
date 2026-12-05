@@ -1,10 +1,11 @@
 # tests-for: lib/JawnOS/Domain/Compute.pm lib/JawnOS/Manager/Part29.pm perl/help.pl lib/JawnOS/Domain/Ai.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Manager/Part28.pm
 # covers:    The closed compute evaluator behind the `compute` primitive
-#           (arithmetic and precedence, comparisons and booleans, string
-#           concatenation, its refusals and input cap), the fingerprint gate
-#           around a compute definition, and surface-filtered definition
-#           listing: a guide-only definition is not offered to the voice, a
-#           voice definition is, and a peer definition needs `:peer`.
+#           (arithmetic and precedence, comparisons and booleans, true/false
+#           literals, short-circuit and/or, string concatenation, its refusals
+#           and input cap), the fingerprint gate around a compute definition, and
+#           surface-filtered definition listing: a guide-only definition is not
+#           offered to the voice, a voice definition is, and a peer definition
+#           needs `:peer`.
 
 use strict;
 use warnings;
@@ -94,6 +95,62 @@ my $capped = $eval->($long);
 ok(!$capped->{'ok'}, 'an expression over the cap is refused');
 like($capped->{'error'} // '', qr/too_long/, 'as too long');
 is($eval->('')->{'ok'}, 0, 'an empty expression is refused');
+
+# ---- boolean literals and short-circuit -----------------------------------
+# `true`/`false` are literals of the boolean type. `and`/`or` decide on the
+# left and skip evaluating a right side that cannot change the answer; the
+# skipped tokens are still parsed and syntax-checked.
+my $t = $eval->('true');
+ok($t->{'ok'} && $t->{'type'} eq 'bool', 'true is a boolean literal');
+is($t->{'value'}, 1, 'and its value is 1');
+is($t->{'speech'}, 'true', 'spoken as true');
+my $f = $eval->('false');
+ok($f->{'ok'} && $f->{'type'} eq 'bool', 'false is a boolean literal');
+is($f->{'value'}, 0, 'and its value is 0');
+is($f->{'speech'}, 'false', 'spoken as false');
+
+is($eval->('true and false')->{'value'}, 0, 'literals combine with and');
+is($eval->('true or false')->{'value'}, 1, 'literals combine with or');
+is($eval->('not false')->{'value'}, 1, 'not inverts a literal');
+
+my $and_short = $eval->('false and 1/0');
+ok($and_short->{'ok'}, 'and short-circuits: false and 1/0 is not evaluated');
+is($and_short->{'value'}, 0, 'and yields false');
+is($and_short->{'speech'}, 'false', 'spoken as false');
+my $or_short = $eval->('true or 1/0');
+ok($or_short->{'ok'}, 'or short-circuits: true or 1/0 is not evaluated');
+is($or_short->{'value'}, 1, 'or yields true');
+is($or_short->{'speech'}, 'true', 'spoken as true');
+
+is($eval->('false and 1/0 or true')->{'value'}, 1,
+	'a skipped branch does not poison a later or');
+is($eval->('true or 1/0 and false')->{'value'}, 1,
+	'and still binds tighter inside a skipped branch');
+
+my $must_and = $eval->('true and 1/0');
+ok(!$must_and->{'ok'} && ($must_and->{'error'} // '') =~ /division_by_zero/,
+	'a true left side still evaluates the right');
+my $must_or = $eval->('false or 1/0');
+ok(!$must_or->{'ok'} && ($must_or->{'error'} // '') =~ /division_by_zero/,
+	'a false left side still evaluates the right');
+
+# Precedence is unchanged: not binds tighter than and, and tighter than or.
+is($eval->('not false and false')->{'value'}, 0, 'not binds tighter than and');
+is($eval->('true or false and false')->{'value'}, 1, 'and binds tighter than or');
+
+# A skipped branch is parsed for syntax even though it is not evaluated.
+my $skip_syntax = $eval->('false and (1+');
+ok(!$skip_syntax->{'ok'}, 'a malformed skipped branch is still refused');
+like($skip_syntax->{'error'} // '', qr/unexpected_end/, 'as an incomplete expression');
+ok(!$eval->('false and 1 2')->{'ok'}, 'trailing input in a skipped branch is still refused');
+
+# The literals are keywords, not identifiers, and stay typed.
+my $trueish = $eval->('trueish');
+ok(!$trueish->{'ok'}, 'a word that merely starts with true is an identifier');
+like($trueish->{'error'} // '', qr/identifier_not_allowed/, 'and is refused');
+my $bool_math = $eval->('true+1');
+ok(!$bool_math->{'ok'}, 'a boolean cannot enter arithmetic');
+like($bool_math->{'error'} // '', qr/type_error/, 'as a type error');
 
 # ---- surface-filtered definition listing ----------------------------------
 # Four definitions declare different surfaces. The compiler requires guide on

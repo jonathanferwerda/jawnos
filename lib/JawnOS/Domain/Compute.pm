@@ -21,12 +21,15 @@ our $COMPUTE_MAX_LEN = 256;
 #   additive := multiply ( ( '+' | '-' ) multiply )*
 #   multiply := unary ( ( '*' | '/' | '%' ) unary )*
 #   unary    := '-' unary | primary
-#   primary  := number | string | '(' or ')'
+#   primary  := number | string | 'true' | 'false' | '(' or ')'
 #
 # `+` is numeric addition when both sides are numbers and concatenation when
 # both are strings; mixing types is a type error. `and`, `or` and `not` take
-# the booleans a comparison produces, never a number's truthiness. Anything
-# outside this grammar - an identifier, a call, a stray character - is refused.
+# the booleans a comparison or a true/false literal produces, never a number's
+# truthiness. `and` and `or` short-circuit: the right operand is parsed for
+# syntax but not evaluated once the left decides the result, so `false and 1/0`
+# is false and `true or 1/0` is true. Anything outside this grammar - an
+# identifier, a call, a stray character - is refused.
 sub compute_eval {
 	my ($expr) = @_;
 	return { ok => 0, error => 'expression_required' }
@@ -57,12 +60,18 @@ sub compute_eval {
 	};
 
 	my ($or, $and, $not, $compare, $add, $multiply, $unary, $primary);
+	# Set while parsing the right operand of a short-circuited `and`/`or`: the
+	# tokens are still consumed and syntax-checked, but no operation runs, so a
+	# division by zero or type error on that side is never reached.
+	my $skip = 0;
 
 	$primary = sub {
 		my $tk = $peek->();
 		return $fail->('unexpected_end') unless $tk;
 		return { t => 'num', v => $take->()->{'v'} } if $tk->{'k'} eq 'num';
 		return { t => 'str', v => $take->()->{'v'} } if $tk->{'k'} eq 'str';
+		if ($is_kw->($tk, 'true'))  { $take->(); return { t => 'bool', v => 1 }; }
+		if ($is_kw->($tk, 'false')) { $take->(); return { t => 'bool', v => 0 }; }
 		if ($is_op->($tk, '(')) {
 			$take->();
 			my $v = $or->();
@@ -81,6 +90,7 @@ sub compute_eval {
 			$take->();
 			my $v = $unary->();
 			return undef unless $v;
+			return { t => 'skip', v => 0 } if $skip;
 			return $fail->('type_error') unless $v->{'t'} eq 'num';
 			return { t => 'num', v => -$v->{'v'} };
 		}
@@ -96,6 +106,7 @@ sub compute_eval {
 			my $op = $take->()->{'v'};
 			my $r = $unary->();
 			return undef unless $r;
+			if ($skip) { $v = { t => 'skip', v => 0 }; next; }
 			unless ($v->{'t'} eq 'num' && $r->{'t'} eq 'num') {
 				return $fail->('type_error');
 			}
@@ -125,6 +136,7 @@ sub compute_eval {
 			my $op = $take->()->{'v'};
 			my $r = $multiply->();
 			return undef unless $r;
+			if ($skip) { $v = { t => 'skip', v => 0 }; next; }
 			if ($op eq '+') {
 				if ($v->{'t'} eq 'num' && $r->{'t'} eq 'num') {
 					$v = { t => 'num', v => $v->{'v'} + $r->{'v'} };
@@ -154,6 +166,7 @@ sub compute_eval {
 		my $op = $take->()->{'v'};
 		my $r = $add->();
 		return undef unless $r;
+		return { t => 'skip', v => 0 } if $skip;
 		my $res;
 		if ($v->{'t'} eq 'num' && $r->{'t'} eq 'num') {
 			my ($a, $b) = ($v->{'v'}, $r->{'v'});
@@ -185,6 +198,7 @@ sub compute_eval {
 			$take->();
 			my $v = $not->();
 			return undef unless $v;
+			return { t => 'skip', v => 0 } if $skip;
 			return $fail->('type_error') unless $v->{'t'} eq 'bool';
 			return { t => 'bool', v => ($v->{'v'} ? 0 : 1) };
 		}
@@ -198,10 +212,22 @@ sub compute_eval {
 			my $tk = $peek->();
 			last unless $is_kw->($tk, 'and');
 			$take->();
+			if (!$skip) {
+				return $fail->('type_error') unless $v->{'t'} eq 'bool';
+				if (!$v->{'v'}) {
+					my $saved = $skip;
+					$skip = 1;
+					my $r = $not->();
+					$skip = $saved;
+					return undef unless $r;
+					$v = { t => 'bool', v => 0 };
+					next;
+				}
+			}
 			my $r = $not->();
 			return undef unless $r;
-			return $fail->('type_error')
-				unless $v->{'t'} eq 'bool' && $r->{'t'} eq 'bool';
+			if ($skip) { $v = { t => 'skip', v => 0 }; next; }
+			return $fail->('type_error') unless $r->{'t'} eq 'bool';
 			$v = { t => 'bool', v => ($v->{'v'} && $r->{'v'} ? 1 : 0) };
 		}
 		return $v;
@@ -214,10 +240,22 @@ sub compute_eval {
 			my $tk = $peek->();
 			last unless $is_kw->($tk, 'or');
 			$take->();
+			if (!$skip) {
+				return $fail->('type_error') unless $v->{'t'} eq 'bool';
+				if ($v->{'v'}) {
+					my $saved = $skip;
+					$skip = 1;
+					my $r = $and->();
+					$skip = $saved;
+					return undef unless $r;
+					$v = { t => 'bool', v => 1 };
+					next;
+				}
+			}
 			my $r = $and->();
 			return undef unless $r;
-			return $fail->('type_error')
-				unless $v->{'t'} eq 'bool' && $r->{'t'} eq 'bool';
+			if ($skip) { $v = { t => 'skip', v => 0 }; next; }
+			return $fail->('type_error') unless $r->{'t'} eq 'bool';
 			$v = { t => 'bool', v => ($v->{'v'} || $r->{'v'} ? 1 : 0) };
 		}
 		return $v;
@@ -301,7 +339,7 @@ sub _compute_lex {
 			$rest =~ /^([A-Za-z_][A-Za-z0-9_]*)/;
 			my $word = $1;
 			return (undef, 'identifier_not_allowed')
-				unless defined $word && $word =~ /^(?:and|or|not)$/;
+				unless defined $word && $word =~ /^(?:and|or|not|true|false)$/;
 			push @tokens, { k => 'kw', v => $word };
 			$i += length $word;
 			next;

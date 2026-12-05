@@ -331,17 +331,21 @@ recursive-descent evaluator over a fixed grammar:
 
 ```
 number, "string"          int or decimal; double-quoted with \" \\ \n \t \r
+true, false               boolean literals
 ( expr )
 + - * / %                 + also concatenates two strings
 == != < <= > >=           numbers numerically, strings lexically
-and or not                over the booleans a comparison produces
+and or not                over the booleans a comparison or literal produces
 ```
 
 There are no identifiers, calls, IO, regexes or macros, and the source is
 capped at `$COMPUTE_MAX_LEN` (256). An identifier, a call, a stray character,
 a mixed-type arithmetic/comparison, or division/modulo by zero makes the
-result `ok => 0` with a named error; nothing is `eval`ed. A computed boolean is
-spoken as `true`/`false`.
+result `ok => 0` with a named error; nothing is `eval`ed. `and`/`or`
+short-circuit: once the left side decides the answer the right side is still
+parsed for syntax but not evaluated, so `false and 1/0` is false and
+`true or 1/0` is true, while `true and 1/0` and `false or 1/0` still fail. A
+computed boolean is spoken as `true`/`false`.
 
 Definitions are **listed only on the surfaces they declare**: `help.pl`'s
 `definition_verb_names` / `definition_prompt_facts` / `learned_tool_lines` /
@@ -529,10 +533,12 @@ only on the surfaces it declares.
   order; and the compile-time refusal of malformed or unknown conditions and
   schedules.
 - `t/635-jawncode-compute.t` — `compute_eval` arithmetic and precedence,
-  comparisons and booleans, string concatenation, division/modulo by zero,
-  identifier/call and type refusals, the input cap, the fingerprint gate around
-  a compute definition, and surface-filtered definition listing (a guide-only
-  definition is not offered to the voice; a peer definition needs `:peer`).
+  comparisons and booleans, `true`/`false` literals, `and`/`or` short-circuit
+  (both directions, including a skipped branch that still fails to parse),
+  string concatenation, division/modulo by zero, identifier/call and type
+  refusals, the input cap, the fingerprint gate around a compute definition,
+  and surface-filtered definition listing (a guide-only definition is not
+  offered to the voice; a peer definition needs `:peer`).
 - `t/636-jawncode-tick.t` — the scheduler tick on a fixed house clock: a daily
   09:00 is local (not UTC), a due item fires once and the claim skips the next
   tick, a not-due item is skipped, a write runs with `resume`, a compute item
