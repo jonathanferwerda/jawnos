@@ -4,7 +4,8 @@
 #            whose transport is the master clock, with the stream carrying
 #            pictures only. The route extracts the source audio once as two
 #            mono WAVs (left and right, panned hard), starts/seeks/stops the
-#            audio transport with the player, and follows the volume. Static
+#            audio transport with the player, and follows the volume through
+#            the clips' channel fader (never the transport's click trim). Static
 #            checks; the video engine's mux_audio plan flag is a Rust unit test.
 
 use strict;
@@ -50,6 +51,18 @@ like($route, qr/\$planned->\{'mux_audio'\}/,
 	'an engine that cannot leave the audio out falls back to the muxed stream');
 like($route, qr/if \(\$action eq 'level'\)/,
 	'the player volume reaches the transport');
+# The transport's `gain` is the metronome (click) trim, so Music starts silent
+# and the level rides the clips' Studio channel 1 as a live `param`.
+like($route, qr/gain\s+=> 0,/,
+	'the transport starts with a silent click');
+like($route, qr/pan => -1, inserts => \$inserts, channel => 1/,
+	'the left clip always names Studio channel 1');
+like($route, qr/pan =>\s+1, inserts => \$inserts, channel => 1/,
+	'and so does the right clip, even with no rack');
+like($route, qr/audio_engine_param\(0, 'gain', \$st->\{'audio_level'\}, 'transport'\)/,
+	'the player level is channel 1\'s fader');
+like($route, qr/\$audio_apply_level->\(\)/,
+	'and an initial start applies it after start');
 like($route, qr/\$st->\{'audio_engine'\} = 1 unless \$busy;/,
 	'a Studio transport is never hijacked');
 

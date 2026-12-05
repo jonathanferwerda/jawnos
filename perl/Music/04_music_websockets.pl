@@ -374,10 +374,12 @@ sub music_video_plan_sinks {
 # master clock the video supervisor already feeds to the worker (perl/Video.pl
 # feed_clock), so this route asks the stream sink for a video-only program
 # (`mux_audio` false ) and drives the transport: start at the playhead, seek with
-# the picture, stop on pause/stop, and follow the player's level. The engine
-# reads 16-bit WAV, so the source's audio is extracted once into a left and a
-# right mono clip (panned hard, which reconstructs the stereo pair) and cached
-# by path, size and mtime.
+# the picture, stop on pause/stop, and follow the player's level through the
+# clips' channel fader. The engine's transport `gain` is the CLICK trim, not the
+# music level, so the transport always starts silent and the player's level moves
+# Studio channel 1 with a `param`. The engine reads 16-bit WAV, so the source's
+# audio is extracted once into a left and a right mono clip (panned hard, which
+# reconstructs the stereo pair) and cached by path, size and mtime.
 sub music_video_audio_master_rate { return 48_000 }
 
 # The cache paths for a source's extracted audio, and whether both halves are
@@ -533,16 +535,16 @@ sub music_video_audio_fx_controls {
 
 # The two clips share the source timeline: `start` 0 and `offset` 0, with the
 # transport position naming the playhead. Seeking the transport then seeks the
-# sound, and the video worker follows the same position. Both clips carry the
-# audio rack and Studio channel 1, which is what lets a live knob reach them
-# through the transport's param command.
+# sound, and the video worker follows the same position. Both clips ALWAYS sit
+# on Studio channel 1: the audio rack's inserts ride there, and the player's
+# level is that channel's fader (a `param`). The channel is not conditional on a
+# rack, because a `param` refuses a track whose clips all lack a channel.
 sub music_video_audio_master_clips {
 	my ($left, $right, $rack) = @_;
 	my $inserts = music_video_audio_fx_inserts($rack);
-	my @channel = @$inserts ? (channel => 1) : ();
 	return [
-		{ file => $left,  start => 0, offset => 0, duration => 0, gain => 1, pan => -1, inserts => $inserts, @channel },
-		{ file => $right, start => 0, offset => 0, duration => 0, gain => 1, pan =>  1, inserts => $inserts, @channel },
+		{ file => $left,  start => 0, offset => 0, duration => 0, gain => 1, pan => -1, inserts => $inserts, channel => 1 },
+		{ file => $right, start => 0, offset => 0, duration => 0, gain => 1, pan =>  1, inserts => $inserts, channel => 1 },
 	];
 }
 
@@ -670,6 +672,19 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		}
 	};
 
+	# The player's level is the clips' channel fader, never the transport's click
+	# trim. `gain` on `transport start` is the metronome's gain (ClickSpec), so a
+	# track started with the player's volume would click at that volume. Instead
+	# the transport starts silent and this moves Studio channel 1 through the
+	# same `param` a live slider uses. The call is a no-op until the transport is
+	# playing, and eval keeps a paused or failed engine out of the route.
+	my $audio_apply_level = sub {
+		return unless $st->{'audio_started'} && $st->{'audio_clips'};
+		eval {
+			&JawnOS::Audio::Engine::audio_engine_param(0, 'gain', $st->{'audio_level'}, 'transport');
+		};
+	};
+
 	# Start the transport for two extracted halves. Music's equalizer and
 	# normalization ride the engine's master rack, armed with the transport.
 	my $audio_start = sub {
@@ -680,7 +695,9 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		my ($master, $values) = music_video_audio_master_values($st->{'audio_eq'}, $st->{'audio_normalize'});
 		my $request = {
 			position => 0 + $time,
-			gain     => $st->{'audio_level'},
+			# The click stays silent: this gain is the metronome trim, and Music
+			# must never click. The player's level rides channel 1 below.
+			gain     => 0,
 			clips    => $st->{'audio_clips'},
 		};
 		$request->{'master'} = $master if @$master;
@@ -696,6 +713,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$st->{'audio_started'} = 1;
 		$st->{'audio_time'} = 0 + $time;
 		$audio_apply_fx->();
+		$audio_apply_level->();
 		return 1;
 	};
 
@@ -764,25 +782,17 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		eval { &JawnOS::Audio::Engine::audio_engine_transport('seek', { position => 0 + $time }, 10); };
 	};
 
+	# A live volume or mute change moves channel 1's fader in place. It never
+	# sends a transport `start`: that would retrigger the click at the new trim
+	# and could restart the song. The level is remembered so the next start (a
+	# resume, a seek's restart) applies it.
 	my $audio_level = sub {
 		my ($level) = @_;
 		return unless defined $level && !ref $level && $level =~ /\A(?:0|1|0?\.\d+)\z/;
 		$level = 0 + $level;
 		$level = 1 if $level > 1;
 		$st->{'audio_level'} = $level;
-		return unless $st->{'audio_started'} && $st->{'audio_clips'};
-		my $status = eval { &JawnOS::Audio::Engine::audio_engine_transport('status', undef, 5) };
-		my $pos = (ref $status eq 'HASH' && ref $status->{'transport'} eq 'HASH')
-			? $status->{'transport'}{'position'} : $st->{'audio_time'};
-		$pos = $st->{'audio_time'} unless defined $pos && $pos =~ /\A\d+(?:\.\d+)?\z/;
-		# A playing transport refuses a new clip set. A start with no clips
-		# retunes the gain and seeks to the same position, keeping the takes.
-		eval {
-			&JawnOS::Audio::Engine::audio_engine_transport('start', {
-				position => 0 + $pos,
-				gain     => $level,
-			}, 180);
-		};
+		$audio_apply_level->();
 	};
 
 	# A live effect change from the Audio drawer. Music's equalizer and

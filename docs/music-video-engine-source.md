@@ -415,8 +415,11 @@ right mono file (`channelsplit`) and caches them by path, size and mtime under `
 extraction runs in a background child (temp files renamed on success): the picture starts video-only and the
 transport joins at the second the picture has reached when the cache is ready, so the worker is never blocked. The
 two clips share the timeline and are panned hard left/right, which reconstructs the stereo pair from the engine's
-mono strips. `start` carries the playhead, `seek` follows the picture, `pause`/`stop` silence the transport, and
-the player's level is the transport gain. Music's equalizer and normalization become the engine's master rack
+mono strips. `start` carries the playhead, `seek` follows the picture, `pause`/`stop` silence the transport. The
+engine's transport `gain` is the metronome (click) trim, not the music level, so the transport always starts with
+`gain` 0 and the player's level moves the clips' Studio channel 1 through the transport's `param` command — the
+same route a live volume or mute change takes, so Music is click-free at any level. Music's equalizer and
+normalization become the engine's master rack
 (`master_eq`'s ten bands, plus a bass shelf on 64 Hz, and `master_maximizer`), and the Audio drawer's
 **Audio effects** rack offers every Studio audio pedal: the route arms the clips with those inserts on Studio
 channel 1 and sets every control through the transport's `param` command, and a rack change replaces the clips
