@@ -864,14 +864,56 @@ sub ai_trial_exhausted {
 	return $body =~ /AllocationQuota\.FreeTierOnly/i ? 1 : 0;
 }
 
-# The context window a model is given. A local model keeps the modest default:
+# The context window a model is given. A local model keeps a modest window:
 # a 1M window would exhaust the machine's memory. A cloud model runs on Ollama's
 # hardware and advertises a 1M window, so a long agent turn is not cut to 32K.
 # A cloud id is ":cloud" or a dated snapshot such as ":1017-cloud".
+#
+# A local window is not free: it shares the machine with the model's own weights
+# and with Ollama's prompt cache. A flat 32K took a 13 GB model and the daemon
+# down, twice, on a 40 GB box that also runs the house (2026-12-05), while the
+# same prompts ran cleanly at 8K. So the window is sized from what the machine
+# says it has free. $avail is that figure in bytes; a caller that cannot know it
+# (a peer sizes its own window) passes undef and keeps the 32K ceiling.
 sub ai_ollama_num_ctx {
-	my ($model) = @_;
+	my ($model, $avail) = @_;
 	return 1000000 if defined $model && $model =~ /:[\w.-]*cloud\b/i;
-	return 32768;
+	return 32768 unless defined $avail;
+	return 32768 if $avail >= 32 * 1024 * 1024 * 1024;
+	return 16384 if $avail >= 12 * 1024 * 1024 * 1024;
+	return 8192  if $avail >= 6 * 1024 * 1024 * 1024;
+	return 4096;
+}
+
+# What this machine says it still has to give, in bytes. Linux and Termux both
+# carry MemAvailable; a kernel that does not leaves the answer unknown.
+sub ai_mem_available {
+	open my $fh, '<', '/proc/meminfo' or return undef;
+	while (defined(my $line = <$fh>)) {
+		next unless $line =~ /^MemAvailable:\s+(\d+)\s*kB/;
+		close $fh;
+		return $1 * 1024;
+	}
+	close $fh;
+	return undef;
+}
+
+# Threads a local daemon is handed: one is kept for the house itself, and never
+# fewer than one. nproc-2 asked for -1 on a one-core device and 0 on a two-core
+# one, which Ollama refuses, and asked for 6 of this box's 8 logical CPUs.
+sub ai_ollama_threads {
+	my ($nproc) = @_;
+	$nproc = 1 unless defined $nproc && $nproc =~ /^\d+$/ && $nproc > 0;
+	return 1 if $nproc < 3;
+	return $nproc - 1;
+}
+
+# The options a local daemon is handed. num_thread and num_ctx are facts about
+# the machine that runs the model, so both are worked out here from that machine
+# and never from a caller's idea of another one.
+sub ai_ollama_options {
+	my ($model, $nproc, $avail) = @_;
+	return { num_thread => &ai_ollama_threads($nproc), num_ctx => &ai_ollama_num_ctx($model, $avail) };
 }
 
 # What a peer's answer to a model call means, in one sentence. A peer relays the
@@ -947,9 +989,10 @@ sub ai_chat_raw {
 		my ($pua, $p) = &subs::peer_useragent($rm);
 		return (undef, 'could not reach ' . $device) unless $pua;
 		my $level = &ai_thinking_level($thinking);
-		my $nproc = 4;
-		if (open(my $fh, "-|", "nproc")) { $nproc = <$fh>; chomp($nproc); close($fh); }
-		my $rp = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0, options => { num_thread => $nproc - 2, num_ctx => &ai_ollama_num_ctx($real) } };
+		# The peer sizes its own window: this machine cannot know what the peer has
+		# free, and num_thread is that machine's fact, not ours. Sending ours ran
+		# the peer's daemon on this box's core count.
+		my $rp = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0, options => { num_ctx => &ai_ollama_num_ctx($real) } };
 		$rp->{'think'} = ($level eq 'max' ? 'high' : $level) if length $level && &ai_model_thinks($real);
 		# The row may store the address the panel shows (.../manager); appending our
 		# own /manager/... to it asks for /manager/manager/..., which the peer answers
@@ -1000,7 +1043,7 @@ sub ai_chat_raw {
 		$headers = { 'Authorization' => 'Bearer ' . $secret->($settings->{'ollama_key'}), 'Content-Type' => 'application/json' };
 		my $nproc = 4;
 		if (open(my $fh, "-|", "nproc")) { $nproc = <$fh>; chomp($nproc); close($fh); }
-		$payload = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0, options => { num_thread => $nproc - 2, num_ctx => &ai_ollama_num_ctx($real) } };
+		$payload = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0, options => &ai_ollama_options($real, $nproc, &ai_mem_available()) };
 	}
 	elsif ($provider eq 'ollama_cloud') {
 		# Ollama's cloud API takes the same body as the local daemon but the
@@ -1086,6 +1129,13 @@ sub ai_chat_raw {
 			# without below
 			$payload->{'reasoning_effort'} = ($level eq 'max' ? 'high' : $level);
 		}
+	}
+	elsif (($provider eq 'ollama' || $provider eq 'ollama_cloud') && &ai_model_thinks($real)) {
+		# No level leaves the daemon's own default, and a reasoning model's default
+		# is to think: a Guide turn then spends its answer tokens on reasoning
+		# before the JSON action. Say no explicitly. A daemon too old to know the
+		# field answers 400, and the retry above carries the call without it.
+		$payload->{'think'} = Mojo::JSON::false();
 	}
 
 	my $tx = $ua->build_tx(POST => $url => $headers => json => $payload);
