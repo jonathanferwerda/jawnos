@@ -144,6 +144,10 @@ our %DOMAIN_MODULE;
 	# The Guide's tool requests: a binding (closed JSON for a declared action) or a
 	# patch (whole files and a test), plus the guards and the merge path.
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::AgentTools' for qw(agent_tool_kinds agent_tool_statuses agent_tool_binding_validate agent_tool_path_ok agent_tool_create agent_tool_transition agent_tool_get agent_tool_list agent_tool_active_bindings agent_tool_build agent_tool_merge agent_tool_disable agent_tool_hash _agent_tool_repo _agent_tool_rows _agent_tool_name_taken _agent_tool_line_ok _agent_tool_request_note _agent_tool_head _agent_tool_local_name _agent_tool_is_this_machine);
+	# The capability language: a homoiconic source that compiles to the same
+	# normalized record the Guide's registry uses. Macros expand at compile time
+	# to closed primitives; a `compute` body is marked for the fingerprint unlock.
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::CapabilityLang' for qw(capability_lang_read capability_lang_compile capability_lang_validate capability_lang_effect capability_lang_hash capability_lang_offer capability_lang_source capability_lang_run _cap_lang_slurp _cap_lang_tokens _cap_lang_parse _cap_lang_is_str _cap_lang_is_list _cap_lang_is_err _cap_lang_head _cap_lang_value _cap_lang_qq _cap_lang_qq_arg _cap_lang_expand _cap_lang_collect_macros _cap_lang_slots _cap_lang_term _cap_lang_effect_of _cap_lang_effect _cap_lang_max_effect _cap_lang_fingerprint_required _cap_lang_compile_one _cap_lang_compile_program capability_lang_emit_app_action capability_lang_emit_guide_tool capability_lang_golden_compile _cap_lang_sym _cap_lang_quote);
 
 # True for a domain function this loader can provide. Tests use it instead of
 # `defined &subs::name`, which would be false until the module is loaded.

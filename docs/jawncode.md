@@ -1,0 +1,252 @@
+# Jawncode — the capability language
+
+**Status:** the compiler, the IR, the **golden compile** and **programs** have
+landed. All 158 `@gb::app_actions` rows and all 45 `@gb::guide_tools` entries are
+emitted as jawncode, compiled, and compared with the live contract
+(`t/628-jawncode-golden.t`). Not yet wired to replace the registries or to the
+Guide's prompt/executor; those are the staged steps at the end.
+
+## Why a language
+
+The Guide's control surface is already a capability set, described in several
+places: `@guide_tools` (`perl/gb/03_engines_and_tools.pl`), `@gb::app_actions`
+(`perl/gb/09..13_voice_actions_*.pl`), the hand-written policy rows
+(`perl/help.pl`), learned verbs (`perl/help.pl`), approved bindings
+(`lib/JawnOS/Domain/AgentTools.pm`), the wrist's fast grammar
+(`lib/JawnOS/Domain/Ai.pm` `voice_command_parse`) and the peer allow-list
+(`lib/JawnOS/Manager/Part28.pm`). The same capability is written in up to six
+places, so the vocabularies drift (see `docs/voice-command-audit.md`,
+"three vocabularies, one device gate").
+
+Jawncode makes one declaration the source of truth. It compiles to the
+normalized record `help::capability_contract` already produces, so one
+declaration can feed the prompt, the per-surface allow-list, the executor and
+the tests. It is also the authoring form the Guide can use when a person asks
+for something the surface does not have yet.
+
+## The three layers
+
+| Layer | What it is | Where it lives |
+|---|---|---|
+| Description | one record per capability: slots, effect, group, cost, confirm, permissions, surfaces, body | a `.jawncode` file or a synced setting, compiled by `CapabilityLang.pm` |
+| Projection | for a surface × device controls × fingerprint state, which capabilities are offered and how they render | `capability_lang_offer` (today); `help.pl`/`Ai.pm` gates (to consume it) |
+| Invocation | one concrete closed-primitive term an executor runs | the compiled `body`; dispatch stays in `guide_verb_execute` / `app_action_execute` |
+
+## Source form
+
+A source is a sequence of `defmacro`, `define-capability` and `program` forms.
+The extension is `.jawncode`; a file is the base surface and a synced setting is
+an extension.
+
+```lisp
+(defmacro (nudge-volume by)
+  `(app "sound" "set_target" (target "self") (delta ,by)))
+
+(define-capability (volume-down)
+  (words "turn the volume down" "quieter")
+  (effect :write)
+  (group :system)
+  (confirm "I can lower the volume.")
+  (surfaces :voice :guide)
+  (slots (target app required))
+  (does (nudge-volume -10)))
+```
+
+Clauses:
+
+- `words` — the phrases a person uses; at least one.
+- `effect` — `:read`, `:effect`, `:write` or `:compute`. The compiler infers an
+  effect from the expanded body and keeps the greater of the two, so a label can
+  never lower a real effect.
+- `group` — `:records`, `:apps`, `:media`, `:comms`, `:house`, `:system`,
+  `:generate`, `:remote`. The same grouping `voice_action_group` uses.
+- `confirm` — the sentence a write is proposed with.
+- `desc`, `route`, `method`, `returns`, `answers`, `cost`, `scope`, `permission`
+  — the contract fields the Guide's prompt carries. `answers` is a list of
+  example questions; `cost` is `:fast` or `:model`; `scope` is `:local` or
+  `:peer`; `permission` is `:trusted` for a peer rung.
+- `surfaces` — `:voice`, `:guide`, `:associate`, `:peer`, `:script`. Default
+  `:guide :associate :script`.
+- `slots` — typed parameters: `(name type required)` or `(name type (values a
+  b))`. Types are the vocabulary the resolvers already use (`app`, `person`,
+  `place`, `period`, `instant`, `duration`, `money`, `measure`, `string`,
+  `number`).
+- `does` — one or more terms.
+
+A **slot reference** is a symbol that begins with `$`: `(app "power" "plan"
+(plan $plan))` compiles the parameter to `{ slot => "plan" }`. The validator
+refuses a reference to a slot the declaration does not name.
+
+## Programs: one utterance, several intents
+
+A `program` is an ordered plan over declared capabilities, each step carrying
+its own context. It is the form a stacked utterance compiles to:
+
+> "Turn on the light outside, start the living room appointment, then start
+> star trek voyager. I'm going to have chips in 5 minutes, remind me."
+
+```lisp
+(program evening
+  (call "house-light"        (where "outside"))
+  (call "start-appointment"  (name "living room"))
+  (call "play-music-now"     (query "star trek voyager"))
+  (call "remind-me"          (text "chips") (when "5 minutes")))
+```
+
+- Steps run in order; each `call` names a capability and binds its slots. A
+  missing required slot or an unknown capability is refused at compile time.
+- The program's effect is the least upper bound of its steps; it needs the
+  fingerprint if any step does.
+- The contexts are not merged: each step keeps the capability's own group,
+  surfaces and slots, which is what lets one sentence mix a house action, an
+  appointment, media and a reminder.
+- The executor contract (next slice): run the steps in order; a write still
+  stages/confirms; a refused step stops the rest and reports which step failed
+  rather than claiming the whole program ran.
+
+## Macros
+
+Macros are **expansion-time only**. A `defmacro` body is a template over the
+caller's raw argument nodes (`quasiquote`, `unquote`, `unquote-splicing`), and
+the compiler walks the expansion again so macros can compose. Macros are
+collected before any capability compiles, so a macro may be declared after its
+first use.
+
+The rule that keeps this safe: a compiled body is a tree of closed primitives.
+The language never `eval`s Perl, never runs a file or a setting, and never
+reaches past the primitive set. That is the same property `AgentTools.pm` states
+for bindings ("never `eval` or `do` a file, string or setting from this table").
+
+## The primitive set and the effect lattice
+
+| Primitive | Effect | Surfaces |
+|---|---|---|
+| `say`, `find` | read | voice, guide, associate, peer, script |
+| `open-app`, `play-music` | effect | voice, guide, associate, peer, script |
+| `app` | read or write, by the action's declared kind | voice, guide, associate, script |
+| `tool` | read or write, by the tool-kind callback | voice, guide, associate, script |
+| `set-setting`, `toggle`, `stage` | write | guide, associate, script |
+| `run-command`, `compute` | compute | guide, associate, script |
+
+`tool` names one of the Guide's live tools (`measure`, `money`, `find`, …) and
+carries its parameters as slots; it is the closed primitive the golden compile
+uses for `@gb::guide_tools`.
+
+The effect lattice is `read < effect < write < compute`; a body's effect is the
+least upper bound of its expanded terms. An `app` or `tool` whose kind the
+compiler cannot resolve is treated as a write, never a read.
+
+## The fingerprint rule
+
+A body that needs arbitrary computation — `compute`, or `run-command` — is
+marked `fingerprint => 1`. That is the same unlock the hidden apps, folders,
+music and gallery require: `subs::private_reachable_now()` together with
+`subs::private_revealed($device)` (`lib/JawnOS/Domain/Appointment.pm`), never a
+token read straight from the cache. `capability_lang_offer` excludes a
+fingerprinted capability or program until the caller reports `revealed => 1`,
+and `capability_lang_validate` refuses `compute` on a surface that does not
+carry it. This is a property of the record, not of the author's honesty: the
+compiler computes it from the expanded tree.
+
+## Two sources, one compiler
+
+- A **file** is the base surface: reviewed like code, versioned with the tree.
+- A **setting** (`__president`, synced) is an extension: authored at runtime and
+  approved like a binding.
+
+`capability_lang_source` accepts exactly one of `file`, `data` or `setting` and
+reports which route it used. This is what lets the base surface live in git and
+the Guide's additions live in the mesh without a second compiler.
+
+## Compiler API (`lib/JawnOS/Domain/CapabilityLang.pm`)
+
+- `capability_lang_read($text)` → typed forms.
+- `capability_lang_compile($text, %opts)` → `{ ok, capabilities, programs,
+  errors }`; the `action_kind` option resolves an `app` action's kind,
+  `tool_kind` a guide tool's.
+- `capability_lang_validate($ir)` → the surface/primitive, slot-reference and
+  fingerprint checks.
+- `capability_lang_effect($ir)`, `capability_lang_hash($ir)` → the inferred
+  effect and the canonical SHA-256 pin (the same canonical-JSON rule as
+  `agent_tool_hash`).
+- `capability_lang_offer($irs, $surface, $controls)` → the offered names for one
+  surface.
+- `capability_lang_source(%opts)`, `capability_lang_run(%opts)` → source
+  resolution and compile.
+- `capability_lang_emit_app_action($row, %opts)`,
+  `capability_lang_emit_guide_tool($tool, %opts)` → one registry entry as
+  source; `%opts` carries the real `group` and the contract row.
+- `capability_lang_golden_compile($app_rows, $guide_tools, %opts)` → emit,
+  compile and diff the whole registry.
+- `scripts/capability_compile.pl` → the developer CLI (`--file`, `--data`,
+  `--setting`, `--surface`, `--level`, `--revealed`, `--json`; exit 0 compiled,
+  1 error).
+
+## The golden compile
+
+`t/628-jawncode-golden.t` emits every registry entry, compiles the whole source,
+and compares:
+
+- 158 `@gb::app_actions` rows — name, effect vs `kind`, slot names vs `params`,
+  **required** slots vs `required`, write-confirm, `desc`, `route`, `method`,
+  `returns`, `answers`, `cost`, `scope`, `permission`, and the real voice
+  `group` (`subs::voice_action_group`).
+- 45 `@gb::guide_tools` entries — name, slot names vs `args`, `desc`, the voice
+  group (`subs::voice_verb_group`, skipped when it is the gate-only `always`),
+  and effect vs the controller's read/write maps
+  (`lib/JawnOS/Controller/manager_help.pm`). A tool in neither map is
+  terminal/meta and its kind is not compared.
+
+It also spot-checks `power/plan`, `sound/set_target` and `market/add_item`
+against `help::capability_contract`, and checks the emitted source round-trips
+through the reader (one form per entry).
+
+The exercise found two real compiler bugs: `read` has effect rank `0`, and the
+declared-effect check used a truthiness test, so every explicit `:read` was
+rejected; and the bare `required` slot marker was only read as a list head, so
+every required slot was silently optional. Both are fixed, with regressions in
+`t/627`.
+
+What the comparison does **not** cover yet: the `speech` coderef (it is code,
+not data) and the five hand-written policy rows (`page`, `remote_control`,
+`web_measure_*`). Those are the next slice: either carry them in the IR or prove
+they are derivable from the app/do the term names.
+
+## How it plugs into `agent_tools`
+
+The language does not replace the holding table; it becomes the authoring form
+that decides `binding` vs `patch`:
+
+1. The Guide proposes a `define-capability` form (or a `program`).
+2. The compiler expands it. If every term is an allowed primitive for the
+   declared surface, the compiled record is a **binding-class** proposal: a
+   person approves it, no Coding agent, no repo.
+3. If it needs a primitive the executor does not have, it is a **patch-class**
+   proposal: today's `request_tool` path.
+
+`spec_hash` / `base_commit` pinning slots onto `capability_lang_hash`.
+
+## Staged path
+
+| Step | State |
+|---|---|
+| Reader, macro expander, IR, effect inference, fingerprint mark, validator, hash, file/data/setting source, projection, CLI, tests | **landed** |
+| Golden compile of `@guide_tools` + `@gb::app_actions` against the contract | **landed** (`t/628`) |
+| Carry `desc`/`route`/`method`/`returns`/`answers`/`cost`/`scope`/`permission`/`group`/`required` | **landed** |
+| Programs: one utterance, several ordered contexts | **landed** (compile); executor + prompt next |
+| Voice/Guide emits a program instead of one JSON object; the executor runs the steps and reports the failing one | next |
+| Generate one registry (`@gb::app_actions`) from jawncode, keeping `t/587`/`t/628` as the pin | next |
+| Closed term VM for conditions and schedules (automation and control-surface bindings) | planned |
+| `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | planned |
+
+## Tests
+
+- `t/627-capability-language.t` — the reader, expansion (including a macro
+  declared after use and an explicit `:read`), slot references (including a
+  required slot), the `tool` primitive, effect inference, the fingerprint mark,
+  validation, hashing, both sources, projection, the CLI, and a stacked
+  four-step program with its missing-argument and unknown-capability refusals.
+- `t/628-jawncode-golden.t` — the golden compile of all 203 registry entries,
+  including the carried contract fields and the real voice group.
+- `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
+  claimed.

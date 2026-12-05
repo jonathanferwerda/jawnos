@@ -1,0 +1,1101 @@
+package subs;
+
+# Jawncode: the capability language. One homoiconic source form declares a
+# capability; the compiler expands its macros and emits the same normalized
+# record the Guide's
+# registry already uses (help::capability_contract), so a single declaration can
+# feed the prompt, the per-surface allow-list and the executor.
+#
+# Macros are expansion-time only. A compiled body is a tree of closed primitives,
+# never eval'd code: this keeps the property AgentTools.pm states for bindings.
+# A body that needs arbitrary computation (`compute` or `run-command`) is marked
+# fingerprint => 1 - the same unlock the hidden apps, folders, music and gallery
+# require (subs::private_reachable_now + subs::private_revealed, see
+# lib/JawnOS/Domain/Appointment.pm) - and is never offered until that unlock is
+# granted.
+#
+# Two sources, one compiler: a file (the base surface, reviewed like code) and a
+# synced setting (the Guide's extension, approved like a binding).
+use strict;
+use warnings;
+use utf8;
+
+use Digest::SHA qw(sha256_hex);
+use JSON::PP ();
+
+# Effect lattice, smallest to largest. A capability's effect is the least upper
+# bound of the effects of its expanded terms, never lower than an author's
+# declaration.
+my @CAP_EFFECT_ORDER = qw(read effect write compute);
+my %CAP_EFFECT_RANK = map { $CAP_EFFECT_ORDER[$_] => $_ } 0 .. $#CAP_EFFECT_ORDER;
+
+# Each primitive's default effect. `app` is resolved per action below; an
+# unknown action is treated as a write, never a read.
+my %CAP_PRIM_EFFECT = (
+	say         => 'read',
+	find        => 'read',
+	open_app    => 'effect',
+	play_music  => 'effect',
+	app         => 'write',
+	set_setting => 'write',
+	toggle      => 'write',
+	stage       => 'write',
+	tool        => 'write',
+	run_command => 'compute',
+	compute     => 'compute',
+);
+
+# Which surfaces may carry each primitive. A write is never on the wrist, and a
+# peer only carries the small read/window set it already has. `compute` and
+# `run-command` reach the Guide, its associate and a script - only with the
+# fingerprint unlock.
+my %CAP_PRIM_SURFACE = (
+	say         => { map { $_ => 1 } qw(voice guide associate peer script) },
+	find        => { map { $_ => 1 } qw(voice guide associate script) },
+	open_app    => { map { $_ => 1 } qw(voice guide associate peer script) },
+	play_music  => { map { $_ => 1 } qw(voice guide associate peer script) },
+	app         => { map { $_ => 1 } qw(voice guide associate script) },
+	tool        => { map { $_ => 1 } qw(voice guide associate script) },
+	set_setting => { map { $_ => 1 } qw(guide associate script) },
+	toggle      => { map { $_ => 1 } qw(guide associate script) },
+	stage       => { map { $_ => 1 } qw(guide associate script) },
+	run_command => { map { $_ => 1 } qw(guide associate script) },
+	compute     => { map { $_ => 1 } qw(guide associate script) },
+);
+
+my %CAP_GROUPS = map { $_ => 1 } qw(records apps media comms house system generate remote);
+my %CAP_SURFACES = map { $_ => 1 } qw(voice guide associate peer script);
+
+# ---- reader ---------------------------------------------------------------
+
+sub _cap_lang_slurp {
+	my ($file) = @_;
+	return { ok => 0, error => 'no_file' } unless defined $file && length $file;
+	open my $fh, '<:encoding(UTF-8)', $file
+		or return { ok => 0, error => 'unreadable', detail => "$!" };
+	local $/;
+	my $text = <$fh>;
+	close $fh;
+	return { ok => 1, text => defined $text ? $text : '' };
+}
+
+# Split the source into tokens. Only a line comment (`;`), a string and the
+# usual list/quote punctuation are special; every other run of non-space is an
+# atom and is classified afterwards.
+sub _cap_lang_tokens {
+	my ($text) = @_;
+	my @tok;
+	my $n = length $text;
+	my $i = 0;
+	while ($i < $n) {
+		my $c = substr($text, $i, 1);
+		if ($c =~ /\s/) { $i++; next; }
+		if ($c eq ';') {
+			$i++ while $i < $n && substr($text, $i, 1) ne "\n";
+			next;
+		}
+		if ($c eq '(') { push @tok, { t => 'open' };  $i++; next; }
+		if ($c eq ')') { push @tok, { t => 'close' }; $i++; next; }
+		if ($c eq "'") { push @tok, { t => 'quote' }; $i++; next; }
+		if ($c eq '`') { push @tok, { t => 'quasi' }; $i++; next; }
+		if ($c eq ',') {
+			if (substr($text, $i + 1, 1) eq '@') {
+				push @tok, { t => 'splice' }; $i += 2;
+			}
+			else {
+				push @tok, { t => 'unquote' }; $i++;
+			}
+			next;
+		}
+		if ($c eq '"') {
+			$i++;
+			my $s = '';
+			my $closed = 0;
+			while ($i < $n) {
+				my $d = substr($text, $i, 1);
+				if ($d eq '\\') {
+					my $e = substr($text, $i + 1, 1);
+					$s .= $e eq 'n' ? "\n"
+						: $e eq 't' ? "\t"
+						: $e eq 'r' ? "\r"
+						: $e;
+					$i += 2;
+					next;
+				}
+				if ($d eq '"') { $closed = 1; $i++; last; }
+				$s .= $d;
+				$i++;
+			}
+			return { ok => 0, error => 'unterminated_string' } unless $closed;
+			push @tok, { t => 'str', v => $s };
+			next;
+		}
+		my $start = $i;
+		while ($i < $n) {
+			my $d = substr($text, $i, 1);
+			last if $d =~ /[\s()\[\]{}'`,;"]/;
+			$i++;
+		}
+		my $atom = substr($text, $start, $i - $start);
+		next unless length $atom;
+		if ($atom =~ /^-?\d+(?:\.\d+)?$/) {
+			push @tok, { t => 'num', v => 0 + $atom };
+		}
+		elsif ($atom =~ /^:([A-Za-z0-9_.-]+)$/) {
+			push @tok, { t => 'kw', v => $1 };
+		}
+		elsif ($atom eq '#t' || $atom eq 'true') {
+			push @tok, { t => 'bool', v => 1 };
+		}
+		elsif ($atom eq '#f' || $atom eq 'false') {
+			push @tok, { t => 'bool', v => 0 };
+		}
+		else {
+			push @tok, { t => 'sym', v => $atom };
+		}
+	}
+	return { ok => 1, tokens => \@tok };
+}
+
+# Parse tokens into typed nodes. A prefix quote becomes the list form, so the
+# compiler only ever sees lists, symbols, strings, numbers, keywords and bools.
+sub _cap_lang_parse {
+	my ($tokens) = @_;
+	my $pos = 0;
+	my $parse_one;
+	$parse_one = sub {
+		return { ok => 0, error => 'unexpected_end' } if $pos >= @$tokens;
+		my $t = $tokens->[$pos++];
+		if ($t->{t} eq 'open') {
+			my @items;
+			while (1) {
+				return { ok => 0, error => 'unclosed_list' } if $pos >= @$tokens;
+				my $nt = $tokens->[$pos];
+				if ($nt->{t} eq 'close') { $pos++; last; }
+				my $r = $parse_one->();
+				return $r unless $r->{ok};
+				push @items, $r->{node};
+			}
+			return { ok => 1, node => { k => 'list', v => \@items } };
+		}
+		return { ok => 0, error => 'unexpected_close' } if $t->{t} eq 'close';
+		if ($t->{t} eq 'quote' || $t->{t} eq 'quasi' || $t->{t} eq 'unquote' || $t->{t} eq 'splice') {
+			my $r = $parse_one->();
+			return $r unless $r->{ok};
+			my $sym = $t->{t} eq 'quote'   ? 'quote'
+				: $t->{t} eq 'quasi'   ? 'quasiquote'
+				: $t->{t} eq 'unquote' ? 'unquote'
+				: 'unquote-splicing';
+			return { ok => 1, node => { k => 'list', v => [
+				{ k => 'sym', v => $sym }, $r->{node},
+			] } };
+		}
+		return { ok => 1, node => { k => 'str',  v => $t->{v} } } if $t->{t} eq 'str';
+		return { ok => 1, node => { k => 'num',  v => $t->{v} } } if $t->{t} eq 'num';
+		return { ok => 1, node => { k => 'kw',   v => $t->{v} } } if $t->{t} eq 'kw';
+		return { ok => 1, node => { k => 'bool', v => $t->{v} } } if $t->{t} eq 'bool';
+		return { ok => 1, node => { k => 'sym',  v => $t->{v} } } if $t->{t} eq 'sym';
+		return { ok => 0, error => 'bad_token' };
+	};
+	my @forms;
+	while ($pos < @$tokens) {
+		my $r = $parse_one->();
+		return $r unless $r->{ok};
+		push @forms, $r->{node};
+	}
+	return { ok => 1, forms => \@forms };
+}
+
+# Read a source string into typed forms.
+sub capability_lang_read {
+	my ($text) = @_;
+	$text = '' unless defined $text;
+	my $t = &_cap_lang_tokens($text);
+	return $t unless $t->{ok};
+	return &_cap_lang_parse($t->{tokens});
+}
+
+# ---- node helpers ---------------------------------------------------------
+
+sub _cap_lang_is_str {
+	my ($n) = @_;
+	return ref $n eq 'HASH' && ($n->{k} // '') eq 'str';
+}
+
+sub _cap_lang_is_list {
+	my ($n) = @_;
+	return ref $n eq 'HASH' && ($n->{k} // '') eq 'list';
+}
+
+sub _cap_lang_is_err {
+	my ($n) = @_;
+	return ref $n eq 'HASH' && ($n->{k} // '') eq 'err';
+}
+
+# The head symbol of a list, or ''. `(name arg)` -> 'name'.
+sub _cap_lang_head {
+	my ($n) = @_;
+	return '' unless &_cap_lang_is_list($n);
+	my $f = $n->{v}[0];
+	return (ref $f eq 'HASH' && ($f->{k} // '') eq 'sym') ? ($f->{v} // '') : '';
+}
+
+# A node's scalar value, for parameters and constants.
+sub _cap_lang_value {
+	my ($n) = @_;
+	return undef unless ref $n eq 'HASH';
+	my $k = $n->{k} // '';
+	if ($k eq 'sym') {
+		my $v = $n->{v} // '';
+		return { slot => substr($v, 1) } if $v =~ /^\$/;
+		return $v;
+	}
+	return $n->{v} if $k eq 'str' || $k eq 'num' || $k eq 'kw' || $k eq 'bool';
+	return undef;
+}
+
+# ---- macros ---------------------------------------------------------------
+
+# Quasiquote substitution. Depth starts at 1 for the contents of a quasiquote;
+# `unquote` substitutes only at depth 1, and a symbol the macro did not bind is
+# a literal.
+sub _cap_lang_qq {
+	my ($node, $env, $depth) = @_;
+	$depth = 1 unless defined $depth;
+	return $node unless &_cap_lang_is_list($node);
+	my $head = &_cap_lang_head($node);
+	my @v = @{ $node->{v} };
+	if ($head eq 'unquote') {
+		if ($depth <= 1) { return &_cap_lang_qq_arg($v[1], $env); }
+		return { k => 'list', v => [ $v[0], &_cap_lang_qq($v[1], $env, $depth - 1) ] };
+	}
+	if ($head eq 'quasiquote') {
+		return { k => 'list', v => [ $v[0], &_cap_lang_qq($v[1], $env, $depth + 1) ] };
+	}
+	my @out;
+	foreach my $el (@v) {
+		if ($depth == 1 && &_cap_lang_head($el) eq 'unquote-splicing') {
+			my $arg = &_cap_lang_qq_arg($el->{v}[1], $env);
+			if (&_cap_lang_is_list($arg)) { push @out, @{ $arg->{v} }; }
+			else { push @out, $arg; }
+			next;
+		}
+		push @out, &_cap_lang_qq($el, $env, $depth);
+	}
+	return { k => 'list', v => \@out };
+}
+
+sub _cap_lang_qq_arg {
+	my ($node, $env) = @_;
+	if (ref $node eq 'HASH' && ($node->{k} // '') eq 'sym' && exists $env->{ $node->{v} }) {
+		return $env->{ $node->{v} };
+	}
+	return $node;
+}
+
+# Expand macros throughout a form. A macro body is a template (quasiquote) over
+# the caller's raw argument nodes; the expansion is then walked again so macros
+# can compose. `quote` is inert.
+sub _cap_lang_expand {
+	my ($node, $macros, $depth) = @_;
+	$depth ||= 0;
+	return { k => 'err', v => 'macro_depth' } if $depth > 64;
+	return $node unless &_cap_lang_is_list($node);
+	my $head = &_cap_lang_head($node);
+	return $node if $head eq 'quote';
+	if ($head ne '' && exists $macros->{$head}) {
+		my $m = $macros->{$head};
+		my @args = @{ $node->{v} }[ 1 .. $#{$node->{v}} ];
+		return { k => 'err', v => 'macro_arity:' . $head }
+			unless @args == @{ $m->{params} };
+		my %env;
+		@env{ @{ $m->{params} } } = @args;
+		my $expanded = &_cap_lang_head($m->{body}) eq 'quasiquote'
+			? &_cap_lang_qq($m->{body}{v}[1], \%env, 1)
+			: $m->{body};
+		return &_cap_lang_expand($expanded, $macros, $depth + 1);
+	}
+	my @out;
+	foreach my $el (@{ $node->{v} }) {
+		my $x = &_cap_lang_expand($el, $macros, $depth + 1);
+		return $x if &_cap_lang_is_err($x);
+		push @out, $x;
+	}
+	return { k => 'list', v => \@out };
+}
+
+# Collect every defmacro in the source before compiling, so a capability may use
+# a macro declared later in the file.
+sub _cap_lang_collect_macros {
+	my ($forms) = @_;
+	my %macros;
+	foreach my $f (@$forms) {
+		next unless &_cap_lang_head($f) eq 'defmacro';
+		my $sig = $f->{v}[1];
+		return { ok => 0, error => 'bad_defmacro' }
+			unless &_cap_lang_is_list($sig) && @{ $sig->{v} };
+		my $name = &_cap_lang_head($sig);
+		return { ok => 0, error => 'bad_macro_name' }
+			unless $name =~ /^[a-z][a-z0-9_-]*$/;
+		my @params;
+		foreach my $p (@{ $sig->{v} }[ 1 .. $#{$sig->{v}} ]) {
+			return { ok => 0, error => 'bad_macro_param' }
+				unless ref $p eq 'HASH' && ($p->{k} // '') eq 'sym';
+			push @params, $p->{v};
+		}
+		my @body = @{ $f->{v} }[ 2 .. $#{$f->{v}} ];
+		return { ok => 0, error => 'macro_needs_one_body' } unless @body == 1;
+		$macros{$name} = { params => \@params, body => $body[0] };
+	}
+	return { ok => 1, macros => \%macros };
+}
+
+# ---- capability compilation ----------------------------------------------
+
+# Slots are declared as (name type [required] [(values a b c)]).
+sub _cap_lang_slots {
+	my ($nodes, $errors) = @_;
+	my %slots;
+	foreach my $n (@$nodes) {
+		next unless &_cap_lang_is_list($n) && @{ $n->{v} };
+		my $name = &_cap_lang_head($n);
+		next unless $name =~ /^[a-z][a-z0-9_]{0,40}$/;
+		my @rest = @{ $n->{v} }[ 1 .. $#{$n->{v}} ];
+		my $type = @rest && ref $rest[0] eq 'HASH' && ($rest[0]{k} // '') eq 'sym'
+			? $rest[0]{v}
+			: 'string';
+		my $slot = { type => $type, required => 0 };
+		foreach my $r (@rest[ 1 .. $#rest ]) {
+			my $h = &_cap_lang_head($r);
+			$h = ($r->{v} // '')
+				if !length($h) && ref $r eq 'HASH' && ($r->{k} // '') eq 'sym';
+			if ($h eq 'required') { $slot->{required} = 1; }
+			elsif ($h eq 'values' && &_cap_lang_is_list($r)) {
+				$slot->{values} = [ map { &_cap_lang_value($_) } @{ $r->{v} }[ 1 .. $#{$r->{v}} ] ];
+			}
+		}
+		$slots{$name} = $slot;
+	}
+	return \%slots;
+}
+
+# Compile one expanded term to a closed primitive. Anything the executor does not
+# declare is refused here, before it can reach a prompt or a route.
+sub _cap_lang_term {
+	my ($node) = @_;
+	return { k => 'err', v => 'bad_term' } unless &_cap_lang_is_list($node);
+	my $head = &_cap_lang_head($node);
+	my @a = @{ $node->{v} }[ 1 .. $#{$node->{v}} ];
+	my $str = sub {
+		return $_[0] && &_cap_lang_is_str($_[0]) ? $_[0]{v} : '';
+	};
+	if ($head eq 'say') {
+		my $text = &$str($a[0]);
+		return { k => 'err', v => 'say_needs_text' } unless length $text;
+		return { prim => 'say', text => $text };
+	}
+	if ($head eq 'find') {
+		my $query = &$str($a[0]);
+		return { k => 'err', v => 'find_needs_query' } unless length $query;
+		return { prim => 'find', query => $query };
+	}
+	if ($head eq 'open-app') {
+		my $app = &$str($a[0]);
+		return { k => 'err', v => 'open_app_needs_app' } unless length $app;
+		return { prim => 'open_app', app => $app };
+	}
+	if ($head eq 'play-music') {
+		my $query = &$str($a[0]);
+		return { k => 'err', v => 'play_music_needs_query' } unless length $query;
+		my %args = (query => $query);
+		for (my $i = 1; $i + 1 < @a; $i += 2) {
+			my $k = ref $a[$i] eq 'HASH' && ($a[$i]{k} // '') eq 'kw' ? $a[$i]{v} : '';
+			$args{$k} = &_cap_lang_value($a[$i + 1]) if length $k;
+		}
+		return { prim => 'play_music', %args };
+	}
+	if ($head eq 'app') {
+		my $app = &$str($a[0]);
+		my $do = &$str($a[1]);
+		return { k => 'err', v => 'app_needs_app' } unless length $app;
+		return { k => 'err', v => 'app_needs_do' } unless length $do;
+		my %params;
+		foreach my $p (@a[ 2 .. $#a ]) {
+			next unless &_cap_lang_is_list($p) && @{ $p->{v} };
+			my $key = &_cap_lang_head($p);
+			$params{$key} = &_cap_lang_value($p->{v}[1]) if length $key;
+		}
+		return { prim => 'app', app => $app, do => $do, params => \%params };
+	}
+	if ($head eq 'set-setting') {
+		my ($app, $setting, $value) = (&$str($a[0]), &$str($a[1]), &$str($a[2]));
+		return { k => 'err', v => 'set_setting_needs_fields' }
+			unless length $app && length $setting;
+		return { prim => 'set_setting', app => $app, setting => $setting, value => $value };
+	}
+	if ($head eq 'toggle') {
+		my $app = &$str($a[0]);
+		my $value = &$str($a[1]);
+		return { k => 'err', v => 'toggle_needs_app' } unless length $app;
+		return { prim => 'toggle', app => $app, value => $value };
+	}
+	if ($head eq 'stage') {
+		my ($app, $when, $text) = (&$str($a[0]), &$str($a[1]), &$str($a[2]));
+		return { k => 'err', v => 'stage_needs_app' } unless length $app;
+		return { prim => 'stage', app => $app, when => $when, text => $text };
+	}
+	if ($head eq 'tool') {
+		my $tool = &$str($a[0]);
+		return { k => 'err', v => 'tool_needs_name' } unless length $tool;
+		my %params;
+		foreach my $p (@a[ 1 .. $#a ]) {
+			next unless &_cap_lang_is_list($p) && @{ $p->{v} };
+			my $key = &_cap_lang_head($p);
+			$params{$key} = &_cap_lang_value($p->{v}[1]) if length $key;
+		}
+		return { prim => 'tool', tool => $tool, params => \%params };
+	}
+	if ($head eq 'run-command') {
+		my $command = &$str($a[0]);
+		return { k => 'err', v => 'run_command_needs_command' } unless length $command;
+		return { prim => 'run_command', command => $command };
+	}
+	if ($head eq 'compute') {
+		my $expr = &$str($a[0]);
+		return { k => 'err', v => 'compute_needs_expr' } unless length $expr;
+		return { prim => 'compute', expr => $expr };
+	}
+	return { k => 'err', v => 'unknown_primitive:' . $head };
+}
+
+sub _cap_lang_effect_of {
+	my ($prim, $opts) = @_;
+	my $name = ref $prim eq 'HASH' ? ($prim->{prim} // '') : '';
+	if ($name eq 'app') {
+		if (ref $opts->{action_kind} eq 'CODE') {
+			my $kind = eval { $opts->{action_kind}->($prim->{app}, $prim->{do}) };
+			return 'read' if defined $kind && $kind eq 'read';
+		}
+		return 'write';
+	}
+	if ($name eq 'tool') {
+		if (ref $opts->{tool_kind} eq 'CODE') {
+			my $kind = eval { $opts->{tool_kind}->($prim->{tool}) };
+			return 'read' if defined $kind && $kind eq 'read';
+			return 'write' if defined $kind && $kind eq 'write';
+		}
+		return 'write';
+	}
+	return $CAP_PRIM_EFFECT{$name} // 'write';
+}
+
+# The least upper bound of the body's effects.
+sub _cap_lang_effect {
+	my ($body, $opts) = @_;
+	my $rank = 0;
+	foreach my $p (@$body) {
+		my $e = &_cap_lang_effect_of($p, $opts);
+		my $r = $CAP_EFFECT_RANK{$e} // $CAP_EFFECT_RANK{write};
+		$rank = $r if $r > $rank;
+	}
+	return $CAP_EFFECT_ORDER[$rank];
+}
+
+sub _cap_lang_max_effect {
+	my ($declared, $inferred) = @_;
+	my $d = defined $declared ? $CAP_EFFECT_RANK{$declared} : undef;
+	my $i = defined $inferred ? $CAP_EFFECT_RANK{$inferred} : undef;
+	$d = 0 unless defined $d;
+	$i = 0 unless defined $i;
+	return $CAP_EFFECT_ORDER[ $d > $i ? $d : $i ];
+}
+
+sub _cap_lang_fingerprint_required {
+	my ($body) = @_;
+	foreach my $p (@$body) {
+		return 1 if (($p->{prim} // '') =~ /^(?:compute|run_command)$/);
+	}
+	return 0;
+}
+
+sub _cap_lang_compile_one {
+	my ($form, $macros, $opts) = @_;
+	my $sig = $form->{v}[1];
+	return { ok => 0, errors => ['bad_define_capability'] }
+		unless &_cap_lang_is_list($sig) && @{ $sig->{v} };
+	my $raw = &_cap_lang_head($sig);
+	return { ok => 0, errors => ['bad_capability_name'] }
+		unless $raw =~ /^[a-z][a-z0-9_-]{1,40}$/;
+	# A Lisp name may use hyphens; the registry vocabulary is underscores.
+	(my $name = $raw) =~ tr/-/_/;
+	my %ir = (
+		lang        => 1,
+		name        => $name,
+		words       => [],
+		effect      => undef,
+		group       => 'records',
+		confirm     => '',
+		desc        => '',
+		route       => '',
+		method      => '',
+		returns     => '',
+		answers     => [],
+		cost        => '',
+		scope       => '',
+		permission  => '',
+		surfaces    => [qw(guide associate script)],
+		slots       => {},
+		body        => [],
+		fingerprint => 0,
+		source      => 'jawncode',
+	);
+	my @errors;
+	foreach my $c (@{ $form->{v} }[ 2 .. $#{$form->{v}} ]) {
+		my $h = &_cap_lang_head($c);
+		my @a = @{ $c->{v} }[ 1 .. $#{$c->{v}} ];
+		if ($h eq 'words') {
+			$ir{words} = [ grep { defined } map { &_cap_lang_is_str($_) ? $_->{v} : undef } @a ];
+		}
+		elsif ($h eq 'effect') {
+			my $e = @a && ref $a[0] eq 'HASH' && ($a[0]{k} // '') eq 'kw' ? $a[0]{v} : '';
+			push @errors, 'bad_effect' unless exists $CAP_EFFECT_RANK{$e};
+			$ir{effect} = $e;
+		}
+		elsif ($h eq 'group') {
+			my $g = @a && ref $a[0] eq 'HASH' && ($a[0]{k} // '') eq 'kw' ? $a[0]{v} : '';
+			push @errors, 'bad_group' unless $CAP_GROUPS{$g};
+			$ir{group} = $g;
+		}
+		elsif ($h eq 'desc') {
+			$ir{desc} = @a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '';
+		}
+		elsif ($h eq 'route') {
+			$ir{route} = @a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '';
+		}
+		elsif ($h eq 'method') {
+			$ir{method} = lc(@a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '');
+		}
+		elsif ($h eq 'returns') {
+			$ir{returns} = @a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '';
+		}
+		elsif ($h eq 'answers') {
+			$ir{answers} = [ map { &_cap_lang_is_str($_) ? $_->{v} : () } @a ];
+		}
+		elsif ($h eq 'cost') {
+			my $v = @a && ref $a[0] eq 'HASH' && ($a[0]{k} // '') eq 'kw' ? $a[0]{v} : '';
+			push @errors, 'bad_cost' unless $v =~ /^(?:fast|model)$/;
+			$ir{cost} = $v;
+		}
+		elsif ($h eq 'scope') {
+			my $v = @a && ref $a[0] eq 'HASH' && ($a[0]{k} // '') eq 'kw' ? $a[0]{v} : '';
+			push @errors, 'bad_scope' unless $v =~ /^(?:local|peer)$/;
+			$ir{scope} = $v;
+		}
+		elsif ($h eq 'permission') {
+			my $v = @a && ref $a[0] eq 'HASH' && ($a[0]{k} // '') eq 'kw' ? $a[0]{v} : '';
+			push @errors, 'bad_permission' unless $v =~ /^[a-z][a-z0-9_]{1,20}$/;
+			$ir{permission} = $v;
+		}
+		elsif ($h eq 'confirm') {
+			$ir{confirm} = @a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '';
+		}
+		elsif ($h eq 'surfaces') {
+			my @s = map {
+				ref $_ eq 'HASH' && ($_->{k} // '') eq 'kw' ? $_->{v} : ()
+			} @a;
+			push @errors, 'bad_surface' if grep { !$CAP_SURFACES{$_} } @s;
+			$ir{surfaces} = \@s if @s;
+		}
+		elsif ($h eq 'slots') {
+			$ir{slots} = &_cap_lang_slots(\@a, \@errors);
+		}
+		elsif ($h eq 'does') {
+			foreach my $term (@a) {
+				my $x = &_cap_lang_expand($term, $macros, 0);
+				if (&_cap_lang_is_err($x)) { push @errors, $x->{v}; next; }
+				my $prim = &_cap_lang_term($x);
+				if (&_cap_lang_is_err($prim)) { push @errors, $prim->{v}; next; }
+				push @{ $ir{body} }, $prim;
+			}
+		}
+		else {
+			push @errors, 'unknown_clause:' . $h;
+		}
+	}
+	push @errors, 'no_body' unless @{ $ir{body} };
+	my $inferred = &_cap_lang_effect($ir{body}, $opts);
+	$ir{effect} = &_cap_lang_max_effect($ir{effect}, $inferred);
+	$ir{fingerprint} = &_cap_lang_fingerprint_required($ir{body}) ? 1 : 0;
+	$ir{fingerprint} = 1 if $ir{effect} eq 'compute';
+	my $v = &capability_lang_validate(\%ir);
+	push @errors, @{ $v->{errors} || [] } unless $v->{ok};
+	return { ok => @errors ? 0 : 1, ir => \%ir, errors => \@errors };
+}
+
+# Compile a `(program name (call "cap" (slot value) ...) ...)` form. A program
+# is one utterance that carries several intents: the steps run in order, each
+# naming a declared capability and binding its slots. The program's effect is the
+# least upper bound of its steps; it needs the fingerprint if any step does.
+sub _cap_lang_compile_program {
+	my ($form, $caps, $macros, $opts) = @_;
+	my $raw = $form->{v}[1];
+	my $raw_name = ref $raw eq 'HASH' && ($raw->{k} // '') eq 'sym' ? ($raw->{v} // '') : '';
+	return { ok => 0, errors => ['bad_program_name'] }
+		unless $raw_name =~ /^[a-z][a-z0-9_-]{1,40}$/;
+	(my $name = $raw_name) =~ tr/-/_/;
+	my (@steps, @errors);
+	foreach my $s (@{ $form->{v} }[ 2 .. $#{$form->{v}} ]) {
+		my $head = &_cap_lang_head($s);
+		if ($head ne 'call') { push @errors, 'unknown_program_step:' . $head; next; }
+		my @a = @{ $s->{v} }[ 1 .. $#{$s->{v}} ];
+		my $raw_cap = @a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '';
+		(my $cap_name = $raw_cap) =~ tr/-/_/;
+		my $cap = $caps->{$cap_name};
+		if (!$cap) { push @errors, 'unknown_capability:' . $cap_name; next; }
+		my %args;
+		foreach my $arg (@a[ 1 .. $#a ]) {
+			next unless &_cap_lang_is_list($arg) && @{ $arg->{v} };
+			my $slot = &_cap_lang_head($arg);
+			my $value = &_cap_lang_value($arg->{v}[1]);
+			if (ref $value eq 'HASH') {
+				push @errors, 'program_arg_not_literal:' . $slot;
+				next;
+			}
+			$args{$slot} = $value if length $slot;
+		}
+		foreach my $slot (keys %{ $cap->{slots} || {} }) {
+			next unless $cap->{slots}{$slot}{required};
+			push @errors, 'missing_arg:' . $cap_name . '/' . $slot unless exists $args{$slot};
+		}
+		foreach my $slot (sort keys %args) {
+			push @errors, 'unknown_arg:' . $cap_name . '/' . $slot
+				unless exists $cap->{slots}{$slot};
+		}
+		push @steps, {
+			capability  => $cap_name,
+			args        => \%args,
+			effect      => $cap->{effect} // 'read',
+			group       => $cap->{group} // 'records',
+			fingerprint => $cap->{fingerprint} ? 1 : 0,
+		};
+	}
+	push @errors, 'no_steps' unless @steps;
+	my ($rank, $fingerprint) = (0, 0);
+	foreach my $st (@steps) {
+		my $r = $CAP_EFFECT_RANK{ $st->{effect} } // 0;
+		$rank = $r if $r > $rank;
+		$fingerprint = 1 if $st->{fingerprint};
+	}
+	my $program = {
+		lang        => 1,
+		kind        => 'program',
+		name        => $name,
+		steps       => \@steps,
+		effect      => $CAP_EFFECT_ORDER[$rank],
+		fingerprint => $fingerprint,
+		source      => 'jawncode',
+	};
+	return { ok => @errors ? 0 : 1, program => $program, errors => \@errors };
+}
+
+# Compile a whole source: collect macros, then compile every capability form.
+sub capability_lang_compile {
+	my ($text, %opts) = @_;
+	my $read = &capability_lang_read($text);
+	return { ok => 0, capabilities => [], programs => [], errors => [ $read->{error} // 'read_failed' ] }
+		unless $read->{ok};
+	my $mc = &_cap_lang_collect_macros($read->{forms});
+	return { ok => 0, capabilities => [], programs => [], errors => [ $mc->{error} ] }
+		unless $mc->{ok};
+	my (@caps, @program_forms, @errors);
+	my %seen;
+	foreach my $f (@{ $read->{forms} }) {
+		my $h = &_cap_lang_head($f);
+		next if $h eq '' || $h eq 'defmacro';
+		if ($h eq 'program') { push @program_forms, $f; next; }
+		if ($h ne 'define-capability') {
+			push @errors, 'unknown_form:' . $h;
+			next;
+		}
+		my $one = &_cap_lang_compile_one($f, $mc->{macros}, \%opts);
+		if ($one->{ir} && $one->{ir}{name}) {
+			my $n = $one->{ir}{name};
+			if ($seen{$n}++) { push @errors, 'duplicate_capability:' . $n; next; }
+		}
+		push @caps, $one->{ir} if $one->{ir};
+		push @errors, @{ $one->{errors} || [] } unless $one->{ok};
+	}
+	my %caps_by = map { $_->{name} => $_ } @caps;
+	my (@programs, %seen_program);
+	foreach my $f (@program_forms) {
+		my $one = &_cap_lang_compile_program($f, \%caps_by, $mc->{macros}, \%opts);
+		if ($one->{program} && length($one->{program}{name} // '')) {
+			my $n = $one->{program}{name};
+			if ($seen_program{$n}++) { push @errors, 'duplicate_program:' . $n; next; }
+		}
+		push @programs, $one->{program} if $one->{program};
+		push @errors, @{ $one->{errors} || [] } unless $one->{ok};
+	}
+	push @errors, 'no_capabilities' unless @caps || @programs || @errors;
+	return {
+		ok           => @errors ? 0 : 1,
+		capabilities => \@caps,
+		programs     => \@programs,
+		errors       => \@errors,
+	};
+}
+
+# Validate a compiled record. Effects are inferred, but the surface/primitive
+# partition and the fingerprint rule are hard checks.
+sub capability_lang_validate {
+	my ($ir) = @_;
+	return { ok => 0, errors => ['not_object'] } unless ref $ir eq 'HASH';
+	my @errors;
+	my $name = $ir->{name} // '';
+	push @errors, 'bad_name' unless $name =~ /^[a-z][a-z0-9_]{1,40}$/;
+	my $words = ref $ir->{words} eq 'ARRAY' ? $ir->{words} : [];
+	push @errors, 'no_words' unless @$words;
+	foreach my $w (@$words) {
+		push @errors, 'bad_word'
+			unless defined $w && !ref $w && length $w && $w !~ /[\x00-\x1f\x7f]/;
+	}
+	my $answers = ref $ir->{answers} eq 'ARRAY' ? $ir->{answers} : [];
+	foreach my $a (@$answers) {
+		push @errors, 'bad_answer' unless defined $a && !ref $a && length $a;
+	}
+	push @errors, 'bad_cost'
+		if length($ir->{cost} // '') && ($ir->{cost} // '') !~ /^(?:fast|model)$/;
+	push @errors, 'bad_scope'
+		if length($ir->{scope} // '') && ($ir->{scope} // '') !~ /^(?:local|peer)$/;
+	my $surfaces = ref $ir->{surfaces} eq 'ARRAY' ? $ir->{surfaces} : [];
+	push @errors, 'no_surfaces' unless @$surfaces;
+	my %surface;
+	foreach my $s (@$surfaces) {
+		push @errors, 'bad_surface' unless $CAP_SURFACES{$s};
+		$surface{$s} = 1;
+	}
+	my $group = $ir->{group} // 'records';
+	push @errors, 'bad_group' unless $CAP_GROUPS{$group};
+	my $body = ref $ir->{body} eq 'ARRAY' ? $ir->{body} : [];
+	push @errors, 'no_body' unless @$body;
+	foreach my $p (@$body) {
+		my $prim = ref $p eq 'HASH' ? ($p->{prim} // '') : '';
+		push @errors, 'bad_primitive:' . $prim unless $CAP_PRIM_EFFECT{$prim};
+		my $allow = $CAP_PRIM_SURFACE{$prim} || {};
+		foreach my $s (keys %surface) {
+			push @errors, 'primitive_not_on_surface:' . $s unless $allow->{$s};
+		}
+		if ($prim =~ /^(?:compute|run_command)$/ && !$ir->{fingerprint}) {
+			push @errors, 'compute_needs_fingerprint';
+		}
+		my $params = ref $p->{params} eq 'HASH' ? $p->{params} : {};
+		foreach my $key (keys %$params) {
+			my $value = $params->{$key};
+			if (ref $value eq 'HASH' && defined $value->{slot}) {
+				push @errors, 'unknown_slot:' . $value->{slot}
+					unless exists $ir->{slots}{ $value->{slot} };
+			}
+		}
+	}
+	return { ok => @errors ? 0 : 1, errors => \@errors };
+}
+
+# The effect a compiled record carries (the inferred least upper bound).
+sub capability_lang_effect {
+	my ($ir) = @_;
+	return '' unless ref $ir eq 'HASH';
+	return $ir->{effect} // '';
+}
+
+# Canonical JSON (sorted keys, no whitespace) -> lowercase hex SHA-256, the same
+# pin AgentTools uses, so a reviewed record and the live one compare as strings.
+sub capability_lang_hash {
+	my ($ir) = @_;
+	$ir = {} unless defined $ir;
+	return sha256_hex(JSON::PP->new->canonical->encode($ir));
+}
+
+# A per-surface projection: which capabilities this surface may offer, given the
+# device controls and whether the fingerprint unlock is granted. This mirrors
+# voice_action_allowed's level/type gate for the voice surface.
+sub capability_lang_offer {
+	my ($irs, $surface, $controls) = @_;
+	$surface = 'guide' unless defined $surface && length $surface;
+	$controls = {} unless ref $controls eq 'HASH';
+	my $level = $controls->{level} // 'full';
+	my $revealed = $controls->{revealed} ? 1 : 0;
+	my $types = ref $controls->{types} eq 'HASH' ? $controls->{types} : {};
+	my @out;
+	foreach my $ir (@{ $irs || [] }) {
+		next unless ref $ir eq 'HASH';
+		my $surfaces = ref $ir->{surfaces} eq 'ARRAY' ? $ir->{surfaces} : [];
+		next unless grep { $_ eq $surface } @$surfaces;
+		next if $ir->{fingerprint} && !$revealed;
+		my $group = $ir->{group} // 'records';
+		next if exists $types->{$group} && !$types->{$group};
+		my $effect = $ir->{effect} // 'read';
+		if ($surface eq 'voice') {
+			next if $level eq 'answers' && $effect ne 'read';
+			next if $level eq 'act' && $effect eq 'write'
+				&& ($group eq 'system' || $group eq 'remote' || $group eq 'generate');
+		}
+		push @out, $ir->{name};
+	}
+	return \@out;
+}
+
+# ---- sources --------------------------------------------------------------
+
+# Exactly one source: `data` (a string), `file` (a path) or `setting` (a synced
+# __president setting). A file is the base surface; a setting is an extension.
+sub capability_lang_source {
+	my (%opts) = @_;
+	my @given = grep { defined $opts{$_} && length $opts{$_} } qw(data file setting);
+	return { ok => 0, error => 'source_required' } unless @given;
+	return { ok => 0, error => 'source_ambiguous' } if @given > 1;
+	my $via = $given[0];
+	return { ok => 1, text => $opts{data}, via => 'data' } if $via eq 'data';
+	if ($via eq 'file') {
+		my $r = &_cap_lang_slurp($opts{file});
+		return $r unless $r->{ok};
+		return { ok => 1, text => $r->{text}, via => 'file', path => $opts{file} };
+	}
+	my $raw = eval {
+		&subs::setting_grabber({
+			app => '__president', setting => $opts{setting}, device => 'all',
+		});
+	};
+	return { ok => 0, error => 'setting_unreadable' } unless defined $raw;
+	return { ok => 1, text => $raw, via => 'setting', setting => $opts{setting} };
+}
+
+# Source -> compile, with the source route reported back.
+sub capability_lang_run {
+	my (%opts) = @_;
+	my $src = &capability_lang_source(%opts);
+	return { ok => 0, capabilities => [], errors => [ $src->{error} ] }
+		unless $src->{ok};
+	my $res = &capability_lang_compile($src->{text}, %opts);
+	$res->{via} = $src->{via};
+	return $res;
+}
+
+# ---- emitters and the golden compile --------------------------------------
+
+# A registry name as a jawncode identifier/slot. Hyphens and anything else that
+# is not [a-z0-9_] become '_', and a leading digit gets a 'p_' prefix.
+sub _cap_lang_sym {
+	my ($s) = @_;
+	$s = '' unless defined $s;
+	$s = lc $s;
+	$s =~ s/[^a-z0-9_]+/_/g;
+	$s =~ s/^_+|_+$//g;
+	$s = 'p_' . $s if $s =~ /^[0-9]/;
+	$s = 'p' if $s eq '';
+	return $s;
+}
+
+# A string as a jawncode string literal body: backslash, quote, and the
+# whitespace control characters escaped; other control bytes dropped.
+sub _cap_lang_quote {
+	my ($s) = @_;
+	$s = '' unless defined $s;
+	$s =~ s/\\/\\\\/g;
+	$s =~ s/"/\\"/g;
+	$s =~ s/\n/\\n/g;
+	$s =~ s/\r/\\r/g;
+	$s =~ s/\t/\\t/g;
+	$s =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]//g;
+	return $s;
+}
+
+# One @gb::app_actions row as a define-capability form. The action's declared
+# params become slots, and the body calls the same app/do with those slots.
+sub capability_lang_emit_app_action {
+	my ($row, %opts) = @_;
+	return '' unless ref $row eq 'HASH';
+	my $app = $row->{app} // '';
+	my $do = $row->{do} // '';
+	return '' unless length $app && length $do;
+	my $kind = (($row->{kind} // 'read') eq 'write') ? 'write' : 'read';
+	my $name = &_cap_lang_sym($app . '_' . $do);
+	my $params = ref $row->{params} eq 'HASH' ? $row->{params} : {};
+	my $required = ref $row->{required} eq 'HASH' ? $row->{required} : {};
+	my @params = sort keys %$params;
+	my $desc = $row->{desc} // ($app . ' ' . $do);
+	my $group = $opts{group} // 'records';
+	my $contract = ref $opts{contract} eq 'HASH' ? $opts{contract} : {};
+	my $src = "(define-capability ($name)\n";
+	$src .= '  (words "' . &_cap_lang_quote($desc) . "\")\n";
+	$src .= '  (desc "' . &_cap_lang_quote($desc) . "\")\n";
+	$src .= '  (effect :' . $kind . ")\n";
+	$src .= '  (group :' . $group . ")\n" if $CAP_GROUPS{$group};
+	$src .= '  (route "' . &_cap_lang_quote($row->{route}) . "\")\n" if length($row->{route} // '');
+	$src .= '  (method "' . lc($row->{method} // '') . "\")\n" if length($row->{method} // '');
+	$src .= "  (surfaces :voice :guide :associate :script)\n";
+	$src .= '  (returns "' . &_cap_lang_quote($contract->{returns}) . "\")\n" if length($contract->{returns} // '');
+	if (ref $contract->{answers} eq 'ARRAY' && @{ $contract->{answers} }) {
+		$src .= '  (answers' . join('', map { ' "' . &_cap_lang_quote($_) . '"' } @{ $contract->{answers} }) . ")\n";
+	}
+	$src .= '  (cost :' . $contract->{cost} . ")\n" if length($contract->{cost} // '');
+	$src .= '  (scope :' . $contract->{scope} . ")\n" if length($contract->{scope} // '');
+	$src .= '  (permission :' . lc($contract->{permission}) . ")\n" if length($contract->{permission} // '');
+	if ($kind eq 'write' && defined $row->{confirm} && length $row->{confirm}) {
+		$src .= '  (confirm "' . &_cap_lang_quote($row->{confirm}) . "\")\n";
+	}
+	if (@params) {
+		$src .= "  (slots\n";
+		foreach my $p (@params) {
+			my $sym = &_cap_lang_sym($p);
+			$src .= '    (' . $sym . ' string' . ($required->{$p} ? ' required' : '') . ")\n";
+		}
+		$src .= "  )\n";
+	}
+	$src .= '  (does (app "' . &_cap_lang_quote($app) . '" "' . &_cap_lang_quote($do) . '"';
+	foreach my $p (@params) {
+		my $sym = &_cap_lang_sym($p);
+		$src .= ' (' . $sym . ' $' . $sym . ')';
+	}
+	$src .= "))\n)\n";
+	return $src;
+}
+
+# One @gb::guide_tools entry as a define-capability form. The tool's args become
+# slots and the body calls the closed `tool` primitive by name.
+sub capability_lang_emit_guide_tool {
+	my ($tool, %opts) = @_;
+	return '' unless ref $tool eq 'HASH';
+	my $name = &_cap_lang_sym($tool->{name} // '');
+	return '' unless length $name;
+	my $args = ref $tool->{args} eq 'HASH' ? $tool->{args} : {};
+	my @args = sort keys %$args;
+	my $group = $opts{group} // 'records';
+	my $desc = $tool->{desc} // $name;
+	my $src = "(define-capability ($name)\n";
+	$src .= '  (words "' . &_cap_lang_quote($desc) . "\")\n";
+	$src .= '  (desc "' . &_cap_lang_quote($desc) . "\")\n";
+	$src .= '  (group :' . $group . ")\n" if $CAP_GROUPS{$group};
+	$src .= "  (surfaces :voice :guide :associate :script)\n";
+	if (@args) {
+		$src .= "  (slots\n";
+		foreach my $a (@args) { $src .= '    (' . &_cap_lang_sym($a) . " string)\n"; }
+		$src .= "  )\n";
+	}
+	$src .= '  (does (tool "' . &_cap_lang_quote($name) . '"';
+	foreach my $a (@args) {
+		my $sym = &_cap_lang_sym($a);
+		$src .= ' (' . $sym . ' $' . $sym . ')';
+	}
+	$src .= "))\n)\n";
+	return $src;
+}
+
+# Emit, compile and diff every registry entry. `tool_kind` is a callback naming
+# a guide tool's read/write kind (the controller's two lexical maps); without it
+# a tool is a write, the conservative default. The comparison covers the fields
+# both records carry: name, effect, slot/param names, and the write's confirm.
+sub capability_lang_golden_compile {
+	my ($app_rows, $guide_tools, %opts) = @_;
+	$app_rows = [] unless ref $app_rows eq 'ARRAY';
+	$guide_tools = [] unless ref $guide_tools eq 'ARRAY';
+	my (%app_by, %tool_by);
+	my $source = '';
+	my $contract_cb = $opts{contract};
+	my $app_group_cb = $opts{app_group};
+	my $tool_group_cb = $opts{tool_group};
+	foreach my $r (@$app_rows) {
+		next unless ref $r eq 'HASH' && length($r->{app} // '') && length($r->{do} // '');
+		$app_by{ $r->{app} . '/' . $r->{do} } = $r;
+		my $contract_row = ref $contract_cb eq 'CODE' ? $contract_cb->($r->{app}, $r->{do}) : undef;
+		my $group = ref $app_group_cb eq 'CODE' ? $app_group_cb->($r->{app}, $r->{do}) : 'records';
+		$source .= &capability_lang_emit_app_action($r, contract => $contract_row, group => $group);
+	}
+	foreach my $t (@$guide_tools) {
+		next unless ref $t eq 'HASH' && length($t->{name} // '');
+		$tool_by{ $t->{name} } = $t;
+		my $group = ref $tool_group_cb eq 'CODE' ? $tool_group_cb->($t->{name}) : 'records';
+		$source .= &capability_lang_emit_guide_tool($t, group => $group);
+	}
+	my $action_kind = sub {
+		my ($app, $do) = @_;
+		my $r = $app_by{ $app . '/' . $do } or return 'write';
+		return (($r->{kind} // 'read') eq 'write') ? 'write' : 'read';
+	};
+	my %compile_opts = (action_kind => $action_kind);
+	$compile_opts{tool_kind} = $opts{tool_kind} if ref $opts{tool_kind} eq 'CODE';
+	my $compiled = &capability_lang_compile($source, %compile_opts);
+	my @mismatch = @{ $compiled->{errors} || [] };
+	my %ir = map { $_->{name} => $_ } @{ $compiled->{capabilities} || [] };
+	foreach my $r (@$app_rows) {
+		next unless ref $r eq 'HASH' && length($r->{app} // '') && length($r->{do} // '');
+		my $name = &_cap_lang_sym($r->{app} . '_' . $r->{do});
+		my $cap = $ir{$name};
+		if (!$cap) { push @mismatch, "$name: missing"; next; }
+		my $kind = (($r->{kind} // 'read') eq 'write') ? 'write' : 'read';
+		push @mismatch, "$name: effect $cap->{effect} != $kind"
+			unless ($cap->{effect} // '') eq $kind;
+		my @want = sort map { &_cap_lang_sym($_) } keys %{ ref $r->{params} eq 'HASH' ? $r->{params} : {} };
+		my @got = sort keys %{ $cap->{slots} || {} };
+		push @mismatch, "$name: slots [@got] != [@want]" unless "@got" eq "@want";
+		my %want_required = map { &_cap_lang_sym($_) => 1 }
+			keys %{ ref $r->{required} eq 'HASH' ? $r->{required} : {} };
+		my %got_required = map { $_ => 1 }
+			grep { $cap->{slots}{$_}{required} } keys %{ $cap->{slots} || {} };
+		push @mismatch, "$name: required [" . join(',', sort keys %got_required) . "] != ["
+			. join(',', sort keys %want_required) . ']'
+			if join(',', sort keys %want_required) ne join(',', sort keys %got_required);
+		push @mismatch, "$name: write without confirm"
+			if $kind eq 'write' && !length($cap->{confirm} // '');
+		push @mismatch, "$name: desc" if ($cap->{desc} // '') ne ($r->{desc} // '');
+		push @mismatch, "$name: route" if ($cap->{route} // '') ne ($r->{route} // '');
+		push @mismatch, "$name: method" if ($cap->{method} // '') ne lc($r->{method} // '');
+		if (ref $app_group_cb eq 'CODE') {
+			my $g = $app_group_cb->($r->{app}, $r->{do});
+			push @mismatch, "$name: group $cap->{group} != $g"
+				if defined $g && $CAP_GROUPS{$g} && ($cap->{group} // '') ne $g;
+		}
+		if (ref $contract_cb eq 'CODE') {
+			my $c = $contract_cb->($r->{app}, $r->{do});
+			if ($c) {
+				push @mismatch, "$name: returns" if ($cap->{returns} // '') ne ($c->{returns} // '');
+				my @want_answers = @{ ref $c->{answers} eq 'ARRAY' ? $c->{answers} : [] };
+				my @got_answers = @{ ref $cap->{answers} eq 'ARRAY' ? $cap->{answers} : [] };
+				push @mismatch, "$name: answers [@got_answers] != [@want_answers]"
+					if "@got_answers" ne "@want_answers";
+				push @mismatch, "$name: cost" if ($cap->{cost} // '') ne ($c->{cost} // '');
+				push @mismatch, "$name: scope" if ($cap->{scope} // '') ne ($c->{scope} // '');
+				push @mismatch, "$name: permission"
+					if ($cap->{permission} // '') ne lc($c->{permission} // '');
+			}
+		}
+	}
+	foreach my $t (@$guide_tools) {
+		next unless ref $t eq 'HASH' && length($t->{name} // '');
+		my $name = &_cap_lang_sym($t->{name});
+		my $cap = $ir{$name};
+		if (!$cap) { push @mismatch, "$name: missing"; next; }
+		my @want = sort map { &_cap_lang_sym($_) } keys %{ ref $t->{args} eq 'HASH' ? $t->{args} : {} };
+		my @got = sort keys %{ $cap->{slots} || {} };
+		push @mismatch, "$name: slots [@got] != [@want]" unless "@got" eq "@want";
+		push @mismatch, "$name: desc" if ($cap->{desc} // '') ne ($t->{desc} // '');
+		if (ref $tool_group_cb eq 'CODE') {
+			my $g = $tool_group_cb->($name);
+			push @mismatch, "$name: group $cap->{group} != $g"
+				if defined $g && $CAP_GROUPS{$g} && ($cap->{group} // '') ne $g;
+		}
+		if (ref $opts{tool_kind} eq 'CODE') {
+			my $kind = $opts{tool_kind}->($name);
+			push @mismatch, "$name: effect $cap->{effect} != $kind"
+				if defined $kind && ($cap->{effect} // '') ne $kind;
+		}
+	}
+	return {
+		ok           => @mismatch ? 0 : 1,
+		source       => $source,
+		capabilities => $compiled->{capabilities} || [],
+		errors       => $compiled->{errors} || [],
+		mismatches   => \@mismatch,
+	};
+}
+
+1;

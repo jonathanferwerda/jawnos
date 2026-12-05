@@ -1,0 +1,261 @@
+# tests-for: lib/JawnOS/Domain/CapabilityLang.pm scripts/capability_compile.pl lib/JawnOS/Domain/Loader.pm
+# covers:    The capability language: the reader, macro expansion (including a
+#            macro declared after its use), effect inference, the fingerprint
+#            mark for new computation, validation against the surface/primitive
+#            partition, canonical hashing, file/data sources, per-surface
+#            projection, and the compiler CLI.
+
+use strict;
+use warnings;
+no warnings 'once';
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Test::More;
+use File::Temp qw(tempfile);
+use JSON::PP ();
+
+require JawnOS::Domain::Loader;
+
+my $src = <<'LANG';
+(defmacro (nudge-volume by)
+  `(app "sound" "set_target" (target "self") (delta ,by)))
+
+(define-capability (volume-down)
+  (words "turn the volume down" "quieter")
+  (effect :write)
+  (group :system)
+  (confirm "I can lower the volume.")
+  (surfaces :voice :guide)
+  (does (nudge-volume -10)))
+
+(define-capability (mute-room)
+  (words "mute the room")
+  (surfaces :guide)
+  (does (nudge-volume -100) (say "Muted.")))
+
+(define-capability (run-demo)
+  (words "run the demo script")
+  (surfaces :guide)
+  (does (run-command "echo demo")))
+
+; declared after the capability that uses it
+(define-capability (late-say)
+  (words "say it late")
+  (surfaces :voice)
+  (does (shout "hello")))
+
+(defmacro (shout text)
+  `(say ,text))
+
+(define-capability (log-note)
+  (words "log a note")
+  (group :records)
+  (surfaces :voice)
+  (does (app "notes" "add" (text "hi"))))
+LANG
+
+my $compiled = subs::capability_lang_compile($src, action_kind => sub { 'write' });
+ok($compiled->{ok}, 'the source compiles') or diag explain $compiled->{errors};
+is(scalar @{ $compiled->{capabilities} }, 5, 'five capabilities compiled');
+
+my %by = map { $_->{name} => $_ } @{ $compiled->{capabilities} };
+
+# ---- macro expansion and effect inference ----------------------------------
+my $vd = $by{'volume_down'};
+is($vd->{effect}, 'write', 'an expanded app action infers write');
+is(scalar @{ $vd->{body} }, 1, 'the macro expanded to one term');
+is($vd->{body}[0]{prim}, 'app', 'the term is the app primitive');
+is($vd->{body}[0]{app}, 'sound', 'app name substituted');
+is($vd->{body}[0]{do}, 'set_target', 'action substituted');
+is($vd->{body}[0]{params}{target}, 'self', 'keyword/value param carried');
+is($vd->{body}[0]{params}{delta}, -10, 'the macro argument is substituted');
+ok(!$vd->{fingerprint}, 'an ordinary write needs no fingerprint');
+
+my $mr = $by{'mute_room'};
+is($mr->{effect}, 'write', 'read plus write is write');
+is(scalar @{ $mr->{body} }, 2, 'both terms survive');
+
+my $late = $by{'late_say'};
+is($late->{effect}, 'read', 'a macro declared later still expands');
+is($late->{body}[0]{text}, 'hello', 'the late macro substituted its argument');
+
+# ---- fingerprint rule ------------------------------------------------------
+my $rd = $by{'run_demo'};
+is($rd->{effect}, 'compute', 'run-command is compute');
+ok($rd->{fingerprint}, 'new computation is marked for the fingerprint');
+
+my $ro = subs::capability_lang_compile(
+	'(define-capability (say-hi) (words "say hi") (surfaces :voice) (does (say "hi")))');
+ok($ro->{ok}, 'a read-only capability compiles');
+is($ro->{capabilities}[0]{effect}, 'read', 'say is read');
+
+my $declared_read = subs::capability_lang_compile(
+	'(define-capability (declared-read) (words "read it") (effect :read) (surfaces :voice) (does (say "x")))');
+ok($declared_read->{ok}, 'an explicit :read effect is accepted');
+is($declared_read->{capabilities}[0]{effect}, 'read', 'the read effect survives (rank 0 is not false)');
+
+my $slot = subs::capability_lang_compile(
+	'(define-capability (set-plan) (words "set the plan") (slots (plan enum required)) (surfaces :guide) (does (app "power" "plan" (plan $plan))))',
+	action_kind => sub { 'write' });
+ok($slot->{ok}, 'a slot reference compiles');
+is_deeply($slot->{capabilities}[0]{body}[0]{params}{plan}, { slot => 'plan' },
+	'the slot reference is preserved in the term');
+
+my $bad_slot = subs::capability_lang_compile(
+	'(define-capability (uses-unknown) (words "x") (surfaces :guide) (does (app "power" "plan" (plan $nope))))',
+	action_kind => sub { 'write' });
+ok(!$bad_slot->{ok}, 'an undeclared slot is refused');
+my $bad_slot_named = grep { /^unknown_slot:/ } @{ $bad_slot->{errors} };
+ok($bad_slot_named, 'the refusal names the slot');
+
+my $tool = subs::capability_lang_compile(
+	'(define-capability (measure-now) (words "measure now") (slots (measure string)) (surfaces :voice) (does (tool "measure" (measure $measure))))',
+	tool_kind => sub { 'read' });
+ok($tool->{ok}, 'a tool term compiles');
+is($tool->{capabilities}[0]{effect}, 'read', 'the tool-kind callback sets the effect');
+
+ok($tool->{ok}, 'a tool term compiles');
+is($tool->{capabilities}[0]{effect}, 'read', 'the tool-kind callback sets the effect');
+
+# ---- stacked programs ------------------------------------------------------
+my $program_src = <<'LANG';
+(define-capability (house-light)
+  (words "light on")
+  (group :house)
+  (slots (where string required))
+  (surfaces :voice :guide)
+  (does (app "house" "set_light" (where $where))))
+
+(define-capability (start-appointment)
+  (words "start it")
+  (slots (name string required))
+  (surfaces :voice :guide)
+  (does (app "appointments" "start" (name $name))))
+
+(define-capability (play-music-now)
+  (words "play it")
+  (slots (query string required))
+  (surfaces :voice :guide)
+  (does (play-music "x")))
+
+(define-capability (remind-me)
+  (words "remind me")
+  (slots (text string required) (when string required))
+  (surfaces :voice :guide)
+  (does (app "clock" "timer" (text $text))))
+
+(program evening
+  (call "house-light" (where "outside"))
+  (call "start-appointment" (name "living room"))
+  (call "play-music-now" (query "star trek voyager"))
+  (call "remind-me" (text "chips") (when "5 minutes")))
+LANG
+
+my $prog = subs::capability_lang_compile($program_src, action_kind => sub { 'write' });
+ok($prog->{ok}, 'a stacked program compiles') or diag explain $prog->{errors};
+is(scalar @{ $prog->{programs} }, 1, 'one program');
+my $p = $prog->{programs}[0];
+is(scalar @{ $p->{steps} }, 4, 'four steps');
+is_deeply(
+	[ map { $_->{capability} } @{ $p->{steps} } ],
+	[qw(house_light start_appointment play_music_now remind_me)],
+	'the steps keep their order and contexts',
+);
+is($p->{steps}[0]{args}{where}, 'outside', 'the first context binds its slot');
+is($p->{steps}[3]{args}{text}, 'chips', 'the reminder context binds its slot');
+is($p->{effect}, 'write', 'the program is a write');
+ok(!$p->{fingerprint}, 'an ordinary program needs no fingerprint');
+
+my $bad_prog = subs::capability_lang_compile(
+	'(define-capability (needs) (words "needs") (slots (x string required)) (surfaces :voice) (does (say "x")))'
+	. ' (program pp (call "needs"))');
+ok(!$bad_prog->{ok}, 'a missing required argument is refused');
+my $missing = grep { /^missing_arg:/ } @{ $bad_prog->{errors} };
+ok($missing, 'the refusal names the missing argument');
+
+my $unknown = subs::capability_lang_compile(
+	'(program qq (call "nope"))');
+ok(!$unknown->{ok}, 'an unknown capability is refused');
+my $unknown_named = grep { /^unknown_capability:/ } @{ $unknown->{errors} };
+ok($unknown_named, 'the refusal names the capability');
+
+# ---- validation ------------------------------------------------------------
+my $bad = subs::capability_lang_compile(
+	'(define-capability (bad) (words "bad") (surfaces :peer) (does (run-command "x")))');
+ok(!$bad->{ok}, 'compute on a peer is refused');
+my $surface_named = grep { /^primitive_not_on_surface/ } @{ $bad->{errors} };
+ok($surface_named, 'the refusal names the surface');
+
+my $nobody = subs::capability_lang_compile(
+	'(define-capability (empty) (words "empty") (surfaces :guide) (does))');
+ok(!$nobody->{ok}, 'an empty body is refused');
+my $no_body = grep { /^no_body$/ } @{ $nobody->{errors} };
+ok($no_body, 'the refusal names the body');
+
+my $dupe = subs::capability_lang_compile(
+	'(define-capability (a) (words "a") (does (say "a")))'
+	. '(define-capability (a) (words "a") (does (say "a")))');
+ok(!$dupe->{ok}, 'a duplicate name is refused');
+
+# ---- hashing ---------------------------------------------------------------
+my $h1 = subs::capability_lang_hash($vd);
+my $h2 = subs::capability_lang_hash({ %{$vd} });
+is($h1, $h2, 'the hash is stable across a shallow copy');
+like($h1, qr/^[0-9a-f]{64}$/, 'the hash is a sha256 hex string');
+is(subs::capability_lang_effect($vd), 'write', 'the effect accessor reads the record');
+
+# ---- per-surface projection ------------------------------------------------
+my $caps = $compiled->{capabilities};
+is_deeply(
+	subs::capability_lang_offer($caps, 'guide', { level => 'full', revealed => 0 }),
+	[qw(volume_down mute_room)],
+	'the guide hides compute until the unlock',
+);
+is_deeply(
+	subs::capability_lang_offer($caps, 'guide', { level => 'full', revealed => 1 }),
+	[qw(volume_down mute_room run_demo)],
+	'the unlock includes compute',
+);
+is_deeply(
+	subs::capability_lang_offer($caps, 'voice', { level => 'answers', types => { system => 1 } }),
+	[qw(late_say)],
+	'answers offers reads only, and a write is refused',
+);
+is_deeply(
+	subs::capability_lang_offer($caps, 'voice', { level => 'act', types => { system => 1 } }),
+	[qw(late_say log_note)],
+	'act offers a plain write but not a system write',
+);
+
+# ---- sources ---------------------------------------------------------------
+my $from_data = subs::capability_lang_source(
+	data => '(define-capability (x) (words "x") (does (say "x")))');
+ok($from_data->{ok} && $from_data->{via} eq 'data', 'a data source is accepted');
+
+my ($fh, $path) = tempfile();
+print $fh '(define-capability (y) (words "y") (does (say "y")))';
+close $fh;
+my $from_file = subs::capability_lang_source(file => $path);
+ok($from_file->{ok} && $from_file->{via} eq 'file', 'a file source is accepted');
+unlink $path;
+
+my $ambiguous = subs::capability_lang_source(data => 'x', file => 'y');
+is($ambiguous->{error}, 'source_ambiguous', 'two sources are refused');
+
+my $run = subs::capability_lang_run(
+	data => '(define-capability (zz) (words "zz") (does (say "zz")))');
+ok($run->{ok} && $run->{via} eq 'data', 'run compiles a source and reports the route');
+
+# ---- the CLI ---------------------------------------------------------------
+my $cli = "$FindBin::Bin/../scripts/capability_compile.pl";
+my $out = qx{"$^X" "$cli" --data '(define-capability (cc) (words "cc") (does (say "cc")))' --json};
+is($? >> 8, 0, 'the CLI exits 0 on a good source');
+my $decoded = eval { JSON::PP->new->decode($out) };
+ok($decoded && $decoded->{ok}, 'the CLI prints the compiled IR as JSON');
+
+my $bad_out = qx{"$^X" "$cli" --data '(define-capability () (words))' 2>&1};
+isnt($? >> 8, 0, 'the CLI exits non-zero on a bad source');
+
+done_testing();
