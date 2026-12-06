@@ -184,7 +184,8 @@ like($mse, qr/var engine_only = !!\(song && typeof musicEngineOnlyFile == 'funct
 like($mse, qr/var blank = !!\(v && v\.getAttribute && !v\.getAttribute\('src'\)\);/, 'and treats its blank parked element as ready');
 like($mse, qr/var ready = !!m\.primary \|\| \(engine_only && blank\)/, 'a primary run is ready without #video metadata, and a blank engine-only row too');
 unlike($mse, qr/o\.setAttribute\('autoplay', ''\)/, 'the overlay is not created autoplaying');
-like($mse, qr/if \(m\.resume\) \{ try \{ m\.overlay\.setAttribute\('autoplay', ''\); \}/, 'a playing run arms autoplay');
+unlike($mse, qr/m\.overlay\.setAttribute\('autoplay'/, 'a playing run never autoplays ahead of the anchor');
+like($mse, qr/try \{ m\.overlay\.pause\(\); \} catch \(e\) \{\}/, 'the stream reply parks the overlay for the anchor');
 like($mse, qr/m\.overlay\.removeAttribute\('autoplay'\)/, 'a paused restore removes it');
 like($mse, qr/else \{\s*\/\/ A paused restore must hold its frame[\s\S]*?m\.overlay\.pause\(\)/, 'and the anchor keeps the paused frame parked');
 like($mse, qr/else \{\s*\/\/ A paused restore must hold its frame[\s\S]*?musicVideoMseTransport\('pause'\)/, 'and a paused restore idles the engine too');
@@ -1375,5 +1376,14 @@ JS
 	my $passed = () = $out =~ /^ok - /mg;
 	cmp_ok($passed, '>=', 30, 'the node harness exercised start, stream, append, sync, seek and fallback');
 }
+
+# --- the start must not autoplay from audio-only data ----------------------
+# The first fragment can leave readyState at 2 (audio) while the first video
+# frame is still decoding; starting there put the picture behind the sound
+# until a seek. The anchor waits for HAVE_FUTURE_DATA and canplay re-checks it.
+like($js, qr/if \(m\.overlay\.readyState >= 3\)/, 'the anchor waits for the first video frame');
+like($js, qr/oh\.canplay = function\(\) \{ musicVideoMseAnchorIfReady\(\); \};/,
+	'canplay re-checks the anchor');
+unlike($js, qr/m\.overlay\.setAttribute\('autoplay'/, 'the overlay never autoplays ahead of the anchor');
 
 done_testing();

@@ -352,7 +352,8 @@ receiver's lead); one element makes the two-element drift vanish by construction
 One element already has sample-accurate A/V sync, so the default local picture is **not** captured: the overlay
 keeps the element's own sound and picture together. Taking its sound into Web Audio is exactly what decouples the
 two, so the local primary overlay is never captured for the equalizer or normalization — those are applied through
-the Audio engine path, whose transport is the master clock. The overlay is captured only for a one-sided Me output
+the muxed stream (an ffmpeg audio filter), so the browser keeps one native element; the Audio effects rack still
+needs the Audio engine path. The overlay is captured only for a one-sided Me output
 or a remote output that taps it (`musicOverlayCaptureWanted`). Turning one of those on mid-track captures
 the overlay then. Once captured, the picture-lag watcher follows whichever element is on screen
 (`musicPictureElement`) instead of the parked `#video`, and the Me delay is the presented-frame lag less the
@@ -435,8 +436,9 @@ is already playing is never taken over, and an engine staged without `mux_audio`
 
 - **The default local picture keeps native A/V sync.** The overlay used to be captured into Web Audio on every
   engine-primary run, which decouples its sound from the element's picture timing even when nothing asked for
-  effects. The local primary overlay now stays on the element; the equalizer and normalization are applied through
-  the Audio engine path, whose transport is the master clock. The overlay is captured only for a one-sided Me
+  effects. The local primary overlay now stays on the element; the equalizer and normalization ride the muxed
+  stream as an ffmpeg audio filter, so the browser keeps one native element. The Audio effects rack still needs the
+  Audio engine path. The overlay is captured only for a one-sided Me
   output or a remote output (`musicOverlayCaptureWanted`), and a settings change mid-track captures it then. The
   common local case is one muxed element playing picture and sound together, so there is no offset to trim.
 

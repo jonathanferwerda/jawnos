@@ -336,6 +336,8 @@ enum SinkSpec {
         port: u16,
         /// The container the browser receives.
         format: StreamFormat,
+        /// An ffmpeg audio filter chain for the muxed sound, or `None`.
+        audio_filter: Option<String>,
     },
     /// A directory of numbered PNGs.
     Png {
@@ -2237,7 +2239,22 @@ fn parse_sinks(plan: &Map<String, Value>) -> Result<Vec<SinkSpec>, String> {
                         ))
                     }
                 };
-                sinks.push(SinkSpec::Stream { port, format });
+                let audio_filter = match object.get("audio_filter") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(filter)) if filter.len() <= 2048 => {
+                        Some(filter.clone())
+                    }
+                    _ => {
+                        return Err(
+                            "stream \"audio_filter\" must be a string under 2 KB".to_string()
+                        )
+                    }
+                };
+                sinks.push(SinkSpec::Stream {
+                    port,
+                    format,
+                    audio_filter,
+                });
             }
             "png" => {
                 let dir = object
@@ -2453,7 +2470,7 @@ fn sink_specs_json(specs: &[SinkSpec]) -> Value {
                 "quality": profile.q,
                 "height": profile.height,
             }),
-            SinkSpec::Stream { port, format } => json!({
+            SinkSpec::Stream { port, format, .. } => json!({
                 "kind": "stream",
                 "port": port,
                 "format": format.as_str(),
@@ -2489,7 +2506,7 @@ fn sink_specs_to_status(specs: &[SinkSpec]) -> Vec<SinkStatus> {
                 format: Some(format.as_str().to_string()),
                 profile: Some(*profile),
             },
-            SinkSpec::Stream { port, format } => SinkStatus {
+            SinkSpec::Stream { port, format, .. } => SinkStatus {
                 name: "stream".to_string(),
                 port: if *port == 0 { None } else { Some(*port) },
                 format: Some(format.as_str().to_string()),
@@ -2729,7 +2746,11 @@ fn build_sinks(
                     profile: Some(*profile),
                 });
             }
-            SinkSpec::Stream { port, format } => {
+            SinkSpec::Stream {
+                port,
+                format,
+                audio_filter,
+            } => {
                 let (width, height) = size;
                 if width == 0 || height == 0 {
                     return Err(
@@ -2737,7 +2758,7 @@ fn build_sinks(
                             .to_string(),
                     );
                 }
-                let sink = StreamSink::bind(
+                let mut sink = StreamSink::bind(
                     *port,
                     *format,
                     width,
@@ -2747,6 +2768,7 @@ fn build_sinks(
                     ceiling,
                 )
                 .map_err(|error| error.to_string())?;
+                sink.set_audio_filter(audio_filter.clone());
                 let bound = sink.port().ok();
                 sinks.push(Box::new(sink));
                 status.push(SinkStatus {
@@ -5706,7 +5728,7 @@ mod tests {
         let plan = json!({"sinks": [{"kind": "stream", "port": 0, "format": "fmp4"}]});
         let specs = parse_sinks(plan.as_object().expect("an object")).expect("a stream sink");
         match &specs[0] {
-            SinkSpec::Stream { port, format } => {
+            SinkSpec::Stream { port, format, .. } => {
                 assert_eq!(*port, 0);
                 assert_eq!(*format, StreamFormat::Fmp4);
             }
@@ -5746,6 +5768,7 @@ mod tests {
             &[SinkSpec::Stream {
                 port: 0,
                 format: StreamFormat::Fmp4,
+                audio_filter: None,
             }],
             &test_info(64, 48),
             None,
@@ -5776,6 +5799,7 @@ mod tests {
             &[SinkSpec::Stream {
                 port: 0,
                 format: StreamFormat::Fmp4,
+                audio_filter: None,
             }],
             &test_info(3840, 2160),
             None,
@@ -5794,6 +5818,7 @@ mod tests {
             &[SinkSpec::Stream {
                 port: 0,
                 format: StreamFormat::Fmp4,
+                audio_filter: None,
             }],
             &test_info(640, 360),
             None,

@@ -155,4 +155,13 @@ like($help, qr/Matroska stays listed because the browser may play it/,
 like($help, qr/Subtitles are left out for the engine-only containers because the browser cannot read their text track/,
 	'the help names the subtitle omission');
 
+# --- the browser stream carries the equalizer and normalization ------------
+# The local primary overlay must stay one native element (no Web Audio capture,
+# which delayed the sound behind the picture); the effects ride the muxed
+# stream as an ffmpeg filter instead.
+like($route, qr/sub music_video_stream_audio_filter\b/, 'the route builds an ffmpeg audio filter');
+like($route, qr/equalizer=f=%d:t=q:w=1:g=%\.2f/, 'from the ten equalizer bands');
+like($route, qr/acompressor=threshold=-18dB/, 'and normalization as a compressor');
+like($route, qr/\$sink->\{'audio_filter'\} = \$af/, 'the stream sink spec carries the filter chain');
+
 done_testing();

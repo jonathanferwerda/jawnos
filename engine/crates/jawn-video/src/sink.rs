@@ -1220,6 +1220,9 @@ pub struct StreamAudio {
     pub path: PathBuf,
     /// Seconds into `path` where this timeline starts.
     pub start_seconds: f64,
+    /// An ffmpeg audio filter chain for the muxed sound (Music's equalizer and
+    /// normalization). `None` leaves the source sound untouched.
+    pub filter: Option<String>,
 }
 
 /// The ffmpeg argument list for one live stream, without the program name.
@@ -1576,6 +1579,13 @@ pub fn stream_arguments_with_encoder(
         None => args.push("-an".to_string()),
     }
 
+    // Music's equalizer and normalization ride the muxed sound, so the browser
+    // keeps one native element (picture and sound locked) and needs no Web Audio
+    // capture. `-af` is an output option, so it follows the maps above.
+    if let Some(filter) = audio.and_then(|audio| audio.filter.as_deref()) {
+        args.extend(strings(&["-af", filter]));
+    }
+
     // 128 kbit/s is transparent enough for a music stream and small enough not
     // to lift the 5 Mbit/s video cap's tail.
     let audio_codec = |args: &mut Vec<String>, codec: &str| {
@@ -1778,6 +1788,9 @@ pub struct StreamSink {
     fps: FrameRate,
     /// The source file whose audio is muxed into the stream, if any.
     audio: Option<PathBuf>,
+    /// An ffmpeg audio filter chain applied to the muxed source sound, so the
+    /// browser path keeps one native element and needs no Web Audio capture.
+    audio_filter: Option<String>,
     /// Where in `audio` this timeline starts; the seek target after a jump.
     audio_start_seconds: f64,
     /// The first frame's PTS in this stream's timeline. The encoder count is
@@ -1828,6 +1841,7 @@ impl StreamSink {
             max_height,
             fps,
             audio,
+            audio_filter: None,
             audio_start_seconds: 0.0,
             timeline_origin: None,
             timeline_written: 0,
@@ -1851,6 +1865,11 @@ impl StreamSink {
     /// The container this sink publishes.
     pub fn format(&self) -> StreamFormat {
         self.format
+    }
+
+    /// Attach the ffmpeg audio filter chain for the muxed source sound.
+    pub(crate) fn set_audio_filter(&mut self, filter: Option<String>) {
+        self.audio_filter = filter;
     }
 
     /// True while a client is attached.
@@ -1895,6 +1914,7 @@ impl StreamSink {
         let audio = self.audio.as_ref().map(|path| StreamAudio {
             path: path.clone(),
             start_seconds: self.audio_start_seconds,
+            filter: self.audio_filter.clone(),
         });
         // Detection is cached process-wide, so the capability probe runs at
         // most once — on this first spawn — and a seek or reconnect reuses it.
@@ -3919,10 +3939,33 @@ mod tests {
     }
 
     #[test]
+    fn the_muxed_audio_carries_the_filter_chain() {
+        let audio = StreamAudio {
+            path: PathBuf::from("/tmp/song.avi"),
+            start_seconds: 1.5,
+            filter: Some("equalizer=f=1000:t=q:w=1:g=3".to_string()),
+        };
+        let args = stream_arguments(
+            StreamFormat::Fmp4,
+            640,
+            360,
+            FrameRate::hz(30),
+            Some(&audio),
+        )
+        .expect("arguments");
+        let at = args
+            .iter()
+            .position(|arg| arg == "-af")
+            .expect("-af is present");
+        assert_eq!(args[at + 1], "equalizer=f=1000:t=q:w=1:g=3");
+    }
+
+    #[test]
     fn stream_arguments_carry_the_source_audio() {
         let audio = StreamAudio {
             path: PathBuf::from("/tmp/song.avi"),
             start_seconds: 1.5,
+            filter: None,
         };
         let fmp4 = stream_arguments(
             StreamFormat::Fmp4,
@@ -4182,6 +4225,7 @@ mod tests {
         let audio = sink.audio.as_ref().map(|path| StreamAudio {
             path: path.clone(),
             start_seconds: sink.audio_start_seconds,
+            filter: None,
         });
         let arguments = stream_arguments(
             sink.format,

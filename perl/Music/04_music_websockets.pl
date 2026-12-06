@@ -495,6 +495,44 @@ sub music_video_audio_master_values {
 	return (\@master, \@values);
 }
 
+# The same equalizer and normalization as the master rack, in ffmpeg's filter
+# syntax, so the browser-audio stream can carry them itself and keep one native
+# element (picture and sound locked) instead of a Web Audio capture that moves
+# the sound behind the picture. The loudness drive becomes a compressor.
+sub music_video_stream_audio_filter {
+	my ($eq, $normalize) = @_;
+	my @hz = (32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000);
+	my $bands = (ref $eq eq 'HASH' && ref $eq->{'bands'} eq 'ARRAY') ? $eq->{'bands'} : [];
+	my @db;
+	for my $i (0 .. $#hz) {
+		my $v = $bands->[$i];
+		$v = 0 unless defined $v && !ref $v && $v =~ /\A-?\d+(?:\.\d+)?\z/;
+		$v = 0 + $v;
+		$v = 12 if $v > 12;
+		$v = -12 if $v < -12;
+		$db[$i] = $v;
+	}
+	my $bass = (ref $eq eq 'HASH' && defined $eq->{'bass'} && !ref $eq->{'bass'}
+		&& $eq->{'bass'} =~ /\A-?\d+(?:\.\d+)?\z/) ? 0 + $eq->{'bass'} : 0;
+	if ($bass) {
+		$db[1] += $bass;
+		$db[1] = 12 if $db[1] > 12;
+		$db[1] = -12 if $db[1] < -12;
+	}
+	my @filters;
+	for my $i (0 .. $#hz) {
+		next if abs($db[$i]) < 0.05;
+		push @filters, sprintf('equalizer=f=%d:t=q:w=1:g=%.2f', $hz[$i], $db[$i]);
+	}
+	my %loudness = (slight => 0.33, mild => 0.66, aggressive => 1);
+	my $loud = (defined $normalize && !ref $normalize && exists $loudness{$normalize})
+		? $loudness{$normalize} : 0;
+	if ($loud) {
+		push @filters, sprintf('acompressor=threshold=-18dB:ratio=%.2f:attack=20:release=250', 1 + 2 * $loud);
+	}
+	return join(',', @filters);
+}
+
 # The audio-effects rack the Audio drawer sends: the native insert names with
 # their footswitches, and the natural-unit controls the engine's param command
 # takes. The browser-only Stereo Widener is omitted (the engine's mono insert
@@ -1145,9 +1183,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# rate too (the engine never exceeds the source's), which cuts CPU on a
 	# high-fps source.
 	my $build_plan = sub {
+		my $sinks = &music_video_plan_sinks();
 		my $plan = {
 			source  => $st->{'spec'},
-			sinks   => &music_video_plan_sinks(),
+			sinks   => $sinks,
 			inserts => [],
 		};
 		if (ref($st->{'fx'}) eq 'HASH') {
@@ -1169,6 +1208,17 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			if !$has_geometry && !$has_timeline && $st->{'fps'};
 		# The audio engine plays the sound, so the stream carries pictures only.
 		$plan->{'mux_audio'} = $st->{'audio_engine'} ? 0 : 1;
+		# The browser-audio stream carries Music's equalizer and normalization
+		# itself, so the element stays one native pipeline and never needs a Web
+		# Audio capture (which delayed the sound behind the picture).
+		if ($plan->{'mux_audio'}) {
+			my $af = music_video_stream_audio_filter($st->{'audio_eq'}, $st->{'audio_normalize'});
+			if (length $af) {
+				for my $sink (@$sinks) {
+					$sink->{'audio_filter'} = $af if ($sink->{'kind'} // '') eq 'stream';
+				}
+			}
+		}
 		return $plan;
 	};
 

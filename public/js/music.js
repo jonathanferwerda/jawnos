@@ -9476,7 +9476,9 @@ var music_video_mse = {
 	anchor_time: 0, seek_target: null,
 	// The one-shot hold watchdog: armed when a stream reply holds the sound,
 	// cleared on the anchor, a stop, or a fresh source.
-	hold_timer: null
+	hold_timer: null,
+	// The start-once grace for a live stream that never reaches HAVE_FUTURE_DATA.
+	anchor_grace: null
 };
 
 function musicVideoMseSupported(codec, audio, container) {
@@ -9749,6 +9751,7 @@ function musicVideoMseListen() {
 			if (tree && tree.sound && typeof tree.sound.onended == 'function') { tree.sound.onended(); }
 			else { musicVideoMseStop(); }
 		};
+		oh.canplay = function() { musicVideoMseAnchorIfReady(); };
 		for (var k2 in oh) { m.overlay.addEventListener(k2, oh[k2]); }
 		m.overlay_handlers = oh;
 	}
@@ -9867,9 +9870,24 @@ function musicVideoMseAnchorIfReady() {
 	var m = music_video_mse;
 	if (!m.active || !m.overlay || m.anchored) { return; }
 	musicVideoMseSeekToBuffered();
-	if (m.overlay.readyState >= 2) {
+	// Wait for HAVE_FUTURE_DATA, not merely current data: an audio-only first
+	// fragment reaches 2 while the first video frame is still decoding, and
+	// starting there left the picture behind the sound until a seek.
+	if (m.overlay.readyState >= 3) {
 		musicVideoMseAnchor();
 		musicVideoMseReveal();
+		return;
+	}
+	// A live stream that never reports HAVE_FUTURE_DATA must still show a
+	// picture: after a short grace, start on current data rather than stall.
+	if (m.overlay.readyState >= 2 && !m.anchor_grace && !m.anchored) {
+		m.anchor_grace = setTimeout(function() {
+			m.anchor_grace = null;
+			if (m.active && !m.anchored && m.overlay && m.overlay.readyState >= 2) {
+				musicVideoMseAnchor();
+				musicVideoMseReveal();
+			}
+		}, 1000);
 	}
 }
 
@@ -10126,6 +10144,7 @@ function musicVideoMseStartTimerCancel() {
 function musicVideoMseResetSource() {
 	var m = music_video_mse;
 	musicVideoMseHoldCancel();
+	if (m.anchor_grace) { try { clearTimeout(m.anchor_grace); } catch (e) {} m.anchor_grace = null; }
 	m.queue = [];
 	m.stream = '';
 	// A replaced source has no frame yet; hide the black dress again until the
@@ -10411,15 +10430,12 @@ function musicVideoMseMessage(raw) {
 		m.resume = m.primary
 			? !!music_video_want_play
 			: !!(v && !v.paused && !v.ended);
-		// Arm autoplay only for a run that means to play. A paused restore leaves
-		// the element without it, so data arriving cannot start the picture; the
-		// anchor then keeps it parked on the paused frame.
+		// Never autoplay: the anchor starts the element once the first video
+		// frame is decoded, so the sound cannot run ahead of the picture at the
+		// start (a seek used to be the only cure).
 		if (m.overlay) {
-			if (m.resume) { try { m.overlay.setAttribute('autoplay', ''); } catch (e) {} }
-			else {
-				try { m.overlay.removeAttribute('autoplay'); } catch (e) {}
-				try { m.overlay.pause(); } catch (e) {}
-			}
+			try { m.overlay.removeAttribute('autoplay'); } catch (e) {}
+			try { m.overlay.pause(); } catch (e) {}
 		}
 		// Only the muted-picture path holds #video's sound until the anchor; the
 		// primary overlay's own first fragment anchors the picture and it plays.
@@ -10669,6 +10685,7 @@ function musicVideoMseStop() {
 	if (!m) { return; }
 	m.active = false;
 	musicVideoMseHoldCancel();
+	if (m.anchor_grace) { try { clearTimeout(m.anchor_grace); } catch (e) {} m.anchor_grace = null; }
 	musicVideoMseStartTimerCancel();
 	m.start_pending = false;
 	m.revealed = false;
