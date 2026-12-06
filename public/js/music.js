@@ -9022,6 +9022,22 @@ function musicVideoMseAnchor() {
 	m.held = false;
 	musicVideoMseHoldCancel();
 	var t = musicVideoMseStartTime();
+	// The muted picture follows the browser's sound. If that sound is already
+	// inside the freshly buffered range (a seek, or a track change), anchor the
+	// picture at the sound's own second instead of the engine's buffered start,
+	// so it neither lands a frame or two behind nor rewinds the sound.
+	if (!m.primary && m.original) {
+		var snd = m.original.currentTime || 0;
+		var buf = null;
+		try { buf = m.overlay && m.overlay.buffered; } catch (e) {}
+		var inside = false;
+		if (buf) {
+			for (var bi = 0; bi < buf.length; bi++) {
+				if (snd >= buf.start(bi) && snd <= buf.end(bi)) { inside = true; break; }
+			}
+		}
+		if (inside) { t = snd; }
+	}
 	m.anchor_time = t;
 	// The engine's run now sits at the buffered start; a delayed `seeked` from
 	// the person's seek arrives at this time and must not trigger another one.
@@ -9439,6 +9455,12 @@ function musicVideoMseMessage(raw) {
 		// The first run has no person's seek behind it; seed the target so the
 		// anchor's own park cannot be mistaken for one.
 		if (m.seek_target === null) { m.seek_target = m.start; }
+		// A seek's reply must not pause #video until the picture anchors: the
+		// engine is restarting at the new second, and holding the sound there
+		// hangs the seek (and a slow anchor lets the hold watchdog tear the
+		// overlay down). The picture re-anchors to the sound's own second.
+		var was_seek = !!m.seek_pending;
+		m.seek_pending = false;
 		m.awaiting = false;
 		m.anchored = false;
 		var v = m.original;
@@ -9459,7 +9481,7 @@ function musicVideoMseMessage(raw) {
 		}
 		// Only the muted-picture path holds #video's sound until the anchor; the
 		// primary overlay's own first fragment anchors the picture and it plays.
-		m.held = m.resume && !m.primary;
+		m.held = m.resume && !m.primary && !was_seek;
 		if (m.held && v) { try { v.pause(); } catch (e) {} }
 		if (m.held) { musicVideoMseHoldWatch(); }
 		musicVideoMsePrimaryApply();
@@ -9601,6 +9623,8 @@ function musicVideoMseSeek(target) {
 	}
 	m.seek_target = target;
 	m.anchored = false;
+	// A seek's reply must not hold the sound; see the `stream` handler.
+	m.seek_pending = true;
 	m.resume = m.primary
 		? !!music_video_want_play
 		: !!(v && !v.paused && !v.ended);
@@ -9671,6 +9695,7 @@ function musicVideoMseStop() {
 	m.anchoring = false;
 	m.anchor_time = 0;
 	m.seek_target = null;
+	m.seek_pending = false;
 	// Leave the engine-audio primary state before the overlay leaves the DOM, so
 	// the transport and musicVolumeApply return to #video. Release the overlay's
 	// Web Audio source first: the element is about to be removed.

@@ -773,7 +773,7 @@ for (var qi = 0; qi < seekCases.length; qi++) {
 	is(music_video_mse.stream, 'q' + target, seekTag + ': the reply names the new run');
 	var ms2 = music_video_mse.ms;
 	ok(!!ms2, seekTag + ': a fresh MediaSource is opened');
-	ok(v.paused, seekTag + ': the sound is held again');
+	ok(!v.paused, seekTag + ': a seek does not hold the sound; it keeps playing');
 	ms2.readyState = 'open';
 	ms2.dispatch('sourceopen');
 	is(ms2.sb && ms2.sb.timestampOffset, target, seekTag + ': the fresh SourceBuffer uses the seek start');
