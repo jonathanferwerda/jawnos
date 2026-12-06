@@ -287,6 +287,10 @@ sub inventory_details($c,$settings) {
 		# What the deferred budget readings add up to: the running value each
 		# bucket held when a row was added, and how many rows were added.
 		my %budget_accumulator;
+		# The scopes an occurrence display touched. Its average is the scope total
+		# over the fixed number of tiled periods, so it only has to be written once
+		# after the walk instead of once per row in the window.
+		my %occ_scope_seen;
 
 		# A measures row carries a batch of unrelated readings (a weather row
 		# holds pressure, humidity, condition and temperature), and the panel
@@ -294,10 +298,15 @@ sub inventory_details($c,$settings) {
 		# most of a busy panel's time; this pulls out the objects that carry the
 		# display and decodes only those, falling back to the whole array when it
 		# cannot be sure of the boundaries.
+		# The display is fixed for the request, so its encoded form is read once
+		# instead of re-encoding the same key for every row.
+		my $display_quoted = $measures_required ? encode_json($s_display) : '';
 		my $measure_readings = sub {
 			my ($raw, $display) = @_;
 			return [] unless defined $raw && length $raw;
-			my $quoted = encode_json($display);
+			# the display is fixed for the request, so its encoded form is read
+			# once instead of re-encoding the same key for every row
+			my $quoted = $display eq $s_display ? $display_quoted : encode_json($display);
 			return [] if index($raw, $quoted) < 0;
 			my $needle = $quoted . ':';
 			unless (index($raw, $needle) >= 0) {
@@ -544,7 +553,9 @@ sub inventory_details($c,$settings) {
 						$bucket->{'occurences'} += 1 if $starts_here;# unless $s_display eq 'occurences';
 						$a->{'occurences'} = 1;
 
-						$bucket->{'formatted_duration'} = $duration_sayer->((abs $bucket->{'duration'}) / 1000);
+						# formatted_duration is a function of the bucket's final value;
+						# writing it here reformatted every running total (a distinct value
+						# every row), so it is set once per bucket after the walk.
 				#		$bucket->{'total'} += abs $a->{'total'} if $a->{'total'};
 				#		$bucket->{'amount'} += abs $a->{'amount'} if $a->{'amount'};
 						# the "Nnext" windows reach past this period from the request on,
@@ -573,7 +584,7 @@ sub inventory_details($c,$settings) {
 						}
 
 						if ($s_display eq 'occurences') {
-							$returner->{'average'}->{$scope}->{$s_display} = sprintf("%.2f", $returner->{'total'}->{$scope}->{$s_display} / scalar grep { $_ !~ /^[0-9]+next/ } @time_scopes);
+							$occ_scope_seen{$scope} = 1;
 						}
 						# The graph reads only the display on screen, so its axis needs only
 						# that reading's lowest and highest. Walking every display option
@@ -726,6 +737,23 @@ sub inventory_details($c,$settings) {
 			$returner->{'total_duration'} += abs $a->{'duration'};
 			$returner->{'total_occurences'} += 1;
 
+		}
+		# The bucket's formatted_duration and an occurrence display's average are
+		# functions of the value each bucket/scope ended on, so they are read once
+		# here rather than re-formatted for every row that moved a running total.
+		foreach my $ts (@time_scopes) {
+			my $row = $returner->{$ts} or next;
+			foreach my $scope (@time_lengths) {
+				my $b = $row->{$scope};
+				next unless $b && ref $b eq 'HASH';
+				$b->{'formatted_duration'} = $duration_sayer->((abs $b->{'duration'}) / 1000);
+			}
+		}
+		if ($s_display eq 'occurences') {
+			my $n_tiled = scalar grep { $_ !~ /^[0-9]+next/ } @time_scopes;
+			foreach my $scope (keys %occ_scope_seen) {
+				$returner->{'average'}->{$scope}->{$s_display} = sprintf("%.2f", ($returner->{'total'}->{$scope}->{$s_display} || 0) / $n_tiled);
+			}
 		}
 		$returner->{'average_duration'} = eval { $returner->{'total_duration'} / $returner->{'total_occurences'} } || undef;
 
