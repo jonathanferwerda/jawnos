@@ -59,6 +59,7 @@ my %LANGUAGE = (
 	PL  => 'Perl',
 	mjs => 'JavaScript',
 	bat => 'Batch',
+	jawncode => 'JawnCode',
 );
 
 # language => comment style, read by classify_line below.
@@ -78,6 +79,7 @@ my %STYLE = (
 	'PowerShell'            => 'hash',
 	'Inno Setup'            => 'iss',
 	'Batch'                 => 'batch',
+	'JawnCode'              => 'jawncode',
 );
 
 # interpreter => language, for whatever is tracked without an extension
@@ -415,6 +417,10 @@ sub classify_line {
 
 	if ($style eq 'batch') {
 		return $line =~ /^\s*(?:rem\b|::)/i ? 'comment' : 'code';
+	}
+
+	if ($style eq 'jawncode') {
+		return $line =~ /^\s*;/ ? 'comment' : 'code';
 	}
 
 	return $line =~ /^\s*#/ ? 'comment' : 'code';
