@@ -8,7 +8,10 @@
 #           returns accuracy, macro-F1, latency, model size, per-action counts
 #           and the chronological or leave-one-out split; the pure-Perl dense
 #           matrix carries the same linear model; PDL status is a defined answer
-#           even when PDL is absent. No database and no PDL are required.
+#           even when PDL is absent. The live loader keeps a verified turn as a
+#           labelled success while unverified, a verified thumbs-down and a failed
+#           outcome stay out. No house database and no PDL are required (the
+#           selection test builds a throwaway SQLite table).
 
 use strict;
 use warnings;
@@ -16,6 +19,8 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use DBI;
+use File::Temp qw(tempdir);
 
 my $root = "$FindBin::Bin/..";
 require "$root/scripts/guide_learn_bench.pl";
@@ -103,5 +108,36 @@ ok($loo->{'perceptron'}{'accuracy'} >= 0 && $loo->{'perceptron'}{'accuracy'} <= 
 my $available = guide_learn_pdl_load();
 ok(defined $available, 'PDL status is defined even when PDL is absent');
 ok(guide_learn_usage() =~ /read-only/, 'the usage text says the benchmark is read-only');
+
+# ------------------------------------------------- labelled-turn selection
+# The live loader keeps exactly the turns the runtime learning keeps: a verdict
+# of 1 or an outcome of confirmed/verified, never a thumbs-down, never
+# failed/undone. A throwaway table exercises the real SQL predicate.
+my $tmpdir = tempdir(CLEANUP => 1);
+my $db_path = "$tmpdir/bench.db";
+{
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$db_path", '', '',
+		{ RaiseError => 1, PrintError => 0 });
+	$dbh->do(q{
+		create table guide_turn (
+			question text, topic text, window_app text, action text,
+			timestamp text, verdict text, outcome text
+		)
+	});
+	my $ins = $dbh->prepare(
+		'insert into guide_turn (question, topic, window_app, action, timestamp, verdict, outcome) values (?, ?, ?, ?, ?, ?, ?)');
+	$ins->execute('how much money do i have', 'budget', 'accounting', 'money', '2000000000000', undef, 'verified');
+	$ins->execute('what is on my calendar', 'appointments', 'clock', 'agenda', '2000000000001', undef, 'unverified');
+	$ins->execute('what is the weather', 'weather', 'weather', 'weather', '2000000000002', '0', 'verified');
+	$ins->execute('play the jazz mix', 'music', 'music', 'play_music', '2000000000003', '1', 'failed');
+	$dbh->disconnect;
+}
+my $live = guide_learn_load_live($db_path);
+is($live->{'volume'}{'total'}, 4, 'the live loader sees every seeded turn');
+is($live->{'volume'}{'acting'}, 4, 'all seeded turns act');
+is($live->{'volume'}{'labelled'}, 1, 'only the verified turn is a labelled success');
+is_deeply([ map { $_->{'question'} } @{ $live->{'rows'} } ],
+	['how much money do i have'],
+	'verified is kept; unverified, a verified thumbs-down and a failed outcome are not');
 
 done_testing();

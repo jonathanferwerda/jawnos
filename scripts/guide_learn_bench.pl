@@ -695,7 +695,7 @@ sub guide_learn_load_live {
 		unless $dbh;
 	my $total = eval { $dbh->selectrow_array('select count(*) from guide_turn') } // 0;
 	my $acting = eval { $dbh->selectrow_array("select count(*) from guide_turn where action is not null and action <> ''") } // 0;
-	my $success = "(verdict = '1' or outcome = 'confirmed') and (verdict is null or verdict <> '0') and (outcome is null or outcome not in ('failed', 'undone'))";
+	my $success = "(verdict = '1' or outcome in ('confirmed', 'verified')) and (verdict is null or verdict <> '0') and (outcome is null or outcome not in ('failed', 'undone'))";
 	my $labelled = eval { $dbh->selectrow_array("select count(*) from guide_turn where action is not null and action <> '' and $success") } // 0;
 	my $sth = eval {
 		$dbh->prepare("select question, topic, window_app, action, timestamp from guide_turn where action is not null and action <> '' and $success order by cast(timestamp as integer) asc");

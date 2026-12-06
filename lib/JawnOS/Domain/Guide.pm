@@ -1364,6 +1364,9 @@ sub guide_turn_action_hint {
 # already proved for a similar question. Only a read runs this way, and only
 # when the score and the margin over the runner-up are both high. A question
 # with a write-intent word never takes it, so "add milk" is left to the model.
+# The labelled play_music action is the one exception and has its own predicate
+# below: "play" is a write-intent word, so its request is read for the media
+# query instead.
 my %GUIDE_FAST_PARAMS = (
 	money   => { mode => 'available' },
 	weather => { when => 'now' },
@@ -1507,10 +1510,64 @@ sub _guide_fast_params {
 	return undef;
 }
 
+# A clear imperative play request, as the query play_music should run. One
+# optional polite prefix, then a play verb, then the person's own remaining
+# words; trailing politeness is dropped. The query is never an earlier answer,
+# and it must name something to play rather than a transport control or a
+# second write intent. "play music", "play something" and "play it" name
+# nothing, so they fall through; "play the test band and remind me" is two
+# intents, not a play. Returns { query => ... } or undef.
+my $guide_play_fast_params = sub {
+	my ($text) = @_;
+	my $flat = lc(defined $text ? "$text" : '');
+	$flat =~ s/['\x{2019}]//g;   # keep a contraction together: i'd -> id, let's -> lets
+	$flat =~ s/[^a-z0-9]+/ /g;   # punctuation and runs of whitespace -> one space
+	$flat =~ s/^\s+|\s+$//g;
+	return undef unless length $flat;
+	# An optional polite prefix; the first word after it must be a play verb.
+	foreach my $prefix (
+		'i would like to', 'id like to', 'i want to',
+		'can you', 'could you', 'would you', 'will you',
+		'please', 'hey', 'okay', 'ok', 'lets',
+	) {
+		if ($flat =~ /^\Q$prefix\E(?:\s+|$)/) {
+			$flat =~ s/^\Q$prefix\E\s*//;
+			last;
+		}
+	}
+	return undef unless length $flat;
+	my $query;
+	if    ($flat =~ /^put\s+on(?:\s+(.*))?$/)    { $query = $1 }
+	elsif ($flat =~ /^listen\s+to(?:\s+(.*))?$/) { $query = $1 }
+	elsif ($flat =~ /^play(?:\s+(.*))?$/)        { $query = $1 }
+	elsif ($flat =~ /^watch(?:\s+(.*))?$/)       { $query = $1 }
+	elsif ($flat =~ /^start(?:\s+(.*))?$/)       { $query = $1 }
+	else                                         { return undef }
+	$query = defined $query ? $query : '';
+	$query =~ s/^\s+|\s+$//g;
+	# Trailing politeness is not part of what to play. The leading (?:^|\s)
+	# keeps "snow" from losing its last three letters.
+	1 while $query =~ s/(?:^|\s)(?:right\s+now|for\s+me|please|now)$//;
+	$query =~ s/^\s+|\s+$//g;
+	return undef unless length $query;
+	my @words = split /\s+/, $query;
+	my %meaningless = map { $_ => 1 }
+		qw(music something anything stuff it that this more some);
+	my %control = map { $_ => 1 }
+		qw(pause paused stop next previous rewind seek volume mute unmute shuffle);
+	return undef unless grep { !$meaningless{$_} } @words;
+	return undef if grep { $control{$_} } @words;
+	return undef if &_guide_write_intent($query);
+	return { query => $query };
+};
+
 # { action, params, score, margin } when one defaultable read is confidently
 # the action that worked for this question and the question asks for that
 # read's default; undef otherwise. It never carries an earlier answer, an error
 # or action_args - only the action and the safe defaults the executor needs.
+# play_music is not a defaulted read: it carries the person's own query and is
+# read by its own predicate, so "play" stays a write-intent word everywhere
+# else.
 sub guide_turn_action_fast {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -1519,11 +1576,17 @@ sub guide_turn_action_fast {
 	my $ranked = &_guide_turn_action_score($opts);
 	return undef unless $ranked;
 	my $action = $ranked->{'action'};
-	return undef unless exists $GUIDE_FAST_PARAMS{$action};
 	return undef if $ranked->{'score'} < $GUIDE_FAST_SCORE;
 	return undef if $ranked->{'margin'} < $GUIDE_FAST_MARGIN;
-	return undef if &_guide_write_intent($question);
-	my $params = &_guide_fast_params($action, $question);
+	my $params;
+	if ($action eq 'play_music') {
+		$params = $guide_play_fast_params->($question);
+	}
+	else {
+		return undef unless exists $GUIDE_FAST_PARAMS{$action};
+		return undef if &_guide_write_intent($question);
+		$params = &_guide_fast_params($action, $question);
+	}
 	return undef unless $params;
 	return {
 		action => $action,

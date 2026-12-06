@@ -9,11 +9,11 @@ what is built, how it learns without a training job, and what the next layer is.
   posts the question, the answer, the topic and the server's turn uuid to
   `POST /manager/help/feedback` (`lib/JawnOS/Controller/manager_help.pm:224`).
 - `guide_turn_verdict` writes `guide_turn.verdict` (`1` good, `0` bad) and
-  `verdict_at` (`lib/JawnOS/Domain/Guide.pm:979`). The row is the exact turn, not
+  `verdict_at` (`lib/JawnOS/Domain/Guide.pm:984`). The row is the exact turn, not
   a copy of the words.
 - The browser executor reports what happened to a write through
   `POST /manager/help/outcome`: `guide_turn.outcome`, `action_ok`, `action_app`
-  and `action_result_uuid` (`Guide.pm:992-1029`). A thumbs-up on a turn whose
+  and `action_result_uuid` (`Guide.pm:997-1012`). A thumbs-up on a turn whose
   outcome is `failed` or `undone` is not a success. `unverified` is different: it
   says the read-back could not confirm the write, so a thumbs-up can still make it
   a lesson (the state may have settled after the read).
@@ -29,17 +29,17 @@ what is built, how it learns without a training job, and what the next layer is.
 
 Three reads of the ledger are already wired into the Guide prompt:
 
-- `guide_turn_lessons` (`Guide.pm:1100`) appends a bounded block of earlier
+- `guide_turn_lessons` (`Guide.pm:1105`) appends a bounded block of earlier
   **answers that worked** for a similar question. It never reads a thumbs-down,
   a failed/undone turn, an error or `action_args`; an `unverified` turn is read only
   when the person also gave it a thumbs-up.
-- `guide_turn_action_hint` (`Guide.pm:1333`) names the action that won for a
+- `guide_turn_action_hint` (`Guide.pm:1338`) names the action that won for a
   similar question. With eight or more successful acting turns over at least
   two actions it trains the pure-Perl hashed perceptron (4096 buckets, eight
   epochs, deterministic LCG) and predicts; below that it falls back to a bounded
   weighted word-overlap memory (200 turns). Either way it emits the same one
   sentence and carries no earlier answer, error or argument.
-- `guide_rule_candidates` (`Guide.pm:1531`) groups repeated question shapes with
+- `guide_rule_candidates` (`Guide.pm:1599`) groups repeated question shapes with
   at least two good or two bad turns and suggests a rule; `guide_rule_remember`
   stores one only when the person or the Guide accepts it.
 
@@ -47,7 +47,9 @@ Three reads of the ledger are already wired into the Guide prompt:
 (`perl/help.pl:1115-1125`), after the tool list and the rules, so neither can
 crowd out the vocabulary. The report over the same rows is
 `perl scripts/guide_audit.pl --days 7`: volume, speed, verdict/outcome, misses,
-repeats and the rule candidates.
+repeats and the rule candidates. It now tallies `verified` and `unverified`
+outcomes beside the other outcome states, so a write the executor read back is
+visible even without a thumbs-up.
 
 ## The step budget
 
@@ -65,7 +67,7 @@ stops the loop with the observation it read back. At the six-step cap the loop
 now concludes with the last successful observation instead of declaring failure
 when the last step worked.
 
-The clear-intent rule (`guide_turn_action_rule`, `Guide.pm:1429`) is what fixes
+The clear-intent rule (`guide_turn_action_rule`, `Guide.pm:1437`) is what fixes
 the money questions now, with no labels: "how much cash do I have" reads the
 **cash account's** closing balance (not the runway's available figure), "what's
 my balance" reads every account, and "the balance of libro chequing" or "how
@@ -204,12 +206,15 @@ train on. The gate is labelled turns, not the toolchain.
 ## Next
 
 1. **A confident fast path - built.** `guide_turn_action_fast`
-   (`Guide.pm:1509`) reuses the hint's score and returns `{ action, params,
+   (`Guide.pm:1571`) reuses the hint's score and returns `{ action, params,
    score, margin }` only when the top action is a defaultable read (`money`
-   available, `weather` now, `agenda` today, `brief`), the score is at least
-   0.75 and the margin at least 0.25, and the question has no write-intent word
-   (add, create, set, delete, remove, pay, send, remind, open, play, stop,
-   update, undo, buy, sell, confirm). The question must also ask for that
+   available, `weather` now, `agenda` today, `brief`) or a labelled
+   `play_music`, the score is at least 0.75 and the margin at least 0.25. The
+   defaultable reads also require no write-intent word (add, create, set,
+   delete, remove, pay, send, remind, open, play, stop, update, undo, buy,
+   sell, confirm); `play_music` is the one exception, because `play` is that
+   write word, so its own play predicate reads the request instead (item 4).
+   The question must also ask for that
    default: for `money`, `available` reads the available figure, `cash` reads the
    cash account's balance, a named account reads that account's balance, and
    `balance` reads every account; now or current for `weather`, today for
@@ -217,9 +222,9 @@ train on. The gate is labelled turns, not the toolchain.
    to the model instead of taking the coarse default. `/manager/help/act` answers
    it before the model guard, so a learned read needs no selected model: `money`
    runs `Manager::guide_verb_execute` server-side and replies with the speech, the
-   other reads go to the browser, and one `surface 'act'` / `path 'fast'` turn
+   other actions go to the browser, and one `surface 'act'` / `path 'fast'` turn
    (`model 'learned'`) carries the thumbs. A write or an ambiguous intent is never
-   fast-pathed. The label-free `guide_turn_action_rule` (`Guide.pm:1429`) runs
+   fast-pathed. The label-free `guide_turn_action_rule` (`Guide.pm:1437`) runs
    before it and answers a clear money read now; the learned predicate stays
    dormant while the live ledger has zero labelled successes.
 2. **A perceptron - built and dormant.** The benchmark's hashed perceptron is
@@ -232,7 +237,18 @@ train on. The gate is labelled turns, not the toolchain.
 3. **Show the lesson.** If the person wants to see why the Guide chose a verb,
    the turn row already carries the action and the rating; a small disclosure
    under the answer is enough.
-4. **Play stays a write until it is labelled.** The confident fast path still
-   deliberately excludes `play` because `play` is a write-intent word in
-   `guide_turn_action_fast`; extending it to a labelled, verified `play_music`
-   is the next experiment, not part of this change.
+4. **Play is a labelled, verified fast path - built.** `play_music` now takes
+   the confident fast path when a similar labelled success exists (a thumbs-up
+   or a verified outcome): the
+   ranked action must be exactly `play_music`, the score at least 0.75 and the
+   margin at least 0.25. Its play predicate then reads a clear imperative
+   play request - an optional polite prefix (`please`, `can you`, `i'd like
+   to`, ...) followed by a play verb (`play`, `put on`, `listen to`, `watch`,
+   `start`) - and carries the person's own remaining words as `query`, never an
+   earlier answer. It strips trailing politeness, refuses an empty or
+   meaningless query (`play music`, `play something`, `play it`), a
+   transport/control (`pause`, `stop`, `next`, `volume`, ...) or a second write
+   intent (`... and remind me`), and the empty-query/control checks keep a real
+   name intact. `play` stays a write-intent word for every other fast path, and
+   the action still needs a similar labelled turn; semantic retrieval and PDL
+   remain the next experiment when the ledger has enough rows.

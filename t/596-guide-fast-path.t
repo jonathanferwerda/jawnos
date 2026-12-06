@@ -182,6 +182,83 @@ add_turn(question => 'money available', action => 'money', verdict => 1, outcome
 ok(subs::guide_turn_action_fast({ question => 'money available' }),
 	'a confirmed outcome still teaches the fast path');
 
+# ------------------------------------------------------------ play_music
+# A labelled, verified play turn lets the same imperative play request skip the
+# model. The query is the person's remaining words, never an earlier answer.
+reset_turns();
+add_turn(
+	question => 'play the test band',
+	answer => 'Playing the test band.',
+	action => 'play_music', verdict => 1, outcome => 'verified',
+);
+$fast = subs::guide_turn_action_fast({ question => 'play the test band' });
+ok($fast, 'a labelled play turn makes a similar play question fast');
+is($fast->{'action'}, 'play_music', 'the top action is play_music');
+is_deeply($fast->{'params'}, { query => 'the test band' },
+	'play_music carries the person\'s own words as the query');
+cmp_ok($fast->{'score'}, '>=', 0.75, 'the play score clears the fast threshold');
+cmp_ok($fast->{'margin'}, '>=', 0.25, 'the play margin clears the fast threshold');
+is_deeply([ sort keys %{$fast} ], [ qw(action margin params score) ],
+	'the play predicate carries only action, params, score and margin');
+
+# The play verb may be "play", "put on", "listen to", "watch" or "start",
+# after an optional polite prefix. Polite prefixes and trailing politeness are
+# not part of the query.
+foreach my $case (
+	[ 'put on the test band',       'the test band' ],
+	[ 'listen to the test band',    'the test band' ],
+	[ 'watch the test show',        'the test show' ],
+	[ 'can you play the test band', 'the test band' ],
+	[ 'start the test band',        'the test band' ],
+	[ 'please play the test band',  'the test band' ],
+	[ "i'd like to play the test band", 'the test band' ],
+	[ "let's play the test band",  'the test band' ],
+	[ 'play the test band for me',  'the test band' ],
+	[ 'play the test band right now', 'the test band' ],
+) {
+	my ($question, $query) = @{$case};
+	reset_turns();
+	add_turn(question => $question, action => 'play_music', verdict => 1);
+	my $play = subs::guide_turn_action_fast({ question => $question });
+	ok($play, "$question takes the play fast path");
+	is_deeply($play && $play->{'params'}, { query => $query },
+		"$question carries its own query");
+}
+
+# A play that names nothing, a transport/control, a question, or a second
+# intent still falls through to the model.
+foreach my $case (
+	'play music',
+	'play something',
+	'play it',
+	'what am I playing?',
+	'is music playing?',
+	'stop playing the test band',
+	'pause the test band',
+	'play the test band and remind me',
+	'play the test band and add it to the playlist',
+	'play the next song',
+) {
+	reset_turns();
+	add_turn(question => $case, action => 'play_music', verdict => 1);
+	is(subs::guide_turn_action_fast({ question => $case }), undef,
+		"$case is not a fast play");
+}
+
+# A real name is kept, article and all: only a query with no meaningful word is
+# refused.
+reset_turns();
+add_turn(question => 'play a nonexistent thing', action => 'play_music', verdict => 1);
+is_deeply(subs::guide_turn_action_fast({ question => 'play a nonexistent thing' })->{'params'},
+	{ query => 'a nonexistent thing' }, 'a real name is not refused');
+
+# A play question with no similar labelled turn still goes to the model.
+reset_turns();
+add_turn(question => 'could you play something for the party later tonight in the garden',
+	action => 'play_music', verdict => 1);
+is(subs::guide_turn_action_fast({ question => 'play the test band' }), undef,
+	'a low-confidence play question still falls through');
+
 # ------------------------------------------------------------ the act controller
 require(root() . '/lib/JawnOS/Controller/manager_help.pm');
 

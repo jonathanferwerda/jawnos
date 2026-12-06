@@ -6,7 +6,8 @@
 #           outcome and action_ok counts, top topics and verbs with failures,
 #           repeated question signatures, the miss list with short excerpts and
 #           the semantic-pressure verdict, and passes guide_rule_candidates()
-#           through. The JSON shape carries the same report, and --help exits 0
+#           through. A verified outcome is counted and printed; an unverified one
+#           gets its own count and line but is not a failed/undone miss. The JSON shape carries the same report, and --help exits 0
 #           without opening a database.
 
 use strict;
@@ -201,6 +202,46 @@ is($empty->{'total'}, 0, 'an empty window has no turns');
 is($empty->{'speed'}{'count'}, 0, 'and no latency sample');
 like($empty->{'misses'}{'semantic_pressure'}{'text'}, qr/not enough to judge/,
 	'an empty window does not recommend semantic retrieval');
+
+# --------------------------------------------------------------- verified outcomes
+# The Guide now records outcome 'verified' when an app write read its state back
+# and matched, and 'unverified' when the write ran but the read-back could not
+# confirm it. Verified belongs in the histogram; unverified is inconclusive, so
+# it is counted separately and never folded into the failed/undone miss count.
+my @verified_rows = (
+	{   # 1 - a write that read back and matched
+		timestamp => $at->(1), surface => 'act', path => 'funnel',
+		topic => 'music', question => 'start the jazz playlist',
+		action => 'start', action_ok => '1', outcome => 'verified',
+	},
+	{   # 2 - a write that ran but could not be confirmed
+		timestamp => $at->(2), surface => 'act', path => 'funnel',
+		topic => 'music', question => 'stop the jazz playlist',
+		action => 'stop', action_ok => '1', outcome => 'unverified',
+	},
+);
+my $verified_report = guide_audit_report(\@verified_rows, $now, days => 7);
+is($verified_report->{'quality'}{'outcome'}{'verified'}, 1,
+	'a verified outcome is counted in the histogram');
+is($verified_report->{'quality'}{'outcome'}{'unverified'}, 1,
+	'an unverified outcome is counted in the histogram');
+is($verified_report->{'misses'}{'outcome_bad'}, 0,
+	'neither verified nor unverified is a failed/undone miss');
+is($verified_report->{'misses'}{'unverified'}, 1,
+	'unverified has its own count in the report');
+is_deeply($verified_report->{'misses'}{'items'}, [],
+	'an inconclusive write is not listed as a miss');
+
+my $verified_text = '';
+{
+	local *STDOUT;
+	open(STDOUT, '>', \$verified_text) or die "capture stdout: $!";
+	guide_audit_print($verified_report);
+}
+like($verified_text, qr/outcome:.*verified 1.*unverified 1/,
+	'the human outcome line prints verified and unverified');
+like($verified_text, qr/outcome unverified \(inconclusive\): 1/,
+	'the human report labels unverified on its own line');
 
 # --------------------------------------------------------------- JSON shape
 my $json = encode_json($report);

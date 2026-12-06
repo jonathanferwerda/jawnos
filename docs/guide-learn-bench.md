@@ -1,7 +1,7 @@
 # Guide learning benchmark: weighted memory vs perceptron vs PDL
 
 At v0.1.4411 the Guide's learned action hint is a bounded weighted word-overlap
-memory (`guide_turn_action_hint`, `lib/JawnOS/Domain/Guide.pm:1174`). This page
+memory (`guide_turn_action_hint`, `lib/JawnOS/Domain/Guide.pm:1338`). This page
 answers whether a perceptron — or a PDL backend behind one — would materially
 improve it at the volume the house actually has, and records the PDL install
 attempt.
@@ -15,8 +15,8 @@ hint's scoring so a held-out turn can be excluded from its own memory.
 
 - **Data.** `--live` reads `guide_turn` and keeps the turns the hint itself can
   learn from: an action is present and the turn worked (verdict `1` or outcome
-  `confirmed`, never verdict `0`, `failed` or `undone`) — the predicate in
-  `guide_turn_recent` (`Guide.pm:1038`). The default run uses an embedded
+  `confirmed`/`verified`, never verdict `0`, `failed` or `undone`) — the predicate in
+  `guide_turn_recent` (`Guide.pm:1043`). The default run uses an embedded
   fixture instead, so the benchmark needs no database.
 - **Baseline.** A local copy of the current memory: word overlap divided by
   `sqrt(|new| × |old|)`, `+0.35` for a matching topic, `+0.20` for a matching

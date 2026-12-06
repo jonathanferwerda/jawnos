@@ -107,7 +107,7 @@ sub guide_audit_report {
 	my %known_surface = map { $_ => 1 } qw(ask act voice legacy remote other);
 	my %known_path = map { $_ => 1 } qw(fast funnel model remote legacy other);
 	my (%outcome, %topics, %verbs);
-	$outcome{$_} = 0 for qw(confirmed undone failed repeated ignored staged ran worked);
+	$outcome{$_} = 0 for qw(confirmed verified unverified undone failed repeated ignored staged ran worked);
 	my ($total, $cache_hits, $cache_known) = (0, 0, 0);
 	my (@latency, %latency_by_path);
 	my ($verdict_good, $verdict_bad, $verdict_unrated) = (0, 0, 0);
@@ -229,11 +229,13 @@ sub guide_audit_report {
 	# is one miss even when it carries more than one kind; the counts on the left
 	# say how many rows each kind touched, so the overlap is explicit.
 	my ($miss_verdict, $miss_outcome, $miss_repeated) = (0, 0, 0);
+	my $unverified = 0;
 	my @miss;
 	foreach my $it ( @items ) {
 		my @kinds;
 		push @kinds, 'verdict' if $it->{'verdict'} eq '0';
 		push @kinds, 'outcome' if $it->{'outcome'} eq 'failed' || $it->{'outcome'} eq 'undone';
+		$unverified++ if $it->{'outcome'} eq 'unverified';
 		push @kinds, 'repeat' if length $it->{'sig'} && $sig_count{ $it->{'sig'} } >= 2;
 		$miss_verdict++ if $it->{'verdict'} eq '0';
 		$miss_outcome++ if $it->{'outcome'} eq 'failed' || $it->{'outcome'} eq 'undone';
@@ -327,6 +329,7 @@ sub guide_audit_report {
 			total => $miss_total,
 			verdict_bad => $miss_verdict,
 			outcome_bad => $miss_outcome,
+			unverified => $unverified,
 			repeated => $miss_repeated,
 			repeated_signatures => scalar(grep { $sig_count{$_} >= 2 } keys %sig_count),
 			items => \@miss_out,
@@ -381,9 +384,9 @@ sub guide_audit_print {
 	print "\n== QUALITY\n";
 	printf "verdict: good %d, bad %d, unrated %d\n",
 		$q->{'verdict'}{'good'}, $q->{'verdict'}{'bad'}, $q->{'verdict'}{'unrated'};
-	my %known_outcome = map { $_ => 1 } qw(confirmed undone failed repeated ignored staged ran worked);
+	my %known_outcome = map { $_ => 1 } qw(confirmed verified unverified undone failed repeated ignored staged ran worked);
 	my @outcomes = map { "$_ $q->{'outcome'}{$_}" }
-		grep { $q->{'outcome'}{$_} } qw(confirmed undone failed repeated ignored staged ran worked);
+		grep { $q->{'outcome'}{$_} } qw(confirmed verified unverified undone failed repeated ignored staged ran worked);
 	my @extra = map { "$_ $q->{'outcome'}{$_}" }
 		grep { !$known_outcome{$_} && $q->{'outcome'}{$_} } sort keys %{ $q->{'outcome'} };
 	print 'outcome: ', (@outcomes || @extra ? join(', ', @outcomes, @extra) : '(none)'), "\n";
@@ -422,6 +425,10 @@ sub guide_audit_print {
 				$it->{'question'};
 		}
 	}
+	# An unverified write is inconclusive, not a definite miss: show it on its own
+	# line rather than folding it into the failed/undone count above.
+	printf "outcome unverified (inconclusive): %d\n", $m->{'unverified'}
+		if $m->{'unverified'};
 	print 'semantic pressure: ', $m->{'semantic_pressure'}{'text'}, "\n";
 
 	print "\n== LEARNED SIGNAL\n";
