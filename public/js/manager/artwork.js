@@ -7,6 +7,8 @@
 // (/manager/thumbs), hands each <img> its data URI, and only falls back to a
 // single /file_open - at two at a time - for the few the batch could not answer
 // (a missing thumb, or a file kept on another machine).
+// The answer is handed to the cards a few at a time, so a screenful of decodes
+// does not block the renderer while a library is opening.
 //
 // New markup asks for this with data-artwork="<file_open url>" (or data-src,
 // which the gallery's own lazy observer already uses). Nothing here needs the
@@ -16,7 +18,8 @@
 	if (window.jawnosArtwork) { return; }
 
 	var PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-	var BATCH_MAX = 40;       // one request is one worker; keep it a screenful
+	var BATCH_MAX = 24;       // one request is one worker; keep it a screenful
+	var DELIVER_CHUNK = 6;    // hand the answer over a few at a time
 	var DIRECT_MAX = 2;       // leave a worker free even on a two-worker phone
 	var RETRY_MAX = 3;        // a generated thumb answers with a 1x1 placeholder
 	var RETRY_DELAY = 2500;
@@ -99,6 +102,10 @@
 			if (!(url in slots)) { slots[url] = urls.length; urls.push(url); }
 			wanted.push({ item: batch[i], slot: slots[url] });
 		}
+		var release = function () {
+			batched = false;
+			if (pending.length) { flush(); }
+		};
 		batched = true;
 		$.ajax({
 			url: '/manager/thumbs',
@@ -106,24 +113,33 @@
 			contentType: 'application/json',
 			dataType: 'json',
 			data: JSON.stringify({ urls: urls }),
+			timeout: 30000,
 			success: function (response) {
 				var items = (response && response.items) || {};
-				for (var n = 0; n < wanted.length; n++) {
-					var item = wanted[n].item;
-					if (!item.img || !item.img.isConnected) { continue; }
-					var src = items[wanted[n].slot];
-					if (src) { item.img.src = src; }
-					else { queueDirect(item); }
-				}
+				// Hand the pictures over a few at a time. Assigning all of a
+				// screenful in one turn blocks the renderer with decodes just
+				// when the library is opening, which is the stall the person
+				// reads as "it is loading every thumb at once".
+				var n = 0;
+				var deliver = function () {
+					var end = Math.min(n + DELIVER_CHUNK, wanted.length);
+					for (; n < end; n++) {
+						var item = wanted[n].item;
+						if (!item.img || !item.img.isConnected) { continue; }
+						var src = items[wanted[n].slot];
+						if (src) { item.img.src = src; }
+						else { queueDirect(item); }
+					}
+					if (n < wanted.length) { setTimeout(deliver, 16); return; }
+					release();
+				};
+				deliver();
 			},
 			error: function () {
 				// An older manager has no bundle route, or the session lapsed.
 				// Every picture still has its own working address.
 				for (var n = 0; n < batch.length; n++) { queueDirect(batch[n]); }
-			},
-			complete: function () {
-				batched = false;
-				if (pending.length) { flush(); }
+				release();
 			}
 		});
 	}

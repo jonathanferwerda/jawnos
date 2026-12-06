@@ -696,6 +696,8 @@ like($qt, qr/\("Control panel", show_panel\)/, 'the tray opens it');
 # on screen. The tray and F5 bring it back; quitting the app was the only way.
 like($qt, qr/\("Reload view", reload_view\)/, 'the tray reloads the page in place');
 like($qt, qr/def reload_view\(\):/, 'and the shell has one way to do it');
+like($qt, qr/target = manager or url/, 'the tray reload targets the Manager, not the error page');
+like($qt, qr/QTimer\.singleShot\(6000, reload_view\)/, 'and the supervisor reload uses it');
 like($qt, qr/Key_F5[\s\S]{0,400}?self\.reload\(\)/, 'F5 reloads a view left wedged, without quitting');
 like($qt, qr/Key_F11[\s\S]{0,900}?jawnosRemoteInputForceRelease/,
 	'Ctrl+Super+F11 releases a remote hold from the shell');

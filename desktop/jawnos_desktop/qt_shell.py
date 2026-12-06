@@ -2407,16 +2407,22 @@ def main(argv=None):
     icon_path = os.path.join(DESKTOP_DIR, "icons", "jawnos.png")
 
     def reload_view():
-        """Reload the Manager page in place.
+        """Bring the Manager page back in place.
 
-        The view can be left wedged: the shell restarts jawn when an update
-        lands and then reloads the page, and a reload that arrives while the
-        page is busy leaves an idle renderer and nothing on screen. Reloading
-        from here brings it back in a second, where the only other way out was
-        quitting the app and starting it again.
+        The view can be left wedged or on the dark "did not answer" page: the
+        shell restarts jawn when an update lands, and a navigation that landed
+        while the tree was down is a data:/about: page. A plain reload would
+        reload that error, not the Manager, so navigate to the Manager (or the
+        ticket that resolves it) when the current page is not it.
         """
         try:
-            view.reload()
+            target = manager or url
+            current = page.url().toString()
+            if target and (not current or current.startswith("data:")
+                           or current.startswith("about:")):
+                view.setUrl(QUrl(target))
+            else:
+                view.reload()
         except Exception as exc:
             sys.stderr.write("jawnos-qt: reload failed: %s\n" % exc)
 
@@ -2640,7 +2646,7 @@ def main(argv=None):
 
         @Slot()
         def reload(self):
-            QTimer.singleShot(6000, view.reload)
+            QTimer.singleShot(6000, reload_view)
 
     tray = None
     tray = None
