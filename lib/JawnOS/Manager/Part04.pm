@@ -587,9 +587,18 @@ sub rock_and_roll($c) {
 										my $worker_id = &subs::random_string_creator(10);
 										my $priority = $folder . '/priority.txt';
 										my $pr = eval { return decode_json read_file($priority) } || {};
-										until ($pr->{$appter->[0]->{'uuid'}}->{'state'} ne 'working' || $pr->{$appter->[0]->{'uuid'}}->{'time'} < &subs::rightNow() - 6000) {
-											sleep .5;
-											$pr = eval { return decode_json read_file($priority) } || {};
+										my $busy = $pr->{$appter->[0]->{'uuid'}} || {};
+										if (($busy->{'state'} // '') eq 'working'
+											&& ($busy->{'time'} // 0) >= &subs::rightNow() - 6000) {
+											# Another worker is storing this appointment's thumbnail. Never
+											# sleep in the request: the sleep holds a prefork worker and
+											# the browser's connection, and a library of cards then
+											# times out behind the first one. Answer the placeholder
+											# the browser retries; the working entry clears when the
+											# other worker finishes.
+											close($thumb_slot) if $thumb_slot;
+											&thumb_placeholder($c);
+											return;
 										}
 										$pr->{$appter->[0]->{'uuid'}}->{'state'} = 'working';
 										$pr->{$appter->[0]->{'uuid'}}->{'time'} = &subs::rightNow();

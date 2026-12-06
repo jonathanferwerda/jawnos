@@ -61,8 +61,15 @@
 			if (this.naturalWidth <= 1 && (item.tries || 0) < RETRY_MAX) {
 				item.tries = (item.tries || 0) + 1;
 				var url = item.url + (item.url.indexOf('?') >= 0 ? '&' : '?') + 'retry=' + item.tries;
+				// Release the direct slot before waiting. A placeholder means
+				// another card is generating this picture; holding one of the two
+				// slots through the retry starved every later card, so the library
+				// showed broken icons while the queue waited behind two placeholders.
+				finish();
 				setTimeout(function () {
-					if (!done && img.isConnected) { img.src = url; }
+					if (!img.isConnected) { return; }
+					item.url = url;
+					queueDirect(item);
 				}, RETRY_DELAY * item.tries);
 				return;
 			}

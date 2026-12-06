@@ -85,6 +85,14 @@ like($part04, qr/alarm\(\$left > 1 \? int\(\$left\) : 1\);/,
 	'the whole-file decrypt is bounded by the same budget');
 like($part04, qr/&thumb_placeholder\(\$c\);\s*return;/,
 	'no frame within the budget yields the placeholder');
+# A card that finds another worker storing the same appointment's thumb must
+# not sleep in the request: the sleep held a prefork worker and the browser's
+# connection, and a library of cards then timed out behind the first one.
+like($part04, qr/Another worker is storing this appointment's thumbnail/,
+	'a waiting card is answered, not slept');
+unlike($part04, qr/sleep \.5;/, 'no thumbnail request sleeps in a loop');
+like($part04, qr/close\(\$thumb_slot\) if \$thumb_slot;\s*\n\s*&thumb_placeholder\(\$c\);/,
+	'and the generation slot is released before the placeholder');
 
 # --- the command bound is real -----------------------------------------------
 is(Manager::run_thumb_command("printf 'ok'"), 'ok', 'a fast command still returns its output');
