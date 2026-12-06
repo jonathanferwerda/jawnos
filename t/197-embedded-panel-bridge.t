@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Device.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Ble.pm lib/JawnOS/Manager/Part34.pm lib/JawnOS/Manager/Part35.pm lib/JawnOS/Controller/manager_embedded.pm templates/embedded/body.html.ep templates/embedded/watch.html.ep public/js/manager/embedded.js
+# tests-for: lib/JawnOS/Domain/Device.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Ble.pm lib/JawnOS/Manager/Part34.pm lib/JawnOS/Manager/Part35.pm lib/JawnOS/Controller/manager_embedded.pm templates/embedded/body.html.ep templates/embedded/style.html.ep templates/embedded/watch.html.ep public/js/manager/embedded.js public/js/manager/embedded/04_pills.js
 # covers:    The Embedded panel says which machine a device is paired to, and a
 #            scan's results can be pressed instead of retyped. A board's GPIO
 #            view draws its wired pins in full and keeps every empty GPIO as a
@@ -162,6 +162,34 @@ subs::preload($_) for qw(ensure_self_device machine_hostname network_interface_r
 		is($row->{'chip_ids'}, '[]', 'and its chip_ids list');
 	}
 }
+
+# --- the panel is grouped into pills --------------------------------------
+# One section at a time on a strip that scrolls sideways, the way Intelligence
+# and Configure lay their tabs out. A redraw (a device change reloads the window)
+# restores the pill the person left open from this browser.
+like($body, qr/class="embedded_pills" role="tablist"/, 'the panel carries a section pill strip');
+like($body, qr/class="embedded_pill is-active" role="tab" data-pill="controls"/, 'the view\'s own section is the one shown first');
+like($body, qr/data-pill="settings"/, 'a Settings section');
+like($body, qr/data-pill="network"/, 'a Network section');
+like($body, qr/data-pill="firmware"/, 'a Firmware section');
+like($body, qr/data-pill="proxies"/, 'and a Proxies section');
+like($body, qr/class="embedded_pill_section" data-pill="settings"[^>]*hidden/, 'a closed pill is marked hidden');
+my $settings_pill_at = index($body, 'id="embedded_pill_settings"');
+ok($settings_pill_at >= 0 && $homebase_at > $settings_pill_at, 'the device settings live in the Settings pill');
+my $controls_pill_at = index($body, 'id="embedded_pill_controls"');
+my $buttons_at = index($body, 'id="watch_buttons"');
+ok($controls_pill_at >= 0 && $buttons_at > $controls_pill_at, 'the room buttons live in the Controls pill');
+like($body, qr/id="embedded_pill_proxies"[^>]*data-pill="proxies"/, 'the proxy controls have their own section');
+like($body, qr/id="watch_scope"/, 'and keep the place input');
+
+my $pills = $read->('public/js/manager/embedded/04_pills.js');
+like($pills, qr/var embeddedPillKey = 'embedded_pill'/, 'the open pill is kept under its own key');
+like($pills, qr/function embeddedPillRestore\(/, 'and restored on a redraw');
+like($pills, qr/toggleClass\('is-active', on\)/, 'one pill wears the active state');
+like($pills, qr/\.prop\('hidden', !on\)/, 'only its section is shown');
+like($js, qr/embeddedPillRestore\(\);/, 'the panel asks for the restore after a device redraw');
+like($style, qr/#embedded \.embedded_pills \{[^}]*overflow-x: ?auto/, 'the strip scrolls sideways instead of wrapping');
+like($style, qr/#embedded \.embedded_pill\.is-active/, 'and the open pill has its own state');
 
 # --- the device's own address reaches the embedded row -------------------
 my ($sighting) = $ble =~ /(sub ble_sighting_ips \{.*?\n\})/s;

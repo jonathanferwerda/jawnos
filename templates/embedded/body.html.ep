@@ -1,8 +1,3 @@
-	<select id="embedded_view"> value="<%= $view %>">
-		<% foreach my $v ( qw/gpio pins diagrams/ ) { %>
-			<option value="<%= $v %>" <% if ($v eq $view) { %>selected<% } %>><%= &subs::format_name($v) %></option>
-		<% } %>
-	</select>
 	<select id="embedded_device_picker" value="<%= $device_type %>" hint="<%= &subs::ui('Choose a watch, deck or board') %>">
 		<% foreach my $dt ( qw/watch teletype microcontroller/ ) { %>
 			<option <% if ($dt eq $device_type) { %>selected <% } %> value="<%= $dt %>"><%= &subs::format_name($dt) %></option>
@@ -12,6 +7,11 @@
 		<option value=""><%= &subs::ui('Choose a device') %></option>
 		<% foreach my $chip ( @{$chip_ids} ) { %>
 			<option value="<%= $chip->{'id'} %>" data-purpose="<%= $chip->{'purpose'} // '' %>" <% if ($chip_id eq $chip->{'id'}) { %>selected<% } %>><%= $chip->{'name'} || $chip->{'id'} %></option>
+		<% } %>
+	</select>
+	<select id="embedded_view" value="<%= $view %>" hint="<%= &subs::ui('Choose what this panel shows') %>">
+		<% foreach my $v ( qw/gpio pins diagrams/ ) { %>
+			<option value="<%= $v %>" <% if ($v eq $view) { %>selected<% } %>><%= &subs::format_name($v) %></option>
 		<% } %>
 	</select>
 	<% if (eval {$embedded->{'ip'} || $embedded->{'ble'}}) { %>
@@ -27,6 +27,25 @@
 				<span style="font-size:14px;">(<%= $bridge->{'ip'} %>)</span>
 			</div>
 		<% } %>
+		<%# One section at a time, scrolled sideways on a narrow window rather
+		    than wrapped, so the panel stops being one long column. The view
+		    section is named for the view the server drew; the rest are shared by
+		    every view. The pill left open is remembered in this browser. %>
+		<div class="embedded_pills" role="tablist" aria-label="<%= &subs::ui('Embedded sections') %>">
+			<% if ($view eq 'gpio') { %>
+				<button type="button" class="embedded_pill is-active" role="tab" data-pill="controls" aria-selected="true" aria-controls="embedded_pill_controls" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Controls') %></button>
+			<% } elsif ($view eq 'pins') { %>
+				<button type="button" class="embedded_pill is-active" role="tab" data-pill="pins" aria-selected="true" aria-controls="embedded_pill_pins" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Pins') %></button>
+			<% } else { %>
+				<button type="button" class="embedded_pill is-active" role="tab" data-pill="diagrams" aria-selected="true" aria-controls="embedded_pill_diagrams" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Diagrams') %></button>
+			<% } %>
+			<button type="button" class="embedded_pill" role="tab" data-pill="settings" aria-selected="false" aria-controls="embedded_pill_settings" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Settings') %></button>
+			<button type="button" class="embedded_pill" role="tab" data-pill="network" aria-selected="false" aria-controls="embedded_pill_network" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Network') %></button>
+			<button type="button" class="embedded_pill" role="tab" data-pill="firmware" aria-selected="false" aria-controls="embedded_pill_firmware" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Firmware') %></button>
+			<button type="button" class="embedded_pill" role="tab" data-pill="proxies" aria-selected="false" aria-controls="embedded_pill_proxies" hint="<%= &subs::ui('Show this section') %>"><%= &subs::ui('Proxies') %></button>
+		</div>
+		<div class="embedded_pill_sections">
+		<section id="embedded_pill_settings" class="embedded_pill_section" data-pill="settings" role="tabpanel" hidden>
 		<div id="teletype_homebase" class="teletype_card">
 			<% if ($device_type eq 'teletype') { %>
 				<%# input authority is the Now Me pair, not a separate password: the
@@ -205,25 +224,20 @@
 				<button ip="<%= $embedded->{'ip'} %>" edt="<%= $edt %>" chip_id="<%= $chip_id %>" class="embedded_device_query hover">Query</button>
 			<% } %>
 			<div class="embedded_device_info" style="width:100%;display:none;" chip_id="<%= $chip_id %>"></div>
-			<% if ($edt eq 'microcontroller') { %>
-				<button ip="<%= $embedded->{'ip'} %>" mac="<%= $embedded->{'mac'} %>" class="embedded_jobs">Jobs</button>
-				<%# A crashed board in its provisioning AP cannot be reached over the LAN.
-				    Its USB CDC link can still take the stored WiFi and role: the manager
-				    writes config.txt, the board acknowledges and reboots onto the house. %>
-				<button chip_id="<%= $chip_id %>" edt="<%= $edt %>" class="embedded_usb_provision hover">Restore over USB</button>
-				<div id="embedded_usb_provision_result" style="display:none;width:100%;text-align:left;"></div>
-				<div id="embedded_jobs_results" style="display:none;width:100%;"></div>
-			<% } %>
 		</div>
+		</section>
 
+		<section id="embedded_pill_proxies" class="embedded_pill_section" data-pill="proxies" role="tabpanel" hidden>
 		<canvas id="embedded_campus" style="display:none;"></canvas>
-		<br><input type=text" value="<%= $embedded_scope %>" id="watch_scope" style="width:90px">
+		<br><input type="text" value="<%= $embedded_scope %>" id="watch_scope" style="width:90px">
 		<br><button id="watch_list_proxy">List Proxy</button>
 		<button id="watch_set_proxy">Set Proxy</button><br>
 		<div id="watch_proxy_view"></div><br>
+		</section>
 
 		<% if ($view eq 'gpio') { %>
 		
+			<section id="embedded_pill_controls" class="embedded_pill_section is-active" data-pill="controls" role="tabpanel">
 			<% if ($edt eq 'microcontroller') { %>
 				<%# One press asks the board itself what it is wired for and what its pins
 				    see, instead of making the person open every GPIO form. The section it
@@ -303,8 +317,19 @@
 					<% } %>
 				<% } %>				
 			</div>
+			<% if ($edt eq 'microcontroller') { %>
+				<button ip="<%= $embedded->{'ip'} %>" mac="<%= $embedded->{'mac'} %>" class="embedded_jobs">Jobs</button>
+				<%# A crashed board in its provisioning AP cannot be reached over the LAN.
+				    Its USB CDC link can still take the stored WiFi and role: the manager
+				    writes config.txt, the board acknowledges and reboots onto the house. %>
+				<button chip_id="<%= $chip_id %>" edt="<%= $edt %>" class="embedded_usb_provision hover">Restore over USB</button>
+				<div id="embedded_usb_provision_result" style="display:none;width:100%;text-align:left;"></div>
+				<div id="embedded_jobs_results" style="display:none;width:100%;"></div>
+			<% } %>
+			</section>
 			<br>
 
+			<section id="embedded_pill_network" class="embedded_pill_section" data-pill="network" role="tabpanel" hidden>
 			<div id="teletype" style="text-align:center;background-color:var(--panel);">
 				<div id="teletype_wifi" class="teletype_card">
 					<b>AP SSID</b>
@@ -325,7 +350,9 @@
 				<button id="teletype_usb_update" hint="<%= &subs::ui('Write the stored WiFi name and password over USB') %>"><%= &subs::ui('Update USB') %></button>
 				<div id="teletype_wifi_result" style="font-size:14px;min-height:1.2em;color:var(--ink);"></div>
 			</div>
+			</section>
 
+			<section id="embedded_pill_settings_appearance" class="embedded_pill_section" data-pill="settings" role="tabpanel" hidden>
 			<% if ($device_type eq 'teletype') { %>
 				<div id="teletype_appearance" class="teletype_card">
 					<% foreach my $f (qw/typewriter_text_colour typewriter_background_colour chat_text_colour chat_background_colour pen_text_colour pen_background_colour/) { %>
@@ -334,7 +361,9 @@
 					<% } %>
 				</div>
 			<% } %>
+			</section>
 
+			<section id="embedded_pill_firmware" class="embedded_pill_section" data-pill="firmware" role="tabpanel" hidden>
 			<% if ($edt eq 'microcontroller') { %>
 				<button id="embedded_ota_uploader" style="vertical-align:top;">OTA</button>
 				<img class="little_thumb" id="embedded_ota_uploader_wait" style="display:none;" src="<%= &subs::icon_for('/images/make believe/delay_button.png') %>" hint="Delay">
@@ -378,7 +407,9 @@
 				<% } %>
 				</tbody></table>
 			<% } %>
+			</section>
 		<% } elsif ($view eq 'pins') { %>
+			<section id="embedded_pill_pins" class="embedded_pill_section is-active" data-pill="pins" role="tabpanel">
 			<br>
 			<% my $colours = {
 				I2C => 'lightblue',
@@ -432,7 +463,9 @@
 			<% } else { %>
 				I don't know this chip.
 			<% } %>
+			</section>
 		<% } elsif ($view eq 'diagrams') { %>
+			<section id="embedded_pill_diagrams" class="embedded_pill_section is-active" data-pill="diagrams" role="tabpanel">
 			<img src="<%= &subs::icon_for('/images/decipherable/home.png') %>" hint="Home" class="hover tiny_thumb" id="embedded_diagrams_home" style="position:absolute;top:35px;right:0px;display:none;">
 			<img src="<%= &subs::icon_for('/images/make believe/cancel_button.png') %>" hint="Close" class="hover tiny_thumb" id="embedded_diagrams_cancel" style="position:absolute;top:35px;right:50px;display:none;">
 			<img src="<%= &subs::icon_for('/images/decipherable/diskette.png') %>" hint="Save" class="hover tiny_thumb" id="embedded_diagrams_save" style="position:absolute;top:35px;right:100px;display:none;">
@@ -450,5 +483,7 @@
 			<div id="embedded_diagram" style="width:100%;height:100%;">
 
 			</div>
+			</section>
 		<% } %>
+		</div>
 	<% } %>

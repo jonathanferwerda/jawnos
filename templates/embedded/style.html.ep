@@ -7,6 +7,18 @@
 	#embedded .embedded_device_info { text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); padding: 6px 10px; margin: 6px auto; max-width: 720px; }
 	#embedded .embedded_device_info table { width: 100%; border-collapse: collapse; }
 	#embedded .embedded_device_info th, #embedded .embedded_device_info td { border: 1px solid var(--line); padding: 4px 6px; text-align: left; }
+	/* One section at a time. The strip is a single row that scrolls sideways on a
+	   narrow window instead of wrapping, the way Intelligence and Configure lay
+	   their own tabs out. Only the pressed pill is shown; the pill left open is
+	   remembered in this browser by embedded/04_pills.js. */
+	#embedded .embedded_pills { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; white-space: nowrap; gap: 6px; padding: 2px 2px 8px; margin: 4px auto 8px; min-width: 0; max-width: 96%; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+	#embedded .embedded_pills::-webkit-scrollbar { height: 6px; }
+	#embedded .embedded_pill { flex: 0 0 auto; padding: 5px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2, var(--panel)); color: var(--ink); font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); white-space: nowrap; opacity: .85; }
+	#embedded .embedded_pill:hover { border-color: var(--accent-line, var(--line)); }
+	#embedded .embedded_pill.is-active { background: var(--accent, #3b7ddd); border-color: var(--accent, #3b7ddd); color: var(--accent-ink, #fff); opacity: 1; font-weight: 700; }
+	#embedded .embedded_pill_section { display: none; }
+	#embedded .embedded_pill_section[hidden] { display: none !important; }
+	#embedded .embedded_pill_section.is-active { display: block; width: 100%; }
 	#embedded .teletype_card, #embedded #teletype_homebase, #embedded #teletype_wifi, #embedded #teletype_router, #embedded #teletype_appearance { display: inline-block; text-align: left; vertical-align: top; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--ink); padding: 6px 10px; margin: 8px; }
 	#embedded .teletype_card b, #embedded #teletype_wifi b, #embedded #teletype_router b { color: var(--ink); }
 	#embedded .teletype_wifi_config, #embedded .teletype_appearance, #embedded .embedded_setting { margin: 2px; }

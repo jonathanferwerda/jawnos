@@ -3,6 +3,7 @@
      01_ota_nowme.js - nowMe push - device query - OTA and USB flashing - audio replies - TTY - diagrams
      02_board_pins.js - reading a board's wired pins, then attaching a discovered one
      03_remotes.js - learned IR remotes: learn, name, send, delete
+     04_pills.js - the section pills: one section at a time, remembered here
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 var edt = 'watch';
@@ -138,6 +139,7 @@ function embeddedDevicesOpener() {
 			// the panel is in the page now, so the scan has somewhere to write
 			embeddedWifiScan();
 			embeddedRememberRenderedChip();
+			embeddedPillRestore();
 		}
 	});
 }
