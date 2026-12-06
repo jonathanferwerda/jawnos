@@ -256,6 +256,38 @@ sub inventory_details($c,$settings) {
 				}
 			}
 		}
+		# The windows a row can belong to, grouped by length: the "this" and
+		# "Nlast" windows tile the timeline without overlapping, so a row lands in
+		# at most one of them and a binary search finds it. Only the "Nnext"
+		# windows stack (each reaches past the one before it), so they are walked
+		# only when a row actually reaches into them. Comparing every row against
+		# all 366 windows is what made a busy app's panel slow.
+		my %windows_by_length;
+		my $window_order = 0;
+		foreach my $window (@time_windows) {
+			$window->[4] = $window_order++;
+			my $w_scope = $window->[1];
+			my $group = ($window->[0] =~ /next/) ? 'nested' : 'tiled';
+			push @{$windows_by_length{$w_scope}->{$group}}, $window;
+		}
+		foreach my $w_scope (keys %windows_by_length) {
+			foreach my $group (qw/tiled nested/) {
+				my $list = $windows_by_length{$w_scope}->{$group} or next;
+				@{$list} = sort { $a->[2] <=> $b->[2] || $a->[3] <=> $b->[3] } @{$list};
+				my $min_bt = $list->[0]->[2];
+				my $max_tt = $list->[0]->[3];
+				foreach my $w (@{$list}) {
+					$min_bt = $w->[2] if $w->[2] < $min_bt;
+					$max_tt = $w->[3] if $w->[3] > $max_tt;
+				}
+				$windows_by_length{$w_scope}->{$group . '_min_bt'} = $min_bt;
+				$windows_by_length{$w_scope}->{$group . '_max_tt'} = $max_tt;
+			}
+		}
+		# What the deferred budget readings add up to: the running value each
+		# bucket held when a row was added, and how many rows were added.
+		my %budget_accumulator;
+
 		# constant time membership test for measures promoted to their own appointment
 		my %appt_uuids;
 		$appt_uuids{$_->{'uuid'}} = 1 for @{$appts};
@@ -295,7 +327,43 @@ sub inventory_details($c,$settings) {
 				next;
 			}
 			if ($settings->{'s_visual'} eq 'historical' || $settings->{'s_visual'} eq '') {
-				foreach my $window (@time_windows) {
+				# Only the windows this row can touch: the one tiled window that
+				# holds its moment (and, for a duration, the few the session
+				# spans), plus any next window it reaches into.
+				my @candidate_windows;
+				my $starts_t = $a->{'timestamp'};
+				my $use_overlap = ($s_display eq 'duration' && $ends_at > $starts_t);
+				foreach my $w_scope (@time_lengths) {
+					my $groups = $windows_by_length{$w_scope} or next;
+					my $tiled = $groups->{'tiled'};
+					if ($tiled && @{$tiled}) {
+						my ($lo, $hi) = (0, scalar @{$tiled});
+						while ($lo < $hi) {
+							my $mid = int(($lo + $hi) / 2);
+							if ($tiled->[$mid]->[3] <= $starts_t) { $lo = $mid + 1 }
+							else { $hi = $mid }
+						}
+						for (my $i = $lo; $i < scalar @{$tiled}; $i++) {
+							my $w = $tiled->[$i];
+							last if $use_overlap ? ($w->[2] >= $ends_at) : ($w->[2] > $starts_t);
+							next unless $use_overlap ? ($w->[2] < $ends_at && $w->[3] > $starts_t) : ($w->[2] <= $starts_t && $w->[3] > $starts_t);
+							push @candidate_windows, $w;
+						}
+					}
+					my $nested = $groups->{'nested'};
+					if ($nested && @{$nested}
+						&& $groups->{'nested_max_tt'} > $starts_t
+						&& ($use_overlap ? ($groups->{'nested_min_bt'} < $ends_at) : ($groups->{'nested_min_bt'} <= $starts_t))) {
+						foreach my $w (@{$nested}) {
+							next unless $use_overlap ? ($w->[2] < $ends_at && $w->[3] > $starts_t) : ($w->[2] <= $starts_t && $w->[3] > $starts_t);
+							push @candidate_windows, $w;
+						}
+					}
+				}
+				# sort's $a/$b would be this row's own lexical $a, so name the
+				# package globals the sort actually sets.
+				@candidate_windows = sort { $Manager::a->[4] <=> $Manager::b->[4] } @candidate_windows if scalar @candidate_windows > 1;
+				foreach my $window (@candidate_windows) {
 					# half open [bt, tt): an instant on an edge belongs to the window
 					# it opens, so the windows never overlap and never leave a gap
 					my $starts_here = ($a->{'timestamp'} >= $window->[2] && $a->{'timestamp'} < $window->[3]);
@@ -446,37 +514,20 @@ sub inventory_details($c,$settings) {
 							$returner->{'count'}->{$scope}->{$s_display} += 1;
 							$returner->{'average'}->{$scope}->{$s_display} = sprintf("%.2f", $returner->{'total'}->{$scope}->{$s_display} / $returner->{'count'}->{$scope}->{$s_display});
 						}
-						# a measure reads its budget value from its own calc (sum or average),
-						# not only when the display is summed; a base reading still wants sum
+						# The budget is a reading of the bucket, not of one row. The
+						# bucket's value grows as rows are added, so asking the
+						# calculator on every row recomputed the same window (and
+						# re-read the clock zone) thousands of times. Remember the
+						# running value and take one reading per bucket after the walk.
 						if ($settings->{'budget'} && $bucket->{$s_display} != 0 && ($settings->{'s_calc'} eq 'sum' || $is_measure)) {
-							unless ($returner->{'autocalc'}) {
-								$returner->{'autocalc'} = &subs::cache_get({ app => $returner->{'app'}, context => 'autocalc', subcontext => $s_display });
-							}
-							my $budget = &budget_calculator({
-								app => $returner->{'app'},
-								budget => $settings->{'budget'},
-								circumstance => $s_display,
-								value => $bucket->{$s_display},
-								scope => $scope,
-								ts => $ts,
-								appts => $appts,
-								settings => $settings
+							my $bkey = $ts . "\x1f" . $scope;
+							my $acc = ($budget_accumulator{$bkey} ||= {
+								ts => $ts, scope => $scope, bucket => $bucket,
+								count => 0, sum => 0, last_value => 0,
 							});
-
-							if ($bucket->{$s_display} && $ts eq 'this' &&
-								&subs::timespan_widener($budget->{'scope_name'}) eq &subs::timespan_widener($scope) && $budget->{'is_scope'} eq 'yes' &&
-									$s_display eq $budget->{'circumstance'}) {
-
-								$returner->{'cachable'} = $budget if $budget->{'colour'};
-							}
-
-
-							$bucket->{'budget'} = $budget;
-							$returner->{'budgets'} = $budget->{'budgets'};
-							$returner->{'budget_status'}->{$scope}->{$s_display}->{'expected'} += $budget->{'expected'};
-							$returner->{'budget_status'}->{$scope}->{$s_display}->{'actual'} += $budget->{'actual'};
-
-							$returner->{'budget_status'}->{$scope}->{$s_display} = &budget_status_maker($returner->{'budget_status'}->{$scope}->{$s_display});
+							$acc->{'count'}++;
+							$acc->{'sum'} += $bucket->{$s_display};
+							$acc->{'last_value'} = $bucket->{$s_display};
 						}
 
 						if ($s_display eq 'occurences') {
@@ -636,6 +687,49 @@ sub inventory_details($c,$settings) {
 			$returner->{'between_total'} += $betweens;
 		}
 		$returner->{'between_average'} = eval { $returner->{'between_total'} / $returner->{'total_occurences'} } || undef;
+		# One budget reading per bucket, taken at the value it ended on (or the
+		# last value it held that was not zero) and scaled by the rows it added.
+		# This is what the per-row calls left behind, without repeating the window
+		# and clock-zone work for every occurrence.
+		foreach my $bkey (sort keys %budget_accumulator) {
+			my $acc = $budget_accumulator{$bkey};
+			my ($b_ts, $b_scope, $b_bucket) = ($acc->{'ts'}, $acc->{'scope'}, $acc->{'bucket'});
+			my $b_last = $acc->{'last_value'};
+			next unless $b_last;
+			unless ($returner->{'autocalc'}) {
+				$returner->{'autocalc'} = &subs::cache_get({ app => $returner->{'app'}, context => 'autocalc', subcontext => $s_display });
+			}
+			my $budget = &budget_calculator({
+				app => $returner->{'app'},
+				budget => $settings->{'budget'},
+				circumstance => $s_display,
+				value => $b_last,
+				scope => $b_scope,
+				ts => $b_ts,
+				appts => $appts,
+				settings => $settings
+			});
+			if ($b_ts eq 'this' &&
+				&subs::timespan_widener($budget->{'scope_name'}) eq &subs::timespan_widener($b_scope) && $budget->{'is_scope'} eq 'yes' &&
+					$s_display eq $budget->{'circumstance'}) {
+				$returner->{'cachable'} = $budget if $budget->{'colour'};
+			}
+			$b_bucket->{'budget'} = $budget;
+			$returner->{'budgets'} = $budget->{'budgets'};
+			my $status = ($returner->{'budget_status'}->{$b_scope}->{$s_display} ||= {});
+			$status->{'expected'} += ($budget->{'expected'} || 0) * $acc->{'count'};
+			if ($budget->{'actual'} && $b_last) {
+				# the denominator is fixed within a bucket, so the running readings
+				# sum to the summed reading over that same denominator
+				$status->{'actual'} += $acc->{'sum'} * $budget->{'actual'} / $b_last;
+			}
+		}
+		foreach my $b_scope (keys %{$returner->{'budget_status'} || {}}) {
+			foreach my $b_display (keys %{$returner->{'budget_status'}->{$b_scope}}) {
+				$returner->{'budget_status'}->{$b_scope}->{$b_display} = &budget_status_maker($returner->{'budget_status'}->{$b_scope}->{$b_display});
+			}
+		}
+
 	}
 	# The share wheel is one scope's own parts rather than the page of periods
 	# beside it: this week splits into its days, this day into its hours. The
