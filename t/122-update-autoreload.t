@@ -1,7 +1,8 @@
 # tests-for: perl/help/topics_configure.pl public/js/manager/configure/03_platform_misc.js public/js/manager/configure/01_update_controls.js public/js/manager/websocket/02_heartbeat_and_reload.js public/js/manager/websocket/01_message_handler.js lib/JawnOS/Manager/Part35.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/Loader.pm templates/configure/device_lister/body.html.ep templates/layouts/manager.html.ep
 # covers:    Auto-reload on update is a per-device choice, off by default. Off
-#            means pill only: a shipped script change waits for a press instead
-#            of reloading a hidden tab on its own. On restores the auto-reload.
+#            means a page in front of the person waits for the press; a page
+#            that is hidden or does not have focus takes the update at once.
+#            On also takes a note shown in view when its tab becomes hidden.
 
 use strict;
 use warnings;
@@ -27,11 +28,11 @@ like($reload, qr/function jawnosUpdateAutoReload\(\)/,
 like($reload, qr/localStorage\.getItem\('jawnos_update_autoreload'\) === 'on'/,
 	'it reads the namespaced per-device key and treats absent as off');
 
-# --- off is pill only -------------------------------------------------------
+# --- a page nobody is using takes it; a page in view waits -----------------
 like($reload, qr/var auto = jawnosUpdateAutoReload\(\);/,
 	'the quiet-reload path asks the reader');
-like($reload, qr/if \(auto && document\.hidden\) \{ jawnosReloadWhenReady\(\); return; \}/,
-	'a hidden tab waits for the press unless Auto-reload is on');
+like($reload, qr/if \(document\.hidden \|\| !document\.hasFocus\(\)\) \{ jawnosReloadWhenReady\(\); return; \}/,
+	'a hidden or unfocused page takes the update without a press');
 
 # --- one move, one reload ---------------------------------------------------
 # A tab that has not recorded a revision yet compares its own version with the
@@ -74,7 +75,10 @@ like(read_file("$root/public/js/manager/configure/01_update_controls.js"),
 # --- help matches the label -------------------------------------------------
 like($help, qr/Auto-reload on update, under the Dev panel.*Update Method card, is per screen and off by default/,
 	'the Configure help names the setting and its new home');
-like($help, qr/Off is pill only/, 'the help explains the off state');
+like($help, qr/Off is pill only while the page is in front of you/,
+	'the help explains the off state');
+like($help, qr/A page you are not using - hidden, or its window does not have focus - takes the update at once/,
+	'and says a page nobody is using takes the update');
 
 # --- the stylesheet swap is guarded ----------------------------------------
 # A revision arrives after a reconnect, and the deploy that made it may have
