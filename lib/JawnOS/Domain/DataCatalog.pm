@@ -1,0 +1,356 @@
+package subs;
+
+# DataCatalog: read-only metadata about the house database.
+#
+# This is the semantic layer a future "ask any data question" capability checks
+# before it writes SQL: which tables exist, what their columns and indexes are,
+# where a house word like "person" or "money" lives, and how sensitive a column
+# is. It never selects rows, never counts them, and never interpolates a caller's
+# table name into SQL. Every name is first looked up in the set read from
+# sqlite_master; only that verified spelling reaches a PRAGMA.
+#
+# PRAGMA metadata is cheap - no table scan - and is cached per table for the life
+# of the process. The live schema is the source of truth: `database/schema.sql`
+# only seeds a fresh box, while migrations add tables later, so the catalog asks
+# the open database, not the file. The privacy/time/unit hints below are curated
+# from `database/schema.sql` and `docs/AGENTS-facts.md`; the comments say what
+# the domain actually stores.
+#
+# The public shape:
+#   data_catalog_tables()          -> [ sorted table names ]
+#   data_catalog_table($table)     -> { name, columns, indexes, foreign_keys }
+#   data_catalog_search($text)     -> [ { table, column, match, score } ]
+#   data_catalog_column($t, $c)    -> column spec + privacy/time/unit hints
+
+use strict;
+use warnings;
+use utf8;
+use feature 'signatures';
+no warnings 'experimental::signatures';
+no warnings 'experimental::args_array_with_signatures';
+
+# Process-wide caches. The table list comes from one sqlite_master read; a
+# table's columns from one pragma_table_info call; the full spec adds its
+# index_list/index_info and foreign_key_list calls. Search touches only the
+# column cache, so browsing every table costs one PRAGMA each, once.
+our $DATA_CATALOG_TABLES;
+our %DATA_CATALOG_TABLE_SET;
+our %DATA_CATALOG_COLUMNS;
+our %DATA_CATALOG_TABLE;
+
+# House vocabulary -> the tables that carry it, most canonical first. Kept
+# small and deliberate: the words a person actually uses, not every synonym of
+# every column. A search still matches real names first; this map is the second
+# pass that finds `people` for "person" and `continent` for "location". The
+# first entry is the best answer for the word, so it ranks above the rest.
+my %DATA_CATALOG_SYNONYM = (
+	person       => [qw(people paired_devices device_requests)],
+	people       => [qw(people paired_devices device_requests)],
+	place        => [qw(continent warehouse mailbox)],
+	appointment  => [qw(appointments staged_appointments tickets)],
+	calendar     => [qw(appointments staged_appointments clothesline_opens usage_sessions)],
+	money        => [qw(appointments store_shift store_order ai_balance_reading warehouse model option subcategory crypto_address)],
+	account      => [qw(appointments mailbox warehouse tickets)],
+	ledger       => [qw(appointments store_shift store_order)],
+	measure      => [qw(appointments warehouse model option subcategory)],
+	weight       => [qw(appointments warehouse)],
+	walk         => [qw(appointments continent)],
+	steps        => [qw(appointments usage_sessions)],
+	sleep        => [qw(appointments)],
+	note         => [qw(notes mailbox)],
+	task         => [qw(appointments notes)],
+	media        => [qw(magazine cache)],
+	photo        => [qw(magazine cache)],
+	music        => [qw(websockets cache)],
+	device       => [qw(devices paired_devices remote_machines routers device_requests)],
+	setting      => [qw(settings option option_category subcategory)],
+	location     => [qw(continent)],
+	fix          => [qw(staged_fixes appointments)],
+);
+
+# Privacy is the one hint that must never under-report. The default for a table
+# the map does not name is `house`: ordinary household data, readable inside the
+# house and not meant for a public surface. `private` covers secrets, identity,
+# location fixes, mail and money; `public` is published catalogue content.
+my %DATA_CATALOG_PRIVATE_TABLE = map { $_ => 1 } qw(
+	ai_balance_reading cache continent credentials crypto_address
+	device_requests devices guide_turn house_key_share_releases
+	house_key_share_requests house_key_shares mailbox neighbour_link
+	paired_devices people remote_machines routers security store_order
+	store_shift tickets websocket_messages websockets
+);
+my %DATA_CATALOG_PUBLIC_TABLE = map { $_ => 1 } qw(
+	magazine model option option_category subcategory
+);
+
+# Column names whose meaning is sensitive wherever they appear. `data` holds a
+# whole record (appointments, cache, warehouse), so it is private by default;
+# `notes`/`text` stay house-level because the house writes its own notes.
+my %DATA_CATALOG_SECRET_COLUMN = map { $_ => 1 } qw(
+	password secret pin pin_hash pin_salt till_token_hash payload wrapped
+	pubkey bio_pubkey share_pubkey cookie ws_auth crest_cosig credential
+	address path body message question answer
+	latitude longitude accuracy operator operator_door
+	ip mac remote_address local_address tailnet_ip
+	url href
+	data
+);
+
+# Money as the domain stores it: decimal currency units, not cents. The
+# accounting rollups add `total`/`amount` straight into a float and format it
+# with `currency_money` (Ai3.pm:2103), so a hint of `dollars` is the honest one.
+# `tax`/`taxes` and `discount`/`markup` are rates or ambiguous, so they are
+# private but carry no unit.
+my %DATA_CATALOG_MONEY_COLUMN = map { $_ => 1 } qw(
+	amount total balance price cost float expected counted over_short
+	cash_sales refunds account
+);
+
+$DATA_CATALOG_SECRET_COLUMN{$_} = 1 for keys %DATA_CATALOG_MONEY_COLUMN;
+$DATA_CATALOG_SECRET_COLUMN{$_} = 1 for qw(tax taxes discount markup);
+
+# Point-in-time columns are epoch milliseconds. `subs::rightNow` is
+# `time() * 1000` (Render.pm:814), and appointment code compares a timestamp to
+# `$now + 3600 * 1000` and divides by 86400000 for a day bucket
+# (Appointment.pm:1557, 1637). `warranty` is the row's expiry stamp, cast to an
+# integer by its index.
+my %DATA_CATALOG_EPOCH_MS_COLUMN = map { $_ => 1 } qw(
+	timestamp server_time stop_timestamp staged_time last_seen created
+	created_at updated updated_at started started_at ended_at opened_at
+	closed_at archived_at issued_at initiated warranty verdict_at outcome_at
+	pin_set_at till_token_at reviewed_at merged_at
+);
+
+# Durations are milliseconds too: the rollup drops anything at or above a week
+# in ms (`abs($duration) < 604800000`, Appointment2.pm:76) and `idle_ms` and
+# `latency_ms` say it in the name.
+my %DATA_CATALOG_DURATION_MS_COLUMN = map { $_ => 1 } qw(
+	duration idle_ms latency_ms
+);
+
+# --- tables ------------------------------------------------------------------
+
+# The sorted tables in the live schema. `sqlite_%` is SQLite's own bookkeeping,
+# not house data, so it is left out of the catalogue.
+sub data_catalog_tables() {
+	return $DATA_CATALOG_TABLES if $DATA_CATALOG_TABLES;
+	my $rows = &subs::db_query(
+		q{select name from sqlite_master where type = 'table' and name not like 'sqlite\_%' escape '\' order by name}
+	);
+	my @names = sort grep { defined $_ && length $_ }
+		map { $_->{'name'} } @{ ($rows ? $rows->hashes : []) || [] };
+	$DATA_CATALOG_TABLE_SET{$_} = 1 for @names;
+	$DATA_CATALOG_TABLES = \@names if @names;
+	return \@names;
+}
+
+# The verified spelling of a table, or undef. A caller's raw string never reaches
+# a PRAGMA; only a name sqlite_master already returned does.
+sub _data_catalog_table_known($table) {
+	return undef unless defined $table && length $table;
+	&data_catalog_tables();
+	return exists $DATA_CATALOG_TABLE_SET{$table} ? $table : undef;
+}
+
+# The column specs for one verified table, cached. `pragma_table_info` is the
+# table-valued form so the name can be bound instead of pasted into the SQL.
+sub _data_catalog_columns($table) {
+	return $DATA_CATALOG_COLUMNS{$table} if $DATA_CATALOG_COLUMNS{$table};
+	my $rows = &subs::db_query(
+		q{select cid, name, type, "notnull" as is_notnull, dflt_value, pk}
+		. q{ from pragma_table_info(?) order by cid}, $table
+	);
+	my @columns = map {
+		{
+			name    => $_->{'name'},
+			type    => $_->{'type'},
+			notnull => 0 + ($_->{'is_notnull'} || 0),
+			pk      => 0 + ($_->{'pk'} || 0),
+		}
+	} @{ ($rows ? $rows->hashes : []) || [] };
+	return $DATA_CATALOG_COLUMNS{$table} = \@columns;
+}
+
+# The full spec for one table. Undef for a name the schema does not have, which
+# is the refusal a caller should treat as "ask a better question", not as an
+# empty table.
+sub data_catalog_table($table) {
+	$table = &_data_catalog_table_known($table)
+		or return undef;
+	return $DATA_CATALOG_TABLE{$table} if $DATA_CATALOG_TABLE{$table};
+
+	my $indexes = &subs::db_query(
+		q{select name, "unique" as is_unique, origin, partial}
+		. q{ from pragma_index_list(?) order by seq}, $table
+	);
+	my @indexes;
+	for my $index ( @{ ($indexes ? $indexes->hashes : []) || [] } ) {
+		my $name = $index->{'name'};
+		next unless defined $name && length $name;
+		my $cols = &subs::db_query(
+			q{select name from pragma_index_info(?) order by seqno}, $name
+		);
+		my @columns = map { $_->{'name'} }
+			@{ ($cols ? $cols->hashes : []) || [] };
+		push @indexes, {
+			name    => $name,
+			unique  => 0 + ($index->{'is_unique'} || 0),
+			columns => \@columns,
+		};
+	}
+
+	my $fks = &subs::db_query(
+		q{select id, seq, "table" as ref_table, "from" as from_col, "to" as to_col,}
+		. q{ on_update, on_delete, match}
+		. q{ from pragma_foreign_key_list(?) order by id, seq}, $table
+	);
+	my @foreign_keys = map {
+		{
+			id        => 0 + ($_->{'id'} || 0),
+			seq       => 0 + ($_->{'seq'} || 0),
+			table     => $_->{'ref_table'},
+			from      => $_->{'from_col'},
+			to        => $_->{'to_col'},
+			on_update => $_->{'on_update'},
+			on_delete => $_->{'on_delete'},
+			match     => $_->{'match'},
+		}
+	} @{ ($fks ? $fks->hashes : []) || [] };
+
+	return $DATA_CATALOG_TABLE{$table} = {
+		name         => $table,
+		columns      => &_data_catalog_columns($table),
+		indexes      => \@indexes,
+		foreign_keys => \@foreign_keys,
+	};
+}
+
+# --- search ------------------------------------------------------------------
+
+# How well a real table/column name matches one query word. Exact beats a whole
+# underscore-separated token, which beats a prefix, which beats a substring.
+# Columns are scaled down so a table of that name outranks a column merely
+# containing it.
+sub _data_catalog_name_score($name, $word, $is_column) {
+	$name = lc($name // '');
+	$word = lc($word // '');
+	return 0 unless length $name && length $word;
+	my $score = 0;
+	if ($name eq $word) {
+		$score = 100;
+	}
+	elsif (grep { $_ eq $word } split /_/, $name) {
+		$score = 90;
+	}
+	elsif (index($name, $word) == 0) {
+		$score = 80;
+	}
+	elsif (index($name, $word) >= 0) {
+		$score = 60;
+	}
+	return 0 unless $score;
+	# integer scaling keeps ranking stable and the scores printable
+	$score = int($score * ($is_column ? 0.75 : 1)) if $is_column;
+	return $score;
+}
+
+# One row per table (column undef) or table.column, keeping the strongest reason
+# it matched. A name match beats a synonym at the same rank; the caller gets a
+# short `match` label so a later tool can explain itself.
+sub _data_catalog_hit($hits, $table, $column, $score, $match) {
+	return unless defined $score && $score > 0;
+	my $key = (defined $column && length $column) ? "$table\0$column" : $table;
+	my $old = $hits->{$key};
+	return if $old && $old->{'score'} >= $score;
+	$hits->{$key} = {
+		table  => $table,
+		column => $column,
+		match  => $match,
+		score  => $score,
+	};
+	return;
+}
+
+# Tables and columns whose real names or house synonyms match $text, best first.
+# This is metadata only: it reads PRAGMAs (cached) and never a row.
+sub data_catalog_search($text) {
+	$text = lc(defined $text ? $text : '');
+	$text =~ s/[^a-z0-9_]+/ /g;
+	my @words = grep { length } split ' ', $text;
+	return [] unless @words;
+
+	my %hits;
+	for my $table ( @{ &data_catalog_tables() } ) {
+		my $tname = lc $table;
+		for my $word (@words) {
+			my $name_score = &_data_catalog_name_score($tname, $word, 0);
+			&_data_catalog_hit(\%hits, $table, undef, $name_score, 'table');
+			my $synonyms = $DATA_CATALOG_SYNONYM{$word} || [];
+			for my $rank ( 0 .. $#$synonyms ) {
+				next unless lc($synonyms->[$rank]) eq $tname;
+				&_data_catalog_hit(\%hits, $table, undef, 85 - 2 * $rank, 'synonym');
+			}
+		}
+		for my $column ( @{ &_data_catalog_columns($table) } ) {
+			my $cname = lc($column->{'name'} // '');
+			next unless length $cname;
+			for my $word (@words) {
+				my $name_score = &_data_catalog_name_score($cname, $word, 1);
+				&_data_catalog_hit(\%hits, $table, $column->{'name'}, $name_score, 'column');
+				my $synonyms = $DATA_CATALOG_SYNONYM{$word} || [];
+				for my $rank ( 0 .. $#$synonyms ) {
+					next unless lc($synonyms->[$rank]) eq $cname;
+					&_data_catalog_hit(\%hits, $table, $column->{'name'}, 55 - 2 * $rank, 'synonym');
+				}
+			}
+		}
+	}
+
+	return [ sort {
+		$b->{'score'} <=> $a->{'score'}
+			|| $a->{'table'} cmp $b->{'table'}
+			|| (defined $a->{'column'} ? $a->{'column'} : '')
+				cmp (defined $b->{'column'} ? $b->{'column'} : '')
+	} values %hits ];
+}
+
+# --- one column --------------------------------------------------------------
+
+# A column's spec plus the hints a question builder needs: its privacy level,
+# and whether it is an epoch-millisecond instant, a millisecond duration, or
+# money in decimal currency units. Returns undef for an unknown table or column.
+sub data_catalog_column($table, $column) {
+	my $name = &_data_catalog_table_known($table)
+		or return undef;
+	return undef unless defined $column && length $column;
+
+	my ($spec) = grep { defined $_->{'name'} && $_->{'name'} eq $column }
+		@{ &_data_catalog_columns($name) };
+	return undef unless $spec;
+
+	my $privacy = 'house';
+	$privacy = 'public'  if $DATA_CATALOG_PUBLIC_TABLE{$name};
+	$privacy = 'private' if $DATA_CATALOG_PRIVATE_TABLE{$name};
+	$privacy = 'private' if $DATA_CATALOG_SECRET_COLUMN{$column};
+
+	my $time;
+	my $unit;
+	if ($DATA_CATALOG_EPOCH_MS_COLUMN{$column}) {
+		$time = 'epoch_ms';
+	}
+	elsif ($DATA_CATALOG_DURATION_MS_COLUMN{$column}) {
+		$time = 'duration';
+		$unit = 'ms';
+	}
+	$unit = 'dollars' if $DATA_CATALOG_MONEY_COLUMN{$column};
+
+	return {
+		%$spec,
+		table   => $name,
+		privacy => $privacy,
+		time    => $time,
+		unit    => $unit,
+	};
+}
+
+1;

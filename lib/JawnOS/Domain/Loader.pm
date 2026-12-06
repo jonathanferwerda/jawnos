@@ -159,6 +159,12 @@ our %DOMAIN_MODULE;
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::JawncodeVm' for qw(jawncode_vm_condition_ok jawncode_vm_schedule_next jawncode_vm_due jawncode_vm_plan _vm_num _vm_clock _vm_setting_on _vm_condition _vm_latest _vm_kind_rank);
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::JawncodeTick' for qw(jawncode_vm_tick _jawncode_tick_number _jawncode_tick_clock _jawncode_tick_record _jawncode_tick_schedule_ok _jawncode_tick_missing_slots _jawncode_tick_last_run _jawncode_tick_save_last jawncode_tick_enabled jawncode_tick_cadence jawncode_tick_interval jawncode_tick_last jawncode_tick_next jawncode_tick_due jawncode_tick_context _jawncode_tick_place jawncode_tick_run jawncode_tick_tick _jawncode_tick_mark_last);
 
+	# The read-only semantic catalogue: table/column/index metadata, a house-word
+	# search, and the privacy/time/unit hints a future data-question tool checks
+	# before it writes SQL. The private helpers are mapped too because AUTOLOAD is
+	# the only way a domain name is reached (t/91 pins both directions).
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::DataCatalog' for qw(data_catalog_tables data_catalog_table data_catalog_search data_catalog_column _data_catalog_table_known _data_catalog_columns _data_catalog_name_score _data_catalog_hit);
+
 # True for a domain function this loader can provide. Tests use it instead of
 # `defined &subs::name`, which would be false until the module is loaded.
 sub provides { return exists $DOMAIN_MODULE{ $_[0] // '' } }

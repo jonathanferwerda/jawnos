@@ -7,6 +7,12 @@ Read this when a question is about the data model, the journal, maps or chat.
 `sync_cursors`, `sync_jobs`, `sync_snapshots`, `staged_appointments`. Guide turns: `guide_turn` (one row per answer, house-wide, with verdict and outcome). Every synced table carries `ost`
 and `server_time` or the rail skips it. Schema: `database/schema.sql`; deep notes: `docs/AGENTS-notes.md`.
 
+**Data catalog.** `lib/JawnOS/Domain/DataCatalog.pm` is the read-only metadata layer a data
+question checks first, never rows or counts: `data_catalog_tables()`, `data_catalog_table($t)`
+(columns/indexes/foreign keys from PRAGMA, cached per process), `data_catalog_search($text)`
+(house words like person, money or calendar to ranked tables/columns) and
+`data_catalog_column($t,$c)` (privacy `private`/`house`/`public` plus `time`/`unit` hints).
+
 **Peers have two TLS listeners.** The main port keeps the public wildcard (a browser by name
 must not be asked to trust a private CA); the peer listener on **main port + 6** carries a leaf from
 the house CA (`scripts/house_ca.pl`), with every IP and name that machine may be dialled by in its
