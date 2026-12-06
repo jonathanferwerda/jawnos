@@ -993,13 +993,20 @@ sub manager_starter() {
 					`OLLAMA_IGPU_ENABLE=1 OLLAMA_VULKAN=1 HIP_VISIBLE_DEVICES=-1 OLLAMA_NOHISTORY=1 ollama serve`;
 					return;
 				}
-				# Double-fork so the model server is not a child of the tree:
-				# the restart's pid-tree sweep would otherwise take it with the
-				# old President. The killer still finds it by name for a real
-				# Stop.
-				my $orphan = fork();
-				POSIX::_exit(0) if defined $orphan && $orphan > 0;
+				# Double-fork the way the Coding daemon does: the intermediate
+				# makes the new session, forks the daemon, and only then exits.
+				# Exiting before setsid let this job wrapper's process-group
+				# cleanup kill the server as it was being born. The daemon is
+				# outside the tree, so a restart's pid-tree sweep cannot take
+				# it; the killer still finds it by name for a real Stop.
+				my $intermediate = fork();
+				if (defined $intermediate && $intermediate > 0) {
+					waitpid($intermediate, 0);
+					return;
+				}
 				eval { POSIX::setsid() };
+				my $daemon = fork();
+				POSIX::_exit(0) if defined $daemon && $daemon > 0;
 				open(STDIN, '<', '/dev/null');
 				open(STDOUT, '>', '/dev/null');
 				open(STDERR, '>', '/dev/null');

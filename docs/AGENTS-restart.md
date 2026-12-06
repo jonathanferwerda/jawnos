@@ -66,6 +66,7 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   named sweep is told `--keep-ollama`, so a restart leaves it running for Zed and the Guide; a
   deliberate Stop does not pass the flag and takes it down. The tree that comes back reuses the
   server that answers on 11434, waits out a dying one, and starts a detached one only when none is live.
+  The intermediate setsid's before the second fork, so the job wrapper's group cleanup cannot take it while it is being born.
 - Status values: `good` / `restart` / `frozen` (`frozen: <why>` when the master knows the reason).
 - Restart needed? `.ep` **no** (mtime checked per request) · `.pl` **yes** (`perl -c perl/Manager.pl` first)
   · `public/js/*.js` **no restart, plain refresh** — static assets revalidate (`no-cache` + ETag/Last-Modified),
