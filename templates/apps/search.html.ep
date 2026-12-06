@@ -13,6 +13,8 @@
 #search_app_bar { display:flex; gap:6px; padding:10px; flex:0 0 auto; }
 #search_app_input { flex:1 1 auto; min-width:0; box-sizing:border-box; padding:9px 11px; font-size:15px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:inherit; outline:none; }
 #search_app_input:focus { border-color:var(--ink-muted, #888); }
+#search_app_go { flex:0 0 auto; padding:8px 14px; font-size:14px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
+#search_app_go:hover { border-color:var(--ink-muted, #888); }
 #search_app_body { display:flex; flex:1 1 auto; min-height:0; position:relative; }
 #search_app_results { flex:1 1 auto; min-height:0; overflow:auto; padding:0 10px 14px; }
 #search_app .search_app_row { display:flex; align-items:center; gap:10px; padding:9px 8px; border-radius:8px; cursor:var(--jawnos-cursor-pointer, pointer); text-decoration:none; color:inherit; }
@@ -63,13 +65,19 @@
 #search_app_ai_composer #search_app_input { flex:1 1 auto; min-width:0; }
 #search_app_ai_composer button { flex:0 0 auto; padding:8px 12px; font-size:13px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); white-space:nowrap; }
 #search_app_ai_composer button:disabled { opacity:.45; cursor:var(--jawnos-cursor-default, default); }
-/* Wikipedia suggestions ride under the field, and the summary card sits above
-   the engine results. The section header matches the engine heading so a search
-   reads as one list of sources. */
-#search_app_suggest { display:flex; flex-wrap:wrap; gap:6px; padding:0 10px 8px; flex:0 0 auto; }
-#search_app_suggest:empty { display:none; }
-#search_app .search_app_chip { font-size:12px; line-height:1; padding:6px 10px; border:1px solid var(--line); border-radius:999px; background:var(--panel-2); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
-#search_app .search_app_chip:hover { border-color:var(--ink-muted, #888); }
+/* Recommendations ride under the field while the person types: history, the
+   house's own apps and records, and Wikipedia's titles. They are a hint list,
+   not a search; the engines wait for Enter or the Search button. */
+#search_app_suggest { display:none; flex-direction:column; flex:0 0 auto; max-height:46vh; overflow:auto; padding:0 10px 8px; }
+#search_app_suggest.has_items { display:flex; }
+#search_app .search_app_suggest_group { padding:4px 0; }
+#search_app .search_app_suggest_head { padding:4px 8px 2px; font-size:11px; letter-spacing:0.06em; text-transform:uppercase; color:var(--ink-muted, #888); }
+#search_app .search_app_suggest_row { display:flex; align-items:center; gap:9px; padding:7px 8px; border-radius:7px; cursor:var(--jawnos-cursor-pointer, pointer); }
+#search_app .search_app_suggest_row:hover, #search_app .search_app_suggest_row.is-active { background:var(--panel-2); }
+#search_app .search_app_suggest_icon { width:20px; height:20px; flex:0 0 20px; object-fit:contain; }
+#search_app .search_app_suggest_text { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#search_app .search_app_suggest_meta { margin-left:auto; flex:0 0 auto; padding-left:10px; font-size:11px; color:var(--ink-muted, #888); }
+#search_app .search_app_suggest_go { font-weight:600; }
 #search_app .search_app_section { margin:14px 0 4px; font-size:11px; letter-spacing:0.06em; text-transform:uppercase; color:var(--ink-muted, #888); }
 #search_app .search_app_record { padding:6px 8px; border-radius:7px; }
 #search_app .search_app_record:hover { background:var(--panel-2); }
@@ -117,6 +125,7 @@
 			data-search-placeholder="<%= &subs::lang('common.search') %>"
 			data-ai-placeholder="<%= &subs::ui('Ask the assistant…') %>"
 			value="<%= &subs::html_text($q) %>">
+		<button type="button" id="search_app_go" hint="<%= &subs::ui('Search now') %>"><%= &subs::lang('common.search') %></button>
 	</div>
 	<div id="search_app_suggest"></div>
 	<div id="search_app_ai_bar">

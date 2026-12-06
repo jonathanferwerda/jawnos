@@ -34,9 +34,9 @@ like($js, qr/setTimeout\(function \(\) \{ run\(false\); \}, 350\)/, 'typing runs
 like($js, qr/run\(true\)/, 'an explicit search runs full');
 
 # --- the All tab asks the house for both halves -----------------------------
-like($js, qr/if \(tab === 'all'\) \{[\s\S]*?\/manager\/search\/apps[\s\S]*?\/manager\/help\/find[\s\S]*?suggest\(q\)/,
-	'the All tab reads apps and records, then asks for title chips');
-like($js, qr/suggest: 1/, 'the chips are the cheap suggest lookup');
+like($js, qr/if \(tab === 'all'\) \{[\s\S]*?\/manager\/search\/apps[\s\S]*?\/manager\/help\/find/,
+	'the All tab reads apps and records');
+like($js, qr/function recommend\(q\)[\s\S]*?suggest: 1/, 'the field asks for cheap title suggestions');
 like($js, qr/if \(wantWeb\) \{[\s\S]*?\/manager\/search\/web/, 'a full run loads the engines');
 like($js, qr/seq !== state\.seq/, 'a stale reply cannot redraw a newer search');
 

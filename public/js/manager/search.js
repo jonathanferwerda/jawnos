@@ -5,7 +5,9 @@
 // remembered, so a search never mixes the four. A web result opens the JawnOS
 // Browser - the Search window itself stays where it is. The gear on the tabs row
 // opens the engine settings (searchable, enabled engines first) and a Browser
-// button can add a site. An empty field offers the searches last run.
+// button can add a site. Typing offers recommendations (history, the Guide's
+// find and Wikipedia's titles); on Web the engines wait for Enter or Search. An
+// empty field offers the searches last run.
 ( function () {
 	if (window.jawnosSearchAppOpen) { return; }
 
@@ -20,7 +22,7 @@
 	var TAB_KEY = 'jawnos_search_tab';
 	var AI_MODEL_KEY = 'jawnos_search_ai_model';
 	var RECENT_KEY = 'jawnos_search_recent';
-	var state = { tab: 'all', seq: 0, timer: null, suggestTimer: null, engines: null, enginesFilter: '', messages: [], readerBack: null };
+	var state = { tab: 'all', seq: 0, timer: null, suggestTimer: null, suggestSeq: 0, suggestIndex: -1, engines: null, enginesFilter: '', messages: [], readerBack: null };
 
 	function storedTab() {
 		var tab = '';
@@ -255,33 +257,193 @@
 		return box;
 	}
 
-	// Wikipedia title suggestions ride under the field while the person types.
-	function chipClear() {
+	// Recommendations ride under the field while the person types. They are
+	// suggestions, not a search: History is the searches this browser last ran,
+	// the house group is the Guide's own find (apps and records), and Web is
+	// Wikipedia's titles. The engines are not asked until Enter or Search.
+	function suggestClear() {
 		var box = $('#search_app_suggest');
-		if (box.length) { box.empty(); }
+		if (box.length) { box.empty().removeClass('has_items'); }
+		state.suggestIndex = -1;
+		// Bump the sequence so a reply already on its way cannot repaint a list
+		// the person has just closed (Enter, Escape, a click, a tab change).
+		state.suggestSeq++;
 	}
 
-	function renderChips(list) {
+	function historyMatches(q) {
+		var needle = q.toLowerCase();
+		var out = [];
+		$.each(recentLoad(), function (i, entry) {
+			if (out.length >= 4) { return false; }
+			if (!entry || !entry.q) { return; }
+			if (entry.q.toLowerCase().indexOf(needle) < 0) { return; }
+			if (out.indexOf(entry.q) >= 0) { return; }
+			out.push(entry.q);
+		});
+		return out;
+	}
+
+	// A record is a name, not an app to open: the Guide's find gives the names in
+	// notes, mail and filed items plus the files the words touched. Six is enough
+	// for a hint list; the Apps tab still draws the full set.
+	function recordSuggestionNames(records) {
+		var out = [];
+		var add = function (name) {
+			if (name == null || !String(name).length) { return; }
+			name = String(name);
+			if (out.indexOf(name) >= 0) { return; }
+			out.push(name);
+		};
+		$.each((records && records.named) || [], function (i, name) { add(name); });
+		$.each((records && records.files) || [], function (i, name) { add(name); });
+		return out.slice(0, 6);
+	}
+
+	function suggestionRow(text, meta, kind) {
+		var row = $('<div class="search_app_suggest_row"></div>')
+			.attr('data-q', text).attr('data-kind', kind)
+			.append($('<span class="search_app_suggest_text"></span>').text(text));
+		if (meta) {
+			row.append($('<span class="search_app_suggest_meta"></span>').text(meta));
+		}
+		return row;
+	}
+
+	function suggestionRows(list, make) {
+		var out = [];
+		$.each(list || [], function (i, item) {
+			var row = make(item);
+			if (row) { out.push(row); }
+		});
+		return out;
+	}
+
+	function appSuggestion(entry) {
+		entry = entry || {};
+		var row = $('<div class="search_app_suggest_row"></div>')
+			.attr('data-app', entry.app || '').attr('data-kind', 'app');
+		if (entry.icon) {
+			row.append($('<img class="search_app_suggest_icon" alt="">').attr('src', entry.icon));
+		}
+		row.append($('<span class="search_app_suggest_text"></span>').text(entry.name || entry.app || ''));
+		row.append($('<span class="search_app_suggest_meta"></span>').text(T('Open app')));
+		return row;
+	}
+
+	function renderSuggestions(q, data) {
 		var box = $('#search_app_suggest');
 		if (!box.length) { return; }
+		if (!q.length || (state.tab !== 'web' && state.tab !== 'all')) { suggestClear(); return; }
 		box.empty();
-		$.each(list || [], function (i, title) {
-			var text = (title == null) ? '' : String(title);
-			if (!text.length) { return; }
-			box.append($('<button type="button" class="search_app_chip"></button>')
-				.attr('data-title', text).text(text));
-		});
+		var add = function (label, rows) {
+			if (!rows || !rows.length) { return; }
+			var group = $('<div class="search_app_suggest_group"></div>')
+				.append($('<div class="search_app_suggest_head"></div>').text(label));
+			$.each(rows, function (i, row) { group.append(row); });
+			box.append(group);
+		};
+		add(T('Recent searches'), suggestionRows(data.history, function (text) {
+			return suggestionRow(text, T('History'), 'history');
+		}));
+		add(T('Apps'), suggestionRows(data.apps, appSuggestion));
+		add(T('Your records'), suggestionRows(data.records, function (text) {
+			return suggestionRow(text, T('Record'), 'record');
+		}));
+		add(T('Wikipedia'), suggestionRows(data.web, function (title) {
+			return suggestionRow(title, T('Web'), 'web');
+		}));
+		// A locked private match is named nowhere, but the list says some are there
+		// and offers the same fingerprint Unlock as the records section. A print
+		// cannot help outside a private place, so it says where they can be read.
+		if (data.private_locked) {
+			var lock = $('<div class="search_app_suggest_group search_app_suggest_lock"></div>');
+			if (data.private_reachable) {
+				lock.append($('<button type="button" class="search_app_unlock search_app_suggest_unlock"></button>')
+					.text(T('Unlock private records')));
+			}
+			else {
+				lock.append($('<div class="search_app_private_note"></div>')
+					.text(T('Private records are only shown in a private place.')));
+			}
+			box.append(lock);
+		}
+		// The last row is the search itself, as Google ends its list. With one
+		// letter there is nothing to run yet, so it waits for the second.
+		if (q.length >= 2) {
+			box.append($('<div class="search_app_suggest_group"></div>')
+				.append(suggestionRow(T('Search for') + ' \u201c' + q + '\u201d', '', 'run')
+					.addClass('search_app_suggest_go')));
+		}
+		if (box.children().length) {
+			box.addClass('has_items');
+			state.suggestIndex = -1;
+		}
+		else { box.removeClass('has_items'); }
 	}
 
-	// A cheap title lookup while typing: the same route asked with suggest=1, so it
-	// answers titles (and a wiki card) without running the engines. The reply is
-	// drawn only if the field still holds the text that was sent, so a slow answer
-	// cannot replace a newer one or a query the person has already changed.
-	function suggest(q) {
-		$.getJSON('/manager/search/web', { q: q, suggest: 1 }, function (data) {
-			if ((state.tab !== 'web' && state.tab !== 'all') || query() !== q) { return; }
-			renderChips((data && data.suggestions) || []);
-		});
+	// Ask the cheap sources for the words. History is local and immediate; the
+	// apps and records are the Guide's find, and Web is Wikipedia's title lookup
+	// (the same `suggest=1` request the field has always used). Every reply is
+	// dropped unless it still belongs to the words in the field, so a slow answer
+	// cannot replace a newer one. Only the Web tab asks for apps and records: the
+	// All tab already draws them as results beneath the recommendations.
+	function recommend(q) {
+		var seq = ++state.suggestSeq;
+		var tab = state.tab;
+		var data = { history: historyMatches(q), apps: [], records: [], web: [], private_locked: 0, private_reachable: false };
+		renderSuggestions(q, data);
+		if (q.length < 2) { return; }
+		var device = deviceUuid();
+		if (tab === 'web') {
+			$.getJSON('/manager/search/apps', { search: q, device_uuid: device }, function (res) {
+				if (seq !== state.suggestSeq || state.tab !== tab || query() !== q) { return; }
+				data.apps = (res && res.apps) || [];
+				renderSuggestions(q, data);
+			});
+			$.getJSON('/manager/help/find', { q: q, device_uuid: device }, function (res) {
+				if (seq !== state.suggestSeq || state.tab !== tab || query() !== q) { return; }
+				data.records = recordSuggestionNames(res);
+				// The Guide counts the private rows it could not name. The list keeps
+				// that count so it can offer the same fingerprint Unlock the records
+				// section does; the names themselves stay server-side until it opens.
+				data.private_locked = (res && res.private_locked) || 0;
+				data.private_reachable = !!(res && res.private_reachable);
+				renderSuggestions(q, data);
+			});
+		}
+		if (tab === 'web' || tab === 'all') {
+			$.getJSON('/manager/search/web', { q: q, suggest: 1 }, function (res) {
+				if (seq !== state.suggestSeq || state.tab !== tab || query() !== q) { return; }
+				data.web = (res && res.suggestions) || [];
+				renderSuggestions(q, data);
+			});
+		}
+	}
+
+	function suggestionMove(delta) {
+		var rows = $('#search_app_suggest .search_app_suggest_row');
+		if (!rows.length) { return; }
+		var next = state.suggestIndex + delta;
+		if (next < 0) { next = rows.length - 1; }
+		if (next >= rows.length) { next = 0; }
+		state.suggestIndex = next;
+		rows.removeClass('is-active').eq(next).addClass('is-active');
+	}
+
+	function suggestionActivate(row) {
+		if (!row || !row.length) { return; }
+		var kind = row.attr('data-kind') || 'search';
+		var app = row.attr('data-app') || '';
+		var text = row.attr('data-q') || '';
+		suggestClear();
+		if (kind === 'app' && app) {
+			$('#search_app_input').val('');
+			if (typeof jawnosSearchOpen === 'function') { jawnosSearchOpen(app); }
+			return;
+		}
+		if (!text.length) { return; }
+		$('#search_app_input').val(text);
+		run(true);
 	}
 
 	// The Wikipedia summary for the query, drawn above the engine results. The
@@ -466,7 +628,9 @@
 		var seq = ++state.seq;
 		clearTimeout(state.timer);
 		markTabs();
-		if (tab !== 'web') { chipClear(); }
+		// An explicit search closes the recommendation list; a quiet run from
+		// typing leaves it up while the results underneath it update.
+		if (full) { suggestClear(); }
 
 		if (full && q.length >= 2) { recentSave(q, tab); }
 
@@ -520,8 +684,8 @@
 		if (tab === 'all') {
 			busy(T('Searching...'));
 			// The All tab answers with the house's apps and records at once and
-			// asks the engines only when the person loads the web (a full run). It
-			// still asks for title chips cheaply so a Wikipedia title can be picked.
+			// asks the engines only when the person loads the web (a full run).
+			// Recommendations are drawn by the field's own timer, not here.
 			var wantWeb = full && q.length >= 2 && engineEnabled();
 			var allAppsDone = false, allRecordsDone = false, allAppsFailed = false;
 			var allApps = [], allRecords = null, web = null;
@@ -566,7 +730,6 @@
 				allRecords = null;
 				drawAll();
 			});
-			if (q.length >= 2) { suggest(q); }
 			if (wantWeb) {
 				$.getJSON('/manager/search/web', { q: q }, function (data) {
 					if (seq !== state.seq) { return; }
@@ -590,7 +753,6 @@
 				var section = webSection((data && data.engines) || [], data && data.wiki);
 				if (section) { results().empty().append(section); }
 				else { noEngines(); }
-				renderChips((data && data.suggestions) || []);
 			}).fail(function () {
 				if (seq === state.seq) { note(T('The house did not answer.')); }
 			});
@@ -662,7 +824,19 @@
 	// rows. The name is its own: the dock's index refresh already owns
 	// jawnosSearchRefresh.
 	window.jawnosSearchWindowRefresh = function () {
-		if ($('#search_app').length) { run(false); }
+		if (!$('#search_app').length) { return; }
+		var q = query();
+		var listOpen = $('#search_app_suggest').hasClass('has_items');
+		// The Web tab keeps the house's names in the recommendation list, not in
+		// the results, so a private grant re-asks the Guide instead of spending an
+		// engine call.
+		if (state.tab === 'web') {
+			if (listOpen && q.length) { recommend(q); }
+			else { run(false); }
+			return;
+		}
+		run(false);
+		if (listOpen && q.length && state.tab === 'all') { recommend(q); }
 	};
 
 	$(document).on('click', '#search_app_tabs .search_app_tab', function () {
@@ -717,26 +891,43 @@
 		if (state.tab === 'ai') {
 			// the AI is asked on Enter, not on every letter, and typing must not
 			// wipe the conversation under it
-			chipClear();
+			suggestClear();
 			return;
 		}
+		if (state.tab === 'web') {
+			// The engines are only asked on Enter or Search. Typing offers
+			// recommendations and nothing else; an empty field returns the recent
+			// searches it has always shown.
+			if (!q.length) { suggestClear(); run(false); return; }
+			state.suggestTimer = setTimeout(function () { recommend(q); }, 220);
+			return;
+		}
+		// All and Apps still search the house as you type, so their results stay
+		// live; recommendations ride above them.
 		state.timer = setTimeout(function () { run(false); }, 350);
-		if (state.tab !== 'web') { chipClear(); return; }
-		// Suggestions debounce on their own short timer so a title can appear
-		// before the engines are asked.
 		if (q.length >= 2) {
-			state.suggestTimer = setTimeout(function () { suggest(q); }, 250);
+			state.suggestTimer = setTimeout(function () { recommend(q); }, 220);
 		}
 		else {
-			chipClear();
+			suggestClear();
 		}
 	});
 
-	$(document).on('click', '.search_app_chip', function (e) {
+	$(document).on('click', '.search_app_suggest_row', function (e) {
 		e.preventDefault();
-		var title = $(this).attr('data-title') || $(this).text();
-		$('#search_app_input').val(title);
-		chipClear();
+		suggestionActivate($(this));
+	});
+
+	// A click anywhere outside the field and its recommendations closes them.
+	$(document).on('click', function (e) {
+		if (!$(e.target).closest('#search_app_bar, #search_app_suggest').length) { suggestClear(); }
+	});
+
+	// The Search button is the explicit search Enter already runs.
+	$(document).on('click', '#search_app_go', function (e) {
+		e.preventDefault();
+		clearTimeout(state.timer);
+		clearTimeout(state.suggestTimer);
 		run(true);
 	});
 
@@ -764,9 +955,16 @@
 	});
 
 	$(document).on('keydown', '#search_app_input', function (e) {
+		var rows = $('#search_app_suggest .search_app_suggest_row');
+		if (e.keyCode == 40 && rows.length) { e.preventDefault(); suggestionMove(1); return; }
+		if (e.keyCode == 38 && rows.length) { e.preventDefault(); suggestionMove(-1); return; }
+		if (e.keyCode == 27 && rows.length) { e.preventDefault(); suggestClear(); return; }
 		if (e.keyCode == 13) {
 			e.preventDefault();
 			clearTimeout(state.timer);
+			clearTimeout(state.suggestTimer);
+			var active = rows.filter('.is-active');
+			if (active.length) { suggestionActivate(active.first()); return; }
 			run(true);
 		}
 	});

@@ -27,6 +27,8 @@ like($action, qr/search_app_matches\(\$c->param\('search'\), &media_unlock_devic
 # --- the client names the screen -------------------------------------------
 like($js, qr/function deviceUuid\(\)/, 'the window reads the device id');
 like($js, qr/device_uuid: deviceUuid\(\)/, 'and sends it with the house reads');
+like($js, qr/function recommend\(q\)[\s\S]*?device_uuid: device[\s\S]*?device_uuid: device/,
+	'the recommendation reads name the screen too');
 like($help, qr/until the records section\\'s Unlock has revealed it/, 'the help topic says when the app returns');
 
 done_testing();
