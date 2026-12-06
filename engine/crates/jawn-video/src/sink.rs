@@ -1136,6 +1136,15 @@ const STREAM_FILL_MAX: u64 = 10;
 /// One chunk between ffmpeg's stdout and the sink.
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
+/// The smallest audio start that uses an input seek.
+///
+/// Below this, the muxed sound is read from the start of the file and `atrim`
+/// skips the exact amount instead. An AVI's demuxer lands a small input `-ss`
+/// on the next keyframe (measured ~0.48 s into the Star Trek rips), so a start
+/// of 0.04 s began the sound ~0.4 s late: the picture led until a seek. A real
+/// seek (>= 1 s) is accurate and cheap, so only the short head is trimmed.
+const STREAM_AUDIO_SEEK_MIN_SECONDS: f64 = 1.0;
+
 /// The GOP the live stream aims for. `frag_keyframe` emits a fragment only at a
 /// keyframe, and a Music MSE client can buffer no picture past the last one, so
 /// a whole-second GOP pins the overlay a fragment behind the sound. A quarter
@@ -1556,18 +1565,25 @@ pub fn stream_arguments_with_encoder(
         "pipe:0",
     ]);
 
-    // With a source to draw sound from, the original file is a second input,
-    // seeked to the timeline start by an input seek (as the video decoder is).
-    // `1:a:0?` maps its first audio stream when it has one and is a no-op when
-    // it does not, so a video-only file still produces a valid stream. Without
-    // an audio source, `-an` keeps the pictures-only contract.
+    // With a source to draw sound from, the original file is a second input.
+    // A real seek uses an input `-ss` (as the video decoder does); a short head
+    // is trimmed after the input instead, because an AVI input seek that small
+    // jumps to the next keyframe and starts the sound late. `1:a:0?` maps its
+    // first audio stream when it has one and is a no-op when it does not, so a
+    // video-only file still produces a valid stream. Without an audio source,
+    // `-an` keeps the pictures-only contract.
+    let mut audio_trim = None;
     match audio {
         Some(audio) => {
-            let start = format!("{}", audio.start_seconds.max(0.0));
+            let start = audio.start_seconds.max(0.0);
             let path = audio.path.to_string_lossy().into_owned();
+            if start >= STREAM_AUDIO_SEEK_MIN_SECONDS {
+                let start_text = format!("{start}");
+                args.extend(strings(&["-ss", start_text.as_str()]));
+            } else if start > 0.0 {
+                audio_trim = Some(start);
+            }
             args.extend(strings(&[
-                "-ss",
-                start.as_str(),
                 "-i",
                 path.as_str(),
                 "-map",
@@ -1581,9 +1597,17 @@ pub fn stream_arguments_with_encoder(
 
     // Music's equalizer and normalization ride the muxed sound, so the browser
     // keeps one native element (picture and sound locked) and needs no Web Audio
-    // capture. `-af` is an output option, so it follows the maps above.
-    if let Some(filter) = audio.and_then(|audio| audio.filter.as_deref()) {
-        args.extend(strings(&["-af", filter]));
+    // capture. `-af` is an output option, so it follows the maps above. A short
+    // start is trimmed here with a sample-accurate `atrim`, never an input seek.
+    let trim = audio_trim.map(|start| format!("atrim=start={start},asetpts=PTS-STARTPTS"));
+    let filter = match (trim.as_deref(), audio.and_then(|audio| audio.filter.as_deref())) {
+        (Some(trim), Some(effects)) => Some(format!("{trim},{effects}")),
+        (Some(trim), None) => Some(trim.to_string()),
+        (None, Some(effects)) => Some(effects.to_string()),
+        (None, None) => None,
+    };
+    if let Some(filter) = filter {
+        args.extend(strings(&["-af", filter.as_str()]));
     }
 
     // 128 kbit/s is transparent enough for a music stream and small enough not
@@ -3936,6 +3960,77 @@ mod tests {
         assert_eq!(audio_start_for_first_frame(600.0, 600_000_000_001), 600.0);
         // A negative pts clamps to zero.
         assert_eq!(audio_start_for_first_frame(0.0, -5), 0.0);
+    }
+
+    #[test]
+    fn a_short_audio_start_is_trimmed_not_seeked() {
+        // An AVI input seek below one second jumps to the next keyframe, which
+        // put the sound ~0.4 s behind the picture until a seek. The short head
+        // is trimmed after the input instead.
+        let audio = StreamAudio {
+            path: PathBuf::from("/tmp/song.avi"),
+            start_seconds: 0.04,
+            filter: None,
+        };
+        let args = stream_arguments(
+            StreamFormat::Fmp4,
+            640,
+            360,
+            FrameRate::hz(30),
+            Some(&audio),
+        )
+        .expect("arguments");
+        assert!(!args.contains(&"-ss".to_string()), "no short input seek");
+        let at = args
+            .iter()
+            .position(|arg| arg == "-af")
+            .expect("a trim filter");
+        assert_eq!(args[at + 1], "atrim=start=0.04,asetpts=PTS-STARTPTS");
+    }
+
+    #[test]
+    fn a_zero_audio_start_needs_neither_seek_nor_trim() {
+        let audio = StreamAudio {
+            path: PathBuf::from("/tmp/song.avi"),
+            start_seconds: 0.0,
+            filter: None,
+        };
+        let args = stream_arguments(
+            StreamFormat::Fmp4,
+            640,
+            360,
+            FrameRate::hz(30),
+            Some(&audio),
+        )
+        .expect("arguments");
+        assert!(!args.contains(&"-ss".to_string()), "no seek at zero");
+        assert!(!args.contains(&"-af".to_string()), "no trim at zero");
+    }
+
+    #[test]
+    fn a_short_trim_keeps_the_effect_chain() {
+        let audio = StreamAudio {
+            path: PathBuf::from("/tmp/song.avi"),
+            start_seconds: 0.5,
+            filter: Some("equalizer=f=1000:t=q:w=1:g=3".to_string()),
+        };
+        let args = stream_arguments(
+            StreamFormat::Fmp4,
+            640,
+            360,
+            FrameRate::hz(30),
+            Some(&audio),
+        )
+        .expect("arguments");
+        assert!(!args.contains(&"-ss".to_string()), "no short input seek");
+        let at = args
+            .iter()
+            .position(|arg| arg == "-af")
+            .expect("-af is present");
+        assert_eq!(
+            args[at + 1],
+            "atrim=start=0.5,asetpts=PTS-STARTPTS,equalizer=f=1000:t=q:w=1:g=3"
+        );
     }
 
     #[test]

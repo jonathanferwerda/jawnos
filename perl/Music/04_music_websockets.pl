@@ -498,9 +498,15 @@ sub music_video_audio_master_values {
 # The same equalizer and normalization as the master rack, in ffmpeg's filter
 # syntax, so the browser-audio stream can carry them itself and keep one native
 # element (picture and sound locked) instead of a Web Audio capture that moves
-# the sound behind the picture. The loudness drive becomes a compressor.
+# the sound behind the picture. The loudness drive becomes a compressor, and
+# `$gain` is the client's whole-track boost (its baseline plus the leveller's
+# makeup). Without that boost the muxed sound was ~12 dB quieter than the
+# browser's graph; the peak limiter is the same -1 dB / 20:1 guard the graph has.
 sub music_video_stream_audio_filter {
-	my ($eq, $normalize) = @_;
+	my ($eq, $normalize, $gain) = @_;
+	$gain = (defined $gain && !ref $gain && $gain =~ /\A\d+(?:\.\d+)?\z/) ? 0 + $gain : 1;
+	$gain = 1 if $gain < 1;
+	$gain = 64 if $gain > 64;
 	my @hz = (32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000);
 	my $bands = (ref $eq eq 'HASH' && ref $eq->{'bands'} eq 'ARRAY') ? $eq->{'bands'} : [];
 	my @db;
@@ -524,11 +530,18 @@ sub music_video_stream_audio_filter {
 		next if abs($db[$i]) < 0.05;
 		push @filters, sprintf('equalizer=f=%d:t=q:w=1:g=%.2f', $hz[$i], $db[$i]);
 	}
+	my $eq_dirty = @filters ? 1 : 0;
 	my %loudness = (slight => 0.33, mild => 0.66, aggressive => 1);
 	my $loud = (defined $normalize && !ref $normalize && exists $loudness{$normalize})
 		? $loudness{$normalize} : 0;
 	if ($loud) {
 		push @filters, sprintf('acompressor=threshold=-18dB:ratio=%.2f:attack=20:release=250', 1 + 2 * $loud);
+	}
+	if ($gain > 1.0001) {
+		push @filters, sprintf('volume=%.4f', $gain);
+	}
+	if ($loud || $eq_dirty || $gain > 1.0001) {
+		push @filters, 'acompressor=threshold=-1dB:ratio=20:attack=3:release=100:knee=1';
 	}
 	return join(',', @filters);
 }
@@ -644,6 +657,13 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		audio_clips   => undef,
 		audio_time    => 0,
 		audio_level   => 1,
+		# The client's whole-track normalization boost (baseline x leveller
+		# makeup). The muxed stream has to carry it too, or the engine path is
+		# much quieter than the browser's Web Audio graph.
+		audio_norm_gain => 1,
+		# The client has taken the overlay's sound into its Web Audio graph, so it
+		# applies the equalizer/normalization and the muxed stream must stay raw.
+		client_audio_fx => 0,
 		# The engine path streams the source through ffmpeg (no extraction).
 		# `audio_stream_used` says the running transport is a stream; `audio_stream_off`
 		# disables it for this route after the engine refuses one (no ffmpeg), so the
@@ -944,6 +964,15 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$st->{'audio_eq'} = $d->{'eq'} if ref $d->{'eq'} eq 'HASH';
 		$st->{'audio_normalize'} = $d->{'normalize'}
 			if defined $d->{'normalize'} && !ref $d->{'normalize'};
+		my $norm_gain = $d->{'norm_gain'};
+		if (defined $norm_gain && !ref $norm_gain && $norm_gain =~ /\A\d+(?:\.\d+)?\z/) {
+			$norm_gain = 0 + $norm_gain;
+			$norm_gain = 1 if $norm_gain < 1;
+			$norm_gain = 64 if $norm_gain > 64;
+			$st->{'audio_norm_gain'} = $norm_gain;
+		}
+		$st->{'client_audio_fx'} = $d->{'client_audio_fx'} ? 1 : 0
+			if exists $d->{'client_audio_fx'};
 		my $rack_changed = 0;
 		if (ref $d->{'fx'} eq 'ARRAY') {
 			my $shape = sub {
@@ -1210,9 +1239,11 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$plan->{'mux_audio'} = $st->{'audio_engine'} ? 0 : 1;
 		# The browser-audio stream carries Music's equalizer and normalization
 		# itself, so the element stays one native pipeline and never needs a Web
-		# Audio capture (which delayed the sound behind the picture).
-		if ($plan->{'mux_audio'}) {
-			my $af = music_video_stream_audio_filter($st->{'audio_eq'}, $st->{'audio_normalize'});
+		# Audio capture (which delayed the sound behind the picture). When the
+		# client has taken the overlay into its graph, the graph owns them and the
+		# stream stays raw, so they are not applied twice.
+		if ($plan->{'mux_audio'} && !$st->{'client_audio_fx'}) {
+			my $af = music_video_stream_audio_filter($st->{'audio_eq'}, $st->{'audio_normalize'}, $st->{'audio_norm_gain'});
 			if (length $af) {
 				for my $sink (@$sinks) {
 					$sink->{'audio_filter'} = $af if ($sink->{'kind'} // '') eq 'stream';

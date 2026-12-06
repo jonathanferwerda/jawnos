@@ -10249,7 +10249,9 @@ var music_video_mse = {
 	// cleared on the anchor, a stop, or a fresh source.
 	hold_timer: null,
 	// The start-once grace for a live stream that never reaches HAVE_FUTURE_DATA.
-	anchor_grace: null
+	anchor_grace: null,
+	// A start held briefly for a cold track's whole-track normalization gain.
+	start_wait: null
 };
 
 function musicVideoMseSupported(codec, audio, container) {
@@ -10796,6 +10798,37 @@ function musicVideoAudioLevel() {
 	return (typeof musicLocalVolume == 'function') ? musicLocalVolume() : 1;
 }
 
+// The muxed stream carries its own normalization as an ffmpeg filter, so the
+// whole-track boost the browser graph would apply has to travel with it. The
+// value is the baseline gain times the in-track leveller's makeup; the route
+// puts it after the compressor and before a -1 dB limiter. Without it the
+// engine path played much quieter than the same file on the browser element.
+function musicVideoNormGain() {
+	if (typeof music_normalize == 'undefined' || !music_normalize || music_normalize == 'off') { return 1; }
+	if (typeof musicBaseline == 'undefined' || !musicBaseline || musicBaseline.mean == null) { return 1; }
+	var makeup = (typeof musicLevellerMakeupDb == 'function')
+		? Math.pow(10, musicLevellerMakeupDb(musicBaseline.mean) / 20) : 1;
+	var gain = (musicBaseline.gain || 1) * makeup;
+	if (!isFinite(gain) || gain < 1) { return 1; }
+	return Math.min(64, gain);
+}
+
+// A cold track has no whole-track measurement yet, and the stream's gain is
+// fixed when its encoder spawns. The start waits a short moment for it; a
+// cached or prefetched next episode answers at once.
+function musicVideoNormReady() {
+	if (typeof music_normalize == 'undefined' || !music_normalize || music_normalize == 'off') { return true; }
+	return !!(typeof musicBaseline != 'undefined' && musicBaseline && musicBaseline.mean != null);
+}
+
+// When the overlay's sound is taken into the Web Audio graph (a one-sided Me
+// output, a manual Me delay, or a remote tap), that graph applies the equalizer,
+// normalization and gain itself. The muxed stream must then stay raw or the
+// effects are applied twice.
+function musicVideoClientAudioFx() {
+	return (typeof musicOverlayCaptureWanted == 'function' && musicOverlayCaptureWanted()) ? 1 : 0;
+}
+
 // The Music equalizer and normalization travel to the audio engine as its
 // master rack when Engine mode plays the sound; the bands are the same dB the
 // browser graph uses.
@@ -10817,11 +10850,16 @@ function musicVideoAudioFxState() {
 // a slider drag sends one change per 300 ms.
 var music_video_audio_fx_timer = null;
 function musicVideoMseAudioFx(now) {
-	if (!musicVideoPrimary() || (music_video.local_audio || 'browser') != 'engine') { return; }
+	// The engine-primary overlay is the media element in both audio paths. The
+	// muxed (browser-audio) path needs the updated equalizer/normalization gain
+	// stored for its next plan, and the Audio engine path applies it live.
+	if (!musicVideoPrimary()) { return; }
 	if (now) {
 		musicVideoMseControl('audio_fx', {
 			eq: musicAudioEqState(),
 			normalize: (typeof music_normalize != 'undefined') ? music_normalize : 'off',
+			norm_gain: musicVideoNormGain(),
+			client_audio_fx: musicVideoClientAudioFx(),
 			fx: musicVideoAudioFxState()
 		});
 		return;
@@ -10855,18 +10893,38 @@ function musicVideoMseTransport(action) {
 
 // The probe has chosen a path, so ask the engine to plan and run. It fires once:
 // a probe that repeats on a re-entry must not add a second start.
-function musicVideoMseStartRun() {
+function musicVideoMseStartRun(force) {
 	var m = music_video_mse;
 	if (m.started) { return; }
 	var ws = m.ws;
 	// A socket that is not open yet keeps the chosen start pending; `onopen`
 	// retries it after the hello, rather than dropping it silently.
 	if (!ws || ws.readyState != 1) { m.start_pending = true; return; }
+	// The muxed stream's normalization gain is fixed when its encoder spawns.
+	// Wait a short moment for a cold track's whole-track measurement, so its
+	// first play is not ~12 dB quiet; a cached or prefetched track answers at
+	// once. The Audio engine path owns its own normalization, so it never waits.
+	var audio_engine = (music_video.local_audio || 'browser') == 'engine';
+	var mux_sound = !audio_engine && m.primary && !!(m.probe && m.probe.audio_codec);
+	if (!force && mux_sound && !musicVideoNormReady()) {
+		if (!m.start_wait) {
+			if (typeof musicBaselineStart == 'function') { musicBaselineStart(); }
+			m.start_wait = setTimeout(function() {
+				m.start_wait = null;
+				musicVideoMseStartRun(true);
+			}, 1500);
+		}
+		m.start_pending = true;
+		return;
+	}
+	if (m.start_wait) { clearTimeout(m.start_wait); m.start_wait = null; }
 	var fx = (typeof musicVideoFxPlan == 'function') ? musicVideoFxPlan() : null;
 	var start = {
 		level: musicVideoAudioLevel(),
 		eq: musicAudioEqState(),
 		normalize: (typeof music_normalize != 'undefined') ? music_normalize : 'off',
+		norm_gain: musicVideoNormGain(),
+		client_audio_fx: musicVideoClientAudioFx(),
 		fx: musicVideoAudioFxState()
 	};
 	if (fx) { for (var fk in fx) { if (Object.prototype.hasOwnProperty.call(fx, fk)) { start[fk] = fx[fk]; } } }
@@ -10925,6 +10983,7 @@ function musicVideoMseStartTimerCancel() {
 function musicVideoMseResetSource() {
 	var m = music_video_mse;
 	musicVideoMseHoldCancel();
+	if (m.start_wait) { try { clearTimeout(m.start_wait); } catch (e) {} m.start_wait = null; }
 	if (m.anchor_grace) { try { clearTimeout(m.anchor_grace); } catch (e) {} m.anchor_grace = null; }
 	m.queue = [];
 	m.stream = '';
@@ -11337,6 +11396,8 @@ function musicVideoMseConnect() {
 				level: musicVideoAudioLevel(),
 				eq: musicAudioEqState(),
 				normalize: (typeof music_normalize != 'undefined') ? music_normalize : 'off',
+				norm_gain: musicVideoNormGain(),
+				client_audio_fx: musicVideoClientAudioFx(),
 				fx: musicVideoAudioFxState(),
 				enhance: musicVideoEnhanceValues()
 			};
@@ -11466,6 +11527,7 @@ function musicVideoMseStop() {
 	if (!m) { return; }
 	m.active = false;
 	musicVideoMseHoldCancel();
+	if (m.start_wait) { try { clearTimeout(m.start_wait); } catch (e) {} m.start_wait = null; }
 	if (m.anchor_grace) { try { clearTimeout(m.anchor_grace); } catch (e) {} m.anchor_grace = null; }
 	musicVideoMseStartTimerCancel();
 	m.start_pending = false;
@@ -12848,6 +12910,14 @@ function musicBaselineApply(chain) {
 	musicLevellerApply(chain);
 	// a whole-track measurement feeds the ahead chain too
 	if (!chain) { musicAheadApply(); }
+	// A start held for this measurement may go now; and a later measurement
+	// updates the route's stored gain for the next plan or seek.
+	if (typeof music_video_mse != 'undefined' && music_video_mse && music_video_mse.start_wait) {
+		clearTimeout(music_video_mse.start_wait);
+		music_video_mse.start_wait = null;
+		if (typeof musicVideoMseStartRun == 'function') { try { musicVideoMseStartRun(true); } catch (e) {} }
+	}
+	if (!chain && typeof musicVideoMseAudioFx == 'function') { try { musicVideoMseAudioFx(); } catch (e) {} }
 }
 // The slow compressor that closes the dialogue/action gap. It is transparent
 // until the track has been measured, and when the setting is off.

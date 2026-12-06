@@ -499,6 +499,27 @@ is already playing is never taken over, and an engine staged without `mux_audio`
   frame the sink actually encodes, not the plan's older seek target, so a relay
   that attaches late no longer runs the sound ahead of the picture.
 
+- **A short start is trimmed, never input-seeked.** The picture can begin a
+  frame or two into the file (0.04 s at 25 fps), and the sink used to pass that
+  as an audio input `-ss`. An AVI's demuxer lands a small seek on the next
+  keyframe (measured 0.48 s into these rips), so the sound started ~0.4 s late
+  and only a manual seek cured it. A start below 1 s now leaves the input alone
+  and skips the exact head with `atrim`; a real seek keeps its input `-ss`.
+  This replaces the 350 ms pause/play prime, which the transport could not
+  survive.
+
+- **The muxed sound carries the browser's normalization boost.** The browser
+  path applies the whole-track baseline gain and the leveller's makeup in its
+  Web Audio graph; the muxed path only compressed, so an AVI played ~12 dB
+  quieter than the same MP4 on the browser element. The client now sends
+  `norm_gain` with the start, hello and audio-effects messages, and the route
+  puts that linear boost after the compressor and before the same -1 dB / 20:1
+  peak limiter the graph uses. A cold track's start waits up to 1.5 s for the
+  first whole-track measurement; a prefetched or cached next episode does not
+  wait. When the overlay is captured into the client graph for a one-sided Me
+  output or a remote tap, the client says so (`client_audio_fx`) and the stream
+  stays raw, so the effects are not applied twice.
+
 - **A deep picture queue is dropped, not grown.** The MSE overlay's pending fragment queue is bounded
   (`MUSIC_MSE_QUEUE_MAX`); if appends fall that far behind the real-time stream, the run is dropped and
   restarted at the sound instead of letting the renderer's memory climb until it is killed (a black

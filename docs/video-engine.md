@@ -260,7 +260,10 @@ the audio starts at the first frame the sink actually encodes, not at the
 plan's seek target: the relay can attach after the worker has paced on, and
 starting the sound at the older target would run it ahead of the picture by
 that attach delay (measured 3 s late, then 2.95 s audio against a 3.0 s
-picture after the fix).
+picture after the fix). A start below one second is trimmed with `atrim`, not
+an input `-ss`: an AVI lands a small input seek on the next keyframe, so a
+0.04 s start began the sound ~0.4 s late and the picture led until a seek. A
+real seek (>= 1 s) is accurate and stays an input seek.
 
 ### 3.3 Packaging, size and licensing
 

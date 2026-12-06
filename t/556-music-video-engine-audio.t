@@ -165,5 +165,16 @@ like($route, qr/sub music_video_stream_audio_filter\b/, 'the route builds an ffm
 like($route, qr/equalizer=f=%d:t=q:w=1:g=%\.2f/, 'from the ten equalizer bands');
 like($route, qr/acompressor=threshold=-18dB/, 'and normalization as a compressor');
 like($route, qr/\$sink->\{'audio_filter'\} = \$af/, 'the stream sink spec carries the filter chain');
+like($route, qr/music_video_stream_audio_filter\(\$st->\{'audio_eq'\}, \$st->\{'audio_normalize'\}, \$st->\{'audio_norm_gain'\}\)/,
+	'the route passes the client\'s whole-track normalization gain');
+like($route, qr/volume=%\.4f/, 'the muxed stream applies that gain');
+like($route, qr/acompressor=threshold=-1dB:ratio=20:attack=3:release=100/,
+	'and the same -1 dB peak limiter the browser graph uses');
+like($js, qr/function musicVideoNormGain\(\)/, 'the client computes the normalization gain');
+like($js, qr/norm_gain: musicVideoNormGain\(\)/, 'the start and hello carry it');
+like($js, qr/function musicVideoNormReady\(\)/, 'a cold start can wait for the whole-track measurement');
+like($js, qr/function musicVideoClientAudioFx\(\)/, 'the client says when its graph owns the effects');
+like($route, qr/\$plan->\{'mux_audio'\} && !\$st->\{'client_audio_fx'\}/,
+	'and the muxed stream stays raw when the client graph already applies them');
 
 done_testing();
