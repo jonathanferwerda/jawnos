@@ -2664,56 +2664,56 @@ function musicTransportLocal(action, opts) {
 function musicTransportRun(action, opts) {
 	if (!musicTransportReady()) { return false; }
 	var sound = tree.sound;
+	// The element that owns the picture/clock: the engine overlay in primary
+	// mode, else #video or the audio element. A parked #video is always paused
+	// in the overlay path, so every play/pause decision must read this element.
+	var clock = (typeof musicVideoClockEl === 'function') ? (musicVideoClockEl() || sound) : sound;
 	if (action == 'next') { nextTrack(); return true; }
 	if (action == 'prev') { prevTrack(); return true; }
 	if (action == 'open') { return true; }
 	if (action == 'stop') {
-		sound.pause();
+		try { if (clock) { clock.pause(); } } catch (e) {}
+		try { if (sound && sound !== clock) { sound.pause(); } } catch (e) {}
 		sound.state = 0;
+		if (typeof music_video_want_play !== 'undefined') { music_video_want_play = 0; }
 		$('#play_logo').attr('src', jawnosPlayIcon());
-		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'off', seek: sound.currentTime });
+		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'off', seek: (clock ? clock.currentTime : sound.currentTime) });
 		playerCacheSaver(undefined, true);
 		return true;
 	}
 	if (action == 'seek_time') {
-		var duration = parseFloat(sound.duration);
+		var duration = parseFloat(clock && clock.duration);
 		var time = parseFloat(opts.time);
 		if (!isFinite(duration) || duration <= 0 || !isFinite(time)) { return false; }
 		// An absolute time is the transport's own clock, not a fraction of a
 		// duration measured somewhere else: a manifest duration that differs
 		// from sound.duration would otherwise land the seek early.
-		sound.currentTime = Math.max(0, Math.min(duration, time));
-		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'seek', seek: sound.currentTime });
+		clock.currentTime = Math.max(0, Math.min(duration, time));
+		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'seek', seek: clock.currentTime });
 		playerCacheSaver(undefined, true);
 		return true;
 	}
 	if (action == 'seek_percent') {
-		var duration = parseFloat(sound.duration);
+		var duration = parseFloat(clock && clock.duration);
 		var percent = parseFloat(opts.percent);
 		if (!isFinite(duration) || duration <= 0 || !isFinite(percent)) { return false; }
-		sound.currentTime = Math.max(0, Math.min(duration, duration * (percent / 100)));
-		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'seek', seek: sound.currentTime });
+		clock.currentTime = Math.max(0, Math.min(duration, duration * (percent / 100)));
+		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'seek', seek: clock.currentTime });
 		// the controller reads this cache, and a paused player would otherwise
 		// keep the old position until its next five-second save
 		playerCacheSaver(undefined, true);
 		return true;
 	}
-	var playing = !sound.paused && !sound.ended;
+	// The UI's own play/pause button is the one path that pauses the engine
+	// overlay or #video, clears music_video_want_play, updates the icon and
+	// writes the player cache. Use it rather than pausing a parked element.
+	var playing = !!(clock && !clock.paused && !clock.ended);
 	var want_play = (action == 'play') ? true : (action == 'pause' ? false : !playing);
-	if (!want_play) {
-		if (!sound.paused) {
-			sound.pause();
-			sound.state = 0;
-			$('#play_logo').attr('src', jawnosPlayIcon());
-			remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'off', seek: sound.currentTime });
-			playerCacheSaver(undefined, true);
-		}
-		return true;
-	}
-	if (playing) { return true; }
+	if (playing === want_play) { return true; }
 	musicPlayToggleLocal();
 	return true;
 }
+
 // Hand a queue to a machine's Music app. musicToggle(files) already means
 // "open with this list and start it", and windowMaker replaces the existing
 // Music window rather than making a second one.
@@ -2725,17 +2725,18 @@ function musicPlayFiles(files, same_order, key, remote_uuid) {
 function musicTransportStateLocal() {
 	if (!musicTransportReady()) { return { ok: 1, playing: 0, key: '', file: '', title: '', currentTime: 0, duration: 0 }; }
 	var sound = tree.sound;
+	var clock = (typeof musicVideoClockEl === 'function') ? (musicVideoClockEl() || sound) : sound;
 	var file = (typeof playerCacheFile == 'function') ? playerCacheFile() : '';
 	var title = String(file || '').split('/').pop();
 	title = title.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
 	return {
 		ok: 1,
-		playing: (!sound.paused && !sound.ended) ? 1 : 0,
+		playing: (clock && !clock.paused && !clock.ended) ? 1 : 0,
 		key: tree.current_track || '',
 		file: file,
 		title: title,
-		currentTime: sound.currentTime || 0,
-		duration: sound.duration || 0
+		currentTime: (clock ? clock.currentTime : 0) || 0,
+		duration: (clock && isFinite(clock.duration)) ? clock.duration : (sound.duration || 0)
 	};
 }
 
