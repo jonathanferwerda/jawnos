@@ -374,7 +374,7 @@ sub run_checks {
 			elsif ($kind eq 'staged-glob') {
 				my @files = sort { (-s $b) <=> (-s $a) } bsd_glob(File::Spec->catfile($root_abs, $check->{glob}));
 				$have = @files ? field_regex($files[0], $check->{regex}) : undef;
-				$have = basename($files[0]) unless defined $have;
+				$have = basename($files[0]) if @files && !defined $have;
 				$want = against_value($check->{against});
 				$status = !@files ? 'missing'
 					: !defined $have ? 'unknown'
@@ -447,7 +447,7 @@ sub run_checks {
 					$status = $code == 0 ? 'ok' : 'failed';
 					$have = $status eq 'ok' ? 'ok' : 'exit ' . $code;
 					$want = 'exit 0';
-					$note = $out =~ /"summary"\s*:\s*\{([^}]*)\}/ ? "summary $1" : undef;
+					$note = $status eq 'ok' ? undef : 'see the command output';
 				}
 			}
 			else {

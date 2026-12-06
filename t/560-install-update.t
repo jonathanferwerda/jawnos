@@ -154,6 +154,15 @@ is($check_code, 1, 'an outdated target exits 1');
 my $one = decode_json($check_out);
 is($one->{rows}[0]{status}, 'outdated', 'and the row says outdated');
 
+# An empty staged-glob is missing, not a crash (the .deb was unlinked).
+unlink("$tmp/packaging/out/jawnos_0.1.9-1_all.deb");
+my ($gone_code, $gone_out) = run_iu('--check', '--no-network', '--json', '--no-fail',
+	'--root', $tmp, '--app-repo', $app, '--target', 'linux');
+is($gone_code, 0, 'a check with no staged .deb still succeeds') or diag($gone_out);
+my $gone = decode_json($gone_out);
+my ($deb_row) = grep { ($_->{label} || '') eq 'Linux .deb vs VERSION' } @{ $gone->{rows} || [] };
+is($deb_row->{status}, 'missing', 'an absent staged .deb is missing, not a crash');
+
 # --build without --yes is a plan: nothing is executed or written.
 my ($build_code, $build_out) = run_iu('--build', '--root', $tmp, '--app-repo', $app,
 	'--target', 'linux');
