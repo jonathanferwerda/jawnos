@@ -12596,6 +12596,97 @@ function musicVisualDotFace(g, d, r, st) {
 	g.lineWidth = 1;
 }
 
+// ---- a season's montage -----------------------------------------------------
+// A folder of videos draws one tile per row from a single cached sheet. The
+// server gives a ready row its URL and tile coordinates; a row whose sheet is
+// still being built arrives pending, and this asks the folder's JSON until the
+// background job has finished, then paints the tile in place. No IndexedDB and
+// no per-row /file_open: one image per folder, one small poll while it is made.
+(function () {
+	if (window.jawnosMusicMontage) { return; }
+	var DELAY = 1500;
+	var MAX_TRIES = 400;
+	var polls = {};
+
+	function paint(folder, data) {
+		if (!data || !data.ready || !data.url || !data.files) { return; }
+		var tiles = document.querySelectorAll('[data-montage-folder]');
+		for (var i = 0; i < tiles.length; i++) {
+			var tile = tiles[i];
+			if (tile.getAttribute('data-montage-folder') !== folder) { continue; }
+			var pos = data.files[tile.getAttribute('data-montage-file')];
+			if (!pos) { continue; }
+			tile.style.setProperty('--montage-url', 'url("' + data.url + '")');
+			tile.style.setProperty('--montage-x', pos.x);
+			tile.style.setProperty('--montage-y', pos.y);
+			tile.style.setProperty('--montage-cols', data.cols);
+			tile.style.setProperty('--montage-rows', data.rows);
+			tile.removeAttribute('data-montage-pending');
+			tile.classList.remove('music_montage_tile_pending');
+		}
+	}
+
+	function again(folder) {
+		var state = polls[folder];
+		if (!state) { return; }
+		state.tries++;
+		if (state.tries >= MAX_TRIES) { delete polls[folder]; return; }
+		state.timer = setTimeout(function () { ask(folder); }, DELAY);
+	}
+
+	function ask(folder) {
+		if (!polls[folder]) { return; }
+		$.ajax({
+			url: '/manager/music/montage',
+			type: 'GET',
+			dataType: 'json',
+			data: { folder: folder },
+			cache: false,
+			timeout: 30000,
+			success: function (data) {
+				if (data && data.error) { delete polls[folder]; return; }
+				if (!data || !data.ready) { again(folder); return; }
+				paint(folder, data);
+				delete polls[folder];
+				scan();
+			},
+			error: function () { again(folder); }
+		});
+	}
+
+	function start(folder) {
+		if (polls[folder]) { return; }
+		polls[folder] = { tries: 0, timer: 0 };
+		ask(folder);
+	}
+
+	function scan() {
+		var pending = document.querySelectorAll('[data-montage-pending]');
+		var seen = {};
+		for (var i = 0; i < pending.length; i++) {
+			var folder = pending[i].getAttribute('data-montage-folder');
+			if (!folder || seen[folder]) { continue; }
+			seen[folder] = 1;
+			start(folder);
+		}
+	}
+
+	var scanTimer = 0;
+	function queueScan() {
+		if (scanTimer) { return; }
+		scanTimer = setTimeout(function () { scanTimer = 0; scan(); }, 120);
+	}
+
+	window.jawnosMusicMontage = { scan: scan };
+
+	$(document).ready(function () {
+		scan();
+		if (window.MutationObserver) {
+			new MutationObserver(queueScan).observe(document.body, { childList: true, subtree: true });
+		}
+	});
+})();
+
 
 
 

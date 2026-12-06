@@ -112,6 +112,10 @@ sub music_manifest_entry($f, $remote_uuid) {
 		archive => $f->{'archive'} ? 1 : 0,
 		probed => $f->{'probed'} ? 1 : 0,
 	};
+	# A season's rows draw a tile from one cached montage sheet. Only a probed
+	# (or archived) entry carries the layout, because a folder listing is not
+	# free and only the drawn window is probed.
+	$entry->{'montage'} = $f->{'montage'} if ref $f->{'montage'} eq 'HASH';
 	# Only a probed or archived row carries its facts. An unprobed row is
 	# described from its path; the window that draws it fills the rest in.
 	$entry->{'info'} = $info if $f->{'probed'} || $f->{'archive'};
@@ -345,6 +349,16 @@ sub music_song_probe($ctx, $f) {
 		if (($f->{'type'} // '') eq 'video');
 	$f->{'probed'} = 1;
 	&music_row_labels($f);
+	# A folder of episodes shares one montage sheet, so the row carries its tile
+	# instead of a per-row /file_open poster request. A miss stays pending and
+	# the client asks /manager/music_montage until the background job is done.
+	# A standalone Music test loads this file without Manager.pm's forward
+	# declarations, so only ask for the montage when that helper is present.
+	if (defined &music_montage_row
+		&& ($f->{'type'} // '') eq 'video' && !$f->{'archive'} && !length($f->{'remote_uuid'} // '')) {
+		my $montage = &music_montage_row($f);
+		$f->{'montage'} = $montage if ref $montage eq 'HASH';
+	}
 	return $f;
 }
 
@@ -379,6 +393,7 @@ sub music_row_from_entry($entry) {
 		noise => (ref $entry->{'noise'} eq 'HASH' ? $entry->{'noise'} : {}),
 		archive => $entry->{'archive'} ? 1 : 0,
 		probed => $entry->{'probed'} ? 1 : 0,
+		montage => (ref $entry->{'montage'} eq 'HASH' ? $entry->{'montage'} : undef),
 	};
 }
 
