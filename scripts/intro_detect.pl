@@ -2,21 +2,24 @@
 #
 # intro_detect.pl - find a show's repeated opening-title audio.
 #
-# A season's opening title is the same audio in every episode; the cold open
-# in front of it differs, so the intro lands at a different offset in each
-# file. Fingerprint the first minutes of each video (fpcalc when present, the
-# ffmpeg chromaprint muxer otherwise), then look for the window pair with the
-# most Hamming-similar frames. Lossy encodes never repeat a fingerprint bit for
-# bit, so equality is useless; two raw frames "match" when their Hamming
-# distance is <= 12.
+# Most seasons use the same opening title in every episode; some use a long
+# form and a short form (The Simpsons). The cold open in front of it differs, so
+# the intro lands at a different offset in each file. Fingerprint the first
+# minutes of each video (fpcalc when present, the ffmpeg chromaprint muxer
+# otherwise), then look for the window pair with the most Hamming-similar
+# frames. Lossy encodes never repeat a fingerprint bit for bit, so equality is
+# useless; two raw frames "match" when their Hamming distance is <= 12.
 #
 # The window search is coarse (W = 160 frames, hop = 80) and the alignment is
 # refined to the frame around the best window, then extended left and right
 # (two consecutive misses allowed) to recover the whole musical run. A run is
 # kept when it is between --min and --max seconds and appears in at least
-# --coverage of the fingerprinted episodes. The report carries one window per
-# episode and the median start/end across episodes. This file is standalone
-# (core Perl only) and is meant to be called by the Music server.
+# --coverage of the fingerprinted episodes. Windows are then grouped by their
+# own length, so a short-form episode is repaired against the short form and
+# not stretched to a long one. The report carries one window per episode, the
+# lengths the season actually uses, and the median start/end across episodes.
+# This file is standalone (core Perl only) and is meant to be called by the
+# Music server.
 
 use strict;
 use warnings;
@@ -114,6 +117,14 @@ if (!$opt{json}) {
 		printf "series median start %.2fs, end %.2fs (%d episode%s)\n",
 			$series->{start_median}, $series->{end_median},
 			$series->{episodes}, $series->{episodes} == 1 ? '' : 's';
+		my @variants = variant_summary(\@windows);
+		if (scalar @variants > 1) {
+			print "  " . scalar(@variants) . " intro lengths: ";
+			print join(', ', map {
+				sprintf '%.2fs (%d episode%s)', $_->{'duration'}, $_->{'episodes'},
+					($_->{'episodes'} == 1 ? '' : 's');
+			} @variants), "\n";
+		}
 	} else {
 		print "no intro found\n";
 	}
@@ -121,10 +132,10 @@ if (!$opt{json}) {
 	exit 0;
 }
 
-if (!@found) {
-	progress(phase => 'done', done => 1, total => 1);
-	emit({ ok => 1, scanned => $scanned, episodes => [], series => undef });
-}
+	if (!@found) {
+		progress(phase => 'done', done => 1, total => 1);
+		emit({ ok => 1, scanned => $scanned, episodes => [], series => undef, variants => [] });
+	}
 
 my @out;
 for my $i (0 .. $#episodes) {
@@ -138,12 +149,13 @@ for my $i (0 .. $#episodes) {
 	};
 }
 progress(phase => 'done', done => 1, total => 1);
-emit({
-	ok       => 1,
-	scanned  => $scanned,
-	episodes => \@out,
-	series   => series(\@windows, \@episodes),
-});
+	emit({
+		ok       => 1,
+		scanned  => $scanned,
+		episodes => \@out,
+		series   => series(\@windows, \@episodes),
+		variants => [ variant_summary(\@windows) ],
+	});
 
 # --- helpers ----------------------------------------------------------------
 
@@ -485,16 +497,17 @@ sub detect {
 		};
 	}
 
-	# The title sequence is the same length in every episode, so a run that
-	# stopped early is the same intro cut short. On TNG S7E1 the window ended
-	# about 15 s before the intro did (a fade/cut broke the fingerprint), leaving
-	# the tail unscheduled while S7E3 was fine. Extend any short window to the
-	# season's median duration; never shorten a longer one, or an extended
-	# premiere intro would be cut into content.
-	my @durations = map { $_->{'end'} - $_->{'start'} } grep { defined } @windows;
-	my $median = @durations ? &median(@durations) : 0;
-	if ($median > 0) {
-		for my $w (grep { defined } @windows) {
+	# A show can have more than one opening: a long form and a short form (The
+	# Simpsons), or a one-off longer premiere. A run that stopped early is still
+	# the same intro cut short, but it may only be repaired against episodes of
+	# its own length. Group by duration and repair each group against its own
+	# median; leave a group of one alone, because a global median would stretch a
+	# short-form episode to the long form.
+	for my $group (window_duration_groups(\@windows)) {
+		next unless scalar @$group >= 2;
+		my @durations = map { $_->{'end'} - $_->{'start'} } @$group;
+		my $median = &median(@durations);
+		for my $w (@$group) {
 			next unless ($w->{'end'} - $w->{'start'}) < $median - 2;
 			my $end = $w->{'start'} + $median;
 			$end = $opt{max} if $end > $opt{max};
@@ -508,6 +521,40 @@ sub detect {
 		return ();
 	}
 	return @windows;
+}
+
+# Windows whose own durations are within six seconds of each other are the
+# same opening; a larger gap starts another. A long and a short form differ by
+# far more than six seconds, while the same form's encodes vary by a fraction.
+sub window_duration_groups {
+	my ($windows) = @_;
+	my @defined = grep { defined } @$windows;
+	my @sorted = sort { ($a->{'end'} - $a->{'start'}) <=> ($b->{'end'} - $b->{'start'}) } @defined;
+	my @groups;
+	my $last;
+	for my $w (@sorted) {
+		my $duration = $w->{'end'} - $w->{'start'};
+		if (@groups && $duration - $last <= 6) {
+			push @{ $groups[-1] }, $w;
+		}
+		else {
+			push @groups, [ $w ];
+		}
+		$last = $duration;
+	}
+	return @groups;
+}
+
+# The lengths a season actually uses, for the report and for a log that has to
+# explain why a short-form episode was not stretched to the long form.
+sub variant_summary {
+	my ($windows) = @_;
+	my @out;
+	for my $group (window_duration_groups($windows)) {
+		my @durations = map { $_->{'end'} - $_->{'start'} } @$group;
+		push @out, { episodes => scalar @durations, duration => num2(&median(@durations)) };
+	}
+	return @out;
 }
 
 sub series {

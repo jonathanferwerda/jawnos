@@ -128,6 +128,65 @@ copy("$tmp/pos/a/ep1.mp4", "$tmp/seal/sealed.enc");
 	}
 }
 
+# --- a long form and a short form are kept apart ----------------------------
+# The Simpsons has a long and a short opening. Four episodes: two share a 20 s
+# passage, two share only its first 8 s. Each episode's own window must keep its
+# own length; a global median would stretch the 8 s episodes to 14 s.
+make_path("$tmp/variants/long_a", "$tmp/variants/long_b", "$tmp/variants/short_a", "$tmp/variants/short_b");
+build(
+	'-i', $bros, '-i', $hero, '-filter_complex',
+	'[0:a]atrim=0:2,asetpts=PTS-STARTPTS[p0];[1:a]atrim=0:20,asetpts=PTS-STARTPTS[p1];'
+		. '[0:a]atrim=2:12,asetpts=PTS-STARTPTS[p2];[p0][p1][p2]concat=n=3:v=0:a=1[o]',
+	'-map', '[o]', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-y', "$tmp/variants/long_a/ep1.mp4",
+);
+build(
+	'-i', $gel, '-i', $hero, '-filter_complex',
+	'[0:a]atrim=0:5,asetpts=PTS-STARTPTS[p0];[1:a]atrim=0:20,asetpts=PTS-STARTPTS[p1];'
+		. '[0:a]atrim=5:15,asetpts=PTS-STARTPTS[p2];[p0][p1][p2]concat=n=3:v=0:a=1[o]',
+	'-map', '[o]', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-y', "$tmp/variants/long_b/ep2.mp4",
+);
+build(
+	'-i', $bros, '-i', $hero, '-filter_complex',
+	'[0:a]atrim=0:10,asetpts=PTS-STARTPTS[p0];[1:a]atrim=0:8,asetpts=PTS-STARTPTS[p1];'
+		. '[0:a]atrim=10:20,asetpts=PTS-STARTPTS[p2];[p0][p1][p2]concat=n=3:v=0:a=1[o]',
+	'-map', '[o]', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-y', "$tmp/variants/short_a/ep3.mp4",
+);
+build(
+	'-i', $gel, '-i', $hero, '-filter_complex',
+	'[0:a]atrim=0:12,asetpts=PTS-STARTPTS[p0];[1:a]atrim=0:8,asetpts=PTS-STARTPTS[p1];'
+		. '[0:a]atrim=12:22,asetpts=PTS-STARTPTS[p2];[p0][p1][p2]concat=n=3:v=0:a=1[o]',
+	'-map', '[o]', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-y', "$tmp/variants/short_b/ep4.mp4",
+);
+{
+	my ($rc, $out) = run_script('--json', '--min', '5', "$tmp/variants");
+	is($rc, 0, 'a season with two intro lengths exits 0');
+	my $doc = decode($out);
+	ok($doc, 'the variant report is JSON') or diag($out);
+	is(scalar @{ $doc->{episodes} || [] }, 4, 'one window per episode');
+	my ($la) = grep { $_->{file} =~ m{/long_a/} } @{ $doc->{episodes} };
+	my ($lb) = grep { $_->{file} =~ m{/long_b/} } @{ $doc->{episodes} };
+	my ($sa) = grep { $_->{file} =~ m{/short_a/} } @{ $doc->{episodes} };
+	my ($sb) = grep { $_->{file} =~ m{/short_b/} } @{ $doc->{episodes} };
+	ok($la && $lb && $sa && $sb, 'all four clips are reported');
+	if ($la && $lb && $sa && $sb) {
+		cmp_ok(abs(($la->{end} - $la->{start}) - 20), '<=', 2, 'the long form keeps its 20-second length');
+		cmp_ok(abs(($lb->{end} - $lb->{start}) - 20), '<=', 2, 'in both long-form episodes');
+		cmp_ok(abs(($sa->{end} - $sa->{start}) - 8), '<=', 2, 'the short form keeps its 8-second length');
+		cmp_ok(abs(($sb->{end} - $sb->{start}) - 8), '<=', 2, 'in both short-form episodes');
+		cmp_ok(abs($la->{start} - 2), '<=', 1.5, 'the long form starts after its cold open');
+		cmp_ok(abs($lb->{start} - 5), '<=', 1.5, 'in the second long-form episode');
+		cmp_ok(abs($sa->{start} - 10), '<=', 1.5, 'the short form starts at its own offset');
+		cmp_ok(abs($sb->{start} - 12), '<=', 1.5, 'in the second short-form episode');
+	}
+	my @variants = @{ $doc->{variants} || [] };
+	is(scalar @variants, 2, 'two intro lengths are reported');
+	my ($short) = grep { abs($_->{duration} - 8) <= 2 } @variants;
+	my ($long) = grep { abs($_->{duration} - 20) <= 2 } @variants;
+	ok($short && $long, 'the short and long lengths are named separately');
+	is($short->{episodes}, 2, 'the short length covers its two episodes') if $short;
+	is($long->{episodes}, 2, 'the long length covers its two episodes') if $long;
+}
+
 # --- without a repeated passage there is no intro ---------------------------
 {
 	my ($rc, $out) = run_script('--json', '--min', '5', "$tmp/neg");
@@ -186,11 +245,13 @@ copy("$tmp/pos/a/ep1.mp4", "$tmp/seal/sealed.enc");
 	is($doc->{skipped}, 'ffmpeg and fpcalc are not installed', 'and the reason is reported');
 }
 
-# --- a short run extends to the season's median ------------------------------
+# --- a short run is repaired only against its own intro length -------------
 # TNG S7E1's window stopped about 15 s before the intro ended while S7E3's was
-# right: the title sequence is the same length every episode, so a run that
-# broke early must reach the season's median. This is a source contract because
-# the fixtures above run the script out-of-process, not detect() in-process.
+# right. The same form shares a length, so a short run is repaired to that
+# group's median; a different form (The Simpsons' short opening) must not be
+# stretched. This is a source contract because the fixtures above run the script
+# out-of-process, not detect() in-process; the variant fixture is the behavioral
+# check.
 {
 	open my $fh, '<', $script or die "open $script: $!";
 	local $/;
@@ -198,22 +259,24 @@ copy("$tmp/pos/a/ep1.mp4", "$tmp/seal/sealed.enc");
 	close $fh;
 
 	my @required = (
-		[q{my @durations = map { $_->{'end'} - $_->{'start'} } grep { defined } @windows;},
-			'the season median duration is computed from the defined windows'],
+		[q{sub window_duration_groups}, 'the duration groups have a helper'],
+		[q{for my $group (window_duration_groups(\@windows))}, 'detect repairs each group'],
+		[q{next unless scalar @$group >= 2;}, 'a group needs two episodes to set a length'],
 		[q{next unless ($w->{'end'} - $w->{'start'}) < $median - 2;},
-			'only a window more than 2 s shorter than the median is extended'],
+			'only a window more than 2 s shorter than its group median is extended'],
 		[q{my $end = $w->{'start'} + $median;},
-			'a short window is extended to start + median'],
+			'a short window is extended to its own group median'],
 		[q{$end = $opt{max} if $end > $opt{max};},
 			'the extension is capped at --max'],
+		[q{variants => }, 'the report carries the season\'s lengths'],
 	);
 	for my $r (@required) {
 		ok(index($src, $r->[0]) >= 0, $r->[1]) or diag("missing: $r->[0]");
 	}
 
-	my $ext = index($src, 'my @durations');
+	my $ext = index($src, 'for my $group (window_duration_groups');
 	my $cov = index($src, 'my $detected = scalar grep');
-	ok($ext >= 0 && $cov > $ext, 'the extension runs before the coverage check');
+	ok($ext >= 0 && $cov > $ext, 'the repair runs before the coverage check');
 }
 
 done_testing();
