@@ -15,6 +15,7 @@ use strict;
 use warnings;
 use feature 'signatures';
 
+use Cwd qw(abs_path);
 use File::Basename qw(basename dirname);
 use IO::Select;
 use IPC::Open3 qw(open3);
@@ -285,6 +286,20 @@ sub music_subtitle_whisper($file, $out, $progress = undef) {
 	return (1, '');
 }
 
+# The tree the runner and the generator live in. A relative script path is
+# resolved against the worker's cwd, which is normally the tree root but is not
+# guaranteed after a restart or when a hand-run script has chdir'd elsewhere;
+# the module's own absolute path is the stable answer.
+sub music_subtitle_root() {
+	my $file = abs_path(__FILE__) // '';
+	if (length $file) {
+		my $root = $file;
+		$root =~ s{/lib/JawnOS/Domain/[^/]+\.pm\z}{};
+		return $root if $root ne $file && length $root;
+	}
+	return abs_path('.') // '';
+}
+
 # The job body the detached runner and the Minion fallback share. It starts
 # scripts/subtitle_generate.pl once, reads its JSON progress lines from stderr
 # and its final report from stdout, and keeps the cache row the player polls.
@@ -300,7 +315,9 @@ sub music_subtitle_run($folder, $file, $pid) {
 	my $output = '';
 	my $err = gensym;
 	my ($in, $out, $child);
-	my @args = ($^X, 'scripts/subtitle_generate.pl', '--json', '--progress');
+	my $root = &music_subtitle_root();
+	my $generator = length $root ? $root . '/scripts/subtitle_generate.pl' : 'scripts/subtitle_generate.pl';
+	my @args = ($^X, $generator, '--json', '--progress');
 	push @args, '--file', $file if defined $file && length $file;
 	push @args, $folder;
 	my $opened = eval { $child = open3($in, $out, $err, @args); 1; };
@@ -460,7 +477,9 @@ sub music_subtitle_runner_start($folder, $file) {
 		open(STDIN, '<', '/dev/null');
 		open(STDOUT, '>>', $log);
 		open(STDERR, '>>', $log);
-		my @args = ($^X, 'scripts/subtitle_generate_runner.pl', '--folder', $folder);
+		my $root = &music_subtitle_root();
+		my $script = length $root ? $root . '/scripts/subtitle_generate_runner.pl' : 'scripts/subtitle_generate_runner.pl';
+		my @args = ($^X, $script, '--folder', $folder);
 		push @args, '--file', $file if defined $file && length $file;
 		exec(@args) or POSIX::_exit(1);
 	}

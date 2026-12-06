@@ -4671,7 +4671,7 @@ function musicSubtitleReset() {
 // stored 'showing' reads as Existing and a stored 'hidden' as None.
 var musicSubtitle = {
 	url: '', file: '', key: '', poll: 0,
-	season: {}, seasonChecked: {}, scan: {}, pending: {},
+	season: {}, seasonChecked: {}, scan: {}, pending: {}, generateRetry: {},
 	armed: { key: '', el: null, timer: 0 },
 	statusTimer: 0
 };
@@ -5113,6 +5113,7 @@ function musicSubtitleDetect(entry, force) {
 	musicSubtitleStatus(force ? 'Checking the season…' : 'Generating subtitles…');
 	musicSubtitlePost('generate', entry, { force: force ? 1 : 0 }, function (r) {
 		delete musicSubtitlePending[key];
+		delete musicSubtitle.generateRetry[key];
 		r = r || {};
 		var folder = r.folder || musicSubtitleSeasonFolder(entry) || key;
 		musicSubtitle.season[folder] = {
@@ -5141,6 +5142,16 @@ function musicSubtitleDetect(entry, force) {
 		musicSubtitleSeasonPaint(entry);
 	}, function () {
 		delete musicSubtitlePending[key];
+		// A tree restart can drop the reply after the server has already started
+		// the runner. Ask once more; the second answer is either the running job
+		// or a real refusal. The 30 s status check also picks up a run that
+		// started while the reply was lost.
+		if (!force && !(musicSubtitle.generateRetry[key] || 0)) {
+			musicSubtitle.generateRetry[key] = 1;
+			setTimeout(function () { musicSubtitleDetect(entry, force); }, 3000);
+			return;
+		}
+		delete musicSubtitle.generateRetry[key];
 		musicSubtitleSeasonPaint(entry);
 		musicSubtitleStatus('Subtitles unavailable', 8000);
 	});

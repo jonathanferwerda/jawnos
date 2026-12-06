@@ -43,7 +43,16 @@ unless (flock($lock, LOCK_EX | LOCK_NB)) {
 	exit 0;
 }
 
+&subs::log_writer('subtitle runner: started ' . $folder . (length $file ? " (one file: $file)" : ''));
 my $result = &subs::music_subtitle_run($folder, $file, $$);
+my $failed = ref $result->{'failed'} eq 'ARRAY' ? scalar @{$result->{'failed'}} : 0;
+&subs::log_writer('subtitle runner: ' . ($result->{'ok'} ? 'done' : 'failed')
+	. ' total=' . ($result->{'total'} // 0)
+	. ' present=' . ($result->{'present'} // 0)
+	. ' extracted=' . ($result->{'extracted'} // 0)
+	. ' generated=' . ($result->{'generated'} // 0)
+	. ' failed=' . $failed
+	. ($result->{'error'} ? ' error=' . $result->{'error'} : ''));
 if (!$result->{'ok'}) {
 	&subs::log_writer('subtitle generate runner: ' . ($result->{'error'} || 'the run failed'));
 }
