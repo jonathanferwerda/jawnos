@@ -16,7 +16,6 @@ var budgetRunwayData = null;
 var budgetRunwaySelected = -1;
 var budgetRunwayHover = -1;
 var budgetRunwayLayout = null;
-var budgetChartResizeTimer;
 
 function budgetRunwayWriter(response) {
 	var g = document.getElementById('budget_runway_canvas');
@@ -50,6 +49,8 @@ function budgetRunwayPaint() {
 	var count = buckets.length;
 	if (!count) { return; }
 
+	// a panel or window resize repaints the projection at its new size
+	jawnosCanvasResizeWatch(g, budgetRunwayPaint);
 	var paper = budgetChartPaper(g);
 	if (!paper) { return; }
 	var ctx = paper.ctx;
@@ -447,13 +448,4 @@ $(document).on('click', '.runway_open', function() {
 	// the Ledger is the view of one period: the transactions the panel has just
 	// summarised, at full width, with the app and the account they belong to
 	budgetInit({ display: 'statement', period: { start: start, end: end } });
-});
-
-// a window resize changes the paper, not the figures: repaint from the response
-$(window).on('resize', function() {
-	clearTimeout(budgetChartResizeTimer);
-	budgetChartResizeTimer = setTimeout(function() {
-		if (budgetChartResponse) { budgetAccountCanvasWriter(budgetChartResponse); }
-		if (budgetRunwayData) { budgetRunwayPaint(); }
-	}, 150);
 });

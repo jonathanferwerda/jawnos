@@ -243,6 +243,11 @@ function budgetAccountCanvasWriter(response) {
 	}
 
 	$(g).show();
+	// a panel or window resize redraws the chart at its new size from the last
+	// answer; the response is read at call time so this stays current
+	jawnosCanvasResizeWatch(g, function() {
+		if (budgetChartResponse) { budgetAccountCanvasWriter(budgetChartResponse); }
+	});
 	var paper = budgetChartPaper(g);
 	if (!paper) { return; }
 	var ctx = paper.ctx;

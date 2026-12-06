@@ -1,4 +1,6 @@
-// What every layout printer and the desk's own paints share.
+// What every layout printer, the desk's own paints and the app charts share:
+// the header band, the press that opens a window, and the resize watcher a
+// drawn chart registers with so a panel or window resize redraws it.
 //
 // This file stays in the core bundle. The six canvas printers (timeline,
 // calendar, leaderboard, continent, clockface, narrator) load as one lazy
@@ -194,3 +196,108 @@ $(document).on('mousemove', '.background', function(e) {
 		$('.background').css({'cursor': 'var(--jawnos-cursor-default, default)'});
 	}
 });
+
+// ---------------------------------------------------------------------------
+// Canvas resizes
+//
+// A chart measured its canvas when it drew, so resizing the browser window or a
+// panel inside the desk left the backing store at the old size and the browser
+// stretched it. A draw registers its own callback here; a ResizeObserver on the
+// canvas's parent then runs the latest callback again at the new CSS size. The
+// canvas itself is not observed - setting its backing store must not feed back
+// into the observer - and a window.resize listener covers a browser without one.
+// A redraw is skipped while the panel is hidden and when the CSS size has not
+// changed, so a re-render or a draw that does not resize costs nothing.
+var jawnosCanvasCharts = [];
+var jawnosCanvasParents = [];
+var jawnosCanvasObserver = null;
+var jawnosCanvasResizeTimer = 0;
+var jawnosCanvasWindowWatched = false;
+
+function jawnosCanvasMeasure(canvas) {
+	var box = canvas.getBoundingClientRect();
+	return { wide: Math.round(box.width), tall: Math.round(box.height) };
+}
+
+function jawnosCanvasConnected(canvas) {
+	if (!canvas) { return false; }
+	if (canvas.isConnected !== undefined) { return canvas.isConnected; }
+	return document.documentElement.contains(canvas);
+}
+
+// Forget the containers no registered canvas lives in any more: a closed panel
+// must not keep its observer. A new element for the same panel registers anew.
+function jawnosCanvasPrune() {
+	if (!jawnosCanvasObserver) { return; }
+	var active = [];
+	for (var i = 0; i < jawnosCanvasCharts.length; i++) {
+		var parent = jawnosCanvasCharts[i].canvas.parentNode;
+		if (parent && active.indexOf(parent) < 0) { active.push(parent); }
+	}
+	for (var p = jawnosCanvasParents.length - 1; p >= 0; p--) {
+		if (active.indexOf(jawnosCanvasParents[p]) < 0) {
+			jawnosCanvasObserver.unobserve(jawnosCanvasParents[p]);
+			jawnosCanvasParents.splice(p, 1);
+		}
+	}
+}
+
+function jawnosCanvasRedraw() {
+	jawnosCanvasResizeTimer = 0;
+	var charts = jawnosCanvasCharts.slice();
+	for (var i = 0; i < charts.length; i++) {
+		var chart = charts[i];
+		if (!jawnosCanvasConnected(chart.canvas)) { continue; }
+		var size = jawnosCanvasMeasure(chart.canvas);
+		// a hidden panel measures nothing; its last drawing is still correct
+		if (!size.wide || !size.tall) { continue; }
+		if (size.wide === chart.wide && size.tall === chart.tall) { continue; }
+		chart.wide = size.wide;
+		chart.tall = size.tall;
+		try { chart.draw(); } catch (error) {}
+	}
+	// drop canvases whose panel re-rendered them away, keep anything a draw
+	// registered while this pass ran
+	jawnosCanvasCharts = jawnosCanvasCharts.filter(function(chart) {
+		return jawnosCanvasConnected(chart.canvas);
+	});
+	jawnosCanvasPrune();
+}
+
+// Resizes arrive in bursts; wait for the layout to settle, then redraw once.
+function jawnosCanvasSchedule() {
+	if (jawnosCanvasResizeTimer) { clearTimeout(jawnosCanvasResizeTimer); }
+	jawnosCanvasResizeTimer = setTimeout(jawnosCanvasRedraw, 80);
+}
+
+// A draw calls this with the callback that paints it. The same canvas element
+// keeps one record, so re-rendering a panel never stacks a second observer; the
+// callback is replaced with the latest one, which carries the current data.
+function jawnosCanvasResizeWatch(canvas, draw) {
+	if (!canvas || typeof draw !== 'function') { return; }
+	var chart = canvas._jawnosCanvasChart;
+	if (!chart) {
+		chart = { canvas: canvas, draw: draw };
+		canvas._jawnosCanvasChart = chart;
+		jawnosCanvasCharts.push(chart);
+	}
+	chart.draw = draw;
+	var size = jawnosCanvasMeasure(canvas);
+	chart.wide = size.wide;
+	chart.tall = size.tall;
+	if (typeof ResizeObserver === 'function') {
+		if (!jawnosCanvasObserver) {
+			jawnosCanvasObserver = new ResizeObserver(function() { jawnosCanvasSchedule(); });
+		}
+		var parent = canvas.parentNode;
+		if (parent && jawnosCanvasParents.indexOf(parent) < 0) {
+			jawnosCanvasParents.push(parent);
+			jawnosCanvasObserver.observe(parent);
+		}
+	}
+	if (!jawnosCanvasWindowWatched && window.addEventListener) {
+		window.addEventListener('resize', jawnosCanvasSchedule);
+		jawnosCanvasWindowWatched = true;
+	}
+	jawnosCanvasPrune();
+}

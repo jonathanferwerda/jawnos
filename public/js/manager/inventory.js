@@ -344,6 +344,9 @@ function statisticGrapher(data,canvasId,mark) {
 		ctx = g.getContext('2d');
 		ctx.setTransform(thick, 0, 0, thick, 0, 0);
 		ctx.clearRect(0, 0, wide, tall);
+		// a panel or window resize redraws this trend at its new size, with the
+		// same data this pass was given
+		jawnosCanvasResizeWatch(g, function() { statisticGrapher(data, canvasId, mark); });
 		ctx.beginPath();
 		ctx.fillStyle = data.settings.colour || 'black';
 		ctx.strokeStyle = 'black';
@@ -570,6 +573,7 @@ function statisticBars(data, unit) {
 	var ctx = g.getContext('2d');
 	ctx.setTransform(thick, 0, 0, thick, 0, 0);
 	ctx.clearRect(0, 0, wide, tall);
+	jawnosCanvasResizeWatch(g, function() { statisticBars(data, unit); });
 	var series = statisticSeries(data, unit);
 	if (!series.length) { return; }
 	var max = 0;

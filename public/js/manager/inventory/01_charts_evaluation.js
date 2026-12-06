@@ -114,6 +114,7 @@ function statisticPie(data, unit, mode) {
 	var ctx = g.getContext('2d');
 	ctx.setTransform(thick, 0, 0, thick, 0, 0);
 	ctx.clearRect(0, 0, wide, tall);
+	jawnosCanvasResizeWatch(g, function() { statisticPie(data, unit, mode); });
 
 	var wrap = $(g).closest('.inventory_details');
 	var container = wrap.length ? wrap[0] : g;
