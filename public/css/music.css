@@ -660,6 +660,23 @@ body.dark_theme .music_cfg_drawer {
 	border-radius: 0;
 	background: transparent;
 }
+/* a season's episode draws one tile of the folder's cached montage sheet. The
+   scale is the card's own picture size over the 200px tile: 56/200 here and
+   42/200 on a phone, so the same layout maths lands on either card. */
+#music .music_track_art > .music_montage_tile {
+	display: block;
+	width: 100%;
+	height: 100%;
+	--music_montage_scale: 0.28;
+	background-image: var(--montage-url, none);
+	background-repeat: no-repeat;
+	background-size: calc(var(--montage-cols, 1) * 200 * var(--music_montage_scale) * 1px) auto;
+	background-position: calc(var(--montage-x, 0) * var(--music_montage_scale) * -1px) calc(var(--montage-y, 0) * var(--music_montage_scale) * -1px);
+}
+#music .music_track_art > .music_montage_tile.music_montage_tile_pending {
+	background-image: none;
+	background-color: rgba(127, 127, 127, .08);
+}
 /* the play mark belongs to the icons grid, where the picture is the big target;
    a list row already reads as a button */
 #music .music_track_play {
@@ -1335,6 +1352,9 @@ body.dark_theme[data-texture]:not(:is([data-texture="plain"], [data-texture="rou
 	width: 100%;
 	height: 100%;
 	object-fit: cover;
+}
+#music[phone_layout="yes"] #files .music_track_art > .music_montage_tile {
+	--music_montage_scale: 0.21;
 }
 #music[phone_layout="yes"] #files .music_track_words {
 	flex: 1 1 80px;

@@ -1048,4 +1048,47 @@ sub action_58314 {
 	});
 }
 
+# A folder of videos is one montage sheet: this route answers the row's pending
+# tiles with the cached layout, starts the one bounded job that makes the sheet
+# on a miss, and (with format=png) serves the PNG those tiles point at. The
+# folder is the only thing the client names, and it must be a media path this
+# house may read.
+sub action_58318 {
+	my $c = shift;
+	my $folder = $c->param('folder') // '';
+	$folder =~ s{/+$}{} unless $folder eq '/';
+	unless (length $folder && -d $folder && &subs::media_path_allowed($folder)) {
+		return $c->render(status => 400, json => {
+			ready => 0, error => 'that folder is not a readable media folder',
+		});
+	}
+	# The same private-app rule /file_open applies to a poster: a sheet covers
+	# every video in the folder, so it is not served outside a private place or
+	# without the fingerprint grant.
+	my $private_owner = &folders_owning_app($folder);
+	if (length($private_owner // '') && &subs::app_private_now($private_owner)
+		&& (!&subs::private_reachable_now() || !&media_grant_open($c))) {
+		return $c->render(status => 403, json => { ready => 0, error => 'private' });
+	}
+	if (lc($c->param('format') // '') eq 'png') {
+		my $cached = &music_montage_manifest_read($folder);
+		my $names = &music_montage_video_names($folder, 1);
+		my $sig = &music_montage_signature($folder, $names);
+		my $png = "$folder/.thumbs/.montage.png";
+		my @st = stat($png);
+		# serve only a sheet whose manifest still describes this folder: a
+		# replaced poster makes the old sheet stale, so the next view rebuilds
+		if ($cached && ($cached->{'sig'} // '') eq $sig && @st && $st[7] > 0) {
+			$c->res->headers->content_type('image/png');
+			$c->res->headers->cache_control('private, max-age=600');
+			$c->reply->file($png);
+			return;
+		}
+		&music_montage_spawn($folder);
+		&thumb_placeholder($c);
+		return;
+	}
+	$c->render(json => &music_montage_status($folder));
+}
+
 1;

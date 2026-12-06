@@ -34,6 +34,7 @@ sub routes {
 	[58312, 'get', '/manager/measures/answer', 'action_58312'],
 	[58313, 'get', '/manager/appointment/freebusy', 'action_58313'],
 	[58314, 'post', '/manager/appointment/reminder_repeat', 'action_58314'],
+	[58318, 'get', '/manager/music/montage', 'action_58318'],
 	);
 }
 

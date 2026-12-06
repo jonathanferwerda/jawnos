@@ -43,6 +43,7 @@
 	<% my $artist = $f->{'display_artist'} || ''; %>
 	<% my $album = $f->{'display_album'} || ''; %>
 	<% my $meta = $f->{'display_meta'} || ''; %>
+	<% my $montage = $f->{'montage'}; %>
 	<%# the card: every layout rules this same box; the hidden .file div is
 	    a direct child so the player's parent() marks the card itself %>
 	<div class="music_file music_track track_item link hover<% if (($f->{'playing'} // '') eq 'yes') { %> playing holla<% } %>" file="<%= $f->{'filename'} %>" file_uuid="<%= $f->{'file_uuid'} %>" number="<%= $n %>" style="background-color:<%= $file_colour->($f) %>">
@@ -56,6 +57,14 @@
 				<% } else { %>
 					<img class="music_track_thumb music_file_thumb" alt="" src="<%= $icon_music %>">
 				<% } %>
+			<% } elsif ($f->{'type'} eq 'video' && ref $montage eq 'HASH') { %>
+				<%# a season's episode: its own tile from the folder's one cached sheet;
+				    no /file_open?thumb=ya request per row. Until the sheet is ready the
+				    tile waits and music.js fills it in when the background job is done. %>
+				<div class="music_track_thumb music_file_thumb music_montage_tile<% if (!$montage->{'ready'}) { %> music_montage_tile_pending<% } %>"
+					data-montage-folder="<%= $montage->{'folder'} %>"
+					data-montage-file="<%= $montage->{'name'} %>"
+					<% if ($montage->{'ready'}) { %>style="--montage-url:url('<%= $montage->{'url'} %>');--montage-x:<%= $montage->{'x'} %>;--montage-y:<%= $montage->{'y'} %>;--montage-cols:<%= $montage->{'cols'} %>;--montage-rows:<%= $montage->{'rows'} %>"<% } else { %>data-montage-pending="1"<% } %>></div>
 			<% } elsif ($f->{'type'} eq 'video' && $f->{'info'}->{'duration'} && $f->{'info'}->{'height'}) { %>
 				<%# a still frame of the video %>
 				<img loading="lazy" decoding="async" alt="" class="music_track_thumb music_file_thumb" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-artwork="/file_open?file=<%= &subs::url_escape_utf8($f->{'filename'}) %>&thumb=ya&duration=<%= $f->{'info'}->{'duration'} %>&remote_uuid=<%= $f->{remote_uuid} || $crate->{remote_uuid} %>">
