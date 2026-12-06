@@ -491,6 +491,22 @@ def running_version(jawn_dir):
     return version or None
 
 
+def git_update_in_progress(now=None, ttl=180.0):
+    """True while the git watcher is restaging a pulled tree.
+
+    The watcher marks the pull in ~/.president/git-updating before it installs
+    the desktop copy and rebuilds the JS bundle, and clears it once it asks for
+    the restart. A desktop that restarts on the on-disk version in that window
+    kills the prebuild, and the first page load then pays the terser build.
+    """
+    path = os.path.join(home(), ".president", "git-updating")
+    try:
+        stamp = os.stat(path).st_mtime
+    except OSError:
+        return False
+    return ((time.time() if now is None else now) - stamp) < ttl
+
+
 def version_mismatch(jawn_dir):
     """(running, on_disk) when the live tree is not running the tree on disk.
 
@@ -498,8 +514,11 @@ def version_mismatch(jawn_dir):
     tar) can replace the files and VERSION without restarting the tree - that
     is how a host sat on old code with a current VERSION file. Any difference
     is a reason to restart, not only a newer disk: a rollback needs the same
-    treatment. None means the tree is down, or the two versions agree.
+    treatment. None means the tree is down, the two versions agree, or the
+    watcher is still restaging the pull and will ask for the restart itself.
     """
+    if git_update_in_progress():
+        return None
     if not jawn_up(jawn_dir):
         return None
     disk = jawn_version(jawn_dir)

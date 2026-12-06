@@ -236,6 +236,17 @@ sub git_watcher_check {
 		print $fh &subs::rightNow() . " git watcher: $label " . substr($before,0,10) . " -> " . substr($after,0,10) . ", updating\n";
 		close $fh;
 	}
+	# A pull is a window in which the desktop's own version check can fire and
+	# restart the tree before the artifacts below are warm - the bundle prebuild
+	# takes long enough to lose that race. The marker is honoured by the desktop
+	# (core.version_mismatch) for a few minutes; clear it when the restart is
+	# asked for, or when an accepted restart already covers the tree.
+	my $updating_marker = &subs::home('~/.president/git-updating');
+	eval {
+		open(my $mfh, '>', $updating_marker) or die "open $updating_marker: $!";
+		print $mfh &subs::rightNow();
+		close $mfh;
+	};
 	# What the pull moved, for the artifacts the Perl restart cannot reload. A
 	# path list is enough; the bridge's own files are the only decision below.
 	my @changed;
@@ -383,6 +394,7 @@ sub git_watcher_check {
 			print $fh &subs::rightNow() . " git watcher: " . substr($before,0,10) . ' -> ' . (length $after_commit ? $after_commit : '?') . " is already running (v$tree_version, restart recorded by $by); not asking again\n";
 			close $fh;
 		}
+		eval { unlink $updating_marker; };
 		return;
 	}
 	if ($subs::logfile) {
@@ -391,6 +403,7 @@ sub git_watcher_check {
 		close $fh;
 	}
 	&subs::restart_request('the git watcher moved the tree ' . $from . ' -> ' . (length $after_commit ? $after_commit : '?'));
+	eval { unlink $updating_marker; };
 }
 
 # A Mojo::UserAgent that speaks to a peer the way remote_useragent_maker builds

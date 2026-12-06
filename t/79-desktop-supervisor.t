@@ -1,5 +1,5 @@
-# tests-for: desktop/install.sh desktop/jawnos_desktop/cli.py desktop/jawnos_desktop/core.py desktop/jawnos_desktop/core_paths.py desktop/jawnos_desktop/core_process.py desktop/jawnos_desktop/core_secrets.py desktop/jawnos_desktop/core_autostart.py desktop/jawnos_desktop/core_shell.py desktop/systemd/jawnos-watch.service.in
-# covers:    The desktop's watcher is the supervisor the house was missing: it starts a tree that is down, and restarts one...
+# tests-for: desktop/install.sh desktop/jawnos_desktop/cli.py desktop/jawnos_desktop/core.py lib/JawnOS/Domain/Git.pm desktop/jawnos_desktop/core_paths.py desktop/jawnos_desktop/core_process.py desktop/jawnos_desktop/core_secrets.py desktop/jawnos_desktop/core_autostart.py desktop/jawnos_desktop/core_shell.py desktop/systemd/jawnos-watch.service.in
+# covers:    The desktop's watcher is the supervisor the house was missing: it starts a tree that is down, and restarts one whose running version is not the on-disk version; it waits while the git watcher is still restaging a pull, so the prebuild cannot be killed mid-flight
 
 use strict;
 use warnings;
@@ -18,6 +18,7 @@ use RepoSource;
 
 my $root = repo_root();
 my $core = read_file("$root/desktop/jawnos_desktop/core.py");
+my $git = read_file("$root/lib/JawnOS/Domain/Git.pm");
 my $core_paths = read_file("$root/desktop/jawnos_desktop/core_paths.py");
 my $core_process = read_file("$root/desktop/jawnos_desktop/core_process.py");
 my $core_secrets = read_file("$root/desktop/jawnos_desktop/core_secrets.py");
@@ -97,10 +98,22 @@ like($core, qr/from \.core_secrets import manager_host/, 'and the ticket host');
 unlike($core, qr/^def spawn_detached\(/m, 'core.py no longer defines the process primitives');
 unlike($core, qr/^def config_dir\(\):/m, 'nor the path helpers');
 
+# A pull is not instant: the desktop's version check can fire while the watcher
+# is restaging and kill the bundle prebuild, leaving the first page load to pay
+# the terser build. The watcher marks the pull in flight and the desktop waits.
+my $mark_at = index($git, 'git-updating');
+my $bundle_at = index($git, 'prebuild_bundle.pl');
+my $clear_at = index($git, 'unlink $updating_marker');
+ok($mark_at >= 0, 'the git watcher marks a pull in flight');
+ok($mark_at >= 0 && $bundle_at > $mark_at && $clear_at > $bundle_at,
+	'the mark is set before the bundle prebuild and cleared with the restart');
+like($core, qr/def git_update_in_progress\(/, 'the desktop knows the marker');
+like($core, qr/if git_update_in_progress\(\):/, 'and skips the version restart while it is fresh');
+
 my $python = qx{python3 --version 2>/dev/null};
 
 SKIP: {
-	skip 'python3 is not installed', 7 unless $python;
+	skip 'python3 is not installed', 9 unless $python;
 
 	my $dir = tempdir(CLEANUP => 1);
 	my $state = tempdir(CLEANUP => 1);
@@ -108,12 +121,16 @@ SKIP: {
 	write_file($py, <<'PY');
 import os
 import sys
+import time
 
+os.environ['HOME'] = sys.argv[2]
 os.environ['XDG_STATE_HOME'] = sys.argv[2]
 os.environ['XDG_DATA_HOME'] = sys.argv[2] + '/data'
 sys.path.insert(0, sys.argv[1] + '/desktop')
 from jawnos_desktop import core
 from jawnos_desktop import core_autostart, core_paths, core_process, core_secrets, core_shell
+
+real_version_mismatch = core.version_mismatch
 
 print('data:' + core_paths.data_dir())
 
@@ -137,6 +154,18 @@ core.port_held = lambda port: False
 core.start_all = lambda d, with_ble=True: (True, 'starting jawn')
 print('down:' + core.restart_if_stale('/x')[0])
 
+core.version_mismatch = real_version_mismatch
+core.jawn_up = lambda d: True
+core.jawn_version = lambda d: '1.1'
+core.running_version = lambda d: '1.0'
+marker = os.path.join(core.home(), '.president', 'git-updating')
+os.makedirs(os.path.dirname(marker), exist_ok=True)
+open(marker, 'w').write('x')
+print('gitbusy:' + str(core.version_mismatch('/x')))
+old = time.time() - 300
+os.utime(marker, (old, old))
+print('gitidle:' + str(core.version_mismatch('/x')))
+
 core.version_mismatch = lambda d: ('1.0', '1.1')
 core.restart_all = lambda d, with_ble=True: (True, 'restarted')
 print('stale:' + core.restart_if_stale('/x')[0])
@@ -150,6 +179,8 @@ PY
 	like($out, qr/^cleared:False$/m, 'a start clears the hold');
 	like($out, qr/^down:started$/m, 'restart_if_stale starts a down tree');
 	like($out, qr/^stale:restarted$/m, 'and still restarts a stale one');
+	like($out, qr/^gitbusy:None$/m, 'a pull in flight is not a version restart');
+	like($out, qr/^gitidle:\('1\.0', '1\.1'\)$/m, 'once the marker is stale the restart proceeds');
 	like($out, qr/^data:\Q$state\E\/data$/m, 'the data root honours XDG_DATA_HOME as before');
 	like($out, qr/^split:True$/m, 'core re-exports the split modules');
 }
