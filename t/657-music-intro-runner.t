@@ -41,7 +41,7 @@ like($intro, qr/music_intro_runner_alive\(\$running\)/, 'the status paths ask wh
 my $runner = read_file("$root/scripts/intro_detect_runner.pl");
 like($runner, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/, 'one runner per folder');
 like($runner, qr/manager_killer/, 'the runner explains why the killer leaves it alone');
-like($runner, qr/music_intro_detector_run\(\$folder, \$\$\)/, 'it runs the shared detector with its pid');
+like($runner, qr/music_intro_detector_run\(\$folder, \$\$, \$file, \$credits_only\)/, 'it runs the shared detector with its pid');
 
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/music_intro_detector_run/, 'the shared body is in the domain map');

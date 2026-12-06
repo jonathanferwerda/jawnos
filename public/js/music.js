@@ -6454,7 +6454,7 @@ function musicIntroSeasonState(entry) {
 	entry = entry || musicCurrentEntry() || {};
 	var folder = musicIntroFolder(entry);
 	return {
-		learned: !!musicIntroFor(entry) || !!(folder && musicIntroLearned[folder]),
+		learned: !!musicIntroFor(entry) || !!musicCreditsFor(entry) || !!(folder && musicIntroLearned[folder]),
 		folder: folder,
 		key: musicIntroEntryKey(entry)
 	};
@@ -6504,7 +6504,7 @@ function musicIntroSeasonPaint(entry) {
 	}
 	else {
 		text = musicIntroSeasonLabel(button, 'learn', 'Learn this season');
-		hint = T("Learn this season's introduction");
+		hint = T("Learn this season's introductions and end credits");
 	}
 	if (button.text() !== text) { button.text(text); }
 	button.attr('hint', hint).attr('title', hint);
@@ -6518,7 +6518,7 @@ function musicIntroSeasonCheck(entry) {
 	if (!key) { return; }
 	if (musicIntroScan[key] || musicIntroPending[key]) { return; }
 	var folder = musicIntroFolder(entry);
-	if (folder && musicIntroFor(entry)) { musicIntroLearned[folder] = 1; }
+	if (folder && (musicIntroFor(entry) || musicCreditsFor(entry))) { musicIntroLearned[folder] = 1; }
 	// A season learned elsewhere (another machine, or the cache seeded while
 	// this window was open) must be picked up without a reload. The status
 	// ask is cheap, so it is repeated after half a minute.
@@ -6645,6 +6645,8 @@ function musicIntroProgressPaint(st) {
 		text = (label || T('Comparing episodes')) + ' (' + done + ' of ' + total + ')…';
 	} else if (phase === 'reference') {
 		text = T('Matching the season reference') + ' ' + (label || T('this episode')) + ' (' + done + ' of ' + total + ')…';
+	} else if (phase === 'credits') {
+		text = T('Reading the end credits') + ' ' + (label || T('this file')) + ' (' + done + ' of ' + total + ')…';
 	} else if (phase === 'save') {
 		text = T('Saving the intro windows…');
 	} else if (phase === 'done') {
@@ -6702,6 +6704,7 @@ function musicIntroScanTick(entry, key) {
 			if (!musicIntroScanShown(key)) { return; }
 			var found = musicEntryByKey(key);
 			if (musicIntroFor(found)) { musicRepaintCurrent(); musicIntroFound(); }
+			else if (musicCreditsFor(found)) { musicRepaintCurrent(); musicIntroCreditsFound(); }
 			else { musicIntroProgressHide(); musicIntroNoIntro(); }
 		}, true);
 	}, 'json').fail(function () {
@@ -6737,6 +6740,19 @@ function musicIntroFound() {
 	musicIntroRefresh();
 }
 
+function musicIntroCreditsFound() {
+	var entry = musicCurrentEntry() || {};
+	var folder = musicIntroFolder(entry);
+	if (folder) { musicIntroLearned[folder] = 1; }
+	delete musicIntroSeasonChecked[musicIntroEntryKey(entry)];
+	delete musicIntroRefetched[musicIntroEntryKey(entry)];
+	musicIntroLearnEnable();
+	musicIntroProgressHide();
+	musicIntroStatus('Credits found', 4000);
+	musicIntroSeasonPaint(entry);
+	musicIntroRefresh();
+}
+
 function musicIntroNoIntro() {
 	// The old windows are kept by the server when a re-scan finds nothing, so
 	// the season flag is re-read rather than cleared here.
@@ -6752,7 +6768,10 @@ function musicIntroNoIntro() {
 function musicIntroDetect(entry, manual, force) {
 	entry = entry || musicCurrentEntry() || {};
 	if (!entry || entry.type != 'video' || !entry.file) { return; }
-	if (musicIntroFor(entry) && !force) { if (manual) { musicIntroFound(); } return; }
+	if (!force && (musicIntroFor(entry) || musicCreditsFor(entry))) {
+		if (manual) { musicIntroFor(entry) ? musicIntroFound() : musicIntroCreditsFound(); }
+		return;
+	}
 	var key = entry.file_uuid || entry.file;
 	if (!key) { return; }
 	if (!manual && musicIntroAsked[key]) { return; }
@@ -6782,6 +6801,13 @@ function musicIntroDetect(entry, manual, force) {
 				musicTrackEnrich(entry.key, function () { musicRepaintCurrent(); }, true);
 			}
 			musicIntroFound();
+			return;
+		}
+		if (r.credits_cached) {
+			if (entry.key && typeof musicTrackEnrich === 'function') {
+				musicTrackEnrich(entry.key, function () { musicRepaintCurrent(); }, true);
+			}
+			musicIntroCreditsFound();
 			return;
 		}
 		if (r.queued || r.scanning) {
@@ -6824,6 +6850,13 @@ function musicIntroPoll(entry, tries) {
 				musicIntroProgressHide();
 				musicRepaintCurrent();
 				musicIntroFound();
+			}
+			else if (musicCreditsFor(found)) {
+				delete musicIntroPolling[key];
+				musicIntroScanStop(key);
+				musicIntroProgressHide();
+				musicRepaintCurrent();
+				musicIntroCreditsFound();
 			}
 			else { musicIntroPoll(found || entry, tries + 1); }
 		}, true);

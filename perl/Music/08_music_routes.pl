@@ -353,25 +353,25 @@ Manager::app->routes->post('/music/intro' => sub ($c) {
 		return;
 	}
 	if ($action eq 'detect') {
-		# A season owns its detector run. A file loose in a media root (a movie
-		# in ~/Videos) would ask for a scan of every unrelated video there.
+		# A show folder owns a season intro run. A file loose in a media root (a
+		# movie in ~/Videos) would ask for a scan of every unrelated video there,
+		# so only that file's end credits are read; the intro pass is skipped.
 		my %root = map { &subs::home($_) } @{($music_config->{'folders'} || [])};
-		if ($root{$folder}) {
-			$c->render(json => { ok => 1, queued => 0, cached => 0, scanning => 0, season_learned => 0, file_cached => 0, reason => 'the file is not in a show folder' });
-			return;
-		}
+		my $credits_only = $root{$folder} ? 1 : 0;
 		# The Learn button may force a run past the hour marker; the status
 		# tells the player whether this file is cached, a run is in flight, or
 		# this call queued one.
 		my $force = $c->param('force') ? 1 : 0;
-		my $status = &subs::music_intro_detect_status($folder, $file, $force);
+		my $status = &subs::music_intro_detect_status($folder, $file, $force, $credits_only);
 		$c->render(json => { %{$status}, season_learned => ($status->{'season_learned'} ? 1 : 0), folder => $folder });
 		return;
 	}
 	if ($action eq 'status') {
 		# The client's frequent poll: report a running scan and change nothing,
 		# so a queue is only ever created by detect.
-		my $status = &subs::music_intro_scan_status($folder, $file);
+		my %root = map { &subs::home($_) } @{($music_config->{'folders'} || [])};
+		my $credits_only = $root{$folder} ? 1 : 0;
+		my $status = &subs::music_intro_scan_status($folder, $file, $credits_only);
 		$c->render(json => { %{$status}, season_learned => ($status->{'season_learned'} ? 1 : 0), folder => $folder });
 		return;
 	}

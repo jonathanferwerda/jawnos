@@ -39,10 +39,10 @@ like($js, qr/function musicIntroSeasonCheck/, 'the client asks for the season fl
 like($js, qr/function musicIntroArm\(entry\)/, 'the first press arms a re-learn');
 like($js, qr/musicIntroArmed\.key === key/, 'the second press is detected on the armed entry');
 like($js, qr/musicIntroDetect\(entry, true, true\)/, 'the second press forces the scan');
-like($js, qr/!!musicIntroFor\(entry\) \|\| !!\(folder && musicIntroLearned\[folder\]\)/,
+like($js, qr/!!musicIntroFor\(entry\) \|\| !!musicCreditsFor\(entry\) \|\| !!\(folder && musicIntroLearned\[folder\]\)/,
 	'a known file window also marks the season learned');
 like($js, qr/function musicIntroDetect\(entry, manual, force\)/, 'detect accepts a force');
-like($js, qr/musicIntroFor\(entry\) && !force/, 'a forced ask skips the current-window early return');
+like($js, qr/!force && \(musicIntroFor\(entry\) \|\| musicCreditsFor\(entry\)\)/, 'a forced ask skips the current-window early return');
 like($js, qr/force: manual \? 1 : 0/, 'the manual press posts force');
 like($js, qr/action: 'status'/, 'the season flag is read from the read-only status');
 like($js, qr/T\('Learning…'\)/, 'a scan says Learning');
@@ -50,9 +50,9 @@ like($js, qr/Click again to relearn/, 'the armed label is used');
 like($js, qr/Season Learned/, 'the learned label is used');
 
 my $routes = read_file("$root/perl/Music/08_music_routes.pl");
-like($routes, qr/music_intro_detect_status\(\$folder, \$file, \$force\)/,
+like($routes, qr/music_intro_detect_status\(\$folder, \$file, \$force, \$credits_only\)/,
 	'detect reads the season-scan status');
-like($routes, qr/music_intro_scan_status\(\$folder, \$file\)/,
+like($routes, qr/music_intro_scan_status\(\$folder, \$file, \$credits_only\)/,
 	'status reads the season-scan status');
 like($routes, qr/season_learned => \(\$status->\{'season_learned'\}/,
 	'the route carries season_learned in both replies');

@@ -22,8 +22,12 @@ chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
 require './perl/subroutines.pl';
 
 my $folder = '';
+my $file = '';
+my $credits_only = 0;
 for (my $i = 0; $i < @ARGV; $i++) {
 	$folder = $ARGV[$i + 1] if $ARGV[$i] eq '--folder' && defined $ARGV[$i + 1];
+	$file = $ARGV[$i + 1] if $ARGV[$i] eq '--file' && defined $ARGV[$i + 1];
+	$credits_only = 1 if $ARGV[$i] eq '--credits-only';
 }
 unless (length $folder && -d $folder) {
 	print STDERR "intro_detect_runner: --folder is not a directory\n";
@@ -41,7 +45,7 @@ unless (flock($lock, LOCK_EX | LOCK_NB)) {
 	exit 0;
 }
 
-my $result = &subs::music_intro_detector_run($folder, $$);
+my $result = &subs::music_intro_detector_run($folder, $$, $file, $credits_only);
 if (!$result->{'ok'}) {
 	&subs::log_writer('intro detect runner: ' . ($result->{'error'} || 'the scan failed'));
 }

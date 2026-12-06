@@ -81,7 +81,7 @@
 					<option value="auto"<% if ($intro_mode eq 'auto') { %> selected<% } %>><%= &subs::ui('AutoSkip') %></option>
 					<option value="prompt"<% if ($intro_mode ne 'none' && $intro_mode ne 'auto') { %> selected<% } %>><%= &subs::ui('Prompt Skip') %></option>
 				</select>
-				<button id="<%= $miss %>_learn_intro" class="music_intro_teach music_learn_intro hover" hint="Learn this season's introduction" data-learn-label="<%= &subs::ui('Learn this season') %>" data-learned-label="<%= &subs::ui('Season Learned') %>" data-armed-label="<%= &subs::ui('Click again to relearn') %>"><%= &subs::ui('Learn this season') %></button>
+				<button id="<%= $miss %>_learn_intro" class="music_intro_teach music_learn_intro hover" hint="Learn this season's introductions and end credits" data-learn-label="<%= &subs::ui('Learn this season') %>" data-learned-label="<%= &subs::ui('Season Learned') %>" data-armed-label="<%= &subs::ui('Click again to relearn') %>"><%= &subs::ui('Learn this season') %></button>
 				<span id="<%= $miss %>_intro_status" class="music_intro_status" role="status" aria-live="polite"></span>
 				<span id="<%= $miss %>_intro_progress" class="music_intro_progress" role="progressbar" aria-hidden="true"><span class="bar"></span></span>
 				<button id="<%= $miss %>_cancel_intro" class="music_intro_teach music_cancel_intro hover" hint="Cancel this season's scan"><%= &subs::ui('Cancel') %></button>

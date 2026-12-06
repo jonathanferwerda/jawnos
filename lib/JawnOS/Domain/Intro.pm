@@ -350,6 +350,12 @@ sub music_intro_lookup($f, $info) {
 	return $chapter if $chapter;
 	return $settings if $settings;
 	my $learned = &music_intro_learned($folder, $file);
+	if ($learned) {
+		# The cache is this machine's fast path, not an export. Publish the window
+		# under this file's portable keys so a peer holding the same bytes finds it
+		# without running the detector again.
+		&music_window_set('intro', $f, $learned->{'start'}, $learned->{'end'}, $learned->{'source'} || 'audio');
+	}
 	return $learned if $learned;
 	return undef;
 }
@@ -381,30 +387,19 @@ sub music_intro_cache_write($folder, $episodes) {
 	return scalar keys %by_file;
 }
 
-# The Minion job body. The detector is a script so it can be run by hand on a
-# laptop too; this is the same command the worker runs, once per show folder.
-# STDERR carries one JSON progress object per line while STDOUT carries the
-# final report, so both are read at once rather than risking a full pipe.
-sub music_intro_detector_run($folder, $pid) {
-	my $key = &music_intro_key($folder);
-	unless (length $folder && -d $folder) {
-		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
-		return { ok => 0, error => 'the show folder is not here' };
-	}
-	$pid = 0 unless defined $pid && $pid =~ /^\d+$/;
-	my $seed = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
-	my $start = (ref $seed eq 'HASH' && $seed->{'start'}) ? $seed->{'start'} : Time::HiRes::time();
-	my $output = '';
-
+# Run one detector script to its JSON report. Progress lines on STDERR are
+# handed to $progress as they arrive; STDOUT carries the report. Shared by the
+# intro pass and the credits pass, so both write the same job row and follow
+# the same detached-runner rules.
+sub music_window_detector_capture($script, $folder, $file, $progress) {
 	my $err = gensym;
 	my ($in, $out, $child);
-	my $opened = eval {
-		$child = open3($in, $out, $err, $^X, 'scripts/intro_detect.pl', '--json', '--progress', $folder);
-		1;
-	};
+	my @args = ($^X, $script, '--json', '--progress');
+	push @args, '--file', $file if defined $file && length $file;
+	push @args, $folder if defined $folder && length $folder;
+	my $opened = eval { $child = open3($in, $out, $err, @args); 1; };
 	unless ($opened && $child) {
-		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
-		return { ok => 0, error => 'could not start the intro detector' };
+		return { ok => 0, error => 'could not start the ' . $script . ' detector' };
 	}
 	close $in;
 	binmode $out;
@@ -412,7 +407,103 @@ sub music_intro_detector_run($folder, $pid) {
 
 	my $select = IO::Select->new($out, $err);
 	my $out_fd = fileno($out);
+	my $output = '';
 	my $errbuf = '';
+	while ($select->count) {
+		my @ready = $select->can_read(5);
+		next unless @ready;
+		for my $fh (@ready) {
+			my $buf = '';
+			my $n = sysread($fh, $buf, 8192);
+			if (defined $n && $n == 0) {
+				$select->remove($fh);
+				next;
+			}
+			next unless defined $n && $n > 0;
+			if (fileno($fh) == $out_fd) {
+				$output .= $buf;
+				next;
+			}
+			$errbuf .= $buf;
+			while ($errbuf =~ s/\A([^\n]*)\n//) {
+				my $line = $1;
+				next unless length $line;
+				my $p = eval { JSON::PP->new->decode($line) };
+				$progress->($p) if ref $p eq 'HASH' && ref $progress eq 'CODE';
+			}
+		}
+	}
+	# A final progress line may arrive without its newline before the pipe closes.
+	if (length $errbuf) {
+		my $p = eval { JSON::PP->new->decode($errbuf) };
+		$progress->($p) if ref $p eq 'HASH' && ref $progress eq 'CODE';
+	}
+	waitpid($child, 0);
+	my $status = $? >> 8;
+	my $result = eval { JSON::PP->new->decode($output || '') };
+	return $result if $status == 0 && ref $result eq 'HASH' && $result->{'ok'};
+	return {
+		ok => 0,
+		error => (ref $result eq 'HASH' && $result->{'error'}) ? $result->{'error'} : 'the detector failed',
+	};
+}
+
+# The credits pass writes each window under the same per-file keys as an intro,
+# so a peer holding the same bytes finds it. It runs on the library machine,
+# which is where the bytes are.
+sub music_credits_detector_run($folder, $file, $progress) {
+	my $report = &music_window_detector_capture('scripts/credits_detect.pl', $folder, $file, $progress);
+	return $report unless $report->{'ok'};
+	my $episodes = (ref $report->{'episodes'} eq 'ARRAY') ? $report->{'episodes'} : [];
+	my $written = 0;
+	for my $episode (@{$episodes}) {
+		next unless ref $episode eq 'HASH';
+		my $window = &music_window_set(
+			'credits',
+			{ filename => $episode->{'file'} },
+			$episode->{'start'},
+			$episode->{'end'},
+			'ocr',
+		);
+		$written++ if $window;
+	}
+	return {
+		ok       => 1,
+		episodes => $written,
+		scanned  => ($report->{'scanned'} // 0) + 0,
+		skipped  => ($report->{'skipped'} // ''),
+	};
+}
+
+# The Minion job body. The detector is a script so it can be run by hand on a
+# laptop too; this is the same command the worker runs, once per folder. The
+# intro pass is skipped for a file loose in a library root (a movie), because
+# the folder there is every unrelated video; the credits pass runs on that file
+# alone. STDERR carries one JSON progress object per line while STDOUT carries
+# the final report, so both are read at once rather than risking a full pipe.
+sub music_intro_detector_run($folder, $pid, $file = '', $credits_only = 0) {
+	my $key = &music_intro_key($folder);
+	unless (length $folder && -d $folder) {
+		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
+		return { ok => 0, error => 'the folder is not here' };
+	}
+	$pid = 0 unless defined $pid && $pid =~ /^\d+$/;
+	my $seed = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
+	my $start = (ref $seed eq 'HASH' && $seed->{'start'}) ? $seed->{'start'} : Time::HiRes::time();
+	# Claim the row with this runner's pid before either child starts. The
+	# launcher writes a pidless "starting" row; a status poll that sees no pid
+	# after 30 s treats it as dead and deletes it, and a busy database can delay
+	# the first write past that window.
+	if (length $key) {
+		&cache_set(
+			{ app => 'music', context => 'intro_job', subcontext => $key, warranty => '-1h' },
+			{
+				at => time, start => int($start), pid => $pid + 0, runner => ($pid ? 1 : 0),
+				phase => 'starting', done => 0, total => 0, percent => 0, label => '',
+			},
+		);
+	}
+
 	my $last_write = 0;
 	my $last_phase = '';
 
@@ -454,54 +545,32 @@ sub music_intro_detector_run($folder, $pid) {
 		return;
 	};
 
-	while ($select->count) {
-		my @ready = $select->can_read(5);
-		next unless @ready;
-		for my $fh (@ready) {
-			my $buf = '';
-			my $n = sysread($fh, $buf, 8192);
-			if (defined $n && $n == 0) {
-				$select->remove($fh);
-				next;
-			}
-			next unless defined $n && $n > 0;
-			if (fileno($fh) == $out_fd) {
-				$output .= $buf;
-				next;
-			}
-			$errbuf .= $buf;
-			while ($errbuf =~ s/\A([^\n]*)\n//) {
-				my $line = $1;
-				next unless length $line;
-				my $p = eval { JSON::PP->new->decode($line) };
-				$write_progress->($p) if ref $p eq 'HASH';
-			}
-		}
+	my $intro;
+	unless ($credits_only) {
+		$intro = &music_window_detector_capture('scripts/intro_detect.pl', $folder, '', $write_progress);
 	}
-	# A final progress line may arrive without its newline before the pipe closes.
-	if (length $errbuf) {
-		my $p = eval { JSON::PP->new->decode($errbuf) };
-		$write_progress->($p) if ref $p eq 'HASH';
-	}
-	waitpid($child, 0);
-	my $status = $? >> 8;
+	my $credits = &music_credits_detector_run($folder, $file, $write_progress);
+	&log_writer('credits detect: ' . $credits->{'skipped'}) if $credits->{'skipped'};
 
-	my $result = eval { JSON::PP->new->decode($output || '') };
-	unless ($status == 0 && ref $result eq 'HASH' && $result->{'ok'}) {
-		# The detector failed to run, so its row must go: a status route that
-		# kept answering "scanning" would have the player poll a dead scan.
-		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
-		my $error = (ref $result eq 'HASH' && $result->{'error'}) ? $result->{'error'} : 'the intro detector failed';
-		return { ok => 0, error => $error };
+	my $written = 0;
+	if ($intro && $intro->{'ok'}) {
+		my $episodes = (ref $intro->{'episodes'} eq 'ARRAY') ? $intro->{'episodes'} : [];
+		$written = &music_intro_cache_write($folder, $episodes);
 	}
+	# The intro cache write deletes the job row; a credits-only run has no cache
+	# write, so clear it here. The credits windows are already in settings.
+	&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
 
-	my $episodes = (ref $result->{'episodes'} eq 'ARRAY') ? $result->{'episodes'} : [];
-	my $written = &music_intro_cache_write($folder, $episodes);
+	my $ok = $credits->{'ok'} && (!$intro || $intro->{'ok'}) ? 1 : 0;
+	my $error = '';
+	$error = $intro->{'error'} if $intro && !$intro->{'ok'};
+	$error = $credits->{'error'} if !$credits->{'ok'} && !length $error;
 	return {
-		ok => 1,
-		episodes => $written,
-		skipped => ($result->{'skipped'} || ''),
-		error => ($result->{'error'} || ''),
+		ok       => $ok,
+		episodes => $written + 0,
+		credits  => ($credits->{'episodes'} // 0) + 0,
+		skipped  => ($credits->{'skipped'} // ''),
+		error    => $error,
 	};
 }
 
@@ -509,7 +578,9 @@ sub music_intro_detector_run($folder, $pid) {
 # platform without fork (Windows) on the durable queue.
 sub music_intro_detect_job($job, $args) {
 	my $folder = ref $args eq 'HASH' ? ($args->{'folder'} || '') : '';
-	$job->finish(&music_intro_detector_run($folder, 0));
+	my $file = ref $args eq 'HASH' ? ($args->{'file'} || '') : '';
+	my $credits_only = ref $args eq 'HASH' ? ($args->{'credits_only'} ? 1 : 0) : 0;
+	$job->finish(&music_intro_detector_run($folder, 0, $file, $credits_only));
 }
 
 # Start the detector outside the tree. It takes its own session and is not one
@@ -534,7 +605,7 @@ sub music_intro_cancel($folder, $file) {
 	return { ok => 1, cancelled => ($stopped ? 1 : 0), pid => $pid };
 }
 
-sub music_intro_runner_start($folder) {
+sub music_intro_runner_start($folder, $file = '', $credits_only = 0) {
 	return 0 unless defined $folder && length $folder && -d $folder;
 	return 0 if $^O eq 'MSWin32' || !defined &POSIX::setsid;
 	my $key = &music_intro_key($folder);
@@ -562,8 +633,10 @@ sub music_intro_runner_start($folder) {
 		open(STDIN, '<', '/dev/null');
 		open(STDOUT, '>>', $log);
 		open(STDERR, '>>', $log);
-		exec($^X, 'scripts/intro_detect_runner.pl', '--folder', $folder)
-			or POSIX::_exit(1);
+		my @args = ($^X, 'scripts/intro_detect_runner.pl', '--folder', $folder);
+		push @args, '--file', $file if defined $file && length $file;
+		push @args, '--credits-only' if $credits_only;
+		exec(@args) or POSIX::_exit(1);
 	}
 	waitpid($pid, 0);
 	return 1;
@@ -615,16 +688,18 @@ sub music_intro_progress_fields($running) {
 # music_intro_detect_status it never queues anything: idle means no job row is
 # fresh, whether the season is scanned, scanning or untouched. `season_learned`
 # is the folder's flag; `cached`/`file_cached` is this episode's own window.
-sub music_intro_scan_status($folder, $file) {
-	my $idle = { ok => 1, state => 'idle', season_learned => 0, cached => 0, file_cached => 0 };
+sub music_intro_scan_status($folder, $file, $credits_only = 0) {
+	my $idle = { ok => 1, state => 'idle', season_learned => 0, cached => 0, file_cached => 0, credits_cached => 0 };
 	return $idle unless defined $folder && length $folder && -d $folder;
 	my $key = &music_intro_key($folder);
 	return $idle unless length $key;
 	my $file_cached = &music_intro_learned($folder, $file) ? 1 : 0;
+	my $credits_cached = &music_window_get('credits', { filename => $file }) ? 1 : 0;
 	my $flags = {
-		season_learned => &music_intro_season_learned($folder),
+		season_learned => $credits_only ? $credits_cached : &music_intro_season_learned($folder),
 		cached         => $file_cached,
 		file_cached    => $file_cached,
+		credits_cached => $credits_cached,
 	};
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
 	if (ref $running eq 'HASH') {
@@ -654,13 +729,18 @@ sub music_intro_scan_status($folder, $file) {
 # manual force may ask again while that marker is fresh, but not more than once
 # a minute, so a held button cannot fill the queue. A forced ask also ignores
 # the folder cache: that is the re-learn, and the job overwrites the windows.
-sub music_intro_detect_enqueue($folder, $force) {
+sub music_intro_detect_enqueue($folder, $force, $file = '', $credits_only = 0) {
 	return 0 unless defined $folder && length $folder && -d $folder;
 	my $key = &music_intro_key($folder);
 	return 0 unless length $key;
 	unless ($force) {
-		my $cached = &cache_get({ app => 'music', context => 'intro', subcontext => $key });
-		return 0 if ref $cached eq 'HASH' && scalar keys %{$cached};
+		if ($credits_only) {
+			return 0 if &music_window_get('credits', { filename => $file });
+		}
+		else {
+			my $cached = &cache_get({ app => 'music', context => 'intro', subcontext => $key });
+			return 0 if ref $cached eq 'HASH' && scalar keys %{$cached};
+		}
 	}
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
 	if (ref $running eq 'HASH' && !&music_intro_runner_alive($running)) {
@@ -677,9 +757,9 @@ sub music_intro_detect_enqueue($folder, $force) {
 	# writes the progress and the answer itself. A platform without fork keeps
 	# the Minion fallback.
 	return 0 if eval { &job_runner_pid('intro_detect_runner.pl', $folder) };
-	if (&music_intro_runner_start($folder)) { return 1; }
+	if (&music_intro_runner_start($folder, $file, $credits_only)) { return 1; }
 	&cache_set({ app => 'music', context => 'intro_job', subcontext => $key, warranty => '-1h' }, { at => time, runner => 0 });
-	my $id = eval { &minion_grabber()->enqueue('music_intro_detect' => [ { folder => $folder } ] => { attempts => 2 }) };
+	my $id = eval { &minion_grabber()->enqueue('music_intro_detect' => [ { folder => $folder, file => ($file // ''), credits_only => ($credits_only ? 1 : 0) } ] => { attempts => 2 }) };
 	unless ($id) {
 		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key });
 		return 0;
@@ -695,25 +775,54 @@ sub music_intro_detect_enqueue($folder, $force) {
 # `season_learned` is the folder's flag; `cached`/`file_cached` is this file's.
 # A forced ask (the second press of Season Learned) ignores the current window
 # and the folder cache so the scan really runs again.
-sub music_intro_detect_status($folder, $file, $force) {
+# Whether this machine can read credits: the detector decodes a frame with
+# ffmpeg and reads its text with tesseract. Both are optional; the intro scan
+# and a taught credits window still work without them.
+sub music_credits_tools() {
+	my %found;
+	for my $dir (split /:/, $ENV{PATH} // '') {
+		next unless length $dir;
+		$found{'ffmpeg'} = 1 if -x "$dir/ffmpeg";
+		$found{'ffprobe'} = 1 if -x "$dir/ffprobe";
+		$found{'tesseract'} = 1 if -x "$dir/tesseract";
+	}
+	return ($found{'ffmpeg'} && $found{'ffprobe'} && $found{'tesseract'}) ? 1 : 0;
+}
+
+sub music_intro_detect_status($folder, $file, $force, $credits_only = 0) {
 	my $not_show = {
-		ok => 1, queued => 0, cached => 0, scanning => 0,
+		ok => 1, queued => 0, cached => 0, credits_cached => 0, scanning => 0,
 		season_learned => 0, file_cached => 0,
 		reason => 'the file is not in a show folder',
 	};
 	return $not_show unless defined $folder && length $folder && -d $folder;
 	my $key = &music_intro_key($folder);
 	return $not_show unless length $key;
-	my $season = &music_intro_season_learned($folder);
+	my $credits_cached = &music_window_get('credits', { filename => $file }) ? 1 : 0;
+	my $season = $credits_only ? $credits_cached : &music_intro_season_learned($folder);
 	my $file_cached = &music_intro_learned($folder, $file) ? 1 : 0;
-	if ($file_cached && !$force) {
-		return { ok => 1, queued => 0, cached => 1, scanning => 0, season_learned => $season, file_cached => 1 };
+	if ($credits_only && !$credits_cached && !&music_credits_tools()) {
+		return {
+			ok => 1, queued => 0, cached => 0, credits_cached => 0, scanning => 0,
+			season_learned => 0, file_cached => 0,
+			reason => 'credits detection needs ffmpeg, ffprobe and tesseract',
+		};
 	}
-	my $cached = &cache_get({ app => 'music', context => 'intro', subcontext => $key });
-	if (!$force && ref $cached eq 'HASH' && scalar keys %{$cached}) {
-		# The folder has already been scanned; this file got no window from it.
-		# Do not queue another run, and do not claim it was found.
-		return { ok => 1, queued => 0, cached => 0, scanning => 0, season_learned => $season, file_cached => $file_cached, reason => 'this season has already been scanned' };
+	if ($credits_only) {
+		if ($credits_cached && !$force) {
+			return { ok => 1, queued => 0, cached => 0, credits_cached => 1, scanning => 0, season_learned => 1, file_cached => 0 };
+		}
+	}
+	elsif ($file_cached && !$force) {
+		return { ok => 1, queued => 0, cached => 1, credits_cached => $credits_cached, scanning => 0, season_learned => $season, file_cached => 1 };
+	}
+	unless ($credits_only) {
+		my $cached = &cache_get({ app => 'music', context => 'intro', subcontext => $key });
+		if (!$force && ref $cached eq 'HASH' && scalar keys %{$cached}) {
+			# The folder has already been scanned; this file got no window from it.
+			# Do not queue another run, and do not claim it was found.
+			return { ok => 1, queued => 0, cached => 0, credits_cached => $credits_cached, scanning => 0, season_learned => $season, file_cached => $file_cached, reason => 'this season has already been scanned' };
+		}
 	}
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
 	if (ref $running eq 'HASH' && !&music_intro_runner_alive($running)) {
@@ -722,25 +831,25 @@ sub music_intro_detect_status($folder, $file, $force) {
 	}
 	my $at = ref $running eq 'HASH' ? ($running->{'at'} || 0) : 0;
 	if ($at && $at > time - ($force ? 60 : 3600)) {
-		return { ok => 1, queued => 0, cached => 0, scanning => 1, season_learned => $season, file_cached => $file_cached, &music_intro_progress_fields($running) };
+		return { ok => 1, queued => 0, cached => 0, credits_cached => $credits_cached, scanning => 1, season_learned => $season, file_cached => $file_cached, &music_intro_progress_fields($running) };
 	}
 	if (eval { &job_runner_pid('intro_detect_runner.pl', $folder) }) {
-		return { ok => 1, queued => 0, cached => 0, scanning => 1, season_learned => $season, file_cached => $file_cached,
+		return { ok => 1, queued => 0, cached => 0, credits_cached => $credits_cached, scanning => 1, season_learned => $season, file_cached => $file_cached,
 			state => 'scanning', phase => 'running', done => 0, total => 0, percent => 0, label => '',
 			start => time, elapsed => 0, stalled => 0 };
 	}
-	my $queued = &music_intro_detect_enqueue($folder, $force);
+	my $queued = &music_intro_detect_enqueue($folder, $force, $file, $credits_only);
 	if ($queued) {
 		# The job has only just been created, so the first progress line has not
 		# arrived yet; the player paints an estimating bar until it does.
 		return {
-			ok => 1, queued => 1, cached => 0, scanning => 0,
+			ok => 1, queued => 1, cached => 0, credits_cached => $credits_cached, scanning => 0,
 			season_learned => $season, file_cached => $file_cached,
 			state => 'scanning', phase => '', done => 0, total => 0,
 			percent => 0, label => '', start => time, elapsed => 0, stalled => 0,
 		};
 	}
-	return { ok => 1, queued => 0, cached => 0, scanning => 0, season_learned => $season, file_cached => $file_cached };
+	return { ok => 1, queued => 0, cached => 0, credits_cached => $credits_cached, scanning => 0, season_learned => $season, file_cached => $file_cached };
 }
 
 # Forget a taught or learned window for one file. The detector's row is a map

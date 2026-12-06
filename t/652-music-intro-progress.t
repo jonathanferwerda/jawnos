@@ -73,7 +73,7 @@ like($intro, qr/runner  => \(\$pid \? 1 : 0\)/, 'and says it is a runner');
 
 my $runner = read_file("$root/scripts/intro_detect_runner.pl");
 like($runner, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/, 'the runner locks one folder at a time');
-like($runner, qr/music_intro_detector_run\(\$folder, \$\$\)/, 'and runs the shared detector with its pid');
+like($runner, qr/music_intro_detector_run\(\$folder, \$\$, \$file, \$credits_only\)/, 'and runs the shared detector with its pid');
 
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/music_intro_scan_status/, 'the status helper is in the loader map');
@@ -81,7 +81,7 @@ like($loader, qr/music_intro_progress_fields/, 'and the field builder');
 
 my $routes = read_file("$root/perl/Music/08_music_routes.pl");
 like($routes, qr/\$action eq 'status'/, 'the intro route has an action=status');
-like($routes, qr/music_intro_scan_status\(\$folder, \$file\)/, 'status reads without queueing');
+like($routes, qr/music_intro_scan_status\(\$folder, \$file, \$credits_only\)/, 'status reads without queueing');
 
 my $markup = read_file("$root/templates/apps/video/markup.html.ep");
 like($markup, qr/id="<%= \$miss %>_intro_progress"/, 'the markup has a progress element');
