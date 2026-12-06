@@ -199,6 +199,25 @@ sub merge_table_rows {
 			next ROW if $q eq 'routers' && ref $r eq 'HASH' && !&subs::router_row_valid($r);
 			my @resulters = @{&subs::db_select($q, undef, { uuid => $r->{'uuid'} })->hashes};
 							my $h = $resulters[0];
+							# ai_balance_reading is one shared row holding every machine's
+							# balance samples. A plain newer-wins replace let a peer whose local
+							# history was thinner erase points another machine had recorded - a
+							# device that slept through a day wrote its gap back over the shared
+							# year. Union the two histories so a pull can only add a reading; a
+							# union that changes nothing is left alone, so two machines settle
+							# instead of echoing one row.
+							if ($q eq 'ai_balance_reading' && defined $r->{'data'} && length $r->{'data'}) {
+								my ($merged, $changed) = &subs::ai_balance_reading_union($h ? $h->{'data'} : undef, $r->{'data'}, &subs::rightNow());
+								if ($merged) {
+									next ROW unless $changed;
+									$r->{'data'} = encode_json($merged);
+									# The union may be older in its newest reading than the row we
+									# hold, but it carries points we lack; a fresh stamp is what
+									# carries it to the peers.
+									$r->{'server_time'} = &subs::rightNow();
+									$r->{'timestamp'} = $merged->{'at'} if defined $merged->{'at'};
+								}
+							}
 							# A document number only ever moves forward. The hub is the only
 							# writer of next_number, but a peer's copy can still be older than
 							# ours (or arrive after a restore); taking the larger value means a

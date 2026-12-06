@@ -281,6 +281,22 @@ sub ai_ollama_balance_row {
 	return { available => undef, currency => 'USD', note => $note };
 }
 
+# The thinning bucket a balance point falls in, relative to $now. Points inside
+# the last day are kept at their own instant; older ones keep one per hour, then
+# one per three hours, then one per day. The capture's thinning and the sync's
+# gap-fill share this, so a restored point lands in the same bucket on every
+# machine and cannot be added twice.
+sub ai_balance_thin_key {
+	my ($t, $now) = @_;
+	$t = 0 + ($t || 0);
+	$now = &subs::rightNow() unless defined $now && $now =~ /^-?\d+$/;
+	my $day = 24 * 60 * 60 * 1000;
+	return undef if $t >= $now - $day;
+	return 'h' . int($t / 3600000) if $t >= $now - 7 * $day;
+	return 't' . int($t / 10800000) if $t >= $now - 35 * $day;
+	return 'd' . int($t / 86400000);
+}
+
 # Fold a fresh reading's rows into the rolling history and return the history.
 # Pure apart from the legacy cache read: it reads the old cache-only history
 # (if any), unions it by instant so the laptop's old dense year is not thrown
@@ -325,9 +341,6 @@ sub ai_balance_merge {
 		}
 	}
 	my $floor = $now - 400 * 24 * 60 * 60 * 1000;
-	my $day_ago = $now - 24 * 60 * 60 * 1000;
-	my $week_ago = $now - 7 * 24 * 60 * 60 * 1000;
-	my $month_ago = $now - 35 * 24 * 60 * 60 * 1000;
 	my %listed = map { ($_->{'provider'} || '') => 1 } @{$rows};
 	foreach my $provider ( keys %history ) {
 		delete $history{$provider} unless $listed{$provider};
@@ -339,11 +352,8 @@ sub ai_balance_merge {
 		# thin the older points to one an hour, then one per three hours, then daily
 		my (%slot, @kept);
 		foreach my $point ( sort { $a->{'t'} <=> $b->{'t'} } @{$series} ) {
-			my $t = $point->{'t'} || 0;
-			if ($t >= $day_ago) { push @kept, $point; next; }
-			my $key = ($t >= $week_ago) ? 'h' . int($t / 3600000)
-				: ($t >= $month_ago) ? 't' . int($t / 10800000)
-				: 'd' . int($t / 86400000);
+			my $key = &ai_balance_thin_key($point->{'t'} || 0, $now);
+			if (!defined $key) { push @kept, $point; next; }
 			next if $slot{$key}++;
 			push @kept, $point;
 		}
@@ -364,6 +374,77 @@ sub ai_balance_merge {
 		}
 	}
 	return \%history;
+}
+
+# Merge two `ai_balance_reading` documents - the row this machine holds and one
+# a peer sent - so a pull can never drop a reading another machine recorded. The
+# histories are unioned, but a peer point is added only into a thinning bucket
+# the local row does not already cover (see ai_balance_thin_key). That fills a
+# day a sleeping device missed without re-densifying points the reader has
+# already thinned, so two machines settle instead of trading points. The newer
+# document's `at`, `rows` and `ollama_source` are kept. Returns ($doc, $changed);
+# $doc is undef when either side is not the expected shape.
+sub ai_balance_reading_union {
+	my ($local_json, $peer_json, $now) = @_;
+	my $local = ref $local_json eq 'HASH' ? $local_json : eval { decode_json($local_json // '') };
+	my $peer  = ref $peer_json  eq 'HASH' ? $peer_json  : eval { decode_json($peer_json  // '') };
+	return (undef, 0) unless ref $local eq 'HASH' && ref $peer eq 'HASH';
+	$now = &subs::rightNow() unless defined $now && $now =~ /^-?\d+$/;
+	my $newer = ((($peer->{'at'} // 0) + 0) > (($local->{'at'} // 0) + 0)) ? $peer : $local;
+	my %slots;
+	# Keep every point the local row holds, and record the thinning buckets they
+	# occupy. The local row is authoritative for its own points; the union only
+	# adds to it.
+	if (ref $local->{'history'} eq 'HASH') {
+		foreach my $provider ( keys %{ $local->{'history'} } ) {
+			my $arr = $local->{'history'}->{$provider};
+			next unless ref $arr eq 'ARRAY';
+			my $slot = $slots{$provider} ||= { points => [], have => {}, used => {} };
+			foreach my $point ( sort { ($a->{'t'} // 0) <=> ($b->{'t'} // 0) }
+				grep { ref $_ eq 'HASH' && defined $_->{'t'} } @{$arr} ) {
+				next if $slot->{'have'}->{ $point->{'t'} }++;
+				push @{ $slot->{'points'} }, { %{$point} };
+				my $key = &ai_balance_thin_key($point->{'t'}, $now);
+				$slot->{'used'}->{$key} = 1 if defined $key;
+			}
+		}
+	}
+	# Add each peer point only where this row has no point in the same instant or
+	# thinning bucket.
+	my $added = 0;
+	if (ref $peer->{'history'} eq 'HASH') {
+		foreach my $provider ( keys %{ $peer->{'history'} } ) {
+			my $arr = $peer->{'history'}->{$provider};
+			next unless ref $arr eq 'ARRAY';
+			my $slot = $slots{$provider} ||= { points => [], have => {}, used => {} };
+			foreach my $point ( sort { ($a->{'t'} // 0) <=> ($b->{'t'} // 0) }
+				grep { ref $_ eq 'HASH' && defined $_->{'t'} } @{$arr} ) {
+				next if $slot->{'have'}->{ $point->{'t'} }++;
+				my $key = &ai_balance_thin_key($point->{'t'}, $now);
+				if (defined $key) {
+					next if $slot->{'used'}->{$key};
+					$slot->{'used'}->{$key} = 1;
+				}
+				push @{ $slot->{'points'} }, { %{$point} };
+				$added++;
+			}
+		}
+	}
+	my %history = map { $_ => [ sort { $a->{'t'} <=> $b->{'t'} } @{ $slots{$_}{'points'} } ] } keys %slots;
+	my %out = %{$newer};
+	$out{'history'} = \%history;
+	# A union that adds no point and carries no newer metadata is a no-op: leaving
+	# it alone is what stops two machines echoing the same row forever.
+	my $changed = $added ? 1 : 0;
+	if (!$changed && $newer == $peer) {
+		foreach my $k ( qw(at rows ollama_source) ) {
+			next unless exists $peer->{$k};
+			my $pv = ref $peer->{$k} ? encode_json($peer->{$k}) : '' . $peer->{$k};
+			my $lv = exists $local->{$k} ? (ref $local->{$k} ? encode_json($local->{$k}) : '' . $local->{$k}) : '';
+			if ($pv ne $lv) { $changed = 1; last; }
+		}
+	}
+	return (\%out, $changed);
 }
 
 # Combine the rows this machine just read with the house's previous rows, so a

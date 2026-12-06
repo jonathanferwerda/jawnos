@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Domain/Run.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Crypto.pm lib/JawnOS/Domain/Git.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence/cost_plot.html.ep
+# tests-for: lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Domain/Run.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Migrations.pm lib/JawnOS/Domain/Crypto.pm lib/JawnOS/Domain/Git.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part17.pm templates/apps/intelligence/cost_plot.html.ep
 # covers:    Window spans, clock-aligned bars, the token ledger's place beside them, and the chart assembly.
 
 use strict;
@@ -1166,6 +1166,84 @@ is &subs::ai_balance_role_label(''), 'Other', 'a call that did not say who asked
 	is_deeply &subs::ai_balance_rows_merge(undef, []), [], 'no rows on either side is an empty list';
 }
 
+# ---- the shared reading's history is unioned on sync ------------------------
+is &subs::ai_balance_thin_key($now - 60_000, $now), undef,
+	'a point inside the last day is kept at its own instant';
+is &subs::ai_balance_thin_key($now - 25 * $H, $now), 'h' . int(($now - 25 * $H) / 3600000),
+	'a point in the last week keeps one an hour';
+is &subs::ai_balance_thin_key($now - 8 * 24 * $H, $now), 't' . int(($now - 8 * 24 * $H) / 10800000),
+	'a point older than a week keeps one per three hours';
+is &subs::ai_balance_thin_key($now - 40 * 24 * $H, $now), 'd' . int(($now - 40 * 24 * $H) / 86400000),
+	'and an old one keeps one a day';
+
+# A peer with a day another machine actually sampled fills the gap the local
+# row has, one point per reading hour, and leaves the local points untouched.
+{
+	my @local = ( { t => $now - 72 * $H, v => 100 }, { t => $now, v => 70 } );
+	my @peer;
+	push @peer, { t => $now - 60 * $H + $_ * $H, v => 90 - $_ } for ( 0 .. 23 );
+	my $local = { at => $now, history => { deepseek => \@local } };
+	my $peer  = { at => $now - 1000, history => { deepseek => \@peer } };
+	my ($merged, $changed) = &subs::ai_balance_reading_union($local, $peer, $now);
+	ok $changed, 'a peer point in an unread hour changes the row';
+	is scalar @{ $merged->{'history'}{'deepseek'} }, 2 + 24, 'the gap gains one point per hour';
+	my $dupe = 0;
+	my %key;
+	for my $pt ( @{ $merged->{'history'}{'deepseek'} } ) {
+		my $k = &subs::ai_balance_thin_key($pt->{'t'}, $now);
+		$dupe++ if defined $k && $key{$k}++;
+	}
+	is $dupe, 0, 'and no thinning bucket is counted twice';
+	ok scalar( grep { $_->{'t'} == $now - 72 * $H } @{ $merged->{'history'}{'deepseek'} } ),
+		'the local point on the far side of the gap survives';
+}
+
+# A peer's denser copy of hours the local row already covers adds nothing, so
+# the two machines settle instead of trading points back and forth.
+{
+	my @local = map { { t => $now - 50 * $H + $_ * $H, v => 90 - $_ } } ( 0 .. 9 );
+	my @peer;
+	for my $i ( 0 .. 9 ) { for my $m ( 0, 20, 40 ) { push @peer, { t => $now - 50 * $H + $i * $H + $m * 60_000, v => 1 }; } }
+	my $local = { at => $now, history => { deepseek => \@local } };
+	my $peer  = { at => $now, history => { deepseek => \@peer } };
+	my ($merged, $changed) = &subs::ai_balance_reading_union($local, $peer, $now);
+	ok !$changed, 'a denser copy of covered hours changes nothing';
+	is scalar @{ $merged->{'history'}{'deepseek'} }, scalar @local, 'and adds no point';
+}
+
+# Two points the local row already holds in one bucket are kept: the union only
+# adds to the local row, it never thins it.
+{
+	my $local = { at => $now, history => { deepseek => [
+		{ t => $now - 50 * $H, v => 1 }, { t => $now - 50 * $H + 60_000, v => 2 },
+	] } };
+	my $peer = { at => $now, history => { deepseek => [] } };
+	my ($merged) = &subs::ai_balance_reading_union($local, $peer, $now);
+	is scalar @{ $merged->{'history'}{'deepseek'} }, 2, 'both local points in one bucket survive a peer pull';
+}
+
+# The same instant is not doubled, and the newer reading supplies the metadata.
+{
+	my $local = { at => $now - 5000, history => { deepseek => [ { t => $now - $H, v => 10 } ] } };
+	my $peer  = { at => $now, rows => [ { provider => 'deepseek', available => 9 } ],
+		history => { deepseek => [ { t => $now - $H, v => 10 } ] } };
+	my ($merged, $changed) = &subs::ai_balance_reading_union($local, $peer, $now);
+	ok $changed, 'a newer reading time is a change';
+	is scalar @{ $merged->{'history'}{'deepseek'} }, 1, 'the shared instant is not doubled';
+	is $merged->{'at'}, $now, 'and the newer reading time is taken';
+	is ref $merged->{'rows'}, 'ARRAY', 'with its rows';
+}
+
+my ($malformed) = &subs::ai_balance_reading_union('not json', '{}', $now);
+ok !defined $malformed, 'malformed data is left to the plain merge';
+{
+	my $local = { at => $now, history => { deepseek => [ { t => $now - $H, v => 10 } ] } };
+	my $peer  = { at => $now, history => { deepseek => [ { t => $now - 2 * $H, v => 11 } ] } };
+	my ($once) = &subs::ai_balance_reading_union($local, $peer, $now);
+	my (undef, $again) = &subs::ai_balance_reading_union($once, $peer, $now);
+	ok !$again, 'uniting the same peer again changes nothing';
+}
+
 # A provider whose balance could not be read this time keeps the last figure it
 # did report, marked stale, rather than being blanked to "no balance API". A
 # provider that has never reported a balance has no point to fall back to, and a
@@ -1278,6 +1356,11 @@ is &subs::ai_balance_role_label(''), 'Other', 'a call that did not say who asked
 {
 	my $ai3 = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Ai3.pm");
 	like $ai3, qr/&ai_balance_push\(\$now\);/, 'a capture pushes the reading it just wrote';
+}
+{
+	my $part17 = read_file("$FindBin::Bin/../lib/JawnOS/Manager/Part17.pm");
+	like $part17, qr/ai_balance_reading_union/, 'a peer pull unions the shared balance history';
+	like $part17, qr/\$q eq 'ai_balance_reading'/, 'for the one balance reading row';
 }
 
 done_testing();
