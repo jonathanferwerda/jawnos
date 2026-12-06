@@ -288,12 +288,49 @@ sub inventory_details($c,$settings) {
 		# bucket held when a row was added, and how many rows were added.
 		my %budget_accumulator;
 
+		# A measures row carries a batch of unrelated readings (a weather row
+		# holds pressure, humidity, condition and temperature), and the panel
+		# shows one. Decoding the whole batch with JSON::PP for every row was
+		# most of a busy panel's time; this pulls out the objects that carry the
+		# display and decodes only those, falling back to the whole array when it
+		# cannot be sure of the boundaries.
+		my $measure_readings = sub {
+			my ($raw, $display) = @_;
+			return [] unless defined $raw && length $raw;
+			my $quoted = encode_json($display);
+			return [] if index($raw, $quoted) < 0;
+			my $needle = $quoted . ':';
+			unless (index($raw, $needle) >= 0) {
+				my $all = eval { decode_json($raw) };
+				return ref $all eq 'ARRAY' ? $all : [];
+			}
+			my (@kept, %seen);
+			my $pos = 0;
+			while (($pos = index($raw, $needle, $pos)) >= 0) {
+				my $start = rindex($raw, '{', $pos);
+				my $end = $start >= 0 ? index($raw, '}', $pos) : undef;
+				$end = undef if defined $end && $end < 0;
+				unless (defined $end) {
+					my $all = eval { decode_json($raw) };
+					return ref $all eq 'ARRAY' ? $all : [];
+				}
+				my $object = eval { decode_json(substr($raw, $start, $end - $start + 1)) };
+				unless (ref $object eq 'HASH' && defined $object->{$display}) {
+					my $all = eval { decode_json($raw) };
+					return ref $all eq 'ARRAY' ? $all : [];
+				}
+				push @kept, $object unless $seen{$start}++;
+				$pos = $end + 1;
+			}
+			return \@kept;
+		};
+
 		# constant time membership test for measures promoted to their own appointment
 		my %appt_uuids;
 		$appt_uuids{$_->{'uuid'}} = 1 for @{$appts};
 		foreach my $a ( @{$appts} ) {
 			if ($measures_required && $a->{'measures'} && !$a->{'measure_dejsonified'}) {
-				$a->{'measures'} = eval { return decode_json $a->{'measures'} } || [];
+				$a->{'measures'} = $measure_readings->($a->{'measures'}, $s_display);
 				$a->{'measure_dejsonified'} = 1;
 			}
 			if (($a->{'type'} eq 'start' || $a->{'type'} eq 'record')) {
@@ -388,10 +425,15 @@ sub inventory_details($c,$settings) {
 								# A reading that does not carry the chosen measure is skipped;
 								# it must not stop the walk over the rest of the array (a
 								# weight reading behind a steps reading was lost that way).
-								unless ($measure->{$s_display} || $measure->{$s_display} == 0) {
+								# "defined" is the test: a zero or empty reading is a reading,
+								# while a missing key (or a null) is not - the numeric
+								# fallback here used to let every other key through and made
+								# a weather row walk five unrelated readings per window.
+								unless (defined $measure->{$s_display}) {
 									next;
 								}
-								foreach my $mk ( grep { $_ ne 'uuid' } keys %{$measure} ) {
+								foreach my $mk ( keys %{$measure} ) {
+									next if $mk eq 'uuid';
 
 									if ($measure->{'ts'} && $measure->{'ts'} ne '') {
 										$measure->{'timestamp'} = $measure->{'ts'};
@@ -533,7 +575,11 @@ sub inventory_details($c,$settings) {
 						if ($s_display eq 'occurences') {
 							$returner->{'average'}->{$scope}->{$s_display} = sprintf("%.2f", $returner->{'total'}->{$scope}->{$s_display} / scalar grep { $_ !~ /^[0-9]+next/ } @time_scopes);
 						}
-						foreach my $d ( @display_options ) {
+						# The graph reads only the display on screen, so its axis needs only
+						# that reading's lowest and highest. Walking every display option
+						# here cost one hash pass per option for every row in every window
+						# (nineteen options on the weather station).
+						foreach my $d ( { name => $s_display } ) {
 							my $name = $d->{'name'};
 							my $value = $bucket->{$name};
 							if ($value > $returner->{'highest'}->{$scope}->{$name}) {

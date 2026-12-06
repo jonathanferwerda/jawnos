@@ -1,7 +1,8 @@
 # tests-for: lib/JawnOS/Manager/Part16.pm
 # covers:    The inventory panel reads the budget once per bucket, not once per
 #            occurrence, and a row is matched only to the windows that can hold
-#            it (the tiled this/last windows and any stacked next window).
+#            it (the tiled this/last windows and any stacked next window),
+#            and a row's other readings are not decoded for the displayed one.
 
 use strict;
 use warnings;
@@ -153,6 +154,29 @@ subtest 'a row outside every window is still counted but lands in none' => sub {
 	is($returner->{'total_occurences'}, 1, 'the row is still counted');
 	ok(!$returner->{'this'}, 'it does not land in this');
 	ok(!$returner->{'last'}, 'it does not land in last');
+};
+
+subtest 'a row carries many readings but only the displayed one is counted' => sub {
+	@scopes = ('this');
+	@rows = ({
+		app => 'weather_station', type => 'stop', timestamp => $now - 100, duration => 0,
+		total => 0, unit => '', quantity => 0, uuid => 'w1', server_time => $now - 100,
+		measures => '[{"temperature":10,"humidity":40,"ts":' . ($now - 100) . ',"uuid":"m1"},'
+			. '{"humidity":50,"temperature":null,"ts":' . ($now - 90) . ',"uuid":"m2"}]',
+	});
+	$budget_calls = 0;
+	my $s = settings();
+	$s->{'s_display'} = 'temperature';
+	$s->{'s_calc'} = 'average';
+	$s->{'app_measures'} = '{"temperature":{"unit":"C"},"humidity":{"unit":"%"}}';
+	delete $s->{'budget'};
+	my $c = FakeController->new({ app => 'weather_station', timestamp => $now });
+	my $returner = eval { Manager::inventory_details($c, $s) };
+	is($@, '', 'the panel renders');
+	my $bucket = $returner->{'this'}->{'day'};
+	is($bucket->{'temperature'}, '10.00', 'the displayed reading comes from its own object');
+	is($bucket->{'temperature_occurences'}, 1, 'only objects carrying the display are counted');
+	ok(!defined $bucket->{'humidity_occurences'}, 'an object without the display does not leak another measure');
 };
 
 done_testing();
