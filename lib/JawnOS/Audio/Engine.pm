@@ -262,7 +262,7 @@ sub audio_engine_record {
 # `"target":"listen"`, so the optional fourth argument switches the addressing
 # and leaves the three-argument call every existing caller makes alone.
 sub audio_engine_param {
-	my ($track, $name, $value, $target) = @_;
+	my ($track, $name, $value, $target, $strip) = @_;
 	my $request = { cmd => 'param', name => $name, value => $value };
 	if (defined $target && length $target) {
 		$request->{'target'} = $target;
@@ -270,6 +270,8 @@ sub audio_engine_param {
 	# A transport names both: its target says which bus, and the track is the
 	# 0-based Studio channel. A listen, master or input address carries no track.
 	$request->{'track'} = $track if defined $track && length $track;
+	$request->{'strip'} = $strip
+		if defined $strip && !ref $strip && $strip =~ /\A\d+\z/;
 	return audio_engine_command($request);
 }
 
@@ -278,12 +280,14 @@ sub audio_engine_param {
 # `length` and `delay` are seconds; the engine converts them at its own rate.
 # A `record` carries both; every other action is the command alone.
 sub audio_engine_loop {
-	my ($track, $action, $length, $delay, $target) = @_;
+	my ($track, $action, $length, $delay, $target, $strip) = @_;
 	my $request = { cmd => 'loop', action => $action };
 	$request->{'track'} = $track if defined $track && length $track;
 	$request->{'length'} = $length if defined $length;
 	$request->{'delay'} = $delay if defined $delay;
 	$request->{'target'} = $target if defined $target && length $target;
+	$request->{'strip'} = $strip
+		if defined $strip && !ref $strip && $strip =~ /\A\d+\z/;
 	return audio_engine_command($request);
 }
 
@@ -305,6 +309,19 @@ sub audio_engine_listen {
 	$request->{'master'} = $master if ref $master eq 'ARRAY' && @$master;
 	$request->{'master_values'} = $master_values
 		if ref $master_values eq 'ARRAY' && @$master_values;
+	return audio_engine_command($request);
+}
+
+# Per-track monitoring: `{"cmd":"listen","strips":[{"channel":0,
+# "inserts":["tone"]},{"channel":0,"inserts":["delay"]}]}`. One strip per
+# monitored track, each with its own chain, so two tracks may share an input
+# and several inputs may each keep their own pedals. The route validates every
+# strip; the engine refuses an input the device does not have.
+sub audio_engine_listen_strips {
+	my ($strips, $system) = @_;
+	my $request = { cmd => 'listen' };
+	$request->{'strips'} = $strips if ref $strips eq 'ARRAY';
+	$request->{'system'} = $system ? true : false if defined $system;
 	return audio_engine_command($request);
 }
 

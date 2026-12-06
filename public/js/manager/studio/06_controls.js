@@ -1824,10 +1824,17 @@ function studioUsbStatus() {
 // The engine input the running Listen names, so Monitor can tell when another
 // track (or another input) has become the one to hear.
 var studioListenChannel = null;
-// The track whose In chain the running Listen carries. Several tracks may share
-// one input, but the engine's Listen has one rack: the most recent Monitor press
-// owns it. Null is a Configure Listen, which has no track behind it.
+// The track whose In chain the running Listen carries. A single-track Listen
+// has one rack; a multi-track Listen carries one strip per entry below. Null is
+// a Configure Listen, which has no track behind it.
 var studioListenTrack = null;
+// The strips a multi-track Listen armed, in the order the engine received them:
+// `{ track, channel, index }`. A knob for one track addresses its own strip.
+var studioListenStrips = [];
+// The monitored device tracks that Listen was armed for, as a stable signature.
+// Pressing Monitor adds or removes a track and must re-arm the set, even when
+// every track shares one interface input.
+var studioListenTracksSig = '';
 
 function studioListenText(text) {
 	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
@@ -1842,6 +1849,8 @@ function studioListenSetActive(active) {
 	if (!studioListenActive) {
 		studioListenChannel = null;
 		studioListenTrack = null;
+		studioListenStrips = [];
+		studioListenTracksSig = '';
 	}
 	var button = $('#studio_listen_toggle');
 	if (button.length) {
@@ -1979,6 +1988,52 @@ function studioListenInserts(ch) {
 	}).map(function (ins) { return studioEffectKind(ins.name); }).join(',');
 }
 
+// The same chain as names, for the per-strip `strips` plan.
+function studioListenInsertNames(ch) {
+	var list = studioListenInserts(ch);
+	return list ? list.split(',') : [];
+}
+
+// A stable `track:input` signature for the monitored set. A track moving to
+// another input changes the strips even when the set of tracks and the set of
+// distinct inputs do not.
+function studioMonitorListenSig(tracks) {
+	return (tracks || []).map(function (ch) {
+		var plug = (typeof studioChannelInput === 'function') ? studioChannelInput(ch) : null;
+		var input = (plug && typeof studioInputListenChannel === 'function')
+			? Number(studioInputListenChannel(plug)) : 0;
+		return String(ch) + ':' + input;
+	}).join(',');
+}
+
+// Every monitored track whose input is one of the engine's interface inputs,
+// in track order so a strip's index is stable. Two tracks may name the same
+// input; they are two strips, not one input heard twice.
+function studioMonitorListenTracks() {
+	var all = (typeof studioMonitoredChannels === 'function') ? studioMonitoredChannels() : [];
+	var out = [];
+	all.forEach(function (ch) {
+		var plug = (typeof studioChannelInput === 'function') ? studioChannelInput(ch) : null;
+		if (!plug || typeof studioInputIsDevice !== 'function' || !studioInputIsDevice(plug)) { return; }
+		var input = (typeof studioInputListenChannel === 'function') ? Number(studioInputListenChannel(plug)) : 0;
+		if (!(input <= 1)) { return; }
+		out.push(String(ch));
+	});
+	out.sort(function (a, b) { return Number(a) - Number(b); });
+	return out;
+}
+
+// Which strip a track's knob belongs to, or null for the historical single
+// listen (whose one strip takes a broadcast param).
+function studioListenStripIndex(ch) {
+	if (!studioListenStrips || !studioListenStrips.length) { return null; }
+	var found = null;
+	studioListenStrips.forEach(function (strip) {
+		if (String(strip.track) === String(ch)) { found = strip.index; }
+	});
+	return found;
+}
+
 // `channel` and `ch` let Monitor name the input and rack the track's own; the
 // Configure Listen control leaves both unset and uses its own pickers. `fallback`
 // is Monitor's: when the engine cannot start, the browser capture takes over
@@ -1991,17 +2046,37 @@ function studioListenStart(quiet, channel, ch, fallback, channels) {
 	if (backend === 'oboe' && studioNativeAudio()) { studioNativeStart(quiet); return; }
 	var listen_channel = (channel === undefined || channel === null)
 		? $('#studio_listen_input').val() : String(channel);
-	var many = Array.isArray(channels) && channels.length > 0;
+	var listen_gain = $('#studio_listen_gain').val();
+	// One strip per monitored track. Two tracks on one input each keep their
+	// own chain; several inputs are summed on the engine's output.
+	var tracks = (ch === undefined || ch === null || ch === '')
+		? [] : studioMonitorListenTracks();
+	var strips = [];
+	var strip_tracks = [];
+	tracks.forEach(function (track) {
+		var plug = (typeof studioChannelInput === 'function') ? studioChannelInput(track) : null;
+		if (!plug || typeof studioInputIsDevice !== 'function' || !studioInputIsDevice(plug)) { return; }
+		var input = (typeof studioInputListenChannel === 'function') ? Number(studioInputListenChannel(plug)) : 0;
+		if (!(input <= 1)) { return; }
+		strips.push({
+			channel: input,
+			gain: listen_gain,
+			pan: 0,
+			inserts: studioListenInsertNames(track)
+		});
+		strip_tracks.push(String(track));
+	});
 	var request = {
 		action: 'listen_start',
-		gain: $('#studio_listen_gain').val(),
+		gain: listen_gain,
 		inserts: studioListenInserts(ch)
 	};
-	if (many) {
-		// Several inputs at once: the engine arms one strip per input and
-		// refuses a master rack with more than one, so a multi monitor sends
-		// the channel list and no rack.
-		request.channels = JSON.stringify(channels);
+	if (strips.length > 1) {
+		// A per-track Listen: one strip each, so duplicate inputs and different
+		// chains are both expressible. The rack is one bus after the sum, so a
+		// multi listen carries none.
+		request.strips_json = JSON.stringify(strips);
+		delete request.inserts;
 	}
 	else {
 		request.channel = listen_channel;
@@ -2041,12 +2116,23 @@ function studioListenStart(quiet, channel, ch, fallback, channels) {
 			studioListenSetActive(true);
 			studioListenChannel = (typeof data.channel === 'number') ? data.channel : Number(listen_channel);
 			studioListenTrack = (ch === undefined || ch === null || ch === '') ? null : String(ch);
+			studioListenStrips = (strips.length > 1)
+				? strip_tracks.map(function (track, index) {
+					return { track: track, channel: strips[index].channel, index: index };
+				})
+				: [];
+			studioListenTracksSig = studioMonitorListenSig(strip_tracks);
 			// The engine armed the insert names, not their knob positions. Push the
 			// values the board already shows now that the Listen is the live path, so
 			// the monitor starts with this track's settings rather than the builders'
 			// defaults. A re-arm (a pedal added, moved or stomped) starts here too.
 			if (typeof studioEnginePushInsertValues === 'function') {
-				studioEnginePushInsertValues((ch === undefined || ch === null || ch === '') ? studioSelectedChannel : ch);
+				if (studioListenStrips.length) {
+					studioListenStrips.forEach(function (strip) { studioEnginePushInsertValues(strip.track); });
+				}
+				else {
+					studioEnginePushInsertValues((ch === undefined || ch === null || ch === '') ? studioSelectedChannel : ch);
+				}
 			}
 			if (typeof studioInputReleaseForMonitor === 'function') { studioInputReleaseForMonitor(); }
 			studioListenRender(data);

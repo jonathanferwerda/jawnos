@@ -25,6 +25,23 @@ use crate::effect::{Channel, InsertKind};
 use crate::mixer::{Mixer, ParamQueue};
 use crate::plan::{ChannelPlan, PlanInsert};
 
+/// One monitored track: the interface input it reads and its own chain. Two
+/// tracks may name the same input and still carry different pedals, so a multi
+/// listen is a list of strips rather than a list of inputs.
+#[derive(Clone, Debug)]
+pub struct ListenStripPlan {
+    /// The device input this strip reads, 0-based.
+    pub channel: usize,
+    /// Trim before this strip's inserts.
+    pub gain: f32,
+    /// -1 left ..= 1 right, after this strip's inserts.
+    pub pan: f32,
+    /// This strip's insert chain, in order. A bypassed entry is still in the
+    /// chain, with the `("bypass", 1.0)` knob, so a later `param` can open it
+    /// without a rebuild.
+    pub inserts: Vec<PlanInsert>,
+}
+
 /// The strip a listener arms: which input, and the strip's knobs.
 #[derive(Clone, Debug)]
 pub struct ListenPlan {
@@ -35,14 +52,20 @@ pub struct ListenPlan {
     /// than one is the multi-input monitor, each through its own strip and
     /// summed on the output.
     pub channels: Vec<usize>,
-    /// Trim before the inserts.
+    /// Trim before the inserts. The historical single-chain shape; a `strips`
+    /// entry carries its own gain instead.
     pub gain: f32,
-    /// -1 left ..= 1 right, after the inserts.
+    /// -1 left ..= 1 right, after the inserts. The historical single-chain
+    /// shape; a `strips` entry carries its own pan instead.
     pub pan: f32,
     /// The insert chain, in the order the caller gave it. A bypassed entry is
     /// still in the chain, with the `("bypass", 1.0)` knob, so a later `param`
     /// can open it without a rebuild.
     pub inserts: Vec<PlanInsert>,
+    /// One strip per monitored track. Empty keeps the historical `channels` +
+    /// one-chain shape; one or more entries let two tracks share an input with
+    /// different pedals, or several inputs each keep their own chain.
+    pub strips: Vec<ListenStripPlan>,
     /// The song's master rack after the strip's pan. Empty is no rack; a
     /// multi-input listen refuses one, because the rack belongs after the sum.
     pub master: Vec<PlanInsert>,
@@ -77,6 +100,9 @@ impl ListenPlan {
 pub struct ListenStrip {
     channel: Channel,
     input: usize,
+    /// Which strip a per-strip `param` names, 1-based. `0` is the legacy/broadcast
+    /// index and is accepted by every strip; a single listen is strip `1`.
+    param_index: usize,
     /// The control ring a socket's `param` pushes to; `None` for the CLI.
     params: Option<Arc<ParamQueue>>,
     /// One mono block: the selected input, before the strip.
@@ -111,12 +137,20 @@ impl ListenStrip {
         ListenStrip {
             channel,
             input,
+            param_index: 0,
             params,
             mono: Vec::new(),
             stereo: Vec::new(),
             master_plan: Vec::new(),
             master: None,
         }
+    }
+
+    /// Give this strip its 1-based position in a multi listen. A `param` with
+    /// that index reaches only this strip; `0` still reaches every strip.
+    pub fn at_index(mut self, index: usize) -> Self {
+        self.param_index = index;
+        self
     }
 
     /// The strip a take plan describes: the same [`Channel`] the take records
@@ -127,6 +161,7 @@ impl ListenStrip {
         ListenStrip {
             channel: plan.channel(),
             input: plan.input,
+            param_index: 0,
             params,
             mono: Vec::new(),
             stereo: Vec::new(),
@@ -197,7 +232,7 @@ impl ListenStrip {
             return;
         };
         while let Some((index, name, value)) = params.pop() {
-            if index == 0 {
+            if index == 0 || index == self.param_index {
                 name.apply_to(&mut self.channel, value);
             }
         }
@@ -328,8 +363,18 @@ impl MultiListenStrip {
     ) -> Self {
         let strips = inputs
             .iter()
-            .map(|input| ListenStrip::new(*input, gain, pan, inserts, None))
+            .enumerate()
+            .map(|(index, input)| {
+                ListenStrip::new(*input, gain, pan, inserts, None).at_index(index + 1)
+            })
             .collect();
+        MultiListenStrip { strips, params }
+    }
+
+    /// One strip per monitored track, each already carrying its own chain and
+    /// 1-based `param_index`. Two strips may read the same input; the capture
+    /// is shared, the chains are not.
+    pub fn from_strips(strips: Vec<ListenStrip>, params: Option<Arc<ParamQueue>>) -> Self {
         MultiListenStrip { strips, params }
     }
 
@@ -347,8 +392,14 @@ impl MultiListenStrip {
         let Some(params) = &self.params else {
             return;
         };
-        while let Some((_index, name, value)) = params.pop() {
-            for strip in &mut self.strips {
+        while let Some((index, name, value)) = params.pop() {
+            if index == 0 {
+                for strip in &mut self.strips {
+                    name.apply_to(&mut strip.channel, value);
+                }
+                continue;
+            }
+            if let Some(strip) = self.strips.get_mut(index - 1) {
                 name.apply_to(&mut strip.channel, value);
             }
         }
@@ -454,6 +505,42 @@ impl ListenUnit {
     /// several are a strip per channel. The plan's `channel` is the first entry
     /// of `channels`, so a caller that only filled the old field still works.
     pub fn new(plan: &ListenPlan, params: Option<Arc<ParamQueue>>) -> Self {
+        // Per-track strips: one strip per monitored track, even when two name
+        // the same input. The first strip keeps the plan's master rack when
+        // there is only one; a multi listen has no rack.
+        if !plan.strips.is_empty() {
+            if plan.strips.len() == 1 {
+                let entry = &plan.strips[0];
+                let mut strip = ListenStrip::new(
+                    entry.channel,
+                    entry.gain,
+                    entry.pan,
+                    &entry.inserts,
+                    params,
+                )
+                .at_index(1);
+                if !plan.master.is_empty() {
+                    strip.set_master(plan.master.clone());
+                }
+                return ListenUnit::One(strip);
+            }
+            let strips = plan
+                .strips
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| {
+                    ListenStrip::new(
+                        entry.channel,
+                        entry.gain,
+                        entry.pan,
+                        &entry.inserts,
+                        None,
+                    )
+                    .at_index(index + 1)
+                })
+                .collect();
+            return ListenUnit::Many(MultiListenStrip::from_strips(strips, params));
+        }
         if plan.channels.len() > 1 {
             ListenUnit::Many(MultiListenStrip::new(
                 &plan.channels,
@@ -470,7 +557,8 @@ impl ListenUnit {
                 plan.pan,
                 &plan.inserts,
                 params,
-            );
+            )
+            .at_index(1);
             if !plan.master.is_empty() {
                 strip.set_master(plan.master.clone());
             }
@@ -1204,6 +1292,31 @@ mod tests {
         )
         .expect("null multi listen");
         assert_eq!(run.frames, 64);
+    }
+
+    #[test]
+    fn a_multi_strip_param_lands_on_its_own_strip() {
+        let params = Arc::new(ParamQueue::new());
+        let strips = vec![
+            ListenStrip::new(0, 0.5, 0.0, &[], None).at_index(1),
+            ListenStrip::new(0, 0.5, 0.0, &[], None).at_index(2),
+        ];
+        let mut strip = MultiListenStrip::from_strips(strips, Some(Arc::clone(&params)));
+        strip.prepare(RATE, 4);
+        // Two strips read the same input; the sum is twice the one-strip level.
+        let input = [0.5f32; 8];
+        let mut out = vec![0.0f32; 8];
+        strip.process_f32(&input, 2, &mut out).expect("first block");
+        let quiet = out[0];
+
+        // Only the second strip's trim moves. If the index were ignored and the
+        // param broadcast, both strips would move and the sum would be louder
+        // than this one-strip change.
+        params.push(2, crate::mixer::ParamName::Gain, 1.0);
+        strip.process_f32(&input, 2, &mut out).expect("second block");
+        let expected = 0.75f32 / std::f32::consts::SQRT_2;
+        assert!(out[0] > quiet, "{} -> {}", quiet, out[0]);
+        assert!((out[0] - expected).abs() < 1e-5, "{} != {}", out[0], expected);
     }
 
     #[test]

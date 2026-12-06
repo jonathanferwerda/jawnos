@@ -1636,8 +1636,13 @@ sub action_44023 {
 				$c->render(json => { ok => 0, error => $error }, status => 400);
 				return;
 			}
+			my $strip = $c->param('strip');
+			if (defined $strip && length $strip && $strip !~ /\A\d+\z/) {
+				$c->render(json => { ok => 0, error => 'strip must be a whole, non-negative number' }, status => 400);
+				return;
+			}
 			$c->render(json => &JawnOS::Audio::Engine::audio_engine_param(
-				undef, $name, $value, 'listen',
+				undef, $name, $value, 'listen', $strip,
 			));
 			return;
 		}
@@ -1719,8 +1724,13 @@ sub action_44023 {
 			}
 			$track = $1 + 0;
 		}
+		my $strip = $c->param('strip');
+		if (defined $strip && length $strip && $strip !~ /\A\d+\z/) {
+			$c->render(json => { ok => 0, error => 'strip must be a whole, non-negative number' }, status => 400);
+			return;
+		}
 		$c->render(json => &JawnOS::Audio::Engine::audio_engine_loop(
-			$track, $command, $length, $delay, ($target eq 'listen' ? 'listen' : ''),
+			$track, $command, $length, $delay, ($target eq 'listen' ? 'listen' : ''), $strip,
 		));
 		return;
 	}
@@ -1739,6 +1749,7 @@ sub action_44023 {
 			$raw_master,
 			$raw_values,
 			$c->param('channels'),
+			$c->param('strips_json') // $c->param('strips'),
 		);
 		$c->render(json => $answer, status => $status);
 		return;
@@ -3780,8 +3791,95 @@ sub studio_listen_clamp {
 # reaches the socket. Extra gain is clamped rather than refused. The master rack
 # rides the same two fields the transport uses (`master_json` and
 # `master_values_json`), so a monitor hears the song's rack, not only its pedals.
+# Parse and start a per-track listen. Each entry is one strip:
+# `{"channel":0,"gain":1,"pan":0,"inserts":["tone"]}`. Duplicate channels are
+# allowed because two tracks can share one input; each keeps its own chain.
+sub studio_listen_strips_start {
+	my ($raw, $system) = @_;
+
+	my $decoded = eval { decode_json $raw };
+	return ('strips must be a JSON array of strip objects', undef)
+		unless ref $decoded eq 'ARRAY' && @{$decoded};
+	return ('strips may name at most 32 strips', undef) if @{$decoded} > 32;
+
+	my @strips;
+	for my $index (0 .. $#{$decoded}) {
+		my $number = $index + 1;
+		my $one = $decoded->[$index];
+		return ("strip $number must be an object", undef) unless ref $one eq 'HASH';
+		my $channel = $one->{'channel'};
+		return ("strip $number needs channel 0 (microphone) or 1 (instrument)", undef)
+			unless defined $channel && !ref $channel && $channel =~ /\A\s*[01]\s*\z/;
+
+		my $strip_gain = 1;
+		if (defined $one->{'gain'} && length $one->{'gain'}) {
+			$strip_gain = &studio_listen_number($one->{'gain'});
+			return ("strip $number gain must be a finite number", undef)
+				unless defined $strip_gain;
+			$strip_gain = &studio_listen_clamp($strip_gain, 0, $studio_listen_gain_max);
+		}
+		my $strip_pan = 0;
+		if (defined $one->{'pan'} && length $one->{'pan'}) {
+			$strip_pan = &studio_listen_number($one->{'pan'});
+			return ("strip $number pan must be a finite number", undef)
+				unless defined $strip_pan;
+			$strip_pan = &studio_listen_clamp($strip_pan, -$studio_listen_pan_max, $studio_listen_pan_max);
+		}
+
+		my @names;
+		my $insert_list = $one->{'inserts'};
+		if (defined $insert_list) {
+			return ("strip $number inserts must be an array of names", undef)
+				unless ref $insert_list eq 'ARRAY';
+			for my $part (@{$insert_list}) {
+				return ("strip $number insert must be a name", undef)
+					unless defined $part && !ref $part && length $part;
+				return ("strip $number: no such insert: $part", undef)
+					unless $studio_take_inserts{$part};
+				push @names, $part;
+			}
+		}
+		push @strips, {
+			channel => $channel + 0,
+			gain    => $strip_gain,
+			pan     => $strip_pan,
+			inserts => \@names,
+		};
+	}
+
+	my $system_value = 1;
+	if (defined $system && length $system) {
+		return ('system must be 0 or 1', undef)
+			unless $system =~ /\A\s*(?:0|1|true|false)\s*\z/i;
+		$system_value = ($system =~ /\A\s*(?:0|false)\s*\z/i) ? 0 : 1;
+	}
+
+	require JawnOS::Audio::Engine;
+	my $answer = &JawnOS::Audio::Engine::audio_engine_listen_strips(\@strips, $system_value);
+	$answer = { ok => 0, error => 'the audio engine did not answer' }
+		unless ref $answer eq 'HASH';
+	return (undef, $answer);
+}
+
 sub studio_listen_start {
-	my ($channel, $gain, $pan, $inserts, $system, $master_json, $master_values_json, $channels) = @_;
+	my ($channel, $gain, $pan, $inserts, $system, $master_json, $master_values_json, $channels, $strips_json) = @_;
+
+	# Per-track strips: one entry per monitored track, so two tracks may share
+	# an input with different pedals. This is the shape Studio's Monitor uses
+	# when more than one track is on; the single-input path below stays exactly
+	# as it was.
+	if (defined $strips_json && length $strips_json) {
+		return (400, { ok => 0, error => 'give strips or channel/channels/inserts, not both' })
+			if (defined $channel && length $channel)
+				|| (defined $channels && length $channels)
+				|| (defined $inserts && length $inserts);
+		return (400, { ok => 0, error => 'a master rack needs one input; strips carry their own chains' })
+			if (defined $master_json && length $master_json)
+				|| (defined $master_values_json && length $master_values_json);
+		my ($error, $answer) = &studio_listen_strips_start($strips_json, $system);
+		return (400, { ok => 0, error => $error }) if defined $error;
+		return (200, $answer);
+	}
 
 	# One input is the historical `channel`; several arrive as a JSON array.
 	# The engine arms one strip per input, so Studio can monitor more than one

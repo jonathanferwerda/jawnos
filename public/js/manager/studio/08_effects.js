@@ -357,10 +357,16 @@ function studioEngineParamSession() {
 	return '';
 }
 
-function studioEngineParamAddress(track, name, value) {
+function studioEngineParamAddress(track, name, value, channel) {
 	var session = studioEngineParamSession();
 	if (session === 'listen') {
-		return { data: { action: 'param', target: 'listen', name: name, value: value }, key: 'listen:' + name };
+		// A multi-track Listen has one strip per monitored track; a knob names
+		// the strip its channel owns. A single Listen has no index and keeps the
+		// historical broadcast.
+		var strip = (typeof studioListenStripIndex === 'function') ? studioListenStripIndex(channel) : null;
+		var data = { action: 'param', target: 'listen', name: name, value: value };
+		if (strip !== null) { data.strip = strip; }
+		return { data: data, key: 'listen:' + (strip === null ? '' : strip + ':') + name };
 	}
 	// The transport names the 0-based Studio channel; every clip of that channel
 	// runs the same Out chain, so one address reaches all its strips.
@@ -428,7 +434,11 @@ function studioLoopEngineSend(context, command, plan) {
 		data.length = isFinite(plan.seconds) ? Math.max(0, Number(plan.seconds)) : 0;
 		data.delay = isFinite(plan.delay) ? Math.max(0, Number(plan.delay)) : 0;
 	}
-	if (session === 'listen') { data.target = 'listen'; }
+	if (session === 'listen') {
+		data.target = 'listen';
+		var strip = (typeof studioListenStripIndex === 'function') ? studioListenStripIndex(context.ch) : null;
+		if (strip !== null) { data.strip = strip; }
+	}
 	else { data.track = studioEngineTrackIndex(context.ch); }
 	$.ajax({
 		url: '/manager/studio/take',
@@ -459,7 +469,7 @@ function studioEngineInsertParam(ch, insertName, control, value) {
 	var kind = studioEffectKind(insertName);
 	control = studioEffectControlName(kind, control);
 	var name = kind + '.' + control;
-	var address = studioEngineParamAddress(track, name, studioEffectNatural(kind, control, value));
+	var address = studioEngineParamAddress(track, name, studioEffectNatural(kind, control, value), ch);
 	studioEngineParamPost(address.data, address.key);
 }
 
@@ -474,7 +484,7 @@ function studioEngineInsertParam(ch, insertName, control, value) {
 function studioEngineInsertBypass(ch, name, on) {
 	var kind = studioEffectKind(name);
 	var track = studioEngineTrackIndex(ch);
-	var address = studioEngineParamAddress(track, kind + '.bypass', on ? 1 : 0);
+	var address = studioEngineParamAddress(track, kind + '.bypass', on ? 1 : 0, ch);
 	studioEngineParamPost(address.data, address.key);
 }
 
@@ -483,7 +493,7 @@ function studioEngineInsertParamNatural(ch, insertName, control, value) {
 	var kind = studioEffectKind(insertName);
 	control = studioEffectControlName(kind, control);
 	var name = kind + '.' + control;
-	var address = studioEngineParamAddress(track, name, value);
+	var address = studioEngineParamAddress(track, name, value, ch);
 	studioEngineParamPost(address.data, address.key);
 }
 

@@ -134,17 +134,17 @@ like($fx, qr/if \(typeof studioEngineRecording !== 'undefined' && studioEngineRe
 	'a recording take is addressed as a take');
 like($fx, qr/if \(typeof studioListenActive !== 'undefined' && studioListenActive\) \{ return 'listen'; \}/,
 	'a live Listen is addressed as a listen');
-like($fx, qr/^function studioEngineParamAddress\(track, name, value\) \{/m,
+like($fx, qr/^function studioEngineParamAddress\(track, name, value, channel\) \{/m,
 	'one builder writes the address and the debounce key');
-like($fx, qr/\{ action: 'param', target: 'listen', name: name, value: value \}, key: 'listen:' \+ name \}/,
+like($fx, qr/var data = \{ action: 'param', target: 'listen', name: name, value: value \};[\s\S]{0,120}?if \(strip !== null\) \{ data\.strip = strip; \}/,
 	'a listen param carries the listen target and no track');
 like($fx, qr/^function studioEngineInsertBypass\(ch, name, on\) \{/m,
 	'a track footswitch is a live engine parameter');
-like($fx, qr/studioEngineParamAddress\(track, kind \+ '\.bypass', on \? 1 : 0\)/,
+like($fx, qr/studioEngineParamAddress\(track, kind \+ '\.bypass', on \? 1 : 0, ch\)/,
 	'it posts the insert bypass at the session address');
-like($fx, qr/studioEngineParamAddress\(track, name, studioEffectNatural\(kind, control, value\)\)/,
+like($fx, qr/studioEngineParamAddress\(track, name, studioEffectNatural\(kind, control, value\), ch\)/,
 	'a mapped insert param goes through the session address');
-like($fx, qr/studioEngineParamAddress\(track, name, value\)/,
+like($fx, qr/studioEngineParamAddress\(track, name, value, ch\)/,
 	'and so does a natural tempo value');
 like($fx, qr/typeof studioUsbListening !== 'undefined' && studioUsbListening/,
 	'a direct-USB monitor does not post into the engine socket');

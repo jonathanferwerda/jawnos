@@ -31,7 +31,7 @@ like($studio, qr/var track_changed = !!\(picked !== 'oboe'/,
 	'Oboe is the one path with no rack to follow');
 like($studio, qr/String\(studioListenTrack\) !== String\(rack_channel\)/,
 	'a different pressed track is a change');
-like($studio, qr/else if \(track_changed \|\| listen_channels\.length > 1/,
+like($studio, qr/else if \(track_changed \|\| tracks_changed \|\| listen_channels\.length > 1/,
 	'a track change re-arms the Listen even when the input did not move');
 like($studio, qr/studioListenStart\(false, listen_channels\[0\], rack_channel, true, wanted\)/,
 	'and the new Listen names the pressed track');

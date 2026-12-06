@@ -105,7 +105,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use jawn_audio::{
-    listen::{self, ListenPlan, ListenSink, ListenUnit},
+    listen::{self, ListenPlan, ListenStripPlan, ListenSink, ListenUnit},
     monitor_start, plan::PlanInsert, to_i16, BackendKind, Channel, ClickSpec, Consumer, Device,
     DiskWriter, InsertKind, Mixer, MonitorBus, MonitorSpec, NullDevice, ParamName, ParamQueue,
     PlayTrack, Playback, Producer, TransportClip, TransportControl, TransportLive, TransportPlan,
@@ -1142,6 +1142,64 @@ fn bind(path: &Path) -> Result<UnixListener, String> {
 }
 
 /// The last take, and the worker that produced it.
+/// One listen strip's inserts: the legacy array of names or objects, shared by
+/// the historical single-chain listen and by each per-track strip.
+fn listen_inserts(value: Option<&Value>) -> Result<Vec<PlanInsert>, String> {
+    match value {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Arr(names)) => {
+            let mut inserts = Vec::with_capacity(names.len());
+            for name in names {
+                match name {
+                    Value::Str(_) | Value::Obj(_) => match plan_insert(name, "") {
+                        Ok(insert) => inserts.push(insert),
+                        Err(error) => return Err(error),
+                    },
+                    _ => return Err("inserts must hold insert names".to_string()),
+                }
+            }
+            Ok(inserts)
+        }
+        _ => Err("inserts must be an array of insert names".to_string()),
+    }
+}
+
+/// One listen strip's trim.
+fn listen_gain(value: Option<&Value>, fallback: f32) -> Result<f32, String> {
+    match value {
+        None | Some(Value::Null) => Ok(fallback),
+        Some(Value::Num(value)) if value.is_finite() => Ok(Channel::clamp_gain(*value as f32)),
+        _ => Err("gain must be a finite number".to_string()),
+    }
+}
+
+/// One listen strip's pan.
+fn listen_pan(value: Option<&Value>, fallback: f32) -> Result<f32, String> {
+    match value {
+        None | Some(Value::Null) => Ok(fallback),
+        Some(Value::Num(value)) if value.is_finite() => Ok(Channel::clamp_pan(*value as f32)),
+        _ => Err("pan must be a finite number".to_string()),
+    }
+}
+
+/// The most strips one listen may carry. Studio has at most 32 tracks, and a
+/// list longer than that is a caller that never came from the page.
+const MAX_LISTEN_STRIPS: usize = 32;
+
+/// The optional 0-based strip a listen `param` or `loop` names. Absent is the
+/// historical broadcast to every strip.
+fn listen_strip(object: &Object) -> Result<Option<usize>, String> {
+    match get(object, "strip") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Num(value))
+            if value.is_finite() && *value >= 0.0 && value.fract() == 0.0 =>
+        {
+            Ok(Some(*value as usize))
+        }
+        _ => Err("\"strip\" must be a whole, non-negative strip number".to_string()),
+    }
+}
+
 struct Server {
     config: Config,
     /// The most recent take. It stays after the worker ends, so `status` can
@@ -2206,30 +2264,56 @@ impl Server {
             Some(session) if session.is_listening() => session,
             _ => return error_line("no listen is running"),
         };
-        let parameter = match chain_parameter(name, |insert| {
-            session
-                .snapshot()
-                .inserts
-                .split(',')
-                .any(|entry| entry == insert)
+        let strip = match listen_strip(object) {
+            Ok(strip) => strip,
+            Err(error) => return error_line(&error),
+        };
+        let snapshot = session.snapshot();
+        let count = snapshot.channels.len();
+        if let Some(index) = strip {
+            if index >= count {
+                return error_line(&format!(
+                    "no listen strip {index} (the listen has {count})"
+                ));
+            }
+        }
+        let parameter = match chain_parameter(name, |insert| match strip {
+            Some(index) => snapshot
+                .strip_inserts
+                .get(index)
+                .map(|list| list.split(',').any(|entry| entry == insert))
+                .unwrap_or(false),
+            None => snapshot
+                .strip_inserts
+                .iter()
+                .any(|list| list.split(',').any(|entry| entry == insert)),
         }) {
             Ok(parameter) => parameter,
             Err(error) => return error_line(&error),
         };
-        if !session.params.push(0, parameter, value) {
+        let queue_index = strip.map(|index| index + 1).unwrap_or(0);
+        if !session.params.push(queue_index, parameter, value) {
             return error_line("the parameter queue is full; try again next block");
         }
-        let mut status = session
-            .status
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match parameter {
-            ParamName::Gain => status.gain = Channel::clamp_gain(value),
-            ParamName::Pan => status.pan = Channel::clamp_pan(value),
-            _ => {}
+        // The top-level gain and pan describe the whole monitor; a per-strip
+        // move is that strip's own, so it does not rewrite the shared readout.
+        if strip.is_none() {
+            let mut status = session
+                .status
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match parameter {
+                ParamName::Gain => status.gain = Channel::clamp_gain(value),
+                ParamName::Pan => status.pan = Channel::clamp_pan(value),
+                _ => {}
+            }
         }
+        let strip_part = match strip {
+            Some(index) => format!(",\"strip\":{index}"),
+            None => String::new(),
+        };
         format!(
-            "{{\"ok\":true,\"target\":\"listen\",\"name\":\"{}\"}}",
+            "{{\"ok\":true,\"target\":\"listen\",\"name\":\"{}\"{strip_part}}}",
             jawn_audio::loopback::json_escape(name)
         )
     }
@@ -2340,19 +2424,43 @@ impl Server {
                 Some(session) if session.is_listening() => session,
                 _ => return error_line("no listen is running"),
             };
-            if !session
-                .snapshot()
-                .inserts
-                .split(',')
-                .any(|entry| entry == "loop")
-            {
+            let strip = match listen_strip(object) {
+                Ok(strip) => strip,
+                Err(error) => return error_line(&error),
+            };
+            let snapshot = session.snapshot();
+            let count = snapshot.channels.len();
+            if let Some(index) = strip {
+                if index >= count {
+                    return error_line(&format!(
+                        "no listen strip {index} (the listen has {count})"
+                    ));
+                }
+            }
+            let has_loop = match strip {
+                Some(index) => snapshot
+                    .strip_inserts
+                    .get(index)
+                    .map(|list| list.split(',').any(|entry| entry == "loop"))
+                    .unwrap_or(false),
+                None => snapshot
+                    .strip_inserts
+                    .iter()
+                    .any(|list| list.split(',').any(|entry| entry == "loop")),
+            };
+            if !has_loop {
                 return error_line("no loop insert on the listen strip");
             }
-            if !queue_loop(&session.params, 0, record, length, delay, command) {
+            let queue_index = strip.map(|index| index + 1).unwrap_or(0);
+            if !queue_loop(&session.params, queue_index, record, length, delay, command) {
                 return error_line("the parameter queue is full; try again next block");
             }
+            let strip_part = match strip {
+                Some(index) => format!(",\"strip\":{index}"),
+                None => String::new(),
+            };
             return format!(
-                "{{\"ok\":true,\"target\":\"listen\",\"action\":\"{}\"}}",
+                "{{\"ok\":true,\"target\":\"listen\",\"action\":\"{}\"{strip_part}}}",
                 jawn_audio::loopback::json_escape(action)
             );
         }
@@ -2596,7 +2704,7 @@ impl Server {
     /// reply means "running"; `status` reports the frames it has rendered and
     /// the gain, pan and inserts it was armed with. A `param` moves those
     /// values at the next block, through the same [`ParamQueue`] a take uses.
-    fn listen(&mut self, object: &Object) -> String {
+fn listen(&mut self, object: &Object) -> String {
         // A scoped stop: end the listen and nothing else. The transport keeps
         // playing (and any recording take keeps recording), because the listen
         // is only one live input on the transport's output.
@@ -2645,16 +2753,97 @@ impl Server {
         }
 
         // One input is the historical `channel`; several are a `channels`
-        // array. The array is what lets Studio monitor two inputs at once, and
-        // every one gets its own strip, so each input's inserts are still its
-        // own. Giving both is ambiguous and refused rather than guessed.
+        // array. `strips` is the per-track shape: one strip per monitored
+        // track, so two tracks may share an input with different pedals, and
+        // several inputs may each keep their own chain. Exactly one spelling.
         let has_channel = matches!(get(object, "channel"), Some(value) if !matches!(value, Value::Null));
         let has_channels =
             matches!(get(object, "channels"), Some(value) if !matches!(value, Value::Null));
-        if has_channel && has_channels {
-            return error_line("give \"channel\" or \"channels\", not both");
+        let has_strips =
+            matches!(get(object, "strips"), Some(value) if !matches!(value, Value::Null));
+        let spellings = has_channel as usize + has_channels as usize + has_strips as usize;
+        if spellings > 1 {
+            return error_line("give one of \"strips\", \"channels\" or \"channel\", not several");
         }
-        let channels = if has_channels {
+        if has_strips
+            && matches!(get(object, "inserts"), Some(value) if !matches!(value, Value::Null))
+        {
+            return error_line("give \"strips\" or \"inserts\", not both");
+        }
+        let strip_plans = if has_strips {
+            match get(object, "strips") {
+                Some(Value::Arr(values)) if !values.is_empty() => {
+                    if values.len() > MAX_LISTEN_STRIPS {
+                        return error_line(&format!(
+                            "\"strips\" carries more than {MAX_LISTEN_STRIPS} strips"
+                        ));
+                    }
+                    let mut strips = Vec::with_capacity(values.len());
+                    for (index, value) in values.iter().enumerate() {
+                        let number = index + 1;
+                        let object = match value {
+                            Value::Obj(object) => object,
+                            _ => return error_line(&format!("listen strip {number} must be an object")),
+                        };
+                        let channel = match get(object, "channel") {
+                            Some(Value::Num(value))
+                                if value.is_finite() && *value >= 0.0 && value.fract() == 0.0 =>
+                            {
+                                *value as usize
+                            }
+                            _ => {
+                                return error_line(&format!(
+                                    "listen strip {number} needs \"channel\": a whole, non-negative input number"
+                                ))
+                            }
+                        };
+                        if channel >= self.config.channels {
+                            return error_line(&format!(
+                                "listen strip {number} channel {channel} is outside the {}-channel device: restart the engine with a larger --channels",
+                                self.config.channels
+                            ));
+                        }
+                        let gain = match listen_gain(get(object, "gain"), 1.0) {
+                            Ok(value) => value,
+                            Err(error) => {
+                                return error_line(&format!("listen strip {number} {error}"))
+                            }
+                        };
+                        let pan = match listen_pan(get(object, "pan"), 0.0) {
+                            Ok(value) => value,
+                            Err(error) => {
+                                return error_line(&format!("listen strip {number} {error}"))
+                            }
+                        };
+                        let inserts = match listen_inserts(get(object, "inserts")) {
+                            Ok(value) => value,
+                            Err(error) => {
+                                return error_line(&format!("listen strip {number} {error}"))
+                            }
+                        };
+                        strips.push(ListenStripPlan {
+                            channel,
+                            gain,
+                            pan,
+                            inserts,
+                        });
+                    }
+                    strips
+                }
+                Some(Value::Arr(_)) => {
+                    return error_line("\"strips\" must name at least one strip")
+                }
+                _ => return error_line("\"strips\" must be an array of strip objects"),
+            }
+        } else {
+            Vec::new()
+        };
+        let channels = if has_strips {
+            strip_plans
+                .iter()
+                .map(|strip| strip.channel)
+                .collect::<Vec<usize>>()
+        } else if has_channels {
             match get(object, "channels") {
                 Some(Value::Arr(values)) if !values.is_empty() => {
                     let mut channels = Vec::with_capacity(values.len());
@@ -2691,18 +2880,20 @@ impl Server {
             };
             vec![channel]
         };
-        let mut seen_channels: Vec<usize> = Vec::with_capacity(channels.len());
-        for channel in &channels {
-            if *channel >= self.config.channels {
-                return error_line(&format!(
-                    "listen channel {channel} is outside the {}-channel device: restart the engine with a larger --channels",
-                    self.config.channels
-                ));
+        if !has_strips {
+            let mut seen_channels: Vec<usize> = Vec::with_capacity(channels.len());
+            for channel in &channels {
+                if *channel >= self.config.channels {
+                    return error_line(&format!(
+                        "listen channel {channel} is outside the {}-channel device: restart the engine with a larger --channels",
+                        self.config.channels
+                    ));
+                }
+                if seen_channels.contains(channel) {
+                    return error_line(&format!("listen channel {channel} is named twice"));
+                }
+                seen_channels.push(*channel);
             }
-            if seen_channels.contains(channel) {
-                return error_line(&format!("listen channel {channel} is named twice"));
-            }
-            seen_channels.push(*channel);
         }
         let channel = channels[0];
         let gain = match get(object, "gain") {
@@ -2741,9 +2932,11 @@ impl Server {
             Err(error) => return error_line(&error),
         };
         // The rack is one bus after the sum, so it has no place in a listen
-        // that sums several inputs; refusing is honest, applying it per input
-        // would run it once per channel.
-        if channels.len() > 1 && !master.is_empty() {
+        // that sums several strips; refusing is honest, applying it per strip
+        // would run it once per strip.
+        if (strip_plans.len() > 1 || (strip_plans.is_empty() && channels.len() > 1))
+            && !master.is_empty()
+        {
             return error_line("a master rack needs one input: monitor one channel to hear it");
         }
         // A monitor that folds the machine's system mix into its output can hear
@@ -2781,12 +2974,31 @@ impl Server {
         let plan = ListenPlan {
             channel,
             channels: channels.clone(),
-            gain,
-            pan,
-            inserts,
+            gain: strip_plans.first().map(|strip| strip.gain).unwrap_or(gain),
+            pan: strip_plans.first().map(|strip| strip.pan).unwrap_or(pan),
+            inserts: strip_plans
+                .first()
+                .map(|strip| strip.inserts.clone())
+                .unwrap_or(inserts),
+            strips: strip_plans,
             master,
         };
         let inserts_text = plan.insert_list();
+        let strip_inserts: Vec<String> = if plan.strips.is_empty() {
+            vec![inserts_text.clone(); plan.channels.len().max(1)]
+        } else {
+            plan.strips
+                .iter()
+                .map(|strip| {
+                    strip
+                        .inserts
+                        .iter()
+                        .map(|insert| insert.kind.name())
+                        .collect::<Vec<&str>>()
+                        .join(",")
+                })
+                .collect()
+        };
         // The reply keeps the old single-input shape exactly; a multi listen
         // names every input it is monitoring.
         let multi = channels.len() > 1;
@@ -2799,6 +3011,7 @@ impl Server {
             state: State::Listening,
             channel,
             channels,
+            strip_inserts,
             frames: 0,
             gain,
             pan,
@@ -8104,6 +8317,9 @@ struct ListenStatus {
     /// Every input this listen monitors, in the order it was armed. `channel`
     /// is the first, kept so an older page reads the field it always read.
     channels: Vec<usize>,
+    /// The insert chain each strip was armed with, in the same order. A page
+    /// can name one strip's knob without guessing which chain a name belongs to.
+    strip_inserts: Vec<String>,
     frames: u64,
     gain: f32,
     pan: f32,
@@ -8161,12 +8377,26 @@ impl ListenSession {
             .map(|channel| channel.to_string())
             .collect::<Vec<String>>()
             .join(",");
+        let strips = status
+            .channels
+            .iter()
+            .zip(status.strip_inserts.iter())
+            .enumerate()
+            .map(|(index, (channel, inserts))| {
+                format!(
+                    "{{\"strip\":{index},\"channel\":{channel},\"inserts\":\"{}\"}}",
+                    jawn_audio::loopback::json_escape(inserts)
+                )
+            })
+            .collect::<Vec<String>>()
+            .join(",");
         format!(
-            "{{\"ok\":{},\"state\":\"{}\",\"channel\":{},\"channels\":[{}],\"frames\":{},\"gain\":{},\"pan\":{},\"inserts\":\"{}\",\"error\":\"{}\"}}",
+            "{{\"ok\":{},\"state\":\"{}\",\"channel\":{},\"channels\":[{}],\"strips\":[{}],\"frames\":{},\"gain\":{},\"pan\":{},\"inserts\":\"{}\",\"error\":\"{}\"}}",
             ok,
             status.state.name(),
             status.channel,
             channels,
+            strips,
             status.frames,
             status.gain,
             status.pan,
@@ -13541,6 +13771,7 @@ break"}"#).is_err());
             gain: 1.0,
             pan: 0.0,
             inserts: Vec::new(),
+            strips: Vec::new(),
             master: Vec::new(),
         };
         let mut unit = ListenUnit::new(&plan, None);
@@ -13548,6 +13779,7 @@ break"}"#).is_err());
             state: State::Listening,
             channel: 0,
             channels: vec![0],
+            strip_inserts: vec![String::new()],
             frames: 0,
             gain: 1.0,
             pan: 0.0,
@@ -13727,7 +13959,7 @@ break"}"#).is_err());
         for (request, error) in [
             (r#"{"cmd":"listen","channels":[]}"#, "at least one input"),
             (r#"{"cmd":"listen","channels":[0,0]}"#, "named twice"),
-            (r#"{"cmd":"listen","channel":0,"channels":[0,1]}"#, "not both"),
+            (r#"{"cmd":"listen","channel":0,"channels":[0,1]}"#, "not several"),
             (r#"{"cmd":"listen","channels":[0,2]}"#, "outside"),
         ] {
             let refused = reply(server.handle(request));
@@ -13744,6 +13976,57 @@ break"}"#).is_err());
 
         let stopped = reply(server.handle(r#"{"cmd":"stop"}"#));
         assert!(stopped.contains("\"channels\":[0,1]"), "{stopped}");
+    }
+
+    #[test]
+    fn a_strips_listen_gives_each_monitored_track_its_own_chain() {
+        let mut server = socket_server();
+        server.config.channels = 2;
+
+        // Two tracks on the same input is the point: the capture is shared,
+        // the chains are not.
+        let started = reply(server.handle(
+            r#"{"cmd":"listen","strips":[{"channel":0,"inserts":["tone"]},{"channel":0,"inserts":["delay"]},{"channel":1,"inserts":[]}]}"#,
+        ));
+        assert!(started.contains("\"ok\":true"), "{started}");
+        assert!(started.contains("\"channels\":[0,0,1]"), "{started}");
+
+        let status = reply(server.handle(r#"{"cmd":"status"}"#));
+        assert!(status.contains("\"strips\":["), "{status}");
+        assert!(status.contains("\"strip\":0,\"channel\":0,\"inserts\":\"tone\""), "{status}");
+        assert!(status.contains("\"strip\":1,\"channel\":0,\"inserts\":\"delay\""), "{status}");
+
+        // A per-strip knob names one strip, and a strip outside the list is a
+        // refusal rather than a broadcast.
+        let param = reply(server.handle(
+            r#"{"cmd":"param","target":"listen","strip":1,"name":"delay.feedback","value":40}"#,
+        ));
+        assert!(param.contains("\"ok\":true"), "{param}");
+        assert!(param.contains("\"strip\":1"), "{param}");
+        let missing = reply(server.handle(
+            r#"{"cmd":"param","target":"listen","strip":3,"name":"delay.feedback","value":40}"#,
+        ));
+        assert!(missing.contains("no listen strip 3"), "{missing}");
+
+        let _ = server.handle(r#"{"cmd":"stop"}"#);
+    }
+
+    #[test]
+    fn a_strips_listen_refuses_the_old_spellings_and_a_bad_strip() {
+        let mut server = socket_server();
+        server.config.channels = 2;
+        for (request, error) in [
+            (r#"{"cmd":"listen","strips":[]}"#, "at least one strip"),
+            (r#"{"cmd":"listen","strips":[{"channel":2}]}"#, "outside"),
+            (r#"{"cmd":"listen","strips":[{"inserts":[]}]}"#, "needs \\\"channel\\\""),
+            (r#"{"cmd":"listen","channel":0,"strips":[{"channel":0}]}"#, "not several"),
+            (r#"{"cmd":"listen","inserts":[],"strips":[{"channel":0}]}"#, "not both"),
+            (r#"{"cmd":"listen","strips":[{"channel":0},{"channel":1}],"master":["master_limiter"]}"#, "master rack"),
+        ] {
+            let refused = reply(server.handle(request));
+            assert!(refused.contains("\"ok\":false"), "{request}: {refused}");
+            assert!(refused.contains(error), "{request}: {refused}");
+        }
     }
 
     #[test]

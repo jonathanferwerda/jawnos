@@ -868,7 +868,8 @@ function studioApplyMonitor(from_user, force_tap_device, pressed_ch) {
 	// last; without this, opening a board on the second track kept the first
 	// track's pedals until a saved board re-armed the Listen.
 	var rack_channel = first_device;
-	if (pressed_ch !== undefined && pressed_ch !== null && String(pressed_ch) !== '') {
+	if (pressed_ch !== undefined && pressed_ch !== null && String(pressed_ch) !== ''
+		&& actives.indexOf(String(pressed_ch)) >= 0) {
 		var pressed_input = (typeof studioChannelInput === 'function') ? studioChannelInput(String(pressed_ch)) : null;
 		var pressed_listen = (pressed_input && typeof studioInputIsDevice === 'function'
 			&& studioInputIsDevice(pressed_input) && typeof studioInputListenChannel === 'function')
@@ -895,6 +896,13 @@ function studioApplyMonitor(from_user, force_tap_device, pressed_ch) {
 	var track_changed = !!(picked !== 'oboe' && rack_channel !== null
 		&& (typeof studioListenTrack === 'undefined' || studioListenTrack === null
 			|| String(studioListenTrack) !== String(rack_channel)));
+	// Adding or removing a Monitor changes the strip set even when every track
+	// shares one input, so the engine has to rebuild the sum.
+	var listen_tracks_now = (typeof studioMonitorListenTracks === 'function')
+		? studioMonitorListenTracks() : [];
+	var tracks_changed = !!(picked !== 'oboe'
+		&& typeof studioListenTracksSig !== 'undefined'
+		&& String(studioListenTracksSig) !== studioMonitorListenSig(listen_tracks_now));
 	// An unarmed app track has no graph yet. Monitor builds one for the track it
 	// hears and removes it when it lets go; an armed track's input belongs to
 	// the arm button. Only an app is ever attached here: a device is the engine's
@@ -976,7 +984,7 @@ function studioApplyMonitor(from_user, force_tap_device, pressed_ch) {
 			if (typeof studioInputReleaseForMonitor === 'function') { studioInputReleaseForMonitor(); }
 			var wanted = (listen_channels.length > 1) ? listen_channels : listen_channels[0];
 			if (!studioListenActive) { studioListenStart(false, listen_channels[0], rack_channel, true, wanted); }
-			else if (track_changed || listen_channels.length > 1
+			else if (track_changed || tracks_changed || listen_channels.length > 1
 				|| (typeof studioListenChannel !== 'undefined' && studioListenChannel !== null
 					&& Number(studioListenChannel) !== listen_channels[0])) {
 				// A different input set is the monitor now: the engine allows one
