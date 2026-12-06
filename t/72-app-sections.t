@@ -49,4 +49,17 @@ like($js, qr/appSectionGrabber\(app, 'measures', parent/, 'the measures control 
 like($js, qr/holder\.attr\('loading', 'yes'\)/, 'a second press does not ask twice while one is in flight');
 like($js, qr/appointment\.find\('\.app_details'\)\.show\(\);/, 'the details form is shown once it has arrived');
 
+# --- the details form's bill/invoice pickers read only what they show --------
+# They used to load every column of every purchase/invoice for the app and
+# filter the status in Perl; the filter belongs in SQL and the select only to
+# the uuid (purchases) or the uuid and invoice data (invoices) the picker uses.
+my $expense = read_file("$root/templates/apps/transaction/expense.html.ep");
+my $income  = read_file("$root/templates/apps/transaction/income.html.ep");
+like($expense, qr/select uuid, data from appointments where type=\? and app = \? and status = \?/,
+	'the bill picker reads only the delivered purchases\' uuid and data');
+unlike($expense, qr/select \* from appointments/, 'and does not load every column of every purchase');
+like($income, qr/select uuid, data from appointments where type=\? and app = \? and \(status is null or status != \?\)/,
+	'the invoice picker filters open invoices in SQL and reads only the fields it shows');
+unlike($income, qr/select \* from appointments/, 'and does not load every column of every invoice');
+
 done_testing();

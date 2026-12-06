@@ -910,6 +910,132 @@ sub device_labels {
 # a measure reads with its own calc - steps summed, weight averaged - the same
 # setting the inventory and the budget use. The week is the house's week: it
 # begins on Sunday, as the budget's does.
+#
+# The row work behind these readings is the expensive half: it fetches every
+# row that can touch a period and parses each row's measures JSON. None of that
+# changes a second later - only the pace does, and a running start row reads to
+# now. So the row work is memoized by a data version (the app's row count and
+# newest server_time, plus every period boundary) and a cached aggregate is
+# re-paced on every call; a running session is kept aside and read to now each
+# time. A second open of the same app re-paces the stored sums and reads no
+# appointment rows.
+our %APPOINTMENT_STATS_CACHE;
+our $APPOINTMENT_STATS_CACHE_MAX = 200;
+
+# The version is cheap: count(*) rides (app,timestamp) and max(server_time)
+# rides (app,server_time,status), both as index entries, so it costs no row
+# reads even on a huge app. A write to any of the app's rows bumps server_time,
+# which is the same marker the centre view already trusts for "nothing new".
+# The period boundaries are part of the key too: the same closed rows are
+# bucketed into today/week/month/year, and those begins and ends move at
+# midnight, on Sunday and on the 1st without any row changing. Keyed only on
+# the widest window's start, a cached read after midnight served yesterday's
+# "Today" and last week's "This week".
+sub _appointment_stats_version {
+	my ($app, $window, $order) = @_;
+	my $rows = &subs::db_raw('select count(*) as n, coalesce(max(server_time), \'\') as m from appointments where app = ?', $app);
+	my $row = (ref $rows eq 'ARRAY' && $rows->[0]) ? $rows->[0] : {};
+	my @bounds;
+	foreach my $key ( @{$order} ) {
+		push @bounds, ($window->{$key}->{'begin'} // ''), ($window->{$key}->{'end'} // '');
+	}
+	return join('|', @bounds, ($row->{'n'} // 0), ($row->{'m'} // ''));
+}
+
+sub _appointment_stats_cache_trim {
+	return if scalar keys %APPOINTMENT_STATS_CACHE <= $APPOINTMENT_STATS_CACHE_MAX;
+	while (scalar keys %APPOINTMENT_STATS_CACHE > $APPOINTMENT_STATS_CACHE_MAX) {
+		my $victim = (sort keys %APPOINTMENT_STATS_CACHE)[0];
+		delete $APPOINTMENT_STATS_CACHE{$victim};
+	}
+	return;
+}
+
+# Read every row that can contribute to a period and fold the closed ones into
+# per-period sums. A running session (start/record) is kept as its own row list
+# with its measure entries already parsed, because only its duration depends on
+# the clock; the caller adds it back to now on every call.
+sub _appointment_stats_accumulate {
+	my ($app, $window, $order, $since) = @_;
+	my %closed;
+	foreach my $key ( @{$order} ) {
+		$closed{$key} = { duration => 0, count => 0, money => 0, measures => {} };
+	}
+	my @open;
+	my $rows = &subs::db_query(
+		# A session that began before the earliest window but ran into it is fetched
+		# too: its time is spent where it happened, so New Year's Eve contributes
+		# its after-midnight part to this year.
+		"select timestamp, stop_timestamp, type, duration, total, measures from appointments"
+		. " where app = ? and (cast(timestamp as integer) >= ?"
+		. " or (type in ('start','record') and (stop_timestamp is null or stop_timestamp = ''))"
+		. " or (cast(timestamp as integer) + abs(cast(coalesce(duration,0) as real))) > ?"
+		. " or (cast(coalesce(nullif(stop_timestamp,''),'0') as integer) > ?))"
+		. " order by cast(timestamp as integer)",
+		$app, $since, $since, $since)->hashes || [];
+
+	foreach my $row ( @{$rows} ) {
+		my $start = ($row->{'timestamp'} || 0) + 0;
+		my $type = $row->{'type'} || '';
+		my $total_abs = abs($row->{'total'} || 0);
+		# Parse the row's measures once, here, so a cached read never touches the
+		# JSON again. An empty or non-array value has nothing to offer, and asking
+		# the decoder to fail on it (as an undef would) is far slower than a peek.
+		my @entries;
+		my $raw = $row->{'measures'};
+		if (defined $raw && $raw =~ /^\s*\[/) {
+			my $list = eval { return decode_json($raw) };
+			if (ref $list eq 'ARRAY') {
+				foreach my $entry ( @{$list} ) {
+					next unless ref $entry eq 'HASH';
+					my $when = (defined $entry->{'ts'} && $entry->{'ts'} =~ /^-?[0-9]+$/) ? $entry->{'ts'} + 0 : $start;
+					foreach my $name ( keys %{$entry} ) {
+						next if $MEASURE_META_FIELD{$name};
+						my $value = $entry->{$name};
+						next unless defined $value && !ref $value && $value =~ /^-?[0-9]+(?:\.[0-9]+)?$/;
+						push @entries, { when => $when, name => $name, value => $value + 0 };
+					}
+				}
+			}
+		}
+		# A start or record still in the stream has not stopped: it reads to now,
+		# whatever duration the row carries. Keep it whole for the caller.
+		if ($type eq 'start' || $type eq 'record') {
+			push @open, { start => $start, total_abs => $total_abs, entries => \@entries };
+			next;
+		}
+		my $stop;
+		if (defined $row->{'stop_timestamp'} && $row->{'stop_timestamp'} =~ /^-?[0-9]+$/ && $row->{'stop_timestamp'} + 0 > $start) {
+			$stop = $row->{'stop_timestamp'} + 0;
+		}
+		else {
+			$stop = $start + abs($row->{'duration'} || 0);
+		}
+		foreach my $key ( @{$order} ) {
+			my $begin = $window->{$key}->{'begin'};
+			my $end = $window->{$key}->{'end'};
+			if ($start >= $begin && $start < $end) {
+				$closed{$key}->{'count'}++;
+				$closed{$key}->{'money'} += $total_abs;
+			}
+			my $lo = $start > $begin ? $start : $begin;
+			my $hi = $stop < $end ? $stop : $end;
+			$closed{$key}->{'duration'} += ($hi > $lo ? $hi - $lo : 0);
+		}
+		foreach my $entry ( @entries ) {
+			foreach my $key ( @{$order} ) {
+				next unless $entry->{'when'} >= $window->{$key}->{'begin'} && $entry->{'when'} < $window->{$key}->{'end'};
+				my $m = $closed{$key}->{'measures'}->{$entry->{'name'}} ||= { sum => 0, count => 0 };
+				$m->{'sum'} += $entry->{'value'};
+				$m->{'count'}++;
+				$m->{'min'} = $entry->{'value'} if !defined $m->{'min'} || $entry->{'value'} < $m->{'min'};
+				$m->{'max'} = $entry->{'value'} if !defined $m->{'max'} || $entry->{'value'} > $m->{'max'};
+			}
+		}
+	}
+	return (\%closed, \@open);
+}
+
 sub appointment_statistics_for {
 	my ($app, $now) = @_;
 	$now = &subs::rightNow() unless defined $now;
@@ -954,69 +1080,64 @@ sub appointment_statistics_for {
 		$measure_unit{$name} = (ref $entry eq 'HASH' && defined $entry->{'unit'}) ? $entry->{'unit'} : '';
 	}
 
-	my $rows = &subs::db_query(
-		# A session that began before the earliest window but ran into it is fetched
-		# too: its time is spent where it happened, so New Year's Eve contributes
-		# its after-midnight part to this year.
-		"select timestamp, stop_timestamp, type, duration, total, measures from appointments"
-		. " where app = ? and (cast(timestamp as integer) >= ?"
-		. " or (type in ('start','record') and (stop_timestamp is null or stop_timestamp = ''))"
-		. " or (cast(timestamp as integer) + abs(cast(coalesce(duration,0) as real))) > ?"
-		. " or (cast(coalesce(nullif(stop_timestamp,''),'0') as integer) > ?))"
-		. " order by cast(timestamp as integer)",
-		$app, $since, $since, $since)->hashes || [];
+	# The row work is the expensive half and is time-independent once running
+	# sessions are set aside, so it is memoized by the app's data version. A
+	# cached hit re-paces the stored sums; only the few running sessions are
+	# re-read each call.
+	my $version = &_appointment_stats_version($app, \%window, \@order);
+	my ($closed, $open);
+	my $cached = $APPOINTMENT_STATS_CACHE{$app};
+	if ($cached && $cached->{'version'} eq $version) {
+		$closed = $cached->{'closed'};
+		$open   = $cached->{'open'};
+	}
+	else {
+		($closed, $open) = &_appointment_stats_accumulate($app, \%window, \@order, $since);
+		$APPOINTMENT_STATS_CACHE{$app} = { version => $version, closed => $closed, open => $open };
+		&_appointment_stats_cache_trim();
+	}
 
-	foreach my $row ( @{$rows} ) {
-		my $start = ($row->{'timestamp'} || 0) + 0;
-		my $type = $row->{'type'} || '';
-		my $stop;
-		if ($type eq 'start' || $type eq 'record') {
-			# A start or record still in the stream has not stopped: it has been
-			# running until now, whatever duration the row carries (a scheduled
-			# stop, or a value written when it began). The budget reads the same
-			# row the same way, so the two headers agree while a session runs.
-			$stop = $now;
+	# Seed each period from the closed rows. The measure hash is copied because
+	# the cached one is shared across calls.
+	foreach my $key ( @order ) {
+		my $c = $closed->{$key};
+		$period{$key}->{'duration'} = $c->{'duration'};
+		$period{$key}->{'count'}    = $c->{'count'};
+		$period{$key}->{'money'}    = $c->{'money'};
+		foreach my $name ( keys %{ $c->{'measures'} } ) {
+			$period{$key}->{'measures'}->{$name} = { %{ $c->{'measures'}->{$name} } };
 		}
-		elsif (defined $row->{'stop_timestamp'} && $row->{'stop_timestamp'} =~ /^-?[0-9]+$/ && $row->{'stop_timestamp'} + 0 > $start) {
-			$stop = $row->{'stop_timestamp'} + 0;
-		}
-		else {
-			$stop = $start + abs($row->{'duration'} || 0);
-		}
+	}
 
+	# A start or record still in the stream reads to now, so its share is added
+	# here on every call rather than frozen into the cache.
+	foreach my $row ( @{$open} ) {
+		my $start = $row->{'start'};
+		my $stop = $now;
 		foreach my $key ( @order ) {
 			my $begin = $window{$key}->{'begin'};
 			my $end = $window{$key}->{'end'};
 			if ($start >= $begin && $start < $end) {
 				$period{$key}->{'count'}++;
-				$period{$key}->{'money'} += abs($row->{'total'} || 0);
+				$period{$key}->{'money'} += $row->{'total_abs'};
 			}
 			my $lo = $start > $begin ? $start : $begin;
 			my $hi = $stop < $end ? $stop : $end;
 			$period{$key}->{'duration'} += ($hi > $lo ? $hi - $lo : 0);
 		}
-
-		my $list = eval { return decode_json($row->{'measures'} || '') };
-		next unless ref $list eq 'ARRAY';
-		foreach my $entry ( @{$list} ) {
-			next unless ref $entry eq 'HASH';
-			my $when = (defined $entry->{'ts'} && $entry->{'ts'} =~ /^-?[0-9]+$/) ? $entry->{'ts'} + 0 : $start;
-			foreach my $name ( keys %{$entry} ) {
-				next if $MEASURE_META_FIELD{$name};
-				my $value = $entry->{$name};
-				next unless defined $value && !ref $value && $value =~ /^-?[0-9]+(?:\.[0-9]+)?$/;
-				foreach my $key ( @order ) {
-					next unless $when >= $window{$key}->{'begin'} && $when < $window{$key}->{'end'};
-					my $m = $period{$key}->{'measures'}->{$name} ||= { sum => 0, count => 0 };
-					$m->{'sum'} += $value + 0;
-					$m->{'count'}++;
-					$m->{'min'} = $value + 0 if !defined $m->{'min'} || $value + 0 < $m->{'min'};
-					$m->{'max'} = $value + 0 if !defined $m->{'max'} || $value + 0 > $m->{'max'};
-				}
+		foreach my $entry ( @{ $row->{'entries'} } ) {
+			foreach my $key ( @order ) {
+				next unless $entry->{'when'} >= $window{$key}->{'begin'} && $entry->{'when'} < $window{$key}->{'end'};
+				my $m = $period{$key}->{'measures'}->{$entry->{'name'}} ||= { sum => 0, count => 0 };
+				$m->{'sum'} += $entry->{'value'};
+				$m->{'count'}++;
+				$m->{'min'} = $entry->{'value'} if !defined $m->{'min'} || $entry->{'value'} < $m->{'min'};
+				$m->{'max'} = $entry->{'value'} if !defined $m->{'max'} || $entry->{'value'} > $m->{'max'};
 			}
 		}
 	}
 
+	my %calc_for;
 	foreach my $key ( @order ) {
 		# The reading is a period still running, so its pace is the same rate
 		# carried to the period's end: three glasses by noon is six by midnight.
@@ -1037,7 +1158,7 @@ sub appointment_statistics_for {
 		} : undef;
 		foreach my $name ( keys %{$period{$key}->{'measures'}} ) {
 			my $m = $period{$key}->{'measures'}->{$name};
-			my $calc = &subs::measure_calc_for($app, $name, $settings->{'s_calc'}) || 'sum';
+			my $calc = $calc_for{$name} ||= (&subs::measure_calc_for($app, $name, $settings->{'s_calc'}) || 'sum');
 			$m->{'calc'} = $calc;
 			$m->{'value'} = $calc eq 'average' ? ($m->{'count'} ? $m->{'sum'} / $m->{'count'} : 0)
 				: $calc eq 'high' ? ($m->{'max'} || 0)

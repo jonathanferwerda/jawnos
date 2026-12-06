@@ -33,7 +33,7 @@ my ($fh, $dbfile) = tempfile('jawnos-stats-XXXXXX', TMPDIR => 1, UNLINK => 1);
 close $fh;
 my $sql = Mojo::SQLite->new('sqlite:' . $dbfile);
 my $db  = $sql->db;
-$db->query('create table appointments (app text, timestamp text, stop_timestamp text, type text, duration text, total text, measures text)');
+$db->query('create table appointments (app text, timestamp text, stop_timestamp text, type text, duration text, total text, measures text, server_time text, uuid text)');
 $db->query('create table warehouse (item text, unit text, quantity text, kind text, type text, account text, timestamp text)');
 $db->query('create table settings (setting text, value text, timestamp text, id integer primary key autoincrement, '
 	. 'app text, server_time text, device text, browser_tab_id text, uuid text, ost text, subsetting text)');
@@ -487,5 +487,46 @@ like($wrapper, qr/content: attr\(data-loading-text\)/,
 my $messages = read_file("$root/public/js/manager/websocket/01_message_handler.js");
 like($messages, qr/jawnosTimePreviewPaintApp\(app\)/,
 	'a pushed header asks the readings again, so start moves them to now');
+
+# ------------------------------------------------- the readings are memoized
+# The row work behind the readings is cached by data version, so a second open
+# re-paces stored sums instead of re-reading (and re-parsing) every row. A
+# running session must still follow the clock, and a new row must invalidate.
+my $cache_now = ts(2026, 11, 7, 12, 0, 0);
+for my $i (0 .. 3) {
+	$db->query('insert into appointments (app, timestamp, stop_timestamp, type, duration, total, measures, server_time, uuid) values (?,?,?,?,?,?,?,?,?)',
+		'cache_app', ts(2026, 11, 7, 9 + $i), ts(2026, 11, 7, 9 + $i) + 600000, 'stop', -600000, 5,
+		measure_json(ts(2026, 11, 7, 9 + $i), 100, 170), $cache_now, 'cache-' . $i);
+}
+$db->query('insert into appointments (app, timestamp, stop_timestamp, type, duration, total, measures, server_time, uuid) values (?,?,?,?,?,?,?,?,?)',
+	'cache_app', ts(2026, 11, 7, 11, 30), undef, 'start', -60000, 0, undef, $cache_now, 'cache-open');
+my $cache_first = &subs::appointment_statistics_for('cache_app', $cache_now);
+my $cache_second = &subs::appointment_statistics_for('cache_app', $cache_now);
+is_deeply($cache_second, $cache_first, 'a second read of unchanged rows returns the same readings');
+my ($first_today) = grep { $_->{'key'} eq 'today' } @{ $cache_first->{'periods'} };
+my $cache_later = &subs::appointment_statistics_for('cache_app', $cache_now + 3600000);
+my ($later_today) = grep { $_->{'key'} eq 'today' } @{ $cache_later->{'periods'} };
+is($later_today->{'duration'} - $first_today->{'duration'}, 3600000,
+	'a running session still follows the clock on a cached read');
+$db->query('insert into appointments (app, timestamp, stop_timestamp, type, duration, total, measures, server_time, uuid) values (?,?,?,?,?,?,?,?,?)',
+	'cache_app', ts(2026, 11, 7, 12), ts(2026, 11, 7, 12) + 600000, 'stop', -600000, 5, undef, $cache_now + 1, 'cache-new');
+my $cache_third = &subs::appointment_statistics_for('cache_app', $cache_now);
+my ($third_today) = grep { $_->{'key'} eq 'today' } @{ $cache_third->{'periods'} };
+is($third_today->{'count'}, $first_today->{'count'} + 1, 'a new row invalidates the cached aggregate');
+
+# A boundary moves the buckets without changing a row. The same closed row is
+# "today" at 23:59 Saturday and yesterday at 00:01 Sunday; a version keyed only
+# on the widest window's start would have reused Saturday's Today/This week.
+$db->query('insert into appointments (app, timestamp, stop_timestamp, type, duration, total, measures, server_time, uuid) values (?,?,?,?,?,?,?,?,?)',
+	'midnight_app', ts(2026, 11, 7, 22), ts(2026, 11, 7, 22, 10), 'stop', -600000, 5, undef, $cache_now, 'midnight-1');
+my $sat_late = &subs::appointment_statistics_for('midnight_app', ts(2026, 11, 7, 23, 59));
+my %sat = map { $_->{'key'} => $_ } @{ $sat_late->{'periods'} };
+is($sat{'today'}->{'count'}, 1, 'the row counts as today before midnight');
+is($sat{'week'}->{'count'}, 1, 'and as this week on Saturday night');
+my $sun_early = &subs::appointment_statistics_for('midnight_app', ts(2026, 11, 8, 0, 1));
+my %sun = map { $_->{'key'} => $_ } @{ $sun_early->{'periods'} };
+is($sun{'today'}->{'count'}, 0, 'after midnight the cached aggregate is re-bucketed, not reused');
+is($sun{'week'}->{'count'}, 0, 'and the Sunday week boundary is re-read too');
+is($sun{'month'}->{'count'}, 1, 'while the month still holds the row');
 
 done_testing();

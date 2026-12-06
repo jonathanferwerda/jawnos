@@ -1,7 +1,6 @@
 <%
 	use Mojo::JSON qw/decode_json encode_json/;
-	my $invoices = &subs::db_query('select * from appointments where type=? and app = ? order by timestamp', 'invoice', $a)->hashes;
-	@{$invoices} = grep { $_->{'status'} ne 'completed' } @{$invoices};
+	my $invoices = &subs::db_query('select uuid, data from appointments where type=? and app = ? and (status is null or status != ?) order by timestamp', 'invoice', $a, 'completed')->hashes;
 	my $informations = $invoices;
 	my $units = &Manager::measures_all();
 	no warnings 'uninitialized';
