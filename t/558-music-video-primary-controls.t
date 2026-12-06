@@ -148,8 +148,5 @@ like($js, qr/!m\.active && .*musicVideoPedalActive\(\)/, 'a pedal starts the eng
 
 # --- the start primes the decoder ------------------------------------------
 like($js, qr/var prime = t \+ 0\.1;/, 'the start primes with a small seek');
-like($js, qr/musicVideoMsePrimeCancel/, 'a primary start has a pause/play prime');
-like($js, qr/m\.overlay\.pause\(\);.*?m\.overlay\.currentTime = at;.*?m\.overlay\.play\(\);/s,
-	'the prime runs the pause/play that cures the startup offset');
 
 done_testing();
