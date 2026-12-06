@@ -1,7 +1,8 @@
-# tests-for: lib/JawnOS/Manager/Part01.pm public/js/manager/search.js public/js/universal/03_unlock_requests_media_locks.js templates/apps/search.html.ep perl/help/topics_features.pl
+# tests-for: lib/JawnOS/Manager/Part01.pm lib/JawnOS/Controller/manager_misc7.pm public/js/manager/search.js public/js/universal/03_unlock_requests_media_locks.js templates/apps/search.html.ep perl/help/topics_features.pl
 # covers: a search does not name rows filed under a hidden or private app; it
 #         counts the private ones and offers the same fingerprint Unlock the
-#         media apps use, then redraws when the grant opens or closes.
+#         media apps use, in the records section and as the window's own
+#         Unlock button, then redraws when the grant opens or closes.
 
 use strict;
 use warnings;
@@ -14,6 +15,7 @@ use RepoSource;
 
 my $root = repo_root();
 my $part = read_file("$root/lib/JawnOS/Manager/Part01.pm");
+my $open = read_file("$root/lib/JawnOS/Controller/manager_misc7.pm");
 my $js   = read_file("$root/public/js/manager/search.js");
 my $uni  = read_file("$root/public/js/universal/03_unlock_requests_media_locks.js");
 my $tpl  = read_file("$root/templates/apps/search.html.ep");
@@ -33,6 +35,29 @@ like($part, qr/app_private_now/, 'the count is private only, not every hidden ro
 like($part, qr/private_locked => \$private_locked/, 'the counts ride with the result');
 like($part, qr/sub search_measure_matches\(\$q, \$device = undef\)/, 'measures are filtered by screen too');
 
+# --- the window's own Unlock button ------------------------------------------
+# Gallery, Music and Folders each carry a padlock in their own chrome. Search
+# now does the same beside the gear, asking for the same device-wide private
+# grant; private apps stay out of the results and recommendations until it is
+# live, and the button then reads Lock.
+like($open, qr/private_revealed\(\$device\)/, 'the window is drawn with the private grant state');
+like($open, qr/private_reachable_now\(\)/, 'and whether a print can help here');
+like($open, qr/private_unlocked => \$private_unlocked/, 'the state rides to the template');
+like($open, qr/private_reachable => \$private_reachable/, 'with the reachable flag');
+like($tpl, qr/id="search_app_lock"/, 'the tab row carries the window Unlock button');
+like($tpl, qr/data-private-unlocked=/, 'the window opens with the grant state');
+like($tpl, qr/data-private-reachable=/, 'and whether a print can help');
+like($tpl, qr/include 'padlock', mode => 'private'/, 'the private padlock frame is included');
+like($tpl, qr/id="search_app_padlock"/, 'in an overlay over the window');
+like($tpl, qr/id="search_app_padlock_close"/, 'with a close control');
+like($tpl, qr/\.search_app_lock \{/, 'the lock button style is there');
+like($tpl, qr/#search_app_padlock \{/, 'and the padlock overlay style');
+like($js, qr/function privatePaint\(unlocked\)/, 'the client paints Lock or Unlock');
+like($js, qr/#search_app_lock/, 'the window button has its handler');
+like($js, qr/jawnosMediaLockApp\('private'/, 'Lock drops the private grant');
+like($js, qr/jawnosSearchWindowRefresh = function \(opened\)/, 'the refresh knows whether the grant opened or closed');
+like($uni, qr/jawnosSearchWindowRefresh\(opened\)/, 'the universal grant message carries opened');
+
 # --- the window offers the media lock ---------------------------------------
 like($js, qr/search_app_unlock/, 'the records section offers Unlock');
 like($js, qr/padlockAskPhone\('private'/, 'which asks for the private fingerprint');
@@ -41,7 +66,7 @@ like($js, qr/records\.private_locked/, 'it reads the locked count');
 like($js, qr/data\.private_locked/, 'the recommendation list reads the locked count too');
 like($js, qr/search_app_suggest_unlock/, 'and offers Unlock there as well');
 like($js, qr/data\.private_reachable/, 'checking whether a print can help');
-like($js, qr/if \(listOpen && q\.length\) \{ recommend\(q\); \}/, 'an unlock refresh re-runs the recommendations');
+like($js, qr/if \(q\.length && \(listOpen \|\| opened === 1\)\) \{ recommend\(q\); \}/, 'an unlock refresh re-runs (and re-opens) the recommendations');
 like($js, qr/Private records are only shown in a private place/, 'and explains when a print cannot help');
 like($uni, qr/jawnosSearchWindowRefresh/, 'the padlock refresh redraws Search');
 like($uni, qr/jawnosSearchRefresh\(\)/, 'and the dock index');
@@ -50,6 +75,8 @@ like($tpl, qr/\.search_app_private_note/, 'and the private-place note style');
 
 # --- the help topic says it ------------------------------------------------
 like($help, qr/records section offers Unlock/, 'the help topic names the Unlock');
+like($help, qr/The Unlock button beside the gear/, 'and the window\'s own Unlock button');
+like($help, qr/once the grant is live the button reads Lock/, 'and the Lock state');
 like($help, qr/fingerprint reveals it/, 'and the fingerprint reveal');
 
 done_testing();

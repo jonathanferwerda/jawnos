@@ -10,6 +10,11 @@
 #search_app .search_app_tab.selected { background:var(--ink, #333); color:var(--panel); border-color:var(--ink, #333); }
 #search_app .search_app_gear { margin-left:auto; font-size:17px; line-height:1; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
 #search_app.settings_open .search_app_gear { background:var(--ink, #333); color:var(--panel); border-color:var(--ink, #333); }
+/* The Search window's own private padlock, next to the engine gear. It asks
+   for the same device-wide grant the media apps use, so an unlocked Search
+   names the private apps until the grant closes. */
+#search_app .search_app_lock { font-size:13px; line-height:1; padding:8px 12px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
+#search_app .search_app_lock.active { background:#b0342e; border-color:#b0342e; color:#fff; }
 #search_app_bar { display:flex; gap:6px; padding:10px; flex:0 0 auto; }
 #search_app_input { flex:1 1 auto; min-width:0; box-sizing:border-box; padding:9px 11px; font-size:15px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:inherit; outline:none; }
 #search_app_input:focus { border-color:var(--ink-muted, #888); }
@@ -110,14 +115,22 @@
 #search_app .search_app_unlock { display:inline-block; margin:10px 0 4px; padding:8px 12px; font-size:13px; border:1px solid var(--line); border-radius:8px; background:var(--panel-2); color:inherit; cursor:var(--jawnos-cursor-pointer, pointer); }
 #search_app .search_app_unlock:disabled { opacity:.6; cursor:var(--jawnos-cursor-default, default); }
 #search_app .search_app_private_note { padding:10px 8px; font-size:12px; color:var(--ink-muted, #888); }
+/* The private padlock rides over the window, like Gallery's. The frame is the
+   same partial Music, Folders and Gallery include, in private mode. */
+#search_app_padlock { position:absolute; inset:0; z-index:70; display:none; align-items:flex-start; justify-content:center; overflow:auto; padding:10px; background:var(--panel); }
+#search_app_padlock.open { display:flex; }
+#search_app_padlock .padlock_frame { position:relative !important; inset:auto !important; transform:none !important; margin:auto; }
+#search_app_padlock .padlock_frame.padlock_compact { margin:8px auto 0 !important; }
+#search_app_padlock_close { position:absolute; top:8px; right:8px; z-index:2; width:38px; height:38px; font-size:22px; border:0; border-radius:50%; background:#222; color:#eee; cursor:var(--jawnos-cursor-pointer, pointer); }
 </style>
-<div id="search_app">
+<div id="search_app" data-private-unlocked="<%= $private_unlocked ? 1 : 0 %>" data-private-reachable="<%= $private_reachable ? 1 : 0 %>">
 	<div id="search_app_tabs">
 		<button type="button" class="search_app_tab" data-tab="all"><%= &subs::lang('search.all') %></button>
 		<button type="button" class="search_app_tab" data-tab="apps"><%= &subs::lang('search.apps') %></button>
 		<button type="button" class="search_app_tab" data-tab="web"><%= &subs::lang('search.web') %></button>
 		<button type="button" class="search_app_tab" data-tab="ai"><%= &subs::lang('search.ai') %></button>
 		<button type="button" id="search_app_gear" class="search_app_gear" hint="<%= &subs::ui('Search engines') %>">&#9881;</button>
+		<button type="button" id="search_app_lock" class="search_app_lock<% if ($private_unlocked) { %> active<% } %>" hint="<%= $private_unlocked ? &subs::ui('Lock') : &subs::ui('Unlock') %>"><%= $private_unlocked ? &subs::ui('Lock') : &subs::ui('Unlock') %></button>
 	</div>
 	<div id="search_app_bar">
 		<input id="search_app_input" type="search" autocomplete="off" spellcheck="false"
@@ -162,5 +175,10 @@
 	<div id="search_app_ai_composer">
 		<button type="button" id="search_app_ai_clear" hint="<%= &subs::ui('Clear the conversation') %>"><%= &subs::ui('Clear') %></button>
 		<button type="button" id="search_app_ai_pen" hint="<%= &subs::ui('Copy this conversation into the Pen as a new conversation') %>"><%= &subs::ui('Send to Pen') %></button>
+	</div>
+	<div id="search_app_padlock">
+		<button type="button" id="search_app_padlock_close" hint="<%= &subs::ui('Close') %>">&#215;</button>
+		<% $c->stash('compact' => 1); %>
+		<%= include 'padlock', mode => 'private', fingerprint => 1 %>
 	</div>
 </div>

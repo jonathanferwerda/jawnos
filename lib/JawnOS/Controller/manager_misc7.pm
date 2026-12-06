@@ -672,6 +672,12 @@ sub action_26178 {
 	my $c = shift;
 	my $q = $c->param('q') || $c->param('search') || '';
 	my $timestamp = $c->param('timestamp') || &subs::rightNow();
+	# The window carries the private grant it opens under, so its Unlock button
+	# starts as Lock when this device is already revealed. The reachable flag
+	# says whether a print could help here at all.
+	my $device = &media_unlock_device($c);
+	my $private_unlocked = &subs::private_revealed($device) ? 1 : 0;
+	my $private_reachable = &subs::private_reachable_now() ? 1 : 0;
 	# Every chat model from every configured provider, grouped by provider, for
 	# the AI tab's picker. Cached like the Help window's list, keyed by the provider
 	# set: opening Search must not sit on an Ollama probe or a Cloudflare request,
@@ -693,6 +699,8 @@ sub action_26178 {
 		app => 'search',
 		q => $q,
 		models => $models,
+		private_unlocked => $private_unlocked,
+		private_reachable => $private_reachable,
 		selected_model => (&subs::setting_grabber({ app => 'mail', setting => 'help_assistant' }) || '')
 	);
 	my $window = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => 'search', contents => $contents }, $timestamp);

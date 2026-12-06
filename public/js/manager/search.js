@@ -22,7 +22,7 @@
 	var TAB_KEY = 'jawnos_search_tab';
 	var AI_MODEL_KEY = 'jawnos_search_ai_model';
 	var RECENT_KEY = 'jawnos_search_recent';
-	var state = { tab: 'all', seq: 0, timer: null, suggestTimer: null, suggestSeq: 0, suggestIndex: -1, engines: null, enginesFilter: '', messages: [], readerBack: null };
+	var state = { tab: 'all', seq: 0, timer: null, suggestTimer: null, suggestSeq: 0, suggestIndex: -1, privateUnlocked: false, engines: null, enginesFilter: '', messages: [], readerBack: null };
 
 	function storedTab() {
 		var tab = '';
@@ -782,6 +782,24 @@
 		});
 	}
 
+	// The Search window's own private padlock. The grant is the same device-wide
+	// one Gallery, Music and Folders ask for: private apps and their records stay
+	// out of every search until it is live, and the button then reads Lock.
+	function privatePaint(unlocked) {
+		state.privateUnlocked = !!unlocked;
+		var button = $('#search_app_lock');
+		if (!button.length) { return; }
+		button.toggleClass('active', state.privateUnlocked)
+			.attr('hint', state.privateUnlocked ? T('Lock') : T('Unlock'))
+			.text(state.privateUnlocked ? T('Lock') : T('Unlock'));
+		// A grant change answers the prompt, so the frame is no longer needed.
+		$('#search_app_padlock').removeClass('open');
+	}
+
+	function privateShow(open) {
+		$('#search_app_padlock').toggleClass('open', !!open);
+	}
+
 	function initialise() {
 		var root = $('#search_app');
 		if (!root.length) { return; }
@@ -791,6 +809,7 @@
 			saveTab(tab);
 		}
 		markTabs();
+		privatePaint(root.attr('data-private-unlocked') === '1');
 		// An empty query draws the tab's own hint; a query handed over by the
 		// dock's magnifier is searched at once. The magnifier also sets the Apps
 		// tab, so the query lands on the house's own records.
@@ -823,20 +842,25 @@
 	// code calls this so an open Search redraws with (or without) the private
 	// rows. The name is its own: the dock's index refresh already owns
 	// jawnosSearchRefresh.
-	window.jawnosSearchWindowRefresh = function () {
+	window.jawnosSearchWindowRefresh = function (opened) {
 		if (!$('#search_app').length) { return; }
+		// The grant's own message says whether it just opened or closed; a generic
+		// redraw (a media lock elsewhere) leaves the button where it is.
+		if (opened === 1) { privatePaint(true); }
+		else if (opened === 0) { privatePaint(false); }
 		var q = query();
 		var listOpen = $('#search_app_suggest').hasClass('has_items');
 		// The Web tab keeps the house's names in the recommendation list, not in
 		// the results, so a private grant re-asks the Guide instead of spending an
-		// engine call.
+		// engine call. An explicit unlock re-opens the list so the newly visible
+		// private apps are named even though pressing the button closed it.
 		if (state.tab === 'web') {
-			if (listOpen && q.length) { recommend(q); }
+			if (q.length && (listOpen || opened === 1)) { recommend(q); }
 			else { run(false); }
 			return;
 		}
 		run(false);
-		if (listOpen && q.length && state.tab === 'all') { recommend(q); }
+		if (q.length && state.tab === 'all' && (listOpen || opened === 1)) { recommend(q); }
 	};
 
 	$(document).on('click', '#search_app_tabs .search_app_tab', function () {
@@ -989,6 +1013,32 @@
 		e.preventDefault();
 		e.stopPropagation();
 		openReader($(this).attr('data-url') || '');
+	});
+
+	// The window's own padlock, beside the gear. Unlock opens the private frame
+	// and asks for the same print the media apps use; Lock drops the grant and
+	// redraws every surface, exactly as the Security panel's Hide does.
+	$(document).on('click', '#search_app_lock', function (e) {
+		e.preventDefault();
+		if (state.privateUnlocked) {
+			var done = function () {
+				if (typeof jawnosPrivateRefresh === 'function') { jawnosPrivateRefresh(0); }
+				else { privatePaint(false); window.jawnosSearchWindowRefresh(0); }
+			};
+			if (typeof jawnosMediaLockApp === 'function') { jawnosMediaLockApp('private', done); }
+			else {
+				var tab = (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : '';
+				$.post('/manager/security/media_lock', { app: 'private', device_uuid: deviceUuid(), browser_tab_id: tab }, done);
+			}
+			return;
+		}
+		privateShow(true);
+		if (typeof padlockAskPhone === 'function') { padlockAskPhone('private', deviceUuid()); }
+	});
+
+	$(document).on('click', '#search_app_padlock_close', function (e) {
+		e.preventDefault();
+		privateShow(false);
 	});
 
 	// Unlock private asks the paired phone for a print, the same door Gallery,
