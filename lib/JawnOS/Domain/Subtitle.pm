@@ -89,19 +89,27 @@ sub music_subtitle_annotation($text) {
 
 sub music_subtitle_clean_vtt($text, $folder = undef) {
 	return '' unless defined $text && length $text;
-	# A folder's glossary rewrites the words a recogniser got wrong, but only the
-	# cue text: timestamps, the header and NOTE/STYLE blocks are never handed to
-	# it. The glossary module is optional, so a tree without it is unchanged; the
-	# loader is asked by name and the call is dynamic so neither an unmapped tree
-	# nor a unit test that loads only this file dies on it.
-	my ($glossary_name, $glossary_live) = ('', 0);
+	# A folder's glossary rewrites the words a recogniser got wrong. Apply it once
+	# to the whole sidecar before parsing: the glossary apply routine preserves the
+	# header, timestamps and NOTE/STYLE blocks, so this is one file read per episode
+	# instead of one per cue. The module is optional, so a tree without it is
+	# unchanged; the loader is asked by name and the call is dynamic so neither an
+	# unmapped tree nor a unit test that loads only this file dies on it.
 	if (defined $folder && length $folder) {
-		$glossary_name = 'subs' . '::subtitle_glossary_apply';
+		my $glossary_name = 'subs' . '::subtitle_glossary_apply';
+		my $live = 0;
 		{
 			no strict 'refs';
-			$glossary_live = defined &{$glossary_name} ? 1 : 0;
+			$live = defined &{$glossary_name} ? 1 : 0;
 		}
-		$glossary_live = 1 if !$glossary_live && eval { subs::provides('subtitle_glossary_apply') };
+		$live = 1 if !$live && eval { subs::provides('subtitle_glossary_apply') };
+		if ($live) {
+			my $mapped = eval {
+				no strict 'refs';
+				&{$glossary_name}($folder, $text);
+			};
+			$text = $mapped if defined $mapped && !ref $mapped;
+		}
 	}
 	my $clean = "WEBVTT\n\n";
 	my @blocks;
@@ -185,17 +193,8 @@ sub music_subtitle_clean_vtt($text, $folder = undef) {
 
 	for my $cue (@cues) {
 		next unless $cue->[1] > $cue->[0] && length $cue->[2];
-		my $line = $cue->[2];
-		if ($glossary_live) {
-			my $mapped = eval {
-				no strict 'refs';
-				&{$glossary_name}($folder, $line);
-			};
-			$line = $mapped if defined $mapped && !ref $mapped;
-		}
-		next unless length $line;
 		$clean .= &music_subtitle_vtt_stamp($cue->[0]) . ' --> ' . &music_subtitle_vtt_stamp($cue->[1]) . "\n";
-		$clean .= $line . "\n\n";
+		$clean .= $cue->[2] . "\n\n";
 	}
 	return $clean;
 }
@@ -351,8 +350,22 @@ sub music_subtitle_cli_writes_vtt($bin) {
 
 sub music_subtitle_cli_bin() {
 	my @candidates;
-	push @candidates, &whisper_cli_bin();
+	# A native build is preferred over the Python wrapper: it is the one that can
+	# carry the iGPU (Vulkan) backend, and an older installed wrapper silently
+	# ignored the VTT flags. The Vulkan marker is written only after a successful
+	# build and start, so a half-finished build is not chosen.
+	my $marker = &home('~/.local/share/jawnos/whisper/whisper-vulkan.json');
+	if (-e $marker && open(my $mh, '<', $marker)) {
+		local $/;
+		my $body = <$mh> // '';
+		close($mh);
+		my $info = eval { JSON::PP->new->decode($body) };
+		push @candidates, $info->{'path'}
+			if ref $info eq 'HASH' && defined $info->{'path'} && !ref $info->{'path'} && length $info->{'path'};
+	}
+	push @candidates, &home('~/whisper.cpp/build-vulkan/bin/whisper-cli');
 	push @candidates, &home('~/whisper.cpp/build/bin/whisper-cli');
+	push @candidates, &whisper_cli_bin();
 	foreach my $dir (split /:/, ($ENV{'PATH'} // '')) {
 		next unless length $dir;
 		push @candidates, $dir . '/whisper-cli';
@@ -432,7 +445,15 @@ our $music_subtitle_options = sub ($folder, $opts = undef) {
 					no strict 'refs';
 					&{$glossary_for}($folder);
 				};
-				$prompt = $got if defined $got && !ref $got;
+				# subtitle_glossary_for returns the whole glossary; accept a bare
+				# prompt too, so a different module shape cannot silently disable it.
+				if (ref $got eq 'HASH') {
+					$prompt = $got->{'prompt'}
+						if defined $got->{'prompt'} && !ref $got->{'prompt'};
+				}
+				elsif (defined $got && !ref $got) {
+					$prompt = $got;
+				}
 			}
 		}
 	}
