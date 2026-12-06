@@ -31,6 +31,7 @@ use List::Util qw(shuffle);
 use Data::Dumper;
 use Mojo::Util qw/md5_sum html_unescape xml_escape term_escape quote unquote secure_compare url_escape url_unescape network_contains punycode_decode punycode_encode b64_decode b64_encode/;
 use File::Find;
+use File::Basename qw(dirname);
 use File::Slurp;
 use File::Type;
 use File::Copy;
@@ -719,7 +720,7 @@ sub rock_and_roll($c) {
 						unless &subs::music_subtitle_ready($file);
 					if (&subs::music_subtitle_ready($file)) {
 						my $text = read_file($sub_file) // '';
-						$c->render(data => &subs::music_subtitle_clean_vtt($text), content_type => 'text/vtt', content_disposition => 'inline');
+						$c->render(data => &subs::music_subtitle_clean_vtt($text, dirname($file)), content_type => 'text/vtt', content_disposition => 'inline');
 						return;
 					}
 					return $c->reply->not_found;
@@ -780,7 +781,7 @@ sub rock_and_roll($c) {
 						unless &subs::music_subtitle_ready($file);
 					if (&subs::music_subtitle_ready($file)) {
 						my $text = read_file($sub_file) // '';
-						$c->render(data => &subs::music_subtitle_clean_vtt($text), content_type => 'text/vtt', content_disposition => 'inline');
+						$c->render(data => &subs::music_subtitle_clean_vtt($text, dirname($file)), content_type => 'text/vtt', content_disposition => 'inline');
 						return;
 					}
 					return $c->reply->not_found;

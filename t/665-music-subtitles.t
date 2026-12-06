@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Subtitle.pm lib/JawnOS/Domain/Loader.pm perl/Music/08_music_routes.pl scripts/subtitle_generate.pl scripts/subtitle_generate_runner.pl scripts/whisper_tool.py templates/apps/video/markup.html.ep templates/apps/music/music.html.ep public/js/music.js perl/help/topics_apps.pl lib/JawnOS/Manager/Part04.pm
+# tests-for: lib/JawnOS/Domain/Subtitle.pm lib/JawnOS/Domain/Loader.pm perl/Music/08_music_routes.pl scripts/subtitle_generate.pl scripts/subtitle_generate_runner.pl scripts/whisper_tool.py scripts/jawnos_deps.pl templates/apps/video/markup.html.ep templates/apps/music/music.html.ep public/js/music.js perl/help/topics_apps.pl lib/JawnOS/Manager/Part04.pm
 # covers:    Subtitles are a sidecar WebVTT beside the video, made from a text
 #            subtitle stream the container carries or from whisper.cpp when it
 #            carries none. The player's None / Existing / Always choice, the
@@ -70,7 +70,7 @@ for my $name (qw(music_subtitle_ready music_subtitle_extract music_subtitle_whis
 my $runner = read_file("$root/scripts/subtitle_generate_runner.pl");
 like($runner, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/, 'one runner per folder');
 like($runner, qr/manager_killer/, 'the runner explains why the killer leaves it alone');
-like($runner, qr/music_subtitle_run\(\$folder, \$file, \$\$\)/, 'it runs the shared body with its pid');
+like($runner, qr/music_subtitle_run\(\$folder, \$file, \$\$, \$force\)/, 'it runs the shared body with its pid and force');
 
 my $script = read_file("$root/scripts/subtitle_generate.pl");
 my $whisper_tool = read_file("$root/scripts/whisper_tool.py");
@@ -81,6 +81,21 @@ like($whisper_tool, qr/-ovtt/, 'and accepts the compiled binary\'s -ovtt flag');
 like($script, qr/music_subtitle_episodes\(\$folder\)/, 'the generator lists the season');
 like($script, qr/music_subtitle_extract\(\$file\)/, 'it extracts an existing text stream');
 like($script, qr/music_subtitle_whisper\(\$file, undef, \$callback\)/, 'and transcribes the rest');
+like($script, qr/'force'/, 'the generator accepts --force');
+like($script, qr/\$opt\{'force'\}/, 'and ignores an existing sidecar when forced');
+like($runner, qr/--force/, 'the runner forwards --force');
+
+like($whisper_tool, qr/--carry-initial-prompt/, 'the wrapper carries the glossary prompt');
+like($whisper_tool, qr/--max-context/, 'and accepts the context limit');
+like($whisper_tool, qr/--beam-size/, 'and a beam size');
+like($whisper_tool, qr/--vad-model/, 'and a VAD model');
+like($whisper_tool, qr/print_progress=args\.print_progress/, 'the wrapper honours -pp');
+like($whisper_tool, qr/progress = %d%%/, 'and emits progress = N% for the reader');
+
+my $deps = read_file("$root/scripts/jawnos_deps.pl");
+like($deps, qr/qw\(base tiny\)/, 'the installer keeps base and tiny as the default models');
+like($deps, qr/whisper-model=s\@/, 'and accepts a chosen --whisper-model');
+like($deps, qr/refresh_whisper_tool/, 'while refreshing a stale installed wrapper');
 
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/Subtitles in More tools is a choice/, 'the help explains the choice');
@@ -138,6 +153,7 @@ our %T665_CACHE;
 our $T665_QUEUE;
 our $T665_WHISPER;
 my $real_ready = \&subs::music_subtitle_ready;
+my $real_enqueue = \&subs::music_subtitle_generate_enqueue;
 *subs::music_subtitle_ready = sub { return $_[0] =~ m{/Ready\.mp4\z} ? 1 : $real_ready->($_[0]) };
 *subs::music_subtitle_text_stream = sub { return $_[0] =~ m{/Embedded\.mp4\z} ? 3 : undef };
 *subs::whisper_available = sub { return $T665_WHISPER ? 1 : 0 };
@@ -240,6 +256,18 @@ my $subtitle_src = read_file("$root/lib/JawnOS/Domain/Subtitle.pm");
 like($subtitle_src, qr/sub music_subtitle_cli_writes_vtt\(/, 'the VTT capability is checked');
 like($subtitle_src, qr/sub music_subtitle_cli_bin\(/, 'and a capable CLI is chosen');
 like($subtitle_src, qr/my \$bin = &music_subtitle_cli_bin\(\)/, 'the transcriber uses it');
+like($subtitle_src, qr/subtitles_model/, 'the model comes from a music setting');
+like($subtitle_src, qr/subtitles_language/, 'and the language');
+like($subtitle_src, qr/subtitles_threads/, 'and the thread count');
+like($subtitle_src, qr/subtitles_vad/, 'and VAD');
+like($subtitle_src, qr/subtitles_beam/, 'and beam search');
+like($subtitle_src, qr/subtitles_context/, 'and the context window');
+like($subtitle_src, qr/-map 0:a:0/, 'ffmpeg takes the first audio track');
+like($subtitle_src, qr/--carry-initial-prompt/, 'the glossary rides in as the initial prompt');
+like($subtitle_src, qr/sub music_subtitle_whisper\(\$file, \$out, \$progress = undef, \$opts = undef\)/, 'the transcriber takes per-run options');
+like($subtitle_src, qr/sub music_subtitle_clean_vtt\(\$text, \$folder = undef\)/, 'the cleaner takes the folder');
+like($subtitle_src, qr/music_subtitle_runner_start\(\$folder, \$file, \$force\)/, 'enqueue forwards force to the runner');
+like($subtitle_src, qr/force => \(\$force \? 1 : 0\)/, 'and to the Minion fallback');
 like($subtitle_src, qr/phase => 'starting', done => 0, total => \$total \+ 0/, 'the starting row carries the season total');
 like($subtitle_src, qr/subtitle generate:/, 'failed episodes are logged');
 
@@ -310,6 +338,87 @@ ok(!exists $T665_CACHE{'subtitle_job'}, 'the job row is cleared');
 ok(!-e $tmp_one, 'an in-flight whisper file is removed');
 ok(!-e $tmp_two, 'an in-flight extraction file is removed');
 ok(-e $cancel_vtt, 'a validated sidecar is kept');
+
+# --- force reaches the runner and bypasses an existing sidecar ----------------
+our @T665_START;
+{
+	no warnings 'redefine';
+	*subs::music_subtitle_runner_start = sub { @T665_START = @_; return 1 };
+	*subs::cache_get = sub { return undef };
+	*subs::job_runner_pid = sub { return 0 };
+}
+my $ready_file = "$dir/Show S01E01.mp4";
+is($real_enqueue->($dir, $ready_file, 0), 0,
+	'an existing sidecar is not queued again');
+@T665_START = ();
+is($real_enqueue->($dir, $ready_file, 1), 1,
+	'a forced press bypasses the existing sidecar');
+is($T665_START[1], $ready_file, 'and names that episode');
+is($T665_START[2], 1, 'and tells the runner to force');
+
+# --- the recogniser settings and the glossary prompt -------------------------
+our %T665_SETTINGS;
+{
+	no warnings 'redefine';
+	*subs::setting_grabber = sub {
+		my $args = shift;
+		return $T665_SETTINGS{$args->{'setting'}};
+	};
+}
+my $options_for = $subs::music_subtitle_options;
+ok(ref $options_for eq 'CODE', 'the recogniser options are reachable');
+
+my $opts = $options_for->($dir, {});
+is($opts->{'model'}, 'base', 'the default model is base');
+is($opts->{'language'}, 'auto', 'the default language is auto-detect');
+is($opts->{'threads'}, 4, 'the default is four threads');
+is($opts->{'vad'}, 0, 'VAD is off by default');
+is($opts->{'beam'}, 0, 'beam search is off by default');
+is($opts->{'context'}, -1, 'the context default is whisper\'s own');
+is($opts->{'prompt'}, '', 'and there is no prompt without a glossary');
+
+%T665_SETTINGS = (
+	subtitles_model     => 'small.en-q5_1',
+	subtitles_language  => 'en',
+	subtitles_threads   => 2,
+	subtitles_vad       => 1,
+	subtitles_beam      => 5,
+	subtitles_context   => 0,
+);
+$opts = $options_for->($dir, {});
+is($opts->{'model'}, 'small.en-q5_1', 'the model setting wins');
+is($opts->{'language'}, 'en', 'and the language');
+is($opts->{'threads'}, 2, 'and the threads');
+is($opts->{'vad'}, 1, 'and VAD');
+is($opts->{'beam'}, 5, 'and the beam size');
+is($opts->{'context'}, 0, 'and a zero context (no reuse)');
+
+{
+	no warnings 'redefine';
+	*subs::subtitle_glossary_for = sub { return $_[0] =~ m{/Show\z} ? 'Jawn, Zed, Alica' : '' };
+}
+$opts = $options_for->("$dir/Show", {});
+like($opts->{'prompt'}, qr/Jawn, Zed/, 'a folder glossary becomes the prompt');
+$opts = $options_for->("$dir/Show", { prompt => 'A different prompt' });
+is($opts->{'prompt'}, 'A different prompt', 'an explicit prompt overrides the glossary');
+%T665_SETTINGS = ();
+
+# --- the cleaner applies a glossary to cue text only ------------------------
+{
+	no warnings 'redefine';
+	*subs::subtitle_glossary_apply = sub {
+		my ($folder, $text) = @_;
+		return $text unless defined $folder && $folder eq '/show/one';
+		$text =~ s/\bAlice\b/Alicia/g;
+		return $text;
+	};
+}
+my $gloss_raw = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nAlice spoke.\n";
+my $glossed = subs::music_subtitle_clean_vtt($gloss_raw, '/show/one');
+like($glossed, qr/Alicia spoke\./, 'the glossary rewrites cue text');
+like($glossed, qr/00:00:01\.000 --> 00:00:02\.000/, 'and leaves the timestamp alone');
+my $plain = subs::music_subtitle_clean_vtt($gloss_raw, '/show/two');
+like($plain, qr/Alice spoke\./, 'another folder keeps the original words');
 
 
 done_testing();

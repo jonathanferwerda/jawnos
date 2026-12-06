@@ -9,12 +9,15 @@ from a wheel with no cmake and no sudo:
     whisper_tool.py server -m MODEL [--host H] [--port N]
 
 `cli` prints the transcript on stdout and takes the flags JawnOS already used
-(-m, -f/--file - for stdin, -l, --output-txt). -ovtt writes a WebVTT sidecar to
-BASE.vtt, with the segment times pywhispercpp reports. `server` speaks the
-whisper.cpp HTTP shape on /inference: a multipart `file`, an optional `language`
-and `response_format`, and {"text": ...} back. ffmpeg decodes and resamples to
-the 16 kHz the model wants, so any container a call or a microphone produces
-works.
+(-m, -f/--file - for stdin, -l, --output-txt). It also accepts the native
+whisper.cpp decode flags: --prompt/--carry-initial-prompt, -mc/--max-context,
+-bs/--beam-size, -ml/--max-len, -sow/--split-on-word, -sns/--suppress-nst,
+--vad, and -vm/--vad-model. -ovtt writes a WebVTT sidecar to BASE.vtt, with the
+segment times pywhispercpp reports, and -pp prints `progress = N%` on stderr.
+`server` speaks the whisper.cpp HTTP shape on /inference: a multipart `file`,
+an optional `language` and `response_format`, and {"text": ...} back. ffmpeg
+decodes and resamples to the 16 kHz the model wants, so any container a call or
+a microphone produces works.
 """
 
 import argparse
@@ -60,13 +63,19 @@ def resolve_model(arg):
     raise SystemExit("whisper: no model at %s" % arg)
 
 
-def load_model(path, threads=None):
+def load_model(path, threads=None, print_progress=False, beam=False):
     from pywhispercpp.model import Model
     return Model(
         path,
         n_threads=max(1, threads or min(4, os.cpu_count() or 1)),
-        redirect_whispercpp_logs_to=None,
-        print_progress=False,
+        # Beam search is a sampling strategy chosen when the context is made, so
+        # -bs has to land here as well as in the decode params below.
+        params_sampling_strategy=1 if beam else 0,
+        # None is /dev/null and was the old behaviour. -pp redirects the engine
+        # logs to stderr so its own `progress = N%` lines reach the reader that
+        # parses them.
+        redirect_whispercpp_logs_to=sys.stderr if print_progress else None,
+        print_progress=print_progress,
         print_realtime=False,
         print_timestamps=False,
     )
@@ -90,9 +99,25 @@ def clean(text):
     return " ".join((text or "").replace("\r", " ").replace("\n", " ").split())
 
 
-def transcribe_segments(model, audio, language=None):
+def transcribe_segments(model, audio, language=None, params=None, progress=False):
     # whisper.cpp treats 'auto' as detect; that is the house default for a call.
-    return model.transcribe(audio, language=language or "auto")
+    kwargs = dict(params or {})
+    callback = None
+    if progress:
+        # A segment reports its end in centiseconds. The share of the audio it
+        # reaches is the honest percentage; whisper's own progress lines (now
+        # enabled by -pp) do the same, and the consumer keeps the newest.
+        duration = (len(audio) / float(RATE)) if audio is not None else 0.0
+
+        def callback(segment):
+            if duration <= 0:
+                return
+            end = float(getattr(segment, "t1", 0) or 0) / 100.0
+            pct = int(round(min(100.0, max(0.0, end / duration * 100.0))))
+            print("progress = %d%%" % pct, file=sys.stderr, flush=True)
+
+    return model.transcribe(audio, language=language or "auto",
+                            new_segment_callback=callback, **kwargs)
 
 
 def transcribe(model, audio, language=None):
@@ -130,17 +155,53 @@ def main_cli(argv):
     parser.add_argument("--output-txt", action="store_true")
     parser.add_argument("-otxt", action="store_true", dest="output_txt_short")
     parser.add_argument("-nt", "--no-timestamps", action="store_true")
-    parser.add_argument("--no-prints", action="store_true")
+    parser.add_argument("-np", "--no-prints", action="store_true")
     parser.add_argument("-ovtt", "--output-vtt", action="store_true")
     parser.add_argument("-of", "--output-file")
     parser.add_argument("-pp", "--print-progress", action="store_true")
+    parser.add_argument("--prompt", default=None)
+    parser.add_argument("--carry-initial-prompt", action="store_true")
+    parser.add_argument("-mc", "--max-context", type=int)
+    parser.add_argument("-bs", "--beam-size", type=int)
+    parser.add_argument("-ml", "--max-len", type=int, default=0)
+    parser.add_argument("-sow", "--split-on-word", action="store_true")
+    parser.add_argument("-sns", "--suppress-nst", action="store_true")
+    parser.add_argument("--vad", action="store_true")
+    parser.add_argument("-vm", "--vad-model", default=None)
     args, _unknown = parser.parse_known_args(argv)
-    model = load_model(resolve_model(args.model), args.threads)
+    beam = bool(args.beam_size and args.beam_size > 1)
+    model = load_model(resolve_model(args.model), args.threads,
+                       print_progress=args.print_progress, beam=beam)
     if args.file == "-":
         audio = decode_audio(None, sys.stdin.buffer.read())
     else:
         audio = decode_audio(args.file)
-    segments = transcribe_segments(model, audio, args.language)
+    params = {}
+    if args.prompt:
+        params["initial_prompt"] = args.prompt
+    if args.carry_initial_prompt:
+        params["carry_initial_prompt"] = True
+    if args.max_context is not None:
+        if args.max_context <= 0:
+            params["no_context"] = True
+        else:
+            params["no_context"] = False
+            params["n_max_text_ctx"] = args.max_context
+    if beam:
+        params["beam_search"] = {"beam_size": args.beam_size, "patience": -1.0}
+    if args.max_len:
+        params["max_len"] = args.max_len
+    if args.split_on_word:
+        params["split_on_word"] = True
+    if args.suppress_nst:
+        params["suppress_nst"] = True
+    if args.vad:
+        params["vad"] = True
+    if args.vad_model:
+        params["vad_model_path"] = args.vad_model
+    segments = transcribe_segments(model, audio, args.language, params, args.print_progress)
+    if args.print_progress:
+        print("progress = 100%", file=sys.stderr, flush=True)
     if args.output_vtt:
         base = args.output_file or ("output" if args.file == "-" else os.path.splitext(args.file)[0])
         write_vtt(base + ".vtt", segments)

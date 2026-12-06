@@ -87,8 +87,22 @@ sub music_subtitle_annotation($text) {
 	return 0;
 }
 
-sub music_subtitle_clean_vtt($text) {
+sub music_subtitle_clean_vtt($text, $folder = undef) {
 	return '' unless defined $text && length $text;
+	# A folder's glossary rewrites the words a recogniser got wrong, but only the
+	# cue text: timestamps, the header and NOTE/STYLE blocks are never handed to
+	# it. The glossary module is optional, so a tree without it is unchanged; the
+	# loader is asked by name and the call is dynamic so neither an unmapped tree
+	# nor a unit test that loads only this file dies on it.
+	my ($glossary_name, $glossary_live) = ('', 0);
+	if (defined $folder && length $folder) {
+		$glossary_name = 'subs' . '::subtitle_glossary_apply';
+		{
+			no strict 'refs';
+			$glossary_live = defined &{$glossary_name} ? 1 : 0;
+		}
+		$glossary_live = 1 if !$glossary_live && eval { subs::provides('subtitle_glossary_apply') };
+	}
 	my $clean = "WEBVTT\n\n";
 	my @blocks;
 	my @current;
@@ -171,8 +185,17 @@ sub music_subtitle_clean_vtt($text) {
 
 	for my $cue (@cues) {
 		next unless $cue->[1] > $cue->[0] && length $cue->[2];
+		my $line = $cue->[2];
+		if ($glossary_live) {
+			my $mapped = eval {
+				no strict 'refs';
+				&{$glossary_name}($folder, $line);
+			};
+			$line = $mapped if defined $mapped && !ref $mapped;
+		}
+		next unless length $line;
 		$clean .= &music_subtitle_vtt_stamp($cue->[0]) . ' --> ' . &music_subtitle_vtt_stamp($cue->[1]) . "\n";
-		$clean .= $cue->[2] . "\n\n";
+		$clean .= $line . "\n\n";
 	}
 	return $clean;
 }
@@ -343,17 +366,108 @@ sub music_subtitle_cli_bin() {
 	return '';
 }
 
+# The recogniser options the music app stores, read once per episode. A coderef
+# rather than a named sub: the domain loader maps every public name, and this is
+# only ever called from this file. Defaults are the command this tree ran before
+# the settings existed: base, auto-detect, four threads, no VAD, no beam, and
+# whisper's own context default (-1). A folder's glossary, when the glossary
+# module is installed, rides in as the initial prompt.
+#
+# A test reaches the same value through $subs::music_subtitle_options.
+our $music_subtitle_options = sub ($folder, $opts = undef) {
+	$opts = {} unless ref $opts eq 'HASH';
+	my $read = sub ($key, $setting, $default) {
+		return $opts->{$key} if exists $opts->{$key} && defined $opts->{$key};
+		# The call itself is the load: in the runner the settings module is lazy,
+		# so a `defined &subs::setting_grabber` guard would silently skip every
+		# setting. A tree without the loader (a unit test) dies here and the eval
+		# falls back to the default.
+		my $value = eval { &subs::setting_grabber({ app => 'music', setting => $setting }) };
+		return $value if defined $value;
+		return $default;
+	};
+
+	my $model = $read->('model', 'subtitles_model', 'base');
+	$model = '' unless defined $model && !ref $model;
+	$model =~ s/^\s+|\s+$//g;
+	$model = 'base' unless length $model;
+
+	my $language = $read->('language', 'subtitles_language', 'auto');
+	$language = '' unless defined $language && !ref $language;
+	$language =~ s/^\s+|\s+$//g;
+	$language = 'auto' unless $language eq 'auto' || $language =~ /^[A-Za-z]{2,3}$/;
+
+	my $threads = $read->('threads', 'subtitles_threads', 4);
+	$threads = 4 unless defined $threads && $threads =~ /^\d+$/ && $threads > 0;
+	$threads = 64 if $threads > 64;
+
+	my $vad = $read->('vad', 'subtitles_vad', 0);
+	$vad = (defined $vad && $vad =~ /^\s*(?:1|true|on|yes)\s*$/i) ? 1 : 0;
+
+	my $beam = $read->('beam', 'subtitles_beam', '');
+	my $beam_size = 0;
+	if (defined $beam && $beam =~ /^\s*\d+\s*$/) { $beam_size = $beam + 0; }
+	elsif (defined $beam && $beam =~ /^\s*(?:1|true|on|yes)\s*$/i) { $beam_size = 5; }
+	$beam_size = 0 if $beam_size < 2;
+
+	my $context = $read->('context', 'subtitles_context', -1);
+	$context = -1 unless defined $context && $context =~ /^\s*-?\d+\s*$/;
+
+	my $prompt;
+	if (exists $opts->{'prompt'}) {
+		$prompt = $opts->{'prompt'};
+	}
+	else {
+		$prompt = '';
+		if (defined $folder && length $folder) {
+			my $glossary_for = 'subs' . '::subtitle_glossary_for';
+			my $live = 0;
+			{
+				no strict 'refs';
+				$live = defined &{$glossary_for} ? 1 : 0;
+			}
+			$live = 1 if !$live && eval { subs::provides('subtitle_glossary_for') };
+			if ($live) {
+				my $got = eval {
+					no strict 'refs';
+					&{$glossary_for}($folder);
+				};
+				$prompt = $got if defined $got && !ref $got;
+			}
+		}
+	}
+	$prompt = '' if !defined $prompt || ref $prompt;
+	$prompt =~ s/^\s+|\s+$//g;
+
+	return {
+		model    => $model,
+		language => $language,
+		threads  => $threads + 0,
+		vad      => $vad,
+		beam     => $beam_size,
+		context  => $context + 0,
+		prompt   => $prompt,
+	};
+};
+
 # Transcribe one video with whisper.cpp into a WebVTT sidecar. ffmpeg decodes
-# the sound to 16 kHz mono and whisper-cli reads it from stdin, the same
-# pipeline the one-shot transcriber uses. `-pp` prints a percentage on stderr;
-# the callback is handed the newest one, so a long episode has moving progress
-# instead of one long silence. base is the default; tiny is the fallback, and
-# either may be missing, in which case the caller reports whisper unavailable.
-sub music_subtitle_whisper($file, $out, $progress = undef) {
+# the first audio track to 16 kHz mono and whisper-cli reads it from stdin, the
+# same pipeline the one-shot transcriber uses. The settings choose the model,
+# language and threads, an optional glossary prompt, and VAD/beam/context. `-pp`
+# prints a percentage on stderr (the pywhispercpp wrapper does too); the
+# callback is handed the newest one, so a long episode has moving progress
+# instead of one long silence. A named model that is not installed falls back to
+# base, then tiny, so an unconfigured machine behaves as it always did.
+sub music_subtitle_whisper($file, $out, $progress = undef, $opts = undef) {
 	return (0, 'no file') unless defined $file && length $file && -f $file;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $folder = (defined $opts->{'folder'} && !ref $opts->{'folder'} && length $opts->{'folder'})
+		? $opts->{'folder'} : dirname($file);
+	my $settings = $music_subtitle_options->($folder, $opts);
 	my $bin = &music_subtitle_cli_bin();
 	return (0, 'no whisper.cpp here can write WebVTT; run scripts/jawnos_deps.pl --extras-only --install or build whisper.cpp') unless length $bin;
-	my $model = &whisper_model_file('base');
+	my $model = &whisper_model_file($settings->{'model'});
+	$model = &whisper_model_file('base') unless length $model && -e $model;
 	$model = &whisper_model_file('tiny') unless length $model && -e $model;
 	return (0, 'whisper.cpp has no model installed') unless length $model && -e $model;
 	my $side = ($out && length $out) ? $out : &music_subtitle_sidecar($file);
@@ -361,9 +475,19 @@ sub music_subtitle_whisper($file, $out, $progress = undef) {
 	my $tmpbase = $file . '.subtitle' . &random_string_creator(8);
 	my $tmpvtt = $tmpbase . '.vtt';
 	my $runner = join(' ', map { &shell_quote($_) } &whisper_launch_argv($bin));
+	my @flags = (
+		'-m', &shell_quote($model), '-f', '-', '-ovtt', '-of', &shell_quote($tmpbase),
+		'-t', $settings->{'threads'}, '-l', &shell_quote($settings->{'language'}), '-pp', '-np',
+	);
+	if (length $settings->{'prompt'}) {
+		push @flags, '--prompt', &shell_quote($settings->{'prompt'}), '--carry-initial-prompt';
+	}
+	push @flags, '--vad' if $settings->{'vad'};
+	push @flags, '-bs', $settings->{'beam'} if $settings->{'beam'} > 1;
+	push @flags, '-mc', $settings->{'context'} if $settings->{'context'} >= 0;
 	my $cmd = sprintf(
-		'nice -n 19 ffmpeg -nostdin -loglevel error -i %s -vn -f wav -ar 16000 -ac 1 -acodec pcm_s16le - | nice -n 19 %s -m %s -f - -ovtt -of %s -t 4 -l auto -pp -np',
-		&shell_quote($file), $runner, &shell_quote($model), &shell_quote($tmpbase)
+		'nice -n 19 ffmpeg -nostdin -loglevel error -i %s -map 0:a:0 -vn -f wav -ar 16000 -ac 1 -acodec pcm_s16le - | nice -n 19 %s %s',
+		&shell_quote($file), $runner, join(' ', @flags)
 	);
 	my $err = gensym;
 	my ($in, $stdout, $pid);
@@ -441,7 +565,7 @@ sub music_subtitle_root() {
 # The job body the detached runner and the Minion fallback share. It starts
 # scripts/subtitle_generate.pl once, reads its JSON progress lines from stderr
 # and its final report from stdout, and keeps the cache row the player polls.
-sub music_subtitle_run($folder, $file, $pid) {
+sub music_subtitle_run($folder, $file, $pid, $force = 0) {
 	my $key = &music_subtitle_key($folder);
 	unless (defined $folder && length $folder && -d $folder) {
 		&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key }) if length $key;
@@ -474,6 +598,7 @@ sub music_subtitle_run($folder, $file, $pid) {
 	my $root = &music_subtitle_root();
 	my $generator = length $root ? $root . '/scripts/subtitle_generate.pl' : 'scripts/subtitle_generate.pl';
 	my @args = ($^X, $generator, '--json', '--progress');
+	push @args, '--force' if $force;
 	push @args, '--file', $file if defined $file && length $file;
 	push @args, $folder;
 	my $opened = eval { $child = open3($in, $out, $err, @args); 1; };
@@ -596,7 +721,8 @@ sub music_subtitle_run($folder, $file, $pid) {
 sub music_subtitle_job($job, $args) {
 	my $folder = ref $args eq 'HASH' ? ($args->{'folder'} || '') : '';
 	my $file = ref $args eq 'HASH' ? ($args->{'file'} || '') : '';
-	$job->finish(&music_subtitle_run($folder, $file, 0));
+	my $force = (ref $args eq 'HASH' && $args->{'force'}) ? 1 : 0;
+	$job->finish(&music_subtitle_run($folder, $file, 0, $force));
 }
 
 sub music_subtitle_key($folder) {
@@ -641,7 +767,7 @@ sub music_subtitle_cancel($folder, $file) {
 	return { ok => 1, cancelled => ($stopped ? 1 : 0), pid => $pid };
 }
 
-sub music_subtitle_runner_start($folder, $file) {
+sub music_subtitle_runner_start($folder, $file, $force = 0) {
 	return 0 unless defined $folder && length $folder && -d $folder;
 	return 0 if $^O eq 'MSWin32' || !defined &POSIX::setsid;
 	my $key = &music_subtitle_key($folder);
@@ -672,6 +798,7 @@ sub music_subtitle_runner_start($folder, $file) {
 		my $script = length $root ? $root . '/scripts/subtitle_generate_runner.pl' : 'scripts/subtitle_generate_runner.pl';
 		my @args = ($^X, $script, '--folder', $folder);
 		push @args, '--file', $file if defined $file && length $file;
+		push @args, '--force' if $force;
 		exec(@args) or POSIX::_exit(1);
 	}
 	waitpid($pid, 0);
@@ -786,9 +913,9 @@ sub music_subtitle_generate_enqueue($folder, $file, $force) {
 		return 0;
 	}
 	return 0 if eval { &job_runner_pid('subtitle_generate_runner.pl', $folder) };
-	if (&music_subtitle_runner_start($folder, $file)) { return 1; }
+	if (&music_subtitle_runner_start($folder, $file, $force)) { return 1; }
 	&cache_set({ app => 'music', context => 'subtitle_job', subcontext => $key, warranty => '-2h' }, { at => time, runner => 0 });
-	my $id = eval { &minion_grabber()->enqueue('music_subtitle_generate' => [ { folder => $folder, file => ($file // '') } ] => { attempts => 2 }) };
+	my $id = eval { &minion_grabber()->enqueue('music_subtitle_generate' => [ { folder => $folder, file => ($file // ''), force => ($force ? 1 : 0) } ] => { attempts => 2 }) };
 	unless ($id) {
 		&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key });
 		return 0;

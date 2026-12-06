@@ -8,7 +8,11 @@
 # season that is still transcribing. It writes its progress and its answer to
 # the house cache itself, so nothing depends on the process that launched it.
 #
-#   perl scripts/subtitle_generate_runner.pl --folder DIR [--file FILE]
+#   perl scripts/subtitle_generate_runner.pl --folder DIR [--file FILE] [--force]
+#
+# --force (or --regenerate) re-transcribes every episode the run covers, even
+# one that already has a valid sidecar; the generator replaces that sidecar
+# atomically only after the new one validates.
 #
 # One runner per folder: the lock file is taken with flock, so a second launch
 # exits instead of transcribing the same episodes twice. The kernel releases
@@ -22,10 +26,11 @@ use Fcntl qw(:flock);
 chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
 require './perl/subroutines.pl';
 
-my ($folder, $file) = ('', '');
+my ($folder, $file, $force) = ('', '', 0);
 for (my $i = 0; $i < @ARGV; $i++) {
 	$folder = $ARGV[$i + 1] if $ARGV[$i] eq '--folder' && defined $ARGV[$i + 1];
 	$file = $ARGV[$i + 1] if $ARGV[$i] eq '--file' && defined $ARGV[$i + 1];
+	$force = 1 if $ARGV[$i] eq '--force' || $ARGV[$i] eq '--regenerate';
 }
 unless (length $folder && -d $folder) {
 	print STDERR "subtitle_generate_runner: --folder is not a directory\n";
@@ -43,8 +48,8 @@ unless (flock($lock, LOCK_EX | LOCK_NB)) {
 	exit 0;
 }
 
-&subs::log_writer('subtitle runner: started ' . $folder . (length $file ? " (one file: $file)" : ''));
-my $result = &subs::music_subtitle_run($folder, $file, $$);
+&subs::log_writer('subtitle runner: started ' . $folder . (length $file ? " (one file: $file)" : '') . ($force ? ' (forced)' : ''));
+my $result = &subs::music_subtitle_run($folder, $file, $$, $force);
 my $failed = ref $result->{'failed'} eq 'ARRAY' ? scalar @{$result->{'failed'}} : 0;
 &subs::log_writer('subtitle runner: ' . ($result->{'ok'} ? 'done' : 'failed')
 	. ' total=' . ($result->{'total'} // 0)

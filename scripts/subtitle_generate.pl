@@ -13,7 +13,12 @@
 # object per line when --progress is given, so the job that reads the pipe can
 # move the player's bar while an episode is still being transcribed.
 #
-#   perl scripts/subtitle_generate.pl --json --progress [--file FILE] DIR
+#   perl scripts/subtitle_generate.pl --json --progress [--file FILE] [--force] DIR
+#
+# --force (or --regenerate) ignores an existing sidecar and runs the episode
+# again. A new file is written to a temporary name and renamed over the old one
+# only after it validates, so a failed regeneration leaves the old sidecar in
+# place.
 #
 # This file is meant to be called by the Music server (or by a person by hand).
 # It is standalone: the shared helpers come from the domain layer.
@@ -29,10 +34,11 @@ use FindBin;
 chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
 require './perl/subroutines.pl';
 
-my %opt = (json => 0, progress => 0, file => '');
+my %opt = (json => 0, progress => 0, file => '', force => 0);
 my @args = @ARGV;
-my $parsed = GetOptionsFromArray(\@args, \%opt, 'json', 'progress', 'file=s');
+my $parsed = GetOptionsFromArray(\@args, \%opt, 'json', 'progress', 'file=s', 'force', 'regenerate');
 unless ($parsed) { &emit({ ok => 0, error => 'bad options' }, 2) }
+$opt{'force'} = 1 if $opt{'regenerate'};
 my $folder = $args[0] // '';
 unless (length $folder && -d $folder) {
 	&emit({ ok => 0, error => 'the show folder is not here' }, 2);
@@ -59,7 +65,7 @@ for my $file ( @files ) {
 	my $before = $total > 0 ? $done / $total * 100 : 0;
 	my $after = $total > 0 ? ($done + 1) / $total * 100 : 100;
 
-	if (&subs::music_subtitle_ready($file)) {
+	if (!$opt{'force'} && &subs::music_subtitle_ready($file)) {
 		$present++;
 		&progress(phase => 'probe', done => $done + 1, total => $total, label => $label, percent => $after);
 		$done++;

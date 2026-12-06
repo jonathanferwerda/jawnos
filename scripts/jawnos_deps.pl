@@ -76,6 +76,7 @@ use JawnOS::Packages;
 
 my ($report_only, $json, $sh, $install, $yes, $desktop, $extras_only, $no_extras, $local_lib, $freshness, $strict, $fixtures, $android, $android_update, $android_keep, $report_file, $after_update);
 my @only;
+my @whisper_models;
 GetOptions(
 	'report'      => \$report_only,
 	'json'        => \$json,
@@ -95,6 +96,7 @@ GetOptions(
 	'android-keep=i' => \$android_keep,
 	'report-file=s' => \$report_file,
 	'only=s@'     => \@only,
+	'whisper-model=s@' => \@whisper_models,
 ) or die "bad options\n";
 
 $install = 1 if $yes;
@@ -206,6 +208,13 @@ if ($extras_only) {
 			exit 2;
 		}
 	}
+	if ($install && (!%only || $only{'whisper'})) {
+		# Refresh the wrapper and install a named model even when the engine is
+		# already present: that is the whole point of --whisper-model on a working
+		# box, and a stale installed wrapper is otherwise never replaced.
+		refresh_whisper_tool();
+		download_whisper_models() if @whisper_models && have_whisper();
+	}
 	my @want = grep { !%only || $only{$_->{'id'}} }
 		grep { !$_->{'check'}->() } @extras;
 	if (!@want) { print "Optional applications: all present.\n"; exit 0; }
@@ -216,6 +225,7 @@ if ($extras_only) {
 		print "\nInstall them now? [Y/n] ";
 		my $a = <STDIN>; $a = 'y' if !defined $a;
 		exit 1 if $a =~ /^n/i;
+		refresh_whisper_tool();
 	}
 	foreach my $e (@want) { $e->{'install'}->(); }
 	exit( (grep { !$_->{'check'}->() } @want) ? 1 : 0 );
@@ -632,10 +642,19 @@ WRAP
 }
 
 sub download_whisper_models {
-	# The models are the big part; keep them between upgrades. The part file
-	# lives beside the model, not in /tmp: on a machine where /tmp is a tmpfs,
-	# rename() across filesystems fails and leaves the engine with no model.
-	foreach my $name (qw(base tiny)) {
+	# The models are the big part; keep them between upgrades. base and tiny are
+	# the default install; --whisper-model adds a better one (base.en, small.en-q5_1
+	# and so on) when a machine has the room for it. The part file lives beside the
+	# model, not in /tmp: on a machine where /tmp is a tmpfs, rename() across
+	# filesystems fails and leaves the engine with no model.
+	my @wanted = qw(base tiny);
+	foreach my $extra (@whisper_models) {
+		my $name = whisper_model_name($extra);
+		next unless length $name;
+		push @wanted, $name;
+	}
+	my %seen;
+	foreach my $name (grep { !$seen{$_}++ } @wanted) {
 		my $path = whisper_models_dir() . "/ggml-$name.bin";
 		next if -s $path;
 		my $tmp = "$path.part";
@@ -646,7 +665,39 @@ sub download_whisper_models {
 			next;
 		}
 		rename $tmp, $path;
+		print "  whisper: installed the $name model beside base and tiny.\n" unless $name eq 'base' || $name eq 'tiny';
 	}
+}
+
+# A model name from --whisper-model is a name, not a path: accept the short form
+# and forgive a pasted ggml-... .bin so either spelling works.
+sub whisper_model_name {
+	my ($name) = @_;
+	$name = '' unless defined $name;
+	$name =~ s/^\s+|\s+$//g;
+	$name =~ s/^ggml-//;
+	$name =~ s/\.bin$//;
+	return $name =~ /^[A-Za-z0-9._-]+$/ ? $name : '';
+}
+
+# The installed whisper_tool.py is what the shell wrapper runs, so a tree whose
+# repo copy has new flags must replace an older installed copy even when the
+# engine itself is already present. Returns true when it wrote the file.
+sub refresh_whisper_tool {
+	my $src = "$FindBin::Bin/whisper_tool.py";
+	return 0 unless -f $src;
+	my $dst = "$whisper_dir/whisper_tool.py";
+	# Only on an installed engine with a Python wrapper, not a native-only tree.
+	return 0 unless -f $dst || -x "$whisper_dir/venv/bin/python3";
+	my $new = '';
+	my $old = '';
+	if (open(my $nf, '<', $src)) { local $/; $new = <$nf> // ''; close $nf; }
+	if (-f $dst && open(my $of, '<', $dst)) { local $/; $old = <$of> // ''; close $of; }
+	return 0 if length $new && $new eq $old;
+	return 0 unless copy($src, $dst);
+	chmod 0755, $dst;
+	print "  whisper: refreshed whisper_tool.py from the tree (installed copy was stale).\n";
+	return 1;
 }
 
 sub whisper_models_dir { return "$whisper_dir/models"; }
@@ -2108,6 +2159,10 @@ if (@missing_modules) {
 }
 
 unless ($no_extras) {
+	if ($install) {
+		refresh_whisper_tool();
+		download_whisper_models() if @whisper_models && have_whisper();
+	}
 	if (@missing_extras) {
 		print "\nOptional applications:\n";
 		foreach my $e (@missing_extras) { $e->{'install'}->(); }

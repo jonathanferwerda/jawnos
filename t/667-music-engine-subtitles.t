@@ -49,7 +49,8 @@ like($help, qr/fetches the sidecar and draws its cues over the engine picture/,
 # --- the sidecar is cleaned on the way out ----------------------------------
 like($js, qr/replace\(\/\^\[ \\t\]\*>\+\[ \\t\]\*\/gm, ''\)/, 'the parser strips the >> turn marker');
 like($subtitle, qr/sub music_subtitle_clean_vtt/, 'the server has a VTT cleaner');
-like($manager, qr/music_subtitle_clean_vtt\(\$text\)/, 'the media route serves the cleaned VTT');
+like($subtitle, qr/subs::provides\('subtitle_glossary_apply'\)/, 'the cleaner asks the loader whether the glossary exists');
+like($manager, qr/music_subtitle_clean_vtt\(\$text, dirname\(\$file\)\)/, 'the media route serves the cleaned VTT with its folder');
 
 my $raw = "WEBVTT\n\n"
 	. "00:00:01.000 --> 00:00:09.000\n"
@@ -67,6 +68,24 @@ is(scalar @timestamps, 3, 'the two-sentence cue is split and the annotation cue 
 like($clean, qr/00:00:0[2-8]\.\d{3} --> .*\nThis is the next line\./,
 	'the second sentence gets its own later cue');
 like($clean, qr/War!/, 'real dialogue is kept');
+
+# --- the folder glossary touches cue text, never the timestamps -------------
+{
+	no warnings qw(redefine once);
+	*subs::subtitle_glossary_apply = sub {
+		my ($folder, $text) = @_;
+		return $text unless defined $folder && length $folder && $folder eq '/show';
+		$text =~ s/\bWar\b/Battle/g;
+		return $text;
+	};
+}
+my $gloss_raw = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nWar!\n";
+my $glossed = subs::music_subtitle_clean_vtt($gloss_raw, '/show');
+like($glossed, qr/Battle!/, 'the folder glossary rewrites cue text');
+like($glossed, qr/00:00:01\.000 --> 00:00:02\.000/, 'and leaves the timestamps in place');
+like($glossed, qr/\AWEBVTT/, 'and keeps the header');
+my $unfoldered = subs::music_subtitle_clean_vtt($gloss_raw);
+like($unfoldered, qr/War!/, 'no folder means no glossary');
 
 # --- the parser, run in node ------------------------------------------------
 my ($pure) = $js =~ /(function musicSubtitleTime\(value\)\s*\{.*?function musicSubtitleCueAt\(cues, now\)\s*\{.*?\n\})/s;
