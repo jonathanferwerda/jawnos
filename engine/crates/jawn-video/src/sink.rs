@@ -1370,6 +1370,14 @@ pub(crate) fn h264_encoder_options(
                 "h264_vaapi",
                 "-qp",
                 "23",
+                // No B-frames: hardware reordering (VA-API measured on Intel
+                // HD 530) shifts the video presentation timeline one frame
+                // later than the audio muxed from a second input, a 40 ms A/V
+                // offset at 25 fps (41.7 ms at 23.976). Software is baseline/
+                // zerolatency and never reorders; give hardware the same
+                // first-frame contract.
+                "-bf",
+                "0",
             ]));
         }
         HwEncoder::Qsv => {
@@ -1390,6 +1398,8 @@ pub(crate) fn h264_encoder_options(
                 "veryfast",
                 "-global_quality",
                 "23",
+                "-bf",
+                "0",
             ]));
         }
         HwEncoder::Nvenc => {
@@ -1409,6 +1419,8 @@ pub(crate) fn h264_encoder_options(
                 "vbr",
                 "-cq",
                 "23",
+                "-bf",
+                "0",
                 "-b:v",
                 maxrate,
             ]));
@@ -3421,6 +3433,33 @@ mod tests {
         // NVENC's target bitrate follows the same cap, not a hardcoded 5M.
         let nvenc_rate = nvenc.iter().position(|a| a == "-b:v").expect("a b:v flag");
         assert_eq!(nvenc[nvenc_rate + 1], "5M", "720p nvenc target");
+    }
+
+    #[test]
+    fn hardware_encoders_disable_b_frames_for_audio_sync() {
+        let fps = FrameRate::hz(25);
+        for encoder in [HwEncoder::Vaapi, HwEncoder::Qsv, HwEncoder::Nvenc] {
+            let args = stream_arguments_with_encoder(
+                StreamFormat::Fmp4,
+                640,
+                360,
+                fps,
+                None,
+                encoder,
+                DEFAULT_STREAM_MAX_HEIGHT,
+            )
+            .expect("hardware arguments");
+            let bf = args
+                .iter()
+                .position(|a| a == "-bf")
+                .unwrap_or_else(|| panic!("{encoder:?} has no -bf: {args:?}"));
+            assert_eq!(
+                args[bf + 1],
+                "0",
+                "{encoder:?} must not reorder: a B-frame delays video one frame \
+                 behind the audio muxed beside it"
+            );
+        }
     }
 
     #[test]

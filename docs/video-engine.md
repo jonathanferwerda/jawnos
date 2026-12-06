@@ -236,7 +236,12 @@ software path. The software level and bitrate cap follow the output height
 engine refuses the run without a hardware H.264 encoder; an uncapped Studio
 plan keeps the stream's default 1080 ceiling, and a plan `max_height` may ask
 for more only on that hardware path. The hardware encoders keep their own level
-and bitrate. The decoder asks ffmpeg for
+and bitrate. Hardware H.264 also runs with `-bf 0`: B-frames reorder the video,
+and the muxer shifts its presentation timeline one frame later than the audio
+streamed beside it (measured -40 ms at 25 fps and -41.7 ms at 23.976 fps on
+Intel HD 530 / `h264_vaapi`), an offset the 40 ms A/V gate refuses; the software
+`baseline`/`zerolatency` path already emits no B-frames, so every hardware path
+disables them to keep the same first-frame contract. The decoder asks ffmpeg for
 `-hwaccel auto` (a software fallback on a machine with no device), and the
 stream skips a `scale` when the frame is already at or below the ceiling and
 even, so a small preview is not upscaled for nothing; an odd or small frame
