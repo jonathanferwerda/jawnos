@@ -103,9 +103,9 @@ sub guide_audit_report {
 	my $window_start = $now - $days * 86400 * 1000;
 
 	my %by_surface = map { $_ => 0 } qw(ask act voice legacy remote other);
-	my %by_path = map { $_ => 0 } qw(fast funnel model remote legacy other);
+	my %by_path = map { $_ => 0 } qw(fast funnel model confirm remote legacy other);
 	my %known_surface = map { $_ => 1 } qw(ask act voice legacy remote other);
-	my %known_path = map { $_ => 1 } qw(fast funnel model remote legacy other);
+	my %known_path = map { $_ => 1 } qw(fast funnel model confirm remote legacy other);
 	my (%outcome, %topics, %verbs);
 	$outcome{$_} = 0 for qw(confirmed verified unverified undone failed repeated ignored staged ran worked);
 	my ($total, $cache_hits, $cache_known) = (0, 0, 0);
@@ -357,7 +357,7 @@ sub guide_audit_print {
 	my @surfaces = map { "$_ $v->{'surfaces'}{$_}" }
 		grep { $v->{'surfaces'}{$_} } qw(ask act voice legacy remote other);
 	my @paths = map { "$_ $v->{'paths'}{$_}" }
-		grep { $v->{'paths'}{$_} } qw(fast funnel model remote legacy other);
+		grep { $v->{'paths'}{$_} } qw(fast funnel model confirm remote legacy other);
 	print "\n== VOLUME\n";
 	print 'surfaces: ', (@surfaces ? join(', ', @surfaces) : '(none)'), "\n";
 	print 'paths:    ', (@paths ? join(', ', @paths) : '(none)'), "\n";
@@ -371,7 +371,7 @@ sub guide_audit_print {
 			$sp->{'count'}, $sp->{'avg'}, $sp->{'p50'}, $sp->{'p95'};
 		my @by_path = map {
 			"$_ $sp->{'by_path'}{$_}{'avg'} ms ($sp->{'by_path'}{$_}{'count'})"
-		} grep { exists $sp->{'by_path'}{$_} } qw(fast funnel model remote legacy other);
+		} grep { exists $sp->{'by_path'}{$_} } qw(fast funnel model confirm remote legacy other);
 		print 'by path: ', (@by_path ? join(', ', @by_path) : '(none)'), "\n";
 	}
 	else {

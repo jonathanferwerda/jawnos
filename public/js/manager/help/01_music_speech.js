@@ -5,6 +5,11 @@
 function helpPlayMusic(query, cb, shuffle, add) {
 	var q = $.trim(query || '');
 	if (!q) { cb('I did not catch what to play.'); return; }
+	// A bare "play music" is not a search for the word "music". When the player
+	// already holds a track, the person means resume it; when it holds nothing,
+	// ask what to play rather than searching the library for the word.
+	var generic = /^(?:the music|some music|a thing|music|something|anything|stuff|it|that|this|more)$/i;
+	if (generic.test(q)) { helpMusicResume(q, cb); return; }
 	$.get('/manager/help/music', { q: q, shuffle: shuffle ? 1 : 0, add: add ? 1 : 0 }, function (r) {
 		if (!r || !r.found) { cb('I searched the library for “' + q + '” but found nothing to play.'); return; }
 		// every match rides along, so a show plays as a list of its episodes
@@ -27,6 +32,52 @@ function helpPlayMusic(query, cb, shuffle, add) {
 			cb('Playing ' + r.title + '.', 'Now playing ' + r.title + '.');
 		}
 	}).fail(function () { cb('I could not reach the music library.'); });
+}
+
+// The bare "play" path: read the player's own state, resume the loaded track
+// through the app's transport, then read the state back until it proves playing.
+// The player lives in a browser, so the transport POST is only a command; the
+// state read is the truth the answer is built on. It never searches the library.
+function helpMusicResume(q, cb) {
+	$.get('/manager/music/transport_state', function (st) {
+		if (!st || st.ok === 0 || st.error) {
+			cb('I could not read the player.', 'I could not read the player.', { ok: false });
+			return;
+		}
+		if (!st.file) {
+			cb('There is nothing loaded to resume. What should I play?', 'There is nothing loaded to resume. What should I play?', { ok: false });
+			return;
+		}
+		var label = st.title || st.file;
+		if (st.playing) {
+			var already = 'Already playing ' + label + '.';
+			cb(already, already, { ok: true, verified: true });
+			return;
+		}
+		$.post('/manager/music/transport', { action: 'play' }, function (r) {
+			if (!r || r.ok === 0 || r.error) {
+				cb('I could not resume the music.', 'I could not resume the music.', { ok: false });
+				return;
+			}
+			var tries = 0;
+			var miss = 'I asked the player to resume, but it is still paused.';
+			var poll = function () {
+				$.get('/manager/music/transport_state', function (s2) {
+					if (s2 && s2.playing) {
+						var done = 'Resumed ' + (s2.title || s2.file || label) + '.';
+						cb(done, done, { ok: true, verified: true });
+						return;
+					}
+					if (++tries >= 6) { cb(miss, miss, { ok: false }); return; }
+					setTimeout(poll, 250);
+				}).fail(function () {
+					if (++tries >= 6) { cb(miss, miss, { ok: false }); return; }
+					setTimeout(poll, 250);
+				});
+			};
+			setTimeout(poll, 250);
+		}).fail(function () { cb('I could not resume the music.', 'I could not resume the music.', { ok: false }); });
+	}).fail(function () { cb('I could not read the player.', 'I could not read the player.', { ok: false }); });
 }
 
 // A message set to the Guide from outside this window: a clip the house heard

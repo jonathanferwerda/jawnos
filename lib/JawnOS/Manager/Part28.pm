@@ -797,6 +797,18 @@ sub remote_command_execute($c, $action) {
 		return 'closed the ' . $app . ' window';
 	}
 	if ($a eq 'play_music' && $action->{'query'}) {
+		# A bare play is a transport resume, not a library search for the word.
+		# The primitive executor owns that answer, so the voice, a program step and
+		# a learned verb share it with the local Guide. A named track, artist,
+		# album, show or episode keeps the search path below unchanged.
+		my $q = $action->{'query'};
+		$q = '' if ref $q;
+		$q =~ s/^\s+|\s+$//g;
+		if ($q =~ /^(?:the music|some music|a thing|music|something|anything|stuff|it|that|this|more)$/i) {
+			my %p = map { $_ => $action->{$_} }
+				grep { defined $action->{$_} && !ref $action->{$_} } qw(query shuffle add);
+			return &_guide_primitive_execute($c, 'play_music', \%p, $action, {});
+		}
 		my $r = help_music_file($c, $action->{'query'}, $action->{'shuffle'}, $action->{'add'});
 		return 'found nothing to play for "' . $action->{'query'} . '"' unless $r->{'found'};
 		my $list = ($r->{'files'} && scalar @{$r->{'files'}}) ? $r->{'files'} : [ $r->{'file'} ];

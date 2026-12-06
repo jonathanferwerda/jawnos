@@ -95,7 +95,7 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'play_music',
-		desc => 'search the music and video library for what the person named - a show, an artist, an album, a track - and play every match as a list of episodes or songs. A track already in the queue is jumped to; otherwise its album is queued so the next track follows. Set "shuffle" to 1 when they ask for a shuffle. Set "add" to 1 only when they say to add that track to the playlist or queue, which keeps the list already playing',
+		desc => 'search the music and video library for the track, artist, album, show or episode the person named, and play every match as a list of episodes or songs. Use it only for a named thing: a bare "play music", "resume" or "unpause" means the Music app\'s transport play when a track is loaded, and a bare "pause" or "stop" means the transport, using {"action":"app","app":"music","do":"transport","params":{"action":"play"}} with play, pause or stop. If nothing is loaded and nothing is named, ask what to play. A track already in the queue is jumped to; otherwise its album is queued so the next track follows. Set "shuffle" to 1 when they ask for a shuffle. Set "add" to 1 only when they say to add that track to the playlist or queue, which keeps the list already playing',
 		example => '{"action":"play_music","query":"friends"}',
 		args => {
 			'add' => 0,

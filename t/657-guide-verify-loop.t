@@ -34,7 +34,7 @@ like( $help, qr/staged: !!\(r\.staged \|\| r\.outcome === 'staged'\)/, 'the verb
 like( $help, qr/changed: r\.verified \? true : undefined/, 'a verified write counts as changed' );
 like( $help, qr/cb\(said, said, result\)/, 'the staged verb passes its result to the callback' );
 like( $help, qr/cb\(r\.observation \|\| 'done', '', result\)/, 'the plain verb passes its result to the callback' );
-like( $help, qr/function \(obs, friendly\) \{ cb\(obs, friendly, \{ ok: !!friendly \}\); \}/,
+like( $help, qr/function \(obs, friendly, result\) \{[\s\S]*?cb\(obs, friendly, result \|\| \{ ok: !!friendly \}\);/,
 	'a delegated player still reports a result' );
 like( $help, qr/cb\('That command did not run\.', '', \{ ok: false \}\)/, 'a verb failure reports ok false' );
 like( $help, qr/cb\('The search failed\.', '', \{ ok: false \}\)/, 'a local failure reports ok false' );

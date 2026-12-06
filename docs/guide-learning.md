@@ -60,6 +60,18 @@ guessing between `find`, `app` and a tool. A question such as "how much money do
 I have available" should start on `money`, which answers from the Accounting
 ledger in one step.
 
+A bare play is a transport step, not a search. "Play music", "play something" or
+"resume" with a track loaded means the Music app's own transport play
+(`{"action":"app","app":"music","do":"transport","params":{"action":"play"}}`);
+a bare "pause" or "stop" is the same transport with `pause` or `stop`.
+`play_music` is only for a named track, artist, album, show or episode; a bare
+query such as `music` would search the library for the word and reload the queue,
+so the prompt and the fast path both refuse it. The local Guide and the voice
+executor (`remote_command_execute`) do the same on the server: a generic query
+reads the player state, resumes the loaded track through
+`Manager::music_transport_local`, reads the state back up to four times at 0.25 s,
+and says what is already playing or asks what to play when nothing is loaded.
+
 A held write stops the loop with the confirmation question: `/manager/help/verb`
 carries the `staged` marker (and `confirm`) beside the observation, so the next
 turn is the person's yes instead of the model asking again. A verified action

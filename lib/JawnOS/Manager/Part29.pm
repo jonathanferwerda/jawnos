@@ -684,6 +684,17 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		return 'no app named' unless ($action->{'app'} // '') ne '';
 		return &remote_command_execute($c, $action);
 	}
+	# Playing media is a built-in too. `_guide_primitive_execute` owns the line
+	# between a named search and a bare resume, so a program step, a learned verb,
+	# a binding and the voice's remote executor all share one answer.
+	if ($name eq 'play_music') {
+		my %p;
+		foreach my $k (qw(query shuffle add)) {
+			next unless defined $action->{$k} && !ref $action->{$k};
+			$p{$k} = $action->{$k};
+		}
+		return &_guide_primitive_execute($c, 'play_music', \%p, $action, $opts);
+	}
 	# Money is a built-in read over the Accounting ledger, independent of the app
 	# the person has attached. It maps each mode onto the action the Budget app
 	# already declares, so the spoken answer is the route's own speech and the
@@ -1283,6 +1294,39 @@ sub _guide_primitive_execute($c, $prim, $p, $action, $opts) {
 		return &help_search_summary(&help_search($q, &media_unlock_device($c)));
 	}
 	if ($prim eq 'play_music') {
+		# A bare "play music" (or something/anything/more) names no media: it is
+		# a resume through the Music app's own transport, never a library search
+		# for the word. The local Guide's browser does the same (helpMusicResume);
+		# this is the server path the voice, a program step and a learned verb use.
+		my $q = defined $p->{'query'} ? $p->{'query'} : '';
+		$q = '' if ref $q;
+		$q =~ s/^\s+|\s+$//g;
+		if ($q =~ /^(?:the music|some music|a thing|music|something|anything|stuff|it|that|this|more)$/i) {
+			my $state = eval { &music_transport_state() } || {};
+			my $file = $state->{'file'} // '';
+			my $label = $state->{'title'} // '';
+			$label = $file if !length $label;
+			$label = 'the current track' if !length $label;
+			return 'Already playing ' . $label . '.'
+				if length $file && $state->{'playing'};
+			if (length $file) {
+				# The player lives in a browser, so the transport command only asks;
+				# the state read is the proof the answer is built on. Four reads at
+				# 0.25 s is one second at worst, short of the voice turn's timeout.
+				eval { &music_transport_local('play') };
+				foreach my $try (1 .. 4) {
+					select(undef, undef, undef, 0.25);
+					my $now = eval { &music_transport_state() } || {};
+					next unless $now->{'playing'};
+					$label = $now->{'title'} // '';
+					$label = $now->{'file'} if !length $label;
+					$label = 'the current track' if !length $label;
+					return 'Resumed ' . $label . '.';
+				}
+				return 'I asked the player to resume, but it is still paused.';
+			}
+			return 'There is nothing loaded to resume. What should I play?';
+		}
 		my $r = help_music_file($c, $p->{'query'}, $p->{'shuffle'}, $p->{'add'});
 		return 'found nothing to play' unless $r->{'found'};
 		my $list = ($r->{'files'} && scalar @{$r->{'files'}}) ? $r->{'files'} : [ $r->{'file'} ];

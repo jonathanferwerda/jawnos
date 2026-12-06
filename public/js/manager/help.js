@@ -872,7 +872,12 @@ function helpDoAction(a, cb, turn, panel) {
 		return;
 	}
 	if (a.action === 'play_music') {
-		helpPlayMusic(a.query || '', function (obs, friendly) { cb(obs, friendly, { ok: !!friendly }); }, a.shuffle, a.add);
+		helpPlayMusic(a.query || '', function (obs, friendly, result) {
+			// A bare play resumes the loaded track; helpPlayMusic proves it with a
+			// read-back, and that success belongs in the turn row.
+			if (result && result.verified && turn) { helpTurnOutcome(turn, { ok: 1, outcome: 'verified' }); }
+			cb(obs, friendly, result || { ok: !!friendly });
+		}, a.shuffle, a.add);
 		return;
 	}
 	if (a.action === 'page') {

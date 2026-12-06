@@ -339,6 +339,64 @@ sub action_34818 {
 	}
 	$rule_text .= ' ' . join(' ', grep { defined && length } map { $context->{$_} } qw/title view appointment/);
 	$rule_text .= ' ' . ($t->{'title'} // '') if $t;
+	# A bare yes when this machine is holding a proposal is the second half of
+	# the turn before it, not a new question: run the held action here, through
+	# the same executor the Staged card uses, instead of asking the model to
+	# reconstruct it. The row is deleted before it runs, so a double turn cannot
+	# run it twice. This sits before the model guard so a confirmation still
+	# works with no model selected.
+	if (length $question && &_guide_confirmation_line($question)) {
+		# The pending helpers live in Manager's lazy parts. The eval keeps a
+		# narrow load of this controller (a test that drives the model path) from
+		# dying here; the real request's AUTOLOAD resolves them as usual.
+		my $held = eval { &app_action_pending_list($c, $device) };
+		my $row = (ref $held eq 'ARRAY' && @{$held}) ? $held->[0] : undef;
+		if (ref $row eq 'HASH') {
+			my $result = eval { &app_action_pending_confirm($c, $row->{'id'}) };
+			my $ok = (ref $result eq 'HASH' && $result->{'ok'}) ? 1 : 0;
+			my $inner = (ref $result eq 'HASH' && ref $result->{'result'} eq 'HASH')
+				? $result->{'result'} : {};
+			my $speech = $ok
+				? (($result->{'observation'} // '') || $inner->{'speech'} || 'Done.')
+				: (($result->{'error'} // '') || $inner->{'error'} || 'That did not work.');
+			my $outcome = $ok ? ($inner->{'verified'} ? 'verified' : 'ran') : 'failed';
+			my $result_uuid;
+			if ($ok) {
+				$result_uuid = $inner->{'uuid'};
+				$result_uuid = $inner->{'data'}{'uuid'}
+					if !defined $result_uuid && ref $inner->{'data'} eq 'HASH';
+			}
+			my $do = $row->{'do'} // '';
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'confirm',
+				device => $device,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => $speech,
+				model => 'pending',
+				latency_ms => &subs::rightNow() - $started,
+				action => ($do eq 'program' ? 'program' : 'app'),
+				action_args => {
+					app => $row->{'app'},
+					do => $row->{'do'},
+					params => { %{ ref $row->{'params'} eq 'HASH' ? $row->{'params'} : {} } },
+				},
+				action_ok => $ok,
+				action_app => $row->{'app'},
+				action_result_uuid => $result_uuid,
+				outcome => $outcome,
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => 'say', text => $speech },
+				turn => $turn,
+			});
+			return;
+		}
+	}
 	# The allow-list is the same registry the prompt is built from, plus the
 	# runtime (learned) verbs; the page verb is only offered on a turn that
 	# actually carries a page. The Help window itself is the `guide`; a `?` button
@@ -450,6 +508,12 @@ sub action_34818 {
 			$system .= "When an APP ACTIONS block is present, use only a listed \"do\" and its parameter names in \"params\". A read runs at once; a write is proposed first - call app again with \"confirmed\":1 only after the person agrees, and never say it is done before the result says so.\n";
 		}
 	}
+	# The player's own state, so a plain "play music" resumes instead of searching
+	# the library again. Only a Music turn reads it; the helper's eval keeps a
+	# window that did not load the Music app from failing this turn.
+	$system .= &_guide_music_now(
+		($prompt_app eq 'music' || $app_actions_for eq 'music' || $rule_text =~ /\bmusic\b/i) ? 1 : 0
+	);
 	if ($context->{'title'}) {
 		$system .= 'They are looking at the window \'' . $context->{'title'} . '\''
 			. ($context->{'view'} ? ' (view: ' . $context->{'view'} . ')' : '')
@@ -1555,6 +1619,72 @@ sub action_37719 {
 	return $c->render(json => { ok => 0, error => ($r->{'error'} // 'I could not record that gesture.') })
 		unless $r->{'ok'};
 	$c->render(json => { ok => 1, name => ($r->{'name'} // ''), uuid => ($r->{'uuid'} // '') });
+}
+
+# Is this line a bare yes, and nothing else? A confirmation only confirms when
+# no new command rides on it: "yes, pause music" still names a command and must
+# go to the model. Normalize the words, take out the known confirmation forms,
+# and accept only when nothing but filler is left. A refusal is never a yes.
+sub _guide_confirmation_line {
+	my ($text) = @_;
+	$text = '' unless defined $text;
+	my $s = lc "$text";
+	# Curly apostrophes are the same apostrophe to a person.
+	$s =~ tr/\x{2018}\x{2019}\x{02BC}/'''/;
+	$s =~ s/[^a-z0-9'\s]+/ /g;
+	$s =~ s/\s+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	return 0 unless length $s;
+	# Take out the multi-word confirmations first, longest first, so
+	# "you don't need to confirm" is not half-eaten by "don't need to confirm".
+	my @phrases = (
+		"you don't need to confirm", "you do not need to confirm",
+		"don't need to confirm", "do not need to confirm",
+		"no need to confirm", "no confirmation needed",
+		"that's right", "that is right",
+		"go ahead", "do it", "please do", "i confirm",
+		"yes please", "sure thing", "of course", "sounds good", "go for it",
+	);
+	foreach my $p ( sort { length($b) <=> length($a) } @phrases ) {
+		$s =~ s/(?<!\w)\Q$p\E(?!\w)/ /g;
+	}
+	$s =~ s/\s+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	return 1 unless length $s;
+	# A refusal or a stop is not a yes, even when a stray confirmation word sits
+	# beside it ("yes, don't" should not run anything).
+	return 0 if $s =~ /(?<!\w)(?:no|nope|nah|don't|dont|cancel|stop|abort|quit|wait|never|nevermind)(?!\w)/;
+	my %word = map { $_ => 1 } qw(
+		yes yeah yep yup sure ok okay alright correct confirm absolutely
+		definitely please right indeed affirmative
+	);
+	foreach my $w ( split /\s+/, $s ) {
+		return 0 unless $word{$w};
+	}
+	return 1;
+}
+
+# The MUSIC NOW block. The state reader lives in the Music app; the eval keeps a
+# narrow load from failing the turn, and the block is empty when the state could
+# not be read, so the prompt never claims a state nobody saw.
+sub _guide_music_now {
+	my ($is_music) = @_;
+	return '' unless $is_music;
+	my $state = eval { &music_transport_state() };
+	return &_guide_music_now_block($state);
+}
+
+sub _guide_music_now_block {
+	my ($state) = @_;
+	return '' unless ref $state eq 'HASH';
+	my $playing = $state->{'playing'} ? 'playing' : 'paused';
+	my $what = $state->{'title'} // '';
+	$what = $state->{'file'} // '' unless length $what;
+	my $block = "\nMUSIC NOW - the player is $playing"
+		. (length $what ? ": '$what'.\n" : "; nothing is loaded.\n");
+	$block .= "A bare \"play music\", \"resume\" or \"unpause\" is the Music app's transport action play, not the play_music search; a bare \"pause\" or \"stop\" is the transport too. play_music is only for a named track, artist, album or show; when nothing is loaded and nothing is named, ask what to play.\n";
+	$block .= "Use {\"action\":\"app\",\"app\":\"music\",\"do\":\"transport\",\"params\":{\"action\":\"play|pause|stop\"}}.\n";
+	return $block;
 }
 
 1;
