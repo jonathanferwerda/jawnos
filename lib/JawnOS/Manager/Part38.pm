@@ -234,11 +234,20 @@ sub music_montage_spawn($folder) {
 	}
 	close $fh;
 	my $root = $folder;
+	# fork => 1 is not optional: a build that runs inline holds the request worker
+	# for the length of the season, and a die inside the inner eval used to leave
+	# only a blank tile and no reason anywhere. The child is its own process, and
+	# a build that does not finish says why in the log.
 	&subs::subprocessor(sub {
 		Mojo::IOLoop->reset;
-		eval { &music_montage_build($root, $lock) };
+		my $result = eval { &music_montage_build($root, $lock) };
+		my $error = $@;
+		unless ($result) {
+			my $why = $error ? ($error =~ s/\s+/ /gr) : 'the build did not finish';
+			eval { &subs::log_writer('music montage: ' . $root . ' - ' . $why) };
+		}
 		unlink $lock;
-	}, { name => 'music montage' });
+	}, { name => 'music montage', fork => 1 });
 	return 1;
 }
 

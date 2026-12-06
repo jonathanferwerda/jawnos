@@ -352,9 +352,16 @@ sub music_song_probe($ctx, $f) {
 	# A folder of episodes shares one montage sheet, so the row carries its tile
 	# instead of a per-row /file_open poster request. A miss stays pending and
 	# the client asks /manager/music_montage until the background job is done.
-	# A standalone Music test loads this file without Manager.pm's forward
-	# declarations, so only ask for the montage when that helper is present.
-	if (defined &music_montage_row
+	# A `defined &` check cannot be the gate: Declarations.pm only
+	# forward-declares the helper, so it stays undefined in the live worker until
+	# the first call loads Part38 through AUTOLOAD. Ask the Manager index, which
+	# names every helper AUTOLOAD can resolve and is absent in a standalone Music
+	# test that must not call a helper it does not have.
+	my $montage_helper = do {
+		no warnings 'once';
+		exists $JawnOS::Manager::Index::SUB{'music_montage_row'};
+	};
+	if ($montage_helper
 		&& ($f->{'type'} // '') eq 'video' && !$f->{'archive'} && !length($f->{'remote_uuid'} // '')) {
 		my $montage = &music_montage_row($f);
 		$f->{'montage'} = $montage if ref $montage eq 'HASH';

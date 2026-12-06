@@ -92,7 +92,7 @@ my @jobs;
 {
 	no warnings 'redefine';
 	local *subs::subprocessor = sub {
-		push @jobs, { name => $_[1]->{'name'}, body => $_[0] };
+		push @jobs, { name => $_[1]->{'name'}, fork => $_[1]->{'fork'}, body => $_[0] };
 		return 1;
 	};
 
@@ -111,6 +111,7 @@ my @jobs;
 	is($stale->{'ready'}, 0, 'a changed poster is not ready');
 	is(scalar @jobs, 1, 'the first poll starts the folder job');
 	is($jobs[0]->{'name'}, 'music montage', 'the job is named');
+	is($jobs[0]->{'fork'}, 1, 'the job is forced into its own process, never the request worker');
 	is(ref $jobs[0]->{'body'}, 'CODE', 'the job carries the build body');
 
 	my $again = Manager::music_montage_status($dir);
@@ -152,6 +153,7 @@ my $template   = source('templates/apps/music/track_rows.html.ep');
 my $js         = source('public/js/music.js');
 my $css        = source('public/css/music.css');
 my $music      = source('perl/Music/07_song_maker.pl');
+my $part38     = source('lib/JawnOS/Manager/Part38.pm');
 
 like($routes, qr/\[58318, 'get', '\/manager\/music\/montage', 'action_58318'\]/,
 	'the montage route is in the route table');
@@ -182,6 +184,11 @@ like($css, qr/music_montage_tile/, 'the sheet tile has a style');
 like($css, qr/--music_montage_scale:\s*0\.28/, 'the 56px card scales the 200px tile');
 like($css, qr/--music_montage_scale:\s*0\.21/, 'the 42px phone card scales it too');
 
+like($music, qr/exists \$JawnOS::Manager::Index::SUB\{'music_montage_row'\}/,
+	'the row gate asks the Manager index, which names the lazy helper');
+unlike($music, qr/defined &music_montage_row/,
+	'a forward declaration does not define the sub, so defined() never opens the gate');
+like($part38, qr/log_writer\(.*music montage/, 'a build that does not finish leaves a reason in the log');
 like($music, qr/music_montage_row\(\$f\)/, 'a probed video row asks for its tile');
 like($music, qr/\$entry->\{'montage'\} = \$f->\{'montage'\}/,
 	'the manifest entry carries the layout');
