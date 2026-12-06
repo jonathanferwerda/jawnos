@@ -92,5 +92,14 @@ like( $wiring, qr/run\.sig === sig && run\.result && run\.result\.ok/, 'the Guid
 like( $mgr, qr/run\.sig === sig && run\.result && run\.result\.ok/, 'the associate refuses a repeated successful action' );
 like( $wiring, qr/if \(run && run\.result && run\.result\.ok && run\.obs\)/, 'the Guide cap reports a success instead of the canned failure' );
 like( $mgr, qr/if \(run && run\.result && run\.result\.ok && run\.obs\)/, 'the associate cap reports a success instead of the canned failure' );
+# ----------------------------------------------------- the composer takes the caret
+like( $mgr, qr/function assistantOpen\(\) \{[\s\S]*?var panel = assistantOpenPanel\(assistantPanel\(\)\);[\s\S]*?\.assistant_question'\)\.first\(\)\.focus\(\);[\s\S]*?return panel;/,
+	'opening the associate from its icon puts the caret in the composer' );
+like( $part, qr/assistantOpenPanel\(clone\);[\s\S]*?\.assistant_question'\)\.first\(\)\.focus\(\);/,
+	'a spawned associate focuses its composer after it is shown' );
+like( $part, qr/var open = assistantOpenPanel\(existing\.first\(\)\);\s*open\.find\('\.assistant_question'\)\.first\(\)\.focus\(\);/,
+	'reopening a remembered conversation focuses its composer' );
+like( $page, qr/assistantOpenPanel\(panel\);\s*panel\.find\('\.assistant_question'\)\.first\(\)\.focus\(\);/,
+	'the page agent focuses the same composer' );
 
 done_testing();

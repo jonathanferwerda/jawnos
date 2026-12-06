@@ -335,9 +335,10 @@ function assistantSpawn(source, reopened, conversation) {
 	if (!reopened && typeof jawnosAgentOpenRemember === 'function') { jawnosAgentOpenRemember('guide:' + conversation); }
 	assistantInitializer();
 	assistantButtonLabel(clone);
-	clone.find('.assistant_question').focus();
 	assistantChatAdd(clone, 'step', 'A fresh associate — this one keeps its own thread.');
 	assistantOpenPanel(clone);
+	// focus once the panel is shown: a hidden node takes no caret
+	clone.find('.assistant_question').first().focus();
 	return clone;
 }
 
@@ -386,6 +387,7 @@ function assistantOpenConversation(name, title, question) {
 	var existing = $('.assistant_view').filter(function () { return ($(this).attr('conversation') || '') === name; });
 	if (existing.length) {
 		var open = assistantOpenPanel(existing.first());
+		open.find('.assistant_question').first().focus();
 		if (topic) { open.data('topic', topic); }
 		if (question) {
 			open.find('.assistant_question').val(question);

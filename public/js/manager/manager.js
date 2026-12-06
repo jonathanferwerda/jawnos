@@ -643,7 +643,13 @@ function assistantOpenPanel(panel) {
 	return panel;
 }
 
-function assistantOpen() { return assistantOpenPanel(assistantPanel()); }
+function assistantOpen() {
+	var panel = assistantOpenPanel(assistantPanel());
+	// The associate is opened to say something to it: put the caret in its
+	// composer, so the first thing typed is the question.
+	if (panel && panel.length) { panel.find('.assistant_question').first().focus(); }
+	return panel;
+}
 
 // Open a fresh Guide associate scoped to one app: its conversation is kept under
 // the app's own name (app_<name>), so the thread comes back next time the ? is

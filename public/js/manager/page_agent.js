@@ -209,7 +209,7 @@ function pageAgentOpen(app, timestamp) {
 	panel.data('page_window', timestamp || '');
 	pageAgentEnable(panel, app || pageAgentApp(panel), true);
 	assistantOpenPanel(panel);
-	panel.find('.assistant_question').focus();
+	panel.find('.assistant_question').first().focus();
 }
 
 function pageAgentKind(el) {

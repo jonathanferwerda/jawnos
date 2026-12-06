@@ -205,6 +205,12 @@ function startMenuToggle(data) {
 	// a click the keyboard made carries no pointer detail; it opens onto the
 	// filter so the person can type straight away
 	var keyboard = (data['detail'] === 0);
+	// A computer opens the menu with the search under the caret too, so the first
+	// keystroke after a mouse press is the query. A phone keeps the menu as it
+	// was: focusing the field there would raise its soft keyboard on a mere open.
+	// A tab press or a refresh (a named source) only swaps the open menu's page,
+	// so it must not take the caret away from where the person already is.
+	var focus_on_open = !source && (keyboard || startMenuSearchOnOpen());
 	var st = $('#start_menu_toggle');
 	var start_menu = $('#start_menu');
 	var menu = localStorage.getItem('start_menu_menu') || '';
@@ -223,7 +229,7 @@ function startMenuToggle(data) {
 		// flash. A press on a tab (source 'menu') is the refresh, and always fetches.
 		if (!source && !startMenuLivePage(menu) && startMenuHtml[menu]) {
 			startMenuRender(startMenuHtml[menu], st);
-			if (keyboard) { startMenuFocusInitial(); }
+			if (focus_on_open) { startMenuFocusInitial(); }
 			return;
 		}
 		$.ajax({
@@ -241,7 +247,7 @@ function startMenuToggle(data) {
 					}
 					startMenuHtml[shown] = response.html;
 					startMenuRender(response.html, st);
-					if (keyboard) { startMenuFocusInitial(); }
+					if (focus_on_open) { startMenuFocusInitial(); }
 				}
 			}
 		});
@@ -756,11 +762,24 @@ function startMenuFocusRestore(info) {
 	if (target && target.length) { target.first().focus(); }
 }
 
-// Opened from the keyboard: the filter is the first thing to type in, unless
-// the search has taken its place, in which case the page tab is the landing.
+// Does opening the menu put the caret in its search? A desk does, so typing
+// straight after a mouse press is the query; a phone does not, because the focus
+// would raise the soft keyboard without the person asking for it. softKbDesk()
+// reads the server's device name and the pointer, so a touch laptop still counts
+// as a desk.
+function startMenuSearchOnOpen() {
+	return (typeof softKbDesk == 'function') && softKbDesk();
+}
+
+// Opened from the keyboard or a desk's pointer: the filter is the first thing to
+// type in. When the house search rides the menu's header the filter has stepped
+// aside, and that search box is the field instead; a menu without either lands
+// on its page tab.
 function startMenuFocusInitial() {
 	var filter = $('#start_menu_filter');
 	if (startMenuShown(filter)) { filter.first().focus(); return; }
+	var search = $('#start_menu #search');
+	if (startMenuShown(search)) { search.first().focus(); return; }
 	var tab = $('.start_menu_menu[aria-selected="true"]').first();
 	if (!tab.length) { tab = $('.start_menu_menu.selected').first(); }
 	if (tab.length) { tab.focus(); }

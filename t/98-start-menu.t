@@ -31,6 +31,18 @@ like($template, qr/id="internet_toggle"/, 'Internet is the one web entry point')
 my $menu_js = read_file(root() . '/public/js/manager/manager/05_start_menu.js');
 unlike($menu_js, qr/web_toggle/, 'the start menu no longer maps a Web icon');
 
+# A computer opens the menu with the search field under the caret, so the first
+# keystroke after a mouse press is the query. A phone opens it as it always did,
+# without focusing a field and raising its soft keyboard.
+like($menu_js, qr/var focus_on_open = !source && \(keyboard \|\| startMenuSearchOnOpen\(\)\);/,
+	'a pointer open can take the search focus, but a tab swap cannot');
+like($menu_js, qr/function startMenuSearchOnOpen\(\) \{\s*return \(typeof softKbDesk == 'function'\) && softKbDesk\(\);/s,
+	'and only a desk does - a phone keeps its menu');
+like($menu_js, qr/if \(focus_on_open\) \{ startMenuFocusInitial\(\); \}/,
+	'both a cached and a fresh menu land on the field');
+like($menu_js, qr/var search = \$\('#start_menu #search'\);\s*if \(startMenuShown\(search\)\) \{ search\.first\(\)\.focus\(\); return; \}/s,
+	'the menu-wide search is the field when it is the search home');
+
 # The dock's magnifier is the house's app search: after typing in #search, its
 # press must land on the Apps tab even when the Search window last remembered
 # Web or AI. The start menu's Search icon passes no tab and keeps the memory.
@@ -259,7 +271,7 @@ like($taskbar_js, qr/'height': '',/,
 # and that Help lives in the Apps list rather than at the foot.
 my ($start_menu_help) = $help_features =~ /\$topic\{'start_menu'\} = \{(.*?)\n\t\};/s;
 ok(defined $start_menu_help, 'the start_menu help topic is readable');
-like($start_menu_help, qr/2026-11-30/, 'the topic was verified against this rebuild');
+like($start_menu_help, qr/2026-12-06/, 'the topic was verified against this rebuild');
 like($start_menu_help, qr/Apps, Running, Upcoming, Expiring and System/,
 	'the guide names the labelled pages');
 like($start_menu_help, qr/search bar in the header/, 'the guide describes the app search');
