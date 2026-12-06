@@ -219,14 +219,17 @@ page agent records the presses, keys and field changes as the person works. It
 never records a password or a secret field. The gesture's `app` is the window the
 person actually worked in, not the one in front when they pressed Watch me, so a
 task shown in an app opened afterwards is scoped to that window. A built-in app
-(one in the start menu's app list) keeps its own name; every appointment window
-(programming, vape, laydown) shares one `appointment` scope, because they are the
-same window under different appointment names. Done posts the
+(one in the start menu's app list) keeps its own name; an appointment window is
+scoped by its part of speech (the `pos` in its settings): `appointment_service`
+covers every service appointment, while a product or idea appointment is a
+different scope, and a window with no pos is the bare `appointment`, which
+matches any appointment window. Done posts the
 recorded steps to
 `POST /manager/help/train`, which calls `agent_tool_gesture_train`: the steps
 must be 1..20 valid page actions, are named from the task words, and become a
 **proposed** gesture carrying the usual `app`, `surfaces` and `risk` (and,
-optionally, `slots`).
+optionally, `slots`). A **Test** button then replays the recorded steps on the
+same window, so the person sees the Guide do what it learned.
 Nothing runs and nothing changes on the page until a person approves it, then
 merges it in Configure → Plat → QA, exactly like any other gesture.
 

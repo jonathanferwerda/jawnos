@@ -640,9 +640,31 @@ sub agent_tool_gesture_propose {
 }
 
 # A gesture is scoped to one window. A built-in app - one in the start menu's
-# app list, gb::known_appts - keeps its own name. Every appointment window is the
-# same window under a different appointment name (programming, vape, laydown),
-# so they share one key: `appointment`. Returns '' for an empty name.
+# app list, gb::known_appts - keeps its own name. Appointment windows share the
+# window chrome but not always their behaviour, so they are keyed by part of
+# speech (the settings `pos`): `appointment_service` covers every service
+# appointment, and a product or idea appointment is a different scope. A window
+# with no pos is the bare `appointment`, which matches any appointment window.
+# Returns '' for an empty name.
+sub _agent_tool_gesture_pos {
+	my ($pos) = @_;
+	$pos = '' if ref $pos;
+	$pos =~ s/^\s+|\s+$//g;
+	$pos = lc $pos;
+	$pos =~ s/[^a-z0-9]+/_/g;
+	$pos =~ s/^_+|_+$//g;
+	return substr($pos, 0, 30);
+}
+
+sub _agent_tool_gesture_app_pos {
+	my ($app) = @_;
+	return '' unless defined $app && length $app;
+	return '' unless defined &subs::setting_grabber;
+	my $pos = eval { &subs::setting_grabber({ app => $app, setting => 'pos' }) };
+	return '' if ref $pos;
+	return &_agent_tool_gesture_pos($pos);
+}
+
 sub agent_tool_gesture_app_key {
 	my ($app) = @_;
 	$app = '' if ref $app;
@@ -652,28 +674,35 @@ sub agent_tool_gesture_app_key {
 	$app = '' if ref $app;
 	$app =~ s/^\s+|\s+$//g;
 	return '' unless length $app;
-	return $app if $app eq 'appointment';
+	return 'appointment' if $app eq 'appointment';
+	if ($app =~ /^appointment_(.+)$/) {
+		my $pos = &_agent_tool_gesture_pos($1);
+		return length $pos ? 'appointment_' . $pos : 'appointment';
+	}
 	my $known = $gb::known_appts;
 	# With no registry loaded, trust the name: guessing `appointment` would scope
 	# a real app's control to every appointment window.
 	return $app unless ref $known eq 'HASH';
 	return $app if $known->{$app};
-	return 'appointment';
+	my $pos = &_agent_tool_gesture_app_pos($app);
+	return length $pos ? 'appointment_' . $pos : 'appointment';
 }
 
 # Does a gesture scoped to $gapp belong on a turn scoped to $scope? An unscoped
-# turn matches anything; a generic appointment gesture matches any appointment
-# window; a built-in app matches only itself.
+# turn matches anything; an appointment gesture matches the same part of speech,
+# or any appointment window when one side has no pos; a built-in app matches only
+# itself.
 sub agent_tool_gesture_app_matches {
 	my ($gapp, $scope) = @_;
-	$gapp = '' if ref $gapp;
-	$scope = '' if ref $scope;
-	$gapp =~ s/^\s+|\s+$//g;
-	$scope =~ s/^\s+|\s+$//g;
-	return 0 unless length $gapp;
-	return 1 unless length $scope;
-	return 1 if $gapp eq $scope;
-	return &agent_tool_gesture_app_key($gapp) eq &agent_tool_gesture_app_key($scope) ? 1 : 0;
+	my $gk = &agent_tool_gesture_app_key($gapp);
+	my $sk = &agent_tool_gesture_app_key($scope);
+	return 0 unless length $gk;
+	return 1 unless length $sk;
+	return 1 if $gk eq $sk;
+	my $g_appt = ($gk eq 'appointment' || $gk =~ /^appointment_/);
+	my $s_appt = ($sk eq 'appointment' || $sk =~ /^appointment_/);
+	return 1 if $g_appt && $s_appt && ($gk eq 'appointment' || $sk eq 'appointment');
+	return 0;
 }
 
 # A person teaching a task: a named sequence of page actions the browser replays

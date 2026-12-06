@@ -110,7 +110,6 @@ my @STEPS = (
 	local *subs::jawn_version = sub { return '9.9.9' };
 	local *subs::random_string_creator = sub { return 'id' . (++$seq) };
 	local *subs::_agent_tool_head = sub { return 'basecommit' };
-	local *subs::unformat_name = sub { return defined $_[0] ? lc($_[0]) : '' };
 
 	my $valid = subs::agent_tool_gesture_validate({
 		name => 'music_evening', app => 'music', steps => \@STEPS,
@@ -212,13 +211,19 @@ my @STEPS = (
 		ok( $hit, 'active: ' . $t->{'name'} );
 	}
 
-	# An appointment window - programming, vape, laydown - is the same window
-	# under many names, so training scopes it to one generic key; a built-in app
-	# keeps its own name.
-	is( subs::agent_tool_gesture_app_key('programming'), 'appointment', 'a custom app is an appointment window' );
+	# An appointment window is keyed by its part of speech: service, product and
+	# idea appointments behave differently. A window with no pos is the bare
+	# `appointment`, which matches any appointment window.
+	$SETTINGS{"programming\0pos\0"} = 'service';
+	$SETTINGS{"vape\0pos\0"} = 'product';
+	$SETTINGS{"laydown\0pos\0"} = 'idea';
+	is( subs::agent_tool_gesture_app_key('programming'), 'appointment_service', 'a service appointment is keyed by its pos' );
+	is( subs::agent_tool_gesture_app_key('vape'), 'appointment_product', 'a product appointment is a different key' );
 	is( subs::agent_tool_gesture_app_key('music'), 'music', 'a built-in app keeps its own key' );
-	ok( subs::agent_tool_gesture_app_matches('appointment', 'vape'), 'an appointment gesture matches another appointment window' );
-	ok( !subs::agent_tool_gesture_app_matches('appointment', 'music'), 'but not a built-in app' );
+	ok( subs::agent_tool_gesture_app_matches('appointment_service', 'programming'), 'a service task matches another service appointment' );
+	ok( !subs::agent_tool_gesture_app_matches('appointment_service', 'vape'), 'but not a product appointment' );
+	ok( subs::agent_tool_gesture_app_matches('appointment', 'vape'), 'a bare appointment task matches any appointment window' );
+	ok( !subs::agent_tool_gesture_app_matches('appointment_service', 'music'), 'and an appointment task never matches a built-in app' );
 	ok( subs::agent_tool_gesture_app_matches('music', 'music'), 'a built-in app matches itself' );
 	ok( !subs::agent_tool_gesture_app_matches('music', 'travel'), 'and not another app' );
 
@@ -229,8 +234,8 @@ my @STEPS = (
 	ok( $appt->{'ok'}, 'an appointment-window task is learned' );
 	my $appt_row = subs::agent_tool_get($appt->{'uuid'});
 	my $appt_spec = ref $appt_row->{'spec'} eq 'HASH' ? $appt_row->{'spec'} : decode_json($appt_row->{'spec'});
-	is( $appt_spec->{'app'}, 'appointment', 'and scoped to every appointment window' );
-	like( $appt->{'name'}, qr/^appointment_/, 'its name says it is an appointment task' );
+	is( $appt_spec->{'app'}, 'appointment_service', 'and scoped to service appointments' );
+	like( $appt->{'name'}, qr/^appointment_service_/, 'its name carries the pos' );
 
 	# A parameterised step fills from the model args in the executor below.
 }
@@ -282,7 +287,7 @@ my @STEPS = (
 # ------------------------------------------- appointment vs app scoping
 {
 	my $g = {
-		name => 'appointment_start', app => 'appointment',
+		name => 'appointment_start', app => 'appointment_service',
 		steps => [ { do => 'press', target => 'app_run' } ],
 		words => 'start the timer', desc => 'start the timer',
 		surfaces => [ 'guide', 'associate', 'voice' ], risk => 'low',
@@ -290,22 +295,31 @@ my @STEPS = (
 	local *subs::agent_tool_active_gestures = sub { return [ $g ] };
 	local *subs::agent_tool_active_definitions = sub { return [] };
 	local *subs::agent_tool_active_bindings = sub { return [] };
-	local *subs::setting_grabber = sub { return undef };
+	local *subs::setting_grabber = sub {
+		my $r = $_[0] || {};
+		return 'service' if ($r->{'app'} // '') eq 'programming' && ($r->{'setting'} // '') eq 'pos';
+		return 'product' if ($r->{'app'} // '') eq 'vape' && ($r->{'setting'} // '') eq 'pos';
+		return undef;
+	};
 	local *subs::voice_verb_group = sub { return 'system' };
 	local *subs::voice_verb_allowed = sub { return 1 };
 	local *subs::activity_most_recent = sub { return 'device-1' };
 
-	my $listed = help::gesture_verb_names('guide', 'vape');
-	is( scalar @{$listed}, 1, 'an appointment gesture is listed in another appointment window' );
-	my $not_listed = help::gesture_verb_names('guide', 'music');
-	is( scalar @{$not_listed}, 0, 'but not in a built-in app' );
+	my $listed = help::gesture_verb_names('guide', 'programming');
+	is( scalar @{$listed}, 1, 'a service task is listed in another service appointment' );
+	my $not_listed = help::gesture_verb_names('guide', 'vape');
+	is( scalar @{$not_listed}, 0, 'but not in a product appointment' );
+	my $not_app = help::gesture_verb_names('guide', 'music');
+	is( scalar @{$not_app}, 0, 'and not in a built-in app' );
 
 	my $c = FakeController->new;
-	my $ok = Manager::guide_verb_execute($c, { action => 'appointment_start' }, { scope_app => 'vape' });
-	is( $ok->{'ok'}, 1, 'it runs in any appointment window' );
-	is( $ok->{'gesture'}->{'app'}, 'appointment', 'and names the window it is scoped to' );
+	my $ok = Manager::guide_verb_execute($c, { action => 'appointment_start' }, { scope_app => 'programming' });
+	is( $ok->{'ok'}, 1, 'it runs in another service appointment' );
+	is( $ok->{'gesture'}->{'app'}, 'appointment_service', 'and names the pos it is scoped to' );
+	my $wrong_pos = Manager::guide_verb_execute($c, { action => 'appointment_start' }, { scope_app => 'vape' });
+	is( $wrong_pos->{'ok'}, 0, 'but not a product appointment' );
 	my $no = Manager::guide_verb_execute($c, { action => 'appointment_start' }, { scope_app => 'music' });
-	is( $no->{'ok'}, 0, 'but a built-in app may not run it' );
+	is( $no->{'ok'}, 0, 'and not a built-in app' );
 }
 
 # ------------------------------------------------------------ the train route
@@ -362,9 +376,10 @@ my @STEPS = (
 	my $pagejs = read_file("$root/public/js/manager/page_agent.js");
 	like( $pagejs, qr/window_app/, 'the watcher records the window it worked in' );
 	like( $pagejs, qr/noteWindow/, 'from the element the person interacted with' );
-	like( $pagejs, qr/pageAgentTrainAppName/, 'training scopes to the window type' );
-	like( $pagejs, qr/jawnos_builtin_apps/, 'using the start menu\'s app list' );
-	like( $pagejs, qr/app === 'appointment'/, 'and replay finds the appointment window in front' );
+	like( $pagejs, qr/t\.window_app = name/, 'and sends the window\'s own name for the server to key by pos' );
+	like( $pagejs, qr/pageAgentTrainOfferTest/, 'Done offers a Test replay' );
+	like( $pagejs, qr/#jawnos_training_test/, 'with its own bar' );
+	like( $pagejs, qr/appointment_/, 'and a pos-scoped appointment key runs on the front appointment window' );
 
 	# The map's zoom buttons make a zoom teachable (a wheel cannot be recorded).
 	my $travel_tpl = read_file("$root/templates/travel/travel.html.ep");
@@ -387,6 +402,8 @@ my @STEPS = (
 	like( $ctrl, qr/agent_tool_gesture_train/, 'the train route asks the domain' );
 	my $domain = read_file("$root/lib/JawnOS/Domain/AgentTools.pm");
 	like( $domain, qr/sub agent_tool_gesture_train/, 'the training creator exists' );
+	like( $domain, qr/sub _agent_tool_gesture_app_pos/, 'the server reads an appointment\'s part of speech' );
+	like( $domain, qr/appointment_/, 'and keys an appointment gesture by it' );
 }
 
 done_testing();

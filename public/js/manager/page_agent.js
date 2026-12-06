@@ -127,9 +127,11 @@ function pageAgentRenew(panel) {
 // gesture runs on its own app's window even when another window is in front.
 function pageAgentRootForApp(app) {
 	if (!app) { return null; }
-	// A generic appointment gesture runs on whichever appointment window is in
-	// front: a .wind whose app is not one of the built-in apps.
-	if (app === 'appointment') {
+	// An appointment gesture - bare `appointment` or pos-scoped
+	// `appointment_<pos>` - runs on whichever appointment window is in front:
+	// a .wind whose app is not one of the built-in apps. The server has already
+	// matched the part of speech before it gets here.
+	if (app === 'appointment' || app.indexOf('appointment_') === 0) {
 		var appt = null, appt_z = -Infinity;
 		$('.wind').filter(':visible').each(function () {
 			var name = String($(this).attr('app') || '');
@@ -1445,20 +1447,13 @@ function pageAgentTrainSay(text) {
 	setTimeout(function () { $('#jawnos_training_note').remove(); }, 6000);
 }
 
-// The app a trained gesture is scoped to. A built-in app - one in the start
-// menu's app list - keeps its name; every appointment window is the same window
-// under a different appointment name, so they share one key.
-function pageAgentTrainAppName(name) {
-	name = String(name == null ? '' : name);
-	if (!name) { return ''; }
-	if (typeof jawnos_builtin_apps === 'undefined' || !jawnos_builtin_apps) { return name; }
-	return jawnos_builtin_apps[name] ? name : 'appointment';
-}
-
 function pageAgentTrainStart(panel) {
 	// Starting twice must not stack listeners: end the first recording first.
 	if (jawnos_page_agent_training) { pageAgentTrainStop(false); }
-	var app = pageAgentTrainAppName(pageAgentApp(panel) || ((typeof topWindow === 'function') ? (topWindow() || '') : ''));
+	$('#jawnos_training_test').remove();
+	// The window's own app name. The server keys an appointment window by its
+	// part of speech, so hand it the appointment's name rather than a generic key.
+	var app = pageAgentApp(panel) || ((typeof topWindow === 'function') ? (topWindow() || '') : '');
 
 	var words = '';
 	try {
@@ -1534,7 +1529,7 @@ function pageAgentTrainStart(panel) {
 		if (!t || t.window_app) { return; }
 		var w = $(el).closest('.wind');
 		var name = w.length ? String(w.attr('app') || '') : '';
-		if (name) { t.window_app = pageAgentTrainAppName(name); }
+		if (name) { t.window_app = name; }
 	}
 	function record(step) {
 		var prev = steps.length ? steps[steps.length - 1] : null;
@@ -1643,6 +1638,45 @@ function pageAgentTrainError(err) {
 	return err ? ('I could not save that task (' + err + ').') : 'I could not save that task.';
 }
 
+// After Done, offer a Test press: replay the just-recorded steps on the window
+// they were shown in, so the person sees the Guide do what it learned. The
+// server still owns the gesture; this only replays the recorded sequence.
+function pageAgentTrainOfferTest(steps, app, panel, message) {
+	if (!$.isArray(steps) || !steps.length) { return; }
+	$('#jawnos_training_test').remove();
+	var bar = $('<div id="jawnos_training_test"></div>').css({
+		position: 'fixed', top: '10px', left: '50%', transform: 'translateX(-50%)',
+		zIndex: 2147483647, display: 'flex', gap: '6px', alignItems: 'center',
+		maxWidth: 'calc(100vw - 20px)', padding: '8px 10px', boxSizing: 'border-box',
+		border: '2px solid #ffd400', borderRadius: '8px',
+		background: 'var(--panel, #222)', color: 'var(--ink, #fff)',
+		boxShadow: '0 4px 16px rgba(0,0,0,.35)', fontFamily: 'inherit', fontSize: '13px'
+	});
+	var text = $('<span></span>').text(message || 'Noted.').css({ maxWidth: '46vw', overflow: 'hidden', textOverflow: 'ellipsis' });
+	var test = $('<button type="button" id="jawnos_training_test_go" class="button">Test</button>').css({
+		padding: '5px 12px', borderRadius: '6px', border: '2px solid var(--line, #666)',
+		cursor: 'var(--jawnos-cursor-pointer, pointer)', fontWeight: 'bold', fontFamily: 'inherit'
+	});
+	var close = $('<button type="button" id="jawnos_training_test_close" class="button">Close</button>').css({
+		padding: '5px 10px', borderRadius: '6px', border: '2px solid var(--line, #666)',
+		cursor: 'var(--jawnos-cursor-pointer, pointer)', fontFamily: 'inherit'
+	});
+	bar.append(text, test, close);
+	$('body').append(bar);
+	test.on('click', function () {
+		test.prop('disabled', true).text('Testing…');
+		text.text('Showing what I learned…');
+		var run = { steps: steps };
+		if (app) { run.app = app; }
+		pageAgentDo(run, function (observation, friendly, result) {
+			var r = result || {};
+			text.text(observation || (r.ok ? 'Done.' : 'That did not run.'));
+			test.prop('disabled', false).text('Test again');
+		}, panel);
+	});
+	close.on('click', function () { bar.remove(); });
+}
+
 // End a recording. send=true is Done: post the collected steps as a gesture;
 // send=false is Cancel (or a restart): drop everything and leave the page alone.
 function pageAgentTrainStop(send) {
@@ -1653,7 +1687,7 @@ function pageAgentTrainStop(send) {
 	// The app the person actually worked in wins over the window in front when they
 	// pressed Watch me; a task may be shown in an app opened afterwards.
 	var app = t.window_app || t.app || '';
-	if (!app && typeof topWindow === 'function') { app = pageAgentTrainAppName(topWindow() || ''); }
+	if (!app && typeof topWindow === 'function') { app = topWindow() || ''; }
 	jawnos_page_agent_training = null;
 	if (t.handlers) {
 		document.removeEventListener('click', t.handlers.click, true);
@@ -1677,10 +1711,11 @@ function pageAgentTrainStop(send) {
 		dataType: 'json',
 		data: { app: app, steps: JSON.stringify(steps), words: words },
 		success: function (r) {
-			if (r && r.ok) { pageAgentTrainSay('Noted — approve it in Configure → Plat → QA.'); }
-			else { pageAgentTrainSay(pageAgentTrainError(r && r.error)); }
+			var ok = r && r.ok;
+			var said = ok ? 'Noted — approve it in Configure → Plat → QA.' : pageAgentTrainError(r && r.error);
+			pageAgentTrainOfferTest(steps, app, t.panel, said);
 		},
-		error: function () { pageAgentTrainSay('I could not save that task.'); }
+		error: function () { pageAgentTrainOfferTest(steps, app, t.panel, 'I could not save that task.'); }
 	});
 }
 

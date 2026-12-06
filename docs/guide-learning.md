@@ -147,11 +147,15 @@ password or a secret field - as one multi-step gesture. The gesture is scoped to
 the window the person actually worked in, not the one in front when **Watch me**
 was pressed, so a task shown in an app opened afterwards still belongs to that
 window. A built-in app (one in the start menu's app list) keeps its own name;
-every appointment window - programming, vape, laydown - shares one `appointment`
-scope, because they are the same window under different appointment names. Done
+an appointment window is scoped by its part of speech (the `pos` in its
+settings): `appointment_service` covers every service appointment, while a
+product or idea appointment is a different scope. A window with no pos is the
+bare `appointment`, which matches any appointment window. Done
 posts them to
 `POST /manager/help/train` (`agent_tool_gesture_train`), which names the gesture
-from the task words and files it as **proposed** with 1..20 steps.
+from the task words and files it as **proposed** with 1..20 steps. A **Test**
+button then replays the recorded steps on the same window, so the person sees
+the Guide do what it learned before approving it.
 
 Nothing runs at that point: a person still approves it, then merges it in
 Configure -> Plat -> QA, exactly like the one-control gesture above. A merged
