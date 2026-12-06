@@ -39,6 +39,17 @@ my $deps = read_file("$root/scripts/jawnos_deps.pl");
 my $session = read_file("$root/desktop/wayland/jawnos-session");
 my $launcher = "$root/desktop/jawnos-qt";
 
+# The view is a house page, not a tab: keep Chromium from throttling a window
+# that is behind another one (Zed), so its socket beats and revision handling
+# still run while the person is elsewhere.
+like($entry, qr/_CHROMIUM_FLAGS/, 'the launcher names the no-throttle flags');
+like($entry, qr/--disable-background-timer-throttling/, 'keeping timers at full rate');
+like($entry, qr/--disable-backgrounding-occluded-windows/, 'and an occluded window live');
+like($entry, qr/--disable-renderer-backgrounding/, 'and the renderer at normal priority');
+my $flag_at = index($entry, 'QTWEBENGINE_CHROMIUM_FLAGS');
+my $qt_at = index($entry, 'if not _qt_available');
+ok($flag_at >= 0 && $qt_at > $flag_at, 'the flags are set before Qt WebEngine starts');
+
 like($qt, qr/from PySide6\.QtWebEngineWidgets import QWebEngineView/,
 	'the shell is Qt WebEngine');
 like($qt, qr/QWebEngineProfile\("jawnos", app\)/, 'a named, on-disk profile');

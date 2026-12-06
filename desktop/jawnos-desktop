@@ -17,6 +17,18 @@ if _here not in sys.path:
 
 ENGINES = ("auto", "qt")
 
+# Chromium throttles and eventually freezes a hidden or occluded page. The
+# desktop is a house view, not a battery-limited tab: behind Zed its socket
+# beats stopped, so it could neither answer a revision nor take a click until
+# it was brought forward, and the backlog then fired at once. Keep its timers
+# and sockets running while another window is in front. A user's own value wins.
+_CHROMIUM_FLAGS = (
+    "--disable-background-timer-throttling "
+    "--disable-backgrounding-occluded-windows "
+    "--disable-renderer-backgrounding "
+    "--disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion"
+)
+
 _QT_HINT = (
     "jawnos-desktop: PySide6 with Qt WebEngine is required and could not be "
     "imported.\n"
@@ -67,6 +79,7 @@ def choose_engine(requested):
 
 
 def main(argv=None):
+    os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", _CHROMIUM_FLAGS)
     requested, args = _engine(sys.argv[1:] if argv is None else argv)
     try:
         choose_engine(requested)
