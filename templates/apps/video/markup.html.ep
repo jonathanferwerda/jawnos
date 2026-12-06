@@ -61,6 +61,18 @@
 					<option value="psychedelic">Psychedelic</option>
 					<option value="modern_art">Modern Art</option>
 				</select>
+				<%# how this show's introduction is handled: None draws no button,
+				    AutoSkip seeks past it, and Prompt Skip (the default) draws the
+				    Skip Intro pill and lets Up reach the end of the intro. %>
+				<% my $intro_mode = $crate->{'settings'}->{'intro_mode'} || 'prompt'; %>
+				<span class="media_visualization_label" hint="Intros"><%= &subs::ui('Intros') %></span>
+				<select id="<%= $miss %>_intro_mode" hint="Intros" class="music_intro_mode hover">
+					<option value="none"<% if ($intro_mode eq 'none') { %> selected<% } %>><%= &subs::ui('None') %></option>
+					<option value="auto"<% if ($intro_mode eq 'auto') { %> selected<% } %>><%= &subs::ui('AutoSkip') %></option>
+					<option value="prompt"<% if ($intro_mode ne 'none' && $intro_mode ne 'auto') { %> selected<% } %>><%= &subs::ui('Prompt Skip') %></option>
+				</select>
+				<button id="<%= $miss %>_learn_intro" class="music_intro_teach music_learn_intro hover" hint="Learn this season's introduction"><%= &subs::ui('Learn this season') %></button>
+				<span id="<%= $miss %>_intro_status" class="music_intro_status" role="status" aria-live="polite"></span>
 				<img id="<%= $id %>_subtitle_toggle" hint="Subtitles" style="" status="<%= ((eval { $crate->{'settings'}->{'subtitles'} } || '') eq 'showing') ? 'showing' : 'hidden' %>" class="little_thumb hover" src="<%= &subs::icon_for('/images/decipherable/love letter.png') %>">
 				<span id="<%= $miss %>_jog_wheel_frame" class=" hover">
 					<img id="<%= $miss %>_jog_wheel" hint="Jog wheel" class="<%= $miss %> jog_wheel" src="<%= &subs::icon_for('/images/studio/jog wheel.png') %>">

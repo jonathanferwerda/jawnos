@@ -5205,9 +5205,10 @@ function musicRepaintCurrent() {
 	// theatre or a fullscreen is waiting for them
 	musicChaptersRefresh();
 	musicIntroRefresh();
-	// A show with no known introduction asks the library to learn one; the
-	// answer is polled back into this entry, then the button appears.
-	if (musicPictureBig() && entry.type == 'video' && !musicIntroFor(entry)) { musicIntroDetect(entry); }
+	// A show with no known introduction asks the library to learn one, unless
+	// the person chose None; the answer is polled back into this entry, then
+	// the button appears.
+	if (musicIntroMode() !== 'none' && musicPictureBig() && entry.type == 'video' && !musicIntroFor(entry)) { musicIntroDetect(entry); }
 }
 
 // The player bar's title takes the row's slack. When it is too long for the
@@ -5455,6 +5456,22 @@ function musicIntroButton() {
 	return miss ? $('#' + miss + '_skip_intro') : $();
 }
 
+function musicIntroLearnButton() {
+	var miss = $('#video').attr('miss');
+	return miss ? $('#' + miss + '_learn_intro') : $();
+}
+
+// The Intros choice, read live from the tools panel. A re-render hands back a
+// fresh dropdown at its default, so the player element's attribute is the
+// fallback; a missing one is Prompt Skip, the same default as the markup.
+function musicIntroMode() {
+	var miss = $('#video').attr('miss');
+	var select = miss ? document.getElementById(miss + '_intro_mode') : null;
+	var mode = select ? select.value : ($('#music').attr('intro_mode') || '');
+	if (mode !== 'none' && mode !== 'auto' && mode !== 'prompt') { mode = 'prompt'; }
+	return mode;
+}
+
 function musicIntroNow() {
 	if (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) {
 		return parseFloat(musicVideoClockEl().currentTime) || 0;
@@ -5463,15 +5480,41 @@ function musicIntroNow() {
 	return (v && parseFloat(v.currentTime)) || 0;
 }
 
+// AutoSkip remembers the track it has already skipped, so a clock that lands
+// on a wrong end (or a seek the browser refuses) cannot seek again in a loop.
+var musicIntroAuto = { key: '', armed: true };
+function musicIntroAutoSkip(intro, now) {
+	if (!intro || musicIntroMode() !== 'auto' || (intro.end - intro.start) <= 6) {
+		musicIntroAuto.key = '';
+		musicIntroAuto.armed = true;
+		return;
+	}
+	var entry = musicCurrentEntry() || {};
+	var key = entry.key || entry.file_uuid || entry.file || '';
+	if (key !== musicIntroAuto.key) {
+		musicIntroAuto.key = key;
+		musicIntroAuto.armed = true;
+	}
+	// The person seeked back before the window: arm it again. A track change
+	// has already armed it above.
+	if (now < intro.start - 3) { musicIntroAuto.armed = true; }
+	if (musicIntroAuto.armed && now >= intro.start && now < intro.end - 3) {
+		musicIntroAuto.armed = false;
+		musicIntroSeekTo(intro.end);
+	}
+}
+
 function musicIntroRefresh(now) {
+	var intro = musicIntroFor();
+	if (typeof now != 'number' || !isFinite(now)) { now = musicIntroNow(); }
+	var mode = musicIntroMode();
+	if (mode === 'auto') { musicIntroAutoSkip(intro, now); }
 	var button = musicIntroButton();
 	if (!button.length) { return; }
-	var intro = musicIntroFor();
 	var big = typeof musicPictureBig == 'function' && musicPictureBig() && $('#video').attr('type') == 'video';
-	if (typeof now != 'number' || !isFinite(now)) { now = musicIntroNow(); }
-	// three seconds of lead-in and three of tail: the person can press it before
-	// the titles start, and it is gone before the episode resumes.
-	var wanted = !!(big && intro && (intro.end - intro.start) > 6 &&
+	// Prompt Skip keeps the button from three seconds before the window to
+	// three seconds before its end; None and AutoSkip never draw it.
+	var wanted = !!(mode === 'prompt' && big && intro && (intro.end - intro.start) > 6 &&
 		now >= intro.start - 3 && now < intro.end - 3);
 	if (wanted) { button.attr('data-end', intro.end); }
 	button.toggleClass('shown', wanted).attr('aria-hidden', wanted ? 'false' : 'true');
@@ -5485,9 +5528,24 @@ function musicIntroRefresh(now) {
 	if (forget.length) { forget.toggleClass('shown', !!intro); }
 }
 
-function musicIntroSeek() {
-	var button = musicIntroButton();
-	var end = parseFloat(button.attr('data-end'));
+// Up is Next chapter. In Prompt Skip it lands at the end of the intro while
+// the intro plays, even when the file names no chapter after it; every other
+// mode and moment returns false so the ordinary action runs.
+function musicIntroNextChapter() {
+	if (musicIntroMode() !== 'prompt') { return false; }
+	var intro = musicIntroFor();
+	if (!intro) { return false; }
+	var now = musicIntroNow();
+	if (now >= intro.start && now < intro.end) {
+		musicIntroSeekTo(intro.end);
+		return true;
+	}
+	return false;
+}
+
+// The one seek the button, AutoSkip and the Up override share.
+function musicIntroSeekTo(end) {
+	end = parseFloat(end);
 	if (!isFinite(end)) { return; }
 	if (musicRemoteTarget()) {
 		var remote_duration = parseFloat(music_remote_state.duration) || 0;
@@ -5503,34 +5561,101 @@ function musicIntroSeek() {
 	if (clock) { clock.currentTime = end; }
 }
 
+function musicIntroSeek() {
+	var button = musicIntroButton();
+	musicIntroSeekTo(parseFloat(button.attr('data-end')));
+}
+
 // Ask the server to find this show's intro once. The detector runs on the
 // machine that holds the library and writes its answer to the cache; the
-// details endpoint reads it on the next poll.
+// details endpoint reads it on the next poll. A manual press reads the same
+// route with force so a stale hour marker does not turn it away.
 var musicIntroAsked = {};
-function musicIntroDetect(entry) {
+var musicIntroPolling = {};
+var musicIntroStatusTimer = 0;
+
+function musicIntroStatus(text, hold) {
+	var miss = $('#video').attr('miss') || '';
+	var line = miss ? $('#' + miss + '_intro_status') : $();
+	if (!line.length) { return; }
+	clearTimeout(musicIntroStatusTimer);
+	line.text(text ? ((typeof jawnosT === 'function') ? jawnosT(text) : text) : '');
+	if (hold) { musicIntroStatusTimer = setTimeout(function() { line.text(''); }, hold); }
+}
+
+function musicIntroLearnEnable() {
+	musicIntroLearnButton().prop('disabled', false);
+}
+
+function musicIntroFound() {
+	musicIntroLearnEnable();
+	musicIntroStatus('Intro found', 4000);
+	musicIntroRefresh();
+}
+
+function musicIntroNoIntro() {
+	musicIntroLearnEnable();
+	musicIntroStatus('No intro found');
+}
+
+function musicIntroDetect(entry, manual) {
 	entry = entry || musicCurrentEntry() || {};
-	if (!entry || entry.type != 'video' || !entry.file || musicIntroFor(entry)) { return; }
+	if (!entry || entry.type != 'video' || !entry.file) { return; }
+	if (musicIntroFor(entry)) { if (manual) { musicIntroFound(); } return; }
 	var key = entry.file_uuid || entry.file;
-	if (!key || musicIntroAsked[key]) { return; }
-	musicIntroAsked[key] = 1;
+	if (!key) { return; }
+	if (!manual && musicIntroAsked[key]) { return; }
+	if (!manual) { musicIntroAsked[key] = 1; }
+	var button = musicIntroLearnButton();
+	if (button.length) { button.prop('disabled', true); }
+	musicIntroStatus(manual ? 'Scanning this season…' : 'Learning this season…');
 	$.post('/music/intro', {
 		action: 'detect',
 		file: entry.file,
+		force: manual ? 1 : 0,
 		unlock: $('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	}, function (r) {
-		if (r && r.queued) { musicIntroPoll(entry, 0); }
+		r = r || {};
+		if (r.reason) { musicIntroStatus(r.reason); musicIntroLearnEnable(); return; }
+		if (r.cached) {
+			if (entry.key && typeof musicTrackEnrich === 'function') {
+				musicTrackEnrich(entry.key, function () { musicRepaintCurrent(); }, true);
+			}
+			musicIntroFound();
+			return;
+		}
+		if (r.queued || r.scanning) {
+			musicIntroStatus(manual ? 'Scanning this season…' : 'Learning this season…');
+			musicIntroPoll(entry, 0);
+			return;
+		}
+		musicIntroNoIntro();
 	}, 'json');
 }
 
 function musicIntroPoll(entry, tries) {
 	tries = tries || 0;
-	if (!entry || !entry.key || tries >= 8) { return; }
+	if (!entry || !entry.key) { return; }
+	var key = entry.key;
+	if (tries >= 8) {
+		delete musicIntroPolling[key];
+		musicIntroNoIntro();
+		return;
+	}
+	// One poll per track: a manual press while the automatic poll is already
+	// running changes the status line, not the number of timers.
+	if (tries === 0 && musicIntroPolling[key]) { return; }
+	musicIntroPolling[key] = 1;
 	setTimeout(function () {
-		musicTrackEnrich(entry.key, function () {
-			var found = musicEntryByKey(entry.key);
-			if (musicIntroFor(found)) { musicRepaintCurrent(); }
+		musicTrackEnrich(key, function () {
+			var found = musicEntryByKey(key);
+			if (musicIntroFor(found)) {
+				delete musicIntroPolling[key];
+				musicRepaintCurrent();
+				musicIntroFound();
+			}
 			else { musicIntroPoll(found || entry, tries + 1); }
 		}, true);
 	}, 15000);
@@ -5539,6 +5664,21 @@ function musicIntroPoll(entry, tries) {
 $(document).on('click', '.music_skip_intro', function(e) {
 	e.preventDefault();
 	musicIntroSeek();
+});
+
+$(document).on('click', '.music_learn_intro', function(e) {
+	e.preventDefault();
+	if ($(this).prop('disabled')) { return; }
+	musicIntroDetect(musicCurrentEntry() || {}, true);
+});
+
+$(document).on('change', '.music_intro_mode', function() {
+	var mode = this.value;
+	if (mode !== 'none' && mode !== 'auto' && mode !== 'prompt') { mode = 'prompt'; }
+	this.value = mode;
+	$('#music').attr('intro_mode', mode);
+	settingSetter({ app: 'music', setting: 'intro_mode', value: mode });
+	musicIntroRefresh();
 });
 
 // The loop markers are already the person's way of saying "this part"; the

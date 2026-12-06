@@ -101,8 +101,8 @@ like($song_maker, qr/\$entry->\{'intro'\} = \$f->\{'intro'\}/,
 
 my $routes = read_file("$root/perl/Music/08_music_routes.pl");
 like($routes, qr!post\('/music/intro'!, 'the intro route exists');
-like($routes, qr/music_intro_detect_enqueue\(\$folder\)/,
-	'detect queues the season job');
+like($routes, qr/music_intro_detect_status\(\$folder, \$file, \$force\)/,
+	'detect reads the richer season-scan status');
 like($routes, qr/music_intro_forget\(\$folder, \$file\)/,
 	'clear forgets the file');
 like($routes, qr/my \$folder = dirname\(\$file\);/,

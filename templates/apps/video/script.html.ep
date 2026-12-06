@@ -696,6 +696,9 @@
 			});
 
 			vidOn('click', '#<%= $miss %>_forward, <%= $id %>_forward', function() {
+				// In Prompt Skip the intro is the destination while it plays; the
+				// same helper is called by the keyboard's Up binding below.
+				if (typeof musicIntroNextChapter === 'function' && musicIntroNextChapter()) { return; }
 				var a = $('#<%= $miss %>_forward');
 				var v = document.getElementById('<%= $id %>');
 				var timestamp = Date.now();

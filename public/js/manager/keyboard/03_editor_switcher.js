@@ -460,7 +460,12 @@ $(document).on('keydown', function(e) {
 				$('#prev').trigger('click');
 			}
 			if (e.keyCode == 38 && !keysPressed[91]) {
-				$('.next_chapter').trigger('click');
+				// Prompt Skip sends Up to the end of the intro; every other mode
+				// falls through to the chapter button, whose own handler calls the
+				// same helper. Only one of the two runs.
+				if (!(typeof musicIntroNextChapter === 'function' && musicIntroNextChapter())) {
+					$('.next_chapter').trigger('click');
+				}
 			}
 			if (e.keyCode == 39 && !keysPressed[91]) {
 				$('#next').trigger('click');

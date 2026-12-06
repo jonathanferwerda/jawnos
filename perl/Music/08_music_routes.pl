@@ -302,11 +302,15 @@ Manager::app->routes->post('/music/intro' => sub ($c) {
 		# in ~/Videos) would ask for a scan of every unrelated video there.
 		my %root = map { &subs::home($_) } @{($music_config->{'folders'} || [])};
 		if ($root{$folder}) {
-			$c->render(json => { ok => 1, queued => 0, reason => 'the file is not in a show folder' });
+			$c->render(json => { ok => 1, queued => 0, cached => 0, scanning => 0, reason => 'the file is not in a show folder' });
 			return;
 		}
-		my $queued = &subs::music_intro_detect_enqueue($folder);
-		$c->render(json => { ok => 1, queued => $queued, folder => $folder });
+		# The Learn button may force a run past the hour marker; the status
+		# tells the player whether this file is cached, a run is in flight, or
+		# this call queued one.
+		my $force = $c->param('force') ? 1 : 0;
+		my $status = &subs::music_intro_detect_status($folder, $file, $force);
+		$c->render(json => { %{$status}, folder => $folder });
 		return;
 	}
 	if ($action eq 'clear') {

@@ -156,8 +156,10 @@ sub music_intro_detect_job($job, $args) {
 }
 
 # Find a show's intro once, in the background. A one-hour marker stops a
-# second job when the window is opened repeatedly before the first finishes.
-sub music_intro_detect_enqueue($folder) {
+# second job when the window is opened repeatedly before the first finishes. A
+# manual force may ask again while that marker is fresh, but not more than once
+# a minute, so a held button cannot fill the queue.
+sub music_intro_detect_enqueue($folder, $force) {
 	return 0 unless defined $folder && length $folder && -d $folder;
 	my $key = &music_intro_key($folder);
 	return 0 unless length $key;
@@ -165,7 +167,8 @@ sub music_intro_detect_enqueue($folder) {
 	return 0 if ref $cached eq 'HASH' && scalar keys %{$cached};
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
 	my $at = ref $running eq 'HASH' ? ($running->{'at'} || 0) : 0;
-	return 0 if $at && $at > time - 3600;
+	my $floor = $force ? 60 : 3600;
+	return 0 if $at && $at > time - $floor;
 	&cache_set({ app => 'music', context => 'intro_job', subcontext => $key, warranty => '-1h' }, { at => time });
 	my $id = eval { &minion_grabber()->enqueue('music_intro_detect' => [ { folder => $folder } ] => { attempts => 1 }) };
 	unless ($id) {
@@ -173,6 +176,33 @@ sub music_intro_detect_enqueue($folder) {
 		return 0;
 	}
 	return 1;
+}
+
+# What the Learn button reads. The answer names the outcome without starting a
+# second scan: cached means this file already has a window, scanning means a run
+# is already in flight, queued means this call started one. A reason is carried
+# for a file that is not in a show folder, or a season already scanned without
+# this file, so the player can say what happened instead of polling for nothing.
+sub music_intro_detect_status($folder, $file, $force) {
+	my $not_show = { ok => 1, queued => 0, cached => 0, scanning => 0, reason => 'the file is not in a show folder' };
+	return $not_show unless defined $folder && length $folder && -d $folder;
+	my $learned = &music_intro_learned($folder, $file);
+	return { ok => 1, queued => 0, cached => 1, scanning => 0 } if $learned;
+	my $key = &music_intro_key($folder);
+	return $not_show unless length $key;
+	my $cached = &cache_get({ app => 'music', context => 'intro', subcontext => $key });
+	if (ref $cached eq 'HASH' && scalar keys %{$cached}) {
+		# The folder has already been scanned; this file got no window from it.
+		# Do not queue another run, and do not claim it was found.
+		return { ok => 1, queued => 0, cached => 0, scanning => 0, reason => 'this season has already been scanned' };
+	}
+	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
+	my $at = ref $running eq 'HASH' ? ($running->{'at'} || 0) : 0;
+	if ($at && $at > time - ($force ? 60 : 3600)) {
+		return { ok => 1, queued => 0, cached => 0, scanning => 1 };
+	}
+	my $queued = &music_intro_detect_enqueue($folder, $force);
+	return { ok => 1, queued => $queued ? 1 : 0, cached => 0, scanning => 0 };
 }
 
 # Forget a taught or learned window for one file. The detector's row is a map

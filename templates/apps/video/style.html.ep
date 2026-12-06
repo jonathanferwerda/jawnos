@@ -262,6 +262,14 @@
 		.music_intro_teach:hover { background-color: #333; }
 		.music_intro_teach.music_forget_intro { display: none; }
 		.music_intro_teach.music_forget_intro.shown { display: inline-block; }
+		.music_intro_teach[disabled] { opacity: .5; cursor: var(--jawnos-cursor-default, default); }
+		.music_intro_status {
+			color: #ccc;
+			font-family: inherit;
+			font-size: 12px;
+			line-height: 1.1;
+			margin-left: 6px;
+		}
 		/* the visualiser's drawing surface: it is never shown itself. music.js
 		   draws here and hands the canvas' stream to the muted video below, so the
 		   sound's picture reaches the player the way a video track's does */
