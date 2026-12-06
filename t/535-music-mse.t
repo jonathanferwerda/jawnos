@@ -139,7 +139,7 @@ like($mse, qr/if \(typeof target === 'number' && isFinite\(target\)\)/,
 like($mse, qr/if \(d\.type == 'replanned'\) \{/,
 	'a replanned reply is handled without touching the source buffer');
 like($mse, qr/m\.replan_sync = true;\s*\n\s*musicVideoMseSync\(true\);/, 'a replanned reply rebases the muted picture');
-like($mse, qr/if \(m\.replan_sync\) \{ m\.replan_sync = false; musicVideoMseSync\(true\); return; \}/,
+like($mse, qr/if \(m\.replan_sync\) \{ m\.replan_sync = false; musicVideoMseSync\(true\); \}/,
 	'and the first rebuilt fragment rebases again');
 like($mse, qr/if \(ws && ws\.readyState == 1\) \{/, 'the live socket is kept for the seek');
 like($mse, qr/m\.awaiting = true;/, 'the replaced run\'s bytes are dropped while awaiting');

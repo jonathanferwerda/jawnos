@@ -8500,6 +8500,13 @@ var MUSIC_MSE_HOLD_LIMIT_MS = 5000;
 // watchdog and still bounds the wait.
 var MUSIC_MSE_START_LIMIT_MS = 5000;
 
+// A live engine stream never ends, so its SourceBuffer would keep every byte
+// since the start and eventually exhaust the browser's media quota (a black
+// stall, then a freeze). Keep this many seconds of played picture and prune
+// the rest; a frozen picture this long is reconnected to the sound.
+var MUSIC_MSE_KEEP = 60;
+var MUSIC_MSE_STALL_MS = 4000;
+
 // addSourceBuffer wants a full MIME type, not the bare codec the route names.
 // A bare avc1.42C01F is refused as unsupported even though the MIME probe says
 // the browser can decode it. When the engine stream carries sound, its audio
@@ -8821,7 +8828,7 @@ function musicVideoMseListen() {
 		musicVideoMsePause();
 	};
 	h.ratechange = function() { musicVideoMseRate(); };
-	h.timeupdate = function() { musicVideoMseSync(false); };
+	h.timeupdate = function() { musicVideoMseSync(false); musicVideoMseStallCheck(); };
 	h.ended = function() { if (m.primary) { return; } musicVideoMseEndStream(); musicVideoMseStop(); };
 	for (var k in h) { v.addEventListener(k, h[k]); }
 	m.handlers = h;
@@ -9330,16 +9337,61 @@ function musicVideoMseFlush() {
 	}
 }
 
-function musicVideoMseAppended() {
-	musicVideoMseFlush();
+function musicVideoMsePrune() {
 	var m = music_video_mse;
+	if (!m.active || !m.sb || m.sb.updating || m.pruning || m.awaiting || !m.overlay) { return; }
+	var start, t;
+	try {
+		var b = m.overlay.buffered;
+		if (!b || b.length == 0) { return; }
+		start = b.start(0);
+		t = m.overlay.currentTime || 0;
+	} catch (e) { return; }
+	var keepFrom = t - MUSIC_MSE_KEEP;
+	if (keepFrom <= start + 1) { return; }
+	m.pruning = true;
+	try { m.sb.remove(start, keepFrom); } catch (e) { m.pruning = false; }
+}
+
+// A frozen picture must not stay frozen: if the overlay's own clock has not
+// moved while the browser's sound plays, reconnect the engine run at the
+// sound's second (the hello carries it). A live stream can wedge - a lost
+// fragment, a dropped relay write - and a silent freeze is the worst outcome.
+function musicVideoMseStallCheck() {
+	var m = music_video_mse;
+	if (!m.active || m.primary || m.awaiting || !m.overlay || !m.original) { return; }
+	var v = m.original;
+	if (v.paused || v.ended) { m.stall_at = 0; m.last_ov = null; return; }
+	var ovt = 0;
+	try { ovt = m.overlay.currentTime || 0; } catch (e) {}
+	var now = Date.now();
+	if (m.last_ov == null || Math.abs(ovt - m.last_ov) > 0.05) {
+		m.last_ov = ovt;
+		m.stall_at = now;
+		return;
+	}
+	if (m.stall_at && now - m.stall_at > MUSIC_MSE_STALL_MS) {
+		m.stall_at = now + 2000;
+		musicVideoMseStop();
+		musicVideoMseStart();
+	}
+}
+
+function musicVideoMseAppended() {
+	var m = music_video_mse;
+	// An updateend follows an append or a prune's remove; either way it is now
+	// safe to touch the buffer again.
+	m.pruning = false;
+	musicVideoMseFlush();
 	if (!m.anchored) { musicVideoMseAnchorIfReady(); }
 	// The first fragment after an in-place effect rebuild rebases the picture
 	// onto the sound, not just the `replanned` reply that preceded it. Clearing
 	// `anchored` here would rewind the sound to the buffered start in the
 	// muted-picture path, so only the flag moves.
-	if (m.replan_sync) { m.replan_sync = false; musicVideoMseSync(true); return; }
-	musicVideoMseSync(false);
+	if (m.replan_sync) { m.replan_sync = false; musicVideoMseSync(true); }
+	else { musicVideoMseSync(false); }
+	// Keep the buffer bounded; a live stream never ends on its own.
+	musicVideoMsePrune();
 }
 
 function musicVideoMseBinary(data) {
@@ -9625,6 +9677,8 @@ function musicVideoMseSeek(target) {
 	m.anchored = false;
 	// A seek's reply must not hold the sound; see the `stream` handler.
 	m.seek_pending = true;
+	m.stall_at = 0;
+	m.last_ov = null;
 	m.resume = m.primary
 		? !!music_video_want_play
 		: !!(v && !v.paused && !v.ended);
@@ -9696,6 +9750,9 @@ function musicVideoMseStop() {
 	m.anchor_time = 0;
 	m.seek_target = null;
 	m.seek_pending = false;
+	m.pruning = false;
+	m.stall_at = 0;
+	m.last_ov = null;
 	// Leave the engine-audio primary state before the overlay leaves the DOM, so
 	// the transport and musicVolumeApply return to #video. Release the overlay's
 	// Web Audio source first: the element is about to be removed.
