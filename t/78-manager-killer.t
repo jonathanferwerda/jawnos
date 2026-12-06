@@ -163,8 +163,9 @@ like($master_src, qr/&restart_sweep\(\$old_tree_pid\)/,
 like($master_src, qr/\$keep_coding \? ' --keep-coding --keep-ollama'/,
 	'a restart tells the named sweep to keep the Coding daemon and the model server');
 like($src, qr/--keep-ollama/, 'the killer can leave the model server alone');
-like(read_file("$root/perl/President.pl"), qr/JawnOS::Platform::Ports::in_use\(11434\)/,
-	'a tree that comes back reuses a model server already listening');
+my $pres = read_file("$root/perl/President.pl");
+like($pres, qr{GET /api/version}, 'a tree that comes back reuses a model server that answers');
+like($pres, qr{for \(1 \.\. 30\)}, 'and waits out a dying one before starting its own');
 my ($sweep_sub) = $master_src =~ /(sub restart_sweep \{.*?\n\})/s;
 ok($sweep_sub, 'restart_sweep is a self-contained helper');
 like($sweep_sub, qr/JawnOS::Platform::Process::tree/, 'the sweep walks the ppid tree');

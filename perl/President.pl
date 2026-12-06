@@ -47,6 +47,7 @@ use Mojo::Reactor::Poll;
 use Clone qw(clone);
 use Minion;
 use POSIX ();
+use IO::Socket::INET ();
 require JawnOS::Platform;
 use JawnOS::Transport ();
 use JawnOS::Platform::Ports ();
@@ -983,34 +984,42 @@ sub manager_starter() {
 		my $ollama = JawnOS::Platform::tool_path('ollama');
 		if ($ollama && `"$ollama" -v` =~ /client version is/) {
 			# A restart keeps the model server (the master and the killer are
-			# told --keep-ollama), so a tree that comes back must not start a
-			# second one on the port the survivor already holds.
-			if (JawnOS::Platform::Ports::in_use(11434)) {
-				$log->info('ollama: already serving on 11434; reusing it') if $log;
-			}
-			else {
-				&subs::subprocessor(sub {
-					if ($^O eq 'MSWin32') {
-						`OLLAMA_IGPU_ENABLE=1 OLLAMA_VULKAN=1 HIP_VISIBLE_DEVICES=-1 OLLAMA_NOHISTORY=1 ollama serve`;
-						return;
-					}
-					# Double-fork so the model server is not a child of the tree:
-					# the restart's pid-tree sweep would otherwise take it with the
-					# old President. The killer still finds it by name for a real
-					# Stop.
-					my $orphan = fork();
-					POSIX::_exit(0) if defined $orphan && $orphan > 0;
-					eval { POSIX::setsid() };
-					open(STDIN, '<', '/dev/null');
-					open(STDOUT, '>', '/dev/null');
-					open(STDERR, '>', '/dev/null');
-					$ENV{'OLLAMA_IGPU_ENABLE'} = 1;
-					$ENV{'OLLAMA_VULKAN'} = 1;
-					$ENV{'HIP_VISIBLE_DEVICES'} = '-1';
-					$ENV{'OLLAMA_NOHISTORY'} = 1;
-					exec $ollama, 'serve';
-				}, { name => 'ollama serve' });
-			}
+			# told --keep-ollama), so a tree that comes back reuses a server that
+			# answers and starts its own only when none does. A listener that does
+			# not answer is the old tree still going down: wait for it to release
+			# the port, or the boot skipped a dying server and left none.
+			&subs::subprocessor(sub {
+				if ($^O eq 'MSWin32') {
+					`OLLAMA_IGPU_ENABLE=1 OLLAMA_VULKAN=1 HIP_VISIBLE_DEVICES=-1 OLLAMA_NOHISTORY=1 ollama serve`;
+					return;
+				}
+				# Double-fork so the model server is not a child of the tree:
+				# the restart's pid-tree sweep would otherwise take it with the
+				# old President. The killer still finds it by name for a real
+				# Stop.
+				my $orphan = fork();
+				POSIX::_exit(0) if defined $orphan && $orphan > 0;
+				eval { POSIX::setsid() };
+				open(STDIN, '<', '/dev/null');
+				open(STDOUT, '>', '/dev/null');
+				open(STDERR, '>', '/dev/null');
+				for (1 .. 30) {
+					my $probe = IO::Socket::INET->new(
+						PeerHost => '127.0.0.1', PeerPort => 11434,
+						Proto => 'tcp', Timeout => 0.5);
+					last unless $probe;
+					print $probe "GET /api/version HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n";
+					my $status = <$probe>;
+					close $probe;
+					POSIX::_exit(0) if defined $status && $status =~ m{HTTP/1\.[01] 200};
+					sleep 1;
+				}
+				$ENV{'OLLAMA_IGPU_ENABLE'} = 1;
+				$ENV{'OLLAMA_VULKAN'} = 1;
+				$ENV{'HIP_VISIBLE_DEVICES'} = '-1';
+				$ENV{'OLLAMA_NOHISTORY'} = 1;
+				exec $ollama, 'serve';
+			}, { name => 'ollama serve' });
 		}
 	}
 	# The scheduler behind the alarms, navigation and sync slots. It reads

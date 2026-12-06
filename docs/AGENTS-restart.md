@@ -65,7 +65,7 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
 - **A restart keeps the model server.** `ollama serve` is double-forked out of the tree and the
   named sweep is told `--keep-ollama`, so a restart leaves it running for Zed and the Guide; a
   deliberate Stop does not pass the flag and takes it down. The tree that comes back reuses the
-  listener on 11434 instead of starting a second one.
+  server that answers on 11434, waits out a dying one, and starts a detached one only when none is live.
 - Status values: `good` / `restart` / `frozen` (`frozen: <why>` when the master knows the reason).
 - Restart needed? `.ep` **no** (mtime checked per request) · `.pl` **yes** (`perl -c perl/Manager.pl` first)
   · `public/js/*.js` **no restart, plain refresh** — static assets revalidate (`no-cache` + ETag/Last-Modified),
