@@ -135,11 +135,34 @@ my $held = Manager::app_action_pending_take({});
 ok($held && $held->{'do'} eq 'add_item', 'the held action can be taken');
 ok(!Manager::app_action_pending_take({}), 'and it is gone after the take');
 
+# The screen holds its proposal too, so a typed bare yes can resume it instead
+# of asking the model to reconstruct the action.
+$calls = 0;
+my $screen_write = Manager::app_action_execute($c,
+	{ action => 'app', app => 'market', do => 'add_item', params => { text => 'tea' } },
+	{ scope_app => 'market' });
+ok($screen_write->{'confirm'}, 'a screen write is proposed, not run');
+ok($screen_write->{'staged'}, 'the screen proposal is held for a typed yes');
+is($calls, 0, 'the route is not called while the screen write waits');
+my $screen_held = Manager::app_action_pending_take({});
+ok($screen_held && $screen_held->{'do'} eq 'add_item', 'the screen proposal can be resumed');
+ok(!Manager::app_action_pending_take({}), 'and the screen proposal is gone after the take');
+
+$calls = 0;
+my $screen_again = Manager::app_action_execute($c,
+	{ action => 'app', app => 'market', do => 'add_item', params => { text => 'jam' } },
+	{ scope_app => 'market' });
+my $screen_run = Manager::app_action_pending_confirm($c, $screen_again->{'staged'});
+ok($screen_run->{'ok'}, 'a typed confirmation runs the screen proposal');
+is($calls, 1, 'the route runs once on the typed confirmation');
+is($last_text, 'jam', 'the held text reaches the route');
+
 $write = Manager::app_action_execute($c,
 	{ action => 'app', app => 'market', do => 'add_item', params => { text => 'milk' }, confirmed => 1 },
 	{ voice => 1, scope_app => 'market' });
 ok($write->{'confirm'}, 'a voice turn cannot certify its own confirmation');
 
+$calls = 0;
 $write = Manager::app_action_execute($c,
 	{ action => 'app', app => 'market', do => 'add_item', params => { text => 'milk' }, confirmed => 1 },
 	{ scope_app => 'market' });

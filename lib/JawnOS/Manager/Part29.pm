@@ -2122,19 +2122,18 @@ sub app_action_execute($c, $action, $opts) {
 		$question =~ s/\s+$//;
 		$question .= '.' unless $question =~ /[.!?]$/;
 		# A voice turn has no follow-up of its own: hold the action for the next
-		# utterance from this watch. The browser has a screen and the same
-		# confirm gate it always had, so it only proposes.
-		if ($opts->{'voice'}) {
-			my $staged = app_action_pending_store($opts, {
-				app => $entry->{'app'}, do => $entry->{'do'},
-				params => { %vals }, scope_app => $scope,
-			});
-			return {
-				ok => 0, confirm => 1, staged => $staged,
-				speech => $question . ' Say yes to confirm.',
-			};
-		}
-		return { ok => 0, confirm => 1, speech => $question };
+		# utterance from this watch. The screen also holds it: a typed bare yes is
+		# a confirmation the controller can resume, so the model is never asked to
+		# reconstruct the same action (which it often re-staged). The browser has
+		# a screen and the same confirm gate; it only proposes.
+		my $staged = app_action_pending_store($opts, {
+			app => $entry->{'app'}, do => $entry->{'do'},
+			params => { %vals }, scope_app => $scope,
+		});
+		return {
+			ok => 0, confirm => 1, staged => $staged,
+			speech => $question . ($opts->{'voice'} ? ' Say yes to confirm.' : ''),
+		};
 	}
 	# The app's own route, from the server's own route table.
 	my $route = eval {
