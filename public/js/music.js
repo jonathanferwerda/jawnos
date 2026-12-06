@@ -2613,6 +2613,15 @@ var music_transport_pending = [];
 var music_transport_timer = 0;
 var music_transport_waits = 0;
 var music_transport_window_ready = false;
+// The player cache must not be written until the saved track has been restored.
+// A save that runs first records tree.songs[0] at 0:00 (the first row of the
+// current list), and that is what the next open restores: a reload after an
+// update came back right, then a second reload returned to the first track.
+// Every save - the tick, pagehide, a window close - is held here until musicInit
+// finishes. The watchdog opens the gate anyway so a thrown init cannot block
+// persistence forever.
+var music_player_loading = false;
+var music_player_loading_timer = 0;
 function musicTransportReady() {
 	return (music_transport_window_ready && typeof tree == 'object' && tree && tree.sound && $('#music').length > 0);
 }
@@ -3485,6 +3494,15 @@ function musicBarIntervalArm() {
 
 async function musicInit(method) {
 	music_transport_window_ready = false;
+	// hold every player-cache save until the saved track is restored below; a
+	// save that beats the restore would write the first row at 0:00. The
+	// watchdog reopens the gate if this init never reaches its end.
+	music_player_loading = true;
+	clearTimeout(music_player_loading_timer);
+	music_player_loading_timer = setTimeout(function () {
+		music_player_loading = false;
+		music_player_loading_timer = 0;
+	}, 20000);
 	// a re-render leaves the open drawer on the frame and a fresh hidden shell
 	// in the contents; ask for the live one from here on (see musicConfigSheet)
 	var audio_sheet = musicConfigSheet('music_audio_panel');
@@ -3733,6 +3751,13 @@ async function musicInit(method) {
 	musicVideoMachinesLoad();
 	musicRemotePaint();
 	music_transport_window_ready = true;
+	// the restore is done: open the gate and write the restored state on purpose,
+	// so the next open starts from this track and position rather than whatever an
+	// early save would have written. No caller reads the saver's return value.
+	music_player_loading = false;
+	clearTimeout(music_player_loading_timer);
+	music_player_loading_timer = 0;
+	playerCacheSaver();
 	musicTransportFlush();
 	musicPlayTrackFlush();
 }
@@ -3753,6 +3778,12 @@ function playerCacheFile() {
 	return playing || (tree.songs[0] ? tree.songs[0].file : '');
 }
 function playerCacheSaver(type, force) {
+	// Nothing is written until musicInit has restored the saved track. An early
+	// save (the once-a-second tick, pagehide, a close) would read the first row
+	// of the list at 0:00 through playerCacheFile, and that is what the next open
+	// restores. The gate opens at the end of musicInit, so this one guard covers
+	// every caller; it runs before any computation or write.
+	if (music_player_loading) { return; }
 	var timestamp = Date.now();
 	var jpd;
 	// A track change, a pause or a page going away must not wait for the five

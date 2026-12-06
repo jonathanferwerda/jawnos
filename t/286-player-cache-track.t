@@ -71,6 +71,41 @@ like($music, qr{var url = '/play\?track=' \+ uri_track;},
 like($music, qr/tree\.sound\.src = url/,
 	'and that URL is what the element is given');
 
+# --- the player cache waits for the restore -------------------------------
+# The saved track is restored asynchronously in musicInit. A save that beats
+# it - the once-a-second tick, pagehide, a window close - reads tree.songs[0]
+# at 0:00 through playerCacheFile, and that is what the next open restores.
+# The gate holds every save until musicInit has finished, with a watchdog so a
+# thrown init cannot block persistence forever.
+like($music, qr/var music_player_loading = false;/,
+	'the load gate is declared and starts closed');
+like($music, qr/music_player_loading_timer = setTimeout\(function \(\) \{/,
+	'a watchdog timer is armed with the gate');
+
+my $init_at    = index($music, 'async function musicInit(method) {');
+my $tree_maker = $init_at >= 0 ? index($music, 'treeMaker();', $init_at) : -1;
+my $gate_on    = $init_at >= 0 ? index($music, 'music_player_loading = true;', $init_at) : -1;
+ok($init_at >= 0 && $gate_on > $init_at && $tree_maker > $init_at && $gate_on < $tree_maker,
+	'the gate is raised at the very top of musicInit, before it builds the tree');
+
+my $ready_true = $init_at >= 0 ? index($music, 'music_transport_window_ready = true;', $init_at) : -1;
+my $gate_off   = $ready_true >= 0 ? index($music, 'music_player_loading = false;', $ready_true) : -1;
+ok($ready_true > $init_at && $gate_off > $ready_true,
+	'the gate is opened at the end of musicInit, after the window is ready');
+
+my $saver_at   = index($music, 'function playerCacheSaver(type, force) {');
+my $gate_guard = $saver_at >= 0 ? index($music, 'if (music_player_loading) { return; }', $saver_at) : -1;
+my $timestamp  = $saver_at >= 0 ? index($music, 'var timestamp = Date.now();', $saver_at) : -1;
+my $cache_set_at = $saver_at >= 0 ? index($music, 'cacheSet(', $saver_at) : -1;
+my $ws_send    = $saver_at >= 0 ? index($music, "ws['music'].send(", $saver_at) : -1;
+my $last_cache = $saver_at >= 0 ? index($music, 'tree.lastCache', $saver_at) : -1;
+ok($gate_guard > $saver_at,
+	'playerCacheSaver returns through the gate while the player is loading');
+ok($timestamp > $gate_guard,
+	'and that check runs before the saver computes anything');
+ok($cache_set_at > $gate_guard && $ws_send > $gate_guard && $last_cache > $gate_guard,
+	'so no cacheSet, websocket send or lastCache update can run while loading');
+
 # --- the helper itself, run in node ----------------------------------------
 my ($from_src) = $music =~ /(function playerCacheTrackFromSrc\(src\)\s*\{.*?\n\})/s;
 my ($cache_file) = $music =~ /(function playerCacheFile\(\)\s*\{.*?\n\})/s;
