@@ -119,6 +119,10 @@ like($js, qr/\.music_forget_credits/, 'and the credits can be forgotten');
 like($js, qr/kind: 'credits'/, 'the credits set and clear name their kind');
 like($js, qr/seek_time/, 'the transport takes an absolute time');
 like($js, qr/musicTransportLocal\('seek_time', \{ time: end/, 'the intro and credits seek by time');
+like($js, qr/musicVideoMseSeek\(end\)/,
+	'the engine-primary clock also gets the intended second, not a clamped read-back');
+like($js, qr/var engine = \(typeof musicVideoPrimary == 'function' && musicVideoPrimary\(\)/,
+	'and the engine seek is only asked of the primary engine stream');
 like($js, qr/function musicChapterList\(entry\)/, 'marks join the chapter list');
 like($js, qr/function musicMarkToggle\(seconds\)/, 'a mark can be toggled');
 like($js, qr/mark_action: found \? 'remove' : 'add'/, 'a nearby mark is removed');

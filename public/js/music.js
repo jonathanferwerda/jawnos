@@ -6393,11 +6393,21 @@ function musicIntroSeekTo(end) {
 		if (remote_duration > 0) { musicRemoteSend('seek_percent', { percent: end / remote_duration * 100 }); }
 		return;
 	}
+	// The engine owns the clock when its live stream is primary. Its element
+	// reports Infinity (or clamps an unbuffered currentTime), so the transport's
+	// duration check fails and a bare read-back names the old buffered second.
+	// Hand the engine the intended second explicitly, as the seek bar does.
+	var engine = (typeof musicVideoPrimary == 'function' && musicVideoPrimary()
+		&& typeof musicVideoMseSeek == 'function');
 	if (typeof musicTransportLocal == 'function') {
-		if (musicTransportLocal('seek_time', { time: end })) { return; }
+		if (musicTransportLocal('seek_time', { time: end })) {
+			if (engine) { musicVideoMseSeek(end); }
+			return;
+		}
 	}
 	var clock = (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) || document.getElementById('video');
 	if (clock) { clock.currentTime = end; }
+	if (engine) { musicVideoMseSeek(end); }
 }
 
 function musicIntroSeek() {
