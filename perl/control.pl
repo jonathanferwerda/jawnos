@@ -98,6 +98,20 @@ sub status_reason {
 	return (1, &clean_text($reason, 400));
 }
 
+# Is a restart line in the status file older than the master now reading it? A
+# file written before this incarnation began was meant for the tree it has
+# already replaced - a leftover across a re-exec, or a worker that asked as the
+# old tree came down. Honouring it boots the same tree again, the double restart
+# a connected tab follows as two reconnects. A deliberate Restart after startup
+# writes a newer mtime, so the same second still counts as current. `$mtime` and
+# `$master_start` are epoch seconds; an unknown value is never called stale.
+sub status_restart_stale {
+	my ($mtime, $master_start) = @_;
+	return 0 unless defined $mtime && $mtime > 0;
+	return 0 unless defined $master_start && $master_start > 0;
+	return $mtime < $master_start ? 1 : 0;
+}
+
 # A request line in, a decision out:
 #   { reply => {...} }                                    answer now
 #   { action => 'restart', reason => ..., source => ... } the master owns the

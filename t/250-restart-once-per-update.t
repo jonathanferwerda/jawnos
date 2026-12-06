@@ -1,4 +1,4 @@
-# tests-for: perl/control.pl lib/JawnOS/Domain/Git.pm perl/Manager.pl
+# tests-for: perl/control.pl lib/JawnOS/Domain/Git.pm perl/Manager.pl perl/utility_jobs.pl jawn
 # covers:    One landing restarts the tree once. The git watcher fast-forwards
 #            the tree and then installs extras, Perl modules and system packages
 #            before it asks for the restart; a landing's own restart can be
@@ -6,6 +6,9 @@
 #            same tree a second time, which a connected tab sees as two
 #            reconnects (and, on a script change, two reloads). The watcher asks
 #            only when no accepted restart already booted the version on disk.
+#            Belt and braces: only one utility scheduler runs per machine, only
+#            one git watcher pass runs at a time, and the master ignores a
+#            status-file restart written before this incarnation began.
 
 use strict;
 use warnings;
@@ -55,6 +58,24 @@ is( &control::restart_covers('not a record', '0.1.2600', $now), 0,
 	'garbage reads as uncovered, not as an error' );
 
 
+# --- a status-file restart older than this master ---------------------------
+# A restart line written before the master reading it began belongs to the tree
+# it already replaced. Honouring it would boot the same tree a second time; a
+# deliberate Restart after startup writes a newer mtime and still counts.
+ok( &control::status_restart_stale($now - 5, $now),
+	'a restart written before this master began is stale' );
+is( &control::status_restart_stale($now, $now), 0,
+	'a restart written as the master began (same second) is honoured' );
+is( &control::status_restart_stale($now + 5, $now), 0,
+	'a later, deliberate restart is honoured' );
+is( &control::status_restart_stale(0, $now), 0,
+	'an unknown status mtime is never called stale' );
+is( &control::status_restart_stale(undef, $now), 0,
+	'and neither is an undefined one' );
+is( &control::status_restart_stale($now - 5, 0), 0,
+	'with no master start, nothing is stale' );
+
+
 # --- the watcher uses it ----------------------------------------------------
 my $git = read_file("$root/lib/JawnOS/Domain/Git.pm");
 my $manager = read_file("$root/perl/Manager.pl");
@@ -101,10 +122,55 @@ like($git, qr/-x '\.\/perl\/video\/jawn-video'.*?build_video\.pl/s,
 
 unlike($git, qr/, restarting\\n/, 'the move no longer promises a restart it may not ask for');
 
+# --- the watcher cannot run two passes at once ------------------------------
+like($git, qr/git-watch\.lock/,
+	'the watcher locks ~/.president/git-watch.lock');
+like($git, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/,
+	'taking a non-blocking exclusive watcher lock');
+my $watcher_lock_at = index($git, 'git-watch.lock');
+my $first_pull_at   = index($git, 'git_repo_update({ repo');
+ok($watcher_lock_at >= 0 && $first_pull_at > $watcher_lock_at,
+	'the watcher lock is taken before the first pull');
+like($git, qr/standing down/,
+	'a second pass stands down instead of pulling again');
+
+# --- one utility scheduler --------------------------------------------------
+my $utility = read_file("$root/perl/utility_jobs.pl");
+like($utility, qr/utility\.lock/,
+	'the utility scheduler locks ~/.president/utility.lock');
+like($utility, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/,
+	'taking a non-blocking exclusive scheduler lock');
+like($utility, qr/our \$utility_lock;/,
+	'the lock handle is kept in a package variable for the process lifetime');
+like($utility, qr/another utility scheduler already holds .*?this one will do no work.*?return;/s,
+	'a duplicate scheduler logs once and returns before doing work');
+my $scheduler_lock_at = index($utility, 'unless (flock($lock, LOCK_EX | LOCK_NB))');
+my $scheduler_loop_at = index($utility, 'Mojo::IOLoop->recurring(5 => sub {');
+ok($scheduler_lock_at >= 0 && $scheduler_loop_at > $scheduler_lock_at,
+	'and the lock is taken before the scheduler loop starts');
+my $scheduler_watcher_at = index($utility, '$gb::utility_functions_watcher = 1;');
+ok($scheduler_lock_at >= 0 && $scheduler_watcher_at > $scheduler_lock_at,
+	'and before the scheduler is marked running');
+
+# --- the master ignores a restart left by the previous tree -----------------
+my $jawn = read_file("$root/jawn");
+like($jawn, qr/my \$master_start = time;/,
+	'the master records when this incarnation began');
+like($jawn, qr/\(stat\(\$status_file\)\)\[9\]/,
+	'and reads the status file mtime');
+like($jawn, qr/status_restart_stale\(\$f_status_mtime, \$master_start\)/,
+	'ignoring a status restart older than its own start');
+like($jawn, qr/write_file\(\$status_file, 'good'\);.*?\$file_restart = 0;/s,
+	'a stale restart is cleared to good and skipped');
+
 # --- syntax -----------------------------------------------------------------
 my $control_syntax = `$^X -c "$root/perl/control.pl" 2>&1`;
 like($control_syntax, qr/syntax OK/, 'control.pl compiles');
 my $git_syntax = `cd "$root" && $^X -Ilib -c lib/JawnOS/Domain/Git.pm 2>&1`;
 like($git_syntax, qr/syntax OK/, 'Git.pm compiles');
+my $utility_syntax = `cd "$root" && $^X -c perl/utility_jobs.pl 2>&1`;
+like($utility_syntax, qr/syntax OK/, 'utility_jobs.pl compiles');
+my $jawn_syntax = `cd "$root" && $^X -c jawn 2>&1`;
+like($jawn_syntax, qr/syntax OK/, './jawn compiles');
 
 done_testing();

@@ -15,7 +15,7 @@ use Data::Dumper;
 use Date::Parse;
 use Digest::SHA qw(sha256_hex);
 use Encode qw(encode_utf8);
-use Fcntl qw(:flock);
+use Fcntl qw(:flock F_GETFD F_SETFD FD_CLOEXEC);
 use File::Copy;
 use File::Find;
 use File::Path;
@@ -55,6 +55,7 @@ our @crypto_fiat_table;
 our $crypto_secp256k1_p;
 our $device;
 our $git_watcher_blocked_note;
+our $git_watcher_lock_said;
 our $log;
 our $logfile;
 our %m;
@@ -128,6 +129,39 @@ sub git_watcher_check {
 	# bootstraps it; that unit owns the first checkout, so staying silent here is
 	# correct (an hourly no-repo note would only be noise).
 	return unless -d '.git';
+	# One pull-and-restart pass at a time across processes. The utility scheduler
+	# is single-instance, but an orphan from a previous tree, or a second checkout
+	# on the same machine, would otherwise run its own pass; both could
+	# fast-forward and ask for a restart before either one is recorded, and the
+	# master would boot the same tree twice. The handle is held only for this
+	# pass (it goes out of scope on every return below).
+	my $lock_dir = &subs::home('~/.president');
+	File::Path::make_path($lock_dir) unless -d $lock_dir;
+	my $lock_path = "$lock_dir/git-watch.lock";
+	my $lock;
+	my $lock_reason;
+	if (!open($lock, '>>', $lock_path)) {
+		$lock_reason = "cannot open $lock_path: $!";
+	}
+	else {
+		my $lock_flags = fcntl($lock, F_GETFD, 0);
+		fcntl($lock, F_SETFD, ($lock_flags // 0) | FD_CLOEXEC) if defined $lock_flags;
+		$lock_reason = "another pass already holds $lock_path"
+			unless flock($lock, LOCK_EX | LOCK_NB);
+	}
+	if (defined $lock_reason) {
+		# Once at most: the watcher runs on a timer and an orphaned pass would
+		# otherwise repeat this line every interval.
+		unless ($git_watcher_lock_said) {
+			$git_watcher_lock_said = 1;
+			if ($subs::logfile) {
+				open(my $fh, '>>', $subs::logfile);
+				print $fh &subs::rightNow() . " git watcher: $lock_reason; standing down\n";
+				close $fh;
+			}
+		}
+		return;
+	}
 	# When this pass began, so a restart accepted while it runs can be told from
 	# one that booted a tree this pass has not moved yet (see the guard below).
 	my $watch_started = int(time);

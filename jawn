@@ -434,6 +434,12 @@ my $status = 'off';
 # Why the state machine is about to restart. Set wherever the tree is found down,
 # so a recovery restart records a reason instead of looking like a request.
 my $status_why = '';
+# When this master incarnation began. A `restart` line whose file predates it was
+# written for the tree this master has already replaced (a leftover across a
+# re-exec, or a worker that asked as the old tree came down); honouring it boots
+# the same tree again. A deliberate Restart after startup writes a newer mtime
+# and is still honoured.
+my $master_start = time;
 # A re-exec keeps this master's pid, so any child it fathered before exec is
 # still ours - and nobody else can reap it. Clear a stale pty child (and any
 # defunct child) before this incarnation starts one of its own.
@@ -582,6 +588,7 @@ sub master_time_looper() {
 		&coding_supervise() if $coding_enabled;
 		my $status_file = &home('~/.president/status');
 		my $f_status = -e $status_file ? read_file($status_file) : '';
+		my $f_status_mtime = -e $status_file ? ((stat($status_file))[9] || 0) : 0;
 		# A guard started on an earlier tick has finished (or outlived its bound).
 		# Its proof is consumed here, before anything else can start another sweep.
 		if ($verify_waiting) {
@@ -693,6 +700,16 @@ sub master_time_looper() {
 		# finding the tree down. The file has said exactly "restart" since the
 		# beginning; anything after it is the reason the writer gave.
 		my ($file_restart, $file_why) = &control::status_reason($f_status);
+		# A restart written before this master started is stale: it asked for the
+		# tree this incarnation replaced, and acting on it would stop and boot the
+		# same tree a second time. Clear it to good and skip; a deliberate Restart
+		# now writes a newer mtime and passes this.
+		if ($file_restart && &control::status_restart_stale($f_status_mtime, $master_start)) {
+			write_file($status_file, 'good');
+			print "ignoring a restart left in the status file before this master started\n";
+			$file_restart = 0;
+			$file_why = '';
+		}
 		my $request;
 		if ($pending_restart) { $request = $pending_restart }
 		elsif ($file_restart) {

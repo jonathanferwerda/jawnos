@@ -17,6 +17,8 @@ use Mojo::IOLoop;
 use Mojo::JSON qw(decode_json encode_json);
 use Mojo::Util qw(md5_sum);
 use File::Slurp qw(read_file write_file);
+use File::Path qw(make_path);
+use Fcntl qw(:flock F_GETFD F_SETFD FD_CLOEXEC);
 use Clone qw(clone);
 
 # The environment the bodies read. On Unix the call site fills these before the
@@ -44,6 +46,10 @@ our $announced_beat;
 # seconds. Two at a time drains the backlog without that spike.
 our $utility_boot_at;
 our $utility_pass_cap = 2;
+# The open handle of the one-scheduler-per-machine lock. A lexical in
+# utility_functions would close when that sub returns, releasing the lock it just
+# took; this keeps it for the life of the process.
+our $utility_lock;
 sub utility_runner() {
 	return if $gb::utility_functions_watcher == 0;
 	# Give the servers and the WebView their few seconds first: a tree that has
@@ -282,6 +288,38 @@ sub utility_runner() {
 }
 
 sub utility_functions() {
+
+	# One utility scheduler per machine. After a restart the old tree's scheduler
+	# can overlap the new one (and a forked child can inherit a parent that is
+	# still running); two first ticks then run the whole schedule twice, including
+	# git_sync, and each pass can ask for its own restart - the double boot after
+	# one update. The lock is held for this process's lifetime, the same way the
+	# audio and video supervisors hold theirs. A duplicate logs once and returns
+	# before registering any work.
+	unless ($utility_lock) {
+		my $lock_dir = &subs::home('~/.president');
+		make_path($lock_dir) unless -d $lock_dir;
+		my $lock_path = "$lock_dir/utility.lock";
+		if (open(my $lock, '>>', $lock_path)) {
+			# Close the lock in a child's exec rather than only in fork: an
+			# inherited descriptor would keep the lock held after this process is
+			# gone (see perl/Audio.pl).
+			my $lock_flags = fcntl($lock, F_GETFD, 0);
+			fcntl($lock, F_SETFD, ($lock_flags // 0) | FD_CLOEXEC) if defined $lock_flags;
+			unless (flock($lock, LOCK_EX | LOCK_NB)) {
+				my $why = "utility runner: another utility scheduler already holds $lock_path; this one will do no work";
+				if ($log) { $log->info($why) } else { print STDERR "$why\n" }
+				return;
+			}
+			$utility_lock = $lock;
+		}
+		else {
+			# Never let a permissions problem disable the whole schedule: log it
+			# and run anyway.
+			my $why = "utility runner: cannot open $lock_path: $!; running without the single-instance lock";
+			if ($log) { $log->info($why) } else { print STDERR "$why\n" }
+		}
+	}
 
 	$gb::utility_functions_watcher = 1;
 	# Pin the cap in this process too, so nothing here can read an
