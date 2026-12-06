@@ -15,6 +15,7 @@ use File::Basename qw(dirname);
 use IO::Select;
 use IPC::Open3 qw(open3);
 use JSON::PP ();
+use POSIX ();
 use Symbol qw(gensym);
 use Time::HiRes ();
 
@@ -384,27 +385,26 @@ sub music_intro_cache_write($folder, $episodes) {
 # laptop too; this is the same command the worker runs, once per show folder.
 # STDERR carries one JSON progress object per line while STDOUT carries the
 # final report, so both are read at once rather than risking a full pipe.
-sub music_intro_detect_job($job, $args) {
-	my $folder = ref $args eq 'HASH' ? ($args->{'folder'} || '') : '';
-	unless (length $folder && -d $folder) {
-		&cache_delete({ app => 'music', context => 'intro_job', subcontext => &music_intro_key($folder) }) if length $folder;
-		$job->finish({ ok => 0, error => 'the show folder is not here' });
-		return;
-	}
+sub music_intro_detector_run($folder, $pid) {
 	my $key = &music_intro_key($folder);
-	my $start = Time::HiRes::time();
+	unless (length $folder && -d $folder) {
+		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
+		return { ok => 0, error => 'the show folder is not here' };
+	}
+	$pid = 0 unless defined $pid && $pid =~ /^\d+$/;
+	my $seed = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
+	my $start = (ref $seed eq 'HASH' && $seed->{'start'}) ? $seed->{'start'} : Time::HiRes::time();
 	my $output = '';
 
 	my $err = gensym;
-	my ($in, $out, $pid);
+	my ($in, $out, $child);
 	my $opened = eval {
-		$pid = open3($in, $out, $err, $^X, 'scripts/intro_detect.pl', '--json', '--progress', $folder);
+		$child = open3($in, $out, $err, $^X, 'scripts/intro_detect.pl', '--json', '--progress', $folder);
 		1;
 	};
-	unless ($opened && $pid) {
+	unless ($opened && $child) {
 		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
-		$job->finish({ ok => 0, error => 'could not start the intro detector' });
-		return;
+		return { ok => 0, error => 'could not start the intro detector' };
 	}
 	close $in;
 	binmode $out;
@@ -436,6 +436,8 @@ sub music_intro_detect_job($job, $args) {
 				{
 					at      => int($now),
 					start   => int($start),
+					pid     => $pid + 0,
+					runner  => ($pid ? 1 : 0),
 					phase   => $phase,
 					done    => $done + 0,
 					total   => $total + 0,
@@ -481,7 +483,7 @@ sub music_intro_detect_job($job, $args) {
 		my $p = eval { JSON::PP->new->decode($errbuf) };
 		$write_progress->($p) if ref $p eq 'HASH';
 	}
-	waitpid($pid, 0);
+	waitpid($child, 0);
 	my $status = $? >> 8;
 
 	my $result = eval { JSON::PP->new->decode($output || '') };
@@ -490,18 +492,81 @@ sub music_intro_detect_job($job, $args) {
 		# kept answering "scanning" would have the player poll a dead scan.
 		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
 		my $error = (ref $result eq 'HASH' && $result->{'error'}) ? $result->{'error'} : 'the intro detector failed';
-		$job->finish({ ok => 0, error => $error });
-		return;
+		return { ok => 0, error => $error };
 	}
 
 	my $episodes = (ref $result->{'episodes'} eq 'ARRAY') ? $result->{'episodes'} : [];
 	my $written = &music_intro_cache_write($folder, $episodes);
-	$job->finish({
+	return {
 		ok => 1,
 		episodes => $written,
 		skipped => ($result->{'skipped'} || ''),
 		error => ($result->{'error'} || ''),
-	});
+	};
+}
+
+# The Minion fallback. The detached runner is the normal path; this keeps a
+# platform without fork (Windows) on the durable queue.
+sub music_intro_detect_job($job, $args) {
+	my $folder = ref $args eq 'HASH' ? ($args->{'folder'} || '') : '';
+	$job->finish(&music_intro_detector_run($folder, 0));
+}
+
+# Start the detector outside the tree. It takes its own session and is not one
+# of the programs manager_killer matches, so an update that restarts the tree
+# does not stop a long scan. The double fork leaves the runner reparented to
+# init, so the Manager worker never has to reap it. Returns 1 when the launch
+# was made, and 0 when this platform has no fork (the Minion fallback runs).
+sub music_intro_runner_start($folder) {
+	return 0 unless defined $folder && length $folder && -d $folder;
+	return 0 if $^O eq 'MSWin32' || !defined &POSIX::setsid;
+	my $key = &music_intro_key($folder);
+	return 0 unless length $key;
+	my $log = &home('~/.president/intro_detect.log');
+	&cache_set(
+		{ app => 'music', context => 'intro_job', subcontext => $key, warranty => '-1h' },
+		{
+			at => time, start => time, phase => 'starting',
+			done => 0, total => 0, percent => 0, label => '',
+			pid => 0, runner => 1,
+		},
+	);
+	my $pid = fork();
+	unless (defined $pid) {
+		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key });
+		return 0;
+	}
+	if ($pid == 0) {
+		# The launcher: its own session, then hand the work to a grandchild so
+		# this pid can exit and the runner is reparented to init.
+		POSIX::setsid();
+		my $grandchild = fork();
+		POSIX::_exit(0) unless defined $grandchild && $grandchild > 0;
+		open(STDIN, '<', '/dev/null');
+		open(STDOUT, '>>', $log);
+		open(STDERR, '>>', $log);
+		exec($^X, 'scripts/intro_detect_runner.pl', '--folder', $folder)
+			or POSIX::_exit(1);
+	}
+	waitpid($pid, 0);
+	return 1;
+}
+
+# Whether the row was written by a runner that is still there. A Minion row
+# (runner false) keeps the old fresh/stalled rules; a runner row is checked by
+# its pid, and a "starting" row with no pid yet is given a moment to exec.
+sub music_intro_runner_alive($running) {
+	return 0 unless ref $running eq 'HASH';
+	return 1 unless $running->{'runner'};
+	my $pid = $running->{'pid'};
+	return 0 unless defined $pid && $pid =~ /^\d+$/;
+	if ($pid > 0) {
+		my $ok = eval { require JawnOS::Platform::Process; 1 };
+		return 1 unless $ok;
+		return JawnOS::Platform::Process::running($pid) ? 1 : 0;
+	}
+	my $at = $running->{'at'} || 0;
+	return ($at && $at > time - 30) ? 1 : 0;
 }
 
 # The fields a running scan shares with the player. `at` is the last progress
@@ -546,6 +611,10 @@ sub music_intro_scan_status($folder, $file) {
 	};
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
 	return { %{$idle}, %{$flags} } unless ref $running eq 'HASH';
+	unless (&music_intro_runner_alive($running)) {
+		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key });
+		return { %{$idle}, %{$flags} };
+	}
 	my $at = $running->{'at'} || 0;
 	return { %{$idle}, %{$flags} } unless $at && $at > time - 3600;
 	return { ok => 1, &music_intro_progress_fields($running), %{$flags} };
@@ -565,11 +634,22 @@ sub music_intro_detect_enqueue($folder, $force) {
 		return 0 if ref $cached eq 'HASH' && scalar keys %{$cached};
 	}
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
+	if (ref $running eq 'HASH' && !&music_intro_runner_alive($running)) {
+		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key });
+		$running = undef;
+	}
 	my $at = ref $running eq 'HASH' ? ($running->{'at'} || 0) : 0;
 	my $floor = $force ? 60 : 3600;
-	return 0 if $at && $at > time - $floor;
-	&cache_set({ app => 'music', context => 'intro_job', subcontext => $key, warranty => '-1h' }, { at => time });
-	my $id = eval { &minion_grabber()->enqueue('music_intro_detect' => [ { folder => $folder } ] => { attempts => 1 }) };
+	if ($at && $at > time - $floor) {
+		return 0 if &music_intro_runner_alive($running);
+		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key });
+	}
+	# The detached runner is the normal path: it outlives an update restart and
+	# writes the progress and the answer itself. A platform without fork keeps
+	# the Minion fallback.
+	if (&music_intro_runner_start($folder)) { return 1; }
+	&cache_set({ app => 'music', context => 'intro_job', subcontext => $key, warranty => '-1h' }, { at => time, runner => 0 });
+	my $id = eval { &minion_grabber()->enqueue('music_intro_detect' => [ { folder => $folder } ] => { attempts => 2 }) };
 	unless ($id) {
 		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key });
 		return 0;
@@ -606,6 +686,10 @@ sub music_intro_detect_status($folder, $file, $force) {
 		return { ok => 1, queued => 0, cached => 0, scanning => 0, season_learned => $season, file_cached => $file_cached, reason => 'this season has already been scanned' };
 	}
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
+	if (ref $running eq 'HASH' && !&music_intro_runner_alive($running)) {
+		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key });
+		$running = undef;
+	}
 	my $at = ref $running eq 'HASH' ? ($running->{'at'} || 0) : 0;
 	if ($at && $at > time - ($force ? 60 : 3600)) {
 		return { ok => 1, queued => 0, cached => 0, scanning => 1, season_learned => $season, file_cached => $file_cached, &music_intro_progress_fields($running) };

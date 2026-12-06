@@ -1,0 +1,54 @@
+# tests-for: scripts/intro_detect_runner.pl lib/JawnOS/Domain/Intro.pm lib/JawnOS/Domain/Loader.pm perl/help/topics_apps.pl
+# covers:    The season scan runs outside the tree. A runner row carries its pid;
+#            a live pid is scanning, a dead one is not, and a "starting" row with
+#            no pid yet is given a moment. The runner takes one lock per folder
+#            and calls the shared detector body, and the domain loader names the
+#            three helpers.
+
+use strict;
+use warnings;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use RepoSource;
+
+my $root = repo_root();
+require "$root/lib/JawnOS/Domain/Intro.pm";
+
+# --- the liveness answer ------------------------------------------------------
+is(subs::music_intro_runner_alive({ runner => 1, pid => $$, at => time }), 1,
+	'a runner with this process pid is alive');
+is(subs::music_intro_runner_alive({ runner => 1, pid => 99_999_999, at => time }), 0,
+	'a runner whose pid is gone is not alive');
+is(subs::music_intro_runner_alive({ runner => 1, pid => 0, phase => 'starting', at => time }), 1,
+	'a starting row is given a moment to exec');
+is(subs::music_intro_runner_alive({ runner => 1, pid => 0, at => time - 60 }), 0,
+	'a starting row that never got a pid is dead');
+is(subs::music_intro_runner_alive({ at => time }), 1,
+	'a Minion fallback row keeps the old fresh/stalled rules');
+
+# --- the source contract ------------------------------------------------------
+my $intro = read_file("$root/lib/JawnOS/Domain/Intro.pm");
+like($intro, qr/sub music_intro_detector_run/, 'the detector body is shared');
+like($intro, qr/sub music_intro_runner_start/, 'a detached runner can be started');
+like($intro, qr/POSIX::setsid/, 'the start takes its own session');
+like($intro, qr/pid     => \$pid \+ 0/, 'the progress row carries the pid');
+like($intro, qr/music_intro_runner_alive\(\$running\)/, 'the status paths ask whether the runner lives');
+
+my $runner = read_file("$root/scripts/intro_detect_runner.pl");
+like($runner, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/, 'one runner per folder');
+like($runner, qr/manager_killer/, 'the runner explains why the killer leaves it alone');
+like($runner, qr/music_intro_detector_run\(\$folder, \$\$\)/, 'it runs the shared detector with its pid');
+
+my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
+like($loader, qr/music_intro_detector_run/, 'the shared body is in the domain map');
+like($loader, qr/music_intro_runner_start/, 'the runner start is in the domain map');
+like($loader, qr/music_intro_runner_alive/, 'and the liveness check');
+
+my $help = read_file("$root/perl/help/topics_apps.pl");
+like($help, qr/does not stop it/, 'the help says a restart does not stop the scan');
+
+done_testing();

@@ -97,6 +97,9 @@ our %CACHE;
 		return 1;
 	};
 	*subs::minion_grabber = sub { return bless {}, 'T653Minion' };
+	# The real enqueue starts the detached runner; this test drives the Minion
+	# fallback, so it says the platform had no runner to start.
+	*subs::music_intro_runner_start = sub { return 0 };
 }
 
 my $dir = tempdir(CLEANUP => 1);

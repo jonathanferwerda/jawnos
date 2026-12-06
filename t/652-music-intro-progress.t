@@ -1,4 +1,4 @@
-# tests-for: scripts/intro_detect.pl lib/JawnOS/Domain/Intro.pm lib/JawnOS/Domain/Loader.pm perl/Music/08_music_routes.pl public/js/music.js templates/apps/video/markup.html.ep templates/apps/video/style.html.ep perl/help/topics_apps.pl
+# tests-for: scripts/intro_detect.pl scripts/intro_detect_runner.pl lib/JawnOS/Domain/Intro.pm lib/JawnOS/Domain/Loader.pm perl/Music/08_music_routes.pl public/js/music.js templates/apps/video/markup.html.ep templates/apps/video/style.html.ep perl/help/topics_apps.pl
 # covers:    visible progress for the Music season scan. The detector emits one
 #            JSON progress object per line on STDERR (fingerprint, one per file;
 #            match, one per pair; save; done) while STDOUT stays the final JSON,
@@ -65,6 +65,15 @@ like($intro, qr/sub music_intro_progress_fields/, 'the progress fields have one 
 like($intro, qr/state   => 'scanning'/, 'a running row answers state scanning');
 like($intro, qr/stalled => \(\(\$now - \$at\) > 120/, 'a quiet row is stalled after two minutes');
 like($intro, qr/sub music_intro_scan_status/, 'the read-only status helper exists');
+like($intro, qr/sub music_intro_detector_run/, 'the detector body is shared by the runner');
+like($intro, qr/sub music_intro_runner_start/, 'a detached runner can be started');
+like($intro, qr/sub music_intro_runner_alive/, 'a dead runner is recognized');
+like($intro, qr/pid     => \$pid \+ 0/, 'the progress row carries the runner pid');
+like($intro, qr/runner  => \(\$pid \? 1 : 0\)/, 'and says it is a runner');
+
+my $runner = read_file("$root/scripts/intro_detect_runner.pl");
+like($runner, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/, 'the runner locks one folder at a time');
+like($runner, qr/music_intro_detector_run\(\$folder, \$\$\)/, 'and runs the shared detector with its pid');
 
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/music_intro_scan_status/, 'the status helper is in the loader map');
@@ -100,6 +109,7 @@ like($js, qr/20 \* 60 \* 1000/, 'a hard cap stops a dead scan polling');
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/thin progress bar/, 'the help mentions the progress bar');
 like($help, qr/less than a minute/, 'and the estimate');
+like($help, qr/does not stop it/, 'the help says a restart does not stop the scan');
 
 # --- the progress fields -----------------------------------------------------
 require "$root/lib/JawnOS/Domain/Intro.pm";
