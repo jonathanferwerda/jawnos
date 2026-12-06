@@ -51,9 +51,10 @@ if (length $sco_named) { $is_candidate = 1; }
 elsif ($has_list) { $is_candidate = $in_list; }
 elsif (length $ivr_machine) { $is_candidate = (length $self_sig && $ivr_machine eq $self_sig) ? 1 : 0; }
 else { $is_candidate = ((eval { &subs::device_setter() } || 'computer') ne 'controller') ? 1 : 0; }
-# Only the first enabled candidate keeps the phone's link warm. With several
-# candidates the phone owns the link at call time (gatewayProblem), and three
-# machines asking the same phone to connect would tug it against itself.
+# Only the first enabled candidate keeps the phone's link warm, and only while
+# the phone's reception is on. With several candidates the phone owns the link at
+# call time (gatewayProblem), and three machines asking the same phone to connect
+# would tug it against itself.
 my $prewarm;
 if (length $sco_named) { $prewarm = 1; }
 elsif ($has_list) { $prewarm = (length $self_sig && length $first_key && $first_key eq $self_sig) ? 1 : 0; }
@@ -285,7 +286,6 @@ sub tick {
 	# that call down itself when the line goes quiet, and only then is there a
 	# gateway to arm again. Arming into a dying line spoke a second plan into it.
 	return if $state eq 'in_call' || $state eq 'done';
-	&keep_bluetooth_ready();
 	# the same settings the Phone app saves, defaults included. Silence is the
 	# king of the phone: the reception is armed even when the person turned it
 	# off, and a call that names no flow lands on the receptionist.
@@ -301,6 +301,11 @@ sub tick {
 	}
 	# a machine without the helper has no admission to give
 	return unless -x $helper;
+	# Keep the phone's link warm only while the reception will use it. A disabled
+	# reception arms nothing, so prewarming its Bluetooth link only makes the
+	# phone connect, reset the profile and post a desktop notification for no
+	# call.
+	&keep_bluetooth_ready();
 	# Every flow the house saved, so the phone can name the caller's own flow
 	# when it answers; the gateway runs that one and keeps the rest ready.
 	my $defs = $settings->{'flow_defs'} || {};

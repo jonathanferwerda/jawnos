@@ -365,9 +365,10 @@ class Link(object):
 
 
 class Bridge(object):
-    def __init__(self, port=BRIDGE_PORT, log=None):
+    def __init__(self, port=BRIDGE_PORT, log=None, restore=False):
         self.port = port
         self.log = log or (lambda *a: None)
+        self.restore = bool(restore)
         self.running = True
         self.server = None
         self.clients = set()
@@ -1514,14 +1515,16 @@ class Bridge(object):
         threading.Thread(target=self._accept_loop, daemon=True).start()
         GLib.timeout_add(1000, self._maintain)
 
-        # Hands-free receive: re-acquire the newest stored targets, as the
-        # Android daemon does with its stored target. Stagger them so four
-        # restores do not all hit the controller in the same tick.
-        stored = sorted(load_targets().values(),
-                        key=lambda target: target.get("updated", 0),
-                        reverse=True)[:MAX_LINKS]
-        for index, target in enumerate(stored):
-            GLib.timeout_add(1500 + index * 500, self._restore_link, dict(target))
+        # Hands-free receive: the tree's manager asks for the radios this machine
+        # may serve (`ble_enforce_hosts`), so restoring every stored target here
+        # would connect devices whose homebase is another machine. `--restore`
+        # keeps the old standalone behaviour for a daemon run without jawn.
+        if self.restore:
+            stored = sorted(load_targets().values(),
+                            key=lambda target: target.get("updated", 0),
+                            reverse=True)[:MAX_LINKS]
+            for index, target in enumerate(stored):
+                GLib.timeout_add(1500 + index * 500, self._restore_link, dict(target))
 
         self.loop = GLib.MainLoop()
         try:
@@ -1579,6 +1582,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="JawnOS BLE bridge (Linux)")
     parser.add_argument("--port", type=int, default=BRIDGE_PORT,
                         help="loopback control port (default %d)" % BRIDGE_PORT)
+    parser.add_argument("--restore", action="store_true",
+                        help="connect stored targets at startup; jawn's manager "
+                             "normally asks for the radios this machine may serve")
     args = parser.parse_args(argv)
 
     def log(*parts):
@@ -1588,7 +1594,7 @@ def main(argv=None):
         sys.stderr.write("[%s] [jawnos-bt] %s\n" % (stamp, " ".join(str(p) for p in parts)))
         sys.stderr.flush()
 
-    return Bridge(port=args.port, log=log).run()
+    return Bridge(port=args.port, log=log, restore=args.restore).run()
 
 
 if __name__ == "__main__":

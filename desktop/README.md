@@ -283,9 +283,12 @@ jawnosctl ble start           # the root command; the same as ./desktop/jawnosct
 jawnosctl ble stop
 ```
 
-The daemon connects to the last device automatically when it starts (the target
-is remembered in `~/.config/jawnos/ble.json`), and reconnects with backoff if
-the link drops — the same hands-free behaviour as the phone.
+The daemon starts no links on its own by default: jawn's manager asks for the
+radios this machine may serve (the homebase rule), which is what stops two
+machines racing for one peripheral. Once a link is asked for, the daemon
+reconnects it with backoff if it drops - the same hands-free behaviour as the
+phone. A daemon run without jawn (for testing) keeps the old startup restore
+with `jawnos-bt-daemon --restore`.
 
 Two implementation notes carried over from Android, because they matter:
 

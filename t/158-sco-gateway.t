@@ -1098,11 +1098,37 @@ require JawnOS::Sco::Reconnect;
 		'it looks first, then asks');
 	is($r->tick(1010), 'connected', 'and the next look finds the link up');
 	is(scalar(grep { ($_->[0] || '') eq 'connect' } @cmds), 1, 'so it is never asked twice');
+	is($r->tick(1031), 'connected', 'a link that stood 30 s is still up');
+	is($r->{'backoff'}, 0, 'and only then is its backoff cleared');
 	# walking back to the table must not wait five minutes for the next look
 	my $far = JawnOS::Sco::Reconnect->new(peer => 'AA:BB:CC:DD:EE:FF', run => sub { "Failed to connect\n" });
 	$far->tick(1000);
 	for my $at (1030, 1090, 1150, 1210, 1270, 1330) { $far->tick($at); }
 	ok($far->{'backoff'} <= 60, 'the retry never waits more than a minute');
+}
+# A phone that accepts the ACL and resets the profile a second later is a flap,
+# not a link: resetting the backoff on `Connection successful` is what made the
+# table ask again on every 3 s tick and post a notification each time.
+{
+	my @calls;
+	my $r = JawnOS::Sco::Reconnect->new(
+		peer => '00:2B:70:E9:7E:B2',
+		wait => 30,
+		stable => 30,
+		flap_max => 300,
+		run => sub {
+			push @calls, [@_];
+			return $_[0] eq 'info' ? "Connected: no\n" : "Connection successful\n";
+		},
+	);
+	is($r->tick(1000), 'reconnected', 'a connect that succeeds is reported');
+	is($r->tick(1003), 'too soon', 'a link that dropped at once is not asked again on the next tick');
+	is(scalar(grep { ($_->[0] || '') eq 'connect' } @calls), 1, 'only the first connect ran');
+	is($r->{'flap'}, 1, 'the drop inside the stability window is recorded as a flap');
+	is($r->tick(1031), 'reconnected', 'after the first backoff it tries once');
+	is($r->{'backoff'}, 60, 'and the next wait doubles');
+	is($r->tick(1091), 'reconnected', 'after the doubled wait it tries again');
+	is($r->{'backoff'}, 120, 'the flap wait keeps growing');
 }
 {
 	my $up = JawnOS::Sco::Reconnect->new(peer => 'AA:BB:CC:DD:EE:FF', run => sub { "Connected: yes\n" });
@@ -1129,6 +1155,10 @@ like(read_file("$repo/perl/Reception.pl"), qr/keep_bluetooth_ready/,
 	like($reception, qr/flows => \\%flows/, 'reception arms every flow');
 	like($reception, qr/default_flow => \$unknown/, 'and names the unknown bucket as the default');
 	like($reception, qr/\$unknown = '' if \$unknown =~ /, 'ring and reject arm no flow at all');
+	my $enabled_gate = index($reception, "ne 'yes'");
+	my $prewarm_call = index($reception, '&keep_bluetooth_ready();');
+	ok($enabled_gate >= 0 && $prewarm_call > $enabled_gate,
+		'the phone link is prewarmed only after the reception-enabled gate');
 }
 my $hold_status = $held->status;
 is(scalar @{ $hold_status->{'hold_tracks'} || [] }, 2,

@@ -1,4 +1,4 @@
-# tests-for: desktop/jawnos_desktop/ble.py
+# tests-for: desktop/jawnos_desktop/ble.py lib/JawnOS/Sco/Reconnect.pm
 # covers:    The desktop bridge reports the MTU the peer actually agreed to,
 #            not the 512 it asked for. Framing a notify at the request when the
 #            ATT link settled at 23 is what silently drops parts; reading
@@ -29,5 +29,27 @@ like($ble, qr/link\.mtu = int\(link\.target\.get\("mtu"\) or DEFAULT_MTU\)/,
 	'the request is still the fallback when the property is absent');
 like($ble, qr/except \(dbus\.exceptions\.DBusException, TypeError, ValueError\)/,
 	'an older BlueZ without MTU does not break the connect');
+
+# A daemon that restores every stored target at startup makes two machines race
+# for one peripheral (the T-Deck's homebase is the laptop, but the table also
+# remembered it), and each BlueZ Connected change becomes a desktop
+# notification. The manager asks for the radios this machine may serve instead.
+like($ble, qr/def __init__\(self, port=BRIDGE_PORT, log=None, restore=False\)/,
+	'the bridge takes an explicit restore choice, defaulting off');
+like($ble, qr/^\s*if self\.restore:\n\s*stored = sorted\(load_targets\(\)\.values\(\)/m,
+	'stored targets are restored only when asked');
+like($ble, qr/parser\.add_argument\("--restore", action="store_true"/,
+	'and a standalone daemon can still opt in');
+like($ble, qr/Bridge\(port=args\.port, log=log, restore=args\.restore\)\.run\(\)/,
+	'which reaches the bridge');
+
+# The phone's SCO prewarm must not treat a connect that drops at once as stable.
+my $reconnect = read_file("$FindBin::Bin/../lib/JawnOS/Sco/Reconnect.pm");
+like($reconnect, qr/stable => defined \$args\{'stable'\}/,
+	'a successful connect is only stable after a window');
+like($reconnect, qr/if \(\$proving\) \{ \$self->\{'flap'\} = 1; \}/,
+	'a link that drops inside that window is a flap');
+like($reconnect, qr/flap_max => \$args\{'flap_max'\} \|\| 300/,
+	'and a flap backs off much longer than a phone that is merely away');
 
 done_testing();

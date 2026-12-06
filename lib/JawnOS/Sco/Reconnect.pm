@@ -18,11 +18,20 @@ sub new {
 		peer => $args{'peer'} || '',
 		run => $args{'run'} || \&bluetoothctl,
 		wait => $args{'wait'} || 30,
-		# a minute is the ceiling: walking back to the table should not wait five
+		# a minute is the ceiling for a phone that is merely away: walking back
+		# to the table should not wait five minutes for the next look
 		max_wait => $args{'max_wait'} || 60,
+		# A link that comes up and drops again before it has stood this long is
+		# flapping, not merely away. It gets its own, much longer ceiling: the
+		# phone is reachable and rejecting the profile, so asking every minute
+		# only produces a connect/disconnect notification every minute.
+		stable => defined $args{'stable'} ? $args{'stable'} : 30,
+		flap_max => $args{'flap_max'} || 300,
 		last => 0,
 		backoff => 0,
 		tries => 0,
+		connected_at => 0,
+		flap => 0,
 	}, $class;
 }
 
@@ -44,23 +53,48 @@ sub tick {
 	my ($self, $now) = @_;
 	$now = time unless defined $now;
 	return '' unless $self->{'peer'} =~ /^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}$/;
-	return 'too soon' if $self->{'last'} && $now - $self->{'last'} < $self->{'backoff'};
-	$self->{'last'} = $now;
+	# A link that has not yet stood the stability window is still proving
+	# itself: look every tick, because the drop that makes it a flap happens
+	# seconds after the connect. Once it is no longer recent, a running backoff
+	# is reason enough not to ask yet.
+	my $proving = $self->{'connected_at'}
+		&& ($now - $self->{'connected_at'}) < $self->{'stable'};
+	return 'too soon' if !$proving && $self->{'last'}
+		&& $now - $self->{'last'} < $self->{'backoff'};
 	my $info = $self->{'run'}->('info', $self->{'peer'});
 	if (defined $info && $info =~ /Connected:\s+yes/i) {
-		$self->{'backoff'} = 0;
-		$self->{'tries'} = 0;
+		$self->{'connected_at'} ||= $now;
+		# Only a link that has stood the stability window may clear the
+		# backoff. A connect that succeeds and drops is not proof, and resetting
+		# here is what made a phone that resets the profile loop every 3 s.
+		if ($now - $self->{'connected_at'} >= $self->{'stable'}) {
+			$self->{'backoff'} = 0;
+			$self->{'tries'} = 0;
+			$self->{'flap'} = 0;
+		}
 		return 'connected';
 	}
+	# The link is down. If the success that made it is still inside the
+	# stability window, this is a flap: keep the longer ceiling and raise the
+	# next wait instead of resetting it.
+	if ($proving) { $self->{'flap'} = 1; }
+	$self->{'connected_at'} = 0;
+	# The look above observed the drop, but the backoff from the last attempt
+	# may still be running: the next connect waits for it.
+	return 'too soon' if $self->{'last'} && $now - $self->{'last'} < $self->{'backoff'};
+	$self->{'last'} = $now;
+	my $cap = $self->{'flap'} ? $self->{'flap_max'} : $self->{'max_wait'};
 	my $out = $self->{'run'}->('connect', $self->{'peer'});
-	if (defined $out && $out =~ /Connection successful|Connected:\s+yes/i) {
-		$self->{'backoff'} = 0;
-		$self->{'tries'} = 0;
-		return 'reconnected';
-	}
 	$self->{'tries'}++;
 	my $wait = $self->{'wait'} * (2 ** ($self->{'tries'} - 1));
-	$self->{'backoff'} = $wait > $self->{'max_wait'} ? $self->{'max_wait'} : $wait;
+	$self->{'backoff'} = $wait > $cap ? $cap : $wait;
+	if (defined $out && $out =~ /Connection successful|Connected:\s+yes/i) {
+		# The connect succeeded, but the link has not proved itself. Arm the
+		# backoff now so a drop in the next few seconds waits instead of being
+		# asked again on the next tick.
+		$self->{'connected_at'} = $now;
+		return 'reconnected';
+	}
 	return 'unreachable';
 }
 

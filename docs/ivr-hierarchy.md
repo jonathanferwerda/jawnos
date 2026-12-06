@@ -3,7 +3,8 @@
 **Status:** design, 2026-11-19. Phase 1 (the ordered setting and the
 reorderable pane), the crew `ivr` ability, Phase 2 (every enabled candidate
 listens and arms; a request can name the machine a call chose; only the first
-candidate keeps the phone's Bluetooth link warm), Phase 3 (the app answers
+candidate keeps the phone's Bluetooth link warm while the reception is on),
+Phase 3 (the app answers
 from the first candidate that is ready, and names it on every gateway request)
 and Phase 4 are implemented. Phase 4b closes with the engine carrying the call's
 PCM over two FIFOs beside its control socket, behind a readiness rule that keeps
