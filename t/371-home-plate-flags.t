@@ -18,6 +18,7 @@ my $root = root();
 my $map_partial = read_file("$root/templates/configure/home_plate_map.html.ep");
 my $panel        = read_file("$root/templates/configure/home_plate.html.ep");
 my $me           = read_file("$root/templates/configure/me_setting_list.html.ep");
+my $proxy_editor = read_file("$root/templates/embedded/proxy_editor.html.ep");
 my $editor       = read_file("$root/public/js/manager/configure/09_home_plate_map.js");
 my $ability      = read_file("$root/public/js/manager/configure/04_currency_backup.js");
 my $records      = read_file("$root/public/js/manager/configure/05_database_records.js");
@@ -48,7 +49,7 @@ like( $map_partial, qr/class="home_plate_data"/, 'the plate data rides as JSON' 
 like( $map_partial, qr/<%== \$payload %>/, 'and is written unescaped inside the script tag' );
 
 # ------------------------------------------------------------- the app panel
-like( $panel, qr/include 'configure\/home_plate_map'/, 'the app panel includes the map' );
+like( $panel, qr/include 'configure\/home_plate_map'[^\n]*save_url/, 'the app panel includes the map and supplies its optional save target' );
 unlike( $panel, qr/class="manual_home_plate"/, 'the manual latitude input is gone' );
 unlike( $panel, qr/setting="latitude"/, 'and the per-flag latitude input is gone' );
 unlike( $panel, qr/setting="longitude"/, 'and the per-flag longitude input is gone' );
@@ -59,7 +60,8 @@ like( $panel, qr/class="home_plate_setting" setting="device"/, 'device stays on 
 like( $panel, qr/class="home_plate_edit"/, 'each flag can be opened on the map' );
 
 # -------------------------------------------------------------- the Me panel
-like( $me, qr/include 'configure\/home_plate_map'/, 'Me gets the same map editor' );
+like( $me, qr/include 'configure\/home_plate_map'[^\n]*save_url/, 'Me gets the same map editor and supplies its optional save target' );
+like( $proxy_editor, qr/include 'configure\/home_plate_map'.*?save_url/s, 'the embedded proxy editor supplies its own save target' );
 unlike( $me, qr/class="manual_home_plate"/, 'and loses the manual latitude/longitude inputs' );
 
 # ------------------------------------------------------------------ the editor

@@ -280,7 +280,7 @@
 				<% if ($me->{$d}->{'home_plate'}) { %>
 					<% my $location = eval { return decode_json $me->{$d}->{'home_plate'} } || {}; %>
 					<div class="home_plate_configuration" app="me" device="<%= $d %>">
-						<%= include 'configure/home_plate_map', app => 'me', device => $d, base => $location, flags => [] %>
+						<%= include 'configure/home_plate_map', app => 'me', device => $d, base => $location, flags => [], save_url => '' %>
 					</div>
 				<% } %>
 			<% } %>

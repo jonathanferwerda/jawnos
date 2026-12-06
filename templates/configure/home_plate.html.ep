@@ -17,7 +17,7 @@
 </style>
 <% my $base = $settings->{'app_home_plate'} || {}; %>
 <% my $home_plate_duties = eval { return decode_json $settings->{'home_plate_duties'} } || []; %>
-<%= include 'configure/home_plate_map', app => $app, device => '', base => $base, flags => $home_plate_duties %>
+<%= include 'configure/home_plate_map', app => $app, device => '', base => $base, flags => $home_plate_duties, save_url => '' %>
 <div class="home_plate_flags">
 	<div class="home_plate_setting_container home_plate_base_card" uuid="" app="<%= $app %>">
 		<span class="hp_field">
