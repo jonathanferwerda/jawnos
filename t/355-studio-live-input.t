@@ -511,12 +511,12 @@ like($studio_js, qr/c\.live\.gain\.value = live \? 1 : 0;/,
 	'the live path is the channel output');
 like($studio_js, qr/c\.monGain\.gain\.value = \(app_monitor && !engine_drums\) \? 1 : 0;/,
 	'the In tap is only the app Monitor comparison, and the engine owns a live kit');
-like($studio_js, qr/if \(engine && listen_channels\.length\) \{[\s\S]*?studioListenStart\(false, listen_channels\[0\], first_device, true, wanted\)/,
-	'a device starts the engine on its own input, asking for the fallback');
+like($studio_js, qr/if \(engine && listen_channels\.length\) \{[\s\S]*?studioListenStart\(false, listen_channels\[0\], rack_channel, true, wanted\)/,
+	'a device starts the engine on its own input and the pressed track\'s rack, asking for the fallback');
 like($studio_js, qr/else if \(studioListenActive\) \{ studioListenStop\(\); \}/,
 	'an app or no input does not start the engine Listen');
-like($studio_js, qr/function studioApplyMonitor\(from_user, force_tap_device\)/,
-	'the browser fallback can open a device capture without a fresh press');
+like($studio_js, qr/function studioApplyMonitor\(from_user, force_tap_device, pressed_ch\)/,
+	'the browser fallback can open a device capture without a fresh press, and a press names its track');
 like($studio_js, qr/function studioEngineStartNow\(punch\) \{[\s\S]{0,14000}?studioEngineTakeListenRelease\(function/,
 	'the panel Start take releases a running Listen');
 like($studio_js, qr/studioApplyMonitor\(false, true\)/,

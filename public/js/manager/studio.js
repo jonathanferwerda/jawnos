@@ -569,8 +569,11 @@ function studioSetInsert(ch, name, on, chain) {
 // Without that fallback a pedal added while listening from Configure was never
 // heard until Listen was pressed again.
 var studioListenRearmTimer = null;
+// Every monitored channel whose chain changed inside the wait. A song restore
+// rebuilds several racks in one pass; keeping one channel would let a later
+// channel cancel the re-arm for the one the Listen is actually carrying.
+var studioListenRearmWanted = {};
 function studioListenRearm(ch, chain) {
-	if (studioListenRearmTimer) { clearTimeout(studioListenRearmTimer); studioListenRearmTimer = null; }
 	if (chain === 'out') { return; }
 	if (typeof studioListenActive === 'undefined' || !studioListenActive) { return; }
 	if (typeof studioMonitoredChannel !== 'function' || typeof studioListenStop !== 'function') { return; }
@@ -583,14 +586,34 @@ function studioListenRearm(ch, chain) {
 	var monitored = arming();
 	if (!monitored.length) { return; }
 	if (monitored.indexOf(String(ch)) < 0) { return; }
+	studioListenRearmWanted[String(ch)] = true;
+	if (studioListenRearmTimer) { clearTimeout(studioListenRearmTimer); }
 	studioListenRearmTimer = setTimeout(function () {
 		studioListenRearmTimer = null;
+		var wanted = studioListenRearmWanted;
+		studioListenRearmWanted = {};
 		// The person may have stopped Monitor, or moved it, inside the wait.
 		if (typeof studioListenActive === 'undefined' || !studioListenActive) { return; }
 		if (typeof studioMonitoredChannel !== 'function') { return; }
 		var now = arming();
-		if (now.indexOf(String(ch)) < 0) { return; }
-		studioListenStop(Number(ch), ch);
+		if (!now.length) { return; }
+		// The Listen's rack: the track it already names when that track is still
+		// monitored and changed, else the first changed track that is monitored.
+		var track = null;
+		if (typeof studioListenTrack !== 'undefined' && studioListenTrack !== null
+			&& wanted[String(studioListenTrack)] && now.indexOf(String(studioListenTrack)) >= 0) {
+			track = String(studioListenTrack);
+		}
+		if (track === null) {
+			for (var i = 0; i < now.length; i++) {
+				if (wanted[now[i]]) { track = now[i]; break; }
+			}
+		}
+		if (track === null) { return; }
+		var plug = (typeof studioChannelInput === 'function') ? studioChannelInput(track) : null;
+		var input = (plug && typeof studioInputListenChannel === 'function')
+			? Number(studioInputListenChannel(plug)) : 0;
+		studioListenStop(input, track);
 	}, 300);
 }
 
@@ -810,7 +833,7 @@ function studioMonitorEngineFallback() {
 	}
 	studioApplyMonitor(false, true);
 }
-function studioApplyMonitor(from_user, force_tap_device) {
+function studioApplyMonitor(from_user, force_tap_device, pressed_ch) {
 	var actives = (typeof studioMonitoredChannels === 'function') ? studioMonitoredChannels() : [];
 	if (!actives.length && typeof studioMonitoredChannel === 'function') {
 		var one = studioMonitoredChannel();
@@ -840,6 +863,20 @@ function studioApplyMonitor(from_user, force_tap_device) {
 	var backend = (typeof studioAudioBackend === 'function') ? studioAudioBackend() : 'browser';
 	var nativeish = backend !== 'browser';
 	var engine_truth = (typeof studioEngineOwnsAudio === 'function') ? studioEngineOwnsAudio() : false;
+	// The engine's one Listen carries one track's In chain. Several tracks can
+	// share an input, so the rack belongs to the track whose Monitor was pressed
+	// last; without this, opening a board on the second track kept the first
+	// track's pedals until a saved board re-armed the Listen.
+	var rack_channel = first_device;
+	if (pressed_ch !== undefined && pressed_ch !== null && String(pressed_ch) !== '') {
+		var pressed_input = (typeof studioChannelInput === 'function') ? studioChannelInput(String(pressed_ch)) : null;
+		var pressed_listen = (pressed_input && typeof studioInputIsDevice === 'function'
+			&& studioInputIsDevice(pressed_input) && typeof studioInputListenChannel === 'function')
+			? Number(studioInputListenChannel(pressed_input)) : -1;
+		if (pressed_listen >= 0 && listen_channels.indexOf(pressed_listen) >= 0) {
+			rack_channel = String(pressed_ch);
+		}
+	}
 	// The engine's Listen names one of its two interface inputs; a device past
 	// them has no Listen, so its browser tap stays the only path. The person's
 	// own choice (Monitor through) outranks the browser's guess: choosing Direct
@@ -852,6 +889,12 @@ function studioApplyMonitor(from_user, force_tap_device) {
 	var engine = !!(first_device !== null
 		&& (picked_native || (nativeish && !studioMonitorEngineFailed
 			&& (typeof studioEngineAvailable === 'undefined' || studioEngineAvailable !== false))));
+	// Oboe is one input with no rack, so it has no track to follow. Every other
+	// native path (the house engine's Listen and the direct-USB Listen) builds
+	// the pressed track's chain and has to be re-armed when that track changes.
+	var track_changed = !!(picked !== 'oboe' && rack_channel !== null
+		&& (typeof studioListenTrack === 'undefined' || studioListenTrack === null
+			|| String(studioListenTrack) !== String(rack_channel)));
 	// An unarmed app track has no graph yet. Monitor builds one for the track it
 	// hears and removes it when it lets go; an armed track's input belongs to
 	// the arm button. Only an app is ever attached here: a device is the engine's
@@ -932,13 +975,13 @@ function studioApplyMonitor(from_user, force_tap_device) {
 			// two never overlap even for one buffer.
 			if (typeof studioInputReleaseForMonitor === 'function') { studioInputReleaseForMonitor(); }
 			var wanted = (listen_channels.length > 1) ? listen_channels : listen_channels[0];
-			if (!studioListenActive) { studioListenStart(false, listen_channels[0], first_device, true, wanted); }
-			else if (listen_channels.length > 1
+			if (!studioListenActive) { studioListenStart(false, listen_channels[0], rack_channel, true, wanted); }
+			else if (track_changed || listen_channels.length > 1
 				|| (typeof studioListenChannel !== 'undefined' && studioListenChannel !== null
 					&& Number(studioListenChannel) !== listen_channels[0])) {
 				// A different input set is the monitor now: the engine allows one
 				// Listen, so stop the old set and start the new one.
-				studioListenStop(listen_channels[0], first_device, wanted);
+				studioListenStop(listen_channels[0], rack_channel, wanted);
 			}
 		}
 		else if (studioListenActive) { studioListenStop(); }
@@ -1355,16 +1398,44 @@ function studioEngineFailed(xhr) {
 	studioEngineRecording = false;
 	if (mixer['time']) { mixer['time']['engine_take'] = false; }
 	studioEngineShowError((data && data.error) ? data.error : studioAudioLabel('the audio engine did not answer'));
+	studioEngineStatusFailed = true;
+	studioEngineRecheckStart();
 	studioAudioPathRender();
 }
 
 function studioEnginePollStart() {
+	studioEngineRecheckStop();
 	if (studioEngineTimer) { return; }
 	studioEngineTimer = setInterval(studioEngineStatus, 750);
 }
 
 function studioEnginePollStop() {
 	if (studioEngineTimer) { clearInterval(studioEngineTimer); studioEngineTimer = 0; }
+}
+
+// A failed status request or an engine that is not running yet is a state, not
+// a verdict: the engine may still be starting, and the manager worker may have
+// been restarting when the page loaded. Keep a slow recheck so Record and Play
+// recover to the engine path; one failure must not strand the page on the
+// browser, whose capture cannot reach the interface the engine owns and whose
+// playback does not leave through it.
+var studioEngineRecheckTimer = 0;
+// A status answer that said the engine was not there. The next good answer is
+// a recovery, and a Monitor that was on during the gap is handed back to the
+// engine Listen then; otherwise it would stay on a browser tap that cannot
+// reach the interface the engine owns.
+var studioEngineStatusFailed = false;
+function studioEngineRecheckStart() {
+	if (studioEngineRecheckTimer) { return; }
+	studioEngineRecheckTimer = setTimeout(function () {
+		studioEngineRecheckTimer = 0;
+		if (!$('#studio_engine_panel').length) { return; }
+		studioEngineStatus();
+	}, 4000);
+}
+
+function studioEngineRecheckStop() {
+	if (studioEngineRecheckTimer) { clearTimeout(studioEngineRecheckTimer); studioEngineRecheckTimer = 0; }
 }
 
 // ---- one Input/Source pair per engine track ---------------------------------
@@ -1540,7 +1611,7 @@ function studioEngineRender(data) {
 }
 
 function studioEngineStatus() {
-	if (!$('#studio_engine_panel').length) { studioEnginePollStop(); return; }
+	if (!$('#studio_engine_panel').length) { studioEnginePollStop(); studioEngineRecheckStop(); return; }
 	$.ajax({
 		url: '/manager/studio/take',
 		type: 'POST',
@@ -1558,6 +1629,11 @@ function studioEngineStatus() {
 			if (typeof studioAudioBackendReset === 'function') { studioAudioBackendReset(); }
 			if (data.ok !== true) {
 				studioEnginePollStop();
+				studioEngineStatusFailed = true;
+				// The engine may still be starting, or the manager worker may have
+				// restarted under the page. A slow retry is what moves Record and
+				// Play back to the engine instead of leaving them on the browser.
+				studioEngineRecheckStart();
 				// The socket is gone, so a confirmed Listen cannot still be playing.
 				studioEngineListening = false;
 				// A take we can no longer read is not recording; the browser
@@ -1571,6 +1647,9 @@ function studioEngineStatus() {
 				if (typeof studioApplyMonitor === 'function') { studioApplyMonitor(); }
 				return;
 			}
+			studioEngineRecheckStop();
+			var engine_recovered = studioEngineStatusFailed;
+			studioEngineStatusFailed = false;
 			if (typeof data.device_channels === 'number' && data.device_channels >= 1) {
 				studioEngineDeviceChannels = Math.floor(data.device_channels);
 			}
@@ -1591,6 +1670,13 @@ function studioEngineStatus() {
 			// Configure panel's Stop) is still a take: import the closed WAV.
 			if (wasRecording && !studioEngineRecording && studioEngineTakeArmed) { studioEngineTakeFinish(data); }
 			if (typeof studioApplyMonitor === 'function') { studioApplyMonitor(); }
+			// A Monitor that stayed on through the outage goes back to the engine
+			// Listen now that the socket answers; the browser tap from the gap
+			// cannot hear an interface the engine holds.
+			if (engine_recovered && typeof studioApplyMonitor === 'function'
+				&& typeof studioMonitoredChannels === 'function' && studioMonitoredChannels().length) {
+				studioApplyMonitor(true, false, (typeof studioMonitoredChannel === 'function') ? studioMonitoredChannel() : undefined);
+			}
 			studioAudioPathRender();
 			if (studioEngineRecording) { studioEnginePollStart(); }
 			else { studioEnginePollStop(); }

@@ -209,6 +209,7 @@ function studioTime(command, fromEngine) {
 // replaces wholesale. Clear them before that (and on close) or the old ids are
 // unreachable and keep a detached button subtree alive at 1 Hz.
 function studioReleaseTimers() {
+	if (typeof studioEngineRecheckStop === 'function') { studioEngineRecheckStop(); }
 	if (mixer && mixer['time']) { clearInterval(mixer['time']['interval']); mixer['time']['interval'] = 0; }
 	if (mixer && mixer['buttons']) {
 		$.each(mixer['buttons'], function(i, v) { if (v) { clearInterval(v['interval']); v['interval'] = 0; } });
@@ -1142,7 +1143,7 @@ function studioSetMonitor(ch, on, from_user) {
 		studioEngineMonitorLevel = on ? 1 : 0;
 		studioEngineMonitorGain(on ? 1 : 0);
 	}
-	if (typeof studioApplyMonitor === 'function') { studioApplyMonitor(!!from_user); }
+	if (typeof studioApplyMonitor === 'function') { studioApplyMonitor(!!from_user, false, ch); }
 	studioMonitorButtonRender();
 	studioSaver();
 }
@@ -1418,6 +1419,7 @@ function studioNativeStart(quiet) {
 	studioNativeListening = true;
 	studioEngineListening = true;
 	studioListenSetActive(true);
+	studioListenTrack = null;
 	if (typeof studioInputReleaseForMonitor === 'function') { studioInputReleaseForMonitor(); }
 	studioListenRender({ state: answer.state, channel: 0, frames: answer.frames, native: answer });
 	studioListenPollStart();
@@ -1775,6 +1777,7 @@ function studioUsbListenStart(quiet, channel, ch, fallback) {
 	studioEngineListening = true;
 	studioListenSetActive(true);
 	studioListenChannel = studioUsbListenChannel;
+	studioListenTrack = (ch === undefined || ch === null || ch === '') ? null : String(ch);
 	if (typeof studioInputReleaseForMonitor === 'function') { studioInputReleaseForMonitor(); }
 	studioListenRender({
 		state: (answer.state || 'detecting'),
@@ -1821,6 +1824,10 @@ function studioUsbStatus() {
 // The engine input the running Listen names, so Monitor can tell when another
 // track (or another input) has become the one to hear.
 var studioListenChannel = null;
+// The track whose In chain the running Listen carries. Several tracks may share
+// one input, but the engine's Listen has one rack: the most recent Monitor press
+// owns it. Null is a Configure Listen, which has no track behind it.
+var studioListenTrack = null;
 
 function studioListenText(text) {
 	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
@@ -1832,7 +1839,10 @@ function studioListenInputText(channel) {
 
 function studioListenSetActive(active) {
 	studioListenActive = !!active;
-	if (!studioListenActive) { studioListenChannel = null; }
+	if (!studioListenActive) {
+		studioListenChannel = null;
+		studioListenTrack = null;
+	}
 	var button = $('#studio_listen_toggle');
 	if (button.length) {
 		button.attr('aria-pressed', studioListenActive ? 'true' : 'false');
@@ -2030,6 +2040,7 @@ function studioListenStart(quiet, channel, ch, fallback, channels) {
 			studioEngineListening = true;
 			studioListenSetActive(true);
 			studioListenChannel = (typeof data.channel === 'number') ? data.channel : Number(listen_channel);
+			studioListenTrack = (ch === undefined || ch === null || ch === '') ? null : String(ch);
 			// The engine armed the insert names, not their knob positions. Push the
 			// values the board already shows now that the Listen is the live path, so
 			// the monitor starts with this track's settings rather than the builders'

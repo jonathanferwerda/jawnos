@@ -579,8 +579,8 @@ unlike($body, qr/A take started with Monitor off armed no live input/,
 	'with the old start-the-next-take wording gone');
 
 like($markup, qr/id="studio_monitor_note"/, 'the transport carries a monitor note');
-like($studio_js, qr/function studioApplyMonitor\(from_user, force_tap_device\)/, 'Monitor takes a user flag and the engine-refusal path');
-like($studio_js, qr/studioListenStart\(false, listen_channels\[0\], first_device, true, wanted\)/, 'a user Monitor starts the engine Listen with the browser fallback');
+like($studio_js, qr/function studioApplyMonitor\(from_user, force_tap_device, pressed_ch\)/, 'Monitor takes a user flag, the pressed track and the engine-refusal path');
+like($studio_js, qr/studioListenStart\(false, listen_channels\[0\], rack_channel, true, wanted\)/, 'a user Monitor starts the engine Listen on its pressed track\'s rack with the browser fallback');
 like($studio_js, qr/studioListenStop\(\)/, 'and switching it off stops it');
 like($controls_js, qr/function studioAudioBackend/, 'a native backend is chosen');
 like($controls_js, qr/studioAudioBackendMemo = 'oboe'/, 'Oboe wins');
@@ -602,8 +602,8 @@ like($studio_js, qr/c\.live\.gain\.value = live \? 1 : 0;/,
 	'the live path is the channel output');
 like($studio_js, qr/c\.monGain\.gain\.value = \(app_monitor && !engine_drums\) \? 1 : 0;/,
 	'the In tap is only the app Monitor comparison, and the engine owns a live kit');
-like($studio_js, qr/studioListenStart\(false, listen_channels\[0\], first_device, true, wanted\)/,
-	'Monitor names the device input and the monitored track, and asks for the fallback');
+like($studio_js, qr/studioListenStart\(false, listen_channels\[0\], rack_channel, true, wanted\)/,
+	'Monitor names the device input and the pressed track\'s rack, and asks for the fallback');
 like($studio_js, qr/else if \(studioListenActive\) \{ studioListenStop\(\); \}/,
 	'an app input or no input never starts the engine');
 like($inputs_js, qr/function studioChannelInput\(/,
