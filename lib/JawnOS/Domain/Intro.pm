@@ -12,7 +12,11 @@ use warnings;
 use feature 'signatures';
 use Digest::SHA qw(sha1_hex);
 use File::Basename qw(dirname);
+use IO::Select;
+use IPC::Open3 qw(open3);
 use JSON::PP ();
+use Symbol qw(gensym);
+use Time::HiRes ();
 
 # The cache and settings key for a path. `subcontext` is a short column, so a
 # digest is the only safe key for a folder or a file that can be long.
@@ -131,6 +135,8 @@ sub music_intro_cache_write($folder, $episodes) {
 
 # The Minion job body. The detector is a script so it can be run by hand on a
 # laptop too; this is the same command the worker runs, once per show folder.
+# STDERR carries one JSON progress object per line while STDOUT carries the
+# final report, so both are read at once rather than risking a full pipe.
 sub music_intro_detect_job($job, $args) {
 	my $folder = ref $args eq 'HASH' ? ($args->{'folder'} || '') : '';
 	unless (length $folder && -d $folder) {
@@ -138,14 +144,110 @@ sub music_intro_detect_job($job, $args) {
 		$job->finish({ ok => 0, error => 'the show folder is not here' });
 		return;
 	}
+	my $key = &music_intro_key($folder);
+	my $start = Time::HiRes::time();
 	my $output = '';
-	if (open(my $pipe, '-|', $^X, 'scripts/intro_detect.pl', '--json', $folder)) {
-		local $/;
-		$output = <$pipe>;
-		close $pipe;
+
+	my $err = gensym;
+	my ($in, $out, $pid);
+	my $opened = eval {
+		$pid = open3($in, $out, $err, $^X, 'scripts/intro_detect.pl', '--json', '--progress', $folder);
+		1;
+	};
+	unless ($opened && $pid) {
+		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
+		$job->finish({ ok => 0, error => 'could not start the intro detector' });
+		return;
 	}
-	my $result = eval { JSON::PP->new->decode($output || '') } || {};
-	my $episodes = (ref $result eq 'HASH' && ref $result->{'episodes'} eq 'ARRAY') ? $result->{'episodes'} : [];
+	close $in;
+	binmode $out;
+	binmode $err;
+
+	my $select = IO::Select->new($out, $err);
+	my $out_fd = fileno($out);
+	my $errbuf = '';
+	my $last_write = 0;
+	my $last_phase = '';
+
+	# The cache row the status route reads. A write is throttled to about once a
+	# second within a phase, plus every phase change (the first line of each
+	# phase), so a scan does not hammer the database once per pair. A failed
+	# write is swallowed: progress is never worth aborting a running scan.
+	my $write_progress = sub {
+		my ($p) = @_;
+		return unless length $key && ref $p eq 'HASH';
+		my $phase = $p->{'phase'} // '';
+		my $done = $p->{'done'} // 0;
+		my $total = $p->{'total'} // 0;
+		my $now = Time::HiRes::time();
+		my $phase_changed = $phase ne $last_phase;
+		return if !$phase_changed && ($now - $last_write) < 1;
+		my $percent = $total > 0 ? int($done / $total * 1000) / 10 : 0;
+		my $ok = eval {
+			&cache_set(
+				{ app => 'music', context => 'intro_job', subcontext => $key, warranty => '-1h' },
+				{
+					at      => int($now),
+					start   => int($start),
+					phase   => $phase,
+					done    => $done + 0,
+					total   => $total + 0,
+					percent => $percent,
+					label   => ($p->{'label'} // ''),
+				},
+			);
+			1;
+		};
+		if ($ok) {
+			$last_write = $now;
+			$last_phase = $phase;
+		}
+		return;
+	};
+
+	while ($select->count) {
+		my @ready = $select->can_read(5);
+		next unless @ready;
+		for my $fh (@ready) {
+			my $buf = '';
+			my $n = sysread($fh, $buf, 8192);
+			if (defined $n && $n == 0) {
+				$select->remove($fh);
+				next;
+			}
+			next unless defined $n && $n > 0;
+			if (fileno($fh) == $out_fd) {
+				$output .= $buf;
+				next;
+			}
+			$errbuf .= $buf;
+			while ($errbuf =~ s/\A([^\n]*)\n//) {
+				my $line = $1;
+				next unless length $line;
+				my $p = eval { JSON::PP->new->decode($line) };
+				$write_progress->($p) if ref $p eq 'HASH';
+			}
+		}
+	}
+	# A final progress line may arrive without its newline before the pipe closes.
+	if (length $errbuf) {
+		my $p = eval { JSON::PP->new->decode($errbuf) };
+		$write_progress->($p) if ref $p eq 'HASH';
+	}
+	waitpid($pid, 0);
+	my $status = $? >> 8;
+
+	my $result = eval { JSON::PP->new->decode($output || '') };
+	unless ($status == 0 && ref $result eq 'HASH' && $result->{'ok'}) {
+		# The detector failed to run, so its row must go: a status route that
+		# kept answering "scanning" would have the player poll a dead scan.
+		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
+		my $error = (ref $result eq 'HASH' && $result->{'error'}) ? $result->{'error'} : 'the intro detector failed';
+		$job->finish({ ok => 0, error => $error });
+		return;
+	}
+
+	my $episodes = (ref $result->{'episodes'} eq 'ARRAY') ? $result->{'episodes'} : [];
 	my $written = &music_intro_cache_write($folder, $episodes);
 	$job->finish({
 		ok => 1,
@@ -153,6 +255,46 @@ sub music_intro_detect_job($job, $args) {
 		skipped => ($result->{'skipped'} || ''),
 		error => ($result->{'error'} || ''),
 	});
+}
+
+# The fields a running scan shares with the player. `at` is the last progress
+# write, so a row that has not moved in two minutes is stalled; `start` is the
+# job's first moment and gives the estimate its elapsed time.
+sub music_intro_progress_fields($running) {
+	return () unless ref $running eq 'HASH';
+	my $now = time;
+	my $start = $running->{'start'} || $running->{'at'} || $now;
+	my $at = $running->{'at'} || $start;
+	my $done = $running->{'done'} || 0;
+	my $total = $running->{'total'} || 0;
+	my $percent = $running->{'percent'};
+	$percent = $total > 0 ? int($done / $total * 1000) / 10 : 0 unless defined $percent;
+	return (
+		state   => 'scanning',
+		phase   => ($running->{'phase'} // ''),
+		done    => $done + 0,
+		total   => $total + 0,
+		percent => $percent + 0,
+		label   => ($running->{'label'} // ''),
+		start   => $start + 0,
+		elapsed => ($now - $start > 0 ? $now - $start : 0),
+		stalled => (($now - $at) > 120 ? 1 : 0),
+	);
+}
+
+# A read-only look at a running scan, for the client's frequent poll. Unlike
+# music_intro_detect_status it never queues anything: idle means no job row is
+# fresh, whether the season is scanned, scanning or untouched.
+sub music_intro_scan_status($folder, $file) {
+	my $idle = { ok => 1, state => 'idle' };
+	return $idle unless defined $folder && length $folder && -d $folder;
+	my $key = &music_intro_key($folder);
+	return $idle unless length $key;
+	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
+	return $idle unless ref $running eq 'HASH';
+	my $at = $running->{'at'} || 0;
+	return $idle unless $at && $at > time - 3600;
+	return { ok => 1, &music_intro_progress_fields($running) };
 }
 
 # Find a show's intro once, in the background. A one-hour marker stops a
@@ -199,10 +341,19 @@ sub music_intro_detect_status($folder, $file, $force) {
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
 	my $at = ref $running eq 'HASH' ? ($running->{'at'} || 0) : 0;
 	if ($at && $at > time - ($force ? 60 : 3600)) {
-		return { ok => 1, queued => 0, cached => 0, scanning => 1 };
+		return { ok => 1, queued => 0, cached => 0, scanning => 1, &music_intro_progress_fields($running) };
 	}
 	my $queued = &music_intro_detect_enqueue($folder, $force);
-	return { ok => 1, queued => $queued ? 1 : 0, cached => 0, scanning => 0 };
+	if ($queued) {
+		# The job has only just been created, so the first progress line has not
+		# arrived yet; the player paints an estimating bar until it does.
+		return {
+			ok => 1, queued => 1, cached => 0, scanning => 0,
+			state => 'scanning', phase => '', done => 0, total => 0,
+			percent => 0, label => '', start => time, elapsed => 0, stalled => 0,
+		};
+	}
+	return { ok => 1, queued => 0, cached => 0, scanning => 0 };
 }
 
 # Forget a taught or learned window for one file. The detector's row is a map

@@ -270,6 +270,37 @@
 			line-height: 1.1;
 			margin-left: 6px;
 		}
+		/* The season scan's progress track: a thin band under the status line,
+		   hidden until a run is actually walking the episodes. */
+		.music_intro_progress {
+			display: none;
+			width: 120px;
+			height: 3px;
+			margin-left: 6px;
+			vertical-align: middle;
+			background-color: rgba(255,255,255,.15);
+			border-radius: 2px;
+			overflow: hidden;
+		}
+		.music_intro_progress.shown { display: inline-block; }
+		.music_intro_progress .bar {
+			display: block;
+			height: 100%;
+			width: 0%;
+			background-color: var(--jawnos-accent, #6cf);
+			border-radius: 2px;
+			transition: width .4s ease;
+		}
+		/* An unknown share still moves, so a stall and a slow first file read
+		   differently from a dead scan. */
+		.music_intro_progress.unknown .bar {
+			width: 35% !important;
+			animation: music_intro_pulse 1.6s ease-in-out infinite;
+		}
+		@keyframes music_intro_pulse {
+			0%, 100% { opacity: .35; }
+			50% { opacity: 1; }
+		}
 		/* the visualiser's drawing surface: it is never shown itself. music.js
 		   draws here and hands the canvas' stream to the muted video below, so the
 		   sound's picture reaches the player the way a video track's does */

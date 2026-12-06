@@ -5573,6 +5573,8 @@ function musicIntroSeek() {
 var musicIntroAsked = {};
 var musicIntroPolling = {};
 var musicIntroStatusTimer = 0;
+var musicIntroScan = {};              // key -> { timer, started } for the 2s status poll
+var musicIntroScanMax = 20 * 60 * 1000;   // a scan that never clears stops here
 
 function musicIntroStatus(text, hold) {
 	var miss = $('#video').attr('miss') || '';
@@ -5583,18 +5585,156 @@ function musicIntroStatus(text, hold) {
 	if (hold) { musicIntroStatusTimer = setTimeout(function() { line.text(''); }, hold); }
 }
 
+// The progress line is built from parts that are already translated (the phase
+// words by jawnosT, the episode label as content), so it is set directly rather
+// than sending the whole stitched sentence through the exact-match translator.
+function musicIntroStatusRaw(text) {
+	var miss = $('#video').attr('miss') || '';
+	var line = miss ? $('#' + miss + '_intro_status') : $();
+	if (!line.length) { return; }
+	clearTimeout(musicIntroStatusTimer);
+	line.text(text || '');
+}
+
+function musicIntroProgressEl() {
+	var miss = $('#video').attr('miss') || '';
+	return miss ? $('#' + miss + '_intro_progress') : $();
+}
+
+function musicIntroProgressHide() {
+	musicIntroProgressEl().removeClass('shown unknown').find('.bar').css('width', '0%');
+}
+
+// The estimate reads the server's elapsed time and the share already done, so a
+// slow phone or a tab that slept does not skew it.
+function musicIntroEta(st) {
+	var T = function (s) { return (typeof jawnosT === 'function') ? jawnosT(s) : s; };
+	var percent = parseFloat(st.percent);
+	var elapsed = parseFloat(st.elapsed);
+	if (!isFinite(percent) || percent <= 0 || !isFinite(elapsed) || elapsed <= 0) {
+		return T('Estimating…');
+	}
+	var remain = elapsed * (100 - percent) / percent;
+	if (remain < 60) { return T('less than a minute'); }
+	return '~' + Math.max(1, Math.round(remain / 60)) + ' ' + T('min left');
+}
+
+// Paint one progress answer: the bar's share, and the phase with its estimate.
+// A stalled row says so instead of pretending to know how far it is.
+function musicIntroProgressPaint(st) {
+	st = st || {};
+	var T = function (s) { return (typeof jawnosT === 'function') ? jawnosT(s) : s; };
+	var percent = parseFloat(st.percent);
+	if (!isFinite(percent) || percent < 0) { percent = 0; }
+	if (percent > 100) { percent = 100; }
+	var bar = musicIntroProgressEl();
+	if (bar.length) {
+		bar.addClass('shown');
+		bar.toggleClass('unknown', percent <= 0);
+		bar.find('.bar').css('width', percent + '%');
+	}
+	if (st.stalled) {
+		musicIntroStatusRaw(T('This is taking longer than usual…'));
+		return;
+	}
+	var phase = st.phase || '';
+	var label = st.label || '';
+	var done = parseInt(st.done, 10) || 0;
+	var total = parseInt(st.total, 10) || 0;
+	var text;
+	if (phase === 'fingerprint') {
+		text = T('Reading') + ' ' + (label || T('this episode')) + ' (' + done + ' of ' + total + ')…';
+	} else if (phase === 'match') {
+		text = (label || T('Comparing episodes')) + ' (' + done + ' of ' + total + ')…';
+	} else if (phase === 'save') {
+		text = T('Saving the intro windows…');
+	} else if (phase === 'done') {
+		text = T('Finishing up…');
+	} else {
+		text = T('Scanning this season…');
+	}
+	if (phase !== 'save' && phase !== 'done') {
+		text += ' · ' + musicIntroEta(st);
+	}
+	musicIntroStatusRaw(text);
+}
+
+function musicIntroScanStop(key) {
+	var state = key ? musicIntroScan[key] : null;
+	if (state && state.timer) { clearTimeout(state.timer); }
+	if (key) { delete musicIntroScan[key]; }
+}
+
+// The status line and the bar belong to whatever is on screen, so a scan for a
+// show the person has already left does not paint another show's line.
+function musicIntroScanShown(key) {
+	var current = musicCurrentEntry() || {};
+	return !current.key || current.key === key;
+}
+
+// Poll the read-only status route every two seconds while a scan runs, so the
+// bar and the estimate move between the 15s details polls. The hard cap stops a
+// job row that never clears from polling forever.
+function musicIntroScanTick(entry, key) {
+	var state = musicIntroScan[key];
+	if (!state) { return; }
+	if (Date.now() - state.started > musicIntroScanMax) {
+		musicIntroScanStop(key);
+		if (musicIntroScanShown(key)) { musicIntroProgressHide(); musicIntroNoIntro(); }
+		return;
+	}
+	$.post('/music/intro', {
+		action: 'status',
+		file: entry.file,
+		unlock: $('#music').attr('unlock') || '',
+		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
+		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
+	}, function (r) {
+		if (!musicIntroScan[key]) { return; }
+		r = r || {};
+		if (r.state === 'scanning' || r.phase) {
+			if (musicIntroScanShown(key)) { musicIntroProgressPaint(r); }
+			musicIntroScan[key].timer = setTimeout(function () { musicIntroScanTick(entry, key); }, 2000);
+			return;
+		}
+		// Idle: the job finished. One details read fetches the window it wrote.
+		musicIntroScanStop(key);
+		musicTrackEnrich(key, function () {
+			if (!musicIntroScanShown(key)) { return; }
+			var found = musicEntryByKey(key);
+			if (musicIntroFor(found)) { musicRepaintCurrent(); musicIntroFound(); }
+			else { musicIntroProgressHide(); musicIntroNoIntro(); }
+		}, true);
+	}, 'json').fail(function () {
+		if (!musicIntroScan[key]) { return; }
+		// A dropped poll (a sleeping machine, a network blip) is simply retried.
+		musicIntroScan[key].timer = setTimeout(function () { musicIntroScanTick(entry, key); }, 2000);
+	});
+}
+
+function musicIntroScanBegin(entry) {
+	if (!entry || !entry.key || !entry.file) { return; }
+	var key = entry.key;
+	if (musicIntroScan[key]) { return; }
+	musicIntroScan[key] = { timer: 0, started: Date.now() };
+	musicIntroProgressPaint({ state: 'scanning', phase: '', done: 0, total: 0, percent: 0, elapsed: 0 });
+	musicIntroScan[key].timer = setTimeout(function () { musicIntroScanTick(entry, key); }, 2000);
+}
+
 function musicIntroLearnEnable() {
 	musicIntroLearnButton().prop('disabled', false);
 }
 
 function musicIntroFound() {
 	musicIntroLearnEnable();
+	musicIntroProgressHide();
 	musicIntroStatus('Intro found', 4000);
 	musicIntroRefresh();
 }
 
 function musicIntroNoIntro() {
 	musicIntroLearnEnable();
+	musicIntroProgressHide();
 	musicIntroStatus('No intro found');
 }
 
@@ -5627,8 +5767,10 @@ function musicIntroDetect(entry, manual) {
 			return;
 		}
 		if (r.queued || r.scanning) {
-			musicIntroStatus(manual ? 'Scanning this season…' : 'Learning this season…');
+			if (r.state === 'scanning' || r.phase) { musicIntroProgressPaint(r); }
+			else { musicIntroStatus(manual ? 'Scanning this season…' : 'Learning this season…'); }
 			musicIntroPoll(entry, 0);
+			musicIntroScanBegin(entry);
 			return;
 		}
 		musicIntroNoIntro();
@@ -5641,7 +5783,9 @@ function musicIntroPoll(entry, tries) {
 	var key = entry.key;
 	if (tries >= 8) {
 		delete musicIntroPolling[key];
-		musicIntroNoIntro();
+		// The 2s status poll owns the scan while it runs: only a scan that has
+		// finished and left no window is a no-intro.
+		if (!musicIntroScan[key]) { musicIntroNoIntro(); }
 		return;
 	}
 	// One poll per track: a manual press while the automatic poll is already
@@ -5653,6 +5797,8 @@ function musicIntroPoll(entry, tries) {
 			var found = musicEntryByKey(key);
 			if (musicIntroFor(found)) {
 				delete musicIntroPolling[key];
+				musicIntroScanStop(key);
+				musicIntroProgressHide();
 				musicRepaintCurrent();
 				musicIntroFound();
 			}

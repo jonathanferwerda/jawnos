@@ -21,6 +21,7 @@
 use strict;
 use warnings;
 
+use File::Basename qw(basename);
 use File::Find ();
 use Getopt::Long qw(GetOptionsFromArray);
 use IPC::Open3 qw(open3);
@@ -45,11 +46,11 @@ my @POP = map {
 	$c;
 } 0 .. 65535;
 
-my %opt = (json => 0, limit => 420, min => 15, max => 120, coverage => 0.6);
+my %opt = (json => 0, progress => 0, limit => 420, min => 15, max => 120, coverage => 0.6);
 my @args = @ARGV;
 my $parsed = GetOptionsFromArray(
 	\@args, \%opt,
-	'json', 'limit=i', 'min=i', 'max=i', 'coverage=f',
+	'json', 'progress', 'limit=i', 'min=i', 'max=i', 'coverage=f',
 );
 
 usage_error('bad options') unless $parsed;
@@ -59,6 +60,14 @@ usage_error('--min must be positive') unless $opt{min} > 0;
 usage_error('--max must be at least --min') unless $opt{max} >= $opt{min};
 usage_error('--coverage must be greater than 0 and at most 1')
 	unless $opt{coverage} > 0 && $opt{coverage} <= 1;
+
+# Progress is one JSON object per line on STDERR, unbuffered so the job that
+# reads this pipe sees each phase as it happens. STDOUT stays the report.
+if ($opt{progress}) {
+	my $old = select(STDERR);
+	$| = 1;
+	select($old);
+}
 
 my @files = collect(@args);
 my $scanned = scalar @files;
@@ -72,8 +81,11 @@ if (!$fpcalc && !$ffmpeg) {
 # --- fingerprint every candidate --------------------------------------------
 
 my @episodes;
+my $fp_done = 0;
 for my $file (@files) {
 	my $fp = fingerprint($file, $opt{limit}, $fpcalc);
+	$fp_done++;
+	progress(phase => 'fingerprint', done => $fp_done, total => scalar(@files), label => basename($file));
 	next unless $fp && @$fp;
 	push @episodes, { file => $file, fp => $fp };
 }
@@ -81,6 +93,8 @@ for my $file (@files) {
 my @windows = @episodes >= 2 ? detect(\@episodes) : ();
 
 # --- report -----------------------------------------------------------------
+
+progress(phase => 'save', done => 0, total => 1, label => 'Saving the intro windows');
 
 my @found;
 for my $i (0 .. $#episodes) {
@@ -103,10 +117,12 @@ if (!$opt{json}) {
 	} else {
 		print "no intro found\n";
 	}
+	progress(phase => 'done', done => 1, total => 1);
 	exit 0;
 }
 
 if (!@found) {
+	progress(phase => 'done', done => 1, total => 1);
 	emit({ ok => 1, scanned => $scanned, episodes => [], series => undef });
 }
 
@@ -121,6 +137,7 @@ for my $i (0 .. $#episodes) {
 		confidence => num2($w->{confidence}),
 	};
 }
+progress(phase => 'done', done => 1, total => 1);
 emit({
 	ok       => 1,
 	scanned  => $scanned,
@@ -148,6 +165,14 @@ sub emit {
 	my ($hash, $code) = @_;
 	print JSON::PP->new->canonical->encode($hash), "\n";
 	exit($code // 0);
+}
+
+# One line per milestone on STDERR, only when --progress asked for it. The
+# final report never mixes with these: STDOUT carries JSON alone.
+sub progress {
+	return unless $opt{progress};
+	my %p = @_;
+	print STDERR JSON::PP->new->canonical->encode(\%p), "\n";
 }
 
 sub num2 { return 0 + sprintf '%.2f', $_[0] }
@@ -385,10 +410,19 @@ sub detect {
 	my $episodes = shift;
 	my $n = @$episodes;
 
+	# Every unordered pair is compared once, so progress can name the real total.
+	my $pairs_total = $n * ($n - 1) / 2;
+	my $pair_done = 0;
+
 	# Pairwise runs that are long enough and dense enough to be the intro.
 	my @pairs;
 	for my $x (0 .. $n - 1) {
 		for my $y ($x + 1 .. $n - 1) {
+			$pair_done++;
+			progress(
+				phase => 'match', done => $pair_done, total => $pairs_total,
+				label => 'Comparing episodes ' . ($x + 1) . ' and ' . ($y + 1),
+			);
 			my ($frac, $w, $bi, $bj, $bs) = best_window($episodes->[$x]{fp}, $episodes->[$y]{fp});
 			next if $frac <= 0;
 			my $d = refine_offset($episodes->[$x]{fp}, $episodes->[$y]{fp}, $bi, $w, $bj + $bs - $bi);

@@ -313,6 +313,13 @@ Manager::app->routes->post('/music/intro' => sub ($c) {
 		$c->render(json => { %{$status}, folder => $folder });
 		return;
 	}
+	if ($action eq 'status') {
+		# The client's frequent poll: report a running scan and change nothing,
+		# so a queue is only ever created by detect.
+		my $status = &subs::music_intro_scan_status($folder, $file);
+		$c->render(json => { %{$status}, folder => $folder });
+		return;
+	}
 	if ($action eq 'clear') {
 		&subs::music_intro_forget($folder, $file);
 		$c->render(json => { ok => 1, intro => undef });
