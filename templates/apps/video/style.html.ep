@@ -231,6 +231,8 @@
 			padding: 12px 22px;
 			min-width: 130px;
 			box-sizing: border-box;
+			align-items: center;
+			justify-content: center;
 			border: 2px solid rgba(255,255,255,.85);
 			border-radius: 8px;
 			background-color: rgba(0,0,0,.72);
@@ -247,7 +249,7 @@
 		.music_skip_intro { bottom: 128px; }
 		.music_skip_credits { bottom: 196px; }
 		.music_skip_intro.shown,
-		.music_skip_credits.shown { display: inline-block; }
+		.music_skip_credits.shown { display: inline-flex; align-items: center; justify-content: center; }
 		.music_skip_intro:hover,
 		.music_skip_intro:focus-visible,
 		.music_skip_credits:hover,
@@ -272,9 +274,9 @@
 		}
 		.music_intro_teach:hover { background-color: #333; }
 		.music_intro_teach.music_forget_intro { display: none; }
-		.music_intro_teach.music_forget_intro.shown { display: inline-block; }
+		.music_intro_teach.music_forget_intro.shown { display: inline-flex; align-items: center; justify-content: center; }
 		.music_intro_teach.music_forget_credits { display: none; }
-		.music_intro_teach.music_forget_credits.shown { display: inline-block; }
+		.music_intro_teach.music_forget_credits.shown { display: inline-flex; align-items: center; justify-content: center; }
 		.music_intro_teach[disabled] { opacity: .5; cursor: var(--jawnos-cursor-default, default); }
 		.music_intro_status {
 			color: #ccc;

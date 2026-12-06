@@ -3071,7 +3071,7 @@ html.jawnos_webview #start_menu #admin_console_toggle {
 .marker_animation_row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .marker_animation_label { font-size: 11px; }
 .marker_brush_row { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
-.marker_rail .marker_group_body > .button { display: block; width: 100%; margin: 2px 0; }
+.marker_rail .marker_group_body > .button { display: flex; align-items: center; justify-content: center; width: 100%; margin: 2px 0; }
 
 /* the stage: corner, two rulers, the board, the status bar */
 #marker_stage {
@@ -4153,7 +4153,7 @@ body.dark_theme .folders_file.selected { background: rgba(110, 168, 254, .20); }
 }
 .folders_bookmarks { width: min(280px, 55%); padding: 3px; }
 .folders_bookmarks .folders_bookmark {
-	display: block; width: 100%; height: auto; min-height: 28px; padding: 4px 8px;
+	display: flex; align-items: center; justify-content: flex-start; width: 100%; height: auto; min-height: 28px; padding: 4px 8px;
 	text-align: left; background: transparent; border: 0; border-radius: 5px;
 	font-size: 13px; cursor: var(--jawnos-cursor-pointer, pointer);
 }

@@ -161,9 +161,11 @@ body.dark_theme [data-appt-ink] {
 /* A control grows to fit its own text instead of a fixed height clipping it the
    moment a panel pads it - a 36px select or 28px input with a 7px top/bottom pad
    left an input's content box 12px for an 18px line, so the text's lower half was
-   cut off. box-sizing keeps that padding inside the min-height. */
+   cut off. box-sizing keeps that padding inside the min-height. A button is the
+   same: its text is centred in the box, so a pill that pads itself (Skip Intro)
+   keeps its label in the middle instead of on the bottom edge. */
 select { text-align:center; height: auto; min-height: 32px; box-sizing: border-box; font-size: 15px; border: solid; border-width: 1px; border-color: var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .75); background-color: var(--panel); transition: border-color .15s ease, box-shadow .15s ease; }
-button { text-align:center; height: 30px; min-width: 28px; font-size: 15px; padding: 0 11px; border: solid; border-width: var(--button_border, 1px); border-color: var(--button_border_colour, var(--line)); border-radius: calc(var(--jawnos-corner, 12px) * .75); background-color: var(--panel); color: var(--ink); transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
+button { text-align:center; height: auto; min-height: 30px; box-sizing: border-box; line-height: 1.2; min-width: 28px; font-size: 15px; padding: 0 11px; border: solid; border-width: var(--button_border, 1px); border-color: var(--button_border_colour, var(--line)); border-radius: calc(var(--jawnos-corner, 12px) * .75); background-color: var(--panel); color: var(--ink); transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
 button:hover { background-color: var(--panel-2); border-color: var(--accent-line, var(--line)); }
 button.active { background-color: var(--accent-soft, #e6effb); border-color: var(--accent-line, var(--line)); }
 input { text-align:left; height: auto; min-height: 28px; box-sizing: border-box; font-size: 15px; border: solid; border-width: 1px; border-color: var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .75); }

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Intro.pm perl/Music/07_song_maker.pl perl/Music/08_music_routes.pl public/js/music.js templates/apps/video/markup.html.ep templates/apps/video/script.html.ep templates/apps/video/style.html.ep perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/Intro.pm perl/Music/07_song_maker.pl perl/Music/08_music_routes.pl public/css/universal.css public/js/music.js templates/apps/video/markup.html.ep templates/apps/video/script.html.ep templates/apps/video/style.html.ep perl/help/topics_apps.pl
 # covers:    A show's introduction window: a titled chapter, the person's taught
 #            loop points, or the season's learned audio. The player shows a
 #            Skip Intro button from three seconds before the window to three
@@ -88,11 +88,15 @@ like($style, qr/\.music_skip_intro,\s*\.music_skip_credits \{[^}]*position:\s*ab
 	'the pills float above the bar and fit their text');
 like($style, qr/\.music_skip_intro \{\s*bottom:\s*128px;\s*\}/, 'the intro pill sits above the bar');
 like($style, qr/\.music_skip_credits \{\s*bottom:\s*196px;\s*\}/, 'the credits pill sits above the intro pill');
-like($style, qr/\.music_skip_intro\.shown,\s*\.music_skip_credits\.shown \{ display: inline-block; \}/,
-	'a class shows either pill');
+like($style, qr/\.music_skip_intro\.shown,\s*\.music_skip_credits\.shown \{ display: inline-flex; align-items: center; justify-content: center; \}/,
+	'a class shows either pill and centres its label');
 like($style, qr/\.music_chapters\.intro_shown \{[^}]*max-width:\s*calc\(100% - 210px\);/, 'the chapter strip leaves the pill its corner');
 like($style, qr/\.music_intro_teach\.music_forget_credits \{ display: none; \}/, 'the credits forget control starts hidden');
-like($style, qr/\.music_intro_teach\.music_forget_credits\.shown \{ display: inline-block; \}/, 'and appears when a window exists');
+like($style, qr/\.music_intro_teach\.music_forget_credits\.shown \{ display: inline-flex; align-items: center; justify-content: center; \}/, 'and appears when a window exists');
+
+my $universal = read_file("$root/public/css/universal.css");
+like($universal, qr/button \{[^}]*height: auto;[^}]*min-height: 30px;[^}]*box-sizing: border-box;[^}]*line-height: 1\.2;/,
+	'a button grows to its text instead of a fixed height');
 
 my $script = read_file("$root/templates/apps/video/script.html.ep");
 like($script, qr/musicIntroRefresh\(bar_clock\.currentTime\)/, 'the one-second bar clock refreshes the window');
