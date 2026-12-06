@@ -39,6 +39,144 @@ our %music_subtitle_video_ext = map { $_ => 1 } qw(
 	mp4 mkv webm m4v avi mov mpg mpeg ts m2ts mts 3gp 3g2 ogv flv asf qt m2v vob
 );
 
+# A whisper sidecar carries two things a viewer does not want: the model's
+# speaker-turn marker (`>> `) at the start of many cues and its non-speech
+# annotations (`[MUSIC]`, `(Music)`, `[Sighs]`, a line of only notes). It also
+# keeps a whole sentence run in one cue, so the next sentence appears as soon
+# as the segment starts and can sit on screen long before it is spoken.
+#
+# This rewrites the sidecar on the way out: markers and annotation-only cues are
+# removed, and a cue with several sentences is split into one cue per sentence,
+# each getting a share of the segment's time in proportion to its words. The
+# bytes on disk stay as the transcriber wrote them, so a future change to this
+# pass only has to be read again, not re-transcribed.
+
+sub music_subtitle_vtt_seconds($value) {
+	$value = '' unless defined $value;
+	$value =~ s/\s+//g;
+	$value =~ s/,/./;
+	my @parts = split /:/, $value;
+	return undef if scalar @parts < 2 || scalar @parts > 3;
+	my $seconds = $parts[-1] + 0;
+	my $minutes = $parts[-2] + 0;
+	my $hours = scalar @parts == 3 ? $parts[0] + 0 : 0;
+	return $hours * 3600 + $minutes * 60 + $seconds;
+}
+
+sub music_subtitle_vtt_stamp($seconds) {
+	$seconds = 0 unless defined $seconds && $seconds =~ /^\d+(?:\.\d+)?$/;
+	my $ms = int($seconds * 1000 + 0.5);
+	my $h = int($ms / 3600000); $ms -= $h * 3600000;
+	my $m = int($ms / 60000);   $ms -= $m * 60000;
+	my $s = int($ms / 1000);    $ms -= $s * 1000;
+	return sprintf('%02d:%02d:%02d.%03d', $h, $m, $s, $ms);
+}
+
+# A cue that is only a sound description, not speech. Bracketed or
+# parenthesised text, a run of notes, and the common un-bracketed whisper
+# markers all count; a line that merely contains a bracket does not.
+sub music_subtitle_annotation($text) {
+	$text = '' unless defined $text;
+	my $bare = $text;
+	$bare =~ s/^\s+|\s+$//g;
+	$bare =~ s/^>+\s*//;
+	return 1 unless length $bare;
+	return 1 if $bare =~ /^[\[\(（【].*[\]\)）】]$/s;
+	return 1 if $bare =~ /^[♪♫\s]+$/;
+	return 1 if $bare =~ /^(?:music|musique|applause|laughter|laughs|sighs|sigh|inaudible|blank_audio|silence|noise|static|wind|door closes|door opens)$/i;
+	return 0;
+}
+
+sub music_subtitle_clean_vtt($text) {
+	return '' unless defined $text && length $text;
+	my $clean = "WEBVTT\n\n";
+	my @blocks;
+	my @current;
+	for my $line (split /\r?\n/, $text) {
+		if ($line =~ /^\s*$/) {
+			push @blocks, [@current] if scalar @current;
+			@current = ();
+			next;
+		}
+		push @current, $line;
+	}
+	push @blocks, [@current] if scalar @current;
+
+	my @cues;
+	for my $block (@blocks) {
+		my @lines = @{$block};
+		next if scalar @lines && $lines[0] =~ /^WEBVTT/;
+		next if scalar @lines && $lines[0] =~ /^(?:NOTE|STYLE|REGION)\b/;
+		my $at = -1;
+		for my $i (0 .. $#lines) {
+			if ($lines[$i] =~ /-->/) { $at = $i; last; }
+		}
+		next if $at < 0;
+		my ($left, $right) = split /\s*-->\s*/, $lines[$at], 2;
+		next unless defined $right;
+		my ($start_token) = $left =~ /(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3})/;
+		my ($end_token) = $right =~ /(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3})/;
+		next unless defined $start_token && defined $end_token;
+		my $start = &music_subtitle_vtt_seconds($start_token);
+		my $end = &music_subtitle_vtt_seconds($end_token);
+		next unless defined $start && defined $end && $end > $start;
+		my @body;
+		for my $i ($at + 1 .. $#lines) {
+			my $line = $lines[$i];
+			$line =~ s/^\s+//;
+			$line =~ s/^>+\s*//;
+			$line =~ s/\s+$//;
+			push @body, $line if length $line;
+		}
+		next unless scalar @body;
+		my $text_body = join(' ', @body);
+		$text_body =~ s/\s+/ /g;
+		$text_body =~ s/^\s+|\s+$//g;
+		next unless length $text_body;
+		next if &music_subtitle_annotation($text_body);
+
+		my @sentences = grep { length } map {
+			my $sentence = $_;
+			$sentence =~ s/^\s+|\s+$//g;
+			$sentence;
+		} split /(?<=[.!?])\s+/, $text_body;
+		@sentences = ($text_body) unless scalar @sentences;
+		if (scalar @sentences < 2) {
+			push @cues, [ $start, $end, $text_body ];
+			next;
+		}
+		my @weights;
+		my $total = 0;
+		for my $sentence (@sentences) {
+			my $words = () = $sentence =~ /\S+/g;
+			$words = 1 if $words < 1;
+			push @weights, $words;
+			$total += $words;
+		}
+		my $cursor = $start;
+		for my $index (0 .. $#sentences) {
+			my $slice = ($end - $start) * ($weights[$index] / $total);
+			my $s_end = $index == $#sentences ? $end : $cursor + $slice;
+			$s_end = $end if $s_end > $end;
+			if ($s_end - $cursor < 0.6 && scalar @cues) {
+				$cues[-1]->[1] = $s_end;
+				$cues[-1]->[2] .= ' ' . $sentences[$index];
+			}
+			else {
+				push @cues, [ $cursor, $s_end, $sentences[$index] ];
+			}
+			$cursor = $s_end;
+		}
+	}
+
+	for my $cue (@cues) {
+		next unless $cue->[1] > $cue->[0] && length $cue->[2];
+		$clean .= &music_subtitle_vtt_stamp($cue->[0]) . ' --> ' . &music_subtitle_vtt_stamp($cue->[1]) . "\n";
+		$clean .= $cue->[2] . "\n\n";
+	}
+	return $clean;
+}
+
 sub music_subtitle_sidecar($file) {
 	return '' unless defined $file && length $file && !ref $file;
 	return $file . '.vtt';

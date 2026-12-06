@@ -1,10 +1,13 @@
-# tests-for: public/js/music.js templates/apps/video/markup.html.ep templates/apps/video/style.html.ep perl/help/topics_apps.pl
+# tests-for: public/js/music.js lib/JawnOS/Domain/Subtitle.pm lib/JawnOS/Manager/Part04.pm templates/apps/video/markup.html.ep templates/apps/video/style.html.ep perl/help/topics_apps.pl
 # covers:    A container only the video engine can open (AVI, MPEG and the
 #            like) has no browser text track, so its sidecar is fetched and its
-#            cues are drawn in an overlay above the engine picture. The same
-#            parsed cues feed the remote viewer. The parser accepts the VTT the
-#            sidecar route emits: HH:MM:SS.mmm, MM:SS.mmm, comma times, cue
-#            settings, multi-line text and inline tags.
+#            cues are drawn in an overlay above the engine picture. The sidecar
+#            is cleaned on the way out: whisper's `>> ` turn markers and its
+#            non-speech annotations (`[MUSIC]`, `(Music)`, a line of notes) are
+#            removed, and a cue with several sentences is split so the next
+#            line is not on screen from the start of the previous one. The
+#            parser accepts the VTT the route emits and the same cues feed the
+#            remote viewer.
 
 use strict;
 use warnings;
@@ -15,10 +18,15 @@ use File::Slurp qw(read_file);
 use File::Temp qw(tempdir);
 use JSON::PP qw(decode_json encode_json);
 
-my $js = read_file("$FindBin::Bin/../public/js/music.js");
-my $markup = read_file("$FindBin::Bin/../templates/apps/video/markup.html.ep");
-my $style = read_file("$FindBin::Bin/../templates/apps/video/style.html.ep");
-my $help = read_file("$FindBin::Bin/../perl/help/topics_apps.pl");
+my $root = "$FindBin::Bin/..";
+require "$root/lib/JawnOS/Domain/Subtitle.pm";
+
+my $js = read_file("$root/public/js/music.js");
+my $markup = read_file("$root/templates/apps/video/markup.html.ep");
+my $style = read_file("$root/templates/apps/video/style.html.ep");
+my $help = read_file("$root/perl/help/topics_apps.pl");
+my $manager = read_file("$root/lib/JawnOS/Manager/Part04.pm");
+my $subtitle = read_file("$root/lib/JawnOS/Domain/Subtitle.pm");
 
 # --- the engine path ---------------------------------------------------------
 like($js, qr/function musicSubtitleEngineOnly\(file\)/, 'the engine-only test exists');
@@ -36,6 +44,28 @@ like($style, qr/\.media_subtitle_overlay\.shown \{ display: block; \}/, 'and the
 like($help, qr/fetches the sidecar and draws its cues over the engine picture/,
 	'the help says the engine picture draws the sidecar');
 
+# --- the sidecar is cleaned on the way out ----------------------------------
+like($js, qr/replace\(\/\^\[ \\t\]\*>\+\[ \\t\]\*\/gm, ''\)/, 'the parser strips the >> turn marker');
+like($subtitle, qr/sub music_subtitle_clean_vtt/, 'the server has a VTT cleaner');
+like($manager, qr/music_subtitle_clean_vtt\(\$text\)/, 'the media route serves the cleaned VTT');
+
+my $raw = "WEBVTT\n\n"
+	. "00:00:01.000 --> 00:00:09.000\n"
+	. " >> Hello there. This is the next line.\n\n"
+	. "00:00:10.000 --> 00:00:12.000\n"
+	. " [MUSIC]\n\n"
+	. "00:00:13.000 --> 00:00:15.000\n"
+	. " >> War!\n";
+my $clean = subs::music_subtitle_clean_vtt($raw);
+like($clean, qr/\AWEBVTT/, 'the cleaned file keeps its WebVTT header');
+unlike($clean, qr/>>/, 'the >> turn marker is gone');
+unlike($clean, qr/\[MUSIC\]/i, 'an annotation-only cue is dropped');
+my @timestamps = ($clean =~ /-->/g);
+is(scalar @timestamps, 3, 'the two-sentence cue is split and the annotation cue is dropped');
+like($clean, qr/00:00:0[2-8]\.\d{3} --> .*\nThis is the next line\./,
+	'the second sentence gets its own later cue');
+like($clean, qr/War!/, 'real dialogue is kept');
+
 # --- the parser, run in node ------------------------------------------------
 my ($pure) = $js =~ /(function musicSubtitleTime\(value\)\s*\{.*?function musicSubtitleCueAt\(cues, now\)\s*\{.*?\n\})/s;
 ok(defined $pure, 'the pure parser functions are found');
@@ -43,8 +73,8 @@ ok(defined $pure, 'the pure parser functions are found');
 my $node = `command -v node 2>/dev/null`;
 chomp $node;
 SKIP: {
-	skip 'node is not installed', 7 unless length $node;
-	skip 'the parser was not found', 7 unless defined $pure;
+	skip 'node is not installed', 9 unless length $node;
+	skip 'the parser was not found', 9 unless defined $pure;
 
 	my $vtt = "WEBVTT\n\n"
 		. "00:00:01.000 --> 00:00:03.000\n"
@@ -53,7 +83,11 @@ SKIP: {
 		. "Second line\nstays here\n\n"
 		. "NOTE ignored\n\n"
 		. "00:00:06.000 --> 00:00:07.000\n"
-		. "Fish &amp; Chips\n";
+		. "Fish &amp; Chips\n\n"
+		. "00:00:08.000 --> 00:00:09.000\n"
+		. ">> Next line.\n\n"
+		. "00:00:10.000 --> 00:00:11.000\n"
+		. "[MUSIC]\n";
 	my $code = $pure . "\n"
 		. 'var cues = musicSubtitleParseVtt(' . encode_json($vtt) . ");\n"
 		. "console.log(JSON.stringify({\n"
@@ -63,7 +97,8 @@ SKIP: {
 		. "\tmulti: cues.length > 1 ? cues[1].text : '',\n"
 		. "\tbetween: musicSubtitleCueAt(cues, 5.5),\n"
 		. "\tlast: musicSubtitleCueAt(cues, 6.5),\n"
-		. "\tamp: musicSubtitleCueAt(cues, 6.5)\n"
+		. "\tnext: musicSubtitleCueAt(cues, 8.5),\n"
+		. "\tannotation: musicSubtitleCueAt(cues, 10.5)\n"
 		. "}));\n";
 	my $dir = tempdir(CLEANUP => 1);
 	my $tmp = "$dir/subtitle-parser.js";
@@ -72,12 +107,14 @@ SKIP: {
 	close $fh;
 	my @out = split /\n/, `$node "$tmp" 2>&1`;
 	my $got = eval { decode_json($out[0] // '') } || {};
-	is($got->{'count'}, 3, 'the header and NOTE blocks are not cues');
+	is($got->{'count'}, 4, 'the header, NOTE and annotation blocks are not cues');
 	is($got->{'first'}, 'Hello world', 'inline tags are stripped from a cue');
 	is($got->{'first_start'}, 1, 'HH:MM:SS.mmm is read in seconds');
 	is($got->{'multi'}, "Second line\nstays here", 'a multi-line cue keeps its lines');
 	is($got->{'between'}, '', 'no cue is drawn between cues');
 	is($got->{'last'}, 'Fish & Chips', 'entities are decoded and the last cue shows');
+	is($got->{'next'}, 'Next line.', 'a >> marker is stripped in the parser too');
+	is($got->{'annotation'}, '', 'an annotation-only cue is not drawn');
 	is(scalar @out, 1, 'the parser runs without throwing');
 }
 

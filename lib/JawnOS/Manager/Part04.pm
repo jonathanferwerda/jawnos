@@ -718,7 +718,8 @@ sub rock_and_roll($c) {
 					&subs::music_subtitle_extract($file, $sub_file)
 						unless &subs::music_subtitle_ready($file);
 					if (&subs::music_subtitle_ready($file)) {
-						$c->render_file(filepath => $sub_file, content_type => 'text/vtt', content_disposition => 'inline');
+						my $text = read_file($sub_file) // '';
+						$c->render(data => &subs::music_subtitle_clean_vtt($text), content_type => 'text/vtt', content_disposition => 'inline');
 						return;
 					}
 					return $c->reply->not_found;
@@ -778,7 +779,8 @@ sub rock_and_roll($c) {
 					&subs::music_subtitle_extract($file, $sub_file)
 						unless &subs::music_subtitle_ready($file);
 					if (&subs::music_subtitle_ready($file)) {
-						$c->render_file(filepath => $sub_file, content_type => 'text/vtt', content_disposition => 'inline');
+						my $text = read_file($sub_file) // '';
+						$c->render(data => &subs::music_subtitle_clean_vtt($text), content_type => 'text/vtt', content_disposition => 'inline');
 						return;
 					}
 					return $c->reply->not_found;

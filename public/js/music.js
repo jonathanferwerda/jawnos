@@ -4746,8 +4746,12 @@ function musicSubtitleParseVtt(text) {
 		var body = lines.slice(at + 1).join('\n')
 			.replace(/<[^>]*>/g, '')
 			.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
-			.replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
+			.replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+			.replace(/^[ \t]*>+[ \t]*/gm, '').trim();
 		if (!body) { continue; }
+		if (/^[\[\(（【].*[\]\)）】]$/.test(body) || /^[♪♫\s]+$/.test(body)
+			|| /^(?:music|musique|applause|laughter|laughs|sighs|sigh|inaudible|blank_audio|silence|noise|static|wind|door closes|door opens)$/i.test(body)) { continue; }
+
 		cues.push({ start: start, end: end, text: body });
 	}
 	cues.sort(function (a, b) { return a.start - b.start; });
@@ -10215,7 +10219,11 @@ var music_video_mse = {
 	// cleared on the anchor, a stop, or a fresh source.
 	hold_timer: null,
 	// The start-once grace for a live stream that never reaches HAVE_FUTURE_DATA.
-	anchor_grace: null
+	anchor_grace: null,
+	// A primary stream is paused and played once shortly after it starts; the
+	// first audio pipeline sometimes begins ~100 ms behind the picture, and this
+	// is the pause/play that used to cure it by hand.
+	prime_timer: null
 };
 
 function musicVideoMseSupported(codec, audio, container) {
@@ -10719,6 +10727,19 @@ function musicVideoMseAnchor() {
 	if (m.primary && music_video_want_play) {
 		try { m.overlay.play(); } catch (e) {}
 	}
+	if (m.primary) {
+		musicVideoMsePrimeCancel();
+		m.prime_timer = setTimeout(function () {
+			m.prime_timer = null;
+			if (!m.active || !m.primary || !m.overlay || !music_video_want_play) { return; }
+			if (m.overlay.paused) { return; }
+			var at = 0;
+			try { at = m.overlay.currentTime || 0; } catch (e) {}
+			try { m.overlay.pause(); } catch (e) {}
+			try { m.overlay.currentTime = at; } catch (e) {}
+			try { m.overlay.play(); } catch (e) {}
+		}, 350);
+	}
 	if (typeof musicVideoGraphAttach == 'function') { try { musicVideoGraphAttach(); } catch (e) {} }
 }
 
@@ -10888,9 +10909,17 @@ function musicVideoMseStartTimerCancel() {
 	m.start_timer = null;
 }
 
+function musicVideoMsePrimeCancel() {
+	var m = music_video_mse;
+	if (!m || m.prime_timer == null) { return; }
+	try { clearTimeout(m.prime_timer); } catch (e) {}
+	m.prime_timer = null;
+}
+
 function musicVideoMseResetSource() {
 	var m = music_video_mse;
 	musicVideoMseHoldCancel();
+	musicVideoMsePrimeCancel();
 	if (m.anchor_grace) { try { clearTimeout(m.anchor_grace); } catch (e) {} m.anchor_grace = null; }
 	m.queue = [];
 	m.stream = '';
@@ -11432,6 +11461,7 @@ function musicVideoMseStop() {
 	if (!m) { return; }
 	m.active = false;
 	musicVideoMseHoldCancel();
+	musicVideoMsePrimeCancel();
 	if (m.anchor_grace) { try { clearTimeout(m.anchor_grace); } catch (e) {} m.anchor_grace = null; }
 	musicVideoMseStartTimerCancel();
 	m.start_pending = false;
