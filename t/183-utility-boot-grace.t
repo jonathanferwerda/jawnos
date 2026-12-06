@@ -1,6 +1,7 @@
 # tests-for: perl/utility_jobs.pl
 # covers:    A tree that just started does not run its whole past-due utility backlog in one tick,
-#           and the cap is never the undefined a job process could inherit.
+#           the cap is never the undefined a job process could inherit, and the first tick names
+#           the master and tree so a duplicate scheduler can be traced to its master.
 
 use strict;
 use warnings;
@@ -34,6 +35,35 @@ my ($runner) = $src =~ /(sub utility_runner\(\) \{.*?\n\}\n)/s;
 ok($runner, 'utility_runner is still one sub');
 like($runner, qr/return if \$utility_boot_at && &subs::rightNow\(\) - \$utility_boot_at < 20000;/,
 	'the first twenty seconds after boot run no job');
+
+# The first tick names both ends. This is the line that settled the 2026-11-25
+# duplicate schedulers: two first ticks with different master pids were two
+# masters; the same master pid would have been a replay or a leftover child.
+my ($master_sub) = $src =~ /(sub utility_master_pid \{.*?\n\})/s;
+ok($master_sub, 'the first-tick master label is one sub');
+{
+	my $pkg = 'JawnOS::Test::UtilityMasterPid';
+	my $ok = eval "package $pkg; $master_sub\n1;";
+	is($@, '', 'the extracted label compiles under strict');
+	ok($ok, 'and loads');
+	my $master_pid = $pkg->can('utility_master_pid');
+	ok($master_pid, 'the harness can call it');
+	{
+		local $ENV{'JAWNOS_MASTER_PID'} = '4242';
+		is($master_pid->(), '4242', 'the first tick names the master the launcher exported');
+	}
+	{
+		local $ENV{'JAWNOS_MASTER_PID'} = 'not-a-pid';
+		is($master_pid->(), '-', 'a malformed master pid reads as absent');
+	}
+	{
+		local $ENV{'JAWNOS_MASTER_PID'};
+		delete $ENV{'JAWNOS_MASTER_PID'};
+		is($master_pid->(), '-', 'a hand-started tree names no master');
+	}
+}
+like($runner, qr/without a subroutine, master=' \. &utility_master_pid\(\) \. ' tree=' \. \$\$/,
+	'the first-tick line carries master= and tree=');
 
 like($src, qr/our \$utility_pass_cap = 2;/, 'one pass starts at most two jobs');
 like($runner, qr/my \$pass_cap = &subs::utility_pass_cap_value\(\$utility_pass_cap\);/, 'the cap is resolved before the pass: 0 >= undef is true');

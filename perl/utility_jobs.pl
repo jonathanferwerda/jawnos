@@ -50,6 +50,14 @@ our $utility_pass_cap = 2;
 # utility_functions would close when that sub returns, releasing the lock it just
 # took; this keeps it for the life of the process.
 our $utility_lock;
+# The master pid the launcher exported into this tree, or '-' for a tree started
+# by hand. Only the first tick names it (see utility_runner): two first ticks
+# with different master pids are two masters; the same one is a replay or a
+# leftover child.
+sub utility_master_pid {
+	my $master = $ENV{'JAWNOS_MASTER_PID'};
+	return (defined $master && $master =~ /^\d+$/) ? $master : '-';
+}
 sub utility_runner() {
 	return if $gb::utility_functions_watcher == 0;
 	# Give the servers and the WebView their few seconds first: a tree that has
@@ -65,7 +73,7 @@ sub utility_runner() {
 		$gb::utility_bare_checked = 1;
 		my $bare = &subs::utility_bare_jobs($gb::timeouts);
 		$log->info('utility runner: first tick, ' . scalar(keys %{$gb::timeouts}) . ' slot(s), '
-			. scalar(@{$bare}) . ' without a subroutine');
+			. scalar(@{$bare}) . ' without a subroutine, master=' . &utility_master_pid() . ' tree=' . $$);
 		if (scalar @{$bare}) {
 			&utility_definer();
 			$log->info('utility runner: attached ' . scalar(@{$bare}) . ' job(s) the controller never reached');

@@ -2583,7 +2583,10 @@ sub terminal_pty_runner() {
 			program_args => $data->{'program_args'} || [],
 			env          => {
 		    %ENV,
-		    TERM => 'dumb'
+		    TERM => 'dumb',
+		    # The tree's utility child names this with its first tick, so a
+		    # duplicate scheduler can be traced to the master that started it.
+		    JAWNOS_MASTER_PID => $$,
 			}
 		});
 		1;

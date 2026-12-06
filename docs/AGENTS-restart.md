@@ -57,6 +57,10 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   master writes after the wipe and which must name this checkout's `./jawn` (command line plus cwd).
   `~/.president/pid` is the **tree's** boot stamp (`Generate::jawn_boot_stamp` reads it) and must keep
   changing per tree boot; it is not the master's identity.
+
+  The tree's first utility tick names both ends: `master=<pid> tree=<pid>`. Two different master pids
+  are two masters (the 2026-11-25 duplicate schedulers were exactly that); the same master pid is a
+  replay or a leftover child.
 - Status values: `good` / `restart` / `frozen` (`frozen: <why>` when the master knows the reason).
 - Restart needed? `.ep` **no** (mtime checked per request) · `.pl` **yes** (`perl -c perl/Manager.pl` first)
   · `public/js/*.js` **no restart, plain refresh** — static assets revalidate (`no-cache` + ETag/Last-Modified),

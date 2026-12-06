@@ -81,6 +81,17 @@ like($src, qr/program_args\s*=>\s*\[\s*'\.\/perl\/President\.pl'\s*\]/, 'it name
 like($src, qr/program\s*=>\s*\$data->\{'program'\}/, 'the runner execs that program');
 like($src, qr/program_args\s*=>\s*\$data->\{'program_args'\}/, 'and passes its arguments');
 
+# The tree's utility child names the master on its first tick. The master pid
+# rides in the pty child's environment only: the master's own environment is
+# not mutated, so no unrelated command inherits it.
+like($src, qr/JAWNOS_MASTER_PID\s*=>\s*\$\$/, 'the master exports its pid to the tree');
+my ($pty_env) = $src =~ /(sub\s+terminal_pty_runner\b[^\n]*\{.*?\n\})/s;
+ok($pty_env, 'terminal_pty_runner is one sub');
+like($pty_env, qr/env\s*=>\s*\{[^}]*JAWNOS_MASTER_PID\s*=>\s*\$\$/s,
+	'the tree pty spawn carries it in the child environment');
+my @tree_master_exports = $src =~ /JAWNOS_MASTER_PID\s*=>\s*\$\$/g;
+is(scalar @tree_master_exports, 1, 'and only one child environment gets the tree export');
+
 # The mechanism the launcher now relies on: a raw pty with a direct argv still
 # delivers the child's output, still lets the master signal it, and still hands
 # back the exit status. This is the same shape as terminal_pty_runner.
