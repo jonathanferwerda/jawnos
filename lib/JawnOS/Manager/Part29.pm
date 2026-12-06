@@ -1229,7 +1229,11 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 				speech => $question . '. Say yes to confirm.' };
 		}
 	}
-	return &_guide_primitive_execute($c, $prim, \%p, $action, $opts);
+	# A learned verb or approved binding declares the app it acts on. The window
+	# the person happens to be looking at must not turn it into "a different
+	# app": clear the funnel's scope for the binding's own action.
+	my $prim_opts = ($prim eq 'app') ? { %$opts, scope_app => '' } : $opts;
+	return &_guide_primitive_execute($c, $prim, \%p, $action, $prim_opts);
 }
 
 # Run one closed primitive. A learned verb and an approved definition both map

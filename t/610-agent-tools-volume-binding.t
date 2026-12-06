@@ -211,9 +211,11 @@ sub fake_rows {
 	package main;
 
 	my @calls;
+	my $seen_opts;
 	local *Manager::app_action_execute = sub {
 		my ($c, $action, $opts) = @_;
 		push @calls, { %{ $action || {} } };
+		$seen_opts = $opts;
 		return { ok => 1, speech => 'Turned it down.' };
 	};
 
@@ -228,6 +230,18 @@ sub fake_rows {
 	is_deeply($call->{'params'}, { delta => '-10' }, 'and only the declared delta as params');
 	ok(!exists $call->{'params'}{'app'} && !exists $call->{'params'}{'do'},
 		'app/do are not passed inside params');
+
+	# A binding names its own app. The window in front must not narrow it to
+	# "a different app" (the live volume binding failed this way while Reddit
+	# was in front).
+	@calls = ();
+	$seen_opts = undef;
+	my $from_other = Manager::guide_verb_execute(FakeGuideController->new, {
+		action => 'volume_down', delta => '-10',
+	}, { scope_app => 'reddit' });
+	is($from_other, 'Turned it down.', 'the binding runs from another window');
+	is(scalar(@calls), 1, 'the binding reaches the bridge once from another window');
+	is($seen_opts->{'scope_app'}, '', 'the binding\'s own app is not narrowed by the window');
 
 	# ---- a write binding carries its confirmation back ------------------
 	{
