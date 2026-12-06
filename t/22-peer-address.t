@@ -1,5 +1,5 @@
 # tests-for: lib/JawnOS.pm lib/JawnOS/Controller/ lib/JawnOS/Domain/House.pm lib/JawnOS/Domain/Remote.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Manager.pm lib/JawnOS/Manager/ lib/JawnOS/Routes.pm lib/JawnOS/Routes/ perl/Manager.pl
-# covers:    A peer's stored manager can outlive the route it named: a LAN address the machine has since left, a 127.0.0.1 port from a dead tunnel, or a tunnel flag whose active tunnel row is gone; the live route wins and a tunnel's loopback is kept only while its port is an active tunnel. A session cookie that cannot be opened is treated as no session (the signed rail still works), and Go opens the route the resolver chose, not a stale fqdn over a live tailnet literal.
+# covers:    A peer's stored manager can outlive the route it named: a LAN address the machine has since left, a 127.0.0.1 port from a dead tunnel, or a tunnel flag whose active tunnel row is gone; the live route wins and a tunnel's loopback is kept only while its port is an active tunnel. A session cookie that cannot be opened is treated as no session (the signed rail still works), and Go opens the route the resolver chose, not a stale fqdn over a live tailnet literal. Both cookie branches sign the relay request, so the Sound window's remote outputs cannot silently fall back to the Gate page.
 
 use strict;
 use warnings;
@@ -10,6 +10,7 @@ use Test::More;
 use RepoSource;
 use JawnOSTest;
 use Mojo::JSON qw(decode_json encode_json);
+use Mojo::Transaction::HTTP;
 
 # The address reporter is lazy: load the real definition before a local stub,
 # or the module load replaces the stub mid-test.
@@ -215,6 +216,27 @@ is($fetched, 0, 'and its name is never dialled');
 	ok($built && $built->{'ua'}, 'the agent is still built for the signed rail');
 	is(scalar @{ $built->{'ua'}->cookie_jar->all }, 0,
 		'and no cookie is loaded from the unreadable value');
+	# The Sound window's remote-output relay rides this agent, and the Table's
+	# app gate answers an unsigned request with the Gate page ("refused (the
+	# login gate)"). An agent that builds is not enough: the signature has to ride
+	# the request. Both branches sign - the no-session one above and a stored
+	# cookie that does open.
+	my $signs = sub {
+		my ($label, $agent) = @_;
+		my $tx = Mojo::Transaction::HTTP->new;
+		$tx->req->method('GET');
+		$tx->req->url->parse('https://100.64.0.4:45545/manager/health?signatorial=x');
+		$agent->{'ua'}->emit('start', $tx);
+		ok($tx->req->headers->header('X-Peer-Signature'), "$label signs the relay");
+		ok($tx->req->headers->header('X-Peer-Key'), "$label offers its key");
+	};
+	$signs->('a peer with no session', $built);
+	my $jar = encode_json([{ name => 'president', value => 'x', domain => '100.64.0.4', path => '/' }]);
+	my $stored = subs::remote_useragent_maker({
+		rm => { %{$bad_cookie}, cookie => subs::secret_seal($jar) },
+		no_probe => 1,
+	});
+	$signs->('a stored session', $stored);
 }
 
 # The manager's probe is the production path, not a parallel copy.
