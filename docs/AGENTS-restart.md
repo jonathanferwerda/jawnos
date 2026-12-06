@@ -48,6 +48,15 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   bound with `FD_CLOEXEC` and their `MOJO_REUSE` entry is dropped (`private_unix_listener` in `./jawn`) —
   Mojo otherwise expects a re-exec to inherit the fd, and with the fd closed but the entry kept, the next
   reload dies in `listen()` and the socket silently never comes back.
+
+  **One master is a lock, not a query.** A launch takes a non-blocking exclusive `flock` on
+  `~/.jawnos-master.lock` before the watch/pid checks and holds it for the master's lifetime; the kernel
+  releases it on death, and it lives outside the `~/.president` wipe. A busy master — `restart_commit`
+  blocks this loop for up to twenty seconds — therefore cannot be mistaken for a dead one. The fallback
+  for a master that cannot answer the three-second watch query is `~/.president/master.pid`, which the
+  master writes after the wipe and which must name this checkout's `./jawn` (command line plus cwd).
+  `~/.president/pid` is the **tree's** boot stamp (`Generate::jawn_boot_stamp` reads it) and must keep
+  changing per tree boot; it is not the master's identity.
 - Status values: `good` / `restart` / `frozen` (`frozen: <why>` when the master knows the reason).
 - Restart needed? `.ep` **no** (mtime checked per request) · `.pl` **yes** (`perl -c perl/Manager.pl` first)
   · `public/js/*.js` **no restart, plain refresh** — static assets revalidate (`no-cache` + ETag/Last-Modified),

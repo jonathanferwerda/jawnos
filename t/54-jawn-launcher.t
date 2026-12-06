@@ -9,6 +9,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use Mojo::IOLoop;
 use Mojo::IOLoop::ReadWriteFork;
+use File::Slurp qw(read_file);
 
 # The master launches President on a pty and now keeps the tree's console
 # stream in a bounded, sequenced ring (JawnOS::LogBus) served at
@@ -36,8 +37,33 @@ like($src, qr/&log_seed\(\)/, 'and seeds before the tree starts');
 
 # A launch that finds a serving master stands down with a status the service
 # can accept, so it is not restarted into the same answer every five seconds.
-like($src, qr/Another jawn is already running.*?exit 3;/s, 'the watch-socket stand-down uses exit 3');
-like($src, qr{Another jawn's master.*?exit 3;}s, 'the pid-file stand-down uses exit 3');
+like($src, qr/sub\s+master_guard/, 'the singleton decision is one sub');
+like($src, qr/exit => 3, why => 'Another jawn is already running'/,
+	'the watch-socket stand-down uses exit 3');
+like($src, qr/exit => 3, why => "Another jawn's master \(pid \$pid\) is alive"/,
+	'the master-pid stand-down uses exit 3');
+like($src, qr/exit \$master_gate->\{'exit'\};/, 'and the launcher exits with it');
+
+# The lock is the atomic gate: it must come before the watch/pid checks and
+# live outside the ~/.president wipe. ~/.president/pid stays the tree's boot
+# stamp, not the master's identity.
+like($src, qr/\.jawnos-master\.lock/, 'the master locks a file outside the ~/.president wipe');
+like($src, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/, 'taking a non-blocking exclusive master lock');
+like($src, qr/why => 'Another jawn already holds the master lock'/, 'a held lock is a second master');
+like($src, qr/sub\s+pid_is_our_master/, 'the pid fallback is scoped to this checkout\'s master');
+like($src, qr/sub\s+master_pid_read/, 'and reads the master pid record');
+like($src, qr/write_file\(&home\('~\/\.president\/master\.pid'\), \$\$\);/,
+	'the master writes its own pid');
+my $lock_at  = index($src, 'sub master_lock_take');
+my $guard_at = index($src, 'my $master_gate = &master_guard();');
+my $wipe_at  = index($src, "my \$dump_dir = &home('~/.president');");
+ok($lock_at >= 0 && $guard_at > $lock_at, 'the lock is defined before the gate is called');
+ok($guard_at >= 0 && $wipe_at > $guard_at, 'the gate runs before the ~/.president wipe');
+my $pid_write_at = index($src, "write_file(&home('~/.president/master.pid'), \$\$);");
+ok($pid_write_at > $wipe_at, 'master.pid is written after the wipe');
+my $pres = read_file("$FindBin::Bin/../perl/President.pl");
+like($pres, qr/write_file\(\$pid_file, \$\$\);/,
+	'President.pl still stamps ~/.president/pid for this tree boot');
 
 # The log file is created without a shell. `touch` is Unix-only, and a first
 # start on Windows wrote "'touch' is not recognized" into the log it was making.

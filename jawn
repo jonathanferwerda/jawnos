@@ -67,7 +67,7 @@ BEGIN {
 
 use JawnOS::Platform::Runner;
 use IO::Select;
-use Fcntl qw/F_SETFD FD_CLOEXEC/;
+use Fcntl qw/F_GETFD F_SETFD FD_CLOEXEC LOCK_EX LOCK_NB/;
 use POSIX qw/WNOHANG/;
 use File::Slurp;
 use File::Path qw/remove_tree/;
@@ -154,17 +154,25 @@ if (defined(my $only = $ENV{'JAWNOS_TREE_REPAIR_ONLY'})) {
 	exit 0;
 }
 
-# One master per machine: the watch socket is the machine's alone, so a launch
-# that finds a master *answering* on it is a second jawn. A bare connect() is no
-# proof of life - children inherit the listening fd, so survivors of a dead
-# master still accept into the kernel backlog - therefore the framed query
-# below, and only a reply counts. It stands down here - before the
-# ~/.president wipe below, which must not eat the serving master's state, and
-# before a single President.pl is started. Two masters otherwise fight over the
-# ports and the socket, kill each other's trees, and cycle forever.
-my $watch_path = &home('~/.process_watch');
-my $watch_tcp = JawnOS::Transport::tcp();
-if ($watch_tcp ? JawnOS::Transport::token() : -S $watch_path) {
+# One master per machine. The gate is the kernel's flock, not a query: a query
+# can lose to a master that is busy. restart_commit blocks this loop for up to
+# twenty seconds while it drains the ports, so a launch in that window got no
+# answer, and the old fallback read ~/.president/pid - which President.pl writes
+# with the TREE's pid, so mid-restart it named a dead process. The launch became
+# a second master; the two trees then fought over the ports and killed each
+# other's trees. The lock is taken before any check and held for this process's
+# lifetime; the kernel releases it when the master dies. It lives outside
+# ~/.president because the wipe below removes everything there except the
+# handshake list, and an unlinked lock is a lock nobody holds.
+
+# A launch that finds a master *answering* the framed watch query is a second
+# jawn. A bare connect() is no proof of life - children inherit the listening
+# fd, so survivors of a dead master still accept into the kernel backlog -
+# therefore only a reply counts.
+sub watch_answers {
+	my $watch_path = &home('~/.process_watch');
+	my $watch_tcp = JawnOS::Transport::tcp();
+	return 0 unless $watch_tcp ? JawnOS::Transport::token() : -S $watch_path;
 	my $watch_live = 0;
 	eval {
 		my $probe = JawnOS::Transport::client_socket('watch', timeout => 3);
@@ -182,33 +190,117 @@ if ($watch_tcp ? JawnOS::Transport::token() : -S $watch_path) {
 			}
 		}
 	};
-	if ($watch_live) {
-		print "\nAnother jawn is already running; this one is standing down.\n\n";
-		# 3 is the stand-down status: another master is serving, so a
-		# supervisor must not restart this launch into the same answer.
-		exit 3;
-	}
+	return $watch_live;
 }
 
-# A master that is alive but too busy to answer the watch query in three
-# seconds is still a master. That is the phone being thawed after a freeze and
-# the laptop just out of suspend: the app's own port probe (and this one) can
-# lose to the scheduler, a second tree starts, wipes ~/.president under the
-# first, and the two then cycle over the ports - the black screen for a minute
-# or two after picking the phone up. The pid file names the boot master, and a
-# live pid whose command line still names jawn is proof enough to stand down.
-# A stale pid (a reboot, a recycled number) fails the command-line check, so a
-# real start is never blocked.
-my $boot_pid_file = &home('~/.president/pid');
-if (-e $boot_pid_file) {
-	my $boot_pid = eval { read_file($boot_pid_file) } // '';
-	$boot_pid =~ s/\s+//g;
-	if ($boot_pid =~ /^[0-9]+$/ && &pid_alive($boot_pid) && &pid_is_jawn($boot_pid)) {
-		print "\nAnother jawn's master (pid $boot_pid) is alive; this one is standing down.\n\n";
-		# The same stand-down status as the watch socket above.
-		exit 3;
+# Returns ($fh, undef) on success, (undef, 'cannot open ...') when the lock file
+# itself is unusable, and (undef, undef) when another process holds it. The two
+# failures are different: a held lock is a second master, an unwritable path is
+# a broken home (where the tree could not write ~/.president either) and must
+# not wedge the first start.
+sub master_lock_take {
+	my ($path) = @_;
+	$path = &home('~/.jawnos-master.lock') unless defined $path && length $path;
+	my $lock;
+	return (undef, "cannot open $path: $!") unless open($lock, '>>', $path);
+	# The lock belongs to the master, not to the tree it starts. An exec'd
+	# President (and every fork under it) must not keep the descriptor, or a
+	# survivor with a 'forever' warranty would hold the machine's one-master
+	# slot after the master is gone.
+	my $flags = fcntl($lock, F_GETFD, 0);
+	fcntl($lock, F_SETFD, ($flags // 0) | FD_CLOEXEC) if defined $flags;
+	unless (flock($lock, LOCK_EX | LOCK_NB)) {
+		close $lock;
+		return (undef, undef);
 	}
+	return ($lock, undef);
 }
+
+# The master's own pid, not ~/.president/pid: that file is this tree's boot
+# stamp (President.pl writes it, Generate::jawn_boot_stamp reads it) and must
+# change on every tree boot.
+sub master_pid_read {
+	my $file = &home('~/.president/master.pid');
+	return '' unless -e $file;
+	my $pid = eval { read_file($file) } // '';
+	$pid =~ s/\s+//g;
+	return $pid;
+}
+
+# This checkout's master, not another tree's. The command line must be the
+# master script (perl .../jawn), and when /proc gives the process's cwd it must
+# be this checkout. A recycled pid whose new owner merely has "jawn" among its
+# arguments therefore cannot block a real start.
+sub pid_is_our_master {
+	my ($pid, %o) = @_;
+	return 0 unless defined $pid && $pid =~ /^[0-9]+$/ && $pid > 1;
+	my $cmd = $o{'cmdline'} ? $o{'cmdline'}->($pid) : &pid_cmdline($pid);
+	return 0 unless defined $cmd && length $cmd;
+	$cmd =~ s/^\s+|\s+$//g;
+	my @tok = split /\s+/, $cmd;
+	my $i = 0;
+	$i++ if @tok && $tok[0] =~ m{(?:^|/)perl[\d.]*$}i;
+	$i++ while $i < @tok && $tok[$i] =~ /^-/;
+	my $script = $tok[$i];
+	return 0 unless defined $script && $script =~ m{(?:^|/)jawn$};
+	my $root = (defined $o{'root'} && length $o{'root'}) ? $o{'root'} : &master_root();
+	my $cwd = $o{'cwd'} ? $o{'cwd'}->($pid) : &pid_cwd($pid);
+	return $cwd eq $root ? 1 : 0 if defined $cwd && length $cwd;
+	# No /proc cwd: the absolute script path is the proof.
+	my $own = (defined $o{'script'} && length $o{'script'}) ? $o{'script'} : &master_script();
+	return (length $own && index($cmd, $own) >= 0) ? 1 : 0;
+}
+
+my $master_script;
+sub master_script {
+	return $master_script if defined $master_script;
+	$master_script = abs_path(__FILE__) || abs_path($0) || '';
+	return $master_script;
+}
+sub master_root {
+	my $script = &master_script();
+	return $script =~ m{^(.*)/[^/]+$} ? $1 : getcwd();
+}
+
+# The decision, with every dependency injectable so a test can drive the
+# timeout/fallback cases without a live house. The lock is deliberately first.
+sub master_guard {
+	my (%o) = @_;
+	my ($lock, $lock_error) = ($o{'lock'} || \&master_lock_take)->();
+	unless ($lock) {
+		# A held lock is another master. A lock file that cannot even be opened
+		# is a broken home; warn and let the serving checks decide, rather than
+		# wedge the first start.
+		if (defined $lock_error && $lock_error =~ /^cannot open/) {
+			warn "master lock: $lock_error; continuing with the serving checks\n";
+		}
+		else {
+			return { exit => 3, why => 'Another jawn already holds the master lock' };
+		}
+	}
+	my $watch_live = ($o{'watch'} || \&watch_answers)->();
+	return { exit => 3, why => 'Another jawn is already running', lock => $lock } if $watch_live;
+	my $pid = ($o{'pid'} || \&master_pid_read)->();
+	$pid = '' unless defined $pid;
+	$pid =~ s/\s+//g;
+	my $alive = $o{'alive'} || \&pid_alive;
+	my $ours  = $o{'ours'}  || \&pid_is_our_master;
+	if ($pid =~ /^[0-9]+$/ && $alive->($pid) && $ours->($pid)) {
+		return { exit => 3, why => "Another jawn's master (pid $pid) is alive", lock => $lock };
+	}
+	return { exit => 0, lock => $lock };
+}
+
+my $master_gate = &master_guard();
+if ($master_gate->{'exit'}) {
+	print "\n$master_gate->{'why'}; this one is standing down.\n\n";
+	# 3 is the stand-down status: another master is serving, so a supervisor
+	# must not restart this launch into the same answer.
+	exit $master_gate->{'exit'};
+}
+# Keep the descriptor alive for the life of this process. Not a no-op: a
+# lexical that goes out of scope closes it and releases the lock.
+my $master_lock = $master_gate->{'lock'};
 
 my $dump_dir = &home('~/.president');
 # The audio plan and the system-mix state are durable machine configuration,
@@ -248,6 +340,12 @@ if (-e $dump_dir && opendir(my $dump, $dump_dir)) {
 	closedir $dump;
 }
 `mkdir $dump_dir` unless -e $dump_dir;
+# The guard's fallback reads this. It is written after the wipe, never before:
+# the wipe removes everything in ~/.president except the handshake list, and a
+# pid file written first would be deleted. The lock above is still the primary
+# gate; this file only names the process for a launch that cannot ask it.
+eval { write_file(&home('~/.president/master.pid'), $$); 1 }
+	or warn 'master.pid: ' . ($@ || 'could not be written') . "\n";
 my $subprocesses = {};
 our $logfile = &home('~/manager.log');
 
@@ -1375,6 +1473,9 @@ sub pid_cmdline {
 
 sub pid_is_jawn {
 	my ($pid) = @_;
+	# The master's own command line does not contain any of the script names
+	# below, so ask the checkout-scoped test first.
+	return 1 if &pid_is_our_master($pid);
 	return &pid_cmdline($pid) =~ /President\.pl|Manager\.pl|Websocket\.pl|teletype\.pl|watch\.pl|jawn-bt|Music\.pl|Alarm\.pl/ ? 1 : 0;
 }
 
