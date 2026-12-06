@@ -680,7 +680,7 @@ only on the surfaces it declares.
 | Carry `desc`/`route`/`method`/`returns`/`answers`/`cost`/`scope`/`permission`/`group`/`required` | **landed** |
 | Carry speech presence and the five policy rows as atomic `route`/`function` capabilities | **landed** (`t/628`) |
 | Programs: one utterance, several ordered contexts | **landed** |
-| Programs carry `let` result bindings and `fallback`/`optional`/`retry` steps, with effect and fingerprint recursing through a wrapper | **landed** (compiler/IR and prompt facts, `t/652`); running the wrappers is the executor's half |
+| Programs carry `let` result bindings and `fallback`/`optional`/`retry` steps, with effect and fingerprint recursing through a wrapper | **landed**: compiler/IR and prompt facts (`t/652`), the executor half (`t/653`), and the compiler-to-executor path (`t/654`) |
 | Voice/Guide emits a program; the executor runs the steps in order, holds writes once, stops at the first failure | **landed** (`t/629`) |
 | Generate one registry (`@gb::app_actions`) from jawncode, keeping `t/587`/`t/628` as the pin | **landed**: generator + fixture pin (`scripts/jawncode_emit_registry.pl`, `t/fixtures/jawncode-app-actions.json`, `t/630`) |
 | Runtime reads the registry from jawncode (the flip), keeping the emitted forms identical | **landed**: generated module + loader (`perl/gb/app_actions_generated.pl`, `perl/gb/14_app_actions_registry.pl`), equivalence and count pinned by `t/631`; the hand-written rows remain the fallback and the emitter's source |
@@ -783,5 +783,15 @@ only on the surfaces it declares.
   wrapper, a nested wrapper, a bad retry count and an unknown capability or bad
   argument inside a wrapper are refused; and the prompt still offers a wrapped
   step's unbound slots.
+- `t/653-jawncode-let-fallback-execute.t` - the executor: a `bind` result
+  fills a later `{result=>...}` or `{result=>...,field=>...}` argument; a
+  fallback runs the alternate only when the primary fails; an optional swallows
+  a failure; a retry runs up to N attempts; a wrapper containing a write is held
+  once as a whole and runs on resume.
+- `t/654-jawncode-let-fallback-e2e.t` - the compiler and executor agree: a
+  source program with a `let`, a result reference, an optional and a fallback
+  compiles to the documented IR and runs through the definition executor, with
+  the let speech filling a later app argument and the fallback alternate running
+  only after the primary fails.
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.
