@@ -100,9 +100,11 @@ like($js, qr/if \(!musicOverlayCaptureWanted\(\)\) \{ return; \}/,
 	'an idle engine picture keeps the element\'s native A/V sync');
 like($js, qr/var musicVideoAttaching = false;/, 'the attach has a re-entry guard');
 like($js, qr/musicEqualizerChanged[\s\S]{0,1400}?musicVideoGraphAttach/,
-	'an equalizer change joins the overlay to the graph');
+	'an equalizer change asks the attach helper (the engine path applies it)');
 like($js, qr/function musicNormalizeApply[\s\S]{0,1400}?musicVideoGraphAttach/,
-	'normalization joins the overlay to the graph');
+	'normalization asks the attach helper (the engine path applies it)');
+like($js, qr/function musicOverlayCaptureWanted\(\)[\s\S]*?Keep it on the element[\s\S]*?return false;/,
+	'a local primary overlay stays native for sync');
 like($js, qr/function musicStreamStart[\s\S]{0,1400}?musicVideoGraphAttach/,
 	'a remote output joins the overlay to the graph');
 like($js, qr/createMediaElementSource\(o\)/, 'the overlay is captured as its own source');

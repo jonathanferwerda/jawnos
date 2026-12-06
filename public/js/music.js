@@ -327,9 +327,12 @@ function musicOverlayCaptureWanted() {
 	if (remote) { return true; }
 	var side = musicOutputChannel(mao['me']);
 	if (side == 'left' || side == 'right') { return true; }
-	if (music_normalize && music_normalize != 'off') { return true; }
-	if (music_local_delay > 0) { return true; }
-	return typeof musicEqualizerDirty == 'function' && musicEqualizerDirty();
+	// The local primary overlay is one muxed element: capturing its sound moves
+	// it behind the picture by the graph's output buffer (measured ~32 ms) with
+	// no second element to correct it, and the browser path is the "native
+	// sync" one. Keep it on the element; the Audio engine path applies the
+	// equalizer and normalization with the master clock.
+	return false;
 }
 
 // Which side each remote output should play. A remote that only receives one
