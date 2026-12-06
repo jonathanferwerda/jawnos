@@ -880,7 +880,7 @@ sub app_action_lines {
 		push @lines, '  - "' . $a->{'do'} . '" (' . ($a->{'kind'} // 'read') . '): '
 			. ($a->{'desc'} // '') . $params;
 	}
-	push @lines, 'A read runs at once. A write is only proposed until the person confirms it; never say it is done before the result says so.';
+	push @lines, 'A read runs at once. A write is only proposed until the person confirms it; never say it is done before the result says so. After a write, include "expect" when a read action can prove it - the executor reads the state back and reports verified or the miss. When the observation says verified, reply done; when it says unverified, take another step instead of repeating the same action.';
 	return join("\n", @lines) . "\n";
 }
 
@@ -1403,6 +1403,10 @@ $consult_rule
   binding rather than a patch: use request_tool with "kind":"binding", that "app",
   its "do", and the declared argument names in "params". A patch is only for a
   change no listed action can make.
+- After a write, name a read action and the field that proves it with "expect"
+  when one exists, for example {"do":"now_playing","field":"playing","equals":0}.
+  When the result says verified, reply done. When it says unverified,
+  take another step instead of repeating the same action unchanged.
 - Keep every text field short and in plain, everyday words.
 - To follow a presentation or behaviour rule the person states ("present
   coordinates with three decimal places", "always answer in metric"), use

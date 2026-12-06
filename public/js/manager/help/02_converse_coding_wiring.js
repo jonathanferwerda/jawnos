@@ -166,7 +166,7 @@ function helpConversationListen() {
 			jawnos_help_chat.push({ role: 'user', content: q });
 			helpChatAdd('user', q);
 			if (jawnos_help_coding) { helpCodingRun(q); return; }
-			helpAgentStep(0);
+			helpAgentStep(0, null);
 		});
 		// Zero, not 350 ms: the person starts talking as the answer lands, and
 		// the phone's recogniser needs its own warm-up before the first words.
@@ -240,8 +240,35 @@ $(document).on('click', '.help_chat_thought_toggle', function () {
 	$(this).siblings('.help_chat_thought').first().toggle();
 });
 
-function helpAgentStep(n) {
+// A stable signature of a proposed action: the same action proposed twice in one
+// run has the same string, whatever order the model's keys arrived in.
+function helpActionSig(a) {
+	try {
+		return JSON.stringify(a || {}, function (k, v) {
+			if (v && typeof v === 'object' && !$.isArray(v)) {
+				var sorted = {};
+				Object.keys(v).sort().forEach(function (key) { sorted[key] = v[key]; });
+				return sorted;
+			}
+			return v;
+		});
+	} catch (e) { return String((a && a.action) || ''); }
+}
+
+// Show an observation as the answer and stop this user run.
+function helpAgentAnswer(obs, turn) {
+	jawnos_help_chat.push({ role: 'assistant', content: obs });
+	helpGuideAnswer(obs, turn);
+}
+
+function helpAgentStep(n, run) {
 	if (n >= 6) {
+		// The last action did succeed even though the model kept proposing steps:
+		// answer with what it did rather than a canned failure.
+		if (run && run.result && run.result.ok && run.obs) {
+			helpAgentAnswer(run.obs, run.turn);
+			return;
+		}
 		helpChatAdd('step', 'Stopping after several steps.');
 		helpChatAdd('guide', 'I did not finish that in a few steps — here is where I got to. Try naming the app, or ask me a question about it.');
 		return;
@@ -266,19 +293,35 @@ function helpAgentStep(n) {
 				helpGuideAnswer(text, r && r.turn);
 				return;
 			}
+			// Repeat guard: the model proposed the same action it already made
+			// successfully, with no expectation to prove it. Do not run it twice;
+			// answer with the observation from the first time.
+			var sig = helpActionSig(a);
+			if (run && run.sig === sig && run.result && run.result.ok) {
+				helpAgentAnswer(run.obs || 'I already did that.', run.turn);
+				return;
+			}
 			helpChatAdd('step', helpActionLabel(a));
 			jawnos_help_chat.push({ role: 'assistant', content: JSON.stringify(a) });
 			// the Help window is not attached to a page, so its page actions act on
 			// the window in front; null says that explicitly rather than leaving a
 			// global to name whichever associate ran last
-			helpDoAction(a, function (obs, friendly) {
+			helpDoAction(a, function (obs, friendly, result) {
+				result = result || { ok: false };
 				jawnos_help_chat.push({ role: 'tool', content: obs });
 				if (friendly) {
 					jawnos_help_chat.push({ role: 'assistant', content: friendly });
 					helpGuideAnswer(friendly, r && r.turn);
 					return;
 				}
-				helpAgentStep(n + 1);
+				// Stop on a held write, a read-back that matched, or a page action
+				// whose stated expectation came true: the work is done, so show it.
+				if (result.staged || result.verified
+					|| (a.action === 'page' && a.expect && result.ok && result.changed !== false)) {
+					helpAgentAnswer(obs, r && r.turn);
+					return;
+				}
+				helpAgentStep(n + 1, { sig: sig, obs: obs, result: result, turn: r && r.turn });
 			}, r && r.turn, null);
 		},
 		error: function () { helpChatAdd('step', 'The guide could not be reached.'); }

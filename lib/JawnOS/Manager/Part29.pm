@@ -1843,6 +1843,170 @@ sub app_action_pending_cancel($c, $id) {
 	return { ok => 1 };
 }
 
+# ---- verifying a write by reading the app's own state back -----------------
+# A write route may answer ok before the browser or the volume relay has caught
+# up. These specs name the app's own read action and the field that proves the
+# write; app_action_execute runs the read after the write and reports what it
+# saw. A transport verb selects its spec by the write's "action" parameter.
+our %APP_ACTION_VERIFY = (
+	music => {
+		transport => {
+			_by => 'action',
+			play  => { do => 'now_playing', field => 'playing', equals => 1,
+				miss => 'the player did not start' },
+			pause => { do => 'now_playing', field => 'playing', equals => 0,
+				miss => 'the player is still playing' },
+			stop  => { do => 'now_playing', field => 'playing', equals => 0,
+				miss => 'the player is still playing' },
+		},
+	},
+	sound => {
+		# A delta has no fixed expected level, so only an absolute volume is
+		# proved; _needs makes a delta-only write skip the read-back.
+		set_volume => { do => 'volume', field => 'volume', equals => '$volume',
+			_needs => 'volume', miss => 'the volume did not change' },
+	},
+);
+
+# Substitute $name placeholders from the write's own parameters. A name the
+# write did not carry means there is nothing to prove, so the caller skips.
+our $APP_EXPECT_SUBST = sub($value, $params) {
+	return (1, $value) unless defined $value && !ref $value;
+	$params ||= {};
+	my $missing = 0;
+	my $out = $value;
+	$out =~ s/\$(\w+)/do {
+		my $name = $1;
+		if (exists $params->{$name} && defined $params->{$name} && !ref $params->{$name}) {
+			$params->{$name};
+		}
+		else {
+			$missing = 1;
+			'';
+		}
+	}/ge;
+	return (0, undef) if $missing;
+	return (1, $out);
+};
+
+# Compare the read's data against one expectation. A field is named by "field"
+# or "target"; equals/not_equals/contains/exists are checked when present. A
+# numeric-looking pair compares numerically, so 0 and "0" are the same answer.
+our $APP_EXPECT_MATCH = sub($spec, $data, $params = undef) {
+	return 0 unless ref $spec eq 'HASH' && ref $data eq 'HASH';
+	my $field = defined $spec->{'field'} ? $spec->{'field'} : $spec->{'target'};
+	return 0 unless defined $field && length $field;
+	my $equal = sub($x, $y) {
+		return 1 if !defined $x && !defined $y;
+		return 0 if !defined $x || !defined $y;
+		return 0 if ref $x || ref $y;
+		my ($xs, $ys) = ("$x", "$y");
+		return ($xs == $ys ? 1 : 0)
+			if $xs =~ /^-?(?:\d+(?:\.\d*)?|\.\d+)$/
+			&& $ys =~ /^-?(?:\d+(?:\.\d*)?|\.\d+)$/;
+		return $xs eq $ys ? 1 : 0;
+	};
+	my $present = exists $data->{$field};
+	if (exists $spec->{'exists'}) {
+		my $want = $spec->{'exists'} ? 1 : 0;
+		return 0 if $want != ($present ? 1 : 0);
+	}
+	my $actual = $present ? $data->{$field} : undef;
+	foreach my $key (qw(equals not_equals contains)) {
+		next unless exists $spec->{$key};
+		my ($ok, $expected) = $APP_EXPECT_SUBST->($spec->{$key}, $params);
+		return undef unless $ok;
+		if ($key eq 'equals') {
+			return 0 unless $equal->($actual, $expected);
+		}
+		elsif ($key eq 'not_equals') {
+			return 0 if $equal->($actual, $expected);
+		}
+		else {
+			return 0 unless defined $actual;
+			if (ref $actual eq 'ARRAY') {
+				return 0 unless grep { $equal->($_, $expected) } @{$actual};
+			}
+			else {
+				return 0 if index("$actual", "$expected") < 0;
+			}
+		}
+	}
+	return 1;
+};
+
+# The built-in spec for an app/do, or undef when this write has no read-back.
+our $APP_VERIFY_SPEC = sub($app, $do, $params) {
+	my $by_app = $APP_ACTION_VERIFY{$app};
+	return undef unless ref $by_app eq 'HASH';
+	my $spec = $by_app->{$do};
+	return undef unless ref $spec eq 'HASH';
+	$params ||= {};
+	if (defined $spec->{'_by'}) {
+		my $key = lc($params->{$spec->{'_by'}} // '');
+		$spec = $spec->{$key};
+		return undef unless ref $spec eq 'HASH';
+	}
+	return undef
+		if $spec->{'_needs'} && (!defined $params->{$spec->{'_needs'}} || !length $params->{$spec->{'_needs'}});
+	return undef
+		if $spec->{'_skip_if'} && defined $params->{$spec->{'_skip_if'}} && length $params->{$spec->{'_skip_if'}};
+	return { %$spec };
+};
+
+# Fill in the placeholders once, before any read is attempted. A missing
+# placeholder returns undef so the write runs with no verification at all.
+our $APP_VERIFY_PREPARE = sub($spec, $params) {
+	return undef unless ref $spec eq 'HASH';
+	my %out = %$spec;
+	foreach my $key (qw(equals not_equals contains)) {
+		next unless exists $spec->{$key};
+		my ($ok, $value) = $APP_EXPECT_SUBST->($spec->{$key}, $params);
+		return undef unless $ok;
+		$out{$key} = $value;
+	}
+	return \%out;
+};
+
+# Run the read action up to a few times, because a player or relay write
+# reaches the state a moment after the route answers, and stop on the first
+# match. The read runs as a resume with _verify set so it can neither ask for
+# confirmation nor verify itself again.
+our $APP_VERIFY_RUN = sub($c, $entry, $spec, $opts) {
+	my $read_app = defined $spec->{'app'} ? $spec->{'app'} : $entry->{'app'};
+	my $read_do = $spec->{'do'} // '';
+	return (0, {}, 'I could not read the state back') unless length $read_do;
+	# The read-back must be a read. A model that names a write in `expect`
+	# cannot use the private verify flag to run it without a confirmation.
+	my $read_entry = &help::app_action_find($read_app, $read_do);
+	return (0, {}, 'I could not read the state back')
+		unless $read_entry && ($read_entry->{'kind'} // 'read') eq 'read';
+	my $attempts = $opts->{'_verify_attempts'} // 4;
+	$attempts = 1 if $attempts < 1;
+	my $delay = defined $opts->{'_verify_delay'} ? $opts->{'_verify_delay'} : 0.25;
+	my $observed = {};
+	my $read_ok = 0;
+	for my $attempt (1 .. $attempts) {
+		my $read_params = ref $spec->{'read_params'} eq 'HASH' ? $spec->{'read_params'} : {};
+		my $r = eval {
+			app_action_execute($c, {
+				action => 'app', app => $read_app, do => $read_do,
+				params => { %$read_params },
+			}, { resume => 1, _verify => 1 });
+		};
+		if (ref $r eq 'HASH' && $r->{'ok'} && ref $r->{'data'} eq 'HASH') {
+			$observed = $r->{'data'};
+			$read_ok = 1;
+			my $matched = $APP_EXPECT_MATCH->($spec, $observed);
+			return (1, $observed, undef) if defined $matched && $matched;
+		}
+		last if $attempt >= $attempts;
+		select(undef, undef, undef, $delay) if $delay > 0;
+	}
+	return (0, {}, 'I could not read the state back') unless $read_ok;
+	return (0, $observed, $spec->{'miss'} || 'the state did not match');
+};
+
 # ---- the app-action bridge -------------------------------------------------
 # One declared action of an app, run through the app's own route. The registry
 # (@gb::app_actions) is the whole vocabulary: an app, a "do", a method, a
@@ -1974,7 +2138,39 @@ sub app_action_execute($c, $action, $opts) {
 	$speech = eval { $entry->{'speech'}->($data, \%vals) } || ''
 		if ref $entry->{'speech'} eq 'CODE';
 	$speech = ($entry->{'desc'} || 'Done') . '.' unless length $speech;
-	return { ok => 1, speech => $speech, data => $data, app => $entry->{'app'}, do => $entry->{'do'}, kind => ($entry->{'kind'} // 'read') };
+	my $result = {
+		ok => 1, speech => $speech, data => $data,
+		app => $entry->{'app'}, do => $entry->{'do'},
+		kind => ($entry->{'kind'} // 'read'),
+	};
+	# A write is only done when the app's own state says so. The model may name
+	# its own read-back in `expect`; otherwise the built-in map supplies one.
+	# Skip this entirely when the call is itself the read-back.
+	if (($entry->{'kind'} // 'read') ne 'read' && !$opts->{'_verify'}) {
+		my $raw = (ref $action->{'expect'} eq 'HASH' && defined $action->{'expect'}->{'do'})
+			? $action->{'expect'}
+			: $APP_VERIFY_SPEC->($entry->{'app'}, $entry->{'do'}, \%vals);
+		my $spec = defined $raw ? $APP_VERIFY_PREPARE->($raw, \%vals) : undef;
+		if ($spec) {
+			my ($verified, $observed, $miss) = $APP_VERIFY_RUN->($c, $entry, $spec, $opts);
+			$result->{'verified'} = $verified ? 1 : 0;
+			$result->{'observed'} = $observed;
+			if ($verified) {
+				my $field = defined $spec->{'field'} ? $spec->{'field'} : $spec->{'target'};
+				my $seen;
+				$seen = $observed->{$field} if defined $field && ref $observed eq 'HASH';
+				$speech .= (defined $field && defined $seen && !ref $seen)
+					? ' Verified: ' . $field . ' is ' . $seen . '.'
+					: ' Verified.';
+			}
+			else {
+				$result->{'verify_miss'} = $miss;
+				$speech .= ' But ' . $miss . '.';
+			}
+			$result->{'speech'} = $speech;
+		}
+	}
+	return $result;
 }
 
 # ---- the Coding agent: the Guide's self-healing half ---------------------

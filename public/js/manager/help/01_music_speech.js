@@ -65,7 +65,7 @@ function helpAsk() {
 	jawnos_help_chat.push({ role: 'user', content: q });
 	helpChatAdd('user', q);
 	if (jawnos_help_coding) { helpCodingRun(q); return; }
-	helpAgentStep(0);
+	helpAgentStep(0, null);
 }
 
 // ---- speech in -----------------------------------------------------------

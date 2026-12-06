@@ -448,12 +448,12 @@ function helpDoAction(a, cb, turn, panel) {
 	if (a.action === 'open_app') {
 		var open = function () {
 			if (a.app && typeof appWindowOpener === 'function') { appWindowOpener(a.app, Date.now(), { visible: 'yes' }); }
-			cb('Opened the ' + (a.app || '') + ' window.', 'Done — I opened ' + (a.app || 'the app') + '.');
+			cb('Opened the ' + (a.app || '') + ' window.', 'Done — I opened ' + (a.app || 'the app') + '.', { ok: true });
 		};
 		if (!a.app) { open(); return; }
 		// a thing the person hid is not opened here unless its padlock is open at home
 		$.get('/manager/help/permitted', { app: a.app }, function (r) {
-			if (r && r.permitted === 0) { cb('That app is hidden here, so I left it shut.', 'That one is hidden here — I left it shut.'); return; }
+			if (r && r.permitted === 0) { cb('That app is hidden here, so I left it shut.', 'That one is hidden here — I left it shut.', { ok: false }); return; }
 			open();
 		}).fail(open);
 		return;
@@ -474,7 +474,7 @@ function helpDoAction(a, cb, turn, panel) {
 			$.when.apply($, waits).always(function () {
 				if (typeof appWindowOpener === 'function') { appWindowOpener('gallery', Date.now(), { visible: 'yes' }); }
 				var what = (apps && apps.length) ? ('the “' + apps.join('” and “') + '” photos') : (search_term ? ('what I found for “' + search_term + '”') : 'the Gallery');
-				cb('Opened Gallery to ' + what + '. The person can see them now.', 'Done — here are ' + what + '.');
+				cb('Opened Gallery to ' + what + '. The person can see them now.', 'Done — here are ' + what + '.', { ok: true });
 			});
 		};
 		// resolve plain names (one or several) to real app names first, so the
@@ -499,7 +499,7 @@ function helpDoAction(a, cb, turn, panel) {
 		else if (a.app) {
 			// an explicit app still has to be permitted here (not hidden, or at home unlocked)
 			$.get('/manager/help/permitted', { app: a.app }, function (r) {
-				if (r && r.permitted === 0) { cb('That is hidden here, so I left it shut.', 'That one is hidden here — I left it shut.'); return; }
+				if (r && r.permitted === 0) { cb('That is hidden here, so I left it shut.', 'That one is hidden here — I left it shut.', { ok: false }); return; }
 				show([a.app], null);
 			}).fail(function () { show([a.app], null); });
 		}
@@ -512,18 +512,18 @@ function helpDoAction(a, cb, turn, panel) {
 		$.get('/manager/help/find', { q: a.query || '' }, function (r) {
 			var apps = (r.apps || []).map(function (x) { return x.app + ' (' + x.count + ')'; }).join(', ');
 			var files = (r.files || []).slice(0, 8).join(', ');
-			cb('Found ' + (r.count || 0) + ' record(s)' + (apps ? (' in apps: ' + apps) : '') + (files ? ('; files: ' + files) : '') + '.');
-		}).fail(function () { cb('The search failed.'); });
+			cb('Found ' + (r.count || 0) + ' record(s)' + (apps ? (' in apps: ' + apps) : '') + (files ? ('; files: ' + files) : '') + '.', '', { ok: true });
+		}).fail(function () { cb('The search failed.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'lookup') {
 		$.get('/manager/help/lookup', { q: a.query || '' }, function (r) {
-			if (!r || r.ok === 0) { cb((r && r.error) || 'I could not look that up.'); return; }
+			if (!r || r.ok === 0) { cb((r && r.error) || 'I could not look that up.', '', { ok: false }); return; }
 			var rows = (r.rows || []).slice(0, 8);
-			if (!rows.length) { cb('I found nothing in your records for “' + (a.query || '') + '”.'); return; }
+			if (!rows.length) { cb('I found nothing in your records for “' + (a.query || '') + '”.', '', { ok: true }); return; }
 			var bits = rows.map(function (x) { return (x.source || 'record') + (x.app ? (' “' + x.app + '”') : '') + ': ' + (x.text || ''); });
-			cb('Records: ' + bits.join(' | ') + '.');
-		}).fail(function () { cb('I could not look that up.'); });
+			cb('Records: ' + bits.join(' | ') + '.', '', { ok: true });
+		}).fail(function () { cb('I could not look that up.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'create') {
@@ -531,8 +531,8 @@ function helpDoAction(a, cb, turn, panel) {
 		// phrases and the guide's own fallback - so the raw words go across, not a
 		// client-side guess
 		$.post('/manager/help/stage', { app: a.app || '', app_uuid: a.app_uuid || '', title: a.title || '', notes: a.notes || '', timestamp: a.when || '', type: a.type || '', duration: a.duration || '' }, function (r) {
-			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask); return; }
-			if (!r || !r.staged) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that.'); return; }
+			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask, { ok: false }); return; }
+			if (!r || !r.staged) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that.', '', { ok: false }); return; }
 			helpTurnOutcome(turn, { ok: 1, app: a.app, result_uuid: r.staged, outcome: 'staged' });
 			var when_text = r.timestamp ? (' for ' + new Date(parseInt(r.timestamp, 10)).toLocaleString()) : '';
 			var who = a.title || a.app || '';
@@ -540,16 +540,16 @@ function helpDoAction(a, cb, turn, panel) {
 			// the moment it is made, so promote it here instead of asking
 			if (typeof assistantConfirmRequired === 'function' && !assistantConfirmRequired()) {
 				$.post('/manager/help/promote', { uuid: r.staged }, function (p) {
-					if (p && p.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not save that: ' + p.error); return; }
+					if (p && p.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not save that: ' + p.error, '', { ok: false }); return; }
 					helpTurnOutcome(turn, { ok: 1, result_uuid: p.uuid, outcome: 'confirmed' });
-					cb('Saved a "' + who + '" appointment' + when_text + '.', 'Done - it is saved.');
-				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged it but could not save it.'); });
+					cb('Saved a "' + who + '" appointment' + when_text + '.', 'Done - it is saved.', { ok: true, outcome: 'confirmed' });
+				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged it but could not save it.', '', { ok: false }); });
 				return;
 			}
 			helpStagedSet(panel, r.staged);
 			cb('Staged a "' + who + '" appointment' + when_text + '. It is NOT saved yet.',
-				'I have staged it - say yes and I will save it.');
-		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that.'); });
+				'I have staged it - say yes and I will save it.', { ok: true, staged: true, outcome: 'staged' });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'remind') {
@@ -557,10 +557,10 @@ function helpDoAction(a, cb, turn, panel) {
 		// fire: stage it through create's route, then set the alarm only once the
 		// proposal is saved
 		var text = a.text || a.title || '';
-		if (!text) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I did not catch what to remind you about.'); return; }
+		if (!text) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I did not catch what to remind you about.', '', { ok: false }); return; }
 		$.post('/manager/help/stage', { app: a.app || '', title: text, notes: a.notes || '', timestamp: a.when || '', type: 'start' }, function (r) {
-			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask); return; }
-			if (!r || !r.staged) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that reminder.'); return; }
+			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask, { ok: false }); return; }
+			if (!r || !r.staged) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that reminder.', '', { ok: false }); return; }
 			helpTurnOutcome(turn, { ok: 1, app: a.app, result_uuid: r.staged, outcome: 'staged' });
 			var at = new Date(parseInt(r.timestamp, 10));
 			// the server already worked out, in the house zone, the alarm's hour,
@@ -570,21 +570,21 @@ function helpDoAction(a, cb, turn, panel) {
 			var set_alarm = function () {
 				if (!alarm) {
 					cb('Reminder set: ' + text + ' at ' + at.toLocaleString() + '. The appointment will remind you then.',
-						'Done - I will remind you then.');
+						'Done - I will remind you then.', { ok: true });
 					return;
 				}
 				$.post('/manager/clock/alarm', alarm, function () {
-					cb('Reminder set: ' + text + ' at ' + at.toLocaleString() + '.', 'Done - I will remind you.');
+					cb('Reminder set: ' + text + ' at ' + at.toLocaleString() + '.', 'Done - I will remind you.', { ok: true });
 				}).fail(function () {
-					cb('Saved the reminder, but the alarm did not set.', 'Done - the reminder is saved.');
+					cb('Saved the reminder, but the alarm did not set.', 'Done - the reminder is saved.', { ok: true });
 				});
 			};
 			if (typeof assistantConfirmRequired === 'function' && !assistantConfirmRequired()) {
 				$.post('/manager/help/promote', { uuid: r.staged }, function (p) {
-					if (p && p.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not save that: ' + p.error); return; }
+					if (p && p.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not save that: ' + p.error, '', { ok: false }); return; }
 					helpTurnOutcome(turn, { ok: 1, result_uuid: (p.uuid || r.staged), outcome: 'confirmed' });
 					set_alarm();
-				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged it but could not save it.'); });
+				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged it but could not save it.', '', { ok: false }); });
 				return;
 			}
 			helpStagedSet(panel, r.staged);
@@ -592,122 +592,122 @@ function helpDoAction(a, cb, turn, panel) {
 			cb(alarm
 				? ('Staged a reminder to "' + text + '" for ' + at.toLocaleString() + '. It is NOT saved yet.')
 				: ('Staged a reminder to "' + text + '" for ' + at.toLocaleString() + '. The appointment will remind you then. It is NOT saved yet.'),
-				'I have staged it - say yes and I will save it.');
-		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that reminder.'); });
+				'I have staged it - say yes and I will save it.', { ok: true, staged: true, outcome: 'staged' });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stage that reminder.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'promote') {
-		if (!helpStagedGet(panel)) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('There is nothing staged to save.'); return; }
+		if (!helpStagedGet(panel)) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('There is nothing staged to save.', '', { ok: false }); return; }
 		var id = helpStagedGet(panel);
 		var alarm = helpStagedAlarmGet(panel);
 		helpStagedAlarmSet(panel, null);
 		$.post('/manager/help/promote', { uuid: id }, function (r) {
 			helpStagedSet(panel, null);
-			if (r && r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not save that: ' + r.error); return; }
+			if (r && r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not save that: ' + r.error, '', { ok: false }); return; }
 			helpTurnOutcome(turn, { ok: 1, app: a.app, result_uuid: (r.uuid || id), outcome: 'confirmed' });
 			if (r && r.kind === 'update') {
-				cb('Done - ' + (r.summary || 'I made the change') + '. Say "undo that" to put it back.', 'Done - ' + (r.summary || 'I made the change') + '.');
+				cb('Done - ' + (r.summary || 'I made the change') + '. Say "undo that" to put it back.', 'Done - ' + (r.summary || 'I made the change') + '.', { ok: true, outcome: 'confirmed' });
 				return;
 			}
 			if (alarm) { $.post('/manager/clock/alarm', alarm, function () { }); }
-			cb('Saved it as a real appointment.', 'Done - it is saved.');
-		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not save that.'); });
+			cb('Saved it as a real appointment.', 'Done - it is saved.', { ok: true, outcome: 'confirmed' });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not save that.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'discard') {
-		if (!helpStagedGet(panel)) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('There is nothing staged to drop.'); return; }
+		if (!helpStagedGet(panel)) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('There is nothing staged to drop.', '', { ok: false }); return; }
 		var drop = helpStagedGet(panel);
 		$.post('/manager/help/discard', { uuid: drop }, function () {
 			helpStagedSet(panel, null);
 			helpStagedAlarmSet(panel, null);
 			helpTurnOutcome(turn, { ok: 1, result_uuid: drop, outcome: 'discarded' });
-			cb('Dropped the staged appointment.', 'Done - I threw it away.');
-		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not drop that.'); });
+			cb('Dropped the staged appointment.', 'Done - I threw it away.', { ok: true });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not drop that.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'schedule') {
 		// a schedule the Guide could not read on the first pass: the appointment or
 		// bill is already made and the token names it, so this only writes repeats
 		$.post('/manager/help/schedule', { token: a.token || '', text: a.text || '' }, function (r) {
-			if (!r || r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || 'I could not apply that schedule.', 'I could not apply that schedule.'); return; }
-			if (r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask); return; }
+			if (!r || r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || 'I could not apply that schedule.', 'I could not apply that schedule.', { ok: false }); return; }
+			if (r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask, { ok: false }); return; }
 			helpTurnOutcome(turn, { ok: 1, app: a.app, result_uuid: (r.uuid || r.staged || r.promoted) });
 			var summary = r.summary || ('scheduled ' + (r.count || 0) + ' more');
-			cb(summary + '.', 'Done - ' + summary + '.');
-		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not apply that schedule.'); });
+			cb(summary + '.', 'Done - ' + summary + '.', { ok: true });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not apply that schedule.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'update') {
 		// a change to an appointment that already exists: the server resolves the
 		// appointment and the fields, and stages the change as a proposal
 		$.post('/manager/help/update', { app: a.app || '', app_uuid: a.app_uuid || '', title: a.title || '', delay: a.delay || '', when: a.when || '', duration: a.duration || '', notes: a.notes || '' }, function (r) {
-			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask); return; }
-			if (!r || r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not change that: ' + ((r && r.error) || 'no such appointment') + '.', 'I could not make that change.'); return; }
+			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask, { ok: false }); return; }
+			if (!r || r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not change that: ' + ((r && r.error) || 'no such appointment') + '.', 'I could not make that change.', { ok: false }); return; }
 			helpTurnOutcome(turn, { ok: 1, result_uuid: r.staged, outcome: 'staged' });
 			var what = r.summary || ('change ' + (r.app || a.app || 'the appointment'));
 			if (typeof assistantConfirmRequired === 'function' && !assistantConfirmRequired()) {
 				$.post('/manager/help/promote', { uuid: r.staged }, function (p) {
-					if (p && p.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not change that: ' + p.error); return; }
+					if (p && p.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not change that: ' + p.error, '', { ok: false }); return; }
 					helpTurnOutcome(turn, { ok: 1, result_uuid: (p.uuid || r.staged), outcome: 'confirmed' });
-					cb('Done - ' + what + '. Say "undo that" to put it back.', 'Done - ' + what + '.');
-				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged the change but could not save it.'); });
+					cb('Done - ' + what + '. Say "undo that" to put it back.', 'Done - ' + what + '.', { ok: true, outcome: 'confirmed' });
+				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged the change but could not save it.', '', { ok: false }); });
 				return;
 			}
 			helpStagedSet(panel, r.staged);
-			cb('I will ' + what + '. It is NOT changed yet.', 'I have staged it - say yes and I will change it.');
-		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not change that.'); });
+			cb('I will ' + what + '. It is NOT changed yet.', 'I have staged it - say yes and I will change it.', { ok: true, staged: true, outcome: 'staged' });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not change that.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'undo') {
 		$.post('/manager/help/undo', {}, function (r) {
-			if (!r || !r.ok) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || 'There is nothing to undo.', 'There is nothing to undo.'); return; }
+			if (!r || !r.ok) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || 'There is nothing to undo.', 'There is nothing to undo.', { ok: false }); return; }
 			helpTurnOutcome(turn, { ok: 1, outcome: 'undone' });
-			cb('Put it back - ' + (r.summary || 'the last change was undone') + '.', 'Done - I put it back.');
-		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not undo that.'); });
+			cb('Put it back - ' + (r.summary || 'the last change was undone') + '.', 'Done - I put it back.', { ok: true });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not undo that.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'stop') {
 		// a stop acts at once (not staged): the server stops what the app has running
 		$.post('/manager/help/stop', { app: a.app || '', app_uuid: a.app_uuid || '', when: a.when || '', title: a.title || '' }, function (r) {
-			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask); return; }
-			if (!r || !r.ok) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || 'There was nothing running to stop.', 'There is nothing running to stop.'); return; }
+			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask, { ok: false }); return; }
+			if (!r || !r.ok) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || 'There was nothing running to stop.', 'There is nothing running to stop.', { ok: false }); return; }
 			helpTurnOutcome(turn, { ok: 1, app: a.app, result_uuid: (r.uuid || r.staged || r.promoted) });
-			cb('Done - ' + (r.summary || 'stopped it') + '. Say "undo that" to put it back.', 'Done - ' + (r.summary || 'stopped it') + '.');
-		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stop that.'); });
+			cb('Done - ' + (r.summary || 'stopped it') + '. Say "undo that" to put it back.', 'Done - ' + (r.summary || 'stopped it') + '.', { ok: true });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not stop that.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'delete') {
 		$.post('/manager/help/delete', { app: a.app || '', app_uuid: a.app_uuid || '', title: a.title || '', when: a.when || '', which: a.which || '' }, function (r) {
-			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask); return; }
-			if (!r || r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not find that appointment: ' + ((r && r.error) || 'not found') + '.', 'I could not find that one.'); return; }
+			if (r && r.ask) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb(r.ask, r.ask, { ok: false }); return; }
+			if (!r || r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not find that appointment: ' + ((r && r.error) || 'not found') + '.', 'I could not find that one.', { ok: false }); return; }
 			helpTurnOutcome(turn, { ok: 1, result_uuid: r.staged, outcome: 'staged' });
 			var what = r.summary || ('delete the ' + (r.app || a.app || '') + ' appointment');
 			if (typeof assistantConfirmDeleteRequired === 'function' ? !assistantConfirmDeleteRequired() : (typeof assistantConfirmRequired === 'function' && !assistantConfirmRequired())) {
 				$.post('/manager/help/promote', { uuid: r.staged }, function (p) {
-					if (p && p.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not delete that: ' + p.error); return; }
+					if (p && p.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not delete that: ' + p.error, '', { ok: false }); return; }
 					helpTurnOutcome(turn, { ok: 1, result_uuid: (p.uuid || r.staged), outcome: 'confirmed' });
-					cb('Done - ' + what + '.', 'Done - ' + what + '.');
-				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged the delete but could not carry it out.'); });
+					cb('Done - ' + what + '.', 'Done - ' + what + '.', { ok: true, outcome: 'confirmed' });
+				}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I staged the delete but could not carry it out.', '', { ok: false }); });
 				return;
 			}
 			helpStagedSet(panel, r.staged);
-			cb('I will ' + what + '. It is NOT deleted yet.', 'I have staged it - say yes and I will delete it.');
-		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not do that.'); });
+			cb('I will ' + what + '. It is NOT deleted yet.', 'I have staged it - say yes and I will delete it.', { ok: true, staged: true, outcome: 'staged' });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not do that.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'generate') {
 		var kind = (a.kind === 'audio' || a.kind === 'video') ? a.kind : 'image';
 		$.post('/manager/help/generate', { kind: kind, prompt: a.prompt || '', app: a.app || '' }, function (r) {
-			if (!r || !r.ok) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || 'I could not make that.', 'I could not make that.'); return; }
+			if (!r || !r.ok) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || 'I could not make that.', 'I could not make that.', { ok: false }); return; }
 			helpTurnOutcome(turn, { ok: 1, app: (r.app || a.app), result_uuid: (r.uuid || r.staged || r.promoted) });
 			var where = r.unclaimed ? '; it waits in the Camera pool to be filed' : (' onto “' + (r.app || 'the appointment') + '”');
-			cb('Made ' + kind + ' with ' + (r.model || 'the agent') + where + '.', 'Done - I made it.');
-		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not make that.', 'I could not make that.'); });
+			cb('Made ' + kind + ' with ' + (r.model || 'the agent') + where + '.', 'Done - I made it.', { ok: true });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not make that.', 'I could not make that.', { ok: false }); });
 		return;
 	}
 	if (a.action === 'show_place') {
 		$.get('/manager/help/place', { q: a.place || '' }, function (r) {
-			if (!r || r.error || !r.latitude) { cb((r && r.error) || ('I have no place called “' + (a.place || '') + '” measured yet.')); return; }
+			if (!r || r.error || !r.latitude) { cb((r && r.error) || ('I have no place called “' + (a.place || '') + '” measured yet.'), '', { ok: false }); return; }
 			var lat = parseFloat(r.latitude), lon = parseFloat(r.longitude);
 			if (!$('#travel_campus').length && typeof appWindowOpener === 'function') { appWindowOpener('travel', Date.now(), { visible: 'yes' }); }
 			var tries = 0;
@@ -725,168 +725,173 @@ function helpDoAction(a, cb, turn, panel) {
 					place_point();
 					setTimeout(place_point, 900);
 					var extra = (r.count > 1) ? (' — the middle of ' + r.count + ' places named for it') : '';
-					cb('Centred the map on ' + (r.place || a.place) + extra + '.', 'Here is ' + (r.place || a.place) + ' on the map.');
+					cb('Centred the map on ' + (r.place || a.place) + extra + '.', 'Here is ' + (r.place || a.place) + ' on the map.', { ok: true });
 					return;
 				}
 				if (++tries < 40) { setTimeout(centre, 250); }
-				else { cb('I opened Travel but the map was not ready to centre.'); }
+				else { cb('I opened Travel but the map was not ready to centre.', '', { ok: false }); }
 			};
 			setTimeout(centre, 300);
-		}).fail(function () { cb('I could not look that place up.'); });
+		}).fail(function () { cb('I could not look that place up.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'where_when') {
 		$.get('/manager/help/where', { when: a.when || '' }, function (r) {
-			if (!r || r.error) { cb((r && r.error) || 'I could not read that time.'); return; }
-			if (!r.found) { cb('I have no place fix recorded for ' + (a.when || 'that time') + '.'); return; }
+			if (!r || r.error) { cb((r && r.error) || 'I could not read that time.', '', { ok: false }); return; }
+			if (!r.found) { cb('I have no place fix recorded for ' + (a.when || 'that time') + '.', '', { ok: true }); return; }
 			var text = 'The nearest fix before then was at ' + r.at + (r.place ? (', by ' + r.place) : '') + ' (' + r.latitude + ', ' + r.longitude + ').';
-			cb(text, text);
-		}).fail(function () { cb('I could not look that up.'); });
+			cb(text, text, { ok: true });
+		}).fail(function () { cb('I could not look that up.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'measure') {
 		$.get('/manager/help/measure', { measure: a.measure || '', period: a.period || 'month', target: a.target || '', when: a.when || '', reading: a.reading || '' }, function (r) {
-			if (!r || r.error) { cb((r && r.error) || 'I could not measure that.'); return; }
-			cb(r.text || 'I measured nothing.', r.text || '');
-		}).fail(function () { cb('I could not measure that.'); });
+			if (!r || r.error) { cb((r && r.error) || 'I could not measure that.', '', { ok: false }); return; }
+			cb(r.text || 'I measured nothing.', r.text || '', { ok: true });
+		}).fail(function () { cb('I could not measure that.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'weather') {
 		$.get('/manager/help/weather', { when: a.when || 'now', where: a.where || '', what: a.what || 'now' }, function (r) {
-			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the forecast.'); return; }
-			cb(r.speech || 'I have no forecast.', r.speech || '');
-		}).fail(function () { cb('I could not read the forecast.'); });
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read the forecast.', '', { ok: false }); return; }
+			cb(r.speech || 'I have no forecast.', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read the forecast.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'history') {
 		$.get('/manager/help/history', { query: a.query || '', which: a.which || 'last', kind: a.kind || '' }, function (r) {
-			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that.'); return; }
-			cb(r.speech || '', r.speech || '');
-		}).fail(function () { cb('I could not look that up.'); });
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not look that up.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'person') {
 		$.get('/manager/help/person', { query: a.query || '', field: a.field || 'who' }, function (r) {
-			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that person.'); return; }
-			cb(r.speech || '', r.speech || '');
-		}).fail(function () { cb('I could not look that person up.'); });
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that person.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not look that person up.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'place') {
 		$.get('/manager/help/whereabout', { mode: a.mode || 'where', period: a.period || 'today' }, function (r) {
-			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that place.'); return; }
-			cb(r.speech || '', r.speech || '');
-		}).fail(function () { cb('I could not look that place up.'); });
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that place.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not look that place up.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'note') {
 		$.get('/manager/help/note', { query: a.query || '', period: a.period || '', last: a.last ? 1 : '' }, function (r) {
-			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that note.'); return; }
-			cb(r.speech || '', r.speech || '');
-		}).fail(function () { cb('I could not find that note.'); });
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that note.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not find that note.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'task') {
 		$.get('/manager/help/task', { mode: a.mode || 'open', app: a.app || '' }, function (r) {
-			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your tasks.'); return; }
-			cb(r.speech || '', r.speech || '');
-		}).fail(function () { cb('I could not read your tasks.'); });
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your tasks.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read your tasks.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'agenda') {
 		$.get('/manager/help/agenda', { period: a.period || '', which: a.which || '' }, function (r) {
-			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your calendar.'); return; }
-			cb(r.speech || '', r.speech || '');
-		}).fail(function () { cb('I could not read your calendar.'); });
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read your calendar.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read your calendar.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'recall') {
 		$.get('/manager/help/recall', { mode: a.mode || '', when: a.when || '', period: a.period || '', app: a.app || '', person: a.person || '' }, function (r) {
-			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that in your records.'); return; }
-			cb(r.speech || '', r.speech || '');
-		}).fail(function () { cb('I could not find that in your records.'); });
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not find that in your records.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not find that in your records.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'records') {
 		$.get('/manager/help/records', { kind: a.kind || '', app: a.app || '', person: a.person || '', place: a.place || '', from: a.from || '', to: a.to || '', text: a.text || '', aggregate: a.aggregate || '', sort: a.sort || '', limit: a.limit || '' }, function (r) {
-			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read those records.'); return; }
-			cb(r.speech || '', r.speech || '');
-		}).fail(function () { cb('I could not read those records.'); });
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read those records.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read those records.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'brief') {
 		$.get('/manager/help/brief', {}, function (r) {
-			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not put a briefing together.'); return; }
-			cb(r.speech || '', r.speech || '');
-		}).fail(function () { cb('I could not put a briefing together.'); });
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not put a briefing together.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not put a briefing together.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'travel') {
 		// the travel answers share the watch's resolver: a named moment, a drive,
 		// the last departure from home, the nearest place, or place-to-place distance
 		$.get('/manager/help/travel', { mode: a.mode || '', when: a.when || '', place: a.place || '' }, function (r) {
-			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not work that journey out.'); return; }
-			cb(r.speech || '', r.speech || '');
-		}).fail(function () { cb('I could not work that journey out.'); });
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not work that journey out.', '', { ok: false }); return; }
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not work that journey out.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'media') {
 		$.get('/manager/help/media', { mode: a.mode || 'count', query: a.query || a.album || a.show || '' }, function (r) {
-			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read that from your media.'); return; }
+			if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'I could not read that from your media.', '', { ok: false }); return; }
 			// When Marker is already loaded, the drawing can be opened as well as named.
 			if (r.session_uuid && typeof markerSessionOpen === 'function') { markerSessionOpen(r.session_uuid); }
 			// A next-episode answer carries the ordered remainder; start it, then speak.
 			if (r.play && r.play.length && typeof musicToggle === 'function') { musicToggle(r.play, 1); }
-			cb(r.speech || '', r.speech || '');
-		}).fail(function () { cb('I could not read that from your media.'); });
+			cb(r.speech || '', r.speech || '', { ok: true });
+		}).fail(function () { cb('I could not read that from your media.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'translate') {
-		if (!a.text) { cb('I did not catch what to translate.'); return; }
+		if (!a.text) { cb('I did not catch what to translate.', '', { ok: false }); return; }
 		$.post('/manager/translate', { to: a.to || '', from: a.from || '', text: a.text, model: a.model || '' }, function (r) {
-			if (!r || !r.ok) { cb((r && r.error) || 'I could not translate that.'); return; }
+			if (!r || !r.ok) { cb((r && r.error) || 'I could not translate that.', '', { ok: false }); return; }
 			var t = r.translation || '';
-			cb('Translated into ' + (r.to.native || r.to.name) + ': ' + t, t);
-		}).fail(function () { cb('I could not translate that.'); });
+			cb('Translated into ' + (r.to.native || r.to.name) + ': ' + t, t, { ok: true });
+		}).fail(function () { cb('I could not translate that.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'translate_page') {
-		if (typeof jawnosTranslatePage !== 'function') { cb('The translator is not loaded in this window.'); return; }
-		cb('Translating this window into ' + (a.to || 'the chosen language') + '…');
+		if (typeof jawnosTranslatePage !== 'function') { cb('The translator is not loaded in this window.', '', { ok: false }); return; }
+		cb('Translating this window into ' + (a.to || 'the chosen language') + '…', '', { ok: true });
 		var root = document.querySelector('.wind[app="help"]') || document.body;
 		jawnosTranslatePage(a.to || '', function (r) {
-			if (!r || !r.ok) { cb((r && r.error) || 'I could not translate this window.'); return; }
+			if (!r || !r.ok) { cb((r && r.error) || 'I could not translate this window.', '', { ok: false }); return; }
 			var n = (r.translated || 0) + (r.cached || 0);
-			cb('Translated the visible interface into ' + (r.to.native || r.to.name) + ' (' + n + ' strings).', 'Done - this window is in ' + (r.to.native || r.to.name) + '.');
+			cb('Translated the visible interface into ' + (r.to.native || r.to.name) + ' (' + n + ' strings).', 'Done - this window is in ' + (r.to.native || r.to.name) + '.', { ok: true });
 		}, function (r) {
-			cb((r && r.error) || 'I could not translate this window.');
+			cb((r && r.error) || 'I could not translate this window.', '', { ok: false });
 		}, root, a.model || '');
 		return;
 	}
 	if (a.action === 'translate_languages') {
 		$.get('/manager/translate/languages', function (r) {
-			if (!r || !r.languages) { cb('I could not read the language list.'); return; }
+			if (!r || !r.languages) { cb('I could not read the language list.', '', { ok: false }); return; }
 			var names = r.languages.map(function (l) { return l.native + ' (' + l.name + ')'; }).join(', ');
-			cb('The translation engine offers ' + r.languages.length + ' languages: ' + names + '.', 'I can translate into ' + r.languages.length + ' languages; ask for one by name.');
-		}).fail(function () { cb('I could not read the language list.'); });
+			cb('The translation engine offers ' + r.languages.length + ' languages: ' + names + '.', 'I can translate into ' + r.languages.length + ' languages; ask for one by name.', { ok: true });
+		}).fail(function () { cb('I could not read the language list.', '', { ok: false }); });
 		return;
 	}
 	if (a.action === 'play_music') {
-		helpPlayMusic(a.query || '', cb, a.shuffle, a.add);
+		helpPlayMusic(a.query || '', function (obs, friendly) { cb(obs, friendly, { ok: !!friendly }); }, a.shuffle, a.add);
 		return;
 	}
 	if (a.action === 'page') {
-		if (typeof pageAgentDo !== 'function') { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('The page agent is not loaded in this window.'); return; }
+		if (typeof pageAgentDo !== 'function') { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('The page agent is not loaded in this window.', '', { ok: false }); return; }
 		// A page action often names no app; the window the agent resolved does.
 		// Record it so a thumbs-up can propose the control against its app.
 		if (!a.app && typeof pageAgentApp === 'function') { a.app = pageAgentApp(panel) || ''; }
 		jawnosGestureRemember(turn, a);
 		pageAgentDo(a, function (obs, friendly, result) {
-			var ok = (result && result.ok) ? 1 : 0;
-			var outcome = (result && result.ambiguous) ? 'ambiguous'
-				: ((result && result.changed === false) ? 'unchanged' : (ok ? 'ran' : 'failed'));
+			result = result || { ok: false };
+			var ok = result.ok ? 1 : 0;
+			// A stated expectation that the page met is a verified write, not a
+			// blind press that may have done nothing.
+			var verified = !!(a.expect && result.ok && result.changed !== false);
+			var outcome = verified ? 'verified'
+				: (result.ambiguous ? 'ambiguous'
+					: ((result.changed === false) ? 'unchanged' : (ok ? 'ran' : 'failed')));
 			helpTurnOutcome(turn, { ok: ok, app: a.app, outcome: outcome });
-			cb(obs, friendly);
+			cb(obs, friendly, result);
 		}, panel);
 		return;
 	}
@@ -894,19 +899,28 @@ function helpDoAction(a, cb, turn, panel) {
 		// the model sometimes labels the instruction "command" rather than "text"
 		var machine = a.machine || a.target || '';
 		var what = a.text || a.command || '';
-		if (!machine || !what) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I need both a machine and what to do there.'); return; }
+		if (!machine || !what) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I need both a machine and what to do there.', '', { ok: false }); return; }
 		$.post('/manager/remote_command/send', { machine: machine, text: what }, function (r) {
 			// a login page (or any non-JSON body) means the machine answered nothing
-			if (!r || typeof r !== 'object' || r.ok === 0 || r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || ('I could not reach ' + machine + '.')); return; }
+			if (!r || typeof r !== 'object' || r.ok === 0 || r.error) { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb((r && r.error) || ('I could not reach ' + machine + '.'), '', { ok: false }); return; }
 			helpTurnOutcome(turn, { ok: 1, app: (a.app || machine), outcome: 'ran' });
-			cb('On ' + machine + ': ' + (r.observation || 'done') + '.', 'On ' + machine + ' — ' + (r.observation || 'done') + '.');
-		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not reach ' + machine + '.'); });
+			cb('On ' + machine + ': ' + (r.observation || 'done') + '.', 'On ' + machine + ' — ' + (r.observation || 'done') + '.', { ok: true });
+		}).fail(function () { helpTurnOutcome(turn, { ok: 0, outcome: 'failed' }); cb('I could not reach ' + machine + '.', '', { ok: false }); });
 		return;
 	}
 	// a runtime (learned) verb, or anything the browser has no local effect for:
 	// the server runs it through its primitive executor and reports back
 	$.post('/manager/help/verb', { action: JSON.stringify(a), turn: turn, app: a.app || (typeof pageAgentApp === 'function' ? pageAgentApp(panel) : '') }, function (r) {
-		if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'That command did not run.'); return; }
+		if (!r || r.ok === 0 || r.error) { cb((r && r.error) || 'That command did not run.', '', { ok: false }); return; }
+		// The server reports the outcome a write really had, so the step loop can
+		// tell a held write from a proven one instead of asking the model again.
+		var result = {
+			ok: !!(r && r.ok !== 0),
+			outcome: r.outcome,
+			verified: r.verified ? true : undefined,
+			staged: !!(r.staged || r.outcome === 'staged'),
+			changed: r.verified ? true : undefined
+		};
 		// A write - an app action or a binding - is held for the person's yes.
 		// Stop the step loop and show the question; the next turn carries the
 		// confirmation. Without this the model was asked the same question again
@@ -914,24 +928,25 @@ function helpDoAction(a, cb, turn, panel) {
 		if (r.outcome === 'staged' || r.staged || r.confirm) {
 			var said = r.observation || 'Waiting for confirmation.';
 			helpTurnOutcome(turn, { ok: 1, outcome: 'staged', result_uuid: (r.result_uuid || r.staged) });
-			cb(said, said);
+			cb(said, said, result);
 			return;
 		}
 		// The server resolved a stored gesture to a ready page action. Run it in
 		// the page agent and report the truthful outcome, then stop here so the
 		// generic observation branch below does not also run.
 		if (r && r.gesture && typeof r.gesture === 'object' && typeof pageAgentDo === 'function') {
-			pageAgentDo(r.gesture, function (obs, friendly, result) {
-				var ok = result.ok ? 1 : 0;
-				var outcome = result.ambiguous ? 'ambiguous'
-					: (result.changed === false ? 'unchanged' : (ok ? 'ran' : 'failed'));
+			pageAgentDo(r.gesture, function (obs, friendly, page_result) {
+				page_result = page_result || { ok: false };
+				var ok = page_result.ok ? 1 : 0;
+				var outcome = page_result.ambiguous ? 'ambiguous'
+					: (page_result.changed === false ? 'unchanged' : (ok ? 'ran' : 'failed'));
 				helpTurnOutcome(turn, { ok: ok, app: r.gesture.app || a.app, outcome: outcome });
-				cb(obs, friendly);
+				cb(obs, friendly, page_result);
 			}, panel);
 			return;
 		}
-		cb(r.observation || 'done');
-	}).fail(function () { cb('That command did not run.'); });
+		cb(r.observation || 'done', '', result);
+	}).fail(function () { cb('That command did not run.', '', { ok: false }); });
 }
 
 // ---- watch me -------------------------------------------------------------

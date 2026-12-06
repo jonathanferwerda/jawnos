@@ -14,7 +14,13 @@ what is built, how it learns without a training job, and what the next layer is.
 - The browser executor reports what happened to a write through
   `POST /manager/help/outcome`: `guide_turn.outcome`, `action_ok`, `action_app`
   and `action_result_uuid` (`Guide.pm:992-1029`). A thumbs-up on a turn whose
-  outcome is `failed` or `undone` is not a success.
+  outcome is `failed` or `undone` is not a success. `unverified` is different: it
+  says the read-back could not confirm the write, so a thumbs-up can still make it
+  a lesson (the state may have settled after the read).
+- An app write or page action the executor read back as changed records
+  `outcome = 'verified'` (`POST /manager/help/verb`,
+  `manager_help.pm:1033`). That is a success even without a thumbs-up; a
+  verified turn that also carries a thumbs-down is still not a success.
 - The ledger is `guide_turn` (`database/schema.sql:614`), one row per answer,
   syncs like the other tables, prunes after `guide_ledger_days` (90 by default),
   and redacts `action_args` before it stores them.
@@ -25,7 +31,8 @@ Three reads of the ledger are already wired into the Guide prompt:
 
 - `guide_turn_lessons` (`Guide.pm:1100`) appends a bounded block of earlier
   **answers that worked** for a similar question. It never reads a thumbs-down,
-  a failed/undone turn, an error or `action_args`.
+  a failed/undone turn, an error or `action_args`; an `unverified` turn is read only
+  when the person also gave it a thumbs-up.
 - `guide_turn_action_hint` (`Guide.pm:1333`) names the action that won for a
   similar question. With eight or more successful acting turns over at least
   two actions it trains the pure-Perl hashed perceptron (4096 buckets, eight
@@ -45,11 +52,18 @@ repeats and the rule candidates.
 ## The step budget
 
 The Guide's acting loop stops after six browser steps
-(`public/js/manager/help/02_converse_coding_wiring.js:244`). That guard is
+(`public/js/manager/help/02_converse_coding_wiring.js:264`). That guard is
 deliberate; the learned hint is what keeps a question from spending those steps
 guessing between `find`, `app` and a tool. A question such as "how much money do
 I have available" should start on `money`, which answers from the Accounting
 ledger in one step.
+
+A held write stops the loop with the confirmation question: `/manager/help/verb`
+carries the `staged` marker (and `confirm`) beside the observation, so the next
+turn is the person's yes instead of the model asking again. A verified action
+stops the loop with the observation it read back. At the six-step cap the loop
+now concludes with the last successful observation instead of declaring failure
+when the last step worked.
 
 The clear-intent rule (`guide_turn_action_rule`, `Guide.pm:1429`) is what fixes
 the money questions now, with no labels: "how much cash do I have" reads the
@@ -218,3 +232,7 @@ train on. The gate is labelled turns, not the toolchain.
 3. **Show the lesson.** If the person wants to see why the Guide chose a verb,
    the turn row already carries the action and the rating; a small disclosure
    under the answer is enough.
+4. **Play stays a write until it is labelled.** The confident fast path still
+   deliberately excludes `play` because `play` is a write-intent word in
+   `guide_turn_action_fast`; extending it to a labelled, verified `play_music`
+   is the next experiment, not part of this change.

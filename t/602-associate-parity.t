@@ -82,4 +82,15 @@ like( $help, qr/return 'Working…'/, 'any other binding gets a plain working la
 like( $help, qr/r\.outcome === 'staged'/, 'the verb fallback stops on a held write' );
 like( $help, qr/helpTurnOutcome\(turn, { ok: 1, outcome: 'staged'/, 'and records the staged outcome' );
 
+# ---------------------------------------------- the verify-aware step loop
+like( $help, qr/function \(obs, friendly, result\)/, 'the action callback now carries a truthful result' );
+like( $help, qr/staged: !!\(r\.staged \|\| r\.outcome === 'staged'\)/, 'a verb result names a held write' );
+like( $help, qr/verified: r\.verified \? true : undefined/, 'a verb result carries the read-back verdict' );
+like( $wiring, qr/result\.staged \|\| result\.verified/, 'the Guide window stops on a held or proven write' );
+like( $mgr, qr/result\.staged \|\| result\.verified/, 'the associate stops on a held or proven write' );
+like( $wiring, qr/run\.sig === sig && run\.result && run\.result\.ok/, 'the Guide window refuses a repeated successful action' );
+like( $mgr, qr/run\.sig === sig && run\.result && run\.result\.ok/, 'the associate refuses a repeated successful action' );
+like( $wiring, qr/if \(run && run\.result && run\.result\.ok && run\.obs\)/, 'the Guide cap reports a success instead of the canned failure' );
+like( $mgr, qr/if \(run && run\.result && run\.result\.ok && run\.obs\)/, 'the associate cap reports a success instead of the canned failure' );
+
 done_testing();

@@ -208,11 +208,16 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'app',
-		desc => 'run one action the app\'s help topic lists under APP ACTIONS. Use only a listed "do" and only its parameter names, with the values in "params". A read runs at once; a write is proposed first, so never say it is done until the result says so',
+		desc => 'run one action the app\'s help topic lists under APP ACTIONS. Use only a listed "do" and only its parameter names, with the values in "params". A read runs at once; a write is proposed first. After a write, name a read action and the field that proves it in "expect" (for example {"do":"now_playing","field":"playing","equals":0}); a verified result means stop and reply done',
 		example => '{"action":"app","app":"market","do":"add_item","params":{"text":"milk"}}',
 		args => {
 			'app' => 'market',
 			'do' => 'add_item',
+			'expect' => {
+				'do' => 'now_playing',
+				'equals' => 0,
+				'field' => 'playing',
+			},
 			'params' => {
 				'text' => 'milk',
 			},

@@ -150,7 +150,7 @@ function assistantConversationHeard(panel, text) {
 	assistantOpenPanel(panel);
 	assistantChatAdd(panel, 'user', q);
 	assistantRemember(panel, 'user', q);
-	assistantGuideStep(panel, 0);
+	assistantGuideStep(panel, 0, null);
 }
 
 // A dropped picture (or voice clip) goes to the assistant; its answer streams
@@ -257,7 +257,7 @@ function assistantHelpFor(panel, el) {
 	panel.data('topic', $(el).closest('[help]').attr('help') || assistantAppFor(el));
 	assistantChatAdd(panel, 'user', 'Help me with: ' + desc);
 	assistantRemember(panel, 'user', 'The person dragged me onto this element and wants help using it: ' + desc);
-	assistantGuideStep(panel, 0);
+	assistantGuideStep(panel, 0, null);
 }
 
 $(document).on('click', '.assistant_send', function () { assistantAsk($(this).closest('.assistant_view')); });

@@ -1037,9 +1037,9 @@ sub guide_turn_result {
 # conversation, keywords, verdict, outcome, successful, limit. A topic, window
 # app or conversation is an exact filter; verdict/outcome are exact; keywords are
 # a bounded LIKE over the question, answer and topic. `successful` keeps only a
-# turn that worked: verdict 1 or outcome confirmed, never verdict 0 and never a
-# failed/undone outcome. The limit is capped, so a caller can never ask the
-# ledger for the whole house.
+# turn that worked: verdict 1, outcome confirmed, or outcome verified, never
+# verdict 0 and never a failed/undone outcome. The limit is capped, so a caller
+# can never ask the ledger for the whole house.
 sub guide_turn_recent {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -1060,11 +1060,11 @@ sub guide_turn_recent {
 		push @bind, "$opts->{'conversation'}";
 	}
 	if ($opts->{'successful'}) {
-		# A good verdict or a confirmed write is a success. A thumbs-down or a
-		# failed/undone outcome always wins over a good one, so a turn cannot be
-		# taught from when its own result says it did not land.
-		push @where, "(verdict = ? or outcome = ?)";
-		push @bind, ('1', 'confirmed');
+		# A good verdict, a confirmed write or a verified action is a success. A
+		# thumbs-down or a failed/undone outcome always wins over a good one, so a
+		# turn cannot be taught from when its own result says it did not land.
+		push @where, "(verdict = ? or outcome in (?, ?))";
+		push @bind, ('1', 'confirmed', 'verified');
 		push @where, "(verdict is null or verdict <> ?)";
 		push @bind, '0';
 		push @where, "(outcome is null or outcome not in (?, ?))";
@@ -1552,7 +1552,7 @@ sub guide_rule_candidates {
 		my $g = $groups{$key};
 		my $verdict = defined $row->{'verdict'} ? "$row->{'verdict'}" : '';
 		my $outcome = defined $row->{'outcome'} ? "$row->{'outcome'}" : '';
-		my $good = ($verdict eq '1' || $outcome eq 'confirmed')
+		my $good = ($verdict eq '1' || $outcome eq 'confirmed' || $outcome eq 'verified')
 			&& $verdict ne '0'
 			&& $outcome ne 'failed' && $outcome ne 'undone';
 		my $bad = ($verdict eq '0' || $outcome eq 'failed' || $outcome eq 'undone');

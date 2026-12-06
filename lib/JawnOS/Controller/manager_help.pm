@@ -1010,6 +1010,10 @@ sub action_36856 {
 	my $app = $c->param('app');
 	$app = $action->{'app'} if !defined $app || !length $app;
 	my ($ok, $observation, $result_uuid, $outcome);
+	# A read-back an app write can prove: the executor reports whether it saw
+	# the change and what it saw. Only the app branch fills these; a learned
+	# verb or binding has no read-back and leaves them undefined.
+	my ($verified, $observed, $verify_miss);
 	if (($action->{'action'} // '') eq 'app') {
 		my $r = &Manager::app_action_execute($c, $action, {});
 		if (($r->{'confirm'} // 0) && !$r->{'ok'}) {
@@ -1023,7 +1027,10 @@ sub action_36856 {
 		}
 		else {
 			$ok = $r->{'ok'} ? 1 : 0;
-			$outcome = $ok ? 'ran' : 'failed';
+			$verified = $r->{'verified'} if defined $r->{'verified'};
+			$observed = $r->{'observed'} if defined $r->{'observed'};
+			$verify_miss = $r->{'verify_miss'} if defined $r->{'verify_miss'};
+			$outcome = $ok ? ($verified ? 'verified' : (defined $r->{'verified'} ? 'unverified' : 'ran')) : 'failed';
 			$result_uuid = $r->{'uuid'};
 			$result_uuid = $r->{'data'}->{'uuid'} if !defined $result_uuid && ref $r->{'data'} eq 'HASH';
 			$observation = $r->{'speech'} || $r->{'error'} || ($ok ? 'done' : 'That action did not run.');
@@ -1061,7 +1068,24 @@ sub action_36856 {
 	}
 	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome)
 		if defined $turn && length $turn;
-	$c->render(json => $ok ? { ok => 1, observation => $observation } : { ok => 0, error => $observation });
+	unless ($ok) {
+		$c->render(json => { ok => 0, error => $observation });
+		return;
+	}
+	# The browser stops its step loop on a held write only when it can see the
+	# staged marker, so carry the outcome and the staged id alongside the
+	# observation. A proved write also carries its read-back.
+	my %json = (ok => 1, observation => $observation);
+	$json{'outcome'} = $outcome if defined $outcome && length $outcome;
+	$json{'result_uuid'} = $result_uuid if defined $result_uuid && length $result_uuid;
+	if (defined $outcome && $outcome eq 'staged') {
+		$json{'staged'} = $result_uuid;
+		$json{'confirm'} = 1;
+	}
+	$json{'verified'} = 1 if $verified;
+	$json{'observed'} = $observed if defined $observed;
+	$json{'verify_miss'} = $verify_miss if defined $verify_miss && length $verify_miss;
+	$c->render(json => \%json);
 }
 
 # ---- the guide looks an appointment over when it opens --------------------

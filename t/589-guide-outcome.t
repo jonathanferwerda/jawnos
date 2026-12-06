@@ -9,7 +9,9 @@
 #           the turn and result uuid to the outcome route. The verb fallback sends
 #           its turn to /manager/help/verb, which records an app action's result
 #           (or a learned verb's ran/failed) on that turn, and the assistant chat
-#           threads the same turn into helpDoAction.
+#           threads the same turn into helpDoAction. The verb route's response
+#           carries the outcome: a staged proposal names its staged id and confirm
+#           flag so the browser stops, and a proved write carries its read-back.
 
 use strict;
 use warnings;
@@ -202,6 +204,7 @@ is($no_outcome->{'rendered'}->{'ok'}, 0, 'an empty outcome is refused by the rou
 	Manager::action_36856($vc);
 	is($vc->{'rendered'}->{'ok'}, 1, 'the app action answers ok');
 	is($vc->{'rendered'}->{'observation'}, 'Added it to Market.', 'and carries the speech');
+	is($vc->{'rendered'}->{'outcome'}, 'ran', 'and reports its ran outcome');
 	$row = turn_by_uuid($app_turn);
 	is($row->{'action_ok'}, '1', 'the app action is recorded as run');
 	is($row->{'action_app'}, 'market', 'the app action records its app');
@@ -219,10 +222,29 @@ is($no_outcome->{'rendered'}->{'ok'}, 0, 'an empty outcome is refused by the rou
 	Manager::action_36856($vc);
 	is($vc->{'rendered'}->{'ok'}, 1, 'a confirm proposal answers ok');
 	is($vc->{'rendered'}->{'observation'}, 'Confirm adding it.', 'and carries the question');
+	is($vc->{'rendered'}->{'outcome'}, 'staged', 'and reports the staged outcome');
+	is($vc->{'rendered'}->{'staged'}, 'stage-9', 'and carries the staged id');
+	is($vc->{'rendered'}->{'confirm'}, 1, 'and the confirmation flag');
 	$row = turn_by_uuid($proposal_turn);
 	is($row->{'action_ok'}, '1', 'a confirm proposal is recorded as ok');
 	is($row->{'outcome'}, 'staged', 'with the staged outcome');
 	is($row->{'action_result_uuid'}, 'stage-9', 'and keeps the staged id');
+
+	my $verified_turn = open_write_turn({ action => 'app' });
+	local *Manager::app_action_execute = sub {
+		return { ok => 1, speech => 'Paused.', verified => 1, observed => { playing => 0 } };
+	};
+	$vc = GuideOutcomeTestController->new(param => {
+		action => encode_json({ action => 'app', app => 'music', do => 'pause' }),
+		turn => $verified_turn, app => 'music',
+	});
+	Manager::action_36856($vc);
+	is($vc->{'rendered'}->{'ok'}, 1, 'a verified app action answers ok');
+	is($vc->{'rendered'}->{'outcome'}, 'verified', 'a read-back match reports verified');
+	is($vc->{'rendered'}->{'verified'}, 1, 'and sets the verified flag');
+	is($vc->{'rendered'}->{'observed'}->{'playing'}, 0, 'and carries the observed data');
+	$row = turn_by_uuid($verified_turn);
+	is($row->{'outcome'}, 'verified', 'the verified outcome is recorded on the turn');
 
 	my $learned_turn = open_write_turn({ action => 'learned_thing' });
 	local *Manager::guide_verb_execute = sub { return 'no such command: learned_thing' };

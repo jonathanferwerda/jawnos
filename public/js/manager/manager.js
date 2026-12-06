@@ -736,7 +736,7 @@ function assistantAsk(panel) {
 	assistantOpenPanel(panel);
 	assistantChatAdd(panel, 'user', q);
 	assistantRemember(panel, 'user', q);
-	assistantGuideStep(panel, 0);
+	assistantGuideStep(panel, 0, null);
 }
 
 // Does this turn ask what is on the page in front of the person? These are the
@@ -765,8 +765,32 @@ function assistantLastUserLine(panel) {
 	return '';
 }
 
-function assistantGuideStep(panel, n) {
+// A stable signature of a proposed action: the same action proposed twice in one
+// run has the same string, whatever order the model's keys arrived in.
+function assistantActionSig(a) {
+	try {
+		return JSON.stringify(a || {}, function (k, v) {
+			if (v && typeof v === 'object' && !$.isArray(v)) {
+				var sorted = {};
+				Object.keys(v).sort().forEach(function (key) { sorted[key] = v[key]; });
+				return sorted;
+			}
+			return v;
+		});
+	} catch (e) { return String((a && a.action) || ''); }
+}
+
+function assistantGuideStep(panel, n, run) {
 	if (n >= 6) {
+		// The last action did succeed even though the model kept proposing steps:
+		// answer with what it did rather than a canned failure.
+		if (run && run.result && run.result.ok && run.obs) {
+			assistantRemember(panel, 'assistant', run.obs);
+			assistantGuideAnswer(panel, run.obs, run.turn, assistantLastUserLine(panel));
+			var done_spoke = assistantSpeak(run.obs);
+			if (assistantTalking(panel)) { assistantConversationListen(panel, done_spoke); }
+			return;
+		}
 		assistantChatAdd(panel, 'step', 'Stopping after several steps.');
 		assistantChatAdd(panel, 'guide', 'I did not finish that in a few steps — try naming the app, or ask me about it.');
 		return;
@@ -821,10 +845,23 @@ function assistantGuideStep(panel, n) {
 				if (assistantTalking(panel)) { assistantConversationListen(panel, spoke); }
 				return;
 			}
+			// Repeat guard: the model proposed the same action it already made
+			// successfully, with no expectation to prove it. Do not run it twice;
+			// answer with the observation from the first time.
+			var sig = assistantActionSig(a);
+			if (run && run.sig === sig && run.result && run.result.ok) {
+				var prev = run.obs || 'I already did that.';
+				assistantRemember(panel, 'assistant', prev);
+				assistantGuideAnswer(panel, prev, run.turn, assistantLastUserLine(panel));
+				var prev_spoke = assistantSpeak(prev);
+				if (assistantTalking(panel)) { assistantConversationListen(panel, prev_spoke); }
+				return;
+			}
 			assistantChatAdd(panel, 'step', (typeof helpActionLabel === 'function') ? helpActionLabel(a) : 'Working…');
 			assistantRemember(panel, 'assistant', JSON.stringify(a));
 			if (typeof helpDoAction !== 'function') { assistantChatAdd(panel, 'step', 'The guide is not available.'); return; }
-			helpDoAction(a, function (obs, friendly) {
+			helpDoAction(a, function (obs, friendly, result) {
+				result = result || { ok: false };
 				assistantRemember(panel, 'tool', obs);
 				if (friendly) {
 					assistantRemember(panel, 'assistant', friendly);
@@ -833,7 +870,17 @@ function assistantGuideStep(panel, n) {
 					if (assistantTalking(panel)) { assistantConversationListen(panel, spoke); }
 					return;
 				}
-				assistantGuideStep(panel, n + 1);
+				// Stop on a held write, a read-back that matched, or a page action
+				// whose stated expectation came true: the work is done, so show it.
+				if (result.staged || result.verified
+					|| (a.action === 'page' && a.expect && result.ok && result.changed !== false)) {
+					assistantRemember(panel, 'assistant', obs);
+					assistantGuideAnswer(panel, obs, r.turn, assistantLastUserLine(panel));
+					var stop_spoke = assistantSpeak(obs);
+					if (assistantTalking(panel)) { assistantConversationListen(panel, stop_spoke); }
+					return;
+				}
+				assistantGuideStep(panel, n + 1, { sig: sig, obs: obs, result: result, turn: r && r.turn });
 			}, r && r.turn, panel);
 		},
 		error: function () { assistantChatAdd(panel, 'step', 'The guide could not be reached.'); }
