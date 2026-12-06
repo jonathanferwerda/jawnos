@@ -8431,6 +8431,14 @@ function musicVideoEnhanceInserts() {
 function musicVideoFxActive() {
 	if (music_video.preset && music_video.preset != 'off') { return true; }
 	if ((music_video.sharpen || 0) > 0) { return true; }
+	return musicVideoPedalActive();
+}
+
+// True when a video pedal is on. The enhancement preset and Sharpness are not
+// here: the browser applies its own CSS/SVG chain for those, so a playable file
+// keeps the browser picture. Only a pedal (which the browser cannot apply) or
+// an engine-only container starts the engine.
+function musicVideoPedalActive() {
 	var fx = music_video.fx;
 	if (!fx || !fx.enabled) { return false; }
 	for (var name in fx.enabled) {
@@ -8607,7 +8615,7 @@ function musicVideoEngineReplan() {
 	var m = music_video_mse;
 	// A pedal switched on while the browser still owns the picture has no run to
 	// re-plan: start the engine here, at the same second, so the pedal is real.
-	if (!m.active && (typeof musicVideoFxActive == 'function') && musicVideoFxActive()) {
+	if (!m.active && (typeof musicVideoPedalActive == 'function') && musicVideoPedalActive()) {
 		var at = 0;
 		try { at = (musicVideoClockEl() || {}).currentTime || 0; } catch (e) {}
 		if (at) { tree.sound.start_at = at; }
@@ -9942,6 +9950,16 @@ function musicVideoMseAnchor() {
 		}
 		if (inside) { t = snd; }
 	}
+	// A fresh engine stream can present a frame or two before its sound decoder
+	// starts; a small forward seek (the manual seek that used to cure it) flushes
+	// both tracks so they start together. Clamp it inside the buffered range.
+	if (m.primary) {
+		var end = 0;
+		try { var b = m.overlay.buffered; if (b && b.length) { end = b.end(b.length - 1); } } catch (e) {}
+		var prime = t + 0.1;
+		if (end > t + 0.02) { prime = Math.min(prime, end - 0.02); }
+		if (prime > t) { t = prime; }
+	}
 	m.anchor_time = t;
 	// The engine's run now sits at the buffered start; a delayed `seeked` from
 	// the person's seek arrives at this time and must not trigger another one.
@@ -10377,7 +10395,7 @@ function musicVideoMseMessage(raw) {
 		// playable file would otherwise keep the browser picture and the pedals
 		// would appear to do nothing. The container still decides `primary`: a
 		// file with browser sound keeps it, while an engine-only row stays primary.
-		var fx_on = (typeof musicVideoFxActive == 'function') && musicVideoFxActive();
+		var fx_on = (typeof musicVideoPedalActive == 'function') && musicVideoPedalActive();
 		// The picture path follows the container, never the pedalboard. Only a file
 		// the browser can play whole, or demux with playable audio, keeps the
 		// browser's picture; everything else (AVI/MPG included) is engine-primary.

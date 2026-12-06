@@ -138,4 +138,15 @@ like($audio, qr/id="music_video_fx_apply"/, 'the drawer has an Apply control');
 like($audio, qr/data-fx-op="/, 'the rack inputs are tagged for the delegated handler');
 like($music, qr/fx="<%= encode_json\(/, 'the Music window ships the FX rack to the client');
 
+# --- the enhancement preset keeps the browser picture ----------------------
+# Only a video pedal (or an engine-only container) needs the engine; the
+# enhancement preset and Sharpness have a browser CSS/SVG chain, so a playable
+# file must not hand off to the engine when one of them is turned on.
+like($js, qr/function musicVideoPedalActive\(\)/, 'the engine gate asks only the pedalboard');
+like($js, qr/var fx_on = .*musicVideoPedalActive\(\)/, 'the enhancement preset keeps the browser picture');
+like($js, qr/!m\.active && .*musicVideoPedalActive\(\)/, 'a pedal starts the engine; the preset does not');
+
+# --- the start primes the decoder ------------------------------------------
+like($js, qr/var prime = t \+ 0\.1;/, 'the start primes with a small seek');
+
 done_testing();

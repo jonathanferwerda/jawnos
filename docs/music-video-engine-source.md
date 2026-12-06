@@ -440,7 +440,9 @@ is already playing is never taken over, and an engine staged without `mux_audio`
   stream as an ffmpeg audio filter, so the browser keeps one native element. The Audio effects rack still needs the
   Audio engine path. The overlay is captured only for a one-sided Me
   output or a remote output (`musicOverlayCaptureWanted`), and a settings change mid-track captures it then. The
-  common local case is one muxed element playing picture and sound together, so there is no offset to trim.
+  common local case is one muxed element playing picture and sound together, so there is no offset to trim. A
+  playable file keeps the browser picture when only the enhancement preset or Sharpness is on (the CSS/SVG chain
+  applies there); a video pedal or an engine-only container starts the engine for its fuller insert chain.
 
 - **A track change keeps the title and the clock right.** In the engine-primary path `#video` is parked with no
   source, so its `playing` event never fires — and that handler was what moved the playing row (the player bar's

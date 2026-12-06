@@ -499,6 +499,7 @@ sub help_measure;
 sub help_music_file;
 sub music_montage_build;
 sub music_montage_duration;
+sub music_montage_frame_mean;
 sub music_montage_layout;
 sub music_montage_manifest_read;
 sub music_montage_poster_command;

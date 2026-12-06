@@ -38,6 +38,10 @@ our $music_montage_lock_stale = 900;
 # keeps its blank tiles for ever.
 our $music_montage_poster_min = 1024;
 
+# A frame this bright is a recognizable picture; a darker one is a black leader
+# or a night scene, so the build keeps looking at the next candidate.
+our $music_montage_poster_bright = 0.10;
+
 # Manager.pm owns the worker's one Mojo::Log; a part reaches it by name.
 our $log;
 
@@ -94,16 +98,32 @@ sub music_montage_poster_path($folder, $name) {
 	return "$folder/.thumbs/$stem.png";
 }
 
-# A poster is only done when it is a real picture. A blank frame we already
-# tried and could not improve carries a sidecar marker, which is a decision
-# (the file has no picture to draw) rather than a missing poster; without the
-# marker a blank poster is regenerated, which repairs a season whose posters
-# were taken from a black leader.
+# A poster is only done when it is a real picture. The build records the chosen
+# frame's brightness in a `.mean` sidecar, and a frame it could not draw at all
+# gets a `.none` marker; either is a decision, not a missing poster. A poster
+# with neither predates the brightness pass (or was taken from a black leader)
+# and is rebuilt once, which is what repairs a season's dark tiles.
 sub music_montage_poster_ready($folder, $name) {
 	my $poster = &music_montage_poster_path($folder, $name);
-	my @st = stat($poster);
-	return 1 if @st && $st[7] >= $music_montage_poster_min;
-	return -e $poster . '.none' ? 1 : 0;
+	return 0 unless -e $poster;
+	return 1 if -e $poster . '.mean' || -e $poster . '.none';
+	return 0;
+}
+
+# The mean brightness of a PNG tile (0..1), or undef. One cheap identify on a
+# small tile decides whether a candidate is a picture or a black frame.
+sub music_montage_frame_mean($folder, $bytes) {
+	return undef unless defined $bytes && length $bytes;
+	my $tmp = "$folder/.thumbs/.mean." . &subs::random_string_creator(8);
+	return undef unless write_file($tmp, $bytes);
+	my $out = &run_thumb_command(
+		'magick identify -format ' . &subs::shell_quote('%[fx:mean]')
+		. ' ' . &subs::shell_quote($tmp), 5);
+	unlink $tmp;
+	$out = '' unless defined $out;
+	$out =~ s/\s+//g;
+	return $out if $out =~ /^\d*\.?\d+$/;
+	return undef;
 }
 
 # Tile positions for a sorted list of names: six across, 200px square.
@@ -137,9 +157,10 @@ sub music_montage_signature($folder, $names) {
 		# so the sheet is rebuilt instead of served with a black tile. A marker
 		# makes a known-blank poster stable, so the sheet is not rebuilt for ever.
 		my $ready = &music_montage_poster_ready($folder, $name) ? 1 : 0;
-		my @mk = stat($poster . '.none');
+		my @mean = stat($poster . '.mean');
+		my @none = stat($poster . '.none');
 		my $part = join("\x1f", $name,
-			$ready ? (1, $st[7] // 0, $st[9] // 0, $mk[9] // 0) : (0, 0, 0, 0));
+			$ready ? (1, $st[7] // 0, $st[9] // 0, $mean[9] // 0, $none[9] // 0) : (0, 0, 0, 0, 0));
 		utf8::encode($part);
 		push @parts, $part;
 	}
@@ -380,17 +401,19 @@ sub music_montage_build($folder, $lock) {
 		next if $name =~ /\.enc$/i;
 		my $file = "$folder/$name";
 		next unless -f $file;
-		my $bytes;
+		my ($bytes, $best_mean) = (undef, -1);
 		my $native = eval { &native_thumb_png($file, 200) };
 		if (defined $native && length $native) {
 			$bytes = $native;
+			my $mean = &music_montage_frame_mean($folder, $native);
+			$best_mean = defined $mean ? $mean : 0;
 		}
 		else {
 			my $duration = (ref $info->{$file} eq 'HASH') ? $info->{$file}->{'duration'} : undef;
 			$duration = &music_montage_duration($file) unless defined $duration;
-			# The duration decides where the frame comes from. Try the bucket
-			# first; if it is blank, try a later frame before accepting a black
-			# tile as this episode's poster.
+			# A dark frame is as useless as a blank one, so try the candidates and
+			# keep the brightest: the largest bytes could be a detailed night
+			# scene. Stop at the first recognizable frame.
 			for my $seek ( @{ &music_montage_seek_list($duration) } ) {
 				my $command = &music_montage_poster_command_at($file, $seek);
 				my $slot = &thumb_generation_slot();
@@ -406,10 +429,10 @@ sub music_montage_build($folder, $lock) {
 				my $got = $slot ? eval { &run_thumb_command($command) } : undef;
 				close($slot) if $slot;
 				next unless defined $got && length $got;
-				# Keep the largest frame tried: a blank frame compresses to a
-				# few hundred bytes, a drawn one to kilobytes.
-				$bytes = $got if !defined $bytes || length($got) > length($bytes);
-				last if length($got) >= $music_montage_poster_min;
+				my $mean = &music_montage_frame_mean($folder, $got);
+				$mean = 0 unless defined $mean;
+				if ($mean > $best_mean) { $best_mean = $mean; $bytes = $got; }
+				last if $mean >= $music_montage_poster_bright;
 			}
 		}
 		if (defined $bytes && length $bytes) {
@@ -418,9 +441,18 @@ sub music_montage_build($folder, $lock) {
 			my $tmp = $poster . '.tmp' . &subs::random_string_creator(6);
 			if (write_file($tmp, $bytes)) {
 				rename $tmp, $poster or unlink $tmp;
-				# A known-blank poster is settled, not retried on every build.
-				if (length($bytes) >= $music_montage_poster_min) { unlink $marker; }
-				else { write_file($marker, 'blank') or unlink $marker; }
+				# Record the chosen frame's brightness so a rebuild does not chase
+				# a genuinely dark file; a frame too small to be a picture is
+				# settled blank instead.
+				unlink $marker;
+				if (length($bytes) >= $music_montage_poster_min) {
+					write_file($poster . '.mean', sprintf('%.4f', $best_mean >= 0 ? $best_mean : 0));
+					unlink $poster . '.none';
+				}
+				else {
+					write_file($marker, 'blank') or unlink $marker;
+					unlink $poster . '.mean';
+				}
 			}
 		}
 	}

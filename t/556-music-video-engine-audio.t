@@ -106,8 +106,8 @@ like($js, qr/var requested = \(tree && tree\.sound && tree\.sound\.start_at != n
 	'the hello reads the requested start');
 like($js, qr/if \(at <= 0\.5 && requested != null && requested > 0\.5\) \{ at = requested; \}/,
 	'and uses it until the element can answer for itself');
-like($js, qr/function musicVideoFxActive\(\)/, 'a helper answers whether any pedal is on');
-like($js, qr/var fx_on = \(typeof musicVideoFxActive == 'function'\) && musicVideoFxActive\(\);/,
+like($js, qr/function musicVideoPedalActive\(\)/, 'a helper answers whether any pedal is on');
+like($js, qr/var fx_on = \(typeof musicVideoPedalActive == 'function'\) && musicVideoPedalActive\(\);/,
 	'the probe reads it');
 
 # --- the transport ----------------------------------------------------------

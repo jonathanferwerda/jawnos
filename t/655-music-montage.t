@@ -64,10 +64,12 @@ is(Manager::music_montage_signature($dir, $names), $sig_empty,
 	'the same files and posters give the same signature');
 
 write_file("$dir/.thumbs/Episode 1.png", 'P' x 2000);
+write_file("$dir/.thumbs/Episode 1.png.mean", '0.2000');
 my $sig_one = Manager::music_montage_signature($dir, $names);
 isnt($sig_one, $sig_empty, 'a new poster changes the signature');
 
 write_file("$dir/.thumbs/Episode 1.png", 'Q' x 3000);
+write_file("$dir/.thumbs/Episode 1.png.mean", '0.2000');
 my $sig_two = Manager::music_montage_signature($dir, $names);
 isnt($sig_two, $sig_one, 'a replaced poster changes it again');
 
@@ -107,6 +109,7 @@ my @jobs;
 	# A changed poster makes the sheet stale: start one job, and while its
 	# marker stands a second poll does not start another.
 	write_file("$dir/.thumbs/Episode 2.png", 'R' x 2000);
+	write_file("$dir/.thumbs/Episode 2.png.mean", '0.2000');
 	my $stale = Manager::music_montage_status($dir);
 	is($stale->{'ready'}, 0, 'a changed poster is not ready');
 	is(scalar @jobs, 1, 'the first poll starts the folder job');
@@ -136,6 +139,7 @@ write_file("$blankdir/Episode 2.mp4", 'x');
 # tile is kilobytes. The black one must not count as a finished poster.
 write_file("$blankdir/.thumbs/Episode 1.png", 'B' x 300);
 write_file("$blankdir/.thumbs/Episode 2.png", 'P' x 2000);
+write_file("$blankdir/.thumbs/Episode 2.png.mean", '0.2000');
 ok(!Manager::music_montage_poster_ready($blankdir, 'Episode 1.mp4'),
 	'a tiny black frame is not a poster');
 ok(Manager::music_montage_poster_ready($blankdir, 'Episode 2.mp4'),

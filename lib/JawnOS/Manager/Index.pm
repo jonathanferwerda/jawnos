@@ -275,6 +275,7 @@ our %SUB = (
 	'help_music_file'                        => 'JawnOS/Manager/Part28.pm',
 	'music_montage_build'                    => 'JawnOS/Manager/Part38.pm',
 	'music_montage_duration'                 => 'JawnOS/Manager/Part38.pm',
+	'music_montage_frame_mean'               => 'JawnOS/Manager/Part38.pm',
 	'music_montage_layout'                   => 'JawnOS/Manager/Part38.pm',
 	'music_montage_manifest_read'            => 'JawnOS/Manager/Part38.pm',
 	'music_montage_poster_command'           => 'JawnOS/Manager/Part38.pm',
