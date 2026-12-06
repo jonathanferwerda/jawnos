@@ -848,7 +848,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			next unless ref $g eq 'HASH';
 			my $gname = $g->{'name'} // '';
 			next unless $gname =~ /^[a-z][a-z0-9_]{1,40}$/;
-			next if length($want_app) && ($g->{'app'} // '') ne $want_app;
+			next if length($want_app) && !&subs::agent_tool_gesture_app_matches($g->{'app'}, $want_app);
 			my $blob = join(' ', $gname, $g->{'app'} // '', $g->{'words'} // '', $g->{'desc'} // '');
 			my $rank = &$score($blob);
 			next unless $rank;
@@ -886,7 +886,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		# A scoped turn may only run a gesture that belongs to its app. An
 		# unscoped gesture is not a match once a scope is named.
 		if (length($opts->{'scope_app'} // '')
-			&& length($g->{'app'} // '') && $g->{'app'} ne $opts->{'scope_app'}) {
+			&& length($g->{'app'} // '') && !&subs::agent_tool_gesture_app_matches($g->{'app'}, $opts->{'scope_app'})) {
 			return { ok => 0, error => 'That ability belongs to a different app.' };
 		}
 		# A screen turn may arrive from the Help window or an associate; the
@@ -1026,6 +1026,9 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			my $gesture_action = ref $action->{'gesture'} eq 'HASH' ? { %{ $action->{'gesture'} } } : {};
 			$gesture_action = { %{ $params->{'gesture'} } }
 				if !keys %{$gesture_action} && ref $params->{'gesture'} eq 'HASH';
+			return 'no app named for that gesture' unless length $app;
+			# An appointment window shares one key across every appointment name.
+			$app = &subs::agent_tool_gesture_app_key($app);
 			return 'no app named for that gesture' unless length $app;
 			return 'no page action given' unless keys %{$gesture_action};
 			my %spec = (

@@ -139,10 +139,17 @@ lists the slot names, and a missing value is refused rather than guessed.
 ## Training mode: show it once
 
 Use training when the Guide cannot do the task but the person can show it once.
-Press **Watch me** in the Guide associate or the Help window: a yellow border
+Press **Watch me** in the Guide associate - its configuration menu, just above
+**Staged** - or in the Help window: a yellow border
 appears around the screen and a bar says "Watching — do the task, then press
 Done." The page agent records the presses, keys and field changes - never a
-password or a secret field - as one multi-step gesture. Done posts them to
+password or a secret field - as one multi-step gesture. The gesture is scoped to
+the window the person actually worked in, not the one in front when **Watch me**
+was pressed, so a task shown in an app opened afterwards still belongs to that
+window. A built-in app (one in the start menu's app list) keeps its own name;
+every appointment window - programming, vape, laydown - shares one `appointment`
+scope, because they are the same window under different appointment names. Done
+posts them to
 `POST /manager/help/train` (`agent_tool_gesture_train`), which names the gesture
 from the task words and files it as **proposed** with 1..20 steps.
 

@@ -128,6 +128,18 @@ function travelMapEngine() {
 	return travelMap;
 }
 
+// ---- zoom controls --------------------------------------------------------
+// The wheel and a pinch zoom the map, and so do these two buttons: a touch
+// screen has no wheel, and a press is a control the Guide can learn from Watch
+// me.
+function travelZoom(step) {
+	var map = travelMap || travelMapEngine();
+	if (!map || typeof map.zoom !== 'function') { return; }
+	map.zoom(step);
+}
+$(document).on('click', '#travel_zoom_in', function(e) { e.preventDefault(); travelZoom(1); });
+$(document).on('click', '#travel_zoom_out', function(e) { e.preventDefault(); travelZoom(-1); });
+
 // ---- nearby media: pictures and videos taken while the house was here ----
 var travelNearCache = {};
 var travelNearLists = {};

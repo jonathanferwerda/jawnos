@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm public/js/manager/page_agent.js public/js/manager/help.js templates/manager.html.ep templates/apps/help.html.ep
+# tests-for: lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Routes/manager_help.pm public/js/manager/page_agent.js public/js/manager/help.js public/js/manager/travel.js templates/manager.html.ep templates/apps/help.html.ep templates/travel/travel.html.ep
 # covers:    Training mode. A gesture may carry 1..20 `steps`; the validator
 #            refuses both action and steps, empty steps and a bad step. A trained
 #            task is proposed, approved, merged and read back with its steps. The
@@ -27,6 +27,7 @@ require(root() . '/lib/JawnOS/Controller/manager_help.pm');
 
 subs::preload($_) for qw(
 	agent_tool_gesture_validate agent_tool_gesture_train agent_tool_create
+	agent_tool_gesture_app_key agent_tool_gesture_app_matches
 	agent_tool_transition agent_tool_get agent_tool_merge
 	agent_tool_active_gestures agent_tool_hash agent_tool_list
 	db_select db_insert db_update setting_grabber setting_setter
@@ -162,6 +163,75 @@ my @STEPS = (
 	ok( $routed, 'the trained gesture is active' );
 	is( scalar @{ $routed->{'steps'} }, 2, 'and keeps its steps through merge' );
 
+	# The three tasks Watch me is meant to learn: seek a track, zoom the map,
+	# and add a video effect. Each is a plain recorded sequence, so training
+	# stores it whole.
+	my $seek = subs::agent_tool_gesture_train({
+		requested_by => 'guide', app => 'music', question => 'seek the track',
+		steps => [ { do => 'fill', target => 'video_position', value => '42.5' } ],
+	});
+	ok( $seek->{'ok'}, 'seeking a track is learned' );
+	my $seek_row = subs::agent_tool_get($seek->{'uuid'});
+	my $seek_spec = ref $seek_row->{'spec'} eq 'HASH' ? $seek_row->{'spec'} : decode_json($seek_row->{'spec'});
+	is( $seek_spec->{'steps'}->[0]->{'do'}, 'fill', 'the seek step fills the position' );
+	is( $seek_spec->{'steps'}->[0]->{'target'}, 'video_position', 'on the track position' );
+	is( $seek_spec->{'steps'}->[0]->{'value'}, '42.5', 'at the point the person chose' );
+
+	my $zoom = subs::agent_tool_gesture_train({
+		requested_by => 'guide', app => 'travel', question => 'zoom the map',
+		steps => [ { do => 'press', target => 'travel_zoom_in' } ],
+	});
+	ok( $zoom->{'ok'}, 'zooming the map is learned' );
+	my $zoom_row = subs::agent_tool_get($zoom->{'uuid'});
+	my $zoom_spec = ref $zoom_row->{'spec'} eq 'HASH' ? $zoom_row->{'spec'} : decode_json($zoom_row->{'spec'});
+	is( $zoom_spec->{'app'}, 'travel', 'the zoom is scoped to the map app' );
+	is( $zoom_spec->{'steps'}->[0]->{'target'}, 'travel_zoom_in', 'and presses the zoom-in control' );
+
+	my $effect = subs::agent_tool_gesture_train({
+		requested_by => 'guide', app => 'music', question => 'add a video effect',
+		steps => [
+			{ do => 'fill', target => 'music_video_fx_sepia_enabled', value => 'checked' },
+			{ do => 'press', target => 'music_video_fx_apply' },
+		],
+	});
+	ok( $effect->{'ok'}, 'adding a video effect is learned' );
+	my $effect_row = subs::agent_tool_get($effect->{'uuid'});
+	my $effect_spec = ref $effect_row->{'spec'} eq 'HASH' ? $effect_row->{'spec'} : decode_json($effect_row->{'spec'});
+	is( scalar @{ $effect_spec->{'steps'} }, 2, 'both effect steps are kept' );
+	is( $effect_spec->{'steps'}->[0]->{'value'}, 'checked', 'the pedal is switched on' );
+	is( $effect_spec->{'steps'}->[1]->{'target'}, 'music_video_fx_apply', 'then applied' );
+
+	# Merge them all and read them back as active gestures.
+	for my $t ( $seek, $zoom, $effect ) {
+		ok( subs::agent_tool_transition($t->{'uuid'}, 'approved', 'person')->{'ok'}, 'approved ' . $t->{'name'} );
+		ok( subs::agent_tool_merge($t->{'uuid'}, {})->{'ok'}, 'merged ' . $t->{'name'} );
+	}
+	my $active2 = subs::agent_tool_active_gestures();
+	for my $t ( $seek, $zoom, $effect ) {
+		my ($hit) = grep { ($_->{'name'} // '') eq $t->{'name'} } @{$active2};
+		ok( $hit, 'active: ' . $t->{'name'} );
+	}
+
+	# An appointment window - programming, vape, laydown - is the same window
+	# under many names, so training scopes it to one generic key; a built-in app
+	# keeps its own name.
+	is( subs::agent_tool_gesture_app_key('programming'), 'appointment', 'a custom app is an appointment window' );
+	is( subs::agent_tool_gesture_app_key('music'), 'music', 'a built-in app keeps its own key' );
+	ok( subs::agent_tool_gesture_app_matches('appointment', 'vape'), 'an appointment gesture matches another appointment window' );
+	ok( !subs::agent_tool_gesture_app_matches('appointment', 'music'), 'but not a built-in app' );
+	ok( subs::agent_tool_gesture_app_matches('music', 'music'), 'a built-in app matches itself' );
+	ok( !subs::agent_tool_gesture_app_matches('music', 'travel'), 'and not another app' );
+
+	my $appt = subs::agent_tool_gesture_train({
+		requested_by => 'guide', app => 'programming', question => 'start the timer',
+		steps => [ { do => 'press', target => 'app_run' } ],
+	});
+	ok( $appt->{'ok'}, 'an appointment-window task is learned' );
+	my $appt_row = subs::agent_tool_get($appt->{'uuid'});
+	my $appt_spec = ref $appt_row->{'spec'} eq 'HASH' ? $appt_row->{'spec'} : decode_json($appt_row->{'spec'});
+	is( $appt_spec->{'app'}, 'appointment', 'and scoped to every appointment window' );
+	like( $appt->{'name'}, qr/^appointment_/, 'its name says it is an appointment task' );
+
 	# A parameterised step fills from the model args in the executor below.
 }
 
@@ -209,6 +279,35 @@ my @STEPS = (
 	is( scalar @{ $sent[0]->{'console'}->{'args'}->[0]->{'steps'} }, 2, 'carrying the steps' );
 }
 
+# ------------------------------------------- appointment vs app scoping
+{
+	my $g = {
+		name => 'appointment_start', app => 'appointment',
+		steps => [ { do => 'press', target => 'app_run' } ],
+		words => 'start the timer', desc => 'start the timer',
+		surfaces => [ 'guide', 'associate', 'voice' ], risk => 'low',
+	};
+	local *subs::agent_tool_active_gestures = sub { return [ $g ] };
+	local *subs::agent_tool_active_definitions = sub { return [] };
+	local *subs::agent_tool_active_bindings = sub { return [] };
+	local *subs::setting_grabber = sub { return undef };
+	local *subs::voice_verb_group = sub { return 'system' };
+	local *subs::voice_verb_allowed = sub { return 1 };
+	local *subs::activity_most_recent = sub { return 'device-1' };
+
+	my $listed = help::gesture_verb_names('guide', 'vape');
+	is( scalar @{$listed}, 1, 'an appointment gesture is listed in another appointment window' );
+	my $not_listed = help::gesture_verb_names('guide', 'music');
+	is( scalar @{$not_listed}, 0, 'but not in a built-in app' );
+
+	my $c = FakeController->new;
+	my $ok = Manager::guide_verb_execute($c, { action => 'appointment_start' }, { scope_app => 'vape' });
+	is( $ok->{'ok'}, 1, 'it runs in any appointment window' );
+	is( $ok->{'gesture'}->{'app'}, 'appointment', 'and names the window it is scoped to' );
+	my $no = Manager::guide_verb_execute($c, { action => 'appointment_start' }, { scope_app => 'music' });
+	is( $no->{'ok'}, 0, 'but a built-in app may not run it' );
+}
+
 # ------------------------------------------------------------ the train route
 {
 	my @train;
@@ -251,6 +350,34 @@ my @STEPS = (
 
 	my $mgr = read_file("$root/templates/manager.html.ep");
 	like( $mgr, qr/assistant_train/, 'the associate carries the button' );
+	# Watch me moved from the composer into the configuration menu, just above
+	# Staged, so the cramped input row no longer hides it.
+	my ($cfg_menu) = $mgr =~ /(assistant_config_menu.*?assistant_chat_log)/s;
+	like( $cfg_menu, qr/assistant_train/, 'Watch me sits in the configuration menu' );
+	like( $cfg_menu, qr/assistant_train.*?assistant_staged_open/s, 'and above Staged' );
+	my ($input_row) = $mgr =~ /(assistant_input_row.*?<\/div>)/s;
+	like( $input_row, qr/assistant_send/, 'the composer still has its Ask button' );
+	unlike( $input_row, qr/assistant_train/, 'and no longer carries Watch me' );
+
+	my $pagejs = read_file("$root/public/js/manager/page_agent.js");
+	like( $pagejs, qr/window_app/, 'the watcher records the window it worked in' );
+	like( $pagejs, qr/noteWindow/, 'from the element the person interacted with' );
+	like( $pagejs, qr/pageAgentTrainAppName/, 'training scopes to the window type' );
+	like( $pagejs, qr/jawnos_builtin_apps/, 'using the start menu\'s app list' );
+	like( $pagejs, qr/app === 'appointment'/, 'and replay finds the appointment window in front' );
+
+	# The map's zoom buttons make a zoom teachable (a wheel cannot be recorded).
+	my $travel_tpl = read_file("$root/templates/travel/travel.html.ep");
+	like( $travel_tpl, qr/id="travel_zoom_in"/, 'the map has a zoom-in control' );
+	like( $travel_tpl, qr/id="travel_zoom_out"/, 'the map has a zoom-out control' );
+	my ($map_wrap) = $travel_tpl =~ /(id="travel_map_wrap".*?<\/div>)/s;
+	like( $map_wrap, qr/id="travel_zoom_in"/, 'the zoom buttons sit over the map' );
+	my ($cfg_row) = $travel_tpl =~ /(id="travel_config".*?id="travel_near")/s;
+	unlike( $cfg_row, qr/travel_zoom/, 'and not in the configuration bar' );
+	my $travel_js = read_file("$root/public/js/manager/travel.js");
+	like( $travel_js, qr/#travel_zoom_in/, 'zoom-in is wired' );
+	like( $travel_js, qr/#travel_zoom_out/, 'zoom-out is wired' );
+	like( $travel_js, qr/function travelZoom/, 'through the map engine' );
 	my $helpwin = read_file("$root/templates/apps/help.html.ep");
 	like( $helpwin, qr/id="help_train"/, 'the Help window carries the button' );
 

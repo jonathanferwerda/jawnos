@@ -127,6 +127,20 @@ function pageAgentRenew(panel) {
 // gesture runs on its own app's window even when another window is in front.
 function pageAgentRootForApp(app) {
 	if (!app) { return null; }
+	// A generic appointment gesture runs on whichever appointment window is in
+	// front: a .wind whose app is not one of the built-in apps.
+	if (app === 'appointment') {
+		var appt = null, appt_z = -Infinity;
+		$('.wind').filter(':visible').each(function () {
+			var name = String($(this).attr('app') || '');
+			if (!name) { return; }
+			if (typeof jawnos_builtin_apps !== 'undefined' && jawnos_builtin_apps && jawnos_builtin_apps[name]) { return; }
+			var z = parseInt($(this).css('z-index'), 10);
+			if (isNaN(z)) { z = 0; }
+			if (!appt || z >= appt_z) { appt = this; appt_z = z; }
+		});
+		return appt;
+	}
 	var safe = String(app).replace(/["\\]/g, '\\$&');
 	var found = null;
 	var best = -Infinity;
@@ -1431,10 +1445,20 @@ function pageAgentTrainSay(text) {
 	setTimeout(function () { $('#jawnos_training_note').remove(); }, 6000);
 }
 
+// The app a trained gesture is scoped to. A built-in app - one in the start
+// menu's app list - keeps its name; every appointment window is the same window
+// under a different appointment name, so they share one key.
+function pageAgentTrainAppName(name) {
+	name = String(name == null ? '' : name);
+	if (!name) { return ''; }
+	if (typeof jawnos_builtin_apps === 'undefined' || !jawnos_builtin_apps) { return name; }
+	return jawnos_builtin_apps[name] ? name : 'appointment';
+}
+
 function pageAgentTrainStart(panel) {
 	// Starting twice must not stack listeners: end the first recording first.
 	if (jawnos_page_agent_training) { pageAgentTrainStop(false); }
-	var app = pageAgentApp(panel) || ((typeof topWindow === 'function') ? (topWindow() || '') : '') || '';
+	var app = pageAgentTrainAppName(pageAgentApp(panel) || ((typeof topWindow === 'function') ? (topWindow() || '') : ''));
 
 	var words = '';
 	try {
@@ -1502,6 +1526,16 @@ function pageAgentTrainStart(panel) {
 	bar.append($('<span></span>').text('Watching — do the task, then press Done.'), input, done, cancel);
 
 	var steps = [];
+	// The window the person actually worked in, not the one in front when Watch me
+	// was pressed: the associate floats over the desk, so a task may begin in
+	// another app. The first interacted window names the gesture's app.
+	function noteWindow(el) {
+		var t = jawnos_page_agent_training;
+		if (!t || t.window_app) { return; }
+		var w = $(el).closest('.wind');
+		var name = w.length ? String(w.attr('app') || '') : '';
+		if (name) { t.window_app = pageAgentTrainAppName(name); }
+	}
 	function record(step) {
 		var prev = steps.length ? steps[steps.length - 1] : null;
 		// a run of edits on one field is the value it finished with, not every
@@ -1518,6 +1552,7 @@ function pageAgentTrainStart(panel) {
 		var el = e.target;
 		if (!el || el.nodeType !== 1) { return; }
 		if ($(el).closest('#jawnos_training_bar, #jawnos_training_border, .assistant_view, .top_navbar').length) { return; }
+		noteWindow(el);
 		var tag = String(el.tagName || '').toLowerCase();
 		// a field's change event records its value, so its click is not a step
 		if (tag === 'input' || tag === 'select' || tag === 'textarea') { return; }
@@ -1559,6 +1594,7 @@ function pageAgentTrainStart(panel) {
 		if (!el || el.nodeType !== 1) { return; }
 		if ($(el).closest('#jawnos_training_bar, #jawnos_training_border').length) { return; }
 		if (pageAgentTrainSensitive(el)) { return; }
+		noteWindow(el);
 		var type = String(el.type || '').toLowerCase();
 		var target = pageAgentTrainAnchor(el);
 		if (!target) { return; }
@@ -1586,6 +1622,7 @@ function pageAgentTrainStart(panel) {
 	jawnos_page_agent_training = {
 		panel: panel,
 		app: app,
+		window_app: '',
 		steps: steps,
 		border: border,
 		bar: bar,
@@ -1597,6 +1634,15 @@ function pageAgentTrainStart(panel) {
 	document.addEventListener('change', onChange, true);
 }
 
+function pageAgentTrainError(err) {
+	if (err === 'bad_app') { return 'Open the app you want me to learn, then press Watch me and try again.'; }
+	if (err === 'already_noted') { return 'I have already noted that task — approve it in Configure → Plat → QA.'; }
+	if (err === 'bad_steps' || err === 'bad_do' || err === 'bad_target' || err === 'action_not_object') {
+		return 'I could not read those steps — press Watch me and do the task once more.';
+	}
+	return err ? ('I could not save that task (' + err + ').') : 'I could not save that task.';
+}
+
 // End a recording. send=true is Done: post the collected steps as a gesture;
 // send=false is Cancel (or a restart): drop everything and leave the page alone.
 function pageAgentTrainStop(send) {
@@ -1604,7 +1650,10 @@ function pageAgentTrainStop(send) {
 	if (!t) { return; }
 	var words = t.bar ? String(t.bar.find('#jawnos_training_words').val() || '') : '';
 	var steps = (t.steps || []).slice();
-	var app = t.app || '';
+	// The app the person actually worked in wins over the window in front when they
+	// pressed Watch me; a task may be shown in an app opened afterwards.
+	var app = t.window_app || t.app || '';
+	if (!app && typeof topWindow === 'function') { app = pageAgentTrainAppName(topWindow() || ''); }
 	jawnos_page_agent_training = null;
 	if (t.handlers) {
 		document.removeEventListener('click', t.handlers.click, true);
@@ -1618,6 +1667,10 @@ function pageAgentTrainStop(send) {
 		pageAgentTrainSay('I did not see a step to learn. Press Watch me again and do the task once.');
 		return;
 	}
+	if (!app) {
+		pageAgentTrainSay('I did not see which app you worked in. Open that app, press Watch me, then do the task.');
+		return;
+	}
 	$.ajax({
 		url: '/manager/help/train',
 		type: 'POST',
@@ -1625,7 +1678,7 @@ function pageAgentTrainStop(send) {
 		data: { app: app, steps: JSON.stringify(steps), words: words },
 		success: function (r) {
 			if (r && r.ok) { pageAgentTrainSay('Noted — approve it in Configure → Plat → QA.'); }
-			else { pageAgentTrainSay((r && r.error) || 'I could not save that task.'); }
+			else { pageAgentTrainSay(pageAgentTrainError(r && r.error)); }
 		},
 		error: function () { pageAgentTrainSay('I could not save that task.'); }
 	});

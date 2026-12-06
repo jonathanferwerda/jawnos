@@ -557,9 +557,7 @@ sub agent_tool_gesture_propose {
 		qw(press click key select focus hover scroll);
 	return { ok => 0, error => 'not_a_gesture' } unless $do_allowed{$do};
 
-	my $app = $req->{'app'};
-	$app = '' if ref $app;
-	$app =~ s/^\s+|\s+$//g;
+	my $app = &agent_tool_gesture_app_key($req->{'app'});
 	return { ok => 0, error => 'not_a_gesture' } unless length $app;
 
 	my $target = defined $action->{'target'} && !ref $action->{'target'}
@@ -641,6 +639,43 @@ sub agent_tool_gesture_propose {
 	return { ok => 1, name => $name, uuid => $created->{'uuid'} };
 }
 
+# A gesture is scoped to one window. A built-in app - one in the start menu's
+# app list, gb::known_appts - keeps its own name. Every appointment window is the
+# same window under a different appointment name (programming, vape, laydown),
+# so they share one key: `appointment`. Returns '' for an empty name.
+sub agent_tool_gesture_app_key {
+	my ($app) = @_;
+	$app = '' if ref $app;
+	$app =~ s/^\s+|\s+$//g;
+	return '' unless length $app;
+	$app = &subs::unformat_name($app) if defined &subs::unformat_name;
+	$app = '' if ref $app;
+	$app =~ s/^\s+|\s+$//g;
+	return '' unless length $app;
+	return $app if $app eq 'appointment';
+	my $known = $gb::known_appts;
+	# With no registry loaded, trust the name: guessing `appointment` would scope
+	# a real app's control to every appointment window.
+	return $app unless ref $known eq 'HASH';
+	return $app if $known->{$app};
+	return 'appointment';
+}
+
+# Does a gesture scoped to $gapp belong on a turn scoped to $scope? An unscoped
+# turn matches anything; a generic appointment gesture matches any appointment
+# window; a built-in app matches only itself.
+sub agent_tool_gesture_app_matches {
+	my ($gapp, $scope) = @_;
+	$gapp = '' if ref $gapp;
+	$scope = '' if ref $scope;
+	$gapp =~ s/^\s+|\s+$//g;
+	$scope =~ s/^\s+|\s+$//g;
+	return 0 unless length $gapp;
+	return 1 unless length $scope;
+	return 1 if $gapp eq $scope;
+	return &agent_tool_gesture_app_key($gapp) eq &agent_tool_gesture_app_key($scope) ? 1 : 0;
+}
+
 # A person teaching a task: a named sequence of page actions the browser replays
 # in order. It is a gesture with `steps` instead of one `action`, and it is stored
 # inert until a person approves and merges it. The name follows the same rule as
@@ -650,9 +685,7 @@ sub agent_tool_gesture_train {
 	my ($req) = @_;
 	$req = {} unless ref $req eq 'HASH';
 
-	my $app = $req->{'app'};
-	$app = '' if ref $app;
-	$app =~ s/^\s+|\s+$//g;
+	my $app = &agent_tool_gesture_app_key($req->{'app'});
 	return { ok => 0, error => 'bad_app' } unless length $app;
 
 	my $steps = $req->{'steps'};

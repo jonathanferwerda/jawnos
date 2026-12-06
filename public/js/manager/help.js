@@ -940,6 +940,10 @@ function helpDoAction(a, cb, turn, panel) {
 // Help window has none, so the agent reads the app in front instead.
 $(document).on('click', '.assistant_train, #help_train', function (e) {
 	e.preventDefault();
+	// Watch me now lives in the associate's configuration menu; close the menu so
+	// it does not sit over the app the person is about to demonstrate.
+	var menu = $(this).closest('.assistant_config_menu');
+	if (menu.length) { menu.hide(); }
 	var panel = $(this).closest('.assistant_view');
 	if (!panel.length) { panel = null; }
 	if (typeof pageAgentTrainStart === 'function') { pageAgentTrainStart(panel); return; }

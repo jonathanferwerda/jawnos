@@ -212,10 +212,17 @@ verify; a merge refuses a patch without both.
 ### Training (Watch me)
 
 When the Guide cannot do a task but the person can show it once, they press
-**Watch me** in the Guide associate or the Help window. A yellow border appears
+**Watch me** in the Guide associate (its configuration menu, above **Staged**) or
+in the Help window. A yellow border appears
 around the screen and a bar says "Watching — do the task, then press Done." The
 page agent records the presses, keys and field changes as the person works. It
-never records a password or a secret field. Done posts the recorded steps to
+never records a password or a secret field. The gesture's `app` is the window the
+person actually worked in, not the one in front when they pressed Watch me, so a
+task shown in an app opened afterwards is scoped to that window. A built-in app
+(one in the start menu's app list) keeps its own name; every appointment window
+(programming, vape, laydown) shares one `appointment` scope, because they are the
+same window under different appointment names. Done posts the
+recorded steps to
 `POST /manager/help/train`, which calls `agent_tool_gesture_train`: the steps
 must be 1..20 valid page actions, are named from the task words, and become a
 **proposed** gesture carrying the usual `app`, `surfaces` and `risk` (and,

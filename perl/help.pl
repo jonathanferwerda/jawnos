@@ -779,7 +779,7 @@ sub gesture_verb_names {
 	return [ grep {
 		ref $_ eq 'HASH' && ($_->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/
 			&& &gesture_visible_on($_, $surface)
-			&& (!length $app || (($_->{'app'} // '') eq $app))
+			&& (!length $app || &subs::agent_tool_gesture_app_matches($_->{'app'}, $app))
 	} @{$rows} ];
 }
 
