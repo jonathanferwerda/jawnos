@@ -450,6 +450,10 @@ sub music_subtitle_run($folder, $file, $pid) {
 	$pid = 0 unless defined $pid && $pid =~ /^\d+$/;
 	my $seed = &cache_get({ app => 'music', context => 'subtitle_job', subcontext => $key });
 	my $start = (ref $seed eq 'HASH' && $seed->{'start'}) ? $seed->{'start'} : Time::HiRes::time();
+	# The runner knows the denominator before the child's first episode: one
+	# file, or the folder's episode count. The player can then say "0 of 12"
+	# from the first poll instead of waiting for the generator's first line.
+	my $total = (defined $file && length $file) ? 1 : &music_subtitle_counts($folder)->{'total'};
 	# Claim the row with this runner's pid before the child's first progress line.
 	# The launcher writes a pidless "starting" row; a status poll that sees no pid
 	# after 30 s treats it as dead and deletes it, and a busy database can delay
@@ -460,7 +464,7 @@ sub music_subtitle_run($folder, $file, $pid) {
 			{ app => 'music', context => 'subtitle_job', subcontext => $key, warranty => '-2h' },
 			{
 				at => time, start => int($start), pid => $pid + 0, runner => ($pid ? 1 : 0),
-				phase => 'starting', done => 0, total => 0, percent => 0, label => '',
+				phase => 'starting', done => 0, total => $total + 0, percent => 0, label => '',
 			},
 		);
 	}
@@ -642,12 +646,13 @@ sub music_subtitle_runner_start($folder, $file) {
 	return 0 if $^O eq 'MSWin32' || !defined &POSIX::setsid;
 	my $key = &music_subtitle_key($folder);
 	return 0 unless length $key;
+	my $total = (defined $file && length $file) ? 1 : &music_subtitle_counts($folder)->{'total'};
 	my $log = &home('~/.president/subtitle_generate.log');
 	&cache_set(
 		{ app => 'music', context => 'subtitle_job', subcontext => $key, warranty => '-2h' },
 		{
 			at => time, start => time, phase => 'starting',
-			done => 0, total => 0, percent => 0, label => '',
+			done => 0, total => $total + 0, percent => 0, label => '',
 			pid => 0, runner => 1,
 		},
 	);

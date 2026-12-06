@@ -264,7 +264,9 @@ body.dark_theme .music_cfg_drawer {
 }
 /* The bar rides above the picture and the album cover; the More tools panel
    (z-index 20) and the seek preview (30) stay above it, and the chapter strip
-   (15) inside it. A fullscreen album cover must never take the wrench away. */
+   (15) inside it. The engine subtitle overlay is below it (14), so an open
+   panel covers a caption line instead of the line covering the panel. A
+   fullscreen album cover must never take the wrench away. */
 #music .media_controls.music_player_bar { z-index: 16; }
 @media (prefers-reduced-motion: reduce) {
 	#music #interface,

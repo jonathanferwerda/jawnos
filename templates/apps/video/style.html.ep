@@ -359,13 +359,17 @@
 		.media_visualization.media_visualization_list { width: 150px; height: auto; }
 		/* An engine-only film has no browser text track; music.js fetches the
 		   sidecar's cues and draws the active line here, above the picture and
-		   below the Skip Intro/Credits pills. */
+		   below the Skip Intro/Credits pills. It must also stay below the player
+		   bar: the bar is its own stacking context (z-index 16 in music.css), so
+		   the More tools panel inside it (20) cannot rise above a sibling at 17.
+		   At 14 the opaque panel covers the line instead of the line being drawn
+		   over the panel's controls. */
 		.media_subtitle_overlay {
 			position: absolute;
 			left: 6%;
 			right: 6%;
 			bottom: 124px;
-			z-index: 17;
+			z-index: 14;
 			display: none;
 			text-align: center;
 			color: #fff;

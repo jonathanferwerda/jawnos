@@ -215,17 +215,32 @@ like($gen->{'reason'} // '', qr/no episodes/, 'an empty folder says so');
 # --- the button is wired, and a running job is picked up ---------------------
 like($js, qr/\$\(document\)\.on\('click', '\.music_learn_subtitles'/,
 	'the season button has a click handler');
-like($js, qr/musicSubtitleScanBegin\(entry\);/, 'a status scan starts the progress poll');
+like($js, qr/musicSubtitleScanBegin\(entry, r\);/, 'a status scan starts the progress poll with the known season');
 like($js, qr/musicSubtitleStatus\('This season already has subtitles'/,
 	'a complete season says so instead of doing nothing');
 like($js, qr/force \? 'Checking the season…' : 'Generating subtitles…'/,
 	'a forced press says Checking the season');
+like($js, qr/var count = total > 0/,
+	'the status line builds a completed count');
+like($js, qr/done \+ ' of ' \+ total/,
+	'and reads it as done of total');
+like($js, qr/T\('Generating subtitles…'\) \+ \(count \? ' ' \+ count : ''\)/,
+	'the first phase shows the count before it names a file');
+like($js, qr/parseInt\(st\.season_total, 10\)/,
+	'the folder total fills in before the runner\'s first row');
+like($js, qr/remain = elapsed \/ done \* \(total - done\);/,
+	'the estimate can fall back to the finished episodes');
+like($js, qr/working \+= ' \(' \+ state\.ready \+ '\/' \+ state\.total \+ '\)';/,
+	'the running button shows the season ready/total');
+like($js, qr/musicSubtitleProgressPaint\(r\);\s*musicSubtitlePoll\(entry, url, tries \+ 1\);/, 
+	'Always mode paints the same progress row');
 
 # --- the CLI must be able to write WebVTT -----------------------------------
 my $subtitle_src = read_file("$root/lib/JawnOS/Domain/Subtitle.pm");
 like($subtitle_src, qr/sub music_subtitle_cli_writes_vtt\(/, 'the VTT capability is checked');
 like($subtitle_src, qr/sub music_subtitle_cli_bin\(/, 'and a capable CLI is chosen');
 like($subtitle_src, qr/my \$bin = &music_subtitle_cli_bin\(\)/, 'the transcriber uses it');
+like($subtitle_src, qr/phase => 'starting', done => 0, total => \$total \+ 0/, 'the starting row carries the season total');
 like($subtitle_src, qr/subtitle generate:/, 'failed episodes are logged');
 
 my $cbin = "$pdir/fake-whisper-cli";

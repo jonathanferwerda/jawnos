@@ -4893,10 +4893,20 @@ function musicSubtitleEta(st) {
 	var T = function (s) { return (typeof jawnosT == 'function') ? jawnosT(s) : s; };
 	var percent = parseFloat(st.percent);
 	var elapsed = parseFloat(st.elapsed);
-	if (!isFinite(percent) || percent <= 0 || !isFinite(elapsed) || elapsed <= 0) {
+	var done = parseInt(st.done, 10) || 0;
+	var total = parseInt(st.total, 10) || parseInt(st.season_total, 10) || 0;
+	var remain = null;
+	if (isFinite(percent) && percent > 0 && isFinite(elapsed) && elapsed > 0) {
+		remain = elapsed * (100 - percent) / percent;
+	}
+	else if (done > 0 && total > done && isFinite(elapsed) && elapsed > 0) {
+		// The episode in flight has not reported its own share yet; the average
+		// of the finished episodes is still an honest estimate.
+		remain = elapsed / done * (total - done);
+	}
+	if (remain === null || !isFinite(remain)) {
 		return T('Estimating…');
 	}
-	var remain = elapsed * (100 - percent) / percent;
 	if (remain < 60) { return T('less than a minute'); }
 	return '~' + Math.max(1, Math.round(remain / 60)) + ' ' + T('min left');
 }
@@ -4920,20 +4930,25 @@ function musicSubtitleProgressPaint(st) {
 	var phase = st.phase || '';
 	var label = st.label || '';
 	var done = parseInt(st.done, 10) || 0;
-	var total = parseInt(st.total, 10) || 0;
+	// The runner's first row has no episode count yet, so the folder's own
+	// total fills in until its first progress line arrives.
+	var total = parseInt(st.total, 10) || parseInt(st.season_total, 10) || 0;
+	var count = total > 0 ? '(' + done + ' of ' + total + ')' : '';
 	var text;
 	if (phase === 'probe') {
-		text = T('Checking') + ' ' + (label || T('this episode')) + ' (' + done + ' of ' + total + ')…';
+		text = T('Checking') + ' ' + (label || T('this episode')) + (count ? ' ' + count : '') + '…';
 	} else if (phase === 'extract') {
-		text = T('Extracting') + ' ' + (label || T('this episode')) + ' (' + done + ' of ' + total + ')…';
+		text = T('Extracting') + ' ' + (label || T('this episode')) + (count ? ' ' + count : '') + '…';
 	} else if (phase === 'whisper') {
-		text = T('Transcribing') + ' ' + (label || T('this episode')) + ' (' + done + ' of ' + total + ')…';
+		text = T('Transcribing') + ' ' + (label || T('this episode')) + (count ? ' ' + count : '') + '…';
 	} else if (phase === 'save') {
 		text = T('Saving the subtitles…');
 	} else if (phase === 'done') {
 		text = T('Finishing up…');
 	} else {
-		text = T('Generating subtitles…');
+		// The first seconds of a run have no phase yet; the count still says
+		// where the season stands instead of leaving only "Estimating".
+		text = T('Generating subtitles…') + (count ? ' ' + count : '');
 	}
 	if (phase !== 'save' && phase !== 'done') {
 		text += ' · ' + musicSubtitleEta(st);
@@ -4953,6 +4968,9 @@ function musicSubtitleTrackStart(url, entry) {
 	musicSubtitle.cues = [];
 	musicSubtitle.ended = 0;
 	musicSubtitleOverlayStop();
+	// A new picture starts with no generation row on screen; a season run for
+	// this folder paints its bar again on the next scan tick.
+	musicSubtitleProgressHide();
 	var mode = musicSubtitleMode();
 	musicSubtitlePaintSelect(mode);
 	musicSubtitleApplyMode(mode, entry);
@@ -5033,17 +5051,20 @@ function musicSubtitlePoll(entry, url, tries) {
 			if (musicSubtitle.file !== file || musicSubtitleMode() !== 'always') { return; }
 			r = r || {};
 			if (r.file_ready) {
+				musicSubtitleProgressHide();
 				musicSubtitleSetSrc(url);
 				musicSubtitleStatus('Subtitles ready', 4000);
 				musicSubtitleStopPoll();
 				return;
 			}
-			if (r.state === 'scanning') {
-				musicSubtitleStatus('Generating subtitles…');
+			if (r.state === 'scanning' || r.phase) {
+				// The same row the season button reads carries this episode's phase,
+				// count and estimate, so Always shows a moving bar too.
+				musicSubtitleProgressPaint(r);
 				musicSubtitlePoll(entry, url, tries + 1);
 				return;
 			}
-			if (tries > 0) { musicSubtitleStatus('Subtitles unavailable', 8000); return; }
+			if (tries > 0) { musicSubtitleProgressHide(); musicSubtitleStatus('Subtitles unavailable', 8000); return; }
 			musicSubtitlePrepare(entry, url, 1);
 		}, function () {
 			if (musicSubtitle.file === file) { musicSubtitlePoll(entry, url, tries + 1); }
@@ -5120,14 +5141,17 @@ function musicSubtitleSeasonPaint(entry) {
 	if (musicSubtitle.armed.key && (musicSubtitle.armed.key !== key || musicSubtitle.armed.el !== button[0])) {
 		musicSubtitleArmedClear();
 	}
+	var state = musicSubtitleSeasonState(entry);
 	if (musicSubtitle.scan[key] || musicSubtitle.pending[key]) {
 		button.prop('disabled', true);
 		var working = musicSubtitleSeasonLabel(button, 'working', 'Generating…');
+		// The sidecars already on disk are the person's progress; the status
+		// line names the episode in flight, this names the season's total.
+		if (state.total > 0) { working += ' (' + state.ready + '/' + state.total + ')'; }
 		if (button.text() !== working) { button.text(working); }
 		return;
 	}
 	button.prop('disabled', false);
-	var state = musicSubtitleSeasonState(entry);
 	var text, hint;
 	if (musicSubtitle.armed.key) {
 		text = musicSubtitleSeasonLabel(button, 'armed', 'Click again to check');
@@ -5171,7 +5195,7 @@ function musicSubtitleSeasonCheck(entry) {
 		if (r.state === 'scanning' || r.phase) {
 			// A run started in another window, or before a reload, is picked up
 			// here: start the poll the button would have started.
-			musicSubtitleScanBegin(entry);
+			musicSubtitleScanBegin(entry, r);
 			if (musicSubtitleScanShown(key)) { musicSubtitleProgressPaint(r); }
 			musicSubtitleSeasonPaint(entry);
 			return;
@@ -5217,7 +5241,11 @@ function musicSubtitleScanTick(entry, key) {
 		};
 		musicSubtitle.season[key] = musicSubtitle.season[folder];
 		if (r.state === 'scanning' || r.phase) {
-			if (musicSubtitleScanShown(key)) { musicSubtitleProgressPaint(r); }
+			if (musicSubtitleScanShown(key)) {
+				musicSubtitleProgressPaint(r);
+				// The button's ready/total follows the sidecars the run has written.
+				musicSubtitleSeasonPaint(entry);
+			}
 			musicSubtitle.scan[key].timer = setTimeout(function () { musicSubtitleScanTick(entry, key); }, 3000);
 			return;
 		}
@@ -5233,13 +5261,15 @@ function musicSubtitleScanTick(entry, key) {
 	});
 }
 
-function musicSubtitleScanBegin(entry) {
+function musicSubtitleScanBegin(entry, st) {
 	if (!entry || !entry.file) { return; }
 	var key = musicSubtitleSeasonKey(entry);
 	if (!key || musicSubtitle.scan[key]) { return; }
 	musicSubtitle.scan[key] = { timer: 0, started: Date.now() };
 	delete musicSubtitle.seasonChecked[key];
-	musicSubtitleProgressPaint({ state: 'scanning', phase: '', done: 0, total: 0, percent: 0, elapsed: 0 });
+	// The response that started the poll usually knows the season total; keep
+	// it on screen instead of flashing an empty "Estimating" row.
+	musicSubtitleProgressPaint(st || { state: 'scanning', phase: '', done: 0, total: 0, percent: 0, elapsed: 0 });
 	musicSubtitle.scan[key].timer = setTimeout(function () { musicSubtitleScanTick(entry, key); }, 3000);
 }
 
@@ -5277,7 +5307,7 @@ function musicSubtitleDetect(entry, force) {
 		if (r.queued || r.scanning) {
 			if (r.state === 'scanning' || r.phase) { musicSubtitleProgressPaint(r); }
 			else { musicSubtitleStatus('Generating subtitles…'); }
-			musicSubtitleScanBegin(entry);
+			musicSubtitleScanBegin(entry, r);
 			musicSubtitleSeasonPaint(entry);
 			return;
 		}

@@ -41,6 +41,8 @@ like($js, qr/if \(!text && musicSubtitle\.cues && musicSubtitle\.cues\.length\)/
 like($markup, qr/id="<%= \$miss %>_subtitle_overlay"/, 'the player markup has the overlay');
 like($markup, qr/class="media_subtitle_overlay"/, 'with its own class');
 like($style, qr/\.media_subtitle_overlay\.shown \{ display: block; \}/, 'and the style shows it');
+like($style, qr/\.media_subtitle_overlay \{[^}]*z-index: 14;/s,
+	'the overlay stays under the player bar (z-index 16), so its More tools panel is never covered');
 like($help, qr/fetches the sidecar and draws its cues over the engine picture/,
 	'the help says the engine picture draws the sidecar');
 
