@@ -189,6 +189,7 @@ like($music, qr/exists \$JawnOS::Manager::Index::SUB\{'music_montage_row'\}/,
 unlike($music, qr/defined &music_montage_row/,
 	'a forward declaration does not define the sub, so defined() never opens the gate');
 like($part38, qr/\$log->error\('music montage: '/, 'a build that does not finish leaves a reason in the manager log');
+unlike($part38, qr/&utime\b/, 'a builtin is called as a builtin, not through Manager::AUTOLOAD');
 like($music, qr/music_montage_row\(\$f\)/, 'a probed video row asks for its tile');
 like($music, qr/\$entry->\{'montage'\} = \$f->\{'montage'\}/,
 	'the manifest entry carries the layout');

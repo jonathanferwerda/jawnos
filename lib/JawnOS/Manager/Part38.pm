@@ -290,7 +290,9 @@ sub music_montage_build($folder, $lock) {
 	} || {};
 
 	for my $name ( @$names ) {
-		&utime(undef, undef, $lock) if $lock && -e $lock;
+		# the builtin, never the &-form: Manager has an AUTOLOAD, and a &-call to
+		# a builtin name resolves through it and dies.
+		utime(undef, undef, $lock) if $lock && -e $lock;
 		my $poster = &music_montage_poster_path($folder, $name);
 		next if -e $poster && (-s $poster) > 100;
 		# A sealed file is decrypted by its own path; this job cannot open it,
@@ -311,7 +313,9 @@ sub music_montage_build($folder, $lock) {
 			until ($slot || $waited >= 60) {
 				select(undef, undef, undef, 1);
 				$waited++;
-				&utime(undef, undef, $lock) if $lock && -e $lock;
+				# the builtin, never the &-form: Manager has an AUTOLOAD, and a &-call to
+		# a builtin name resolves through it and dies.
+		utime(undef, undef, $lock) if $lock && -e $lock;
 				$slot = &thumb_generation_slot();
 			}
 			$bytes = $slot ? eval { &run_thumb_command($command) } : undef;
