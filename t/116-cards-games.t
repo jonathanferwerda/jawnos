@@ -89,6 +89,10 @@ my ($spider_ensure) = $js =~ /(function spiderEnsure\b.*?\n\})/s;
 unlike($spider_ensure // '', qr/jawnosGameSessionStart/,
 	'opening Spider records no play; the first touch starts the session');
 like($js, qr/pointerdown', '#cards_solitaire/, 'a touch on the table starts the session');
+like($js, qr/function cardsDragCancel/, 'a cancelled or lost drag can drop its ghost');
+like($js, qr/pointercancel[\s\S]*?cardsDragCancel/, 'a cancelled pointer clears the ghost');
+like($js, qr/e\.pointerType !== 'touch'[\s\S]*?cardsDragCancel/, 'a return with no button ends a missed drag');
+like($js, qr/pointerdown', '#cards_solitaire[\s\S]*?cardsDragCancel\(\)/, 'a new press clears a ghost a lost pointer left');
 unlike($js, qr/on\('dblclick'/, 'not from a dblclick on the node the redraw replaced');
 my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
 print $fh <<'JS';

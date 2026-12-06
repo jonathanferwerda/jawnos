@@ -1,13 +1,13 @@
 // A browser game records play the way the Gou's emulated games do: one Games
-// appointment per session, paused after half a minute without a touch and
-// resumed on the next touch within five minutes. The page is the source of the
-// touches here, so the clock lives in the page rather than in a /run file.
+// appointment per session, paused after a minute without a touch and resumed on
+// the next touch within five minutes. The page is the source of the touches
+// here, so the clock lives in the page rather than in a /run file.
 //
 // A game calls jawnosGameSessionStart(name, screen) when play begins and on its
 // controls; the screen callback answers whether the game is still on screen.
-// Controls after that are heartbeat; the 30s timer posts a pause, and leaving
-// (the game's window closes, the page hides, or the caller stops it) posts a
-// stop.
+// Controls after that are heartbeat. The idle timer is the only pause: moving
+// focus to another window or app keeps the game in play for the same minute,
+// and only closing the game's window (its teardown) or the page posts a stop.
 var jawnosGameSession = {
 	game: '',
 	screen: null,
@@ -18,7 +18,7 @@ var jawnosGameSession = {
 	timer: null,
 	bound: false
 };
-var JAWNOS_GAME_QUIET = 30000;
+var JAWNOS_GAME_QUIET = 60000;
 var JAWNOS_GAME_TICK = 5000;
 var JAWNOS_GAME_SEND_EVERY = 4000;
 
@@ -48,31 +48,21 @@ function jawnosGameSessionGame() {
 	return jawnosGameSession.game;
 }
 
-// True while a game is being played and its pane is on screen. The websocket
-// beat names the game only then, so a closed window stops the heartbeat and the
-// server can close the play appointment on its own.
+// True while a game is in play. The websocket beat names the game so the server
+// keeps the appointment alive even while its window is behind another one; the
+// idle tick is what pauses it, and a closed window stops it outright.
 function jawnosGameSessionActive() {
 	var s = jawnosGameSession;
 	if (!s.game || !s.started || s.paused) { return false; }
-	if (typeof s.screen === 'function' && !s.screen()) { return false; }
-	if (typeof document !== 'undefined' && document.visibilityState === 'hidden') { return false; }
 	return true;
 }
 
 function jawnosGameSessionTick() {
 	var s = jawnosGameSession;
 	if (!s.started) { return; }
-	if (typeof s.screen === 'function' && !s.screen()) {
-		// The game's pane is no longer on screen: leaving Solitaire for Tarot or
-		// the deck chooser is not the end of the play. Pause and keep the session
-		// for the resume window; closing the window stops it.
-		jawnosGameSessionPause();
-		return;
-	}
-	if (document.visibilityState === 'hidden') {
-		jawnosGameSessionPause();
-		return;
-	}
+	// One minute with no touch is the whole of the quiet rule. A window that is
+	// hidden or behind another app is not a pause: a glance away keeps the play
+	// session, and the same idle clock closes it once the minute has passed.
 	if (!s.paused && Date.now() - s.last >= JAWNOS_GAME_QUIET) {
 		jawnosGameSessionPause();
 	}
@@ -86,19 +76,12 @@ function jawnosGameSessionStart(game, screen) {
 	if (typeof document !== 'undefined' && document.visibilityState === 'hidden') { return; }
 	var s = jawnosGameSession;
 	if (s.started && s.game === game) {
-		// A reopened window or a second init after a quiet spell is not a play:
-		// close the old segment at its last touch (a pause, which the server
-		// leaves out of the play time) and begin a new one now.
-		if (Date.now() - s.last >= JAWNOS_GAME_QUIET) {
-			jawnosGameSessionPause();
-			s.paused = false;
-			s.last = Date.now();
-			s.sent = s.last;
-			jawnosGameSessionPost(game, 'play', s.last);
-		}
-		else {
-			jawnosGameSessionTouch();
-		}
+		// Any control - a card move or a fresh deal - is a touch. A touch after
+		// the quiet window resumes the same appointment through the server's
+		// five-minute marker; it never needs a pause request of its own, so a
+		// pause and play cannot arrive out of order.
+		if (typeof screen === 'function') { s.screen = screen; }
+		jawnosGameSessionTouch();
 		return;
 	}
 	if (s.started) { jawnosGameSessionStop(); }
@@ -155,7 +138,9 @@ function jawnosGameSessionBind() {
 	}
 	if (typeof document !== 'undefined' && document.addEventListener) {
 		document.addEventListener('visibilitychange', function () {
-			if (document.visibilityState === 'hidden') { jawnosGameSessionPause(); }
+			// Coming back asks the idle clock to catch up (a hidden page's timers
+			// may have been throttled); hiding is not a pause by itself.
+			if (document.visibilityState === 'visible') { jawnosGameSessionTick(); }
 		});
 	}
 }

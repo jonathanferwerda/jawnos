@@ -33,18 +33,24 @@ ok($play_action, 'action_44019 exists');
 like($play_action, qr/browser_game_play/, 'and saves the browser play session');
 
 my $tracker = read_file("$root/public/js/manager/game_session.js");
-like($tracker, qr/JAWNOS_GAME_QUIET = 30000/, 'a browser game pauses after half a minute');
+like($tracker, qr/JAWNOS_GAME_QUIET = 60000/, 'a browser game pauses after a minute');
 like($tracker, qr{/manager/game_play}, 'and reports to the play route');
-like($tracker, qr/visibilitychange/, 'a hidden page pauses it');
 like($tracker, qr/pagehide/, 'and leaving stops it');
-like($tracker, qr/Date\.now\(\) - s\.last >= JAWNOS_GAME_QUIET[\s\S]*?jawnosGameSessionPause\(\)/,
-	'a reopened game after a quiet spell pauses the old segment first');
 my ($tick) = $tracker =~ /(function jawnosGameSessionTick\b.*?\n\})/s;
 ok($tick, 'the tick exists');
-like($tick, qr/!s\.screen\(\)\) \{[\s\S]*?jawnosGameSessionPause\(\)/,
-	'a game that leaves the screen pauses rather than stops');
-unlike($tick, qr/!s\.screen\(\)\) \{[\s\S]*?jawnosGameSessionStop\(\)/,
-	'so moving to Tarot or the chooser keeps the session');
+like($tick, qr/Date\.now\(\) - s\.last >= JAWNOS_GAME_QUIET[\s\S]*?jawnosGameSessionPause\(\)/,
+	'the idle minute is the pause');
+unlike($tick, qr/visibilityState|s\.screen\(\)/,
+	'not a hidden page or a pane behind another window');
+like($tracker, qr/visibilitychange[\s\S]*?jawnosGameSessionTick\(\)/,
+	'coming back catches the idle clock up');
+unlike($tracker, qr/visibilityState === 'hidden'\) \{ jawnosGameSessionPause/,
+	'hiding the page is not a pause by itself');
+like($tracker, qr/s\.started && s\.game === game[\s\S]*?jawnosGameSessionTouch\(\)/,
+	'a control resumes the same session instead of pausing it first');
+my ($active) = $tracker =~ /(function jawnosGameSessionActive\b.*?\n\})/s;
+unlike($active // '', qr/visibilityState|s\.screen\(\)/,
+	'the beat keeps naming a game behind another window');
 
 my $hooks = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
 like($hooks, qr{/js/manager/game_session\.js}, 'the tracker ships in the eager bundle');

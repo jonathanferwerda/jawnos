@@ -1001,6 +1001,24 @@ function solitaireHighlight(x, y) {
 	if (ok && solitaireDrag.ghost) { solitaireDrag.ghost.addClass('ok'); }
 }
 
+// A drag whose pointerup never arrives - released outside the window, or the
+// window hidden or closed mid-drag - used to leave its ghost on the table while
+// the model stayed put: a card image stuck where the pointer let go. Every new
+// gesture starts clean, and a cancelled pointer or a lost window drops the
+// ghost too. The model was never moved, so there is nothing else to undo.
+function cardsDragCancel() {
+	if (solitaireDrag) {
+		if (solitaireDrag.ghost) { solitaireDrag.ghost.remove(); }
+		solitaireDrag = null;
+	}
+	if (spiderDrag) {
+		if (spiderDrag.ghost) { spiderDrag.ghost.remove(); }
+		spiderDrag = null;
+	}
+	$(document.body).removeClass('cards_dragging');
+	$('.sol_column, .sol_foundation, .spi_column').removeClass('drop_ok drop_no');
+}
+
 // ---- spider: the rules -----------------------------------------------------
 
 // Eight sets of A-K split over one, two or four suits. One suit is the easy
@@ -2335,12 +2353,30 @@ if (typeof jQuery !== 'undefined') {
 	});
 
 	// The first touch in a game starts its play appointment; later touches keep
-	// it alive and the clock pauses it when the game goes quiet.
+	// it alive and one idle minute pauses it. A new press also drops a ghost a
+	// lost pointer may have left behind before the card drag below begins.
 	$(document).on('pointerdown', '#cards_solitaire, #cards_spider, #cards_mahjong, #cards_blackjack', function() {
+		cardsDragCancel();
 		if (typeof jawnosGameSessionStart !== 'function') { return; }
 		var variant = (this.id || '').replace(/^cards_/, '');
 		var game = cardsGameName(variant);
 		if (game) { jawnosGameSessionStart(game, cardsGameScreen(this.id)); }
+	});
+
+	// A pointer can end without a pointerup on this page (released outside the
+	// window, an app switch, a window hidden mid-drag). Drop the ghost then, so
+	// the card never appears twice: once in the air and once in its stack.
+	$(document).on('pointercancel', function() { cardsDragCancel(); });
+	$(window).on('blur', function() { cardsDragCancel(); });
+	$(document).on('visibilitychange', function() {
+		if (document.visibilityState === 'hidden') { cardsDragCancel(); }
+	});
+	// The mouse returns with no button down: the release landed outside the page
+	// and no pointerup will come, so the drag is over.
+	$(document).on('pointermove', function(e) {
+		if (e.pointerType !== 'touch' && e.buttons === 0 && (solitaireDrag || spiderDrag)) {
+			cardsDragCancel();
+		}
 	});
 
 	$(document).on('click', '#cards .cards_mode', function() {

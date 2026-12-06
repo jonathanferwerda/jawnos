@@ -1,5 +1,5 @@
 # tests-for: lib/JawnOS/Domain/Appointment.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Manager/Part16.pm scripts/jawnos_game_launch.pl perl/help/topics_people.pl
-# covers: a GOU game session starts at the launch, pauses when the controls go quiet, resumes the same row within five minutes, and leaves the pause out of the play time; a browser game does the same, a play on an already-open row after a quiet spell is a pause, and a short browser play is kept with its own-app child
+# covers: a GOU game session starts at the launch, pauses when the controls go quiet, resumes the same row within five minutes, and leaves the pause out of the play time; a browser game does the same after a minute without a touch, a play on an already-open row after that minute is a pause, a short browser play is kept with its own-app child, and a pause that overtakes the play which resumed it cannot close the new session
 
 use strict;
 use warnings;
@@ -294,6 +294,62 @@ sub sessions {
 	is( int( $short_rows[0]->{'duration'} ), -20_000, 'with its measured play' );
 	is( scalar @{ &subs::db_query('select uuid from appointments where source_uuid = ?', $short_uuid)->hashes }, 1,
 		'and the game\'s own app child stays' );
+
+	# the browser's quiet window is a minute: a gap under it is continuous play
+	my $under_start = $NOW + 10_000;
+	$NOW = $under_start;
+	&subs::browser_game_play({ device => $browser_device, game => 'Pipedream', state => 'play', at => $under_start });
+	$NOW = $under_start + 45_000;
+	&subs::browser_game_play({ device => $browser_device, game => 'Pipedream', state => 'play', at => $NOW });
+	$NOW = $under_start + 60_000;
+	&subs::browser_game_play({ device => $browser_device, game => 'Pipedream', state => 'stop', at => $NOW });
+	my ($under) = grep { ($_->{'project'} // '') eq 'Pipedream' } @{ $browser->() };
+	is( int( $under->{'duration'} ), -60_000, 'a gap under the minute counts as play' );
+
+	# a gap over the minute is a pause and stays out of the play time
+	my $over_start = $NOW + 10_000;
+	$NOW = $over_start;
+	&subs::browser_game_play({ device => $browser_device, game => 'Minesweeper', state => 'play', at => $over_start });
+	$NOW = $over_start + 61_000;
+	&subs::browser_game_play({ device => $browser_device, game => 'Minesweeper', state => 'play', at => $NOW });
+	$NOW = $over_start + 90_000;
+	&subs::browser_game_play({ device => $browser_device, game => 'Minesweeper', state => 'stop', at => $NOW });
+	my ($over) = grep { ($_->{'project'} // '') eq 'Minesweeper' } @{ $browser->() };
+	is( int( $over->{'duration'} ), -29_000, 'a gap over the minute is a pause and is left out' );
+
+	# A pause stamped before the row it lands on began is the earlier segment's
+	# late message. It must not close the play that has just resumed.
+	my $late_start = $NOW + 10_000;
+	$NOW = $late_start;
+	&subs::browser_game_play({ device => $browser_device, game => 'Minesweeper', state => 'play', at => $late_start });
+	my $late = &subs::browser_game_play({ device => $browser_device, game => 'Minesweeper', state => 'pause', at => $late_start - 1_000 });
+	is( $late->{'state'}, 'running', 'a pause stamped before the row began is ignored' );
+	my $late_open = &subs::db_query(q{
+		select * from appointments
+		 where app = 'games' and source = 'browser_game' and project = ?
+		   and (type = 'start' or type = 'record') and stop_seen is null
+	}, 'Minesweeper')->hash;
+	is( ($late_open // {})->{'type'}, 'start', 'and the session stays open' );
+	$NOW = $late_start + 5_000;
+	&subs::browser_game_play({ device => $browser_device, game => 'Minesweeper', state => 'stop', at => $NOW });
+
+	# The same guard covers a pause that is a whole quiet window behind the row's
+	# clock: the play that moved the clock has already arrived.
+	my $clock_start = $NOW + 10_000;
+	$NOW = $clock_start;
+	&subs::browser_game_play({ device => $browser_device, game => 'Pipedream', state => 'play', at => $clock_start });
+	$NOW = $clock_start + 90_000;
+	&subs::browser_game_play({ device => $browser_device, game => 'Pipedream', state => 'play', at => $NOW });
+	my $stale = &subs::browser_game_play({ device => $browser_device, game => 'Pipedream', state => 'pause', at => $clock_start });
+	is( $stale->{'state'}, 'running', 'a pause a quiet window behind the clock is ignored' );
+	my $clock_open = &subs::db_query(q{
+		select * from appointments
+		 where app = 'games' and source = 'browser_game' and project = ?
+		   and (type = 'start' or type = 'record') and stop_seen is null
+	}, 'Pipedream')->hash;
+	is( ($clock_open // {})->{'type'}, 'start', 'and that session stays open too' );
+	$NOW = $clock_start + 120_000;
+	&subs::browser_game_play({ device => $browser_device, game => 'Pipedream', state => 'stop', at => $NOW });
 }
 
 my $helper = read_file(root() . '/scripts/jawnos_game_launch.pl');

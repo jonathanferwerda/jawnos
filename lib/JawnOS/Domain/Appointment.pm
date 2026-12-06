@@ -460,9 +460,10 @@ sub internet_site_appointment_tick {
 # the app and leaving it, or a launch that failed, would otherwise leave a
 # record in the day.
 our $GAME_MIN_PLAY_MS = 60 * 1000;
-# Half a minute without a control is the quiet the tick pauses at, and also the
-# longest gap a browser game may report as play in one step.
-our $GAME_QUIET_MS = 30 * 1000;
+# A browser game reports its own touches, so a minute without one is the quiet
+# it pauses at - and also the longest gap it may report as play in one step.
+# (The Gou's launch tick keeps its own half-minute: game_play_appointment_tick.)
+our $GAME_QUIET_MS = 60 * 1000;
 
 # The Gou's game helper writes launch.json (state, at, game, title); its input
 # daemon writes activity, the last moment a control was touched. A game session
@@ -516,8 +517,8 @@ sub game_session_child_close {
 }
 
 # A touch that resumes the Games row reopens the children it closed, so a game
-# paused for half a minute comes back on the same session rather than a second
-# row in its own app.
+# paused inside its resume window comes back on the same session rather than a
+# second row in its own app.
 sub game_session_child_reopen {
 	my ($uuid, $now) = @_;
 	return 0 unless ($uuid // '') ne '';
@@ -702,8 +703,9 @@ sub game_play_appointment_tick {
 # Twirl) has no input daemon to write activity, so the page reports its own
 # touches. The session is the Gou's shape: one Games row on this device, named
 # by its game;
-# quiet for half a minute closes it at the last touch, a touch within five
-# minutes reopens the same row, and a longer gap starts a new one.
+# quiet for a minute closes it at the last touch, a touch within five
+# minutes reopens the same row, and a longer gap starts a new one. A hidden page
+# or a window behind another app is not a close: the same idle clock decides.
 # The game is an option of the Games appointment and is also its own app: the
 # catalog row is what the details view lists, the parent's options JSON marks it
 # selected, and save_app on makes the game's own app (the `solitaire` the person
@@ -913,6 +915,14 @@ sub browser_game_play {
 	if ($state eq 'pause' || $state eq 'stop') {
 		if ($open && $open->{'uuid'}) {
 			my $started = int($open->{'timestamp'} // 0);
+			# A pause stamped before this row began, or a whole quiet window
+			# behind the row's own play clock, belongs to the segment that ended
+			# earlier and overtook the play that resumed it. Closing now would
+			# erase that play; the idle tick is the one that may pause it.
+			my $clock = int($open->{'server_time'} // 0) || $started;
+			my $stale = $state eq 'pause'
+				&& ($at < $started || ($clock > 0 && $at + $GAME_QUIET_MS < $clock));
+			return { ok => 1, state => 'running' } if $stale;
 			my $stop_at = $at > $started ? $at : $started;
 			&game_session_close($open, $stop_at, $now, $state eq 'pause' ? 'peek' : 'take');
 			if ($state eq 'pause') {
