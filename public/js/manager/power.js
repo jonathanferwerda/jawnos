@@ -214,9 +214,14 @@ function powerRender(status) {
 		$('#power_cpu_hardware_max').text(powerGHz(cpu.hardware_max_mhz) == '—' ? '—' : powerGHz(cpu.hardware_max_mhz) + ' GHz');
 		$('#power_cpu_freq').text(powerGHz(cpu.cur_mhz) + ' / ' + powerGHz(cpu.max_mhz) + ' GHz');
 		$('#power_cpu_turbo').text(cpu.turbo === undefined || cpu.turbo === null ? '—' : (cpu.turbo ? jawnosT('On') : jawnosT('Off')));
+		// On an EPP driver the scaling governor stays powersave for every plan;
+		// without this note Performance looks like it changed nothing.
+		var hwp = (cpu.governor == 'powersave' && cpu.epp);
+		$('#power_cpu_hwp_note').toggle(!!hwp).text(hwp ? jawnosT('powersave is the scaling governor here; the energy preference is the speed setting.') : '');
 	}
 	else {
 		$('#power_cpu_grid').hide();
+		$('#power_cpu_hwp_note').hide().text('');
 		$('#power_cpu_note').show();
 	}
 	var applied = status.applied || {};

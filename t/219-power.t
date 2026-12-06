@@ -331,11 +331,21 @@ sub helper {
 
 	my $performance = helper('apply', 'performance', '100');
 	ok($performance->{'ok'}, 'the performance plan is applied');
-	is(read_file("$policy/scaling_governor"), "performance\n", 'the performance plan picks the performance governor');
-	is(read_file("$policy/energy_performance_preference"), "performance\n", 'and the performance preference');
+	is(read_file("$policy/scaling_governor"), "powersave\n", 'on EPP hardware it keeps the powersave governor');
+	is(read_file("$policy/energy_performance_preference"), "performance\n", 'and raises the energy preference instead');
 	is(read_file("$sys/devices/system/cpu/cpufreq/boost"), "1\n", 'and turbo on');
 	is(read_file("$sys/firmware/acpi/platform_profile"), "performance\n", 'and raises the firmware profile with the CPU');
 	is(read_file("$policy/scaling_max_freq"), "4000000\n", 'and the whole clock range');
+
+	# Without EPP the legacy governor is still the way to ask for performance;
+	# the EPP-driven setting above must not leak onto an acpi-cpufreq machine.
+	write_file("$policy/scaling_driver", "acpi-cpufreq\n");
+	write_file("$policy/energy_performance_available_preferences", "\n");
+	my $legacy = helper('apply', 'performance', '100');
+	ok($legacy->{'ok'}, 'a machine without EPP applies the performance plan');
+	is(read_file("$policy/scaling_governor"), "performance\n", 'and keeps the legacy performance governor');
+	write_file("$policy/scaling_driver", "amd-pstate-epp\n");
+	write_file("$policy/energy_performance_available_preferences", "power balance_power balance_performance performance\n");
 
 	write_file("$policy/scaling_governor", "schedutil\n");
 	write_file("$sys/firmware/acpi/platform_profile", "performance\n");

@@ -206,6 +206,7 @@
 			<b><%= &subs::ui('Hardware maximum') %></b><span id="power_cpu_hardware_max">—</span>
 			<b><%= &subs::ui('Turbo') %></b><span id="power_cpu_turbo">—</span>
 		</div>
+		<div id="power_cpu_hwp_note" class="power_muted"></div>
 	</div>
 	<div id="power_status"></div>
 </div>

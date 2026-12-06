@@ -60,8 +60,11 @@ Headscale lists `table`, `cloud`, `laptop`, `tablet`, `phone` and (since 2026-11
   Zed + `perlnavigator` + `gitstatusd` ≈ 0.9 core / 2.7 GB; Chromium + WebKit ≈ 0.8 core / 3.0 GB;
   the JawnOS server (34 `President.pl` processes) ≈ 0.2 core / 4.1 GB.
 - Thermals: 65–68 °C package, fan 4700 RPM, trip point 100 °C. **No throttling observed.**
-  `governor = performance`, turbo on, `energy_performance_preference = performance`, PL1 39 W,
-  average clock 2.87 GHz at that load. The heat is a power-policy consequence, not a load one.
+  On HWP the Performance plan now keeps `governor = powersave` and sets
+  `energy_performance_preference = performance`, with turbo on and PL1 39 W. The legacy
+  `performance` governor was re-measured on 2026-12-06: it cut VAAPI decode from ~430 to
+  ~85 fps, while `powersave` + EPP `performance` stayed at ~400 fps. The heat is a
+  power-policy consequence, not a load one.
 - The suite: 149 test files, ~12–20 s at 8 jobs. `t/README.md` is explicit that **nothing in `t/`
   writes to the live database, the repo, or a fixed port** — every test gets a temp sandbox.
 
@@ -193,7 +196,7 @@ version `0.1.13`.
 | D4 | The **exit node moves to the KS-5** (500 Mbit unmetered, not the control-plane host) | decided |
 | D5 | **Headscale moves to the KS-5.** Chosen by the person 2026-11-02, replacing the earlier | decided |
 | | "control plane stays on the VPS" plan. See the coupling cost below and the P5 mitigations. | |
-| D6 | The laptop keeps `performance`; the fan noise is accepted in exchange for maximum clocks | decided by the person, 2026-11-02 |
+| D6 | The laptop keeps `performance`; the fan noise is accepted. On HWP the plan uses `powersave` + EPP `performance`, not the legacy governor | decided by the person, 2026-11-02; EPP corrected 2026-12-06 |
 | D7 | Any dev container gets a **fresh database** and stays **off the mesh** | decided — a rule |
 | D8 | The house's always-on JawnOS server runs in its **own container**, separate from `dev` | decided |
 | D9 | **The control plane gets its own name under the house wildcard** — | superseded — §4 |
@@ -391,10 +394,13 @@ fetch happens**, and returns roughly 0.5 GB plus some attack surface.
 
 Nothing is deleted until its replacement answers. That ordering *is* the rollback plan.
 
-### P0 — Power policy: no action
+### P0 — Power policy: EPP, not the legacy governor
 
-- [x] Decided: keep `governor = performance`, turbo on, PL1 39 W. The fan is accepted (D6).
-- [ ] Do not re-litigate this. The sluggishness was contention, and P3 is what fixes it.
+- [x] Decided: keep `performance`, turbo on, PL1 39 W. The fan is accepted (D6).
+- [x] Corrected 2026-12-06: on HWP the Performance plan keeps `powersave` and raises EPP to
+      `performance`; the legacy `performance` governor was the sluggishness (VAAPI decode
+      430 → 85 fps, back to 400 with EPP).
+- [ ] Do not re-litigate the fan/PL1. Other sluggishness that remains is contention, and P3 is what fixes it.
 
 ### P1 — Install the host — DONE 2026-11-02
 

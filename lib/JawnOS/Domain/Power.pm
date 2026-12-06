@@ -42,6 +42,10 @@ our %power_sleep_type_words = (
 	suspend_then_hibernate => 'suspend-then-hibernate',
 );
 
+# The plans the app offers and the governor each prefers. The helper makes the
+# final choice from the kernel's own list; on an EPP driver it keeps `powersave`
+# for Performance and raises the energy preference, because the legacy
+# performance governor pins every core and starves the graphics.
 our %power_plan_defaults = (
 	auto => { id => 'auto', governors => [], epp => '', turbo => undef },
 	saver => { id => 'saver', governors => [qw(powersave conservative ondemand schedutil)], epp => 'power', turbo => 0 },

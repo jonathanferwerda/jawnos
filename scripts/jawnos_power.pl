@@ -47,6 +47,8 @@ my $JSON = JSON::PP->new->utf8(1)->canonical(1);
 # What each plan asks the machine to do. The governor list is a preference
 # order: the first one this kernel offers wins, so the same plan works on an
 # Intel laptop (intel_pstate), an AMD one (amd-pstate) and an ARM handheld.
+# The performance entry names the legacy governor; plan_writes swaps it for
+# `powersave` plus EPP `performance` on a driver that exposes EPP.
 # `auto` deliberately writes nothing - the kernel, or auto-cpufreq when it is
 # installed, stays in charge.
 my %PLAN = (
@@ -74,10 +76,10 @@ my %PLAN = (
 
 # The firmware's own power profile, where the machine exposes one. On a laptop
 # this is the embedded controller's fan curve and power-sharing rule, not the
-# kernel's clock policy. A Performance plan that raises the CPU but leaves the
-# firmware in Balanced asks for full clocks under a quiet fan and a shared power
-# budget, so the chip heats and can throttle - slower, not faster, despite the
-# governor. `auto` leaves the firmware alone, exactly as it leaves the CPU.
+# kernel's clock policy. Keeping it on Balanced while the CPU asks for
+# Performance leaves the heat with no extra fan headroom and the graphics on
+# the Balanced power share. `auto` leaves the firmware alone, exactly as it
+# leaves the CPU.
 my %FIRMWARE_PROFILE = (
 	saver => [qw(low-power quiet)],
 	balanced => [qw(balanced)],
@@ -276,6 +278,20 @@ sub plan_writes {
 	my $plan = $PLAN{$plan_name};
 	my @writes;
 	my $governor = pick_governor($plan->{'governors'}, $snapshot->{'governors'});
+	# On an EPP driver (intel_pstate active, amd-pstate-epp) the legacy
+	# `performance` governor pins every core and spends the package power the
+	# graphics needs: VAAPI decode and compositor work drop to a quarter of their
+	# Balanced rate. EPP exists to replace it, so a Performance plan keeps the
+	# powersave scaling governor and raises the energy preference instead. The
+	# legacy governor is still used where the kernel exposes no EPP (acpi-cpufreq,
+	# passive pstate). The EPP write must stay after the governor write: changing
+	# the governor resets the preference to the driver's default.
+	if ($plan_name eq 'performance'
+		&& $snapshot->{'driver'} =~ /^(?:intel_pstate|amd-pstate)/i
+		&& epp_supported($plan->{'epp'}, $snapshot->{'epp_available'})
+		&& grep { $_ eq 'powersave' } @{ $snapshot->{'governors'} }) {
+		$governor = 'powersave';
+	}
 	if (length $governor) {
 		for my $dir (@policy) {
 			push @writes, { path => "$dir/scaling_governor", value => $governor, kind => 'governor' };
