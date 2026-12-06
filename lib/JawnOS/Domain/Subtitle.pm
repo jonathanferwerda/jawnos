@@ -163,6 +163,47 @@ sub music_subtitle_extract($file, $out = undef) {
 	return 1;
 }
 
+# A WebVTT sidecar needs a whisper-cli that understands -ovtt and -of. The
+# pywhispercpp wrapper is a shell script around whisper_tool.py; an older
+# installed wrapper silently ignored those flags, so the transcription exited 0
+# with no file and read as "whisper.cpp did not write a subtitle file". Prefer
+# the hand-built binary (always VTT-capable), then any wrapper whose text - or
+# whose sibling whisper_tool.py - names the flags.
+sub music_subtitle_cli_writes_vtt($bin) {
+	return 0 unless defined $bin && length $bin && -x $bin;
+	return 1 if -B $bin;
+	my $text = '';
+	if (open(my $fh, '<', $bin)) { local $/; $text = <$fh> // ''; close($fh); }
+	return 1 if $text =~ /(?:-ovtt|--output-vtt|output_vtt|write_vtt)/;
+	my ($dir) = $bin =~ m{\A(.*)/[^/]*\z};
+	$dir = '.' unless defined $dir && length $dir;
+	my $tool = $dir . '/whisper_tool.py';
+	if (-f $tool && open(my $th, '<', $tool)) {
+		local $/;
+		my $body = <$th> // '';
+		close($th);
+		return 1 if $body =~ /(?:-ovtt|--output-vtt|output_vtt|write_vtt)/;
+	}
+	return 0;
+}
+
+sub music_subtitle_cli_bin() {
+	my @candidates;
+	push @candidates, &whisper_cli_bin();
+	push @candidates, &home('~/whisper.cpp/build/bin/whisper-cli');
+	foreach my $dir (split /:/, ($ENV{'PATH'} // '')) {
+		next unless length $dir;
+		push @candidates, $dir . '/whisper-cli';
+	}
+	push @candidates, &whisper_root() . '/venv/bin/whisper-cli';
+	my %seen;
+	for my $bin (@candidates) {
+		next unless defined $bin && length $bin && -x $bin && !$seen{$bin}++;
+		return $bin if &music_subtitle_cli_writes_vtt($bin);
+	}
+	return '';
+}
+
 # Transcribe one video with whisper.cpp into a WebVTT sidecar. ffmpeg decodes
 # the sound to 16 kHz mono and whisper-cli reads it from stdin, the same
 # pipeline the one-shot transcriber uses. `-pp` prints a percentage on stderr;
@@ -171,8 +212,8 @@ sub music_subtitle_extract($file, $out = undef) {
 # either may be missing, in which case the caller reports whisper unavailable.
 sub music_subtitle_whisper($file, $out, $progress = undef) {
 	return (0, 'no file') unless defined $file && length $file && -f $file;
-	my $bin = &whisper_cli_bin();
-	return (0, 'whisper.cpp is not installed') unless length $bin && -x $bin;
+	my $bin = &music_subtitle_cli_bin();
+	return (0, 'no whisper.cpp here can write WebVTT; run scripts/jawnos_deps.pl --extras-only --install or build whisper.cpp') unless length $bin;
 	my $model = &whisper_model_file('base');
 	$model = &whisper_model_file('tiny') unless length $model && -e $model;
 	return (0, 'whisper.cpp has no model installed') unless length $model && -e $model;
@@ -356,6 +397,16 @@ sub music_subtitle_run($folder, $file, $pid) {
 		my $error = (ref $result eq 'HASH' && $result->{'error'}) ? $result->{'error'} : 'the subtitle generator failed';
 		return { ok => 0, error => $error };
 	}
+
+	my $failed = (ref $result->{'failed'} eq 'ARRAY') ? $result->{'failed'} : [];
+	if (scalar @{$failed}) {
+		my @why;
+		for my $row (@{$failed}[0 .. ($#{$failed} > 2 ? 2 : $#{$failed})]) {
+			next unless ref $row eq 'HASH';
+			push @why, ($row->{'file'} || '') . ': ' . ($row->{'error'} || 'failed');
+		}
+		&log_writer('subtitle generate: ' . join('; ', @why)) if scalar @why;
+	}
 	&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key }) if length $key;
 	return {
 		ok        => 1,
@@ -363,7 +414,7 @@ sub music_subtitle_run($folder, $file, $pid) {
 		present   => ($result->{'present'} // 0) + 0,
 		extracted => ($result->{'extracted'} // 0) + 0,
 		generated => ($result->{'generated'} // 0) + 0,
-		failed    => (ref $result->{'failed'} eq 'ARRAY' ? $result->{'failed'} : []),
+		failed    => $failed,
 		whisper   => ($result->{'whisper'} ? 1 : 0),
 	};
 }

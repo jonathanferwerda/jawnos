@@ -5027,7 +5027,19 @@ function musicSubtitleSeasonCheck(entry) {
 			whisper: r.whisper ? 1 : 0
 		};
 		musicSubtitle.season[key] = musicSubtitle.season[folder];
+		if (r.state === 'scanning' || r.phase) {
+			// A run started in another window, or before a reload, is picked up
+			// here: start the poll the button would have started.
+			musicSubtitleScanBegin(entry);
+			if (musicSubtitleScanShown(key)) { musicSubtitleProgressPaint(r); }
+			musicSubtitleSeasonPaint(entry);
+			return;
+		}
 		musicSubtitleSeasonPaint(entry);
+		var st = musicSubtitleSeasonState(entry);
+		if (st.done) {
+			musicSubtitleStatus('All ' + st.total + ' episodes have subtitles', 0);
+		}
 	});
 }
 
@@ -5098,7 +5110,7 @@ function musicSubtitleDetect(entry, force) {
 	musicSubtitleArmedClear();
 	musicSubtitlePending[key] = 1;
 	musicSubtitleSeasonPaint(entry);
-	musicSubtitleStatus('Generating subtitles…');
+	musicSubtitleStatus(force ? 'Checking the season…' : 'Generating subtitles…');
 	musicSubtitlePost('generate', entry, { force: force ? 1 : 0 }, function (r) {
 		delete musicSubtitlePending[key];
 		r = r || {};
@@ -6928,6 +6940,29 @@ $(document).on('change', '.music_subtitle_mode', function () {
 	$('#music').attr('subtitle_mode', mode);
 	musicSettingSave({ app: 'music', setting: 'subtitles', value: mode });
 	musicSubtitleApplyMode(mode, musicCurrentEntry() || {});
+});
+
+// The season button. A season with missing episodes starts at once. A season
+// that already has every sidecar says so on the first click and only arms a
+// recheck, so a look at the panel cannot start a run by accident.
+$(document).on('click', '.music_learn_subtitles', function (e) {
+	e.preventDefault();
+	if ($(this).prop('disabled')) { return; }
+	var entry = musicCurrentEntry() || {};
+	var state = musicSubtitleSeasonState(entry);
+	var key = musicSubtitleSeasonKey(entry);
+	if (!state.done) {
+		musicSubtitleArmedClear();
+		musicSubtitleDetect(entry, false);
+		return;
+	}
+	if (musicSubtitle.armed.key && musicSubtitle.armed.key === key) {
+		musicSubtitleArmedClear();
+		musicSubtitleDetect(entry, true);
+		return;
+	}
+	musicSubtitleStatus('This season already has subtitles', 4000);
+	musicSubtitleArm(entry);
 });
 
 

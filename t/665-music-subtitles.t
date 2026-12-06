@@ -211,4 +211,44 @@ my $empty = tempdir(CLEANUP => 1);
 $gen = subs::music_subtitle_generate_status($empty, "$pdir/Ready.mp4", 0);
 like($gen->{'reason'} // '', qr/no episodes/, 'an empty folder says so');
 
+# --- the button is wired, and a running job is picked up ---------------------
+like($js, qr/\$\(document\)\.on\('click', '\.music_learn_subtitles'/,
+	'the season button has a click handler');
+like($js, qr/musicSubtitleScanBegin\(entry\);/, 'a status scan starts the progress poll');
+like($js, qr/musicSubtitleStatus\('This season already has subtitles'/,
+	'a complete season says so instead of doing nothing');
+like($js, qr/force \? 'Checking the season…' : 'Generating subtitles…'/,
+	'a forced press says Checking the season');
+
+# --- the CLI must be able to write WebVTT -----------------------------------
+my $subtitle_src = read_file("$root/lib/JawnOS/Domain/Subtitle.pm");
+like($subtitle_src, qr/sub music_subtitle_cli_writes_vtt\(/, 'the VTT capability is checked');
+like($subtitle_src, qr/sub music_subtitle_cli_bin\(/, 'and a capable CLI is chosen');
+like($subtitle_src, qr/my \$bin = &music_subtitle_cli_bin\(\)/, 'the transcriber uses it');
+like($subtitle_src, qr/subtitle generate:/, 'failed episodes are logged');
+
+my $cbin = "$pdir/fake-whisper-cli";
+open(my $cf, '>', $cbin) or die $!;
+print {$cf} "#!/bin/sh\nexec python whisper_tool.py cli \"\$@\"\n";
+close $cf;
+chmod 0755, $cbin;
+open(my $tf, '>', "$pdir/whisper_tool.py") or die $!;
+print {$tf} "def main():\n    pass\n";
+close $tf;
+ok(!subs::music_subtitle_cli_writes_vtt($cbin),
+	'a wrapper whose whisper_tool.py has no VTT flags is refused');
+open(my $tf2, '>', "$pdir/whisper_tool.py") or die $!;
+print {$tf2} "def write_vtt(path, segments):\n    pass\n";
+close $tf2;
+ok(subs::music_subtitle_cli_writes_vtt($cbin),
+	'a wrapper whose whisper_tool.py writes VTT is accepted');
+my $native = "$pdir/fake-native";
+open(my $nf, '>', $native) or die $!;
+binmode $nf;
+print {$nf} pack('C*', 0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0);
+close $nf;
+chmod 0755, $native;
+ok(subs::music_subtitle_cli_writes_vtt($native), 'a native binary is VTT-capable');
+
+
 done_testing();
