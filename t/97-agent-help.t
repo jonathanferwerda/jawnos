@@ -41,8 +41,10 @@ require "$root/scripts/agent_help.pl";
 	# held-notice tests are two more names under Configure. The tier-3 capability
 	# section adds its derived rows - and, for an app with no declared actions,
 	# the five cross-cutting policy rows - so the ceiling carries that too. The
-	# jawncode scheduler cadence test is one more name under Configure.
-	cmp_ok(length $text, '<', 11_200, 'the default brief stays small');
+	# jawncode scheduler cadence test is one more name under Configure. The canvas
+	# map resize test is another name under Configure now that it claims the two
+	# home plate map files.
+	cmp_ok(length $text, '<', 11_250, 'the default brief stays small');
 	like($text, qr/^routes \(141\)$/m, 'it counts every route');
 	like($text, qr/brace form: .*means/, 'and explains the shorthand');
 	like($text, qr{^  get\s+/manager/configure$}m, 'a parent route is printed whole');

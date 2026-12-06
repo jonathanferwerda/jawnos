@@ -10,7 +10,6 @@
 // out because this app does not load MapLibre or the PMTiles reader.
 
 var weatherRadarMap = null;
-var weatherRadarStarted = false;
 var weatherRadarContinent = null;
 var weatherRadarCentered = false;
 var weatherRadarLayers = { precipitation: true };
@@ -24,7 +23,6 @@ var weatherRadarWindKey = '';
 var weatherRadarWindTimer = null;
 var weatherRadarTileCache = {};
 var weatherRadarTileCount = 0;
-var weatherRadarObserver = null;
 var weatherRadarTimeline = [];
 var weatherRadarFrameIndex = -1;
 var weatherRadarPlayTimer = null;
@@ -73,16 +71,9 @@ function weatherRadarStart() {
 		weatherRadarMap.onDraw(weatherRadarDrawOverlays);
 		weatherRadarMap.onChange(weatherRadarMoved);
 		weatherRadarCentered = false;
-		if (!weatherRadarStarted) {
-			weatherRadarStarted = true;
-			$(window).on('resize.weatherRadar', function() { if (weatherRadarMap) { weatherRadarMap.draw(); } });
-			// An app window is a DOM box, not a browser window: it can be resized
-			// without a resize event, which would leave the canvas at its old size.
-			if (window.ResizeObserver && canvas.parentNode) {
-				weatherRadarObserver = new ResizeObserver(function() { weatherRadarSafeDraw(); });
-				weatherRadarObserver.observe(canvas.parentNode);
-			}
-		}
+		// The map engine registers this canvas's draw with the shared canvas
+		// watcher when it is created, so a panel or window resize redraws the
+		// radar without a second observer here.
 		weatherRadarBasemapLoad($w);
 		setTimeout(function() { if (weatherRadarMap) { weatherRadarMap.draw(); } }, 250);
 	}

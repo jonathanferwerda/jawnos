@@ -265,6 +265,12 @@
 .wind[app="weather"] #weather_map_view.open { display: flex; }
 .wind[app="weather"] #weather_map_canvas {
 	width: 100%;
+	/* The picker's height is derived from #weather_map_view, so the canvas must
+	   not take its CSS size from its backing store. A zero flex-basis leaves the
+	   flex line to size it (bounded below by min-height), and assigning
+	   canvas.height then cannot change the container the resize watcher
+	   observes - which would otherwise re-enter the watcher in a loop. */
+	height: 0;
 	flex: 1 1 auto;
 	min-height: 320px;
 	border: 1px solid var(--line);

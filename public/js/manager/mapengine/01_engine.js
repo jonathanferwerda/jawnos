@@ -992,6 +992,16 @@ window.jawnosMap = (function () {
 			if (!tapped) { release(vx, vy, moved); }
 		});
 
+		// Every canvas this engine paints registers its own draw with the shared
+		// watcher, so a panel or window resize redraws it at the new CSS size. The
+		// watcher observes the canvas's parent - never the canvas, whose
+		// backing-store change must not feed back - skips a hidden panel and an
+		// unchanged size, and keeps the latest draw. A page with its own resize
+		// path calls this same watcher instead of installing a second observer.
+		if (typeof jawnosCanvasResizeWatch === 'function') {
+			jawnosCanvasResizeWatch(canvas, draw);
+		}
+
 		var api = {
 			providers: providers,
 			canvas: canvas,
