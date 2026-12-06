@@ -5438,7 +5438,7 @@ function musicChaptersRefresh() {
 // The queue entry may carry an intro window: a chapter that names it, what the
 // person taught for this file, or the season's shared audio the detector
 // learned. The button appears three seconds before the window starts and is
-// gone three seconds before it ends, so it never covers the episode's own
+// gone when the intro ends, so it never covers the episode's own
 // opening. The window is the queue entry's, like the chapters, so a restored
 // track still draws it.
 function musicIntroFor(entry) {
@@ -5504,7 +5504,20 @@ function musicIntroAutoSkip(intro, now) {
 	}
 }
 
+var musicIntroClockBound = null;
+// A seek on the engine's picture element is a seek too; #video's own
+// `seeked` does not fire when the engine overlay owns the clock.
+function musicIntroBindClock() {
+	var clock = (typeof musicVideoClockEl == 'function') ? musicVideoClockEl() : null;
+	if (!clock || clock === musicIntroClockBound) { return; }
+	$(clock).off('seeked.jawnos_intro').on('seeked.jawnos_intro', function () {
+		musicIntroRefresh(this.currentTime);
+	});
+	musicIntroClockBound = clock;
+}
+
 function musicIntroRefresh(now) {
+	musicIntroBindClock();
 	var intro = musicIntroFor();
 	if (typeof now != 'number' || !isFinite(now)) { now = musicIntroNow(); }
 	var mode = musicIntroMode();
@@ -5515,7 +5528,7 @@ function musicIntroRefresh(now) {
 	// Prompt Skip keeps the button from three seconds before the window to
 	// three seconds before its end; None and AutoSkip never draw it.
 	var wanted = !!(mode === 'prompt' && big && intro && (intro.end - intro.start) > 6 &&
-		now >= intro.start - 3 && now < intro.end - 3);
+		now >= intro.start - 3 && now < intro.end);
 	if (wanted) { button.attr('data-end', intro.end); }
 	button.toggleClass('shown', wanted).attr('aria-hidden', wanted ? 'false' : 'true');
 	if (typeof musicChapterStrip == 'function') {
@@ -5580,7 +5593,8 @@ var musicIntroStatusTimer = 0;
 var musicIntroScan = {};              // key -> { timer, started } for the 2s status poll
 var musicIntroScanMax = 20 * 60 * 1000;   // a scan that never clears stops here
 var musicIntroLearned = {};           // folder -> 1 once the season's cache is known
-var musicIntroSeasonChecked = {};     // entry key -> 1 after one status read
+var musicIntroSeasonChecked = {};     // entry key -> last status read (ms)
+var musicIntroRefetched = {};         // entry key -> 1 after a stale-entry pull
 var musicIntroPending = {};           // entry key -> 1 while a detect request is in flight
 var musicIntroArmed = { key: '', el: null, timer: 0 };   // the two-click relearn
 
@@ -5666,8 +5680,12 @@ function musicIntroSeasonCheck(entry) {
 	if (musicIntroScan[key] || musicIntroPending[key]) { return; }
 	var folder = musicIntroFolder(entry);
 	if (folder && musicIntroFor(entry)) { musicIntroLearned[folder] = 1; }
-	if (musicIntroSeasonChecked[key]) { return; }
-	musicIntroSeasonChecked[key] = 1;
+	// A season learned elsewhere (another machine, or the cache seeded while
+	// this window was open) must be picked up without a reload. The status
+	// ask is cheap, so it is repeated after half a minute.
+	var checked = musicIntroSeasonChecked[key] || 0;
+	if (checked && (Date.now() - checked) < 30000) { return; }
+	musicIntroSeasonChecked[key] = Date.now();
 	$.post('/music/intro', {
 		action: 'status',
 		file: entry.file,
@@ -5682,6 +5700,13 @@ function musicIntroSeasonCheck(entry) {
 		var learned = r.season_learned ? 1 : 0;
 		if (r.folder) { musicIntroLearned[r.folder] = learned; }
 		if (folder) { musicIntroLearned[folder] = learned; }
+		// The queue entry may have been probed before the window existed; a
+		// learned season with no window in this row is re-read once so the
+		// pill can use it now. The scan/Forget paths clear this flag.
+		if (learned && !musicIntroFor(entry) && !musicIntroRefetched[key]) {
+			musicIntroRefetched[key] = 1;
+			musicTrackEnrich(key, function () { musicRepaintCurrent(); }, true);
+		}
 		if (musicIntroScanShown(key)) { musicIntroSeasonPaint(entry); }
 	}, 'json');
 }
@@ -5855,6 +5880,7 @@ function musicIntroFound() {
 	var folder = musicIntroFolder(entry);
 	if (folder) { musicIntroLearned[folder] = 1; }
 	delete musicIntroSeasonChecked[musicIntroEntryKey(entry)];
+	delete musicIntroRefetched[musicIntroEntryKey(entry)];
 	musicIntroLearnEnable();
 	musicIntroProgressHide();
 	musicIntroStatus('Intro found', 4000);
@@ -5867,6 +5893,7 @@ function musicIntroNoIntro() {
 	// the season flag is re-read rather than cleared here.
 	var entry = musicCurrentEntry() || {};
 	delete musicIntroSeasonChecked[musicIntroEntryKey(entry)];
+	delete musicIntroRefetched[musicIntroEntryKey(entry)];
 	musicIntroLearnEnable();
 	musicIntroProgressHide();
 	musicIntroStatus('No intro found');
@@ -5883,6 +5910,7 @@ function musicIntroDetect(entry, manual, force) {
 	if (!manual) { musicIntroAsked[key] = 1; }
 	musicIntroArmedClear();
 	delete musicIntroSeasonChecked[musicIntroEntryKey(entry)];
+	delete musicIntroRefetched[musicIntroEntryKey(entry)];
 	musicIntroPending[key] = 1;
 	var button = musicIntroLearnButton();
 	if (button.length) {
@@ -5981,6 +6009,12 @@ $(document).on('click', '.music_learn_intro', function(e) {
 	musicIntroArm(entry);
 });
 
+$(document).on('click', '.media_tools_toggle', function () {
+	// The Learn button lives in this panel; opening it is the natural moment
+	// to re-read the season, so a seed or a scan elsewhere is reflected.
+	setTimeout(function () { musicIntroSeasonCheck(); musicIntroSeasonPaint(); }, 0);
+});
+
 $(document).on('change', '.music_intro_mode', function() {
 	var mode = this.value;
 	if (mode !== 'none' && mode !== 'auto' && mode !== 'prompt') { mode = 'prompt'; }
@@ -6026,6 +6060,7 @@ $(document).on('click', '.music_forget_intro', function(e) {
 		// The folder cache may have lost its last window, so read the season
 		// flag again rather than trusting the label it was showing.
 		delete musicIntroSeasonChecked[musicIntroEntryKey(entry)];
+	delete musicIntroRefetched[musicIntroEntryKey(entry)];
 		musicIntroRefresh();
 	}, 'json');
 });

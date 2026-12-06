@@ -61,8 +61,8 @@ isnt($a, $c, 'another season gives another key');
 # --- the button, its window, and its seek ------------------------------------
 my $js = read_file("$root/public/js/music.js");
 like($js, qr/function musicIntroFor\(entry\)/, 'music.js reads the window from the queue entry');
-like($js, qr/now >= intro\.start - 3 && now < intro\.end - 3/,
-	'it shows three seconds before the start and hides three before the end');
+like($js, qr/now >= intro\.start - 3 && now < intro\.end/,
+	'it shows three seconds before the start and stays until the end');
 like($js, qr/function musicIntroSeek\(\)/, 'the button has a seek');
 like($js, qr/musicTransportLocal\('seek_percent'/,
 	'a local seek uses the player transport');

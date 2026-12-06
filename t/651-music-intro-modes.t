@@ -57,8 +57,8 @@ like($js, qr/musicIntroAuto\.armed = false/, 'and it disarms after one seek, so 
 
 like($js, qr/mode === 'prompt' && big && intro && \(intro\.end - intro\.start\) > 6/,
 	'the Skip Intro button is drawn for Prompt Skip only');
-like($js, qr/now >= intro\.start - 3 && now < intro\.end - 3/,
-	'Prompt Skip keeps the three-second lead and tail');
+like($js, qr/now >= intro\.start - 3 && now < intro\.end/,
+	'Prompt Skip keeps the three-second lead through the end');
 like($js, qr/function musicIntroNextChapter\(\)/, 'Up has an intro override');
 like($js, qr/musicIntroSeekTo\(intro\.end\)/, 'the override lands at the intro end');
 like($js, qr/function musicIntroSeekTo\(end\)/, 'the button, AutoSkip and Up share one seek');
