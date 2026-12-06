@@ -30,6 +30,9 @@ my @window_calls;
 # and unformat_name are the only two it reads on that path.
 local *Manager::guide_resolve_action = sub { return $_[0] };
 local *subs::unformat_name = sub { return defined $_[0] ? "$_[0]" : '' };
+local *Manager::media_unlock_device = sub { return 'test-device' };
+local *Manager::help_search = sub { return { ok => 1, files => [] } };
+local *Manager::help_search_summary = sub { return 'found it' };
 local *Websocket::console_command = sub {
 	my ($command, @args) = @_;
 	push @window_calls, [ $command, @args ];
@@ -135,29 +138,14 @@ my %minimal = (
 	open_app   => { action => 'open_app', app => 'music' },
 	close_app  => { action => 'close_app', app => 'music' },
 	play_music => { action => 'play_music', query => 'music' },
+	say        => { action => 'say', text => 'ok' },
+	find       => { action => 'find', query => 'test' },
 	money      => { action => 'money', mode => 'available' },
 );
 foreach my $verb (sort keys %minimal) {
 	my $r = Manager::guide_verb_execute($c, $minimal{$verb}, { voice => 1, voice_controls => $controls });
 	my $speech = ref $r eq 'HASH' ? ($r->{'speech'} // $r->{'error'} // '') : (defined $r ? "$r" : '');
 	unlike($speech, qr/^no such command: \Q$verb\E\z/, "$verb is reachable as a program step");
-}
-# say and find are server primitives the prompt offers as program steps - its
-# own program example pairs a say step. guide_verb_execute has a branch for
-# neither: only a definition's body reaches _guide_primitive_execute, so a
-# top-level say or find still falls through to "no such command". This is the
-# same class of defect as open_app, but it is outside this change's scope, so a
-# TODO names it rather than asserting the broken behaviour.
-foreach my $verb (qw(say find)) {
-	my $action = $verb eq 'say'
-		? { action => 'say', text => 'ok' }
-		: { action => 'find', query => 'test' };
-	my $r = Manager::guide_verb_execute($c, $action, { voice => 1, voice_controls => $controls });
-	my $speech = ref $r eq 'HASH' ? ($r->{'speech'} // $r->{'error'} // '') : (defined $r ? "$r" : '');
-	TODO: {
-		local $TODO = "$verb has no top-level branch in guide_verb_execute (lib/JawnOS/Manager/Part29.pm)";
-		unlike($speech, qr/^no such command: \Q$verb\E\z/, "$verb is reachable as a program step");
-	}
 }
 
 # The prompt offers the verb and explains the steps.

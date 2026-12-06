@@ -694,6 +694,21 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 	# closed registry and its own gate (see app_action_execute below).
 	return (app_action_execute($c, $action, $opts)->{'speech'} || 'That action did not run.')
 		if $name eq 'app';
+	# A plain answer is a pure read: the program executor collects returned
+	# speech, so a say step contributes its text and nothing else.
+	if ($name eq 'say') {
+		my $text = $action->{'text'} // '';
+		$text = '' if ref $text;
+		return $text;
+	}
+	# A find is a read over the same search a definition's find term uses. Route
+	# it to the one primitive executor so there is no second search path.
+	if ($name eq 'find') {
+		my %p;
+		$p{'query'} = $action->{'query'}
+			if defined $action->{'query'} && !ref $action->{'query'};
+		return &_guide_primitive_execute($c, 'find', \%p, $action, $opts);
+	}
 	# Opening a window is the browser's own press, sent through the server
 	# executor the voice already uses. Without this branch a program step such as
 	# {"action":"open_app","app":"music"} fell through to "no such command".
@@ -1624,6 +1639,52 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 	};
 	my @steps;
 	my $err = '';
+	# Resolve one compiled slot against its declared type and bounds. Returns
+	# ($value, $present, $error). `values` is an exact allowed set, `min`/`max`
+	# bound a number inclusively, and `default` fills an absent non-required
+	# argument. Only `number` is checked numerically; `string` and the named
+	# types (app, person, place, period, instant, duration, money, measure) stay
+	# free non-empty strings.
+	my $slot_value = sub {
+		my ($name, $spec, $raw, $present) = @_;
+		$spec = {} unless ref $spec eq 'HASH';
+		my $value = $present && defined $raw ? "$raw" : '';
+		if (!$present) {
+			return ('', 0, 'I need the "' . $name . '" argument.') if $spec->{'required'};
+			if (exists $spec->{'default'} && defined $spec->{'default'}
+				&& !ref $spec->{'default'} && length "$spec->{'default'}") {
+				$value = "$spec->{'default'}";
+				$present = 1;
+			}
+		}
+		return ($value, $present, '') unless $present;
+		my $type = lc($spec->{'type'} // 'string');
+		$type = 'string' if ref $type;
+		if ($type eq 'number') {
+			(my $num = $value) =~ s/^\s+|\s+$//g;
+			return ($value, 1, 'The "' . $name . '" argument must be a number.')
+				unless $num =~ /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+			$value = $num;
+			if (defined $spec->{'min'} && !ref $spec->{'min'}
+				&& $spec->{'min'} =~ /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+				&& $value < $spec->{'min'}) {
+				return ($value, 1, 'The "' . $name . '" argument must be at least ' . $spec->{'min'} . '.');
+			}
+			if (defined $spec->{'max'} && !ref $spec->{'max'}
+				&& $spec->{'max'} =~ /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+				&& $value > $spec->{'max'}) {
+				return ($value, 1, 'The "' . $name . '" argument must be at most ' . $spec->{'max'} . '.');
+			}
+		}
+		if (ref $spec->{'values'} eq 'ARRAY' && @{ $spec->{'values'} }) {
+			my @allowed = map { defined $_ && !ref $_ ? "$_" : '' } @{ $spec->{'values'} };
+			my %is = map { $_ => 1 } @allowed;
+			return ($value, 1, 'The "' . $name . '" argument must be one of: '
+				. join(', ', @allowed) . '.')
+				unless $is{$value};
+		}
+		return ($value, $present, '');
+	};
 	if ($kind eq 'capability') {
 		my $cap = $compiled->{'capability'};
 		my $slots = ref $cap->{'slots'} eq 'HASH' ? $cap->{'slots'} : {};
@@ -1634,9 +1695,10 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 		my %vals;
 		foreach my $k (keys %$slots) {
 			my $spec = ref $slots->{$k} eq 'HASH' ? $slots->{$k} : {};
-			if (exists $given{$k} && length $given{$k}) { $vals{$k} = $given{$k}; }
-			elsif ($spec->{'required'}) { return { ok => 0, error => 'I need the "' . $k . '" argument.' }; }
-			else { $vals{$k} = ''; }
+			my $present = (exists $given{$k} && length $given{$k}) ? 1 : 0;
+			my ($v, $has, $e) = $slot_value->($k, $spec, $given{$k}, $present);
+			return { ok => 0, error => $e } if length $e;
+			$vals{$k} = $has ? $v : '';
 		}
 		@steps = $steps_for->($cap, \%vals, \$err);
 		return { ok => 0, error => $err } if length $err;
@@ -1656,12 +1718,23 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 			my $cap = $caps_by{ $st->{'capability'} // '' };
 			return { ok => 0, error => 'That ability names a missing step.' } unless $cap;
 			my $slots = ref $cap->{'slots'} eq 'HASH' ? $cap->{'slots'} : {};
-			my %vals = %{ ref $st->{'args'} eq 'HASH' ? $st->{'args'} : {} };
+			my %vals;
+			my $step_args = ref $st->{'args'} eq 'HASH' ? $st->{'args'} : {};
 			foreach my $k (keys %$slots) {
-				next if exists $vals{$k};
-				if (exists $given{$k}) { $vals{$k} = $given{$k}; }
-				elsif ($slots->{$k}{'required'}) { return { ok => 0, error => 'I need the "' . $k . '" argument.' }; }
-				else { $vals{$k} = ''; }
+				my $spec = ref $slots->{$k} eq 'HASH' ? $slots->{$k} : {};
+				my ($raw, $present);
+				if (exists $step_args->{$k} && defined $step_args->{$k}
+					&& !ref $step_args->{$k} && length $step_args->{$k}) {
+					$raw = $step_args->{$k};
+					$present = 1;
+				}
+				elsif (exists $given{$k} && length $given{$k}) {
+					$raw = $given{$k};
+					$present = 1;
+				}
+				my ($v, $has, $e) = $slot_value->($k, $spec, $raw, $present);
+				return { ok => 0, error => $e } if length $e;
+				$vals{$k} = $has ? $v : '';
 			}
 			push @steps, $steps_for->($cap, \%vals, \$err);
 			return { ok => 0, error => $err } if length $err;

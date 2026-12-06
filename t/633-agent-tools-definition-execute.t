@@ -355,6 +355,108 @@ my $clock     = 1000;
 	is($inserts[0]{'row'}{'timestamp'}, 123456, 'and the resolved when');
 	like($stage_run->{'speech'} // '', qr/staged a "the thing"/, 'and the primitive speech is used');
 
+	# ---- slot specs: type, bounds, values and default -------------------
+	# A compiled bundle may carry type/values/min/max/default. The compiler
+	# changes land in parallel, so this bundle is hand-built and the recompile/
+	# hash check is stubbed: what is tested is what the executor does with a spec.
+	{
+		local *subs::agent_tool_definition_validate = sub { return { ok => 1, hash => 'SLOT-HASH' } };
+		local *subs::capability_lang_hash = sub { return 'SLOT-HASH' };
+
+		my $level_cap = {
+			name => 'set_level',
+			surfaces => [ 'guide' ],
+			body => [
+				{ prim => 'say', text => 'set' },
+				{ prim => 'app', app => 'market', do => 'list',
+					params => { level => { slot => 'level' }, mode => { slot => 'mode' } } },
+			],
+			slots => {
+				level => { type => 'number', min => 1, max => 10, required => 1 },
+				mode  => { type => 'string', values => [ 'fast', 'slow' ], default => 'fast' },
+			},
+		};
+		@DEFS = ({
+			name => 'set_level', source => '(slot spec fixture)',
+			compiled => { kind => 'capability', capability => $level_cap },
+		});
+
+		@calls = ();
+		my $good = Manager::guide_verb_execute($c, { action => 'set_level', level => '5' });
+		ok(ref $good eq 'HASH' && $good->{'ok'}, 'a bounded number slot with a default runs');
+		is($calls[0]{'params'}{'level'}, '5', 'the number slot keeps its value');
+		is($calls[0]{'params'}{'mode'}, 'fast', 'an absent non-required slot takes its default');
+
+		@calls = ();
+		my $slow = Manager::guide_verb_execute($c, { action => 'set_level', level => '5', mode => 'slow' });
+		ok(ref $slow eq 'HASH' && $slow->{'ok'}, 'a value from the allowed set runs');
+		is($calls[0]{'params'}{'mode'}, 'slow', 'and is passed through');
+
+		@calls = ();
+		my $not_number = Manager::guide_verb_execute($c, { action => 'set_level', level => 'many' });
+		like(ref $not_number eq 'HASH' ? ($not_number->{'error'} // '') : "$not_number",
+			qr/level.*number/, 'a non-numeric value is refused by name');
+		is(scalar @calls, 0, 'and a non-numeric value runs nothing');
+
+		@calls = ();
+		my $too_low = Manager::guide_verb_execute($c, { action => 'set_level', level => '0' });
+		like(ref $too_low eq 'HASH' ? ($too_low->{'error'} // '') : "$too_low",
+			qr/level.*at least 1/, 'min is inclusive and names the bound');
+		is(scalar @calls, 0, 'and a value below min runs nothing');
+
+		@calls = ();
+		my $too_high = Manager::guide_verb_execute($c, { action => 'set_level', level => '11' });
+		like(ref $too_high eq 'HASH' ? ($too_high->{'error'} // '') : "$too_high",
+			qr/level.*at most 10/, 'max is inclusive and names the bound');
+		is(scalar @calls, 0, 'and a value above max runs nothing');
+
+		@calls = ();
+		my $not_allowed = Manager::guide_verb_execute($c,
+			{ action => 'set_level', level => '5', mode => 'warp' });
+		like(ref $not_allowed eq 'HASH' ? ($not_allowed->{'error'} // '') : "$not_allowed",
+			qr/mode.*fast, slow/, 'a value outside the set is refused and names the allowed set');
+		is(scalar @calls, 0, 'and an unlisted value runs nothing');
+
+		# The program branch validates the slots of each step the same way.
+		my $warm_cap = {
+			name => 'warm',
+			surfaces => [ 'guide' ],
+			body => [ { prim => 'app', app => 'market', do => 'list',
+				params => { temp => { slot => 'temp' }, room => { slot => 'room' } } } ],
+			slots => {
+				temp => { type => 'number', min => 10, max => 30 },
+				room => { type => 'string', values => [ 'den', 'kitchen' ], default => 'den' },
+			},
+		};
+		@DEFS = ({
+			name => 'warm_house', source => '(program slot fixture)',
+			compiled => {
+				kind => 'program',
+				capabilities => [ $warm_cap ],
+				program => { steps => [ { capability => 'warm', args => {} } ] },
+			},
+		});
+
+		@calls = ();
+		my $warm = Manager::guide_verb_execute($c, { action => 'warm_house', temp => '20' });
+		ok(ref $warm eq 'HASH' && $warm->{'ok'}, 'a program branch validates its slots and applies a default');
+		is($calls[0]{'params'}{'temp'}, '20', 'the program step binds the number');
+		is($calls[0]{'params'}{'room'}, 'den', 'and the absent non-required slot takes its default');
+
+		@calls = ();
+		my $warm_bad = Manager::guide_verb_execute($c, { action => 'warm_house', temp => '40' });
+		like(ref $warm_bad eq 'HASH' ? ($warm_bad->{'error'} // '') : "$warm_bad",
+			qr/temp.*at most 30/, 'the program branch enforces max and names the slot');
+		is(scalar @calls, 0, 'and runs nothing');
+
+		@calls = ();
+		my $warm_mode = Manager::guide_verb_execute($c,
+			{ action => 'warm_house', temp => '20', room => 'attic' });
+		like(ref $warm_mode eq 'HASH' ? ($warm_mode->{'error'} // '') : "$warm_mode",
+			qr/room.*den, kitchen/, 'the program branch enforces values and names the set');
+		is(scalar @calls, 0, 'and an unlisted program value runs nothing');
+	}
+
 	# ---- request_tool with a source creates a definition -----------------
 	my @created;
 	local *subs::agent_tool_create = sub {
