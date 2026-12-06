@@ -526,6 +526,7 @@ sub power_cpu_policies {
 
 sub power_cpu_read {
 	my @policy = &power_cpu_policies();
+	my $root = &power_sysfs_root();
 	my $cpu = {
 		supported => (@policy ? 1 : 0),
 		policies => scalar(@policy),
@@ -540,6 +541,11 @@ sub power_cpu_read {
 		min_mhz => undef,
 		max_mhz => undef,
 		hardware_max_mhz => undef,
+		# The firmware's fan and power-sharing profile is not part of cpufreq, so
+		# it is read before the policy check: a machine with no governor can still
+		# report one, and a plan still sets it when it exists.
+		firmware_profile => &power_read("$root/firmware/acpi/platform_profile"),
+		firmware_profiles => [ grep { length } split /\s+/, &power_read("$root/firmware/acpi/platform_profile_choices") ],
 	};
 	return $cpu unless @policy;
 	my $first = $policy[0];
@@ -548,7 +554,6 @@ sub power_cpu_read {
 	$cpu->{'driver'} = &power_read("$first/scaling_driver");
 	$cpu->{'epp'} = &power_read("$first/energy_performance_preference");
 	$cpu->{'epp_available'} = [ grep { length } split /\s+/, &power_read("$first/energy_performance_available_preferences") ];
-	my $root = &power_sysfs_root();
 	my $no_turbo = "$root/devices/system/cpu/intel_pstate/no_turbo";
 	my $boost = "$root/devices/system/cpu/cpufreq/boost";
 	if (-e $no_turbo) {

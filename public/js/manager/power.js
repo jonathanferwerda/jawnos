@@ -209,6 +209,7 @@ function powerRender(status) {
 		$('#power_cpu_governor_detail').text(cpu.governor || '—');
 		$('#power_cpu_epp').text(cpu.epp || '—');
 		$('#power_cpu_driver').text(cpu.driver || '—');
+		$('#power_cpu_firmware').text(cpu.firmware_profile || '—');
 		$('#power_cpu_policies').text(cpu.policies || 0);
 		$('#power_cpu_hardware_max').text(powerGHz(cpu.hardware_max_mhz) == '—' ? '—' : powerGHz(cpu.hardware_max_mhz) + ' GHz');
 		$('#power_cpu_freq').text(powerGHz(cpu.cur_mhz) + ' / ' + powerGHz(cpu.max_mhz) + ' GHz');

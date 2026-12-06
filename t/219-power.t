@@ -29,7 +29,10 @@ make_path(
 	"$sys/class/power_supply/BAT0",
 	"$sys/class/power_supply/AC",
 	"$sys/devices/system/cpu/cpufreq/policy0",
+	"$sys/firmware/acpi",
 );
+write_file("$sys/firmware/acpi/platform_profile", "balanced\n");
+write_file("$sys/firmware/acpi/platform_profile_choices", "low-power balanced performance\n");
 write_file("$sys/class/power_supply/BAT0/capacity", "80\n");
 write_file("$sys/class/power_supply/BAT0/status", "Discharging\n");
 write_file("$sys/class/power_supply/BAT0/energy_now", "40000000\n");
@@ -77,6 +80,9 @@ no warnings 'redefine';
 	ok(abs($status->{'battery'}{'discharge_eta'} - 4) < 0.001, 'the gauge gives four hours left');
 	is($status->{'cpu'}{'supported'}, 1, 'the clock domain is found');
 	is($status->{'cpu'}{'governor'}, 'schedutil', 'the governor is read');
+	is($status->{'cpu'}{'firmware_profile'}, 'balanced', 'the firmware profile is read');
+	is_deeply($status->{'cpu'}{'firmware_profiles'}, [qw(low-power balanced performance)],
+		'and the choices the firmware offers');
 	is($status->{'cpu'}{'cur_mhz'}, 2000, 'the current clock is read in MHz');
 	is($status->{'cpu'}{'max_mhz'}, 4000, 'the ceiling is read in MHz');
 	is($status->{'cpu'}{'turbo'}, 1, 'turbo is reported on');
@@ -319,6 +325,7 @@ sub helper {
 	is(read_file("$policy/scaling_governor"), "powersave\n", 'the saver picks powersave');
 	is(read_file("$policy/energy_performance_preference"), "power\n", 'the saver asks for the power preference');
 	is(read_file("$sys/devices/system/cpu/cpufreq/boost"), "0\n", 'the saver turns turbo off');
+	is(read_file("$sys/firmware/acpi/platform_profile"), "low-power\n", 'the saver asks the firmware for low power');
 	is(read_file("$policy/scaling_max_freq"), "2560000\n", '60% of 400 MHz to 4 GHz is 2.56 GHz');
 	is($saver->{'max_mhz'}, 2560, 'the answer reports the cap in MHz');
 
@@ -327,12 +334,24 @@ sub helper {
 	is(read_file("$policy/scaling_governor"), "performance\n", 'the performance plan picks the performance governor');
 	is(read_file("$policy/energy_performance_preference"), "performance\n", 'and the performance preference');
 	is(read_file("$sys/devices/system/cpu/cpufreq/boost"), "1\n", 'and turbo on');
+	is(read_file("$sys/firmware/acpi/platform_profile"), "performance\n", 'and raises the firmware profile with the CPU');
 	is(read_file("$policy/scaling_max_freq"), "4000000\n", 'and the whole clock range');
 
 	write_file("$policy/scaling_governor", "schedutil\n");
+	write_file("$sys/firmware/acpi/platform_profile", "performance\n");
 	my $auto = helper('apply', 'auto', '100');
 	ok($auto->{'ok'}, 'auto is accepted');
 	is(read_file("$policy/scaling_governor"), "schedutil\n", 'auto writes nothing');
+	is(read_file("$sys/firmware/acpi/platform_profile"), "performance\n", 'and leaves the firmware profile alone too');
+
+	# A machine with no ACPI platform profile still gets its CPU set; the
+	# firmware write is optional and must not turn a plan into a failure.
+	unlink "$sys/firmware/acpi/platform_profile", "$sys/firmware/acpi/platform_profile_choices";
+	my $bare = helper('apply', 'balanced', '100');
+	ok($bare->{'ok'}, 'a machine without a firmware profile still applies the plan');
+	ok(!exists $bare->{'firmware_error'}, 'and reports no firmware error');
+	write_file("$sys/firmware/acpi/platform_profile", "balanced\n");
+	write_file("$sys/firmware/acpi/platform_profile_choices", "low-power balanced performance\n");
 
 	my $bad = helper('apply', 'turbo', '100');
 	is($bad->{'ok'}, 0, 'an unknown plan is refused');

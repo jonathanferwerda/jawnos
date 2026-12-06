@@ -201,6 +201,7 @@
 			<b><%= &subs::ui('Governor') %></b><span id="power_cpu_governor_detail">—</span>
 			<b><%= &subs::ui('Energy preference') %></b><span id="power_cpu_epp">—</span>
 			<b><%= &subs::ui('Driver') %></b><span id="power_cpu_driver">—</span>
+			<b><%= &subs::ui('Firmware profile') %></b><span id="power_cpu_firmware">—</span>
 			<b><%= &subs::ui('Clock domains') %></b><span id="power_cpu_policies">—</span>
 			<b><%= &subs::ui('Hardware maximum') %></b><span id="power_cpu_hardware_max">—</span>
 			<b><%= &subs::ui('Turbo') %></b><span id="power_cpu_turbo">—</span>

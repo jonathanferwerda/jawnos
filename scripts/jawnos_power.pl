@@ -72,6 +72,18 @@ my %PLAN = (
 	},
 );
 
+# The firmware's own power profile, where the machine exposes one. On a laptop
+# this is the embedded controller's fan curve and power-sharing rule, not the
+# kernel's clock policy. A Performance plan that raises the CPU but leaves the
+# firmware in Balanced asks for full clocks under a quiet fan and a shared power
+# budget, so the chip heats and can throttle - slower, not faster, despite the
+# governor. `auto` leaves the firmware alone, exactly as it leaves the CPU.
+my %FIRMWARE_PROFILE = (
+	saver => [qw(low-power quiet)],
+	balanced => [qw(balanced)],
+	performance => [qw(performance)],
+);
+
 # The sleep and display choices. The lists mirror the domain's whitelists; the
 # helper validates again so a direct run cannot write a value the app would not.
 my @SCREEN_MINUTES = (0, 1, 2, 5, 10, 15, 30);
@@ -125,6 +137,32 @@ sub trim {
 	return $value;
 }
 
+# The ACPI platform profile is optional: a desktop, a phone or an older kernel
+# has no such file. Its choices differ by vendor (low-power/balanced/performance
+# or quiet/balanced/performance), so the wanted value is the first name this
+# machine actually offers.
+sub firmware_path {
+	my $path = "$ROOT/firmware/acpi/platform_profile";
+	return -e $path ? $path : undef;
+}
+
+sub firmware_choices {
+	my $path = "$ROOT/firmware/acpi/platform_profile_choices";
+	return [] unless -e $path;
+	return [ grep { length } split /\s+/, trim(slurp($path)) ];
+}
+
+sub firmware_wanted {
+	my ($plan_name) = @_;
+	my @wanted = @{ $FIRMWARE_PROFILE{$plan_name} || [] };
+	return '' unless @wanted;
+	my %has = map { $_ => 1 } @{ firmware_choices() };
+	for my $name (@wanted) {
+		return $name if $has{$name};
+	}
+	return '';
+}
+
 sub number {
 	my ($path) = @_;
 	my $value = trim(slurp($path));
@@ -169,7 +207,14 @@ sub cpu_snapshot {
 		min_mhz => undef,
 		max_mhz => undef,
 		hardware_max_mhz => undef,
+		firmware_profile => '',
+		firmware_profiles => [],
 	};
+	# The firmware's answer is independent of cpufreq: read it before the policy
+	# check so a machine without a governor still reports its platform profile.
+	my $firmware = firmware_path();
+	$snapshot->{'firmware_profile'} = trim(slurp($firmware)) if $firmware;
+	$snapshot->{'firmware_profiles'} = firmware_choices();
 	return $snapshot unless @policy;
 	$snapshot->{'governor'} = trim(slurp("$first/scaling_governor"));
 	$snapshot->{'governors'} = [ grep { length } split /\s+/, trim(slurp("$first/scaling_available_governors")) ];
@@ -267,6 +312,13 @@ sub plan_writes {
 		push @writes, { path => "$dir/scaling_max_freq", value => $wanted, kind => 'limit' };
 		$max_khz = $wanted if !defined $max_khz || $wanted > $max_khz;
 	}
+	# The firmware profile is written first, and is optional: a machine without
+	# the ACPI file (or without the wanted choice) is a machine with nothing to
+	# set, not a failed plan. The CPU writes remain the all-or-nothing set.
+	my $firmware = firmware_wanted($plan_name);
+	my $firmware_path = firmware_path();
+	unshift @writes, { path => $firmware_path, value => $firmware, kind => 'firmware', optional => 1 }
+		if length $firmware && $firmware_path;
 	return (\@writes, $governor, $epp, $turbo, $max_khz);
 }
 
@@ -326,6 +378,7 @@ sub apply {
 		supported => 0,
 		plan => $plan_name,
 		limit => $limit,
+		firmware_profile => $snapshot->{'firmware_profile'},
 		reason => 'this machine has no cpufreq control',
 	}) unless $snapshot->{'supported'};
 
@@ -341,11 +394,15 @@ sub apply {
 		cur_mhz => $snapshot->{'cur_mhz'},
 		min_mhz => $snapshot->{'min_mhz'},
 		max_mhz => $snapshot->{'max_mhz'},
+		firmware_profile => $snapshot->{'firmware_profile'},
 		wrote => 0,
 	}) if $plan_name eq 'auto';
 
 	my ($writes, $governor, $epp, $turbo, $max_khz) = plan_writes($plan_name, $limit, $snapshot);
-	my @unwritable = grep { !-w $_->{'path'} } @{$writes};
+	# The optional firmware write never blocks a plan: a machine whose ACPI file
+	# is read-only, or has no matching choice, still gets its CPU set. Only the
+	# required writes take part in the all-or-nothing permission check.
+	my @unwritable = grep { !$_->{'optional'} && !-w $_->{'path'} } @{$writes};
 	if (@unwritable) {
 		return emit({
 			ok => 0,
@@ -354,9 +411,12 @@ sub apply {
 			targets => [ map { $_->{'path'} } @unwritable ],
 		});
 	}
-	my @failed;
+	my (@failed, @skipped);
+	my $wrote = 0;
 	for my $write ( @{$writes} ) {
-		push @failed, $write->{'path'} unless write_value($write->{'path'}, $write->{'value'});
+		if (write_value($write->{'path'}, $write->{'value'})) { $wrote++; }
+		elsif ($write->{'optional'}) { push @skipped, $write->{'kind'}; }
+		else { push @failed, $write->{'path'}; }
 	}
 	return failure('could not write: ' . join(', ', @failed)) if @failed;
 
@@ -364,7 +424,7 @@ sub apply {
 	# the kernel refuses (a policy with a fixed clock, a read-only CPU) would
 	# otherwise look applied in the answer.
 	my $after = cpu_snapshot();
-	return emit({
+	my %answer = (
 		ok => 1,
 		supported => 1,
 		plan => $plan_name,
@@ -375,8 +435,13 @@ sub apply {
 		cur_mhz => $after->{'cur_mhz'},
 		min_mhz => $after->{'min_mhz'},
 		max_mhz => $after->{'max_mhz'},
-		wrote => scalar(@{$writes}),
-	});
+		wrote => $wrote,
+	);
+	if ($after->{'firmware_profile'}) {
+		$answer{'firmware_profile'} = $after->{'firmware_profile'};
+	}
+	$answer{'firmware_error'} = 'permission' if grep { $_ eq 'firmware' } @skipped;
+	emit(\%answer);
 }
 
 sub status {
