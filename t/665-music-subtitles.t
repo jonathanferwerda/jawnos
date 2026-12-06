@@ -256,4 +256,7 @@ like($subtitle_src, qr/sub music_subtitle_root\(/, 'the script paths come from t
 like($runner, qr/subtitle runner: started/, 'the runner logs its start and finish');
 
 
+like($subtitle_src, qr/Claim the row with this runner's pid/, 'the runner claims its row with its pid at once');
+
+
 done_testing();

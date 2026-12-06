@@ -312,6 +312,20 @@ sub music_subtitle_run($folder, $file, $pid) {
 	$pid = 0 unless defined $pid && $pid =~ /^\d+$/;
 	my $seed = &cache_get({ app => 'music', context => 'subtitle_job', subcontext => $key });
 	my $start = (ref $seed eq 'HASH' && $seed->{'start'}) ? $seed->{'start'} : Time::HiRes::time();
+	# Claim the row with this runner's pid before the child's first progress line.
+	# The launcher writes a pidless "starting" row; a status poll that sees no pid
+	# after 30 s treats it as dead and deletes it, and a busy database can delay
+	# the child's first write past that window. The pid makes the run visible at
+	# once and keeps the poll from clearing it.
+	if (length $key) {
+		&cache_set(
+			{ app => 'music', context => 'subtitle_job', subcontext => $key, warranty => '-2h' },
+			{
+				at => time, start => int($start), pid => $pid + 0, runner => ($pid ? 1 : 0),
+				phase => 'starting', done => 0, total => 0, percent => 0, label => '',
+			},
+		);
+	}
 	my $output = '';
 	my $err = gensym;
 	my ($in, $out, $child);
