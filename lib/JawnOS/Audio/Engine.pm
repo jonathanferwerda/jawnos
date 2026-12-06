@@ -270,7 +270,7 @@ sub audio_engine_param {
 	# A transport names both: its target says which bus, and the track is the
 	# 0-based Studio channel. A listen, master or input address carries no track.
 	$request->{'track'} = $track if defined $track && length $track;
-	$request->{'strip'} = $strip
+	$request->{'strip'} = $strip + 0
 		if defined $strip && !ref $strip && $strip =~ /\A\d+\z/;
 	return audio_engine_command($request);
 }
@@ -286,7 +286,7 @@ sub audio_engine_loop {
 	$request->{'length'} = $length if defined $length;
 	$request->{'delay'} = $delay if defined $delay;
 	$request->{'target'} = $target if defined $target && length $target;
-	$request->{'strip'} = $strip
+	$request->{'strip'} = $strip + 0
 		if defined $strip && !ref $strip && $strip =~ /\A\d+\z/;
 	return audio_engine_command($request);
 }

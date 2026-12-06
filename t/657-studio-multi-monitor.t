@@ -32,6 +32,7 @@ like($engine, qr/my \(\$track, \$name, \$value, \$target, \$strip\) = \@_;/,
 	'a listen param can name a strip');
 like($engine, qr/my \(\$track, \$action, \$length, \$delay, \$target, \$strip\) = \@_;/,
 	'and so can a loop command');
+like($engine, qr/\$request->\{'strip'\} = \$strip \+ 0/, 'a strip travels as a number, not a JSON string');
 like($controller, qr/sub studio_listen_strips_start \{/, 'the route validates per-strip plans');
 like($controller, qr/return \('strips may name at most 32 strips', undef\) if \@\{\$decoded\} > 32;/,
 	'with a bound on the list');
