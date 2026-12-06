@@ -1,0 +1,143 @@
+# `jawnos-webengine` — the host seam under the desktop shell
+
+> **Status:** design sketch, 2026-12-06. Read this as a seam to evaluate later, not a pending
+> implementation. **D7 still stands** (`docs/platform-roadmap.md:50`): Qt WebEngine is the only
+> engine. Nothing here changes a launcher, an API or a test today.
+
+## 1. Purpose
+
+`choose_engine` currently resolves a name (`auto` or `qt`) and refuses everything else
+(`desktop/jawnos-desktop:69`); `ENGINES` (`:18`) has two spellings for one engine. This note names a
+small house-owned interface, `jawnos-webengine`, that would sit between the shell and whichever
+engine is under it: engine facts in, house policy out.
+
+Why it is worth naming even while unused:
+
+- **`choose_engine` becomes a real choice.** A second entry is an implementation of one interface,
+  not a second shell.
+- **The shell degrades honestly.** An engine that cannot capture the screen should not offer a
+  Screen source that fails on click; one without the page bridge should present browser mode, not a
+  broken app key.
+- **House APIs stay in the page/bridge.** The app key, peer windows, Browse, video embed and media
+  keep-awake are JawnOS contracts (`desktop/jawnos_desktop/bridge.py:1`), not engine features. An
+  engine should never have to learn them.
+
+The interface is deliberately smaller than the shell. It knows engines, views, profiles,
+permissions, certificates and shutdown; it does not know Manager routes, the ticket login, the tray
+or the supervisor.
+
+## 2. Protocol sketch
+
+```python
+# desktop/jawnos_desktop/engine.py -- sketch only; no such file today.
+from dataclasses import dataclass
+from typing import Protocol
+
+@dataclass(frozen=True)
+class Capabilities:
+    rtc: bool               # RTCPeerConnection works
+    get_user_media: bool    # camera/microphone capture
+    display_capture: bool   # getDisplayMedia returns a screen/window
+    bridge: bool            # a page <-> host message channel exists
+    profiles: bool          # isolated, persistent cookie stores
+    webauthn: bool          # passkey UX can be hosted
+    downloads: bool         # the host can accept a download
+    service_workers: bool   # the Manager may register its worker
+    send_video_codecs: tuple[str, ...] = ()
+    recv_video_codecs: tuple[str, ...] = ()
+    power: bool = True      # the host can inhibit the screensaver
+
+class Engine(Protocol):
+    name: str
+    def capabilities(self) -> Capabilities: ...
+    def create_view(self, parent=None): ...
+    def profile(self, name: str): ...
+    def permissions(self): ...      # house permission names + allowed hosts
+    def certificate(self): ...      # the house trust policy
+    def shutdown(self) -> None: ...
+```
+
+Mapping today's shell onto a `QtEngine`:
+
+| `Engine` member | Qt WebEngine today |
+| --- | --- |
+| `name` | `"qt"`, resolved by `choose_engine` (`desktop/jawnos-desktop:69`) from `ENGINES` (`:18`) |
+| `capabilities()` | The facts `_PROBE_JS` gathers (`qt_shell.py:702`), printed by `--probe` (`:805`), plus codec answers from a page probe |
+| `create_view()` | `JawnView` + `JawnPage` on one profile (`qt_shell.py:1664`) |
+| `profile(name)` | `QWebEngineProfile("jawnos", app)` (`qt_shell.py:1466`); Browse keeps its own `"jawnos-browse"` (`browser.py:418`) |
+| `permissions()` | Qt's spelling lives in `_HOUSE_PERMISSIONS` (`qt_shell.py:856`); granted by `_feature_permission` (`:888`) and screen capture by `_allow_screen_capture` (`:947`). The seam would expose house names and let `QtEngine` translate. |
+| `certificate()` | `trust.accept_certificate` (`trust.py:125`), attached at `qt_shell.py:1682` |
+| `shutdown()` | `app.aboutToQuit` releases the inhibitor (`qt_shell.py:1727`) |
+
+`main` (`qt_shell.py:1365`) stays the shell: it parses arguments, starts the supervisor and the
+tray, and asks the engine for a view. A `QtEngine` would own the Qt imports and the calls above;
+`main` would no longer import `QWebEngineView` itself.
+
+Two modules stay outside the engine on purpose:
+
+- `bridge.py` is the toolkit-neutral half of the page contract: the `jawnos` channel and the Browse
+  launcher (`bridge.py:394`). It sits above the engine. An engine supplies transport
+  (`install_bridge`, `qt_shell.py:1978`), not the app key (`bridge.py:338`).
+- `gpu.py` is host setup, not engine API. `prepare_env` (`gpu.py:261`) runs before Qt initialises
+  (`qt_shell.py:1389`) and writes environment variables. A future engine gets its own
+  `gpu`-shaped preparation; the seam must not pretend these flags are portable.
+
+## 3. Measured capabilities
+
+Measured on this box (Debian 13, 2026-12): a standalone page probe asking the same questions as
+`_PROBE_JS` (`qt_shell.py:702`) plus `MediaSource.isTypeSupported`, loaded in each engine's own
+shell. None of these engines is a dependency of the tree; the numbers are evidence, not a support
+claim.
+
+| | Qt WebEngine 6.8.2 / Chromium 122 | Ladybird 2026.49.1 | WebKitGTK 4.1 (Debian 13) |
+| --- | --- | --- | --- |
+| `RTCPeerConnection` | yes | yes | **undefined** (no prefixed alias) |
+| `getUserMedia` | yes | yes | API present |
+| `getDisplayMedia` | yes | **no** | API present |
+| send video | VP8, H.264, VP9, AV1 | **VP8 only** | — (no RTC) |
+| recv video | VP8, H.264, VP9, AV1 | VP8, VP9, H.264 | — (no RTC) |
+| host bridge | yes, `ping` answers | **no** | not probed (old GTK shell deleted) |
+| service workers | yes¹ | hidden | yes |
+| MSE H.264 / VP9 | — | not measured | yes / yes |
+
+¹ The Qt run did not test the worker separately; the Manager registers it in Qt today
+(`public/js/manager/manager.js:60`).
+
+Reading it: Qt is the only engine that clears every row. Ladybird is a real browser with a useful
+RTC stack, but it would lose screen share and the host bridge. WebKitGTK lacks
+`RTCPeerConnection` entirely in this build; `getUserMedia` alone is not enough for the chat or
+screening.
+
+## 4. Degradation rules
+
+Rules are read from `capabilities()` before a view loads; the page keeps feature-detecting as a
+second line of defence.
+
+- **No `display_capture` → hide the Screen source.** `jgSourceKinds()` already inserts `screen` only
+  when `getDisplayMedia` exists (`public/js/manager/junderground/01_junderground_iife.js:558`), so
+  the page's own detection and the engine's answer agree.
+- **No `bridge` → browser mode.** The view loads the Manager as an ordinary page: no app key
+  (`bridge.py:338`), no peer Manager windows (`qt_shell.py:1734`), no native video embed. Sign-in
+  still works through the ticket cookie; only host-only actions disappear.
+- **No `rtc` → disable calls and screening.** Hide or refuse the junderground call controls
+  (`...01_junderground_iife.js:205`) and the screening's Connect me, rather than opening a peer
+  connection that cannot exist. This is a refusal, not a fallback to another transport.
+- **No `service_workers` → fine.** Registration is already guarded
+  (`public/js/manager/manager.js:60`), and the app works without the worker; do not hide anything.
+- The remaining flags are additive: a missing `downloads`, `webauthn`, `profiles` or `power` disables
+  that host affordance only, never the page.
+
+## 5. Non-goals
+
+- **Not writing an engine.** JawnOS hosts engines; it does not grow a renderer.
+- **Not forking Chromium.** A fork is an engine with an unbounded maintenance tail, and it would not
+  make the seam smaller.
+- **Not changing D7 now.** Qt WebEngine remains the only engine (`docs/platform-roadmap.md:50`);
+  `choose_engine` continues to refuse anything but `qt` (`desktop/jawnos-desktop:69`), and no new
+  `--engine` value is promised.
+- **Not moving house APIs into the engine.** The app key, peer windows, Browse, media keep-awake and
+  video embed stay in `bridge.py` and the page. An engine that learned them would become another
+  JawnOS, not another engine.
+
+What would make this real: a second engine worth hosting, and a measured matrix where it clears the
+rows the house needs. Until then this page is the yardstick, not a build plan.
