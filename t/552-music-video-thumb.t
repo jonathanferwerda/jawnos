@@ -65,6 +65,8 @@ like($part04, qr/\$data = &run_thumb_command\(\$command\) unless defined \$data 
 # The child cannot run forever: run_thumb_command keeps its bound, now a parameter
 # so a request path can ask for a shorter one.
 like($part03, qr/\$timeout = 20 unless defined \$timeout/, 'the command keeps a twenty-second default');
+like($part03, qr/return undef if \$path =~ \/\\\.avi\(\?:\\\.enc\)\?\$\/i/,
+	'an AVI skips the device bridge and uses ffmpeg');
 like($part03, qr/alarm \$timeout;/, 'the command dies at its bound');
 
 # --- the sealed path (the Music shelf's own file is a .webm.enc) ------------

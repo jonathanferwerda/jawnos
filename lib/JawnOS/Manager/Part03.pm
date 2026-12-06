@@ -147,6 +147,10 @@ sub native_thumb_png {
 	my ($path, $size, $at_ms) = @_;
 	return undef unless defined $path && length $path;
 	my ($pixels) = (defined $size ? $size : '') =~ /(\d+)/;
+	# The bridge's media.thumbnail does not draw an AVI; ask it and wait the
+	# whole call for every DVD-era episode, or let the caller's ffmpeg (which
+	# draws it in well under a second) take it.
+	return undef if $path =~ /\.avi(?:\.enc)?$/i;
 	my $bytes = &subs::device_thumbnail($path, $pixels || 256, $at_ms);
 	return (defined $bytes && length $bytes) ? $bytes : undef;
 }

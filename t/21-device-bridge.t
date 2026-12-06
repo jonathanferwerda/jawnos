@@ -8,6 +8,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Temp qw(tempdir);
+use File::Slurp qw(read_file);
 use IO::Socket::INET;
 use JSON::PP;
 use Time::HiRes qw(time);
@@ -103,6 +104,12 @@ my $thumb = subs::device_thumbnail('/some/film.mp4', 200);
 ok(defined $thumb && length $thumb, 'a thumbnail comes back from the app');
 is($thumb, $PNG, 'and it is the bytes the app sent, not a re-encoded copy');
 is(subs::device_thumbnail('/some/refuse.mp4', 200), undef, 'a refusal falls back to the pipeline');
+# A thumbnail is an optimisation: a bridge that cannot draw the file must not
+# hold the request for the full call. The AVI skip lives in native_thumb_png;
+# this pins the shorter bridge bound.
+like(read_file("$FindBin::Bin/../lib/JawnOS/Domain/Say.pm"),
+	qr/device_call\('media\.thumbnail', \\%args, 3\)/,
+	'a thumbnail bridge answer has a short bound');
 is(subs::device_thumbnail('', 200), undef, 'an empty path asks nobody');
 
 # A refusal is not a transport failure: undef now, and the bridge stays usable.

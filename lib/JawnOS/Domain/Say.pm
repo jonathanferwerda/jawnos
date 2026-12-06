@@ -1520,7 +1520,10 @@ sub device_thumbnail {
 	$max = 256 unless defined $max && $max > 0;
 	my %args = (path => $path, max => int($max));
 	$args{'at_ms'} = int($at_ms) if defined $at_ms;
-	my $result = &device_call('media.thumbnail', \%args, 20);
+	# A thumbnail is an optimisation; a bridge that cannot draw the file (an
+	# AVI, a huge video) must not hold the request for the full call. The
+	# caller's ffmpeg pipeline handles whatever this refuses.
+	my $result = &device_call('media.thumbnail', \%args, 3);
 	return undef unless ref $result eq 'HASH';
 	my $data = $result->{'data'};
 	return undef unless defined $data && length $data;
