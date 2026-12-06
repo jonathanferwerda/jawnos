@@ -5,6 +5,9 @@
 				<track src="" id="<%= $id %>_subtitles" kind="subtitles" onerror="this.onerror=null;" srclang="en" label="English" status="<%= $crate->{'settings'}->{'subtitles'} %>" default  />
 			</video>
 		<img style="display:none;width:80%;height:80%;top:10%;left:10%;;left:10%;position:absolute;" id="music_album_cover">
+		<%# The engine-only picture has no browser text track, so the sidecar's cues
+		    are drawn here by music.js; it is hidden for a browser-played film. %>
+		<div id="<%= $miss %>_subtitle_overlay" class="media_subtitle_overlay" aria-live="off"></div>
 		<% if ($source eq 'music') { %>
 			<%# the show's introduction: music.js shows this only inside the window it
 			    learned or was taught, three seconds before it starts and three before

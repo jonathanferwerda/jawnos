@@ -141,9 +141,11 @@ like($js, qr/var hide = \(music_video\.local_engine \|\| 'compat'\) == 'browser'
 	'the rows are hidden while the selector is Browser');
 like($js, qr/musicEngineRowsApply\(\);/, 'the rows are re-applied after a render');
 
-# Subtitles are left out for the containers the browser cannot parse.
-like($js, qr/if \(!musicEngineOnlyFile\(tree\.songs\[0\]\.file\)\) \{/,
-	'the browser <track> is left out for engine-only containers');
+# An engine-only container has no browser <track>; its sidecar is fetched for
+# the overlay instead.
+like($js, qr/musicSubtitleTrackStart\(url, tree\.songs\[0\]\);/, 'every film starts its subtitle path, including engine-only containers');
+like($js, qr/if \(musicSubtitleEngineOnly\(\)\) \{ musicSubtitleLoadText\(url\); return; \}/,
+	'an engine-only film fetches the sidecar for the overlay instead of a <track>');
 
 # --- the help ---------------------------------------------------------------
 like($help, qr/is played by the video engine when this machine can serve its audio path/,
@@ -152,8 +154,8 @@ like($help, qr/Browser never starts the engine and keeps picture and sound in th
 	'the help says Browser hides AVI and MPEG files');
 like($help, qr/Matroska stays listed because the browser may play it/,
 	'the help keeps Matroska on the browser');
-like($help, qr/Subtitles are left out for the engine-only containers because the browser cannot read their text track/,
-	'the help names the subtitle omission');
+like($help, qr/fetches the sidecar and draws its cues over the engine picture/,
+	'the help says the engine picture draws the sidecar');
 
 # --- the browser stream carries the equalizer and normalization ------------
 # The local primary overlay must stay one native element (no Web Audio capture,

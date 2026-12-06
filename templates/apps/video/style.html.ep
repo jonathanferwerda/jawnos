@@ -357,6 +357,27 @@
 		   the big picture shows the same control as an inline list; the list must
 		   keep the rows the dropdown's 30px would hide */
 		.media_visualization.media_visualization_list { width: 150px; height: auto; }
+		/* An engine-only film has no browser text track; music.js fetches the
+		   sidecar's cues and draws the active line here, above the picture and
+		   below the Skip Intro/Credits pills. */
+		.media_subtitle_overlay {
+			position: absolute;
+			left: 6%;
+			right: 6%;
+			bottom: 124px;
+			z-index: 17;
+			display: none;
+			text-align: center;
+			color: #fff;
+			font-family: inherit;
+			font-size: clamp(18px, 2.4vw, 34px);
+			font-weight: 600;
+			line-height: 1.28;
+			white-space: pre-line;
+			text-shadow: 0 0 3px #000, 0 0 6px #000, 0 0 10px #000;
+			pointer-events: none;
+		}
+		.media_subtitle_overlay.shown { display: block; }
 		/* the music player's own bar: it wraps to two rows - the full-width seek
 		   on top, then the transport, shuffle/repeat, title, theatre and extras.
 		   The controls that were absolutely placed in the foot are reset to static

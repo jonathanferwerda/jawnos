@@ -4651,6 +4651,7 @@ function musicNativeVideoElement() {
 function musicSubtitleHide() {
 	var track = document.getElementById('video_subtitles');
 	musicSubtitleStopPoll();
+	musicSubtitle.ended = 1;
 	if (track && track.track) {
 		try { track.track.mode = 'hidden'; } catch (e) {}
 	}
@@ -4672,6 +4673,7 @@ function musicSubtitleReset() {
 var musicSubtitle = {
 	url: '', file: '', key: '', poll: 0,
 	season: {}, seasonChecked: {}, scan: {}, pending: {}, generateRetry: {}, cancelled: {},
+	cues: [], overlayTimer: 0, overlayLoadedFor: '', ended: 0,
 	armed: { key: '', el: null, timer: 0 },
 	statusTimer: 0
 };
@@ -4708,7 +4710,128 @@ function musicSubtitleUrl(url) {
 	return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'subtitle=yes';
 }
 
+// ---- engine-only subtitles -------------------------------------------------
+// A container the browser cannot open has no text track, so the sidecar is
+// fetched and parsed here and drawn in an overlay above the engine picture. The
+// same cues feed the remote viewer, which otherwise only sees the browser's
+// own track.
+function musicSubtitleTime(value) {
+	value = String(value || '').trim().replace(',', '.');
+	var parts = value.split(':');
+	if (parts.length < 2 || parts.length > 3) { return null; }
+	var sec = parseFloat(parts[parts.length - 1]);
+	var min = parseInt(parts[parts.length - 2], 10);
+	var hour = parts.length === 3 ? parseInt(parts[0], 10) : 0;
+	if (!isFinite(sec) || !isFinite(min) || !isFinite(hour)) { return null; }
+	return hour * 3600 + min * 60 + sec;
+}
+
+function musicSubtitleParseVtt(text) {
+	var cues = [];
+	var blocks = String(text || '').replace(/\r\n?/g, '\n').split(/\n{2,}/);
+	for (var b = 0; b < blocks.length; b++) {
+		var lines = blocks[b].split('\n');
+		var at = -1;
+		for (var i = 0; i < lines.length; i++) {
+			if (lines[i].indexOf('-->') >= 0) { at = i; break; }
+		}
+		if (at < 0) { continue; }
+		var sides = lines[at].split('-->');
+		if (sides.length < 2) { continue; }
+		var start_token = sides[0].trim().split(/\s+/).pop();
+		var end_token = sides[1].trim().split(/\s+/)[0];
+		var start = musicSubtitleTime(start_token);
+		var end = musicSubtitleTime(end_token);
+		if (start === null || end === null || end <= start) { continue; }
+		var body = lines.slice(at + 1).join('\n')
+			.replace(/<[^>]*>/g, '')
+			.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+			.replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
+		if (!body) { continue; }
+		cues.push({ start: start, end: end, text: body });
+	}
+	cues.sort(function (a, b) { return a.start - b.start; });
+	return cues;
+}
+
+function musicSubtitleCueAt(cues, now) {
+	now = parseFloat(now);
+	if (!isFinite(now) || !cues || !cues.length) { return ''; }
+	for (var i = 0; i < cues.length; i++) {
+		if (cues[i].start > now) { break; }
+		if (now < cues[i].end) { return cues[i].text; }
+	}
+	return '';
+}
+
+function musicSubtitleEngineOnly(file) {
+	file = file || musicSubtitle.file || '';
+	if (typeof musicEngineOnlyFile == 'function' && musicEngineOnlyFile(file)) { return true; }
+	if (typeof music_video_mse != 'undefined' && music_video_mse && music_video_mse.primary) { return true; }
+	var v = document.getElementById('video');
+	return !!(v && !v.getAttribute('src'));
+}
+
+function musicSubtitleOverlayEl() {
+	var miss = $('#video').attr('miss') || '';
+	return miss ? $('#' + miss + '_subtitle_overlay') : $();
+}
+
+function musicSubtitleOverlayStop() {
+	if (musicSubtitle.overlayTimer) {
+		clearInterval(musicSubtitle.overlayTimer);
+		musicSubtitle.overlayTimer = 0;
+	}
+}
+
+function musicSubtitleOverlayPaint() {
+	var el = musicSubtitleOverlayEl();
+	if (!el.length) { return; }
+	var text = '';
+	if (!musicSubtitle.ended && musicSubtitle.cues && musicSubtitle.cues.length) {
+		text = musicSubtitleCueAt(musicSubtitle.cues, musicIntroNow());
+	}
+	if (el.text() !== text) { el.text(text); }
+	el.toggleClass('shown', !!text);
+}
+
+function musicSubtitleOverlayArm() {
+	if (musicSubtitleMode() === 'none' || !musicSubtitleEngineOnly()) {
+		musicSubtitleOverlayStop();
+		return;
+	}
+	if (musicSubtitle.overlayTimer) { return; }
+	musicSubtitle.overlayTimer = setInterval(musicSubtitleOverlayPaint, 250);
+	musicSubtitleOverlayPaint();
+}
+
+function musicSubtitleLoadText(url) {
+	var file = musicSubtitle.file;
+	var src = musicSubtitleUrl(url);
+	if (!file || !src) { return; }
+	musicSubtitle.overlayLoadedFor = file;
+	musicSubtitle.cues = [];
+	musicSubtitleOverlayPaint();
+	$.ajax({
+		url: src + '&_=' + Date.now(),
+		dataType: 'text',
+		cache: false,
+		success: function (text) {
+			if (musicSubtitle.file !== file) { return; }
+			musicSubtitle.cues = musicSubtitleParseVtt(text);
+			musicSubtitleOverlayArm();
+			musicSubtitleOverlayPaint();
+		},
+		error: function () {
+			if (musicSubtitle.file !== file) { return; }
+			musicSubtitle.cues = [];
+			musicSubtitleOverlayPaint();
+		}
+	});
+}
+
 function musicSubtitleSetSrc(url) {
+	if (musicSubtitleEngineOnly()) { musicSubtitleLoadText(url); return; }
 	var track = document.getElementById('video_subtitles');
 	var src = musicSubtitleUrl(url);
 	if (!track || !src) { return; }
@@ -4823,6 +4946,9 @@ function musicSubtitleTrackStart(url, entry) {
 	musicSubtitle.file = entry.file || '';
 	musicSubtitle.key = entry.key || entry.file_uuid || entry.file || '';
 	musicSubtitle.cancelled = {};
+	musicSubtitle.cues = [];
+	musicSubtitle.ended = 0;
+	musicSubtitleOverlayStop();
 	var mode = musicSubtitleMode();
 	musicSubtitlePaintSelect(mode);
 	musicSubtitleApplyMode(mode, entry);
@@ -4831,12 +4957,18 @@ function musicSubtitleTrackStart(url, entry) {
 function musicSubtitleApplyMode(mode, entry) {
 	mode = musicSubtitleModeNormalise(mode);
 	musicSubtitleStopPoll();
-	if (mode === 'none') { musicSubtitleReset(); musicSubtitleStatus(''); return; }
-	if (!musicSubtitle.file) { return; }
-	if (typeof musicEngineOnlyFile == 'function' && musicEngineOnlyFile(musicSubtitle.file)) {
+	if (mode === 'none') {
 		musicSubtitleReset();
+		musicSubtitle.cues = [];
+		musicSubtitle.ended = 0;
+		musicSubtitleOverlayStop();
+		musicSubtitleOverlayPaint();
+		musicSubtitleStatus('');
 		return;
 	}
+	if (!musicSubtitle.file) { return; }
+	// An engine-only container has no browser text track; SetSrc fetches the
+	// sidecar and the overlay draws it, so it is not skipped here.
 	if (mode === 'existing') {
 		musicSubtitleSetSrc(musicSubtitle.url);
 		musicSubtitleStatus('');
@@ -5283,13 +5415,11 @@ function mediaMaker(data) {
 				// watched back. A new film starts from a bare track; only a film is
 				// asked for subtitles, so a song never leaves one pending or painted.
 				// A container only the engine can open has no browser-parsable text
-				// track; the theatre leaves subtitles out for it (chapters still come
-				// from the probe).
+				// track; TrackStart fetches its sidecar and draws the cues in the
+				// overlay instead (chapters still come from the probe).
 				musicSubtitleReset();
 				if (tree.songs[0] && tree.songs[0].type == 'video') {
-					if (!musicEngineOnlyFile(tree.songs[0].file)) {
-						musicSubtitleTrackStart(url, tree.songs[0]);
-					}
+					musicSubtitleTrackStart(url, tree.songs[0]);
 				}
 				tree.sound.video = true;
 				tree.sound.html5 = true;
@@ -5471,6 +5601,15 @@ function mediaMaker(data) {
 						if (subtitle_text) {
 							var subtitle_showing = musicSubtitleMode() !== 'none';
 							subtitle_text.mode = (subtitle_parsed && !tree.sound.ended && subtitle_showing) ? 'showing' : 'hidden';
+						}
+						if (typeof musicSubtitleEngineOnly === 'function' && musicSubtitleEngineOnly()) {
+							musicSubtitleOverlayArm();
+							var subtitle_duration = (typeof musicVideoDuration == 'function') ? musicVideoDuration() : (tree.sound.duration || 0);
+							if (musicSubtitle.ended && subtitle_duration > 0 && musicIntroNow() < subtitle_duration - 0.5) { musicSubtitle.ended = 0; }
+							musicSubtitleOverlayPaint();
+							if (!musicSubtitle.cues.length && musicSubtitleMode() !== 'none' && musicSubtitle.url && musicSubtitle.overlayLoadedFor !== musicSubtitle.file) {
+								musicSubtitleLoadText(musicSubtitle.url);
+							}
 						}
 						// A seek is where the media clock and the wall clock disagree: the
 						// interval can be late without the track having jumped, and the
@@ -11560,6 +11699,11 @@ function musicVideoSubtitles(v) {
 			if (text) { break; }
 		}
 	} catch (e) {}
+	// An engine-only film has no browser text track; the parsed sidecar cues are
+	// the same line the local overlay draws.
+	if (!text && musicSubtitle.cues && musicSubtitle.cues.length) {
+		text = musicSubtitleCueAt(musicSubtitle.cues, (v && typeof v.currentTime == 'number') ? v.currentTime : musicIntroNow());
+	}
 	// a WebVTT cue may carry inline markup; the native overlay draws it, the
 	// receiver's line is plain text
 	text = String(text || '').replace(/<[^>]*>/g, '');
