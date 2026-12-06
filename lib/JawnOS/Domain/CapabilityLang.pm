@@ -67,6 +67,35 @@ my %CAP_PRIM_SURFACE = (
 my %CAP_GROUPS = map { $_ => 1 } qw(records apps media comms house system generate remote);
 my %CAP_SURFACES = map { $_ => 1 } qw(voice guide associate peer script);
 
+# The slot vocabulary. A type is a promise the executor can check: `number` is
+# numeric, `enum` is narrowed by `values`, and the named types are non-empty
+# names. An unknown type is refused, so a typo cannot silently mean `string`.
+my %CAP_SLOT_TYPES = map { $_ => 1 } qw(
+	app person place period instant duration money measure string number enum boolean
+);
+
+# A value against a compiled slot spec. Returns (ok, why) so the caller can name
+# the failing rule: type, min, max or value. An empty/undefined value is a type
+# failure here; a caller decides separately whether an absent slot is allowed.
+sub _cap_slot_value_ok {
+	my ($spec, $value) = @_;
+	$spec = {} unless ref $spec eq 'HASH';
+	return (0, 'type') if ref $value;
+	return (0, 'type') unless defined $value && length "$value";
+	my $type = $spec->{type} // 'string';
+	if ($type eq 'number') {
+		return (0, 'type') unless "$value" =~ /^-?\d+(?:\.\d+)?$/;
+		my $n = 0 + $value;
+		return (0, 'min') if defined $spec->{min} && !ref $spec->{min} && $n < $spec->{min};
+		return (0, 'max') if defined $spec->{max} && !ref $spec->{max} && $n > $spec->{max};
+	}
+	if (ref $spec->{values} eq 'ARRAY' && @{ $spec->{values} }) {
+		my %allowed = map { defined $_ ? ("$_" => 1) : () } @{ $spec->{values} };
+		return (0, 'value') unless $allowed{"$value"};
+	}
+	return (1, '');
+}
+
 # ---- reader ---------------------------------------------------------------
 
 sub _cap_lang_slurp {
@@ -89,22 +118,23 @@ sub _cap_lang_tokens {
 	my $n = length $text;
 	my $i = 0;
 	while ($i < $n) {
+		my $start = $i;
 		my $c = substr($text, $i, 1);
 		if ($c =~ /\s/) { $i++; next; }
 		if ($c eq ';') {
 			$i++ while $i < $n && substr($text, $i, 1) ne "\n";
 			next;
 		}
-		if ($c eq '(') { push @tok, { t => 'open' };  $i++; next; }
-		if ($c eq ')') { push @tok, { t => 'close' }; $i++; next; }
-		if ($c eq "'") { push @tok, { t => 'quote' }; $i++; next; }
-		if ($c eq '`') { push @tok, { t => 'quasi' }; $i++; next; }
+		if ($c eq '(') { push @tok, { t => 'open', pos => $start };  $i++; next; }
+		if ($c eq ')') { push @tok, { t => 'close', pos => $start }; $i++; next; }
+		if ($c eq "'") { push @tok, { t => 'quote', pos => $start }; $i++; next; }
+		if ($c eq '`') { push @tok, { t => 'quasi', pos => $start }; $i++; next; }
 		if ($c eq ',') {
 			if (substr($text, $i + 1, 1) eq '@') {
-				push @tok, { t => 'splice' }; $i += 2;
+				push @tok, { t => 'splice', pos => $start }; $i += 2;
 			}
 			else {
-				push @tok, { t => 'unquote' }; $i++;
+				push @tok, { t => 'unquote', pos => $start }; $i++;
 			}
 			next;
 		}
@@ -127,11 +157,10 @@ sub _cap_lang_tokens {
 				$s .= $d;
 				$i++;
 			}
-			return { ok => 0, error => 'unterminated_string' } unless $closed;
-			push @tok, { t => 'str', v => $s };
+			return { ok => 0, error => 'unterminated_string', pos => $start } unless $closed;
+			push @tok, { t => 'str', v => $s, pos => $start };
 			next;
 		}
-		my $start = $i;
 		while ($i < $n) {
 			my $d = substr($text, $i, 1);
 			last if $d =~ /[\s()\[\]{}'`,;"]/;
@@ -140,19 +169,19 @@ sub _cap_lang_tokens {
 		my $atom = substr($text, $start, $i - $start);
 		next unless length $atom;
 		if ($atom =~ /^-?\d+(?:\.\d+)?$/) {
-			push @tok, { t => 'num', v => 0 + $atom };
+			push @tok, { t => 'num', v => 0 + $atom, pos => $start };
 		}
 		elsif ($atom =~ /^:([A-Za-z0-9_.-]+)$/) {
-			push @tok, { t => 'kw', v => $1 };
+			push @tok, { t => 'kw', v => $1, pos => $start };
 		}
 		elsif ($atom eq '#t' || $atom eq 'true') {
-			push @tok, { t => 'bool', v => 1 };
+			push @tok, { t => 'bool', v => 1, pos => $start };
 		}
 		elsif ($atom eq '#f' || $atom eq 'false') {
-			push @tok, { t => 'bool', v => 0 };
+			push @tok, { t => 'bool', v => 0, pos => $start };
 		}
 		else {
-			push @tok, { t => 'sym', v => $atom };
+			push @tok, { t => 'sym', v => $atom, pos => $start };
 		}
 	}
 	return { ok => 1, tokens => \@tok };
@@ -160,26 +189,29 @@ sub _cap_lang_tokens {
 
 # Parse tokens into typed nodes. A prefix quote becomes the list form, so the
 # compiler only ever sees lists, symbols, strings, numbers, keywords and bools.
+# Every node keeps the offset of the token that opened it, which is how an
+# error later names a line and column.
 sub _cap_lang_parse {
 	my ($tokens) = @_;
 	my $pos = 0;
+	my $last_pos = @$tokens ? $tokens->[-1]{pos} : 0;
 	my $parse_one;
 	$parse_one = sub {
-		return { ok => 0, error => 'unexpected_end' } if $pos >= @$tokens;
+		return { ok => 0, error => 'unexpected_end', pos => $last_pos } if $pos >= @$tokens;
 		my $t = $tokens->[$pos++];
 		if ($t->{t} eq 'open') {
 			my @items;
 			while (1) {
-				return { ok => 0, error => 'unclosed_list' } if $pos >= @$tokens;
+				return { ok => 0, error => 'unclosed_list', pos => $t->{pos} } if $pos >= @$tokens;
 				my $nt = $tokens->[$pos];
 				if ($nt->{t} eq 'close') { $pos++; last; }
 				my $r = $parse_one->();
 				return $r unless $r->{ok};
 				push @items, $r->{node};
 			}
-			return { ok => 1, node => { k => 'list', v => \@items } };
+			return { ok => 1, node => { k => 'list', v => \@items, pos => $t->{pos} } };
 		}
-		return { ok => 0, error => 'unexpected_close' } if $t->{t} eq 'close';
+		return { ok => 0, error => 'unexpected_close', pos => $t->{pos} } if $t->{t} eq 'close';
 		if ($t->{t} eq 'quote' || $t->{t} eq 'quasi' || $t->{t} eq 'unquote' || $t->{t} eq 'splice') {
 			my $r = $parse_one->();
 			return $r unless $r->{ok};
@@ -187,16 +219,16 @@ sub _cap_lang_parse {
 				: $t->{t} eq 'quasi'   ? 'quasiquote'
 				: $t->{t} eq 'unquote' ? 'unquote'
 				: 'unquote-splicing';
-			return { ok => 1, node => { k => 'list', v => [
-				{ k => 'sym', v => $sym }, $r->{node},
+			return { ok => 1, node => { k => 'list', pos => $t->{pos}, v => [
+				{ k => 'sym', v => $sym, pos => $t->{pos} }, $r->{node},
 			] } };
 		}
-		return { ok => 1, node => { k => 'str',  v => $t->{v} } } if $t->{t} eq 'str';
-		return { ok => 1, node => { k => 'num',  v => $t->{v} } } if $t->{t} eq 'num';
-		return { ok => 1, node => { k => 'kw',   v => $t->{v} } } if $t->{t} eq 'kw';
-		return { ok => 1, node => { k => 'bool', v => $t->{v} } } if $t->{t} eq 'bool';
-		return { ok => 1, node => { k => 'sym',  v => $t->{v} } } if $t->{t} eq 'sym';
-		return { ok => 0, error => 'bad_token' };
+		return { ok => 1, node => { k => 'str',  v => $t->{v}, pos => $t->{pos} } } if $t->{t} eq 'str';
+		return { ok => 1, node => { k => 'num',  v => $t->{v}, pos => $t->{pos} } } if $t->{t} eq 'num';
+		return { ok => 1, node => { k => 'kw',   v => $t->{v}, pos => $t->{pos} } } if $t->{t} eq 'kw';
+		return { ok => 1, node => { k => 'bool', v => $t->{v}, pos => $t->{pos} } } if $t->{t} eq 'bool';
+		return { ok => 1, node => { k => 'sym',  v => $t->{v}, pos => $t->{pos} } } if $t->{t} eq 'sym';
+		return { ok => 0, error => 'bad_token', pos => $t->{pos} };
 	};
 	my @forms;
 	while ($pos < @$tokens) {
@@ -253,6 +285,72 @@ sub _cap_lang_value {
 	}
 	return $n->{v} if $k eq 'str' || $k eq 'num' || $k eq 'kw' || $k eq 'bool';
 	return undef;
+}
+
+# ---- diagnostics ----------------------------------------------------------
+
+# A node remembers its character offset from the reader. With the source text,
+# an offset becomes a line and a 1-based column, so an error can point at the
+# form. `errors` stays the bare-code list callers already compare; the compiler
+# also returns `diagnostics` with { code, line, column, suggest }.
+sub _cap_lang_line_col {
+	my ($text, $pos) = @_;
+	return (0, 0) unless defined $text && defined $pos && $pos >= 0;
+	my $head = substr($text, 0, $pos);
+	my $line = ($head =~ tr/\n//) + 1;
+	my $last = rindex($head, "\n");
+	return ($line, $pos - $last);
+}
+
+sub _cap_lang_levenshtein {
+	my ($a, $b) = @_;
+	$a = '' unless defined $a;
+	$b = '' unless defined $b;
+	my @prev = (0 .. length $b);
+	my @cur;
+	for my $i (1 .. length $a) {
+		@cur = ($i);
+		my $ca = substr($a, $i - 1, 1);
+		for my $j (1 .. length $b) {
+			my $cost = $ca eq substr($b, $j - 1, 1) ? 0 : 1;
+			my $del = $prev[$j] + 1;
+			my $ins = $cur[$j - 1] + 1;
+			my $sub = $prev[$j - 1] + $cost;
+			my $min = $del < $ins ? $del : $ins;
+			$min = $sub if $sub < $min;
+			$cur[$j] = $min;
+		}
+		@prev = @cur;
+	}
+	return @prev ? $prev[-1] : 0;
+}
+
+# The closest candidate within a small edit distance, or ''. Short names get a
+# tighter limit so a one-letter answer is a correction, not a guess.
+sub _cap_lang_suggest {
+	my ($word, @candidates) = @_;
+	return '' unless defined $word && length $word;
+	my $limit = length($word) >= 7 ? 3 : 2;
+	my ($best, $bestd) = ('', $limit + 1);
+	foreach my $c (@candidates) {
+		next unless defined $c && length $c && $c ne $word;
+		my $d = &_cap_lang_levenshtein($word, $c);
+		if ($d < $bestd) { $bestd = $d; $best = $c; }
+	}
+	return $bestd <= $limit ? $best : '';
+}
+
+sub _cap_lang_diag {
+	my ($text, $where, $code, $suggest) = @_;
+	my $pos = ref $where eq 'HASH' ? ($where->{pos} // -1)
+		: (defined $where ? $where : -1);
+	my ($line, $column) = &_cap_lang_line_col($text, $pos);
+	return {
+		code => defined $code ? "$code" : '',
+		line => $line,
+		column => $column,
+		(defined $suggest && length $suggest ? (suggest => $suggest) : ()),
+	};
 }
 
 # ---- conditions and schedules ---------------------------------------------
@@ -534,19 +632,19 @@ sub _cap_lang_collect_macros {
 	foreach my $f (@$forms) {
 		next unless &_cap_lang_head($f) eq 'defmacro';
 		my $sig = $f->{v}[1];
-		return { ok => 0, error => 'bad_defmacro' }
+		return { ok => 0, error => 'bad_defmacro', pos => $f->{pos} }
 			unless &_cap_lang_is_list($sig) && @{ $sig->{v} };
 		my $name = &_cap_lang_head($sig);
-		return { ok => 0, error => 'bad_macro_name' }
+		return { ok => 0, error => 'bad_macro_name', pos => $sig->{pos} }
 			unless $name =~ /^[a-z][a-z0-9_-]*$/;
 		my @params;
 		foreach my $p (@{ $sig->{v} }[ 1 .. $#{$sig->{v}} ]) {
-			return { ok => 0, error => 'bad_macro_param' }
+			return { ok => 0, error => 'bad_macro_param', pos => $p->{pos} }
 				unless ref $p eq 'HASH' && ($p->{k} // '') eq 'sym';
 			push @params, $p->{v};
 		}
 		my @body = @{ $f->{v} }[ 2 .. $#{$f->{v}} ];
-		return { ok => 0, error => 'macro_needs_one_body' } unless @body == 1;
+		return { ok => 0, error => 'macro_needs_one_body', pos => $f->{pos} } unless @body == 1;
 		$macros{$name} = { params => \@params, body => $body[0] };
 	}
 	return { ok => 1, macros => \%macros };
@@ -555,14 +653,17 @@ sub _cap_lang_collect_macros {
 # ---- capability compilation ----------------------------------------------
 
 # Slots are declared as
-#   (name type ["description"] [required ["required text"]] [(values a b c)])
+#   (name type ["description"] [required ["required text"]] [(values a b)]
+#    [(range min max)] [(default value)])
 # A plain string after the type is the parameter's prose description; a plain
 # string right after the `required` marker is the prose for that required field.
-# Both are optional and are carried to the capability record as `params` and
-# `required` (slot symbol -> prose).
+# `one-of` is an alias of `values`; `range` is only for a number; `default` is a
+# literal the executor uses when the argument is absent. The type is checked
+# against the slot vocabulary, so a typo cannot silently become `string`.
 sub _cap_lang_slots {
-	my ($nodes, $errors) = @_;
+	my ($nodes, $errors, $opts, $diag) = @_;
 	my %slots;
+	$diag ||= sub {};
 	foreach my $n (@$nodes) {
 		next unless &_cap_lang_is_list($n) && @{ $n->{v} };
 		my $name = &_cap_lang_head($n);
@@ -572,6 +673,11 @@ sub _cap_lang_slots {
 			? $rest[0]{v}
 			: 'string';
 		my $slot = { type => $type, required => 0 };
+		if (!$CAP_SLOT_TYPES{$type}) {
+			push @$errors, 'bad_slot_type:' . $name . ':' . $type;
+			$diag->($n, 'bad_slot_type:' . $name . ':' . $type,
+				&_cap_lang_suggest($type, sort keys %CAP_SLOT_TYPES));
+		}
 		my @tail = @rest[ 1 .. $#rest ];
 		for (my $i = 0; $i < @tail; $i++) {
 			my $r = $tail[$i];
@@ -587,11 +693,60 @@ sub _cap_lang_slots {
 					$i++;
 				}
 			}
-			elsif ($h eq 'values' && &_cap_lang_is_list($r)) {
-				$slot->{values} = [ map { &_cap_lang_value($_) } @{ $r->{v} }[ 1 .. $#{$r->{v}} ] ];
+			elsif (($h eq 'values' || $h eq 'one-of') && &_cap_lang_is_list($r)) {
+				my @vals = grep { defined $_ && !ref $_ }
+					map { &_cap_lang_value($_) } @{ $r->{v} }[ 1 .. $#{$r->{v}} ];
+				if (@vals) { $slot->{values} = \@vals; }
+				else {
+					push @$errors, 'empty_values:' . $name;
+					$diag->($r, 'empty_values:' . $name);
+				}
+			}
+			elsif ($h eq 'range' && &_cap_lang_is_list($r)) {
+				my @rn = @{ $r->{v} }[ 1 .. $#{$r->{v}} ];
+				my ($lo, $hi) = map { &_cap_lang_atom($_) } @rn;
+				my $numeric = @rn == 2
+					&& defined $lo && defined $hi && !ref $lo && !ref $hi
+					&& $lo =~ /^-?\d+(?:\.\d+)?$/ && $hi =~ /^-?\d+(?:\.\d+)?$/;
+				if (!$numeric) {
+					push @$errors, 'bad_range:' . $name;
+					$diag->($r, 'bad_range:' . $name);
+				}
+				elsif ($type ne 'number') {
+					push @$errors, 'range_needs_number:' . $name;
+					$diag->($r, 'range_needs_number:' . $name);
+				}
+				elsif (0 + $lo > 0 + $hi) {
+					push @$errors, 'bad_range:' . $name;
+					$diag->($r, 'bad_range:' . $name);
+				}
+				else {
+					$slot->{min} = 0 + $lo;
+					$slot->{max} = 0 + $hi;
+				}
+			}
+			elsif ($h eq 'default' && &_cap_lang_is_list($r) && @{ $r->{v} } >= 2) {
+				my $v = &_cap_lang_value($r->{v}[1]);
+				if (ref $v) {
+					push @$errors, 'bad_default:' . $name;
+					$diag->($r, 'bad_default:' . $name);
+				}
+				else { $slot->{default} = $v; }
 			}
 			elsif (&_cap_lang_is_str($r) && !defined $slot->{desc}) {
 				$slot->{desc} = $r->{v};
+			}
+			elsif (length $h) {
+				push @$errors, 'unknown_slot_clause:' . $name . ':' . $h;
+				$diag->($r, 'unknown_slot_clause:' . $name . ':' . $h,
+					&_cap_lang_suggest($h, qw(required values one-of range default)));
+			}
+		}
+		if (defined $slot->{default}) {
+			my ($ok, $why) = &_cap_slot_value_ok($slot, $slot->{default});
+			if (!$ok) {
+				push @$errors, 'bad_default:' . $name . ':' . $why;
+				$diag->($n, 'bad_default:' . $name . ':' . $why);
 			}
 		}
 		$slots{$name} = $slot;
@@ -774,6 +929,12 @@ sub _cap_lang_compile_one {
 		source      => 'jawncode',
 	);
 	my @errors;
+	my @diags;
+	my @examples;
+	my $diag = sub {
+		my ($node, $code, $suggest) = @_;
+		push @diags, &_cap_lang_diag($opts->{source_text}, $node, $code, $suggest);
+	};
 	foreach my $c (@{ $form->{v} }[ 2 .. $#{$form->{v}} ]) {
 		my $h = &_cap_lang_head($c);
 		my @a = @{ $c->{v} }[ 1 .. $#{$c->{v}} ];
@@ -782,12 +943,18 @@ sub _cap_lang_compile_one {
 		}
 		elsif ($h eq 'effect') {
 			my $e = @a && ref $a[0] eq 'HASH' && ($a[0]{k} // '') eq 'kw' ? $a[0]{v} : '';
-			push @errors, 'bad_effect' unless exists $CAP_EFFECT_RANK{$e};
+			unless (exists $CAP_EFFECT_RANK{$e}) {
+				push @errors, 'bad_effect';
+				$diag->($c, 'bad_effect', &_cap_lang_suggest($e, @CAP_EFFECT_ORDER));
+			}
 			$ir{effect} = $e;
 		}
 		elsif ($h eq 'group') {
 			my $g = @a && ref $a[0] eq 'HASH' && ($a[0]{k} // '') eq 'kw' ? $a[0]{v} : '';
-			push @errors, 'bad_group' unless $CAP_GROUPS{$g};
+			unless ($CAP_GROUPS{$g}) {
+				push @errors, 'bad_group';
+				$diag->($c, 'bad_group', &_cap_lang_suggest($g, sort keys %CAP_GROUPS));
+			}
 			$ir{group} = $g;
 		}
 		elsif ($h eq 'desc') {
@@ -823,17 +990,26 @@ sub _cap_lang_compile_one {
 		}
 		elsif ($h eq 'cost') {
 			my $v = @a && ref $a[0] eq 'HASH' && ($a[0]{k} // '') eq 'kw' ? $a[0]{v} : '';
-			push @errors, 'bad_cost' unless $v =~ /^(?:fast|model|batch)$/;
+			unless ($v =~ /^(?:fast|model|batch)$/) {
+				push @errors, 'bad_cost';
+				$diag->($c, 'bad_cost', &_cap_lang_suggest($v, qw(fast model batch)));
+			}
 			$ir{cost} = $v;
 		}
 		elsif ($h eq 'scope') {
 			my $v = @a && ref $a[0] eq 'HASH' && ($a[0]{k} // '') eq 'kw' ? $a[0]{v} : '';
-			push @errors, 'bad_scope' unless $v =~ /^(?:local|peer)$/;
+			unless ($v =~ /^(?:local|peer)$/) {
+				push @errors, 'bad_scope';
+				$diag->($c, 'bad_scope', &_cap_lang_suggest($v, qw(local peer)));
+			}
 			$ir{scope} = $v;
 		}
 		elsif ($h eq 'permission') {
 			my $v = @a && ref $a[0] eq 'HASH' && ($a[0]{k} // '') eq 'kw' ? $a[0]{v} : '';
-			push @errors, 'bad_permission' unless $v =~ /^[a-z][a-z0-9_]{1,20}$/;
+			unless ($v =~ /^[a-z][a-z0-9_]{1,20}$/) {
+				push @errors, 'bad_permission';
+				$diag->($c, 'bad_permission');
+			}
 			$ir{permission} = $v;
 		}
 		elsif ($h eq 'confirm') {
@@ -843,45 +1019,84 @@ sub _cap_lang_compile_one {
 			my @s = map {
 				ref $_ eq 'HASH' && ($_->{k} // '') eq 'kw' ? $_->{v} : ()
 			} @a;
-			push @errors, 'bad_surface' if grep { !$CAP_SURFACES{$_} } @s;
+			foreach my $s (@s) {
+				next if $CAP_SURFACES{$s};
+				push @errors, 'bad_surface';
+				$diag->($c, 'bad_surface:' . $s, &_cap_lang_suggest($s, sort keys %CAP_SURFACES));
+			}
 			$ir{surfaces} = \@s if @s;
 		}
 		elsif ($h eq 'slots') {
-			$ir{slots} = &_cap_lang_slots(\@a, \@errors);
+			$ir{slots} = &_cap_lang_slots(\@a, \@errors, $opts, $diag);
 		}
 		elsif ($h eq 'does') {
 			foreach my $term (@a) {
 				my $x = &_cap_lang_expand($term, $macros, 0);
-				if (&_cap_lang_is_err($x)) { push @errors, $x->{v}; next; }
+				if (&_cap_lang_is_err($x)) {
+					push @errors, $x->{v};
+					$diag->($term, $x->{v});
+					next;
+				}
 				my $prim = &_cap_lang_term($x);
-				if (&_cap_lang_is_err($prim)) { push @errors, $prim->{v}; next; }
+				if (&_cap_lang_is_err($prim)) {
+					push @errors, $prim->{v};
+					my ($bad) = $prim->{v} =~ /^unknown_primitive:(.*)$/;
+					$diag->($term, $prim->{v}, defined $bad ? &_cap_lang_suggest($bad,
+						qw(say find open-app play-music app set-setting toggle stage tool run-command compute)) : '');
+					next;
+				}
 				push @{ $ir{body} }, $prim;
 			}
 		}
 		elsif ($h eq 'when') {
-			push @errors, 'duplicate_when' if exists $ir{when};
-			push @errors, 'empty_when' unless @a;
+			if (exists $ir{when}) { push @errors, 'duplicate_when'; $diag->($c, 'duplicate_when'); }
+			if (!@a) { push @errors, 'empty_when'; $diag->($c, 'empty_when'); }
 			my @conds;
-			foreach my $c (@a) {
-				my $r = &_cap_lang_condition($c);
+			foreach my $cond (@a) {
+				my $r = &_cap_lang_condition($cond);
 				if ($r->{ok}) { push @conds, $r->{condition}; }
-				else { push @errors, $r->{error}; }
+				else { push @errors, $r->{error}; $diag->($cond, $r->{error}); }
 			}
 			$ir{when} = { all => \@conds } if @conds;
 		}
 		elsif ($h eq 'every') {
-			push @errors, 'duplicate_schedule' if exists $ir{schedule};
+			if (exists $ir{schedule}) { push @errors, 'duplicate_schedule'; $diag->($c, 'duplicate_schedule'); }
 			if (@a != 1) {
 				push @errors, 'every_needs_schedule';
+				$diag->($c, 'every_needs_schedule');
 			}
 			else {
 				my $r = &_cap_lang_schedule($a[0]);
 				if ($r->{ok}) { $ir{schedule} = $r->{schedule}; }
-				else { push @errors, $r->{error}; }
+				else { push @errors, $r->{error}; $diag->($a[0], $r->{error}); }
+			}
+		}
+		elsif ($h eq 'example') {
+			my $text = @a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '';
+			if (!length $text) {
+				push @errors, 'example_needs_text';
+				$diag->($c, 'example_needs_text');
+			}
+			else {
+				my %args;
+				foreach my $arg (@a[ 1 .. $#a ]) {
+					next unless &_cap_lang_is_list($arg) && @{ $arg->{v} };
+					my $slot = &_cap_lang_head($arg);
+					my $v = @{ $arg->{v} } >= 2 ? &_cap_lang_value($arg->{v}[1]) : undef;
+					if (!length $slot || ref $v) {
+						push @errors, 'example_arg_not_literal:' . $slot;
+						$diag->($arg, 'example_arg_not_literal:' . $slot);
+						next;
+					}
+					$args{$slot} = $v;
+				}
+				push @examples, { text => $text, args => \%args };
 			}
 		}
 		else {
 			push @errors, 'unknown_clause:' . $h;
+			$diag->($c, 'unknown_clause:' . $h, &_cap_lang_suggest($h,
+				qw(words effect group confirm desc route method function returns answers cost scope permission speech surfaces slots does when every source example)));
 		}
 	}
 	# The slot's prose is the contract's `params`/`required` data. Only slots
@@ -897,6 +1112,20 @@ sub _cap_lang_compile_one {
 	}
 	$ir{params} = \%param_prose;
 	$ir{required} = \%required_prose;
+	# An example is a grounded utterance and the args it should produce. It is
+	# checked against the slots once every clause has been read, so the clause
+	# order in the source does not matter.
+	foreach my $ex (@examples) {
+		foreach my $s (sort keys %{ $ex->{args} }) {
+			if (!exists $ir{slots}{$s}) {
+				$diag->($form, 'example_unknown_slot:' . $s);
+				next;
+			}
+			my ($ok, $why) = &_cap_slot_value_ok($ir{slots}{$s}, $ex->{args}{$s});
+			$diag->($form, 'example_bad_arg:' . $s . ':' . $why) if !$ok;
+		}
+	}
+	$ir{examples} = \@examples if @examples;
 	# An atomic capability names a route or a function instead of a composed
 	# `does` body; that is how the hand-written policy rows compile.
 	push @errors, 'no_body'
@@ -907,7 +1136,7 @@ sub _cap_lang_compile_one {
 	$ir{fingerprint} = 1 if $ir{effect} eq 'compute';
 	my $v = &capability_lang_validate(\%ir);
 	push @errors, @{ $v->{errors} || [] } unless $v->{ok};
-	return { ok => @errors ? 0 : 1, ir => \%ir, errors => \@errors };
+	return { ok => @errors ? 0 : 1, ir => \%ir, errors => \@errors, diagnostics => \@diags };
 }
 
 # Compile a `(program name (call "cap" (slot value) ...) ...)` form. A program
@@ -918,45 +1147,60 @@ sub _cap_lang_compile_program {
 	my ($form, $caps, $macros, $opts) = @_;
 	my $raw = $form->{v}[1];
 	my $raw_name = ref $raw eq 'HASH' && ($raw->{k} // '') eq 'sym' ? ($raw->{v} // '') : '';
-	return { ok => 0, errors => ['bad_program_name'] }
+	return { ok => 0, errors => ['bad_program_name'],
+		diagnostics => [ &_cap_lang_diag($opts->{source_text}, $form, 'bad_program_name') ] }
 		unless $raw_name =~ /^[a-z][a-z0-9_-]{1,40}$/;
 	(my $name = $raw_name) =~ tr/-/_/;
-	my (@steps, @errors);
+	my (@steps, @errors, @diags);
+	my $diag = sub {
+		my ($node, $code, $suggest) = @_;
+		push @diags, &_cap_lang_diag($opts->{source_text}, $node, $code, $suggest);
+	};
 	my ($when, $schedule);
 	foreach my $s (@{ $form->{v} }[ 2 .. $#{$form->{v}} ]) {
 		my $head = &_cap_lang_head($s);
 		if ($head eq 'when') {
 			my @a = @{ $s->{v} }[ 1 .. $#{$s->{v}} ];
-			push @errors, 'duplicate_when' if defined $when;
-			push @errors, 'empty_when' unless @a;
+			if (defined $when) { push @errors, 'duplicate_when'; $diag->($s, 'duplicate_when'); }
+			if (!@a) { push @errors, 'empty_when'; $diag->($s, 'empty_when'); }
 			my @conds;
-			foreach my $c (@a) {
-				my $r = &_cap_lang_condition($c);
+			foreach my $cond (@a) {
+				my $r = &_cap_lang_condition($cond);
 				if ($r->{ok}) { push @conds, $r->{condition}; }
-				else { push @errors, $r->{error}; }
+				else { push @errors, $r->{error}; $diag->($cond, $r->{error}); }
 			}
 			$when = { all => \@conds } if @conds;
 			next;
 		}
 		if ($head eq 'every') {
 			my @a = @{ $s->{v} }[ 1 .. $#{$s->{v}} ];
-			push @errors, 'duplicate_schedule' if defined $schedule;
+			if (defined $schedule) { push @errors, 'duplicate_schedule'; $diag->($s, 'duplicate_schedule'); }
 			if (@a != 1) {
 				push @errors, 'every_needs_schedule';
+				$diag->($s, 'every_needs_schedule');
 			}
 			else {
 				my $r = &_cap_lang_schedule($a[0]);
 				if ($r->{ok}) { $schedule = $r->{schedule}; }
-				else { push @errors, $r->{error}; }
+				else { push @errors, $r->{error}; $diag->($a[0], $r->{error}); }
 			}
 			next;
 		}
-		if ($head ne 'call') { push @errors, 'unknown_program_step:' . $head; next; }
+		if ($head ne 'call') {
+			push @errors, 'unknown_program_step:' . $head;
+			$diag->($s, 'unknown_program_step:' . $head, &_cap_lang_suggest($head, qw(call when every)));
+			next;
+		}
 		my @a = @{ $s->{v} }[ 1 .. $#{$s->{v}} ];
 		my $raw_cap = @a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '';
 		(my $cap_name = $raw_cap) =~ tr/-/_/;
 		my $cap = $caps->{$cap_name};
-		if (!$cap) { push @errors, 'unknown_capability:' . $cap_name; next; }
+		if (!$cap) {
+			push @errors, 'unknown_capability:' . $cap_name;
+			$diag->($s, 'unknown_capability:' . $cap_name,
+				&_cap_lang_suggest($cap_name, sort keys %$caps));
+			next;
+		}
 		my %args;
 		foreach my $arg (@a[ 1 .. $#a ]) {
 			next unless &_cap_lang_is_list($arg) && @{ $arg->{v} };
@@ -964,17 +1208,28 @@ sub _cap_lang_compile_program {
 			my $value = &_cap_lang_value($arg->{v}[1]);
 			if (ref $value eq 'HASH') {
 				push @errors, 'program_arg_not_literal:' . $slot;
+				$diag->($arg, 'program_arg_not_literal:' . $slot);
 				next;
 			}
 			$args{$slot} = $value if length $slot;
 		}
 		foreach my $slot (keys %{ $cap->{slots} || {} }) {
 			next unless $cap->{slots}{$slot}{required};
-			push @errors, 'missing_arg:' . $cap_name . '/' . $slot unless exists $args{$slot};
+			next if exists $args{$slot};
+			push @errors, 'missing_arg:' . $cap_name . '/' . $slot;
+			$diag->($s, 'missing_arg:' . $cap_name . '/' . $slot);
 		}
 		foreach my $slot (sort keys %args) {
-			push @errors, 'unknown_arg:' . $cap_name . '/' . $slot
-				unless exists $cap->{slots}{$slot};
+			if (!exists $cap->{slots}{$slot}) {
+				push @errors, 'unknown_arg:' . $cap_name . '/' . $slot;
+				$diag->($s, 'unknown_arg:' . $cap_name . '/' . $slot);
+				next;
+			}
+			my ($ok, $why) = &_cap_slot_value_ok($cap->{slots}{$slot}, $args{$slot});
+			if (!$ok) {
+				push @errors, 'bad_arg:' . $cap_name . '/' . $slot . ':' . $why;
+				$diag->($s, 'bad_arg:' . $cap_name . '/' . $slot . ':' . $why);
+			}
 		}
 		push @steps, {
 			capability  => $cap_name,
@@ -985,6 +1240,7 @@ sub _cap_lang_compile_program {
 		};
 	}
 	push @errors, 'no_steps' unless @steps;
+	$diag->($form, 'no_steps') unless @steps;
 	my ($rank, $fingerprint) = (0, 0);
 	foreach my $st (@steps) {
 		my $r = $CAP_EFFECT_RANK{ $st->{effect} } // 0;
@@ -1002,19 +1258,25 @@ sub _cap_lang_compile_program {
 	};
 	$program->{when} = $when if defined $when;
 	$program->{schedule} = $schedule if defined $schedule;
-	return { ok => @errors ? 0 : 1, program => $program, errors => \@errors };
+	return { ok => @errors ? 0 : 1, program => $program, errors => \@errors, diagnostics => \@diags };
 }
 
 # Compile a whole source: collect macros, then compile every capability form.
 sub capability_lang_compile {
 	my ($text, %opts) = @_;
 	my $read = &capability_lang_read($text);
-	return { ok => 0, capabilities => [], programs => [], errors => [ $read->{error} // 'read_failed' ] }
-		unless $read->{ok};
+	unless ($read->{ok}) {
+		my $code = $read->{error} // 'read_failed';
+		return { ok => 0, capabilities => [], programs => [], errors => [ $code ],
+			diagnostics => [ &_cap_lang_diag($text, $read->{pos}, $code) ] };
+	}
 	my $mc = &_cap_lang_collect_macros($read->{forms});
-	return { ok => 0, capabilities => [], programs => [], errors => [ $mc->{error} ] }
-		unless $mc->{ok};
-	my (@caps, @program_forms, @errors);
+	unless ($mc->{ok}) {
+		return { ok => 0, capabilities => [], programs => [], errors => [ $mc->{error} ],
+			diagnostics => [ &_cap_lang_diag($text, $mc->{pos}, $mc->{error}) ] };
+	}
+	my (@caps, @program_forms, @errors, @diagnostics);
+	my %copts = (%opts, source_text => $text);
 	my %seen;
 	foreach my $f (@{ $read->{forms} }) {
 		my $h = &_cap_lang_head($f);
@@ -1024,24 +1286,26 @@ sub capability_lang_compile {
 			push @errors, 'unknown_form:' . $h;
 			next;
 		}
-		my $one = &_cap_lang_compile_one($f, $mc->{macros}, \%opts);
+		my $one = &_cap_lang_compile_one($f, $mc->{macros}, \%copts);
 		if ($one->{ir} && $one->{ir}{name}) {
 			my $n = $one->{ir}{name};
 			if ($seen{$n}++) { push @errors, 'duplicate_capability:' . $n; next; }
 		}
 		push @caps, $one->{ir} if $one->{ir};
 		push @errors, @{ $one->{errors} || [] } unless $one->{ok};
+		push @diagnostics, @{ $one->{diagnostics} || [] };
 	}
 	my %caps_by = map { $_->{name} => $_ } @caps;
 	my (@programs, %seen_program);
 	foreach my $f (@program_forms) {
-		my $one = &_cap_lang_compile_program($f, \%caps_by, $mc->{macros}, \%opts);
+		my $one = &_cap_lang_compile_program($f, \%caps_by, $mc->{macros}, \%copts);
 		if ($one->{program} && length($one->{program}{name} // '')) {
 			my $n = $one->{program}{name};
 			if ($seen_program{$n}++) { push @errors, 'duplicate_program:' . $n; next; }
 		}
 		push @programs, $one->{program} if $one->{program};
 		push @errors, @{ $one->{errors} || [] } unless $one->{ok};
+		push @diagnostics, @{ $one->{diagnostics} || [] };
 	}
 	push @errors, 'no_capabilities' unless @caps || @programs || @errors;
 	return {
@@ -1049,6 +1313,7 @@ sub capability_lang_compile {
 		capabilities => \@caps,
 		programs     => \@programs,
 		errors       => \@errors,
+		diagnostics  => \@diagnostics,
 	};
 }
 
@@ -1105,6 +1370,18 @@ sub capability_lang_validate {
 				push @errors, 'unknown_slot:' . $value->{slot}
 					unless exists $ir->{slots}{ $value->{slot} };
 			}
+		}
+	}
+	my $slots = ref $ir->{slots} eq 'HASH' ? $ir->{slots} : {};
+	foreach my $ex (@{ ref $ir->{examples} eq 'ARRAY' ? $ir->{examples} : [] }) {
+		next unless ref $ex eq 'HASH';
+		push @errors, 'bad_example'
+			unless defined $ex->{text} && !ref $ex->{text} && length $ex->{text};
+		my $args = ref $ex->{args} eq 'HASH' ? $ex->{args} : {};
+		foreach my $s (sort keys %$args) {
+			if (!exists $slots->{$s}) { push @errors, 'example_unknown_slot:' . $s; next; }
+			my ($ok, $why) = &_cap_slot_value_ok($slots->{$s}, $args->{$s});
+			push @errors, 'example_bad_arg:' . $s . ':' . $why unless $ok;
 		}
 	}
 	return { ok => @errors ? 0 : 1, errors => \@errors };

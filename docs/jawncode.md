@@ -17,7 +17,11 @@ registry reads `perl/gb/guide_tools_generated.pl` (`t/639`) and
 (`t/640`), with their emitted jawncode checked in beside them. The app-action
 data is now compiled from the checked-in `perl/gb/app_actions.jawncode`
 (`t/642`); the hand-written `@gb::app_actions_fallback` rows are the
-equivalence reference and the home of the speech coderefs.
+equivalence reference and the home of the speech coderefs. A declaration is also
+a checked contract: a slot carries a type plus an optional range, closed set and
+default; an `example` form carries a grounded utterance and the arguments it
+should produce; and a refusal returns a line/column diagnostic with a suggestion
+(`t/651`).
 
 ## Why a language
 
@@ -88,13 +92,23 @@ Clauses:
 - `surfaces` — `:voice`, `:guide`, `:associate`, `:peer`, `:script`. Default
   `:guide :associate :script`.
 - `slots` — typed parameters:
-  `(name type ["description"] [required ["required text"]] [(values a b)])`.
+  `(name type ["description"] [required ["required text"]] [(values a b c)]
+  [(range min max)] [(default value)])`.
   A plain string after the type is the parameter's prose description; a plain
   string right after `required` is the prose for that required field. Both are
   carried to the record as the `params` and `required` maps (slot name →
-  prose). Types are the vocabulary the resolvers already use (`app`, `person`,
+  prose). `one-of` is an alias of `values`. `range` is only for a `number` and is
+  inclusive; `default` is a literal the executor uses when the argument is
+  absent. Types are the vocabulary the resolvers already use (`app`, `person`,
   `place`, `period`, `instant`, `duration`, `money`, `measure`, `string`,
-  `number`).
+  `number`) plus `enum` and `boolean`; an unknown type is refused, so a typo
+  cannot silently mean `string`.
+- `example` — a grounded utterance and the arguments it should produce:
+  `(example "turn it down" (by -10))`. The capability's slots are the only names
+  an example may bind, and every value is checked with the same rules the
+  executor applies. The Guide prompt carries up to three examples beside the
+  action and its schema, so the model sees a real input → args pair rather than
+  only a placeholder.
 - `does` — one or more terms.
 
 A capability may also be **atomic**: a `(route ...)` or `(function ...)` with no
@@ -468,7 +482,10 @@ the Guide's additions live in the mesh without a second compiler.
 
 - `capability_lang_read($text)` → typed forms.
 - `capability_lang_compile($text, %opts)` → `{ ok, capabilities, programs,
-  errors }`; the `action_kind` option resolves an `app` action's kind,
+  errors, diagnostics }`. `errors` is the bare-code list callers already
+  compare; `diagnostics` adds one `{ code, line, column, suggest }` per refusal
+  (when the compiler has the source), so the Guide can point at the form and
+  offer the nearest real name. `action_kind` resolves an `app` action's kind,
   `tool_kind` a guide tool's.
 - `capability_lang_validate($ir)` → the surface/primitive, slot-reference and
   fingerprint checks.
@@ -641,6 +658,7 @@ only on the surfaces it declares.
 | Read `perl/gb/app_actions.jawncode` as the emitter's input, not just its pin | **remaining**: the form carries slot names and `required`/`confirm` presence, not the `params` prose or the speech coderef, so the emitter still reads `@gb::app_actions_fallback` and pins the forms to `t/fixtures/jawncode-app-actions.json` |
 | Closed term VM for conditions and schedules (automation and control-surface bindings) | **landed**: `when`/`every` compile to declarative IR, the pure VM is `lib/JawnOS/Domain/JawncodeVm.pm`, pinned by `t/634`; the scheduler entry point (`jawncode_vm_tick`, local clock, `last_run` claim, `scripts/jawncode_tick.pl`) is `lib/JawnOS/Domain/JawncodeTick.pm`, pinned by `t/636`; the opt-in cadence (`jawncode_tick_tick` on the slow loop, Configure -> System switch/cadence, dispatcher + minion lock) is pinned by `t/637` |
 | `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | **partly landed**: `request_tool` takes a jawncode `source` and the compiler chooses `definition` vs `patch` (`t/633`); macro instantiation is still planned |
+| Slot schema (`range`/`one-of`/`default` and a checked type), `example` forms, and line/column diagnostics with suggestions | **landed** (`t/651`) |
 | A merged definition executes by name: slots bind, terms map to actions, gates/confirmation/stop are the program's, fingerprint gates compute/run-command | **landed** (`t/633`) |
 | `compute` is real: a closed expression evaluator behind the fingerprint gate, listed only on its declared surfaces | **landed** (`t/635`) |
 | Peer allow-list derives from the compiled `peer` surface; the eight built-in guide tools are one declared projection until the registry carries a peer surface of its own | **landed** (`t/641`) |
@@ -723,5 +741,10 @@ only on the surfaces it declares.
   binding outside the active set is neither offered nor accepted. A compiled
   peer definition and a learned verb still run, and the prompt's offered set
   equals the gate's accepted set.
+- `t/651-jawncode-contract.t` — the contract: slot types, `range`, `one-of`,
+  `default`, and `example`; an out-of-range example and program literal are
+  refused by name; a typo in a type, a slot clause or a primitive returns a
+  line/column diagnostic and the nearest real name; the example is part of the
+  reviewed hash; and the prompt carries the schema and the grounded example.
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.

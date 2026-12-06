@@ -41,6 +41,7 @@ package help;
 use strict;
 no warnings;
 use Mojo::Util qw(xml_escape);
+use Mojo::JSON ();
 
 # The date every topic is considered vetted as of, unless it carries its own
 # `verified`. The auditor compares this against the git history of the app's
@@ -760,6 +761,89 @@ sub definition_prompt_facts {
 	return (\@args, $desc);
 }
 
+# The slot schema a definition's compiled record carries, in prompt order. A
+# program's schema is the union of the slots its steps leave unbound, which is
+# exactly the argument list definition_prompt_facts already offers.
+sub definition_slot_specs {
+	my ($d, $surface) = @_;
+	return [] unless ref $d eq 'HASH';
+	my $compiled = $d->{'compiled'};
+	return [] unless ref $compiled eq 'HASH';
+	my %slots;
+	if (($compiled->{'kind'} // '') eq 'program') {
+		my %caps = map { ($_->{'name'} // '') => $_ }
+			grep { ref $_ eq 'HASH' } @{ $compiled->{'capabilities'} || [] };
+		foreach my $st (@{ $compiled->{'program'}{'steps'} || [] }) {
+			next unless ref $st eq 'HASH';
+			my $cap = $caps{ $st->{'capability'} // '' };
+			next unless $cap;
+			my $bound = ref $st->{'args'} eq 'HASH' ? $st->{'args'} : {};
+			my $s = ref $cap->{'slots'} eq 'HASH' ? $cap->{'slots'} : {};
+			foreach my $k (keys %$s) {
+				$slots{$k} = $s->{$k} unless exists $bound->{$k};
+			}
+		}
+	}
+	else {
+		my $cap = $compiled->{'capability'};
+		my $s = ref $cap eq 'HASH' && ref $cap->{'slots'} eq 'HASH' ? $cap->{'slots'} : {};
+		%slots = %$s;
+	}
+	return [ map {
+		{ name => $_, %{ ref $slots{$_} eq 'HASH' ? $slots{$_} : {} } }
+	} sort keys %slots ];
+}
+
+# One compact line the model can read: name:type, a closed set, a bound, a
+# required marker and a default. It is the same shape the executor enforces.
+sub _definition_slot_spec_text {
+	my ($specs) = @_;
+	return '' unless ref $specs eq 'ARRAY' && @$specs;
+	my @bits;
+	foreach my $s (@$specs) {
+		my $bit = $s->{'name'} . ':' . ($s->{'type'} // 'string');
+		if (ref $s->{'values'} eq 'ARRAY' && @{ $s->{'values'} }) {
+			$bit .= ' one-of(' . join(',', map { defined $_ ? $_ : '' } @{ $s->{'values'} }) . ')';
+		}
+		if (defined $s->{'min'} || defined $s->{'max'}) {
+			$bit .= ' ' . (defined $s->{'min'} ? $s->{'min'} : '')
+				. '..' . (defined $s->{'max'} ? $s->{'max'} : '');
+		}
+		$bit .= ' required' if $s->{'required'};
+		$bit .= ' default=' . $s->{'default'} if defined $s->{'default'};
+		push @bits, $bit;
+	}
+	my $text = join('; ', @bits);
+	return substr($text, 0, 300);
+}
+
+# The grounded input -> args pairs a definition carries, capped at three lines.
+# They are shown beside the action so the model has an example, not only a
+# placeholder, and the same pairs are the compiler's regression table.
+sub definition_prompt_examples {
+	my ($d) = @_;
+	return [] unless ref $d eq 'HASH' && ref $d->{'compiled'} eq 'HASH';
+	my $compiled = $d->{'compiled'};
+	my @caps = ($compiled->{'kind'} // '') eq 'program'
+		? grep { ref $_ eq 'HASH' } @{ $compiled->{'capabilities'} || [] }
+		: (ref $compiled->{'capability'} eq 'HASH' ? ($compiled->{'capability'}) : ());
+	my @out;
+	foreach my $cap (@caps) {
+		foreach my $ex (@{ ref $cap->{'examples'} eq 'ARRAY' ? $cap->{'examples'} : [] }) {
+			next unless ref $ex eq 'HASH' && defined $ex->{'text'} && !ref $ex->{'text'};
+			my $args = ref $ex->{'args'} eq 'HASH' ? $ex->{'args'} : {};
+			my $json = join('', map {
+				',"' . $_ . '":' . Mojo::JSON::encode_json($args->{$_})
+			} sort keys %$args);
+			push @out, Mojo::JSON::encode_json($ex->{'text'})
+				. ' -> {"action":' . Mojo::JSON::encode_json($d->{'name'} // '') . $json . '}';
+			last if @out >= 3;
+		}
+		last if @out >= 3;
+	}
+	return \@out;
+}
+
 # A gesture is listed only on the surfaces its row declares. No surfaces list is
 # listed nowhere; the default surface is the screen the Guide shares with the
 # person, so a caller that names none still gets a consistent answer.
@@ -831,7 +915,11 @@ sub learned_tool_lines {
 			my ($args, $desc) = &definition_prompt_facts($d, $surface);
 			my $ex = '{"action":"' . $d->{'name'} . '"' . join('', map { ',"' . $_ . '":"..."' } @{$args}) . '}';
 			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
-			$lines .= '  ' . $ex . $gap . $desc . "\n";
+			my $spec = &_definition_slot_spec_text(&definition_slot_specs($d, $surface));
+			$lines .= '  ' . $ex . $gap . $desc . (length $spec ? ' [' . $spec . ']' : '') . "\n";
+			foreach my $example ( @{ &definition_prompt_examples($d) } ) {
+				$lines .= '    e.g. ' . $example . "\n";
+			}
 		}
 		foreach my $g ( @{ &gesture_verb_names($surface, $app) } ) {
 			my @slots = ref $g->{'slots'} eq 'HASH' ? sort keys %{ $g->{'slots'} } : ();
