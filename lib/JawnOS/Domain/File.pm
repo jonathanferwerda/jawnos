@@ -765,6 +765,15 @@ sub basemap_newest {
 	return $newest;
 }
 
+# The intro rows describe the library's files, not the device that reads
+# them: the detector runs in a Minion worker, the player in an HTTP worker,
+# and a phone may read the same show. These two contexts are shared; every
+# other cache stays per device.
+sub cache_context_shared {
+	my $context = shift;
+	return (($context // '') =~ /^intro(?:_job)?$/) ? 1 : 0;
+}
+
 sub cache_set {
 	my ($params,$data) = @_;
 	my $app = &subs::unformat_name($params->{'app'});
@@ -781,7 +790,9 @@ sub cache_set {
 	else {
 		$warranty = &subs::ago_calc(&subs::setting_grabber({ app => $app, setting => 'warranty' }), &subs::rightNow()) || &subs::ago_calc(&subs::setting_grabber({ app => 'me', setting => 'warranty' }) || '-10d', &subs::rightNow());
 	}
-	my $key = { app => $app, context => $context, subcontext => $subcontext, device => $device };
+	my $shared = &cache_context_shared($context);
+	my $key = { app => $app, context => $context, subcontext => $subcontext };
+	$key->{'device'} = $device unless $shared;
 	my $value = {
 		data => $json_data,
 		timestamp => $timestamp,
@@ -813,17 +824,23 @@ sub cache_set {
 
 sub cache_delete {
 	my ($params) = @_;
-	$params->{'device'} = $device;
+	$params = { %{$params} } if ref $params eq 'HASH';
+	$params->{'device'} = $device unless &cache_context_shared($params->{'context'});
 	my ($db,$database,$sql) = &subs::database_grabber();
 	my $result = &db_delete('cache', $params);
 }
 
 sub cache_get {
 	my ($params) = @_;
-	$params->{'device'} = $device;
+	$params = { %{$params} } if ref $params eq 'HASH';
+	my $shared = &cache_context_shared($params->{'context'});
+	$params->{'device'} = $device unless $shared;
 	my $returner;
-	my $query = &subs::db_select_simple('cache', ['data','uuid','warranty'], $params);
+	my $query = &subs::db_select_simple('cache', ['data','uuid','warranty','server_time','timestamp'], $params);
 	my $results = $query ? $query->hashes : [];
+	if ($shared && scalar @{$results} > 1) {
+		@{$results} = sort { ($b->{'server_time'} || $b->{'timestamp'} || 0) <=> ($a->{'server_time'} || $a->{'timestamp'} || 0) } @{$results};
+	}
 	my $result = $results->[0];
 	my $json_data = $result ? $result->{'data'} : undef;
 	if ($json_data) {

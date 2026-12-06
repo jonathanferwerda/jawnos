@@ -1,0 +1,88 @@
+# tests-for: lib/JawnOS/Domain/File.pm
+# covers:    The intro/intro_job cache contexts are shared across devices, so
+#            the Minion detector, the HTTP player and a phone all read the same
+#            row; every other cache context stays on its device.
+
+use strict;
+use warnings;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use JSON::PP ();
+use RepoSource;
+
+my $root = repo_root();
+# Define the Sereal wrappers before File.pm is compiled: its cache code
+# calls them as barewords, so they must exist at compile time.
+package subs;
+sub encode_sereal { return JSON::PP->new->encode($_[0]) }
+sub decode_sereal { return JSON::PP->new->decode($_[0]) }
+package main;
+require "$root/lib/JawnOS/Domain/File.pm";
+
+package FakeResult;
+sub new { my ($class, $rows) = @_; return bless { rows => $rows }, $class }
+sub hashes { return [ @{ $_[0]->{'rows'} } ] }
+package main;
+
+$subs::device = 'computer';
+
+my (@queries, @inserts, @updates, @deletes);
+local *subs::encode_sereal = sub { return JSON::PP->new->encode($_[0]) };
+local *subs::decode_sereal = sub { return JSON::PP->new->decode($_[0]) };
+local *subs::unformat_name = sub { return lc($_[0] // '') };
+local *subs::rightNow = sub { return 1000 };
+local *subs::ago_calc = sub { return 2000 };
+local *subs::cache_expire_stale = sub { return 1 };
+local *subs::random_string_creator = sub { return 'uuid' };
+local *subs::setting_grabber = sub { return '' };
+local *subs::database_grabber = sub { return (undef, undef, undef) };
+local *subs::db_insert = sub { my ($table, $row) = @_; push @inserts, { %{$row} }; return 1 };
+local *subs::db_update = sub { my ($table, $row, $where) = @_; push @updates, { %{$row}, %{$where} }; return 1 };
+local *subs::db_delete = sub { my ($table, $params) = @_; push @deletes, { %{$params} }; return 1 };
+
+# --- read -------------------------------------------------------------------
+local *subs::db_select_simple = sub {
+	my ($table, $fields, $params) = @_;
+	push @queries, { params => { %{$params} }, fields => $fields };
+	return FakeResult->new([{ uuid => 'row1', data => subs::encode_sereal({ ok => 1 }), warranty => '9', server_time => 10, timestamp => 10 }]);
+};
+my $intro = subs::cache_get({ app => 'music', context => 'intro', subcontext => 'key' });
+is(ref $intro, 'HASH', 'the intro row decodes');
+is($intro->{'ok'}, 1, 'and carries its value');
+ok(!exists $queries[-1]{'params'}{'device'}, 'the intro read asks every device');
+
+subs::cache_get({ app => 'music', context => 'file_information', subcontext => 'key' });
+is($queries[-1]{'params'}{'device'}, 'computer', 'another context stays on this device');
+
+# --- insert -----------------------------------------------------------------
+@queries = ();
+local *subs::db_select_simple = sub { push @queries, { params => { %{$_[2]} } }; return FakeResult->new([]) };
+subs::cache_set({ app => 'music', context => 'intro', subcontext => 'key', warranty => '-6M' }, { a => 1 });
+ok(!exists $inserts[-1]{'device'}, 'a new intro row has no device');
+ok(!exists $queries[-1]{'params'}{'device'}, 'and the lookup is not device-scoped');
+
+# --- update -----------------------------------------------------------------
+@queries = ();
+local *subs::db_select_simple = sub { push @queries, { params => { %{$_[2]} } }; return FakeResult->new([{ uuid => 'row1' }]) };
+subs::cache_set({ app => 'music', context => 'intro', subcontext => 'key', warranty => '-6M' }, { b => 2 });
+ok(!exists $queries[-1]{'params'}{'device'}, 'the intro update is not device-scoped');
+ok(!exists $updates[-1]{'device'}, 'and the updated value stays shared');
+
+# --- delete -----------------------------------------------------------------
+subs::cache_delete({ app => 'music', context => 'intro', subcontext => 'key' });
+ok(!exists $deletes[-1]{'device'}, 'forget deletes the intro on every device');
+subs::cache_delete({ app => 'music', context => 'file_information', subcontext => 'key' });
+is($deletes[-1]{'device'}, 'computer', 'another context deletes only this device');
+
+# --- the source contract ----------------------------------------------------
+my $file = read_file("$root/lib/JawnOS/Domain/File.pm");
+like($file, qr/sub cache_context_shared/, 'the shared-context helper exists');
+like($file, qr/\^intro\(\?:_job\)\?\$/, 'it names the two intro contexts');
+my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
+like($loader, qr/cache_context_shared/, 'and the helper is in the domain map');
+
+done_testing();
