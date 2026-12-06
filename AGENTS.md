@@ -112,18 +112,14 @@ recipe is the human owner's. Never push or restart by hand. Doc: `docs/AGENTS-co
 
 ## Crash-resilient agent work
 
-Protect the work, not the chat. One thread = one task; keep output small; a `413` is the request, not
-the tool, so never retry it unchanged; delegate builds, suites and repo-wide searches; and checkpoint
-each step in `.shots/AGENT-CHECKPOINT.md` (it may be shared — re-read and replace only your own entry).
-Full rules: `docs/AGENTS-agent-work.md`.
+One thread = one task; checkpoint in `.shots/AGENT-CHECKPOINT.md`. Rules: `docs/AGENTS-agent-work.md`.
 
 ## Web interface
 
 - **Test the WebUI in the real desktop view.** Desktop is **Qt WebEngine (Chromium)**; Browse and the
   session bar are Qt too. Headless Chromium does not prove it. See `docs/AGENTS-web.md`.
-- Log in with a ticket URL: `https://127.0.0.1:3000/box_office/<uuid>?s=<token>`. The live token is in
-  `.shots/ticket.txt` (gitignored). It mints the `president` cookie and redirects to
-  `https://127.0.0.1:<working_port>/manager` (`working_port` from `config.json`).
+- Log in with a ticket URL: `https://127.0.0.1:3000/box_office/<uuid>?s=<token>` (`.shots/ticket.txt`);
+  it mints the `president` cookie and redirects to `/manager` on `working_port` (`config.json`).
 - curl: `https://127.0.0.1:3000 -k`. Headless command and CDP notes: `docs/AGENTS-web.md`.
 
 ## App releases (the APK store)
@@ -138,10 +134,8 @@ Staging names, the `GET /manager/app_release` bytes and the sync: `docs/AGENTS-a
 
 The manager serves firmware from **hardwired paths**, not `.pio/build/` — an unstaged build means an OTA
 sends the previous firmware. alarmclock (Pico 2 W): `pio run -j 4` in `jp/alarmclock`, then
-`perl scripts/stage_firmware.pl` (`--build` does both). Keep the LittleFS split
-(`board_build.filesystem_size = 2M`); at 0 MB the device boots without `config.txt` and drops to its AP.
-ESP32 boards take the `.bin` picked from `.pio/build/<env>/`. Hardwired paths, `@targets` and LoRaWAN:
-`docs/AGENTS-firmware.md`.
+`perl scripts/stage_firmware.pl` (`--build` does both). ESP32 boards take the `.bin` picked from
+`.pio/build/<env>/`. Paths, the LittleFS split, `@targets` and LoRaWAN: `docs/AGENTS-firmware.md`.
 
 ## Phone reception (screened calls)
 

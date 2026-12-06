@@ -74,10 +74,7 @@ recipe is the human owner's. Never push or restart by hand. Doc: `docs/AGENTS-co
 
 ## Crash-resilient agent work
 
-Protect the work, not the chat. One thread = one task; keep output small; a `413` is the request, not
-the tool, so never retry it unchanged; delegate builds, suites and repo-wide searches; and checkpoint
-each step in `.shots/AGENT-CHECKPOINT.md` (it may be shared — re-read and replace only your own entry).
-Full rules: `docs/AGENTS-agent-work.md`.
+One thread = one task; checkpoint in `.shots/AGENT-CHECKPOINT.md`. Rules: `docs/AGENTS-agent-work.md`.
 
 
 ## Rules
