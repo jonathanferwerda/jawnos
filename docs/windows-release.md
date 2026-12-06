@@ -4,6 +4,12 @@ The Windows release is the per-user Inno Setup wrapper around the portable
 bundle described in `installer/windows/README.md`. That README explains what the
 bundle contains and how to install it; this is the release and publish runbook.
 
+> **The default build path is the workflow.** `perl scripts/install_update.pl
+> --build --target windows --yes` dispatches `.github/workflows/windows-release.yml`,
+> which builds, writes the manifest and updates the `releases` feed on
+> `windows-latest`. See [install-updates.md](install-updates.md). The VM200
+> steps below remain the offline / signed-build path.
+
 The release is two artifacts and one small feed:
 
 - `dist\JawnOS-<version>-Setup.exe` — the per-user installer.

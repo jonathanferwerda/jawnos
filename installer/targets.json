@@ -1,0 +1,690 @@
+{
+  "version": 1,
+  "comment": "Every way JawnOS is installed. scripts/install_update.pl reads this: --check reports what is behind, --plan prints the runbook, --build/--publish run the steps with --yes. Paths are relative to the jawnos root unless repo is 'app'.",
+  "targets": [
+    {
+      "name": "android",
+      "label": "Android app and runtime",
+      "platforms": [
+        "linux",
+        "darwin"
+      ],
+      "requires": [
+        "perl",
+        "java",
+        "adb"
+      ],
+      "notes": "The runtime prefix is built from the Termux stable packages (docs/runtime-parts.md); pass --runtime-prefix and --core-prefix. The app repo is left dirty for you to commit and push before publishing.",
+      "checks": [
+        {
+          "kind": "json-version",
+          "label": "Android app vs source",
+          "repo": "jawnos",
+          "path": "server/downloads.json",
+          "pointer": "app.versionName",
+          "against": {
+            "repo": "app",
+            "path": "app/build.gradle",
+            "regex": "versionName\\s+\"([^\"]+)\""
+          }
+        },
+        {
+          "kind": "json-version",
+          "label": "arm64 vs x86_64 runtime",
+          "repo": "app",
+          "path": "app/src/main/assets/jawnrt.json",
+          "pointer": "abi.aarch64.version",
+          "against": {
+            "repo": "app",
+            "path": "app/src/main/assets/jawnrt.json",
+            "pointer": "abi.x86_64.version"
+          }
+        },
+        {
+          "kind": "github-release",
+          "label": "libtailscale pin",
+          "repo": "tailscale/tailscale",
+          "pin": {
+            "repo": "app",
+            "path": "tools/build_tailscale_aar.sh",
+            "regex": "TAILSCALE_ANDROID_TAG:-([0-9]+\\.[0-9]+\\.[0-9]+)"
+          }
+        },
+        {
+          "kind": "termux-runtime",
+          "label": "runtime vs Termux stable",
+          "repo": "app",
+          "manifest": "app/src/main/assets/jawnrt.json",
+          "pointer": "abi.aarch64.file",
+          "built_dir": "releases"
+        }
+      ],
+      "build": [
+        {
+          "label": "libtailscale AAR (pinned tag)",
+          "run": [
+            "bash",
+            "tools/build_tailscale_aar.sh"
+          ],
+          "cwd": "app",
+          "requires": [
+            "go",
+            "unzip",
+            "strings"
+          ]
+        },
+        {
+          "label": "arm64 core",
+          "run": [
+            "perl",
+            "scripts/runtime_build.pl",
+            "--from",
+            "{{runtime_prefix}}",
+            "--part",
+            "core",
+            "--keep",
+            "lib/libz.so",
+            "--abi",
+            "aarch64",
+            "--version",
+            "{{version}}",
+            "--no-bin",
+            "--out",
+            "{{releases}}/jawnrt-aarch64-{{version}}.zip"
+          ],
+          "needs": [
+            "runtime_prefix"
+          ]
+        },
+        {
+          "label": "x86_64 core",
+          "run": [
+            "perl",
+            "scripts/runtime_build.pl",
+            "--from",
+            "{{runtime_prefix}}",
+            "--part",
+            "core",
+            "--keep",
+            "lib/libz.so",
+            "--abi",
+            "x86_64",
+            "--version",
+            "{{version}}",
+            "--out",
+            "{{releases}}/jawnrt-x86_64-{{version}}.zip"
+          ],
+          "needs": [
+            "runtime_prefix"
+          ]
+        },
+        {
+          "label": "part video",
+          "run": [
+            "perl",
+            "scripts/runtime_build.pl",
+            "--from",
+            "{{core_prefix}}",
+            "--part",
+            "video",
+            "--baseline",
+            "{{releases}}/jawnrt-aarch64-{{version}}.zip",
+            "--abi",
+            "aarch64",
+            "--version",
+            "{{version}}",
+            "--min-core",
+            "{{version}}",
+            "--rewrite-prefix",
+            "/data/data/com.termux/files=/data/data/com.jawnos/files",
+            "--no-bin",
+            "--out",
+            "{{releases}}/jawnrt-aarch64-video-{{version}}.zip"
+          ],
+          "needs": [
+            "runtime_prefix",
+            "core_prefix"
+          ]
+        },
+        {
+          "label": "part media",
+          "run": [
+            "perl",
+            "scripts/runtime_build.pl",
+            "--from",
+            "{{runtime_prefix}}",
+            "--part",
+            "media",
+            "--baseline",
+            "{{releases}}/jawnrt-aarch64-{{version}}.zip",
+            "--abi",
+            "aarch64",
+            "--version",
+            "{{version}}",
+            "--min-core",
+            "{{version}}",
+            "--rewrite-prefix",
+            "/data/data/com.termux/files=/data/data/com.jawnos/files",
+            "--no-bin",
+            "--out",
+            "{{releases}}/jawnrt-aarch64-media-{{version}}.zip"
+          ],
+          "needs": [
+            "runtime_prefix",
+            "core_prefix"
+          ]
+        },
+        {
+          "label": "part ocr",
+          "run": [
+            "perl",
+            "scripts/runtime_build.pl",
+            "--from",
+            "{{runtime_prefix}}",
+            "--part",
+            "ocr",
+            "--baseline",
+            "{{releases}}/jawnrt-aarch64-{{version}}.zip",
+            "--abi",
+            "aarch64",
+            "--version",
+            "{{version}}",
+            "--min-core",
+            "{{version}}",
+            "--rewrite-prefix",
+            "/data/data/com.termux/files=/data/data/com.jawnos/files",
+            "--no-bin",
+            "--out",
+            "{{releases}}/jawnrt-aarch64-ocr-{{version}}.zip"
+          ],
+          "needs": [
+            "runtime_prefix",
+            "core_prefix"
+          ]
+        },
+        {
+          "label": "full core",
+          "run": [
+            "perl",
+            "scripts/runtime_build.pl",
+            "--from",
+            "{{core_prefix}}",
+            "--part",
+            "core",
+            "--keep",
+            "lib/libz.so",
+            "--abi",
+            "aarch64",
+            "--version",
+            "{{version}}",
+            "--out",
+            "{{releases}}/jawnrt-aarch64-{{version}}-full.zip"
+          ],
+          "needs": [
+            "runtime_prefix",
+            "core_prefix"
+          ]
+        },
+        {
+          "label": "full video",
+          "run": [
+            "perl",
+            "scripts/runtime_build.pl",
+            "--from",
+            "{{core_prefix}}",
+            "--part",
+            "video",
+            "--baseline",
+            "{{releases}}/jawnrt-aarch64-{{version}}.zip",
+            "--abi",
+            "aarch64",
+            "--version",
+            "{{version}}",
+            "--min-core",
+            "{{version}}",
+            "--rewrite-prefix",
+            "/data/data/com.termux/files=/data/data/com.jawnos/files",
+            "--out",
+            "{{releases}}/jawnrt-aarch64-video-{{version}}-full.zip"
+          ],
+          "needs": [
+            "runtime_prefix",
+            "core_prefix"
+          ]
+        },
+        {
+          "label": "full media",
+          "run": [
+            "perl",
+            "scripts/runtime_build.pl",
+            "--from",
+            "{{runtime_prefix}}",
+            "--part",
+            "media",
+            "--baseline",
+            "{{releases}}/jawnrt-aarch64-{{version}}.zip",
+            "--abi",
+            "aarch64",
+            "--version",
+            "{{version}}",
+            "--min-core",
+            "{{version}}",
+            "--rewrite-prefix",
+            "/data/data/com.termux/files=/data/data/com.jawnos/files",
+            "--out",
+            "{{releases}}/jawnrt-aarch64-media-{{version}}-full.zip"
+          ],
+          "needs": [
+            "runtime_prefix",
+            "core_prefix"
+          ]
+        },
+        {
+          "label": "full ocr",
+          "run": [
+            "perl",
+            "scripts/runtime_build.pl",
+            "--from",
+            "{{runtime_prefix}}",
+            "--part",
+            "ocr",
+            "--baseline",
+            "{{releases}}/jawnrt-aarch64-{{version}}.zip",
+            "--abi",
+            "aarch64",
+            "--version",
+            "{{version}}",
+            "--min-core",
+            "{{version}}",
+            "--rewrite-prefix",
+            "/data/data/com.termux/files=/data/data/com.jawnos/files",
+            "--out",
+            "{{releases}}/jawnrt-aarch64-ocr-{{version}}-full.zip"
+          ],
+          "needs": [
+            "runtime_prefix",
+            "core_prefix"
+          ]
+        },
+        {
+          "label": "native bins",
+          "run": [
+            "perl",
+            "scripts/runtime_native_bins.pl",
+            "--zip",
+            "{{releases}}/jawnrt-aarch64-{{version}}-full.zip",
+            "--zip",
+            "video={{releases}}/jawnrt-aarch64-video-{{version}}-full.zip",
+            "--zip",
+            "media={{releases}}/jawnrt-aarch64-media-{{version}}-full.zip",
+            "--zip",
+            "ocr={{releases}}/jawnrt-aarch64-ocr-{{version}}-full.zip",
+            "--out",
+            "{{releases}}/native-bins",
+            "--abi",
+            "arm64-v8a"
+          ],
+          "needs": [
+            "runtime_prefix",
+            "core_prefix"
+          ]
+        },
+        {
+          "kind": "runtime-pin",
+          "label": "update assets/jawnrt.json",
+          "version": "{{version}}",
+          "core": "{{releases}}/jawnrt-aarch64-{{version}}.zip",
+          "x86": "{{releases}}/jawnrt-x86_64-{{version}}.zip",
+          "parts": [
+            "{{releases}}/jawnrt-aarch64-media-{{version}}.zip",
+            "{{releases}}/jawnrt-aarch64-ocr-{{version}}.zip",
+            "{{releases}}/jawnrt-aarch64-video-{{version}}.zip"
+          ],
+          "needs": [
+            "runtime_prefix",
+            "core_prefix"
+          ]
+        },
+        {
+          "label": "app APK",
+          "run": [
+            "perl",
+            "scripts/app_build.pl"
+          ],
+          "requires": [
+            "java"
+          ]
+        }
+      ],
+      "publish": [
+        {
+          "label": "publish APK + runtime + feed",
+          "run": [
+            "perl",
+            "scripts/app_publish.pl"
+          ],
+          "requires": [
+            "gh"
+          ],
+          "note": "Commit and push the app repo first; app_publish records sourceDirty when the pin is uncommitted."
+        }
+      ]
+    },
+    {
+      "name": "windows",
+      "label": "Windows Setup.exe + feed",
+      "platforms": [
+        "linux",
+        "darwin",
+        "windows"
+      ],
+      "requires": [
+        "gh"
+      ],
+      "notes": "The release is built on the windows-latest runner by .github/workflows/windows-release.yml (Strawberry Perl, Inno Setup, manifest, feed upload). The VM200 runbook in docs/windows-release.md remains for an offline build.",
+      "checks": [
+        {
+          "kind": "feed-json",
+          "label": "Windows installer vs VERSION",
+          "url": "https://github.com/jonathanferwerda/jawnos/releases/download/releases/windows_release.json",
+          "local": "releases/windows_release.json",
+          "pointer": "version",
+          "against": "VERSION"
+        }
+      ],
+      "build": [
+        {
+          "kind": "workflow",
+          "label": "dispatch windows-release",
+          "workflow": "windows-release.yml",
+          "ref": "{{branch}}",
+          "fields": {
+            "version": "{{version}}",
+            "draft": "{{windows_draft}}"
+          },
+          "requires": [
+            "gh"
+          ],
+          "note": "Builds and publishes the Setup.exe, SHA256SUMS and windows_release.json; a dispatch creates v<version> as a draft unless windows_draft is false."
+        }
+      ],
+      "publish": [
+        {
+          "kind": "note",
+          "label": "the workflow publishes the feed",
+          "text": "Verify with install_update.pl --check --target windows; gh run watch <id> follows the build."
+        }
+      ]
+    },
+    {
+      "name": "linux",
+      "label": "Debian .deb and Arch AUR package",
+      "platforms": [
+        "linux"
+      ],
+      "requires": [
+        "perl",
+        "dpkg-buildpackage",
+        "cpanm"
+      ],
+      "notes": "The .deb is built from git archive HEAD; the AUR package is built on an Arch host with updpkgsums/makepkg.",
+      "checks": [
+        {
+          "kind": "staged-glob",
+          "label": "Linux .deb vs VERSION",
+          "glob": "packaging/out/jawnos_*.deb",
+          "regex": "jawnos_([0-9]+\\.[0-9]+\\.[0-9]+)",
+          "against": "VERSION"
+        },
+        {
+          "kind": "file-version",
+          "label": "AUR pkgver vs VERSION",
+          "path": "packaging/aur/PKGBUILD",
+          "regex": "(?m)^pkgver=([0-9]+\\.[0-9]+\\.[0-9]+)",
+          "against": "VERSION"
+        },
+        {
+          "kind": "command",
+          "label": "packaging manifest",
+          "run": [
+            "perl",
+            "packaging/render_deps.pl",
+            "--check"
+          ],
+          "cwd": "root"
+        }
+      ],
+      "build": [
+        {
+          "label": "Debian package",
+          "run": [
+            "sh",
+            "packaging/build_deb.sh"
+          ],
+          "requires": [
+            "dpkg-buildpackage"
+          ]
+        },
+        {
+          "label": "AUR version",
+          "run": [
+            "perl",
+            "-pi",
+            "-e",
+            "s/^pkgver=.*/pkgver={{version}}/",
+            "packaging/aur/PKGBUILD"
+          ]
+        },
+        {
+          "label": "AUR checksums + .SRCINFO",
+          "run": [
+            "sh",
+            "-c",
+            "cd packaging/aur && updpkgsums && makepkg --printsrcinfo > .SRCINFO"
+          ],
+          "platform": "arch",
+          "requires": [
+            "updpkgsums",
+            "makepkg"
+          ]
+        }
+      ],
+      "publish": [
+        {
+          "label": "upload the .deb to the releases feed",
+          "run": [
+            "sh",
+            "-c",
+            "gh release upload releases packaging/out/jawnos_{{version}}-1_all.deb packaging/out/jawnos_{{version}}-1_all.changes packaging/out/jawnos_{{version}}-1_all.buildinfo --clobber"
+          ],
+          "requires": [
+            "gh"
+          ]
+        },
+        {
+          "label": "push the AUR package",
+          "run": [
+            "sh",
+            "-c",
+            "cd packaging/aur && git add PKGBUILD .SRCINFO && git commit -m 'v{{version}}' && git push origin master"
+          ],
+          "platform": "arch",
+          "note": "Needs the AUR checkout/ssh key; the tag v{{version}} must exist first."
+        }
+      ]
+    },
+    {
+      "name": "mkosi",
+      "label": "Desktop live image (mkosi)",
+      "platforms": [
+        "linux"
+      ],
+      "requires": [
+        "perl",
+        "rsync",
+        "mkosi"
+      ],
+      "notes": "Builds the Arch-based live image; publishing goes to Cloudflare R2 (or the split GitHub release).",
+      "checks": [
+        {
+          "kind": "feed-json",
+          "label": "Desktop image vs VERSION",
+          "url": "https://dl.jawnos.ca/desktop_release.json",
+          "local": "releases/desktop_release.json",
+          "pointer": "version",
+          "against": "VERSION"
+        },
+        {
+          "kind": "glob-exists",
+          "label": "desktop image staged",
+          "glob": "desktop/mkosi/output/*.raw"
+        }
+      ],
+      "build": [
+        {
+          "label": "build the live image",
+          "run": [
+            "perl",
+            "scripts/mkosi_build.pl"
+          ],
+          "requires": [
+            "rsync",
+            "mkosi"
+          ]
+        }
+      ],
+      "publish": [
+        {
+          "label": "publish to R2",
+          "run": [
+            "perl",
+            "scripts/mkosi_publish.pl",
+            "--r2"
+          ],
+          "requires": [
+            "gh"
+          ],
+          "note": "Needs .secrets/cloudflare.env or the JAWNOS_R2_* environment."
+        }
+      ]
+    },
+    {
+      "name": "gou",
+      "label": "ODROID Go Ultra eMMC image",
+      "platforms": [
+        "linux"
+      ],
+      "requires": [
+        "bash",
+        "zstd"
+      ],
+      "notes": "Rewrites a pristine microSD dump; --gou-input names the dump. Tailscale rides in the image as the pinned static arm64 build.",
+      "checks": [
+        {
+          "kind": "github-release",
+          "label": "gou Tailscale pin",
+          "repo": "tailscale/tailscale",
+          "pin": {
+            "repo": "jawnos",
+            "path": "scripts/gou_image_build.sh",
+            "regex": "TAILSCALE_VERSION:-([0-9]+\\.[0-9]+\\.[0-9]+)"
+          }
+        },
+        {
+          "kind": "glob-exists",
+          "label": "gou image staged",
+          "glob": "releases/gou-*.img*"
+        }
+      ],
+      "build": [
+        {
+          "label": "build the eMMC image",
+          "run": [
+            "bash",
+            "scripts/gou_image_build.sh",
+            "build",
+            "--from",
+            "{{gou_input}}",
+            "--out",
+            "{{releases}}/gou-{{version}}.img"
+          ],
+          "needs": [
+            "gou_input"
+          ],
+          "requires": [
+            "zstd"
+          ],
+          "note": "Needs root for losetup/mount; the script compresses to .img.zst unless --compress none."
+        }
+      ],
+      "publish": [
+        {
+          "label": "upload the image",
+          "run": [
+            "sh",
+            "-c",
+            "gh release upload releases {{releases}}/gou-{{version}}.img.zst --clobber"
+          ],
+          "requires": [
+            "gh"
+          ],
+          "needs": [
+            "gou_input"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "docker",
+      "label": "Docker Compose install",
+      "platforms": [
+        "linux",
+        "darwin"
+      ],
+      "requires": [
+        "docker"
+      ],
+      "notes": "The image is built from the committed tree and has no release asset; the nightly smoke is qa/docker/smoke.sh.",
+      "checks": [
+        {
+          "kind": "command",
+          "label": "dependency freshness",
+          "run": [
+            "perl",
+            "scripts/jawnos_deps.pl",
+            "--freshness",
+            "--json"
+          ],
+          "cwd": "root",
+          "note": "Exit 1 means upstream no longer offers a package; --strict also fails an outdated one.",
+          "network": true
+        },
+        {
+          "kind": "note",
+          "label": "base image",
+          "text": "Dockerfile builds on perl:5.40-slim-threaded-bookworm; the image is local, not a release asset."
+        }
+      ],
+      "build": [
+        {
+          "label": "build the compose image",
+          "run": [
+            "docker",
+            "compose",
+            "build"
+          ],
+          "requires": [
+            "docker"
+          ]
+        }
+      ],
+      "publish": [
+        {
+          "kind": "note",
+          "label": "no publish",
+          "text": "Docker installs build from this tree; there is no feed to update."
+        }
+      ]
+    }
+  ]
+}

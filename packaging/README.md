@@ -84,6 +84,10 @@ It also found `President.pl` doing `use Minion` before it put the tree's `lib/`
 on `@INC`; that only worked where the distro or a local::lib already had
 Minion. The `BEGIN` now precedes every `use`, and `t/255` pins the order.
 
+> **Update surface:** `perl scripts/install_update.pl --build --target linux
+> --yes` runs this builder, moves the AUR `pkgver` and (on Arch) refreshes the
+> checksums. See [install-updates.md](../docs/install-updates.md).
+
 ## Build the `.deb`
 
 ```sh

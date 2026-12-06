@@ -48,6 +48,9 @@ user for the exact file/folder/name. A wrong guess costs far more tokens than a 
 - **Packages:** `qa/installers/run.sh` (`jawnos-qa-installers.timer`, 03:45) checks CPAN, Debian, Arch
   and the Android SDK index still offer what we install, and fetches a newer build-tools/NDK.
   `missing` fails; `STRICT=1` also fails `outdated`.
+- **Install updates:** `perl scripts/install_update.pl --check|--plan|--build --yes` covers
+  android, windows (dispatches the `windows-release` workflow), linux, mkosi, gou and docker;
+  the pins and commands are `installer/targets.json`, the runbook is `docs/install-updates.md`.
 - **Tests:** the scoped picker is the gate while iterating **and** before a commit —
   `perl scripts/tests_for.pl --staged --run` (or `scripts/tools/test-suite.sh`, which runs the picker;
   `--full` for the full non-nightly suite, `--nightly` to add hardware tests). The full suite,

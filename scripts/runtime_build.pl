@@ -59,6 +59,9 @@ my %TOOL = map { $_ => 1 } qw(
 	sshd scp sftp ssh-keygen
 	base64 timeout ip ss ping
 	qrencode
+	# The SSH password fallback and the git helper binaries beside bin/git.
+	# The old native bins carried all four; a rebuild must select them too.
+	sshpass scalar git-shell git-cvsserver
 );
 # ffmpeg/ffprobe and their codec stack moved to the optional `video` part
 # (2026-11-01). Their uses are film frames, loudness, subtitle extraction and
