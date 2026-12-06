@@ -521,7 +521,25 @@ my %guide_program_read_verb = map { $_ => 1 } qw(
 );
 
 sub _guide_program_step_writes($step) {
-	my $act = ref $step eq 'HASH' ? ($step->{'action'} // '') : '';
+	return 0 unless ref $step;
+	# A wrapper writes when any branch does; a multi-term branch is a list.
+	if (ref $step eq 'ARRAY') {
+		foreach my $e (@$step) {
+			return 1 if &_guide_program_step_writes($e);
+		}
+		return 0;
+	}
+	return 0 unless ref $step eq 'HASH';
+	my $act = $step->{'action'} // '';
+	if ($act eq 'fallback') {
+		foreach my $b (@{ ref $step->{'steps'} eq 'ARRAY' ? $step->{'steps'} : [] }) {
+			return 1 if &_guide_program_step_writes($b);
+		}
+		return 0;
+	}
+	if ($act eq 'optional' || $act eq 'retry') {
+		return &_guide_program_step_writes($step->{'step'});
+	}
 	return 0 if $act eq '' || $act eq 'say' || $act eq 'ask' || $act eq 'done';
 	if ($act eq 'app') {
 		my $entry = eval { &help::app_action_find($step->{'app'} // '', lc($step->{'do'} // '')) };
@@ -533,7 +551,28 @@ sub _guide_program_step_writes($step) {
 }
 
 sub _guide_program_label($step) {
-	my $act = ref $step eq 'HASH' ? ($step->{'action'} // '') : '';
+	return '' unless ref $step;
+	if (ref $step eq 'ARRAY') {
+		my @bits = grep { length } map { &_guide_program_label($_) } @$step;
+		return join('; ', @bits);
+	}
+	return '' unless ref $step eq 'HASH';
+	my $act = $step->{'action'} // '';
+	if ($act eq 'fallback') {
+		my @bits = map { &_guide_program_label($_) }
+			@{ ref $step->{'steps'} eq 'ARRAY' ? $step->{'steps'} : [] };
+		@bits = map { length $_ ? $_ : 'that' } @bits;
+		return 'fallback: ' . join(' or ', @bits);
+	}
+	if ($act eq 'optional') {
+		my $inner = &_guide_program_label($step->{'step'});
+		return 'optional: ' . (length $inner ? $inner : 'that');
+	}
+	if ($act eq 'retry') {
+		my $inner = &_guide_program_label($step->{'step'});
+		my $n = defined $step->{'attempts'} ? $step->{'attempts'} : '';
+		return 'retry ' . $n . ': ' . (length $inner ? $inner : 'that');
+	}
 	return '' unless length $act;
 	if ($act eq 'app') {
 		my $entry = eval { &help::app_action_find($step->{'app'} // '', lc($step->{'do'} // '')) };
@@ -557,20 +596,81 @@ sub _guide_program_execute($c, $action, $opts) {
 		unless ref $steps eq 'ARRAY' && @$steps;
 	return { ok => 0, error => 'A program has too many steps.' }
 		if @$steps > $guide_program_max_steps;
+	# A wrapper is a step that runs one or two inner steps: a fallback tries a
+	# second branch only when the first fails, an optional swallows its failure
+	# and adds no speech, and a retry runs its step up to N times. These are not
+	# model verbs; they are shapes a compiled program may carry. A branch may be
+	# a list of actions when a capability expanded to several terms.
+	my $validate_step;
+	$validate_step = sub {
+		my ($s) = @_;
+		if (ref $s eq 'ARRAY') {
+			foreach my $e (@$s) {
+				my $e2 = $validate_step->($e);
+				return $e2 if length $e2;
+			}
+			return '';
+		}
+		return 'must be an action' unless ref $s eq 'HASH' && length($s->{'action'} // '');
+		my $act = $s->{'action'};
+		return 'cannot contain another program' if $act eq 'program';
+		if ($act eq 'fallback') {
+			my $ss = ref $s->{'steps'} eq 'ARRAY' ? $s->{'steps'} : [];
+			return 'needs two branches' unless @$ss == 2;
+			foreach my $b (@$ss) {
+				my $e = $validate_step->($b);
+				return $e if length $e;
+			}
+		}
+		elsif ($act eq 'optional' || $act eq 'retry') {
+			return 'needs an inner step' unless defined $s->{'step'};
+			my $e = $validate_step->($s->{'step'});
+			return $e if length $e;
+			if ($act eq 'retry') {
+				my $n = $s->{'attempts'};
+				return 'needs attempts from 1 to 5'
+					unless defined $n && !ref $n && $n =~ /^\d+$/ && $n >= 1 && $n <= 5;
+			}
+		}
+		return '';
+	};
 	my $i = 0;
 	foreach my $s (@$steps) {
 		$i++;
-		return { ok => 0, error => 'Step ' . $i . ' must be an action.' }
-			unless ref $s eq 'HASH' && length($s->{'action'} // '');
-		return { ok => 0, error => 'A program cannot contain another program.' }
-			if ($s->{'action'} // '') eq 'program';
+		my $e = $validate_step->($s);
+		return { ok => 0, error => 'Step ' . $i . ' ' . $e . '.' } if length $e;
 	}
+	# Every ordinary action inside the wrappers, in order, for the device gate
+	# and the per-app waiver below. A wrapper has no device control of its own.
+	my $flatten;
+	$flatten = sub {
+		my ($s) = @_;
+		my @out;
+		if (ref $s eq 'ARRAY') {
+			foreach my $e (@$s) { push @out, $flatten->($e); }
+			return @out;
+		}
+		return @out unless ref $s eq 'HASH';
+		my $act = $s->{'action'} // '';
+		if ($act eq 'fallback') {
+			foreach my $b (@{ ref $s->{'steps'} eq 'ARRAY' ? $s->{'steps'} : [] }) {
+				push @out, $flatten->($b);
+			}
+			return @out;
+		}
+		if ($act eq 'optional' || $act eq 'retry') {
+			return $flatten->($s->{'step'});
+		}
+		push @out, $s;
+		return @out;
+	};
+	my @flat = map { $flatten->($_) } @$steps;
 	# The device's controls gate each step, not the program as a whole. This is
 	# the same check the executor and the app bridge make; doing it here means a
 	# program is never proposed for a write the device may not use.
 	if (ref $opts->{'voice_controls'} eq 'HASH') {
 		$i = 0;
-		foreach my $s (@$steps) {
+		foreach my $s (@flat) {
 			$i++;
 			my $act = $s->{'action'} // '';
 			my $allowed;
@@ -593,7 +693,7 @@ sub _guide_program_execute($c, $action, $opts) {
 	# whose own app is waived; any other write keeps it.
 	if (!$auto && $writes) {
 		$auto = 1;
-		foreach my $s (@$steps) {
+		foreach my $s (@flat) {
 			next unless &_guide_program_step_writes($s);
 			my $entry = ($s->{'action'} // '') eq 'app'
 				? eval { &help::app_action_find($s->{'app'} // '', lc($s->{'do'} // '')) }
@@ -614,40 +714,146 @@ sub _guide_program_execute($c, $action, $opts) {
 		my $tail = $opts->{'voice'} ? ' Say yes to confirm.' : '';
 		return { ok => 0, confirm => 1, staged => $staged, speech => $question . $tail };
 	}
+	# A later step may name an earlier step's result: {result=>'name'} or
+	# {result=>'name', field=>'x'}. A bound value is the step's raw result (the
+	# hash for an app or guide action, the string for a say or a find); the bare
+	# reference yields its speech, then observation, then value, and the field
+	# form reads that key, preferring the action's data payload.
+	my %bound;
+	my $resolve;
+	$resolve = sub {
+		my ($v, $err) = @_;
+		return $v unless ref $v;
+		if (ref $v eq 'ARRAY') {
+			my @out;
+			foreach my $e (@$v) {
+				my $xv = $resolve->($e, $err);
+				return undef if length $$err;
+				push @out, $xv;
+			}
+			return \@out;
+		}
+		return $v unless ref $v eq 'HASH';
+		if (exists $v->{'result'} && !grep { $_ ne 'result' && $_ ne 'field' } keys %$v) {
+			my $name = $v->{'result'};
+			$$err = 'The "' . $name . '" result is not set.' unless exists $bound{$name};
+			return undef if length $$err;
+			my $bv = $bound{$name};
+			if (exists $v->{'field'}) {
+				my $field = $v->{'field'};
+				if (ref $bv eq 'HASH') {
+					return $bv->{'data'}{$field}
+						if ref $bv->{'data'} eq 'HASH' && exists $bv->{'data'}{$field};
+					return $bv->{$field} if exists $bv->{$field};
+				}
+				$$err = 'The "' . $name . '" result has no "' . $field . '".';
+				return undef;
+			}
+			if (ref $bv eq 'HASH') {
+				return $bv->{'speech'} if exists $bv->{'speech'} && defined $bv->{'speech'};
+				return $bv->{'observation'} if exists $bv->{'observation'} && defined $bv->{'observation'};
+				return $bv->{'value'} if exists $bv->{'value'} && defined $bv->{'value'};
+				return '';
+			}
+			return $bv;
+		}
+		my %out;
+		foreach my $k (keys %$v) {
+			my $xv = $resolve->($v->{$k}, $err);
+			return undef if length $$err;
+			$out{$k} = $xv;
+		}
+		return \%out;
+	};
+	my $failure_string = sub {
+		my $s = shift;
+		return 1 unless defined $s;
+		return $s =~ /^(?:no such command:|no app named|That action did not run\.)/ ? 1 : 0;
+	};
+	# Run one step and return (ok, raw_result, error). A wrapper's branches run
+	# through the same rule; the first success is the wrapper's result.
+	my $run_step;
+	$run_step = sub {
+		my ($s) = @_;
+		if (ref $s eq 'ARRAY') {
+			my @got;
+			foreach my $e (@$s) {
+				my ($ok, $r, $er) = $run_step->($e);
+				return (0, undef, $er) if !$ok;
+				push @got, $r if defined $r;
+			}
+			return (1, @got == 1 ? $got[0] : \@got, '');
+		}
+		return (0, undef, 'That step is not an action.') unless ref $s eq 'HASH';
+		my $act = $s->{'action'} // '';
+		if ($act eq 'fallback') {
+			my $ss = ref $s->{'steps'} eq 'ARRAY' ? $s->{'steps'} : [];
+			my ($ok1, $r1, $e1) = $run_step->($ss->[0]);
+			return (1, $r1, '') if $ok1;
+			my ($ok2, $r2, $e2) = $run_step->($ss->[1]);
+			return (1, $r2, '') if $ok2;
+			return (0, undef, length($e1 // '') ? $e1 : $e2);
+		}
+		if ($act eq 'optional') {
+			my ($ok, $r, $e) = $run_step->($s->{'step'});
+			return (1, $r, '') if $ok;
+			return (1, undef, '');
+		}
+		if ($act eq 'retry') {
+			my $n = $s->{'attempts'};
+			$n = 1 unless defined $n && !ref $n && $n =~ /^\d+$/;
+			$n = 5 if $n > 5;
+			$n = 1 if $n < 1;
+			my $last = '';
+			for (1 .. $n) {
+				my ($ok, $r, $e) = $run_step->($s->{'step'});
+				return (1, $r, '') if $ok;
+				$last = $e;
+			}
+			return (0, undef, $last);
+		}
+		my $err = '';
+		my $resolved = $resolve->($s, \$err);
+		return (0, undef, $err) if length $err;
+		my $opts_step = { %$opts, resume => 1, scope_app => '' };
+		my $r = eval {
+			$act eq 'app'
+				? &app_action_execute($c, $resolved, $opts_step)
+				: &guide_verb_execute($c, $resolved, $opts_step);
+		};
+		my $died = $@;
+		return (0, undef, length $died ? "$died" : '') if !defined $r;
+		if (ref $r eq 'HASH') {
+			return (0, undef, 'still needs a confirmation')
+				if ($r->{'confirm'} // 0) || defined $r->{'staged'};
+			return (0, undef, ($r->{'error'} // 'unknown error')) unless $r->{'ok'};
+			return (1, $r, '');
+		}
+		my $str = "$r";
+		# A say is pure speech and never fails; any other string is a failure
+		# only when it carries the executor's refusal prefixes.
+		return (1, $str, '') if $act eq 'say';
+		return (0, undef, $str) if $failure_string->($str);
+		return (1, $str, '');
+	};
 	# Run in order. `resume` is set so a write step runs: the one confirmation was
 	# for the whole list. Each step still meets its own gate inside the executor.
 	my (@done, @results);
 	$i = 0;
 	foreach my $s (@$steps) {
 		$i++;
-		my %step = %$s;
-		my $opts_step = { %$opts, resume => 1, scope_app => '' };
-		my $r = eval {
-			($step{'action'} // '') eq 'app'
-				? &app_action_execute($c, \%step, $opts_step)
-				: &guide_verb_execute($c, \%step, $opts_step);
-		};
-		if (!defined $r) {
-			return { ok => 0, error => 'Step ' . $i . ' did not run.', failed_step => $i,
-				steps_done => \@done, results => \@results };
+		my ($ok, $r, $e) = $run_step->($s);
+		if (!$ok) {
+			my $how = length($e // '') ? ': ' . $e : '.';
+			return { ok => 0, error => 'Step ' . $i . ' did not run' . $how,
+				failed_step => $i, steps_done => \@done, results => \@results };
 		}
-		if (ref $r eq 'HASH') {
-			if (($r->{'confirm'} // 0) || defined $r->{'staged'}) {
-				return { ok => 0, error => 'Step ' . $i . ' still needs a confirmation.',
-					failed_step => $i, steps_done => \@done, results => \@results };
-			}
-			if (!$r->{'ok'}) {
-				return { ok => 0, error => 'Step ' . $i . ' did not run: ' . ($r->{'error'} // 'unknown error'),
-					failed_step => $i, steps_done => \@done, results => \@results };
-			}
-			my $say = $r->{'speech'} // '';
-			push @done, $say if length $say;
-			push @results, $r;
-			next;
-		}
-		my $say = defined $r ? "$r" : '';
+		my $bind = (ref $s eq 'HASH' && defined $s->{'bind'} && !ref $s->{'bind'}) ? $s->{'bind'} : '';
+		$bound{$bind} = $r if length $bind && defined $r;
+		my $say = ref $r eq 'HASH' ? ($r->{'speech'} // '') : (defined $r ? "$r" : '');
+		$say = '' if ref $say;
 		push @done, $say if length $say;
-		push @results, { ok => 1, speech => $say };
+		push @results, ref $r eq 'HASH' ? $r : { ok => 1, speech => (defined $r ? "$r" : '') };
 	}
 	my $speech = @done ? join(' ', @done) : 'Done.';
 	return { ok => 1, speech => $speech, steps => scalar @$steps, results => \@results };
@@ -1713,19 +1919,56 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 			return { ok => 0, error => 'I do not know the "' . $k . '" argument.' }
 				unless $all_slots{$k};
 		}
-		foreach my $st (@{ $compiled->{'program'}{'steps'} || [] }) {
-			next unless ref $st eq 'HASH';
+		# One compiled step becomes one or more action objects. A wrapper
+		# (fallback/optional/retry) keeps its shape and lowers its inner steps
+		# the same way; a normal step fills its capability's slots, passing a
+		# {result=>...} argument through for the executor to resolve at run time.
+		my $lower_step;
+		$lower_step = sub {
+			my ($st) = @_;
+			return () unless ref $st eq 'HASH';
+			my $wrap = defined $st->{'kind'} ? $st->{'kind'} : '';
+			if ($wrap eq 'fallback') {
+				my $branches = ref $st->{'steps'} eq 'ARRAY' ? $st->{'steps'} : [];
+				if (@$branches != 2) { $err = 'That ability has a broken fallback.'; return (); }
+				my @each;
+				foreach my $b (@$branches) {
+					my @a = $lower_step->($b);
+					return () if length $err;
+					if (!@a) { $err = 'That ability has an empty fallback branch.'; return (); }
+					push @each, @a == 1 ? $a[0] : \@a;
+				}
+				return ({ action => 'fallback', steps => \@each });
+			}
+			if ($wrap eq 'optional' || $wrap eq 'retry') {
+				my @a = $lower_step->($st->{'step'});
+				return () if length $err;
+				if (!@a) { $err = 'That ability has an empty ' . $wrap . ' step.'; return (); }
+				my $inner = @a == 1 ? $a[0] : \@a;
+				if ($wrap eq 'optional') {
+					return ({ action => 'optional', step => $inner });
+				}
+				my $n = $st->{'attempts'};
+				$n = 1 unless defined $n && !ref $n && $n =~ /^\d+$/;
+				$n = 5 if $n > 5;
+				$n = 1 if $n < 1;
+				return ({ action => 'retry', attempts => $n, step => $inner });
+			}
 			my $cap = $caps_by{ $st->{'capability'} // '' };
-			return { ok => 0, error => 'That ability names a missing step.' } unless $cap;
+			if (!$cap) { $err = 'That ability names a missing step.'; return (); }
 			my $slots = ref $cap->{'slots'} eq 'HASH' ? $cap->{'slots'} : {};
 			my %vals;
 			my $step_args = ref $st->{'args'} eq 'HASH' ? $st->{'args'} : {};
 			foreach my $k (keys %$slots) {
 				my $spec = ref $slots->{$k} eq 'HASH' ? $slots->{$k} : {};
 				my ($raw, $present);
-				if (exists $step_args->{$k} && defined $step_args->{$k}
-					&& !ref $step_args->{$k} && length $step_args->{$k}) {
-					$raw = $step_args->{$k};
+				my $arg = $step_args->{$k};
+				if (defined $arg && ref $arg eq 'HASH' && exists $arg->{'result'}) {
+					$vals{$k} = $arg;
+					next;
+				}
+				if (exists $step_args->{$k} && defined $arg && !ref $arg && length $arg) {
+					$raw = $arg;
 					$present = 1;
 				}
 				elsif (exists $given{$k} && length $given{$k}) {
@@ -1733,10 +1976,21 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 					$present = 1;
 				}
 				my ($v, $has, $e) = $slot_value->($k, $spec, $raw, $present);
-				return { ok => 0, error => $e } if length $e;
+				if (length $e) { $err = $e; return (); }
 				$vals{$k} = $has ? $v : '';
 			}
-			push @steps, $steps_for->($cap, \%vals, \$err);
+			my @acts = $steps_for->($cap, \%vals, \$err);
+			return () if length $err;
+			# The step's binding names its result. A one-term capability is the
+			# common case; for several terms the last action is the step's result.
+			if (defined $st->{'bind'} && !ref $st->{'bind'} && length $st->{'bind'} && @acts) {
+				$acts[-1] = { %{ $acts[-1] }, bind => $st->{'bind'} };
+			}
+			return @acts;
+		};
+		foreach my $st (@{ $compiled->{'program'}{'steps'} || [] }) {
+			next unless ref $st eq 'HASH';
+			push @steps, $lower_step->($st);
 			return { ok => 0, error => $err } if length $err;
 		}
 	}
