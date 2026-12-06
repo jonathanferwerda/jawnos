@@ -405,8 +405,20 @@ and it is the engine family Android's WebView already uses. Install it:
     sudo apt install python3-pyside6.qtwebenginewidgets    # Debian 13
     ./jawnos-desktop                  # Qt WebEngine
     ./jawnos-desktop --engine qt      # explicit (auto is the default)
+    ./jawnos-desktop --power-saver    # let Chromium throttle a hidden view
     ./desktop/jawnos-qt --url https://<house>:3000/manager
     ./desktop/jawnos-qt --probe       # WebRTC, media and bridge support
+
+By default the shell keeps a hidden or occluded window fully live: it sets
+`--disable-background-timer-throttling`, `--disable-backgrounding-occluded-windows`,
+`--disable-renderer-backgrounding` and
+`--disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion`, so the
+Manager's socket beats and revision handling keep running while another window is
+in front. That is intentional - a backlog used to fire all at once on return.
+`--power-saver` (or `JAWNOS_DESKTOP_POWER=1`) omits those switches and lets
+Chromium throttle the hidden view, spending less of the battery; the page's own
+visibility handling (`public/js/manager/websocket.js`) rebuilds the socket and
+re-syncs when the window comes back. The default is unchanged.
 
 It uses the same stored ticket as always: loading the ticket URL
 mints the session cookie, and the shell then loads the Manager on that host.

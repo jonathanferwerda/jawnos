@@ -7,6 +7,7 @@ QtWebEngine bindings is required; there is no GTK/WebKitGTK fallback any more.
     ./jawnos-desktop                  # Qt WebEngine
     ./jawnos-desktop --engine auto    # the same thing (auto means Qt)
     ./jawnos-desktop --engine qt      # and the explicit spelling
+    ./jawnos-desktop --power-saver    # let Chromium throttle a hidden view
 """
 import os
 import sys
@@ -22,6 +23,11 @@ ENGINES = ("auto", "qt")
 # beats stopped, so it could neither answer a revision nor take a click until
 # it was brought forward, and the backlog then fired at once. Keep its timers
 # and sockets running while another window is in front. A user's own value wins.
+#
+# --power-saver (or JAWNOS_DESKTOP_POWER=1) opts out of these switches so a
+# hidden view may be throttled. The Manager page already wakes its own sockets
+# on visibilitychange (public/js/manager/websocket.js), so the default stays
+# live and the opt-in spends less of the battery.
 _CHROMIUM_FLAGS = (
     "--disable-background-timer-throttling "
     "--disable-backgrounding-occluded-windows "
@@ -52,6 +58,22 @@ def _qt_available():
         return False
 
 
+def _power_saver(argv):
+    """Whether this run lets Chromium throttle, and argv with the flag removed."""
+    enabled = (os.environ.get("JAWNOS_DESKTOP_POWER") or "").strip().lower() in (
+        "1", "true", "yes", "on")
+    args = list(argv)
+    if "--power-saver" in args:
+        args.remove("--power-saver")
+        enabled = True
+    return enabled, args
+
+
+def _chromium_flags(power_saver):
+    """The QTWEBENGINE_CHROMIUM_FLAGS default, or None to leave Chromium free."""
+    return None if power_saver else _CHROMIUM_FLAGS
+
+
 def _engine(argv):
     """The requested shell engine, and argv with --engine removed."""
     engine = (os.environ.get("JAWNOS_DESKTOP_ENGINE") or "").strip().lower()
@@ -79,8 +101,14 @@ def choose_engine(requested):
 
 
 def main(argv=None):
-    os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", _CHROMIUM_FLAGS)
-    requested, args = _engine(sys.argv[1:] if argv is None else argv)
+    args = list(sys.argv[1:] if argv is None else argv)
+    # The power-saver choice must be known before the flags are set; the flag
+    # itself is consumed here so Qt never sees it.
+    power_saver, args = _power_saver(args)
+    flags = _chromium_flags(power_saver)
+    if flags is not None:
+        os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", flags)
+    requested, args = _engine(args)
     try:
         choose_engine(requested)
     except ValueError as exc:

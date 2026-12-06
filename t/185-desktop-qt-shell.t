@@ -41,7 +41,8 @@ my $launcher = "$root/desktop/jawnos-qt";
 
 # The view is a house page, not a tab: keep Chromium from throttling a window
 # that is behind another one (Zed), so its socket beats and revision handling
-# still run while the person is elsewhere.
+# still run while the person is elsewhere. This is the default; the opt-in
+# --power-saver path (and its omissions) is covered in t/186-desktop-power.t.
 like($entry, qr/_CHROMIUM_FLAGS/, 'the launcher names the no-throttle flags');
 like($entry, qr/--disable-background-timer-throttling/, 'keeping timers at full rate');
 like($entry, qr/--disable-backgrounding-occluded-windows/, 'and an occluded window live');
