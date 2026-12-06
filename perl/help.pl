@@ -714,6 +714,28 @@ sub definition_verb_names {
 	} @{$rows} ];
 }
 
+# A program's steps may be wrapped (fallback/optional/retry). The prompt cares
+# about the capability calls inside them, so flatten the tree to those leaves;
+# each leaf still carries its capability and args.
+sub _definition_program_call_steps {
+	my ($steps) = @_;
+	my @out;
+	foreach my $st (@{ ref $steps eq 'ARRAY' ? $steps : [] }) {
+		next unless ref $st eq 'HASH';
+		my $kind = $st->{'kind'} // '';
+		if ($kind eq 'fallback') {
+			push @out, &_definition_program_call_steps($st->{'steps'});
+			next;
+		}
+		if ($kind eq 'optional' || $kind eq 'retry') {
+			push @out, &_definition_program_call_steps([ $st->{'step'} ]);
+			next;
+		}
+		push @out, $st;
+	}
+	return @out;
+}
+
 # A definition's prompt facts: the arguments the model may pass (its declared
 # slots) and one line of words/desc. A capability's slots are the call's own
 # arguments. A program binds its required slots at compile time, so only a slot
@@ -731,7 +753,7 @@ sub definition_prompt_facts {
 			grep { ref $_ eq 'HASH' } @{ $compiled->{'capabilities'} || [] };
 		my %unbound;
 		my @bits;
-		foreach my $st (@{ $compiled->{'program'}{'steps'} || [] }) {
+		foreach my $st (&_definition_program_call_steps($compiled->{'program'}{'steps'})) {
 			next unless ref $st eq 'HASH';
 			my $cap = $caps{ $st->{'capability'} // '' };
 			next unless $cap;
@@ -773,7 +795,7 @@ sub definition_slot_specs {
 	if (($compiled->{'kind'} // '') eq 'program') {
 		my %caps = map { ($_->{'name'} // '') => $_ }
 			grep { ref $_ eq 'HASH' } @{ $compiled->{'capabilities'} || [] };
-		foreach my $st (@{ $compiled->{'program'}{'steps'} || [] }) {
+		foreach my $st (&_definition_program_call_steps($compiled->{'program'}{'steps'})) {
 			next unless ref $st eq 'HASH';
 			my $cap = $caps{ $st->{'capability'} // '' };
 			next unless $cap;

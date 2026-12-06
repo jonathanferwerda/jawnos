@@ -1139,10 +1139,17 @@ sub _cap_lang_compile_one {
 	return { ok => @errors ? 0 : 1, ir => \%ir, errors => \@errors, diagnostics => \@diags };
 }
 
-# Compile a `(program name (call "cap" (slot value) ...) ...)` form. A program
-# is one utterance that carries several intents: the steps run in order, each
-# naming a declared capability and binding its slots. The program's effect is the
-# least upper bound of its steps; it needs the fingerprint if any step does.
+# Compile a `(program name ...)` form. A step is one of:
+#   (call "cap" (slot value) ...)        a plain call
+#   (let name (call ...))                a call whose result binds `name`
+#   (fallback (call ...) (call ...))     try the first, else the second
+#   (optional (call ...))                run it, but a failure does not stop the list
+#   (retry n (call ...))                 run it up to n times (n in 1..5)
+# A `$name` in a step arg refers to an earlier top-level let's result and compiles
+# to { result => "name" }. Scope is flat: a let inside a wrapper is refused, and a
+# wrapper holds plain calls only. The program's effect is the least upper bound of
+# its steps (recursively through a wrapper); it needs the fingerprint if any inner
+# step does.
 sub _cap_lang_compile_program {
 	my ($form, $caps, $macros, $opts) = @_;
 	my $raw = $form->{v}[1];
@@ -1156,6 +1163,129 @@ sub _cap_lang_compile_program {
 		my ($node, $code, $suggest) = @_;
 		push @diags, &_cap_lang_diag($opts->{source_text}, $node, $code, $suggest);
 	};
+	my %bound;   # top-level let names already in scope
+
+	# One `(call "cap" (slot value) ...)` -> a compiled step. A `$name` value is a
+	# result reference; a literal keeps the type/range check. A step never carries
+	# a `kind`; `bind` marks a let.
+	my $compile_call = sub {
+		my ($node) = @_;
+		my @errs;
+		my @a = @{ $node->{v} }[ 1 .. $#{$node->{v}} ];
+		my $raw_cap = @a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '';
+		(my $cap_name = $raw_cap) =~ tr/-/_/;
+		my $cap = $caps->{$cap_name};
+		if (!$cap) {
+			push @errs, 'unknown_capability:' . $cap_name;
+			$diag->($node, 'unknown_capability:' . $cap_name,
+				&_cap_lang_suggest($cap_name, sort keys %$caps));
+			return { errors => \@errs };
+		}
+		my %args;
+		foreach my $arg (@a[ 1 .. $#a ]) {
+			next unless &_cap_lang_is_list($arg) && @{ $arg->{v} };
+			my $slot = &_cap_lang_head($arg);
+			my $vnode = $arg->{v}[1];
+			# A `$name` refers to an earlier top-level let's result.
+			if (ref $vnode eq 'HASH' && ($vnode->{k} // '') eq 'sym'
+				&& ($vnode->{v} // '') =~ /^\$(.+)$/) {
+				my $rname = $1;
+				if (!$bound{$rname}) {
+					push @errs, 'unknown_result:' . $rname;
+					$diag->($arg, 'unknown_result:' . $rname,
+						&_cap_lang_suggest($rname, sort keys %bound));
+					next;
+				}
+				$args{$slot} = { result => $rname } if length $slot;
+				next;
+			}
+			my $value = &_cap_lang_value($vnode);
+			if (ref $value eq 'HASH') {
+				push @errs, 'program_arg_not_literal:' . $slot;
+				$diag->($arg, 'program_arg_not_literal:' . $slot);
+				next;
+			}
+			$args{$slot} = $value if length $slot;
+		}
+		foreach my $slot (keys %{ $cap->{slots} || {} }) {
+			next unless $cap->{slots}{$slot}{required};
+			next if exists $args{$slot};
+			push @errs, 'missing_arg:' . $cap_name . '/' . $slot;
+			$diag->($node, 'missing_arg:' . $cap_name . '/' . $slot);
+		}
+		foreach my $slot (sort keys %args) {
+			if (!exists $cap->{slots}{$slot}) {
+				push @errs, 'unknown_arg:' . $cap_name . '/' . $slot;
+				$diag->($node, 'unknown_arg:' . $cap_name . '/' . $slot);
+				next;
+			}
+			# A result reference is a runtime value: the slot must exist, but its
+			# literal type/range check cannot run at compile time.
+			next if ref $args{$slot} eq 'HASH';
+			my ($ok, $why) = &_cap_slot_value_ok($cap->{slots}{$slot}, $args{$slot});
+			if (!$ok) {
+				push @errs, 'bad_arg:' . $cap_name . '/' . $slot . ':' . $why;
+				$diag->($node, 'bad_arg:' . $cap_name . '/' . $slot . ':' . $why);
+			}
+		}
+		return {
+			step => {
+				capability  => $cap_name,
+				args        => \%args,
+				effect      => $cap->{effect} // 'read',
+				group       => $cap->{group} // 'records',
+				fingerprint => $cap->{fingerprint} ? 1 : 0,
+			},
+			errors => \@errs,
+		};
+	};
+
+	# A wrapper branch holds a plain call only: no let, no nested wrapper.
+	my $compile_branch = sub {
+		my ($node) = @_;
+		my $head = &_cap_lang_head($node);
+		if ($head eq 'call') {
+			my $r = $compile_call->($node);
+			push @errors, @{ $r->{errors} || [] };
+			return $r;
+		}
+		if ($head eq 'let') {
+			push @errors, 'let_inside_wrapper';
+			$diag->($node, 'let_inside_wrapper');
+		}
+		elsif ($head eq 'fallback' || $head eq 'optional' || $head eq 'retry') {
+			push @errors, 'nested_wrapper';
+			$diag->($node, 'nested_wrapper');
+		}
+		else {
+			push @errors, 'unknown_program_step:' . $head;
+			$diag->($node, 'unknown_program_step:' . $head, &_cap_lang_suggest($head, qw(call)));
+		}
+		return { errors => [] };
+	};
+
+	# A step's effect rank and fingerprint, recursing through a wrapper.
+	my $step_effect;
+	$step_effect = sub {
+		my ($st) = @_;
+		return (0, 0) unless ref $st eq 'HASH';
+		my $kind = $st->{kind} // '';
+		if ($kind eq 'fallback') {
+			my ($rank, $fp) = (0, 0);
+			foreach my $b (@{ ref $st->{steps} eq 'ARRAY' ? $st->{steps} : [] }) {
+				my ($br, $bfp) = $step_effect->($b);
+				$rank = $br if $br > $rank;
+				$fp = 1 if $bfp;
+			}
+			return ($rank, $fp);
+		}
+		if ($kind eq 'optional' || $kind eq 'retry') {
+			return $step_effect->($st->{step});
+		}
+		my $rank = $CAP_EFFECT_RANK{ $st->{effect} // 'read' } // 0;
+		return ($rank, $st->{fingerprint} ? 1 : 0);
+	};
+
 	my ($when, $schedule);
 	foreach my $s (@{ $form->{v} }[ 2 .. $#{$form->{v}} ]) {
 		my $head = &_cap_lang_head($s);
@@ -1186,66 +1316,96 @@ sub _cap_lang_compile_program {
 			}
 			next;
 		}
+		if ($head eq 'let') {
+			my @a = @{ $s->{v} }[ 1 .. $#{$s->{v}} ];
+			my $rname = @a && ref $a[0] eq 'HASH' && ($a[0]{k} // '') eq 'sym'
+				? ($a[0]{v} // '') : '';
+			my $body = $a[1];
+			my $bn = &_cap_lang_head($body);
+			if ($rname !~ /^[a-z][a-z0-9_]{0,40}$/) {
+				push @errors, 'bad_result_name:' . $rname;
+				$diag->($s, 'bad_result_name:' . $rname);
+			}
+			if ($bn eq 'call') {
+				my $r = $compile_call->($body);
+				push @errors, @{ $r->{errors} || [] };
+				if ($r->{step}) {
+					$r->{step}{bind} = $rname;
+					push @steps, $r->{step};
+				}
+			}
+			elsif ($bn eq 'fallback' || $bn eq 'optional' || $bn eq 'retry') {
+				push @errors, 'nested_wrapper';
+				$diag->($body, 'nested_wrapper');
+			}
+			else {
+				push @errors, 'unknown_program_step:' . $bn;
+				$diag->($body, 'unknown_program_step:' . $bn);
+			}
+			$bound{$rname} = 1 if $rname =~ /^[a-z][a-z0-9_]{0,40}$/;
+			next;
+		}
+		if ($head eq 'fallback') {
+			my @branches = @{ $s->{v} }[ 1 .. $#{$s->{v}} ];
+			if (@branches != 2) {
+				push @errors, 'fallback_needs_two';
+				$diag->($s, 'fallback_needs_two');
+				next;
+			}
+			my (@inner, $ok);
+			$ok = 1;
+			foreach my $b (@branches) {
+				my $r = $compile_branch->($b);
+				$ok = 0 unless $r->{step};
+				push @inner, $r->{step} if $r->{step};
+			}
+			push @steps, { kind => 'fallback', steps => \@inner } if $ok;
+			next;
+		}
+		if ($head eq 'optional' || $head eq 'retry') {
+			my @a = @{ $s->{v} }[ 1 .. $#{$s->{v}} ];
+			my ($attempts, $body);
+			if ($head eq 'retry') {
+				my $n = @a && ref $a[0] eq 'HASH' && ($a[0]{k} // '') eq 'num'
+					? $a[0]{v} : undef;
+				if (!defined $n || $n != int($n) || $n < 1 || $n > 5) {
+					push @errors, 'bad_retry_count';
+					$diag->($s, 'bad_retry_count');
+					next;
+				}
+				$attempts = int($n);
+				$body = $a[1];
+			}
+			else {
+				$body = $a[0];
+			}
+			my $r = $compile_branch->($body);
+			next unless $r->{step};
+			if ($head eq 'retry') {
+				push @steps, { kind => 'retry', attempts => $attempts, step => $r->{step} };
+			}
+			else {
+				push @steps, { kind => 'optional', step => $r->{step} };
+			}
+			next;
+		}
 		if ($head ne 'call') {
 			push @errors, 'unknown_program_step:' . $head;
-			$diag->($s, 'unknown_program_step:' . $head, &_cap_lang_suggest($head, qw(call when every)));
+			$diag->($s, 'unknown_program_step:' . $head,
+				&_cap_lang_suggest($head, qw(call let fallback optional retry when every)));
 			next;
 		}
-		my @a = @{ $s->{v} }[ 1 .. $#{$s->{v}} ];
-		my $raw_cap = @a && &_cap_lang_is_str($a[0]) ? $a[0]{v} : '';
-		(my $cap_name = $raw_cap) =~ tr/-/_/;
-		my $cap = $caps->{$cap_name};
-		if (!$cap) {
-			push @errors, 'unknown_capability:' . $cap_name;
-			$diag->($s, 'unknown_capability:' . $cap_name,
-				&_cap_lang_suggest($cap_name, sort keys %$caps));
-			next;
-		}
-		my %args;
-		foreach my $arg (@a[ 1 .. $#a ]) {
-			next unless &_cap_lang_is_list($arg) && @{ $arg->{v} };
-			my $slot = &_cap_lang_head($arg);
-			my $value = &_cap_lang_value($arg->{v}[1]);
-			if (ref $value eq 'HASH') {
-				push @errors, 'program_arg_not_literal:' . $slot;
-				$diag->($arg, 'program_arg_not_literal:' . $slot);
-				next;
-			}
-			$args{$slot} = $value if length $slot;
-		}
-		foreach my $slot (keys %{ $cap->{slots} || {} }) {
-			next unless $cap->{slots}{$slot}{required};
-			next if exists $args{$slot};
-			push @errors, 'missing_arg:' . $cap_name . '/' . $slot;
-			$diag->($s, 'missing_arg:' . $cap_name . '/' . $slot);
-		}
-		foreach my $slot (sort keys %args) {
-			if (!exists $cap->{slots}{$slot}) {
-				push @errors, 'unknown_arg:' . $cap_name . '/' . $slot;
-				$diag->($s, 'unknown_arg:' . $cap_name . '/' . $slot);
-				next;
-			}
-			my ($ok, $why) = &_cap_slot_value_ok($cap->{slots}{$slot}, $args{$slot});
-			if (!$ok) {
-				push @errors, 'bad_arg:' . $cap_name . '/' . $slot . ':' . $why;
-				$diag->($s, 'bad_arg:' . $cap_name . '/' . $slot . ':' . $why);
-			}
-		}
-		push @steps, {
-			capability  => $cap_name,
-			args        => \%args,
-			effect      => $cap->{effect} // 'read',
-			group       => $cap->{group} // 'records',
-			fingerprint => $cap->{fingerprint} ? 1 : 0,
-		};
+		my $r = $compile_call->($s);
+		push @errors, @{ $r->{errors} || [] };
+		push @steps, $r->{step} if $r->{step};
 	}
 	push @errors, 'no_steps' unless @steps;
 	$diag->($form, 'no_steps') unless @steps;
 	my ($rank, $fingerprint) = (0, 0);
 	foreach my $st (@steps) {
-		my $r = $CAP_EFFECT_RANK{ $st->{effect} } // 0;
+		my ($r, $fp) = $step_effect->($st);
 		$rank = $r if $r > $rank;
-		$fingerprint = 1 if $st->{fingerprint};
+		$fingerprint = 1 if $fp;
 	}
 	my $program = {
 		lang        => 1,

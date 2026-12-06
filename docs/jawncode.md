@@ -148,6 +148,36 @@ its own context. It is the form a stacked utterance compiles to:
   read-only program runs at once. A step that fails stops the rest and is named;
   a program cannot contain another program.
 
+A step may also carry a result or a recovery policy. These are still steps in
+the same flat plan:
+
+```lisp
+(program errand
+  (let spot (call "find-place" (query "coffee")))
+  (call "show-place" (place $spot))
+  (fallback (call "set-light" (where "kitchen"))
+            (call "set-light" (where "hall")))
+  (optional (call "set-light" (where "porch")))
+  (retry 3 (call "compute-thing" (expr "1 + 1"))))
+```
+
+- `(let NAME (call ...))` binds the call's result as `NAME`; a `$NAME` in a
+  later step's argument compiles to `{ result => "NAME" }`. `NAME` matches
+  `^[a-z][a-z0-9_]{0,40}$`. A `$NAME` with no earlier top-level `let` is refused
+  as `unknown_result:NAME` with the nearest bound name.
+- `(fallback (call ...) (call ...))` is exactly two branches: a primary and its
+  fallback.
+- `(optional (call ...))` runs the step, but a failure does not stop the plan.
+- `(retry N (call ...))` retries up to `N` times; `N` is an integer 1..5 and any
+  other count is refused.
+
+The scope is flat for v1: only a top-level `let` binds a name. A `let` inside a
+wrapper is refused (`let_inside_wrapper`), and a wrapper holds plain `call`s
+only - a wrapper inside a wrapper is refused (`nested_wrapper`). Effect and
+fingerprint recurse: a wrapper's effect is the max of its branches and the
+program's is the max over every step, so a `compute` inside a fallback still
+needs the fingerprint.
+
 The first step is the real `remote` guide tool (`perl/gb/03_engines_and_tools.pl`,
 `{ name => 'remote', args => { machine => 'the table', text => '...' } }`, whose
 example is `{"action":"remote","machine":"the table","text":"play ..."}`).
@@ -650,6 +680,7 @@ only on the surfaces it declares.
 | Carry `desc`/`route`/`method`/`returns`/`answers`/`cost`/`scope`/`permission`/`group`/`required` | **landed** |
 | Carry speech presence and the five policy rows as atomic `route`/`function` capabilities | **landed** (`t/628`) |
 | Programs: one utterance, several ordered contexts | **landed** |
+| Programs carry `let` result bindings and `fallback`/`optional`/`retry` steps, with effect and fingerprint recursing through a wrapper | **landed** (compiler/IR and prompt facts, `t/652`); running the wrappers is the executor's half |
 | Voice/Guide emits a program; the executor runs the steps in order, holds writes once, stops at the first failure | **landed** (`t/629`) |
 | Generate one registry (`@gb::app_actions`) from jawncode, keeping `t/587`/`t/628` as the pin | **landed**: generator + fixture pin (`scripts/jawncode_emit_registry.pl`, `t/fixtures/jawncode-app-actions.json`, `t/630`) |
 | Runtime reads the registry from jawncode (the flip), keeping the emitted forms identical | **landed**: generated module + loader (`perl/gb/app_actions_generated.pl`, `perl/gb/14_app_actions_registry.pl`), equivalence and count pinned by `t/631`; the hand-written rows remain the fallback and the emitter's source |
@@ -746,5 +777,11 @@ only on the surfaces it declares.
   refused by name; a typo in a type, a slot clause or a primitive returns a
   line/column diagnostic and the nearest real name; the example is part of the
   reviewed hash; and the prompt carries the schema and the grounded example.
+- `t/652-jawncode-let-fallback-compile.t` - `let` result bindings and
+  `fallback`/`optional`/`retry` compile to the documented IR shapes; effect and
+  fingerprint recurse through a wrapper; an unknown result, a `let` inside a
+  wrapper, a nested wrapper, a bad retry count and an unknown capability or bad
+  argument inside a wrapper are refused; and the prompt still offers a wrapped
+  step's unbound slots.
 - `t/91` checks the `%DOMAIN_MODULE` registration; `t/99` checks every file is
   claimed.
