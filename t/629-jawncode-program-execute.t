@@ -19,9 +19,23 @@ require './perl/gb/03_engines_and_tools.pl';
 require './perl/gb/09_voice_actions_house.pl';
 require './perl/help.pl';
 require 'JawnOS/Manager/Part29.pm';
+require 'JawnOS/Manager/Part28.pm';
 
 my @calls;
 my @results;
+my @window_calls;
+# A narrow test loads the part files, not Manager.pm, so the voice executor's
+# collaborators are stubbed here. open_app and close_app go through the real
+# remote_command_execute and its browser console press; guide_resolve_action
+# and unformat_name are the only two it reads on that path.
+local *Manager::guide_resolve_action = sub { return $_[0] };
+local *subs::unformat_name = sub { return defined $_[0] ? "$_[0]" : '' };
+local *Websocket::console_command = sub {
+	my ($command, @args) = @_;
+	push @window_calls, [ $command, @args ];
+	return 'console:' . ($command // '');
+};
+local *Websocket::send = sub { return 1 };
 local *Manager::app_action_execute = sub {
 	my ($c, $action, $opts) = @_;
 	push @calls, ($action->{'app'} // '') . '/' . ($action->{'do'} // '');
@@ -97,6 +111,54 @@ my $nested = Manager::guide_verb_execute($c, {
 	action => 'program', steps => [ { action => 'program', steps => [] } ],
 }, { resume => 1 });
 ok(ref $nested eq 'HASH' && !$nested->{'ok'}, 'a nested program is refused');
+
+# A model-style window program: {action:'open_app'} has no top-level branch of
+# its own unless guide_verb_execute maps it beside close_app, so this is the
+# voice turn that answered "no such command: open_app".
+@window_calls = ();
+my $window_program = Manager::guide_verb_execute($c, {
+	action => 'program',
+	steps => [
+		{ action => 'open_app', app => 'music' },
+		{ action => 'close_app', app => 'music' },
+	],
+}, { voice => 1, voice_controls => $controls });
+ok(ref $window_program eq 'HASH' && $window_program->{'ok'}, 'a program of open_app then close_app runs');
+unlike($window_program->{'speech'} // '', qr/no such command/, 'neither window step says "no such command"');
+is_deeply([ map { $_->[0] } @window_calls ], [ 'appWindowOpener', 'appWindowCloser' ],
+	'each window step sent the browser its own press');
+
+# Reachability: a program step may carry any of these server verbs, and the
+# executor must not answer "no such command" for one it claims. A minimal action
+# is enough; the point is that the name is routed, not what the route returns.
+my %minimal = (
+	open_app   => { action => 'open_app', app => 'music' },
+	close_app  => { action => 'close_app', app => 'music' },
+	play_music => { action => 'play_music', query => 'music' },
+	money      => { action => 'money', mode => 'available' },
+);
+foreach my $verb (sort keys %minimal) {
+	my $r = Manager::guide_verb_execute($c, $minimal{$verb}, { voice => 1, voice_controls => $controls });
+	my $speech = ref $r eq 'HASH' ? ($r->{'speech'} // $r->{'error'} // '') : (defined $r ? "$r" : '');
+	unlike($speech, qr/^no such command: \Q$verb\E\z/, "$verb is reachable as a program step");
+}
+# say and find are server primitives the prompt offers as program steps - its
+# own program example pairs a say step. guide_verb_execute has a branch for
+# neither: only a definition's body reaches _guide_primitive_execute, so a
+# top-level say or find still falls through to "no such command". This is the
+# same class of defect as open_app, but it is outside this change's scope, so a
+# TODO names it rather than asserting the broken behaviour.
+foreach my $verb (qw(say find)) {
+	my $action = $verb eq 'say'
+		? { action => 'say', text => 'ok' }
+		: { action => 'find', query => 'test' };
+	my $r = Manager::guide_verb_execute($c, $action, { voice => 1, voice_controls => $controls });
+	my $speech = ref $r eq 'HASH' ? ($r->{'speech'} // $r->{'error'} // '') : (defined $r ? "$r" : '');
+	TODO: {
+		local $TODO = "$verb has no top-level branch in guide_verb_execute (lib/JawnOS/Manager/Part29.pm)";
+		unlike($speech, qr/^no such command: \Q$verb\E\z/, "$verb is reachable as a program step");
+	}
+}
 
 # The prompt offers the verb and explains the steps.
 my $prompt = help::actions_prompt({ program => 1, say => 1 }, 0, '', 0);

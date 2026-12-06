@@ -694,6 +694,14 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 	# closed registry and its own gate (see app_action_execute below).
 	return (app_action_execute($c, $action, $opts)->{'speech'} || 'That action did not run.')
 		if $name eq 'app';
+	# Opening a window is the browser's own press, sent through the server
+	# executor the voice already uses. Without this branch a program step such as
+	# {"action":"open_app","app":"music"} fell through to "no such command".
+	# close_app below is its twin.
+	if ($name eq 'open_app') {
+		return 'no app named' unless ($action->{'app'} // '') ne '';
+		return &remote_command_execute($c, $action);
+	}
 	# Closing a window is the twin of open_app: the browser's own close press,
 	# sent the same way, so the window's save, relock and encryption still run.
 	if ($name eq 'close_app') {
