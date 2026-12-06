@@ -58,14 +58,16 @@ our %BALANCE_BUCKET_MS = (
 );
 our %BALANCE_BUCKET_COUNT = ( '1h' => 30, '1d' => 24, '1w' => 7, '1y' => 12 );
 our %BALANCE_GRANULARITY = ( '1h' => '2m', '1d' => 'hour', '1w' => 'day', '1m' => 'day', '1y' => 'month' );
-# How close two balance readings must be for the money that fell between them
-# to be placed in the bars they cover. The reader samples every few minutes, so
-# a fall across that cadence can be spread by time; a longer gap means no machine
-# was looking, and the balance fell at some unobserved moment. Dividing that
-# fall evenly would print the same invented cost on every bar in the gap - an
-# overnight sleep once drew seven identical hours - so a fall wider than this
-# (or wider than one bar, whichever is larger) is booked to the bar that holds
-# the later reading, where it was actually observed.
+# The slack allowed between two balance readings for the money that fell
+# between them to be placed in the bars they cover. The reader samples every
+# few minutes, and the stored history is thinned to one point an hour (coarser
+# with age), so consecutive kept points sit a full bar apart plus the sample
+# jitter. A fall may be spread while the readings are no more than one bar plus
+# this slack apart. A wider gap means no machine was looking, and the balance
+# fell at some unobserved moment; dividing that fall evenly would print the same
+# invented cost on every bar in the gap - an overnight sleep once drew seven
+# identical hours - so it is booked to the bar that holds the later reading,
+# where it was actually observed.
 our $BALANCE_SAMPLE_GAP_MS = 15 * 60 * 1000;
 # The role names the AI settings use, and the name the panel shows for each.
 # They are app names (Guide, Coding), not ordinary words, so they are not
@@ -923,10 +925,11 @@ sub ai_balance_buckets {
 		}
 	}
 	my $epsilon = 0.000001;
-	# A fall may be spread only over the bars it demonstrably happened in: a gap
-	# no wider than one bar, or than the reader's own cadence for the fine bars.
+	# A fall may be spread over the bars it covers only while the readings are
+	# close enough to place it: no further apart than one bar plus the reader's
+	# cadence, which is what a thinned hourly history leaves between its points.
 	my $bucket_ms = $BALANCE_BUCKET_MS{$window};
-	my $spread_limit = $bucket_ms > $BALANCE_SAMPLE_GAP_MS ? $bucket_ms : $BALANCE_SAMPLE_GAP_MS;
+	my $spread_limit = $bucket_ms + $BALANCE_SAMPLE_GAP_MS;
 	for my $i ( 1 .. $#draw ) {
 		my $fall = $draw[ $i - 1 ]{'v'} - $draw[$i]{'v'};
 		next unless $fall > $epsilon;

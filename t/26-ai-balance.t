@@ -467,6 +467,20 @@ cmp_ok abs($gap->{'buckets'}->[0]->{'spend'}), '<', 0.001,
 	'and is not spread across the unread bars';
 cmp_ok abs($gap->{'total'} - (10 * 58 / 60)), '<', 0.001, 'while the money is still counted';
 
+# The history is thinned to one point an hour once it is a day old, so a past
+# day's readings sit a little over an hour apart. That is the normal spacing,
+# not an unobserved gap: a sixty-five minute fall must still spread across the
+# two hourly bars it touches rather than collapse into one and blank the other.
+my $thinned = &subs::ai_balance_buckets([
+	{ t => $aligned - 65 * $M, v => 100 },
+	{ t => $aligned,            v => 90 },
+], '1d', $aligned, {});
+cmp_ok abs($thinned->{'buckets'}->[21]->{'spend'} - (10 * 5 / 65)), '<', 0.001,
+	'a thinned hourly gap spreads to the bar it opens in';
+cmp_ok abs($thinned->{'buckets'}->[22]->{'spend'} - (10 * 60 / 65)), '<', 0.001,
+	'and to the bar it closes in, not lumped into one';
+cmp_ok abs($thinned->{'total'} - 10), '<', 0.001, 'with the fall counted once';
+
 # A fall that began before the window is carried in at the left edge.
 my $edge = &subs::ai_balance_buckets([
 	{ t => $aligned - 30 * $H, v => 200 },
