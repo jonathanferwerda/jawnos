@@ -785,8 +785,17 @@ sub remote_useragent_maker($data) {
 	# peer keeps the house CA, an unverified one is marked insecure below. Callers
 	# must not call insecure(1) on this agent - that override downgrades a peer
 	# this function already proved.
+	my $cookie_jar;
 	if ($rm->{'cookie'}) {
-		my $cookie_jar = decode_json &subs::secret_open($rm->{'cookie'});
+		$cookie_jar = eval { decode_json &subs::secret_open($rm->{'cookie'}) };
+		# A cookie sealed by another machine's vault (or a half-written row)
+		# opens to the sealed text rather than JSON. That is no session on this
+		# machine, not a dead peer: the signed rail authenticates the caller, so
+		# fall through to the cookie-less agent instead of dying in the relay
+		# that asked for it.
+		$cookie_jar = undef unless ref $cookie_jar eq 'ARRAY';
+	}
+	if ($cookie_jar) {
 		# The cookie was stored with the address the peer was reached on (often a
 		# LAN ip), but the manager url is usually its fqdn: a cookie scoped to the
 		# ip is never sent to the fqdn host. Scope it to whatever host we are about
@@ -807,7 +816,7 @@ sub remote_useragent_maker($data) {
 		$rm->{'ua'}->insecure(1) unless $manager_verified;
 	}
 	else {
-		# No stored session. The signed rail is what authenticates a peer request
+		# No usable stored session. The signed rail is what authenticates a peer request
 		# (peer_sign_request rides every request this agent makes), so the agent is
 		# usable anyway. Leaving it undef made every caller that checks for one -
 		# the destination relay among them - treat the peer as unreachable and

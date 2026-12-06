@@ -1010,11 +1010,17 @@ sub action_11740 {
 			my @hosts = grep {
 				defined $_ && $_ ne ''
 					&& $_ !~ /^(?:127\.0\.0\.1|localhost|\[?::1\]?)$/i
-			} ($candidate->{'ip'}, $candidate->{'fqdn'}, $candidate->{'domain'}, $candidate->{'lan_ip'}, $candidate->{'vip'});
+			} ($candidate->{'ip'}, $candidate->{'tailnet_ip'}, $candidate->{'fqdn'}, $candidate->{'domain'}, $candidate->{'lan_ip'}, $candidate->{'vip'});
 			if ($have eq $want || ($want_host && grep { $_ eq $want_host } @hosts)) { $rm = $candidate; last; }
 		}
 	}
 	return $c->render(text => 'no such machine', status => 404) unless ref $rm eq 'HASH' && $rm->{'manager'};
+	# The stored manager can name a LAN address this machine has left or a name
+	# that no longer resolves. Resolve the route that can answer - the tailnet or
+	# a direct literal the row advertises - before building the Go window, so a
+	# DHCP move does not leave Go pointing at the old address.
+	my $live = eval { &subs::peer_live_manager({ %{$rm} }) } || '';
+	$rm->{'manager'} = $live if $live =~ m{^https?://[^\s"'<>]+$}i;
 	my $url = $rm->{'manager'};
 	$url =~ s{/manager/?$}{}i;
 	$url =~ s{/+$}{};
@@ -1043,6 +1049,20 @@ sub action_11740 {
 	# (the app's own address). For a remote machine that names this house, not
 	# the peer, so it must never become the Go window's host.
 	$browse_host = '' if $browse_host =~ /^(?:127\.0\.0\.1|localhost|\[?::1\]?)$/i;
+	# Open on the peer's own name only when that name can still resolve. The
+	# resolver may have picked a tailnet or LAN literal because the stored name
+	# no longer answers; with the VPN off the house names do not resolve at all,
+	# so a literal is the only route Go can use.
+	my ($live_host) = $url =~ m{^https?://(\[[^\]]+\]|[^/:]+)}i;
+	if ($browse_host && (($live_host || '') ne $browse_host)) {
+		if (&subs::peer_host_is_literal($live_host || '')) {
+			require Socket;
+			$browse_host = '' unless gethostbyname($browse_host);
+		}
+		else {
+			$browse_host = '';
+		}
+	}
 	my $browse_port = eval { Mojo::URL->new($url)->port } || $rm->{'port'} || 443;
 	if ($browse_host) {
 		$url = 'https://' . $browse_host . ':' . $browse_port . '/manager';

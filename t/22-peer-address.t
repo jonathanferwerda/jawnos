@@ -1,5 +1,5 @@
 # tests-for: lib/JawnOS.pm lib/JawnOS/Controller/ lib/JawnOS/Domain/House.pm lib/JawnOS/Domain/Remote.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Manager.pm lib/JawnOS/Manager/ lib/JawnOS/Routes.pm lib/JawnOS/Routes/ perl/Manager.pl
-# covers:    A peer's stored manager can outlive the route it named: a LAN address the machine has since left, a 127.0.0.1 port from a dead tunnel, or a tunnel flag whose active tunnel row is gone; the live route wins and a tunnel's loopback is kept only while its port is an active tunnel.
+# covers:    A peer's stored manager can outlive the route it named: a LAN address the machine has since left, a 127.0.0.1 port from a dead tunnel, or a tunnel flag whose active tunnel row is gone; the live route wins and a tunnel's loopback is kept only while its port is an active tunnel. A session cookie that cannot be opened is treated as no session (the signed rail still works), and Go opens the route the resolver chose, not a stale fqdn over a live tailnet literal.
 
 use strict;
 use warnings;
@@ -190,11 +190,32 @@ is_deeply(\@tried, ['192.168.1.140'],
 
 my $fetched = 0;
 my $nothing = subs::peer_presence_probe(
-	{ fqdn => 'no-such-peer.invalid', manager => 'https://no-such-peer.invalid:45545', signatorial => $sig },
+		{ fqdn => 'no-such-peer.invalid', manager => 'https://no-such-peer.invalid:45545', signatorial => $sig },
 	{ signatorial => $sig, ping => sub { 1 }, fetch => sub { $fetched++; return $sig } }
 );
 ok(!$nothing->{'ok'}, 'a row with only an unresolvable name is not reachable');
 is($fetched, 0, 'and its name is never dialled');
+
+# A stored session cookie sealed by another machine's vault (or a half-written
+# row) opens to the sealed text, not JSON. That is no session, not a dead peer:
+# decode_json used to die here, so every relay (the Sound window's remote outputs
+# among them) answered the Doctor page instead of the peer's body.
+{
+	my $bad_cookie = {
+		manager => 'https://100.64.0.4:45545',
+		ip => '100.64.0.4',
+		fqdn => 'phone.jonathanferwerda.com',
+		port => 45545,
+		tunnel => 'no',
+		signatorial => 'bad-cookie-peer',
+		cookie => 'not a cookie',
+	};
+	my $built = eval { subs::remote_useragent_maker({ rm => $bad_cookie, no_probe => 1 }) };
+	is($@, '', 'an unreadable session cookie does not kill the peer agent');
+	ok($built && $built->{'ua'}, 'the agent is still built for the signed rail');
+	is(scalar @{ $built->{'ua'}->cookie_jar->all }, 0,
+		'and no cookie is loaded from the unreadable value');
+}
 
 # The manager's probe is the production path, not a parallel copy.
 my $manager_source = manager_source();
@@ -596,5 +617,61 @@ unlike($gadget->{'ip'}, qr{^192\.168\.7\.},
 	'the gadget address is not used as the peer address');
 is(subs::peer_lan_address({ manager => 'https://192.168.7.2:45545', network => { usb0 => { ip => '192.168.7.2' } } }), undef,
 	'the USB gadget is not a LAN route');
+
+# Go opened the peer's stored fqdn even when the live resolver had chosen a
+# tailnet literal, so a DHCP move left Go pointing at the dead address. Drive
+# the real action against a sandbox row: the stored manager is a LAN literal on
+# a network this machine is not on, and the tailnet is the route that works.
+require 'JawnOS/Controller/manager_misc3.pm';
+$Manager::log = Mojo::Log->new(level => 'fatal') unless $Manager::log;
+{
+	package GoProbeReq;
+	sub new { bless { url => Mojo::URL->new('https://127.0.0.1:3001/manager/remote_manager') }, $_[0] }
+	sub url { return $_[0]->{'url'} }
+	package GoProbe;
+	sub new {
+		my ($class, $params) = @_;
+		return bless { params => $params || {}, session => {}, answer => undef }, $class;
+	}
+	sub param { my ($s, $k) = @_; return $s->{'params'}->{$k} }
+	sub session { my ($s, $k) = @_; return $s->{'session'}->{$k} }
+	sub render { my ($s, %o) = @_; $s->{'answer'} = $o{'json'}; return $s }
+	sub req { return $_[0]->{'req'} ||= GoProbeReq->new }
+	package main;
+}
+my $go_sig = 'go-stale-lan-peer';
+subs::db_delete('remote_machines', { signatorial => $go_sig });
+subs::db_insert('remote_machines', {
+	uuid        => 'go-stale-lan-uuid',
+	signatorial => $go_sig,
+	hostname    => 'phone',
+	ip          => '10.9.9.9',
+	tailnet_ip  => '100.64.0.4',
+	fqdn        => 'stale-peer.invalid',
+	port        => 45545,
+	manager     => 'https://10.9.9.9:45545',
+	connection  => 'active',
+	tunnel      => 'no',
+	device      => 'mobile',
+});
+my $go = GoProbe->new({ uuid => 'go-stale-lan-uuid', desktop => '0', bridge => '0' });
+{
+	no warnings qw(redefine once);
+	local *subs::network_interface_reporter = sub { return { eth0 => { ip => '192.168.50.10' } } };
+	Manager::action_11740($go);
+}
+is($go->{'answer'}->{'manager'}, 'https://100.64.0.4:45545/manager',
+	'Go opens the tailnet literal, not the stale LAN fqdn');
+
+# An older stored Go link can name the tailnet address rather than a uuid. The
+# row is still the same machine, and the action must accept that address.
+my $by_link = GoProbe->new({ manager => 'https://100.64.0.4:45545', desktop => '0', bridge => '0' });
+{
+	no warnings qw(redefine once);
+	local *subs::network_interface_reporter = sub { return { eth0 => { ip => '192.168.50.10' } } };
+	Manager::action_11740($by_link);
+}
+is($by_link->{'answer'}->{'manager'}, 'https://100.64.0.4:45545/manager',
+	'a stored Go link naming the tailnet still finds its row');
 
 done_testing();
