@@ -788,12 +788,15 @@ function assistantActionSig(a) {
 
 function assistantGuideStep(panel, n, run) {
 	if (n >= 6) {
-		// The last action did succeed even though the model kept proposing steps:
-		// answer with what it did rather than a canned failure.
-		if (run && run.result && run.result.ok && run.obs) {
-			assistantRemember(panel, 'assistant', run.obs);
-			assistantGuideAnswer(panel, run.obs, run.turn, assistantLastUserLine(panel));
-			var done_spoke = assistantSpeak(run.obs);
+		// A failed retry must not erase an earlier success: answer with the last
+		// successful observation when there is one.
+		var won = (run && run.result && run.result.ok && run.result.outcome !== 'unverified' && run.obs)
+			? { obs: run.obs, turn: run.turn }
+			: (run && run.lastOk);
+		if (won && won.obs) {
+			assistantRemember(panel, 'assistant', won.obs);
+			assistantGuideAnswer(panel, won.obs, won.turn, assistantLastUserLine(panel));
+			var done_spoke = assistantSpeak(won.obs);
 			if (assistantTalking(panel)) { assistantConversationListen(panel, done_spoke); }
 			return;
 		}
@@ -851,14 +854,17 @@ function assistantGuideStep(panel, n, run) {
 				if (assistantTalking(panel)) { assistantConversationListen(panel, spoke); }
 				return;
 			}
-			// Repeat guard: the model proposed the same action it already made
-			// successfully, with no expectation to prove it. Do not run it twice;
-			// answer with the observation from the first time.
+			// Repeat guard: the same action again is not a new attempt, whether it
+			// worked or failed. Answer with the last success, or the previous
+			// observation when nothing has worked yet.
 			var sig = assistantActionSig(a);
-			if (run && run.sig === sig && run.result && run.result.ok) {
-				var prev = run.obs || 'I already did that.';
+			if (run && run.sig === sig) {
+				var wonRepeat = run.lastOk
+					|| ((run.result && run.result.ok && run.result.outcome !== 'unverified') ? { obs: run.obs, turn: run.turn } : null);
+				var prev = wonRepeat ? wonRepeat.obs : (run.obs || 'I already tried that.');
+				var prevTurn = wonRepeat ? wonRepeat.turn : run.turn;
 				assistantRemember(panel, 'assistant', prev);
-				assistantGuideAnswer(panel, prev, run.turn, assistantLastUserLine(panel));
+				assistantGuideAnswer(panel, prev, prevTurn, assistantLastUserLine(panel));
 				var prev_spoke = assistantSpeak(prev);
 				if (assistantTalking(panel)) { assistantConversationListen(panel, prev_spoke); }
 				return;
@@ -886,7 +892,9 @@ function assistantGuideStep(panel, n, run) {
 					if (assistantTalking(panel)) { assistantConversationListen(panel, stop_spoke); }
 					return;
 				}
-				assistantGuideStep(panel, n + 1, { sig: sig, obs: obs, result: result, turn: r && r.turn });
+				var nextOk = (result.ok && result.outcome !== 'unverified' && obs)
+					? { obs: obs, turn: r && r.turn } : (run && run.lastOk);
+				assistantGuideStep(panel, n + 1, { sig: sig, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk });
 			}, r && r.turn, panel);
 		},
 		error: function () { assistantChatAdd(panel, 'step', 'The guide could not be reached.'); }

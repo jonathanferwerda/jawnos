@@ -54,10 +54,12 @@ like( $wiring, qr/function helpAgentStep\(n, run\)/, 'the Guide loop threads a r
 like( $mgr, qr/function assistantGuideStep\(panel, n, run\)/, 'the associate loop threads a run' );
 
 # the repeat guard
-like( $wiring, qr/run\.sig === sig && run\.result && run\.result\.ok/, 'the Guide loop refuses a repeated successful action' );
-like( $mgr, qr/run\.sig === sig && run\.result && run\.result\.ok/, 'the associate refuses a repeated successful action' );
-like( $wiring, qr/helpAgentAnswer\(run\.obs \|\| 'I already did that\.'/, 'the Guide answers with the earlier observation' );
-like( $mgr, qr/var prev = run\.obs \|\| 'I already did that\.';/, 'the associate answers with the earlier observation' );
+like( $wiring, qr/if \(run && run\.sig === sig\)/, 'the Guide loop refuses a repeated action' );
+like( $mgr, qr/if \(run && run\.sig === sig\)/, 'the associate refuses a repeated action' );
+like( $wiring, qr/run\.lastOk/, 'the Guide loop remembers the last success' );
+like( $mgr, qr/run\.lastOk/, 'the associate remembers the last success' );
+like( $wiring, qr/wonRepeat \? wonRepeat\.obs : \(run\.obs \|\| 'I already tried that\.'\)/, 'the Guide answers with the last success or the previous observation' );
+like( $mgr, qr/var prev = wonRepeat \? wonRepeat\.obs : \(run\.obs \|\| 'I already tried that\.'\);/, 'the associate answers with the last success or the previous observation' );
 
 # the three stop conditions
 like( $wiring, qr/if \(result\.staged \|\| result\.verified/, 'the Guide stops on a held or verified write' );
@@ -68,10 +70,10 @@ like( $mgr, qr/a\.action === 'page' && a\.expect && result\.ok && result\.change
 	'the associate stops on a page expectation met' );
 
 # the cap conclusion
-like( $wiring, qr/if \(run && run\.result && run\.result\.ok && run\.obs\)/, 'the Guide cap answers with the success it made' );
-like( $mgr, qr/if \(run && run\.result && run\.result\.ok && run\.obs\)/, 'the associate cap answers with the success it made' );
-like( $wiring, qr/helpAgentAnswer\(run\.obs, run\.turn\);/, 'the Guide cap shows the last observation and keeps its turn' );
-like( $mgr, qr/assistantGuideAnswer\(panel, run\.obs, run\.turn, assistantLastUserLine\(panel\)\)/, 'the associate cap shows the last observation and keeps its turn' );
+like( $wiring, qr/var won = \(run && run\.result && run\.result\.ok/, 'the Guide cap answers with the last success' );
+like( $mgr, qr/var won = \(run && run\.result && run\.result\.ok/, 'the associate cap answers with the last success' );
+like( $wiring, qr/helpAgentAnswer\(won\.obs, won\.turn\);/, 'the Guide cap shows the last success and keeps its turn' );
+like( $mgr, qr/assistantGuideAnswer\(panel, won\.obs, won\.turn, assistantLastUserLine\(panel\)\)/, 'the associate cap shows the last success and keeps its turn' );
 like( $music, qr/helpAgentStep\(0, null\);/, 'the Help composer starts the loop with no run' );
 like( $mgr, qr/assistantGuideStep\(panel, 0, null\);/, 'the associate composer starts the loop with no run' );
 like( $mgrpart, qr/assistantGuideStep\(panel, 0, null\);/, 'the spoken and dragged turns start the loop with no run' );

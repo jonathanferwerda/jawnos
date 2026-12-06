@@ -75,9 +75,11 @@ and says what is already playing or asks what to play when nothing is loaded.
 A held write stops the loop with the confirmation question: `/manager/help/verb`
 carries the `staged` marker (and `confirm`) beside the observation, so the next
 turn is the person's yes instead of the model asking again. A verified action
-stops the loop with the observation it read back. At the six-step cap the loop
-now concludes with the last successful observation instead of declaring failure
-when the last step worked.
+stops the loop with the observation it read back. A repeated action is not run
+twice in one request, whether the first attempt worked or failed. At the
+six-step cap, and when the same action repeats, the loop concludes with the
+last successful observation instead of declaring failure; a failed retry after
+a success cannot erase it.
 
 The clear-intent rule (`guide_turn_action_rule`, `Guide.pm:1437`) is what fixes
 the money questions now, with no labels: "how much cash do I have" reads the

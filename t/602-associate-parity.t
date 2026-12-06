@@ -88,10 +88,12 @@ like( $help, qr/staged: !!\(r\.staged \|\| r\.outcome === 'staged'\)/, 'a verb r
 like( $help, qr/verified: r\.verified \? true : undefined/, 'a verb result carries the read-back verdict' );
 like( $wiring, qr/result\.staged \|\| result\.verified/, 'the Guide window stops on a held or proven write' );
 like( $mgr, qr/result\.staged \|\| result\.verified/, 'the associate stops on a held or proven write' );
-like( $wiring, qr/run\.sig === sig && run\.result && run\.result\.ok/, 'the Guide window refuses a repeated successful action' );
-like( $mgr, qr/run\.sig === sig && run\.result && run\.result\.ok/, 'the associate refuses a repeated successful action' );
-like( $wiring, qr/if \(run && run\.result && run\.result\.ok && run\.obs\)/, 'the Guide cap reports a success instead of the canned failure' );
-like( $mgr, qr/if \(run && run\.result && run\.result\.ok && run\.obs\)/, 'the associate cap reports a success instead of the canned failure' );
+like( $wiring, qr/if \(run && run\.sig === sig\)/, 'the Guide window refuses a repeated action' );
+like( $mgr, qr/if \(run && run\.sig === sig\)/, 'the associate refuses a repeated action' );
+like( $wiring, qr/run\.lastOk/, 'the Guide window remembers the last success' );
+like( $mgr, qr/run\.lastOk/, 'the associate remembers the last success' );
+like( $wiring, qr/var won = \(run && run\.result && run\.result\.ok/, 'the Guide cap reports the last success instead of the canned failure' );
+like( $mgr, qr/var won = \(run && run\.result && run\.result\.ok/, 'the associate cap reports the last success instead of the canned failure' );
 # ----------------------------------------------------- the composer takes the caret
 like( $mgr, qr/function assistantOpen\(\) \{[\s\S]*?var panel = assistantOpenPanel\(assistantPanel\(\)\);[\s\S]*?\.assistant_question'\)\.first\(\)\.focus\(\);[\s\S]*?return panel;/,
 	'opening the associate from its icon puts the caret in the composer' );

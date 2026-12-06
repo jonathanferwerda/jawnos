@@ -1949,11 +1949,15 @@ sub action_45412 {
 	my $delta = $c->param('delta');
 	my $target = $c->param('target') || 'all';
 	$target = 'self' unless $target =~ /^(?:all|self)$/;
-	my $have_volume = defined $volume && $volume =~ /^\d+$/;
-	my $have_delta = defined $delta && $delta =~ /^-?\d+$/;
+	# A leading plus is what people and models say for "up": "+10" is 10. Take
+	# it before the relay, which expects a signed integer with no plus.
+	my $have_volume = defined $volume && $volume =~ /^\+?\d+$/;
+	my $have_delta = defined $delta && $delta =~ /^[+-]?\d+$/;
 	unless ($have_volume || $have_delta) {
 		return $c->render(json => { ok => 0, error => 'I need a level or a change' });
 	}
+	$volume =~ s/^\+// if $have_volume;
+	$delta =~ s/^\+// if $have_delta;
 	my $result = &subs::volume_relay({
 		to => $target,
 		data => $have_volume ? { volume => $volume } : { delta => $delta },

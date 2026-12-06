@@ -263,10 +263,13 @@ function helpAgentAnswer(obs, turn) {
 
 function helpAgentStep(n, run) {
 	if (n >= 6) {
-		// The last action did succeed even though the model kept proposing steps:
-		// answer with what it did rather than a canned failure.
-		if (run && run.result && run.result.ok && run.obs) {
-			helpAgentAnswer(run.obs, run.turn);
+		// A failed retry must not erase an earlier success: answer with the last
+		// successful observation when there is one.
+		var won = (run && run.result && run.result.ok && run.result.outcome !== 'unverified' && run.obs)
+			? { obs: run.obs, turn: run.turn }
+			: (run && run.lastOk);
+		if (won && won.obs) {
+			helpAgentAnswer(won.obs, won.turn);
 			return;
 		}
 		helpChatAdd('step', 'Stopping after several steps.');
@@ -293,12 +296,14 @@ function helpAgentStep(n, run) {
 				helpGuideAnswer(text, r && r.turn);
 				return;
 			}
-			// Repeat guard: the model proposed the same action it already made
-			// successfully, with no expectation to prove it. Do not run it twice;
-			// answer with the observation from the first time.
+			// Repeat guard: the same action again is not a new attempt, whether it
+			// worked or failed. Answer with the last success, or the previous
+			// observation when nothing has worked yet.
 			var sig = helpActionSig(a);
-			if (run && run.sig === sig && run.result && run.result.ok) {
-				helpAgentAnswer(run.obs || 'I already did that.', run.turn);
+			if (run && run.sig === sig) {
+				var wonRepeat = run.lastOk
+					|| ((run.result && run.result.ok && run.result.outcome !== 'unverified') ? { obs: run.obs, turn: run.turn } : null);
+				helpAgentAnswer(wonRepeat ? wonRepeat.obs : (run.obs || 'I already tried that.'), wonRepeat ? wonRepeat.turn : run.turn);
 				return;
 			}
 			helpChatAdd('step', helpActionLabel(a));
@@ -321,7 +326,9 @@ function helpAgentStep(n, run) {
 					helpAgentAnswer(obs, r && r.turn);
 					return;
 				}
-				helpAgentStep(n + 1, { sig: sig, obs: obs, result: result, turn: r && r.turn });
+				var nextOk = (result.ok && result.outcome !== 'unverified' && obs)
+					? { obs: obs, turn: r && r.turn } : (run && run.lastOk);
+				helpAgentStep(n + 1, { sig: sig, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk });
 			}, r && r.turn, null);
 		},
 		error: function () { helpChatAdd('step', 'The guide could not be reached.'); }
