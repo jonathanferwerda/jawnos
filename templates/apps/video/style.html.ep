@@ -217,6 +217,51 @@
 			color: #ffcf2e;
 			font-variant-numeric: tabular-nums;
 		}
+		/* The Skip Intro pill floats over the picture, above the player bar and
+		   clear of the chapter strip's left edge. It is not a child of the bar's
+		   flex row, so it never pushes the transport or the title. */
+		.music_skip_intro {
+			position: absolute;
+			right: 18px;
+			bottom: 128px;
+			display: none;
+			z-index: 18;
+			padding: 9px 16px;
+			border: 2px solid rgba(255,255,255,.85);
+			border-radius: 8px;
+			background-color: rgba(0,0,0,.72);
+			color: #fff;
+			font-family: inherit;
+			font-size: 15px;
+			font-weight: 600;
+			line-height: 1;
+			cursor: var(--jawnos-cursor-pointer, pointer);
+			box-shadow: 0 4px 16px rgba(0,0,0,.5);
+		}
+		.music_skip_intro.shown { display: inline-block; }
+		.music_skip_intro:hover,
+		.music_skip_intro:focus-visible {
+			background-color: rgba(255,255,255,.16);
+			outline: 2px solid #fff;
+			outline-offset: 1px;
+		}
+		/* The strip and the pill share the band above the bar: the strip keeps its
+		   left edge and leaves the pill its corner. */
+		.music_chapters.intro_shown { max-width: calc(100% - 210px); }
+		.music_intro_teach {
+			padding: 4px 8px;
+			border: 1px solid #777;
+			border-radius: 6px;
+			background-color: #222;
+			color: #eee;
+			font-family: inherit;
+			font-size: 12px;
+			line-height: 1.1;
+			cursor: var(--jawnos-cursor-pointer, pointer);
+		}
+		.music_intro_teach:hover { background-color: #333; }
+		.music_intro_teach.music_forget_intro { display: none; }
+		.music_intro_teach.music_forget_intro.shown { display: inline-block; }
 		/* the visualiser's drawing surface: it is never shown itself. music.js
 		   draws here and hands the canvas' stream to the muted video below, so the
 		   sound's picture reaches the player the way a video track's does */

@@ -6,6 +6,10 @@
 			</video>
 		<img style="display:none;width:80%;height:80%;top:10%;left:10%;;left:10%;position:absolute;" id="music_album_cover">
 		<% if ($source eq 'music') { %>
+			<%# the show's introduction: music.js shows this only inside the window it
+			    learned or was taught, three seconds before it starts and three before
+			    it ends. It floats over the picture, not in the bar's flex row. %>
+			<button id="<%= $miss %>_skip_intro" class="music_skip_intro hover" hint="Skip Intro" aria-label="Skip Intro"><%= &subs::ui('Skip Intro') %></button>
 			<%# the visualisation surface: music.js draws on it and feeds its stream
 			    to the video beside it, which is the picture that is actually seen %>
 			<canvas id="<%= $miss %>_visualizer" class="media_visualizer" miss="<%= $miss %>"></canvas>
@@ -43,6 +47,10 @@
 				<img id="<%= $miss %>_loop_end" hint="Set loop end" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb loop_control hover" loop_control="end" src="<%= &subs::icon_for('/images/make believe/end.png') %>">
 				<img id="<%= $miss %>_back" hint="Previous chapter" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb hover last_chapter" src="<%= &subs::icon_for('/images/studio/back.png') %>">
 				<img id="<%= $miss %>_forward" hint="Next chapter" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb hover next_chapter" src="<%= &subs::icon_for('/images/studio/forward.png') %>">
+				<%# teach or forget the intro: the loop markers already say "this part",
+				    so these turn them into the window for this file. %>
+				<button id="<%= $miss %>_use_intro" class="music_intro_teach music_use_intro hover" hint="Use the loop points as this episode's intro"><%= &subs::ui('Use loop as intro') %></button>
+				<button id="<%= $miss %>_forget_intro" class="music_intro_teach music_forget_intro hover" hint="Forget this episode's intro"><%= &subs::ui('Forget intro') %></button>
 				<%# the sound's own picture, for the tracks that have none: the
 				    visualiser's four drawings, plus None for the plain black one %>
 				<span class="media_visualization_label">Visualizer</span>

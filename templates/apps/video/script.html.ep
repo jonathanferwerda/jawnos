@@ -163,6 +163,8 @@
 					}
 					if (typeof musicTitleSet === 'function') { musicTitleSet(played_title); }
 					else { $('#<%= $id %>_full_title').text(played_title); }
+					// the introduction window follows the same clock the bar shows
+					if (typeof musicIntroRefresh === 'function') { musicIntroRefresh(bar_clock.currentTime); }
 					<% } %>
 					}
 				}, 1000);

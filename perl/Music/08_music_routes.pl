@@ -5,6 +5,7 @@ no warnings 'uninitialized';
 use feature 'signatures';
 
 use Mojo::JSON qw(decode_json encode_json);
+use File::Basename qw(dirname);
 
 our ($music_device, $music_config, $music_permissive);
 
@@ -279,6 +280,53 @@ Manager::app->routes->post('/music/details' => sub ($c) {
 		)
 		: '';
 	$c->render(json => { html => $html, row => $visible ? &music_manifest_entry($f, $c->param('remote_uuid')) : $entry });
+});
+
+# A taught or learned introduction for one video. The file is the authority for
+# the folder: the client never names a directory, so a window can only be
+# stored for a file the library would list. `detect` queues the season's audio
+# detector and answers at once; the player polls /music/details for the result.
+Manager::app->routes->post('/music/intro' => sub ($c) {
+	my $settings = &subs::settings_grabber({ app => 'music' });
+	return if &music_window_relay($c, $settings);
+	my $action = lc($c->param('action') // '');
+	my $file = $c->param('file') // '';
+	my $unlocked = &Manager::media_unlock_open($c, 'music') ? 1 : 0;
+	unless (length $file && &music_queue_file_visible($file, $unlocked)) {
+		$c->render(json => { ok => 0, error => 'that file is not in this library' });
+		return;
+	}
+	my $folder = dirname($file);
+	if ($action eq 'detect') {
+		# A season owns its detector run. A file loose in a media root (a movie
+		# in ~/Videos) would ask for a scan of every unrelated video there.
+		my %root = map { &subs::home($_) } @{($music_config->{'folders'} || [])};
+		if ($root{$folder}) {
+			$c->render(json => { ok => 1, queued => 0, reason => 'the file is not in a show folder' });
+			return;
+		}
+		my $queued = &subs::music_intro_detect_enqueue($folder);
+		$c->render(json => { ok => 1, queued => $queued, folder => $folder });
+		return;
+	}
+	if ($action eq 'clear') {
+		&subs::music_intro_forget($folder, $file);
+		$c->render(json => { ok => 1, intro => undef });
+		return;
+	}
+	if ($action eq 'set') {
+		my $start = $c->param('start');
+		my $end = $c->param('end');
+		unless (defined $start && defined $end && $start =~ /^\d+(?:\.\d+)?$/ && $end =~ /^\d+(?:\.\d+)?$/ && $end > $start + 5) {
+			$c->render(json => { ok => 0, error => 'the intro needs a start and an end at least five seconds apart' });
+			return;
+		}
+		my $key = &subs::music_intro_key($file);
+		&subs::setting_setter({ app => 'music_intro', setting => $key, value => encode_json({ start => 0 + $start, end => 0 + $end }) });
+		$c->render(json => { ok => 1, intro => { start => 0 + $start, end => 0 + $end, source => 'manual' } });
+		return;
+	}
+	$c->render(json => { ok => 0, error => 'unknown intro action' });
 });
 
 Manager::app->routes->post('/music/folder_toggle' => sub($c) {

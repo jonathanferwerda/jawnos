@@ -2911,6 +2911,7 @@ function musicRemoteApplyState(r) {
 	musicRemoteLevelPaint();
 	musicRemoteWatchPaint();
 	if ((Date.now() - (music_remote_sound.devices_at || 0)) > 30000) { musicRemoteSoundLoad(); }
+	if (typeof musicIntroRefresh === 'function') { musicIntroRefresh(music_remote_state.currentTime); }
 }
 // Advertise the controlled player's picture on this machine when Me's
 // advertise_watching is on. The frame is the remoted file's own frame at the
@@ -5155,10 +5156,10 @@ function remoteTrackToggle(data) {
 // restored track outside the first window) has no duration, cover or chapters
 // yet. Ask for that one row, once, and merge it back into the queue.
 var musicEnrichPending = {};
-function musicTrackEnrich(key, onDone) {
+function musicTrackEnrich(key, onDone, force) {
 	if (!key) { var current = musicCurrentEntry(); key = current ? musicSongKey(current) : ''; }
 	var entry = musicEntryByKey(key);
-	if (!entry || entry.probed || entry.archive) { if (onDone) { onDone(entry || null); } return; }
+	if (!entry || (!force && entry.probed) || entry.archive) { if (onDone) { onDone(entry || null); } return; }
 	if (musicEnrichPending[key]) { if (onDone) { musicEnrichPending[key].push(onDone); } return; }
 	musicEnrichPending[key] = onDone ? [ onDone ] : [];
 	var settle = function (found) {
@@ -5203,6 +5204,10 @@ function musicRepaintCurrent() {
 	// an enrichment that filled in this track's chapters draws them now, if the
 	// theatre or a fullscreen is waiting for them
 	musicChaptersRefresh();
+	musicIntroRefresh();
+	// A show with no known introduction asks the library to learn one; the
+	// answer is polled back into this entry, then the button appears.
+	if (musicPictureBig() && entry.type == 'video' && !musicIntroFor(entry)) { musicIntroDetect(entry); }
 }
 
 // The player bar's title takes the row's slack. When it is too long for the
@@ -5427,6 +5432,155 @@ function musicChaptersRefresh() {
 	strip.addClass('shown');
 	musicChaptersPlace();
 }
+
+// ---- the show's introduction in the theatre and in fullscreen ---------------
+// The queue entry may carry an intro window: a chapter that names it, what the
+// person taught for this file, or the season's shared audio the detector
+// learned. The button appears three seconds before the window starts and is
+// gone three seconds before it ends, so it never covers the episode's own
+// opening. The window is the queue entry's, like the chapters, so a restored
+// track still draws it.
+function musicIntroFor(entry) {
+	entry = entry || musicCurrentEntry() || {};
+	var intro = entry.intro || (entry.info && entry.info.intro) || null;
+	if (!intro || typeof intro !== 'object') { return null; }
+	var start = parseFloat(intro.start != null ? intro.start : intro.start_time);
+	var end = parseFloat(intro.end != null ? intro.end : intro.end_time);
+	if (!isFinite(start) || !isFinite(end) || end <= start) { return null; }
+	return { start: start, end: end, source: intro.source || '' };
+}
+
+function musicIntroButton() {
+	var miss = $('#video').attr('miss');
+	return miss ? $('#' + miss + '_skip_intro') : $();
+}
+
+function musicIntroNow() {
+	if (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) {
+		return parseFloat(musicVideoClockEl().currentTime) || 0;
+	}
+	var v = document.getElementById('video');
+	return (v && parseFloat(v.currentTime)) || 0;
+}
+
+function musicIntroRefresh(now) {
+	var button = musicIntroButton();
+	if (!button.length) { return; }
+	var intro = musicIntroFor();
+	var big = typeof musicPictureBig == 'function' && musicPictureBig() && $('#video').attr('type') == 'video';
+	if (typeof now != 'number' || !isFinite(now)) { now = musicIntroNow(); }
+	// three seconds of lead-in and three of tail: the person can press it before
+	// the titles start, and it is gone before the episode resumes.
+	var wanted = !!(big && intro && (intro.end - intro.start) > 6 &&
+		now >= intro.start - 3 && now < intro.end - 3);
+	if (wanted) { button.attr('data-end', intro.end); }
+	button.toggleClass('shown', wanted).attr('aria-hidden', wanted ? 'false' : 'true');
+	if (typeof musicChapterStrip == 'function') {
+		musicChapterStrip().toggleClass('intro_shown', wanted);
+	}
+	// The forget control belongs to the tools panel and follows the window, not
+	// the button: it is how a taught intro is removed.
+	var miss = $('#video').attr('miss') || '';
+	var forget = miss ? $('#' + miss + '_forget_intro') : $();
+	if (forget.length) { forget.toggleClass('shown', !!intro); }
+}
+
+function musicIntroSeek() {
+	var button = musicIntroButton();
+	var end = parseFloat(button.attr('data-end'));
+	if (!isFinite(end)) { return; }
+	if (musicRemoteTarget()) {
+		var remote_duration = parseFloat(music_remote_state.duration) || 0;
+		if (remote_duration > 0) { musicRemoteSend('seek_percent', { percent: end / remote_duration * 100 }); }
+		return;
+	}
+	var duration = (typeof musicVideoDuration == 'function') ? musicVideoDuration() : 0;
+	if (duration > 0 && typeof musicTransportLocal == 'function') {
+		musicTransportLocal('seek_percent', { percent: end / duration * 100 });
+		return;
+	}
+	var clock = (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) || document.getElementById('video');
+	if (clock) { clock.currentTime = end; }
+}
+
+// Ask the server to find this show's intro once. The detector runs on the
+// machine that holds the library and writes its answer to the cache; the
+// details endpoint reads it on the next poll.
+var musicIntroAsked = {};
+function musicIntroDetect(entry) {
+	entry = entry || musicCurrentEntry() || {};
+	if (!entry || entry.type != 'video' || !entry.file || musicIntroFor(entry)) { return; }
+	var key = entry.file_uuid || entry.file;
+	if (!key || musicIntroAsked[key]) { return; }
+	musicIntroAsked[key] = 1;
+	$.post('/music/intro', {
+		action: 'detect',
+		file: entry.file,
+		unlock: $('#music').attr('unlock') || '',
+		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
+		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
+	}, function (r) {
+		if (r && r.queued) { musicIntroPoll(entry, 0); }
+	}, 'json');
+}
+
+function musicIntroPoll(entry, tries) {
+	tries = tries || 0;
+	if (!entry || !entry.key || tries >= 8) { return; }
+	setTimeout(function () {
+		musicTrackEnrich(entry.key, function () {
+			var found = musicEntryByKey(entry.key);
+			if (musicIntroFor(found)) { musicRepaintCurrent(); }
+			else { musicIntroPoll(found || entry, tries + 1); }
+		}, true);
+	}, 15000);
+}
+
+$(document).on('click', '.music_skip_intro', function(e) {
+	e.preventDefault();
+	musicIntroSeek();
+});
+
+// The loop markers are already the person's way of saying "this part"; the
+// two buttons turn those points into the intro for this file, or forget it.
+$(document).on('click', '.music_use_intro', function(e) {
+	e.preventDefault();
+	var entry = musicCurrentEntry() || {};
+	var start = parseFloat($('#video').attr('loop_start'));
+	var end = parseFloat($('#video').attr('loop_end'));
+	if (!entry.file || !isFinite(start) || !isFinite(end) || end <= start + 5) { return; }
+	$.post('/music/intro', {
+		action: 'set', file: entry.file, start: start, end: end,
+		unlock: $('#music').attr('unlock') || '',
+		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
+	}, function (r) {
+		if (!r || !r.ok || !r.intro) { return; }
+		entry.intro = r.intro;
+		if (entry.info) { entry.info.intro = r.intro; }
+		musicIntroAsked[entry.file_uuid || entry.file] = 1;
+		musicIntroRefresh();
+	}, 'json');
+});
+
+$(document).on('click', '.music_forget_intro', function(e) {
+	e.preventDefault();
+	var entry = musicCurrentEntry() || {};
+	if (!entry.file) { return; }
+	$.post('/music/intro', {
+		action: 'clear', file: entry.file,
+		unlock: $('#music').attr('unlock') || '',
+		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
+	}, function (r) {
+		if (!r || !r.ok) { return; }
+		delete entry.intro;
+		if (entry.info) { delete entry.info.intro; }
+		musicIntroRefresh();
+	}, 'json');
+});
+
+$(document).on('timeupdate.jawnos_intro seeked.jawnos_intro', '#video', function() {
+	musicIntroRefresh(this.currentTime);
+});
 
 $(document).on('click', '.music_chapter_tile', function() {
 	var v = document.getElementById('video');

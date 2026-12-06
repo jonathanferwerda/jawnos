@@ -116,6 +116,7 @@ sub music_manifest_entry($f, $remote_uuid) {
 	# described from its path; the window that draws it fills the rest in.
 	$entry->{'info'} = $info if $f->{'probed'} || $f->{'archive'};
 	$entry->{'noise'} = $f->{'noise'} if ref $f->{'noise'} eq 'HASH' && scalar keys %{$f->{'noise'}};
+	$entry->{'intro'} = $f->{'intro'} if ref $f->{'intro'} eq 'HASH';
 	return $entry;
 }
 
@@ -337,6 +338,11 @@ sub music_song_probe($ctx, $f) {
 			}
 		}
 	}
+	# A video may already know its introduction: a chapter that names it,
+	# what the person taught for this file, or the season detector's shared
+	# audio. This is the only place the window enters the queue entry.
+	$f->{'intro'} = &subs::music_intro_lookup($f, $f->{'info'})
+		if (($f->{'type'} // '') eq 'video');
 	$f->{'probed'} = 1;
 	&music_row_labels($f);
 	return $f;

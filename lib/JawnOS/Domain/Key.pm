@@ -143,7 +143,8 @@ sub minion_task_list {
 		cloud_sync => \&cloud_sync_job,
 		key_push => \&key_push_job,
 		key_reseal => \&rotation_sweep_job,
-		appointment_evaluation => \&appointment_evaluation_job
+		appointment_evaluation => \&appointment_evaluation_job,
+		music_intro_detect => sub { &music_intro_detect_job(@_) }
 	};
 }
 
