@@ -258,6 +258,9 @@ sub music_archive_entries($data) {
 				info => $row->{'info'} || {},
 				size => $row->{'size'},
 				mtime => $row->{'mtime'},
+				# The manifest's content digest lets a viewer without the bytes read
+				# the intro and marks the drive's own machine filed under it.
+				digest => $row->{'digest'} || '',
 				remote_uuid => $lookup->{'remote_uuid'},
 				remote_hostname => $manifest->{'hostname'} || ''
 			};

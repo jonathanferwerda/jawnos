@@ -962,6 +962,15 @@ sub archive_manifest_row {
 		my $file_data = &file_media_information({ f => $path, type => $type });
 		$row->{'info'} = $file_data->{'info'} if $file_data->{'info'};
 	}
+	# The bytes' identity travels with the row, so a machine that only reads this
+	# manifest can find the intro or marks taught on the drive's own machine.
+	# A quick digest (size and the first and last quarter-megabyte) is enough and
+	# does not read a whole film at scan time. Older rows simply have no digest;
+	# the location and relative path still form the portable place key.
+	if ($type eq 'audio' || $type eq 'video') {
+		my $digest = eval { &subs::music_media_digest($path) } // '';
+		$row->{'digest'} = $digest if length $digest;
+	}
 	return $row;
 }
 

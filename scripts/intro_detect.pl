@@ -485,6 +485,23 @@ sub detect {
 		};
 	}
 
+	# The title sequence is the same length in every episode, so a run that
+	# stopped early is the same intro cut short. On TNG S7E1 the window ended
+	# about 15 s before the intro did (a fade/cut broke the fingerprint), leaving
+	# the tail unscheduled while S7E3 was fine. Extend any short window to the
+	# season's median duration; never shorten a longer one, or an extended
+	# premiere intro would be cut into content.
+	my @durations = map { $_->{'end'} - $_->{'start'} } grep { defined } @windows;
+	my $median = @durations ? &median(@durations) : 0;
+	if ($median > 0) {
+		for my $w (grep { defined } @windows) {
+			next unless ($w->{'end'} - $w->{'start'}) < $median - 2;
+			my $end = $w->{'start'} + $median;
+			$end = $opt{max} if $end > $opt{max};
+			$w->{'end'} = $end;
+		}
+	}
+
 	# The theme has to recur across the season, not just in one lucky pair.
 	my $detected = scalar grep { defined } @windows;
 	if ($detected < 2 || $detected / $n < $opt{coverage}) {

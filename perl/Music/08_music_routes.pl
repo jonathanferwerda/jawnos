@@ -297,6 +297,55 @@ Manager::app->routes->post('/music/intro' => sub ($c) {
 		return;
 	}
 	my $folder = dirname($file);
+	# A window is either the introduction or the end credits. Both are stored the
+	# same way, under the file's content digest and the archive's place key, so a
+	# peer holding the same bytes finds them. An unknown kind is an introduction.
+	my $kind = lc($c->param('kind') // 'intro');
+	$kind = 'credits' if $kind eq 'credits';
+	$kind = 'intro' if $kind ne 'credits';
+	# The client may hand back the archive row's portable identity. It is only a
+	# settings key, and a location the house does not know is ignored rather
+	# than trusted as a path.
+	my $location = $c->param('location') // '';
+	my $relative = $c->param('relative') // '';
+	my $digest = $c->param('digest') // '';
+	$digest = '' unless $digest =~ /^[0-9a-f]{25}$/;
+	my %locations = map { $_ => 1 } &subs::location_types();
+	unless (length $location && $locations{$location} && length $relative) {
+		$location = '';
+		$relative = '';
+	}
+	# A local file's digest is checked against its bytes; an archive row has no
+	# local bytes, so the digest its manifest carried is the only identity there.
+	if (length $digest && -f $file) {
+		my $local = &subs::music_media_digest($file);
+		$digest = '' if length $local && $local ne $digest;
+	}
+	my $f = { filename => $file, location => $location, relative => $relative, digest => $digest };
+	# The mark controls share this route: Drop a mark is a small write to the
+	# same per-file key, and a separate path would only be a second door.
+	if ($action eq 'mark') {
+		my $mark_action = lc($c->param('mark_action') // '');
+		my $time = $c->param('time');
+		if ($mark_action eq 'clear') {
+			&subs::music_marks_set($f, []);
+		}
+		elsif ($mark_action eq 'add' || $mark_action eq 'remove') {
+			unless (defined $time && $time =~ /^\d+(?:\.\d+)?$/ && $time >= 0) {
+				$c->render(json => { ok => 0, error => 'a mark needs a time in seconds' });
+				return;
+			}
+			$mark_action eq 'add'
+				? &subs::music_marks_add($f, $time)
+				: &subs::music_marks_remove($f, $time);
+		}
+		else {
+			$c->render(json => { ok => 0, error => 'choose add, remove or clear for a mark' });
+			return;
+		}
+		$c->render(json => { ok => 1, marks => &subs::music_marks_get($f) });
+		return;
+	}
 	if ($action eq 'detect') {
 		# A season owns its detector run. A file loose in a media root (a movie
 		# in ~/Videos) would ask for a scan of every unrelated video there.
@@ -321,20 +370,25 @@ Manager::app->routes->post('/music/intro' => sub ($c) {
 		return;
 	}
 	if ($action eq 'clear') {
-		&subs::music_intro_forget($folder, $file);
-		$c->render(json => { ok => 1, intro => undef });
+		&subs::music_window_forget($kind, $f);
+		# The detector's cache is a foldered map; only an introduction has one.
+		&subs::music_intro_forget($folder, $file) if $kind eq 'intro';
+		$c->render(json => { ok => 1, $kind => undef });
 		return;
 	}
 	if ($action eq 'set') {
 		my $start = $c->param('start');
 		my $end = $c->param('end');
 		unless (defined $start && defined $end && $start =~ /^\d+(?:\.\d+)?$/ && $end =~ /^\d+(?:\.\d+)?$/ && $end > $start + 5) {
-			$c->render(json => { ok => 0, error => 'the intro needs a start and an end at least five seconds apart' });
+			$c->render(json => { ok => 0, error => "the $kind needs a start and an end at least five seconds apart" });
 			return;
 		}
-		my $key = &subs::music_intro_key($file);
-		&subs::setting_setter({ app => 'music_intro', setting => $key, value => encode_json({ start => 0 + $start, end => 0 + $end }) });
-		$c->render(json => { ok => 1, intro => { start => 0 + $start, end => 0 + $end, source => 'manual' } });
+		my $win = &subs::music_window_set($kind, $f, $start, $end, 'manual');
+		unless ($win) {
+			$c->render(json => { ok => 0, error => "the $kind could not be saved" });
+			return;
+		}
+		$c->render(json => { ok => 1, $kind => $win });
 		return;
 	}
 	$c->render(json => { ok => 0, error => 'unknown intro action' });

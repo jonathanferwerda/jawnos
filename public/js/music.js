@@ -2646,7 +2646,7 @@ function musicTransportFlush() {
 function musicTransportLocal(action, opts) {
 	action = String(action || '').toLowerCase();
 	opts = opts || {};
-	if (!/^(?:play|pause|toggle|next|prev|stop|open|seek_percent|play_files)$/.test(action)) { return false; }
+	if (!/^(?:play|pause|toggle|next|prev|stop|open|seek_percent|seek_time|play_files)$/.test(action)) { return false; }
 	if (action == 'play_files') { return musicPlayFiles(opts.files, opts.same_order, opts.key, opts.remote_uuid); }
 	if (!musicTransportReady()) {
 		music_transport_pending.push({ action: action, opts: opts });
@@ -2669,6 +2669,18 @@ function musicTransportRun(action, opts) {
 		sound.state = 0;
 		$('#play_logo').attr('src', jawnosPlayIcon());
 		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'off', seek: sound.currentTime });
+		playerCacheSaver(undefined, true);
+		return true;
+	}
+	if (action == 'seek_time') {
+		var duration = parseFloat(sound.duration);
+		var time = parseFloat(opts.time);
+		if (!isFinite(duration) || duration <= 0 || !isFinite(time)) { return false; }
+		// An absolute time is the transport's own clock, not a fraction of a
+		// duration measured somewhere else: a manifest duration that differs
+		// from sound.duration would otherwise land the seek early.
+		sound.currentTime = Math.max(0, Math.min(duration, time));
+		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'seek', seek: sound.currentTime });
 		playerCacheSaver(undefined, true);
 		return true;
 	}
@@ -4922,10 +4934,10 @@ function mediaMaker(data) {
 						playing_now('update');
 					}
 					vidControls['video'] = [];
-					// chapters live in the queue entry; the playing row may not be
-					// mounted, so read the manifest and fill it in on demand
+					// chapters and persistent marks live in the queue entry; the playing
+					// row may not be mounted, so read the manifest and fill it in on demand
 					var chapter_song = musicCurrentEntry() || {};
-					var chapter_list = chapter_song.chapters || (chapter_song.info && chapter_song.info.chapters) || [];
+					var chapter_list = musicChapterList(chapter_song);
 					$.each(chapter_list, function(i,v) {
 						vidControls['video'].push(v.start_time);
 					});
@@ -5196,7 +5208,7 @@ function musicRepaintCurrent() {
 	if (!remote) { musicTitleSet(entry.display_track || entry.song || ''); }
 	if (typeof vidControls != 'undefined') {
 		vidControls['video'] = [];
-		$.each(entry.chapters || [], function (i, ch) { vidControls['video'].push(ch.start_time); });
+		$.each(musicChapterList(entry), function (i, ch) { vidControls['video'].push(ch.start_time); });
 	}
 	if ($('#video').attr('theatre_mode') == 'on' && $('#video').attr('type') == 'audio' && entry.thumb) {
 		$('#music_album_cover').attr('src', entry.thumb).show();
@@ -5342,9 +5354,62 @@ function musicChapterStrip() {
 	return $('#' + miss + '_chapters');
 }
 
+// A chapter row is the probe's chapters plus one synthetic chapter per
+// persistent mark. Marks are a point, so each spans five seconds for its card
+// and its hover clip; the mark's own start_time is what a tile seeks to. The
+// probe's own array is copied, never mutated.
 function musicChapterList(entry) {
 	entry = entry || musicCurrentEntry() || {};
-	return entry.chapters || (entry.info && entry.info.chapters) || [];
+	var probe = entry.chapters || (entry.info && entry.info.chapters) || [];
+	var list = [];
+	$.each(probe, function (i, ch) { if (ch) { list.push(ch); } });
+	var marks = entry.marks || (entry.info && entry.info.marks) || [];
+	$.each(marks, function (i, mark) {
+		var at = Number(mark);
+		if (!isFinite(at)) { return; }
+		list.push({
+			start_time: at,
+			end_time: at + 5,
+			mark: 1,
+			id: 'mark_' + Math.round(at * 100),
+			tags: { title: (typeof jawnosT === 'function' ? jawnosT('Mark') : 'Mark') + ' ' + (i + 1) }
+		});
+	});
+	list.sort(function (a, b) {
+		return (parseFloat(a.start_time) || 0) - (parseFloat(b.start_time) || 0);
+	});
+	return list;
+}
+
+// Drop a mark is a small write to the per-file window key. Clicking within a
+// second of an existing mark removes it; anywhere else adds one. The answer is
+// the file's whole mark list, which also keeps another machine's adds in view.
+function musicMarkToggle(seconds) {
+	seconds = parseFloat(seconds);
+	if (!isFinite(seconds) || seconds < 0) { return; }
+	var entry = musicCurrentEntry() || {};
+	if (!entry.file) { return; }
+	var marks = entry.marks || (entry.info && entry.info.marks) || [];
+	var found = false;
+	$.each(marks, function (i, mark) {
+		if (Math.abs(Number(mark) - seconds) <= 1) { found = true; return false; }
+	});
+	$.post('/music/intro', {
+		action: 'mark', mark_action: found ? 'remove' : 'add', time: seconds,
+		file: entry.file,
+		location: entry.location || '', relative: entry.relative || '',
+		digest: entry.digest || '',
+		unlock: $('#music').attr('unlock') || '',
+		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
+	}, function (r) {
+		if (!r || !r.ok) { return; }
+		entry.marks = r.marks || [];
+		if (entry.info) { entry.info.marks = entry.marks; }
+		vidControls['video'] = [];
+		$.each(musicChapterList(entry), function (i, ch) { vidControls['video'].push(ch.start_time); });
+		musicChaptersRefresh();
+		musicRepaintCurrent();
+	}, 'json');
 }
 
 // The strip sits on the bar's top edge; an open tools panel takes that place,
@@ -5374,8 +5439,9 @@ function musicChaptersRefresh() {
 	}
 	// A new track or an enrichment that filled in its chapters rebuilds the row;
 	// otherwise a repaint keeps the images it already has, so it does not ask the
-	// thumbnail endpoint for every chapter again.
-	var signature = musicSongKey(entry) + '|' + chapters.length;
+	// thumbnail endpoint for every chapter again. A new mark changes the count.
+	var marks = entry.marks || (entry.info && entry.info.marks) || [];
+	var signature = musicSongKey(entry) + '|' + chapters.length + '|' + marks.length;
 	if (strip.attr('data-sig') !== signature) {
 		strip.empty().attr('data-sig', signature);
 		var file = entry.file || entry.filename || '';
@@ -5385,12 +5451,26 @@ function musicChaptersRefresh() {
 			var start = parseFloat(ch.start_time);
 			if (!isFinite(start)) { start = 0; }
 			var title = (ch.tags && ch.tags.title) || ch.id || '';
-			var url = '/file_open?file=' + encodeURIComponent(file) +
-				'&thumb=ya&duration=' + encodeURIComponent(duration) +
-				'&start_time=' + encodeURIComponent(ch.start_time || 0) +
-				'&end_time=' + encodeURIComponent(ch.end_time || '') +
-				'&id=' + encodeURIComponent(title) +
-				'&chapter=ya' + remote;
+			// A mark has no probe chapter behind it: its poster is the frame at the
+			// mark's position, not a chapter range, so the URL names a position and
+			// leaves the chapter range out. The hover clip still loops the mark's
+			// five seconds through the start_time/end_time attributes below.
+			var is_mark = !!ch.mark;
+			var base = '/file_open?file=' + encodeURIComponent(file) +
+				'&thumb=ya&duration=' + encodeURIComponent(duration);
+			var url;
+			if (is_mark) {
+				url = base +
+					'&position=' + encodeURIComponent(start) +
+					'&id=' + encodeURIComponent(title) + remote;
+			}
+			else {
+				url = base +
+					'&start_time=' + encodeURIComponent(ch.start_time || 0) +
+					'&end_time=' + encodeURIComponent(ch.end_time || '') +
+					'&id=' + encodeURIComponent(title) +
+					'&chapter=ya' + remote;
+			}
 			// the full file, for the clip the card plays on hover; the preview
 			// handler seeks it to this chapter and loops inside the chapter
 			var preview = '/file_open?file=' + encodeURIComponent(file) + remote;
@@ -5441,19 +5521,31 @@ function musicChaptersRefresh() {
 // gone when the intro ends, so it never covers the episode's own
 // opening. The window is the queue entry's, like the chapters, so a restored
 // track still draws it.
-function musicIntroFor(entry) {
+// The queue entry may carry either window: an introduction or the end credits.
+// Both are stored as { start, end, source }; the property and the entry.info
+// fallback are the only difference.
+function musicWindowFor(entry, kind) {
 	entry = entry || musicCurrentEntry() || {};
-	var intro = entry.intro || (entry.info && entry.info.intro) || null;
-	if (!intro || typeof intro !== 'object') { return null; }
-	var start = parseFloat(intro.start != null ? intro.start : intro.start_time);
-	var end = parseFloat(intro.end != null ? intro.end : intro.end_time);
+	var prop = (kind === 'credits') ? 'credits' : 'intro';
+	var win = entry[prop] || (entry.info && entry.info[prop]) || null;
+	if (!win || typeof win !== 'object') { return null; }
+	var start = parseFloat(win.start != null ? win.start : win.start_time);
+	var end = parseFloat(win.end != null ? win.end : win.end_time);
 	if (!isFinite(start) || !isFinite(end) || end <= start) { return null; }
-	return { start: start, end: end, source: intro.source || '' };
+	return { start: start, end: end, source: win.source || '' };
 }
+
+function musicIntroFor(entry) { return musicWindowFor(entry, 'intro'); }
+function musicCreditsFor(entry) { return musicWindowFor(entry, 'credits'); }
 
 function musicIntroButton() {
 	var miss = $('#video').attr('miss');
 	return miss ? $('#' + miss + '_skip_intro') : $();
+}
+
+function musicCreditsButton() {
+	var miss = $('#video').attr('miss');
+	return miss ? $('#' + miss + '_skip_credits') : $();
 }
 
 function musicIntroLearnButton() {
@@ -5504,6 +5596,28 @@ function musicIntroAutoSkip(intro, now) {
 	}
 }
 
+// The credits get their own armed state: a track with both windows must skip
+// each once, and one skip must not disarm the other.
+var musicCreditsAuto = { key: '', armed: true };
+function musicCreditsAutoSkip(credits, now) {
+	if (!credits || musicIntroMode() !== 'auto' || (credits.end - credits.start) <= 6) {
+		musicCreditsAuto.key = '';
+		musicCreditsAuto.armed = true;
+		return;
+	}
+	var entry = musicCurrentEntry() || {};
+	var key = entry.key || entry.file_uuid || entry.file || '';
+	if (key !== musicCreditsAuto.key) {
+		musicCreditsAuto.key = key;
+		musicCreditsAuto.armed = true;
+	}
+	if (now < credits.start - 3) { musicCreditsAuto.armed = true; }
+	if (musicCreditsAuto.armed && now >= credits.start && now < credits.end - 3) {
+		musicCreditsAuto.armed = false;
+		musicIntroSeekTo(credits.end);
+	}
+}
+
 var musicIntroClockBound = null;
 // A seek on the engine's picture element is a seek too; #video's own
 // `seeked` does not fire when the engine overlay owns the clock.
@@ -5519,26 +5633,41 @@ function musicIntroBindClock() {
 function musicIntroRefresh(now) {
 	musicIntroBindClock();
 	var intro = musicIntroFor();
-	if (typeof now != 'number' || !isFinite(now)) { now = musicIntroNow(); }
+	if (typeof now !== 'number' || !isFinite(now)) { now = musicIntroNow(); }
 	var mode = musicIntroMode();
 	if (mode === 'auto') { musicIntroAutoSkip(intro, now); }
-	var button = musicIntroButton();
-	if (!button.length) { return; }
+	var credits = musicCreditsFor();
+	if (mode === 'auto') { musicCreditsAutoSkip(credits, now); }
 	var big = typeof musicPictureBig == 'function' && musicPictureBig() && $('#video').attr('type') == 'video';
-	// Prompt Skip keeps the button from three seconds before the window to
-	// three seconds before its end; None and AutoSkip never draw it.
-	var wanted = !!(mode === 'prompt' && big && intro && (intro.end - intro.start) > 6 &&
-		now >= intro.start - 3 && now < intro.end);
-	if (wanted) { button.attr('data-end', intro.end); }
-	button.toggleClass('shown', wanted).attr('aria-hidden', wanted ? 'false' : 'true');
-	if (typeof musicChapterStrip == 'function') {
-		musicChapterStrip().toggleClass('intro_shown', wanted);
+	// Prompt Skip keeps each button from three seconds before its window to
+	// three seconds before its end; None and AutoSkip never draw either.
+	var wanted = false;
+	var button = musicIntroButton();
+	if (button.length) {
+		wanted = !!(mode === 'prompt' && big && intro && (intro.end - intro.start) > 6 &&
+			now >= intro.start - 3 && now < intro.end);
+		if (wanted) { button.attr('data-end', intro.end); }
+		button.toggleClass('shown', wanted).attr('aria-hidden', wanted ? 'false' : 'true');
 	}
-	// The forget control belongs to the tools panel and follows the window, not
-	// the button: it is how a taught intro is removed.
+	var credits_wanted = false;
+	var credits_button = musicCreditsButton();
+	if (credits_button.length) {
+		credits_wanted = !!(mode === 'prompt' && big && credits && (credits.end - credits.start) > 6 &&
+			now >= credits.start - 3 && now < credits.end);
+		if (credits_wanted) { credits_button.attr('data-end', credits.end); }
+		credits_button.toggleClass('shown', credits_wanted).attr('aria-hidden', credits_wanted ? 'false' : 'true');
+	}
+	// Either pill needs the strip's corner, not just the introduction's.
+	if (typeof musicChapterStrip == 'function') {
+		musicChapterStrip().toggleClass('intro_shown', wanted || credits_wanted);
+	}
+	// The forget controls belong to the tools panel and follow the window, not
+	// the button: they are how a taught window is removed.
 	var miss = $('#video').attr('miss') || '';
 	var forget = miss ? $('#' + miss + '_forget_intro') : $();
 	if (forget.length) { forget.toggleClass('shown', !!intro); }
+	var forget_credits = miss ? $('#' + miss + '_forget_credits') : $();
+	if (forget_credits.length) { forget_credits.toggleClass('shown', !!credits); }
 	// The Learn button's own label follows the season cache, and each entry is
 	// asked once even in None mode, where no window is drawn at all.
 	musicIntroSeasonCheck();
@@ -5546,21 +5675,30 @@ function musicIntroRefresh(now) {
 }
 
 // Up is Next chapter. In Prompt Skip it lands at the end of the intro while
-// the intro plays, even when the file names no chapter after it; every other
-// mode and moment returns false so the ordinary action runs.
+// the intro plays, or the end of the credits while they play, even when the
+// file names no chapter after them; every other mode and moment returns false
+// so the ordinary action runs.
 function musicIntroNextChapter() {
 	if (musicIntroMode() !== 'prompt') { return false; }
-	var intro = musicIntroFor();
-	if (!intro) { return false; }
 	var now = musicIntroNow();
-	if (now >= intro.start && now < intro.end) {
+	var intro = musicIntroFor();
+	if (intro && now >= intro.start && now < intro.end) {
 		musicIntroSeekTo(intro.end);
+		return true;
+	}
+	var credits = musicCreditsFor();
+	if (credits && now >= credits.start && now < credits.end) {
+		musicIntroSeekTo(credits.end);
 		return true;
 	}
 	return false;
 }
 
-// The one seek the button, AutoSkip and the Up override share.
+// The one seek the buttons, AutoSkip and the Up override share. A local seek
+// is an absolute time in the transport's own clock: a percent built from
+// musicVideoDuration() lands early when that duration differs from
+// sound.duration. The controlled machine still takes a percent of the duration
+// it advertises.
 function musicIntroSeekTo(end) {
 	end = parseFloat(end);
 	if (!isFinite(end)) { return; }
@@ -5569,10 +5707,8 @@ function musicIntroSeekTo(end) {
 		if (remote_duration > 0) { musicRemoteSend('seek_percent', { percent: end / remote_duration * 100 }); }
 		return;
 	}
-	var duration = (typeof musicVideoDuration == 'function') ? musicVideoDuration() : 0;
-	if (duration > 0 && typeof musicTransportLocal == 'function') {
-		musicTransportLocal('seek_percent', { percent: end / duration * 100 });
-		return;
+	if (typeof musicTransportLocal == 'function') {
+		if (musicTransportLocal('seek_time', { time: end })) { return; }
 	}
 	var clock = (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) || document.getElementById('video');
 	if (clock) { clock.currentTime = end; }
@@ -5580,6 +5716,11 @@ function musicIntroSeekTo(end) {
 
 function musicIntroSeek() {
 	var button = musicIntroButton();
+	musicIntroSeekTo(parseFloat(button.attr('data-end')));
+}
+
+function musicCreditsSeek() {
+	var button = musicCreditsButton();
 	musicIntroSeekTo(parseFloat(button.attr('data-end')));
 }
 
@@ -5986,6 +6127,11 @@ $(document).on('click', '.music_skip_intro', function(e) {
 	musicIntroSeek();
 });
 
+$(document).on('click', '.music_skip_credits', function(e) {
+	e.preventDefault();
+	musicCreditsSeek();
+});
+
 $(document).on('click', '.music_learn_intro', function(e) {
 	e.preventDefault();
 	if ($(this).prop('disabled')) { return; }
@@ -6034,6 +6180,8 @@ $(document).on('click', '.music_use_intro', function(e) {
 	if (!entry.file || !isFinite(start) || !isFinite(end) || end <= start + 5) { return; }
 	$.post('/music/intro', {
 		action: 'set', file: entry.file, start: start, end: end,
+		location: entry.location || '', relative: entry.relative || '',
+		digest: entry.digest || '',
 		unlock: $('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
 	}, function (r) {
@@ -6051,6 +6199,8 @@ $(document).on('click', '.music_forget_intro', function(e) {
 	if (!entry.file) { return; }
 	$.post('/music/intro', {
 		action: 'clear', file: entry.file,
+		location: entry.location || '', relative: entry.relative || '',
+		digest: entry.digest || '',
 		unlock: $('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
 	}, function (r) {
@@ -6061,6 +6211,47 @@ $(document).on('click', '.music_forget_intro', function(e) {
 		// flag again rather than trusting the label it was showing.
 		delete musicIntroSeasonChecked[musicIntroEntryKey(entry)];
 	delete musicIntroRefetched[musicIntroEntryKey(entry)];
+		musicIntroRefresh();
+	}, 'json');
+});
+
+// The end credits use the same two controls and the same route, with kind set
+// to credits. The archive row's portable identity travels with the window so a
+// peer holding the same bytes can find it.
+$(document).on('click', '.music_use_credits', function(e) {
+	e.preventDefault();
+	var entry = musicCurrentEntry() || {};
+	var start = parseFloat($('#video').attr('loop_start'));
+	var end = parseFloat($('#video').attr('loop_end'));
+	if (!entry.file || !isFinite(start) || !isFinite(end) || end <= start + 5) { return; }
+	$.post('/music/intro', {
+		action: 'set', kind: 'credits', file: entry.file, start: start, end: end,
+		location: entry.location || '', relative: entry.relative || '',
+		digest: entry.digest || '',
+		unlock: $('#music').attr('unlock') || '',
+		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
+	}, function (r) {
+		if (!r || !r.ok || !r.credits) { return; }
+		entry.credits = r.credits;
+		if (entry.info) { entry.info.credits = r.credits; }
+		musicIntroRefresh();
+	}, 'json');
+});
+
+$(document).on('click', '.music_forget_credits', function(e) {
+	e.preventDefault();
+	var entry = musicCurrentEntry() || {};
+	if (!entry.file) { return; }
+	$.post('/music/intro', {
+		action: 'clear', kind: 'credits', file: entry.file,
+		location: entry.location || '', relative: entry.relative || '',
+		digest: entry.digest || '',
+		unlock: $('#music').attr('unlock') || '',
+		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
+	}, function (r) {
+		if (!r || !r.ok) { return; }
+		delete entry.credits;
+		if (entry.info) { delete entry.info.credits; }
 		musicIntroRefresh();
 	}, 'json');
 });

@@ -28,6 +28,140 @@ sub music_intro_key($text) {
 	return substr(sha1_hex($bytes), 0, 25);
 }
 
+# A file's identity is its bytes, not the path it happens to sit at. A copy on
+# another machine, or in another archive, must find the same intro or marks.
+# Reading a whole film is too expensive, so the digest is the size and a hash
+# of the first and last quarter-megabyte: a media container's header and tail
+# are stable across copies, and two different files with the same size and the
+# same head and tail are not a distinction the Music library needs.
+our %music_media_digest_memo;
+sub music_media_digest($file) {
+	return '' unless defined $file && length $file && !ref $file;
+	my @stat = stat($file);
+	return '' unless @stat && -f _;
+	my $memo = join "\0", $file, $stat[7], $stat[9];
+	return $music_media_digest_memo{$memo} if exists $music_media_digest_memo{$memo};
+	my $span = 256 * 1024;
+	my $size = $stat[7] + 0;
+	open(my $fh, '<:raw', $file) or return '';
+	my $head = '';
+	my $n = read($fh, $head, $span);
+	$head = '' unless defined $n && $n > 0;
+	my $tail = '';
+	my $offset = $size > $span ? $size - $span : 0;
+	if (seek($fh, $offset, 0)) {
+		my $m = read($fh, $tail, $span);
+		$tail = '' unless defined $m && $m > 0;
+	}
+	close $fh;
+	my $digest = substr(sha1_hex(join("\0", 'm2', $size, sha1_hex($head), sha1_hex($tail))), 0, 25);
+	$music_media_digest_memo{$memo} = $digest;
+	%music_media_digest_memo = () if keys(%music_media_digest_memo) > 4096;
+	return $digest;
+}
+
+# An archive row is portable by its location and relative path, not by the
+# absolute path of the drive on the machine that holds it. This key lets a
+# viewer with only the manifest find what the drive's own machine learned.
+sub music_media_place_key($location, $relative) {
+	return '' unless defined $location && length $location && defined $relative;
+	my $rel = $relative;
+	$rel =~ s{^/+}{};
+	return '' unless length $rel;
+	my $text = join("\0", 'p1', $location, $rel);
+	utf8::encode($text) if utf8::is_utf8($text);
+	return substr(sha1_hex($text), 0, 25);
+}
+
+# Every key a window or a mark may be filed under, newest identity first: the
+# content digest when the manifest or the file can supply one, the archive's
+# place key, and the old path key so a window taught before this change is
+# still found.
+sub music_media_keys($f, $deep = 1) {
+	$deep = 1 unless defined $deep;
+	my @keys;
+	my %seen;
+	my $given = (ref $f eq 'HASH' && defined $f->{'digest'}) ? $f->{'digest'} : '';
+	push @keys, $given if length $given && !$seen{$given}++;
+	my $file = (ref $f eq 'HASH') ? ($f->{'filename'} || $f->{'file'} || '') : '';
+	my $digest = (!$deep || length $given) ? '' : &music_media_digest($file);
+	push @keys, $digest if length $digest && !$seen{$digest}++;
+	my $place = (ref $f eq 'HASH')
+		? &music_media_place_key($f->{'location'} // '', $f->{'relative'} // '')
+		: '';
+	push @keys, $place if length $place && !$seen{$place}++;
+	my $path = &music_intro_key($file);
+	push @keys, $path if length $path && !$seen{$path}++;
+	return \@keys;
+}
+
+# A stored window is "start,end,source" (the source is manual or audio). Rows
+# written before this shape are JSON; both are read here.
+sub music_window_decode($raw) {
+	return undef unless defined $raw && !ref $raw && length $raw;
+	if ($raw =~ /^\s*\{/) {
+		my $doc = eval { JSON::PP->new->decode($raw) };
+		return undef unless ref $doc eq 'HASH';
+		my $start = $doc->{'start'} // $doc->{'start_time'};
+		my $end = $doc->{'end'} // $doc->{'end_time'};
+		return undef unless defined $start && defined $end
+			&& $start =~ /^\d+(?:\.\d+)?$/ && $end =~ /^\d+(?:\.\d+)?$/;
+		return { start => 0 + $start, end => 0 + $end, source => ($doc->{'source'} || 'manual') };
+	}
+	my ($start, $end, $source) = $raw =~ /^\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*(?:,\s*([a-z]+)\s*)?$/i;
+	return undef unless defined $start && defined $end;
+	return { start => 0 + $start, end => 0 + $end, source => (defined $source && length $source ? lc $source : 'manual') };
+}
+
+sub music_window_app($kind) {
+	return 'music_credits' if (($kind // '') eq 'credits');
+	return 'music_intro';
+}
+
+# The first window filed under any of this file's keys. The value names its own
+# source, so a caller can still prefer a person's taught window over one the
+# detector learned from another machine.
+sub music_window_get($kind, $f) {
+	my $app = &music_window_app($kind);
+	for my $key ( @{ &music_media_keys($f) } ) {
+		my $raw = &setting_grabber({ app => $app, setting => $key });
+		my $win = &music_window_decode($raw);
+		next unless $win;
+		return &music_intro_normalise({ %{$win}, source => $win->{'source'} }, $win->{'source'});
+	}
+	return undef;
+}
+
+# File one window under every identity this file has, so a machine holding the
+# same bytes at another path finds it, and an older reader still finds the path
+# key. Settings is the house's synced store; the local cache is not exported.
+sub music_window_set($kind, $f, $start, $end, $source) {
+	return undef unless defined $start && defined $end;
+	return undef unless $start =~ /^\d+(?:\.\d+)?$/ && $end =~ /^\d+(?:\.\d+)?$/;
+	return undef unless $end > $start + 5;
+	my $app = &music_window_app($kind);
+	$source = 'manual' unless defined $source && $source =~ /^[a-z]+$/;
+	my $value = join(',', sprintf('%.2f', $start), sprintf('%.2f', $end), $source);
+	my @keys = @{ &music_media_keys($f) };
+	return undef unless @keys;
+	for my $key (@keys) {
+		my $old = &setting_grabber({ app => $app, setting => $key });
+		next if defined $old && !ref $old && $old eq $value;
+		&setting_setter({ app => $app, setting => $key, value => $value });
+	}
+	return { start => 0 + $start, end => 0 + $end, source => $source };
+}
+
+sub music_window_forget($kind, $f) {
+	my $app = &music_window_app($kind);
+	for my $key ( @{ &music_media_keys($f) } ) {
+		my $old = &setting_grabber({ app => $app, setting => $key });
+		next unless defined $old && length $old;
+		&setting_setter({ app => $app, setting => $key, value => '' });
+	}
+	return 1;
+}
+
 # Accept both the chapter probe's start_time/end_time and the API's start/end.
 # A window shorter than five seconds is not an introduction; it is a stray
 # chapter mark and would make a button that flashes.
@@ -74,16 +208,111 @@ sub music_intro_from_chapters($info) {
 	return undef;
 }
 
+# The end of an episode: a chapter that names itself as the credits, or a tag
+# that does. An opening-credits chapter sits at the front of the file, so a
+# window in the first half is never the end credits when the duration is known.
+sub music_credits_from_chapters($info) {
+	my $chapters = (ref $info eq 'HASH' && ref $info->{'chapters'} eq 'ARRAY') ? $info->{'chapters'} : [];
+	my $duration = (ref $info eq 'HASH' && defined $info->{'duration'} && $info->{'duration'} =~ /^\d+(?:\.\d+)?$/)
+		? 0 + $info->{'duration'} : 0;
+	my $pattern = qr/\b(?:end\s+credits?|closing\s+credits?|credits?|outro)\b/i;
+	for my $chapter ( @{$chapters} ) {
+		next unless ref $chapter eq 'HASH';
+		my $tags = ref $chapter->{'tags'} eq 'HASH' ? $chapter->{'tags'} : {};
+		my $flag = defined $tags->{'credits'} ? $tags->{'credits'} : ($tags->{'skip'} // '');
+		my $title = join(' ', grep { defined && length } ($tags->{'title'}, $tags->{'comment'}));
+		next if $title =~ /\b(?:opening|main\s+title|title\s+(?:sequence|theme))\b/i;
+		next unless ($flag =~ /^(?:1|yes|on|credits|end|skip)$/i) || $title =~ $pattern;
+		my $start = $chapter->{'start_time'};
+		next if $duration > 0 && defined $start && $start =~ /^\d+(?:\.\d+)?$/ && $start < $duration * 0.5;
+		my $credits = &music_intro_normalise({
+			start => $chapter->{'start_time'},
+			end => $chapter->{'end_time'},
+			title => $title,
+		}, 'chapter');
+		return $credits if $credits;
+	}
+	return undef;
+}
+
+sub music_credits_lookup($f, $info) {
+	return undef unless ref $f eq 'HASH';
+	my $taught = &music_window_get('credits', $f);
+	return $taught if $taught;
+	my $chapter = &music_credits_from_chapters($info);
+	return $chapter if $chapter;
+	return undef;
+}
+
+# The person's marks, in seconds, kept as chapters. They live in the same
+# synced settings as a window, under the same keys, so a track marked on one
+# machine carries its marks to every machine that holds those bytes.
+sub music_marks_decode($raw) {
+	return [] unless defined $raw && !ref $raw && length $raw;
+	my @marks;
+	for my $part (split /[,\s]+/, $raw) {
+		next unless $part =~ /^\d+(?:\.\d+)?$/;
+		push @marks, 0 + sprintf('%.2f', $part);
+	}
+	return \@marks;
+}
+
+sub music_marks_get($f, $deep = 1) {
+	$deep = 1 unless defined $deep;
+	my @marks;
+	for my $key ( @{ &music_media_keys($f, $deep) } ) {
+		my $raw = &setting_grabber({ app => 'music_marks', setting => $key });
+		push @marks, @{ &music_marks_decode($raw) };
+	}
+	my @out;
+	for my $mark (sort { $a <=> $b } @marks) {
+		push @out, $mark if !@out || ($mark - $out[-1]) > 0.5;
+	}
+	return \@out;
+}
+
+sub music_marks_set($f, $marks) {
+	my @clean;
+	for my $mark ( ref $marks eq 'ARRAY' ? @{$marks} : () ) {
+		next unless defined $mark && $mark =~ /^\d+(?:\.\d+)?$/ && $mark >= 0;
+		push @clean, 0 + sprintf('%.2f', $mark);
+	}
+	my @out;
+	for my $mark (sort { $a <=> $b } @clean) {
+		push @out, $mark if !@out || ($mark - $out[-1]) > 0.5;
+	}
+	my $value = join(',', @out);
+	for my $key ( @{ &music_media_keys($f) } ) {
+		my $old = &setting_grabber({ app => 'music_marks', setting => $key });
+		next if defined $old && !ref $old && $old eq $value;
+		&setting_setter({ app => 'music_marks', setting => $key, value => $value });
+	}
+	return \@out;
+}
+
+sub music_marks_add($f, $time) {
+	return &music_marks_get($f) unless defined $time && $time =~ /^\d+(?:\.\d+)?$/ && $time >= 0;
+	my $marks = &music_marks_get($f);
+	for my $mark ( @{$marks} ) {
+		return $marks if abs($mark - $time) <= 1;
+	}
+	push @{$marks}, 0 + $time;
+	return &music_marks_set($f, $marks);
+}
+
+sub music_marks_remove($f, $time) {
+	my $marks = &music_marks_get($f);
+	return $marks unless defined $time && $time =~ /^\d+(?:\.\d+)?$/;
+	my @keep = grep { abs($_ - $time) > 1 } @{$marks};
+	return &music_marks_set($f, \@keep);
+}
+
 # What the person taught for this file. One row per file, so two episodes
 # whose cold opens are different lengths can still each be skipped correctly.
 sub music_intro_manual($file) {
-	my $key = &music_intro_key($file);
-	return undef unless length $key;
-	my $value = &setting_grabber({ app => 'music_intro', setting => $key });
-	return undef unless defined $value && length $value;
-	my $intro = eval { JSON::PP->new->decode($value) };
-	return undef unless ref $intro eq 'HASH';
-	return &music_intro_normalise($intro, 'manual');
+	my $win = &music_window_get('intro', { filename => $file });
+	return undef unless $win && (($win->{'source'} // '') eq 'manual');
+	return $win;
 }
 
 # What the season detector learned. The cache row is keyed by the show folder
@@ -111,10 +340,14 @@ sub music_intro_lookup($f, $info) {
 	return undef unless ref $f eq 'HASH';
 	my $file = $f->{'filename'} || $f->{'file'} || '';
 	my $folder = $f->{'album_folder'} || $f->{'artist_folder'} || ($file ? dirname($file) : '');
-	my $manual = &music_intro_manual($file);
-	return $manual if $manual;
+	# One settings read covers both a window this person taught and one another
+	# machine learned: the stored value carries its own source. A taught window
+	# still beats a chapter, which still beats what the detector found.
+	my $settings = &music_window_get('intro', $f);
+	return $settings if $settings && (($settings->{'source'} // '') eq 'manual');
 	my $chapter = &music_intro_from_chapters($info);
 	return $chapter if $chapter;
+	return $settings if $settings;
 	my $learned = &music_intro_learned($folder, $file);
 	return $learned if $learned;
 	return undef;
@@ -132,6 +365,10 @@ sub music_intro_cache_write($folder, $episodes) {
 			my $intro = &music_intro_normalise($episode, 'audio');
 			next unless length $file && $intro;
 			$by_file{$file} = $intro;
+			# The cache is this machine's fast path, but it is never exported.
+			# Publish the window into the synced settings under the file's
+			# content digest as well, so a peer holding the same episode finds it.
+			&music_window_set('intro', { filename => $file }, $intro->{'start'}, $intro->{'end'}, 'audio');
 		}
 		if (scalar keys %by_file) {
 			&cache_set({ app => 'music', context => 'intro', subcontext => $key, warranty => '-6M' }, \%by_file);
@@ -391,8 +628,7 @@ sub music_intro_detect_status($folder, $file, $force) {
 # for the whole folder, so the file is removed from the map rather than from
 # every episode of the show.
 sub music_intro_forget($folder, $file) {
-	my $key = &music_intro_key($file);
-	&setting_setter({ app => 'music_intro', setting => $key, value => '' }) if length $key;
+	&music_window_forget('intro', { filename => $file }) if defined $file && length $file;
 	my $folder_key = &music_intro_key($folder);
 	if (length $folder_key) {
 		my $data = &cache_get({ app => 'music', context => 'intro', subcontext => $folder_key });

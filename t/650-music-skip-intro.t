@@ -64,7 +64,7 @@ like($js, qr/function musicIntroFor\(entry\)/, 'music.js reads the window from t
 like($js, qr/now >= intro\.start - 3 && now < intro\.end/,
 	'it shows three seconds before the start and stays until the end');
 like($js, qr/function musicIntroSeek\(\)/, 'the button has a seek');
-like($js, qr/musicTransportLocal\('seek_percent'/,
+like($js, qr/musicTransportLocal\('seek_(?:percent|time)'/,
 	'a local seek uses the player transport');
 like($js, qr/musicRemoteSend\('seek_percent'/,
 	'a remote seek goes to the controlled machine');
@@ -79,18 +79,48 @@ my $markup = read_file("$root/templates/apps/video/markup.html.ep");
 like($markup, qr/id="<%= \$miss %>_skip_intro"/, 'the music markup carries the button');
 like($markup, qr/music_use_intro/, 'and the teach control');
 like($markup, qr/music_forget_intro/, 'and the forget control');
+like($markup, qr/id="<%= \$miss %>_skip_credits" class="music_skip_credits/, 'the markup carries the credits button');
+like($markup, qr/id="<%= \$miss %>_use_credits"[^>]*class="music_intro_teach music_use_credits/, 'and its teach control');
+like($markup, qr/id="<%= \$miss %>_forget_credits"[^>]*class="music_intro_teach music_forget_credits/, 'and its forget control');
 
 my $style = read_file("$root/templates/apps/video/style.html.ep");
-like($style, qr/\.music_skip_intro \{[^}]*position:\s*absolute;[^}]*bottom:\s*128px;/,
-	'the pill floats above the bar');
-like($style, qr/\.music_skip_intro\.shown \{ display: inline-block; \}/,
-	'a class shows it');
-like($style, qr/\.music_chapters\.intro_shown \{[^}]*max-width:\s*calc\(100% - 210px\);/,
-	'the chapter strip leaves the pill its corner');
+like($style, qr/\.music_skip_intro,\s*\.music_skip_credits \{[^}]*position:\s*absolute;[^}]*padding:\s*12px 22px;[^}]*font-size:\s*16px;[^}]*line-height:\s*1\.2;[^}]*white-space:\s*nowrap;/,
+	'the pills float above the bar and fit their text');
+like($style, qr/\.music_skip_intro \{\s*bottom:\s*128px;\s*\}/, 'the intro pill sits above the bar');
+like($style, qr/\.music_skip_credits \{\s*bottom:\s*196px;\s*\}/, 'the credits pill sits above the intro pill');
+like($style, qr/\.music_skip_intro\.shown,\s*\.music_skip_credits\.shown \{ display: inline-block; \}/,
+	'a class shows either pill');
+like($style, qr/\.music_chapters\.intro_shown \{[^}]*max-width:\s*calc\(100% - 210px\);/, 'the chapter strip leaves the pill its corner');
+like($style, qr/\.music_intro_teach\.music_forget_credits \{ display: none; \}/, 'the credits forget control starts hidden');
+like($style, qr/\.music_intro_teach\.music_forget_credits\.shown \{ display: inline-block; \}/, 'and appears when a window exists');
 
 my $script = read_file("$root/templates/apps/video/script.html.ep");
-like($script, qr/musicIntroRefresh\(bar_clock\.currentTime\)/,
-	'the one-second bar clock refreshes the window');
+like($script, qr/musicIntroRefresh\(bar_clock\.currentTime\)/, 'the one-second bar clock refreshes the window');
+like($script, qr/vidOn\('click','#<%= \$miss %>_add',[\s\S]*?if \(\$source eq 'music'\)[\s\S]*?musicMarkToggle\(v\.currentTime\)/,
+	'Drop a mark writes a persistent mark for a music video');
+
+# --- credits, marks and absolute seeks --------------------------------------
+like($js, qr/function musicWindowFor\(entry, kind\)/, 'one reader serves both windows');
+like($js, qr/function musicIntroFor\(entry\) \{ return musicWindowFor\(entry, 'intro'\); \}/,
+	'the intro wrapper is the intro kind');
+like($js, qr/function musicCreditsFor\(entry\) \{ return musicWindowFor\(entry, 'credits'\); \}/,
+	'the credits wrapper is the credits kind');
+like($js, qr/function musicCreditsButton\(\)/, 'the credits button has a reader');
+like($js, qr/function musicCreditsSeek\(\)/, 'and a seek');
+like($js, qr/function musicCreditsAutoSkip/, 'AutoSkip skips the credits too');
+like($js, qr/now >= credits\.start - 3 && now < credits\.end/,
+	'it shows three seconds before the credits');
+like($js, qr/\.music_use_credits/, 'the loop points can teach the credits');
+like($js, qr/\.music_forget_credits/, 'and the credits can be forgotten');
+like($js, qr/kind: 'credits'/, 'the credits set and clear name their kind');
+like($js, qr/seek_time/, 'the transport takes an absolute time');
+like($js, qr/musicTransportLocal\('seek_time', \{ time: end/, 'the intro and credits seek by time');
+like($js, qr/function musicChapterList\(entry\)/, 'marks join the chapter list');
+like($js, qr/function musicMarkToggle\(seconds\)/, 'a mark can be toggled');
+like($js, qr/mark_action: found \? 'remove' : 'add'/, 'a nearby mark is removed');
+like($js, qr/&position=/, 'a mark thumbnail asks by position');
+like($js, qr/'\|' \+ chapters\.length \+ '\|' \+ marks\.length/, 'a new mark changes the strip signature');
+like($js, qr/entry\.marks = r\.marks \|\| \[\]/, 'the answer replaces the mark list');
 
 # --- the server -------------------------------------------------------------
 my $song_maker = read_file("$root/perl/Music/07_song_maker.pl");

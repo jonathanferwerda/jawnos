@@ -645,6 +645,12 @@
 
 			vidOn('click','#<%= $miss %>_add', function() {
 				var v = document.getElementById('<%= $id %>');
+<% if ($source eq 'music') { %>
+				// A music video's mark is persistent: it is written to the file's
+				// window key and comes back as a chapter tile. The in-memory array
+				// below belongs to the plain video player.
+				if (typeof musicMarkToggle === 'function') { musicMarkToggle(v.currentTime); return; }
+<% } %>
 				if(!vidControls['<%= $id %>']) { vidControls['<%= $id %>'] = [] };
 				var seen = 0;
 				$.each(vidControls['<%= $id %>'], function(ir,vr) {

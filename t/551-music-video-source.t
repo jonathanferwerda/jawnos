@@ -35,8 +35,12 @@ our %db_answer;
 sub media_path_allowed { return 1 }
 sub random_string_creator { return 'test' . int(rand(1_000_000)) }
 # The intro lookup would read a setting and the cache; this test is about the
-# source decision, so it answers "no intro" without touching either.
+# source decision, so it answers "no intro" without touching either. The
+# credits and marks lookups share the same settings store, so they are stubbed
+# for the same reason.
 sub music_intro_lookup { return undef }
+sub music_credits_lookup { return undef }
+sub music_marks_get { return [] }
 # The now-playing type lookup runs one query; answer it by the file name it
 # searched for, and leave a name with no answer as no row.
 sub db_query {

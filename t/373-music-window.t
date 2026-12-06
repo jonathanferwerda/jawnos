@@ -340,7 +340,7 @@ ok(defined $appointment, 'musicAppointmentWriter is found');
 like($appointment // '', qr/musicCurrentEntry\(\)/, 'the appointment reads the queue entry');
 unlike($appointment // '', qr/\$\(\x27\.track_item\.playing\x27\)/, 'not the playing row');
 
-like($js, qr/musicCurrentEntry\(\) \|\| \{\};\s*\n\s*var chapter_list = chapter_song\.chapters/,
+like($js, qr/var chapter_list = musicChapterList\(chapter_song\)/,
 	'mediaMaker takes chapters from the queue entry');
 like($js, qr/musicTrackEnrich\(musicSongKey\(chapter_song\)\)/,
 	'and asks for the one row when the queue has no chapters yet');

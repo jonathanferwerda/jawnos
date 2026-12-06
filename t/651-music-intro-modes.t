@@ -62,7 +62,7 @@ like($js, qr/now >= intro\.start - 3 && now < intro\.end/,
 like($js, qr/function musicIntroNextChapter\(\)/, 'Up has an intro override');
 like($js, qr/musicIntroSeekTo\(intro\.end\)/, 'the override lands at the intro end');
 like($js, qr/function musicIntroSeekTo\(end\)/, 'the button, AutoSkip and Up share one seek');
-like($js, qr/musicTransportLocal\('seek_percent'/, 'a local seek uses the player transport');
+like($js, qr/musicTransportLocal\('seek_(?:percent|time)'/, 'a local seek uses the player transport');
 like($js, qr/musicRemoteSend\('seek_percent'/, 'a remote seek goes to the controlled machine');
 
 like($js, qr/Scanning this season/, 'a manual scan says Scanning this season');

@@ -186,4 +186,34 @@ copy("$tmp/pos/a/ep1.mp4", "$tmp/seal/sealed.enc");
 	is($doc->{skipped}, 'ffmpeg and fpcalc are not installed', 'and the reason is reported');
 }
 
+# --- a short run extends to the season's median ------------------------------
+# TNG S7E1's window stopped about 15 s before the intro ended while S7E3's was
+# right: the title sequence is the same length every episode, so a run that
+# broke early must reach the season's median. This is a source contract because
+# the fixtures above run the script out-of-process, not detect() in-process.
+{
+	open my $fh, '<', $script or die "open $script: $!";
+	local $/;
+	my $src = <$fh> // '';
+	close $fh;
+
+	my @required = (
+		[q{my @durations = map { $_->{'end'} - $_->{'start'} } grep { defined } @windows;},
+			'the season median duration is computed from the defined windows'],
+		[q{next unless ($w->{'end'} - $w->{'start'}) < $median - 2;},
+			'only a window more than 2 s shorter than the median is extended'],
+		[q{my $end = $w->{'start'} + $median;},
+			'a short window is extended to start + median'],
+		[q{$end = $opt{max} if $end > $opt{max};},
+			'the extension is capped at --max'],
+	);
+	for my $r (@required) {
+		ok(index($src, $r->[0]) >= 0, $r->[1]) or diag("missing: $r->[0]");
+	}
+
+	my $ext = index($src, 'my @durations');
+	my $cov = index($src, 'my $detected = scalar grep');
+	ok($ext >= 0 && $cov > $ext, 'the extension runs before the coverage check');
+}
+
 done_testing();

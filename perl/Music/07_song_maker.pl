@@ -111,6 +111,12 @@ sub music_manifest_entry($f, $remote_uuid) {
 		chapters => (ref $info->{'chapters'} eq 'ARRAY') ? $info->{'chapters'} : [],
 		archive => $f->{'archive'} ? 1 : 0,
 		probed => $f->{'probed'} ? 1 : 0,
+		# The archive's portable identity and content digest travel with the row:
+		# the client hands them back when it teaches a window or a mark, and an
+		# archive viewer without the bytes can still find what its host learned.
+		location => $f->{'location'} || '',
+		relative => $f->{'relative'} || '',
+		digest => $f->{'digest'} || '',
 	};
 	# A season's rows draw a tile from one cached montage sheet. Only a probed
 	# (or archived) entry carries the layout, because a folder listing is not
@@ -121,6 +127,8 @@ sub music_manifest_entry($f, $remote_uuid) {
 	$entry->{'info'} = $info if $f->{'probed'} || $f->{'archive'};
 	$entry->{'noise'} = $f->{'noise'} if ref $f->{'noise'} eq 'HASH' && scalar keys %{$f->{'noise'}};
 	$entry->{'intro'} = $f->{'intro'} if ref $f->{'intro'} eq 'HASH';
+	$entry->{'credits'} = $f->{'credits'} if ref $f->{'credits'} eq 'HASH';
+	$entry->{'marks'} = (ref $f->{'marks'} eq 'ARRAY') ? $f->{'marks'} : [];
 	return $entry;
 }
 
@@ -252,6 +260,11 @@ sub music_row_new($path, $ctx, $archive_row, $noise) {
 		$f->{'info'}->{'tags'} = {} unless ref $f->{'info'}->{'tags'};
 		$f->{'remote_uuid'} = $archive_row->{'remote_uuid'};
 		$f->{'archive_host'} = $archive_row->{'remote_hostname'};
+		$f->{'location'} = $archive_row->{'location'} if defined $archive_row->{'location'};
+		$f->{'relative'} = $archive_row->{'relative'} if defined $archive_row->{'relative'};
+		# Older manifests have no digest; the place key still finds a window
+		# taught on the drive's own machine.
+		$f->{'digest'} = $archive_row->{'digest'} if defined $archive_row->{'digest'} && length $archive_row->{'digest'};
 	}
 	&music_row_labels($f);
 	return $f;
@@ -273,7 +286,18 @@ sub music_row_labels($f) {
 # The expensive half: the folder's cover, ffprobe, and the tags. Only the
 # window that is drawn (and the track that is playing) pays for this.
 sub music_song_probe($ctx, $f) {
-	return $f if $f->{'archive'};
+	if ($f->{'archive'}) {
+		# The bytes are elsewhere, so nothing is probed; the windows and marks
+		# still come from the shared settings, keyed by the manifest's digest
+		# or by the archive's portable place.
+		my $info = ref $f->{'info'} eq 'HASH' ? $f->{'info'} : {};
+		if (($f->{'type'} // '') eq 'video') {
+			$f->{'intro'} = &subs::music_intro_lookup($f, $info);
+			$f->{'credits'} = &subs::music_credits_lookup($f, $info);
+		}
+		$f->{'marks'} = &subs::music_marks_get($f);
+		return $f;
+	}
 	my $filename = $f->{'filename'};
 	# a stale manifest can name a file the library no longer holds; do not
 	# spend an ffprobe on a ghost
@@ -347,6 +371,17 @@ sub music_song_probe($ctx, $f) {
 	# audio. This is the only place the window enters the queue entry.
 	$f->{'intro'} = &subs::music_intro_lookup($f, $f->{'info'})
 		if (($f->{'type'} // '') eq 'video');
+	$f->{'credits'} = &subs::music_credits_lookup($f, $f->{'info'})
+		if (($f->{'type'} // '') eq 'video');
+	# Marks are chapters the person dropped; a track's own probe never carries
+	# them, so they are read from the same shared settings as a window. An audio
+	# row off the current track is read by its path and archive place only: the
+	# content digest would read part of every track in a scroll. The playing
+	# track and every video do pay for it, so another machine's marks are found.
+	my $deep_marks = (($f->{'type'} // '') eq 'video') ? 1 : 0;
+	$deep_marks = 1 if defined $ctx->{'now_playing_file'} && length $ctx->{'now_playing_file'}
+		&& $ctx->{'now_playing_file'} eq $filename;
+	$f->{'marks'} = &subs::music_marks_get($f, $deep_marks);
 	$f->{'probed'} = 1;
 	&music_row_labels($f);
 	# A folder of episodes shares one montage sheet, so the row carries its tile
@@ -400,6 +435,12 @@ sub music_row_from_entry($entry) {
 		noise => (ref $entry->{'noise'} eq 'HASH' ? $entry->{'noise'} : {}),
 		archive => $entry->{'archive'} ? 1 : 0,
 		probed => $entry->{'probed'} ? 1 : 0,
+		location => $entry->{'location'} || '',
+		relative => $entry->{'relative'} || '',
+		digest => $entry->{'digest'} || '',
+		intro => (ref $entry->{'intro'} eq 'HASH' ? $entry->{'intro'} : undef),
+		credits => (ref $entry->{'credits'} eq 'HASH' ? $entry->{'credits'} : undef),
+		marks => (ref $entry->{'marks'} eq 'ARRAY' ? $entry->{'marks'} : []),
 		montage => (ref $entry->{'montage'} eq 'HASH' ? $entry->{'montage'} : undef),
 	};
 }

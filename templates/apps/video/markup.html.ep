@@ -10,6 +10,9 @@
 			    learned or was taught, three seconds before it starts and three before
 			    it ends. It floats over the picture, not in the bar's flex row. %>
 			<button id="<%= $miss %>_skip_intro" class="music_skip_intro hover" hint="Skip Intro" aria-label="Skip Intro"><%= &subs::ui('Skip Intro') %></button>
+			<%# the show's end credits: the same pill, one band higher, drawn by
+			    music.js inside the credits window it learned or was taught %>
+			<button id="<%= $miss %>_skip_credits" class="music_skip_credits hover" hint="Skip Credits" aria-label="Skip Credits"><%= &subs::ui('Skip Credits') %></button>
 			<%# the visualisation surface: music.js draws on it and feeds its stream
 			    to the video beside it, which is the picture that is actually seen %>
 			<canvas id="<%= $miss %>_visualizer" class="media_visualizer" miss="<%= $miss %>"></canvas>
@@ -51,6 +54,10 @@
 				    so these turn them into the window for this file. %>
 				<button id="<%= $miss %>_use_intro" class="music_intro_teach music_use_intro hover" hint="Use the loop points as this episode's intro"><%= &subs::ui('Use loop as intro') %></button>
 				<button id="<%= $miss %>_forget_intro" class="music_intro_teach music_forget_intro hover" hint="Forget this episode's intro"><%= &subs::ui('Forget intro') %></button>
+				<%# the same two controls for the end credits: the loop markers say
+				    "this part", and these store or forget that window for this file %>
+				<button id="<%= $miss %>_use_credits" class="music_intro_teach music_use_credits hover" hint="Use the loop points as this episode's credits"><%= &subs::ui('Use loop as credits') %></button>
+				<button id="<%= $miss %>_forget_credits" class="music_intro_teach music_forget_credits hover" hint="Forget this episode's credits"><%= &subs::ui('Forget credits') %></button>
 				<%# the sound's own picture, for the tracks that have none: the
 				    visualiser's four drawings, plus None for the plain black one %>
 				<span class="media_visualization_label">Visualizer</span>
