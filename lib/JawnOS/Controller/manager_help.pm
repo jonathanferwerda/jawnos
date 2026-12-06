@@ -466,7 +466,14 @@ sub action_34818 {
 		? $t->{'app'}
 		: (defined $context->{'app'} && length $context->{'app'} ? $context->{'app'} : $window_app);
 	$prompt_app = '' unless defined $prompt_app;
-	my $system = &help::actions_prompt(undef, $page_available, $rule_text, undef, $surface, $prompt_app) . "\n\n";
+	# The other Guide agent may narrow the tool list by the question. Until it
+	# lands prompt_tool_set is not defined, so ask the package whether it can:
+	# actions_prompt then gets undef, its own "every matching tool" default.
+	my $only;
+	if (my $narrow = help->can('prompt_tool_set')) {
+		$only = eval { $narrow->($question, $surface, $prompt_app, $page_available) };
+	}
+	my $system = &help::actions_prompt($only, $page_available, $rule_text, undef, $surface, $prompt_app) . "\n\n";
 	# the guide is given the wall clock so it can turn "last year", "yesterday" and
 	# "next Friday" into the absolute dates where_when and create need. The clock
 	# is the house's own zone, not the box's: the box runs on UTC on purpose, and a
@@ -1063,6 +1070,15 @@ sub action_36839 {
 	$c->render(json => { ok => 1, count => scalar @clean });
 }
 
+# Reads whose observation *is* the answer: once one of these succeeds the client
+# stops its step loop and speaks the observation instead of asking the model for
+# another action. `find`, `lookup`, `open_app`, `play_music`, `show_place`,
+# `media` and `page` may need a following step, and every write does, so none of
+# them is terminal.
+my %guide_terminal_read = map { $_ => 1 } qw(
+	money records recall travel weather history person place measure agenda task note brief capabilities where_when
+);
+
 # POST /manager/help/verb
 sub action_36856 {
 	my $c = shift;
@@ -1073,7 +1089,7 @@ sub action_36856 {
 	my $turn = $c->param('turn');
 	my $app = $c->param('app');
 	$app = $action->{'app'} if !defined $app || !length $app;
-	my ($ok, $observation, $result_uuid, $outcome);
+	my ($ok, $observation, $result_uuid, $outcome, $terminal);
 	# A read-back an app write can prove: the executor reports whether it saw
 	# the change and what it saw. Only the app branch fills these; a learned
 	# verb or binding has no read-back and leaves them undefined.
@@ -1128,6 +1144,11 @@ sub action_36856 {
 				: (($observation =~ /^(?:no such command|no app named)/i || $observation eq 'That action did not run.') ? 0 : 1);
 			$outcome = $ok ? 'ran' : 'failed';
 			$result_uuid = $r->{'uuid'} if ref $r eq 'HASH' && defined $r->{'uuid'};
+			# A succeeded read whose observation is the answer ends the step
+			# loop; a failed read never does, and a staged/gesture read returned
+			# above.
+			$terminal = 1
+				if $ok && $outcome eq 'ran' && $guide_terminal_read{$action->{'action'} // ''};
 		}
 	}
 	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome)
@@ -1146,6 +1167,7 @@ sub action_36856 {
 		$json{'staged'} = $result_uuid;
 		$json{'confirm'} = 1;
 	}
+	$json{'terminal'} = 1 if $terminal;
 	$json{'verified'} = 1 if $verified;
 	$json{'observed'} = $observed if defined $observed;
 	$json{'verify_miss'} = $verify_miss if defined $verify_miss && length $verify_miss;

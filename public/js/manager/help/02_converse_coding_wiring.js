@@ -326,6 +326,13 @@ function helpAgentStep(n, run) {
 					helpAgentAnswer(obs, r && r.turn);
 					return;
 				}
+				// A terminal read's observation *is* the answer the person asked
+				// for (money, records, recall, ...), so answer with it rather than
+				// asking the model for another action until the six-step cap.
+				if (result.terminal && result.ok) {
+					helpAgentAnswer(obs, r && r.turn);
+					return;
+				}
 				var nextOk = (result.ok && result.outcome !== 'unverified' && obs)
 					? { obs: obs, turn: r && r.turn } : (run && run.lastOk);
 				helpAgentStep(n + 1, { sig: sig, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk });
