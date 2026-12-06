@@ -140,6 +140,7 @@ our %CACHE;
 	# The real enqueue starts the detached runner; this test drives the Minion
 	# fallback, so it says the platform had no runner to start.
 	*subs::music_intro_runner_start = sub { return 0 };
+	*subs::job_runner_pid = sub { return 0 };
 }
 
 my $dir = tempdir(CLEANUP => 1);
@@ -188,5 +189,30 @@ like($status->{'reason'} // '', qr/already been scanned/, 'and says the season w
 # A path that is not a show folder is refused with the same words as the route.
 $status = subs::music_intro_detect_status('/no/such/folder', $file, 0);
 like($status->{'reason'} // '', qr/not in a show folder/, 'a missing folder carries the route reason');
+
+like($js, qr/click', '\.music_cancel_intro'/, 'the intro Cancel button is wired');
+like($js, qr/musicIntroCancelButton\(\)/, 'and the button is tracked');
+like($markup, qr/id="<%= \$miss %>_cancel_intro"/, 'the tools panel has the intro Cancel button');
+like($routes, qr/action eq 'cancel'/, 'the intro route cancels');
+  my $intro_src = read_file("$root/lib/JawnOS/Domain/Intro.pm");
+like($intro_src, qr/sub music_intro_cancel\(/, 'the domain cancels an intro scan');
+like($intro_src, qr/job_runner_pid\('intro_detect_runner\.pl'/, 'a runner outside the cache is found by its process');
+
+# --- a running scan is adopted, and cancelled -------------------------------
+*subs::job_runner_pid = sub { return 4321 };
+%CACHE = ();
+my $scan = subs::music_intro_scan_status($dir, $file);
+is($scan->{'state'}, 'scanning', 'a runner found by its process is scanning');
+is($scan->{'phase'}, 'running', 'and names its phase');
+*subs::job_runner_pid = sub { return 0 };
+my $stopped = 0;
+*subs::job_runner_stop = sub { $stopped++; return 1 };
+%CACHE = ('intro_job' => { pid => 4321, runner => 1, at => time, phase => 'match' });
+my $cancel = subs::music_intro_cancel($dir, $file);
+is($cancel->{'cancelled'}, 1, 'the intro cancel reports the runner stopped');
+is($cancel->{'pid'}, 4321, 'and names the runner pid');
+is($stopped, 1, 'the runner is stopped once');
+ok(!exists $CACHE{'intro_job'}, 'the intro job row is cleared');
+
 
 done_testing();

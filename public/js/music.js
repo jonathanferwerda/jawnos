@@ -4671,7 +4671,7 @@ function musicSubtitleReset() {
 // stored 'showing' reads as Existing and a stored 'hidden' as None.
 var musicSubtitle = {
 	url: '', file: '', key: '', poll: 0,
-	season: {}, seasonChecked: {}, scan: {}, pending: {}, generateRetry: {},
+	season: {}, seasonChecked: {}, scan: {}, pending: {}, generateRetry: {}, cancelled: {},
 	armed: { key: '', el: null, timer: 0 },
 	statusTimer: 0
 };
@@ -4822,6 +4822,7 @@ function musicSubtitleTrackStart(url, entry) {
 	musicSubtitle.url = url || '';
 	musicSubtitle.file = entry.file || '';
 	musicSubtitle.key = entry.key || entry.file_uuid || entry.file || '';
+	musicSubtitle.cancelled = {};
 	var mode = musicSubtitleMode();
 	musicSubtitlePaintSelect(mode);
 	musicSubtitleApplyMode(mode, entry);
@@ -4852,6 +4853,7 @@ function musicSubtitleApplyMode(mode, entry) {
 function musicSubtitlePrepare(entry, url, retry) {
 	entry = entry || {};
 	if (!entry.file) { return; }
+	if (musicSubtitle.cancelled[musicSubtitleSeasonKey(entry)]) { return; }
 	var file = entry.file;
 	musicSubtitlePost('prepare', entry, {}, function (r) {
 		if (musicSubtitle.file !== file || musicSubtitleMode() !== 'always') { return; }
@@ -4886,6 +4888,7 @@ function musicSubtitlePrepare(entry, url, retry) {
 
 function musicSubtitlePoll(entry, url, tries) {
 	if (!entry || !entry.file || musicSubtitle.file !== entry.file) { return; }
+	if (musicSubtitle.cancelled[musicSubtitleSeasonKey(entry)]) { musicSubtitleStopPoll(); return; }
 	var file = entry.file;
 	tries = tries || 0;
 	if (tries > 1200) { musicSubtitleStatus('Subtitles did not arrive', 8000); return; }
@@ -4976,6 +4979,8 @@ function musicSubtitleSeasonPaint(entry) {
 	entry = entry || musicCurrentEntry() || {};
 	var T = function (s) { return (typeof jawnosT == 'function') ? jawnosT(s) : s; };
 	var key = musicSubtitleSeasonKey(entry);
+	var cancel = musicSubtitleCancelButton();
+	if (cancel.length) { cancel.toggleClass('shown', !!(musicSubtitle.scan[key] || musicSubtitle.pending[key])); }
 	if (musicSubtitle.armed.key && (musicSubtitle.armed.key !== key || musicSubtitle.armed.el !== button[0])) {
 		musicSubtitleArmedClear();
 	}
@@ -5107,6 +5112,7 @@ function musicSubtitleDetect(entry, force) {
 	if (!entry || entry.type != 'video' || !entry.file) { return; }
 	var key = musicSubtitleSeasonKey(entry);
 	if (!key) { return; }
+	delete musicSubtitle.cancelled[key];
 	musicSubtitleArmedClear();
 	musicSubtitlePending[key] = 1;
 	musicSubtitleSeasonPaint(entry);
@@ -6053,6 +6059,11 @@ function musicIntroLearnButton() {
 	return miss ? $('#' + miss + '_learn_intro') : $();
 }
 
+function musicIntroCancelButton() {
+	var miss = $('#video').attr('miss');
+	return miss ? $('#' + miss + '_cancel_intro') : $();
+}
+
 // The Intros choice, read live from the tools panel. A re-render hands back a
 // fresh dropdown at its default, so the player element's attribute is the
 // fallback; a missing one is Prompt Skip, the same default as the markup.
@@ -6286,6 +6297,8 @@ function musicIntroSeasonPaint(entry) {
 	entry = entry || musicCurrentEntry() || {};
 	var T = function (s) { return (typeof jawnosT === 'function') ? jawnosT(s) : s; };
 	var key = musicIntroEntryKey(entry);
+	var cancel = musicIntroCancelButton();
+	if (cancel.length) { cancel.toggleClass('shown', !!(musicIntroScan[key] || musicIntroPending[key])); }
 	// An armed click belongs to the button it armed: a re-render (a new node) or
 	// a track change drops it.
 	if (musicIntroArmed.key && (musicIntroArmed.key !== key || musicIntroArmed.el !== button[0])) {
@@ -6960,6 +6973,7 @@ function theatreModeOff() {
 $(document).on('change', '.music_subtitle_mode', function () {
 	var mode = musicSubtitleModeNormalise(this.value);
 	this.value = mode;
+	musicSubtitle.cancelled = {};
 	$('#music').attr('subtitle_mode', mode);
 	musicSettingSave({ app: 'music', setting: 'subtitles', value: mode });
 	musicSubtitleApplyMode(mode, musicCurrentEntry() || {});
@@ -6986,6 +7000,57 @@ $(document).on('click', '.music_learn_subtitles', function (e) {
 	}
 	musicSubtitleStatus('This season already has subtitles', 4000);
 	musicSubtitleArm(entry);
+});
+
+// Cancel a running intro/credits season scan. The windows already saved stay;
+// the run stops and the status line says so.
+$(document).on('click', '.music_cancel_intro', function (e) {
+	e.preventDefault();
+	var entry = musicCurrentEntry() || {};
+	if (!entry.file) { return; }
+	var key = musicIntroEntryKey(entry);
+	$.post('/music/intro', {
+		action: 'cancel', file: entry.file,
+		unlock: $('#music').attr('unlock') || '',
+		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
+		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
+	}, function (r) {
+		musicIntroScanStop(key);
+		delete musicIntroPending[key];
+		musicIntroArmedClear();
+		musicIntroProgressHide();
+		musicIntroStatus((r && r.cancelled) ? 'Cancelled' : 'Nothing to cancel', 5000);
+		delete musicIntroSeasonChecked[key];
+		musicIntroSeasonPaint(entry);
+		musicIntroSeasonCheck(entry);
+	}, 'json').fail(function () { musicIntroStatus('Could not cancel', 6000); });
+});
+
+// Cancel a running subtitle generation. Sidecars already written stay; Always
+// mode is suppressed for this episode until the track, the mode or Generate
+// starts it again.
+$(document).on('click', '.music_cancel_subtitles', function (e) {
+	e.preventDefault();
+	var entry = musicCurrentEntry() || {};
+	if (!entry.file) { return; }
+	var key = musicSubtitleSeasonKey(entry);
+	musicSubtitle.cancelled[key] = 1;
+	$.post('/music/subtitle', {
+		action: 'cancel', file: entry.file,
+		unlock: $('#music').attr('unlock') || '',
+		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
+		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
+	}, function (r) {
+		musicSubtitleScanStop(key);
+		musicSubtitleStopPoll();
+		delete musicSubtitlePending[key];
+		delete musicSubtitle.scan[key];
+		musicSubtitleProgressHide();
+		musicSubtitleStatus((r && r.cancelled) ? 'Cancelled' : 'Nothing to cancel', 5000);
+		delete musicSubtitle.seasonChecked[key];
+		musicSubtitleSeasonPaint(entry);
+		musicSubtitleSeasonCheck(entry);
+	}, 'json').fail(function () { musicSubtitleStatus('Could not cancel', 6000); });
 });
 
 

@@ -853,6 +853,44 @@ sub cache_get {
 	}
 }
 
+# One detached runner for a folder, found by its script and the folder argument.
+# The cache row is the fast path, but a runner started outside the app (or one a
+# worker's read view cannot see) is still found here, so the status and Cancel
+# work for it too.
+sub job_runner_pid($script, $folder) {
+	return 0 unless defined $script && length $script && defined $folder && length $folder;
+	my $ok = eval { require JawnOS::Platform::Process; 1 };
+	return 0 unless $ok;
+	my $rows = eval { JawnOS::Platform::Process::table() } || [];
+	for my $row ( @{$rows} ) {
+		my $pid = $row->{'pid'};
+		next unless defined $pid && $pid =~ /^\d+$/ && $pid != $$;
+		my $cmd = $row->{'cmdline'} || '';
+		next unless length $cmd;
+		next unless index($cmd, $script) >= 0;
+		next unless index($cmd, $folder) >= 0;
+		return $pid + 0;
+	}
+	return 0;
+}
+
+# Stop a runner and everything it started. The generator/detector and whisper
+# are its children, so the ppid tree is the right closure; TERM first, then KILL
+# only when the runner is still there after a short grace.
+sub job_runner_stop($pid) {
+	return 0 unless defined $pid && $pid =~ /^\d+$/ && $pid > 1;
+	my $ok = eval { require JawnOS::Platform::Process; 1 };
+	return 0 unless $ok;
+	JawnOS::Platform::Process::kill_tree($pid, 'TERM');
+	for (1 .. 20) {
+		last unless JawnOS::Platform::Process::running($pid);
+		Time::HiRes::sleep(0.1);
+	}
+	JawnOS::Platform::Process::kill_tree($pid, 'KILL')
+		if JawnOS::Platform::Process::running($pid);
+	return 1;
+}
+
 # A track that has moved to the archive drive keeps its old home path in the
 # Music cache, so the restored player and the replayed queue used to name a
 # file that is no longer there. Only the two Music contexts that carry paths

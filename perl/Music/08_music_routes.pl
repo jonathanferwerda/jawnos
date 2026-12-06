@@ -347,6 +347,11 @@ Manager::app->routes->post('/music/intro' => sub ($c) {
 		$c->render(json => { ok => 1, marks => &subs::music_marks_get($f) });
 		return;
 	}
+	if ($action eq 'cancel') {
+		my $result = &subs::music_intro_cancel($folder, $file);
+		$c->render(json => { %{$result}, folder => $folder });
+		return;
+	}
 	if ($action eq 'detect') {
 		# A season owns its detector run. A file loose in a media root (a movie
 		# in ~/Videos) would ask for a scan of every unrelated video there.
@@ -415,6 +420,11 @@ Manager::app->routes->post('/music/subtitle' => sub ($c) {
 	if ($action eq 'status') {
 		my $status = &subs::music_subtitle_scan_status($folder, $file);
 		$c->render(json => { %{$status}, ok => 1, folder => $folder });
+		return;
+	}
+	if ($action eq 'cancel') {
+		my $result = &subs::music_subtitle_cancel($folder, $file);
+		$c->render(json => { %{$result}, folder => $folder });
 		return;
 	}
 	if ($action eq 'prepare') {

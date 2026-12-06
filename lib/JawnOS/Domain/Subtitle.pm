@@ -465,6 +465,40 @@ sub music_subtitle_key($folder) {
 # and a double fork so the Manager worker never reaps it. It is not one of the
 # programs manager_killer matches, so an update that restarts the tree leaves a
 # long transcription running.
+# Remove the temp files a stopped whisper/ffmpeg leaves beside a season. A
+# sidecar that validated is never touched; only the in-flight `.subtitle…` and
+# `.vtt.tmp…` names are.
+sub music_subtitle_temp_clean($folder) {
+	return unless defined $folder && length $folder && -d $folder;
+	opendir(my $dh, $folder) or return;
+	while (defined(my $name = readdir($dh))) {
+		next unless $name =~ /\.subtitle[A-Za-z0-9]+(?:\.vtt)?\z/ || $name =~ /\.vtt\.tmp[A-Za-z0-9]+\z/;
+		my $path = $folder . '/' . $name;
+		unlink($path) if -f $path;
+	}
+	closedir($dh);
+	return;
+}
+
+# Stop this folder's subtitle run. The cache row is the fast path; the process
+# scan finds a runner started outside the app (or one a worker's read view does
+# not include). Sidecars already written stay; only the job row and the temp
+# files go.
+sub music_subtitle_cancel($folder, $file) {
+	my $key = &music_subtitle_key($folder);
+	my $pid = 0;
+	if (length $key) {
+		my $row = &cache_get({ app => 'music', context => 'subtitle_job', subcontext => $key });
+		$pid = $row->{'pid'} + 0 if ref $row eq 'HASH'
+			&& defined $row->{'pid'} && $row->{'pid'} =~ /^\d+$/;
+	}
+	$pid = eval { &job_runner_pid('subtitle_generate_runner.pl', $folder) } || 0 unless $pid > 1;
+	my $stopped = $pid > 1 ? (eval { &job_runner_stop($pid) } ? 1 : 0) : 0;
+	&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key }) if length $key;
+	&music_subtitle_temp_clean($folder);
+	return { ok => 1, cancelled => ($stopped ? 1 : 0), pid => $pid };
+}
+
 sub music_subtitle_runner_start($folder, $file) {
 	return 0 unless defined $folder && length $folder && -d $folder;
 	return 0 if $^O eq 'MSWin32' || !defined &POSIX::setsid;
@@ -562,14 +596,27 @@ sub music_subtitle_scan_status($folder, $file) {
 	my $key = &music_subtitle_key($folder);
 	return { %{$idle}, %{$flags} } unless length $key;
 	my $running = &cache_get({ app => 'music', context => 'subtitle_job', subcontext => $key });
-	return { %{$idle}, %{$flags} } unless ref $running eq 'HASH';
-	unless (&music_subtitle_runner_alive($running)) {
-		&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key });
-		return { %{$idle}, %{$flags} };
+	if (ref $running eq 'HASH') {
+		if (&music_subtitle_runner_alive($running)) {
+			my $at = $running->{'at'} || 0;
+			return { ok => 1, &music_subtitle_progress_fields($running), %{$flags} }
+				if $at && $at > time - 7200;
+		}
+		else {
+			&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key });
+		}
 	}
-	my $at = $running->{'at'} || 0;
-	return { %{$idle}, %{$flags} } unless $at && $at > time - 7200;
-	return { ok => 1, &music_subtitle_progress_fields($running), %{$flags} };
+	# A runner outside the app (or one a worker's read view does not include) is
+	# still a live run; the process scan lets the panel show it and cancel it.
+	my $pid = eval { &job_runner_pid('subtitle_generate_runner.pl', $folder) } || 0;
+	if ($pid) {
+		return {
+			ok => 1, state => 'scanning', phase => 'running', done => 0,
+			total => $flags->{'season_total'} + 0, percent => 0, label => '',
+			start => time, elapsed => 0, stalled => 0, %{$flags},
+		};
+	}
+	return { %{$idle}, %{$flags} };
 }
 
 # Queue one file or a whole folder. A fresh, live job or a folder that already
@@ -595,6 +642,7 @@ sub music_subtitle_generate_enqueue($folder, $file, $force) {
 	if (ref $running eq 'HASH' && &music_subtitle_runner_alive($running)) {
 		return 0;
 	}
+	return 0 if eval { &job_runner_pid('subtitle_generate_runner.pl', $folder) };
 	if (&music_subtitle_runner_start($folder, $file)) { return 1; }
 	&cache_set({ app => 'music', context => 'subtitle_job', subcontext => $key, warranty => '-2h' }, { at => time, runner => 0 });
 	my $id = eval { &minion_grabber()->enqueue('music_subtitle_generate' => [ { folder => $folder, file => ($file // '') } ] => { attempts => 2 }) };
@@ -635,6 +683,11 @@ sub music_subtitle_generate_status($folder, $file, $force) {
 	if (ref $running eq 'HASH' && &music_subtitle_runner_alive($running)) {
 		return { ok => 1, queued => 0, scanning => 1, done => 0, %{$flags}, &music_subtitle_progress_fields($running) };
 	}
+	if (eval { &job_runner_pid('subtitle_generate_runner.pl', $folder) }) {
+		return { ok => 1, queued => 0, scanning => 1, done => 0, %{$flags},
+			state => 'scanning', phase => 'running', done => 0, total => $flags->{'season_total'},
+			percent => 0, label => '', start => time, elapsed => 0, stalled => 0 };
+	}
 	my $queued = &music_subtitle_generate_enqueue($folder, undef, $force);
 	if ($queued) {
 		return {
@@ -665,6 +718,7 @@ sub music_subtitle_prepare($file) {
 		my $key = &music_subtitle_key($folder);
 		my $running = length $key ? &cache_get({ app => 'music', context => 'subtitle_job', subcontext => $key }) : undef;
 		$scanning = (&music_subtitle_runner_alive($running)) ? 1 : 0;
+		$scanning = 1 if !$scanning && eval { &job_runner_pid('subtitle_generate_runner.pl', $folder) };
 	}
 	return {
 		ok => 1, ready => 0, queued => ($queued ? 1 : 0), scanning => $scanning,

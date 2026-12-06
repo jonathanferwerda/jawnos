@@ -146,8 +146,9 @@ my $real_ready = \&subs::music_subtitle_ready;
 	my $args = shift;
 	return $T665_CACHE{($args->{'context'} // '')};
 };
-*subs::cache_delete = sub { return 1 };
+*subs::cache_delete = sub { my $a = shift; delete $T665_CACHE{($a->{'context'} // '')}; return 1 };
 *subs::cache_set = sub { return 1 };
+*subs::job_runner_pid = sub { return 0 };
 
 my $r = subs::music_subtitle_prepare("$pdir/Ready.mp4");
 is($r->{'ready'}, 1, 'a sidecar is ready');
@@ -257,6 +258,43 @@ like($runner, qr/subtitle runner: started/, 'the runner logs its start and finis
 
 
 like($subtitle_src, qr/Claim the row with this runner's pid/, 'the runner claims its row with its pid at once');
+
+
+like($markup, qr/id="<%= \$miss %>_cancel_subtitles"/, 'the subtitle panel has a Cancel button');
+like($routes, qr/action eq 'cancel'/, 'the subtitle route cancels');
+like($js, qr/click', '\.music_cancel_subtitles'/, 'the cancel button is wired');
+like($js, qr/musicSubtitle\.cancelled\[/, 'Always mode is suppressed after a cancel');
+like($subtitle_src, qr/sub music_subtitle_cancel\(/, 'the domain cancels a subtitle run');
+like($subtitle_src, qr/job_runner_pid\('subtitle_generate_runner\.pl'/, 'a runner outside the cache is found by its process');
+
+# --- a runner found only by its process is visible and cancellable -----------
+%T665_CACHE = ();
+*subs::job_runner_pid = sub { return 4321 };
+my $fallback = subs::music_subtitle_scan_status($dir, "$pdir/Ready.mp4");
+is($fallback->{'state'}, 'scanning', 'a runner found by its process is scanning');
+is($fallback->{'phase'}, 'running', 'and names its phase');
+
+# --- cancel clears the job and the temp files, and stops the runner ----------
+*subs::job_runner_pid = sub { return 0 };
+my $stopped = 0;
+*subs::job_runner_stop = sub { $stopped++; return 1 };
+%T665_CACHE = ('subtitle_job' => { pid => 4321, runner => 1, at => time, phase => 'whisper' });
+my $cancel_vtt = "$dir/Keep Me.mp4.vtt";
+open(my $kh, '>', $cancel_vtt) or die $!;
+print {$kh} "WEBVTT\n\n00:01.000 --> 00:02.000\nKeep\n";
+close $kh;
+my $tmp_one = "$dir/Show S01E01.mp4.subtitleAB12.vtt";
+my $tmp_two = "$dir/Show S01E01.mp4.vtt.tmpCD34";
+open(my $t1, '>', $tmp_one) or die $!; print {$t1} "x"; close $t1;
+open(my $t2, '>', $tmp_two) or die $!; print {$t2} "x"; close $t2;
+my $cancel = subs::music_subtitle_cancel($dir, "$dir/Show S01E01.mp4");
+is($cancel->{'cancelled'}, 1, 'the cancel reports the runner stopped');
+is($cancel->{'pid'}, 4321, 'and names the runner pid');
+is($stopped, 1, 'the runner is stopped once');
+ok(!exists $T665_CACHE{'subtitle_job'}, 'the job row is cleared');
+ok(!-e $tmp_one, 'an in-flight whisper file is removed');
+ok(!-e $tmp_two, 'an in-flight extraction file is removed');
+ok(-e $cancel_vtt, 'a validated sidecar is kept');
 
 
 done_testing();

@@ -277,6 +277,10 @@
 		.music_intro_teach.music_forget_intro.shown { display: inline-flex; align-items: center; justify-content: center; }
 		.music_intro_teach.music_forget_credits { display: none; }
 		.music_intro_teach.music_forget_credits.shown { display: inline-flex; align-items: center; justify-content: center; }
+		.music_intro_teach.music_cancel_intro,
+		.music_intro_teach.music_cancel_subtitles { display: none; }
+		.music_intro_teach.music_cancel_intro.shown,
+		.music_intro_teach.music_cancel_subtitles.shown { display: inline-flex; align-items: center; justify-content: center; }
 		.music_intro_teach[disabled] { opacity: .5; cursor: var(--jawnos-cursor-default, default); }
 		.music_intro_status {
 			color: #ccc;

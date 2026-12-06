@@ -10,6 +10,7 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use File::Temp qw(tempdir);
 use File::Slurp qw(read_file);
 use JSON::PP ();
 use RepoSource;
@@ -91,5 +92,25 @@ like($file, qr/sub cache_context_shared/, 'the shared-context helper exists');
 like($file, qr/\^\(\?:intro\(\?:_job\)\?\|subtitle_job\)\$/, 'it names the intro and subtitle job contexts');
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/cache_context_shared/, 'and the helper is in the domain map');
+
+
+# --- a detached runner is found by its script and folder, and stopped ---------
+{
+	my $dir = tempdir(CLEANUP => 1);
+	my $pid = fork();
+	if (!defined $pid) { fail('fork'); }
+	elsif ($pid == 0) {
+		exec($^X, '-e', 'sleep 60', 'subtitle_generate_runner.pl', '--folder', $dir);
+		exit 1;
+	}
+	sleep 1;
+	my $found = subs::job_runner_pid('subtitle_generate_runner.pl', $dir);
+	is($found, $pid, 'the runner is found by its script and folder');
+	ok(subs::job_runner_stop($pid), 'and can be stopped');
+	waitpid($pid, 0);
+	require JawnOS::Platform::Process;
+	ok(!JawnOS::Platform::Process::running($pid), 'the runner is gone');
+}
+
 
 done_testing();

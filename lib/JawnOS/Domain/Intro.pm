@@ -517,6 +517,23 @@ sub music_intro_detect_job($job, $args) {
 # does not stop a long scan. The double fork leaves the runner reparented to
 # init, so the Manager worker never has to reap it. Returns 1 when the launch
 # was made, and 0 when this platform has no fork (the Minion fallback runs).
+# Stop this folder's intro scan. The cache row is the fast path; the process
+# scan finds a runner started outside the app (or one a worker's read view does
+# not include). The windows already learned stay; only the job row goes.
+sub music_intro_cancel($folder, $file) {
+	my $key = &music_intro_key($folder);
+	my $pid = 0;
+	if (length $key) {
+		my $row = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
+		$pid = $row->{'pid'} + 0 if ref $row eq 'HASH'
+			&& defined $row->{'pid'} && $row->{'pid'} =~ /^\d+$/;
+	}
+	$pid = eval { &job_runner_pid('intro_detect_runner.pl', $folder) } || 0 unless $pid > 1;
+	my $stopped = $pid > 1 ? (eval { &job_runner_stop($pid) } ? 1 : 0) : 0;
+	&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
+	return { ok => 1, cancelled => ($stopped ? 1 : 0), pid => $pid };
+}
+
 sub music_intro_runner_start($folder) {
 	return 0 unless defined $folder && length $folder && -d $folder;
 	return 0 if $^O eq 'MSWin32' || !defined &POSIX::setsid;
@@ -610,14 +627,26 @@ sub music_intro_scan_status($folder, $file) {
 		file_cached    => $file_cached,
 	};
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
-	return { %{$idle}, %{$flags} } unless ref $running eq 'HASH';
-	unless (&music_intro_runner_alive($running)) {
-		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key });
-		return { %{$idle}, %{$flags} };
+	if (ref $running eq 'HASH') {
+		if (&music_intro_runner_alive($running)) {
+			my $at = $running->{'at'} || 0;
+			return { ok => 1, &music_intro_progress_fields($running), %{$flags} }
+				if $at && $at > time - 3600;
+		}
+		else {
+			&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key });
+		}
 	}
-	my $at = $running->{'at'} || 0;
-	return { %{$idle}, %{$flags} } unless $at && $at > time - 3600;
-	return { ok => 1, &music_intro_progress_fields($running), %{$flags} };
+	# A runner outside the app (or one a worker's read view does not include) is
+	# still a live scan; the process scan lets the panel show it and cancel it.
+	if (eval { &job_runner_pid('intro_detect_runner.pl', $folder) }) {
+		return {
+			ok => 1, state => 'scanning', phase => 'running', done => 0,
+			total => 0, percent => 0, label => '',
+			start => time, elapsed => 0, stalled => 0, %{$flags},
+		};
+	}
+	return { %{$idle}, %{$flags} };
 }
 
 # Find a show's intro once, in the background. A one-hour marker stops a
@@ -647,6 +676,7 @@ sub music_intro_detect_enqueue($folder, $force) {
 	# The detached runner is the normal path: it outlives an update restart and
 	# writes the progress and the answer itself. A platform without fork keeps
 	# the Minion fallback.
+	return 0 if eval { &job_runner_pid('intro_detect_runner.pl', $folder) };
 	if (&music_intro_runner_start($folder)) { return 1; }
 	&cache_set({ app => 'music', context => 'intro_job', subcontext => $key, warranty => '-1h' }, { at => time, runner => 0 });
 	my $id = eval { &minion_grabber()->enqueue('music_intro_detect' => [ { folder => $folder } ] => { attempts => 2 }) };
@@ -693,6 +723,11 @@ sub music_intro_detect_status($folder, $file, $force) {
 	my $at = ref $running eq 'HASH' ? ($running->{'at'} || 0) : 0;
 	if ($at && $at > time - ($force ? 60 : 3600)) {
 		return { ok => 1, queued => 0, cached => 0, scanning => 1, season_learned => $season, file_cached => $file_cached, &music_intro_progress_fields($running) };
+	}
+	if (eval { &job_runner_pid('intro_detect_runner.pl', $folder) }) {
+		return { ok => 1, queued => 0, cached => 0, scanning => 1, season_learned => $season, file_cached => $file_cached,
+			state => 'scanning', phase => 'running', done => 0, total => 0, percent => 0, label => '',
+			start => time, elapsed => 0, stalled => 0 };
 	}
 	my $queued = &music_intro_detect_enqueue($folder, $force);
 	if ($queued) {

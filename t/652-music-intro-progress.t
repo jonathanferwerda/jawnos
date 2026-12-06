@@ -157,6 +157,7 @@ our %CACHE;
 		return 1;
 	};
 	*subs::minion_grabber = sub { return bless {}, 'T652Minion' };
+	*subs::job_runner_pid = sub { return 0 };
 }
 
 my $dir = tempdir(CLEANUP => 1);
