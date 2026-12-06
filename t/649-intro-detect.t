@@ -1,0 +1,189 @@
+# tests-for: scripts/intro_detect.pl
+# covers:    finding the repeated opening-title audio a season's episodes share.
+#            Two ~30s clips carry an 8s passage from one song at 2s and 12s,
+#            with different music around it; the detector must report each clip's
+#            window within a second of the true shared passage. Also pins the
+#            no-intro, single-file, sealed-file, bad-usage and no-tools answers.
+#
+# The fixtures are assembled with ffmpeg from tracks already tracked under
+# public/sounds. Synthetic lavfi tones (sine/chirp/chord/noise) fingerprint too
+# alike under ffmpeg's chromaprint muxer to tell "same passage" from "different
+# passage" at the Hamming threshold this detector uses, so real music is the
+# reliable source here. That also matches the detector's real job.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Copy qw(copy);
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
+use IPC::Open3 qw(open3);
+use JSON::PP ();
+use Symbol qw(gensym);
+
+sub has_cmd {
+	my $name = shift;
+	for my $dir (split /:/, $ENV{PATH} // '') {
+		next unless length $dir;
+		return 1 if -x "$dir/$name";
+	}
+	return 0;
+}
+
+sub ffmpeg_muxer {
+	my ($cmd) = @_;
+	my $err = gensym;
+	my $pid = open3(my $in, my $out, $err, $cmd, '-hide_banner', '-muxers');
+	close $in;
+	local $/;
+	my $text = <$out> // '';
+	<$err>;
+	waitpid($pid, 0);
+	return $text;
+}
+
+my $ffmpeg = has_cmd('ffmpeg');
+my $fpcalc = has_cmd('fpcalc');
+plan skip_all => 'ffmpeg is required to build the fixture clips' unless $ffmpeg;
+plan skip_all => 'no chromaprint support (need fpcalc or the ffmpeg chromaprint muxer)'
+	unless $fpcalc || ($ffmpeg && ffmpeg_muxer('ffmpeg') =~ /chromaprint/);
+
+my $root   = "$FindBin::Bin/..";
+my $script = "$root/scripts/intro_detect.pl";
+my $hero   = "$root/public/sounds/alarms/the-hero-always-gets-the-squirrel.mp3";
+my $bros   = "$root/public/sounds/alarms/bros-and-monks.mp3";
+my $gel    = "$root/public/sounds/alarms/music-to-gel-your-hair-to.mp3";
+plan skip_all => 'fixture music is missing' unless -f $hero && -f $bros && -f $gel;
+
+my $tmp = tempdir(CLEANUP => 1);
+
+sub build {
+	my @args = @_;
+	system('ffmpeg', '-v', 'error', @args);
+	my $rc = $? >> 8;
+	BAIL_OUT("ffmpeg failed ($rc): @args") if $rc;
+}
+
+sub run_script {
+	my @args = @_;
+	my $err = gensym;
+	my $pid = open3(my $in, my $out, $err, $^X, $script, @args);
+	close $in;
+	local $/;
+	my $stdout = <$out> // '';
+	my $stderr = <$err> // '';
+	waitpid($pid, 0);
+	return ($? >> 8, $stdout, $stderr);
+}
+
+sub decode {
+	my $text = shift;
+	my $doc = eval { JSON::PP->new->decode($text) };
+	return $doc;
+}
+
+# --- fixtures ---------------------------------------------------------------
+# A: hero 0-2, gel 0-8 (shared, starts at 2s), hero 2-22
+# B: bros 0-12, gel 0-8 (shared, starts at 12s), bros 12-22
+make_path("$tmp/pos/a", "$tmp/pos/b", "$tmp/neg", "$tmp/one", "$tmp/seal");
+build(
+	'-i', $hero, '-i', $gel, '-filter_complex',
+	'[0:a]atrim=0:2,asetpts=PTS-STARTPTS[p0];[1:a]atrim=0:8,asetpts=PTS-STARTPTS[p1];'
+		. '[0:a]atrim=2:22,asetpts=PTS-STARTPTS[p2];[p0][p1][p2]concat=n=3:v=0:a=1[o]',
+	'-map', '[o]', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-y', "$tmp/pos/a/ep1.mp4",
+);
+build(
+	'-i', $bros, '-i', $gel, '-filter_complex',
+	'[0:a]atrim=0:12,asetpts=PTS-STARTPTS[p0];[1:a]atrim=0:8,asetpts=PTS-STARTPTS[p1];'
+		. '[0:a]atrim=12:22,asetpts=PTS-STARTPTS[p2];[p0][p1][p2]concat=n=3:v=0:a=1[o]',
+	'-map', '[o]', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-y', "$tmp/pos/b/ep2.mp4",
+);
+# two unrelated songs: no shared intro
+build('-i', $hero, '-t', '30', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-y', "$tmp/neg/a.mp4");
+build('-i', $bros, '-t', '30', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-y', "$tmp/neg/b.mp4");
+copy("$tmp/pos/a/ep1.mp4", "$tmp/one/only.mp4");
+copy("$tmp/pos/a/ep1.mp4", "$tmp/seal/sealed.enc");
+
+# --- the shared passage is found at its offset in each clip ------------------
+{
+	my ($rc, $out) = run_script('--json', '--min', '5', "$tmp/pos");
+	is($rc, 0, 'a run with an intro exits 0');
+	my $doc = decode($out);
+	ok($doc, 'the report is JSON') or diag($out);
+	is($doc->{ok}, 1, 'ok is 1');
+	is(scalar @{ $doc->{episodes} || [] }, 2, 'one window per episode');
+	ok(defined $doc->{series}, 'a series median is reported');
+
+	my ($e1) = grep { $_->{file} =~ m{/a/ep1\.mp4$} } @{ $doc->{episodes} };
+	my ($e2) = grep { $_->{file} =~ m{/b/ep2\.mp4$} } @{ $doc->{episodes} };
+	ok($e1 && $e2, 'both clips are reported');
+	if ($e1 && $e2) {
+		cmp_ok(abs($e1->{start} - 2),  '<=', 1, 'episode 1 starts at the shared passage');
+		cmp_ok(abs($e1->{end}   - 10), '<=', 1, 'episode 1 ends at the shared passage');
+		cmp_ok(abs($e2->{start} - 12), '<=', 1, 'episode 2 starts at the shared passage');
+		cmp_ok(abs($e2->{end}   - 20), '<=', 1, 'episode 2 ends at the shared passage');
+	}
+}
+
+# --- without a repeated passage there is no intro ---------------------------
+{
+	my ($rc, $out) = run_script('--json', '--min', '5', "$tmp/neg");
+	is($rc, 0, 'a run with no intro exits 0');
+	my $doc = decode($out);
+	is($doc->{ok}, 1, 'ok is 1');
+	is(scalar @{ $doc->{episodes} }, 0, 'no episodes are reported');
+	ok(!defined $doc->{series}, 'series is null');
+}
+
+# --- one file cannot share anything -----------------------------------------
+{
+	my ($rc, $out) = run_script('--json', "$tmp/one/only.mp4");
+	is($rc, 0, 'a single file exits 0');
+	my $doc = decode($out);
+	is($doc->{ok}, 1, 'ok is 1');
+	is($doc->{scanned}, 1, 'the one file was scanned');
+	is(scalar @{ $doc->{episodes} }, 0, 'a single file reports no intro');
+	ok(!defined $doc->{series}, 'series is null');
+}
+
+# --- a sealed container is never decoded ------------------------------------
+{
+	my ($rc, $out) = run_script('--json', "$tmp/seal/sealed.enc");
+	is($rc, 0, 'a sealed file exits 0');
+	my $doc = decode($out);
+	is($doc->{ok}, 1, 'ok is 1');
+	is($doc->{scanned}, 0, 'the sealed file is skipped, not scanned');
+	is(scalar @{ $doc->{episodes} }, 0, 'and reports no intro');
+}
+
+# --- bad usage --------------------------------------------------------------
+{
+	my ($rc, $out) = run_script('--json');
+	is($rc, 2, 'no arguments is exit 2');
+	my $doc = decode($out);
+	is($doc->{ok}, 0, 'and ok is 0');
+	like($doc->{error} // '', qr/files or directories/, 'and says what was missing');
+
+	($rc, $out) = run_script('--json', '/no/such/path');
+	is($rc, 2, 'an unreadable path is exit 2');
+	$doc = decode($out);
+	is($doc->{ok}, 0, 'and ok is 0');
+	like($doc->{error} // '', qr/not found/, 'and names the path');
+}
+
+# --- neither tool installed -------------------------------------------------
+{
+	local $ENV{PATH} = '/nonexistent';
+	my ($rc, $out) = run_script('--json', "$tmp/pos");
+	is($rc, 0, 'missing tools is exit 0');
+	my $doc = decode($out);
+	is($doc->{ok}, 1, 'ok is 1');
+	is($doc->{scanned}, 2, 'the files are still counted');
+	is(scalar @{ $doc->{episodes} }, 0, 'and nothing is analysed');
+	is($doc->{skipped}, 'ffmpeg and fpcalc are not installed', 'and the reason is reported');
+}
+
+done_testing();
