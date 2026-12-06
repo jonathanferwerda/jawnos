@@ -307,7 +307,9 @@ try {
 			$saved = $ErrorActionPreference
 			$ErrorActionPreference = 'Continue'
 			try {
-				& $perl 'scripts\manager_killer.pl' 'master' 2>&1 | Out-Null
+				# An update restarts the tree; the model server is a host
+				# service, so keep it like the POSIX restart does.
+				& $perl 'scripts\manager_killer.pl' 'master' '--keep-ollama' 2>&1 | Out-Null
 				Write-UpdateLog ('manager_killer exited ' + $LASTEXITCODE)
 			}
 			catch {

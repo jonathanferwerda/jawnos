@@ -982,9 +982,35 @@ sub manager_starter() {
 	unless ($device eq 'controller') {
 		my $ollama = JawnOS::Platform::tool_path('ollama');
 		if ($ollama && `"$ollama" -v` =~ /client version is/) {
-			&subs::subprocessor(sub {
-				`OLLAMA_IGPU_ENABLE=1 OLLAMA_VULKAN=1 HIP_VISIBLE_DEVICES=-1 OLLAMA_NOHISTORY=1 ollama serve`;
-			}, { name => 'ollama serve' });
+			# A restart keeps the model server (the master and the killer are
+			# told --keep-ollama), so a tree that comes back must not start a
+			# second one on the port the survivor already holds.
+			if (JawnOS::Platform::Ports::in_use(11434)) {
+				$log->info('ollama: already serving on 11434; reusing it') if $log;
+			}
+			else {
+				&subs::subprocessor(sub {
+					if ($^O eq 'MSWin32') {
+						`OLLAMA_IGPU_ENABLE=1 OLLAMA_VULKAN=1 HIP_VISIBLE_DEVICES=-1 OLLAMA_NOHISTORY=1 ollama serve`;
+						return;
+					}
+					# Double-fork so the model server is not a child of the tree:
+					# the restart's pid-tree sweep would otherwise take it with the
+					# old President. The killer still finds it by name for a real
+					# Stop.
+					my $orphan = fork();
+					POSIX::_exit(0) if defined $orphan && $orphan > 0;
+					eval { POSIX::setsid() };
+					open(STDIN, '<', '/dev/null');
+					open(STDOUT, '>', '/dev/null');
+					open(STDERR, '>', '/dev/null');
+					$ENV{'OLLAMA_IGPU_ENABLE'} = 1;
+					$ENV{'OLLAMA_VULKAN'} = 1;
+					$ENV{'HIP_VISIBLE_DEVICES'} = '-1';
+					$ENV{'OLLAMA_NOHISTORY'} = 1;
+					exec $ollama, 'serve';
+				}, { name => 'ollama serve' });
+			}
 		}
 	}
 	# The scheduler behind the alarms, navigation and sync slots. It reads

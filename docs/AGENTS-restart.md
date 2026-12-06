@@ -61,6 +61,11 @@ Moved out of `AGENTS.md` (a per-task reference, not an every-request map).
   The tree's first utility tick names both ends: `master=<pid> tree=<pid>`. Two different master pids
   are two masters (the 2026-11-25 duplicate schedulers were exactly that); the same master pid is a
   replay or a leftover child.
+
+- **A restart keeps the model server.** `ollama serve` is double-forked out of the tree and the
+  named sweep is told `--keep-ollama`, so a restart leaves it running for Zed and the Guide; a
+  deliberate Stop does not pass the flag and takes it down. The tree that comes back reuses the
+  listener on 11434 instead of starting a second one.
 - Status values: `good` / `restart` / `frozen` (`frozen: <why>` when the master knows the reason).
 - Restart needed? `.ep` **no** (mtime checked per request) · `.pl` **yes** (`perl -c perl/Manager.pl` first)
   · `public/js/*.js` **no restart, plain refresh** — static assets revalidate (`no-cache` + ETag/Last-Modified),

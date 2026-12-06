@@ -1358,9 +1358,10 @@ sub shut_down() {
 	# /usr/bin/perl, so './scripts/manager_killer.pl' fails to exec and the sweep
 	# silently never runs (leftover processes keep the web port and wedge the
 	# next boot). $^X is the interpreter running this master.
-	# The Coding daemon is not part of the tree on a restart: the caller said to
-	# keep it, so the sweep is told not to take a Coding.pl down with the workers.
-	my $keep_arg = $keep_coding ? ' --keep-coding' : '';
+	# The Coding daemon and the model server are not part of the tree on a
+	# restart: the caller said to keep them, so the sweep is told not to take a
+	# Coding.pl or an ollama down with the workers.
+	my $keep_arg = $keep_coding ? ' --keep-coding --keep-ollama' : '';
 	`"$^X" ./scripts/manager_killer.pl --cwd='$root_q'$keep_arg`;
 	# the pids the tree reported to the master, each by its exact number and only
 	# when its command line still names a jawn program - never a substring match, so

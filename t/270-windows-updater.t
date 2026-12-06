@@ -111,6 +111,7 @@ like($ordered, qr/working_port/, 'the configured ports are read');
 like($ordered, qr/config\.json/, 'the install is judged by config.json');
 like($ordered, qr/database\\jawnos\.db/, 'and by the database');
 like($ordered, qr/jawnos-update\.log/, 'every step goes to the update log');
+like($ordered, qr/--keep-ollama/, 'an update restart keeps the model server');
 like($ordered, qr/TotalSeconds/, 'including how long each wait took');
 
 my $stop_at   = index($ordered, "scripts\\manager_killer.pl");

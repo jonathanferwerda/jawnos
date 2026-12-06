@@ -96,6 +96,11 @@ like($core, qr/from \.core_autostart import/, 'autostart');
 like($core, qr/from \.core_shell import/, 'and the shell helpers');
 like($core, qr/from \.core_secrets import manager_host/, 'and the ticket host');
 unlike($core, qr/^def spawn_detached\(/m, 'core.py no longer defines the process primitives');
+like($core_process, qr/def stop_jawn\(jawn_dir, wait=12\.0, keep_ollama=False\)/,
+	'a restart can keep the model server');
+like($core_process, qr/stop_jawn\(jawn_dir, keep_ollama=True\)/,
+	'the restart path keeps it');
+like($core_process, qr/--keep-ollama/, 'and tells the killer so');
 unlike($core, qr/^def config_dir\(\):/m, 'nor the path helpers');
 
 # A pull is not instant: the desktop's version check can fire while the watcher

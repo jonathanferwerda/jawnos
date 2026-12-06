@@ -308,11 +308,14 @@ def start_jawn(jawn_dir):
     return True, "starting jawn"
 
 
-def stop_jawn(jawn_dir, wait=12.0):
+def stop_jawn(jawn_dir, wait=12.0, keep_ollama=False):
     """Take the whole tree and the master down. The killer is the clean path:
     it first asks the tree to leave over its control channel, then sweeps what
     did not answer; a master still alive after it is terminated directly, so
-    stop is never a no-op when the master is wedged."""
+    stop is never a no-op when the master is wedged.
+
+    ``keep_ollama`` is a restart: the model server is a host service Zed may be
+    using, so it stays. A deliberate stop leaves it false and takes it down."""
     from . import core as _core
 
     # Remember the choice before the killer runs: a watcher tick during the stop
@@ -321,7 +324,10 @@ def stop_jawn(jawn_dir, wait=12.0):
     killer = os.path.join(jawn_dir, "scripts", "manager_killer.pl")
     if not os.path.exists(killer):
         return False, "no scripts/manager_killer.pl in %s" % jawn_dir
-    subprocess.run([_perl(jawn_dir), "scripts/manager_killer.pl", "master"],
+    killer_args = ["scripts/manager_killer.pl", "master"]
+    if keep_ollama:
+        killer_args.append("--keep-ollama")
+    subprocess.run([_perl(jawn_dir)] + killer_args,
                    cwd=jawn_dir, env=_perl_env(jawn_dir))
     deadline = time.time() + wait
     while time.time() < deadline:
@@ -359,7 +365,7 @@ def restart_jawn(jawn_dir):
     # The whole restart reads as "starting...", the stop included. Marking it
     # here means the tray does not drop through red on the way to amber.
     _core.mark_start_requested()
-    stop_jawn(jawn_dir)
+    stop_jawn(jawn_dir, keep_ollama=True)
     ok, message = start_jawn(jawn_dir)
     if not ok:
         return ok, message

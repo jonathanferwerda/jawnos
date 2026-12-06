@@ -69,6 +69,7 @@ use JawnOS::Platform::Process ();
 #   perl scripts/manager_killer.pl            # the tree (the master caller stays)
 #   perl scripts/manager_killer.pl master     # the master too (the app's Stop)
 #   perl scripts/manager_killer.pl --list     # what would be signalled
+#   ... --keep-coding / --keep-ollama        # a restart, not a stop
 #   perl scripts/manager_killer.pl --scope=DIR --list
 #   perl scripts/manager_killer.pl --cwd=DIR  # only this checkout's tree
 #   perl scripts/manager_killer.pl --scope=DIR --ask-tree
@@ -92,6 +93,7 @@ my $kill_master = 0;
 my $list_only = 0;
 my $ask_tree = 0;
 my $keep_coding = 0;
+my $keep_ollama = 0;
 my $scope = '';
 my $cwd_scope = '';
 foreach my $arg (@ARGV) {
@@ -99,6 +101,7 @@ foreach my $arg (@ARGV) {
 	elsif ($arg eq '--list' || $arg eq '--dry-run') { $list_only = 1 }
 	elsif ($arg eq '--ask-tree') { $ask_tree = 1 }
 	elsif ($arg eq '--keep-coding') { $keep_coding = 1 }
+	elsif ($arg eq '--keep-ollama') { $keep_ollama = 1 }
 	elsif ($arg =~ /^--scope=(.+)$/) { $scope = $1 }
 	elsif ($arg =~ /^--cwd=(.+)$/) { $cwd_scope = $1 }
 }
@@ -282,6 +285,9 @@ sub live {
 }
 
 my @found = &scan_processes();
+# A restart keeps the model server: it is a host service Zed may be using;
+# the tree and its workers still go. A real Stop does not pass this flag.
+@found = grep { !($keep_ollama && (($_->{'label'} // '') eq 'ollama')) } @found if $keep_ollama;
 my @ordered = sort { $RANK{$a->{'label'}} <=> $RANK{$b->{'label'}} || $a->{'pid'} <=> $b->{'pid'} } @found;
 
 if ($list_only) {
@@ -325,6 +331,7 @@ if (@ordered) {
 	# A prefork manager can start a spare while it is being stopped. One more
 	# pass catches it without the old four rounds of sleeps.
 	foreach my $p (&scan_processes()) {
+		next if $keep_ollama && (($p->{'label'} // '') eq 'ollama');
 		next if grep { $_->{'pid'} == $p->{'pid'} } @ordered;
 		next unless &running($p->{'pid'});
 		JawnOS::Platform::Process::signal('KILL', $p->{'pid'});
@@ -400,7 +407,7 @@ sub working_port {
 # dies on the taken port and runsv retries it forever. Take the service down
 # first and leave the down file, or the runsv that runsvdir starts in its place
 # brings it straight back. jawn starts its own ollama on the next Start.
-unless ($list_only || $scope) {
+unless ($list_only || $scope || $keep_ollama) {
 	my $prefix = $ENV{'PREFIX'}
 		|| ( -d '/data/data/com.jawnos/files/usr' ? '/data/data/com.jawnos/files/usr'
 			: '/data/data/com.termux/files/usr' );

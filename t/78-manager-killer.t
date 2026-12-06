@@ -160,8 +160,11 @@ like($master_src, qr/my \$old_tree_pid = \$fork \? \$fork->pid : 0;/,
 	'the restart takes the old tree pid before the fork is closed');
 like($master_src, qr/&restart_sweep\(\$old_tree_pid\)/,
 	'the restart sweeps the old subtree');
-like($master_src, qr/\$keep_coding \? ' --keep-coding'/,
-	'a restart tells the named sweep to keep the Coding daemon');
+like($master_src, qr/\$keep_coding \? ' --keep-coding --keep-ollama'/,
+	'a restart tells the named sweep to keep the Coding daemon and the model server');
+like($src, qr/--keep-ollama/, 'the killer can leave the model server alone');
+like(read_file("$root/perl/President.pl"), qr/JawnOS::Platform::Ports::in_use\(11434\)/,
+	'a tree that comes back reuses a model server already listening');
 my ($sweep_sub) = $master_src =~ /(sub restart_sweep \{.*?\n\})/s;
 ok($sweep_sub, 'restart_sweep is a self-contained helper');
 like($sweep_sub, qr/JawnOS::Platform::Process::tree/, 'the sweep walks the ppid tree');
@@ -222,6 +225,17 @@ if ($coding == 0) {
 	exit 127;
 }
 
+# The model server is a shared helper: a real Stop takes it, a restart keeps it.
+my $ollama_bin = "$tmp/ollama";
+system('cp', '/bin/sleep', $ollama_bin) == 0 or die "cp ollama: $!\n";
+chmod 0755, $ollama_bin;
+my $ollama = fork();
+die "fork ollama: $!\n" unless defined $ollama;
+if ($ollama == 0) {
+	exec($ollama_bin, '60');
+	exit 127;
+}
+
 # Decoys: a shell that mentions Manager.pl, and a perl compile probe (which is
 # exactly what an agent runs while editing).
 my $shell = fork();
@@ -240,6 +254,7 @@ if ($probe == 0) {
 ok(wait_for_cmdline($fake, 'President.pl'), 'the fake worker is running as President.pl');
 ok(wait_for_cmdline($job, 'subprocessor_worker.pl'), 'the subprocessor worker is running');
 ok(wait_for_cmdline($coding, 'Coding.pl'), 'the Coding daemon is running');
+ok(wait_for_cmdline($ollama, 'ollama'), 'the model server is running');
 
 # One shot at --list was enough alone and occasionally empty in a loaded 8-job
 # run (a transient fork failure, not a selection bug). Retry briefly; the
@@ -256,6 +271,11 @@ like($list, qr/^\Q$coding\E\t/m, 'the Coding daemon is selected');
 my $kept = `$^X $script --list --keep-coding --scope=$tmp 2>&1`;
 unlike($kept, qr/^\Q$coding\E\t/m, '--keep-coding leaves the Coding daemon alone');
 like($kept, qr/^\Q$job\E\t/m, 'and still names the tree workers');
+like($list, qr/^\Q$ollama\E\t/m, 'the model server is selected');
+like($kept, qr/^\Q$ollama\E\t/m, '--keep-coding does not touch the model server');
+my $keep_model = `$^X $script --list --keep-ollama --scope=$tmp 2>&1`;
+unlike($keep_model, qr/^\Q$ollama\E\t/m, '--keep-ollama leaves the model server alone');
+like($keep_model, qr/^\Q$job\E\t/m, 'and still names the tree workers');
 unlike($list, qr/^\Q$shell\E\t/m, 'a shell that merely mentions Manager.pl is not');
 unlike($list, qr/^\Q$probe\E\t/m, 'a perl -e probe is not');
 
@@ -321,6 +341,7 @@ while (time < $deadline) {
 ok($reaped, 'the worker is stopped');
 &reap($job);
 &reap($coding);
+&reap($ollama);
 ok(kill(0, $shell), 'the shell decoy survives');
 ok(kill(0, $probe), 'the compile probe survives');
 
