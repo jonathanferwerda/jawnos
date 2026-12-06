@@ -450,6 +450,46 @@ Manager::app->routes->post('/music/subtitle' => sub ($c) {
 		$c->render(json => { %{$status}, folder => $folder });
 		return;
 	}
+	if ($action eq 'glossary') {
+		# Ask the configured model for the show's canonical names and write
+		# subtitles.glossary beside the episodes.
+		my $force = $c->param('force') ? 1 : 0;
+		# A domain sub is lazy: `defined &subs::...` is false until its module
+		# has loaded, so ask the loader's map first. A tree without the module
+		# answers plainly instead of dying.
+		my $have_glossary = (subs->can('provides') && subs->provides('subtitle_glossary_generate'))
+			|| defined &subs::subtitle_glossary_generate;
+		unless ($have_glossary) {
+			$c->render(json => { ok => 0, error => 'the glossary module is not installed' });
+			return;
+		}
+		my $result = eval { &subs::subtitle_glossary_generate($folder, { force => $force }) };
+		if ($@) {
+			$c->render(json => { ok => 0, error => 'could not learn the names' });
+			return;
+		}
+		$result = {} unless ref $result eq 'HASH';
+		if (exists $result->{'ok'} && !$result->{'ok'}) {
+			$c->render(json => {
+				ok => 0, error => $result->{'error'} || 'could not learn the names', folder => $folder,
+			});
+			return;
+		}
+		my $source = $result->{'source'} // '';
+		my $prompt = $result->{'prompt'} // '';
+		my $path = $result->{'path'} // '';
+		my $replacements = $result->{'replacements'};
+		$replacements = ref $replacements eq 'ARRAY' ? scalar @{$replacements}
+			: (defined $replacements ? int($replacements) : 0);
+		my $message = ($source eq 'prompt')
+			? 'Wrote a prompt-only glossary'
+			: 'Learned ' . $replacements . ' name' . ($replacements == 1 ? '' : 's') . ' for this show';
+		$c->render(json => {
+			ok => 1, path => $path, source => $source, prompt => $prompt,
+			replacements => $replacements, message => $message, folder => $folder,
+		});
+		return;
+	}
 	$c->render(json => { ok => 0, error => 'unknown subtitle action' });
 });
 

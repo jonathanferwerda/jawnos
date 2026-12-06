@@ -4675,6 +4675,8 @@ var musicSubtitle = {
 	season: {}, seasonChecked: {}, scan: {}, pending: {}, generateRetry: {}, cancelled: {},
 	cues: [], overlayTimer: 0, overlayLoadedFor: '', ended: 0,
 	armed: { key: '', el: null, timer: 0 },
+	namesArmedAt: 0,
+	replaceArmedAt: 0,
 	statusTimer: 0
 };
 
@@ -7195,6 +7197,18 @@ $(document).on('change', '.music_subtitle_mode', function () {
 	musicSubtitleApplyMode(mode, musicCurrentEntry() || {});
 });
 
+// The engine's two pickers. They are music settings, so the next run - here
+// or in another window on this machine - uses the same model and language.
+$(document).on('change', '.music_subtitle_model', function () {
+	var value = this.value || 'base';
+	musicSettingSave({ app: 'music', setting: 'subtitles_model', value: value });
+});
+
+$(document).on('change', '.music_subtitle_language', function () {
+	var value = this.value || 'auto';
+	musicSettingSave({ app: 'music', setting: 'subtitles_language', value: value });
+});
+
 // The season button. A season with missing episodes starts at once. A season
 // that already has every sidecar says so on the first click and only arms a
 // recheck, so a look at the panel cannot start a run by accident.
@@ -7216,6 +7230,76 @@ $(document).on('click', '.music_learn_subtitles', function (e) {
 	}
 	musicSubtitleStatus('This season already has subtitles', 4000);
 	musicSubtitleArm(entry);
+});
+
+// Ask the configured model for the show's canonical names. The first press
+// learns them; a second press inside the short arm window asks again with
+// force, replacing the glossary already written.
+$(document).on('click', '.music_learn_subtitles_names', function (e) {
+	e.preventDefault();
+	var button = $(this);
+	if (button.prop('disabled')) { return; }
+	var entry = musicCurrentEntry() || {};
+	if (!entry.file) { return; }
+	var T = function (s) { return (typeof jawnosT == 'function') ? jawnosT(s) : s; };
+	var base = button.attr('data-learn-label') || 'Learn names';
+	var now = Date.now();
+	var force = (musicSubtitle.namesArmedAt && (now - musicSubtitle.namesArmedAt) < 6000) ? 1 : 0;
+	musicSubtitle.namesArmedAt = force ? 0 : now;
+	if (!force) {
+		setTimeout(function () {
+			if (musicSubtitle.namesArmedAt === now) { musicSubtitle.namesArmedAt = 0; }
+		}, 6000);
+	}
+	button.prop('disabled', true);
+	button.text(force ? T('Relearning names…') : T('Learning names…'));
+	musicSubtitleStatus(force ? 'Relearning names…' : 'Learning names…');
+	musicSubtitlePost('glossary', entry, { force: force }, function (r) {
+		r = r || {};
+		button.prop('disabled', false);
+		button.text(base);
+		if (r.ok === false || r.ok === 0 || r.ok === undefined) {
+			musicSubtitleStatus(r.error || 'Could not learn the names', 8000);
+			return;
+		}
+		var message = r.message ? T(r.message) : T('Names learned');
+		if (r.path) { message += ' · ' + r.path; }
+		musicSubtitleStatusRaw(message);
+	}, function () {
+		button.prop('disabled', false);
+		button.text(base);
+		musicSubtitleStatus('Could not learn the names', 8000);
+	});
+});
+
+// Replace subtitles re-transcribes the season even where sidecars exist, so a
+// better model or a learned glossary can replace them. A stray click must not
+// cost a season's work: the first press arms it, and a second press in the
+// same few seconds starts the forced run.
+$(document).on('click', '.music_regenerate_subtitles', function (e) {
+	e.preventDefault();
+	var button = $(this);
+	if (button.prop('disabled')) { return; }
+	var entry = musicCurrentEntry() || {};
+	if (!entry || entry.type != 'video' || !entry.file) { return; }
+	var T = function (s) { return (typeof jawnosT == 'function') ? jawnosT(s) : s; };
+	var base = button.attr('data-base-label') || 'Replace subtitles';
+	var now = Date.now();
+	if (musicSubtitle.replaceArmedAt && (now - musicSubtitle.replaceArmedAt) < 6000) {
+		musicSubtitle.replaceArmedAt = 0;
+		button.text(base);
+		musicSubtitleDetect(entry, true);
+		musicSubtitleStatus('Replacing subtitles…');
+		return;
+	}
+	musicSubtitle.replaceArmedAt = now;
+	button.text(button.attr('data-armed-label') || T('Click again to replace'));
+	setTimeout(function () {
+		if (musicSubtitle.replaceArmedAt === now) {
+			musicSubtitle.replaceArmedAt = 0;
+			button.text(base);
+		}
+	}, 6000);
 });
 
 // Cancel a running intro/credits season scan. The windows already saved stay;
