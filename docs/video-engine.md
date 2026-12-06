@@ -255,7 +255,12 @@ picture's timeline stays on the source clock instead of shortening into a
 growing A/V offset. The repeat is capped at ten frames so a long stall cannot
 dump a burst, and the count resets on a seek. The ffmpeg source derives each
 frame's PTS from the rate the pipe actually carries (the plan's cap when one is
-set), never the source's higher rate.
+set), never the source's higher rate. When the sink muxes the source's audio,
+the audio starts at the first frame the sink actually encodes, not at the
+plan's seek target: the relay can attach after the worker has paced on, and
+starting the sound at the older target would run it ahead of the picture by
+that attach delay (measured 3 s late, then 2.95 s audio against a 3.0 s
+picture after the fix).
 
 ### 3.3 Packaging, size and licensing
 

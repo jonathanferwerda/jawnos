@@ -1191,6 +1191,22 @@ fn stream_fill(origin: i64, pts: i64, fps: FrameRate, written: u64) -> u64 {
 	(due - written + 1).min(STREAM_FILL_MAX)
 }
 
+/// The source second the muxed audio must start at for a run whose first
+/// encoded frame is `pts`.
+///
+/// The plan's seek target is only a fallback: a relay that attaches late means
+/// the picture starts later than the target, and the sound must follow the
+/// picture. A frame within a millisecond of the target keeps the target so a
+/// seek's float round-trip cannot move the audio.
+fn audio_start_for_first_frame(fallback: f64, pts: i64) -> f64 {
+	let first = pts.max(0) as f64 / 1_000_000_000.0;
+	if (first - fallback).abs() > 0.001 {
+		first
+	} else {
+		fallback
+	}
+}
+
 /// The audio half of a live stream.
 ///
 /// The stream encoder always receives pictures on its stdin; when the source
@@ -1992,6 +2008,13 @@ impl Sink for StreamSink {
             return Ok(());
         }
         if self.encoder.is_none() {
+            // The first frame this sink encodes is the start of this picture.
+            // The plan's seek target can be older by however long the relay
+            // took to attach (the worker paces on while nobody listens), so
+            // muxing the audio from that stale target would run the sound
+            // ahead of the picture.
+            self.audio_start_seconds =
+                audio_start_for_first_frame(self.audio_start_seconds, frame.pts());
             match self.spawn_encoder() {
                 Ok(encoder) => self.encoder = Some(encoder),
                 // A missing or broken ffmpeg is a stream fault, not a graph fault.
@@ -3881,6 +3904,18 @@ mod tests {
         assert_eq!(stream_fill(0, step * 2, fps, 2), 1, "still one");
         assert_eq!(stream_fill(0, step * 3, fps, 2), 2, "a dropped slot is repeated");
         assert_eq!(stream_fill(0, step * 100, fps, 2), STREAM_FILL_MAX, "a long gap is capped");
+    }
+
+    #[test]
+    fn the_muxed_audio_follows_the_first_encoded_frame() {
+        // A relay that attaches 3 s late: the picture starts at 3 s, so the
+        // sound must too; keeping the 0 s seek target would run the audio 3 s
+        // ahead.
+        assert_eq!(audio_start_for_first_frame(0.0, 3_000_000_000), 3.0);
+        // A seek whose first frame is the target keeps it (no float drift).
+        assert_eq!(audio_start_for_first_frame(600.0, 600_000_000_001), 600.0);
+        // A negative pts clamps to zero.
+        assert_eq!(audio_start_for_first_frame(0.0, -5), 0.0);
     }
 
     #[test]

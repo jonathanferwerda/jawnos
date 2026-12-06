@@ -486,6 +486,13 @@ is already playing is never taken over, and an engine staged without `mux_audio`
   buffer (`public/js/music.js`, `perl/Music/04_music_websockets.pl`, `lib/JawnOS/Video/Engine.pm`,
   `engine/crates/jawn-video/src/serve.rs`).
 
+- **The audio-path switch keeps the playhead.** Changing Local audio path restarts
+  the picture (the stream carries different sound), but the fresh hello now
+  carries the overlay's present second, so both paths resume where the person
+  was rather than at zero. The muxed path also starts its sound at the first
+  frame the sink actually encodes, not the plan's older seek target, so a relay
+  that attaches late no longer runs the sound ahead of the picture.
+
 - **A deep picture queue is dropped, not grown.** The MSE overlay's pending fragment queue is bounded
   (`MUSIC_MSE_QUEUE_MAX`); if appends fall that far behind the real-time stream, the run is dropped and
   restarted at the sound instead of letting the renderer's memory climb until it is killed (a black

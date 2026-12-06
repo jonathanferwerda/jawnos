@@ -9432,6 +9432,10 @@ var music_video_mse = {
 	ws: null, ms: null, sb: null, url: '', overlay: null, original: null,
 	active: false, stream: '', codec: MUSIC_MSE_CODEC, queue: [], handlers: null,
 	start: 0, file: '',
+	// A restart (an audio-path change, a lost socket, a deep queue) carries
+	// the playhead it was watching into the fresh hello, so it resumes instead
+	// of restarting at zero. Consumed by the hello and then cleared.
+	resume_at: null,
 	// `mode` is the local engine choice this run was started under; a change
 	// restarts the picture even though the element and file are unchanged.
 	mode: '',
@@ -10242,7 +10246,7 @@ function musicVideoMseStallCheck() {
 	if (m.stall_at && now - m.stall_at > MUSIC_MSE_STALL_MS) {
 		m.stall_at = now + 2000;
 		musicVideoMseStop();
-		musicVideoMseStart();
+		musicVideoMseStart(ovt);
 	}
 }
 
@@ -10273,9 +10277,11 @@ function musicVideoMseBinary(data) {
 	// memory would keep climbing until the renderer is killed (a black window).
 	// Drop the run and let the player restart it at the sound.
 	if (m.queue.length > MUSIC_MSE_QUEUE_MAX) {
+		var at = 0;
+		try { var live = musicVideoClockEl(); at = (live && live.currentTime) || 0; } catch (e) {}
 		m.queue = [];
 		musicVideoMseStop();
-		musicVideoMseStart();
+		musicVideoMseStart(at);
 		return;
 	}
 	musicVideoMseFlush();
@@ -10501,7 +10507,8 @@ function musicVideoMseConnect() {
 		// Before metadata the element reports 0 even when it was asked to restore
 		// at 12:00; use the requested start until it can answer for itself.
 		if (at <= 0.5 && requested != null && requested > 0.5) { at = requested; }
-		var reconnect_at = (m.seek_target != null) ? m.seek_target : at;
+		var reconnect_at = (m.seek_target != null) ? m.seek_target
+			: (m.resume_at != null ? m.resume_at : at);
 		var playing;
 		if (blank) {
 			playing = music_video_want_play ? 1 : 0;
@@ -10539,6 +10546,9 @@ function musicVideoMseConnect() {
 			}
 			ws.send(JSON.stringify(hello));
 		} catch (e) {}
+		// The restart's playhead is this hello's; a later reconnect must read the
+		// live clock, not the old start.
+		m.resume_at = null;
 		// A start chosen before the socket opened (a pending probe or a closed
 		// socket on the first call) retries now that the hello is out.
 		musicVideoMseMaybeStart();
@@ -10604,7 +10614,7 @@ function musicVideoMseSeek(target) {
 	musicVideoMseConnect();
 }
 
-function musicVideoMseStart() {
+function musicVideoMseStart(resume_at) {
 	var m = music_video_mse;
 	var mode = music_video.local_engine || 'compat';
 	// Browser never opens the engine socket: #video keeps picture and sound.
@@ -10619,6 +10629,17 @@ function musicVideoMseStart() {
 	// file; an unchanged mode only refreshes the layout. The audio path is part
 	// of that identity: switching it changes what the stream carries.
 	if (m.active && m.original === v && m.file === file && m.mode === mode && m.audio_master === audio_master) { musicVideoMseLayout(); return; }
+	// A restart keeps the playhead the person was watching. Capture it before
+	// Stop tears the overlay down; an engine-only row parks #video blank, so the
+	// requested start is the fallback.
+	if (resume_at == null || !(resume_at > 0.5)) {
+		resume_at = null;
+		var live = (typeof musicVideoClockEl == 'function') ? musicVideoClockEl() : null;
+		if (live && isFinite(live.currentTime) && live.currentTime > 0.5) { resume_at = live.currentTime; }
+		if (resume_at == null && tree && tree.sound && tree.sound.start_at != null && tree.sound.start_at > 0.5) {
+			resume_at = tree.sound.start_at;
+		}
+	}
 	musicVideoMseStop();
 	m.active = true;
 	m.reconnect_attempts = 0;
@@ -10631,6 +10652,7 @@ function musicVideoMseStart() {
 	m.probe = null;
 	m.started = false;
 	m.start_pending = false;
+	m.resume_at = resume_at;
 	musicVideoMseStartTimerCancel();
 	musicVideoMseEnsureOverlay(v);
 	musicVideoMseListen();
@@ -10684,6 +10706,7 @@ function musicVideoMseStop() {
 	if (typeof musicVolumeApply == 'function') { try { musicVolumeApply(); } catch (e) {} }
 	m.codec = MUSIC_MSE_CODEC;
 	m.start = 0;
+	m.resume_at = null;
 	m.probe = null;
 	m.started = false;
 	m.start_pending = false;
