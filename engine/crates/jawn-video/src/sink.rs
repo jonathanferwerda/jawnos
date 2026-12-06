@@ -1129,6 +1129,10 @@ pub(crate) const DEFAULT_STREAM_MAX_HEIGHT: u32 = 1080;
 /// Bytes a slow browser may fall behind before the sink disconnects it.
 const STREAM_MAX_PENDING_BYTES: usize = 8 << 20;
 
+/// The most encoder frames one `write` may repeat to fill a gap left by a
+/// dropped frame. A long stall must not dump a burst of duplicates.
+const STREAM_FILL_MAX: u64 = 10;
+
 /// One chunk between ffmpeg's stdout and the sink.
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
@@ -1164,6 +1168,27 @@ pub(crate) fn stream_rate(fps: FrameRate) -> (String, u32) {
     let rounded = (numerator + denominator / 2) / denominator;
     let gop = rounded.max(1);
     (rate, u32::try_from(gop).unwrap_or(u32::MAX))
+}
+
+/// How many encoder frames to write for a frame at `pts` so the rawvideo
+/// count stays on the source timeline.
+///
+/// The stream encoder timestamps rawvideo by count, not by the frame's PTS. In
+/// master-clock mode the worker drops frames to keep up with the sound, so a
+/// skipped frame would shorten the picture's timeline and drift from the muxed
+/// audio. Repeat the current frame for each skipped slot. A gap larger than
+/// [`STREAM_FILL_MAX`] is capped so a long stall cannot dump a burst.
+fn stream_fill(origin: i64, pts: i64, fps: FrameRate, written: u64) -> u64 {
+	if pts <= origin {
+		return 1;
+	}
+	let denom = 1_000_000_000u128 * u128::from(fps.denominator);
+	let numerator = (pts - origin) as u128 * u128::from(fps.numerator);
+	let due = ((numerator + denom / 2) / denom) as u64;
+	if due <= written {
+		return 1;
+	}
+	(due - written + 1).min(STREAM_FILL_MAX)
 }
 
 /// The audio half of a live stream.
@@ -1739,6 +1764,12 @@ pub struct StreamSink {
     audio: Option<PathBuf>,
     /// Where in `audio` this timeline starts; the seek target after a jump.
     audio_start_seconds: f64,
+    /// The first frame's PTS in this stream's timeline. The encoder count is
+    /// derived from the elapsed PTS so a dropped frame does not shorten the
+    /// picture.
+    timeline_origin: Option<i64>,
+    /// Encoder frames written since the timeline began.
+    timeline_written: u64,
     encoder: Option<StreamEncoder>,
     finished: bool,
 }
@@ -1782,6 +1813,8 @@ impl StreamSink {
             fps,
             audio,
             audio_start_seconds: 0.0,
+            timeline_origin: None,
+            timeline_written: 0,
             encoder: None,
             finished: false,
         })
@@ -1833,6 +1866,8 @@ impl StreamSink {
     fn drop_client(&mut self) {
         self.client = None;
         self.encoder = None;
+        self.timeline_origin = None;
+        self.timeline_written = 0;
     }
 
     /// Spawn one encoder for the current shape and audio position.
@@ -1886,6 +1921,8 @@ impl StreamSink {
     /// sees a frame dies with the client rather than leaking.
     fn keep_client_drop_encoder(&mut self) {
         self.encoder = None;
+        self.timeline_origin = None;
+        self.timeline_written = 0;
         if let Some(client) = self.client.as_mut() {
             client.pending.clear();
             client.offset = 0;
@@ -1964,11 +2001,36 @@ impl Sink for StreamSink {
                 }
             }
         }
-        let (was_hardware, write_failed) = self
-            .encoder
-            .as_mut()
-            .map(|encoder| (encoder.encoder.is_hardware(), encoder.write(frame).is_err()))
-            .unwrap_or((false, false));
+        // The encoder timestamps rawvideo by frame count. In master-clock mode
+        // the worker drops frames to keep up with the sound; repeating the
+        // frame for each skipped slot keeps the picture on the source clock
+        // instead of shortening it into a growing A/V drift.
+        let origin = match self.timeline_origin {
+            Some(origin) => origin,
+            None => {
+                let origin = frame.pts();
+                self.timeline_origin = Some(origin);
+                origin
+            }
+        };
+        let fill = stream_fill(origin, frame.pts(), self.fps, self.timeline_written);
+        let mut wrote = 0u64;
+        let mut was_hardware = false;
+        let mut write_failed = false;
+        for _ in 0..fill {
+            match self.encoder.as_mut() {
+                Some(encoder) => {
+                    was_hardware = encoder.encoder.is_hardware();
+                    if encoder.write(frame).is_err() {
+                        write_failed = true;
+                        break;
+                    }
+                    wrote += 1;
+                }
+                None => break,
+            }
+        }
+        self.timeline_written = self.timeline_written.saturating_add(wrote);
         if write_failed {
             if was_hardware {
                 // The hardware encoder's write pipe broke after the probe
@@ -3809,6 +3871,17 @@ mod tests {
     }
 
     // ---- the stream sink's audio ---------------------------------------------
+
+    #[test]
+    fn stream_fill_fills_dropped_slots_but_not_ordinary_frames() {
+        let fps = FrameRate::hz(24);
+        let step = 1_000_000_000i64 / 24;
+        assert_eq!(stream_fill(0, 0, fps, 0), 1, "the first frame fills one slot");
+        assert_eq!(stream_fill(0, step, fps, 1), 1, "an ordinary frame fills one");
+        assert_eq!(stream_fill(0, step * 2, fps, 2), 1, "still one");
+        assert_eq!(stream_fill(0, step * 3, fps, 2), 2, "a dropped slot is repeated");
+        assert_eq!(stream_fill(0, step * 100, fps, 2), STREAM_FILL_MAX, "a long gap is capped");
+    }
 
     #[test]
     fn stream_arguments_carry_the_source_audio() {

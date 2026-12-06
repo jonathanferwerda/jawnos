@@ -98,4 +98,13 @@ is(scalar(grep { $_ !~ /^-nostdin\b/ } @ffmpeg), 0, 'every request-path ffmpeg i
 like($video, qr/\('ffmpeg', '-nostdin'/,
 	'the video frame pump is non-interactive too');
 
+# --- a media probe is bounded ------------------------------------------------
+# A probe is a subprocess on a file a person chose. A wedged decoder or a
+# network mount must not hold a request worker (and every request behind it)
+# for ever, so file_media_information runs its ffprobe under an alarm.
+my $filepm = read_file("$FindBin::Bin/../lib/JawnOS/Domain/File.pm");
+like($filepm, qr/my \$probe_backtick = sub \{/, 'the media probes run through one bounded helper');
+like($filepm, qr/alarm \$timeout;/, 'which arms an alarm');
+like($filepm, qr/\$probe_backtick->\(\$command\)/, 'and every ffprobe uses it');
+
 done_testing();

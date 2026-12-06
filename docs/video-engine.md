@@ -245,8 +245,17 @@ disables them to keep the same first-frame contract. The decoder asks ffmpeg for
 `-hwaccel auto` (a software fallback on a machine with no device), and the
 stream skips a `scale` when the frame is already at or below the ceiling and
 even, so a small preview is not upscaled for nothing; an odd or small frame
-keeps its own height rather than being forced to the ceiling. WebM stays VP9, the MJPEG
-broadcast is unchanged, and every failure degrades to software.
+keeps its own height rather than being forced to the ceiling. WebM stays VP9, the
+MJPEG broadcast is unchanged, and every failure degrades to software.
+
+The stream's video timeline is the rawvideo frame count at the program rate. When
+the audio engine is the master the worker drops frames to keep up with the
+sound; the stream sink repeats the held frame for each dropped slot, so the
+picture's timeline stays on the source clock instead of shortening into a
+growing A/V offset. The repeat is capped at ten frames so a long stall cannot
+dump a burst, and the count resets on a seek. The ffmpeg source derives each
+frame's PTS from the rate the pipe actually carries (the plan's cap when one is
+set), never the source's higher rate.
 
 ### 3.3 Packaging, size and licensing
 

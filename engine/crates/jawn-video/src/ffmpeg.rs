@@ -63,6 +63,13 @@ pub struct FfmpegSource {
     finished: bool,
 }
 
+/// The rate the RGBA pipe actually carries: the cap when one is set, else the
+/// source's own rate. Frame `n`'s PTS is derived from this rate, so it must be
+/// the emitted one, never the source's when a cap is in force.
+fn emitted_fps(fps: FrameRate, fps_cap: Option<FrameRate>) -> FrameRate {
+	fps_cap.unwrap_or(fps)
+}
+
 impl FfmpegSource {
     /// Spawn `ffmpeg` for `path` producing `width * height * 4` RGBA bytes per
     /// frame.
@@ -157,7 +164,7 @@ impl FfmpegSource {
         Ok(Self {
             width,
             height,
-            fps,
+            fps: emitted_fps(fps, fps_cap),
             frame_bytes,
             scale,
             fps_cap,
@@ -646,6 +653,16 @@ mod tests {
         // A 0/0 rate is what ffprobe prints when it has no timing at all.
         let error = parse("width=4\nheight=4\nr_frame_rate=0/0\n").expect_err("a zero rate");
         assert!(matches!(error, SourceError::InvalidConfig(_)));
+    }
+
+    #[test]
+    fn a_rate_cap_is_the_rate_the_frames_carry() {
+        let source = FrameRate::hz(25);
+        let cap = FrameRate::hz(24);
+        assert_eq!(emitted_fps(source, Some(cap)), cap, "a capped pipe emits at the cap");
+        assert_eq!(emitted_fps(source, None), source, "an uncapped pipe emits at the source");
+        // Frame n is due at n / emitted rate, so the PTS is the cap's.
+        assert_eq!(cap.frame_duration_ns(24), 1_000_000_000);
     }
 
     #[test]

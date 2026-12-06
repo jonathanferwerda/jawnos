@@ -31,4 +31,11 @@ like($js, qr/h\.timeupdate = function\(\) \{ musicVideoMseSync\(false\); musicVi
 	'timeupdate runs the watchdog');
 like($js, qr/m\.pruning = false;/, 'a prune in flight is tracked');
 
+like($js, qr/var MUSIC_MSE_QUEUE_MAX = 120;/, 'the pending fragment queue is bounded');
+like($js, qr/if \(m\.queue\.length > MUSIC_MSE_QUEUE_MAX\) \{/, 'a queue that deep drops the run');
+like($js, qr/m\.queue = \[\];\s*\n\s*musicVideoMseStop\(\);\s*\n\s*musicVideoMseStart\(\);/,
+	'and reconnects at the sound instead of growing until the renderer is killed');
+like($js, qr/var DELAY = 3000;/, 'the montage poll backs off');
+like($js, qr/if \(document\.hidden\) \{ again\(folder\); return; \}/, 'and pauses while the page is hidden');
+
 done_testing();

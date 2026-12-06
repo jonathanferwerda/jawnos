@@ -32,6 +32,12 @@ our $music_montage_cols = 6;
 our $music_montage_tile = 200;
 our $music_montage_lock_stale = 900;
 
+# A poster smaller than this is not a picture: ffmpeg's frame for a black
+# leader (or a failed decode) is a few hundred bytes of flat pixels, while a
+# drawn 200px tile is kilobytes. A blank must never count as done, or a season
+# keeps its blank tiles for ever.
+our $music_montage_poster_min = 1024;
+
 # Manager.pm owns the worker's one Mojo::Log; a part reaches it by name.
 our $log;
 
@@ -88,6 +94,18 @@ sub music_montage_poster_path($folder, $name) {
 	return "$folder/.thumbs/$stem.png";
 }
 
+# A poster is only done when it is a real picture. A blank frame we already
+# tried and could not improve carries a sidecar marker, which is a decision
+# (the file has no picture to draw) rather than a missing poster; without the
+# marker a blank poster is regenerated, which repairs a season whose posters
+# were taken from a black leader.
+sub music_montage_poster_ready($folder, $name) {
+	my $poster = &music_montage_poster_path($folder, $name);
+	my @st = stat($poster);
+	return 1 if @st && $st[7] >= $music_montage_poster_min;
+	return -e $poster . '.none' ? 1 : 0;
+}
+
 # Tile positions for a sorted list of names: six across, 200px square.
 sub music_montage_layout($names) {
 	my $list = ref $names eq 'ARRAY' ? $names : [];
@@ -115,7 +133,13 @@ sub music_montage_signature($folder, $names) {
 	for my $name ( @{ ref $names eq 'ARRAY' ? $names : [] } ) {
 		my $poster = &music_montage_poster_path($folder, $name);
 		my @st = stat($poster);
-		my $part = join("\x1f", $name, (@st ? (1, $st[7], $st[9]) : (0, 0, 0)));
+		# A blank poster is not part of a finished sheet: encode it as missing
+		# so the sheet is rebuilt instead of served with a black tile. A marker
+		# makes a known-blank poster stable, so the sheet is not rebuilt for ever.
+		my $ready = &music_montage_poster_ready($folder, $name) ? 1 : 0;
+		my @mk = stat($poster . '.none');
+		my $part = join("\x1f", $name,
+			$ready ? (1, $st[7] // 0, $st[9] // 0, $mk[9] // 0) : (0, 0, 0, 0));
 		utf8::encode($part);
 		push @parts, $part;
 	}
@@ -167,19 +191,26 @@ sub music_montage_row($f) {
 	my $names = &music_montage_video_names($folder);
 	return undef unless ref $names eq 'ARRAY' && @$names >= $music_montage_min_files;
 	my $cached = &music_montage_manifest_read($folder);
-	my $tile = ($cached && ref $cached->{'files'} eq 'HASH') ? $cached->{'files'}->{$name} : undef;
-	if ($cached && ref $tile eq 'HASH') {
-		return {
-			ready => 1,
-			folder => $folder,
-			name => $name,
-			url => &music_montage_url($folder, $cached->{'sig'}),
-			cols => $cached->{'cols'} || $music_montage_cols,
-			tile => $cached->{'tile'} || $music_montage_tile,
-			rows => $cached->{'rows'} || 0,
-			x => $tile->{'x'} || 0,
-			y => $tile->{'y'} || 0,
-		};
+	# A cached sheet is only ready if it still describes the posters on disk. A
+	# blank poster regenerated, or any poster replaced, leaves the old signature
+	# behind; the row must go pending so the client polls and the build repaints
+	# the tile instead of keeping a black one.
+	if ($cached && ref $cached->{'files'} eq 'HASH'
+		&& ($cached->{'sig'} // '') eq &music_montage_signature($folder, $names)) {
+		my $tile = $cached->{'files'}->{$name};
+		if (ref $tile eq 'HASH') {
+			return {
+				ready => 1,
+				folder => $folder,
+				name => $name,
+				url => &music_montage_url($folder, $cached->{'sig'}),
+				cols => $cached->{'cols'} || $music_montage_cols,
+				tile => $cached->{'tile'} || $music_montage_tile,
+				rows => $cached->{'rows'} || 0,
+				x => $tile->{'x'} || 0,
+				y => $tile->{'y'} || 0,
+			};
+		}
 	}
 	return {
 		ready => 0,
@@ -203,6 +234,11 @@ sub music_montage_status($folder) {
 		files => {},
 	};
 	return $pending unless ref $names eq 'ARRAY' && @$names >= $music_montage_min_files;
+	# While a build owns the lock the sheet cannot be newer than it; answer
+	# pending without statting every poster on each poll. The build removes the
+	# lock when it finishes, and an abandoned one is reclaimed after the bound.
+	my @lock = stat("$folder/.thumbs/.montage.lock");
+	return $pending if @lock && time() - $lock[9] <= $music_montage_lock_stale;
 	my $cached = &music_montage_manifest_read($folder);
 	my $sig = &music_montage_signature($folder, $names);
 	my @pst = stat("$folder/.thumbs/.montage.png");
@@ -254,13 +290,42 @@ sub music_montage_spawn($folder) {
 	return 1;
 }
 
-# The exact poster command /file_open uses, with the duration's seek when the
-# Music cache has one.
-sub music_montage_poster_command($file, $duration) {
-	my $seek = &subs::thumbnail_seek_position($duration);
+# The exact poster command /file_open uses, at an explicit seek.
+sub music_montage_poster_command_at($file, $seek) {
 	return 'ffmpeg -nostdin -ss ' . &subs::shell_quote($seek)
 		. ' -i ' . &subs::shell_quote($file)
 		. ' -vframes 1 -c:v png -f image2pipe - | magick - -resize 200x200 -';
+}
+
+sub music_montage_poster_command($file, $duration) {
+	return &music_montage_poster_command_at($file, &subs::thumbnail_seek_position($duration));
+}
+
+# The file's length in seconds, from one cheap ffprobe. The build is already a
+# child and off the request path; a probe here costs tens of milliseconds and
+# is what tells the poster which frame to take. Without it the seek falls back
+# to one second, which is a black leader on a DVD transfer.
+sub music_montage_duration($file) {
+	return undef unless defined $file && length $file;
+	my $out = &run_thumb_command(
+		'ffprobe -v error -show_entries format=duration -of csv=p=0 '
+		. &subs::shell_quote($file), 10);
+	$out = '' unless defined $out;
+	$out =~ s/\s+//g;
+	return $out if $out =~ /^\d+(?:\.\d+)?$/;
+	return undef;
+}
+
+# The frames worth trying for a poster: the duration's bucket first, then a
+# later frame for a long file and a safer early one. A blank frame is only
+# accepted when every candidate is blank (the file really has no picture).
+sub music_montage_seek_list($duration) {
+	my @seeks = (&subs::thumbnail_seek_position($duration));
+	my $seconds = (defined $duration && $duration =~ /^\d+(?:\.\d+)?$/) ? $duration : 0;
+	push @seeks, '00:05:00.020' if $seconds > 360;
+	push @seeks, '00:00:20.000';
+	my %seen;
+	return [ grep { !$seen{$_}++ } @seeks ];
 }
 
 # The background child: make every missing poster (one ffmpeg at a time on the
@@ -288,13 +353,28 @@ sub music_montage_build($folder, $lock) {
 	my $info = eval {
 		&subs::cache_get({ app => 'music', context => 'file_information', subcontext => $folder })
 	} || {};
+	# Music's listing stores a folder's per-file facts under the *artist* folder
+	# (the parent of the album folder), so this build's own read can be empty
+	# even after a visit. Read that key too; a duration here is what makes the
+	# frame land past a black leader.
+	my $parent = $folder;
+	$parent =~ s{/[^/]+$}{};
+	if ($parent ne $folder) {
+		my $more = eval {
+			&subs::cache_get({ app => 'music', context => 'file_information', subcontext => $parent })
+		} || {};
+		for my $key ( keys %$more ) {
+			$info->{$key} = $more->{$key} unless exists $info->{$key};
+		}
+	}
 
 	for my $name ( @$names ) {
 		# the builtin, never the &-form: Manager has an AUTOLOAD, and a &-call to
 		# a builtin name resolves through it and dies.
 		utime(undef, undef, $lock) if $lock && -e $lock;
 		my $poster = &music_montage_poster_path($folder, $name);
-		next if -e $poster && (-s $poster) > 100;
+		my $marker = $poster . '.none';
+		next if &music_montage_poster_ready($folder, $name);
 		# A sealed file is decrypted by its own path; this job cannot open it,
 		# so it leaves the blank tile rather than a failed ffmpeg.
 		next if $name =~ /\.enc$/i;
@@ -307,32 +387,48 @@ sub music_montage_build($folder, $lock) {
 		}
 		else {
 			my $duration = (ref $info->{$file} eq 'HASH') ? $info->{$file}->{'duration'} : undef;
-			my $command = &music_montage_poster_command($file, $duration);
-			my $slot = &thumb_generation_slot();
-			my $waited = 0;
-			until ($slot || $waited >= 60) {
-				select(undef, undef, undef, 1);
-				$waited++;
-				# the builtin, never the &-form: Manager has an AUTOLOAD, and a &-call to
-		# a builtin name resolves through it and dies.
-		utime(undef, undef, $lock) if $lock && -e $lock;
-				$slot = &thumb_generation_slot();
+			$duration = &music_montage_duration($file) unless defined $duration;
+			# The duration decides where the frame comes from. Try the bucket
+			# first; if it is blank, try a later frame before accepting a black
+			# tile as this episode's poster.
+			for my $seek ( @{ &music_montage_seek_list($duration) } ) {
+				my $command = &music_montage_poster_command_at($file, $seek);
+				my $slot = &thumb_generation_slot();
+				my $waited = 0;
+				until ($slot || $waited >= 60) {
+					select(undef, undef, undef, 1);
+					$waited++;
+					# the builtin, never the &-form: Manager has an AUTOLOAD, and
+					# a &-call to a builtin name resolves through it and dies.
+					utime(undef, undef, $lock) if $lock && -e $lock;
+					$slot = &thumb_generation_slot();
+				}
+				my $got = $slot ? eval { &run_thumb_command($command) } : undef;
+				close($slot) if $slot;
+				next unless defined $got && length $got;
+				# Keep the largest frame tried: a blank frame compresses to a
+				# few hundred bytes, a drawn one to kilobytes.
+				$bytes = $got if !defined $bytes || length($got) > length($bytes);
+				last if length($got) >= $music_montage_poster_min;
 			}
-			$bytes = $slot ? eval { &run_thumb_command($command) } : undef;
-			close($slot) if $slot;
 		}
 		if (defined $bytes && length $bytes) {
 			# write beside the cache and move it into place, so a reader never
 			# sees a half-written poster
 			my $tmp = $poster . '.tmp' . &subs::random_string_creator(6);
-			if (write_file($tmp, $bytes)) { rename $tmp, $poster or unlink $tmp; }
+			if (write_file($tmp, $bytes)) {
+				rename $tmp, $poster or unlink $tmp;
+				# A known-blank poster is settled, not retried on every build.
+				if (length($bytes) >= $music_montage_poster_min) { unlink $marker; }
+				else { write_file($marker, 'blank') or unlink $marker; }
+			}
 		}
 	}
 
 	my @tiles;
 	for my $name ( @$names ) {
 		my $poster = &music_montage_poster_path($folder, $name);
-		if (-e $poster && (-s $poster) > 100) { push @tiles, $poster; }
+		if (&music_montage_poster_ready($folder, $name)) { push @tiles, $poster; }
 		elsif (-e $blank && (-s $blank) > 100) { push @tiles, $blank; }
 		else { return; }
 	}

@@ -9179,6 +9179,12 @@ var MUSIC_MSE_START_LIMIT_MS = 5000;
 var MUSIC_MSE_KEEP = 60;
 var MUSIC_MSE_STALL_MS = 4000;
 
+// A slow append pipeline must not grow the queue without bound: the engine
+// streams in real time, so a queue this deep means the picture has fallen far
+// behind. Drop the run and let it reconnect at the sound instead of letting the
+// tab's memory climb until the renderer is killed (a black window).
+var MUSIC_MSE_QUEUE_MAX = 120;
+
 // addSourceBuffer wants a full MIME type, not the bare codec the route names.
 // A bare avc1.42C01F is refused as unsupported even though the MIME probe says
 // the browser can decode it. When the engine stream carries sound, its audio
@@ -10072,6 +10078,15 @@ function musicVideoMseBinary(data) {
 	// source buffer, so they are dropped until the new `stream` reply arrives.
 	if (!m.active || !data || m.awaiting) { return; }
 	m.queue.push(data);
+	// The engine streams in real time; if appends fall this far behind, the
+	// memory would keep climbing until the renderer is killed (a black window).
+	// Drop the run and let the player restart it at the sound.
+	if (m.queue.length > MUSIC_MSE_QUEUE_MAX) {
+		m.queue = [];
+		musicVideoMseStop();
+		musicVideoMseStart();
+		return;
+	}
 	musicVideoMseFlush();
 }
 
@@ -12604,7 +12619,7 @@ function musicVisualDotFace(g, d, r, st) {
 // no per-row /file_open: one image per folder, one small poll while it is made.
 (function () {
 	if (window.jawnosMusicMontage) { return; }
-	var DELAY = 1500;
+	var DELAY = 3000;
 	var MAX_TRIES = 400;
 	var polls = {};
 
@@ -12636,6 +12651,9 @@ function musicVisualDotFace(g, d, r, st) {
 
 	function ask(folder) {
 		if (!polls[folder]) { return; }
+		// A hidden window does not need the poll while the build finishes; look
+		// again on the next tick instead of spending a request now.
+		if (document.hidden) { again(folder); return; }
 		$.ajax({
 			url: '/manager/music/montage',
 			type: 'GET',

@@ -486,6 +486,13 @@ is already playing is never taken over, and an engine staged without `mux_audio`
   buffer (`public/js/music.js`, `perl/Music/04_music_websockets.pl`, `lib/JawnOS/Video/Engine.pm`,
   `engine/crates/jawn-video/src/serve.rs`).
 
+- **A deep picture queue is dropped, not grown.** The MSE overlay's pending fragment queue is bounded
+  (`MUSIC_MSE_QUEUE_MAX`); if appends fall that far behind the real-time stream, the run is dropped and
+  restarted at the sound instead of letting the renderer's memory climb until it is killed (a black
+  window). The montage poll also backs off to 3 s and pauses while the page is hidden, so a season
+  sheet building in the background no longer competes with the rest of the UI for the browser's
+  per-host connections.
+
 ## 12. The Music pedalboard, reworked
 
 - **Geometry that resizes the picture now streams.** The fMP4 stream sink used to be bound at the *source* size,

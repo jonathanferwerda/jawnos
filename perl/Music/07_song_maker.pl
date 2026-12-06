@@ -434,8 +434,12 @@ sub music_window_songs($rows, $data) {
 	# a window is a few screens; do not let one request turn into a whole
 	# library of probes
 	my @wanted = @{ (ref $rows eq 'ARRAY') ? $rows : [] };
-	@wanted = @wanted[0 .. 999] if scalar @wanted > 1000;
+	@wanted = @wanted[0 .. 499] if scalar @wanted > 500;
 	my (@songs, @out);
+	# A scroll hands back the entries it already holds. Probe them in small
+	# batches and write each batch to the cache: a request that is slow (or
+	# killed) must not lose every probe and redo them on the next scroll.
+	my $since_flush = 0;
 	foreach my $entry ( @wanted ) {
 		next unless ref $entry eq 'HASH';
 		my $file = $entry->{'file'} || $entry->{'filename'} || '';
@@ -447,6 +451,7 @@ sub music_window_songs($rows, $data) {
 		$f->{'playing'} = 'yes' if $now_playing->{'file'} && $now_playing->{'file'} eq $f->{'filename'};
 		push @songs, $f;
 		push @out, &music_manifest_entry($f, $remote_uuid);
+		if (++$since_flush >= 8) { &music_flush_information($ctx); $since_flush = 0; }
 	}
 	&music_flush_information($ctx);
 	return { songs => \@songs, rows => \@out };
@@ -530,6 +535,9 @@ sub song_maker($data) {
 		$noise_by_folder{$dir} = &music_common_noise($files_by_folder{$dir});
 	}
 
+	# A window of a slow season must persist what it has learned as it goes.
+	my $probed_since_flush = 0;
+
 	for (my $n = 0; $n <= $#local_files; $n++) {
 		my $path = $local_files[$n];
 		last unless defined $path;
@@ -547,6 +555,15 @@ sub song_maker($data) {
 		my $in_window = ($q >= $window_offset && $q < $window_offset + $window_limit) ? 1 : 0;
 		my $is_now = ($now_playing->{'file'} && $now_playing->{'file'} eq $f->{'filename'}) ? 1 : 0;
 		$f = &music_song_probe($ctx, $f) if ($in_window || $is_now);
+		if ($in_window || $is_now) {
+			# Write each batch of probes as it finishes: a slow AVI window must
+			# not lose its work (and re-probe the same season) when the request
+			# is killed or a later row is slow.
+			if (++$probed_since_flush >= 8) {
+				&music_flush_information($ctx);
+				$probed_since_flush = 0;
+			}
+		}
 		if ($is_now) {
 			$current_track = $q;
 			$f->{'playing'} = 'yes';

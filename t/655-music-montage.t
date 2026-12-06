@@ -14,7 +14,7 @@ use Test::More;
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
-use Mojo::JSON qw(encode_json);
+use Mojo::JSON qw(decode_json encode_json);
 use JawnOSTest;
 
 # The part is package Manager and reaches subs:: only at call time, so it loads
@@ -63,11 +63,11 @@ like($sig_empty, qr/^[0-9a-f]{64}$/, 'the signature is a hash');
 is(Manager::music_montage_signature($dir, $names), $sig_empty,
 	'the same files and posters give the same signature');
 
-write_file("$dir/.thumbs/Episode 1.png", 'first poster');
+write_file("$dir/.thumbs/Episode 1.png", 'P' x 2000);
 my $sig_one = Manager::music_montage_signature($dir, $names);
 isnt($sig_one, $sig_empty, 'a new poster changes the signature');
 
-write_file("$dir/.thumbs/Episode 1.png", 'a different, longer poster');
+write_file("$dir/.thumbs/Episode 1.png", 'Q' x 3000);
 my $sig_two = Manager::music_montage_signature($dir, $names);
 isnt($sig_two, $sig_one, 'a replaced poster changes it again');
 
@@ -106,7 +106,7 @@ my @jobs;
 
 	# A changed poster makes the sheet stale: start one job, and while its
 	# marker stands a second poll does not start another.
-	write_file("$dir/.thumbs/Episode 2.png", 'later poster');
+	write_file("$dir/.thumbs/Episode 2.png", 'R' x 2000);
 	my $stale = Manager::music_montage_status($dir);
 	is($stale->{'ready'}, 0, 'a changed poster is not ready');
 	is(scalar @jobs, 1, 'the first poll starts the folder job');
@@ -126,6 +126,53 @@ my @jobs;
 	Manager::music_montage_status($dir);
 	is(scalar @jobs, 2, 'an abandoned marker is reclaimed and the job starts again');
 }
+
+# --- a blank frame is not a poster ------------------------------------------
+my $blankdir = tempdir(CLEANUP => 1);
+make_path("$blankdir/.thumbs");
+write_file("$blankdir/Episode 1.mp4", 'x');
+write_file("$blankdir/Episode 2.mp4", 'x');
+# A black leader frame is a valid PNG of a few hundred bytes; a drawn 200px
+# tile is kilobytes. The black one must not count as a finished poster.
+write_file("$blankdir/.thumbs/Episode 1.png", 'B' x 300);
+write_file("$blankdir/.thumbs/Episode 2.png", 'P' x 2000);
+ok(!Manager::music_montage_poster_ready($blankdir, 'Episode 1.mp4'),
+	'a tiny black frame is not a poster');
+ok(Manager::music_montage_poster_ready($blankdir, 'Episode 2.mp4'),
+	'a drawn frame is');
+my $sig_blank = Manager::music_montage_signature($blankdir, ['Episode 1.mp4', 'Episode 2.mp4']);
+write_file("$blankdir/.thumbs/Episode 1.png.none", 'blank');
+ok(Manager::music_montage_poster_ready($blankdir, 'Episode 1.mp4'),
+	'a known-blank marker settles the poster');
+isnt(Manager::music_montage_signature($blankdir, ['Episode 1.mp4', 'Episode 2.mp4']), $sig_blank,
+	'and the marker changes the signature, so the sheet is rebuilt once');
+
+# The season's manifest is refreshed for the row test below: the changed poster
+# above left it stale on purpose.
+my $fresh_sig = Manager::music_montage_signature($dir, $names);
+my $fresh_layout = Manager::music_montage_layout($names);
+write_file("$dir/.thumbs/.montage.json", encode_json({
+	sig => $fresh_sig,
+	cols => $fresh_layout->{'cols'},
+	tile => $fresh_layout->{'tile'},
+	rows => $fresh_layout->{'rows'},
+	files => $fresh_layout->{'files'},
+}));
+
+# A row whose cached sheet predates a poster change is pending, so the client
+# polls and the build repaints the tile instead of serving a black one.
+my $manifest = decode_json(read_file("$dir/.thumbs/.montage.json"));
+$manifest->{'sig'} = 'stale';
+write_file("$dir/.thumbs/.montage.json", encode_json($manifest));
+my $waiting = Manager::music_montage_row({ type => 'video', filename => "$dir/Episode 2.mp4" });
+is($waiting->{'ready'}, 0, 'a stale sheet makes the row pending');
+write_file("$dir/.thumbs/.montage.json", encode_json({
+	sig => $fresh_sig,
+	cols => $fresh_layout->{'cols'},
+	tile => $fresh_layout->{'tile'},
+	rows => $fresh_layout->{'rows'},
+	files => $fresh_layout->{'files'},
+}));
 
 # --- one row's tile ----------------------------------------------------------
 my $tile = Manager::music_montage_row({ type => 'video', filename => "$dir/Episode 2.mp4" });
@@ -190,10 +237,22 @@ unlike($music, qr/defined &music_montage_row/,
 	'a forward declaration does not define the sub, so defined() never opens the gate');
 like($part38, qr/\$log->error\('music montage: '/, 'a build that does not finish leaves a reason in the manager log');
 unlike($part38, qr/&utime\b/, 'a builtin is called as a builtin, not through Manager::AUTOLOAD');
+like($part38, qr/sub music_montage_poster_ready/, 'a blank poster is recognised, not counted as done');
+like($part38, qr/sub music_montage_duration/, 'the build probes a duration the cache lacks');
+like($part38, qr/format=duration/, 'with a cheap ffprobe');
+like($part38, qr/music_montage_signature\(\$folder, \$names\)/, 'the row checks the sheet is current');
+like($part38, qr/music_montage_poster_command_at/, 'and tries an explicit seek');
 like($music, qr/music_montage_row\(\$f\)/, 'a probed video row asks for its tile');
 like($music, qr/\$entry->\{'montage'\} = \$f->\{'montage'\}/,
 	'the manifest entry carries the layout');
 like($music, qr/montage => \(ref \$entry->\{'montage'\} eq 'HASH'/,
 	'and a scrolled row restores it');
+
+like($music, qr/if \(\+\+\$since_flush >= 8\) \{ &music_flush_information\(\$ctx\); \$since_flush = 0; \}/,
+	'a scrolled window persists its probes as it goes');
+like($music, qr/if \(\+\+\$probed_since_flush >= 8\)/,
+	'the first window persists its probes too');
+like($music, qr/\@wanted = \@wanted\[0 \.\. 499\] if scalar \@wanted > 500;/,
+	'a scroll probe burst is bounded to the window cap');
 
 done_testing();

@@ -1144,6 +1144,24 @@ sub shell_quote {
 	return "'" . $s . "'";
 }
 
+# A probe is a subprocess on a file a person chose; a wedged decoder or a
+# network mount must not hold a request worker for ever. Eight seconds is far
+# longer than a healthy ffprobe (tens of milliseconds) and short enough that a
+# stuck one cannot outlast the worker's heartbeat.
+my $probe_backtick = sub {
+	my ($command, $timeout) = @_;
+	$timeout = 8 unless defined $timeout && $timeout =~ /^\d+$/ && $timeout > 0;
+	my $out = '';
+	eval {
+		local $SIG{ALRM} = sub { die "media probe timed out\n" };
+		alarm $timeout;
+		$out = `$command`;
+		alarm 0;
+	};
+	alarm 0;
+	return $out;
+};
+
 sub file_media_information {
 	my $file_data = shift;
 	my $file = shift || $file_data->{'f'};
@@ -1152,7 +1170,7 @@ sub file_media_information {
 
 	if ($file_data->{'type'} eq 'image') {
 		my $command = 'ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 ' . &shell_quote($file);
-		my $res = `$command`;
+		my $res = $probe_backtick->($command);
 		chomp $res;
 		my @res = split ',', $res;
 		$file_data->{'info'} = { width => $res[0], height => $res[1] };
@@ -1161,7 +1179,7 @@ sub file_media_information {
 
 		my $command = 'ffprobe -print_format json -show_entries stream=codec_name:format -select_streams a:0 -v quiet ' . &shell_quote($file);
 
-		my $jres = `$command`;
+		my $jres = $probe_backtick->($command);
 		my $res = eval { return decode_json $jres } || {};
 		my $format = $res->{'format'};
 		if ($format->{'duration'}) {
@@ -1169,7 +1187,7 @@ sub file_media_information {
 		}
 		else {
 			my $command = 'ffprobe -v error -select_streams a:0 -show_entries stream=duration -of csv=p=0 ' . &shell_quote($file);
-			my $res = `$command`;
+			my $res = $probe_backtick->($command);
 			chomp $res;
 			my @res = split ',', $res;
 			my $duration = $res[0];
@@ -1178,7 +1196,7 @@ sub file_media_information {
 	}
 	elsif ($file_data->{'type'} eq 'video') {
 		my $command = 'ffprobe -print_format json -show_chapters -show_entries stream=height,width,duration,codec_name:format -select_streams v:0 -v quiet ' . &shell_quote($file);
-		my $jres = `$command`;
+		my $jres = $probe_backtick->($command);
 		my $res = eval { return decode_json $jres } || {};
 		my $format = $res->{'format'};
 		my $streams = $res->{'streams'} || [];
