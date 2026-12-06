@@ -242,6 +242,26 @@ sub fake_rows {
 	my $active = subs::agent_tool_active_definitions();
 	ok(scalar(grep { ($_->{'name'} // '') eq 'sound_nudge' } @{$active}),
 		'the active definitions carry it');
+	my ($active_def) = grep { ($_->{'name'} // '') eq 'sound_nudge' } @{$active};
+	is($active_def->{'words'}, 'nudge the volume',
+		'the active definition carries the approved words');
+	is($active_def->{'desc'}, 'lower the volume a little',
+		'and the approved one-line desc');
+	# An entry written before those fields existed still gets them from the
+	# merged row, so an older install does not lose its prompt line.
+	my $def_key = "__president\0agent_definitions\0all";
+	my $old_list = decode_json($SETTINGS{$def_key});
+	foreach my $entry (@$old_list) {
+		delete $entry->{'words'};
+		delete $entry->{'desc'};
+	}
+	$SETTINGS{$def_key} = encode_json($old_list);
+	my ($rehydrated) = grep { ($_->{'name'} // '') eq 'sound_nudge' }
+		@{ subs::agent_tool_active_definitions() };
+	is($rehydrated->{'words'}, 'nudge the volume',
+		'the reader fills words from the merged row');
+	is($rehydrated->{'desc'}, 'lower the volume a little',
+		'and the desc');
 	my $bindings = subs::agent_tool_active_bindings();
 	ok(!scalar(grep { ($_->{'name'} // '') eq 'sound_nudge' } @{$bindings}),
 		'the active bindings do not carry it');

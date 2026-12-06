@@ -150,4 +150,31 @@ my $specs = help::definition_slot_specs({ name => 'x', compiled => {
 } });
 is_deeply([ map { $_->{name} } @$specs ], [qw(a b)], 'the schema is in a stable prompt order');
 
+# The approved row is the author's words/desc, so a program definition shows it
+# instead of the compiled step names.
+my ($row_args, $row_desc) = help::definition_prompt_facts({
+	name   => 'money_brief',
+	words  => 'read available money and translate the answer',
+	desc   => 'read the available cash, then translate it',
+	compiled => {
+		kind         => 'program',
+		program      => { steps => [ { capability => 'read_available', args => {} } ] },
+		capabilities => [ { name => 'read_available', desc => '', slots => {}, surfaces => [ 'guide' ] } ],
+	},
+});
+is($row_desc, 'read the available cash, then translate it',
+	'a program definition prefers the approved desc');
+
+my (undef, $word_desc) = help::definition_prompt_facts({
+	name   => 'money_brief',
+	words  => 'read available money',
+	compiled => {
+		kind         => 'program',
+		program      => { steps => [] },
+		capabilities => [ { name => 'read_available', desc => '', slots => {}, surfaces => [ 'guide' ] } ],
+	},
+});
+is($word_desc, 'read available money',
+	'and falls back to the approved words before the step summary');
+
 done_testing();

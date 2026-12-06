@@ -747,7 +747,16 @@ sub definition_prompt_facts {
 		&& !&definition_visible_on($d, $surface);
 	my $compiled = $d->{'compiled'};
 	return ([], '') unless ref $compiled eq 'HASH';
-	my (@args, $desc, $words);
+	# The approved row is the author's own one-line words/desc; prefer it over
+	# the compiled record's step summary. A setting entry written before those
+	# fields existed is enriched by agent_tool_active_definitions.
+	my $row_desc = ref $d->{'desc'} eq 'ARRAY'
+		? join(' ', grep { defined $_ && !ref $_ } @{ $d->{'desc'} })
+		: (defined $d->{'desc'} && !ref $d->{'desc'} ? $d->{'desc'} : '');
+	my $row_words = ref $d->{'words'} eq 'ARRAY'
+		? join(' ', grep { defined $_ && !ref $_ } @{ $d->{'words'} })
+		: (defined $d->{'words'} && !ref $d->{'words'} ? $d->{'words'} : '');
+	my (@args, $desc);
 	if (($compiled->{'kind'} // '') eq 'program') {
 		my %caps = map { ($_->{'name'} // '') => $_ }
 			grep { ref $_ eq 'HASH' } @{ $compiled->{'capabilities'} || [] };
@@ -765,15 +774,21 @@ sub definition_prompt_facts {
 			push @bits, $cap->{'desc'} || $cap->{'name'} || '';
 		}
 		@args = sort keys %unbound;
-		$desc = 'run ' . join(', then ', grep { length } @bits);
+		my $step_desc = 'run ' . join(', then ', grep { length } @bits);
+		$desc = length $row_desc ? $row_desc
+			: length $row_words ? $row_words
+			: $step_desc;
 	}
 	else {
 		my $cap = $compiled->{'capability'};
 		if (ref $cap eq 'HASH') {
 			@args = sort keys %{ ref $cap->{'slots'} eq 'HASH' ? $cap->{'slots'} : {} };
-			$desc = $cap->{'desc'} // '';
-			$words = join(' ', @{ ref $cap->{'words'} eq 'ARRAY' ? $cap->{'words'} : [] });
-			$desc = $words unless length $desc;
+			my $cap_desc = $cap->{'desc'} // '';
+			my $cap_words = join(' ', @{ ref $cap->{'words'} eq 'ARRAY' ? $cap->{'words'} : [] });
+			$desc = length $row_desc ? $row_desc
+				: length $cap_desc ? $cap_desc
+				: length $row_words ? $row_words
+				: $cap_words;
 		}
 	}
 	$desc = '' unless defined $desc && !ref $desc;

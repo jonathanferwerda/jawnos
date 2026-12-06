@@ -1320,20 +1320,40 @@ sub agent_tool_active_definitions {
 	$list = [] unless ref $list eq 'ARRAY';
 	my @rows = grep { ref $_ eq 'HASH' } @{$list};
 	my %have = map { ($_->{'name'} // '') => 1 } @rows;
+	# The approved row carries the words and the one-line desc the Guide should
+	# show. A setting entry written before those fields existed has neither, so
+	# read them from the merged row and fill the entry that has none.
+	my %meta;
 	foreach my $row ( @{ &_agent_tool_rows('agent_tools', { kind => 'definition', status => 'merged' }) } ) {
+		next unless ref $row eq 'HASH';
 		next if ($row->{'note'} // '') =~ /(?:^|\n)disabled\s+\d/;
 		my $spec = $row->{'spec'};
 		$spec = eval { decode_json($spec) } if defined $spec && !ref $spec && length $spec;
 		next unless ref $spec eq 'HASH' && ref $spec->{'compiled'} eq 'HASH';
 		my $name = &_agent_tool_definition_name($spec->{'compiled'});
-		next unless length $name && !$have{$name};
+		next unless length $name;
+		$meta{$name} = {
+			words => $row->{'words'} // '',
+			desc  => $row->{'desc'} // '',
+		};
+		next if $have{$name};
 		push @rows, {
 			name      => $name,
 			source    => $spec->{'source'} // '',
 			compiled  => $spec->{'compiled'},
 			spec_hash => $row->{'spec_hash'} // '',
+			words     => $row->{'words'} // '',
+			desc      => $row->{'desc'} // '',
 		};
 		$have{$name} = 1;
+	}
+	foreach my $entry (@rows) {
+		my $name = $entry->{'name'} // '';
+		next unless length $name && $meta{$name};
+		$entry->{'words'} = $meta{$name}{'words'}
+			if !defined $entry->{'words'} || !length $entry->{'words'};
+		$entry->{'desc'} = $meta{$name}{'desc'}
+			if !defined $entry->{'desc'} || !length $entry->{'desc'};
 	}
 	return \@rows;
 }
@@ -1633,6 +1653,8 @@ sub agent_tool_merge {
 			source    => $spec->{'source'} // '',
 			compiled  => $spec->{'compiled'},
 			spec_hash => $hash,
+			words     => $row->{'words'} // '',
+			desc      => $row->{'desc'} // '',
 		};
 		&subs::setting_setter({
 			app => '__president',
