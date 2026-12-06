@@ -302,11 +302,14 @@ sub action_7519 {
 			my $visitor = $local_address eq $remote_address ? 'Me' : $computer || 'door';
 			# a caller that asked for silence (a peer reconnecting) is refused
 			# quietly: speaking on every attempt turned a stale neighbour link
-			# into an alarm on the machine's own speakers.
+			# into an alarm on the machine's own speakers. The Customs record is
+			# a door event too, so it stays with the spoken denial: a silent
+			# re-login that cannot succeed wrote one reject on every retry and
+			# filled the app.
 			unless ($c->param('silence')) {
 				&subs::say_it('Access denied: ' . $visitor);
+				&subs::db_insert('appointments',{ warranty => $me_warranty, uuid => &subs::random_string_creator(40), app => "customs", type => "reject", timestamp => $timestamp, server_time => $server_time }) if $db_exists == 1;
 			}
-			&subs::db_insert('appointments',{ warranty => $me_warranty, uuid => &subs::random_string_creator(40), app => "customs", type => "reject", timestamp => $timestamp, server_time => $server_time }) if $db_exists == 1;
 			$c->render(json => { 'authentication' => 'rejected'});
 			$c->session('authentication' => 'rejected');
 			$c->stash('browser_tab_id' => undef);

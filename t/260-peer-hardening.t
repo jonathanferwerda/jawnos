@@ -135,6 +135,14 @@ for my $rel (qw(
 my $sesh = source('lib/JawnOS/Controller/sesh_check.pm');
 like($sesh, qr/&subs::backup_open_sealed\(\$backup, \$secret, \$database, 0\)/, 'sesh_check uses the shared sealed reader');
 unlike($sesh, qr/`tail \$backup`/, 'and no raw backup path reaches the shell');
+# A silent login is a machine re-login, not a person at the door. A peer whose
+# stored session lapsed retried every couple of minutes, and each refused retry
+# filed a Customs reject (the Table, 2026-12-05). The record is a door event, so
+# it stays under the same silence guard as the spoken denial; a real failed
+# login still files one.
+like($sesh,
+	qr/unless \(\$c->param\('silence'\)\) \{\s*&subs::say_it\('Access denied: ' \. \$visitor\);\s*&subs::db_insert\('appointments',\{[^\n]*type => "reject"/s,
+	'a silent re-login does not file a Customs reject');
 
 like(source('scripts/security_audit.pl'), qr/perl\.shell\.concat/, 'the audit names backtick concatenation');
 
