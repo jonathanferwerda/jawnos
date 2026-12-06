@@ -227,7 +227,7 @@ sub http_get {
 	my ($url) = @_;
 	return undef if $opt{'no-network'};
 	my $curl = command_exists('curl') or return undef;
-	my ($out, $code) = capture($curl, '-sS', '-m', '20', '-H',
+	my ($out, $code) = capture($curl, '-sSL', '-m', '20', '-H',
 		'User-Agent: jawnos-install-update', $url);
 	return $code == 0 ? $out : undef;
 }
@@ -404,6 +404,11 @@ sub run_checks {
 					$source = 'local';
 				}
 				my $data = defined $body ? eval { JSON::PP->new->decode($body) } : undef;
+				if (ref $data ne 'HASH' && $check->{local}) {
+					$body = slurp(path_for('jawnos', $check->{local}));
+					$source = 'local';
+					$data = defined $body ? eval { JSON::PP->new->decode($body) } : undef;
+				}
 				$have = json_pointer($data, $check->{pointer});
 				$want = against_value($check->{against});
 				$status = !defined $have ? 'missing'

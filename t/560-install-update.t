@@ -23,6 +23,7 @@ my $registry_path = "$root/installer/targets.json";
 
 ok(-f $script, 'the update runner exists');
 ok(-f $registry_path, 'the target registry exists');
+like(slurp($script), qr/'-sSL'/, 'the feed check follows the GitHub release redirect');
 
 sub slurp {
 	my ($path) = @_;
