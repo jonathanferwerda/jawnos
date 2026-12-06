@@ -502,9 +502,26 @@ sub thumbs_bundle_one {
 			$file_data = $f;
 			last;
 		}
-		return undef unless $file_data;
-		return undef unless $file_data->{'thumb'} && -e $file_data->{'thumb'} && (-s $file_data->{'thumb'}) > 100;
-		$file = $file_data->{'thumb'};
+		if ($file_data && $file_data->{'thumb'} && -e $file_data->{'thumb'} && (-s $file_data->{'thumb'}) > 100) {
+			$file = $file_data->{'thumb'};
+		}
+		else {
+			# A video poster is cached beside the file as .thumbs/<name>.png by
+			# /file_open's off-request path. Serve it here so a season with its
+			# posters cached is one batch, not one /file_open per card. A card
+			# with no poster yet stays deferred and is generated one at a time;
+			# a chapter or hover frame is a different picture, never the cover,
+			# so it stays deferred too.
+			return undef if $q->param('chapter') || $q->param('position');
+			my @parts = split /\//, $file;
+			my $name = pop @parts;
+			my $folder = join '/', @parts;
+			return undef unless length $folder && length $name;
+			$name =~ s/\.[^.\/]+$//;
+			my $poster = $folder . '/.thumbs/' . $name . '.png';
+			return undef unless -e $poster && (-s $poster) > 100;
+			$file = $poster;
+		}
 	}
 	return undef unless -e $file;
 	return undef unless &subs::media_path_allowed($file);

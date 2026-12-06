@@ -47,11 +47,11 @@ like($part04, qr/\(\$file_data->\{'type'\} \/\/ ''\) eq 'video'/,
 # a later request reads.
 like($part04, qr/\$video_poster_off_request_path = sub \{/,
 	'the off-request worker is defined');
-like($part04, qr/my \$bytes = eval \{ &run_thumb_command\(\$command\) \};/,
-	'the child runs the existing ffmpeg | magick command');
+like($part04, qr/my \$bytes = \$slot \? eval \{ &run_thumb_command\(\$command\) \} : undef;/,
+	'the child runs the existing ffmpeg | magick command when it has the slot');
 like($part04, qr/rename \$tmp, \$cache_file/,
 	'the child writes the poster cache atomically');
-like($part04, qr/&subs::subprocessor\(sub \{[\s\S]{0,400}name => 'video poster'/,
+like($part04, qr/&subs::subprocessor\(sub \{[\s\S]{0,3000}name => 'video poster'/,
 	'the work is a background subprocessor');
 
 # A marker keeps two requests from extracting the same frame twice.
@@ -85,6 +85,12 @@ like($part04, qr/alarm\(\$left > 1 \? int\(\$left\) : 1\);/,
 	'the whole-file decrypt is bounded by the same budget');
 like($part04, qr/&thumb_placeholder\(\$c\);\s*return;/,
 	'no frame within the budget yields the placeholder');
+# A poster child now serializes on the same one-generation slot as the request
+# path, so a season of cards starts one ffmpeg, not one per card.
+like($part04, qr/until \(\$slot \|\| \$waited >= 120\)/,
+	'a poster child waits for the generation slot');
+like($part04, qr/eval \{ utime undef, undef, \$marker \};/,
+	'and keeps its claim fresh while waiting');
 # A card that finds another worker storing the same appointment's thumb must
 # not sleep in the request: the sleep held a prefork worker and the browser's
 # connection, and a library of cards then timed out behind the first one.

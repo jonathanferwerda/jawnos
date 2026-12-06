@@ -86,7 +86,21 @@ $video_poster_off_request_path = sub {
 	close $fh;
 	&subs::subprocessor(sub {
 		Mojo::IOLoop->reset;
-		my $bytes = eval { &run_thumb_command($command) };
+		# One poster decode per machine, the same slot /file_open's request
+		# path takes. This child may wait (the card was already answered), so a
+		# season of 26 cards starts one ffmpeg, not 26.
+		my $slot = &thumb_generation_slot();
+		my $waited = 0;
+		until ($slot || $waited >= 120) {
+			select(undef, undef, undef, 1);
+			$waited++;
+			# keep the claim fresh so another request does not reclaim it while
+			# this child waits its turn
+			eval { utime undef, undef, $marker };
+			$slot = &thumb_generation_slot();
+		}
+		my $bytes = $slot ? eval { &run_thumb_command($command) } : undef;
+		close($slot) if $slot;
 		if (defined $bytes && length $bytes) {
 			# write beside the cache and move it into place, so a reader never
 			# sees a half-written poster
