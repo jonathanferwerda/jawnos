@@ -120,6 +120,13 @@ ok(crew::can('ai.balance', { ai_keys => 1, load1 => 0, cores => 2, tools => {} }
 	'a machine with a provider key can read balances');
 ok(!crew::can('ai.balance', { ai_keys => 0, load1 => 0, cores => 2, tools => {} }),
 	'a machine with no provider key cannot');
+# The always-on server must keep sampling while it is busy. A balance read is a
+# few short HTTPS GETs, so it is exempt from the load gate; an ordinary light
+# kind is not, and still drops out under the same load.
+ok(crew::can('ai.balance', { ai_keys => 1, load1 => 999, cores => 2, tools => {} }),
+	'a heavily loaded machine can still read balances');
+ok(!crew::can('noop', { tools => {}, load1 => 999, cores => 2 }),
+	'an ordinary light job is still load-gated');
 
 # The handler hands back exactly the capture's hashref.
 {
@@ -160,6 +167,19 @@ sub _adv {
 	] };
 	is(crew::elect('ai.balance', live_ms => 8 * 60 * 1000), 'SRV',
 		'a server outranks a computer as the reader');
+}
+{
+	no warnings 'redefine';
+	local *subs::rightNow = sub { return $NOW };
+	local *crew::abilities = sub { return { signatorial => 'SELF', device_type => 'mobile', ai_keys => 1, on_ac => 1, load1 => 0, cores => 4, tools => {} } };
+	local *crew::advert_list = sub { return [
+		{ signatorial => 'BUSYSRV', read_at => $NOW - 60_000, abilities => {
+			signatorial => 'BUSYSRV', device_type => 'server', ai_keys => 1,
+			on_ac => 1, load1 => 999, cores => 2, tools => {},
+		} },
+	] };
+	is(crew::elect('ai.balance', live_ms => 8 * 60 * 1000), 'BUSYSRV',
+		'a busy always-on server is still elected, so a sleeping phone cannot leave holes');
 }
 {
 	no warnings 'redefine';

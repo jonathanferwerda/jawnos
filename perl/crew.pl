@@ -59,7 +59,11 @@ our %running;
 #   timeout => seconds before the handler is killed
 #   needs   => [ 'ollama:<model>', '<tool name from abilities()->{tools}>' ]
 #   cost    => 'light' | 'heavy' - a heavy kind is not placed on a machine
-#              whose one-minute load already exceeds its cores
+#              whose one-minute load already exceeds its cores, and a light one
+#              not on a machine past twice its cores
+#   ignore_load => 1 - never load-gate this kind. Only for a job that is a few
+#              short network reads: an always-on server must keep doing it even
+#              while it is busy, or a sleeping phone would be the only reader.
 #
 # The seeds are deliberately small: noop and echo prove the rail, ai.evaluate
 # is the Evaluate AI, and whisper.transcribe delegates to subs::whisper_transcribe
@@ -101,6 +105,11 @@ our %KINDS = (
 		needs   => ['ai_keys'],
 		cost    => 'light',
 		cache   => 0,
+		# A few short HTTPS GETs, not real work: the always-on server must be
+		# able to keep sampling while it is busy. Load-gating this let a hub at
+		# load 50 drop out of the election, leaving the reading to whichever
+		# phone or laptop happened to be awake - and blank when it slept.
+		ignore_load => 1,
 	},
 	'whisper.transcribe' => {
 		handler => \&_job_whisper_transcribe,
@@ -216,7 +225,7 @@ sub can {
 			return 0 unless $abilities->{'tools'} && $abilities->{'tools'}->{$need};
 		}
 	}
-	return 0 if _overloaded($abilities, $spec->{'cost'} || 'light');
+	return 0 if !$spec->{'ignore_load'} && _overloaded($abilities, $spec->{'cost'} || 'light');
 	return 1;
 }
 
