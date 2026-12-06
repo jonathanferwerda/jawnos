@@ -9544,6 +9544,7 @@ function musicVideoMseMessage(raw) {
 		// overlay down). The picture re-anchors to the sound's own second.
 		var was_seek = !!m.seek_pending;
 		m.seek_pending = false;
+		m.reconnect_attempts = 0;
 		m.awaiting = false;
 		m.anchored = false;
 		var v = m.original;
@@ -9583,6 +9584,35 @@ function musicVideoMseMessage(raw) {
 		return;
 	}
 	if (d.type == 'error') { musicVideoMseStop(); }
+}
+
+// A Hypnotoad worker recycle (the manager restarts its workers every few
+// minutes) or an engine restart closes this socket mid-play. Stopping would
+// drop the picture; reconnect instead and re-anchor at the browser sound's
+// present second, which the fresh hello carries. Bounded, so an ended or
+// paused player still releases the overlay.
+function musicVideoMseReconnect() {
+	var m = music_video_mse;
+	var song = tree && tree.songs && tree.songs[0];
+	var v = m.original;
+	if (!m.active || !song || song.type != 'video' || !v || v.ended
+		|| (music_video.local_engine || 'compat') == 'browser') { musicVideoMseStop(); return; }
+	if (v.paused && !music_video_want_play) { musicVideoMseStop(); return; }
+	m.reconnect_attempts = (m.reconnect_attempts || 0) + 1;
+	if (m.reconnect_attempts > 8) { musicVideoMseStop(); return; }
+	if (m.reconnect_timer) { return; }
+	// The fresh hello must name the sound's present second, not a stale seek.
+	m.seek_target = null;
+	m.seek_pending = false;
+	m.stall_at = 0;
+	m.last_ov = null;
+	m.awaiting = true;
+	musicVideoMseResetSource();
+	m.reconnect_timer = setTimeout(function() {
+		m.reconnect_timer = null;
+		if (!m.active) { return; }
+		musicVideoMseConnect();
+	}, Math.min(4000, 250 * m.reconnect_attempts));
 }
 
 function musicVideoMseConnect() {
@@ -9671,8 +9701,8 @@ function musicVideoMseConnect() {
 		if (typeof e.data === 'string') { musicVideoMseMessage(e.data); }
 		else { musicVideoMseBinary(e.data); }
 	};
-	ws.onerror = function() { if (m.ws === ws) { musicVideoMseStop(); } };
-	ws.onclose = function() { if (m.ws === ws) { m.ws = null; musicVideoMseStop(); } };
+	ws.onerror = function() { if (m.ws === ws) { m.ws = null; musicVideoMseReconnect(); } };
+	ws.onclose = function() { if (m.ws === ws) { m.ws = null; musicVideoMseReconnect(); } };
 }
 
 // A seek asks the route to reseek the running engine in place: the socket, the
@@ -9744,6 +9774,7 @@ function musicVideoMseStart() {
 	if (m.active && m.original === v && m.file === file && m.mode === mode && m.audio_master === audio_master) { musicVideoMseLayout(); return; }
 	musicVideoMseStop();
 	m.active = true;
+	m.reconnect_attempts = 0;
 	m.file = file;
 	m.mode = mode;
 	m.audio_master = audio_master;
@@ -9781,6 +9812,7 @@ function musicVideoMseStop() {
 	m.anchor_time = 0;
 	m.seek_target = null;
 	m.seek_pending = false;
+	if (m.reconnect_timer) { try { clearTimeout(m.reconnect_timer); } catch (e) {} m.reconnect_timer = null; }
 	m.pruning = false;
 	m.stall_at = 0;
 	m.last_ov = null;

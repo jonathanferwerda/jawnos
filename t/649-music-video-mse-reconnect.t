@@ -1,0 +1,34 @@
+# tests-for: public/js/music.js
+# covers:    The engine MSE overlay's socket closes mid-play when the manager's
+#            Hypnotoad worker recycles (every few minutes) or the engine
+#            restarts. Instead of stopping the overlay (the long-watch freeze),
+#            musicVideoMseReconnect clears the stale target, resets the source,
+#            and reconnects so the fresh hello re-anchors at the sound's present
+#            second. Bounded retries; an ended or paused player still releases.
+#            Static checks; the harness is t/535.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+
+my $root = "$FindBin::Bin/..";
+my $js   = read_file("$root/public/js/music.js");
+
+like($js, qr/function musicVideoMseReconnect\(\)/, 'there is a reconnect helper');
+like($js, qr/ws\.onerror = function\(\) \{ if \(m\.ws === ws\) \{ m\.ws = null; musicVideoMseReconnect\(\); \}/,
+	'an error reconnects instead of stopping');
+like($js, qr/ws\.onclose = function\(\) \{ if \(m\.ws === ws\) \{ m\.ws = null; musicVideoMseReconnect\(\); \}/,
+	'a close reconnects instead of stopping');
+like($js, qr/if \(m\.reconnect_attempts > 8\) \{ musicVideoMseStop\(\); return; \}/,
+	'the retry budget is bounded');
+like($js, qr/m\.reconnect_attempts = 0;/, 'a successful stream resets the budget');
+like($js, qr/if \(v\.paused && !music_video_want_play\) \{ musicVideoMseStop\(\); return; \}/,
+	'a paused player still releases the overlay');
+like($js, qr/m\.seek_target = null;\s*\n\s*m\.seek_pending = false;/, 'the reconnect drops a stale seek target');
+
+done_testing();

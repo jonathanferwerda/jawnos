@@ -160,9 +160,9 @@ like($js, qr/if \(m\.started && ws && ws\.readyState == 1\) \{[\s\S]*?musicVideo
 	'the live replan path does not stop or start the engine');
 like($js, qr/if \(m\.ms && d\.stream && d\.stream != m\.stream\) \{ musicVideoMseResetSource\(\); \}/,
 	'a stream naming a new run resets the source buffer (a rebind fallback)');
-like($mse, qr/ws\.onerror = function\(\) \{ if \(m\.ws === ws\) \{ musicVideoMseStop\(\); \}/,
+like($mse, qr/ws\.onerror = function\(\) \{ if \(m\.ws === ws\) \{ m\.ws = null; musicVideoMseReconnect\(\); \}/,
 	'a socket error falls back');
-like($mse, qr/ws\.onclose = function\(\) \{ if \(m\.ws === ws\) \{ m\.ws = null; musicVideoMseStop\(\); \}/,
+like($mse, qr/ws\.onclose = function\(\) \{ if \(m\.ws === ws\) \{ m\.ws = null; musicVideoMseReconnect\(\); \}/,
 	'a socket close falls back');
 like($mse, qr/m\.overlay\.parentNode\.removeChild\(m\.overlay\)/, 'the overlay is removed on fallback/stop');
 
