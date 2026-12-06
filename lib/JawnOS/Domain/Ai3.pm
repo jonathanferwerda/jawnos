@@ -58,6 +58,15 @@ our %BALANCE_BUCKET_MS = (
 );
 our %BALANCE_BUCKET_COUNT = ( '1h' => 30, '1d' => 24, '1w' => 7, '1y' => 12 );
 our %BALANCE_GRANULARITY = ( '1h' => '2m', '1d' => 'hour', '1w' => 'day', '1m' => 'day', '1y' => 'month' );
+# How close two balance readings must be for the money that fell between them
+# to be placed in the bars they cover. The reader samples every few minutes, so
+# a fall across that cadence can be spread by time; a longer gap means no machine
+# was looking, and the balance fell at some unobserved moment. Dividing that
+# fall evenly would print the same invented cost on every bar in the gap - an
+# overnight sleep once drew seven identical hours - so a fall wider than this
+# (or wider than one bar, whichever is larger) is booked to the bar that holds
+# the later reading, where it was actually observed.
+our $BALANCE_SAMPLE_GAP_MS = 15 * 60 * 1000;
 # The role names the AI settings use, and the name the panel shows for each.
 # They are app names (Guide, Coding), not ordinary words, so they are not
 # translated; an unfamiliar role is tidied up instead of invented.
@@ -876,13 +885,16 @@ sub ai_balance_edges {
 }
 
 # The bars for one window: what each clock unit spent and what traffic used it.
-# Money is only the falls, exactly as in ai_balance_window, but here a fall
-# between two readings is spread across the bars it covers in proportion to
-# time, so the chart reads the same way at any resolution instead of dropping a
-# whole ten-minute fall into whichever bar happened to hold its second reading.
-# The tokens are the ledger's own count for the same clock unit. `$ledger_since`
-# is when the ledger starts (epoch ms); a bar before it is untracked rather than
-# a genuine zero.
+# Money is only the falls, exactly as in ai_balance_window. A fall between two
+# readings that sit within one bar (or close enough to be the reader's own
+# cadence) is spread across the bars it covers in proportion to time, so a short
+# ten-minute fall is not dumped whole into whichever bar held its second reading.
+# A fall across a longer gap has no reading to place it: it is booked to the bar
+# that holds the later reading rather than divided evenly over hours no one was
+# watching, which would invent an identical cost for each of them. The tokens
+# are the ledger's own count for the same clock unit. `$ledger_since` is when
+# the ledger starts (epoch ms); a bar before it is untracked rather than a
+# genuine zero.
 sub ai_balance_buckets {
 	my ($points, $window, $now, $spend, $ledger_since) = @_;
 	$window = '1d' unless defined $window && $BALANCE_BUCKET_MS{$window};
@@ -911,12 +923,26 @@ sub ai_balance_buckets {
 		}
 	}
 	my $epsilon = 0.000001;
+	# A fall may be spread only over the bars it demonstrably happened in: a gap
+	# no wider than one bar, or than the reader's own cadence for the fine bars.
+	my $bucket_ms = $BALANCE_BUCKET_MS{$window};
+	my $spread_limit = $bucket_ms > $BALANCE_SAMPLE_GAP_MS ? $bucket_ms : $BALANCE_SAMPLE_GAP_MS;
 	for my $i ( 1 .. $#draw ) {
 		my $fall = $draw[ $i - 1 ]{'v'} - $draw[$i]{'v'};
 		next unless $fall > $epsilon;
 		my ($t0, $t1) = ($draw[ $i - 1 ]{'t'}, $draw[$i]{'t'});
 		next unless $t1 > $t0;
 		my $span = $t1 - $t0;
+		unless ($span <= $spread_limit) {
+			# Book the unread fall where it was seen: the bar ending at the later
+			# reading (a reading on a boundary belongs to the bar it closes). The
+			# hours in between stay at zero instead of inventing an equal share.
+			my ($seen) = grep { $_->{'start'} < $t1 && $t1 <= $_->{'end'} } @buckets;
+			$seen ||= $buckets[-1] if @buckets && $t1 > $buckets[-1]{'end'};
+			$seen ||= $buckets[0] if @buckets;
+			$seen->{'spend'} += $fall if $seen;
+			next;
+		}
 		foreach my $bucket ( @buckets ) {
 			my $lo = $t0 > $bucket->{'start'} ? $t0 : $bucket->{'start'};
 			my $hi = $t1 < $bucket->{'end'} ? $t1 : $bucket->{'end'};

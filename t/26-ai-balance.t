@@ -435,22 +435,37 @@ cmp_ok abs($share_sum - 100), '<', 0.001, 'and the shares add up to the whole';
 cmp_ok abs($spread->{'max'} - 10), '<', 0.001, 'the busiest hour sets the scale';
 is $spread->{'peak'}->{'key'}, $spread->{'buckets'}->[18]->{'key'}, 'and is named as the peak';
 
-# A fall between two readings that straddle bars is split by time, so a
-# two-minute window reads the same way as an hourly one. The thirty bars are
-# clock-aligned two-minute slices, so the oldest slice of the hour's elapsed
-# time (up to one bar) sits before the first bar.
+# A fall between two readings inside the reader's own cadence is split by time
+# across the bars it covers, so a short ten-minute fall is not dumped whole into
+# one two-minute slice.
 my $fine = &subs::ai_balance_buckets([
+	{ t => $aligned - 10 * $M, v => 90 },
+	{ t => $aligned,           v => 80 },
+], '1h', $aligned, {});
+cmp_ok abs($fine->{'total'} - 10), '<', 0.001,
+	'the ten-minute fall is counted in full';
+cmp_ok abs($fine->{'buckets'}->[24]->{'spend'} - 2), '<', 0.001,
+	'spread over the five two-minute bars it covers';
+cmp_ok abs($fine->{'buckets'}->[28]->{'spend'} - 2), '<', 0.001,
+	'with none of it lost in the middle';
+cmp_ok abs($fine->{'buckets'}->[0]->{'spend'}), '<', 0.001,
+	'and the earlier bars hold none of it';
+cmp_ok abs($fine->{'buckets'}->[-1]->{'spend'}), '<', 0.001,
+	'and the bar in progress has not spent yet';
+
+# A fall across a longer gap has no readings to place it in the bars between.
+# Spreading it evenly would print the same invented cost on every hour of an
+# overnight sleep, so it is booked where it was read - the bar holding the
+# later reading - and the unread bars stay empty.
+my $gap = &subs::ai_balance_buckets([
 	{ t => $aligned - $H, v => 90 },
 	{ t => $aligned,      v => 80 },
 ], '1h', $aligned, {});
-cmp_ok abs($fine->{'total'} - (10 * 58 / 60)), '<', 0.001,
-	'the hour spent ten, less the slice before the first bar';
-cmp_ok abs($fine->{'buckets'}->[0]->{'spend'} - ($fine->{'total'} / 29)), '<', 0.001,
-	'spread evenly over the twenty-nine bars the fall covers';
-cmp_ok abs($fine->{'buckets'}->[28]->{'spend'} - ($fine->{'total'} / 29)), '<', 0.001,
-	'with none of it lost in the middle';
-cmp_ok abs($fine->{'buckets'}->[-1]->{'spend'}), '<', 0.001,
-	'and the bar in progress has not spent yet';
+cmp_ok abs($gap->{'buckets'}->[28]->{'spend'} - $gap->{'total'}), '<', 0.001,
+	'a fall across a long gap lands in the bar that closes it';
+cmp_ok abs($gap->{'buckets'}->[0]->{'spend'}), '<', 0.001,
+	'and is not spread across the unread bars';
+cmp_ok abs($gap->{'total'} - (10 * 58 / 60)), '<', 0.001, 'while the money is still counted';
 
 # A fall that began before the window is carried in at the left edge.
 my $edge = &subs::ai_balance_buckets([
@@ -458,8 +473,10 @@ my $edge = &subs::ai_balance_buckets([
 	{ t => $aligned - 12 * $H, v => 100 },
 ], '1d', $aligned, {});
 cmp_ok $edge->{'total'}, '>', 0, 'the drop across the window edge is counted';
-cmp_ok abs($edge->{'buckets'}->[0]->{'spend'} - ($edge->{'total'} / 11)), '<', 0.001,
-	'and the first hour takes its share of the eleven the fall covers';
+cmp_ok abs($edge->{'buckets'}->[10]->{'spend'} - $edge->{'total'}), '<', 0.001,
+	'and the eighteen-hour gap books in the hour it was read, not eleven even shares';
+cmp_ok abs($edge->{'buckets'}->[0]->{'spend'}), '<', 0.001,
+	'leaving the hours in between empty';
 my $edge_sum = 0;
 $edge_sum += $_->{'spend'} for @{ $edge->{'buckets'} };
 cmp_ok abs($edge_sum - $edge->{'total'}), '<', 0.001, 'and the bars still add up';
