@@ -290,6 +290,11 @@ reconnects it with backoff if it drops - the same hands-free behaviour as the
 phone. A daemon run without jawn (for testing) keeps the old startup restore
 with `jawnos-bt-daemon --restore`.
 
+A code pull that moves the bridge's own files (`ble.py`, its launcher, the
+install, or the modules it imports) restarts a running daemon after
+`install.sh` has copied the new tree. A bridge that was stopped stays stopped;
+a systemd-owned bridge is restarted through `jawnos-bt.service`.
+
 Two implementation notes carried over from Android, because they matter:
 
 * **Framing.** A payload that does not fit one write is split as `<i>/<n>:` plus

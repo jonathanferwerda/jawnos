@@ -59,6 +59,70 @@ our $log;
 our $logfile;
 our %m;
 
+# ---- the BLE bridge's own update --------------------------------------------
+#
+# The bridge is a long-lived Python process outside the Perl tree. A pull copies
+# a new daemon into ~/.local/share/jawnos/desktop, but the running process keeps
+# the module it imported at start. The watcher restarts it when one of these
+# files moved, and only when it is actually up: a bridge the person stopped
+# stays stopped.
+
+sub ble_bridge_paths {
+	return qw(
+		desktop/install.sh
+		desktop/jawnos-bt-daemon
+		desktop/jawnos_desktop/__init__.py
+		desktop/jawnos_desktop/ble.py
+		desktop/jawnos_desktop/core.py
+		desktop/jawnos_desktop/core_paths.py
+		desktop/jawnos_desktop/core_process.py
+	);
+}
+
+sub ble_bridge_paths_changed {
+	my %bridge = map { $_ => 1 } &ble_bridge_paths();
+	return grep { $bridge{$_} } @_;
+}
+
+sub ble_bridge_restart {
+	my (%opt) = @_;
+	my $home = $ENV{'HOME'} || '';
+	my $cli = $opt{'cli'} || "$home/.local/share/jawnos/desktop/jawnosctl";
+	return '' unless $opt{'force'} || -x $cli;
+	my $run = $opt{'run'} || sub {
+		my @cmd = @_;
+		open(my $fh, '-|', @cmd) or return 0;
+		local $/;
+		<$fh>;   # the CLI's own words are not the watcher's log
+		close $fh;
+		return $? == 0 ? 1 : 0;
+	};
+	# A systemd-owned bridge must be restarted through its unit, or the unit is
+	# left inactive while a detached process runs beside it.
+	my $systemd = $opt{'systemd'} || sub {
+		return system('systemctl', '--user', 'is-active', '--quiet', 'jawnos-bt.service') == 0 ? 1 : 0;
+	};
+	if ($systemd->()) {
+		my $ok = $run->('systemctl', '--user', 'restart', 'jawnos-bt.service');
+		return $ok ? 'restarted' : 'failed';
+	}
+	my $port = $opt{'port'} || 45999;
+	my $up = $opt{'up'} || sub {
+		require IO::Socket::INET;
+		my $sock = IO::Socket::INET->new(
+			PeerAddr => '127.0.0.1',
+			PeerPort => $port,
+			Proto    => 'tcp',
+			Timeout  => 1,
+		);
+		return $sock ? 1 : 0;
+	};
+	return '' unless $up->($port);
+	my $stopped = $run->($cli, 'ble', 'stop');
+	my $started = $run->($cli, 'ble', 'start');
+	return ($stopped && $started) ? 'restarted' : 'failed';
+}
+
 sub git_watcher_check {
 	# A tree seeded from the image has no .git until jawnos-update.service
 	# bootstraps it; that unit owns the first checkout, so staying silent here is
@@ -130,19 +194,38 @@ sub git_watcher_check {
 		}
 		return;
 	}
+	my $after = `git rev-parse HEAD 2>/dev/null`; chomp $after;
 	if ($subs::logfile) {
-		my $after = `git rev-parse HEAD 2>/dev/null`; chomp $after;
 		# name the source in the log: origin is the authority, a peer the fallback
 		my $label = ($status =~ m{^peer/}) ? $status : "origin/$status";
 		open(my $fh, '>>', $subs::logfile);
 		print $fh &subs::rightNow() . " git watcher: $label " . substr($before,0,10) . " -> " . substr($after,0,10) . ", updating\n";
 		close $fh;
 	}
+	# What the pull moved, for the artifacts the Perl restart cannot reload. A
+	# path list is enough; the bridge's own files are the only decision below.
+	my @changed;
+	if ($before ne '' && $after ne '') {
+		my @raw = `git diff --name-only $before $after 2>/dev/null`;
+		chomp @raw;
+		@changed = grep { length } @raw;
+	}
+	my $bridge_changed = &ble_bridge_paths_changed(@changed);
 	# A desktop host keeps an installed copy of the app in
 	# ~/.local/share/jawnos/desktop; the pulled code has to land there too, or the
 	# old install keeps running. (An already-open GUI picks it up on next launch.)
 	if (-d &subs::home('~/.local/share/jawnos/desktop') && -x './desktop/install.sh') {
 		`./desktop/install.sh >/dev/null 2>&1`;
+		# install.sh copied the new daemon and CLI; the running process still holds
+		# the old Python. Restart it now, unless it was stopped.
+		if ($bridge_changed) {
+			my $bridge_restart = &ble_bridge_restart();
+			if ($bridge_restart ne '' && $subs::logfile) {
+				open(my $fh, '>>', $subs::logfile);
+				print $fh &subs::rightNow() . " git watcher: BLE bridge $bridge_restart after a bridge change\n";
+				close $fh;
+			}
+		}
 	}
 	# a new version may name a new application to install (Piper, say) or a new
 	# Perl module to `use`; both are user-side and best effort
