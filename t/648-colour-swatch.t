@@ -24,6 +24,8 @@ my $manager   = $read->('public/css/manager.css');
 # --- the shared swatch ------------------------------------------------------
 like($universal, qr/input\[type="color"\] \{\s*-webkit-appearance: none;\s*appearance: none;/s,
 	'the native colour face is replaced so the swatch can fill the control');
+like($universal, qr/:where\(input\)\[type="color"\] \{ height: 28px; \}/,
+	'a low-specificity default height gives the swatch a box');
 like($universal, qr/input\[type="color"\]::-webkit-color-swatch-wrapper \{ padding: 0; \}/,
 	'the swatch wrapper loses its inset padding');
 like($universal, qr/input\[type="color"\]::-webkit-color-swatch \{[^}]*border: 1px solid var\(--line\);[^}]*border-radius:/s,

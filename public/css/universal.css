@@ -238,6 +238,11 @@ body.dark_theme input[type=range] { background-color: transparent; }
    visible after the picker opens. Qt WebEngine is Chromium, so the -webkit-
    swatch is the one that paints; the -moz- rule is harmless there. App rules
    keep their own control size; only the swatch inside is filled. */
+/* The generic shell gives every input height:auto/min-height:28px. With the
+   native face removed the colour swatch has no content height, so it collapses
+   to a line. A low-specificity default gives it a box; an app rule with a class
+   (Studio's 18px, Configure's 34px) still out-ranks this one. */
+:where(input)[type="color"] { height: 28px; }
 input[type="color"] {
 	-webkit-appearance: none;
 	appearance: none;
