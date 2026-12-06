@@ -302,7 +302,7 @@ Manager::app->routes->post('/music/intro' => sub ($c) {
 		# in ~/Videos) would ask for a scan of every unrelated video there.
 		my %root = map { &subs::home($_) } @{($music_config->{'folders'} || [])};
 		if ($root{$folder}) {
-			$c->render(json => { ok => 1, queued => 0, cached => 0, scanning => 0, reason => 'the file is not in a show folder' });
+			$c->render(json => { ok => 1, queued => 0, cached => 0, scanning => 0, season_learned => 0, file_cached => 0, reason => 'the file is not in a show folder' });
 			return;
 		}
 		# The Learn button may force a run past the hour marker; the status
@@ -310,14 +310,14 @@ Manager::app->routes->post('/music/intro' => sub ($c) {
 		# this call queued one.
 		my $force = $c->param('force') ? 1 : 0;
 		my $status = &subs::music_intro_detect_status($folder, $file, $force);
-		$c->render(json => { %{$status}, folder => $folder });
+		$c->render(json => { %{$status}, season_learned => ($status->{'season_learned'} ? 1 : 0), folder => $folder });
 		return;
 	}
 	if ($action eq 'status') {
 		# The client's frequent poll: report a running scan and change nothing,
 		# so a queue is only ever created by detect.
 		my $status = &subs::music_intro_scan_status($folder, $file);
-		$c->render(json => { %{$status}, folder => $folder });
+		$c->render(json => { %{$status}, season_learned => ($status->{'season_learned'} ? 1 : 0), folder => $folder });
 		return;
 	}
 	if ($action eq 'clear') {

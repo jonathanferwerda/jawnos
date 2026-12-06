@@ -5526,6 +5526,10 @@ function musicIntroRefresh(now) {
 	var miss = $('#video').attr('miss') || '';
 	var forget = miss ? $('#' + miss + '_forget_intro') : $();
 	if (forget.length) { forget.toggleClass('shown', !!intro); }
+	// The Learn button's own label follows the season cache, and each entry is
+	// asked once even in None mode, where no window is drawn at all.
+	musicIntroSeasonCheck();
+	musicIntroSeasonPaint();
 }
 
 // Up is Next chapter. In Prompt Skip it lands at the end of the intro while
@@ -5575,6 +5579,127 @@ var musicIntroPolling = {};
 var musicIntroStatusTimer = 0;
 var musicIntroScan = {};              // key -> { timer, started } for the 2s status poll
 var musicIntroScanMax = 20 * 60 * 1000;   // a scan that never clears stops here
+var musicIntroLearned = {};           // folder -> 1 once the season's cache is known
+var musicIntroSeasonChecked = {};     // entry key -> 1 after one status read
+var musicIntroPending = {};           // entry key -> 1 while a detect request is in flight
+var musicIntroArmed = { key: '', el: null, timer: 0 };   // the two-click relearn
+
+function musicIntroEntryKey(entry) {
+	entry = entry || musicCurrentEntry() || {};
+	return entry.key || entry.file_uuid || entry.file || '';
+}
+
+function musicIntroFolder(entry) {
+	entry = entry || musicCurrentEntry() || {};
+	if (entry.album_folder) { return entry.album_folder; }
+	if (entry.artist_folder) { return entry.artist_folder; }
+	var file = entry.file || entry.filename || '';
+	return file ? file.replace(/\/[^\/]*$/, '') : '';
+}
+
+// The season is learned when the folder's cache has any windows, or when this
+// file's own window is already known (a taught or chapter window counts too).
+function musicIntroSeasonState(entry) {
+	entry = entry || musicCurrentEntry() || {};
+	var folder = musicIntroFolder(entry);
+	return {
+		learned: !!musicIntroFor(entry) || !!(folder && musicIntroLearned[folder]),
+		folder: folder,
+		key: musicIntroEntryKey(entry)
+	};
+}
+
+function musicIntroArmedClear() {
+	if (musicIntroArmed.timer) { clearTimeout(musicIntroArmed.timer); }
+	musicIntroArmed.key = '';
+	musicIntroArmed.el = null;
+	musicIntroArmed.timer = 0;
+}
+
+// The label the server already translated, or the English fallback translated
+// here for a page whose markup predates the data labels.
+function musicIntroSeasonLabel(button, name, fallback) {
+	var fixed = button.attr('data-' + name + '-label');
+	return fixed || ((typeof jawnosT === 'function') ? jawnosT(fallback) : fallback);
+}
+
+function musicIntroSeasonPaint(entry) {
+	var button = musicIntroLearnButton();
+	if (!button.length) { return; }
+	entry = entry || musicCurrentEntry() || {};
+	var T = function (s) { return (typeof jawnosT === 'function') ? jawnosT(s) : s; };
+	var key = musicIntroEntryKey(entry);
+	// An armed click belongs to the button it armed: a re-render (a new node) or
+	// a track change drops it.
+	if (musicIntroArmed.key && (musicIntroArmed.key !== key || musicIntroArmed.el !== button[0])) {
+		musicIntroArmedClear();
+	}
+	if (musicIntroScan[key] || musicIntroPending[key]) {
+		button.prop('disabled', true);
+		if (button.text() !== T('Learning…')) { button.text(T('Learning…')); }
+		return;
+	}
+	var state = musicIntroSeasonState(entry);
+	var text, hint;
+	if (musicIntroArmed.key) {
+		text = musicIntroSeasonLabel(button, 'armed', 'Click again to relearn');
+		hint = T('Click twice to learn this season again');
+	}
+	else if (state.learned) {
+		text = musicIntroSeasonLabel(button, 'learned', 'Season Learned');
+		hint = T('Click twice to learn this season again');
+	}
+	else {
+		text = musicIntroSeasonLabel(button, 'learn', 'Learn this season');
+		hint = T("Learn this season's introduction");
+	}
+	if (button.text() !== text) { button.text(text); }
+	button.attr('hint', hint).attr('title', hint);
+}
+
+// One read-only status ask per entry, unless a scan changes what it can answer.
+function musicIntroSeasonCheck(entry) {
+	entry = entry || musicCurrentEntry() || {};
+	if (!entry || entry.type != 'video' || !entry.file) { return; }
+	var key = musicIntroEntryKey(entry);
+	if (!key) { return; }
+	if (musicIntroScan[key] || musicIntroPending[key]) { return; }
+	var folder = musicIntroFolder(entry);
+	if (folder && musicIntroFor(entry)) { musicIntroLearned[folder] = 1; }
+	if (musicIntroSeasonChecked[key]) { return; }
+	musicIntroSeasonChecked[key] = 1;
+	$.post('/music/intro', {
+		action: 'status',
+		file: entry.file,
+		unlock: $('#music').attr('unlock') || '',
+		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
+		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
+	}, function (r) {
+		r = r || {};
+		if (!r.ok) { return; }
+		// Set the flag both ways: a cache cleared or forgotten elsewhere must not
+		// leave this window still saying Season Learned.
+		var learned = r.season_learned ? 1 : 0;
+		if (r.folder) { musicIntroLearned[r.folder] = learned; }
+		if (folder) { musicIntroLearned[folder] = learned; }
+		if (musicIntroScanShown(key)) { musicIntroSeasonPaint(entry); }
+	}, 'json');
+}
+
+function musicIntroArm(entry) {
+	musicIntroArmedClear();
+	var key = musicIntroEntryKey(entry);
+	if (!key) { return; }
+	musicIntroArmed.key = key;
+	musicIntroArmed.el = musicIntroLearnButton()[0] || null;
+	musicIntroSeasonPaint(entry);
+	musicIntroArmed.timer = setTimeout(function () {
+		musicIntroArmed.key = '';
+		musicIntroArmed.el = null;
+		musicIntroArmed.timer = 0;
+		musicIntroSeasonPaint();
+	}, 3000);
+}
 
 function musicIntroStatus(text, hold) {
 	var miss = $('#video').attr('miss') || '';
@@ -5726,28 +5851,43 @@ function musicIntroLearnEnable() {
 }
 
 function musicIntroFound() {
+	var entry = musicCurrentEntry() || {};
+	var folder = musicIntroFolder(entry);
+	if (folder) { musicIntroLearned[folder] = 1; }
+	delete musicIntroSeasonChecked[musicIntroEntryKey(entry)];
 	musicIntroLearnEnable();
 	musicIntroProgressHide();
 	musicIntroStatus('Intro found', 4000);
+	musicIntroSeasonPaint(entry);
 	musicIntroRefresh();
 }
 
 function musicIntroNoIntro() {
+	// The old windows are kept by the server when a re-scan finds nothing, so
+	// the season flag is re-read rather than cleared here.
+	var entry = musicCurrentEntry() || {};
+	delete musicIntroSeasonChecked[musicIntroEntryKey(entry)];
 	musicIntroLearnEnable();
 	musicIntroProgressHide();
 	musicIntroStatus('No intro found');
+	musicIntroSeasonPaint(entry);
 }
 
-function musicIntroDetect(entry, manual) {
+function musicIntroDetect(entry, manual, force) {
 	entry = entry || musicCurrentEntry() || {};
 	if (!entry || entry.type != 'video' || !entry.file) { return; }
-	if (musicIntroFor(entry)) { if (manual) { musicIntroFound(); } return; }
+	if (musicIntroFor(entry) && !force) { if (manual) { musicIntroFound(); } return; }
 	var key = entry.file_uuid || entry.file;
 	if (!key) { return; }
 	if (!manual && musicIntroAsked[key]) { return; }
 	if (!manual) { musicIntroAsked[key] = 1; }
+	musicIntroArmedClear();
+	delete musicIntroSeasonChecked[musicIntroEntryKey(entry)];
+	musicIntroPending[key] = 1;
 	var button = musicIntroLearnButton();
-	if (button.length) { button.prop('disabled', true); }
+	if (button.length) {
+		button.prop('disabled', true).text((typeof jawnosT === 'function') ? jawnosT('Learning…') : 'Learning…');
+	}
 	musicIntroStatus(manual ? 'Scanning this season…' : 'Learning this season…');
 	$.post('/music/intro', {
 		action: 'detect',
@@ -5757,8 +5897,9 @@ function musicIntroDetect(entry, manual) {
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
 	}, function (r) {
+		delete musicIntroPending[key];
 		r = r || {};
-		if (r.reason) { musicIntroStatus(r.reason); musicIntroLearnEnable(); return; }
+		if (r.reason) { musicIntroStatus(r.reason); musicIntroLearnEnable(); musicIntroSeasonPaint(entry); return; }
 		if (r.cached) {
 			if (entry.key && typeof musicTrackEnrich === 'function') {
 				musicTrackEnrich(entry.key, function () { musicRepaintCurrent(); }, true);
@@ -5774,7 +5915,12 @@ function musicIntroDetect(entry, manual) {
 			return;
 		}
 		musicIntroNoIntro();
-	}, 'json');
+	}, 'json').fail(function () {
+		// A dropped request must not leave the button disabled forever.
+		delete musicIntroPending[key];
+		musicIntroLearnEnable();
+		musicIntroSeasonPaint(entry);
+	});
 }
 
 function musicIntroPoll(entry, tries) {
@@ -5815,7 +5961,24 @@ $(document).on('click', '.music_skip_intro', function(e) {
 $(document).on('click', '.music_learn_intro', function(e) {
 	e.preventDefault();
 	if ($(this).prop('disabled')) { return; }
-	musicIntroDetect(musicCurrentEntry() || {}, true);
+	var entry = musicCurrentEntry() || {};
+	var state = musicIntroSeasonState(entry);
+	var key = musicIntroEntryKey(entry);
+	if (!state.learned) {
+		// One click starts the scan the first time.
+		musicIntroArmedClear();
+		musicIntroDetect(entry, true);
+		return;
+	}
+	// Season Learned: the first click only arms, so a single click never rescans
+	// a season the person is happy with. The second click inside the window is
+	// the forced re-learn.
+	if (musicIntroArmed.key && musicIntroArmed.key === key) {
+		musicIntroArmedClear();
+		musicIntroDetect(entry, true, true);
+		return;
+	}
+	musicIntroArm(entry);
 });
 
 $(document).on('change', '.music_intro_mode', function() {
@@ -5860,6 +6023,9 @@ $(document).on('click', '.music_forget_intro', function(e) {
 		if (!r || !r.ok) { return; }
 		delete entry.intro;
 		if (entry.info) { delete entry.info.intro; }
+		// The folder cache may have lost its last window, so read the season
+		// flag again rather than trusting the label it was showing.
+		delete musicIntroSeasonChecked[musicIntroEntryKey(entry)];
 		musicIntroRefresh();
 	}, 'json');
 });

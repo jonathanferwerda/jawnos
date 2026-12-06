@@ -97,6 +97,16 @@ sub music_intro_learned($folder, $file) {
 	return &music_intro_normalise($data->{$file}, 'audio');
 }
 
+# Whether the season has been learned at all: the folder's cache row holds a
+# window for at least one episode. The Learn button reads this to say Season
+# Learned even on an episode whose own cold open was not matched.
+sub music_intro_season_learned($folder) {
+	my $key = &music_intro_key($folder);
+	return 0 unless length $key;
+	my $data = &cache_get({ app => 'music', context => 'intro', subcontext => $key });
+	return (ref $data eq 'HASH' && scalar keys %{$data}) ? 1 : 0;
+}
+
 sub music_intro_lookup($f, $info) {
 	return undef unless ref $f eq 'HASH';
 	my $file = $f->{'filename'} || $f->{'file'} || '';
@@ -284,29 +294,39 @@ sub music_intro_progress_fields($running) {
 
 # A read-only look at a running scan, for the client's frequent poll. Unlike
 # music_intro_detect_status it never queues anything: idle means no job row is
-# fresh, whether the season is scanned, scanning or untouched.
+# fresh, whether the season is scanned, scanning or untouched. `season_learned`
+# is the folder's flag; `cached`/`file_cached` is this episode's own window.
 sub music_intro_scan_status($folder, $file) {
-	my $idle = { ok => 1, state => 'idle' };
+	my $idle = { ok => 1, state => 'idle', season_learned => 0, cached => 0, file_cached => 0 };
 	return $idle unless defined $folder && length $folder && -d $folder;
 	my $key = &music_intro_key($folder);
 	return $idle unless length $key;
+	my $file_cached = &music_intro_learned($folder, $file) ? 1 : 0;
+	my $flags = {
+		season_learned => &music_intro_season_learned($folder),
+		cached         => $file_cached,
+		file_cached    => $file_cached,
+	};
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
-	return $idle unless ref $running eq 'HASH';
+	return { %{$idle}, %{$flags} } unless ref $running eq 'HASH';
 	my $at = $running->{'at'} || 0;
-	return $idle unless $at && $at > time - 3600;
-	return { ok => 1, &music_intro_progress_fields($running) };
+	return { %{$idle}, %{$flags} } unless $at && $at > time - 3600;
+	return { ok => 1, &music_intro_progress_fields($running), %{$flags} };
 }
 
 # Find a show's intro once, in the background. A one-hour marker stops a
 # second job when the window is opened repeatedly before the first finishes. A
 # manual force may ask again while that marker is fresh, but not more than once
-# a minute, so a held button cannot fill the queue.
+# a minute, so a held button cannot fill the queue. A forced ask also ignores
+# the folder cache: that is the re-learn, and the job overwrites the windows.
 sub music_intro_detect_enqueue($folder, $force) {
 	return 0 unless defined $folder && length $folder && -d $folder;
 	my $key = &music_intro_key($folder);
 	return 0 unless length $key;
-	my $cached = &cache_get({ app => 'music', context => 'intro', subcontext => $key });
-	return 0 if ref $cached eq 'HASH' && scalar keys %{$cached};
+	unless ($force) {
+		my $cached = &cache_get({ app => 'music', context => 'intro', subcontext => $key });
+		return 0 if ref $cached eq 'HASH' && scalar keys %{$cached};
+	}
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
 	my $at = ref $running eq 'HASH' ? ($running->{'at'} || 0) : 0;
 	my $floor = $force ? 60 : 3600;
@@ -325,23 +345,33 @@ sub music_intro_detect_enqueue($folder, $force) {
 # is already in flight, queued means this call started one. A reason is carried
 # for a file that is not in a show folder, or a season already scanned without
 # this file, so the player can say what happened instead of polling for nothing.
+# `season_learned` is the folder's flag; `cached`/`file_cached` is this file's.
+# A forced ask (the second press of Season Learned) ignores the current window
+# and the folder cache so the scan really runs again.
 sub music_intro_detect_status($folder, $file, $force) {
-	my $not_show = { ok => 1, queued => 0, cached => 0, scanning => 0, reason => 'the file is not in a show folder' };
+	my $not_show = {
+		ok => 1, queued => 0, cached => 0, scanning => 0,
+		season_learned => 0, file_cached => 0,
+		reason => 'the file is not in a show folder',
+	};
 	return $not_show unless defined $folder && length $folder && -d $folder;
-	my $learned = &music_intro_learned($folder, $file);
-	return { ok => 1, queued => 0, cached => 1, scanning => 0 } if $learned;
 	my $key = &music_intro_key($folder);
 	return $not_show unless length $key;
+	my $season = &music_intro_season_learned($folder);
+	my $file_cached = &music_intro_learned($folder, $file) ? 1 : 0;
+	if ($file_cached && !$force) {
+		return { ok => 1, queued => 0, cached => 1, scanning => 0, season_learned => $season, file_cached => 1 };
+	}
 	my $cached = &cache_get({ app => 'music', context => 'intro', subcontext => $key });
-	if (ref $cached eq 'HASH' && scalar keys %{$cached}) {
+	if (!$force && ref $cached eq 'HASH' && scalar keys %{$cached}) {
 		# The folder has already been scanned; this file got no window from it.
 		# Do not queue another run, and do not claim it was found.
-		return { ok => 1, queued => 0, cached => 0, scanning => 0, reason => 'this season has already been scanned' };
+		return { ok => 1, queued => 0, cached => 0, scanning => 0, season_learned => $season, file_cached => $file_cached, reason => 'this season has already been scanned' };
 	}
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
 	my $at = ref $running eq 'HASH' ? ($running->{'at'} || 0) : 0;
 	if ($at && $at > time - ($force ? 60 : 3600)) {
-		return { ok => 1, queued => 0, cached => 0, scanning => 1, &music_intro_progress_fields($running) };
+		return { ok => 1, queued => 0, cached => 0, scanning => 1, season_learned => $season, file_cached => $file_cached, &music_intro_progress_fields($running) };
 	}
 	my $queued = &music_intro_detect_enqueue($folder, $force);
 	if ($queued) {
@@ -349,11 +379,12 @@ sub music_intro_detect_status($folder, $file, $force) {
 		# arrived yet; the player paints an estimating bar until it does.
 		return {
 			ok => 1, queued => 1, cached => 0, scanning => 0,
+			season_learned => $season, file_cached => $file_cached,
 			state => 'scanning', phase => '', done => 0, total => 0,
 			percent => 0, label => '', start => time, elapsed => 0, stalled => 0,
 		};
 	}
-	return { ok => 1, queued => 0, cached => 0, scanning => 0 };
+	return { ok => 1, queued => 0, cached => 0, scanning => 0, season_learned => $season, file_cached => $file_cached };
 }
 
 # Forget a taught or learned window for one file. The detector's row is a map
