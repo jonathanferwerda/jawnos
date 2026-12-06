@@ -5511,6 +5511,10 @@ function mediaMaker(data) {
 							$('#elapsed_progress').text(numeral(clock.currentTime).format('00:00:00'));
 						}
 						playerCacheSaver();
+						// Re-read the intro/credits windows and any running season scan
+						// every tick, so a reload or a tree restart reattaches the Skip
+						// Intro/Credits pills and the progress bar without a seek.
+						try { if (typeof musicIntroRefresh === 'function') { musicIntroRefresh(); } } catch (e) {}
 
 					}, 1000);
 					
@@ -6334,6 +6338,14 @@ function musicIntroSeasonCheck(entry) {
 	}, function (r) {
 		r = r || {};
 		if (!r.ok) { return; }
+		if (r.state === 'scanning' || r.phase) {
+			// A scan started before this page loaded (or before a tree restart)
+			// is adopted here: the same poll and bar the Learn button starts.
+			musicIntroScanBegin(entry);
+			if (musicIntroScanShown(key)) { musicIntroProgressPaint(r); }
+			musicIntroSeasonPaint(entry);
+			return;
+		}
 		// Set the flag both ways: a cache cleared or forgotten elsewhere must not
 		// leave this window still saying Season Learned.
 		var learned = r.season_learned ? 1 : 0;

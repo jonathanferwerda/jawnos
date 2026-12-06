@@ -46,6 +46,10 @@ like($js, qr/select\.value : \(\$\('#music'\)\.attr\('intro_mode'\)/,
 	'the select falls back to the player attribute');
 like($js, qr/settingSetter\(\{ app: 'music', setting: 'intro_mode', value: mode \}\)/,
 	'the choice is saved as the music intro_mode setting');
+like($js, qr/try \{ if \(typeof musicIntroRefresh === 'function'\) \{ musicIntroRefresh\(\); \} \} catch/,
+	'the one-second tick re-reads the intro and credits windows');
+like($js, qr/r\.state === 'scanning' \|\| r\.phase/, 'a status check adopts a running season scan');
+like($js, qr/musicIntroScanBegin\(entry\);/, 'and starts the progress poll for it');
 
 like($js, qr/function musicIntroAutoSkip\(intro, now\)/, 'AutoSkip is its own path');
 like($js, qr/musicIntroMode\(\) !== 'auto'/, 'AutoSkip runs only in auto');
