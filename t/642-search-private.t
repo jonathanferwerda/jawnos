@@ -73,6 +73,13 @@ like($uni, qr/jawnosSearchRefresh\(\)/, 'and the dock index');
 like($tpl, qr/\.search_app_unlock \{/, 'the unlock style is in the template');
 like($tpl, qr/\.search_app_private_note/, 'and the private-place note style');
 
+# --- private searches stay out of the locked history ------------------------
+like($js, qr/function recentVisible\(entry\)/, 'the recent list has a visibility rule');
+like($js, qr/!entry\.private \|\| state\.privateUnlocked/, 'private searches need the live grant');
+like($js, qr/private: mark/, 'a saved search records the mode it ran in');
+like($js, qr/function historyMatches[\s\S]*?recentVisible\(entry\)/, 'the recommendation history filters the same way');
+like($help, qr/kept in a history of their own/, 'the help topic says private searches leave the locked history');
+
 # --- the help topic says it ------------------------------------------------
 like($help, qr/records section offers Unlock/, 'the help topic names the Unlock');
 like($help, qr/The Unlock button beside the gear/, 'and the window\'s own Unlock button');

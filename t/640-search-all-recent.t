@@ -1,7 +1,8 @@
 # tests-for: public/js/manager/search.js templates/apps/search.html.ep
 # covers: the consolidated All tab (the house's apps and records, with the web
 #         loaded on request), measures drawn under the records, and the recent
-#         searches offered when the field is empty.
+#         searches offered when the field is empty, kept in separate public and
+#         private pools.
 
 use strict;
 use warnings;
@@ -60,6 +61,13 @@ like($js, qr/search_app_recent/, 'as clickable rows');
 like($js, qr/#search_app_recent_clear/, 'with a clear control');
 like($js, qr/recentStore\(\[\]\)/, 'the clear control empties the list');
 like($js, qr/if \(full && q\.length >= 2\) \{ recentSave\(q, tab\); \}/, 'only a full run with two letters is saved');
+like($js, qr/function recentVisible\(entry\)/, 'history has a visibility rule');
+like($js, qr/private: mark/, 'a search remembers the mode it ran in');
+like($js, qr/\(entry\.private \? 1 : 0\) === mark/, 'the same words are deduped within their mode');
+like($js, qr/var kept = \[\], pub = 0, priv = 0;/, 'each mode keeps its own ten');
+like($js, qr/!entry\.private \|\| state\.privateUnlocked/, 'private entries need the live grant');
+like($js, qr/if \(!recentVisible\(entry\)\) \{ return false; \}/, 'recentRender filters by the grant');
+like($js, qr/seen\[key\]/, 'visible history is deduped by words and tab');
 
 # --- the template carries the styles ----------------------------------------
 like($tpl, qr/\.search_app_recent \{/, 'the recent row style');

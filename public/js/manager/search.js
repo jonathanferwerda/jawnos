@@ -46,23 +46,51 @@
 		try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch (e) {}
 	}
 
-	// The last searches, newest first, deduped by the words and the tab they were
-	// run under. Only an explicit search (Enter, a tab, a chip) is kept, never a
-	// half-typed one, so the list is worth clicking.
+	// A search run while the window's private grant was live is kept apart: its
+	// words may name a private app, so the locked window must not offer them.
+	// Public searches show in both modes; private ones only when the grant is
+	// live again. An entry with no flag predates the split and is public.
+	function recentVisible(entry) {
+		return !!entry && !!entry.q && (!entry.private || state.privateUnlocked);
+	}
+
+	// The last searches, newest first, deduped by the words, the tab and the mode
+	// they were run under. Only an explicit search (Enter, a tab, a chip) is kept,
+	// never a half-typed one, so the list is worth clicking. Each mode keeps ten,
+	// in the overall newest-first order.
 	function recentSave(q, tab) {
 		if (tab !== 'all' && tab !== 'apps' && tab !== 'web') { return; }
-		var out = [{ q: q, tab: tab }];
+		var mark = state.privateUnlocked ? 1 : 0;
+		var out = [{ q: q, tab: tab, private: mark }];
 		$.each(recentLoad(), function (i, entry) {
-			if (entry && entry.q && (entry.q !== q || entry.tab !== tab)) {
-				out.push({ q: entry.q, tab: entry.tab || '' });
-			}
+			if (!entry || !entry.q) { return; }
+			if (entry.q === q && entry.tab === tab && (entry.private ? 1 : 0) === mark) { return; }
+			out.push({ q: entry.q, tab: entry.tab || '', private: entry.private ? 1 : 0 });
 		});
-		if (out.length > 10) { out = out.slice(0, 10); }
-		recentStore(out);
+		var kept = [], pub = 0, priv = 0;
+		$.each(out, function (i, entry) {
+			if (entry.private) {
+				if (priv >= 10) { return; }
+				priv++;
+			}
+			else {
+				if (pub >= 10) { return; }
+				pub++;
+			}
+			kept.push(entry);
+		});
+		recentStore(kept);
 	}
 
 	function recentRender() {
-		var list = $.grep(recentLoad(), function (entry) { return entry && entry.q; });
+		var seen = {};
+		var list = $.grep(recentLoad(), function (entry) {
+			if (!recentVisible(entry)) { return false; }
+			var key = (entry.tab || '') + '\u0000' + entry.q;
+			if (seen[key]) { return false; }
+			seen[key] = 1;
+			return true;
+		});
 		if (!list.length) { return false; }
 		var box = $('<div>');
 		box.append($('<div class="search_app_section"></div>').text(T('Recent searches')));
@@ -275,7 +303,7 @@
 		var out = [];
 		$.each(recentLoad(), function (i, entry) {
 			if (out.length >= 4) { return false; }
-			if (!entry || !entry.q) { return; }
+			if (!recentVisible(entry)) { return; }
 			if (entry.q.toLowerCase().indexOf(needle) < 0) { return; }
 			if (out.indexOf(entry.q) >= 0) { return; }
 			out.push(entry.q);
