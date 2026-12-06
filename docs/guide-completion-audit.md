@@ -42,12 +42,27 @@ perl scripts/guide_completion_audit.pl --conversation abc123 --verbose
 
 # machine-readable; exit 1 if anything is wrong
 perl scripts/guide_completion_audit.pl --days 7 --json --strict
+
+# only what happened since a fix, on one device
+perl scripts/guide_completion_audit.pl --since '2026-12-01 09:00' --device phone
 ```
 
 Options:
 
 - `--db PATH` — database to read (default `./database/jawnos.db`)
 - `--days N` — window in days (default 7)
+- `--since TIME` — read turns at or after `TIME` instead of the `--days`
+  window. It takes precedence over `--days`, and the report still carries the
+  supplied/default `days` for compatibility. Accepted forms:
+  - epoch milliseconds, 13 digits (e.g. `1796581282000`)
+  - epoch seconds, 10 digits (e.g. `1796581282`)
+  - `YYYY-MM-DD`, `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD HH:MM:SS`
+
+  The date forms are read in the **box's local zone** (via
+  `Time::Local::timelocal`), the same zone the report prints. A value it
+  cannot read is a clear error and exit 2.
+- `--device NAME` — read only turns whose `guide_turn.device` is exactly
+  `NAME`
 - `--json` — print one JSON object
 - `--verbose` — also list runs that completed cleanly
 - `--strict` — exit 1 when any finding is present
@@ -55,11 +70,16 @@ Options:
 - `--limit N` — show at most N findings (default all)
 - `--help` — usage, without opening a database
 
+`--days` and `--limit` need a whole number; anything else is a clear error and
+exit 2.
+
 ## JSON
 
 ```json
 {
   "days": 7,
+  "since": 1795976482000,
+  "device": "",
   "total": 123,
   "runs": 45,
   "findings": [
@@ -87,7 +107,12 @@ Options:
 ```
 
 `summary` counts findings per flag over the whole window, even when `--limit`
-shortens `findings`.
+shortens `findings`. `since` is the lower bound actually used, in epoch
+milliseconds (the `--since` value when given, otherwise `now - days`).
+`device` is the device filter, or an empty string when none is set.
+
+The human header prints `since <time>` (local zone) when `--since` was given
+and `last N day(s)` otherwise; it adds `device: NAME` when `--device` is set.
 
 ## Read-only
 

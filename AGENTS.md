@@ -195,6 +195,8 @@ translatable in the same change:
   and misses; `perl scripts/guide_completion_audit.pl --days 7` is the completion/loop audit — repeated
   failed actions, the six-step cap, a staged write re-staged on its confirmation, and a staged action
   whose app has a remembered no-confirmation rule. Both are read-only (`--json` for the machine form).
+  Configure → System runs both on the same cadence (the nightly tick is `guide_audit_tick`); the Sys
+  panel shows the speed/quality report and the completion summary and newest findings.
 - **Changing the icon set refreshes its WebP mirror.** `public/icons/sets/build.js` (and any
   `icon_set` change) rewrites PNGs under `public/icons`; in the same change run
   `perl scripts/optimize_images.pl --paths public/icons public/images --webp-cache ~/.president/asset_webp --webp-cache-only`.

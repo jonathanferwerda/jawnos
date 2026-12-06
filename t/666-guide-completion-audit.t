@@ -6,7 +6,8 @@
 #           waives confirmation. The script is driven as a process (--db,
 #           --days 1, --json) and the JSON findings/flags are asserted; the
 #           clean runs and the clean confirmation are not flagged, --strict
-#           exits 1 on findings, --conversation narrows the read, and --help
+#           exits 1 on findings, --conversation narrows the read, --device
+#           filters to one device, --since drops earlier turns, and --help
 #           exits 0 without a database.
 
 use strict;
@@ -35,7 +36,7 @@ $dbh->do(q{
 	create table guide_turn (
 		uuid text, timestamp text, conversation text, question text, answer text,
 		action text, action_args text, action_ok text, action_app text,
-		outcome text, path text
+		outcome text, path text, device text
 	)
 });
 $dbh->do(q{
@@ -45,14 +46,17 @@ $dbh->do(q{
 	)
 });
 
-my $now_ms = time() * 1000;
+my $now_ms = int(time() * 1000);
 my $base = $now_ms - 3600 * 1000;
 my $n = 0;
 my $at = sub { $n++; return $base + $n * 1000 };
+# A millisecond bound between the cap rows and the later runs.
+my $since_ms = $base + 8500;
 
-my @columns = qw(timestamp conversation question answer action action_args action_ok action_app outcome path);
+my @columns = qw(timestamp conversation question answer action action_args action_ok action_app outcome path device);
 my $insert = sub {
 	my (%row) = @_;
+	$row{'device'} = 'laptop' unless defined $row{'device'};
 	$dbh->do(
 		'insert into guide_turn (' . join(',', @columns) . ') values (' . join(',', ('?') x @columns) . ')',
 		undef, @row{@columns});
@@ -68,11 +72,11 @@ $insert->(timestamp => $at->(), conversation => 'clean', question => 'show my vo
 $insert->(timestamp => $at->(), conversation => 'clean', question => 'show my volume',
 	answer => 'The volume is 10.', action => 'done', action_ok => '1', outcome => 'ran');
 
-# 2. the cap: six failed volume steps, no terminal answer
+# 2. the cap: six failed volume steps, no terminal answer (on the phone)
 for (1 .. 6) {
 	$insert->(timestamp => $at->(), conversation => 'cap', question => 'turn it up',
 		action => 'volume', action_args => '{"delta":"+10"}', action_ok => '0',
-		outcome => 'failed', path => 'model');
+		outcome => 'failed', path => 'model', device => 'phone');
 }
 
 # 3. a success, then two failed retries of the same shape, no terminal answer
@@ -127,11 +131,28 @@ $dbh->disconnect;
 # --------------------------------------------------------------- run it
 sub run_script {
 	my (@args) = @_;
-	open(my $fh, '-|', $^X, $script, @args) or die "cannot run the audit: $!";
+	my $err_path = "$dir/stderr.txt";
+	unlink $err_path;
+	my $pid = open(my $fh, '-|');
+	die "cannot run the audit: $!" unless defined $pid;
+	if (!$pid) {
+		open(STDERR, '>', $err_path) or die "cannot redirect stderr: $!";
+		exec($^X, $script, @args) or die "cannot exec the audit: $!";
+	}
 	local $/;
 	my $out = <$fh> || '';
 	close $fh;
-	return ($out, $? >> 8);
+	my $code = $? >> 8;
+	my $err = '';
+	if (-e $err_path) {
+		open(my $efh, '<', $err_path);
+		if ($efh) {
+			local $/;
+			$err = <$efh> // '';
+			close $efh;
+		}
+	}
+	return ($out, $code, $err);
 }
 
 my ($json_text, $code) = run_script('--db', $db_path, '--days', '1', '--json');
@@ -201,10 +222,49 @@ my $one = decode_json($one_text);
 is($one->{'total'}, 6, 'the conversation filter reads only that conversation');
 is($one->{'runs'}, 1, 'and it is one run');
 
+# --------------------------------------------------------------- device
+my ($phone_text, $phone_code) = run_script('--db', $db_path, '--days', '1', '--json',
+	'--device', 'phone');
+is($phone_code, 0, 'the device filter exits 0');
+my $phone = decode_json($phone_text);
+is($phone->{'device'}, 'phone', 'the report carries the device filter');
+is($phone->{'total'}, 6, 'the device filter reads only that device');
+is($phone->{'runs'}, 1, 'and those rows are one run');
+my $phone_cap;
+foreach my $finding ( @{ $phone->{'findings'} } ) {
+	next unless ($finding->{'conversation'} // '') eq 'cap';
+	next unless grep { $_ eq 'cap' } @{ $finding->{'flags'} || [] };
+	$phone_cap = $finding;
+}
+ok($phone_cap, 'the phone run still shows the cap finding');
+
+# --------------------------------------------------------------- since
+like("$since_ms", qr/^\d{13}$/, 'the since bound is a 13-digit millisecond stamp');
+my ($since_text, $since_code) = run_script('--db', $db_path, '--json', '--since', $since_ms);
+is($since_code, 0, 'the since filter exits 0');
+my $since_report = decode_json($since_text);
+is($since_report->{'since'}, $since_ms, 'the report carries the since bound');
+is($since_report->{'total'}, 11, 'the since filter drops the early rows');
+my %since_conversations = map { ($_->{'conversation'} // '') => 1 } @{ $since_report->{'findings'} };
+ok(!exists $since_conversations{'clean'}, 'the clean run before the bound is excluded');
+ok(!exists $since_conversations{'cap'}, 'the cap run before the bound is excluded');
+ok(exists $since_conversations{'last'}, 'a run after the bound is read');
+
+my ($bad_days_out, $bad_days_code, $bad_days_err) = run_script('--db', $db_path, '--days', 'lots');
+is($bad_days_code, 2, 'a bad --days value exits 2');
+like($bad_days_err, qr/needs a whole number/, 'and says it needs a whole number');
+
+my ($bad_since_out, $bad_since_code, $bad_since_err) = run_script('--db', $db_path, '--since', 'whenever');
+is($bad_since_code, 2, 'a bad --since value exits 2');
+like($bad_since_err, qr/cannot read --since/, 'and names the unreadable value');
+
 my ($help, $help_code) = run_script('--help');
 is($help_code, 0, '--help exits 0 without a database');
 like($help, qr/guide_completion_audit\.pl/, 'the help names the script');
 like($help, qr/--strict/, 'the help lists --strict');
 like($help, qr/--json/, 'the help lists --json');
+like($help, qr/--since/, 'the help lists --since');
+like($help, qr/--device/, 'the help lists --device');
+like($help, qr/epoch milliseconds/, 'the help explains the --since forms');
 
 done_testing();

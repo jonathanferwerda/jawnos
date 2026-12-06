@@ -197,6 +197,43 @@
 				</p>
 				<% my $pressure = $misses->{'semantic_pressure'} || {}; %>
 				<% if ($pressure->{'text'}) { %><p class="cfg-note"><%= &subs::ui($pressure->{'text'}) %></p><% } %>
+				<%# The completion/loop audit rides on the same run. An older report has no
+				   `completion` field, so nothing extra is drawn until the next run fills it. %>
+				<% my $completion = $ga->{'completion'}; %>
+				<% if (ref $completion eq 'HASH' && !$completion->{'ok'}) { %>
+					<p class="cfg-note"><%= &subs::ui('Completion audit failed') %>: <%= $completion->{'error'} || '' %></p>
+				<% } elsif (ref $completion eq 'HASH') { %>
+					<% my $csum = $completion->{'summary'} || {}; %>
+					<% my $cfind = $completion->{'findings'} || []; %>
+					<p class="cfg-note">
+					<b><%= &subs::ui('Completion audit') %></b> &middot;
+					<%= &subs::ui('findings') %> <%= scalar @{$cfind} %> &middot;
+					<%= &subs::ui('cap') %> <%= $csum->{'cap'} || 0 %> &middot;
+					<%= &subs::ui('repeated failed action') %> <%= $csum->{'repeat_failed'} || 0 %> &middot;
+					<%= &subs::ui('retry after success') %> <%= $csum->{'retry_after_success'} || 0 %> &middot;
+					<%= &subs::ui('staged loop') %> <%= $csum->{'staged_loop'} || 0 %> &middot;
+					<%= &subs::ui('no final answer') %> <%= $csum->{'no_terminal'} || 0 %> &middot;
+					<%= &subs::ui('staged despite a no-confirmation rule') %> <%= $csum->{'waived_but_staged'} || 0 %>
+					</p>
+					<% if (@{$cfind}) { %>
+						<% my @shown = @{$cfind}; @shown = @shown[0 .. 4] if @shown > 5; %>
+						<div class="cfg-scroll">
+							<table>
+								<thead><tr><th><%= &subs::ui('Time') %></th><th><%= &subs::ui('Question') %></th><th><%= &subs::ui('Flags') %></th><th><%= &subs::ui('Terminal') %></th></tr></thead>
+								<tbody>
+								<% foreach my $f ( @shown ) { %>
+									<tr>
+										<td><span class="time" timestamp="<%= $f->{'started_at'} %>"></span></td>
+										<td><%= $f->{'question'} %></td>
+										<td><%= join(', ', @{ $f->{'flags'} || [] }) %></td>
+										<td><%= defined $f->{'terminal'} && length $f->{'terminal'} ? $f->{'terminal'} : &subs::ui('none') %></td>
+									</tr>
+								<% } %>
+								</tbody>
+							</table>
+						</div>
+					<% } %>
+				<% } %>
 			<% } else { %>
 				<p class="cfg-note"><%= &subs::ui('No audit has run yet.') %></p>
 			<% } %>

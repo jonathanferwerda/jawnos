@@ -63,7 +63,9 @@ or staged a write for an app with a remembered no-confirmation rule. A
 ask for a later `say`/`done`. `--json`
 is the machine form and `--strict` exits 1 when a finding is present. The
 flags, the JSON shape and the `action_args` redaction limit are
-`docs/guide-completion-audit.md`.
+`docs/guide-completion-audit.md`. Configure → System runs it with the Guide
+audit on the same cadence, and the Sys panel shows the summary counts and the
+newest findings beside the speed and quality report.
 
 ## The step budget
 

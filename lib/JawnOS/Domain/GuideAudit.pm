@@ -156,6 +156,42 @@ sub guide_audit_run {
 	my $data = eval { JSON::PP->new->utf8->decode($out) };
 	return $finish->($fail->('the audit returned invalid JSON')) unless ref $data eq 'HASH';
 
+	# The completion/loop audit rides on the same run and the same window. A
+	# failure here is recorded inside the report but never fails the Guide
+	# audit: the speed/quality report still banks, and the panel shows the
+	# completion error beside it. The completion JSON already bounds every
+	# excerpt, so it is kept as the script prints it.
+	my $completion_script = "$repo/scripts/guide_completion_audit.pl";
+	my $completion = { ok => 0, error => 'the checkout has no scripts/guide_completion_audit.pl' };
+	if (-f $completion_script) {
+		my ($cout, $ccode) = ('', 1);
+		my $started = eval {
+			open(my $cfh, '-|', $^X, $completion_script, '--json', '--days', $days) or die "open: $!\n";
+			local $/;
+			$cout = <$cfh> // '';
+			close $cfh;
+			$ccode = $? >> 8;
+			1;
+		};
+		if (!$started) {
+			$completion = { ok => 0, error => 'the completion audit could not start' };
+		}
+		elsif ($ccode != 0) {
+			$completion = { ok => 0, error => 'the completion audit did not return a report' };
+		}
+		else {
+			my $cdata = eval { JSON::PP->new->utf8->decode($cout) };
+			if (ref $cdata eq 'HASH') {
+				$cdata->{'ok'} = 1;
+				$completion = $cdata;
+			}
+			else {
+				$completion = { ok => 0, error => 'the completion audit returned invalid JSON' };
+			}
+		}
+	}
+	$data->{'completion'} = $completion;
+
 	$data->{'at'}      = $now;
 	$data->{'attempt'} = $now;
 	$data->{'ok'}      = 1;

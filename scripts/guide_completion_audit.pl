@@ -2,6 +2,7 @@
 # guide_completion_audit.pl - find Guide turns that did not finish the job.
 #
 #   perl scripts/guide_completion_audit.pl [--db PATH] [--days N] [--json]
+#                                          [--since TIME] [--device NAME]
 #                                          [--verbose] [--strict]
 #                                          [--conversation NAME] [--limit N]
 #
@@ -17,6 +18,7 @@ use strict;
 use warnings;
 use FindBin;
 use JSON::PP ();
+use Time::Local qw(timelocal);
 
 # The flag order is the order a report shows them and the JSON summary carries.
 my @FLAG_ORDER = qw(cap repeat_failed retry_after_success staged_loop no_terminal waived_but_staged);
@@ -220,6 +222,8 @@ sub _success_label {
 
 # The report, from rows already in memory. opts:
 #   days          window length (default 7)
+#   since         lower bound in epoch ms (default now - days)
+#   device        only turns from this device (optional)
 #   limit         cap on the findings list (default 0 = all)
 #   rules         decoded __president/guide_rules (optional)
 #   include_clean add clean_runs for the human --verbose view (optional)
@@ -231,6 +235,9 @@ sub guide_completion_report {
 		? int($opts{'days'}) : 7;
 	my $limit = (defined $opts{'limit'} && $opts{'limit'} =~ /^\d+$/ && $opts{'limit'} > 0)
 		? int($opts{'limit'}) : 0;
+	my $since = (defined $opts{'since'} && "$opts{'since'}" =~ /^\d+$/)
+		? int($opts{'since'}) : $now - $days * 86400 * 1000;
+	my $device = (defined $opts{'device'} && length "$opts{'device'}") ? "$opts{'device'}" : '';
 	my $waivers = _rule_waivers($opts{'rules'} || []);
 
 	# Group by conversation, then time, then rowid. The caller normally hands
@@ -413,6 +420,8 @@ sub guide_completion_report {
 
 	my $report = {
 		days => $days,
+		since => $since,
+		device => $device,
 		total => $total,
 		runs => scalar @runs,
 		findings => \@shown,
@@ -430,6 +439,36 @@ sub _format_time {
 	return sprintf('%04d-%02d-%02d %02d:%02d', $t[5] + 1900, $t[4] + 1, $t[3], $t[2], $t[1]);
 }
 
+# Parse a --since value into epoch milliseconds. Accepts an epoch millisecond
+# timestamp (13 digits), an epoch seconds timestamp (10 digits), or a local
+# date/time (YYYY-MM-DD, YYYY-MM-DD HH:MM, YYYY-MM-DD HH:MM:SS) in the box's
+# zone. Returns the millisecond value, or an empty list when it cannot be read.
+sub _parse_since {
+	my ($value) = @_;
+	return () unless defined $value;
+	my $s = "$value";
+	$s =~ s/^\s+|\s+$//g;
+	return () unless length $s;
+	return (int($s)) if $s =~ /^\d{13}$/;
+	return (int($s) * 1000) if $s =~ /^\d{10}$/;
+	my ($y, $mo, $d, $h, $mi, $sec) = (undef, undef, undef, 0, 0, 0);
+	if ($s =~ /^(\d{4})-(\d{2})-(\d{2})$/) {
+		($y, $mo, $d) = ($1, $2, $3);
+	}
+	elsif ($s =~ /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/) {
+		($y, $mo, $d, $h, $mi) = ($1, $2, $3, $4, $5);
+	}
+	elsif ($s =~ /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/) {
+		($y, $mo, $d, $h, $mi, $sec) = ($1, $2, $3, $4, $5, $6);
+	}
+	else {
+		return ();
+	}
+	my $epoch = eval { timelocal($sec, $mi, $h, $d, $mo - 1, $y) };
+	return () unless defined $epoch;
+	return (int($epoch) * 1000);
+}
+
 sub _cause {
 	my ($finding) = @_;
 	my %has = map { $_ => 1 } @{ $finding->{'flags'} || [] };
@@ -445,7 +484,12 @@ sub _cause {
 
 sub guide_completion_print {
 	my ($report, %opts) = @_;
-	printf "guide completion audit - last %d day(s)\n", $report->{'days'};
+	my $device = defined $report->{'device'} ? "$report->{'device'}" : '';
+	my $window = $opts{'since_given'}
+		? 'since ' . _format_time($report->{'since'})
+		: sprintf('last %d day(s)', $report->{'days'});
+	$window .= '  device: ' . $device if length $device;
+	printf "guide completion audit - %s\n", $window;
 	printf "database: %s\n", (defined $opts{'database'} && length $opts{'database'}) ? $opts{'database'} : '(unknown path)';
 	my $findings = scalar @{ $report->{'findings'} };
 	if (defined $report->{'finding_count'} && $report->{'finding_count'} > $findings) {
@@ -526,12 +570,46 @@ sub main {
 	my %opt = (
 		db => './database/jawnos.db', days => 7, json => 0, verbose => 0,
 		strict => 0, conversation => '', limit => 0, help => 0,
+		since => undef, device => '',
 	);
 	for (my $i = 0; $i < @argv; $i++) {
 		my $arg = $argv[$i];
-		if ($arg eq '--db' && defined $argv[$i + 1]) { $opt{'db'} = $argv[++$i] }
-		elsif ($arg eq '--days' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) { $opt{'days'} = $argv[++$i] }
-		elsif ($arg eq '--limit' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) { $opt{'limit'} = $argv[++$i] }
+		if ($arg eq '--db') {
+			unless (defined $argv[$i + 1]) {
+				print STDERR "guide completion audit: --db needs a path\n";
+				return 2;
+			}
+			$opt{'db'} = $argv[++$i];
+		}
+		elsif ($arg eq '--days' || $arg eq '--limit') {
+			my $value = $argv[$i + 1];
+			unless (defined $value && $value =~ /^\d+$/) {
+				print STDERR "guide completion audit: $arg needs a whole number\n";
+				return 2;
+			}
+			$opt{ substr($arg, 2) } = $argv[++$i];
+		}
+		elsif ($arg eq '--since') {
+			my $value = $argv[$i + 1];
+			if (!defined $value || !length $value) {
+				print STDERR "guide completion audit: --since needs a time (epoch ms, epoch seconds, or YYYY-MM-DD[ HH:MM[:SS]])\n";
+				return 2;
+			}
+			my ($ms) = _parse_since($value);
+			unless (defined $ms) {
+				print STDERR "guide completion audit: cannot read --since '$value' (use epoch ms, epoch seconds, or YYYY-MM-DD[ HH:MM[:SS]])\n";
+				return 2;
+			}
+			$opt{'since'} = $ms;
+			$i++;
+		}
+		elsif ($arg eq '--device') {
+			unless (defined $argv[$i + 1]) {
+				print STDERR "guide completion audit: --device needs a name\n";
+				return 2;
+			}
+			$opt{'device'} = $argv[++$i];
+		}
 		elsif ($arg eq '--conversation' && defined $argv[$i + 1]) { $opt{'conversation'} = $argv[++$i] }
 		elsif ($arg eq '--json') { $opt{'json'} = 1 }
 		elsif ($arg eq '--verbose') { $opt{'verbose'} = 1 }
@@ -549,11 +627,16 @@ sub main {
 guide_completion_audit.pl - find Guide runs that did not complete (read-only)
 
   perl scripts/guide_completion_audit.pl [--db PATH] [--days N] [--json]
+                                         [--since TIME] [--device NAME]
                                          [--verbose] [--strict]
                                          [--conversation NAME] [--limit N]
 
   --db PATH          database to read (default ./database/jawnos.db)
   --days N           how many days back to read (default 7)
+  --since TIME       read turns at or after TIME instead of --days. TIME is
+                     epoch milliseconds (13 digits), epoch seconds (10 digits),
+                     or YYYY-MM-DD[ HH:MM[:SS]] in the box's local zone
+  --device NAME      read one device's turns only (guide_turn.device exactly)
   --json             print the report as one JSON object
   --verbose          also list runs that completed cleanly
   --strict           exit 1 when any finding is present
@@ -583,13 +666,17 @@ USAGE
 	}
 
 	my $now = int(time() * 1000);
-	my $since = $now - $opt{'days'} * 86400 * 1000;
+	my $since = defined $opt{'since'} ? $opt{'since'} : $now - $opt{'days'} * 86400 * 1000;
 	my $sql = 'select rowid as _rowid, * from guide_turn'
 		. ' where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?';
 	my @bind = ($since, $now);
 	if (length $opt{'conversation'}) {
 		$sql .= ' and conversation = ?';
 		push @bind, $opt{'conversation'};
+	}
+	if (length $opt{'device'}) {
+		$sql .= ' and device = ?';
+		push @bind, $opt{'device'};
 	}
 	$sql .= ' order by conversation asc, cast(timestamp as integer) asc, rowid asc';
 	my $rows = eval { $dbh->selectall_arrayref($sql, { Slice => {} }, @bind) };
@@ -613,6 +700,8 @@ USAGE
 
 	my $report = guide_completion_report($rows, $now,
 		days => $opt{'days'},
+		since => $since,
+		device => $opt{'device'},
 		limit => $opt{'limit'},
 		rules => $rules,
 		include_clean => ($opt{'verbose'} && !$opt{'json'}) ? 1 : 0,
@@ -623,7 +712,8 @@ USAGE
 		print JSON::PP->new->canonical->encode($report), "\n";
 	}
 	else {
-		guide_completion_print($report, database => $db_path, verbose => $opt{'verbose'});
+		guide_completion_print($report, database => $db_path, verbose => $opt{'verbose'},
+			since_given => defined $opt{'since'} ? 1 : 0);
 	}
 
 	my $any = grep { $report->{'summary'}{$_} } @FLAG_ORDER;

@@ -825,6 +825,8 @@ sub action_19401 {
 	my $speed = $report->{'speed'} || {};
 	my $misses = $report->{'misses'} || {};
 	my $pressure = $misses->{'semantic_pressure'} || {};
+	my $completion = $report->{'completion'} || {};
+	my $cfind = $completion->{'findings'} || [];
 	return $c->render(json => {
 		ok         => $ok ? 1 : 0,
 		at         => $report->{'at'} || 0,
@@ -835,6 +837,9 @@ sub action_19401 {
 		misses     => $misses->{'total'} || 0,
 		semantic   => $pressure->{'text'} || '',
 		error      => $report->{'error'} || '',
+		completion_ok       => $completion->{'ok'} ? 1 : 0,
+		completion_findings => scalar @{$cfind},
+		completion_summary  => $completion->{'summary'} || {},
 	});
 }
 

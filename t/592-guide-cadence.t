@@ -3,8 +3,9 @@
 #           cadence defaults, the interval and report window, next/due from a
 #           banked report, the read/write round-trip of the report setting, the
 #           run's failure when the script is missing and its success path, the
-#           Configure route's JSON answer, and the template, jobs, help and JS
-#           wiring.
+#           completion/loop audit riding on the same run (including a missing
+#           completion script), the Configure route's JSON answer, and the
+#           template, jobs, help and JS wiring.
 
 use strict;
 use warnings;
@@ -149,6 +150,9 @@ require "$root/lib/JawnOS/Domain/GuideAudit.pm";
 	write_file("$dir/scripts/guide_audit.pl", <<'FAKE');
 print '{"days":7,"total":4,"speed":{"fast_share":75,"p50":10,"p95":20},"misses":{"total":1,"semantic_pressure":{"text":"one miss over four turns"}}}';
 FAKE
+	write_file("$dir/scripts/guide_completion_audit.pl", <<'FAKE');
+print '{"days":7,"total":4,"runs":2,"findings":[{"conversation":"c1","question":"turn the light on","started_at":1000,"actions":[],"flags":["no_terminal"],"terminal":null}],"summary":{"cap":0,"repeat_failed":0,"retry_after_success":0,"staged_loop":0,"no_terminal":1,"waived_but_staged":0}}';
+FAKE
 	my (%store, %settings);
 	{
 		package FakeMinion;
@@ -175,6 +179,47 @@ FAKE
 	is($report->{'reason'}, 'test', 'with the reason it ran');
 	is($report->{'at'}, 1_000_000_000_000, 'stamped when it finished');
 	is($settings{'guide_audit_report'}{'device'}, 'machine-a', 'the report names this machine');
+	my $completion = $report->{'completion'} || {};
+	is($completion->{'ok'}, 1, 'the completion audit rides on the same run');
+	is(scalar @{ $completion->{'findings'} || [] }, 1, 'carrying its findings');
+	is($completion->{'summary'}{'no_terminal'}, 1, 'and its summary');
+}
+
+# ---- a missing completion script keeps the guide report ---------------------
+{
+	no warnings 'redefine';
+	my $dir = tempdir(CLEANUP => 1);
+	make_path("$dir/scripts");
+	write_file("$dir/scripts/guide_audit.pl", <<'FAKE');
+print '{"days":7,"total":2,"speed":{"fast_share":50}}';
+FAKE
+	my (%store, %settings);
+	{
+		package FakeMinion;
+		sub lock   { 1 }
+		sub unlock { 1 }
+	}
+	package main;
+	local *subs::home = sub { $dir };
+	local *subs::ai_house_me = sub { 'machine-a' };
+	local *subs::minion_grabber = sub { bless {}, 'FakeMinion' };
+	local *subs::rightNow = sub { 1_000_000_000_000 };
+	local *subs::setting_setter = sub {
+		my ($h) = @_;
+		$settings{ $h->{'setting'} } = $h;
+		$store{ $h->{'setting'} } = $h->{'value'};
+		return {};
+	};
+	local *subs::setting_grabber = sub { my ($h) = @_; return $store{ $h->{'setting'} } };
+
+	ok(&subs::guide_audit_run({ reason => 'test' }), 'the guide audit still banks');
+	my $report = &subs::guide_audit_report();
+	is($report->{'ok'}, 1, 'the guide report stays ok');
+	is($report->{'total'}, 2, 'with what the guide script found');
+	my $completion = $report->{'completion'} || {};
+	is($completion->{'ok'}, 0, 'the completion audit is marked failed');
+	like($completion->{'error'}, qr/no scripts\/guide_completion_audit\.pl/,
+		'saying the completion script is missing');
 }
 
 # ---- the Configure button answers with the report's key fields -------------
@@ -198,6 +243,11 @@ package main;
 				total => 2,
 				semantic_pressure => { text => 'two misses over five turns' },
 			},
+			completion => {
+				ok       => 1,
+				findings => [ { flags => ['cap'] }, { flags => ['no_terminal'] } ],
+				summary  => { cap => 1, no_terminal => 1 },
+			},
 		};
 	};
 	my $c = FakeCtx->new;
@@ -212,6 +262,9 @@ package main;
 	is($json->{'misses'}, 2, 'the misses');
 	like($json->{'semantic'}, qr/two misses/, 'and the semantic-pressure line');
 	is($json->{'error'}, '', 'with no error on a good run');
+	is($json->{'completion_ok'}, 1, 'the route answers the completion audit ok');
+	is($json->{'completion_findings'}, 2, 'with its finding count');
+	is($json->{'completion_summary'}{'cap'}, 1, 'and its summary');
 }
 
 # ---- the wiring: route, template, jobs, help and JS ------------------------
@@ -225,6 +278,12 @@ like($tpl, qr/class="guide_audit_enabled"/, 'with the butler switch');
 like($tpl, qr/class="guide_audit_cadence"/, 'the cadence');
 like($tpl, qr/class="button guide_audit_run"/, 'and the run-now button');
 like($tpl, qr/semantic_pressure/, 'showing the semantic-pressure line');
+like($tpl, qr/Completion audit/, 'the Sys panel names the completion audit');
+like($tpl, qr/completion/, 'and shows the completion report');
+like($tpl, qr/repeat_failed/, 'with the repeated-failure summary');
+like($tpl, qr/retry_after_success/, 'the retry-after-success summary');
+like($tpl, qr/staged_loop/, 'the staged-loop summary');
+like($tpl, qr/waived_but_staged/, 'and the no-confirmation-rule summary');
 
 like(read_file("$root/perl/jobs.pl"), qr/guide_audit_tick/,
 	'the master ticks the Guide audit');
@@ -232,6 +291,8 @@ like(read_file("$root/perl/help/topics_configure.pl"), qr/Guide audit/,
 	'the Configure help topic names the block');
 like(read_file("$root/perl/help/topics_configure.pl"), qr/turn ledger/,
 	'and says what it reads');
+like(read_file("$root/perl/help/topics_configure.pl"), qr/completion and loop audit/,
+	'and names the completion/loop audit');
 
 my $js = read_file("$root/public/js/manager/configure/14_guide_audit.js");
 like($js, qr#/manager/configure/guide_audit/run#, 'the script posts the run route');
