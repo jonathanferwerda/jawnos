@@ -57,6 +57,16 @@ sub _is_terminal {
 	return $action eq 'say' || $action eq 'ask' || $action eq 'done';
 }
 
+# A verified or confirmed outcome is a completion even without a following
+# say/done: the browser loop stops on the read-back and shows its observation.
+sub _is_completion {
+	my ($row) = @_;
+	return 1 if _is_terminal($row);
+	my $outcome = lc($row->{'outcome'} // '');
+	return 1 if $outcome eq 'verified' || $outcome eq 'confirmed';
+	return 0;
+}
+
 # An action row is anything with a named command that is not the terminal
 # say/ask/done. A plain ask row (no action) is neither.
 sub _is_action {
@@ -237,7 +247,7 @@ sub guide_completion_report {
 		$total++;
 		my $conversation = defined $row->{'conversation'} ? "$row->{'conversation'}" : '';
 		my $question = defined $row->{'question'} ? "$row->{'question'}" : '';
-		my $terminal = _is_terminal($row);
+		my $terminal = _is_completion($row);
 		if (!$current
 			|| $current->{'conversation'} ne $conversation
 			|| $current->{'question'} ne $question
@@ -260,7 +270,7 @@ sub guide_completion_report {
 		my @actions = grep { _is_action($_) } @{ $run->{'rows'} };
 		my ($terminal_row, $last_success);
 		foreach my $row ( @{ $run->{'rows'} } ) {
-			$terminal_row = $row if _is_terminal($row);
+			$terminal_row = $row if _is_completion($row);
 			$last_success = $row if _is_action($row) && _is_success($row);
 		}
 		$run->{'actions'} = \@actions;
@@ -352,7 +362,7 @@ sub guide_completion_report {
 					started_at => $run->{'started_at'},
 					actions => [ map { _success_label($_) } @{ $run->{'actions'} } ],
 					terminal => defined $run->{'terminal_row'}
-						? _excerpt($run->{'terminal_row'}{'answer'} // $run->{'terminal_row'}{'action'}, 160)
+						? _excerpt($run->{'terminal_row'}{'answer'} // $run->{'terminal_row'}{'outcome'} // $run->{'terminal_row'}{'action'}, 160)
 						: undef,
 				};
 			}
@@ -378,7 +388,7 @@ sub guide_completion_report {
 			flags => \@run_flags,
 			last_success => defined $run->{'last_success_row'} ? _success_label($run->{'last_success_row'}) : undef,
 			terminal => defined $run->{'terminal_row'}
-				? _excerpt($run->{'terminal_row'}{'answer'} // $run->{'terminal_row'}{'action'}, 160)
+				? _excerpt($run->{'terminal_row'}{'answer'} // $run->{'terminal_row'}{'outcome'} // $run->{'terminal_row'}{'action'}, 160)
 				: undef,
 		};
 	}

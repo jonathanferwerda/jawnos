@@ -26,6 +26,11 @@ no-confirmation idea (`without … confirm`, `no … confirm`, `don't ask for
 confirmation`, `never … confirm`, `confirm … off`); naming the app alone does
 not waive the tick.
 
+A `verified` or `confirmed` action is a completion: the browser loop stops on
+the read-back and shows its observation, so the audit does not require a later
+`say`/`done`. A run with an earlier orphan step and a verified finish is
+therefore clean.
+
 ## Usage
 
 ```sh

@@ -102,6 +102,15 @@ $insert->(timestamp => $at->(), conversation => 'confirm', question => 'yes',
 	action => 'app', action_args => $timer_args, action_ok => '1',
 	action_app => 'timer', outcome => 'verified', path => 'confirm');
 
+# 5b. an orphan action followed by a verified completion: the loop stops with
+#     the observation, so no say/done turn is needed and the run is clean.
+$insert->(timestamp => $at->(), conversation => 'resume', question => 'pause music',
+	action => 'app', action_args => $app_args, action_ok => '',
+	action_app => 'music', outcome => '');
+$insert->(timestamp => $at->(), conversation => 'resume', question => 'pause music',
+	action => 'app', action_args => $app_args, action_ok => '1',
+	action_app => 'music', outcome => 'verified', path => 'model');
+
 # 6. a staged write for an app whose rule already says not to confirm
 $insert->(timestamp => $at->(), conversation => 'waived', question => 'pause the music',
 	action => 'app', action_args => $app_args, action_ok => '1',
@@ -131,8 +140,8 @@ my $report = eval { decode_json($json_text) };
 ok(ref $report eq 'HASH', 'the audit prints one JSON object') or BAIL_OUT($json_text);
 
 is($report->{'days'}, 1, 'the report carries the window');
-is($report->{'total'}, 17, 'every seeded row is in the window');
-is($report->{'runs'}, 9, 'the rows group into nine runs');
+is($report->{'total'}, 19, 'every seeded row is in the window');
+is($report->{'runs'}, 10, 'the rows group into ten runs');
 is(ref $report->{'findings'}, 'ARRAY', 'findings is an array');
 is(ref $report->{'summary'}, 'HASH', 'summary is an object');
 
@@ -169,6 +178,8 @@ ok(!(grep { ($_->{'conversation'} // '') eq 'clean' } @findings),
 	'the clean run is not flagged');
 ok(!(grep { ($_->{'conversation'} // '') eq 'confirm' } @findings),
 	'the clean confirmation is not flagged');
+ok(!(grep { ($_->{'conversation'} // '') eq 'resume' } @findings),
+	'an orphan step followed by a verified completion is not flagged');
 
 cmp_ok($report->{'summary'}{'cap'}, '>=', 1, 'the summary counts the cap');
 cmp_ok($report->{'summary'}{'repeat_failed'}, '>=', 1, 'the summary counts repeated failures');

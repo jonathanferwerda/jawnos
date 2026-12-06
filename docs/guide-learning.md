@@ -58,7 +58,9 @@ The ledger also answers the harder question: did the Guide finish?
 and loop audit. It flags a run that spent the six-action cap, repeated the same
 failed action shape, retried after a success, staged the same write again on
 the confirmation that should have run it, has no terminal `say`/`ask`/`done`,
-or staged a write for an app with a remembered no-confirmation rule. `--json`
+or staged a write for an app with a remembered no-confirmation rule. A
+`verified` or `confirmed` action ends a run successfully, so the audit does not
+ask for a later `say`/`done`. `--json`
 is the machine form and `--strict` exits 1 when a finding is present. The
 flags, the JSON shape and the `action_args` redaction limit are
 `docs/guide-completion-audit.md`.
