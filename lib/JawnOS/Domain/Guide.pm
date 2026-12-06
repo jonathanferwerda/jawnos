@@ -1398,6 +1398,19 @@ my %GUIDE_FAST_PARAMS = (
 	weather => { when => 'now' },
 	agenda  => { period => 'today' },
 	brief   => {},
+	# The other safe reads. Their real params come from the extractors below;
+	# a row here is what makes the action eligible for the fast path at all.
+	records => { kind => 'appointment', sort => 'newest', limit => '20' },
+	recall  => { mode => 'friends' },
+	measure => { measure => 'weight' },
+	history => { which => 'last', kind => 'person' },
+	person  => { field => 'who' },
+	place   => { mode => 'where' },
+	media   => { mode => 'count' },
+	find    => {},
+	lookup  => {},
+	task    => { mode => 'open' },
+	note    => { last => 1 },
 );
 my $GUIDE_FAST_SCORE = 0.75;
 my $GUIDE_FAST_MARGIN = 0.25;
@@ -1506,23 +1519,280 @@ my %GUIDE_FAST_INTENT = (
 	brief => {},
 );
 
+# Helpers for the extra safe reads. They are lexical coderefs, not named subs,
+# so the domain loader's name map is unchanged. Every extractor answers only the
+# shape it was built for; an ambiguous or differently-shaped question returns
+# undef and the model keeps the turn.
+my $guide_fast_text = sub {
+	my ($text) = @_;
+	my $s = lc(defined $text ? "$text" : '');
+	$s =~ s/[\x{2018}\x{2019}]/'/g;
+	$s =~ s/[^a-z0-9']+/ /g;
+	$s =~ s/\s+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	return $s;
+};
+my $guide_fast_flat = sub {
+	my $s = $guide_fast_text->($_[0]);
+	$s =~ s/'//g;
+	return $s;
+};
+my $guide_fast_period = sub {
+	my ($flat) = @_;
+	return 'today' if $flat =~ /\btoday\b/;
+	return 'yesterday' if $flat =~ /\byesterday\b/;
+	return 'last week' if $flat =~ /\blast week\b/;
+	return 'this week' if $flat =~ /\bthis week\b/;
+	return 'last month' if $flat =~ /\blast month\b/;
+	return 'this month' if $flat =~ /\bthis month\b/;
+	return 'last year' if $flat =~ /\blast year\b/;
+	return 'this year' if $flat =~ /\bthis year\b/;
+	return undef;
+};
+my $guide_fast_query_value = sub {
+	my ($q) = @_;
+	return undef unless defined $q;
+	$q =~ s/^\s+|\s+$//g;
+	1 while $q =~ s/\s+(?:please|for me|right now|now)$//;
+	return undef unless length $q;
+	my @w = grep { length($_) > 1 && !$GUIDE_RULE_STOP{$_} } split /\s+/, $q;
+	return undef unless @w;
+	return $q;
+};
+my $guide_fast_query = sub {
+	my ($text, $re) = @_;
+	return undef unless defined $text && $text =~ $re;
+	return $guide_fast_query_value->($1);
+};
+
+my $guide_fast_records = sub {
+	my ($text, $flat) = @_;
+	my $kind;
+	if    ($flat =~ /\bappointment\s+(?:log|records?)\b/ || $flat =~ /\brecords?\s+(?:of|for)\s+appointments?\b/) { $kind = 'appointment' }
+	elsif ($flat =~ /\bnotes?\s+records?\b/ || $flat =~ /\brecords?\s+(?:of|for)\s+notes?\b/) { $kind = 'note' }
+	elsif ($flat =~ /\bplace\s+(?:fixes|records?)\b/ || $flat =~ /\brecords?\s+(?:of|for)\s+places?\b/) { $kind = 'place' }
+	elsif ($flat =~ /\bmeasure(?:ment)?\s+(?:records?|readings?)\b/) { $kind = 'measure' }
+	elsif ($flat =~ /\bevaluation\s+records?\b/) { $kind = 'evaluation' }
+	return undef unless defined $kind;
+	# A count, a sum or a named period needs the model's own bounding.
+	return undef if $flat =~ /\b(?:how many|count|total|sum|this|last|today|yesterday|week|month|year)\b/;
+	return { kind => $kind, sort => 'newest', limit => '20' };
+};
+
+my $guide_fast_recall = sub {
+	my ($text, $flat) = @_;
+	return { mode => 'friends' } if $flat =~ /\b(?:who\s+are\s+my\s+friends|my\s+friends)\b/;
+	my $period = $guide_fast_period->($flat);
+	if ($flat =~ /\bwho\s+(?:have\s+i|did\s+i)\s+seen\b/ || $flat =~ /\bpeople\s+i\s+(?:have\s+seen|saw)\b/) {
+		return undef unless defined $period;
+		return { mode => 'people', period => $period };
+	}
+	if ($flat =~ /\b(?:who\s+have\s+i\s+not\s+seen|who\s+haven'?t\s+i\s+seen|unseen)\b/) {
+		return undef unless defined $period;
+		return { mode => 'unseen', period => $period };
+	}
+	if ($flat =~ /\bwho\s+(?:did\s+i|do\s+i)\s+spend\s+the\s+most\s+time\s+with\b/) {
+		return undef unless defined $period;
+		return { mode => 'most_time', period => $period };
+	}
+	return undef;
+};
+
+my $guide_fast_measure = sub {
+	my ($text, $flat) = @_;
+	if ($flat =~ /\b(?:last|latest|most recent)\b.*\bweigh(?:t|ed|ing)?\b/ || $flat =~ /\bwhen\s+did\s+i\s+last\s+weigh\b/) {
+		return { measure => 'weight', when => 'last' };
+	}
+	if ($flat =~ /\bweigh(?:t|ed|ing)?\b/ && $flat =~ /\b(?:trend|trending|gaining|losing|lost|gained|progress|going)\b/) {
+		return { measure => 'weight', when => 'trend' };
+	}
+	if ($flat =~ /\bsteps?\b/ && $flat =~ /\b(?:goal|target|budget|on track|on target)\b/) {
+		return { measure => 'steps', when => 'goal' };
+	}
+	if ($flat =~ /\bsteps?\b/ && $flat =~ /\b(?:how many|take|took|walked|count|number)\b/) {
+		return { measure => 'steps', period => ($flat =~ /\bweek\b/ ? 'week' : 'day') };
+	}
+	if ($flat =~ /\bhow\s+(?:much|long|did)\b.*\bsleep\b/ || $flat =~ /\bsleep\b.*\blast night\b/) {
+		return { measure => 'sleep', when => 'last night' };
+	}
+	if ($flat =~ /\bwhat\s+(?:did|have|was)\s+(?:i|we)\s+(?:measure|measured|record|recorded|log|logged)\b/ && $flat =~ /\btoday\b/) {
+		return { measure => 'today' };
+	}
+	if ($flat =~ /\bhow\s+far\b.*\bwalk(?:ed|ing)?\b/ || $flat =~ /\bwalk(?:ed|ing)?\b.*\bhow\s+far\b/) {
+		return { measure => 'walk', period => ($guide_fast_period->($flat) // 'month') };
+	}
+	return { measure => 'weight' } if $flat =~ /\bweight\b/;
+	return undef;
+};
+
+my $guide_fast_history = sub {
+	my ($text, $flat) = @_;
+	my ($which, $kind, $q);
+	if ($flat =~ /\bwhen\s+did\s+i\s+last\s+(see|seen|saw|visit|visited)\b\s*(.+)$/) {
+		($which, $kind, $q) = ('last', ($1 =~ /visit/ ? 'visit' : 'person'), $2);
+	}
+	elsif ($flat =~ /\bwhen\s+was\s+i\s+last\s+(?:at|in)\s+(.+)$/) {
+		($which, $kind, $q) = ('last', 'visit', $1);
+	}
+	elsif ($flat =~ /\bwhen\s+did\s+i\s+first\s+(see|seen|saw|visit|visited)\b\s*(.+)$/) {
+		($which, $kind, $q) = ('first', ($1 =~ /visit/ ? 'visit' : 'person'), $2);
+	}
+	elsif ($flat =~ /\bhow\s+many\s+times\s+(?:have\s+i|did\s+i)\s+(see|seen|saw|visit|visited|been\s+to|went\s+to|go\s+to)\b\s*(.+)$/) {
+		($which, $kind, $q) = ('count', ($1 =~ /visit|been|went|go/ ? 'visit' : 'person'), $2);
+	}
+	elsif ($flat =~ /\bhow\s+long\s+was\s+my\s+last\s+visit\s+to\s+(.+)$/) {
+		($which, $kind, $q) = ('duration', 'visit', $1);
+	}
+	elsif ($flat =~ /\bwhen\s+is\s+the\s+next\s+time\s+i\s+(see|seen|visit|visited)\b\s*(.+)$/) {
+		($which, $kind, $q) = ('next', ($1 =~ /visit/ ? 'visit' : 'person'), $2);
+	}
+	else { return undef }
+	$q =~ s/^\s+|\s+$//g;
+	$q =~ s/^(?:the|my|our|a|an)\s+// if $kind eq 'person';
+	return undef unless length $q;
+	my @w = grep { length($_) > 1 && !$GUIDE_RULE_STOP{$_} } split /\s+/, $q;
+	return undef unless @w;
+	return { query => $q, which => $which, kind => $kind };
+};
+
+my $guide_fast_person = sub {
+	my ($text, $flat) = @_;
+	$text = $guide_fast_text->($text);
+	my ($q, $field);
+	if ($text =~ /\bwhat(?:'s|s| is)\s+(.+?)'s\s+(phone(?:\s+number)?|email|birthday)\b/) {
+		($q, $field) = ($1, $2);
+		$field = 'phone' if $field =~ /^phone/;
+	}
+	elsif ($text =~ /\b(.+?)'s\s+(phone(?:\s+number)?|email|birthday)\b/) {
+		($q, $field) = ($1, $2);
+		$field = 'phone' if $field =~ /^phone/;
+	}
+	elsif ($text =~ /\bhow\s+do\s+i\s+know\s+(.+)$/) { ($q, $field) = ($1, 'relationship') }
+	elsif ($text =~ /\bwho\s+is\s+(.+)$/) { ($q, $field) = ($1, 'who') }
+	else { return undef }
+	$q =~ s/^\s+|\s+$//g;
+	$q =~ s/^(?:my|our|the)\s+//;
+	return undef unless length $q;
+	my @w = grep { length($_) > 1 && !$GUIDE_RULE_STOP{$_} } split /\s+/, $q;
+	return undef unless @w;
+	return { query => $q, field => $field };
+};
+
+my $guide_fast_place = sub {
+	my ($text, $flat) = @_;
+	return { mode => 'where' } if $flat =~ /\bwhere\s+am\s+i\b/;
+	return { mode => 'most' } if $flat =~ /\b(?:which\s+place\b.*\b(?:most|often)|where\s+do\s+i\s+(?:go|visit)\s+most)\b/;
+	if ($flat =~ /\bwhere\s+(?:did\s+i\s+go|was\s+i)\b/) {
+		my $period = $guide_fast_period->($flat);
+		return undef unless defined $period && $period =~ /^(?:today|yesterday|this week|last week)$/;
+		return { mode => 'day', period => $period };
+	}
+	return undef;
+};
+
+my $guide_fast_media = sub {
+	my ($text, $flat) = @_;
+	my $t = $guide_fast_text->($text);
+	if ($flat =~ /\bhow\s+many\s+(?:photos?|videos?|pictures?)\b/) {
+		my $q = $guide_fast_query->($t, qr/\bhow\s+many\s+(?:photos?|videos?|pictures?)\s+(?:from|in|of)\s+(.+)$/);
+		my %p = (mode => 'count');
+		$p{'query'} = $q if defined $q;
+		return \%p;
+	}
+	if ($flat =~ /\bnext\s+episode\b/) {
+		my $q = $guide_fast_query->($t, qr/\bnext\s+episode\s+(?:of|from)\s+(.+)$/);
+		my %p = (mode => 'next');
+		$p{'query'} = $q if defined $q;
+		return \%p;
+	}
+	if ($flat =~ /\b(?:last|latest|newest)\s+drawing\b/ || $flat =~ /\bmarker\s+session\b/) {
+		return { mode => 'drawing' };
+	}
+	return undef;
+};
+
+my $guide_fast_find = sub {
+	my ($text, $flat) = @_;
+	my $s = $guide_fast_text->($text);
+	1 while $s =~ s/^(?:can you|could you|would you|will you|please|hey|okay|ok|let's|lets)\s+//;
+	my $q;
+	if    ($s =~ /^(?:find|search(?:\s+for)?|look\s+up|lookup|show\s+me)\s+(.+)$/) { $q = $1 }
+	elsif ($s =~ /^where\s+is\s+(?:my|the|our)\s+(.+)$/) { $q = $1 }
+	return undef unless defined $q;
+	$q = $guide_fast_query_value->($q);
+	return undef unless defined $q;
+	return { query => $q };
+};
+
+my $guide_fast_lookup = sub {
+	my ($text, $flat) = @_;
+	my $s = $guide_fast_text->($text);
+	1 while $s =~ s/^(?:can you|could you|would you|will you|please|hey|okay|ok|let's|lets)\s+//;
+	my $q;
+	if    ($s =~ /^(?:look\s*up|lookup|find\s+the\s+value\s+of)\s+(.+)$/) { $q = $1 }
+	elsif ($s =~ /^what(?:'s|s| is)\s+my\s+(.+)$/) { $q = $1 }
+	elsif ($s =~ /^what(?:'s|s| is)\s+the\s+(.+)$/) { $q = $1 }
+	return undef unless defined $q;
+	$q = $guide_fast_query_value->($q);
+	return undef unless defined $q;
+	return { query => $q };
+};
+
+my $guide_fast_task = sub {
+	my ($text, $flat) = @_;
+	return { mode => 'due' } if $flat =~ /\b(?:tasks?\s+due|due\s+tasks?|what(?:'s| is)\s+due\s+today)\b/;
+	return undef;
+};
+
+my $guide_fast_note = sub {
+	my ($text, $flat) = @_;
+	if ($flat =~ /\b(?:read|show)\s+my\s+last\s+note\b/ || $flat =~ /\bmy\s+last\s+note\b/ || $flat =~ /^what(?:'s|s| is)\s+my\s+last\s+note\b/) {
+		return { last => 1 };
+	}
+	if ($flat =~ /\b(?:what\s+did\s+i\s+note|notes?)\s+about\s+(.+)$/) {
+		my $q = $guide_fast_query_value->($1);
+		return defined $q ? { query => $q } : undef;
+	}
+	if ($flat =~ /\bwhat\s+did\s+i\s+(?:write|note)\s+(today|yesterday|this\s+week)\b/) {
+		my $p = $1;
+		$p =~ s/\s+/ /g;
+		return { period => $p };
+	}
+	return undef;
+};
+
 # The params the default is safe for, or undef when the question does not ask
 # for it. money separates a balance question (mode=balance, the account closing
 # balances) from available cash (mode=available, the runway's available
 # figure); the other reads have one default each.
 sub _guide_fast_params {
-	my ($action, $text) = @_;
+	my ($action, $text, $opts) = @_;
+	return undef unless exists $GUIDE_FAST_PARAMS{$action};
+	my $flat = $guide_fast_flat->($text);
+	if    ($action eq 'records') { return $guide_fast_records->($text, $flat) }
+	elsif ($action eq 'recall')  { return $guide_fast_recall->($text, $flat) }
+	elsif ($action eq 'measure') { return $guide_fast_measure->($text, $flat) }
+	elsif ($action eq 'history') { return $guide_fast_history->($text, $flat) }
+	elsif ($action eq 'person')  { return $guide_fast_person->($text, $flat) }
+	elsif ($action eq 'place')   { return $guide_fast_place->($text, $flat) }
+	elsif ($action eq 'media')   { return $guide_fast_media->($text, $flat) }
+	elsif ($action eq 'find')    { return $guide_fast_find->($text, $flat) }
+	elsif ($action eq 'lookup')  { return $guide_fast_lookup->($text, $flat) }
+	elsif ($action eq 'task')    { return $guide_fast_task->($text, $flat) }
+	elsif ($action eq 'note')    { return $guide_fast_note->($text, $flat) }
+	# The legacy reads keep their own flattening so the money-account extractor
+	# still sees "what's" as one word.
+	my $legacy = lc(defined $text ? "$text" : '');
+	$legacy =~ s/[^a-z0-9\s]//g;
 	my $rule = $GUIDE_FAST_INTENT{$action};
 	return undef unless $rule;
 	return {} unless %{$rule};   # brief takes no arguments and asks for a digest
-	my $flat = lc(defined $text ? "$text" : '');
-	$flat =~ s/[^a-z0-9\s]//g;
-	my %has = map { $_ => 1 } split /\s+/, $flat;
+	my %has = map { $_ => 1 } split /\s+/, $legacy;
 	foreach my $word ( @{ $rule->{'none'} || [] } ) {
 		return undef if $has{$word};
 	}
 	if ($action eq 'money') {
-		my $account = &_guide_money_account($flat);
+		my $account = &_guide_money_account($legacy);
 		return { mode => 'balance', account => $account }
 			if defined $account && length $account;
 		return { mode => 'available' } if $has{'available'};
@@ -1611,7 +1881,7 @@ sub guide_turn_action_fast {
 	else {
 		return undef unless exists $GUIDE_FAST_PARAMS{$action};
 		return undef if &_guide_write_intent($question);
-		$params = &_guide_fast_params($action, $question);
+		$params = &_guide_fast_params($action, $question, $opts);
 	}
 	return undef unless $params;
 	return {

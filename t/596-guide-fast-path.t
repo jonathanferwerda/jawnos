@@ -2,8 +2,10 @@
 # covers:    The confident learned fast path for the Guide. guide_turn_action_fast
 #           takes the action that won guide_turn_action_hint and returns it only
 #           when it is a defaultable read (money available, weather now, agenda
-#           today, brief), the score is at least 0.75 and the margin at least
-#           0.25, and the question has no write-intent word. It never carries an
+#           today, brief, and the widened safe reads: records, recall, measure,
+#           history, person, place, media, find, lookup, task and note), the score
+#           is at least 0.75 and the margin at least 0.25, and the question has no
+#           write-intent word. travel is never fast. It never carries an
 #           earlier answer, error or action_args. A thumbs-down, a failed/undone
 #           outcome, a low-confidence match or a non-whitelisted action is
 #           refused. The act controller answers a fast money question with the
@@ -78,12 +80,13 @@ is(subs::guide_turn_action_fast({ question => 'add money available' }), undef,
 is(subs::guide_turn_action_fast({ question => 'adding money available' }), undef,
 	'an inflected write word also cancels it');
 
-# Only a defaultable read is eligible; a successful find still hints, not fast.
+# Only a defaultable read is eligible; a successful travel turn still hints,
+# not fast.
 reset_turns();
-add_turn(question => 'find my car keys', action => 'find', verdict => 1);
-is(subs::guide_turn_action_fast({ question => 'find my car keys' }), undef,
+add_turn(question => 'how far did i drive today', action => 'travel', verdict => 1);
+is(subs::guide_turn_action_fast({ question => 'how far did i drive today' }), undef,
 	'a non-whitelisted action is not fast-pathed');
-like(subs::guide_turn_action_hint({ question => 'find my car keys' }), qr/find/,
+like(subs::guide_turn_action_hint({ question => 'how far did i drive today' }), qr/travel/,
 	'but the prompt hint still names it');
 
 # The other whitelisted reads carry their safe defaults.

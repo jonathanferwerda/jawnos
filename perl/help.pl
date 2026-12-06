@@ -1353,6 +1353,177 @@ sub prompt_rules {
 	return $block . join('', @lines);
 }
 
+# The question's tools, for actions_prompt's $only.
+#
+# A 47-verb prompt on every turn spends most of its bytes on verbs the question
+# cannot reach. This scores each live tool by how many of the question's own
+# words it carries (its name, `words`, description, argument names and the
+# window app) and hands back only the tools that scored, plus the verbs every
+# turn needs. The result is a hashref for $only, or undef when the question is
+# too thin to choose (no words, or nothing scored) - the caller then keeps the
+# full prompt. A question with no write-intent word never carries a write tool
+# unless the question names it. page rides only when the turn has a page to
+# read. The process keeps a small cache keyed by surface/app/page/question, so
+# a repeated question does not rescan the registry.
+my %PROMPT_TOOL_STOP = map { $_ => 1 } qw(
+	a an and are as at be been being but by can could did do does for from had
+	has have he her him his how i if in into is it its me my no not of on or our
+	she should so than that the their them then there these they this those to
+	too us was we were what when where which who whom why will with would you
+	your please tell show give get want need like help about over under just now
+	something anything stuff thing things much many
+);
+my %PROMPT_TOOL_WRITE = map { $_ => 1 } qw(
+	create remind schedule promote discard update undo alias unalias stop delete
+	generate remote request_tool
+);
+my %PROMPT_TOOL_BASE = map { $_ => 1 } qw(
+	say ask done capabilities request_tool program
+);
+my %PROMPT_TOOL_SET_CACHE;
+my @PROMPT_TOOL_SET_CACHE_ORDER;
+my $PROMPT_TOOL_SET_CACHE_MAX = 64;
+
+sub _prompt_tool_words {
+	my ($text) = @_;
+	my $s = lc(defined $text ? "$text" : '');
+	$s =~ s/[\x{2018}\x{2019}]/'/g;
+	$s =~ s/[^a-z0-9]+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	return [ grep { length($_) > 1 && !$PROMPT_TOOL_STOP{$_} } split /\s+/, $s ];
+}
+
+# One tool's searchable text: name, extra words, description and the argument
+# names (and plain default values). Underscores are word breaks, so play_music
+# answers to "music".
+sub _prompt_tool_text {
+	my ($t) = @_;
+	my @parts = ( $t->{'name'} // '', $t->{'words'} // '', $t->{'desc'} // '' );
+	my $args = $t->{'args'};
+	if (ref $args eq 'HASH') {
+		push @parts, keys %{$args};
+		foreach my $v ( values %{$args} ) {
+			next if ref $v;
+			push @parts, $v;
+		}
+	}
+	my $s = join(' ', @parts);
+	$s =~ s/_/ /g;
+	$s = lc $s;
+	$s =~ s/[^a-z0-9]+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	return $s;
+}
+
+sub _prompt_named {
+	my ($name, $norm) = @_;
+	my $n = $name;
+	$n =~ s/_/ /g;
+	return 1 if index($norm, $n) >= 0;
+	my @p = split /\s+/, $n;
+	return 0 unless @p > 1;
+	foreach my $p (@p) { return 0 if index($norm, $p) < 0 }
+	return 1;
+}
+
+# A fallback for a process where the Guide domain has not loaded yet.
+my $prompt_write_intent = sub {
+	my ($text) = @_;
+	my %write = map { $_ => 1 } qw(
+		add create set delete remove pay send remind open play stop update undo buy sell confirm
+	);
+	my $flat = lc(defined $text ? "$text" : '');
+	$flat =~ s/[^a-z0-9\s]//g;
+	foreach my $word ( split /\s+/, $flat ) {
+		return 1 if $write{$word};
+	}
+	return 0;
+};
+
+sub prompt_tool_set {
+	my ($question, $surface, $app, $page_available) = @_;
+	$surface = 'guide' unless defined $surface && length $surface;
+	$app = '' unless defined $app;
+	my $page = $page_available ? 1 : 0;
+	my $norm = lc(defined $question ? "$question" : '');
+	$norm =~ s/[^a-z0-9]+/ /g;
+	$norm =~ s/^\s+|\s+$//g;
+	my $key = join('|', $surface, lc $app, $page, $norm);
+	return $PROMPT_TOOL_SET_CACHE{$key}{'set'} if exists $PROMPT_TOOL_SET_CACHE{$key};
+	my $set = _prompt_tool_set_build($question, $surface, $app, $page);
+	push @PROMPT_TOOL_SET_CACHE_ORDER, $key;
+	$PROMPT_TOOL_SET_CACHE{$key} = { set => $set };
+	while (@PROMPT_TOOL_SET_CACHE_ORDER > $PROMPT_TOOL_SET_CACHE_MAX) {
+		my $old = shift @PROMPT_TOOL_SET_CACHE_ORDER;
+		delete $PROMPT_TOOL_SET_CACHE{$old};
+	}
+	return $set;
+}
+
+sub _prompt_tool_set_build {
+	my ($question, $surface, $app, $page) = @_;
+	my $tokens = _prompt_tool_words($question);
+	return undef unless @{$tokens};   # a question with no content keeps the full prompt
+	my %set = %PROMPT_TOOL_BASE;
+	$set{'consult_coding'} = 1 unless $surface eq 'voice';
+	my $write_intent = 0;
+	{
+		my $ok = eval { &subs::_guide_write_intent($question); 1 };
+		if ($ok) {
+			$write_intent = eval { &subs::_guide_write_intent($question) } ? 1 : 0;
+		}
+		else {
+			$write_intent = $prompt_write_intent->($question) ? 1 : 0;
+		}
+	}
+	my $norm = lc $question;
+	$norm =~ s/_/ /g;
+	$norm =~ s/[^a-z0-9]+/ /g;
+	$norm =~ s/^\s+|\s+$//g;
+	my $app_lc = lc $app;
+	$app_lc =~ s/[^a-z0-9]+/ /g;
+	$app_lc =~ s/^\s+|\s+$//g;
+	my @cand;
+	foreach my $t ( @gb::guide_tools ) {
+		next unless ref $t eq 'HASH';
+		next if $t->{'planned'};
+		my $name = $t->{'name'} // '';
+		next unless length $name;
+		next if $PROMPT_TOOL_BASE{$name};
+		next if $name eq 'page' && !$page;
+		next if $name eq 'consult_coding' && $surface eq 'voice';
+		my $text = _prompt_tool_text($t);
+		my $ntext = $name;
+		$ntext =~ s/_/ /g;
+		my %nameword = map { $_ => 1 } split /\s+/, $ntext;
+		my $score = 0;
+		foreach my $tok ( @{$tokens} ) {
+			if ($nameword{$tok}) { $score += 3 }
+			elsif (length($tok) && $text =~ /(?<![a-z0-9])\Q$tok\E(?![a-z0-9])/) { $score += 1 }
+		}
+		if (length $app_lc) {
+			$score += 2 if length($app_lc) && $text =~ /(?<![a-z0-9])\Q$app_lc\E(?![a-z0-9])/;
+			$score += 1 if $name eq 'app';
+		}
+		next unless $score > 0;
+		next if !$write_intent && $PROMPT_TOOL_WRITE{$name} && !_prompt_named($name, $norm);
+		push @cand, { name => $name, score => $score };
+	}
+	return undef unless @cand;
+	@cand = sort { $b->{'score'} <=> $a->{'score'} || $a->{'name'} cmp $b->{'name'} } @cand;
+	return undef if $cand[0]{'score'} < 1;
+	# Keep the tools that carry about half the winning signal. A unique
+	# one-word match (top 1) still passes; a long list of incidental matches
+	# does not crowd the prompt.
+	my $floor = int($cand[0]{'score'} / 2) + 1;
+	@cand = grep { $_->{'score'} >= $floor } @cand;
+	my $room = 12 - scalar(keys %set);
+	return undef if $room < 1;
+	@cand = @cand[0 .. $room - 1] if @cand > $room;
+	$set{ $_->{'name'} } = 1 foreach @cand;
+	return \%set;
+}
+
 sub actions_prompt {
 	# The action lines are generated from @gb::guide_tools (see gb.pl), so a tool is
 	# declared once and offered here automatically once it is live (not `planned`).
