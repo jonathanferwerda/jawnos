@@ -54,6 +54,8 @@ my $intro = subs::cache_get({ app => 'music', context => 'intro', subcontext => 
 is(ref $intro, 'HASH', 'the intro row decodes');
 is($intro->{'ok'}, 1, 'and carries its value');
 ok(!exists $queries[-1]{'params'}{'device'}, 'the intro read asks every device');
+subs::cache_get({ app => 'music', context => 'subtitle_job', subcontext => 'key' });
+ok(!exists $queries[-1]{'params'}{'device'}, 'the subtitle job read asks every device');
 
 subs::cache_get({ app => 'music', context => 'file_information', subcontext => 'key' });
 is($queries[-1]{'params'}{'device'}, 'computer', 'another context stays on this device');
@@ -64,6 +66,9 @@ local *subs::db_select_simple = sub { push @queries, { params => { %{$_[2]} } };
 subs::cache_set({ app => 'music', context => 'intro', subcontext => 'key', warranty => '-6M' }, { a => 1 });
 ok(!exists $inserts[-1]{'device'}, 'a new intro row has no device');
 ok(!exists $queries[-1]{'params'}{'device'}, 'and the lookup is not device-scoped');
+subs::cache_set({ app => 'music', context => 'subtitle_job', subcontext => 'key', warranty => '-2h' }, { a => 1 });
+ok(!exists $inserts[-1]{'device'}, 'a new subtitle job row has no device');
+ok(!exists $queries[-1]{'params'}{'device'}, 'and its lookup is not device-scoped');
 
 # --- update -----------------------------------------------------------------
 @queries = ();
@@ -75,13 +80,15 @@ ok(!exists $updates[-1]{'device'}, 'and the updated value stays shared');
 # --- delete -----------------------------------------------------------------
 subs::cache_delete({ app => 'music', context => 'intro', subcontext => 'key' });
 ok(!exists $deletes[-1]{'device'}, 'forget deletes the intro on every device');
+subs::cache_delete({ app => 'music', context => 'subtitle_job', subcontext => 'key' });
+ok(!exists $deletes[-1]{'device'}, 'a subtitle job delete is shared too');
 subs::cache_delete({ app => 'music', context => 'file_information', subcontext => 'key' });
 is($deletes[-1]{'device'}, 'computer', 'another context deletes only this device');
 
 # --- the source contract ----------------------------------------------------
 my $file = read_file("$root/lib/JawnOS/Domain/File.pm");
 like($file, qr/sub cache_context_shared/, 'the shared-context helper exists');
-like($file, qr/\^intro\(\?:_job\)\?\$/, 'it names the two intro contexts');
+like($file, qr/\^\(\?:intro\(\?:_job\)\?\|subtitle_job\)\$/, 'it names the intro and subtitle job contexts');
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/cache_context_shared/, 'and the helper is in the domain map');
 

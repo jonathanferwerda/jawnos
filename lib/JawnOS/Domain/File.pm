@@ -765,14 +765,15 @@ sub basemap_newest {
 	return $newest;
 }
 
-# The intro rows describe the library's files, not the device that reads
-# them: the detector runs in a Minion worker, the player in an HTTP worker,
-# and a phone may read the same show. These two contexts are shared; every
-# other cache stays per device.
+# The intro, intro_job and subtitle_job cache rows are shared across devices:
+# the Minion/detached runner, the HTTP player and a phone all read the same
+# progress row, so a reload, a tree restart or another window still sees a run.
+# Every other cache context stays on its device.
 sub cache_context_shared {
 	my $context = shift;
-	return (($context // '') =~ /^intro(?:_job)?$/) ? 1 : 0;
+	return (($context // '') =~ /^(?:intro(?:_job)?|subtitle_job)$/) ? 1 : 0;
 }
+
 
 sub cache_set {
 	my ($params,$data) = @_;
