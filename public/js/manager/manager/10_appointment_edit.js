@@ -372,6 +372,19 @@ function appointmentDetailsGrabber(a,source,time_machine_override) {
 }
 
 function appointmentDetailGrabber(app,uuid) {
+	// An empty uuid asks for the app's open detail(s). A renewal touches every
+	// historic appointment and sends one refresh, not one per row; it must not
+	// make every page post a detail request for rows that are not on screen.
+	if (!uuid) {
+		$('.appointment_detail[app="' + app + '"]').each(function() {
+			var open = $(this).attr('uuid');
+			if (open) { appointmentDetailGrabber(app, open); }
+		});
+		return;
+	}
+	// A uuid this page is not showing has nothing to redraw. The old code still
+	// posted for it, so a stale or second-page push became a request for nothing.
+	if ($('.appointment_detail[uuid="' + uuid + '"]').length === 0) { return; }
 	if ($('.wind[app="' + app + '"]').length > 0) {
 		var timestamp = Date.now();
 		var timeshift = localStorage.getItem('timeshift') + localStorage.getItem('timeshift_scope');

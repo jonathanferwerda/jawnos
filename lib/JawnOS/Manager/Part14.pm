@@ -892,6 +892,12 @@ sub manager_reset($c) {
 		if ($renew_ok) {
 			my $appt_db = &subs::db_query('select * from appointments where app = ?',$app);
 			my $sames = $appt_db->hashes;
+			# Whether a page has this app open does not change from record to
+			# record. Asked inside the loop it scanned the whole websockets table
+			# once per appointment: 20ms x 7,792 rows for vape, the minute-long
+			# renew that held every later press behind it.
+			my $open_windows = &subs::db_query('select * from websockets where windows like ? and server_time > ? and windows is not null order by timestamp DESC',
+				'%app":"' . $app . '%', $server_time - 5000)->hashes;
 			foreach my $same (@{$sames}) {
 				my $new_warranty = &subs::warranty_renewed($warranty, $warranty_holder, $same->{'timestamp'});
 				&subs::db_update('appointments', {
@@ -902,14 +908,16 @@ sub manager_reset($c) {
 					app => $same->{'app'},
 					uuid => $same->{'uuid'}
 				});
-			my $websockets = &subs::db_query('select * from websockets where windows like ? and server_time > ? and windows is not null order by timestamp DESC',
-				'%app":"' . $app . '%', $server_time - 5000)->hashes;
-			if (scalar @{$websockets} > 0) {
-				&Websocket::send('server', { console => &Websocket::console_command('appointmentDetailGrabber', $app, $same->{'uuid'})});
+			}
+			# One refresh for the app: the page knows which detail it is showing,
+			# so an empty uuid asks it to redraw the open detail(s). Sending one
+			# message per historic row made every page post a detail request for
+			# each of them.
+			if (scalar @{$open_windows} > 0) {
+				&Websocket::send('server', { console => &Websocket::console_command('appointmentDetailGrabber', $app, '')});
 			}
 		}
 	}
-}
 elsif ($type eq 'delay') {
 		my $appt = &subs::db_select('appointments', undef, {app => $app, type => ['record','start'] }, { -desc => 'timestamp' })->hashes->[0];
 		my $timestamp1 = $appt->{'timestamp'};
