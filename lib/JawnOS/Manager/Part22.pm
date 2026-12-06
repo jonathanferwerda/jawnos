@@ -89,7 +89,15 @@ sub search_engine_add_custom($name, $url) {
 # read back as results. The page is never shown as-is: a result is a title and
 # an address, and the click opens it in the house's own browser. Eight engines
 # at most keeps one query from holding a worker for a minute.
-sub search_web_matches($q) {
+sub search_web_matches($q, $opts = undef) {
+	$opts ||= {};
+	my $type = $opts->{'type'} // 'web';
+	$type = 'web' unless $type =~ /^(?:web|images|videos)$/;
+	my $date = $opts->{'date'} // '';
+	$date = '' unless $date =~ /^(?:h|d|w|m|y)$/;
+	# SafeSearch is on unless the caller says otherwise. The route derives it from
+	# the window's private grant, never from the browser.
+	my $safe = exists $opts->{'safe'} ? ($opts->{'safe'} ? 1 : 0) : 1;
 	my @engines;
 	my $ua = Mojo::UserAgent->new(
 		connect_timeout => 4,
@@ -107,17 +115,27 @@ sub search_web_matches($q) {
 		'next', 'previous', 'advertise', 'business', 'how search works'
 	);
 	my $wanted = &search_enabled_engines();
+	# An engine without an image or video vertical is left out before the cap, so
+	# an Images search counts eight engines that can actually answer it.
+	if ($type ne 'web') {
+		$wanted = [ grep { &search_engine_supports($_, $type) } @{$wanted} ];
+	}
 	splice @{$wanted}, 8 if scalar @{$wanted} > 8;
 	foreach my $engine ( @{$wanted} ) {
 		my $name = $engine->{'name'} || 'Web';
 		my $kind = $engine->{'kind'} || 'html';
-		my $url = &search_engine_url($engine, $q);
+		# Images and videos are read from the engine's own vertical page as HTML;
+		# only a MediaWiki search has an API of its own (and no media vertical).
+		$kind = 'html' if $type ne 'web' && $kind ne 'mediawiki';
+		my $url = &search_engine_url($engine, $q, $type);
+		$url = &search_engine_refine_url($url, $engine, $date, $safe);
 		my (@results, $error);
 		my $host = '';
 		eval { $host = Mojo::URL->new($engine->{'url'} || '')->host || '' };
 
 		if ($kind eq 'rss') {
 			my $feed = ($engine->{'rss'} // '') ne '' ? &search_engine_url({ url => $engine->{'rss'} }, $q) : $url;
+			$feed = &search_engine_refine_url($feed, $engine, $date, $safe);
 			my $res = eval { $ua->get($feed)->result };
 			if (!$res || !$res->is_success) {
 				$error = 'could not reach ' . ($res ? $res->code : 'the site');
@@ -188,30 +206,37 @@ sub search_web_matches($q) {
 			else {
 				my $dom = eval { Mojo::DOM->new($res->text || '') } || Mojo::DOM->new('');
 				my $base = Mojo::URL->new($url);
-				my %seen;
-				foreach my $a ( $dom->find('a[href]')->each ) {
-					my $href = $a->attr('href') // '';
-					my $text = $a->text // '';
-					$text =~ s/\s+/ /g;
-					$text =~ s/^\s+|\s+$//g;
-					next if length($text) < 3;
-					next if $deny{lc $text};
-					next if $href =~ /^(?:javascript:|mailto:|tel:|#)/i;
-					my $abs = eval { Mojo::URL->new($href)->to_abs($base)->to_string };
-					next unless defined $abs && $abs =~ m{^https?://}i;
-					# Google and DuckDuckGo wrap the real address in their own link
-					if ($abs =~ m{^https?://(?:www\.)?google\.[^/]+/url\?(?:[^#]*&)?q=([^&]+)}i) {
-						$abs = url_unescape($1);
-						$abs =~ s/\+/ /g;
+				# An image search reads the engine's thumbnails; a page that exposes
+				# none falls through to the ordinary link rows below.
+				if ($type eq 'images') {
+					@results = &search_image_results($dom, $base);
+				}
+				unless (@results) {
+					my %seen;
+					foreach my $a ( $dom->find('a[href]')->each ) {
+						my $href = $a->attr('href') // '';
+						my $text = $a->text // '';
+						$text =~ s/\s+/ /g;
+						$text =~ s/^\s+|\s+$//g;
+						next if length($text) < 3;
+						next if $deny{lc $text};
+						next if $href =~ /^(?:javascript:|mailto:|tel:|#)/i;
+						my $abs = eval { Mojo::URL->new($href)->to_abs($base)->to_string };
+						next unless defined $abs && $abs =~ m{^https?://}i;
+						# Google and DuckDuckGo wrap the real address in their own link
+						if ($abs =~ m{^https?://(?:www\.)?google\.[^/]+/url\?(?:[^#]*&)?q=([^&]+)}i) {
+							$abs = url_unescape($1);
+							$abs =~ s/\+/ /g;
+						}
+						elsif ($abs =~ m{^https?://(?:[a-z0-9.-]*\.)?duckduckgo\.com/l/\?(?:[^#]*&)?uddg=([^&]+)}i) {
+							$abs = url_unescape($1);
+						}
+						next unless $abs =~ m{^https?://}i;
+						next if $abs =~ m{^https?://(?:www\.)?(?:google|duckduckgo|bing|wikipedia)\.[^/]+/(?:search|images|videos|news|maps|preferences|settings|account|html)\b}i;
+						next if $seen{$abs}++;
+						push @results, { title => $text, url => $abs };
+						last if scalar @results >= 8;
 					}
-					elsif ($abs =~ m{^https?://(?:[a-z0-9.-]*\.)?duckduckgo\.com/l/\?(?:[^#]*&)?uddg=([^&]+)}i) {
-						$abs = url_unescape($1);
-					}
-					next unless $abs =~ m{^https?://}i;
-					next if $abs =~ m{^https?://(?:www\.)?(?:google|duckduckgo|bing|wikipedia)\.[^/]+/(?:search|images|videos|news|maps|preferences|settings|account|html)\b}i;
-					next if $seen{$abs}++;
-					push @results, { title => $text, url => $abs };
-					last if scalar @results >= 8;
 				}
 			}
 		}
@@ -222,6 +247,59 @@ sub search_web_matches($q) {
 		push @engines, { id => $engine->{'id'}, name => $name, url => $url, results => \@results, error => $error };
 	}
 	return \@engines;
+}
+
+# Read an engine's image vertical as a list of thumbnails. Bing and its kin
+# carry each result as a JSON `m` attribute; the rest expose plain <img> tags.
+# A logo, icon, spacer or tiny image is skipped, and the link around a thumbnail
+# is the page a click opens. An empty list means the page was a JavaScript shell
+# and the caller should fall back to its link rows.
+sub search_image_results($dom, $base) {
+	my @out;
+	my %seen;
+	my $push = sub {
+		my ($image, $page, $title) = @_;
+		return unless defined $image && $image =~ m{^https?://}i;
+		return if $seen{$image}++;
+		return unless defined $page && $page =~ m{^https?://}i;
+		push @out, { title => ($title // ''), url => $page, image => $image, snippet => '' };
+	};
+	# Engines that hand back a JSON record per result (Bing's `m` attribute).
+	foreach my $a ( $dom->find('a[m]')->each ) {
+		my $raw = $a->attr('m') // '';
+		next unless $raw =~ /^\s*\{/;
+		my $j = eval { decode_json($raw) };
+		next unless ref $j eq 'HASH';
+		my $image = $j->{'turl'} || $j->{'murl'} || '';
+		my $page = $j->{'purl'} || $j->{'murl'} || $a->attr('href') || '';
+		$push->($image, $page, $j->{'t'} || $j->{'desc'} || '');
+		last if scalar @out >= 24;
+	}
+	# Every other engine: the largest images on the result page.
+	foreach my $img ( $dom->find('img')->each ) {
+		last if scalar @out >= 24;
+		my $src = $img->attr('src') // $img->attr('data-src') // $img->attr('data-original') // $img->attr('data-lazy-src') // '';
+		next unless length $src;
+		next if $src =~ /(?:sprite|spacer|pixel|blank\.gif|logo|favicon|gravatar)/i;
+		my $w = $img->attr('width') // '';
+		my $h = $img->attr('height') // '';
+		next if $w =~ /^\d+$/ && $w < 60;
+		next if $h =~ /^\d+$/ && $h < 60;
+		my $abs = eval { Mojo::URL->new($src)->to_abs($base)->to_string } || '';
+		next unless $abs =~ m{^https?://}i;
+		my $page = '';
+		my $node = $img->parent;
+		for ( 1 .. 3 ) {
+			last unless $node;
+			if ($node->type eq 'tag' && $node->tag eq 'a' && ($node->attr('href') // '') ne '') {
+				$page = eval { Mojo::URL->new($node->attr('href'))->to_abs($base)->to_string } || '';
+				last;
+			}
+			$node = $node->parent;
+		}
+		$push->($abs, ($page || $abs), $img->attr('alt') // $img->attr('title') // '');
+	}
+	return @out;
 }
 
 # The Wikipedia the house searches, taken from its own engine catalogue so the

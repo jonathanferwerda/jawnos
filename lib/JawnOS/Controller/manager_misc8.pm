@@ -158,6 +158,16 @@ sub action_26590 {
 		$c->render(json => { engines => [], suggestions => [], wiki => undef });
 		return;
 	}
+	# The media pills and the date filter are clamped here, so a hand-written
+	# request can only ask for a shape the engines know. SafeSearch is decided
+	# from the window's private grant on the server: unlocked means off, and the
+	# browser cannot turn the filter back on in the request.
+	my $type = $c->param('type') // 'web';
+	$type = 'web' unless $type =~ /^(?:web|images|videos)$/;
+	my $date = $c->param('date') // '';
+	$date = '' unless $date =~ /^(?:h|d|w|m|y)$/;
+	my $device = &media_unlock_device($c);
+	my $safe = &subs::private_revealed($device) ? 0 : 1;
 	# Wikipedia is only consulted while its own engine is switched on; the card
 	# and the titles are that engine's work, so turning it off turns both off.
 	my $wiki_on = grep { ($_->{'id'} // '') eq 'wikipedia' } @{ &search_enabled_engines() };
@@ -166,9 +176,12 @@ sub action_26590 {
 		return;
 	}
 	$c->render(json => {
-		engines => &search_web_matches($q),
+		type => $type,
+		date => $date,
+		safesearch => $safe,
+		engines => &search_web_matches($q, { type => $type, date => $date, safe => $safe }),
 		suggestions => ($wiki_on ? &search_wiki_suggest($q) : []),
-		wiki => ($wiki_on ? &search_wiki_summary($q) : undef)
+		wiki => ($wiki_on && $type eq 'web' ? &search_wiki_summary($q) : undef)
 	});
 }
 

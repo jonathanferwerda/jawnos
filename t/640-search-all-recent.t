@@ -42,7 +42,7 @@ like($js, qr/if \(wantWeb\) \{[\s\S]*?\/manager\/search\/web/, 'a full run loads
 like($js, qr/seq !== state\.seq/, 'a stale reply cannot redraw a newer search');
 
 # --- the web composes beneath the house results -----------------------------
-like($js, qr/function webSection\(engines, wiki\)/, 'a web section fragment is built');
+like($js, qr/function webSection\(engines, wiki, type\)/, 'a type-aware web section fragment is built');
 like($js, qr/function renderAll\(apps, records, web\)/, 'renderAll composes the sections');
 like($js, qr/webSection\(web\.engines, web\.wiki\)/, 'renderAll draws the web section');
 like($js, qr/search_app_all_web/, 'a row loads the web on request');

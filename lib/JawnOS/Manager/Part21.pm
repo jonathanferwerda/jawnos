@@ -744,10 +744,46 @@ sub search_engine_save($state) {
 	&subs::setting_setter({ app => 'search', setting => 'engines', value => encode_json($state), device => 'all' });
 }
 
-sub search_engine_url($engine, $q) {
+sub search_engine_url($engine, $q, $type = 'web') {
 	my $url = $engine->{'url'} // '';
+	if (defined $type && $type eq 'images' && ($engine->{'image_url'} // '') ne '') { $url = $engine->{'image_url'}; }
+	elsif (defined $type && $type eq 'videos' && ($engine->{'video_url'} // '') ne '') { $url = $engine->{'video_url'}; }
 	my $esc = url_escape($q);
 	return $url =~ /\{q\}/ ? ($url =~ s/\{q\}/$esc/gr) : $url . $esc;
+}
+
+# An engine that has no image or video vertical is left out of that search
+# rather than asked its web form, so an Images tab does not show web links from
+# an engine that cannot answer it. A plain web search supports every engine.
+sub search_engine_supports($engine, $type) {
+	return 1 unless defined $type && length $type && $type ne 'web';
+	my $key = $type eq 'images' ? 'image_url' : ($type eq 'videos' ? 'video_url' : '');
+	return 0 unless length $key;
+	return (($engine->{$key} // '') ne '') ? 1 : 0;
+}
+
+# Append the date and SafeSearch refinements an engine understands. The maps
+# live on the engine entry beside its URL, so an engine without them is simply
+# asked its plain form. Values are escaped: Bing's filter value carries quotes.
+sub search_engine_refine_url($url, $engine, $date, $safe) {
+	return $url unless defined $url && length $url;
+	my @params;
+	if (defined $date && length $date && ref $engine->{'date_map'} eq 'HASH') {
+		my $param = $engine->{'date_param'} // '';
+		my $value = $engine->{'date_map'}{$date};
+		push @params, $param . '=' . url_escape($value)
+			if length $param && defined $value && length $value;
+	}
+	my $safe_param = $engine->{'safe_param'} // '';
+	if (length $safe_param) {
+		my $key = $safe ? 'safe_on' : 'safe_off';
+		my $value = $engine->{$key};
+		push @params, $safe_param . '=' . url_escape($value)
+			if defined $value && length $value;
+	}
+	return $url unless @params;
+	my $sep = $url =~ /\?/ ? '&' : '?';
+	return $url . $sep . join('&', @params);
 }
 
 # The engines the Web tab asks, in the order they sit in the settings panel.

@@ -20,9 +20,11 @@
 	}
 
 	var TAB_KEY = 'jawnos_search_tab';
+	var WEB_TYPE_KEY = 'jawnos_search_web_type';
+	var WEB_DATE_KEY = 'jawnos_search_web_date';
 	var AI_MODEL_KEY = 'jawnos_search_ai_model';
 	var RECENT_KEY = 'jawnos_search_recent';
-	var state = { tab: 'all', seq: 0, timer: null, suggestTimer: null, suggestSeq: 0, suggestIndex: -1, privateUnlocked: false, engines: null, enginesFilter: '', messages: [], readerBack: null };
+	var state = { tab: 'all', webtype: 'web', webdate: '', seq: 0, timer: null, suggestTimer: null, suggestSeq: 0, suggestIndex: -1, privateUnlocked: false, engines: null, enginesFilter: '', messages: [], readerBack: null };
 
 	function storedTab() {
 		var tab = '';
@@ -33,6 +35,45 @@
 	function saveTab(tab) {
 		state.tab = tab;
 		try { localStorage.setItem(TAB_KEY, tab); } catch (e) {}
+	}
+
+	// The Web tab's own choices: which vertical (web, images, videos) and the date
+	// window. They belong to this browser, so a person comes back to the search
+	// they were using.
+	function storedWebType() {
+		var t = '';
+		try { t = localStorage.getItem(WEB_TYPE_KEY) || ''; } catch (e) { t = ''; }
+		return (t === 'web' || t === 'images' || t === 'videos') ? t : 'web';
+	}
+
+	function saveWebType(t) {
+		state.webtype = (t === 'images' || t === 'videos') ? t : 'web';
+		try { localStorage.setItem(WEB_TYPE_KEY, state.webtype); } catch (e) {}
+	}
+
+	function storedWebDate() {
+		var d = '';
+		try { d = localStorage.getItem(WEB_DATE_KEY) || ''; } catch (e) { d = ''; }
+		return (d === 'h' || d === 'd' || d === 'w' || d === 'm' || d === 'y') ? d : '';
+	}
+
+	function saveWebDate(d) {
+		state.webdate = (d === 'h' || d === 'd' || d === 'w' || d === 'm' || d === 'y') ? d : '';
+		try { localStorage.setItem(WEB_DATE_KEY, state.webdate); } catch (e) {}
+	}
+
+	// Paint the Web tab's filter row. SafeSearch is not a switch of its own: it
+	// follows the window's private grant, so an unlocked window searches with the
+	// filter off and says so here.
+	function webPaint() {
+		$('#search_app .search_app_subpill').removeClass('selected')
+			.filter('[data-webtype="' + state.webtype + '"]').addClass('selected');
+		$('#search_app_web_date').val(state.webdate);
+		var safe = $('#search_app_safe');
+		if (safe.length) {
+			safe.toggleClass('off', !!state.privateUnlocked)
+				.text(state.privateUnlocked ? T('search.safesearch_off') : T('search.safesearch_on'));
+		}
 	}
 
 	function recentLoad() {
@@ -117,7 +158,8 @@
 	function markTabs() {
 		$('#search_app .search_app_tab').removeClass('selected')
 			.filter('[data-tab="' + state.tab + '"]').addClass('selected');
-		$('#search_app').toggleClass('ai_mode', state.tab === 'ai');
+		$('#search_app').toggleClass('ai_mode', state.tab === 'ai').toggleClass('web_mode', state.tab === 'web');
+		webPaint();
 		layout();
 	}
 
@@ -502,30 +544,59 @@
 		return card;
 	}
 
-	function webSection(engines, wiki) {
+	function imageTile(item) {
+		var href = (typeof item.url === 'string' && /^https?:\/\//i.test(item.url)) ? item.url : item.image;
+		var tile = $('<a class="search_app_image search_app_web"></a>')
+			.attr('href', href).attr('title', item.title || '');
+		tile.append($('<img alt="">').attr('src', item.image)
+			.attr('loading', 'lazy').attr('referrerpolicy', 'no-referrer'));
+		if (item.title) { tile.append($('<span class="search_app_image_title"></span>').text(item.title)); }
+		return tile;
+	}
+
+	function webRow(item) {
+		var row = $('<div class="search_app_row search_app_web"></div>').attr('href', item.url);
+		var text = $('<div class="search_app_text"></div>')
+			.append($('<div class="search_app_title"></div>').text(item.title || item.url))
+			.append($('<div class="search_app_url"></div>').text(item.url));
+		if (item.snippet) {
+			text.append($('<div class="search_app_snippet"></div>').text(item.snippet));
+		}
+		row.append(text);
+		if (typeof item.url === 'string' && /^https?:\/\//i.test(item.url)) {
+			row.append($('<button type="button" class="search_app_read"></button>')
+				.attr('data-url', item.url).text(T('Read here')));
+		}
+		return row;
+	}
+
+	// type is the Web tab's vertical. Images draw a thumbnail grid when the engine
+	// exposed one; anything else, and every video, keeps the link rows. The
+	// Wikipedia card belongs to a plain web search only.
+	function webSection(engines, wiki, type) {
+		type = (type === 'images' || type === 'videos') ? type : 'web';
 		var box = $('<div>');
-		var card = wikiCard(wiki);
+		var card = (type === 'web') ? wikiCard(wiki) : null;
 		if (card) { box.append(card); }
 		var any = !!card;
 		$.each(engines || [], function (i, engine) {
 			box.append($('<div class="search_app_engine"></div>')
 				.text(engine.name + (engine.error ? ' - ' + engine.error : '')));
+			var images = [];
 			$.each(engine.results || [], function (j, item) {
 				any = true;
-				var row = $('<div class="search_app_row search_app_web"></div>').attr('href', item.url);
-				var text = $('<div class="search_app_text"></div>')
-					.append($('<div class="search_app_title"></div>').text(item.title || item.url))
-					.append($('<div class="search_app_url"></div>').text(item.url));
-				if (item.snippet) {
-					text.append($('<div class="search_app_snippet"></div>').text(item.snippet));
+				if (type === 'images' && item && typeof item.image === 'string' && /^https?:\/\//i.test(item.image)) {
+					images.push(item);
 				}
-				row.append(text);
-				if (typeof item.url === 'string' && /^https?:\/\//i.test(item.url)) {
-					row.append($('<button type="button" class="search_app_read"></button>')
-						.attr('data-url', item.url).text(T('Read here')));
+				else {
+					box.append(webRow(item));
 				}
-				box.append(row);
 			});
+			if (images.length) {
+				var grid = $('<div class="search_app_image_grid"></div>');
+				$.each(images, function (j, item) { grid.append(imageTile(item)); });
+				box.append(grid);
+			}
 		});
 		if (!any) { return null; }
 		return box;
@@ -585,20 +656,32 @@
 		return box;
 	}
 
-	function noEnginesNote() {
+	function noEnginesNote(type) {
+		var text = (type === 'images') ? T('No switched-on engine offers image search.')
+			: (type === 'videos' ? T('No switched-on engine offers video search.')
+			: T('No search engines are on.'));
 		return $('<div class="search_app_note"></div>')
-			.append($('<span></span>').text(T('No search engines are on.')))
+			.append($('<span></span>').text(text))
 			.append($('<button type="button" class="search_app_open_settings"></button>')
 				.text(T('Choose search engines')));
 	}
 
-	function noEngines() {
-		results().empty().append(noEnginesNote());
+	function noEngines(type) {
+		results().empty().append(noEnginesNote(type));
 	}
 
-	function engineEnabled() {
+	// Whether any switched-on engine can answer this vertical. The engine list
+	// carries the vertical URLs, so an Images tab with only Wikipedia on says so
+	// instead of asking a search it cannot run.
+	function engineEnabled(type) {
 		if (!state.engines) { return true; }
-		return state.engines.some(function (e) { return !!e.enabled; });
+		type = type || 'web';
+		return state.engines.some(function (e) {
+			if (!e.enabled) { return false; }
+			if (type === 'images') { return !!e.image_url; }
+			if (type === 'videos') { return !!e.video_url; }
+			return true;
+		});
 	}
 
 	function loadEngines(draw) {
@@ -759,7 +842,7 @@
 				drawAll();
 			});
 			if (wantWeb) {
-				$.getJSON('/manager/search/web', { q: q }, function (data) {
+				$.getJSON('/manager/search/web', { q: q, device_uuid: deviceUuid() }, function (data) {
 					if (seq !== state.seq) { return; }
 					web = { engines: (data && data.engines) || [], wiki: data && data.wiki };
 					drawAll();
@@ -774,11 +857,13 @@
 
 		if (tab === 'web') {
 			if (q.length < 2) { note(T('Type at least two letters.')); return; }
-			if (!engineEnabled()) { noEngines(); return; }
-			busy(T('Searching the web...'));
-			$.getJSON('/manager/search/web', { q: q }, function (data) {
+			if (!engineEnabled(state.webtype)) { noEngines(state.webtype); return; }
+			var type = state.webtype;
+			busy(type === 'images' ? T('Searching for images...')
+				: (type === 'videos' ? T('Searching for videos...') : T('Searching the web...')));
+			$.getJSON('/manager/search/web', { q: q, type: type, date: state.webdate, device_uuid: deviceUuid() }, function (data) {
 				if (seq !== state.seq) { return; }
-				var section = webSection((data && data.engines) || [], data && data.wiki);
+				var section = webSection((data && data.engines) || [], data && data.wiki, type);
 				if (section) { results().empty().append(section); }
 				else { noEngines(); }
 			}).fail(function () {
@@ -816,10 +901,12 @@
 	function privatePaint(unlocked) {
 		state.privateUnlocked = !!unlocked;
 		var button = $('#search_app_lock');
-		if (!button.length) { return; }
-		button.toggleClass('active', state.privateUnlocked)
-			.attr('hint', state.privateUnlocked ? T('Lock') : T('Unlock'))
-			.text(state.privateUnlocked ? T('Lock') : T('Unlock'));
+		if (button.length) {
+			button.toggleClass('active', state.privateUnlocked)
+				.attr('hint', state.privateUnlocked ? T('Lock') : T('Unlock'))
+				.text(state.privateUnlocked ? T('Lock') : T('Unlock'));
+		}
+		webPaint();
 		// A grant change answers the prompt, so the frame is no longer needed.
 		$('#search_app_padlock').removeClass('open');
 	}
@@ -832,6 +919,8 @@
 		var root = $('#search_app');
 		if (!root.length) { return; }
 		var tab = storedTab();
+		state.webtype = storedWebType();
+		state.webdate = storedWebDate();
 		if (root.attr('data-ready') !== 'yes') {
 			root.attr('data-ready', 'yes');
 			saveTab(tab);
@@ -894,6 +983,23 @@
 	$(document).on('click', '#search_app_tabs .search_app_tab', function () {
 		var tab = $(this).attr('data-tab') || 'all';
 		saveTab(tab);
+		run(true);
+	});
+
+	// The Web tab's pills pick the vertical. A change is a new search, so the
+	// results (and the recommendations above them) are replaced at once.
+	$(document).on('click', '#search_app_web_filter .search_app_subpill', function (e) {
+		e.preventDefault();
+		var type = $(this).attr('data-webtype') || 'web';
+		if (type === state.webtype) { return; }
+		saveWebType(type);
+		webPaint();
+		run(true);
+	});
+
+	$(document).on('change', '#search_app_web_date', function () {
+		saveWebDate($(this).val() || '');
+		webPaint();
 		run(true);
 	});
 
