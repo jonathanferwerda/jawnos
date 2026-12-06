@@ -78,7 +78,7 @@ DISK_ID=0x01e56600
 # The static arm64 build, pinned so a rebuild is reproducible. A staged
 # tarball wins over the download; an unavailable download is a skip, not a
 # failed build.
-TAILSCALE_VERSION="${TAILSCALE_VERSION:-1.104.7}"
+TAILSCALE_VERSION="${TAILSCALE_VERSION:-1.106.4}"
 TAILSCALE_URL="${TAILSCALE_URL:-https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION}_arm64.tgz}"
 TAILSCALE_TGZ="${TAILSCALE_TGZ:-}"
 
